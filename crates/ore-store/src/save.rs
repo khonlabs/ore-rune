@@ -2,9 +2,10 @@
 //! never deleted and made again, so what hangs off it (a message's body, a mailbox's filings)
 //! stays; the lists inside a record (a message's addresses, an account's aliases) are written
 //! afresh. What search reads of a message follows it: its preview until its body comes, then
-//! its body. A file is written once it comes, and goes with its message.
+//! its body. A file is written once it comes, and goes with its message or its part. A draft is
+//! written with the message it is filed as, and goes when that is no draft any more.
 
-use ore_core::{AccountRecord, Address, Body, Changes, Message, MessageId};
+use ore_core::{AccountRecord, Address, Body, Changes, Draft, Message, MessageId};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::codec::{Field, Tagged, key, list, micros};
@@ -16,6 +17,7 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
     }
     for record in changes.messages() {
         message(tx, record)?;
+        draft(tx, record.id, changes.draft(record.id))?;
     }
     for id in changes.removed() {
         let id = key(id.0)?;
@@ -155,6 +157,43 @@ fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
             a.inline,
         ])?;
     }
+    // A file goes with its part: a draft's file the person took off.
+    tx.prepare_cached(
+        "DELETE FROM file WHERE message = ?1 AND part NOT IN (SELECT part FROM attachment WHERE message = ?1)",
+    )?
+    .execute([id])?;
+    Ok(())
+}
+
+/// `message`'s draft as it now stands, or none when it is no draft.
+fn draft(tx: &Transaction<'_>, message: MessageId, draft: Option<&Draft>) -> Result<(), Error> {
+    let id = key(message.0)?;
+    let Some(draft) = draft else {
+        tx.prepare_cached("DELETE FROM draft WHERE message = ?1")?.execute([id])?;
+        return Ok(());
+    };
+    tx.prepare_cached(
+        "INSERT INTO draft (message, id, sender, recipients_to, recipients_cc, recipients_bcc, subject, text,
+             in_reply_to, refs, signature, signature_after)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT (message) DO UPDATE SET id = ?2, sender = ?3, recipients_to = ?4, recipients_cc = ?5,
+             recipients_bcc = ?6, subject = ?7, text = ?8, in_reply_to = ?9, refs = ?10, signature = ?11,
+             signature_after = ?12",
+    )?
+    .execute(params![
+        id,
+        draft.id.as_str(),
+        draft.from,
+        draft.to,
+        draft.cc,
+        draft.bcc,
+        draft.subject,
+        draft.text,
+        draft.in_reply_to,
+        list(&draft.references),
+        draft.signature.block,
+        key(draft.signature.after as u64)?,
+    ])?;
     Ok(())
 }
 

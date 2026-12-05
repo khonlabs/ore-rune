@@ -8,8 +8,8 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use ore_core::{
-    Account, AccountId, Address, Attachment, Body, Flags, InlineImage, Mailbox, MailboxId, MessageId, NewMessage,
-    Saved, SenderAlias,
+    Account, AccountId, Address, Attachment, Body, Draft, DraftId, Flags, InlineImage, Mailbox, MailboxId, MessageId,
+    NewMessage, OutgoingAttachment, Saved, SenderAlias, Signature,
 };
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
@@ -17,7 +17,7 @@ use crate::Error;
 use crate::codec::{Field, id, items, key, tagged, timestamp};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
-    Ok(Saved { accounts: accounts(connection)?, messages: messages(connection)? })
+    Ok(Saved { accounts: accounts(connection)?, messages: messages(connection)?, drafts: drafts(connection)? })
 }
 
 /// Each account with its aliases and mailboxes, the accounts in sidebar order.
@@ -141,6 +141,59 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
         messages[place].1.attachments.push(attachment);
     }
     Ok(messages)
+}
+
+/// Each draft written here with the message it is filed as, and its files' bytes: drafts are few,
+/// and each is ready to send as it stands.
+fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
+    let mut drafts = Vec::new();
+    let mut statement = connection.prepare(
+        "SELECT d.message, m.account, d.id, d.sender, d.recipients_to, d.recipients_cc, d.recipients_bcc, d.subject,
+             d.text, d.in_reply_to, d.refs, d.signature, d.signature_after
+         FROM draft d JOIN message m ON m.id = d.message ORDER BY d.message",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let after = id(row.get(12)?)?;
+        let draft = Draft {
+            id: DraftId::new(row.get::<_, String>(2)?),
+            account: AccountId(id(row.get(1)?)?),
+            from: row.get(3)?,
+            to: row.get(4)?,
+            cc: row.get(5)?,
+            bcc: row.get(6)?,
+            subject: row.get(7)?,
+            text: row.get(8)?,
+            files: Vec::new(),
+            in_reply_to: row.get(9)?,
+            references: items(&row.get::<_, String>(10)?)?,
+            signature: Signature {
+                block: row.get(11)?,
+                after: usize::try_from(after).map_err(|_| Error::Corrupt(format!("a signature {after} bytes up")))?,
+            },
+        };
+        drafts.push((MessageId(id(row.get(0)?)?), draft));
+    }
+    let places = places(drafts.iter().map(|(id, _)| *id));
+
+    let mut statement = connection.prepare(
+        "SELECT a.message, a.part, a.name, a.mime_type, f.data
+         FROM attachment a JOIN draft d ON d.message = a.message
+             LEFT JOIN file f ON f.message = a.message AND f.part = a.part
+         ORDER BY a.message, a.position",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let message = MessageId(id(row.get(0)?)?);
+        let place = place(&places, message, "a draft's file")?;
+        let Some(data) = row.get::<_, Option<Vec<u8>>>(4)? else {
+            let part: String = row.get(1)?;
+            return Err(Error::Corrupt(format!("the bytes of part {part} of draft {message:?} aren't there")));
+        };
+        let file = OutgoingAttachment { name: row.get(2)?, mime_type: row.get(3)?, data: Arc::from(data) };
+        drafts[place].1.files.push(file);
+    }
+    Ok(drafts)
 }
 
 /// Copies the bytes of `message`'s file `part` to `to`, a little at a time; `false` when they

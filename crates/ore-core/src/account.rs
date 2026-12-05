@@ -139,6 +139,13 @@ impl Account {
             .map_or_else(|| self.address(), |r| self.sender(&r.email))
     }
 
+    /// Where replies to mail sent from `email` go, when not back to it: that alias's Reply-To.
+    pub fn reply_to(&self, email: &str) -> Option<Address> {
+        let alias = self.aliases.iter().find(|a| same_email(&a.email, email))?;
+        let reply_to = alias.reply_to.trim();
+        (!reply_to.is_empty()).then(|| Address::email(reply_to))
+    }
+
     fn alias_address(&self, alias: &SenderAlias) -> Address {
         let name = if alias.name.trim().is_empty() { &self.display_name } else { &alias.name };
         Address::new(name.clone(), alias.email.clone())

@@ -3,6 +3,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
+use ore_core::unescape_quoted_pairs;
+
 use crate::transfer::hex_pair;
 use crate::{charset, encoded_word};
 
@@ -224,22 +226,6 @@ pub(crate) fn split_outside_quotes(raw: &str, separator: char) -> Vec<&str> {
     }
     parts.push(&raw[start..]);
     parts
-}
-
-/// The content of an RFC 5322 quoted-string with its quoted-pairs undone: `\"` is `"`, `\\` is
-/// `\`, and a backslash before anything else stands for that character.
-pub(crate) fn unescape_quoted_pairs(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut escaped = false;
-    for c in text.chars() {
-        if c == '\\' && !escaped {
-            escaped = true;
-        } else {
-            escaped = false;
-            out.push(c);
-        }
-    }
-    out
 }
 
 #[cfg(test)]

@@ -168,3 +168,54 @@ fn an_address_the_account_does_not_send_from_goes_from_its_own() {
     assert_eq!(draft.from, "me@home.example");
     assert_eq!(draft.text, "\n\n-- \nAnan\nBangkok", "the same account keeps its signature");
 }
+
+#[test]
+fn what_it_says_previews_as_the_persons_own_text() {
+    let mut draft = Draft::start(id(), &reply(), &home());
+    assert_eq!(draft.preview(), "", "neither the signature nor the quote");
+    type_text(&mut draft, "Friday\n\n  works.\n");
+    assert_eq!(draft.preview(), "Friday works.");
+    draft.text = "ก".repeat(300);
+    assert_eq!(draft.preview().chars().count(), 200);
+}
+
+#[test]
+fn it_goes_out_from_the_address_chosen_under_that_addresss_name() {
+    let mut account = home();
+    account.aliases[0].name = "Anan (Alias)".to_owned();
+    account.aliases[0].reply_to = "replies@alias.example".to_owned();
+    let mut draft = Draft::start(id(), &reply(), &account);
+    draft.cc = r#""Doe, Jane" <jane@example.com>"#.to_owned();
+    draft.files.push(OutgoingAttachment { name: "a.txt".into(), mime_type: "text/plain".into(), data: Arc::from([]) });
+    let message = draft.outgoing(&account).unwrap();
+    assert_eq!(message.draft, Some(id()));
+    assert_eq!(message.from, Address::new("Anan (Alias)", "me@alias.example"));
+    assert_eq!(message.reply_to, [Address::email("replies@alias.example")]);
+    assert_eq!(message.to, [Address::new("Ploy Srisuk", "ploy@example.com")]);
+    assert_eq!(message.cc, [Address::new("Doe, Jane", "jane@example.com")]);
+    assert_eq!((message.subject.as_str(), message.text.as_str()), (draft.subject.as_str(), draft.text.as_str()));
+    assert_eq!(message.in_reply_to.as_deref(), Some("m3@example.com"));
+    assert_eq!(message.attachments, draft.files);
+    assert_eq!(draft.outgoing(&work()).map(|m| m.from), Ok(Address::new("Anan T.", "anan@work.example")));
+}
+
+#[test]
+fn it_is_not_sent_to_what_names_no_address_or_to_no_one() {
+    let mut draft = Draft::start(id(), &Prefill::default(), &home());
+    assert_eq!(draft.outgoing(&home()), Err(Unsendable::NoRecipients));
+    draft.to = " , ;".to_owned();
+    assert_eq!(draft.outgoing(&home()), Err(Unsendable::NoRecipients));
+    draft.to = "bob, ploy@example.com".to_owned();
+    draft.cc = "Carol <carol@>".to_owned();
+    draft.bcc = "anan@example.org, dave@".to_owned();
+    let unreadable = ["bob", "Carol <carol@>", "dave@"].map(str::to_owned).to_vec();
+    assert_eq!(draft.outgoing(&home()), Err(Unsendable::Unreadable(unreadable)));
+    draft.to = String::new();
+    draft.cc = String::new();
+    draft.bcc = "anan@example.org".to_owned();
+    assert_eq!(
+        draft.outgoing(&home()).map(|m| m.bcc),
+        Ok(vec![Address::email("anan@example.org")]),
+        "Bcc alone will do"
+    );
+}

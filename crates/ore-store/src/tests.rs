@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use ore_core::{
-    Account, AccountId, Action, Address, Attachment, Body, Changes, InlineImage, MailIntent, MailStore, Mailbox,
-    MailboxId, MailboxRole, MessageId, NewMessage, Provider, Saved, fixture,
+    Account, AccountId, Action, Address, Attachment, Body, Changes, Draft, DraftId, InlineImage, MailIntent, MailStore,
+    Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill, Provider, Saved, fixture,
 };
 use rusqlite::Connection;
 
@@ -19,6 +19,7 @@ const PROJECTS: MailboxId = MailboxId(3);
 const UNDO: &[&str] = &[
     "DROP TABLE search_words; DROP TABLE search_thai;",
     "DROP TABLE file; ALTER TABLE attachment DROP COLUMN sent_as;",
+    "DROP TABLE draft;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -38,6 +39,7 @@ fn saved(changes: &Changes) -> Saved {
     Saved {
         accounts: accounts.into_iter().map(|record| (record.account.clone(), record.mailboxes.clone())).collect(),
         messages: changes.messages().map(|m| (m.id, NewMessage::from(m.clone()))).collect(),
+        drafts: changes.messages().filter_map(|m| Some((m.id, changes.draft(m.id)?.clone()))).collect(),
     }
 }
 
@@ -317,4 +319,99 @@ fn a_file_holding_what_no_ore_writes_is_refused() {
     db.save(&store().take_changes()).unwrap();
     db.connection.execute("UPDATE mailbox SET path = 'cut short'", []).unwrap();
     assert!(matches!(db.load(), Err(Error::Corrupt(_))));
+}
+
+/// A store with one account and its Drafts, and a draft to it from that account with `files`.
+fn drafting(files: &[(&str, &[u8])]) -> (MailStore, Draft) {
+    let mut store = MailStore::new();
+    let mut account = account(HOME);
+    account.signature = "Me".to_owned();
+    store.add_account(account.clone(), vec![Mailbox::new(DRAFTS, HOME, MailboxRole::Drafts, "Drafts")]).unwrap();
+    let prefill = Prefill { quoted: "On Fri, Ploy wrote:\n> Lunch?".to_owned(), ..Prefill::default() };
+    let mut draft = Draft::start(DraftId::new("D-1"), &prefill, &account);
+    draft.to = "Ploy <ploy@x.com>, bob".to_owned();
+    draft.subject = "Re: Lunch".to_owned();
+    draft.references = vec!["a@x".to_owned(), "b@x".to_owned()];
+    draft.in_reply_to = Some("b@x".to_owned());
+    draft.text.insert_str(0, "Noon works.");
+    let file = |(name, data): &(&str, &[u8])| OutgoingAttachment {
+        name: (*name).to_owned(),
+        mime_type: "text/plain".to_owned(),
+        data: Arc::from(*data),
+    };
+    draft.files = files.iter().map(file).collect();
+    (store, draft)
+}
+
+const DRAFTS: MailboxId = MailboxId(4);
+
+#[test]
+fn a_draft_reads_back_as_it_was_written_files_and_all() {
+    let (mut store, draft) = drafting(&[("plan.txt", b"plan"), ("map.txt", b"map")]);
+    let id = store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    let changes = store.take_changes();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&changes).unwrap();
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded, saved(&changes));
+    assert_eq!(loaded.drafts, [(id, draft)]);
+    assert_eq!(db.body(id).unwrap().map(|b| b.plain), Some(store.draft(id).unwrap().text.clone()));
+    let restored = MailStore::restore(loaded).unwrap();
+    assert_eq!(restored.draft_message(&DraftId::new("D-1")), Some(id));
+}
+
+#[test]
+fn a_draft_saved_again_keeps_only_the_files_it_still_has() {
+    let (mut store, mut draft) = drafting(&[("plan.txt", b"plan"), ("map.txt", b"map")]);
+    let id = store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    draft.files.pop();
+    draft.subject = "Re: Lunch on Friday".to_owned();
+    store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(rows(&db, "file", id), 1);
+    assert_eq!(written(&db, id, "1").as_deref(), Some(&b"plan"[..]));
+    assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
+}
+
+#[test]
+fn a_discarded_draft_leaves_nothing_behind() {
+    let (mut store, draft) = drafting(&[("plan.txt", b"plan")]);
+    let id = store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    store.discard_draft(&draft.id);
+    db.save(&store.take_changes()).unwrap();
+    for table in ["draft", "file", "body"] {
+        assert_eq!(rows(&db, table, id), 0, "{table}");
+    }
+    assert!(db.load().unwrap().messages.is_empty());
+    assert!(db.load().unwrap().drafts.is_empty());
+}
+
+#[test]
+fn a_draft_whose_files_are_missing_is_refused() {
+    let (mut store, draft) = drafting(&[("plan.txt", b"plan")]);
+    let id = store.save_draft(draft, Timestamp::UNIX_EPOCH).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    db.connection.execute("DELETE FROM file WHERE message = ?1", [id.0 as i64]).unwrap();
+    assert!(matches!(db.load(), Err(Error::Corrupt(_))));
+}
+
+#[test]
+fn a_file_from_before_drafts_were_kept_takes_them_once_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut store, draft) = drafting(&[]);
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 3);
+
+    let mut db = Database::open(&path).unwrap();
+    assert!(db.load().unwrap().drafts.is_empty());
+    let id = store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
 }

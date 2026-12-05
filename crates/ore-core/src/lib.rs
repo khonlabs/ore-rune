@@ -25,11 +25,13 @@ pub mod selection;
 mod store;
 
 pub use account::{Account, Organization, Provider, SenderAlias};
-pub use address::{Address, addr_spec, breaks_line, is_envelope_path, phrase, single_line};
+pub use address::{
+    Address, Typed, addr_spec, breaks_line, is_envelope_path, parse_typed, phrase, single_line, unescape_quoted_pairs,
+};
 pub use body::{Body, Content, InlineImage};
 pub use compose::Answer;
 pub use document::Document;
-pub use draft::{Draft, Signature};
+pub use draft::{Draft, Signature, Unsendable};
 pub use ids::{AccountId, MailboxId, MessageId, ThreadId};
 pub use intent::{Action, MailIntent};
 pub use jiff::Timestamp;

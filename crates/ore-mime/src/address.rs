@@ -1,9 +1,12 @@
-//! Address lists (RFC 5322 §3.4) and message ids (§3.6.4), read leniently and written strictly.
+//! Address lists (RFC 5322 §3.4) and message ids (§3.6.4) in headers, read leniently and written
+//! strictly. The list syntax itself is the domain's ([`ore_core::parse_typed`]), shared with what a
+//! person types; headers add encoded-words.
 
-use ore_core::{Address, addr_spec, phrase, single_line};
+use std::borrow::Cow;
+
+use ore_core::{Address, Typed, addr_spec, parse_typed, phrase, single_line};
 
 use crate::encoded_word::{self, MAX_UNENCODED_LEN};
-use crate::headers::unescape_quoted_pairs;
 
 /// Longest message id kept: a header line holds at most 998 characters (RFC 5322 §2.1.1), so
 /// anything longer is noise, such as a run of unclosed brackets.
@@ -14,36 +17,13 @@ pub const MAX_MESSAGE_ID_LEN: usize = 998;
 pub const MAX_REFERENCES: usize = 62;
 
 /// The addresses of an address-list value: `"Doe, Jane" <jane@x.com>, bob@y.com (Bob),
-/// Team: a@b.com;`. Entries that name no address are left out.
+/// Team: a@b.com;`, read as [`parse_typed`] reads them, their names' encoded-words decoded.
+/// Entries that name no address are left out.
 pub fn parse_list(raw: &str) -> Vec<Address> {
-    split_entries(raw).into_iter().filter_map(parse_mailbox).collect()
-}
-
-/// One entry of an address field as the person typed it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Typed {
-    Address(Address),
-    /// Text that names no address, such as a name alone or an address missing its "@", trimmed.
-    Unreadable(String),
-}
-
-/// An address field the person typed (the composer's To, Cc and Bcc), entry by entry: what
-/// [`parse_list`] finds, and each entry it would leave out without a word. Blank entries and empty
-/// groups ("undisclosed-recipients:;") name no one, so they are neither.
-pub fn parse_typed(raw: &str) -> Vec<Typed> {
-    split_entries(raw)
+    parse_typed(raw)
         .into_iter()
-        .filter_map(|entry| {
-            let text = entry.trim();
-            if text.is_empty() {
-                return None;
-            }
-            match parse_mailbox(text) {
-                Some(address) => Some(Typed::Address(address)),
-                None if is_empty_group(text) => None,
-                None => Some(Typed::Unreadable(text.to_owned())),
-            }
-        })
+        .filter_map(Typed::address)
+        .map(|address| Address { name: decoded_name(address.name), ..address })
         .collect()
 }
 
@@ -105,95 +85,13 @@ pub fn trim_references(mut ids: Vec<String>) -> Vec<String> {
     ids
 }
 
-/// Entries split at commas and semicolons outside quotes, angle brackets and comments.
-fn split_entries(raw: &str) -> Vec<&str> {
-    let mut entries = Vec::new();
-    let mut start = 0;
-    let mut quoted = false;
-    let mut escaped = false;
-    let mut angles = 0_usize;
-    let mut comments = 0_usize;
-    for (index, c) in raw.char_indices() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' => escaped = true,
-            '"' if comments == 0 => quoted = !quoted,
-            '<' if !quoted && comments == 0 => angles += 1,
-            '>' if !quoted && comments == 0 => angles = angles.saturating_sub(1),
-            '(' if !quoted => comments += 1,
-            ')' if !quoted => comments = comments.saturating_sub(1),
-            ',' | ';' if !quoted && angles == 0 && comments == 0 => {
-                entries.push(&raw[start..index]);
-                start = index + 1;
-            }
-            _ => {}
-        }
+/// A display name with its encoded-words decoded, on one line: encoded-words can carry CR, LF and
+/// other controls, and a name is always one line.
+fn decoded_name(name: String) -> String {
+    match encoded_word::decode(&name) {
+        Cow::Borrowed(_) => name,
+        Cow::Owned(decoded) => single_line(&decoded).trim().to_owned(),
     }
-    entries.push(&raw[start..]);
-    entries
-}
-
-fn parse_mailbox(raw: &str) -> Option<Address> {
-    let mut text = raw.trim();
-    // Group syntax, "Team: a@b.com": the group's name goes.
-    if let Some(colon) = index_outside_quotes(text, ':') {
-        let before_address = text.find(['<', '@']).is_none_or(|first| colon < first);
-        if before_address {
-            text = text[colon + 1..].trim();
-        }
-    }
-    if text.is_empty() {
-        return None;
-    }
-    // "Name <address>", the last bracket being the address's.
-    if let Some(open) = text.rfind('<')
-        && let Some(length) = text[open..].find('>')
-    {
-        let email = text[open + 1..open + length].trim();
-        return email.contains('@').then(|| Address::new(clean_name(&text[..open]), email));
-    }
-    // A bare address, with an optional "(Comment Name)".
-    let (email, name) = match (text.find('('), text.rfind(')')) {
-        (Some(open), Some(close)) if open < close => {
-            (format!("{}{}", &text[..open], &text[close + 1..]), clean_name(&text[open + 1..close]))
-        }
-        _ => (text.to_owned(), String::new()),
-    };
-    let email = email.trim();
-    email.contains('@').then(|| Address::new(name, email))
-}
-
-/// "Team:" with nothing after the colon: a group that lists no one.
-fn is_empty_group(text: &str) -> bool {
-    index_outside_quotes(text, ':').is_some_and(|colon| text[colon + 1..].trim().is_empty())
-}
-
-/// A display name as it reads: unquoted, its encoded-words decoded, on one line. Encoded-words can
-/// carry CR, LF and other controls, and a name is always one line.
-fn clean_name(raw: &str) -> String {
-    let name = raw.trim();
-    let name = match name.strip_prefix('"').and_then(|inner| inner.strip_suffix('"')) {
-        Some(quoted) => unescape_quoted_pairs(quoted),
-        None => name.to_owned(),
-    };
-    let name = single_line(&encoded_word::decode(&name));
-    let name = name.trim();
-    name.strip_prefix('\'').and_then(|inner| inner.strip_suffix('\'')).unwrap_or(name).to_owned()
-}
-
-fn index_outside_quotes(text: &str, target: char) -> Option<usize> {
-    let mut quoted = false;
-    let mut escaped = false;
-    for (index, c) in text.char_indices() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' if quoted => escaped = true,
-            '"' => quoted = !quoted,
-            _ if c == target && !quoted => return Some(index),
-            _ => {}
-        }
-    }
-    None
 }
 
 #[cfg(test)]

@@ -1,6 +1,10 @@
 use std::borrow::Cow;
 use std::fmt;
 
+mod list;
+
+pub use list::{Typed, parse_typed, unescape_quoted_pairs};
+
 /// A person or mailbox as a header names them: `Ploy Srisuk <ploy@example.com>`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Address {

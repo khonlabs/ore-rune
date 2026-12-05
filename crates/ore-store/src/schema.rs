@@ -10,7 +10,7 @@ use crate::{Error, search};
 type Step = fn(&Connection) -> Result<(), Error>;
 
 /// The steps, in order: step `n` takes a file from version `n` to `n + 1`.
-const STEPS: &[Step] = &[|c| Ok(c.execute_batch(V1)?), v2, |c| Ok(c.execute_batch(V3)?)];
+const STEPS: &[Step] = &[|c| Ok(c.execute_batch(V1)?), v2, |c| Ok(c.execute_batch(V3)?), |c| Ok(c.execute_batch(V4)?)];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
 /// mailbox's list) is worked out again on load and never stored, so it can't go stale.
@@ -136,6 +136,30 @@ CREATE TABLE file (
     part TEXT NOT NULL,
     data BLOB NOT NULL,
     PRIMARY KEY (message, part)
+) STRICT;
+";
+
+/// Drafts written here, each beside the message it is filed as in Drafts: what the person typed,
+/// for the composer to take up again. The message holds its account, its body its text's twin,
+/// and its files' bytes are the message's.
+const V4: &str = "
+CREATE TABLE draft (
+    message INTEGER PRIMARY KEY REFERENCES message (id) ON DELETE CASCADE,
+    -- Its id everywhere it is copied (ore_core::DraftId).
+    id TEXT NOT NULL UNIQUE,
+    sender TEXT NOT NULL,
+    -- The address fields as typed.
+    recipients_to TEXT NOT NULL,
+    recipients_cc TEXT NOT NULL,
+    recipients_bcc TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    text TEXT NOT NULL,
+    in_reply_to TEXT,
+    -- The conversation it continues, as a list (codec::list).
+    refs TEXT NOT NULL,
+    -- The signature Ore placed, and how many bytes of the text follow it.
+    signature TEXT NOT NULL,
+    signature_after INTEGER NOT NULL
 ) STRICT;
 ";
 

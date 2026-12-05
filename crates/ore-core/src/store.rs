@@ -4,11 +4,12 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::{
-    Account, AccountId, Attachment, Body, Discarded, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage,
-    Scope, ThreadId,
+    Account, AccountId, Attachment, Body, Discarded, Draft, Mailbox, MailboxId, MailboxRole, Message, MessageId,
+    NewMessage, Scope, ThreadId,
 };
 
 mod apply;
+mod drafts;
 mod index;
 mod journal;
 mod search;
@@ -95,6 +96,8 @@ pub struct MailStore {
     /// In sidebar order: by account, then role, then path.
     mailboxes: Vec<Mailbox>,
     messages: HashMap<MessageId, Message>,
+    /// The drafts written here, by the message each is filed as.
+    drafts: HashMap<MessageId, Draft>,
     index: Index,
     threads: Threads,
     journal: Journal,
@@ -111,6 +114,8 @@ pub struct Saved {
     pub accounts: Vec<(Account, Vec<Mailbox>)>,
     /// Each message with the id it was given.
     pub messages: Vec<(MessageId, NewMessage)>,
+    /// Each draft written here, with the message it is filed as.
+    pub drafts: Vec<(MessageId, Draft)>,
 }
 
 impl MailStore {
@@ -133,6 +138,12 @@ impl MailStore {
                 return Err(StoreError::DuplicateMessage(id));
             }
             store.insert(id, message)?;
+        }
+        for (id, draft) in saved.drafts {
+            match store.messages.get(&id) {
+                Some(message) if message.account == draft.account => store.drafts.insert(id, draft),
+                _ => return Err(StoreError::UnknownMessage(id)),
+            };
         }
         store.journal = Journal::default();
         Ok(store)
@@ -161,7 +172,7 @@ impl MailStore {
             }
         }
         for id in journal.messages {
-            changes.record_message(id, self.messages.get(&id).cloned());
+            changes.record_message(id, self.messages.get(&id).cloned(), self.drafts.get(&id).cloned());
         }
         for (id, body) in journal.bodies {
             if self.messages.contains_key(&id) {
@@ -478,12 +489,13 @@ impl MailStore {
         self.revision += 1;
     }
 
-    /// Forgets `id` entirely: its filing, conversation and body.
+    /// Forgets `id` entirely: its filing, conversation, body and draft.
     fn remove(&mut self, id: MessageId) {
         let Some(message) = self.messages.remove(&id) else { return };
         let discarded = self.discarded_mailboxes(message.account);
         self.index.remove(&message, &discarded, &self.messages);
         self.threads.leave(id, message.thread);
+        self.drafts.remove(&id);
         self.journal.messages.insert(id);
         self.journal.bodies.remove(&id);
         self.revision += 1;

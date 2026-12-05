@@ -643,9 +643,10 @@ fn a_store_put_in_anothers_place_is_newer_than_both() {
 }
 
 /// What `changes` saved, as a store would read it back.
-fn saved(changes: &Changes) -> Saved {
+pub(super) fn saved(changes: &Changes) -> Saved {
     Saved {
         accounts: changes.accounts().map(|record| (record.account.clone(), record.mailboxes.clone())).collect(),
         messages: changes.messages().map(|m| (m.id, NewMessage::from(m.clone()))).collect(),
+        drafts: changes.messages().filter_map(|m| Some((m.id, changes.draft(m.id)?.clone()))).collect(),
     }
 }

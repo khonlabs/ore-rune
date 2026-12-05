@@ -1,9 +1,17 @@
 //! A message being written: what the person typed, as they typed it, until it is sent or thrown
 //! away.
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::address::written;
 use crate::compose::normalized;
-use crate::{Account, AccountId, DraftId, OutgoingAttachment, Prefill, single_line};
+use crate::{
+    Account, AccountId, Address, DraftId, OutgoingAttachment, OutgoingMessage, Prefill, Typed, is_envelope_path,
+    parse_typed, single_line,
+};
+
+/// Most characters of a draft's text a list row shows under its subject.
+const PREVIEW_LEN: usize = 200;
 
 /// A message being written. Its address fields hold what the person typed, unread until it is
 /// sent, so whatever they typed is kept as they left it, an unfinished address included.
@@ -29,6 +37,16 @@ pub struct Draft {
     /// Where Ore put the account's signature, so it follows a change of account while the person
     /// leaves it as it was.
     pub signature: Signature,
+}
+
+/// Why a draft can't be sent as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unsendable {
+    /// It goes to no one.
+    NoRecipients,
+    /// What To, Cc or Bcc hold that names no address a server would take, entry by entry: a
+    /// name alone, or an address missing part of itself.
+    Unreadable(Vec<String>),
 }
 
 /// The signature Ore placed in a draft's text, where it placed it.
@@ -99,6 +117,58 @@ impl Draft {
         }
         let email = email.trim();
         self.from = if account.can_send_from(email) { email.to_owned() } else { account.email.clone() };
+    }
+
+    /// The addresses typed in `field` (its To, Cc or Bcc), leaving out what names none: who the
+    /// copy filed in Drafts shows it going to.
+    pub fn addresses(field: &str) -> Vec<Address> {
+        parse_typed(field).into_iter().filter_map(Typed::address).collect()
+    }
+
+    /// The person's own text on one line, as a list row shows it under the subject.
+    pub fn preview(&self) -> String {
+        let own = self.text[..self.own_text_end()].split_whitespace().collect::<Vec<_>>().join(" ");
+        own.graphemes(true).take(PREVIEW_LEN).collect()
+    }
+
+    /// The message to send from `account`, its address fields read: from the address it goes from,
+    /// under the name that address goes out with and with its Reply-To. Refused while a field holds
+    /// what names no address, or it goes to no one.
+    pub fn outgoing(&self, account: &Account) -> Result<OutgoingMessage, Unsendable> {
+        let mut unreadable = Vec::new();
+        let mut read = |field: &str| -> Vec<Address> {
+            let mut addresses = Vec::new();
+            for entry in parse_typed(field) {
+                match entry {
+                    Typed::Address(address) if is_envelope_path(&address.email) => addresses.push(address),
+                    Typed::Address(address) => unreadable.push(address.to_string()),
+                    Typed::Unreadable(text) => unreadable.push(text),
+                }
+            }
+            addresses
+        };
+        let (to, cc, bcc) = (read(&self.to), read(&self.cc), read(&self.bcc));
+        if !unreadable.is_empty() {
+            return Err(Unsendable::Unreadable(unreadable));
+        }
+        if to.is_empty() && cc.is_empty() && bcc.is_empty() {
+            return Err(Unsendable::NoRecipients);
+        }
+        let from = account.sender(&self.from);
+        Ok(OutgoingMessage {
+            draft: Some(self.id.clone()),
+            reply_to: account.reply_to(&from.email).into_iter().collect(),
+            from,
+            to,
+            cc,
+            bcc,
+            subject: self.subject.clone(),
+            text: self.text.clone(),
+            html: None,
+            in_reply_to: self.in_reply_to.clone(),
+            references: self.references.clone(),
+            attachments: self.files.clone(),
+        })
     }
 
     /// Where the signature Ore placed starts, while it is there as placed.

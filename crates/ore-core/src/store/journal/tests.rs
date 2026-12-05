@@ -110,3 +110,23 @@ fn a_message_gone_for_good_takes_its_files_with_it() {
     store.apply(&crate::MailIntent::one(crate::Action::DeleteForever, m)).unwrap();
     assert_eq!(store.take_changes().files().count(), 0);
 }
+
+#[test]
+fn a_drafts_later_record_stands_and_goes_with_it() {
+    let mut store = store();
+    let drafts = Mailbox::new(MailboxId(2), AccountId(9), MailboxRole::Drafts, "Drafts");
+    let account = Account::new(AccountId(9), Provider::Imap, "me@x.example", "Me");
+    store.add_account(account.clone(), vec![drafts]).unwrap();
+    let mut draft = crate::Draft::start(crate::DraftId::new("D-1"), &crate::Prefill::default(), &account);
+    let id = store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    let mut changes = store.take_changes();
+
+    draft.subject = "Later".to_owned();
+    store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    changes.merge(store.take_changes());
+    assert_eq!(changes.draft(id), Some(&draft));
+
+    store.discard_draft(&draft.id);
+    changes.merge(store.take_changes());
+    assert_eq!((changes.draft(id), changes.removed().collect::<Vec<_>>()), (None, vec![id]));
+}

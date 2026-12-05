@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::{Account, AccountId, Body, Mailbox, Message, MessageId};
+use crate::{Account, AccountId, Body, Draft, Mailbox, Message, MessageId};
 
 /// Which records changed since the changes were last taken, and the bodies and files that came
 /// meanwhile: the store keeps neither itself, so each waits here until it is taken.
@@ -31,13 +31,16 @@ pub struct AccountRecord {
     pub mailboxes: Vec<Mailbox>,
 }
 
-/// The store's changes, each record as it last stood: an account with its mailboxes, a message,
-/// a message gone for good, a body or a file that came. Applying them in any order leaves a copy as the
+/// The store's changes, each record as it last stood: an account with its mailboxes, a message
+/// with the draft it is filed for if it is one, a message gone for good, a body or a file that
+/// came. Applying them in any order leaves a copy as the
 /// store is, but for one rule: a record's account comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     accounts: BTreeMap<AccountId, AccountRecord>,
     messages: BTreeMap<MessageId, Option<Message>>,
+    /// For each of `messages`, the draft it is filed for, if it is one.
+    drafts: BTreeMap<MessageId, Draft>,
     bodies: BTreeMap<MessageId, Body>,
     files: BTreeMap<FileKey, Arc<[u8]>>,
 }
@@ -55,6 +58,12 @@ impl Changes {
     /// Messages added or changed, as they now are.
     pub fn messages(&self) -> impl Iterator<Item = &Message> {
         self.messages.values().flatten()
+    }
+
+    /// The draft `message` is filed for, when it is among them and is one written here; a message
+    /// among them without one is no draft (any more).
+    pub fn draft(&self, message: MessageId) -> Option<&Draft> {
+        self.drafts.get(&message)
     }
 
     /// Messages gone for good, with their bodies.
@@ -89,6 +98,10 @@ impl Changes {
     pub fn merge(&mut self, later: Changes) {
         self.accounts.extend(later.accounts);
         for (id, message) in later.messages {
+            match later.drafts.get(&id) {
+                Some(draft) => self.drafts.insert(id, draft.clone()),
+                None => self.drafts.remove(&id),
+            };
             if message.is_none() {
                 self.bodies.remove(&id);
                 self.files.retain(|(of, _), _| *of != id);
@@ -103,7 +116,11 @@ impl Changes {
         self.accounts.insert(record.account.id, record);
     }
 
-    pub(super) fn record_message(&mut self, id: MessageId, message: Option<Message>) {
+    pub(super) fn record_message(&mut self, id: MessageId, message: Option<Message>, draft: Option<Draft>) {
+        match draft {
+            Some(draft) => self.drafts.insert(id, draft),
+            None => self.drafts.remove(&id),
+        };
         self.messages.insert(id, message);
     }
 
