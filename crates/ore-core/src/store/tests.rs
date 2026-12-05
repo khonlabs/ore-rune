@@ -1,86 +1,495 @@
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 use super::*;
-use crate::Address;
+use crate::{Action, Address, Flags, MailIntent, Organization, Provider, SearchQuery};
 
+const FOLDERS: AccountId = AccountId(1);
 const INBOX: MailboxId = MailboxId(1);
 const ARCHIVE: MailboxId = MailboxId(2);
+const JUNK: MailboxId = MailboxId(3);
+const TRASH: MailboxId = MailboxId(4);
+const SENT: MailboxId = MailboxId(5);
+const PROJECTS: MailboxId = MailboxId(6);
 
-fn message(id: u64, mailbox: MailboxId, seconds: i64) -> Message {
-    Message {
-        id: MessageId(id),
-        mailbox,
-        from: Address::new("", "someone@example.com"),
-        subject: format!("Message {id}"),
-        preview: String::new(),
-        body: String::new(),
-        received: Timestamp::from_second(seconds).unwrap(),
-        read: false,
-        flagged: false,
+const LABELS: AccountId = AccountId(2);
+const L_INBOX: MailboxId = MailboxId(11);
+const L_ALL: MailboxId = MailboxId(12);
+const L_SPAM: MailboxId = MailboxId(13);
+const L_TRASH: MailboxId = MailboxId(14);
+const L_SENT: MailboxId = MailboxId(15);
+const L_STARRED: MailboxId = MailboxId(16);
+const DESIGN: MailboxId = MailboxId(17);
+const TRAVEL: MailboxId = MailboxId(18);
+
+fn store() -> MailStore {
+    let mut store = MailStore::new();
+    let folders = Account::new(FOLDERS, Provider::Imap, "me@home.example", "Me");
+    let mailbox = |id, account, role, name| Mailbox::new(id, account, role, name);
+    store
+        .add_account(
+            folders,
+            vec![
+                mailbox(TRASH, FOLDERS, MailboxRole::Trash, "Trash"),
+                mailbox(INBOX, FOLDERS, MailboxRole::Inbox, "INBOX"),
+                mailbox(ARCHIVE, FOLDERS, MailboxRole::Archive, "Archive"),
+                mailbox(JUNK, FOLDERS, MailboxRole::Junk, "Junk"),
+                mailbox(SENT, FOLDERS, MailboxRole::Sent, "Sent"),
+                mailbox(PROJECTS, FOLDERS, MailboxRole::Custom, "Projects"),
+            ],
+        )
+        .unwrap();
+    let labels = Account::new(LABELS, Provider::Gmail, "me@work.example", "Me").with_organization(Organization::Labels);
+    store
+        .add_account(
+            labels,
+            vec![
+                mailbox(L_INBOX, LABELS, MailboxRole::Inbox, "INBOX"),
+                mailbox(L_ALL, LABELS, MailboxRole::AllMail, "All Mail"),
+                mailbox(L_SPAM, LABELS, MailboxRole::Junk, "Spam"),
+                mailbox(L_TRASH, LABELS, MailboxRole::Trash, "Trash"),
+                mailbox(L_SENT, LABELS, MailboxRole::Sent, "Sent"),
+                mailbox(L_STARRED, LABELS, MailboxRole::Flagged, "Starred"),
+                mailbox(DESIGN, LABELS, MailboxRole::Custom, "Design"),
+                mailbox(TRAVEL, LABELS, MailboxRole::Custom, "Travel"),
+            ],
+        )
+        .unwrap();
+    store
+}
+
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_second(1_796_428_800 + seconds).unwrap()
+}
+
+fn new(account: AccountId, mailboxes: &[MailboxId], seconds: i64) -> NewMessage {
+    NewMessage {
+        account,
+        mailboxes: mailboxes.to_vec(),
+        from: Address::new("Ploy", "ploy@example.com"),
+        subject: format!("Message at {seconds}"),
+        received: at(seconds),
+        ..NewMessage::default()
     }
 }
 
-fn store() -> MailStore {
-    MailStore::new(
-        vec![Mailbox::new(INBOX, MailboxRole::Inbox, "Inbox"), Mailbox::new(ARCHIVE, MailboxRole::Archive, "All Mail")],
-        vec![message(1, INBOX, 100), message(2, INBOX, 300), message(3, INBOX, 200), message(4, ARCHIVE, 250)],
-    )
-    .unwrap()
+fn add(store: &mut MailStore, account: AccountId, mailboxes: &[MailboxId], seconds: i64) -> MessageId {
+    store.ingest(new(account, mailboxes, seconds)).unwrap()
 }
+
+fn shown(store: &MailStore, scope: Scope) -> Vec<MessageId> {
+    store.messages_in(scope).into_owned()
+}
+
+fn mailbox(id: MailboxId) -> Scope {
+    Scope::Mailbox(id)
+}
+
+fn apply(store: &mut MailStore, action: Action, messages: &[MessageId]) -> Undo {
+    store.apply(&MailIntent::new(action, messages.iter().copied())).unwrap()
+}
+
+// Accounts and mailboxes.
+
+#[test]
+fn mailboxes_keep_sidebar_order() {
+    let store = store();
+    let order: Vec<MailboxId> = store.mailboxes_of(FOLDERS).map(|m| m.id).collect();
+    assert_eq!(order, [INBOX, SENT, ARCHIVE, JUNK, TRASH, PROJECTS]);
+    assert_eq!(store.mailbox_with_role(LABELS, MailboxRole::Junk).map(|m| m.id), Some(L_SPAM));
+    assert!(store.mailbox_with_role(LABELS, MailboxRole::Archive).is_none());
+}
+
+#[test]
+fn adding_an_account_twice_or_with_foreign_mailboxes_fails() {
+    let mut store = store();
+    let revision = store.revision();
+    let again = Account::new(FOLDERS, Provider::Imap, "x@example.com", "X");
+    assert_eq!(store.add_account(again, Vec::new()), Err(StoreError::DuplicateAccount(FOLDERS)));
+    let other = Account::new(AccountId(3), Provider::Imap, "y@example.com", "Y");
+    let foreign = vec![Mailbox::new(MailboxId(30), FOLDERS, MailboxRole::Inbox, "INBOX")];
+    assert_eq!(store.add_account(other.clone(), foreign), Err(StoreError::UnknownAccount(FOLDERS)));
+    let taken = vec![Mailbox::new(INBOX, other.id, MailboxRole::Inbox, "INBOX")];
+    assert_eq!(store.add_account(other, taken), Err(StoreError::DuplicateMailbox(INBOX)));
+    assert_eq!(store.revision(), revision);
+    assert_eq!(store.accounts().len(), 2);
+}
+
+// Ingesting and listing.
 
 #[test]
 fn mailboxes_list_their_messages_newest_first() {
-    let store = store();
-    assert_eq!(store.messages_in(INBOX), &[MessageId(2), MessageId(3), MessageId(1)]);
-    assert_eq!(store.messages_in(MailboxId(99)), &[]);
-}
-
-#[test]
-fn building_rejects_messages_in_unknown_mailboxes_and_repeated_ids() {
-    let inbox = || vec![Mailbox::new(INBOX, MailboxRole::Inbox, "Inbox")];
-    assert_eq!(MailStore::new(inbox(), vec![message(1, ARCHIVE, 0)]).unwrap_err(), StoreError::UnknownMailbox(ARCHIVE));
-    assert_eq!(
-        MailStore::new(inbox(), vec![message(1, INBOX, 0), message(1, INBOX, 5)]).unwrap_err(),
-        StoreError::DuplicateMessage(MessageId(1))
-    );
-}
-
-#[test]
-fn reading_and_flagging_change_only_that_message() {
     let mut store = store();
-    store.apply(MailIntent::SetRead { message: MessageId(2), read: true }).unwrap();
-    store.apply(MailIntent::SetFlagged { message: MessageId(3), flagged: true }).unwrap();
-    assert_eq!(store.unread_count(INBOX), 2);
-    assert!(store.message(MessageId(3)).unwrap().flagged);
-    assert!(!store.message(MessageId(1)).unwrap().flagged);
+    let a = add(&mut store, FOLDERS, &[INBOX], 100);
+    let b = add(&mut store, FOLDERS, &[INBOX], 300);
+    let c = add(&mut store, FOLDERS, &[INBOX], 200);
+    // Equal times put the later arrival first, whatever order they come in.
+    let d = add(&mut store, FOLDERS, &[INBOX], 200);
+    assert_eq!(shown(&store, mailbox(INBOX)), [b, d, c, a]);
+    assert_eq!(store.unread_count(mailbox(INBOX)), 4);
+    assert!(shown(&store, mailbox(MailboxId(99))).is_empty());
 }
 
 #[test]
-fn archiving_moves_the_message_to_the_archive_role_in_date_order() {
+fn ingesting_rejects_what_the_account_cannot_hold() {
     let mut store = store();
-    store.apply(MailIntent::Archive { message: MessageId(3) }).unwrap();
-    assert_eq!(store.messages_in(INBOX), &[MessageId(2), MessageId(1)]);
-    assert_eq!(store.messages_in(ARCHIVE), &[MessageId(4), MessageId(3)]);
-    assert_eq!(store.message(MessageId(3)).unwrap().mailbox, ARCHIVE);
-
-    // Archiving again is already true: nothing moves.
-    store.apply(MailIntent::Archive { message: MessageId(3) }).unwrap();
-    assert_eq!(store.messages_in(ARCHIVE), &[MessageId(4), MessageId(3)]);
+    let revision = store.revision();
+    let cases = [
+        (new(AccountId(9), &[INBOX], 0), StoreError::UnknownAccount(AccountId(9))),
+        (new(FOLDERS, &[MailboxId(99)], 0), StoreError::UnknownMailbox(MailboxId(99))),
+        (new(FOLDERS, &[L_INBOX], 0), StoreError::UnknownMailbox(L_INBOX)),
+        (new(LABELS, &[L_INBOX, L_STARRED], 0), StoreError::Derived(L_STARRED)),
+    ];
+    for (message, error) in cases {
+        assert_eq!(store.ingest(message), Err(error));
+    }
+    assert_eq!(store.revision(), revision);
 }
 
 #[test]
-fn intents_for_missing_things_fail_and_change_nothing() {
+fn unified_scopes_merge_every_account() {
     let mut store = store();
-    assert_eq!(
-        store.apply(MailIntent::SetRead { message: MessageId(9), read: true }),
-        Err(StoreError::UnknownMessage(MessageId(9)))
-    );
+    let a = add(&mut store, FOLDERS, &[INBOX], 100);
+    let b = add(&mut store, LABELS, &[L_INBOX, DESIGN], 300);
+    let c = add(&mut store, FOLDERS, &[INBOX], 200);
+    let sent = add(&mut store, LABELS, &[L_SENT], 50);
+    store.apply(&MailIntent::one(Action::MarkRead(true), c)).unwrap();
+    assert_eq!(shown(&store, Scope::AllInboxes), [b, c, a]);
+    assert_eq!(store.unread_count(Scope::AllInboxes), 2);
+    assert_eq!(shown(&store, Scope::AllSent), [sent]);
+    assert_eq!(shown(&store, Scope::AllMail), [b, c, a, sent]);
+}
 
-    let mut no_archive =
-        MailStore::new(vec![Mailbox::new(INBOX, MailboxRole::Inbox, "Inbox")], vec![message(1, INBOX, 0)]).unwrap();
-    assert_eq!(
-        no_archive.apply(MailIntent::Archive { message: MessageId(1) }),
-        Err(StoreError::NoMailboxWithRole(MailboxRole::Archive))
-    );
-    assert_eq!(no_archive.messages_in(INBOX), &[MessageId(1)]);
+#[test]
+fn derived_mailboxes_follow_from_the_rest() {
+    let mut store = store();
+    let labelled = add(&mut store, LABELS, &[DESIGN], 300);
+    let inbox = add(&mut store, LABELS, &[L_INBOX], 200);
+    let spam = add(&mut store, LABELS, &[L_SPAM], 100);
+    let elsewhere = add(&mut store, FOLDERS, &[INBOX], 400);
+    assert_eq!(shown(&store, mailbox(L_ALL)), [labelled, inbox]);
+    apply(&mut store, Action::Flag(true), &[inbox, spam, elsewhere]);
+    assert_eq!(shown(&store, mailbox(L_STARRED)), [inbox]);
+    assert_eq!(store.unread_count(mailbox(L_STARRED)), 1);
+    // Flagged spans accounts, and leaves out what was thrown away.
+    assert_eq!(shown(&store, Scope::Flagged), [elsewhere, inbox]);
+}
+
+// Intents on folders.
+
+#[test]
+fn folders_move_a_message_from_one_to_another() {
+    let mut store = store();
+    let m = add(&mut store, FOLDERS, &[INBOX], 100);
+    apply(&mut store, Action::Archive, &[m]);
+    assert_eq!(store.message(m).unwrap().mailboxes, [ARCHIVE]);
+    assert!(shown(&store, mailbox(INBOX)).is_empty());
+    assert_eq!(store.unread_count(mailbox(INBOX)), 0);
+    assert_eq!(store.unread_count(mailbox(ARCHIVE)), 1);
+
+    apply(&mut store, Action::Trash, &[m]);
+    assert_eq!(store.message(m).unwrap().mailboxes, [TRASH]);
+    assert!(shown(&store, Scope::AllMail).is_empty());
+
+    apply(&mut store, Action::MoveToInbox, &[m]);
+    assert_eq!(shown(&store, mailbox(INBOX)), [m]);
+
+    apply(&mut store, Action::Move { to: PROJECTS, from: Some(INBOX) }, &[m]);
+    assert_eq!(store.message(m).unwrap().mailboxes, [PROJECTS]);
+
+    apply(&mut store, Action::MarkJunk, &[m]);
+    assert_eq!(store.message(m).unwrap().mailboxes, [JUNK]);
+}
+
+#[test]
+fn folders_have_no_labels() {
+    let mut store = store();
+    let m = add(&mut store, FOLDERS, &[INBOX], 100);
+    let labels = Action::Labels { add: vec![PROJECTS], remove: Vec::new() };
+    assert_eq!(store.apply(&MailIntent::one(labels, m)), Err(StoreError::NoLabels(FOLDERS)));
+}
+
+// Intents on labels.
+
+#[test]
+fn archiving_takes_the_inbox_label_off() {
+    let mut store = store();
+    let m = add(&mut store, LABELS, &[L_INBOX, DESIGN], 100);
+    apply(&mut store, Action::Archive, &[m]);
+    assert_eq!(store.message(m).unwrap().mailboxes, [DESIGN]);
+    assert_eq!(shown(&store, mailbox(DESIGN)), [m]);
+    assert_eq!(shown(&store, mailbox(L_ALL)), [m]);
+    assert!(shown(&store, mailbox(L_INBOX)).is_empty());
+}
+
+#[test]
+fn trash_and_spam_keep_labels_but_show_only_there() {
+    let mut store = store();
+    let m = add(&mut store, LABELS, &[L_INBOX, DESIGN], 100);
+    apply(&mut store, Action::Trash, &[m]);
+    assert_eq!(store.message(m).unwrap().mailboxes, [L_TRASH, DESIGN]);
+    assert_eq!(shown(&store, mailbox(L_TRASH)), [m]);
+    assert!(shown(&store, mailbox(DESIGN)).is_empty());
+    assert!(shown(&store, mailbox(L_ALL)).is_empty());
+    assert_eq!(store.unread_count(mailbox(DESIGN)), 0);
+
+    apply(&mut store, Action::MarkJunk, &[m]);
+    assert_eq!(store.message(m).unwrap().mailboxes, [L_SPAM, DESIGN]);
+
+    apply(&mut store, Action::MoveToInbox, &[m]);
+    assert_eq!(store.message(m).unwrap().mailboxes, [L_INBOX, DESIGN]);
+    assert_eq!(shown(&store, mailbox(DESIGN)), [m]);
+}
+
+#[test]
+fn moving_a_labelled_message_relabels_it() {
+    let mut store = store();
+    let m = add(&mut store, LABELS, &[L_INBOX, DESIGN], 100);
+    apply(&mut store, Action::Move { to: TRAVEL, from: Some(DESIGN) }, &[m]);
+    assert_eq!(store.message(m).unwrap().mailboxes, [TRAVEL]);
+
+    apply(&mut store, Action::Labels { add: vec![DESIGN, L_INBOX], remove: vec![TRAVEL] }, &[m]);
+    assert_eq!(store.message(m).unwrap().mailboxes, [L_INBOX, DESIGN]);
+}
+
+#[test]
+fn nothing_is_filed_where_it_cannot_be() {
+    let mut store = store();
+    let m = add(&mut store, LABELS, &[L_INBOX], 100);
+    let cases = [
+        (Action::Move { to: L_STARRED, from: None }, StoreError::Derived(L_STARRED)),
+        (Action::Move { to: INBOX, from: None }, StoreError::OtherAccount { mailbox: INBOX, message: m }),
+        (Action::Move { to: MailboxId(99), from: None }, StoreError::UnknownMailbox(MailboxId(99))),
+        (Action::Labels { add: vec![L_ALL], remove: Vec::new() }, StoreError::Derived(L_ALL)),
+    ];
+    let revision = store.revision();
+    for (action, error) in cases {
+        assert_eq!(store.apply(&MailIntent::one(action, m)), Err(error));
+    }
+    assert_eq!(store.revision(), revision);
+    assert_eq!(store.message(m).unwrap().mailboxes, [L_INBOX]);
+}
+
+#[test]
+fn a_batch_that_fails_for_one_message_changes_none() {
+    let mut store = store();
+    let m = add(&mut store, FOLDERS, &[INBOX], 100);
+    let revision = store.revision();
+    let intent = MailIntent::new(Action::Archive, [m, MessageId(99)]);
+    assert_eq!(store.apply(&intent), Err(StoreError::UnknownMessage(MessageId(99))));
+    assert_eq!(store.revision(), revision);
+    assert_eq!(store.message(m).unwrap().mailboxes, [INBOX]);
+}
+
+#[test]
+fn an_account_without_the_mailbox_asked_for_refuses() {
+    let mut store = store();
+    let bare = AccountId(3);
+    let inbox = MailboxId(31);
+    let account = Account::new(bare, Provider::Imap, "bare@example.com", "Bare");
+    store.add_account(account, vec![Mailbox::new(inbox, bare, MailboxRole::Inbox, "INBOX")]).unwrap();
+    let m = add(&mut store, bare, &[inbox], 100);
+    for (action, role) in [
+        (Action::Archive, MailboxRole::Archive),
+        (Action::Trash, MailboxRole::Trash),
+        (Action::MarkJunk, MailboxRole::Junk),
+    ] {
+        assert_eq!(
+            store.apply(&MailIntent::one(action, m)),
+            Err(StoreError::NoMailboxWithRole { account: bare, role })
+        );
+    }
+}
+
+// Undo.
+
+#[test]
+fn asking_for_what_is_already_true_changes_nothing() {
+    let mut store = store();
+    let m = add(&mut store, FOLDERS, &[ARCHIVE], 100);
+    let revision = store.revision();
+    assert!(apply(&mut store, Action::Archive, &[m]).is_empty());
+    assert!(apply(&mut store, Action::MarkRead(false), &[m]).is_empty());
+    assert_eq!(store.revision(), revision);
+}
+
+#[test]
+fn undo_takes_back_only_its_own_change() {
+    let mut store = store();
+    let m = add(&mut store, FOLDERS, &[INBOX], 100);
+    let archived = apply(&mut store, Action::Archive, &[m]);
+    assert_eq!(archived.messages().collect::<Vec<_>>(), [m]);
+    apply(&mut store, Action::Flag(true), &[m]);
+    store.undo(&archived);
+    let message = store.message(m).unwrap();
+    assert_eq!(message.mailboxes, [INBOX]);
+    assert!(message.is_flagged(), "a flag set since survives");
+
+    let read = apply(&mut store, Action::MarkRead(true), &[m]);
+    apply(&mut store, Action::Flag(false), &[m]);
+    store.undo(&read);
+    assert_eq!(store.message(m).unwrap().flags, Flags::empty());
+}
+
+#[test]
+fn undo_leaves_a_message_moved_again_where_it_is() {
+    let mut store = store();
+    let m = add(&mut store, FOLDERS, &[INBOX], 100);
+    let archived = apply(&mut store, Action::Archive, &[m]);
+    apply(&mut store, Action::Move { to: PROJECTS, from: None }, &[m]);
+    store.undo(&archived);
+    assert_eq!(store.message(m).unwrap().mailboxes, [PROJECTS]);
+}
+
+#[test]
+fn undo_of_a_batch_restores_each_message() {
+    let mut store = store();
+    let a = add(&mut store, FOLDERS, &[INBOX], 100);
+    let b = add(&mut store, LABELS, &[L_INBOX, DESIGN], 200);
+    let trashed = apply(&mut store, Action::Trash, &[a, b]);
+    assert_eq!(store.unread_count(Scope::AllInboxes), 0);
+    store.undo(&trashed);
+    assert_eq!(shown(&store, Scope::AllInboxes), [b, a]);
+    assert_eq!(store.unread_count(Scope::AllInboxes), 2);
+    assert_eq!(shown(&store, mailbox(DESIGN)), [b]);
+}
+
+#[test]
+fn deleting_forever_forgets_the_message() {
+    let mut store = store();
+    let m = add(&mut store, FOLDERS, &[TRASH], 100);
+    store.set_body(m, Body::text("bye")).unwrap();
+    assert!(apply(&mut store, Action::DeleteForever, &[m]).is_empty());
+    assert!(store.message(m).is_none());
+    assert!(store.body(m).is_none());
+    assert!(shown(&store, mailbox(TRASH)).is_empty());
+    assert_eq!(store.set_body(m, Body::default()), Err(StoreError::UnknownMessage(m)));
+}
+
+// Conversations.
+
+fn reply(
+    account: AccountId,
+    mailboxes: &[MailboxId],
+    seconds: i64,
+    subject: &str,
+    id: &str,
+    parent: &str,
+) -> NewMessage {
+    NewMessage {
+        subject: subject.to_owned(),
+        message_id: Some(id.to_owned()),
+        in_reply_to: (!parent.is_empty()).then(|| parent.to_owned()),
+        references: if parent.is_empty() { Vec::new() } else { vec![parent.to_owned()] },
+        ..new(account, mailboxes, seconds)
+    }
+}
+
+#[test]
+fn replies_join_the_conversation_they_answer() {
+    let mut store = store();
+    let first = store.ingest(reply(FOLDERS, &[INBOX], 100, "Budget", "<1@x>", "")).unwrap();
+    let second = store.ingest(reply(FOLDERS, &[SENT], 200, "Re: Budget", "<2@x>", "<1@X>")).unwrap();
+    let third =
+        store.ingest(reply(FOLDERS, &[INBOX], 300, "RE[2]: [team] Budget - revised", "<3@x>", "<2@x>")).unwrap();
+    assert_eq!(store.conversation(third), [first, second, third]);
+    assert_eq!(store.message(first).unwrap().message_id.as_deref(), Some("1@x"));
+}
+
+#[test]
+fn ids_alone_never_join_conversations_about_something_else() {
+    let mut store = store();
+    let first = store.ingest(reply(FOLDERS, &[INBOX], 100, "Budget", "<1@x>", "")).unwrap();
+    let other = store.ingest(reply(FOLDERS, &[INBOX], 200, "Lunch?", "<2@x>", "<1@x>")).unwrap();
+    assert_eq!(store.conversation(other), [other]);
+    // Nor across accounts.
+    let elsewhere = store.ingest(reply(LABELS, &[L_INBOX], 300, "Re: Budget", "<3@x>", "<1@x>")).unwrap();
+    assert_eq!(store.conversation(first), [first]);
+    assert_eq!(store.conversation(elsewhere), [elsewhere]);
+}
+
+#[test]
+fn the_providers_conversation_id_wins() {
+    let mut store = store();
+    let hinted = |seconds, subject: &str, id: &str, hint: &str| NewMessage {
+        thread_hint: Some(hint.to_owned()),
+        ..reply(LABELS, &[L_INBOX], seconds, subject, id, "")
+    };
+    let a = store.ingest(hinted(100, "Plans", "<a@x>", "t1")).unwrap();
+    let b = store.ingest(hinted(200, "Something else entirely", "<b@x>", "t1")).unwrap();
+    let c = store.ingest(hinted(300, "Plans", "<c@x>", "t2")).unwrap();
+    assert_eq!(store.conversation(a), [a, b]);
+    assert_eq!(store.conversation(c), [c]);
+}
+
+#[test]
+fn junk_cannot_slip_into_a_conversation_by_its_references() {
+    let mut store = store();
+    let real = store.ingest(reply(FOLDERS, &[INBOX], 100, "Invoice", "<1@x>", "")).unwrap();
+    let forged = store.ingest(reply(FOLDERS, &[JUNK], 200, "Re: Invoice", "<2@x>", "<1@x>")).unwrap();
+    assert_eq!(store.conversation(real), [real]);
+    assert_eq!(store.conversation(forged), [forged]);
+}
+
+#[test]
+fn a_reply_that_arrives_first_waits_for_its_parent() {
+    let mut store = store();
+    let child = store.ingest(reply(FOLDERS, &[INBOX], 200, "Re: Plan", "<2@x>", "<1@x>")).unwrap();
+    let other_half = store.ingest(reply(FOLDERS, &[INBOX], 300, "Re: Plan", "<3@x>", "<0@x>")).unwrap();
+    let parent =
+        NewMessage { references: vec!["<0@x>".to_owned()], ..reply(FOLDERS, &[INBOX], 100, "Plan", "<1@x>", "<0@x>") };
+    let parent = store.ingest(parent).unwrap();
+    assert_eq!(store.conversation(child), [parent, child, other_half]);
+    let thread = store.message(child).unwrap().thread;
+    assert!([parent, other_half].iter().all(|m| store.message(*m).unwrap().thread == thread));
+}
+
+#[test]
+fn a_conversation_leaves_out_what_was_thrown_away() {
+    let mut store = store();
+    let first = store.ingest(reply(FOLDERS, &[INBOX], 100, "Budget", "<1@x>", "")).unwrap();
+    let second = store.ingest(reply(FOLDERS, &[INBOX], 200, "Re: Budget", "<2@x>", "<1@x>")).unwrap();
+    apply(&mut store, Action::Trash, &[first]);
+    assert_eq!(store.conversation(second), [second]);
+    // Opened from Trash, the message itself still shows.
+    assert_eq!(store.conversation(first), [first, second]);
+    apply(&mut store, Action::DeleteForever, &[first]);
+    assert_eq!(store.thread_members(store.message(second).unwrap().thread), [second]);
+}
+
+#[test]
+fn subjects_reduce_to_what_names_the_conversation() {
+    for (subject, base) in [
+        ("Re: Fwd: Budget", "budget"),
+        ("RE[2]: [ore-dev]  Budget\tplan", "budget plan"),
+        ("AW: Antw: SV: tr: Termin", "termin"),
+        ("Re (3): no", "re (3): no"),
+        ("Réponse: hello", "réponse: hello"),
+        ("Re:", ""),
+        ("ไม่มี prefix", "ไม่มี prefix"),
+    ] {
+        assert_eq!(base_subject(subject), base, "{subject:?}");
+    }
+    assert_eq!(normalize_message_id(" <ABC@Example.COM> "), "abc@example.com");
+}
+
+// Search.
+
+#[test]
+fn search_looks_in_the_scope_or_where_in_says() {
+    let mut store = store();
+    let inbox = store.ingest(NewMessage { subject: "Budget".to_owned(), ..new(FOLDERS, &[INBOX], 100) }).unwrap();
+    let trashed = store.ingest(NewMessage { subject: "Budget".to_owned(), ..new(FOLDERS, &[TRASH], 200) }).unwrap();
+    let work = store.ingest(NewMessage { subject: "Budget".to_owned(), ..new(LABELS, &[L_INBOX], 300) }).unwrap();
+    let both =
+        store.ingest(NewMessage { subject: "Budget".to_owned(), ..new(LABELS, &[L_SPAM, L_TRASH], 50) }).unwrap();
+    let now = at(1_000);
+    let search = |input: &str, scope| store.search(&SearchQuery::parse(input), scope, now, &TimeZone::UTC);
+    assert_eq!(search("budget", mailbox(INBOX)), [inbox]);
+    assert_eq!(search("budget", Scope::AllMail), [work, inbox]);
+    assert_eq!(search("budget in:inbox", mailbox(TRASH)), [work, inbox]);
+    assert_eq!(search("budget in:anywhere", mailbox(INBOX)), [work, trashed, inbox, both]);
+    store.set_body(inbox, Body::text("the quarterly numbers")).unwrap();
+    let search = |input: &str, scope| store.search(&SearchQuery::parse(input), scope, now, &TimeZone::UTC);
+    assert_eq!(search("quarterly", Scope::AllInboxes), [inbox]);
 }

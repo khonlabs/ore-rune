@@ -1,0 +1,266 @@
+use jiff::civil::date;
+use jiff::tz::TimeZone;
+
+use super::*;
+use crate::{AccountId, Address, Attachment, Body, Flags, Message, MessageId, ThreadId};
+
+fn term(value: &str) -> Term {
+    Term::new(value, Field::Any)
+}
+
+fn excluded(value: &str, field: Field) -> Term {
+    Term { negated: true, ..Term::new(value, field) }
+}
+
+fn phrase(value: &str, field: Field) -> Term {
+    Term { phrase: true, ..Term::new(value, field) }
+}
+
+fn clauses(input: &str) -> Vec<Vec<Term>> {
+    SearchQuery::parse(input).clauses
+}
+
+#[test]
+fn free_text_is_one_group_per_word() {
+    let query = SearchQuery::parse("quarterly  report");
+    assert_eq!(query.clauses, [[term("quarterly")], [term("report")]]);
+    assert!(!query.has_filters());
+}
+
+#[test]
+fn quotes_keep_a_phrase_together() {
+    assert_eq!(clauses(r#"say "hi there""#), [[term("say")], [phrase("hi there", Field::Any)]]);
+    // An unclosed quote runs to the end, as it does mid-typing.
+    assert_eq!(clauses(r#""hi the"#), [[phrase("hi the", Field::Any)]]);
+}
+
+#[test]
+fn fields_take_words_or_quoted_phrases() {
+    assert_eq!(
+        clauses(r#"from:ploy to:"Team Ore" cc:me@x.com subject:budget filename:pdf"#),
+        [
+            [Term::new("ploy", Field::From)],
+            [phrase("Team Ore", Field::To)],
+            [Term::new("me@x.com", Field::Cc)],
+            [Term::new("budget", Field::Subject)],
+            [Term::new("pdf", Field::Filename)],
+        ]
+    );
+}
+
+#[test]
+fn a_leading_dash_excludes() {
+    let query = SearchQuery::parse("invoice -newsletter -from:noreply -is:unread e-mail");
+    assert_eq!(
+        query.clauses,
+        [[term("invoice")], [excluded("newsletter", Field::Any)], [excluded("noreply", Field::From)], [term("e-mail")],]
+    );
+    assert_eq!(query.unread, Some(false));
+}
+
+#[test]
+fn or_joins_the_terms_beside_it() {
+    assert_eq!(clauses("a b OR c d"), vec![vec![term("a")], vec![term("b"), term("c")], vec![term("d")]]);
+    assert_eq!(clauses("from:ploy OR from:mint"), [[Term::new("ploy", Field::From), Term::new("mint", Field::From)]]);
+    // Lower case is a word; an OR with nothing before it, or before an excluded term, joins nothing.
+    assert_eq!(clauses("this or that").len(), 3);
+    assert_eq!(clauses("OR plan"), [[term("plan")]]);
+    assert_eq!(clauses("a OR -b"), [[term("a")], [excluded("b", Field::Any)]]);
+}
+
+#[test]
+fn filters_set_flags_and_place() {
+    let query = SearchQuery::parse("has:attachment is:starred is:read in:sent");
+    assert!(query.clauses.is_empty());
+    assert_eq!(query.attachment, Some(true));
+    assert_eq!(query.flagged, Some(true));
+    assert_eq!(query.unread, Some(false));
+    assert_eq!(query.location, Some(Location::Role(MailboxRole::Sent)));
+    assert_eq!(SearchQuery::parse("-has:attachment").attachment, Some(false));
+    assert_eq!(SearchQuery::parse("in:spam").location, Some(Location::Role(MailboxRole::Junk)));
+    assert_eq!(SearchQuery::parse("in:anywhere").location, Some(Location::Anywhere));
+    assert_eq!(SearchQuery::parse("is:unflagged").flagged, Some(false));
+}
+
+#[test]
+fn dates_keep_what_was_typed() {
+    let query = SearchQuery::parse("after:2024/01/31 before:2024-3-1");
+    assert_eq!(query.after, Some(DateBound::Day(date(2024, 1, 31))));
+    assert_eq!(query.before, Some(DateBound::Day(date(2024, 3, 1))));
+    let relative = SearchQuery::parse("newer_than:3d older_than:1y");
+    assert_eq!(relative.after, Some(DateBound::Ago(3, Unit::Day)));
+    assert_eq!(relative.before, Some(DateBound::Ago(1, Unit::Year)));
+    // The same text is the same query whenever it is parsed: relative dates resolve when it runs.
+    assert_eq!(SearchQuery::parse("newer_than:2m"), SearchQuery::parse("newer_than:2m"));
+}
+
+#[test]
+fn date_bounds_resolve_in_the_time_zone() {
+    // Bangkok keeps UTC+7 all year.
+    let bangkok = TimeZone::fixed(jiff::tz::offset(7));
+    let now = date(2026, 10, 24).at(15, 0, 0, 0).to_zoned(bangkok.clone()).unwrap().timestamp();
+    // 2024-01-31 00:00 in Bangkok (UTC+7).
+    assert_eq!(
+        DateBound::Day(date(2024, 1, 31)).resolve(now, &bangkok),
+        Some(Timestamp::from_second(1_706_634_000).unwrap())
+    );
+    let three_days_ago = date(2026, 10, 21).at(15, 0, 0, 0).to_zoned(bangkok.clone()).unwrap().timestamp();
+    assert_eq!(DateBound::Ago(3, Unit::Day).resolve(now, &bangkok), Some(three_days_ago));
+}
+
+#[test]
+fn buddhist_era_years_are_read() {
+    assert_eq!(SearchQuery::parse("after:2567/10/01").after, Some(DateBound::Day(date(2024, 10, 1))));
+    assert_eq!(SearchQuery::parse("before:2568-1-31").before, Some(DateBound::Day(date(2025, 1, 31))));
+    assert_eq!(SearchQuery::parse("after:2399/1/1").after, Some(DateBound::Day(date(2399, 1, 1))));
+}
+
+#[test]
+fn operators_still_being_typed_set_nothing() {
+    for input in ["from:", "before:2024/0", "before:2024/2/30", "in:", "is:", "-", "  ", "newer_than:d"] {
+        assert!(SearchQuery::parse(input).is_empty(), "{input:?}");
+    }
+}
+
+#[test]
+fn unknown_operators_are_text() {
+    for input in ["re:budget", "10:30", "in:somewhere", "is:fun"] {
+        assert_eq!(clauses(input), [[term(input)]]);
+    }
+}
+
+#[test]
+fn a_server_is_asked_once_the_query_says_enough() {
+    assert!(!SearchQuery::parse("in").is_specific_enough_for_server());
+    assert!(!SearchQuery::parse("ab -xyz").is_specific_enough_for_server());
+    assert!(SearchQuery::parse("inv").is_specific_enough_for_server());
+    assert!(SearchQuery::parse("ประชุม").is_specific_enough_for_server());
+    assert!(SearchQuery::parse("is:unread").is_specific_enough_for_server());
+    assert!(!SearchQuery::parse("ab is:unread").is_specific_enough_for_server());
+}
+
+#[test]
+fn shown_words_are_the_positive_terms_of_a_field() {
+    let query = SearchQuery::parse(r#"from:ploy budget -draft "next week" subject:q4 a"#);
+    assert_eq!(query.shown_words(Field::From), ["ploy", "budget", "next week"]);
+    assert_eq!(query.shown_words(Field::Subject), ["budget", "next week", "q4"]);
+}
+
+#[test]
+fn folding_ignores_case_accents_and_spacing_but_keeps_thai_marks() {
+    assert_eq!(fold("Café  CRÈME\n brûlée"), "cafe creme brulee");
+    assert_eq!(fold("ที่นี่"), "ที่นี่");
+    assert_ne!(fold("ที่"), fold("ที"));
+}
+
+#[test]
+fn words_match_from_where_they_start() {
+    let words = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    let text = "Plans for the explanation";
+    assert_eq!(word_ranges(&words(&["plan"]), text), vec![0..4]);
+    // Ranges are of the original text, accents and all.
+    let text = "Le café crème";
+    assert_eq!(&text[word_ranges(&words(&["creme"]), text)[0].clone()], "crème");
+    // Thai matches inside words; overlapping matches merge.
+    let text = "การประชุมทีม";
+    let ranges = word_ranges(&words(&["ประชุม", "ชุมทีม"]), text);
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(&text[ranges[0].clone()], "ประชุมทีม");
+}
+
+fn message() -> Message {
+    Message {
+        id: MessageId(1),
+        account: AccountId(1),
+        thread: ThreadId(1),
+        mailboxes: Vec::new(),
+        from: Address::new("Ploy Srisuk", "ploy@ore.example"),
+        to: vec![Address::new("Nok", "nok@ore.example")],
+        cc: vec![Address::new("Mika", "mika@ore.example")],
+        bcc: Vec::new(),
+        reply_to: Vec::new(),
+        subject: "Q4 budget, revised".to_owned(),
+        preview: "Numbers for the planning meeting".to_owned(),
+        received: Timestamp::from_second(1_796_428_800).unwrap(),
+        flags: Flags::SEEN,
+        message_id: None,
+        in_reply_to: None,
+        references: Vec::new(),
+        attachments: vec![Attachment {
+            name: "Budget-Q4.xlsx".to_owned(),
+            mime_type: "application/vnd.ms-excel".to_owned(),
+            ..Attachment::default()
+        }],
+    }
+}
+
+fn finds(input: &str, message: &Message, body: Option<&Body>) -> bool {
+    let now = Timestamp::from_second(1_796_428_800 + 3_600).unwrap();
+    SearchQuery::parse(input).matcher(now, &TimeZone::UTC).matches(message, body)
+}
+
+#[test]
+fn terms_match_their_fields() {
+    let m = message();
+    for input in [
+        "budget",
+        "BUDG",
+        "from:ploy",
+        "from:ore.example",
+        "to:mika",
+        "cc:mika",
+        "subject:q4",
+        "filename:q4.xls",
+        "plann",
+        r#""q4 budget""#,
+        "nok@ore.example",
+    ] {
+        assert!(finds(input, &m, None), "{input:?} should find it");
+    }
+    for input in ["udget", "from:nok", "cc:nok", "subject:planning", "filename:pdf", r#""budget q4""#, "meeting2"] {
+        assert!(!finds(input, &m, None), "{input:?} should not find it");
+    }
+}
+
+#[test]
+fn groups_and_exclusions_combine() {
+    let m = message();
+    assert!(finds("budget OR invoice", &m, None));
+    assert!(!finds("budget invoice", &m, None));
+    assert!(!finds("budget -revised", &m, None));
+    // An excluded word stands for itself: leaving out "plan" keeps "planning".
+    assert!(finds("budget -plan", &m, None));
+    assert!(!finds("-filename:xlsx", &m, None));
+}
+
+#[test]
+fn a_one_letter_word_beside_longer_ones_is_still_being_typed() {
+    let m = message();
+    assert!(finds("budget z", &m, None));
+    assert!(!finds("z", &m, None));
+    assert!(finds("q4 budget", &m, None));
+}
+
+#[test]
+fn the_body_is_searched_once_fetched() {
+    let m = message();
+    assert!(!finds("spreadsheet", &m, None));
+    assert!(finds("spreadsheet", &m, Some(&Body::text("The spreadsheet is attached."))));
+    assert!(finds("ประชุม", &m, Some(&Body::text("สรุปการประชุมงบประมาณ"))));
+}
+
+#[test]
+fn filters_narrow_by_flags_files_and_dates() {
+    let mut m = message();
+    assert!(finds("is:read has:attachment", &m, None));
+    assert!(!finds("is:unread", &m, None));
+    assert!(!finds("is:flagged", &m, None));
+    m.flags = Flags::FLAGGED;
+    assert!(finds("is:unread is:starred", &m, None));
+    assert!(finds("after:2026/12/05 before:2026/12/06", &m, None));
+    assert!(!finds("before:2026/12/05", &m, None));
+    assert!(finds("newer_than:1d", &m, None));
+    assert!(!finds("older_than:1d", &m, None));
+    m.attachments.clear();
+    assert!(finds("-has:attachment", &m, None));
+}

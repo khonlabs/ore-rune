@@ -4,14 +4,26 @@
 
 #![forbid(unsafe_code)]
 
+mod account;
+mod address;
+mod body;
 pub mod fixture;
+mod ids;
 mod intent;
 mod mailbox;
 mod message;
+mod scope;
+pub mod search;
 mod store;
 
-pub use intent::MailIntent;
+pub use account::{Account, Organization, Provider, SenderAlias};
+pub use address::Address;
+pub use body::Body;
+pub use ids::{AccountId, MailboxId, MessageId, ThreadId};
+pub use intent::{Action, MailIntent};
 pub use jiff::Timestamp;
-pub use mailbox::{Mailbox, MailboxId, MailboxRole};
-pub use message::{Address, Message, MessageId};
-pub use store::{MailStore, StoreError};
+pub use mailbox::{Mailbox, MailboxRole};
+pub use message::{Attachment, Flags, Message, NewMessage, display_subject};
+pub use scope::Scope;
+pub use search::{Location, SearchQuery};
+pub use store::{MailStore, StoreError, Undo, base_subject, normalize_message_id};

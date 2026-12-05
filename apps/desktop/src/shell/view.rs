@@ -32,7 +32,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         main = main.child(notice_bar(notice, scheme));
     }
 
-    let title = s.selection.mailbox.and_then(|id| s.store.mailbox(id)).map_or("Ore", |m| m.name.as_str());
+    let title = s.store.title(s.selection.scope);
     let toolbar = Toolbar::new().title(title).trailing(reader::actions(s, scheme));
 
     SplitView::new(main)

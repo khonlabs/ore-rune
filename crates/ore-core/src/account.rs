@@ -1,0 +1,146 @@
+use crate::address::same_email;
+use crate::{AccountId, Address};
+
+/// Where an account's mail lives. The UI shows the provider's name and mark; behaviour keys off
+/// [`Organization`] and mailbox roles, never off which provider it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Provider {
+    /// The built-in sample account, for trying Ore without signing in.
+    Demo,
+    /// iCloud Mail, over IMAP and SMTP with an app-specific password.
+    Icloud,
+    /// Any other IMAP and SMTP server.
+    Imap,
+    /// Gmail and Google Workspace, over the Gmail API.
+    Gmail,
+    /// Outlook.com and Microsoft 365, over Microsoft Graph.
+    Microsoft,
+}
+
+impl Provider {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Demo => "Demo",
+            Self::Icloud => "iCloud",
+            Self::Imap => "IMAP",
+            Self::Gmail => "Gmail",
+            Self::Microsoft => "Outlook",
+        }
+    }
+}
+
+/// How an account files mail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Organization {
+    /// Each message lives in exactly one folder (IMAP, Microsoft Graph). Archiving moves it.
+    #[default]
+    Folders,
+    /// A message carries any number of labels (Gmail). Archiving takes the Inbox label off; the
+    /// message stays in All Mail.
+    Labels,
+}
+
+/// An address an account may send from besides its own: a Gmail "send as" alias, an iCloud+
+/// custom domain, or a shared mailbox.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SenderAlias {
+    pub email: String,
+    /// The sender name for this address; empty sends under the account's display name.
+    pub name: String,
+    /// Where replies to mail sent from this address go; empty adds no Reply-To.
+    pub reply_to: String,
+    /// False for someone else's mailbox the person may send from (a shared support@): mail to it
+    /// isn't mail to them, so Reply All keeps it.
+    pub is_own: bool,
+}
+
+impl SenderAlias {
+    pub fn new(email: impl Into<String>) -> Self {
+        Self { email: email.into(), name: String::new(), reply_to: String::new(), is_own: true }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    pub id: AccountId,
+    pub provider: Provider,
+    pub organization: Organization,
+    pub email: String,
+    /// The sender name recipients see in From.
+    pub display_name: String,
+    /// What the person calls this account ("Work"); empty when they haven't named it.
+    pub nickname: String,
+    pub aliases: Vec<SenderAlias>,
+    /// Plain text the composer puts under new messages from this account; empty for none.
+    pub signature: String,
+}
+
+impl Account {
+    pub fn new(id: AccountId, provider: Provider, email: impl Into<String>, display_name: impl Into<String>) -> Self {
+        Self {
+            id,
+            provider,
+            organization: Organization::default(),
+            email: email.into(),
+            display_name: display_name.into(),
+            nickname: String::new(),
+            aliases: Vec::new(),
+            signature: String::new(),
+        }
+    }
+
+    pub fn with_organization(mut self, organization: Organization) -> Self {
+        self.organization = organization;
+        self
+    }
+
+    /// The account's own address, under its display name.
+    pub fn address(&self) -> Address {
+        Address::new(self.display_name.clone(), self.email.clone())
+    }
+
+    /// The name Ore shows for the account: its nickname, else the address.
+    pub fn title(&self) -> &str {
+        let nickname = self.nickname.trim();
+        if nickname.is_empty() { &self.email } else { nickname }
+    }
+
+    /// Whether `email` is the person themself: the account's address or an alias that counts as
+    /// theirs. Reply All leaves these out.
+    pub fn owns(&self, email: &str) -> bool {
+        same_email(&self.email, email) || self.aliases.iter().any(|a| a.is_own && same_email(&a.email, email))
+    }
+
+    /// Whether the account can send from `email`: its own address or any alias.
+    pub fn can_send_from(&self, email: &str) -> bool {
+        same_email(&self.email, email) || self.aliases.iter().any(|a| same_email(&a.email, email))
+    }
+
+    /// Every address the account sends from, its own first, each under the name it goes out with.
+    pub fn senders(&self) -> Vec<Address> {
+        std::iter::once(self.address()).chain(self.aliases.iter().map(|a| self.alias_address(a))).collect()
+    }
+
+    /// The From for mail sent from `email`: that alias, or the account's own address when the
+    /// account doesn't send from it (an alias removed since a draft was saved).
+    pub fn sender(&self, email: &str) -> Address {
+        self.aliases
+            .iter()
+            .find(|a| same_email(&a.email, email))
+            .map_or_else(|| self.address(), |a| self.alias_address(a))
+    }
+
+    /// Who to answer as when a message went to `recipients`: the first of them the account can
+    /// send from, else the account's own address.
+    pub fn reply_sender(&self, recipients: &[Address]) -> Address {
+        recipients
+            .iter()
+            .find(|r| self.can_send_from(&r.email))
+            .map_or_else(|| self.address(), |r| self.sender(&r.email))
+    }
+
+    fn alias_address(&self, alias: &SenderAlias) -> Address {
+        let name = if alias.name.trim().is_empty() { &self.display_name } else { &alias.name };
+        Address::new(name.clone(), alias.email.clone())
+    }
+}

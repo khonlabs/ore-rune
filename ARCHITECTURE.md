@@ -8,8 +8,8 @@ Rust 2024 · [Rune](https://github.com/anomalyco/rune) (GPU UI, pin `dev` rev) �
 ## หลักการ
 
 1. **Local-first** — UI อ่านเมลจาก `MailStore` เท่านั้น ไม่เรียก network ตรง
-2. **UI ส่ง intent ไม่ใช่ mechanics** — `MailIntent::Archive` → store หา mailbox ที่ role เป็น `Archive` เอง
-   (ไม่ว่าจะชื่อ "Archive" หรือ "All Mail")
+2. **UI ส่ง intent ไม่ใช่ mechanics** — `MailIntent::one(Action::Archive, id)` → store ตัดสินเองตาม account:
+   folder ย้ายไป mailbox ที่ role เป็น `Archive` (ไม่ว่าชื่ออะไร), label เอา label Inbox ออก
 3. **Role-driven ไม่ใช่ name-driven** — พฤติกรรมผูกกับ `MailboxRole` ไม่ใช่ชื่อ mailbox
 4. **Feature ไม่รู้จักกัน** — แต่ละ feature ประกาศ `*Host` trait ของตัวเอง; app เป็นที่เดียวที่ทุก feature มาเจอกัน
 5. **ชั้น dependency ชี้ลงอย่างเดียว** — บังคับด้วย `scripts/arch-check.sh`
@@ -27,11 +27,12 @@ ore-rune/
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost for App
 │           └── shell/      view.rs (SplitView: sidebar | list | reader) · keys.rs (คีย์ทั้งหน้าต่าง)
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
-│   ├── sidebar/            ore-feature-sidebar: รายการ mailbox + unread badge
-│   ├── message-list/       ore-feature-message-list: virtual rows, step(±1)
-│   └── reader/             ore-feature-reader: header + body + actions (Archive, Read, Flag)
+│   ├── sidebar/            ore-feature-sidebar: unified scopes + mailbox ต่อ account + unread badge
+│   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope+revision), step(±1)
+│   └── reader/             ore-feature-reader: conversation + actions (Archive/Trash, Read, Flag)
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
-│   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Mailbox, Message, MailIntent, MailStore, fixture
+│   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account, Mailbox, Message, Scope, MailIntent,
+│   │                       MailStore (index, threads, apply/undo, search), SearchQuery, fixture
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, icons, format, widgets
 └── scripts/arch-check.sh   guardrails
 ```
@@ -53,14 +54,14 @@ feature ทุกตัวหน้าตาเดียวกัน:
 ```rust
 pub trait SidebarHost: 'static {               // สิ่งที่ feature ต้องการจาก app — เท่านั้น
     fn store(&self) -> &MailStore;
-    fn selected_mailbox(&self) -> Option<MailboxId>;
-    fn select_mailbox(&mut self, mailbox: MailboxId, tx: &mut Tx);
+    fn selected_scope(&self) -> Scope;
+    fn select_scope(&mut self, scope: Scope, tx: &mut Tx);
 }
 
 pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme) -> El   // generic เฉพาะที่ขอบ callback ของ El
 ```
 
-- handler ใน view เป็น `move |host: &mut H, tx| host.select_mailbox(id, tx)` — feature ไม่รู้ว่า `H` คือ `App`
+- handler ใน view เป็น `move |host: &mut H, tx| host.select_scope(scope, tx)` — feature ไม่รู้ว่า `H` คือ `App`
 - state ที่เป็นของ feature เอง (เมื่อมี) อยู่ใน struct ของ feature แล้ว host trait คืน `&FooState` / `&mut FooState`
 - **พฤติกรรมที่มี mode/phase** (drag, request/retry, compose/send, sync) ต้องเป็น state machine ชัด ๆ:
   `enum State` ที่แต่ละ variant ถือเฉพาะข้อมูลที่ valid + `fn step(&mut State, Event) -> Effects` ที่คืน effect
@@ -77,9 +78,12 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme) -> El   // generic เฉ
 ## Data flow
 
 **อ่าน:** `MailStore` → `*Host::store()` → `view` (ทุก frame ที่ state เปลี่ยน; idle window ไม่วาดอะไร)
+- สิ่งที่ต้องรวมจากหลาย list (All Inboxes, All Mail) คำนวณครั้งเดียวต่อ `MailStore::revision()` ผ่าน `rune::Derived`
+  (`message_list::rows`) ไม่ใช่ทุกแถว
 
-**เขียน:** ปุ่ม/คีย์ → `MailIntent` → `ReaderHost::apply` → `App::perform` → `MailStore::apply`
-- `perform` ดูแล selection: ถ้าเมลที่เปิดอยู่ออกจาก mailbox ที่เปิด (archive) จะเปิดเมลที่เลื่อนขึ้นมาแทนที่แถวนั้น
+**เขียน:** ปุ่ม/คีย์ → `MailIntent` → `ReaderHost::apply` → `App::perform` → `MailStore::apply` → `Undo`
+- `perform` ดูแล selection: ถ้าเมลที่เปิดอยู่ออกจาก list ที่เปิด (archive) จะเปิดเมลที่เลื่อนขึ้นมาแทนที่แถวนั้น
+- `Undo` ล่าสุดเก็บไว้ให้ ⌘Z; การ mark read เพราะเปิดอ่านไม่นับเป็นการกระทำที่ต้อง undo
 - error จาก store ไม่ panic: กลายเป็น `App::notice` แสดงแถบล่างจน dismiss
 
 **ต่อไป (providers):** sync worker นอก UI thread (`rune::task::serve`) → `ChangeSet` → `MailStore::apply` →

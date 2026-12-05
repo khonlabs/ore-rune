@@ -1,4 +1,6 @@
-use ore_core::{MailIntent, MailStore, MailboxId, MailboxRole, MessageId, StoreError, fixture};
+use ore_core::{Action, MailIntent, MailStore, MessageId, Scope, StoreError, Undo, fixture};
+use ore_feature_message_list::{self as message_list, MessageList};
+use ore_feature_reader::Reader;
 use ore_ui::Theme;
 use rune_kit::shell::PaneState;
 
@@ -7,6 +9,10 @@ pub struct App {
     pub(crate) theme: Theme,
     pub(crate) store: MailStore,
     pub(crate) selection: Selection,
+    pub(crate) message_list: MessageList,
+    pub(crate) reader: Reader,
+    /// What takes back the last change the person made, until they make another.
+    pub(crate) undo: Option<Undo>,
     /// The last thing that went wrong, shown until the person dismisses it.
     pub(crate) notice: Option<String>,
     pub(crate) sidebar: PaneState,
@@ -14,10 +20,10 @@ pub struct App {
     pub(crate) list_ratio: f32,
 }
 
-/// What is open. A selected message always lives in the selected mailbox.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What is open: a scope in the sidebar, and maybe one of its messages in the reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Selection {
-    pub(crate) mailbox: Option<MailboxId>,
+    pub(crate) scope: Scope,
     pub(crate) message: Option<MessageId>,
 }
 
@@ -25,68 +31,90 @@ pub(crate) struct Selection {
 pub(crate) type Scene = (&'static str, fn(&mut App));
 
 /// `--snap out.png --scene reading` renders the window in that state.
-pub(crate) const SCENES: &[Scene] =
-    &[("reading", |s: &mut App| s.open_message(MessageId(1))), ("empty", |s: &mut App| s.open_mailbox(fixture::TRASH))];
+pub(crate) const SCENES: &[Scene] = &[
+    ("reading", |s: &mut App| {
+        if let Some(first) = message_list::rows(s).first().copied() {
+            s.open_message(first);
+        }
+    }),
+    ("empty", |s: &mut App| s.open_scope(Scope::Mailbox(fixture::WORK_TRASH))),
+];
 
 impl App {
-    /// Until accounts exist, Ore opens on the demo mailboxes with the inbox open.
+    /// Until accounts exist, Ore opens on the demo accounts with All Inboxes open.
     pub fn new() -> Self {
-        let store = fixture::demo();
-        let inbox = store.mailbox_with_role(MailboxRole::Inbox).map(|m| m.id);
         Self {
             theme: Theme::ore(),
-            store,
-            selection: Selection { mailbox: inbox, message: None },
+            store: fixture::demo(),
+            selection: Selection { scope: Scope::AllInboxes, message: None },
+            message_list: MessageList::default(),
+            reader: Reader::default(),
+            undo: None,
             notice: None,
             sidebar: PaneState::new(240.0).range(184.0, 360.0),
             list_ratio: 0.4,
         }
     }
 
-    pub(crate) fn open_mailbox(&mut self, mailbox: MailboxId) {
-        if self.selection.mailbox != Some(mailbox) {
-            self.selection = Selection { mailbox: Some(mailbox), message: None };
+    pub(crate) fn open_scope(&mut self, scope: Scope) {
+        if self.selection.scope != scope {
+            self.selection = Selection { scope, message: None };
         }
     }
 
-    /// Opens `message` in its mailbox and marks it read, as reading it does.
+    /// Opens `message` in the reader and marks it read, as reading it does. Being read by being
+    /// opened is not a change of the person's to undo: ⌘Z still takes back what they last did.
     pub(crate) fn open_message(&mut self, message: MessageId) {
         let Some(m) = self.store.message(message) else {
             return self.report(StoreError::UnknownMessage(message));
         };
-        let unread = !m.read;
-        self.selection = Selection { mailbox: Some(m.mailbox), message: Some(message) };
-        if unread {
-            self.perform(MailIntent::SetRead { message, read: true });
+        let unread = !m.is_read();
+        self.selection.message = Some(message);
+        if unread && let Err(err) = self.store.apply(&MailIntent::one(Action::MarkRead(true), message)) {
+            self.report(err);
         }
     }
 
-    /// Carries out `intent`. When it takes the open message out of the open mailbox (archiving
-    /// it), the message that slides into its row opens next, as in every mail app.
+    /// Carries out `intent`, keeping what undoes it. When it takes the open message out of the
+    /// open list (archiving it), the message that slides into its row opens next, as in every
+    /// mail app.
     pub(crate) fn perform(&mut self, intent: MailIntent) {
-        let neighbour = self.selection.message.and_then(|m| self.neighbour(m));
-        if let Err(err) = self.store.apply(intent) {
-            return self.report(err);
+        let neighbour = self.selection.message.and_then(|m| message_list::neighbour(self, m));
+        match self.store.apply(&intent) {
+            Ok(undo) if !undo.is_empty() => self.undo = Some(undo),
+            Ok(_) => {}
+            Err(err) => return self.report(err),
         }
-        if let (Some(mailbox), Some(message)) = (self.selection.mailbox, self.selection.message)
-            && !self.store.messages_in(mailbox).contains(&message)
+        self.follow_list(neighbour);
+    }
+
+    /// Takes back the last change, if there is one to take back.
+    pub(crate) fn undo(&mut self) -> bool {
+        let Some(undo) = self.undo.take() else { return false };
+        self.store.undo(&undo);
+        // The message the change took away is back: it opens again where it was.
+        if let Some(message) = undo.messages().next()
+            && message_list::rows(self).contains(&message)
         {
-            self.selection.message = None;
-            if let Some(next) = neighbour {
-                self.open_message(next);
-            }
+            self.selection.message = Some(message);
         }
+        true
     }
 
     pub(crate) fn dismiss_notice(&mut self) {
         self.notice = None;
     }
 
-    /// The message below `message` in the open mailbox, or above it when it is the last.
-    fn neighbour(&self, message: MessageId) -> Option<MessageId> {
-        let ids = self.store.messages_in(self.selection.mailbox?);
-        let i = ids.iter().position(|m| *m == message)?;
-        ids.get(i + 1).or_else(|| ids.get(i.checked_sub(1)?)).copied()
+    /// After a change, closes the open message if it left the list, opening `neighbour` instead.
+    fn follow_list(&mut self, neighbour: Option<MessageId>) {
+        let Some(message) = self.selection.message else { return };
+        if message_list::rows(self).contains(&message) {
+            return;
+        }
+        self.selection.message = None;
+        if let Some(next) = neighbour {
+            self.open_message(next);
+        }
     }
 
     fn report(&mut self, err: StoreError) {

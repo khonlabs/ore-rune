@@ -1,39 +1,152 @@
 use jiff::Timestamp;
 
-use crate::MailboxId;
+use crate::{AccountId, Address, MailboxId, MessageId, ThreadId};
 
-/// Stable identity of a message within one store.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MessageId(pub u64);
+/// A message's state flags, as IMAP and every other provider keep them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Flags(u8);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Address {
-    /// The display name, empty when the sender gave none.
+impl Flags {
+    pub const SEEN: Flags = Flags(1);
+    pub const FLAGGED: Flags = Flags(1 << 1);
+    pub const ANSWERED: Flags = Flags(1 << 2);
+    pub const FORWARDED: Flags = Flags(1 << 3);
+    pub const DRAFT: Flags = Flags(1 << 4);
+
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
+    pub const fn contains(self, other: Flags) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub const fn union(self, other: Flags) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// These flags with `flag` set to `on`.
+    pub const fn with(self, flag: Flags, on: bool) -> Self {
+        if on { Self(self.0 | flag.0) } else { Self(self.0 & !flag.0) }
+    }
+
+    /// The raw bits, for storage.
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self(bits & 0b1_1111)
+    }
+}
+
+impl std::ops::BitOr for Flags {
+    type Output = Flags;
+
+    fn bitor(self, rhs: Flags) -> Flags {
+        self.union(rhs)
+    }
+}
+
+/// A file or inline image carried by a message: what the reader lists and the composer forwards.
+/// The bytes stay with the body, fetched when opened.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Attachment {
+    /// The part's place in the message's MIME tree, e.g. `1.2`: stable for the message.
+    pub part: String,
+    /// The file name, cleaned for showing and saving; may be empty.
     pub name: String,
-    pub email: String,
+    pub mime_type: String,
+    /// Decoded size in bytes, exact or estimated.
+    pub size: u64,
+    /// For an inline part an HTML body shows with `cid:`.
+    pub content_id: Option<String>,
+    /// Shown in the body rather than listed as a file.
+    pub inline: bool,
 }
 
-impl Address {
-    pub fn new(name: impl Into<String>, email: impl Into<String>) -> Self {
-        Self { name: name.into(), email: email.into() }
-    }
-
-    /// The name people recognise: the display name, or the address when there is none.
-    pub fn display_name(&self) -> &str {
-        if self.name.trim().is_empty() { &self.email } else { &self.name }
-    }
-}
-
+/// Everything the list and the reader's header need about one message. Its body is kept apart and
+/// read when the message is opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     pub id: MessageId,
-    pub mailbox: MailboxId,
+    pub account: AccountId,
+    pub thread: ThreadId,
+    /// Where it is filed: one folder, or any number of labels. Never a mailbox whose role
+    /// [`is_derived`](crate::MailboxRole::is_derived). Sorted, without repeats.
+    pub mailboxes: Vec<MailboxId>,
     pub from: Address,
+    pub to: Vec<Address>,
+    pub cc: Vec<Address>,
+    /// Known for mail sent from here (Sent, Drafts) only.
+    pub bcc: Vec<Address>,
+    pub reply_to: Vec<Address>,
     pub subject: String,
-    /// The first line or so of the body, as list rows show it.
+    /// The start of the body on one line, as list rows show it.
     pub preview: String,
-    pub body: String,
     pub received: Timestamp,
-    pub read: bool,
-    pub flagged: bool,
+    pub flags: Flags,
+    /// The `Message-ID` header, without angle brackets.
+    pub message_id: Option<String>,
+    pub in_reply_to: Option<String>,
+    /// The `References` header, oldest first.
+    pub references: Vec<String>,
+    pub attachments: Vec<Attachment>,
+}
+
+impl Message {
+    pub fn is_read(&self) -> bool {
+        self.flags.contains(Flags::SEEN)
+    }
+
+    pub fn is_flagged(&self) -> bool {
+        self.flags.contains(Flags::FLAGGED)
+    }
+
+    pub fn is_filed_in(&self, mailbox: MailboxId) -> bool {
+        self.mailboxes.binary_search(&mailbox).is_ok()
+    }
+
+    /// Files a person would save: inline images don't count.
+    pub fn files(&self) -> impl Iterator<Item = &Attachment> {
+        self.attachments.iter().filter(|a| !a.inline)
+    }
+
+    pub fn has_files(&self) -> bool {
+        self.files().next().is_some()
+    }
+
+    /// The subject to show: "(No subject)" for a blank one.
+    pub fn display_subject(&self) -> &str {
+        display_subject(&self.subject)
+    }
+}
+
+/// A subject as rows and headers show it.
+pub fn display_subject(subject: &str) -> &str {
+    let subject = subject.trim();
+    if subject.is_empty() { "(No subject)" } else { subject }
+}
+
+/// A message arriving in the store: from a provider's sync, or the demo. The store gives it its
+/// [`MessageId`] and conversation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewMessage {
+    pub account: AccountId,
+    pub mailboxes: Vec<MailboxId>,
+    pub from: Address,
+    pub to: Vec<Address>,
+    pub cc: Vec<Address>,
+    pub bcc: Vec<Address>,
+    pub reply_to: Vec<Address>,
+    pub subject: String,
+    pub preview: String,
+    pub received: Timestamp,
+    pub flags: Flags,
+    pub message_id: Option<String>,
+    pub in_reply_to: Option<String>,
+    pub references: Vec<String>,
+    /// The provider's own conversation id, when it has one (Gmail's `threadId`).
+    pub thread_hint: Option<String>,
+    pub attachments: Vec<Attachment>,
 }

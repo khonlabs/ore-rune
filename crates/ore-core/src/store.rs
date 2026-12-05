@@ -1,71 +1,186 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::{MailIntent, Mailbox, MailboxId, MailboxRole, Message, MessageId};
+use crate::{
+    Account, AccountId, Body, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage, Scope, ThreadId,
+};
+
+mod apply;
+mod index;
+mod search;
+mod threading;
 
 #[cfg(test)]
 mod tests;
 
-/// Why the store refused to build or to apply an intent. The store is unchanged after an error.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub use apply::Undo;
+pub use threading::{base_subject, normalize_message_id};
+
+use index::Index;
+use threading::Threads;
+
+/// Why the store refused a change. The store is unchanged after an error.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreError {
+    DuplicateAccount(AccountId),
     DuplicateMailbox(MailboxId),
-    DuplicateMessage(MessageId),
+    UnknownAccount(AccountId),
     UnknownMailbox(MailboxId),
     UnknownMessage(MessageId),
-    NoMailboxWithRole(MailboxRole),
+    /// The account has no mailbox for what was asked (archiving where there is no Archive).
+    NoMailboxWithRole {
+        account: AccountId,
+        role: MailboxRole,
+    },
+    /// A message can only be filed in its own account's mailboxes.
+    OtherAccount {
+        mailbox: MailboxId,
+        message: MessageId,
+    },
+    /// Nothing is filed in All Mail or Flagged: their contents follow from the rest.
+    Derived(MailboxId),
+    /// Labels were asked of an account whose mail lives in folders.
+    NoLabels(AccountId),
 }
 
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::DuplicateMailbox(id) => write!(f, "mailbox {} appears more than once", id.0),
-            Self::DuplicateMessage(id) => write!(f, "message {} appears more than once", id.0),
-            Self::UnknownMailbox(id) => write!(f, "no mailbox with id {}", id.0),
-            Self::UnknownMessage(id) => write!(f, "no message with id {}", id.0),
-            Self::NoMailboxWithRole(role) => write!(f, "no mailbox has the {role:?} role"),
+            Self::DuplicateAccount(id) => write!(f, "account {} was added twice", id.0),
+            Self::DuplicateMailbox(id) => write!(f, "mailbox {} was added twice", id.0),
+            Self::UnknownAccount(id) => write!(f, "there is no account {}", id.0),
+            Self::UnknownMailbox(id) => write!(f, "there is no mailbox {}", id.0),
+            Self::UnknownMessage(id) => write!(f, "message {} is gone", id.0),
+            Self::NoMailboxWithRole { role, .. } => write!(f, "this account has no {} mailbox", role.title()),
+            Self::OtherAccount { .. } => write!(f, "a message can only move within its own account"),
+            Self::Derived(_) => write!(f, "nothing can be moved into a mailbox that collects mail by itself"),
+            Self::NoLabels(_) => write!(f, "this account uses folders, not labels"),
         }
     }
 }
 
 impl std::error::Error for StoreError {}
 
-/// The local copy of every mailbox and message: the only place the UI reads mail from.
+/// The local copy of every account, mailbox and message: the only place the UI reads mail from,
+/// and the only thing that changes it.
 ///
-/// Each mailbox keeps its message ids newest first, so a list asks for a slice and looks rows up
-/// by id, in O(1), however long the mailbox is.
+/// Every mailbox keeps its messages newest first, so a list asks for a slice and finds a row by
+/// id in O(1), however long the mailbox. [`MailStore::revision`] moves on every change, so a view
+/// can cache what it derives.
 #[derive(Clone, Debug, Default)]
 pub struct MailStore {
+    accounts: Vec<Account>,
+    /// In sidebar order: by account, then role, then path.
     mailboxes: Vec<Mailbox>,
     messages: HashMap<MessageId, Message>,
-    by_mailbox: HashMap<MailboxId, Vec<MessageId>>,
+    bodies: HashMap<MessageId, Body>,
+    index: Index,
+    threads: Threads,
+    next_message: u64,
+    revision: u64,
 }
 
 impl MailStore {
-    /// A store over `mailboxes`, in the order given (the order the sidebar shows), and
-    /// `messages`, each of which must live in one of them.
-    pub fn new(mailboxes: Vec<Mailbox>, messages: Vec<Message>) -> Result<Self, StoreError> {
-        let mut by_mailbox: HashMap<MailboxId, Vec<MessageId>> = HashMap::with_capacity(mailboxes.len());
-        for mailbox in &mailboxes {
-            if by_mailbox.insert(mailbox.id, Vec::new()).is_some() {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds an account with its mailboxes, which must all be its own.
+    pub fn add_account(&mut self, account: Account, mailboxes: Vec<Mailbox>) -> Result<(), StoreError> {
+        if self.account(account.id).is_some() {
+            return Err(StoreError::DuplicateAccount(account.id));
+        }
+        for (i, mailbox) in mailboxes.iter().enumerate() {
+            if mailbox.account != account.id {
+                return Err(StoreError::UnknownAccount(mailbox.account));
+            }
+            if self.mailbox(mailbox.id).is_some() || mailboxes[..i].iter().any(|m| m.id == mailbox.id) {
                 return Err(StoreError::DuplicateMailbox(mailbox.id));
             }
         }
-        let mut by_id = HashMap::with_capacity(messages.len());
-        for message in messages {
-            let ids = by_mailbox.get_mut(&message.mailbox).ok_or(StoreError::UnknownMailbox(message.mailbox))?;
-            ids.push(message.id);
-            let id = message.id;
-            if by_id.insert(id, message).is_some() {
-                return Err(StoreError::DuplicateMessage(id));
-            }
-        }
-        for ids in by_mailbox.values_mut() {
-            sort_newest_first(ids, &by_id);
-        }
-        Ok(Self { mailboxes, messages: by_id, by_mailbox })
+        self.accounts.push(account);
+        self.mailboxes.extend(mailboxes);
+        let order: HashMap<AccountId, usize> = self.accounts.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
+        self.mailboxes
+            .sort_by(|a, b| (order.get(&a.account), a.role, &a.path).cmp(&(order.get(&b.account), b.role, &b.path)));
+        self.revision += 1;
+        Ok(())
     }
 
+    /// Stores a message that arrived, filing it and putting it in its conversation.
+    pub fn ingest(&mut self, new: NewMessage) -> Result<MessageId, StoreError> {
+        if self.account(new.account).is_none() {
+            return Err(StoreError::UnknownAccount(new.account));
+        }
+        let mut mailboxes = new.mailboxes.clone();
+        mailboxes.sort_unstable();
+        mailboxes.dedup();
+        for &id in &mailboxes {
+            let mailbox = self.mailbox(id).ok_or(StoreError::UnknownMailbox(id))?;
+            if mailbox.account != new.account {
+                return Err(StoreError::UnknownMailbox(id));
+            }
+            if mailbox.role.is_derived() {
+                return Err(StoreError::Derived(id));
+            }
+        }
+        self.next_message += 1;
+        let id = MessageId(self.next_message);
+        let trusted = !mailboxes.iter().any(|m| self.role(*m) == Some(MailboxRole::Junk));
+        let joined = self.threads.join(id, &new, trusted);
+        for moved in joined.moved {
+            if let Some(m) = self.messages.get_mut(&moved) {
+                m.thread = joined.thread;
+            }
+        }
+        let message = Message {
+            id,
+            account: new.account,
+            thread: joined.thread,
+            mailboxes,
+            from: new.from,
+            to: new.to,
+            cc: new.cc,
+            bcc: new.bcc,
+            reply_to: new.reply_to,
+            subject: new.subject,
+            preview: new.preview,
+            received: new.received,
+            flags: new.flags,
+            message_id: new.message_id.map(|m| normalize_message_id(&m)).filter(|m| !m.is_empty()),
+            in_reply_to: new.in_reply_to,
+            references: new.references,
+            attachments: new.attachments,
+        };
+        self.put(message);
+        Ok(id)
+    }
+
+    /// Keeps `body` as `message`'s content, read when the reader opens it.
+    pub fn set_body(&mut self, message: MessageId, body: Body) -> Result<(), StoreError> {
+        if !self.messages.contains_key(&message) {
+            return Err(StoreError::UnknownMessage(message));
+        }
+        self.bodies.insert(message, body);
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// A number that moves on every change: equal revisions mean equal contents.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn accounts(&self) -> &[Account] {
+        &self.accounts
+    }
+
+    pub fn account(&self, id: AccountId) -> Option<&Account> {
+        self.accounts.iter().find(|a| a.id == id)
+    }
+
+    /// Every mailbox, in sidebar order.
     pub fn mailboxes(&self) -> &[Mailbox] {
         &self.mailboxes
     }
@@ -74,66 +189,151 @@ impl MailStore {
         self.mailboxes.iter().find(|m| m.id == id)
     }
 
-    /// The first mailbox with `role`, in sidebar order.
-    pub fn mailbox_with_role(&self, role: MailboxRole) -> Option<&Mailbox> {
-        self.mailboxes.iter().find(|m| m.role == role)
+    /// `account`'s mailboxes, in sidebar order.
+    pub fn mailboxes_of(&self, account: AccountId) -> impl Iterator<Item = &Mailbox> {
+        self.mailboxes.iter().filter(move |m| m.account == account)
     }
 
-    /// The messages in `mailbox`, newest first; empty for a mailbox the store doesn't have.
-    pub fn messages_in(&self, mailbox: MailboxId) -> &[MessageId] {
-        self.by_mailbox.get(&mailbox).map_or(&[], Vec::as_slice)
+    /// `account`'s first mailbox with `role`, in sidebar order.
+    pub fn mailbox_with_role(&self, account: AccountId, role: MailboxRole) -> Option<&Mailbox> {
+        self.mailboxes_of(account).find(|m| m.role == role)
     }
 
     pub fn message(&self, id: MessageId) -> Option<&Message> {
         self.messages.get(&id)
     }
 
-    pub fn unread_count(&self, mailbox: MailboxId) -> usize {
-        self.messages_in(mailbox).iter().filter(|id| self.messages.get(id).is_some_and(|m| !m.read)).count()
+    /// `message`'s content, when it has been read.
+    pub fn body(&self, message: MessageId) -> Option<&Body> {
+        self.bodies.get(&message)
     }
 
-    /// Carries out `intent`. Applying an intent that is already true (reading a read message,
-    /// archiving an archived one) succeeds and changes nothing.
-    pub fn apply(&mut self, intent: MailIntent) -> Result<(), StoreError> {
-        let id = intent.message();
-        let message = self.messages.get_mut(&id).ok_or(StoreError::UnknownMessage(id))?;
-        match intent {
-            MailIntent::SetRead { read, .. } => message.read = read,
-            MailIntent::SetFlagged { flagged, .. } => message.flagged = flagged,
-            MailIntent::Archive { .. } => {
-                let archive = self
-                    .mailboxes
-                    .iter()
-                    .find(|m| m.role == MailboxRole::Archive)
-                    .ok_or(StoreError::NoMailboxWithRole(MailboxRole::Archive))?
-                    .id;
-                let from = message.mailbox;
-                if from != archive {
-                    message.mailbox = archive;
-                    self.move_id(id, from, archive);
-                }
+    /// What `scope` shows, newest first. One filed mailbox lends its own list; the others are put
+    /// together on each call, so a view keeps the answer for a [`revision`](Self::revision).
+    pub fn messages_in(&self, scope: Scope) -> Cow<'_, [MessageId]> {
+        match scope {
+            Scope::Mailbox(id) => match self.mailbox(id) {
+                Some(m) if m.role == MailboxRole::AllMail => Cow::Owned(self.index.kept(&self.messages, &[m.account])),
+                Some(m) if m.role == MailboxRole::Flagged => Cow::Owned(self.flagged(&[m.account])),
+                Some(_) => Cow::Borrowed(self.index.filed(id)),
+                None => Cow::Borrowed(&[]),
+            },
+            Scope::AllInboxes => Cow::Owned(self.with_role(MailboxRole::Inbox)),
+            Scope::AllSent => Cow::Owned(self.with_role(MailboxRole::Sent)),
+            Scope::AllMail => Cow::Owned(self.index.kept(&self.messages, &self.account_ids())),
+            Scope::Flagged => Cow::Owned(self.flagged(&self.account_ids())),
+        }
+    }
+
+    /// What `scope` is called: a unified scope's name, or its mailbox's. Empty for a mailbox
+    /// that is gone.
+    pub fn title(&self, scope: Scope) -> &str {
+        match scope {
+            Scope::Mailbox(id) => self.mailbox(id).map_or("", Mailbox::title),
+            unified => unified.unified_title().unwrap_or_default(),
+        }
+    }
+
+    /// How many unread messages `scope` shows.
+    pub fn unread_count(&self, scope: Scope) -> usize {
+        match scope {
+            Scope::Mailbox(id) => match self.role(id) {
+                Some(role) if role.is_derived() => self.count_unread(&self.messages_in(scope)),
+                Some(_) => self.index.unread(id),
+                None => 0,
+            },
+            Scope::AllInboxes | Scope::AllSent => {
+                let role = scope.unified_role();
+                self.mailboxes.iter().filter(|m| Some(m.role) == role).map(|m| self.index.unread(m.id)).sum()
             }
-        }
-        Ok(())
-    }
-
-    fn move_id(&mut self, id: MessageId, from: MailboxId, to: MailboxId) {
-        if let Some(ids) = self.by_mailbox.get_mut(&from) {
-            ids.retain(|m| *m != id);
-        }
-        if let Some(ids) = self.by_mailbox.get_mut(&to) {
-            ids.push(id);
-            sort_newest_first(ids, &self.messages);
+            Scope::AllMail | Scope::Flagged => self.count_unread(&self.messages_in(scope)),
         }
     }
-}
 
-/// Newest first; equal times fall back to the higher id first, so the order never depends on
-/// insertion order.
-fn sort_newest_first(ids: &mut [MessageId], messages: &HashMap<MessageId, Message>) {
-    ids.sort_by(|a, b| {
-        let at = messages.get(a).map(|m| m.received);
-        let bt = messages.get(b).map(|m| m.received);
-        bt.cmp(&at).then(b.cmp(a))
-    });
+    /// The conversation `message` belongs to, oldest first. Mail in Trash or Junk stays out of it
+    /// unless it is `message` itself.
+    pub fn conversation(&self, message: MessageId) -> Vec<MessageId> {
+        let Some(m) = self.messages.get(&message) else { return Vec::new() };
+        let mut ids: Vec<MessageId> = self
+            .threads
+            .members(m.thread)
+            .iter()
+            .copied()
+            .filter(|id| *id == message || self.messages.get(id).is_some_and(|other| !self.is_discarded(other)))
+            .collect();
+        ids.sort_by_key(|id| self.messages.get(id).map(|m| (m.received, m.id)));
+        ids
+    }
+
+    /// The messages of `thread`, in no particular order.
+    pub fn thread_members(&self, thread: ThreadId) -> &[MessageId] {
+        self.threads.members(thread)
+    }
+
+    /// Whether `message` is in its account's Trash or Junk.
+    pub fn is_discarded(&self, message: &Message) -> bool {
+        message.mailboxes.iter().any(|m| self.role(*m).is_some_and(MailboxRole::is_discarded))
+    }
+
+    fn role(&self, mailbox: MailboxId) -> Option<MailboxRole> {
+        self.mailbox(mailbox).map(|m| m.role)
+    }
+
+    /// What every account's mailbox with `role` shows, newest first.
+    fn with_role(&self, role: MailboxRole) -> Vec<MessageId> {
+        let lists: Vec<Cow<'_, [MessageId]>> =
+            self.mailboxes.iter().filter(|m| m.role == role).map(|m| self.messages_in(Scope::Mailbox(m.id))).collect();
+        let lists: Vec<&[MessageId]> = lists.iter().map(AsRef::as_ref).collect();
+        self.index.merge(&self.messages, &lists)
+    }
+
+    /// Every message, Trash and Junk included, newest first.
+    fn everything(&self) -> Vec<MessageId> {
+        let kept = self.index.kept(&self.messages, &self.account_ids());
+        let mut lists: Vec<&[MessageId]> = vec![&kept];
+        lists.extend(self.mailboxes.iter().filter(|m| m.role.is_discarded()).map(|m| self.index.filed(m.id)));
+        let mut all = self.index.merge(&self.messages, &lists);
+        // Mail in both Trash and Junk is listed by each; equal ids sort side by side.
+        all.dedup();
+        all
+    }
+
+    fn account_ids(&self) -> Vec<AccountId> {
+        self.accounts.iter().map(|a| a.id).collect()
+    }
+
+    fn flagged(&self, accounts: &[AccountId]) -> Vec<MessageId> {
+        let mut ids = self.index.kept(&self.messages, accounts);
+        ids.retain(|id| self.messages.get(id).is_some_and(Message::is_flagged));
+        ids
+    }
+
+    fn count_unread(&self, ids: &[MessageId]) -> usize {
+        ids.iter().filter(|id| self.messages.get(id).is_some_and(|m| !m.is_read())).count()
+    }
+
+    /// Stores `message`, replacing the one with its id, and files it.
+    fn put(&mut self, message: Message) {
+        let discarded = self.discarded_mailboxes(message.account);
+        if let Some(old) = self.messages.remove(&message.id) {
+            self.index.remove(&old, &discarded, &self.messages);
+        }
+        self.index.insert(&message, &discarded, &self.messages);
+        self.messages.insert(message.id, message);
+        self.revision += 1;
+    }
+
+    /// Forgets `id` entirely: its filing, conversation and body.
+    fn remove(&mut self, id: MessageId) {
+        let Some(message) = self.messages.remove(&id) else { return };
+        let discarded = self.discarded_mailboxes(message.account);
+        self.index.remove(&message, &discarded, &self.messages);
+        self.threads.leave(id, message.thread);
+        self.bodies.remove(&id);
+        self.revision += 1;
+    }
+
+    fn discarded_mailboxes(&self, account: AccountId) -> Vec<MailboxId> {
+        self.mailboxes_of(account).filter(|m| m.role.is_discarded()).map(|m| m.id).collect()
+    }
 }

@@ -56,3 +56,31 @@ pub static UNREAD: Icon = Icon {
     view: 16.0,
     body: r#"<rect x="2.5" y="3.5" width="11" height="9" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M3 4.5L8 8.5L13 4.5" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// Junk: a warning sign.
+pub static JUNK: Icon = Icon {
+    name: "ore-junk",
+    view: 16.0,
+    body: r#"<path d="M5.5 2.5H10.5L13.5 5.5V10.5L10.5 13.5H5.5L2.5 10.5V5.5L5.5 2.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M8 5V8.5M8 10.75V11" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// All Mail: a tray with the trays above it.
+pub static ALL_MAIL: Icon = Icon {
+    name: "ore-all-mail",
+    view: 16.0,
+    body: r#"<path d="M2.5 9V13H13.5V9L12 5.5H4L2.5 9ZM2.5 9H5.75L6.5 10.5H9.5L10.25 9H13.5M4.5 3.5H11.5M5.5 1.75H10.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Important: a label marker.
+pub static IMPORTANT: Icon = Icon {
+    name: "ore-important",
+    view: 16.0,
+    body: r#"<path d="M2.5 4H10.5L13.5 8L10.5 12H2.5L5 8L2.5 4Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// An attached file.
+pub static PAPERCLIP: Icon = Icon {
+    name: "ore-paperclip",
+    view: 16.0,
+    body: r#"<path d="M12 7.25L7.5 11.75C6.4 12.85 4.6 12.85 3.5 11.75C2.4 10.65 2.4 8.85 3.5 7.75L8.5 2.75C9.25 2 10.5 2 11.25 2.75C12 3.5 12 4.75 11.25 5.5L6.6 10.15C6.2 10.55 5.55 10.55 5.15 10.15C4.75 9.75 4.75 9.1 5.15 8.7L9 4.85" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};

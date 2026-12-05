@@ -1,9 +1,9 @@
 //! Each feature's host trait, implemented over [`App`]. This is the only place a feature's needs
 //! meet the app's state.
 
-use ore_core::{MailIntent, MailStore, MailboxId, MessageId};
-use ore_feature_message_list::MessageListHost;
-use ore_feature_reader::ReaderHost;
+use ore_core::{MailIntent, MailStore, MessageId, Scope};
+use ore_feature_message_list::{MessageList, MessageListHost};
+use ore_feature_reader::{Reader, ReaderHost};
 use ore_feature_sidebar::SidebarHost;
 use rune::Tx;
 
@@ -14,12 +14,12 @@ impl SidebarHost for App {
         &self.store
     }
 
-    fn selected_mailbox(&self) -> Option<MailboxId> {
-        self.selection.mailbox
+    fn selected_scope(&self) -> Scope {
+        self.selection.scope
     }
 
-    fn select_mailbox(&mut self, mailbox: MailboxId, _: &mut Tx) {
-        self.open_mailbox(mailbox);
+    fn select_scope(&mut self, scope: Scope, _: &mut Tx) {
+        self.open_scope(scope);
     }
 }
 
@@ -28,8 +28,8 @@ impl MessageListHost for App {
         &self.store
     }
 
-    fn selected_mailbox(&self) -> Option<MailboxId> {
-        self.selection.mailbox
+    fn scope(&self) -> Scope {
+        self.selection.scope
     }
 
     fn selected_message(&self) -> Option<MessageId> {
@@ -38,6 +38,10 @@ impl MessageListHost for App {
 
     fn select_message(&mut self, message: MessageId, _: &mut Tx) {
         self.open_message(message);
+    }
+
+    fn message_list(&self) -> &MessageList {
+        &self.message_list
     }
 }
 
@@ -52,5 +56,13 @@ impl ReaderHost for App {
 
     fn apply(&mut self, intent: MailIntent, _: &mut Tx) {
         self.perform(intent);
+    }
+
+    fn reader(&self) -> &Reader {
+        &self.reader
+    }
+
+    fn reader_mut(&mut self) -> &mut Reader {
+        &mut self.reader
     }
 }

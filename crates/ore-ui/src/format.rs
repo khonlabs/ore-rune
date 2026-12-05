@@ -21,6 +21,36 @@ pub fn long_date(at: Timestamp) -> String {
     long_date_in(at, &TimeZone::system())
 }
 
+/// A file's size as people read it, in decimal units: `512 bytes`, `88 KB`, `1.5 MB`, `12 MB`.
+/// Under ten of a unit above KB shows one decimal; everything else is whole.
+pub fn file_size(bytes: u64) -> String {
+    const UNITS: [&str; 3] = ["KB", "MB", "GB"];
+    if bytes < 1_000 {
+        return if bytes == 1 { "1 byte".to_owned() } else { format!("{bytes} bytes") };
+    }
+    let bytes = u128::from(bytes);
+    let (mut scale, mut unit) = (1_000u128, 0);
+    while unit + 1 < UNITS.len() && bytes >= scale * 1_000 {
+        scale *= 1_000;
+        unit += 1;
+    }
+    let tenths = (bytes * 10 + scale / 2) / scale;
+    if unit > 0 && tenths < 100 {
+        let (whole, tenth) = (tenths / 10, tenths % 10);
+        return if tenth == 0 {
+            format!("{whole} {}", UNITS[unit])
+        } else {
+            format!("{whole}.{tenth} {}", UNITS[unit])
+        };
+    }
+    let whole = (bytes + scale / 2) / scale;
+    // Rounding up to a thousand of one unit reads as one of the next: 999,999 bytes is `1 MB`.
+    match UNITS.get(unit + 1) {
+        Some(next) if whole >= 1_000 => format!("1 {next}"),
+        _ => format!("{whole} {}", UNITS[unit]),
+    }
+}
+
 fn short_date_in(at: Timestamp, now: Timestamp, tz: &TimeZone) -> String {
     let at = at.to_zoned(tz.clone());
     let today: Date = now.to_zoned(tz.clone()).date();
@@ -55,6 +85,26 @@ mod tests {
         assert_eq!(short_date_in(at("2026-12-04T23:30:00Z"), now, &bangkok), "06:30");
         assert_eq!(short_date_in(at("2026-12-03T02:00:00Z"), now, &bangkok), "3 Dec");
         assert_eq!(short_date_in(at("2025-12-03T02:00:00Z"), now, &bangkok), "3 Dec 2025");
+    }
+
+    #[test]
+    fn file_sizes_read_in_decimal_units() {
+        for (bytes, shown) in [
+            (0, "0 bytes"),
+            (1, "1 byte"),
+            (999, "999 bytes"),
+            (1_000, "1 KB"),
+            (88_204, "88 KB"),
+            (999_999, "1 MB"),
+            (1_482_113, "1.5 MB"),
+            (2_000_000, "2 MB"),
+            (9_960_000, "10 MB"),
+            (12_340_000, "12 MB"),
+            (12_450_000, "12 MB"),
+            (3_210_000_000, "3.2 GB"),
+        ] {
+            assert_eq!(file_size(bytes), shown, "{bytes}");
+        }
     }
 
     #[test]
