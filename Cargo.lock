@@ -2618,6 +2618,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ore-feature-composer"
+version = "0.1.0"
+dependencies = [
+ "ore-core",
+ "ore-ui",
+ "rune",
+ "rune-kit",
+]
+
+[[package]]
 name = "ore-feature-message-list"
 version = "0.1.0"
 dependencies = [

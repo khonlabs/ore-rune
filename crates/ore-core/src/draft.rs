@@ -6,8 +6,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::address::written;
 use crate::compose::normalized;
 use crate::{
-    Account, AccountId, Address, DraftId, OutgoingAttachment, OutgoingMessage, Prefill, Typed, is_envelope_path,
-    parse_typed, single_line,
+    Account, AccountId, Address, DraftId, Message, OutgoingAttachment, OutgoingMessage, Prefill, Typed,
+    is_envelope_path, parse_typed, single_line,
 };
 
 /// Most characters of a draft's text a list row shows under its subject.
@@ -35,8 +35,8 @@ pub struct Draft {
     /// The conversation it continues, oldest first, without angle brackets.
     pub references: Vec<String>,
     /// Where Ore put the account's signature, so it follows a change of account while the person
-    /// leaves it as it was.
-    pub signature: Signature,
+    /// leaves it as it was; `None` in a draft Ore didn't start, taken up from elsewhere.
+    pub signature: Option<Signature>,
 }
 
 /// Why a draft can't be sent as it is.
@@ -82,7 +82,34 @@ impl Draft {
             files: Vec::new(),
             in_reply_to: prefill.in_reply_to.clone(),
             references: prefill.references.clone(),
-            signature: Signature { block, after: below.len() },
+            signature: Some(Signature { block, after: below.len() }),
+        }
+    }
+
+    /// Draft `id`, going on with `message`, a draft written elsewhere, from `account`: addressed as
+    /// it was filed, saying `text` and carrying `files`, as read from its body. Ore placed no
+    /// signature in it, so none follows a change of account.
+    pub fn take_up(
+        id: DraftId,
+        message: &Message,
+        account: &Account,
+        text: &str,
+        files: Vec<OutgoingAttachment>,
+    ) -> Self {
+        let from = if account.can_send_from(&message.from.email) { &message.from.email } else { &account.email };
+        Self {
+            id,
+            account: account.id,
+            from: from.clone(),
+            to: written(&message.to),
+            cc: written(&message.cc),
+            bcc: written(&message.bcc),
+            subject: single_line(&message.subject).trim().to_owned(),
+            text: normalized(text),
+            files,
+            in_reply_to: message.in_reply_to.clone(),
+            references: message.references.clone(),
+            signature: None,
         }
     }
 
@@ -96,8 +123,8 @@ impl Draft {
     /// signature as Ore placed it. A signature alone is no message.
     pub fn has_content(&self) -> bool {
         let typed = [&self.to, &self.cc, &self.bcc, &self.subject].into_iter().any(|field| !field.trim().is_empty());
-        let text = match self.signature_at() {
-            Some(at) => [&self.text[..at], &self.text[at + self.signature.block.len()..]].concat(),
+        let text = match self.placed_signature() {
+            Some((at, signature)) => [&self.text[..at], &self.text[at + signature.block.len()..]].concat(),
             None => self.text.clone(),
         };
         typed || !self.files.is_empty() || !text.trim().is_empty()
@@ -108,10 +135,12 @@ impl Draft {
     /// changed the one Ore placed.
     pub fn send_from(&mut self, account: &Account, email: &str) {
         if account.id != self.account {
-            if let Some(at) = self.signature_at() {
-                let block = signature_block(&account.signature, self.signature.after > 0);
-                self.text.replace_range(at..at + self.signature.block.len(), &block);
-                self.signature.block = block;
+            if let Some((at, Signature { block: placed, after })) =
+                self.placed_signature().map(|(at, s)| (at, s.clone()))
+            {
+                let block = signature_block(&account.signature, after > 0);
+                self.text.replace_range(at..at + placed.len(), &block);
+                self.signature = Some(Signature { block, after });
             }
             self.account = account.id;
         }
@@ -173,9 +202,14 @@ impl Draft {
 
     /// Where the signature Ore placed starts, while it is there as placed.
     fn signature_at(&self) -> Option<usize> {
-        let Signature { block, after } = &self.signature;
-        let at = self.text.len().checked_sub(after + block.len())?;
-        (self.text.get(at..at + block.len()) == Some(block.as_str())).then_some(at)
+        self.placed_signature().map(|(at, _)| at)
+    }
+
+    /// The signature Ore placed and where it starts, while it is there as placed.
+    fn placed_signature(&self) -> Option<(usize, &Signature)> {
+        let signature = self.signature.as_ref()?;
+        let at = self.text.len().checked_sub(signature.after + signature.block.len())?;
+        (self.text.get(at..at + signature.block.len()) == Some(signature.block.as_str())).then_some((at, signature))
     }
 }
 

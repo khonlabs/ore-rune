@@ -219,3 +219,23 @@ fn it_is_not_sent_to_what_names_no_address_or_to_no_one() {
         "Bcc alone will do"
     );
 }
+
+#[test]
+fn a_draft_taken_up_from_elsewhere_goes_on_as_it_was_filed() {
+    let store = crate::fixture::demo();
+    let filed = store.messages_in(crate::Scope::Mailbox(crate::fixture::PERSONAL_DRAFTS))[0];
+    let message = store.message(filed).unwrap();
+    let account = store.account(message.account).unwrap();
+    let mut draft = Draft::take_up(id(), message, account, "Friday works!\r\n12:00?", Vec::new());
+    assert_eq!(draft.account, message.account);
+    assert_eq!(draft.from, message.from.email, "it goes from where it was written to go from");
+    assert_eq!(draft.to, "Anan Thongdee <anan@example.org>");
+    assert_eq!(draft.subject, "Re: Lunch on Friday?");
+    assert_eq!(draft.text, "Friday works!\n12:00?");
+    assert_eq!(draft.in_reply_to.as_deref(), Some("lunch@example.org"));
+    assert_eq!(draft.own_text_end(), draft.text.len(), "all of it is the person's");
+
+    draft.send_from(&home(), "me@home.example");
+    assert_eq!(draft.text, "Friday works!\n12:00?", "Ore placed no signature, so none comes with an account");
+    assert_eq!(draft.from, "me@home.example");
+}

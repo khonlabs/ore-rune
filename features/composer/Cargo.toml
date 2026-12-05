@@ -1,0 +1,16 @@
+[package]
+name = "ore-feature-composer"
+description = "Ore's composer: messages being written, docked in the window's corner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ore-core.workspace = true
+ore-ui.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+
+[lints]
+workspace = true

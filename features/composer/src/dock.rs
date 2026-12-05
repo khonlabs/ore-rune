@@ -1,0 +1,248 @@
+//! The composers open in the window, docked to its bottom-trailing corner as large mail clients
+//! dock them: one expanded at a time, the rest minimized to their title bars beside it, oldest
+//! first. The expanded one can fill the window instead.
+
+use ore_core::{Answer, MessageId};
+use rune::TextEdit;
+
+use crate::asking::Asking;
+use crate::writing::{Field, Writing};
+
+/// One composer in the dock, for as long as it is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ComposerId(u64);
+
+impl ComposerId {
+    /// The key of the composer's element `part`.
+    pub(crate) fn key(self, part: &str) -> String {
+        format!("composer-{}-{part}", self.0)
+    }
+}
+
+/// What a composer was opened for. An answer to a message, or a draft, opens one composer at
+/// most: asking again brings that one forward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Opened {
+    /// A new message, or one whose sending was taken back.
+    New,
+    Answer(MessageId, Answer),
+    /// The draft `message` is filed as.
+    Edit(MessageId),
+}
+
+/// How far a composer has come.
+#[derive(Debug)]
+pub(crate) enum Stage {
+    /// Waiting for what it starts from to be read: the message it answers, or a draft written
+    /// elsewhere.
+    Preparing,
+    Writing(Box<Writing>),
+}
+
+#[derive(Debug)]
+pub(crate) struct Composer {
+    pub(crate) id: ComposerId,
+    pub(crate) opened_for: Opened,
+    pub(crate) stage: Stage,
+    /// What it asks of the person, over the window while it is expanded.
+    pub(crate) asking: Option<Asking>,
+    /// Whether files are being dragged over it.
+    pub(crate) dropping: bool,
+}
+
+impl Composer {
+    pub(crate) fn writing(&self) -> Option<&Writing> {
+        match &self.stage {
+            Stage::Writing(writing) => Some(writing),
+            Stage::Preparing => None,
+        }
+    }
+
+    pub(crate) fn writing_mut(&mut self) -> Option<&mut Writing> {
+        match &mut self.stage {
+            Stage::Writing(writing) => Some(writing),
+            Stage::Preparing => None,
+        }
+    }
+
+    /// The title bar's words.
+    pub(crate) fn title(&self) -> &str {
+        self.writing().map_or("New Message", Writing::title)
+    }
+}
+
+/// Which composer is expanded, and how.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// None: every composer is minimized to its title bar.
+    #[default]
+    Minimized,
+    /// One, in the corner.
+    Corner(ComposerId),
+    /// One, filling the window.
+    FullSize(ComposerId),
+}
+
+/// The composers open in a window.
+#[derive(Debug, Default)]
+pub struct Dock {
+    /// Oldest first: a new one opens at the trailing end.
+    composers: Vec<Composer>,
+    shown: Shown,
+    next: u64,
+    /// Typing that reaches a field of a composer that has just closed lands here, and goes no
+    /// further.
+    nowhere: TextEdit,
+}
+
+impl Dock {
+    /// Whether no composer is open.
+    pub fn is_empty(&self) -> bool {
+        self.composers.is_empty()
+    }
+
+    /// When the next draft is due to be kept, for the window to wake then.
+    pub fn next_due(&self) -> Option<f64> {
+        self.composers.iter().filter_map(|c| c.writing()?.saving.due()).reduce(f64::min)
+    }
+
+    /// Whether the expanded composer asks the person something over the window: what nothing
+    /// behind it moves for.
+    pub fn is_asking(&self) -> bool {
+        self.expanded().and_then(|id| self.composer(id)).is_some_and(|composer| composer.asking.is_some())
+    }
+
+    pub(crate) fn composers(&self) -> &[Composer] {
+        &self.composers
+    }
+
+    pub(crate) fn composers_mut(&mut self) -> impl Iterator<Item = &mut Composer> {
+        self.composers.iter_mut()
+    }
+
+    pub(crate) fn composer(&self, id: ComposerId) -> Option<&Composer> {
+        self.composers.iter().find(|composer| composer.id == id)
+    }
+
+    pub(crate) fn composer_mut(&mut self, id: ComposerId) -> Option<&mut Composer> {
+        self.composers.iter_mut().find(|composer| composer.id == id)
+    }
+
+    pub(crate) fn writing(&self, id: ComposerId) -> Option<&Writing> {
+        self.composer(id)?.writing()
+    }
+
+    pub(crate) fn writing_mut(&mut self, id: ComposerId) -> Option<&mut Writing> {
+        self.composer_mut(id)?.writing_mut()
+    }
+
+    /// The composer opened for `opened_for`, if one is.
+    pub(crate) fn opened_for(&self, opened_for: Opened) -> Option<ComposerId> {
+        self.composers.iter().find(|composer| composer.opened_for == opened_for).map(|composer| composer.id)
+    }
+
+    /// The composer writing the draft `id`, if one is.
+    pub(crate) fn writing_draft(&self, id: &ore_core::DraftId) -> Option<ComposerId> {
+        self.composers.iter().find(|c| c.writing().is_some_and(|w| w.draft.id == *id)).map(|c| c.id)
+    }
+
+    /// Opens a composer for `opened_for` at `stage`, expanded.
+    pub(crate) fn add(&mut self, opened_for: Opened, stage: Stage) -> ComposerId {
+        self.next += 1;
+        let id = ComposerId(self.next);
+        self.composers.push(Composer { id, opened_for, stage, asking: None, dropping: false });
+        self.expand(id);
+        id
+    }
+
+    /// Takes composer `id` out of the dock, and gives it back.
+    pub(crate) fn remove(&mut self, id: ComposerId) -> Option<Composer> {
+        let at = self.composers.iter().position(|composer| composer.id == id)?;
+        if self.expanded() == Some(id) {
+            self.shown = Shown::Minimized;
+        }
+        Some(self.composers.remove(at))
+    }
+
+    /// The expanded composer, if one is.
+    pub(crate) fn expanded(&self) -> Option<ComposerId> {
+        match self.shown {
+            Shown::Minimized => None,
+            Shown::Corner(id) | Shown::FullSize(id) => Some(id),
+        }
+    }
+
+    /// Whether the expanded composer fills the window.
+    pub(crate) fn is_full_size(&self) -> bool {
+        matches!(self.shown, Shown::FullSize(_))
+    }
+
+    /// Expands composer `id`, minimizing whichever was expanded, and gives it the keyboard back
+    /// where it was. It fills the window if that one did.
+    pub(crate) fn expand(&mut self, id: ComposerId) {
+        if self.composer(id).is_none() {
+            return;
+        }
+        if let Some(was) = self.expanded().filter(|&was| was != id)
+            && let Some(writing) = self.writing_mut(was)
+        {
+            writing.blur();
+        }
+        self.shown = if self.is_full_size() { Shown::FullSize(id) } else { Shown::Corner(id) };
+        if let Some(writing) = self.writing_mut(id) {
+            writing.refocus();
+        }
+    }
+
+    /// Composer `id`, ready, starts writing `writing`: with the keyboard, if it is expanded.
+    pub(crate) fn start(&mut self, id: ComposerId, mut writing: Writing) {
+        let expanded = self.expanded() == Some(id);
+        let Some(composer) = self.composer_mut(id) else { return };
+        if expanded {
+            writing.refocus();
+        }
+        composer.stage = Stage::Writing(Box::new(writing));
+    }
+
+    /// Minimizes composer `id` to its title bar, if it is expanded. Its fields let go of the
+    /// keyboard, which goes back to the window.
+    pub(crate) fn minimize(&mut self, id: ComposerId) {
+        if self.expanded() == Some(id) {
+            self.shown = Shown::Minimized;
+            if let Some(writing) = self.writing_mut(id) {
+                writing.blur();
+            }
+        }
+    }
+
+    /// The expanded composer fills the window, or goes back to the corner.
+    pub(crate) fn toggle_full_size(&mut self) {
+        self.shown = match self.shown {
+            Shown::Corner(id) => Shown::FullSize(id),
+            Shown::FullSize(id) => Shown::Corner(id),
+            Shown::Minimized => Shown::Minimized,
+        };
+    }
+
+    /// The expanded composer goes back to the corner, if it fills the window.
+    pub(crate) fn exit_full_size(&mut self) {
+        if let Shown::FullSize(id) = self.shown {
+            self.shown = Shown::Corner(id);
+        }
+    }
+
+    /// Composer `id`'s field `field`, for the field to edit; a field of no composer left edits
+    /// nothing that stays.
+    pub(crate) fn edit_mut(&mut self, id: ComposerId, field: Field) -> &mut TextEdit {
+        match self.composers.iter_mut().find(|composer| composer.id == id).and_then(Composer::writing_mut) {
+            Some(writing) => writing.edit_mut(field),
+            None => {
+                self.nowhere = TextEdit::default();
+                &mut self.nowhere
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

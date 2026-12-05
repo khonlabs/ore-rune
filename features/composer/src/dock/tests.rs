@@ -1,0 +1,135 @@
+use ore_core::{Draft, DraftId, Prefill, fixture};
+
+use super::*;
+use crate::autosave::{Effect, Event, PAUSE};
+
+fn writing(id: &str) -> Stage {
+    let store = fixture::demo();
+    let draft = Draft::start(DraftId::new(id), &Prefill::default(), store.account(fixture::PERSONAL).unwrap());
+    Stage::Writing(Box::new(Writing::new(draft, None)))
+}
+
+fn focused(dock: &Dock, id: ComposerId) -> Vec<Field> {
+    let writing = dock.writing(id).unwrap();
+    Field::ALL.into_iter().filter(|&field| writing.edit(field).focused).collect()
+}
+
+#[test]
+fn a_composer_opens_expanded_and_the_one_before_it_minimizes() {
+    let mut dock = Dock::default();
+    let first = dock.add(Opened::New, writing("D-1"));
+    assert_eq!(dock.expanded(), Some(first));
+    assert_eq!(focused(&dock, first), [Field::To]);
+
+    let second = dock.add(Opened::New, writing("D-2"));
+    assert_eq!(dock.expanded(), Some(second));
+    assert!(focused(&dock, first).is_empty(), "only the expanded one has the keyboard");
+    assert_eq!(focused(&dock, second), [Field::To]);
+    assert_eq!(dock.composers().iter().map(|c| c.id).collect::<Vec<_>>(), [first, second], "oldest first");
+}
+
+#[test]
+fn a_composer_expands_with_the_keyboard_where_it_was() {
+    let mut dock = Dock::default();
+    let first = dock.add(Opened::New, writing("D-1"));
+    dock.writing_mut(first).unwrap().focus(Field::Subject);
+    let second = dock.add(Opened::New, writing("D-2"));
+
+    dock.expand(first);
+    assert_eq!(focused(&dock, first), [Field::Subject]);
+    assert!(focused(&dock, second).is_empty());
+
+    dock.minimize(first);
+    assert_eq!(dock.expanded(), None);
+    assert!(focused(&dock, first).is_empty(), "the keyboard goes back to the window");
+    dock.minimize(second);
+    assert_eq!(dock.expanded(), None, "minimizing one already minimized changes nothing");
+}
+
+#[test]
+fn filling_the_window_lasts_from_one_composer_to_the_next() {
+    let mut dock = Dock::default();
+    let first = dock.add(Opened::New, writing("D-1"));
+    dock.toggle_full_size();
+    assert!(dock.is_full_size());
+
+    let second = dock.add(Opened::New, writing("D-2"));
+    assert!(dock.is_full_size());
+    assert_eq!(dock.expanded(), Some(second));
+    dock.expand(first);
+    assert!(dock.is_full_size());
+
+    dock.exit_full_size();
+    assert!(!dock.is_full_size());
+    assert_eq!(dock.expanded(), Some(first));
+    dock.minimize(first);
+    dock.toggle_full_size();
+    assert!(!dock.is_full_size(), "nothing to fill the window with");
+}
+
+#[test]
+fn closing_the_expanded_composer_leaves_the_rest_minimized() {
+    let mut dock = Dock::default();
+    let first = dock.add(Opened::New, writing("D-1"));
+    let second = dock.add(Opened::New, writing("D-2"));
+    assert!(dock.remove(second).is_some());
+    assert_eq!(dock.expanded(), None);
+    assert!(dock.remove(second).is_none());
+    assert!(dock.remove(first).is_some());
+    assert!(dock.is_empty());
+}
+
+#[test]
+fn a_composer_that_starts_minimized_waits_for_the_keyboard() {
+    let mut dock = Dock::default();
+    let reply = dock.add(Opened::New, Stage::Preparing);
+    let other = dock.add(Opened::New, writing("D-2"));
+    let Stage::Writing(started) = writing("D-1") else { unreachable!() };
+    dock.start(reply, *started);
+    assert!(focused(&dock, reply).is_empty(), "typing elsewhere goes on");
+    assert_eq!(focused(&dock, other), [Field::To]);
+    dock.expand(reply);
+    assert_eq!(focused(&dock, reply), [Field::To]);
+}
+
+#[test]
+fn the_window_wakes_for_the_draft_due_first() {
+    let mut dock = Dock::default();
+    let first = dock.add(Opened::New, writing("D-1"));
+    let second = dock.add(Opened::New, writing("D-2"));
+    assert_eq!(dock.next_due(), None);
+    assert_eq!(dock.writing_mut(second).unwrap().saving.step(Event::Edited { now: 2.0 }), Effect::None);
+    assert_eq!(dock.writing_mut(first).unwrap().saving.step(Event::Edited { now: 1.0 }), Effect::None);
+    assert_eq!(dock.next_due(), Some(1.0 + PAUSE));
+}
+
+#[test]
+fn only_the_expanded_composer_asks_over_the_window() {
+    let mut dock = Dock::default();
+    let first = dock.add(Opened::New, writing("D-1"));
+    dock.composer_mut(first).unwrap().asking = Some(Asking::Discard);
+    assert!(dock.is_asking());
+    let _second = dock.add(Opened::New, writing("D-2"));
+    assert!(!dock.is_asking(), "its question waits until it is expanded again");
+}
+
+#[test]
+fn typing_that_reaches_a_closed_composer_stays_nowhere() {
+    let mut dock = Dock::default();
+    let id = dock.add(Opened::New, writing("D-1"));
+    dock.remove(id);
+    dock.edit_mut(id, Field::To).replace_text("lost".to_owned());
+    assert_eq!(dock.edit_mut(id, Field::To).text, "");
+}
+
+#[test]
+fn an_answer_or_a_draft_has_one_composer() {
+    let mut dock = Dock::default();
+    let message = ore_core::MessageId(7);
+    let reply = dock.add(Opened::Answer(message, ore_core::Answer::Reply), Stage::Preparing);
+    let _new = dock.add(Opened::New, writing("D-1"));
+    assert_eq!(dock.opened_for(Opened::Answer(message, ore_core::Answer::Reply)), Some(reply));
+    assert_eq!(dock.opened_for(Opened::Answer(message, ore_core::Answer::Forward)), None);
+    assert!(dock.writing_draft(&DraftId::new("D-1")).is_some());
+    assert_eq!(dock.composer(reply).unwrap().title(), "New Message");
+}

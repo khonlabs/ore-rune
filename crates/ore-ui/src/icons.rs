@@ -112,3 +112,24 @@ pub static SAVE: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M8 2.5V9.5M5 6.5L8 9.5L11 6.5M2.5 10.5V12.75C2.5 13.16 2.84 13.5 3.25 13.5H12.75C13.16 13.5 13.5 13.16 13.5 12.75V10.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// A paper plane, filled: send this message.
+pub static SEND: Icon = Icon {
+    name: "ore-send",
+    view: 16.0,
+    body: r#"<path d="M13.5 2.5L2.5 7L7 9L9 13.5L13.5 2.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="currentColor"/>"#,
+};
+
+/// Two arrows out to opposite corners: fill the window.
+pub static FULL_SIZE: Icon = Icon {
+    name: "ore-full-size",
+    view: 16.0,
+    body: r#"<path d="M9 7L13 3M13 3H9.75M13 3V6.25M7 9L3 13M3 13H6.25M3 13V9.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Two arrows in from opposite corners: back from filling the window.
+pub static EXIT_FULL_SIZE: Icon = Icon {
+    name: "ore-exit-full-size",
+    view: 16.0,
+    body: r#"<path d="M13 3L9.25 6.75M9.25 6.75H12.25M9.25 6.75V3.75M3 13L6.75 9.25M6.75 9.25H3.75M6.75 9.25V12.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};

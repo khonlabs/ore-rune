@@ -9,22 +9,27 @@ pub fn now() -> Timestamp {
     Timestamp::try_from(rune::time::system_now()).unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
+/// The person's time zone, which every date Ore shows or writes reads in.
+pub fn zone() -> TimeZone {
+    TimeZone::system()
+}
+
 /// A received time as a list row shows it, in the person's time zone: the time for today
 /// (`09:41`), the day and month earlier this year (`3 Dec`), and the full date before that
 /// (`3 Dec 2025`).
 pub fn short_date(at: Timestamp, now: Timestamp) -> String {
-    short_date_in(at, now, &TimeZone::system())
+    short_date_in(at, now, &zone())
 }
 
 /// A received time in full, as the reader's header shows it: `Sat 5 Dec 2026, 09:41`.
 pub fn long_date(at: Timestamp) -> String {
-    long_date_in(at, &TimeZone::system())
+    long_date_in(at, &zone())
 }
 
 /// A moment as a file or folder name carries it, in the person's time zone:
 /// `2026-12-05 19.30.12`. Names sort in time order, and hold no character a file system refuses.
 pub fn file_stamp(at: Timestamp) -> String {
-    file_stamp_in(at, &TimeZone::system())
+    file_stamp_in(at, &zone())
 }
 
 /// A file's size as people read it, in decimal units: `512 bytes`, `88 KB`, `1.5 MB`, `12 MB`.

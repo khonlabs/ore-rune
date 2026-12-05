@@ -191,8 +191,8 @@ fn draft(tx: &Transaction<'_>, message: MessageId, draft: Option<&Draft>) -> Res
         draft.text,
         draft.in_reply_to,
         list(&draft.references),
-        draft.signature.block,
-        key(draft.signature.after as u64)?,
+        draft.signature.as_ref().map(|signature| signature.block.as_str()),
+        draft.signature.as_ref().map(|signature| key(signature.after as u64)).transpose()?,
     ])?;
     Ok(())
 }

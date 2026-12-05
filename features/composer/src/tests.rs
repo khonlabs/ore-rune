@@ -1,0 +1,414 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ore_core::{Answer, MessageId, Prefill, Scope, fixture};
+use ore_ui::Theme;
+use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
+
+use super::*;
+use crate::writing::Writing;
+
+/// A window with nothing in it but the dock, keeping drafts in the demo store.
+pub(crate) struct Host {
+    pub(crate) theme: Theme,
+    pub(crate) store: MailStore,
+    pub(crate) dock: Dock,
+    drafts: u32,
+    /// Each message a composer asked to have read: for which composer, and whether with its files.
+    pub(crate) reads: Vec<(ComposerId, MessageId, bool)>,
+    /// Each batch of files a composer asked to have read.
+    pub(crate) file_reads: Vec<(FileBatch, Vec<PathBuf>)>,
+    /// How many times a draft was kept.
+    pub(crate) saves: usize,
+    pub(crate) sent: Vec<Draft>,
+}
+
+impl Host {
+    pub(crate) fn new() -> Self {
+        Self {
+            theme: Theme::ore(),
+            store: fixture::demo(),
+            dock: Dock::default(),
+            drafts: 0,
+            reads: Vec::new(),
+            file_reads: Vec::new(),
+            saves: 0,
+            sent: Vec::new(),
+        }
+    }
+}
+
+impl ComposerHost for Host {
+    fn store(&self) -> &MailStore {
+        &self.store
+    }
+
+    fn dock(&self) -> &Dock {
+        &self.dock
+    }
+
+    fn dock_mut(&mut self) -> &mut Dock {
+        &mut self.dock
+    }
+
+    fn new_draft_id(&mut self) -> DraftId {
+        self.drafts += 1;
+        DraftId::new(format!("D-{}", self.drafts))
+    }
+
+    fn read_message(&mut self, composer: ComposerId, message: MessageId, files: bool) {
+        self.reads.push((composer, message, files));
+    }
+
+    fn read_files(&mut self, batch: FileBatch, paths: Vec<PathBuf>) {
+        self.file_reads.push((batch, paths));
+    }
+
+    fn save_draft(&mut self, draft: Draft, taken_from: Option<MessageId>) {
+        self.saves += 1;
+        self.store.save_draft(draft, taken_from, fixture::DAY0).unwrap();
+    }
+
+    fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {
+        self.store.discard_draft(id, taken_from);
+    }
+
+    fn send(&mut self, draft: Draft) {
+        self.sent.push(draft);
+    }
+}
+
+/// The message filed under `message_id`.
+pub(crate) fn message(store: &MailStore, message_id: &str) -> MessageId {
+    let found = store
+        .messages_in(Scope::AllMail)
+        .iter()
+        .copied()
+        .find(|&id| store.message(id).and_then(|message| message.message_id.as_deref()) == Some(message_id));
+    found.unwrap_or_else(|| panic!("no message {message_id}"))
+}
+
+fn view_all(host: &Host, cx: &mut Cx<Host>) -> El {
+    // As the app's window: a click presses a button without taking the keyboard.
+    cx.keyboard_focus_only();
+    let scheme = host.theme.scheme(false);
+    let mut layer = Vec::new();
+    let dock = view(host, scheme, &mut layer);
+    overlays(host, scheme, &mut layer);
+    rune_kit::root(col().w_full().h_full().children(dock), layer)
+}
+
+fn window() -> Runtime<Host> {
+    let mut rt = Runtime::new(Host::new(), view_all, (1200.0, 800.0), Env { system_dark: false, scale: 1.0 });
+    rt.frame(0.0);
+    rt
+}
+
+/// A window with a new message open in it.
+fn writing_new() -> Runtime<Host> {
+    let mut rt = window();
+    rt.update(|host, _| assert!(open(host, Request::New(Prefill::default()))));
+    settle(&mut rt);
+    rt
+}
+
+fn settle(rt: &mut Runtime<Host>) {
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+}
+
+fn texts(rt: &Runtime<Host>) -> Vec<String> {
+    rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
+}
+
+fn type_text(rt: &mut Runtime<Host>, text: &str) {
+    rt.key(KeyEvent { key: Key::Text(text.to_owned()), mods: Mods::default() });
+    settle(rt);
+}
+
+/// ⌘ and `key` on a Mac, Ctrl and `key` elsewhere, with Shift and Option as asked.
+fn command(rt: &mut Runtime<Host>, key: Key, shift: bool, alt: bool) {
+    rt.key(KeyEvent { key, mods: Mods { cmd: true, shift, alt, ..Mods::default() } });
+    settle(rt);
+}
+
+fn click(rt: &mut Runtime<Host>, key: &str) {
+    assert!(rt.find(key).is_some(), "no {key} to click");
+    rt.click(key);
+    settle(rt);
+}
+
+/// The composer in the dock, when there is one.
+fn only(rt: &Runtime<Host>) -> &Writing {
+    let [composer] = rt.state.dock.composers() else { panic!("one composer, not {}", rt.state.dock.composers().len()) };
+    composer.writing().expect("writing")
+}
+
+fn focused(writing: &Writing) -> Option<Field> {
+    Field::ALL.into_iter().find(|&field| writing.edit(field).focused)
+}
+
+fn poll_now(rt: &mut Runtime<Host>) -> bool {
+    let mut saved = false;
+    rt.update(|host, tx| saved = poll(host, tx.clock()));
+    saved
+}
+
+#[test]
+fn a_new_message_opens_in_the_corner_with_the_keyboard_in_to() {
+    let mut rt = writing_new();
+    assert!(rt.find("composer-1-panel").is_some());
+    assert!(texts(&rt).iter().any(|text| text == "New Message"));
+    assert_eq!(focused(only(&rt)), Some(Field::To));
+    type_text(&mut rt, "ploy@ore.example");
+    assert_eq!(only(&rt).draft.to, "ploy@ore.example");
+}
+
+#[test]
+fn the_draft_is_kept_a_moment_after_typing_pauses() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    assert!(!poll_now(&mut rt), "not while the person may go on");
+    let due = rt.state.dock.next_due().expect("due");
+    rt.frame(due);
+    assert!(poll_now(&mut rt));
+    assert_eq!(rt.state.saves, 1);
+    assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_some());
+    assert!(!poll_now(&mut rt), "kept once");
+    assert_eq!(rt.state.dock.next_due(), None);
+}
+
+#[test]
+fn closing_keeps_the_draft_and_an_empty_one_is_not_kept() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    click(&mut rt, "composer-1-close");
+    assert!(rt.state.dock.is_empty());
+    assert!(rt.find("composer-dock").is_none());
+    assert_eq!(
+        rt.state.store.draft(rt.state.store.draft_message(&DraftId::new("D-1")).unwrap()).unwrap().to,
+        "ploy@ore.example"
+    );
+
+    rt.update(|host, _| assert!(open(host, Request::New(Prefill::default()))));
+    settle(&mut rt);
+    click(&mut rt, "composer-2-close");
+    assert_eq!(rt.state.saves, 1);
+    assert!(rt.state.store.draft_message(&DraftId::new("D-2")).is_none());
+}
+
+#[test]
+fn emptied_a_kept_draft_is_thrown_away_on_closing() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    rt.update(|host, _| leave_all(host));
+    assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_some());
+    command(&mut rt, Key::Command('a'), false, false);
+    rt.key(KeyEvent { key: Key::Backspace, mods: Mods::default() });
+    settle(&mut rt);
+    click(&mut rt, "composer-1-close");
+    assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_none(), "no empty draft in Drafts");
+}
+
+#[test]
+fn leaving_keeps_each_draft_changed_since_it_was_last_kept() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    rt.update(|host, _| leave_all(host));
+    assert_eq!(rt.state.saves, 1);
+    rt.update(|host, _| leave_all(host));
+    assert_eq!(rt.state.saves, 1, "nothing new to keep");
+}
+
+#[test]
+fn discarding_asks_first_and_keeping_is_the_default() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    rt.update(|host, _| leave_all(host));
+    click(&mut rt, "composer-1-discard");
+    assert!(rt.find("composer-1-discard-dialog").is_some());
+    assert!(rt.state.dock.is_asking());
+    assert_eq!(rt.presented_focus_key(), Some("composer-1-discard-cancel"));
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.find("composer-1-discard-dialog").is_none());
+    assert!(!rt.state.dock.is_empty(), "Return keeps it");
+
+    command(&mut rt, Key::Backspace, true, false);
+    assert!(rt.find("composer-1-discard-dialog").is_some(), "⇧⌘⌫ asks too");
+    click(&mut rt, "composer-1-discard-confirm");
+    assert!(rt.state.dock.is_empty());
+    assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_none(), "and what was kept goes");
+}
+
+#[test]
+fn an_empty_draft_is_discarded_without_asking() {
+    let mut rt = writing_new();
+    command(&mut rt, Key::Backspace, true, false);
+    assert!(rt.state.dock.is_empty());
+}
+
+#[test]
+fn send_waits_for_a_recipient_and_says_what_is_wrong_with_one() {
+    let mut rt = writing_new();
+    click(&mut rt, "composer-1-send");
+    assert!(rt.state.sent.is_empty(), "no one to send it to");
+
+    type_text(&mut rt, "Ploy");
+    command(&mut rt, Key::Command('d'), true, false);
+    assert!(rt.state.sent.is_empty());
+    assert!(rt.find("composer-1-alert-dialog").is_some());
+    assert!(texts(&rt).iter().any(|text| text == "Check the recipient addresses: “Ploy”."));
+    click(&mut rt, "composer-1-alert-ok");
+    assert!(rt.find("composer-1-alert-dialog").is_none());
+    assert_eq!(focused(only(&rt)), Some(Field::To), "back to put it right");
+
+    type_text(&mut rt, " <ploy@ore.example>");
+    command(&mut rt, Key::Command('d'), true, false);
+    assert!(rt.state.dock.is_empty());
+    let [sent] = rt.state.sent.as_slice() else { panic!("one message sent") };
+    assert_eq!(sent.to, "Ploy <ploy@ore.example>");
+    assert!(rt.state.store.draft_message(&sent.id).is_some(), "kept in Drafts until it goes");
+}
+
+#[test]
+fn keys_go_to_each_field_and_bcc_shows_for_it() {
+    let mut rt = writing_new();
+    assert!(rt.find("composer-1-bcc").is_none());
+    command(&mut rt, Key::Command('3'), false, true);
+    assert!(rt.find("composer-1-bcc").is_some());
+    assert_eq!(focused(only(&rt)), Some(Field::Bcc));
+    command(&mut rt, Key::Command('2'), false, true);
+    assert_eq!(focused(only(&rt)), Some(Field::Cc));
+    command(&mut rt, Key::Command('4'), false, true);
+    type_text(&mut rt, "Release notes");
+    assert!(texts(&rt).iter().any(|text| text == "Release notes"), "the subject names the composer");
+    command(&mut rt, Key::Command('1'), false, true);
+    assert_eq!(focused(only(&rt)), Some(Field::To));
+}
+
+#[test]
+fn one_composer_is_expanded_at_a_time_and_its_title_bar_brings_one_forward() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    rt.update(|host, _| assert!(open(host, Request::New(Prefill::default()))));
+    settle(&mut rt);
+    assert!(rt.find("composer-1-page").is_none(), "the first waits as its title bar");
+    assert!(rt.find("composer-1-title-bar").is_some());
+    assert!(rt.find("composer-2-page").is_some());
+
+    click(&mut rt, "composer-1-title-bar");
+    assert!(rt.find("composer-1-page").is_some());
+    assert!(rt.find("composer-2-page").is_none());
+    let first = rt.state.dock.composers()[0].writing().unwrap();
+    assert_eq!(focused(first), Some(Field::To), "where it was left");
+
+    click(&mut rt, "composer-1-minimize");
+    assert!(rt.find("composer-1-page").is_none());
+    assert!(rt.find("composer-2-page").is_none());
+}
+
+#[test]
+fn a_composer_fills_the_window_until_the_dimmed_window_is_clicked() {
+    let mut rt = writing_new();
+    click(&mut rt, "composer-1-full-size");
+    assert!(rt.find("composer-scrim").is_some());
+    let (x, y) = (8.0, 8.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(rt.find("composer-scrim").is_none());
+    assert!(rt.find("composer-1-page").is_some(), "back in the corner");
+}
+
+#[test]
+fn a_reply_waits_for_what_it_quotes() {
+    let mut rt = window();
+    let lunch = message(&rt.state.store, "lunch@example.org");
+    rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
+    settle(&mut rt);
+    assert!(rt.find("composer-1-preparing").is_some());
+    let [(composer, read, false)] = rt.state.reads.as_slice() else { panic!("one read, without files") };
+    let (composer, read) = (*composer, *read);
+    assert_eq!(read, lunch);
+
+    let text = "Hey!\n\nAre you free for lunch on Friday?".to_owned();
+    rt.update(|host, _| read_original(host, composer, text));
+    settle(&mut rt);
+    assert!(rt.find("composer-1-preparing").is_none());
+    let writing = only(&rt);
+    assert_eq!(writing.draft.subject, "Re: Lunch on Friday?");
+    assert_eq!(writing.draft.to, "Anan Thongdee <anan@example.org>");
+    assert!(writing.draft.text.contains("> Are you free for lunch on Friday?"));
+    assert_eq!(focused(writing), Some(Field::Body));
+
+    rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
+    assert_eq!(rt.state.dock.composers().len(), 1, "one reply to a message at a time");
+}
+
+fn read_original(host: &mut Host, composer: ComposerId, text: String) {
+    read(host, composer, Original { text: Some(text), ..Original::default() });
+}
+
+#[test]
+fn files_dropped_on_a_composer_attach_once_read() {
+    let mut rt = writing_new();
+    let (x, y) = rt.find("composer-1-panel").unwrap();
+    rt.drop_files(vec![PathBuf::from("/tmp/plan.pdf")], Some((x, y)));
+    settle(&mut rt);
+    let [(batch, paths)] = rt.state.file_reads.as_slice() else { panic!("one batch") };
+    let batch = *batch;
+    assert_eq!(paths, &[PathBuf::from("/tmp/plan.pdf")]);
+    assert!(texts(&rt).iter().any(|text| text == "plan.pdf"), "its name stands in for it");
+
+    let file = OutgoingAttachment {
+        name: "plan.pdf".to_owned(),
+        mime_type: "application/pdf".to_owned(),
+        data: Arc::from(&b"%PDF"[..]),
+    };
+    rt.update(|host, tx| attach(host, batch, vec![file], &[], tx.clock()));
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.files.len(), 1);
+    assert!(rt.find("composer-1-file-0").is_some());
+
+    click(&mut rt, "composer-1-file-0-remove");
+    assert!(only(&rt).draft.files.is_empty());
+    assert!(rt.find("composer-1-files").is_none());
+}
+
+#[test]
+fn a_file_that_cant_be_read_is_said() {
+    let mut rt = writing_new();
+    let (x, y) = rt.find("composer-1-panel").unwrap();
+    rt.drop_files(vec![PathBuf::from("/tmp/locked.pdf")], Some((x, y)));
+    settle(&mut rt);
+    let batch = rt.state.file_reads[0].0;
+    rt.update(|host, tx| attach(host, batch, Vec::new(), &["locked.pdf".to_owned()], tx.clock()));
+    settle(&mut rt);
+    assert!(texts(&rt).iter().any(|text| text == "Couldn’t read “locked.pdf”, so it isn’t attached."));
+    assert!(only(&rt).coming.is_empty());
+}
+
+#[test]
+fn a_draft_written_elsewhere_is_saved_in_its_place() {
+    let mut rt = window();
+    let elsewhere = message(&rt.state.store, "lunch-re@example.com");
+    rt.update(|host, _| assert!(open(host, Request::Edit(elsewhere))));
+    settle(&mut rt);
+    let composer = rt.state.reads[0].0;
+    rt.update(|host, _| {
+        read(
+            host,
+            composer,
+            Original { text: Some("Friday works! 12:00?".to_owned()), formatted: true, ..Original::default() },
+        )
+    });
+    settle(&mut rt);
+    assert!(texts(&rt).iter().any(|text| text == "Formatting Not Kept"));
+    click(&mut rt, "composer-1-alert-ok");
+
+    type_text(&mut rt, " See you there.");
+    click(&mut rt, "composer-1-close");
+    let kept = rt.state.store.draft(elsewhere).expect("in the place of the one written elsewhere");
+    assert_eq!(kept.text, "Friday works! 12:00? See you there.");
+}

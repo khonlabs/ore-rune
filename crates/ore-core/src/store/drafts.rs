@@ -2,6 +2,10 @@
 //! searches and joins its conversation as any message does, and the draft itself is kept beside
 //! that message for the composer to take up again. Saving it again files it again as it now
 //! stands, under the same message.
+//!
+//! A draft written elsewhere (on another device, in another app) is a message in Drafts with no
+//! draft kept beside it. The composer takes one up as a draft of its own, and that draft's first
+//! save files it in the message's place: the person goes on with the one message, never a copy.
 
 use std::sync::Arc;
 
@@ -14,10 +18,16 @@ use crate::{
 
 impl MailStore {
     /// Files `draft` in its account's Drafts as it now stands, saved at `at`, and gives the
-    /// message it is filed as: a new one the first time, the same one each time after. Its text
-    /// becomes the message's body, and the bytes of each file that is new since the last save pass
-    /// on to whatever keeps files, as a message's do.
-    pub fn save_draft(&mut self, draft: Draft, at: Timestamp) -> Result<MessageId, StoreError> {
+    /// message it is filed as: a new one the first time, or `taken_from`, the draft written
+    /// elsewhere it was taken up from, while that is still one; the same one each time after. Its
+    /// text becomes the message's body, and the bytes of each file that is new since the last save
+    /// pass on to whatever keeps files, as a message's do.
+    pub fn save_draft(
+        &mut self,
+        draft: Draft,
+        taken_from: Option<MessageId>,
+        at: Timestamp,
+    ) -> Result<MessageId, StoreError> {
         let account = self.account(draft.account).ok_or(StoreError::UnknownAccount(draft.account))?;
         let role = MailboxRole::Drafts;
         let drafts = self
@@ -43,7 +53,8 @@ impl MailStore {
             attachments: draft.files.iter().enumerate().map(|(index, file)| attachment(index, file)).collect(),
         };
 
-        let earlier = self.draft_message(&draft.id);
+        let earlier =
+            self.draft_message(&draft.id).or(taken_from.filter(|&message| self.is_written_elsewhere(message)));
         let saved = earlier.and_then(|id| self.drafts.get(&id)).map(|d| d.files.clone()).unwrap_or_default();
         // Filed again, it stays flagged if the person flagged it.
         let flagged = earlier.and_then(|id| self.messages.get(&id)).is_some_and(Message::is_flagged);
@@ -76,11 +87,21 @@ impl MailStore {
     }
 
     /// Throws draft `id` away, sent or discarded: the message it is filed as goes for good, with
-    /// its body and files. Nothing happens for a draft never saved.
-    pub fn discard_draft(&mut self, id: &DraftId) {
-        if let Some(message) = self.draft_message(id) {
+    /// its body and files, or, never saved, `taken_from`, the draft written elsewhere it was taken
+    /// up from. Nothing happens for a draft never saved and taken from nothing.
+    pub fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {
+        let elsewhere = taken_from.filter(|&message| self.is_written_elsewhere(message));
+        if let Some(message) = self.draft_message(id).or(elsewhere) {
             self.remove(message);
         }
+    }
+
+    /// Whether `message` is a draft written elsewhere: filed in its account's Drafts, with no
+    /// draft of Ore's kept beside it.
+    fn is_written_elsewhere(&self, message: MessageId) -> bool {
+        let Some(found) = self.messages.get(&message) else { return false };
+        let drafts = self.mailbox_with_role(found.account, MailboxRole::Drafts);
+        drafts.is_some_and(|drafts| found.is_filed_in(drafts.id)) && !self.drafts.contains_key(&message)
     }
 }
 

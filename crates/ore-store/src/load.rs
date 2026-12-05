@@ -143,6 +143,14 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
     Ok(messages)
 }
 
+/// The signature Ore placed in a draft, `block` with `after` bytes of its text after it; none in a
+/// draft taken up from elsewhere.
+fn signature(block: Option<String>, after: Option<i64>) -> Result<Option<Signature>, Error> {
+    let (Some(block), Some(after)) = (block, after) else { return Ok(None) };
+    let after = usize::try_from(after).map_err(|_| Error::Corrupt(format!("a signature {after} bytes up")))?;
+    Ok(Some(Signature { block, after }))
+}
+
 /// Each draft written here with the message it is filed as, and its files' bytes: drafts are few,
 /// and each is ready to send as it stands.
 fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
@@ -154,7 +162,6 @@ fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
     )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        let after = id(row.get(12)?)?;
         let draft = Draft {
             id: DraftId::new(row.get::<_, String>(2)?),
             account: AccountId(id(row.get(1)?)?),
@@ -167,10 +174,7 @@ fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
             files: Vec::new(),
             in_reply_to: row.get(9)?,
             references: items(&row.get::<_, String>(10)?)?,
-            signature: Signature {
-                block: row.get(11)?,
-                after: usize::try_from(after).map_err(|_| Error::Corrupt(format!("a signature {after} bytes up")))?,
-            },
+            signature: signature(row.get(11)?, row.get(12)?)?,
         };
         drafts.push((MessageId(id(row.get(0)?)?), draft));
     }

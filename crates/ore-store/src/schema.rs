@@ -157,9 +157,11 @@ CREATE TABLE draft (
     in_reply_to TEXT,
     -- The conversation it continues, as a list (codec::list).
     refs TEXT NOT NULL,
-    -- The signature Ore placed, and how many bytes of the text follow it.
-    signature TEXT NOT NULL,
-    signature_after INTEGER NOT NULL
+    -- The signature Ore placed, and how many bytes of the text follow it; both NULL in a draft Ore
+    -- didn't start, taken up from elsewhere.
+    signature TEXT,
+    signature_after INTEGER,
+    CHECK ((signature IS NULL) = (signature_after IS NULL))
 ) STRICT;
 ";
 

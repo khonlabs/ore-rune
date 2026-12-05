@@ -37,7 +37,7 @@ fn in_drafts(store: &MailStore) -> Vec<MessageId> {
 fn a_saved_draft_is_filed_in_its_accounts_drafts() {
     let mut store = store();
     let before = in_drafts(&store);
-    let id = store.save_draft(draft(&store, "D-1"), at(60)).unwrap();
+    let id = store.save_draft(draft(&store, "D-1"), None, at(60)).unwrap();
     assert_eq!(in_drafts(&store), [&[id][..], &before].concat(), "the newest in Drafts");
 
     let message = store.message(id).unwrap();
@@ -63,18 +63,18 @@ fn a_saved_draft_is_filed_in_its_accounts_drafts() {
 fn saving_again_files_the_same_message_as_it_now_stands() {
     let mut store = store();
     let mut written = draft(&store, "D-1");
-    let id = store.save_draft(written.clone(), at(60)).unwrap();
+    let id = store.save_draft(written.clone(), None, at(60)).unwrap();
     let count = in_drafts(&store).len();
     written.subject = "Lunch on Friday".to_owned();
     written.to = "ploy@ore.example".to_owned();
-    assert_eq!(store.save_draft(written, at(120)), Ok(id));
+    assert_eq!(store.save_draft(written, None, at(120)), Ok(id));
     assert_eq!(in_drafts(&store).len(), count, "still one message");
     let message = store.message(id).unwrap();
     assert_eq!((message.subject.as_str(), message.received), ("Lunch on Friday", at(120)));
     assert_eq!(message.to, [Address::email("ploy@ore.example")]);
     assert_eq!(store.draft(id).map(|d| d.subject.as_str()), Some("Lunch on Friday"));
 
-    let other = store.save_draft(draft(&store, "D-2"), at(180)).unwrap();
+    let other = store.save_draft(draft(&store, "D-2"), None, at(180)).unwrap();
     assert_ne!(other, id, "another draft is another message");
 }
 
@@ -82,9 +82,9 @@ fn saving_again_files_the_same_message_as_it_now_stands() {
 fn a_draft_the_person_flagged_stays_flagged() {
     let mut store = store();
     let written = draft(&store, "D-1");
-    let id = store.save_draft(written.clone(), at(60)).unwrap();
+    let id = store.save_draft(written.clone(), None, at(60)).unwrap();
     store.apply(&MailIntent::new(Action::Flag(true), [id])).unwrap();
-    store.save_draft(written, at(120)).unwrap();
+    store.save_draft(written, None, at(120)).unwrap();
     assert!(store.message(id).unwrap().is_flagged());
 }
 
@@ -95,7 +95,7 @@ fn a_reply_draft_joins_the_conversation_it_answers() {
     let message = store.message(original).unwrap();
     let prefill = crate::compose::answer(&store, message, "", Answer::Reply, &jiff::tz::TimeZone::UTC).unwrap();
     let reply = Draft::start(DraftId::new("D-1"), &prefill, store.account(PERSONAL).unwrap());
-    let id = store.save_draft(reply, at(60)).unwrap();
+    let id = store.save_draft(reply, None, at(60)).unwrap();
     assert!(store.conversation(original).contains(&id));
 }
 
@@ -104,7 +104,7 @@ fn a_file_passes_on_once_and_again_only_when_it_changes() {
     let mut store = store();
     let mut written = draft(&store, "D-1");
     written.files = vec![file("plan.txt", b"plan"), file("map\u{202E}gpj.exe", b"map")];
-    let id = store.save_draft(written.clone(), at(60)).unwrap();
+    let id = store.save_draft(written.clone(), None, at(60)).unwrap();
     let attachments = &store.message(id).unwrap().attachments;
     assert_eq!(attachments.iter().map(|a| a.part.as_str()).collect::<Vec<_>>(), ["1", "2"]);
     assert_eq!((attachments[0].name.as_str(), attachments[0].size), ("plan.txt", 4));
@@ -116,12 +116,12 @@ fn a_file_passes_on_once_and_again_only_when_it_changes() {
         [("1", &b"plan"[..]), ("2", &b"map"[..])]
     );
 
-    store.save_draft(written.clone(), at(120)).unwrap();
+    store.save_draft(written.clone(), None, at(120)).unwrap();
     assert_eq!(store.take_changes().files().count(), 0, "the same files aren't passed on again");
 
     written.files.remove(0);
     written.files.push(file("notes.txt", b"notes"));
-    store.save_draft(written, at(180)).unwrap();
+    store.save_draft(written, None, at(180)).unwrap();
     let changes = store.take_changes();
     assert_eq!(
         changes.files().map(|(_, part, data)| (part, data)).collect::<Vec<_>>(),
@@ -134,9 +134,9 @@ fn a_file_passes_on_once_and_again_only_when_it_changes() {
 fn a_discarded_draft_goes_for_good() {
     let mut store = store();
     let before = in_drafts(&store);
-    let id = store.save_draft(draft(&store, "D-1"), at(60)).unwrap();
+    let id = store.save_draft(draft(&store, "D-1"), None, at(60)).unwrap();
     store.take_changes();
-    store.discard_draft(&DraftId::new("D-1"));
+    store.discard_draft(&DraftId::new("D-1"), None);
     assert_eq!(in_drafts(&store), before);
     assert_eq!((store.message(id), store.draft(id)), (None, None));
     let changes = store.take_changes();
@@ -144,14 +144,51 @@ fn a_discarded_draft_goes_for_good() {
     assert_eq!(changes.draft(id), None);
 
     let revision = store.revision();
-    store.discard_draft(&DraftId::new("never saved"));
+    store.discard_draft(&DraftId::new("never saved"), None);
     assert_eq!(store.revision(), revision, "nothing to throw away");
+}
+
+#[test]
+fn a_draft_taken_up_from_elsewhere_is_saved_in_its_place() {
+    let mut store = store();
+    let elsewhere = in_drafts(&store)[0];
+    let message = store.message(elsewhere).unwrap();
+    let account = store.account(message.account).unwrap();
+    let mut taken = Draft::take_up(DraftId::new("D-1"), message, account, "Friday works! 12:00?", Vec::new());
+    taken.text.push_str(" Or 12:30.");
+    assert_eq!(store.save_draft(taken.clone(), Some(elsewhere), at(60)), Ok(elsewhere), "in its place");
+    assert_eq!(in_drafts(&store), [elsewhere], "the one message, never a copy");
+    assert_eq!(store.message(elsewhere).map(|m| m.preview.as_str()), Some("Friday works! 12:00? Or 12:30."));
+    assert_eq!(store.draft(elsewhere), Some(&taken));
+    let changes = store.take_changes();
+    assert_eq!(changes.body(elsewhere).map(|b| b.plain.as_str()), Some("Friday works! 12:00? Or 12:30."));
+
+    // A message that is no draft written elsewhere is never written over.
+    let inbox = store.messages_in(Scope::Mailbox(PERSONAL_INBOX))[0];
+    let other = store.save_draft(draft(&store, "D-2"), Some(inbox), at(120)).unwrap();
+    assert_ne!(other, inbox);
+    assert!(store.message(inbox).is_some_and(|m| m.is_filed_in(PERSONAL_INBOX)));
+    let third = store.save_draft(draft(&store, "D-3"), Some(elsewhere), at(180)).unwrap();
+    assert_ne!(third, elsewhere, "nor one Ore keeps a draft of");
+}
+
+#[test]
+fn discarding_a_draft_taken_up_from_elsewhere_deletes_it() {
+    let mut store = store();
+    let elsewhere = in_drafts(&store)[0];
+    store.discard_draft(&DraftId::new("never saved"), Some(elsewhere));
+    assert!(store.message(elsewhere).is_none());
+    assert_eq!(store.take_changes().removed().collect::<Vec<_>>(), [elsewhere]);
+
+    let inbox = store.messages_in(Scope::Mailbox(PERSONAL_INBOX))[0];
+    store.discard_draft(&DraftId::new("never saved"), Some(inbox));
+    assert!(store.message(inbox).is_some(), "a message that is no draft stays");
 }
 
 #[test]
 fn deleting_a_drafts_message_forever_forgets_the_draft() {
     let mut store = store();
-    let id = store.save_draft(draft(&store, "D-1"), at(60)).unwrap();
+    let id = store.save_draft(draft(&store, "D-1"), None, at(60)).unwrap();
     store.apply(&MailIntent::new(Action::DeleteForever, [id])).unwrap();
     assert_eq!(store.draft_message(&DraftId::new("D-1")), None);
 }
@@ -164,11 +201,11 @@ fn an_account_without_drafts_saves_none() {
     store.add_account(account.clone(), vec![inbox]).unwrap();
     let revision = store.revision();
     let written = Draft::start(DraftId::new("D-1"), &Prefill::default(), &account);
-    let refused = store.save_draft(written.clone(), at(0));
+    let refused = store.save_draft(written.clone(), None, at(0));
     assert_eq!(refused, Err(StoreError::NoMailboxWithRole { account: account.id, role: MailboxRole::Drafts }));
     assert_eq!(store.revision(), revision);
     let stranger = Draft { account: AccountId(7), ..written };
-    assert_eq!(store.save_draft(stranger, at(0)), Err(StoreError::UnknownAccount(AccountId(7))));
+    assert_eq!(store.save_draft(stranger, None, at(0)), Err(StoreError::UnknownAccount(AccountId(7))));
 }
 
 #[test]
@@ -179,7 +216,7 @@ fn drafts_come_back_with_the_store() {
         store.add_account(account.clone(), fixture.mailboxes_of(account.id).cloned().collect()).unwrap();
     }
     let written = draft(&store, "D-1");
-    let id = store.save_draft(written.clone(), at(60)).unwrap();
+    let id = store.save_draft(written.clone(), None, at(60)).unwrap();
     let saved = crate::store::tests::saved(&store.take_changes());
     let restored = MailStore::restore(saved.clone()).unwrap();
     assert_eq!(restored.draft(id), Some(&written));

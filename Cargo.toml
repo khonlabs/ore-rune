@@ -7,6 +7,7 @@ members = [
     "crates/ore-net",
     "crates/ore-store",
     "crates/ore-ui",
+    "features/composer",
     "features/message-list",
     "features/reader",
     "features/sidebar",
@@ -26,6 +27,7 @@ ore-mime = { path = "crates/ore-mime" }
 ore-net = { path = "crates/ore-net" }
 ore-store = { path = "crates/ore-store" }
 ore-ui = { path = "crates/ore-ui" }
+ore-feature-composer = { path = "features/composer" }
 ore-feature-message-list = { path = "features/message-list" }
 ore-feature-reader = { path = "features/reader" }
 ore-feature-sidebar = { path = "features/sidebar" }

@@ -348,7 +348,7 @@ const DRAFTS: MailboxId = MailboxId(4);
 #[test]
 fn a_draft_reads_back_as_it_was_written_files_and_all() {
     let (mut store, draft) = drafting(&[("plan.txt", b"plan"), ("map.txt", b"map")]);
-    let id = store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
     let changes = store.take_changes();
     let mut db = Database::in_memory().unwrap();
     db.save(&changes).unwrap();
@@ -361,15 +361,25 @@ fn a_draft_reads_back_as_it_was_written_files_and_all() {
 }
 
 #[test]
+fn a_draft_without_a_signature_ore_placed_reads_back_without_one() {
+    let (mut store, mut draft) = drafting(&[]);
+    draft.signature = None;
+    let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
+}
+
+#[test]
 fn a_draft_saved_again_keeps_only_the_files_it_still_has() {
     let (mut store, mut draft) = drafting(&[("plan.txt", b"plan"), ("map.txt", b"map")]);
-    let id = store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
 
     draft.files.pop();
     draft.subject = "Re: Lunch on Friday".to_owned();
-    store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
     db.save(&store.take_changes()).unwrap();
     assert_eq!(rows(&db, "file", id), 1);
     assert_eq!(written(&db, id, "1").as_deref(), Some(&b"plan"[..]));
@@ -379,10 +389,10 @@ fn a_draft_saved_again_keeps_only_the_files_it_still_has() {
 #[test]
 fn a_discarded_draft_leaves_nothing_behind() {
     let (mut store, draft) = drafting(&[("plan.txt", b"plan")]);
-    let id = store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
-    store.discard_draft(&draft.id);
+    store.discard_draft(&draft.id, None);
     db.save(&store.take_changes()).unwrap();
     for table in ["draft", "file", "body"] {
         assert_eq!(rows(&db, table, id), 0, "{table}");
@@ -394,7 +404,7 @@ fn a_discarded_draft_leaves_nothing_behind() {
 #[test]
 fn a_draft_whose_files_are_missing_is_refused() {
     let (mut store, draft) = drafting(&[("plan.txt", b"plan")]);
-    let id = store.save_draft(draft, Timestamp::UNIX_EPOCH).unwrap();
+    let id = store.save_draft(draft, None, Timestamp::UNIX_EPOCH).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
     db.connection.execute("DELETE FROM file WHERE message = ?1", [id.0 as i64]).unwrap();
@@ -411,7 +421,7 @@ fn a_file_from_before_drafts_were_kept_takes_them_once_opened() {
 
     let mut db = Database::open(&path).unwrap();
     assert!(db.load().unwrap().drafts.is_empty());
-    let id = store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
 }

@@ -1,0 +1,219 @@
+use std::sync::Arc;
+
+use ore_core::{Draft, DraftId, MessageId, Prefill, fixture};
+
+use super::*;
+use crate::tests::{Host, message};
+
+fn only(host: &Host) -> (ComposerId, Option<&Writing>, Option<&Asking>) {
+    let [composer] = host.dock.composers() else { panic!("one composer, not {}", host.dock.composers().len()) };
+    (composer.id, composer.writing(), composer.asking.as_ref())
+}
+
+fn alert_title(asking: Option<&Asking>) -> Option<&str> {
+    match asking {
+        Some(Asking::Alert { title, .. }) => Some(title),
+        _ => None,
+    }
+}
+
+fn file(name: &str) -> OutgoingAttachment {
+    OutgoingAttachment { name: name.to_owned(), mime_type: "text/plain".to_owned(), data: Arc::from(&b"hi"[..]) }
+}
+
+#[test]
+fn a_new_message_starts_at_once_from_the_first_account_or_the_one_asked_for() {
+    let mut host = Host::new();
+    assert!(open(&mut host, Request::New(Prefill::default())));
+    let (_, writing, _) = only(&host);
+    assert_eq!(writing.unwrap().draft.account, fixture::PERSONAL);
+    assert!(host.reads.is_empty());
+
+    let mut host = Host::new();
+    let prefill =
+        Prefill { account: Some(fixture::WORK), to: Draft::addresses("ploy@ore.example"), ..Prefill::default() };
+    assert!(open(&mut host, Request::New(prefill)));
+    let draft = &only(&host).1.unwrap().draft;
+    assert_eq!((draft.account, draft.to.as_str()), (fixture::WORK, "ploy@ore.example"));
+    assert!(draft.text.ends_with("Nok\nOre team"));
+}
+
+#[test]
+fn without_an_account_there_is_nothing_to_write_from() {
+    let mut host = Host::new();
+    host.store = MailStore::new();
+    assert!(!open(&mut host, Request::New(Prefill::default())));
+    assert!(host.dock.is_empty());
+}
+
+#[test]
+fn a_reply_quotes_what_was_read_of_its_original() {
+    let mut host = Host::new();
+    let lunch = message(&host.store, "lunch@example.org");
+    assert!(open(&mut host, Request::Answer(lunch, Answer::ReplyAll)));
+    let (id, writing, _) = only(&host);
+    assert!(writing.is_none(), "waiting for the original");
+    assert_eq!(host.reads, [(id, lunch, false)]);
+
+    read(&mut host, id, Original { text: Some("Are you free?".to_owned()), ..Original::default() });
+    let (_, writing, asking) = only(&host);
+    let draft = &writing.unwrap().draft;
+    assert_eq!(draft.in_reply_to.as_deref(), Some("lunch@example.org"));
+    assert!(draft.text.contains("> Are you free?"));
+    assert_eq!(asking, None);
+
+    read(&mut host, id, Original { text: Some("Something else".to_owned()), ..Original::default() });
+    assert!(!only(&host).1.unwrap().draft.text.contains("Something else"), "it started once");
+}
+
+#[test]
+fn a_reply_whose_original_cant_be_read_quotes_its_preview_and_says_so() {
+    let mut host = Host::new();
+    let lunch = message(&host.store, "lunch@example.org");
+    open(&mut host, Request::Answer(lunch, Answer::Reply));
+    let id = only(&host).0;
+    read(&mut host, id, Original::default());
+    let (_, writing, asking) = only(&host);
+    let preview = host.store.message(lunch).unwrap().preview.clone();
+    let first_words = preview.split_whitespace().next().unwrap();
+    assert!(writing.unwrap().draft.text.contains(&format!("> {first_words}")));
+    assert_eq!(alert_title(asking), Some("Reply Incomplete"));
+}
+
+#[test]
+fn asking_again_for_an_answer_brings_its_composer_forward() {
+    let mut host = Host::new();
+    let lunch = message(&host.store, "lunch@example.org");
+    open(&mut host, Request::Answer(lunch, Answer::Reply));
+    open(&mut host, Request::New(Prefill::default()));
+    assert!(open(&mut host, Request::Answer(lunch, Answer::Reply)));
+    assert_eq!(host.dock.composers().len(), 2);
+    assert_eq!(host.reads.len(), 1, "read once");
+    assert_eq!(host.dock.expanded(), Some(host.dock.composers()[0].id));
+
+    assert!(open(&mut host, Request::Answer(lunch, Answer::Forward)), "a forward is another message");
+    assert_eq!(host.dock.composers().len(), 3);
+}
+
+#[test]
+fn a_forward_carries_the_files_read_and_says_which_it_left_behind() {
+    let mut host = Host::new();
+    let lunch = message(&host.store, "lunch@example.org");
+    open(&mut host, Request::Answer(lunch, Answer::Forward));
+    let id = only(&host).0;
+    assert_eq!(host.reads, [(id, lunch, true)], "with its files");
+
+    let original = Original {
+        text: Some("Hey!".to_owned()),
+        files: vec![file("menu.txt")],
+        missing: vec!["map.pdf".to_owned()],
+        ..Original::default()
+    };
+    read(&mut host, id, original);
+    let (_, writing, asking) = only(&host);
+    assert_eq!(writing.unwrap().draft.files, [file("menu.txt")]);
+    let Some(Asking::Alert { title, message, .. }) = asking else { panic!("an alert") };
+    assert_eq!(title, "Forward Incomplete");
+    assert_eq!(
+        message,
+        "Couldn’t attach “map.pdf” from the original message. Check your connection, then forward it again."
+    );
+}
+
+#[test]
+fn nothing_to_answer_opens_nothing() {
+    let mut host = Host::new();
+    assert!(!open(&mut host, Request::Answer(MessageId(999_999), Answer::Reply)));
+    assert!(!open(&mut host, Request::Edit(MessageId(999_999))));
+    assert!(host.dock.is_empty());
+}
+
+#[test]
+fn a_draft_kept_here_opens_at_once_and_once() {
+    let mut host = Host::new();
+    let mut draft = Draft::start(DraftId::new("D-9"), &Prefill::default(), host.store.account(fixture::WORK).unwrap());
+    draft.subject = "Plan".to_owned();
+    let kept = host.store.save_draft(draft.clone(), None, fixture::DAY0).unwrap();
+
+    assert!(open(&mut host, Request::Edit(kept)));
+    let (_, writing, _) = only(&host);
+    assert_eq!(writing.unwrap().draft, draft);
+    assert_eq!(writing.unwrap().taken_from, None);
+    assert!(host.reads.is_empty());
+
+    open(&mut host, Request::Edit(kept));
+    open(&mut host, Request::Restore(draft));
+    assert_eq!(host.dock.composers().len(), 1, "the composer writing it comes forward");
+}
+
+#[test]
+fn a_draft_written_elsewhere_is_taken_up_once_read() {
+    let mut host = Host::new();
+    let elsewhere = message(&host.store, "lunch-re@example.com");
+    assert!(open(&mut host, Request::Edit(elsewhere)));
+    let id = only(&host).0;
+    assert_eq!(host.reads, [(id, elsewhere, true)]);
+
+    read(&mut host, id, Original { text: Some("Friday works! 12:00?".to_owned()), ..Original::default() });
+    let (_, writing, asking) = only(&host);
+    let writing = writing.unwrap();
+    assert_eq!(writing.taken_from, Some(elsewhere));
+    assert_eq!(writing.draft.text, "Friday works! 12:00?");
+    assert_eq!(writing.draft.signature, None);
+    assert_eq!(asking, None);
+    assert!(open(&mut host, Request::Edit(elsewhere)));
+    assert_eq!(host.dock.composers().len(), 1);
+}
+
+#[test]
+fn what_a_draft_written_elsewhere_loses_is_said() {
+    let mut host = Host::new();
+    let elsewhere = message(&host.store, "lunch-re@example.com");
+    open(&mut host, Request::Edit(elsewhere));
+    let id = only(&host).0;
+    read(&mut host, id, Original { text: Some("Hi".to_owned()), formatted: true, ..Original::default() });
+    assert_eq!(alert_title(only(&host).2), Some("Formatting Not Kept"));
+
+    let mut host = Host::new();
+    open(&mut host, Request::Edit(elsewhere));
+    let id = only(&host).0;
+    read(
+        &mut host,
+        id,
+        Original { text: Some("Hi".to_owned()), missing: vec!["a.txt".to_owned()], ..Original::default() },
+    );
+    assert_eq!(alert_title(only(&host).2), Some("Draft Incomplete"));
+}
+
+#[test]
+fn a_draft_written_elsewhere_that_cant_be_read_starts_a_message_apart_from_it() {
+    let mut host = Host::new();
+    let elsewhere = message(&host.store, "lunch-re@example.com");
+    open(&mut host, Request::Edit(elsewhere));
+    let id = only(&host).0;
+    read(&mut host, id, Original::default());
+    let (_, writing, asking) = only(&host);
+    assert_eq!(writing.unwrap().taken_from, None, "saving it leaves the one written elsewhere alone");
+    assert_eq!(writing.unwrap().draft.account, fixture::PERSONAL);
+    assert_eq!(alert_title(asking), Some("Draft Unavailable"));
+}
+
+#[test]
+fn a_reading_for_a_composer_that_has_closed_is_dropped() {
+    let mut host = Host::new();
+    let lunch = message(&host.store, "lunch@example.org");
+    open(&mut host, Request::Answer(lunch, Answer::Reply));
+    let id = only(&host).0;
+    host.dock.remove(id);
+    read(&mut host, id, Original { text: Some("Hey!".to_owned()), ..Original::default() });
+    assert!(host.dock.is_empty());
+}
+
+#[test]
+fn names_are_listed_as_a_sentence_lists_them() {
+    let names = |names: &[&str]| listed(&names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>());
+    assert_eq!(names(&[]), "");
+    assert_eq!(names(&["a"]), "“a”");
+    assert_eq!(names(&["a", "b"]), "“a” and “b”");
+    assert_eq!(names(&["a", "b", "c"]), "“a”, “b” and “c”");
+}

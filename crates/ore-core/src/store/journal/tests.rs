@@ -118,15 +118,15 @@ fn a_drafts_later_record_stands_and_goes_with_it() {
     let account = Account::new(AccountId(9), Provider::Imap, "me@x.example", "Me");
     store.add_account(account.clone(), vec![drafts]).unwrap();
     let mut draft = crate::Draft::start(crate::DraftId::new("D-1"), &crate::Prefill::default(), &account);
-    let id = store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
     let mut changes = store.take_changes();
 
     draft.subject = "Later".to_owned();
-    store.save_draft(draft.clone(), Timestamp::UNIX_EPOCH).unwrap();
+    store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
     changes.merge(store.take_changes());
     assert_eq!(changes.draft(id), Some(&draft));
 
-    store.discard_draft(&draft.id);
+    store.discard_draft(&draft.id, None);
     changes.merge(store.take_changes());
     assert_eq!((changes.draft(id), changes.removed().collect::<Vec<_>>()), (None, vec![id]));
 }
