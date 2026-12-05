@@ -44,7 +44,7 @@ ore-rune/
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto: — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น, จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls)
-│   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body
+│   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body / search_bodies
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets
 └── scripts/arch-check.sh   guardrails
 ```
@@ -146,6 +146,19 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     `MailEffect::StartOver(path)` → `Disk::start_over(path, stamp)`: `Database::set_aside` ย้ายไฟล์ + `-wal`/`-shm`/
     `-journal` ไป `Backups/Mail <yyyy-mm-dd hh.mm.ss>[ n]` ข้างไฟล์ (ย้ายครบหรือไม่ย้ายเลย: ย้ายไม่ได้กลางทางก็ย้ายคืน)
     แล้วเปิดไฟล์ใหม่ว่าง ๆ; ย้ายไม่ได้ → กลับ `Unopened` พร้อมเหตุผล ไม่มีอะไรถูกลบ
+- **ค้นหาใน body** — `MailStore::search` ตรวจ header ใน memory และถาม `BodyIndex` เรื่อง body; ความหมายของ
+  "body มีคำนี้" นิยามครั้งเดียวที่ `ore-core` (`Folded` + `Reach`: Prefix/Whole ตามขอบคำ, ไทยหาได้ทุกที่ในคำ) และ
+  `BodyTexts` (ใน memory) คือคำตอบอ้างอิง. บน disk `Database::search_bodies(matcher.body_needles())` → `BodyHits`
+  ต้องตอบเหมือนกันทุกกรณี (test เทียบทุก needle × ทุกเมล):
+  - search text ของเมล = `body.plain` หรือ preview จนกว่า body จะมา; `save` index ใหม่เมื่อ preview เปลี่ยน (ไม่มี body)
+    หรือ body มา, ลบเมลก็ลบจาก index; v2 migration index เมลที่มีอยู่แล้ว
+  - `IndexText::of` (core) ให้ 2 อย่าง: คำที่ fold แล้วคั่นด้วย space → `search_words` (FTS5 contentless,
+    tokenizer `ascii` ที่ตัดแค่ space จึงตัดคำตรงกับ core ทุกตัว) และ Thai runs → `search_thai` (FTS5 `trigram`)
+  - `Needle::lookup` (core) บอกวิธีหา: `Word` (prefix/whole token) และ `Thai` (trigram ≥ 3 ตัวอักษร, สั้นกว่านั้น `instr`
+    บน Thai ที่เก็บไว้) ตอบตรงเป๊ะ; `Words` (phrase) และ `ThaiRuns` (ไทยปนตัวอื่น) แค่คัดเมลที่ *อาจ* มี แล้วอ่าน text
+    มาตรวจด้วย `Needle::is_in` — index ไม่เคยตัดสินเกินที่มันรู้
+  - การ fold: ตัวอักษรในช่วงที่ normalizer บอกว่าเป็น NFD อยู่แล้วไม่ต้อง decompose ทีละตัว, ไทยไม่มี case/decomposition
+    จึงผ่านตรง (test เทียบกับนิยามทีละตัว); ตำแหน่งต้นฉบับ (`Traced`) เก็บเฉพาะตอน mark คำที่ตรง
 - **demo** — snapshot/scripted run (`rune::is_headless()`) และ `--demo` ใน debug build เปิด demo accounts
   ใน database ใน memory: ไม่อ่านหรือเปลี่ยนเมลจริงของใคร; store สร้างทันทีจึงใช้กับ scene ได้
 

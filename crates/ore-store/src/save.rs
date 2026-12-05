@@ -1,13 +1,14 @@
 //! Writing the store's changes, each record as it now stands. A record is updated where it is,
 //! never deleted and made again, so what hangs off it (a message's body, a mailbox's filings)
 //! stays; the lists inside a record (a message's addresses, an account's aliases) are written
-//! afresh.
+//! afresh. What search reads of a message follows it: its preview until its body comes, then
+//! its body.
 
 use ore_core::{AccountRecord, Address, Body, Changes, Message, MessageId};
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
-use crate::Error;
 use crate::codec::{Field, Tagged, key, list, micros};
+use crate::{Error, search};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for record in changes.accounts() {
@@ -17,7 +18,9 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
         message(tx, record)?;
     }
     for id in changes.removed() {
-        tx.prepare_cached("DELETE FROM message WHERE id = ?1")?.execute([key(id.0)?])?;
+        let id = key(id.0)?;
+        tx.prepare_cached("DELETE FROM message WHERE id = ?1")?.execute([id])?;
+        search::unindex(tx, id)?;
     }
     for (id, record) in changes.bodies() {
         body(tx, id, record)?;
@@ -74,6 +77,8 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
 
 fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
     let id = key(message.id.0)?;
+    let preview: Option<String> =
+        tx.prepare_cached("SELECT preview FROM message WHERE id = ?1")?.query_row([id], |row| row.get(0)).optional()?;
     tx.prepare_cached(
         "INSERT INTO message (id, account, subject, preview, received, flags, message_id, in_reply_to, refs,
              thread_hint)
@@ -93,6 +98,15 @@ fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
         list(&message.references),
         message.thread_hint,
     ])?;
+    // Search reads a new preview, until there is a body to read instead.
+    if preview.as_ref() != Some(&message.preview) {
+        let has_body: bool = tx
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM body WHERE message = ?1)")?
+            .query_row([id], |row| row.get(0))?;
+        if !has_body {
+            search::index(tx, id, &message.preview)?;
+        }
+    }
 
     tx.prepare_cached("DELETE FROM filed WHERE message = ?1")?.execute([id])?;
     let mut filed = tx.prepare_cached("INSERT INTO filed (message, mailbox) VALUES (?1, ?2)")?;
@@ -143,6 +157,7 @@ fn body(tx: &Transaction<'_>, message: MessageId, body: &Body) -> Result<(), Err
          ON CONFLICT (message) DO UPDATE SET text = ?2, html = ?3, plain = ?4",
     )?
     .execute(params![id, body.text, body.html, body.plain])?;
+    search::index(tx, id, &body.plain)?;
 
     tx.prepare_cached("DELETE FROM inline_image WHERE message = ?1")?.execute([id])?;
     let mut image = tx.prepare_cached(

@@ -4,10 +4,13 @@
 
 use rusqlite::Connection;
 
-use crate::Error;
+use crate::{Error, search};
+
+/// A step that brings a file from one version to the next.
+type Step = fn(&Connection) -> Result<(), Error>;
 
 /// The steps, in order: step `n` takes a file from version `n` to `n + 1`.
-const STEPS: &[&str] = &[V1];
+const STEPS: &[Step] = &[|c| Ok(c.execute_batch(V1)?), v2];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
 /// mailbox's list) is worked out again on load and never stored, so it can't go stale.
@@ -109,6 +112,24 @@ CREATE TABLE inline_image (
 ) STRICT, WITHOUT ROWID;
 ";
 
+/// What search reads of each message, its body's plain text or its preview until the body comes,
+/// held as ore-core's `IndexText` puts it (`search.rs`), with each message's id as its rowid.
+const V2: &str = "
+-- Its words, split and folded by Ore and only split at spaces here. The index alone is kept, not
+-- the words: whatever needs the text reads it from the message or its body.
+CREATE VIRTUAL TABLE search_words USING fts5 (words, content = '', contentless_delete = 1, tokenize = 'ascii');
+
+-- Its Thai, by every three characters, so Thai is found inside a word too. The Thai is kept, for
+-- a word of one or two characters, shorter than the index reaches, to be read for.
+CREATE VIRTUAL TABLE search_thai USING fts5 (thai, tokenize = 'trigram');
+";
+
+/// The indexes search finds bodies' words in, filled from the mail already there.
+fn v2(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(V2)?;
+    search::index_all(connection)
+}
+
 /// Brings the database up to the last step's version, refusing a file a newer Ore made: this one
 /// would misread what it doesn't know.
 pub(crate) fn migrate(connection: &mut Connection) -> Result<(), Error> {
@@ -118,8 +139,8 @@ pub(crate) fn migrate(connection: &mut Connection) -> Result<(), Error> {
     if done > STEPS.len() {
         return Err(Error::Newer(version));
     }
-    for (step, sql) in STEPS.iter().enumerate().skip(done) {
-        tx.execute_batch(sql)?;
+    for (step, run) in STEPS.iter().enumerate().skip(done) {
+        run(&tx)?;
         tx.pragma_update(None, "user_version", step as i64 + 1)?;
     }
     tx.commit()?;

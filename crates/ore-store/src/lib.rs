@@ -4,6 +4,7 @@
 //! it: [`Database::save`] writes the store's [`Changes`] as they are taken, [`Database::load`]
 //! reads back what a store is [restored](ore_core::MailStore::restore) from, and
 //! [`Database::body`] reads one body when it is opened, the only part the store doesn't hold.
+//! [`Database::search_bodies`] finds words in bodies, for the store's search to ask.
 //!
 //! Every call does its work on the calling thread. A `Database` belongs to one thread at a time,
 //! the app's disk thread, never the UI thread.
@@ -15,11 +16,13 @@ mod codec;
 mod load;
 mod save;
 mod schema;
+mod search;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ore_core::search::{BodyHits, Needle};
 use ore_core::{Body, Changes, MessageId, Saved};
 use rusqlite::Connection;
 
@@ -82,6 +85,13 @@ impl Database {
     /// `message`'s body, or `None` when none was saved.
     pub fn body(&self, message: MessageId) -> Result<Option<Body>, Error> {
         load::body(&self.connection, message)
+    }
+
+    /// The messages whose body, or preview while none was saved, holds each of `needles`: the
+    /// needles a search's [`Matcher`](ore_core::search::Matcher) looks for in bodies, found as
+    /// [`BodyTexts`](ore_core::search::BodyTexts) would find them.
+    pub fn search_bodies<'a>(&self, needles: impl IntoIterator<Item = &'a Needle>) -> Result<BodyHits, Error> {
+        search::find(&self.connection, needles)
     }
 }
 

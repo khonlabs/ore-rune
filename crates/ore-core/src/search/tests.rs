@@ -269,3 +269,40 @@ fn filters_narrow_by_flags_files_and_dates() {
     m.attachments.clear();
     assert!(finds("-has:attachment", &m, None));
 }
+
+/// Folding as it is defined, a character at a time, every character decomposed.
+fn fold_char_by_char(text: &str) -> String {
+    let nfd = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd();
+    let mut folded = String::new();
+    let mut after_space = false;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            if !after_space {
+                folded.push(' ');
+            }
+            after_space = true;
+            continue;
+        }
+        after_space = false;
+        for d in nfd.normalize_iter(std::iter::once(c)).filter(|d| !('\u{0300}'..='\u{036F}').contains(d)) {
+            folded.extend(d.to_lowercase());
+        }
+    }
+    folded
+}
+
+#[test]
+fn text_already_decomposed_folds_as_if_each_character_were_decomposed() {
+    for text in [
+        "Café CAFÉ cafe\u{301}",
+        "Ǆemal İstanbul ﬁne Ångström",
+        "วาระการประชุม ผู้ถือหุ้น ปู่ ปู่",
+        "한국어 日本語 Ελληνικά ΣΊΣΥΦΟΣ",
+        "tab\tand  spaces\u{2003}em, é\u{323}\u{302}",
+        "",
+    ] {
+        assert_eq!(fold(text), fold_char_by_char(text), "{text:?}");
+    }
+    let thai: String = ('\u{0E00}'..='\u{0E7F}').collect();
+    assert_eq!(fold_char_by_char(&thai), thai, "Thai folds to itself");
+}

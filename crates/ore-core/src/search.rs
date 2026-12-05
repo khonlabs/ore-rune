@@ -7,6 +7,7 @@
 //! such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`).
 
 mod bodies;
+mod index;
 mod matcher;
 mod parse;
 mod text;
@@ -18,7 +19,8 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, ToSpan};
 
-pub use bodies::{BodyIndex, BodyTexts};
+pub use bodies::{BodyHits, BodyIndex, BodyTexts};
+pub use index::{IndexText, Lookup};
 pub use matcher::Matcher;
 pub use text::{Needle, Reach, fold, word_ranges};
 
