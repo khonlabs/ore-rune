@@ -2,6 +2,7 @@ mod bodies;
 mod disk;
 #[cfg(test)]
 pub(crate) mod fake_web;
+mod files;
 mod history;
 mod mail;
 mod notices;
@@ -12,16 +13,19 @@ use std::sync::Arc;
 
 use ore_core::document::Href;
 use ore_core::search::BodyHits;
-use ore_core::{Action, MailIntent, MailStore, MailboxId, MessageId, Scope, StoreError, Undo, fixture};
+use ore_core::{Action, MailIntent, MailStore, MailboxId, MessageId, Platform, Scope, StoreError, Undo, fixture};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
 use ore_feature_reader::{self as reader, Reader};
 use ore_net::{Fetch, Web};
 use ore_ui::{Theme, format};
-use rune::{OpenUrlError, Tx, WakeKey, Waker};
+use rune::dirs::AppDirs;
+use rune::{FileDialogOptions, OpenPathError, OpenUrlError, Tx, WakeKey, Waker};
 use rune_kit::shell::PaneState;
 
 pub(crate) use bodies::Bodies;
 use disk::{Disk, Done, Source};
+pub(crate) use files::Folders;
+use files::{FileRef, Files};
 pub(crate) use history::{ChangeId, History};
 use mail::MailEffect;
 pub(crate) use mail::{Mail, MailEvent, Unopened};
@@ -53,6 +57,8 @@ pub struct App {
     pub(crate) reader: Reader,
     /// The bodies the reader shows, read and with their pictures.
     pub(crate) bodies: Bodies,
+    /// The files the person opens and saves, on their way.
+    files: Files,
     /// The changes the person made, to take back.
     pub(crate) history: History,
     /// What a change did and what went wrong, over the foot of the window.
@@ -107,6 +113,17 @@ pub(crate) const SCENES: &[Scene] = &[
             s.perform(MailIntent::one(Action::Archive, open));
         }
     }),
+    // The question before a file that isn't what its sender says opens: the spam's page sent as
+    // a PDF.
+    ("open-file", |s: &mut App| {
+        scene_reading(s, fixture::WORK_SPAM);
+        let Some(open) = s.selection.message else { return };
+        let files: Vec<String> =
+            s.store.message(open).map(|m| m.files().map(|f| f.part.clone()).collect()).unwrap_or_default();
+        if let Some(part) = files.first() {
+            reader::ask_before_opening(s, open, part);
+        }
+    }),
     // The question before a message in Trash is deleted for good.
     ("delete-forever", |s: &mut App| {
         scene_reading(s, fixture::PERSONAL_TRASH);
@@ -128,38 +145,47 @@ impl App {
     /// run alone, so it never reads or changes their mail.
     pub fn new() -> Self {
         let web = Arc::new(Web::new());
+        let dirs = AppDirs::new(APP_ID);
+        let folders = dirs.as_ref().map(Folders::of);
         if rune::is_headless() || asks_for_demo() {
-            return Self::demo(web);
+            return Self::demo(web, folders);
         }
-        match rune::dirs::AppDirs::new(APP_ID) {
-            Some(dirs) => Self::on_file(dirs.data().join(MAIL_FILE), web),
+        match dirs {
+            Some(dirs) => Self::on_file(dirs.data().join(MAIL_FILE), web, folders),
             None => Self::start(
                 Source::Memory,
                 MailStore::new(),
                 Mail::Failed("Ore found no folder of yours to keep mail in.".to_owned()),
                 web,
+                folders,
             ),
         }
     }
 
-    /// Ore on the demo accounts, kept in memory, its pictures on the web fetched through `web`.
-    pub(crate) fn demo(web: Arc<dyn Fetch>) -> Self {
-        Self::start(Source::Memory, fixture::demo(), Mail::Open, web)
+    /// Ore on the demo accounts, kept in memory, its pictures on the web fetched through `web`,
+    /// and the files the person opens and saves written into `folders`.
+    pub(crate) fn demo(web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
+        Self::start(Source::Memory, fixture::demo(), Mail::Open, web, folders)
     }
 
     /// Ore on the mail in the file at `path`, made if there is none; it opens on the disk thread.
-    pub(crate) fn on_file(path: PathBuf, web: Arc<dyn Fetch>) -> Self {
-        Self::start(Source::File(path), MailStore::new(), Mail::Opening, web)
+    pub(crate) fn on_file(path: PathBuf, web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
+        Self::start(Source::File(path), MailStore::new(), Mail::Opening, web, folders)
     }
 
-    fn start(source: Source, store: MailStore, mail: Mail, web: Arc<dyn Fetch>) -> Self {
+    fn start(source: Source, store: MailStore, mail: Mail, web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
         let wake = Wake::default();
+        let mut disk = Disk::start(source, wake.clone());
+        if let Some(folders) = &folders {
+            disk.empty(folders.written());
+        }
         Self {
             theme: Theme::ore(),
             mail,
             store,
-            disk: Disk::start(source, wake.clone()),
+            disk,
             bodies: Bodies::new(web, wake.clone()),
+            files: Files::new(folders, wake.clone()),
             wake,
             selection: Selection { scope: Scope::AllInboxes, message: None },
             message_list: MessageList::default(),
@@ -180,7 +206,11 @@ impl App {
     /// now needs, and shows and closes notices by the clock, `now`. True when what it shows
     /// changed.
     pub(crate) fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let changed = self.take_disk();
+        let saving = self.files.transfers().saving();
+        let changed = self.take_disk(tx);
+        self.take_moved(tx);
+        // A file's Save button shows whether it is being saved.
+        let changed = changed || self.files.transfers().saving() != saving;
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
         self.save_changes();
         message_list::refresh(self);
@@ -219,13 +249,17 @@ impl App {
         self.disk.close(self.store.take_changes());
     }
 
-    /// Whether everything the window asked for has come, for a snapshot to wait on.
+    /// Whether everything the window asked for has come, for a snapshot to wait on: the mail,
+    /// the bodies it shows, a search's results, files opening and saving.
     pub(crate) fn is_settled(&self) -> bool {
-        !matches!(self.mail, Mail::Opening) && self.bodies.is_settled() && message_list::is_settled(self)
+        !matches!(self.mail, Mail::Opening)
+            && self.bodies.is_settled()
+            && message_list::is_settled(self)
+            && self.files.transfers().is_idle()
     }
 
     /// Takes in what the disk finished. True when what the window shows changed.
-    fn take_disk(&mut self) -> bool {
+    fn take_disk(&mut self, tx: &mut Tx) -> bool {
         let finished: Vec<Done> = self.disk.finished().collect();
         let mut changed = false;
         for done in finished {
@@ -269,6 +303,10 @@ impl App {
                     message_list::excerpts_cut(self, request, previews);
                     true
                 }
+                Done::Written(id, written) => {
+                    self.step_files(files::Event::Written(id, written), tx);
+                    false
+                }
                 Done::Closed => false,
             };
         }
@@ -282,6 +320,82 @@ impl App {
             MailEffect::Open(path) => self.disk.open(Source::File(path)),
             // Named for the moment the person confirmed.
             MailEffect::StartOver(path) => self.disk.start_over(path, format::file_stamp(format::now())),
+        }
+    }
+
+    /// Takes in the saved files moved where the person chose, or that couldn't be.
+    fn take_moved(&mut self, tx: &mut Tx) {
+        let moved: Vec<files::Event> = self.files.moved().collect();
+        for event in moved {
+            self.step_files(event, tx);
+        }
+    }
+
+    /// Opens file `part` of `message` in the app the system opens its kind with. The reader has
+    /// asked the person first where opening it could harm them.
+    pub(crate) fn open_file(&mut self, message: MessageId, part: &str, tx: &mut Tx) {
+        let Some(name) = self.file_name(message, part) else { return };
+        self.step_files(files::Event::Open { file: FileRef::new(message, part), name }, tx);
+    }
+
+    /// Asks where to save file `part` of `message`, in the system's Save dialog, which starts in
+    /// the person's downloads and asks before replacing a file, and saves it there.
+    pub(crate) fn save_file(&mut self, message: MessageId, part: &str, tx: &mut Tx) {
+        let Some(name) = self.file_name(message, part) else { return };
+        let file = FileRef::new(message, part);
+        let options = FileDialogOptions {
+            title: "Save Attachment".to_owned(),
+            directory: self.files.transfers().downloads(),
+            file_name: Some(name.clone()),
+            ..FileDialogOptions::default()
+        };
+        tx.save_file(options, move |app: &mut App, chosen, tx| match chosen {
+            Ok(Some(to)) => app.step_files(files::Event::Save { file, name, to }, tx),
+            // The person changed their mind.
+            Ok(None) => {}
+            Err(err) => app.tell(format!("Couldn’t save “{name}”: {err}.")),
+        });
+    }
+
+    /// Whether file `part` of `message` is being saved.
+    pub(crate) fn is_saving(&self, message: MessageId, part: &str) -> bool {
+        self.files.transfers().is_saving(message, part)
+    }
+
+    /// The name file `part` of `message` is written under. `None`, said, when it has no such file.
+    fn file_name(&mut self, message: MessageId, part: &str) -> Option<String> {
+        match self.store.attachment(message, part) {
+            Ok(attachment) => Some(attachment.file_name(Platform::current())),
+            Err(err) => {
+                self.report(err);
+                None
+            }
+        }
+    }
+
+    /// Moves the transfers of files on by `event`, and does what that asks.
+    fn step_files(&mut self, event: files::Event, tx: &mut Tx) {
+        match self.files.step(event) {
+            files::Effect::None => {}
+            files::Effect::Write { id, file, to } => {
+                // Saved first, so the disk, doing its jobs in order, finds a file that just came.
+                self.save_changes();
+                if !self.disk.write_file(id, file, to) {
+                    let why = "Ore’s thread that keeps your mail stopped".to_owned();
+                    self.step_files(files::Event::Written(id, Err(why)), tx);
+                }
+            }
+            files::Effect::Open { path, name } => {
+                if let Err(err) = tx.open_path(&path) {
+                    let why = match err {
+                        OpenPathError::Failed(why) => why,
+                        other => other.to_string(),
+                    };
+                    self.tell(format!("Couldn’t open “{name}”: {why}."));
+                }
+            }
+            files::Effect::Move { id, from, to } => self.files.start_move(id, from, to),
+            files::Effect::Tell(problem) => self.tell(problem),
         }
     }
 

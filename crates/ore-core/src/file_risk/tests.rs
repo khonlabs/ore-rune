@@ -1,4 +1,5 @@
-use super::{FileRisk, Platform, assess, extension, kind};
+use super::{FileRisk, assess, extension, kind};
+use crate::Platform;
 
 const ALL: [Platform; 3] = [Platform::Mac, Platform::Windows, Platform::Linux];
 

@@ -5,6 +5,8 @@
 
 use unicode_segmentation::UnicodeSegmentation as _;
 
+use crate::Platform;
+
 /// Longest cleaned name, in UTF-8 bytes: room for an id and a dash in front within the 255 bytes a
 /// path component holds.
 pub const MAX_LEN: usize = 180;
@@ -16,6 +18,17 @@ pub const MAX_ESCAPED_CHARS: usize = 240;
 pub const MAX_ESCAPED_SCALARS: usize = 8 * MAX_ESCAPED_CHARS;
 /// When a name is shortened, a longer "extension" counts as part of the name.
 const MAX_EXTENSION_LEN: usize = 16;
+/// The name of a file that has none left once cleaned.
+const NAMELESS: &str = "attachment";
+/// Characters Windows' file systems refuse in a name, besides the separators [`sanitized`]
+/// replaces and the controls it removes.
+const WINDOWS_REFUSES: [char; 6] = ['<', '>', '"', '|', '?', '*'];
+/// Names Windows keeps for devices, whatever extension follows them: `NUL.txt` is `NUL`.
+const WINDOWS_DEVICES: [&str; 30] = [
+    "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹",
+    "COM²", "COM³", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²",
+    "LPT³",
+];
 
 /// The name to show and to save under, or `None` when nothing is left of it.
 ///
@@ -32,6 +45,20 @@ pub fn sanitized(raw: &str) -> Option<String> {
         len if len > MAX_LEN => Some(shortened(name)),
         _ => Some(name.to_owned()),
     }
+}
+
+/// The name a file shown as `name` is written to disk under on `platform`: `name` cleaned (it
+/// should be already), or "attachment" when nothing is left of it. On Windows, the characters its
+/// file systems refuse become `-`, and a name it keeps for a device (`CON`, `nul.txt`) gets `_` in
+/// front.
+pub fn on_disk(name: &str, platform: Platform) -> String {
+    let name = sanitized(name).unwrap_or_else(|| NAMELESS.to_owned());
+    if platform != Platform::Windows {
+        return name;
+    }
+    let name: String = name.chars().map(|c| if WINDOWS_REFUSES.contains(&c) { '-' } else { c }).collect();
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    if WINDOWS_DEVICES.iter().any(|device| stem.eq_ignore_ascii_case(device)) { format!("_{name}") } else { name }
 }
 
 /// The name as the sender wrote it, with every scalar [`sanitized`] removes spelled out
@@ -102,7 +129,7 @@ fn shortened(name: &str) -> String {
         used += character.len();
     }
     let head = trimmed(&kept);
-    format!("{}{suffix}", if head.is_empty() { "attachment" } else { head })
+    format!("{}{suffix}", if head.is_empty() { NAMELESS } else { head })
 }
 
 #[cfg(test)]

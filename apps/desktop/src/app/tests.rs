@@ -261,7 +261,7 @@ const INBOX: MailboxId = MailboxId(1);
 
 /// Ore on the file at `path`, in a window, once its mail is open.
 fn on_file(path: &Path) -> (Runtime<App>, mpsc::Receiver<()>) {
-    let (mut rt, woken) = window(App::on_file(path.to_owned(), Arc::new(FakeWeb::default())));
+    let (mut rt, woken) = window(App::on_file(path.to_owned(), Arc::new(FakeWeb::default()), None));
     settle(&mut rt, &woken);
     assert_eq!(rt.state.mail, Mail::Open);
     (rt, woken)
@@ -288,7 +288,7 @@ fn while_the_mail_opens_nothing_says_the_mailboxes_are_empty() {
     let folder = tempfile::tempdir().unwrap();
     // No polling: the window stays as it is until the mail has opened.
     let mut rt = Runtime::new(
-        App::on_file(folder.path().join("Mail.sqlite"), Arc::new(FakeWeb::default())),
+        App::on_file(folder.path().join("Mail.sqlite"), Arc::new(FakeWeb::default()), None),
         shell::view,
         crate::SIZE,
         Env { system_dark: false, scale: 2.0 },
@@ -337,7 +337,7 @@ fn mail_that_cant_be_opened_says_why_and_is_left_alone() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("Mail.sqlite");
     std::fs::write(&path, b"Not a database: someone's notes.").unwrap();
-    let (mut rt, woken) = window(App::on_file(path.clone(), Arc::new(FakeWeb::default())));
+    let (mut rt, woken) = window(App::on_file(path.clone(), Arc::new(FakeWeb::default()), None));
     settle(&mut rt, &woken);
 
     let Mail::Unopened(unopened) = &rt.state.mail else { panic!("the file can't be opened") };
@@ -351,7 +351,7 @@ fn mail_that_cant_be_opened_says_why_and_is_left_alone() {
 /// Ore on a file at `path` that isn't a database, showing why it can't be opened.
 fn on_unreadable_file(path: &Path) -> (Runtime<App>, mpsc::Receiver<()>) {
     std::fs::write(path, b"Not a database: someone's notes.").unwrap();
-    let (mut rt, woken) = window(App::on_file(path.to_owned(), Arc::new(FakeWeb::default())));
+    let (mut rt, woken) = window(App::on_file(path.to_owned(), Arc::new(FakeWeb::default()), None));
     settle(&mut rt, &woken);
     assert!(matches!(rt.state.mail, Mail::Unopened(_)));
     (rt, woken)

@@ -27,7 +27,9 @@ ore-rune/
 │           ├── app.rs      struct App (state ของหน้าต่าง), Mail (Opening/Open/Failed), Selection, scenes,
 │           │               perform(intent), setup/poll/close
 │           ├── app/disk    thread เก็บเมลลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน body,
-│           │               ตัด excerpt, ปิดตอน quit
+│           │               ตัด excerpt, เขียนไฟล์แนบออก, ปิดตอน quit
+│           ├── app/files   ไฟล์แนบที่เปิดและบันทึก: `Transfers` (state machine ต่อการเปิด/บันทึก), เขียนทั้งก้อน,
+│           │               ย้ายไปที่ผู้ใช้เลือกบน thread ของมันเอง, ติด mark ของระบบ (quarantine)
 │           ├── app/mail    state machine ของ `Mail` (Opening → Open | Unopened → ConfirmingStartOver …)
 │           ├── app/bodies  Document + รูปของเมลที่ reader แสดง (ขอ body จาก disk, decode รูป, fetch รูปจากเว็บ)
 │           ├── app/history History: การเปลี่ยนที่ undo ได้ (ใหม่สุดท้าย, เก็บ 100) ระบุด้วย `ChangeId`
@@ -43,13 +45,13 @@ ore-rune/
 │   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), step(±1),
 │   │                       ช่องค้นหา (state machine `Search`), excerpt ของแถวบนจอ
 │   └── reader/             ore-feature-reader: conversation, เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
-│                           ถามก่อนเปิดลิงก์ที่หลอกตา, triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
+│                           ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
 │                           Read, Flag — ปุ่ม toolbar และคีย์เดี่ยว)
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account, Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย),
-│   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), OutgoingMessage, filename (ชื่อไฟล์ที่ปลอดภัย),
-│   │                       file_risk (ไฟล์แนบที่ควรถามก่อนเปิด ตาม platform), fixture
+│   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), OutgoingMessage, filename (ชื่อไฟล์ที่ปลอดภัย
+│   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), Platform, fixture
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto: — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น, จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls)
@@ -125,6 +127,35 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
 - **`ore-net`** — `Web` (ureq agent เดียว): HTTPS เท่านั้นรวม redirect (ไม่เกิน 5), cert ตรวจแบบเดียวกับ browser
   ของ OS (platform verifier), timeout 30 s, รูปไม่เกิน 8 MB, ไม่ส่ง cookie หรือ referrer, user agent กลาง ๆ
 
+## ไฟล์แนบ (`reader/files`, `app/files`)
+
+bytes ของไฟล์อยู่ในตาราง `file` ของ mail file (หรือใน save ที่ยังไม่ได้เขียน) ซึ่งมีแต่ disk thread ที่อ่าน: เปิดหรือบันทึก
+จึงเริ่มด้วย disk thread เขียนไฟล์ออกมาก่อนเสมอ
+
+- **ชื่อบน disk** — `Attachment::file_name(Platform)` (`filename::on_disk`): ชื่อที่ clean แล้ว, ไม่มีชื่อ → "attachment",
+  บน Windows แทนตัวที่ file system ไม่รับ (`<>"|?*`) ด้วย `-` และใส่ `_` หน้าชื่อ device (`CON`, `nul.txt`); chip,
+  การประเมินความเสี่ยง และไฟล์ที่เขียนใช้ชื่อเดียวกันนี้ เพราะนามสกุลของมันคือสิ่งที่ระบบใช้เลือก app ที่เปิด
+- **reader** — chip ต่อไฟล์ (ไอคอน · ชื่อ · ขนาด · ปุ่ม Save; tooltip บอกชื่อตามที่ส่งมาเมื่อการ clean เปลี่ยนมัน):
+  กด chip = เปิด, ปุ่ม = บันทึก, context menu มีทั้งสอง; ระหว่างบันทึก `Loader` ขนาดเท่าปุ่มแทนที่ปุ่ม (เปิดเขียน copy
+  ใน disk เครื่องเองเสร็จในไม่กี่ ms จึงไม่แสดง); ไฟล์ที่ `file_risk::assess` บอกว่าเสี่ยง (run code, ไม่ใช่ชนิดที่ผู้ส่งบอก,
+  เปิดเป็นหน้าเว็บ) ขึ้น dialog บอกเหตุผล — Cancel เป็น default เปิดได้ต้องกด Open Anyway เท่านั้น
+  (`reader::ask_before_opening` เปิดคำถามโดยไม่เปิดไฟล์ สำหรับ scene `open-file`)
+- **`Transfers`** (`app/files.rs`) — state machine ต่อการเปิด/บันทึกหนึ่งครั้ง (`TransferId`):
+  `step(&mut Transfers, Event) -> Effect`
+  - เปิด: `Opening { copy }` → disk เขียน `<cache>/Files/Opened/<message>-<part>/<ชื่อ>` → `Effect::Open` →
+    `tx.open_path`; เปิดซ้ำระหว่างกำลังเปิดไม่ทำอะไร, เปิดอีกครั้งเขียนทับ copy เดิม (ไฟล์หนึ่งมี copy เดียว)
+  - บันทึก: ถามที่ก่อน (`tx.save_file`, เริ่มที่ Downloads, dialog ถามเรื่องเขียนทับเอง) → `Writing` → disk เขียน
+    `<cache>/Files/Saving/<id>` → `Moving` → thread ของมันเอง (`rune::task::spawn`) ย้ายไปที่ที่เลือก: rename ใน disk
+    เดียวกัน, copy เมื่อข้าม disk — share ที่ช้าหรือค้างจึงไม่ถ่วง thread ที่เก็บเมล; บันทึกไฟล์เดียวกันสองที่คือสองครั้ง
+  - ผิดพลาด (ไม่มีไฟล์ในเครื่อง, เขียนไม่ได้, ไม่มี folder ของผู้ใช้) → `Effect::Tell` เป็น notice "Couldn’t open/save “ชื่อ”: …"
+- **เขียนทั้งก้อนหรือไม่เขียนเลย** (`files/write.rs`) — ไฟล์ใหม่ (`.ore-*.part`, permission ตาม umask แบบไฟล์ทั่วไป)
+  ข้างปลายทางแล้ว rename ทับ: app ที่เปิด copy เดิมอยู่ยังเห็นของเดิม และไม่มีไฟล์ครึ่ง ๆ
+- **mark ของระบบ** (`files/quarantine.rs`) — ทุกไฟล์ที่เขียนติด mark ว่ามาจากที่อื่น: `com.apple.quarantine` บน macOS
+  (Gatekeeper ถามก่อน app/script จากไฟล์นี้ run), Mark of the Web (`Zone.Identifier`, zone 3) บน Windows; Linux ไม่มี;
+  disk ที่เก็บ mark ไม่ได้ก็ยังเก็บไฟล์ได้
+- **ล้างตอนเริ่ม** — `Disk::empty` เป็น job แรกหลังเปิด: ลบ `Opened` และ `Saving` ที่ run ก่อนเขียนไว้ ก่อนเขียนอะไรใหม่
+  (copy มีไว้ดู ไฟล์ที่จะเก็บต้อง Save…)
+
 ## เมลบน disk (`ore-store`, `app/disk`)
 
 memory ถือสิ่งที่หน้าต่างวาด (account, mailbox, header ของเมล); disk ถือ fact ทั้งหมดรวม body. ส่วนที่คำนวณได้
@@ -142,8 +173,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - schema เป็น `STEPS` ของ migration; `user_version` บอกว่าไฟล์อยู่ version ไหน — ไฟล์จาก Ore ที่ใหม่กว่าถูกปฏิเสธ
     โดยไม่แตะ; ค่าที่ไม่รู้จัก (tag, flag, list) เป็น `Error::Corrupt` ไม่เดา
   - kind เก็บเป็น tag คงที่ (`codec::Tagged`, match ครบทุก variant) ไม่ใช้ชื่อที่แสดงผู้ใช้ ไม่ใช้ตัวเลข
-- **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Save → Body → Close):
-  body ที่ขอหลัง save จึงเจอเสมอ
+- **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Empty → Save → Body
+  → WriteFile → Close): body และไฟล์ที่ขอหลัง save จึงเจอเสมอ
   - `App::poll` ทุก frame: รับผลจาก disk → ส่ง `take_changes()` ไป save → ค่อยขอ body (หลัง save ใน queue)
   - save ที่ fail (disk เต็ม) ถูกเก็บไว้ใน thread แล้ว merge กับ save ถัดไป (record ที่ใหม่กว่าทับ); ระหว่างนั้น body
     อ่านจากที่ยังไม่ได้เขียน; บอกผู้ใช้ครั้งเดียวตอนเริ่ม fail (`notice`)
@@ -208,7 +239,8 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   Trash ใน Trash คือถามก่อนลบถาวร; `reader::ask` เปิดคำถามหรือเมนูโดยไม่ทำอะไร (scene `move-to`, `delete-forever` ไม่มี `Tx`)
 - **toolbar** — เมลปกติ: Archive · Junk · Trash · Move to…; ใน Junk: Not Junk · Trash · Delete Forever…; ใน Trash:
   Move to Inbox · Delete Forever…; แล้วตามด้วย Read/Unread · Flag
-- **`Asking`** — สิ่งที่ reader รอคำตอบ: `OpenLink` | `MoveTo(id)` | `DeleteForever(id)` ทีละอย่าง overlay จึงไม่ซ้อนกัน;
+- **`Asking`** — สิ่งที่ reader รอคำตอบ: `OpenLink` | `OpenFile` | `FileMenu` | `MoveTo(id)` | `DeleteForever(id)` ทีละอย่าง
+  overlay จึงไม่ซ้อนกัน;
   ระหว่างถาม คีย์เดี่ยวของหน้าต่างไม่ทำงาน (rune ส่งคีย์ที่ modal ไม่ได้ใช้ขึ้นไปถึง `on_key`); คำถามเป็นเรื่องของเมลที่เปิด
   จึงจบเมื่อเมลที่เปิดเปลี่ยน — app เปลี่ยน `selection.message` ผ่าน `App::show` ที่เดียว ซึ่งเรียก `Reader::stop_asking`
 - **Move to…** — rune-kit `Menu` ของ mailbox ใน account เดียวกันที่รับเมลที่ย้ายมา (`MailboxRole::takes_moved_mail`: ไม่ใช่

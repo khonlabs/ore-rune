@@ -14,7 +14,7 @@ use crate::shell;
 
 /// Ore on the demo, its pictures on the web coming from nowhere.
 pub(crate) fn demo() -> App {
-    App::demo(Arc::new(FakeWeb::default()))
+    App::demo(Arc::new(FakeWeb::default()), None)
 }
 
 /// `app` in a window; woken through the channel it returns.
@@ -31,7 +31,7 @@ pub(crate) fn window(app: App) -> (Runtime<App>, mpsc::Receiver<()>) {
 
 /// The demo in a window, its pictures on the web coming from `web`.
 pub(crate) fn demo_window(web: Arc<FakeWeb>) -> (Runtime<App>, mpsc::Receiver<()>) {
-    window(App::demo(web))
+    window(App::demo(web, None))
 }
 
 /// Runs frames until everything the window asked for has come and is drawn.

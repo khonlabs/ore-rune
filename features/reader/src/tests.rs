@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use ore_core::document::{Block, Image as Placed, ImageSource, LinkSpan, Text};
@@ -20,6 +20,12 @@ pub(crate) struct Host {
     /// Every picture that will come has: the rest can't be shown.
     settled: bool,
     opened: Vec<Href>,
+    /// The files opened, each as `(message, part)`.
+    pub(crate) opened_files: Vec<(MessageId, String)>,
+    /// The files the person asked to save.
+    pub(crate) saved_files: Vec<(MessageId, String)>,
+    /// The files being saved.
+    pub(crate) saving: HashSet<(MessageId, String)>,
 }
 
 impl ReaderHost for Host {
@@ -65,6 +71,18 @@ impl ReaderHost for Host {
 
     fn open_link(&mut self, href: &Href, _: &mut Tx) {
         self.opened.push(href.clone());
+    }
+
+    fn open_file(&mut self, message: MessageId, part: &str, _: &mut Tx) {
+        self.opened_files.push((message, part.to_owned()));
+    }
+
+    fn save_file(&mut self, message: MessageId, part: &str, _: &mut Tx) {
+        self.saved_files.push((message, part.to_owned()));
+    }
+
+    fn is_saving(&self, message: MessageId, part: &str) -> bool {
+        self.saving.contains(&(message, part.to_owned()))
     }
 }
 
@@ -116,6 +134,9 @@ pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document:
         pictures: HashMap::new(),
         settled: false,
         opened: Vec::new(),
+        opened_files: Vec::new(),
+        saved_files: Vec::new(),
+        saving: HashSet::new(),
     };
     let mut rt = Runtime::new(host, view_with_overlays, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

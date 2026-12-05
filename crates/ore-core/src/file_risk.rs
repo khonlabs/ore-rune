@@ -1,38 +1,18 @@
 //! Whether opening a file from a message deserves a second look before Ore hands it to the
 //! system. The system picks the app that opens a file by its extension, never by the type its
-//! sender declared, so a file is judged by the name Ore writes it under: its cleaned
-//! [`Attachment::name`](crate::Attachment::name), the name the reader shows.
+//! sender declared, so a file is judged by the name Ore writes it under:
+//! [`Attachment::file_name`](crate::Attachment::file_name).
 
-/// The system a file would open on: what runs code differs between them. A `.js` file is a
-/// script Windows runs, and a text file to a Mac.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Platform {
-    Mac,
-    Windows,
-    /// Linux and the other Unix desktops.
-    Linux,
-}
+use crate::Platform;
 
-impl Platform {
-    /// The system Ore runs on.
-    pub const fn current() -> Self {
-        if cfg!(target_os = "macos") {
-            Self::Mac
-        } else if cfg!(target_os = "windows") {
-            Self::Windows
-        } else {
-            Self::Linux
-        }
-    }
-
-    /// Extensions whose files, opened, run code, install software, mount a disk, change
-    /// settings, or send the system somewhere else.
-    fn runs_code(self) -> &'static [&'static str] {
-        match self {
-            Self::Mac => MAC_RUNS_CODE,
-            Self::Windows => WINDOWS_RUNS_CODE,
-            Self::Linux => LINUX_RUNS_CODE,
-        }
+/// Extensions whose files, opened on `platform`, run code, install software, mount a disk,
+/// change settings, or send the system somewhere else. A `.js` file is a script Windows runs, and
+/// a text file to a Mac.
+fn runs_code(platform: Platform) -> &'static [&'static str] {
+    match platform {
+        Platform::Mac => MAC_RUNS_CODE,
+        Platform::Windows => WINDOWS_RUNS_CODE,
+        Platform::Linux => LINUX_RUNS_CODE,
     }
 }
 
@@ -57,7 +37,7 @@ pub fn assess(name: &str, declared: &str, platform: Platform) -> Option<FileRisk
     // No extension: opened as a document, and written without leave to run, so never run.
     let extension = extension(name)?;
     let extension = extension.as_str();
-    if platform.runs_code().contains(&extension) {
+    if runs_code(platform).contains(&extension) {
         return Some(FileRisk::RunsCode);
     }
     if let Some((sent_as, opens_as)) = mislabeled(extension, declared) {

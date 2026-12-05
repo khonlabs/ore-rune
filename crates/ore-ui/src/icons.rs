@@ -98,3 +98,17 @@ pub static SEARCH: Icon = Icon {
     view: 16.0,
     body: r#"<circle cx="7" cy="7" r="4.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.25 10.25L13.5 13.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
 };
+
+/// A page with a folded corner: a file.
+pub static FILE: Icon = Icon {
+    name: "ore-file",
+    view: 16.0,
+    body: r#"<path d="M4 2.5H9.5L12.5 5.5V13.5H4V2.5ZM9.5 2.5V5.5H12.5" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// An arrow down into a tray: save a copy to this computer.
+pub static SAVE: Icon = Icon {
+    name: "ore-save",
+    view: 16.0,
+    body: r#"<path d="M8 2.5V9.5M5 6.5L8 9.5L11 6.5M2.5 10.5V12.75C2.5 13.16 2.84 13.5 3.25 13.5H12.75C13.16 13.5 13.5 13.16 13.5 12.75V10.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};

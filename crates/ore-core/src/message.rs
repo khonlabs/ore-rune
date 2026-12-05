@@ -1,6 +1,6 @@
 use jiff::Timestamp;
 
-use crate::{AccountId, Address, MailboxId, MessageId, ThreadId};
+use crate::{AccountId, Address, MailboxId, MessageId, Platform, ThreadId};
 
 /// A message's state flags, as IMAP and every other provider keep them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -67,6 +67,14 @@ pub struct Attachment {
     pub content_id: Option<String>,
     /// Shown in the body rather than listed as a file.
     pub inline: bool,
+}
+
+impl Attachment {
+    /// The name Ore writes the file under on `platform`, and judges what opening it does by
+    /// ([`filename::on_disk`](crate::filename::on_disk)).
+    pub fn file_name(&self, platform: Platform) -> String {
+        crate::filename::on_disk(&self.name, platform)
+    }
 }
 
 /// Everything the list and the reader's header need about one message. Its body is kept apart and

@@ -4,8 +4,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::{
-    Account, AccountId, Body, Discarded, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage, Scope,
-    ThreadId,
+    Account, AccountId, Attachment, Body, Discarded, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage,
+    Scope, ThreadId,
 };
 
 mod apply;
@@ -271,12 +271,19 @@ impl MailStore {
     /// files, which they are read from when the person opens or saves the file. The store keeps
     /// none itself, and shows nothing different for having them.
     pub fn set_file(&mut self, message: MessageId, part: &str, data: Arc<[u8]>) -> Result<(), StoreError> {
-        let known = self.messages.get(&message).ok_or(StoreError::UnknownMessage(message))?;
-        if !known.attachments.iter().any(|attachment| attachment.part == part) {
-            return Err(StoreError::UnknownPart { message, part: part.to_owned() });
-        }
+        self.attachment(message, part)?;
         self.journal.files.insert((message, part.to_owned()), data);
         Ok(())
+    }
+
+    /// `message`'s file or inline part `part`.
+    pub fn attachment(&self, message: MessageId, part: &str) -> Result<&Attachment, StoreError> {
+        let known = self.messages.get(&message).ok_or(StoreError::UnknownMessage(message))?;
+        known
+            .attachments
+            .iter()
+            .find(|attachment| attachment.part == part)
+            .ok_or_else(|| StoreError::UnknownPart { message, part: part.to_owned() })
     }
 
     /// A number that moves on every change: equal revisions mean equal contents.

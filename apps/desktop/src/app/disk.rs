@@ -9,6 +9,10 @@
 //! where they hold them ([`Disk::excerpts`]). A find the window asked for again before its turn
 //! came is skipped: the window waits only on the last.
 //!
+//! A file the person opens or saves is written out from where its bytes are kept
+//! ([`Disk::write_file`]); what an earlier run wrote out goes as the disk starts
+//! ([`Disk::empty`]), before anything is written.
+//!
 //! A file that couldn't be opened is left as it was. The person can have it opened again
 //! ([`Disk::open`]), or set aside, its files moved into a backup, and a new one opened in its
 //! place ([`Disk::start_over`]).
@@ -18,6 +22,7 @@
 //! ([`Disk::close`]) saves the last changes and waits for the file to close, the one time the
 //! window waits on the disk: the app is going, and what isn't written then is lost.
 
+use std::io::{self, Write as _};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,6 +35,7 @@ use ore_core::{Body, Changes, MailStore, MessageId};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
 use ore_store::Database;
 
+use super::files::{self, FileRef, TransferId};
 use super::mail::Unopened;
 use super::wake::Wake;
 
@@ -63,6 +69,8 @@ pub(crate) enum Done {
     /// The excerpts a request asked for, one for each of its messages: `None` where the body
     /// doesn't hold the words.
     Excerpts(ExcerptRequest, Result<Vec<Option<String>>, String>),
+    /// A file written out for a transfer: false when its bytes aren't on this computer.
+    Written(TransferId, Result<bool, String>),
     /// Everything sent before closing is done, and the file is closed.
     Closed,
 }
@@ -95,6 +103,14 @@ enum Job {
         search: BodySearch,
     },
     Excerpts(ExcerptRequest),
+    /// Write `file` out to `to`, for transfer `id`.
+    WriteFile {
+        id: TransferId,
+        file: FileRef,
+        to: PathBuf,
+    },
+    /// Remove these folders of files written out, and what they hold.
+    Empty(Vec<PathBuf>),
     Close,
 }
 
@@ -155,6 +171,18 @@ impl Disk {
     /// [`Done::Excerpts`].
     pub(crate) fn excerpts(&mut self, request: ExcerptRequest) {
         self.send(Job::Excerpts(request));
+    }
+
+    /// Writes `file` out to `to`, whole, from what was saved before it; it is done as
+    /// [`Done::Written`] for `id`. False when the disk can't take it: it is closed, or its
+    /// thread stopped.
+    pub(crate) fn write_file(&mut self, id: TransferId, file: FileRef, to: PathBuf) -> bool {
+        self.send(Job::WriteFile { id, file, to })
+    }
+
+    /// Removes `folders`, of files an earlier run wrote out, before the disk writes any more.
+    pub(crate) fn empty(&mut self, folders: Vec<PathBuf>) {
+        self.send(Job::Empty(folders));
     }
 
     /// What the disk finished since the last look.
@@ -232,6 +260,11 @@ impl Keeper {
                 let cut = self.excerpts(&request);
                 self.answer(Done::Excerpts(request, cut));
             }
+            Job::WriteFile { id, file, to } => {
+                let written = self.write_file(&file, &to).map_err(|err| err.to_string());
+                self.answer(Done::Written(id, written));
+            }
+            Job::Empty(folders) => files::empty(&folders),
             Job::Close => {
                 // Closing the connection folds its write-ahead log back into the file.
                 self.database = None;
@@ -292,6 +325,16 @@ impl Keeper {
         }
         let Some(database) = &self.database else { return Ok(None) };
         database.body(message).map_err(|err| err.to_string())
+    }
+
+    /// Writes `file` out to `to`: from a save still to be written, else from the file. False
+    /// when neither holds it.
+    fn write_file(&self, file: &FileRef, to: &Path) -> io::Result<bool> {
+        if let Some(data) = self.unsaved.file(file.message, &file.part) {
+            return files::write_whole(to, |out| out.write_all(data).map(|()| true));
+        }
+        let Some(database) = &self.database else { return Ok(false) };
+        files::write_whole(to, |out| database.write_file(file.message, &file.part, out).map_err(io::Error::other))
     }
 
     /// The bodies holding what `search` looks for. Without a database there are none.

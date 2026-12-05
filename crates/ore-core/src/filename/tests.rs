@@ -58,3 +58,23 @@ fn a_name_cleaning_changed_says_what_it_was_sent_as() {
     assert_eq!(sent_as(raw, &name).as_deref(), Some("Invoice[U+202E]fdp.exe"));
     assert_eq!(sent_as("plan.pdf", "plan.pdf"), None);
 }
+
+#[test]
+fn a_name_on_disk_is_one_the_file_system_takes() {
+    for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+        assert_eq!(on_disk("Invoice 11.pdf", platform), "Invoice 11.pdf");
+        assert_eq!(on_disk("", platform), "attachment");
+        assert_eq!(on_disk("a/b:c.txt", platform), "a-b-c.txt", "cleaned, should it not have been");
+    }
+    assert_eq!(on_disk("What? <Draft>.txt", Platform::Mac), "What? <Draft>.txt");
+    assert_eq!(on_disk("What? <Draft>.txt", Platform::Windows), "What- -Draft-.txt");
+}
+
+#[test]
+fn a_windows_device_name_is_set_apart_there_alone() {
+    assert_eq!(on_disk("CON", Platform::Windows), "_CON");
+    assert_eq!(on_disk("nul.tar.gz", Platform::Windows), "_nul.tar.gz");
+    assert_eq!(on_disk("Com1 .txt", Platform::Windows), "_Com1 .txt");
+    assert_eq!(on_disk("console.txt", Platform::Windows), "console.txt");
+    assert_eq!(on_disk("nul.txt", Platform::Linux), "nul.txt");
+}

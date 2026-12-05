@@ -34,7 +34,7 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 | `apps/desktop` | `ore-desktop` | Composition root: app state, host impls, window shell |
 | `features/sidebar` | `ore-feature-sidebar` | Mailboxes and unread counts |
 | `features/message-list` | `ore-feature-message-list` | Virtualised message rows, keyboard stepping, search |
-| `features/reader` | `ore-feature-reader` | Conversation, body, filing and marking |
+| `features/reader` | `ore-feature-reader` | Conversation, body, files, filing and marking |
 | `crates/ore-core` | `ore-core` | Headless domain: mailboxes, messages, intents, store |
 | `crates/ore-mime` | `ore-mime` | Mail format: parsing, building, HTML and text to documents |
 | `crates/ore-net` | `ore-net` | Requests to the web: HTTPS only, bounded in time and size |
@@ -47,6 +47,13 @@ moves it, for an isolated run. When the file can't be opened, Ore says why and l
 moves it into `Backups` beside it, never deleting it.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
+
+## Files
+
+Pressing a message's file opens it; its button, or its context menu, saves it where you choose. A file that can run
+code, isn't the kind of file its sender says, or opens as a web page waits until you say to open it. Files open from
+copies in Ore's cache folder, which Ore empties as it starts: Save… keeps a file. Every file Ore writes carries the
+system's mark for files from elsewhere (Gatekeeper's quarantine on macOS, the Mark of the Web on Windows).
 
 ## Search
 

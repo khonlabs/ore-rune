@@ -1,11 +1,11 @@
 //! One message of a conversation: in full, or as one line to open it up by.
 
 use ore_core::{Address, Attachment, Message, MessageId};
-use ore_ui::{Scheme, format, icons, space};
-use rune::{El, Tx, col, icon, row, text};
+use ore_ui::{Scheme, format, space};
+use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, Callout, ControlSize};
 
-use crate::{ReaderHost, Reading, body};
+use crate::{ReaderHost, Reading, body, files};
 
 /// `message` in full: who sent it to whom and when, what it says, and its files. `collapsible`
 /// makes the header close it again.
@@ -42,7 +42,7 @@ pub(crate) fn full<H: ReaderHost>(host: &H, message: &Message, collapsible: bool
     }
     let files: Vec<&Attachment> = message.files().collect();
     if !files.is_empty() {
-        card = card.child(attachments(&files, scheme));
+        card = card.child(files::chips(host, id, &files, scheme));
     }
     card
 }
@@ -103,23 +103,4 @@ fn recipients(message: &Message) -> Option<String> {
         .map(|(label, list)| format!("{label}: {}", names(list)))
         .collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
-}
-
-fn attachments(files: &[&Attachment], scheme: &Scheme) -> El {
-    let k = &scheme.kit;
-    let c = &k.c;
-    let chips = files.iter().map(|file| {
-        row()
-            .gap(space::XS)
-            .center_y()
-            .px(space::SM)
-            .py(space::XS)
-            .radius(k.radius.md)
-            .border(1.0, c.border_muted)
-            .label(format!("{}, {}", file.name, format::file_size(file.size)))
-            .child(icon(&icons::PAPERCLIP, 12.0).color(c.text_muted))
-            .child(text(file.name.clone()).font(k.ty.small).color(c.text_base).truncate().shrink())
-            .child(text(format::file_size(file.size)).font(k.ty.small).color(c.text_muted))
-    });
-    row().w_full().gap(space::SM).flex_wrap().children(chips)
 }

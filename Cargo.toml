@@ -47,6 +47,7 @@ rusqlite = { version = "0.43", default-features = false }
 tempfile = "3"
 unicode-segmentation = "1"
 ureq = { version = "3", default-features = false }
+xattr = "1"
 
 # Cargo does not inherit `[patch.crates-io]` from a git dependency: these are Rune's vendored
 # fixes to winit, wgpu-hal, naga, parley and AccessKit, at the same rev as `rune` above.

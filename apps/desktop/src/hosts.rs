@@ -94,4 +94,16 @@ impl ReaderHost for App {
     fn open_link(&mut self, href: &Href, tx: &mut Tx) {
         App::open_link(self, href, tx);
     }
+
+    fn open_file(&mut self, message: MessageId, part: &str, tx: &mut Tx) {
+        App::open_file(self, message, part, tx);
+    }
+
+    fn save_file(&mut self, message: MessageId, part: &str, tx: &mut Tx) {
+        App::save_file(self, message, part, tx);
+    }
+
+    fn is_saving(&self, message: MessageId, part: &str) -> bool {
+        App::is_saving(self, message, part)
+    }
 }
