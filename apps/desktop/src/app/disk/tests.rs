@@ -24,7 +24,7 @@ fn reopen(path: &Path) -> (Disk, MailStore) {
     let disk = start(Source::File(path.to_owned()));
     match next(&disk) {
         Done::Loaded(store) => (disk, *store),
-        Done::Failed(why) => panic!("{why}"),
+        Done::Unopened(unopened) => panic!("{}", unopened.why),
         _ => panic!("the file's mail comes first"),
     }
 }
@@ -125,7 +125,48 @@ fn a_file_that_isnt_mail_is_refused_and_left_as_it_was() {
     std::fs::write(&path, b"Not a database: someone's notes.").unwrap();
 
     let disk = start(Source::File(path.clone()));
-    let Done::Failed(why) = next(&disk) else { panic!("it can't be opened") };
-    assert!(why.contains(&path.display().to_string()), "{why}");
+    let Done::Unopened(unopened) = next(&disk) else { panic!("it can't be opened") };
+    assert_eq!(unopened.path, path);
+    assert!(unopened.why.contains(&path.display().to_string()), "{}", unopened.why);
+    assert_eq!(std::fs::read(&path).unwrap(), b"Not a database: someone's notes.");
+}
+
+#[test]
+fn starting_over_sets_the_file_aside_and_opens_a_new_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    std::fs::write(&path, b"Not a database: someone's notes.").unwrap();
+    let mut disk = start(Source::File(path.clone()));
+    assert!(matches!(next(&disk), Done::Unopened(_)));
+
+    disk.start_over(path.clone(), "2026-12-05 19.30.07".to_owned());
+    let Done::Loaded(store) = next(&disk) else { panic!("a new file opens") };
+    assert!(store.accounts().is_empty());
+    let backup = folder.path().join("Backups").join("Mail 2026-12-05 19.30.07").join("Mail.sqlite");
+    assert_eq!(std::fs::read(backup).unwrap(), b"Not a database: someone's notes.");
+
+    // The new file keeps what is saved to it.
+    let mut demo = fixture::demo();
+    disk.save(demo.take_changes());
+    disk.close(Changes::default());
+    let (_, loaded) = reopen(&path);
+    assert_eq!(loaded.accounts(), demo.accounts());
+}
+
+#[test]
+fn a_file_that_cant_be_set_aside_stays_as_it_was_and_says_why() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    std::fs::write(&path, b"Not a database: someone's notes.").unwrap();
+    // A file where the folder of backups would go.
+    std::fs::write(folder.path().join("Backups"), b"In the way.").unwrap();
+    let mut disk = start(Source::File(path.clone()));
+    assert!(matches!(next(&disk), Done::Unopened(_)));
+
+    disk.start_over(path.clone(), "2026-12-05 19.30.07".to_owned());
+    let Done::Unopened(unopened) = next(&disk) else { panic!("it can't be set aside") };
+    assert_eq!(unopened.path, path);
+    assert!(unopened.why.starts_with("Ore couldn’t set your mail file aside"), "{}", unopened.why);
+    assert!(unopened.why.ends_with("Nothing was moved."), "{}", unopened.why);
     assert_eq!(std::fs::read(&path).unwrap(), b"Not a database: someone's notes.");
 }

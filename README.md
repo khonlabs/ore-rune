@@ -43,7 +43,8 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 
 Ore keeps your mail in `Mail.sqlite` in its data folder: `~/Library/Application Support/com.khonlabs.ore` on
 macOS, `%APPDATA%\com.khonlabs.ore` on Windows, `~/.local/share/com.khonlabs.ore` elsewhere. `RUNE_DIRS_ROOT`
-moves it, for an isolated run.
+moves it, for an isolated run. When the file can't be opened, Ore says why and leaves it as it was; starting over
+moves it into `Backups` beside it, never deleting it.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
 

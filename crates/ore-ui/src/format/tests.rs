@@ -40,3 +40,10 @@ fn the_reader_shows_the_whole_date() {
     let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
     assert_eq!(long_date_in(at("2026-12-05T02:41:00Z"), &bangkok), "Sat 5 Dec 2026, 09:41");
 }
+
+#[test]
+fn a_file_stamp_sorts_in_time_order_and_suits_any_file_system() {
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    assert_eq!(file_stamp_in(at("2026-12-05T12:30:07Z"), &bangkok), "2026-12-05 19.30.07");
+    assert_eq!(file_stamp_in(at("2027-01-01T00:00:00Z"), &bangkok), "2027-01-01 07.00.00");
+}

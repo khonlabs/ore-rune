@@ -27,10 +27,11 @@ ore-rune/
 │           ├── app.rs      struct App (state ของหน้าต่าง), Mail (Opening/Open/Failed), Selection, scenes,
 │           │               perform(intent), setup/poll/close
 │           ├── app/disk    thread เก็บเมลลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, ปิดตอน quit
+│           ├── app/mail    state machine ของ `Mail` (Opening → Open | Unopened → ConfirmingStartOver …)
 │           ├── app/bodies  Document + รูปของเมลที่ reader แสดง (ขอ body จาก disk, decode รูป, fetch รูปจากเว็บ)
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost for App
-│           └── shell/      view.rs (SplitView: sidebar | list | reader) · keys.rs (คีย์ทั้งหน้าต่าง)
+│           └── shell/      view.rs (SplitView: sidebar | list | reader) · keys.rs (คีย์ทั้งหน้าต่าง) · unopened.rs (หน้าเปิดเมลไม่ได้)
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
 │   ├── sidebar/            ore-feature-sidebar: unified scopes + mailbox ต่อ account + unread badge
 │   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope+revision), step(±1)
@@ -135,7 +136,16 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - `on_quit` / `on_close` → `App::close`: save ที่เหลือแล้วรอไฟล์ปิดไม่เกิน 5 s — ครั้งเดียวที่ UI thread รอ disk
 - **เปิดเมล** — หน้าต่างเปิดด้วย `Mail::Opening` (store ว่าง, หน้าต่างว่างไว้แทนที่จะบอกว่าไม่มีเมล); disk thread เปิดไฟล์
   `AppDirs::new("com.khonlabs.ore").data()/Mail.sqlite`, โหลดและ restore แล้วส่ง store มา → `Mail::Open`;
-  เปิดไม่ได้ → `Mail::Failed(เหตุผล)` แสดงแทนเมล โดยไม่แตะไฟล์
+  เปิดไม่ได้ → `Mail::Unopened { path, why }` แสดงเหตุผลแทนเมล โดยไม่แตะไฟล์ (เก็บเมลไม่ได้เลย เช่นไม่มี data folder
+  หรือ thread หยุด → `Mail::Failed(why)` ซึ่งไม่มีอะไรให้ทำต่อ)
+- **เปิดไม่ได้แล้วทำอะไรได้** — `app/mail.rs`: `step(&mut Mail, MailEvent) -> MailEffect`; ผู้ใช้เลือกได้เฉพาะตอน
+  `Unopened` และไฟล์ไม่เปลี่ยนจนกว่าเขาจะขอ:
+  - Show in Finder/Explorer/Folder → `tx.reveal_path`
+  - Try Again → `Opening` + `MailEffect::Open(path)` → `Disk::open` (สิ่งที่ขวางอาจหายไปแล้ว)
+  - Start Over… → `ConfirmingStartOver` (dialog; Cancel เป็น default, Escape = เก็บไฟล์) → ยืนยัน →
+    `MailEffect::StartOver(path)` → `Disk::start_over(path, stamp)`: `Database::set_aside` ย้ายไฟล์ + `-wal`/`-shm`/
+    `-journal` ไป `Backups/Mail <yyyy-mm-dd hh.mm.ss>[ n]` ข้างไฟล์ (ย้ายครบหรือไม่ย้ายเลย: ย้ายไม่ได้กลางทางก็ย้ายคืน)
+    แล้วเปิดไฟล์ใหม่ว่าง ๆ; ย้ายไม่ได้ → กลับ `Unopened` พร้อมเหตุผล ไม่มีอะไรถูกลบ
 - **demo** — snapshot/scripted run (`rune::is_headless()`) และ `--demo` ใน debug build เปิด demo accounts
   ใน database ใน memory: ไม่อ่านหรือเปลี่ยนเมลจริงของใคร; store สร้างทันทีจึงใช้กับ scene ได้
 

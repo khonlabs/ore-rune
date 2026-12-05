@@ -8,6 +8,7 @@ use rune::{Cx, El, Spring, col, el, row, text};
 use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitPane, SplitView, Toolbar};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 
+use super::unopened;
 use crate::App;
 use crate::app::Mail;
 
@@ -32,6 +33,9 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         Mail::Opening => el().key("mail-opening").w_full().h_full(),
         Mail::Failed(why) => {
             widgets::empty_state(k, "Your mail couldn’t be opened", why).key("mail-failed").role("alert")
+        }
+        Mail::Unopened(unopened) | Mail::ConfirmingStartOver(unopened) => {
+            unopened::page(unopened, k).key("mail-failed").role("alert")
         }
     };
     let mut main =
@@ -73,6 +77,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Dialogs and other layers over the window.
     let mut layer = Vec::new();
     reader::overlays(s, scheme, &mut layer);
+    unopened::dialog(s, scheme, &mut layer);
     rune_kit::root(window, layer)
 }
 

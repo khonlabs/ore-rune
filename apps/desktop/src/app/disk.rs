@@ -5,19 +5,24 @@
 //! there ([`Disk::body`]). The thread does its jobs one at a time, in the order they were sent,
 //! so a body asked for after it was saved is always found.
 //!
+//! A file that couldn't be opened is left as it was. The person can have it opened again
+//! ([`Disk::open`]), or set aside, its files moved into a backup, and a new one opened in its
+//! place ([`Disk::start_over`]).
+//!
 //! A save that fails (a disk full or failing) is kept, and tried again with the next save, the
 //! later records standing over its own; until then, a body it holds is read from it. Closing
 //! ([`Disk::close`]) saves the last changes and waits for the file to close, the one time the
 //! window waits on the disk: the app is going, and what isn't written then is lost.
 
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use ore_core::{Body, Changes, MailStore, MessageId};
 use ore_store::Database;
 
+use super::mail::Unopened;
 use super::wake::Wake;
 
 /// The longest closing waits for the last changes to be written.
@@ -36,7 +41,9 @@ pub(crate) enum Done {
     /// The file's mail, its conversations and lists worked out: the store to put in place of
     /// the empty one the window opened with.
     Loaded(Box<MailStore>),
-    /// The mail can't be kept: why, as a sentence.
+    /// The mail file couldn't be opened, and is as it was.
+    Unopened(Unopened),
+    /// Mail can't be kept at all: why, as a sentence.
     Failed(String),
     /// A save failed, why; it's tried again with the next one. Said once, when saving starts to
     /// fail, not again for every save that fails after it.
@@ -59,6 +66,11 @@ pub(crate) struct Disk {
 
 enum Job {
     Open(Source),
+    /// Set the file at `path` aside, into a backup named for `stamp`, and open a new one.
+    StartOver {
+        path: PathBuf,
+        stamp: String,
+    },
     Save(Changes),
     Body(MessageId),
     Close,
@@ -80,6 +92,17 @@ impl Disk {
             Err(err) => disk.stopped(format!("Ore couldn’t start the thread that keeps your mail: {err}.")),
         }
         disk
+    }
+
+    /// Opens the mail at `source` again, after it couldn't be opened.
+    pub(crate) fn open(&mut self, source: Source) {
+        self.send(Job::Open(source));
+    }
+
+    /// Moves the mail file at `path` aside, into a backup folder beside it named for `stamp`,
+    /// and opens a new one in its place.
+    pub(crate) fn start_over(&mut self, path: PathBuf, stamp: String) {
+        self.send(Job::StartOver { path, stamp });
     }
 
     /// Writes `changes`, after everything sent before them.
@@ -149,6 +172,7 @@ impl Keeper {
     fn run(&mut self, job: Job) -> ControlFlow<()> {
         match job {
             Job::Open(source) => self.open(source),
+            Job::StartOver { path, stamp } => self.start_over(path, &stamp),
             Job::Save(changes) => self.save(changes),
             Job::Body(message) => {
                 let body = self.body(message);
@@ -165,20 +189,32 @@ impl Keeper {
     }
 
     fn open(&mut self, source: Source) {
-        let opened = match source {
-            Source::Memory => Database::in_memory()
-                .map(|database| (database, None))
-                .map_err(|err| format!("Ore couldn’t keep mail in memory: {err}.")),
-            Source::File(path) => load(&path).map(|(database, store)| (database, Some(store))),
-        };
-        match opened {
-            Ok((database, store)) => {
-                self.database = Some(database);
-                if let Some(store) = store {
+        match source {
+            Source::Memory => match Database::in_memory() {
+                Ok(database) => self.database = Some(database),
+                Err(err) => self.answer(Done::Failed(format!("Ore couldn’t keep mail in memory: {err}."))),
+            },
+            Source::File(path) => match load(&path) {
+                Ok((database, store)) => {
+                    self.database = Some(database);
                     self.answer(Done::Loaded(Box::new(store)));
                 }
+                Err(why) => self.answer(Done::Unopened(Unopened { path, why })),
+            },
+        }
+    }
+
+    /// Sets the file at `path` aside and opens a new one in its place. When it can't be set
+    /// aside, it is as it was, and the window hears why.
+    fn start_over(&mut self, path: PathBuf, stamp: &str) {
+        // A file can't be open while it moves.
+        self.database = None;
+        match Database::set_aside(&path, stamp) {
+            Ok(_) => self.open(Source::File(path)),
+            Err(err) => {
+                let why = format!("Ore couldn’t set your mail file aside to start over. {err}.");
+                self.answer(Done::Unopened(Unopened { path, why }));
             }
-            Err(why) => self.answer(Done::Failed(why)),
         }
     }
 
@@ -213,7 +249,7 @@ impl Keeper {
 }
 
 /// Opens the file at `path` and restores the store it holds.
-fn load(path: &std::path::Path) -> Result<(Database, MailStore), String> {
+fn load(path: &Path) -> Result<(Database, MailStore), String> {
     // Opening changes nothing that isn't Ore's own (a newer Ore's file, another program's), and
     // saying so spares the person a worry.
     let couldnt = |why: &dyn std::fmt::Display| {

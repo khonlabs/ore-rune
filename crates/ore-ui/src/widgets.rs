@@ -28,6 +28,12 @@ pub fn empty_state(k: &Kit, title: &str, detail: &str) -> El {
         )
 }
 
+/// An [`empty_state`] with what the person can do about it: `actions`, a row of buttons, under
+/// the words.
+pub fn empty_state_with_actions(k: &Kit, title: &str, detail: &str, actions: El) -> El {
+    empty_state(k, title, detail).child(actions.mt(space::MD))
+}
+
 /// The unread marker beside a row: a dot in the signal colour.
 pub fn unread_dot(signal: Color) -> El {
     el().size(space::SM, space::SM).radius(space::XS).fill(signal)

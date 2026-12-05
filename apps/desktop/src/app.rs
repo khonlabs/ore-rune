@@ -2,6 +2,7 @@ mod bodies;
 mod disk;
 #[cfg(test)]
 mod fake_web;
+mod mail;
 mod wake;
 
 use std::path::PathBuf;
@@ -12,12 +13,14 @@ use ore_core::{Action, MailIntent, MailStore, MessageId, Scope, StoreError, Undo
 use ore_feature_message_list::{self as message_list, MessageList};
 use ore_feature_reader::{self as reader, Reader};
 use ore_net::{Fetch, Web};
-use ore_ui::Theme;
+use ore_ui::{Theme, format};
 use rune::{OpenUrlError, Tx, Waker};
 use rune_kit::shell::PaneState;
 
 pub(crate) use bodies::Bodies;
 use disk::{Disk, Done, Source};
+use mail::MailEffect;
+pub(crate) use mail::{Mail, MailEvent, Unopened};
 use wake::Wake;
 
 /// Ore's id among the system's apps: where its files are kept is named after it.
@@ -51,17 +54,6 @@ pub struct App {
     pub(crate) list_ratio: f32,
 }
 
-/// Whether the mail is there to show.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Mail {
-    /// Its file is opening and loading: the window holds its place, briefly, rather than show
-    /// empty mailboxes.
-    Opening,
-    Open,
-    /// It can't be kept: why, in a sentence or two.
-    Failed(String),
-}
-
 /// What is open: a scope in the sidebar, and maybe one of its messages in the reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Selection {
@@ -83,11 +75,12 @@ pub(crate) const SCENES: &[Scene] = &[
     // The mail file couldn't be opened.
     ("failed", |s: &mut App| {
         s.store.replace(MailStore::new());
-        s.mail = Mail::Failed(
-            "Ore couldn’t open ~/.local/share/com.khonlabs.ore/Mail.sqlite: file is not a database. Ore left the \
-             file as it was."
-                .to_owned(),
-        );
+        s.mail = Mail::Unopened(scene_unopened());
+    }),
+    // …and the person asked to start over.
+    ("start-over", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        s.mail = Mail::ConfirmingStartOver(scene_unopened());
     }),
     // Spam with a link that misleads and a picture on the web, both held back.
     ("junk", |s: &mut App| {
@@ -172,7 +165,7 @@ impl App {
 
     /// Whether everything the window asked for has come, for a snapshot to wait on.
     pub(crate) fn is_settled(&self) -> bool {
-        self.mail != Mail::Opening && self.bodies.is_settled()
+        !matches!(self.mail, Mail::Opening) && self.bodies.is_settled()
     }
 
     /// Takes in what the disk finished. True when what the window shows changed.
@@ -183,11 +176,15 @@ impl App {
             changed |= match done {
                 Done::Loaded(store) => {
                     self.store.replace(*store);
-                    self.mail = Mail::Open;
+                    self.step_mail(MailEvent::Loaded);
+                    true
+                }
+                Done::Unopened(unopened) => {
+                    self.step_mail(MailEvent::Unopened(unopened));
                     true
                 }
                 Done::Failed(why) => {
-                    self.mail = Mail::Failed(why);
+                    self.step_mail(MailEvent::Failed(why));
                     true
                 }
                 Done::SaveFailed(why) => {
@@ -205,6 +202,24 @@ impl App {
             };
         }
         changed
+    }
+
+    /// Moves the mail's state on by `event`, and has the disk do what that asks.
+    pub(crate) fn step_mail(&mut self, event: MailEvent) {
+        match mail::step(&mut self.mail, event) {
+            MailEffect::None => {}
+            MailEffect::Open(path) => self.disk.open(Source::File(path)),
+            // Named for the moment the person confirmed.
+            MailEffect::StartOver(path) => self.disk.start_over(path, format::file_stamp(format::now())),
+        }
+    }
+
+    /// Shows the mail file that couldn't be opened in the system's file manager.
+    pub(crate) fn show_mail_file(&mut self, tx: &mut Tx) {
+        let (Mail::Unopened(unopened) | Mail::ConfirmingStartOver(unopened)) = &self.mail else { return };
+        if let Err(err) = tx.reveal_path(&unopened.path) {
+            self.notice = Some(format!("Couldn’t show the file: {err}."));
+        }
     }
 
     /// Reads the bodies the reader shows and loads their pictures.
@@ -305,6 +320,13 @@ impl Default for App {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The mail file the `failed` and `start-over` scenes couldn't open.
+fn scene_unopened() -> Unopened {
+    let path = PathBuf::from("~/.local/share/com.khonlabs.ore").join(MAIL_FILE);
+    let why = format!("Ore couldn’t open {}: file is not a database. Ore left the file as it was.", path.display());
+    Unopened { path, why }
 }
 
 /// Whether this run asks for the demo: `--demo`, in a debug build.

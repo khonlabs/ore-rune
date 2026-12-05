@@ -311,9 +311,70 @@ fn mail_that_cant_be_opened_says_why_and_is_left_alone() {
     let (mut rt, woken) = window(App::on_file(path.clone(), Arc::new(FakeWeb::default())));
     settle(&mut rt, &woken);
 
-    let Mail::Failed(why) = &rt.state.mail else { panic!("the file can't be opened") };
-    assert!(why.contains("Mail.sqlite") && why.ends_with("Ore left the file as it was."), "{why}");
+    let Mail::Unopened(unopened) = &rt.state.mail else { panic!("the file can't be opened") };
+    assert_eq!(unopened.path, path);
+    assert!(unopened.why.contains("Mail.sqlite") && unopened.why.ends_with("Ore left the file as it was."));
     assert_eq!(role(&rt, "mail-failed"), Some("alert"));
     assert!(texts(&rt).iter().any(|text| text == "Your mail couldn’t be opened"));
     assert_eq!(std::fs::read(&path).unwrap(), b"Not a database: someone's notes.");
+}
+
+/// Ore on a file at `path` that isn't a database, showing why it can't be opened.
+fn on_unreadable_file(path: &Path) -> (Runtime<App>, mpsc::Receiver<()>) {
+    std::fs::write(path, b"Not a database: someone's notes.").unwrap();
+    let (mut rt, woken) = window(App::on_file(path.to_owned(), Arc::new(FakeWeb::default())));
+    settle(&mut rt, &woken);
+    assert!(matches!(rt.state.mail, Mail::Unopened(_)));
+    (rt, woken)
+}
+
+#[test]
+fn the_file_that_cant_be_opened_is_shown_in_the_file_manager() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut rt, woken) = on_unreadable_file(&path);
+
+    click(&mut rt, &woken, "mail-show-file");
+    assert_eq!(rt.take_path_requests(), [rune::PathRequest { path, action: rune::PathAction::Reveal }]);
+}
+
+#[test]
+fn trying_again_opens_the_file_once_it_can_be() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut rt, woken) = on_unreadable_file(&path);
+
+    // Whatever was wrong with it is put right, here by the demo's mail in its place.
+    std::fs::remove_file(&path).unwrap();
+    let mut demo = fixture::demo();
+    ore_store::Database::open(&path).unwrap().save(&demo.take_changes()).unwrap();
+
+    click(&mut rt, &woken, "mail-try-again");
+    assert_eq!(rt.state.mail, Mail::Open);
+    assert_eq!(rt.state.store.accounts(), demo.accounts());
+}
+
+#[test]
+fn starting_over_sets_the_file_aside_only_once_the_person_confirms() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut rt, woken) = on_unreadable_file(&path);
+
+    click(&mut rt, &woken, "mail-start-over");
+    assert!(matches!(rt.state.mail, Mail::ConfirmingStartOver(_)));
+    assert!(texts(&rt).iter().any(|text| text == "Set your mail aside and start over?"));
+    click(&mut rt, &woken, "mail-start-over-cancel");
+    assert!(matches!(rt.state.mail, Mail::Unopened(_)), "kept");
+    assert_eq!(std::fs::read(&path).unwrap(), b"Not a database: someone's notes.");
+
+    click(&mut rt, &woken, "mail-start-over");
+    click(&mut rt, &woken, "mail-start-over-confirm");
+    assert_eq!(rt.state.mail, Mail::Open);
+    assert!(rt.state.store.accounts().is_empty(), "a new file, with no mail");
+
+    let backups: Vec<_> =
+        std::fs::read_dir(folder.path().join("Backups")).unwrap().map(|e| e.unwrap().path()).collect();
+    let [backup] = backups.as_slice() else { panic!("one backup: {backups:?}") };
+    assert!(backup.file_name().unwrap().to_string_lossy().starts_with("Mail "), "{backup:?}");
+    assert_eq!(std::fs::read(backup.join("Mail.sqlite")).unwrap(), b"Not a database: someone's notes.");
 }

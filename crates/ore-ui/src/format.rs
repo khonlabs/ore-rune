@@ -21,6 +21,12 @@ pub fn long_date(at: Timestamp) -> String {
     long_date_in(at, &TimeZone::system())
 }
 
+/// A moment as a file or folder name carries it, in the person's time zone:
+/// `2026-12-05 19.30.12`. Names sort in time order, and hold no character a file system refuses.
+pub fn file_stamp(at: Timestamp) -> String {
+    file_stamp_in(at, &TimeZone::system())
+}
+
 /// A file's size as people read it, in decimal units: `512 bytes`, `88 KB`, `1.5 MB`, `12 MB`.
 /// Under ten of a unit above KB shows one decimal; everything else is whole.
 pub fn file_size(bytes: u64) -> String {
@@ -66,6 +72,10 @@ fn short_date_in(at: Timestamp, now: Timestamp, tz: &TimeZone) -> String {
 fn long_date_in(at: Timestamp, tz: &TimeZone) -> String {
     let at: Zoned = at.to_zoned(tz.clone());
     at.strftime("%a %-d %b %Y, %H:%M").to_string()
+}
+
+fn file_stamp_in(at: Timestamp, tz: &TimeZone) -> String {
+    at.to_zoned(tz.clone()).strftime("%Y-%m-%d %H.%M.%S").to_string()
 }
 
 #[cfg(test)]

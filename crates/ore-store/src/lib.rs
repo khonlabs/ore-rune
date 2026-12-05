@@ -10,13 +10,14 @@
 
 #![forbid(unsafe_code)]
 
+mod aside;
 mod codec;
 mod load;
 mod save;
 mod schema;
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ore_core::{Body, Changes, MessageId, Saved};
@@ -65,6 +66,14 @@ impl Database {
         Ok(())
     }
 
+    /// Sets the database at `path` aside, for Ore to start over on a new file while the old one
+    /// is kept: its files move into a new folder, `Backups/<name> <stamp>`, beside it, and that
+    /// folder is given back; `None` when there was no database there. All of them move, or none.
+    /// The database mustn't be open.
+    pub fn set_aside(path: &Path, stamp: &str) -> Result<Option<PathBuf>, Error> {
+        aside::set_aside(path, stamp)
+    }
+
     /// Everything saved but bodies, as a store is restored from.
     pub fn load(&self) -> Result<Saved, Error> {
         load::saved(&self.connection)
@@ -87,6 +96,9 @@ pub enum Error {
     Newer(i64),
     /// The file holds what no Ore writes.
     Corrupt(String),
+    /// The database couldn't be set aside: what went wrong, and what became of its files, in
+    /// sentences.
+    Move(String),
 }
 
 impl From<rusqlite::Error> for Error {
@@ -98,10 +110,11 @@ impl From<rusqlite::Error> for Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Folder(why) => write!(f, "couldn't make the folder for the mail database: {why}"),
+            Self::Folder(why) => write!(f, "couldn’t make the folder for the mail database: {why}"),
             Self::Sqlite(err) => write!(f, "{err}"),
             Self::Newer(version) => write!(f, "the mail database is from a newer Ore (version {version})"),
             Self::Corrupt(what) => write!(f, "the mail database is damaged: {what}"),
+            Self::Move(why) => f.write_str(why),
         }
     }
 }
