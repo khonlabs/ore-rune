@@ -27,13 +27,20 @@
 
 `Delta` สำหรับ persistence มาพร้อม M4 (ตอนนี้ `apply` คืน `Undo`)
 
-## M2 — MIME (`crates/ore-mime`) ⬜
+## M2 — MIME (`crates/ore-mime`) ✅
 
-- [ ] Parser RFC 5322/2045/2047/2231: header folding, encoded words, address lists, params
-- [ ] Transfer encodings: quoted-printable, base64; charsets รวม TIS-620/windows-874 และ UTF-8 ที่ไม่มี label
-- [ ] Body layout: multipart/alternative, related (cid:), mixed, ส่วนที่อยู่หลังรูปหรือไฟล์
-- [ ] Plain text จาก HTML (snippet + search), วันที่ RFC 5322, mailto: URL
-- [ ] Builder: ข้อความใหม่, reply (quote ทุกบรรทัด, References), forward (ทั้งฉบับ), attachments, signature
+- [x] Parser RFC 5322/2045/2047/2231: header folding (CRLF หรือ LF, CR เดี่ยวเป็นช่องว่าง), encoded words (คำที่ตัดกลางตัวอักษรต่อกันได้), address lists + groups, message ids + References (เก็บ root กับ 61 ตัวล่าสุด), params (continuations, charset)
+- [x] Transfer encodings: quoted-printable, base64 (รวม base64url ของ Gmail, base64 ที่พังครึ่งทาง), นับขนาดหลัง decode โดยไม่ decode; charsets รวม TIS-620/windows-874 และ UTF-8 ที่ไม่มี label หรือ label ผิด (header ที่เป็น TIS-620 ดิบอ่านทีละบรรทัด)
+- [x] MIME tree ที่ยืม body จาก bytes (ไม่ copy ไฟล์แนบ), จำกัด 24 ชั้น / 1,000 part
+- [x] Body layout ใช้ร่วมทุก provider (`Outline`): alternative เลือก version สุดท้ายที่แสดงได้, related (`start`, cid:), mixed แสดงทุกส่วนตามลำดับรวมข้อความหลังรูปหรือไฟล์, invitation เป็นไฟล์เสมอ, cid: แสดงได้เฉพาะรูป
+- [x] Plain text จาก HTML (scanner รอบเดียว, entity ครบ 253 ชื่อ, `> ` ตามชั้น blockquote สำหรับ quote), preview (ข้าม quote, หยุดที่ "On … wrote:"), วันที่ RFC 5322, linkify
+- [x] `ParsedMessage::content()` → `Body` + preview + attachments ที่ชื่อไฟล์ sanitize แล้ว (ไม่มีชื่อ → ตั้งตามชนิด เช่น `invite.ics`); `HeaderSummary::of_message` อ่านแค่ header block
+- [x] Builder: draft (มี Bcc + `X-Ore-Draft-ID`) / transmission, attachments (RFC 2231, `message/*` แบบ 7bit), Bcc สำหรับสำเนาผู้ส่ง, deterministic จาก `Stamp`; ค่าจากเมลขาเข้าลง header ไม่ได้ทั้ง line break และเกิน 998 octets
+- [x] `mailto:` (RFC 6068) → `Prefill`: อ่านแค่ to/cc/bcc/subject/body, field ที่มี control character ถูกทิ้งทั้ง field
+- [x] type ฝั่งส่งใน `ore-core`: `OutgoingMessage`, `OutgoingAttachment`, `Envelope`, `DraftId`, `Prefill`
+
+ย้ายไปอยู่กับ milestone ที่ใช้: reply/forward (ผู้รับ, References, quote ทุกบรรทัด) และ signature → M5 Composer;
+ความเสี่ยงของไฟล์แนบ → M5 Reader; ลิงก์ที่เขียนเป็นข้อความใน HTML → M3; แยกไฟล์แนบใหญ่ออกจากข้อความ (Graph) → M6
 
 ## M3 — เนื้อหาเมล (HTML → Rune) ⬜
 
@@ -41,6 +48,8 @@
 - [ ] Renderer: ย่อหน้า, หัวข้อ, ตัวหนา/เอียง, ลิงก์, รายการ, blockquote, pre, ตาราง, รูป cid:
 - [ ] Remote content: อนุญาตทีละข้อความ, http → https
 - [ ] Link risk: ลิงก์ที่ข้อความกับปลายทางไม่ตรงกันถามก่อนเปิด
+- [ ] web address ที่เขียนเป็นข้อความใน HTML (ไม่ได้ทำเป็นลิงก์) เปิดได้เหมือนใน text part
+- [ ] body ที่ประกอบจากหลาย HTML part (`Layout::body` ต่อกันตามลำดับ) แสดงเป็นหน้าเดียว
 
 ## M4 — Persistence (`crates/ore-store`) ⬜
 
@@ -52,10 +61,11 @@
 
 - [ ] Sidebar: smart mailboxes (มีแล้ว: All Inboxes/Flagged/All Sent/All Mail + section ต่อ account, folder ซ้อน, badge) (ลากเรียงได้), แต่ละ account (ยุบได้), unread badge, Outbox, footer
 - [ ] Message list: แถว conversation, เลือกหลายแถว, คีย์ลัด, วันที่ (weekday สั้น), Load Older, empty/loading states
-- [ ] Reader: conversation cards (มีแล้ว: ยุบ/ขยายทีละข้อความ, ผู้รับ, ไฟล์แนบ), header เต็ม, เนื้อหา, attachments (save/open + เตือนไฟล์เสี่ยง), action bar, Move to…, หลายข้อความ
+- [ ] Reader: conversation cards (มีแล้ว: ยุบ/ขยายทีละข้อความ, ผู้รับ, ไฟล์แนบ), header เต็ม, เนื้อหา, attachments (save/open + เตือนไฟล์เสี่ยง: รันโค้ดได้, นามสกุลไม่ตรงชนิด, หน้าเว็บ), action bar, Move to…, หลายข้อความ
 - [ ] Notice + Undo (archive/trash/move), error ที่ dismiss ได้ (มีแล้ว: ⌘Z ย้อน intent ล่าสุด, notice แถบล่าง)
 - [ ] Search: ช่องค้น, scope bar (All Mail / mailbox นี้), highlight คำที่ match, More Results
 - [ ] Composer: To/Cc/Bcc + autocomplete, From (aliases), subject, rich text, signature, attachments, drafts, Undo Send, ถามก่อนปิด
+- [ ] Reply / Reply All / Forward: ผู้รับ (รวมการ follow up เมลที่ตัวเองส่ง), From ตาม address ที่เมลถูกส่งถึง, References, quote ทุกบรรทัด, forward ทั้งฉบับพร้อมไฟล์แนบ
 - [ ] Settings: Theme, Reading, Sending (undo delay), Accounts, Notifications, Shortcuts
 - [ ] Shortcuts: single-key (layout Ore / Gmail) ทำงานแม้ใช้ input source ไทย, ⌘ chords, เมนู
 - [ ] Notifications เมลใหม่ + actions, unread badge บน Dock, mailto: / default mail app
@@ -69,7 +79,7 @@
 - [ ] IMAP/SMTP (TLS, STARTTLS, IDLE, CONDSTORE) + preset iCloud
 - [ ] OAuth 2.0 PKCE + credential store ของ OS
 - [ ] Gmail REST (history sync, labels, send-as aliases)
-- [ ] Microsoft Graph (delta sync, batch, upload session)
+- [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)
 - [ ] Server search, avatars
 
 ## M7 — Calendar ⬜

@@ -33,3 +33,19 @@ impl Address {
 pub fn same_email(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
+
+/// Whether `email` can go verbatim into an SMTP forward- or reverse-path (`<email>`) and a header:
+/// a local part, one last `@` and a domain, at most 254 bytes, and none of what would end the
+/// command or the brackets early — whitespace, controls, `<` or `>` (the rest of the line would
+/// turn into ESMTP parameters such as `NOTIFY=`). Not a full RFC 5322 grammar: anything else odd is
+/// left for the server to refuse visibly.
+pub fn is_envelope_path(email: &str) -> bool {
+    let Some(at) = email.rfind('@') else { return false };
+    email.len() <= 254
+        && at > 0
+        && at + 1 < email.len()
+        && !email.chars().any(|c| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,161 @@
+//! A message's text as it reads: for search, previews and the text a reply quotes, not for display.
+
+mod entities;
+mod markup;
+
+use std::borrow::Cow;
+
+use unicode_segmentation::UnicodeSegmentation as _;
+
+pub use entities::decode as decode_entities;
+pub use markup::MAX_QUOTE_LEVELS;
+
+/// Length of a preview, in characters.
+pub const PREVIEW_LEN: usize = 200;
+/// Longest line read as the "On … wrote:" that starts a quoted reply.
+const MAX_ATTRIBUTION_LEN: usize = 1_000;
+
+/// HTML as its page reads, in plain text.
+///
+/// One forward pass over the bytes, linear however hostile the markup. A tag runs to its first `>`;
+/// a tag with no `>` after it, and everything after it, is text. Comments are dropped whole, and
+/// `<script>`, `<style>` and `<head>` with their content. `<br>` and the edges of blocks are line
+/// breaks, the end of a table cell a space, and whitespace one space, as a page shows it (inside
+/// `<pre>`, as written). Character references are decoded.
+pub fn plain_text(html: &str) -> String {
+    markup::text(html, false)
+}
+
+/// [`plain_text`] with the text in a `<blockquote>` behind "> ", one more for each level it is
+/// nested in, as a text part shows it: Gmail, Apple Mail and Thunderbird put the conversation a
+/// reply quotes in blockquotes. A blank line in a quote keeps its marks, so the quote doesn't break
+/// there. Levels past [`MAX_QUOTE_LEVELS`] add no more marks.
+pub fn quoted_text(html: &str) -> String {
+    markup::text(html, true)
+}
+
+/// The text to search a message by: its text part, or its HTML part as text when the text part is
+/// missing or blank.
+pub fn searchable_text<'t>(plain: Option<&'t str>, html: Option<&str>) -> Cow<'t, str> {
+    readable(plain, html, plain_text)
+}
+
+/// The text a reply quotes and a forward carries: the text part, or the HTML part when the text
+/// part is missing or blank, its quotes marked ([`quoted_text`]).
+pub fn quotable_text<'t>(plain: Option<&'t str>, html: Option<&str>) -> Cow<'t, str> {
+    readable(plain, html, quoted_text)
+}
+
+fn readable<'t>(plain: Option<&'t str>, html: Option<&str>, convert: fn(&str) -> String) -> Cow<'t, str> {
+    match (plain, html) {
+        (Some(plain), _) if !plain.trim().is_empty() => Cow::Borrowed(plain),
+        (_, Some(html)) => Cow::Owned(convert(html)),
+        _ => Cow::Borrowed(""),
+    }
+}
+
+/// A one-line preview of `text`, at most `max_len` characters: quoted lines (`> …`) and the quoted
+/// reply an "On … wrote:" line starts are skipped, and whitespace runs are one space.
+///
+/// Reads the text once, a character at a time, and stops as soon as the preview is full: a huge
+/// line is read only as far as the preview goes. Keeps at most four scalars per character on
+/// average, as one character can hold any number of combining marks and the preview is stored and
+/// drawn in every list row.
+pub fn snippet(text: &str, max_len: usize) -> String {
+    let mut preview = Preview { text: String::new(), characters: 0, scalars: 0, max_len };
+    let mut line = Line::Start;
+    for (index, character) in text.grapheme_indices(true) {
+        let first = character.chars().next().unwrap_or(' ');
+        if is_line_break(first) {
+            line = Line::Start;
+            continue;
+        }
+        let spaced = match line {
+            Line::Quoted => continue,
+            Line::Start if first.is_whitespace() => continue,
+            Line::Words { .. } if first.is_whitespace() => {
+                line = Line::Words { space_before: true };
+                continue;
+            }
+            Line::Start if first == '>' => {
+                line = Line::Quoted;
+                continue;
+            }
+            Line::Start if starts_quoted_reply(&text[index..]) => break,
+            // A new line is a new word: a space apart from the last line's.
+            Line::Start => true,
+            Line::Words { space_before } => space_before,
+        };
+        if !preview.push(character, spaced) {
+            break;
+        }
+        line = Line::Words { space_before: false };
+    }
+    preview.text
+}
+
+/// Where [`snippet`] is in the line it reads.
+#[derive(Clone, Copy)]
+enum Line {
+    /// Before the line's first character, which says what the line is.
+    Start,
+    /// In a line of text; `space_before` once whitespace follows the last character.
+    Words { space_before: bool },
+    /// In a quoted line, skipped to its end.
+    Quoted,
+}
+
+/// A preview being filled: never past `max_len` characters or four scalars a character.
+struct Preview {
+    text: String,
+    characters: usize,
+    scalars: usize,
+    max_len: usize,
+}
+
+impl Preview {
+    /// Adds `character`, after a space when `spaced` and the preview has text. False, adding
+    /// nothing, when it doesn't fit: the preview is full.
+    fn push(&mut self, character: &str, spaced: bool) -> bool {
+        let space = usize::from(spaced && !self.text.is_empty());
+        let scalars = character.chars().count() + space;
+        if self.characters + space + 1 > self.max_len || self.scalars + scalars > 4 * self.max_len {
+            return false;
+        }
+        if space > 0 {
+            self.text.push(' ');
+        }
+        self.text.push_str(character);
+        self.characters += space + 1;
+        self.scalars += scalars;
+        true
+    }
+}
+
+/// Every character that ends a line: LF, CR, the vertical tab and form feed, NEL, and the Unicode
+/// line and paragraph separators.
+fn is_line_break(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}')
+}
+
+/// Whether `rest` starts with a line like "On Mon, 16 Nov 2026, Pat wrote:", which starts a quoted
+/// reply. Such a line is short: a longer one is just text, and is not read to its end here.
+fn starts_quoted_reply(rest: &str) -> bool {
+    if !rest.starts_with("On ") {
+        return false;
+    }
+    let mut end = rest.len();
+    for (count, (index, c)) in rest.char_indices().enumerate() {
+        if is_line_break(c) {
+            end = index;
+            break;
+        }
+        if count == MAX_ATTRIBUTION_LEN {
+            return false;
+        }
+    }
+    rest[..end].trim_end().ends_with("wrote:")
+}
+
+#[cfg(test)]
+mod tests;

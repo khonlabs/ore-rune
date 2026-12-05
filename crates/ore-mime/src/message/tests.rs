@@ -1,0 +1,141 @@
+use super::*;
+use crate::transfer::encode_base64_lines;
+
+const REPORT: &str = "From: Maya <maya@x.com>\r\n\
+To: me@icloud.com\r\n\
+Subject: =?UTF-8?B?4Lij4Liy4Lii4LiH4Liy4LiZ?= Q3\r\n\
+Date: Fri, 16 Oct 2026 09:30:00 +0700 (ICT)\r\n\
+Message-ID: <m1@x>\r\n\
+Content-Type: multipart/mixed; boundary=\"b\"\r\n\
+\r\n\
+--b\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\
+\r\n\
+Numbers attached.\r\n\
+\r\n\
+> earlier thread\r\n\
+--b\r\n\
+Content-Type: application/pdf; name=\"=?UTF-8?B?4Lij4Liy4Lii4LiH4Liy4LiZ?=.pdf\"\r\n\
+Content-Disposition: attachment; filename*=UTF-8''Invoice%E2%80%AEfdp.command\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+JVBERi0x\r\n\
+LjQ=\r\n\
+--b\r\n\
+Content-Type: text/calendar; method=REQUEST\r\n\
+\r\n\
+BEGIN:VCALENDAR\r\n\
+END:VCALENDAR\r\n\
+--b--\r\n";
+
+#[test]
+fn summarizes_the_header_fields() {
+    let summary = ParsedMessage::parse(REPORT.as_bytes()).summary();
+    assert_eq!(summary.subject, "รายงาน Q3");
+    assert_eq!(summary.from, [Address::new("Maya", "maya@x.com")]);
+    assert_eq!(summary.to, [Address::new("", "me@icloud.com")]);
+    assert_eq!(summary.date.map(|date| date.as_second()), Some(1_792_117_800));
+    assert_eq!(summary.message_id.as_deref(), Some("m1@x"));
+    assert!(summary.likely_has_attachments);
+    assert_eq!(summary.draft_id, None);
+}
+
+#[test]
+fn a_decoded_line_break_never_reaches_the_subject() {
+    let summary = HeaderSummary::of_message(b"Subject: =?UTF-8?Q?a=0D=0Ab?=\r\n\r\n");
+    assert_eq!(summary.subject, "a  b");
+}
+
+/// The summary read from the header block alone is the one the whole message gives.
+#[test]
+fn the_header_block_alone_gives_the_same_summary() {
+    let file = encode_base64_lines(&vec![7; 1 << 20]);
+    let draft = format!(
+        "From: A <a@x.com>\r\nTo: b@x.com, C <c@x.com>\r\nCc: d@x.com\r\nSubject: =?UTF-8?B?4Lib4Lij4Liw4LiK4Li44Lih?=\r\n\
+         Message-ID: <m1@x>\r\nIn-Reply-To: <m0@x>\r\nReferences: <r@x> <m0@x>\r\nX-Ore-Draft-ID: draft-1\r\n\
+         Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHi\r\n--b\r\n\
+         Content-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\n{file}\r\n--b--\r\n"
+    );
+    let messages = [
+        draft.as_str(),
+        "Subject: bare LF\nTo: x@y.com\n  (folded)\n\nX-Ore-Draft-ID: not-a-header\nbody\n",
+        "Subject: mixed\r\nTo: x@y.com\n\r\nX-Ore-Draft-ID: still-body\r\n",
+        "\r\nSubject: in the body, since the message starts with an empty line\r\n",
+        "\nSubject: same with LF\n",
+        "Subject: no body at all\r\nTo: x@y.com",
+        "",
+    ];
+    for message in messages {
+        let summary = HeaderSummary::of_message(message.as_bytes());
+        assert_eq!(summary, ParsedMessage::parse(message.as_bytes()).summary(), "{message:.80}");
+    }
+    let summary = HeaderSummary::of_message(draft.as_bytes());
+    assert_eq!(summary.draft_id.as_deref(), Some("draft-1"));
+    assert_eq!(summary.to.iter().map(|to| to.email.as_str()).collect::<Vec<_>>(), ["b@x.com", "c@x.com"]);
+    assert_eq!(summary.in_reply_to.as_deref(), Some("m0@x"));
+    assert_eq!(summary.references, ["r@x", "m0@x"]);
+    assert_eq!(HeaderSummary::of_message(messages[1].as_bytes()).draft_id, None);
+    assert_eq!(HeaderSummary::of_message(messages[2].as_bytes()).draft_id, None);
+    assert_eq!(HeaderSummary::of_message(messages[3].as_bytes()), HeaderSummary::default());
+}
+
+/// What the store keeps: the body, a preview without the quoted thread, and files under names safe
+/// to show and save.
+#[test]
+fn content_is_what_the_store_keeps() {
+    let message = ParsedMessage::parse(REPORT.as_bytes());
+    let content = message.content();
+    assert_eq!(content.body.text.as_deref(), Some("Numbers attached.\r\n\r\n> earlier thread"));
+    assert_eq!(content.body.html, None);
+    assert_eq!(content.body.plain, "Numbers attached.\r\n\r\n> earlier thread");
+    assert_eq!(content.preview, "Numbers attached.");
+    let files: Vec<(&str, &str, &str, u64)> =
+        content.attachments.iter().map(|a| (a.part.as_str(), a.name.as_str(), a.mime_type.as_str(), a.size)).collect();
+    // The extended name wins over the plain one, its bidi override removed; a bare invitation gets
+    // a name that opens it.
+    assert_eq!(files, [("2", "Invoicefdp.command", "application/pdf", 8), ("3", "invite.ics", "text/calendar", 30)]);
+    assert!(content.attachments.iter().all(|a| !a.inline && a.content_id.is_none()));
+}
+
+/// A message without a text part is searched and previewed by its page's words.
+#[test]
+fn an_html_message_is_searched_by_its_words() {
+    let source = "Content-Type: text/html; charset=utf-8\r\n\r\n<style>p{}</style><p>One &amp; two</p><br>three&#x21;";
+    let content = ParsedMessage::parse(source.as_bytes()).content();
+    assert_eq!(content.body.text, None);
+    assert_eq!(content.body.plain, "One & two\n\nthree!");
+    assert_eq!(content.preview, "One & two three!");
+}
+
+/// A bare invitation next to the text is a file, whichever provider the message came through.
+#[test]
+fn a_bare_invitation_is_a_file() {
+    let source = "Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n\
+                  See you there.\r\n--b\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\nBEGIN:VCALENDAR\r\n\
+                  END:VCALENDAR\r\n--b--\r\n";
+    let message = ParsedMessage::parse(source.as_bytes());
+    assert_eq!(message.body().text.as_deref(), Some("See you there."));
+    let types: Vec<&str> = message.attachments().iter().map(|part| part.mime_type()).collect();
+    assert_eq!(types, ["text/calendar"]);
+}
+
+/// A second HTML part, reachable by its Content-ID, must never render as a page of its own: only
+/// images are shown by `cid:`.
+#[test]
+fn inline_parts_are_images_only() {
+    let source = "Subject: Loading\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n\
+                  --b\r\nContent-Type: text/html\r\n\r\n\
+                  <meta http-equiv=\"refresh\" content=\"0;url=cid:page\"><img src=\"cid:logo\">\r\n\
+                  --b\r\nContent-Type: image/png\r\nContent-ID: <logo>\r\nContent-Transfer-Encoding: base64\r\n\r\n\
+                  iVBORw==\r\n\
+                  --b\r\nContent-Type: application/octet-stream; name=\"banner.jpg\"\r\nContent-ID: <banner>\r\n\r\n\
+                  jpeg\r\n\
+                  --b\r\nContent-Type: text/html\r\nContent-Disposition: attachment\r\nContent-ID: <page>\r\n\r\n\
+                  <img src=\"https://t.example/o.gif\">\r\n\
+                  --b\r\nContent-Type: application/xhtml+xml\r\nContent-ID: <doc>\r\n\r\n<html/>\r\n--b--\r\n";
+    let message = ParsedMessage::parse(source.as_bytes());
+    let mut images: Vec<&str> = message.inline_images().into_keys().collect();
+    images.sort_unstable();
+    assert_eq!(images, ["banner", "logo"]);
+    assert!(message.attachments().iter().any(|part| part.content_id() == Some("page")));
+}

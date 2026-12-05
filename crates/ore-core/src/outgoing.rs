@@ -1,0 +1,79 @@
+//! Mail written here: what the composer starts with, the message it hands to the outbox, and the
+//! envelope that carries it.
+
+use crate::{AccountId, Address};
+
+/// What a composer opens with: a reply's recipients and quote, or what a `mailto:` link asks for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Prefill {
+    pub to: Vec<Address>,
+    pub cc: Vec<Address>,
+    pub bcc: Vec<Address>,
+    pub subject: String,
+    pub body: String,
+    /// The account to send from; `None`, or an account since removed, leaves the composer's choice.
+    pub account: Option<AccountId>,
+}
+
+/// A draft's identity across its saves, its devices and its server copies. Written into the copy
+/// filed in Drafts (`X-Ore-Draft-ID`), by which sync finds a local draft's server copy; so unlike
+/// the store's own ids it must be unique everywhere, not just on this machine.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DraftId(String);
+
+impl DraftId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A message to send, or a draft to file, as the person wrote it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutgoingMessage {
+    /// The draft it was written as, if any.
+    pub draft: Option<DraftId>,
+    /// The address it goes out from: the account's own, or one of its aliases.
+    pub from: Address,
+    pub to: Vec<Address>,
+    pub cc: Vec<Address>,
+    pub bcc: Vec<Address>,
+    /// Where replies go when that isn't `from`: an alias's Reply-To.
+    pub reply_to: Vec<Address>,
+    pub subject: String,
+    /// The plain text, lines broken by LF.
+    pub text: String,
+    /// The same as HTML, when the person used formatting.
+    pub html: Option<String>,
+    /// The message it answers, without angle brackets.
+    pub in_reply_to: Option<String>,
+    /// The conversation it continues, oldest first, without angle brackets.
+    pub references: Vec<String>,
+    pub attachments: Vec<OutgoingAttachment>,
+}
+
+impl OutgoingMessage {
+    /// Everyone it goes to: To, then Cc, then Bcc.
+    pub fn recipients(&self) -> impl Iterator<Item = &Address> {
+        self.to.iter().chain(&self.cc).chain(&self.bcc)
+    }
+}
+
+/// A file attached to an outgoing message.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutgoingAttachment {
+    pub name: String,
+    pub mime_type: String,
+    pub data: Vec<u8>,
+}
+
+/// Who a message goes from and to as its transport sees it (SMTP's `MAIL FROM` and `RCPT TO`):
+/// Bcc recipients are here, never in the message's headers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Envelope {
+    pub from: String,
+    pub recipients: Vec<String>,
+}

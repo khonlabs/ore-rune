@@ -1,0 +1,293 @@
+//! The messages Ore sends and files: RFC 5322 with MIME, CRLF line breaks, and every header line
+//! inside 998 octets, whatever received mail put in the names, ids and file names copied into it.
+
+use std::borrow::Cow;
+use std::collections::HashSet;
+
+use jiff::Timestamp;
+use ore_core::{Address, Envelope, OutgoingAttachment, OutgoingMessage};
+
+use crate::address;
+use crate::date;
+use crate::encoded_word;
+use crate::message::HeaderSummary;
+use crate::safety::{self, addr_spec, single_line};
+use crate::transfer;
+
+/// What the bytes are for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// The copy filed in Drafts. It names the Bcc recipients, as another client that finishes the
+    /// draft has no envelope, and carries `X-Ore-Draft-ID`, by which sync finds a local draft's
+    /// server copy.
+    Draft,
+    /// Mail that leaves the account, and the Sent copy filed from the same bytes. The envelope
+    /// carries Bcc (and [`adding_bcc`] writes it into the sender's copy), so neither header is here.
+    Transmission,
+}
+
+/// What makes one build of a message its own: when it was written, and a random number its
+/// Message-ID and MIME boundaries are made from. The builder reads no clock and draws no random
+/// number, so one stamp always builds the same bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub date: Timestamp,
+    pub unique: u128,
+}
+
+/// A message built to send or to file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Built {
+    pub bytes: Vec<u8>,
+    /// Its Message-ID, without angle brackets.
+    pub message_id: String,
+    pub envelope: Envelope,
+}
+
+/// Longest file name written as a plain quoted parameter; a longer or non-ASCII one is written in
+/// RFC 2231 sections of at most this many octets each.
+const MAX_PARAMETER_LEN: usize = 60;
+
+/// Longest line a 7bit body may hold (RFC 5322 §2.1.1).
+const MAX_LINE_LEN: usize = 998;
+
+/// `message` as RFC 5322 bytes for `purpose`.
+pub fn build(message: &OutgoingMessage, purpose: Purpose, stamp: Stamp) -> Built {
+    let from = addr_spec(&message.from.email);
+    let message_id = format!("{:032x}@{}", stamp.unique, id_domain(&from));
+    let is_draft = purpose == Purpose::Draft;
+
+    let mut head = Vec::new();
+    let mut field = |name: &str, value: &str| head.push(format!("{name}: {value}"));
+    field("Date", &date::format(stamp.date));
+    field("From", &address::format(&message.from));
+    let lists = [("To", &message.to), ("Cc", &message.cc), ("Bcc", &message.bcc), ("Reply-To", &message.reply_to)];
+    for (name, list) in lists {
+        if !list.is_empty() && (name != "Bcc" || is_draft) {
+            field(name, &format_list(list));
+        }
+    }
+    field("Subject", &encoded_word::encode_if_needed(&single_line(&message.subject)));
+    field("Message-ID", &format!("<{message_id}>"));
+    if let Some(id) = message.in_reply_to.as_deref().and_then(safety::message_id) {
+        field("In-Reply-To", &format!("<{id}>"));
+    }
+    let references: Vec<String> =
+        message.references.iter().filter_map(|id| safety::message_id(id)).map(|id| format!("<{id}>")).collect();
+    if !references.is_empty() {
+        field("References", &references.join("\r\n "));
+    }
+    if is_draft && let Some(id) = message.draft.as_ref().and_then(|draft| safety::message_id(draft.as_str())) {
+        field("X-Ore-Draft-ID", &id);
+    }
+    field("MIME-Version", "1.0");
+    field("X-Mailer", "Ore");
+
+    let body = body_entity(message, &mut Boundaries { unique: stamp.unique, made: 0 });
+    head.extend(body.headers);
+    let mut pieces = vec![head.join("\r\n") + "\r\n\r\n"];
+    pieces.extend(body.content);
+    if !pieces.iter().rev().find(|piece| !piece.is_empty()).is_some_and(|piece| piece.ends_with("\r\n")) {
+        pieces.push("\r\n".to_owned());
+    }
+    // Each piece is copied into the message once: no part is copied into ever larger strings.
+    let mut bytes = Vec::with_capacity(pieces.iter().map(String::len).sum());
+    pieces.iter().for_each(|piece| bytes.extend_from_slice(piece.as_bytes()));
+
+    let mut seen = HashSet::new();
+    let recipients = message
+        .recipients()
+        .map(|recipient| addr_spec(&recipient.email))
+        .filter(|recipient| !recipient.is_empty() && seen.insert(recipient.to_lowercase()))
+        .collect();
+    Built { bytes, message_id, envelope: Envelope { from, recipients } }
+}
+
+/// `message` with a `Bcc:` header naming the envelope recipients its To and Cc don't, for the
+/// sender's own copy (Sent, or Gmail's send, which delivers to Bcc and strips it); `message` as it
+/// is when there are none.
+pub fn adding_bcc<'m>(message: &'m [u8], envelope: &Envelope) -> Cow<'m, [u8]> {
+    // The header block is all that's needed: parsing the whole message would decode every file.
+    let summary = HeaderSummary::of_message(message);
+    let mut seen: HashSet<String> = summary.to.iter().chain(&summary.cc).map(|a| a.email.to_lowercase()).collect();
+    let bcc: Vec<String> = envelope
+        .recipients
+        .iter()
+        .map(|recipient| addr_spec(recipient))
+        .filter(|recipient| !recipient.is_empty() && seen.insert(recipient.to_lowercase()))
+        .collect();
+    if bcc.is_empty() {
+        return Cow::Borrowed(message);
+    }
+    // Folded like To and Cc, so no line of a long list passes 998 octets.
+    let mut copy = format!("Bcc: {}\r\n", bcc.join(",\r\n ")).into_bytes();
+    copy.extend_from_slice(message);
+    Cow::Owned(copy)
+}
+
+/// The domain of a Message-ID: the sender's, when it is a plain ASCII host name.
+fn id_domain(from: &str) -> &str {
+    from.rsplit_once('@')
+        .map(|(_, domain)| domain)
+        .filter(|domain| {
+            !domain.is_empty() && domain.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+        })
+        .unwrap_or("localhost")
+}
+
+fn format_list(addresses: &[Address]) -> String {
+    addresses.iter().map(address::format).collect::<Vec<_>>().join(",\r\n ")
+}
+
+/// A MIME entity being built: its header lines, and its encoded content in pieces, so a
+/// multi-megabyte part nested in multiparts is never copied into the strings around it.
+struct Entity {
+    headers: Vec<String>,
+    content: Vec<String>,
+}
+
+/// Hands out a boundary per multipart: `=_` can't occur in quoted-printable or base64 content.
+struct Boundaries {
+    unique: u128,
+    made: usize,
+}
+
+impl Boundaries {
+    fn next(&mut self) -> String {
+        self.made += 1;
+        format!("=_Ore_{:032x}_{}", self.unique, self.made)
+    }
+}
+
+fn body_entity(message: &OutgoingMessage, boundaries: &mut Boundaries) -> Entity {
+    let text = text_entity("plain", &message.text);
+    let main = match &message.html {
+        Some(html) => multipart("alternative", vec![text, text_entity("html", html)], boundaries),
+        None => text,
+    };
+    if message.attachments.is_empty() {
+        return main;
+    }
+    let mut parts = vec![main];
+    parts.extend(message.attachments.iter().map(attachment_entity));
+    multipart("mixed", parts, boundaries)
+}
+
+fn text_entity(subtype: &str, text: &str) -> Entity {
+    Entity {
+        headers: vec![
+            format!("Content-Type: text/{subtype}; charset=utf-8"),
+            "Content-Transfer-Encoding: quoted-printable".to_owned(),
+        ],
+        content: vec![transfer::encode_quoted_printable(text)],
+    }
+}
+
+fn attachment_entity(attachment: &OutgoingAttachment) -> Entity {
+    let mime_type = safety::mime_type(&attachment.mime_type);
+    let name = parameter("name", &attachment.name);
+    let filename = parameter("filename", &attachment.name);
+    // An attached message shouldn't be base64 (RFC 2046 §5.2.1): one of 7-bit text goes as it is.
+    // An 8-bit one stays base64, which every client still opens as a message: 8bit would need the
+    // server's 8BITMIME, and relabelling it would leave the recipient an opaque file.
+    let seven_bit = mime_type.starts_with("message/").then(|| seven_bit_text(&attachment.data)).flatten();
+    let (mime_type, encoding, content) = match seven_bit {
+        Some(text) => (mime_type, "7bit", text),
+        // A multipart body without its boundary can't be read as one: it goes as plain data.
+        None if mime_type.starts_with("multipart/") => {
+            ("application/octet-stream".to_owned(), "base64", transfer::encode_base64_lines(&attachment.data))
+        }
+        None => (mime_type, "base64", transfer::encode_base64_lines(&attachment.data)),
+    };
+    Entity {
+        headers: vec![
+            format!("Content-Type: {mime_type}; {name}"),
+            format!("Content-Disposition: attachment; {filename}"),
+            format!("Content-Transfer-Encoding: {encoding}"),
+        ],
+        content: vec![content],
+    }
+}
+
+fn multipart(subtype: &str, parts: Vec<Entity>, boundaries: &mut Boundaries) -> Entity {
+    let boundary = boundaries.next();
+    let mut content = vec!["This is a multi-part message in MIME format.\r\n".to_owned()];
+    for part in parts {
+        content.push(format!("\r\n--{boundary}\r\n{}\r\n\r\n", part.headers.join("\r\n")));
+        content.extend(part.content);
+    }
+    content.push(format!("\r\n--{boundary}--\r\n"));
+    Entity { headers: vec![format!("Content-Type: multipart/{subtype}; boundary=\"{boundary}\"")], content }
+}
+
+/// `data` as text when it can travel as 7bit (RFC 2045 §2.7): ASCII without NUL, no line over 998
+/// octets. Every line break comes out CRLF, whether it was CRLF, a bare LF or a bare CR.
+pub(crate) fn seven_bit_text(data: &[u8]) -> Option<String> {
+    let mut text = String::with_capacity(data.len() + data.len() / 32);
+    let mut line = 0;
+    let mut after_cr = false;
+    for &byte in data {
+        match byte {
+            0 | 0x80.. => return None,
+            // The LF of a CRLF went out with its CR.
+            b'\n' if after_cr => {}
+            b'\n' | b'\r' => {
+                text.push_str("\r\n");
+                line = 0;
+            }
+            _ => {
+                line += 1;
+                if line > MAX_LINE_LEN {
+                    return None;
+                }
+                text.push(char::from(byte));
+            }
+        }
+        after_cr = byte == b'\r';
+    }
+    Some(text)
+}
+
+/// `key="name"` for a short plain-ASCII file name; otherwise RFC 2231 sections of percent-encoded
+/// UTF-8 (`key*0*=UTF-8''…; key*1*=…`), so no header line holds a line break, 8-bit bytes or more
+/// than 998 octets.
+pub(crate) fn parameter(key: &str, name: &str) -> String {
+    let cleaned = single_line(name);
+    let name = match cleaned.trim() {
+        "" => "attachment",
+        trimmed => trimmed,
+    };
+    let plain = name.len() <= MAX_PARAMETER_LEN
+        && name.bytes().all(|b| b.is_ascii() && b != b'"' && b != b'\\')
+        && !encoded_word::looks_encoded(name);
+    if plain {
+        return format!("{key}=\"{name}\"");
+    }
+    let mut sections: Vec<String> = Vec::new();
+    let mut section = String::new();
+    for byte in name.bytes() {
+        let escaped = if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            char::from(byte).to_string()
+        } else {
+            format!("%{byte:02X}")
+        };
+        // A %XX triplet is never split between two sections.
+        if section.len() + escaped.len() > MAX_PARAMETER_LEN {
+            sections.push(std::mem::take(&mut section));
+        }
+        section.push_str(&escaped);
+    }
+    sections.push(section);
+    sections
+        .iter()
+        .enumerate()
+        .map(|(index, section)| match index {
+            0 => format!("{key}*0*=UTF-8''{section}"),
+            _ => format!("{key}*{index}*={section}"),
+        })
+        .collect::<Vec<_>>()
+        .join(";\r\n ")
+}
+
+#[cfg(test)]
+mod tests;

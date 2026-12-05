@@ -1,0 +1,103 @@
+//! Attachment names come from the sender: they may hold line breaks, path separators, invisible
+//! characters or bidirectional controls that make `Invoice[U+202E]fdp.command` read as
+//! `Invoicednammoc.pdf`, and be of any length. Every name Ore shows or writes to disk is cleaned
+//! here first.
+
+use unicode_segmentation::UnicodeSegmentation as _;
+
+/// Longest cleaned name, in UTF-8 bytes: room for an id and a dash in front within the 255 bytes a
+/// path component holds.
+pub const MAX_LEN: usize = 180;
+/// Longest name [`escaped`] returns before it gives up with "…", in characters.
+pub const MAX_ESCAPED_CHARS: usize = 240;
+/// Most scalars [`escaped`] reads. One character can hold any number of combining marks, so the
+/// character limit alone bounds neither the work nor the result. Eight per character leaves room
+/// for Thai and Indic names, which take up to four, and for `[U+XXXX]` escapes.
+pub const MAX_ESCAPED_SCALARS: usize = 8 * MAX_ESCAPED_CHARS;
+/// When a name is shortened, a longer "extension" counts as part of the name.
+const MAX_EXTENSION_LEN: usize = 16;
+
+/// The name to show and to save under, or `None` when nothing is left of it.
+///
+/// Removes control characters, line and paragraph separators, bidirectional controls and other
+/// invisible scalars ([`is_hidden`]); replaces `/`, `\` and `:` with `-`; trims dots and spaces from
+/// both ends; and shortens a name over [`MAX_LEN`] bytes, keeping its extension, which decides the
+/// app that opens it. ZWJ and ZWNJ stay: emoji and Persian or Indic names need them.
+pub fn sanitized(raw: &str) -> Option<String> {
+    let cleaned: String =
+        raw.chars().filter(|c| !is_hidden(*c)).map(|c| if matches!(c, '/' | '\\' | ':') { '-' } else { c }).collect();
+    let name = trimmed(&cleaned);
+    match name.len() {
+        0 => None,
+        len if len > MAX_LEN => Some(shortened(name)),
+        _ => Some(name.to_owned()),
+    }
+}
+
+/// The name as the sender wrote it, with every scalar [`sanitized`] removes spelled out
+/// (`[U+202E]`), so the reader can show it without it reordering or breaking the text around it.
+/// Long names end in "…".
+pub fn escaped(raw: &str) -> String {
+    let mut escaped = String::new();
+    let mut scalars = 0;
+    let mut truncated = false;
+    for c in raw.chars() {
+        if scalars >= MAX_ESCAPED_SCALARS {
+            truncated = true;
+            break;
+        }
+        if is_hidden(c) {
+            let escape = format!("[U+{:04X}]", u32::from(c));
+            scalars += escape.len();
+            escaped.push_str(&escape);
+        } else {
+            escaped.push(c);
+            scalars += 1;
+        }
+    }
+    let mut characters = escaped.grapheme_indices(true);
+    match characters.nth(MAX_ESCAPED_CHARS) {
+        Some((cut, _)) => escaped.truncate(cut),
+        None if !truncated => return escaped,
+        None => {}
+    }
+    escaped.push('…');
+    escaped
+}
+
+/// Invisible scalars that carry nothing a file name needs, or that make it read as something else.
+pub fn is_hidden(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x00..=0x1F | 0x7F..=0x9F // C0 and C1 controls, DEL
+            | 0x061C | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069 // bidirectional marks and controls
+            | 0x200B | 0x2060..=0x2064 | 0xFEFF // zero-width space, word joiner, invisible operators, BOM
+            | 0x2028 | 0x2029 // line and paragraph separators
+    )
+}
+
+fn trimmed(name: &str) -> &str {
+    name.trim_matches(|c: char| c == '.' || c == ' ' || c == '\t')
+}
+
+/// Cuts the stem at a character boundary so that it and its extension fit [`MAX_LEN`].
+fn shortened(name: &str) -> String {
+    let (stem, suffix) = match name.rfind('.') {
+        Some(dot) if dot > 0 && name.len() - dot - 1 <= MAX_EXTENSION_LEN => name.split_at(dot),
+        _ => (name, ""),
+    };
+    let mut used = suffix.len();
+    let mut kept = String::new();
+    for character in stem.graphemes(true) {
+        if used + character.len() > MAX_LEN {
+            break;
+        }
+        kept.push_str(character);
+        used += character.len();
+    }
+    let head = trimmed(&kept);
+    format!("{}{suffix}", if head.is_empty() { "attachment" } else { head })
+}
+
+#[cfg(test)]
+mod tests;

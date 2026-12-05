@@ -2485,6 +2485,7 @@ version = "0.1.0"
 dependencies = [
  "icu_normalizer",
  "jiff",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2528,6 +2529,18 @@ dependencies = [
  "ore-ui",
  "rune",
  "rune-kit",
+]
+
+[[package]]
+name = "ore-mime"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "encoding_rs",
+ "jiff",
+ "memchr",
+ "ore-core",
+ "unicode-segmentation",
 ]
 
 [[package]]

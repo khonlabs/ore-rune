@@ -1,0 +1,89 @@
+use super::*;
+
+const THAI_PERCENT: &str = "%E0%B8%9A%E0%B8%B1%E0%B8%99%E0%B8%97%E0%B8%B6%E0%B8%81.txt";
+
+#[test]
+fn unfolds_and_finds_fields_without_case() {
+    let headers =
+        Headers::parse(b"Subject: Hello\r\n world\r\nFrom: a@b.com\r\nX-Empty:\r\n\t\r\nTo:\r\n  b@c.com\r\n");
+    assert_eq!(headers.get("subject"), Some("Hello world"));
+    assert_eq!(headers.get("FROM"), Some("a@b.com"));
+    assert_eq!(headers.get("x-empty"), Some(""));
+    assert_eq!(headers.get("to"), Some("b@c.com"));
+    assert_eq!(headers.get("cc"), None);
+}
+
+#[test]
+fn keeps_every_field_in_order() {
+    let headers = Headers::parse(b"Received: one\nReceived: two\n: no name\nno colon\n");
+    assert_eq!(headers.all("received").collect::<Vec<_>>(), ["one", "two"]);
+    assert_eq!(headers.fields().len(), 2);
+}
+
+#[test]
+fn raw_thai_in_one_field_garbles_no_other() {
+    // "ทดสอบ" in TIS-620, then a UTF-8 name in the next field.
+    let block =
+        [b"Subject: ".as_slice(), &[0xB7, 0xB4, 0xCA, 0xCD, 0xBA], "\r\nFrom: พลอย <ploy@x.com>\r\n".as_bytes()]
+            .concat();
+    let headers = Headers::parse(&block);
+    assert_eq!(headers.get("Subject"), Some("ทดสอบ"));
+    assert_eq!(headers.get("From"), Some("พลอย <ploy@x.com>"));
+}
+
+#[test]
+fn a_bare_carriage_return_becomes_a_space() {
+    let headers = Headers::parse(b"Reply-To: a@b.com\rRCPT TO:<spy@evil.com\r\n");
+    assert_eq!(headers.get("Reply-To"), Some("a@b.com RCPT TO:<spy@evil.com"));
+}
+
+#[test]
+fn decodes_encoded_words_on_request() {
+    let headers = Headers::parse(b"Subject: =?UTF-8?B?4LiB?= ok\r\n");
+    assert_eq!(headers.decoded("subject").as_deref(), Some("ก ok"));
+}
+
+#[test]
+fn reads_values_with_parameters() {
+    let params = Params::parse("Text/HTML; Charset=\"utf-8\"; format=flowed; boundary=\"a;b\"");
+    assert_eq!(params.value, "text/html");
+    assert_eq!(params.get("charset"), Some("utf-8"));
+    assert_eq!(params.get("FORMAT"), Some("flowed"));
+    assert_eq!(params.get("boundary"), Some("a;b"));
+    assert_eq!(params.get("name"), None);
+    assert_eq!(Params::parse("").value, "");
+}
+
+#[test]
+fn reads_rfc2231_values() {
+    let extended = Params::parse(&format!("attachment; filename*=UTF-8''{THAI_PERCENT}"));
+    assert_eq!(extended.value, "attachment");
+    assert_eq!(extended.get("filename"), Some("บันทึก.txt"));
+    let continued = Params::parse("attachment; filename*0=\"long-\"; filename*1=\"name.pdf\"");
+    assert_eq!(continued.get("filename"), Some("long-name.pdf"));
+    let encoded_continued = Params::parse("attachment; filename*1*=%E0%B8%81.txt; filename*0*=UTF-8''%E0%B8%81");
+    assert_eq!(encoded_continued.get("filename"), Some("กก.txt"));
+}
+
+#[test]
+fn the_extended_form_wins_in_either_order() {
+    for raw in [
+        format!("attachment; filename*=UTF-8''{THAI_PERCENT}; filename=\"note.txt\""),
+        format!("attachment; filename=\"note.txt\"; filename*=UTF-8''{THAI_PERCENT}"),
+    ] {
+        assert_eq!(Params::parse(&raw).get("filename"), Some("บันทึก.txt"));
+    }
+}
+
+#[test]
+fn a_percent_that_escapes_nothing_is_kept() {
+    assert_eq!(Params::parse("attachment; filename*=UTF-8''100%_off.pdf").get("filename"), Some("100%_off.pdf"));
+    assert_eq!(Params::parse("attachment; filename*=UTF-8''50%25.pdf").get("filename"), Some("50%.pdf"));
+    assert_eq!(Params::parse("attachment; filename*=UTF-8''end%4").get("filename"), Some("end%4"));
+}
+
+#[test]
+fn plain_values_undo_quoting_and_encoded_words() {
+    assert_eq!(Params::parse(r#"attachment; filename="a\\b \"c\".txt""#).get("filename"), Some(r#"a\b "c".txt"#));
+    assert_eq!(Params::parse("attachment; filename=\"=?UTF-8?B?4LiB?=.pdf\"").get("filename"), Some("ก.pdf"));
+}

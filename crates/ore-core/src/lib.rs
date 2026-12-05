@@ -7,23 +7,26 @@
 mod account;
 mod address;
 mod body;
+pub mod filename;
 pub mod fixture;
 mod ids;
 mod intent;
 mod mailbox;
 mod message;
+mod outgoing;
 mod scope;
 pub mod search;
 mod store;
 
 pub use account::{Account, Organization, Provider, SenderAlias};
-pub use address::Address;
+pub use address::{Address, is_envelope_path};
 pub use body::Body;
 pub use ids::{AccountId, MailboxId, MessageId, ThreadId};
 pub use intent::{Action, MailIntent};
 pub use jiff::Timestamp;
 pub use mailbox::{Mailbox, MailboxRole};
 pub use message::{Attachment, Flags, Message, NewMessage, display_subject};
+pub use outgoing::{DraftId, Envelope, OutgoingAttachment, OutgoingMessage, Prefill};
 pub use scope::Scope;
 pub use search::{Location, SearchQuery};
 pub use store::{MailStore, StoreError, Undo, base_subject, normalize_message_id};

@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 icu_normalizer.workspace = true
 jiff.workspace = true
+unicode-segmentation.workspace = true
 
 [lints]
 workspace = true

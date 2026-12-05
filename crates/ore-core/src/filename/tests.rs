@@ -1,0 +1,52 @@
+use super::*;
+
+#[test]
+fn ordinary_names_stay_as_they_are() {
+    for name in ["รายงาน ประจำเดือน.pdf", "Q3 report (final).xlsx", "👩‍💻 notes.txt", "نامه\u{200C}ها.docx", "a.tar.gz"]
+    {
+        assert_eq!(sanitized(name).as_deref(), Some(name));
+    }
+}
+
+#[test]
+fn hidden_scalars_and_separators_go() {
+    // "Invoice<RLO>fdp.command" reads as "Invoicednammoc.pdf".
+    assert_eq!(sanitized("Invoice\u{202E}fdp.command").as_deref(), Some("Invoicefdp.command"));
+    assert_eq!(sanitized("../a.pdf\r\nContent-Type: text/html").as_deref(), Some("-a.pdfContent-Type- text-html"));
+    assert_eq!(sanitized("a\\b:c/d.txt").as_deref(), Some("a-b-c-d.txt"));
+    assert_eq!(sanitized(".hidden.").as_deref(), Some("hidden"));
+    assert_eq!(sanitized("\u{202E}\u{2066}  "), None);
+}
+
+#[test]
+fn shortening_keeps_the_real_extension() {
+    let name = format!("{}\u{202E}fdp.command", "a".repeat(300));
+    let cleaned = sanitized(&name).unwrap();
+    assert_eq!(cleaned.len(), MAX_LEN);
+    assert!(cleaned.ends_with(".command"));
+    // An "extension" too long to be one is cut with the rest of the name.
+    let long_extension = sanitized(&format!("{}.{}", "b".repeat(100), "c".repeat(200))).unwrap();
+    assert_eq!(long_extension, format!("{}.{}", "b".repeat(100), "c".repeat(79)));
+    // Never cut inside a character: each Thai letter is three bytes.
+    assert_eq!(sanitized(&"ก".repeat(100)).unwrap(), "ก".repeat(60));
+}
+
+#[test]
+fn escaped_names_show_what_cleaning_removes() {
+    assert_eq!(escaped("Invoice\u{202E}fdp.command"), "Invoice[U+202E]fdp.command");
+    assert_eq!(escaped("a\r\nb.pdf"), "a[U+000D][U+000A]b.pdf");
+    let long = escaped(&"x".repeat(1_000));
+    assert_eq!(long.chars().count(), MAX_ESCAPED_CHARS + 1);
+    assert!(long.ends_with('…'));
+    // Scripts with combining marks keep a full-length name.
+    let thai = "ก่".repeat(MAX_ESCAPED_CHARS);
+    assert_eq!(escaped(&thai), thai);
+}
+
+#[test]
+fn escaping_one_huge_character_is_bounded() {
+    let marks = format!("a{}.pdf", "\u{301}".repeat(100_000));
+    let escaped = escaped(&marks);
+    assert!(escaped.ends_with('…'));
+    assert!(escaped.chars().count() <= MAX_ESCAPED_SCALARS + 1);
+}
