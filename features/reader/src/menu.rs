@@ -1,0 +1,106 @@
+//! The context menu of messages in the list: a row's, or every chosen row's when the person
+//! presses one of them ([`Selection::menu_targets`]). It files, moves and marks them as the
+//! toolbar does, but acts on the messages it was opened on: opening it on a row that isn't chosen
+//! chooses nothing, so the message open in the reader stays open, unread mail stays unread.
+//!
+//! [`Selection::menu_targets`]: ore_core::Selection::menu_targets
+
+use ore_core::{Message, MessageId};
+use ore_ui::{Scheme, icons};
+use rune::{El, PointerPress, Tx, el};
+use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
+
+use crate::triage::{self, Command, Filing};
+use crate::{Asking, ReaderHost, newest_first};
+
+/// The menu, open where the person pressed, on the messages it acts on.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MessagesMenu {
+    messages: Vec<MessageId>,
+    at: PointerPress,
+    /// Whether its Move to submenu is open.
+    moving: bool,
+}
+
+impl MessagesMenu {
+    pub(crate) fn messages(&self) -> &[MessageId] {
+        &self.messages
+    }
+}
+
+/// Opens the context menu of the list's row `row` where the person pressed it, `at`: on every
+/// chosen message when `row` is one of them, else on `row` alone.
+pub fn open_menu<H: ReaderHost>(host: &mut H, row: MessageId, at: PointerPress) {
+    let messages = host.selection().menu_targets(row);
+    host.reader_mut().asking = Some(Asking::Menu(MessagesMenu { messages, at, moving: false }));
+}
+
+/// The open menu, over the window; nothing once its messages are gone from the store.
+pub(crate) fn overlay<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
+    let Some(Asking::Menu(open)) = &host.reader().asking else { return };
+    let messages = newest_first(host.store(), open.messages.iter().copied());
+    if messages.is_empty() {
+        return;
+    }
+    let k = &scheme.kit;
+    menu::<H>(host, open, &messages, k).build_overlay(k, layer);
+}
+
+/// Where `messages` go, as the toolbar files them, and the other mailboxes they can be moved to;
+/// then how they are marked.
+fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: &Kit) -> Menu {
+    let store = host.store();
+    let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
+    let label = match ids.len() {
+        1 => "Message".to_owned(),
+        n => format!("{n} Messages"),
+    };
+    let mut menu =
+        rune_kit::context_menu("reader-menu", el(), Some(open.at)).label(label).on_close(triage::dismiss::<H>);
+    for &filing in triage::filing(triage::discarded(store, messages)) {
+        menu = menu.item(item::<H>(filing, &ids));
+    }
+    let targets = store.move_targets(messages);
+    if !targets.is_empty() {
+        let entries = triage::move_items::<H>(&targets, &ids, "menu-move-to", k).into_iter().map(MenuEntry::item);
+        let move_to = MenuItem::new("Move to")
+            .key("reader-menu-move")
+            .icon(&icons::FOLDER)
+            .submenu(entries.collect(), open.moving)
+            .on_submenu(set_moving::<H>)
+            // A press opens it too, not only resting the pointer on it or the keys.
+            .on_select(|host: &mut H| set_moving(host, true));
+        menu = menu.item(move_to);
+    }
+    menu = menu.separator();
+    for filing in triage::marking(messages) {
+        menu = menu.item(item::<H>(filing, &ids));
+    }
+    menu
+}
+
+/// The item that runs `command` on `messages`, with the key that runs it on the chosen ones.
+fn item<H: ReaderHost>((key, glyph, label, command): Filing, messages: &[MessageId]) -> MenuItem {
+    let messages = messages.to_vec();
+    let item = MenuItem::new(label)
+        .key(format!("reader-menu-{key}"))
+        .icon(glyph)
+        .danger(command == Command::DeleteForever)
+        .on_select_tx(move |host: &mut H, tx: &mut Tx| {
+            triage::dismiss(host);
+            triage::run_on(host, command, &messages, tx);
+        });
+    match triage::key_hint(command) {
+        Some(hint) => item.shortcut(hint),
+        None => item,
+    }
+}
+
+fn set_moving<H: ReaderHost>(host: &mut H, moving: bool) {
+    if let Some(Asking::Menu(menu)) = &mut host.reader_mut().asking {
+        menu.moving = moving;
+    }
+}
+
+#[cfg(test)]
+mod tests;

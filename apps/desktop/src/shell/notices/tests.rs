@@ -34,7 +34,7 @@ fn archiving_says_so_and_undo_there_brings_the_message_back() {
 
     click(&mut rt, &woken, &format!("notice-{id}-undo"));
     assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
-    assert_eq!(rt.state.selection.message, Some(open), "it opens again");
+    assert_eq!(rt.state.selection.open(), Some(open), "it opens again");
     assert!(told(&rt).is_empty());
 }
 
@@ -75,7 +75,7 @@ fn a_notice_closes_on_its_own_but_not_while_the_pointer_rests_on_it() {
 fn a_notices_undo_takes_back_its_own_change_and_command_z_the_newest() {
     let (mut rt, woken, open) = reading_inbox();
     type_key(&mut rt, 'e');
-    let next = rt.state.selection.message.unwrap();
+    let next = rt.state.selection.open().unwrap();
     // Flagging shows where it happens: the archive's notice stays.
     type_key(&mut rt, 's');
     assert!(rt.state.store.message(next).unwrap().is_flagged());

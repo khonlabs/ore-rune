@@ -2,9 +2,10 @@
 //! All Mail, the choice of where it looks.
 //!
 //! Escape empties the field, and leaves it once it is empty; Return goes to the results, opening
-//! the first unless one is open, so ↑ and ↓ move through them.
+//! the first unless one is chosen, so ↑ and ↓ move through them.
 
 use ore_core::Scope;
+use ore_core::selection::Event;
 use ore_ui::{Scheme, icons, space};
 use rune::{El, Key, KeyEvent, Tx, col, row};
 use rune_kit::{Kit, SegmentedControl, TextInput};
@@ -78,7 +79,7 @@ fn key<H: MessageListHost>(host: &mut H, ev: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-/// Return goes to the results: the first opens, unless one of them is open, and keys move
+/// Return goes to the results: the first opens, unless one of them is chosen, and keys move
 /// through them from there. While the results are still coming, it only leaves the field.
 fn submit<H: MessageListHost>(host: &mut H, tx: &mut Tx) {
     tx.blur();
@@ -87,8 +88,8 @@ fn submit<H: MessageListHost>(host: &mut H, tx: &mut Tx) {
         return;
     }
     let ids = rows(host);
-    let open = host.selected_message().is_some_and(|message| ids.contains(&message));
-    if !open && let Some(&first) = ids.first() {
-        host.select_message(first, tx);
+    let chosen = host.selection().messages().any(|message| ids.contains(&message));
+    if !chosen && let Some(&first) = ids.first() {
+        host.choose(Event::Choose(first));
     }
 }

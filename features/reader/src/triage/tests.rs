@@ -1,4 +1,4 @@
-use ore_core::{Document, MailStore, fixture};
+use ore_core::{Document, MailStore, Selection, fixture};
 use rune::Runtime;
 
 use super::*;
@@ -60,7 +60,7 @@ fn commands_file_and_mark_the_open_message() {
     assert!(run_now(&mut rt, Command::MoveToInbox));
     assert_eq!(mailboxes(&rt, open), [fixture::PERSONAL_INBOX]);
 
-    rt.update(|host, _| host.selected = None);
+    rt.update(|host, _| host.selection = Selection::None);
     assert!(!run_now(&mut rt, Command::Archive), "nothing open, nothing to do");
 }
 

@@ -1,6 +1,11 @@
 //! The message list: what the open scope shows, newest first, or what a search finds, as
-//! virtualised rows (only the rows on screen are built, however long the list). Choosing a row,
-//! by pointer or with [`step`], goes through [`MessageListHost::select_message`].
+//! virtualised rows (only the rows on screen are built, however long the list). Rows are chosen
+//! as in the system's lists: a click chooses one, ⌘-click adds or takes out one, ⇧-click runs from
+//! the last chosen; [`step`], [`extend`] and [`choose_all`] do the same from the keyboard. Each
+//! goes to [`MessageListHost::choose`] as a [`selection::Event`], and the list keeps several chosen
+//! rows to the ones it shows. A secondary press on a row (right-click, ⌃-click, the Menu key)
+//! asks the host for its context menu ([`MessageListHost::open_menu`]), and the rows the menu acts
+//! on show outlined while it is open.
 //!
 //! Above the rows, a search field takes Gmail's operators ([`SearchQuery`]). Words a search looks
 //! for in bodies are found by the host off the UI thread ([`MessageListHost::find_in_bodies`],
@@ -22,9 +27,10 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use ore_core::search::BodyHits;
-use ore_core::{MailStore, MailboxRole, MessageId, Scope, SearchQuery, TimeZone};
+use ore_core::selection::Event as Choice;
+use ore_core::{MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, TimeZone};
 use ore_ui::{Scheme, format, space, widgets};
-use rune::{Derived, El, GrowthSpec, ScrollSpec, TextEdit, Tx, col};
+use rune::{Derived, El, GrowthSpec, PointerPress, ScrollSpec, TextEdit, col};
 
 pub use excerpts::ExcerptRequest;
 use excerpts::Excerpts;
@@ -38,8 +44,14 @@ pub const ROW_HEIGHT: f32 = 9.0 * space::GRID;
 pub trait MessageListHost: 'static {
     fn store(&self) -> &MailStore;
     fn scope(&self) -> Scope;
-    fn selected_message(&self) -> Option<MessageId>;
-    fn select_message(&mut self, message: MessageId, tx: &mut Tx);
+    /// The messages chosen in the list.
+    fn selection(&self) -> &Selection;
+    /// Moves what is chosen on by `event`, read against the rows the list shows ([`rows`]).
+    fn choose(&mut self, event: Choice);
+    /// Opens the context menu of `row` where the person pressed it, `at`.
+    fn open_menu(&mut self, row: MessageId, at: PointerPress);
+    /// The messages a context menu is open on: their rows show outlined.
+    fn menu_messages(&self) -> &[MessageId];
     fn message_list(&self) -> &MessageList;
     fn message_list_mut(&mut self) -> &mut MessageList;
     /// Finds the bodies holding what `search` looks for, off the UI thread, and hands them to
@@ -138,13 +150,15 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
         .key("message-list-empty");
     }
 
-    let selected = host.selected_message().filter(|id| ids.contains(id)).map(row::key);
+    // The row in view: the open message, or the end of the run ⇧ last drew.
+    let focus = host.selection().focus().filter(|id| ids.contains(id)).map(row::key);
     let row_scheme = scheme.clone();
     let now = format::now();
     let rows_el = col()
         .key("message-rows")
         .w_full()
         .role("listbox")
+        .multiselectable(true)
         .label(title(host).to_owned())
         .growth(GrowthSpec::default())
         .virtual_rows(
@@ -157,7 +171,7 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
             move |host: &H, i| row::build(host, i, &row_scheme, now),
         )
         .reveal_selected(true)
-        .virtual_selected_row(selected.as_deref())
+        .virtual_selected_row(focus.as_deref())
         .on_visible_rows(|host: &mut H, visible| {
             host.message_list_mut().visible = visible;
             ask_excerpts(host);
@@ -171,31 +185,27 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     col().key(scroll_key).w_full().grow(1.0).min_h(0.0).px(space::SM).scroll(ScrollSpec::default()).child(rows_el)
 }
 
-/// Moves the selection `by` rows (negative is up), stopping at the first and last message. With
-/// nothing selected, a step down selects the first message and a step up the last. Returns
-/// whether the selection changed.
-pub fn step<H: MessageListHost>(host: &mut H, by: isize, tx: &mut Tx) -> bool {
-    let ids = rows(host);
-    let Some(last) = ids.len().checked_sub(1) else { return false };
-    let current = host.selected_message().and_then(|id| ids.iter().position(|m| *m == id));
-    let target = match current {
-        Some(i) => i.saturating_add_signed(by).min(last),
-        None if by < 0 => last,
-        None => 0,
-    };
-    if current == Some(target) {
-        return false;
-    }
-    host.select_message(ids[target], tx);
-    true
+/// Chooses the row `by` rows down from what is chosen (up, when negative) on its own: ↓ and ↑.
+/// See [`Choice::Step`]. Returns whether what is chosen changed.
+pub fn step<H: MessageListHost>(host: &mut H, by: isize) -> bool {
+    choose(host, Choice::Step(by))
 }
 
-/// The row a list falls back on when `message` leaves it: the one below, or above when it was
-/// the last. `None` when it isn't listed or was the only one.
-pub fn neighbour<H: MessageListHost>(host: &H, message: MessageId) -> Option<MessageId> {
-    let ids = rows(host);
-    let i = ids.iter().position(|m| *m == message)?;
-    ids.get(i + 1).or_else(|| ids.get(i.checked_sub(1)?)).copied()
+/// Moves the end of the chosen run `by` rows: ⇧↓ and ⇧↑. Returns whether what is chosen changed.
+pub fn extend<H: MessageListHost>(host: &mut H, by: isize) -> bool {
+    choose(host, Choice::ExtendBy(by))
+}
+
+/// Chooses every row: ⌘A. Returns whether what is chosen changed.
+pub fn choose_all<H: MessageListHost>(host: &mut H) -> bool {
+    choose(host, Choice::All)
+}
+
+/// Has the host choose by `event`, and says whether that changed what is chosen.
+fn choose<H: MessageListHost>(host: &mut H, event: Choice) -> bool {
+    let before = host.selection().clone();
+    host.choose(event);
+    *host.selection() != before
 }
 
 /// Puts typing in the search field, its text selected to type over, as ⌘F does.
@@ -251,8 +261,8 @@ fn typed<H: MessageListHost>(host: &mut H) {
     run(host, Event::Typed { query, text_revision });
 }
 
-/// Moves the search on by `event`, has the host find what that asks, and asks for the excerpts
-/// the rows on screen now show.
+/// Moves the search on by `event`, has the host find what that asks, keeps what is chosen to the
+/// rows now shown, and asks for the excerpts the rows on screen now show.
 fn run<H: MessageListHost>(host: &mut H, event: Event) {
     let list = host.message_list_mut();
     let effect = search::step(&mut list.search, event);
@@ -264,12 +274,14 @@ fn run<H: MessageListHost>(host: &mut H, event: Event) {
         Effect::None => {}
         Effect::Find(asked) => host.find_in_bodies(asked),
     }
+    host.choose(Choice::Relisted);
     ask_excerpts(host);
 }
 
 /// Searches `within`, from now on.
 fn search_within<H: MessageListHost>(host: &mut H, within: Within) {
     host.message_list_mut().within = within;
+    host.choose(Choice::Relisted);
     ask_excerpts(host);
 }
 

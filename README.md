@@ -33,8 +33,8 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 | --- | --- | --- |
 | `apps/desktop` | `ore-desktop` | Composition root: app state, host impls, window shell |
 | `features/sidebar` | `ore-feature-sidebar` | Mailboxes and unread counts |
-| `features/message-list` | `ore-feature-message-list` | Virtualised message rows, keyboard stepping, search |
-| `features/reader` | `ore-feature-reader` | Conversation, body, files, filing and marking |
+| `features/message-list` | `ore-feature-message-list` | Virtualised message rows, choosing them, search |
+| `features/reader` | `ore-feature-reader` | Conversation, body, files, filing and marking, one message or several |
 | `crates/ore-core` | `ore-core` | Headless domain: mailboxes, messages, intents, store |
 | `crates/ore-mime` | `ore-mime` | Mail format: parsing, building, HTML and text to documents |
 | `crates/ore-net` | `ore-net` | Requests to the web: HTTPS only, bounded in time and size |
@@ -70,11 +70,21 @@ operators: `"exact phrase"`, `-left out`, `a OR b`, `from:` `to:` `cc:` `subject
 Era year such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`). Words are found in bodies too,
 Thai included, and each result shows where its body has them.
 
+## Choosing several
+
+Choose messages as in the system's lists: ⌘-click adds a message or takes it out, ⇧-click runs from the last one
+chosen, ⇧↓ and ⇧↑ grow or shrink the run, ⌘A chooses every message listed. The reader then shows them as a stack,
+with the commands run most on them; the toolbar and the single keys act on all of them at once, and one Undo takes it
+all back. Right-click a message (or ⌃-click it) for a menu of the same commands: on every chosen message when it is
+one of them, else on that message alone, leaving what is chosen as it was.
+
 ## Keys
 
 | Key | Action |
 | --- | --- |
 | ↓ / j, ↑ / k | Next / previous message |
+| ⇧↓, ⇧↑ | Choose the next / previous message as well |
+| ⌘A | Choose every message listed |
 | e | Archive |
 | ! | Move to Junk; in Junk, back to the Inbox |
 | #, ⌫ | Move to Trash; in Trash, delete forever, once you confirm |
@@ -89,6 +99,6 @@ Thai included, and each result shows where its body has them.
 | Escape, in the search field | Empty the field, then leave it |
 | ⇧⌘B | Show / hide the sidebar |
 
-The single keys act on the open message, as Gmail's do. Filing a message says so at the foot of the window, with Undo.
+The single keys act on the chosen messages, as Gmail's do. Filing a message says so at the foot of the window, with Undo.
 On a keyboard that types another script, Thai say, they are the keys a US keyboard has in their place. On Windows and
 Linux, Ctrl stands in for ⌘.

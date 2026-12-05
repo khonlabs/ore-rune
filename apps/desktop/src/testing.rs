@@ -52,6 +52,15 @@ pub(crate) fn click(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str
     settle(rt, woken);
 }
 
+/// Right-clicks the middle of `key`, as a secondary press, and lets what that asked for come in.
+pub(crate) fn right_click(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str) {
+    let element = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key));
+    let [x, y, w, h] = element.unwrap_or_else(|| panic!("{key} is on screen")).rect;
+    rt.secondary_down(x + w / 2.0, y + h / 2.0);
+    rt.secondary_up(x + w / 2.0, y + h / 2.0);
+    settle(rt, woken);
+}
+
 /// Presses `key` and draws what it changed.
 pub(crate) fn press(rt: &mut Runtime<App>, key: Key, mods: Mods) {
     rt.key(KeyEvent { key, mods });

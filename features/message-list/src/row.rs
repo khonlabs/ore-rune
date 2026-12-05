@@ -1,7 +1,8 @@
 use ore_core::search::word_ranges;
+use ore_core::selection::Event as Choice;
 use ore_core::{Message, MessageId, Timestamp};
 use ore_ui::{Scheme, format, icons, space, widgets};
-use rune::{El, Tx, col, el, icon, row, text};
+use rune::{El, Mods, PointerPress, Tx, col, el, icon, row, text};
 
 use crate::search::Marks;
 use crate::{MessageListHost, ROW_HEIGHT, rows};
@@ -30,17 +31,21 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Scheme, now
         .search
         .shown()
         .map(|found| Found { marks: &found.marks, excerpt: list.excerpts.get(&found.marks.body, message.id) });
-    let selected = host.selected_message() == Some(message.id);
-    content::<H>(message, found, selected, scheme, now)
+    let look =
+        Look { chosen: host.selection().contains(message.id), in_menu: host.menu_messages().contains(&message.id) };
+    content::<H>(message, found, look, scheme, now)
 }
 
-fn content<H: MessageListHost>(
-    m: &Message,
-    found: Option<Found>,
-    selected: bool,
-    scheme: &Scheme,
-    now: Timestamp,
-) -> El {
+/// How a row stands out from the rest.
+#[derive(Clone, Copy)]
+struct Look {
+    /// It is chosen: filled.
+    chosen: bool,
+    /// A context menu acts on it: outlined.
+    in_menu: bool,
+}
+
+fn content<H: MessageListHost>(m: &Message, found: Option<Found>, look: Look, scheme: &Scheme, now: Timestamp) -> El {
     let k = &scheme.kit;
     let c = &k.c;
     let sender = m.from.display_name();
@@ -83,13 +88,34 @@ fn content<H: MessageListHost>(
         .gap(space::SM)
         .radius(k.radius.md)
         .role("option")
+        .checked(look.chosen)
         .label(format!("{sender}, {subject}"))
         .child(col().h(space::MD).center().child(marker))
         .child(lines)
-        .on_press_tx(move |host: &mut H, tx: &mut Tx| host.select_message(id, tx));
+        .on_press_tx(move |host: &mut H, tx: &mut Tx| host.choose(choice(id, tx.mods())))
+        .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| host.open_menu(id, at));
     r = k.interactive(r);
-    if selected {
+    if look.chosen {
         r = r.fill(c.pressed);
     }
+    if look.in_menu {
+        // Just inside the row's edge, where the list's padding can't clip it.
+        r = r.outline(MENU_OUTLINE, -MENU_OUTLINE, c.border_focus);
+    }
     r
+}
+
+/// How thick the outline of a row a context menu acts on is.
+const MENU_OUTLINE: f32 = 2.0;
+
+/// What a press on row `message` chooses, by the keys held with it: ⇧ runs to it, ⌘ (Ctrl off
+/// a Mac) adds it or takes it out, and a plain press chooses it on its own.
+fn choice(message: MessageId, mods: Mods) -> Choice {
+    if mods.shift {
+        Choice::ExtendTo(message)
+    } else if mods.cmd {
+        Choice::Toggle(message)
+    } else {
+        Choice::Choose(message)
+    }
 }

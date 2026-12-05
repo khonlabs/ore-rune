@@ -2,11 +2,12 @@
 //! meet the app's state.
 
 use ore_core::document::{Href, SourceId};
-use ore_core::{MailIntent, MailStore, MessageId, Scope};
+use ore_core::selection::Event;
+use ore_core::{MailIntent, MailStore, MessageId, Scope, Selection};
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost};
-use ore_feature_reader::{Picture, Reader, ReaderHost, Reading};
+use ore_feature_reader::{self as reader, Picture, Reader, ReaderHost, Reading};
 use ore_feature_sidebar::SidebarHost;
-use rune::Tx;
+use rune::{PointerPress, Tx};
 
 use crate::App;
 
@@ -16,7 +17,7 @@ impl SidebarHost for App {
     }
 
     fn selected_scope(&self) -> Scope {
-        self.selection.scope
+        self.scope
     }
 
     fn select_scope(&mut self, scope: Scope, _: &mut Tx) {
@@ -30,15 +31,23 @@ impl MessageListHost for App {
     }
 
     fn scope(&self) -> Scope {
-        self.selection.scope
+        self.scope
     }
 
-    fn selected_message(&self) -> Option<MessageId> {
-        self.selection.message
+    fn selection(&self) -> &Selection {
+        &self.selection
     }
 
-    fn select_message(&mut self, message: MessageId, _: &mut Tx) {
-        self.open_message(message);
+    fn choose(&mut self, event: Event) {
+        App::choose(self, event);
+    }
+
+    fn open_menu(&mut self, row: MessageId, at: PointerPress) {
+        reader::open_menu(self, row, at);
+    }
+
+    fn menu_messages(&self) -> &[MessageId] {
+        self.reader.menu_messages()
     }
 
     fn message_list(&self) -> &MessageList {
@@ -64,11 +73,11 @@ impl ReaderHost for App {
     }
 
     fn scope(&self) -> Scope {
-        self.selection.scope
+        self.scope
     }
 
-    fn selected_message(&self) -> Option<MessageId> {
-        self.selection.message
+    fn selection(&self) -> &Selection {
+        &self.selection
     }
 
     fn apply(&mut self, intent: MailIntent, _: &mut Tx) {

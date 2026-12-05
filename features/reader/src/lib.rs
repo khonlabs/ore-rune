@@ -1,9 +1,10 @@
-//! The reader: the selected message's conversation, oldest first, and what can be done with the
-//! selected message: file it (Archive, Junk, Trash, Move to…, back to the Inbox), mark it, or
-//! delete it for good once it is thrown away. Each is a [`MailIntent`] handed to
-//! [`ReaderHost::apply`]; the reader never changes mail itself. The toolbar's buttons and the
-//! window's single keys run the same [`Command`]s; `;` and `:` open up and close the whole
-//! conversation ([`on_key`]).
+//! The reader: the open message's conversation, oldest first, or, with several messages chosen,
+//! how many there are. What can be done with the chosen messages, one or several: file them
+//! (Archive, Junk, Trash, Move to…, back to the Inbox), mark them, or delete them for good once
+//! they are thrown away. Each is a [`MailIntent`] handed to [`ReaderHost::apply`]; the reader
+//! never changes mail itself. The toolbar's buttons and the window's single keys run the same
+//! [`Command`]s on the chosen messages, and a row's context menu runs them on its messages
+//! ([`open_menu`]); `;` and `:` open up and close the whole conversation ([`on_key`]).
 //!
 //! A body shows as its [`Document`], which the app reads from it off the UI thread. Pictures on
 //! the web wait for the person to load them, a message at a time, and a link that could mislead
@@ -16,20 +17,25 @@ mod card;
 mod conversation;
 mod files;
 mod links;
+mod menu;
+mod several;
 mod triage;
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use ore_core::document::{Href, SourceId};
-use ore_core::{Document, MailIntent, MailStore, Message, MessageId, Scope};
+use ore_core::{Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
 use ore_ui::{Scheme, widgets};
 use rune::{El, Image, PointerPress, Tx};
 
 use files::{FileCheck, FileMenu};
+use menu::MessagesMenu;
 
 pub use conversation::expand_all;
 pub use files::ask_before_opening;
 pub use links::LinkCheck;
+pub use menu::open_menu;
 pub use triage::{Command, ask, command_for, run};
 
 /// What the reader needs from the app that embeds it.
@@ -38,7 +44,8 @@ pub trait ReaderHost: 'static {
     /// What the list beside the reader shows: a message moved out of the mailbox open there
     /// leaves it, labels and all.
     fn scope(&self) -> Scope;
-    fn selected_message(&self) -> Option<MessageId>;
+    /// The messages chosen in the list: the one open, or several.
+    fn selection(&self) -> &Selection;
     fn apply(&mut self, intent: MailIntent, tx: &mut Tx);
     fn reader(&self) -> &Reader;
     fn reader_mut(&mut self) -> &mut Reader;
@@ -112,10 +119,12 @@ enum Asking {
     OpenFile(FileCheck),
     /// What to do with a file: its context menu is open.
     FileMenu(FileMenu),
-    /// Where to move this message: the Move to… menu is open.
-    MoveTo(MessageId),
-    /// Whether to delete this message for good.
-    DeleteForever(MessageId),
+    /// Where to move these messages, the chosen ones: the Move to… menu is open.
+    MoveTo(Vec<MessageId>),
+    /// Whether to delete these messages for good.
+    DeleteForever(Vec<MessageId>),
+    /// What to do with messages in the list: their context menu is open.
+    Menu(MessagesMenu),
 }
 
 impl Reader {
@@ -141,8 +150,17 @@ impl Reader {
         }
     }
 
+    /// The messages a context menu is open on, none while none is: the list outlines their rows.
+    pub fn menu_messages(&self) -> &[MessageId] {
+        match &self.asking {
+            Some(Asking::Menu(menu)) => menu.messages(),
+            _ => &[],
+        }
+    }
+
     /// Whether the reader is asking the person something over the window: whether to open a
-    /// link or a file, what to do with a file, where to move a message, whether to delete one.
+    /// link or a file, what to do with a file or with messages, where to move them, whether to
+    /// delete them.
     pub fn is_asking(&self) -> bool {
         self.asking.is_some()
     }
@@ -152,9 +170,9 @@ impl Reader {
         self.asking = None;
     }
 
-    /// Leaves the message it showed, for another or for none. What it asked about that message
-    /// ends, and the next conversation shows as it starts: what the person opened up or closed
-    /// in this one is forgotten. Pictures they chose to load stay loaded.
+    /// Leaves what it showed, for another message, for several or for none. What it asked about
+    /// what it showed ends, and the next conversation shows as it starts: what the person opened
+    /// up or closed in this one is forgotten. Pictures they chose to load stay loaded.
     pub fn leave(&mut self) {
         self.asking = None;
         self.opened.clear();
@@ -193,31 +211,34 @@ enum Fold {
 /// The messages the reader shows in full, whose bodies the app reads into documents: the open
 /// conversation's messages that are opened up, oldest first.
 pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
-    let Some(selected) = host.selected_message() else { return Vec::new() };
+    let Some(open) = host.selection().open() else { return Vec::new() };
     let store = host.store();
     store
-        .conversation(selected)
+        .conversation(open)
         .iter()
-        .filter(|&&id| store.message(id).is_some_and(|message| host.reader().fold(message, selected) != Fold::Closed))
+        .filter(|&&id| store.message(id).is_some_and(|message| host.reader().fold(message, open) != Fold::Closed))
         .copied()
         .collect()
 }
 
 pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let Some(open) = host.selected_message() else {
-        return widgets::empty_state(k, "No message selected", "Choose a message from the list to read it here.");
-    };
-    match host.store().message(open) {
-        Some(message) => conversation::view(host, message, scheme),
-        // Gone from the store while it was open: deleted from another device, say.
-        None => widgets::empty_state(k, "Message unavailable", "It has been deleted."),
+    match host.selection() {
+        Selection::None => {
+            widgets::empty_state(k, "No message selected", "Choose a message from the list to read it here.")
+        }
+        Selection::One(open) => match host.store().message(*open) {
+            Some(message) => conversation::view(host, message, scheme),
+            // Gone from the store while it was open: deleted from another device, say.
+            None => widgets::empty_state(k, "Message unavailable", "It has been deleted."),
+        },
+        Selection::Several(_) => several::view(host, scheme),
     }
 }
 
 /// Does what `key`, typed on its own while nothing takes typing, does in the reader: `;` opens up
 /// every message of the conversation and `:` closes them, as in Gmail, and the rest run a
-/// [`Command`] on the open message ([`command_for`]). False when it does nothing.
+/// [`Command`] on the chosen messages ([`command_for`]). False when it does nothing.
 pub fn on_key<H: ReaderHost>(host: &mut H, key: char, tx: &mut Tx) -> bool {
     match key {
         ';' => expand_all(host, true),
@@ -227,21 +248,30 @@ pub fn on_key<H: ReaderHost>(host: &mut H, key: char, tx: &mut Tx) -> bool {
 }
 
 /// What the reader lays over the window: the question whether to open a link or a file that
-/// could harm the person, a file's context menu, the Move to… menu, the question whether to
-/// delete a message for good. The app mounts them above everything else.
+/// could harm the person, a file's or messages' context menu, the Move to… menu, the question
+/// whether to delete messages for good. The app mounts them above everything else.
 pub fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     links::dialog(host, scheme, layer);
     files::overlays(host, scheme, layer);
+    menu::overlay(host, scheme, layer);
     triage::overlays(host, scheme, layer);
 }
 
-/// The toolbar's buttons for the selected message; nothing when no message is selected.
+/// The toolbar's buttons for the chosen messages; nothing when none is chosen.
 pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     triage::actions(host, scheme)
 }
 
-pub(crate) fn selected<H: ReaderHost>(host: &H) -> Option<&Message> {
-    host.selected_message().and_then(|id| host.store().message(id))
+/// The chosen messages still in the store, newest first, as the list shows them.
+pub(crate) fn chosen<H: ReaderHost>(host: &H) -> Vec<&Message> {
+    newest_first(host.store(), host.selection().messages())
+}
+
+/// Those of `messages` still in `store`, newest first, as the list shows them.
+pub(crate) fn newest_first(store: &MailStore, messages: impl IntoIterator<Item = MessageId>) -> Vec<&Message> {
+    let mut found: Vec<&Message> = messages.into_iter().filter_map(|id| store.message(id)).collect();
+    found.sort_unstable_by_key(|m| Reverse((m.received, m.id)));
+    found
 }
 
 #[cfg(test)]

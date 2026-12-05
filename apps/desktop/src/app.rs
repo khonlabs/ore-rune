@@ -13,13 +13,16 @@ use std::sync::Arc;
 
 use ore_core::document::Href;
 use ore_core::search::BodyHits;
-use ore_core::{Action, MailIntent, MailStore, MailboxId, MessageId, Platform, Scope, StoreError, Undo, fixture};
+use ore_core::selection::{self, Effect, Event};
+use ore_core::{
+    Action, MailIntent, MailStore, MailboxId, MessageId, Platform, Scope, Selection, StoreError, Undo, fixture,
+};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
 use ore_feature_reader::{self as reader, Reader};
 use ore_net::{Fetch, Web};
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
-use rune::{FileDialogOptions, OpenPathError, OpenUrlError, Tx, WakeKey, Waker};
+use rune::{FileDialogOptions, OpenPathError, OpenUrlError, PointerPress, Tx, WakeKey, Waker};
 use rune_kit::shell::PaneState;
 
 pub(crate) use bodies::Bodies;
@@ -52,6 +55,9 @@ pub struct App {
     disk: Disk,
     /// What wakes the window when work on another thread finishes.
     wake: Wake,
+    /// What the list shows: the scope chosen in the sidebar.
+    pub(crate) scope: Scope,
+    /// The messages chosen in the list: one, open in the reader, or several.
     pub(crate) selection: Selection,
     pub(crate) message_list: MessageList,
     pub(crate) reader: Reader,
@@ -66,13 +72,6 @@ pub struct App {
     pub(crate) sidebar: PaneState,
     /// The message list's share of the space beside the sidebar; the reader takes the rest.
     pub(crate) list_ratio: f32,
-}
-
-/// What is open: a scope in the sidebar, and maybe one of its messages in the reader.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Selection {
-    pub(crate) scope: Scope,
-    pub(crate) message: Option<MessageId>,
 }
 
 /// A named state for headless snapshots: its name, and how it changes the launch state.
@@ -103,11 +102,23 @@ pub(crate) const SCENES: &[Scene] = &[
     // A conversation opened up in full, its open message flagged.
     ("conversation", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
-        let Some(open) = s.selection.message else { return };
+        let Some(open) = s.selection.open() else { return };
         if let Err(err) = s.store.apply(&MailIntent::one(Action::Flag(true), open)) {
             s.report(err);
         }
         reader::expand_all(s, true);
+    }),
+    // Three messages chosen together, the reader showing them as a stack.
+    ("several", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        s.choose(Event::ExtendBy(2));
+    }),
+    // The context menu of a row other than the open one, which it outlines, opened over it.
+    ("menu", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        if let Some(second) = message_list::rows(s).get(1).copied() {
+            reader::open_menu(s, second, PointerPress { x: 600.0, y: 170.0 });
+        }
     }),
     // The mailboxes a message can be moved to, a folder within a folder among them.
     ("move-to", |s: &mut App| {
@@ -118,7 +129,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("notices", |s: &mut App| {
         s.tell("Couldn’t save your changes: disk full. Ore tries again with the next one.".to_owned());
         scene_reading(s, fixture::PERSONAL_INBOX);
-        if let Some(open) = s.selection.message {
+        if let Some(open) = s.selection.open() {
             s.perform(MailIntent::one(Action::Archive, open));
         }
     }),
@@ -126,7 +137,7 @@ pub(crate) const SCENES: &[Scene] = &[
     // a PDF.
     ("open-file", |s: &mut App| {
         scene_reading(s, fixture::WORK_SPAM);
-        let Some(open) = s.selection.message else { return };
+        let Some(open) = s.selection.open() else { return };
         let files: Vec<String> =
             s.store.message(open).map(|m| m.files().map(|f| f.part.clone()).collect()).unwrap_or_default();
         if let Some(part) = files.first() {
@@ -136,7 +147,7 @@ pub(crate) const SCENES: &[Scene] = &[
     // The open message deleted from the store while it was open, as from another device.
     ("message-gone", |s: &mut App| {
         scene_reading(s, fixture::PERSONAL_INBOX);
-        let Some(open) = s.selection.message else { return };
+        let Some(open) = s.selection.open() else { return };
         if let Err(err) = s.store.apply(&MailIntent::one(Action::DeleteForever, open)) {
             s.report(err);
         }
@@ -204,7 +215,8 @@ impl App {
             bodies: Bodies::new(web, wake.clone()),
             files: Files::new(folders, wake.clone()),
             wake,
-            selection: Selection { scope: Scope::AllInboxes, message: None },
+            scope: Scope::AllInboxes,
+            selection: Selection::None,
             message_list: MessageList::default(),
             reader: Reader::default(),
             history: History::default(),
@@ -455,30 +467,46 @@ impl App {
     /// Shows `scope`, ending any search: choosing a scope is going to it.
     pub(crate) fn open_scope(&mut self, scope: Scope) {
         message_list::end_search(self);
-        if self.selection.scope != scope {
-            self.selection.scope = scope;
-            self.show(None);
+        if self.scope != scope {
+            self.scope = scope;
+            self.choose(Event::Clear);
         }
     }
 
-    /// Opens `message` in the reader and marks it read, as reading it does. Being read by being
-    /// opened is not a change of the person's to undo: ⌘Z still takes back what they last did.
+    /// Opens `message` in the reader, as a click on its row does.
     pub(crate) fn open_message(&mut self, message: MessageId) {
-        let Some(m) = self.store.message(message) else {
-            return self.report(StoreError::UnknownMessage(message));
-        };
-        let unread = !m.is_read();
-        self.show(Some(message));
-        if unread && let Err(err) = self.store.apply(&MailIntent::one(Action::MarkRead(true), message)) {
+        self.choose(Event::Choose(message));
+    }
+
+    /// Moves what is chosen on by `event`, read against the rows the list shows. The reader
+    /// follows: it leaves what it showed, and a message it opens is read by being opened. That
+    /// reading is not a change of the person's to undo: ⌘Z still takes back what they last did.
+    pub(crate) fn choose(&mut self, event: Event) {
+        let rows = message_list::rows(self);
+        match selection::step(&mut self.selection, event, &rows) {
+            Effect::None => {}
+            Effect::Left => self.reader.leave(),
+            Effect::Opened(message) => {
+                self.reader.leave();
+                self.mark_read(message);
+            }
+        }
+    }
+
+    fn mark_read(&mut self, message: MessageId) {
+        if self.store.message(message).is_some_and(|m| !m.is_read())
+            && let Err(err) = self.store.apply(&MailIntent::one(Action::MarkRead(true), message))
+        {
             self.report(err);
         }
     }
 
     /// Carries out `intent`, keeping what takes it back, and says what it did when that is not
-    /// plain where it happened: "Archived", with Undo. When it takes the open message out of the
-    /// open list, the message that slides into its row opens next, as in every mail app.
+    /// plain where it happened: "Archived", with Undo. What it takes out of the list is no longer
+    /// chosen, and when nothing chosen is left, the row that slides into their place opens, as in
+    /// every mail app.
     pub(crate) fn perform(&mut self, intent: MailIntent) {
-        let neighbour = self.selection.message.and_then(|m| message_list::neighbour(self, m));
+        let fallback = self.selection.fallback(&message_list::rows(self));
         let undo = match self.store.apply(&intent) {
             Ok(undo) => undo,
             Err(err) => return self.report(err),
@@ -490,7 +518,7 @@ impl App {
                 self.notices.say(Notice::Changed { what, change });
             }
         }
-        self.follow_list(neighbour);
+        self.choose(Event::Changed { fallback });
     }
 
     /// Takes back the newest change, if one is left to take back: ⌘Z. `now` is the clock, for
@@ -513,39 +541,17 @@ impl App {
     fn take_back(&mut self, change: ChangeId, undo: &Undo, now: f64) {
         self.store.undo(undo);
         self.notices.withdraw(change, now);
-        // The message the change took away is back: it opens again where it was.
-        if let Some(message) = undo.messages().next()
-            && message_list::rows(self).contains(&message)
-        {
-            self.show(Some(message));
-        }
-    }
-
-    /// Shows `message` in the reader, or none. Whatever the reader asked about the one it showed
-    /// (where to move it, whether to delete it, whether to open its link) ends with it, and the
-    /// next conversation shows as it starts, at its top.
-    fn show(&mut self, message: Option<MessageId>) {
-        if self.selection.message != message {
+        // What the change took away is back, chosen again where it was, and as it was: being
+        // shown again doesn't read it.
+        let rows = message_list::rows(self);
+        if selection::step(&mut self.selection, Event::These(undo.messages().collect()), &rows) != Effect::None {
             self.reader.leave();
-            self.selection.message = message;
         }
     }
 
     /// Closes notice `id`: its close button. `now` is the clock.
     pub(crate) fn dismiss_notice(&mut self, id: u64, now: f64) {
         self.notices.dismiss(id, now);
-    }
-
-    /// After a change, closes the open message if it left the list, opening `neighbour` instead.
-    fn follow_list(&mut self, neighbour: Option<MessageId>) {
-        let Some(message) = self.selection.message else { return };
-        if message_list::rows(self).contains(&message) {
-            return;
-        }
-        self.show(None);
-        if let Some(next) = neighbour {
-            self.open_message(next);
-        }
     }
 
     fn report(&mut self, err: StoreError) {

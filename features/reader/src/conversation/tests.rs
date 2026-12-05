@@ -1,5 +1,5 @@
 use ore_core::document::{Block, Text};
-use ore_core::{Action, Document, MailIntent, MessageId, Scope, fixture};
+use ore_core::{Action, Document, MailIntent, MessageId, Scope, Selection, fixture};
 use rune::Runtime;
 
 use super::*;
@@ -130,7 +130,7 @@ fn another_message_opens_as_its_conversation_starts() {
     for to in [other, open] {
         rt.update(|host, _| {
             host.reader.leave();
-            host.selected = Some(to);
+            host.selection = Selection::One(to);
         });
         settle(&mut rt);
     }
@@ -161,7 +161,7 @@ fn each_message_opens_at_the_top_of_its_page() {
 
     rt.update(|host, _| {
         host.reader.leave();
-        host.selected = Some(other);
+        host.selection = Selection::One(other);
     });
     settle(&mut rt);
     assert_eq!(top(&rt), at_top, "the next message opens at its top");

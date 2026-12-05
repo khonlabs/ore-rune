@@ -135,10 +135,25 @@ fn mail_moves_to_its_own_accounts_mailboxes_it_isnt_in() {
     let mut store = store();
     let filed = add(&mut store, FOLDERS, &[INBOX], 1);
     let labelled = add(&mut store, LABELS, &[L_INBOX, DESIGN], 2);
-    let targets = |id| -> Vec<MailboxId> { store.move_targets(store.message(id).unwrap()).map(|m| m.id).collect() };
-    assert_eq!(targets(filed), [ARCHIVE, JUNK, TRASH, PROJECTS], "in sidebar order");
+    let targets = |ids: &[MessageId]| -> Vec<MailboxId> {
+        let messages: Vec<&Message> = ids.iter().map(|id| store.message(*id).unwrap()).collect();
+        store.move_targets(&messages).into_iter().map(|m| m.id).collect()
+    };
+    assert_eq!(targets(&[filed]), [ARCHIVE, JUNK, TRASH, PROJECTS], "in sidebar order");
     // Nothing is moved into All Mail or Starred, which follow from the rest, nor into Sent.
-    assert_eq!(targets(labelled), [L_SPAM, L_TRASH, TRAVEL]);
+    assert_eq!(targets(&[labelled]), [L_SPAM, L_TRASH, TRAVEL]);
+    assert!(targets(&[filed, labelled]).is_empty(), "each account moves mail among its own mailboxes");
+    assert!(targets(&[]).is_empty());
+}
+
+#[test]
+fn several_messages_move_anywhere_not_every_one_of_them_is() {
+    let mut store = store();
+    let inbox = add(&mut store, FOLDERS, &[INBOX], 1);
+    let archived = add(&mut store, FOLDERS, &[ARCHIVE], 2);
+    let messages = [store.message(inbox).unwrap(), store.message(archived).unwrap()];
+    let targets: Vec<MailboxId> = store.move_targets(&messages).into_iter().map(|m| m.id).collect();
+    assert_eq!(targets, [INBOX, ARCHIVE, JUNK, TRASH, PROJECTS], "each has somewhere to go in both");
 }
 
 // Ingesting and listing.

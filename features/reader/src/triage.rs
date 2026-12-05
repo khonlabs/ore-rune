@@ -1,30 +1,31 @@
-//! Filing and marking the open message: the toolbar's buttons and the single keys that do the
-//! same ([`Command`], [`command_for`]), the Move to… menu, and the question before a message is
-//! deleted for good. Each ends as a [`MailIntent`] handed to [`ReaderHost::apply`].
+//! Filing and marking the chosen messages, one or several: the toolbar's buttons and the single
+//! keys that do the same ([`Command`], [`command_for`]), the Move to… menu, and the question
+//! before messages are deleted for good. Each ends as one [`MailIntent`] for all of them, handed
+//! to [`ReaderHost::apply`].
 
-use ore_core::{Action, Discarded, MailIntent, Mailbox, MailboxId, MailboxRole, Message, MessageId, Scope};
+use ore_core::{Action, Discarded, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId, Scope};
 use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, Icon, Tx, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
-use crate::{Asking, ReaderHost, selected};
+use crate::{Asking, ReaderHost, chosen, newest_first};
 
-/// What the person can do with the open message.
+/// What the person can do with the chosen messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Archive,
-    /// Into Junk; out of it, back to the Inbox, when it is there.
+    /// Into Junk; out of it, back to the Inbox, when they are all there.
     Junk,
-    /// Into Trash; already there, the question whether to delete it for good.
+    /// Into Trash; when they are all there already, the question whether to delete them for good.
     Trash,
-    /// Back to the Inbox: out of Junk or Trash, or from wherever it was filed.
+    /// Back to the Inbox: out of Junk or Trash, or from wherever they were filed.
     MoveToInbox,
     MarkRead(bool),
-    /// Flagged when it isn't, unflagged when it is.
+    /// Flagged while any isn't, unflagged once all are.
     ToggleFlag,
-    /// The Move to… menu: the mailboxes it can be moved to.
+    /// The Move to… menu: the mailboxes they can be moved to.
     MoveTo,
-    /// In Junk or Trash, the question whether to delete it for good.
+    /// When they are all in Junk or all in Trash, the question whether to delete them for good.
     DeleteForever,
 }
 
@@ -47,7 +48,7 @@ pub fn command_for(key: char) -> Option<Command> {
 }
 
 /// How a button's tooltip names the key that does what it does: "E", "⇧I", "!".
-fn key_hint(command: Command) -> Option<String> {
+pub(crate) fn key_hint(command: Command) -> Option<String> {
     if command == Command::Trash {
         return Some("⌫".to_owned());
     }
@@ -55,10 +56,18 @@ fn key_hint(command: Command) -> Option<String> {
     Some(if key.is_uppercase() { format!("⇧{key}") } else { key.to_uppercase().collect() })
 }
 
-/// Runs `command` on the open message. False when no message is open, or the command has
-/// nothing to do with it: Delete Forever on mail that is kept, Move to… with nowhere to go.
+/// Runs `command` on the chosen messages. False when none is chosen, or the command has nothing
+/// to do with them: Delete Forever on mail that is kept, Move to… with nowhere to go.
 pub fn run<H: ReaderHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
-    match outcome(host, command) {
+    let chosen: Vec<MessageId> = host.selection().messages().collect();
+    run_on(host, command, &chosen, tx)
+}
+
+/// Runs `command` on `messages`, chosen or not: what a context menu opened on them does. False
+/// when none is in the store, or the command has nothing to do with them.
+pub(crate) fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[MessageId], tx: &mut Tx) -> bool {
+    let store = host.store();
+    match outcome(store, command, &newest_first(store, messages.iter().copied())) {
         Outcome::Apply(intent) => {
             host.apply(intent, tx);
             true
@@ -71,98 +80,136 @@ pub fn run<H: ReaderHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
     }
 }
 
-/// Opens what `command` asks the person before it acts on the open message (the Move to… menu,
-/// the question before deleting for good) and nothing else: a command that acts at once is left
-/// undone. False when it asks nothing.
+/// Opens what `command` asks the person before it acts on the chosen messages (the Move to…
+/// menu, the question before deleting for good) and nothing else: a command that acts at once is
+/// left undone. False when it asks nothing.
 pub fn ask<H: ReaderHost>(host: &mut H, command: Command) -> bool {
-    let Outcome::Ask(asking) = outcome(host, command) else { return false };
+    let Outcome::Ask(asking) = outcome(host.store(), command, &chosen(host)) else { return false };
     host.reader_mut().asking = Some(asking);
     true
 }
 
-/// What running a command on the open message comes to.
+/// What running a command on messages comes to.
 enum Outcome {
     Apply(MailIntent),
     Ask(Asking),
     Nothing,
 }
 
-fn outcome<H: ReaderHost>(host: &H, command: Command) -> Outcome {
-    let Some(message) = selected(host) else { return Outcome::Nothing };
-    let (id, discarded) = (message.id, host.store().discarded(message));
+/// `messages` are in the store, newest first.
+fn outcome(store: &MailStore, command: Command, messages: &[&Message]) -> Outcome {
+    if messages.is_empty() {
+        return Outcome::Nothing;
+    }
+    let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
+    let discarded = discarded(store, messages);
     let action = match command {
         Command::Archive => Action::Archive,
         Command::Junk if discarded == Some(Discarded::Junk) => Action::MoveToInbox,
         Command::Junk => Action::MarkJunk,
         Command::Trash | Command::DeleteForever if discarded == Some(Discarded::Trash) => {
-            return Outcome::Ask(Asking::DeleteForever(id));
+            return Outcome::Ask(Asking::DeleteForever(ids));
         }
-        Command::DeleteForever if discarded.is_some() => return Outcome::Ask(Asking::DeleteForever(id)),
+        Command::DeleteForever if discarded.is_some() => return Outcome::Ask(Asking::DeleteForever(ids)),
         Command::DeleteForever => return Outcome::Nothing,
         Command::Trash => Action::Trash,
         Command::MoveToInbox => Action::MoveToInbox,
         Command::MarkRead(read) => Action::MarkRead(read),
-        Command::ToggleFlag => Action::Flag(!message.is_flagged()),
-        Command::MoveTo if host.store().move_targets(message).next().is_some() => {
-            return Outcome::Ask(Asking::MoveTo(id));
-        }
+        Command::ToggleFlag => Action::Flag(!all_flagged(messages)),
+        Command::MoveTo if !store.move_targets(messages).is_empty() => return Outcome::Ask(Asking::MoveTo(ids)),
         Command::MoveTo => return Outcome::Nothing,
     };
-    Outcome::Apply(MailIntent::one(action, id))
+    Outcome::Apply(MailIntent::new(action, ids))
 }
 
-fn dismiss<H: ReaderHost>(host: &mut H) {
+/// Where `messages` lie, thrown away, when they all lie alike: all in Trash, or all in Junk.
+/// `None` when any is kept, or some lie in Trash and some in Junk: they are offered the way in, as
+/// kept mail is, and nothing deletes them for good together.
+pub(crate) fn discarded(store: &MailStore, messages: &[&Message]) -> Option<Discarded> {
+    let (first, rest) = messages.split_first()?;
+    let lie = store.discarded(first)?;
+    rest.iter().all(|m| store.discarded(m) == Some(lie)).then_some(lie)
+}
+
+fn all_flagged(messages: &[&Message]) -> bool {
+    messages.iter().all(|m| m.is_flagged())
+}
+
+fn any_unread(messages: &[&Message]) -> bool {
+    messages.iter().any(|m| !m.is_read())
+}
+
+pub(crate) fn dismiss<H: ReaderHost>(host: &mut H) {
     host.reader_mut().stop_asking();
 }
 
-/// The toolbar's buttons for the open message, nothing while none is: where it can go, then how
-/// it is marked. Mail thrown away offers the way back and the way out for good rather than the
-/// way in.
+/// A button of the toolbar's, or of the page for several messages: its key, icon, label and
+/// command.
+pub(crate) type Filing = (&'static str, &'static Icon, &'static str, Command);
+
+/// Where mail lying as `discarded` has the person file it: kept mail in, mail thrown away back,
+/// or out for good.
+pub(crate) fn filing(discarded: Option<Discarded>) -> &'static [Filing] {
+    match discarded {
+        None => &KEPT,
+        Some(Discarded::Junk) => &IN_JUNK,
+        Some(Discarded::Trash) => &IN_TRASH,
+    }
+}
+
+static KEPT: [Filing; 3] = [
+    ("archive", &icons::ARCHIVE, "Archive", Command::Archive),
+    ("junk", &icons::JUNK, "Move to Junk", Command::Junk),
+    ("trash", &icons::TRASH, "Move to Trash", Command::Trash),
+];
+
+static IN_JUNK: [Filing; 3] = [
+    ("inbox", &icons::INBOX, "Not Junk", Command::MoveToInbox),
+    ("trash", &icons::TRASH, "Move to Trash", Command::Trash),
+    ("delete", &icons::DELETE_FOREVER, "Delete Forever…", Command::DeleteForever),
+];
+
+static IN_TRASH: [Filing; 2] = [
+    ("inbox", &icons::INBOX, "Move to Inbox", Command::MoveToInbox),
+    ("delete", &icons::DELETE_FOREVER, "Delete Forever…", Command::DeleteForever),
+];
+
+/// How the chosen messages are marked, as the buttons that change it: read while any is unread,
+/// unread once all are read; flagged while any isn't, unflagged once all are.
+pub(crate) fn marking(messages: &[&Message]) -> [Filing; 2] {
+    let read = if any_unread(messages) {
+        ("read", &icons::UNREAD, "Mark as Read", Command::MarkRead(true))
+    } else {
+        ("read", &icons::UNREAD, "Mark as Unread", Command::MarkRead(false))
+    };
+    let flag = if all_flagged(messages) {
+        ("flag", &icons::FLAG_FILLED, "Unflag", Command::ToggleFlag)
+    } else {
+        ("flag", &icons::FLAG, "Flag", Command::ToggleFlag)
+    };
+    [read, flag]
+}
+
+/// The toolbar's buttons for the chosen messages, nothing while none is: where they can go, then
+/// how they are marked. Mail thrown away offers the way back and the way out for good rather than
+/// the way in.
 pub(crate) fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let Some(m) = selected(host) else { return row() };
-    let filing: &[(&str, &'static Icon, &str, Command)] = match host.store().discarded(m) {
-        None => &[
-            ("archive", &icons::ARCHIVE, "Archive", Command::Archive),
-            ("junk", &icons::JUNK, "Move to Junk", Command::Junk),
-            ("trash", &icons::TRASH, "Move to Trash", Command::Trash),
-        ],
-        Some(Discarded::Junk) => &[
-            ("inbox", &icons::INBOX, "Not Junk", Command::MoveToInbox),
-            ("trash", &icons::TRASH, "Move to Trash", Command::Trash),
-            ("delete", &icons::DELETE_FOREVER, "Delete Forever…", Command::DeleteForever),
-        ],
-        Some(Discarded::Trash) => &[
-            ("inbox", &icons::INBOX, "Move to Inbox", Command::MoveToInbox),
-            ("delete", &icons::DELETE_FOREVER, "Delete Forever…", Command::DeleteForever),
-        ],
-    };
+    let chosen = chosen(host);
+    if chosen.is_empty() {
+        return row();
+    }
     let mut filed = row().gap(space::XS).center_y();
-    for &(key, glyph, label, command) in filing {
+    for &(key, glyph, label, command) in filing(discarded(host.store(), &chosen)) {
         filed = filed.child(button::<H>(k, key, glyph, label, command));
     }
-    if let Some(menu) = move_menu(host, k) {
+    if let Some(menu) = move_menu(host, &chosen, k) {
         filed = filed.child(menu.build_trigger(k));
     }
-
-    let (read, flagged) = (m.is_read(), m.is_flagged());
-    let marked = row()
-        .gap(space::XS)
-        .center_y()
-        .child(button::<H>(
-            k,
-            "read",
-            &icons::UNREAD,
-            if read { "Mark as Unread" } else { "Mark as Read" },
-            Command::MarkRead(!read),
-        ))
-        .child(button::<H>(
-            k,
-            "flag",
-            if flagged { &icons::FLAG_FILLED } else { &icons::FLAG },
-            if flagged { "Unflag" } else { "Flag" },
-            Command::ToggleFlag,
-        ));
+    let mut marked = row().gap(space::XS).center_y();
+    for (key, glyph, label, command) in marking(&chosen) {
+        marked = marked.child(button::<H>(k, key, glyph, label, command));
+    }
     row().key("reader-actions").gap(space::MD).center_y().child(filed).child(marked)
 }
 
@@ -179,39 +226,50 @@ fn button<H: ReaderHost>(k: &Kit, key: &str, glyph: &'static Icon, label: &str, 
     button.build(k).key(format!("reader-{key}"))
 }
 
-/// Move to…: a button that opens the list of the mailboxes the open message can be moved to,
-/// as the sidebar lists them. `None` when it can go nowhere.
-fn move_menu<H: ReaderHost>(host: &H, k: &Kit) -> Option<Menu> {
-    let message = selected(host)?;
-    let store = host.store();
-    let targets: Vec<&Mailbox> = store.move_targets(message).collect();
+/// Move to…: a button that opens the list of the mailboxes the chosen messages can be moved to,
+/// as the sidebar lists them. `None` when they can go nowhere together.
+fn move_menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Option<Menu> {
+    let targets = host.store().move_targets(chosen);
     if targets.is_empty() {
         return None;
     }
-    let id = message.id;
-    let open = host.reader().asking == Some(Asking::MoveTo(id));
+    let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
+    let open = matches!(&host.reader().asking, Some(Asking::MoveTo(asked)) if *asked == ids);
+    let asked = ids.clone();
     let mut trigger = IconButton::new(&icons::FOLDER)
         .variant(IconButtonVariant::GhostMuted)
         .label("Move to…")
         .help("Move to…")
-        .on_press(move |host: &mut H| host.reader_mut().asking = Some(Asking::MoveTo(id)));
+        .on_press(move |host: &mut H| host.reader_mut().asking = Some(Asking::MoveTo(asked.clone())));
     if let Some(hint) = key_hint(Command::MoveTo) {
         trigger = trigger.shortcut(hint);
     }
-    let mut menu = Menu::new("reader-move")
+    let menu = Menu::new("reader-move")
         .label("Move to")
         .trigger(trigger.build(k).key("reader-move"))
         .open(open)
         .on_close(dismiss::<H>);
-    for target in targets {
-        let to = target.id;
-        let item = MenuItem::new(target.title())
-            .key(format!("move-to-{}", to.0))
-            .lead(mailbox_lead(target, k))
-            .on_select_tx(move |host: &mut H, tx: &mut Tx| move_to(host, id, to, tx));
-        menu = menu.item(item);
-    }
-    Some(menu)
+    Some(move_items::<H>(&targets, &ids, "move-to", k).into_iter().fold(menu, Menu::item))
+}
+
+/// An item for each mailbox in `targets`, as the sidebar lists it, keyed `{prefix}-{mailbox}`:
+/// picking one moves `messages` there.
+pub(crate) fn move_items<H: ReaderHost>(
+    targets: &[&Mailbox],
+    messages: &[MessageId],
+    prefix: &str,
+    k: &Kit,
+) -> Vec<MenuItem> {
+    targets
+        .iter()
+        .map(|target| {
+            let (to, moved) = (target.id, messages.to_vec());
+            MenuItem::new(target.title())
+                .key(format!("{prefix}-{}", to.0))
+                .lead(mailbox_lead(target, k))
+                .on_select_tx(move |host: &mut H, tx: &mut Tx| move_to(host, &moved, to, tx))
+        })
+        .collect()
 }
 
 /// A mailbox's icon, indented under its parents as the sidebar indents it.
@@ -236,45 +294,60 @@ fn mailbox_icon(role: MailboxRole) -> &'static Icon {
     }
 }
 
-/// Moves `message` to `to`. Where mail has labels, the open mailbox's comes off it as it leaves
-/// that mailbox for the other.
-fn move_to<H: ReaderHost>(host: &mut H, message: MessageId, to: MailboxId, tx: &mut Tx) {
+/// Moves `messages` to `to`. Where mail has labels, the open mailbox's comes off them as they
+/// leave that mailbox for the other.
+fn move_to<H: ReaderHost>(host: &mut H, messages: &[MessageId], to: MailboxId, tx: &mut Tx) {
     dismiss(host);
+    let store = host.store();
     let from = match host.scope() {
-        Scope::Mailbox(open) if host.store().message(message).is_some_and(|m| m.mailboxes.contains(&open)) => {
+        Scope::Mailbox(open)
+            if messages.iter().any(|id| store.message(*id).is_some_and(|m| m.mailboxes.contains(&open))) =>
+        {
             Some(open)
         }
         _ => None,
     };
-    host.apply(MailIntent::one(Action::Move { to, from }, message), tx);
+    host.apply(MailIntent::new(Action::Move { to, from }, messages.iter().copied()), tx);
 }
 
 /// What the reader lays over the window for triage: the Move to… menu while it is open, and the
-/// question whether to delete a message for good.
+/// question whether to delete messages for good.
 pub(crate) fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     let k = &scheme.kit;
-    if let Some(menu) = move_menu(host, k) {
+    let chosen = chosen(host);
+    if let Some(menu) = move_menu(host, &chosen, k) {
         menu.build_overlay(k, layer);
     }
-    if let Some(Asking::DeleteForever(message)) = host.reader().asking
-        && let Some(message) = host.store().message(message)
-    {
-        delete_dialog::<H>(message, k, layer);
+    if let Some(Asking::DeleteForever(messages)) = &host.reader().asking {
+        let store = host.store();
+        let messages: Vec<&Message> = messages.iter().filter_map(|id| store.message(*id)).collect();
+        if !messages.is_empty() {
+            delete_dialog::<H>(&messages, k, layer);
+        }
     }
 }
 
-/// Whether to delete `message` for good. Keeping it is the default: Cancel is the emphasised
+/// Whether to delete `messages` for good. Keeping them is the default: Cancel is the emphasised
 /// button, where a dialog's default goes, and Return presses it. Only a deliberate press of
 /// Delete Forever deletes.
-fn delete_dialog<H: ReaderHost>(message: &Message, k: &Kit, layer: &mut Vec<El>) {
-    let id = message.id;
-    let detail = format!("“{}” will be gone for good. This can’t be undone.", message.display_subject());
+fn delete_dialog<H: ReaderHost>(messages: &[&Message], k: &Kit, layer: &mut Vec<El>) {
+    let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
+    let (title, detail) = match messages {
+        [only] => (
+            "Delete this message forever?".to_owned(),
+            format!("“{}” will be gone for good. This can’t be undone.", only.display_subject()),
+        ),
+        _ => (
+            format!("Delete {} messages forever?", messages.len()),
+            "They will be gone for good. This can’t be undone.".to_owned(),
+        ),
+    };
     let footer = row()
         .gap(space::SM)
         .child(
             Button::new("Delete Forever")
                 .variant(ButtonVariant::Danger)
-                .on_press_tx(move |host: &mut H, tx: &mut Tx| delete_forever(host, id, tx))
+                .on_press_tx(move |host: &mut H, tx: &mut Tx| delete_forever(host, &ids, tx))
                 .build(k)
                 .key("reader-delete-confirm"),
         )
@@ -287,7 +360,7 @@ fn delete_dialog<H: ReaderHost>(message: &Message, k: &Kit, layer: &mut Vec<El>)
                 .default_button()
                 .autofocus(),
         );
-    Dialog::new("reader-delete", "Delete this message forever?")
+    Dialog::new("reader-delete", title)
         .child(widgets::dialog_body(k, el().w_full().child(text(detail).font(k.ty.ui).color(k.c.text_base).wrap())))
         .footer(footer)
         .fit()
@@ -296,9 +369,9 @@ fn delete_dialog<H: ReaderHost>(message: &Message, k: &Kit, layer: &mut Vec<El>)
         .build(k, layer);
 }
 
-fn delete_forever<H: ReaderHost>(host: &mut H, message: MessageId, tx: &mut Tx) {
+fn delete_forever<H: ReaderHost>(host: &mut H, messages: &[MessageId], tx: &mut Tx) {
     dismiss(host);
-    host.apply(MailIntent::one(Action::DeleteForever, message), tx);
+    host.apply(MailIntent::new(Action::DeleteForever, messages.iter().copied()), tx);
 }
 
 #[cfg(test)]

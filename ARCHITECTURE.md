@@ -24,8 +24,8 @@ ore-rune/
 │       └── src/
 │           ├── main.rs     binary บาง ๆ: เรียก ore_desktop::run()
 │           ├── lib.rs      AppSpec, window chrome, run()
-│           ├── app.rs      struct App (state ของหน้าต่าง), Mail (Opening/Open/Failed), Selection, scenes,
-│           │               perform(intent), setup/poll/close
+│           ├── app.rs      struct App (state ของหน้าต่าง), Mail (Opening/Open/Failed), scope + selection, scenes,
+│           │               choose(event), perform(intent), setup/poll/close
 │           ├── app/disk    thread เก็บเมลลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน body,
 │           │               ตัด excerpt, เขียนไฟล์แนบออก, ปิดตอน quit
 │           ├── app/files   ไฟล์แนบที่เปิดและบันทึก: `Transfers` (state machine ต่อการเปิด/บันทึก), เขียนทั้งก้อน,
@@ -36,20 +36,22 @@ ore-rune/
 │           ├── app/notices Notices: บอกว่าการเปลี่ยนทำอะไร (+ Undo) และอะไรผิดพลาด จับเวลาด้วย rune-kit `ToastStack`
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost for App
-│           ├── shell/      view.rs (SplitView: sidebar | list | reader) · keys.rs (คีย์ทั้งหน้าต่าง: ⌘F, ⌘Z, ↑/↓, คีย์เดี่ยว)
+│           ├── shell/      view.rs (SplitView: sidebar | list | reader) · keys.rs (คีย์ทั้งหน้าต่าง: ⌘F, ⌘Z, ⌘A, ↑/↓, ⇧↑/⇧↓, คีย์เดี่ยว)
 │           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · notices.rs (แถบ notice ใต้ content)
 │           │               · unopened.rs (หน้าเปิดเมลไม่ได้)
 │           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
 │   ├── sidebar/            ore-feature-sidebar: unified scopes + mailbox ต่อ account + unread badge
-│   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), step(±1),
-│   │                       ช่องค้นหา (state machine `Search`), excerpt ของแถวบนจอ
+│   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
+│   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
+│   │                       excerpt ของแถวบนจอ
 │   └── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
 │                           ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
-│                           Read, Flag — ปุ่ม toolbar และคีย์เดี่ยว)
+│                           Read, Flag — ปุ่ม toolbar, คีย์เดี่ยว, context menu ของแถว), หลายข้อความ (กองการ์ด + ปุ่มหลัก)
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account, Mailbox, Message, Scope, MailIntent,
-│   │                       MailStore (index, threads, apply/undo, search), Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย),
+│   │                       MailStore (index, threads, apply/undo, search), Selection (state machine ของแถวที่เลือก),
+│   │                       Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย),
 │   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), OutgoingMessage, filename (ชื่อไฟล์ที่ปลอดภัย
 │   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), Platform, fixture
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
@@ -247,23 +249,53 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   grapheme ไปต้นคำ, ยาวไม่เกิน 200, ขึ้นต้น "…" เมื่อเริ่มกลางข้อความ) แทน preview; `Excerpts` จำต่อชุดคำ ขอแต่ละเมลครั้งเดียว
   และทิ้งคำตอบของชุดคำเก่า; คำที่เจอเป็นตัวหนา (`widgets::marked_text`) ทั้งผู้ส่ง หัวเรื่อง และบรรทัด body
 
+## เลือกเมล (`ore_core::selection`, `message-list`, `reader/several`, `reader/menu`)
+
+แถวที่เลือกเป็น state machine ใน `ore-core` (ไม่รู้จัก UI): `Selection` = `None` | `One(id)` (เปิดใน reader) |
+`Several { messages, anchor, focus }`; `step(&mut Selection, Event, rows) -> Effect` อ่าน event เทียบกับแถวที่ list แสดง
+(`message_list::rows`) แบบ list ของระบบ
+
+- **Event** — `Choose` (คลิก) · `Toggle` (⌘-คลิก: เพิ่มหรือเอาออก แล้วเป็น anchor) · `ExtendTo` (⇧-คลิก: วาดช่วงจาก anchor
+  ใหม่แทนช่วงเดิม แต่คงแถวที่ ⌘ เลือกไว้) · `Step(±1)` (↑/↓; จากหลายแถวไปใต้แถวล่างสุดหรือเหนือแถวบนสุด) · `ExtendBy(±1)`
+  (⇧↑/⇧↓ ขยับปลายช่วง) · `All` (⌘A) · `These` (undo เลือกสิ่งที่เอาคืนมา) · `Changed { fallback }` (หลังการเปลี่ยน: ทิ้งที่ออกจาก
+  list ไม่เหลือก็ไป fallback) · `Relisted` (list แสดงชุดใหม่ เช่นค้นหา: หลายแถวเหลือเฉพาะที่แสดง แต่ข้อความที่เปิดคงเปิด) ·
+  `Clear` (เปิด scope อื่น)
+- **Effect** — `None` (ข้อความชุดเดิม แม้ anchor หรือ focus ขยับ) | `Left` | `Opened(id)`; `App::choose` เป็นที่เดียวที่รัน
+  `step`: `Left`/`Opened` → `Reader::leave`, `Opened` → mark read — ⌘-คลิกข้อความที่สองหรือ undo จึงไม่ mark read
+- **fallback** — `Selection::fallback(rows)`: แถวแรกที่ไม่ได้เลือกใต้แถวที่เลือกตัวล่างสุด ไม่มีก็แถวใกล้สุดด้านบน;
+  `perform` หาไว้ก่อน apply แล้วส่ง `Changed { fallback }` — archive หลายข้อความแล้วแถวใต้มันเปิดต่อ
+- **list** — listbox `multiselectable` แถวเป็น option ที่ `checked`; `virtual_selected_row` ตาม `Selection::focus` (ข้อความที่เปิด
+  หรือปลายช่วงที่ ⇧ วาดล่าสุด) จึงเลื่อนมาให้เห็นเสมอ; ⌘A ของหน้าต่างเลือกทุกแถว เว้นแต่ช่องพิมพ์หรือข้อความที่ลากเลือกใช้มันอยู่
+- **หลายข้อความ (`reader/several`)** — reader แสดงกองการ์ด (ใหม่สุดบน อีกไม่เกินสองแผ่นข้างใต้), "N messages selected"
+  และปุ่มหลักสองแถว (ทางเข้าหรือกลับ + Trash หรือลบถาวร / Read + Flag) ที่ reader แคบสุดก็พอดี; toolbar มีครบรวม Move to…
+- **context menu (`reader/menu`)** — คลิกขวา, ⌃-คลิก หรือปุ่ม Menu บนแถว → `MessageListHost::open_menu` → `reader::open_menu`:
+  ทำกับทุกข้อความที่เลือกถ้าแถวนั้นถูกเลือกอยู่ ไม่งั้นทำกับแถวนั้นแถวเดียว (`Selection::menu_targets`) โดยไม่เปลี่ยนสิ่งที่เลือก
+  — ข้อความที่เปิดยังเปิด เมลที่ยังไม่อ่านก็ยังไม่อ่าน; แถวที่เมนูทำกับมันมีกรอบ (`Reader::menu_messages`); รายการเหมือน toolbar
+  (filing, Move to ▸ เป็น submenu, Read, Flag) พร้อมคีย์ของมัน; เมนูวางที่จุดที่กด ไม่มี trigger ของตัวเอง ปิดแล้ว focus
+  กลับไปที่เดิม ไม่ตกไปที่ช่องค้นหา
+
 ## จัดการเมล (`reader/triage`)
 
-ปุ่มบน toolbar และคีย์เดี่ยวเรียก `reader::run(host, Command, tx)` ตัวเดียวกัน คีย์จึงทำสิ่งเดียวกับปุ่มเสมอ (tooltip บอกคีย์)
+ปุ่มบน toolbar และคีย์เดี่ยวเรียก `reader::run(host, Command, tx)` ตัวเดียวกันกับข้อความที่เลือกทั้งหมด คีย์จึงทำสิ่งเดียวกับปุ่ม
+เสมอ (tooltip บอกคีย์); context menu เรียก `run_on` กับข้อความของมัน
 
 - **`Command`** — Archive, Junk, Trash, MoveToInbox, MarkRead, ToggleFlag, MoveTo, DeleteForever; `outcome` (ล้วน) ตัดสินว่า
-  จบเป็น `Apply(MailIntent)` | `Ask(Asking)` | `Nothing` ตามที่ที่เมลอยู่ (`MailStore::discarded`): Junk ใน Junk คือกลับ Inbox,
-  Trash ใน Trash คือถามก่อนลบถาวร; `reader::ask` เปิดคำถามหรือเมนูโดยไม่ทำอะไร (scene `move-to`, `delete-forever` ไม่มี `Tx`)
+  จบเป็น `Apply(MailIntent)` | `Ask(Asking)` | `Nothing` ตามที่ที่ทุกข้อความอยู่ (`discarded`: ทุกอันอยู่ Trash หรือทุกอันอยู่ Junk
+  — ปนกันหรือมีอันที่เก็บไว้ได้ทางเข้าแบบเมลปกติ): Junk ใน Junk คือกลับ Inbox, Trash ใน Trash คือถามก่อนลบถาวร; Read ถ้ามีอัน
+  ไหนยังไม่อ่าน, Flag ถ้ามีอันไหนยังไม่ flag; ทั้งหมดเป็น `MailIntent` เดียว undo ทีเดียว; `reader::ask` เปิดคำถามหรือเมนู
+  โดยไม่ทำอะไร (scene `move-to`, `delete-forever` ไม่มี `Tx`)
 - **toolbar** — เมลปกติ: Archive · Junk · Trash · Move to…; ใน Junk: Not Junk · Trash · Delete Forever…; ใน Trash:
   Move to Inbox · Delete Forever…; แล้วตามด้วย Read/Unread · Flag
-- **`Asking`** — สิ่งที่ reader รอคำตอบ: `OpenLink` | `OpenFile` | `FileMenu` | `MoveTo(id)` | `DeleteForever(id)` ทีละอย่าง
-  overlay จึงไม่ซ้อนกัน;
-  ระหว่างถาม คีย์เดี่ยวของหน้าต่างไม่ทำงาน (rune ส่งคีย์ที่ modal ไม่ได้ใช้ขึ้นไปถึง `on_key`); คำถามเป็นเรื่องของเมลที่เปิด
-  จึงจบเมื่อเมลที่เปิดเปลี่ยน — app เปลี่ยน `selection.message` ผ่าน `App::show` ที่เดียว ซึ่งเรียก `Reader::leave`
-- **Move to…** — rune-kit `Menu` ของ mailbox ใน account เดียวกันที่รับเมลที่ย้ายมา (`MailboxRole::takes_moved_mail`: ไม่ใช่
-  All Mail, Flagged, Important, Drafts, Sent) และเมลยังไม่อยู่ เรียงและเยื้องแบบ sidebar; store ก็ปฏิเสธ `Move` ไปที่อื่น
-  (`StoreError::NotMovedInto`); บัญชี label: ย้ายออกจาก label ที่เปิดอยู่ด้วย (`Move { from }`)
-- **Delete Forever** — เฉพาะเมลใน Trash/Junk; Dialog ที่ Cancel เป็นปุ่ม default (Return = เก็บไว้)
+- **`Asking`** — สิ่งที่ reader รอคำตอบ: `OpenLink` | `OpenFile` | `FileMenu` | `MoveTo(ids)` | `DeleteForever(ids)` |
+  `Menu` ทีละอย่าง overlay จึงไม่ซ้อนกัน;
+  ระหว่างถาม คีย์เดี่ยวของหน้าต่างไม่ทำงาน (rune ส่งคีย์ที่ modal ไม่ได้ใช้ขึ้นไปถึง `on_key`); คำถามเป็นเรื่องของสิ่งที่ reader
+  แสดง จึงจบเมื่อสิ่งที่เลือกเปลี่ยน — `App::choose` เรียก `Reader::leave`
+- **Move to…** — rune-kit `Menu` ของ mailbox ที่รับเมลที่ย้ายมา (`MailboxRole::takes_moved_mail`: ไม่ใช่ All Mail, Flagged,
+  Important, Drafts, Sent) ใน account เดียวกับทุกข้อความ และไม่ใช่ที่ที่ทุกข้อความอยู่แล้ว (`MailStore::move_targets`; ข้าม account
+  ก็ย้ายไม่ได้) เรียงและเยื้องแบบ sidebar; store ก็ปฏิเสธ `Move` ไปที่อื่น (`StoreError::NotMovedInto`); บัญชี label: ย้ายออกจาก
+  label ที่เปิดอยู่ด้วย (`Move { from }`)
+- **Delete Forever** — เฉพาะเมลใน Trash/Junk; Dialog ที่ Cancel เป็นปุ่ม default (Return = เก็บไว้) บอกหัวเรื่องเมื่อมีข้อความเดียว
+  และจำนวนเมื่อหลายข้อความ
 - **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫ = Trash; `;` `:` เปิด/ยุบทั้ง conversation) — `shell/keys` อ่านด้วย `latin::shortcut_char`: layout ที่พิมพ์ตัวละติน
   ใช้ตัวที่พิมพ์ (E ของ Dvorak คือ E), layout อื่นเช่นไทยใช้ตัวของ US keyboard ที่ตำแหน่งนั้น (`tx.physical_key()`) — ตัดสิน
   ต่อ layout ด้วย `tx.key_base()` ไม่ใช่ต่อตัวอักษร: Shift-1 บนไทยพิมพ์ "+" แต่คือ "!"
@@ -306,7 +338,8 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme) -> El   // generic เฉ
   (`message_list::rows`) ไม่ใช่ทุกแถว
 
 **เขียน:** ปุ่ม/คีย์ → `MailIntent` → `ReaderHost::apply` → `App::perform` → `MailStore::apply` → `Undo` → `History`
-- `perform` ดูแล selection: ถ้าเมลที่เปิดอยู่ออกจาก list ที่เปิด (archive) จะเปิดเมลที่เลื่อนขึ้นมาแทนที่แถวนั้น
+- `perform` ดูแล selection: หา fallback ก่อน apply แล้วส่ง `Changed { fallback }` — ข้อความที่เลือกที่ออกจาก list (archive)
+  หลุดไป ไม่เหลือก็เปิดแถวที่เลื่อนขึ้นมาแทนที่
 - การเปลี่ยนทุกครั้งที่ undo ได้เข้า `History` (การ mark read เพราะเปิดอ่านไม่นับ); ⌘Z เอาอันใหม่สุดคืน, ปุ่ม Undo บน
   notice เอาคืนเฉพาะการเปลี่ยนที่ notice นั้นบอก (`ChangeId`) แม้มีการเปลี่ยนอื่นตามมา — ปลอดภัยเพราะ `MailStore::undo`
   คืนเฉพาะส่วนที่ยังเป็นอย่างที่การเปลี่ยนนั้นทิ้งไว้ (mailbox และ flag ทีละตัว) จึงไม่ทับการเปลี่ยนที่ใหม่กว่า

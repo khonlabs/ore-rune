@@ -109,7 +109,7 @@ fn fold_all_button<H: ReaderHost>(any_closed: bool, k: &Kit) -> El {
 /// Opens up every message of the open conversation (`opened`), or closes every one but the
 /// open message, which always shows in full. False when that changes nothing.
 pub fn expand_all<H: ReaderHost>(host: &mut H, opened: bool) -> bool {
-    let Some(open) = host.selected_message() else { return false };
+    let Some(open) = host.selection().open() else { return false };
     let store = host.store();
     let turning: Vec<MessageId> = store
         .conversation(open)
@@ -130,7 +130,7 @@ pub fn expand_all<H: ReaderHost>(host: &mut H, opened: bool) -> bool {
 
 /// Opens up `message` when it is closed, and closes it when it is opened up: its header.
 pub(crate) fn turn<H: ReaderHost>(host: &mut H, message: MessageId) {
-    let Some(open) = host.selected_message() else { return };
+    let Some(open) = host.selection().open() else { return };
     let Some(fold) = host.store().message(message).map(|m| host.reader().fold(m, open)) else { return };
     match fold {
         Fold::Open => {}

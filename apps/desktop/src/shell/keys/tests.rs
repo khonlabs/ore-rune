@@ -46,10 +46,10 @@ fn single_keys_file_and_mark_the_open_message_and_command_z_takes_it_back() {
 
     type_key(&mut rt, 'e');
     assert!(filed_in(&rt, open, fixture::PERSONAL_ARCHIVE));
-    assert_ne!(rt.state.selection.message, Some(open), "the next message opens");
+    assert_ne!(rt.state.selection.open(), Some(open), "the next message opens");
     press(&mut rt, Key::Command('z'), command());
     assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
-    assert_eq!(rt.state.selection.message, Some(open), "and it opens again where it was");
+    assert_eq!(rt.state.selection.open(), Some(open), "and it opens again where it was");
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn backspace_moves_to_trash_and_there_asks_before_deleting_for_good() {
     type_key(&mut rt, 'i');
     press(&mut rt, Key::Down, Mods::default());
     assert!(filed_in(&rt, open, fixture::PERSONAL_TRASH));
-    assert_eq!(rt.state.selection.message, Some(open));
+    assert_eq!(rt.state.selection.open(), Some(open));
     press(&mut rt, Key::Escape, Mods::default());
     assert!(rt.find("reader-delete-dialog").is_none());
     assert!(filed_in(&rt, open, fixture::PERSONAL_TRASH), "Escape keeps it");
@@ -87,7 +87,7 @@ fn backspace_moves_to_trash_and_there_asks_before_deleting_for_good() {
     press(&mut rt, Key::Delete, Mods::default());
     click(&mut rt, &woken, "reader-delete-confirm");
     assert!(rt.state.store.message(open).is_none());
-    assert_ne!(rt.state.selection.message, Some(open));
+    assert_ne!(rt.state.selection.open(), Some(open));
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn v_opens_move_to_and_nothing_behind_it_moves_while_it_is_open() {
     press(&mut rt, Key::Down, Mods::default());
     press(&mut rt, Key::Backspace, Mods::default());
     assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
-    assert_eq!(rt.state.selection.message, Some(open));
+    assert_eq!(rt.state.selection.open(), Some(open));
     press(&mut rt, Key::Escape, Mods::default());
     assert!(rt.find(&receipts).is_none());
 
@@ -128,7 +128,7 @@ fn a_clicked_button_leaves_the_keys_to_the_window_even_once_it_is_gone() {
     settle(&mut rt, &woken);
     assert_eq!(rows(&rt.state), [open], "the only message there");
     click(&mut rt, &woken, "reader-trash");
-    assert_eq!(rt.state.selection.message, None);
+    assert_eq!(rt.state.selection.open(), None);
     assert!(rt.find("reader-trash").is_none(), "the button went with the message");
     assert!(!typing(&mut rt), "the search field didn't take the keys");
     press(&mut rt, Key::Command('z'), command());
@@ -152,6 +152,40 @@ fn semicolon_opens_up_the_conversation_and_the_next_message_starts_as_its_own_do
     // To the next message and back: the conversation shows again as it starts.
     press(&mut rt, Key::Down, Mods::default());
     press(&mut rt, Key::Up, Mods::default());
-    assert_eq!(rt.state.selection.message, Some(open));
+    assert_eq!(rt.state.selection.open(), Some(open));
     assert_eq!(opened_up(&rt), Some(false));
+}
+
+#[test]
+fn shift_arrows_choose_several_and_single_keys_act_on_them_all() {
+    let (mut rt, woken, open) = reading_inbox();
+    let ids = rows(&rt.state);
+    assert!(ids.len() > 2 && ids[0] == open);
+    let shift = Mods { shift: true, ..Mods::default() };
+    press(&mut rt, Key::Down, shift);
+    assert_eq!(rt.state.selection.len(), 2);
+    assert!(rt.find("reader-several").is_some(), "the reader shows them together");
+
+    type_key(&mut rt, 'e');
+    settle(&mut rt, &woken);
+    assert!(ids[..2].iter().all(|id| filed_in(&rt, *id, fixture::PERSONAL_ARCHIVE)));
+    assert_eq!(rt.state.selection.open(), Some(ids[2]), "the row below them opens");
+    assert!(texts(&rt).iter().any(|text| text == "Archived 2 messages"), "{:?}", texts(&rt));
+
+    press(&mut rt, Key::Up, Mods::default());
+    assert_eq!(rt.state.selection.open(), rows(&rt.state).first().copied(), "a plain arrow chooses one");
+}
+
+#[test]
+fn command_a_chooses_every_row_unless_typing_takes_it() {
+    let (mut rt, woken, _) = reading_inbox();
+    press(&mut rt, Key::Command('a'), command());
+    assert_eq!(rt.state.selection.len(), rows(&rt.state).len());
+
+    type_key(&mut rt, '/');
+    press(&mut rt, Key::Text("lunch".to_owned()), Mods::default());
+    settle(&mut rt, &woken);
+    let chosen = rt.state.selection.clone();
+    press(&mut rt, Key::Command('a'), command());
+    assert_eq!(rt.state.selection, chosen, "in the search field it selects what was typed");
 }

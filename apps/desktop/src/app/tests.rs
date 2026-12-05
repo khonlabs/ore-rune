@@ -11,7 +11,9 @@ use rune::{Env, Key, Mods, Runtime};
 use super::*;
 use crate::app::fake_web::FakeWeb;
 use crate::shell;
-use crate::testing::{click, command, demo, demo_window, press, reading, rows, settle, texts, told, typing, window};
+use crate::testing::{
+    click, command, demo, demo_window, press, reading, right_click, rows, settle, texts, told, typing, window,
+};
 
 fn role(rt: &Runtime<App>, key: &str) -> Option<&'static str> {
     rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key)).map(|element| element.role)
@@ -20,13 +22,13 @@ fn role(rt: &Runtime<App>, key: &str) -> Option<&'static str> {
 #[test]
 fn ore_opens_on_all_inboxes_with_nothing_selected() {
     let app = demo();
-    assert_eq!(app.selection, Selection { scope: Scope::AllInboxes, message: None });
+    assert_eq!((app.scope, &app.selection), (Scope::AllInboxes, &Selection::None));
 }
 
 #[test]
 fn opening_an_unread_message_marks_it_read() {
     let (app, first) = reading(Scope::AllInboxes);
-    assert_eq!(app.selection.message, Some(first));
+    assert_eq!(app.selection.open(), Some(first));
     assert!(app.store.message(first).unwrap().is_read());
 }
 
@@ -36,7 +38,7 @@ fn archiving_the_open_message_opens_the_one_below_it() {
     let below = rows(&app)[1];
     app.perform(MailIntent::one(Action::Archive, first));
     assert!(!rows(&app).contains(&first));
-    assert_eq!(app.selection, Selection { scope: Scope::AllInboxes, message: Some(below) });
+    assert_eq!(app.selection, Selection::One(below));
     assert!(app.store.message(below).unwrap().is_read());
 }
 
@@ -47,7 +49,7 @@ fn archiving_the_last_message_opens_the_one_above_it() {
     let (last, above) = (ids[ids.len() - 1], ids[ids.len() - 2]);
     app.open_message(last);
     app.perform(MailIntent::one(Action::Archive, last));
-    assert_eq!(app.selection.message, Some(above));
+    assert_eq!(app.selection.open(), Some(above));
 }
 
 #[test]
@@ -55,7 +57,7 @@ fn a_change_that_keeps_the_message_listed_keeps_it_open() {
     let (mut app, first) = reading(Scope::Mailbox(fixture::DESIGN));
     // Archiving takes the Inbox label off; the message stays under Design.
     app.perform(MailIntent::one(Action::Archive, first));
-    assert_eq!(app.selection.message, Some(first));
+    assert_eq!(app.selection.open(), Some(first));
 }
 
 #[test]
@@ -65,7 +67,7 @@ fn undo_brings_the_message_back_and_opens_it() {
     assert!(!rows(&app).contains(&first));
     assert!(app.undo(0.0));
     assert_eq!(rows(&app)[0], first);
-    assert_eq!(app.selection.message, Some(first));
+    assert_eq!(app.selection.open(), Some(first));
     assert!(!app.undo(0.0), "there is nothing left to take back");
 }
 
@@ -74,11 +76,38 @@ fn undo_takes_back_the_move_not_the_reading_that_followed() {
     let (mut app, first) = reading(Scope::AllInboxes);
     let below = rows(&app)[1];
     app.perform(MailIntent::one(Action::Archive, first));
-    assert_eq!(app.selection.message, Some(below));
+    assert_eq!(app.selection.open(), Some(below));
     assert!(app.undo(0.0));
     assert!(rows(&app).contains(&first));
-    assert_eq!(app.selection.message, Some(first));
+    assert_eq!(app.selection.open(), Some(first));
     assert!(app.store.message(below).unwrap().is_read(), "it was read, and stays read");
+}
+
+#[test]
+fn several_chosen_are_not_read_and_leave_together_for_the_row_below_them() {
+    let mut app = demo();
+    let ids = rows(&app);
+    let unread: Vec<MessageId> = ids.iter().copied().filter(|id| !app.store.message(*id).unwrap().is_read()).collect();
+    assert!(unread.len() >= 2, "the demo has unread mail in its inboxes");
+    let is_read = |app: &App, id: MessageId| app.store.message(id).unwrap().is_read();
+    app.choose(Event::Toggle(unread[0]));
+    assert!(is_read(&app, unread[0]), "one alone opens, and is read");
+    app.choose(Event::Toggle(unread[1]));
+    assert_eq!(app.selection.len(), 2);
+    assert!(!is_read(&app, unread[1]), "choosing another isn't reading it");
+
+    let last = ids.iter().rposition(|id| unread[..2].contains(id)).unwrap();
+    let below = ids.get(last + 1).copied().unwrap_or(ids[last - 1]);
+    app.perform(MailIntent::new(Action::Archive, unread[..2].iter().copied()));
+    assert_eq!(app.selection, Selection::One(below), "the row below the last of them opens");
+
+    assert!(app.undo(0.0));
+    let mut chosen: Vec<MessageId> = app.selection.messages().collect();
+    chosen.sort_unstable();
+    let mut expected = unread[..2].to_vec();
+    expected.sort_unstable();
+    assert_eq!(chosen, expected, "undo chooses them again");
+    assert!(!is_read(&app, unread[1]), "as they were");
 }
 
 #[test]
@@ -88,7 +117,7 @@ fn what_the_reader_asks_about_the_open_message_ends_when_another_opens() {
     assert!(reader::ask(&mut app, reader::Command::MoveTo));
     // ⌘Z, say, brings the archived message back and opens it.
     assert!(app.undo(0.0));
-    assert_eq!(app.selection.message, Some(first));
+    assert_eq!(app.selection.open(), Some(first));
     assert!(!app.reader.is_asking(), "the menu was about the other message");
 }
 
@@ -116,7 +145,7 @@ fn clicking_a_row_opens_its_conversation_in_the_reader() {
     assert!(rt.find("reader-subject").is_none(), "nothing is open at launch");
     let first = rows(&rt.state)[0];
     click(&mut rt, &woken, &format!("message-{}", first.0));
-    assert_eq!(rt.state.selection.message, Some(first));
+    assert_eq!(rt.state.selection.open(), Some(first));
     assert!(rt.find("reader-subject").is_some());
     assert!(rt.find("reader-count").is_some(), "the newest inbox message answers two before it");
     assert!(rt.find("reader-archive").is_some(), "the toolbar offers the message's actions");
@@ -126,7 +155,7 @@ fn clicking_a_row_opens_its_conversation_in_the_reader() {
 fn choosing_a_mailbox_in_the_sidebar_lists_its_messages() {
     let (mut rt, woken) = demo_window(Arc::default());
     click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_SENT.0));
-    assert_eq!(rt.state.selection.scope, Scope::Mailbox(fixture::PERSONAL_SENT));
+    assert_eq!(rt.state.scope, Scope::Mailbox(fixture::PERSONAL_SENT));
     let sent = rows(&rt.state);
     assert_eq!(sent.len(), 1);
     assert!(rt.find(&format!("message-{}", sent[0].0)).is_some());
@@ -229,12 +258,12 @@ fn return_goes_to_the_results_and_the_arrows_move_through_them() {
     let found = rows(&rt.state);
     press(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt, &woken);
-    assert_eq!(rt.state.selection.message, Some(found[0]));
+    assert_eq!(rt.state.selection.open(), Some(found[0]));
     assert!(!typing(&mut rt));
     assert!(rt.find("reader-subject").is_some());
 
     press(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.selection.message, Some(found[1]));
+    assert_eq!(rt.state.selection.open(), Some(found[1]));
 }
 
 #[test]
@@ -302,6 +331,33 @@ fn while_the_mail_opens_nothing_says_the_mailboxes_are_empty() {
     assert!(rt.find("mail-opening").is_some());
     assert!(rt.find("list-reader").is_none());
     assert!(!rt.state.is_settled());
+}
+
+#[test]
+fn a_rows_context_menu_acts_on_it_without_choosing_or_reading_it() {
+    let (app, open) = reading(Scope::AllInboxes);
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    let is_read = |rt: &Runtime<App>, id: MessageId| rt.state.store.message(id).unwrap().is_read();
+    let unread = rows(&rt.state).into_iter().find(|id| !is_read(&rt, *id)).expect("the demo has unread mail");
+    let row = format!("message-{}", unread.0);
+
+    right_click(&mut rt, &woken, &row);
+    assert!(rt.find("reader-menu-menu").is_some());
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("reader-menu-menu").is_none());
+    assert!(!is_read(&rt, unread), "its menu doesn't read it");
+    assert_eq!(rt.state.selection, Selection::One(open), "or choose it");
+    assert!(!typing(&mut rt), "the keys are the window's again, not the search field's");
+
+    let filed = |rt: &Runtime<App>| rt.state.store.message(unread).unwrap().mailboxes.clone();
+    let inbox = filed(&rt);
+    right_click(&mut rt, &woken, &row);
+    click(&mut rt, &woken, "reader-menu-archive");
+    assert_ne!(filed(&rt), inbox, "archived");
+    assert_eq!(rt.state.selection, Selection::One(open));
+    press(&mut rt, Key::Command('z'), command());
+    assert_eq!(filed(&rt), inbox, "⌘Z takes it back");
 }
 
 #[test]

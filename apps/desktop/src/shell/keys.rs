@@ -1,7 +1,8 @@
 //! Keys that work anywhere in the window, after the focused control has passed on them: ⇧⌘B
 //! shows and hides the sidebar, ⌘F and / search, ⌘Z takes back the last change, ↑ and ↓ (or k
-//! and j) move through the list, and the reader's single keys act on the open message (e
-//! archives, ⌫ moves to Trash, ; opens up its whole conversation; see [`reader::on_key`]).
+//! and j) move through the list, ⇧↑ and ⇧↓ choose the rows they pass over, ⌘A chooses every
+//! row, and the reader's single keys act on the chosen messages (e archives, ⌫ moves to Trash,
+//! ; opens up the open one's whole conversation; see [`reader::on_key`]).
 
 mod latin;
 
@@ -31,16 +32,23 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if is_undo(ev) {
         return s.undo(tx.clock());
     }
+    // Selected text in the reader keeps ⌘A, to select all of that text.
+    if is_select_all(ev) && s.mail == Mail::Open && tx.text_selection().is_none() {
+        message_list::choose_all(s);
+        return true;
+    }
     if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
         return false;
     }
     match &ev.key {
-        Key::Down => message_list::step(s, 1, tx),
-        Key::Up => message_list::step(s, -1, tx),
+        Key::Down if ev.mods.shift => message_list::extend(s, 1),
+        Key::Up if ev.mods.shift => message_list::extend(s, -1),
+        Key::Down => message_list::step(s, 1),
+        Key::Up => message_list::step(s, -1),
         Key::Backspace | Key::Delete => reader::run(s, Command::Trash, tx),
         Key::Text(typed) => match latin::shortcut_char(typed, tx.key_base(), tx.physical_key(), ev.mods.shift) {
-            Some('j') => message_list::step(s, 1, tx),
-            Some('k') => message_list::step(s, -1, tx),
+            Some('j') => message_list::step(s, 1),
+            Some('k') => message_list::step(s, -1),
             Some('/') if s.mail == Mail::Open => {
                 message_list::focus_search(s);
                 true
@@ -55,6 +63,11 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// ⌘F on a Mac, Ctrl+F elsewhere.
 fn is_find(ev: &KeyEvent) -> bool {
     ev.is_command('f') && !ev.mods.shift && !ev.mods.alt
+}
+
+/// ⌘A on a Mac, Ctrl+A elsewhere.
+fn is_select_all(ev: &KeyEvent) -> bool {
+    ev.is_command('a') && !ev.mods.shift && !ev.mods.alt
 }
 
 /// ⌘Z on a Mac, Ctrl+Z elsewhere; with Shift it would be redo.

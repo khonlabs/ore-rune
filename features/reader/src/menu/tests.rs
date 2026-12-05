@@ -1,0 +1,121 @@
+use ore_core::selection::{self, Event};
+use ore_core::{Action, Document, MailIntent, MessageId, Scope, Selection, fixture};
+use rune::{Key, KeyEvent, Mods, Runtime};
+
+use super::*;
+use crate::tests::{Host, reading, settle, texts};
+
+/// The personal Inbox, its first message open beside it, and its rows.
+fn inbox() -> (Runtime<Host>, Vec<MessageId>) {
+    let store = fixture::demo();
+    let rows = store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX)).into_owned();
+    assert!(rows.len() >= 3, "the demo has three there");
+    let rt = reading(store, Scope::Mailbox(fixture::PERSONAL_INBOX), rows[0], Document::default());
+    (rt, rows)
+}
+
+/// Opens the context menu of `row`, as a right-click on it in the list does.
+fn right_click(rt: &mut Runtime<Host>, row: MessageId) {
+    rt.update(|host, _| open_menu(host, row, PointerPress { x: 200.0, y: 120.0 }));
+    settle(rt);
+}
+
+fn pick(rt: &mut Runtime<Host>, key: &str) {
+    assert!(rt.find(key).is_some(), "{key} is in the menu");
+    rt.click(key);
+    settle(rt);
+}
+
+/// Has the store take `action` on `message`, as a change from elsewhere would.
+fn apply(rt: &mut Runtime<Host>, action: Action, message: MessageId) {
+    rt.update(|host, _| {
+        host.store.apply(&MailIntent::new(action, [message])).unwrap();
+    });
+    settle(rt);
+}
+
+fn mailboxes(rt: &Runtime<Host>, message: MessageId) -> Vec<ore_core::MailboxId> {
+    rt.state.store.message(message).map(|m| m.mailboxes.clone()).unwrap_or_default()
+}
+
+#[test]
+fn the_menu_files_moves_and_marks_as_the_toolbar_does() {
+    let (mut rt, rows) = inbox();
+    right_click(&mut rt, rows[1]);
+    for key in ["archive", "junk", "trash", "move", "read", "flag"] {
+        assert!(rt.find(&format!("reader-menu-{key}")).is_some(), "{key}");
+    }
+    assert!(rt.find("reader-menu-delete").is_none(), "kept mail isn't deleted for good");
+    assert_eq!(rt.state.reader.menu_messages(), [rows[1]], "the list outlines the row");
+}
+
+#[test]
+fn a_menu_on_a_row_not_chosen_acts_on_it_and_leaves_the_open_message_open() {
+    let (mut rt, rows) = inbox();
+    right_click(&mut rt, rows[1]);
+    pick(&mut rt, "reader-menu-archive");
+    assert_eq!(mailboxes(&rt, rows[1]), [fixture::PERSONAL_ARCHIVE]);
+    assert_eq!(mailboxes(&rt, rows[0]), [fixture::PERSONAL_INBOX]);
+    assert_eq!(rt.state.selection, Selection::One(rows[0]));
+    assert!(!rt.state.reader.is_asking(), "the menu closed");
+    assert!(rt.state.reader.menu_messages().is_empty());
+}
+
+#[test]
+fn a_menu_on_a_chosen_row_acts_on_every_chosen_message() {
+    let (mut rt, rows) = inbox();
+    rt.update(|host, _| {
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows);
+        assert_eq!(effect, selection::Effect::Left);
+        host.reader.leave();
+    });
+    let flagged = |rt: &Runtime<Host>, id: MessageId| rt.state.store.message(id).unwrap().is_flagged();
+    let third = flagged(&rt, rows[2]);
+    right_click(&mut rt, rows[1]);
+    pick(&mut rt, "reader-menu-flag");
+    assert!(rows[..2].iter().all(|id| flagged(&rt, *id)));
+    assert_eq!(flagged(&rt, rows[2]), third, "the row not chosen is left as it was");
+}
+
+#[test]
+fn move_to_opens_beside_the_menu_and_moves_its_messages() {
+    let (mut rt, rows) = inbox();
+    right_click(&mut rt, rows[1]);
+    pick(&mut rt, "reader-menu-move");
+    pick(&mut rt, &format!("menu-move-to-{}", fixture::RECEIPTS.0));
+    assert_eq!(mailboxes(&rt, rows[1]), [fixture::RECEIPTS]);
+    assert!(!rt.state.reader.is_asking());
+
+    right_click(&mut rt, rows[0]);
+    pick(&mut rt, "reader-menu-move");
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.find(&format!("menu-move-to-{}", fixture::RECEIPTS.0)).is_none());
+}
+
+#[test]
+fn in_trash_the_menu_deletes_for_good_once_the_person_confirms() {
+    let (mut rt, rows) = inbox();
+    apply(&mut rt, Action::Trash, rows[1]);
+    right_click(&mut rt, rows[1]);
+    assert!(rt.find("reader-menu-archive").is_none(), "mail thrown away goes back or out for good");
+    pick(&mut rt, "reader-menu-delete");
+    assert!(texts(&rt).iter().any(|text| text == "Delete this message forever?"));
+    pick(&mut rt, "reader-delete-confirm");
+    assert!(rt.state.store.message(rows[1]).is_none());
+    assert_eq!(rt.state.selection, Selection::One(rows[0]));
+}
+
+#[test]
+fn escape_closes_the_menu_and_a_message_gone_takes_it_away() {
+    let (mut rt, rows) = inbox();
+    right_click(&mut rt, rows[1]);
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.find("reader-menu-menu").is_none());
+    assert!(!rt.state.reader.is_asking());
+
+    right_click(&mut rt, rows[1]);
+    apply(&mut rt, Action::DeleteForever, rows[1]);
+    assert!(rt.find("reader-menu-menu").is_none(), "nothing left to act on");
+}

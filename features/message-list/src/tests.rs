@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
 use ore_core::search::{BodyIndex, BodyTexts, excerpt};
-use ore_core::{Action, MailIntent, MailStore, MessageId, Scope, fixture};
+use ore_core::{Action, MailIntent, MailStore, MessageId, Scope, Selection, fixture, selection};
 use ore_ui::Theme;
-use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, Tx};
+use rune::{Cx, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 
 use super::*;
 
@@ -13,12 +13,14 @@ struct Host {
     theme: Theme,
     store: MailStore,
     scope: Scope,
-    selected: Option<MessageId>,
+    selection: Selection,
     list: MessageList,
     bodies: BodyTexts,
     texts: HashMap<MessageId, String>,
     finds: Vec<BodySearch>,
     excerpts: Vec<ExcerptRequest>,
+    /// The messages the context menu the list asked for is open on.
+    menu: Vec<MessageId>,
 }
 
 impl MessageListHost for Host {
@@ -30,12 +32,22 @@ impl MessageListHost for Host {
         self.scope
     }
 
-    fn selected_message(&self) -> Option<MessageId> {
-        self.selected
+    fn selection(&self) -> &Selection {
+        &self.selection
     }
 
-    fn select_message(&mut self, message: MessageId, _: &mut Tx) {
-        self.selected = Some(message);
+    fn choose(&mut self, event: Choice) {
+        let rows = rows(self);
+        // No reader beside the list here to follow it.
+        let _effect = selection::step(&mut self.selection, event, &rows);
+    }
+
+    fn open_menu(&mut self, row: MessageId, _: PointerPress) {
+        self.menu = self.selection.menu_targets(row);
+    }
+
+    fn menu_messages(&self) -> &[MessageId] {
+        &self.menu
     }
 
     fn message_list(&self) -> &MessageList {
@@ -67,12 +79,13 @@ fn host(scope: Scope) -> Host {
         theme: Theme::ore(),
         store,
         scope,
-        selected: None,
+        selection: Selection::None,
         list: MessageList::default(),
         bodies,
         texts,
         finds: Vec::new(),
         excerpts: Vec::new(),
+        menu: Vec::new(),
     }
 }
 
@@ -126,22 +139,28 @@ fn rows_follow_the_scope_and_the_store() {
 fn stepping_stops_at_either_end() {
     let mut host = host(Scope::Mailbox(fixture::PERSONAL_INBOX));
     let ids = rows(&host);
-    let mut tx = Tx::default();
-    assert!(step(&mut host, -1, &mut tx));
-    assert_eq!(host.selected, ids.last().copied(), "up from nothing selects the last");
-    assert!(!step(&mut host, 1, &mut tx));
-    assert!(step(&mut host, -5, &mut tx));
-    assert_eq!(host.selected, ids.first().copied());
-    assert!(!step(&mut host, -1, &mut tx));
+    assert!(step(&mut host, -1));
+    assert_eq!(host.selection.open(), ids.last().copied(), "up from nothing chooses the last");
+    assert!(!step(&mut host, 1));
+    assert!(step(&mut host, -5));
+    assert_eq!(host.selection.open(), ids.first().copied());
+    assert!(!step(&mut host, -1));
 }
 
 #[test]
-fn a_message_that_leaves_falls_back_on_the_row_below_or_above() {
-    let host = host(Scope::Mailbox(fixture::PERSONAL_INBOX));
+fn shift_arrows_and_command_a_choose_several() {
+    let mut host = host(Scope::AllInboxes);
     let ids = rows(&host);
-    assert_eq!(neighbour(&host, ids[0]), Some(ids[1]));
-    assert_eq!(neighbour(&host, ids[ids.len() - 1]), Some(ids[ids.len() - 2]));
-    assert_eq!(neighbour(&host, MessageId(404)), None);
+    assert!(step(&mut host, 1));
+    assert!(extend(&mut host, 1));
+    assert!(extend(&mut host, 1));
+    assert_eq!(host.selection.len(), 3);
+    assert!((0..3).all(|i| host.selection.contains(ids[i])));
+    assert_eq!(host.selection.focus(), Some(ids[2]), "the row in view follows the run's end");
+
+    assert!(choose_all(&mut host));
+    assert_eq!(host.selection.len(), ids.len());
+    assert!(!choose_all(&mut host), "nothing more to choose");
 }
 
 // Search.
@@ -297,7 +316,7 @@ fn return_opens_the_first_result() {
     rt.update(|s, _| s.answer_finds());
     rt.frame(1.0 / 60.0);
     press(&mut rt, Key::Enter);
-    assert_eq!(rt.state.selected, rows(&rt.state).first().copied());
+    assert_eq!(rt.state.selection.open(), rows(&rt.state).first().copied());
     assert!(!rt.state.list.field.focused, "keys move through the results");
 }
 
@@ -322,4 +341,84 @@ fn a_search_that_finds_nothing_says_so() {
     rt.update(|s, _| s.answer_finds());
     rt.frame(1.0 / 60.0);
     assert!(texts(&rt).iter().any(|t| t == "No Results"));
+}
+
+// Choosing rows with the pointer.
+
+/// Clicks `message`'s row holding `mods`.
+fn click_row(rt: &mut Runtime<Host>, message: MessageId, mods: Mods) {
+    rt.physical_input(PhysicalInput::Modifiers(mods));
+    rt.click(&row::key(message));
+    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+    rt.frame(1.0 / 60.0);
+}
+
+fn fill(rt: &Runtime<Host>, message: MessageId) -> rune::Color {
+    let key = row::key(message);
+    rt.elements().into_iter().find(|element| element.key.as_deref() == Some(&key)).unwrap().fill
+}
+
+#[test]
+fn command_and_shift_clicks_choose_several_rows() {
+    let mut rt = window(Scope::AllInboxes);
+    let ids = rows(&rt.state);
+    let shift = Mods { shift: true, ..Mods::default() };
+    let command = Mods { cmd: true, ..Mods::default() };
+
+    click_row(&mut rt, ids[0], Mods::default());
+    assert_eq!(rt.state.selection, Selection::One(ids[0]));
+    click_row(&mut rt, ids[2], shift);
+    assert_eq!(rt.state.selection.len(), 3, "the run from the first to the third");
+    click_row(&mut rt, ids[1], command);
+    assert_eq!(rt.state.selection.len(), 2);
+    assert!(!rt.state.selection.contains(ids[1]), "⌘ took it out");
+
+    let chosen = fill(&rt, ids[0]);
+    assert_eq!(fill(&rt, ids[2]), chosen, "every chosen row shows it");
+    assert_ne!(fill(&rt, ids[1]), chosen);
+
+    click_row(&mut rt, ids[1], Mods::default());
+    assert_eq!(rt.state.selection, Selection::One(ids[1]), "a plain click chooses one again");
+}
+
+#[test]
+fn a_search_keeps_several_chosen_rows_to_those_it_shows() {
+    let mut host = host(Scope::AllInboxes);
+    assert!(choose_all(&mut host));
+    let inboxes = host.selection.clone();
+    search_for(&mut host, "lunch");
+    host.answer_finds();
+    let found = rows(&host);
+    let still: Vec<MessageId> = found.iter().copied().filter(|m| inboxes.contains(*m)).collect();
+    assert!(!still.is_empty() && still.len() < inboxes.len());
+    let mut kept: Vec<MessageId> = host.selection.messages().collect();
+    kept.sort_unstable();
+    let mut expected = still;
+    expected.sort_unstable();
+    assert_eq!(kept, expected, "the chosen rows the search shows, and none it doesn't");
+}
+
+fn right_click_row(rt: &mut Runtime<Host>, message: MessageId) {
+    let [x, y, w, h] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&row::key(message))).unwrap().rect;
+    rt.secondary_down(x + w / 2.0, y + h / 2.0);
+    rt.secondary_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn a_right_click_asks_for_the_rows_menu_and_chooses_nothing() {
+    let mut rt = window(Scope::AllInboxes);
+    let ids = rows(&rt.state);
+    click_row(&mut rt, ids[0], Mods::default());
+    right_click_row(&mut rt, ids[2]);
+    assert_eq!(rt.state.menu, [ids[2]], "a row that isn't chosen: it alone");
+    assert_eq!(rt.state.selection, Selection::One(ids[0]), "and what is chosen stays chosen");
+
+    click_row(&mut rt, ids[1], Mods { shift: true, ..Mods::default() });
+    right_click_row(&mut rt, ids[1]);
+    let mut menu = rt.state.menu.clone();
+    menu.sort_unstable();
+    let mut chosen = ids[..2].to_vec();
+    chosen.sort_unstable();
+    assert_eq!(menu, chosen, "a chosen row: every chosen one");
 }

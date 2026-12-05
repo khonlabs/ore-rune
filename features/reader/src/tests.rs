@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use ore_core::document::{Block, Image as Placed, ImageSource, LinkSpan, Text};
-use ore_core::{MailStore, Scope, fixture};
+use ore_core::{MailStore, Scope, Selection, fixture};
 use ore_ui::Theme;
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 
@@ -12,7 +12,7 @@ pub(crate) struct Host {
     pub(crate) theme: Theme,
     pub(crate) store: MailStore,
     pub(crate) scope: Scope,
-    pub(crate) selected: Option<MessageId>,
+    pub(crate) selection: Selection,
     pub(crate) reader: Reader,
     /// Each body that came, read or found unreadable; the rest are on their way.
     pub(crate) bodies: HashMap<MessageId, Option<Document>>,
@@ -37,8 +37,8 @@ impl ReaderHost for Host {
         self.scope
     }
 
-    fn selected_message(&self) -> Option<MessageId> {
-        self.selected
+    fn selection(&self) -> &Selection {
+        &self.selection
     }
 
     fn apply(&mut self, intent: MailIntent, _: &mut Tx) {
@@ -128,7 +128,7 @@ pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document:
         theme: Theme::ore(),
         store,
         scope,
-        selected: Some(open),
+        selection: Selection::One(open),
         reader: Reader::default(),
         bodies: HashMap::from([(open, Some(document))]),
         pictures: HashMap::new(),

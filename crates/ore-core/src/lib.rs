@@ -19,6 +19,7 @@ mod outgoing;
 mod platform;
 mod scope;
 pub mod search;
+pub mod selection;
 mod store;
 
 pub use account::{Account, Organization, Provider, SenderAlias};
@@ -35,4 +36,5 @@ pub use outgoing::{DraftId, Envelope, OutgoingAttachment, OutgoingMessage, Prefi
 pub use platform::Platform;
 pub use scope::Scope;
 pub use search::{Location, SearchQuery};
+pub use selection::Selection;
 pub use store::{AccountRecord, Changes, MailStore, Saved, StoreError, Undo, base_subject, normalize_message_id};
