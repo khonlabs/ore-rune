@@ -1,6 +1,8 @@
 //! Small pieces every feature draws the same way.
 
-use rune::{Align, Color, El, col, el, text};
+use std::ops::Range;
+
+use rune::{Align, Color, El, Span, col, el, text};
 use rune_kit::{DialogMetrics, Kit};
 
 use crate::space;
@@ -32,6 +34,12 @@ pub fn empty_state(k: &Kit, title: &str, detail: &str) -> El {
 /// the words.
 pub fn empty_state_with_actions(k: &Kit, title: &str, detail: &str, actions: El) -> El {
     empty_state(k, title, detail).child(actions.mt(space::MD))
+}
+
+/// `content` with the byte ranges `marks` in bold, which reads on any fill, a selected row's
+/// included: the words a search found, say.
+pub fn marked_text(content: String, marks: &[Range<usize>]) -> El {
+    text(content).spans(marks.iter().map(|mark| Span::new(mark.start, mark.end).bold()).collect::<Vec<_>>())
 }
 
 /// The unread marker beside a row: a dot in the signal colour.

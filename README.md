@@ -33,7 +33,7 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 | --- | --- | --- |
 | `apps/desktop` | `ore-desktop` | Composition root: app state, host impls, window shell |
 | `features/sidebar` | `ore-feature-sidebar` | Mailboxes and unread counts |
-| `features/message-list` | `ore-feature-message-list` | Virtualised message rows, keyboard stepping |
+| `features/message-list` | `ore-feature-message-list` | Virtualised message rows, keyboard stepping, search |
 | `features/reader` | `ore-feature-reader` | Message header, body and actions |
 | `crates/ore-core` | `ore-core` | Headless domain: mailboxes, messages, intents, store |
 | `crates/ore-mime` | `ore-mime` | Mail format: parsing, building, HTML and text to documents |
@@ -48,10 +48,25 @@ moves it into `Backups` beside it, never deleting it.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
 
+## Search
+
+The field above the list searches all your mail, or only the mailbox open beside it, as you type. It takes Gmail's
+operators: `"exact phrase"`, `-left out`, `a OR b`, `from:` `to:` `cc:` `subject:` `filename:`, `has:attachment`,
+`is:unread|read|flagged|unflagged`, `in:inbox|sent|trash|…|anywhere`, `after:`/`before:` (`2026/01/31`, or a Buddhist
+Era year such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`). Words are found in bodies too,
+Thai included, and each result shows where its body has them.
+
 ## Keys
 
 | Key | Action |
 | --- | --- |
 | ↓ / j, ↑ / k | Next / previous message |
 | e | Archive the open message |
+| ⌫ | Move the open message to Trash |
+| ⌘Z | Undo the last change |
+| ⌘F | Search |
+| Return, in the search field | Go to the results, opening the first |
+| Escape, in the search field | Empty the field, then leave it |
 | ⇧⌘B | Show / hide the sidebar |
+
+On Windows and Linux, Ctrl stands in for ⌘.

@@ -20,7 +20,7 @@ fn now() -> Timestamp {
 
 /// The needles `input` looks for in bodies.
 fn needles(input: &str) -> Vec<Needle> {
-    SearchQuery::parse(input).matcher(now(), &TimeZone::UTC).body_needles().cloned().collect()
+    SearchQuery::parse(input).body_needles()
 }
 
 fn store() -> MailStore {
@@ -102,9 +102,9 @@ fn the_database_finds_what_bodies_in_memory_would() {
         "explanation OR nothing",
     ] {
         let query = SearchQuery::parse(input);
-        let matcher = query.matcher(now(), &TimeZone::UTC);
-        let hits = database.search_bodies(matcher.body_needles()).unwrap();
-        for needle in matcher.body_needles() {
+        let needles = query.body_needles();
+        let hits = database.search_bodies(&needles).unwrap();
+        for needle in &needles {
             for &message in &messages {
                 held += usize::from(bodies.has(message, needle));
                 assert_eq!(
@@ -144,10 +144,14 @@ fn the_preview_is_searched_until_the_body_comes_then_the_body_alone() {
     database.save(&store.take_changes()).unwrap();
     assert!(finds(&database, "noon", lunch));
 
+    assert_eq!(database.search_text(lunch).unwrap().as_deref(), Some("Lunch at noon?"));
+
     store.set_body(lunch, Body::text("Dinner instead, at eight.")).unwrap();
     database.save(&store.take_changes()).unwrap();
     assert!(finds(&database, "dinner", lunch));
     assert!(!finds(&database, "noon", lunch), "the body stands in place of the preview");
+    assert_eq!(database.search_text(lunch).unwrap().as_deref(), Some("Dinner instead, at eight."));
+    assert_eq!(database.search_text(MessageId(404)).unwrap(), None);
 
     // Saved again when it is read, the message keeps its body as what search reads.
     store.apply(&MailIntent::one(Action::MarkRead(true), lunch)).unwrap();

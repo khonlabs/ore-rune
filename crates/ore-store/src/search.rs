@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use ore_core::MessageId;
 use ore_core::search::{BodyHits, IndexText, Lookup, Needle};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::Error;
 use crate::codec::{id, key};
@@ -54,6 +54,12 @@ pub(crate) fn index_all(connection: &Connection) -> Result<(), Error> {
         index(connection, row.get(0)?, &row.get::<_, String>(1)?)?;
     }
     Ok(())
+}
+
+/// What search reads of `message`: its body's plain text, or its preview while it has none.
+/// `None` for a message there is no record of.
+pub(crate) fn text(connection: &Connection, message: MessageId) -> Result<Option<String>, Error> {
+    Ok(connection.prepare_cached(TEXT)?.query_row([key(message.0)?], |row| row.get(0)).optional()?)
 }
 
 /// The messages whose search text holds each of `needles`.

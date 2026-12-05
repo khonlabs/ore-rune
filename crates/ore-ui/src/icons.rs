@@ -84,3 +84,10 @@ pub static PAPERCLIP: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M12 7.25L7.5 11.75C6.4 12.85 4.6 12.85 3.5 11.75C2.4 10.65 2.4 8.85 3.5 7.75L8.5 2.75C9.25 2 10.5 2 11.25 2.75C12 3.5 12 4.75 11.25 5.5L6.6 10.15C6.2 10.55 5.55 10.55 5.15 10.15C4.75 9.75 4.75 9.1 5.15 8.7L9 4.85" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// A magnifying glass: search.
+pub static SEARCH: Icon = Icon {
+    name: "ore-search",
+    view: 16.0,
+    body: r#"<circle cx="7" cy="7" r="4.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.25 10.25L13.5 13.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};

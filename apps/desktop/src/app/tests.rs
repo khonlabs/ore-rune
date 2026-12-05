@@ -7,7 +7,7 @@ use ore_core::{
     Provider, Scope, fixture,
 };
 use ore_feature_message_list as message_list;
-use rune::{Env, Runtime};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
 use crate::app::fake_web::FakeWeb;
@@ -22,6 +22,7 @@ fn demo() -> App {
 fn window(app: App) -> (Runtime<App>, mpsc::Receiver<()>) {
     let mut rt = Runtime::new(app, shell::view, crate::SIZE, Env { system_dark: false, scale: 2.0 });
     rt.poll = Some(App::poll);
+    rt.on_key = Some(shell::on_key);
     let (wake, woken) = mpsc::channel();
     // Once a test is over, nobody listens.
     rt.state.setup(Arc::new(move || wake.send(()).unwrap_or(())));
@@ -223,6 +224,91 @@ fn pictures_on_the_web_load_once_the_person_allows_them() {
     settle(&mut rt, &woken);
     assert_eq!(web.asked(), [logo]);
     assert_eq!(role(&rt, &format!("reader-picture-{}-0", newest.0)), Some("img"));
+}
+
+// Search.
+
+fn press(rt: &mut Runtime<App>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.frame(1.0 / 60.0);
+}
+
+/// ⌘ on a Mac, Ctrl elsewhere.
+fn command() -> Mods {
+    Mods { cmd: true, ..Mods::default() }
+}
+
+/// Whether what is typed goes into a text field.
+fn typing(rt: &mut Runtime<App>) -> bool {
+    let mut focused = false;
+    rt.update(|_, tx| focused = tx.text_focused());
+    focused
+}
+
+fn titled(app: &App, subject: &str) -> MessageId {
+    let all = app.store.messages_in(Scope::AllMail);
+    all.iter().copied().find(|m| app.store.message(*m).is_some_and(|m| m.subject == subject)).expect(subject)
+}
+
+/// Searches for `words` as the person does, ⌘F and typing them, and lets the results come in.
+fn search(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, words: &str) {
+    press(rt, Key::Command('f'), command());
+    press(rt, Key::Text(words.to_owned()), Mods::default());
+    settle(rt, woken);
+}
+
+#[test]
+fn command_f_finds_the_words_in_the_text_of_the_mail_on_disk() {
+    let (mut rt, woken) = demo_window(Arc::default());
+    settle(&mut rt, &woken);
+    press(&mut rt, Key::Command('f'), command());
+    assert!(typing(&mut rt), "⌘F puts the cursor in the search field");
+    press(&mut rt, Key::Text("providers".to_owned()), Mods::default());
+    settle(&mut rt, &woken);
+
+    assert_eq!(message_list::title(&rt.state), "Search");
+    let found = rows(&rt.state);
+    assert!(found.contains(&titled(&rt.state, "Notes from the sync")), "found in its body alone");
+    assert!(found.contains(&titled(&rt.state, "Rune migration plan")), "in all the mail, sent too");
+    let shown = texts(&rt);
+    assert!(shown.iter().any(|t| t.starts_with('…') && t.contains("Providers return raw")), "{shown:?}");
+}
+
+#[test]
+fn return_goes_to_the_results_and_the_arrows_move_through_them() {
+    let (mut rt, woken) = demo_window(Arc::default());
+    search(&mut rt, &woken, "providers");
+    let found = rows(&rt.state);
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.selection.message, Some(found[0]));
+    assert!(!typing(&mut rt));
+    assert!(rt.find("reader-subject").is_some());
+
+    press(&mut rt, Key::Down, Mods::default());
+    assert_eq!(rt.state.selection.message, Some(found[1]));
+}
+
+#[test]
+fn choosing_a_mailbox_in_the_sidebar_ends_the_search() {
+    let (mut rt, woken) = demo_window(Arc::default());
+    search(&mut rt, &woken, "providers");
+    assert!(texts(&rt).iter().any(|t| t == "providers"), "the field holds the words");
+    click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_SENT.0));
+    let sent = Scope::Mailbox(fixture::PERSONAL_SENT);
+    assert_eq!(message_list::title(&rt.state), rt.state.store.title(sent));
+    assert_eq!(rows(&rt.state), *rt.state.store.messages_in(sent));
+    assert!(!texts(&rt).iter().any(|t| t == "providers"), "the field is empty");
+}
+
+#[test]
+fn every_scene_settles() {
+    for (_, scene) in SCENES {
+        let mut app = demo();
+        scene(&mut app);
+        let (mut rt, woken) = window(app);
+        settle(&mut rt, &woken);
+    }
 }
 
 // The mail on disk.

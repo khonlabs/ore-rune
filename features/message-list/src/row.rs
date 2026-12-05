@@ -1,12 +1,21 @@
+use ore_core::search::word_ranges;
 use ore_core::{Message, MessageId, Timestamp};
 use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Tx, col, el, icon, row, text};
 
+use crate::search::Marks;
 use crate::{MessageListHost, ROW_HEIGHT, rows};
 
 /// The row's key in the virtual list: stable for the message wherever it sits.
 pub(crate) fn key(id: MessageId) -> String {
     format!("message-{}", id.0)
+}
+
+/// What a search result marks: the words of each part in bold, and the excerpt of the body
+/// where it has them, once cut, in place of the preview.
+struct Found<'a> {
+    marks: &'a Marks,
+    excerpt: Option<&'a str>,
 }
 
 /// Row `i`. A virtual row is built lazily, so it looks its message up again rather than trusting
@@ -16,18 +25,34 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Scheme, now
     let Some(message) = rows(host).get(i).and_then(|id| store.message(*id)) else {
         return el().h(ROW_HEIGHT);
     };
+    let list = host.message_list();
+    let found = list
+        .search
+        .shown()
+        .map(|found| Found { marks: &found.marks, excerpt: list.excerpts.get(&found.marks.body, message.id) });
     let selected = host.selected_message() == Some(message.id);
-    content::<H>(message, selected, scheme, now)
+    content::<H>(message, found, selected, scheme, now)
 }
 
-fn content<H: MessageListHost>(m: &Message, selected: bool, scheme: &Scheme, now: Timestamp) -> El {
+fn content<H: MessageListHost>(
+    m: &Message,
+    found: Option<Found>,
+    selected: bool,
+    scheme: &Scheme,
+    now: Timestamp,
+) -> El {
     let k = &scheme.kit;
     let c = &k.c;
     let sender = m.from.display_name();
     let subject = m.display_subject();
+    let body = found.as_ref().and_then(|found| found.excerpt).unwrap_or(&m.preview);
+    let marked = |words: fn(&Marks) -> &[String], line: &str| {
+        let marks = found.as_ref().map(|found| word_ranges(words(found.marks), line)).unwrap_or_default();
+        widgets::marked_text(line.to_owned(), &marks)
+    };
 
     let mut top = row().w_full().gap(space::XS).center_y().child(
-        text(sender.to_owned())
+        marked(|marks| &marks.sender, sender)
             .font(if m.is_read() { k.ty.ui } else { k.ty.ui_medium })
             .color(c.text_base)
             .truncate()
@@ -45,8 +70,8 @@ fn content<H: MessageListHost>(m: &Message, selected: bool, scheme: &Scheme, now
         .grow(1.0)
         .shrink()
         .child(top)
-        .child(text(subject.to_owned()).font(k.ty.ui).color(c.text_base).truncate())
-        .child(text(m.preview.clone()).font(k.ty.small).color(c.text_muted).truncate());
+        .child(marked(|marks| &marks.subject, subject).font(k.ty.ui).color(c.text_base).truncate())
+        .child(marked(|marks| &marks.body, body).font(k.ty.small).color(c.text_muted).truncate());
 
     let marker = if m.is_read() { widgets::dot_space() } else { widgets::unread_dot(scheme.signal).label("Unread") };
     let id = m.id;

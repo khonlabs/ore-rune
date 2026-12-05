@@ -34,36 +34,14 @@ struct Compiled {
 
 impl Matcher {
     pub(super) fn new(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Self {
-        // A one-character word beside longer ones is most likely the next word being typed, and
-        // would match almost anything; a query of nothing else looks for them as whole words.
-        let short_words_count = !query
-            .terms()
-            .filter(|t| !t.negated && t.field != Field::Filename)
-            .any(|t| words(&t.value).any(|w| w.chars().count() >= 2));
-        let groups = query
-            .clauses
-            .iter()
-            .map(|group| group.iter().filter_map(|t| compile(t, short_words_count)).collect::<Vec<_>>())
-            .filter(|group| !group.is_empty())
-            .collect();
         Self {
-            groups,
+            groups: groups(query),
             after: query.after.and_then(|b| b.resolve(now, tz)),
             before: query.before.and_then(|b| b.resolve(now, tz)),
             unread: query.unread,
             flagged: query.flagged,
             attachment: query.attachment,
         }
-    }
-
-    /// The words and phrases the query looks for in bodies, for an index to find ahead of
-    /// [`Matcher::matches`] asking it.
-    pub fn body_needles(&self) -> impl Iterator<Item = &Needle> {
-        self.groups
-            .iter()
-            .flatten()
-            .filter(|term| Part::of(term.field).iter().any(|part| matches!(part, Part::Body)))
-            .flat_map(|term| &term.needles)
     }
 
     /// Whether `message` is mail the query looks for, asking `bodies` for the words of its body.
@@ -80,6 +58,37 @@ impl Matcher {
         let document = Document::new(message, bodies);
         self.groups.iter().all(|group| group.iter().any(|term| document.has(term) != term.negated))
     }
+}
+
+/// `query`'s terms as needles, group by group, leaving out what holds nothing to look for.
+fn groups(query: &SearchQuery) -> Vec<Vec<Compiled>> {
+    // A one-character word beside longer ones is most likely the next word being typed, and
+    // would match almost anything; a query of nothing else looks for them as whole words.
+    let short_words_count = !query
+        .terms()
+        .filter(|t| !t.negated && t.field != Field::Filename)
+        .any(|t| words(&t.value).any(|w| w.chars().count() >= 2));
+    query
+        .clauses
+        .iter()
+        .map(|group| group.iter().filter_map(|t| compile(t, short_words_count)).collect::<Vec<_>>())
+        .filter(|group| !group.is_empty())
+        .collect()
+}
+
+/// The words and phrases `query` looks for in bodies, each once.
+pub(super) fn body_needles(query: &SearchQuery) -> Vec<Needle> {
+    let mut needles: Vec<Needle> = Vec::new();
+    for term in groups(query).into_iter().flatten() {
+        if Part::of(term.field).iter().any(|part| matches!(part, Part::Body)) {
+            for needle in term.needles {
+                if !needles.contains(&needle) {
+                    needles.push(needle);
+                }
+            }
+        }
+    }
+    needles
 }
 
 /// `term` as needles, or `None` when it holds nothing to look for.

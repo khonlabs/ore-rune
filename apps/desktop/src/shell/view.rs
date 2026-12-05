@@ -44,7 +44,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         main = main.child(notice_bar(notice, scheme));
     }
 
-    let title = s.store.title(s.selection.scope);
+    let title = message_list::title(s);
     let toolbar = Toolbar::new().title(title).trailing(reader::actions(s, scheme));
 
     let window = SplitView::new(main)

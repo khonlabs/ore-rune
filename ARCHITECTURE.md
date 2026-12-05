@@ -26,25 +26,28 @@ ore-rune/
 │           ├── lib.rs      AppSpec, window chrome, run()
 │           ├── app.rs      struct App (state ของหน้าต่าง), Mail (Opening/Open/Failed), Selection, scenes,
 │           │               perform(intent), setup/poll/close
-│           ├── app/disk    thread เก็บเมลลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, ปิดตอน quit
+│           ├── app/disk    thread เก็บเมลลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน body,
+│           │               ตัด excerpt, ปิดตอน quit
 │           ├── app/mail    state machine ของ `Mail` (Opening → Open | Unopened → ConfirmingStartOver …)
 │           ├── app/bodies  Document + รูปของเมลที่ reader แสดง (ขอ body จาก disk, decode รูป, fetch รูปจากเว็บ)
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost for App
-│           └── shell/      view.rs (SplitView: sidebar | list | reader) · keys.rs (คีย์ทั้งหน้าต่าง) · unopened.rs (หน้าเปิดเมลไม่ได้)
+│           └── shell/      view.rs (SplitView: sidebar | list | reader) · keys.rs (คีย์ทั้งหน้าต่าง รวม ⌘F) · unopened.rs (หน้าเปิดเมลไม่ได้)
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
 │   ├── sidebar/            ore-feature-sidebar: unified scopes + mailbox ต่อ account + unread badge
-│   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope+revision), step(±1)
+│   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), step(±1),
+│   │                       ช่องค้นหา (state machine `Search`), excerpt ของแถวบนจอ
 │   └── reader/             ore-feature-reader: conversation + actions (Archive/Trash, Read, Flag), เนื้อหาเมล
 │                           (Document → El), ขออนุญาตโหลดรูปจากเว็บ, ถามก่อนเปิดลิงก์ที่หลอกตา
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account, Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย),
-│   │                       SearchQuery, OutgoingMessage, fixture
+│   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), OutgoingMessage, fixture
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto: — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น, จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls)
-│   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body / search_bodies
+│   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body /
+│   │                       search_bodies / search_text
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets
 └── scripts/arch-check.sh   guardrails
 ```
@@ -148,7 +151,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     แล้วเปิดไฟล์ใหม่ว่าง ๆ; ย้ายไม่ได้ → กลับ `Unopened` พร้อมเหตุผล ไม่มีอะไรถูกลบ
 - **ค้นหาใน body** — `MailStore::search` ตรวจ header ใน memory และถาม `BodyIndex` เรื่อง body; ความหมายของ
   "body มีคำนี้" นิยามครั้งเดียวที่ `ore-core` (`Folded` + `Reach`: Prefix/Whole ตามขอบคำ, ไทยหาได้ทุกที่ในคำ) และ
-  `BodyTexts` (ใน memory) คือคำตอบอ้างอิง. บน disk `Database::search_bodies(matcher.body_needles())` → `BodyHits`
+  `BodyTexts` (ใน memory) คือคำตอบอ้างอิง. บน disk `Database::search_bodies(query.body_needles())` → `BodyHits`
   ต้องตอบเหมือนกันทุกกรณี (test เทียบทุก needle × ทุกเมล):
   - search text ของเมล = `body.plain` หรือ preview จนกว่า body จะมา; `save` index ใหม่เมื่อ preview เปลี่ยน (ไม่มี body)
     หรือ body มา, ลบเมลก็ลบจาก index; v2 migration index เมลที่มีอยู่แล้ว
@@ -159,8 +162,31 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     มาตรวจด้วย `Needle::is_in` — index ไม่เคยตัดสินเกินที่มันรู้
   - การ fold: ตัวอักษรในช่วงที่ normalizer บอกว่าเป็น NFD อยู่แล้วไม่ต้อง decompose ทีละตัว, ไทยไม่มี case/decomposition
     จึงผ่านตรง (test เทียบกับนิยามทีละตัว); ตำแหน่งต้นฉบับ (`Traced`) เก็บเฉพาะตอน mark คำที่ตรง
+- **search text ทีละเมล** — `Database::search_text(id)` (`body.plain` หรือ preview) ให้ excerpt ตัดจาก text เดียวกับที่ค้น
 - **demo** — snapshot/scripted run (`rune::is_headless()`) และ `--demo` ใน debug build เปิด demo accounts
   ใน database ใน memory: ไม่อ่านหรือเปลี่ยนเมลจริงของใคร; store สร้างทันทีจึงใช้กับ scene ได้
+
+## ค้นหา (`message-list`)
+
+ช่องค้นหาอยู่บนสุดของ list (⌘F เข้า, Return ไปที่ผลลัพธ์โดยเปิดอันแรกถ้ายังไม่ได้เปิดอันไหน แล้ว ↑/↓ เลื่อนต่อ,
+Escape ล้างช่อง ถ้าว่างแล้วก็ออกจากช่อง) รับ operator แบบ Gmail (`SearchQuery::parse`) และค้นขณะพิมพ์
+
+- **state machine** — `search::Search`: `Off` | `Finding { query, asked, shown }` | `Found(Found)`;
+  event `Typed` / `Found` / `Changed`, effect `Find(BodySearch)` ที่ host ส่งให้ disk (`find_in_bodies`)
+  - ระหว่างรอ list แสดงผลเดิม (หรือ scope) ต่อจนคำตอบของคำค้นล่าสุดมา: ไม่กระพริบเป็นว่างระหว่างพิมพ์
+  - รับคำตอบเฉพาะ `answered == asked` (needles + `text_revision`) — คำตอบของคำค้นเก่าหรือ text เก่าทิ้งไป
+  - คำค้นที่ไม่มีคำให้หาใน body (เช่น `is:unread`) เป็น `Found` ทันทีโดยไม่ถาม disk
+- **text ของเมลเปลี่ยน** — `MailStore::text_revision()` ขยับเมื่อสิ่งที่ search อ่านเปลี่ยน (เมลใหม่, preview, body,
+  `replace`) แต่ไม่ขยับกับ read/flag/การ file; `App::poll` เรียก `message_list::refresh` → หาใหม่เฉพาะเมื่อจำเป็น
+- **disk** — `find_in_bodies` / `cut_excerpts` ส่ง `take_changes()` ไป save ก่อนเสมอ (disk ทำตามลำดับ จึงเห็นการเปลี่ยนล่าสุด);
+  `Job::Find { nth }` ถูกข้ามถ้ามี find ใหม่กว่าถูกขอแล้วก่อนถึงคิว (`AtomicU64` ร่วมกับ thread) — พิมพ์เร็วไม่ทำให้คิวยาว
+- **แถว** — `rows` เป็น `Derived` ที่ key ด้วย `Listing` (`Scope` | `Search { query, found_at, area }`) + `revision()`;
+  ผลค้นหา = `MailStore::search(query, area, now, tz, hits)` เรียงใหม่สุดก่อน; title ของ toolbar เป็น "Search"
+- **ค้นที่ไหน** — All Mail เป็นค่าเริ่ม; เปิด scope อื่นอยู่ก็เลือก "Search in" (SegmentedControl) เป็น scope นั้นได้; `in:` ใน
+  คำค้นชนะเสมอ; เลือก scope ใน sidebar คือไปที่ scope นั้น จึงจบการค้นหา; ไม่เจอ → "No Results" (ค้นแค่ scope ก็บอกให้ลอง All Mail)
+- **excerpt** — แถวที่อยู่บนจอ (`on_visible_rows`) ขอ excerpt รอบคำแรกที่เจอ (`ore_core::search::excerpt`: ย้อนไม่เกิน 24
+  grapheme ไปต้นคำ, ยาวไม่เกิน 200, ขึ้นต้น "…" เมื่อเริ่มกลางข้อความ) แทน preview; `Excerpts` จำต่อชุดคำ ขอแต่ละเมลครั้งเดียว
+  และทิ้งคำตอบของชุดคำเก่า; คำที่เจอเป็นตัวหนา (`widgets::marked_text`) ทั้งผู้ส่ง หัวเรื่อง และบรรทัด body
 
 ## Feature pattern
 
@@ -206,7 +232,7 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme) -> El   // generic เฉ
 
 **งานนอก UI thread:** `AppSpec::setup` ส่ง waker ให้ `App::setup`; disk thread หรือ worker ทำงานเสร็จแล้ว wake →
 `App::poll` รับผลและเริ่มงานที่หน้าต่างต้องการตอนนี้ (เช่น body ของข้อความที่เพิ่งเปิด) → คืน `true` เฉพาะเมื่อสิ่งที่วาดเปลี่ยน
-- `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ)
+- `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ, ผลค้นหาและ excerpt มาครบ)
 
 **ต่อไป (providers):** sync worker นอก UI thread (`rune::task::serve`) → `ChangeSet` → `MailStore::apply` →
 wake `poll` → view. เริ่มงานช้า (network, index) ใน `on_ready` หลัง frame แรกเสมอ
@@ -219,7 +245,7 @@ wake `poll` → view. เริ่มงานช้า (network, index) ใน 
 - **ตัวอักษร** — ใช้ `k.ty.*` ของ rune-kit (`ui`, `ui_medium`, `small`, `body`, `body_medium`)
 - **prose** — `ore_ui::prose` สำหรับเนื้อหาที่อ่านยาว (เนื้อหาเมล): ระยะระหว่าง block/รายการ, หัวข้อ 3 ระดับ, pre
 - **ไอคอน** — `ore_ui::icons` เป็น SVG 16pt `currentColor`
-- **widgets** — `ore_ui::widgets`: empty state, unread dot และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
+- **widgets** — `ore_ui::widgets`: empty state, unread dot, `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
   ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer)
 
 ## Rules (scripts/arch-check.sh)

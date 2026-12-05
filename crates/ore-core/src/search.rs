@@ -7,6 +7,7 @@
 //! such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`).
 
 mod bodies;
+mod excerpt;
 mod index;
 mod matcher;
 mod parse;
@@ -20,6 +21,7 @@ use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, ToSpan};
 
 pub use bodies::{BodyHits, BodyIndex, BodyTexts};
+pub use excerpt::excerpt;
 pub use index::{IndexText, Lookup};
 pub use matcher::Matcher;
 pub use text::{Needle, Reach, fold, word_ranges};
@@ -143,6 +145,12 @@ impl SearchQuery {
     /// `now` and its days starting at midnight in `tz`.
     pub fn matcher(&self, now: Timestamp, tz: &TimeZone) -> Matcher {
         Matcher::new(self, now, tz)
+    }
+
+    /// The words and phrases the query looks for in bodies, each once: for an index to find
+    /// ahead of a search, as [`BodyHits`] holds them.
+    pub fn body_needles(&self) -> Vec<Needle> {
+        matcher::body_needles(self)
     }
 
     /// Whether the query says enough to send to a server while the person is still typing: a

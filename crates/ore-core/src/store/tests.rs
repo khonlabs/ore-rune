@@ -500,6 +500,29 @@ fn search_looks_in_the_scope_or_where_in_says() {
     assert_eq!(search("quarterly", Scope::AllInboxes, &bodies), [inbox], "the words of its body, wherever kept");
 }
 
+#[test]
+fn the_text_revision_moves_only_when_what_search_reads_in_bodies_changes() {
+    let mut store = store();
+    let text = |store: &MailStore| store.text_revision();
+    let before = text(&store);
+    let m = add(&mut store, FOLDERS, &[INBOX], 100);
+    assert!(text(&store) > before, "a message came");
+
+    let before = text(&store);
+    store.apply(&MailIntent::one(Action::MarkRead(true), m)).unwrap();
+    store.apply(&MailIntent::one(Action::Archive, m)).unwrap();
+    assert_eq!(text(&store), before, "read and filed, its text is as it was");
+    assert!(store.revision() > before);
+
+    store.set_body(m, Body::text("The quarterly numbers.")).unwrap();
+    assert!(text(&store) > before, "its body came");
+
+    let before = text(&store);
+    let mut replaced = store.clone();
+    replaced.replace(MailStore::new());
+    assert!(replaced.text_revision() > before, "another store in its place");
+}
+
 // Saving and restoring.
 
 #[test]

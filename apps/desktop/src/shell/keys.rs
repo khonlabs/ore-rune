@@ -4,13 +4,19 @@ use rune::{Key, KeyEvent, Tx};
 use rune_kit::shell;
 
 use crate::App;
+use crate::app::Mail;
 
 /// Keys that work anywhere in the window, after the focused control has passed on them:
-/// ⇧⌘B shows and hides the sidebar; ⌘Z takes back the last change; ↑/↓ (or k/j) move through
-/// the list; e archives and ⌫ moves to Trash.
+/// ⇧⌘B shows and hides the sidebar; ⌘F searches; ⌘Z takes back the last change; ↑/↓ (or k/j)
+/// move through the list; e archives and ⌫ moves to Trash.
 pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
+        return true;
+    }
+    // From the search field too: it selects what was typed, to type over.
+    if is_find(ev) && s.mail == Mail::Open {
+        message_list::focus_search(s);
         return true;
     }
     // Keys belong to whatever is being typed into, chords besides ⌘Z to the menus.
@@ -35,6 +41,11 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         },
         _ => false,
     }
+}
+
+/// ⌘F on a Mac, Ctrl+F elsewhere.
+fn is_find(ev: &KeyEvent) -> bool {
+    ev.is_command('f') && !ev.mods.shift && !ev.mods.alt
 }
 
 /// ⌘Z on a Mac, Ctrl+Z elsewhere; with Shift it would be redo.

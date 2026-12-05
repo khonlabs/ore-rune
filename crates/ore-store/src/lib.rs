@@ -4,7 +4,8 @@
 //! it: [`Database::save`] writes the store's [`Changes`] as they are taken, [`Database::load`]
 //! reads back what a store is [restored](ore_core::MailStore::restore) from, and
 //! [`Database::body`] reads one body when it is opened, the only part the store doesn't hold.
-//! [`Database::search_bodies`] finds words in bodies, for the store's search to ask.
+//! [`Database::search_bodies`] finds words in bodies, for the store's search to ask, and
+//! [`Database::search_text`] reads back the text it found them in.
 //!
 //! Every call does its work on the calling thread. A `Database` belongs to one thread at a time,
 //! the app's disk thread, never the UI thread.
@@ -92,6 +93,13 @@ impl Database {
     /// [`BodyTexts`](ore_core::search::BodyTexts) would find them.
     pub fn search_bodies<'a>(&self, needles: impl IntoIterator<Item = &'a Needle>) -> Result<BodyHits, Error> {
         search::find(&self.connection, needles)
+    }
+
+    /// What search reads of `message`, its body's plain text or its preview while none was
+    /// saved: for an [excerpt](ore_core::search::excerpt) of where a search found it. `None` for
+    /// a message that isn't saved.
+    pub fn search_text(&self, message: MessageId) -> Result<Option<String>, Error> {
+        search::text(&self.connection, message)
     }
 }
 

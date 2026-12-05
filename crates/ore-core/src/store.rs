@@ -86,6 +86,8 @@ pub struct MailStore {
     journal: Journal,
     next_message: u64,
     revision: u64,
+    /// Moves with [`revision`](Self::revision) when what search reads in bodies changes.
+    text_revision: u64,
 }
 
 /// Everything a store keeps, as it was saved: what [`MailStore::restore`] builds one from.
@@ -127,8 +129,10 @@ impl MailStore {
     /// this store go with it.
     pub fn replace(&mut self, other: MailStore) {
         let revision = self.revision.max(other.revision) + 1;
+        let text_revision = self.text_revision.max(other.text_revision) + 1;
         *self = other;
         self.revision = revision;
+        self.text_revision = text_revision;
     }
 
     /// What changed since the changes were last taken, each record as it now stands, and the
@@ -240,12 +244,20 @@ impl MailStore {
         }
         self.journal.bodies.insert(message, body);
         self.revision += 1;
+        self.text_revision += 1;
         Ok(())
     }
 
     /// A number that moves on every change: equal revisions mean equal contents.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// A number that moves when what search reads in place of a body changes: a message comes,
+    /// its preview changes, or its body comes. What was found in bodies at one text revision
+    /// holds until the next, whatever else changes (a message read, flagged or filed).
+    pub fn text_revision(&self) -> u64 {
+        self.text_revision
     }
 
     pub fn accounts(&self) -> &[Account] {
@@ -386,7 +398,11 @@ impl MailStore {
     /// Stores `message`, replacing the one with its id, and files it.
     fn put(&mut self, message: Message) {
         let discarded = self.discarded_mailboxes(message.account);
-        if let Some(old) = self.messages.remove(&message.id) {
+        let old = self.messages.remove(&message.id);
+        if old.as_ref().is_none_or(|old| old.preview != message.preview) {
+            self.text_revision += 1;
+        }
+        if let Some(old) = old {
             self.index.remove(&old, &discarded, &self.messages);
         }
         self.index.insert(&message, &discarded, &self.messages);

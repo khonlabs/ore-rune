@@ -3,7 +3,7 @@
 
 use ore_core::document::{Href, SourceId};
 use ore_core::{MailIntent, MailStore, MessageId, Scope};
-use ore_feature_message_list::{MessageList, MessageListHost};
+use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost};
 use ore_feature_reader::{Picture, Reader, ReaderHost, Reading};
 use ore_feature_sidebar::SidebarHost;
 use rune::Tx;
@@ -43,6 +43,18 @@ impl MessageListHost for App {
 
     fn message_list(&self) -> &MessageList {
         &self.message_list
+    }
+
+    fn message_list_mut(&mut self) -> &mut MessageList {
+        &mut self.message_list
+    }
+
+    fn find_in_bodies(&mut self, search: BodySearch) {
+        App::find_in_bodies(self, search);
+    }
+
+    fn cut_excerpts(&mut self, request: ExcerptRequest) {
+        App::cut_excerpts(self, request);
     }
 }
 

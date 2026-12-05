@@ -1,13 +1,9 @@
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
-
 use super::*;
 use crate::SearchQuery;
 
 /// The needles `input` looks for in bodies.
 fn needles(input: &str) -> Vec<Needle> {
-    let now = Timestamp::from_second(1_796_428_800).unwrap();
-    SearchQuery::parse(input).matcher(now, &TimeZone::UTC).body_needles().cloned().collect()
+    SearchQuery::parse(input).body_needles()
 }
 
 /// Asserts that the last needle `input` looks for in bodies is looked up as `expected`.

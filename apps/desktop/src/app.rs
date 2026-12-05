@@ -9,8 +9,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ore_core::document::Href;
+use ore_core::search::BodyHits;
 use ore_core::{Action, MailIntent, MailStore, MessageId, Scope, StoreError, Undo, fixture};
-use ore_feature_message_list::{self as message_list, MessageList};
+use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
 use ore_feature_reader::{self as reader, Reader};
 use ore_net::{Fetch, Web};
 use ore_ui::{Theme, format};
@@ -82,6 +83,8 @@ pub(crate) const SCENES: &[Scene] = &[
         s.store.replace(MailStore::new());
         s.mail = Mail::ConfirmingStartOver(scene_unopened());
     }),
+    // A search, its words found in bodies too, each row showing where.
+    ("search", |s: &mut App| message_list::search_for(s, "providers")),
     // Spam with a link that misleads and a picture on the web, both held back.
     ("junk", |s: &mut App| {
         s.open_scope(Scope::Mailbox(fixture::WORK_SPAM));
@@ -150,11 +153,30 @@ impl App {
     pub(crate) fn poll(&mut self, _: f64, _: &mut Tx) -> bool {
         let changed = self.take_disk();
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
+        self.save_changes();
+        message_list::refresh(self);
+        self.refresh_bodies() | changed
+    }
+
+    /// Sends what changed in the store since the last save to the disk. Whatever the disk is
+    /// asked after it reads what it holds: a body, a search.
+    fn save_changes(&mut self) {
         let changes = self.store.take_changes();
         if !changes.is_empty() {
             self.disk.save(changes);
         }
-        self.refresh_bodies() | changed
+    }
+
+    /// Has the disk find the bodies holding what `search` looks for, in the mail as it stands.
+    pub(crate) fn find_in_bodies(&mut self, search: BodySearch) {
+        self.save_changes();
+        self.disk.find(search);
+    }
+
+    /// Has the disk cut the excerpts `request` asks for, from the mail as it stands.
+    pub(crate) fn cut_excerpts(&mut self, request: ExcerptRequest) {
+        self.save_changes();
+        self.disk.excerpts(request);
     }
 
     /// Saves what is left to save and closes the mail file, waiting for that: the window is
@@ -165,7 +187,7 @@ impl App {
 
     /// Whether everything the window asked for has come, for a snapshot to wait on.
     pub(crate) fn is_settled(&self) -> bool {
-        !matches!(self.mail, Mail::Opening) && self.bodies.is_settled()
+        !matches!(self.mail, Mail::Opening) && self.bodies.is_settled() && message_list::is_settled(self)
     }
 
     /// Takes in what the disk finished. True when what the window shows changed.
@@ -196,6 +218,21 @@ impl App {
                 Done::Body(message, Err(why)) => {
                     self.notice = Some(format!("Couldn’t read the message: {why}."));
                     self.bodies.arrived(message, None);
+                    true
+                }
+                Done::Found(search, Ok(hits)) => message_list::found(self, search, hits),
+                // The search shows what it finds without the bodies.
+                Done::Found(search, Err(why)) => {
+                    self.notice = Some(format!("Couldn’t search the text of your mail: {why}."));
+                    message_list::found(self, search, BodyHits::default());
+                    true
+                }
+                Done::Excerpts(request, Ok(cut)) => message_list::excerpts_cut(self, request, cut),
+                // The rows keep their previews.
+                Done::Excerpts(request, Err(why)) => {
+                    self.notice = Some(format!("Couldn’t show where your mail has the words: {why}."));
+                    let previews = vec![None; request.messages().len()];
+                    message_list::excerpts_cut(self, request, previews);
                     true
                 }
                 Done::Closed => false,
@@ -250,7 +287,9 @@ impl App {
         self.notice = Some(format!("Couldn’t open the link: {why}."));
     }
 
+    /// Shows `scope`, ending any search: choosing a scope is going to it.
     pub(crate) fn open_scope(&mut self, scope: Scope) {
+        message_list::end_search(self);
         if self.selection.scope != scope {
             self.selection = Selection { scope, message: None };
         }
