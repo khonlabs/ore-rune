@@ -2,3 +2,4 @@
 .DS_Store
 *.png
 !docs/**/*.png
+!crates/ore-core/src/fixture/files/*.png
