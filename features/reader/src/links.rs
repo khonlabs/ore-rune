@@ -8,7 +8,7 @@ use ore_ui::{Scheme, space, widgets};
 use rune::{El, Span, Tx, col, rich, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog};
 
-use crate::ReaderHost;
+use crate::{Asking, ReaderHost};
 
 /// A link the person pressed, held because something about it could mislead them, until they
 /// say whether to open it.
@@ -48,7 +48,7 @@ pub(crate) fn press<H: ReaderHost>(host: &mut H, message: MessageId, href: &Href
     if risks.is_empty() {
         host.open_link(href, tx);
     } else {
-        host.reader_mut().link_check = Some(LinkCheck { href: href.clone(), risks });
+        host.reader_mut().asking = Some(Asking::OpenLink(LinkCheck { href: href.clone(), risks }));
     }
 }
 
@@ -96,13 +96,13 @@ pub(crate) fn dialog<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
 }
 
 fn open<H: ReaderHost>(host: &mut H, tx: &mut Tx) {
-    if let Some(check) = host.reader_mut().link_check.take() {
+    if let Some(Asking::OpenLink(check)) = host.reader_mut().asking.take() {
         host.open_link(&check.href, tx);
     }
 }
 
 fn dismiss<H: ReaderHost>(host: &mut H) {
-    host.reader_mut().link_check = None;
+    host.reader_mut().stop_asking();
 }
 
 #[cfg(test)]

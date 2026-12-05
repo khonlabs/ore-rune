@@ -63,6 +63,10 @@ impl ReaderHost for App {
         &self.store
     }
 
+    fn scope(&self) -> Scope {
+        self.selection.scope
+    }
+
     fn selected_message(&self) -> Option<MessageId> {
         self.selection.message
     }

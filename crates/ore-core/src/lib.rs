@@ -27,7 +27,7 @@ pub use ids::{AccountId, MailboxId, MessageId, ThreadId};
 pub use intent::{Action, MailIntent};
 pub use jiff::Timestamp;
 pub use jiff::tz::TimeZone;
-pub use mailbox::{Mailbox, MailboxRole};
+pub use mailbox::{Discarded, Mailbox, MailboxRole};
 pub use message::{Attachment, Flags, Message, NewMessage, display_subject};
 pub use outgoing::{DraftId, Envelope, OutgoingAttachment, OutgoingMessage, Prefill};
 pub use scope::Scope;

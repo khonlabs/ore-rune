@@ -1,77 +1,20 @@
 use std::path::Path;
 use std::sync::mpsc;
-use std::time::Duration;
 
 use ore_core::{
     Account, AccountId, Action, Address, Body, MailIntent, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
     Provider, Scope, fixture,
 };
 use ore_feature_message_list as message_list;
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use rune::{Env, Key, Mods, Runtime};
 
 use super::*;
 use crate::app::fake_web::FakeWeb;
 use crate::shell;
-
-/// Ore on the demo, its pictures on the web coming from nowhere.
-fn demo() -> App {
-    App::demo(Arc::new(FakeWeb::default()))
-}
-
-/// `app` in a window; woken through the channel it returns.
-fn window(app: App) -> (Runtime<App>, mpsc::Receiver<()>) {
-    let mut rt = Runtime::new(app, shell::view, crate::SIZE, Env { system_dark: false, scale: 2.0 });
-    rt.poll = Some(App::poll);
-    rt.on_key = Some(shell::on_key);
-    let (wake, woken) = mpsc::channel();
-    // Once a test is over, nobody listens.
-    rt.state.setup(Arc::new(move || wake.send(()).unwrap_or(())));
-    rt.frame(0.0);
-    (rt, woken)
-}
-
-/// The demo in a window, its pictures on the web coming from `web`.
-fn demo_window(web: Arc<FakeWeb>) -> (Runtime<App>, mpsc::Receiver<()>) {
-    window(App::demo(web))
-}
-
-/// Runs frames until everything the window asked for has come and is drawn.
-fn settle(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) {
-    loop {
-        rt.frame(1.0 / 60.0);
-        if rt.state.is_settled() {
-            rt.frame(1.0 / 60.0);
-            return;
-        }
-        woken.recv_timeout(Duration::from_secs(10)).expect("finished work wakes the window");
-    }
-}
-
-/// Clicks `key` and lets what that asked for come in.
-fn click(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str) {
-    rt.click(key);
-    settle(rt, woken);
-}
-
-fn texts(rt: &Runtime<App>) -> Vec<String> {
-    rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
-}
+use crate::testing::{click, command, demo, demo_window, press, reading, rows, settle, texts, typing, window};
 
 fn role(rt: &Runtime<App>, key: &str) -> Option<&'static str> {
     rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key)).map(|element| element.role)
-}
-
-fn rows(app: &App) -> Vec<MessageId> {
-    message_list::rows(app).to_vec()
-}
-
-/// An app with `scope` open and its first message read.
-fn reading(scope: Scope) -> (App, MessageId) {
-    let mut app = demo();
-    app.open_scope(scope);
-    let first = rows(&app)[0];
-    app.open_message(first);
-    (app, first)
 }
 
 #[test]
@@ -137,6 +80,17 @@ fn undo_takes_back_the_move_not_the_reading_that_followed() {
     assert!(rows(&app).contains(&first));
     assert_eq!(app.selection.message, Some(first));
     assert!(app.store.message(below).unwrap().is_read(), "it was read, and stays read");
+}
+
+#[test]
+fn what_the_reader_asks_about_the_open_message_ends_when_another_opens() {
+    let (mut app, first) = reading(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    app.perform(MailIntent::one(Action::Archive, first));
+    assert!(reader::ask(&mut app, reader::Command::MoveTo));
+    // ⌘Z, say, brings the archived message back and opens it.
+    assert!(app.undo());
+    assert_eq!(app.selection.message, Some(first));
+    assert!(!app.reader.is_asking(), "the menu was about the other message");
 }
 
 #[test]
@@ -227,23 +181,6 @@ fn pictures_on_the_web_load_once_the_person_allows_them() {
 }
 
 // Search.
-
-fn press(rt: &mut Runtime<App>, key: Key, mods: Mods) {
-    rt.key(KeyEvent { key, mods });
-    rt.frame(1.0 / 60.0);
-}
-
-/// ⌘ on a Mac, Ctrl elsewhere.
-fn command() -> Mods {
-    Mods { cmd: true, ..Mods::default() }
-}
-
-/// Whether what is typed goes into a text field.
-fn typing(rt: &mut Runtime<App>) -> bool {
-    let mut focused = false;
-    rt.update(|_, tx| focused = tx.text_focused());
-    focused
-}
 
 fn titled(app: &App, subject: &str) -> MessageId {
     let all = app.store.messages_in(Scope::AllMail);

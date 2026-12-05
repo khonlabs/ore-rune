@@ -32,13 +32,16 @@ ore-rune/
 │           ├── app/bodies  Document + รูปของเมลที่ reader แสดง (ขอ body จาก disk, decode รูป, fetch รูปจากเว็บ)
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost for App
-│           └── shell/      view.rs (SplitView: sidebar | list | reader) · keys.rs (คีย์ทั้งหน้าต่าง รวม ⌘F) · unopened.rs (หน้าเปิดเมลไม่ได้)
+│           ├── shell/      view.rs (SplitView: sidebar | list | reader) · keys.rs (คีย์ทั้งหน้าต่าง: ⌘F, ⌘Z, ↑/↓, คีย์เดี่ยว)
+│           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · unopened.rs (หน้าเปิดเมลไม่ได้)
+│           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
 │   ├── sidebar/            ore-feature-sidebar: unified scopes + mailbox ต่อ account + unread badge
 │   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), step(±1),
 │   │                       ช่องค้นหา (state machine `Search`), excerpt ของแถวบนจอ
-│   └── reader/             ore-feature-reader: conversation + actions (Archive/Trash, Read, Flag), เนื้อหาเมล
-│                           (Document → El), ขออนุญาตโหลดรูปจากเว็บ, ถามก่อนเปิดลิงก์ที่หลอกตา
+│   └── reader/             ore-feature-reader: conversation, เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
+│                           ถามก่อนเปิดลิงก์ที่หลอกตา, triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
+│                           Read, Flag — ปุ่ม toolbar และคีย์เดี่ยว)
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account, Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย),
@@ -187,6 +190,26 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 - **excerpt** — แถวที่อยู่บนจอ (`on_visible_rows`) ขอ excerpt รอบคำแรกที่เจอ (`ore_core::search::excerpt`: ย้อนไม่เกิน 24
   grapheme ไปต้นคำ, ยาวไม่เกิน 200, ขึ้นต้น "…" เมื่อเริ่มกลางข้อความ) แทน preview; `Excerpts` จำต่อชุดคำ ขอแต่ละเมลครั้งเดียว
   และทิ้งคำตอบของชุดคำเก่า; คำที่เจอเป็นตัวหนา (`widgets::marked_text`) ทั้งผู้ส่ง หัวเรื่อง และบรรทัด body
+
+## จัดการเมล (`reader/triage`)
+
+ปุ่มบน toolbar และคีย์เดี่ยวเรียก `reader::run(host, Command, tx)` ตัวเดียวกัน คีย์จึงทำสิ่งเดียวกับปุ่มเสมอ (tooltip บอกคีย์)
+
+- **`Command`** — Archive, Junk, Trash, MoveToInbox, MarkRead, ToggleFlag, MoveTo, DeleteForever; `outcome` (ล้วน) ตัดสินว่า
+  จบเป็น `Apply(MailIntent)` | `Ask(Asking)` | `Nothing` ตามที่ที่เมลอยู่ (`MailStore::discarded`): Junk ใน Junk คือกลับ Inbox,
+  Trash ใน Trash คือถามก่อนลบถาวร; `reader::ask` เปิดคำถามหรือเมนูโดยไม่ทำอะไร (scene `move-to`, `delete-forever` ไม่มี `Tx`)
+- **toolbar** — เมลปกติ: Archive · Junk · Trash · Move to…; ใน Junk: Not Junk · Trash · Delete Forever…; ใน Trash:
+  Move to Inbox · Delete Forever…; แล้วตามด้วย Read/Unread · Flag
+- **`Asking`** — สิ่งที่ reader รอคำตอบ: `OpenLink` | `MoveTo(id)` | `DeleteForever(id)` ทีละอย่าง overlay จึงไม่ซ้อนกัน;
+  ระหว่างถาม คีย์เดี่ยวของหน้าต่างไม่ทำงาน (rune ส่งคีย์ที่ modal ไม่ได้ใช้ขึ้นไปถึง `on_key`); คำถามเป็นเรื่องของเมลที่เปิด
+  จึงจบเมื่อเมลที่เปิดเปลี่ยน — app เปลี่ยน `selection.message` ผ่าน `App::show` ที่เดียว ซึ่งเรียก `Reader::stop_asking`
+- **Move to…** — rune-kit `Menu` ของ mailbox ใน account เดียวกันที่รับเมลที่ย้ายมา (`MailboxRole::takes_moved_mail`: ไม่ใช่
+  All Mail, Flagged, Important, Drafts, Sent) และเมลยังไม่อยู่ เรียงและเยื้องแบบ sidebar; store ก็ปฏิเสธ `Move` ไปที่อื่น
+  (`StoreError::NotMovedInto`); บัญชี label: ย้ายออกจาก label ที่เปิดอยู่ด้วย (`Move { from }`)
+- **Delete Forever** — เฉพาะเมลใน Trash/Junk; Dialog ที่ Cancel เป็นปุ่ม default (Return = เก็บไว้)
+- **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫ = Trash) — `shell/keys` อ่านด้วย `latin::shortcut_char`: layout ที่พิมพ์ตัวละติน
+  ใช้ตัวที่พิมพ์ (E ของ Dvorak คือ E), layout อื่นเช่นไทยใช้ตัวของ US keyboard ที่ตำแหน่งนั้น (`tx.physical_key()`) — ตัดสิน
+  ต่อ layout ด้วย `tx.key_base()` ไม่ใช่ต่อตัวอักษร: Shift-1 บนไทยพิมพ์ "+" แต่คือ "!"
 
 ## Feature pattern
 

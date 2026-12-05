@@ -1,0 +1,96 @@
+//! Ore in a headless window for tests, driven as the person drives it: by element keys, clicks
+//! and key presses.
+
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+use ore_core::{MessageId, Scope};
+use ore_feature_message_list as message_list;
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+use crate::app::App;
+use crate::app::fake_web::FakeWeb;
+use crate::shell;
+
+/// Ore on the demo, its pictures on the web coming from nowhere.
+pub(crate) fn demo() -> App {
+    App::demo(Arc::new(FakeWeb::default()))
+}
+
+/// `app` in a window; woken through the channel it returns.
+pub(crate) fn window(app: App) -> (Runtime<App>, mpsc::Receiver<()>) {
+    let mut rt = Runtime::new(app, shell::view, crate::SIZE, Env { system_dark: false, scale: 2.0 });
+    rt.poll = Some(App::poll);
+    rt.on_key = Some(shell::on_key);
+    let (wake, woken) = mpsc::channel();
+    // Once a test is over, nobody listens.
+    rt.state.setup(Arc::new(move || wake.send(()).unwrap_or(())));
+    rt.frame(0.0);
+    (rt, woken)
+}
+
+/// The demo in a window, its pictures on the web coming from `web`.
+pub(crate) fn demo_window(web: Arc<FakeWeb>) -> (Runtime<App>, mpsc::Receiver<()>) {
+    window(App::demo(web))
+}
+
+/// Runs frames until everything the window asked for has come and is drawn.
+pub(crate) fn settle(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) {
+    loop {
+        rt.frame(1.0 / 60.0);
+        if rt.state.is_settled() {
+            rt.frame(1.0 / 60.0);
+            return;
+        }
+        woken.recv_timeout(Duration::from_secs(10)).expect("finished work wakes the window");
+    }
+}
+
+/// Clicks `key` and lets what that asked for come in.
+pub(crate) fn click(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str) {
+    rt.click(key);
+    settle(rt, woken);
+}
+
+/// Presses `key` and draws what it changed.
+pub(crate) fn press(rt: &mut Runtime<App>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.frame(1.0 / 60.0);
+}
+
+/// Types `typed` as a key of its own, with Shift when it is a capital.
+pub(crate) fn type_key(rt: &mut Runtime<App>, typed: char) {
+    let mods = Mods { shift: typed.is_uppercase(), ..Mods::default() };
+    press(rt, Key::Text(typed.to_string()), mods);
+}
+
+/// ⌘ on a Mac, Ctrl elsewhere.
+pub(crate) fn command() -> Mods {
+    Mods { cmd: true, ..Mods::default() }
+}
+
+/// Whether what is typed goes into a text field.
+pub(crate) fn typing(rt: &mut Runtime<App>) -> bool {
+    let mut focused = false;
+    rt.update(|_, tx| focused = tx.text_focused());
+    focused
+}
+
+/// The text the window shows, everything but what is on its way out.
+pub(crate) fn texts(rt: &Runtime<App>) -> Vec<String> {
+    rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
+}
+
+/// The messages the list shows, in its order.
+pub(crate) fn rows(app: &App) -> Vec<MessageId> {
+    message_list::rows(app).to_vec()
+}
+
+/// An app with `scope` open and its first message read.
+pub(crate) fn reading(scope: Scope) -> (App, MessageId) {
+    let mut app = demo();
+    app.open_scope(scope);
+    let first = rows(&app)[0];
+    app.open_message(first);
+    (app, first)
+}

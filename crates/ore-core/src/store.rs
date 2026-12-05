@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use std::fmt;
 
 use crate::{
-    Account, AccountId, Body, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage, Scope, ThreadId,
+    Account, AccountId, Body, Discarded, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage, Scope,
+    ThreadId,
 };
 
 mod apply;
@@ -45,6 +46,11 @@ pub enum StoreError {
     },
     /// Nothing is filed in All Mail or Flagged: their contents follow from the rest.
     Derived(MailboxId),
+    /// A move was asked into a mailbox mail doesn't move into: Drafts, Sent, Important.
+    NotMovedInto {
+        mailbox: MailboxId,
+        role: MailboxRole,
+    },
     /// Labels were asked of an account whose mail lives in folders.
     NoLabels(AccountId),
 }
@@ -61,6 +67,7 @@ impl fmt::Display for StoreError {
             Self::NoMailboxWithRole { role, .. } => write!(f, "this account has no {} mailbox", role.title()),
             Self::OtherAccount { .. } => write!(f, "a message can only move within its own account"),
             Self::Derived(_) => write!(f, "nothing can be moved into a mailbox that collects mail by itself"),
+            Self::NotMovedInto { role, .. } => write!(f, "mail can’t be moved into {}", role.title()),
             Self::NoLabels(_) => write!(f, "this account uses folders, not labels"),
         }
     }
@@ -356,6 +363,25 @@ impl MailStore {
     /// Whether `message` is in its account's Trash or Junk.
     pub fn is_discarded(&self, message: &Message) -> bool {
         message.mailboxes.iter().any(|m| self.role(*m).is_some_and(MailboxRole::is_discarded))
+    }
+
+    /// Where `message` lies, thrown away: in Trash or in Junk; `None` while it is kept. Mail in
+    /// both, as labels allow, counts as in Trash, the further of the two.
+    pub fn discarded(&self, message: &Message) -> Option<Discarded> {
+        let is_in = |role| message.mailboxes.iter().any(|m| self.role(*m) == Some(role));
+        if is_in(MailboxRole::Trash) {
+            Some(Discarded::Trash)
+        } else if is_in(MailboxRole::Junk) {
+            Some(Discarded::Junk)
+        } else {
+            None
+        }
+    }
+
+    /// The mailboxes `message` can be moved to, in sidebar order: its own account's that take
+    /// moved mail ([`MailboxRole::takes_moved_mail`]), but not those it is in already.
+    pub fn move_targets<'a>(&'a self, message: &'a Message) -> impl Iterator<Item = &'a Mailbox> {
+        self.mailboxes_of(message.account).filter(|m| m.role.takes_moved_mail() && !message.mailboxes.contains(&m.id))
     }
 
     fn role(&self, mailbox: MailboxId) -> Option<MailboxRole> {

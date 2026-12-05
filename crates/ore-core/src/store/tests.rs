@@ -116,6 +116,31 @@ fn adding_an_account_twice_or_with_foreign_mailboxes_fails() {
     assert_eq!(store.accounts().len(), 2);
 }
 
+#[test]
+fn mail_thrown_away_lies_in_trash_or_junk_trash_first() {
+    let mut store = store();
+    let kept = add(&mut store, FOLDERS, &[INBOX], 1);
+    let junk = add(&mut store, FOLDERS, &[JUNK], 2);
+    let trash = add(&mut store, FOLDERS, &[TRASH], 3);
+    let both = add(&mut store, LABELS, &[L_SPAM, L_TRASH, DESIGN], 4);
+    let discarded = |id| store.discarded(store.message(id).unwrap());
+    assert_eq!(discarded(kept), None);
+    assert_eq!(discarded(junk), Some(Discarded::Junk));
+    assert_eq!(discarded(trash), Some(Discarded::Trash));
+    assert_eq!(discarded(both), Some(Discarded::Trash));
+}
+
+#[test]
+fn mail_moves_to_its_own_accounts_mailboxes_it_isnt_in() {
+    let mut store = store();
+    let filed = add(&mut store, FOLDERS, &[INBOX], 1);
+    let labelled = add(&mut store, LABELS, &[L_INBOX, DESIGN], 2);
+    let targets = |id| -> Vec<MailboxId> { store.move_targets(store.message(id).unwrap()).map(|m| m.id).collect() };
+    assert_eq!(targets(filed), [ARCHIVE, JUNK, TRASH, PROJECTS], "in sidebar order");
+    // Nothing is moved into All Mail or Starred, which follow from the rest, nor into Sent.
+    assert_eq!(targets(labelled), [L_SPAM, L_TRASH, TRAVEL]);
+}
+
 // Ingesting and listing.
 
 #[test]
@@ -259,6 +284,10 @@ fn nothing_is_filed_where_it_cannot_be() {
     let m = add(&mut store, LABELS, &[L_INBOX], 100);
     let cases = [
         (Action::Move { to: L_STARRED, from: None }, StoreError::Derived(L_STARRED)),
+        (
+            Action::Move { to: L_SENT, from: None },
+            StoreError::NotMovedInto { mailbox: L_SENT, role: MailboxRole::Sent },
+        ),
         (Action::Move { to: INBOX, from: None }, StoreError::OtherAccount { mailbox: INBOX, message: m }),
         (Action::Move { to: MailboxId(99), from: None }, StoreError::UnknownMailbox(MailboxId(99))),
         (Action::Labels { add: vec![L_ALL], remove: Vec::new() }, StoreError::Derived(L_ALL)),

@@ -1,7 +1,7 @@
 mod bodies;
 mod disk;
 #[cfg(test)]
-mod fake_web;
+pub(crate) mod fake_web;
 mod mail;
 mod wake;
 
@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use ore_core::document::Href;
 use ore_core::search::BodyHits;
-use ore_core::{Action, MailIntent, MailStore, MessageId, Scope, StoreError, Undo, fixture};
+use ore_core::{Action, MailIntent, MailStore, MailboxId, MessageId, Scope, StoreError, Undo, fixture};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
 use ore_feature_reader::{self as reader, Reader};
 use ore_net::{Fetch, Web};
@@ -86,13 +86,26 @@ pub(crate) const SCENES: &[Scene] = &[
     // A search, its words found in bodies too, each row showing where.
     ("search", |s: &mut App| message_list::search_for(s, "providers")),
     // Spam with a link that misleads and a picture on the web, both held back.
-    ("junk", |s: &mut App| {
-        s.open_scope(Scope::Mailbox(fixture::WORK_SPAM));
-        if let Some(first) = message_list::rows(s).first().copied() {
-            s.open_message(first);
-        }
+    ("junk", |s: &mut App| scene_reading(s, fixture::WORK_SPAM)),
+    // The mailboxes a message can be moved to, a folder within a folder among them.
+    ("move-to", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        reader::ask(s, reader::Command::MoveTo);
+    }),
+    // The question before a message in Trash is deleted for good.
+    ("delete-forever", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_TRASH);
+        reader::ask(s, reader::Command::DeleteForever);
     }),
 ];
+
+/// Opens `mailbox` and its first message, for a scene.
+fn scene_reading(s: &mut App, mailbox: MailboxId) {
+    s.open_scope(Scope::Mailbox(mailbox));
+    if let Some(first) = message_list::rows(s).first().copied() {
+        s.open_message(first);
+    }
+}
 
 impl App {
     /// Ore on the person's mail, kept in their data folder. A snapshot or scripted run, or
@@ -291,7 +304,8 @@ impl App {
     pub(crate) fn open_scope(&mut self, scope: Scope) {
         message_list::end_search(self);
         if self.selection.scope != scope {
-            self.selection = Selection { scope, message: None };
+            self.selection.scope = scope;
+            self.show(None);
         }
     }
 
@@ -302,7 +316,7 @@ impl App {
             return self.report(StoreError::UnknownMessage(message));
         };
         let unread = !m.is_read();
-        self.selection.message = Some(message);
+        self.show(Some(message));
         if unread && let Err(err) = self.store.apply(&MailIntent::one(Action::MarkRead(true), message)) {
             self.report(err);
         }
@@ -329,9 +343,18 @@ impl App {
         if let Some(message) = undo.messages().next()
             && message_list::rows(self).contains(&message)
         {
-            self.selection.message = Some(message);
+            self.show(Some(message));
         }
         true
+    }
+
+    /// Shows `message` in the reader, or none. Whatever the reader asked about the one it showed
+    /// (where to move it, whether to delete it, whether to open its link) ends with it.
+    fn show(&mut self, message: Option<MessageId>) {
+        if self.selection.message != message {
+            self.reader.stop_asking();
+            self.selection.message = message;
+        }
     }
 
     pub(crate) fn dismiss_notice(&mut self) {
@@ -344,7 +367,7 @@ impl App {
         if message_list::rows(self).contains(&message) {
             return;
         }
-        self.selection.message = None;
+        self.show(None);
         if let Some(next) = neighbour {
             self.open_message(next);
         }

@@ -32,6 +32,13 @@ pub static TRASH: Icon = Icon {
     body: r#"<path d="M2.5 4.5H13.5M6.5 4.5V3H9.5V4.5M4 4.5L4.75 13H11.25L12 4.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// A bin with a cross in it: "delete forever".
+pub static DELETE_FOREVER: Icon = Icon {
+    name: "ore-delete-forever",
+    view: 16.0,
+    body: r#"<path d="M2.5 4.5H13.5M6.5 4.5V3H9.5V4.5M4 4.5L4.75 13H11.25L12 4.5M6.75 7.25L9.25 9.75M9.25 7.25L6.75 9.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 pub static FOLDER: Icon = Icon {
     name: "ore-folder",
     view: 16.0,

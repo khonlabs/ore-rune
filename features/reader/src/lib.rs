@@ -1,6 +1,8 @@
-//! The reader: the selected message's conversation, oldest first, and the actions on the
-//! selected message (archive or trash, read state, flag). Actions are [`MailIntent`]s handed to
-//! [`ReaderHost::apply`]; the reader never changes mail itself.
+//! The reader: the selected message's conversation, oldest first, and what can be done with the
+//! selected message: file it (Archive, Junk, Trash, Move to…, back to the Inbox), mark it, or
+//! delete it for good once it is thrown away. Each is a [`MailIntent`] handed to
+//! [`ReaderHost::apply`]; the reader never changes mail itself. The toolbar's buttons and the
+//! window's single keys run the same [`Command`]s.
 //!
 //! A body shows as its [`Document`], which the app reads from it off the UI thread. Pictures on
 //! the web wait for the person to load them, a message at a time, and a link that could mislead
@@ -11,20 +13,24 @@
 mod body;
 mod card;
 mod links;
+mod triage;
 
 use std::collections::HashSet;
 
 use ore_core::document::{Href, SourceId};
-use ore_core::{Action, Document, MailIntent, MailStore, Message, MessageId};
-use ore_ui::{Scheme, icons, space, widgets};
-use rune::{El, Icon, Image, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{IconButton, IconButtonVariant, Kit};
+use ore_core::{Document, MailIntent, MailStore, Message, MessageId, Scope};
+use ore_ui::{Scheme, space, widgets};
+use rune::{El, Image, ScrollSpec, Tx, col, el, text};
 
 pub use links::LinkCheck;
+pub use triage::{Command, ask, command_for, run};
 
 /// What the reader needs from the app that embeds it.
 pub trait ReaderHost: 'static {
     fn store(&self) -> &MailStore;
+    /// What the list beside the reader shows: a message moved out of the mailbox open there
+    /// leaves it, labels and all.
+    fn scope(&self) -> Scope;
     fn selected_message(&self) -> Option<MessageId>;
     fn apply(&mut self, intent: MailIntent, tx: &mut Tx);
     fn reader(&self) -> &Reader;
@@ -77,8 +83,19 @@ pub struct Reader {
     toggled: HashSet<MessageId>,
     /// The messages whose pictures on the web the person chose to load.
     remote_images: HashSet<MessageId>,
-    /// A link held until the person says whether to open it.
-    link_check: Option<LinkCheck>,
+    /// What the reader is asking of the person, over the window.
+    asking: Option<Asking>,
+}
+
+/// What the reader asks of the person, one thing at a time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Asking {
+    /// Whether to open a link that could mislead them.
+    OpenLink(LinkCheck),
+    /// Where to move this message: the Move to… menu is open.
+    MoveTo(MessageId),
+    /// Whether to delete this message for good.
+    DeleteForever(MessageId),
 }
 
 impl Reader {
@@ -90,7 +107,21 @@ impl Reader {
 
     /// The link waiting for the person's word, if one is.
     pub fn link_check(&self) -> Option<&LinkCheck> {
-        self.link_check.as_ref()
+        match &self.asking {
+            Some(Asking::OpenLink(check)) => Some(check),
+            _ => None,
+        }
+    }
+
+    /// Whether the reader is asking the person something over the window: whether to open a
+    /// link, where to move a message, whether to delete one.
+    pub fn is_asking(&self) -> bool {
+        self.asking.is_some()
+    }
+
+    /// Stops asking whatever it asks: the message it asked about is no longer the one open.
+    pub fn stop_asking(&mut self) {
+        self.asking = None;
     }
 
     fn load_remote_images(&mut self, message: MessageId) {
@@ -167,57 +198,20 @@ pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
         .child(col().w_full().padding(space::LG).gap(space::MD).child(header).child(messages))
 }
 
-/// What the reader lays over the window: the question whether to open a link that could mislead.
-/// The app mounts them above everything else.
+/// What the reader lays over the window: the question whether to open a link that could mislead,
+/// the Move to… menu, the question whether to delete a message for good. The app mounts them
+/// above everything else.
 pub fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     links::dialog(host, scheme, layer);
+    triage::overlays(host, scheme, layer);
 }
 
-/// The toolbar's buttons for the selected message; nothing when no message is selected. Mail
-/// thrown away offers to come back instead of being archived or thrown away again.
+/// The toolbar's buttons for the selected message; nothing when no message is selected.
 pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
-    let Some(m) = selected(host) else { return row() };
-    let id = m.id;
-    let mut actions = row().key("reader-actions").gap(space::XS).center_y();
-    if host.store().is_discarded(m) {
-        actions = actions.child(action::<H>(k, "inbox", &icons::INBOX, "Move to Inbox", Action::MoveToInbox, id));
-    } else {
-        actions = actions
-            .child(action::<H>(k, "archive", &icons::ARCHIVE, "Archive", Action::Archive, id))
-            .child(action::<H>(k, "trash", &icons::TRASH, "Move to Trash", Action::Trash, id));
-    }
-    let (read, flagged) = (m.is_read(), m.is_flagged());
-    actions
-        .child(action::<H>(
-            k,
-            "read",
-            &icons::UNREAD,
-            if read { "Mark as unread" } else { "Mark as read" },
-            Action::MarkRead(!read),
-            id,
-        ))
-        .child(action::<H>(
-            k,
-            "flag",
-            if flagged { &icons::FLAG_FILLED } else { &icons::FLAG },
-            if flagged { "Unflag" } else { "Flag" },
-            Action::Flag(!flagged),
-            id,
-        ))
+    triage::actions(host, scheme)
 }
 
-fn action<H: ReaderHost>(k: &Kit, key: &str, glyph: &'static Icon, label: &str, action: Action, id: MessageId) -> El {
-    let intent = MailIntent::one(action, id);
-    IconButton::new(glyph)
-        .variant(IconButtonVariant::GhostMuted)
-        .label(label)
-        .on_press_tx(move |host: &mut H, tx: &mut Tx| host.apply(intent.clone(), tx))
-        .build(k)
-        .key(format!("reader-{key}"))
-}
-
-fn selected<H: ReaderHost>(host: &H) -> Option<&Message> {
+pub(crate) fn selected<H: ReaderHost>(host: &H) -> Option<&Message> {
     host.selected_message().and_then(|id| host.store().message(id))
 }
 

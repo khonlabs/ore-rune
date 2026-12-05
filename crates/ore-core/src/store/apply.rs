@@ -132,6 +132,9 @@ impl MailStore {
             }
             Action::Move { to, from } => {
                 let to = self.fileable(*to, message)?;
+                if !to.role.takes_moved_mail() {
+                    return Err(StoreError::NotMovedInto { mailbox: to.id, role: to.role });
+                }
                 if labels {
                     let out = [MailboxRole::Inbox, MailboxRole::Trash, MailboxRole::Junk];
                     after.mailboxes.retain(|m| !self.is_role(*m, &out) && Some(*m) != *from);

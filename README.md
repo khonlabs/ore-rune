@@ -34,7 +34,7 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 | `apps/desktop` | `ore-desktop` | Composition root: app state, host impls, window shell |
 | `features/sidebar` | `ore-feature-sidebar` | Mailboxes and unread counts |
 | `features/message-list` | `ore-feature-message-list` | Virtualised message rows, keyboard stepping, search |
-| `features/reader` | `ore-feature-reader` | Message header, body and actions |
+| `features/reader` | `ore-feature-reader` | Conversation, body, filing and marking |
 | `crates/ore-core` | `ore-core` | Headless domain: mailboxes, messages, intents, store |
 | `crates/ore-mime` | `ore-mime` | Mail format: parsing, building, HTML and text to documents |
 | `crates/ore-net` | `ore-net` | Requests to the web: HTTPS only, bounded in time and size |
@@ -61,12 +61,18 @@ Thai included, and each result shows where its body has them.
 | Key | Action |
 | --- | --- |
 | ↓ / j, ↑ / k | Next / previous message |
-| e | Archive the open message |
-| ⌫ | Move the open message to Trash |
+| e | Archive |
+| ! | Move to Junk; in Junk, back to the Inbox |
+| #, ⌫ | Move to Trash; in Trash, delete forever, once you confirm |
+| i | Move to the Inbox |
+| ⇧I / ⇧U | Mark as read / unread |
+| s | Flag / unflag |
+| v | Move to… |
 | ⌘Z | Undo the last change |
-| ⌘F | Search |
+| /, ⌘F | Search |
 | Return, in the search field | Go to the results, opening the first |
 | Escape, in the search field | Empty the field, then leave it |
 | ⇧⌘B | Show / hide the sidebar |
 
-On Windows and Linux, Ctrl stands in for ⌘.
+The single keys act on the open message, as Gmail's do. On a keyboard that types another script, Thai say, they are
+the keys a US keyboard has in their place. On Windows and Linux, Ctrl stands in for ⌘.

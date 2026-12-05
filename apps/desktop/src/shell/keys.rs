@@ -1,14 +1,18 @@
-use ore_core::{Action, MailIntent};
+//! Keys that work anywhere in the window, after the focused control has passed on them: ⇧⌘B
+//! shows and hides the sidebar, ⌘F and / search, ⌘Z takes back the last change, ↑ and ↓ (or k
+//! and j) move through the list, and the reader's single keys act on the open message (e
+//! archives, ⌫ moves to Trash; see [`reader::command_for`]).
+
+mod latin;
+
 use ore_feature_message_list as message_list;
+use ore_feature_reader::{self as reader, Command};
 use rune::{Key, KeyEvent, Tx};
 use rune_kit::shell;
 
 use crate::App;
 use crate::app::Mail;
 
-/// Keys that work anywhere in the window, after the focused control has passed on them:
-/// ⇧⌘B shows and hides the sidebar; ⌘F searches; ⌘Z takes back the last change; ↑/↓ (or k/j)
-/// move through the list; e archives and ⌫ moves to Trash.
 pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
@@ -19,8 +23,9 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         message_list::focus_search(s);
         return true;
     }
-    // Keys belong to whatever is being typed into, chords besides ⌘Z to the menus.
-    if tx.text_focused() {
+    // Keys belong to whatever is being typed into, chords besides ⌘Z to the menus, and while
+    // the reader asks something (a menu, a question) nothing behind it moves.
+    if tx.text_focused() || s.reader.is_asking() {
         return false;
     }
     if is_undo(ev) {
@@ -32,12 +37,16 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match &ev.key {
         Key::Down => message_list::step(s, 1, tx),
         Key::Up => message_list::step(s, -1, tx),
-        Key::Backspace | Key::Delete => act_on_open_message(s, Action::Trash),
-        Key::Text(t) if !ev.mods.shift => match t.as_str() {
-            "j" => message_list::step(s, 1, tx),
-            "k" => message_list::step(s, -1, tx),
-            "e" => act_on_open_message(s, Action::Archive),
-            _ => false,
+        Key::Backspace | Key::Delete => reader::run(s, Command::Trash, tx),
+        Key::Text(typed) => match latin::shortcut_char(typed, tx.key_base(), tx.physical_key(), ev.mods.shift) {
+            Some('j') => message_list::step(s, 1, tx),
+            Some('k') => message_list::step(s, -1, tx),
+            Some('/') if s.mail == Mail::Open => {
+                message_list::focus_search(s);
+                true
+            }
+            Some(key) => reader::command_for(key).is_some_and(|command| reader::run(s, command, tx)),
+            None => false,
         },
         _ => false,
     }
@@ -53,8 +62,5 @@ fn is_undo(ev: &KeyEvent) -> bool {
     ev.is_command('z') && !ev.mods.shift && !ev.mods.alt
 }
 
-fn act_on_open_message(s: &mut App, action: Action) -> bool {
-    let Some(message) = s.selection.message else { return false };
-    s.perform(MailIntent::one(action, message));
-    true
-}
+#[cfg(test)]
+mod tests;

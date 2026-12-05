@@ -43,11 +43,28 @@ impl MailboxRole {
         matches!(self, Self::Flagged | Self::AllMail)
     }
 
+    /// Whether the person can move mail here. Not into a mailbox whose contents follow from the
+    /// rest (All Mail, Flagged) or from a mark (Important), nor where mail comes by being written
+    /// or sent (Drafts, Sent).
+    pub fn takes_moved_mail(self) -> bool {
+        match self {
+            Self::Inbox | Self::Archive | Self::Junk | Self::Trash | Self::Custom => true,
+            Self::Flagged | Self::Important | Self::Drafts | Self::Sent | Self::AllMail => false,
+        }
+    }
+
     /// Whether mail filed here is out of the person's way: it stays out of All Mail, the unified
     /// scopes and conversations.
     pub fn is_discarded(self) -> bool {
         matches!(self, Self::Junk | Self::Trash)
     }
+}
+
+/// Where mail thrown away lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Discarded {
+    Junk,
+    Trash,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

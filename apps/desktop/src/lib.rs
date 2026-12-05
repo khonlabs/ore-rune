@@ -7,6 +7,8 @@
 mod app;
 mod hosts;
 mod shell;
+#[cfg(test)]
+mod testing;
 
 use std::time::Duration;
 

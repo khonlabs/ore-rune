@@ -8,11 +8,12 @@ use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
 
-struct Host {
-    theme: Theme,
-    store: MailStore,
-    selected: Option<MessageId>,
-    reader: Reader,
+pub(crate) struct Host {
+    pub(crate) theme: Theme,
+    pub(crate) store: MailStore,
+    pub(crate) scope: Scope,
+    pub(crate) selected: Option<MessageId>,
+    pub(crate) reader: Reader,
     /// Each body that came, read or found unreadable; the rest are on their way.
     bodies: HashMap<MessageId, Option<Document>>,
     pictures: HashMap<(MessageId, SourceId), Image>,
@@ -24,6 +25,10 @@ struct Host {
 impl ReaderHost for Host {
     fn store(&self) -> &MailStore {
         &self.store
+    }
+
+    fn scope(&self) -> Scope {
+        self.scope
     }
 
     fn selected_message(&self) -> Option<MessageId> {
@@ -63,11 +68,12 @@ impl ReaderHost for Host {
     }
 }
 
+/// The reader under its toolbar, and what it lays over them.
 fn view_with_overlays(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(false);
     let mut layer = Vec::new();
     overlays(host, scheme, &mut layer);
-    rune_kit::root(view(host, scheme), layer)
+    rune_kit::root(rune::col().w_full().h_full().child(actions(host, scheme)).child(view(host, scheme)), layer)
 }
 
 fn href(raw: &str) -> Href {
@@ -95,9 +101,15 @@ fn picture(source: u32, alt: &str, size: Option<(u32, u32)>) -> Placed {
 fn runtime(document: Document) -> (Runtime<Host>, MessageId) {
     let store = fixture::demo();
     let open = store.messages_in(Scope::AllInboxes)[0];
+    (reading(store, Scope::AllInboxes, open, document), open)
+}
+
+/// `open` open in the reader beside `scope`, its body `document`.
+pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document: Document) -> Runtime<Host> {
     let host = Host {
         theme: Theme::ore(),
         store,
+        scope,
         selected: Some(open),
         reader: Reader::default(),
         bodies: HashMap::from([(open, Some(document))]),
@@ -107,14 +119,14 @@ fn runtime(document: Document) -> (Runtime<Host>, MessageId) {
     };
     let mut rt = Runtime::new(host, view_with_overlays, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
-    (rt, open)
+    rt
 }
 
-fn texts(rt: &Runtime<Host>) -> Vec<String> {
+pub(crate) fn texts(rt: &Runtime<Host>) -> Vec<String> {
     rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
 }
 
-fn settle(rt: &mut Runtime<Host>) {
+pub(crate) fn settle(rt: &mut Runtime<Host>) {
     rt.frame(1.0 / 60.0);
     rt.frame(1.0);
 }
