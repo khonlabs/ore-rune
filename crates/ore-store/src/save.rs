@@ -2,7 +2,7 @@
 //! never deleted and made again, so what hangs off it (a message's body, a mailbox's filings)
 //! stays; the lists inside a record (a message's addresses, an account's aliases) are written
 //! afresh. What search reads of a message follows it: its preview until its body comes, then
-//! its body.
+//! its body. A file is written once it comes, and goes with its message.
 
 use ore_core::{AccountRecord, Address, Body, Changes, Message, MessageId};
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -24,6 +24,13 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
     }
     for (id, record) in changes.bodies() {
         body(tx, id, record)?;
+    }
+    for (id, part, data) in changes.files() {
+        tx.prepare_cached(
+            "INSERT INTO file (message, part, data) VALUES (?1, ?2, ?3)
+             ON CONFLICT (message, part) DO UPDATE SET data = ?3",
+        )?
+        .execute(params![key(id.0)?, part, data])?;
     }
     Ok(())
 }
@@ -132,8 +139,8 @@ fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
 
     tx.prepare_cached("DELETE FROM attachment WHERE message = ?1")?.execute([id])?;
     let mut attachment = tx.prepare_cached(
-        "INSERT INTO attachment (message, position, part, name, mime_type, size, content_id, inline)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO attachment (message, position, part, name, sent_as, mime_type, size, content_id, inline)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )?;
     for (position, a) in message.attachments.iter().enumerate() {
         attachment.execute(params![
@@ -141,6 +148,7 @@ fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
             key(position as u64)?,
             a.part,
             a.name,
+            a.sent_as,
             a.mime_type,
             key(a.size)?,
             a.content_id,

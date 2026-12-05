@@ -45,6 +45,23 @@ fn the_spam_carries_a_misleading_link_and_a_picture_on_the_web() {
     assert!(html.contains(r#"<img src="http://"#));
 }
 
+#[test]
+fn every_file_comes_with_its_bytes_and_the_spams_is_a_page_dressed_as_a_pdf() {
+    let mut store = demo();
+    let spam = store.messages_in(Scope::Mailbox(WORK_SPAM))[0];
+    let changes = store.take_changes();
+    for message in changes.messages() {
+        for file in message.files() {
+            let data = changes.file(message.id, &file.part).unwrap_or_else(|| panic!("{} has no bytes", file.name));
+            assert_eq!(file.size, data.len() as u64, "{}", file.name);
+        }
+    }
+    let claim = &store.message(spam).unwrap().attachments[0];
+    assert_eq!((claim.name.as_str(), claim.mime_type.as_str()), ("claim-formfdp.html", "application/pdf"));
+    assert_eq!(claim.sent_as.as_deref(), Some("claim-form[U+202E]fdp.html"));
+    assert!(store.message(spam).is_some_and(|m| m.attachments.iter().all(|a| a.part == "2")));
+}
+
 /// The bodies the demo passed on, by message.
 fn bodies(store: &mut MailStore) -> HashMap<MessageId, Body> {
     store.take_changes().bodies().map(|(id, body)| (id, body.clone())).collect()

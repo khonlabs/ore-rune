@@ -50,3 +50,11 @@ fn escaping_one_huge_character_is_bounded() {
     assert!(escaped.ends_with('…'));
     assert!(escaped.chars().count() <= MAX_ESCAPED_SCALARS + 1);
 }
+
+#[test]
+fn a_name_cleaning_changed_says_what_it_was_sent_as() {
+    let raw = "Invoice\u{202E}fdp.exe";
+    let name = sanitized(raw).unwrap();
+    assert_eq!(sent_as(raw, &name).as_deref(), Some("Invoice[U+202E]fdp.exe"));
+    assert_eq!(sent_as("plan.pdf", "plan.pdf"), None);
+}

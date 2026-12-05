@@ -48,12 +48,13 @@ ore-rune/
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account, Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย),
-│   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), OutgoingMessage, fixture
+│   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), OutgoingMessage, filename (ชื่อไฟล์ที่ปลอดภัย),
+│   │                       file_risk (ไฟล์แนบที่ควรถามก่อนเปิด ตาม platform), fixture
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto: — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น, จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls)
 │   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body /
-│   │                       search_bodies / search_text
+│   │                       write_file / search_bodies / search_text
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets
 └── scripts/arch-check.sh   guardrails
 ```
@@ -129,11 +130,15 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
 memory ถือสิ่งที่หน้าต่างวาด (account, mailbox, header ของเมล); disk ถือ fact ทั้งหมดรวม body. ส่วนที่คำนวณได้
 (conversation, list ของแต่ละ mailbox) คำนวณใหม่ตอนโหลด ไม่เก็บ จึงไม่มีทางค้าง
 
-- **`MailStore` จด journal** — id ของ record ที่เปลี่ยน + body ที่เพิ่งมา; `take_changes()` อ่านแต่ละ record ตามที่เป็น
-  *ตอนนี้* เป็น `Changes` (เมลที่ read, flag แล้ว archive ใน frame เดียวเขียนครั้งเดียว); store ไม่เก็บ body เอง
+- **`MailStore` จด journal** — id ของ record ที่เปลี่ยน + body และไฟล์แนบที่เพิ่งมา (`set_body`, `set_file`);
+  `take_changes()` อ่านแต่ละ record ตามที่เป็น *ตอนนี้* เป็น `Changes` (เมลที่ read, flag แล้ว archive ใน frame เดียว
+  เขียนครั้งเดียว); store ไม่เก็บ body หรือ bytes ของไฟล์เอง
 - **`ore_store::Database`** — SQLite ไฟล์เดียว (WAL, `synchronous=normal`, foreign keys): `save(&Changes)` ใน
   transaction เดียว (record update ที่เดิม ไม่ลบแล้วสร้างใหม่ — body และการ file ไม่หาย), `load()` → `Saved` →
   `MailStore::restore`, `body(id)` อ่านทีละ body
+  - ไฟล์แนบ: ตาราง `file` (message, part → BLOB) เป็นที่เดียวที่ bytes อยู่ ไม่ว่ามากับเมลทั้งฉบับ (ore-mime
+    `Content::files`) หรือ provider ดึงทีละ part ภายหลัง; `write_file(id, part, &mut impl Write)` อ่านด้วย incremental
+    blob I/O ทีละช่วง ไฟล์ใหญ่จึงไม่เคยอยู่ใน memory ทั้งก้อน; ลบเมล → ไฟล์ไปด้วย (`ON DELETE CASCADE`)
   - schema เป็น `STEPS` ของ migration; `user_version` บอกว่าไฟล์อยู่ version ไหน — ไฟล์จาก Ore ที่ใหม่กว่าถูกปฏิเสธ
     โดยไม่แตะ; ค่าที่ไม่รู้จัก (tag, flag, list) เป็น `Error::Corrupt` ไม่เดา
   - kind เก็บเป็น tag คงที่ (`codec::Tagged`, match ครบทุก variant) ไม่ใช้ชื่อที่แสดงผู้ใช้ ไม่ใช้ตัวเลข

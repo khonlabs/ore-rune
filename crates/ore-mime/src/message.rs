@@ -2,6 +2,7 @@
 //! parts it lists as files.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use ore_core::{Address, InlineImage};
@@ -103,10 +104,15 @@ impl<'a> ParsedMessage<'a> {
                 data: part.decoded().into(),
             })
             .collect();
+        let files = self
+            .attachments()
+            .into_iter()
+            .map(|part| File { part: part.part_id().to_owned(), data: part.decoded().into() });
         Content {
             preview: text::snippet(&plain, text::PREVIEW_LEN),
             body: ore_core::Body { text: text.clone(), html: html.clone(), plain, images },
             attachments: attachments.iter().map(stored_attachment).collect(),
+            files: files.collect(),
         }
     }
 }
@@ -118,14 +124,28 @@ pub struct Content {
     /// The start of the body on one line, as list rows show it.
     pub preview: String,
     pub attachments: Vec<ore_core::Attachment>,
+    /// The bytes of each file the message lists, in its order: what
+    /// [`MailStore::set_file`](ore_core::MailStore::set_file) takes.
+    pub files: Vec<File>,
 }
 
-/// An attachment as the store keeps it, under a name safe to show and to save.
+/// The bytes of one of a message's files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    /// The file's part in its message, as its [`Attachment`](ore_core::Attachment) names it.
+    pub part: String,
+    pub data: Arc<[u8]>,
+}
+
+/// An attachment as the store keeps it, under a name safe to show and to save, and what its
+/// sender called it when that differs.
 pub fn stored_attachment(attachment: &Attachment) -> ore_core::Attachment {
     let leaf = &attachment.leaf;
+    let name = file_name(leaf);
     ore_core::Attachment {
         part: leaf.part_id.clone(),
-        name: file_name(leaf),
+        sent_as: leaf.filename.as_deref().and_then(|raw| ore_core::filename::sent_as(raw, &name)),
+        name,
         mime_type: leaf.mime_type.clone(),
         size: u64::try_from(leaf.size).unwrap_or(u64::MAX),
         content_id: attachment.content_id.clone(),

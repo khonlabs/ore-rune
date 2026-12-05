@@ -3,9 +3,9 @@
 //! The window works from the [`MailStore`](ore_core::MailStore) in memory. This keeps a copy of
 //! it: [`Database::save`] writes the store's [`Changes`] as they are taken, [`Database::load`]
 //! reads back what a store is [restored](ore_core::MailStore::restore) from, and
-//! [`Database::body`] reads one body when it is opened, the only part the store doesn't hold.
-//! [`Database::search_bodies`] finds words in bodies, for the store's search to ask, and
-//! [`Database::search_text`] reads back the text it found them in.
+//! [`Database::body`] and [`Database::write_file`] read one body or file when the person opens
+//! it, the parts the store doesn't hold. [`Database::search_bodies`] finds words in bodies, for
+//! the store's search to ask, and [`Database::search_text`] reads back the text it found them in.
 //!
 //! Every call does its work on the calling thread. A `Database` belongs to one thread at a time,
 //! the app's disk thread, never the UI thread.
@@ -20,6 +20,7 @@ mod schema;
 mod search;
 
 use std::fmt;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -88,6 +89,12 @@ impl Database {
         load::body(&self.connection, message)
     }
 
+    /// Copies the bytes of `message`'s file `part` to `to`, a little at a time, so a large file
+    /// is never held whole; `false` when none were saved.
+    pub fn write_file(&self, message: MessageId, part: &str, to: &mut impl Write) -> Result<bool, Error> {
+        load::file(&self.connection, message, part, to)
+    }
+
     /// The messages whose body, or preview while none was saved, holds each of `needles`: the
     /// needles a search's [`Matcher`](ore_core::search::Matcher) looks for in bodies, found as
     /// [`BodyTexts`](ore_core::search::BodyTexts) would find them.
@@ -117,6 +124,8 @@ pub enum Error {
     /// The database couldn't be set aside: what went wrong, and what became of its files, in
     /// sentences.
     Move(String),
+    /// A file couldn't be written out where it was asked.
+    Output(std::io::Error),
 }
 
 impl From<rusqlite::Error> for Error {
@@ -133,6 +142,7 @@ impl fmt::Display for Error {
             Self::Newer(version) => write!(f, "the mail database is from a newer Ore (version {version})"),
             Self::Corrupt(what) => write!(f, "the mail database is damaged: {what}"),
             Self::Move(why) => f.write_str(why),
+            Self::Output(err) => write!(f, "{err}"),
         }
     }
 }

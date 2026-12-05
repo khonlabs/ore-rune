@@ -8,6 +8,7 @@ mod account;
 mod address;
 mod body;
 pub mod document;
+pub mod file_risk;
 pub mod filename;
 pub mod fixture;
 mod ids;

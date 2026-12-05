@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::{
     Account, AccountId, Body, Discarded, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage, Scope,
@@ -34,6 +35,11 @@ pub enum StoreError {
     UnknownAccount(AccountId),
     UnknownMailbox(MailboxId),
     UnknownMessage(MessageId),
+    /// The message has no attachment with this part.
+    UnknownPart {
+        message: MessageId,
+        part: String,
+    },
     /// The account has no mailbox for what was asked (archiving where there is no Archive).
     NoMailboxWithRole {
         account: AccountId,
@@ -64,6 +70,7 @@ impl fmt::Display for StoreError {
             Self::UnknownAccount(id) => write!(f, "there is no account {}", id.0),
             Self::UnknownMailbox(id) => write!(f, "there is no mailbox {}", id.0),
             Self::UnknownMessage(id) => write!(f, "message {} is gone", id.0),
+            Self::UnknownPart { part, .. } => write!(f, "the message has no part {part}"),
             Self::NoMailboxWithRole { role, .. } => write!(f, "this account has no {} mailbox", role.title()),
             Self::OtherAccount { .. } => write!(f, "a message can only move within its own account"),
             Self::Derived(_) => write!(f, "nothing can be moved into a mailbox that collects mail by itself"),
@@ -143,7 +150,7 @@ impl MailStore {
     }
 
     /// What changed since the changes were last taken, each record as it now stands, and the
-    /// bodies that came meanwhile, for whatever saves the store.
+    /// bodies and files that came meanwhile, for whatever saves the store.
     pub fn take_changes(&mut self) -> Changes {
         let journal = std::mem::take(&mut self.journal);
         let mut changes = Changes::default();
@@ -159,6 +166,11 @@ impl MailStore {
         for (id, body) in journal.bodies {
             if self.messages.contains_key(&id) {
                 changes.record_body(id, body);
+            }
+        }
+        for (file, data) in journal.files {
+            if self.messages.contains_key(&file.0) {
+                changes.record_file(file, data);
             }
         }
         changes
@@ -252,6 +264,18 @@ impl MailStore {
         self.journal.bodies.insert(message, body);
         self.revision += 1;
         self.text_revision += 1;
+        Ok(())
+    }
+
+    /// Takes `data` as the bytes of `message`'s file `part`, passing them on to whatever keeps
+    /// files, which they are read from when the person opens or saves the file. The store keeps
+    /// none itself, and shows nothing different for having them.
+    pub fn set_file(&mut self, message: MessageId, part: &str, data: Arc<[u8]>) -> Result<(), StoreError> {
+        let known = self.messages.get(&message).ok_or(StoreError::UnknownMessage(message))?;
+        if !known.attachments.iter().any(|attachment| attachment.part == part) {
+            return Err(StoreError::UnknownPart { message, part: part.to_owned() });
+        }
+        self.journal.files.insert((message, part.to_owned()), data);
         Ok(())
     }
 

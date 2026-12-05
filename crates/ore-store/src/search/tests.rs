@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ore_core::search::{BodyIndex, BodyTexts};
@@ -172,12 +170,6 @@ fn a_message_gone_for_good_is_found_no_more() {
     assert!(!finds(&database, "noon", lunch));
 }
 
-/// A file written by the Ore before search kept its indexes, at version 1.
-fn without_indexes(path: &Path) {
-    let connection = rusqlite::Connection::open(path).unwrap();
-    connection.execute_batch("DROP TABLE search_words; DROP TABLE search_thai; PRAGMA user_version = 1;").unwrap();
-}
-
 #[test]
 fn mail_from_before_the_indexes_is_found_once_the_file_is_opened() {
     let folder = tempfile::tempdir().unwrap();
@@ -187,7 +179,8 @@ fn mail_from_before_the_indexes_is_found_once_the_file_is_opened() {
     store.set_body(numbers, Body::text("The quarterly numbers are in.")).unwrap();
     let lunch = add(&mut store, "สรุปการประชุม at noon");
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
-    without_indexes(&path);
+    // As the Ore before search kept its indexes left it.
+    crate::tests::as_left_by(&path, 1);
 
     let database = Database::open(&path).unwrap();
     assert!(finds(&database, "quarterly", numbers), "a body");

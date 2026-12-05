@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::{
     Account, AccountId, Address, Attachment, Body, Flags, InlineImage, MailStore, Mailbox, MailboxId, MailboxRole,
-    NewMessage, Organization, Provider,
+    NewMessage, Organization, Provider, filename,
 };
 
 pub const PERSONAL: AccountId = AccountId(1);
@@ -53,8 +53,14 @@ fn build() -> Result<MailStore, crate::StoreError> {
     let (work, work_mailboxes) = work();
     store.add_account(work, work_mailboxes)?;
     for seed in SEEDS {
-        let id = store.ingest(seed.message())?;
+        let message = seed.message();
+        let files: Vec<(String, &[u8])> =
+            message.attachments.iter().zip(seed.files).map(|(file, seeded)| (file.part.clone(), seeded.data)).collect();
+        let id = store.ingest(message)?;
         store.set_body(id, seed.content())?;
+        for (part, data) in files {
+            store.set_file(id, &part, Arc::from(data))?;
+        }
     }
     Ok(store)
 }
@@ -123,8 +129,22 @@ struct Seed {
     html: Option<&'static str>,
     /// The pictures `html` shows from among the message's own parts.
     pictures: &'static [Picture],
-    /// Name, MIME type and size of each attached file.
-    files: &'static [(&'static str, &'static str, u64)],
+    /// The attached files.
+    files: &'static [File],
+}
+
+/// A file attached to a message.
+struct File {
+    /// As its sender wrote it.
+    name: &'static str,
+    mime_type: &'static str,
+    data: &'static [u8],
+}
+
+impl File {
+    const fn new(name: &'static str, mime_type: &'static str, data: &'static [u8]) -> Self {
+        Self { name, mime_type, data }
+    }
 }
 
 /// A picture an HTML body shows from among its message's parts.
@@ -178,16 +198,21 @@ impl Seed {
 
     /// The attached files, then the pictures the body shows, each a part after the body's.
     fn attachments(&self) -> Vec<Attachment> {
-        let files = self.files.iter().map(|(name, mime_type, size)| Attachment {
-            part: String::new(),
-            name: (*name).to_owned(),
-            mime_type: (*mime_type).to_owned(),
-            size: *size,
-            content_id: None,
-            inline: false,
+        let files = self.files.iter().map(|file| {
+            let name = filename::sanitized(file.name).unwrap_or_else(|| panic!("{:?} is no name", file.name));
+            Attachment {
+                part: String::new(),
+                sent_as: filename::sent_as(file.name, &name),
+                name,
+                mime_type: file.mime_type.to_owned(),
+                size: file.data.len() as u64,
+                content_id: None,
+                inline: false,
+            }
         });
         let pictures = self.pictures.iter().map(|picture| Attachment {
             part: String::new(),
+            sent_as: None,
             name: picture.name.to_owned(),
             mime_type: picture.mime_type.to_owned(),
             size: picture.data.len() as u64,
@@ -229,7 +254,7 @@ const SEEDS: &[Seed] = &[
         at: -DAY + 9 * HOUR + 20 * MINUTE,
         message_id: "reader-r2@ore.example",
         thread: Some("gm-reader"),
-        files: &[("reader-round-2.png", "image/png", 1_482_113)],
+        files: &[File::new("reader-round-2.png", "image/png", include_bytes!("fixture/files/reader-round-2.png"))],
         ..Seed::BASE
     },
     Seed {
@@ -267,7 +292,7 @@ const SEEDS: &[Seed] = &[
         message_id: "reader-r2-re2@ore.example",
         in_reply_to: Some("reader-r2-re1@ore.example"),
         thread: Some("gm-reader"),
-        files: &[("reader-states.png", "image/png", 904_771)],
+        files: &[File::new("reader-states.png", "image/png", include_bytes!("fixture/files/reader-states.png"))],
         ..Seed::BASE
     },
     Seed {
@@ -292,7 +317,7 @@ const SEEDS: &[Seed] = &[
         at: -3 * DAY + 7 * HOUR,
         message_id: "sync-notes@ore.example",
         thread: Some("gm-sync-notes"),
-        files: &[("sync-notes.pdf", "application/pdf", 88_204)],
+        files: &[File::new("sync-notes.pdf", "application/pdf", include_bytes!("fixture/files/sync-notes.pdf"))],
         ..Seed::BASE
     },
     Seed {
@@ -315,7 +340,11 @@ const SEEDS: &[Seed] = &[
         at: -4 * DAY + 4 * HOUR,
         message_id: "migration-plan@ore.example",
         thread: Some("gm-plan"),
-        files: &[("migration-plan.pdf", "application/pdf", 214_530)],
+        files: &[File::new(
+            "migration-plan.pdf",
+            "application/pdf",
+            include_bytes!("fixture/files/migration-plan.pdf"),
+        )],
         ..Seed::BASE
     },
     Seed {
@@ -354,6 +383,12 @@ const SEEDS: &[Seed] = &[
         flags: UNREAD,
         message_id: "prize@prizes.example",
         thread: Some("gm-prize"),
+        // A page dressed as a PDF: its name reads "claim-formlmth.pdf" as sent.
+        files: &[File::new(
+            "claim-form\u{202E}fdp.html",
+            "application/pdf",
+            include_bytes!("fixture/files/claim-form.html"),
+        )],
         ..Seed::BASE
     },
     // Personal: folders, each message in one.
@@ -391,7 +426,11 @@ const SEEDS: &[Seed] = &[
         at: -2 * DAY + 3 * HOUR,
         flags: Flags::SEEN.union(Flags::FLAGGED),
         message_id: "bill-2611@example.net",
-        files: &[("invoice-2569-11.pdf", "application/pdf", 61_920)],
+        files: &[File::new(
+            "invoice-2569-11.pdf",
+            "application/pdf",
+            include_bytes!("fixture/files/invoice-2569-11.pdf"),
+        )],
         ..Seed::BASE
     },
     Seed {
@@ -415,7 +454,11 @@ const SEEDS: &[Seed] = &[
         body: "ได้รับชำระค่าบริการเดือนตุลาคม 2569 จำนวน 1,290.00 บาท เรียบร้อยแล้ว",
         at: -33 * DAY,
         message_id: "receipt-2610@example.net",
-        files: &[("receipt-2569-10.pdf", "application/pdf", 58_310)],
+        files: &[File::new(
+            "receipt-2569-10.pdf",
+            "application/pdf",
+            include_bytes!("fixture/files/receipt-2569-10.pdf"),
+        )],
         ..Seed::BASE
     },
     Seed {
@@ -427,7 +470,7 @@ const SEEDS: &[Seed] = &[
         body: "Booking BKK–KIX on 3 April 2027 is confirmed. Seat 24A. Check in opens 24 hours before departure.",
         at: -12 * DAY,
         message_id: "booking-kix@skyair.example",
-        files: &[("e-ticket.pdf", "application/pdf", 120_044)],
+        files: &[File::new("e-ticket.pdf", "application/pdf", include_bytes!("fixture/files/e-ticket.pdf"))],
         ..Seed::BASE
     },
     Seed {

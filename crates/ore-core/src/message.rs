@@ -56,6 +56,10 @@ pub struct Attachment {
     pub part: String,
     /// The file name, cleaned for showing and saving; may be empty.
     pub name: String,
+    /// The name as its sender wrote it, every scalar cleaning removes spelled out
+    /// ([`filename::escaped`](crate::filename::escaped)), when cleaning changed it: what the
+    /// file was sent as, for the person to see.
+    pub sent_as: Option<String>,
     pub mime_type: String,
     /// Decoded size in bytes, exact or estimated.
     pub size: u64,

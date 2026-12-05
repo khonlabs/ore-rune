@@ -10,7 +10,7 @@ publish.workspace = true
 ore-core.workspace = true
 jiff.workspace = true
 # SQLite built in, so every machine has the same version and its full-text search.
-rusqlite = { workspace = true, features = ["bundled", "cache"] }
+rusqlite = { workspace = true, features = ["blob", "bundled", "cache"] }
 
 [dev-dependencies]
 tempfile.workspace = true

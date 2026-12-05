@@ -65,6 +65,12 @@ pub fn escaped(raw: &str) -> String {
     escaped
 }
 
+/// What a file shown as `name` was sent as, when its sender wrote `raw`: `raw` [`escaped`], or
+/// `None` when cleaning changed nothing.
+pub fn sent_as(raw: &str, name: &str) -> Option<String> {
+    (raw != name).then(|| escaped(raw))
+}
+
 /// Invisible scalars that carry nothing a file name needs, or that make it read as something else.
 pub fn is_hidden(c: char) -> bool {
     matches!(

@@ -1,4 +1,7 @@
+use std::sync::Arc;
+
 use super::*;
+use crate::StoreError;
 use crate::{Address, Flags, MailboxId, MailboxRole, NewMessage, Provider, Timestamp};
 
 fn store() -> crate::MailStore {
@@ -56,4 +59,54 @@ fn a_message_gone_for_good_takes_its_body_with_it() {
     assert_eq!(changes.bodies().count(), 0);
     assert_eq!(changes.body(m), None);
     assert!(!changes.is_empty());
+}
+
+/// `store` with a message carrying the file `2`.
+fn arrive_with_file(store: &mut crate::MailStore) -> MessageId {
+    let file = crate::Attachment { part: "2".to_owned(), name: "plan.pdf".to_owned(), ..Default::default() };
+    store
+        .ingest(NewMessage {
+            account: AccountId(1),
+            mailboxes: vec![MailboxId(1)],
+            received: Timestamp::UNIX_EPOCH,
+            attachments: vec![file],
+            ..NewMessage::default()
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_file_waits_for_the_changes_and_only_for_a_part_its_message_has() {
+    let mut store = store();
+    let m = arrive_with_file(&mut store);
+    let revision = store.revision();
+    store.set_file(m, "2", Arc::from(&b"%PDF"[..])).unwrap();
+    assert_eq!(store.revision(), revision, "nothing shows different");
+    assert_eq!(
+        store.set_file(m, "3", Arc::from(&b""[..])),
+        Err(StoreError::UnknownPart { message: m, part: "3".into() })
+    );
+    assert_eq!(store.set_file(MessageId(99), "2", Arc::from(&b""[..])), Err(StoreError::UnknownMessage(MessageId(99))));
+
+    let changes = store.take_changes();
+    assert_eq!(changes.files().collect::<Vec<_>>(), [(m, "2", &b"%PDF"[..])]);
+    assert_eq!(changes.file(m, "2").map(|data| &data[..]), Some(&b"%PDF"[..]));
+    assert!(store.take_changes().is_empty(), "taken once");
+}
+
+#[test]
+fn a_message_gone_for_good_takes_its_files_with_it() {
+    let mut store = store();
+    let m = arrive_with_file(&mut store);
+    store.set_file(m, "2", Arc::from(&b"%PDF"[..])).unwrap();
+    let mut changes = store.take_changes();
+    store.apply(&crate::MailIntent::one(crate::Action::DeleteForever, m)).unwrap();
+    changes.merge(store.take_changes());
+    assert_eq!(changes.files().count(), 0);
+
+    // Gone before its changes were taken, its file is never passed on.
+    let m = arrive_with_file(&mut store);
+    store.set_file(m, "2", Arc::from(&b"%PDF"[..])).unwrap();
+    store.apply(&crate::MailIntent::one(crate::Action::DeleteForever, m)).unwrap();
+    assert_eq!(store.take_changes().files().count(), 0);
 }

@@ -4,13 +4,14 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::io::{self, Write};
 use std::sync::Arc;
 
 use ore_core::{
     Account, AccountId, Address, Attachment, Body, Flags, InlineImage, Mailbox, MailboxId, MessageId, NewMessage,
     Saved, SenderAlias,
 };
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
 use crate::Error;
 use crate::codec::{Field, id, items, key, tagged, timestamp};
@@ -122,7 +123,8 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
     }
 
     let mut statement = connection.prepare(
-        "SELECT message, part, name, mime_type, size, content_id, inline FROM attachment ORDER BY message, position",
+        "SELECT message, part, name, sent_as, mime_type, size, content_id, inline
+         FROM attachment ORDER BY message, position",
     )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
@@ -130,14 +132,33 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
         let attachment = Attachment {
             part: row.get(1)?,
             name: row.get(2)?,
-            mime_type: row.get(3)?,
-            size: id(row.get(4)?)?,
-            content_id: row.get(5)?,
-            inline: row.get(6)?,
+            sent_as: row.get(3)?,
+            mime_type: row.get(4)?,
+            size: id(row.get(5)?)?,
+            content_id: row.get(6)?,
+            inline: row.get(7)?,
         };
         messages[place].1.attachments.push(attachment);
     }
     Ok(messages)
+}
+
+/// Copies the bytes of `message`'s file `part` to `to`, a little at a time; `false` when they
+/// aren't saved.
+pub(crate) fn file(
+    connection: &Connection,
+    message: MessageId,
+    part: &str,
+    to: &mut impl Write,
+) -> Result<bool, Error> {
+    let row: Option<i64> = connection
+        .prepare_cached("SELECT rowid FROM file WHERE message = ?1 AND part = ?2")?
+        .query_row(params![key(message.0)?, part], |row| row.get(0))
+        .optional()?;
+    let Some(row) = row else { return Ok(false) };
+    let mut data = connection.blob_open(MAIN_DB, "file", "data", row, true)?;
+    io::copy(&mut data, to).map_err(Error::Output)?;
+    Ok(true)
 }
 
 pub(crate) fn body(connection: &Connection, message: MessageId) -> Result<Option<Body>, Error> {

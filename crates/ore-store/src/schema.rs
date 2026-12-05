@@ -10,7 +10,7 @@ use crate::{Error, search};
 type Step = fn(&Connection) -> Result<(), Error>;
 
 /// The steps, in order: step `n` takes a file from version `n` to `n + 1`.
-const STEPS: &[Step] = &[|c| Ok(c.execute_batch(V1)?), v2];
+const STEPS: &[Step] = &[|c| Ok(c.execute_batch(V1)?), v2, |c| Ok(c.execute_batch(V3)?)];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
 /// mailbox's list) is worked out again on load and never stored, so it can't go stale.
@@ -122,6 +122,21 @@ CREATE VIRTUAL TABLE search_words USING fts5 (words, content = '', contentless_d
 -- Its Thai, by every three characters, so Thai is found inside a word too. The Thai is kept, for
 -- a word of one or two characters, shorter than the index reaches, to be read for.
 CREATE VIRTUAL TABLE search_thai USING fts5 (thai, tokenize = 'trigram');
+";
+
+/// What a file was sent as, and the files themselves.
+const V3: &str = "
+-- The name as its sender wrote it, spelled out, where cleaning changed it.
+ALTER TABLE attachment ADD COLUMN sent_as TEXT;
+
+-- The bytes of a message's files, by their part in it: read when the person opens or saves one,
+-- a little at a time. A table with rowids, so a large file is kept apart from the index.
+CREATE TABLE file (
+    message INTEGER NOT NULL REFERENCES message (id) ON DELETE CASCADE,
+    part TEXT NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (message, part)
+) STRICT;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

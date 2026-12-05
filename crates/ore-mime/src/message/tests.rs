@@ -95,6 +95,11 @@ fn content_is_what_the_store_keeps() {
     // a name that opens it.
     assert_eq!(files, [("2", "Invoicefdp.command", "application/pdf", 8), ("3", "invite.ics", "text/calendar", 30)]);
     assert!(content.attachments.iter().all(|a| !a.inline && a.content_id.is_none()));
+    // What each was sent as, where cleaning changed it, and the bytes of each, decoded.
+    let sent_as: Vec<Option<&str>> = content.attachments.iter().map(|a| a.sent_as.as_deref()).collect();
+    assert_eq!(sent_as, [Some("Invoice[U+202E]fdp.command"), None]);
+    let parts: Vec<(&str, usize)> = content.files.iter().map(|f| (f.part.as_str(), f.data.len())).collect();
+    assert_eq!(parts, [("2", 8), ("3", 30)]);
 }
 
 /// A message without a text part is searched and previewed by its page's words.

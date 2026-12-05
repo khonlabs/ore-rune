@@ -4,17 +4,22 @@
 //! one frame is written once, as it ended up.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::{Account, AccountId, Body, Mailbox, Message, MessageId};
 
-/// Which records changed since the changes were last taken, and the bodies that came meanwhile:
-/// the store keeps no body itself, so each waits here until it is taken.
+/// Which records changed since the changes were last taken, and the bodies and files that came
+/// meanwhile: the store keeps neither itself, so each waits here until it is taken.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Journal {
     pub accounts: BTreeSet<AccountId>,
     pub messages: BTreeSet<MessageId>,
     pub bodies: BTreeMap<MessageId, Body>,
+    pub files: BTreeMap<FileKey, Arc<[u8]>>,
 }
+
+/// One of a message's files: the message, and the file's part in it.
+pub(super) type FileKey = (MessageId, String);
 
 /// An account as it now stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,18 +32,19 @@ pub struct AccountRecord {
 }
 
 /// The store's changes, each record as it last stood: an account with its mailboxes, a message,
-/// a message gone for good, a body that came. Applying them in any order leaves a copy as the
+/// a message gone for good, a body or a file that came. Applying them in any order leaves a copy as the
 /// store is, but for one rule: a record's account comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     accounts: BTreeMap<AccountId, AccountRecord>,
     messages: BTreeMap<MessageId, Option<Message>>,
     bodies: BTreeMap<MessageId, Body>,
+    files: BTreeMap<FileKey, Arc<[u8]>>,
 }
 
 impl Changes {
     pub fn is_empty(&self) -> bool {
-        self.accounts.is_empty() && self.messages.is_empty() && self.bodies.is_empty()
+        self.accounts.is_empty() && self.messages.is_empty() && self.bodies.is_empty() && self.files.is_empty()
     }
 
     /// Accounts added or moved, as they now are.
@@ -66,18 +72,31 @@ impl Changes {
         self.bodies.get(&message)
     }
 
+    /// Files that came, each of a message that is still there: the message, the file's part in
+    /// it, and its bytes.
+    pub fn files(&self) -> impl Iterator<Item = (MessageId, &str, &[u8])> {
+        self.files.iter().map(|((message, part), data)| (*message, part.as_str(), &data[..]))
+    }
+
+    /// The bytes of `message`'s file `part` among them, if they came.
+    pub fn file(&self, message: MessageId, part: &str) -> Option<&Arc<[u8]>> {
+        self.files.get(&(message, part.to_owned()))
+    }
+
     /// These changes followed by `later`: where both have a record, `later`'s stands, and a
-    /// message gone for good takes its body with it. What a copy that missed some changes (a
-    /// write that failed) needs to catch up.
+    /// message gone for good takes its body and files with it. What a copy that missed some
+    /// changes (a write that failed) needs to catch up.
     pub fn merge(&mut self, later: Changes) {
         self.accounts.extend(later.accounts);
         for (id, message) in later.messages {
             if message.is_none() {
                 self.bodies.remove(&id);
+                self.files.retain(|(of, _), _| *of != id);
             }
             self.messages.insert(id, message);
         }
         self.bodies.extend(later.bodies);
+        self.files.extend(later.files);
     }
 
     pub(super) fn record_account(&mut self, record: AccountRecord) {
@@ -90,6 +109,10 @@ impl Changes {
 
     pub(super) fn record_body(&mut self, id: MessageId, body: Body) {
         self.bodies.insert(id, body);
+    }
+
+    pub(super) fn record_file(&mut self, file: FileKey, data: Arc<[u8]>) {
+        self.files.insert(file, data);
     }
 }
 

@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -13,6 +14,22 @@ const HOME: AccountId = AccountId(1);
 const INBOX: MailboxId = MailboxId(1);
 const TRASH: MailboxId = MailboxId(2);
 const PROJECTS: MailboxId = MailboxId(3);
+
+/// What undoes each step of the schema after the first, in order.
+const UNDO: &[&str] = &[
+    "DROP TABLE search_words; DROP TABLE search_thai;",
+    "DROP TABLE file; ALTER TABLE attachment DROP COLUMN sent_as;",
+];
+
+/// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
+/// undone, and the file at that version.
+pub(crate) fn as_left_by(path: &Path, version: usize) {
+    let connection = Connection::open(path).unwrap();
+    for undo in UNDO[version - 1..].iter().rev() {
+        connection.execute_batch(undo).unwrap();
+    }
+    connection.pragma_update(None, "user_version", version as i64).unwrap();
+}
 
 /// What `changes` hold, as a store would be restored from them: the accounts in sidebar order.
 fn saved(changes: &Changes) -> Saved {
@@ -59,6 +76,7 @@ fn add(store: &mut MailStore, mailboxes: &[MailboxId], subject: &str) -> Message
             attachments: vec![Attachment {
                 part: "2".to_owned(),
                 name: "plan.pdf".to_owned(),
+                sent_as: Some("plan.pdf[U+0007]".to_owned()),
                 mime_type: "application/pdf".to_owned(),
                 size: 48_213,
                 content_id: None,
@@ -91,6 +109,9 @@ fn the_demo_mail_reads_back_as_it_was_saved() {
     for (id, body) in changes.bodies() {
         assert_eq!(db.body(id).unwrap().as_ref(), Some(body), "the body of {id:?}");
     }
+    for (id, part, data) in changes.files() {
+        assert_eq!(written(&db, id, part).as_deref(), Some(data), "file {part} of {id:?}");
+    }
     let restored = MailStore::restore(loaded).unwrap();
     assert_eq!(restored.accounts(), store.accounts());
     assert_eq!(restored.mailboxes(), store.mailboxes());
@@ -121,12 +142,37 @@ fn a_body_reads_back_with_its_pictures() {
     assert_eq!(db.body(MessageId(m.0 + 1)).unwrap(), None, "none was saved");
 }
 
+/// The bytes of `message`'s file `part`, as the database writes them out.
+fn written(db: &Database, message: MessageId, part: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    db.write_file(message, part, &mut out).unwrap().then_some(out)
+}
+
 #[test]
-fn a_message_saved_again_keeps_its_body() {
+fn a_file_is_written_out_as_it_came_and_only_once_it_came() {
+    let mut store = store();
+    let m = add(&mut store, &[INBOX], "Plan");
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(written(&db, m, "2"), None, "not yet");
+
+    // Large enough to be read in more than one go.
+    let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    store.set_file(m, "2", Arc::from(&data[..])).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(written(&db, m, "2"), Some(data));
+    assert_eq!(written(&db, m, "3"), None);
+}
+
+#[test]
+fn a_message_saved_again_keeps_its_body_and_files() {
     let mut store = store();
     let m = add(&mut store, &[INBOX], "Lunch");
     store.set_body(m, Body::text("Noon?")).unwrap();
     let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    store.set_file(m, "2", Arc::from(&b"%PDF"[..])).unwrap();
     db.save(&store.take_changes()).unwrap();
 
     apply(&mut store, Action::MarkRead(true), m);
@@ -138,6 +184,7 @@ fn a_message_saved_again_keeps_its_body() {
     let loaded = db.load().unwrap();
     assert_eq!(loaded.messages, [(m, NewMessage::from(store.message(m).unwrap().clone()))]);
     assert_eq!(db.body(m).unwrap(), Some(Body::text("Noon?")));
+    assert_eq!(written(&db, m, "2").as_deref(), Some(&b"%PDF"[..]), "and its file");
 }
 
 #[test]
@@ -146,6 +193,7 @@ fn a_message_gone_for_good_leaves_nothing_behind() {
     let m = add(&mut store, &[TRASH], "Old");
     let kept = add(&mut store, &[INBOX], "New");
     store.set_body(m, Body::text("bye")).unwrap();
+    store.set_file(m, "2", Arc::from(&b"%PDF"[..])).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
 
@@ -155,7 +203,7 @@ fn a_message_gone_for_good_leaves_nothing_behind() {
     let ids: Vec<MessageId> = db.load().unwrap().messages.into_iter().map(|(id, _)| id).collect();
     assert_eq!(ids, [kept]);
     assert_eq!(db.body(m).unwrap(), None);
-    for table in ["filed", "address", "attachment", "body", "inline_image"] {
+    for table in ["filed", "address", "attachment", "body", "inline_image", "file"] {
         assert_eq!(rows(&db, table, m), 0, "{table}");
     }
 }
@@ -227,6 +275,23 @@ fn a_file_keeps_the_mail_between_runs() {
     assert_eq!(db.load().unwrap(), saved(&changes));
     let (id, body) = changes.bodies().next().unwrap();
     assert_eq!(db.body(id).unwrap().as_ref(), Some(body));
+}
+
+#[test]
+fn a_file_from_before_files_were_kept_takes_them_once_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = store();
+    let m = add(&mut store, &[INBOX], "Plan");
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 2);
+
+    let mut db = Database::open(&path).unwrap();
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded.messages[0].1.attachments[0].sent_as, None, "nobody knew");
+    store.set_file(m, "2", Arc::from(&b"%PDF"[..])).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(written(&db, m, "2").as_deref(), Some(&b"%PDF"[..]));
 }
 
 #[test]
