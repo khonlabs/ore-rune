@@ -139,3 +139,22 @@ fn inline_parts_are_images_only() {
     assert_eq!(images, ["banner", "logo"]);
     assert!(message.attachments().iter().any(|part| part.content_id() == Some("page")));
 }
+
+/// The body keeps the bytes of the pictures its page shows by `cid:`, under the id the page uses,
+/// and nothing of the image parts it doesn't show.
+#[test]
+fn the_body_keeps_the_pictures_its_page_shows() {
+    let source = "Content-Type: multipart/related; boundary=\"b\"\r\n\r\n\
+                  --b\r\nContent-Type: text/html\r\n\r\n<p>Hi</p><img src=\"cid:Logo%40X\">\r\n\
+                  --b\r\nContent-Type: image/png\r\nContent-ID: <logo@x>\r\nContent-Transfer-Encoding: base64\r\n\r\n\
+                  iVBORw==\r\n\
+                  --b\r\nContent-Type: image/gif\r\nContent-ID: <unused@x>\r\n\r\nGIF89a\r\n--b--\r\n";
+    let body = ParsedMessage::parse(source.as_bytes()).content().body;
+    let images: Vec<(&str, &str, &[u8])> = body
+        .images
+        .iter()
+        .map(|image| (image.content_id.as_str(), image.mime_type.as_str(), &image.data[..]))
+        .collect();
+    assert_eq!(images, [("logo@x", "image/png", &b"\x89PNG"[..])]);
+    assert!(body.image("logo@x").is_some());
+}

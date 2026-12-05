@@ -5,7 +5,7 @@
 
 use memchr::{memchr, memmem};
 
-use super::entities;
+use crate::entities;
 
 /// The most "> " marks [`quoted_text`](super::quoted_text) puts on a line: every line costs at most
 /// that many, so the text stays linear in the markup however deep it nests.
@@ -55,7 +55,7 @@ const CELLS: [&[u8]; 2] = [b"td", b"th"];
 pub(super) fn text(html: &str, marks_quotes: bool) -> String {
     let stripped = strip(html.as_bytes(), marks_quotes);
     let decoded = entities::decode_bytes(&stripped);
-    String::from_utf8_lossy(&decoded).trim().to_owned()
+    super::as_read(&String::from_utf8_lossy(&decoded)).trim().to_owned()
 }
 
 /// The text between the tags of `bytes`.

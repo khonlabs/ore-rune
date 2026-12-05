@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 
 use jiff::Timestamp;
-use ore_core::Address;
+use ore_core::{Address, InlineImage};
 
 use crate::address;
+use crate::content_id;
 use crate::date;
 use crate::headers::{Headers, Params};
 use crate::layout::{Attachment, Body, Layout, Leaf};
@@ -72,25 +73,39 @@ impl<'a> ParsedMessage<'a> {
     /// The images the page can show by `cid:`, by the Content-ID it shows them by. Other parts with
     /// a Content-ID (HTML, XML…) are left out, so no reference can open one as a page of its own.
     pub fn inline_images(&self) -> HashMap<&str, &Part<'a>> {
-        let leaves = leaves_by_id(&self.root);
-        self.body
-            .attachments
-            .iter()
-            .filter(|attachment| is_inline_image(&attachment.leaf.mime_type))
-            .filter_map(|attachment| {
-                let content_id = attachment.content_id.as_deref()?;
-                Some((content_id, *leaves.get(attachment.leaf.part_id.as_str())?))
-            })
-            .collect()
+        self.image_parts().collect()
     }
 
-    /// The message as the store keeps it: its body, its preview and its attachments.
+    /// [`inline_images`](Self::inline_images) in document order.
+    fn image_parts(&self) -> impl Iterator<Item = (&str, &Part<'a>)> {
+        let leaves = leaves_by_id(&self.root);
+        self.body.attachments.iter().filter(|attachment| is_inline_image(&attachment.leaf.mime_type)).filter_map(
+            move |attachment| {
+                let content_id = attachment.content_id.as_deref()?;
+                Some((content_id, *leaves.get(attachment.leaf.part_id.as_str())?))
+            },
+        )
+    }
+
+    /// The message as the store keeps it: its body with the pictures its page shows, its preview
+    /// and its attachments.
     pub fn content(&self) -> Content {
         let Body { html, text, attachments } = &self.body;
         let plain = text::searchable_text(text.as_deref(), html.as_deref()).into_owned();
+        let shown = html.as_deref().map(content_id::referenced).unwrap_or_default();
+        let images = self
+            .image_parts()
+            .map(|(id, part)| (content_id::normalized(id), part))
+            .filter(|(id, _)| shown.contains(id))
+            .map(|(content_id, part)| InlineImage {
+                content_id,
+                mime_type: part.mime_type().to_owned(),
+                data: part.decoded().into(),
+            })
+            .collect();
         Content {
             preview: text::snippet(&plain, text::PREVIEW_LEN),
-            body: ore_core::Body { text: text.clone(), html: html.clone(), plain },
+            body: ore_core::Body { text: text.clone(), html: html.clone(), plain, images },
             attachments: attachments.iter().map(stored_attachment).collect(),
         }
     }

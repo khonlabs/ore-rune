@@ -7,6 +7,7 @@
 mod account;
 mod address;
 mod body;
+pub mod document;
 pub mod filename;
 pub mod fixture;
 mod ids;
@@ -20,7 +21,8 @@ mod store;
 
 pub use account::{Account, Organization, Provider, SenderAlias};
 pub use address::{Address, is_envelope_path};
-pub use body::Body;
+pub use body::{Body, InlineImage};
+pub use document::Document;
 pub use ids::{AccountId, MailboxId, MessageId, ThreadId};
 pub use intent::{Action, MailIntent};
 pub use jiff::Timestamp;

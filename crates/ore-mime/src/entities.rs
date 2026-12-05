@@ -86,9 +86,7 @@ pub(crate) fn reference_at(bytes: &[u8], start: usize) -> Option<(Cow<'static, s
     Some((Cow::Borrowed(text), index + 1))
 }
 
-/// HTML 4's named character references, and XML's `&apos;`. Invisible ones that only shape text
-/// (`&zwnj;`, `&shy;`) read as nothing and `&nbsp;` as a space, so previews and search see words as
-/// the page shows them.
+/// HTML 4's named character references, and XML's `&apos;`, as the characters they name.
 fn named(name: &str) -> Option<&'static str> {
     Some(match name {
         "AElig" => "\u{C6}",
@@ -248,7 +246,7 @@ fn named(name: &str) -> Option<&'static str> {
         "minus" => "\u{2212}",
         "mu" => "\u{3BC}",
         "nabla" => "\u{2207}",
-        "nbsp" => " ",
+        "nbsp" => "\u{A0}",
         "ndash" => "\u{2013}",
         "ne" => "\u{2260}",
         "ni" => "\u{220B}",
@@ -304,7 +302,7 @@ fn named(name: &str) -> Option<&'static str> {
         "scaron" => "\u{161}",
         "sdot" => "\u{22C5}",
         "sect" => "\u{A7}",
-        "shy" => "",
+        "shy" => "\u{AD}",
         "sigma" => "\u{3C3}",
         "sigmaf" => "\u{3C2}",
         "sim" => "\u{223C}",
@@ -343,7 +341,7 @@ fn named(name: &str) -> Option<&'static str> {
         "yuml" => "\u{FF}",
         "zeta" => "\u{3B6}",
         "zwj" => "\u{200D}",
-        "zwnj" => "",
+        "zwnj" => "\u{200C}",
         _ => return None,
     })
 }

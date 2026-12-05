@@ -1,0 +1,62 @@
+use ore_core::document::Text;
+
+use super::*;
+
+fn paragraph(text: &str) -> Block {
+    Block::Paragraph(Text::plain(text))
+}
+
+#[test]
+fn blank_lines_part_paragraphs_and_lines_stay() {
+    assert_eq!(
+        document("Hi Ploy,\r\n\r\nLine one\r\nLine two\r\n  \r\n\r\nBye").blocks,
+        [paragraph("Hi Ploy,"), paragraph("Line one\nLine two"), paragraph("Bye")]
+    );
+    assert!(document("").is_empty());
+    assert!(document("\n \n\t\n").is_empty());
+}
+
+#[test]
+fn quoted_lines_are_quotes_inside_one_another() {
+    let text = "Sounds good.\n\nOn Monday, Ploy wrote:\n> Lunch?\n>> Where?\n> > Here.\n>\n> Noon.\nThanks";
+    assert_eq!(
+        document(text).blocks,
+        [
+            paragraph("Sounds good."),
+            paragraph("On Monday, Ploy wrote:"),
+            Block::Quote(
+                vec![paragraph("Lunch?"), Block::Quote(vec![paragraph("Where?\nHere.")]), paragraph("Noon."),]
+            ),
+            paragraph("Thanks"),
+        ]
+    );
+}
+
+#[test]
+fn quotes_nest_only_so_deep() {
+    let document = document(&format!("{}deep", ">".repeat(500)));
+    let mut depth = 0;
+    let mut blocks = &document.blocks;
+    while let [Block::Quote(inner)] = blocks.as_slice() {
+        depth += 1;
+        blocks = inner;
+    }
+    assert_eq!(depth, MAX_NESTING);
+    assert_eq!(blocks, &[paragraph("deep")]);
+}
+
+#[test]
+fn web_addresses_are_links() {
+    let document = document("See https://x.example/a, or (http://y.example).");
+    let [Block::Paragraph(text)] = document.blocks.as_slice() else { panic!("one paragraph") };
+    let links: Vec<(&str, &str)> =
+        text.links().iter().map(|link| (&text.content()[link.range.clone()], link.href.as_str())).collect();
+    assert_eq!(links, [("https://x.example/a", "https://x.example/a"), ("http://y.example", "http://y.example")]);
+}
+
+#[test]
+fn hostile_text_is_read_in_one_pass() {
+    for text in ["\n".repeat(1_000_000), "> \n".repeat(300_000), ">".repeat(1_000_000), "a\n>a\n".repeat(150_000)] {
+        assert!(document(&text).blocks.len() <= text.len());
+    }
+}

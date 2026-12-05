@@ -1,14 +1,35 @@
 //! A message's text as it reads: for search, previews and the text a reply quotes, not for display.
 
-mod entities;
 mod markup;
 
 use std::borrow::Cow;
 
 use unicode_segmentation::UnicodeSegmentation as _;
 
-pub use entities::decode as decode_entities;
+use crate::entities;
 pub use markup::MAX_QUOTE_LEVELS;
+
+/// `text` with its character references decoded, as search and previews read it: see [`as_read`].
+pub fn decode_entities(text: &str) -> Cow<'_, str> {
+    match entities::decode(text) {
+        Cow::Borrowed(text) => as_read(text),
+        Cow::Owned(decoded) => Cow::Owned(as_read(&decoded).into_owned()),
+    }
+}
+
+/// Text from a page as search and previews read it: a no-break space is a space, and the soft
+/// hyphen and the zero-width non-joiner, which only shape how a word breaks or joins, are nothing.
+pub(crate) fn as_read(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\u{A0}', '\u{AD}', '\u{200C}']) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(
+        text.chars()
+            .filter(|c| !matches!(c, '\u{AD}' | '\u{200C}'))
+            .map(|c| if c == '\u{A0}' { ' ' } else { c })
+            .collect(),
+    )
+}
 
 /// Length of a preview, in characters.
 pub const PREVIEW_LEN: usize = 200;
