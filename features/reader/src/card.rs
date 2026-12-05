@@ -1,50 +1,179 @@
-//! One message of a conversation: in full, or as one line to open it up by.
+//! One message of a conversation: in full, or as a line to open it up by. Both start with the
+//! same header (who sent it, and when), so opening a message up only adds what it says beneath,
+//! and the header's chevron turns over rather than being replaced.
+
+use std::f32::consts::PI;
 
 use ore_core::{Address, Attachment, Message, MessageId};
-use ore_ui::{Scheme, format, space};
-use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, Callout, ControlSize};
+use ore_ui::{Scheme, format, icons, space, widgets};
+use rune::{El, Span, col, el, icon, row, text};
+use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit};
 
-use crate::{ReaderHost, Reading, body, files};
+use crate::{Fold, ReaderHost, Reading, body, conversation, files};
 
-/// `message` in full: who sent it to whom and when, what it says, and its files. `collapsible`
-/// makes the header close it again.
-pub(crate) fn full<H: ReaderHost>(host: &H, message: &Message, collapsible: bool, scheme: &Scheme) -> El {
+/// `message` as `fold` has it: its header, and, unless it is closed, what it says and its files.
+pub(crate) fn view<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
+    let card = col()
+        .key(format!("reader-message-{}", message.id.0))
+        .w_full()
+        .py(space::SM)
+        .child(header::<H>(message, fold, scheme));
+    if fold == Fold::Closed { card } else { card.child(content(host, message, scheme)) }
+}
+
+/// Who sent `message` and when, beside their avatar, then who it went to; closed, the start of
+/// what it says in their place. For every message but the open one, pressing it opens it up or
+/// closes it, and so does its chevron, the button assistive technology and the keyboard reach.
+fn header<H: ReaderHost>(message: &Message, fold: Fold, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let mut lines = col().grow(1.0).min_w(0.0).gap(space::XS).child(sender_line::<H>(message, fold, scheme));
+    if fold == Fold::Closed {
+        if !message.preview.is_empty() {
+            lines = lines.child(text(message.preview.clone()).font(k.ty.small).color(k.c.text_muted).truncate());
+        }
+    } else {
+        lines = lines.children(addresses(message, k));
+    }
+    let id = message.id;
+    let header = row()
+        .key(format!("reader-message-{}-header", id.0))
+        .w_full()
+        .gap(space::MD)
+        .padding(space::SM)
+        .radius(k.radius.md)
+        .child(widgets::avatar(k, &message.from.initials()))
+        .child(lines);
+    if fold == Fold::Open {
+        header
+    } else {
+        k.interactive(header.on_press(move |host: &mut H| conversation::turn(host, id)))
+    }
+}
+
+/// The sender's name and address, then when it came and the chevron. Closed, it also marks a
+/// message still unread, and one that has files.
+fn sender_line<H: ReaderHost>(message: &Message, fold: Fold, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let c = &k.c;
     let id = message.id;
-    let mut sender = row()
-        .w_full()
-        .gap(space::SM)
-        .center_y()
-        .child(text(message.from.display_name().to_owned()).font(k.ty.ui_medium).color(c.text_base).truncate().shrink())
-        .child(text(format!("<{}>", message.from.email)).font(k.ty.small).color(c.text_muted).truncate().grow(1.0))
-        .child(text(format::long_date(message.received)).font(k.ty.small).color(c.text_muted));
-    if collapsible {
-        sender = k.interactive(sender.on_press_tx(move |host: &mut H, _: &mut Tx| host.reader_mut().toggle(id)));
-    }
-    let mut header = col().w_full().gap(space::XS).child(sender);
-    if let Some(recipients) = recipients(message) {
-        header = header.child(text(recipients).font(k.ty.small).color(c.text_muted).wrap());
-    }
+    let from = &message.from;
+    let date = format::long_date(message.received);
 
-    let mut card = col().key(format!("reader-message-{}", id.0)).w_full().py(space::MD).gap(space::MD).child(header);
+    let mut line = row().w_full().gap(space::SM).center_y();
+    if fold == Fold::Closed && !message.is_read() {
+        line = line
+            .child(widgets::unread_dot(scheme.signal).key(format!("reader-message-{}-unread", id.0)).label("Unread"));
+    }
+    line = line.child(
+        text(from.display_name().to_owned())
+            .font(k.ty.ui_medium)
+            .color(c.text_base)
+            .truncate()
+            .shrink()
+            .selectable(true),
+    );
+    if let Some(email) = shown_email(from) {
+        line = line.child(text(email).font(k.ty.small).color(c.text_muted).truncate().shrink().selectable(true));
+    }
+    line = line.child(el().grow(1.0));
+    if fold == Fold::Closed && message.files().next().is_some() {
+        line = line.child(icon(&icons::PAPERCLIP, 14.0).color(c.icon_muted).label("Has files"));
+    }
+    line = line.child(text(date.clone()).font(k.ty.small).color(c.text_muted));
+    if fold == Fold::Open {
+        return line;
+    }
+    line.child(chevron::<H>(id, fold, &format!("Message from {}, {date}", from.display_name()), k))
+}
+
+/// The button that opens up or closes message `id`: a chevron, turning over between the two so
+/// it reads as one control changing state. `name` names the message to assistive technology.
+fn chevron<H: ReaderHost>(id: MessageId, fold: Fold, name: &str, k: &Kit) -> El {
+    let opened = fold == Fold::OpenedUp;
+    let turned = if opened { PI } else { 0.0 };
+    let glyph = k.glyph.chevron_down;
+    IconButton::from_el_with(move |ink| icon(glyph, 16.0).color(ink).rotate(turned))
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label(name)
+        .help(if opened { "Collapse" } else { "Expand" })
+        .on_press(move |host: &mut H| conversation::turn(host, id))
+        .build(k)
+        .key(format!("reader-message-{}-turn", id.0))
+        .expanded(opened)
+}
+
+/// The address beside a name, in angle brackets as mail writes it; none when the name is the
+/// address, as it is for a sender who gave no name.
+fn shown_email(person: &Address) -> Option<String> {
+    (!person.is(person.display_name())).then(|| format!("<{}>", person.email))
+}
+
+/// Who `message` went to, a row each for To, Cc, Bcc (known for mail sent from here) and
+/// Reply-To where replies go elsewhere than the sender; none when it names no one, as mail sent
+/// to Bcc alone does. Every address shows: whether to reply to all turns on who they are.
+fn addresses(message: &Message, k: &Kit) -> Vec<El> {
+    let replies_elsewhere = match message.reply_to.as_slice() {
+        [] => false,
+        [only] => !only.is(&message.from.email),
+        _ => true,
+    };
+    [
+        ("To", message.to.as_slice()),
+        ("Cc", message.cc.as_slice()),
+        ("Bcc", message.bcc.as_slice()),
+        ("Reply-To", if replies_elsewhere { message.reply_to.as_slice() } else { &[] }),
+    ]
+    .into_iter()
+    .filter(|(_, people)| !people.is_empty())
+    .map(|(label, people)| address_row(label, people, k))
+    .collect()
+}
+
+/// "To  Nok Chaiyo <nok@ore.example>, Ploy Srisuk <ploy@ore.example>": the names in the text's
+/// colour and the addresses quieter, wrapping under each other beside the label.
+fn address_row(label: &str, people: &[Address], k: &Kit) -> El {
+    let mut line = String::new();
+    let mut quiet = Vec::new();
+    for (i, person) in people.iter().enumerate() {
+        if i > 0 {
+            line.push_str(", ");
+        }
+        match shown_email(person) {
+            Some(email) => {
+                line.push_str(person.display_name());
+                line.push(' ');
+                quiet.push(Span::new(line.len(), line.len() + email.len()).color(k.c.text_muted));
+                line.push_str(&email);
+            }
+            None => line.push_str(&person.email),
+        }
+    }
+    row().w_full().gap(space::SM).child(text(label.to_owned()).font(k.ty.small).color(k.c.text_muted)).child(
+        text(line).spans(quiet).font(k.ty.small).color(k.c.text_base).wrap().selectable(true).grow(1.0).min_w(0.0),
+    )
+}
+
+/// What `message` says and the files it came with, under its header.
+fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
+    let id = message.id;
+    let mut content = col().w_full().px(space::SM).pt(space::SM).pb(space::SM).gap(space::MD);
     match host.reading(id) {
         Reading::Read(document) => {
             if document.has_remote_images() && !host.reader().loads_remote_images(id) {
-                card = card.child(remote_images_withheld::<H>(id, scheme));
+                content = content.child(remote_images_withheld::<H>(id, scheme));
             }
-            card = card.child(body::view(host, id, document, scheme));
+            content = content.child(body::view(host, id, document, scheme));
         }
         Reading::Pending => {}
         // Without a body to read, its first lines stand in for it.
-        Reading::Unavailable => card = card.child(preview(message, scheme)),
+        Reading::Unavailable => content = content.child(preview(message, scheme)),
     }
     let files: Vec<&Attachment> = message.files().collect();
     if !files.is_empty() {
-        card = card.child(files::chips(host, id, &files, scheme));
+        content = content.child(files::chips(host, id, &files, scheme));
     }
-    card
+    content
 }
 
 /// The start of what `message` says, where its body can't be had.
@@ -74,33 +203,5 @@ fn remote_images_withheld<H: ReaderHost>(message: MessageId, scheme: &Scheme) ->
         .key(format!("reader-remote-images-{}", message.0))
 }
 
-/// `message` as one line: sender, the start of what it says, and when. Pressing it opens it up.
-pub(crate) fn summary<H: ReaderHost>(message: &Message, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
-    let c = &k.c;
-    let id = message.id;
-    let line = row()
-        .key(format!("reader-message-{}", id.0))
-        .w_full()
-        .py(space::MD)
-        .gap(space::SM)
-        .center_y()
-        .role("button")
-        .label(format!("Show message from {}", message.from.display_name()))
-        .child(text(message.from.display_name().to_owned()).font(k.ty.ui_medium).color(c.text_base).truncate().shrink())
-        .child(text(message.preview.clone()).font(k.ty.small).color(c.text_muted).truncate().grow(1.0))
-        .child(text(format::long_date(message.received)).font(k.ty.small).color(c.text_muted))
-        .on_press_tx(move |host: &mut H, _: &mut Tx| host.reader_mut().toggle(id));
-    k.interactive(line)
-}
-
-/// "To: Ploy, Mika · Cc: Anan", or `None` when it went to no one listed.
-fn recipients(message: &Message) -> Option<String> {
-    let names = |list: &[Address]| list.iter().map(Address::display_name).collect::<Vec<_>>().join(", ");
-    let parts: Vec<String> = [("To", &message.to), ("Cc", &message.cc)]
-        .into_iter()
-        .filter(|(_, list)| !list.is_empty())
-        .map(|(label, list)| format!("{label}: {}", names(list)))
-        .collect();
-    (!parts.is_empty()).then(|| parts.join(" · "))
-}
+#[cfg(test)]
+mod tests;

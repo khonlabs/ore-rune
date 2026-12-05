@@ -15,7 +15,7 @@ pub(crate) struct Host {
     pub(crate) selected: Option<MessageId>,
     pub(crate) reader: Reader,
     /// Each body that came, read or found unreadable; the rest are on their way.
-    bodies: HashMap<MessageId, Option<Document>>,
+    pub(crate) bodies: HashMap<MessageId, Option<Document>>,
     pictures: HashMap<(MessageId, SourceId), Image>,
     /// Every picture that will come has: the rest can't be shown.
     settled: bool,

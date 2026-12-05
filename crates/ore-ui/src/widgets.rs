@@ -52,6 +52,20 @@ pub fn dot_space() -> El {
     el().size(space::SM, space::SM)
 }
 
+/// How wide and tall an [`avatar`] is: the two lines of a name and what follows it.
+pub const AVATAR: f32 = 4.0 * space::GRID;
+
+/// A person shown by their `initials` on a quiet disc. It stands beside their name, which says
+/// who they are to assistive technology, so the disc says nothing itself.
+pub fn avatar(k: &Kit, initials: &str) -> El {
+    el().size(AVATAR, AVATAR)
+        .radius(AVATAR / 2.0)
+        .fill(k.c.layer_02)
+        .center()
+        .a11y_hidden()
+        .child(text(initials.to_owned()).font(k.ty.small_medium).color(k.c.text_muted))
+}
+
 /// A dialog's content, inset to line up with its title and its buttons. A rune-kit `Dialog`
 /// pads its header and footer by its metrics but leaves its body to what goes in it.
 pub fn dialog_body(k: &Kit, content: El) -> El {

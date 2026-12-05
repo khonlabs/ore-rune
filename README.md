@@ -48,6 +48,13 @@ moves it into `Backups` beside it, never deleting it.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
 
+## Reading
+
+The reader shows the open message's whole conversation, oldest first. The open message shows in full, with everyone
+it went to; the others show in full while unread and as a line once read. Press a message's header to open it up or
+close it, or Expand All and Collapse All for every one at once. Each message you open starts at the top of its
+conversation.
+
 ## Files
 
 Pressing a message's file opens it; its button, or its context menu, saves it where you choose. A file that can run
@@ -75,6 +82,7 @@ Thai included, and each result shows where its body has them.
 | ⇧I / ⇧U | Mark as read / unread |
 | s | Flag / unflag |
 | v | Move to… |
+| ; / : | Open up / close every message of the conversation |
 | ⌘Z | Undo the last change, then the one before it |
 | /, ⌘F | Search |
 | Return, in the search field | Go to the results, opening the first |

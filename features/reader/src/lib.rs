@@ -2,7 +2,8 @@
 //! selected message: file it (Archive, Junk, Trash, Move to…, back to the Inbox), mark it, or
 //! delete it for good once it is thrown away. Each is a [`MailIntent`] handed to
 //! [`ReaderHost::apply`]; the reader never changes mail itself. The toolbar's buttons and the
-//! window's single keys run the same [`Command`]s.
+//! window's single keys run the same [`Command`]s; `;` and `:` open up and close the whole
+//! conversation ([`on_key`]).
 //!
 //! A body shows as its [`Document`], which the app reads from it off the UI thread. Pictures on
 //! the web wait for the person to load them, a message at a time, and a link that could mislead
@@ -12,19 +13,21 @@
 
 mod body;
 mod card;
+mod conversation;
 mod files;
 mod links;
 mod triage;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ore_core::document::{Href, SourceId};
 use ore_core::{Document, MailIntent, MailStore, Message, MessageId, Scope};
-use ore_ui::{Scheme, space, widgets};
-use rune::{El, Image, PointerPress, ScrollSpec, Tx, col, el, text};
+use ore_ui::{Scheme, widgets};
+use rune::{El, Image, PointerPress, Tx};
 
 use files::{FileCheck, FileMenu};
 
+pub use conversation::expand_all;
 pub use files::ask_before_opening;
 pub use links::LinkCheck;
 pub use triage::{Command, ask, command_for, run};
@@ -90,8 +93,10 @@ pub enum Picture<'a> {
 /// The reader's own state.
 #[derive(Clone, Debug, Default)]
 pub struct Reader {
-    /// The messages of a conversation the person opened up or closed.
-    toggled: HashSet<MessageId>,
+    /// The messages of the open conversation the person opened up (true) or closed (false). The
+    /// rest show as they start (see `fold`), and all are forgotten when the reader leaves the
+    /// conversation.
+    opened: HashMap<MessageId, bool>,
     /// The messages whose pictures on the web the person chose to load.
     remote_images: HashSet<MessageId>,
     /// What the reader is asking of the person, over the window.
@@ -142,26 +147,47 @@ impl Reader {
         self.asking.is_some()
     }
 
-    /// Stops asking whatever it asks: the message it asked about is no longer the one open.
+    /// Stops asking whatever it asks: the person answered, or turned it down.
     pub fn stop_asking(&mut self) {
         self.asking = None;
+    }
+
+    /// Leaves the message it showed, for another or for none. What it asked about that message
+    /// ends, and the next conversation shows as it starts: what the person opened up or closed
+    /// in this one is forgotten. Pictures they chose to load stay loaded.
+    pub fn leave(&mut self) {
+        self.asking = None;
+        self.opened.clear();
     }
 
     fn load_remote_images(&mut self, message: MessageId) {
         self.remote_images.insert(message);
     }
 
-    /// Whether `message` shows in full. The selected message always does; others open when unread
-    /// and closed when read, until the person turns them the other way.
-    fn shows_in_full(&self, message: &Message, selected: MessageId) -> bool {
-        message.id == selected || (!message.is_read() != self.toggled.contains(&message.id))
+    /// How `message` shows in the conversation of `open`, the message open in the reader: that
+    /// one in full, always; the others in full while unread and as a line once read, until the
+    /// person opens one up or closes it.
+    fn fold(&self, message: &Message, open: MessageId) -> Fold {
+        if message.id == open {
+            return Fold::Open;
+        }
+        if self.opened.get(&message.id).copied().unwrap_or(!message.is_read()) { Fold::OpenedUp } else { Fold::Closed }
     }
 
-    fn toggle(&mut self, message: MessageId) {
-        if !self.toggled.remove(&message) {
-            self.toggled.insert(message);
-        }
+    fn set_opened(&mut self, message: MessageId, opened: bool) {
+        self.opened.insert(message, opened);
     }
+}
+
+/// How a message of the open conversation shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fold {
+    /// The message open in the reader: in full, always.
+    Open,
+    /// Another, in full, until the person closes it.
+    OpenedUp,
+    /// Another, as one line, until the person opens it up.
+    Closed,
 }
 
 /// The messages the reader shows in full, whose bodies the app reads into documents: the open
@@ -172,53 +198,32 @@ pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
     store
         .conversation(selected)
         .iter()
-        .filter(|&&id| store.message(id).is_some_and(|message| host.reader().shows_in_full(message, selected)))
+        .filter(|&&id| store.message(id).is_some_and(|message| host.reader().fold(message, selected) != Fold::Closed))
         .copied()
         .collect()
 }
 
 pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let Some(selected) = selected(host) else {
+    let Some(open) = host.selected_message() else {
         return widgets::empty_state(k, "No message selected", "Choose a message from the list to read it here.");
     };
-    let store = host.store();
-    let conversation = store.conversation(selected.id);
-    let c = &k.c;
-
-    let mut header = col().key("reader-header").w_full().gap(space::XS).child(
-        text(selected.display_subject().to_owned())
-            .key("reader-subject")
-            .font(k.ty.body_medium)
-            .color(c.text_base)
-            .wrap(),
-    );
-    if conversation.len() > 1 {
-        header = header.child(
-            text(format!("{} messages", conversation.len())).key("reader-count").font(k.ty.small).color(c.text_muted),
-        );
+    match host.store().message(open) {
+        Some(message) => conversation::view(host, message, scheme),
+        // Gone from the store while it was open: deleted from another device, say.
+        None => widgets::empty_state(k, "Message unavailable", "It has been deleted."),
     }
+}
 
-    let mut messages = col().key("reader-conversation").w_full();
-    for (i, message) in conversation.iter().filter_map(|id| store.message(*id)).enumerate() {
-        if i > 0 {
-            messages = messages.child(el().w_full().h(1.0).fill(c.border_muted));
-        }
-        let card = if host.reader().shows_in_full(message, selected.id) {
-            card::full(host, message, message.id != selected.id, scheme)
-        } else {
-            card::summary::<H>(message, scheme)
-        };
-        messages = messages.child(card);
+/// Does what `key`, typed on its own while nothing takes typing, does in the reader: `;` opens up
+/// every message of the conversation and `:` closes them, as in Gmail, and the rest run a
+/// [`Command`] on the open message ([`command_for`]). False when it does nothing.
+pub fn on_key<H: ReaderHost>(host: &mut H, key: char, tx: &mut Tx) -> bool {
+    match key {
+        ';' => expand_all(host, true),
+        ':' => expand_all(host, false),
+        _ => command_for(key).is_some_and(|command| run(host, command, tx)),
     }
-
-    col()
-        .key("reader")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .child(col().w_full().padding(space::LG).gap(space::MD).child(header).child(messages))
 }
 
 /// What the reader lays over the window: the question whether to open a link or a file that

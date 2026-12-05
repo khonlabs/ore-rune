@@ -100,6 +100,15 @@ pub(crate) const SCENES: &[Scene] = &[
     ("search", |s: &mut App| message_list::search_for(s, "providers")),
     // Spam with a link that misleads and a picture on the web, both held back.
     ("junk", |s: &mut App| scene_reading(s, fixture::WORK_SPAM)),
+    // A conversation opened up in full, its open message flagged.
+    ("conversation", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        let Some(open) = s.selection.message else { return };
+        if let Err(err) = s.store.apply(&MailIntent::one(Action::Flag(true), open)) {
+            s.report(err);
+        }
+        reader::expand_all(s, true);
+    }),
     // The mailboxes a message can be moved to, a folder within a folder among them.
     ("move-to", |s: &mut App| {
         scene_reading(s, fixture::PERSONAL_INBOX);
@@ -122,6 +131,14 @@ pub(crate) const SCENES: &[Scene] = &[
             s.store.message(open).map(|m| m.files().map(|f| f.part.clone()).collect()).unwrap_or_default();
         if let Some(part) = files.first() {
             reader::ask_before_opening(s, open, part);
+        }
+    }),
+    // The open message deleted from the store while it was open, as from another device.
+    ("message-gone", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        let Some(open) = s.selection.message else { return };
+        if let Err(err) = s.store.apply(&MailIntent::one(Action::DeleteForever, open)) {
+            s.report(err);
         }
     }),
     // The question before a message in Trash is deleted for good.
@@ -505,10 +522,11 @@ impl App {
     }
 
     /// Shows `message` in the reader, or none. Whatever the reader asked about the one it showed
-    /// (where to move it, whether to delete it, whether to open its link) ends with it.
+    /// (where to move it, whether to delete it, whether to open its link) ends with it, and the
+    /// next conversation shows as it starts, at its top.
     fn show(&mut self, message: Option<MessageId>) {
         if self.selection.message != message {
-            self.reader.stop_asking();
+            self.reader.leave();
             self.selection.message = message;
         }
     }

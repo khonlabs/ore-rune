@@ -1,7 +1,7 @@
 //! Keys that work anywhere in the window, after the focused control has passed on them: ⇧⌘B
 //! shows and hides the sidebar, ⌘F and / search, ⌘Z takes back the last change, ↑ and ↓ (or k
 //! and j) move through the list, and the reader's single keys act on the open message (e
-//! archives, ⌫ moves to Trash; see [`reader::command_for`]).
+//! archives, ⌫ moves to Trash, ; opens up its whole conversation; see [`reader::on_key`]).
 
 mod latin;
 
@@ -45,7 +45,7 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 message_list::focus_search(s);
                 true
             }
-            Some(key) => reader::command_for(key).is_some_and(|command| reader::run(s, command, tx)),
+            Some(key) => reader::on_key(s, key, tx),
             None => false,
         },
         _ => false,

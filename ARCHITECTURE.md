@@ -44,7 +44,7 @@ ore-rune/
 │   ├── sidebar/            ore-feature-sidebar: unified scopes + mailbox ต่อ account + unread badge
 │   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), step(±1),
 │   │                       ช่องค้นหา (state machine `Search`), excerpt ของแถวบนจอ
-│   └── reader/             ore-feature-reader: conversation, เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
+│   └── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
 │                           ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
 │                           Read, Flag — ปุ่ม toolbar และคีย์เดี่ยว)
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
@@ -126,6 +126,23 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   - เก็บ Document + รูปของข้อความที่แสดงอยู่ และ 8 ข้อความล่าสุด; ที่เหลือปล่อย
 - **`ore-net`** — `Web` (ureq agent เดียว): HTTPS เท่านั้นรวม redirect (ไม่เกิน 5), cert ตรวจแบบเดียวกับ browser
   ของ OS (platform verifier), timeout 30 s, รูปไม่เกิน 8 MB, ไม่ส่ง cookie หรือ referrer, user agent กลาง ๆ
+
+## Conversation (`reader/conversation`, `reader/card`)
+
+reader แสดงทั้ง conversation ของเมลที่เปิด เก่าสุดก่อน (`MailStore::conversation`: ไม่รวมเมลใน Trash/Junk ยกเว้นตัวที่เปิด)
+
+- **`Fold`** — แต่ละข้อความเป็น `Open` (ตัวที่เปิด: เต็มเสมอ ไม่มีอะไรยุบมัน) | `OpenedUp` | `Closed` (บรรทัดเดียว:
+  ผู้ส่ง วันที่ ต้นข้อความ จุด unread และคลิปเมื่อมีไฟล์); `Reader::fold` ตัดสินจาก `opened: HashMap<MessageId, bool>` (สิ่งที่
+  คนเลือกเอง) ไม่งั้นตาม unread; `reader::shown` (ข้อความที่ไม่ `Closed`) คือ body ที่ app ไปอ่านมา
+- **เปิด/ยุบ** — กด header ของข้อความ (pointer) หรือ chevron ของมัน (`IconButton` ที่ keyboard และ assistive technology ถึง,
+  มี `expanded`; ลูกศรหมุนกลับหัวแทนการเปลี่ยนไอคอน); Expand All / Collapse All ใต้หัวเรื่อง และคีย์ `;` / `:` แบบ Gmail
+  (`reader::on_key` → `expand_all`, false เมื่อไม่มีอะไรเปลี่ยน)
+- **header** — avatar (`Address::initials`: อักษรแรกของคำแรกกับคำสุดท้ายของชื่อ หรือของ address ก่อน `@`/`+`, ข้ามสระหน้า
+  ของไทย/ลาว; `widgets::avatar` เป็นวงกลมสีกลาง ไม่ใช้สีต่อคน ตามหลัก ink + signal), ชื่อ, `<address>`, วันที่, แล้ว
+  To / Cc / Bcc (รู้เฉพาะเมลที่ส่งจากที่นี่) / Reply-To (เมื่อไม่ใช่ผู้ส่ง) ครบทุก address และเลือก copy ได้
+- **เริ่มใหม่ทุกครั้ง** — `App::show` เรียก `Reader::leave` เมื่อเมลที่เปิดเปลี่ยน: จบคำถามที่ค้าง ลืมการเปิด/ยุบ (consent รูป
+  จากเว็บยังอยู่); scroll viewport ใช้ key ตามเมลที่เปิด (`reader-{id}`) เมลใหม่จึงเป็นหน้าใหม่ที่เริ่มบนสุดเสมอ
+- **เมลหาย** — เมลที่เปิดหายจาก store ระหว่างเปิด (เช่นถูกลบจากเครื่องอื่น) แสดง "Message unavailable" และ toolbar ว่าง
 
 ## ไฟล์แนบ (`reader/files`, `app/files`)
 
@@ -242,12 +259,12 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 - **`Asking`** — สิ่งที่ reader รอคำตอบ: `OpenLink` | `OpenFile` | `FileMenu` | `MoveTo(id)` | `DeleteForever(id)` ทีละอย่าง
   overlay จึงไม่ซ้อนกัน;
   ระหว่างถาม คีย์เดี่ยวของหน้าต่างไม่ทำงาน (rune ส่งคีย์ที่ modal ไม่ได้ใช้ขึ้นไปถึง `on_key`); คำถามเป็นเรื่องของเมลที่เปิด
-  จึงจบเมื่อเมลที่เปิดเปลี่ยน — app เปลี่ยน `selection.message` ผ่าน `App::show` ที่เดียว ซึ่งเรียก `Reader::stop_asking`
+  จึงจบเมื่อเมลที่เปิดเปลี่ยน — app เปลี่ยน `selection.message` ผ่าน `App::show` ที่เดียว ซึ่งเรียก `Reader::leave`
 - **Move to…** — rune-kit `Menu` ของ mailbox ใน account เดียวกันที่รับเมลที่ย้ายมา (`MailboxRole::takes_moved_mail`: ไม่ใช่
   All Mail, Flagged, Important, Drafts, Sent) และเมลยังไม่อยู่ เรียงและเยื้องแบบ sidebar; store ก็ปฏิเสธ `Move` ไปที่อื่น
   (`StoreError::NotMovedInto`); บัญชี label: ย้ายออกจาก label ที่เปิดอยู่ด้วย (`Move { from }`)
 - **Delete Forever** — เฉพาะเมลใน Trash/Junk; Dialog ที่ Cancel เป็นปุ่ม default (Return = เก็บไว้)
-- **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫ = Trash) — `shell/keys` อ่านด้วย `latin::shortcut_char`: layout ที่พิมพ์ตัวละติน
+- **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫ = Trash; `;` `:` เปิด/ยุบทั้ง conversation) — `shell/keys` อ่านด้วย `latin::shortcut_char`: layout ที่พิมพ์ตัวละติน
   ใช้ตัวที่พิมพ์ (E ของ Dvorak คือ E), layout อื่นเช่นไทยใช้ตัวของ US keyboard ที่ตำแหน่งนั้น (`tx.physical_key()`) — ตัดสิน
   ต่อ layout ด้วย `tx.key_base()` ไม่ใช่ต่อตัวอักษร: Shift-1 บนไทยพิมพ์ "+" แต่คือ "!"
 - **คลิกไม่เอาโฟกัส** — `shell::view` เรียก `cx.keyboard_focus_only()`: ปุ่มที่คลิกไม่รับ keyboard focus (แบบ AppKit)
@@ -325,7 +342,7 @@ wake `poll` → view. เริ่มงานช้า (network, index) ใน 
 - **ตัวอักษร** — ใช้ `k.ty.*` ของ rune-kit (`ui`, `ui_medium`, `small`, `body`, `body_medium`)
 - **prose** — `ore_ui::prose` สำหรับเนื้อหาที่อ่านยาว (เนื้อหาเมล): ระยะระหว่าง block/รายการ, หัวข้อ 3 ระดับ, pre
 - **ไอคอน** — `ore_ui::icons` เป็น SVG 16pt `currentColor`
-- **widgets** — `ore_ui::widgets`: empty state, unread dot, `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
+- **widgets** — `ore_ui::widgets`: empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
   ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer)
 
 ## Rules (scripts/arch-check.sh)

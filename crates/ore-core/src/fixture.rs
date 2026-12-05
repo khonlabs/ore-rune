@@ -116,6 +116,8 @@ struct Seed {
     from: (&'static str, &'static str),
     to: &'static [(&'static str, &'static str)],
     cc: &'static [(&'static str, &'static str)],
+    /// Where replies go, when not to the sender.
+    reply_to: &'static [(&'static str, &'static str)],
     subject: &'static str,
     body: &'static str,
     /// Seconds after [`DAY0`]; negative is earlier.
@@ -163,6 +165,7 @@ impl Seed {
         from: ("", ""),
         to: &[],
         cc: &[],
+        reply_to: &[],
         subject: "",
         body: "",
         at: 0,
@@ -183,6 +186,7 @@ impl Seed {
             from: Address::new(self.from.0, self.from.1),
             to: people(self.to),
             cc: people(self.cc),
+            reply_to: people(self.reply_to),
             subject: self.subject.to_owned(),
             preview: preview(self.body),
             received: DAY0 + jiff::SignedDuration::from_secs(self.at),
@@ -438,6 +442,7 @@ const SEEDS: &[Seed] = &[
         mailboxes: &[PERSONAL_INBOX],
         from: ("Rust Weekly", "news@rust-weekly.example"),
         to: &[ME_PERSONAL],
+        reply_to: &[("Rust Weekly editors", "editors@rust-weekly.example")],
         subject: "This week in Rust: faster incremental builds",
         body: "Highlights: incremental builds got faster again, and two new crates for e-mail parsing landed.",
         at: -7 * HOUR,

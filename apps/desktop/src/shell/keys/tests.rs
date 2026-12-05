@@ -134,3 +134,24 @@ fn a_clicked_button_leaves_the_keys_to_the_window_even_once_it_is_gone() {
     press(&mut rt, Key::Command('z'), command());
     assert!(filed_in(&rt, open, fixture::WORK_SPAM));
 }
+
+#[test]
+fn semicolon_opens_up_the_conversation_and_the_next_message_starts_as_its_own_does() {
+    let (app, open) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    let earlier = rt.state.store.conversation(open)[0];
+    let turn = format!("reader-message-{}-turn", earlier.0);
+    let opened_up = |rt: &Runtime<App>| {
+        rt.elements().into_iter().find(|element| element.key.as_deref() == Some(turn.as_str())).and_then(|e| e.expanded)
+    };
+    assert_eq!(opened_up(&rt), Some(false));
+    type_key(&mut rt, ';');
+    assert_eq!(opened_up(&rt), Some(true));
+
+    // To the next message and back: the conversation shows again as it starts.
+    press(&mut rt, Key::Down, Mods::default());
+    press(&mut rt, Key::Up, Mods::default());
+    assert_eq!(rt.state.selection.message, Some(open));
+    assert_eq!(opened_up(&rt), Some(false));
+}

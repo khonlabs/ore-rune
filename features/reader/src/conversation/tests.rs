@@ -1,0 +1,192 @@
+use ore_core::document::{Block, Text};
+use ore_core::{Action, Document, MailIntent, MessageId, Scope, fixture};
+use rune::Runtime;
+
+use super::*;
+use crate::tests::{Host, reading, settle, texts};
+use crate::{on_key, shown};
+
+/// The newest message of the design conversation open: Ploy's second answer, unread, after her
+/// first message and Nok's reply, both read.
+fn design() -> (Runtime<Host>, MessageId, [MessageId; 2]) {
+    let store = fixture::demo();
+    let open = store.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[0];
+    let conversation = store.conversation(open);
+    assert_eq!(conversation.len(), 3, "the demo's design conversation has three messages");
+    assert_eq!(conversation[2], open, "oldest first, the open one newest");
+    let earlier = [conversation[0], conversation[1]];
+    (reading(store, Scope::Mailbox(fixture::WORK_INBOX), open, Document::default()), open, earlier)
+}
+
+fn click(rt: &mut Runtime<Host>, key: &str) {
+    rt.click(key);
+    settle(rt);
+}
+
+fn turn_key(message: MessageId) -> String {
+    format!("reader-message-{}-turn", message.0)
+}
+
+fn expanded(rt: &Runtime<Host>, key: &str) -> Option<bool> {
+    rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key)).and_then(|element| element.expanded)
+}
+
+#[test]
+fn the_open_message_shows_in_full_and_read_ones_before_it_as_a_line() {
+    let (rt, open, earlier) = design();
+    assert_eq!(shown(&rt.state), [open]);
+    assert!(rt.find(&turn_key(open)).is_none(), "the open message always shows: nothing closes it");
+    for message in earlier {
+        assert_eq!(expanded(&rt, &turn_key(message)), Some(false));
+        assert!(rt.find(&format!("reader-message-{}-header", message.0)).is_some());
+    }
+    let shown = texts(&rt);
+    assert!(shown.iter().any(|text| text.starts_with("สวัสดีค่ะ แนบร่างหน้า Reader")), "a closed one shows how it starts");
+    assert!(shown.iter().any(|text| text == "3 messages"));
+}
+
+#[test]
+fn an_unread_message_starts_open_until_it_is_closed() {
+    let (mut rt, open, [first, _]) = design();
+    rt.update(|host, _| {
+        host.store.apply(&MailIntent::one(Action::MarkRead(false), first)).unwrap();
+    });
+    settle(&mut rt);
+    assert_eq!(shown(&rt.state), [first, open]);
+    assert_eq!(expanded(&rt, &turn_key(first)), Some(true));
+
+    click(&mut rt, &turn_key(first));
+    assert_eq!(shown(&rt.state), [open]);
+    assert!(rt.find(&format!("reader-message-{}-unread", first.0)).is_some(), "closed, it still says it is unread");
+}
+
+#[test]
+fn pressing_a_header_or_its_chevron_opens_the_message_up_and_closes_it_again() {
+    let (mut rt, open, [first, reply]) = design();
+    click(&mut rt, &format!("reader-message-{}-header", first.0));
+    assert_eq!(shown(&rt.state), [first, open]);
+    assert_eq!(expanded(&rt, &turn_key(first)), Some(true));
+
+    click(&mut rt, &turn_key(first));
+    assert_eq!(shown(&rt.state), [open], "the chevron turns it once, not once more for the header under it");
+
+    click(&mut rt, &turn_key(reply));
+    assert_eq!(shown(&rt.state), [reply, open]);
+}
+
+#[test]
+fn expand_all_and_collapse_all_turn_every_message_but_the_open_one() {
+    let (mut rt, open, [first, reply]) = design();
+    assert!(rt.find("reader-collapse-all").is_none());
+    click(&mut rt, "reader-expand-all");
+    assert_eq!(shown(&rt.state), [first, reply, open]);
+    assert!(rt.find("reader-expand-all").is_none(), "with nothing closed, the button closes them instead");
+
+    click(&mut rt, "reader-collapse-all");
+    assert_eq!(shown(&rt.state), [open], "the open message stays in full");
+    assert!(rt.find("reader-expand-all").is_some());
+}
+
+#[test]
+fn semicolon_opens_up_the_whole_conversation_and_colon_closes_it() {
+    let (mut rt, open, [first, reply]) = design();
+    let mut press = |key: char| {
+        let mut done = false;
+        rt.update(|host, tx| done = on_key(host, key, tx));
+        settle(&mut rt);
+        (done, shown(&rt.state))
+    };
+    assert_eq!(press(';'), (true, vec![first, reply, open]));
+    assert!(!press(';').0, "nothing left to open up");
+    assert_eq!(press(':'), (true, vec![open]));
+    assert!(!press(':').0);
+}
+
+#[test]
+fn a_message_alone_has_no_count_and_nothing_to_open_up() {
+    let store = fixture::demo();
+    let alone = store
+        .messages_in(Scope::AllInboxes)
+        .iter()
+        .copied()
+        .find(|&id| store.conversation(id).len() == 1)
+        .expect("the demo has a message on its own");
+    let mut rt = reading(store, Scope::AllInboxes, alone, Document::default());
+    assert!(rt.find("reader-count").is_none());
+    assert!(rt.find("reader-expand-all").is_none());
+    let mut done = true;
+    rt.update(|host, _| done = expand_all(host, true));
+    assert!(!done);
+}
+
+#[test]
+fn another_message_opens_as_its_conversation_starts() {
+    let (mut rt, open, [first, _]) = design();
+    click(&mut rt, "reader-expand-all");
+    assert_eq!(shown(&rt.state).len(), 3);
+
+    // The app's way to another message, and back.
+    let other = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[1];
+    for to in [other, open] {
+        rt.update(|host, _| {
+            host.reader.leave();
+            host.selected = Some(to);
+        });
+        settle(&mut rt);
+    }
+    assert_eq!(shown(&rt.state), [open], "what was opened up is forgotten");
+    assert_eq!(expanded(&rt, &turn_key(first)), Some(false));
+}
+
+#[test]
+fn each_message_opens_at_the_top_of_its_page() {
+    let (mut rt, open, _) = design();
+    let other = rt.state.store.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[1];
+    let long = Document::new(
+        (0..60).map(|i| Block::Paragraph(Text::plain(format!("Paragraph {i} of a long message.")))).collect(),
+        Vec::new(),
+    );
+    rt.update(|host, _| {
+        host.bodies.insert(open, Some(long.clone()));
+        host.bodies.insert(other, Some(long));
+    });
+    settle(&mut rt);
+    let top = |rt: &Runtime<Host>| rt.presented("reader-subject").map(|([_, y, _, _], _)| y).unwrap();
+    let at_top = top(&rt);
+
+    let ([x, y, w, h], _) = rt.presented(&page_key(open)).unwrap();
+    rt.wheel(x + w / 2.0, y + h / 2.0, -600.0);
+    settle(&mut rt);
+    assert!(top(&rt) < at_top - 100.0, "scrolled down the long message");
+
+    rt.update(|host, _| {
+        host.reader.leave();
+        host.selected = Some(other);
+    });
+    settle(&mut rt);
+    assert_eq!(top(&rt), at_top, "the next message opens at its top");
+}
+
+#[test]
+fn a_message_gone_from_the_store_while_open_says_so() {
+    let (mut rt, open, _) = design();
+    rt.update(|host, _| {
+        host.store.apply(&MailIntent::one(Action::DeleteForever, open)).unwrap();
+    });
+    settle(&mut rt);
+    let shown = texts(&rt);
+    assert!(shown.iter().any(|text| text == "Message unavailable"), "{shown:?}");
+    assert!(rt.find("reader-subject").is_none());
+    assert!(rt.find("reader-archive").is_none(), "nothing to act on");
+}
+
+#[test]
+fn the_subject_carries_the_open_messages_flag() {
+    let (mut rt, open, _) = design();
+    assert!(rt.find("reader-flagged").is_none());
+    rt.update(|host, _| {
+        host.store.apply(&MailIntent::one(Action::Flag(true), open)).unwrap();
+    });
+    settle(&mut rt);
+    assert!(rt.find("reader-flagged").is_some());
+}

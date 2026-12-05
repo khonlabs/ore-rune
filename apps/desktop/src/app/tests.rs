@@ -162,7 +162,12 @@ fn a_link_in_a_message_opens_in_the_browser() {
     let (mut rt, woken) = demo_window(Arc::default());
     let newest = rows(&rt.state)[0];
     click(&mut rt, &woken, &format!("message-{}", newest.0));
-    rt.click("https://design.ore.example/reader/round-2");
+    let link = "https://design.ore.example/reader/round-2";
+    // At the end of the message, below the fold: scrolled to first, as the person would.
+    let ([x, y, w, h], _) = rt.presented(&format!("reader-{}", newest.0)).unwrap();
+    rt.wheel(x + w / 2.0, y + h / 2.0, -h);
+    rt.frame(1.0);
+    rt.click(link);
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.take_url_requests(), ["https://design.ore.example/reader/round-2"]);
     assert!(told(&rt).is_empty());

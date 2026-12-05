@@ -26,6 +26,36 @@ impl Address {
     pub fn is(&self, email: &str) -> bool {
         same_email(&self.email, email)
     }
+
+    /// Up to two letters that stand for them where their name doesn't fit, as on an avatar: the
+    /// first letters of their name's first and last words ("Ploy Srisuk": "PS"), or, without a
+    /// name, of the address's words before the `@` ("mika.lindqvist@…": "ML", "billing@…":
+    /// "B"). Capitals where the script has them; empty when there is nothing to take one from.
+    pub fn initials(&self) -> String {
+        let named = initials(self.name.split_whitespace());
+        if !named.is_empty() {
+            return named;
+        }
+        let local = self.email.rsplit_once('@').map_or(self.email.as_str(), |(local, _)| local);
+        // What follows a `+` tags the address, and is no part of whose it is.
+        let local = local.split('+').next().unwrap_or_default();
+        initials(local.split(['.', '_', '-']))
+    }
+}
+
+/// The first letters of the first and last of `words` that have one.
+fn initials<'a>(words: impl Iterator<Item = &'a str>) -> String {
+    let mut letters = words.filter_map(first_letter);
+    let first = letters.next();
+    let last = letters.last();
+    first.into_iter().chain(last).flat_map(char::to_uppercase).collect()
+}
+
+/// The letter a word starts with to a reader: past quotes, brackets and emoji, and past the
+/// vowels Thai and Lao write before the consonant they follow ("เมษา" starts with "ม").
+fn first_letter(word: &str) -> Option<char> {
+    const LEADING_VOWELS: [std::ops::RangeInclusive<char>; 2] = ['\u{0E40}'..='\u{0E44}', '\u{0EC0}'..='\u{0EC4}'];
+    word.chars().find(|c| c.is_alphanumeric() && !LEADING_VOWELS.iter().any(|vowels| vowels.contains(c)))
 }
 
 /// Whether two addresses name the same mailbox. Domains are case-insensitive, and in practice so is
