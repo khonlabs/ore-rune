@@ -1,0 +1,12 @@
+//! Ore's design system, the bottom UI layer every feature builds on. It knows nothing about
+//! mail: features turn domain values into the plain strings and flags these widgets take.
+
+#![forbid(unsafe_code)]
+
+pub mod format;
+pub mod icons;
+pub mod space;
+mod theme;
+pub mod widgets;
+
+pub use theme::{Scheme, Theme};

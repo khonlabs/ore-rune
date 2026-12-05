@@ -1,0 +1,33 @@
+//! Ore's desktop app: the composition root. It owns the app state, implements each feature's host
+//! trait over it, and lays the features out in the window shell. Features never see each other;
+//! they meet only here.
+
+#![forbid(unsafe_code)]
+
+mod app;
+mod hosts;
+mod shell;
+
+use rune::{AppSpec, Chrome};
+
+pub use app::App;
+
+/// The window's opening size and the smallest it resizes to, in points.
+const SIZE: (f32, f32) = (1200.0, 760.0);
+const MIN_SIZE: (f32, f32) = (720.0, 480.0);
+
+/// Opens Ore's main window and runs until it closes.
+pub fn run() {
+    // Start the GPU device and shaders while the event loop and window come up.
+    rune::prewarm_gpu();
+    // Content runs under the title bar; the traffic lights sit centred on the in-panel toolbar.
+    let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
+    rune::App::new(AppSpec {
+        min_size: Some(MIN_SIZE),
+        scenes: app::SCENES,
+        on_key: Some(shell::on_key),
+        ..AppSpec::new("Ore", SIZE, App::new, shell::view)
+    })
+    .chrome(chrome)
+    .run();
+}

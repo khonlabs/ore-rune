@@ -1,0 +1,11 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+disallowed-methods = [
+  { path = "std::env::var", reason = "use rune::env::var" },
+  { path = "std::time::SystemTime::now", reason = "use rune::time::system_now (wasm and headless clocks)" },
+  { path = "std::time::Instant::now", reason = "use rune::time::now (wasm and headless clocks)" },
+  { path = "jiff::Timestamp::now", reason = "convert rune::time::system_now() instead, so every clock read goes through Rune" },
+  { path = "jiff::Zoned::now", reason = "convert rune::time::system_now() instead, so every clock read goes through Rune" },
+]

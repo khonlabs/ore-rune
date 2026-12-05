@@ -1,0 +1,15 @@
+[package]
+name = "ore-ui"
+description = "Ore's design system on Rune: theme, spacing grid, icons, formatting and shared widgets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+
+[lints]
+workspace = true

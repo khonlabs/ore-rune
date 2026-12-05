@@ -1,0 +1,33 @@
+# Ore (Rune)
+
+Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/anomalyco/rune). Layout follows
+[`opencode-rune`](https://github.com/anomalyco/opencode-rune). Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before adding code.
+
+## Layout
+
+- `apps/desktop` (`ore-desktop`): composition root. `App` state, host-trait impls (`hosts.rs`), window shell (`shell/`).
+- `features/<id>` (`ore-feature-<id>`): one capability each; a `<Name>Host` trait plus `view`. No feature depends on another.
+- `crates/ore-core`: headless mail domain. No Rune, no UI, no I/O.
+- `crates/ore-ui`: design system on rune-kit (theme, 8 pt grid, icons, formatting, widgets). Knows nothing about mail.
+
+## Commands
+
+- `cargo run` — opens Ore.
+- `cargo test --workspace` — domain, formatting and headless UI tests.
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `scripts/arch-check.sh` — layer, pin, naming, unsafe and file-size rules.
+- Headless look: `cargo build && target/debug/ore --snap out.png --scene reading --theme dark --settle`
+  (`--list-scenes`, `--tree tree.json`). Check UI changes this way before calling them done.
+- `rune dev` — live patching / watch-and-restart (`rune.toml`).
+
+## Rules
+
+- Rune is pinned to one `dev` rev in the root `Cargo.toml`; every `anomalyco/rune` line and patch shares it. Members use `*.workspace = true`.
+- UI sends `MailIntent`s; only `MailStore` changes mail. Behaviour keys off `MailboxRole`, never mailbox names.
+- Behaviour with modes or phases is an explicit state machine: one `enum State` whose variants carry only valid data, and `step(&mut State, Event) -> Effects` returning effects for the caller to run. No clusters of `bool`/`Option`/timestamps encoding a mode.
+- Spacing comes from `ore_ui::space` (8 pt grid, 4 pt half step); colours from the `Scheme` (`kit.c.*`, `signal` for unread and flags only).
+- No file I/O, network or blocking work on the UI thread. Start slow work in `on_ready`; `poll` returns true only when visible state changed.
+- Read the clock through `rune::time` (`ore_ui::format::now()`), never `SystemTime::now` / `Instant::now` (clippy denies them).
+- Virtual-row handlers find their item by id, never by row index.
+- Tests live in a sibling `tests.rs`. Core logic gets unit tests; UI gets headless `rune::Runtime` tests driven by element keys.
+- Keep `.rs` files under 800 lines; split by capability, not by size alone.

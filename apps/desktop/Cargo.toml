@@ -1,0 +1,33 @@
+[package]
+name = "ore-desktop"
+description = "Ore, the native desktop mail client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "ore"
+
+[lib]
+name = "ore_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ore"
+path = "src/main.rs"
+test = false
+
+[features]
+# `rune dev` live function-body patching.
+hot = ["rune/hot"]
+
+[dependencies]
+ore-core.workspace = true
+ore-feature-message-list.workspace = true
+ore-feature-reader.workspace = true
+ore-feature-sidebar.workspace = true
+ore-ui.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+
+[lints]
+workspace = true
