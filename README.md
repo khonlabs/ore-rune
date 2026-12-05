@@ -68,11 +68,12 @@ Thai included, and each result shows where its body has them.
 | ⇧I / ⇧U | Mark as read / unread |
 | s | Flag / unflag |
 | v | Move to… |
-| ⌘Z | Undo the last change |
+| ⌘Z | Undo the last change, then the one before it |
 | /, ⌘F | Search |
 | Return, in the search field | Go to the results, opening the first |
 | Escape, in the search field | Empty the field, then leave it |
 | ⇧⌘B | Show / hide the sidebar |
 
-The single keys act on the open message, as Gmail's do. On a keyboard that types another script, Thai say, they are
-the keys a US keyboard has in their place. On Windows and Linux, Ctrl stands in for ⌘.
+The single keys act on the open message, as Gmail's do. Filing a message says so at the foot of the window, with Undo.
+On a keyboard that types another script, Thai say, they are the keys a US keyboard has in their place. On Windows and
+Linux, Ctrl stands in for ⌘.

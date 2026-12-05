@@ -11,7 +11,7 @@ use rune::{Env, Key, Mods, Runtime};
 use super::*;
 use crate::app::fake_web::FakeWeb;
 use crate::shell;
-use crate::testing::{click, command, demo, demo_window, press, reading, rows, settle, texts, typing, window};
+use crate::testing::{click, command, demo, demo_window, press, reading, rows, settle, texts, told, typing, window};
 
 fn role(rt: &Runtime<App>, key: &str) -> Option<&'static str> {
     rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key)).map(|element| element.role)
@@ -56,7 +56,6 @@ fn a_change_that_keeps_the_message_listed_keeps_it_open() {
     // Archiving takes the Inbox label off; the message stays under Design.
     app.perform(MailIntent::one(Action::Archive, first));
     assert_eq!(app.selection.message, Some(first));
-    assert_eq!(app.notice, None);
 }
 
 #[test]
@@ -64,10 +63,10 @@ fn undo_brings_the_message_back_and_opens_it() {
     let (mut app, first) = reading(Scope::AllInboxes);
     app.perform(MailIntent::one(Action::Trash, first));
     assert!(!rows(&app).contains(&first));
-    assert!(app.undo());
+    assert!(app.undo(0.0));
     assert_eq!(rows(&app)[0], first);
     assert_eq!(app.selection.message, Some(first));
-    assert!(!app.undo(), "there is nothing left to take back");
+    assert!(!app.undo(0.0), "there is nothing left to take back");
 }
 
 #[test]
@@ -76,7 +75,7 @@ fn undo_takes_back_the_move_not_the_reading_that_followed() {
     let below = rows(&app)[1];
     app.perform(MailIntent::one(Action::Archive, first));
     assert_eq!(app.selection.message, Some(below));
-    assert!(app.undo());
+    assert!(app.undo(0.0));
     assert!(rows(&app).contains(&first));
     assert_eq!(app.selection.message, Some(first));
     assert!(app.store.message(below).unwrap().is_read(), "it was read, and stays read");
@@ -88,20 +87,27 @@ fn what_the_reader_asks_about_the_open_message_ends_when_another_opens() {
     app.perform(MailIntent::one(Action::Archive, first));
     assert!(reader::ask(&mut app, reader::Command::MoveTo));
     // ⌘Z, say, brings the archived message back and opens it.
-    assert!(app.undo());
+    assert!(app.undo(0.0));
     assert_eq!(app.selection.message, Some(first));
     assert!(!app.reader.is_asking(), "the menu was about the other message");
 }
 
 #[test]
-fn a_failed_intent_leaves_a_notice_instead_of_changing_anything() {
-    let mut app = demo();
-    let revision = app.store.revision();
-    app.perform(MailIntent::one(Action::Flag(true), MessageId(404)));
-    assert!(app.notice.as_deref().is_some_and(|n| n.contains("404")));
-    assert_eq!(app.store.revision(), revision);
-    app.dismiss_notice();
-    assert_eq!(app.notice, None);
+fn a_failed_intent_says_why_until_the_person_closes_it_and_changes_nothing() {
+    let (mut rt, woken) = demo_window(Arc::default());
+    let revision = rt.state.store.revision();
+    rt.update(|app, _| app.perform(MailIntent::one(Action::Flag(true), MessageId(404))));
+    rt.frame(1.0 / 60.0);
+    let [(id, why)] = &told(&rt)[..] else { panic!("one notice: {:?}", told(&rt)) };
+    assert!(why.contains("404"), "{why}");
+    assert_eq!(role(&rt, &format!("notice-{id}")), Some("alert"));
+    assert_eq!(rt.state.store.revision(), revision);
+
+    rt.frame(600.0);
+    assert_eq!(told(&rt).len(), 1, "it waits for the person");
+    click(&mut rt, &woken, &format!("notice-{id}-close"));
+    assert!(told(&rt).is_empty());
+    assert!(rt.find(&format!("notice-{id}")).is_none());
 }
 
 #[test]
@@ -159,7 +165,7 @@ fn a_link_in_a_message_opens_in_the_browser() {
     rt.click("https://design.ore.example/reader/round-2");
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.take_url_requests(), ["https://design.ore.example/reader/round-2"]);
-    assert_eq!(rt.state.notice, None);
+    assert!(told(&rt).is_empty());
 }
 
 #[test]

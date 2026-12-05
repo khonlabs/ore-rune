@@ -29,7 +29,7 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if is_undo(ev) {
-        return s.undo();
+        return s.undo(tx.clock());
     }
     if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
         return false;

@@ -30,10 +30,13 @@ ore-rune/
 │           │               ตัด excerpt, ปิดตอน quit
 │           ├── app/mail    state machine ของ `Mail` (Opening → Open | Unopened → ConfirmingStartOver …)
 │           ├── app/bodies  Document + รูปของเมลที่ reader แสดง (ขอ body จาก disk, decode รูป, fetch รูปจากเว็บ)
+│           ├── app/history History: การเปลี่ยนที่ undo ได้ (ใหม่สุดท้าย, เก็บ 100) ระบุด้วย `ChangeId`
+│           ├── app/notices Notices: บอกว่าการเปลี่ยนทำอะไร (+ Undo) และอะไรผิดพลาด จับเวลาด้วย rune-kit `ToastStack`
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost for App
 │           ├── shell/      view.rs (SplitView: sidebar | list | reader) · keys.rs (คีย์ทั้งหน้าต่าง: ⌘F, ⌘Z, ↑/↓, คีย์เดี่ยว)
-│           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · unopened.rs (หน้าเปิดเมลไม่ได้)
+│           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · notices.rs (แถบ notice ใต้ content)
+│           │               · unopened.rs (หน้าเปิดเมลไม่ได้)
 │           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
 │   ├── sidebar/            ore-feature-sidebar: unified scopes + mailbox ต่อ account + unread badge
@@ -210,6 +213,9 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 - **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫ = Trash) — `shell/keys` อ่านด้วย `latin::shortcut_char`: layout ที่พิมพ์ตัวละติน
   ใช้ตัวที่พิมพ์ (E ของ Dvorak คือ E), layout อื่นเช่นไทยใช้ตัวของ US keyboard ที่ตำแหน่งนั้น (`tx.physical_key()`) — ตัดสิน
   ต่อ layout ด้วย `tx.key_base()` ไม่ใช่ต่อตัวอักษร: Shift-1 บนไทยพิมพ์ "+" แต่คือ "!"
+- **คลิกไม่เอาโฟกัส** — `shell::view` เรียก `cx.keyboard_focus_only()`: ปุ่มที่คลิกไม่รับ keyboard focus (แบบ AppKit)
+  คีย์เดี่ยวและ ⌘Z หลังคลิกจึงยังเป็นของหน้าต่าง และปุ่มที่หายไปพร้อมสิ่งที่มันทำ (Trash, Undo บน notice) ไม่ทิ้งโฟกัสให้ตกไป
+  ที่ช่องค้นหา; text field และ list ยังรับโฟกัสเมื่อคลิก
 
 ## Feature pattern
 
@@ -245,10 +251,12 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme) -> El   // generic เฉ
 - สิ่งที่ต้องรวมจากหลาย list (All Inboxes, All Mail) คำนวณครั้งเดียวต่อ `MailStore::revision()` ผ่าน `rune::Derived`
   (`message_list::rows`) ไม่ใช่ทุกแถว
 
-**เขียน:** ปุ่ม/คีย์ → `MailIntent` → `ReaderHost::apply` → `App::perform` → `MailStore::apply` → `Undo`
+**เขียน:** ปุ่ม/คีย์ → `MailIntent` → `ReaderHost::apply` → `App::perform` → `MailStore::apply` → `Undo` → `History`
 - `perform` ดูแล selection: ถ้าเมลที่เปิดอยู่ออกจาก list ที่เปิด (archive) จะเปิดเมลที่เลื่อนขึ้นมาแทนที่แถวนั้น
-- `Undo` ล่าสุดเก็บไว้ให้ ⌘Z; การ mark read เพราะเปิดอ่านไม่นับเป็นการกระทำที่ต้อง undo
-- error จาก store ไม่ panic: กลายเป็น `App::notice` แสดงแถบล่างจน dismiss
+- การเปลี่ยนทุกครั้งที่ undo ได้เข้า `History` (การ mark read เพราะเปิดอ่านไม่นับ); ⌘Z เอาอันใหม่สุดคืน, ปุ่ม Undo บน
+  notice เอาคืนเฉพาะการเปลี่ยนที่ notice นั้นบอก (`ChangeId`) แม้มีการเปลี่ยนอื่นตามมา — ปลอดภัยเพราะ `MailStore::undo`
+  คืนเฉพาะส่วนที่ยังเป็นอย่างที่การเปลี่ยนนั้นทิ้งไว้ (mailbox และ flag ทีละตัว) จึงไม่ทับการเปลี่ยนที่ใหม่กว่า
+- error จาก store และจาก disk/ลิงก์ไม่ panic: กลายเป็น notice ปัญหา (`Notice::Problem`) อยู่จนผู้ใช้ปิด
 
 **บันทึก:** `MailStore` จด journal → `App::poll` ส่ง `take_changes()` ให้ disk thread ทุก frame ที่มีการเปลี่ยน
 (write-behind) → `App::close` ตอน quit/close เขียนที่เหลือ
@@ -259,6 +267,18 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme) -> El   // generic เฉ
 
 **ต่อไป (providers):** sync worker นอก UI thread (`rune::task::serve`) → `ChangeSet` → `MailStore::apply` →
 wake `poll` → view. เริ่มงานช้า (network, index) ใน `on_ready` หลัง frame แรกเสมอ
+
+## Notices (`app/notices`, `shell/notices`)
+
+- **สองชนิด** — `Changed { what, change }` ("Archived", "Moved to Japan 2027" จาก `what_changed` เฉพาะ action ที่ย้ายเมล
+  — read/flag เห็นอยู่แล้วที่แถว) ปิดเองหลัง 8 วินาที; `Problem(why)` อยู่จนปิด (role `alert`); ชนิดละอันเดียว อันใหม่แทนที่
+- **เวลา** — rune-kit `ToastStack` (key = ชนิด): หยุดเดินขณะ pointer อยู่บน notice หรือหน้าต่างถูกซ่อน
+  (`tx.window_visible()`), เดินต่อจากที่เหลือ; `App::poll` ปลุกหน้าต่างด้วย `tx.wake_at_key` ตอน `next_due` (ไม่มีก็ยกเลิก)
+- **พูดได้ทุกที่** — `Notices::say` เก็บไว้ แล้ว `poll` (ซึ่ง rune เรียกหลังทุก handler ก่อนวาด) แสดงด้วยนาฬิกาของ frame นั้น
+  โค้ดที่ไม่มี `Tx` (เช่น error ใน `open_message`) จึงบอกได้โดยไม่ต้องลากนาฬิกาผ่านทุกชั้น
+- **เอาคืน** — การเปลี่ยนที่ถูก undo (⌘Z หรือปุ่ม) ปิด notice ของมันด้วย (`withdraw`) แม้ยังไม่ทันแสดง; ปุ่ม Undo บอกคีย์
+  (`mod+z`: ⌘Z / Ctrl+Z) เฉพาะเมื่อการเปลี่ยนนั้นเป็นอันใหม่สุด เพราะคีย์เอาคืนอันใหม่สุดเสมอ
+- **วาง** — ลอยกลางล่างของ content pane (layer ใน `main` ไม่ใช่ทั้งหน้าต่าง) ใต้ dialog; มีแต่ตัว notice ที่รับ pointer
 
 ## Design system (`ore-ui`)
 

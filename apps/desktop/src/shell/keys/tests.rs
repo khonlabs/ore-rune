@@ -4,7 +4,7 @@ use ore_core::{MailboxId, MessageId, Scope, fixture};
 use rune::{Key, KeyEvent, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
 
 use crate::app::App;
-use crate::testing::{click, command, press, reading, settle, texts, type_key, typing, window};
+use crate::testing::{click, command, press, reading, rows, settle, texts, type_key, typing, window};
 
 /// Ore with the first message of the personal Inbox open.
 fn reading_inbox() -> (Runtime<App>, mpsc::Receiver<()>, MessageId) {
@@ -119,4 +119,18 @@ fn slash_goes_to_search_where_keys_are_words() {
     press(&mut rt, Key::Backspace, Mods::default());
     settle(&mut rt, &woken);
     assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX), "neither archives nor trashes");
+}
+
+#[test]
+fn a_clicked_button_leaves_the_keys_to_the_window_even_once_it_is_gone() {
+    let (app, open) = reading(Scope::Mailbox(fixture::WORK_SPAM));
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    assert_eq!(rows(&rt.state), [open], "the only message there");
+    click(&mut rt, &woken, "reader-trash");
+    assert_eq!(rt.state.selection.message, None);
+    assert!(rt.find("reader-trash").is_none(), "the button went with the message");
+    assert!(!typing(&mut rt), "the search field didn't take the keys");
+    press(&mut rt, Key::Command('z'), command());
+    assert!(filed_in(&rt, open, fixture::WORK_SPAM));
 }

@@ -2,7 +2,9 @@ mod bodies;
 mod disk;
 #[cfg(test)]
 pub(crate) mod fake_web;
+mod history;
 mod mail;
+mod notices;
 mod wake;
 
 use std::path::PathBuf;
@@ -15,13 +17,15 @@ use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest,
 use ore_feature_reader::{self as reader, Reader};
 use ore_net::{Fetch, Web};
 use ore_ui::{Theme, format};
-use rune::{OpenUrlError, Tx, Waker};
+use rune::{OpenUrlError, Tx, WakeKey, Waker};
 use rune_kit::shell::PaneState;
 
 pub(crate) use bodies::Bodies;
 use disk::{Disk, Done, Source};
+pub(crate) use history::{ChangeId, History};
 use mail::MailEffect;
 pub(crate) use mail::{Mail, MailEvent, Unopened};
+pub(crate) use notices::{Notice, Notices};
 use wake::Wake;
 
 /// Ore's id among the system's apps: where its files are kept is named after it.
@@ -29,6 +33,9 @@ const APP_ID: &str = "com.khonlabs.ore";
 
 /// The file in Ore's data folder that holds the person's mail.
 const MAIL_FILE: &str = "Mail.sqlite";
+
+/// The wake that closes a notice once its time is up.
+const NOTICE_DUE: WakeKey = WakeKey::new(1);
 
 /// The window's state. Features reach it only through their host traits (`hosts.rs`).
 pub struct App {
@@ -46,10 +53,10 @@ pub struct App {
     pub(crate) reader: Reader,
     /// The bodies the reader shows, read and with their pictures.
     pub(crate) bodies: Bodies,
-    /// What takes back the last change the person made, until they make another.
-    pub(crate) undo: Option<Undo>,
-    /// The last thing that went wrong, shown until the person dismisses it.
-    pub(crate) notice: Option<String>,
+    /// The changes the person made, to take back.
+    pub(crate) history: History,
+    /// What a change did and what went wrong, over the foot of the window.
+    pub(crate) notices: Notices,
     pub(crate) sidebar: PaneState,
     /// The message list's share of the space beside the sidebar; the reader takes the rest.
     pub(crate) list_ratio: f32,
@@ -91,6 +98,14 @@ pub(crate) const SCENES: &[Scene] = &[
     ("move-to", |s: &mut App| {
         scene_reading(s, fixture::PERSONAL_INBOX);
         reader::ask(s, reader::Command::MoveTo);
+    }),
+    // What went wrong, and what a change did with the way to take it back.
+    ("notices", |s: &mut App| {
+        s.tell("Couldn’t save your changes: disk full. Ore tries again with the next one.".to_owned());
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        if let Some(open) = s.selection.message {
+            s.perform(MailIntent::one(Action::Archive, open));
+        }
     }),
     // The question before a message in Trash is deleted for good.
     ("delete-forever", |s: &mut App| {
@@ -149,8 +164,8 @@ impl App {
             selection: Selection { scope: Scope::AllInboxes, message: None },
             message_list: MessageList::default(),
             reader: Reader::default(),
-            undo: None,
-            notice: None,
+            history: History::default(),
+            notices: Notices::default(),
             sidebar: PaneState::new(240.0).range(184.0, 360.0),
             list_ratio: 0.4,
         }
@@ -161,14 +176,20 @@ impl App {
         self.wake.set(waker);
     }
 
-    /// Takes in what work on other threads finished, saves what changed, and starts what the
-    /// window now needs. True when what it shows changed.
-    pub(crate) fn poll(&mut self, _: f64, _: &mut Tx) -> bool {
+    /// Takes in what work on other threads finished, saves what changed, starts what the window
+    /// now needs, and shows and closes notices by the clock, `now`. True when what it shows
+    /// changed.
+    pub(crate) fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let changed = self.take_disk();
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
         self.save_changes();
         message_list::refresh(self);
-        self.refresh_bodies() | changed
+        let told = self.notices.poll(now, tx.window_visible());
+        match self.notices.next_due() {
+            Some(due) => tx.wake_at_key(NOTICE_DUE, due),
+            None => tx.cancel_wake(NOTICE_DUE),
+        }
+        self.refresh_bodies() | changed | told
     }
 
     /// Sends what changed in the store since the last save to the disk. Whatever the disk is
@@ -211,6 +232,7 @@ impl App {
             changed |= match done {
                 Done::Loaded(store) => {
                     self.store.replace(*store);
+                    self.history.clear();
                     self.step_mail(MailEvent::Loaded);
                     true
                 }
@@ -223,27 +245,26 @@ impl App {
                     true
                 }
                 Done::SaveFailed(why) => {
-                    self.notice =
-                        Some(format!("Couldn’t save your changes: {why}. Ore tries again with the next one."));
-                    true
+                    self.tell(format!("Couldn’t save your changes: {why}. Ore tries again with the next one."));
+                    false
                 }
                 Done::Body(message, Ok(body)) => self.bodies.arrived(message, body),
                 Done::Body(message, Err(why)) => {
-                    self.notice = Some(format!("Couldn’t read the message: {why}."));
+                    self.tell(format!("Couldn’t read the message: {why}."));
                     self.bodies.arrived(message, None);
                     true
                 }
                 Done::Found(search, Ok(hits)) => message_list::found(self, search, hits),
                 // The search shows what it finds without the bodies.
                 Done::Found(search, Err(why)) => {
-                    self.notice = Some(format!("Couldn’t search the text of your mail: {why}."));
+                    self.tell(format!("Couldn’t search the text of your mail: {why}."));
                     message_list::found(self, search, BodyHits::default());
                     true
                 }
                 Done::Excerpts(request, Ok(cut)) => message_list::excerpts_cut(self, request, cut),
                 // The rows keep their previews.
                 Done::Excerpts(request, Err(why)) => {
-                    self.notice = Some(format!("Couldn’t show where your mail has the words: {why}."));
+                    self.tell(format!("Couldn’t show where your mail has the words: {why}."));
                     let previews = vec![None; request.messages().len()];
                     message_list::excerpts_cut(self, request, previews);
                     true
@@ -268,7 +289,7 @@ impl App {
     pub(crate) fn show_mail_file(&mut self, tx: &mut Tx) {
         let (Mail::Unopened(unopened) | Mail::ConfirmingStartOver(unopened)) = &self.mail else { return };
         if let Err(err) = tx.reveal_path(&unopened.path) {
-            self.notice = Some(format!("Couldn’t show the file: {err}."));
+            self.tell(format!("Couldn’t show the file: {err}."));
         }
     }
 
@@ -297,7 +318,7 @@ impl App {
             OpenUrlError::Failed(why) => why,
             other => other.to_string(),
         };
-        self.notice = Some(format!("Couldn’t open the link: {why}."));
+        self.tell(format!("Couldn’t open the link: {why}."));
     }
 
     /// Shows `scope`, ending any search: choosing a scope is going to it.
@@ -322,30 +343,51 @@ impl App {
         }
     }
 
-    /// Carries out `intent`, keeping what undoes it. When it takes the open message out of the
-    /// open list (archiving it), the message that slides into its row opens next, as in every
-    /// mail app.
+    /// Carries out `intent`, keeping what takes it back, and says what it did when that is not
+    /// plain where it happened: "Archived", with Undo. When it takes the open message out of the
+    /// open list, the message that slides into its row opens next, as in every mail app.
     pub(crate) fn perform(&mut self, intent: MailIntent) {
         let neighbour = self.selection.message.and_then(|m| message_list::neighbour(self, m));
-        match self.store.apply(&intent) {
-            Ok(undo) if !undo.is_empty() => self.undo = Some(undo),
-            Ok(_) => {}
+        let undo = match self.store.apply(&intent) {
+            Ok(undo) => undo,
             Err(err) => return self.report(err),
+        };
+        if !undo.is_empty() {
+            let what = notices::what_changed(&self.store, &intent.action, undo.messages().count());
+            let change = self.history.record(undo);
+            if let Some(what) = what {
+                self.notices.say(Notice::Changed { what, change });
+            }
         }
         self.follow_list(neighbour);
     }
 
-    /// Takes back the last change, if there is one to take back.
-    pub(crate) fn undo(&mut self) -> bool {
-        let Some(undo) = self.undo.take() else { return false };
-        self.store.undo(&undo);
+    /// Takes back the newest change, if one is left to take back: ⌘Z. `now` is the clock, for
+    /// the notice that reported the change to close.
+    pub(crate) fn undo(&mut self, now: f64) -> bool {
+        let Some((change, undo)) = self.history.take_latest() else { return false };
+        self.take_back(change, &undo, now);
+        true
+    }
+
+    /// Takes back `change`, which a notice reports, whatever came after it: the notice's Undo.
+    pub(crate) fn undo_change(&mut self, change: ChangeId, now: f64) {
+        match self.history.take(change) {
+            Some(undo) => self.take_back(change, &undo, now),
+            // Let go of long since: there is nothing left to take back.
+            None => self.notices.withdraw(change, now),
+        }
+    }
+
+    fn take_back(&mut self, change: ChangeId, undo: &Undo, now: f64) {
+        self.store.undo(undo);
+        self.notices.withdraw(change, now);
         // The message the change took away is back: it opens again where it was.
         if let Some(message) = undo.messages().next()
             && message_list::rows(self).contains(&message)
         {
             self.show(Some(message));
         }
-        true
     }
 
     /// Shows `message` in the reader, or none. Whatever the reader asked about the one it showed
@@ -357,8 +399,9 @@ impl App {
         }
     }
 
-    pub(crate) fn dismiss_notice(&mut self) {
-        self.notice = None;
+    /// Closes notice `id`: its close button. `now` is the clock.
+    pub(crate) fn dismiss_notice(&mut self, id: u64, now: f64) {
+        self.notices.dismiss(id, now);
     }
 
     /// After a change, closes the open message if it left the list, opening `neighbour` instead.
@@ -374,7 +417,12 @@ impl App {
     }
 
     fn report(&mut self, err: StoreError) {
-        self.notice = Some(format!("Couldn’t do that: {err}."));
+        self.tell(format!("Couldn’t do that: {err}."));
+    }
+
+    /// Tells the person what went wrong, until they close it.
+    fn tell(&mut self, problem: String) {
+        self.notices.say(Notice::Problem(problem));
     }
 }
 

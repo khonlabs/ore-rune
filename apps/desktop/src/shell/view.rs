@@ -3,12 +3,12 @@ use std::time::Duration;
 use ore_feature_message_list as message_list;
 use ore_feature_reader as reader;
 use ore_feature_sidebar as sidebar;
-use ore_ui::{Scheme, space, widgets};
-use rune::{Cx, El, Spring, col, el, row, text};
+use ore_ui::{space, widgets};
+use rune::{Cx, El, Spring, col, el};
+use rune_kit::ControlSize;
 use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitPane, SplitView, Toolbar};
-use rune_kit::{Button, ButtonVariant, ControlSize};
 
-use super::unopened;
+use super::{notices, unopened};
 use crate::App;
 use crate::app::Mail;
 
@@ -19,6 +19,10 @@ const READER_MIN: f32 = 360.0;
 /// Sidebar | message list | reader, in rune-kit's window shell. The toolbar carries the open
 /// mailbox's name and the reader's actions.
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
+    // A click presses a button without taking the keyboard, as AppKit's do: the window's keys
+    // (e, j, ⌘Z…) keep working after it, and a button that goes with what it did leaves no
+    // focus behind to fall into the search field. Fields and lists still take it.
+    cx.keyboard_focus_only();
     let scheme = s.theme.scheme(cx.system_dark());
     let k = &scheme.kit;
 
@@ -38,11 +42,13 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             unopened::page(unopened, k).key("mail-failed").role("alert")
         }
     };
-    let mut main =
-        col().key("main").w_full().h_full().min_h(0.0).child(col().w_full().grow(1.0).min_h(0.0).child(content));
-    if let Some(notice) = &s.notice {
-        main = main.child(notice_bar(notice, scheme));
-    }
+    let main = col()
+        .key("main")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(col().w_full().grow(1.0).min_h(0.0).child(content))
+        .children(notices::layer(s, scheme));
 
     let title = message_list::title(s);
     let toolbar = Toolbar::new().title(title).trailing(reader::actions(s, scheme));
@@ -79,27 +85,4 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     reader::overlays(s, scheme, &mut layer);
     unopened::dialog(s, scheme, &mut layer);
     rune_kit::root(window, layer)
-}
-
-/// One line along the bottom of the main pane saying what went wrong, until dismissed.
-fn notice_bar(message: &str, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
-    row()
-        .key("notice")
-        .w_full()
-        .px(space::MD)
-        .py(space::SM)
-        .gap(space::SM)
-        .center_y()
-        .fill(k.c.danger.bg)
-        .role("alert")
-        .child(text(message.to_owned()).font(k.ty.small).color(k.c.danger.fg).wrap().grow(1.0).shrink())
-        .child(
-            Button::new("Dismiss")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut App| s.dismiss_notice())
-                .build(k)
-                .key("notice-dismiss"),
-        )
 }
