@@ -42,14 +42,22 @@
 ย้ายไปอยู่กับ milestone ที่ใช้: reply/forward (ผู้รับ, References, quote ทุกบรรทัด) และ signature → M5 Composer;
 ความเสี่ยงของไฟล์แนบ → M5 Reader; ลิงก์ที่เขียนเป็นข้อความใน HTML → M3; แยกไฟล์แนบใหญ่ออกจากข้อความ (Graph) → M6
 
-## M3 — เนื้อหาเมล (HTML → Rune) ⬜
+## M3 — เนื้อหาเมล (HTML → Rune) ✅
 
-- [ ] HTML tokenizer + sanitizer (ไม่มี script, ไม่โหลด remote content โดยไม่ได้รับอนุญาต)
-- [ ] Renderer: ย่อหน้า, หัวข้อ, ตัวหนา/เอียง, ลิงก์, รายการ, blockquote, pre, ตาราง, รูป cid:
-- [ ] Remote content: อนุญาตทีละข้อความ, http → https
-- [ ] Link risk: ลิงก์ที่ข้อความกับปลายทางไม่ตรงกันถามก่อนเปิด
-- [ ] web address ที่เขียนเป็นข้อความใน HTML (ไม่ได้ทำเป็นลิงก์) เปิดได้เหมือนใน text part
-- [ ] body ที่ประกอบจากหลาย HTML part (`Layout::body` ต่อกันตามลำดับ) แสดงเป็นหน้าเดียว
+- [x] `Document` ใน `ore-core`: block + styled text + ลิงก์ (`Href` web/mail เท่านั้น) + ตาราง source ของรูป
+- [x] HTML → `Document` (`ore_mime::document`): tokenizer + CSS ที่จำเป็น, ไม่มี script/style/ของที่ซ่อน, linear ใน
+  ขนาด input, จำกัด nesting 16 / คอลัมน์ 12 / รูป 256 source; text part → `Document` (quote `>` เป็น blockquote)
+- [x] Renderer ใน reader: ย่อหน้า, หัวข้อ, หนา/เอียง/ขีดเส้นใต้/ขีดฆ่า/code, ลิงก์, รายการ (copy พร้อม marker),
+  blockquote, pre (เลื่อนแนวนอน), ตารางข้อมูล, รูป cid:/data:/เว็บ ตามขนาดที่หน้ากำหนด, select ได้ทั้งหน้า
+- [x] Remote content: อนุญาตทีละข้อความ (ปุ่ม Load Images), http → https, fetch ทีละไม่เกิน 4, HTTPS เท่านั้น,
+  ไม่เกิน 8 MB / 30 s, ไม่ส่ง cookie หรือ referrer (`crates/ore-net`)
+- [x] Link risk: ลิงก์ที่ข้อความกับปลายทางไม่ตรงกัน, มี user name, IDN, หรือ IP ตรง ๆ → dialog บอกปลายทางจริงก่อนเปิด
+- [x] web address ที่เขียนเป็นข้อความใน HTML (ไม่ได้ทำเป็นลิงก์) เปิดได้เหมือนใน text part
+- [x] body ที่ประกอบจากหลาย part (`Layout::body` ต่อกันตามลำดับ) แสดงเป็นหน้าเดียว
+- [x] อ่าน body ยาวบน worker (สั้นอ่านทันทีใน frame ที่เปิด), decode รูปบน image worker ภายใต้ขีดจำกัดขนาด
+
+ย้ายไปอยู่กับ milestone ที่ใช้: `mailto:` เปิดใน Composer ของ Ore (ตอนนี้ส่งให้ mail app ของระบบ) และค่าเริ่มต้นของ
+remote content (โหลดเสมอ / ไม่โหลดใน Junk) → M5 Composer และ Settings › Reading
 
 ## M4 — Persistence (`crates/ore-store`) ⬜
 
@@ -64,9 +72,9 @@
 - [ ] Reader: conversation cards (มีแล้ว: ยุบ/ขยายทีละข้อความ, ผู้รับ, ไฟล์แนบ), header เต็ม, เนื้อหา, attachments (save/open + เตือนไฟล์เสี่ยง: รันโค้ดได้, นามสกุลไม่ตรงชนิด, หน้าเว็บ), action bar, Move to…, หลายข้อความ
 - [ ] Notice + Undo (archive/trash/move), error ที่ dismiss ได้ (มีแล้ว: ⌘Z ย้อน intent ล่าสุด, notice แถบล่าง)
 - [ ] Search: ช่องค้น, scope bar (All Mail / mailbox นี้), highlight คำที่ match, More Results
-- [ ] Composer: To/Cc/Bcc + autocomplete, From (aliases), subject, rich text, signature, attachments, drafts, Undo Send, ถามก่อนปิด
+- [ ] Composer: เปิดจากลิงก์ `mailto:` ในเมล (`Prefill`), To/Cc/Bcc + autocomplete, From (aliases), subject, rich text, signature, attachments, drafts, Undo Send, ถามก่อนปิด
 - [ ] Reply / Reply All / Forward: ผู้รับ (รวมการ follow up เมลที่ตัวเองส่ง), From ตาม address ที่เมลถูกส่งถึง, References, quote ทุกบรรทัด, forward ทั้งฉบับพร้อมไฟล์แนบ
-- [ ] Settings: Theme, Reading, Sending (undo delay), Accounts, Notifications, Shortcuts
+- [ ] Settings: Theme, Reading (remote content: ถามทีละข้อความ / โหลดเสมอ, ไม่โหลดใน Junk เสมอ), Sending (undo delay), Accounts, Notifications, Shortcuts
 - [ ] Shortcuts: single-key (layout Ore / Gmail) ทำงานแม้ใช้ input source ไทย, ⌘ chords, เมนู
 - [ ] Notifications เมลใหม่ + actions, unread badge บน Dock, mailto: / default mail app
 

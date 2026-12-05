@@ -1,17 +1,26 @@
 //! The reader: the selected message's conversation, oldest first, and the actions on the
 //! selected message (archive or trash, read state, flag). Actions are [`MailIntent`]s handed to
 //! [`ReaderHost::apply`]; the reader never changes mail itself.
+//!
+//! A body shows as its [`Document`], which the app reads from it off the UI thread. Pictures on
+//! the web wait for the person to load them, a message at a time, and a link that could mislead
+//! about where it goes is shown to them before it opens.
 
 #![forbid(unsafe_code)]
 
+mod body;
 mod card;
+mod links;
 
 use std::collections::HashSet;
 
-use ore_core::{Action, MailIntent, MailStore, Message, MessageId};
+use ore_core::document::{Href, SourceId};
+use ore_core::{Action, Document, MailIntent, MailStore, Message, MessageId};
 use ore_ui::{Scheme, icons, space, widgets};
-use rune::{El, Icon, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, Icon, Image, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
+
+pub use links::LinkCheck;
 
 /// What the reader needs from the app that embeds it.
 pub trait ReaderHost: 'static {
@@ -20,15 +29,53 @@ pub trait ReaderHost: 'static {
     fn apply(&mut self, intent: MailIntent, tx: &mut Tx);
     fn reader(&self) -> &Reader;
     fn reader_mut(&mut self) -> &mut Reader;
+    /// What `message`'s body shows, once read from it; `None` until then (its preview stands in)
+    /// and while the message has no body.
+    fn document(&self, message: MessageId) -> Option<&Document>;
+    /// How far picture `source` of `message`'s document has come.
+    fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_>;
+    /// Opens `href`, a link the person chose to follow.
+    fn open_link(&mut self, href: &Href, tx: &mut Tx);
 }
 
-/// The reader's own state: the messages of a conversation the person opened up or closed.
+/// How far one of a message's pictures has come.
+#[derive(Clone, Copy, Debug)]
+pub enum Picture<'a> {
+    /// Its bytes are on their way, or wait for the person to load pictures from the web.
+    Pending,
+    /// Its bytes are here: decoded, or decoding.
+    Loaded(&'a Image),
+    /// It can't be shown: the message lacks it, or it couldn't be fetched.
+    Unavailable,
+}
+
+/// The reader's own state.
 #[derive(Clone, Debug, Default)]
 pub struct Reader {
+    /// The messages of a conversation the person opened up or closed.
     toggled: HashSet<MessageId>,
+    /// The messages whose pictures on the web the person chose to load.
+    remote_images: HashSet<MessageId>,
+    /// A link held until the person says whether to open it.
+    link_check: Option<LinkCheck>,
 }
 
 impl Reader {
+    /// Whether `message`'s pictures on the web load: only once the person asks, since loading
+    /// them tells the sender when and where the message is read.
+    pub fn loads_remote_images(&self, message: MessageId) -> bool {
+        self.remote_images.contains(&message)
+    }
+
+    /// The link waiting for the person's word, if one is.
+    pub fn link_check(&self) -> Option<&LinkCheck> {
+        self.link_check.as_ref()
+    }
+
+    fn load_remote_images(&mut self, message: MessageId) {
+        self.remote_images.insert(message);
+    }
+
     /// Whether `message` shows in full. The selected message always does; others open when unread
     /// and closed when read, until the person turns them the other way.
     fn shows_in_full(&self, message: &Message, selected: MessageId) -> bool {
@@ -40,6 +87,19 @@ impl Reader {
             self.toggled.insert(message);
         }
     }
+}
+
+/// The messages the reader shows in full, whose bodies the app reads into documents: the open
+/// conversation's messages that are opened up, oldest first.
+pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
+    let Some(selected) = host.selected_message() else { return Vec::new() };
+    let store = host.store();
+    store
+        .conversation(selected)
+        .iter()
+        .filter(|&&id| store.message(id).is_some_and(|message| host.reader().shows_in_full(message, selected)))
+        .copied()
+        .collect()
 }
 
 pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
@@ -70,7 +130,7 @@ pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
             messages = messages.child(el().w_full().h(1.0).fill(c.border_muted));
         }
         let card = if host.reader().shows_in_full(message, selected.id) {
-            card::full::<H>(message, store.body(message.id), message.id != selected.id, scheme)
+            card::full(host, message, message.id != selected.id, scheme)
         } else {
             card::summary::<H>(message, scheme)
         };
@@ -84,6 +144,12 @@ pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .child(col().w_full().padding(space::LG).gap(space::MD).child(header).child(messages))
+}
+
+/// What the reader lays over the window: the question whether to open a link that could mislead.
+/// The app mounts them above everything else.
+pub fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
+    links::dialog(host, scheme, layer);
 }
 
 /// The toolbar's buttons for the selected message; nothing when no message is selected. Mail
@@ -133,3 +199,6 @@ fn action<H: ReaderHost>(k: &Kit, key: &str, glyph: &'static Icon, label: &str, 
 fn selected<H: ReaderHost>(host: &H) -> Option<&Message> {
     host.selected_message().and_then(|id| host.store().message(id))
 }
+
+#[cfg(test)]
+mod tests;

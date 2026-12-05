@@ -76,6 +76,20 @@ fn knows_where_a_link_goes() {
 }
 
 #[test]
+fn finds_the_host_as_the_address_writes_it() {
+    let host_of = |raw: &str| {
+        let link = href(raw);
+        link.host_range().map(|range| link.as_str()[range].to_owned())
+    };
+    assert_eq!(host_of("https://prize-claims.example/win?id=1").as_deref(), Some("prize-claims.example"));
+    assert_eq!(host_of("https://bank.example:pw@203.0.113.7:8443/").as_deref(), Some("203.0.113.7"));
+    assert_eq!(host_of("http://[2001:db8::1]:80/").as_deref(), Some("[2001:db8::1]"));
+    assert_eq!(host_of("https://Example.COM.").as_deref(), Some("Example.COM."));
+    assert_eq!(host_of("https:\\\\evil.example\\x").as_deref(), Some("evil.example"));
+    assert_eq!(host_of("mailto:a@x.com"), None);
+}
+
+#[test]
 fn classifies_misleading_destinations() {
     let cases: [(&str, Vec<LinkRisk>); 12] = [
         (

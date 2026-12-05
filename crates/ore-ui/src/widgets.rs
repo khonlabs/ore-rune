@@ -1,7 +1,7 @@
 //! Small pieces every feature draws the same way.
 
 use rune::{Color, El, col, el, text};
-use rune_kit::Kit;
+use rune_kit::{DialogMetrics, Kit};
 
 use crate::space;
 
@@ -25,4 +25,11 @@ pub fn unread_dot(signal: Color) -> El {
 /// A dot's room when the row is read, so every row's text starts at the same edge.
 pub fn dot_space() -> El {
     el().size(space::SM, space::SM)
+}
+
+/// A dialog's content, inset to line up with its title and its buttons. A rune-kit `Dialog`
+/// pads its header and footer by its metrics but leaves its body to what goes in it.
+pub fn dialog_body(k: &Kit, content: El) -> El {
+    let inset = k.metrics.dialog.unwrap_or_else(|| DialogMetrics::kit(k)).padding;
+    content.w_full().px(inset).pb(inset)
 }

@@ -1,5 +1,7 @@
 //! Where a link in a message goes, and what about it could mislead the person who presses it.
 
+use std::ops::Range;
+
 /// The longest link kept, in bytes: as long as the system will open.
 const MAX_LEN: usize = 8192;
 
@@ -43,7 +45,7 @@ impl Href {
         };
         let href = Self(link);
         let complete = match destination {
-            Destination::Web => href.authority().is_some_and(|authority| !host_of(authority).is_empty()),
+            Destination::Web => href.host_range().is_some_and(|host| !host.is_empty()),
             Destination::Mail => true,
         };
         (complete && href.0.len() <= MAX_LEN).then_some(href)
@@ -73,16 +75,31 @@ impl Href {
     /// The host a web address goes to, as a browser compares it: lowercased, without the
     /// brackets of an IPv6 address or the dot that can end a name. `None` for a mail link.
     pub fn host(&self) -> Option<String> {
-        let host = host_of(self.authority()?);
+        let host = &self.0[self.host_range()?];
         let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
         Some(host.trim_end_matches('.').to_lowercase())
+    }
+
+    /// Where the host sits in the address as written, the part an address bar sets apart from
+    /// the rest: after any user name and password, before any port. `None` for a mail link.
+    pub fn host_range(&self) -> Option<Range<usize>> {
+        let authority = self.authority_range()?;
+        let written = &self.0[authority.clone()];
+        let start = authority.start + written.rfind('@').map_or(0, |at| at + 1);
+        let host = &self.0[start..authority.end];
+        let len = if host.starts_with('[') {
+            host.find(']').map_or(host.len(), |end| end + 1)
+        } else {
+            host.find(':').unwrap_or(host.len())
+        };
+        Some(start..start + len)
     }
 
     /// What could mislead about where this link goes, in a fixed order; empty for an ordinary
     /// link. `shown` is how each link to it in the message reads. A mail link only ever starts
     /// a message the person sees before sending, so it is never a risk.
     pub fn risks<'t>(&self, shown: impl IntoIterator<Item = &'t str>) -> Vec<LinkRisk> {
-        let Some(authority) = self.authority() else { return Vec::new() };
+        let Some(authority) = self.authority_range().map(|range| &self.0[range]) else { return Vec::new() };
         let mut risks = Vec::new();
         if let Some((user_info, _)) = authority.rsplit_once('@') {
             let user = user_info.split_once(':').map_or(user_info, |(user, _)| user);
@@ -103,11 +120,16 @@ impl Href {
         risks
     }
 
-    /// What a web address names after `//`, up to its path, query or fragment.
-    fn authority(&self) -> Option<&str> {
-        let rest = self.0.split_once(':')?.1;
-        let rest = rest.strip_prefix("//").or_else(|| rest.strip_prefix("\\\\"))?;
-        Some(rest.find(['/', '?', '#', '\\']).map_or(rest, |end| &rest[..end]))
+    /// Where a web address names its place, after `//` and up to its path, query or fragment.
+    fn authority_range(&self) -> Option<Range<usize>> {
+        let after_scheme = self.0.find(':')? + 1;
+        let rest = &self.0[after_scheme..];
+        if !(rest.starts_with("//") || rest.starts_with("\\\\")) {
+            return None;
+        }
+        let start = after_scheme + 2;
+        let end = self.0[start..].find(['/', '?', '#', '\\']).map_or(self.0.len(), |end| start + end);
+        Some(start..end)
     }
 }
 
@@ -131,15 +153,6 @@ pub enum LinkRisk {
     IpAddress,
     /// The link reads as a web address on another site than the one it opens: the text as shown.
     MismatchedText(String),
-}
-
-/// The host of an authority: after its user name and password, before its port.
-fn host_of(authority: &str) -> &str {
-    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
-    if host.starts_with('[') {
-        return host.find(']').map_or(host, |end| &host[..=end]);
-    }
-    host.split_once(':').map_or(host, |(host, _)| host)
 }
 
 /// Letters beyond ASCII, escapes a browser would decode into them, or punycode labels.

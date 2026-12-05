@@ -14,19 +14,39 @@ use std::sync::Arc;
 
 pub use link::{Destination, Href, LinkRisk};
 
-/// A body's blocks, top to bottom.
+/// A body's blocks, top to bottom, and where its pictures come from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Document {
     pub blocks: Vec<Block>,
+    /// Each picture's source once, however often the body shows it: a picture shown twice is
+    /// loaded once.
+    sources: Vec<ImageSource>,
 }
 
 impl Document {
-    pub fn new(blocks: Vec<Block>) -> Self {
-        Self { blocks }
+    /// `blocks`, whose pictures are in `sources` at their [`Image::source`].
+    pub fn new(blocks: Vec<Block>, sources: Vec<ImageSource>) -> Self {
+        Self { blocks, sources }
     }
 
     pub fn is_empty(&self) -> bool {
         self.blocks.is_empty()
+    }
+
+    /// Where the pictures come from, each once: a [`SourceId`] is a place in this list.
+    pub fn sources(&self) -> &[ImageSource] {
+        &self.sources
+    }
+
+    /// Each source with the id its pictures name it by, in order.
+    pub fn sources_with_ids(&self) -> impl Iterator<Item = (SourceId, &ImageSource)> {
+        (0..).map(SourceId).zip(&self.sources)
+    }
+
+    /// Where picture `id` comes from; `None` when it names no source of this document, a picture
+    /// that can't be shown.
+    pub fn source(&self, id: SourceId) -> Option<&ImageSource> {
+        self.sources.get(id.index())
     }
 
     /// Every picture, in reading order.
@@ -43,7 +63,7 @@ impl Document {
     /// Whether a picture is on the web: loading it tells its sender when and where the message is
     /// read, so it waits for the person's permission.
     pub fn has_remote_images(&self) -> bool {
-        self.images().iter().any(|image| matches!(image.source, ImageSource::Remote(_)))
+        self.sources.iter().any(|source| matches!(source, ImageSource::Remote(_)))
     }
 
     /// How each link to `href` reads, in reading order: what the person took it for when they
@@ -231,7 +251,8 @@ pub struct LinkSpan {
 /// A picture the body shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
-    pub source: ImageSource,
+    /// Where its bytes are: one of the document's [`sources`](Document::sources).
+    pub source: SourceId,
     /// What it shows, in words: read out by screen readers and shown while it can't be.
     pub alt: String,
     /// The width and height the page gave it, in points.
@@ -241,8 +262,20 @@ pub struct Image {
     pub link: Option<Href>,
 }
 
+/// A picture's place in its document's [`sources`](Document::sources).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SourceId(pub u32);
+
+impl SourceId {
+    /// Its place in the list of sources.
+    pub fn index(self) -> usize {
+        // Lossless: Ore builds for 32- and 64-bit targets only.
+        self.0 as usize
+    }
+}
+
 /// Where a picture's bytes are.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ImageSource {
     /// A part of the message, by its Content-ID: bare and in lowercase.
     Attached(String),

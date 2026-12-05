@@ -31,7 +31,7 @@ pub(crate) fn document(text: &str) -> Document {
     while levels.len() > 1 {
         close_quote(&mut levels);
     }
-    Document::new(levels.pop().unwrap_or_default())
+    Document::new(levels.pop().unwrap_or_default(), Vec::new())
 }
 
 /// How many quotes deep a line is (at most [`MAX_NESTING`]) and its text after the marks: `>`

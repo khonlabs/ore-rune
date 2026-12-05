@@ -5,6 +5,7 @@
 
 pub mod format;
 pub mod icons;
+pub mod prose;
 pub mod space;
 mod theme;
 pub mod widgets;

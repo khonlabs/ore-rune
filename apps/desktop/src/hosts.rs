@@ -1,9 +1,10 @@
 //! Each feature's host trait, implemented over [`App`]. This is the only place a feature's needs
 //! meet the app's state.
 
+use ore_core::document::{Document, Href, SourceId};
 use ore_core::{MailIntent, MailStore, MessageId, Scope};
 use ore_feature_message_list::{MessageList, MessageListHost};
-use ore_feature_reader::{Reader, ReaderHost};
+use ore_feature_reader::{Picture, Reader, ReaderHost};
 use ore_feature_sidebar::SidebarHost;
 use rune::Tx;
 
@@ -64,5 +65,17 @@ impl ReaderHost for App {
 
     fn reader_mut(&mut self) -> &mut Reader {
         &mut self.reader
+    }
+
+    fn document(&self, message: MessageId) -> Option<&Document> {
+        self.bodies.document(message)
+    }
+
+    fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_> {
+        self.bodies.picture(message, source)
+    }
+
+    fn open_link(&mut self, href: &Href, tx: &mut Tx) {
+        App::open_link(self, href, tx);
     }
 }

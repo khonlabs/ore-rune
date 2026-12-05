@@ -21,7 +21,7 @@ mod store;
 
 pub use account::{Account, Organization, Provider, SenderAlias};
 pub use address::{Address, is_envelope_path};
-pub use body::{Body, InlineImage};
+pub use body::{Body, Content, InlineImage};
 pub use document::Document;
 pub use ids::{AccountId, MailboxId, MessageId, ThreadId};
 pub use intent::{Action, MailIntent};

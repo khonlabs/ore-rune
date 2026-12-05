@@ -4,6 +4,7 @@ members = [
     "apps/desktop",
     "crates/ore-core",
     "crates/ore-mime",
+    "crates/ore-net",
     "crates/ore-ui",
     "features/message-list",
     "features/reader",
@@ -21,6 +22,7 @@ publish = false
 # Internal crates. Layers flow downward only: apps -> features -> crates (see ARCHITECTURE.md).
 ore-core = { path = "crates/ore-core" }
 ore-mime = { path = "crates/ore-mime" }
+ore-net = { path = "crates/ore-net" }
 ore-ui = { path = "crates/ore-ui" }
 ore-feature-message-list = { path = "features/message-list" }
 ore-feature-reader = { path = "features/reader" }
@@ -40,6 +42,7 @@ icu_normalizer = "2"
 jiff = "0.2"
 memchr = "2"
 unicode-segmentation = "1"
+ureq = { version = "3", default-features = false }
 
 # Cargo does not inherit `[patch.crates-io]` from a git dependency: these are Rune's vendored
 # fixes to winit, wgpu-hal, naga, parley and AccessKit, at the same rev as `rune` above.

@@ -8,6 +8,8 @@ mod app;
 mod hosts;
 mod shell;
 
+use std::time::Duration;
+
 use rune::{AppSpec, Chrome};
 
 pub use app::App;
@@ -15,6 +17,9 @@ pub use app::App;
 /// The window's opening size and the smallest it resizes to, in points.
 const SIZE: (f32, f32) = (1200.0, 760.0);
 const MIN_SIZE: (f32, f32) = (720.0, 480.0);
+
+/// The longest a `--settle` snapshot waits for bodies and pictures to come in.
+const SETTLE: Duration = Duration::from_secs(10);
 
 /// Opens Ore's main window and runs until it closes.
 pub fn run() {
@@ -25,9 +30,12 @@ pub fn run() {
     rune::App::new(AppSpec {
         min_size: Some(MIN_SIZE),
         scenes: app::SCENES,
+        setup: Some(App::setup),
+        poll: Some(App::poll),
         on_key: Some(shell::on_key),
         ..AppSpec::new("Ore", SIZE, App::new, shell::view)
     })
     .chrome(chrome)
+    .settle_ready(SETTLE, App::is_settled)
     .run();
 }

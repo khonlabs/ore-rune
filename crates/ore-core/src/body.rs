@@ -20,9 +20,38 @@ impl Body {
         Self { plain: text.clone(), text: Some(text), html: None, images: Vec::new() }
     }
 
+    /// What the reader shows of it: the HTML, else the text, else the plain words alone.
+    pub fn content(&self) -> Content<'_> {
+        match (&self.html, &self.text) {
+            (Some(html), _) => Content::Html(html),
+            (None, Some(text)) => Content::Text(text),
+            (None, None) => Content::Text(&self.plain),
+        }
+    }
+
     /// The picture with `content_id`, bare and in lowercase as a document names it.
     pub fn image(&self, content_id: &str) -> Option<&InlineImage> {
         self.images.iter().find(|image| image.content_id == content_id)
+    }
+}
+
+/// The part of a [`Body`] the reader shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Content<'a> {
+    Html(&'a str),
+    Text(&'a str),
+}
+
+impl Content<'_> {
+    /// Its length in bytes: how much there is to read.
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Html(content) | Self::Text(content) => content.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -34,3 +63,6 @@ pub struct InlineImage {
     pub mime_type: String,
     pub data: Arc<[u8]>,
 }
+
+#[cfg(test)]
+mod tests;

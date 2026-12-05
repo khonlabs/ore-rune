@@ -4,9 +4,11 @@
 
 use jiff::Timestamp;
 
+use std::sync::Arc;
+
 use crate::{
-    Account, AccountId, Address, Attachment, Body, Flags, MailStore, Mailbox, MailboxId, MailboxRole, NewMessage,
-    Organization, Provider,
+    Account, AccountId, Address, Attachment, Body, Flags, InlineImage, MailStore, Mailbox, MailboxId, MailboxRole,
+    NewMessage, Organization, Provider,
 };
 
 pub const PERSONAL: AccountId = AccountId(1);
@@ -52,7 +54,7 @@ fn build() -> Result<MailStore, crate::StoreError> {
     store.add_account(work, work_mailboxes)?;
     for seed in SEEDS {
         let id = store.ingest(seed.message())?;
-        store.set_body(id, Body::text(seed.body))?;
+        store.set_body(id, seed.content())?;
     }
     Ok(store)
 }
@@ -117,8 +119,21 @@ struct Seed {
     in_reply_to: Option<&'static str>,
     /// The provider's conversation id, as Gmail gives one.
     thread: Option<&'static str>,
+    /// The body as HTML, when it has one; `body` is then what it says in plain words.
+    html: Option<&'static str>,
+    /// The pictures `html` shows from among the message's own parts.
+    pictures: &'static [Picture],
     /// Name, MIME type and size of each attached file.
     files: &'static [(&'static str, &'static str, u64)],
+}
+
+/// A picture an HTML body shows from among its message's parts.
+struct Picture {
+    /// Bare, as the HTML names it after `cid:`.
+    content_id: &'static str,
+    name: &'static str,
+    mime_type: &'static str,
+    data: &'static [u8],
 }
 
 impl Seed {
@@ -135,6 +150,8 @@ impl Seed {
         message_id: "",
         in_reply_to: None,
         thread: None,
+        html: None,
+        pictures: &[],
         files: &[],
     };
 
@@ -154,21 +171,43 @@ impl Seed {
             in_reply_to: self.in_reply_to.map(str::to_owned),
             references: self.in_reply_to.map(|r| vec![r.to_owned()]).unwrap_or_default(),
             thread_hint: self.thread.map(str::to_owned),
-            attachments: self
-                .files
-                .iter()
-                .enumerate()
-                .map(|(i, (name, mime_type, size))| Attachment {
-                    part: (i + 2).to_string(),
-                    name: (*name).to_owned(),
-                    mime_type: (*mime_type).to_owned(),
-                    size: *size,
-                    content_id: None,
-                    inline: false,
-                })
-                .collect(),
+            attachments: self.attachments(),
             ..NewMessage::default()
         }
+    }
+
+    /// The attached files, then the pictures the body shows, each a part after the body's.
+    fn attachments(&self) -> Vec<Attachment> {
+        let files = self.files.iter().map(|(name, mime_type, size)| Attachment {
+            part: String::new(),
+            name: (*name).to_owned(),
+            mime_type: (*mime_type).to_owned(),
+            size: *size,
+            content_id: None,
+            inline: false,
+        });
+        let pictures = self.pictures.iter().map(|picture| Attachment {
+            part: String::new(),
+            name: picture.name.to_owned(),
+            mime_type: picture.mime_type.to_owned(),
+            size: picture.data.len() as u64,
+            content_id: Some(picture.content_id.to_owned()),
+            inline: true,
+        });
+        files
+            .chain(pictures)
+            .enumerate()
+            .map(|(i, attachment)| Attachment { part: (i + 2).to_string(), ..attachment })
+            .collect()
+    }
+
+    fn content(&self) -> Body {
+        let pictures = self.pictures.iter().map(|picture| InlineImage {
+            content_id: picture.content_id.to_owned(),
+            mime_type: picture.mime_type.to_owned(),
+            data: Arc::from(picture.data),
+        });
+        Body { html: self.html.map(str::to_owned), images: pictures.collect(), ..Body::text(self.body) }
     }
 }
 
@@ -210,7 +249,19 @@ const SEEDS: &[Seed] = &[
         from: PLOY,
         to: &[ME_WORK],
         subject: "Re: ร่างดีไซน์หน้า Reader รอบสอง",
-        body: "เพิ่ม state ของ empty และ loading แล้วค่ะ ถ้าโอเคพรุ่งนี้จะเริ่มทำหน้า Composer ต่อเลย\n\nพลอย",
+        body: "เพิ่ม state ของ empty และ loading แล้วค่ะ ถ้าโอเคพรุ่งนี้จะเริ่มทำหน้า Composer ต่อเลย\n\n\
+               • Empty: ยังไม่ได้เลือกข้อความ บอกว่ากล่องนี้มีกี่ข้อความ\n\
+               • Loading: แสดง preview ไว้ก่อนจนเนื้อหาพร้อม\n\n\
+               Reader: เสร็จแล้ว, วันนี้\nComposer: เริ่มพรุ่งนี้, 12 ธ.ค.\n\n\
+               ไฟล์ทั้งหมดอยู่ในหน้า Reader รอบสองค่ะ\n\n\
+               > สวยมากครับ ขอให้ลองเพิ่ม state ตอนยังโหลดเนื้อหาไม่เสร็จด้วยนะครับ\n\nพลอย",
+        html: Some(READER_STATES_HTML),
+        pictures: &[Picture {
+            content_id: "reader-states@ore.example",
+            name: "reader-states.svg",
+            mime_type: "image/svg+xml",
+            data: READER_STATES_SKETCH,
+        }],
         at: 2 * HOUR + 41 * MINUTE,
         flags: UNREAD,
         message_id: "reader-r2-re2@ore.example",
@@ -296,7 +347,9 @@ const SEEDS: &[Seed] = &[
         from: ("Prize Desk", "winner@prizes.example"),
         to: &[ME_WORK],
         subject: "You have won a holiday!",
-        body: "Claim your prize today by sending your bank details.",
+        body: "Congratulations!\n\nYou have won a 7-night holiday. Claim your prize today at www.holidays.example \
+               by sending your bank details.",
+        html: Some(PRIZE_HTML),
         at: -6 * HOUR,
         flags: UNREAD,
         message_id: "prize@prizes.example",
@@ -402,27 +455,46 @@ const SEEDS: &[Seed] = &[
 ];
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::Scope;
+mod tests;
 
-    #[test]
-    fn the_demo_store_builds_with_every_seed() {
-        let store = build().unwrap();
-        assert_eq!(store.accounts().len(), 2);
-        assert_eq!(store.messages_in(Scope::AllInboxes).len(), 8);
-        assert_eq!(store.unread_count(Scope::AllInboxes), 3);
-        assert_eq!(store.messages_in(Scope::Mailbox(WORK_STARRED)).len(), 1);
-        assert_eq!(store.messages_in(Scope::Flagged).len(), 2);
-        assert!(SEEDS.iter().all(|s| !s.message_id.is_empty() && !s.body.is_empty()));
-    }
+/// The HTML of Ploy's second answer on the Reader design: a little of everything a reader shows.
+const READER_STATES_HTML: &str = r#"<html><body>
+<p>เพิ่ม state ของ <b>empty</b> และ <b>loading</b> แล้วค่ะ ถ้าโอเคพรุ่งนี้จะเริ่มทำหน้า Composer ต่อเลย</p>
+<ul>
+<li><b>Empty</b>: ยังไม่ได้เลือกข้อความ บอกว่ากล่องนี้มีกี่ข้อความ</li>
+<li><b>Loading</b>: แสดง preview ไว้ก่อนจนเนื้อหาพร้อม</li>
+</ul>
+<p><img src="cid:reader-states@ore.example" width="480" height="200" alt="ร่าง state ว่างและกำลังโหลดของหน้า Reader"></p>
+<table>
+<tr><th>หน้า</th><th>สถานะ</th><th>กำหนด</th></tr>
+<tr><td>Reader</td><td>เสร็จแล้ว</td><td>วันนี้</td></tr>
+<tr><td>Composer</td><td>เริ่มพรุ่งนี้</td><td>12 ธ.ค.</td></tr>
+</table>
+<p>ไฟล์ทั้งหมดอยู่ใน <a href="https://design.ore.example/reader/round-2">หน้า Reader รอบสอง</a>ค่ะ</p>
+<blockquote><p>สวยมากครับ ขอให้ลองเพิ่ม state ตอนยังโหลดเนื้อหาไม่เสร็จด้วยนะครับ</p></blockquote>
+<p>พลอย</p>
+</body></html>"#;
 
-    #[test]
-    fn replies_join_their_conversations() {
-        let store = demo();
-        let latest = store.messages_in(Scope::Mailbox(WORK_INBOX))[0];
-        assert_eq!(store.conversation(latest).len(), 3);
-        let draft = store.messages_in(Scope::Mailbox(PERSONAL_DRAFTS))[0];
-        assert_eq!(store.conversation(draft).len(), 2);
-    }
-}
+/// The spam's HTML: a link that reads as one site and goes to another, and a picture on the web
+/// that would tell the sender the message was opened.
+const PRIZE_HTML: &str = r#"<h2>Congratulations!</h2>
+<p>You have won a <b>7-night holiday</b>. Claim your prize today at
+<a href="https://prize-claims.example/win?id=48213">www.holidays.example</a> by sending your bank details.</p>
+<p><img src="http://track.prize-claims.example/open.gif?id=48213" width="600" height="240" alt="A beach resort"></p>"#;
+
+/// A sketch of the two states, empty and loading, side by side.
+const READER_STATES_SKETCH: &[u8] =
+    br##"<svg xmlns="http://www.w3.org/2000/svg" width="480" height="200" viewBox="0 0 480 200">
+<rect width="480" height="200" rx="8" fill="#F4F4F5"/>
+<rect x="16.5" y="16.5" width="215" height="167" rx="6" fill="#FFFFFF" stroke="#E4E4E7"/>
+<circle cx="124" cy="82" r="20" fill="#E4E4E7"/>
+<rect x="84" y="118" width="80" height="8" rx="4" fill="#D4D4D8"/>
+<rect x="98" y="134" width="52" height="6" rx="3" fill="#E4E4E7"/>
+<rect x="248.5" y="16.5" width="215" height="167" rx="6" fill="#FFFFFF" stroke="#E4E4E7"/>
+<rect x="264" y="36" width="120" height="10" rx="5" fill="#D4D4D8"/>
+<rect x="264" y="60" width="184" height="6" rx="3" fill="#E4E4E7"/>
+<rect x="264" y="74" width="168" height="6" rx="3" fill="#E4E4E7"/>
+<rect x="264" y="88" width="176" height="6" rx="3" fill="#E4E4E7"/>
+<rect x="264" y="110" width="184" height="6" rx="3" fill="#E4E4E7"/>
+<rect x="264" y="124" width="120" height="6" rx="3" fill="#E4E4E7"/>
+</svg>"##;

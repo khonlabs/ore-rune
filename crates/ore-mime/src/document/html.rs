@@ -9,12 +9,14 @@
 
 use std::collections::HashMap;
 
-use ore_core::document::{Block, Cell, Document, Heading, Href, Image, ImageSource, List, ListKind, Style, Table};
+use ore_core::document::{
+    Block, Cell, Document, Heading, Href, Image, ImageSource, List, ListKind, SourceId, Style, Table,
+};
 
 use super::css::{self, Declared};
 use super::flow::Flow;
 use super::tokens::{Tag, Token, Tokens};
-use super::{MAX_COLUMNS, MAX_NESTING};
+use super::{MAX_COLUMNS, MAX_IMAGES, MAX_NESTING};
 use crate::content_id;
 use crate::entities;
 use crate::headers::percent_decoded;
@@ -228,6 +230,9 @@ struct Builder {
     image_row: bool,
     /// Just after `<pre>`, whose first line break is not part of its text.
     pre_started: bool,
+    /// Where the pictures come from, each once, and the place of each in that list.
+    sources: Vec<ImageSource>,
+    source_ids: HashMap<ImageSource, SourceId>,
 }
 
 impl Builder {
@@ -421,7 +426,9 @@ impl Builder {
         if width.is_some_and(|w| w <= 2.0) || height.is_some_and(|h| h <= 2.0) {
             return;
         }
-        let Some(source) = tag.attribute("src").and_then(image_source) else { return };
+        let Some(source) = tag.attribute("src").and_then(image_source).and_then(|source| self.source_id(source)) else {
+            return;
+        };
         let alt = tag.attribute("alt").map(|alt| single_line(alt).split_whitespace().collect::<Vec<_>>().join(" "));
         let image = Image {
             source,
@@ -440,6 +447,21 @@ impl Builder {
             _ => target.push(Block::Images(vec![image])),
         }
         self.image_row = true;
+    }
+
+    /// The place of `source` among the document's sources, added there the first time it shows;
+    /// `None` once [`MAX_IMAGES`] others have.
+    fn source_id(&mut self, source: ImageSource) -> Option<SourceId> {
+        if let Some(&id) = self.source_ids.get(&source) {
+            return Some(id);
+        }
+        if self.sources.len() >= MAX_IMAGES {
+            return None;
+        }
+        let id = SourceId(self.sources.len() as u32);
+        self.sources.push(source.clone());
+        self.source_ids.insert(source, id);
+        Some(id)
     }
 
     /// Ends what the start tag `name` can't sit inside: an open paragraph, list item, cell or row,
@@ -606,7 +628,7 @@ impl Builder {
             self.close_last();
         }
         self.flush();
-        Document::new(self.root)
+        Document::new(self.root, self.sources)
     }
 }
 

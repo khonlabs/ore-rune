@@ -1,14 +1,15 @@
 //! One message of a conversation: in full, or as one line to open it up by.
 
-use ore_core::{Address, Attachment, Body, Message};
+use ore_core::{Address, Attachment, Message, MessageId};
 use ore_ui::{Scheme, format, icons, space};
 use rune::{El, Tx, col, icon, row, text};
+use rune_kit::{Button, Callout, ControlSize};
 
-use crate::ReaderHost;
+use crate::{ReaderHost, body};
 
 /// `message` in full: who sent it to whom and when, what it says, and its files. `collapsible`
 /// makes the header close it again.
-pub(crate) fn full<H: ReaderHost>(message: &Message, body: Option<&Body>, collapsible: bool, scheme: &Scheme) -> El {
+pub(crate) fn full<H: ReaderHost>(host: &H, message: &Message, collapsible: bool, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let c = &k.c;
     let id = message.id;
@@ -27,22 +28,49 @@ pub(crate) fn full<H: ReaderHost>(message: &Message, body: Option<&Body>, collap
         header = header.child(text(recipients).font(k.ty.small).color(c.text_muted).wrap());
     }
 
-    // Until the body is fetched, its first lines stand in for it.
-    let content = body.map_or(message.preview.as_str(), |b| b.plain.as_str());
-    let mut card =
-        col().key(format!("reader-message-{}", id.0)).w_full().py(space::MD).gap(space::MD).child(header).child(
-            text(content.to_owned())
-                .key(format!("reader-body-{}", id.0))
-                .font(k.ty.body)
-                .color(c.text_base)
-                .wrap()
-                .selectable(true),
-        );
+    let mut card = col().key(format!("reader-message-{}", id.0)).w_full().py(space::MD).gap(space::MD).child(header);
+    match host.document(id) {
+        Some(document) => {
+            if document.has_remote_images() && !host.reader().loads_remote_images(id) {
+                card = card.child(remote_images_withheld::<H>(id, scheme));
+            }
+            card = card.child(body::view(host, id, document, scheme));
+        }
+        // Until the body is fetched and read, its first lines stand in for it.
+        None => card = card.child(preview(message, scheme)),
+    }
     let files: Vec<&Attachment> = message.files().collect();
     if !files.is_empty() {
         card = card.child(attachments(&files, scheme));
     }
     card
+}
+
+/// The start of what `message` says, while its body is on its way.
+fn preview(message: &Message, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    text(message.preview.clone())
+        .key(format!("reader-preview-{}", message.id.0))
+        .font(k.ty.body)
+        .color(k.c.text_muted)
+        .wrap()
+        .selectable(true)
+}
+
+/// Why `message`'s pictures from the web don't show, and the button that loads them.
+fn remote_images_withheld<H: ReaderHost>(message: MessageId, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let load = Button::new("Load Images")
+        .control_size(ControlSize::Small)
+        .on_press(move |host: &mut H| host.reader_mut().load_remote_images(message))
+        .build(k)
+        .key(format!("reader-load-images-{}", message.0));
+    Callout::neutral()
+        .icon(k.glyph.eye_off)
+        .description("Images from the web are hidden, so the sender can’t tell when you read this.")
+        .trailing(load)
+        .build(k)
+        .key(format!("reader-remote-images-{}", message.0))
 }
 
 /// `message` as one line: sender, the start of what it says, and when. Pressing it opens it up.

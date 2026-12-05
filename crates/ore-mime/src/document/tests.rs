@@ -2,18 +2,20 @@
 //! nested blocks indented, emphasis as `**bold**`, `_italic_`, `__underline__`, `~~strike~~` and
 //! `` `code` ``, and links as `[text](href)`.
 
-use ore_core::document::{Block, Image, ImageSource, ListKind, Style, Text};
+use ore_core::Document;
+use ore_core::document::{Block, Image, ImageSource, ListKind, SourceId, Style, Text};
 use ore_core::{Body, InlineImage};
 
 use super::*;
 
 fn outline(html: &str) -> String {
+    let document = from_html(html);
     let mut lines = Vec::new();
-    write_blocks(&from_html(html).blocks, 0, &mut lines);
+    write_blocks(&document, &document.blocks, 0, &mut lines);
     lines.join("\n")
 }
 
-fn write_blocks(blocks: &[Block], depth: usize, lines: &mut Vec<String>) {
+fn write_blocks(document: &Document, blocks: &[Block], depth: usize, lines: &mut Vec<String>) {
     let indent = "  ".repeat(depth);
     for block in blocks {
         match block {
@@ -23,7 +25,7 @@ fn write_blocks(blocks: &[Block], depth: usize, lines: &mut Vec<String>) {
             Block::Rule => lines.push(format!("{indent}rule")),
             Block::Quote(inner) => {
                 lines.push(format!("{indent}quote"));
-                write_blocks(inner, depth + 1, lines);
+                write_blocks(document, inner, depth + 1, lines);
             }
             Block::List(list) => {
                 lines.push(match list.kind {
@@ -32,7 +34,7 @@ fn write_blocks(blocks: &[Block], depth: usize, lines: &mut Vec<String>) {
                 });
                 for item in &list.items {
                     lines.push(format!("{indent}  item"));
-                    write_blocks(item, depth + 2, lines);
+                    write_blocks(document, item, depth + 2, lines);
                 }
             }
             Block::Table(table) => {
@@ -42,7 +44,7 @@ fn write_blocks(blocks: &[Block], depth: usize, lines: &mut Vec<String>) {
                         .iter()
                         .map(|cell| {
                             let mut inner = Vec::new();
-                            write_blocks(&cell.blocks, 0, &mut inner);
+                            write_blocks(document, &cell.blocks, 0, &mut inner);
                             let mark = if cell.header { "th" } else { "td" };
                             let span = if cell.span > 1 { format!("*{}", cell.span) } else { String::new() };
                             format!("{mark}{span}({})", inner.join("; "))
@@ -52,18 +54,19 @@ fn write_blocks(blocks: &[Block], depth: usize, lines: &mut Vec<String>) {
                 }
             }
             Block::Images(images) => {
-                let images: Vec<String> = images.iter().map(describe).collect();
+                let images: Vec<String> = images.iter().map(|image| describe(document, image)).collect();
                 lines.push(format!("{indent}images: {}", images.join(", ")));
             }
         }
     }
 }
 
-fn describe(image: &Image) -> String {
-    let mut description = match &image.source {
-        ImageSource::Attached(id) => format!("cid:{id}"),
-        ImageSource::Embedded { mime_type, data } => format!("{mime_type} of {} bytes", data.len()),
-        ImageSource::Remote(href) => href.to_string(),
+fn describe(document: &Document, image: &Image) -> String {
+    let mut description = match document.source(image.source) {
+        Some(ImageSource::Attached(id)) => format!("cid:{id}"),
+        Some(ImageSource::Embedded { mime_type, data }) => format!("{mime_type} of {} bytes", data.len()),
+        Some(ImageSource::Remote(href)) => href.to_string(),
+        None => "no source".to_owned(),
     };
     if !image.alt.is_empty() {
         description.push_str(&format!(" \"{}\"", image.alt));
@@ -321,6 +324,22 @@ fn pictures_side_by_side_share_a_row() {
     assert_eq!(outline("<div><img src=\"cid:a\"></div><div><img src=\"cid:b\"></div>"), "images: cid:a\nimages: cid:b");
     assert_eq!(outline("Text <img src=\"cid:a\"> more"), "p: Text\nimages: cid:a\np: more");
     assert_eq!(outline("<a href=\"https://x.example\"><img src=\"cid:a\"></a>"), "images: cid:a -> https://x.example");
+}
+
+#[test]
+fn a_picture_shown_twice_loads_once() {
+    let document = from_html("<img src=\"cid:a\"><p>x</p><img src=\"CID:A\" alt=\"again\"><img src=\"cid:b\">");
+    assert_eq!(document.sources(), [ImageSource::Attached("a".into()), ImageSource::Attached("b".into())]);
+    let ids: Vec<SourceId> = document.images().iter().map(|image| image.source).collect();
+    assert_eq!(ids, [SourceId(0), SourceId(0), SourceId(1)]);
+}
+
+#[test]
+fn pictures_from_too_many_sources_are_left_out() {
+    let html: String = (0..MAX_IMAGES + 10).map(|n| format!("<img src=\"cid:{n}\">")).collect();
+    let document = from_html(&(html + "<img src=\"cid:0\">"));
+    assert_eq!(document.sources().len(), MAX_IMAGES);
+    assert_eq!(document.images().len(), MAX_IMAGES + 1, "a source already loaded still shows");
 }
 
 #[test]

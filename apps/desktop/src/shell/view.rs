@@ -35,7 +35,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let title = s.store.title(s.selection.scope);
     let toolbar = Toolbar::new().title(title).trailing(reader::actions(s, scheme));
 
-    SplitView::new(main)
+    let window = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar::view(s, scheme))
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
@@ -60,7 +60,12 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .spring(Spring::new(0.18, 0.0)),
         )
         .reduced_motion(cx.is_reduced_motion())
-        .build(k)
+        .build(k);
+
+    // Dialogs and other layers over the window.
+    let mut layer = Vec::new();
+    reader::overlays(s, scheme, &mut layer);
+    rune_kit::root(window, layer)
 }
 
 /// One line along the bottom of the main pane saying what went wrong, until dismissed.

@@ -13,7 +13,7 @@ mod html;
 mod plain;
 mod tokens;
 
-use ore_core::{Body, Document};
+use ore_core::{Body, Content, Document};
 
 /// The deepest quotes, lists and tables nest; deeper ones are read as lines of their parent.
 pub const MAX_NESTING: usize = 16;
@@ -21,12 +21,15 @@ pub const MAX_NESTING: usize = 16;
 /// The most columns a table of data has; a wider one is read as laying out its page.
 pub const MAX_COLUMNS: usize = 12;
 
+/// The most pictures a document loads, each source counted once; pictures from more sources than
+/// that are left out, so a page can't make the reader fetch and decode without end.
+pub const MAX_IMAGES: usize = 256;
+
 /// What `body` shows: its HTML, else its plain text.
 pub fn of_body(body: &Body) -> Document {
-    match (&body.html, &body.text) {
-        (Some(html), _) => from_html(html),
-        (None, Some(text)) => from_text(text),
-        (None, None) => from_text(&body.plain),
+    match body.content() {
+        Content::Html(html) => from_html(html),
+        Content::Text(text) => from_text(text),
     }
 }
 
