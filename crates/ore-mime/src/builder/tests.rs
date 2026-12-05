@@ -17,7 +17,7 @@ fn outgoing(to: &str) -> OutgoingMessage {
 }
 
 fn file(name: &str, mime_type: &str, data: &[u8]) -> OutgoingAttachment {
-    OutgoingAttachment { name: name.to_owned(), mime_type: mime_type.to_owned(), data: data.to_vec() }
+    OutgoingAttachment { name: name.to_owned(), mime_type: mime_type.to_owned(), data: data.into() }
 }
 
 fn sent(message: &OutgoingMessage) -> Built {

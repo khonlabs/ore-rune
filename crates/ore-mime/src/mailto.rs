@@ -10,10 +10,9 @@
 //!   composer's Bcc row before anything is sent.
 //! - A recipient is one plain address. What isn't is dropped, not repaired.
 
-use ore_core::{Address, Prefill, is_envelope_path};
+use ore_core::{Address, Prefill, breaks_line, is_envelope_path, single_line};
 
 use crate::address;
-use crate::safety::{breaks_line, single_line};
 use crate::transfer::hex_pair;
 
 const SCHEME: &str = "mailto:";

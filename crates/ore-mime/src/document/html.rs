@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use ore_core::document::{
     Block, Cell, Document, Heading, Href, Image, ImageSource, List, ListKind, SourceId, Style, Table,
 };
+use ore_core::single_line;
 
 use super::css::{self, Declared};
 use super::flow::Flow;
@@ -20,7 +21,6 @@ use super::{MAX_COLUMNS, MAX_IMAGES, MAX_NESTING};
 use crate::content_id;
 use crate::entities;
 use crate::headers::percent_decoded;
-use crate::safety::single_line;
 use crate::transfer;
 
 /// The most open elements a start tag looks through for the one it implies the end of: enough for

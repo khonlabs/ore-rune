@@ -1,10 +1,9 @@
 //! Address lists (RFC 5322 §3.4) and message ids (§3.6.4), read leniently and written strictly.
 
-use ore_core::Address;
+use ore_core::{Address, addr_spec, phrase, single_line};
 
 use crate::encoded_word::{self, MAX_UNENCODED_LEN};
 use crate::headers::unescape_quoted_pairs;
-use crate::safety::{addr_spec, single_line};
 
 /// Longest message id kept: a header line holds at most 998 characters (RFC 5322 §2.1.1), so
 /// anything longer is noise, such as a run of unclosed brackets.
@@ -60,25 +59,12 @@ pub fn format(address: &Address) -> String {
     // Room left for the name once " <" + addr-spec + ">" share its line.
     let room = MAX_UNENCODED_LEN.saturating_sub(mailbox.len() + 3);
     let written = if name.is_ascii() && !encoded_word::looks_encoded(name) {
-        let written = if needs_quotes(name) { quoted_string(name) } else { name.to_owned() };
-        if written.len() <= room { written } else { encoded_word::encode(name) }
+        let written = phrase(name);
+        if written.len() <= room { written.into_owned() } else { encoded_word::encode(name) }
     } else {
         encoded_word::encode(name)
     };
     format!("{written} <{mailbox}>")
-}
-
-/// `address` for a person to read and edit (the composer's fields, a forwarded header block): the
-/// name as it reads, never encoded, quoted where [`parse_list`] would otherwise split or misread it.
-pub fn display_format(address: &Address) -> String {
-    let mailbox = addr_spec(&address.email);
-    let name = single_line(&address.name);
-    let name = name.trim();
-    match name {
-        "" => mailbox,
-        _ if needs_quotes(name) => format!("{} <{mailbox}>", quoted_string(name)),
-        _ => format!("{name} <{mailbox}>"),
-    }
 }
 
 /// The ids of a Message-ID, In-Reply-To or References value: its `<id>` tokens, or the value
@@ -208,26 +194,6 @@ fn index_outside_quotes(text: &str, target: char) -> Option<usize> {
         }
     }
     None
-}
-
-/// Whether a name holds an RFC 5322 special, which only a quoted-string can carry.
-fn needs_quotes(name: &str) -> bool {
-    name.contains(['(', ')', '<', '>', '[', ']', ':', ';', '@', '\\', ',', '.', '"'])
-}
-
-/// `text` as a quoted-string, its quotes and backslashes escaped so a trailing backslash can't
-/// swallow the closing quote.
-fn quoted_string(text: &str) -> String {
-    let mut quoted = String::with_capacity(text.len() + 2);
-    quoted.push('"');
-    for c in text.chars() {
-        if c == '"' || c == '\\' {
-            quoted.push('\\');
-        }
-        quoted.push(c);
-    }
-    quoted.push('"');
-    quoted
 }
 
 #[cfg(test)]

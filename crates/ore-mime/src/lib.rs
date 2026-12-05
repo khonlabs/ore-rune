@@ -23,5 +23,3 @@ pub mod part;
 mod safety;
 pub mod text;
 pub mod transfer;
-
-pub use safety::single_line;

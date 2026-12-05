@@ -1,25 +1,7 @@
 //! Text that came from received mail (display names, message ids, file names, MIME types) ends up
 //! in the headers Ore writes. None of it may carry a line break: one CR or LF ends a header line,
-//! and two end the header block.
-
-/// `text` on one line: every C0/C1 control, DEL and Unicode line or paragraph separator becomes a
-/// space.
-pub fn single_line(text: &str) -> String {
-    text.chars().map(|c| if breaks_line(c) { ' ' } else { c }).collect()
-}
-
-/// Whether `c` could end a header line or a command: a control character (CR, LF, NUL, NEL…), DEL,
-/// or a Unicode line or paragraph separator.
-pub(crate) fn breaks_line(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
-}
-
-/// An addr-spec safe between angle brackets and after `MAIL FROM:` / `RCPT TO:`. Only what breaks
-/// the line or the brackets is removed; anything else odd is left for the server to refuse visibly.
-pub(crate) fn addr_spec(address: &str) -> String {
-    let kept: String = address.chars().filter(|&c| !breaks_line(c) && c != '<' && c != '>').collect();
-    kept.trim().to_owned()
-}
+//! and two end the header block. The line-level rules ([`single_line`](ore_core::single_line),
+//! [`addr_spec`](ore_core::addr_spec)) are the domain's, shared with what a person edits.
 
 /// A msg-id without its brackets: visible ASCII only, and short enough that a folded References
 /// line stays under 998 octets. `None` when nothing usable is left.

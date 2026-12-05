@@ -47,3 +47,27 @@ fn without_a_name_the_initials_come_from_the_address() {
     assert_eq!(Address::new(" — ", "ploy@x.com").initials(), "P", "a name with no letters is passed over");
     assert_eq!(Address::default().initials(), "");
 }
+
+#[test]
+fn single_line_turns_every_break_into_a_space() {
+    assert_eq!(single_line("a\r\nb\0c\u{85}d\u{2028}e\u{2029}f\tg"), "a  b c d e f g");
+    assert_eq!(single_line("พลอย ใจดี"), "พลอย ใจดี");
+}
+
+#[test]
+fn addr_specs_lose_what_ends_a_command() {
+    assert_eq!(addr_spec(" a@b.com\r\n"), "a@b.com");
+    assert_eq!(addr_spec("x@y.com> NOTIFY=NEVER"), "x@y.com NOTIFY=NEVER");
+}
+
+#[test]
+fn an_address_reads_as_a_person_writes_it() {
+    let thai = Address::new("พลอย ใจดี", "ploy@x.com");
+    assert_eq!(thai.to_string(), "พลอย ใจดี <ploy@x.com>");
+    assert_eq!(Address::email("a@b.com").to_string(), "a@b.com");
+    assert_eq!(Address::new("  ", "a@b.com").to_string(), "a@b.com");
+    assert_eq!(Address::new("Doe, Jane", "jane@x.com").to_string(), r#""Doe, Jane" <jane@x.com>"#);
+    assert_eq!(Address::new(r#"Ploy "P" \ Co."#, "p@x.com").to_string(), r#""Ploy \"P\" \\ Co." <p@x.com>"#);
+    let injected = Address::new("x\r\nBcc: spy@evil.com", "a@b.com\r\n").to_string();
+    assert!(!injected.contains('\n') && !injected.contains('\r'), "{injected:?}");
+}

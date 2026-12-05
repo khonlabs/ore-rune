@@ -7,7 +7,9 @@
 mod account;
 mod address;
 mod body;
+pub mod compose;
 pub mod document;
+mod draft;
 pub mod file_risk;
 pub mod filename;
 pub mod fixture;
@@ -23,9 +25,11 @@ pub mod selection;
 mod store;
 
 pub use account::{Account, Organization, Provider, SenderAlias};
-pub use address::{Address, is_envelope_path};
+pub use address::{Address, addr_spec, breaks_line, is_envelope_path, phrase, single_line};
 pub use body::{Body, Content, InlineImage};
+pub use compose::Answer;
 pub use document::Document;
+pub use draft::{Draft, Signature};
 pub use ids::{AccountId, MailboxId, MessageId, ThreadId};
 pub use intent::{Action, MailIntent};
 pub use jiff::Timestamp;

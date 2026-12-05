@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+use std::fmt;
+
 /// A person or mailbox as a header names them: `Ploy Srisuk <ploy@example.com>`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Address {
@@ -41,6 +44,63 @@ impl Address {
         let local = local.split('+').next().unwrap_or_default();
         initials(local.split(['.', '_', '-']))
     }
+}
+
+impl fmt::Display for Address {
+    /// The address as a person reads and types it, in the composer's fields and a forwarded
+    /// message's header block: `Ploy Srisuk <ploy@example.com>`, or the address alone. The name
+    /// reads as it is, never encoded, and is quoted where an address field would otherwise split or
+    /// misread it. On one line, whatever received mail put in the name or the address.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mailbox = addr_spec(&self.email);
+        match single_line(&self.name).trim() {
+            "" => f.write_str(&mailbox),
+            name => write!(f, "{} <{mailbox}>", phrase(name)),
+        }
+    }
+}
+
+/// `addresses` as a person reads and types them, separated by commas.
+pub(crate) fn written(addresses: &[Address]) -> String {
+    addresses.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+}
+
+/// A display name as it can stand before `<address>`: as it is, or as a quoted-string (its quotes
+/// and backslashes escaped) when it holds an RFC 5322 special such as a comma.
+pub fn phrase(name: &str) -> Cow<'_, str> {
+    if !name.contains(['(', ')', '<', '>', '[', ']', ':', ';', '@', '\\', ',', '.', '"']) {
+        return Cow::Borrowed(name);
+    }
+    let mut quoted = String::with_capacity(name.len() + 2);
+    quoted.push('"');
+    for c in name.chars() {
+        if c == '"' || c == '\\' {
+            quoted.push('\\');
+        }
+        quoted.push(c);
+    }
+    quoted.push('"');
+    Cow::Owned(quoted)
+}
+
+/// `text` on one line: every C0/C1 control, DEL and Unicode line or paragraph separator becomes a
+/// space. Text from received mail (a name, a subject) goes into the headers Ore writes and the
+/// fields a person edits, where one line break would end the header or the field.
+pub fn single_line(text: &str) -> String {
+    text.chars().map(|c| if breaks_line(c) { ' ' } else { c }).collect()
+}
+
+/// Whether `c` could end a header line or a command: a control character (CR, LF, NUL, NEL…), DEL,
+/// or a Unicode line or paragraph separator.
+pub fn breaks_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// An addr-spec safe between angle brackets and after `MAIL FROM:` / `RCPT TO:`. Only what breaks
+/// the line or the brackets is removed; anything else odd is left for the server to refuse visibly.
+pub fn addr_spec(email: &str) -> String {
+    let kept: String = email.chars().filter(|&c| !breaks_line(c) && c != '<' && c != '>').collect();
+    kept.trim().to_owned()
 }
 
 /// The first letters of the first and last of `words` that have one.

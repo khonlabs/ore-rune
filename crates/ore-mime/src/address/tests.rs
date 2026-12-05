@@ -69,15 +69,13 @@ fn names_round_trip_through_format_and_parse() {
 }
 
 #[test]
-fn display_format_shows_names_as_they_read() {
-    let thai = Address::new("พลอย ใจดี", "ploy@x.com");
-    assert_eq!(display_format(&thai), "พลอย ใจดี <ploy@x.com>");
-    assert_eq!(parse_list(&display_format(&thai)), [thai]);
-    let quoted = Address::new(r#"ใจดี, "P" \ Co."#, "ploy@x.com");
-    assert!(!display_format(&quoted).contains("=?"));
-    assert_eq!(parse_list(&display_format(&quoted)), [quoted]);
-    assert!(!display_format(&Address::new("x\r\nBcc: spy@evil.com", "a@b.com")).contains('\n'));
-    assert_eq!(display_format(&Address::email("a@b.com")), "a@b.com");
+fn an_address_as_a_person_writes_it_reads_back_the_same() {
+    for address in [Address::new("พลอย ใจดี", "ploy@x.com"), Address::new(r#"ใจดี, "P" \ Co."#, "ploy@x.com")]
+    {
+        let written = address.to_string();
+        assert!(!written.contains("=?"), "never encoded: {written}");
+        assert_eq!(parse_list(&written), [address]);
+    }
 }
 
 #[test]

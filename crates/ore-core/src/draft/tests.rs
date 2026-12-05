@@ -1,0 +1,170 @@
+use std::sync::Arc;
+
+use super::*;
+use crate::{Address, Provider, SenderAlias};
+
+const HOME: AccountId = AccountId(1);
+const WORK: AccountId = AccountId(2);
+
+fn home() -> Account {
+    let mut account = Account::new(HOME, Provider::Imap, "me@home.example", "Me");
+    account.aliases = vec![SenderAlias::new("me@alias.example")];
+    account.signature = "Anan\nBangkok".to_owned();
+    account
+}
+
+fn work() -> Account {
+    let mut account = Account::new(WORK, Provider::Gmail, "anan@work.example", "Anan T.");
+    account.signature = "Anan Thongdee\r\nKhon Labs\n".to_owned();
+    account
+}
+
+fn unsigned() -> Account {
+    Account::new(AccountId(3), Provider::Imap, "anan@plain.example", "Anan")
+}
+
+fn id() -> DraftId {
+    DraftId::new("D-1")
+}
+
+fn reply() -> Prefill {
+    Prefill {
+        to: vec![Address::new("Ploy Srisuk", "ploy@example.com")],
+        subject: "Re: Lunch".to_owned(),
+        quoted: "On Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?".to_owned(),
+        from: Some("me@alias.example".to_owned()),
+        in_reply_to: Some("m3@example.com".to_owned()),
+        references: vec!["m1@example.com".to_owned(), "m3@example.com".to_owned()],
+        ..Prefill::default()
+    }
+}
+
+/// Types `typed` where the caret starts, as the person would.
+fn type_text(draft: &mut Draft, typed: &str) {
+    let at = draft.own_text_end();
+    draft.text.insert_str(at, typed);
+}
+
+#[test]
+fn a_new_message_ends_with_the_signature_and_starts_the_caret_above_it() {
+    let prefill = Prefill {
+        to: vec![Address::new("Doe, Jane", "jane@example.com"), Address::email("nok@example.com")],
+        subject: " Plans\r\nBcc: spy@evil.com ".to_owned(),
+        body: "Hello,\r\n".to_owned(),
+        ..Prefill::default()
+    };
+    let draft = Draft::start(id(), &prefill, &home());
+    assert_eq!(draft.to, r#""Doe, Jane" <jane@example.com>, nok@example.com"#);
+    assert_eq!((draft.cc.as_str(), draft.bcc.as_str()), ("", ""));
+    assert_eq!(draft.subject, "Plans  Bcc: spy@evil.com", "a subject is one line");
+    assert_eq!(draft.text, "Hello,\n\n\n-- \nAnan\nBangkok");
+    assert_eq!(draft.own_text_end(), "Hello,\n".len());
+    assert_eq!((draft.account, draft.from.as_str()), (HOME, "me@home.example"));
+    assert!(draft.files.is_empty() && draft.in_reply_to.is_none() && draft.references.is_empty());
+}
+
+#[test]
+fn an_answer_puts_the_signature_above_the_quote_without_its_separator() {
+    let draft = Draft::start(id(), &reply(), &home());
+    assert_eq!(draft.text, "\n\nAnan\nBangkok\n\nOn Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?");
+    assert_eq!(draft.own_text_end(), 0, "the caret starts at the top");
+    assert_eq!(draft.to, "Ploy Srisuk <ploy@example.com>");
+    assert_eq!(draft.from, "me@alias.example", "from the address it came to");
+    assert_eq!(draft.in_reply_to.as_deref(), Some("m3@example.com"));
+    assert_eq!(draft.references, ["m1@example.com", "m3@example.com"]);
+
+    let plain = Draft::start(id(), &reply(), &unsigned());
+    assert_eq!(plain.text, "\n\nOn Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?");
+    assert_eq!(plain.from, "anan@plain.example", "an account that can't send from it sends from its own");
+}
+
+#[test]
+fn a_separator_written_into_the_signature_is_not_doubled() {
+    let mut account = home();
+    account.signature = "--\nAnan".to_owned();
+    assert_eq!(Draft::start(id(), &Prefill::default(), &account).text, "\n\n-- \nAnan");
+    account.signature = "-- \n\nAnan".to_owned();
+    assert_eq!(Draft::start(id(), &reply(), &account).text.lines().nth(2), Some("Anan"));
+    account.signature = "--Anan".to_owned();
+    assert_eq!(Draft::start(id(), &Prefill::default(), &account).text, "\n\n-- \n--Anan", "not a separator");
+    account.signature = " \n ".to_owned();
+    assert_eq!(Draft::start(id(), &Prefill::default(), &account).text, "", "a blank signature is none");
+}
+
+#[test]
+fn a_signature_alone_is_nothing_to_keep() {
+    let mut draft = Draft::start(id(), &Prefill::default(), &home());
+    assert!(!draft.has_content());
+    type_text(&mut draft, "  \n ");
+    assert!(!draft.has_content(), "nor is space");
+    type_text(&mut draft, "Hi");
+    assert!(draft.has_content());
+
+    for fill in [
+        |d: &mut Draft| d.to = "bob".to_owned(),
+        |d: &mut Draft| d.bcc = "x@y.com".to_owned(),
+        |d: &mut Draft| d.subject = "Plans".to_owned(),
+        |d: &mut Draft| d.text = "Anan\nBangkok".to_owned(),
+        |d: &mut Draft| {
+            d.files.push(OutgoingAttachment {
+                name: "a.txt".into(),
+                mime_type: "text/plain".into(),
+                data: Arc::from([]),
+            })
+        },
+    ] {
+        let mut draft = Draft::start(id(), &Prefill::default(), &home());
+        fill(&mut draft);
+        assert!(draft.has_content(), "{draft:?}");
+    }
+    let forward = Prefill { quoted: "---------- Forwarded message ----------".to_owned(), ..Prefill::default() };
+    assert!(Draft::start(id(), &forward, &home()).has_content(), "a forwarded message is");
+}
+
+#[test]
+fn moving_to_another_account_brings_its_signature_along() {
+    let mut draft = Draft::start(id(), &Prefill::default(), &home());
+    type_text(&mut draft, "Hi");
+    draft.send_from(&work(), "anan@work.example");
+    assert_eq!(draft.text, "Hi\n\n-- \nAnan Thongdee\nKhon Labs");
+    assert_eq!((draft.account, draft.from.as_str()), (WORK, "anan@work.example"));
+    draft.send_from(&unsigned(), "anan@plain.example");
+    assert_eq!(draft.text, "Hi", "an account without one takes it away");
+    draft.send_from(&home(), "me@alias.example");
+    assert_eq!(draft.text, "Hi\n\n-- \nAnan\nBangkok", "and one with one puts it back");
+    assert_eq!(draft.from, "me@alias.example");
+
+    let mut answer = Draft::start(id(), &reply(), &home());
+    type_text(&mut answer, "Friday works.");
+    answer.send_from(&work(), "anan@work.example");
+    assert_eq!(
+        answer.text,
+        "Friday works.\n\nAnan Thongdee\nKhon Labs\n\nOn Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?"
+    );
+    assert_eq!(answer.own_text_end(), "Friday works.".len());
+}
+
+#[test]
+fn a_signature_the_person_changed_stays_as_they_left_it() {
+    let mut draft = Draft::start(id(), &Prefill::default(), &home());
+    draft.text.push_str(" (on leave)");
+    draft.send_from(&work(), "anan@work.example");
+    assert_eq!(draft.text, "\n\n-- \nAnan\nBangkok (on leave)");
+    assert_eq!(draft.own_text_end(), draft.text.len(), "all of it is theirs now");
+    assert!(draft.has_content());
+
+    let mut answer = Draft::start(id(), &reply(), &home());
+    answer.text.push_str("\n> and Saturday?");
+    answer.send_from(&work(), "anan@work.example");
+    assert!(answer.text.contains("Anan\nBangkok"), "a changed quote leaves the signature be too");
+}
+
+#[test]
+fn an_address_the_account_does_not_send_from_goes_from_its_own() {
+    let mut draft = Draft::start(id(), &Prefill::default(), &home());
+    draft.send_from(&home(), " me@alias.example ");
+    assert_eq!(draft.from, "me@alias.example");
+    draft.send_from(&home(), "someone@else.example");
+    assert_eq!(draft.from, "me@home.example");
+    assert_eq!(draft.text, "\n\n-- \nAnan\nBangkok", "the same account keeps its signature");
+}

@@ -5,13 +5,13 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 use jiff::Timestamp;
-use ore_core::{Address, Envelope, OutgoingAttachment, OutgoingMessage};
+use ore_core::{Address, Envelope, OutgoingAttachment, OutgoingMessage, addr_spec, single_line};
 
 use crate::address;
 use crate::date;
 use crate::encoded_word;
 use crate::message::HeaderSummary;
-use crate::safety::{self, addr_spec, single_line};
+use crate::safety;
 use crate::transfer;
 
 /// What the bytes are for.

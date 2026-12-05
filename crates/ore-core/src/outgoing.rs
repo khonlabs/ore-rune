@@ -1,18 +1,33 @@
 //! Mail written here: what the composer starts with, the message it hands to the outbox, and the
 //! envelope that carries it.
 
-use crate::{AccountId, Address};
+use std::sync::Arc;
 
-/// What a composer opens with: a reply's recipients and quote, or what a `mailto:` link asks for.
+use crate::{AccountId, Address, MessageId};
+
+/// What a composer opens with: what a `mailto:` link asks for, or a reply's or a forward's
+/// recipients, subject and quote ([`compose`](crate::compose)).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Prefill {
     pub to: Vec<Address>,
     pub cc: Vec<Address>,
     pub bcc: Vec<Address>,
     pub subject: String,
+    /// What the person's own text starts as: a `mailto:` link's body.
     pub body: String,
+    /// What follows the person's text and their signature: a reply's quote, or the message a
+    /// forward carries. Empty for a new message.
+    pub quoted: String,
     /// The account to send from; `None`, or an account since removed, leaves the composer's choice.
     pub account: Option<AccountId>,
+    /// The address to send from, when it matters: a reply goes from the address it came to.
+    pub from: Option<String>,
+    /// The message it answers, without angle brackets.
+    pub in_reply_to: Option<String>,
+    /// The conversation it continues, oldest first, without angle brackets.
+    pub references: Vec<String>,
+    /// The message whose files go along with it: a forward's.
+    pub forwards: Option<MessageId>,
 }
 
 /// A draft's identity across its saves, its devices and its server copies. Written into the copy
@@ -62,12 +77,13 @@ impl OutgoingMessage {
     }
 }
 
-/// A file attached to an outgoing message.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A file attached to an outgoing message or a draft. Its bytes are shared, so a draft saved
+/// again and again doesn't copy them.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutgoingAttachment {
     pub name: String,
     pub mime_type: String,
-    pub data: Vec<u8>,
+    pub data: Arc<[u8]>,
 }
 
 /// Who a message goes from and to as its transport sees it (SMTP's `MAIL FROM` and `RCPT TO`):

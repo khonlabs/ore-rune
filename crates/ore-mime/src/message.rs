@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use ore_core::{Address, InlineImage};
+use ore_core::{Address, InlineImage, single_line};
 
 use crate::address;
 use crate::content_id;
@@ -13,7 +13,6 @@ use crate::date;
 use crate::headers::{Headers, Params};
 use crate::layout::{Attachment, Body, Layout, Leaf};
 use crate::part::{self, Part, is_inline_image};
-use crate::safety::single_line;
 use crate::text;
 
 /// A message parsed whole, its body laid out once.
