@@ -1,7 +1,11 @@
+use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use ore_core::{Action, Body, MailIntent, MessageId, Scope, fixture};
+use ore_core::{
+    Account, AccountId, Action, Address, Body, MailIntent, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
+    Provider, Scope, fixture,
+};
 use ore_feature_message_list as message_list;
 use rune::{Env, Runtime};
 
@@ -9,10 +13,14 @@ use super::*;
 use crate::app::fake_web::FakeWeb;
 use crate::shell;
 
-/// The window as Ore runs it, its pictures on the web coming from `web`; woken through the
-/// channel it returns.
-fn window(web: Arc<FakeWeb>) -> (Runtime<App>, mpsc::Receiver<()>) {
-    let mut rt = Runtime::new(App::with_web(web), shell::view, crate::SIZE, Env { system_dark: false, scale: 2.0 });
+/// Ore on the demo, its pictures on the web coming from nowhere.
+fn demo() -> App {
+    App::demo(Arc::new(FakeWeb::default()))
+}
+
+/// `app` in a window; woken through the channel it returns.
+fn window(app: App) -> (Runtime<App>, mpsc::Receiver<()>) {
+    let mut rt = Runtime::new(app, shell::view, crate::SIZE, Env { system_dark: false, scale: 2.0 });
     rt.poll = Some(App::poll);
     let (wake, woken) = mpsc::channel();
     // Once a test is over, nobody listens.
@@ -21,8 +29,9 @@ fn window(web: Arc<FakeWeb>) -> (Runtime<App>, mpsc::Receiver<()>) {
     (rt, woken)
 }
 
-fn runtime() -> Runtime<App> {
-    window(Arc::default()).0
+/// The demo in a window, its pictures on the web coming from `web`.
+fn demo_window(web: Arc<FakeWeb>) -> (Runtime<App>, mpsc::Receiver<()>) {
+    window(App::demo(web))
 }
 
 /// Runs frames until everything the window asked for has come and is drawn.
@@ -35,6 +44,12 @@ fn settle(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) {
         }
         woken.recv_timeout(Duration::from_secs(10)).expect("finished work wakes the window");
     }
+}
+
+/// Clicks `key` and lets what that asked for come in.
+fn click(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str) {
+    rt.click(key);
+    settle(rt, woken);
 }
 
 fn texts(rt: &Runtime<App>) -> Vec<String> {
@@ -51,7 +66,7 @@ fn rows(app: &App) -> Vec<MessageId> {
 
 /// An app with `scope` open and its first message read.
 fn reading(scope: Scope) -> (App, MessageId) {
-    let mut app = App::new();
+    let mut app = demo();
     app.open_scope(scope);
     let first = rows(&app)[0];
     app.open_message(first);
@@ -60,7 +75,7 @@ fn reading(scope: Scope) -> (App, MessageId) {
 
 #[test]
 fn ore_opens_on_all_inboxes_with_nothing_selected() {
-    let app = App::new();
+    let app = demo();
     assert_eq!(app.selection, Selection { scope: Scope::AllInboxes, message: None });
 }
 
@@ -83,7 +98,7 @@ fn archiving_the_open_message_opens_the_one_below_it() {
 
 #[test]
 fn archiving_the_last_message_opens_the_one_above_it() {
-    let mut app = App::new();
+    let mut app = demo();
     let ids = rows(&app);
     let (last, above) = (ids[ids.len() - 1], ids[ids.len() - 2]);
     app.open_message(last);
@@ -125,7 +140,7 @@ fn undo_takes_back_the_move_not_the_reading_that_followed() {
 
 #[test]
 fn a_failed_intent_leaves_a_notice_instead_of_changing_anything() {
-    let mut app = App::new();
+    let mut app = demo();
     let revision = app.store.revision();
     app.perform(MailIntent::one(Action::Flag(true), MessageId(404)));
     assert!(app.notice.as_deref().is_some_and(|n| n.contains("404")));
@@ -136,11 +151,10 @@ fn a_failed_intent_leaves_a_notice_instead_of_changing_anything() {
 
 #[test]
 fn clicking_a_row_opens_its_conversation_in_the_reader() {
-    let mut rt = runtime();
+    let (mut rt, woken) = demo_window(Arc::default());
     assert!(rt.find("reader-subject").is_none(), "nothing is open at launch");
     let first = rows(&rt.state)[0];
-    rt.click(&format!("message-{}", first.0));
-    rt.frame(1.0 / 60.0);
+    click(&mut rt, &woken, &format!("message-{}", first.0));
     assert_eq!(rt.state.selection.message, Some(first));
     assert!(rt.find("reader-subject").is_some());
     assert!(rt.find("reader-count").is_some(), "the newest inbox message answers two before it");
@@ -149,9 +163,8 @@ fn clicking_a_row_opens_its_conversation_in_the_reader() {
 
 #[test]
 fn choosing_a_mailbox_in_the_sidebar_lists_its_messages() {
-    let mut rt = runtime();
-    rt.click(&format!("mailbox-{}", fixture::PERSONAL_SENT.0));
-    rt.frame(1.0 / 60.0);
+    let (mut rt, woken) = demo_window(Arc::default());
+    click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_SENT.0));
     assert_eq!(rt.state.selection.scope, Scope::Mailbox(fixture::PERSONAL_SENT));
     let sent = rows(&rt.state);
     assert_eq!(sent.len(), 1);
@@ -160,29 +173,24 @@ fn choosing_a_mailbox_in_the_sidebar_lists_its_messages() {
 
 #[test]
 fn mail_in_trash_offers_to_come_back() {
-    let mut rt = runtime();
-    rt.click(&format!("mailbox-{}", fixture::PERSONAL_TRASH.0));
-    rt.frame(1.0 / 60.0);
+    let (mut rt, woken) = demo_window(Arc::default());
+    click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_TRASH.0));
     let trashed = rows(&rt.state)[0];
-    rt.click(&format!("message-{}", trashed.0));
-    rt.frame(1.0 / 60.0);
+    click(&mut rt, &woken, &format!("message-{}", trashed.0));
     assert!(rt.find("reader-archive").is_none());
-    rt.click("reader-inbox");
-    rt.frame(1.0 / 60.0);
+    click(&mut rt, &woken, "reader-inbox");
     assert!(rt.state.store.message(trashed).unwrap().is_filed_in(fixture::PERSONAL_INBOX));
 }
 
 #[test]
 fn an_opened_message_shows_its_page_and_the_picture_it_carries() {
-    let (mut rt, woken) = window(Arc::default());
+    let (mut rt, woken) = demo_window(Arc::default());
     let newest = rows(&rt.state)[0];
-    rt.click(&format!("message-{}", newest.0));
-    rt.frame(1.0 / 60.0);
-    assert!(rt.find(&format!("reader-body-{}", newest.0)).is_some(), "read on the frame it opened");
+    click(&mut rt, &woken, &format!("message-{}", newest.0));
+    assert!(rt.find(&format!("reader-body-{}", newest.0)).is_some(), "read from the disk");
     assert!(texts(&rt).iter().any(|text| text == "Composer"), "its table");
 
     let picture = format!("reader-picture-{}-0", newest.0);
-    settle(&mut rt, &woken);
     assert_eq!(role(&rt, &picture), Some("img"));
     let (rect, _) = rt.presented(&picture).unwrap();
     assert_eq!((rect[2], rect[3]), (480.0, 200.0), "at the size its page gave it");
@@ -190,10 +198,9 @@ fn an_opened_message_shows_its_page_and_the_picture_it_carries() {
 
 #[test]
 fn a_link_in_a_message_opens_in_the_browser() {
-    let mut rt = runtime();
+    let (mut rt, woken) = demo_window(Arc::default());
     let newest = rows(&rt.state)[0];
-    rt.click(&format!("message-{}", newest.0));
-    rt.frame(1.0 / 60.0);
+    click(&mut rt, &woken, &format!("message-{}", newest.0));
     rt.click("https://design.ore.example/reader/round-2");
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.take_url_requests(), ["https://design.ore.example/reader/round-2"]);
@@ -204,12 +211,11 @@ fn a_link_in_a_message_opens_in_the_browser() {
 fn pictures_on_the_web_load_once_the_person_allows_them() {
     let logo = "https://news.example/logo.svg";
     let web = Arc::new(FakeWeb::with(logo, br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>"#));
-    let (mut rt, woken) = window(web.clone());
+    let (mut rt, woken) = demo_window(web.clone());
     let newest = rows(&rt.state)[0];
     let page = format!(r#"<p>News</p><img src="{logo}" width="40" height="20" alt="News logo">"#);
     rt.state.store.set_body(newest, Body { html: Some(page), ..Body::default() }).unwrap();
-    rt.click(&format!("message-{}", newest.0));
-    settle(&mut rt, &woken);
+    click(&mut rt, &woken, &format!("message-{}", newest.0));
     assert!(texts(&rt).iter().any(|text| text == "News logo"), "its words stand in");
     assert!(web.asked().is_empty(), "nothing goes to the web before the person allows it");
 
@@ -217,4 +223,97 @@ fn pictures_on_the_web_load_once_the_person_allows_them() {
     settle(&mut rt, &woken);
     assert_eq!(web.asked(), [logo]);
     assert_eq!(role(&rt, &format!("reader-picture-{}-0", newest.0)), Some("img"));
+}
+
+// The mail on disk.
+
+const HOME: AccountId = AccountId(1);
+const INBOX: MailboxId = MailboxId(1);
+
+/// Ore on the file at `path`, in a window, once its mail is open.
+fn on_file(path: &Path) -> (Runtime<App>, mpsc::Receiver<()>) {
+    let (mut rt, woken) = window(App::on_file(path.to_owned(), Arc::new(FakeWeb::default())));
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.mail, Mail::Open);
+    (rt, woken)
+}
+
+/// An account with an inbox and one message in it, `Lunch`, with its body.
+fn add_mail(app: &mut App) -> MessageId {
+    let inbox = Mailbox::new(INBOX, HOME, MailboxRole::Inbox, "INBOX");
+    app.store.add_account(Account::new(HOME, Provider::Imap, "me@home.example", "Me"), vec![inbox]).unwrap();
+    let lunch = NewMessage {
+        account: HOME,
+        mailboxes: vec![INBOX],
+        from: Address::new("Ploy", "ploy@example.com"),
+        subject: "Lunch".to_owned(),
+        ..NewMessage::default()
+    };
+    let message = app.store.ingest(lunch).unwrap();
+    app.store.set_body(message, Body::text("Noon?")).unwrap();
+    message
+}
+
+#[test]
+fn while_the_mail_opens_nothing_says_the_mailboxes_are_empty() {
+    let folder = tempfile::tempdir().unwrap();
+    // No polling: the window stays as it is until the mail has opened.
+    let mut rt = Runtime::new(
+        App::on_file(folder.path().join("Mail.sqlite"), Arc::new(FakeWeb::default())),
+        shell::view,
+        crate::SIZE,
+        Env { system_dark: false, scale: 2.0 },
+    );
+    rt.frame(0.0);
+    assert!(rt.find("mail-opening").is_some());
+    assert!(rt.find("list-reader").is_none());
+    assert!(!rt.state.is_settled());
+}
+
+#[test]
+fn changes_are_written_while_ore_runs() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut rt, woken) = on_file(&path);
+    let message = add_mail(&mut rt.state);
+    // The disk does its jobs in order: once the body asked for after the save shows, the save
+    // is written.
+    click(&mut rt, &woken, &format!("message-{}", message.0));
+    assert!(texts(&rt).iter().any(|text| text == "Noon?"));
+
+    // Another connection to the same file sees them, with Ore still running.
+    let (mut again, woken_again) = on_file(&path);
+    assert_eq!(again.state.store.message(message), rt.state.store.message(message));
+    click(&mut again, &woken_again, &format!("message-{}", message.0));
+    assert!(texts(&again).iter().any(|text| text == "Noon?"), "its body too");
+}
+
+#[test]
+fn closing_writes_what_is_left_and_the_next_run_finds_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut rt, _) = on_file(&path);
+    let message = add_mail(&mut rt.state);
+    rt.state.perform(MailIntent::one(Action::Flag(true), message));
+    // Changed and closed within one frame: closing writes it.
+    rt.update(|app, tx| app.close(tx));
+
+    let (next, _) = on_file(&path);
+    assert!(next.state.store.message(message).is_some_and(|m| m.is_flagged()));
+    assert_eq!(rows(&next.state), [message]);
+}
+
+#[test]
+fn mail_that_cant_be_opened_says_why_and_is_left_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    std::fs::write(&path, b"Not a database: someone's notes.").unwrap();
+    let (mut rt, woken) = window(App::on_file(path.clone(), Arc::new(FakeWeb::default())));
+    settle(&mut rt, &woken);
+
+    let Mail::Failed(why) = &rt.state.mail else { panic!("the file can't be opened") };
+    assert!(why.contains("Mail.sqlite") && why.ends_with("Ore left the file as it was."), "{why}");
+    assert_eq!(role(&rt, "mail-failed"), Some("alert"));
+    assert!(texts(&rt).iter().any(|text| text == "Your mail couldn’t be opened"));
+    assert_eq!(std::fs::read(&path).unwrap(), b"Not a database: someone's notes.");
 }

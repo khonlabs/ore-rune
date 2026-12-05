@@ -1,7 +1,10 @@
 mod bodies;
+mod disk;
 #[cfg(test)]
 mod fake_web;
+mod wake;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ore_core::document::Href;
@@ -14,11 +17,26 @@ use rune::{OpenUrlError, Tx, Waker};
 use rune_kit::shell::PaneState;
 
 pub(crate) use bodies::Bodies;
+use disk::{Disk, Done, Source};
+use wake::Wake;
+
+/// Ore's id among the system's apps: where its files are kept is named after it.
+const APP_ID: &str = "com.khonlabs.ore";
+
+/// The file in Ore's data folder that holds the person's mail.
+const MAIL_FILE: &str = "Mail.sqlite";
 
 /// The window's state. Features reach it only through their host traits (`hosts.rs`).
 pub struct App {
     pub(crate) theme: Theme,
+    /// Whether the mail is there to show.
+    pub(crate) mail: Mail,
+    /// The mail, all but its bodies; empty until it has loaded.
     pub(crate) store: MailStore,
+    /// Where the mail is kept, and its bodies read from.
+    disk: Disk,
+    /// What wakes the window when work on another thread finishes.
+    wake: Wake,
     pub(crate) selection: Selection,
     pub(crate) message_list: MessageList,
     pub(crate) reader: Reader,
@@ -31,6 +49,17 @@ pub struct App {
     pub(crate) sidebar: PaneState,
     /// The message list's share of the space beside the sidebar; the reader takes the rest.
     pub(crate) list_ratio: f32,
+}
+
+/// Whether the mail is there to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Mail {
+    /// Its file is opening and loading: the window holds its place, briefly, rather than show
+    /// empty mailboxes.
+    Opening,
+    Open,
+    /// It can't be kept: why, in a sentence or two.
+    Failed(String),
 }
 
 /// What is open: a scope in the sidebar, and maybe one of its messages in the reader.
@@ -51,6 +80,15 @@ pub(crate) const SCENES: &[Scene] = &[
         }
     }),
     ("empty", |s: &mut App| s.open_scope(Scope::Mailbox(fixture::WORK_TRASH))),
+    // The mail file couldn't be opened.
+    ("failed", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        s.mail = Mail::Failed(
+            "Ore couldn’t open ~/.local/share/com.khonlabs.ore/Mail.sqlite: file is not a database. Ore left the \
+             file as it was."
+                .to_owned(),
+        );
+    }),
     // Spam with a link that misleads and a picture on the web, both held back.
     ("junk", |s: &mut App| {
         s.open_scope(Scope::Mailbox(fixture::WORK_SPAM));
@@ -61,20 +99,47 @@ pub(crate) const SCENES: &[Scene] = &[
 ];
 
 impl App {
-    /// Until accounts exist, Ore opens on the demo accounts with All Inboxes open.
+    /// Ore on the person's mail, kept in their data folder. A snapshot or scripted run, or
+    /// `--demo` in a debug build, opens on the demo accounts instead, kept in memory for the
+    /// run alone, so it never reads or changes their mail.
     pub fn new() -> Self {
-        Self::with_web(Arc::new(Web::new()))
+        let web = Arc::new(Web::new());
+        if rune::is_headless() || asks_for_demo() {
+            return Self::demo(web);
+        }
+        match rune::dirs::AppDirs::new(APP_ID) {
+            Some(dirs) => Self::on_file(dirs.data().join(MAIL_FILE), web),
+            None => Self::start(
+                Source::Memory,
+                MailStore::new(),
+                Mail::Failed("Ore found no folder of yours to keep mail in.".to_owned()),
+                web,
+            ),
+        }
     }
 
-    /// [`App::new`], fetching pictures from the web through `web`.
-    pub fn with_web(web: Arc<dyn Fetch>) -> Self {
+    /// Ore on the demo accounts, kept in memory, its pictures on the web fetched through `web`.
+    pub(crate) fn demo(web: Arc<dyn Fetch>) -> Self {
+        Self::start(Source::Memory, fixture::demo(), Mail::Open, web)
+    }
+
+    /// Ore on the mail in the file at `path`, made if there is none; it opens on the disk thread.
+    pub(crate) fn on_file(path: PathBuf, web: Arc<dyn Fetch>) -> Self {
+        Self::start(Source::File(path), MailStore::new(), Mail::Opening, web)
+    }
+
+    fn start(source: Source, store: MailStore, mail: Mail, web: Arc<dyn Fetch>) -> Self {
+        let wake = Wake::default();
         Self {
             theme: Theme::ore(),
-            store: fixture::demo(),
+            mail,
+            store,
+            disk: Disk::start(source, wake.clone()),
+            bodies: Bodies::new(web, wake.clone()),
+            wake,
             selection: Selection { scope: Scope::AllInboxes, message: None },
             message_list: MessageList::default(),
             reader: Reader::default(),
-            bodies: Bodies::new(web),
             undo: None,
             notice: None,
             sidebar: PaneState::new(240.0).range(184.0, 360.0),
@@ -84,25 +149,69 @@ impl App {
 
     /// Hands work on other threads the window's waker, once it has one.
     pub(crate) fn setup(&mut self, waker: Waker) {
-        self.bodies.set_waker(waker);
+        self.wake.set(waker);
     }
 
-    /// Takes in what work on other threads finished, and starts what the window now needs. True
-    /// when what it shows changed.
+    /// Takes in what work on other threads finished, saves what changed, and starts what the
+    /// window now needs. True when what it shows changed.
     pub(crate) fn poll(&mut self, _: f64, _: &mut Tx) -> bool {
-        self.refresh_bodies()
+        let changed = self.take_disk();
+        // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
+        let changes = self.store.take_changes();
+        if !changes.is_empty() {
+            self.disk.save(changes);
+        }
+        self.refresh_bodies() | changed
+    }
+
+    /// Saves what is left to save and closes the mail file, waiting for that: the window is
+    /// going, or the app quitting.
+    pub(crate) fn close(&mut self, _: &mut Tx) {
+        self.disk.close(self.store.take_changes());
     }
 
     /// Whether everything the window asked for has come, for a snapshot to wait on.
     pub(crate) fn is_settled(&self) -> bool {
-        self.bodies.is_settled()
+        self.mail != Mail::Opening && self.bodies.is_settled()
+    }
+
+    /// Takes in what the disk finished. True when what the window shows changed.
+    fn take_disk(&mut self) -> bool {
+        let finished: Vec<Done> = self.disk.finished().collect();
+        let mut changed = false;
+        for done in finished {
+            changed |= match done {
+                Done::Loaded(store) => {
+                    self.store.replace(*store);
+                    self.mail = Mail::Open;
+                    true
+                }
+                Done::Failed(why) => {
+                    self.mail = Mail::Failed(why);
+                    true
+                }
+                Done::SaveFailed(why) => {
+                    self.notice =
+                        Some(format!("Couldn’t save your changes: {why}. Ore tries again with the next one."));
+                    true
+                }
+                Done::Body(message, Ok(body)) => self.bodies.arrived(message, body),
+                Done::Body(message, Err(why)) => {
+                    self.notice = Some(format!("Couldn’t read the message: {why}."));
+                    self.bodies.arrived(message, None);
+                    true
+                }
+                Done::Closed => false,
+            };
+        }
+        changed
     }
 
     /// Reads the bodies the reader shows and loads their pictures.
     fn refresh_bodies(&mut self) -> bool {
         let shown = reader::shown(self);
         let reader = &self.reader;
-        self.bodies.refresh(&self.store, &shown, |message| reader.loads_remote_images(message))
+        self.bodies.refresh(&mut self.disk, &shown, |message| reader.loads_remote_images(message))
     }
 
     /// Opens `href` with the system: a browser for a web address, the mail app for a mail one
@@ -123,7 +232,7 @@ impl App {
             OpenUrlError::Failed(why) => why,
             other => other.to_string(),
         };
-        self.notice = Some(format!("Couldn't open the link: {why}."));
+        self.notice = Some(format!("Couldn’t open the link: {why}."));
     }
 
     pub(crate) fn open_scope(&mut self, scope: Scope) {
@@ -188,7 +297,7 @@ impl App {
     }
 
     fn report(&mut self, err: StoreError) {
-        self.notice = Some(format!("Couldn't do that: {err}."));
+        self.notice = Some(format!("Couldn’t do that: {err}."));
     }
 }
 
@@ -196,6 +305,11 @@ impl Default for App {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Whether this run asks for the demo: `--demo`, in a debug build.
+fn asks_for_demo() -> bool {
+    cfg!(debug_assertions) && rune::extra_args().iter().any(|arg| arg == "--demo")
 }
 
 #[cfg(test)]

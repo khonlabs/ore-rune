@@ -34,8 +34,8 @@ pub fn word_ranges(words: &[String], text: &str) -> Vec<Range<usize>> {
 }
 
 /// How much of the text around a match must be a word's edge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Reach {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Reach {
     /// From where a word starts: `plan` in "plans", as while it is being typed.
     Prefix,
     /// A whole word: `plan` in "a plan", not in "plans".
@@ -45,13 +45,22 @@ pub(crate) enum Reach {
 }
 
 /// A word or phrase to look for, folded once however many texts it is looked for in.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Needle {
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Needle {
     text: String,
     reach: Reach,
 }
 
 impl Needle {
+    /// The word or phrase, folded as [`fold`] folds a text.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn reach(&self) -> Reach {
+        self.reach
+    }
+
     /// `None` for text that folds to nothing, which would match everywhere. Thai always reaches
     /// inside words: it has no spaces to find their edges by.
     pub(crate) fn new(word: &str, reach: Reach) -> Option<Self> {

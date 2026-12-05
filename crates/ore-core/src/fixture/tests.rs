@@ -1,5 +1,7 @@
+use std::collections::HashMap;
+
 use super::*;
-use crate::Scope;
+use crate::{Body, MailStore, MessageId, Scope};
 
 #[test]
 fn the_demo_store_builds_with_every_seed() {
@@ -23,9 +25,10 @@ fn replies_join_their_conversations() {
 
 #[test]
 fn the_newest_message_is_a_page_showing_a_picture_of_its_own() {
-    let store = demo();
+    let mut store = demo();
     let newest = store.messages_in(Scope::AllInboxes)[0];
-    let body = store.body(newest).unwrap();
+    let bodies = bodies(&mut store);
+    let body = &bodies[&newest];
     assert!(body.html.as_deref().is_some_and(|html| html.contains("cid:reader-states@ore.example")));
     assert_eq!(body.image("reader-states@ore.example").unwrap().mime_type, "image/svg+xml");
     let parts: Vec<_> =
@@ -35,9 +38,14 @@ fn the_newest_message_is_a_page_showing_a_picture_of_its_own() {
 
 #[test]
 fn the_spam_carries_a_misleading_link_and_a_picture_on_the_web() {
-    let store = demo();
+    let mut store = demo();
     let spam = store.messages_in(Scope::Mailbox(WORK_SPAM))[0];
-    let html = store.body(spam).unwrap().html.as_deref().unwrap();
+    let html = bodies(&mut store)[&spam].html.clone().unwrap();
     assert!(html.contains(r#"href="https://prize-claims.example/"#) && html.contains(">www.holidays.example</a>"));
     assert!(html.contains(r#"<img src="http://"#));
+}
+
+/// The bodies the demo passed on, by message.
+fn bodies(store: &mut MailStore) -> HashMap<MessageId, Body> {
+    store.take_changes().bodies().map(|(id, body)| (id, body.clone())).collect()
 }

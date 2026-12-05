@@ -27,9 +27,13 @@ ore-feature-reader.workspace = true
 ore-feature-sidebar.workspace = true
 ore-mime.workspace = true
 ore-net.workspace = true
+ore-store.workspace = true
 ore-ui.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

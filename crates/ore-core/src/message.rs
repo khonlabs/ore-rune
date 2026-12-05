@@ -91,6 +91,9 @@ pub struct Message {
     pub in_reply_to: Option<String>,
     /// The `References` header, oldest first.
     pub references: Vec<String>,
+    /// The provider's own conversation id, when it has one (Gmail's `threadId`): kept so the
+    /// conversation is found again whenever the store is rebuilt.
+    pub thread_hint: Option<String>,
     pub attachments: Vec<Attachment>,
 }
 
@@ -149,4 +152,29 @@ pub struct NewMessage {
     /// The provider's own conversation id, when it has one (Gmail's `threadId`).
     pub thread_hint: Option<String>,
     pub attachments: Vec<Attachment>,
+}
+
+impl From<Message> for NewMessage {
+    /// `message` as it would arrive again: all of it but its id and conversation, which the
+    /// store gives.
+    fn from(message: Message) -> Self {
+        Self {
+            account: message.account,
+            mailboxes: message.mailboxes,
+            from: message.from,
+            to: message.to,
+            cc: message.cc,
+            bcc: message.bcc,
+            reply_to: message.reply_to,
+            subject: message.subject,
+            preview: message.preview,
+            received: message.received,
+            flags: message.flags,
+            message_id: message.message_id,
+            in_reply_to: message.in_reply_to,
+            references: message.references,
+            thread_hint: message.thread_hint,
+            attachments: message.attachments,
+        }
+    }
 }

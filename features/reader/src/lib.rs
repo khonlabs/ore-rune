@@ -29,13 +29,34 @@ pub trait ReaderHost: 'static {
     fn apply(&mut self, intent: MailIntent, tx: &mut Tx);
     fn reader(&self) -> &Reader;
     fn reader_mut(&mut self) -> &mut Reader;
-    /// What `message`'s body shows, once read from it; `None` until then (its preview stands in)
-    /// and while the message has no body.
-    fn document(&self, message: MessageId) -> Option<&Document>;
+    /// How far `message`'s body has come, for the reader to show.
+    fn reading(&self, message: MessageId) -> Reading<'_>;
     /// How far picture `source` of `message`'s document has come.
     fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_>;
     /// Opens `href`, a link the person chose to follow.
     fn open_link(&mut self, href: &Href, tx: &mut Tx);
+}
+
+/// How far a message's body has come.
+#[derive(Clone, Copy, Debug)]
+pub enum Reading<'a> {
+    /// On its way from the disk, or being read: nothing shows for the moment that takes, so the
+    /// page doesn't jump from the preview to the body.
+    Pending,
+    /// Read: its page shows.
+    Read(&'a Document),
+    /// Not to be had (not fetched yet, or not readable): its preview stands in.
+    Unavailable,
+}
+
+impl<'a> Reading<'a> {
+    /// The page, once read.
+    pub fn document(self) -> Option<&'a Document> {
+        match self {
+            Self::Read(document) => Some(document),
+            Self::Pending | Self::Unavailable => None,
+        }
+    }
 }
 
 /// How far one of a message's pictures has come.

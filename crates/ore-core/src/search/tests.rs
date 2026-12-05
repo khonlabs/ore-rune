@@ -2,7 +2,7 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 
 use super::*;
-use crate::{AccountId, Address, Attachment, Body, Flags, Message, MessageId, ThreadId};
+use crate::{AccountId, Address, Attachment, Flags, Message, MessageId, ThreadId};
 
 fn term(value: &str) -> Term {
     Term::new(value, Field::Any)
@@ -186,6 +186,7 @@ fn message() -> Message {
         message_id: None,
         in_reply_to: None,
         references: Vec::new(),
+        thread_hint: None,
         attachments: vec![Attachment {
             name: "Budget-Q4.xlsx".to_owned(),
             mime_type: "application/vnd.ms-excel".to_owned(),
@@ -194,9 +195,13 @@ fn message() -> Message {
     }
 }
 
-fn finds(input: &str, message: &Message, body: Option<&Body>) -> bool {
+/// Whether `input` finds `message`, whose body says `body`; its preview stands in for one it
+/// hasn't got, as an index of bodies holds it.
+fn finds(input: &str, message: &Message, body: Option<&str>) -> bool {
     let now = Timestamp::from_second(1_796_428_800 + 3_600).unwrap();
-    SearchQuery::parse(input).matcher(now, &TimeZone::UTC).matches(message, body)
+    let mut bodies = BodyTexts::default();
+    bodies.insert(message.id, body.unwrap_or(&message.preview));
+    SearchQuery::parse(input).matcher(now, &TimeZone::UTC).matches(message, &bodies)
 }
 
 #[test]
@@ -245,8 +250,8 @@ fn a_one_letter_word_beside_longer_ones_is_still_being_typed() {
 fn the_body_is_searched_once_fetched() {
     let m = message();
     assert!(!finds("spreadsheet", &m, None));
-    assert!(finds("spreadsheet", &m, Some(&Body::text("The spreadsheet is attached."))));
-    assert!(finds("ประชุม", &m, Some(&Body::text("สรุปการประชุมงบประมาณ"))));
+    assert!(finds("spreadsheet", &m, Some("The spreadsheet is attached.")));
+    assert!(finds("ประชุม", &m, Some("สรุปการประชุมงบประมาณ")));
 }
 
 #[test]

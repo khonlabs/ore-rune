@@ -8,6 +8,7 @@ use crate::{
 
 mod apply;
 mod index;
+mod journal;
 mod search;
 mod threading;
 
@@ -15,9 +16,11 @@ mod threading;
 mod tests;
 
 pub use apply::Undo;
+pub use journal::{AccountRecord, Changes};
 pub use threading::{base_subject, normalize_message_id};
 
 use index::Index;
+use journal::Journal;
 use threading::Threads;
 
 /// Why the store refused a change. The store is unchanged after an error.
@@ -25,6 +28,8 @@ use threading::Threads;
 pub enum StoreError {
     DuplicateAccount(AccountId),
     DuplicateMailbox(MailboxId),
+    /// A saved store named one message twice.
+    DuplicateMessage(MessageId),
     UnknownAccount(AccountId),
     UnknownMailbox(MailboxId),
     UnknownMessage(MessageId),
@@ -49,6 +54,7 @@ impl fmt::Display for StoreError {
         match self {
             Self::DuplicateAccount(id) => write!(f, "account {} was added twice", id.0),
             Self::DuplicateMailbox(id) => write!(f, "mailbox {} was added twice", id.0),
+            Self::DuplicateMessage(id) => write!(f, "message {} was saved twice", id.0),
             Self::UnknownAccount(id) => write!(f, "there is no account {}", id.0),
             Self::UnknownMailbox(id) => write!(f, "there is no mailbox {}", id.0),
             Self::UnknownMessage(id) => write!(f, "message {} is gone", id.0),
@@ -63,7 +69,8 @@ impl fmt::Display for StoreError {
 impl std::error::Error for StoreError {}
 
 /// The local copy of every account, mailbox and message: the only place the UI reads mail from,
-/// and the only thing that changes it.
+/// and the only thing that changes it. Bodies are kept apart, by whatever saves the store: the
+/// store passes each on as it comes ([`MailStore::take_changes`]).
 ///
 /// Every mailbox keeps its messages newest first, so a list asks for a slice and finds a row by
 /// id in O(1), however long the mailbox. [`MailStore::revision`] moves on every change, so a view
@@ -74,16 +81,76 @@ pub struct MailStore {
     /// In sidebar order: by account, then role, then path.
     mailboxes: Vec<Mailbox>,
     messages: HashMap<MessageId, Message>,
-    bodies: HashMap<MessageId, Body>,
     index: Index,
     threads: Threads,
+    journal: Journal,
     next_message: u64,
     revision: u64,
+}
+
+/// Everything a store keeps, as it was saved: what [`MailStore::restore`] builds one from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Saved {
+    /// Each account with its mailboxes, the accounts in sidebar order.
+    pub accounts: Vec<(Account, Vec<Mailbox>)>,
+    /// Each message with the id it was given.
+    pub messages: Vec<(MessageId, NewMessage)>,
 }
 
 impl MailStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A store holding what was `saved`, its conversations and lists worked out again as each
+    /// message first came, in the order they came. Having come from where it was saved, none of
+    /// it is a change to save.
+    pub fn restore(saved: Saved) -> Result<Self, StoreError> {
+        let mut store = Self::new();
+        for (account, mailboxes) in saved.accounts {
+            store.add_account(account, mailboxes)?;
+        }
+        let mut messages = saved.messages;
+        messages.sort_by_key(|(id, _)| *id);
+        for (id, message) in messages {
+            if store.messages.contains_key(&id) {
+                return Err(StoreError::DuplicateMessage(id));
+            }
+            store.insert(id, message)?;
+        }
+        store.journal = Journal::default();
+        Ok(store)
+    }
+
+    /// Puts `other` in this store's place as a newer state of it: the revision moves on past
+    /// both, so nothing derived from either is taken for current. Changes not yet taken from
+    /// this store go with it.
+    pub fn replace(&mut self, other: MailStore) {
+        let revision = self.revision.max(other.revision) + 1;
+        *self = other;
+        self.revision = revision;
+    }
+
+    /// What changed since the changes were last taken, each record as it now stands, and the
+    /// bodies that came meanwhile, for whatever saves the store.
+    pub fn take_changes(&mut self) -> Changes {
+        let journal = std::mem::take(&mut self.journal);
+        let mut changes = Changes::default();
+        for (position, account) in self.accounts.iter().enumerate() {
+            if journal.accounts.contains(&account.id) {
+                let mailboxes = self.mailboxes_of(account.id).cloned().collect();
+                changes.record_account(AccountRecord { position, account: account.clone(), mailboxes });
+            }
+        }
+        for id in journal.messages {
+            changes.record_message(id, self.messages.get(&id).cloned());
+        }
+        for (id, body) in journal.bodies {
+            if self.messages.contains_key(&id) {
+                changes.record_body(id, body);
+            }
+        }
+        changes
     }
 
     /// Adds an account with its mailboxes, which must all be its own.
@@ -99,6 +166,7 @@ impl MailStore {
                 return Err(StoreError::DuplicateMailbox(mailbox.id));
             }
         }
+        self.journal.accounts.insert(account.id);
         self.accounts.push(account);
         self.mailboxes.extend(mailboxes);
         let order: HashMap<AccountId, usize> = self.accounts.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
@@ -110,6 +178,13 @@ impl MailStore {
 
     /// Stores a message that arrived, filing it and putting it in its conversation.
     pub fn ingest(&mut self, new: NewMessage) -> Result<MessageId, StoreError> {
+        let id = MessageId(self.next_message + 1);
+        self.insert(id, new)?;
+        Ok(id)
+    }
+
+    /// Stores `new` as message `id`, filing it and putting it in its conversation.
+    fn insert(&mut self, id: MessageId, new: NewMessage) -> Result<(), StoreError> {
         if self.account(new.account).is_none() {
             return Err(StoreError::UnknownAccount(new.account));
         }
@@ -125,8 +200,7 @@ impl MailStore {
                 return Err(StoreError::Derived(id));
             }
         }
-        self.next_message += 1;
-        let id = MessageId(self.next_message);
+        self.next_message = self.next_message.max(id.0);
         let trusted = !mailboxes.iter().any(|m| self.role(*m) == Some(MailboxRole::Junk));
         let joined = self.threads.join(id, &new, trusted);
         for moved in joined.moved {
@@ -151,18 +225,20 @@ impl MailStore {
             message_id: new.message_id.map(|m| normalize_message_id(&m)).filter(|m| !m.is_empty()),
             in_reply_to: new.in_reply_to,
             references: new.references,
+            thread_hint: new.thread_hint,
             attachments: new.attachments,
         };
         self.put(message);
-        Ok(id)
+        Ok(())
     }
 
-    /// Keeps `body` as `message`'s content, read when the reader opens it.
+    /// Takes `body` as `message`'s content, passing it on to whatever keeps bodies, which the
+    /// reader reads it from.
     pub fn set_body(&mut self, message: MessageId, body: Body) -> Result<(), StoreError> {
         if !self.messages.contains_key(&message) {
             return Err(StoreError::UnknownMessage(message));
         }
-        self.bodies.insert(message, body);
+        self.journal.bodies.insert(message, body);
         self.revision += 1;
         Ok(())
     }
@@ -201,11 +277,6 @@ impl MailStore {
 
     pub fn message(&self, id: MessageId) -> Option<&Message> {
         self.messages.get(&id)
-    }
-
-    /// `message`'s content, when it has been read.
-    pub fn body(&self, message: MessageId) -> Option<&Body> {
-        self.bodies.get(&message)
     }
 
     /// What `scope` shows, newest first. One filed mailbox lends its own list; the others are put
@@ -319,6 +390,7 @@ impl MailStore {
             self.index.remove(&old, &discarded, &self.messages);
         }
         self.index.insert(&message, &discarded, &self.messages);
+        self.journal.messages.insert(message.id);
         self.messages.insert(message.id, message);
         self.revision += 1;
     }
@@ -329,7 +401,8 @@ impl MailStore {
         let discarded = self.discarded_mailboxes(message.account);
         self.index.remove(&message, &discarded, &self.messages);
         self.threads.leave(id, message.thread);
-        self.bodies.remove(&id);
+        self.journal.messages.insert(id);
+        self.journal.bodies.remove(&id);
         self.revision += 1;
     }
 

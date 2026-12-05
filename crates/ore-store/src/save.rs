@@ -1,0 +1,155 @@
+//! Writing the store's changes, each record as it now stands. A record is updated where it is,
+//! never deleted and made again, so what hangs off it (a message's body, a mailbox's filings)
+//! stays; the lists inside a record (a message's addresses, an account's aliases) are written
+//! afresh.
+
+use ore_core::{AccountRecord, Address, Body, Changes, Message, MessageId};
+use rusqlite::{Transaction, params};
+
+use crate::Error;
+use crate::codec::{Field, Tagged, key, list, micros};
+
+pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
+    for record in changes.accounts() {
+        account(tx, record)?;
+    }
+    for record in changes.messages() {
+        message(tx, record)?;
+    }
+    for id in changes.removed() {
+        tx.prepare_cached("DELETE FROM message WHERE id = ?1")?.execute([key(id.0)?])?;
+    }
+    for (id, record) in changes.bodies() {
+        body(tx, id, record)?;
+    }
+    Ok(())
+}
+
+fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
+    let account = &record.account;
+    let id = key(account.id.0)?;
+    tx.prepare_cached(
+        "INSERT INTO account (id, position, provider, organization, email, display_name, nickname, signature)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT (id) DO UPDATE SET position = ?2, provider = ?3, organization = ?4, email = ?5,
+             display_name = ?6, nickname = ?7, signature = ?8",
+    )?
+    .execute(params![
+        id,
+        key(record.position as u64)?,
+        account.provider.tag(),
+        account.organization.tag(),
+        account.email,
+        account.display_name,
+        account.nickname,
+        account.signature,
+    ])?;
+
+    tx.prepare_cached("DELETE FROM alias WHERE account = ?1")?.execute([id])?;
+    let mut alias = tx.prepare_cached(
+        "INSERT INTO alias (account, position, email, name, reply_to, is_own) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?;
+    for (position, a) in account.aliases.iter().enumerate() {
+        alias.execute(params![id, key(position as u64)?, a.email, a.name, a.reply_to, a.is_own])?;
+    }
+
+    // Mailboxes it no longer has go, with their filings; the rest are updated where they are.
+    let kept: Vec<i64> = record.mailboxes.iter().map(|m| key(m.id.0)).collect::<Result<_, _>>()?;
+    let held: Vec<i64> = tx
+        .prepare_cached("SELECT id FROM mailbox WHERE account = ?1")?
+        .query_map([id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for gone in held.into_iter().filter(|mailbox| !kept.contains(mailbox)) {
+        tx.prepare_cached("DELETE FROM mailbox WHERE id = ?1")?.execute([gone])?;
+    }
+    let mut mailbox = tx.prepare_cached(
+        "INSERT INTO mailbox (id, account, role, name, path) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (id) DO UPDATE SET account = ?2, role = ?3, name = ?4, path = ?5",
+    )?;
+    for m in &record.mailboxes {
+        mailbox.execute(params![key(m.id.0)?, id, m.role.tag(), m.name, list(&m.path)])?;
+    }
+    Ok(())
+}
+
+fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
+    let id = key(message.id.0)?;
+    tx.prepare_cached(
+        "INSERT INTO message (id, account, subject, preview, received, flags, message_id, in_reply_to, refs,
+             thread_hint)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT (id) DO UPDATE SET account = ?2, subject = ?3, preview = ?4, received = ?5, flags = ?6,
+             message_id = ?7, in_reply_to = ?8, refs = ?9, thread_hint = ?10",
+    )?
+    .execute(params![
+        id,
+        key(message.account.0)?,
+        message.subject,
+        message.preview,
+        micros(message.received),
+        message.flags.bits(),
+        message.message_id,
+        message.in_reply_to,
+        list(&message.references),
+        message.thread_hint,
+    ])?;
+
+    tx.prepare_cached("DELETE FROM filed WHERE message = ?1")?.execute([id])?;
+    let mut filed = tx.prepare_cached("INSERT INTO filed (message, mailbox) VALUES (?1, ?2)")?;
+    for mailbox in &message.mailboxes {
+        filed.execute([id, key(mailbox.0)?])?;
+    }
+
+    tx.prepare_cached("DELETE FROM address WHERE message = ?1")?.execute([id])?;
+    let fields: [(Field, &[Address]); 5] = [
+        (Field::From, std::slice::from_ref(&message.from)),
+        (Field::To, &message.to),
+        (Field::Cc, &message.cc),
+        (Field::Bcc, &message.bcc),
+        (Field::ReplyTo, &message.reply_to),
+    ];
+    let mut address =
+        tx.prepare_cached("INSERT INTO address (message, field, position, name, email) VALUES (?1, ?2, ?3, ?4, ?5)")?;
+    for (field, addresses) in fields {
+        for (position, a) in addresses.iter().enumerate() {
+            address.execute(params![id, field.code(), key(position as u64)?, a.name, a.email])?;
+        }
+    }
+
+    tx.prepare_cached("DELETE FROM attachment WHERE message = ?1")?.execute([id])?;
+    let mut attachment = tx.prepare_cached(
+        "INSERT INTO attachment (message, position, part, name, mime_type, size, content_id, inline)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?;
+    for (position, a) in message.attachments.iter().enumerate() {
+        attachment.execute(params![
+            id,
+            key(position as u64)?,
+            a.part,
+            a.name,
+            a.mime_type,
+            key(a.size)?,
+            a.content_id,
+            a.inline,
+        ])?;
+    }
+    Ok(())
+}
+
+fn body(tx: &Transaction<'_>, message: MessageId, body: &Body) -> Result<(), Error> {
+    let id = key(message.0)?;
+    tx.prepare_cached(
+        "INSERT INTO body (message, text, html, plain) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (message) DO UPDATE SET text = ?2, html = ?3, plain = ?4",
+    )?
+    .execute(params![id, body.text, body.html, body.plain])?;
+
+    tx.prepare_cached("DELETE FROM inline_image WHERE message = ?1")?.execute([id])?;
+    let mut image = tx.prepare_cached(
+        "INSERT INTO inline_image (message, position, content_id, mime_type, data) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for (position, picture) in body.images.iter().enumerate() {
+        image.execute(params![id, key(position as u64)?, picture.content_id, picture.mime_type, &picture.data[..]])?;
+    }
+    Ok(())
+}

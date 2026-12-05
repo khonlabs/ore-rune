@@ -2,6 +2,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::*;
+use crate::search::BodyTexts;
 use crate::{Action, Address, Flags, MailIntent, Organization, Provider, SearchQuery};
 
 const FOLDERS: AccountId = AccountId(1);
@@ -361,8 +362,10 @@ fn deleting_forever_forgets_the_message() {
     store.set_body(m, Body::text("bye")).unwrap();
     assert!(apply(&mut store, Action::DeleteForever, &[m]).is_empty());
     assert!(store.message(m).is_none());
-    assert!(store.body(m).is_none());
     assert!(shown(&store, mailbox(TRASH)).is_empty());
+    let changes = store.take_changes();
+    assert_eq!(changes.removed().collect::<Vec<_>>(), [m]);
+    assert_eq!(changes.bodies().count(), 0, "its body goes with it");
     assert_eq!(store.set_body(m, Body::default()), Err(StoreError::UnknownMessage(m)));
 }
 
@@ -484,12 +487,98 @@ fn search_looks_in_the_scope_or_where_in_says() {
     let both =
         store.ingest(NewMessage { subject: "Budget".to_owned(), ..new(LABELS, &[L_SPAM, L_TRASH], 50) }).unwrap();
     let now = at(1_000);
-    let search = |input: &str, scope| store.search(&SearchQuery::parse(input), scope, now, &TimeZone::UTC);
-    assert_eq!(search("budget", mailbox(INBOX)), [inbox]);
-    assert_eq!(search("budget", Scope::AllMail), [work, inbox]);
-    assert_eq!(search("budget in:inbox", mailbox(TRASH)), [work, inbox]);
-    assert_eq!(search("budget in:anywhere", mailbox(INBOX)), [work, trashed, inbox, both]);
-    store.set_body(inbox, Body::text("the quarterly numbers")).unwrap();
-    let search = |input: &str, scope| store.search(&SearchQuery::parse(input), scope, now, &TimeZone::UTC);
-    assert_eq!(search("quarterly", Scope::AllInboxes), [inbox]);
+    let mut bodies = BodyTexts::default();
+    let search = |input: &str, scope, bodies: &BodyTexts| {
+        store.search(&SearchQuery::parse(input), scope, now, &TimeZone::UTC, bodies)
+    };
+    assert_eq!(search("budget", mailbox(INBOX), &bodies), [inbox]);
+    assert_eq!(search("budget", Scope::AllMail, &bodies), [work, inbox]);
+    assert_eq!(search("budget in:inbox", mailbox(TRASH), &bodies), [work, inbox]);
+    assert_eq!(search("budget in:anywhere", mailbox(INBOX), &bodies), [work, trashed, inbox, both]);
+    assert!(search("quarterly", Scope::AllInboxes, &bodies).is_empty());
+    bodies.insert(inbox, "the quarterly numbers");
+    assert_eq!(search("quarterly", Scope::AllInboxes, &bodies), [inbox], "the words of its body, wherever kept");
+}
+
+// Saving and restoring.
+
+#[test]
+fn changes_hold_each_record_as_it_last_stood() {
+    let mut store = store();
+    let accounts: Vec<(usize, AccountId)> =
+        store.take_changes().accounts().map(|record| (record.position, record.account.id)).collect();
+    assert_eq!(accounts, [(0, FOLDERS), (1, LABELS)]);
+    assert!(store.take_changes().is_empty(), "taken once");
+
+    let m = add(&mut store, FOLDERS, &[INBOX], 100);
+    apply(&mut store, Action::MarkRead(true), &[m]);
+    apply(&mut store, Action::Flag(true), &[m]);
+    store.set_body(m, Body::text("hello")).unwrap();
+    let changes = store.take_changes();
+    let messages: Vec<&Message> = changes.messages().collect();
+    assert_eq!(messages, [store.message(m).unwrap()], "once, as it ended up");
+    assert!(messages[0].is_read() && messages[0].is_flagged());
+    assert_eq!(changes.bodies().collect::<Vec<_>>(), [(m, &Body::text("hello"))]);
+    assert_eq!(changes.removed().count(), 0);
+}
+
+#[test]
+fn a_restored_store_is_the_store_that_was_saved() {
+    let mut store = crate::fixture::demo();
+    let saved = saved(&store.take_changes());
+    let restored = MailStore::restore(saved).unwrap();
+    assert!(restored.clone().take_changes().is_empty(), "nothing in it is a change to save");
+    assert_eq!(restored.accounts(), store.accounts());
+    assert_eq!(restored.mailboxes(), store.mailboxes());
+    for scope in [Scope::AllInboxes, Scope::AllSent, Scope::AllMail, Scope::Flagged]
+        .into_iter()
+        .chain(store.mailboxes().iter().map(|m| Scope::Mailbox(m.id)))
+    {
+        assert_eq!(restored.messages_in(scope), store.messages_in(scope), "{scope:?}");
+        assert_eq!(restored.unread_count(scope), store.unread_count(scope), "{scope:?}");
+    }
+    for id in store.messages_in(Scope::AllMail).iter().copied() {
+        assert_eq!(restored.conversation(id), store.conversation(id), "the conversation of {id:?}");
+    }
+}
+
+#[test]
+fn a_restored_store_numbers_new_mail_after_the_saved() {
+    let mut store = store();
+    let first = add(&mut store, FOLDERS, &[INBOX], 100);
+    let last = add(&mut store, FOLDERS, &[INBOX], 200);
+    let mut restored = MailStore::restore(saved(&store.take_changes())).unwrap();
+    assert_eq!(shown(&restored, mailbox(INBOX)), [last, first]);
+    let next = restored.ingest(new(FOLDERS, &[INBOX], 300)).unwrap();
+    assert!(next > last);
+}
+
+#[test]
+fn a_saved_store_naming_a_message_twice_is_refused() {
+    let mut store = store();
+    let m = add(&mut store, FOLDERS, &[INBOX], 100);
+    let mut saved = saved(&store.take_changes());
+    saved.messages.push(saved.messages[0].clone());
+    assert_eq!(MailStore::restore(saved).err(), Some(StoreError::DuplicateMessage(m)));
+}
+
+#[test]
+fn a_store_put_in_anothers_place_is_newer_than_both() {
+    let mut shown = MailStore::new();
+    let mut restored = MailStore::restore(saved(&store().take_changes())).unwrap();
+    for _ in 0..3 {
+        restored.ingest(new(FOLDERS, &[INBOX], 100)).unwrap();
+    }
+    let revisions = (shown.revision(), restored.revision());
+    shown.replace(restored);
+    assert!(shown.revision() > revisions.0.max(revisions.1));
+    assert_eq!(shown.messages_in(mailbox(INBOX)).len(), 3);
+}
+
+/// What `changes` saved, as a store would read it back.
+fn saved(changes: &Changes) -> Saved {
+    Saved {
+        accounts: changes.accounts().map(|record| (record.account.clone(), record.mailboxes.clone())).collect(),
+        messages: changes.messages().map(|m| (m.id, NewMessage::from(m.clone()))).collect(),
+    }
 }

@@ -1,11 +1,15 @@
 //! Small pieces every feature draws the same way.
 
-use rune::{Color, El, col, el, text};
+use rune::{Align, Color, El, col, el, text};
 use rune_kit::{DialogMetrics, Kit};
 
 use crate::space;
 
-/// What an empty pane says: a title and one line on why it is empty or what to do next.
+/// The widest an empty state's words run before they wrap: a comfortable line to read.
+const EMPTY_STATE_MEASURE: f32 = 52.0 * space::GRID;
+
+/// What an empty pane says: a title and a line or two on why it is empty or what to do next,
+/// centred, wrapping at a width that reads easily however wide the pane.
 pub fn empty_state(k: &Kit, title: &str, detail: &str) -> El {
     col()
         .w_full()
@@ -13,8 +17,15 @@ pub fn empty_state(k: &Kit, title: &str, detail: &str) -> El {
         .center()
         .gap(space::XS)
         .padding(space::LG)
-        .child(text(title.to_owned()).font(k.ty.body_medium).color(k.c.text_base))
-        .child(text(detail.to_owned()).font(k.ty.small).color(k.c.text_muted).wrap())
+        .child(text(title.to_owned()).font(k.ty.body_medium).color(k.c.text_base).align(Align::Center))
+        .child(
+            text(detail.to_owned())
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap()
+                .align(Align::Center)
+                .max_w(EMPTY_STATE_MEASURE),
+        )
 }
 
 /// The unread marker beside a row: a dot in the signal colour.

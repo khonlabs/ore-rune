@@ -1,0 +1,67 @@
+use ore_core::{MailboxRole, Organization, Provider};
+
+use super::*;
+
+#[test]
+fn lists_read_back_as_written() {
+    let cases: [&[&str]; 6] =
+        [&[], &[""], &["", ""], &["Projects", "2026"], &["a\\b", "line\nbreak", "\\n"], &["ประชุม", "\\"]];
+    for case in cases {
+        let items_in: Vec<String> = case.iter().map(|item| (*item).to_owned()).collect();
+        assert_eq!(items(&list(&items_in)).unwrap(), items_in, "{case:?}");
+    }
+    assert_ne!(list(&[]), list(&[String::new()]), "no items isn't one empty item");
+}
+
+#[test]
+fn a_list_written_otherwise_is_corrupt() {
+    for column in ["a", "a\\x\n", "a\\"] {
+        assert!(matches!(items(column), Err(Error::Corrupt(_))), "{column:?}");
+    }
+}
+
+#[test]
+fn every_kind_reads_back_by_its_name() {
+    fn round_trip<T: Tagged + PartialEq + std::fmt::Debug>(values: &[T]) {
+        for value in values {
+            assert_eq!(tagged::<T>(value.tag()).ok().as_ref(), Some(value));
+        }
+        assert!(matches!(tagged::<T>("unheard-of"), Err(Error::Corrupt(_))));
+    }
+    round_trip(&[Provider::Demo, Provider::Icloud, Provider::Imap, Provider::Gmail, Provider::Microsoft]);
+    round_trip(&[Organization::Folders, Organization::Labels]);
+    round_trip(&[
+        MailboxRole::Inbox,
+        MailboxRole::Flagged,
+        MailboxRole::Important,
+        MailboxRole::Drafts,
+        MailboxRole::Sent,
+        MailboxRole::Archive,
+        MailboxRole::AllMail,
+        MailboxRole::Junk,
+        MailboxRole::Trash,
+        MailboxRole::Custom,
+    ]);
+}
+
+#[test]
+fn every_address_field_reads_back_by_its_code() {
+    for field in [Field::From, Field::To, Field::Cc, Field::Bcc, Field::ReplyTo] {
+        assert_eq!(Field::from_code(field.code()).unwrap(), field);
+    }
+    assert!(matches!(Field::from_code(5), Err(Error::Corrupt(_))));
+}
+
+#[test]
+fn ids_and_dates_keep_their_range() {
+    assert_eq!(key(7).unwrap(), 7);
+    assert!(key(u64::MAX).is_err());
+    assert!(id(-1).is_err());
+    let at = Timestamp::from_second(1_796_428_800).unwrap();
+    assert_eq!(timestamp(micros(at)).unwrap(), at);
+    let last = Timestamp::from_second(Timestamp::MAX.as_second()).unwrap();
+    assert_eq!(timestamp(micros(last)).unwrap(), last);
+    let first = Timestamp::from_second(Timestamp::MIN.as_second()).unwrap();
+    assert_eq!(timestamp(micros(first)).unwrap(), first);
+    assert!(timestamp(i64::MAX).is_err());
+}

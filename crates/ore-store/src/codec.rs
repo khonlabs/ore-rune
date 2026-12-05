@@ -1,0 +1,190 @@
+//! How the domain's values sit in columns. Kinds are stored by a fixed tag rather than by number,
+//! so the file reads plainly and a kind added later can't take an old one's place. A tag the code
+//! doesn't know is [`Error::Corrupt`], never a guess.
+
+use jiff::Timestamp;
+use ore_core::{MailboxRole, Organization, Provider};
+
+use crate::Error;
+
+/// An id as SQLite keeps it: a signed 64-bit integer.
+pub(crate) fn key(id: u64) -> Result<i64, Error> {
+    i64::try_from(id).map_err(|_| Error::Corrupt(format!("id {id} is too large to save")))
+}
+
+/// A key read back as an id.
+pub(crate) fn id(key: i64) -> Result<u64, Error> {
+    u64::try_from(key).map_err(|_| Error::Corrupt(format!("id {key} is negative")))
+}
+
+/// A moment as microseconds since the Unix epoch: whole and sortable for every date a message
+/// can carry, years -9999 to 9999 included. Mail dates have no finer part to lose.
+pub(crate) fn micros(at: Timestamp) -> i64 {
+    at.as_microsecond()
+}
+
+pub(crate) fn timestamp(micros: i64) -> Result<Timestamp, Error> {
+    Timestamp::from_microsecond(micros).map_err(|err| Error::Corrupt(format!("a date out of range: {err}")))
+}
+
+/// A list of texts in one column: each item ends with a line feed, and a backslash or line feed
+/// inside one is escaped, so any list reads back as written, an empty one and one empty item
+/// included.
+pub(crate) fn list(items: &[String]) -> String {
+    let mut out = String::with_capacity(items.iter().map(|item| item.len() + 1).sum());
+    for item in items {
+        for c in item.chars() {
+            match c {
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                c => out.push(c),
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// A list [`list`] wrote, read back.
+pub(crate) fn items(column: &str) -> Result<Vec<String>, Error> {
+    let mut items = Vec::new();
+    let mut item = String::new();
+    let mut chars = column.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' => items.push(std::mem::take(&mut item)),
+            '\\' => match chars.next() {
+                Some('\\') => item.push('\\'),
+                Some('n') => item.push('\n'),
+                _ => return Err(Error::Corrupt("a list with a stray backslash".to_owned())),
+            },
+            c => item.push(c),
+        }
+    }
+    if item.is_empty() { Ok(items) } else { Err(Error::Corrupt("a list cut short".to_owned())) }
+}
+
+/// Which of a message's address fields an `address` row is in. Numbered rather than named: a
+/// message has a row for every address it carries, and the numbers are fixed here for good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Field {
+    From = 0,
+    To = 1,
+    Cc = 2,
+    Bcc = 3,
+    ReplyTo = 4,
+}
+
+impl Field {
+    pub(crate) fn code(self) -> i64 {
+        self as i64
+    }
+
+    pub(crate) fn from_code(code: i64) -> Result<Self, Error> {
+        Ok(match code {
+            0 => Self::From,
+            1 => Self::To,
+            2 => Self::Cc,
+            3 => Self::Bcc,
+            4 => Self::ReplyTo,
+            _ => return Err(Error::Corrupt(format!("an unknown address field {code}"))),
+        })
+    }
+}
+
+/// A kind of value tagged in its column, both ways. Each tag is matched in full, so a kind added
+/// to the domain doesn't compile until it has one.
+pub(crate) trait Tagged: Sized {
+    /// What the column holds, for [`Error::Corrupt`] to say.
+    const KIND: &'static str;
+    fn tag(&self) -> &'static str;
+    fn from_tag(tag: &str) -> Option<Self>;
+}
+
+/// The value `tag` stands for, or why it can't be read. Tags are the file's own: never what a
+/// person is shown, which may change.
+pub(crate) fn tagged<T: Tagged>(tag: &str) -> Result<T, Error> {
+    T::from_tag(tag).ok_or_else(|| Error::Corrupt(format!("an unknown {} “{tag}”", T::KIND)))
+}
+
+impl Tagged for Provider {
+    const KIND: &'static str = "provider";
+
+    fn tag(&self) -> &'static str {
+        match self {
+            Provider::Demo => "demo",
+            Provider::Icloud => "icloud",
+            Provider::Imap => "imap",
+            Provider::Gmail => "gmail",
+            Provider::Microsoft => "microsoft",
+        }
+    }
+
+    fn from_tag(tag: &str) -> Option<Self> {
+        Some(match tag {
+            "demo" => Provider::Demo,
+            "icloud" => Provider::Icloud,
+            "imap" => Provider::Imap,
+            "gmail" => Provider::Gmail,
+            "microsoft" => Provider::Microsoft,
+            _ => return None,
+        })
+    }
+}
+
+impl Tagged for Organization {
+    const KIND: &'static str = "organization";
+
+    fn tag(&self) -> &'static str {
+        match self {
+            Organization::Folders => "folders",
+            Organization::Labels => "labels",
+        }
+    }
+
+    fn from_tag(tag: &str) -> Option<Self> {
+        Some(match tag {
+            "folders" => Organization::Folders,
+            "labels" => Organization::Labels,
+            _ => return None,
+        })
+    }
+}
+
+impl Tagged for MailboxRole {
+    const KIND: &'static str = "mailbox role";
+
+    fn tag(&self) -> &'static str {
+        match self {
+            MailboxRole::Inbox => "inbox",
+            MailboxRole::Flagged => "flagged",
+            MailboxRole::Important => "important",
+            MailboxRole::Drafts => "drafts",
+            MailboxRole::Sent => "sent",
+            MailboxRole::Archive => "archive",
+            MailboxRole::AllMail => "all_mail",
+            MailboxRole::Junk => "junk",
+            MailboxRole::Trash => "trash",
+            MailboxRole::Custom => "custom",
+        }
+    }
+
+    fn from_tag(tag: &str) -> Option<Self> {
+        Some(match tag {
+            "inbox" => MailboxRole::Inbox,
+            "flagged" => MailboxRole::Flagged,
+            "important" => MailboxRole::Important,
+            "drafts" => MailboxRole::Drafts,
+            "sent" => MailboxRole::Sent,
+            "archive" => MailboxRole::Archive,
+            "all_mail" => MailboxRole::AllMail,
+            "junk" => MailboxRole::Junk,
+            "trash" => MailboxRole::Trash,
+            "custom" => MailboxRole::Custom,
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -7,7 +7,8 @@ Rust 2024 · [Rune](https://github.com/anomalyco/rune) (GPU UI, pin `dev` rev) �
 
 ## หลักการ
 
-1. **Local-first** — UI อ่านเมลจาก `MailStore` เท่านั้น ไม่เรียก network ตรง
+1. **Local-first** — UI อ่านเมลจาก `MailStore` ใน memory เท่านั้น ไม่เรียก network หรือ disk ตรง; disk เป็นสำเนาที่
+   thread ของมันเองเขียนตามหลัง (`ore-store`)
 2. **UI ส่ง intent ไม่ใช่ mechanics** — `MailIntent::one(Action::Archive, id)` → store ตัดสินเองตาม account:
    folder ย้ายไป mailbox ที่ role เป็น `Archive` (ไม่ว่าชื่ออะไร), label เอา label Inbox ออก
 3. **Role-driven ไม่ใช่ name-driven** — พฤติกรรมผูกกับ `MailboxRole` ไม่ใช่ชื่อ mailbox
@@ -23,8 +24,11 @@ ore-rune/
 │       └── src/
 │           ├── main.rs     binary บาง ๆ: เรียก ore_desktop::run()
 │           ├── lib.rs      AppSpec, window chrome, run()
-│           ├── app.rs      struct App (state ของหน้าต่าง), Selection, scenes, perform(intent), setup/poll
-│           ├── app/bodies  Document + รูปของเมลที่ reader แสดง (อ่าน body, decode รูป, fetch รูปจากเว็บ)
+│           ├── app.rs      struct App (state ของหน้าต่าง), Mail (Opening/Open/Failed), Selection, scenes,
+│           │               perform(intent), setup/poll/close
+│           ├── app/disk    thread เก็บเมลลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, ปิดตอน quit
+│           ├── app/bodies  Document + รูปของเมลที่ reader แสดง (ขอ body จาก disk, decode รูป, fetch รูปจากเว็บ)
+│           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost for App
 │           └── shell/      view.rs (SplitView: sidebar | list | reader) · keys.rs (คีย์ทั้งหน้าต่าง)
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
@@ -39,6 +43,7 @@ ore-rune/
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto: — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น, จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls)
+│   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets
 └── scripts/arch-check.sh   guardrails
 ```
@@ -50,12 +55,13 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       │              │
       ├──────────────┴────────▶ crates/ore-core ──▶ jiff
       ├─▶ crates/ore-mime ──────────▲
+      ├─▶ crates/ore-store ─────────┘ ──▶ rusqlite (SQLite bundled)
       └─▶ crates/ore-net ──▶ ureq (rustls, platform verifier)
 ```
 
 `ore-ui` ไม่รู้จัก `ore-core` (ไม่รู้เรื่องเมล): feature แปลงค่า domain เป็น string/flag ให้ widget เอง
 
-feature ไม่ depend `ore-mime` หรือ `ore-net`: สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
+feature ไม่ depend `ore-mime`, `ore-net` หรือ `ore-store` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
 `Attachment`, `Document`) เป็น type ของ `ore-core` ส่วน `ore-mime` แปลง bytes ↔ type เหล่านั้นให้ชั้นที่คุยกับ disk
 และ network, และ app เป็นคนอ่าน `Body` เป็น `Document` ให้ reader
 
@@ -94,9 +100,12 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   (ไม่ใช้ signal); ลิงก์ที่เสี่ยงขึ้น dialog บอกเหตุผล และแสดง address โดยเน้น host แบบ address bar ก่อนเปิด
   (`links.rs`; Cancel เป็นปุ่ม default ที่ Return/Space/Escape ไปถึง, เปิดลิงก์ได้ต้องกด Open Link เท่านั้น); รูปจากเว็บซ่อนไว้จนผู้ใช้กด
   Load Images ทีละข้อความ (ระหว่างนั้นแสดง alt text)
-- **app (`app/bodies`)** — ผ่าน `ReaderHost::{document, picture}`:
-  - body ไม่เกิน 64 KB อ่านใน frame ที่เปิด (~1 ms) ไม่ให้ preview กระพริบ; ยาวกว่านั้นอ่านบน worker
-    (`rune::task::spawn`) ระหว่างนั้นแสดง preview
+- **app (`app/bodies`)** — ผ่าน `ReaderHost::{reading, picture}`:
+  - body ขอจาก disk thread ตอนข้อความถูกแสดง (`Stage`: Fetching → Parsing → Read | Unavailable); reader เห็นเป็น
+    `Reading`: Pending (ยังไม่แสดงอะไร ไม่ให้หน้ากระโดดจาก preview เป็น body), Read (Document),
+    Unavailable (ไม่มี body ที่บันทึกไว้หรืออ่านไม่ได้ — แสดง preview แทน)
+  - body ไม่เกิน 64 KB แปลงเป็น Document ใน frame ที่มาถึง (~1 ms); ยาวกว่านั้นแปลงบน worker (`rune::task::spawn`)
+  - รูป `cid:` มาจาก `InlineImage` ที่มากับ body ซึ่งเก็บไว้คู่กับ Document
   - รูป decode บน image worker ของ Rune (`ImageCache::load_with_limits`, ไม่เกิน 4096 px ต่อด้าน / 16 Mpx);
     แต่ละรูปเป็น state machine `Slot` (Fetching → Decoding → Decoded | Missing)
   - รูปจากเว็บ fetch เฉพาะข้อความที่ผู้ใช้อนุญาต ผ่าน `ore_net::Fetch` ที่ inject ได้ (test ไม่ออกเน็ต) ทีละไม่เกิน
@@ -104,6 +113,31 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   - เก็บ Document + รูปของข้อความที่แสดงอยู่ และ 8 ข้อความล่าสุด; ที่เหลือปล่อย
 - **`ore-net`** — `Web` (ureq agent เดียว): HTTPS เท่านั้นรวม redirect (ไม่เกิน 5), cert ตรวจแบบเดียวกับ browser
   ของ OS (platform verifier), timeout 30 s, รูปไม่เกิน 8 MB, ไม่ส่ง cookie หรือ referrer, user agent กลาง ๆ
+
+## เมลบน disk (`ore-store`, `app/disk`)
+
+memory ถือสิ่งที่หน้าต่างวาด (account, mailbox, header ของเมล); disk ถือ fact ทั้งหมดรวม body. ส่วนที่คำนวณได้
+(conversation, list ของแต่ละ mailbox) คำนวณใหม่ตอนโหลด ไม่เก็บ จึงไม่มีทางค้าง
+
+- **`MailStore` จด journal** — id ของ record ที่เปลี่ยน + body ที่เพิ่งมา; `take_changes()` อ่านแต่ละ record ตามที่เป็น
+  *ตอนนี้* เป็น `Changes` (เมลที่ read, flag แล้ว archive ใน frame เดียวเขียนครั้งเดียว); store ไม่เก็บ body เอง
+- **`ore_store::Database`** — SQLite ไฟล์เดียว (WAL, `synchronous=normal`, foreign keys): `save(&Changes)` ใน
+  transaction เดียว (record update ที่เดิม ไม่ลบแล้วสร้างใหม่ — body และการ file ไม่หาย), `load()` → `Saved` →
+  `MailStore::restore`, `body(id)` อ่านทีละ body
+  - schema เป็น `STEPS` ของ migration; `user_version` บอกว่าไฟล์อยู่ version ไหน — ไฟล์จาก Ore ที่ใหม่กว่าถูกปฏิเสธ
+    โดยไม่แตะ; ค่าที่ไม่รู้จัก (tag, flag, list) เป็น `Error::Corrupt` ไม่เดา
+  - kind เก็บเป็น tag คงที่ (`codec::Tagged`, match ครบทุก variant) ไม่ใช้ชื่อที่แสดงผู้ใช้ ไม่ใช้ตัวเลข
+- **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Save → Body → Close):
+  body ที่ขอหลัง save จึงเจอเสมอ
+  - `App::poll` ทุก frame: รับผลจาก disk → ส่ง `take_changes()` ไป save → ค่อยขอ body (หลัง save ใน queue)
+  - save ที่ fail (disk เต็ม) ถูกเก็บไว้ใน thread แล้ว merge กับ save ถัดไป (record ที่ใหม่กว่าทับ); ระหว่างนั้น body
+    อ่านจากที่ยังไม่ได้เขียน; บอกผู้ใช้ครั้งเดียวตอนเริ่ม fail (`notice`)
+  - `on_quit` / `on_close` → `App::close`: save ที่เหลือแล้วรอไฟล์ปิดไม่เกิน 5 s — ครั้งเดียวที่ UI thread รอ disk
+- **เปิดเมล** — หน้าต่างเปิดด้วย `Mail::Opening` (store ว่าง, หน้าต่างว่างไว้แทนที่จะบอกว่าไม่มีเมล); disk thread เปิดไฟล์
+  `AppDirs::new("com.khonlabs.ore").data()/Mail.sqlite`, โหลดและ restore แล้วส่ง store มา → `Mail::Open`;
+  เปิดไม่ได้ → `Mail::Failed(เหตุผล)` แสดงแทนเมล โดยไม่แตะไฟล์
+- **demo** — snapshot/scripted run (`rune::is_headless()`) และ `--demo` ใน debug build เปิด demo accounts
+  ใน database ใน memory: ไม่อ่านหรือเปลี่ยนเมลจริงของใคร; store สร้างทันทีจึงใช้กับ scene ได้
 
 ## Feature pattern
 
@@ -144,10 +178,12 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme) -> El   // generic เฉ
 - `Undo` ล่าสุดเก็บไว้ให้ ⌘Z; การ mark read เพราะเปิดอ่านไม่นับเป็นการกระทำที่ต้อง undo
 - error จาก store ไม่ panic: กลายเป็น `App::notice` แสดงแถบล่างจน dismiss
 
-**งานนอก UI thread:** `AppSpec::setup` ส่ง waker ให้ `App::setup`; worker ทำงานเสร็จแล้ว wake → `App::poll`
-รับผลและเริ่มงานที่หน้าต่างต้องการตอนนี้ (เช่น body ของข้อความที่เพิ่งเปิด) → คืน `true` เฉพาะเมื่อสิ่งที่วาดเปลี่ยน
-- handler ที่เปลี่ยน state ทำให้ `poll` รันซ้ำใน frame เดียวกันก่อน view commit: เปิดข้อความแล้วเห็นเนื้อหาทันที
-- `--settle` snapshot รอจน `App::is_settled` (body อ่านครบ รูป decode ครบ)
+**บันทึก:** `MailStore` จด journal → `App::poll` ส่ง `take_changes()` ให้ disk thread ทุก frame ที่มีการเปลี่ยน
+(write-behind) → `App::close` ตอน quit/close เขียนที่เหลือ
+
+**งานนอก UI thread:** `AppSpec::setup` ส่ง waker ให้ `App::setup`; disk thread หรือ worker ทำงานเสร็จแล้ว wake →
+`App::poll` รับผลและเริ่มงานที่หน้าต่างต้องการตอนนี้ (เช่น body ของข้อความที่เพิ่งเปิด) → คืน `true` เฉพาะเมื่อสิ่งที่วาดเปลี่ยน
+- `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ)
 
 **ต่อไป (providers):** sync worker นอก UI thread (`rune::task::serve`) → `ChangeSet` → `MailStore::apply` →
 wake `poll` → view. เริ่มงานช้า (network, index) ใน `on_ready` หลัง frame แรกเสมอ
@@ -166,7 +202,8 @@ wake `poll` → view. เริ่มงานช้า (network, index) ใน 
 ## Rules (scripts/arch-check.sh)
 
 1. Rune pin แค่ใน root `Cargo.toml`, rev เดียวกันทุกบรรทัด (รวม `[patch.crates-io]`)
-2. `crates/` ห้าม depend `features/` หรือ `apps/`; feature ห้าม depend feature อื่นหรือ `apps/`
+2. `crates/` ห้าม depend `features/` หรือ `apps/`; feature ห้าม depend feature อื่น, `apps/`, `ore-mime`, `ore-net`
+   หรือ `ore-store`
 3. feature crate ชื่อ `ore-feature-<folder>`
 4. ทุก crate ของ Ore มี `#![forbid(unsafe_code)]` (FFI ในอนาคตแยกเป็น leaf module ที่ allow เฉพาะจุด)
 5. ไฟล์ `.rs` ไม่เกิน 800 บรรทัด (test อยู่ใน `tests.rs` ข้าง ๆ)

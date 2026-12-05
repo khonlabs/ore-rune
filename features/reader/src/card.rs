@@ -5,7 +5,7 @@ use ore_ui::{Scheme, format, icons, space};
 use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Button, Callout, ControlSize};
 
-use crate::{ReaderHost, body};
+use crate::{ReaderHost, Reading, body};
 
 /// `message` in full: who sent it to whom and when, what it says, and its files. `collapsible`
 /// makes the header close it again.
@@ -29,15 +29,16 @@ pub(crate) fn full<H: ReaderHost>(host: &H, message: &Message, collapsible: bool
     }
 
     let mut card = col().key(format!("reader-message-{}", id.0)).w_full().py(space::MD).gap(space::MD).child(header);
-    match host.document(id) {
-        Some(document) => {
+    match host.reading(id) {
+        Reading::Read(document) => {
             if document.has_remote_images() && !host.reader().loads_remote_images(id) {
                 card = card.child(remote_images_withheld::<H>(id, scheme));
             }
             card = card.child(body::view(host, id, document, scheme));
         }
-        // Until the body is fetched and read, its first lines stand in for it.
-        None => card = card.child(preview(message, scheme)),
+        Reading::Pending => {}
+        // Without a body to read, its first lines stand in for it.
+        Reading::Unavailable => card = card.child(preview(message, scheme)),
     }
     let files: Vec<&Attachment> = message.files().collect();
     if !files.is_empty() {
@@ -46,7 +47,7 @@ pub(crate) fn full<H: ReaderHost>(host: &H, message: &Message, collapsible: bool
     card
 }
 
-/// The start of what `message` says, while its body is on its way.
+/// The start of what `message` says, where its body can't be had.
 fn preview(message: &Message, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     text(message.preview.clone())

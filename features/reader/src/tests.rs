@@ -13,7 +13,8 @@ struct Host {
     store: MailStore,
     selected: Option<MessageId>,
     reader: Reader,
-    documents: HashMap<MessageId, Document>,
+    /// Each body that came, read or found unreadable; the rest are on their way.
+    bodies: HashMap<MessageId, Option<Document>>,
     pictures: HashMap<(MessageId, SourceId), Image>,
     /// Every picture that will come has: the rest can't be shown.
     settled: bool,
@@ -41,8 +42,12 @@ impl ReaderHost for Host {
         &mut self.reader
     }
 
-    fn document(&self, message: MessageId) -> Option<&Document> {
-        self.documents.get(&message)
+    fn reading(&self, message: MessageId) -> Reading<'_> {
+        match self.bodies.get(&message) {
+            Some(Some(document)) => Reading::Read(document),
+            Some(None) => Reading::Unavailable,
+            None => Reading::Pending,
+        }
     }
 
     fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_> {
@@ -95,7 +100,7 @@ fn runtime(document: Document) -> (Runtime<Host>, MessageId) {
         store,
         selected: Some(open),
         reader: Reader::default(),
-        documents: HashMap::from([(open, document)]),
+        bodies: HashMap::from([(open, Some(document))]),
         pictures: HashMap::new(),
         settled: false,
         opened: Vec::new(),
@@ -124,15 +129,24 @@ fn the_reader_shows_the_conversation_messages_it_has_opened_up() {
 }
 
 #[test]
-fn a_body_shows_its_document_and_its_preview_until_then() {
+fn a_body_shows_its_document_its_preview_without_one_and_nothing_while_it_comes() {
     let (mut rt, open) = runtime(Document::new(vec![Block::Paragraph(Text::plain("Lunch at noon?"))], Vec::new()));
-    assert!(rt.find(&format!("reader-body-{}", open.0)).is_some());
+    let (body, preview) = (format!("reader-body-{}", open.0), format!("reader-preview-{}", open.0));
+    assert!(rt.find(&body).is_some());
+    assert!(rt.find(&preview).is_none());
     assert!(texts(&rt).iter().any(|text| text == "Lunch at noon?"));
 
-    rt.update(|host, _| host.documents.clear());
+    rt.update(|host, _| {
+        host.bodies.insert(open, None);
+    });
     settle(&mut rt);
-    assert!(rt.find(&format!("reader-body-{}", open.0)).is_none());
-    assert!(rt.find(&format!("reader-preview-{}", open.0)).is_some());
+    assert!(rt.find(&body).is_none());
+    assert!(rt.find(&preview).is_some(), "no body to read: its first lines stand in");
+
+    rt.update(|host, _| host.bodies.clear());
+    settle(&mut rt);
+    assert!(rt.find(&body).is_none());
+    assert!(rt.find(&preview).is_none(), "on its way: nothing yet, so the page doesn't jump");
 }
 
 #[test]

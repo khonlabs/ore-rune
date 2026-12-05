@@ -31,4 +31,4 @@ pub use message::{Attachment, Flags, Message, NewMessage, display_subject};
 pub use outgoing::{DraftId, Envelope, OutgoingAttachment, OutgoingMessage, Prefill};
 pub use scope::Scope;
 pub use search::{Location, SearchQuery};
-pub use store::{MailStore, StoreError, Undo, base_subject, normalize_message_id};
+pub use store::{AccountRecord, Changes, MailStore, Saved, StoreError, Undo, base_subject, normalize_message_id};

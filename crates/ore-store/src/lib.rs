@@ -1,0 +1,112 @@
+//! Ore's mail on disk: one SQLite database holding every account, mailbox, message and body.
+//!
+//! The window works from the [`MailStore`](ore_core::MailStore) in memory. This keeps a copy of
+//! it: [`Database::save`] writes the store's [`Changes`] as they are taken, [`Database::load`]
+//! reads back what a store is [restored](ore_core::MailStore::restore) from, and
+//! [`Database::body`] reads one body when it is opened, the only part the store doesn't hold.
+//!
+//! Every call does its work on the calling thread. A `Database` belongs to one thread at a time,
+//! the app's disk thread, never the UI thread.
+
+#![forbid(unsafe_code)]
+
+mod codec;
+mod load;
+mod save;
+mod schema;
+
+use std::fmt;
+use std::path::Path;
+use std::time::Duration;
+
+use ore_core::{Body, Changes, MessageId, Saved};
+use rusqlite::Connection;
+
+/// How long a write waits on another program holding the file (a backup, say) before it fails.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The mail database: a file, or memory for a run that keeps nothing.
+pub struct Database {
+    connection: Connection,
+}
+
+impl Database {
+    /// The database in the file at `path`, made with its folder if there is none, and brought up
+    /// to this version of Ore.
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(|err| Error::Folder(err.to_string()))?;
+        }
+        let connection = Connection::open(path)?;
+        // Readers never wait on a write, and a write is safe on disk without waiting for it at
+        // every commit: a crash loses at most the last commits, never the file.
+        connection.pragma_update(None, "journal_mode", "wal")?;
+        connection.pragma_update(None, "synchronous", "normal")?;
+        Self::ready(connection)
+    }
+
+    /// A database in memory, gone with it: for a run that must leave the person's mail alone.
+    pub fn in_memory() -> Result<Self, Error> {
+        Self::ready(Connection::open_in_memory()?)
+    }
+
+    fn ready(mut connection: Connection) -> Result<Self, Error> {
+        connection.pragma_update(None, "foreign_keys", true)?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        schema::migrate(&mut connection)?;
+        Ok(Self { connection })
+    }
+
+    /// Writes `changes`, all or none of them.
+    pub fn save(&mut self, changes: &Changes) -> Result<(), Error> {
+        let tx = self.connection.transaction()?;
+        save::changes(&tx, changes)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Everything saved but bodies, as a store is restored from.
+    pub fn load(&self) -> Result<Saved, Error> {
+        load::saved(&self.connection)
+    }
+
+    /// `message`'s body, or `None` when none was saved.
+    pub fn body(&self, message: MessageId) -> Result<Option<Body>, Error> {
+        load::body(&self.connection, message)
+    }
+}
+
+/// Why the database couldn't be opened, read or written.
+#[derive(Debug)]
+pub enum Error {
+    /// The folder for the file couldn't be made.
+    Folder(String),
+    /// SQLite refused: a disk full or failing, a file locked or damaged.
+    Sqlite(rusqlite::Error),
+    /// The file is from a newer Ore, at this schema version.
+    Newer(i64),
+    /// The file holds what no Ore writes.
+    Corrupt(String),
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(err: rusqlite::Error) -> Self {
+        Self::Sqlite(err)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Folder(why) => write!(f, "couldn't make the folder for the mail database: {why}"),
+            Self::Sqlite(err) => write!(f, "{err}"),
+            Self::Newer(version) => write!(f, "the mail database is from a newer Ore (version {version})"),
+            Self::Corrupt(what) => write!(f, "the mail database is damaged: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+#[cfg(test)]
+mod tests;

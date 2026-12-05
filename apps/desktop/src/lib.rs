@@ -37,5 +37,8 @@ pub fn run() {
     })
     .chrome(chrome)
     .settle_ready(SETTLE, App::is_settled)
+    // Whichever comes first writes what is left to save; the other finds the mail closed.
+    .on_quit(App::close)
+    .on_close(App::close)
     .run();
 }

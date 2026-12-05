@@ -3,12 +3,13 @@ use std::time::Duration;
 use ore_feature_message_list as message_list;
 use ore_feature_reader as reader;
 use ore_feature_sidebar as sidebar;
-use ore_ui::{Scheme, space};
-use rune::{Cx, El, Spring, col, row, text};
+use ore_ui::{Scheme, space, widgets};
+use rune::{Cx, El, Spring, col, el, row, text};
 use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitPane, SplitView, Toolbar};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use crate::App;
+use crate::app::Mail;
 
 /// The list and the reader never get narrower than this, in points.
 const LIST_MIN: f32 = 280.0;
@@ -20,14 +21,21 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let scheme = s.theme.scheme(cx.system_dark());
     let k = &scheme.kit;
 
-    let panes = SplitPane::horizontal(s.list_ratio, message_list::view(s, scheme), reader::view(s, scheme))
-        .key("list-reader")
-        .min_sizes(LIST_MIN, READER_MIN)
-        .label("Resize message list")
-        .on_change(|s: &mut App, ratio| s.list_ratio = ratio)
-        .build(k);
+    let content = match &s.mail {
+        Mail::Open => SplitPane::horizontal(s.list_ratio, message_list::view(s, scheme), reader::view(s, scheme))
+            .key("list-reader")
+            .min_sizes(LIST_MIN, READER_MIN)
+            .label("Resize message list")
+            .on_change(|s: &mut App, ratio| s.list_ratio = ratio)
+            .build(k),
+        // Mail opens in a moment: the window holds its place rather than say the mailboxes are empty.
+        Mail::Opening => el().key("mail-opening").w_full().h_full(),
+        Mail::Failed(why) => {
+            widgets::empty_state(k, "Your mail couldn’t be opened", why).key("mail-failed").role("alert")
+        }
+    };
     let mut main =
-        col().key("main").w_full().h_full().min_h(0.0).child(col().w_full().grow(1.0).min_h(0.0).child(panes));
+        col().key("main").w_full().h_full().min_h(0.0).child(col().w_full().grow(1.0).min_h(0.0).child(content));
     if let Some(notice) = &s.notice {
         main = main.child(notice_bar(notice, scheme));
     }

@@ -43,7 +43,8 @@ impl LinkCheck {
 /// The person pressed a link to `href` in `message`: it opens, or waits for their word when
 /// something about it could mislead them, judged by how every link to it in the message reads.
 pub(crate) fn press<H: ReaderHost>(host: &mut H, message: MessageId, href: &Href, tx: &mut Tx) {
-    let risks = href.risks(host.document(message).map(|document| document.link_texts(href)).unwrap_or_default());
+    let risks =
+        href.risks(host.reading(message).document().map(|document| document.link_texts(href)).unwrap_or_default());
     if risks.is_empty() {
         host.open_link(href, tx);
     } else {

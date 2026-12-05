@@ -6,6 +6,7 @@
 //! `in:<role>|anywhere`, `after:`/`before:` (`2026/01/31`, `2026-01-31`, or a Buddhist Era year
 //! such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`).
 
+mod bodies;
 mod matcher;
 mod parse;
 mod text;
@@ -17,8 +18,9 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, ToSpan};
 
+pub use bodies::{BodyIndex, BodyTexts};
 pub use matcher::Matcher;
-pub use text::{fold, word_ranges};
+pub use text::{Needle, Reach, fold, word_ranges};
 
 use crate::MailboxRole;
 

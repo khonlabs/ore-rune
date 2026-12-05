@@ -1,0 +1,19 @@
+[package]
+name = "ore-store"
+description = "Ore's mail on disk: one SQLite database holding every account, mailbox, message and body"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ore-core.workspace = true
+jiff.workspace = true
+# SQLite built in, so every machine has the same version and its full-text search.
+rusqlite = { workspace = true, features = ["bundled", "cache"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -9,7 +9,7 @@ use ore_core::MessageId;
 use ore_core::document::{Href, SourceId};
 use ore_net::{Fetch, FetchError};
 
-use super::Wake;
+use crate::app::wake::Wake;
 
 /// The most pictures fetched at once.
 const AT_ONCE: usize = 4;

@@ -8,8 +8,8 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::text::{Folded, Needle, Reach, words};
-use super::{Field, SearchQuery, Term};
-use crate::{Address, Body, Message};
+use super::{BodyIndex, Field, SearchQuery, Term};
+use crate::{Address, Message};
 
 /// A query made ready to check messages against: its words folded and its dates placed, once for
 /// every message it is checked against.
@@ -56,9 +56,19 @@ impl Matcher {
         }
     }
 
-    /// Whether `message` is mail the query looks for, reading `body` when it has been fetched and
-    /// the preview when not. Where it is filed is the caller's to decide.
-    pub fn matches(&self, message: &Message, body: Option<&Body>) -> bool {
+    /// The words and phrases the query looks for in bodies, for an index to find ahead of
+    /// [`Matcher::matches`] asking it.
+    pub fn body_needles(&self) -> impl Iterator<Item = &Needle> {
+        self.groups
+            .iter()
+            .flatten()
+            .filter(|term| Part::of(term.field).iter().any(|part| matches!(part, Part::Body)))
+            .flat_map(|term| &term.needles)
+    }
+
+    /// Whether `message` is mail the query looks for, asking `bodies` for the words of its body.
+    /// Where it is filed is the caller's to decide.
+    pub fn matches(&self, message: &Message, bodies: &dyn BodyIndex) -> bool {
         if self.unread.is_some_and(|unread| unread == message.is_read())
             || self.flagged.is_some_and(|flagged| flagged != message.is_flagged())
             || self.attachment.is_some_and(|attachment| attachment != message.has_files())
@@ -67,7 +77,7 @@ impl Matcher {
         {
             return false;
         }
-        let document = Document::new(message, body);
+        let document = Document::new(message, bodies);
         self.groups.iter().all(|group| group.iter().any(|term| document.has(term) != term.negated))
     }
 }
@@ -94,61 +104,73 @@ fn compile(term: &Term, short_words_count: bool) -> Option<Compiled> {
 /// The parts of a message a term can be looked for in.
 #[derive(Clone, Copy, Debug)]
 enum Part {
+    Held(Held),
+    /// Kept apart from the message: its [`BodyIndex`] answers for it.
+    Body,
+}
+
+/// The parts the message itself holds.
+#[derive(Clone, Copy, Debug)]
+enum Held {
     Subject,
     Sender,
     /// To, Cc and Bcc.
     Recipients,
     Copied,
-    Body,
     Files,
 }
 
-const PARTS: usize = 6;
+const HELD: usize = 5;
 
 impl Part {
     fn of(field: Field) -> &'static [Part] {
+        use Held::*;
         match field {
-            Field::Any => &[Part::Subject, Part::Sender, Part::Recipients, Part::Body],
-            Field::From => &[Part::Sender],
-            Field::To => &[Part::Recipients],
-            Field::Cc => &[Part::Copied],
-            Field::Subject => &[Part::Subject],
-            Field::Filename => &[Part::Files],
+            Field::Any => &[Part::Held(Subject), Part::Held(Sender), Part::Held(Recipients), Part::Body],
+            Field::From => &[Part::Held(Sender)],
+            Field::To => &[Part::Held(Recipients)],
+            Field::Cc => &[Part::Held(Copied)],
+            Field::Subject => &[Part::Held(Subject)],
+            Field::Filename => &[Part::Held(Files)],
         }
     }
 }
 
-/// One message, each part folded the first time a term looks in it.
+/// One message, each part it holds folded the first time a term looks in it.
 struct Document<'a> {
     message: &'a Message,
-    body: Option<&'a Body>,
-    folded: [OnceCell<Folded>; PARTS],
+    bodies: &'a dyn BodyIndex,
+    folded: [OnceCell<Folded>; HELD],
 }
 
 impl<'a> Document<'a> {
-    fn new(message: &'a Message, body: Option<&'a Body>) -> Self {
-        Self { message, body, folded: Default::default() }
+    fn new(message: &'a Message, bodies: &'a dyn BodyIndex) -> Self {
+        Self { message, bodies, folded: Default::default() }
     }
 
     /// Whether every word of `term` is somewhere in its field.
     fn has(&self, term: &Compiled) -> bool {
         let parts = Part::of(term.field);
-        term.needles.iter().all(|needle| parts.iter().any(|part| self.part(*part).contains(needle)))
+        term.needles.iter().all(|needle| parts.iter().any(|part| self.part_has(*part, needle)))
     }
 
-    fn part(&self, part: Part) -> &Folded {
-        self.folded[part as usize].get_or_init(|| Folded::new(&self.text(part)))
+    fn part_has(&self, part: Part, needle: &Needle) -> bool {
+        match part {
+            Part::Held(held) => {
+                self.folded[held as usize].get_or_init(|| Folded::new(&self.text(held))).contains(needle)
+            }
+            Part::Body => self.bodies.has(self.message.id, needle),
+        }
     }
 
-    fn text(&self, part: Part) -> Cow<'a, str> {
+    fn text(&self, part: Held) -> Cow<'a, str> {
         let m = self.message;
         match part {
-            Part::Subject => Cow::Borrowed(&m.subject),
-            Part::Sender => people(std::slice::from_ref(&m.from)),
-            Part::Recipients => people(&[m.to.as_slice(), &m.cc, &m.bcc].concat()),
-            Part::Copied => people(&m.cc),
-            Part::Body => Cow::Borrowed(self.body.map_or(m.preview.as_str(), |b| b.plain.as_str())),
-            Part::Files => Cow::Owned(m.files().map(|f| f.name.as_str()).collect::<Vec<_>>().join("\n")),
+            Held::Subject => Cow::Borrowed(&m.subject),
+            Held::Sender => people(std::slice::from_ref(&m.from)),
+            Held::Recipients => people(&[m.to.as_slice(), &m.cc, &m.bcc].concat()),
+            Held::Copied => people(&m.cc),
+            Held::Files => Cow::Owned(m.files().map(|f| f.name.as_str()).collect::<Vec<_>>().join("\n")),
         }
     }
 }

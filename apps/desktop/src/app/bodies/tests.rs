@@ -1,11 +1,12 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use ore_core::{Body, InlineImage, MailStore, MessageId, Scope, fixture};
-use ore_feature_reader::Picture;
+use ore_core::{Body, InlineImage, MailStore, MessageId, NewMessage, Scope, fixture};
+use ore_feature_reader::{Picture, Reading};
 use ore_mime::document::from_text;
 
 use super::*;
+use crate::app::disk::{Disk, Done, Source};
 use crate::app::fake_web::FakeWeb;
 
 /// A picture 4 by 2 points, and the same written into a page.
@@ -13,9 +14,10 @@ const PICTURE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" hei
 const PICTURE_DATA_URL: &str =
     "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjIiLz4=";
 
-/// Bodies over the demo store, waking a channel the test waits on.
+/// Bodies over the demo store, saved to a disk in memory, waking a channel the test waits on.
 struct Setup {
     bodies: Bodies,
+    disk: Disk,
     store: MailStore,
     web: Arc<FakeWeb>,
     woken: mpsc::Receiver<()>,
@@ -23,11 +25,14 @@ struct Setup {
 
 fn setup(web: FakeWeb) -> Setup {
     let web = Arc::new(web);
-    let bodies = Bodies::new(web.clone());
-    let (wake, woken) = mpsc::channel();
+    let wake = Wake::default();
+    let (woke, woken) = mpsc::channel();
     // Once a test is over, nobody listens.
-    bodies.set_waker(Arc::new(move || wake.send(()).unwrap_or(())));
-    Setup { bodies, store: fixture::demo(), web, woken }
+    wake.set(Arc::new(move || woke.send(()).unwrap_or(())));
+    let mut disk = Disk::start(Source::Memory, wake.clone());
+    let mut store = fixture::demo();
+    disk.save(store.take_changes());
+    Setup { bodies: Bodies::new(web.clone(), wake), disk, store, web, woken }
 }
 
 impl Setup {
@@ -35,11 +40,20 @@ impl Setup {
     fn open(&mut self, body: Body) -> MessageId {
         let message = self.store.messages_in(Scope::AllInboxes)[0];
         self.store.set_body(message, body).unwrap();
+        self.disk.save(self.store.take_changes());
         message
     }
 
+    /// What the window does each frame: takes in the bodies the disk read, then refreshes.
     fn refresh(&mut self, shown: &[MessageId], allows_web: bool) -> bool {
-        self.bodies.refresh(&self.store, shown, |_| allows_web)
+        let mut changed = false;
+        let finished: Vec<Done> = self.disk.finished().collect();
+        for done in finished {
+            if let Done::Body(message, body) = done {
+                changed |= self.bodies.arrived(message, body.unwrap());
+            }
+        }
+        self.bodies.refresh(&mut self.disk, shown, |_| allows_web) | changed
     }
 
     /// Refreshes until everything asked for has come, as the window does each time it's woken.
@@ -51,6 +65,10 @@ impl Setup {
             }
             self.woken.recv_timeout(Duration::from_secs(10)).expect("finished work wakes the window");
         }
+    }
+
+    fn document(&self, message: MessageId) -> Option<&Document> {
+        self.bodies.reading(message).document()
     }
 
     fn asked(&self) -> Vec<String> {
@@ -71,25 +89,48 @@ fn is_drawn(picture: Picture<'_>) -> bool {
 }
 
 #[test]
-fn a_short_body_is_read_on_the_frame_its_message_opens() {
+fn a_body_comes_from_the_disk_and_shows_once_read() {
     let mut t = setup(FakeWeb::default());
     let open = t.open(Body::text("Lunch at noon?"));
-    assert!(t.bodies.document(open).is_none());
-    assert!(t.refresh(&[open], false), "reading it changes what the reader draws");
-    assert_eq!(t.bodies.document(open), Some(&from_text("Lunch at noon?")));
+    assert!(!t.refresh(&[open], false), "asked of the disk: nothing to draw yet");
+    assert!(matches!(t.bodies.reading(open), Reading::Pending));
+    t.settle(&[open], false);
+    assert_eq!(t.document(open), Some(&from_text("Lunch at noon?")));
     assert!(!t.refresh(&[open], false), "nothing changed since");
 }
 
 #[test]
-fn a_long_body_is_read_on_a_worker_while_its_preview_shows() {
+fn a_short_body_is_read_on_the_frame_it_arrives() {
+    let mut t = setup(FakeWeb::default());
+    let open = t.open(Body::text("Lunch at noon?"));
+    t.refresh(&[open], false);
+    assert!(t.bodies.arrived(open, Some(Body::text("Lunch at noon?"))), "it changes what the reader draws");
+    assert_eq!(t.document(open), Some(&from_text("Lunch at noon?")));
+    assert!(!t.bodies.arrived(open, Some(Body::text("Again"))), "a body comes once");
+}
+
+#[test]
+fn a_long_body_is_read_on_a_worker_while_nothing_shows() {
     let mut t = setup(FakeWeb::default());
     let long = "A long day of words. ".repeat(READ_AT_ONCE / 20);
     let open = t.open(Body::text(long.clone()));
-    assert!(!t.refresh(&[open], false));
-    assert!(t.bodies.document(open).is_none(), "not read yet: the reader shows the preview");
+    t.refresh(&[open], false);
+    assert!(!t.bodies.arrived(open, Some(Body::text(long.clone()))), "not read yet");
+    assert!(matches!(t.bodies.reading(open), Reading::Pending));
     assert!(!t.bodies.is_settled());
     t.settle(&[open], false);
-    assert_eq!(t.bodies.document(open), Some(&from_text(&long)));
+    assert_eq!(t.document(open), Some(&from_text(&long)));
+}
+
+#[test]
+fn a_message_without_a_body_shows_its_preview() {
+    let mut t = setup(FakeWeb::default());
+    let message = t.store.messages_in(Scope::AllInboxes)[0];
+    let new = NewMessage::from(t.store.message(message).unwrap().clone());
+    let bodiless = t.store.ingest(NewMessage { message_id: None, ..new }).unwrap();
+    t.disk.save(t.store.take_changes());
+    t.settle(&[bodiless], false);
+    assert!(matches!(t.bodies.reading(bodiless), Reading::Unavailable));
 }
 
 #[test]
@@ -132,11 +173,11 @@ fn the_last_few_messages_shown_are_kept_and_older_ones_let_go() {
     let messages = t.store.messages_in(Scope::AllMail).into_owned();
     assert!(messages.len() > KEPT + 1);
     for message in &messages[..=KEPT] {
-        t.refresh(&[*message], false);
+        t.settle(&[*message], false);
     }
-    assert!(t.bodies.document(messages[0]).is_none(), "shown before the last {KEPT}: let go");
-    assert!(messages[1..=KEPT].iter().all(|message| t.bodies.document(*message).is_some()));
+    assert!(!t.bodies.kept.contains_key(&messages[0]), "shown before the last {KEPT}: let go");
+    assert!(messages[1..=KEPT].iter().all(|message| t.document(*message).is_some()));
 
-    assert!(t.refresh(&[messages[0]], false), "shown again, it's read again");
-    assert!(t.bodies.document(messages[0]).is_some());
+    t.settle(&[messages[0]], false);
+    assert!(t.document(messages[0]).is_some(), "shown again, it's read again");
 }
