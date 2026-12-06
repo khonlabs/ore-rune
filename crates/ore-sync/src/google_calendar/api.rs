@@ -4,11 +4,14 @@
 //!
 //! Besides the refusals every Google API gives, three answers say something of what was asked:
 //! nothing there (404, or 410 for an event deleted or a sync token run out), an id already taken
-//! by an event made (409), and an event changed since the version a change was made on (412).
+//! by an event made (409), and an event changed since the version a change was made on (412). A
+//! read of a calendar's events tells the two kinds of nothing apart: a calendar gone (404) is not
+//! a sync token run out (410).
 
 use std::sync::Arc;
 
 use ore_calendar::InstanceStart;
+use ore_calendar::sync::EventRead;
 use ore_core::ServerError;
 use ore_net::{Http, Method, Request, Response};
 use ore_oauth::AccessTokens;
@@ -16,7 +19,6 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::resources::{CalendarListEntry, CalendarListPage, Colors, Event, EventsPage, SettingsPage};
-use crate::calendar::EventRead;
 use crate::google::{self, Google, Service, query, segment};
 
 /// Google Calendar, as what goes wrong asking it is told.
@@ -41,6 +43,16 @@ pub(super) enum Reply<T> {
     Gone,
     /// An event made under an id already taken, or changed on a version since replaced.
     Conflict,
+}
+
+/// What a read of a calendar's events found.
+#[derive(Debug)]
+pub(super) enum Events {
+    Page(EventsPage),
+    /// The sync token read by has run out (410): the calendar is to be read whole again.
+    Expired,
+    /// Google Calendar has no such calendar, or no longer lets the account read it.
+    Missing,
 }
 
 /// The way to an account's calendars on Google Calendar. Each clone asks with the same access
@@ -86,12 +98,7 @@ impl Api {
 
     /// A page of `calendar`'s events by `read`. Series come whole, with the instances changed or
     /// cancelled on their own beside them; a read of what changed lists what was deleted too.
-    pub fn events(
-        &self,
-        calendar: &str,
-        read: &EventRead,
-        page: Option<&str>,
-    ) -> Result<Reply<EventsPage>, ServerError> {
+    pub fn events(&self, calendar: &str, read: &EventRead, page: Option<&str>) -> Result<Events, ServerError> {
         let bounds: Vec<(&str, String)> = match read {
             EventRead::Between(window) => {
                 vec![("timeMin", window.start.to_string()), ("timeMax", window.end.to_string())]
@@ -102,7 +109,14 @@ impl Api {
         let mut pairs = vec![("maxResults", EVENTS_PER_PAGE)];
         pairs.extend(bounds.iter().map(|(name, value)| (*name, value.as_str())));
         pairs.extend(page.map(|page| ("pageToken", page)));
-        self.reply(Request::get(format!("{}{}", events(calendar), query(&pairs))))
+        let response = self.google.send(Request::get(format!("{}{}", events(calendar), query(&pairs))))?;
+        if response.status == 410 && matches!(read, EventRead::Changes(_)) {
+            return Ok(Events::Expired);
+        }
+        Ok(match self.status(&response)? {
+            Reply::Done(()) => Events::Page(google::read(&CALENDAR, &response.body)?),
+            Reply::Gone | Reply::Conflict => Events::Missing,
+        })
     }
 
     /// The event `id` on `calendar`, cancelled when it was deleted not long ago.

@@ -1,0 +1,203 @@
+//! One account's calendar syncing, between its state machine ([`ore_calendar::sync`]) and the
+//! store: what each step asks of the store before the account's worker can start its job, and what
+//! the worker's result does to the store before the state machine hears how it went.
+
+use jiff::{SignedDuration, Timestamp};
+use ore_calendar::request::Setback;
+use ore_calendar::store::{EventPage, Listing};
+use ore_calendar::sync::{Effect, Event, EventRead, HORIZON, NextPage, Progress, State, step};
+use ore_calendar::{CalendarId, CalendarStore};
+use ore_core::{AccountId, ServerError};
+
+use super::{AccountRead, Done, EventsRead, Job, Next, Performed};
+
+/// How long after the service's colours and the account's settings were read they are read again:
+/// they seldom change.
+pub const EXTRAS_EVERY: SignedDuration = SignedDuration::from_hours(1);
+
+/// One account's calendar syncing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Syncing {
+    account: AccountId,
+    state: State,
+    /// When the service's colours and the account's settings are read next, with the calendar
+    /// list: in the first full pass, then [`EXTRAS_EVERY`] after they last were.
+    extras_due: Timestamp,
+}
+
+/// What moving an account's calendar syncing on came to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Turn {
+    /// The job for the account's worker, when one starts.
+    pub job: Option<Job>,
+    /// The changes that didn't go through, each for the person to be told.
+    pub setbacks: Vec<Setback>,
+}
+
+impl Syncing {
+    /// `account`'s calendar syncing as Ore opens, its first full pass due at `now`.
+    pub fn new(account: AccountId, now: Timestamp) -> Self {
+        Self { account, state: State::new(now), extras_due: now }
+    }
+
+    pub fn account(&self) -> AccountId {
+        self.account
+    }
+
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// When it next has something to do on its own: a full pass or requests come due, a pause
+    /// ends. None while only a job's result or the person moves it on.
+    pub fn next_wake(&self, store: &CalendarStore) -> Option<Timestamp> {
+        let due = if self.state.heeds_due() { store.requests_due(self.account) } else { None };
+        self.state.next_tick().into_iter().chain(due).min()
+    }
+
+    /// The clock reached `now`: requests come due are handed over, a full pass come due starts, a
+    /// pause ends. The job for the worker, when one starts.
+    pub fn wake(&mut self, store: &mut CalendarStore, now: Timestamp) -> Option<Job> {
+        // A job started for requests due leaves a pass under way, which a tick starts no other in.
+        let job = if self.requests_due(store, now) { self.handle(store, Event::Due, now) } else { None };
+        job.or_else(|| self.handle(store, Event::Tick, now))
+    }
+
+    /// Whether the store has requests due at `now` that the state machine is to hear of.
+    fn requests_due(&self, store: &CalendarStore, now: Timestamp) -> bool {
+        self.state.heeds_due() && store.requests_due(self.account).is_some_and(|due| due <= now)
+    }
+
+    /// Moves it on by `event` at `now`, doing what the step asks of the store. The job for the
+    /// worker, when one starts.
+    pub fn handle(&mut self, store: &mut CalendarStore, event: Event, now: Timestamp) -> Option<Job> {
+        let mut event = event;
+        loop {
+            match step(&mut self.state, event, now) {
+                Effect::None | Effect::Changed => return None,
+                Effect::List { hurry } => {
+                    if hurry {
+                        store.hurry(self.account, now);
+                    }
+                    let token = store.account(self.account).and_then(|account| account.list_token.clone());
+                    return Some(Job::List { token, extras: self.extras_due <= now });
+                }
+                Effect::Perform => {
+                    let calls = store.claim(self.account, now);
+                    if !calls.is_empty() {
+                        return Some(Job::Perform(calls));
+                    }
+                    // Nothing came due after all: done at once.
+                    event = Event::Performed;
+                }
+                Effect::Read { calendar, page } => match read(store, calendar, page, now) {
+                    Some(job) => return Some(job),
+                    // Gone from the list since: nothing left to read of it.
+                    None => event = Event::Read(Progress::Done),
+                },
+            }
+        }
+    }
+
+    /// Takes what the worker did into the store at `now`, then moves on: the next job, and what
+    /// the store took that the app acts on.
+    pub fn finished(&mut self, store: &mut CalendarStore, done: Done, now: Timestamp) -> Turn {
+        let mut turn = Turn::default();
+        let event = match done {
+            Done::Listed { extras, result: Ok(read) } => {
+                self.take_account(store, read, extras, now);
+                Event::Listed(store.to_read(self.account))
+            }
+            Done::Listed { result: Err(error), .. } | Done::Read { result: Err(error), .. } => Event::Failed(error),
+            Done::Read { calendar, read, result: Ok(events) } => take_events(store, calendar, read, events, now),
+            Done::Performed(performed) => take_answers(store, performed, &mut turn, now),
+        };
+        // Requests that came due during the job go before the pass's next one: noted, they start
+        // nothing yet.
+        if self.requests_due(store, now) {
+            step(&mut self.state, Event::Due, now);
+        }
+        turn.job = self.handle(store, event, now);
+        turn
+    }
+
+    /// Takes the account as its service has it into `store` at `now`: its calendar list, and its
+    /// colours and settings when they were read (`extras`) and given.
+    fn take_account(&mut self, store: &mut CalendarStore, read: AccountRead, extras: bool, now: Timestamp) {
+        store.apply_calendar_list(self.account, read.calendars);
+        if let Some(palette) = read.palette {
+            store.set_palette(self.account, palette);
+        }
+        if let Some(settings) = read.settings {
+            store.set_settings(self.account, settings);
+        }
+        if extras {
+            self.extras_due = now + EXTRAS_EVERY;
+        }
+    }
+}
+
+/// The job that reads a page of `calendar`'s events at `now`: the one `page` names, or the first
+/// of the read its listing calls for. Each try at reading it whole again starts over. None for a
+/// calendar no longer listed.
+fn read(store: &mut CalendarStore, calendar: CalendarId, page: Option<NextPage>, now: Timestamp) -> Option<Job> {
+    let listing = store.listing(calendar)?.clone();
+    let shown = Box::new(store.calendar(calendar)?.clone());
+    Some(match page {
+        Some(NextPage { read, token }) => Job::Read { calendar: shown, read, page: Some(token) },
+        None => {
+            if let Listing::Rereading { since } = listing {
+                store.begin_rereading(calendar, since);
+            }
+            Job::Read { calendar: shown, read: EventRead::of(&listing, now), page: None }
+        }
+    })
+}
+
+/// Takes a page of `calendar`'s events, read by `read`, into `store` at `now`: where reading the
+/// calendar stands after it. A token that ran out has the calendar read whole again, from
+/// [`HORIZON`] back.
+fn take_events(
+    store: &mut CalendarStore,
+    calendar: CalendarId,
+    read: EventRead,
+    events: EventsRead,
+    now: Timestamp,
+) -> Event {
+    let (events, removed, next) = match events {
+        EventsRead::Page { events, removed, next } => (events, removed, next),
+        EventsRead::Expired => {
+            store.begin_rereading(calendar, now - HORIZON);
+            return Event::Read(Progress::More { page: None });
+        }
+    };
+    let (listing, progress) = match next {
+        Next::Page(token) => (None, Progress::More { page: Some(NextPage { read, token }) }),
+        Next::End { token } => match read.listing_after(token) {
+            Some(listing) => (Some(listing), read.ended()),
+            None => return Event::Failed(untokened()),
+        },
+    };
+    store.apply_events(EventPage { calendar, events, removed, listing });
+    Event::Read(progress)
+}
+
+/// Takes the service's answers to the calls handed over into `store` at `now`, noting in `turn`
+/// the changes that didn't go through: how the job went.
+fn take_answers(store: &mut CalendarStore, performed: Performed, turn: &mut Turn, now: Timestamp) -> Event {
+    for (call, outcome) in performed.answers {
+        turn.setbacks.extend(store.answer(&call, outcome, now));
+    }
+    match performed.failure {
+        Some(error) => Event::Failed(error),
+        None => Event::Performed,
+    }
+}
+
+/// A whole read of a calendar that ended without saying where the next starts.
+fn untokened() -> ServerError {
+    ServerError::Garbled("The calendar’s service didn’t say where to read its changes from next.".to_owned())
+}
+
+#[cfg(test)]
+mod tests;

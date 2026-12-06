@@ -21,6 +21,7 @@ pub mod repeat;
 pub mod request;
 pub mod rule;
 pub mod store;
+pub mod sync;
 pub mod time;
 
 pub use calendar::{AccessRole, Calendar, CalendarId, Palette, Settings, Swatch};

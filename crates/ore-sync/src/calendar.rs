@@ -3,12 +3,22 @@
 //! a calendar's events a page at a time, by an [`EventRead`]: the weeks around today first, then
 //! everything from a year back on, then only what changed since. Changes made here reach the
 //! service one call at a time ([`CalendarSession::perform`]).
+//!
+//! The account's worker holds its calendar session and does one [`Job`] at a time ([`run`]);
+//! [`Syncing`] stands between the account's calendar state machine ([`ore_calendar::sync`]) and
+//! the store: what each job takes from the store, and what its result does to it.
 
-use jiff::Timestamp;
 use ore_calendar::request::Answer;
 use ore_calendar::store::{CalendarList, Call};
-use ore_calendar::{Calendar, Event, EventId, Palette, Settings, Window};
+use ore_calendar::sync::EventRead;
+use ore_calendar::{Calendar, Event, EventId, Palette, Settings};
 use ore_core::ServerError;
+
+mod job;
+mod syncing;
+
+pub use job::{AccountRead, Done, Job, Performed, run};
+pub use syncing::{EXTRAS_EVERY, Syncing, Turn};
 
 /// A connection to an account's calendar service, held by the account's worker: each call is made
 /// on it, one at a time.
@@ -29,17 +39,6 @@ pub trait CalendarSession: Send {
 
     /// Asks the service to do what `call` asks: its copies of what it changed.
     fn perform(&mut self, call: &Call) -> Result<Answer, CallError>;
-}
-
-/// Which of a calendar's events a read asks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EventRead {
-    /// Those that touch `Window`: a first look at the weeks the person sees, before the rest.
-    Between(Window),
-    /// Every one that ends after `Timestamp`, ending with a token for what changes next.
-    Since(Timestamp),
-    /// What changed since the token was given.
-    Changes(String),
 }
 
 /// What a read of a calendar's events gave.

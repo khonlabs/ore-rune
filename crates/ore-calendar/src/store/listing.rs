@@ -93,7 +93,19 @@ impl CalendarStore {
         self.change_account(account, |kept| kept.list_token = token);
     }
 
-    /// Starts reading calendar `id` again whole from `since` on, its token having run out.
+    /// The calendars of `account` a full pass reads, in the order they show: those shown first. One
+    /// not shown that was never read waits until it is: nobody sees it, and reading it is a year
+    /// of its events.
+    pub fn to_read(&self, account: AccountId) -> Vec<CalendarId> {
+        let (shown, unseen): (Vec<&Calendar>, Vec<&Calendar>) =
+            self.calendars().into_iter().filter(|calendar| calendar.account == account).partition(|c| c.is_shown());
+        let read_before = unseen.into_iter().filter(|calendar| self.listing(calendar.id) != Some(&Listing::Unread));
+        shown.into_iter().chain(read_before).map(|calendar| calendar.id).collect()
+    }
+
+    /// Starts reading calendar `id` again whole from `since` on: its token ran out, or the try
+    /// before was cut off. The rows this try lists are noted afresh, for the end of it to take out
+    /// those it didn't.
     pub fn begin_rereading(&mut self, id: CalendarId, since: Timestamp) {
         let Some(listed) = self.listed.get_mut(&id) else { return };
         listed.listing = Listing::Rereading { since };
@@ -179,9 +191,10 @@ impl CalendarStore {
     }
 
     /// After calendar `id` was read again whole from `since` on, takes out the rows its service
-    /// didn't list again, but for those over before `since`, which the reading didn't reach.
+    /// didn't list again, but for those over before `since`, which the reading didn't reach. With
+    /// no note of what the reading listed (it began before Ore last opened), nothing is taken out.
     fn sweep_unlisted(&mut self, id: CalendarId, since: Timestamp, changed: &mut BTreeSet<EventId>) {
-        let relisted = self.relisted.remove(&id).unwrap_or_default();
+        let Some(relisted) = self.relisted.remove(&id) else { return };
         let unlisted: Vec<EventId> = self
             .server
             .rows()

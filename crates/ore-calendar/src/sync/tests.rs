@@ -1,0 +1,283 @@
+use jiff::{SignedDuration, Timestamp};
+use ore_core::ServerError;
+use ore_core::sync::Status;
+
+use super::{
+    Effect, Event, EventRead, FULL_PASS_EVERY, GLIMPSE, HORIZON, LOOKED_AFTER, Last, NextPage, Progress, State, step,
+};
+use crate::store::Listing;
+use crate::{CalendarId, Window};
+
+const WORK: CalendarId = CalendarId(1);
+const HOME: CalendarId = CalendarId(2);
+
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_second(1_796_428_800 + seconds).unwrap()
+}
+
+fn offline() -> ServerError {
+    ServerError::Unavailable("No connection.".to_owned())
+}
+
+fn refused() -> ServerError {
+    ServerError::Refused("Google Calendar no longer has the calendar “Home”.".to_owned())
+}
+
+/// The next page of a read of what changed since `sync-1`.
+fn page(token: &str) -> NextPage {
+    NextPage { read: EventRead::Changes("sync-1".to_owned()), token: token.to_owned() }
+}
+
+fn read(calendar: CalendarId, token: Option<&str>) -> Effect {
+    Effect::Read { calendar, page: token.map(page) }
+}
+
+fn more(token: Option<&str>) -> Event {
+    Event::Read(Progress::More { page: token.map(page) })
+}
+
+const DONE: Event = Event::Read(Progress::Done);
+
+/// An account whose full pass, started at 0, has listed Work and Home and is reading Work.
+fn reading_work() -> State {
+    let mut state = State::new(at(0));
+    assert_eq!(step(&mut state, Event::Tick, at(0)), Effect::List { hurry: true });
+    assert_eq!(state.status(), Status::Checking);
+    assert_eq!(step(&mut state, Event::Listed(vec![WORK, HOME]), at(1)), read(WORK, None));
+    state
+}
+
+/// The rest of a full pass from reading Work, each calendar in one read, ending at `end`.
+fn finish(state: &mut State, end: Timestamp) {
+    assert_eq!(step(state, DONE, end), read(HOME, None));
+    assert_eq!(step(state, DONE, end), Effect::Changed);
+}
+
+fn synced(end: Timestamp) -> State {
+    State::Resting { next: end + FULL_PASS_EVERY, last: Last::Synced { at: end, skipped: vec![] } }
+}
+
+#[test]
+fn a_full_pass_reads_the_list_then_each_calendar_page_by_page_and_rests() {
+    let mut state = reading_work();
+    assert_eq!(step(&mut state, more(Some("page-2")), at(2)), read(WORK, Some("page-2")));
+    assert_eq!(step(&mut state, DONE, at(3)), read(HOME, None));
+    assert_eq!(step(&mut state, DONE, at(4)), Effect::Changed);
+    assert_eq!(state, synced(at(4)));
+    assert_eq!(state.status(), Status::Updated(Some(at(4))));
+    assert_eq!(state.synced_at(), Some(at(4)));
+    assert_eq!(state.next_tick(), Some(at(4) + FULL_PASS_EVERY));
+
+    assert_eq!(step(&mut state, Event::Tick, at(100)), Effect::None, "not due yet");
+    assert_eq!(step(&mut state, Event::Tick, at(304)), Effect::List { hurry: true });
+}
+
+#[test]
+fn a_calendar_first_looked_at_is_read_whole_once_the_others_have_been() {
+    let mut state = reading_work();
+    // Work's weeks around today are read; Home's next, then the rest of each in turn.
+    assert_eq!(step(&mut state, Event::Read(Progress::Later), at(2)), read(HOME, None));
+    assert_eq!(step(&mut state, Event::Read(Progress::Later), at(3)), read(WORK, None));
+    assert_eq!(step(&mut state, more(Some("page-2")), at(4)), read(WORK, Some("page-2")));
+    assert_eq!(step(&mut state, DONE, at(5)), read(HOME, None));
+    assert_eq!(step(&mut state, DONE, at(6)), Effect::Changed);
+    assert_eq!(state, synced(at(6)));
+}
+
+#[test]
+fn a_calendar_read_again_from_the_start_is_read_next() {
+    let mut state = reading_work();
+    assert_eq!(step(&mut state, more(None), at(2)), read(WORK, None), "its token ran out");
+    finish(&mut state, at(3));
+    assert_eq!(state, synced(at(3)));
+}
+
+#[test]
+fn an_account_with_no_calendars_rests_once_listed() {
+    let mut state = State::new(at(0));
+    step(&mut state, Event::Tick, at(0));
+    assert_eq!(step(&mut state, Event::Listed(vec![]), at(1)), Effect::Changed);
+    assert_eq!(state, synced(at(1)));
+}
+
+#[test]
+fn a_calendar_that_cant_be_read_lets_the_pass_go_on_and_says_why() {
+    let mut state = reading_work();
+    assert_eq!(step(&mut state, Event::Failed(refused()), at(2)), read(HOME, None));
+    assert_eq!(step(&mut state, DONE, at(3)), Effect::Changed);
+    assert_eq!(state.unread(), [(WORK, refused())]);
+    assert_eq!(state.status(), Status::Failed(refused()));
+    assert_eq!(state.synced_at(), Some(at(3)));
+}
+
+#[test]
+fn a_list_that_cant_be_read_ends_the_pass() {
+    let mut state = State::new(at(0));
+    step(&mut state, Event::Tick, at(0));
+    let garbled = ServerError::Garbled("Google Calendar sent a calendar Ore couldn’t read.".to_owned());
+    assert_eq!(step(&mut state, Event::Failed(garbled.clone()), at(1)), Effect::Changed);
+    assert_eq!(
+        state,
+        State::Resting { next: at(1) + FULL_PASS_EVERY, last: Last::Failed { at: at(1), why: garbled.clone() } }
+    );
+    assert_eq!(state.status(), Status::Failed(garbled));
+    assert_eq!(state.synced_at(), None);
+}
+
+#[test]
+fn requests_due_between_passes_go_in_a_pass_of_their_own_that_rests_as_before() {
+    let mut state = reading_work();
+    finish(&mut state, at(10));
+    let resting = state.clone();
+
+    assert_eq!(step(&mut state, Event::Due, at(20)), Effect::Perform);
+    assert!(matches!(&state, State::Working(pass) if !pass.is_full()));
+    assert_eq!(state.status(), Status::Updated(Some(at(10))), "shown as the last full pass left it");
+    assert_eq!(state.next_tick(), Some(at(10) + FULL_PASS_EVERY));
+    assert_eq!(step(&mut state, Event::Performed, at(21)), Effect::Changed);
+    assert_eq!(state, resting);
+}
+
+#[test]
+fn requests_due_during_a_pass_go_before_its_next_job() {
+    let mut state = reading_work();
+    assert!(state.heeds_due());
+    assert_eq!(step(&mut state, Event::Due, at(2)), Effect::None);
+    assert!(!state.heeds_due(), "noted once");
+    assert_eq!(step(&mut state, DONE, at(3)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Performed, at(4)), read(HOME, None));
+}
+
+#[test]
+fn a_full_pass_come_due_during_requests_starts_once_they_are_handed_over() {
+    let mut state = reading_work();
+    finish(&mut state, at(0));
+    assert_eq!(step(&mut state, Event::Due, at(299)), Effect::Perform);
+    assert_eq!(step(&mut state, Event::Tick, at(301)), Effect::None);
+    assert_eq!(state.next_tick(), None, "the full pass is noted");
+    assert_eq!(step(&mut state, Event::Performed, at(302)), Effect::List { hurry: true });
+}
+
+#[test]
+fn looking_at_the_calendars_brings_a_full_pass_when_the_last_is_old() {
+    let mut state = reading_work();
+    finish(&mut state, at(10));
+    assert_eq!(step(&mut state, Event::Look, at(10) + LOOKED_AFTER - SignedDuration::from_secs(1)), Effect::None);
+    assert_eq!(step(&mut state, Event::Look, at(10) + LOOKED_AFTER), Effect::List { hurry: true });
+
+    // Handing over requests, a look notes a full pass for after them.
+    let mut state = reading_work();
+    finish(&mut state, at(10));
+    step(&mut state, Event::Due, at(100));
+    assert_eq!(step(&mut state, Event::Look, at(101)), Effect::None);
+    assert_eq!(step(&mut state, Event::Performed, at(102)), Effect::List { hurry: true });
+
+    // A full pass under way needs no other.
+    let mut state = reading_work();
+    assert_eq!(step(&mut state, Event::Look, at(500)), Effect::None);
+    finish(&mut state, at(501));
+    assert_eq!(state, synced(at(501)));
+}
+
+#[test]
+fn asking_during_a_pass_that_listed_already_makes_another_after_it() {
+    let mut state = reading_work();
+    assert_eq!(step(&mut state, Event::Refresh, at(2)), Effect::None);
+    assert_eq!(step(&mut state, DONE, at(3)), read(HOME, None));
+    assert_eq!(step(&mut state, DONE, at(4)), Effect::List { hurry: true });
+    assert_eq!(state, State::Working(super::Pass::full(None)));
+
+    // One that has yet to read the list is the pass asked for.
+    let mut state = State::new(at(0));
+    step(&mut state, Event::Tick, at(0));
+    assert_eq!(step(&mut state, Event::Refresh, at(0)), Effect::None);
+    step(&mut state, Event::Listed(vec![]), at(1));
+    assert_eq!(state, synced(at(1)));
+}
+
+#[test]
+fn a_failure_that_stops_everything_pauses_longer_each_time_in_a_row() {
+    let mut state = reading_work();
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(2)), Effect::Changed);
+    assert_eq!(state, State::Paused { until: at(32), error: offline(), failures: 1 });
+    assert_eq!(state.status(), Status::Paused { why: offline(), until: at(32) });
+    assert!(!state.heeds_due());
+    assert_eq!(step(&mut state, Event::Look, at(40)), Effect::None, "a look asks nothing while paused");
+
+    assert_eq!(step(&mut state, Event::Tick, at(32)), Effect::List { hurry: true });
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(33)), Effect::Changed);
+    assert_eq!(state, State::Paused { until: at(93), error: offline(), failures: 2 });
+
+    // Once the service answers, the streak is over.
+    step(&mut state, Event::Tick, at(93));
+    step(&mut state, Event::Listed(vec![WORK]), at(94));
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(95)), Effect::Changed);
+    assert_eq!(state, State::Paused { until: at(125), error: offline(), failures: 1 });
+}
+
+#[test]
+fn a_pause_ends_early_when_the_person_asks_or_the_way_may_be_open_again() {
+    let mut state = State::Paused { until: at(30), error: offline(), failures: 1 };
+    assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::List { hurry: true });
+
+    let slowed = ServerError::RateLimited("Google Calendar asked Ore to slow down for a while.".to_owned());
+    let mut state = State::Paused { until: at(120), error: slowed, failures: 1 };
+    assert_eq!(step(&mut state, Event::Reconnect, at(5)), Effect::None, "the service asked to wait");
+    assert_eq!(step(&mut state, Event::Due, at(6)), Effect::None);
+    assert_eq!(step(&mut state, Event::Refresh, at(7)), Effect::List { hurry: true });
+}
+
+#[test]
+fn a_sign_in_turned_down_waits_for_the_person() {
+    let turned_down = ServerError::SignInRefused(
+        "Google didn’t let Ore see and change this account’s calendars: sign in again, and allow it.".to_owned(),
+    );
+    let mut state = reading_work();
+    step(&mut state, Event::Failed(turned_down.clone()), at(2));
+    assert_eq!(state.waits_for_sign_in(), Some(turned_down));
+    assert_eq!(state.next_tick(), Some(at(2) + SignedDuration::from_mins(15)));
+
+    let mut state = reading_work();
+    assert_eq!(step(&mut state, Event::Failed(ServerError::NoCredentials), at(2)), Effect::Changed);
+    assert_eq!(state, State::SignedOut);
+    assert_eq!(state.status(), Status::SignedOut);
+    assert_eq!(state.next_tick(), None);
+    assert_eq!(step(&mut state, Event::Tick, at(1_000)), Effect::None);
+    assert_eq!(step(&mut state, Event::Refresh, at(1_001)), Effect::List { hurry: true });
+}
+
+#[test]
+fn a_result_that_isnt_the_jobs_own_is_ignored() {
+    let mut state = reading_work();
+    let before = state.clone();
+    assert_eq!(step(&mut state, Event::Performed, at(2)), Effect::None);
+    assert_eq!(step(&mut state, Event::Listed(vec![HOME]), at(2)), Effect::None);
+    assert_eq!(state, before);
+
+    let mut resting = synced(at(0));
+    assert_eq!(step(&mut resting, DONE, at(1)), Effect::None);
+    assert_eq!(resting, synced(at(0)));
+}
+
+#[test]
+fn a_calendars_listing_says_how_it_is_read_and_how_far_once_it_is() {
+    let now = at(0);
+    let glimpse = EventRead::of(&Listing::Unread, now);
+    assert_eq!(glimpse, EventRead::Between(Window::new(now - GLIMPSE.0, now + GLIMPSE.1)));
+    assert_eq!(glimpse.listing_after(None), Some(Listing::Glimpsed));
+    assert_eq!(glimpse.ended(), Progress::Later);
+
+    let whole = EventRead::of(&Listing::Glimpsed, now);
+    assert_eq!(whole, EventRead::Since(now - HORIZON));
+    let read = Listing::Read { token: "sync-1".to_owned() };
+    assert_eq!(whole.listing_after(Some("sync-1".to_owned())), Some(read.clone()));
+    assert_eq!(whole.listing_after(None), None, "a whole read ends with a token");
+    assert_eq!(whole.ended(), Progress::Done);
+
+    let changes = EventRead::of(&read, now);
+    assert_eq!(changes, EventRead::Changes("sync-1".to_owned()));
+    assert_eq!(changes.listing_after(Some("sync-2".to_owned())), Some(Listing::Read { token: "sync-2".to_owned() }));
+
+    let since = at(-1_000);
+    assert_eq!(EventRead::of(&Listing::Rereading { since }, now), EventRead::Since(since), "from where it began");
+}

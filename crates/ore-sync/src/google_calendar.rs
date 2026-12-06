@@ -21,13 +21,14 @@ use std::sync::Arc;
 
 use ore_calendar::request::Answer;
 use ore_calendar::store::{CalendarList, Call};
+use ore_calendar::sync::EventRead;
 use ore_calendar::{Calendar, Palette, Settings};
 use ore_core::ServerError;
 use ore_net::Http;
 use ore_oauth::AccessTokens;
 
-use crate::calendar::{CalendarSession, CallError, EventRead, EventsRead, Next};
-use api::{Api, Reply};
+use crate::calendar::{CalendarSession, CallError, EventsRead, Next};
+use api::{Api, Events, Reply};
 use mapping::Mapped;
 
 /// A session with a Google account's calendars. Making one does no work: it asks Google Calendar
@@ -104,9 +105,9 @@ impl CalendarSession for GoogleCalendarSession {
 
     fn events(&mut self, calendar: &Calendar, read: &EventRead, page: Option<&str>) -> Result<EventsRead, ServerError> {
         let listed = match self.api.events(&calendar.remote, read, page)? {
-            Reply::Done(listed) => listed,
-            Reply::Gone if matches!(read, EventRead::Changes(_)) => return Ok(EventsRead::Expired),
-            Reply::Gone | Reply::Conflict => {
+            Events::Page(listed) => listed,
+            Events::Expired => return Ok(EventsRead::Expired),
+            Events::Missing => {
                 return Err(ServerError::Refused(format!(
                     "Google Calendar no longer has the calendar “{}”.",
                     calendar.title()

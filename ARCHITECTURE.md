@@ -100,7 +100,8 @@ ore-rune/
 │   │                       (`EventChanges`, `CalendarListChange`), describe + repeat (คำบอกกฎแบบ Google), ical
 │   │                       (RFC 5545 + VTIMEZONE → zone), invitation (คำเชิญในเมล + REPLY ทางเมล), request (คำขอ
 │   │                       ถึง service + state machine ของมัน), intent (การแก้ของผู้ใช้ + scope ของ series), store
-│   │                       (`CalendarStore`: สำเนาของ service + คำขอที่ทำทับ, claim/answer, apply/undo, journal)
+│   │                       (`CalendarStore`: สำเนาของ service + คำขอที่ทำทับ, claim/answer, apply/undo, journal),
+│   │                       sync (state machine ของการ sync ปฏิทินต่อ account แยกจากของเมล)
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account (provider + `Servers` ของ account ที่เก็บเมลบน
 │   │                       IMAP), Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Selection (state machine ของแถวที่เลือก),
@@ -145,7 +146,8 @@ ore-rune/
 │   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `google` (client ของ Ore ที่
 │   │                       Google: endpoint + scope; `Google` = การขอ API ใดของ Google ก็ได้: bearer token, คำปฏิเสธ),
 │   │                       `gmail` (`GmailAccount` → `GmailSession` + `GmailTransport` + `GmailWatch` ผ่าน Gmail
-│   │                       API), `calendar` (`CalendarSession`: สิ่งที่ขอ service ของปฏิทินทุกชนิด),
+│   │                       API), `calendar` (`CalendarSession`: สิ่งที่ขอ service ของปฏิทินทุกชนิด, `run(Job)` +
+│   │                       `Syncing` ของปฏิทิน),
 │   │                       `google_calendar` (`GoogleCalendarSession` ผ่าน Google Calendar API),
 │   │                       `graph` (client ของ Ore ที่ Microsoft: endpoint + scope,
 │   │                       `who` = ใครที่ sign in ตาม Microsoft Graph; `GraphAccount` → `GraphSession` +
@@ -1440,7 +1442,10 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   - หน้า event จาก service (`apply_events`): สำเนาที่เก่ากว่า (`updated`) ไม่แทนที่ใหม่กว่า, สำเนาเดิม (etag + เนื้อหาเท่า)
     ไม่ลง journal; event เดี่ยวหรือ series ที่ยกเลิก = ลบทั้ง family, instance ที่ยกเลิกเก็บเป็น tombstone ตราบที่ series ยังอยู่
     และ tombstone ที่ไม่มี series ถูกเก็บกวาดตอนจบ listing; อ่านใหม่ทั้งหมด (`Listing::Rereading { since }`) ลบแถวที่ไม่ถูก
-    list ซ้ำ ยกเว้นที่จบก่อน `since`. แถวที่ยกเลิกไม่แสดง (`event`, `occurrence`, `copies` ไม่ให้มัน)
+    list ซ้ำ ยกเว้นที่จบก่อน `since`: แต่ละครั้งที่ลอง (`begin_rereading`) จดแถวที่ list ใหม่ตั้งแต่ต้น และการอ่านใหม่ที่ค้าง
+    ตอนปิด Ore ไม่มีอะไรจดไว้จึงไม่ลบอะไรจนกว่าครั้งใหม่จะจบ. แถวที่ยกเลิกไม่แสดง (`event`, `occurrence`, `copies` ไม่ให้มัน)
+  - `to_read(account)` — ปฏิทินที่ full pass อ่าน ตามลำดับ: ที่แสดงก่อน แล้วที่ซ่อนแต่เคยอ่าน (ให้ทันกับที่มีอยู่แล้ว);
+    ที่ซ่อนและไม่เคยอ่านไม่ถูกอ่าน จนกว่าผู้ใช้จะเลือกแสดงมัน
   - `journal` + `take_changes` ให้ disk thread เขียนเฉพาะสิ่งที่คำนวณใหม่ไม่ได้ (account, ปฏิทินที่ list + ระยะที่อ่าน, สำเนา
     ของ service, คำขอ); `load` คืน store และคำขอที่ถามค้างตอนปิดกลับเป็น due
 - **คำขอ** (`request`) — `Work` ต่อ service (create, update, delete, respond, move, split, restore, เปลี่ยนรายชื่อปฏิทิน)
@@ -1461,7 +1466,7 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   และทุก step มี reversal ก็ส่ง reversal (ไม่รอ hold) จาก step หลังสุด: create → delete, update → `reverting`, move → ย้ายกลับ,
   delete → restore (เฉพาะ event เดี่ยวของตัวเอง); การแก้ที่แจ้งแขกทางเมลแล้วไม่มี reversal
 
-## ปฏิทินบน service (`ore_sync::{calendar, google_calendar}`)
+## ปฏิทินบน service (`ore_calendar::sync`, `ore_sync::{calendar, google_calendar}`)
 
 - **`CalendarSession`** — สิ่งที่ขอ service ของปฏิทินทุกชนิด (block, รันบน worker ของ account): `calendars(token)` = รายชื่อ
   ปฏิทิน (`CalendarList`: ทั้งหมดเมื่อไม่มี token, สิ่งที่เปลี่ยนเมื่อมี; token ที่หมดอายุ → อ่านทั้งหมดใหม่เป็น `complete`),
@@ -1470,12 +1475,38 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   เปลี่ยนหลัง token) ได้ `EventsRead::Page { events, removed, next }` (`Next::Page(token)` หรือ `End { token }`) หรือ `Expired`
   (token หมดอายุ: อ่านใหม่), และ `perform(call)` ทำ `Call` ของ store หนึ่งคำขอ → `Answer` หรือ `CallError` (`Gone` = ไม่มี
   แล้ว, `Trouble` = ลองใหม่ทีหลัง, `Server(ServerError)`)
+- **State machine** (`ore_calendar::sync`) — หนึ่งตัวต่อ account แยกจากของเมล (`ore_core::sync`): service ของปฏิทินที่ล้มหยุด
+  แค่ปฏิทิน. `State::{Resting { next, last }, Working(Pass), Paused { until, error, failures }, SignedOut}`, `Last::{Never,
+  Synced { at, skipped }, Failed { at, why }}`; `step(&mut State, Event, now) -> Effect` (`List { hurry }`, `Perform`,
+  `Read { calendar, page }`, `Changed`, `None`). ใช้กฎหยุดพักของเมลซ้ำ (`ServerError::pause_after`, `is_like`) และ `Status`
+  ตัวเดียวกัน (sidebar แสดงแบบเดียวกัน)
+  - **Full pass** — อ่านรายชื่อ (`Listed(to_read)`) แล้ว event ของแต่ละปฏิทิน หน้าละหนึ่ง job ตามลำดับ. ปฏิทินที่ยังไม่เคยอ่าน
+    อ่านก่อนแค่ช่วงรอบวันนี้ (`GLIMPSE`: 6 สัปดาห์ก่อน 10 สัปดาห์หลัง, `Progress::Later` ต่อท้ายคิว) แล้วส่วนที่เหลือ
+    (`Since(now − HORIZON)`, 365 วัน) หลังทุกปฏิทินในรอบได้ดูครั้งแรกแล้ว: account ใหม่เห็นทุกปฏิทินเร็ว; ปฏิทินที่อ่านแล้ว
+    อ่านแค่สิ่งที่เปลี่ยน (`Changes(token)`). หน้าต่อไปถามด้วย read เดิม (`NextPage { read, token }`) แม้เวลาผ่านไประหว่างหน้า
+  - เริ่มเมื่อ — ครบ `FULL_PASS_EVERY` (5 นาที) หลังรอบก่อน, ผู้ใช้สั่ง (`Refresh`), ทางไป service อาจเปิดแล้ว (`Reconnect`),
+    และผู้ใช้ดูปฏิทินขณะที่รอบก่อนเก่ากว่า `LOOKED_AFTER` (1 นาที, `Look`); ระหว่างรอบ สิ่งเหล่านี้จดไว้ให้รอบสั้นตามมา
+  - คำขอที่ถึงเวลา (`Due`) — ไปก่อน job ถัดไปของรอบ หรือเป็นรอบสั้นของตัวเองระหว่าง full pass (status คงที่รอบก่อนบอก)
+  - ล้ม — ปฏิทินที่อ่านไม่ได้ (refused, garbled …) ถูกข้าม (`Last::Synced { skipped }` + `unread()` บอกเหตุผล) ให้ที่เหลือ
+    ไปต่อ; สิ่งที่หยุดทุกอย่าง (ติดต่อไม่ได้, ขอถี่ไป, sign in ถูกปฏิเสธ) หยุดพักนานขึ้นทุกครั้งที่ซ้ำ; ไม่มี credential =
+    `SignedOut` จนกว่าจะ `Refresh`
+- **`Job` + `run`** (`ore_sync::calendar::job`) — งานหนึ่งชิ้นบน worker ของ account: `List { token, extras }` (รายชื่อ + สีและ
+  ค่าตั้งเมื่อ `extras`; service ที่ไม่ให้สีหรือค่าตั้งแต่ยังตอบอยู่ = คงของเดิม ไม่ทำให้รายชื่อล้ม), `Perform(calls)` (ทีละคำขอ:
+  `Gone`/`Trouble`/`Refused` เป็น `Outcome` ของคำขอนั้น, สิ่งที่หยุดทุกอย่างหยุด job และคำขอนั้นกับที่เหลือเป็น `Unreachable`),
+  `Read { calendar, read, page }` → `Done`; `Job::failed(error)` = ผลเมื่อไม่มี worker ทำได้
+- **`Syncing`** (`ore_sync::calendar::syncing`) — ระหว่าง state machine กับ `CalendarStore` เหมือน `Syncing` ของเมล: `wake(now)`
+  (คำขอถึงเวลา, full pass ถึงเวลา, หยุดพักจบ), `handle(event)` ทำสิ่งที่ step ขอกับ store (`hurry` คำขอที่รอ, token ของรายชื่อ,
+  `claim`, read ของ listing — ครั้งแรกของการอ่านใหม่ทั้งหมดเรียก `begin_rereading`) แล้วคืน `Job`, `finished(done)` เอาผลลง
+  store (`apply_calendar_list` + สี + ค่าตั้ง, `apply_events` + listing ถัดไป, `answer` → `Setback` ใน `Turn` ให้ app เขียน
+  notice) แล้วคืน job ถัดไป; token หมดอายุ (`Expired`) = อ่านใหม่ทั้งหมดจาก `HORIZON`; `next_wake` บอกเวลาที่ต้องปลุก.
+  สีและค่าตั้งอ่านกับรายชื่อในรอบแรกแล้วทุก `EXTRAS_EVERY` (1 ชั่วโมง)
 - **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
   ข้อความเป็นคำของ "Google Calendar"); 404/410 = `Gone`, 409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
   - อ่าน — รายชื่อจาก `calendarList` (250 ต่อหน้า, `showDeleted` + `showHidden`: ที่ถูกลบหรือออกจากรายชื่อเป็น `removed`);
     event ด้วย `singleEvents=false` (series มาเป็น series, instance วางที่นี่) ทีละ 500 ตาม `timeMin`/`timeMax` หรือ `syncToken`;
-    `Between` จบโดยไม่มี token, `Since`/`Changes` ต้องจบด้วย token (ไม่มี = `Garbled`); 410 ของ `Changes` = `Expired`, ของการ
-    อ่านอื่น = ปฏิทินหายจาก Google (`Refused`)
+    `Between` จบโดยไม่มี token, `Since`/`Changes` ต้องจบด้วย token (ไม่มี = `Garbled`); `api::Events` แยก 410 ของ `Changes`
+    (token หมดอายุ = `Expired`) จาก 404 (ปฏิทินหายจาก Google = `Refused`): ปฏิทินที่หายถูกข้ามพร้อมเหตุผล ไม่ถูกอ่านใหม่
+    ทั้งหมด
   - แปล (`mapping`) — event เดี่ยวหรือ series ที่ยกเลิก = `Removed(id)`, instance ที่ยกเลิก = แถวที่ยกเลิก เวลาจาก
     `originalStartTime`; id, เวลา หรือ `updated` ที่ขาดหรืออ่านไม่ได้ = `Garbled` (ไม่ลบหรือข้ามเงียบ ๆ; store ใช้ `updated`
     เรียงสำเนา) ส่วนค่า enum ที่ไม่รู้จักเป็นค่าปกติ (kind, การมองเห็น, คำตอบ …); reminder แบบ sms ไม่นับ, ไฟล์แนบต้องมี

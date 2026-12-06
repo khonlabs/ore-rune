@@ -30,7 +30,7 @@ mod syncing;
 mod transport;
 mod watch;
 
-pub use calendar::{CalendarSession, CallError, EventRead, EventsRead, Next};
+pub use calendar::{CalendarSession, CallError, EventsRead, Next};
 pub use credentials::{Credentials, RefreshToken};
 pub use job::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
 pub use session::Session;

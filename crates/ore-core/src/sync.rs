@@ -62,13 +62,13 @@ impl ServerError {
     }
 
     /// Whether it is the same kind of failure as `other`, whatever each says.
-    fn is_like(&self, other: &Self) -> bool {
+    pub fn is_like(&self, other: &Self) -> bool {
         mem::discriminant(self) == mem::discriminant(other)
     }
 
     /// How long syncing pauses after the `failures`th failure like this one in a row: from the
     /// first wait, doubling with each, up to the longest.
-    fn pause_after(&self, failures: u32) -> SignedDuration {
+    pub fn pause_after(&self, failures: u32) -> SignedDuration {
         let (first, longest) = match self {
             Self::RateLimited(_) => (SignedDuration::from_mins(2), SignedDuration::from_mins(30)),
             Self::SignInRefused(_) => (SignedDuration::from_mins(15), SignedDuration::from_hours(6)),
@@ -217,8 +217,9 @@ pub enum Status {
     Checking,
     /// In step as of when the last full pass ended: `None` until one has since Ore opened.
     Updated(Option<Timestamp>),
-    /// The last full pass ended short, for this reason: the mailboxes couldn't be listed, a scope
-    /// couldn't be read, or the requests couldn't be handed over.
+    /// The last full pass ended short, for this reason: what the account lists (its mailboxes, its
+    /// calendars) couldn't be listed, something listed couldn't be read, or the requests couldn't be
+    /// handed over.
     Failed(ServerError),
     /// Paused for this reason until `until`, when Ore tries again on its own.
     Paused { why: ServerError, until: Timestamp },

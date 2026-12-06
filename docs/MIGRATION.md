@@ -264,7 +264,14 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - event ที่อ่านเวลาไม่ออกเป็น `Garbled` (ของเดิมถือว่าถูกลบ: event หายจากที่นี่เงียบ ๆ)
   - Gmail กับ Google Calendar ใช้ client เดียว (`google::Google`): token, การแลก token เมื่อ 401 และคำปฏิเสธเหมือนกัน
   - ทดสอบกับ Google Calendar ใน memory ทั้งการอ่านและทุกคำขอ (รวม 412 ซ้ำ, คำตอบที่หาย, instance ที่ยังไม่มี id)
-- [ ] Sync ของปฏิทิน (engine, demo, ต่อกับ app)
+- [x] Engine ของ sync ปฏิทิน (`ore_calendar::sync` + `ore_sync::calendar::{Job, run, Syncing}`) — ต่างจากเดิม:
+  - เป็น state machine (`step(&mut State, Event, now) -> Effect`) ที่ทดสอบได้โดยไม่มี network หรือนาฬิกาจริง (ของเดิมเป็น
+    actor กับ Task, flag และเวลาที่จำไว้ต่อปฏิทิน)
+  - นาฬิกาเดียว: full pass ทุก 5 นาทีอ่านสิ่งที่เปลี่ยนของทุกปฏิทินด้วย sync token (คำขอละหนึ่งปฏิทิน) และ `Look` ขณะผู้ใช้ดู
+    ปฏิทิน (เมื่อรอบก่อนเก่ากว่า 1 นาที) แทนรอบต่อปฏิทินหลายจังหวะ + jitter ของเดิม; ปฏิทินที่ซ่อนแต่เคยอ่านทันพอ ๆ กับที่แสดง
+  - งานละหนึ่งหน้า และคำขอที่ถึงเวลาไปก่อนงานถัดไปของรอบ: การแก้ระหว่างการอ่านครั้งแรกที่ยาวไปถึง service ภายในเวลาของ
+    หนึ่งหน้า (ของเดิมส่งเฉพาะต้นและท้ายรอบ การแก้รอจนอ่านปีของทุกปฏิทินจบ)
+- [ ] Sync ของปฏิทิน: demo, ต่อกับ app
 - [ ] Views: day, week, month, year, schedule, mini month, search
 - [ ] Event editor, details, RSVP, find a time, alerts, undo
 - [ ] Invitation card ในเมล

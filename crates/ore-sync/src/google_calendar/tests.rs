@@ -135,8 +135,8 @@ fn a_calendar_no_longer_there_is_refused() {
     let google = GoogleCalendar::new();
     let mut session = session(&google);
     let gone = Calendar::new(CalendarId(9), AccountId(1), "left@group.calendar.google.com", "Left");
-    assert_eq!(
-        session.events(&gone, &EventRead::Since(at("2025-12-06T00:00:00Z")), None).unwrap_err(),
-        ServerError::Refused("Google Calendar no longer has the calendar “Left”.".to_owned())
-    );
+    let refused = ServerError::Refused("Google Calendar no longer has the calendar “Left”.".to_owned());
+    assert_eq!(session.events(&gone, &EventRead::Since(at("2025-12-06T00:00:00Z")), None).unwrap_err(), refused);
+    // Read by what changed, a calendar gone is still gone, not a token run out to read it whole by.
+    assert_eq!(session.events(&gone, &EventRead::Changes("s1".to_owned()), None).unwrap_err(), refused);
 }

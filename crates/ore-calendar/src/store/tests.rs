@@ -330,3 +330,43 @@ fn a_kept_store_reads_back_with_its_changes_on_their_way_shown_over_the_services
     assert!(loaded.take_changes().is_empty(), "reading back changes nothing kept");
     assert_eq!(loaded.event(&review.id()).map(|row| Arc::strong_count(row) >= 1), Some(true));
 }
+
+#[test]
+fn a_full_pass_reads_the_calendars_shown_first_and_leaves_unseen_ones_never_read() {
+    let mut store = store();
+    let hidden = Calendar { hidden: true, ..listed("holidays", "Holidays", AccessRole::Reader) };
+    let unpicked = Calendar { selected: false, ..listed("birthdays", "Birthdays", AccessRole::Reader) };
+    let other = Calendar::new(CalendarId(0), AccountId(2), "elsewhere", "Elsewhere");
+    store.apply_calendar_list(ACCOUNT, CalendarList { calendars: vec![hidden, unpicked], ..CalendarList::default() });
+    store.apply_calendar_list(AccountId(2), whole_list(vec![other]));
+    assert_eq!(store.to_read(ACCOUNT), [WORK, TEAM]);
+
+    // Read once, an unseen calendar is kept in step, after those shown.
+    let birthdays = store.calendar_named(ACCOUNT, "birthdays").unwrap().id;
+    store.apply_events(EventPage { listing: Some(Listing::Glimpsed), ..page(birthdays, Vec::new()) });
+    assert_eq!(store.to_read(ACCOUNT), [WORK, TEAM, birthdays]);
+}
+
+#[test]
+fn reading_again_whole_after_ore_reopened_takes_out_only_what_the_new_try_didnt_list() {
+    let mut store = store();
+    let kept = meeting(WORK, "kept", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z");
+    let gone = meeting(WORK, "gone", "2026-12-08T09:00:00Z", "2026-12-08T10:00:00Z");
+    store.apply_events(page(WORK, vec![kept.clone(), gone]));
+    let since = at("2025-12-07T00:00:00Z");
+    store.begin_rereading(WORK, since);
+    let mut reopened = CalendarStore::load(saved(store.take_changes()));
+    assert_eq!(reopened.listing(WORK), Some(&Listing::Rereading { since }));
+    let ending =
+        || EventPage { listing: Some(Listing::Read { token: "e-2".to_owned() }), ..page(WORK, vec![kept.clone()]) };
+
+    // Ended with no note of what the reading listed, nothing is taken out.
+    let mut unnoted = reopened.clone();
+    unnoted.apply_events(ending());
+    assert_eq!(unnoted.rows.rows().count(), 2);
+
+    reopened.begin_rereading(WORK, since);
+    reopened.apply_events(ending());
+    let left: Vec<&str> = reopened.rows.rows().map(|row| row.remote.as_str()).collect();
+    assert_eq!(left, ["kept"]);
+}
