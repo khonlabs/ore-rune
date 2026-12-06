@@ -7,6 +7,8 @@
 //! [`Database::body`] and [`Database::write_file`] read one body or file when the person opens
 //! it, the parts the store doesn't hold. [`Database::search_bodies`] finds words in bodies, for
 //! the store's search to ask, and [`Database::search_text`] reads back the text it found them in.
+//! Beside the mail it keeps what was learned of the logos of the domains people write from
+//! ([`Database::logo`]).
 //!
 //! Every call does its work on the calling thread. A `Database` belongs to one thread at a time,
 //! the app's disk thread, never the UI thread.
@@ -16,6 +18,7 @@
 mod aside;
 mod codec;
 mod load;
+mod logos;
 mod outbox;
 mod requests;
 mod save;
@@ -27,6 +30,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, Needle};
 use ore_core::{Body, Changes, MessageId, Saved};
 use rusqlite::Connection;
@@ -110,6 +114,21 @@ impl Database {
     /// a message that isn't saved.
     pub fn search_text(&self, message: MessageId) -> Result<Option<String>, Error> {
         search::text(&self.connection, message)
+    }
+
+    /// What an earlier run learned of `domain`'s logo; `None` when nothing was.
+    pub fn logo(&self, domain: &str) -> Result<Option<Kept>, Error> {
+        logos::recall(&self.connection, domain)
+    }
+
+    /// Keeps `kept` as what was learned of `domain`'s logo, in place of what was.
+    pub fn keep_logo(&mut self, domain: &str, kept: &Kept) -> Result<(), Error> {
+        logos::keep(&self.connection, domain, kept)
+    }
+
+    /// Forgets every logo, as when the person turns them off or removes an account.
+    pub fn clear_logos(&mut self) -> Result<(), Error> {
+        logos::clear(&self.connection)
     }
 }
 

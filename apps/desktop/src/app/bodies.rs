@@ -6,35 +6,36 @@
 //! [`READ_AT_ONCE`] long is turned into its document on the frame it arrives, about a
 //! millisecond's work; a longer one on a worker, so no body holds up a frame. Pictures decode on Rune's image workers, within
 //! [`PICTURE_LIMITS`]. Those on the web are fetched only once the person allows them for their
-//! message, a few at a time ([`fetch`]). What the reader stops showing is let go, except for the
+//! message, [`FETCHED_AT_ONCE`] at a time. What the reader stops showing is let go, except for the
 //! last [`KEPT`] messages shown, so going back to one of them is instant.
 //!
 //! A message's body never changes once it is in the store (mail is sent once), so each one is
 //! read only once while it is kept.
-
-mod fetch;
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use ore_core::document::{Document, ImageSource, SourceId};
+use ore_core::document::{Document, Href, ImageSource, SourceId};
 use ore_core::{Body, InlineImage, MessageId};
 use ore_feature_reader::{Picture, Reading};
 use ore_mime::document::of_body;
-use ore_net::Fetch;
+use ore_net::{Fetch, FetchError};
 use rune::{Image, ImageCache, ImageLimits};
 
 use super::disk::Disk;
 use super::wake::Wake;
-use fetch::{Fetcher, Job};
+use super::workers::Workers;
 
 /// The longest body read on the frame its message opens, in bytes.
 const READ_AT_ONCE: usize = 64 * 1024;
 
 /// How many messages keep their documents and pictures once the reader no longer shows them.
 const KEPT: usize = 8;
+
+/// The most pictures fetched from the web at once.
+const FETCHED_AT_ONCE: usize = 4;
 
 /// The largest picture decoded: 4096 pixels a side, 16 million in all (64 MB as RGBA). Larger
 /// ones show their words instead.
@@ -84,7 +85,21 @@ enum Stage {
 /// What brings pictures in: Rune's image cache decodes them, the fetcher gets those on the web.
 struct Loader {
     images: ImageCache,
-    fetcher: Fetcher,
+    fetcher: Workers<WebPicture, Fetched>,
+}
+
+/// A picture on the web to fetch: picture `source` of `message`, at `href`.
+struct WebPicture {
+    message: MessageId,
+    source: SourceId,
+    href: Href,
+}
+
+/// A picture fetched, or why it wasn't.
+struct Fetched {
+    message: MessageId,
+    source: SourceId,
+    bytes: Result<Vec<u8>, FetchError>,
 }
 
 /// How far one picture has come.
@@ -107,7 +122,7 @@ impl Bodies {
         Self {
             kept: HashMap::new(),
             recent: VecDeque::new(),
-            loader: Loader { images: ImageCache::new(wake.waker()), fetcher: Fetcher::new(web, wake.clone()) },
+            loader: Loader { images: ImageCache::new(wake.waker()), fetcher: fetcher(web, wake.clone()) },
             read_out,
             read_in,
             wake,
@@ -206,7 +221,7 @@ impl Bodies {
     /// afresh: the person asked to try again after its server couldn't give it.
     pub(crate) fn forget(&mut self, message: MessageId) {
         self.kept.remove(&message);
-        self.loader.fetcher.forget(message);
+        self.loader.fetcher.drop_waiting(|job| job.message == message);
     }
 
     /// Whether `message`'s body is kept, at a stage `at` accepts.
@@ -321,11 +336,20 @@ impl Bodies {
             let failed = matches!(kept.stage, Stage::Failed(_));
             let keep = shown.contains(message) || (recent.contains(message) && !failed);
             if !keep {
-                fetcher.forget(*message);
+                fetcher.drop_waiting(|job| job.message == *message);
             }
             keep
         });
     }
+}
+
+/// Workers fetching pictures from `web`, waking the window through `wake` with each.
+fn fetcher(web: Arc<dyn Fetch>, wake: Wake) -> Workers<WebPicture, Fetched> {
+    Workers::new("ore-fetch-picture", FETCHED_AT_ONCE, wake, move |job: WebPicture| Fetched {
+        bytes: web.picture(job.href.as_str()),
+        message: job.message,
+        source: job.source,
+    })
 }
 
 impl Loader {
@@ -346,7 +370,7 @@ impl Loader {
             },
             ImageSource::Embedded { data, .. } => self.decode(data.clone()),
             ImageSource::Remote(href) if allows_web => {
-                if self.fetcher.fetch(Job { message, source: id, href: href.clone() }) {
+                if self.fetcher.ask(WebPicture { message, source: id, href: href.clone() }) {
                     Slot::Fetching
                 } else {
                     Slot::Missing

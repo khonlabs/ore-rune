@@ -1,5 +1,7 @@
 //! The message list: what the open scope shows, newest first, or what a search finds, as
-//! virtualised rows (only the rows on screen are built, however long the list). Rows are chosen
+//! virtualised rows (only the rows on screen are built, however long the list), each led by its
+//! sender's face: the logo of the company they write from where the host has one
+//! ([`MessageListHost::logo`], for those on screen: [`faces`]), else their initials. Rows are chosen
 //! as in the system's lists: a click chooses one, ⌘-click adds or takes out one, ⇧-click runs from
 //! the last chosen; [`step`], [`extend`] and [`choose_all`] do the same from the keyboard. Each
 //! goes to [`MessageListHost::choose`] as a [`selection::Event`], and the list keeps several chosen
@@ -42,7 +44,7 @@ use ore_core::selection::Event as Choice;
 use ore_core::server_search;
 use ore_core::{MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, TimeZone, Timestamp};
 use ore_ui::{Scheme, format, space, widgets};
-use rune::{Derived, El, GrowthSpec, PointerPress, ScrollSpec, TextEdit, col};
+use rune::{Derived, El, GrowthSpec, Image, PointerPress, ScrollSpec, TextEdit, col};
 
 pub use excerpts::ExcerptRequest;
 use excerpts::Excerpts;
@@ -95,6 +97,9 @@ pub trait MessageListHost: 'static {
     fn search_servers(&mut self, search: Option<(SearchQuery, Scope)>);
     /// Asks each server with more results for its next page: `again`, each whose page failed too.
     fn more_results(&mut self, again: bool);
+    /// The logo of the company `email` writes from, where one is to be had and the person shows
+    /// them: its rows show it in place of the sender's initials.
+    fn logo(&self, email: &str) -> Option<&Image>;
 }
 
 /// The list's own state.
@@ -398,6 +403,21 @@ fn search_within<H: MessageListHost>(host: &mut H, within: Within) {
     servers::moved(host);
 }
 
+/// The addresses of the senders whose faces the rows on screen show, for the host to have their
+/// logos ready ([`MessageListHost::logo`]).
+pub fn faces<H: MessageListHost>(host: &H) -> Vec<&str> {
+    let store = host.store();
+    on_screen(host).into_iter().filter_map(|id| store.message(id)).map(|message| message.from.email.as_str()).collect()
+}
+
+/// The messages of the rows on screen, as the list last laid them out.
+fn on_screen<H: MessageListHost>(host: &H) -> Vec<MessageId> {
+    let ids = rows(host);
+    let visible = &host.message_list().visible;
+    // The rows on screen may run on to a footer row past the last message's.
+    ids.get(visible.start.min(ids.len())..visible.end.min(ids.len())).unwrap_or_default().to_vec()
+}
+
 /// Asks for the excerpts of the rows on screen that haven't been asked for, while a search with
 /// words to mark is shown.
 fn ask_excerpts<H: MessageListHost>(host: &mut H) {
@@ -405,11 +425,7 @@ fn ask_excerpts<H: MessageListHost>(host: &mut H) {
     if marks.body.is_empty() {
         return;
     }
-    let ids = rows(host);
-    let visible = host.message_list().visible.clone();
-    // The rows on screen may run on to a footer row past the last message's.
-    let on_screen = ids.get(visible.start.min(ids.len())..visible.end.min(ids.len()));
-    let on_screen = on_screen.unwrap_or_default().iter().copied();
+    let on_screen = on_screen(host);
     if let Some(request) = host.message_list_mut().excerpts.ask(&marks.body, on_screen) {
         host.cut_excerpts(request);
     }

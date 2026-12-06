@@ -4,7 +4,7 @@ use ore_core::search::{BodyIndex, BodyTexts, excerpt};
 use ore_core::server_search::{self, ServerHits};
 use ore_core::{Action, MailIntent, MailStore, MessageId, Scope, Selection, ServerError, fixture, selection};
 use ore_ui::Theme;
-use rune::{Cx, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
+use rune::{Cx, Env, Image, ImageCache, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 
 use super::*;
 
@@ -36,6 +36,8 @@ pub(crate) struct Host {
     pub(crate) searched: Vec<Option<(SearchQuery, Scope)>>,
     /// Each time the list asked for more results, whether it asked again after a failure.
     pub(crate) mores: Vec<bool>,
+    /// The logos the host has, by the address of who writes from their company.
+    logos: HashMap<String, Image>,
 }
 
 impl MessageListHost for Host {
@@ -117,6 +119,10 @@ impl MessageListHost for Host {
             let _asks = server_search::step(search, server_search::Event::More { again });
         }
     }
+
+    fn logo(&self, email: &str) -> Option<&Image> {
+        self.logos.get(email)
+    }
 }
 
 pub(crate) fn host(scope: Scope) -> Host {
@@ -145,6 +151,7 @@ pub(crate) fn host(scope: Scope) -> Host {
         servers: None,
         searched: Vec::new(),
         mores: Vec::new(),
+        logos: HashMap::new(),
     }
 }
 
@@ -497,6 +504,39 @@ fn a_right_click_asks_for_the_rows_menu_and_chooses_nothing() {
     let mut chosen = ids[..2].to_vec();
     chosen.sort_unstable();
     assert_eq!(menu, chosen, "a chosen row: every chosen one");
+}
+
+// Faces.
+
+/// What the face of `message`'s row is drawn on.
+fn face_fill(rt: &Runtime<Host>, message: MessageId) -> rune::Color {
+    let key = format!("message-{}-face", message.0);
+    rt.elements().into_iter().find(|element| element.key.as_deref() == Some(&key)).unwrap().fill
+}
+
+#[test]
+fn a_row_shows_its_senders_logo_where_the_host_has_one_and_initials_elsewhere() {
+    let mut rt = window(Scope::AllMail);
+    let ids = rows(&rt.state);
+    let store = &rt.state.store;
+    let sender = |id: MessageId| store.message(id).unwrap().from.email.clone();
+    let on_screen: Vec<String> = faces(&rt.state).into_iter().map(str::to_owned).collect();
+    assert!(!on_screen.is_empty() && on_screen.len() < ids.len(), "the rows on screen alone: {on_screen:?}");
+    assert_eq!(on_screen[0], sender(ids[0]));
+    let other = ids.iter().copied().find(|&id| sender(id) != sender(ids[0])).unwrap();
+    let initials = face_fill(&rt, ids[0]);
+
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64"/></svg>"#;
+    let logo = ImageCache::new(std::sync::Arc::new(|| {})).load(&svg[..]);
+    logo.wait().unwrap();
+    let first = sender(ids[0]);
+    rt.update(|s, _| {
+        s.logos.insert(first, logo);
+    });
+    // Long enough for the disc's fill to turn.
+    rt.frame(1.0);
+    assert_eq!(face_fill(&rt, ids[0]), rt.state.theme.scheme(false).logo_ground);
+    assert_eq!(face_fill(&rt, other), initials, "another sender's row keeps their initials");
 }
 
 // Older mail on the servers.

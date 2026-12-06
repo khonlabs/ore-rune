@@ -1,0 +1,116 @@
+//! Work done on a few workers at once, in the order it was asked for: a message with a hundred
+//! pictures on the web, or a list of senders from as many companies, doesn't open a hundred
+//! connections at once. A worker starts when work waits and fewer than the most are at it, and
+//! stops once nothing waits; what each finishes comes back to the window, which it wakes.
+
+use std::collections::VecDeque;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use super::wake::Wake;
+
+/// Workers doing `J`obs, each finished as a `D`.
+pub(crate) struct Workers<J, D> {
+    /// The workers' thread name.
+    name: &'static str,
+    /// The most at work at once.
+    at_once: usize,
+    work: Arc<dyn Fn(J) -> D + Send + Sync>,
+    queue: Arc<Mutex<Queue<J>>>,
+    done: Sender<D>,
+    finished: Receiver<D>,
+    wake: Wake,
+}
+
+/// The jobs waiting for a worker, and how many workers are taking them.
+struct Queue<J> {
+    waiting: VecDeque<J>,
+    workers: usize,
+}
+
+impl<J: Send + 'static, D: Send + 'static> Workers<J, D> {
+    /// Up to `at_once` workers named `name`, each doing a job with `work`, waking the window
+    /// through `wake` with what they finish.
+    pub(crate) fn new(
+        name: &'static str,
+        at_once: usize,
+        wake: Wake,
+        work: impl Fn(J) -> D + Send + Sync + 'static,
+    ) -> Self {
+        let (done, finished) = mpsc::channel();
+        let queue = Arc::new(Mutex::new(Queue { waiting: VecDeque::new(), workers: 0 }));
+        Self { name, at_once, work: Arc::new(work), queue, done, finished, wake }
+    }
+
+    /// Has `job` done after those asked before it, starting a worker when fewer than the most are
+    /// at work. False when none is at work and none could start, so it won't be done.
+    pub(crate) fn ask(&self, job: J) -> bool {
+        let mut queue = lock(&self.queue);
+        if queue.workers < self.at_once {
+            let worker = Worker {
+                work: self.work.clone(),
+                queue: self.queue.clone(),
+                done: self.done.clone(),
+                wake: self.wake.clone(),
+            };
+            // The worker takes its first job once this lets go of the queue, the job in it.
+            match rune::task::spawn(self.name, move || worker.run()) {
+                Ok(()) => queue.workers += 1,
+                Err(_) if queue.workers == 0 => return false,
+                Err(_) => {}
+            }
+        }
+        queue.waiting.push_back(job);
+        true
+    }
+
+    /// Drops the jobs still waiting that `unwanted` picks: no longer needed. Those under way
+    /// finish.
+    pub(crate) fn drop_waiting(&self, unwanted: impl Fn(&J) -> bool) {
+        lock(&self.queue).waiting.retain(|job| !unwanted(job));
+    }
+
+    /// What the workers finished since the last look.
+    pub(crate) fn finished(&self) -> impl Iterator<Item = D> + '_ {
+        self.finished.try_iter()
+    }
+}
+
+/// Takes jobs off the queue, one at a time, until none are waiting.
+struct Worker<J, D> {
+    work: Arc<dyn Fn(J) -> D + Send + Sync>,
+    queue: Arc<Mutex<Queue<J>>>,
+    done: Sender<D>,
+    wake: Wake,
+}
+
+impl<J, D> Worker<J, D> {
+    fn run(self) {
+        while let Some(job) = self.next() {
+            // Sending fails only once the window has gone, and with it anyone to work for.
+            if self.done.send((self.work)(job)).is_err() {
+                return;
+            }
+            self.wake.wake();
+        }
+    }
+
+    /// The next job; `None` when none is waiting, this worker then no longer counted.
+    fn next(&self) -> Option<J> {
+        let mut queue = lock(&self.queue);
+        let job = queue.waiting.pop_front();
+        if job.is_none() {
+            queue.workers -= 1;
+        }
+        job
+    }
+}
+
+/// The queue, also after a worker panicked holding it: each change to it is a single step, so it
+/// is never left half-changed.
+fn lock<J>(queue: &Mutex<Queue<J>>) -> MutexGuard<'_, Queue<J>> {
+    queue.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests;

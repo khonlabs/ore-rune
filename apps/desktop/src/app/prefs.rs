@@ -26,6 +26,7 @@ const CLOSED_ACCOUNTS: &str = "sidebar.closed-accounts";
 const APPEARANCE: &str = "appearance";
 const LOAD_REMOTE_CONTENT: &str = "reading.load-remote-content";
 const TEXT_SCALE: &str = "reading.text-scale-percent";
+const SENDER_LOGOS: &str = "reading.sender-logos";
 const UNDO_SEND_SECONDS: &str = "sending.undo-send-seconds";
 const UNREAD_BADGE: &str = "app-icon.unread-count";
 const NOTIFY_NEW_MAIL: &str = "notifications.new-mail";
@@ -73,6 +74,7 @@ impl Kept {
             choices: Choices {
                 appearance: appearance.unwrap_or(defaults.appearance),
                 remote_content: remote_content.unwrap_or(defaults.remote_content),
+                sender_logos: prefs.get(SENDER_LOGOS).unwrap_or(defaults.sender_logos),
                 undo_send: undo_send.unwrap_or(defaults.undo_send),
                 unread_badge: prefs.get(UNREAD_BADGE).unwrap_or(defaults.unread_badge),
                 notify_new_mail: prefs.get(NOTIFY_NEW_MAIL).unwrap_or(defaults.notify_new_mail),
@@ -182,6 +184,7 @@ impl Writer {
             Preference::Choice(Choice::RemoteContent(remote_content)) => {
                 prefs.set(LOAD_REMOTE_CONTENT, &(remote_content == RemoteContent::Load))
             }
+            Preference::Choice(Choice::SenderLogos(on)) => prefs.set(SENDER_LOGOS, &on),
             Preference::Choice(Choice::UndoSend(hold)) => prefs.set(UNDO_SEND_SECONDS, &hold.as_secs()),
             Preference::Choice(Choice::UnreadBadge(on)) => prefs.set(UNREAD_BADGE, &on),
             Preference::Choice(Choice::NotifyNewMail(on)) => prefs.set(NOTIFY_NEW_MAIL, &on),

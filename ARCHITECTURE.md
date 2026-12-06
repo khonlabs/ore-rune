@@ -41,19 +41,22 @@ ore-rune/
 │           ├── app/keys    รหัสผ่านของ account ในที่เก็บของระบบ: worker ลืมรหัสผ่านของ account ที่ถูกลบตามลำดับ
 │           ├── app/signing_in sign in ด้วยสิ่งที่กรอกใน sheet ของ account (Add Account, Password Required) บน worker ต่อครั้ง,
 │           │               เก็บรหัสเมื่อ server รับ แล้วเพิ่ม account หรือให้ account ที่ได้รหัสใหม่ sync อีกครั้ง
-│           ├── app/outside สิ่งที่ Ore ใช้นอกหน้าต่าง (preferences, server, keychain, เว็บ, folder): ของผู้ใช้ หรือใน memory
+│           ├── app/outside สิ่งที่ Ore ใช้นอกหน้าต่าง (preferences, server, keychain, เว็บ, logo, folder): ของผู้ใช้ หรือใน memory
 │           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
 │           ├── app/notify  เมลใหม่ใน notifications ของระบบ (rune-notify) บน worker: post, ปุ่ม, เก็บคืน, ขออนุญาต (`consent`)
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
 │           ├── app/disk    thread เก็บเมลลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน body,
-│           │               ตัด excerpt, เขียนไฟล์แนบออก, ปิดตอน quit
+│           │               ตัด excerpt, เขียนไฟล์แนบออก, จำ logo ของ domain, ปิดตอน quit
 │           ├── app/files   ไฟล์แนบที่เปิดและบันทึก: `Transfers` (state machine ต่อการเปิด/บันทึก), เขียนทั้งก้อน,
 │           │               ย้ายไปที่ผู้ใช้เลือกบน thread ของมันเอง, ติด mark ของระบบ (quarantine)
 │           ├── app/mail    state machine ของ `Mail` (Opening → Open | Unopened → ConfirmingStartOver …);
 │           │               `Opening` ถือ `mailto:` ที่มาก่อนเมลเปิด
 │           ├── app/bodies  Document + รูปของเมลที่ reader แสดง (ขอ body จาก disk แล้วจาก server, decode รูป,
 │           │               fetch รูปจากเว็บ)
+│           ├── app/avatars logo ใน face ของผู้ส่ง: `Logos` ของ ore-core, ถามเว็บบน worker (sources: `WebLogos` /
+│           │               `DemoLogos`), decode ครั้งเดียว, จำไว้บน disk ผ่าน disk thread
+│           ├── app/workers `Workers<J, D>`: งานบน worker ไม่เกิน n อันพร้อมกัน ทิ้งงานที่ยังรอได้ (รูปจากเว็บ, logo)
 │           ├── app/history History: การเปลี่ยนที่ undo ได้ (ใหม่สุดท้าย, เก็บ 100) ระบุด้วย `ChangeId`
 │           ├── app/notices Notices: บอกว่าการเปลี่ยนทำอะไร (+ Undo) และอะไรผิดพลาด จับเวลาด้วย rune-kit `ToastStack`
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
@@ -71,7 +74,7 @@ ore-rune/
 │   │                       เครื่องหมายสถานะ sync ข้างชื่อ account, `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา
 │   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
 │   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
-│   │                       excerpt ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again),
+│   │                       excerpt และ face ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again),
 │   │                       ค้นบน server (`servers`: ถามเมื่อหยุดพิมพ์, หน้าถัดไปเมื่อใกล้ท้าย, แถวท้ายบอกสถานะ)
 │   ├── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
 │   │                       ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
@@ -83,7 +86,7 @@ ore-rune/
 │   │                       Send Again / Try Now / Edit / Discard…
 │   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Other Mail Server) และ Password Required
 │   │                       (state machine `Sheet`: ปิด, กรอก, รอ sign in), หน้า welcome ก่อนมี account, ปุ่ม Add Account
-│   └── settings/           ore-feature-settings: `Choices` (theme, remote content, undo send, คีย์เดี่ยว) + panel (state
+│   └── settings/           ore-feature-settings: `Choices` (theme, remote content, logo, undo send, คีย์เดี่ยว) + panel (state
 │                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account) และ Shortcuts
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account (provider + `Servers` ของ account ที่เก็บเมลบน
@@ -99,7 +102,8 @@ ore-rune/
 │   │                       หน้า, hit, frontier, state machine `Search`), filename (ชื่อไฟล์ที่ปลอดภัย
 │   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), adding (สิ่งที่กรอก
 │   │                       เพื่อเพิ่ม account → `Trial` ที่ลอง sign in หรือ `Problem` ที่ต้องแก้), `Secret` (รหัสผ่านที่
-│   │                       ลบจาก memory เมื่อ drop), Platform, fixture
+│   │                       ลบจาก memory เมื่อ drop), avatar (domain ของ logo ผู้ส่ง, state machine `Logos`),
+│   │                       Platform, fixture
 │   ├── ore-imap/           IMAP client บน connection ใดก็ได้ (`Read + Write`): อ่าน/parse response, encode command,
 │   │                       `Client` (ทีละ command), STARTTLS, sign in, LIST/SELECT/EXAMINE, UID SEARCH/FETCH/STORE/MOVE,
 │   │                       APPEND, IDLE, `SearchKey` (ค้นด้วยคำของผู้ใช้เป็น string, `CHARSET UTF-8` เมื่อเกิน ASCII)
@@ -114,7 +118,7 @@ ore-rune/
 │   ├── ore-smtp/           SMTP client บน connection ใดก็ได้: อ่าน reply, EHLO, STARTTLS, sign in (AUTH PLAIN/LOGIN),
 │   │                       ส่งทีละข้อความ (MAIL/RCPT/DATA)
 │   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body /
-│   │                       write_file / search_bodies / search_text
+│   │                       write_file / search_bodies / search_text / logo ของ domain
 │   ├── ore-sync/           sync กับ server และส่งเมล: `Session` (สิ่งที่ขอ server ทุกชนิด), `Transport` (สิ่งที่ส่งเมล),
 │   │                       `run(Job)` บน worker ของ account, `Syncing` (ระหว่าง state machine กับ store),
 │   │                       `imap::ImapSession` (session ของ IMAP), `imap::ImapTransport` (ส่งผ่าน SMTP + file สำเนาใน
@@ -198,7 +202,7 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   - รูป decode บน image worker ของ Rune (`ImageCache::load_with_limits`, ไม่เกิน 4096 px ต่อด้าน / 16 Mpx);
     แต่ละรูปเป็น state machine `Slot` (Fetching → Decoding → Decoded | Missing)
   - รูปจากเว็บ fetch เฉพาะข้อความที่ผู้ใช้อนุญาต ผ่าน `ore_net::Fetch` ที่ inject ได้ (test ไม่ออกเน็ต) ทีละไม่เกิน
-    4 request (`app/bodies/fetch.rs`); job ที่ยังรอของข้อความที่ปิดไปแล้วถูกทิ้ง
+    4 request (`Workers`, `app/workers.rs`); job ที่ยังรอของข้อความที่ปิดไปแล้วถูกทิ้ง
   - เก็บ Document + รูปของข้อความที่แสดงอยู่ และ 8 ข้อความล่าสุด; ที่เหลือปล่อย
 - **`ore-net`** — `Web` (ureq agent เดียว): HTTPS เท่านั้นรวม redirect (ไม่เกิน 5), cert ตรวจแบบเดียวกับ browser
   ของ OS (platform verifier), timeout 30 s, รูปไม่เกิน 8 MB, ไม่ส่ง cookie หรือ referrer, user agent กลาง ๆ
@@ -213,12 +217,53 @@ reader แสดงทั้ง conversation ของเมลที่เป�
 - **เปิด/ยุบ** — กด header ของข้อความ (pointer) หรือ chevron ของมัน (`IconButton` ที่ keyboard และ assistive technology ถึง,
   มี `expanded`; ลูกศรหมุนกลับหัวแทนการเปลี่ยนไอคอน); Expand All / Collapse All ใต้หัวเรื่อง และคีย์ `;` / `:` แบบ Gmail
   (`reader::on_key` → `expand_all`, false เมื่อไม่มีอะไรเปลี่ยน)
-- **header** — avatar (`Address::initials`: อักษรแรกของคำแรกกับคำสุดท้ายของชื่อ หรือของ address ก่อน `@`/`+`, ข้ามสระหน้า
-  ของไทย/ลาว; `widgets::avatar` เป็นวงกลมสีกลาง ไม่ใช้สีต่อคน ตามหลัก ink + signal), ชื่อ, `<address>`, วันที่, แล้ว
+- **header** — face (`widgets::face`: logo ของบริษัทที่ผู้ส่งเขียนมา (ดู Avatars) ไม่งั้น initials — `Address::initials`:
+  อักษรแรกของคำแรกกับคำสุดท้ายของชื่อ หรือของ address ก่อน `@`/`+`, ข้ามสระหน้าของไทย/ลาว; `widgets::avatar` เป็นวงกลม
+  สีกลาง ไม่ใช้สีต่อคน ตามหลัก ink + signal), ชื่อ, `<address>`, วันที่, แล้ว
   To / Cc / Bcc (รู้เฉพาะเมลที่ส่งจากที่นี่) / Reply-To (เมื่อไม่ใช่ผู้ส่ง) ครบทุก address และเลือก copy ได้
 - **เริ่มใหม่ทุกครั้ง** — `App::show` เรียก `Reader::leave` เมื่อเมลที่เปิดเปลี่ยน: จบคำถามที่ค้าง ลืมการเปิด/ยุบ (consent รูป
   จากเว็บยังอยู่); scroll viewport ใช้ key ตามเมลที่เปิด (`reader-{id}`) เมลใหม่จึงเป็นหน้าใหม่ที่เริ่มบนสุดเสมอ
 - **เมลหาย** — เมลที่เปิดหายจาก store ระหว่างเปิด (เช่นถูกลบจากเครื่องอื่น) แสดง "Message unavailable" และ toolbar ว่าง
+
+## Avatars (`ore_core::avatar`, `store/logos.rs`, `app/avatars`)
+
+face ของผู้ส่ง (แถวใน list, header ของแต่ละข้อความใน conversation, การ์ดบนสุดของกองที่เลือกหลายฉบับ) เป็น initials เว้นแต่
+domain ที่เขาเขียนมามี logo ที่ Ore แสดงได้
+
+- **domain ของ logo** — `avatar::logo_domain`: สองป้ายท้ายของ host หรือสามป้ายใต้ second level ของประเทศ (`co.th`, `ac.uk`)
+  โดยไม่ใช้ public suffix list: `notifications@mail.github.com` → `github.com`; ไม่มีสำหรับ mailbox provider ที่ใครก็มี
+  address ได้ (gmail.com, icloud.com, outlook.com …, relay ที่ซ่อน address จริง) และสิ่งที่ไม่ใช่ domain ธรรมดา;
+  `MailStore::logo_domain` ตัด domain ของ account และ alias ของผู้ใช้เองออกด้วย — logo ขององค์กรตัวเองไม่ได้บอกว่าใครเขียน
+- **`Logos`** — state machine ต่อ domain: `Recalling` (อ่านสิ่งที่ run ก่อนรู้จาก disk) → `Fetching { stale }` (ถามเว็บ,
+  แสดง logo เก่าระหว่างนั้น) → `Known(bytes)` | `Lacking` | `Unreached { at }`; `step(&mut Logos, Event, now) -> Vec<Effect>`:
+  `Wanted` / `Recalled { kept }` / `Fetched { answer }` / `Forget` → `Recall` / `Fetch` / `Keep { kept }` / `Clear`
+  - ถามเว็บเมื่อ disk ไม่มีอะไร, เมื่อ logo ที่เก็บอายุครบ `LOGO_MAX_AGE` (30 วัน เผื่อบริษัทเปลี่ยน logo), domain ที่ไม่มี
+    logo ครบ `LACKING_MAX_AGE` (7 วัน), ถามไม่ถึงครบ `UNREACHED_RETRY` (10 นาที, เมื่อ face ยังแสดงอยู่)
+  - `Lacking` ขณะมี logo เก่า → เก็บ logo เก่าต่ออีกรอบ (คำตอบแย่ครั้งเดียวไม่ทำให้เสีย logo ที่เคยใช้ได้); `Unreached`
+    ไม่เก็บอะไร (ไม่ได้รู้อะไรเพิ่ม: run ถัดไปถามใหม่)
+- **บน disk** — ตาราง `logo` (V11) ในไฟล์เมล: domain → รูปตามที่เว็บให้ (NULL = ไม่มีที่ใช้ได้) + `checked`; ไม่ใช่เมลจึงไม่ผ่าน
+  `Changes`: `Disk::recall_logo` / `keep_logo` / `clear_logos` เป็น job ใน queue เดียวกับงานอื่นของ disk thread (ล้างแล้วถาม
+  คืนจึงไม่เจอของเก่า, ลบ account แล้ว quit ทันทีก็ยังล้าง); อ่านไม่ได้ = ถามเว็บ, เขียนไม่ได้ = run ถัดไปถามใหม่ — ไม่บอกผู้ใช้
+- **ที่มา (`app/avatars/sources.rs`)** — `LogoSource::logo(domain) -> Answer` (block จึงเรียกบน worker); `Outside` เลือก:
+  - `WebLogos`: favicon service ของ Google (`https://www.google.com/s2/favicons?domain=…&sz=128`) ผ่าน `ore_net::Fetch` — ฟรี
+    ไม่ต้องมี key และรู้แค่ domain ไม่เคยรู้ address ของใคร; ถามไม่ถึง, 429, 5xx → `Unreached`; status อื่น, ใหญ่เกิน, ไม่ใช่
+    HTTPS → `Lacking`
+  - `DemoLogos` (เมลใน memory: `--demo`, scene, test): mark SVG ของบริษัทใน demo, domain อื่น `Lacking` — ไม่ออกเน็ต
+- **`Avatars` (`app/avatars.rs`)** — ทุก `poll` `App::refresh_faces` รวม email ของ face ที่อยู่บนจอ (`message_list::faces`:
+  ผู้ส่งของแถวในช่วงที่มองเห็น; `reader::faces`: ทั้ง conversation หรือการ์ดบนสุดของกอง) → `logo_domain` → `Wanted`:
+  domain ที่ไม่เคยแสดง face ไม่เคยถูกถาม
+  - fetch บน `Workers` (4 พร้อมกัน): worker decode ด้วย `ImageCache` ที่ใช้ร่วมกับหน้าต่าง (ไม่เกิน 1024 px ต่อด้าน, frame แรก)
+    แล้วรอขนาดจริง: เล็กกว่า `LEGIBLE_PIXELS` (32 px — favicon 16 px เลอะที่ขนาด face) หรือ decode ไม่ได้ → `Lacking`; image
+    ที่ decode แล้วถือไว้จน UI โหลด bytes เดียวกัน (cache ตาม content) จึง decode ครั้งเดียว
+  - worker เริ่มไม่ได้ → `Unreached` ทันที (ลองใหม่ตามเวลา) แทนการค้าง `Fetching`; `is_settled` รอ logo ที่กำลังอ่านหรือถาม
+- **face (`ore_ui::widgets::face`)** — logo ที่ decode เสร็จ: บนวงกลม `Scheme::logo_ground` (ขาวทั้งสอง theme เพราะ logo
+  ส่วนใหญ่ทำมาบนพื้นขาว) ขอบ 1 pt `border_muted`, เว้นขอบใน 18 % ของ `AVATAR`, `SurfaceFit::Fit`; ไม่งั้น initials; ซ่อนจาก
+  assistive technology ทั้งคู่ (ชื่ออยู่ข้าง ๆ); feature ขอ `logo(email)` จาก host (`MessageListHost` / `ReaderHost`) จึงไม่รู้จัก
+  เว็บหรือ disk
+- **ปิด** — General › Reading › Show sender logos (`Choices::sender_logos`, default เปิด, `reading.sender-logos`): ปิด →
+  `Forget` (ลืมทั้งใน memory และบน disk) ไม่มี domain ไหนถูกถามอีก face เป็น initials ทันที; เปิดอีกครั้ง → ถามใหม่ตั้งแต่ต้น
+- **ลบ account** — `Forget` เช่นกัน: domain ที่ account นั้นได้ยินไม่ควรอยู่เกินมัน และ logo ไม่ได้เก็บตาม account จึงไปทั้งหมด
+  (ที่ยังแสดงอยู่ถูกถามใหม่)
 
 ## ไฟล์แนบ (`reader/files`, `app/files`)
 
@@ -759,10 +804,12 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     `account.provider` เก็บแค่ชนิด (`codec::provider_tag`) — iCloud/IMAP ต้องมีครบสองแถว ชนิดอื่นไม่มีเลย, ขาด/เกิน/port
     เกิน u16 → `Corrupt`; save account อีกครั้งเขียนแถวของมันใหม่ทั้งหมด. รหัสผ่านไม่เคยลงไฟล์นี้. Ore ก่อน V9 เพิ่ม account
     แบบนี้ไม่ได้ V9 จึงแค่สร้างตาราง
+  - logo ของ domain (V11): ตาราง `logo` — ไม่ใช่เมล ไม่ผ่าน `Changes` (ดู Avatars)
   - account ที่ถูกลบ: `Changes::removed_accounts()` → `DELETE FROM account` แถวเดียว ที่เหลือ (aliases, mailbox, เมล,
     outbox และทุกอย่างที่ห้อยกับมัน) ตามไปด้วย `ON DELETE CASCADE`; เมลของมันอยู่ในเมลที่ลบด้วย จึงออกจาก search ตามทางปกติ
 - **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Empty → Save → Body
-  → WriteFile → Close): body และไฟล์ที่ขอหลัง save จึงเจอเสมอ
+  → WriteFile → Close): body และไฟล์ที่ขอหลัง save จึงเจอเสมอ; logo (`RecallLogo` / `KeepLogo` / `ClearLogos`) ใช้ queue
+  เดียวกัน
   - `App::poll` ทุก frame: รับผลจาก disk → ส่ง `take_changes()` ไป save → ค่อยขอ body (หลัง save ใน queue)
   - save ที่ fail (disk เต็ม) ถูกเก็บไว้ใน thread แล้ว merge กับ save ถัดไป (record ที่ใหม่กว่าทับ); ระหว่างนั้น body
     อ่านจากที่ยังไม่ได้เขียน; บอกผู้ใช้ครั้งเดียวตอนเริ่ม fail (`notice`)
@@ -1011,7 +1058,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 
 ## Settings และคีย์ (`features/settings`, `ore_ui::keys`, `shell/keys`)
 
-- **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app: `appearance` (System/Light/Dark), `remote_content` (Ask/Load),
+- **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app: `appearance` (System/Light/Dark), `remote_content` (Ask/Load), `sender_logos`
+  (ดู Avatars),
   `undo_send` (`Duration` จาก `UNDO_SEND_CHOICES`: 0, 5, 10, 20, 30 s), `single_keys`, `unread_badge`, `notify_new_mail`
   (ดู เมลใหม่); เปลี่ยนทีละ `Choice`
   ผ่าน `SettingsHost::make_choice` → `App::make_choice` เปลี่ยนค่าแล้วส่ง `Preference::Choice` ให้ worker เก็บ;
@@ -1226,7 +1274,8 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 - **ไอคอน** — `ore_ui::icons` เป็น SVG 16pt `currentColor`
 - **popover** — `Scheme::new` เปิด `kit.popover_escape`: Escape ปิด popover (เช่น Outbox) แบบเดียวกับ menu และ dialog
 - **format** — `ore_ui::format`: วันที่ในรายการ/header, `time_of_day` ("14:05"), ขนาดไฟล์; อ่านนาฬิกาด้วย `now()` และ zone ด้วย `zone()`
-- **widgets** — `ore_ui::widgets`: empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
+- **widgets** — `ore_ui::widgets`: empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ),
+  `face` (logo ที่ decode แล้วบน `Scheme::logo_ground` หรือ avatar), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
   ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer; `dialog_inset` คือระยะนั้น)
 - **keys** — `ore_ui::keys`: `Keys` (คีย์เดี่ยว + chord ของ action หนึ่ง), `Press` (คีย์ที่กด + ตัวที่พิมพ์เมื่อคีย์เดี่ยวใช้ได้),
   `Shortcut`/`ShortcutGroup` (สิ่งที่ Settings แสดง) — ไม่รู้เรื่องเมล ชื่อ action มาจาก feature

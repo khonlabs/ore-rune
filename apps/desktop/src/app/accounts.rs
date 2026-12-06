@@ -1,12 +1,14 @@
 //! The accounts, as the person changes them in Settings: named, put in order, removed. Removing
 //! one takes with it what the window held of it: its composers, the list and the reader on its
-//! mail, the changes to its mail kept to take back, its place in the sidebar's arrangement, and
-//! its password.
+//! mail, the changes to its mail kept to take back, its place in the sidebar's arrangement, its
+//! password, and the logos of those who wrote to it: logos aren't kept by account, so every one
+//! goes, and those still shown are asked for afresh.
 
 use ore_core::selection::Event;
 use ore_core::{AccountEdit, AccountId, Scope, StoreError};
 use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
+use ore_ui::format;
 
 use super::App;
 use super::history::Change;
@@ -44,6 +46,7 @@ impl App {
             return self.report(err);
         }
         self.keys.forget(id, account.title());
+        self.avatars.forget(&mut self.disk, format::now());
         ore_feature_accounts::refresh(self);
         let store = &self.store;
         let forgotten = self.history.forget(|change| match change {

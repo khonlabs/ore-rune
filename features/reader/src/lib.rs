@@ -9,6 +9,10 @@
 //! or a draft gone on with, by a composer the app opens for it ([`ReaderHost::compose_answer`],
 //! [`ReaderHost::edit_draft`]).
 //!
+//! Each message's header leads with its sender's face: the logo of the company they write from
+//! where the host has one ([`ReaderHost::logo`], for the faces shown: [`faces`]), else their
+//! initials.
+//!
 //! A body shows as its [`Document`], which the app reads from it off the UI thread, its text as
 //! large as the person reads it ([`ReaderHost::text_scale`]). Pictures on the web wait for the
 //! person to load them, a message at a time, unless they chose in Settings to load them (never in
@@ -86,6 +90,9 @@ pub trait ReaderHost: 'static {
     fn edit_draft(&mut self, message: MessageId);
     /// Tries again for `message`'s body, which its server couldn't give.
     fn download_again(&mut self, message: MessageId);
+    /// The logo of the company `email` writes from, where one is to be had and the person shows
+    /// them: a message from it shows it in place of the sender's initials.
+    fn logo(&self, email: &str) -> Option<&Image>;
 }
 
 /// How far a message's body has come.
@@ -250,6 +257,19 @@ pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
         .filter(|&&id| store.message(id).is_some_and(|message| host.reader().fold(message, open) != Fold::Closed))
         .copied()
         .collect()
+}
+
+/// The addresses of the senders whose faces the reader shows, for the host to have their logos
+/// ready ([`ReaderHost::logo`]): every message of the open conversation, open or closed, or the
+/// newest of several chosen, on top of their stack.
+pub fn faces<H: ReaderHost>(host: &H) -> Vec<&str> {
+    let store = host.store();
+    let messages = match host.selection() {
+        Selection::None => Vec::new(),
+        Selection::One(open) => store.conversation(*open).iter().filter_map(|&id| store.message(id)).collect(),
+        Selection::Several(_) => chosen(host).into_iter().take(1).collect(),
+    };
+    messages.into_iter().map(|message| message.from.email.as_str()).collect()
 }
 
 pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {

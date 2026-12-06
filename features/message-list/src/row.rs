@@ -34,7 +34,8 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Scheme, now
         .map(|found| Found { marks: &found.marks, excerpt: list.excerpts.get(&found.marks.body, message.id) });
     let look =
         Look { chosen: host.selection().contains(message.id), in_menu: host.menu_messages().contains(&message.id) };
-    let row = content::<H>(message, found, look, scheme, now);
+    let face = widgets::face(scheme, &message.from.initials(), host.logo(&message.from.email));
+    let row = content::<H>(message, found, look, face, scheme, now);
     let id = message.id;
     if store.is_draft(id) { row.on_double_press(move |host: &mut H| host.edit_draft(id)) } else { row }
 }
@@ -48,7 +49,15 @@ struct Look {
     in_menu: bool,
 }
 
-fn content<H: MessageListHost>(m: &Message, found: Option<Found>, look: Look, scheme: &Scheme, now: Timestamp) -> El {
+/// Row `m` as it looks, beside its sender's `face`.
+fn content<H: MessageListHost>(
+    m: &Message,
+    found: Option<Found>,
+    look: Look,
+    face: El,
+    scheme: &Scheme,
+    now: Timestamp,
+) -> El {
     let k = &scheme.kit;
     let c = &k.c;
     let sender = m.from.display_name();
@@ -94,6 +103,7 @@ fn content<H: MessageListHost>(m: &Message, found: Option<Found>, look: Look, sc
         .checked(look.chosen)
         .label(format!("{sender}, {subject}"))
         .child(col().h(space::MD).center().child(marker))
+        .child(face.key(format!("message-{}-face", id.0)))
         .child(lines)
         .on_press_tx(move |host: &mut H, tx: &mut Tx| host.choose(choice(id, tx.mods())))
         .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| host.open_menu(id, at));

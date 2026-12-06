@@ -6,6 +6,7 @@ fn the_defaults_follow_the_system_ask_before_loading_and_hold_five_seconds() {
     assert_eq!(choices, Choices::DEFAULT);
     assert_eq!(choices.appearance, Appearance::System);
     assert_eq!(choices.remote_content, RemoteContent::Ask);
+    assert!(choices.sender_logos);
     assert_eq!(choices.undo_send, Duration::from_secs(5));
     assert!(choices.unread_badge);
     assert!(choices.notify_new_mail);
@@ -47,7 +48,9 @@ fn a_choice_changes_only_what_it_names() {
     assert_eq!(choices, Choices { appearance: Appearance::Dark, undo_send: Duration::ZERO, ..Choices::DEFAULT },);
     choices.apply(Choice::RemoteContent(RemoteContent::Load));
     choices.apply(Choice::SingleKeys(false));
+    choices.apply(Choice::SenderLogos(false));
     assert_eq!(choices.remote_content, RemoteContent::Load);
     assert!(!choices.single_keys);
+    assert!(!choices.sender_logos);
     assert_eq!(choices.appearance, Appearance::Dark);
 }

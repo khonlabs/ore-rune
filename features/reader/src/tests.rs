@@ -37,6 +37,8 @@ pub(crate) struct Host {
     pub(crate) failed: HashMap<MessageId, String>,
     /// The bodies the person asked for again.
     pub(crate) asked_again: Vec<MessageId>,
+    /// The logos the host has, by the address of who writes from their company.
+    pub(crate) logos: HashMap<String, Image>,
 }
 
 impl ReaderHost for Host {
@@ -123,6 +125,10 @@ impl ReaderHost for Host {
         self.failed.remove(&message);
         self.asked_again.push(message);
     }
+
+    fn logo(&self, email: &str) -> Option<&Image> {
+        self.logos.get(email)
+    }
 }
 
 /// The reader under its toolbar, and what it lays over them.
@@ -183,6 +189,7 @@ pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document:
         edited: Vec::new(),
         failed: HashMap::new(),
         asked_again: Vec::new(),
+        logos: HashMap::new(),
     };
     let mut rt = Runtime::new(host, view_with_overlays, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
@@ -191,6 +198,20 @@ pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document:
 
 pub(crate) fn texts(rt: &Runtime<Host>) -> Vec<String> {
     rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
+}
+
+/// A logo, decoded.
+pub(crate) fn logo() -> Image {
+    let svg =
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="32"/></svg>"#;
+    let logo = ImageCache::new(Arc::new(|| {})).load(&svg[..]);
+    logo.wait().expect("the logo decodes");
+    logo
+}
+
+/// What the element keyed `key` is drawn on.
+pub(crate) fn fill(rt: &Runtime<Host>, key: &str) -> rune::Color {
+    rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key)).expect("it is shown").fill
 }
 
 pub(crate) fn settle(rt: &mut Runtime<Host>) {

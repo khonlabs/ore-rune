@@ -11,12 +11,16 @@ pub struct Theme {
     dark: Scheme,
 }
 
-/// One appearance's tokens: rune-kit's semantic [`Kit`] plus Ore's own signal colour.
+/// One appearance's tokens: rune-kit's semantic [`Kit`] plus Ore's own signal colour, and what a
+/// logo stands on.
 #[derive(Clone)]
 pub struct Scheme {
     pub kit: Kit,
     /// Unread dots and flags, nothing else.
     pub signal: Color,
+    /// What a logo stands on: white in either appearance, as logos are made for. Many are dark on
+    /// nothing, and would vanish on a dark page.
+    pub logo_ground: Color,
 }
 
 impl Scheme {
@@ -25,7 +29,7 @@ impl Scheme {
         let mut kit = Kit::from_palette(PaletteSeed { bg: srgb(page), fg: srgb(ink), accent: signal });
         // A popover closes on Escape wherever focus is, as a Mac's does.
         kit.popover_escape = true;
-        Self { kit, signal }
+        Self { kit, signal, logo_ground: srgb(0xFFFFFF) }
     }
 }
 

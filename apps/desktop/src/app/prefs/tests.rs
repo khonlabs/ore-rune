@@ -41,6 +41,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     let chosen = Choices {
         appearance: Appearance::Dark,
         remote_content: RemoteContent::Load,
+        sender_logos: false,
         undo_send: UNDO_SEND_CHOICES[4],
         unread_badge: false,
         notify_new_mail: false,
@@ -49,6 +50,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     for choice in [
         Choice::Appearance(chosen.appearance),
         Choice::RemoteContent(chosen.remote_content),
+        Choice::SenderLogos(chosen.sender_logos),
         Choice::UndoSend(chosen.undo_send),
         Choice::UnreadBadge(chosen.unread_badge),
         Choice::NotifyNewMail(chosen.notify_new_mail),
@@ -64,6 +66,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     let file = fs::read_to_string(&path).unwrap();
     let written = [
         r#""appearance": "dark""#,
+        r#""reading.sender-logos": false"#,
         r#""sending.undo-send-seconds": 30"#,
         r#""app-icon.unread-count": false"#,
         r#""notifications.new-mail": false"#,

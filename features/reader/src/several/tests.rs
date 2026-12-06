@@ -3,7 +3,7 @@ use ore_core::{Action, Discarded, Document, MailIntent, MessageId, Scope, fixtur
 use rune::Runtime;
 
 use super::*;
-use crate::tests::{Host, reading, settle, texts};
+use crate::tests::{Host, fill, logo, reading, settle, texts};
 
 /// The first `n` messages `scope` lists, chosen together.
 fn choosing(scope: Scope, n: usize) -> (Runtime<Host>, Vec<MessageId>) {
@@ -130,4 +130,19 @@ fn several_move_together_within_one_account_only() {
     let (mut rt, _) = choosing(Scope::AllInboxes, rt.state.store.messages_in(Scope::AllInboxes).len());
     assert!(rt.find("reader-move").is_none(), "each account moves mail among its own mailboxes");
     assert!(!run_now(&mut rt, Command::MoveTo));
+}
+
+#[test]
+fn the_top_card_shows_the_newest_senders_logo_where_the_host_has_one() {
+    let (mut rt, chosen) = choosing(Scope::AllInboxes, 3);
+    let newest = rt.state.store.message(chosen[0]).unwrap().from.email.clone();
+    assert_eq!(crate::faces(&rt.state), [newest.as_str()], "the cards beneath show no face");
+    let initials = fill(&rt, "reader-several-face");
+
+    rt.update(|host, _| {
+        host.logos.insert(newest, logo());
+    });
+    settle(&mut rt);
+    assert_ne!(initials, rt.state.theme.scheme(false).logo_ground);
+    assert_eq!(fill(&rt, "reader-several-face"), rt.state.theme.scheme(false).logo_ground);
 }

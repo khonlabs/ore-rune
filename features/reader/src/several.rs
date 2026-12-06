@@ -31,7 +31,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
         .center()
         .gap(space::LG)
         .padding(space::XL)
-        .child(stack(&chosen, k))
+        .child(stack(host, &chosen, scheme))
         .child(text(count).key("reader-several-count").font(k.ty.body_medium).color(k.c.text_base))
         .child(actions::<H>(host, &chosen, k))
 }
@@ -39,7 +39,8 @@ pub(crate) fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
 /// The newest of `messages` as a card, up to two more beneath it, each a half step lower and a
 /// step narrower, like paper in a pile. The count under it says how many there are, so assistive
 /// technology passes over it.
-fn stack(messages: &[&Message], k: &Kit) -> El {
+fn stack<H: ReaderHost>(host: &H, messages: &[&Message], scheme: &Scheme) -> El {
+    let k = &scheme.kit;
     let Some(newest) = messages.first() else { return el() };
     let depth = messages.len().min(DEPTH);
     let mut stack =
@@ -49,7 +50,7 @@ fn stack(messages: &[&Message], k: &Kit) -> El {
         let inset = below as f32 * space::SM;
         stack = stack.child(paper(el(), k).h(CARD_HEIGHT).pin(Some(inset), Some(inset), Some(inset), None));
     }
-    stack.child(paper(card(newest, k), k).pin(Some(0.0), Some(0.0), Some(0.0), None))
+    stack.child(paper(card(host, newest, scheme), k).pin(Some(0.0), Some(0.0), Some(0.0), None))
 }
 
 /// One sheet of the stack, holding `content`.
@@ -57,8 +58,9 @@ fn paper(content: El, k: &Kit) -> El {
     k.elevate(content.radius(k.radius.md).fill(k.c.layer_01).border(1.0, k.c.border_muted), &k.elevation.raised)
 }
 
-/// Who sent `message` and what about, beside their avatar.
-fn card(message: &Message, k: &Kit) -> El {
+/// Who sent `message` and what about, beside their face.
+fn card<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
     let lines = col()
         .grow(1.0)
         .min_w(0.0)
@@ -69,7 +71,9 @@ fn card(message: &Message, k: &Kit) -> El {
         .padding(space::SM)
         .gap(space::SM)
         .center_y()
-        .child(widgets::avatar(k, &message.from.initials()))
+        .child(
+            widgets::face(scheme, &message.from.initials(), host.logo(&message.from.email)).key("reader-several-face"),
+        )
         .child(lines)
 }
 

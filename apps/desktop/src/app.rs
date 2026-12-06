@@ -1,4 +1,5 @@
 mod accounts;
+mod avatars;
 mod bodies;
 mod compose;
 mod disk;
@@ -19,6 +20,7 @@ mod scenes;
 mod signing_in;
 mod sync;
 mod wake;
+mod workers;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -41,9 +43,10 @@ use ore_net::{Fetch, Web};
 use ore_ui::prose::TextScale;
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
-use rune::{FileDialogOptions, OpenPathError, OpenUrlError, Tx, WakeKey, Waker};
+use rune::{FileDialogOptions, Image, OpenPathError, OpenUrlError, Tx, WakeKey, Waker};
 use rune_kit::shell::PaneState;
 
+use avatars::Avatars;
 pub(crate) use bodies::Bodies;
 use compose::Attaching;
 use disk::{Disk, Done, Source};
@@ -110,6 +113,8 @@ pub struct App {
     pub(crate) reader: Reader,
     /// The bodies the reader shows, read and with their pictures.
     pub(crate) bodies: Bodies,
+    /// The logos of the companies people write from, for their faces.
+    avatars: Avatars,
     /// The files the person opens and saves, on their way.
     files: Files,
     /// The messages being written, docked in the window's corner.
@@ -208,7 +213,7 @@ impl App {
     }
 
     fn start(source: Source, store: MailStore, mail: Mail, outside: Outside) -> Self {
-        let Outside { prefs, servers, keychain, sign_in, web, folders, notifier } = outside;
+        let Outside { prefs, servers, keychain, sign_in, web, logos, folders, notifier } = outside;
         let wake = Wake::default();
         let (preferences, kept) = Preferences::start(prefs, wake.clone());
         let mut disk = Disk::start(source, wake.clone());
@@ -221,6 +226,7 @@ impl App {
             store,
             disk,
             bodies: Bodies::new(web, wake.clone()),
+            avatars: Avatars::new(logos, wake.clone()),
             files: Files::new(folders, wake.clone()),
             dock: Dock::default(),
             attaching: Attaching::new(wake.clone()),
@@ -303,7 +309,8 @@ impl App {
             Some(due) => tx.wake_at_key(NOTICE_DUE, due),
             None => tx.cancel_wake(NOTICE_DUE),
         }
-        self.refresh_bodies() | changed | kept | mailed | signed | clicked | synced | asked | told | linked
+        let faces = self.refresh_faces();
+        self.refresh_bodies() | faces | changed | kept | mailed | signed | clicked | synced | asked | told | linked
     }
 
     /// Sends what changed in the store since the last save to the disk. Whatever the disk is
@@ -352,10 +359,34 @@ impl App {
     }
 
     /// Takes in `choice`, made in Settings, and keeps it for the next launch. The window's frame
-    /// takes a new appearance as the frame after it is drawn.
+    /// takes a new appearance as the frame after it is drawn; logos turned off are forgotten.
     pub(crate) fn make_choice(&mut self, choice: Choice) {
         self.choices.apply(choice);
         self.preferences.keep(Preference::Choice(choice));
+        if choice == Choice::SenderLogos(false) {
+            self.avatars.forget(&mut self.disk, format::now());
+        }
+    }
+
+    /// The logo the face of the person writing from `email` shows, where the person shows logos
+    /// and one has come.
+    pub(crate) fn logo(&self, email: &str) -> Option<&Image> {
+        if !self.choices.sender_logos {
+            return None;
+        }
+        self.avatars.logo(&self.store.logo_domain(email)?)
+    }
+
+    /// Has the logos of the faces the list and the reader show come, while the person shows
+    /// logos. True when one the window draws came or changed.
+    fn refresh_faces(&mut self) -> bool {
+        let domains: Vec<String> = if self.choices.sender_logos {
+            let faces = message_list::faces(self).into_iter().chain(reader::faces(self));
+            faces.filter_map(|email| self.store.logo_domain(email)).collect()
+        } else {
+            Vec::new()
+        };
+        self.avatars.show(&domains, &mut self.disk, format::now())
     }
 
     /// Sets how large the person reads what messages say, and keeps it for the next launch. False
@@ -386,6 +417,7 @@ impl App {
     pub(crate) fn is_settled(&self) -> bool {
         !matches!(self.mail, Mail::Opening(_))
             && self.bodies.is_settled()
+            && self.avatars.is_settled()
             && message_list::is_settled(self)
             && self.files.transfers().is_idle()
             && self.dock.is_settled()
@@ -450,6 +482,7 @@ impl App {
                     composer::read(self, composer, original);
                     true
                 }
+                Done::Logo(domain, kept) => self.avatars.recalled(domain, kept, &mut self.disk, format::now()),
                 Done::Closed => false,
             };
         }

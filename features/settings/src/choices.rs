@@ -14,6 +14,8 @@ use rune::ColorScheme;
 pub struct Choices {
     pub appearance: Appearance,
     pub remote_content: RemoteContent,
+    /// Whether a person writing from a company's domain shows its logo in place of their initials.
+    pub sender_logos: bool,
     /// How long a message sent is held for the person to take it back: one of
     /// [`UNDO_SEND_CHOICES`].
     pub undo_send: Duration,
@@ -28,12 +30,13 @@ pub struct Choices {
 }
 
 impl Choices {
-    /// The defaults: the system's appearance, pictures on the web on request, five seconds to
-    /// take a message back, the unread count on the icon, notifications of new mail, single keys
-    /// on.
+    /// The defaults: the system's appearance, pictures on the web on request, senders' logos,
+    /// five seconds to take a message back, the unread count on the icon, notifications of new
+    /// mail, single keys on.
     pub const DEFAULT: Self = Self {
         appearance: Appearance::System,
         remote_content: RemoteContent::Ask,
+        sender_logos: true,
         undo_send: UNDO_SEND_CHOICES[1],
         unread_badge: true,
         notify_new_mail: true,
@@ -46,6 +49,7 @@ impl Choices {
 pub enum Choice {
     Appearance(Appearance),
     RemoteContent(RemoteContent),
+    SenderLogos(bool),
     UndoSend(Duration),
     UnreadBadge(bool),
     NotifyNewMail(bool),
@@ -57,6 +61,7 @@ impl Choices {
         match choice {
             Choice::Appearance(appearance) => self.appearance = appearance,
             Choice::RemoteContent(remote_content) => self.remote_content = remote_content,
+            Choice::SenderLogos(on) => self.sender_logos = on,
             Choice::UndoSend(undo_send) => self.undo_send = undo_send,
             Choice::UnreadBadge(on) => self.unread_badge = on,
             Choice::NotifyNewMail(on) => self.notify_new_mail = on,

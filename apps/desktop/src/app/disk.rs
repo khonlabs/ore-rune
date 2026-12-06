@@ -14,6 +14,10 @@
 //! ([`Disk::empty`]), before anything is written. A composer answering a message, or going on
 //! with a draft written elsewhere, starts from the message's text and files ([`Disk::original`]).
 //!
+//! The logos of the domains people write from are kept beside the mail, so a logo the web gave is
+//! shown at once the next time: read back with [`Disk::recall_logo`], written with
+//! [`Disk::keep_logo`], and all forgotten with [`Disk::clear_logos`].
+//!
 //! A file that couldn't be opened is left as it was. The person can have it opened again
 //! ([`Disk::open`]), or set aside, its files moved into a backup, and a new one opened in its
 //! place ([`Disk::start_over`]).
@@ -31,6 +35,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, excerpt};
 use ore_core::{Body, Changes, MailStore, MessageId, OutgoingAttachment};
 use ore_feature_composer::{ComposerId, Original};
@@ -75,6 +80,9 @@ pub(crate) enum Done {
     Written(TransferId, Result<bool, String>),
     /// What a composer starts from: the text and files of the message it answers or goes on with.
     Original(ComposerId, Original),
+    /// What an earlier run kept of a domain's logo: `None` where nothing was, or it couldn't be
+    /// read, and the web is to be asked.
+    Logo(String, Option<Kept>),
     /// Everything sent before closing is done, and the file is closed.
     Closed,
 }
@@ -121,6 +129,15 @@ enum Job {
     },
     /// Remove these folders of files written out, and what they hold.
     Empty(Vec<PathBuf>),
+    /// Read back what was kept of a domain's logo.
+    RecallLogo(String),
+    /// Keep what the web said of a domain's logo.
+    KeepLogo {
+        domain: String,
+        kept: Kept,
+    },
+    /// Forget every logo kept.
+    ClearLogos,
     Close,
 }
 
@@ -210,6 +227,21 @@ impl Disk {
         self.send(Job::Empty(folders));
     }
 
+    /// Reads back what an earlier run kept of `domain`'s logo; it comes as [`Done::Logo`].
+    pub(crate) fn recall_logo(&mut self, domain: String) {
+        self.send(Job::RecallLogo(domain));
+    }
+
+    /// Keeps what the web said of `domain`'s logo, for the next run, in place of what was.
+    pub(crate) fn keep_logo(&mut self, domain: String, kept: Kept) {
+        self.send(Job::KeepLogo { domain, kept });
+    }
+
+    /// Forgets every logo kept: they are fetched again as they are next shown.
+    pub(crate) fn clear_logos(&mut self) {
+        self.send(Job::ClearLogos);
+    }
+
     /// What the disk finished since the last look.
     pub(crate) fn finished(&self) -> impl Iterator<Item = Done> + '_ {
         self.finished.try_iter()
@@ -294,6 +326,12 @@ impl Keeper {
                 self.answer(Done::Original(composer, original));
             }
             Job::Empty(folders) => files::empty(&folders),
+            Job::RecallLogo(domain) => {
+                let kept = self.recall_logo(&domain);
+                self.answer(Done::Logo(domain, kept));
+            }
+            Job::KeepLogo { domain, kept } => self.keep_logo(&domain, &kept),
+            Job::ClearLogos => self.clear_logos(),
             Job::Close => {
                 // Closing the connection folds its write-ahead log back into the file.
                 self.database = None;
@@ -414,6 +452,27 @@ impl Keeper {
                 Ok(text.and_then(|text| excerpt(request.words(), &text)))
             })
             .collect()
+    }
+
+    /// What was kept of `domain`'s logo. Logos are a convenience kept beside the mail: one that
+    /// can't be read is as good as none, and is fetched again.
+    fn recall_logo(&self, domain: &str) -> Option<Kept> {
+        self.database.as_ref()?.logo(domain).ok().flatten()
+    }
+
+    /// Keeps `kept` for `domain`. One that can't be written is fetched again by the next run;
+    /// the person hears of a failing disk from the mail that couldn't be saved.
+    fn keep_logo(&mut self, domain: &str, kept: &Kept) {
+        if let Some(database) = &mut self.database {
+            database.keep_logo(domain, kept).ok();
+        }
+    }
+
+    /// Forgets every logo kept. Ones that can't be removed stand until they're next checked.
+    fn clear_logos(&mut self) {
+        if let Some(database) = &mut self.database {
+            database.clear_logos().ok();
+        }
     }
 
     fn answer(&self, done: Done) {

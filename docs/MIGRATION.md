@@ -167,7 +167,13 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   ไม่แทรกกลางที่เห็นแล้ว); แถวท้ายบอกว่ากำลังค้น server ไหน และเหตุผลที่ล้มต่อ account + More Results / Try Again —
   ต่างจากเดิม: หน้าถัดไปมาเองเมื่อเลื่อนใกล้ท้าย (แบบ Load Older) แทนการกด More Results ทุกหน้า ปุ่มเหลือไว้เมื่อบาง server ล้ม;
   ค้นเจอแล้วยังกรองด้วยสิ่งที่ store ตัดสินเองได้ (ยังไม่อ่าน, flag, ไฟล์, วันที่) ผลจึงตรงกับ query แม้ server ตีความต่าง
-- [ ] Avatars
+- [x] Avatars: face ของผู้ส่งเป็น logo ของบริษัทที่เขาเขียนมา (favicon จาก Google ที่รู้แค่ domain, ไม่รับที่เล็กกว่า 32 px)
+  ไม่งั้น initials — ใน list, header ของ conversation และกองที่เลือกหลายฉบับ; ถามเฉพาะ domain ของ face ที่อยู่บนจอ, logo ถาม
+  ใหม่ทุก 30 วัน (คำตอบแย่ไม่ทับ logo ที่ใช้ได้), domain ที่ไม่มี 7 วัน, ถามไม่ถึง 10 นาที; Settings › General › Reading ›
+  Show sender logos ปิดแล้วลืมทั้งหมด, ลบ account ก็ลืม — ต่างจากเดิม: ไม่ใช้ logo ขององค์กรตัวเอง (domain ของ account/alias),
+  จำในไฟล์เมลผ่าน disk thread แทน cache folder แยก (ลบ account แล้ว quit ทันทีก็ยังลืม ไม่ต้อง reconcile ตอน launch),
+  state ต่อ domain เป็น state machine เดียวใน ore-core ที่ test ได้โดยไม่มีเน็ต; รูปของคน (Gmail People / Microsoft Graph)
+  มากับ provider เหล่านั้น (M6h, M6i)
 - [x] Notifications เมลใหม่: เมลที่มาถึงหลัง scope อ่านถึงปัจจุบันแล้ว (ไม่ใช่การอ่านครั้งแรก, reset หรือ read-back) ที่รอใน
   Inbox, ยังไม่อ่าน, ไม่ได้มาจากเจ้าของ, ไม่เก่ากว่า 3 วัน — บอกครั้งเดียว (ledger ตาม Message-ID), เกิน 5 ฉบับใน pass เดียว
   เป็น summary ต่อ account; ปุ่ม Mark as Read / Archive / Move to Trash (ทำที่ Ore อยู่, undo ได้) / Reply (ดึง Ore ขึ้นมา),

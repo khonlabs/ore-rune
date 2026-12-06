@@ -46,7 +46,10 @@ fn header<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Schem
         .gap(space::MD)
         .padding(space::SM)
         .radius(k.radius.md)
-        .child(widgets::avatar(k, &message.from.initials()))
+        .child(
+            widgets::face(scheme, &message.from.initials(), host.logo(&message.from.email))
+                .key(format!("reader-message-{}-face", id.0)),
+        )
         .child(lines);
     if fold == Fold::Open {
         header

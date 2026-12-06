@@ -21,6 +21,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V8)?),
     |c| Ok(c.execute_batch(V9)?),
     |c| Ok(c.execute_batch(V10)?),
+    |c| Ok(c.execute_batch(V11)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -341,6 +342,18 @@ CREATE TABLE account_server (
 /// pass to read it to the end makes it so.
 const V10: &str = "
 ALTER TABLE sync_progress ADD COLUMN caught_up INTEGER NOT NULL DEFAULT 0;
+";
+
+/// What Ore learned of the logos of the domains people write from: not mail, but kept beside it
+/// so a later run doesn't ask the web again.
+const V11: &str = "
+-- Each web domain's logo (ore_core::avatar::Kept): its picture as the web gave it, or none when
+-- the domain had none Ore could use, and when the web was last asked, in microseconds.
+CREATE TABLE logo (
+    domain TEXT PRIMARY KEY,
+    image BLOB,
+    checked INTEGER NOT NULL
+) STRICT;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

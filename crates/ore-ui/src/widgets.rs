@@ -2,10 +2,10 @@
 
 use std::ops::Range;
 
-use rune::{Align, Color, El, Span, col, el, text};
+use rune::{Align, Color, El, Image, Span, SurfaceFit, col, el, text};
 use rune_kit::{DialogMetrics, Kit};
 
-use crate::space;
+use crate::{Scheme, space};
 
 /// The widest an empty state's words run before they wrap: a comfortable line to read.
 const EMPTY_STATE_MEASURE: f32 = 52.0 * space::GRID;
@@ -64,6 +64,27 @@ pub fn avatar(k: &Kit, initials: &str) -> El {
         .center()
         .a11y_hidden()
         .child(text(initials.to_owned()).font(k.ty.small_medium).color(k.c.text_muted))
+}
+
+/// How much of a logo's disc is left around it, each side: a logo's own edge is often its art.
+const LOGO_INSET: f32 = AVATAR * 0.18;
+
+/// A person's face: the `logo` of the company they write from, once decoded, on its own white
+/// disc ringed so it holds its edge on a white page; else their [`avatar`] of `initials`. It
+/// stands beside their name, so the disc says nothing itself either.
+pub fn face(scheme: &Scheme, initials: &str, logo: Option<&Image>) -> El {
+    let k = &scheme.kit;
+    match logo.filter(|logo| logo.is_ready() && logo.error().is_none()) {
+        Some(logo) => el()
+            .size(AVATAR, AVATAR)
+            .radius(AVATAR / 2.0)
+            .fill(scheme.logo_ground)
+            .border(1.0, k.c.border_muted)
+            .padding(LOGO_INSET)
+            .a11y_hidden()
+            .child(el().w_full().h_full().pixels_fit(logo.pixels(), SurfaceFit::Fit)),
+        None => avatar(k, initials),
+    }
 }
 
 /// A dialog's content, inset to line up with its title and its buttons. A rune-kit `Dialog`

@@ -175,3 +175,35 @@ fn a_file_that_cant_be_set_aside_stays_as_it_was_and_says_why() {
     assert!(unopened.why.ends_with("Nothing was moved."), "{}", unopened.why);
     assert_eq!(std::fs::read(&path).unwrap(), b"Not a database: someone's notes.");
 }
+
+/// What the disk recalls of `domain`'s logo.
+fn recall(disk: &mut Disk, domain: &str) -> Option<Kept> {
+    disk.recall_logo(domain.to_owned());
+    match next(disk) {
+        Done::Logo(recalled, kept) if recalled == domain => kept,
+        _ => panic!("the logo of {domain} comes next"),
+    }
+}
+
+#[test]
+fn a_logo_kept_is_recalled_by_the_next_run_until_forgotten() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut disk, _) = reopen(&path);
+    let checked = "2026-12-01T09:00:00Z".parse().unwrap();
+    let logo = Kept { logo: Some(Arc::from(&b"<svg/>"[..])), checked };
+    let lacking = Kept { logo: None, checked };
+    assert_eq!(recall(&mut disk, "studio.example"), None, "nothing kept yet");
+
+    disk.keep_logo("studio.example".to_owned(), logo.clone());
+    disk.keep_logo("shop.example".to_owned(), lacking.clone());
+    disk.close(Changes::default());
+
+    let (mut disk, _) = reopen(&path);
+    assert_eq!(recall(&mut disk, "studio.example"), Some(logo));
+    assert_eq!(recall(&mut disk, "shop.example"), Some(lacking), "a domain without one is kept too");
+
+    disk.clear_logos();
+    assert_eq!(recall(&mut disk, "studio.example"), None);
+    assert_eq!(recall(&mut disk, "shop.example"), None);
+}

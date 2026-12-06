@@ -21,7 +21,7 @@ use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Setting
 use ore_feature_sidebar::{Arrangement, SidebarHost};
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::prose::TextScale;
-use rune::{PointerPress, Tx};
+use rune::{Image, PointerPress, Tx};
 
 use crate::{App, shell};
 
@@ -211,6 +211,10 @@ impl MessageListHost for App {
     fn more_results(&mut self, again: bool) {
         App::more_results(self, again);
     }
+
+    fn logo(&self, email: &str) -> Option<&Image> {
+        App::logo(self, email)
+    }
 }
 
 impl ReaderHost for App {
@@ -284,6 +288,10 @@ impl ReaderHost for App {
 
     fn download_again(&mut self, message: MessageId) {
         self.bodies.forget(message);
+    }
+
+    fn logo(&self, email: &str) -> Option<&Image> {
+        App::logo(self, email)
     }
 }
 

@@ -7,6 +7,7 @@
 mod account;
 pub mod adding;
 mod address;
+pub mod avatar;
 mod body;
 mod change;
 pub mod compose;

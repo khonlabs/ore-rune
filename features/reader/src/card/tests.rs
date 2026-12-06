@@ -2,7 +2,7 @@ use ore_core::{Document, MailStore, NewMessage, Scope, fixture};
 use rune::Runtime;
 
 use super::*;
-use crate::tests::{Host, reading, settle, texts};
+use crate::tests::{Host, fill, logo, reading, settle, texts};
 
 /// The message of `mailbox` from `email` open in the reader.
 fn reading_from(store: MailStore, mailbox: ore_core::MailboxId, email: &str) -> (Runtime<Host>, MessageId) {
@@ -80,4 +80,31 @@ fn a_closed_message_marks_its_files() {
         .filter_map(|element| element.label)
         .collect();
     assert!(marks.iter().any(|label| label == "Has files"), "{marks:?}");
+}
+
+#[test]
+fn each_message_shows_its_senders_logo_where_the_host_has_one() {
+    let store = fixture::demo();
+    let open = store.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[0];
+    let conversation = store.conversation(open);
+    let mut rt = reading(store, Scope::Mailbox(fixture::WORK_INBOX), open, Document::default());
+    settle(&mut rt);
+    let senders: Vec<String> =
+        conversation.iter().map(|&id| rt.state.store.message(id).unwrap().from.email.clone()).collect();
+    assert!(senders.len() > 1);
+    let faces: Vec<String> = crate::faces(&rt.state).into_iter().map(str::to_owned).collect();
+    assert_eq!(faces, senders, "closed messages show faces too");
+    let face = |id: MessageId| format!("reader-message-{}-face", id.0);
+    let initials = fill(&rt, &face(open));
+
+    let first = conversation[0];
+    let sender = senders[0].clone();
+    rt.update(|host, _| {
+        host.logos.insert(sender, logo());
+    });
+    settle(&mut rt);
+    assert_eq!(fill(&rt, &face(first)), rt.state.theme.scheme(false).logo_ground);
+    if senders.last() != senders.first() {
+        assert_eq!(fill(&rt, &face(open)), initials, "another sender keeps their initials");
+    }
 }

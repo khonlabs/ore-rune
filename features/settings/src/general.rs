@@ -21,7 +21,11 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     }
     page = page
         .child(section(k, "Appearance", vec![appearance::<H>(choices.appearance, k)]))
-        .child(section(k, "Reading", vec![remote_content::<H>(choices.remote_content, k)]))
+        .child(section(
+            k,
+            "Reading",
+            vec![remote_content::<H>(choices.remote_content, k), sender_logos::<H>(choices.sender_logos, k)],
+        ))
         .child(section(k, "Notifications", notifications::rows(host, k)));
     if let Some(icon) = AppIcon::on(Platform::current()) {
         page = page.child(section(k, icon.place, vec![unread_badge::<H>(icon, choices.unread_badge, k)]));
@@ -94,6 +98,18 @@ fn unread_badge<H: SettingsHost>(icon: AppIcon, on: bool, k: &Kit) -> El {
         .build(k)
         .key("settings-unread-badge");
     setting(k, "Show unread count", icon.detail, control)
+}
+
+fn sender_logos<H: SettingsHost>(on: bool, k: &Kit) -> El {
+    let control = Switch::new(on)
+        .label("Show sender logos")
+        .hide_label()
+        .on_toggle(move |host: &mut H| host.make_choice(Choice::SenderLogos(!on)))
+        .build(k)
+        .key("settings-sender-logos");
+    let detail = "Mail from a company shows its logo in place of the sender’s initials. Ore asks Google for \
+                  it by the company’s web address alone.";
+    setting(k, "Show sender logos", detail, control)
 }
 
 fn undo_send<H: SettingsHost>(chosen: Duration, k: &Kit) -> El {
