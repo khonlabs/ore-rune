@@ -1,0 +1,46 @@
+//! What Ore asks of an account's server, whatever kind of server it is. Each provider (IMAP, Gmail,
+//! Graph, the demo server) gives a [`Session`] that speaks its own protocol and answers in the
+//! store's terms: the server's names for its mailboxes and messages, and change sets.
+
+use ore_core::{Call, ChangeSet, RemoteMailbox, RemoteRef, ServerError, SyncScope, SyncState};
+
+/// A connection to one account's server, which the account's worker holds. Each call blocks until
+/// the server answers or gives up, so a session is only ever used on its worker, one call at a
+/// time. A failure says what it stops ([`ServerError::stops_all`]): a session that loses its
+/// connection connects again on its next call.
+pub trait Session: Send {
+    /// The account's mailboxes, as the server lists them now. The list holds the Inbox and names
+    /// each mailbox once, or the store won't take it.
+    fn mailboxes(&mut self) -> Result<Vec<RemoteMailbox>, ServerError>;
+
+    /// The scopes the server is read by, given its `mailboxes`, the one most wanted first: the
+    /// whole account at once, or each mailbox apart, the Inbox first.
+    fn scopes(&self, mailboxes: &[RemoteMailbox]) -> Vec<SyncScope>;
+
+    /// What changed in `scope` since `state` says Ore read it, as one change set the store applies
+    /// whole: its cursor goes past what it holds and no further. A scope read for the first time
+    /// starts from its newest mail. What `state` knows of that the server no longer has goes in
+    /// `vanished`. A cursor the server no longer honours is answered by a change set that resets
+    /// the scope and starts it again.
+    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<Synced, ServerError>;
+
+    /// Does what `call` asks, of each message it names, giving each one it renamed doing so: the
+    /// name the call gave with the new one, as an IMAP move gives a message a new UID. A message
+    /// the server no longer has is passed over: the next sync says it vanished. A call past its
+    /// first try may have been done already: where doing it twice isn't the same as once, the
+    /// session checks first.
+    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError>;
+
+    /// The messages the server calls by `references`, read again whatever Ore holds of them: a
+    /// change set with each one the server has as an upsert, and each one it hasn't as vanished.
+    /// Their scopes' cursors stay where they are.
+    fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError>;
+}
+
+/// One change set of a scope, as [`Session::sync`] read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Synced {
+    pub changes: ChangeSet,
+    /// The server has more to say since: the scope is read again from where this leaves it.
+    pub more: bool,
+}

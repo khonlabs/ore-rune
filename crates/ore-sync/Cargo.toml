@@ -1,0 +1,13 @@
+[package]
+name = "ore-sync"
+description = "Keeping Ore's accounts in step with their servers: the session each provider gives, the jobs an account's worker does, and a mail server in memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ore-core.workspace = true
+
+[lints]
+workspace = true

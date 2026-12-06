@@ -28,6 +28,7 @@ mod scope;
 pub mod search;
 pub mod selection;
 mod store;
+pub mod sync;
 
 pub use account::{Account, AccountEdit, Organization, Provider, SenderAlias};
 pub use address::{
@@ -58,3 +59,4 @@ pub use selection::Selection;
 pub use store::{
     AccountRecord, Changes, MailStore, PendingWork, Saved, StoreError, Undo, base_subject, normalize_message_id,
 };
+pub use sync::ServerError;

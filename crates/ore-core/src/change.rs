@@ -5,11 +5,11 @@
 
 use crate::{Flags, MailboxId, Message, Organization};
 
-/// Where a message is filed and how it is flagged.
+/// Where a message is filed and how it is flagged. `M` names mailboxes, as in [`Change`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Placement {
+pub struct Placement<M = MailboxId> {
     /// Sorted, without repeats.
-    pub mailboxes: Vec<MailboxId>,
+    pub mailboxes: Vec<M>,
     pub flags: Flags,
 }
 
@@ -53,15 +53,17 @@ impl Change {
         let change = Change { set: to.flags.difference(from.flags), clear: from.flags.difference(to.flags), refile };
         (!change.is_empty()).then_some(change)
     }
+}
 
+impl<M: Clone + Ord> Change<M> {
     /// `placement` with this change made: its flags set and cleared, the others as they were, and
     /// filed where it says.
-    pub fn applied_to(&self, placement: &Placement) -> Placement {
+    pub fn applied_to(&self, placement: &Placement<M>) -> Placement<M> {
         let mut mailboxes = match &self.refile {
             None => placement.mailboxes.clone(),
             Some(Refile::To(to)) => to.clone(),
             Some(Refile::Labels { add, remove }) => {
-                placement.mailboxes.iter().filter(|m| !remove.contains(m)).chain(add).copied().collect()
+                placement.mailboxes.iter().filter(|m| !remove.contains(m)).chain(add).cloned().collect()
             }
         };
         mailboxes.sort_unstable();

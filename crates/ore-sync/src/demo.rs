@@ -1,0 +1,282 @@
+//! A mail server in memory: what the demo accounts sync with, and what sessions are tried against
+//! in tests. It keeps mailboxes and messages as a real server does and answers in the same terms,
+//! so everything above a session runs as it does with a real one.
+//!
+//! The server is read as one scope, the whole account. Each change to a message takes the next
+//! version, and the cursor is the version a sync has read up to: a sync gives the messages changed
+//! since, oldest change first, a batch at a time. A cursor from past the server's last version,
+//! one a server started afresh has never given, resets the scope.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use ore_core::{
+    Call, Change, ChangeSet, Header, Placement, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, SyncCursor,
+    SyncScope, SyncState, Work,
+};
+
+use crate::{Session, Synced};
+
+/// How many messages one change set holds at most, unless the server is made with another size.
+const BATCH: usize = 50;
+
+/// A mail server in memory. Each handle is the same server: one gives sessions to the account's
+/// worker ([`session`](Self::session)), another changes it as mail arriving and other devices do.
+#[derive(Clone)]
+pub struct DemoServer {
+    server: Arc<Mutex<Server>>,
+}
+
+/// A session with a [`DemoServer`].
+pub struct DemoSession {
+    server: Arc<Mutex<Server>>,
+}
+
+struct Server {
+    mailboxes: Vec<RemoteMailbox>,
+    /// Every message, by its name.
+    messages: HashMap<RemoteRef, Kept>,
+    /// Each message by the version it last changed at.
+    changed: BTreeMap<u64, RemoteRef>,
+    /// The version of the last change.
+    version: u64,
+    /// The messages it won't change or delete.
+    protected: HashSet<RemoteRef>,
+    /// What every call meets while it can't be reached or turns Ore away.
+    failure: Option<ServerError>,
+    /// How many calls it has been asked, done or not.
+    calls: usize,
+    batch: usize,
+}
+
+/// A message, and the version it last changed at.
+struct Kept {
+    header: Header,
+    version: u64,
+}
+
+impl DemoServer {
+    /// A server listing `mailboxes`, with nothing in them yet.
+    pub fn new(mailboxes: Vec<RemoteMailbox>) -> Self {
+        let server = Server {
+            mailboxes,
+            messages: HashMap::new(),
+            changed: BTreeMap::new(),
+            version: 0,
+            protected: HashSet::new(),
+            failure: None,
+            calls: 0,
+            batch: BATCH,
+        };
+        Self { server: Arc::new(Mutex::new(server)) }
+    }
+
+    /// The same server, giving at most `size` messages a change set (at least one).
+    pub fn batches_of(self, size: usize) -> Self {
+        lock(&self.server).batch = size.max(1);
+        self
+    }
+
+    /// A session with it, as an account's worker holds one.
+    pub fn session(&self) -> DemoSession {
+        DemoSession { server: self.server.clone() }
+    }
+
+    /// Lists `mailboxes` from now on, as mailboxes made, renamed and deleted elsewhere.
+    pub fn list(&self, mailboxes: Vec<RemoteMailbox>) {
+        lock(&self.server).mailboxes = mailboxes;
+    }
+
+    /// Keeps `header` under its name, in place of any message by that name: mail arriving, or
+    /// filed from elsewhere.
+    pub fn put(&self, header: Header) {
+        lock(&self.server).put(header);
+    }
+
+    /// Makes `change` to the message it calls `reference`, as another device does.
+    pub fn change(&self, reference: &RemoteRef, change: &Change<RemoteMailboxId>) {
+        lock(&self.server).change(reference, change);
+    }
+
+    /// Deletes the message it calls `reference`, as another device does.
+    pub fn delete(&self, reference: &RemoteRef) {
+        lock(&self.server).delete(reference);
+    }
+
+    /// Won't change or delete the message it calls `reference` when asked to, as a server keeping
+    /// a mailbox Ore may only read.
+    pub fn protect(&self, reference: RemoteRef) {
+        lock(&self.server).protected.insert(reference);
+    }
+
+    /// Answers every call with `failure` from now on, as a server out of reach or turning Ore away;
+    /// none answers as it should again.
+    pub fn fail_with(&self, failure: Option<ServerError>) {
+        lock(&self.server).failure = failure;
+    }
+
+    /// The message it calls `reference`, when it has one.
+    pub fn message(&self, reference: &RemoteRef) -> Option<Header> {
+        lock(&self.server).messages.get(reference).map(|kept| kept.header.clone())
+    }
+
+    /// How many calls it has been asked to do, whether it did them or not.
+    pub fn calls(&self) -> usize {
+        lock(&self.server).calls
+    }
+}
+
+impl Server {
+    fn put(&mut self, header: Header) {
+        let reference = header.reference.clone();
+        if let Some(kept) = self.messages.remove(&reference) {
+            self.changed.remove(&kept.version);
+        }
+        self.version += 1;
+        self.changed.insert(self.version, reference.clone());
+        self.messages.insert(reference, Kept { header, version: self.version });
+    }
+
+    fn change(&mut self, reference: &RemoteRef, change: &Change<RemoteMailboxId>) {
+        let Some(kept) = self.messages.get(reference) else { return };
+        let mut header = kept.header.clone();
+        let mut mailboxes = header.mailboxes.clone();
+        mailboxes.sort_unstable();
+        let placement = change.applied_to(&Placement { mailboxes, flags: header.flags });
+        header.mailboxes = placement.mailboxes;
+        header.flags = placement.flags;
+        self.put(header);
+    }
+
+    fn delete(&mut self, reference: &RemoteRef) {
+        if let Some(kept) = self.messages.remove(reference) {
+            self.changed.remove(&kept.version);
+            self.version += 1;
+        }
+    }
+
+    fn lists(&self, mailbox: &RemoteMailboxId) -> bool {
+        self.mailboxes.iter().any(|listed| listed.id == *mailbox)
+    }
+
+    /// Why it refuses `call`, when it does.
+    fn refusal(&self, call: &Call) -> Option<ServerError> {
+        if let Work::Change(change) = &call.work
+            && let Some(unlisted) = change.mailboxes().find(|mailbox| !self.lists(mailbox))
+        {
+            return Some(ServerError::Refused(format!("The server has no mailbox “{unlisted}”.")));
+        }
+        let protected = call.references.iter().any(|reference| self.protected.contains(reference));
+        let why = match call.work {
+            Work::Change(_) => "The server won’t change that message.",
+            Work::DeleteForever => "The server won’t delete that message.",
+        };
+        protected.then(|| ServerError::Refused(why.to_owned()))
+    }
+
+    /// The change set after the version `since`, given what `known` the scope holds here.
+    fn changes_since(&self, since: u64, known: &HashSet<RemoteRef>) -> Synced {
+        let mut changes = ChangeSet::new(SyncScope::Account);
+        // A cursor this server never gave: whatever the scope holds is forgotten, and read anew.
+        let since = if since > self.version {
+            changes.reset = true;
+            0
+        } else {
+            since
+        };
+        let mut read = since;
+        for (version, reference) in self.changed.range(since + 1..).take(self.batch) {
+            if let Some(kept) = self.messages.get(reference) {
+                changes.upserts.push(kept.header.clone());
+            }
+            read = *version;
+        }
+        let more = self.changed.range(read + 1..).next().is_some();
+        if !more {
+            // Read to the end: what Ore holds that the server doesn't has gone.
+            let mut vanished: Vec<RemoteRef> =
+                known.iter().filter(|reference| !self.messages.contains_key(*reference)).cloned().collect();
+            vanished.sort_unstable();
+            changes.vanished = vanished;
+            read = self.version;
+            changes.reached_end = true;
+        }
+        if read != since || changes.reset {
+            changes.cursor = Some(SyncCursor::new(read.to_string()));
+        }
+        Synced { changes, more }
+    }
+}
+
+impl DemoSession {
+    /// The server, for one call: counted, and turned back with the failure every call meets while
+    /// there is one.
+    fn call(&self) -> Result<MutexGuard<'_, Server>, ServerError> {
+        let mut server = lock(&self.server);
+        server.calls += 1;
+        match &server.failure {
+            Some(failure) => Err(failure.clone()),
+            None => Ok(server),
+        }
+    }
+}
+
+impl Session for DemoSession {
+    fn mailboxes(&mut self) -> Result<Vec<RemoteMailbox>, ServerError> {
+        let server = self.call()?;
+        Ok(server.mailboxes.clone())
+    }
+
+    fn scopes(&self, _: &[RemoteMailbox]) -> Vec<SyncScope> {
+        vec![SyncScope::Account]
+    }
+
+    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<Synced, ServerError> {
+        let server = self.call()?;
+        if *scope != SyncScope::Account {
+            return Err(ServerError::Refused("The demo server is read whole.".to_owned()));
+        }
+        let since = match &state.progress.cursor {
+            None => 0,
+            Some(cursor) => cursor
+                .as_str()
+                .parse()
+                .map_err(|_| ServerError::Garbled(format!("“{cursor}” isn’t a place in the demo server.")))?,
+        };
+        Ok(server.changes_since(since, &state.known))
+    }
+
+    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+        let mut server = self.call()?;
+        if let Some(refusal) = server.refusal(call) {
+            return Err(refusal);
+        }
+        for reference in &call.references {
+            match &call.work {
+                Work::Change(change) => server.change(reference, change),
+                Work::DeleteForever => server.delete(reference),
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
+        let server = self.call()?;
+        let mut changes = ChangeSet::new(SyncScope::Account);
+        for reference in references {
+            match server.messages.get(reference) {
+                Some(kept) => changes.upserts.push(kept.header.clone()),
+                None => changes.vanished.push(reference.clone()),
+            }
+        }
+        Ok(vec![changes])
+    }
+}
+
+/// The server, even if a thread panicked holding it: each change leaves it whole.
+fn lock(server: &Mutex<Server>) -> MutexGuard<'_, Server> {
+    server.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

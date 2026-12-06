@@ -74,13 +74,16 @@ ore-rune/
 │   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), compose (Reply/Reply All/Forward → Prefill), Draft,
 │   │                       outbox (`Phase` + `step`), OutgoingMessage, remote (ชื่อบน server, scope, cursor,
 │   │                       ChangeSet ที่ store apply), change (`Change`: สิ่งที่การเปลี่ยนทำกับ flag และที่ file),
-│   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), filename (ชื่อไฟล์ที่ปลอดภัย
+│   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), sync (state machine ของ
+│   │                       การ sync ต่อ account: pass, หยุดพัก, `ServerError`), filename (ชื่อไฟล์ที่ปลอดภัย
 │   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), Platform, fixture
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto: — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น, จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls)
 │   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body /
 │   │                       write_file / search_bodies / search_text
+│   ├── ore-sync/           sync กับ server: `Session` (สิ่งที่ขอ server ทุกชนิด), `run(Job)` บน worker ของ account,
+│   │                       `Syncing` (ระหว่าง state machine กับ store), `demo::DemoServer` (mail server ใน memory)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
 │                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`)
 └── scripts/arch-check.sh   guardrails
@@ -93,13 +96,14 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       │              │
       ├──────────────┴────────▶ crates/ore-core ──▶ jiff
       ├─▶ crates/ore-mime ──────────▲
-      ├─▶ crates/ore-store ─────────┘ ──▶ rusqlite (SQLite bundled)
+      ├─▶ crates/ore-store ─────────┤ ──▶ rusqlite (SQLite bundled)
+      ├─▶ crates/ore-sync ──────────┘
       └─▶ crates/ore-net ──▶ ureq (rustls, platform verifier)
 ```
 
 `ore-ui` ไม่รู้จัก `ore-core` (ไม่รู้เรื่องเมล): feature แปลงค่า domain เป็น string/flag ให้ widget เอง
 
-feature ไม่ depend `ore-mime`, `ore-net` หรือ `ore-store` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
+feature ไม่ depend `ore-mime`, `ore-net`, `ore-store` หรือ `ore-sync` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
 `Attachment`, `Document`) เป็น type ของ `ore-core` ส่วน `ore-mime` แปลง bytes ↔ type เหล่านั้นให้ชั้นที่คุยกับ disk
 และ network, และ app เป็นคนอ่าน `Body` เป็น `Document` ให้ reader
 
@@ -265,6 +269,41 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
 - เมลหายจาก server หรือถูกแทน → สิ่งที่ขออยู่ไปด้วย; mailbox ที่หาย/กลายเป็น role ที่ไม่ file อะไร → request หรือการเปลี่ยนที่รอ
   ซึ่งเอ่ยถึงมันถูกทิ้ง; `requests_due(account)` บอกเวลาที่ควรมา claim ครั้งถัดไป; `pending_work` นับสิ่งที่ยังไม่ถึง server
   (Settings ถามก่อนลบ account)
+
+## Sync ต่อ account (`ore_core::sync`, `ore-sync`)
+
+ทุก account มี state machine ตัวเดียว (`sync::step(&mut State, Event, now) -> Effect`) ที่ตัดสินว่าทำอะไรต่อ ไม่แตะ store
+ไม่แตะ network; `ore_sync::Syncing` อยู่ระหว่างมันกับ store; worker ของ account ทำงานที่ต้องคุยกับ server ทีละ `Job` ผ่าน
+`Session` ของ provider
+
+- **pass** — งานทีละอย่างบน worker:
+  - full pass: `hurry` ทุกอย่างที่รอลองใหม่ (full pass ขอ server ทุกอย่าง) → list mailbox → อ่านแต่ละ scope ตามลำดับที่
+    session ให้ ทีละ change set (`more` = อ่าน scope เดิมต่อ). มา `FULL_PASS_EVERY` (5 นาที) หลัง pass ก่อนจบ, เมื่อผู้ใช้ขอ
+    (`Refresh`: Get Mail, ให้ credential), เมื่อทางไป server อาจเปิดอีกครั้ง (`Reconnect`) และเมื่อหยุดพักจบ
+  - request ที่ถึงเวลา (`Due`) ไปก่อนงานถัดไปของ pass (ระหว่าง batch ก็ได้) หรือเป็น pass สั้นของมันเองระหว่าง full pass
+    แล้วกลับไปพักอย่างเดิม; full pass ที่ถูกขอระหว่างทำงานเริ่มเมื่อ pass นี้จบ (เว้นแต่ pass นี้เป็น full pass ที่ยังไม่ list)
+  - change set ที่เอ่ยถึง mailbox ที่ store ไม่รู้จัก (`Unlisted`) → list ใหม่แล้วอ่าน scope นั้นอีกครั้งเดียว; ซ้ำอีก → ข้าม scope
+- **ล้มเหลว** — `ServerError` บอกว่าหยุดอะไร (`stops_all`):
+  - `Refused` / `Garbled` หยุดแค่สิ่งนั้น: scope ข้ามไปและ pass ทำต่อ (`Last::Synced { skipped }`), list ไม่ได้ → pass ล้ม
+    (`Last::Failed`) รอ full pass ถัดไป, call → `Outcome::Refused`
+  - `Unavailable` / `RateLimited` / `SignInRefused` หยุดทุกอย่าง: `Paused` นานขึ้นเท่าตัวทุกครั้งที่ล้มแบบเดียวกันติดกัน
+    (30 s→10 นาที, 2 นาที→30 นาที, 15 นาที→6 ชม.) จนกว่า job หนึ่งจะสำเร็จ; ระหว่างหยุดไม่ทำอะไร — `Refresh` จบได้ทุกแบบ,
+    `Reconnect` จบเฉพาะ `Unavailable`
+  - `NoCredentials` → `SignedOut` รอผู้ใช้ (`Refresh`)
+- **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),
+  `sync(scope, state)` → change set เดียว + `more`, `perform(call)` → ชื่อใหม่, `refetch(refs)`
+- **`run(session, Job) -> Done`** — `List` → `Listing { mailboxes, scopes }`; `Perform(calls)` ส่งทีละ call จนเจอความล้มเหลว
+  ที่หยุดทุกอย่าง (ที่เหลือเป็น `Later` โดยไม่ได้ลอง); การลบที่ถูกปฏิเสธถูกอ่านกลับ (`ReadBack`: refetch + mailbox ตอนนี้ ให้รู้จัก
+  ที่ที่มัน file) — อ่านกลับไม่ได้ → `Later` (ขอลบใหม่ ถูกปฏิเสธอีก แล้วค่อยอ่านกลับ) เมลจึงไม่หายจากที่นี่เงียบ ๆ
+- **`Syncing`** — `wake(store, now)` (request ที่ถึงเวลา แล้ว `Tick`), `handle` (ทำสิ่งที่ step ขอจาก store: `hurry`,
+  `claim` — ว่างก็ `Performed` ทันที, `sync_state`), `finished(store, done, now) -> Turn` (เอาผลเข้า store: `replace_mailboxes`,
+  `apply_changes` — `UnknownRemoteMailbox` คือ `Unlisted`, `answer`; สิ่งที่ store ไม่รับเป็น `Garbled`; request ที่ถึงเวลาระหว่าง
+  job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่) + `refused` (สิ่งที่ server ปฏิเสธพร้อมเหตุผล);
+  `next_wake(store)` เวลาที่ต้องปลุก (request ที่ถึงเวลานับเฉพาะเมื่อ state สนใจ: `heeds_due`)
+- **`demo::DemoServer`** — mail server ใน memory: อ่านเป็น scope เดียว (ทั้ง account), ทุกการเปลี่ยนได้ version ถัดไป,
+  cursor = version ที่อ่านถึง; ส่งเมลที่เปลี่ยนหลัง cursor ทีละ batch (เปลี่ยนก่อนมาก่อน), `vanished` จาก `known` เมื่ออ่านถึงท้าย,
+  cursor ที่ server ไม่เคยให้ → reset. handle เดียวกันเปลี่ยน server แบบที่อุปกรณ์อื่นทำ (`put`, `change`, `delete`, `list`),
+  `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอความล้มเหลว), `calls`
 
 ## เมลบน disk (`ore-store`, `app/disk`)
 
@@ -652,9 +691,9 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 `App::poll` รับผลและเริ่มงานที่หน้าต่างต้องการตอนนี้ (เช่น body ของข้อความที่เพิ่งเปิด) → คืน `true` เฉพาะเมื่อสิ่งที่วาดเปลี่ยน
 - `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ, ผลค้นหาและ excerpt มาครบ)
 
-**ต่อไป (providers):** sync worker นอก UI thread (`rune::task::serve`) → `ChangeSet` → `MailStore::apply_changes` →
-`take_changes` (เมลกับ cursor ใน transaction เดียว) → wake `poll` → view; ทางกลับ `claim` → session ทำ `Call` → `answer`.
-เริ่มงานช้า (network, index) ใน `on_ready` หลัง frame แรกเสมอ
+**sync (ต่อไป: app วาง worker และ timer):** `Syncing::wake` / `finished` บน UI thread (store) → `Job` → worker ของ
+account (`ore_sync::run` ผ่าน `Session`) → `Done` + wake → `finished` (`apply_changes`, `answer`) → `take_changes` (เมลกับ
+cursor ใน transaction เดียว) → view. เริ่มงานช้า (network, index) ใน `on_ready` หลัง frame แรกเสมอ
 
 ## Notices (`app/notices`, `shell/notices`)
 
@@ -688,8 +727,8 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 ## Rules (scripts/arch-check.sh)
 
 1. Rune pin แค่ใน root `Cargo.toml`, rev เดียวกันทุกบรรทัด (รวม `[patch.crates-io]`)
-2. `crates/` ห้าม depend `features/` หรือ `apps/`; feature ห้าม depend feature อื่น, `apps/`, `ore-mime`, `ore-net`
-   หรือ `ore-store`
+2. `crates/` ห้าม depend `features/` หรือ `apps/`; feature ห้าม depend feature อื่น, `apps/`, `ore-mime`, `ore-net`,
+   `ore-store` หรือ `ore-sync`
 3. feature crate ชื่อ `ore-feature-<folder>`
 4. ทุก crate ของ Ore มี `#![forbid(unsafe_code)]` (FFI ในอนาคตแยกเป็น leaf module ที่ allow เฉพาะจุด)
 5. ไฟล์ `.rs` ไม่เกิน 800 บรรทัด (test อยู่ใน `tests.rs` ข้าง ๆ)

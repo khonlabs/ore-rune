@@ -105,15 +105,17 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] สิ่งที่ขอ server (local-first): แสดง = server ⊕ request ⊕ การเปลี่ยนที่รอ; hold 5 s ให้ Undo ไม่ถึง server, undo หลังขอ
   = ขอเปลี่ยนกลับ, รวมเมลที่ขออย่างเดียวกันเป็น call เดียว, ลองใหม่ทีหลัง, ปฏิเสธ = rollback, ชื่อใหม่หลังย้าย, ลบถาวร
   ไม่กลับมาระหว่างรอ; บน disk (schema V7) — ขอใหม่เป็น retry เมื่อเปิด Ore
-- [ ] `MailProvider`/`MailSession` traits
-- [ ] Coordinator ต่อ account (state machine บน service thread): refresh, backfill, hints, offline/backoff
+- [x] `Session` (ore-sync): สิ่งที่ Ore ขอ server ทุกชนิด — mailbox, scope, change set ทีละชุด, ทำ call, อ่านกลับ
+- [x] Coordinator ต่อ account (state machine ล้วน): full pass, request ไปก่อนงานถัดไป, list ใหม่เมื่อเจอ mailbox ที่ไม่รู้จัก,
+  หยุดพักนานขึ้นเท่าตัว, รอ credential; `Syncing` ระหว่าง state machine กับ store; การลบที่ถูกปฏิเสธอ่านกลับ
+- [x] Demo provider (in-memory server) สำหรับ dev/test
+- [ ] App รัน sync: worker ต่อ account, timer, Get Mail, สถานะของ account, body จาก server
 - [ ] Outbox: ส่งครั้งเดียวจริง (exactly-once) ผ่าน session, drafts sync
-- [ ] Demo provider (in-memory server) สำหรับ dev/test
 - [ ] IMAP/SMTP (TLS, STARTTLS, IDLE, CONDSTORE) + preset iCloud
 - [ ] OAuth 2.0 PKCE + credential store ของ OS
 - [ ] Gmail REST (history sync, labels, send-as aliases)
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)
-- [ ] Server search, avatars
+- [ ] Server search, Load Older (backfill), avatars, hints (IDLE/push)
 - [ ] Notifications เมลใหม่ (+ actions: Archive, Mark as Read, Reply) เมื่อ sync นำเมลใหม่มา; Settings › Notifications
 
 ## M7 — Calendar ⬜

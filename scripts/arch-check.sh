@@ -22,8 +22,8 @@ if grep -rn --include=Cargo.toml 'anomalyco/rune' apps crates features >/dev/nul
 fi
 
 # 2. Layers point down: crates/ never depend on features/ or apps/; features/ never on apps/, on
-#    each other, or on the crates that read, fetch and store mail (ore-mime, ore-net, ore-store),
-#    which are the app's to use: a feature sees mail through ore-core alone.
+#    each other, or on the crates that read, fetch, store and sync mail (ore-mime, ore-net,
+#    ore-store, ore-sync), which are the app's to use: a feature sees mail through ore-core alone.
 for manifest in crates/*/Cargo.toml; do
     if grep -nE '^ore-(feature-|desktop)' "$manifest" >/dev/null; then
         fail "$manifest: crates/ may not depend on features/ or apps/"
@@ -33,8 +33,8 @@ for manifest in features/*/Cargo.toml; do
     if grep -nE '^ore-(feature-|desktop)' "$manifest" >/dev/null; then
         fail "$manifest: a feature may not depend on another feature or on apps/"
     fi
-    if grep -nE '^ore-(mime|net|store)\b' "$manifest" >/dev/null; then
-        fail "$manifest: a feature may not depend on ore-mime, ore-net or ore-store; the app does their work"
+    if grep -nE '^ore-(mime|net|store|sync)\b' "$manifest" >/dev/null; then
+        fail "$manifest: a feature may not depend on ore-mime, ore-net, ore-store or ore-sync; the app does their work"
     fi
 done
 
