@@ -145,7 +145,9 @@ ore-rune/
 │   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `google` (client ของ Ore ที่
 │   │                       Google: endpoint + scope; `Google` = การขอ API ใดของ Google ก็ได้: bearer token, คำปฏิเสธ),
 │   │                       `gmail` (`GmailAccount` → `GmailSession` + `GmailTransport` + `GmailWatch` ผ่าน Gmail
-│   │                       API), `graph` (client ของ Ore ที่ Microsoft: endpoint + scope,
+│   │                       API), `calendar` (`CalendarSession`: สิ่งที่ขอ service ของปฏิทินทุกชนิด),
+│   │                       `google_calendar` (`GoogleCalendarSession` ผ่าน Google Calendar API),
+│   │                       `graph` (client ของ Ore ที่ Microsoft: endpoint + scope,
 │   │                       `who` = ใครที่ sign in ตาม Microsoft Graph; `GraphAccount` → `GraphSession` +
 │   │                       `GraphTransport` + `GraphWatch` ผ่าน Microsoft Graph)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
@@ -1394,7 +1396,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 
 domain ของปฏิทินแยกจากเมล (crate ของตัวเอง ใช้ `ore-core` แค่ `AccountId`) เพราะคนละเรื่องกันทั้งข้อมูลและกฎ: ไม่มี UI,
 disk, network หรือนาฬิกา (เวลา "ตอนนี้" เป็น argument เสมอ) feature ใช้ได้ (เหมือน `ore-core`). disk ของปฏิทินอยู่ใน
-`ore-store` (V13, ดูเมลบน disk) ส่วน sync มาใน M7c
+`ore-store` (V13, ดูเมลบน disk) ส่วนสิ่งที่ขอ service อยู่ใน `ore-sync` (ดูปฏิทินบน service)
 
 - **ตัวตน** — `CalendarId` เป็นเลขที่ store ให้ (id ของ service อยู่ใน `Calendar.remote`); `EventId { calendar, event,
   instance }` ใช้ทั้งกับแถวและ occurrence: `event` คือ id ของ event เดี่ยวหรือของ series, `instance` คือที่ที่ series วาง
@@ -1458,6 +1460,44 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ได้ `Change` (`Notice` ให้ app เขียนข้อความ + step พร้อม reversal); `undo` ทิ้งคำขอที่ยังไม่ถูกถามทั้งชุด หรือถ้าส่งไปแล้ว
   และทุก step มี reversal ก็ส่ง reversal (ไม่รอ hold) จาก step หลังสุด: create → delete, update → `reverting`, move → ย้ายกลับ,
   delete → restore (เฉพาะ event เดี่ยวของตัวเอง); การแก้ที่แจ้งแขกทางเมลแล้วไม่มี reversal
+
+## ปฏิทินบน service (`ore_sync::{calendar, google_calendar}`)
+
+- **`CalendarSession`** — สิ่งที่ขอ service ของปฏิทินทุกชนิด (block, รันบน worker ของ account): `calendars(token)` = รายชื่อ
+  ปฏิทิน (`CalendarList`: ทั้งหมดเมื่อไม่มี token, สิ่งที่เปลี่ยนเมื่อมี; token ที่หมดอายุ → อ่านทั้งหมดใหม่เป็น `complete`),
+  `palette()` = สีของปฏิทินและ event, `settings()` = ค่าตั้งของ account, `events(calendar, read, page)` อ่าน event ทีละหน้าตาม
+  `EventRead` (`Between(window)` = ช่วงที่จะแสดงก่อน, `Since(t)` = ทุกอย่างตั้งแต่ t จบด้วย token, `Changes(token)` = สิ่งที่
+  เปลี่ยนหลัง token) ได้ `EventsRead::Page { events, removed, next }` (`Next::Page(token)` หรือ `End { token }`) หรือ `Expired`
+  (token หมดอายุ: อ่านใหม่), และ `perform(call)` ทำ `Call` ของ store หนึ่งคำขอ → `Answer` หรือ `CallError` (`Gone` = ไม่มี
+  แล้ว, `Trouble` = ลองใหม่ทีหลัง, `Server(ServerError)`)
+- **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
+  ข้อความเป็นคำของ "Google Calendar"); 404/410 = `Gone`, 409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
+  - อ่าน — รายชื่อจาก `calendarList` (250 ต่อหน้า, `showDeleted` + `showHidden`: ที่ถูกลบหรือออกจากรายชื่อเป็น `removed`);
+    event ด้วย `singleEvents=false` (series มาเป็น series, instance วางที่นี่) ทีละ 500 ตาม `timeMin`/`timeMax` หรือ `syncToken`;
+    `Between` จบโดยไม่มี token, `Since`/`Changes` ต้องจบด้วย token (ไม่มี = `Garbled`); 410 ของ `Changes` = `Expired`, ของการ
+    อ่านอื่น = ปฏิทินหายจาก Google (`Refused`)
+  - แปล (`mapping`) — event เดี่ยวหรือ series ที่ยกเลิก = `Removed(id)`, instance ที่ยกเลิก = แถวที่ยกเลิก เวลาจาก
+    `originalStartTime`; id, เวลา หรือ `updated` ที่ขาดหรืออ่านไม่ได้ = `Garbled` (ไม่ลบหรือข้ามเงียบ ๆ; store ใช้ `updated`
+    เรียงสำเนา) ส่วนค่า enum ที่ไม่รู้จักเป็นค่าปกติ (kind, การมองเห็น, คำตอบ …); reminder แบบ sms ไม่นับ, ไฟล์แนบต้องมี
+    `fileUrl`
+  - เขียน (`body`) — event ใหม่เป็น body เต็มพร้อม id ของ Ore และขอ Google Meet (`createRequest`) เมื่อ call ยัง Pending;
+    การแก้เป็น patch เฉพาะ field ที่เปลี่ยน (`null` = เอาออก: เวลาเขียน `date`/`dateTime` พร้อม null ของอีกแบบ, สีกลับเป็นของ
+    ปฏิทิน = `colorId: null`, instance ไม่ส่งการซ้ำ); kind พิเศษเขียน property ของมัน (working location บังคับ public +
+    transparent)
+  - ทำคำขอ (`performing`) — ทุกการเขียนส่ง `sendUpdates=all|none` ตาม `notify`, `conferenceDataVersion=1` และ
+    `supportsAttachments=true`:
+    - create — เมื่อ `reached` อ่าน id ของ Ore ก่อน; 409 (id ถูกใช้โดยครั้งที่คำตอบหาย) → อ่าน event นั้น; ที่ถูกลบที่อื่นแล้ว
+      = `Gone`
+    - update — patch ตรง ๆ; การแก้แขกอ่านฉบับล่าสุด → `GuestChanges::applied_to` รายชื่อนั้น → patch พร้อม `If-Match: etag`,
+      412 → ทำใหม่บนฉบับใหม่ (ไม่เกิน 3 ครั้ง แล้ว `Trouble`); รายชื่อไม่ครบ (`attendeesOmitted`) = `Refused`
+    - instance ที่ยังไม่มี id ที่นี่หาจาก `instances?originalStart=…&showDeleted=true` (ไม่เดา id)
+    - respond — patch `attendeesOmitted: true` กับแขกที่เป็นปฏิทินนี้คนเดียว: คำตอบของคนอื่นไม่ถูกเขียนทับ
+    - move — `move?destination=`; เมื่อ `reached` ค้นที่ปลายทางก่อน; คำตอบ = สำเนาที่ปลายทาง + แถวต้นทางเป็น `removed`
+    - split — patch การซ้ำของ series ตามแถวของ call, ลบ instance ที่แก้แยกตั้งแต่จุด split (เป็น `removed`), สร้าง series ที่ต่อ
+    - restore = patch `status: confirmed`; delete: 410 = `Gone`; เปลี่ยนรายชื่อ = patch `calendarList` (`colorRgbFormat=true`)
+  - `testing::GoogleCalendar` (test เท่านั้น) — Google Calendar ใน memory หลัง `Http`: รายชื่อ, event ต่อปฏิทิน, เลขการ
+    เปลี่ยนเป็น sync token (`forget_tokens`), instance ที่ series สร้าง (`<series>_<start>`), patch แบบ merge + etag, move,
+    `page_by`, `fail_next(method, …)`, `lose_next_answer`
 
 ## Feature pattern
 

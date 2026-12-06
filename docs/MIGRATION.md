@@ -260,7 +260,11 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     อ่านไม่ได้, field ที่เพิ่มทีหลังอ่านไฟล์เก่าได้โดยไม่ต้อง migrate
   - อ่านไม่ออก = `Corrupt` ไม่เงียบ (ของเดิม `try?` แล้วได้ค่าว่าง เช่น kind ที่ไม่รับหรือสีหายโดยไม่มีใครรู้)
   - ปฏิทินล้างแล้วอ่านใหม่ได้โดยไม่แตะเมล
-- [ ] Sync + Google Calendar provider
+- [x] Google Calendar API (`ore_sync::google_calendar`, `CalendarSession`) — ต่างจากเดิม:
+  - event ที่อ่านเวลาไม่ออกเป็น `Garbled` (ของเดิมถือว่าถูกลบ: event หายจากที่นี่เงียบ ๆ)
+  - Gmail กับ Google Calendar ใช้ client เดียว (`google::Google`): token, การแลก token เมื่อ 401 และคำปฏิเสธเหมือนกัน
+  - ทดสอบกับ Google Calendar ใน memory ทั้งการอ่านและทุกคำขอ (รวม 412 ซ้ำ, คำตอบที่หาย, instance ที่ยังไม่มี id)
+- [ ] Sync ของปฏิทิน (engine, demo, ต่อกับ app)
 - [ ] Views: day, week, month, year, schedule, mini month, search
 - [ ] Event editor, details, RSVP, find a time, alerts, undo
 - [ ] Invitation card ในเมล

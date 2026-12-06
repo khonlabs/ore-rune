@@ -3014,6 +3014,7 @@ dependencies = [
  "base64 0.22.1",
  "jiff",
  "memchr",
+ "ore-calendar",
  "ore-core",
  "ore-imap",
  "ore-keychain",

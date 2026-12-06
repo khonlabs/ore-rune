@@ -1,0 +1,218 @@
+//! Asking Google Calendar's API (`calendar/v3`) on an account's behalf, through what every Google
+//! API shares ([`Google`]). Calendars' ids hold `@` and `#`, and events' ids may, so every id goes
+//! into a path escaped.
+//!
+//! Besides the refusals every Google API gives, three answers say something of what was asked:
+//! nothing there (404, or 410 for an event deleted or a sync token run out), an id already taken
+//! by an event made (409), and an event changed since the version a change was made on (412).
+
+use std::sync::Arc;
+
+use ore_calendar::InstanceStart;
+use ore_core::ServerError;
+use ore_net::{Http, Method, Request, Response};
+use ore_oauth::AccessTokens;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use super::resources::{CalendarListEntry, CalendarListPage, Colors, Event, EventsPage, SettingsPage};
+use crate::calendar::EventRead;
+use crate::google::{self, Google, Service, query, segment};
+
+/// Google Calendar, as what goes wrong asking it is told.
+static CALENDAR: Service =
+    Service { name: "Google Calendar", reaches: "calendars", allows: "see and change this account’s calendars" };
+
+/// Where Google Calendar's API answers.
+const HOST: &str = "https://www.googleapis.com/calendar/v3";
+
+/// The most events a page of a calendar's holds: enough that a year of a busy calendar takes a
+/// few pages, little enough that a page comes quickly.
+const EVENTS_PER_PAGE: &str = "500";
+
+/// The most calendars a page of the account's list holds: as many as Google Calendar gives.
+const CALENDARS_PER_PAGE: &str = "250";
+
+/// How Google Calendar answered a request about something it may not have.
+#[derive(Debug)]
+pub(super) enum Reply<T> {
+    Done(T),
+    /// It has nothing there: never had, deleted it, or the sync token named has run out.
+    Gone,
+    /// An event made under an id already taken, or changed on a version since replaced.
+    Conflict,
+}
+
+/// The way to an account's calendars on Google Calendar. Each clone asks with the same access
+/// token.
+#[derive(Clone)]
+pub(crate) struct Api {
+    google: Google,
+}
+
+impl Api {
+    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>) -> Self {
+        Self { google: Google::new(http, tokens, &CALENDAR) }
+    }
+
+    /// A page of the account's calendar list: what changed since `token`, or all of it for none.
+    /// Calendars taken out of the list and hidden ones are listed too, saying so.
+    pub fn calendar_list(
+        &self,
+        token: Option<&str>,
+        page: Option<&str>,
+    ) -> Result<Reply<CalendarListPage>, ServerError> {
+        let mut pairs = vec![("maxResults", CALENDARS_PER_PAGE), ("showDeleted", "true"), ("showHidden", "true")];
+        pairs.extend(token.map(|token| ("syncToken", token)));
+        pairs.extend(page.map(|page| ("pageToken", page)));
+        self.reply(Request::get(format!("{HOST}/users/me/calendarList{}", query(&pairs))))
+    }
+
+    pub fn colors(&self) -> Result<Colors, ServerError> {
+        match self.reply(Request::get(format!("{HOST}/colors")))? {
+            Reply::Done(colors) => Ok(colors),
+            Reply::Gone | Reply::Conflict => Err(ServerError::Garbled("Google Calendar has no colours.".to_owned())),
+        }
+    }
+
+    pub fn settings(&self, page: Option<&str>) -> Result<SettingsPage, ServerError> {
+        let mut pairs = vec![("maxResults", CALENDARS_PER_PAGE)];
+        pairs.extend(page.map(|page| ("pageToken", page)));
+        match self.reply(Request::get(format!("{HOST}/users/me/settings{}", query(&pairs))))? {
+            Reply::Done(settings) => Ok(settings),
+            Reply::Gone | Reply::Conflict => Err(ServerError::Garbled("Google Calendar has no settings.".to_owned())),
+        }
+    }
+
+    /// A page of `calendar`'s events by `read`. Series come whole, with the instances changed or
+    /// cancelled on their own beside them; a read of what changed lists what was deleted too.
+    pub fn events(
+        &self,
+        calendar: &str,
+        read: &EventRead,
+        page: Option<&str>,
+    ) -> Result<Reply<EventsPage>, ServerError> {
+        let bounds: Vec<(&str, String)> = match read {
+            EventRead::Between(window) => {
+                vec![("timeMin", window.start.to_string()), ("timeMax", window.end.to_string())]
+            }
+            EventRead::Since(since) => vec![("timeMin", since.to_string())],
+            EventRead::Changes(token) => vec![("syncToken", token.clone())],
+        };
+        let mut pairs = vec![("maxResults", EVENTS_PER_PAGE)];
+        pairs.extend(bounds.iter().map(|(name, value)| (*name, value.as_str())));
+        pairs.extend(page.map(|page| ("pageToken", page)));
+        self.reply(Request::get(format!("{}{}", events(calendar), query(&pairs))))
+    }
+
+    /// The event `id` on `calendar`, cancelled when it was deleted not long ago.
+    pub fn event(&self, calendar: &str, id: &str) -> Result<Reply<Event>, ServerError> {
+        self.reply(Request::get(format!("{}/{}", events(calendar), segment(id))))
+    }
+
+    /// The instance of the series `series` on `calendar` that the series puts at `start`, whether
+    /// it changed on its own or not, cancelled or not; none when the series puts none there.
+    pub fn instance(&self, calendar: &str, series: &str, start: InstanceStart) -> Result<Option<Event>, ServerError> {
+        let original = match start {
+            InstanceStart::Day(day) => day.to_string(),
+            InstanceStart::At(at) => at.to_string(),
+        };
+        let pairs = [("originalStart", original.as_str()), ("showDeleted", "true")];
+        let url = format!("{}/{}/instances{}", events(calendar), segment(series), query(&pairs));
+        match self.reply::<EventsPage>(Request::get(url))? {
+            Reply::Done(page) => Ok(page.items.into_iter().next()),
+            Reply::Gone | Reply::Conflict => Ok(None),
+        }
+    }
+
+    /// Makes the event `body` on `calendar`, telling its guests when `notify`.
+    pub fn insert(&self, calendar: &str, body: &Value, notify: bool) -> Result<Reply<Event>, ServerError> {
+        let url = format!("{}{}", events(calendar), query(&changing(notify)));
+        self.reply(json(Request::post(url), body))
+    }
+
+    /// Changes the event `id` on `calendar` by `body`, telling its guests when `notify`; with
+    /// `version`, only if nobody changed it since.
+    pub fn patch(
+        &self,
+        calendar: &str,
+        id: &str,
+        body: &Value,
+        notify: bool,
+        version: Option<&str>,
+    ) -> Result<Reply<Event>, ServerError> {
+        let url = format!("{}/{}{}", events(calendar), segment(id), query(&changing(notify)));
+        let mut request = json(Request::new(Method::Patch, url), body);
+        if let Some(version) = version {
+            request = request.header("If-Match", version);
+        }
+        self.reply(request)
+    }
+
+    /// Deletes the event `id` on `calendar`, telling its guests when `notify`.
+    pub fn delete(&self, calendar: &str, id: &str, notify: bool) -> Result<Reply<()>, ServerError> {
+        let url = format!("{}/{}{}", events(calendar), segment(id), query(&[("sendUpdates", send_updates(notify))]));
+        self.status(&self.google.send(Request::new(Method::Delete, url))?)
+    }
+
+    /// Moves the event `id` from `calendar` to `destination`, which then organizes it.
+    pub fn move_to(
+        &self,
+        calendar: &str,
+        id: &str,
+        destination: &str,
+        notify: bool,
+    ) -> Result<Reply<Event>, ServerError> {
+        let pairs = [("destination", destination), ("sendUpdates", send_updates(notify))];
+        let url = format!("{}/{}/move{}", events(calendar), segment(id), query(&pairs));
+        self.reply(Request::post(url))
+    }
+
+    /// Changes how `calendar` shows in the account's list by `body`.
+    pub fn patch_calendar(&self, calendar: &str, body: &Value) -> Result<Reply<CalendarListEntry>, ServerError> {
+        let url = format!("{HOST}/users/me/calendarList/{}{}", segment(calendar), query(&[("colorRgbFormat", "true")]));
+        self.reply(json(Request::new(Method::Patch, url), body))
+    }
+
+    /// What Google Calendar answered `request`, read as `T`.
+    fn reply<T: DeserializeOwned>(&self, request: Request) -> Result<Reply<T>, ServerError> {
+        let response = self.google.send(request)?;
+        Ok(match self.status(&response)? {
+            Reply::Done(()) => Reply::Done(google::read(&CALENDAR, &response.body)?),
+            Reply::Gone => Reply::Gone,
+            Reply::Conflict => Reply::Conflict,
+        })
+    }
+
+    /// What `response`'s status says; any other refusal, its error.
+    fn status(&self, response: &Response) -> Result<Reply<()>, ServerError> {
+        match response.status {
+            200..=299 => Ok(Reply::Done(())),
+            404 | 410 => Ok(Reply::Gone),
+            409 | 412 => Ok(Reply::Conflict),
+            status => Err(self.google.refusal(status, &response.body)),
+        }
+    }
+}
+
+/// Where `calendar`'s events are.
+fn events(calendar: &str) -> String {
+    format!("{HOST}/calendars/{}/events", segment(calendar))
+}
+
+/// What every request that makes or changes an event asks: whether its guests are told, that calls
+/// are asked for and kept (`conferenceDataVersion`), and attached files kept.
+fn changing(notify: bool) -> [(&'static str, &'static str); 3] {
+    [("sendUpdates", send_updates(notify)), ("conferenceDataVersion", "1"), ("supportsAttachments", "true")]
+}
+
+fn send_updates(notify: bool) -> &'static str {
+    if notify { "all" } else { "none" }
+}
+
+fn json(request: Request, body: &Value) -> Request {
+    request.body("application/json; charset=UTF-8", body.to_string().into_bytes())
+}
+
+#[cfg(test)]
+mod tests;

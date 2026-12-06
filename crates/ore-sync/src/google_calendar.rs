@@ -1,0 +1,144 @@
+//! Google Calendar, through its API: the calendar session of a Google account, which people sign
+//! in to with the client Ore is at Google ([`crate::google::client`]), as they do to Gmail.
+//!
+//! The account's calendar list is read whole the first time, and then what changed in it since, by
+//! the token the last read ended with ([`api`]). Each calendar's events are read a page at a time:
+//! series whole, with the instances changed or cancelled on their own beside them, which is how the
+//! calendar keeps them ([`mapping`]). A read of what changed lists what was deleted too, and one
+//! whose token has run out says so, for the calendar to be read whole again. Changes made here are
+//! carried out one call at a time ([`performing`]), each written as only what it changes
+//! ([`body`]).
+
+mod api;
+mod body;
+mod mapping;
+mod performing;
+mod resources;
+#[cfg(test)]
+pub(crate) mod testing;
+
+use std::sync::Arc;
+
+use ore_calendar::request::Answer;
+use ore_calendar::store::{CalendarList, Call};
+use ore_calendar::{Calendar, Palette, Settings};
+use ore_core::ServerError;
+use ore_net::Http;
+use ore_oauth::AccessTokens;
+
+use crate::calendar::{CalendarSession, CallError, EventRead, EventsRead, Next};
+use api::{Api, Reply};
+use mapping::Mapped;
+
+/// A session with a Google account's calendars. Making one does no work: it asks Google Calendar
+/// with its first call.
+pub struct GoogleCalendarSession {
+    api: Api,
+}
+
+impl GoogleCalendarSession {
+    /// The session whose requests go through `http` with the access tokens `tokens` hands out: the
+    /// same as the account's Gmail sessions.
+    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>) -> Self {
+        Self { api: Api::new(http, tokens) }
+    }
+
+    /// The account's calendar list since `token`, or all of it for none; none when Google Calendar
+    /// no longer takes `token`.
+    fn list(&self, token: Option<&str>) -> Result<Option<CalendarList>, ServerError> {
+        let mut list = CalendarList { complete: token.is_none(), ..CalendarList::default() };
+        let mut page = None;
+        loop {
+            let read = match self.api.calendar_list(token, page.as_deref())? {
+                Reply::Done(read) => read,
+                Reply::Gone if token.is_some() => return Ok(None),
+                Reply::Gone | Reply::Conflict => {
+                    return Err(ServerError::Garbled("Google Calendar has no calendar list.".to_owned()));
+                }
+            };
+            for entry in read.items {
+                if entry.deleted {
+                    list.removed.push(entry.id);
+                } else {
+                    list.calendars.push(mapping::calendar(entry));
+                }
+            }
+            match read.next_page_token {
+                Some(next) => page = Some(next),
+                None => {
+                    list.token = read.next_sync_token;
+                    return Ok(Some(list));
+                }
+            }
+        }
+    }
+}
+
+impl CalendarSession for GoogleCalendarSession {
+    fn calendars(&mut self, token: Option<&str>) -> Result<CalendarList, ServerError> {
+        match self.list(token)? {
+            Some(list) => Ok(list),
+            // The token ran out: the list is read whole again.
+            None => {
+                self.list(None)?.ok_or_else(|| ServerError::Garbled("Google Calendar has no calendar list.".to_owned()))
+            }
+        }
+    }
+
+    fn palette(&mut self) -> Result<Palette, ServerError> {
+        Ok(mapping::palette(self.api.colors()?))
+    }
+
+    fn settings(&mut self) -> Result<Settings, ServerError> {
+        let mut items = Vec::new();
+        let mut page = None;
+        loop {
+            let read = self.api.settings(page.as_deref())?;
+            items.extend(read.items);
+            match read.next_page_token {
+                Some(next) => page = Some(next),
+                None => return Ok(mapping::settings(&items)),
+            }
+        }
+    }
+
+    fn events(&mut self, calendar: &Calendar, read: &EventRead, page: Option<&str>) -> Result<EventsRead, ServerError> {
+        let listed = match self.api.events(&calendar.remote, read, page)? {
+            Reply::Done(listed) => listed,
+            Reply::Gone if matches!(read, EventRead::Changes(_)) => return Ok(EventsRead::Expired),
+            Reply::Gone | Reply::Conflict => {
+                return Err(ServerError::Refused(format!(
+                    "Google Calendar no longer has the calendar “{}”.",
+                    calendar.title()
+                )));
+            }
+        };
+        let (mut events, mut removed) = (Vec::new(), Vec::new());
+        for event in listed.items {
+            match mapping::event(calendar.id, event)? {
+                Mapped::Event(event) => events.push(*event),
+                Mapped::Removed(id) => removed.push(id),
+            }
+        }
+        let next = match (listed.next_page_token, read) {
+            (Some(next), _) => Next::Page(next),
+            (None, EventRead::Between(_)) => Next::End { token: None },
+            (None, EventRead::Since(_) | EventRead::Changes(_)) => match listed.next_sync_token {
+                Some(token) => Next::End { token: Some(token) },
+                None => {
+                    return Err(ServerError::Garbled(
+                        "Google Calendar ended a read without saying where the next one starts.".to_owned(),
+                    ));
+                }
+            },
+        };
+        Ok(EventsRead::Page { events, removed, next })
+    }
+
+    fn perform(&mut self, call: &Call) -> Result<Answer, CallError> {
+        performing::perform(&self.api, call)
+    }
+}
+
+#[cfg(test)]
+mod tests;

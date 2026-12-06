@@ -157,6 +157,11 @@ pub(crate) fn query(pairs: &[(&str, &str)]) -> String {
     if pairs.is_empty() { String::new() } else { format!("?{}", pairs.join("&")) }
 }
 
+/// `segment` of a path, escaped: an id Google gives may hold `@`, `#` or `/`.
+pub(crate) fn segment(segment: &str) -> String {
+    utf8_percent_encode(segment, UNRESERVED).to_string()
+}
+
 /// What a request comes to where asking it again does no more than asking once: one that may have
 /// been done is asked again later, the API being unavailable for now.
 pub(crate) fn asked_again(error: SendError) -> ServerError {
