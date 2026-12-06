@@ -43,7 +43,8 @@ ore-rune/
 │           │               ด้วยรหัสกับ server หรือบนหน้าของ service ใน browser (`web`: `OnWeb`, `Browser`), เก็บรหัสหรือ
 │           │               refresh token เมื่อถูกรับ แล้วเพิ่ม account หรือให้ account ที่ sign in ใหม่ sync อีกครั้ง
 │           ├── app/outside สิ่งที่ Ore ใช้นอกหน้าต่าง (preferences, server, keychain, sign in, เว็บ, logo, folder): ของผู้ใช้
-│           │               หรือใน memory; client ของ Ore ที่ Google จาก `ORE_GOOGLE_CLIENT_ID` / `_SECRET`
+│           │               หรือใน memory; client ของ Ore ที่ Google และ Microsoft (`Clients`) จาก
+│           │               `ORE_GOOGLE_CLIENT_ID` / `_SECRET` และ `ORE_MICROSOFT_CLIENT_ID`
 │           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
 │           ├── app/notify  เมลใหม่ใน notifications ของระบบ (rune-notify) บน worker: post, ปุ่ม, เก็บคืน, ขออนุญาต (`consent`)
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
@@ -121,7 +122,7 @@ ore-rune/
 │   │                       จาก thread อื่น)
 │   ├── ore-oauth/          sign in ด้วย OAuth 2.0 สำหรับ native app: หน้า sign in ใน browser (`Authorization`, `Pkce`),
 │   │                       browser กลับมาที่เครื่องนี้ (`Loopback`), แลก token (`exchange` / `refresh` / `revoke`),
-│   │                       การ sign in หนึ่งครั้งตั้งแต่ต้นจนได้ refresh token (`SignIn` → `SignedIn`),
+│   │                       การ sign in หนึ่งครั้งตั้งแต่ต้นจนได้ refresh token (`SignIn` → `Granted` → `SignedIn`),
 │   │                       `AccessTokens` (access token ที่ request ของ account ใช้)
 │   ├── ore-smtp/           SMTP client บน connection ใดก็ได้: อ่าน reply, EHLO, STARTTLS, sign in (AUTH PLAIN/LOGIN),
 │   │                       ส่งทีละข้อความ (MAIL/RCPT/DATA)
@@ -134,7 +135,8 @@ ore-rune/
 │   │                       `Watch` + `Stop` (รอ server บอกเองว่าอะไรเปลี่ยน; `imap::ImapWatch`: IDLE บน Inbox),
 │   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `gmail` (client ของ Ore ที่
 │   │                       Google: endpoint + scope; `GmailAccount` → `GmailSession` + `GmailTransport` +
-│   │                       `GmailWatch` ผ่าน Gmail API)
+│   │                       `GmailWatch` ผ่าน Gmail API), `graph` (client ของ Ore ที่ Microsoft: endpoint + scope,
+│   │                       `who` = ใครที่ sign in ตาม Microsoft Graph)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
 │                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`)
 └── scripts/arch-check.sh   guardrails
@@ -772,11 +774,13 @@ KWallet) ผ่าน keyring-core กับ store ของแต่ละ plat
 
 ## Sign in ผ่านเว็บ (`ore-oauth`)
 
-account ของ Google (และต่อไป Microsoft) sign in บนหน้าของ service เองใน browser ของผู้ใช้ตาม OAuth 2.0 สำหรับ native app
+account ของ Google และ Microsoft sign in บนหน้าของ service เองใน browser ของผู้ใช้ตาม OAuth 2.0 สำหรับ native app
 (RFC 8252): Ore ไม่เคยเห็นรหัสผ่าน, refresh token คือ secret ของ account ใน keychain (ดูรหัสผ่าน)
 
 - **`Client`** — endpoint ของ service (`authorize`, `token`, `revoke`), client id ของ Ore, scope; `secret` เฉพาะที่ service
-  ขอ (desktop client ของ Google: ทุกสำเนาของ Ore มีมัน จึงไม่ใช่ความลับ — สิ่งที่พิสูจน์ว่า Ore ตัวที่ขอคือตัวที่แลกคือ PKCE)
+  ขอ (desktop client ของ Google: ทุกสำเนาของ Ore มีมัน จึงไม่ใช่ความลับ — สิ่งที่พิสูจน์ว่า Ore ตัวที่ขอคือตัวที่แลกคือ PKCE);
+  Microsoft (`ore_sync::graph::client`) เป็น public client: ไม่มี secret และไม่มี endpoint ให้ revoke, authority `common`
+  (account ส่วนตัวและของที่ทำงาน), scope `openid offline_access User.Read Mail.ReadWrite Mail.Send`
 - **`Authorization`** — หน้า sign in: `client_id`, `redirect_uri`, `response_type=code`, scope, `code_challenge` (S256 ของ `Pkce`
   verifier 32 byte สุ่ม), `state` (32 byte สุ่ม), `login_hint` เมื่อรู้ address; `code(query)`: `error=access_denied` →
   `Declined`, error อื่น → `Refused(เหตุผล)`, state ไม่ตรง → `Mismatched`, ไม่มี code → `Refused`
@@ -791,8 +795,10 @@ account ของ Google (และต่อไป Microsoft) sign in บนห�
   `SignInRefused` (ต้อง sign in ใหม่), 429 → `RateLimited`, 5xx / `temporarily_unavailable` / ไม่มีคำตอบ → `Unavailable`,
   อื่น ๆ (`invalid_client`) → `Refused`; `revoke` ส่ง token ใน body (ไม่อยู่ใน address/log), 400 = จบไปแล้ว
 - **`SignIn`** — หนึ่งการ sign in: `begin(client, hint)` เปิด `Loopback` และสร้าง `Authorization`, `page()` = หน้าที่ให้ browser
-  เปิด, `stopper()`, `finish(http)` รอผู้ใช้กลับมา แลก code แล้วคืน `SignedIn { email, name, refresh }`; ไม่มี refresh token →
-  `NoRefreshToken`, ไม่บอกว่าใคร sign in → `Refused`; คำตอบที่ถูกปฏิเสธหรือปลอม (state ไม่ตรง) ไม่แลกอะไร
+  เปิด, `stopper()`, `finish(http)` รอผู้ใช้กลับมา แลก code แล้วคืน `Granted { refresh, access, identity }`; ไม่มี refresh
+  token → `NoRefreshToken`; คำตอบที่ถูกปฏิเสธหรือปลอม (state ไม่ตรง) ไม่แลกอะไร. `Granted::signed_in(identity)` =
+  `SignedIn { email, name, refresh }` ตามคนที่ app ยืนยันว่า sign in (ไม่มี address → `Refused`): ID token ของ Google หรือ
+  `/me` ของ Graph ด้วย access token ที่ได้ — `preferred_username` ใน ID token ของ Microsoft อาจไม่ใช่ address ของ mailbox
 - **`AccessTokens`** — ถือ access token ไว้จนเหลือ 1 นาที แล้วแลกใหม่ด้วย refresh token ที่อ่านจาก `Keep` (keychain) ตอนนั้น;
   `Mutex`: ทุก thread ของ account (worker, การส่ง) รอการแลกครั้งเดียวกัน; `rejected(token)` (service ตอบ 401) → ไม่แจก
   อีก; refresh token ที่ถูกปฏิเสธถาวรจำไว้คู่กับตัวมัน: ทุก request fail ทันทีโดยไม่ถามซ้ำจนมีตัวใหม่ใน keychain (sign in
@@ -1248,12 +1254,13 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   `@` ก่อน, SMTP ลองที่อยู่เต็มก่อน); `Trial::renewing(account)` ลอง server ที่ account ใช้อยู่ด้วย username ที่มันรับแล้ว;
   `Trial::account(id, servers)` = account ใหม่พร้อม username ที่ server รับ; `why_not(NotSignedIn)` = ประโยคที่บอกว่า server
   ไหนไม่รับเพราะอะไร (iCloud: เตือนเรื่อง app-specific password); `MailStore::fresh_account_id(random)` = id สุ่ม 63 bit ที่ไม่ซ้ำ
-- **domain ของเว็บ (`adding::web`)** — `Service::Google` (`Service::of(provider)`: Gmail), `Service::account(id, email, name)`
-  = account ใหม่ (Gmail, `Organization::Labels`, ชื่อจาก service ไม่มีก็ใช้ชื่อหน้า `@`); `already_in(store, email)` = account
+- **domain ของเว็บ (`adding::web`)** — `Service::Google | Microsoft` (`Service::of(provider)`: Gmail, Microsoft),
+  `Service::account(id, email, name)` = account ใหม่ (Gmail + `Organization::Labels` หรือ Microsoft + `Folders`, ชื่อจาก
+  service ไม่มีก็ใช้ชื่อหน้า `@`); `already_in(store, email)` = account
   ที่มีอยู่แล้ว (รู้ได้หลัง sign in เท่านั้น เพราะ service เป็นคนบอกว่าใคร); `Renewal { service, account, email }` + `mismatch`
   (sign in เป็น account อื่น → ประโยคบอกให้ใช้ account ของมันเอง); `WebSignIn::Add(Service) | Renew(Renewal)` (`service`,
   `hint` = address ของ account ที่ sign in ใหม่, `mismatch`); `Offer::Password(Kind) | Web(Service)`, `Offer::ALL` = iCloud
-  Mail, Gmail, Other Mail Server
+  Mail, Gmail, Outlook, Other Mail Server
 - **sign in (`ore_sync::sign_in`)** — IMAP ก่อนแล้ว SMTP, แต่ละ server ลองทีละ username: ถูกปฏิเสธ → username ถัดไป,
   อย่างอื่น (ไปไม่ถึง, คำตอบที่ไม่เข้าใจ) → จบเลยเพราะ username อื่นไม่ช่วย; connection ที่ sign in แล้ว LOGOUT/QUIT อย่างสุภาพ
   — worker ของ account ต่อเอง
@@ -1261,8 +1268,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   `Renew { account, trial }` | `SignInAgain(Renewal)`), ช่องที่กรอก และ `phase` (`Entering(Option<Said>)` | `SigningIn` |
   `InBrowser(Browser)`, `Browser` = `Opening` | `Opened(page)` | `Unopened { page, why }`); `step(&mut Sheet, Event) ->
   Effect`: `Add`/`Renew`/`Pick`/`Secure`/`Edited`/`Submitted`/`PageOpened`/`Cancel`/`SignedIn` → `None` |
-  `SignIn(Attempt)` | `StopSigningIn`; `Attempt::Password { trial, password, renewing }` | `Web(WebSignIn)`. Gmail ไม่ถามอะไร:
-  ปุ่ม Sign In with Google… → `InBrowser(Opening)`, browser เปิดหน้าแล้ว → ลิงก์ Open Google’s Page Again, เปิดไม่ได้ →
+  `SignIn(Attempt)` | `StopSigningIn`; `Attempt::Password { trial, password, renewing }` | `Web(WebSignIn)`. Gmail และ
+  Outlook ไม่ถามอะไร: ปุ่ม Sign In with Google…/Microsoft… → `InBrowser(Opening)`, browser เปิดหน้าแล้ว → ลิงก์ Open
+  Google’s/Microsoft’s Page Again, เปิดไม่ได้ →
   callout บอกเหตุผล + ลิงก์ให้เปิดเอง; ระหว่างรอ ตัวเลือกชนิดอื่นถูกปิด; `offers(host)` ตัด service ที่ host sign in ไม่ได้
   (`AccountsHost::signs_in_on`) ออกจากทั้ง sheet และ welcome. Sign In/Save หรือ Return อ่าน form (`Form::read` ผ่าน `adding::read`) ก่อน step: ไม่ผ่าน →
   `Said::Field(problem)` ใต้ช่องนั้น, ผ่าน → `SigningIn` (ช่องรอ, Cancel = เลิกรอ); server ไม่รับ → `Said::Servers(why)` เหนือปุ่ม;
@@ -1286,8 +1294,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - ไม่ผ่าน → ประโยคจาก `why_not` (หรือเก็บรหัสไม่ได้) ไปที่ sheet เฉพาะเมื่อ sheet รอผลนั้น
 - **app บนหน้าของ service (`app/signing_in/web`)** — `Outside.on_web: Arc<dyn OnWeb>`: `offers(service)` และ
   `sign_in(service, hint, ready)` ที่ block บน worker — ส่ง `Page { address, stop }` ให้ `ready` ก่อนรอผู้ใช้; `Browser` ใช้
-  `ore_oauth::SignIn` กับ client ที่ได้จาก `ORE_GOOGLE_CLIENT_ID` (+ `ORE_GOOGLE_CLIENT_SECRET` ถ้า Google ให้) ตอนเริ่ม หรือ
-  ตอน build (ไม่มี → ไม่ offer Gmail); `Nowhere` (demo, scene) offer แต่ sign in แล้วบอกว่า run นี้ไม่ไปถึง service. worker ส่ง
+  `ore_oauth::SignIn` กับ client ของ service ใน `Clients` (`ORE_GOOGLE_CLIENT_ID` + `ORE_GOOGLE_CLIENT_SECRET` ถ้า Google ให้,
+  `ORE_MICROSOFT_CLIENT_ID`) ตอนเริ่ม หรือตอน build (ไม่มี → ไม่ offer service นั้น) แล้วถามว่าใคร sign in: Google ตาม ID
+  token, Microsoft ตาม `graph::who`; `Nowhere` (demo, scene) offer แต่ sign in แล้วบอกว่า run นี้ไม่ไปถึง service. worker ส่ง
   `Report::Page` แล้ว `Report::Signed`; หน้าของ ticket ที่ sheet รอ → `tx.open_url_then` แล้ว `accounts::page_opened`
   (callback เช็ก ticket อีกครั้ง), `Stop` เก็บไว้ให้ Cancel; หน้าของ sign in ที่ถูก Cancel แล้ว → หยุดทันที. การหยุดต่อไปยัง
   loopback บนเครื่อง จึงทำบน worker. renew: เช็ก `mismatch` ก่อนเขียน keychain (sign in เป็นคนอื่นไม่ทับของ account นี้);

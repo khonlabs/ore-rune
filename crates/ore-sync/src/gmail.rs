@@ -2,13 +2,14 @@
 //! and the session and transport of an account kept there.
 //!
 //! The account is read whole, as one scope: Gmail numbers every change it keeps a history of, and
-//! the cursor holds how far Ore has read it ([`reading`]). Each label is a mailbox, and a message is
-//! in each it carries ([`labels`]); a change puts labels on and takes them off ([`changing`]).
+//! the cursor holds how far Ore has read it ([`reading`]). Each label is a mailbox, and a message
+//! is in each it carries ([`labels`]); a change puts labels on and takes them off ([`changing`]).
 //! Gmail keeps drafts and sends mail itself, filing what it sends in Sent, from the addresses it
-//! lets the account send as ([`senders`]). A search is Gmail's own ([`searching`]). Every request carries the account's access token ([`api`]), and those for
-//! many messages go in batches ([`batch`]). Gmail says what changes only through Google's
-//! messaging service, which a desktop app has no way to hear: the account's watch asks Gmail how
-//! far its history has come instead, every so often ([`watching`]).
+//! lets the account send as ([`senders`]). A search is Gmail's own ([`searching`]). Every request
+//! carries the account's access token ([`api`]), and those for many messages go in batches
+//! ([`batch`]). Gmail says what changes only through Google's messaging service, which a desktop
+//! app has no way to hear: the account's watch asks Gmail how far its history has come instead,
+//! every so often ([`watching`]).
 
 mod api;
 mod batch;

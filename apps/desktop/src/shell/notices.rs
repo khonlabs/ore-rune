@@ -1,7 +1,7 @@
 //! The notices over the foot of the window ([`Notices`](crate::app::Notices)), centred below the
 //! content beside the composers in the corner: what a change did and a message being sent, with
-//! Undo, and what went wrong, each with a close button. The newest sits lowest. Their time stands still while the pointer
-//! rests on them.
+//! Undo, and what went wrong, each with a close button. The newest sits lowest. Their time stands
+//! still while the pointer rests on them.
 
 use ore_feature_composer as composer;
 use ore_ui::{Scheme, space};

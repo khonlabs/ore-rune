@@ -159,6 +159,12 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   แล้วเพิ่ม account (มีอยู่แล้ว → บอกและลืม token); Sign In Required ของ account Gmail เสนอ address ของมันก่อน และไม่รับ
   การ sign in เป็น account อื่น; client id เป็น configuration (`ORE_GOOGLE_CLIENT_ID`) ไม่มี → ไม่ offer Gmail — ต่างจากเดิม:
   Swift ใช้ redirect scheme ของ iOS/macOS client, ที่นี่ใช้ loopback ที่ทำงานเหมือนกันทุก platform
+- [x] Add Account › Outlook: เหมือน Gmail บนหน้าของ Microsoft (Sign In with Microsoft…); ใครที่ sign in อ่านจาก `/me` ของ
+  Microsoft Graph (address ของ mailbox, ไม่มีก็ใช้ชื่อ sign in) แทน `preferred_username` ใน ID token ที่อาจไม่ใช่ address;
+  client id เป็น configuration (`ORE_MICROSOFT_CLIENT_ID`) ไม่มี → ไม่ offer Outlook. app registration ใน Microsoft Entra:
+  public client (ไม่มี secret), account ทุกชนิด (authority `common`), redirect URI `http://127.0.0.1` ใต้ Mobile and desktop
+  applications (ตรงกับ host ที่ Ore ฟัง; Microsoft ไม่ดู port ของ loopback ที่ Ore เปิดตอน sign in), delegated permission `User.Read`,
+  `Mail.ReadWrite`, `Mail.Send`, `offline_access` — account ที่เพิ่มแล้วยังอยู่ที่นี่อย่างเดียวจนถึง Microsoft Graph ด้านล่าง
 - [x] Gmail REST (history sync, labels, send-as aliases)
   - [x] session และ transport ของ Gmail (`ore_sync::gmail`, test กับ Gmail ใน memory): ทุก request มี access token (401 →
     แลกใหม่แล้วขออีกครั้ง), request หลายฉบับรวมเป็น batch ทีละ 20 (ฉบับที่ถูกจำกัดอัตราหรือล้มชั่วคราวขอเดี่ยวอีกครั้ง);

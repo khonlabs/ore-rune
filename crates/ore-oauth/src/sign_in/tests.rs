@@ -36,21 +36,23 @@ fn sign_in(
     token_server: &Server,
     pairs: &'static [(&'static str, &'static str)],
     forged: bool,
-) -> Result<SignedIn, SignInError> {
+) -> Result<Granted, SignInError> {
     let sign_in = SignIn::begin(client(), Some("nok@ore.example")).unwrap();
     let page = sign_in.page().to_owned();
     assert!(page.starts_with("https://accounts.example/authorize?") && page.contains("login_hint=nok%40ore.example"));
     let browser = thread::spawn(move || come_back(&page, pairs, forged));
-    let signed_in = sign_in.finish(token_server);
+    let granted = sign_in.finish(token_server);
     browser.join().unwrap();
-    signed_in
+    granted
 }
 
 #[test]
 fn a_sign_in_comes_back_with_who_signed_in_and_their_refresh_token() {
     let server =
         Server::answering(vec![answer(200, &granted(r#"{"email":"nok@ore.example","name":"Nok"}"#, Some("1//0g")))]);
-    let signed_in = sign_in(&server, &[("code", "4/0Ab")], false).unwrap();
+    let granted = sign_in(&server, &[("code", "4/0Ab")], false).unwrap();
+    assert_eq!((granted.refresh.expose(), granted.access.expose()), ("1//0g", "ya29.a"));
+    let signed_in = granted.clone().signed_in(granted.identity).unwrap();
     assert_eq!(
         signed_in,
         SignedIn { email: "nok@ore.example".to_owned(), name: Some("Nok".to_owned()), refresh: Secret::new("1//0g") }
@@ -65,7 +67,8 @@ fn a_sign_in_that_cant_keep_the_account_signed_in_or_say_whose_it_is_fails() {
     let server = Server::answering(vec![answer(200, &granted(r#"{"email":"nok@ore.example"}"#, None))]);
     assert_eq!(sign_in(&server, &[("code", "4/0Ab")], false), Err(SignInError::NoRefreshToken));
     let server = Server::answering(vec![answer(200, &granted(r#"{"sub":"1"}"#, Some("1//0g")))]);
-    assert!(matches!(sign_in(&server, &[("code", "4/0Ab")], false), Err(SignInError::Refused(_))));
+    let granted = sign_in(&server, &[("code", "4/0Ab")], false).unwrap();
+    assert!(matches!(granted.clone().signed_in(granted.identity), Err(SignInError::Refused(_))));
 }
 
 #[test]

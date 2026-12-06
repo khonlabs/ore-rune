@@ -1,17 +1,38 @@
 //! One sign-in on a service's page, from opening the way back to Ore to the account's refresh
 //! token: [`SignIn::begin`] gives the page to send the person to, [`SignIn::finish`] waits for them
-//! to come back from it.
+//! to come back from it. Who signed in is the service's to say: its ID token says it, or its own
+//! API when asked with the access token handed out ([`Granted::signed_in`]).
 
 use ore_core::Secret;
 use ore_net::Http;
 
-use crate::{Authorization, Client, Loopback, SignInError, Stopper, exchange};
+use crate::{Authorization, Client, Identity, Loopback, SignInError, Stopper, exchange};
 
 /// A sign-in under way: the page, and the way back to Ore waiting for the person.
 pub struct SignIn {
     client: Client,
     authorization: Authorization,
     loopback: Loopback,
+}
+
+/// What the service granted the person who signed in: what keeps the account signed in, an access
+/// token to ask its API with now, and who its ID token says signed in, where it says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Granted {
+    pub refresh: Secret,
+    pub access: Secret,
+    pub identity: Identity,
+}
+
+impl Granted {
+    /// The sign-in of whoever `identity` says signed in: the ID token's word, or the service API's.
+    /// Fails when it names no address.
+    pub fn signed_in(self, identity: Identity) -> Result<SignedIn, SignInError> {
+        let Some(email) = identity.email else {
+            return Err(SignInError::Refused("The service didn’t say which account signed in.".to_owned()));
+        };
+        Ok(SignedIn { email, name: identity.name, refresh: self.refresh })
+    }
 }
 
 /// What a sign-in came to: who signed in, and what keeps the account signed in.
@@ -41,17 +62,14 @@ impl SignIn {
         self.loopback.stopper()
     }
 
-    /// Waits for the person to come back from the page, and trades the code it sent back: who
-    /// signed in, and the account's refresh token.
-    pub fn finish(self, http: &dyn Http) -> Result<SignedIn, SignInError> {
+    /// Waits for the person to come back from the page, and trades the code it sent back for what
+    /// the service grants: the account's refresh token, above all.
+    pub fn finish(self, http: &dyn Http) -> Result<Granted, SignInError> {
         let answer = self.loopback.wait()?;
         let code = self.authorization.code(&answer)?;
         let tokens = exchange(http, &self.client, &self.authorization, &code)?;
         let refresh = tokens.refresh.ok_or(SignInError::NoRefreshToken)?;
-        let Some(email) = tokens.identity.email else {
-            return Err(SignInError::Refused("The service didn’t say which account signed in.".to_owned()));
-        };
-        Ok(SignedIn { email, name: tokens.identity.name, refresh })
+        Ok(Granted { refresh, access: tokens.access, identity: tokens.identity })
     }
 }
 

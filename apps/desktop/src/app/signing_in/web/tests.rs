@@ -215,13 +215,41 @@ fn a_run_that_reaches_no_service_offers_gmail_and_says_so_on_signing_in() {
 }
 
 #[test]
-fn a_copy_given_no_client_at_google_offers_no_gmail() {
-    let browser = Browser::new(None, Arc::new(Offline));
-    assert!(!browser.offers(Service::Google));
-    let refused = browser.sign_in(Service::Google, None, &mut |_| panic!("no page"));
-    assert_eq!(refused, Err("This copy of Ore wasn’t given a way to sign in to Google.".to_owned()));
+fn a_copy_given_no_client_at_a_service_doesnt_offer_it() {
+    let browser = Browser::new(Clients::default(), Arc::new(Offline));
+    assert!(!browser.offers(Service::Google) && !browser.offers(Service::Microsoft));
+    let refused = browser.sign_in(Service::Microsoft, None, &mut |_| panic!("no page"));
+    assert_eq!(refused, Err("This copy of Ore wasn’t given a way to sign in to Microsoft.".to_owned()));
 
     let (mut rt, _) = ore(MailStore::new(), Arc::new(browser), Arc::new(Watched::default()));
     rt.frame(1.0 / 60.0);
-    assert!(!shown(&rt, "welcome-add-gmail") && shown(&rt, "welcome-add-icloud"));
+    assert!(!shown(&rt, "welcome-add-gmail") && !shown(&rt, "welcome-add-outlook"));
+    assert!(shown(&rt, "welcome-add-icloud"));
+}
+
+/// Graph saying who signed in to Microsoft, as `/me` answers.
+struct Graph;
+
+impl Http for Graph {
+    fn send(&self, request: &Request) -> Result<Response, FetchError> {
+        assert!(request.url.starts_with("https://graph.microsoft.com/v1.0/me?"), "{}", request.url);
+        let body =
+            r#"{"displayName":"Nok","mail":"nok@chaiyo.example","userPrincipalName":"nok@chaiyo.onmicrosoft.com"}"#;
+        Ok(Response { status: 200, content_type: Some("application/json".to_owned()), body: body.into() })
+    }
+}
+
+#[test]
+fn who_signed_in_is_googles_id_token_or_graphs_word_on_a_microsoft_account() {
+    let named = |email: &str| ore_oauth::Identity { email: Some(email.to_owned()), name: None };
+    let granted = Granted {
+        refresh: Secret::new("refresh"),
+        access: Secret::new("access"),
+        identity: named("nok@chaiyo.onmicrosoft.com"),
+    };
+    let google = signed_in(Service::Google, &Offline, granted.clone()).unwrap();
+    assert_eq!(google.email, "nok@chaiyo.onmicrosoft.com", "Google isn't asked again");
+    let microsoft = signed_in(Service::Microsoft, &Graph, granted).unwrap();
+    assert_eq!((microsoft.email.as_str(), microsoft.name.as_deref()), ("nok@chaiyo.example", Some("Nok")));
+    assert_eq!(microsoft.refresh, Secret::new("refresh"));
 }

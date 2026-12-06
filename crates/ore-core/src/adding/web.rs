@@ -11,12 +11,15 @@ use super::{Kind, local_part};
 pub enum Service {
     /// Gmail and Google Workspace.
     Google,
+    /// Outlook.com and Microsoft 365.
+    Microsoft,
 }
 
 impl Service {
     pub fn name(self) -> &'static str {
         match self {
             Self::Google => "Google",
+            Self::Microsoft => "Microsoft",
         }
     }
 
@@ -25,7 +28,8 @@ impl Service {
     pub fn of(provider: &Provider) -> Option<Self> {
         match provider {
             Provider::Gmail => Some(Self::Google),
-            Provider::Demo | Provider::Icloud(_) | Provider::Imap(_) | Provider::Microsoft => None,
+            Provider::Microsoft => Some(Self::Microsoft),
+            Provider::Demo | Provider::Icloud(_) | Provider::Imap(_) => None,
         }
     }
 
@@ -36,6 +40,7 @@ impl Service {
         let name = name.unwrap_or_else(|| local_part(email).to_owned());
         match self {
             Self::Google => Account::new(id, Provider::Gmail, email, name).with_organization(Organization::Labels),
+            Self::Microsoft => Account::new(id, Provider::Microsoft, email, name),
         }
     }
 }
@@ -122,13 +127,19 @@ pub enum Offer {
 
 impl Offer {
     /// Everything offered, in the order the person is offered it.
-    pub const ALL: [Self; 3] = [Self::Password(Kind::Icloud), Self::Web(Service::Google), Self::Password(Kind::Imap)];
+    pub const ALL: [Self; 4] = [
+        Self::Password(Kind::Icloud),
+        Self::Web(Service::Google),
+        Self::Web(Service::Microsoft),
+        Self::Password(Kind::Imap),
+    ];
 
     /// What the person knows it by: a service's mail, rather than the service.
     pub fn name(self) -> &'static str {
         match self {
             Self::Password(kind) => kind.name(),
             Self::Web(Service::Google) => "Gmail",
+            Self::Web(Service::Microsoft) => "Outlook",
         }
     }
 }

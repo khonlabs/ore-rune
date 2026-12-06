@@ -29,6 +29,9 @@ impl Scheme {
         let mut kit = Kit::from_palette(PaletteSeed { bg: srgb(page), fg: srgb(ink), accent: signal });
         // A popover closes on Escape wherever focus is, as a Mac's does.
         kit.popover_escape = true;
+        // A segmented control with room for all its labels shows them whole, giving a long one
+        // more of the width than its neighbours, rather than cutting it to an equal share.
+        kit.segments_fit_labels = true;
         Self { kit, signal, logo_ground: srgb(0xFFFFFF) }
     }
 }

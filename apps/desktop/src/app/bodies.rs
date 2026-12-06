@@ -1,13 +1,13 @@
 //! The bodies the reader shows, as it shows them: each message's [`Document`] and its pictures.
 //!
 //! A body is read from the disk when its message is shown; one that isn't there downloads from its
-//! server ([`App::body_missing`](super::App::body_missing)), and when its server can't give it,
-//! the reader says why until the person tries again or it is no longer shown. One up to
-//! [`READ_AT_ONCE`] long is turned into its document on the frame it arrives, about a
-//! millisecond's work; a longer one on a worker, so no body holds up a frame. Pictures decode on Rune's image workers, within
-//! [`PICTURE_LIMITS`]. Those on the web are fetched only once the person allows them for their
-//! message, [`FETCHED_AT_ONCE`] at a time. What the reader stops showing is let go, except for the
-//! last [`KEPT`] messages shown, so going back to one of them is instant.
+//! server ([`App::body_missing`](super::App::body_missing)), and when its server can't give it, the
+//! reader says why until the person tries again or it is no longer shown. One up to
+//! [`READ_AT_ONCE`] long is turned into its document on the frame it arrives, about a millisecond's
+//! work; a longer one on a worker, so no body holds up a frame. Pictures decode on Rune's image
+//! workers, within [`PICTURE_LIMITS`]. Those on the web are fetched only once the person allows
+//! them for their message, [`FETCHED_AT_ONCE`] at a time. What the reader stops showing is let go,
+//! except for the last [`KEPT`] messages shown, so going back to one of them is instant.
 //!
 //! A message's body never changes once it is in the store (mail is sent once), so each one is
 //! read only once while it is kept.

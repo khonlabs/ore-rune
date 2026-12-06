@@ -59,6 +59,7 @@ pub(crate) fn key(offer: Offer) -> &'static str {
     match offer {
         Offer::Password(Kind::Icloud) => "welcome-add-icloud",
         Offer::Web(Service::Google) => "welcome-add-gmail",
+        Offer::Web(Service::Microsoft) => "welcome-add-outlook",
         Offer::Password(Kind::Imap) => "welcome-add-imap",
     }
 }

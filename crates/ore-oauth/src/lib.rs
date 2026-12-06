@@ -27,5 +27,5 @@ pub use authorization::{Authorization, SignInError};
 pub use client::Client;
 pub use loopback::{Loopback, Stopper};
 pub use pkce::Pkce;
-pub use sign_in::{SignIn, SignedIn};
+pub use sign_in::{Granted, SignIn, SignedIn};
 pub use tokens::{Identity, Tokens, exchange, refresh, revoke};

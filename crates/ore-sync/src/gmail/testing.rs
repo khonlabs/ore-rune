@@ -1,8 +1,9 @@
 //! (Tests only.) Gmail in memory, behind [`Http`]: what Gmail sessions and transports are tried
 //! against, with Google's token server beside it. It keeps labels, messages (each its source, the
 //! labels it carries, its conversation and when it came), the history of what changed, drafts and
-//! the addresses the account sends as, and answers the API's requests, and batches of them, as Gmail does, as far as Ore asks
-//! ([`routes`]). What tests do to it stands for mail arriving and other devices.
+//! the addresses the account sends as, and answers the API's requests, and batches of them, as
+//! Gmail does, as far as Ore asks ([`routes`]). What tests do to it stands for mail arriving and
+//! other devices.
 
 mod finding;
 mod routes;

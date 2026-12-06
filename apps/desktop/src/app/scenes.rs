@@ -307,6 +307,11 @@ pub(crate) const SCENES: &[Scene] = &[
         let page = "https://accounts.google.com/o/oauth2/v2/auth".to_owned();
         accounts::page_opened(s, page, Ok(()));
     }),
+    // Add Account on Outlook: the person signs in on Microsoft's page.
+    ("add-account-outlook", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        accounts::add(s, Offer::Web(Service::Microsoft));
+    }),
     // Sign In Required for the work account, whose sign-in Google took back.
     ("sign-in-required", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);

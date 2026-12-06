@@ -3,12 +3,12 @@
 //! provider gives its own ([`imap`] with [`smtp`], [`gmail`], the [`demo`] server). A connection that
 //! signs in with a password reads it from the system's credential store ([`Credentials`]) each
 //! time, and an account is signed in to before it is added, or its password kept ([`sign_in`]);
-//! people sign in to Gmail on Google's page, with the client Ore is there, and its refresh token is
-//! kept in the same store ([`RefreshToken`]). An
+//! people sign in to Gmail on Google's page and to Outlook on Microsoft's ([`graph`]), with the
+//! client Ore is at each, and the refresh token is kept in the same store ([`RefreshToken`]). An
 //! account's worker holds its session and does one [`Job`] at a time ([`run`]). Beside it, a
-//! [`Watch`] waits for the server to say what changes, unasked. [`Syncing`] stands
-//! between the account's state machine ([`ore_core::sync`]) and the store: what each job takes from
-//! the store, and what its result does to it.
+//! [`Watch`] waits for the server to say what changes, unasked. [`Syncing`] stands between the
+//! account's state machine ([`ore_core::sync`]) and the store: what each job takes from the store,
+//! and what its result does to it.
 //!
 //! Nothing here touches the disk, the screen or the clock: the app runs the workers and the timers.
 
@@ -17,6 +17,7 @@
 mod credentials;
 pub mod demo;
 pub mod gmail;
+pub mod graph;
 pub mod imap;
 mod job;
 mod session;

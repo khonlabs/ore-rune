@@ -108,7 +108,8 @@ impl Flow {
     }
 
     /// The paragraph written so far, without blank lines at either end or whitespace after it, its
-    /// web addresses made links; `None` when nothing in it shows. A link or style open now carries on into the next paragraph.
+    /// web addresses made links; `None` when nothing in it shows. A link or style open now carries
+    /// on into the next paragraph.
     pub fn take(&mut self) -> Option<Text> {
         let style = self.style;
         self.restyle(Style::default());

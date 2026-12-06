@@ -45,7 +45,9 @@ pub(crate) fn view<H: AccountsHost>(form: &Form, offers: &[Offer], k: &Kit, laye
 fn adding<H: AccountsHost>(form: &Form, offer: Offer, offers: &[Offer], k: &Kit) -> El {
     let picked = offers.iter().position(|&each| each == offer);
     let names: Vec<&str> = offers.iter().map(|offer| offer.name()).collect();
-    let mut kinds = SegmentedControl::new(&names, picked).label("Kind of account").width(None).on_pick(
+    // As wide as the body, in points, so a long name takes the room it needs from shorter ones.
+    let across = WIDTH - 2.0 * widgets::dialog_inset(k);
+    let mut kinds = SegmentedControl::new(&names, picked).label("Kind of account").width(Some(across)).on_pick(
         |host: &mut H, picked, _: &mut Tx| {
             if let Some(&offer) = crate::offers(host).get(picked) {
                 act(host, Event::Pick(offer));
@@ -278,9 +280,9 @@ fn footer<H: AccountsHost>(form: &Form, k: &Kit) -> El {
             .key("account-sheet-signing-in")
     });
     let yes = match (form.service(), form.purpose()) {
-        (Some(Service::Google), _) => "Sign In with Google…",
-        (None, Purpose::Renew { .. }) => "Save",
-        (None, _) => "Sign In",
+        (Some(service), _) => format!("Sign In with {}…", service.name()),
+        (None, Purpose::Renew { .. }) => "Save".to_owned(),
+        (None, _) => "Sign In".to_owned(),
     };
     let mut submit_button = Button::new(yes).variant(ButtonVariant::Submit).on_press(|host: &mut H| submit(host));
     if !form.can_submit() {

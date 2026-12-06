@@ -14,6 +14,19 @@ fn a_google_account_files_with_labels_and_is_named_as_google_says() {
 }
 
 #[test]
+fn a_microsoft_account_files_in_folders_and_signs_in_again_on_microsofts_page() {
+    let account = Service::Microsoft.account(AccountId(9), "nok@outlook.com", Some("Nok Chaiyo"));
+    assert_eq!((account.provider.clone(), account.organization), (Provider::Microsoft, Organization::Folders));
+    assert_eq!(account.display_name, "Nok Chaiyo");
+    assert_eq!(Service::of(&account.provider), Some(Service::Microsoft));
+    let renewal = Renewal::of(&account).unwrap();
+    assert_eq!(
+        renewal.mismatch("ploy@outlook.com").as_deref(),
+        Some("You signed in to Microsoft as ploy@outlook.com. Sign in as nok@outlook.com to keep its mail in step.")
+    );
+}
+
+#[test]
 fn an_account_ore_has_already_isnt_added_twice() {
     let store = fixture::demo();
     let email = &store.accounts()[0].email.to_uppercase();
@@ -47,7 +60,7 @@ fn a_sign_in_that_renews_offers_the_accounts_address_and_takes_no_other() {
 }
 
 #[test]
-fn gmail_is_offered_between_icloud_and_other_servers() {
-    assert_eq!(Offer::ALL.map(Offer::name), ["iCloud Mail", "Gmail", "Other Mail Server"]);
+fn gmail_and_outlook_are_offered_between_icloud_and_other_servers() {
+    assert_eq!(Offer::ALL.map(Offer::name), ["iCloud Mail", "Gmail", "Outlook", "Other Mail Server"]);
     assert_eq!(Offer::default(), Offer::Password(Kind::Icloud));
 }

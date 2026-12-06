@@ -1,10 +1,11 @@
 //! Keys that work anywhere in the window, after the focused control has passed on them. The
-//! window's own ([`WINDOW`], [`VIEW`], [`LIST`]): c or ⌘N writes a new message, ⇧⌘N gets new
-//! mail, / or ⌘F searches, ⌘Z takes back the last change, ⌘, opens Settings, ⌘+ (or ⌘=) and ⌘- set what messages say
-//! larger and smaller and ⌘0 back as written, j and k (or ↓ and ↑) move through the list, ⇧↓ and
-//! ⇧↑ choose the rows they pass over and ⌘A every row. Then the reader's, on the chosen messages:
-//! e archives, ⌫ moves to Trash, r or ⌘R replies, ; opens up the whole conversation (see
-//! [`reader::on_key`]). ⇧⌘B shows and hides the sidebar whatever else is going on.
+//! window's own ([`WINDOW`], [`VIEW`], [`LIST`]): c or ⌘N writes a new message, ⇧⌘N gets new mail,
+//! / or ⌘F searches, ⌘Z takes back the last change, ⌘, opens Settings, ⌘+ (or ⌘=) and ⌘- set what
+//! messages say larger and smaller and ⌘0 back as written, j and k (or ↓ and ↑) move through the
+//! list, ⇧↓ and ⇧↑ choose the rows they pass over and ⌘A every row. Then the reader's, on the
+//! chosen messages: e archives, ⌫ moves to Trash, r or ⌘R replies, ; opens up the whole
+//! conversation (see [`reader::on_key`]). ⇧⌘B shows and hides the sidebar whatever else is going
+//! on.
 //!
 //! Single keys act only while the person keeps them on and nothing takes typing; Settings lists
 //! every key from the same tables ([`shortcuts`]), and the menu bar offers what they do

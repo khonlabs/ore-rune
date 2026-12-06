@@ -11,7 +11,8 @@ struct Host {
     store: MailStore,
     sheet: Sheet,
     /// Whether people can sign in on Google's page.
-    google: bool,
+    /// The services whose pages Ore can sign in on.
+    on_web: Vec<Service>,
     /// The sign-ins asked for, in turn.
     attempts: Vec<Attempt>,
     /// How many times waiting for one was stopped.
@@ -32,9 +33,7 @@ impl AccountsHost for Host {
     }
 
     fn signs_in_on(&self, service: Service) -> bool {
-        match service {
-            Service::Google => self.google,
-        }
+        self.on_web.contains(&service)
     }
 
     fn sign_in(&mut self, attempt: Attempt) {
@@ -55,8 +54,8 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
 }
 
 fn window(store: MailStore) -> Runtime<Host> {
-    let host =
-        Host { theme: Theme::ore(), store, sheet: Sheet::default(), google: true, attempts: Vec::new(), stopped: 0 };
+    let on_web = vec![Service::Google, Service::Microsoft];
+    let host = Host { theme: Theme::ore(), store, sheet: Sheet::default(), on_web, attempts: Vec::new(), stopped: 0 };
     let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
@@ -278,11 +277,24 @@ fn a_page_the_browser_didnt_open_is_offered_to_the_person() {
 }
 
 #[test]
-fn gmail_is_offered_only_where_ore_can_sign_in_to_google() {
+fn outlook_signs_in_on_microsofts_page() {
     let mut rt = window(MailStore::new());
-    rt.update(|host, _| host.google = false);
+    click(&mut rt, "welcome-add-outlook");
+    assert!(shows(&rt, "Sign in on Microsoft’s own page, in your browser") && shows(&rt, "Sign In with Microsoft…"));
+    click(&mut rt, "account-sheet-submit");
+    assert_eq!(rt.state.attempts, [Attempt::Web(WebSignIn::Add(Service::Microsoft))]);
+}
+
+#[test]
+fn a_service_is_offered_only_where_ore_can_sign_in_to_it() {
+    let mut rt = window(MailStore::new());
+    rt.update(|host, _| host.on_web.retain(|&service| service == Service::Microsoft));
     settle(&mut rt);
     assert!(!shown(&rt, "welcome-add-gmail") && !shows(&rt, "Gmail"));
+    assert!(shown(&rt, "welcome-add-outlook"));
+    rt.update(|host, _| host.on_web.clear());
+    settle(&mut rt);
+    assert!(!shown(&rt, "welcome-add-outlook") && !shows(&rt, "Outlook"));
     click(&mut rt, "welcome-add-icloud");
     let segments = rt.elements().into_iter().filter(|e| !e.exiting && e.role == "radio").count();
     assert_eq!(segments, Kind::ALL.len());

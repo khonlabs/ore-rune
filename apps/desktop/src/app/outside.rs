@@ -5,12 +5,14 @@
 //! demo, the scenes, tests) keeps its preferences, passwords and notifications in memory, for the
 //! run alone, reaches no server but the demo's, and draws its logos itself.
 //!
-//! The client Ore is at Google is configuration, not code: `ORE_GOOGLE_CLIENT_ID` and, for a client
-//! Google gave a secret, `ORE_GOOGLE_CLIENT_SECRET`, as Ore was built or as it starts, the latter
-//! first. A copy given none doesn't offer Gmail, and keeps any Gmail account it has here alone.
+//! The clients Ore is at Google and Microsoft are configuration, not code: `ORE_GOOGLE_CLIENT_ID`
+//! and, for a client Google gave a secret, `ORE_GOOGLE_CLIENT_SECRET`; `ORE_MICROSOFT_CLIENT_ID`;
+//! each as Ore starts, else as it was built. A copy given none at a service doesn't offer it, and
+//! keeps any account it has there here alone.
 
 use std::sync::Arc;
 
+use ore_core::adding::Service;
 use ore_keychain::{Keychain, MemoryKeychain, SystemKeychain};
 use ore_net::{Fetch, Web};
 use ore_oauth::Client;
@@ -42,13 +44,13 @@ impl Outside {
     /// before it is needed.
     pub(crate) fn own(web: Arc<Web>, folders: Option<Folders>) -> Self {
         let keychain: Arc<dyn Keychain> = Arc::new(SystemKeychain::new(format!("{APP_ID}.accounts")));
-        let google = google();
+        let clients = Clients::configured();
         Self {
             prefs: Prefs::open(APP_ID),
-            servers: Box::new(Providers::reaching(keychain.clone(), google.clone(), web.clone())),
+            servers: Box::new(Providers::reaching(keychain.clone(), clients.google.clone(), web.clone())),
             keychain,
             sign_in: Arc::new(Network),
-            on_web: Arc::new(Browser::new(google, web.clone())),
+            on_web: Arc::new(Browser::new(clients, web.clone())),
             logos: Arc::new(WebLogos::new(web.clone())),
             web,
             folders,
@@ -73,11 +75,32 @@ impl Outside {
     }
 }
 
-/// The client Ore is at Google, as this copy was configured; none when it wasn't.
-fn google() -> Option<Client> {
-    let id = configured("ORE_GOOGLE_CLIENT_ID", option_env!("ORE_GOOGLE_CLIENT_ID"))?;
-    let secret = configured("ORE_GOOGLE_CLIENT_SECRET", option_env!("ORE_GOOGLE_CLIENT_SECRET"));
-    Some(ore_sync::gmail::client(id, secret))
+/// The clients this copy of Ore is at the services people sign in to; none at one it wasn't given.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Clients {
+    pub(crate) google: Option<Client>,
+    pub(crate) microsoft: Option<Client>,
+}
+
+impl Clients {
+    /// As this copy was configured: see the module's description.
+    fn configured() -> Self {
+        let google = configured("ORE_GOOGLE_CLIENT_ID", option_env!("ORE_GOOGLE_CLIENT_ID")).map(|id| {
+            let secret = configured("ORE_GOOGLE_CLIENT_SECRET", option_env!("ORE_GOOGLE_CLIENT_SECRET"));
+            ore_sync::gmail::client(id, secret)
+        });
+        let microsoft =
+            configured("ORE_MICROSOFT_CLIENT_ID", option_env!("ORE_MICROSOFT_CLIENT_ID")).map(ore_sync::graph::client);
+        Self { google, microsoft }
+    }
+
+    /// The client Ore is at `service`; none when this copy was given none.
+    pub(crate) fn of(&self, service: Service) -> Option<&Client> {
+        match service {
+            Service::Google => self.google.as_ref(),
+            Service::Microsoft => self.microsoft.as_ref(),
+        }
+    }
 }
 
 /// The value of the environment variable `name` as Ore starts, else as it was `built`; none when
