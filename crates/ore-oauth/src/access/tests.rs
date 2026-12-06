@@ -107,3 +107,29 @@ fn an_account_with_nothing_kept_has_no_credentials() {
     assert_eq!(tokens.token(), Err(ServerError::NoCredentials));
     assert!(server.asked().is_empty());
 }
+
+#[test]
+fn a_token_not_allowed_is_let_go_once_the_person_signed_in_again() {
+    let first = answer(200, r#"{"access_token":"a1"}"#);
+    let store = Store::holding("r1");
+    let (tokens, server, _) = tokens(Server::answering(vec![first]), &store);
+    let token = tokens.token().unwrap();
+    assert!(!tokens.renewed_since(&token), "nothing changed: the refusal stands");
+    assert_eq!(tokens.token(), Ok(token.clone()));
+
+    store.replace(&Secret::new("r2")).unwrap();
+    server.will_answer(answer(200, r#"{"access_token":"a2"}"#));
+    assert!(tokens.renewed_since(&token));
+    assert_eq!(tokens.token(), Ok(Secret::new("a2")), "traded for the new sign-in");
+    assert!(tokens.renewed_since(&token), "an old token: the next request carries another");
+    assert_eq!(server.asked().len(), 2);
+}
+
+#[test]
+fn a_token_traded_for_a_refresh_token_handed_out_in_its_place_is_from_that() {
+    let store = Store::holding("r1");
+    let rotated = answer(200, r#"{"access_token":"a1","refresh_token":"r2"}"#);
+    let (tokens, _, _) = tokens(Server::answering(vec![rotated]), &store);
+    let token = tokens.token().unwrap();
+    assert!(!tokens.renewed_since(&token), "the person didn't sign in again");
+}

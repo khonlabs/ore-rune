@@ -1,8 +1,15 @@
 //! Google, for Gmail and Google Calendar alike: the client Ore is at Google, which people sign in
-//! with ([`client`]), and what asking any of its APIs on an account's behalf comes to. Every request carries the account's access token; one the API turns down as
-//! no longer good is traded for a new one and the request asked once more. Google says why it
-//! turns a request down in one JSON format for all its APIs, which is put in the store's terms
-//! ([`ServerError`]) in the words of the API asked ([`Service`]).
+//! with ([`client`]), and what asking any of its APIs on an account's behalf comes to. Every
+//! request carries the account's access token; one the API turns down as no longer good, or as not
+//! allowing what was asked when the person has signed in again since, is traded for a new one and
+//! the request asked once more. Google says why it turns a request down in one JSON format for all
+//! its APIs, which is put in the store's terms ([`ServerError`]) in the words of the API asked
+//! ([`Service`]).
+//!
+//! People choose what of all Ore asks they allow when they sign in. An account signed in before
+//! Ore asked for something, or without allowing it, is turned down asking for it: what can't work
+//! without it waits for the person to sign in again, and allow it ([`ServerError::SignInRefused`]);
+//! what only adds to it, like the calendar's settings, goes without.
 //!
 //! A request whose answer never came may have been done: asked again, most requests do nothing
 //! more, and their failure is the API unavailable for now ([`Google::send`]). A request that does
@@ -25,9 +32,19 @@ const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN: &str = "https://oauth2.googleapis.com/token";
 /// Where Google ends a grant.
 const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
-/// What Ore asks Google to let it do: say who signed in, and by what name, and read, send and
-/// file their mail. Mail deleted from Gmail goes to its Trash, which Gmail empties itself.
-const SCOPES: [&str; 4] = ["openid", "email", "profile", "https://www.googleapis.com/auth/gmail.modify"];
+/// What Ore asks Google to let it do: say who signed in, and by what name; read, send and file
+/// their mail (mail deleted from Gmail goes to its Trash, which Gmail empties itself); see and
+/// change the events on their calendars, and which calendars are in their list and how they show;
+/// and see their calendar settings.
+const SCOPES: [&str; 7] = [
+    "openid",
+    "email",
+    "profile",
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/calendar.calendarlist",
+    "https://www.googleapis.com/auth/calendar.settings.readonly",
+];
 
 /// What a query's values keep as they are: what an address never needs escaped (RFC 3986 §2.3).
 const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
@@ -80,19 +97,33 @@ impl Google {
         self.ask(request).map_err(asked_again)
     }
 
-    /// `request` sent with the account's access token. One the API turns down (it ran out early,
-    /// or was taken back) is traded for a new one, and the request sent once more.
+    /// `request` sent with the account's access token. One the API turns down in a way a new one
+    /// may not be is traded for a new one, and the request sent once more ([`Self::outgrown`]).
     pub fn ask(&self, mut request: Request) -> Result<Response, SendError> {
         let token = self.tokens.token().map_err(SendError::TurnedBack)?;
         let authorization = request.headers.len();
         request.headers.push(("Authorization", bearer(&token)));
         let response = self.http.send(&request).map_err(|error| self.unanswered(error))?;
-        if response.status != 401 {
+        if !self.outgrown(&token, &response) {
             return Ok(response);
         }
-        self.tokens.rejected(&token);
         request.headers[authorization].1 = bearer(&self.tokens.token().map_err(SendError::TurnedBack)?);
         self.http.send(&request).map_err(|error| self.unanswered(error))
+    }
+
+    /// Whether `response` turned `token` down in a way a new one may not be, which is let go: as
+    /// no longer good (it ran out early, or was taken back), or as not allowing what was asked
+    /// when the person has signed in again since, perhaps allowing it. A request turned down
+    /// wasn't done, so sending it once more does it at most once.
+    fn outgrown(&self, token: &Secret, response: &Response) -> bool {
+        match response.status {
+            401 => {
+                self.tokens.rejected(token);
+                true
+            }
+            403 => is_not_allowed(&response.body) && self.tokens.renewed_since(token),
+            _ => false,
+        }
     }
 
     /// What `response` brought: what the API said when it did as asked, none when it has nothing
@@ -111,7 +142,6 @@ impl Google {
         let said = reasons(body);
         let message = said.as_ref().map(|said| said.message.trim()).filter(|message| !message.is_empty());
         let why = |otherwise: String| message.map_or(otherwise, str::to_owned);
-        let not_allowed = said.as_ref().is_some_and(|said| said.has_any(&NOT_ALLOWED));
         match status {
             401 => ServerError::SignInRefused(format!(
                 "Google no longer lets Ore reach this account’s {}.",
@@ -121,7 +151,7 @@ impl Google {
                 ServerError::RateLimited(format!("{name} asked Ore to slow down for a while."))
             }
             // The person didn't allow Ore all it asked for when they signed in.
-            403 if not_allowed => ServerError::SignInRefused(format!(
+            403 if is_not_allowed(body) => ServerError::SignInRefused(format!(
                 "Google didn’t let Ore {}: sign in again, and allow it.",
                 self.service.allows
             )),
@@ -169,6 +199,12 @@ pub(crate) fn asked_again(error: SendError) -> ServerError {
         SendError::TurnedBack(error) => error,
         SendError::Uncertain(why) => ServerError::Unavailable(why),
     }
+}
+
+/// Whether Google turned a request down, by what its `body` says, as one the person didn't allow
+/// Ore when they signed in.
+pub(crate) fn is_not_allowed(body: &[u8]) -> bool {
+    reasons(body).is_some_and(|said| said.has_any(&NOT_ALLOWED))
 }
 
 /// Whether Google turned a request down with `status` and `body` for an account asking too much

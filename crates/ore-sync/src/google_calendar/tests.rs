@@ -1,6 +1,7 @@
 use jiff::Timestamp;
 use ore_calendar::{AccessRole, CalendarId, Event, EventId, EventTime, Status, Window};
 use ore_core::AccountId;
+use ore_net::Method;
 use serde_json::json;
 
 use super::testing::{GoogleCalendar, session};
@@ -81,6 +82,24 @@ fn colours_and_settings_come_whole() {
         session.settings().unwrap(),
         Settings { default_event_minutes: 45, reminds_answered_only: false, adds_calls: true }
     );
+}
+
+#[test]
+fn calendars_not_allowed_wait_for_sign_in_and_settings_not_allowed_are_gone_without() {
+    let denied = r#"{"error":{"code":403,"message":"Request had insufficient authentication scopes.",
+        "details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#;
+    let google = GoogleCalendar::new();
+    let mut session = session(&google);
+    google.fail_next(Method::Get, 403, denied);
+    let refused = session.calendars(None).unwrap_err();
+    let allow = "Google didn’t let Ore see and change this account’s calendars: sign in again, and allow it.";
+    assert_eq!(refused, ServerError::SignInRefused(allow.to_owned()));
+    assert!(refused.stops_all());
+
+    google.fail_next(Method::Get, 403, denied);
+    let refused = session.settings().unwrap_err();
+    assert_eq!(refused, ServerError::Refused("Google didn’t let Ore see this account’s calendar settings.".to_owned()));
+    assert!(!refused.stops_all(), "the calendar goes on without them");
 }
 
 #[test]

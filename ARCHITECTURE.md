@@ -505,7 +505,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   ที่ไม่บอกอะไร (ไม่มี IDLE): ทุก watch จบ `Unsupported` ทันที
 - **`gmail::GmailSession`** — account บน Gmail ผ่าน Gmail API (`GmailAccount::new(http, tokens, address)` → `session()` +
   `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน) ขอผ่าน `google::Google` ที่ Gmail กับ Google Calendar ใช้ร่วมกัน:
-  ทุก request มี bearer token, 401 → `AccessTokens::rejected` แล้วขออีกครั้ง; 404 = ไม่มี (ให้ผู้เรียกตีความ), 401 และ 403
+  ทุก request มี bearer token, 401 → `AccessTokens::rejected` แล้วขออีกครั้ง; 403 ที่ไม่อนุญาต (ด้านล่าง) ขออีกครั้งด้วย token ใหม่
+  เฉพาะเมื่อผู้ใช้ sign in ใหม่หลังได้ token นั้นมา (`AccessTokens::renewed_since`: refresh token ที่เก็บตอนนี้ไม่ใช่ตัวที่แลก
+  token นั้นมา — token เดิมของการ sign in ก่อนหน้าไม่มีสิ่งที่เพิ่งอนุญาต); คำขอที่ถูกปฏิเสธไม่ได้ทำ ขออีกครั้งจึงทำอย่างมาก
+  ครั้งเดียว; 404 = ไม่มี (ให้ผู้เรียกตีความ), 401 และ 403
   `insufficientPermissions` / `ACCESS_TOKEN_SCOPE_INSUFFICIENT` (ใน `errors` หรือ `details`) → `SignInRefused`, 429/403
   จำกัดอัตรา → `RateLimited`, 5xx → `Unavailable`, ที่เหลือ → `Refused` ด้วยข้อความของ Google — ทุกข้อความเป็นคำของ API
   ที่ขอ (`Service`: ชื่อ, สิ่งที่เข้าถึง, สิ่งที่ผู้ใช้อนุญาต); request หลายฉบับเป็น `multipart/mixed` batch ทีละ 20 จับคู่คำตอบ
@@ -1531,6 +1534,13 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   Meet ทันที (call เดิมทุกครั้งต่อ request id). `put` / `delete` / `list` = การเปลี่ยนจากเครื่องอื่น, `fail_with`
 - **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
   ข้อความเป็นคำของ "Google Calendar"); 404/410 = `Gone`, 409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
+  - scope (`google::SCOPES`, ขอพร้อมของ Gmail ตอน sign in) — `calendar.events` (event ทุกปฏิทิน: อ่าน แก้ ย้าย ตอบ),
+    `calendar.calendarlist` (รายชื่อ สี การซ่อน การแจ้งเตือนของปฏิทิน), `calendar.settings.readonly` (ความยาว event ตั้งต้น
+    ฯลฯ) — แคบกว่า `calendar` ที่แชร์และลบปฏิทินได้. account ที่ sign in ก่อนมี scope เหล่านี้ (หรือผู้ใช้ไม่ติ๊ก) ได้ 403 ที่ไม่
+    อนุญาต: รายชื่อหรือ event → `SignInRefused` ("Google didn’t let Ore see and change this account’s calendars: sign in
+    again, and allow it.") ปฏิทินของ account นั้นหยุดรอ sign in ขณะเมลทำงานต่อ (`calendar::Syncing` แยกจากของเมล);
+    settings แค่เสริม → `Refused` ที่ไม่หยุดอะไร (`unless_refused`: ปฏิทินใช้ค่าเดิม). sign in ใหม่ → access token ที่ถืออยู่
+    ถูกปล่อยเมื่อถูกปฏิเสธครั้งถัดไปและขออีกครั้งทันที (ด้านบน) + app `refresh_calendars(account)`
   - อ่าน — รายชื่อจาก `calendarList` (250 ต่อหน้า, `showDeleted` + `showHidden`: ที่ถูกลบหรือออกจากรายชื่อเป็น `removed`);
     event ด้วย `singleEvents=false` (series มาเป็น series, instance วางที่นี่) ทีละ 500 ตาม `timeMin`/`timeMax` หรือ `syncToken`;
     `Between` จบโดยไม่มี token, `Since`/`Changes` ต้องจบด้วย token (ไม่มี = `Garbled`); `api::Events` แยก 410 ของ `Changes`

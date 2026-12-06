@@ -263,6 +263,9 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] Google Calendar API (`ore_sync::google_calendar`, `CalendarSession`) — ต่างจากเดิม:
   - event ที่อ่านเวลาไม่ออกเป็น `Garbled` (ของเดิมถือว่าถูกลบ: event หายจากที่นี่เงียบ ๆ)
   - Gmail กับ Google Calendar ใช้ client เดียว (`google::Google`): token, การแลก token เมื่อ 401 และคำปฏิเสธเหมือนกัน
+  - scope ขอพร้อม Gmail ตอน sign in และแคบเท่าที่ใช้ (`calendar.events`, `calendar.calendarlist`,
+    `calendar.settings.readonly`); account ที่ยังไม่อนุญาตปฏิทินหยุดเฉพาะปฏิทินรอ sign in ใหม่ เมลทำงานต่อ, settings ที่ไม่
+    อนุญาตแค่ใช้ค่าเดิม; หลัง sign in ใหม่ token เก่าที่ไม่มีสิทธิ์ใหม่ถูกปล่อยแล้วขออีกครั้งทันที (ไม่ต้องรอ token หมดอายุ)
   - ทดสอบกับ Google Calendar ใน memory ทั้งการอ่านและทุกคำขอ (รวม 412 ซ้ำ, คำตอบที่หาย, instance ที่ยังไม่มี id)
 - [x] Engine ของ sync ปฏิทิน (`ore_calendar::sync` + `ore_sync::calendar::{Job, run, Syncing}`) — ต่างจากเดิม:
   - เป็น state machine (`step(&mut State, Event, now) -> Effect`) ที่ทดสอบได้โดยไม่มี network หรือนาฬิกาจริง (ของเดิมเป็น
@@ -276,7 +279,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     เองทั้งหมด): demo ทำต่างจาก store ไม่ได้ ตรวจแค่ว่าสิ่งที่คำขอชี้ยังอยู่ (ไม่อยู่ = `Gone` แบบ Google)
   - ลบ series แล้ว instance ที่แก้แยกหายไปด้วย และ token ที่ไม่เคยให้ก็หมดอายุ (ของเดิมรับทุก token)
 - [x] Sync ของปฏิทิน: ต่อกับ app (ปฏิทินบน disk ข้างเมล, worker ต่อ account แยกจากเมล, Get Mail / ตื่นจาก sleep, notice ของ `Setback`)
-- [ ] Sync ของปฏิทิน: scope ของ Google Calendar + เนื้อหา demo
+- [x] Sync ของปฏิทิน: scope ของ Google Calendar (account ที่ sign in ก่อนหน้า → ปฏิทินรอ sign in ใหม่, เมลทำงานต่อ)
+- [ ] Sync ของปฏิทิน: เนื้อหา demo
 - [ ] Views: day, week, month, year, schedule, mini month, search
 - [ ] Event editor, details, RSVP, find a time, alerts, undo
 - [ ] Invitation card ในเมล

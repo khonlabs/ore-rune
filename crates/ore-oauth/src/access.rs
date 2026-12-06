@@ -39,11 +39,18 @@ pub struct AccessTokens {
 
 #[derive(Default)]
 struct Held {
-    /// The access token handed out, and when it runs out.
-    current: Option<(Secret, Timestamp)>,
+    /// The access token handed out.
+    current: Option<Current>,
     /// The refresh token the service last turned down for good, and why: traded again only once
     /// another is kept, so every request fails at once instead of asking the service again.
     refused: Option<(Secret, ServerError)>,
+}
+
+/// An access token handed out, with when it runs out and the refresh token it was traded for.
+struct Current {
+    access: Secret,
+    expires: Timestamp,
+    from: Secret,
 }
 
 impl AccessTokens {
@@ -56,10 +63,10 @@ impl AccessTokens {
     pub fn token(&self) -> Result<Secret, ServerError> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let now = (self.clock)();
-        if let Some((token, expires)) = &held.current
-            && now + MARGIN < *expires
+        if let Some(current) = &held.current
+            && now + MARGIN < current.expires
         {
-            return Ok(token.clone());
+            return Ok(current.access.clone());
         }
         held.current = None;
         let refresh = self.keep.read()?;
@@ -70,15 +77,18 @@ impl AccessTokens {
         }
         match tokens::refresh(&*self.http, &self.client, &refresh) {
             Ok(tokens) => {
-                if let Some(replaced) = tokens.refresh.filter(|replaced| *replaced != refresh) {
+                let mut from = refresh;
+                if let Some(replaced) = tokens.refresh.filter(|replaced| *replaced != from) {
                     // A service that hands out a new refresh token keeps the old one good for a
                     // while: one that couldn't be kept now is handed out again by a later trade.
-                    self.keep.replace(&replaced).ok();
+                    if self.keep.replace(&replaced).is_ok() {
+                        from = replaced;
+                    }
                 }
                 held.refused = None;
                 // Dated from before it was asked for, so it is never taken to last longer than it does.
                 let expires = now.saturating_add(tokens.lasts).unwrap_or(now);
-                held.current = Some((tokens.access.clone(), expires));
+                held.current = Some(Current { access: tokens.access.clone(), expires, from });
                 Ok(tokens.access)
             }
             Err(error) => {
@@ -94,9 +104,25 @@ impl AccessTokens {
     /// request trades for a new one. Many requests that carried it make one trade between them.
     pub fn rejected(&self, token: &Secret) {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        if held.current.as_ref().is_some_and(|(current, _)| current == token) {
+        if held.current.as_ref().is_some_and(|current| current.access == *token) {
             held.current = None;
         }
+    }
+
+    /// A service turned `token` down as not letting Ore do what it asked: whether the person has
+    /// signed in again since it was traded for, perhaps allowing more. `token` is let go then, and
+    /// the next request trades the refresh token kept now; otherwise the refusal stands. A token
+    /// already let go was too, so the next request carries another.
+    pub fn renewed_since(&self, token: &Secret) -> bool {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(current) = held.current.as_ref().filter(|current| current.access == *token) else {
+            return true;
+        };
+        let renewed = self.keep.read().is_ok_and(|kept| kept != current.from);
+        if renewed {
+            held.current = None;
+        }
+        renewed
     }
 }
 

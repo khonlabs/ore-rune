@@ -87,11 +87,17 @@ impl Api {
         }
     }
 
+    /// A page of the account's calendar settings. They only add to the calendar, so one the person
+    /// didn't allow Ore to see is refused as no more than that, the calendar going on without.
     pub fn settings(&self, page: Option<&str>) -> Result<SettingsPage, ServerError> {
         let mut pairs = vec![("maxResults", CALENDARS_PER_PAGE)];
         pairs.extend(page.map(|page| ("pageToken", page)));
-        match self.reply(Request::get(format!("{HOST}/users/me/settings{}", query(&pairs))))? {
-            Reply::Done(settings) => Ok(settings),
+        let response = self.google.send(Request::get(format!("{HOST}/users/me/settings{}", query(&pairs))))?;
+        if response.status == 403 && google::is_not_allowed(&response.body) {
+            return Err(ServerError::Refused("Google didn’t let Ore see this account’s calendar settings.".to_owned()));
+        }
+        match self.status(&response)? {
+            Reply::Done(()) => google::read(&CALENDAR, &response.body),
             Reply::Gone | Reply::Conflict => Err(ServerError::Garbled("Google Calendar has no settings.".to_owned())),
         }
     }

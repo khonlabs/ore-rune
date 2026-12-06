@@ -1,7 +1,7 @@
 use ore_net::{FetchError, Method};
 use serde::Deserialize;
 
-use super::testing::{Scripted, answer, authorization, tokens};
+use super::testing::{Kept, Scripted, answer, authorization, kept_tokens, tokens};
 use super::*;
 
 /// An API of Google's as these tests know it.
@@ -38,6 +38,22 @@ fn a_token_the_api_turns_down_is_traded_for_another_once() {
         Err(ServerError::SignInRefused("Google no longer lets Ore reach this account’s tasks.".to_owned()))
     );
     assert_eq!(api.asked().len(), 2);
+}
+
+#[test]
+fn a_request_not_allowed_is_asked_again_only_once_the_person_signed_in_again() {
+    let denied =
+        r#"{"error":{"code":403,"message":"Insufficient Permission","errors":[{"reason":"insufficientPermissions"}]}}"#;
+    let api = Scripted::answering(vec![answer(403, denied), answer(403, denied), answer(200, "{}")]);
+    let kept = Kept::default();
+    let google = Google::new(api.clone(), kept_tokens(api.clone(), &kept), &TASKS);
+    assert_eq!(google.send(get()).unwrap().status, 403, "nothing changed: the refusal stands");
+    assert_eq!((api.asked().len(), api.trades()), (1, 1));
+
+    kept.sign_in_again();
+    assert_eq!(google.send(get()).unwrap().status, 200, "the new sign-in may allow it");
+    let carried: Vec<_> = api.asked().iter().map(authorization).map(Option::unwrap).map(str::to_owned).collect();
+    assert_eq!(carried, ["Bearer token-1", "Bearer token-1", "Bearer token-2"]);
 }
 
 #[test]

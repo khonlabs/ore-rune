@@ -22,17 +22,43 @@ pub(crate) fn token_server(request: &Request, trades: &mut u32) -> Option<Respon
 /// The access tokens of an account signed in to Google through `http`, its refresh token kept in
 /// memory.
 pub(crate) fn tokens(http: Arc<dyn Http>) -> Arc<AccessTokens> {
-    struct Kept;
-    impl Keep for Kept {
-        fn read(&self) -> Result<Secret, ServerError> {
-            Ok(Secret::new("refresh"))
-        }
-        fn replace(&self, _: &Secret) -> Result<(), ServerError> {
-            Ok(())
-        }
-    }
+    kept_tokens(http, &Kept::default())
+}
+
+/// The access tokens of an account signed in to Google through `http`, its refresh token kept in
+/// `kept`.
+pub(crate) fn kept_tokens(http: Arc<dyn Http>, kept: &Kept) -> Arc<AccessTokens> {
     let clock: Clock = Arc::new(|| Timestamp::from_second(1_800_000_000).unwrap());
-    Arc::new(AccessTokens::new(client("ore".to_owned(), None), http, Kept, clock))
+    Arc::new(AccessTokens::new(client("ore".to_owned(), None), http, kept.clone(), clock))
+}
+
+/// Where an account's refresh token is kept in memory: the one it signed in with, until it signs
+/// in again.
+#[derive(Clone)]
+pub(crate) struct Kept(Arc<Mutex<Secret>>);
+
+impl Kept {
+    /// The person signed in again: a new refresh token is kept.
+    pub fn sign_in_again(&self) {
+        *self.0.lock().unwrap() = Secret::new("refresh-again");
+    }
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Secret::new("refresh"))))
+    }
+}
+
+impl Keep for Kept {
+    fn read(&self) -> Result<Secret, ServerError> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn replace(&self, refresh: &Secret) -> Result<(), ServerError> {
+        *self.0.lock().unwrap() = refresh.clone();
+        Ok(())
+    }
 }
 
 /// A JSON answer with `status`.
