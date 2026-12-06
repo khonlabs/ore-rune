@@ -10,6 +10,7 @@ use ore_core::{
 use ore_feature_message_list as message_list;
 use ore_feature_outbox::{Outbox, Question};
 use ore_feature_reader as reader;
+use ore_feature_sidebar::Arrangement;
 use ore_ui::format;
 use rune::PointerPress;
 
@@ -35,6 +36,12 @@ pub(crate) const SCENES: &[Scene] = &[
     ("start-over", |s: &mut App| {
         s.store.replace(MailStore::new());
         s.mail = Mail::ConfirmingStartOver(scene_unopened());
+    }),
+    // The sidebar as the person arranged it: Flagged first, the work account closed.
+    ("arranged", |s: &mut App| {
+        let order = ["flagged", "all-inboxes"].map(str::to_owned);
+        s.arrangement = Arrangement::restore(&order, [fixture::WORK]);
+        s.open_scope(Scope::Flagged);
     }),
     // A search, its words found in bodies too, each row showing where.
     ("search", |s: &mut App| message_list::search_for(s, "providers")),

@@ -48,7 +48,17 @@ macOS, `%APPDATA%\com.khonlabs.ore` on Windows, `~/.local/share/com.khonlabs.ore
 moves it, for an isolated run. When the file can't be opened, Ore says why and leaves it as it was; starting over
 moves it into `Backups` beside it, never deleting it.
 
+Your preferences, such as how the sidebar is arranged, are kept in `prefs.json` in Ore's config folder: the data
+folder on macOS and Windows, `~/.config/com.khonlabs.ore` elsewhere. A snapshot, a test or `--demo` keeps its own in
+memory.
+
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
+
+## Sidebar
+
+The views across your accounts (All Inboxes, Flagged, All Sent, All Mail) sit at the top; drag them into the order you
+like. All Sent shows once you have two accounts. All Inboxes counts what is unread, and Flagged what is flagged. Press
+an account's name to close its mailboxes, and again to open them. Ore remembers both from one launch to the next.
 
 ## Reading
 

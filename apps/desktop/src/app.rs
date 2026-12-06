@@ -8,6 +8,7 @@ mod history;
 mod mail;
 mod notices;
 mod outbox;
+mod prefs;
 mod scenes;
 mod wake;
 
@@ -23,9 +24,11 @@ use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
 use ore_feature_outbox::Outbox;
 use ore_feature_reader::{self as reader, Reader};
+use ore_feature_sidebar::Arrangement;
 use ore_net::{Fetch, Web};
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
+use rune::prefs::Prefs;
 use rune::{FileDialogOptions, OpenPathError, OpenUrlError, Tx, WakeKey, Waker};
 use rune_kit::shell::PaneState;
 
@@ -42,6 +45,7 @@ pub(crate) use notices::{Notice, Notices};
 #[cfg(test)]
 pub(crate) use outbox::Transport;
 use outbox::{Mailer, Providers};
+use prefs::{Preference, Preferences};
 pub(crate) use scenes::SCENES;
 use wake::Wake;
 
@@ -93,14 +97,19 @@ pub struct App {
     /// What a change did and what went wrong, over the foot of the window.
     pub(crate) notices: Notices,
     pub(crate) sidebar: PaneState,
+    /// How the person arranged the sidebar.
+    pub(crate) arrangement: Arrangement,
+    /// Where the preferences the person changes are written.
+    preferences: Preferences,
     /// The message list's share of the space beside the sidebar; the reader takes the rest.
     pub(crate) list_ratio: f32,
 }
 
 impl App {
-    /// Ore on the person's mail, kept in their data folder. A snapshot or scripted run, or
-    /// `--demo` in a debug build, opens on the demo accounts instead, kept in memory for the
-    /// run alone, so it never reads or changes their mail.
+    /// Ore on the person's mail and preferences, kept in their data and config folders. A
+    /// snapshot or scripted run, or `--demo` in a debug build, opens on the demo accounts
+    /// instead, kept in memory for the run alone with preferences of its own, so it never reads
+    /// or changes the person's.
     pub fn new() -> Self {
         let web = Arc::new(Web::new());
         let dirs = AppDirs::new(APP_ID);
@@ -108,31 +117,42 @@ impl App {
         if rune::is_headless() || asks_for_demo() {
             return Self::demo(web, folders);
         }
+        let prefs = Prefs::open(APP_ID);
         match dirs {
-            Some(dirs) => Self::on_file(dirs.data().join(MAIL_FILE), web, folders),
+            Some(dirs) => Self::on_file(dirs.data().join(MAIL_FILE), prefs, web, folders),
             None => Self::start(
                 Source::Memory,
                 MailStore::new(),
                 Mail::Failed("Ore found no folder of yours to keep mail in.".to_owned()),
+                prefs,
                 web,
                 folders,
             ),
         }
     }
 
-    /// Ore on the demo accounts, kept in memory, its pictures on the web fetched through `web`,
-    /// and the files the person opens and saves written into `folders`.
+    /// Ore on the demo accounts, kept in memory with its preferences, its pictures on the web
+    /// fetched through `web`, and the files the person opens and saves written into `folders`.
     pub(crate) fn demo(web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
-        Self::start(Source::Memory, fixture::demo(), Mail::Open, web, folders)
+        Self::start(Source::Memory, fixture::demo(), Mail::Open, Prefs::memory(), web, folders)
     }
 
-    /// Ore on the mail in the file at `path`, made if there is none; it opens on the disk thread.
-    pub(crate) fn on_file(path: PathBuf, web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
-        Self::start(Source::File(path), MailStore::new(), Mail::Opening(Vec::new()), web, folders)
+    /// Ore on the mail in the file at `path`, made if there is none, and on `prefs`; the mail opens
+    /// on the disk thread.
+    pub(crate) fn on_file(path: PathBuf, prefs: Prefs, web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
+        Self::start(Source::File(path), MailStore::new(), Mail::Opening(Vec::new()), prefs, web, folders)
     }
 
-    fn start(source: Source, store: MailStore, mail: Mail, web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
+    fn start(
+        source: Source,
+        store: MailStore,
+        mail: Mail,
+        prefs: Prefs,
+        web: Arc<dyn Fetch>,
+        folders: Option<Folders>,
+    ) -> Self {
         let wake = Wake::default();
+        let (preferences, kept) = Preferences::start(prefs, wake.clone());
         let mut disk = Disk::start(source, wake.clone());
         if let Some(folders) = &folders {
             disk.empty(folders.written());
@@ -157,6 +177,8 @@ impl App {
             history: History::default(),
             notices: Notices::default(),
             sidebar: PaneState::new(240.0).range(184.0, 360.0),
+            arrangement: kept.arrangement,
+            preferences,
             list_ratio: 0.4,
         }
     }
@@ -192,6 +214,9 @@ impl App {
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
         self.save_changes();
         message_list::refresh(self);
+        if let Some(why) = self.preferences.failure() {
+            self.tell(why);
+        }
         let told = self.notices.poll(now, tx.window_visible());
         match self.notices.next_due() {
             Some(due) => tx.wake_at_key(NOTICE_DUE, due),
@@ -226,6 +251,12 @@ impl App {
     pub(crate) fn close(&mut self, _: &mut Tx) {
         composer::leave_all(self);
         self.disk.close(self.store.take_changes());
+        self.preferences.close();
+    }
+
+    /// Keeps how the person arranged the sidebar for the next launch.
+    pub(crate) fn keep_arrangement(&mut self) {
+        self.preferences.keep(Preference::sidebar(&self.arrangement));
     }
 
     /// Whether everything the window asked for has come, for a snapshot to wait on: the mail,

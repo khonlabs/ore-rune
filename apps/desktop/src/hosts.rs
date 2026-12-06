@@ -10,7 +10,7 @@ use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, Fil
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost};
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_reader::{self as reader, Picture, Reader, ReaderHost, Reading};
-use ore_feature_sidebar::SidebarHost;
+use ore_feature_sidebar::{Arrangement, SidebarHost};
 use rune::{PointerPress, Tx};
 
 use crate::App;
@@ -26,6 +26,18 @@ impl SidebarHost for App {
 
     fn select_scope(&mut self, scope: Scope, _: &mut Tx) {
         self.open_scope(scope);
+    }
+
+    fn arrangement(&self) -> &Arrangement {
+        &self.arrangement
+    }
+
+    fn arrangement_mut(&mut self) -> &mut Arrangement {
+        &mut self.arrangement
+    }
+
+    fn keep_arrangement(&mut self) {
+        App::keep_arrangement(self);
     }
 }
 

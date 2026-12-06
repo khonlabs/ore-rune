@@ -29,6 +29,7 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - Behaviour with modes or phases is an explicit state machine: one `enum State` whose variants carry only valid data, and `step(&mut State, Event) -> Effects` returning effects for the caller to run. No clusters of `bool`/`Option`/timestamps encoding a mode.
 - Spacing comes from `ore_ui::space` (8 pt grid, 4 pt half step); colours from the `Scheme` (`kit.c.*`, `signal` for unread and flags only).
 - No file I/O, network or blocking work on the UI thread. Start slow work in `on_ready`; `poll` returns true only when visible state changed.
+  The one read is the preferences, once, before the first frame (`app/prefs.rs`); their writes go to their worker.
 - Mail reaches the disk only through `MailStore::take_changes` → the disk thread (`app/disk.rs`); never write the
   database from anywhere else.
 - Read the clock through `rune::time` (`ore_ui::format::now()`), never `SystemTime::now` / `Instant::now` (clippy denies them).

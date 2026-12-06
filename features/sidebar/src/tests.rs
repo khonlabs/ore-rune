@@ -1,0 +1,196 @@
+use ore_core::{Account, AccountId, Action, MailIntent, Mailbox, MailboxId, Provider, fixture};
+use ore_ui::Theme;
+use rune::{Cx, ElementInfo, Env, Runtime, row};
+
+use super::*;
+
+struct Host {
+    theme: Theme,
+    store: MailStore,
+    scope: Scope,
+    arrangement: Arrangement,
+    /// How many times the arrangement was handed over to keep.
+    kept: usize,
+}
+
+impl SidebarHost for Host {
+    fn store(&self) -> &MailStore {
+        &self.store
+    }
+
+    fn selected_scope(&self) -> Scope {
+        self.scope
+    }
+
+    fn select_scope(&mut self, scope: Scope, _: &mut Tx) {
+        self.scope = scope;
+    }
+
+    fn arrangement(&self) -> &Arrangement {
+        &self.arrangement
+    }
+
+    fn arrangement_mut(&mut self) -> &mut Arrangement {
+        &mut self.arrangement
+    }
+
+    fn keep_arrangement(&mut self) {
+        self.kept += 1;
+    }
+}
+
+fn view(host: &Host, _: &mut Cx<Host>) -> El {
+    let scheme = host.theme.scheme(false);
+    rune_kit::root(row().w(240.0).h_full().child(super::view(host, scheme, None)), Vec::new())
+}
+
+fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host> {
+    let host = Host { theme: Theme::ore(), store, scope: Scope::AllInboxes, arrangement, kept: 0 };
+    let mut rt = Runtime::new(host, view, (240.0, 900.0), Env { system_dark: false, scale: 1.0 });
+    rt.frame(0.0);
+    rt
+}
+
+fn settle(rt: &mut Runtime<Host>) {
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0);
+}
+
+fn element(rt: &Runtime<Host>, found: impl Fn(&ElementInfo) -> bool) -> Option<ElementInfo> {
+    rt.elements().into_iter().find(|element| !element.exiting && found(element))
+}
+
+fn shown(rt: &Runtime<Host>, key: &str) -> bool {
+    element(rt, |element| element.key.as_deref() == Some(key)).is_some()
+}
+
+fn middle(element: &ElementInfo) -> (f32, f32) {
+    let [x, y, w, h] = element.rect;
+    (x + w / 2.0, y + h / 2.0)
+}
+
+/// Presses the header of the account titled `title`, where it closes and opens.
+fn press_header(rt: &mut Runtime<Host>, title: &str) {
+    let header = element(rt, |e| e.key.as_deref() == Some("section-header") && e.label.as_deref() == Some(title));
+    let (x, y) = middle(&header.expect("the account's header"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+/// The views across accounts, top to bottom.
+fn views(rt: &Runtime<Host>) -> Vec<String> {
+    let mut rows: Vec<ElementInfo> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.starts_with("scope-")))
+        .collect();
+    rows.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+    rows.into_iter().filter_map(|e| e.key).collect()
+}
+
+/// A store with the one account and its inbox.
+fn one_account() -> MailStore {
+    let mut store = MailStore::new();
+    let account = Account::new(AccountId(1), Provider::Imap, "pim@ore.example", "Pim");
+    let inbox = Mailbox::new(MailboxId(1), account.id, MailboxRole::Inbox, "INBOX");
+    store.add_account(account, vec![inbox]).unwrap();
+    store
+}
+
+#[test]
+fn the_views_across_accounts_come_in_the_persons_order() {
+    let kept = ["all-mail", "flagged"].map(str::to_owned);
+    let rt = window(fixture::demo(), Arrangement::restore(&kept, []));
+    assert_eq!(views(&rt), ["scope-all-mail", "scope-flagged", "scope-all-inboxes", "scope-all-sent"]);
+}
+
+#[test]
+fn all_sent_shows_only_across_two_accounts_or_more() {
+    let rt = window(one_account(), Arrangement::default());
+    assert_eq!(views(&rt), ["scope-all-inboxes", "scope-flagged", "scope-all-mail"]);
+    let rt = window(fixture::demo(), Arrangement::default());
+    assert!(shown(&rt, "scope-all-sent"));
+}
+
+#[test]
+fn flagged_counts_the_mail_flagged_and_all_inboxes_the_mail_unread() {
+    let mut store = fixture::demo();
+    let flagged = store.messages_in(Scope::Flagged).len();
+    let mut rt = window(store.clone(), Arrangement::default());
+    let said =
+        |rt: &Runtime<Host>, key: &str| element(rt, |e| e.key.as_deref() == Some(key)).and_then(|e| e.description);
+    assert_eq!(said(&rt, "scope-flagged").as_deref(), Some(flagged.to_string().as_str()));
+    let unread = store.unread_count(Scope::AllInboxes).to_string();
+    assert_eq!(said(&rt, "scope-all-inboxes").as_deref(), Some(unread.as_str()));
+    assert_eq!(said(&rt, "scope-all-mail"), None, "no count where it would be noise");
+
+    let unflagged = store
+        .messages_in(Scope::AllMail)
+        .iter()
+        .copied()
+        .find(|&id| store.message(id).is_some_and(|message| !message.is_flagged()));
+    store.apply(&MailIntent::new(Action::Flag(true), unflagged)).unwrap();
+    rt.update(|host, _| host.store = store);
+    settle(&mut rt);
+    assert_eq!(said(&rt, "scope-flagged"), Some((flagged + 1).to_string()));
+}
+
+#[test]
+fn closing_an_account_puts_its_mailboxes_out_of_sight_and_keeps_that() {
+    let mut rt = window(fixture::demo(), Arrangement::default());
+    let work_inbox = row_key(Scope::Mailbox(fixture::WORK_INBOX));
+    let personal_inbox = row_key(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let work = rt.state.store.account(fixture::WORK).unwrap().title().to_owned();
+    assert!(shown(&rt, &work_inbox));
+
+    press_header(&mut rt, &work);
+    assert!(!shown(&rt, &work_inbox) && shown(&rt, &personal_inbox), "only the work account closes");
+    assert!(rt.state.arrangement.is_closed(fixture::WORK));
+    assert_eq!(rt.state.kept, 1);
+    let header = element(&rt, |e| e.key.as_deref() == Some("section-header") && e.label.as_deref() == Some(&*work));
+    assert_eq!(header.and_then(|e| e.expanded), Some(false), "it says it is closed");
+
+    press_header(&mut rt, &work);
+    assert!(shown(&rt, &work_inbox));
+    assert!(!rt.state.arrangement.is_closed(fixture::WORK));
+    assert_eq!(rt.state.kept, 2);
+}
+
+#[test]
+fn an_account_kept_closed_starts_closed() {
+    let rt = window(fixture::demo(), Arrangement::restore(&[], [fixture::PERSONAL]));
+    assert!(!shown(&rt, &row_key(Scope::Mailbox(fixture::PERSONAL_INBOX))));
+    assert!(shown(&rt, &row_key(Scope::Mailbox(fixture::WORK_INBOX))));
+}
+
+#[test]
+fn a_view_dragged_to_the_top_goes_there_and_the_order_is_kept() {
+    let mut rt = window(fixture::demo(), Arrangement::default());
+    let top = middle(&element(&rt, |e| e.key.as_deref() == Some("scope-all-inboxes")).unwrap());
+    let (x, y) = middle(&element(&rt, |e| e.key.as_deref() == Some("scope-all-mail")).unwrap());
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for step in 1..=6 {
+        rt.pointer_move(x, y + (top.1 - y) * step as f32 / 6.0 - 4.0);
+        rt.frame(f64::from(step) / 60.0);
+    }
+    rt.pointer_up(x, top.1 - 4.0);
+    settle(&mut rt);
+
+    assert_eq!(rt.state.arrangement.order(), ["all-mail", "all-inboxes", "flagged", "all-sent"]);
+    assert_eq!(rt.state.kept, 1);
+    assert_eq!(views(&rt), ["scope-all-mail", "scope-all-inboxes", "scope-flagged", "scope-all-sent"]);
+    assert_eq!(rt.state.scope, Scope::AllInboxes, "a drag opens nothing");
+}
+
+#[test]
+fn a_press_on_a_view_that_doesnt_move_opens_it() {
+    let mut rt = window(fixture::demo(), Arrangement::default());
+    rt.click("scope-flagged");
+    settle(&mut rt);
+    assert_eq!(rt.state.scope, Scope::Flagged);
+    assert_eq!(rt.state.kept, 0, "nothing moved, nothing to keep");
+    assert_eq!(rt.state.arrangement.order(), ["all-inboxes", "flagged", "all-sent", "all-mail"]);
+}

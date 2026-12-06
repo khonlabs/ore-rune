@@ -4,13 +4,14 @@
 [Rune](https://github.com/anomalyco/rune) ทีละ feature โดยไม่ยึดโครงสร้างเดิม: ทุก feature ออกแบบใหม่ให้
 ง่าย ทดสอบได้ และขยายได้ แต่พฤติกรรมที่ผู้ใช้เห็นต้องครบเท่าเดิม (หรือดีกว่า)
 
-สถานะ: ✅ เสร็จ · 🚧 กำลังทำ · ⬜ ยังไม่เริ่ม
+สถานะ: ✅ เสร็จ · 🚧 กำลังทำ · ⬜ ยังไม่เริ่ม · `[~]` ทำแล้วบางส่วน (ส่วนที่เหลือเขียนไว้ท้ายข้อ)
 
 ## หลักการที่ใช้ทุก milestone
 
 - **Local-first**: UI อ่านจาก `MailStore` ในหน่วยความจำ (O(1) ต่อแถว) เท่านั้น; disk และ network อยู่นอก UI thread
-- **Intent ไม่ใช่ mechanics**: UI ส่ง `MailIntent` → store ทำ optimistic change + คืน `Undo` และ `Delta`
-- **Delta เดียวไปทุกที่**: ทุกการเปลี่ยนของ store คืน `Delta` (อะไรเปลี่ยน) ให้ persistence เขียนเฉพาะส่วนนั้น
+- **Intent ไม่ใช่ mechanics**: UI ส่ง `MailIntent` → store ทำ optimistic change + คืน `Undo`
+- **Store จดว่าอะไรเปลี่ยน**: `MailStore::take_changes` คืน `Changes` (แต่ละ record ตามที่เป็นอยู่ตอนนี้) ให้ disk
+  thread เขียนเฉพาะส่วนนั้น; เปลี่ยนหลายครั้งใน frame เดียวเขียนครั้งเดียว
 - **State machine ชัดเจน** สำหรับทุกอย่างที่มี phase (sync, outbox, composer, search, undo window)
 - **Provider ไม่รู้จัก store, feature ไม่รู้จัก provider**: ภาษากลางคือ `ChangeSet` และ RFC 5322
 
@@ -24,8 +25,6 @@
 - [x] Batch intents: read, flag, archive, trash, junk, move to inbox, move, labels, delete forever — ตรวจทุกข้อความก่อนเปลี่ยน (ล้มหนึ่ง = ไม่เปลี่ยนเลย) และคืน `Undo` ที่ย้อนเฉพาะสิ่งที่ intent นั้นทำ
 - [x] Search query: คำ, "วลี", -ไม่เอา, OR, from: to: cc: subject: filename: has:attachment is:unread/read/flagged/starred in: after:/before: (รวมปี พ.ศ.) newer_than:/older_than:
 - [x] Search ในหน่วยความจำ (`Matcher`, `MailStore::search`): ไม่สนตัวพิมพ์/วรรณยุกต์ละติน, prefix จากต้นคำ, ไทยหาได้กลางคำ, `word_ranges` สำหรับ highlight
-
-`Delta` สำหรับ persistence มาพร้อม M4 (ตอนนี้ `apply` คืน `Undo`)
 
 ## M2 — MIME (`crates/ore-mime`) ✅
 
@@ -59,24 +58,34 @@
 ย้ายไปอยู่กับ milestone ที่ใช้: `mailto:` เปิดใน Composer ของ Ore (ตอนนี้ส่งให้ mail app ของระบบ) และค่าเริ่มต้นของ
 remote content (โหลดเสมอ / ไม่โหลดใน Junk) → M5 Composer และ Settings › Reading
 
-## M4 — Persistence (`crates/ore-store`) ⬜
+## M4 — Persistence (`crates/ore-store`, `app/disk`) ✅
 
-- [ ] SQLite (WAL) บน service thread, เขียน `Delta` แบบ write-behind
-- [ ] โหลด snapshot ใน `on_ready`, body/attachment โหลดตามต้องการ (cache จำกัดขนาด)
-- [ ] FTS5 trigram (หาคำไทยในคำยาวได้) + snippet ที่ match
+- [x] SQLite ไฟล์เดียว (WAL) บน disk thread ของมันเอง, `MailStore::take_changes` → `Changes` เขียนแบบ write-behind
+  (save ที่ล้มเก็บไว้ merge กับครั้งถัดไป), schema เป็น migration ทีละ version (V1–V5)
+- [x] เปิดเมลบน disk thread (หน้าต่างว่างไว้ระหว่างนั้น), body และไฟล์แนบอ่านตามต้องการ (ไฟล์ใหญ่อ่านทีละช่วง)
+- [x] FTS5: คำที่ fold แล้ว + ไทยแบบ trigram (หาคำไทยในคำยาวได้), excerpt รอบคำที่เจอ
+- [x] เปิดไฟล์ไม่ได้ → บอกเหตุผล, Try Again, Start Over… (ย้ายไฟล์ไป Backups ไม่ลบ)
+- [x] drafts (V4) และ outbox (V5) บน disk
 
 ## M5 — Mail UI 🚧
 
-- [ ] Sidebar: smart mailboxes (มีแล้ว: All Inboxes/Flagged/All Sent/All Mail + section ต่อ account, folder ซ้อน, badge) (ลากเรียงได้), แต่ละ account (ยุบได้), unread badge, Outbox, footer
-- [ ] Message list: แถว conversation, เลือกหลายแถว, คีย์ลัด, วันที่ (weekday สั้น), Load Older, empty/loading states
-- [ ] Reader: conversation cards (มีแล้ว: ยุบ/ขยายทีละข้อความ, ผู้รับ, ไฟล์แนบ), header เต็ม, เนื้อหา, attachments (save/open + เตือนไฟล์เสี่ยง: รันโค้ดได้, นามสกุลไม่ตรงชนิด, หน้าเว็บ), action bar, Move to…, หลายข้อความ
-- [ ] Notice + Undo (archive/trash/move), error ที่ dismiss ได้ (มีแล้ว: ⌘Z ย้อน intent ล่าสุด, notice แถบล่าง)
-- [ ] Search: ช่องค้น, scope bar (All Mail / mailbox นี้), highlight คำที่ match, More Results
-- [ ] Composer: เปิดจากลิงก์ `mailto:` ในเมล (`Prefill`), To/Cc/Bcc + autocomplete, From (aliases), subject, rich text, signature, attachments, drafts, Undo Send, ถามก่อนปิด
-- [ ] Reply / Reply All / Forward: ผู้รับ (รวมการ follow up เมลที่ตัวเองส่ง), From ตาม address ที่เมลถูกส่งถึง, References, quote ทุกบรรทัด, forward ทั้งฉบับพร้อมไฟล์แนบ
-- [ ] Settings: Theme, Reading (remote content: ถามทีละข้อความ / โหลดเสมอ, ไม่โหลดใน Junk เสมอ), Sending (undo delay), Accounts, Notifications, Shortcuts
-- [ ] Shortcuts: single-key (layout Ore / Gmail) ทำงานแม้ใช้ input source ไทย, ⌘ chords, เมนู
-- [ ] Notifications เมลใหม่ + actions, unread badge บน Dock, mailto: / default mail app
+- [x] Sidebar: smart mailboxes (ลากเรียงได้, จำไว้), All Sent เมื่อมีสอง account ขึ้นไป, account ปิด/เปิดได้ (จำไว้),
+  folder ซ้อน, unread badge (Flagged นับที่ flag), Outbox ที่ footer — ยังไม่มี: เรียง account (ไปอยู่ Settings › Accounts),
+  ปุ่ม Add Account และ Settings ที่ footer
+- [x] Message list: เลือกหลายแถว, คีย์ลัด, วันที่, empty/loading states — Load Older รอ M6 (server)
+- [x] Reader: conversation cards, header เต็ม, เนื้อหา, attachments (save/open + เตือนไฟล์เสี่ยง), action bar, Move to…,
+  หลายข้อความ, context menu ของแถว
+- [x] Notice + Undo (archive/trash/move/send), error ที่ dismiss ได้
+- [x] Search: ช่องค้น, scope bar (All Mail / mailbox นี้), highlight คำที่ match — More Results (server search) รอ M6
+- [x] Composer: เปิดจาก `mailto:` (ในเมลและจากระบบ), To/Cc/Bcc, From (aliases), subject, signature, attachments,
+  drafts (autosave, draft ที่เขียนที่อื่น), Undo Send, Outbox (ลองใหม่, ส่งไม่ได้, อาจส่งไปแล้ว) — ยังไม่มี:
+  autocomplete ผู้รับ, rich text
+- [x] Reply / Reply All / Forward: ผู้รับ (รวมการ follow up เมลที่ตัวเองส่ง), From ตาม address ที่เมลถูกส่งถึง,
+  References, quote ทุกบรรทัด, forward ทั้งฉบับพร้อมไฟล์แนบ
+- [ ] Settings: Theme, Reading (remote content: ถามทีละข้อความ / โหลดเสมอ, ไม่โหลดใน Junk เสมอ), Sending (undo delay),
+  Accounts (ชื่อ, signature, aliases, ลำดับ, ลบ), Notifications, Shortcuts — preferences พร้อมแล้ว (`app/prefs`)
+- [~] Shortcuts: single-key แบบ Gmail ทำงานแม้ใช้ input source ไทย, ⌘ chords — ยังไม่มี: เมนูของ app, เลือก layout
+- [~] `mailto:` เปิดใน Ore — ยังไม่มี: notifications เมลใหม่ + actions, unread badge บน Dock, ตั้งเป็น default mail app
 
 ## M6 — Sync + providers ⬜
 

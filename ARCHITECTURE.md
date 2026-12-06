@@ -30,6 +30,7 @@ ore-rune/
 │           │               เก็บ/ทิ้ง draft, `mailto:`
 │           ├── app/outbox  ส่งเมล: hold ไว้ให้ undo, `Mailer` (worker ส่งทีละฉบับตามลำดับ), `Transport`, Outbox
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
+│           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
 │           ├── app/disk    thread เก็บเมลลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน body,
 │           │               ตัด excerpt, เขียนไฟล์แนบออก, ปิดตอน quit
 │           ├── app/files   ไฟล์แนบที่เปิดและบันทึก: `Transfers` (state machine ต่อการเปิด/บันทึก), เขียนทั้งก้อน,
@@ -47,7 +48,8 @@ ore-rune/
 │           │               · unopened.rs (หน้าเปิดเมลไม่ได้)
 │           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
-│   ├── sidebar/            ore-feature-sidebar: unified scopes + mailbox ต่อ account + unread badge + footer ที่ app ให้มา
+│   ├── sidebar/            ore-feature-sidebar: unified scopes (ลากเรียงได้) + mailbox ต่อ account (ปิด/เปิดได้) + badge,
+│   │                       `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา
 │   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
 │   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
 │   │                       excerpt ของแถวบนจอ
@@ -318,6 +320,25 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   คีย์เดี่ยวและ ⌘Z หลังคลิกจึงยังเป็นของหน้าต่าง และปุ่มที่หายไปพร้อมสิ่งที่มันทำ (Trash, Undo บน notice) ไม่ทิ้งโฟกัสให้ตกไป
   ที่ช่องค้นหา; text field และ list ยังรับโฟกัสเมื่อคลิก
 
+## Sidebar และ preferences (`features/sidebar`, `app/prefs`)
+
+- **`Arrangement`** — สิ่งที่ผู้ใช้จัด sidebar: ลำดับของ view ข้าม account (`View`: All Inboxes, Flagged, All Sent, All Mail
+  — เก็บครบทุกตัวแม้ตัวที่ซ่อนอยู่ จึงอยู่รอดแม้ account มาและไป) และ account ที่ปิดไว้; feature ไม่รู้ว่าเก็บที่ไหน: ให้ host
+  เป็นค่าธรรมดา (`order()` ชื่อคงที่เช่น `"all-inboxes"`, `closed()` เป็น `AccountId`) แล้วรับคืนด้วย `restore` ซึ่งไม่ล้ม:
+  ชื่อที่ไม่รู้จักหรือซ้ำถูกข้าม view ที่ขาดต่อท้ายตามลำดับมาตรฐาน
+  - ลาก view ด้วย rune-kit `Reorder` (`ReorderLanding::HalfRow` แบบ sidebar ของ desktop): `move_view` ย้ายในหมู่ที่แสดง
+    ตัวที่ซ่อน (All Sent เมื่อมี account เดียว) คงที่ของมัน; กดโดยไม่ลากยังเป็นการเลือก
+  - กดชื่อ account ปิด mailbox ของมันออกจากสายตาและเปิดคืน (`SidebarSection::on_toggle`, header บอก expanded)
+  - badge: All Inboxes นับที่ยังไม่อ่าน, Flagged นับที่ flag ไว้ (สิ่งที่รอผู้ใช้; คำนวณครั้งเดียวต่อ `revision` ด้วย
+    `rune::Derived`), All Sent / All Mail ไม่นับ; mailbox นับ unread เฉพาะที่เมลมาถึง (Inbox, Important, Custom)
+  - จัดใหม่ทุกครั้ง → `SidebarHost::keep_arrangement` → app เก็บ
+- **preferences (`app/prefs.rs`)** — `prefs.json` ใน config folder ของ Ore ผ่าน `rune::prefs::Prefs`:
+  - อ่านครั้งเดียวตอนสร้าง `App` ก่อน frame แรก เพราะ frame แรกแสดงมัน (ไฟล์ไม่กี่บรรทัด) — ครั้งเดียวที่ UI thread อ่านไฟล์
+  - `Preferences::keep(Preference)` ส่งให้ worker (`rune::task::serve("ore-prefs")`) เขียนตามลำดับที่เปลี่ยน; เขียนไม่ได้ →
+    บอกครั้งเดียวต่อช่วงที่ล้ม (notice ปัญหา); `close` ตอน quit รอที่ยังไม่ได้เขียนไม่เกิน 2 s แบบเดียวกับเมล
+  - ค่าที่อ่านไม่ได้ (ชนิดผิด) เป็นค่าเริ่มต้นของมัน; key คงที่ (`sidebar.order`, `sidebar.closed-accounts`)
+  - demo, snapshot และ test ใช้ `Prefs::memory()` จึงไม่แตะ preferences ของผู้ใช้; test ที่ต้องการไฟล์ใช้ `Prefs::at`
+
 ## เขียนเมล (`ore_core::{compose, draft}`, `features/composer`, `app/compose`)
 
 composer เขียน `Draft` และไม่เปลี่ยนเมลเอง: เก็บ ทิ้ง และส่ง ผ่าน `ComposerHost` ซึ่ง app ทำกับ store
@@ -410,6 +431,8 @@ pub trait SidebarHost: 'static {               // สิ่งที่ feature 
 
 pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El   // generic เฉพาะที่ขอบ callback ของ El
 ```
+
+(`SidebarHost` จริงมี `arrangement` / `arrangement_mut` / `keep_arrangement` ด้วย ดูหัวข้อ Sidebar)
 
 - handler ใน view เป็น `move |host: &mut H, tx| host.select_scope(scope, tx)` — feature ไม่รู้ว่า `H` คือ `App`
 - state ที่เป็นของ feature เอง (เมื่อมี) อยู่ใน struct ของ feature แล้ว host trait คืน `&FooState` / `&mut FooState`

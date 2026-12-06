@@ -295,7 +295,7 @@ const INBOX: MailboxId = MailboxId(1);
 
 /// Ore on the file at `path`, in a window, once its mail is open.
 fn on_file(path: &Path) -> (Runtime<App>, mpsc::Receiver<()>) {
-    let (mut rt, woken) = window(App::on_file(path.to_owned(), Arc::new(FakeWeb::default()), None));
+    let (mut rt, woken) = window(App::on_file(path.to_owned(), Prefs::memory(), Arc::new(FakeWeb::default()), None));
     settle(&mut rt, &woken);
     assert_eq!(rt.state.mail, Mail::Open);
     (rt, woken)
@@ -322,7 +322,7 @@ fn while_the_mail_opens_nothing_says_the_mailboxes_are_empty() {
     let folder = tempfile::tempdir().unwrap();
     // No polling: the window stays as it is until the mail has opened.
     let mut rt = Runtime::new(
-        App::on_file(folder.path().join("Mail.sqlite"), Arc::new(FakeWeb::default()), None),
+        App::on_file(folder.path().join("Mail.sqlite"), Prefs::memory(), Arc::new(FakeWeb::default()), None),
         shell::view,
         crate::SIZE,
         Env { system_dark: false, scale: 2.0 },
@@ -369,7 +369,7 @@ fn a_mailto_link_that_launched_ore_is_written_once_its_mail_has_opened() {
     rt.update(|app, tx| app.close(tx));
 
     // The system hands Ore the link before its mail has opened.
-    let mut app = App::on_file(path, Arc::new(FakeWeb::default()), None);
+    let mut app = App::on_file(path, Prefs::memory(), Arc::new(FakeWeb::default()), None);
     assert!(app.write_to("mailto:ploy@example.com?subject=Lunch%20plans"));
     assert!(matches!(app.mail, Mail::Opening(_)));
     let (mut rt, woken) = window(app);
@@ -381,12 +381,45 @@ fn a_mailto_link_that_launched_ore_is_written_once_its_mail_has_opened() {
 #[test]
 fn a_mailto_link_with_no_account_to_write_from_says_so() {
     let folder = tempfile::tempdir().unwrap();
-    let mut app = App::on_file(folder.path().join("Mail.sqlite"), Arc::new(FakeWeb::default()), None);
+    let mut app = App::on_file(folder.path().join("Mail.sqlite"), Prefs::memory(), Arc::new(FakeWeb::default()), None);
     assert!(app.write_to("mailto:ploy@example.com"));
     let (mut rt, woken) = window(app);
     settle(&mut rt, &woken);
     assert!(rt.find("composer-1-page").is_none());
     assert!(shows(&rt, "Ore can’t write the message: there’s no account to send it from."));
+}
+
+#[test]
+fn how_the_sidebar_was_arranged_is_there_when_ore_opens_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mail, prefs) = (folder.path().join("Mail.sqlite"), folder.path().join("prefs.json"));
+    let open = || App::on_file(mail.clone(), Prefs::at(&prefs), Arc::new(FakeWeb::default()), None);
+    let (mut rt, woken) = window(open());
+    settle(&mut rt, &woken);
+    rt.update(|app, _| {
+        add_mail(app);
+    });
+    settle(&mut rt, &woken);
+    let inbox = ore_feature_sidebar::row_key(Scope::Mailbox(INBOX));
+    assert!(rt.find(&inbox).is_some());
+
+    // The account's header closes it.
+    let header = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("section-header") && e.label.as_deref() == Some("me@home.example"));
+    let [x, y, w, h] = header.expect("the account's header").rect;
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt, &woken);
+    assert!(rt.find(&inbox).is_none());
+    rt.update(|app, tx| app.close(tx));
+
+    let (mut next, woken) = window(open());
+    settle(&mut next, &woken);
+    assert!(next.state.arrangement.is_closed(HOME));
+    assert!(next.find(&inbox).is_none(), "it opens closed");
 }
 
 #[test]
@@ -427,7 +460,7 @@ fn mail_that_cant_be_opened_says_why_and_is_left_alone() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("Mail.sqlite");
     std::fs::write(&path, b"Not a database: someone's notes.").unwrap();
-    let (mut rt, woken) = window(App::on_file(path.clone(), Arc::new(FakeWeb::default()), None));
+    let (mut rt, woken) = window(App::on_file(path.clone(), Prefs::memory(), Arc::new(FakeWeb::default()), None));
     settle(&mut rt, &woken);
 
     let Mail::Unopened(unopened) = &rt.state.mail else { panic!("the file can't be opened") };
@@ -441,7 +474,7 @@ fn mail_that_cant_be_opened_says_why_and_is_left_alone() {
 /// Ore on a file at `path` that isn't a database, showing why it can't be opened.
 fn on_unreadable_file(path: &Path) -> (Runtime<App>, mpsc::Receiver<()>) {
     std::fs::write(path, b"Not a database: someone's notes.").unwrap();
-    let (mut rt, woken) = window(App::on_file(path.to_owned(), Arc::new(FakeWeb::default()), None));
+    let (mut rt, woken) = window(App::on_file(path.to_owned(), Prefs::memory(), Arc::new(FakeWeb::default()), None));
     settle(&mut rt, &woken);
     assert!(matches!(rt.state.mail, Mail::Unopened(_)));
     (rt, woken)
