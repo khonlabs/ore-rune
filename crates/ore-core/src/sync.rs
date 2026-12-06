@@ -115,6 +115,17 @@ impl State {
         }
     }
 
+    /// Why nothing more is to be asked of the server for now, when the account waits for the
+    /// person to sign in again: each sign-in a server refuses brings it closer to locking the
+    /// account. None when Ore may ask.
+    pub fn waits_for_sign_in(&self) -> Option<ServerError> {
+        match self {
+            Self::SignedOut => Some(ServerError::NoCredentials),
+            Self::Paused { error: error @ ServerError::SignInRefused(_), .. } => Some(error.clone()),
+            Self::Resting { .. } | Self::Working(_) | Self::Paused { .. } => None,
+        }
+    }
+
     /// When the clock next means something to it ([`Event::Tick`]): a full pass comes due or a
     /// pause ends. None while only a job's result or the person moves it on.
     pub fn next_tick(&self) -> Option<Timestamp> {

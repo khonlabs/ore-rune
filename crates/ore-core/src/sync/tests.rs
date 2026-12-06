@@ -328,3 +328,14 @@ fn the_person_is_shown_where_each_account_stands() {
         State::Resting { next: at(400), last: Last::Synced { at: at(9), skipped: vec![(inbox(), refused())] } };
     assert_eq!(skipped.status(), Status::Failed(refused()), "a scope it couldn't read");
 }
+
+#[test]
+fn nothing_more_is_asked_of_a_server_while_the_person_must_sign_in_again() {
+    let turned_away = ServerError::SignInRefused("The server turned down the password.".to_owned());
+    assert_eq!(paused(turned_away.clone(), 1).waits_for_sign_in(), Some(turned_away));
+    assert_eq!(State::SignedOut.waits_for_sign_in(), Some(ServerError::NoCredentials));
+
+    assert_eq!(paused(offline(), 1).waits_for_sign_in(), None, "the way may be open again");
+    assert_eq!(State::new(at(0)).waits_for_sign_in(), None);
+    assert_eq!(reading_inbox().waits_for_sign_in(), None);
+}

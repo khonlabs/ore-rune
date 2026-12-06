@@ -211,6 +211,10 @@ impl ReaderHost for App {
     fn edit_draft(&mut self, message: MessageId) {
         composer::open(self, Request::Edit(message));
     }
+
+    fn download_again(&mut self, message: MessageId) {
+        self.bodies.forget(message);
+    }
 }
 
 impl ComposerHost for App {

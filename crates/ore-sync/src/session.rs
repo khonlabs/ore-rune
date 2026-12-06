@@ -35,6 +35,11 @@ pub trait Session: Send {
     /// change set with each one the server has as an upsert, and each one it hasn't as vanished.
     /// Their scopes' cursors stay where they are.
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError>;
+
+    /// The whole of the message the server calls `reference`, as its RFC 5322 source: what it
+    /// says, and the files it came with. A message the server no longer has is refused: the next
+    /// sync says it vanished.
+    fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError>;
 }
 
 /// One change set of a scope, as [`Session::sync`] read it.

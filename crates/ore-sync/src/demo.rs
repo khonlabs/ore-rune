@@ -2,7 +2,8 @@
 //! in tests. It keeps mailboxes and messages as a real server does and answers in the same terms,
 //! so everything above a session runs as it does with a real one.
 //!
-//! The server is read as one scope, the whole account. Each change to a message takes the next
+//! Each message is kept whole: its header, as syncs give it, and its source, as
+//! [`Session::source`] gives it. The server is read as one scope, the whole account. Each change to a message takes the next
 //! version, and the cursor is the version a sync has read up to: a sync gives the messages changed
 //! since, oldest change first, a batch at a time. A cursor from past the server's last version,
 //! one a server started afresh has never given, resets the scope.
@@ -49,9 +50,10 @@ struct Server {
     batch: usize,
 }
 
-/// A message, and the version it last changed at.
+/// A message, whole, and the version it last changed at.
 struct Kept {
     header: Header,
+    source: Arc<[u8]>,
     version: u64,
 }
 
@@ -88,9 +90,15 @@ impl DemoServer {
     }
 
     /// Keeps `header` under its name, in place of any message by that name: mail arriving, or
-    /// filed from elsewhere.
+    /// filed from elsewhere. Its source is empty, for what never reads what a message says;
+    /// [`put_whole`](Self::put_whole) gives one.
     pub fn put(&self, header: Header) {
-        lock(&self.server).put(header);
+        self.put_whole(header, Vec::new());
+    }
+
+    /// [`put`](Self::put), with `source`, the whole message as RFC 5322 source.
+    pub fn put_whole(&self, header: Header, source: impl Into<Arc<[u8]>>) {
+        lock(&self.server).put(header, source.into());
     }
 
     /// Makes `change` to the message it calls `reference`, as another device does.
@@ -127,14 +135,14 @@ impl DemoServer {
 }
 
 impl Server {
-    fn put(&mut self, header: Header) {
+    fn put(&mut self, header: Header, source: Arc<[u8]>) {
         let reference = header.reference.clone();
         if let Some(kept) = self.messages.remove(&reference) {
             self.changed.remove(&kept.version);
         }
         self.version += 1;
         self.changed.insert(self.version, reference.clone());
-        self.messages.insert(reference, Kept { header, version: self.version });
+        self.messages.insert(reference, Kept { header, source, version: self.version });
     }
 
     fn change(&mut self, reference: &RemoteRef, change: &Change<RemoteMailboxId>) {
@@ -145,7 +153,8 @@ impl Server {
         let placement = change.applied_to(&Placement { mailboxes, flags: header.flags });
         header.mailboxes = placement.mailboxes;
         header.flags = placement.flags;
-        self.put(header);
+        let source = kept.source.clone();
+        self.put(header, source);
     }
 
     fn delete(&mut self, reference: &RemoteRef) {
@@ -270,6 +279,14 @@ impl Session for DemoSession {
             }
         }
         Ok(vec![changes])
+    }
+
+    fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
+        let server = self.call()?;
+        match server.messages.get(reference) {
+            Some(kept) => Ok(kept.source.to_vec()),
+            None => Err(ServerError::Refused("The server no longer has that message.".to_owned())),
+        }
     }
 }
 

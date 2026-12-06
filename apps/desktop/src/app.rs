@@ -377,7 +377,8 @@ impl App {
                     self.tell(format!("Couldn’t save your changes: {why}. Ore tries again with the next one."));
                     false
                 }
-                Done::Body(message, Ok(body)) => self.bodies.arrived(message, body),
+                Done::Body(message, Ok(Some(body))) => self.bodies.arrived(message, Some(body)),
+                Done::Body(message, Ok(None)) => self.body_missing(message),
                 Done::Body(message, Err(why)) => {
                     self.tell(format!("Couldn’t read the message: {why}."));
                     self.bodies.arrived(message, None);

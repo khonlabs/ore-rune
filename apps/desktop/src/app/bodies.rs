@@ -1,8 +1,10 @@
 //! The bodies the reader shows, as it shows them: each message's [`Document`] and its pictures.
 //!
-//! A body is read from the disk when its message is shown. One up to [`READ_AT_ONCE`] long is
-//! turned into its document on the frame it arrives, about a millisecond's work; a longer one on
-//! a worker, so no body holds up a frame. Pictures decode on Rune's image workers, within
+//! A body is read from the disk when its message is shown; one that isn't there downloads from its
+//! server ([`App::body_missing`](super::App::body_missing)), and when its server can't give it,
+//! the reader says why until the person tries again or it is no longer shown. One up to
+//! [`READ_AT_ONCE`] long is turned into its document on the frame it arrives, about a
+//! millisecond's work; a longer one on a worker, so no body holds up a frame. Pictures decode on Rune's image workers, within
 //! [`PICTURE_LIMITS`]. Those on the web are fetched only once the person allows them for their
 //! message, a few at a time ([`fetch`]). What the reader stops showing is let go, except for the
 //! last [`KEPT`] messages shown, so going back to one of them is instant.
@@ -68,11 +70,15 @@ struct Kept {
 enum Stage {
     /// Asked of the disk.
     Fetching,
+    /// None was saved: asked of its server.
+    Downloading,
     /// Being turned into its document on a worker.
     Parsing,
     Read(Document),
-    /// None was saved, or it couldn't be read.
+    /// None was saved and none is on a server Ore reaches, or it couldn't be read.
     Unavailable,
+    /// Its server couldn't give it, for this reason.
+    Failed(String),
 }
 
 /// What brings pictures in: Rune's image cache decodes them, the fetcher gets those on the web.
@@ -113,7 +119,8 @@ impl Bodies {
         match self.kept.get(&message).map(|kept| &kept.stage) {
             Some(Stage::Read(document)) => Reading::Read(document),
             Some(Stage::Unavailable) => Reading::Unavailable,
-            Some(Stage::Fetching | Stage::Parsing) | None => Reading::Pending,
+            Some(Stage::Failed(why)) => Reading::Failed(why),
+            Some(Stage::Fetching | Stage::Downloading | Stage::Parsing) | None => Reading::Pending,
         }
     }
 
@@ -129,7 +136,7 @@ impl Bodies {
     /// Whether everything asked for has come: every body read, every picture fetched and decoded.
     pub(crate) fn is_settled(&self) -> bool {
         self.kept.values().all(|kept| {
-            matches!(kept.stage, Stage::Read(_) | Stage::Unavailable)
+            matches!(kept.stage, Stage::Read(_) | Stage::Unavailable | Stage::Failed(_))
                 && kept.pictures.values().all(|slot| matches!(slot, Slot::Decoded(_) | Slot::Missing))
         })
     }
@@ -161,9 +168,55 @@ impl Bodies {
     /// else on a worker. True when that changed what the reader draws.
     pub(crate) fn arrived(&mut self, message: MessageId, body: Option<Body>) -> bool {
         // Let go of meanwhile, or asked for twice in between and come already.
-        if !self.kept.get(&message).is_some_and(|kept| matches!(kept.stage, Stage::Fetching)) {
+        if !self.is_at(message, |stage| matches!(stage, Stage::Fetching)) {
             return false;
         }
+        self.settle(message, body)
+    }
+
+    /// `message`'s body, not on the disk, is on its way from its server.
+    pub(crate) fn downloading(&mut self, message: MessageId) -> bool {
+        if let Some(kept) = self.kept.get_mut(&message)
+            && matches!(kept.stage, Stage::Fetching)
+        {
+            kept.stage = Stage::Downloading;
+        }
+        false
+    }
+
+    /// `message`'s body came from its server, or why it didn't. True when that changed what the
+    /// reader draws.
+    pub(crate) fn downloaded(&mut self, message: MessageId, body: Result<Body, String>) -> bool {
+        // Not shown since, or downloaded ahead of being shown.
+        if !self.is_at(message, |stage| matches!(stage, Stage::Fetching | Stage::Downloading)) {
+            return false;
+        }
+        match body {
+            Ok(body) => self.settle(message, Some(body)),
+            Err(why) => {
+                if let Some(kept) = self.kept.get_mut(&message) {
+                    kept.stage = Stage::Failed(why);
+                }
+                true
+            }
+        }
+    }
+
+    /// Forgets `message`'s body, so the next [`refresh`](Self::refresh) that shows it reads it
+    /// afresh: the person asked to try again after its server couldn't give it.
+    pub(crate) fn forget(&mut self, message: MessageId) {
+        self.kept.remove(&message);
+        self.loader.fetcher.forget(message);
+    }
+
+    /// Whether `message`'s body is kept, at a stage `at` accepts.
+    fn is_at(&self, message: MessageId, at: impl Fn(&Stage) -> bool) -> bool {
+        self.kept.get(&message).is_some_and(|kept| at(&kept.stage))
+    }
+
+    /// Takes `body`, `message`'s body come at last (`None` when it has none to be had): read here
+    /// when short, else on a worker. True when that changed what the reader draws.
+    fn settle(&mut self, message: MessageId, body: Option<Body>) -> bool {
         let (stage, images) = match body {
             Some(mut body) => {
                 let images = std::mem::take(&mut body.images);
@@ -260,11 +313,13 @@ impl Bodies {
     }
 
     /// Lets go of every body neither `shown` nor shown lately, with the fetches of its pictures
-    /// still waiting.
+    /// still waiting. One its server couldn't give is let go once not shown, so that showing it
+    /// again tries again.
     fn let_go(&mut self, shown: &[MessageId]) {
         let (recent, fetcher) = (&self.recent, &self.loader.fetcher);
-        self.kept.retain(|message, _| {
-            let keep = shown.contains(message) || recent.contains(message);
+        self.kept.retain(|message, kept| {
+            let failed = matches!(kept.stage, Stage::Failed(_));
+            let keep = shown.contains(message) || (recent.contains(message) && !failed);
             if !keep {
                 fetcher.forget(*message);
             }

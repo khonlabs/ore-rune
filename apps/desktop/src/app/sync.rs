@@ -4,25 +4,35 @@
 //! between that worker and the store, and every account's timers share one wake. An account whose
 //! server Ore can't reach yet is kept here alone.
 //!
+//! Each account's messages download from its server beside its syncing ([`downloads`]): the
+//! bodies the reader shows that aren't here, and those of new mail, fetched ahead.
+//!
 //! A worker ends once its account is gone. One that stops on its own has met a problem of Ore's:
 //! the person is told, and Get Mail starts another.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::ControlFlow;
 use std::sync::mpsc::{self, Receiver, SendError, Sender, TryRecvError};
 
 use ore_core::sync::{Event, State, Status};
-use ore_core::{Account, AccountId, Call, MailStore, ServerError, Timestamp, Work};
+use ore_core::{Account, AccountId, Call, MailStore, MessageId, ServerError, Timestamp, Work};
 use ore_sync::{Done, Job, Session, Syncing};
 use ore_ui::format;
 use rune::{PowerEvent, Tx, WakeKey};
 
 use super::wake::Wake;
 use crate::App;
+use downloads::{Downloaded, Downloads, Wanted, worth_fetching};
+
+mod downloads;
 
 /// Why an account whose worker stopped is kept here alone, until Get Mail.
 const STOPPED: &str = "Ore stopped keeping this account up to date after a problem of its own. Get Mail tries again.";
+
+/// Why a message the reader waits for didn't download, once the worker downloading it stopped.
+const DOWNLOADS_STOPPED: &str = "Ore stopped downloading this account’s mail after a problem of its own.";
 
 /// The wake that moves the accounts' syncing on when a pass or a request comes due, or a pause ends.
 const SYNC_DUE: WakeKey = WakeKey::new(4);
@@ -53,6 +63,8 @@ pub(crate) struct Syncs {
     unreached: BTreeSet<AccountId>,
     /// The accounts whose workers stopped or couldn't start, kept here alone until Get Mail.
     stopped: BTreeSet<AccountId>,
+    /// Each account's downloads, from the first message it downloads.
+    downloads: BTreeMap<AccountId, Downloads>,
     wake: Wake,
 }
 
@@ -63,11 +75,30 @@ struct Polled {
     changed: bool,
     /// What to tell the person, each a sentence or two.
     problems: Vec<String>,
+    /// The messages downloaded, each with its body or why it couldn't be had.
+    downloaded: Vec<Downloaded>,
+}
+
+/// What came of asking for a message's body from its server.
+pub(crate) enum Asked {
+    /// It is on its way.
+    Downloading,
+    /// It can't be had for now, for this reason.
+    Failed(String),
+    /// It is on no server Ore reaches: it is here alone, or its server is one Ore can't reach yet.
+    Nowhere,
 }
 
 impl Syncs {
     pub(crate) fn new(servers: Box<dyn Servers>, wake: Wake) -> Self {
-        Self { servers, lines: BTreeMap::new(), unreached: BTreeSet::new(), stopped: BTreeSet::new(), wake }
+        Self {
+            servers,
+            lines: BTreeMap::new(),
+            unreached: BTreeSet::new(),
+            stopped: BTreeSet::new(),
+            downloads: BTreeMap::new(),
+            wake,
+        }
     }
 
     /// Whether Get Mail would ask any server anything.
@@ -83,9 +114,10 @@ impl Syncs {
         self.stopped.contains(&account).then(|| Status::Failed(ServerError::Unavailable(STOPPED.to_owned())))
     }
 
-    /// Whether no account's worker is at a job.
+    /// Whether no account's worker is at a job, nor any message downloading.
     pub(crate) fn is_idle(&self) -> bool {
         self.lines.values().all(|line| !matches!(line.syncing.state(), State::Working(_)))
+            && self.downloads.values().all(Downloads::is_idle)
     }
 
     /// When an account next has something to do on its own.
@@ -99,6 +131,7 @@ impl Syncs {
         let mut polled = Polled::default();
         self.follow(store, now, &mut polled.problems);
         let mut stopped = Vec::new();
+        let mut ahead = Vec::new();
         for (&account, line) in &mut self.lines {
             let mut refused = Vec::new();
             match line.poll(store, now, &mut refused) {
@@ -106,10 +139,59 @@ impl Syncs {
                 Err(Stopped) => stopped.push(account),
             }
             polled.problems.extend(refusal(title(store, account), &refused));
+            ahead.extend(line.take_arrived(store));
         }
         polled.changed |= !stopped.is_empty();
         polled.problems.extend(self.stop(store, stopped));
+        for message in ahead {
+            self.download(store, message, Wanted::Ahead);
+        }
+        polled.downloaded = self.take_downloads(store);
         polled
+    }
+
+    /// Asks `message`'s server for its body, as `wanted`.
+    fn download(&mut self, store: &MailStore, message: MessageId, wanted: Wanted) -> Asked {
+        let synced = store.message(message).filter(|_| store.server_copy(message).is_some());
+        let Some(account) = synced.map(|message| message.account) else { return Asked::Nowhere };
+        let Some(line) = self.lines.get(&account) else {
+            return if self.stopped.contains(&account) { Asked::Failed(STOPPED.to_owned()) } else { Asked::Nowhere };
+        };
+        if let Some(why) = line.syncing.state().waits_for_sign_in() {
+            return Asked::Failed(why.to_string());
+        }
+        let downloads = match self.downloads.entry(account) {
+            Entry::Occupied(started) => started.into_mut(),
+            Entry::Vacant(unstarted) => {
+                let Some(session) = store.account(account).and_then(|account| self.servers.session(account)) else {
+                    return Asked::Nowhere;
+                };
+                match Downloads::start(session, &self.wake) {
+                    Ok(downloads) => unstarted.insert(downloads),
+                    Err(err) => return Asked::Failed(format!("Ore couldn’t start downloading it: {err}.")),
+                }
+            }
+        };
+        downloads.want(message, wanted);
+        Asked::Downloading
+    }
+
+    /// Takes in what each account's downloads finished, keeping it in `store`, and starts the next.
+    /// For each message downloaded or left undone: its body, or why it couldn't be had.
+    fn take_downloads(&mut self, store: &mut MailStore) -> Vec<Downloaded> {
+        let mut downloaded = Vec::new();
+        let mut stopped = Vec::new();
+        for (&account, downloads) in &mut self.downloads {
+            match downloads.poll(store) {
+                Ok(done) => downloaded.extend(done),
+                Err(Stopped) => stopped.push(account),
+            }
+        }
+        for account in stopped {
+            let left = self.downloads.remove(&account).into_iter().flat_map(Downloads::left);
+            downloaded.extend(left.map(|message| Downloaded { message, body: Err(DOWNLOADS_STOPPED.to_owned()) }));
+        }
+        downloaded
     }
 
     /// Keeps each account in `store` up to date that isn't already, from `now`, when Ore reaches its
@@ -118,6 +200,7 @@ impl Syncs {
     fn follow(&mut self, store: &MailStore, now: Timestamp, problems: &mut Vec<String>) {
         let kept = |account: &AccountId| store.account(*account).is_some();
         self.lines.retain(|account, _| kept(account));
+        self.downloads.retain(|account, _| kept(account));
         self.unreached.retain(kept);
         self.stopped.retain(kept);
         for account in store.accounts() {
@@ -183,6 +266,8 @@ struct Line {
     jobs: Sender<Job>,
     /// What came of them.
     done: Receiver<Done>,
+    /// The mail new to Ore in the pass under way, some fetched ahead once it ends.
+    arrived: Vec<MessageId>,
 }
 
 /// An account's worker stopped: it panicked, and with it went the job it was doing.
@@ -193,11 +278,8 @@ impl Line {
     /// `account` kept up to date from `now` through `session`, held by a worker of its own, which
     /// wakes the window through `wake` each time it is done with a job, and as it ends.
     fn start(account: AccountId, session: Box<dyn Session>, now: Timestamp, wake: &Wake) -> io::Result<Self> {
-        let (jobs, asked) = mpsc::channel();
-        let (finished, done) = mpsc::channel();
-        let mut worker = Worker { session, finished, wake: Waking(wake.clone()) };
-        rune::task::serve("ore-sync", asked, move |job| worker.take(job))?;
-        Ok(Self { syncing: Syncing::new(account, now), jobs, done })
+        let (jobs, done) = serve("ore-sync", session, wake, ore_sync::run)?;
+        Ok(Self { syncing: Syncing::new(account, now), jobs, done, arrived: Vec::new() })
     }
 
     /// Takes in what the worker finished, gathering what the server refused in `refused`, then what
@@ -218,12 +300,26 @@ impl Line {
             moved = true;
             let turn = self.syncing.finished(store, done, now);
             refused.extend(turn.refused);
+            self.arrived.extend(turn.inserted);
             self.hand_over(store, turn.job, now)?;
         }
         let job = self.syncing.wake(store, now);
         moved |= job.is_some();
         self.hand_over(store, job, now)?;
         Ok(moved)
+    }
+
+    /// Once a pass has ended, the mail new to Ore in it worth fetching ahead: none when it ended
+    /// short, as its server would give none of it either.
+    fn take_arrived(&mut self, store: &MailStore) -> Vec<MessageId> {
+        match self.syncing.state() {
+            State::Working(_) => Vec::new(),
+            State::Resting { .. } => worth_fetching(store, &std::mem::take(&mut self.arrived)),
+            State::Paused { .. } | State::SignedOut => {
+                self.arrived.clear();
+                Vec::new()
+            }
+        }
     }
 
     /// Moves the syncing on by `event` at `now`, handing the worker the job it starts.
@@ -243,19 +339,35 @@ impl Line {
     }
 }
 
-/// What an account's worker holds. As it ends, however it ends, these go in this order: the window,
-/// woken last, finds what came of its jobs no longer coming.
-struct Worker {
+/// Starts a worker named `name`, holding `session`: it does each job sent it with `work`, one at a
+/// time, hands back what came of it and wakes the window through `wake`, and wakes it once more as
+/// it ends. Where its jobs go, and where what came of them comes in.
+fn serve<J: Send + 'static, D: Send + 'static>(
+    name: &str,
     session: Box<dyn Session>,
-    finished: Sender<Done>,
+    wake: &Wake,
+    work: fn(&mut dyn Session, J) -> D,
+) -> io::Result<(Sender<J>, Receiver<D>)> {
+    let (jobs, asked) = mpsc::channel();
+    let (finished, done) = mpsc::channel();
+    let mut worker = Worker { session, finished, wake: Waking(wake.clone()) };
+    rune::task::serve(name, asked, move |job| worker.take(job, work))?;
+    Ok((jobs, done))
+}
+
+/// What a worker holds. As it ends, however it ends, these go in this order: the window, woken
+/// last, finds what came of its jobs no longer coming.
+struct Worker<D> {
+    session: Box<dyn Session>,
+    finished: Sender<D>,
     wake: Waking,
 }
 
-impl Worker {
-    /// Does `job`, hands back what came of it and wakes the window.
-    fn take(&mut self, job: Job) -> ControlFlow<()> {
-        // Sending fails only once the account is no longer kept up to date: the worker's done.
-        if self.finished.send(ore_sync::run(self.session.as_mut(), job)).is_err() {
+impl<D> Worker<D> {
+    /// Does `job` with `work`, hands back what came of it and wakes the window.
+    fn take<J>(&mut self, job: J, work: fn(&mut dyn Session, J) -> D) -> ControlFlow<()> {
+        // Sending fails only once no one waits for what it does: the worker's done.
+        if self.finished.send(work(self.session.as_mut(), job)).is_err() {
             return ControlFlow::Break(());
         }
         self.wake.0.wake();
@@ -312,7 +424,21 @@ impl App {
             Some(due) => tx.wake_at_key(SYNC_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),
             None => tx.cancel_wake(SYNC_DUE),
         }
-        polled.changed
+        let mut changed = polled.changed;
+        for Downloaded { message, body } in polled.downloaded {
+            changed |= self.bodies.downloaded(message, body);
+        }
+        changed
+    }
+
+    /// `message` has no body here: asks its server for it, or shows that it can't be had. True when
+    /// what the reader shows changed.
+    pub(crate) fn body_missing(&mut self, message: MessageId) -> bool {
+        match self.syncs.download(&self.store, message, Wanted::Now) {
+            Asked::Downloading => self.bodies.downloading(message),
+            Asked::Failed(why) => self.bodies.downloaded(message, Err(why)),
+            Asked::Nowhere => self.bodies.arrived(message, None),
+        }
     }
 
     /// Where keeping `account` in step with its server stands; None when it is kept here alone.

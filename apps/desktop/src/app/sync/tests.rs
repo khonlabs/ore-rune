@@ -17,7 +17,7 @@ use rune::{Key, PowerEvent, Runtime};
 
 use super::Servers;
 use crate::app::App;
-use crate::testing::{demo, press, rows, settle, shift_command, told, window};
+use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, window};
 
 /// The account the tests keep up to date, beside the demo's own.
 const SYNCED: AccountId = AccountId(3);
@@ -71,6 +71,10 @@ impl Session for Panics {
     fn refetch(&mut self, _: &[RemoteRef]) -> Result<Vec<ore_core::ChangeSet>, ServerError> {
         panic!("a bug in the session")
     }
+
+    fn source(&mut self, _: &RemoteRef) -> Result<Vec<u8>, ServerError> {
+        panic!("a bug in the session")
+    }
 }
 
 fn name(remote: &str) -> RemoteMailboxId {
@@ -109,6 +113,28 @@ fn server() -> DemoServer {
     server.put(header("m1", 0));
     server.put(header("m2", 1));
     server
+}
+
+/// A message the server calls `remote`, in its Trash: mail no one fetches ahead.
+fn trashed(remote: &str) -> Header {
+    Header { mailboxes: vec![name("Trash")], ..header(remote, 2) }
+}
+
+/// The whole of a message that `says` it.
+fn saying(says: &str) -> Vec<u8> {
+    format!("Subject: Hello\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{says}\r\n").into_bytes()
+}
+
+/// Opens the message the server calls `remote`, in the mailbox of the synced account's with `role`.
+fn open(rt: &mut Runtime<App>, woken: &Receiver<()>, role: MailboxRole, remote: &str) -> MessageId {
+    let mailbox = rt.state.store.mailbox_with_role(SYNCED, role).map(|mailbox| mailbox.id).unwrap();
+    let message = named(&rt.state, remote).unwrap();
+    rt.update(|app, _| {
+        app.open_scope(Scope::Mailbox(mailbox));
+        app.open_message(message);
+    });
+    settle(rt, woken);
+    message
 }
 
 /// The demo with a third account, which Ore reaches through `servers`, in a window.
@@ -264,4 +290,69 @@ fn a_worker_that_stops_is_told_and_get_mail_starts_another() {
     assert!(rt.state.syncs.stopped.is_empty(), "started again");
     settle(&mut rt, &woken);
     assert!(rt.state.syncs.stopped.contains(&SYNCED), "it stopped again");
+}
+
+#[test]
+fn a_message_opened_without_its_body_here_downloads_it_from_its_server_once() {
+    let server = server();
+    server.put_whole(trashed("m3"), saying("Hello from the server."));
+    let (mut rt, woken) = synced(&server);
+    let before = server.calls();
+
+    let m3 = open(&mut rt, &woken, MailboxRole::Trash, "m3");
+    assert!(shows(&rt, "Hello from the server."));
+    assert_eq!(server.calls(), before + 1, "downloaded");
+
+    // Read afresh, it comes from the disk.
+    rt.update(|app, _| app.bodies.forget(m3));
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Hello from the server."));
+    assert_eq!(server.calls(), before + 1, "kept");
+}
+
+#[test]
+fn new_mail_is_downloaded_ahead_so_that_it_opens_without_its_server() {
+    let server = DemoServer::new(vec![
+        RemoteMailbox::new(name("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(name("Trash"), MailboxRole::Trash, "Trash"),
+    ]);
+    server.put_whole(header("m1", 0), saying("Lunch at noon?"));
+    let (mut rt, woken) = synced(&server);
+    let after_the_pass = server.calls();
+
+    open(&mut rt, &woken, MailboxRole::Inbox, "m1");
+    assert!(shows(&rt, "Lunch at noon?"));
+    assert_eq!(server.calls(), after_the_pass, "downloaded with the pass that brought it");
+}
+
+#[test]
+fn a_body_its_server_cant_give_says_why_and_try_again_downloads_it() {
+    let server = server();
+    server.put_whole(trashed("m3"), saying("Hello from the server."));
+    let (mut rt, woken) = synced(&server);
+    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+
+    let m3 = open(&mut rt, &woken, MailboxRole::Trash, "m3");
+    assert!(shows(&rt, "Couldn’t download this message. No connection."));
+    assert!(rt.state.is_settled(), "nothing left on its way");
+
+    server.fail_with(None);
+    click(&mut rt, &woken, &format!("reader-download-again-{}", m3.0));
+    assert!(shows(&rt, "Hello from the server."));
+    assert!(!shows(&rt, "Couldn’t download this message."));
+}
+
+#[test]
+fn nothing_is_downloaded_while_the_account_waits_for_the_person_to_sign_in_again() {
+    let server = server();
+    server.put_whole(trashed("m3"), saying("Hello from the server."));
+    let (mut rt, woken) = synced(&server);
+    server.fail_with(Some(ServerError::SignInRefused("The server turned down the password.".to_owned())));
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    let before = server.calls();
+
+    open(&mut rt, &woken, MailboxRole::Trash, "m3");
+    assert!(shows(&rt, "Couldn’t download this message. The server turned down the password."));
+    assert_eq!(server.calls(), before, "not one more sign-in for the server to turn down");
 }

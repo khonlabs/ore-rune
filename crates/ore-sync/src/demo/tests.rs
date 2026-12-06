@@ -211,3 +211,19 @@ fn a_message_put_again_under_its_name_takes_the_old_ones_place() {
     let all = session.sync(&SyncScope::Account, &SyncState { progress: Progress::default(), known: HashSet::new() });
     assert_eq!(names(&all.unwrap()), ["m2", "m3", "m1"], "oldest change first");
 }
+
+#[test]
+fn it_gives_each_message_whole_as_it_was_put_until_it_is_deleted() {
+    let server = server();
+    server.put_whole(header("m4", "INBOX", 4), b"Subject: About m4\r\n\r\nHello.\r\n".as_slice());
+    let mut session = server.session();
+
+    assert_eq!(session.source(&reference("m4")).unwrap(), b"Subject: About m4\r\n\r\nHello.\r\n");
+    assert_eq!(session.source(&reference("m1")).unwrap(), b"", "put without a source");
+
+    session.perform(&call(read_and_archive(), &["m4"])).unwrap();
+    assert_eq!(session.source(&reference("m4")).unwrap(), b"Subject: About m4\r\n\r\nHello.\r\n", "filed elsewhere");
+
+    server.delete(&reference("m4"));
+    assert!(matches!(session.source(&reference("m4")), Err(ServerError::Refused(_))));
+}

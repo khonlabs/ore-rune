@@ -30,7 +30,8 @@ ore-rune/
 │           │               เก็บ/ทิ้ง draft, `mailto:`
 │           ├── app/outbox  ส่งเมล: hold ไว้ให้ undo, `Mailer` (worker ส่งทีละฉบับตามลำดับ), `Transport`, Outbox
 │           ├── app/sync    ให้ทุก account ตรงกับ server: `Servers` (session ต่อ account), worker ต่อ account,
-│           │               `Syncing` บน UI thread, timer เดียว (`SYNC_DUE`), Get Mail, ตื่นจาก sleep → `Reconnect`
+│           │               `Syncing` บน UI thread, timer เดียว (`SYNC_DUE`), Get Mail, ตื่นจาก sleep → `Reconnect`;
+│           │               sync/downloads: ดาวน์โหลดเมลทั้งฉบับ (body ที่ reader แสดง + เมลใหม่ล่วงหน้า)
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
 │           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
@@ -41,7 +42,8 @@ ore-rune/
 │           │               ย้ายไปที่ผู้ใช้เลือกบน thread ของมันเอง, ติด mark ของระบบ (quarantine)
 │           ├── app/mail    state machine ของ `Mail` (Opening → Open | Unopened → ConfirmingStartOver …);
 │           │               `Opening` ถือ `mailto:` ที่มาก่อนเมลเปิด
-│           ├── app/bodies  Document + รูปของเมลที่ reader แสดง (ขอ body จาก disk, decode รูป, fetch รูปจากเว็บ)
+│           ├── app/bodies  Document + รูปของเมลที่ reader แสดง (ขอ body จาก disk แล้วจาก server, decode รูป,
+│           │               fetch รูปจากเว็บ)
 │           ├── app/history History: การเปลี่ยนที่ undo ได้ (ใหม่สุดท้าย, เก็บ 100) ระบุด้วย `ChangeId`
 │           ├── app/notices Notices: บอกว่าการเปลี่ยนทำอะไร (+ Undo) และอะไรผิดพลาด จับเวลาด้วย rune-kit `ToastStack`
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
@@ -147,9 +149,12 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   Load Images ทีละข้อความ (ระหว่างนั้นแสดง alt text) เว้นแต่เลือกใน Settings ให้โหลดเอง — `RemoteContent::loads_unasked(in_junk)`:
   เมลใน Junk (`MailStore::is_junk`) ไม่โหลดเองเด็ดขาด; `reader::loads_remote_images` เป็นที่เดียวที่ตัดสิน ทั้ง reader และ app ใช้
 - **app (`app/bodies`)** — ผ่าน `ReaderHost::{reading, picture}`:
-  - body ขอจาก disk thread ตอนข้อความถูกแสดง (`Stage`: Fetching → Parsing → Read | Unavailable); reader เห็นเป็น
-    `Reading`: Pending (ยังไม่แสดงอะไร ไม่ให้หน้ากระโดดจาก preview เป็น body), Read (Document),
-    Unavailable (ไม่มี body ที่บันทึกไว้หรืออ่านไม่ได้ — แสดง preview แทน)
+  - body ขอจาก disk thread ตอนข้อความถูกแสดง; ไม่มีบน disk → `App::body_missing` ขอจาก server ของมัน (`app/sync`)
+    (`Stage`: Fetching → [Downloading →] Parsing → Read | Unavailable | Failed(why)); reader เห็นเป็น `Reading`: Pending
+    (ไม่แสดงอะไรช่วงที่ปกติใช้ — ไม่ให้หน้ากระโดดจาก preview เป็น body — แล้วเป็น `Loader` เมื่อนานถึง 0.5 s), Read (Document),
+    Unavailable (ไม่มี body และไม่อยู่บน server ที่ Ore ไปถึง หรืออ่านไม่ได้ — แสดง preview แทน), Failed (server ให้ไม่ได้:
+    callout เตือนบอกเหตุผล + Try Again เหนือ preview; Try Again = `Bodies::forget` ให้อ่านใหม่ disk ก่อนแล้ว server)
+  - body ที่ server ให้ไม่ได้ถูกปล่อยเมื่อไม่ได้แสดง (แม้อยู่ใน 8 ล่าสุด) เปิดอีกครั้งจึงลองใหม่
   - body ไม่เกิน 64 KB แปลงเป็น Document ใน frame ที่มาถึง (~1 ms); ยาวกว่านั้นแปลงบน worker (`rune::task::spawn`)
   - รูป `cid:` มาจาก `InlineImage` ที่มากับ body ซึ่งเก็บไว้คู่กับ Document
   - รูป decode บน image worker ของ Rune (`ImageCache::load_with_limits`, ไม่เกิน 4096 px ต่อด้าน / 16 Mpx);
@@ -295,7 +300,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
 - **`Status`** — สิ่งที่ผู้ใช้เห็นของ state (`State::status`): `Checking` (ระหว่าง full pass เท่านั้น — request สั้น ๆ ไม่นับ),
   `Updated(at)`, `Failed(why)` (pass ล้ม หรือข้าม scope ไป), `Paused { why, until }`, `SignedOut`
 - **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),
-  `sync(scope, state)` → change set เดียว + `more`, `perform(call)` → ชื่อใหม่, `refetch(refs)`
+  `sync(scope, state)` → change set เดียว + `more`, `perform(call)` → ชื่อใหม่, `refetch(refs)`, `source(ref)` → เมลทั้งฉบับ
+  (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`)
 - **`run(session, Job) -> Done`** — `List` → `Listing { mailboxes, scopes }`; `Perform(calls)` ส่งทีละ call จนเจอความล้มเหลว
   ที่หยุดทุกอย่าง (ที่เหลือเป็น `Later` โดยไม่ได้ลอง); การลบที่ถูกปฏิเสธถูกอ่านกลับ (`ReadBack`: refetch + mailbox ตอนนี้ ให้รู้จัก
   ที่ที่มัน file) — อ่านกลับไม่ได้ → `Later` (ขอลบใหม่ ถูกปฏิเสธอีก แล้วค่อยอ่านกลับ) เมลจึงไม่หายจากที่นี่เงียบ ๆ
@@ -306,8 +312,9 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `next_wake(store)` เวลาที่ต้องปลุก (request ที่ถึงเวลานับเฉพาะเมื่อ state สนใจ: `heeds_due`)
 - **`demo::DemoServer`** — mail server ใน memory: อ่านเป็น scope เดียว (ทั้ง account), ทุกการเปลี่ยนได้ version ถัดไป,
   cursor = version ที่อ่านถึง; ส่งเมลที่เปลี่ยนหลัง cursor ทีละ batch (เปลี่ยนก่อนมาก่อน), `vanished` จาก `known` เมื่ออ่านถึงท้าย,
-  cursor ที่ server ไม่เคยให้ → reset. handle เดียวกันเปลี่ยน server แบบที่อุปกรณ์อื่นทำ (`put`, `change`, `delete`, `list`),
-  `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอความล้มเหลว), `calls`
+  cursor ที่ server ไม่เคยให้ → reset. เก็บเมลทั้งฉบับ: header + source. handle เดียวกันเปลี่ยน server แบบที่อุปกรณ์อื่นทำ
+  (`put` / `put_whole` พร้อม source, `change`, `delete`, `list`), `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอ
+  ความล้มเหลว), `calls`
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`); ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
   `Syncing` + worker ของมันเอง บน `rune::task::serve`, account ที่ถูกลบปล่อย channel → worker จบหลัง job ที่ทำอยู่) แล้วรับ `Done`
@@ -317,8 +324,21 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     หยุดพักเงียบ ๆ (สถานะของ account บอกเอง)
   - worker ที่หยุดเอง (panic = bug ของ Ore) ปลุกหน้าต่างตอนจบ (`Waking` drop หลัง channel) → บอกผู้ใช้, account อยู่ใน
     `stopped` จน Get Mail เริ่มใหม่; job ที่ส่งไม่ถึง worker → `Job::failed` (call ที่ claim ไว้กลับเป็น `Later`)
-  - `is_settled` รอจนไม่มี account ไหนอยู่ระหว่าง pass
+  - `is_settled` รอจนไม่มี account ไหนอยู่ระหว่าง pass หรือมีเมลกำลังดาวน์โหลด
   - `SidebarHost::sync_status(account)` ← `Syncs::status` (`stopped` เป็น `Failed`; `unreached` ไม่มีสถานะ)
+  - worker ทั้งสองชนิดเริ่มด้วย `serve(name, session, wake, work)` เดียวกัน (`Worker<D>`: ส่งผล → ปลุก, `Waking` ตอนจบ)
+- **ดาวน์โหลด (`app/sync/downloads`)** — เมลทั้งฉบับจาก server ข้าง ๆ sync: `Downloads` ต่อ account มี worker และ session
+  ของมันเอง (session ที่สองจาก `Servers`, เริ่มเมื่อเมลแรกถูกขอ) เมลที่เปิดจึงไม่ต้องรอหลัง sync ยาว ๆ; ทีละฉบับ, ที่ reader
+  แสดงก่อน (`Wanted::Now`, ขอล่าสุดก่อน) แล้วที่ดึงล่วงหน้า (`Wanted::Ahead`, ตามลำดับ); worker อ่านด้วย ore-mime
+  (`ParsedMessage::content`) นอก UI thread
+  - เก็บ: `set_body` + `set_file` เฉพาะไฟล์ที่ header ของ server บอก — header ของ server คือความจริงของแถวและไฟล์
+    (`says_the_same` เทียบ attachments: ถ้าเอาของเมลทั้งฉบับมาแทน upsert ครั้งหน้าจะกลายเป็นเมลอื่นและ body หาย)
+  - ไม่ลองเลยระหว่างที่ account รอผู้ใช้ sign in ใหม่ (`State::waits_for_sign_in`: `SignedOut`, หยุดพักเพราะ `SignInRefused`)
+    — ทุก sign-in ที่ server ปฏิเสธพาเข้าใกล้การล็อก account; account ที่ worker หยุด → `Failed(STOPPED)`;
+    account ที่ Ore ไปไม่ถึง / เมลที่อยู่ที่นี่อย่างเดียว → `Unavailable`
+  - ดึงล่วงหน้า: pass ที่จบดี (`Resting`) ส่งเมลใหม่ของ pass (`Turn::inserted`) ผ่าน `worth_fetching`: ไม่เกิน 15 ฉบับ,
+    ใน Inbox ก่อน ใหม่สุดก่อน แล้วที่เหลือ, ไม่เอาที่ทิ้งแล้ว (Trash/Junk) หรือไฟล์รวมเกิน 2 MB; pass ที่จบสั้นไม่ดึง
+  - worker ที่หยุดเอง → เมลที่ reader รออยู่ขึ้น Failed ("Ore stopped downloading …"), ขอครั้งหน้าเริ่ม worker ใหม่
 - **เครื่องหมายใน sidebar (`features/sidebar/src/status.rs`)** — ท้าย header ของ account (`SidebarSection::action`,
   key `status_key(account)`) เฉพาะเมื่อน่ามอง: `Updated` ไม่มีอะไร; `Checking` = `Loader` จาง ๆ ที่โผล่เมื่อ pass นานถึง 1 s
   (`enter_delay` — pass เร็ว ๆ ทุก 5 นาทีจึงไม่กระพริบ); หยุดพักเพราะออฟไลน์ = เมฆขีดฆ่า, เพราะ server ให้รอ = นาฬิกา (จาง ๆ);
@@ -713,6 +733,9 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 **sync:** `App::poll_sync` → `Syncing::wake` / `finished` บน UI thread (store) → `Job` → worker ของ account
 (`ore_sync::run` ผ่าน `Session`) → `Done` + wake → `finished` (`apply_changes`, `answer`) → `take_changes` (เมลกับ cursor ใน
 transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pass, request หรือการหยุดพักถึงเวลา. session ต่อ server ใน worker เท่านั้น
+**body จาก server:** reader แสดง → disk ไม่มี (`Done::Body(_, Ok(None))`) → `body_missing` → `Downloads::want` → worker
+(`Session::source` + `ParsedMessage::content`) → wake → `poll_sync` (`set_body`/`set_file` → `take_changes` → disk) →
+`Bodies::downloaded` → reader
 
 ## Notices (`app/notices`, `shell/notices`)
 

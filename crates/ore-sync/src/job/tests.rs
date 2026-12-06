@@ -105,6 +105,10 @@ impl Session for Stubborn {
     fn refetch(&mut self, _: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
         Err(self.refetch.clone())
     }
+
+    fn source(&mut self, _: &RemoteRef) -> Result<Vec<u8>, ServerError> {
+        Err(ServerError::Refused("No.".to_owned()))
+    }
 }
 
 #[test]

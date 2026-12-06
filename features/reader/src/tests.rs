@@ -33,6 +33,10 @@ pub(crate) struct Host {
     pub(crate) answers: Vec<(MessageId, Answer)>,
     /// The drafts asked to be gone on with.
     pub(crate) edited: Vec<MessageId>,
+    /// The bodies their servers couldn't give, each with why.
+    pub(crate) failed: HashMap<MessageId, String>,
+    /// The bodies the person asked for again.
+    pub(crate) asked_again: Vec<MessageId>,
 }
 
 impl ReaderHost for Host {
@@ -73,6 +77,9 @@ impl ReaderHost for Host {
     }
 
     fn reading(&self, message: MessageId) -> Reading<'_> {
+        if let Some(why) = self.failed.get(&message) {
+            return Reading::Failed(why);
+        }
         match self.bodies.get(&message) {
             Some(Some(document)) => Reading::Read(document),
             Some(None) => Reading::Unavailable,
@@ -110,6 +117,11 @@ impl ReaderHost for Host {
 
     fn edit_draft(&mut self, message: MessageId) {
         self.edited.push(message);
+    }
+
+    fn download_again(&mut self, message: MessageId) {
+        self.failed.remove(&message);
+        self.asked_again.push(message);
     }
 }
 
@@ -169,6 +181,8 @@ pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document:
         saving: HashSet::new(),
         answers: Vec::new(),
         edited: Vec::new(),
+        failed: HashMap::new(),
+        asked_again: Vec::new(),
     };
     let mut rt = Runtime::new(host, view_with_overlays, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
@@ -237,6 +251,50 @@ fn a_body_shows_its_document_its_preview_without_one_and_nothing_while_it_comes(
     settle(&mut rt);
     assert!(rt.find(&body).is_none());
     assert!(rt.find(&preview).is_none(), "on its way: nothing yet, so the page doesn't jump");
+}
+
+/// How visible the element keyed `key` is, when it is in the window.
+fn opacity(rt: &Runtime<Host>, key: &str) -> Option<f32> {
+    let element = rt.elements().into_iter().find(|element| !element.exiting && element.key.as_deref() == Some(key))?;
+    Some(element.opacity * element.layer_opacity)
+}
+
+#[test]
+fn a_body_coming_slowly_shows_a_loader_once_it_takes_long_enough_to_notice() {
+    let (mut rt, open) = runtime(Document::new(Vec::new(), Vec::new()));
+    let loading = format!("reader-loading-{}", open.0);
+    assert_eq!(opacity(&rt, &loading), None, "read");
+
+    rt.update(|host, _| host.bodies.clear());
+    rt.frame(0.25);
+    assert_eq!(opacity(&rt, &loading), Some(0.0), "the disk mostly gives it sooner");
+    rt.frame(0.5);
+    assert!(opacity(&rt, &loading).is_some_and(|shown| shown > 0.0), "a download takes this long");
+
+    rt.update(|host, _| {
+        host.bodies.insert(open, Some(Document::new(Vec::new(), Vec::new())));
+    });
+    settle(&mut rt);
+    assert_eq!(opacity(&rt, &loading), None, "come");
+}
+
+#[test]
+fn a_body_its_server_couldnt_give_says_why_over_its_preview_and_tries_again() {
+    let (mut rt, open) = runtime(Document::new(Vec::new(), Vec::new()));
+    let (failed, again) = (format!("reader-download-failed-{}", open.0), format!("reader-download-again-{}", open.0));
+    rt.update(|host, _| {
+        host.bodies.clear();
+        host.failed.insert(open, "No connection.".to_owned());
+    });
+    settle(&mut rt);
+    assert!(rt.find(&failed).is_some());
+    assert!(texts(&rt).iter().any(|text| text == "Couldn’t download this message. No connection."));
+    assert!(rt.find(&format!("reader-preview-{}", open.0)).is_some(), "its first lines stand in");
+
+    rt.click(&again);
+    settle(&mut rt);
+    assert_eq!(rt.state.asked_again, vec![open]);
+    assert!(rt.find(&failed).is_none(), "on its way again");
 }
 
 #[test]

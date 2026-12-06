@@ -84,18 +84,24 @@ pub trait ReaderHost: 'static {
     fn compose_answer(&mut self, message: MessageId, answer: Answer);
     /// Opens a composer going on with `message`, a draft.
     fn edit_draft(&mut self, message: MessageId);
+    /// Tries again for `message`'s body, which its server couldn't give.
+    fn download_again(&mut self, message: MessageId);
 }
 
 /// How far a message's body has come.
 #[derive(Clone, Copy, Debug)]
 pub enum Reading<'a> {
-    /// On its way from the disk, or being read: nothing shows for the moment that takes, so the
-    /// page doesn't jump from the preview to the body.
+    /// On its way from the disk or its server, or being read: nothing shows for the moment that
+    /// mostly takes, so the page doesn't jump from the preview to the body; a loader once it
+    /// takes longer.
     Pending,
     /// Read: its page shows.
     Read(&'a Document),
-    /// Not to be had (not fetched yet, or not readable): its preview stands in.
+    /// Not to be had (on no server Ore reaches, or not readable): its preview stands in.
     Unavailable,
+    /// Its server couldn't give it, for this reason: its preview stands in, under why and a way
+    /// to try again.
+    Failed(&'a str),
 }
 
 impl<'a> Reading<'a> {
@@ -103,7 +109,7 @@ impl<'a> Reading<'a> {
     pub fn document(self) -> Option<&'a Document> {
         match self {
             Self::Read(document) => Some(document),
-            Self::Pending | Self::Unavailable => None,
+            Self::Pending | Self::Unavailable | Self::Failed(_) => None,
         }
     }
 }

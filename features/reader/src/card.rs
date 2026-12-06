@@ -7,10 +7,14 @@ use std::f32::consts::PI;
 use ore_core::{Address, Attachment, Message, MessageId};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, format, icons, space, widgets};
-use rune::{El, Span, col, el, icon, row, text};
-use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit};
+use rune::{El, Span, Transition, col, el, icon, row, text};
+use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
 use crate::{Fold, ReaderHost, Reading, answer, body, conversation, files};
+
+/// Seconds a body takes to come before a loader says it is coming: one from the disk never does,
+/// one from its server mostly does.
+const LOADER_AFTER: f32 = 0.5;
 
 /// `message` as `fold` has it: its header, and, unless it is closed, what it says and its files.
 pub(crate) fn view<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
@@ -170,9 +174,13 @@ fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
             }
             content = content.child(body::view(host, id, document, scheme));
         }
-        Reading::Pending => {}
+        Reading::Pending => content = content.child(loading(id, scheme)),
         // Without a body to read, its first lines stand in for it.
         Reading::Unavailable => content = content.child(preview(message, host.text_scale(), scheme)),
+        Reading::Failed(why) => {
+            content = content.child(download_failed::<H>(id, why, scheme));
+            content = content.child(preview(message, host.text_scale(), scheme));
+        }
     }
     let files: Vec<&Attachment> = message.files().collect();
     if !files.is_empty() {
@@ -190,6 +198,31 @@ fn preview(message: &Message, scale: TextScale, scheme: &Scheme) -> El {
         .color(k.c.text_muted)
         .wrap()
         .selectable(true)
+}
+
+/// That `message`'s body is coming, once it takes long enough to notice.
+fn loading(message: MessageId, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let loader = Loader::new().size(space::MD).color(k.c.icon_faint).build(k);
+    el().key(format!("reader-loading-{}", message.0))
+        .child(loader)
+        .transition(Transition::opacity())
+        .enter_delay(LOADER_AFTER)
+}
+
+/// Why `message`'s server couldn't give its body, and the button that tries again.
+fn download_failed<H: ReaderHost>(message: MessageId, why: &str, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let again = Button::new("Try Again")
+        .control_size(ControlSize::Small)
+        .on_press(move |host: &mut H| host.download_again(message))
+        .build(k)
+        .key(format!("reader-download-again-{}", message.0));
+    Callout::warning()
+        .description(format!("Couldn’t download this message. {why}"))
+        .trailing(again)
+        .build(k)
+        .key(format!("reader-download-failed-{}", message.0))
 }
 
 /// Why `message`'s pictures from the web don't show, and the button that loads them.
