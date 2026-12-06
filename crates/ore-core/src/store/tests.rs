@@ -648,5 +648,6 @@ pub(super) fn saved(changes: &Changes) -> Saved {
         accounts: changes.accounts().map(|record| (record.account.clone(), record.mailboxes.clone())).collect(),
         messages: changes.messages().map(|m| (m.id, NewMessage::from(m.clone()))).collect(),
         drafts: changes.messages().filter_map(|m| Some((m.id, changes.draft(m.id)?.clone()))).collect(),
+        outbox: changes.queued().cloned().collect(),
     }
 }

@@ -133,3 +133,20 @@ fn an_answer_or_a_draft_has_one_composer() {
     assert!(dock.writing_draft(&DraftId::new("D-1")).is_some());
     assert_eq!(dock.composer(reply).unwrap().title(), "New Message");
 }
+
+#[test]
+fn the_dock_settles_once_nothing_it_waits_for_is_on_its_way() {
+    let mut dock = Dock::default();
+    assert!(dock.is_settled(), "nothing open, nothing awaited");
+    let answer = dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply), Stage::Preparing);
+    assert!(!dock.is_settled(), "the message it answers is being read");
+
+    let Stage::Writing(started) = writing("D-1") else { unreachable!() };
+    dock.start(answer, *started);
+    assert!(dock.is_settled());
+
+    let attempt = dock.writing_mut(answer).unwrap().expect(vec!["notes.pdf".to_owned()]);
+    assert!(!dock.is_settled(), "a file is on its way");
+    assert!(dock.writing_mut(answer).unwrap().arrived(attempt));
+    assert!(dock.is_settled());
+}

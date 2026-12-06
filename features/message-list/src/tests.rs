@@ -21,6 +21,8 @@ struct Host {
     excerpts: Vec<ExcerptRequest>,
     /// The messages the context menu the list asked for is open on.
     menu: Vec<MessageId>,
+    /// The drafts the list asked to be gone on with.
+    edited: Vec<MessageId>,
 }
 
 impl MessageListHost for Host {
@@ -48,6 +50,10 @@ impl MessageListHost for Host {
 
     fn menu_messages(&self) -> &[MessageId] {
         &self.menu
+    }
+
+    fn edit_draft(&mut self, message: MessageId) {
+        self.edited.push(message);
     }
 
     fn message_list(&self) -> &MessageList {
@@ -86,6 +92,7 @@ fn host(scope: Scope) -> Host {
         finds: Vec::new(),
         excerpts: Vec::new(),
         menu: Vec::new(),
+        edited: Vec::new(),
     }
 }
 
@@ -379,6 +386,23 @@ fn command_and_shift_clicks_choose_several_rows() {
 
     click_row(&mut rt, ids[1], Mods::default());
     assert_eq!(rt.state.selection, Selection::One(ids[1]), "a plain click chooses one again");
+}
+
+#[test]
+fn a_double_click_on_a_draft_goes_on_with_it() {
+    let mut rt = window(Scope::Mailbox(fixture::PERSONAL_DRAFTS));
+    let draft = rows(&rt.state)[0];
+    click_row(&mut rt, draft, Mods::default());
+    assert!(rt.state.edited.is_empty(), "one click chooses it");
+    click_row(&mut rt, draft, Mods::default());
+    assert_eq!(rt.state.edited, [draft]);
+    assert_eq!(rt.state.selection, Selection::One(draft));
+
+    let mut rt = window(Scope::AllInboxes);
+    let message = rows(&rt.state)[0];
+    click_row(&mut rt, message, Mods::default());
+    click_row(&mut rt, message, Mods::default());
+    assert!(rt.state.edited.is_empty(), "mail that came in is read where it is");
 }
 
 #[test]

@@ -22,7 +22,10 @@ pub struct Scheme {
 impl Scheme {
     fn new(page: u32, ink: u32, signal: u32) -> Self {
         let signal = srgb(signal);
-        Self { kit: Kit::from_palette(PaletteSeed { bg: srgb(page), fg: srgb(ink), accent: signal }), signal }
+        let mut kit = Kit::from_palette(PaletteSeed { bg: srgb(page), fg: srgb(ink), accent: signal });
+        // A popover closes on Escape wherever focus is, as a Mac's does.
+        kit.popover_escape = true;
+        Self { kit, signal }
     }
 }
 

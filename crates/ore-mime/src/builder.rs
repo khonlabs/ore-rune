@@ -4,8 +4,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use jiff::Timestamp;
-use ore_core::{Address, Envelope, OutgoingAttachment, OutgoingMessage, addr_spec, single_line};
+use ore_core::{Address, Envelope, OutgoingAttachment, OutgoingMessage, Stamp, addr_spec, single_line};
 
 use crate::address;
 use crate::date;
@@ -26,15 +25,6 @@ pub enum Purpose {
     Transmission,
 }
 
-/// What makes one build of a message its own: when it was written, and a random number its
-/// Message-ID and MIME boundaries are made from. The builder reads no clock and draws no random
-/// number, so one stamp always builds the same bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stamp {
-    pub date: Timestamp,
-    pub unique: u128,
-}
-
 /// A message built to send or to file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Built {
@@ -51,7 +41,8 @@ const MAX_PARAMETER_LEN: usize = 60;
 /// Longest line a 7bit body may hold (RFC 5322 §2.1.1).
 const MAX_LINE_LEN: usize = 998;
 
-/// `message` as RFC 5322 bytes for `purpose`.
+/// `message` as RFC 5322 bytes for `purpose`. One `stamp` always builds the same bytes: the builder
+/// reads no clock and draws no random number.
 pub fn build(message: &OutgoingMessage, purpose: Purpose, stamp: Stamp) -> Built {
     let from = addr_spec(&message.from.email);
     let message_id = format!("{:032x}@{}", stamp.unique, id_domain(&from));

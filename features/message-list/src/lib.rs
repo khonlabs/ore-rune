@@ -52,6 +52,8 @@ pub trait MessageListHost: 'static {
     fn open_menu(&mut self, row: MessageId, at: PointerPress);
     /// The messages a context menu is open on: their rows show outlined.
     fn menu_messages(&self) -> &[MessageId];
+    /// Goes on with `message`, a draft: what a double-click on its row does.
+    fn edit_draft(&mut self, message: MessageId);
     fn message_list(&self) -> &MessageList;
     fn message_list_mut(&mut self) -> &mut MessageList;
     /// Finds the bodies holding what `search` looks for, off the UI thread, and hands them to

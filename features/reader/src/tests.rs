@@ -26,6 +26,10 @@ pub(crate) struct Host {
     pub(crate) saved_files: Vec<(MessageId, String)>,
     /// The files being saved.
     pub(crate) saving: HashSet<(MessageId, String)>,
+    /// The composers asked for, each answering a message.
+    pub(crate) answers: Vec<(MessageId, Answer)>,
+    /// The drafts asked to be gone on with.
+    pub(crate) edited: Vec<MessageId>,
 }
 
 impl ReaderHost for Host {
@@ -84,6 +88,14 @@ impl ReaderHost for Host {
     fn is_saving(&self, message: MessageId, part: &str) -> bool {
         self.saving.contains(&(message, part.to_owned()))
     }
+
+    fn compose_answer(&mut self, message: MessageId, answer: Answer) {
+        self.answers.push((message, answer));
+    }
+
+    fn edit_draft(&mut self, message: MessageId) {
+        self.edited.push(message);
+    }
 }
 
 /// The reader under its toolbar, and what it lays over them.
@@ -137,6 +149,8 @@ pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document:
         opened_files: Vec::new(),
         saved_files: Vec::new(),
         saving: HashSet::new(),
+        answers: Vec::new(),
+        edited: Vec::new(),
     };
     let mut rt = Runtime::new(host, view_with_overlays, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

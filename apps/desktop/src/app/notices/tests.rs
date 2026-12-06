@@ -1,12 +1,12 @@
 use ore_core::{MailboxId, Undo, fixture};
 
 use super::*;
-use crate::app::history::History;
+use crate::app::history::{Change, History};
 
 /// Two changes to report, as the history names them.
 fn changes() -> (ChangeId, ChangeId) {
     let mut history = History::default();
-    (history.record(Undo::default()), history.record(Undo::default()))
+    (history.record(Change::Mail(Undo::default())), history.record(Change::Mail(Undo::default())))
 }
 
 fn changed(what: &str, change: ChangeId) -> Notice {

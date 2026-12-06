@@ -96,21 +96,28 @@ impl MailStore {
         }
     }
 
+    /// Whether `message` is a draft, written here or elsewhere: filed in its account's Drafts.
+    /// One is gone on with, not answered.
+    pub fn is_draft(&self, message: MessageId) -> bool {
+        let Some(found) = self.messages.get(&message) else { return false };
+        let drafts = self.mailbox_with_role(found.account, MailboxRole::Drafts);
+        drafts.is_some_and(|drafts| found.is_filed_in(drafts.id))
+    }
+
     /// Whether `message` is a draft written elsewhere: filed in its account's Drafts, with no
     /// draft of Ore's kept beside it.
     fn is_written_elsewhere(&self, message: MessageId) -> bool {
-        let Some(found) = self.messages.get(&message) else { return false };
-        let drafts = self.mailbox_with_role(found.account, MailboxRole::Drafts);
-        drafts.is_some_and(|drafts| found.is_filed_in(drafts.id)) && !self.drafts.contains_key(&message)
+        self.is_draft(message) && !self.drafts.contains_key(&message)
     }
 }
 
 /// The part a draft's file at `index` is filed under: its place, counting from one.
-fn part(index: usize) -> String {
+pub(super) fn part(index: usize) -> String {
     (index + 1).to_string()
 }
 
-fn attachment(index: usize, file: &OutgoingAttachment) -> Attachment {
+/// The draft's file at `index` as the message it is filed as carries it.
+pub(super) fn attachment(index: usize, file: &OutgoingAttachment) -> Attachment {
     let name = filename::sanitized(&file.name).unwrap_or_default();
     Attachment {
         part: part(index),

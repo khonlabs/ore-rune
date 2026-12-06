@@ -2,13 +2,13 @@
 //! expanded at a time, in the corner or filling the window; the rest wait minimized to their title
 //! bars beside it.
 //!
-//! A composer writes a [`Draft`]. It opens for a [`Request`]: a new message, an answer to one, a
-//! draft to go on with, or a message whose sending was taken back. An answer or a draft written
-//! elsewhere starts once the host has read the message it starts from ([`read`]). The draft is
-//! kept in Drafts as the person writes, a moment after they pause ([`poll`]), and when they close
-//! the composer; an empty one isn't kept. Discarding it deletes it; sending it hands it to the
-//! host, which keeps it until it is sent. The composer never changes mail itself: the host does
-//! each of these ([`ComposerHost`]).
+//! A composer writes a [`Draft`]. It opens for a [`Request`]: a new message, an answer to one, or a
+//! draft to go on with, a message whose sending was taken back among them. An answer or a draft
+//! written elsewhere starts once the host has read the message it starts from ([`read`]). The
+//! draft is kept in Drafts as the person writes, a moment after they pause ([`poll`]), and when
+//! they close the composer; an empty one isn't kept. Discarding it deletes it; sending it hands it
+//! to the host, which keeps it in its outbox until it has gone. The composer never changes mail
+//! itself: the host does each of these ([`ComposerHost`]).
 //!
 //! Its keys work while the keyboard is in it, before its fields see them: ⇧⌘D sends, ⇧⌘A attaches
 //! files, ⇧⌘⌫ discards, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and Subject.
@@ -58,7 +58,7 @@ pub trait ComposerHost: 'static {
     /// `taken_from`, the draft written elsewhere it was taken up from.
     fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>);
     /// Sends `draft`, kept in Drafts just before: its composer has closed, and keeping it until it
-    /// goes is the host's.
+    /// has gone is the host's.
     fn send(&mut self, draft: Draft);
 }
 
@@ -116,10 +116,24 @@ pub fn leave_all<H: ComposerHost>(host: &mut H) {
     }
 }
 
-/// The dock's layers, for the window to lay over its content; none while no composer is open.
-/// The From menu goes into `layer`.
-pub fn view<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Vec<El> {
+/// The dock's layers, for the window to lay over its content. The From menu goes into `layer`.
+pub struct Layers {
+    /// The composers in the corner, side by side along the window's foot: none while none is
+    /// there. What else lies along the foot keeps clear of them ([`footprint`]).
+    pub corner: Option<El>,
+    /// While a composer fills the window, the dimming behind it and that one, over all the rest.
+    pub full_size: Vec<El>,
+}
+
+pub fn view<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Layers {
     panel::dock(host, scheme, layer)
+}
+
+/// How far from the window's trailing edge the composers in the corner reach along its foot, for
+/// what else lies there, notices say, to keep clear of: none while none is there. Where the window
+/// is too narrow for them they take less.
+pub fn footprint(dock: &Dock) -> f32 {
+    panel::footprint(dock)
 }
 
 /// What the expanded composer asks, laid over the window above everything else.

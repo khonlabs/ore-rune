@@ -25,7 +25,8 @@ const UNIFIED: [(Scope, &Icon); 4] = [
     (Scope::AllMail, &icons::ALL_MAIL),
 ];
 
-pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme) -> El {
+/// The sidebar, `footer` at its foot under the mailboxes: what the app keeps there, as the Outbox.
+pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El {
     let k = &scheme.kit;
     let store = host.store();
     let selected = host.selected_scope();
@@ -38,6 +39,9 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme) -> El {
         Sidebar::new().label("Mailboxes").section(SidebarSection::new("Mailboxes").key("unified").rows(unified));
     for account in store.accounts() {
         sidebar = sidebar.section(account_section::<H>(store, account, selected, k));
+    }
+    if let Some(footer) = footer {
+        sidebar = sidebar.footer(footer);
     }
     sidebar.build(k)
 }

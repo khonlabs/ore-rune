@@ -14,40 +14,51 @@ fn command_z_takes_back_the_newest_and_a_notice_its_own() {
     let (flag, read) = (undo_of(&mut store, Action::Flag(true)), undo_of(&mut store, Action::MarkRead(false)));
     let archive = undo_of(&mut store, Action::Archive);
     let mut history = History::default();
-    let flagged = history.record(flag.clone());
-    let unread = history.record(read.clone());
-    let archived = history.record(archive);
+    let flagged = history.record(Change::Mail(flag.clone()));
+    let unread = history.record(Change::Mail(read.clone()));
+    let archived = history.record(Change::Mail(archive));
     assert_eq!(history.latest(), Some(archived));
 
-    assert_eq!(history.take(unread), Some(read));
+    assert_eq!(history.take(unread), Some(Change::Mail(read)));
     assert_eq!(history.take(unread), None, "taken back once");
     assert_eq!(history.latest(), Some(archived), "the newest is still the newest");
     assert!(history.take_latest().is_some_and(|(id, _)| id == archived));
-    assert_eq!(history.take_latest(), Some((flagged, flag)));
+    assert_eq!(history.take_latest(), Some((flagged, Change::Mail(flag))));
     assert_eq!(history.take_latest(), None);
 }
 
 #[test]
 fn the_oldest_change_is_let_go_past_the_hundredth() {
     let mut history = History::default();
-    let first = history.record(Undo::default());
-    let second = history.record(Undo::default());
+    let first = history.record(Change::Mail(Undo::default()));
+    let second = history.record(Change::Mail(Undo::default()));
     for _ in 2..History::KEPT {
-        history.record(Undo::default());
+        history.record(Change::Mail(Undo::default()));
     }
     assert!(history.take(first).is_some(), "a hundred are kept");
-    history.record(Undo::default());
-    history.record(Undo::default());
+    history.record(Change::Mail(Undo::default()));
+    history.record(Change::Mail(Undo::default()));
     assert_eq!(history.take(second), None);
 }
 
 #[test]
 fn an_id_names_one_change_even_after_the_history_is_emptied() {
     let mut history = History::default();
-    let before = history.record(Undo::default());
+    let before = history.record(Change::Mail(Undo::default()));
     history.clear();
     assert_eq!(history.latest(), None);
-    let after = history.record(Undo::default());
+    let after = history.record(Change::Mail(Undo::default()));
     assert_ne!(before, after);
     assert_eq!(history.take(before), None);
+}
+
+#[test]
+fn a_message_on_its_way_leaves_the_history() {
+    let mut history = History::default();
+    let sent = history.record(Change::Send(OutboxId(1)));
+    let archived = history.record(Change::Mail(Undo::default()));
+    assert_eq!(history.sent(OutboxId(2)), None, "never sent");
+    assert_eq!(history.sent(OutboxId(1)), Some(sent));
+    assert_eq!(history.take(sent), None, "past taking back");
+    assert_eq!(history.latest(), Some(archived));
 }

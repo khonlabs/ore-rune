@@ -1,4 +1,4 @@
-use super::{FileRisk, assess, extension, kind};
+use super::{FileRisk, assess, extension, kind, mime_type};
 use crate::Platform;
 
 const ALL: [Platform; 3] = [Platform::Mac, Platform::Windows, Platform::Linux];
@@ -64,4 +64,14 @@ fn the_extension_is_after_the_last_dot_of_a_name_and_only_a_name() {
     assert_eq!(extension("no extension"), None);
     assert_eq!(kind("Plan.PDF"), Some("a PDF document"));
     assert_eq!(kind("unknown.xyz"), None);
+}
+
+#[test]
+fn a_file_goes_out_as_its_kind_or_as_bytes_of_none() {
+    assert_eq!(mime_type("Plan.PDF"), "application/pdf");
+    assert_eq!(mime_type("photo.jpeg"), "image/jpeg");
+    assert_eq!(mime_type("notes.md"), "text/markdown");
+    assert_eq!(mime_type("setup.exe"), "application/octet-stream", "a program has no type of its own");
+    assert_eq!(mime_type("unknown.xyz"), "application/octet-stream");
+    assert_eq!(mime_type("README"), "application/octet-stream");
 }

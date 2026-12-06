@@ -3,13 +3,14 @@
 //! stays; the lists inside a record (a message's addresses, an account's aliases) are written
 //! afresh. What search reads of a message follows it: its preview until its body comes, then
 //! its body. A file is written once it comes, and goes with its message or its part. A draft is
-//! written with the message it is filed as, and goes when that is no draft any more.
+//! written with the message it is filed as, and goes when that is no draft any more. The outbox
+//! is written as [`outbox`](crate::outbox) says.
 
 use ore_core::{AccountRecord, Address, Body, Changes, Draft, Message, MessageId};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::codec::{Field, Tagged, key, list, micros};
-use crate::{Error, search};
+use crate::{Error, outbox, search};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for record in changes.accounts() {
@@ -27,6 +28,7 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
     for (id, record) in changes.bodies() {
         body(tx, id, record)?;
     }
+    outbox::save(tx, changes)?;
     for (id, part, data) in changes.files() {
         tx.prepare_cached(
             "INSERT INTO file (message, part, data) VALUES (?1, ?2, ?3)

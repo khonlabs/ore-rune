@@ -6,3 +6,9 @@ fn hex_values_decode_as_runes_parser_does() {
         assert_eq!(srgb(value), rune::color::hex(text).unwrap());
     }
 }
+
+#[test]
+fn popovers_close_on_escape_in_either_appearance() {
+    let theme = Theme::ore();
+    assert!(theme.scheme(false).kit.popover_escape && theme.scheme(true).kit.popover_escape);
+}

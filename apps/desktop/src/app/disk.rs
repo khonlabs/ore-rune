@@ -11,7 +11,8 @@
 //!
 //! A file the person opens or saves is written out from where its bytes are kept
 //! ([`Disk::write_file`]); what an earlier run wrote out goes as the disk starts
-//! ([`Disk::empty`]), before anything is written.
+//! ([`Disk::empty`]), before anything is written. A composer answering a message, or going on
+//! with a draft written elsewhere, starts from the message's text and files ([`Disk::original`]).
 //!
 //! A file that couldn't be opened is left as it was. The person can have it opened again
 //! ([`Disk::open`]), or set aside, its files moved into a backup, and a new one opened in its
@@ -31,7 +32,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use ore_core::search::{BodyHits, excerpt};
-use ore_core::{Body, Changes, MailStore, MessageId};
+use ore_core::{Body, Changes, MailStore, MessageId, OutgoingAttachment};
+use ore_feature_composer::{ComposerId, Original};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
 use ore_store::Database;
 
@@ -71,6 +73,8 @@ pub(crate) enum Done {
     Excerpts(ExcerptRequest, Result<Vec<Option<String>>, String>),
     /// A file written out for a transfer: false when its bytes aren't on this computer.
     Written(TransferId, Result<bool, String>),
+    /// What a composer starts from: the text and files of the message it answers or goes on with.
+    Original(ComposerId, Original),
     /// Everything sent before closing is done, and the file is closed.
     Closed,
 }
@@ -109,9 +113,23 @@ enum Job {
         file: FileRef,
         to: PathBuf,
     },
+    /// Read `message`'s text and `files` for composer `composer`.
+    Original {
+        composer: ComposerId,
+        message: MessageId,
+        files: Vec<FileWanted>,
+    },
     /// Remove these folders of files written out, and what they hold.
     Empty(Vec<PathBuf>),
     Close,
+}
+
+/// A file of a message to read whole for a composer: its part, and the name and type it goes out
+/// under.
+pub(crate) struct FileWanted {
+    pub(crate) part: String,
+    pub(crate) name: String,
+    pub(crate) mime_type: String,
 }
 
 impl Disk {
@@ -178,6 +196,13 @@ impl Disk {
     /// thread stopped.
     pub(crate) fn write_file(&mut self, id: TransferId, file: FileRef, to: PathBuf) -> bool {
         self.send(Job::WriteFile { id, file, to })
+    }
+
+    /// Reads `message`'s text and its `files`, from what was saved before, for composer
+    /// `composer`; they come as [`Done::Original`]. What can't be read is left out of it, for the
+    /// composer to say. False when the disk can't take it: it is closed, or its thread stopped.
+    pub(crate) fn original(&mut self, composer: ComposerId, message: MessageId, files: Vec<FileWanted>) -> bool {
+        self.send(Job::Original { composer, message, files })
     }
 
     /// Removes `folders`, of files an earlier run wrote out, before the disk writes any more.
@@ -264,6 +289,10 @@ impl Keeper {
                 let written = self.write_file(&file, &to).map_err(|err| err.to_string());
                 self.answer(Done::Written(id, written));
             }
+            Job::Original { composer, message, files } => {
+                let original = self.original(message, files);
+                self.answer(Done::Original(composer, original));
+            }
             Job::Empty(folders) => files::empty(&folders),
             Job::Close => {
                 // Closing the connection folds its write-ahead log back into the file.
@@ -335,6 +364,37 @@ impl Keeper {
         }
         let Some(database) = &self.database else { return Ok(false) };
         files::write_whole(to, |out| database.write_file(file.message, &file.part, out).map_err(io::Error::other))
+    }
+
+    /// What a composer starts from: `message`'s text, plain with its quotes marked, and `files`.
+    /// A body or a file that isn't here, or can't be read, is left out.
+    fn original(&self, message: MessageId, files: Vec<FileWanted>) -> Original {
+        let body = self.body(message).ok().flatten();
+        let mut original = Original {
+            formatted: body.as_ref().is_some_and(|body| body.html.is_some()),
+            text: body.map(|body| body.plain),
+            ..Original::default()
+        };
+        for file in files {
+            match self.file(message, &file.part) {
+                Ok(Some(data)) => {
+                    original.files.push(OutgoingAttachment { name: file.name, mime_type: file.mime_type, data });
+                }
+                Ok(None) | Err(_) => original.missing.push(file.name),
+            }
+        }
+        original
+    }
+
+    /// The bytes of `message`'s file `part`: from a save still to be written, else from the file.
+    /// `None` when neither holds it.
+    fn file(&self, message: MessageId, part: &str) -> Result<Option<Arc<[u8]>>, ore_store::Error> {
+        if let Some(data) = self.unsaved.file(message, part) {
+            return Ok(Some(Arc::clone(data)));
+        }
+        let Some(database) = &self.database else { return Ok(None) };
+        let mut data = Vec::new();
+        Ok(database.write_file(message, part, &mut data)?.then(|| data.into()))
     }
 
     /// The bodies holding what `search` looks for. Without a database there are none.

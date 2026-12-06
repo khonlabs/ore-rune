@@ -60,6 +60,14 @@ pub fn kind(name: &str) -> Option<&'static str> {
     KINDS.iter().find(|kind| kind.extension == extension).map(|kind| kind.words)
 }
 
+/// The MIME type a file named `name` goes out as: its extension's, when Ore knows the kind, else
+/// `application/octet-stream`, bytes of no named kind, which the other end offers to save.
+pub fn mime_type(name: &str) -> &'static str {
+    extension(name)
+        .and_then(|extension| KINDS.iter().find(|kind| kind.extension == extension)?.mime_type)
+        .unwrap_or("application/octet-stream")
+}
+
 /// The kinds of file Ore can tell apart: the MIME type it is sent as, when it has one, and what
 /// it is in words.
 struct Kind {

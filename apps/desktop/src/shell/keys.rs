@@ -1,36 +1,56 @@
 //! Keys that work anywhere in the window, after the focused control has passed on them: ⇧⌘B
-//! shows and hides the sidebar, ⌘F and / search, ⌘Z takes back the last change, ↑ and ↓ (or k
-//! and j) move through the list, ⇧↑ and ⇧↓ choose the rows they pass over, ⌘A chooses every
-//! row, and the reader's single keys act on the chosen messages (e archives, ⌫ moves to Trash,
+//! shows and hides the sidebar, ⌘N writes a new message, ⌘F and / search, ⌘Z takes back the last
+//! change, ↑ and ↓ (or k and j) move through the list, ⇧↑ and ⇧↓ choose the rows they pass over,
+//! ⌘A chooses every row, ⌘R, ⇧⌘R and ⇧⌘F answer the open message, as in Apple Mail, and the
+//! reader's single keys act on the chosen messages (e archives, ⌫ moves to Trash, r replies,
 //! ; opens up the open one's whole conversation; see [`reader::on_key`]).
 
 mod latin;
 
+use ore_core::Answer;
 use ore_feature_message_list as message_list;
 use ore_feature_reader::{self as reader, Command};
-use rune::{Key, KeyEvent, Tx};
+use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, Tx};
 use rune_kit::shell;
 
 use crate::App;
 use crate::app::Mail;
+
+/// ⌘N: a new message, from wherever the keyboard is, a composer included.
+pub(crate) const NEW_MESSAGE: Chord = command(ChordKey::Char('n'));
+
+/// Apple Mail's chords for answering the open message.
+const ANSWERS: [(Chord, Answer); 3] = [
+    (command(ChordKey::Char('r')), Answer::Reply),
+    (command(ChordKey::Char('r')).with(ChordMod::Shift), Answer::ReplyAll),
+    (command(ChordKey::Char('f')).with(ChordMod::Shift), Answer::Forward),
+];
 
 pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
         return true;
     }
+    // While the reader, a composer or the Outbox asks something (a menu, a list, a question)
+    // nothing behind it moves.
+    let asking = s.reader.is_asking() || s.dock.is_asking() || s.outbox.is_open();
+    if NEW_MESSAGE.matches_tx(ev, tx) && !asking {
+        return s.new_message();
+    }
     // From the search field too: it selects what was typed, to type over.
     if is_find(ev) && s.mail == Mail::Open {
         message_list::focus_search(s);
         return true;
     }
-    // Keys belong to whatever is being typed into, chords besides ⌘Z to the menus, and while
-    // the reader asks something (a menu, a question) nothing behind it moves.
-    if tx.text_focused() || s.reader.is_asking() {
+    // Keys belong to whatever is being typed into, and chords besides these to the menus.
+    if tx.text_focused() || asking {
         return false;
     }
     if is_undo(ev) {
         return s.undo(tx.clock());
+    }
+    if let Some(&(_, answer)) = ANSWERS.iter().find(|(chord, _)| chord.matches_tx(ev, tx)) {
+        return reader::answer(s, answer);
     }
     // Selected text in the reader keeps ⌘A, to select all of that text.
     if is_select_all(ev) && s.mail == Mail::Open && tx.text_selection().is_none() {
@@ -58,6 +78,11 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         },
         _ => false,
     }
+}
+
+/// `key` with ⌘ on a Mac, Ctrl elsewhere.
+const fn command(key: ChordKey) -> Chord {
+    Chord::new(key).with(ChordMod::Primary)
 }
 
 /// ⌘F on a Mac, Ctrl+F elsewhere.

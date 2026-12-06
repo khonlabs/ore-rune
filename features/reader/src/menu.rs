@@ -1,7 +1,8 @@
 //! The context menu of messages in the list: a row's, or every chosen row's when the person
 //! presses one of them ([`Selection::menu_targets`]). It files, moves and marks them as the
 //! toolbar does, but acts on the messages it was opened on: opening it on a row that isn't chosen
-//! chooses nothing, so the message open in the reader stays open, unread mail stays unread.
+//! chooses nothing, so the message open in the reader stays open, unread mail stays unread. On
+//! one message it starts with the ways to answer it, or to go on with it when it is a draft.
 //!
 //! [`Selection::menu_targets`]: ore_core::Selection::menu_targets
 
@@ -11,7 +12,7 @@ use rune::{El, PointerPress, Tx, el};
 use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
 
 use crate::triage::{self, Command, Filing};
-use crate::{Asking, ReaderHost, newest_first};
+use crate::{Asking, ReaderHost, answer, newest_first};
 
 /// The menu, open where the person pressed, on the messages it acts on.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,8 +47,8 @@ pub(crate) fn overlay<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<
     menu::<H>(host, open, &messages, k).build_overlay(k, layer);
 }
 
-/// Where `messages` go, as the toolbar files them, and the other mailboxes they can be moved to;
-/// then how they are marked.
+/// For one message, how to write from it; then where `messages` go, as the toolbar files them,
+/// and the other mailboxes they can be moved to; then how they are marked.
 fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: &Kit) -> Menu {
     let store = host.store();
     let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
@@ -57,6 +58,9 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
     };
     let mut menu =
         rune_kit::context_menu("reader-menu", el(), Some(open.at)).label(label).on_close(triage::dismiss::<H>);
+    if let [only] = ids.as_slice() {
+        menu = answer::menu_items::<H>(store, *only, triage::dismiss::<H>).fold(menu, Menu::item).separator();
+    }
     for &filing in triage::filing(triage::discarded(store, messages)) {
         menu = menu.item(item::<H>(filing, &ids));
     }

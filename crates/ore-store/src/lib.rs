@@ -1,4 +1,5 @@
-//! Ore's mail on disk: one SQLite database holding every account, mailbox, message and body.
+//! Ore's mail on disk: one SQLite database holding every account, mailbox, message and body, and
+//! the messages sent and not yet gone.
 //!
 //! The window works from the [`MailStore`](ore_core::MailStore) in memory. This keeps a copy of
 //! it: [`Database::save`] writes the store's [`Changes`] as they are taken, [`Database::load`]
@@ -15,6 +16,7 @@
 mod aside;
 mod codec;
 mod load;
+mod outbox;
 mod save;
 mod schema;
 mod search;

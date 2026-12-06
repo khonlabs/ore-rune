@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::{Account, AccountId, Body, Draft, Mailbox, Message, MessageId};
+use crate::{Account, AccountId, Body, Draft, Mailbox, Message, MessageId, OutboxId, Queued};
 
 /// Which records changed since the changes were last taken, and the bodies and files that came
 /// meanwhile: the store keeps neither itself, so each waits here until it is taken.
@@ -14,6 +14,7 @@ use crate::{Account, AccountId, Body, Draft, Mailbox, Message, MessageId};
 pub(super) struct Journal {
     pub accounts: BTreeSet<AccountId>,
     pub messages: BTreeSet<MessageId>,
+    pub outbox: BTreeSet<OutboxId>,
     pub bodies: BTreeMap<MessageId, Body>,
     pub files: BTreeMap<FileKey, Arc<[u8]>>,
 }
@@ -32,22 +33,27 @@ pub struct AccountRecord {
 }
 
 /// The store's changes, each record as it last stood: an account with its mailboxes, a message
-/// with the draft it is filed for if it is one, a message gone for good, a body or a file that
-/// came. Applying them in any order leaves a copy as the
-/// store is, but for one rule: a record's account comes before it.
+/// with the draft it is filed for if it is one, a message gone for good, a message in the outbox or
+/// gone from it, a body or a file that came. Applying them in any order leaves a copy as the store
+/// is, but for one rule: a record's account comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     accounts: BTreeMap<AccountId, AccountRecord>,
     messages: BTreeMap<MessageId, Option<Message>>,
     /// For each of `messages`, the draft it is filed for, if it is one.
     drafts: BTreeMap<MessageId, Draft>,
+    outbox: BTreeMap<OutboxId, Option<Queued>>,
     bodies: BTreeMap<MessageId, Body>,
     files: BTreeMap<FileKey, Arc<[u8]>>,
 }
 
 impl Changes {
     pub fn is_empty(&self) -> bool {
-        self.accounts.is_empty() && self.messages.is_empty() && self.bodies.is_empty() && self.files.is_empty()
+        self.accounts.is_empty()
+            && self.messages.is_empty()
+            && self.outbox.is_empty()
+            && self.bodies.is_empty()
+            && self.files.is_empty()
     }
 
     /// Accounts added or moved, as they now are.
@@ -69,6 +75,16 @@ impl Changes {
     /// Messages gone for good, with their bodies.
     pub fn removed(&self) -> impl Iterator<Item = MessageId> + '_ {
         self.messages.iter().filter(|(_, message)| message.is_none()).map(|(id, _)| *id)
+    }
+
+    /// Messages put in the outbox or moved on in it, as they now are.
+    pub fn queued(&self) -> impl Iterator<Item = &Queued> {
+        self.outbox.values().flatten()
+    }
+
+    /// Messages gone from the outbox: sent, taken back or thrown away.
+    pub fn unqueued(&self) -> impl Iterator<Item = OutboxId> + '_ {
+        self.outbox.iter().filter(|(_, queued)| queued.is_none()).map(|(id, _)| *id)
     }
 
     /// Bodies that came, each for a message that is still there.
@@ -108,6 +124,7 @@ impl Changes {
             }
             self.messages.insert(id, message);
         }
+        self.outbox.extend(later.outbox);
         self.bodies.extend(later.bodies);
         self.files.extend(later.files);
     }
@@ -122,6 +139,10 @@ impl Changes {
             None => self.drafts.remove(&id),
         };
         self.messages.insert(id, message);
+    }
+
+    pub(super) fn record_queued(&mut self, id: OutboxId, queued: Option<Queued>) {
+        self.outbox.insert(id, queued);
     }
 
     pub(super) fn record_body(&mut self, id: MessageId, body: Body) {

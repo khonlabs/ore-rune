@@ -26,6 +26,12 @@ pub fn long_date(at: Timestamp) -> String {
     long_date_in(at, &zone())
 }
 
+/// A time of day, in the person's time zone: `14:05`. For a moment within the day, as when a
+/// message is tried again.
+pub fn time_of_day(at: Timestamp) -> String {
+    time_of_day_in(at, &zone())
+}
+
 /// A moment as a file or folder name carries it, in the person's time zone:
 /// `2026-12-05 19.30.12`. Names sort in time order, and hold no character a file system refuses.
 pub fn file_stamp(at: Timestamp) -> String {
@@ -77,6 +83,10 @@ fn short_date_in(at: Timestamp, now: Timestamp, tz: &TimeZone) -> String {
 fn long_date_in(at: Timestamp, tz: &TimeZone) -> String {
     let at: Zoned = at.to_zoned(tz.clone());
     at.strftime("%a %-d %b %Y, %H:%M").to_string()
+}
+
+fn time_of_day_in(at: Timestamp, tz: &TimeZone) -> String {
+    at.to_zoned(tz.clone()).strftime("%H:%M").to_string()
 }
 
 fn file_stamp_in(at: Timestamp, tz: &TimeZone) -> String {

@@ -2603,8 +2603,11 @@ dependencies = [
 name = "ore-desktop"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "ore-core",
+ "ore-feature-composer",
  "ore-feature-message-list",
+ "ore-feature-outbox",
  "ore-feature-reader",
  "ore-feature-sidebar",
  "ore-mime",
@@ -2629,6 +2632,16 @@ dependencies = [
 
 [[package]]
 name = "ore-feature-message-list"
+version = "0.1.0"
+dependencies = [
+ "ore-core",
+ "ore-ui",
+ "rune",
+ "rune-kit",
+]
+
+[[package]]
+name = "ore-feature-outbox"
 version = "0.1.0"
 dependencies = [
  "ore-core",

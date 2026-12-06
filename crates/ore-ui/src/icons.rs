@@ -133,3 +133,52 @@ pub static EXIT_FULL_SIZE: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M13 3L9.25 6.75M9.25 6.75H12.25M9.25 6.75V3.75M3 13L6.75 9.25M6.75 9.25H3.75M6.75 9.25V12.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// An arrow turning back: answer the sender.
+pub static REPLY: Icon = Icon {
+    name: "ore-reply",
+    view: 16.0,
+    body: r#"<path d="M6.5 4L3 7.5L6.5 11M3 7.5H9.5C11.43 7.5 13 9.07 13 11V12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Two arrows turning back: answer everyone the message went to.
+pub static REPLY_ALL: Icon = Icon {
+    name: "ore-reply-all",
+    view: 16.0,
+    body: r#"<path d="M8.5 4L5 7.5L8.5 11M5.5 4L2 7.5L5.5 11M5 7.5H10C11.93 7.5 13.5 9.07 13.5 11V12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// An arrow going on: send the message on to someone else.
+pub static FORWARD: Icon = Icon {
+    name: "ore-forward",
+    view: 16.0,
+    body: r#"<path d="M9.5 4L13 7.5L9.5 11M13 7.5H6.5C4.57 7.5 3 9.07 3 11V12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A pencil over a page: write a new message.
+pub static COMPOSE: Icon = Icon {
+    name: "ore-compose",
+    view: 16.0,
+    body: r#"<path d="M7.5 3.5H4.25C3.84 3.5 3.5 3.84 3.5 4.25V11.75C3.5 12.16 3.84 12.5 4.25 12.5H11.75C12.16 12.5 12.5 12.16 12.5 11.75V8.5M11.25 2.75L13.25 4.75L8.25 9.75H6.25V7.75L11.25 2.75Z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A triangle with a mark: something needs the person, as a message that couldn't be sent.
+pub static WARNING: Icon = Icon {
+    name: "ore-warning",
+    view: 16.0,
+    body: r#"<path d="M7.13 3.03C7.52 2.36 8.48 2.36 8.87 3.03L13.6 11.25C13.98 11.92 13.5 12.75 12.73 12.75H3.27C2.5 12.75 2.02 11.92 2.4 11.25L7.13 3.03Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M8 6.25V8.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/><circle cx="8" cy="10.75" r="0.75" fill="currentColor"/>"#,
+};
+
+/// A question in a circle: no one knows yet, as whether a message lost on its way arrived.
+pub static QUESTION: Icon = Icon {
+    name: "ore-question",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M6.5 6.5C6.5 5.67 7.17 5 8 5C8.83 5 9.5 5.67 9.5 6.5C9.5 7.25 8.9 7.6 8.45 7.9C8.15 8.1 8 8.35 8 8.75V9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="8" cy="11" r="0.75" fill="currentColor"/>"#,
+};
+
+/// A clock face: something waits for its time, as a message to be tried again.
+pub static CLOCK: Icon = Icon {
+    name: "ore-clock",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M8 5V8L10 9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};

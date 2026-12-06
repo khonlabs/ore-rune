@@ -1,14 +1,16 @@
 use std::time::Duration;
 
+use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
+use ore_feature_outbox as outbox;
 use ore_feature_reader as reader;
 use ore_feature_sidebar as sidebar;
-use ore_ui::{space, widgets};
+use ore_ui::{Scheme, icons, space, widgets};
 use rune::{Cx, El, Spring, col, el};
-use rune_kit::ControlSize;
 use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitPane, SplitView, Toolbar};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 
-use super::{notices, unopened};
+use super::{keys, notices, unopened};
 use crate::App;
 use crate::app::Mail;
 
@@ -16,7 +18,8 @@ use crate::app::Mail;
 const LIST_MIN: f32 = 280.0;
 const READER_MIN: f32 = 360.0;
 
-/// Sidebar | message list | reader, in rune-kit's window shell. The toolbar carries the open
+/// Sidebar | message list | reader, in rune-kit's window shell, the composers docked over the
+/// foot of the content. The toolbar carries the button that writes a new message, the open
 /// mailbox's name and the reader's actions.
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // A click presses a button without taking the keyboard, as AppKit's do: the window's keys
@@ -42,19 +45,26 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             unopened::page(unopened, k).key("mail-failed").role("alert")
         }
     };
+    // Dialogs and other layers over the window.
+    let mut layer = Vec::new();
+    // The notices lie beside the composers in the corner, and under one filling the window.
+    let dock = composer::view(s, scheme, &mut layer);
     let main = col()
         .key("main")
         .w_full()
         .h_full()
         .min_h(0.0)
         .child(col().w_full().grow(1.0).min_h(0.0).child(content))
-        .children(notices::layer(s, scheme));
+        .children(dock.corner)
+        .children(notices::layer(s, scheme))
+        .children(dock.full_size);
 
     let title = message_list::title(s);
-    let toolbar = Toolbar::new().title(title).trailing(reader::actions(s, scheme));
+    let toolbar = Toolbar::new().leading(new_message(s, scheme)).title(title).trailing(reader::actions(s, scheme));
 
+    let outbox = outbox::view(s, scheme, &mut layer);
     let window = SplitView::new(main)
-        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar::view(s, scheme))
+        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar::view(s, scheme, outbox))
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(space::FRAME_INSET)
@@ -80,9 +90,25 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .reduced_motion(cx.is_reduced_motion())
         .build(k);
 
-    // Dialogs and other layers over the window.
-    let mut layer = Vec::new();
     reader::overlays(s, scheme, &mut layer);
+    composer::overlays(s, scheme, &mut layer);
+    outbox::overlays(s, scheme, &mut layer);
     unopened::dialog(s, scheme, &mut layer);
     rune_kit::root(window, layer)
+}
+
+/// The button that writes a new message, from the first account: off while there is none to write
+/// from.
+fn new_message(s: &App, scheme: &Scheme) -> El {
+    IconButton::new(&icons::COMPOSE)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("New Message")
+        .help("New Message")
+        .shortcut(keys::NEW_MESSAGE.to_string())
+        .disabled(!s.can_write())
+        .on_press(|s: &mut App| {
+            s.new_message();
+        })
+        .build(&scheme.kit)
+        .key("new-message")
 }

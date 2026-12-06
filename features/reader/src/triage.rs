@@ -190,27 +190,26 @@ pub(crate) fn marking(messages: &[&Message]) -> [Filing; 2] {
     [read, flag]
 }
 
-/// The toolbar's buttons for the chosen messages, nothing while none is: where they can go, then
-/// how they are marked. Mail thrown away offers the way back and the way out for good rather than
-/// the way in.
-pub(crate) fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
-    let chosen = chosen(host);
-    if chosen.is_empty() {
-        return row();
-    }
+/// The toolbar's buttons for where `chosen` can go, and the Move to… menu. Mail thrown away
+/// offers the way back and the way out for good rather than the way in.
+pub(crate) fn filing_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> El {
     let mut filed = row().gap(space::XS).center_y();
-    for &(key, glyph, label, command) in filing(discarded(host.store(), &chosen)) {
+    for &(key, glyph, label, command) in filing(discarded(host.store(), chosen)) {
         filed = filed.child(button::<H>(k, key, glyph, label, command));
     }
-    if let Some(menu) = move_menu(host, &chosen, k) {
-        filed = filed.child(menu.build_trigger(k));
+    match move_menu(host, chosen, k) {
+        Some(menu) => filed.child(menu.build_trigger(k)),
+        None => filed,
     }
+}
+
+/// The toolbar's buttons for how `chosen` are marked.
+pub(crate) fn marking_buttons<H: ReaderHost>(chosen: &[&Message], k: &Kit) -> El {
     let mut marked = row().gap(space::XS).center_y();
-    for (key, glyph, label, command) in marking(&chosen) {
+    for (key, glyph, label, command) in marking(chosen) {
         marked = marked.child(button::<H>(k, key, glyph, label, command));
     }
-    row().key("reader-actions").gap(space::MD).center_y().child(filed).child(marked)
+    marked
 }
 
 fn button<H: ReaderHost>(k: &Kit, key: &str, glyph: &'static Icon, label: &str, command: Command) -> El {

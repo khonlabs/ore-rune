@@ -2,8 +2,9 @@
 //! take it back, and what went wrong.
 //!
 //! A change's notice closes on its own once it has been up a while, though not while the pointer
-//! rests on it or the window is hidden, and the next change's takes its place. A problem stays
-//! until the person closes it. rune-kit's [`ToastStack`] keeps the time. A notice is said where
+//! rests on it or the window is hidden, and the next change's takes its place. A message's being
+//! sent is told for as long as it is held, which the app ends; a problem stays until the person
+//! closes it. rune-kit's [`ToastStack`] keeps the time. A notice is said where
 //! it comes up, a clock at hand or not, and shows from the next poll, which runs before the frame
 //! that follows draws.
 
@@ -20,6 +21,8 @@ pub(crate) const CHANGE_SECS: f64 = 8.0;
 pub(crate) enum Notice {
     /// What a change of the person's did ("Archived"), and that change, to take back.
     Changed { what: String, change: ChangeId },
+    /// A message the person sent, held for them to take back: that change.
+    Sending { change: ChangeId },
     /// What went wrong, a sentence.
     Problem(String),
 }
@@ -29,28 +32,37 @@ impl Notice {
     pub(crate) fn text(&self) -> &str {
         match self {
             Self::Changed { what, .. } => what,
+            Self::Sending { .. } => "Sending…",
             Self::Problem(why) => why,
+        }
+    }
+
+    /// The change it reports, for its Undo to take back.
+    pub(crate) fn change(&self) -> Option<ChangeId> {
+        match self {
+            Self::Changed { change, .. } | Self::Sending { change } => Some(*change),
+            Self::Problem(_) => None,
         }
     }
 
     /// Notices of one kind take each other's place: a change and a problem show at most.
     fn kind(&self) -> &'static str {
         match self {
-            Self::Changed { .. } => "change",
+            Self::Changed { .. } | Self::Sending { .. } => "change",
             Self::Problem(_) => "problem",
         }
     }
 
-    /// How long it stays up; a problem stays until closed.
+    /// How long it stays up; a message sent stays while it is held, and a problem until closed.
     fn secs(&self) -> Option<f64> {
         match self {
             Self::Changed { .. } => Some(CHANGE_SECS),
-            Self::Problem(_) => None,
+            Self::Sending { .. } | Self::Problem(_) => None,
         }
     }
 
     fn reports(&self, change: ChangeId) -> bool {
-        matches!(self, Self::Changed { change: reported, .. } if *reported == change)
+        self.change() == Some(change)
     }
 }
 

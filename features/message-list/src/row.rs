@@ -20,7 +20,8 @@ struct Found<'a> {
 }
 
 /// Row `i`. A virtual row is built lazily, so it looks its message up again rather than trusting
-/// what the list saw when it was laid out.
+/// what the list saw when it was laid out. A draft's row goes on with it on a double-click, as a
+/// file opens from a list of files.
 pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Scheme, now: Timestamp) -> El {
     let store = host.store();
     let Some(message) = rows(host).get(i).and_then(|id| store.message(*id)) else {
@@ -33,7 +34,9 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Scheme, now
         .map(|found| Found { marks: &found.marks, excerpt: list.excerpts.get(&found.marks.body, message.id) });
     let look =
         Look { chosen: host.selection().contains(message.id), in_menu: host.menu_messages().contains(&message.id) };
-    content::<H>(message, found, look, scheme, now)
+    let row = content::<H>(message, found, look, scheme, now);
+    let id = message.id;
+    if store.is_draft(id) { row.on_double_press(move |host: &mut H| host.edit_draft(id)) } else { row }
 }
 
 /// How a row stands out from the rest.

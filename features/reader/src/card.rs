@@ -9,7 +9,7 @@ use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Span, col, el, icon, row, text};
 use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit};
 
-use crate::{Fold, ReaderHost, Reading, body, conversation, files};
+use crate::{Fold, ReaderHost, Reading, answer, body, conversation, files};
 
 /// `message` as `fold` has it: its header, and, unless it is closed, what it says and its files.
 pub(crate) fn view<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
@@ -17,16 +17,16 @@ pub(crate) fn view<H: ReaderHost>(host: &H, message: &Message, fold: Fold, schem
         .key(format!("reader-message-{}", message.id.0))
         .w_full()
         .py(space::SM)
-        .child(header::<H>(message, fold, scheme));
+        .child(header(host, message, fold, scheme));
     if fold == Fold::Closed { card } else { card.child(content(host, message, scheme)) }
 }
 
 /// Who sent `message` and when, beside their avatar, then who it went to; closed, the start of
 /// what it says in their place. For every message but the open one, pressing it opens it up or
 /// closes it, and so does its chevron, the button assistive technology and the keyboard reach.
-fn header<H: ReaderHost>(message: &Message, fold: Fold, scheme: &Scheme) -> El {
+fn header<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let mut lines = col().grow(1.0).min_w(0.0).gap(space::XS).child(sender_line::<H>(message, fold, scheme));
+    let mut lines = col().grow(1.0).min_w(0.0).gap(space::XS).child(sender_line(host, message, fold, scheme));
     if fold == Fold::Closed {
         if !message.preview.is_empty() {
             lines = lines.child(text(message.preview.clone()).font(k.ty.small).color(k.c.text_muted).truncate());
@@ -50,9 +50,10 @@ fn header<H: ReaderHost>(message: &Message, fold: Fold, scheme: &Scheme) -> El {
     }
 }
 
-/// The sender's name and address, then when it came and the chevron. Closed, it also marks a
-/// message still unread, and one that has files.
-fn sender_line<H: ReaderHost>(message: &Message, fold: Fold, scheme: &Scheme) -> El {
+/// The sender's name and address, then when it came, the buttons that answer it (or go on with
+/// it, a draft) while it shows in full, and the chevron. Closed, it also marks a message still
+/// unread, and one that has files.
+fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let c = &k.c;
     let id = message.id;
@@ -80,6 +81,9 @@ fn sender_line<H: ReaderHost>(message: &Message, fold: Fold, scheme: &Scheme) ->
         line = line.child(icon(&icons::PAPERCLIP, 14.0).color(c.icon_muted).label("Has files"));
     }
     line = line.child(text(date.clone()).font(k.ty.small).color(c.text_muted));
+    if fold != Fold::Closed {
+        line = line.child(answer::card::<H>(host.store(), id, from.display_name(), k));
+    }
     if fold == Fold::Open {
         return line;
     }

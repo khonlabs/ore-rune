@@ -1,4 +1,5 @@
 mod bodies;
+mod compose;
 mod disk;
 #[cfg(test)]
 pub(crate) mod fake_web;
@@ -6,33 +7,42 @@ mod files;
 mod history;
 mod mail;
 mod notices;
+mod outbox;
+mod scenes;
 mod wake;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ore_core::document::Href;
 use ore_core::search::BodyHits;
 use ore_core::selection::{self, Effect, Event};
-use ore_core::{
-    Action, MailIntent, MailStore, MailboxId, MessageId, Platform, Scope, Selection, StoreError, Undo, fixture,
-};
+use ore_core::{Action, MailIntent, MailStore, MessageId, Platform, Scope, Selection, StoreError, Undo, fixture};
+use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
+use ore_feature_outbox::Outbox;
 use ore_feature_reader::{self as reader, Reader};
 use ore_net::{Fetch, Web};
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
-use rune::{FileDialogOptions, OpenPathError, OpenUrlError, PointerPress, Tx, WakeKey, Waker};
+use rune::{FileDialogOptions, OpenPathError, OpenUrlError, Tx, WakeKey, Waker};
 use rune_kit::shell::PaneState;
 
 pub(crate) use bodies::Bodies;
+use compose::Attaching;
 use disk::{Disk, Done, Source};
 pub(crate) use files::Folders;
 use files::{FileRef, Files};
+use history::Change;
 pub(crate) use history::{ChangeId, History};
 use mail::MailEffect;
 pub(crate) use mail::{Mail, MailEvent, Unopened};
 pub(crate) use notices::{Notice, Notices};
+#[cfg(test)]
+pub(crate) use outbox::Transport;
+use outbox::{Mailer, Providers};
+pub(crate) use scenes::SCENES;
 use wake::Wake;
 
 /// Ore's id among the system's apps: where its files are kept is named after it.
@@ -43,6 +53,9 @@ const MAIL_FILE: &str = "Mail.sqlite";
 
 /// The wake that closes a notice once its time is up.
 const NOTICE_DUE: WakeKey = WakeKey::new(1);
+
+/// The wake that keeps a draft once the person has paused typing.
+const DRAFT_DUE: WakeKey = WakeKey::new(2);
 
 /// The window's state. Features reach it only through their host traits (`hosts.rs`).
 pub struct App {
@@ -65,6 +78,16 @@ pub struct App {
     pub(crate) bodies: Bodies,
     /// The files the person opens and saves, on their way.
     files: Files,
+    /// The messages being written, docked in the window's corner.
+    pub(crate) dock: Dock,
+    /// The files the person attaches, being read.
+    attaching: Attaching,
+    /// What hands the messages sent to their servers.
+    mailer: Mailer,
+    /// How long a message sent is held for the person to take it back.
+    pub(crate) undo_send: Duration,
+    /// What the Outbox shows of the messages whose tries failed.
+    pub(crate) outbox: Outbox,
     /// The changes the person made, to take back.
     pub(crate) history: History,
     /// What a change did and what went wrong, over the foot of the window.
@@ -72,99 +95,6 @@ pub struct App {
     pub(crate) sidebar: PaneState,
     /// The message list's share of the space beside the sidebar; the reader takes the rest.
     pub(crate) list_ratio: f32,
-}
-
-/// A named state for headless snapshots: its name, and how it changes the launch state.
-pub(crate) type Scene = (&'static str, fn(&mut App));
-
-/// `--snap out.png --scene reading` renders the window in that state.
-pub(crate) const SCENES: &[Scene] = &[
-    ("reading", |s: &mut App| {
-        if let Some(first) = message_list::rows(s).first().copied() {
-            s.open_message(first);
-        }
-    }),
-    ("empty", |s: &mut App| s.open_scope(Scope::Mailbox(fixture::WORK_TRASH))),
-    // The mail file couldn't be opened.
-    ("failed", |s: &mut App| {
-        s.store.replace(MailStore::new());
-        s.mail = Mail::Unopened(scene_unopened());
-    }),
-    // …and the person asked to start over.
-    ("start-over", |s: &mut App| {
-        s.store.replace(MailStore::new());
-        s.mail = Mail::ConfirmingStartOver(scene_unopened());
-    }),
-    // A search, its words found in bodies too, each row showing where.
-    ("search", |s: &mut App| message_list::search_for(s, "providers")),
-    // Spam with a link that misleads and a picture on the web, both held back.
-    ("junk", |s: &mut App| scene_reading(s, fixture::WORK_SPAM)),
-    // A conversation opened up in full, its open message flagged.
-    ("conversation", |s: &mut App| {
-        scene_reading(s, fixture::WORK_INBOX);
-        let Some(open) = s.selection.open() else { return };
-        if let Err(err) = s.store.apply(&MailIntent::one(Action::Flag(true), open)) {
-            s.report(err);
-        }
-        reader::expand_all(s, true);
-    }),
-    // Three messages chosen together, the reader showing them as a stack.
-    ("several", |s: &mut App| {
-        scene_reading(s, fixture::PERSONAL_INBOX);
-        s.choose(Event::ExtendBy(2));
-    }),
-    // The context menu of a row other than the open one, which it outlines, opened over it.
-    ("menu", |s: &mut App| {
-        scene_reading(s, fixture::PERSONAL_INBOX);
-        if let Some(second) = message_list::rows(s).get(1).copied() {
-            reader::open_menu(s, second, PointerPress { x: 600.0, y: 170.0 });
-        }
-    }),
-    // The mailboxes a message can be moved to, a folder within a folder among them.
-    ("move-to", |s: &mut App| {
-        scene_reading(s, fixture::PERSONAL_INBOX);
-        reader::ask(s, reader::Command::MoveTo);
-    }),
-    // What went wrong, and what a change did with the way to take it back.
-    ("notices", |s: &mut App| {
-        s.tell("Couldn’t save your changes: disk full. Ore tries again with the next one.".to_owned());
-        scene_reading(s, fixture::PERSONAL_INBOX);
-        if let Some(open) = s.selection.open() {
-            s.perform(MailIntent::one(Action::Archive, open));
-        }
-    }),
-    // The question before a file that isn't what its sender says opens: the spam's page sent as
-    // a PDF.
-    ("open-file", |s: &mut App| {
-        scene_reading(s, fixture::WORK_SPAM);
-        let Some(open) = s.selection.open() else { return };
-        let files: Vec<String> =
-            s.store.message(open).map(|m| m.files().map(|f| f.part.clone()).collect()).unwrap_or_default();
-        if let Some(part) = files.first() {
-            reader::ask_before_opening(s, open, part);
-        }
-    }),
-    // The open message deleted from the store while it was open, as from another device.
-    ("message-gone", |s: &mut App| {
-        scene_reading(s, fixture::PERSONAL_INBOX);
-        let Some(open) = s.selection.open() else { return };
-        if let Err(err) = s.store.apply(&MailIntent::one(Action::DeleteForever, open)) {
-            s.report(err);
-        }
-    }),
-    // The question before a message in Trash is deleted for good.
-    ("delete-forever", |s: &mut App| {
-        scene_reading(s, fixture::PERSONAL_TRASH);
-        reader::ask(s, reader::Command::DeleteForever);
-    }),
-];
-
-/// Opens `mailbox` and its first message, for a scene.
-fn scene_reading(s: &mut App, mailbox: MailboxId) {
-    s.open_scope(Scope::Mailbox(mailbox));
-    if let Some(first) = message_list::rows(s).first().copied() {
-        s.open_message(first);
-    }
 }
 
 impl App {
@@ -214,6 +144,11 @@ impl App {
             disk,
             bodies: Bodies::new(web, wake.clone()),
             files: Files::new(folders, wake.clone()),
+            dock: Dock::default(),
+            attaching: Attaching::new(wake.clone()),
+            mailer: Mailer::new(Arc::new(Providers), wake.clone()),
+            undo_send: outbox::UNDO_SEND,
+            outbox: Outbox::default(),
             wake,
             scope: Scope::AllInboxes,
             selection: Selection::None,
@@ -226,20 +161,34 @@ impl App {
         }
     }
 
+    /// This app, its messages handed to `transport` instead of their servers.
+    #[cfg(test)]
+    pub(crate) fn sending_through(mut self, transport: Arc<dyn Transport>) -> Self {
+        self.mailer = Mailer::new(transport, self.wake.clone());
+        self
+    }
+
     /// Hands work on other threads the window's waker, once it has one.
     pub(crate) fn setup(&mut self, waker: Waker) {
         self.wake.set(waker);
     }
 
-    /// Takes in what work on other threads finished, saves what changed, starts what the window
-    /// now needs, and shows and closes notices by the clock, `now`. True when what it shows
-    /// changed.
+    /// Takes in what work on other threads finished, keeps the drafts due, starts the mail due on
+    /// its way, saves what changed, starts what the window now needs, and shows and closes notices
+    /// by the clock, `now`. True when what it shows changed.
     pub(crate) fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let saving = self.files.transfers().saving();
         let changed = self.take_disk(tx);
         self.take_moved(tx);
+        let attached = self.take_attached(now);
         // A file's Save button shows whether it is being saved.
-        let changed = changed || self.files.transfers().saving() != saving;
+        let changed = changed || attached || self.files.transfers().saving() != saving;
+        let kept = composer::poll(self, now);
+        match self.dock.next_due() {
+            Some(due) => tx.wake_at_key(DRAFT_DUE, due),
+            None => tx.cancel_wake(DRAFT_DUE),
+        }
+        let mailed = self.poll_outbox(now, tx);
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
         self.save_changes();
         message_list::refresh(self);
@@ -248,7 +197,7 @@ impl App {
             Some(due) => tx.wake_at_key(NOTICE_DUE, due),
             None => tx.cancel_wake(NOTICE_DUE),
         }
-        self.refresh_bodies() | changed | told
+        self.refresh_bodies() | changed | kept | mailed | told
     }
 
     /// Sends what changed in the store since the last save to the disk. Whatever the disk is
@@ -272,19 +221,23 @@ impl App {
         self.disk.excerpts(request);
     }
 
-    /// Saves what is left to save and closes the mail file, waiting for that: the window is
-    /// going, or the app quitting.
+    /// Keeps every draft being written as it stands, saves what is left to save and closes the
+    /// mail file, waiting for that: the window is going, or the app quitting.
     pub(crate) fn close(&mut self, _: &mut Tx) {
+        composer::leave_all(self);
         self.disk.close(self.store.take_changes());
     }
 
     /// Whether everything the window asked for has come, for a snapshot to wait on: the mail,
-    /// the bodies it shows, a search's results, files opening and saving.
+    /// the bodies it shows, a search's results, files opening and saving, what composers start
+    /// from and the files they attach, and the messages on their way.
     pub(crate) fn is_settled(&self) -> bool {
         !matches!(self.mail, Mail::Opening)
             && self.bodies.is_settled()
             && message_list::is_settled(self)
             && self.files.transfers().is_idle()
+            && self.dock.is_settled()
+            && self.mailer.is_idle()
     }
 
     /// Takes in what the disk finished. True when what the window shows changed.
@@ -335,6 +288,10 @@ impl App {
                 Done::Written(id, written) => {
                     self.step_files(files::Event::Written(id, written), tx);
                     false
+                }
+                Done::Original(composer, original) => {
+                    composer::read(self, composer, original);
+                    true
                 }
                 Done::Closed => false,
             };
@@ -513,7 +470,7 @@ impl App {
         };
         if !undo.is_empty() {
             let what = notices::what_changed(&self.store, &intent.action, undo.messages().count());
-            let change = self.history.record(undo);
+            let change = self.history.record(Change::Mail(undo));
             if let Some(what) = what {
                 self.notices.say(Notice::Changed { what, change });
             }
@@ -525,20 +482,27 @@ impl App {
     /// the notice that reported the change to close.
     pub(crate) fn undo(&mut self, now: f64) -> bool {
         let Some((change, undo)) = self.history.take_latest() else { return false };
-        self.take_back(change, &undo, now);
+        self.take_back(change, undo, now);
         true
     }
 
     /// Takes back `change`, which a notice reports, whatever came after it: the notice's Undo.
     pub(crate) fn undo_change(&mut self, change: ChangeId, now: f64) {
         match self.history.take(change) {
-            Some(undo) => self.take_back(change, &undo, now),
+            Some(undo) => self.take_back(change, undo, now),
             // Let go of long since: there is nothing left to take back.
             None => self.notices.withdraw(change, now),
         }
     }
 
-    fn take_back(&mut self, change: ChangeId, undo: &Undo, now: f64) {
+    fn take_back(&mut self, change: ChangeId, undo: Change, now: f64) {
+        match undo {
+            Change::Mail(undo) => self.take_back_mail(change, &undo, now),
+            Change::Send(message) => self.unsend(message, change, now),
+        }
+    }
+
+    fn take_back_mail(&mut self, change: ChangeId, undo: &Undo, now: f64) {
         self.store.undo(undo);
         self.notices.withdraw(change, now);
         // What the change took away is back, chosen again where it was, and as it was: being
@@ -570,11 +534,14 @@ impl Default for App {
     }
 }
 
-/// The mail file the `failed` and `start-over` scenes couldn't open.
-fn scene_unopened() -> Unopened {
-    let path = PathBuf::from("~/.local/share/com.khonlabs.ore").join(MAIL_FILE);
-    let why = format!("Ore couldn’t open {}: file is not a database. Ore left the file as it was.", path.display());
-    Unopened { path, why }
+/// 16 random bytes, for the ids a draft or a message sent has everywhere it is copied.
+fn random_bytes() -> [u8; 16] {
+    let mut bytes = [0; 16];
+    // The system's randomness is there wherever Ore runs: the window's own event loop, and the
+    // standard library's hash maps, are built on it the same way.
+    #[expect(clippy::expect_used, reason = "every platform Ore runs on gives random bytes")]
+    getrandom::fill(&mut bytes).expect("the system gives random bytes");
+    bytes
 }
 
 /// Whether this run asks for the demo: `--demo`, in a debug build.

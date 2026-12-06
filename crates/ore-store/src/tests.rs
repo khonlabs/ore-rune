@@ -10,7 +10,7 @@ use rusqlite::Connection;
 
 use super::*;
 
-const HOME: AccountId = AccountId(1);
+pub(crate) const HOME: AccountId = AccountId(1);
 const INBOX: MailboxId = MailboxId(1);
 const TRASH: MailboxId = MailboxId(2);
 const PROJECTS: MailboxId = MailboxId(3);
@@ -20,6 +20,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE search_words; DROP TABLE search_thai;",
     "DROP TABLE file; ALTER TABLE attachment DROP COLUMN sent_as;",
     "DROP TABLE draft;",
+    "DROP TABLE outbox_file; DROP TABLE outbox;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -33,17 +34,18 @@ pub(crate) fn as_left_by(path: &Path, version: usize) {
 }
 
 /// What `changes` hold, as a store would be restored from them: the accounts in sidebar order.
-fn saved(changes: &Changes) -> Saved {
+pub(crate) fn saved(changes: &Changes) -> Saved {
     let mut accounts: Vec<_> = changes.accounts().collect();
     accounts.sort_by_key(|record| record.position);
     Saved {
         accounts: accounts.into_iter().map(|record| (record.account.clone(), record.mailboxes.clone())).collect(),
         messages: changes.messages().map(|m| (m.id, NewMessage::from(m.clone()))).collect(),
         drafts: changes.messages().filter_map(|m| Some((m.id, changes.draft(m.id)?.clone()))).collect(),
+        outbox: changes.queued().cloned().collect(),
     }
 }
 
-fn account(id: AccountId) -> Account {
+pub(crate) fn account(id: AccountId) -> Account {
     Account::new(id, Provider::Imap, format!("me{}@home.example", id.0), "Me")
 }
 
@@ -322,7 +324,7 @@ fn a_file_holding_what_no_ore_writes_is_refused() {
 }
 
 /// A store with one account and its Drafts, and a draft to it from that account with `files`.
-fn drafting(files: &[(&str, &[u8])]) -> (MailStore, Draft) {
+pub(crate) fn drafting(files: &[(&str, &[u8])]) -> (MailStore, Draft) {
     let mut store = MailStore::new();
     let mut account = account(HOME);
     account.signature = "Me".to_owned();
@@ -343,7 +345,7 @@ fn drafting(files: &[(&str, &[u8])]) -> (MailStore, Draft) {
     (store, draft)
 }
 
-const DRAFTS: MailboxId = MailboxId(4);
+pub(crate) const DRAFTS: MailboxId = MailboxId(4);
 
 #[test]
 fn a_draft_reads_back_as_it_was_written_files_and_all() {

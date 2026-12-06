@@ -4,7 +4,9 @@
 //! they are thrown away. Each is a [`MailIntent`] handed to [`ReaderHost::apply`]; the reader
 //! never changes mail itself. The toolbar's buttons and the window's single keys run the same
 //! [`Command`]s on the chosen messages, and a row's context menu runs them on its messages
-//! ([`open_menu`]); `;` and `:` open up and close the whole conversation ([`on_key`]).
+//! ([`open_menu`]); `;` and `:` open up and close the whole conversation ([`on_key`]). A message
+//! is answered, or a draft gone on with, by a composer the app opens for it
+//! ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
 //!
 //! A body shows as its [`Document`], which the app reads from it off the UI thread. Pictures on
 //! the web wait for the person to load them, a message at a time, and a link that could mislead
@@ -12,6 +14,7 @@
 
 #![forbid(unsafe_code)]
 
+mod answer;
 mod body;
 mod card;
 mod conversation;
@@ -25,13 +28,14 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use ore_core::document::{Href, SourceId};
-use ore_core::{Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
-use ore_ui::{Scheme, widgets};
-use rune::{El, Image, PointerPress, Tx};
+use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
+use ore_ui::{Scheme, space, widgets};
+use rune::{El, Image, PointerPress, Tx, row};
 
 use files::{FileCheck, FileMenu};
 use menu::MessagesMenu;
 
+pub use answer::answer;
 pub use conversation::expand_all;
 pub use files::ask_before_opening;
 pub use links::LinkCheck;
@@ -62,6 +66,11 @@ pub trait ReaderHost: 'static {
     fn save_file(&mut self, message: MessageId, part: &str, tx: &mut Tx);
     /// Whether `message`'s file `part` is being saved.
     fn is_saving(&self, message: MessageId, part: &str) -> bool;
+    /// Opens a composer answering `message` as `answer` says: to its sender, to everyone it went
+    /// to, or on to someone else.
+    fn compose_answer(&mut self, message: MessageId, answer: Answer);
+    /// Opens a composer going on with `message`, a draft.
+    fn edit_draft(&mut self, message: MessageId);
 }
 
 /// How far a message's body has come.
@@ -237,13 +246,17 @@ pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
 }
 
 /// Does what `key`, typed on its own while nothing takes typing, does in the reader: `;` opens up
-/// every message of the conversation and `:` closes them, as in Gmail, and the rest run a
-/// [`Command`] on the chosen messages ([`command_for`]). False when it does nothing.
+/// every message of the conversation and `:` closes them, r, a and f answer the open message, as
+/// in Gmail, and the rest run a [`Command`] on the chosen messages ([`command_for`]). False when
+/// it does nothing.
 pub fn on_key<H: ReaderHost>(host: &mut H, key: char, tx: &mut Tx) -> bool {
     match key {
         ';' => expand_all(host, true),
         ':' => expand_all(host, false),
-        _ => command_for(key).is_some_and(|command| run(host, command, tx)),
+        _ => match answer::answer_for(key) {
+            Some(answer) => answer::answer(host, answer),
+            None => command_for(key).is_some_and(|command| run(host, command, tx)),
+        },
     }
 }
 
@@ -257,9 +270,20 @@ pub fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     triage::overlays(host, scheme, layer);
 }
 
-/// The toolbar's buttons for the chosen messages; nothing when none is chosen.
+/// The toolbar's buttons for the chosen messages, nothing while none is: where they can go, how
+/// to write from the one open (answer it, or go on with a draft), then how they are marked.
 pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
-    triage::actions(host, scheme)
+    let k = &scheme.kit;
+    let chosen = chosen(host);
+    if chosen.is_empty() {
+        return row();
+    }
+    let mut actions =
+        row().key("reader-actions").gap(space::MD).center_y().child(triage::filing_buttons::<H>(host, &chosen, k));
+    if let [open] = chosen.as_slice() {
+        actions = actions.child(answer::toolbar::<H>(host.store(), open.id, k));
+    }
+    actions.child(triage::marking_buttons::<H>(&chosen, k))
 }
 
 /// The chosen messages still in the store, newest first, as the list shows them.

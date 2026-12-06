@@ -26,3 +26,7 @@ id!(
     /// One conversation: the messages of one account that answer each other.
     ThreadId
 );
+id!(
+    /// One message in the outbox, from the moment it is sent until it has gone.
+    OutboxId
+);

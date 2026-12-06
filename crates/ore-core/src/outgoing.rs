@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use jiff::Timestamp;
+
 use crate::{AccountId, Address, MessageId};
 
 /// What a composer opens with: what a `mailto:` link asks for, or a reply's or a forward's
@@ -39,6 +41,15 @@ pub struct DraftId(String);
 impl DraftId {
     pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
+    }
+
+    /// A new draft's id, made of 16 random bytes and written as a random (version 4) UUID: with
+    /// 122 of its bits left to chance, no draft on any device has had it.
+    pub fn random(mut bytes: [u8; 16]) -> Self {
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        Self(format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]))
     }
 
     pub fn as_str(&self) -> &str {
@@ -86,6 +97,15 @@ pub struct OutgoingAttachment {
     pub data: Arc<[u8]>,
 }
 
+/// What makes one build of a message its own, kept with it from the moment it is sent so every try
+/// sends the same bytes: when it was sent, which its Date header says, and a random number its
+/// Message-ID and MIME boundaries are made from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub date: Timestamp,
+    pub unique: u128,
+}
+
 /// Who a message goes from and to as its transport sees it (SMTP's `MAIL FROM` and `RCPT TO`):
 /// Bcc recipients are here, never in the message's headers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -93,3 +113,6 @@ pub struct Envelope {
     pub from: String,
     pub recipients: Vec<String>,
 }
+
+#[cfg(test)]
+mod tests;

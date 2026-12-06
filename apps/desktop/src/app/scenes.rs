@@ -1,0 +1,202 @@
+//! The named states `--snap --scene` renders the window in, each built on the demo.
+
+use std::path::PathBuf;
+
+use ore_core::outbox::Failure;
+use ore_core::selection::Event;
+use ore_core::{
+    Action, Answer, Draft, MailIntent, MailStore, MailboxId, OutboxId, Phase, Prefill, Scope, Stamp, fixture,
+};
+use ore_feature_message_list as message_list;
+use ore_feature_outbox::{Outbox, Question};
+use ore_feature_reader as reader;
+use ore_ui::format;
+use rune::PointerPress;
+
+use super::{App, MAIL_FILE, Mail, Unopened, random_bytes};
+
+/// A named state for headless snapshots: its name, and how it changes the launch state.
+pub(crate) type Scene = (&'static str, fn(&mut App));
+
+/// `--snap out.png --scene reading` renders the window in that state.
+pub(crate) const SCENES: &[Scene] = &[
+    ("reading", |s: &mut App| {
+        if let Some(first) = message_list::rows(s).first().copied() {
+            s.open_message(first);
+        }
+    }),
+    ("empty", |s: &mut App| s.open_scope(Scope::Mailbox(fixture::WORK_TRASH))),
+    // The mail file couldn't be opened.
+    ("failed", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        s.mail = Mail::Unopened(scene_unopened());
+    }),
+    // …and the person asked to start over.
+    ("start-over", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        s.mail = Mail::ConfirmingStartOver(scene_unopened());
+    }),
+    // A search, its words found in bodies too, each row showing where.
+    ("search", |s: &mut App| message_list::search_for(s, "providers")),
+    // Spam with a link that misleads and a picture on the web, both held back.
+    ("junk", |s: &mut App| scene_reading(s, fixture::WORK_SPAM)),
+    // A conversation opened up in full, its open message flagged.
+    ("conversation", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        let Some(open) = s.selection.open() else { return };
+        if let Err(err) = s.store.apply(&MailIntent::one(Action::Flag(true), open)) {
+            s.report(err);
+        }
+        reader::expand_all(s, true);
+    }),
+    // Three messages chosen together, the reader showing them as a stack.
+    ("several", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        s.choose(Event::ExtendBy(2));
+    }),
+    // The context menu of a row other than the open one, which it outlines, opened over it.
+    ("menu", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        if let Some(second) = message_list::rows(s).get(1).copied() {
+            reader::open_menu(s, second, PointerPress { x: 600.0, y: 170.0 });
+        }
+    }),
+    // The mailboxes a message can be moved to, a folder within a folder among them.
+    ("move-to", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        reader::ask(s, reader::Command::MoveTo);
+    }),
+    // What went wrong, and what a change did with the way to take it back.
+    ("notices", |s: &mut App| {
+        s.tell("Couldn’t save your changes: disk full. Ore tries again with the next one.".to_owned());
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        if let Some(open) = s.selection.open() {
+            s.perform(MailIntent::one(Action::Archive, open));
+        }
+    }),
+    // The question before a file that isn't what its sender says opens: the spam's page sent as
+    // a PDF.
+    ("open-file", |s: &mut App| {
+        scene_reading(s, fixture::WORK_SPAM);
+        let Some(open) = s.selection.open() else { return };
+        let files: Vec<String> =
+            s.store.message(open).map(|m| m.files().map(|f| f.part.clone()).collect()).unwrap_or_default();
+        if let Some(part) = files.first() {
+            reader::ask_before_opening(s, open, part);
+        }
+    }),
+    // The open message deleted from the store while it was open, as from another device.
+    ("message-gone", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        let Some(open) = s.selection.open() else { return };
+        if let Err(err) = s.store.apply(&MailIntent::one(Action::DeleteForever, open)) {
+            s.report(err);
+        }
+    }),
+    // The question before a message in Trash is deleted for good.
+    ("delete-forever", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_TRASH);
+        reader::ask(s, reader::Command::DeleteForever);
+    }),
+    // A new message, its composer in the corner.
+    ("compose", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        s.new_message();
+    }),
+    // A reply to everyone the open message went to, quoting it, beside a new message minimized,
+    // with a notice keeping clear of them.
+    ("reply", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.new_message();
+        reader::answer(s, Answer::ReplyAll);
+        s.tell("Couldn’t keep your draft: disk full.".to_owned());
+    }),
+    // A forward, carrying the original's file.
+    ("forward", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        reader::answer(s, Answer::Forward);
+    }),
+    // A reply just sent, held a moment beside the notice that takes it back.
+    ("sending", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        if let Some(draft) = scene_draft(s, "Re: ร่างดีไซน์หน้า Reader รอบสอง", "Ploy Srisuk <ploy@ore.example>")
+        {
+            s.send(draft);
+        }
+    }),
+    // The Outbox open at the sidebar's foot: a message refused, one that may have arrived and one
+    // waiting for its next try.
+    ("outbox", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        scene_outbox(s);
+        s.outbox = Outbox::Open;
+    }),
+    // The question before a message that may have arrived is sent again.
+    ("send-again", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        if let Some(&(_, lost)) = scene_outbox(s).iter().find(|(maybe_sent, _)| *maybe_sent) {
+            s.outbox = Outbox::Asking(Question::SendAgain(lost));
+        }
+    }),
+];
+
+/// The mail file the `failed` and `start-over` scenes couldn't open.
+fn scene_unopened() -> Unopened {
+    let path = PathBuf::from("~/.local/share/com.khonlabs.ore").join(MAIL_FILE);
+    let why = format!("Ore couldn’t open {}: file is not a database. Ore left the file as it was.", path.display());
+    Unopened { path, why }
+}
+
+/// Opens `mailbox` and its first message, for a scene.
+fn scene_reading(s: &mut App, mailbox: MailboxId) {
+    s.open_scope(Scope::Mailbox(mailbox));
+    if let Some(first) = message_list::rows(s).first().copied() {
+        s.open_message(first);
+    }
+}
+
+/// A message from the work account to `to` about `subject`, for a scene.
+fn scene_draft(s: &mut App, subject: &str, to: &str) -> Option<Draft> {
+    let id = s.new_draft_id();
+    let account = s.store.account(fixture::WORK)?;
+    let mut draft = Draft::start(id, &Prefill::default(), account);
+    draft.to = to.to_owned();
+    draft.subject = subject.to_owned();
+    draft.text.insert_str(0, "Here it is, as we said.");
+    Some(draft)
+}
+
+/// Three messages sent whose first tries failed: refused, lost on the way, and turned back for
+/// now. Each with whether it may have arrived.
+fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
+    let now = format::now();
+    let tries = [
+        (
+            "Quarterly plan",
+            "pim@ore.example",
+            Failure::Refused("550 5.1.1 pim@ore.example: no such user here.".to_owned()),
+        ),
+        (
+            "สัญญาเช่าออฟฟิศ",
+            "Ploy Srisuk <ploy@ore.example>, anan@example.org",
+            Failure::Uncertain("The connection closed before the server answered.".to_owned()),
+        ),
+        ("Release notes 0.4", "team@ore.example", Failure::Later("The server didn’t answer.".to_owned())),
+    ];
+    let mut sent = Vec::new();
+    for (subject, to, failure) in tries {
+        let Some(draft) = scene_draft(s, subject, to) else { continue };
+        let stamp = Stamp { date: now, unique: u128::from_le_bytes(random_bytes()) };
+        match s.store.queue(draft, stamp, now) {
+            Ok(id) => {
+                s.store.send_due(now);
+                s.store.not_delivered(id, failure, now);
+                let maybe_sent =
+                    matches!(s.store.queued(id).map(|q| &q.phase), Some(Phase::Unsent { maybe_sent: true, .. }));
+                sent.push((maybe_sent, id));
+            }
+            Err(err) => s.report(err),
+        }
+    }
+    sent
+}

@@ -9,6 +9,7 @@ members = [
     "crates/ore-ui",
     "features/composer",
     "features/message-list",
+    "features/outbox",
     "features/reader",
     "features/sidebar",
 ]
@@ -29,6 +30,7 @@ ore-store = { path = "crates/ore-store" }
 ore-ui = { path = "crates/ore-ui" }
 ore-feature-composer = { path = "features/composer" }
 ore-feature-message-list = { path = "features/message-list" }
+ore-feature-outbox = { path = "features/outbox" }
 ore-feature-reader = { path = "features/reader" }
 ore-feature-sidebar = { path = "features/sidebar" }
 
@@ -42,6 +44,7 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "29ae84f4eb1dff7ff
 # Shared external crates.
 base64 = "0.22"
 encoding_rs = "0.8"
+getrandom = "0.4"
 icu_normalizer = "2"
 jiff = "0.2"
 memchr = "2"

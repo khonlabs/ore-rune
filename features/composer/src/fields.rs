@@ -58,7 +58,9 @@ pub(crate) fn body<H: ComposerHost>(id: ComposerId, writing: &Writing, scheme: &
         .on_focus_change(move |host: &mut H, focused, _: &mut Tx| entered(host, id, Field::Body, focused))
         .build(&scheme.kit)
         .key(id.key(key(Field::Body)))
-        .px(space::SM)
+        // In line with the header's labels.
+        .px(space::MD)
+        .py(space::SM)
 }
 
 /// A header row: the quiet label, the control beside it, and a hairline under both.

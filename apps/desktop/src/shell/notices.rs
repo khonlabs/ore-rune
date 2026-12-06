@@ -1,7 +1,9 @@
 //! The notices over the foot of the window ([`Notices`](crate::app::Notices)), centred below the
-//! content: what a change did, with Undo, and what went wrong, each with a close button. The
-//! newest sits lowest. Their time stands still while the pointer rests on them.
+//! content beside the composers in the corner: what a change did and a message being sent, with
+//! Undo, and what went wrong, each with a close button. The newest sits lowest. Their time stands still while the pointer
+//! rests on them.
 
+use ore_feature_composer as composer;
 use ore_ui::{Scheme, space};
 use rune::{Edge, El, Spring, Transition, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
@@ -12,8 +14,13 @@ use crate::app::Notice;
 /// The widest a notice grows before its text wraps, in points.
 const MAX_WIDTH: f32 = 480.0;
 
-/// The layer the notices lie in, for the content pane to lay over its foot; nothing while none
-/// shows. Only the notices take the pointer: the rest of the strip lets it through.
+/// The narrowest the notices get beside the composers: where the window has less room than this
+/// beside them, the notices lie over them rather than go unread.
+const MIN_WIDTH: f32 = 30.0 * space::GRID;
+
+/// The layer the notices lie in, for the content pane to lay over its foot beside the composers in
+/// the corner; nothing while none shows. Only the notices take the pointer: the rest of the strip
+/// lets it through.
 pub(crate) fn layer(s: &App, scheme: &Scheme) -> Option<El> {
     let k = &scheme.kit;
     let mut showing = s.notices.showing().peekable();
@@ -24,7 +31,15 @@ pub(crate) fn layer(s: &App, scheme: &Scheme) -> Option<El> {
         .items_center()
         .children(showing.map(|(id, notice)| banner(s, id, notice, k)))
         .on_hover_change(|s: &mut App, over: bool, tx: &mut Tx| s.notices.hover(over, tx.clock()));
-    Some(col().key("notice-layer").pin(Some(0.0), None, Some(0.0), Some(space::LG)).items_center().child(stack))
+    let beside_composers = composer::footprint(&s.dock);
+    Some(
+        col()
+            .key("notice-layer")
+            .pin(Some(0.0), None, Some(beside_composers), Some(space::LG))
+            .min_w(MIN_WIDTH)
+            .items_center()
+            .child(stack),
+    )
 }
 
 /// One notice: an icon for a problem, what it says, Undo for a change, and the close button.
@@ -33,7 +48,7 @@ fn banner(s: &App, id: u64, notice: &Notice, k: &Kit) -> El {
     let said = notice.text();
     // A problem is told at once, over what a screen reader is saying; a change in its turn.
     let role = match notice {
-        Notice::Changed { .. } => "status",
+        Notice::Changed { .. } | Notice::Sending { .. } => "status",
         Notice::Problem(_) => "alert",
     };
     let mut line = row().w_full().gap(space::SM).center_y();
@@ -41,7 +56,7 @@ fn banner(s: &App, id: u64, notice: &Notice, k: &Kit) -> El {
         line = line.child(icon(k.glyph.circle_x, 16.0).color(c.danger.fg).a11y_hidden());
     }
     line = line.child(text(said.to_owned()).font(k.ty.ui).color(c.text_base).wrap().grow(1.0).shrink());
-    if let Notice::Changed { change, .. } = *notice {
+    if let Some(change) = notice.change() {
         let mut undo = Button::new("Undo")
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)

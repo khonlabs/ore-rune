@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ore_core::{Answer, MessageId, Prefill, Scope, fixture};
+use ore_core::{Answer, MessageId, Scope, fixture};
 use ore_ui::Theme;
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
 
@@ -95,7 +95,7 @@ fn view_all(host: &Host, cx: &mut Cx<Host>) -> El {
     let mut layer = Vec::new();
     let dock = view(host, scheme, &mut layer);
     overlays(host, scheme, &mut layer);
-    rune_kit::root(col().w_full().h_full().children(dock), layer)
+    rune_kit::root(col().w_full().h_full().children(dock.corner).children(dock.full_size), layer)
 }
 
 fn window() -> Runtime<Host> {
@@ -107,7 +107,7 @@ fn window() -> Runtime<Host> {
 /// A window with a new message open in it.
 fn writing_new() -> Runtime<Host> {
     let mut rt = window();
-    rt.update(|host, _| assert!(open(host, Request::New(Prefill::default()))));
+    rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
     settle(&mut rt);
     rt
 }
@@ -190,7 +190,7 @@ fn closing_keeps_the_draft_and_an_empty_one_is_not_kept() {
         "ploy@ore.example"
     );
 
-    rt.update(|host, _| assert!(open(host, Request::New(Prefill::default()))));
+    rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
     settle(&mut rt);
     click(&mut rt, "composer-2-close");
     assert_eq!(rt.state.saves, 1);
@@ -291,7 +291,7 @@ fn keys_go_to_each_field_and_bcc_shows_for_it() {
 fn one_composer_is_expanded_at_a_time_and_its_title_bar_brings_one_forward() {
     let mut rt = writing_new();
     type_text(&mut rt, "ploy@ore.example");
-    rt.update(|host, _| assert!(open(host, Request::New(Prefill::default()))));
+    rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
     settle(&mut rt);
     assert!(rt.find("composer-1-page").is_none(), "the first waits as its title bar");
     assert!(rt.find("composer-1-title-bar").is_some());
@@ -319,6 +319,31 @@ fn a_composer_fills_the_window_until_the_dimmed_window_is_clicked() {
     settle(&mut rt);
     assert!(rt.find("composer-scrim").is_none());
     assert!(rt.find("composer-1-page").is_some(), "back in the corner");
+}
+
+#[test]
+fn the_dock_says_how_far_it_reaches_along_the_foot() {
+    let mut rt = writing_new();
+    assert_eq!(footprint(&rt.state.dock), 16.0 + 560.0, "the edge, then the expanded composer");
+    rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
+    settle(&mut rt);
+    assert_eq!(footprint(&rt.state.dock), 16.0 + 240.0 + 16.0 + 560.0, "a title bar beside it");
+    click(&mut rt, "composer-2-full-size");
+    assert_eq!(footprint(&rt.state.dock), 16.0 + 240.0, "the one filling the window isn't in the corner");
+    rt.update(|host, _| host.dock = Dock::default());
+    assert_eq!(footprint(&rt.state.dock), 0.0);
+}
+
+#[test]
+fn a_composer_fits_a_small_window() {
+    let mut rt = Runtime::new(Host::new(), view_all, (480.0, 400.0), Env { system_dark: false, scale: 1.0 });
+    rt.frame(0.0);
+    rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
+    settle(&mut rt);
+    let [x, y, w, h] = rt.presented("composer-1-panel").unwrap().0;
+    assert!(x >= 16.0 && y >= 16.0, "inside the window's edge: {x}, {y}");
+    assert!(x + w <= 480.0 - 16.0 + 0.5 && y + h <= 400.0 - 16.0 + 0.5, "{w}×{h} at {x}, {y}");
+    assert!(rt.find("composer-1-send").is_some(), "its actions still show");
 }
 
 #[test]

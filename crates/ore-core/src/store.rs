@@ -1,17 +1,18 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
 use crate::{
     Account, AccountId, Attachment, Body, Discarded, Draft, Mailbox, MailboxId, MailboxRole, Message, MessageId,
-    NewMessage, Scope, ThreadId,
+    NewMessage, OutboxId, Queued, Scope, ThreadId, Unsendable,
 };
 
 mod apply;
 mod drafts;
 mod index;
 mod journal;
+mod outbox;
 mod search;
 mod threading;
 
@@ -33,6 +34,8 @@ pub enum StoreError {
     DuplicateMailbox(MailboxId),
     /// A saved store named one message twice.
     DuplicateMessage(MessageId),
+    /// A saved store named one message in the outbox twice.
+    DuplicateQueued(OutboxId),
     UnknownAccount(AccountId),
     UnknownMailbox(MailboxId),
     UnknownMessage(MessageId),
@@ -60,6 +63,8 @@ pub enum StoreError {
     },
     /// Labels were asked of an account whose mail lives in folders.
     NoLabels(AccountId),
+    /// A message was sent that can't go as it is.
+    Unsendable(Unsendable),
 }
 
 impl fmt::Display for StoreError {
@@ -68,6 +73,7 @@ impl fmt::Display for StoreError {
             Self::DuplicateAccount(id) => write!(f, "account {} was added twice", id.0),
             Self::DuplicateMailbox(id) => write!(f, "mailbox {} was added twice", id.0),
             Self::DuplicateMessage(id) => write!(f, "message {} was saved twice", id.0),
+            Self::DuplicateQueued(id) => write!(f, "message {} was saved twice in the outbox", id.0),
             Self::UnknownAccount(id) => write!(f, "there is no account {}", id.0),
             Self::UnknownMailbox(id) => write!(f, "there is no mailbox {}", id.0),
             Self::UnknownMessage(id) => write!(f, "message {} is gone", id.0),
@@ -77,6 +83,10 @@ impl fmt::Display for StoreError {
             Self::Derived(_) => write!(f, "nothing can be moved into a mailbox that collects mail by itself"),
             Self::NotMovedInto { role, .. } => write!(f, "mail can’t be moved into {}", role.title()),
             Self::NoLabels(_) => write!(f, "this account uses folders, not labels"),
+            Self::Unsendable(Unsendable::NoRecipients) => write!(f, "the message goes to no one"),
+            Self::Unsendable(Unsendable::Unreadable(entries)) => {
+                write!(f, "the message goes to what names no address: {}", entries.join(", "))
+            }
         }
     }
 }
@@ -98,10 +108,13 @@ pub struct MailStore {
     messages: HashMap<MessageId, Message>,
     /// The drafts written here, by the message each is filed as.
     drafts: HashMap<MessageId, Draft>,
+    /// The messages sent and not yet gone, oldest first.
+    outbox: BTreeMap<OutboxId, Queued>,
     index: Index,
     threads: Threads,
     journal: Journal,
     next_message: u64,
+    next_queued: u64,
     revision: u64,
     /// Moves with [`revision`](Self::revision) when what search reads in bodies changes.
     text_revision: u64,
@@ -116,6 +129,8 @@ pub struct Saved {
     pub messages: Vec<(MessageId, NewMessage)>,
     /// Each draft written here, with the message it is filed as.
     pub drafts: Vec<(MessageId, Draft)>,
+    /// The messages sent and not yet gone, each as it stood when it was saved.
+    pub outbox: Vec<Queued>,
 }
 
 impl MailStore {
@@ -124,8 +139,9 @@ impl MailStore {
     }
 
     /// A store holding what was `saved`, its conversations and lists worked out again as each
-    /// message first came, in the order they came. Having come from where it was saved, none of
-    /// it is a change to save.
+    /// message first came, in the order they came. A message that was on its way out may have
+    /// arrived, and waits for the person ([`Phase::reopened`](crate::Phase::reopened)). Having come
+    /// from where it was saved, none of it is a change to save.
     pub fn restore(saved: Saved) -> Result<Self, StoreError> {
         let mut store = Self::new();
         for (account, mailboxes) in saved.accounts {
@@ -144,6 +160,9 @@ impl MailStore {
                 Some(message) if message.account == draft.account => store.drafts.insert(id, draft),
                 _ => return Err(StoreError::UnknownMessage(id)),
             };
+        }
+        for queued in saved.outbox {
+            store.restore_queued(queued)?;
         }
         store.journal = Journal::default();
         Ok(store)
@@ -173,6 +192,9 @@ impl MailStore {
         }
         for id in journal.messages {
             changes.record_message(id, self.messages.get(&id).cloned(), self.drafts.get(&id).cloned());
+        }
+        for id in journal.outbox {
+            changes.record_queued(id, self.outbox.get(&id).cloned());
         }
         for (id, body) in journal.bodies {
             if self.messages.contains_key(&id) {

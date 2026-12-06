@@ -24,7 +24,7 @@ fn file(name: &str) -> OutgoingAttachment {
 #[test]
 fn a_new_message_starts_at_once_from_the_first_account_or_the_one_asked_for() {
     let mut host = Host::new();
-    assert!(open(&mut host, Request::New(Prefill::default())));
+    assert!(open(&mut host, Request::New(Box::default())));
     let (_, writing, _) = only(&host);
     assert_eq!(writing.unwrap().draft.account, fixture::PERSONAL);
     assert!(host.reads.is_empty());
@@ -32,7 +32,7 @@ fn a_new_message_starts_at_once_from_the_first_account_or_the_one_asked_for() {
     let mut host = Host::new();
     let prefill =
         Prefill { account: Some(fixture::WORK), to: Draft::addresses("ploy@ore.example"), ..Prefill::default() };
-    assert!(open(&mut host, Request::New(prefill)));
+    assert!(open(&mut host, Request::New(Box::new(prefill))));
     let draft = &only(&host).1.unwrap().draft;
     assert_eq!((draft.account, draft.to.as_str()), (fixture::WORK, "ploy@ore.example"));
     assert!(draft.text.ends_with("Nok\nOre team"));
@@ -42,7 +42,7 @@ fn a_new_message_starts_at_once_from_the_first_account_or_the_one_asked_for() {
 fn without_an_account_there_is_nothing_to_write_from() {
     let mut host = Host::new();
     host.store = MailStore::new();
-    assert!(!open(&mut host, Request::New(Prefill::default())));
+    assert!(!open(&mut host, Request::New(Box::default())));
     assert!(host.dock.is_empty());
 }
 
@@ -85,7 +85,7 @@ fn asking_again_for_an_answer_brings_its_composer_forward() {
     let mut host = Host::new();
     let lunch = message(&host.store, "lunch@example.org");
     open(&mut host, Request::Answer(lunch, Answer::Reply));
-    open(&mut host, Request::New(Prefill::default()));
+    open(&mut host, Request::New(Box::default()));
     assert!(open(&mut host, Request::Answer(lunch, Answer::Reply)));
     assert_eq!(host.dock.composers().len(), 2);
     assert_eq!(host.reads.len(), 1, "read once");
@@ -142,7 +142,6 @@ fn a_draft_kept_here_opens_at_once_and_once() {
     assert!(host.reads.is_empty());
 
     open(&mut host, Request::Edit(kept));
-    open(&mut host, Request::Restore(draft));
     assert_eq!(host.dock.composers().len(), 1, "the composer writing it comes forward");
 }
 

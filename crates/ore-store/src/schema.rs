@@ -10,7 +10,13 @@ use crate::{Error, search};
 type Step = fn(&Connection) -> Result<(), Error>;
 
 /// The steps, in order: step `n` takes a file from version `n` to `n + 1`.
-const STEPS: &[Step] = &[|c| Ok(c.execute_batch(V1)?), v2, |c| Ok(c.execute_batch(V3)?), |c| Ok(c.execute_batch(V4)?)];
+const STEPS: &[Step] = &[
+    |c| Ok(c.execute_batch(V1)?),
+    v2,
+    |c| Ok(c.execute_batch(V3)?),
+    |c| Ok(c.execute_batch(V4)?),
+    |c| Ok(c.execute_batch(V5)?),
+];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
 /// mailbox's list) is worked out again on load and never stored, so it can't go stale.
@@ -162,6 +168,51 @@ CREATE TABLE draft (
     signature TEXT,
     signature_after INTEGER,
     CHECK ((signature IS NULL) = (signature_after IS NULL))
+) STRICT;
+";
+
+/// The messages sent and not yet gone. A message leaves Drafts when it is sent, so each keeps its
+/// own copy of what it says, its files' bytes included, until it has gone: it never changes after,
+/// but for where it stands.
+const V5: &str = "
+CREATE TABLE outbox (
+    id INTEGER PRIMARY KEY,
+    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    -- The message as the person wrote it, as a draft holds it.
+    draft TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    recipients_to TEXT NOT NULL,
+    recipients_cc TEXT NOT NULL,
+    recipients_bcc TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    text TEXT NOT NULL,
+    in_reply_to TEXT,
+    refs TEXT NOT NULL,
+    signature TEXT,
+    signature_after INTEGER,
+    -- When it was sent, and the number its Message-ID is made from as 32 hex digits: every try
+    -- sends the same bytes.
+    sent INTEGER NOT NULL,
+    stamp TEXT NOT NULL,
+    -- Where it stands (outbox::Stage): when it moves on by the clock, the tries made, the last
+    -- one's answer, and whether it may have arrived.
+    stage TEXT NOT NULL,
+    due INTEGER,
+    tries INTEGER NOT NULL,
+    error TEXT,
+    maybe_sent INTEGER NOT NULL,
+    CHECK ((signature IS NULL) = (signature_after IS NULL))
+) STRICT;
+CREATE INDEX outbox_account ON outbox (account);
+
+-- Its files, written once with it.
+CREATE TABLE outbox_file (
+    message INTEGER NOT NULL REFERENCES outbox (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (message, position)
 ) STRICT;
 ";
 

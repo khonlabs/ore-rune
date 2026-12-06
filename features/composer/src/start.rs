@@ -1,7 +1,6 @@
-//! How a composer starts: at once for a new message, a draft kept here or a message whose sending
-//! was taken back; once the host has read it for an answer to a message or a draft written
-//! elsewhere. What it starts with that falls short of what was asked for (a quote of the preview
-//! alone, a file left behind), it says.
+//! How a composer starts: at once for a new message or a draft kept here; once the host has read
+//! it for an answer to a message or a draft written elsewhere. What it starts with that falls
+//! short of what was asked for (a quote of the preview alone, a file left behind), it says.
 
 use ore_core::{AccountId, Answer, Draft, DraftId, MailStore, MessageId, OutgoingAttachment, Prefill, compose};
 use ore_ui::format;
@@ -15,14 +14,13 @@ use crate::writing::Writing;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     /// A new message, blank or with what a mailto link filled in: from the account the prefill
-    /// names, else the first.
-    New(Prefill),
+    /// names, else the first. Boxed, as it is far larger than the others.
+    New(Box<Prefill>),
     /// A reply, a reply to everyone or a forward of a message.
     Answer(MessageId, Answer),
-    /// The draft a message in Drafts is, to go on writing.
+    /// The draft a message in Drafts is, to go on writing: one kept here, one written elsewhere,
+    /// or one whose sending was taken back and put back in Drafts.
     Edit(MessageId),
-    /// A message whose sending was taken back, as it was.
-    Restore(Draft),
 }
 
 /// What the host read for a composer to start from: the text and files of the message it answers,
@@ -58,7 +56,6 @@ pub(crate) fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
             let draft = Draft::start(id, &prefill, account);
             add_writing(host, Opened::New, Writing::new(draft, None), None);
         }
-        Request::Restore(draft) => add_writing(host, Opened::New, Writing::new(draft, None), None),
         Request::Edit(message) => match host.store().draft(message).cloned() {
             Some(draft) => add_writing(host, Opened::Edit(message), Writing::new(draft, None), None),
             None if host.store().message(message).is_some() => {
@@ -117,7 +114,6 @@ fn already_open<H: ComposerHost>(host: &H, request: &Request) -> Option<Composer
         Request::Edit(message) => dock
             .opened_for(Opened::Edit(*message))
             .or_else(|| host.store().draft(*message).and_then(|draft| dock.writing_draft(&draft.id))),
-        Request::Restore(draft) => dock.writing_draft(&draft.id),
     }
 }
 

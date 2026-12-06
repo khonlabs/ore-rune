@@ -23,7 +23,7 @@ impl ComposerId {
 /// most: asking again brings that one forward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Opened {
-    /// A new message, or one whose sending was taken back.
+    /// A new message.
     New,
     Answer(MessageId, Answer),
     /// The draft `message` is filed as.
@@ -104,6 +104,12 @@ impl Dock {
     /// When the next draft is due to be kept, for the window to wake then.
     pub fn next_due(&self) -> Option<f64> {
         self.composers.iter().filter_map(|c| c.writing()?.saving.due()).reduce(f64::min)
+    }
+
+    /// Whether no composer waits for what the host reads for it: a message to start from, or files
+    /// to attach.
+    pub fn is_settled(&self) -> bool {
+        self.composers.iter().all(|composer| composer.writing().is_some_and(|writing| writing.coming.is_empty()))
     }
 
     /// Whether the expanded composer asks the person something over the window: what nothing

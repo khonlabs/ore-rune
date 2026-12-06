@@ -13,11 +13,16 @@ use ore_core::{
 };
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
-use crate::Error;
 use crate::codec::{Field, id, items, key, tagged, timestamp};
+use crate::{Error, outbox};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
-    Ok(Saved { accounts: accounts(connection)?, messages: messages(connection)?, drafts: drafts(connection)? })
+    Ok(Saved {
+        accounts: accounts(connection)?,
+        messages: messages(connection)?,
+        drafts: drafts(connection)?,
+        outbox: outbox::load(connection)?,
+    })
 }
 
 /// Each account with its aliases and mailboxes, the accounts in sidebar order.
@@ -145,7 +150,7 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
 
 /// The signature Ore placed in a draft, `block` with `after` bytes of its text after it; none in a
 /// draft taken up from elsewhere.
-fn signature(block: Option<String>, after: Option<i64>) -> Result<Option<Signature>, Error> {
+pub(crate) fn signature(block: Option<String>, after: Option<i64>) -> Result<Option<Signature>, Error> {
     let (Some(block), Some(after)) = (block, after) else { return Ok(None) };
     let after = usize::try_from(after).map_err(|_| Error::Corrupt(format!("a signature {after} bytes up")))?;
     Ok(Some(Signature { block, after }))
@@ -240,11 +245,15 @@ pub(crate) fn body(connection: &Connection, message: MessageId) -> Result<Option
 }
 
 /// Where each record sits in the list being built.
-fn places<K: Hash + Eq>(keys: impl Iterator<Item = K>) -> HashMap<K, usize> {
+pub(crate) fn places<K: Hash + Eq>(keys: impl Iterator<Item = K>) -> HashMap<K, usize> {
     keys.enumerate().map(|(place, key)| (key, place)).collect()
 }
 
 /// The place of the record `key` names, for a row (`what`) that belongs to it.
-fn place<K: Hash + Eq + std::fmt::Debug>(places: &HashMap<K, usize>, key: K, what: &str) -> Result<usize, Error> {
+pub(crate) fn place<K: Hash + Eq + std::fmt::Debug>(
+    places: &HashMap<K, usize>,
+    key: K,
+    what: &str,
+) -> Result<usize, Error> {
     places.get(&key).copied().ok_or_else(|| Error::Corrupt(format!("{what} of {key:?}, which isn't there")))
 }

@@ -6,14 +6,19 @@ use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, State};
 
-use crate::dock::{Composer, ComposerId};
+use crate::dock::{Composer, ComposerId, Dock};
 use crate::leaving::{ask_to_discard, close, send};
-use crate::{ComposerHost, fields, files, keys};
+use crate::{ComposerHost, Layers, fields, files, keys};
 
 /// An expanded composer's size in the corner, in points.
 const EXPANDED: (f32, f32) = (70.0 * space::GRID, 70.0 * space::GRID);
 /// A minimized composer's width: its title bar alone.
 const MINIMIZED_WIDTH: f32 = 30.0 * space::GRID;
+/// The narrowest a minimized composer gets where room is short: its title cut short, its buttons
+/// whole.
+const MINIMIZED_MIN_WIDTH: f32 = 15.0 * space::GRID;
+/// The space between composers side by side.
+const GAP: f32 = space::MD;
 /// The title bar's height: a large control's.
 const TITLE_HEIGHT: f32 = 5.0 * space::GRID;
 /// How far the dock keeps from the window's edges, as the notices do.
@@ -23,23 +28,24 @@ const FULL_SIZE_INSET: f32 = space::XL + space::SM;
 
 /// The dock's layers: the composers in the corner and, while one fills the window, the dimming
 /// behind it and that one. Nothing while no composer is open.
-pub(crate) fn dock<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Vec<El> {
+pub(crate) fn dock<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Layers {
     let dock = host.dock();
-    if dock.is_empty() {
-        return Vec::new();
-    }
     let k = &scheme.kit;
     let expanded = dock.expanded();
     let full = expanded.filter(|_| dock.is_full_size());
-    let corner = dock
+    let corner: Vec<El> = dock
         .composers()
         .iter()
         .filter(|composer| Some(composer.id) != full)
         .map(|composer| panel(host, composer, Some(composer.id) == expanded, scheme, layer))
-        .collect::<Vec<_>>();
-    let mut layers = vec![
-        row().key("composer-dock").pin(None, None, Some(EDGE), Some(EDGE)).items_end().gap(space::MD).children(corner),
-    ];
+        .collect();
+    // Across the window's foot and up to its top, so a composer fits in the room there is; it
+    // takes the pointer only where a composer is.
+    let corner = (!corner.is_empty()).then(|| {
+        let edge = Some(EDGE);
+        row().key("composer-dock").pin(edge, edge, edge, edge).justify_end().items_end().gap(GAP).children(corner)
+    });
+    let mut full_size = Vec::new();
     if let Some(composer) = full.and_then(|id| dock.composer(id)) {
         // Clicking the dimmed window behind sends the composer back to the corner.
         let scrim = el()
@@ -49,10 +55,26 @@ pub(crate) fn dock<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
             .a11y_hidden()
             .on_press(|host: &mut H| host.dock_mut().exit_full_size());
         let inset = Some(FULL_SIZE_INSET);
-        layers.push(scrim);
-        layers.push(panel(host, composer, true, scheme, layer).pin(inset, inset, inset, inset));
+        full_size.push(scrim);
+        full_size.push(panel(host, composer, true, scheme, layer).pin(inset, inset, inset, inset));
     }
-    layers
+    Layers { corner, full_size }
+}
+
+/// How far from the window's trailing edge the composers in the corner reach along its foot, room
+/// allowing: none while none is there.
+pub(crate) fn footprint(dock: &Dock) -> f32 {
+    let full = dock.expanded().filter(|_| dock.is_full_size());
+    let widths: Vec<f32> = dock
+        .composers()
+        .iter()
+        .filter(|composer| Some(composer.id) != full)
+        .map(|composer| if Some(composer.id) == dock.expanded() { EXPANDED.0 } else { MINIMIZED_WIDTH })
+        .collect();
+    if widths.is_empty() {
+        return 0.0;
+    }
+    EDGE + widths.iter().sum::<f32>() + GAP * (widths.len() - 1) as f32
 }
 
 fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme: &Scheme, layer: &mut Vec<El>) -> El {
@@ -70,10 +92,11 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
         .border(1.0, c.border_muted)
         .preserve_focus_on_press(true)
         .child(title_bar::<H>(composer, expanded, full, k));
+    // Where room is short, minimized composers give theirs up first.
     panel = match (expanded, full) {
         (true, true) => panel,
-        (true, false) => panel.size(EXPANDED.0, EXPANDED.1),
-        (false, _) => panel.w(MINIMIZED_WIDTH),
+        (true, false) => panel.w(EXPANDED.0).h_full().max_h(EXPANDED.1).shrink().min_w(MINIMIZED_WIDTH),
+        (false, _) => panel.w(MINIMIZED_WIDTH).shrink_by(20.0).min_w(MINIMIZED_MIN_WIDTH),
     };
     if expanded {
         // A press on its margins or labels gives it the keyboard back, as a click in a window

@@ -1,10 +1,14 @@
 //! Each feature's host trait, implemented over [`App`]. This is the only place a feature's needs
 //! meet the app's state.
 
+use std::path::PathBuf;
+
 use ore_core::document::{Href, SourceId};
 use ore_core::selection::Event;
-use ore_core::{MailIntent, MailStore, MessageId, Scope, Selection};
+use ore_core::{AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Scope, Selection};
+use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost};
+use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_reader::{self as reader, Picture, Reader, ReaderHost, Reading};
 use ore_feature_sidebar::SidebarHost;
 use rune::{PointerPress, Tx};
@@ -48,6 +52,10 @@ impl MessageListHost for App {
 
     fn menu_messages(&self) -> &[MessageId] {
         self.reader.menu_messages()
+    }
+
+    fn edit_draft(&mut self, message: MessageId) {
+        composer::open(self, Request::Edit(message));
     }
 
     fn message_list(&self) -> &MessageList {
@@ -114,5 +122,81 @@ impl ReaderHost for App {
 
     fn is_saving(&self, message: MessageId, part: &str) -> bool {
         App::is_saving(self, message, part)
+    }
+
+    fn compose_answer(&mut self, message: MessageId, answer: Answer) {
+        composer::open(self, Request::Answer(message, answer));
+    }
+
+    fn edit_draft(&mut self, message: MessageId) {
+        composer::open(self, Request::Edit(message));
+    }
+}
+
+impl ComposerHost for App {
+    fn store(&self) -> &MailStore {
+        &self.store
+    }
+
+    fn dock(&self) -> &Dock {
+        &self.dock
+    }
+
+    fn dock_mut(&mut self) -> &mut Dock {
+        &mut self.dock
+    }
+
+    fn new_draft_id(&mut self) -> DraftId {
+        App::new_draft_id(self)
+    }
+
+    fn read_message(&mut self, composer: ComposerId, message: MessageId, files: bool) {
+        self.read_original(composer, message, files);
+    }
+
+    fn read_files(&mut self, batch: FileBatch, paths: Vec<PathBuf>) {
+        App::read_files(self, batch, paths);
+    }
+
+    fn save_draft(&mut self, draft: Draft, taken_from: Option<MessageId>) {
+        App::save_draft(self, draft, taken_from);
+    }
+
+    fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {
+        App::discard_draft(self, id, taken_from);
+    }
+
+    fn send(&mut self, draft: Draft) {
+        App::send(self, draft);
+    }
+}
+
+impl OutboxHost for App {
+    fn store(&self) -> &MailStore {
+        &self.store
+    }
+
+    fn outbox(&self) -> &Outbox {
+        &self.outbox
+    }
+
+    fn outbox_mut(&mut self) -> &mut Outbox {
+        &mut self.outbox
+    }
+
+    fn send_now(&mut self, id: OutboxId) {
+        App::send_now(self, id);
+    }
+
+    fn edit_unsent(&mut self, id: OutboxId) {
+        App::edit_unsent(self, id);
+    }
+
+    fn discard_unsent(&mut self, id: OutboxId) {
+        App::discard_unsent(self, id);
+    }
+
+    fn show_sent(&mut self, account: AccountId) {
+        App::show_sent(self, account);
     }
 }

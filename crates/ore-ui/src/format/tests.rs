@@ -47,3 +47,10 @@ fn a_file_stamp_sorts_in_time_order_and_suits_any_file_system() {
     assert_eq!(file_stamp_in(at("2026-12-05T12:30:07Z"), &bangkok), "2026-12-05 19.30.07");
     assert_eq!(file_stamp_in(at("2027-01-01T00:00:00Z"), &bangkok), "2027-01-01 07.00.00");
 }
+
+#[test]
+fn a_time_of_day_reads_in_the_zone_on_a_24_hour_clock() {
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    assert_eq!(time_of_day_in(at("2026-12-05T07:05:00Z"), &bangkok), "14:05");
+    assert_eq!(time_of_day_in(at("2026-12-05T17:15:00Z"), &bangkok), "00:15");
+}

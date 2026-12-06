@@ -1,0 +1,159 @@
+//! What the app does for the composers docked in its window. The message an answer, or a draft
+//! written elsewhere, starts from is read on the disk thread ([`App::read_original`]); the files
+//! the person attaches are read on a worker of their own ([`Attaching`]). Drafts are kept in and
+//! thrown out of the store, from which the disk writes them as it writes every change; a message
+//! sent goes to the outbox (`outbox.rs`).
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+
+use ore_core::selection::Event;
+use ore_core::{Draft, DraftId, MessageId, OutgoingAttachment, Platform, file_risk};
+use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request};
+use ore_feature_message_list as message_list;
+use ore_ui::format;
+
+use super::disk::FileWanted;
+use super::random_bytes;
+use super::wake::Wake;
+use crate::App;
+
+/// Files read for a composer: those that could be, and the names of those that couldn't.
+pub(crate) struct Attached {
+    batch: FileBatch,
+    files: Vec<OutgoingAttachment>,
+    unreadable: Vec<String>,
+}
+
+/// Reads the files the person attaches, each batch on a worker of its own, so a large file holds
+/// up no frame.
+pub(crate) struct Attaching {
+    /// Where the workers hand what they read, and the window takes it from.
+    read: Sender<Attached>,
+    attached: Receiver<Attached>,
+    wake: Wake,
+}
+
+impl Attaching {
+    pub(crate) fn new(wake: Wake) -> Self {
+        let (read, attached) = mpsc::channel();
+        Self { read, attached, wake }
+    }
+
+    /// Reads the files at `paths` for `batch`; they come in [`Attaching::attached`].
+    fn start(&self, batch: FileBatch, paths: Vec<PathBuf>) {
+        // Named now, for when no worker starts to read them.
+        let names: Vec<String> = paths.iter().map(|path| name(path)).collect();
+        let (read, wake) = (self.read.clone(), self.wake.clone());
+        let started = rune::task::spawn("ore-attach", move || {
+            // Sending fails only once the window has gone, and with it anyone to wake.
+            if read.send(read_files(batch, &paths)).is_ok() {
+                wake.wake();
+            }
+        });
+        if started.is_err() {
+            // The receiving end is this one's own, so it is there to take it.
+            self.read.send(Attached { batch, files: Vec::new(), unreadable: names }).ok();
+        }
+    }
+
+    /// The batches read since the last look.
+    fn attached(&self) -> impl Iterator<Item = Attached> + '_ {
+        self.attached.try_iter()
+    }
+}
+
+/// The files at `paths`, read whole, each going out under its name and the type its extension
+/// gives it.
+fn read_files(batch: FileBatch, paths: &[PathBuf]) -> Attached {
+    let mut attached = Attached { batch, files: Vec::new(), unreadable: Vec::new() };
+    for path in paths {
+        let name = name(path);
+        match std::fs::read(path) {
+            Ok(data) => {
+                let mime_type = file_risk::mime_type(&name).to_owned();
+                attached.files.push(OutgoingAttachment { name, mime_type, data: data.into() });
+            }
+            Err(_) => attached.unreadable.push(name),
+        }
+    }
+    attached
+}
+
+/// The name a file goes out under: its own, as the composer showed it while it came.
+fn name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+}
+
+impl App {
+    /// Whether there is an account to write from.
+    pub(crate) fn can_write(&self) -> bool {
+        !self.store.accounts().is_empty()
+    }
+
+    /// Opens a composer for a new message, from the first account. False when there is none.
+    pub(crate) fn new_message(&mut self) -> bool {
+        composer::open(self, Request::New(Box::default()))
+    }
+
+    /// A draft id no draft has had, here or on any other device: a random UUID.
+    pub(crate) fn new_draft_id(&mut self) -> DraftId {
+        DraftId::random(random_bytes())
+    }
+
+    /// Reads `message`'s text, and its files when `files`, for composer `composer` to start from,
+    /// on the disk thread, after what changed is saved.
+    pub(crate) fn read_original(&mut self, composer: ComposerId, message: MessageId, files: bool) {
+        let wanted = match self.store.message(message) {
+            Some(found) if files => found
+                .files()
+                .map(|file| FileWanted {
+                    part: file.part.clone(),
+                    name: file.file_name(Platform::current()),
+                    mime_type: file.mime_type.clone(),
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        self.save_changes();
+        if !self.disk.original(composer, message, wanted) {
+            // The disk is gone, which the window hears; the composer says what it starts without.
+            composer::read(self, composer, Original::default());
+        }
+    }
+
+    /// Reads the files at `paths` for `batch`, off the UI thread.
+    pub(crate) fn read_files(&mut self, batch: FileBatch, paths: Vec<PathBuf>) {
+        self.attaching.start(batch, paths);
+    }
+
+    /// Hands the composers the files read for them since the last look, at `now`. True when any
+    /// came.
+    pub(crate) fn take_attached(&mut self, now: f64) -> bool {
+        let attached: Vec<Attached> = self.attaching.attached().collect();
+        let came = !attached.is_empty();
+        for Attached { batch, files, unreadable } in attached {
+            composer::attach(self, batch, files, &unreadable, now);
+        }
+        came
+    }
+
+    /// Keeps `draft` in its account's Drafts as it stands, in place of `taken_from`, the draft
+    /// written elsewhere it was taken up from.
+    pub(crate) fn save_draft(&mut self, draft: Draft, taken_from: Option<MessageId>) {
+        if let Err(err) = self.store.save_draft(draft, taken_from, format::now()) {
+            self.tell(format!("Couldn’t keep your draft: {err}."));
+        }
+    }
+
+    /// Throws draft `id` away, and `taken_from`, the draft written elsewhere it was taken up
+    /// from. What it takes out of the list is no longer chosen, as with any change.
+    pub(crate) fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {
+        let fallback = self.selection.fallback(&message_list::rows(self));
+        self.store.discard_draft(id, taken_from);
+        self.choose(Event::Changed { fallback });
+    }
+}
+
+#[cfg(test)]
+mod tests;

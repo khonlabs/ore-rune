@@ -186,6 +186,20 @@ fn discarding_a_draft_taken_up_from_elsewhere_deletes_it() {
 }
 
 #[test]
+fn a_draft_is_what_is_filed_in_drafts_written_here_or_elsewhere() {
+    let mut store = store();
+    let elsewhere = in_drafts(&store)[0];
+    let here = store.save_draft(draft(&store, "D-1"), None, at(60)).unwrap();
+    let inbox = store.messages_in(Scope::Mailbox(PERSONAL_INBOX))[0];
+    assert!(store.is_draft(elsewhere) && store.is_draft(here));
+    assert!(!store.is_draft(inbox));
+    assert!(!store.is_draft(MessageId(999_999)));
+
+    store.apply(&MailIntent::one(Action::Trash, here)).unwrap();
+    assert!(!store.is_draft(here), "thrown away, it is no longer gone on with");
+}
+
+#[test]
 fn deleting_a_drafts_message_forever_forgets_the_draft() {
     let mut store = store();
     let id = store.save_draft(draft(&store, "D-1"), None, at(60)).unwrap();

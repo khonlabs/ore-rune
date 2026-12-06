@@ -73,9 +73,20 @@ pub(crate) fn type_key(rt: &mut Runtime<App>, typed: char) {
     press(rt, Key::Text(typed.to_string()), mods);
 }
 
+/// Types `text` at once, as a paste or an input method gives it.
+pub(crate) fn type_text(rt: &mut Runtime<App>, text: &str) {
+    rt.key(KeyEvent { key: Key::Text(text.to_owned()), mods: Mods::default() });
+    rt.frame(1.0 / 60.0);
+}
+
 /// ⌘ on a Mac, Ctrl elsewhere.
 pub(crate) fn command() -> Mods {
     Mods { cmd: true, ..Mods::default() }
+}
+
+/// ⇧⌘ on a Mac, Ctrl+Shift elsewhere.
+pub(crate) fn shift_command() -> Mods {
+    Mods { shift: true, ..command() }
 }
 
 /// Whether what is typed goes into a text field.
@@ -88,6 +99,11 @@ pub(crate) fn typing(rt: &mut Runtime<App>) -> bool {
 /// The text the window shows, everything but what is on its way out.
 pub(crate) fn texts(rt: &Runtime<App>) -> Vec<String> {
     rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
+}
+
+/// Whether any text the window shows holds `part`.
+pub(crate) fn shows(rt: &Runtime<App>, part: &str) -> bool {
+    texts(rt).iter().any(|text| text.contains(part))
 }
 
 /// What the notices showing say, oldest first, each with its id.
