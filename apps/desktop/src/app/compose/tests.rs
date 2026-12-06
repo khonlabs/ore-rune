@@ -1,3 +1,4 @@
+use ore_core::document::Href;
 use ore_core::{MessageId, Scope, fixture};
 use rune::Key;
 
@@ -139,4 +140,17 @@ fn notices_keep_clear_of_the_composer_in_the_corner() {
     let notice = rt.presented(&format!("notice-{id}")).unwrap().0;
     let composer = rt.presented("composer-1-panel").unwrap().0;
     assert!(notice[0] + notice[2] <= composer[0], "the notice {notice:?} ends before the composer {composer:?}");
+}
+
+#[test]
+fn a_mailto_link_in_a_message_opens_a_composer_filled_in_as_it_asks() {
+    let (app, _) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    let (mut rt, woken) = window(app);
+    let link = Href::parse("mailto:ploy@ore.example?subject=Reader%20notes&body=Two%20things").unwrap();
+    rt.update(|app, tx| app.open_link(&link, tx));
+    settle(&mut rt, &woken);
+
+    assert!(rt.find("composer-1-page").is_some(), "Ore writes it itself");
+    assert!(shows(&rt, "Reader notes") && shows(&rt, "Two things"));
+    assert!(told(&rt).is_empty(), "nothing went to the system: {:?}", told(&rt));
 }

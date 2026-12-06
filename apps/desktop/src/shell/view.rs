@@ -37,7 +37,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
             .on_change(|s: &mut App, ratio| s.list_ratio = ratio)
             .build(k),
         // Mail opens in a moment: the window holds its place rather than say the mailboxes are empty.
-        Mail::Opening => el().key("mail-opening").w_full().h_full(),
+        Mail::Opening(_) => el().key("mail-opening").w_full().h_full(),
         Mail::Failed(why) => {
             widgets::empty_state(k, "Your mail couldn’t be opened", why).key("mail-failed").role("alert")
         }

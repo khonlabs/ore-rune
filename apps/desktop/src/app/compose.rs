@@ -2,20 +2,23 @@
 //! written elsewhere, starts from is read on the disk thread ([`App::read_original`]); the files
 //! the person attaches are read on a worker of their own ([`Attaching`]). Drafts are kept in and
 //! thrown out of the store, from which the disk writes them as it writes every change; a message
-//! sent goes to the outbox (`outbox.rs`).
+//! sent goes to the outbox (`outbox.rs`). A `mailto:` link, from a message or from the system,
+//! opens a composer filled in as it asks.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::selection::Event;
-use ore_core::{Draft, DraftId, MessageId, OutgoingAttachment, Platform, file_risk};
+use ore_core::{Draft, DraftId, MessageId, OutgoingAttachment, Platform, Prefill, file_risk};
 use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request};
 use ore_feature_message_list as message_list;
+use ore_mime::mailto;
 use ore_ui::format;
+use rune::Tx;
 
 use super::disk::FileWanted;
-use super::random_bytes;
 use super::wake::Wake;
+use super::{MailEvent, random_bytes};
 use crate::App;
 
 /// Files read for a composer: those that could be, and the names of those that couldn't.
@@ -94,6 +97,26 @@ impl App {
     /// Opens a composer for a new message, from the first account. False when there is none.
     pub(crate) fn new_message(&mut self) -> bool {
         composer::open(self, Request::New(Box::default()))
+    }
+
+    /// Writes the message `link` asks for, a `mailto:` link from a message or from the system:
+    /// once the mail is open, if it isn't yet. False when `link` isn't a `mailto:` link.
+    pub(crate) fn write_to(&mut self, link: &str) -> bool {
+        let Some(prefill) = mailto::parse(link) else { return false };
+        self.step_mail(MailEvent::Write(prefill));
+        true
+    }
+
+    /// The system opened `link` with Ore: a `mailto:` link, the only kind Ore takes.
+    pub(crate) fn open_url(&mut self, link: &str, _: &mut Tx) {
+        self.write_to(link);
+    }
+
+    /// Opens a composer for a new message filled in as `prefill` asks.
+    pub(super) fn write(&mut self, prefill: Prefill) {
+        if !composer::open(self, Request::New(Box::new(prefill))) {
+            self.tell("Ore can’t write the message: there’s no account to send it from.".to_owned());
+        }
     }
 
     /// A draft id no draft has had, here or on any other device: a random UUID.

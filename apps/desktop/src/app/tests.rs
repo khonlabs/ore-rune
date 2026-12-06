@@ -12,7 +12,7 @@ use super::*;
 use crate::app::fake_web::FakeWeb;
 use crate::shell;
 use crate::testing::{
-    click, command, demo, demo_window, press, reading, right_click, rows, settle, texts, told, typing, window,
+    click, command, demo, demo_window, press, reading, right_click, rows, settle, shows, texts, told, typing, window,
 };
 
 fn role(rt: &Runtime<App>, key: &str) -> Option<&'static str> {
@@ -358,6 +358,35 @@ fn a_rows_context_menu_acts_on_it_without_choosing_or_reading_it() {
     assert_eq!(rt.state.selection, Selection::One(open));
     press(&mut rt, Key::Command('z'), command());
     assert_eq!(filed(&rt), inbox, "⌘Z takes it back");
+}
+
+#[test]
+fn a_mailto_link_that_launched_ore_is_written_once_its_mail_has_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut rt, _) = on_file(&path);
+    add_mail(&mut rt.state);
+    rt.update(|app, tx| app.close(tx));
+
+    // The system hands Ore the link before its mail has opened.
+    let mut app = App::on_file(path, Arc::new(FakeWeb::default()), None);
+    assert!(app.write_to("mailto:ploy@example.com?subject=Lunch%20plans"));
+    assert!(matches!(app.mail, Mail::Opening(_)));
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-1-page").is_some());
+    assert!(shows(&rt, "Lunch plans"));
+}
+
+#[test]
+fn a_mailto_link_with_no_account_to_write_from_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut app = App::on_file(folder.path().join("Mail.sqlite"), Arc::new(FakeWeb::default()), None);
+    assert!(app.write_to("mailto:ploy@example.com"));
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-1-page").is_none());
+    assert!(shows(&rt, "Ore can’t write the message: there’s no account to send it from."));
 }
 
 #[test]

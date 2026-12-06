@@ -21,20 +21,27 @@ pub(crate) fn view<H: OutboxHost>(host: &H, waiting: &[&Queued], k: &Kit) -> El 
     col().w_full().min_h(0.0).pt(space::XS).child(about(waiting, k)).child(popover::fit_scroll(rows.pb(space::XS)))
 }
 
-/// What the messages listed have in common, for each kind there is.
+/// What the messages listed have in common, over the rows.
 fn about(waiting: &[&Queued], k: &Kit) -> El {
+    let line = text(summary(waiting)).font(k.ty.small).color(k.c.text_muted).wrap();
+    col().key("outbox-about").w_full().px(space::MD - space::XS).pb(space::XS).child(line)
+}
+
+/// What the messages listed have in common, said once whichever kinds are among them: those
+/// waiting for the person, those Ore still tries, or both.
+pub(crate) fn summary(waiting: &[&Queued]) -> &'static str {
     let unsent = waiting.iter().any(|queued| is_unsent(queued));
     let trying = waiting.iter().any(|queued| !is_unsent(queued));
-    let lines = [
-        (unsent, "These messages weren’t sent. They wait here until you send them again, change them or discard them."),
-        (trying, "These messages haven’t gone yet. Ore keeps trying to send them."),
-    ];
-    col().key("outbox-about").w_full().px(space::MD - space::XS).pb(space::XS).gap(space::XS).children(
-        lines
-            .into_iter()
-            .filter(|&(shown, _)| shown)
-            .map(|(_, line)| text(line).font(k.ty.small).color(k.c.text_muted).wrap()),
-    )
+    match (unsent, trying) {
+        (true, true) => {
+            "Messages that weren’t sent wait here until you send them again, change them or discard them. \
+             Ore keeps trying to send the others."
+        }
+        (true, false) => {
+            "These messages weren’t sent. They wait here until you send them again, change them or discard them."
+        }
+        (false, _) => "These messages haven’t gone yet. Ore keeps trying to send them.",
+    }
 }
 
 /// One message: what it is, why it hasn't gone, and its buttons.

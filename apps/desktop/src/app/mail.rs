@@ -1,15 +1,18 @@
 //! Whether the person's mail is there to show and, when its file couldn't be opened, what they
-//! choose to do about it: open it again, or set it aside and start over on a new one.
+//! choose to do about it: open it again, or set it aside and start over on a new one. A message a
+//! `mailto:` link asks for while the mail is still opening waits for it.
 
 use std::mem;
 use std::path::PathBuf;
+
+use ore_core::Prefill;
 
 /// Whether the mail is there to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Mail {
     /// Its file is opening and loading: the window holds its place, briefly, rather than show
-    /// empty mailboxes.
-    Opening,
+    /// empty mailboxes. The messages `mailto:` links asked for meanwhile wait for it, in order.
+    Opening(Vec<Prefill>),
     Open,
     /// Mail can't be kept at all: why, in a sentence or two.
     Failed(String),
@@ -44,9 +47,11 @@ pub(crate) enum MailEvent {
     KeepFile,
     /// Set the file aside and start over on a new one.
     StartOver,
+    /// A `mailto:` link asked for this message to be written.
+    Write(Prefill),
 }
 
-/// What the app does next, with the disk.
+/// What the app does next.
 #[must_use]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MailEffect {
@@ -55,22 +60,31 @@ pub(crate) enum MailEffect {
     Open(PathBuf),
     /// Move the file at this path aside, and open a new one in its place.
     StartOver(PathBuf),
+    /// Open a composer for each of these messages, in order.
+    Write(Vec<Prefill>),
 }
 
 /// Moves `mail` on by `event`. The disk's answers hold whatever came before them; what the
-/// person chooses applies only to a file that couldn't be opened, and is otherwise ignored.
+/// person chooses applies only to a file that couldn't be opened, and is otherwise ignored. A
+/// message asked for is written once the mail is open; with no mail to write from, it is dropped.
 pub(crate) fn step(mail: &mut Mail, event: MailEvent) -> MailEffect {
-    let (next, effect) = match (mem::replace(mail, Mail::Opening), event) {
+    let (next, effect) = match (mem::replace(mail, Mail::Opening(Vec::new())), event) {
+        (Mail::Opening(waiting), MailEvent::Loaded) if !waiting.is_empty() => (Mail::Open, MailEffect::Write(waiting)),
         (_, MailEvent::Loaded) => (Mail::Open, MailEffect::None),
+        (Mail::Opening(mut waiting), MailEvent::Write(prefill)) => {
+            waiting.push(prefill);
+            (Mail::Opening(waiting), MailEffect::None)
+        }
+        (Mail::Open, MailEvent::Write(prefill)) => (Mail::Open, MailEffect::Write(vec![prefill])),
         (_, MailEvent::Failed(why)) => (Mail::Failed(why), MailEffect::None),
         (_, MailEvent::Unopened(unopened)) => (Mail::Unopened(unopened), MailEffect::None),
-        (Mail::Unopened(unopened), MailEvent::TryAgain) => (Mail::Opening, MailEffect::Open(unopened.path)),
+        (Mail::Unopened(unopened), MailEvent::TryAgain) => (Mail::Opening(Vec::new()), MailEffect::Open(unopened.path)),
         (Mail::Unopened(unopened), MailEvent::AskToStartOver) => {
             (Mail::ConfirmingStartOver(unopened), MailEffect::None)
         }
         (Mail::ConfirmingStartOver(unopened), MailEvent::KeepFile) => (Mail::Unopened(unopened), MailEffect::None),
         (Mail::ConfirmingStartOver(unopened), MailEvent::StartOver) => {
-            (Mail::Opening, MailEffect::StartOver(unopened.path))
+            (Mail::Opening(Vec::new()), MailEffect::StartOver(unopened.path))
         }
         (unchanged, _) => (unchanged, MailEffect::None),
     };

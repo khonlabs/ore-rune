@@ -23,36 +23,48 @@ ore-rune/
 │   └── desktop/            ore-desktop: composition root (lib `ore_desktop` + binary `ore`)
 │       └── src/
 │           ├── main.rs     binary บาง ๆ: เรียก ore_desktop::run()
-│           ├── lib.rs      AppSpec, window chrome, run()
-│           ├── app.rs      struct App (state ของหน้าต่าง), Mail (Opening/Open/Failed), scope + selection, scenes,
+│           ├── lib.rs      AppSpec (+ `on_open_url` รับ `mailto:` จากระบบ), window chrome, run()
+│           ├── app.rs      struct App (state ของหน้าต่าง), Mail (Opening/Open/Failed), scope + selection,
 │           │               choose(event), perform(intent), setup/poll/close
+│           ├── app/compose composer ในหน้าต่าง: อ่านเมลต้นทางของคำตอบบน disk thread, อ่านไฟล์ที่แนบบน worker,
+│           │               เก็บ/ทิ้ง draft, `mailto:`
+│           ├── app/outbox  ส่งเมล: hold ไว้ให้ undo, `Mailer` (worker ส่งทีละฉบับตามลำดับ), `Transport`, Outbox
+│           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
 │           ├── app/disk    thread เก็บเมลลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน body,
 │           │               ตัด excerpt, เขียนไฟล์แนบออก, ปิดตอน quit
 │           ├── app/files   ไฟล์แนบที่เปิดและบันทึก: `Transfers` (state machine ต่อการเปิด/บันทึก), เขียนทั้งก้อน,
 │           │               ย้ายไปที่ผู้ใช้เลือกบน thread ของมันเอง, ติด mark ของระบบ (quarantine)
-│           ├── app/mail    state machine ของ `Mail` (Opening → Open | Unopened → ConfirmingStartOver …)
+│           ├── app/mail    state machine ของ `Mail` (Opening → Open | Unopened → ConfirmingStartOver …);
+│           │               `Opening` ถือ `mailto:` ที่มาก่อนเมลเปิด
 │           ├── app/bodies  Document + รูปของเมลที่ reader แสดง (ขอ body จาก disk, decode รูป, fetch รูปจากเว็บ)
 │           ├── app/history History: การเปลี่ยนที่ undo ได้ (ใหม่สุดท้าย, เก็บ 100) ระบุด้วย `ChangeId`
 │           ├── app/notices Notices: บอกว่าการเปลี่ยนทำอะไร (+ Undo) และอะไรผิดพลาด จับเวลาด้วย rune-kit `ToastStack`
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
-│           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost for App
-│           ├── shell/      view.rs (SplitView: sidebar | list | reader) · keys.rs (คีย์ทั้งหน้าต่าง: ⌘F, ⌘Z, ⌘A, ↑/↓, ⇧↑/⇧↓, คีย์เดี่ยว)
+│           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost / ComposerHost / OutboxHost for App
+│           ├── shell/      view.rs (SplitView: sidebar + Outbox | list | reader, dock ของ composer) · keys.rs (คีย์ทั้งหน้าต่าง:
+│           │               ⌘N, ⌘F, ⌘Z, ⌘A, ⌘R/⇧⌘R/⇧⌘F, ↑/↓, ⇧↑/⇧↓, คีย์เดี่ยว)
 │           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · notices.rs (แถบ notice ใต้ content)
 │           │               · unopened.rs (หน้าเปิดเมลไม่ได้)
 │           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
-│   ├── sidebar/            ore-feature-sidebar: unified scopes + mailbox ต่อ account + unread badge
+│   ├── sidebar/            ore-feature-sidebar: unified scopes + mailbox ต่อ account + unread badge + footer ที่ app ให้มา
 │   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
 │   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
 │   │                       excerpt ของแถวบนจอ
-│   └── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
-│                           ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
-│                           Read, Flag — ปุ่ม toolbar, คีย์เดี่ยว, context menu ของแถว), หลายข้อความ (กองการ์ด + ปุ่มหลัก)
+│   ├── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
+│   │                       ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
+│   │                       Read, Flag — ปุ่ม toolbar, คีย์เดี่ยว, context menu ของแถว), หลายข้อความ (กองการ์ด + ปุ่มหลัก),
+│   │                       เขียนตอบ (Reply / Reply All / Forward, Edit Draft)
+│   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง), field, ไฟล์ที่แนบ,
+│   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง
+│   └── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไป (state machine `Outbox`),
+│                           Send Again / Try Now / Edit / Discard…
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account, Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Selection (state machine ของแถวที่เลือก),
 │   │                       Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย),
-│   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), OutgoingMessage, filename (ชื่อไฟล์ที่ปลอดภัย
+│   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), compose (Reply/Reply All/Forward → Prefill), Draft,
+│   │                       outbox (`Phase` + `step`), OutgoingMessage, filename (ชื่อไฟล์ที่ปลอดภัย
 │   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), Platform, fixture
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto: — ใช้โดย app, persistence และ providers ไม่ใช่ feature
@@ -192,6 +204,9 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - schema เป็น `STEPS` ของ migration; `user_version` บอกว่าไฟล์อยู่ version ไหน — ไฟล์จาก Ore ที่ใหม่กว่าถูกปฏิเสธ
     โดยไม่แตะ; ค่าที่ไม่รู้จัก (tag, flag, list) เป็น `Error::Corrupt` ไม่เดา
   - kind เก็บเป็น tag คงที่ (`codec::Tagged`, match ครบทุก variant) ไม่ใช้ชื่อที่แสดงผู้ใช้ ไม่ใช้ตัวเลข
+  - draft ที่เขียนที่นี่: ตาราง `draft` (V4) ข้างเมลที่มัน file ไว้ใน Drafts (field ตามที่พิมพ์, signature ที่ Ore วาง) — body ของเมล
+    คือ text ของมัน ไฟล์คือไฟล์ของเมล; `Changes::draft(id)` มากับเมลนั้น
+  - เมลที่ส่งแล้วยังไม่ไป: ตาราง `outbox` (V5) — ดูหัวข้อส่งเมล
 - **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Empty → Save → Body
   → WriteFile → Close): body และไฟล์ที่ขอหลัง save จึงเจอเสมอ
   - `App::poll` ทุก frame: รับผลจาก disk → ส่ง `take_changes()` ไป save → ค่อยขอ body (หลัง save ใน queue)
@@ -303,6 +318,85 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   คีย์เดี่ยวและ ⌘Z หลังคลิกจึงยังเป็นของหน้าต่าง และปุ่มที่หายไปพร้อมสิ่งที่มันทำ (Trash, Undo บน notice) ไม่ทิ้งโฟกัสให้ตกไป
   ที่ช่องค้นหา; text field และ list ยังรับโฟกัสเมื่อคลิก
 
+## เขียนเมล (`ore_core::{compose, draft}`, `features/composer`, `app/compose`)
+
+composer เขียน `Draft` และไม่เปลี่ยนเมลเอง: เก็บ ทิ้ง และส่ง ผ่าน `ComposerHost` ซึ่ง app ทำกับ store
+
+- **เริ่มจากอะไร** — `Prefill` (ค่าล้วน): ข้อความใหม่, ลิงก์ `mailto:` หรือคำตอบจาก `compose::answer(store, original, text,
+  Answer, zone)` ตามกติกาที่ mail client ใช้ร่วมกัน
+  - Reply ไปที่ Reply-To ไม่มีก็ผู้ส่ง; ตอบเมลของตัวเอง (จาก Sent) ไปหาคนที่เมลนั้นไปถึงแทน; Reply All cc ทุกคนที่เหลือ
+    ไม่รวมตัวเองและไม่มีใครซ้ำ; ส่งจาก address ที่เมลส่งมาถึงเมื่อ account ส่งจากมันได้ (`Account::reply_sender`); quote ใต้
+    "On …, … wrote:"; References ต่อ conversation (เมลขยะ: แค่ตัวมันเอง ไม่ต่อ conversation ที่ขยะอ้าง)
+  - Forward ส่งจาก address ของ account ยังไม่มีผู้รับ พร้อม block "Forwarded message" และไฟล์ของเมล
+  - หัวเรื่อง "Re:" / "Fwd:" ไม่ซ้อน (`reply_subject`, `forward_subject`)
+- **`Draft`** — field address เก็บ string ตามที่พิมพ์ address ที่ยังพิมพ์ไม่จบก็อยู่ครบ อ่านเป็น `Address` ตอนส่งเท่านั้น:
+  `Draft::outgoing` → `OutgoingMessage` หรือ `Unsendable` (ไม่มีผู้รับ | entry ที่ไม่ใช่ address ทีละอัน)
+  - signature ของ account วางใต้ข้อความของผู้ใช้ เหนือ quote (`Signature { block, after }` จำว่าวางที่ไหน): เปลี่ยน From
+    ข้าม account แล้ว signature ตามไป จนกว่าผู้ใช้จะแก้มัน; signature อย่างเดียวไม่นับเป็นเนื้อหา (`has_content`)
+  - `Draft::take_up` — draft ที่เขียนที่อื่น (เมลใน Drafts ที่ไม่มี draft ของ Ore อยู่ข้าง ๆ) เป็น draft ของ Ore ที่ไม่มี signature
+    ให้ย้าย
+- **Drafts ใน store (`store/drafts.rs`)** — `save_draft` file draft เป็นเมลใน Drafts ของ account (list, เปิด, ค้น และอยู่ใน
+  conversation แบบเมลทั่วไป) แล้วเก็บ `Draft` ไว้ข้างเมลนั้น; save ครั้งถัดไป file ใหม่ใต้ `MessageId` เดิม (flag ยังอยู่); draft
+  ที่ take up มา save ครั้งแรกแทนที่เมลต้นทาง — คนเขียนต่อเมลฉบับเดียว ไม่มีสำเนา; ไฟล์ที่ยังเป็น bytes เดิม (`Arc::ptr_eq`)
+  ไม่เขียนซ้ำ; `discard_draft` ลบเมลที่ draft file ไว้ (หรือเมลต้นทางเมื่อยังไม่เคย save)
+- **`Dock`** — composer ทั้งหมดของหน้าต่าง เกาะมุมล่างด้านท้าย: `Shown` = `Minimized` | `Corner(id)` | `FullSize(id)` (ขยายได้
+  ทีละอัน ที่เหลือย่อเหลือ title bar เรียงเก่าไปใหม่); `Opened` = `New` | `Answer(message, Answer)` | `Edit(message)` — ขอคำตอบ
+  หรือ draft เดิมซ้ำคือดึง composer เดิมขึ้นมา; `Stage` = `Preparing` | `Writing`
+  - `composer::open(host, Request)`: ข้อความใหม่และ draft ที่เขียนที่นี่เริ่มทันที; คำตอบและ draft จากที่อื่นขอ
+    `read_message` → app อ่าน body (+ ไฟล์เมื่อ forward หรือ take up) บน disk thread หลัง save → `composer::read`; ได้ไม่ครบที่ขอ
+    (quote ได้แค่ preview, ไฟล์ที่หาไม่เจอ) composer บอก
+  - `Asking` ทีละอย่างทับหน้าต่างขณะ composer ขยาย: เมนู From, ถามก่อนทิ้ง draft ที่มีเนื้อหา, สิ่งที่ต้องบอก (เช่นส่งไม่ได้เพราะ
+    ไม่มีผู้รับ แล้วพาไปที่ field นั้น); ระหว่างถาม คีย์ของหน้าต่างไม่ทำงาน (`Dock::is_asking`)
+  - คีย์ของ composer มาก่อน field (`keys.rs`): ⇧⌘D ส่ง, ⇧⌘A แนบไฟล์, ⇧⌘⌫ ทิ้ง, ⌥⌘1–4 ไป To/Cc/Bcc/Subject; ⌘N ของหน้าต่าง
+    ทำงานจากใน composer ด้วย
+- **autosave (`autosave.rs`)** — state machine `Saving`: เก็บ `PAUSE` (0.5 s) หลังหยุดพิมพ์ และทุก `LONGEST` (5 s) ระหว่างพิมพ์ต่อ
+  งานเขียนยาว ๆ จึงไม่เสี่ยงทั้งก้อน; ปิด composer เก็บที่ยังไม่เก็บทันที และ draft ที่ไม่เหลืออะไรถูกทิ้ง ไม่ค้างใน Drafts
+- **ไฟล์ที่แนบ** — จาก file dialog ของระบบ (⇧⌘A, ปุ่ม) หรือลากมาวาง → `ComposerHost::read_files` → app อ่านทั้งไฟล์บน worker ของ
+  batch นั้น (`Attaching`) แล้ว `composer::attach`; ระหว่างนั้น chip แสดงชื่อไว้ก่อน และส่งรอจนไฟล์มาครบ; อ่านไม่ได้ → บอกชื่อ
+- **`mailto:`** — `ore_mime::mailto::parse` อ่านแค่ to/cc/bcc/subject/body (ไม่รับ attach: ลิงก์ส่งไฟล์ออกจากเครื่องไม่ได้;
+  control character ใน field ผู้รับทิ้งทั้ง field จึงเริ่ม header เองไม่ได้) → `App::write_to`:
+  - ลิงก์ในเมล: `open_link` ส่ง `Destination::Mail` มาที่นี่แทนการเปิดด้วย app อื่น
+  - ระบบเปิดลิงก์ด้วย Ore: `AppSpec::on_open_url` → `App::open_url` (บน macOS ลิงก์ที่ launch Ore มาก่อน frame แรก)
+  - `MailEvent::Write(prefill)`: เมลยังโหลดไม่เสร็จ (`Mail::Opening(waiting)`) ลิงก์รอในนั้นตามลำดับ แล้ว `Loaded` → `MailEffect::Write`
+    เปิดทีละอัน; เปิดเมลไม่ได้ ลิงก์ที่รอก็ไม่มีที่ให้เขียน; ไม่มี account ให้ส่งจาก → notice บอก
+
+## ส่งเมล (`ore_core::outbox`, `store/outbox.rs`, `app/outbox`, `features/outbox`)
+
+เมลที่ส่งออกจาก Drafts ไปรอใน outbox ของ store แต่ละฉบับมี `Phase` และเปลี่ยนได้ทาง `outbox::step(&mut Phase, Event) -> Effect`
+ทางเดียว; store เก็บสิ่งที่ step ทิ้งไว้ app ทำ effect
+
+- **`Phase`** — `Held { until }` (รอให้ undo) → `Sending { tries }` → ไปแล้ว (ออกจาก outbox, file สำเนาใน Sent ต่อ conversation)
+  | `Retrying { at, tries, error }` | `Unsent { tries, error, maybe_sent }`
+  - `Failure` บอกว่าลองใหม่ได้ไหม: `Later` (ไม่มีเน็ต, server ยุ่งหรือล่ม) → `Retrying` 15 s แล้วเท่าตัวทุกครั้ง ไม่เกินชั่วโมง;
+    `Refused` (ผู้รับที่ server ไม่รับ, เมลใหญ่เกิน) → `Unsent`; `Uncertain` (คำตอบของ server ไม่มา อาจถึงแล้ว) →
+    `Unsent { maybe_sent: true }` — สองอย่างหลังไม่ลองเองจนกว่าผู้ใช้สั่ง
+  - event: `Tick(now)` · `Sent` · `Failed(failure, now)` · `TakeBack` (เฉพาะ Held) · `SendNow` (Retrying/Unsent) · `Withdraw`
+    (Retrying/Unsent: เอาไปแก้หรือทิ้ง); event ที่ไม่มีความหมายใน phase นั้นเป็น `Effect::None`
+  - `Phase::reopened` — เปิด Ore ใหม่ ฉบับที่กำลังส่งตอนปิดอาจถึง server แล้ว จึงเป็น `Unsent { maybe_sent: true }` รอผู้ใช้
+    ไม่ส่งซ้ำเอง
+- **store** — `queue(draft, stamp, hold_until)` ตรวจว่าส่งได้ (`Draft::outgoing`) แล้วเอาออกจาก Drafts; `send_due(now)` เริ่มทุกฉบับ
+  ที่ถึงเวลา เก่าก่อน; `delivered` / `not_delivered` / `take_back` / `send_now` / `withdraw` เป็น step ละหนึ่ง event;
+  `outbox_due()` บอกเวลาที่ต้องปลุกครั้งถัดไป; `Stamp { date, unique }` ทำ Date และ Message-ID ครั้งเดียวตอนส่ง ทุก try จึงเป็น
+  bytes เดิม
+- **app** — `App::send` (จาก composer หลัง save draft ล่าสุด): `queue` ด้วย hold `UNDO_SEND` (5 s, จนกว่าจะมี Settings) → notice
+  "Sending…" + Undo และ ⌘Z (`Change::Send` ใน `History`) → `unsend` เอาคืนเป็น draft แล้วเปิด composer อีกครั้ง
+  - `poll_outbox` ทุก poll: รับผลจาก `Mailer` → `delivered`/`not_delivered`; `send_due` → ฉบับที่ออกเดินทางแล้ว undo ไม่ได้
+    notice ของมันจึงปิด → `Mailer`; ปลุกหน้าต่างด้วย `wake_at_key(OUTBOX_DUE)` ตอน `outbox_due`
+  - `Mailer` — queue + worker เดียว (`rune::task::spawn`) ส่งทีละฉบับตามลำดับที่ส่ง ไม่มีฉบับไหนแซงฉบับก่อน; worker `build`
+    (`Purpose::Transmission`) แล้ว `Transport::send`; start worker ไม่ได้ → ทุกฉบับเป็น `Failure::Later`
+  - `Transport` — `Providers` ส่งตาม `Account::provider`: demo รับทันที, account อื่นยัง `Refused` ("Ore can’t send from … accounts
+    yet.") จนกว่า provider จะมา (M6); test ใส่ transport ของตัวเองได้
+- **Outbox (`features/outbox`)** — ปุ่มที่ footer ของ sidebar เฉพาะเมื่อมีฉบับที่ลองแล้วไม่ไป (`Phase::has_failed`): ไอคอนเตือนเมื่อมีฉบับ
+  ที่ไม่ได้ส่ง ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด, accessible name คือทั้งหมด ("1 Unsent Message, 2 Messages Waiting to
+  Send") → popover ของ rune-kit (Escape ปิด) รายการ unsent ก่อน: หัวเรื่อง ผู้รับ เหตุผล (เวลาที่จะลองใหม่ด้วย
+  `format::time_of_day`) และปุ่ม Send Again / Try Now · Edit · Discard… · Show Sent (เฉพาะ `maybe_sent`)
+  - state machine ของ feature: `Outbox` = `Closed` | `Open` | `Asking(Question)` (`SendAgain(id)` เมื่ออาจส่งไปแล้ว, `Discard(id)`)
+    — Dialog ที่ Cancel เป็น default; `Event::Waiting(ids)` จาก `outbox::refresh` ทุกครั้งที่ผลมา: คำถามของฉบับที่ไปแล้วจบเอง,
+    ไม่เหลืออะไรก็ปิด
+  - เปิดอยู่ = คีย์ของหน้าต่างไม่ทำงาน (`Outbox::is_open`); Edit และ Show Sent ปิด popover ก่อน (`Event::Leave`)
+- **บน disk** — ตาราง `outbox` (V5) เก็บสำเนาของสิ่งที่เขียนและไฟล์ของมันเอง (ออกจาก Drafts แล้ว) เขียนครั้งเดียว ต่อจากนั้นเปลี่ยน
+  แค่ phase; ไป / ถูกเอาคืน / ถูกทิ้ง → ลบพร้อมไฟล์
+
 ## Feature pattern
 
 feature ทุกตัวหน้าตาเดียวกัน:
@@ -314,11 +408,13 @@ pub trait SidebarHost: 'static {               // สิ่งที่ feature 
     fn select_scope(&mut self, scope: Scope, tx: &mut Tx);
 }
 
-pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme) -> El   // generic เฉพาะที่ขอบ callback ของ El
+pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El   // generic เฉพาะที่ขอบ callback ของ El
 ```
 
 - handler ใน view เป็น `move |host: &mut H, tx| host.select_scope(scope, tx)` — feature ไม่รู้ว่า `H` คือ `App`
 - state ที่เป็นของ feature เอง (เมื่อมี) อยู่ใน struct ของ feature แล้ว host trait คืน `&FooState` / `&mut FooState`
+- feature ไม่รู้จักกัน app เป็นคนประกอบ: `outbox::view` คืน El ที่ `shell/view.rs` ส่งให้ `sidebar::view` เป็น footer;
+  overlay ของแต่ละ feature (`composer::overlays`, `outbox::overlays`) วางใน layer ของหน้าต่างตามลำดับ
 - **พฤติกรรมที่มี mode/phase** (drag, request/retry, compose/send, sync) ต้องเป็น state machine ชัด ๆ:
   `enum State` ที่แต่ละ variant ถือเฉพาะข้อมูลที่ valid + `fn step(&mut State, Event) -> Effects` ที่คืน effect
   ไม่ทำเอง (`rune::machine`) — ห้ามใช้ `bool`/`Option`/timestamp หลายตัวประกอบกันแทน mode
@@ -344,6 +440,9 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme) -> El   // generic เฉ
   notice เอาคืนเฉพาะการเปลี่ยนที่ notice นั้นบอก (`ChangeId`) แม้มีการเปลี่ยนอื่นตามมา — ปลอดภัยเพราะ `MailStore::undo`
   คืนเฉพาะส่วนที่ยังเป็นอย่างที่การเปลี่ยนนั้นทิ้งไว้ (mailbox และ flag ทีละตัว) จึงไม่ทับการเปลี่ยนที่ใหม่กว่า
 - error จาก store และจาก disk/ลิงก์ไม่ panic: กลายเป็น notice ปัญหา (`Notice::Problem`) อยู่จนผู้ใช้ปิด
+
+**ส่ง:** composer → `ComposerHost::save_draft` + `send` → `MailStore::queue` (Held) → `App::poll_outbox` → `send_due` →
+`Mailer` (worker) → `Handed` + wake → `delivered` (file ใน Sent) | `not_delivered` (Retrying/Unsent) → `outbox::refresh`
 
 **บันทึก:** `MailStore` จด journal → `App::poll` ส่ง `take_changes()` ให้ disk thread ทุก frame ที่มีการเปลี่ยน
 (write-behind) → `App::close` ตอน quit/close เขียนที่เหลือ
@@ -375,6 +474,8 @@ wake `poll` → view. เริ่มงานช้า (network, index) ใน 
 - **ตัวอักษร** — ใช้ `k.ty.*` ของ rune-kit (`ui`, `ui_medium`, `small`, `body`, `body_medium`)
 - **prose** — `ore_ui::prose` สำหรับเนื้อหาที่อ่านยาว (เนื้อหาเมล): ระยะระหว่าง block/รายการ, หัวข้อ 3 ระดับ, pre
 - **ไอคอน** — `ore_ui::icons` เป็น SVG 16pt `currentColor`
+- **popover** — `Scheme::new` เปิด `kit.popover_escape`: Escape ปิด popover (เช่น Outbox) แบบเดียวกับ menu และ dialog
+- **format** — `ore_ui::format`: วันที่ในรายการ/header, `time_of_day` ("14:05"), ขนาดไฟล์; อ่านนาฬิกาด้วย `now()` และ zone ด้วย `zone()`
 - **widgets** — `ore_ui::widgets`: empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
   ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer)
 

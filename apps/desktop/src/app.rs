@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ore_core::document::Href;
+use ore_core::document::{Destination, Href};
 use ore_core::search::BodyHits;
 use ore_core::selection::{self, Effect, Event};
 use ore_core::{Action, MailIntent, MailStore, MessageId, Platform, Scope, Selection, StoreError, Undo, fixture};
@@ -128,7 +128,7 @@ impl App {
 
     /// Ore on the mail in the file at `path`, made if there is none; it opens on the disk thread.
     pub(crate) fn on_file(path: PathBuf, web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
-        Self::start(Source::File(path), MailStore::new(), Mail::Opening, web, folders)
+        Self::start(Source::File(path), MailStore::new(), Mail::Opening(Vec::new()), web, folders)
     }
 
     fn start(source: Source, store: MailStore, mail: Mail, web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
@@ -232,7 +232,7 @@ impl App {
     /// the bodies it shows, a search's results, files opening and saving, what composers start
     /// from and the files they attach, and the messages on their way.
     pub(crate) fn is_settled(&self) -> bool {
-        !matches!(self.mail, Mail::Opening)
+        !matches!(self.mail, Mail::Opening(_))
             && self.bodies.is_settled()
             && message_list::is_settled(self)
             && self.files.transfers().is_idle()
@@ -306,6 +306,7 @@ impl App {
             MailEffect::Open(path) => self.disk.open(Source::File(path)),
             // Named for the moment the person confirmed.
             MailEffect::StartOver(path) => self.disk.start_over(path, format::file_stamp(format::now())),
+            MailEffect::Write(messages) => messages.into_iter().for_each(|prefill| self.write(prefill)),
         }
     }
 
@@ -400,9 +401,12 @@ impl App {
         self.bodies.refresh(&mut self.disk, &shown, |message| reader.loads_remote_images(message))
     }
 
-    /// Opens `href` with the system: a browser for a web address, the mail app for a mail one
-    /// until Ore writes mail itself. Says so when that fails.
+    /// Opens `href`: a mail address in a composer of Ore's own, anything else with the system, a
+    /// browser for a web address. Says so when that fails.
     pub(crate) fn open_link(&mut self, href: &Href, tx: &mut Tx) {
+        if href.destination() == Destination::Mail && self.write_to(href.as_str()) {
+            return;
+        }
         let asked = tx.open_url_then(href.as_str(), |app: &mut App, opened, _| {
             if let Err(err) = opened {
                 app.link_failed(err);

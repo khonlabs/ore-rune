@@ -155,6 +155,20 @@ fn the_button_counts_each_kind() {
 }
 
 #[test]
+fn the_list_says_once_what_its_messages_have_in_common() {
+    let mut store = store();
+    sent(&mut store, "Notes", "ploy@ore.example", later());
+    sent(&mut store, "Plan", "pim@ore.example", refused());
+    let all = waiting(&store);
+    let (unsent, trying): (Vec<&Queued>, Vec<&Queued>) = all.iter().partition(|queued| is_unsent(queued));
+
+    assert!(list::summary(&unsent).starts_with("These messages weren’t sent."));
+    assert!(list::summary(&trying).starts_with("These messages haven’t gone yet."));
+    let both = list::summary(&all);
+    assert!(both.starts_with("Messages that weren’t sent wait here") && both.ends_with("trying to send the others."));
+}
+
+#[test]
 fn the_list_shows_why_each_message_hasnt_gone_unsent_first() {
     let mut store = store();
     let notes = sent(&mut store, "Notes", "Ploy Srisuk <ploy@ore.example>", later());
@@ -164,8 +178,8 @@ fn the_list_shows_why_each_message_hasnt_gone_unsent_first() {
 
     assert_eq!(rt.state.outbox, Outbox::Open);
     assert_eq!(waiting(&rt.state.store).iter().map(|queued| queued.id).collect::<Vec<_>>(), [plan, notes]);
-    assert!(shows(&rt, "These messages weren’t sent."));
-    assert!(shows(&rt, "These messages haven’t gone yet."));
+    assert!(shows(&rt, "Messages that weren’t sent wait here"));
+    assert!(shows(&rt, "Ore keeps trying to send the others."));
     assert!(shows(&rt, "550 No such user: pim@ore.example"));
     assert!(shows(&rt, "To Ploy Srisuk · from"), "two accounts: it says which sends");
     let Phase::Retrying { at, .. } = rt.state.store.queued(notes).unwrap().phase else { panic!("retrying") };

@@ -35,6 +35,8 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 | `features/sidebar` | `ore-feature-sidebar` | Mailboxes and unread counts |
 | `features/message-list` | `ore-feature-message-list` | Virtualised message rows, choosing them, search |
 | `features/reader` | `ore-feature-reader` | Conversation, body, files, filing and marking, one message or several |
+| `features/composer` | `ore-feature-composer` | Messages being written: the dock, their fields and files, drafts kept as you write |
+| `features/outbox` | `ore-feature-outbox` | Mail not yet gone: the Outbox under the sidebar, and what to do with each message |
 | `crates/ore-core` | `ore-core` | Headless domain: mailboxes, messages, intents, store |
 | `crates/ore-mime` | `ore-mime` | Mail format: parsing, building, HTML and text to documents |
 | `crates/ore-net` | `ore-net` | Requests to the web: HTTPS only, bounded in time and size |
@@ -78,6 +80,37 @@ with the commands run most on them; the toolbar and the single keys act on all o
 all back. Right-click a message (or ⌃-click it) for a menu of the same commands: on every chosen message when it is
 one of them, else on that message alone, leaving what is chosen as it was.
 
+## Writing
+
+New Message (⌘N) opens a composer in the window's bottom-trailing corner. Reply, Reply All and Forward open one answering
+a message: on the toolbar, on each message of the conversation shown in full, in a row's menu, or with ⌘R, ⇧⌘R and ⇧⌘F
+(r, a and f as single keys). One composer is expanded at a time, in the corner or filling the window; the rest wait
+minimized to their title bars beside it. A reply goes where the message asks replies to go, from the address it came
+to, quoting it; replying to all copies everyone else it went to, never you and never anyone twice; a forward carries the
+message and its files. The account's signature sits under your text, and follows a change of From until you change it.
+
+What you write is kept in the account's Drafts as you write (half a second after you pause, every five seconds while
+you type on) and when you close the composer; an empty one isn't kept. A draft in Drafts, written here or on another
+device, opens again with Edit Draft or a double-click on its row and goes on as the same message, never a copy. Files
+attach from the system's file dialog or by dropping them on the composer; sending waits for those still being read.
+
+A `mailto:` link, in a message or opened with Ore by the system, opens a composer filled in as the link asks. Only to,
+cc, bcc, subject and body are read: a link can't attach a file or add a header of its own. A link that launches Ore
+opens once your mail has.
+
+## Sending
+
+Send (⇧⌘D) takes a message out of Drafts and holds it for five seconds, with Undo at the foot of the window (or ⌘Z)
+to take it back to its composer. Then it goes, one message at a time in the order they were sent, and its copy is
+filed in Sent. A try that fails for a reason that passes (no connection, a server busy or down) is made again 15
+seconds later, then twice as long after each try, up to an hour.
+
+A message the server refuses, or one lost on its way with no word of whether it arrived, waits in the Outbox at the
+foot of the sidebar until you send it again, change it or discard it. One that may have arrived says so, offers to
+show Sent, and asks before going again; so does one that was on its way when Ore quit. Sending through iCloud, IMAP,
+Gmail and Outlook comes with syncing those accounts; until then only the demo accounts send, and a message from any
+other waits in the Outbox, saying why.
+
 ## Keys
 
 | Key | Action |
@@ -93,11 +126,18 @@ one of them, else on that message alone, leaving what is chosen as it was.
 | s | Flag / unflag |
 | v | Move to… |
 | ; / : | Open up / close every message of the conversation |
-| ⌘Z | Undo the last change, then the one before it |
+| ⌘Z | Undo the last change, then the one before it; a message just sent comes back to its composer |
+| ⌘N | New message |
+| ⌘R / r, ⇧⌘R / a, ⇧⌘F / f | Reply, Reply All, Forward |
+| ⇧⌘D, in a composer | Send |
+| ⇧⌘A, in a composer | Attach files |
+| ⇧⌘⌫, in a composer | Discard the draft, once you confirm |
+| ⌥⌘1 to ⌥⌘4, in a composer | Go to To, Cc, Bcc, Subject |
 | /, ⌘F | Search |
 | Return, in the search field | Go to the results, opening the first |
 | Escape, in the search field | Empty the field, then leave it |
 | ⇧⌘B | Show / hide the sidebar |
+| Escape, in a menu, dialog or the Outbox | Close it |
 
 The single keys act on the chosen messages, as Gmail's do. Filing a message says so at the foot of the window, with Undo.
 On a keyboard that types another script, Thai say, they are the keys a US keyboard has in their place. On Windows and

@@ -39,6 +39,8 @@ pub fn run() {
     })
     .chrome(chrome)
     .settle_ready(SETTLE, App::is_settled)
+    // A `mailto:` link the system opens with Ore, the one that launched it included.
+    .on_open_url(App::open_url)
     // Whichever comes first writes what is left to save; the other finds the mail closed.
     .on_quit(App::close)
     .on_close(App::close)
