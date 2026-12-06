@@ -72,7 +72,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] Sidebar: smart mailboxes (ลากเรียงได้, จำไว้), All Sent เมื่อมีสอง account ขึ้นไป, account ปิด/เปิดได้ (จำไว้),
   folder ซ้อน, unread badge (Flagged นับที่ flag), Outbox และปุ่ม Settings ที่ footer; ลำดับ account เรียงใน
   Settings › Accounts — ปุ่ม Add Account มากับ M6 (ข้างปุ่ม Settings ที่ footer)
-- [x] Message list: เลือกหลายแถว, คีย์ลัด, วันที่, empty/loading states — Load Older รอ M6 (server)
+- [x] Message list: เลือกหลายแถว, คีย์ลัด, วันที่, empty/loading states, Load Older (M6)
 - [x] Reader: conversation cards, header เต็ม, เนื้อหา, attachments (save/open + เตือนไฟล์เสี่ยง), action bar, Move to…,
   หลายข้อความ, context menu ของแถว
 - [x] Notice + Undo (archive/trash/move/send), error ที่ dismiss ได้
@@ -155,7 +155,12 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [ ] OAuth 2.0 PKCE
 - [ ] Gmail REST (history sync, labels, send-as aliases)
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)
-- [ ] Server search, Load Older (backfill), avatars, hints (IDLE/push)
+- [x] Load Older: อ่านครั้งแรกได้แค่เมลใหม่สุด (IMAP 200, demo 12) ที่เก่ากว่ามาทีละ batch (IMAP 50) เมื่อ list เลื่อนใกล้ท้าย
+  (ล่วงหน้า 25 แถว) หรือ list ว่าง; แถวท้ายแสดง spinner ระหว่างอ่าน, ล้ม → เหตุผล + Try Again (จบการหยุดพักก่อนแบบ Get Mail),
+  ลืมความล้มเมื่อเปลี่ยน scope; เมลที่อ่านย้อนไม่ "มาถึง" (ไม่ notify) ไม่ดึง body ล่วงหน้า; ระหว่าง pass อ่านย้อนก่อน scope อื่น,
+  ระหว่างพักเป็น pass สั้นของมันเอง — ต่างจากเดิม: Swift หยุดขอเองเมื่อ batch ไม่เพิ่มแถว (ค้าง spinner), ที่นี่ขอต่อจนท้ายเลยจอ
+  พอหรือถึงฉบับแรก และแถวท้ายบอกเหตุผลที่ล้มเองแทน notice ("status ใน sidebar บอกเหตุผล")
+- [ ] Server search, avatars
 - [x] Notifications เมลใหม่: เมลที่มาถึงหลัง scope อ่านถึงปัจจุบันแล้ว (ไม่ใช่การอ่านครั้งแรก, reset หรือ read-back) ที่รอใน
   Inbox, ยังไม่อ่าน, ไม่ได้มาจากเจ้าของ, ไม่เก่ากว่า 3 วัน — บอกครั้งเดียว (ledger ตาม Message-ID), เกิน 5 ฉบับใน pass เดียว
   เป็น summary ต่อ account; ปุ่ม Mark as Read / Archive / Move to Trash (ทำที่ Ore อยู่, undo ได้) / Reply (ดึง Ore ขึ้นมา),

@@ -2,7 +2,8 @@
 //! a real server holds mail. Each message is built whole, as RFC 5322 source, and listed from that
 //! source, so what the list shows of it is what it says once downloaded. Mail the account sends
 //! goes through the same server, which keeps it in Sent and delivers what the account sends itself.
-//! The server forgets all that changed on it when Ore quits.
+//! Like a real server's first page, its first read lists only the newest mail; the older mail comes
+//! as the person scrolls to it. The server forgets all that changed on it when Ore quits.
 
 use jiff::SignedDuration;
 use ore_core::fixture::DAY0;
@@ -24,9 +25,13 @@ pub(crate) fn account() -> Account {
     account
 }
 
+/// How many of the newest samples the server's first read lists: the older ones wait to be read
+/// back, as a real server's older mail does.
+const FIRST_READ: usize = 12;
+
 /// A server for `owner`, its sample mail sent to and from it.
 pub(crate) fn server(owner: &Account) -> DemoServer {
-    let server = DemoServer::new(mailboxes()).receiving_at(owner.email.clone());
+    let server = DemoServer::new(mailboxes()).receiving_at(owner.email.clone()).window(FIRST_READ);
     let me = Address::new(owner.display_name.clone(), owner.email.clone());
     // Each message built so far, by its sample's key: its Message-ID and the thread it continues.
     let mut built: Vec<(&str, String, Vec<String>)> = Vec::with_capacity(SAMPLES.len());

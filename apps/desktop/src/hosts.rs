@@ -12,7 +12,7 @@ use ore_core::{
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
-use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost};
+use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail};
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_reader::{self as reader, Picture, Reader, ReaderHost, Reading};
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Settings, SettingsHost};
@@ -184,6 +184,14 @@ impl MessageListHost for App {
 
     fn cut_excerpts(&mut self, request: ExcerptRequest) {
         App::cut_excerpts(self, request);
+    }
+
+    fn older_mail(&self) -> OlderMail {
+        App::older_mail(self)
+    }
+
+    fn load_older(&mut self, again: bool) {
+        App::load_older(self, again);
     }
 }
 

@@ -34,6 +34,7 @@ ore-rune/
 │           │               `Syncing` บน UI thread, timer เดียว (`SYNC_DUE`), Get Mail, ตื่นจาก sleep → `Reconnect`;
 │           │               sync/downloads: ดาวน์โหลดเมลทั้งฉบับ (body ที่ reader แสดง + เมลใหม่ล่วงหน้า);
 │           │               sync/watching: watch ต่อ account (server บอกเองว่าอะไรเปลี่ยน → อ่าน scope นั้นทันที);
+│           │               sync/older: เมลเก่ากว่าที่นี่จาก server ที่มี ตามที่ list ขอ (Load Older);
 │           │               sync/demo: demo provider (server ใน memory ต่อ demo account + เมลตัวอย่าง)
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
 │           ├── app/keys    รหัสผ่านของ account ในที่เก็บของระบบ: worker ลืมรหัสผ่านของ account ที่ถูกลบตามลำดับ
@@ -69,7 +70,7 @@ ore-rune/
 │   │                       เครื่องหมายสถานะ sync ข้างชื่อ account, `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา
 │   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
 │   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
-│   │                       excerpt ของแถวบนจอ
+│   │                       excerpt ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again)
 │   ├── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
 │   │                       ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
 │   │                       Read, Flag — ปุ่ม toolbar, คีย์เดี่ยว, context menu ของแถว), หลายข้อความ (กองการ์ด + ปุ่มหลัก),
@@ -252,7 +253,11 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
 
 - **scope** — `SyncScope::Account` (ทั้ง account ทีเดียว: Gmail history, demo) หรือ `Mailbox(ชื่อ)` (IMAP folder);
   แต่ละ scope มี `Progress { cursor, reached_end, caught_up }` ของตัวเอง — `caught_up`: เคยอ่านถึงปัจจุบันแล้ว สิ่งที่ change
-  set ถัดไปนำมาจึง "มาถึง" หลังจากนั้น; false ตลอดการอ่านครั้งแรก (อ่านของที่มีอยู่แล้ว) และหลัง reset
+  set ถัดไปนำมาจึง "มาถึง" หลังจากนั้น; false ตลอดการอ่านครั้งแรก (อ่านของที่มีอยู่แล้ว) และหลัง reset; `reached_end`: อ่าน
+  ย้อนถึงฉบับแรกของ scope แล้ว ไม่มีเมลเก่ากว่านี้บน server
+- **`ChangeSet::reading`** — change set บอกว่าอ่านมาอย่างไร: `Reading::On { more }` ต่อจากที่ scope อ่านถึง (`more` = server
+  ยังมีอีก ให้อ่าน scope เดิมต่อ) หรือ `Reading::Back` ย้อนลงไปใต้ฉบับเก่าสุดที่อ่านแล้ว (`ChangeSet::older(scope)`): เมลเก่าที่ผู้ใช้
+  ขอ (Load Older)
 - **`MailStore::replace_mailboxes(account, Vec<RemoteMailbox>)`** — รายการจาก server คือ mailbox ของ account ตอนนี้: จับคู่ด้วย
   ชื่อบน server (เปลี่ยนชื่อ/ย้าย/เปลี่ยน role ได้ `MailboxId` เดิม), ที่ใหม่ได้ id ใหม่, ที่ไม่อยู่ในรายการหายไป
   - ปฏิเสธรายการที่ไม่มี Inbox หรือมีชื่อซ้ำ; รายการเดิมซ้ำ (ลำดับใดก็ได้) ไม่เปลี่ยนอะไร — ไม่มี revision ไม่มี journal
@@ -280,12 +285,17 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     `reset` → ลืมสำเนาของ draft ทุกอันแต่ draft อยู่; ไม่มี upload ค้าง สำเนาหาย = draft ถูกลบที่อื่น → ออกจากที่นี่ด้วย
   - mailbox ที่เนื้อหาตามส่วนที่เหลือ (Starred, All Mail) ใน header ถูกข้าม — flag บอกว่า Flagged มีอะไร
   - `flags`/`placements` ของชื่อที่ไม่อยู่ที่นี่ข้ามไป (มาทั้งฉบับทีหลัง); `vanished` ชนะทุก field
-  - cursor `None` = คงเดิม (ทั้ง progress: read-back หรือไม่มีอะไรเปลี่ยน); `reached_end` พบแล้วพบตลอดจน reset; มี cursor และ
-    `more == false` → `caught_up` (ถึงปัจจุบันแล้ว อยู่อย่างนั้นตลอด batch ของการอ่านครั้งถัดไปจน reset)
+  - cursor `None` = คงเดิม (ทั้ง progress: ไม่มีอะไรเปลี่ยน); `reached_end` พบแล้วพบตลอดจน reset; มี cursor และ
+    `Reading::On { more: false }` → `caught_up` (ถึงปัจจุบันแล้ว อยู่อย่างนั้นตลอด batch ของการอ่านครั้งถัดไปจน reset);
+    `Reading::Back` ย้ายแค่ cursor (ฉบับเก่าสุดที่อ่านถึง) และ `reached_end` — `caught_up` คงเดิม, ไม่ reset
   - คืน `Applied { inserted, arrived }` — `inserted`: เมลที่ใหม่สำหรับ Ore ตามลำดับที่ server ให้ (ไม่นับฉบับที่แทนฉบับชื่อเดิม
-    หรือที่มาแล้วหายในชุดเดียวกัน) สำหรับดึง body ล่วงหน้า; `arrived`: ฉบับเหล่านั้นเมื่อ change set พา cursor ไปต่อจาก scope ที่
-    `caught_up` อยู่แล้วและไม่ reset — การอ่านครั้งแรก (แม้ถูกตัดกลางคันแล้วอ่านต่อ pass หลัง), reset และ read-back จึงไม่มี
-    เมลมาถึง: สิ่งที่อาจเป็น new mail (`ore_core::new_mail`)
+    หรือที่มาแล้วหายในชุดเดียวกัน) สำหรับดึง body ล่วงหน้า; `arrived`: ฉบับเหล่านั้นเมื่อ change set อ่าน*ต่อ*จาก scope ที่
+    `caught_up` อยู่แล้วและไม่ reset — การอ่านครั้งแรก (แม้ถูกตัดกลางคันแล้วอ่านต่อ pass หลัง), reset และการอ่านย้อน
+    (`Reading::Back`, อยู่บน server มาตลอด) จึงไม่มีเมลมาถึง: สิ่งที่อาจเป็น new mail (`ore_core::new_mail`)
+- **`older_mail(scope)`** — `(account, SyncScope)` ที่ list ของ `scope` แสดงซึ่ง server ยังมีเมลเก่ากว่าที่นี่ (มี cursor และยังไม่
+  `reached_end`): Flagged ไม่มี (flag อยู่บนเมลที่อ่านมาแล้ว); All Inboxes/All Sent: mailbox ที่ role ตรง หรือ scope ทั้ง account;
+  All Mail: ทุก scope ยกเว้น Trash/Junk; mailbox หนึ่ง: scope ของมัน หรือ scope ทั้ง account (mailbox role All Mail ไม่นับ
+  Trash/Junk, role Flagged ไม่มี)
 - **`ServerCopy { reference, mailboxes, flags }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
   `Message` ที่ UI อ่าน; เมลแสดง = copy ⊕ สิ่งที่ยังขอ server อยู่ (หัวข้อถัดไป) — เปลี่ยนแค่ copy ไม่ขยับ `revision`
 - **`sync_state(account, scope)`** — `SyncState { progress, known }`: known = ชื่อเมลของทั้ง account หรือที่ server file ใน
@@ -341,6 +351,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - server บอกเองว่า scope หนึ่งเปลี่ยน (`Pushed(scope)`, จาก watch) → ระหว่างพักเป็น pass สั้นที่อ่าน scope นั้นแล้วกลับไปพัก
     อย่างเดิม (full pass ถัดไปยังถึงเวลาเดิม); ระหว่าง pass อ่านอีกครั้งหลังงานที่วางไว้ — ครั้งเดียว, ไม่ซ้ำกับที่วางไว้แล้ว และไม่
     เพิ่มถ้า pass นี้จะอ่านทุก scope อยู่ดี; ระหว่างหยุดพัก / `SignedOut` ไม่สนใจ
+  - ผู้ใช้ขอเมลเก่ากว่าที่นี่ของ scope หนึ่ง (`Older(scope)` → `Effect::Older`) → ระหว่างพักเป็น pass สั้นที่อ่านย้อนหนึ่ง batch แล้ว
+    กลับไปพักอย่างเดิม; ระหว่าง pass อ่านย้อนเป็นงานถัดไป ก่อน scope อื่น — ครั้งเดียว; ขอเพิ่มทีละ batch (ไม่อ่านย้อนต่อเอง);
+    `Unlisted` → list ใหม่แล้วลองอีกครั้งเดียว; ล้มแบบไม่หยุดทุกอย่างไม่ข้าม scope ไม่เปลี่ยนสถานะ account (เป็นเรื่องที่ผู้ใช้ได้ยิน
+    ไม่ใช่สถานะของ account); ระหว่างหยุดพัก / `SignedOut` ไม่สนใจ; `State::loads_older(scope)` = ยังจะอ่านย้อนใน pass นี้
   - `State::synced_at` — เวลาที่ full pass ล่าสุดจบโดยไปถึง server (`Last::Synced`) ขณะ account ยังอยู่ตรงที่มันทิ้งไว้ (พัก
     หรือ pass สั้นระหว่างนั้น); `None` ระหว่าง full pass, หยุดพัก, `SignedOut`, หรือ pass ล่าสุด list ไม่ได้ — สิ่งที่ watch ใช้รู้ว่า
     เริ่มใหม่ได้เมื่อไร
@@ -354,7 +368,9 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
 - **`Status`** — สิ่งที่ผู้ใช้เห็นของ state (`State::status`): `Checking` (ระหว่าง full pass เท่านั้น — request สั้น ๆ ไม่นับ),
   `Updated(at)`, `Failed(why)` (pass ล้ม หรือข้าม scope ไป), `Paused { why, until }`, `SignedOut`
 - **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),
-  `sync(scope, state)` → `ChangeSet` เดียว (`more` เมื่อ server ยังมีอีก), `perform(call)` → ชื่อใหม่, `refetch(refs)`, `source(ref)` → เมลทั้งฉบับ
+  `sync(scope, state)` → `ChangeSet` เดียว (`more` เมื่อ server ยังมีอีก), `older(scope, state)` → batch ใหม่สุดของเมลที่เก่ากว่า
+  ฉบับเก่าสุดที่อ่านถึง (`Reading::Back`; ชื่อที่ server เปลี่ยนชุดแล้วหรือ cursor ที่อ่านไม่ออก → ชุดว่าง: sync ถัดไปอ่านใหม่),
+  `perform(call)` → ชื่อใหม่, `refetch(refs)`, `source(ref)` → เมลทั้งฉบับ
   (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, source)` → เก็บ draft
   ใน Drafts ด้วย flag ของมัน แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้ามไป) คืนชื่อใหม่ (IMAP APPEND + ลบ, Gmail drafts)
 - **`Transport`** — สิ่งที่ส่งเมลของ account ผ่าน server (SMTP ข้าง IMAP, API ของ Gmail/Microsoft), blocking บน worker ส่งเมล:
@@ -375,7 +391,12 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่สำหรับ Ore) + `arrived`
   (ที่มาถึง: อาจเป็น new mail) + `refused` (call ที่
   server ปฏิเสธพร้อมเหตุผล) + `unsaved` (draft ที่ server ไม่ยอมเก็บพร้อมเหตุผล);
-  `next_wake(store)` เวลาที่ต้องปลุก (request ที่ถึงเวลานับเฉพาะเมื่อ state สนใจ: `heeds_due`)
+  `next_wake(store)` เวลาที่ต้องปลุก (request ที่ถึงเวลานับเฉพาะเมื่อ state สนใจ: `heeds_due`); เมลที่อ่านย้อนไม่อยู่ใน
+  `inserted` (ไม่ดึงล่วงหน้า)
+  - เมลเก่า — `Syncing` จำว่าที่ผู้ใช้ขอแต่ละ scope เป็นอย่างไร (`older(scope)` → `Older::Loading` | `Older::Failed(why)`):
+    `load_older(store, scope, now)` → `Loading` จนอ่านแล้ว (หายไป) หรือ `Failed` เมื่อ step ที่จบมันล้ม หรือ account หยุดพัก /
+    `SignedOut` (ขอระหว่างนั้น → ล้มทันทีด้วยเหตุผลนั้น); `retry_older` = ขออีกครั้งหลังล้ม: จบการหยุดพัก / รอ sign in ก่อน
+    (`Refresh`) แบบที่ Get Mail ทำ; `forget_failed_older()` เมื่อผู้ใช้หันไปดูเมลอื่น
 - **`Watch`** — รอให้ server บอกเองว่าอะไรเปลี่ยน บน connection และ thread ของมันเอง: `watch(&Stop, news: FnMut(SyncScope))
   -> Unwatched` บอก scope ของทุกการเปลี่ยนจนกว่าจะถูกหยุด หรือ server/connection ล้ม; `Unwatched`: `Stopped` |
   `Unsupported` (server ไม่บอกอะไรเลย — watch ใหม่ก็ไม่ดีกว่า) | `Failed(ServerError)` (watch ทีหลังอาจดีกว่า)
@@ -384,7 +405,9 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     deadlock กับ watch ที่กำลังดู `is_stopped`) — watch จบทันทีไม่ต้องรอ server พูดครั้งหน้า; หยุดก่อนลงทะเบียน → วางสายทันทีที่ลงทะเบียน
 - **`demo::DemoServer`** — mail server ใน memory: อ่านเป็น scope เดียว (ทั้ง account), ทุกการเปลี่ยนได้ version ถัดไป,
   cursor = version ที่อ่านถึง; ส่งเมลที่เปลี่ยนหลัง cursor ทีละ batch (เปลี่ยนก่อนมาก่อน), `vanished` จาก `known` เมื่ออ่านถึงท้าย,
-  cursor ที่ server ไม่เคยให้ → reset. เก็บเมลทั้งฉบับ: header + source. handle เดียวกันเปลี่ยน server แบบที่อุปกรณ์อื่นทำ
+  cursor ที่ server ไม่เคยให้ → reset (ไม่บอก vanished: ลืมของเดิมอยู่แล้ว). `window(n)` = server ที่อ่านครั้งแรก list แค่ n ฉบับใหม่สุด
+  (ตามเวลาที่มา แล้วชื่อ): cursor `<version> <วินาที> <ชื่อ>` จำฉบับเก่าสุดที่อ่านถึง, อ่านต่อข้ามเมลที่ไม่รู้จักซึ่งเก่ากว่านั้น,
+  `older` ให้ batch ใหม่สุดที่เก่ากว่านั้น จนถึงฉบับแรก (`reached_end`). เก็บเมลทั้งฉบับ: header + source. handle เดียวกันเปลี่ยน server แบบที่อุปกรณ์อื่นทำ
   (`put` / `put_whole` พร้อม source, `change`, `delete`, `list`), `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอ
   ความล้มเหลว), `calls`. `transport()` ส่งผ่าน server: file สำเนาใน Sent (`adding_bcc`, อ่านแล้ว, เวลาจาก Date, ชื่อ `filed-<version>`
   ที่ไม่เคยมีใคร) และเมลที่ส่งถึงตัวเอง (`receiving_at(address)`) เข้า Inbox อีกฉบับ (ไม่มี Bcc, ยังไม่อ่าน); ไม่มี Sent หรือ
@@ -409,13 +432,18 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - worker ที่หยุดเอง (panic = bug ของ Ore) ปลุกหน้าต่างตอนจบ (`Waking` drop หลัง channel) → บอกผู้ใช้, account อยู่ใน
     `stopped` จน Get Mail เริ่มใหม่; job ที่ส่งไม่ถึง worker → `Job::failed` (call ที่ claim ไว้กลับเป็น `Later`)
   - `is_settled` รอจนไม่มี account ไหนอยู่ระหว่าง pass หรือมีเมลกำลังดาวน์โหลด
+  - เมลเก่า (`app/sync/older`) — `MessageListHost::older_mail()` รวมของทุก account ที่ Ore sync อยู่ซึ่ง server มีเมลเก่าของ
+    scope ที่เปิด (`store.older_mail(scope)`): กำลังอ่านถ้ามีที่อ่านอยู่, รอ (`Waiting`) ถ้ามีที่ยังไม่ได้ขอ (server อื่นยังให้ได้ต่อ
+    แม้ที่หนึ่งล้ม), ล้มถ้าที่ขอแล้วอ่านไม่ได้, `None` ถ้าไม่มี server ไหนมี; `load_older(again)` ขอทุก server ที่ยังไม่ได้อ่านอยู่
+    (`again` = ผู้ใช้กด Try Again: ขอที่ล้มด้วย ผ่าน `retry_older`); เปลี่ยน scope (`open_scope`) → `forget_failed_older`
   - `SidebarHost::sync_status(account)` ← `Syncs::status` (`stopped` เป็น `Failed`; `unreached` ไม่มีสถานะ)
   - worker ทั้งสองชนิดเริ่มด้วย `serve(name, session, wake, work)` เดียวกัน (`Worker<D>`: ส่งผล → ปลุก, `Waking` ตอนจบ)
 - **demo provider (`app/sync/demo`)** — demo account แต่ละ account (`Provider::Demo`) ได้ `DemoServer` ของมันเองตั้งแต่ session
   แรก (sync และดาวน์โหลดใช้ server เดียวกัน); เมลตัวอย่างเป็นข้อมูลล้วน (`Sample`: ใคร, ถึงใคร, หัวเรื่อง, text/HTML, ไฟล์,
   เวลาจาก `fixture::DAY0`, flag, ตอบฉบับไหน) สร้างเป็น RFC 5322 ด้วย `builder::build` แล้ว list จาก source เดียวกัน
   (`ParsedMessage::listed`) header กับเมลทั้งฉบับจึงตรงกันโดยโครงสร้าง; ถึง/จากเจ้าของ account, ตอบต่อ conversation
-  (In-Reply-To + References); Inbox, Drafts, Sent, Archive, Junk, Trash, Projects/Ore. server ลืมทุกอย่างเมื่อ Ore ปิด
+  (In-Reply-To + References); Inbox, Drafts, Sent, Archive, Junk, Trash, Projects/Ore. อ่านครั้งแรกได้ 12 ฉบับใหม่สุด
+  (`window(FIRST_READ)`, แบบหน้าแรกของ server จริง) ที่เหลือมาเมื่อเลื่อนไปถึง. server ลืมทุกอย่างเมื่อ Ore ปิด
 - **ดาวน์โหลด (`app/sync/downloads`)** — เมลทั้งฉบับจาก server ข้าง ๆ sync: `Downloads` ต่อ account มี worker และ session
   ของมันเอง (session ที่สองจาก `Servers`, เริ่มเมื่อเมลแรกถูกขอ) เมลที่เปิดจึงไม่ต้องรอหลัง sync ยาว ๆ; ทีละฉบับ, ที่ reader
   แสดงก่อน (`Wanted::Now`, ขอล่าสุดก่อน) แล้วที่ดึงล่วงหน้า (`Wanted::Ahead`, ตามลำดับ); worker อ่านด้วย ore-mime
@@ -444,6 +472,22 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   key `status_key(account)`) เฉพาะเมื่อน่ามอง: `Updated` ไม่มีอะไร; `Checking` = `Loader` จาง ๆ ที่โผล่เมื่อ pass นานถึง 1 s
   (`enter_delay` — pass เร็ว ๆ ทุก 5 นาทีจึงไม่กระพริบ); หยุดพักเพราะออฟไลน์ = เมฆขีดฆ่า, เพราะ server ให้รอ = นาฬิกา (จาง ๆ);
   sign in ไม่ผ่าน / ไม่มี credential = กุญแจ (กดเพื่อให้รหัสใหม่ เมื่อ account มี server), ล้ม = เครื่องหมายเตือน (สี `warning`); เหตุผลและเวลาที่ลองใหม่อยู่ใน tooltip และ label
+
+## เมลเก่า: Load Older (`message-list/older`, `app/sync/older`)
+
+server ให้แค่เมลใหม่สุดตอนอ่านครั้งแรก (IMAP 200, demo 12); ที่เก่ากว่ามาเมื่อผู้ใช้เลื่อนไปถึง ทีละ batch
+
+- **list (`features/message-list/src/older.rs`)** — `OlderMail`: `None` | `Waiting` | `Loading` | `Failed(ServerError)` จาก
+  `MessageListHost::older_mail`; ขอเอง (`load_older(false)`) เมื่อ list ของ scope ที่เปิดใกล้ท้าย — แถวบนจอเลยแถวที่
+  `len − 25` (`AHEAD`, ประมาณสองหน้าจอ ให้มาก่อนผู้ใช้ถึงท้าย) หรือ list ว่าง — และเมลเก่ารออยู่ (`Waiting`): ตรวจทั้งตอนแถวบนจอ
+  เปลี่ยน (`on_visible_rows`) และทุก poll (`refresh` คืน true เมื่อขอ: ล้มทันทีได้) จึงอ่านต่อเองจนเลยท้ายจอพอ หรือถึงฉบับแรก;
+  `near_end` จำ scope ที่แถวบนจอถูกเห็นว่าใกล้ท้าย — scope อื่น (ก่อน layout แรกของ list ใหม่) และผลการค้นหาไม่ขอ
+- **แถวท้าย** — virtual row ถัดจากแถวสุดท้าย (key `message-older`; growth stack ต้องเป็นลูกสุดท้ายของ scroll จึงไม่ใช่ sibling)
+  ตราบที่มีเมลเก่า: `Loader` จาง ๆ ระหว่างรอ/อ่าน, ล้ม → "Couldn’t load older messages. {why}" + ปุ่ม Try Again
+  (`load_older(true)`); list ว่าง: `Loader` กลางพื้นที่ หรือ empty state "Couldn’t Load Messages" + เหตุผล + Try Again แทนคำว่า
+  "… is empty" (มันไม่ว่าง: เมลยังอยู่บน server); ล้มแล้วไม่ขอเองอีกจนผู้ใช้กด หรือเปลี่ยน scope
+- scene: `older-mail` (Sent ของ demo account: แถวใหม่สุด + ล้มเพราะ server ไปไม่ถึง), `older-mail-empty` (Archive ที่เมลเก่ากว่า
+  ที่อ่านทั้งหมด)
 
 ## เมลใหม่ (`ore_core::new_mail`, `app/notify`, `settings/notifications`)
 
@@ -579,6 +623,8 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   เริ่ม, mod-sequence ที่อ่าน flag ล่าสุด, UID เก่าสุดที่อ่านย้อนถึง, UID ที่เจอแล้วแต่ยังไม่ list (เขียนเป็น range); cursor ที่อ่าน
   ไม่ออกหรือ UIDVALIDITY เปลี่ยน → `reset` แล้วอ่านใหม่
 - **sync (`reading`)** — ครั้งแรก `UID SEARCH ALL` เอา 200 ฉบับใหม่สุด (ที่เก่ากว่ารอ Load Older; `reached_end` เมื่ออ่านถึง UID 1);
+  อ่านย้อน (`older`): `UID SEARCH UID 1:<oldest−1>` เอา 50 ฉบับใหม่สุด, `oldest` ลงไปที่ UID ต่ำสุดที่ list (หรือ 1 เมื่อไม่เหลือ
+  ข้างล่าง); UIDVALIDITY เปลี่ยนหรือ cursor อ่านไม่ออก → ชุดว่าง;
   ครั้งต่อไป `UID SEARCH UID <next>:4294967295`; ที่เจอ list ใหม่สุดก่อนครั้งละ 50 (`more` จนหมด); จบ pass: ชื่อที่ store มีแต่อยู่
   mailbox/UIDVALIDITY อื่น → vanished, `UID SEARCH UID <ที่มี>` (ไม่เกิน 1000 UID ต่อ command) อันที่ไม่อยู่ → vanished, flag:
   CONDSTORE อ่านเฉพาะที่เปลี่ยนตั้งแต่ mod-sequence ของ pass ก่อน (`CHANGEDSINCE`; mailbox ไม่เปลี่ยน = ไม่อ่าน), ไม่มี

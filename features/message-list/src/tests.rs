@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ore_core::search::{BodyIndex, BodyTexts, excerpt};
-use ore_core::{Action, MailIntent, MailStore, MessageId, Scope, Selection, fixture, selection};
+use ore_core::{Action, MailIntent, MailStore, MessageId, Scope, Selection, ServerError, fixture, selection};
 use ore_ui::Theme;
 use rune::{Cx, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 
@@ -23,6 +23,10 @@ struct Host {
     menu: Vec<MessageId>,
     /// The drafts the list asked to be gone on with.
     edited: Vec<MessageId>,
+    /// How the open scope's older mail stands on its servers.
+    older: OlderMail,
+    /// Each time the list asked for older mail, whether it asked again after a failure.
+    loads: Vec<bool>,
 }
 
 impl MessageListHost for Host {
@@ -71,6 +75,15 @@ impl MessageListHost for Host {
     fn cut_excerpts(&mut self, request: ExcerptRequest) {
         self.excerpts.push(request);
     }
+
+    fn older_mail(&self) -> OlderMail {
+        self.older.clone()
+    }
+
+    fn load_older(&mut self, again: bool) {
+        self.loads.push(again);
+        self.older = OlderMail::Loading;
+    }
 }
 
 fn host(scope: Scope) -> Host {
@@ -93,6 +106,8 @@ fn host(scope: Scope) -> Host {
         excerpts: Vec::new(),
         menu: Vec::new(),
         edited: Vec::new(),
+        older: OlderMail::None,
+        loads: Vec::new(),
     }
 }
 
@@ -445,4 +460,89 @@ fn a_right_click_asks_for_the_rows_menu_and_chooses_nothing() {
     let mut chosen = ids[..2].to_vec();
     chosen.sort_unstable();
     assert_eq!(menu, chosen, "a chosen row: every chosen one");
+}
+
+// Older mail on the servers.
+
+/// Whether the window shows the element keyed `key`.
+fn has(rt: &Runtime<Host>, key: &str) -> bool {
+    rt.elements().into_iter().any(|element| !element.exiting && element.key.as_deref() == Some(key))
+}
+
+/// Where the window shows the element keyed `key`.
+fn rect(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
+    let element = rt.elements().into_iter().find(|element| !element.exiting && element.key.as_deref() == Some(key));
+    element.unwrap_or_else(|| panic!("{key} is on screen")).rect
+}
+
+/// The servers hold older mail of the open scope in `stands`, as an app's poll would hear.
+fn older(rt: &mut Runtime<Host>, stands: OlderMail) {
+    rt.update(|s, _| {
+        s.older = stands;
+        refresh(s);
+    });
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn older_mail_is_asked_for_once_the_end_of_the_list_shows_and_loads_under_the_last_row() {
+    let mut rt = window(Scope::AllInboxes);
+    assert!(!has(&rt, "message-older"), "no older mail, no footer");
+
+    older(&mut rt, OlderMail::Waiting);
+    assert_eq!(rt.state.loads, [false], "every row on screen: the end shows");
+    let last = *rows(&rt.state).last().unwrap();
+    assert!(rect(&rt, "message-older")[1] > rect(&rt, &row::key(last))[1], "under the last row");
+
+    older(&mut rt, OlderMail::Loading);
+    assert_eq!(rt.state.loads, [false], "asked once while it loads");
+    assert!(has(&rt, "message-older"));
+
+    older(&mut rt, OlderMail::None);
+    assert!(!has(&rt, "message-older"), "each server gave all it holds");
+}
+
+#[test]
+fn older_mail_that_failed_says_why_and_is_asked_for_again_only_when_the_person_says() {
+    let mut rt = window(Scope::AllInboxes);
+    older(&mut rt, OlderMail::Failed(ServerError::Unavailable("The server can’t be reached.".to_owned())));
+    assert!(rt.state.loads.is_empty(), "not of its own accord");
+    assert!(texts(&rt).iter().any(|t| t == "Couldn’t load older messages. The server can’t be reached."));
+
+    rt.click("message-older-again");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.loads, [true], "Try Again");
+}
+
+#[test]
+fn a_search_asks_for_no_older_mail_and_shows_none_loading() {
+    let mut rt = window(Scope::AllInboxes);
+    rt.update(|s, _| search_for(s, "invoice"));
+    rt.update(|s, _| s.answer_finds());
+    older(&mut rt, OlderMail::Waiting);
+    assert!(rt.state.loads.is_empty());
+    assert!(!has(&rt, "message-older"));
+
+    rt.update(|s, _| end_search(s));
+    older(&mut rt, OlderMail::Waiting);
+    assert_eq!(rt.state.loads, [false], "the scope again, its end in view");
+}
+
+#[test]
+fn an_empty_list_whose_servers_hold_older_mail_waits_on_it_instead_of_saying_it_is_empty() {
+    let mut rt = window(Scope::Mailbox(fixture::PERSONAL_JUNK));
+    assert!(rows(&rt.state).is_empty());
+    assert!(texts(&rt).iter().any(|t| t.ends_with("is empty")));
+
+    older(&mut rt, OlderMail::Waiting);
+    assert_eq!(rt.state.loads, [false], "asked at once");
+    assert!(has(&rt, "message-older"));
+    assert!(!texts(&rt).iter().any(|t| t.ends_with("is empty")), "it isn't: its mail is on its way");
+
+    older(&mut rt, OlderMail::Failed(ServerError::Unavailable("The server can’t be reached.".to_owned())));
+    assert!(texts(&rt).iter().any(|t| t == "Couldn’t Load Messages"));
+    assert!(texts(&rt).iter().any(|t| t == "The server can’t be reached."));
+    rt.click("message-older-again");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.loads, [false, true]);
 }

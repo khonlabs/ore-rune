@@ -8,6 +8,9 @@
 //! bodies the reader shows that aren't here, and those of new mail, fetched ahead. Its server is
 //! watched beside it too ([`watching`]), so that what changes there is read as it changes.
 //!
+//! Older mail than the store holds is read back from the servers that hold it as the person asks
+//! ([`older`]).
+//!
 //! Each account's mail is sent through its server's own transport ([`Servers::transport`]), handed
 //! out here so that no message is tried while its account waits for the person to sign in again.
 //!
@@ -42,6 +45,7 @@ use watching::Watcher;
 
 pub(crate) mod demo;
 mod downloads;
+mod older;
 mod watching;
 
 /// Why an account whose worker stopped is kept here alone, until Get Mail.

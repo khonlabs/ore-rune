@@ -279,7 +279,7 @@ impl App {
         self.follow_notifications();
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
         self.save_changes();
-        message_list::refresh(self);
+        let asked_older = message_list::refresh(self);
         if let Some(why) = self.preferences.failure() {
             self.tell(why);
         }
@@ -295,7 +295,7 @@ impl App {
             Some(due) => tx.wake_at_key(NOTICE_DUE, due),
             None => tx.cancel_wake(NOTICE_DUE),
         }
-        self.refresh_bodies() | changed | kept | mailed | signed | clicked | synced | told | linked
+        self.refresh_bodies() | changed | kept | mailed | signed | clicked | synced | asked_older | told | linked
     }
 
     /// Sends what changed in the store since the last save to the disk. Whatever the disk is
@@ -580,6 +580,7 @@ impl App {
         message_list::end_search(self);
         if self.scope != scope {
             self.scope = scope;
+            self.forget_failed_older();
             self.choose(Event::Clear);
         }
     }

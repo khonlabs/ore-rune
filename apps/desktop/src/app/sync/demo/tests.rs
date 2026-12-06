@@ -2,19 +2,30 @@
 
 use std::collections::HashSet;
 
-use ore_core::{Account, AccountId, Address, Header, MailboxRole, Provider, SyncScope, SyncState};
+use ore_core::{Account, AccountId, Address, Header, MailboxRole, Progress, Provider, SyncScope, SyncState};
 use ore_mime::message::ParsedMessage;
 use ore_sync::Session;
 use ore_sync::demo::DemoServer;
 
-use super::{SAMPLES, account, server};
+use super::{FIRST_READ, SAMPLES, account, server};
 
-/// A server for `owner`, and all it lists, read as a first sync reads it.
+/// A server for `owner`, and all it holds: its newest mail as a first sync reads it, then the rest
+/// as it is read back to the first.
 fn listed(owner: &Account) -> (DemoServer, Vec<Header>) {
     let server = server(owner);
-    let synced = server.session().sync(&SyncScope::Account, &SyncState::default()).unwrap();
-    assert!(!synced.more(), "one change set holds it all");
-    (server, synced.upserts)
+    let mut session = server.session();
+    let mut read = session.sync(&SyncScope::Account, &SyncState::default()).unwrap();
+    assert!(!read.more(), "one change set holds the newest");
+    assert_eq!(read.upserts.len(), FIRST_READ, "the newest alone");
+    let mut headers = Vec::new();
+    loop {
+        headers.append(&mut read.upserts);
+        if read.reached_end {
+            return (server, headers);
+        }
+        let progress = Progress { cursor: read.cursor.clone(), ..Progress::default() };
+        read = session.older(&SyncScope::Account, &SyncState { progress, known: HashSet::new() }).unwrap();
+    }
 }
 
 fn titled<'h>(headers: &'h [Header], subject: &str) -> Vec<&'h Header> {

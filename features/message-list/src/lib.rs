@@ -11,11 +11,16 @@
 //! for in bodies are found by the host off the UI thread ([`MessageListHost::find_in_bodies`],
 //! answered with [`found`]), and each result on screen shows where in its body it has them
 //! ([`MessageListHost::cut_excerpts`], answered with [`excerpts_cut`]).
+//!
+//! Under the last row, older mail than the list shows is asked for from the servers that hold it
+//! as the end of the list comes near ([`MessageListHost::load_older`]), and shows loading or why it
+//! couldn't be had ([`OlderMail`]).
 
 #![forbid(unsafe_code)]
 
 mod excerpts;
 mod field;
+mod older;
 mod row;
 mod search;
 
@@ -34,6 +39,7 @@ use rune::{Derived, El, GrowthSpec, PointerPress, ScrollSpec, TextEdit, col};
 
 pub use excerpts::ExcerptRequest;
 use excerpts::Excerpts;
+pub use older::OlderMail;
 pub use search::BodySearch;
 use search::{Effect, Event, Search};
 
@@ -62,6 +68,12 @@ pub trait MessageListHost: 'static {
     /// Cuts the excerpts `request` asks for, off the UI thread, and hands them to
     /// [`excerpts_cut`].
     fn cut_excerpts(&mut self, request: ExcerptRequest);
+    /// Whether the open scope's servers hold older mail than the store does, and how asking for it
+    /// stands.
+    fn older_mail(&self) -> OlderMail;
+    /// Asks the open scope's servers for a batch of the older mail they hold: `again` when the
+    /// person asks after it failed.
+    fn load_older(&mut self, again: bool);
 }
 
 /// The list's own state.
@@ -77,6 +89,8 @@ pub struct MessageList {
     excerpts: Excerpts,
     /// The rows on screen, by index.
     visible: Range<usize>,
+    /// The scope whose list's rows on screen were last seen near its end, while it showed them.
+    near_end: Option<Scope>,
 }
 
 /// Where a search looks, short of what its `in:` says.
@@ -145,6 +159,12 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     let list = host.message_list();
     let ids = rows(host);
     if ids.is_empty() {
+        // Older mail the servers hold stands in for what an empty scope says.
+        if list.search.shown().is_none()
+            && let Some(older) = older::empty(host, scheme)
+        {
+            return older;
+        }
         return match list.search.shown() {
             Some(found) => widgets::empty_state(k, "No Results", &no_results_detail(host, &found.query)),
             None => widgets::empty_state(k, &format!("{} is empty", store.title(scope)), empty_detail(store, scope)),
@@ -156,6 +176,8 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     let focus = host.selection().focus().filter(|id| ids.contains(id)).map(row::key);
     let row_scheme = scheme.clone();
     let now = format::now();
+    // While the servers hold older mail, a footer row follows the last message's.
+    let count = ids.len() + usize::from(older::has_footer(host));
     let rows_el = col()
         .key("message-rows")
         .w_full()
@@ -164,20 +186,24 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
         .label(title(host).to_owned())
         .growth(GrowthSpec::default())
         .virtual_rows(
-            ids.len(),
+            count,
             ROW_HEIGHT,
             |host: &H, i| match rows(host).get(i) {
                 Some(id) => Cow::Owned(row::key(*id)),
-                None => Cow::Borrowed(""),
+                None => Cow::Borrowed(older::FOOTER),
             },
-            move |host: &H, i| row::build(host, i, &row_scheme, now),
+            move |host: &H, i| match rows(host).get(i) {
+                Some(_) => row::build(host, i, &row_scheme, now),
+                None => older::footer(host, &row_scheme),
+            },
         )
         .reveal_selected(true)
         .virtual_selected_row(focus.as_deref())
         .on_visible_rows(|host: &mut H, visible| {
+            older::seen(host, &visible);
             host.message_list_mut().visible = visible;
             ask_excerpts(host);
-            false
+            older::ask(host)
         });
 
     let scroll_key = match list.search.shown() {
@@ -242,11 +268,14 @@ pub fn excerpts_cut<H: MessageListHost>(host: &mut H, request: ExcerptRequest, c
     host.message_list_mut().excerpts.cut(request, cut)
 }
 
-/// Finds a search's words in bodies again when the store's text changed since they were found:
-/// for after each change is passed on to whatever finds them.
-pub fn refresh<H: MessageListHost>(host: &mut H) {
+/// Finds a search's words in bodies again when the store's text changed since they were found,
+/// and asks for older mail while the end of the list shows and some waits on a server: for after
+/// each change is passed on to whatever finds them. True when it asked for older mail, which may
+/// have failed at once.
+pub fn refresh<H: MessageListHost>(host: &mut H) -> bool {
     let text_revision = host.store().text_revision();
     run(host, Event::Changed { text_revision });
+    older::ask(host)
 }
 
 /// Whether everything the list asked of the host has come: a search's bodies, and the excerpts
@@ -296,7 +325,9 @@ fn ask_excerpts<H: MessageListHost>(host: &mut H) {
     }
     let ids = rows(host);
     let visible = host.message_list().visible.clone();
-    let on_screen = ids.get(visible).unwrap_or_default().iter().copied();
+    // The rows on screen may run on to a footer row past the last message's.
+    let on_screen = ids.get(visible.start.min(ids.len())..visible.end.min(ids.len()));
+    let on_screen = on_screen.unwrap_or_default().iter().copied();
     if let Some(request) = host.message_list_mut().excerpts.ask(&marks.body, on_screen) {
         host.cut_excerpts(request);
     }

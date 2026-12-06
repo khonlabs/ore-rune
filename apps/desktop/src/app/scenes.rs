@@ -216,18 +216,28 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     // The demo account kept in step with its server, its welcome downloaded on opening.
     ("demo-account", |s: &mut App| {
-        scene_demo_account(s, None);
+        scene_demo_account(s, None, Here::All);
         scene_demo_reading(s, MailboxRole::Inbox, "Welcome to your demo account");
     }),
     // Its server out of reach: the mark beside its name, and a message that couldn't download.
     ("offline", |s: &mut App| {
-        scene_demo_account(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())));
+        scene_demo_account(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())), Here::All);
         scene_demo_reading(s, MailboxRole::Archive, "Welcome aboard!");
+    }),
+    // Its server out of reach before its older mail was read: why under the newest, and Try Again.
+    ("older-mail", |s: &mut App| {
+        scene_demo_account(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())), Here::Newest);
+        scene_demo_mailbox(s, MailboxRole::Sent);
+    }),
+    // The same, in a mailbox whose mail is all older than what was read: why, in place of its mail.
+    ("older-mail-empty", |s: &mut App| {
+        scene_demo_account(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())), Here::Newest);
+        scene_demo_mailbox(s, MailboxRole::Archive);
     }),
     // Its server turning down the password: nothing more is asked of it until the person signs in.
     ("sign-in", |s: &mut App| {
         let refused = ServerError::SignInRefused("The server turned down the password.".to_owned());
-        scene_demo_account(s, Some(refused));
+        scene_demo_account(s, Some(refused), Here::All);
         scene_demo_reading(s, MailboxRole::Archive, "Lease renewal for 2027");
     }),
     // Before any account: the welcome, with the way to add each kind.
@@ -314,11 +324,20 @@ fn scene_reading(s: &mut App, mailbox: MailboxId) {
     }
 }
 
-/// The demo account as an earlier run left it, its mailboxes and mail listed and nothing
-/// downloaded, kept in step with its server from now on; a server that answers each call with
-/// `failure` from now on, when there is one. The fixture's accounts are closed in the sidebar, for
-/// the demo account's to show.
-fn scene_demo_account(s: &mut App, failure: Option<ServerError>) {
+/// How much of the demo server's mail an earlier run read, for a scene.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Here {
+    /// The newest, as a first pass reads it.
+    Newest,
+    /// All of it, the older mail read back to the first.
+    All,
+}
+
+/// The demo account as an earlier run left it, its mailboxes and as much of its mail as `here`
+/// listed and nothing downloaded, kept in step with its server from now on; a server that answers
+/// each call with `failure` from now on, when there is one. The fixture's accounts are closed in
+/// the sidebar, for the demo account's to show.
+fn scene_demo_account(s: &mut App, failure: Option<ServerError>, here: Here) {
     s.add_demo_account();
     s.arrangement = Arrangement::restore(&[], [fixture::PERSONAL, fixture::WORK]);
     let server = demo::server(&demo::account());
@@ -326,8 +345,15 @@ fn scene_demo_account(s: &mut App, failure: Option<ServerError>) {
     let mut syncing = Syncing::new(demo::ACCOUNT, now);
     let mut session = server.session();
     let mut job = syncing.wake(&mut s.store, now);
-    while let Some(next) = job {
-        job = syncing.finished(&mut s.store, ore_sync::run(&mut session, next), now).job;
+    loop {
+        while let Some(next) = job {
+            job = syncing.finished(&mut s.store, ore_sync::run(&mut session, next), now).job;
+        }
+        let older = s.store.older_mail(Scope::AllMail).into_iter().next();
+        match (here, older) {
+            (Here::All, Some((_, read))) => job = syncing.load_older(&mut s.store, read, now),
+            (Here::All, None) | (Here::Newest, _) => break,
+        }
     }
     server.fail_with(failure);
     s.syncs = Syncs::new(Box::new(Providers::default().serving(demo::ACCOUNT, &server)), s.wake.clone());
@@ -335,11 +361,17 @@ fn scene_demo_account(s: &mut App, failure: Option<ServerError>) {
 
 /// Opens the demo account's mailbox with `role`, and its message about `subject`.
 fn scene_demo_reading(s: &mut App, role: MailboxRole, subject: &str) {
-    let Some(mailbox) = s.store.mailbox_with_role(demo::ACCOUNT, role).map(|mailbox| mailbox.id) else { return };
-    s.open_scope(Scope::Mailbox(mailbox));
+    scene_demo_mailbox(s, role);
     let titled = |id: &&MessageId| s.store.message(**id).is_some_and(|message| message.subject == subject);
     if let Some(&message) = message_list::rows(s).iter().find(titled) {
         s.open_message(message);
+    }
+}
+
+/// Opens the demo account's mailbox with `role`.
+fn scene_demo_mailbox(s: &mut App, role: MailboxRole) {
+    if let Some(mailbox) = s.store.mailbox_with_role(demo::ACCOUNT, role).map(|mailbox| mailbox.id) {
+        s.open_scope(Scope::Mailbox(mailbox));
     }
 }
 
