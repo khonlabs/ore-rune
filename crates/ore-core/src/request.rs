@@ -78,6 +78,9 @@ pub enum Event {
     Later(Timestamp),
     /// The way to the server is open again at this time: what waited for it is asked at once.
     Hurry(Timestamp),
+    /// What is to be asked changed again at this time: unless it was asked already, it waits for
+    /// the hold after that ([`HOLD`]), so a run of changes goes as one.
+    Again(Timestamp),
 }
 
 /// What a step asks of whoever keeps the request.
@@ -97,6 +100,7 @@ pub fn step(stage: &mut Stage, event: Event) -> Effect {
         (Stage::Due { at, tries }, Event::Tick(now)) if at <= now => Stage::Asked { since: now, tries: tries + 1 },
         (Stage::Asked { tries, .. }, Event::Later(now)) => Stage::Due { at: now + wait_after(tries), tries },
         (Stage::Due { at, tries }, Event::Hurry(now)) if at > now => Stage::Due { at: now, tries },
+        (Stage::Due { at, tries }, Event::Again(now)) if at < now + HOLD => Stage::Due { at: now + HOLD, tries },
         _ => return Effect::None,
     };
     let effect = if matches!(next, Stage::Asked { .. }) { Effect::Ask } else { Effect::Changed };

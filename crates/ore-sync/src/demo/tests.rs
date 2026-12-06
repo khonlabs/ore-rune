@@ -1,11 +1,10 @@
 use std::collections::HashSet;
 
 use ore_core::{
-    AccountId, Address, Call, Change, Flags, Header, MailboxRole, Progress, Refile, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, Work,
+    AccountId, Address, Call, Change, DraftId, DraftSave, Flags, Header, MailboxRole, MessageId, OutgoingMessage,
+    Progress, Refile, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, Stamp, SyncCursor, SyncScope, SyncState,
+    Timestamp, Work,
 };
-
-use ore_core::{OutgoingMessage, Stamp};
 use ore_mime::builder::{self, Built, Purpose};
 
 use super::DemoServer;
@@ -48,6 +47,7 @@ pub(crate) fn header(remote: &str, mailbox: &str, seconds: i64) -> Header {
         references: Vec::new(),
         thread_hint: None,
         attachments: Vec::new(),
+        draft_id: None,
     }
 }
 
@@ -305,5 +305,69 @@ fn a_server_out_of_reach_or_with_nowhere_to_keep_it_turns_mail_back() {
     let refused = ServerError::Refused("The server has no Sent mailbox.".to_owned());
     assert_eq!(without_sent.transport().send(&note(anan())), Err(SendError::TurnedBack(refused)));
     let mut session = without_sent.session();
+    assert!(session.sync(&SyncScope::Account, &SyncState::default()).unwrap().changes.upserts.is_empty());
+}
+
+/// The upload of the owner's draft "Plans" to Drafts, in place of the copy `replacing` names.
+pub(crate) fn draft_save(replacing: Option<&str>) -> DraftSave {
+    DraftSave {
+        account: AccountId(1),
+        message: MessageId(7),
+        copy: OutgoingMessage {
+            draft: Some(DraftId::new("6f1c2e0a-5d3b-4c1a-9e2f-0a1b2c3d4e5f")),
+            from: Address::new("Me", "me@demo.example"),
+            to: vec![anan()],
+            subject: "Plans".to_owned(),
+            text: "Half written.".to_owned(),
+            ..OutgoingMessage::default()
+        },
+        stamp: Stamp { date: Timestamp::from_second(1_796_428_900).unwrap(), unique: 7 },
+        mailbox: name("Drafts"),
+        flags: Flags::SEEN.union(Flags::DRAFT),
+        replacing: replacing.map(reference),
+        tries: 1,
+    }
+}
+
+/// The folders a server keeping drafts lists: [`listing`] and Drafts.
+fn drafts_listing() -> Vec<RemoteMailbox> {
+    listing().into_iter().chain([RemoteMailbox::new(name("Drafts"), MailboxRole::Drafts, "Drafts")]).collect()
+}
+
+/// `save` as the worker uploads it.
+fn upload(server: &DemoServer, save: &DraftSave) -> Result<RemoteRef, ServerError> {
+    let source = builder::build(&save.copy, Purpose::Draft, save.stamp).bytes;
+    server.session().save_draft(save, &source)
+}
+
+#[test]
+fn a_draft_saved_to_it_is_kept_in_drafts_in_place_of_the_copy_it_replaces() {
+    let server = DemoServer::new(drafts_listing());
+    let first = draft_save(None);
+    let kept = upload(&server, &first).unwrap();
+    let (copy, source) = only_in(&server, "Drafts");
+    assert_eq!(copy.reference, kept);
+    assert_eq!((copy.subject.as_str(), copy.flags), ("Plans", first.flags));
+    assert_eq!((copy.draft_id.as_ref(), copy.received), (first.copy.draft.as_ref(), first.stamp.date));
+    assert!(String::from_utf8_lossy(&source).contains("Half written."));
+
+    let again = DraftSave { replacing: Some(kept.clone()), ..draft_save(None) };
+    let replaced = upload(&server, &again).unwrap();
+    assert_ne!(replaced, kept, "a name no message had");
+    assert_eq!(only_in(&server, "Drafts").0.reference, replaced);
+    let read = read("1", &[kept.as_str()]);
+    let synced = server.session().sync(&SyncScope::Account, &read).unwrap();
+    assert_eq!(synced.changes.vanished, vec![kept.clone()], "the copy it replaced went");
+
+    let gone_already = DraftSave { replacing: Some(kept), ..draft_save(None) };
+    assert!(upload(&server, &gone_already).is_ok(), "one already gone is passed over");
+}
+
+#[test]
+fn a_draft_with_nowhere_to_go_is_refused() {
+    let server = DemoServer::new(listing());
+    let refused = ServerError::Refused("The server has no mailbox “Drafts”.".to_owned());
+    assert_eq!(upload(&server, &draft_save(None)), Err(refused));
+    let mut session = server.session();
     assert!(session.sync(&SyncScope::Account, &SyncState::default()).unwrap().changes.upserts.is_empty());
 }

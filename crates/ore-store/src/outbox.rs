@@ -8,7 +8,7 @@ use ore_core::{AccountId, Changes, Draft, DraftId, OutboxId, OutgoingAttachment,
 use rusqlite::{Connection, Row, Transaction, params};
 
 use crate::Error;
-use crate::codec::{id, items, key, list, micros, timestamp};
+use crate::codec::{id, items, key, list, micros, timestamp, unique, unique_hex};
 use crate::load::{place, places, signature};
 
 pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
@@ -47,7 +47,7 @@ fn message(tx: &Transaction<'_>, queued: &Queued) -> Result<(), Error> {
         draft.signature.as_ref().map(|signature| signature.block.as_str()),
         draft.signature.as_ref().map(|signature| key(signature.after as u64)).transpose()?,
         micros(queued.stamp.date),
-        format!("{:032x}", queued.stamp.unique),
+        unique_hex(queued.stamp.unique),
         stage.tag,
         stage.due.map(micros),
         stage.tries,
@@ -116,12 +116,6 @@ fn queued(row: &Row<'_>) -> Result<Queued, Error> {
         maybe_sent: row.get(19)?,
     };
     Ok(Queued { id: OutboxId(id(row.get(0)?)?), draft, stamp, phase: stage.phase()? })
-}
-
-/// The number a stamp's Message-ID is made from, as [`message`] wrote it.
-fn unique(hex: &str) -> Result<u128, Error> {
-    let read = (hex.len() == 32).then(|| u128::from_str_radix(hex, 16).ok()).flatten();
-    read.ok_or_else(|| Error::Corrupt(format!("a message stamp “{hex}”")))
 }
 
 /// A [`Phase`] as its columns hold it: a tag, and what each phase carries, the rest left empty.

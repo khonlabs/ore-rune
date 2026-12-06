@@ -18,6 +18,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V5)?),
     |c| Ok(c.execute_batch(V6)?),
     |c| Ok(c.execute_batch(V7)?),
+    |c| Ok(c.execute_batch(V8)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -294,6 +295,23 @@ CREATE TABLE doomed (
     tries INTEGER NOT NULL,
     PRIMARY KEY (account, name)
 ) STRICT, WITHOUT ROWID;
+";
+
+/// What each server is yet to have of the drafts written here: where uploading each one's latest
+/// save stands.
+const V8: &str = "
+-- Each draft written here whose latest save its server lacks (ore_core::upload).
+CREATE TABLE upload (
+    message INTEGER PRIMARY KEY REFERENCES draft (message) ON DELETE CASCADE,
+    -- The latest save's stamp: when it was saved, and the number its copy's Message-ID is made
+    -- from, as 32 hex digits.
+    saved INTEGER NOT NULL,
+    stamp TEXT NOT NULL,
+    -- As a request's.
+    stage TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    tries INTEGER NOT NULL
+) STRICT;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

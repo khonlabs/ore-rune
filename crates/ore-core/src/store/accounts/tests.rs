@@ -86,7 +86,7 @@ fn pending_work_counts_what_an_account_holds_here_alone() {
     let mut store = store();
     assert!(store.pending_work(PERSONAL).is_empty());
 
-    store.save_draft(draft(&store, PERSONAL, "D-1"), None, at(60)).unwrap();
+    store.save_draft(draft(&store, PERSONAL, "D-1"), None, fixture::stamp(at(60))).unwrap();
     let sent = draft(&store, PERSONAL, "D-2");
     store.queue(sent, Stamp { date: at(90), unique: 7 }, at(95)).unwrap();
 
@@ -97,7 +97,7 @@ fn pending_work_counts_what_an_account_holds_here_alone() {
 #[test]
 fn a_removed_account_takes_all_it_held_and_leaves_the_rest_as_it_was() {
     let mut store = store();
-    store.save_draft(draft(&store, PERSONAL, "D-1"), None, at(60)).unwrap();
+    store.save_draft(draft(&store, PERSONAL, "D-1"), None, fixture::stamp(at(60))).unwrap();
     let queued = store.queue(draft(&store, PERSONAL, "D-2"), Stamp { date: at(90), unique: 7 }, at(95)).unwrap();
     store.take_changes();
     let held: BTreeSet<MessageId> = store.messages.values().filter(|m| m.account == PERSONAL).map(|m| m.id).collect();

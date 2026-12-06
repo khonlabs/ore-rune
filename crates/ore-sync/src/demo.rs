@@ -9,14 +9,15 @@
 //! server's last version, one a server started afresh has never given, resets the scope.
 //!
 //! Mail sent through it ([`DemoServer::transport`]) is filed in its Sent, as Gmail's is, and what
-//! the account sends itself arrives in its Inbox; it goes nowhere else.
+//! the account sends itself arrives in its Inbox; it goes nowhere else. A draft saved to it is
+//! kept as a message of its own, in place of the copy it replaces.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ore_core::{
-    Call, Change, ChangeSet, Flags, Header, MailboxRole, Placement, RemoteMailbox, RemoteMailboxId, RemoteRef,
-    ServerError, SyncCursor, SyncScope, SyncState, Timestamp, Work,
+    Call, Change, ChangeSet, DraftSave, Flags, Header, MailboxRole, Placement, RemoteMailbox, RemoteMailboxId,
+    RemoteRef, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, Work,
 };
 use ore_mime::builder::{Built, adding_bcc};
 use ore_mime::message::ParsedMessage;
@@ -202,13 +203,27 @@ impl Server {
         Ok(())
     }
 
+    /// Keeps `source` as a draft in `save.mailbox`, in place of the copy `save.replacing` names:
+    /// the name it keeps it under.
+    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
+        if !self.lists(&save.mailbox) {
+            return Err(ServerError::Refused(format!("The server has no mailbox “{}”.", save.mailbox)));
+        }
+        let reference = self.file(source, save.mailbox.clone(), save.flags, save.stamp.date);
+        if let Some(replaced) = &save.replacing {
+            self.delete(replaced);
+        }
+        Ok(reference)
+    }
+
     /// Keeps `source` as a message of its own, filed in `mailbox` and flagged `flags`, which came
-    /// at `received`.
-    fn file(&mut self, source: &[u8], mailbox: RemoteMailboxId, flags: Flags, received: Timestamp) {
+    /// at `received`: the name it keeps it under.
+    fn file(&mut self, source: &[u8], mailbox: RemoteMailboxId, flags: Flags, received: Timestamp) -> RemoteRef {
         // Named by the version it comes at, it takes a name no message ever had.
-        let reference = RemoteRef::new(format!("sent-{}", self.version + 1));
-        let listed = ParsedMessage::parse(source).listed(reference, received);
+        let reference = RemoteRef::new(format!("filed-{}", self.version + 1));
+        let listed = ParsedMessage::parse(source).listed(reference.clone(), received);
         self.put(Header { mailboxes: vec![mailbox], flags, ..listed }, source.into());
+        reference
     }
 
     /// The mailbox it lists with `role`.
@@ -326,6 +341,10 @@ impl Session for DemoSession {
             }
         }
         Ok(Vec::new())
+    }
+
+    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
+        self.call()?.save_draft(save, source)
     }
 
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {

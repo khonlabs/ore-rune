@@ -23,7 +23,7 @@ use std::sync::mpsc::{self, Receiver, SendError, Sender, TryRecvError};
 
 use ore_core::outbox::Failure;
 use ore_core::sync::{Event, State, Status};
-use ore_core::{Account, AccountId, Call, MailStore, MessageId, Provider, ServerError, Timestamp, Work};
+use ore_core::{Account, AccountId, Call, DraftSave, MailStore, MessageId, Provider, ServerError, Timestamp, Work};
 use ore_sync::demo::DemoServer;
 use ore_sync::{Done, Job, Session, Syncing, Transport};
 use ore_ui::format;
@@ -182,12 +182,12 @@ impl Syncs {
         let mut stopped = Vec::new();
         let mut ahead = Vec::new();
         for (&account, line) in &mut self.lines {
-            let mut refused = Vec::new();
+            let mut refused = Refused::default();
             match line.poll(store, now, &mut refused) {
                 Ok(moved) => polled.changed |= moved,
                 Err(Stopped) => stopped.push(account),
             }
-            polled.problems.extend(refusal(title(store, account), &refused));
+            polled.problems.extend(refused.told(title(store, account)));
             ahead.extend(line.take_arrived(store));
         }
         polled.changed |= !stopped.is_empty();
@@ -343,12 +343,7 @@ impl Line {
 
     /// Takes in what the worker finished, gathering what the server refused in `refused`, then what
     /// came due by `now`, handing the worker its next job. Whether the syncing moved.
-    fn poll(
-        &mut self,
-        store: &mut MailStore,
-        now: Timestamp,
-        refused: &mut Vec<(Call, ServerError)>,
-    ) -> Result<bool, Stopped> {
+    fn poll(&mut self, store: &mut MailStore, now: Timestamp, refused: &mut Refused) -> Result<bool, Stopped> {
         let mut moved = false;
         loop {
             let done = match self.done.try_recv() {
@@ -358,7 +353,8 @@ impl Line {
             };
             moved = true;
             let turn = self.syncing.finished(store, done, now);
-            refused.extend(turn.refused);
+            refused.calls.extend(turn.refused);
+            refused.drafts.extend(turn.unsaved);
             self.arrived.extend(turn.inserted);
             self.hand_over(store, turn.job, now)?;
         }
@@ -448,6 +444,23 @@ fn title(store: &MailStore, account: AccountId) -> &str {
     store.account(account).map_or("an account", Account::title)
 }
 
+/// What an account's server refused in the jobs taken in.
+#[derive(Debug, Default)]
+struct Refused {
+    /// The calls, each with why: what they did is undone here.
+    calls: Vec<(Call, ServerError)>,
+    /// The drafts it wouldn't keep, each with why: they stay here as saved.
+    drafts: Vec<(DraftSave, ServerError)>,
+}
+
+impl Refused {
+    /// What to tell the person of it, `account` being the account's name: none when the server
+    /// refused nothing.
+    fn told(&self, account: &str) -> impl Iterator<Item = String> + use<> {
+        refusal(account, &self.calls).into_iter().chain(unkept(account, &self.drafts))
+    }
+}
+
 /// What to tell the person when `account`'s server refused the calls in `refused`, each with why:
 /// what they did is undone here. None when it refused nothing.
 fn refusal(account: &str, refused: &[(Call, ServerError)]) -> Option<String> {
@@ -459,6 +472,18 @@ fn refusal(account: &str, refused: &[(Call, ServerError)]) -> Option<String> {
         (true, count) => format!("{account} refused to delete {count} messages for good, so they’re back. {why}"),
         (false, 1) => format!("{account} refused your change to a message, so it’s undone. {why}"),
         (false, count) => format!("{account} refused your changes to {count} messages, so they’re undone. {why}"),
+    })
+}
+
+/// What to tell the person when `account`'s server refused to keep the drafts in `unkept`, each
+/// with why: they stay here as saved. None when it kept every one.
+fn unkept(account: &str, unkept: &[(DraftSave, ServerError)]) -> Option<String> {
+    let (save, why) = unkept.first()?;
+    let kept_here = "saved on this computer only";
+    Some(match (unkept.len(), save.copy.subject.trim()) {
+        (1, "") => format!("{account} refused to keep your draft, so it’s {kept_here}. {why}"),
+        (1, subject) => format!("{account} refused to keep your draft “{subject}”, so it’s {kept_here}. {why}"),
+        (count, _) => format!("{account} refused to keep {count} of your drafts, so they’re {kept_here}. {why}"),
     })
 }
 

@@ -7,7 +7,7 @@ use ore_core::outbox::Failure;
 use ore_core::selection::Event;
 use ore_core::{
     Action, Answer, Draft, MailIntent, MailStore, MailboxId, MailboxRole, MessageId, OutboxId, Phase, Prefill, Scope,
-    ServerError, Stamp, fixture,
+    ServerError, fixture,
 };
 use ore_feature_message_list as message_list;
 use ore_feature_outbox::{Outbox, Question};
@@ -20,7 +20,7 @@ use ore_ui::prose::TextScale;
 use rune::PointerPress;
 
 use super::sync::{Providers, Syncs, demo};
-use super::{App, DemoLinks, MAIL_FILE, Mail, Unopened, random_bytes};
+use super::{App, DemoLinks, MAIL_FILE, Mail, Unopened, stamp};
 
 /// A named state for headless snapshots: its name, and how it changes the launch state.
 pub(crate) type Scene = (&'static str, fn(&mut App));
@@ -82,7 +82,7 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_reading(s, fixture::WORK_INBOX);
         scene_outbox(s);
         if let Some(draft) = scene_draft(s, "Offsite agenda", "team@ore.example")
-            && let Err(err) = s.store.save_draft(draft, None, format::now())
+            && let Err(err) = s.store.save_draft(draft, None, stamp(format::now()))
         {
             s.report(err);
         }
@@ -297,7 +297,7 @@ fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
     let mut sent = Vec::new();
     for (subject, to, failure) in tries {
         let Some(draft) = scene_draft(s, subject, to) else { continue };
-        let stamp = Stamp { date: now, unique: u128::from_le_bytes(random_bytes()) };
+        let stamp = stamp(now);
         match s.store.queue(draft, stamp, now) {
             Ok(id) => {
                 s.store.send_due(now);

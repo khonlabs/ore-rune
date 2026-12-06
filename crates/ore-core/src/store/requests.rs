@@ -2,6 +2,8 @@
 //! change, and each message deleted for good. A synced message shows its server's copy with the
 //! change being asked made over it, and over that the change that waits; whatever moves beneath
 //! (the server's own changes, a request answered or refused) leaves what waits standing over it.
+//! A draft on its way to its server goes whole, flags and all: what changed of it waits for its
+//! upload ([`uploads`](super::uploads)).
 
 use std::collections::BTreeSet;
 
@@ -27,16 +29,14 @@ impl MailStore {
         self.servers.waiting.get(&id).copied()
     }
 
-    /// When `account`'s server next has something to be asked: none while there is nothing, or
-    /// all there is awaits an answer or a request ahead of it.
+    /// When `account`'s server next has something to be asked or sent: none while there is
+    /// nothing, or all there is awaits an answer or a request or an upload ahead of it.
     pub fn requests_due(&self, account: AccountId) -> Option<Timestamp> {
         let requests = self.requests_of(account).filter_map(|(_, request)| request.stage.due());
         let doomed = self.doomed_of(account).filter_map(|(_, stage)| stage.due());
-        let waiting = self
-            .waiting_of(account)
-            .filter(|(id, _)| !self.servers.requests.contains_key(id))
-            .map(|(_, since)| since + HOLD);
-        requests.chain(doomed).chain(waiting).min()
+        let waiting = self.releasable(account).map(|(_, since)| since + HOLD);
+        let uploads = self.uploads_of(account).filter_map(|(_, upload)| upload.stage.due());
+        requests.chain(doomed).chain(waiting).chain(uploads).min()
     }
 
     /// Hands out what `account`'s server is to be asked at `now`, as calls: each change whose hold
@@ -111,6 +111,13 @@ impl MailStore {
                 self.journal.doomed.insert(key);
             }
         }
+        let uploads: Vec<MessageId> = self.uploads_of(account).map(|(id, _)| id).collect();
+        for id in uploads {
+            let Some(upload) = self.servers.uploads.get_mut(&id) else { continue };
+            if step(&mut upload.stage, Event::Hurry(now)) != Effect::None {
+                self.journal.messages.insert(id);
+            }
+        }
     }
 
     /// How many of `account`'s messages changed or deleted here its server doesn't have so yet.
@@ -136,9 +143,8 @@ impl MailStore {
     /// when it is synced.
     pub(super) fn doom(&mut self, id: MessageId, now: Timestamp) {
         let (Some(message), Some(copy)) = (self.messages.get(&id), self.servers.copy(id)) else { return };
-        let key = (message.account, copy.reference.clone());
-        self.servers.doomed.insert(key.clone(), Stage::first(now));
-        self.journal.doomed.insert(key);
+        let (account, reference) = (message.account, copy.reference.clone());
+        self.doom_named(account, reference, now);
     }
 
     /// Whether `account`'s message its server calls `reference` was deleted for good here, its
@@ -239,14 +245,11 @@ impl MailStore {
         }
     }
 
-    /// Asks for each change of `account`'s whose hold was over by `now` and that no request is
-    /// ahead of: it becomes the message's request, due at once.
+    /// Asks for each change of `account`'s whose hold was over by `now` and that no request or
+    /// upload is ahead of: it becomes the message's request, due at once.
     fn release_waiting(&mut self, account: AccountId, now: Timestamp) {
-        let released: Vec<MessageId> = self
-            .waiting_of(account)
-            .filter(|(id, since)| *since + HOLD <= now && !self.servers.requests.contains_key(id))
-            .map(|(id, _)| id)
-            .collect();
+        let released: Vec<MessageId> =
+            self.releasable(account).filter(|(_, since)| *since + HOLD <= now).map(|(id, _)| id).collect();
         for id in released {
             let change = self.waiting_change(id);
             self.servers.waiting.remove(&id);
@@ -355,6 +358,11 @@ impl MailStore {
     fn requests_of(&self, account: AccountId) -> impl Iterator<Item = (MessageId, &Request)> {
         let of = move |id: &MessageId| self.messages.get(id).is_some_and(|m| m.account == account);
         self.servers.requests.iter().filter(move |(id, _)| of(id)).map(|(id, request)| (*id, request))
+    }
+
+    /// `account`'s changes that wait, each since when, that no request or upload is ahead of.
+    fn releasable(&self, account: AccountId) -> impl Iterator<Item = (MessageId, Timestamp)> {
+        self.waiting_of(account).filter(|(id, _)| !self.servers.requests.contains_key(id) && !self.is_uploading(*id))
     }
 
     fn waiting_of(&self, account: AccountId) -> impl Iterator<Item = (MessageId, Timestamp)> {

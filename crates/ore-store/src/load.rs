@@ -28,6 +28,7 @@ pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
         requests: requests::requests(connection)?,
         waiting: requests::waiting(connection)?,
         doomed: requests::doomed(connection)?,
+        uploads: requests::uploads(connection)?,
     })
 }
 

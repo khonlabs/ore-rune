@@ -1,6 +1,7 @@
 use ore_core::{
-    Account, AccountId, Action, Call, ChangeSet, MailIntent, MailStore, MailboxRole, MessageId, Organization, Outcome,
-    Provider, RemoteMailbox, RemoteRef, Stage, SyncScope, Timestamp, Work,
+    Account, AccountId, Action, Call, ChangeSet, Draft, DraftId, MailIntent, MailStore, MailboxRole, MessageId,
+    Organization, Outcome, Prefill, Provider, RemoteMailbox, RemoteRef, SaveOutcome, Stage, SyncScope, Timestamp,
+    Upload, Work, fixture,
 };
 
 use crate::tests::{HOME, as_left_by, header, remote, saved, synced};
@@ -46,6 +47,26 @@ fn asking() -> MailStore {
     act(&mut store, Action::DeleteForever, two, 0);
     store.claim(HOME, at(5));
     store
+}
+
+/// [`synced`] with Drafts on the server, and two drafts written here: "D-1" on its way to it,
+/// "D-2" waiting to go.
+fn uploading() -> (MailStore, MessageId, MessageId) {
+    let mut store = synced();
+    let mut listing = vec![
+        RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(remote("Drafts"), MailboxRole::Drafts, "Drafts"),
+    ];
+    listing.push(RemoteMailbox::nested(remote("Work/Projects"), vec!["Work".to_owned(), "Projects".to_owned()]));
+    store.replace_mailboxes(HOME, listing).unwrap();
+    let save = |store: &mut MailStore, id: &str, seconds: i64| {
+        let draft = Draft::start(DraftId::new(id), &Prefill::default(), store.account(HOME).unwrap());
+        store.save_draft(draft, None, fixture::stamp(at(seconds))).unwrap()
+    };
+    let one = save(&mut store, "D-1", 0);
+    store.claim_saves(HOME, at(5));
+    let two = save(&mut store, "D-2", 10);
+    (store, one, two)
 }
 
 fn rows(db: &Database, table: &str) -> i64 {
@@ -122,6 +143,53 @@ fn a_file_from_before_requests_were_kept_takes_them_once_opened() {
 }
 
 #[test]
+fn where_uploading_each_draft_stands_reads_back_as_it_was_saved() {
+    let (mut store, one, two) = uploading();
+    let changes = store.take_changes();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&changes).unwrap();
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded.uploads, saved(&changes).uploads);
+    let asked = Upload { stamp: fixture::stamp(at(0)), stage: Stage::Asked { since: at(5), tries: 1 } };
+    let due = Upload { stamp: fixture::stamp(at(10)), stage: Stage::first(at(15)) };
+    assert_eq!(loaded.uploads, [(one, asked), (two, due)]);
+
+    let restored = MailStore::restore(loaded).unwrap();
+    let reopened = Upload { stage: Stage::Due { at: at(5), tries: 1 }, ..asked };
+    assert_eq!((restored.upload(one), restored.upload(two)), (Some(&reopened), Some(&due)));
+}
+
+#[test]
+fn a_draft_its_server_has_or_that_went_leaves_no_upload_behind() {
+    let (mut store, one, _) = uploading();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(rows(&db, "upload"), 2);
+
+    let save = store.claim_saves(HOME, at(15)).remove(0);
+    store.answer_save(&save, SaveOutcome::Saved(RemoteRef::new("d2")), at(16));
+    store.discard_draft(&DraftId::new("D-1"), Some(one), at(17));
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(rows(&db, "upload"), 0);
+    assert_eq!(rows(&db, "draft"), 1, "the one its server has");
+}
+
+#[test]
+fn a_file_from_before_uploads_were_kept_takes_them_once_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut store, ..) = uploading();
+    let first = store.take_changes();
+    Database::open(&path).unwrap().save(&first).unwrap();
+    as_left_by(&path, 7);
+
+    let mut db = Database::open(&path).unwrap();
+    assert!(db.load().unwrap().uploads.is_empty());
+    db.save(&first).unwrap();
+    assert_eq!(db.load().unwrap().uploads.len(), 2);
+}
+
+#[test]
 fn a_request_no_ore_writes_is_refused() {
     let corruptions = [
         "UPDATE request SET stage = 'sent'",
@@ -133,10 +201,13 @@ fn a_request_no_ore_writes_is_refused() {
         "DELETE FROM request_mailbox",
         "UPDATE doomed SET stage = 'gone'",
         "UPDATE doomed SET name = '1'",
+        "UPDATE upload SET stage = 'sent'",
+        "UPDATE upload SET stamp = 'abc'",
     ];
     for corruption in corruptions {
         let mut db = Database::in_memory().unwrap();
         db.save(&asking().take_changes()).unwrap();
+        db.save(&uploading().0.take_changes()).unwrap();
         db.connection.execute(corruption, []).unwrap();
         let refused = match db.load() {
             Err(Error::Corrupt(_)) => true,

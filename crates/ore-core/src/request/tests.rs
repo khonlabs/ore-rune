@@ -49,3 +49,17 @@ fn a_try_on_its_way_when_ore_closed_is_made_again_at_once() {
     assert_eq!(due.reopened(), due);
     assert_eq!(due.tries(), 1);
 }
+
+#[test]
+fn a_change_made_again_waits_for_the_hold_after_it_unless_asked_already() {
+    let mut stage = Stage::first(at(5));
+    assert_eq!(step(&mut stage, Event::Again(at(3))), Effect::Changed);
+    assert_eq!(stage, Stage::Due { at: at(8), tries: 0 }, "a run of changes goes as one");
+
+    let mut failed = Stage::Due { at: at(60), tries: 2 };
+    assert_eq!(step(&mut failed, Event::Again(at(10))), Effect::None, "it still waits out its try");
+    assert_eq!(failed, Stage::Due { at: at(60), tries: 2 });
+
+    let mut asked = Stage::Asked { since: at(30), tries: 1 };
+    assert_eq!(step(&mut asked, Event::Again(at(40))), Effect::None, "what was asked is asked as it was");
+}

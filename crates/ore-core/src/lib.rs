@@ -29,6 +29,7 @@ pub mod search;
 pub mod selection;
 mod store;
 pub mod sync;
+mod upload;
 
 pub use account::{Account, AccountEdit, Organization, Provider, SenderAlias};
 pub use address::{
@@ -60,3 +61,4 @@ pub use store::{
     AccountRecord, Changes, MailStore, PendingWork, Saved, StoreError, Undo, base_subject, normalize_message_id,
 };
 pub use sync::ServerError;
+pub use upload::{DraftSave, SaveOutcome, Upload};

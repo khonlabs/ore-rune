@@ -133,7 +133,7 @@ fn a_draft_kept_here_opens_at_once_and_once() {
     let mut host = Host::new();
     let mut draft = Draft::start(DraftId::new("D-9"), &Prefill::default(), host.store.account(fixture::WORK).unwrap());
     draft.subject = "Plan".to_owned();
-    let kept = host.store.save_draft(draft.clone(), None, fixture::DAY0).unwrap();
+    let kept = host.store.save_draft(draft.clone(), None, fixture::stamp(fixture::DAY0)).unwrap();
 
     assert!(open(&mut host, Request::Edit(kept)));
     let (_, writing, _) = only(&host);

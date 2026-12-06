@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::{
     Account, AccountId, Address, Attachment, Body, Flags, InlineImage, MailStore, Mailbox, MailboxId, MailboxRole,
-    NewMessage, Organization, Provider, filename,
+    NewMessage, Organization, Provider, Stamp, filename,
 };
 
 pub const PERSONAL: AccountId = AccountId(1);
@@ -39,6 +39,12 @@ pub const DAY0: Timestamp = Timestamp::constant(1_796_428_800, 0);
 const MINUTE: i64 = 60;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
+
+/// The stamp of mail written at `date` in the fixtures: its unique number made of the date, so
+/// each moment's is its own.
+pub fn stamp(date: Timestamp) -> Stamp {
+    Stamp { date, unique: u128::from(date.as_second().unsigned_abs()) }
+}
 
 /// The demo store. Its data is consistent by construction (the tests build it), so building it
 /// cannot fail.

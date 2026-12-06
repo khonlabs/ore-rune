@@ -183,21 +183,27 @@ impl Draft {
         if to.is_empty() && cc.is_empty() && bcc.is_empty() {
             return Err(Unsendable::NoRecipients);
         }
+        Ok(OutgoingMessage { to, cc, bcc, ..self.filed(account) })
+    }
+
+    /// The copy filed in Drafts as it now stands, from `account`: as [`outgoing`](Self::outgoing),
+    /// but for a draft as it is, unfinished, addressed to what its fields name so far.
+    pub fn filed(&self, account: &Account) -> OutgoingMessage {
         let from = account.sender(&self.from);
-        Ok(OutgoingMessage {
+        OutgoingMessage {
             draft: Some(self.id.clone()),
             reply_to: account.reply_to(&from.email).into_iter().collect(),
             from,
-            to,
-            cc,
-            bcc,
+            to: Self::addresses(&self.to),
+            cc: Self::addresses(&self.cc),
+            bcc: Self::addresses(&self.bcc),
             subject: self.subject.clone(),
             text: self.text.clone(),
             html: None,
             in_reply_to: self.in_reply_to.clone(),
             references: self.references.clone(),
             attachments: self.files.clone(),
-        })
+        }
     }
 
     /// Where the signature Ore placed starts, while it is there as placed.

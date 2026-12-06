@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use crate::{Address, Attachment, Flags, MailboxId, MailboxRole, MessageId};
+use crate::{Address, Attachment, DraftId, Flags, MailboxId, MailboxRole, MessageId};
 
 macro_rules! name {
     ($(#[$doc:meta])* $name:ident) => {
@@ -137,6 +137,8 @@ pub struct Header {
     /// The server's own conversation id, when it has one (Gmail's `threadId`).
     pub thread_hint: Option<String>,
     pub attachments: Vec<Attachment>,
+    /// The draft written in Ore it is a copy of (`X-Ore-Draft-ID`), when it is one.
+    pub draft_id: Option<DraftId>,
 }
 
 /// What changed in one scope on the server since its cursor, to be applied whole: the messages

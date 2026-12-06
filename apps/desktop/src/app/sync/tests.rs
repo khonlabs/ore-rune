@@ -6,9 +6,9 @@ use std::sync::mpsc::Receiver;
 use ore_core::request::HOLD;
 use ore_core::sync::State;
 use ore_core::{
-    Account, AccountId, Action, Address, Flags, Header, MailIntent, MailboxId, MailboxRole, MessageId, Provider,
-    RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerError, SyncCursor, SyncScope, SyncState, Timestamp,
-    fixture,
+    Account, AccountId, Action, Address, Draft, DraftId, DraftSave, Flags, Header, MailIntent, MailboxId, MailboxRole,
+    MessageId, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerError,
+    SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
 use ore_feature_sidebar::status_key;
 use ore_sync::demo::DemoServer;
@@ -16,8 +16,8 @@ use ore_sync::{Session, Synced, Transport};
 use ore_ui::format;
 use rune::{Key, PowerEvent, Runtime};
 
-use super::{Providers, Servers, demo};
-use crate::app::App;
+use super::{Providers, Servers, demo, unkept};
+use crate::app::{App, stamp};
 use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, window};
 
 /// The account the tests keep up to date, beside the demo's own.
@@ -55,6 +55,10 @@ impl Session for Panics {
         panic!("a bug in the session")
     }
 
+    fn save_draft(&mut self, _: &ore_core::DraftSave, _: &[u8]) -> Result<RemoteRef, ServerError> {
+        panic!("a bug in the session")
+    }
+
     fn refetch(&mut self, _: &[RemoteRef]) -> Result<Vec<ore_core::ChangeSet>, ServerError> {
         panic!("a bug in the session")
     }
@@ -87,19 +91,41 @@ fn header(remote: &str, minutes: i64) -> Header {
         references: Vec::new(),
         thread_hint: None,
         attachments: Vec::new(),
+        draft_id: None,
     }
 }
 
-/// A server with an Inbox, Archive and Trash, m1 and m2 in its Inbox.
-fn server() -> DemoServer {
-    let server = DemoServer::new(vec![
+/// An Inbox, Archive and Trash.
+fn folders() -> Vec<RemoteMailbox> {
+    vec![
         RemoteMailbox::new(name("INBOX"), MailboxRole::Inbox, "INBOX"),
         RemoteMailbox::new(name("Archive"), MailboxRole::Archive, "Archive"),
         RemoteMailbox::new(name("Trash"), MailboxRole::Trash, "Trash"),
-    ]);
+    ]
+}
+
+/// A server with [`folders`], m1 and m2 in its Inbox.
+fn server() -> DemoServer {
+    let server = DemoServer::new(folders());
     server.put(header("m1", 0));
     server.put(header("m2", 1));
     server
+}
+
+/// [`server`], keeping drafts in a Drafts of its own.
+fn keeping_drafts() -> DemoServer {
+    let server = server();
+    let drafts = RemoteMailbox::new(name("Drafts"), MailboxRole::Drafts, "Drafts");
+    server.list(folders().into_iter().chain([drafts]).collect());
+    server
+}
+
+/// The synced account's draft "Plans", saved a hold ago so that its upload is due now.
+fn save_plans(rt: &mut Runtime<App>) -> MessageId {
+    let store = &mut rt.state.store;
+    let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), store.account(SYNCED).unwrap());
+    draft.subject = "Plans".to_owned();
+    store.save_draft(draft, None, stamp(format::now() - HOLD)).unwrap()
 }
 
 /// A message the server calls `remote`, in its Trash: mail no one fetches ahead.
@@ -239,6 +265,61 @@ fn a_change_the_server_refuses_is_undone_and_told() {
     let refused =
         "me@demo.example refused your change to a message, so it’s undone. The server won’t change that message.";
     assert_eq!(told_texts(&rt), vec![refused]);
+}
+
+#[test]
+fn a_draft_saved_here_is_kept_in_its_servers_drafts() {
+    let server = keeping_drafts();
+    let (mut rt, woken) = synced(&server);
+    let draft = save_plans(&mut rt);
+    settle(&mut rt, &woken);
+
+    let copy = rt.state.store.server_copy(draft).expect("kept on the server").reference.clone();
+    let on_server = server.message(&copy).unwrap();
+    assert_eq!((on_server.subject.as_str(), on_server.mailboxes), ("Plans", vec![name("Drafts")]));
+    assert_eq!(rt.state.store.upload(draft), None, "answered");
+    assert!(told(&rt).is_empty());
+}
+
+#[test]
+fn a_draft_the_server_wont_keep_stays_here_and_is_told() {
+    let server = keeping_drafts();
+    let (mut rt, woken) = synced(&server);
+    server.list(folders());
+    let draft = save_plans(&mut rt);
+    settle(&mut rt, &woken);
+
+    assert_eq!(rt.state.store.server_copy(draft), None);
+    assert!(rt.state.store.draft(draft).is_some(), "still here as saved");
+    let refused = "me@demo.example refused to keep your draft “Plans”, so it’s saved on this computer only. The \
+                   server has no mailbox “Drafts”.";
+    assert_eq!(told_texts(&rt), vec![refused]);
+}
+
+#[test]
+fn drafts_a_server_wont_keep_are_told_by_subject_or_by_count() {
+    let why = ServerError::Refused("It’s full.".to_owned());
+    let unkept_titled = |subjects: &[&str]| -> Vec<(DraftSave, ServerError)> {
+        let save = |subject: &&str| DraftSave {
+            account: SYNCED,
+            message: MessageId(1),
+            copy: OutgoingMessage { subject: (*subject).to_owned(), ..OutgoingMessage::default() },
+            stamp: stamp(format::now()),
+            mailbox: name("Drafts"),
+            flags: Flags::DRAFT,
+            replacing: None,
+            tries: 1,
+        };
+        subjects.iter().map(|subject| (save(subject), why.clone())).collect()
+    };
+    assert_eq!(unkept("Home", &[]), None);
+    let told = |subjects: &[&str]| unkept("Home", &unkept_titled(subjects)).unwrap();
+    assert_eq!(told(&[" "]), "Home refused to keep your draft, so it’s saved on this computer only. It’s full.");
+    assert_eq!(
+        told(&["Plans", "Lunch"]),
+        "Home refused to keep 2 of your drafts, so they’re saved on this computer \
+                                           only. It’s full."
+    );
 }
 
 #[test]

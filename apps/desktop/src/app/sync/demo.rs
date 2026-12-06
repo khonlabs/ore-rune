@@ -423,6 +423,7 @@ const SAMPLES: &[Sample] = &[
                what the server says.\n\
                - Open a message: it downloads from the server the first time, then stays on this computer.\n\
                - New mail downloads ahead, Inbox first, so it opens at once.\n\
+               - Write a message: its draft is kept in the server’s Drafts too, as on your other devices.\n\
                - Get Mail asks the server what changed, right away.\n\n\
                The server forgets it all when Ore quits, so try anything.\n\n\
                The Ore team",
@@ -436,6 +437,8 @@ const SAMPLES: &[Sample] = &[
              <li><b>Open</b> a message: it downloads from the server the first time, then stays on this \
              computer.</li>\
              <li><b>New mail</b> downloads ahead, Inbox first, so it opens at once.</li>\
+             <li><b>Write</b> a message: its draft is kept in the server’s Drafts too, as on your other \
+             devices.</li>\
              <li><b>Get Mail</b> asks the server what changed, right away.</li>\
              </ul>\
              <p>The server forgets it all when Ore quits, so try anything.</p>\

@@ -117,7 +117,9 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] ส่งผ่าน `Transport` ของแต่ละ account (ore-sync): server เก็บสำเนาใน Sent แล้ว sync นำมาแทนฉบับที่ file ไว้ตอนส่ง
   (ตาม Message-ID), ไม่ลองส่งระหว่างที่ account รอ sign-in, server ไม่รับ credentials → account ตรวจใหม่; demo server ส่งได้
   (เก็บใน Sent, ส่งถึงตัวเองเข้า Inbox)
-- [ ] Drafts sync (draft ที่เขียนที่นี่ขึ้น server, draft จาก server แก้ต่อได้)
+- [x] Drafts sync: draft ที่เขียนที่นี่ขึ้น Drafts บน server (`HOLD` หลัง save ล่าสุด, ทีละ save แทนสำเนาเดิม, ระหว่างทาง draft ที่นี่
+  ชนะ, server ไม่ยอมเก็บ → บอกผู้ใช้), draft จาก server แก้ต่อได้และ save แทนสำเนานั้น, ทิ้ง/ส่งที่นี่ลบจาก server, ลบที่อื่น
+  ลบจากที่นี่; สำเนาที่ upload ไม่รู้ผลทิ้งไว้หาเจอด้วย `X-Ore-Draft-ID`; upload บน disk (V8); demo server เก็บ draft
 - [ ] IMAP/SMTP (TLS, STARTTLS, IDLE, CONDSTORE) + preset iCloud
 - [ ] OAuth 2.0 PKCE + credential store ของ OS
 - [ ] Gmail REST (history sync, labels, send-as aliases)

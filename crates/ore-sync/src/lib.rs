@@ -15,7 +15,7 @@ mod session;
 mod syncing;
 mod transport;
 
-pub use job::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, run};
+pub use job::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
 pub use session::{Session, Synced};
 pub use syncing::{Syncing, Turn};
 pub use transport::{SendError, Transport};

@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use crate::{
     Account, AccountId, Attachment, Body, Discarded, Draft, Mailbox, MailboxId, MailboxRole, Message, MessageId,
     NewMessage, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef, Request, Scope, ServerCopy, Stage, SyncScope,
-    ThreadId, Unsendable,
+    ThreadId, Unsendable, Upload,
 };
 
 mod accounts;
@@ -23,6 +23,7 @@ mod search;
 mod servers;
 mod sync;
 mod threading;
+mod uploads;
 
 #[cfg(test)]
 mod tests;
@@ -177,6 +178,8 @@ pub struct Saved {
     /// The messages deleted for good here that their servers were yet to delete, by their names
     /// there.
     pub doomed: Vec<(AccountId, RemoteRef, Stage)>,
+    /// Where uploading each draft written here stood whose latest save its server lacked.
+    pub uploads: Vec<(MessageId, Upload)>,
 }
 
 impl MailStore {
@@ -226,6 +229,9 @@ impl MailStore {
         for (account, reference, stage) in saved.doomed {
             store.restore_doom(account, reference, stage)?;
         }
+        for (id, upload) in saved.uploads {
+            store.restore_upload(id, upload)?;
+        }
         store.journal = Journal::default();
         Ok(store)
     }
@@ -261,6 +267,7 @@ impl MailStore {
                 server: self.servers.copy(id).cloned(),
                 request: self.servers.requests.get(&id).cloned(),
                 waiting: self.servers.waiting.get(&id).copied(),
+                upload: self.servers.uploads.get(&id).copied(),
             });
             changes.record_message(id, record);
         }

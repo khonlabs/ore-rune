@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use ore_core::{Address, Flags, Header, InlineImage, RemoteRef, single_line};
+use ore_core::{Address, DraftId, Flags, Header, InlineImage, RemoteRef, single_line};
 
 use crate::address;
 use crate::content_id;
@@ -110,6 +110,7 @@ impl<'a> ParsedMessage<'a> {
             references: summary.references,
             thread_hint: None,
             attachments: self.body.attachments.iter().map(stored_attachment).collect(),
+            draft_id: summary.draft_id.map(DraftId::new),
         }
     }
 

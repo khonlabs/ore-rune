@@ -10,7 +10,7 @@ use jiff::Timestamp;
 
 use crate::{
     Account, AccountId, Body, Draft, Mailbox, Message, MessageId, OutboxId, Progress, Queued, RemoteRef, Request,
-    ServerCopy, Stage, SyncScope,
+    ServerCopy, Stage, SyncScope, Upload,
 };
 
 /// Which records changed since the changes were last taken, and the bodies and files that came
@@ -59,11 +59,13 @@ pub(super) struct MessageRecord {
     pub request: Option<Request>,
     /// When it was last changed here beyond what its server has been asked, when it was.
     pub waiting: Option<Timestamp>,
+    /// Where uploading the draft it is filed as stands, while its server lacks the latest save.
+    pub upload: Option<Upload>,
 }
 
 /// The store's changes, each record as it last stood: an account with its mailboxes or an account
 /// gone, a message with the draft it is filed for, its copy on its server and what the server is
-/// yet to be asked of it, a message gone for good, a message in the outbox or gone from it, a body
+/// yet to be asked or sent of it, a message gone for good, a message in the outbox or gone from it, a body
 /// or a file that came, how far a scope of a server has been read or that it is read no more, a
 /// message to delete for good from a server or one deleted. An account gone has each of its
 /// messages, outbox messages, scopes and messages to delete gone among them too. Applying them in
@@ -127,6 +129,12 @@ impl Changes {
     /// among them and was.
     pub fn waiting(&self, message: MessageId) -> Option<Timestamp> {
         self.record(message)?.waiting
+    }
+
+    /// Where uploading the draft `message` is filed as stands, when it is among them and its
+    /// server lacks the draft's latest save.
+    pub fn upload(&self, message: MessageId) -> Option<&Upload> {
+        self.record(message)?.upload.as_ref()
     }
 
     /// Messages gone for good, with their bodies.

@@ -25,6 +25,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE outbox_file; DROP TABLE outbox;",
     "DROP TABLE sync_progress; DROP TABLE server_filed; DROP TABLE server_copy; ALTER TABLE mailbox DROP COLUMN remote;",
     "DROP TABLE doomed; DROP TABLE waiting; DROP TABLE request_mailbox; DROP TABLE request;",
+    "DROP TABLE upload;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -54,6 +55,7 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
         requests: changes.messages().filter_map(|m| Some((m.id, changes.request(m.id)?.clone()))).collect(),
         waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
         doomed: changes.doomed().map(|(account, reference, stage)| (account, reference.clone(), *stage)).collect(),
+        uploads: changes.messages().filter_map(|m| Some((m.id, *changes.upload(m.id)?))).collect(),
     }
 }
 
@@ -302,7 +304,7 @@ fn a_removed_account_leaves_nothing_behind() {
         ..Draft::start(DraftId::new(id), &Prefill::default(), account)
     };
     let (written, sent) = (draft("D-1"), draft("D-2"));
-    store.save_draft(written, None, fixture::DAY0).unwrap();
+    store.save_draft(written, None, fixture::stamp(fixture::DAY0)).unwrap();
     store.queue(sent, Stamp { date: fixture::DAY0, unique: 7 }, fixture::DAY0).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
@@ -432,7 +434,7 @@ pub(crate) const DRAFTS: MailboxId = MailboxId(4);
 #[test]
 fn a_draft_reads_back_as_it_was_written_files_and_all() {
     let (mut store, draft) = drafting(&[("plan.txt", b"plan"), ("map.txt", b"map")]);
-    let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
+    let id = store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
     let changes = store.take_changes();
     let mut db = Database::in_memory().unwrap();
     db.save(&changes).unwrap();
@@ -448,7 +450,7 @@ fn a_draft_reads_back_as_it_was_written_files_and_all() {
 fn a_draft_without_a_signature_ore_placed_reads_back_without_one() {
     let (mut store, mut draft) = drafting(&[]);
     draft.signature = None;
-    let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
+    let id = store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
@@ -457,13 +459,13 @@ fn a_draft_without_a_signature_ore_placed_reads_back_without_one() {
 #[test]
 fn a_draft_saved_again_keeps_only_the_files_it_still_has() {
     let (mut store, mut draft) = drafting(&[("plan.txt", b"plan"), ("map.txt", b"map")]);
-    let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
+    let id = store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
 
     draft.files.pop();
     draft.subject = "Re: Lunch on Friday".to_owned();
-    store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
+    store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
     db.save(&store.take_changes()).unwrap();
     assert_eq!(rows(&db, "file", id), 1);
     assert_eq!(written(&db, id, "1").as_deref(), Some(&b"plan"[..]));
@@ -473,7 +475,7 @@ fn a_draft_saved_again_keeps_only_the_files_it_still_has() {
 #[test]
 fn a_discarded_draft_leaves_nothing_behind() {
     let (mut store, draft) = drafting(&[("plan.txt", b"plan")]);
-    let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
+    let id = store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
     store.discard_draft(&draft.id, None, fixture::DAY0);
@@ -488,7 +490,7 @@ fn a_discarded_draft_leaves_nothing_behind() {
 #[test]
 fn a_draft_whose_files_are_missing_is_refused() {
     let (mut store, draft) = drafting(&[("plan.txt", b"plan")]);
-    let id = store.save_draft(draft, None, Timestamp::UNIX_EPOCH).unwrap();
+    let id = store.save_draft(draft, None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
     db.connection.execute("DELETE FROM file WHERE message = ?1", [id.0 as i64]).unwrap();
@@ -505,7 +507,7 @@ fn a_file_from_before_drafts_were_kept_takes_them_once_opened() {
 
     let mut db = Database::open(&path).unwrap();
     assert!(db.load().unwrap().drafts.is_empty());
-    let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
+    let id = store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
 }
@@ -533,6 +535,7 @@ pub(crate) fn header(name: &str, mailbox: &str) -> Header {
         references: Vec::new(),
         thread_hint: None,
         attachments: Vec::new(),
+        draft_id: None,
     }
 }
 

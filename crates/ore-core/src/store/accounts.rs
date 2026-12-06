@@ -11,7 +11,8 @@ use crate::{Account, AccountEdit, AccountId, MailStore, Mailbox, MailboxId, Mess
 pub struct PendingWork {
     /// Messages sent that haven't gone yet: held for Undo, on their way, or failed.
     pub unsent: usize,
-    /// Drafts written here, which Ore keeps on this computer only.
+    /// Drafts written here whose server doesn't have them as they were last saved, or which the
+    /// account keeps on this computer only.
     pub drafts: usize,
     /// Messages changed or deleted here whose server doesn't have it yet.
     pub changes: usize,
@@ -92,7 +93,7 @@ impl MailStore {
         let queued: Vec<OutboxId> =
             self.outbox.extract_if(.., |_, q| q.draft.account == id).map(|(id, _)| id).collect();
         self.drafts.retain(|_, draft| draft.account != id);
-        let (scopes, doomed) = self.servers.forget_account(id);
+        let (scopes, doomed) = self.servers.forget_account(id, &messages);
         self.index.forget(id, &mailboxes);
         self.threads.forget(id);
         self.mailboxes.retain(|m| m.account != id);
@@ -118,7 +119,11 @@ impl MailStore {
     pub fn pending_work(&self, id: AccountId) -> PendingWork {
         PendingWork {
             unsent: self.outbox.values().filter(|queued| queued.draft.account == id).count(),
-            drafts: self.drafts.values().filter(|draft| draft.account == id).count(),
+            drafts: self
+                .drafts
+                .iter()
+                .filter(|(message, draft)| draft.account == id && self.is_here_alone(**message))
+                .count(),
             changes: self.unsent_changes(id),
         }
     }

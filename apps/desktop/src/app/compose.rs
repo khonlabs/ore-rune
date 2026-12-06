@@ -18,7 +18,7 @@ use rune::Tx;
 
 use super::disk::FileWanted;
 use super::wake::Wake;
-use super::{MailEvent, random_bytes};
+use super::{MailEvent, random_bytes, stamp};
 use crate::App;
 
 /// Files read for a composer: those that could be, and the names of those that couldn't.
@@ -164,7 +164,7 @@ impl App {
     /// Keeps `draft` in its account's Drafts as it stands, in place of `taken_from`, the draft
     /// written elsewhere it was taken up from.
     pub(crate) fn save_draft(&mut self, draft: Draft, taken_from: Option<MessageId>) {
-        if let Err(err) = self.store.save_draft(draft, taken_from, format::now()) {
+        if let Err(err) = self.store.save_draft(draft, taken_from, stamp(format::now())) {
             self.tell(format!("Couldn’t keep your draft: {err}."));
         }
     }

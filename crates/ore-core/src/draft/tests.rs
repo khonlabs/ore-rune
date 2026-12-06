@@ -221,6 +221,24 @@ fn it_is_not_sent_to_what_names_no_address_or_to_no_one() {
 }
 
 #[test]
+fn unfinished_it_is_filed_in_drafts_to_what_its_fields_name_so_far() {
+    let mut draft = Draft::start(id(), &reply(), &home());
+    draft.cc = "Carol".to_owned();
+    draft.bcc = "anan@example.org, dave@".to_owned();
+    assert!(draft.outgoing(&home()).is_err());
+
+    let filed = draft.filed(&home());
+    assert_eq!(filed.to, [Address::new("Ploy Srisuk", "ploy@example.com")]);
+    assert_eq!(filed.cc, [], "a name alone names no address");
+    let bcc = [Address::email("anan@example.org"), Address::email("dave@")];
+    assert_eq!(filed.bcc, bcc, "Bcc and all, finished or not: whoever finishes it has no envelope");
+    assert_eq!(filed.draft, Some(id()));
+    assert_eq!((filed.from, filed.text), (home().sender(&draft.from), draft.text.clone()));
+    draft.to = String::new();
+    assert_eq!(draft.filed(&home()).to, [], "to no one yet");
+}
+
+#[test]
 fn a_draft_taken_up_from_elsewhere_goes_on_as_it_was_filed() {
     let store = crate::fixture::demo();
     let filed = store.messages_in(crate::Scope::Mailbox(crate::fixture::PERSONAL_DRAFTS))[0];

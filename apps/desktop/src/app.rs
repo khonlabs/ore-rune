@@ -23,7 +23,9 @@ use std::sync::Arc;
 use ore_core::document::{Destination, Href};
 use ore_core::search::BodyHits;
 use ore_core::selection::{self, Effect, Event};
-use ore_core::{Action, MailIntent, MailStore, MessageId, Platform, Scope, Selection, StoreError, Undo, fixture};
+use ore_core::{
+    Action, MailIntent, MailStore, MessageId, Platform, Scope, Selection, Stamp, StoreError, Timestamp, Undo, fixture,
+};
 use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
 use ore_feature_outbox::Outbox;
@@ -673,6 +675,12 @@ fn random_bytes() -> [u8; 16] {
     #[expect(clippy::expect_used, reason = "every platform Ore runs on gives random bytes")]
     getrandom::fill(&mut bytes).expect("the system gives random bytes");
     bytes
+}
+
+/// What makes mail written at `date` its own wherever it is copied: that date, which its Date
+/// header says, and a random number its Message-ID and MIME boundaries are made of.
+fn stamp(date: Timestamp) -> Stamp {
+    Stamp { date, unique: u128::from_le_bytes(random_bytes()) }
 }
 
 /// Whether this run asks for the demo: `--demo`, in a debug build.

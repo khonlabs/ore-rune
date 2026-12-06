@@ -662,5 +662,6 @@ pub(super) fn saved(changes: &Changes) -> Saved {
         requests: changes.messages().filter_map(|m| Some((m.id, changes.request(m.id)?.clone()))).collect(),
         waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
         doomed: changes.doomed().map(|(account, reference, stage)| (account, reference.clone(), *stage)).collect(),
+        uploads: changes.messages().filter_map(|m| Some((m.id, *changes.upload(m.id)?))).collect(),
     }
 }

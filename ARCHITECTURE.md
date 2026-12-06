@@ -79,7 +79,8 @@ ore-rune/
 │   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), compose (Reply/Reply All/Forward → Prefill), Draft,
 │   │                       outbox (`Phase` + `step`), OutgoingMessage, remote (ชื่อบน server, scope, cursor,
 │   │                       ChangeSet ที่ store apply), change (`Change`: สิ่งที่การเปลี่ยนทำกับ flag และที่ file),
-│   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), sync (state machine ของ
+│   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), upload (draft ที่กำลังไป
+│   │                       server: `Upload`, `DraftSave`, `SaveOutcome`), sync (state machine ของ
 │   │                       การ sync ต่อ account: pass, หยุดพัก, `ServerError`), filename (ชื่อไฟล์ที่ปลอดภัย
 │   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), Platform, fixture
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
@@ -242,6 +243,11 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     หาผ่าน index ของ conversation ไม่ไล่ทุกฉบับ) — ฉบับที่นี่ออก (body และไฟล์ไปด้วย) สำเนาของ server เข้าแทนด้วย `MessageId` ใหม่
     เพราะ body ของ id หนึ่งไม่เคยเปลี่ยน (reader และ disk ถือตามนั้น); นับใน `inserted` จึงดึง body จาก server ล่วงหน้า. draft ของ
     Ore ไม่มี Message-ID จึงไม่ถูกแทน; เมลที่มีชื่อบน server แล้วไม่ถูกแทนด้วยชื่ออื่น (ส่งถึงตัวเอง = สองฉบับ)
+  - สำเนาของ draft ที่เขียนที่นี่ (`Header::draft_id` จาก `X-Ore-Draft-ID`) — ชื่อใหม่ใน Drafts ที่ draft id ตรงกับ draft ของ
+    account นี้: draft ที่ยังไม่มีสำเนา → เป็นสำเนาของมัน (upload ที่ไม่รู้ผลแต่ server เก็บไว้); มีสำเนาอยู่แล้ว → สำเนาหลง
+    จาก upload ที่ไม่รู้ผล ถูก `doom` จาก server; ที่ mailbox อื่น (draft ที่ถูกทิ้งลง Trash ที่อื่น) เป็นเมลธรรมดา. ระหว่าง upload
+    draft ที่นี่ชนะ: ชื่อที่รู้จักมาอีกครั้งยังเป็นของ draft (แสดงแค่ flag และที่ file), สำเนาหาย → ลืมแค่สำเนา (upload ใหม่),
+    `reset` → ลืมสำเนาของ draft ทุกอันแต่ draft อยู่; ไม่มี upload ค้าง สำเนาหาย = draft ถูกลบที่อื่น → ออกจากที่นี่ด้วย
   - mailbox ที่เนื้อหาตามส่วนที่เหลือ (Starred, All Mail) ใน header ถูกข้าม — flag บอกว่า Flagged มีอะไร
   - `flags`/`placements` ของชื่อที่ไม่อยู่ที่นี่ข้ามไป (มาทั้งฉบับทีหลัง); `vanished` ชนะทุก field
   - cursor `None` = คงเดิม; `reached_end` พบแล้วพบตลอดจน reset
@@ -276,8 +282,9 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   server ใต้ชื่อนั้นมาก่อนแล้ว ฉบับนั้นยืนแทนและฉบับที่มาซ้ำออก) | `Later` → ลองใหม่ทีหลัง (15 s เท่าตัวถึง 1 ชม.
   เหมือน outbox, `retry::wait_after`) | `Refused` → ทิ้ง. คำตอบของสิ่งที่เมลไม่ได้ขออยู่แล้ว (ลบ, แทนที่, try อื่น) ไม่ทำอะไร
 - **`Stage`** state machine (`request::step`): `Due { at, tries }` ⇄ `Asked { since, tries }` ด้วย `Tick`, `Later`, `Hurry`
-  (`hurry(account, now)` ตอนทางไป server เปิดอีกครั้ง); เปิด Ore ใหม่ `Asked` → `Due` ทันทีเป็น retry (`tries > 1` บอก provider
-  ให้ตรวจก่อนทำซ้ำในที่ที่ทำสองครั้งไม่เท่ากับครั้งเดียว)
+  (`hurry(account, now)` ตอนทางไป server เปิดอีกครั้ง), `Again(now)` (เปลี่ยนอีกครั้งระหว่างรอ: `Due` ที่ถึงก่อน `now + HOLD`
+  เลื่อนไปที่นั่น — save ติด ๆ กันจึงไปครั้งเดียว; `Asked` ไม่เปลี่ยน); เปิด Ore ใหม่ `Asked` → `Due` ทันทีเป็น retry (`tries > 1`
+  บอก provider ให้ตรวจก่อนทำซ้ำในที่ที่ทำสองครั้งไม่เท่ากับครั้งเดียว)
 - **ลบถาวร** — เมลออกทันที ชื่อบน server เข้า `doomed` (account + ชื่อ) จน server ลบ: upsert ของชื่อนั้นถูกข้าม (ไม่กลับมา
   ระหว่างรอ), `vanished` = ไม่ต้องลบแล้ว, ย้ายที่ได้ชื่อใหม่ระหว่างนั้น → ลบด้วยชื่อใหม่, ปฏิเสธ → coordinator อ่านเมลนั้น
   จาก server ใหม่
@@ -309,35 +316,41 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `Updated(at)`, `Failed(why)` (pass ล้ม หรือข้าม scope ไป), `Paused { why, until }`, `SignedOut`
 - **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),
   `sync(scope, state)` → change set เดียว + `more`, `perform(call)` → ชื่อใหม่, `refetch(refs)`, `source(ref)` → เมลทั้งฉบับ
-  (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`)
+  (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, source)` → เก็บ draft
+  ใน Drafts ด้วย flag ของมัน แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้ามไป) คืนชื่อใหม่ (IMAP APPEND + ลบ, Gmail drafts)
 - **`Transport`** — สิ่งที่ส่งเมลของ account ผ่าน server (SMTP ข้าง IMAP, API ของ Gmail/Microsoft), blocking บน worker ส่งเมล:
   `send(&Built)`; server รับแล้ว account ต้องมีสำเนาใน Sent (มี Bcc) ให้ sync ถัดไปเจอ — server เก็บเอง (Gmail, Microsoft, demo)
   หรือ transport file เอง. `SendError`: `TurnedBack(ServerError)` (ไม่ได้ไป) / `Uncertain` (server รับแล้วคำตอบไม่มา) →
   `failure()`: `stops_all` → `Failure::Later`, `Refused`/`Garbled` → `Refused`, `Uncertain` → `Uncertain`; `wants_sign_in()`
   เมื่อ server ไม่รับ credentials (หรือไม่มี)
-- **`run(session, Job) -> Done`** — `List` → `Listing { mailboxes, scopes }`; `Perform(calls)` ส่งทีละ call จนเจอความล้มเหลว
-  ที่หยุดทุกอย่าง (ที่เหลือเป็น `Later` โดยไม่ได้ลอง); การลบที่ถูกปฏิเสธถูกอ่านกลับ (`ReadBack`: refetch + mailbox ตอนนี้ ให้รู้จัก
-  ที่ที่มัน file) — อ่านกลับไม่ได้ → `Later` (ขอลบใหม่ ถูกปฏิเสธอีก แล้วค่อยอ่านกลับ) เมลจึงไม่หายจากที่นี่เงียบ ๆ
+- **`run(session, Job) -> Done`** — `List` → `Listing { mailboxes, scopes }`; `Perform { calls, saves }` ส่งทีละ call แล้ว
+  upload ทีละ draft (สร้าง bytes บน worker: `build(copy, Purpose::Draft, stamp)`) จนเจอความล้มเหลวที่หยุดทุกอย่าง (ที่เหลือ
+  เป็น `Later` โดยไม่ได้ลอง); draft ได้ `SaveReply`: `Saved(ชื่อ)` | `Later` | `Refused(why)`; การลบที่ถูกปฏิเสธถูกอ่านกลับ
+  (`ReadBack`: refetch + mailbox ตอนนี้ ให้รู้จักที่ที่มัน file) — อ่านกลับไม่ได้ → `Later` (ขอลบใหม่ ถูกปฏิเสธอีก แล้วค่อย
+  อ่านกลับ) เมลจึงไม่หายจากที่นี่เงียบ ๆ
 - **`Syncing`** — `wake(store, now)` (request ที่ถึงเวลา แล้ว `Tick`), `handle` (ทำสิ่งที่ step ขอจาก store: `hurry`,
-  `claim` — ว่างก็ `Performed` ทันที, `sync_state`), `finished(store, done, now) -> Turn` (เอาผลเข้า store: `replace_mailboxes`,
-  `apply_changes` — `UnknownRemoteMailbox` คือ `Unlisted`, `answer`; สิ่งที่ store ไม่รับเป็น `Garbled`; request ที่ถึงเวลาระหว่าง
-  job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่) + `refused` (สิ่งที่ server ปฏิเสธพร้อมเหตุผล);
+  `claim` + `claim_saves` — ว่างทั้งคู่ก็ `Performed` ทันที, `sync_state`), `finished(store, done, now) -> Turn` (เอาผลเข้า store:
+  `replace_mailboxes`, `apply_changes` — `UnknownRemoteMailbox` คือ `Unlisted`, `answer`, `answer_save`; สิ่งที่ store ไม่รับเป็น
+  `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่) + `refused` (call ที่
+  server ปฏิเสธพร้อมเหตุผล) + `unsaved` (draft ที่ server ไม่ยอมเก็บพร้อมเหตุผล);
   `next_wake(store)` เวลาที่ต้องปลุก (request ที่ถึงเวลานับเฉพาะเมื่อ state สนใจ: `heeds_due`)
 - **`demo::DemoServer`** — mail server ใน memory: อ่านเป็น scope เดียว (ทั้ง account), ทุกการเปลี่ยนได้ version ถัดไป,
   cursor = version ที่อ่านถึง; ส่งเมลที่เปลี่ยนหลัง cursor ทีละ batch (เปลี่ยนก่อนมาก่อน), `vanished` จาก `known` เมื่ออ่านถึงท้าย,
   cursor ที่ server ไม่เคยให้ → reset. เก็บเมลทั้งฉบับ: header + source. handle เดียวกันเปลี่ยน server แบบที่อุปกรณ์อื่นทำ
   (`put` / `put_whole` พร้อม source, `change`, `delete`, `list`), `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอ
-  ความล้มเหลว), `calls`. `transport()` ส่งผ่าน server: file สำเนาใน Sent (`adding_bcc`, อ่านแล้ว, เวลาจาก Date, ชื่อ `sent-<version>`
+  ความล้มเหลว), `calls`. `transport()` ส่งผ่าน server: file สำเนาใน Sent (`adding_bcc`, อ่านแล้ว, เวลาจาก Date, ชื่อ `filed-<version>`
   ที่ไม่เคยมีใคร) และเมลที่ส่งถึงตัวเอง (`receiving_at(address)`) เข้า Inbox อีกฉบับ (ไม่มี Bcc, ยังไม่อ่าน); ไม่มี Sent หรือ
-  ไม่มี Date → `Refused`; ไม่เคยทิ้งเมลไว้ในความไม่แน่นอน
+  ไม่มี Date → `Refused`; ไม่เคยทิ้งเมลไว้ในความไม่แน่นอน. `save_draft` file draft แบบเดียวกัน (เวลาที่ save) แล้วลบสำเนาที่มัน
+  แทน; mailbox ที่ไม่ list → `Refused`
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่
   ต่อจนเมลแรก (`None` = ยังส่งจาก account แบบนั้นไม่ได้); `Providers` ตาม `Account::provider` — ตอนนี้ไปถึงแค่ demo; ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
   `Syncing` + worker ของมันเอง บน `rune::task::serve`, account ที่ถูกลบปล่อย channel → worker จบหลัง job ที่ทำอยู่) แล้วรับ `Done`
   เข้า `finished` ส่ง job ถัดไป และ `wake` ตามนาฬิกา; ปลุกหน้าต่างครั้งเดียวที่ `next_wake` ที่เร็วสุด
   - Get Mail (⇧⌘N, เมนู Mailbox) → `Refresh` ทุก account; เครื่องตื่นจาก sleep (`on_power`) → `Reconnect`
-  - สิ่งที่ server ปฏิเสธ → notice หนึ่งอันต่อ account ("… refused your change to a message, so it’s undone. …");
-    หยุดพักเงียบ ๆ (สถานะของ account บอกเอง)
+  - สิ่งที่ server ปฏิเสธ → notice ต่อ account (`Refused::told`): call ("… refused your change to a message, so it’s undone. …")
+    และ draft ("… refused to keep your draft “…”, so it’s saved on this computer only. …"); หยุดพักเงียบ ๆ (สถานะของ account
+    บอกเอง)
   - worker ที่หยุดเอง (panic = bug ของ Ore) ปลุกหน้าต่างตอนจบ (`Waking` drop หลัง channel) → บอกผู้ใช้, account อยู่ใน
     `stopped` จน Get Mail เริ่มใหม่; job ที่ส่งไม่ถึง worker → `Job::failed` (call ที่ claim ไว้กลับเป็น `Later`)
   - `is_settled` รอจนไม่มี account ไหนอยู่ระหว่าง pass หรือมีเมลกำลังดาวน์โหลด
@@ -392,6 +405,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - สิ่งที่ขอ server (V7, `ore_store::requests`): `request` + `request_mailbox` (`in`/`out`), `waiting` (เวลาที่เปลี่ยนล่าสุด),
     `doomed` (account + ชื่อ); ทั้งหมดห้อยกับ `server_copy` หรือ account จึงหายตามกัน; `Changes::request(id)` /
     `waiting(id)` มากับเมลนั้น, `doomed()` / `undoomed()`
+  - draft ที่กำลังไป server (V8): `upload` (save ล่าสุด: `stamp` + ที่ upload อยู่) ห้อยกับ `draft` จึงหายตามกัน;
+    `Changes::upload(id)` มากับเมลนั้น; โหลดกลับ `Asked` → `Due` ทันที (ไม่รู้ว่า server เก็บไว้หรือยัง: sync หาด้วย draft id)
   - account ที่ถูกลบ: `Changes::removed_accounts()` → `DELETE FROM account` แถวเดียว ที่เหลือ (aliases, mailbox, เมล,
     outbox และทุกอย่างที่ห้อยกับมัน) ตามไปด้วย `ON DELETE CASCADE`; เมลของมันอยู่ในเมลที่ลบด้วย จึงออกจาก search ตามทางปกติ
 - **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Empty → Save → Body
@@ -555,8 +570,16 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   conversation แบบเมลทั่วไป) แล้วเก็บ `Draft` ไว้ข้างเมลนั้น; save ครั้งถัดไป file ใหม่ใต้ `MessageId` เดิม (flag ยังอยู่); draft
   ที่ take up มา save ครั้งแรกแทนที่เมลต้นทาง — คนเขียนต่อเมลฉบับเดียว ไม่มีสำเนา; ไฟล์ที่ยังเป็น bytes เดิม (`Arc::ptr_eq`)
   ไม่เขียนซ้ำ; `discard_draft(id, taken_from, now)` ลบเมลที่ draft file ไว้ (หรือเมลต้นทางเมื่อยังไม่เคย save)
-  - draft ที่ไป (ทิ้ง, ส่ง — `queue` ใช้เวลาใน `Stamp`, หรือ draft ที่เขียนที่อื่นที่ take up มาแล้ว save ที่นี่) ถูกลบจาก server
-    ด้วยเมื่อ sync อยู่ (`doom` เหมือนลบถาวร) — ไม่กลับมาใน sync ถัดไป
+  - `save_draft(draft, taken_from, stamp)` — `Stamp` (เวลา + Message-ID) ของ save นั้นมาจาก app (`app::stamp`, unique สุ่ม)
+  - draft ที่ไป (ทิ้ง, ส่ง — `queue` ใช้เวลาใน `Stamp`, หรือ draft ที่เขียนที่อื่นที่ take up มาแล้วย้ายไป account อื่น) ถูกลบจาก
+    server ด้วยเมื่อ sync อยู่ (`doom` เหมือนลบถาวร) — ไม่กลับมาใน sync ถัดไป
+  - **upload (`store/uploads.rs`)** — account ที่เก็บ draft บน server (Drafts มีชื่อบน server): ทุก save มี `Upload { stamp, stage }`
+    รอ `HOLD` หลัง save ล่าสุด (`Again`) แล้ว `claim_saves(account, now)` แจก `DraftSave { copy: Draft::filed(account), stamp,
+    mailbox, flags, replacing: สำเนาเดิม, tries }` ทีละ draft ครั้งเดียวจน `answer_save`: `Saved(ชื่อ)` → สำเนาใหม่เป็นของ draft
+    (save ใหม่ระหว่างทาง → upload อีกครั้ง; draft ที่ไปแล้วระหว่างทาง → สำเนาใหม่ถูก doom), `Later` → ลองใหม่ทีหลัง, `Refused`
+    → draft อยู่ที่นี่ตามเดิม upload ใหม่เมื่อ save ครั้งถัดไป. draft ที่ take up จาก server แล้ว save ที่นี่แทนสำเนานั้นบน server
+  - ระหว่าง upload: flag ที่เปลี่ยนรอไปพร้อม upload (`releasable` ไม่ปล่อย), `requests_due` / `hurry` นับ upload ด้วย,
+    `pending_work.drafts` นับ draft ที่ server ยังไม่มี save ล่าสุด (หรือ account ไม่เก็บบน server)
 - **`Dock`** — composer ทั้งหมดของหน้าต่าง เกาะมุมล่างด้านท้าย: `Shown` = `Minimized` | `Corner(id)` | `FullSize(id)` (ขยายได้
   ทีละอัน ที่เหลือย่อเหลือ title bar เรียงเก่าไปใหม่); `Opened` = `New` | `Answer(message, Answer)` | `Edit(message)` — ขอคำตอบ
   หรือ draft เดิมซ้ำคือดึง composer เดิมขึ้นมา; `Stage` = `Preparing` | `Writing`
@@ -692,7 +715,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   ข้อมูลเดิมของ alias ที่ยังอยู่, คืน `Err` พร้อมรายการที่ไม่ใช่ address ตามที่พิมพ์
 - **`MailStore`** — `edit_account` (จด journal เมื่อเปลี่ยน), `move_account(id, position)` (จด account ทุกตัวที่ย้ายที่,
   เรียง mailbox ใหม่ตามลำดับ account), `remove_account` (เอาเมล, draft, outbox, index, threads และ mailbox ของมันออก;
-  journal จดเป็น `None` = ลบ พร้อมเมลและ outbox ทุกอัน), `pending_work(id)` = สิ่งที่มีแค่ในเครื่องนี้ (`unsent`, `drafts`)
+  journal จดเป็น `None` = ลบ พร้อมเมลและ outbox ทุกอัน), `pending_work(id)` = สิ่งที่มีแค่ในเครื่องนี้ (`unsent`, `drafts` ที่
+  server ยังไม่มีอย่างที่ save ล่าสุด, `changes`)
 - **Settings › Accounts** — `Accounts { view: List | Account(Editor), sorting }`: รายการเป็น rune-kit `SortableList`
   (ลากที่ grip — ส่วนที่เหลือของแถวกดเปิดหน้า account, ⌥↑/⌥↓ บนแถวที่ focus) → `SettingsHost::move_account`;
   หน้า account มี `TextEdit` ของแต่ละช่องที่ส่ง `edit_account` ทุกครั้งที่พิมพ์ (ชื่อ trim, signature ตามที่พิมพ์), aliases ส่งเมื่อ
@@ -762,7 +786,7 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 - `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ, ผลค้นหาและ excerpt มาครบ)
 
 **sync:** `App::poll_sync` → `Syncing::wake` / `finished` บน UI thread (store) → `Job` → worker ของ account
-(`ore_sync::run` ผ่าน `Session`) → `Done` + wake → `finished` (`apply_changes`, `answer`) → `take_changes` (เมลกับ cursor ใน
+(`ore_sync::run` ผ่าน `Session`) → `Done` + wake → `finished` (`apply_changes`, `answer`, `answer_save`) → `take_changes` (เมลกับ cursor ใน
 transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pass, request หรือการหยุดพักถึงเวลา. session ต่อ server ใน worker เท่านั้น
 **body จาก server:** reader แสดง → disk ไม่มี (`Done::Body(_, Ok(None))`) → `body_missing` → `Downloads::want` → worker
 (`Session::source` + `ParsedMessage::content`) → wake → `poll_sync` (`set_body`/`set_file` → `take_changes` → disk) →

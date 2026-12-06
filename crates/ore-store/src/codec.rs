@@ -27,6 +27,17 @@ pub(crate) fn timestamp(micros: i64) -> Result<Timestamp, Error> {
     Timestamp::from_microsecond(micros).map_err(|err| Error::Corrupt(format!("a date out of range: {err}")))
 }
 
+/// The number a stamp's Message-ID and boundaries are made from, as 32 hex digits.
+pub(crate) fn unique_hex(unique: u128) -> String {
+    format!("{unique:032x}")
+}
+
+/// The number [`unique_hex`] wrote, read back.
+pub(crate) fn unique(hex: &str) -> Result<u128, Error> {
+    let read = (hex.len() == 32).then(|| u128::from_str_radix(hex, 16).ok()).flatten();
+    read.ok_or_else(|| Error::Corrupt(format!("a message stamp “{hex}”")))
+}
+
 /// A message's flags read back, refusing bits no Ore sets.
 pub(crate) fn flags(bits: u8) -> Result<Flags, Error> {
     let flags = Flags::from_bits(bits);

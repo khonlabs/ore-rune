@@ -1,7 +1,8 @@
 //! The work an account's worker does for its syncing: one [`Job`] at a time through the account's
 //! session ([`run`]), what came of it handed back as [`Done`] for the store.
 
-use ore_core::{Call, ChangeSet, RemoteMailbox, RemoteRef, ServerError, SyncScope, SyncState, Work};
+use ore_core::{Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, ServerError, SyncScope, SyncState, Work};
+use ore_mime::builder::{Purpose, build};
 
 use crate::{Session, Synced};
 
@@ -10,8 +11,8 @@ use crate::{Session, Synced};
 pub enum Job {
     /// List the mailboxes, and the scopes the server is read by.
     List,
-    /// Hand these calls over, as the store claimed them.
-    Perform(Vec<Call>),
+    /// Hand these calls over, then upload these drafts, as the store claimed them.
+    Perform { calls: Vec<Call>, saves: Vec<DraftSave> },
     /// Read what changed in `scope` since `state`.
     Sync { scope: SyncScope, state: SyncState },
 }
@@ -31,12 +32,15 @@ pub struct Listing {
     pub scopes: Vec<SyncScope>,
 }
 
-/// How the server answered the calls handed over.
+/// How the server answered the calls and the drafts handed over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Performed {
     /// Every call, answered, in the order they were handed over.
     pub answers: Vec<Answer>,
-    /// What stopped the calls short: those after it weren't tried, and wait for a later try.
+    /// Every draft, answered, in the order they were handed over.
+    pub saves: Vec<SaveAnswer>,
+    /// What stopped the job short: the calls and drafts after it weren't tried, and wait for a
+    /// later try.
     pub failure: Option<ServerError>,
 }
 
@@ -59,6 +63,24 @@ pub enum Reply {
     Refused { why: ServerError, read_back: Option<ReadBack> },
 }
 
+/// One draft, and how the server answered its upload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaveAnswer {
+    pub save: DraftSave,
+    pub reply: SaveReply,
+}
+
+/// How the server answered a draft's upload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveReply {
+    /// Kept under this name, in place of the copy it replaced.
+    Saved(RemoteRef),
+    /// Not kept, for a reason that passes: uploaded again later.
+    Later,
+    /// Refused for good, for this reason: the draft stays here as it is.
+    Refused(ServerError),
+}
+
 /// Messages read back from the server, with its mailboxes as they are now, so wherever it files
 /// them is known.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,13 +90,14 @@ pub struct ReadBack {
 }
 
 impl Job {
-    /// What came of this job when no worker could do it, for `error`: the calls it hands over are
-    /// asked again later.
+    /// What came of this job when no worker could do it, for `error`: the calls and drafts it
+    /// hands over are tried again later.
     pub fn failed(self, error: ServerError) -> Done {
         match self {
             Self::List => Done::Listed(Err(error)),
-            Self::Perform(calls) => Done::Performed(Performed {
+            Self::Perform { calls, saves } => Done::Performed(Performed {
                 answers: calls.into_iter().map(|call| Answer { call, reply: Reply::Later }).collect(),
+                saves: saves.into_iter().map(|save| SaveAnswer { save, reply: SaveReply::Later }).collect(),
                 failure: Some(error),
             }),
             Self::Sync { .. } => Done::Synced(Err(error)),
@@ -88,26 +111,56 @@ pub fn run(session: &mut dyn Session, job: Job) -> Done {
         Job::List => {
             Done::Listed(session.mailboxes().map(|mailboxes| Listing { scopes: session.scopes(&mailboxes), mailboxes }))
         }
-        Job::Perform(calls) => Done::Performed(perform(session, calls)),
+        Job::Perform { calls, saves } => Done::Performed(perform(session, calls, saves)),
         Job::Sync { scope, state } => Done::Synced(session.sync(&scope, &state)),
     }
 }
 
-/// Hands `calls` over in turn, until one meets a failure that stops everything.
-fn perform(session: &mut dyn Session, calls: Vec<Call>) -> Performed {
-    let mut answers = Vec::with_capacity(calls.len());
+/// Hands `calls` over in turn, then uploads `saves`, until one meets a failure that stops
+/// everything.
+fn perform(session: &mut dyn Session, calls: Vec<Call>, saves: Vec<DraftSave>) -> Performed {
     let mut failure = None;
-    for call in calls {
-        let reply = match failure {
-            Some(_) => Reply::Later,
-            None => reply(session, &call).unwrap_or_else(|error| {
-                failure = Some(error);
-                Reply::Later
-            }),
-        };
-        answers.push(Answer { call, reply });
+    let answers = in_turn(calls, &mut failure, || Reply::Later, |call| reply(session, call));
+    let saves = in_turn(saves, &mut failure, || SaveReply::Later, |save| save_reply(session, save));
+    Performed {
+        answers: answers.into_iter().map(|(call, reply)| Answer { call, reply }).collect(),
+        saves: saves.into_iter().map(|(save, reply)| SaveAnswer { save, reply }).collect(),
+        failure,
     }
-    Performed { answers, failure }
+}
+
+/// Each of `items` with how `answer` went for it, tried in turn until a failure that stops
+/// everything, kept in `failure`: each from it on is answered `later`, the rest untried.
+fn in_turn<T, R>(
+    items: Vec<T>,
+    failure: &mut Option<ServerError>,
+    later: impl Fn() -> R,
+    mut answer: impl FnMut(&T) -> Result<R, ServerError>,
+) -> Vec<(T, R)> {
+    let mut answered = Vec::with_capacity(items.len());
+    for item in items {
+        let reply = if failure.is_some() {
+            later()
+        } else {
+            answer(&item).unwrap_or_else(|error| {
+                *failure = Some(error);
+                later()
+            })
+        };
+        answered.push((item, reply));
+    }
+    answered
+}
+
+/// How the server answers the upload of `save`, built here as its copy; a failure only when it
+/// stops everything.
+fn save_reply(session: &mut dyn Session, save: &DraftSave) -> Result<SaveReply, ServerError> {
+    let source = build(&save.copy, Purpose::Draft, save.stamp).bytes;
+    match session.save_draft(save, &source) {
+        Ok(reference) => Ok(SaveReply::Saved(reference)),
+        Err(error) if error.stops_all() => Err(error),
+        Err(why) => Ok(SaveReply::Refused(why)),
+    }
 }
 
 /// How the server answers `call`; a failure only when it stops everything.

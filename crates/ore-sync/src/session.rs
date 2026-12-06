@@ -2,7 +2,7 @@
 //! Graph, the demo server) gives a [`Session`] that speaks its own protocol and answers in the
 //! store's terms: the server's names for its mailboxes and messages, and change sets.
 
-use ore_core::{Call, ChangeSet, RemoteMailbox, RemoteRef, ServerError, SyncScope, SyncState};
+use ore_core::{Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, ServerError, SyncScope, SyncState};
 
 /// A connection to one account's server, which the account's worker holds. Each call blocks until
 /// the server answers or gives up, so a session is only ever used on its worker, one call at a
@@ -30,6 +30,12 @@ pub trait Session: Send {
     /// first try may have been done already: where doing it twice isn't the same as once, the
     /// session checks first.
     fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError>;
+
+    /// Keeps `source`, the draft `save` uploads as RFC 5322 source, in the server's Drafts
+    /// (`save.mailbox`) flagged `save.flags`, then deletes the copy it replaces (`save.replacing`),
+    /// passing over one the server no longer has. The name it keeps the new copy under. A save past
+    /// its first try may have left a copy already: sync finds it by the draft's id.
+    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError>;
 
     /// The messages the server calls by `references`, read again whatever Ore holds of them: a
     /// change set with each one the server has as an upsert, and each one it hasn't as vanished.

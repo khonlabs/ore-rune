@@ -66,7 +66,7 @@ impl ComposerHost for Host {
 
     fn save_draft(&mut self, draft: Draft, taken_from: Option<MessageId>) {
         self.saves += 1;
-        self.store.save_draft(draft, taken_from, fixture::DAY0).unwrap();
+        self.store.save_draft(draft, taken_from, fixture::stamp(fixture::DAY0)).unwrap();
     }
 
     fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {

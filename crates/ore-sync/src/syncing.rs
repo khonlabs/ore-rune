@@ -3,9 +3,11 @@
 //! result does to the store before the state machine hears how it went.
 
 use ore_core::sync::{Effect, Event, State, step};
-use ore_core::{AccountId, Call, MailStore, MessageId, Outcome, ServerError, StoreError, Timestamp};
+use ore_core::{
+    AccountId, Call, DraftSave, MailStore, MessageId, Outcome, SaveOutcome, ServerError, StoreError, Timestamp,
+};
 
-use crate::{Answer, Done, Job, Performed, ReadBack, Reply};
+use crate::{Answer, Done, Job, Performed, ReadBack, Reply, SaveAnswer, SaveReply};
 
 /// One account's syncing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +25,8 @@ pub struct Turn {
     pub inserted: Vec<MessageId>,
     /// What the server refused, each call with why: what it changed here is undone.
     pub refused: Vec<(Call, ServerError)>,
+    /// The drafts the server refused to keep, each with why: they stay here as saved.
+    pub unsaved: Vec<(DraftSave, ServerError)>,
 }
 
 impl Syncing {
@@ -74,8 +78,9 @@ impl Syncing {
                 }
                 Effect::Perform => {
                     let calls = store.claim(self.account, now);
-                    if !calls.is_empty() {
-                        return Some(Job::Perform(calls));
+                    let saves = store.claim_saves(self.account, now);
+                    if !calls.is_empty() || !saves.is_empty() {
+                        return Some(Job::Perform { calls, saves });
                     }
                     // Nothing came due after all: done at once.
                     event = Event::Performed;
@@ -117,7 +122,7 @@ impl Syncing {
         turn
     }
 
-    /// Takes the server's answers to the calls handed over: how the job went.
+    /// Takes the server's answers to the calls and drafts handed over: how the job went.
     fn take_answers(&self, store: &mut MailStore, performed: Performed, turn: &mut Turn, now: Timestamp) -> Event {
         let mut failure = performed.failure;
         for Answer { call, reply } in performed.answers {
@@ -132,6 +137,16 @@ impl Syncing {
                         failure.get_or_insert(not_taken(error));
                     }
                     turn.refused.push((call, why));
+                }
+            }
+        }
+        for SaveAnswer { save, reply } in performed.saves {
+            match reply {
+                SaveReply::Saved(reference) => store.answer_save(&save, SaveOutcome::Saved(reference), now),
+                SaveReply::Later => store.answer_save(&save, SaveOutcome::Later, now),
+                SaveReply::Refused(why) => {
+                    store.answer_save(&save, SaveOutcome::Refused, now);
+                    turn.unsaved.push((save, why));
                 }
             }
         }

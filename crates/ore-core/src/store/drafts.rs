@@ -7,8 +7,10 @@
 //! draft kept beside it. The composer takes one up as a draft of its own, and that draft's first
 //! save files it in the message's place: the person goes on with the one message, never a copy.
 //!
-//! A draft that goes (discarded, sent, or taken up from elsewhere and saved here) goes from its
-//! server too, when it is synced, as a message deleted for good does.
+//! In an account that keeps its drafts on a server, each save is uploaded there in place of the
+//! copy the server had ([`uploads`](super::uploads)), so a draft taken up from elsewhere replaces
+//! the server's copy too. A draft that goes (discarded or sent) goes from its server, as a message
+//! deleted for good does.
 
 use std::sync::Arc;
 
@@ -16,38 +18,39 @@ use jiff::Timestamp;
 
 use crate::{
     Attachment, Body, Draft, DraftId, Flags, MailStore, MailboxRole, Message, MessageId, NewMessage,
-    OutgoingAttachment, StoreError, filename,
+    OutgoingAttachment, Stamp, StoreError, filename,
 };
 
 impl MailStore {
-    /// Files `draft` in its account's Drafts as it now stands, saved at `at`, and gives the
-    /// message it is filed as: a new one the first time, or `taken_from`, the draft written
+    /// Files `draft` in its account's Drafts as it now stands, saved as `stamp` says, and gives
+    /// the message it is filed as: a new one the first time, or `taken_from`, the draft written
     /// elsewhere it was taken up from, while that is still one; the same one each time after. Its
     /// text becomes the message's body, and the bytes of each file that is new since the last save
-    /// pass on to whatever keeps files, as a message's do.
+    /// pass on to whatever keeps files, as a message's do. The stamp makes the copy uploaded to the
+    /// account's server, when there is one, its own.
     pub fn save_draft(
         &mut self,
         draft: Draft,
         taken_from: Option<MessageId>,
-        at: Timestamp,
+        stamp: Stamp,
     ) -> Result<MessageId, StoreError> {
         let account = self.account(draft.account).ok_or(StoreError::UnknownAccount(draft.account))?;
         let role = MailboxRole::Drafts;
         let drafts = self
             .mailbox_with_role(draft.account, role)
             .ok_or(StoreError::NoMailboxWithRole { account: account.id, role })?;
-        let from = account.sender(&draft.from);
+        let filed = draft.filed(account);
         let new = NewMessage {
             account: account.id,
             mailboxes: vec![drafts.id],
-            reply_to: account.reply_to(&from.email).into_iter().collect(),
-            from,
-            to: Draft::addresses(&draft.to),
-            cc: Draft::addresses(&draft.cc),
-            bcc: Draft::addresses(&draft.bcc),
+            from: filed.from,
+            to: filed.to,
+            cc: filed.cc,
+            bcc: filed.bcc,
+            reply_to: filed.reply_to,
             subject: draft.subject.clone(),
             preview: draft.preview(),
-            received: at,
+            received: stamp.date,
             flags: Flags::SEEN.union(Flags::DRAFT),
             message_id: None,
             in_reply_to: draft.in_reply_to.clone(),
@@ -55,6 +58,7 @@ impl MailStore {
             thread_hint: None,
             attachments: draft.files.iter().enumerate().map(|(index, file)| attachment(index, file)).collect(),
         };
+        let (account_id, on_server) = (account.id, drafts.remote.is_some());
 
         let own = self.draft_message(&draft.id);
         let earlier = own.or(taken_from.filter(|&message| self.is_written_elsewhere(message)));
@@ -62,16 +66,27 @@ impl MailStore {
         // Filed again, it stays flagged if the person flagged it.
         let flagged = earlier.and_then(|id| self.messages.get(&id)).is_some_and(Message::is_flagged);
         let flags = if flagged { new.flags.union(Flags::FLAGGED) } else { new.flags };
+        // Its copy on the account's server, and where uploading it stands, go on as they were: this
+        // save's copy replaces that one. One of another account goes.
+        let goes_on =
+            on_server && earlier.and_then(|id| self.messages.get(&id)).is_some_and(|m| m.account == account.id);
+        let copy = earlier.filter(|_| goes_on).and_then(|id| self.servers.copy(id).cloned());
+        let upload = earlier.filter(|_| goes_on).and_then(|id| self.servers.uploads.get(&id).copied());
         let id = earlier.unwrap_or(MessageId(self.next_message + 1));
-        if earlier.is_some() {
-            // The draft written elsewhere it was taken up from goes from its server: this is it now.
-            if own.is_none() {
-                self.doom(id, at);
+        if let Some(earlier) = earlier {
+            if !goes_on {
+                self.doom(earlier, stamp.date);
             }
-            self.remove(id);
+            self.remove(earlier);
         }
         // Its account and its Drafts are there, checked above: nothing else refuses a message.
         self.insert(id, NewMessage { flags, ..new })?;
+        if let Some(copy) = copy {
+            self.servers.keep(account_id, id, copy);
+        }
+        if let Some(upload) = upload {
+            self.servers.uploads.insert(id, upload);
+        }
         for (index, file) in draft.files.iter().enumerate() {
             if saved.get(index).is_none_or(|was| !Arc::ptr_eq(&was.data, &file.data)) {
                 self.journal.files.insert((id, part(index)), Arc::clone(&file.data));
@@ -80,6 +95,9 @@ impl MailStore {
         self.journal.bodies.insert(id, Body::text(draft.text.clone()));
         self.text_revision += 1;
         self.drafts.insert(id, draft);
+        if on_server {
+            self.queue_upload(id, stamp);
+        }
         Ok(id)
     }
 

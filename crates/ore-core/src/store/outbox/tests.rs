@@ -39,7 +39,7 @@ fn reply(store: &mut MailStore) -> (Draft, MessageId) {
         mime_type: "text/plain".to_owned(),
         data: Arc::from(&b"step one"[..]),
     });
-    store.save_draft(draft.clone(), None, at(0)).unwrap();
+    store.save_draft(draft.clone(), None, fixture::stamp(at(0))).unwrap();
     store.take_changes();
     (draft, answered)
 }

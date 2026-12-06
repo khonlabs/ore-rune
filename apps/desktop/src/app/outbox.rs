@@ -25,7 +25,7 @@ use rune::{Tx, WakeKey};
 
 use super::history::{Change, ChangeId};
 use super::wake::Wake;
-use super::{Notice, random_bytes};
+use super::{Notice, stamp};
 use crate::App;
 
 /// The wake that starts a message on its way once its hold ends or its next try is due.
@@ -149,7 +149,7 @@ impl App {
     /// person to take back with the notice's Undo or ⌘Z, then goes. Refused, it stays in Drafts.
     pub(crate) fn send(&mut self, draft: Draft) {
         let now = format::now();
-        let stamp = Stamp { date: now, unique: u128::from_le_bytes(random_bytes()) };
+        let stamp = stamp(now);
         let fallback = self.selection.fallback(&message_list::rows(self));
         let hold = self.choices.undo_send;
         match self.store.queue(draft, stamp, now + hold) {
@@ -279,7 +279,7 @@ impl App {
 
     /// Puts `draft` back in Drafts and opens it in a composer.
     fn reopen(&mut self, draft: Draft) {
-        match self.store.save_draft(draft, None, format::now()) {
+        match self.store.save_draft(draft, None, stamp(format::now())) {
             Ok(message) => {
                 composer::open(self, Request::Edit(message));
             }

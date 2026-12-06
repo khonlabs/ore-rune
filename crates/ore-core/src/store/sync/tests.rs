@@ -6,6 +6,7 @@ use crate::{
     ServerCopy, StoreError, SyncCursor, SyncScope, Work,
 };
 
+use crate::fixture;
 use crate::store::tests::saved;
 
 /// An account of IMAP folders.
@@ -90,6 +91,7 @@ pub(in crate::store) fn header(remote: &str, mailboxes: &[&str], seconds: i64) -
         references: Vec::new(),
         thread_hint: None,
         attachments: Vec::new(),
+        draft_id: None,
     }
 }
 
@@ -431,7 +433,7 @@ fn only_mail_kept_here_alone_gives_way_to_a_servers_copy() {
 }
 
 #[test]
-fn a_draft_on_a_server_that_goes_here_goes_from_the_server_too() {
+fn a_draft_on_a_server_discarded_here_goes_from_it_and_one_taken_up_is_replaced_there() {
     let mut store = store();
     let drafts = ["1", "2"].map(|remote| Header { flags: Flags::DRAFT, ..header(remote, &["Drafts"], 10) });
     store.apply_changes(HOME, upserts(SyncScope::Account, drafts.to_vec())).unwrap();
@@ -441,14 +443,21 @@ fn a_draft_on_a_server_that_goes_here_goes_from_the_server_too() {
     let message = store.message(taken).unwrap();
     let account = store.account(HOME).unwrap();
     let draft = Draft::take_up(DraftId::new("D-2"), message, account, "Going on with it", Vec::new());
-    assert_eq!(store.save_draft(draft, Some(taken), at(20)), Ok(taken), "the one message, written here now");
+    let saved = store.save_draft(draft, Some(taken), fixture::stamp(at(20)));
+    assert_eq!(saved, Ok(taken), "the one message, written here now");
 
-    assert!(store.server_copy(taken).is_none(), "on no server until it is saved there");
-    let references = vec![reference("1"), reference("2")];
-    let delete = Call { account: HOME, work: Work::DeleteForever, references, tries: 1 };
-    assert_eq!(store.claim(HOME, at(20)), [delete]);
+    assert_eq!(store.server_copy(taken).map(|copy| &copy.reference), Some(&reference("2")), "until it is replaced");
+    let delete = Call { account: HOME, work: Work::DeleteForever, references: vec![reference("1")], tries: 1 };
+    assert_eq!(store.claim(HOME, at(25)), [delete]);
+    let saves = store.claim_saves(HOME, at(25));
+    assert_eq!(
+        saves.iter().map(|save| (save.message, save.replacing.clone())).collect::<Vec<_>>(),
+        [(taken, Some(reference("2")))]
+    );
     store.apply_changes(HOME, upserts(SyncScope::Account, drafts.to_vec())).unwrap();
-    assert_eq!(store.message_named(HOME, &reference("1")), None, "nor do they come back meanwhile");
+    assert_eq!(store.message_named(HOME, &reference("1")), None, "nor does the one discarded come back meanwhile");
+    assert_eq!(store.message_named(HOME, &reference("2")), Some(taken), "and the one taken up stays as it is");
+    assert_eq!(store.draft(taken).map(|draft| draft.text.as_str()), Some("Going on with it"));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use jiff::Timestamp;
 use ore_core::outbox::Failure;
-use ore_core::{MailStore, Phase, Stamp};
+use ore_core::{MailStore, Phase, Stamp, fixture};
 use rusqlite::Connection;
 
 use crate::Database;
@@ -17,7 +17,7 @@ const STAMP: Stamp =
 fn sent(files: &[(&str, &[u8])]) -> (MailStore, ore_core::OutboxId, Database) {
     let (mut store, mut draft) = drafting(files);
     draft.to = "Ploy <ploy@x.com>".to_owned();
-    store.save_draft(draft.clone(), None, at(0)).unwrap();
+    store.save_draft(draft.clone(), None, fixture::stamp(at(0))).unwrap();
     let id = store.queue(draft, STAMP, at(5)).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();

@@ -141,6 +141,12 @@ and reaches the server five seconds later, so Undo never has to ask it; a change
 why. Beside an account's name, a mark shows while a check takes long enough to notice, and when the server can't be
 reached, asks Ore to wait, turns down your sign-in or fails; point at it for why, and when Ore tries again.
 
+A draft you write is kept in the account's Drafts on its server too, so you find it on your other devices: five
+seconds after you last saved it, each save in place of the one before. While a save is on its way, the draft here is
+the one that counts, whatever the server says of its copy. A server that won't keep a draft is said so; the draft
+stays on this computer, and goes again when you next save it. A draft discarded or sent here goes from the server, and
+one deleted on another device goes from here.
+
 A message you open whose body isn't on this computer downloads from its server, beside the account's syncing, so it
 never waits behind a long sync; one that takes a while shows a loader, and one the server can't give says why, with
 Try Again. After each pass, new mail downloads ahead, up to fifteen messages, inboxes first and newest first, leaving

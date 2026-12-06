@@ -4,8 +4,8 @@
 use ore_core::request::HOLD;
 use ore_core::sync::{FULL_PASS_EVERY, Last, State};
 use ore_core::{
-    Account, AccountId, Action, Change, Flags, MailIntent, MailStore, MailboxRole, MessageId, Provider, RemoteMailbox,
-    ServerError, Timestamp,
+    Account, AccountId, Action, Change, Draft, DraftId, Flags, MailIntent, MailStore, MailboxRole, MessageId, Prefill,
+    Provider, RemoteMailbox, ServerError, Stage, Timestamp, fixture,
 };
 
 use super::{Syncing, Turn};
@@ -40,6 +40,7 @@ fn work(syncing: &mut Syncing, store: &mut MailStore, server: &DemoServer, job: 
         let turn = syncing.finished(store, run(&mut session, next), now);
         all.inserted.extend(turn.inserted);
         all.refused.extend(turn.refused);
+        all.unsaved.extend(turn.unsaved);
         job = turn.job;
     }
     all
@@ -90,7 +91,7 @@ fn a_change_made_here_reaches_the_server_once_its_hold_is_over() {
     assert_eq!(syncing.wake(&mut store, at(12)), None, "held for Undo");
 
     let job = syncing.wake(&mut store, at(15));
-    assert!(matches!(job, Some(Job::Perform(_))), "{job:?}");
+    assert!(matches!(job, Some(Job::Perform { .. })), "{job:?}");
     work(&mut syncing, &mut store, &server, job, at(15));
     assert_eq!(server.message(&reference("m1")).unwrap().flags, Flags::SEEN);
     assert_eq!(server.calls(), calls + 1);
@@ -172,7 +173,7 @@ fn a_message_the_server_wont_delete_comes_back() {
     assert_eq!(store.message_named(ACCOUNT, &reference("m1")), None);
 
     let job = syncing.wake(&mut store, at(10));
-    assert!(matches!(job, Some(Job::Perform(_))), "a deletion doesn't wait: it can't be undone");
+    assert!(matches!(job, Some(Job::Perform { .. })), "a deletion doesn't wait: it can't be undone");
     let turn = work(&mut syncing, &mut store, &server, job, at(10));
     assert_eq!(turn.inserted, [named(&store, "m1")]);
     assert_eq!(turn.refused.len(), 1);
@@ -215,8 +216,94 @@ fn requests_that_come_due_while_the_account_is_read_go_before_the_next_batch() {
 
     store.apply(&MailIntent::one(Action::MarkRead(true), named(&store, "m1")), at(1)).unwrap();
     let turn = syncing.finished(&mut store, run(&mut session, more), at(6));
-    assert!(matches!(turn.job, Some(Job::Perform(_))), "{:?}", turn.job);
+    assert!(matches!(turn.job, Some(Job::Perform { .. })), "{:?}", turn.job);
     let turn = syncing.finished(&mut store, run(&mut session, turn.job.unwrap()), at(6));
     assert!(matches!(turn.job, Some(Job::Sync { .. })), "then the last batch");
     assert_eq!(server.message(&reference("m1")).unwrap().flags, Flags::SEEN);
+}
+
+/// A server keeping drafts: [`server`], listing Drafts too.
+fn keeping_drafts() -> DemoServer {
+    let server = server();
+    let drafts = RemoteMailbox::new(name("Drafts"), MailboxRole::Drafts, "Drafts");
+    server.list(listing().into_iter().chain([drafts]).collect());
+    server
+}
+
+/// The account's draft "Plans", saved at `seconds` saying `text`: the message it is filed as.
+fn save_draft(store: &mut MailStore, text: &str, seconds: i64) -> MessageId {
+    let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), store.account(ACCOUNT).unwrap());
+    draft.to = "Ploy <ploy@example.com>".to_owned();
+    draft.subject = "Plans".to_owned();
+    draft.text = text.to_owned();
+    store.save_draft(draft, None, fixture::stamp(at(seconds))).unwrap()
+}
+
+/// What the server calls the copy of the draft filed as `id`.
+fn copy_of(store: &MailStore, id: MessageId) -> ore_core::RemoteRef {
+    store.server_copy(id).expect("a copy on the server").reference.clone()
+}
+
+#[test]
+fn a_draft_saved_here_reaches_the_servers_drafts_and_each_save_takes_the_last_ones_place() {
+    let server = keeping_drafts();
+    let (mut store, mut syncing) = synced(&server);
+    let id = save_draft(&mut store, "Half", 10);
+    assert_eq!(syncing.next_wake(&store), Some(at(10) + HOLD));
+    assert_eq!(syncing.wake(&mut store, at(12)), None, "held for the next keystrokes");
+
+    let job = syncing.wake(&mut store, at(15));
+    assert!(matches!(&job, Some(Job::Perform { calls, saves }) if calls.is_empty() && saves.len() == 1), "{job:?}");
+    work(&mut syncing, &mut store, &server, job, at(15));
+    let first = copy_of(&store, id);
+    let copy = server.message(&first).unwrap();
+    assert_eq!((copy.mailboxes, copy.subject.as_str()), (vec![name("Drafts")], "Plans"));
+    assert_eq!((store.upload(id), store.pending_work(ACCOUNT).drafts), (None, 0), "the server has it");
+
+    let id = save_draft(&mut store, "Whole", 20);
+    assert_eq!(store.pending_work(ACCOUNT).drafts, 1, "here alone until uploaded");
+    let job = syncing.wake(&mut store, at(25));
+    work(&mut syncing, &mut store, &server, job, at(25));
+    let second = copy_of(&store, id);
+    assert_ne!(second, first);
+    assert_eq!(server.message(&first), None, "the copy before is gone");
+
+    let job = syncing.wake(&mut store, at(300));
+    let turn = work(&mut syncing, &mut store, &server, job, at(300));
+    assert_eq!(turn.inserted, [], "its own copy is no new mail");
+    assert_eq!(store.message_named(ACCOUNT, &second), Some(id));
+    assert_eq!(store.draft(id).map(|draft| draft.text.as_str()), Some("Whole"));
+}
+
+#[test]
+fn a_draft_waits_out_a_server_out_of_reach_and_goes_once_it_answers() {
+    let server = keeping_drafts();
+    let (mut store, mut syncing) = synced(&server);
+    let id = save_draft(&mut store, "Half", 10);
+    server.fail_with(Some(offline()));
+    let job = syncing.wake(&mut store, at(15));
+    work(&mut syncing, &mut store, &server, job, at(15));
+    assert!(matches!(store.upload(id).unwrap().stage, Stage::Due { tries: 1, .. }), "{:?}", store.upload(id));
+
+    server.fail_with(None);
+    let job = syncing.wake(&mut store, at(45));
+    assert_eq!(job, Some(Job::List), "the pause over");
+    work(&mut syncing, &mut store, &server, job, at(45));
+    assert_eq!(store.upload(id), None, "hurried once the server answered");
+    assert!(server.message(&copy_of(&store, id)).is_some());
+}
+
+#[test]
+fn a_draft_the_server_wont_keep_stays_here_and_is_told() {
+    let server = keeping_drafts();
+    let (mut store, mut syncing) = synced(&server);
+    server.list(listing());
+    let id = save_draft(&mut store, "Half", 10);
+    let job = syncing.wake(&mut store, at(15));
+    let turn = work(&mut syncing, &mut store, &server, job, at(15));
+    let [(save, ServerError::Refused(_))] = turn.unsaved.as_slice() else { panic!("{:?}", turn.unsaved) };
+    assert_eq!((save.message, save.copy.subject.as_str()), (id, "Plans"));
+    assert_eq!((store.upload(id), store.server_copy(id)), (None, None));
+    assert_eq!(store.draft(id).map(|draft| draft.text.as_str()), Some("Half"), "still here as saved");
+    assert_eq!(syncing.next_wake(&store), Some(at(0) + FULL_PASS_EVERY), "not tried again until saved again");
 }
