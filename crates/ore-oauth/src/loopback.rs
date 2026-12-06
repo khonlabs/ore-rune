@@ -2,7 +2,7 @@
 //! this computer alone, at a port the system picks, listened on only while a sign-in waits.
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -14,8 +14,9 @@ use crate::{SignInError, form};
 /// again by the browser when it has something to ask.
 const READ_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// The most bytes of a request read: its first line is all Ore reads, and holds the answer.
-const MAX_REQUEST: usize = 16 * 1024;
+/// The most bytes of a request's head read: a browser's, with every cookie it keeps for this
+/// computer's address (other apps' among them), is far less.
+const MAX_REQUEST: usize = 256 * 1024;
 
 /// A port on this computer waiting for the browser to come back.
 pub struct Loopback {
@@ -58,7 +59,7 @@ impl Loopback {
             if self.stopped.load(Ordering::SeqCst) {
                 return Err(SignInError::Stopped);
             }
-            let Some(target) = first_line(&mut stream).and_then(|line| target(&line)) else { continue };
+            let Some(target) = request_line(&mut stream).and_then(|line| target(&line)) else { continue };
             match target.split_once('?') {
                 Some(("/", query)) => {
                     let answer = form::decode(query);
@@ -82,18 +83,29 @@ impl Stopper {
     }
 }
 
-/// The first line of the request on `stream`, unless it says nothing in time.
-fn first_line(stream: &mut TcpStream) -> Option<String> {
+/// The first line of the request on `stream`, once its whole head is read; none when it says nothing
+/// in time, or more than [`MAX_REQUEST`]. Whatever the browser sent and Ore left unread when it
+/// closes the connection resets it, and the browser loses the page.
+fn request_line(stream: &mut TcpStream) -> Option<String> {
     stream.set_read_timeout(Some(READ_TIMEOUT)).ok()?;
-    let mut request = Vec::new();
-    let mut chunk = [0; 1024];
-    while !request.windows(2).any(|pair| pair == b"\r\n") && request.len() < MAX_REQUEST {
-        match stream.read(&mut chunk) {
+    let mut head = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        let read = match stream.read(&mut chunk) {
             Ok(0) | Err(_) => return None,
-            Ok(read) => request.extend_from_slice(&chunk[..read]),
+            Ok(read) => read,
+        };
+        // The blank line ending the head may straddle what came before.
+        let from = head.len().saturating_sub(3);
+        head.extend_from_slice(&chunk[..read]);
+        if head[from..].windows(4).any(|four| four == b"\r\n\r\n") {
+            break;
+        }
+        if head.len() > MAX_REQUEST {
+            return None;
         }
     }
-    let line = request.split(|&byte| byte == b'\r').next()?;
+    let line = head.split(|&byte| byte == b'\r').next()?;
     String::from_utf8(line.to_vec()).ok()
 }
 
@@ -110,8 +122,13 @@ fn respond(stream: &mut TcpStream, status: &str, page: &str) {
          Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
         page.len()
     );
-    // A browser that has gone loses only the page: the answer is read already.
-    stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(page.as_bytes())).ok();
+    // A browser that has gone loses only the page: the answer is read already. Done writing, Ore
+    // says so, and the browser reads the page to its end.
+    stream
+        .write_all(head.as_bytes())
+        .and_then(|()| stream.write_all(page.as_bytes()))
+        .and_then(|()| stream.shutdown(Shutdown::Write))
+        .ok();
 }
 
 const SIGNED_IN_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Ore</title>\

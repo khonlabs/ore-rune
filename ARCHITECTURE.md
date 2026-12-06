@@ -790,7 +790,9 @@ account ของ Google และ Microsoft sign in บนหน้าของ
   `Declined`, error อื่น → `Refused(เหตุผล)`, state ไม่ตรง → `Mismatched`, ไม่มี code → `Refused`
 - **`Loopback`** — `127.0.0.1:<port ที่ระบบเลือก>` ฟังเฉพาะขณะ sign in รอ (redirect `http://127.0.0.1:<port>`); request แรกที่
   `/?…` คือคำตอบ: ตอบหน้า "You’re signed in / Ore wasn’t signed in — close this tab" (ไม่แสดง code กลับ, `no-store`,
-  `no-referrer`) แล้วคืน query; อย่างอื่น (favicon) 404; connection ที่ browser เปิดไว้ก่อนแต่ไม่ถามอะไรถูกปิดหลัง 1 s;
+  `no-referrer`) แล้วคืน query; อย่างอื่น (favicon) 404; ตอบหลังอ่าน head ของ request ครบ (ไม่เกิน 256 KiB รวม cookie ที่ app
+  อื่นตั้งไว้ให้ address นี้) แล้วปิดฝั่งเขียน — สิ่งที่ browser ส่งมาแต่ยังไม่ได้อ่านตอนปิดทำให้ connection ถูก reset และหน้าหาย;
+  connection ที่ browser เปิดไว้ก่อนแต่ไม่ถามอะไรถูกปิดหลัง 1 s;
   `Stopper::stop` จาก thread อื่น (ปุ่ม Cancel) → `Stopped`
 - **`exchange` / `refresh` / `revoke`** — form POST ไป token server (escape ทุกอย่างนอก unreserved ของ RFC 3986 ให้ `+ / =`
   ใน token รอด); `Tokens { access, lasts (expires_in หรือ 1 ชม.), refresh, identity }`; `Identity` (email, name) อ่านจาก

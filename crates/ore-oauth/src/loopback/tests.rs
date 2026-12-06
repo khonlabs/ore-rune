@@ -43,6 +43,25 @@ fn a_person_who_declines_is_told_ore_wasnt_signed_in() {
 }
 
 #[test]
+fn a_request_whose_head_comes_in_pieces_is_answered_once_read_whole() {
+    let loopback = Loopback::open().unwrap();
+    let redirect = loopback.redirect();
+    let waiting = thread::spawn(move || loopback.wait());
+    let mut stream = TcpStream::connect(redirect.trim_start_matches("http://")).unwrap();
+
+    stream.write_all(b"GET /?state=s&code=c HTTP/1.1\r\n").unwrap();
+    thread::sleep(Duration::from_millis(50));
+    // Cookies other apps on this computer set for its address come too.
+    let cookies = "x".repeat(20_000);
+    write!(stream, "Host: {redirect}\r\nCookie: session={cookies}\r\n\r\n").unwrap();
+    let mut page = String::new();
+    stream.read_to_string(&mut page).unwrap();
+
+    assert!(page.contains("You’re signed in"), "{page}");
+    assert_eq!(waiting.join().unwrap().unwrap()[1], ("code".to_owned(), "c".to_owned()));
+}
+
+#[test]
 fn a_wait_stopped_from_elsewhere_ends_without_an_answer() {
     let loopback = Loopback::open().unwrap();
     let stopper = loopback.stopper();
