@@ -1,9 +1,9 @@
 //! The events of a day the month or the year shows, listed in full beside it: a crowded day's,
 //! which the month folds away, or any day's, which the year draws none of. Its heading shows the
-//! day on its own, and a press on an event shows it there, picked.
+//! day on its own, and a press on an event shows it there, picked. Escape closes it.
 
 use ore_ui::{Scheme, icons, space};
-use rune::{El, ScrollSpec, col, row, text};
+use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{IconButton, IconButtonVariant};
 
 use crate::drawn::Drawn;
@@ -65,6 +65,8 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
             .py(space::SM)
             .gap(space::SM)
             .border_sides([0.0, 0.0, 0.0, 0.5], k.c.border_muted)
+            // Wherever the keyboard is, as a popover's does.
+            .on_escape(|host: &mut H, _: &mut Tx| host.calendar_half_mut().browsing_mut().close_aside())
             .child(top)
             .child(list),
     )

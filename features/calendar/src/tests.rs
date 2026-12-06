@@ -46,6 +46,8 @@ pub(crate) struct Host {
     pub signing_in: Vec<AccountId>,
     /// The last search each account's calendar service was asked for, and how it stands.
     pub searches: BTreeMap<AccountId, (Vec<String>, Searched)>,
+    /// How many times the calendar services were asked what changed.
+    pub refreshed: usize,
 }
 
 impl CalendarHost for Host {
@@ -97,6 +99,16 @@ impl CalendarHost for Host {
 
     fn sign_in_again(&mut self, account: AccountId) {
         self.signing_in.push(account);
+    }
+
+    /// As the app does: an account whose calendars are kept in step has a service to ask.
+    fn can_refresh_services(&self) -> bool {
+        !self.statuses.is_empty()
+    }
+
+    fn refresh_services(&mut self) -> bool {
+        self.refreshed += usize::from(self.can_refresh_services());
+        self.can_refresh_services()
     }
 
     /// As the app does, for each account whose calendars are kept in step: they search until a
@@ -227,6 +239,7 @@ pub(crate) fn host(kind: Kind) -> Host {
         kept: Vec::new(),
         signing_in: Vec::new(),
         searches: BTreeMap::new(),
+        refreshed: 0,
     }
 }
 

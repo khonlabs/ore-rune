@@ -1,18 +1,24 @@
-//! The menu bar, where the system has one: a Mac's. Settings… in Ore's own menu; File: New
+//! The menu bar, where the system has one: a Mac's. It follows the half that shows, so a key that
+//! means one thing in each (⌘+, ⇧⌘N) has one item to run. Settings… in Ore's own menu; File: New
 //! Message, then Attach Files… and Discard Draft; Edit: Search and Go to Field after the system's
-//! own items; View: the sidebar, then the size of what messages say; Mailbox: Get All New Mail;
-//! Message: Send, answering the open message, filing and marking the chosen messages, and opening
-//! up or closing the conversation. The Window menu is the system's.
+//! own items; View: the halves, the calendar's views while it shows, the sidebar, then the size of
+//! what messages say or how tall the calendar's hours are. While the mail shows, Mailbox: Get All
+//! New Mail; Message: Send, answering the open message, filing and marking the chosen messages, and
+//! opening up or closing the conversation. While the calendar shows, Calendar: Go to Today, Go to
+//! Date…, the pages either side and Refresh Calendars; Message: Send alone, for the composers
+//! docked over either half. The Window menu is the system's.
 //!
 //! Every item is something a key does too, offered from the same tables (the window's [`keys`],
-//! the reader's and the composer's): it shows that key, reads as what it would do now ("Unflag"
-//! once all are flagged) and is on only while it would do anything. While something asks over the
-//! window, or Settings is open, only the sidebar's is on, as only its key works then.
+//! the reader's, the calendar's and the composer's): it shows that key, reads as what it would do
+//! now ("Unflag" once all are flagged, "Next Week") and is on only while it would do anything.
+//! While something asks over the window, or Settings is open, only the sidebar's is on, as only its
+//! key works then.
 //!
 //! The window sees an item's key before the item does (`MenuItem::keys_first`): a field typing
 //! it, the composer it is pressed in, then [`keys::on_key`]. The item runs on what none takes, as
 //! ⌘R does while the search field has the keyboard, and whenever it is picked.
 
+use ore_feature_calendar::keys::{self as calendar, Command as Calendar};
 use ore_feature_composer as composer;
 use ore_feature_reader as reader;
 use ore_ui::keys::Offer;
@@ -20,12 +26,14 @@ use rune::{AppHandle, MenuError, MenuItem, Tx};
 
 use super::keys::{self, Action};
 use crate::App;
+use crate::app::Half;
 
-/// What an item runs: one of the window's actions, the reader's or the composer's.
+/// What an item runs: one of the window's actions, the reader's, the calendar's or the composer's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Does {
     Window(Action),
     Reader(reader::Act),
+    Calendar(Calendar),
     Composer(composer::Command),
 }
 
@@ -63,16 +71,41 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
         .filter(|offer| matches!(offer.command, composer::Command::GoTo(_)))
         .map(|&offer| gated(offer, Does::Composer, free))
         .collect();
-    let [answering, filing, marking, folding] = reader::offers(s)
-        .map(|section| section.into_iter().map(|offer| entry(offer, Does::Reader, free)).collect::<Vec<_>>());
+    let calendaring = calendar::offers(s);
+    let calendar = |of: fn(Calendar) -> bool| {
+        let offers = calendaring.iter().filter(|offer| of(offer.command));
+        offers.map(|&offer| entry(offer, Does::Calendar, free)).collect::<Vec<_>>()
+    };
 
-    let mut message: Vec<Entry> = composer(composer::Command::Send).into_iter().collect();
-    for section in [answering, filing, marking, folding] {
-        message.push(Entry::Separator);
-        message.extend(section);
-    }
     let mut file = vec![window(Action::NewMessage), Entry::Separator];
     file.extend([composer::Command::Attach, composer::Command::Discard].into_iter().filter_map(composer));
+    let mut view = vec![window(Action::ShowMail), window(Action::ShowCalendar), Entry::Separator];
+    let mut message: Vec<Entry> = composer(composer::Command::Send).into_iter().collect();
+    let (sizes, browsing) = match s.half {
+        Half::Mail => {
+            for section in reader::offers(s) {
+                message.push(Entry::Separator);
+                message.extend(section.into_iter().map(|offer| entry(offer, Does::Reader, free)));
+            }
+            let sizes = vec![window(Action::BiggerText), window(Action::SmallerText), window(Action::ActualSize)];
+            (sizes, Menu { name: Some("Mailbox"), after: None, entries: vec![window(Action::GetMail)] })
+        }
+        Half::Calendar => {
+            view.extend(calendar(|command| matches!(command, Calendar::Show(_))));
+            view.push(Entry::Separator);
+            let mut pages = calendar(|command| matches!(command, Calendar::Today | Calendar::GoToDate));
+            pages.push(Entry::Separator);
+            pages.extend(calendar(|command| matches!(command, Calendar::Previous | Calendar::Next)));
+            pages.push(Entry::Separator);
+            pages.extend(calendar(|command| command == Calendar::Refresh));
+            let sizes =
+                calendar(|command| matches!(command, Calendar::ZoomIn | Calendar::ZoomOut | Calendar::ActualZoom));
+            (sizes, Menu { name: Some("Calendar"), after: None, entries: pages })
+        }
+    };
+    // The sidebar shows and hides whatever else is going on, as its key does.
+    view.extend([entry(keys::offer(s, Action::Sidebar), Does::Window, true), Entry::Separator]);
+    view.extend(sizes);
     vec![
         Menu { name: None, after: None, entries: vec![Entry::Separator, window(Action::Settings)] },
         Menu { name: Some("File"), after: None, entries: file },
@@ -81,19 +114,8 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
             after: Some("selectAll:"),
             entries: vec![Entry::Separator, window(Action::Search), Entry::Submenu("Go to Field", fields)],
         },
-        Menu {
-            name: Some("View"),
-            after: None,
-            entries: vec![
-                // The sidebar shows and hides whatever else is going on, as its key does.
-                entry(keys::offer(s, Action::Sidebar), Does::Window, true),
-                Entry::Separator,
-                window(Action::BiggerText),
-                window(Action::SmallerText),
-                window(Action::ActualSize),
-            ],
-        },
-        Menu { name: Some("Mailbox"), after: None, entries: vec![window(Action::GetMail)] },
+        Menu { name: Some("View"), after: None, entries: view },
+        browsing,
         Menu { name: Some("Message"), after: None, entries: message },
     ]
 }
@@ -103,6 +125,7 @@ pub(crate) fn run(s: &mut App, does: Does, tx: &mut Tx) -> bool {
     match does {
         Does::Window(action) => keys::run(s, action, tx),
         Does::Reader(act) => reader::act(s, act, tx),
+        Does::Calendar(command) => calendar::run(s, command, tx),
         Does::Composer(command) => composer::run(s, command, tx),
     }
 }

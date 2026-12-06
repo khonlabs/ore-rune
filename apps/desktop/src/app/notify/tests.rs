@@ -18,8 +18,8 @@ use rune_notify::{Notification, Permission};
 
 use super::notifier::MemoryNotifier;
 use super::{Asked, access, settings_page};
-use crate::app::App;
 use crate::app::sync::Providers;
+use crate::app::{App, Half};
 use crate::testing::{demo, rows, settle, shows, window};
 
 /// The account new mail comes to, beside the demo's own.
@@ -200,9 +200,13 @@ fn clicking_a_notification_opens_its_message_and_takes_the_notification_back_onc
     arrive(&mut rt, &woken, &server, &["m2"]);
     let m2 = named(&rt.state, "m2").unwrap();
     notifier.take_asked_once(any_post);
-    rt.update(|app, _| app.open_scope(Scope::Flagged));
+    rt.update(|app, _| {
+        app.open_scope(Scope::Flagged);
+        app.show_half(Half::Calendar);
+    });
 
     click(&mut rt, &woken, &notifier, &format!("mail.{}", m2.0), None);
+    assert_eq!(rt.state.half, Half::Mail, "not behind the calendar");
     assert_eq!(rt.state.scope, Scope::AllInboxes, "where it waits");
     assert_eq!(rt.state.selection, Selection::One(m2));
     assert!(rows(&rt.state).contains(&m2));

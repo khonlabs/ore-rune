@@ -1,11 +1,14 @@
-//! Keys that work anywhere in the window, after the focused control has passed on them. The
-//! window's own ([`WINDOW`], [`VIEW`], [`LIST`]): c or ⌘N writes a new message, ⇧⌘N gets new mail,
-//! / or ⌘F searches, ⌘Z takes back the last change, ⌘, opens Settings, ⌘+ (or ⌘=) and ⌘- set what
-//! messages say larger and smaller and ⌘0 back as written, j and k (or ↓ and ↑) move through the
-//! list, ⇧↓ and ⇧↑ choose the rows they pass over and ⌘A every row. Then the reader's, on the
-//! chosen messages: e archives, ⌫ moves to Trash, r or ⌘R replies, ; opens up the whole
-//! conversation (see [`reader::on_key`]). ⇧⌘B shows and hides the sidebar whatever else is going
-//! on.
+//! Keys that work anywhere in the window, after the focused control has passed on them. While the
+//! calendar shows, its own come first ([`calendar::keys`]: d, w, m, y and a or ⌘1 to ⌘5 for its
+//! views, t for today, j and k for the pages either side, ⌘+ and ⌘- for its hours), and a key it
+//! has is its alone. Then the window's own ([`WINDOW`], [`VIEW`], [`LIST`]): c or ⌘N writes a new
+//! message, ⇧⌘N gets new mail, / or ⌘F searches the half that shows, ⌘Z takes back the last change,
+//! ⌘, opens Settings, ⌃⌘1 and ⌃⌘2 (Alt+1 and Alt+2 off a Mac) show the mail and the calendar, ⌘+
+//! (or ⌘=) and ⌘- set what messages say larger and smaller and ⌘0 back as written, j and k (or ↓
+//! and ↑) move through the list, ⇧↓ and ⇧↑ choose the rows they pass over and ⌘A every row. Then,
+//! while the mail shows, the reader's, on the chosen messages: e archives, ⌫ moves to Trash, r or
+//! ⌘R replies, ; opens up the whole conversation (see [`reader::on_key`]). ⇧⌘B shows and hides the
+//! sidebar whatever else is going on.
 //!
 //! Single keys act only while the person keeps them on and nothing takes typing; Settings lists
 //! every key from the same tables ([`shortcuts`]), and the menu bar offers what they do
@@ -13,17 +16,18 @@
 
 mod latin;
 
+use ore_feature_calendar as calendar;
 use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
 use ore_feature_reader as reader;
 use ore_feature_settings as settings;
-use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup};
+use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup, mac_or};
 use ore_ui::prose::TextScale;
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, Tx};
 use rune_kit::shell;
 
 use crate::App;
-use crate::app::Mail;
+use crate::app::{Half, Mail};
 
 /// What the window's own keys do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +37,8 @@ pub(crate) enum Action {
     Search,
     Undo,
     Settings,
+    ShowMail,
+    ShowCalendar,
     Sidebar,
     BiggerText,
     SmallerText,
@@ -58,10 +64,14 @@ const WINDOW: [(Action, Keys); 5] = [
     (Action::Settings, Keys::chords(&[settings::OPEN])),
 ];
 
-/// The window's keys for how it shows, in the order Settings lists them. The sidebar's are read
-/// before anything else, by `rune_kit` ([`shell::is_sidebar_toggle`], ⌃⌘S on a Mac besides ⇧⌘B):
-/// the table names them for Settings. ⌘+ is ⌘⇧= on a US keyboard, so ⌘= grows the text too.
-const VIEW: [(Action, Keys); 4] = [
+/// The window's keys for how it shows, in the order Settings lists them. The halves' are Apple
+/// Mail's chords for its windows on a Mac; elsewhere ⌃⌘ is Ctrl alone, and Ctrl with a digit shows
+/// a calendar view. The sidebar's are read before anything else, by `rune_kit`
+/// ([`shell::is_sidebar_toggle`], ⌃⌘S on a Mac besides ⇧⌘B): the table names them for Settings.
+/// ⌘+ is ⌘⇧= on a US keyboard, so ⌘= grows the text too.
+const VIEW: [(Action, Keys); 6] = [
+    (Action::ShowMail, Keys::chords(mac_or(&[command_control('1')], &[alt('1')]))),
+    (Action::ShowCalendar, Keys::chords(mac_or(&[command_control('2')], &[alt('2')]))),
     (Action::Sidebar, Keys::chords(&[command(ChordKey::Char('b')).with(ChordMod::Shift)])),
     (Action::BiggerText, Keys::chords(&[command(ChordKey::Char('+')), command(ChordKey::Char('='))])),
     (Action::SmallerText, Keys::chords(&[command(ChordKey::Char('-'))])),
@@ -86,6 +96,8 @@ impl Action {
             Self::Search => "Search",
             Self::Undo => "Undo",
             Self::Settings => "Settings",
+            Self::ShowMail => "Show Mail",
+            Self::ShowCalendar => "Show Calendar",
             Self::Sidebar => "Show or Hide Sidebar",
             Self::BiggerText => "Bigger Text",
             Self::SmallerText => "Smaller Text",
@@ -107,11 +119,38 @@ impl Action {
                 | Self::GetMail
                 | Self::Search
                 | Self::Settings
+                | Self::ShowMail
+                | Self::ShowCalendar
                 | Self::Sidebar
                 | Self::BiggerText
                 | Self::SmallerText
                 | Self::ActualSize
         )
+    }
+}
+
+impl Action {
+    /// Whether it does anything while `half` shows: getting mail, the size of the mail's text and
+    /// the list's keys are the mail's.
+    fn works_in(self, half: Half) -> bool {
+        match self {
+            Self::GetMail
+            | Self::BiggerText
+            | Self::SmallerText
+            | Self::ActualSize
+            | Self::Next
+            | Self::Previous
+            | Self::ChooseNext
+            | Self::ChoosePrevious
+            | Self::ChooseAll => half == Half::Mail,
+            Self::NewMessage
+            | Self::Search
+            | Self::Undo
+            | Self::Settings
+            | Self::ShowMail
+            | Self::ShowCalendar
+            | Self::Sidebar => true,
+        }
     }
 }
 
@@ -129,19 +168,26 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let typing = tx.text_focused();
     let press = Press { event: ev, single: single_key(s, ev, tx) };
-    match tables().find(|(_, keys)| keys.matches(press, tx)) {
+    // While typing only chords match, and none of the calendar's means anything to a field.
+    if s.half == Half::Calendar
+        && let Some(command) = calendar::keys::command_for(press, tx)
+    {
+        return calendar::keys::run(s, command, tx);
+    }
+    match tables().find(|(action, keys)| action.works_in(s.half) && keys.matches(press, tx)) {
         Some(&(action, _)) if !typing || action.while_typing() => run(s, action, tx),
         // Keys belong to whatever is being typed into, and chords besides these to the menus.
         _ if typing => false,
-        _ => reader::on_key(s, press, tx),
+        _ => s.half == Half::Mail && reader::on_key(s, press, tx),
     }
 }
 
-/// Whether the reader, a composer or the Outbox asks something over the window (a menu, a list, a
-/// question), or Settings or the account sheet is open: nothing behind it moves, by key or from the
-/// menu bar, but the sidebar.
+/// Whether the reader, the calendar, a composer or the Outbox asks something over the window (a
+/// menu, a month, a list, a question), or Settings or the account sheet is open: nothing behind it
+/// moves, by key or from the menu bar, but the sidebar.
 pub(super) fn asking(s: &App) -> bool {
     s.reader.is_asking()
+        || s.calendar.half.is_asking()
         || s.dock.is_asking()
         || s.outbox.is_open()
         || s.settings.is_open()
@@ -150,9 +196,9 @@ pub(super) fn asking(s: &App) -> bool {
 
 /// `action` as the menu bar offers it now, with its keys: Settings… as a Mac names the item that
 /// opens it, the sidebar's as what it would do, and whether there is a message to write (an
-/// account to write from), a server to get mail from, mail to search, or a size left for the text
-/// to take. Whether anything
-/// asks over the window is the menu bar's to weigh ([`asking`]).
+/// account to write from), a server to get mail from, mail or a calendar to search, a half to
+/// show, or a size left for the text to take. Whether anything asks over the window is the menu
+/// bar's to weigh ([`asking`]).
 pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
     let keys = tables().find(|(each, _)| *each == action).map_or(Keys::chords(&[]), |&(_, keys)| keys);
     let (title, enabled) = match action {
@@ -161,6 +207,9 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
         Action::Sidebar => ("Show Sidebar", true),
         Action::NewMessage => (action.title(), !s.store.accounts().is_empty()),
         Action::GetMail => (action.title(), s.can_get_mail()),
+        Action::ShowMail => (action.title(), s.half != Half::Mail),
+        Action::ShowCalendar => (action.title(), s.half != Half::Calendar),
+        Action::Search if s.half == Half::Calendar => (action.title(), true),
         Action::Search | Action::ChooseAll => (action.title(), s.mail == Mail::Open),
         Action::BiggerText => (action.title(), s.text_scale.bigger().is_some()),
         Action::SmallerText => (action.title(), s.text_scale.smaller().is_some()),
@@ -171,7 +220,7 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
 }
 
 /// Every key, as Settings lists them: the window's for the mail and the list, the reader's, the
-/// window's for how it shows, then the composer's.
+/// calendar's, the window's for how it shows, then the composer's.
 pub(crate) fn shortcuts() -> Vec<ShortcutGroup> {
     let listed = |table: &[(Action, Keys)]| -> Vec<Shortcut> {
         table.iter().map(|&(action, keys)| Shortcut { does: action.title(), keys }).collect()
@@ -181,6 +230,7 @@ pub(crate) fn shortcuts() -> Vec<ShortcutGroup> {
         ShortcutGroup { title: "Message List", shortcuts: listed(&LIST) },
     ];
     groups.extend(reader::shortcuts());
+    groups.push(calendar::keys::shortcuts());
     groups.push(ShortcutGroup { title: "View", shortcuts: listed(&VIEW) });
     groups.push(composer::shortcuts());
     groups
@@ -192,6 +242,10 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         Action::NewMessage => s.new_message(),
         Action::GetMail => s.get_mail(),
         // From the search field too: it selects what was typed, to type over.
+        Action::Search if s.half == Half::Calendar => {
+            s.calendar.half.focus_search();
+            true
+        }
         Action::Search if s.mail == Mail::Open => {
             message_list::focus_search(s);
             true
@@ -205,6 +259,8 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
             s.settings.open();
             true
         }
+        Action::ShowMail => show(s, Half::Mail),
+        Action::ShowCalendar => show(s, Half::Calendar),
         Action::BiggerText => s.text_scale.bigger().is_some_and(|scale| s.scale_text(scale)),
         Action::SmallerText => s.text_scale.smaller().is_some_and(|scale| s.scale_text(scale)),
         Action::ActualSize => s.scale_text(TextScale::ACTUAL),
@@ -221,6 +277,13 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
     }
 }
 
+/// Shows `half`. False when it shows already.
+fn show(s: &mut App, half: Half) -> bool {
+    let other = s.half != half;
+    s.show_half(half);
+    other
+}
+
 /// The single key `ev` types, the same key on every layout, while single keys act: the person
 /// keeps them on, nothing takes typing, and no modifier but Shift is held.
 fn single_key(s: &App, ev: &KeyEvent, tx: &Tx) -> Option<char> {
@@ -234,6 +297,15 @@ fn single_key(s: &App, ev: &KeyEvent, tx: &Tx) -> Option<char> {
 /// `key` with ⌘ on a Mac, Ctrl elsewhere.
 const fn command(key: ChordKey) -> Chord {
     Chord::new(key).with(ChordMod::Primary)
+}
+
+/// `key` with ⌃⌘, on a Mac.
+const fn command_control(key: char) -> Chord {
+    command(ChordKey::Char(key)).with(ChordMod::Ctrl)
+}
+
+const fn alt(key: char) -> Chord {
+    Chord::new(ChordKey::Char(key)).with(ChordMod::Alt)
 }
 
 #[cfg(test)]

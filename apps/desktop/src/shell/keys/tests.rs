@@ -2,13 +2,14 @@ use std::collections::HashSet;
 use std::sync::mpsc;
 
 use ore_core::{MailboxId, MessageId, Scope, fixture};
+use ore_feature_calendar::Kind;
 use ore_feature_settings::{Choice, Page};
-use ore_ui::keys::Shortcut;
-use rune::{Chord, Key, KeyEvent, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
+use ore_ui::keys::{Keys, Shortcut};
+use rune::{Chord, Key, KeyEvent, KeyPlatform, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
 use rune_kit::shell;
 
-use super::shortcuts;
-use crate::app::App;
+use super::{shortcuts, tables};
+use crate::app::{App, Half};
 use crate::testing::{click, command, press, reading, rows, settle, shift_command, texts, type_key, typing, window};
 
 /// Ore with the first message of the personal Inbox open.
@@ -21,6 +22,26 @@ fn reading_inbox() -> (Runtime<App>, mpsc::Receiver<()>, MessageId) {
 
 fn filed_in(rt: &Runtime<App>, message: MessageId, mailbox: MailboxId) -> bool {
     rt.state.store.message(message).is_some_and(|m| m.is_filed_in(mailbox))
+}
+
+/// The modifiers of the halves' keys: ⌃⌘ on a Mac, Alt elsewhere.
+fn halves() -> Mods {
+    match KeyPlatform::current() {
+        KeyPlatform::Mac => Mods { ctrl: true, ..command() },
+        _ => Mods { alt: true, ..Mods::default() },
+    }
+}
+
+/// Asserts that among `keys`, every key a half reads, a single key or a chord does one thing.
+fn one_thing_each(keys: &[Keys], half: &str) {
+    let singles: Vec<char> = keys.iter().filter_map(|keys| keys.single).collect();
+    let distinct = singles.iter().collect::<HashSet<_>>().len();
+    assert_eq!(distinct, singles.len(), "in {half} a single key does one thing: {singles:?}");
+    let chords: Vec<Chord> = keys.iter().flat_map(|keys| keys.chords.iter().copied()).collect();
+    for (i, chord) in chords.iter().enumerate() {
+        let again = chords[i + 1..].iter().any(|other| chord.same_keys(other, KeyPlatform::current()));
+        assert!(!again, "in {half} {chord} does one thing");
+    }
 }
 
 /// Presses the key at `code` on a layout where it types `typed`, and `base` with no modifiers.
@@ -278,13 +299,23 @@ fn command_plus_and_minus_set_what_messages_say_larger_and_smaller_and_command_z
 fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
     let groups = shortcuts();
     let titles: Vec<&str> = groups.iter().map(|group| group.title).collect();
-    assert_eq!(titles, ["Mail", "Message List", "Messages", "Answering", "Conversation", "View", "Writing"]);
+    let mail = ["Mail", "Message List", "Messages", "Answering", "Conversation", "View", "Writing"];
+    assert_eq!(
+        titles,
+        ["Mail", "Message List", "Messages", "Answering", "Conversation", "Calendar", "View", "Writing"]
+    );
     let listed: Vec<Shortcut> = groups.iter().flat_map(|group| group.shortcuts.iter().copied()).collect();
+    let keys_of = |titles: &[&str]| -> Vec<Keys> {
+        let groups = groups.iter().filter(|group| titles.contains(&group.title));
+        groups.flat_map(|group| group.shortcuts.iter().map(|shortcut| shortcut.keys)).collect()
+    };
 
-    let singles: Vec<char> = listed.iter().filter_map(|shortcut| shortcut.keys.single).collect();
-    assert_eq!(singles.iter().collect::<HashSet<_>>().len(), singles.len(), "a single key does one thing: {singles:?}");
-    let chords: Vec<Chord> = listed.iter().flat_map(|shortcut| shortcut.keys.chords.iter().copied()).collect();
-    assert_eq!(chords.iter().collect::<HashSet<_>>().len(), chords.len(), "a chord does one thing");
+    // A key means one thing in each half: in the mail every key but the calendar's; in the
+    // calendar its own, the window's that work there and the composer's.
+    one_thing_each(&keys_of(&mail), "the mail");
+    let mut calendar = keys_of(&["Calendar", "Writing"]);
+    calendar.extend(tables().filter(|(action, _)| action.works_in(Half::Calendar)).map(|&(_, keys)| keys));
+    one_thing_each(&calendar, "the calendar");
 
     // The sidebar's key is read by rune-kit: the one listed is one it reads.
     let sidebar = listed.iter().find(|shortcut| shortcut.does == "Show or Hide Sidebar").unwrap();
@@ -293,16 +324,69 @@ fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
 }
 
 #[test]
-fn the_shortcuts_page_lists_the_keys_of_the_window_the_reader_and_the_composer() {
+fn the_halves_keys_show_the_calendar_and_the_mail() {
+    let (mut rt, woken, open) = reading_inbox();
+    press(&mut rt, Key::Text("2".to_owned()), halves());
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.half, Half::Calendar);
+    press(&mut rt, Key::Text("1".to_owned()), halves());
+    settle(&mut rt, &woken);
+    assert_eq!((rt.state.half, rt.state.selection.open()), (Half::Mail, Some(open)), "as it was left");
+}
+
+#[test]
+fn while_the_calendar_shows_its_keys_come_first_and_the_mails_do_nothing() {
+    let (mut rt, woken, open) = reading_inbox();
+    rt.update(|app, _| app.show_half(Half::Calendar));
+    settle(&mut rt, &woken);
+    let kind = |rt: &Runtime<App>| rt.state.calendar.half.browsing().kind();
+    let anchor = |rt: &Runtime<App>| rt.state.calendar.half.browsing().anchor();
+    type_key(&mut rt, 'm');
+    assert_eq!(kind(&rt), Kind::Month);
+    press(&mut rt, Key::Command('1'), command());
+    assert_eq!(kind(&rt), Kind::Day);
+    let today = anchor(&rt);
+    type_key(&mut rt, 'j');
+    assert_eq!(anchor(&rt), today.tomorrow().unwrap(), "j is the next page here, not the next message");
+    type_key(&mut rt, 't');
+    assert_eq!(anchor(&rt), today);
+
+    // ⌘+ makes the hours taller, never the hidden mail's text larger.
+    press(&mut rt, Key::Command('='), command());
+    assert!(!rt.state.calendar.choices.hour_height.is_actual_size());
+    assert!(rt.state.text_scale.is_actual());
+
+    // The reader's keys and the list's are the mail's.
+    type_key(&mut rt, 'e');
+    press(&mut rt, Key::Down, Mods::default());
+    assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
+    assert_eq!(rt.state.selection.open(), Some(open));
+
+    // ⌘F searches what shows.
+    press(&mut rt, Key::Command('f'), command());
+    assert!(typing(&mut rt));
+    assert_eq!(rt.state.half, Half::Calendar);
+}
+
+#[test]
+fn the_shortcuts_page_lists_the_keys_of_the_window_the_reader_the_calendar_and_the_composer() {
     let (mut rt, woken, _) = reading_inbox();
     rt.update(|app, _| {
         app.settings.open();
         app.settings.show(Page::Shortcuts);
     });
     settle(&mut rt, &woken);
-    for key in
-        ["New Message-single", "Next Message-chord", "Archive-single", "Reply-chord", "Expand All-single", "Send-chord"]
-    {
+    let listed = [
+        "New Message-single",
+        "Next Message-chord",
+        "Archive-single",
+        "Reply-chord",
+        "Expand All-single",
+        "Go to Today-single",
+        "Show Calendar-chord",
+        "Send-chord",
+    ];
+    for key in listed {
         assert!(rt.find(&format!("settings-shortcut-{key}")).is_some(), "{key} is listed");
     }
 }

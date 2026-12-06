@@ -10,7 +10,9 @@ mod chips;
 mod choices;
 mod day;
 mod drawn;
+mod go_to;
 mod header;
+pub mod keys;
 mod listing;
 mod look;
 mod month;
@@ -73,6 +75,11 @@ pub trait CalendarHost: 'static {
     fn change_calendars(&mut self, intent: CalendarIntent);
     /// Asks the person to sign in to `account` again, whose calendar service waits for it.
     fn sign_in_again(&mut self, account: AccountId);
+    /// Whether there is a calendar service to ask what changed: an account Ore keeps the calendars
+    /// of.
+    fn can_refresh_services(&self) -> bool;
+    /// Asks every account's calendar service what changed, now. False when there is none to ask.
+    fn refresh_services(&mut self) -> bool;
     /// Asks each account's calendar service for the events its search finds for each of `words`
     /// ([`service_searches`](ore_calendar::search::service_searches)), older ones than Ore keeps
     /// among them: what they find joins the calendars.
@@ -105,6 +112,8 @@ pub struct CalendarHalf {
     settings: settings::SettingsMenus,
     /// The search field and what its words find, shown in place of the page.
     search: search::Search,
+    /// Go to Date…'s month, under the page's title.
+    go_to: go_to::GoToDate,
 }
 
 impl CalendarHalf {
@@ -122,6 +131,7 @@ impl CalendarHalf {
             calendar_menu: None,
             settings: settings::SettingsMenus::default(),
             search: search::Search::default(),
+            go_to: go_to::GoToDate::default(),
         }
     }
 
@@ -179,9 +189,29 @@ impl CalendarHalf {
         self.search.focus();
     }
 
+    /// Opens Go to Date…'s month on the day the page is made around, as the title, g and ⇧⌘T do, but
+    /// leaves the keyboard where it is: for a look at it with no window to type in. False when it is
+    /// open already.
+    pub fn open_go_to_date(&mut self) -> bool {
+        go_to::open_on_anchor(self).is_some()
+    }
+
+    /// Whether the calendar asks something over the window: a calendar's context menu, or Go to
+    /// Date…'s month. Nothing behind it moves by key or from the menu bar.
+    pub fn is_asking(&self) -> bool {
+        self.calendar_menu.is_some() || self.go_to.is_open()
+    }
+
+    /// Closes what Settings › Calendar has open, as Settings closes with it open: a menu, or the
+    /// search over the world's zones.
+    pub fn close_settings(&mut self) {
+        self.settings.close();
+    }
+
     /// Closes what the calendar laid over the window, as the person leaves it for the mail.
     pub fn dismiss(&mut self) {
         self.calendar_menu = None;
+        self.go_to.close();
     }
 
     /// The page's events sorted out, as the store holds them now.

@@ -144,8 +144,8 @@ impl CalendarSyncs {
         }
     }
 
-    /// Get Mail: asks every account's calendar service what changed, now. Accounts whose workers
-    /// stopped start again from the next poll.
+    /// Get Mail, and Refresh Calendars: asks every account's calendar service what changed, now.
+    /// Accounts whose workers stopped start again from the next poll.
     pub(super) fn refresh(&mut self, mail: &MailStore, store: &mut CalendarStore, now: Timestamp) -> Vec<String> {
         self.stopped.clear();
         self.tell_all(mail, store, &Event::Refresh, now)
@@ -418,6 +418,23 @@ impl App {
     /// person's order: None where they weren't asked for, or other words were since.
     pub(crate) fn calendar_services_searched(&self, words: &[String]) -> Vec<(AccountId, Option<Searched>)> {
         self.syncs.calendars.searched(&self.store, words)
+    }
+
+    /// Whether there is a calendar service to ask what changed: Refresh Calendars.
+    pub(crate) fn can_refresh_all_calendars(&self) -> bool {
+        self.syncs.calendars.can_refresh()
+    }
+
+    /// Asks every account's calendar service what changed, now: Refresh Calendars. False when there
+    /// is none to ask.
+    pub(crate) fn refresh_all_calendars(&mut self) -> bool {
+        if !self.syncs.calendars.can_refresh() {
+            return false;
+        }
+        for problem in self.syncs.calendars.refresh(&self.store, &mut self.calendars, format::now()) {
+            self.tell(problem);
+        }
+        true
     }
 
     /// Asks `account`'s calendar service what changed, now: the person gave the account

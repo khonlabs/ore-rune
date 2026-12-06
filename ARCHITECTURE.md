@@ -94,7 +94,8 @@ ore-rune/
 │   │                       วันของหน้า, ก้าว, ช่วงที่อ่าน = หน้า ±1, ชื่อหัว), `Browsing` (view, วันที่ไป, event ที่เลือก, วันที่
 │   │                       list ข้าง ๆ), ช่องค้นใน toolbar + ผลแทนหน้า (`Search`), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
 │   │                       วันหยุดสุดสัปดาห์, เลขสัปดาห์, ชั่วโมงทำงาน, zone ที่สอง, คำเชิญที่ปฏิเสธ, ความสูงของชั่วโมง),
-│   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน) — ดูหัวข้อปฏิทินในหน้าต่าง
+│   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน), ตารางคีย์ (`keys`) และ
+│   │                       Go to Date… (`go_to`) — ดูหัวข้อปฏิทินในหน้าต่าง
 │   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Gmail / Other Mail Server), Password
 │   │                       Required และ Sign In Required (state machine `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน
 │   │                       browser), หน้า welcome ก่อนมี account, ปุ่ม Add Account
@@ -164,7 +165,8 @@ ore-rune/
 │   │                       `who` = ใครที่ sign in ตาม Microsoft Graph; `GraphAccount` → `GraphSession` +
 │   │                       `GraphTransport` + `GraphWatch` ผ่าน Microsoft Graph)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
-│                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`)
+│                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
+│                           `mac_or`)
 └── scripts/arch-check.sh   guardrails
 ```
 
@@ -636,7 +638,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   (account ใหม่ได้ `calendar::Syncing` + worker `ore-calendar` ของมันบน `serving::serve`, account ที่หาย = ปล่อย worker และ
   `CalendarStore::remove_account` ทุก account ที่ store ปฏิทินมีแต่เมลไม่มี) แล้วรับ `Done`, ส่ง job ถัดไป; `next_wake` ของปฏิทิน
   รวมกับของเมลใน `SYNC_DUE` เดียว
-  - Get Mail → `Refresh` ปฏิทินด้วย (และนับ worker ปฏิทินใน `can_refresh`), ตื่นจาก sleep → `Reconnect`, sign in ใหม่ของ account
+  - Get Mail → `Refresh` ปฏิทินด้วย (และนับ worker ปฏิทินใน `can_refresh`); Refresh Calendars (⇧⌘N ขณะครึ่งปฏิทินแสดง,
+    เมนู Calendar) → `refresh_all_calendars` ถามเฉพาะ service ของปฏิทิน; ตื่นจาก sleep → `Reconnect`, sign in ใหม่ของ account
     ที่มีอยู่ → `refresh_calendars(account)`
   - ผู้ใช้ดูปฏิทิน (สลับมาครึ่งปฏิทิน หรือหน้าต่างกลับมา focus ขณะครึ่งปฏิทินแสดง) → `Look` ทุก account
     (`look_at_calendars`); ทุก poll ขณะครึ่งปฏิทินแสดง ถ้า `reading_window` ของหน้าเปลี่ยนจากที่ขอครั้งก่อน → `look_back` ทุก
@@ -1328,13 +1331,21 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     แสดงด้วย rune-kit `Keybind` ตามชื่อคีย์ของ platform (`Chord::keycaps_on`); คีย์เดี่ยวจางลง (`KeybindVariant::Ghost`) เมื่อปิด
   - คีย์ ⇧⌘B ของ sidebar rune-kit อ่านเอง (`shell::is_sidebar_toggle`) ก่อนอย่างอื่น ตารางมีไว้ให้ Settings แสดง; test ตรวจว่าคีย์ที่แสดง
     คือคีย์ที่ rune-kit อ่าน และไม่มีคีย์ไหนทำสองอย่าง
-- **ลำดับใน `shell::on_key`** — sidebar → (มีอะไรถามหรือ Settings เปิดอยู่ `keys::asking`: จบ) → ตารางของหน้าต่าง
-  (New Message, Search, Settings และ `VIEW` — sidebar, ขนาดตัวอักษร — ทำงานแม้มีที่พิมพ์; ที่เหลือไม่) → ระหว่างพิมพ์:
-  ของ field → `reader::on_key`
+- **ลำดับใน `shell::on_key`** — sidebar → (มีอะไรถามหรือ Settings เปิดอยู่ `keys::asking`: จบ — รวมเมนูของปฏิทินและ
+  Go to Date… ที่เปิดอยู่ `CalendarHalf::is_asking`) → ขณะครึ่งปฏิทินแสดง ตารางของปฏิทิน (`calendar::keys::command_for`) ก่อน
+  และคีย์ที่ปฏิทินมีเป็นของมันเท่านั้น แม้จะไม่ได้ทำอะไร (⌘+ ที่สุดแล้วไม่ไปขยายตัวอักษรของเมลที่ซ่อนอยู่) → ตารางของหน้าต่าง
+  เฉพาะ action ที่ทำงานในครึ่งนั้น (`Action::works_in`: Get Mail, ขนาดตัวอักษร และคีย์ของ list เป็นของครึ่งเมล; New Message,
+  Search, Undo, Settings, สลับครึ่ง, sidebar ทำงานทั้งสองครึ่ง; New Message, Search, Settings และ `VIEW` ทำงานแม้มีที่พิมพ์;
+  ที่เหลือไม่) → ระหว่างพิมพ์: ของ field → ขณะครึ่งเมลแสดง `reader::on_key`
+- **สลับครึ่ง** — ⌃⌘1 / ⌃⌘2 (Show Mail / Show Calendar) บน Mac แบบ Swift; ที่อื่นเป็น Alt+1 / Alt+2 เพราะ ⌃⌘ เหลือ Ctrl
+  ซึ่ง Ctrl+1–5 คือ view ของปฏิทิน (`mac_or`); Search (/ ⌘F) ไปที่ช่องค้นของครึ่งที่แสดง
 - **ขนาดตัวอักษร** — ⌘+ (และ ⌘= ซึ่งคือ ⌘+ ที่ไม่ได้กด Shift บนคีย์บอร์ด US; chord บนตัวอักษรที่ต้องกด Shift ตรงกันทั้งกดและ
   ไม่กด Shift), ⌘-, ⌘0; ทำงานจากช่องค้นและ composer ด้วยแบบเดียวกับ menu bar เพราะ field ไม่ได้ใช้คีย์เหล่านี้
 - **chord เฉพาะ Mac** — `on_mac(chords)` (const) คืน chord บน Mac และไม่มีที่อื่น: ⌃⌘A/⌃⌘I บน Windows/Linux จะเหลือ Ctrl+A
-  (เลือกทั้งหมด) และ Ctrl+Alt+ลูกศรเป็นคีย์เปลี่ยน workspace ของ desktop
+  (เลือกทั้งหมด) และ Ctrl+Alt+ลูกศรเป็นคีย์เปลี่ยน workspace ของ desktop; `mac_or(mac, elsewhere)` (const) ให้ chord อื่นแทน
+  นอก Mac (หน้าก่อน/ถัดไปของปฏิทิน ⌥⌘← / ⌥⌘→ เป็น Ctrl+PgUp / Ctrl+PgDn, สลับครึ่ง ⌃⌘1 เป็น Alt+1)
+- **ทดสอบว่าคีย์ไม่ชนกัน** — ต่อครึ่ง: ครึ่งเมลคือทุกกลุ่มยกเว้นของปฏิทิน, ครึ่งปฏิทินคือของปฏิทิน + ของหน้าต่างที่
+  `works_in(Calendar)` + ของ composer; chord เทียบด้วย `Chord::same_keys` บน platform นี้ (⌘ กับ Ctrl เป็นคีย์เดียวกันนอก Mac)
 
 ### Menu bar (`shell/menus`)
 
@@ -1344,9 +1355,13 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   Choose All, Bigger/Smaller Text เมื่อยังมีขั้นให้ไป, Actual Size เมื่อไม่ได้อยู่ที่ 100 %)
   — ชื่อตามสิ่งที่จะทำ (Unflag เมื่อทุกข้อความติดธงแล้ว, Not Junk ใน Junk, Delete Forever… ใน Trash, Show/Hide Sidebar) และเปิด
   เฉพาะเมื่อจะทำอะไรจริง (Mark as Read เมื่อมีข้อความที่ยังไม่อ่าน, Move to… เมื่อมีที่ให้ย้าย, Send เมื่อปุ่มส่งกดได้)
-- **`menus::bar(s) -> Vec<Menu>`** — จัดเป็นเมนูตามลำดับของ Mac: เมนู Ore (Settings… ต่อจาก About), File, Edit (ต่อจาก
-  "selectAll:"), View (sidebar, เส้นคั่น, Bigger Text, Smaller Text, Actual Size), Message; Window เป็นของระบบ; รายการ
-  `Does { Window | Reader | Composer }` สั่งผ่าน `menus::run`;
+- **`menus::bar(s) -> Vec<Menu>`** — จัดเป็นเมนูตามลำดับของ Mac และตามครึ่งที่แสดง (แบบ `WindowCommands` ของ Swift) คีย์ที่
+  มีความหมายต่างกันในสองครึ่ง (⌘+, ⇧⌘N) จึงมีรายการเดียวให้สั่ง: เมนู Ore (Settings… ต่อจาก About), File, Edit (ต่อจาก
+  "selectAll:"), View (Show Mail, Show Calendar, เส้นคั่น, [ครึ่งปฏิทิน: Day…Schedule, เส้นคั่น], sidebar, เส้นคั่น, แล้ว
+  Bigger/Smaller Text/Actual Size หรือ Zoom In/Zoom Out/Actual Size ของชั่วโมง), แล้วครึ่งเมล: Mailbox (Get All New Mail) +
+  Message (Send และของ reader); ครึ่งปฏิทิน: Calendar (Go to Today, Go to Date…, ─, Previous/Next ตาม view เช่น "Next Week",
+  ─, Refresh Calendars) + Message ที่มีแค่ Send เพราะ composer ลอยอยู่เหนือทั้งสองครึ่ง (Swift เป็นหน้าต่างของมันเอง);
+  Window เป็นของระบบ; รายการ `Does { Window | Reader | Calendar | Composer }` สั่งผ่าน `menus::run`;
   ระหว่าง `keys::asking` เปิดเฉพาะของ sidebar เหมือนคีย์
 - **`MenuBar`** — `App::poll` คำนวณ bar ทุกครั้งแล้ว `set_menu` เฉพาะเมื่อเปลี่ยน; `Unsupported` (Linux) เลิกถือ handle,
   `NotRunning` ลองใหม่ครั้งหน้า; ไม่ attach บน Windows ที่จะกลายเป็นแถบเมนูใต้ title bar
@@ -1666,6 +1681,18 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     ตามชนิด (ไปไม่ถึง, ขอถี่ไป, sign in ใหม่, ถูกปฏิเสธ, คำตอบอ่านไม่ได้) + "Try Again" (`calendar-search-again`); ครบ →
     "Searched {accounts} for older events.". ไม่แสดงเมื่อไม่มีคำที่ถามได้หรือไม่มี account ที่มีปฏิทิน; สถานะอ่านจาก
     `services_searched(words)` ทุก frame (คำใหม่ = ยังไม่ถาม). scene `calendar-search-older` (kickoff ของ demo)
+- **คีย์และเมนู** (`keys`) — ตารางเดียว `[(Command, Keys)]` ที่หน้าต่างอ่านขณะครึ่งปฏิทินแสดง Settings แสดง และ menu bar
+  เสนอ: view (d w m y a ของ Google Calendar หรือ ⌘1–⌘5 ของ Apple Calendar), Today (t, ⌘T), Go to Date… (g, ⇧⌘T), หน้าก่อน/
+  ถัดไป (k / j, ⌥⌘← / ⌥⌘→ บน Mac, Ctrl+PgUp / Ctrl+PgDn ที่อื่น), Refresh Calendars (⇧⌘N), ความสูงของชั่วโมง (⌘+ หรือ ⌘=,
+  ⌘-, ⌘0; ทำเฉพาะ Day/Week). `command_for(press, tx)`, `run(host, command, tx)`, `offers(host)` (ชื่อตามที่จะทำ:
+  `stepping(kind, ±1)` = "Next Week", "Previous Four Weeks" ซึ่งลูกศรใน header ใช้เป็น tooltip ด้วย; เปิดเฉพาะเมื่อจะทำอะไร),
+  `shortcuts()` (กลุ่ม "Calendar")
+- **Go to Date…** (`go_to`) — กดชื่อหน้าใน toolbar (key `calendar-heading`, role button) g, ⇧⌘T หรือเมนู Calendar เปิดเดือนของ
+  rune-kit `DatePicker` ใน `Popover` ใต้ชื่อ เปิดที่วันที่หน้าสร้างรอบ ซึ่งรับคีย์บอร์ด (`focus_when_shown`) ลูกศรจึงเดินจากวันนั้น
+  และ Return เลือก; เลือกวัน → ปิดแล้ว `move_page(go_to(day))` ใน view เดิม; Escape หรือกดนอก popover ปิด. `GoToDate` ถือ
+  `DatePickerState` ไว้แม้ปิด (picker ได้ยิน blur หลังปิดแล้วต้องหา state เดิมและคงปิด) + `open`; `CalendarHalf::open_go_to_date`
+  เปิดโดยไม่ย้ายคีย์บอร์ดให้ scene `calendar-go-to-date`
+- **Escape** — ปิด list ข้างหน้า (`El::on_escape` บน aside: ทำงานไม่ว่า focus อยู่ตรงไหนในนั้น)
 - **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน)
   ใช้ `when::event_key_on(id, day)`
 

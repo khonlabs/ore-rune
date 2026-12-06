@@ -1,0 +1,181 @@
+use jiff::ToSpan;
+use ore_ui::keys::Press;
+use rune::{Key, KeyEvent, KeyPlatform, Mods, Runtime};
+
+use super::*;
+use crate::tests::{Host, host, settle, today, window};
+
+/// Presses `key` with `mods` as the window hands it to the calendar while it shows, with no single
+/// key: a chord. True when the calendar did something with it.
+fn press(rt: &mut Runtime<Host>, key: Key, mods: Mods) -> bool {
+    hand_over(rt, &KeyEvent { key, mods }, None)
+}
+
+/// Types `key` on its own as the window hands it over while single keys act.
+fn type_key(rt: &mut Runtime<Host>, key: char) -> bool {
+    hand_over(rt, &KeyEvent { key: Key::Text(key.to_string()), mods: Mods::default() }, Some(key))
+}
+
+fn hand_over(rt: &mut Runtime<Host>, event: &KeyEvent, single: Option<char>) -> bool {
+    let mut done = false;
+    rt.update(|host, tx| {
+        done = command_for(Press { event, single }, tx).is_some_and(|command| run(host, command, tx));
+    });
+    settle(rt);
+    done
+}
+
+/// ⌘ on a Mac, Ctrl elsewhere.
+fn command() -> Mods {
+    Mods { cmd: true, ..Mods::default() }
+}
+
+fn kind(rt: &Runtime<Host>) -> Kind {
+    rt.state.half.browsing().kind()
+}
+
+fn anchor(rt: &Runtime<Host>) -> jiff::civil::Date {
+    rt.state.half.browsing().anchor()
+}
+
+#[test]
+fn google_calendars_single_keys_show_the_views_and_move_through_the_pages() {
+    let mut rt = window(host(Kind::Week));
+    assert!(type_key(&mut rt, 'm'));
+    assert_eq!(kind(&rt), Kind::Month);
+    assert!(!type_key(&mut rt, 'm'), "the month shows already");
+    for (key, view) in [('d', Kind::Day), ('y', Kind::Year), ('a', Kind::Schedule), ('w', Kind::Week)] {
+        assert!(type_key(&mut rt, key));
+        assert_eq!(kind(&rt), view);
+    }
+    assert_eq!(rt.state.kept, [Kind::Month, Kind::Day, Kind::Year, Kind::Schedule, Kind::Week], "each kept");
+
+    type_key(&mut rt, 'd');
+    assert!(type_key(&mut rt, 'j'));
+    assert_eq!(anchor(&rt), today() + 1.day());
+    type_key(&mut rt, 'k');
+    type_key(&mut rt, 'k');
+    assert_eq!(anchor(&rt), today() - 1.day());
+    assert!(type_key(&mut rt, 't'));
+    assert_eq!(anchor(&rt), today());
+    assert!(!type_key(&mut rt, 't'), "on today already");
+    assert!(!type_key(&mut rt, 'e'), "not the calendar's");
+}
+
+#[test]
+fn apple_calendars_chords_do_the_same() {
+    let mut rt = window(host(Kind::Week));
+    assert!(press(&mut rt, Key::Command('3'), command()));
+    assert_eq!(kind(&rt), Kind::Month);
+    assert!(press(&mut rt, Key::Command('1'), command()));
+    assert_eq!(kind(&rt), Kind::Day);
+
+    let next = match KeyPlatform::current() {
+        KeyPlatform::Mac => (Key::Right, Mods { cmd: true, alt: true, ..Mods::default() }),
+        _ => (Key::PageDown, Mods { ctrl: true, cmd: true, ..Mods::default() }),
+    };
+    assert!(press(&mut rt, next.0, next.1));
+    assert_eq!(anchor(&rt), today() + 1.day());
+    assert!(press(&mut rt, Key::Command('t'), command()), "⌘T goes to today");
+    assert_eq!(anchor(&rt), today());
+}
+
+#[test]
+fn today_ends_a_search_even_on_today() {
+    let mut rt = window(host(Kind::Week));
+    rt.update(|host, _| host.half.search_for("standup"));
+    assert!(type_key(&mut rt, 't'));
+    assert!(!rt.state.half.is_searching());
+}
+
+#[test]
+fn zooming_makes_the_hours_taller_or_shorter_while_the_day_or_the_week_shows() {
+    let mut rt = window(host(Kind::Week));
+    let height = |rt: &Runtime<Host>| rt.state.choices.hour_height.whole();
+    assert!(press(&mut rt, Key::Command('+'), command()));
+    assert_eq!(height(&rt), 56);
+    assert!(press(&mut rt, Key::Command('='), command()), "⌘= too, ⌘+ without Shift");
+    assert_eq!(height(&rt), 64);
+    assert!(press(&mut rt, Key::Command('-'), command()));
+    assert_eq!(height(&rt), 56);
+    assert!(press(&mut rt, Key::Command('0'), command()));
+    assert_eq!(height(&rt), 48);
+    assert!(!press(&mut rt, Key::Command('0'), command()), "the actual size already");
+
+    type_key(&mut rt, 'm');
+    assert!(!press(&mut rt, Key::Command('+'), command()), "the month has no hours");
+    assert_eq!(height(&rt), 48);
+    let event = KeyEvent { key: Key::Command('+'), mods: command() };
+    let mut claimed = false;
+    rt.update(|_, tx| claimed = command_for(Press { event: &event, single: None }, tx).is_some());
+    assert!(claimed, "the key is the calendar's still, for the mail's text not to grow behind it");
+}
+
+#[test]
+fn the_menu_offers_what_would_do_something_now() {
+    let mut rt = window(host(Kind::Week));
+    let enabled =
+        |rt: &Runtime<Host>| offers(&rt.state).into_iter().filter(|o| o.enabled).map(|o| o.title).collect::<Vec<_>>();
+    assert_eq!(
+        enabled(&rt),
+        [
+            "Day",
+            "Month",
+            "Year",
+            "Schedule",
+            "Go to Date…",
+            "Previous Week",
+            "Next Week",
+            "Refresh Calendars",
+            "Zoom In",
+            "Zoom Out"
+        ],
+        "not the week, which shows, nor today, which the page is on, nor the actual size, which it is"
+    );
+    assert_eq!(offers(&rt.state)[0].keys.menu_key(), "mod+1".parse().ok());
+
+    type_key(&mut rt, 'a');
+    type_key(&mut rt, 'j');
+    rt.update(|host, _| host.statuses.clear());
+    assert_eq!(
+        enabled(&rt),
+        ["Day", "Week", "Month", "Year", "Go to Today", "Go to Date…", "Previous Four Weeks", "Next Four Weeks"],
+        "the schedule has no hours, and no service is there to ask"
+    );
+}
+
+#[test]
+fn refresh_asks_the_calendar_services_while_there_are_any() {
+    let mut rt = window(host(Kind::Week));
+    let shift_command = Mods { shift: true, cmd: true, ..Mods::default() };
+    assert!(press(&mut rt, Key::Command('n'), shift_command));
+    assert_eq!(rt.state.refreshed, 1);
+    rt.update(|host, _| host.statuses.clear());
+    assert!(!press(&mut rt, Key::Command('n'), shift_command));
+}
+
+#[test]
+fn settings_lists_every_key_under_calendar() {
+    let group = shortcuts();
+    assert_eq!(group.title, "Calendar");
+    let does: Vec<&str> = group.shortcuts.iter().map(|shortcut| shortcut.does).collect();
+    assert_eq!(
+        does,
+        [
+            "Day",
+            "Week",
+            "Month",
+            "Year",
+            "Schedule",
+            "Go to Today",
+            "Go to Date…",
+            "Previous",
+            "Next",
+            "Refresh Calendars",
+            "Zoom In",
+            "Zoom Out",
+            "Actual Size"
+        ]
+    );
+    assert_eq!(group.shortcuts[6].keys.single, Some('g'));
+}

@@ -28,7 +28,7 @@ use rune::Tx;
 use rune_notify::{Click, Notification, Permission};
 
 use super::wake::Wake;
-use super::{APP_ID, App};
+use super::{APP_ID, App, Half};
 use consent::{Consent, Effect, Event};
 use content::Act;
 #[cfg(test)]
@@ -255,9 +255,17 @@ impl App {
         }
     }
 
+    /// Shows the mail, for what a notification opens not to sit behind Settings, which covers the
+    /// window, or behind the calendar.
+    fn show_mail(&mut self) {
+        self.settings.close();
+        self.calendar.half.close_settings();
+        self.show_half(Half::Mail);
+    }
+
     /// Brings Ore forward on `account`'s Inbox: every Inbox where it has none.
     fn show_inbox(&mut self, account: AccountId) {
-        self.settings.close();
+        self.show_mail();
         let inbox = self.store.mailbox_with_role(account, MailboxRole::Inbox).map(|inbox| inbox.id);
         self.open_scope(inbox.map_or(Scope::AllInboxes, Scope::Mailbox));
         self.notifications.notifier.bring_to_front();
@@ -266,8 +274,7 @@ impl App {
     /// Brings Ore forward on `message`, opened where the list shows it, and `answer`ing it. Gone
     /// since, Ore comes forward as it is.
     fn show_notified(&mut self, message: MessageId, answer: Option<Answer>) {
-        // Settings covers the window: what the notification opens would sit behind it.
-        self.settings.close();
+        self.show_mail();
         if let Some(scope) = self.scope_showing(message) {
             self.open_scope(scope);
             self.open_message(message);

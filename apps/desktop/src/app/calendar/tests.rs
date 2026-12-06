@@ -10,14 +10,17 @@ use ore_calendar::{CalendarId, CalendarIntent, EventId, Scope};
 use ore_core::Scope as MailScope;
 use ore_feature_calendar::sidebar::calendar_key;
 use ore_feature_calendar::{CalendarChoice, WeekStart};
-use rune::Runtime;
 use rune::prefs::Prefs;
+use rune::{Key, Mods, Runtime};
 
 use super::*;
 use crate::app::fake_web::FakeWeb;
 use crate::app::sync::demo;
 use crate::app::{Mail, Outside};
-use crate::testing::{click, press_tab, reading, right_click, settle, shows, texts, told, type_text, window};
+use crate::testing::{
+    click, press, press_tab, reading, right_click, settle, shift_command, shows, texts, told, type_key, type_text,
+    window,
+};
 
 /// Presses the switch's segment for `half`.
 fn switch_to(rt: &mut Runtime<App>, woken: &Receiver<()>, half: Half) {
@@ -163,4 +166,32 @@ fn the_calendar_service_is_searched_for_an_event_older_than_ore_keeps() {
     assert!(shows(&rt, "Project kickoff"), "{:?}", texts(&rt));
     let title = demo::account().title().to_owned();
     assert!(shows(&rt, &format!("Searched {title} for older events.")), "{:?}", texts(&rt));
+}
+
+#[test]
+fn go_to_date_hangs_a_month_under_the_toolbars_title_and_goes_to_the_day_picked() {
+    let (mut rt, woken, _) = with_calendars();
+    switch_to(&mut rt, &woken, Half::Calendar);
+    let picker = "calendar-go-to-date-picker";
+    click(&mut rt, &woken, "calendar-heading");
+    assert!(shown(&rt, picker));
+
+    // Nothing behind it moves while it asks.
+    type_key(&mut rt, 'd');
+    assert_eq!(rt.state.calendar.half.browsing().kind(), Kind::Week);
+    let today = rt.state.calendar.half.browsing().today();
+    let day = if today.day() == 1 { today.last_of_month() } else { today.first_of_month() };
+    click(&mut rt, &woken, &format!("{picker}-day-{}", day.strftime("%Y-%m-%d")));
+    assert!(!shown(&rt, picker));
+    assert_eq!(rt.state.calendar.half.browsing().anchor(), day);
+
+    type_key(&mut rt, 'g');
+    settle(&mut rt, &woken);
+    assert!(shown(&rt, picker), "g opens it");
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt, &woken);
+    assert!(!shown(&rt, picker));
+    press(&mut rt, Key::Command('t'), shift_command());
+    settle(&mut rt, &woken);
+    assert!(shown(&rt, picker), "and so does ⇧⌘T");
 }

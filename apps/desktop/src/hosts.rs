@@ -100,6 +100,14 @@ impl CalendarHost for App {
         accounts::renew(self, account);
     }
 
+    fn can_refresh_services(&self) -> bool {
+        self.can_refresh_all_calendars()
+    }
+
+    fn refresh_services(&mut self) -> bool {
+        self.refresh_all_calendars()
+    }
+
     fn search_services(&mut self, words: &[String]) {
         self.search_calendar_services(words);
     }

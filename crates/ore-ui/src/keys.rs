@@ -57,9 +57,15 @@ impl Keys {
 /// arrow. Elsewhere ⌘ is Ctrl too, so ⌃⌘A would come down to Ctrl+A, which selects all, and
 /// Ctrl+Alt with an arrow is the desktop's own, to change workspace.
 pub const fn on_mac(chords: &'static [Chord]) -> &'static [Chord] {
+    mac_or(chords, &[])
+}
+
+/// `mac` on a Mac, `elsewhere` everywhere else: for an action whose Mac chord means something else
+/// off it, as ⌥⌘→ moves to another workspace on Linux.
+pub const fn mac_or(mac: &'static [Chord], elsewhere: &'static [Chord]) -> &'static [Chord] {
     match KeyPlatform::current() {
-        KeyPlatform::Mac => chords,
-        _ => &[],
+        KeyPlatform::Mac => mac,
+        _ => elsewhere,
     }
 }
 

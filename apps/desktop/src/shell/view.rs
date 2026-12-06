@@ -34,12 +34,12 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let scheme = s.theme.scheme(s.choices.appearance.is_dark(cx.system_dark()));
     let k = &scheme.kit;
 
-    let (content, toolbar) = match s.half {
-        Half::Mail => (mail(s, scheme), mail_toolbar(s, scheme)),
-        Half::Calendar => (calendar::view(s, scheme), calendar_toolbar(s, scheme)),
-    };
     // Dialogs and other layers over the window.
     let mut layer = Vec::new();
+    let (content, toolbar) = match s.half {
+        Half::Mail => (mail(s, scheme), mail_toolbar(s, scheme)),
+        Half::Calendar => (calendar::view(s, scheme), calendar_toolbar(s, scheme, &mut layer)),
+    };
     // The notices lie beside the composers in the corner, and under one filling the window.
     let dock = composer::view(s, scheme, &mut layer);
     let main = col()
@@ -129,12 +129,12 @@ fn mail_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
         .trailing(reader::actions(s, scheme))
 }
 
-/// The calendar's toolbar: the page it shows, then the way to the pages around it, the views and
-/// the search field.
-fn calendar_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
+/// The calendar's toolbar: the page it shows, which opens Go to Date…'s month in `layer`, then the
+/// way to the pages around it, the views and the search field.
+fn calendar_toolbar(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> Toolbar {
     Toolbar::new()
         .leading(halves(s, scheme))
-        .leading(calendar::heading(s, scheme))
+        .leading(calendar::heading(s, scheme, layer))
         .trailing(calendar::navigation(s, scheme))
         .trailing(calendar::search_field(s, scheme))
 }

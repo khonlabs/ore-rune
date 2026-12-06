@@ -124,6 +124,15 @@ fn escape_closes_a_menu_without_choosing() {
 }
 
 #[test]
+fn a_menu_left_open_closes_with_settings() {
+    let mut rt = opened();
+    click(&mut rt, "calendar-week-start-trigger");
+    assert_eq!(open_menu(&rt), Some(Menu::WeekStart));
+    rt.update(|host, _| host.half.close_settings());
+    assert_eq!(open_menu(&rt), None, "not open again as Settings opens again");
+}
+
+#[test]
 fn the_second_zone_is_a_city_found_by_its_name_or_none() {
     let mut rt = opened();
     click(&mut rt, "calendar-second-zone-trigger");

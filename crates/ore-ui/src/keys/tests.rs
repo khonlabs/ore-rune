@@ -1,6 +1,6 @@
 use rune::{Chord, ChordKey, ChordMod, KeyPlatform};
 
-use super::{Keys, on_mac, single_chord};
+use super::{Keys, mac_or, on_mac, single_chord};
 
 const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
 const TRASH: [Chord; 2] = [Chord::new(ChordKey::Backspace), Chord::new(ChordKey::Delete)];
@@ -58,5 +58,16 @@ fn chords_for_a_mac_alone_are_none_elsewhere() {
         assert_eq!(archive, [ARCHIVE]);
     } else {
         assert!(archive.is_empty());
+    }
+}
+
+#[test]
+fn chords_that_differ_by_platform_are_the_mac_ones_on_a_mac_alone() {
+    const ELSEWHERE: Chord = Chord::new(ChordKey::PageDown).with(ChordMod::Ctrl);
+    let next = mac_or(&[ARCHIVE], &[ELSEWHERE]);
+    if KeyPlatform::current() == KeyPlatform::Mac {
+        assert_eq!(next, [ARCHIVE]);
+    } else {
+        assert_eq!(next, [ELSEWHERE]);
     }
 }

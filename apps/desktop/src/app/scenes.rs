@@ -243,6 +243,11 @@ pub(crate) const SCENES: &[Scene] = &[
         browsing.list_day(browsing.today());
     }),
     ("calendar-schedule", |s: &mut App| scene_calendar(s, CalendarView::Schedule)),
+    // Go to Date…'s month, hanging under the week's title.
+    ("calendar-go-to-date", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        s.calendar.half.open_go_to_date();
+    }),
     // The events a search finds in place of the page, and a search that finds none.
     ("calendar-search", |s: &mut App| {
         scene_calendar(s, CalendarView::Week);

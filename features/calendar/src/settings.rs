@@ -23,6 +23,14 @@ pub(crate) struct SettingsMenus {
     zones: ComboboxState,
 }
 
+impl SettingsMenus {
+    /// Closes what is open, as Settings closes under it.
+    pub(crate) fn close(&mut self) {
+        self.menu = None;
+        self.zones.close();
+    }
+}
+
 /// One of the page's menus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Menu {
