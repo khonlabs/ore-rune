@@ -134,6 +134,87 @@ fn the_text_size_is_there_the_next_time_ore_starts_and_one_between_steps_lands_o
 }
 
 #[test]
+fn the_calendar_opens_where_it_was_left_laid_out_as_chosen() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    let (mut preferences, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!((kept.half, kept.calendar_view), (Half::Mail, Kind::default()), "nothing kept: the mail, and a week");
+    assert_eq!(kept.calendar_choices, CalendarChoices::DEFAULT);
+
+    let chosen = CalendarChoices {
+        week_start: WeekStart::Saturday,
+        weekends: false,
+        week_numbers: true,
+        working_hours: WorkingHours::new(7, 16),
+        second_zone: Some("Asia/Tokyo".to_owned()),
+        declined: false,
+        hour_height: HourHeight::nearest(80),
+    };
+    preferences.keep(Preference::Half(Half::Calendar));
+    preferences.keep(Preference::CalendarView(Kind::Day));
+    for choice in [
+        CalendarChoice::WeekStart(chosen.week_start),
+        CalendarChoice::Weekends(chosen.weekends),
+        CalendarChoice::WeekNumbers(chosen.week_numbers),
+        CalendarChoice::WorkingHours(chosen.working_hours),
+        CalendarChoice::SecondZone(chosen.second_zone.clone()),
+        CalendarChoice::Declined(chosen.declined),
+        CalendarChoice::HourHeight(chosen.hour_height),
+    ] {
+        preferences.keep(Preference::Calendar(choice));
+    }
+    preferences.close();
+
+    let (mut preferences, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!((kept.half, kept.calendar_view), (Half::Calendar, Kind::Day));
+    assert_eq!(kept.calendar_choices, chosen);
+    let file = fs::read_to_string(&path).unwrap();
+    let written = [
+        r#""window.half": "calendar""#,
+        r#""calendar.view": "day""#,
+        r#""calendar.week-start": "saturday""#,
+        r#""calendar.day-start-hour": 7"#,
+        r#""calendar.day-end-hour": 16"#,
+        r#""calendar.second-zone": "Asia/Tokyo""#,
+        r#""calendar.hour-height": 80"#,
+    ];
+    for kept in written {
+        assert!(file.contains(kept), "{kept} in {file}");
+    }
+
+    preferences.keep(Preference::Calendar(CalendarChoice::SecondZone(None)));
+    preferences.close();
+    let (_, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.calendar_choices.second_zone, None, "none kept as none");
+}
+
+#[test]
+fn calendar_choices_kept_in_a_shape_ore_cant_read_start_at_their_default_or_the_nearest() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    let written = r#"{
+        "window.half": "both",
+        "calendar.view": "decade",
+        "calendar.week-start": "friday",
+        "calendar.weekends": "yes",
+        "calendar.day-start-hour": 30,
+        "calendar.day-end-hour": 2,
+        "calendar.second-zone": "",
+        "calendar.hour-height": 50
+    }"#;
+    fs::write(&path, written).unwrap();
+
+    let (_, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!((kept.half, kept.calendar_view), (Half::Mail, Kind::default()));
+    let choices = kept.calendar_choices;
+    assert_eq!(choices.week_start, WeekStart::System);
+    assert!(choices.weekends);
+    assert_eq!(choices.working_hours, WorkingHours::new(23, 24), "brought within the day, the end after the start");
+    assert_eq!(choices.second_zone, None);
+    assert_eq!(choices.hour_height.whole(), 48, "the nearer step, the shorter of two as near");
+}
+
+#[test]
 fn preferences_that_cant_be_written_say_so_once_however_many_changes_fail() {
     let folder = tempfile::tempdir().unwrap();
     // A file where the preferences' folder would be: nothing can be written inside it.

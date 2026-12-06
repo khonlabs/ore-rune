@@ -130,3 +130,6 @@ impl App {
         self.preferences.keep(Preference::CalendarView(kind));
     }
 }
+
+#[cfg(test)]
+mod tests;
