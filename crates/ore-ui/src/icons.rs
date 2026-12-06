@@ -190,6 +190,20 @@ pub static CLOCK: Icon = Icon {
     body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M8 5V8L10 9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// A cloud struck through: a server out of reach, as an account offline.
+pub static OFFLINE: Icon = Icon {
+    name: "ore-offline",
+    view: 16.0,
+    body: r#"<path d="M5 11.75H11.25C12.49 11.75 13.5 10.74 13.5 9.5C13.5 8.33 12.6 7.37 11.46 7.26C11.2 5.55 9.72 4.25 7.95 4.25C6.4 4.25 5.09 5.25 4.62 6.63C3.42 6.85 2.5 7.9 2.5 9.15C2.5 10.58 3.62 11.75 5 11.75Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M3 2.5L13 13.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// A key: signing in, as an account Ore needs the person to sign in to again.
+pub static KEY: Icon = Icon {
+    name: "ore-key",
+    view: 16.0,
+    body: r#"<circle cx="5.5" cy="10.5" r="2.75" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M7.45 8.55L12.75 3.25M10.75 5.25L12.5 7M9.25 6.75L10.5 8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 /// A gear: Settings.
 pub static SETTINGS: Icon = Icon {
     name: "ore-settings",

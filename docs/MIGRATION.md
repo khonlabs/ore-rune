@@ -110,7 +110,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   หยุดพักนานขึ้นเท่าตัว, รอ credential; `Syncing` ระหว่าง state machine กับ store; การลบที่ถูกปฏิเสธอ่านกลับ
 - [x] Demo provider (in-memory server) สำหรับ dev/test
 - [x] App รัน sync: worker ต่อ account, timer เดียว, Get Mail (⇧⌘N), ตื่นจาก sleep ลองใหม่, บอกสิ่งที่ server ปฏิเสธ
-- [ ] สถานะของ account ใน sidebar, body จาก server, demo account ที่ sync
+- [x] สถานะของ account ข้างชื่อใน sidebar: กำลังเช็ก (เมื่อนานพอให้เห็น), ออฟไลน์, รอ server, sign in ไม่ผ่าน, ล้ม พร้อมเหตุผล
+- [ ] body จาก server, demo account ที่ sync
 - [ ] Outbox: ส่งครั้งเดียวจริง (exactly-once) ผ่าน session, drafts sync
 - [ ] IMAP/SMTP (TLS, STARTTLS, IDLE, CONDSTORE) + preset iCloud
 - [ ] OAuth 2.0 PKCE + credential store ของ OS

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use ore_core::document::{Href, RemoteContent, SourceId};
 use ore_core::selection::Event;
+use ore_core::sync::Status;
 use ore_core::{
     AccountEdit, AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Scope, Selection,
 };
@@ -43,6 +44,10 @@ impl SidebarHost for App {
 
     fn keep_arrangement(&mut self) {
         App::keep_arrangement(self);
+    }
+
+    fn sync_status(&self, account: AccountId) -> Option<Status> {
+        self.account_status(account)
     }
 }
 

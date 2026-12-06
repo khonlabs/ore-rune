@@ -55,7 +55,7 @@ ore-rune/
 │           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
 │   ├── sidebar/            ore-feature-sidebar: unified scopes (ลากเรียงได้) + mailbox ต่อ account (ปิด/เปิดได้) + badge,
-│   │                       `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา
+│   │                       เครื่องหมายสถานะ sync ข้างชื่อ account, `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา
 │   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
 │   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
 │   │                       excerpt ของแถวบนจอ
@@ -292,6 +292,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     (30 s→10 นาที, 2 นาที→30 นาที, 15 นาที→6 ชม.) จนกว่า job หนึ่งจะสำเร็จ; ระหว่างหยุดไม่ทำอะไร — `Refresh` จบได้ทุกแบบ,
     `Reconnect` จบเฉพาะ `Unavailable`
   - `NoCredentials` → `SignedOut` รอผู้ใช้ (`Refresh`)
+- **`Status`** — สิ่งที่ผู้ใช้เห็นของ state (`State::status`): `Checking` (ระหว่าง full pass เท่านั้น — request สั้น ๆ ไม่นับ),
+  `Updated(at)`, `Failed(why)` (pass ล้ม หรือข้าม scope ไป), `Paused { why, until }`, `SignedOut`
 - **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),
   `sync(scope, state)` → change set เดียว + `more`, `perform(call)` → ชื่อใหม่, `refetch(refs)`
 - **`run(session, Job) -> Done`** — `List` → `Listing { mailboxes, scopes }`; `Perform(calls)` ส่งทีละ call จนเจอความล้มเหลว
@@ -316,6 +318,11 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - worker ที่หยุดเอง (panic = bug ของ Ore) ปลุกหน้าต่างตอนจบ (`Waking` drop หลัง channel) → บอกผู้ใช้, account อยู่ใน
     `stopped` จน Get Mail เริ่มใหม่; job ที่ส่งไม่ถึง worker → `Job::failed` (call ที่ claim ไว้กลับเป็น `Later`)
   - `is_settled` รอจนไม่มี account ไหนอยู่ระหว่าง pass
+  - `SidebarHost::sync_status(account)` ← `Syncs::status` (`stopped` เป็น `Failed`; `unreached` ไม่มีสถานะ)
+- **เครื่องหมายใน sidebar (`features/sidebar/src/status.rs`)** — ท้าย header ของ account (`SidebarSection::action`,
+  key `status_key(account)`) เฉพาะเมื่อน่ามอง: `Updated` ไม่มีอะไร; `Checking` = `Loader` จาง ๆ ที่โผล่เมื่อ pass นานถึง 1 s
+  (`enter_delay` — pass เร็ว ๆ ทุก 5 นาทีจึงไม่กระพริบ); หยุดพักเพราะออฟไลน์ = เมฆขีดฆ่า, เพราะ server ให้รอ = นาฬิกา (จาง ๆ);
+  sign in ไม่ผ่าน / ไม่มี credential = กุญแจ, ล้ม = เครื่องหมายเตือน (สี `warning`); เหตุผลและเวลาที่ลองใหม่อยู่ใน tooltip และ label
 
 ## เมลบน disk (`ore-store`, `app/disk`)
 

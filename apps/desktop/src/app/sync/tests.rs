@@ -9,6 +9,7 @@ use ore_core::{
     Account, AccountId, Action, Address, Flags, Header, MailIntent, MailboxRole, MessageId, Provider, RemoteMailbox,
     RemoteMailboxId, RemoteRef, Scope, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
+use ore_feature_sidebar::status_key;
 use ore_sync::demo::DemoServer;
 use ore_sync::{Session, Synced};
 use ore_ui::format;
@@ -132,6 +133,13 @@ fn state(app: &App) -> &State {
     app.syncs.lines[&SYNCED].syncing.state()
 }
 
+/// What the mark beside the synced account's name says, when it shows.
+fn marked(rt: &Runtime<App>) -> Option<String> {
+    let key = status_key(SYNCED);
+    let mark = rt.elements().into_iter().find(|element| !element.exiting && element.key.as_deref() == Some(&key))?;
+    Some(mark.help.unwrap_or_default())
+}
+
 fn told_texts(rt: &Runtime<App>) -> Vec<String> {
     told(rt).into_iter().map(|(_, text)| text).collect()
 }
@@ -149,6 +157,7 @@ fn an_account_ore_reaches_brings_its_mailboxes_and_mail_on_opening() {
     let State::Resting { next, .. } = state(&rt.state) else { panic!("{:?}", state(&rt.state)) };
     assert!(*next > format::now(), "the next pass is a while off");
     assert!(told(&rt).is_empty());
+    assert_eq!(marked(&rt), None, "in step");
 }
 
 #[test]
@@ -213,8 +222,10 @@ fn a_server_out_of_reach_pauses_quietly_and_is_tried_again_when_the_machine_wake
     server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
     assert!(rt.update_if(|app, _| app.get_mail()));
     settle(&mut rt, &woken);
-    assert!(matches!(state(&rt.state), State::Paused { failures: 1, .. }), "{:?}", state(&rt.state));
+    let State::Paused { until, failures: 1, .. } = state(&rt.state) else { panic!("{:?}", state(&rt.state)) };
     assert!(told(&rt).is_empty(), "nothing for the person to do");
+    let tried_again = format!("No connection. Ore tries again at {}.", format::time_of_day(*until));
+    assert_eq!(marked(&rt), Some(tried_again), "the account's name says so");
 
     server.fail_with(None);
     server.put(header("m3", 2));
@@ -222,6 +233,7 @@ fn a_server_out_of_reach_pauses_quietly_and_is_tried_again_when_the_machine_wake
     settle(&mut rt, &woken);
     assert!(matches!(state(&rt.state), State::Resting { .. }), "{:?}", state(&rt.state));
     assert!(named(&rt.state, "m3").is_some());
+    assert_eq!(marked(&rt), None, "in step again");
 }
 
 #[test]
@@ -245,6 +257,8 @@ fn a_worker_that_stops_is_told_and_get_mail_starts_another() {
     assert_eq!(told_texts(&rt), vec![stopped]);
     assert!(rt.state.syncs.stopped.contains(&SYNCED));
     assert!(rt.state.is_settled(), "nothing left waiting on it");
+    let why = "Ore stopped keeping this account up to date after a problem of its own. Get Mail tries again.";
+    assert_eq!(marked(&rt).as_deref(), Some(why), "until then, its name says so");
 
     assert!(rt.update_if(|app, _| app.get_mail()), "Get Mail has a server to ask");
     assert!(rt.state.syncs.stopped.is_empty(), "started again");

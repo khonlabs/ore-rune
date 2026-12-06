@@ -2,13 +2,17 @@
 //! the order the person drags them into, then each account's own mailboxes, folders nested under
 //! their parents, an account's closing out of sight when the person closes it. Choosing one goes
 //! through [`SidebarHost::select_scope`]; what opening it means is the host's decision. How the
-//! person arranged it is an [`Arrangement`], which the host keeps between launches.
+//! person arranged it is an [`Arrangement`], which the host keeps between launches. Beside each
+//! account's name is a mark of where keeping it in step with its server stands, when that is
+//! worth a look: being checked, out of reach, waiting for the person.
 
 #![forbid(unsafe_code)]
 
 mod arrangement;
+mod status;
 
-use ore_core::{Account, MailStore, Mailbox, MailboxRole, Scope};
+use ore_core::sync::Status;
+use ore_core::{Account, AccountId, MailStore, Mailbox, MailboxRole, Scope};
 use ore_ui::{Scheme, icons};
 use rune::{El, Icon, Tx};
 use rune_kit::Kit;
@@ -26,6 +30,8 @@ pub trait SidebarHost: 'static {
     fn arrangement_mut(&mut self) -> &mut Arrangement;
     /// The person arranged the sidebar anew: keep the arrangement for the next launch.
     fn keep_arrangement(&mut self);
+    /// Where keeping `account` in step with its server stands; None when it is kept here alone.
+    fn sync_status(&self, account: AccountId) -> Option<Status>;
 }
 
 /// The sidebar, `footer` at its foot under the mailboxes: what the app keeps there, as the Outbox.
@@ -95,14 +101,23 @@ fn account_section<H: SidebarHost>(host: &H, account: &Account, selected: Scope,
         let unread = if counts_unread(mailbox) { store.unread_count(scope) } else { 0 };
         finish::<H>(row, scope, unread, selected, k)
     });
-    SidebarSection::new(account.title())
+    let mut section = SidebarSection::new(account.title())
         .key(format!("account-{}", id.0))
         .collapsed(host.arrangement().is_closed(id))
         .on_toggle(move |host: &mut H, _| {
             host.arrangement_mut().toggle(id);
             host.keep_arrangement();
         })
-        .rows(rows)
+        .rows(rows);
+    if let Some(mark) = host.sync_status(id).and_then(|status| status::mark(&status, status_key(id), k)) {
+        section = section.action(mark);
+    }
+    section
+}
+
+/// Builds the key the mark beside `account`'s name takes.
+pub fn status_key(account: AccountId) -> String {
+    format!("account-{}-status", account.0)
 }
 
 fn finish<H: SidebarHost>(row: SidebarRow, scope: Scope, count: usize, selected: Scope, k: &Kit) -> El {

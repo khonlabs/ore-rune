@@ -12,7 +12,7 @@ use std::io;
 use std::ops::ControlFlow;
 use std::sync::mpsc::{self, Receiver, SendError, Sender, TryRecvError};
 
-use ore_core::sync::{Event, State};
+use ore_core::sync::{Event, State, Status};
 use ore_core::{Account, AccountId, Call, MailStore, ServerError, Timestamp, Work};
 use ore_sync::{Done, Job, Session, Syncing};
 use ore_ui::format;
@@ -20,6 +20,9 @@ use rune::{PowerEvent, Tx, WakeKey};
 
 use super::wake::Wake;
 use crate::App;
+
+/// Why an account whose worker stopped is kept here alone, until Get Mail.
+const STOPPED: &str = "Ore stopped keeping this account up to date after a problem of its own. Get Mail tries again.";
 
 /// The wake that moves the accounts' syncing on when a pass or a request comes due, or a pause ends.
 const SYNC_DUE: WakeKey = WakeKey::new(4);
@@ -70,6 +73,14 @@ impl Syncs {
     /// Whether Get Mail would ask any server anything.
     pub(crate) fn can_refresh(&self) -> bool {
         !self.lines.is_empty() || !self.stopped.is_empty()
+    }
+
+    /// Where keeping `account` in step stands; None when Ore can't reach its server.
+    fn status(&self, account: AccountId) -> Option<Status> {
+        if let Some(line) = self.lines.get(&account) {
+            return Some(line.syncing.state().status());
+        }
+        self.stopped.contains(&account).then(|| Status::Failed(ServerError::Unavailable(STOPPED.to_owned())))
     }
 
     /// Whether no account's worker is at a job.
@@ -302,6 +313,11 @@ impl App {
             None => tx.cancel_wake(SYNC_DUE),
         }
         polled.changed
+    }
+
+    /// Where keeping `account` in step with its server stands; None when it is kept here alone.
+    pub(crate) fn account_status(&self, account: AccountId) -> Option<Status> {
+        self.syncs.status(account)
     }
 
     /// Whether Get Mail would ask any server anything.

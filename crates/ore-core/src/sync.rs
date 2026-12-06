@@ -101,6 +101,20 @@ impl State {
         Self::Resting { next: now, last: Last::Never }
     }
 
+    /// Where it stands, as the person is shown it. Handing over requests between full passes, it
+    /// stands where the last full pass left it.
+    pub fn status(&self) -> Status {
+        match self {
+            Self::Resting { last, .. } => last.status(),
+            Self::Working(pass) => match &pass.kind {
+                Kind::Full => Status::Checking,
+                Kind::Requests { last, .. } => last.status(),
+            },
+            Self::Paused { until, error, .. } => Status::Paused { why: error.clone(), until: *until },
+            Self::SignedOut => Status::SignedOut,
+        }
+    }
+
     /// When the clock next means something to it ([`Event::Tick`]): a full pass comes due or a
     /// pause ends. None while only a job's result or the person moves it on.
     pub fn next_tick(&self) -> Option<Timestamp> {
@@ -135,6 +149,35 @@ pub enum Last {
     Synced { at: Timestamp, skipped: Vec<(SyncScope, ServerError)> },
     /// The mailboxes couldn't be listed, or the requests handed over, for this reason.
     Failed(ServerError),
+}
+
+impl Last {
+    fn status(&self) -> Status {
+        match self {
+            Self::Never => Status::Updated(None),
+            Self::Synced { at, skipped } => match skipped.first() {
+                Some((_, why)) => Status::Failed(why.clone()),
+                None => Status::Updated(Some(*at)),
+            },
+            Self::Failed(why) => Status::Failed(why.clone()),
+        }
+    }
+}
+
+/// Where keeping an account in step stands, as the person is shown it ([`State::status`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// Checking with the server: a full pass is under way.
+    Checking,
+    /// In step as of when the last full pass ended: `None` until one has since Ore opened.
+    Updated(Option<Timestamp>),
+    /// The last full pass ended short, for this reason: the mailboxes couldn't be listed, a scope
+    /// couldn't be read, or the requests couldn't be handed over.
+    Failed(ServerError),
+    /// Paused for this reason until `until`, when Ore tries again on its own.
+    Paused { why: ServerError, until: Timestamp },
+    /// Waiting for the person to sign in.
+    SignedOut,
 }
 
 /// A pass under way: the job with the account's worker, and what comes after it.

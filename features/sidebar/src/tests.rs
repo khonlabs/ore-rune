@@ -1,5 +1,6 @@
-use ore_core::{Account, AccountId, Action, MailIntent, Mailbox, MailboxId, Provider, fixture};
+use ore_core::{Account, AccountId, Action, MailIntent, Mailbox, MailboxId, Provider, ServerError, Timestamp, fixture};
 use ore_ui::Theme;
+use ore_ui::format;
 use rune::{Cx, ElementInfo, Env, Runtime, row};
 
 use super::*;
@@ -11,6 +12,8 @@ struct Host {
     arrangement: Arrangement,
     /// How many times the arrangement was handed over to keep.
     kept: usize,
+    /// Where keeping each account in step stands; the rest are kept here alone.
+    statuses: Vec<(AccountId, Status)>,
 }
 
 impl SidebarHost for Host {
@@ -37,6 +40,10 @@ impl SidebarHost for Host {
     fn keep_arrangement(&mut self) {
         self.kept += 1;
     }
+
+    fn sync_status(&self, account: AccountId) -> Option<Status> {
+        self.statuses.iter().find(|(each, _)| *each == account).map(|(_, status)| status.clone())
+    }
 }
 
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
@@ -45,7 +52,8 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
 }
 
 fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host> {
-    let host = Host { theme: Theme::ore(), store, scope: Scope::AllInboxes, arrangement, kept: 0 };
+    let host =
+        Host { theme: Theme::ore(), store, scope: Scope::AllInboxes, arrangement, kept: 0, statuses: Vec::new() };
     let mut rt = Runtime::new(host, view, (240.0, 900.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
@@ -193,4 +201,47 @@ fn a_press_on_a_view_that_doesnt_move_opens_it() {
     assert_eq!(rt.state.scope, Scope::Flagged);
     assert_eq!(rt.state.kept, 0, "nothing moved, nothing to keep");
     assert_eq!(rt.state.arrangement.order(), ["all-inboxes", "flagged", "all-sent", "all-mail"]);
+}
+
+/// Has the host say `status` of the one account, and draws it.
+fn say(rt: &mut Runtime<Host>, status: Status) {
+    rt.update(|host, _| host.statuses = vec![(AccountId(1), status)]);
+    settle(rt);
+}
+
+fn mark(rt: &Runtime<Host>) -> Option<ElementInfo> {
+    let key = status_key(AccountId(1));
+    element(rt, |element| element.key.as_deref() == Some(key.as_str()))
+}
+
+#[test]
+fn an_accounts_name_is_marked_only_while_its_syncing_is_worth_a_look() {
+    let mut rt = window(one_account(), Arrangement::default());
+    assert!(mark(&rt).is_none(), "kept here alone");
+    let at = Timestamp::from_second(1_796_428_800).unwrap();
+    say(&mut rt, Status::Updated(Some(at)));
+    assert!(mark(&rt).is_none(), "in step");
+
+    let until = Timestamp::from_second(1_796_428_920).unwrap();
+    say(&mut rt, Status::Paused { why: ServerError::Unavailable("No connection.".to_owned()), until });
+    let tried_again = format!("No connection. Ore tries again at {}.", format::time_of_day(until));
+    assert_eq!(mark(&rt).and_then(|mark| mark.help), Some(tried_again));
+
+    say(&mut rt, Status::Failed(ServerError::Refused("The server has no mailbox “Trips”.".to_owned())));
+    assert_eq!(mark(&rt).and_then(|mark| mark.help).as_deref(), Some("The server has no mailbox “Trips”."));
+    say(&mut rt, Status::SignedOut);
+    assert_eq!(mark(&rt).and_then(|mark| mark.label).as_deref(), Some("Ore isn’t signed in to this account."));
+}
+
+#[test]
+fn a_check_shows_its_loader_only_once_it_runs_long_enough_to_notice() {
+    let mut rt = window(one_account(), Arrangement::default());
+    rt.update(|host, _| host.statuses = vec![(AccountId(1), Status::Checking)]);
+    rt.frame(0.5);
+    let waiting = mark(&rt).expect("in place, waiting to show");
+    assert_eq!(waiting.opacity * waiting.layer_opacity, 0.0, "not yet");
+    rt.frame(1.0);
+    let shown = mark(&rt).expect("shown");
+    assert!(shown.opacity * shown.layer_opacity > 0.0, "a check this long shows");
+    assert_eq!(shown.help.as_deref(), Some("Checking for mail…"));
 }

@@ -1,6 +1,6 @@
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Effect, Event, FULL_PASS_EVERY, Last, ServerError, State, step};
+use super::{Effect, Event, FULL_PASS_EVERY, Last, ServerError, State, Status, step};
 use crate::{RemoteMailboxId, SyncScope};
 
 fn at(seconds: i64) -> Timestamp {
@@ -303,4 +303,28 @@ fn server_errors_tell_the_person_why() {
     assert_eq!(ServerError::NoCredentials.to_string(), "Ore isn’t signed in to this account.");
     assert!(offline().stops_all() && ServerError::NoCredentials.stops_all());
     assert!(!refused().stops_all() && !ServerError::Garbled(String::new()).stops_all());
+}
+
+#[test]
+fn the_person_is_shown_where_each_account_stands() {
+    let mut state = State::new(at(0));
+    assert_eq!(state.status(), Status::Updated(None), "not yet checked since Ore opened");
+    step(&mut state, Event::Tick, at(0));
+    assert_eq!(state.status(), Status::Checking);
+    step(&mut state, Event::Listed(vec![inbox(), archive()]), at(1));
+    finish(&mut state, at(10));
+    assert_eq!(state.status(), Status::Updated(Some(at(10))));
+
+    // Handing over requests between passes stands where the last pass left it.
+    step(&mut state, Event::Due, at(20));
+    assert_eq!(state.status(), Status::Updated(Some(at(10))));
+    step(&mut state, Event::Failed(offline()), at(21));
+    assert_eq!(state.status(), Status::Paused { why: offline(), until: at(51) });
+
+    assert_eq!(State::SignedOut.status(), Status::SignedOut);
+    let failed = State::Resting { next: at(400), last: Last::Failed(refused()) };
+    assert_eq!(failed.status(), Status::Failed(refused()));
+    let skipped =
+        State::Resting { next: at(400), last: Last::Synced { at: at(9), skipped: vec![(inbox(), refused())] } };
+    assert_eq!(skipped.status(), Status::Failed(refused()), "a scope it couldn't read");
 }
