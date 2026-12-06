@@ -72,13 +72,13 @@ impl SignIn for Held {
 
 /// A keychain in memory that says which accounts a password was kept for.
 #[derive(Default)]
-struct Watched {
+pub(super) struct Watched {
     kept: MemoryKeychain,
     written: Mutex<Vec<AccountId>>,
 }
 
 impl Watched {
-    fn written(&self) -> Vec<AccountId> {
+    pub(super) fn written(&self) -> Vec<AccountId> {
         self.written.lock().expect("never poisoned").clone()
     }
 }
@@ -124,7 +124,7 @@ fn ore(store: MailStore, sign_in: Arc<dyn SignIn>, keychain: Arc<dyn Keychain>) 
 }
 
 /// Clicks `key` and draws what that changed, leaving any sign-in it starts under way.
-fn click(rt: &mut Runtime<App>, key: &str) {
+pub(super) fn click(rt: &mut Runtime<App>, key: &str) {
     assert!(rt.find(key).is_some(), "no {key} to click");
     rt.click(key);
     rt.frame(1.0 / 60.0);
@@ -145,11 +145,11 @@ fn sign_in_to_icloud(rt: &mut Runtime<App>, email: &str) {
     click(rt, "account-sheet-submit");
 }
 
-fn shown(rt: &Runtime<App>, key: &str) -> bool {
+pub(super) fn shown(rt: &Runtime<App>, key: &str) -> bool {
     rt.elements().into_iter().any(|element| !element.exiting && element.key.as_deref() == Some(key))
 }
 
-fn said(rt: &Runtime<App>) -> Option<String> {
+pub(super) fn said(rt: &Runtime<App>) -> Option<String> {
     rt.state.account_sheet.form().and_then(|form| form.servers_said()).map(str::to_owned)
 }
 
@@ -233,7 +233,7 @@ fn the_sheet_opened_again_while_a_cancelled_sign_in_ends_hears_nothing_of_it() {
     go.send(()).unwrap();
     settle(&mut rt, &woken);
     let form = rt.state.account_sheet.form().expect("still open");
-    assert_eq!(form.kind(), Kind::Imap);
+    assert_eq!(form.kind(), Some(Kind::Imap));
     assert_eq!(said(&rt), None);
     assert!(rt.state.store.accounts().is_empty());
 }

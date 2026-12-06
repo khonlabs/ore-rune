@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use ore_core::adding::Kind;
+use ore_core::adding::{Offer, Service};
 use ore_core::document::{Href, RemoteContent, SourceId};
 use ore_core::selection::Event;
 use ore_core::server_search;
@@ -36,6 +36,10 @@ impl AccountsHost for App {
 
     fn sheet_mut(&mut self) -> &mut Sheet {
         &mut self.account_sheet
+    }
+
+    fn signs_in_on(&self, service: Service) -> bool {
+        App::signs_in_on(self, service)
     }
 
     fn sign_in(&mut self, attempt: Attempt) {
@@ -119,7 +123,7 @@ impl SettingsHost for App {
     }
 
     fn add_account(&mut self) {
-        accounts::add(self, Kind::default());
+        accounts::add(self, Offer::default());
     }
 
     fn update_password(&mut self, id: AccountId) {

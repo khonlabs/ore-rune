@@ -6,7 +6,8 @@
 //! Ore listens on ([`Loopback`]), with a code that, with a proof only the Ore that asked holds
 //! ([`Pkce`]), is traded for tokens ([`exchange`]). The refresh token is the account's secret, kept
 //! in the system's credential store; the access tokens it is traded for in turn ([`refresh`]) are
-//! held in memory for as long as each lasts, and handed to every request ([`AccessTokens`]).
+//! held in memory for as long as each lasts, and handed to every request ([`AccessTokens`]). One
+//! sign-in, from the page to the refresh token, is a [`SignIn`].
 
 #![forbid(unsafe_code)]
 
@@ -16,6 +17,7 @@ mod client;
 mod form;
 mod loopback;
 mod pkce;
+mod sign_in;
 #[cfg(test)]
 mod testing;
 mod tokens;
@@ -25,4 +27,5 @@ pub use authorization::{Authorization, SignInError};
 pub use client::Client;
 pub use loopback::{Loopback, Stopper};
 pub use pkce::Pkce;
+pub use sign_in::{SignIn, SignedIn};
 pub use tokens::{Identity, Tokens, exchange, refresh, revoke};

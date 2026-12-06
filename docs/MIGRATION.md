@@ -152,7 +152,13 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   account, ปุ่ม Add Account ที่ footer ของ sidebar, Settings › Accounts
 - [x] Password Required: กุญแจข้างชื่อ account ที่ server ไม่รับรหัส (หรือไม่มีรหัส) กดเพื่อให้รหัสใหม่, หน้า account ใน
   Settings มีแถว Password; รหัสใหม่ sign in ก่อนเก็บ แล้ว account sync ต่อทันที
-- [ ] OAuth 2.0 PKCE
+- [x] OAuth 2.0 PKCE (`ore-oauth`): หน้า sign in ใน browser ของผู้ใช้ + loopback `127.0.0.1` (RFC 8252), PKCE S256 + state
+  สุ่ม, แลก/ต่อ/ยกเลิก token, `AccessTokens` แลกครั้งเดียวให้ทุก thread และจำ refresh token ที่ถูกปฏิเสธถาวร
+- [x] Add Account › Gmail: ไม่ถามอะไร — Sign In with Google… เปิดหน้าของ Google ใน browser, sheet รอพร้อมลิงก์เปิดหน้าอีกครั้ง
+  (browser เปิดไม่ได้ → บอกเหตุผลและให้เปิดเอง), Cancel หยุดรอทันที; Google บอกว่าใคร sign in → เก็บ refresh token ใน keychain
+  แล้วเพิ่ม account (มีอยู่แล้ว → บอกและลืม token); Sign In Required ของ account Gmail เสนอ address ของมันก่อน และไม่รับ
+  การ sign in เป็น account อื่น; client id เป็น configuration (`ORE_GOOGLE_CLIENT_ID`) ไม่มี → ไม่ offer Gmail — ต่างจากเดิม:
+  Swift ใช้ redirect scheme ของ iOS/macOS client, ที่นี่ใช้ loopback ที่ทำงานเหมือนกันทุก platform
 - [ ] Gmail REST (history sync, labels, send-as aliases)
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)
 - [x] Load Older: อ่านครั้งแรกได้แค่เมลใหม่สุด (IMAP 200, demo 12) ที่เก่ากว่ามาทีละ batch (IMAP 50) เมื่อ list เลื่อนใกล้ท้าย

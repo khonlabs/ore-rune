@@ -1,6 +1,6 @@
-use ore_core::adding::Field;
-use ore_core::fixture::{self, PERSONAL};
-use ore_core::{Protocol, Security};
+use ore_core::adding::{Field, Kind, Renewal, Trial, WebSignIn};
+use ore_core::fixture::{self, PERSONAL, WORK};
+use ore_core::{Protocol, Secret, Security};
 use ore_ui::Theme;
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
 
@@ -10,6 +10,8 @@ struct Host {
     theme: Theme,
     store: MailStore,
     sheet: Sheet,
+    /// Whether people can sign in on Google's page.
+    google: bool,
     /// The sign-ins asked for, in turn.
     attempts: Vec<Attempt>,
     /// How many times waiting for one was stopped.
@@ -29,6 +31,12 @@ impl AccountsHost for Host {
         &mut self.sheet
     }
 
+    fn signs_in_on(&self, service: Service) -> bool {
+        match service {
+            Service::Google => self.google,
+        }
+    }
+
     fn sign_in(&mut self, attempt: Attempt) {
         self.attempts.push(attempt);
     }
@@ -43,11 +51,12 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(false);
     let mut layer = Vec::new();
     overlay(host, scheme, &mut layer);
-    rune_kit::root(welcome::<Host>(scheme), layer)
+    rune_kit::root(welcome(host, scheme), layer)
 }
 
 fn window(store: MailStore) -> Runtime<Host> {
-    let host = Host { theme: Theme::ore(), store, sheet: Sheet::default(), attempts: Vec::new(), stopped: 0 };
+    let host =
+        Host { theme: Theme::ore(), store, sheet: Sheet::default(), google: true, attempts: Vec::new(), stopped: 0 };
     let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
@@ -112,21 +121,30 @@ fn form(rt: &Runtime<Host>) -> &Form {
     rt.state.sheet.form().expect("the sheet is open")
 }
 
+/// What the last sign-in with a password asked for tries: its servers, the password, and the
+/// account it renews.
+fn tried(rt: &Runtime<Host>) -> (&Trial, &Secret, Option<AccountId>) {
+    match rt.state.attempts.last() {
+        Some(Attempt::Password { trial, password, renewing }) => (trial, password, *renewing),
+        other => panic!("a sign-in with a password, not {other:?}"),
+    }
+}
+
 #[test]
 fn the_welcome_offers_each_kind_of_account_and_opens_its_form() {
     let mut rt = window(MailStore::new());
     assert!(shows(&rt, "Welcome to Ore") && shows(&rt, "Add an account to get started."));
-    assert!(shows(&rt, "iCloud Mail") && shows(&rt, "Other Mail Server"));
+    assert!(shows(&rt, "iCloud Mail") && shows(&rt, "Gmail") && shows(&rt, "Other Mail Server"));
     assert!(!shown(&rt, "account-sheet"));
 
     click(&mut rt, "welcome-add-imap");
-    assert_eq!(*form(&rt).purpose(), Purpose::Add(Kind::Imap));
+    assert_eq!(*form(&rt).purpose(), Purpose::Add(Offer::Password(Kind::Imap)));
     assert!(shows(&rt, "Add Account") && shows(&rt, "Incoming Mail (IMAP)") && shows(&rt, "Outgoing Mail (SMTP)"));
     assert!(shown(&rt, "account-sheet-imap-host") && shown(&rt, "account-sheet-smtp-username"));
     assert!(!shown(&rt, "account-sheet-app-specific-passwords"));
 
     pick(&mut rt, "iCloud Mail");
-    assert_eq!(form(&rt).kind(), Kind::Icloud);
+    assert_eq!(form(&rt).kind(), Some(Kind::Icloud));
     assert!(!shown(&rt, "account-sheet-imap-host"), "iCloud's servers are known");
     assert!(shows(&rt, "App-Specific Password") && shown(&rt, "account-sheet-app-specific-passwords"));
 
@@ -148,9 +166,10 @@ fn sign_in_waits_until_the_form_has_what_it_needs_then_hands_the_host_what_to_tr
     assert!(!shows(&rt, "abcd"), "the password shows as dots");
 
     click(&mut rt, "account-sheet-submit");
-    let [attempt] = rt.state.attempts.as_slice() else { panic!("one sign-in, not {:?}", rt.state.attempts) };
-    assert_eq!((attempt.trial.email.as_str(), attempt.trial.name.as_str()), ("ploy@icloud.com", "Ploy Siri"));
-    assert_eq!(attempt.password.expose(), "abcdefghijklmnop");
+    assert_eq!(rt.state.attempts.len(), 1);
+    let (trial, password, _) = tried(&rt);
+    assert_eq!((trial.email.as_str(), trial.name.as_str()), ("ploy@icloud.com", "Ploy Siri"));
+    assert_eq!(password.expose(), "abcdefghijklmnop");
     assert!(shown(&rt, "account-sheet-signing-in") && shows(&rt, "Signing in…"));
     click(&mut rt, "account-sheet-submit");
     assert_eq!(rt.state.attempts.len(), 1, "one sign-in at a time");
@@ -190,9 +209,9 @@ fn what_the_servers_said_shows_and_cancel_stops_waiting() {
     assert_eq!(form(&rt).security(Protocol::Imap), Security::Tls);
 
     click(&mut rt, "account-sheet-submit");
-    let attempt = rt.state.attempts.last().expect("a sign-in").clone();
-    assert_eq!(attempt.trial.imap.host(), "imap.ploy.example");
-    assert_eq!(attempt.password.expose(), "correct horse", "taken as typed");
+    let (trial, password, _) = tried(&rt);
+    assert_eq!(trial.imap.host(), "imap.ploy.example");
+    assert_eq!(password.expose(), "correct horse", "taken as typed");
     let why = "imap.ploy.example turned down the IMAP username or password.";
     rt.update(|host, _| signed_in(host, Err(why.to_owned())));
     settle(&mut rt);
@@ -218,7 +237,68 @@ fn password_required_asks_for_the_accounts_password_and_saves_it() {
     settle(&mut rt);
     assert_eq!(form(&rt).field(Field::Password).text, "wxyz-wxyz-wxyz-wxyz", "the password field has focus");
     click(&mut rt, "account-sheet-submit");
-    assert_eq!(rt.state.attempts.last().map(|attempt| attempt.renewing), Some(Some(PERSONAL)));
+    assert_eq!(tried(&rt).2, Some(PERSONAL));
+}
+
+#[test]
+fn gmail_signs_in_on_googles_page_and_the_sheet_waits_for_the_person() {
+    let mut rt = window(MailStore::new());
+    click(&mut rt, "welcome-add-gmail");
+    assert!(shows(&rt, "Sign in on Google’s own page, in your browser") && shows(&rt, "Sign In with Google…"));
+    assert!(!shown(&rt, "account-sheet-email") && !shown(&rt, "account-sheet-password"), "it asks for nothing");
+
+    click(&mut rt, "account-sheet-submit");
+    assert_eq!(rt.state.attempts, [Attempt::Web(WebSignIn::Add(Service::Google))]);
+    assert!(shows(&rt, "Opening Google’s page…") && !shown(&rt, "account-sheet-open-page"));
+
+    rt.update(|host, _| page_opened(host, "https://accounts.example/sign-in".to_owned(), Ok(())));
+    settle(&mut rt);
+    assert!(shows(&rt, "Waiting for you to sign in…") && shows(&rt, "Open Google’s Page Again"));
+    pick(&mut rt, "iCloud Mail");
+    assert_eq!(form(&rt).service(), Some(Service::Google), "the other kinds wait with the sign-in");
+
+    rt.update(|host, _| signed_in(host, Err("You didn’t allow Ore into your mail.".to_owned())));
+    settle(&mut rt);
+    assert!(shows(&rt, "You didn’t allow Ore into your mail.") && !shown(&rt, "account-sheet-open-page"));
+    click(&mut rt, "account-sheet-submit");
+    click(&mut rt, "account-sheet-cancel");
+    assert_eq!((rt.state.attempts.len(), rt.state.stopped), (2, 1));
+}
+
+#[test]
+fn a_page_the_browser_didnt_open_is_offered_to_the_person() {
+    let mut rt = window(MailStore::new());
+    click(&mut rt, "welcome-add-gmail");
+    click(&mut rt, "account-sheet-submit");
+    let page = "https://accounts.example/sign-in".to_owned();
+    rt.update(|host, _| page_opened(host, page, Err("No browser is set up.".to_owned())));
+    settle(&mut rt);
+    assert!(shown(&rt, "account-sheet-unopened") && shows(&rt, "Your browser didn’t open Google’s page: No browser"));
+    assert!(shows(&rt, "Open Google’s Page") && shown(&rt, "account-sheet-open-page"));
+}
+
+#[test]
+fn gmail_is_offered_only_where_ore_can_sign_in_to_google() {
+    let mut rt = window(MailStore::new());
+    rt.update(|host, _| host.google = false);
+    settle(&mut rt);
+    assert!(!shown(&rt, "welcome-add-gmail") && !shows(&rt, "Gmail"));
+    click(&mut rt, "welcome-add-icloud");
+    let segments = rt.elements().into_iter().filter(|e| !e.exiting && e.role == "radio").count();
+    assert_eq!(segments, Kind::ALL.len());
+}
+
+#[test]
+fn sign_in_required_sends_the_person_back_to_their_services_page() {
+    let store = fixture::demo();
+    let work = store.account(WORK).cloned().unwrap();
+    let mut rt = window(store);
+    rt.update(|host, _| renew(host, WORK));
+    settle(&mut rt);
+    assert!(shows(&rt, "Sign In Required") && shows(&rt, &format!("Google no longer lets Ore reach {}", work.email)));
+    assert!(!shown(&rt, "account-sheet-kind") && !shown(&rt, "account-sheet-password"));
+    click(&mut rt, "account-sheet-submit");
+    assert_eq!(rt.state.attempts, [Attempt::Web(WebSignIn::Renew(Renewal::of(&work).unwrap()))]);
 }
 
 #[test]

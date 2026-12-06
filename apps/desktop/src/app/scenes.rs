@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ore_core::adding::{Field, Kind, NotSignedIn};
+use ore_core::adding::{Field, Kind, NotSignedIn, Offer, Service};
 use ore_core::outbox::Failure;
 use ore_core::selection::Event;
 use ore_core::{
@@ -257,7 +257,7 @@ pub(crate) const SCENES: &[Scene] = &[
     // Add Account for any other provider's servers, over the mail.
     ("add-account-other", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
-        accounts::add(s, Kind::Imap);
+        accounts::add(s, Offer::Password(Kind::Imap));
         scene_enter(
             s,
             &[
@@ -291,11 +291,29 @@ pub(crate) const SCENES: &[Scene] = &[
         accounts::renew(s, fixture::PERSONAL);
         scene_enter(s, &[(Field::Password, "abcd-efgh-ijkl-mnop")]);
     }),
+    // Add Account on Gmail, over the welcome: the person signs in on Google's page.
+    ("add-account-gmail", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        accounts::add(s, Offer::Web(Service::Google));
+    }),
+    // …Google's page open in the browser, Ore waiting for the person to sign in there.
+    ("gmail-in-browser", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        accounts::add(s, Offer::Web(Service::Google));
+        scene_signing_in(s);
+        let page = "https://accounts.google.com/o/oauth2/v2/auth".to_owned();
+        accounts::page_opened(s, page, Ok(()));
+    }),
+    // Sign In Required for the work account, whose sign-in Google took back.
+    ("sign-in-required", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        accounts::renew(s, fixture::WORK);
+    }),
 ];
 
 /// Add Account open on iCloud Mail, an address and its app-specific password entered.
 fn scene_icloud(s: &mut App) {
-    accounts::add(s, Kind::Icloud);
+    accounts::add(s, Offer::Password(Kind::Icloud));
     scene_enter(s, &[(Field::Email, "nok@icloud.com"), (Field::Password, "abcd-efgh-ijkl-mnop")]);
 }
 
@@ -307,11 +325,15 @@ fn scene_enter(s: &mut App, entries: &[(Field, &str)]) {
     }
 }
 
-/// Has the account sheet sign in with what was entered: what it tries, when that reads. The sheet
-/// waits for a sign-in the scene never starts, as a snapshot reaches no server.
+/// Has the account sheet sign in with what was entered: the servers it tries, when it signs in to
+/// them with a password. The sheet waits for a sign-in the scene never starts, as a snapshot
+/// reaches no server.
 fn scene_signing_in(s: &mut App) -> Option<ore_core::adding::Trial> {
     let read = s.account_sheet.form()?.read(&s.store);
-    let trial = read.as_ref().ok().map(|attempt| attempt.trial.clone());
+    let trial = match &read {
+        Ok(accounts::Attempt::Password { trial, .. }) => Some((**trial).clone()),
+        Ok(accounts::Attempt::Web(_)) | Err(_) => None,
+    };
     accounts::step(&mut s.account_sheet, accounts::Event::Submitted(read.map(Box::new)));
     trial
 }

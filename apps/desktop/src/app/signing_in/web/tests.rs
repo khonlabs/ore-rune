@@ -1,0 +1,227 @@
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ore_core::{MailStore, Organization, Provider, Secret, fixture};
+use ore_keychain::Keychain;
+use ore_net::{FetchError, Request, Response};
+use ore_oauth::SignedIn;
+use rune::Runtime;
+
+use super::super::tests::{Watched, click, said, shown};
+use super::*;
+use crate::app::fake_web::FakeWeb;
+use crate::app::{App, Mail, Outside, Source};
+use crate::testing::{settle, window};
+
+/// The page Google's sign-in waits on, as the test plays it.
+const PAGE: &str = "https://accounts.example/sign-in";
+
+/// How the person comes back from the page; none once the sign-in was stopped.
+type Back = Option<Result<SignedIn, String>>;
+
+/// Google's page as the test has the person use it: ready at once, and the person comes back
+/// from it once the test says how, unless the sign-in is stopped first.
+struct Google {
+    back: Mutex<Receiver<Back>>,
+    /// What a stop says: that the person won't come back.
+    stopped: Sender<Back>,
+    /// The account each sign-in offered first.
+    hints: Mutex<Vec<Option<String>>>,
+}
+
+impl Google {
+    /// Google's page, and how the test has the person come back from it.
+    fn new() -> (Arc<Self>, Sender<Back>) {
+        let (back, wait) = mpsc::channel();
+        let google = Self { back: Mutex::new(wait), stopped: back.clone(), hints: Mutex::default() };
+        (Arc::new(google), back)
+    }
+
+    fn hints(&self) -> Vec<Option<String>> {
+        self.hints.lock().expect("never poisoned").clone()
+    }
+}
+
+impl OnWeb for Google {
+    fn offers(&self, _: Service) -> bool {
+        true
+    }
+
+    fn sign_in(&self, _: Service, hint: Option<&str>, ready: &mut dyn FnMut(Page)) -> Result<SignedIn, String> {
+        self.hints.lock().expect("never poisoned").push(hint.map(str::to_owned));
+        let stopped = self.stopped.clone();
+        ready(Page {
+            address: PAGE.to_owned(),
+            stop: Arc::new(move || {
+                stopped.send(None).ok();
+            }),
+        });
+        match self.back.lock().expect("one sign-in at a time").recv() {
+            Ok(Some(came)) => came,
+            Ok(None) | Err(_) => Err("Stopped.".to_owned()),
+        }
+    }
+}
+
+/// No web API at all: a test reaches none.
+struct Offline;
+
+impl Http for Offline {
+    fn send(&self, _: &Request) -> Result<Response, FetchError> {
+        Err(FetchError::Unreachable("a test reaches no web API".to_owned()))
+    }
+}
+
+/// Signed in on Google's page as `email`, named `name` there.
+fn as_person(email: &str, name: Option<&str>) -> Back {
+    let refresh = Secret::new(format!("refresh-for-{email}"));
+    Some(Ok(SignedIn { email: email.to_owned(), name: name.map(str::to_owned), refresh }))
+}
+
+/// Ore on `store` in a window, signing in on pages through `on_web` and keeping what signs its
+/// accounts in in `keychain`.
+fn ore(store: MailStore, on_web: Arc<dyn OnWeb>, keychain: Arc<Watched>) -> (Runtime<App>, Receiver<()>) {
+    let outside = Outside { on_web, keychain, ..Outside::memory(Arc::new(FakeWeb::default()), None) };
+    let (mut rt, woken) = window(App::start(Source::Memory, store, Mail::Open, outside));
+    settle(&mut rt, &woken);
+    (rt, woken)
+}
+
+/// Draws the window until the sheet points to the page its sign-in waits on, the browser asked
+/// to open it.
+fn until_page(rt: &mut Runtime<App>, woken: &Receiver<()>) {
+    for _ in 0..200 {
+        rt.frame(1.0 / 60.0);
+        if rt.state.account_sheet.form().and_then(|form| form.page()).is_some() {
+            return;
+        }
+        woken.recv_timeout(Duration::from_millis(50)).ok();
+    }
+    panic!("the sheet never pointed to the page");
+}
+
+/// From the welcome, signs in to Gmail, until the browser opened Google's page.
+fn sign_in_to_gmail(rt: &mut Runtime<App>, woken: &Receiver<()>) {
+    click(rt, "welcome-add-gmail");
+    click(rt, "account-sheet-submit");
+    until_page(rt, woken);
+}
+
+#[test]
+fn a_gmail_account_signed_in_on_googles_page_is_added_with_what_signs_it_in_kept() {
+    let keychain = Arc::new(Watched::default());
+    let (google, back) = Google::new();
+    let (mut rt, woken) = ore(MailStore::new(), google.clone(), keychain.clone());
+    sign_in_to_gmail(&mut rt, &woken);
+    assert_eq!(rt.take_url_requests(), [PAGE], "the person's browser opens the page");
+    assert!(shown(&rt, "account-sheet-open-page"), "and the sheet opens it again");
+    assert_eq!(google.hints(), [None]);
+
+    back.send(as_person("ploy@gmail.com", Some("Ploy Siri"))).unwrap();
+    settle(&mut rt, &woken);
+    let [account] = rt.state.store.accounts() else { panic!("one account: {:?}", rt.state.store.accounts()) };
+    assert_eq!((account.email.as_str(), account.display_name.as_str()), ("ploy@gmail.com", "Ploy Siri"));
+    assert_eq!((&account.provider, account.organization), (&Provider::Gmail, Organization::Labels));
+    assert_eq!(keychain.read(account.id).unwrap(), Some(Secret::new("refresh-for-ploy@gmail.com")));
+    assert!(!rt.state.account_sheet.is_open() && !shown(&rt, "welcome"));
+}
+
+#[test]
+fn an_account_ore_has_already_isnt_added_again_and_what_was_kept_for_it_is_forgotten() {
+    let keychain = Arc::new(Watched::default());
+    let (google, back) = Google::new();
+    let (mut rt, woken) = ore(fixture::demo(), google, keychain.clone());
+    rt.update(|app, _| ore_feature_accounts::add(app, ore_core::adding::Offer::Web(Service::Google)));
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, "account-sheet-submit");
+    until_page(&mut rt, &woken);
+
+    back.send(as_person("Nok@ore.example", None)).unwrap();
+    settle(&mut rt, &woken);
+    assert_eq!(said(&rt).as_deref(), Some("Nok@ore.example is in Ore already."));
+    assert_eq!(rt.state.store.accounts().len(), fixture::demo().accounts().len());
+    rt.state.keys.close();
+    let [kept] = keychain.written()[..] else { panic!("kept once: {:?}", keychain.written()) };
+    assert_ne!(kept, fixture::WORK, "the account Ore has keeps its own");
+    assert_eq!(keychain.read(kept).unwrap(), None);
+}
+
+#[test]
+fn a_sign_in_google_turned_down_is_said_on_the_sheet_and_nothing_is_kept() {
+    let keychain = Arc::new(Watched::default());
+    let (google, back) = Google::new();
+    let (mut rt, woken) = ore(MailStore::new(), google, keychain.clone());
+    sign_in_to_gmail(&mut rt, &woken);
+    back.send(Some(Err("You didn’t let Ore into your mail.".to_owned()))).unwrap();
+    settle(&mut rt, &woken);
+    assert_eq!(said(&rt).as_deref(), Some("You didn’t let Ore into your mail."));
+    assert!(rt.state.store.accounts().is_empty() && keychain.written().is_empty());
+    assert!(!shown(&rt, "account-sheet-open-page"), "the page is done with");
+}
+
+#[test]
+fn cancel_stops_waiting_for_the_person_on_googles_page() {
+    let keychain = Arc::new(Watched::default());
+    let (google, _back) = Google::new();
+    let (mut rt, woken) = ore(MailStore::new(), google, keychain.clone());
+    sign_in_to_gmail(&mut rt, &woken);
+    click(&mut rt, "account-sheet-cancel");
+    assert!(!rt.state.account_sheet.is_open(), "the sheet closes at once");
+
+    // Settles only once the sign-in stopped waiting, and ended.
+    settle(&mut rt, &woken);
+    assert!(rt.state.store.accounts().is_empty() && keychain.written().is_empty());
+    assert!(shown(&rt, "welcome"));
+}
+
+#[test]
+fn sign_in_required_signs_the_account_in_again_with_its_own_sign_in_only() {
+    let keychain = Arc::new(Watched::default());
+    let (google, back) = Google::new();
+    let (mut rt, woken) = ore(fixture::demo(), google.clone(), keychain.clone());
+    let again = |rt: &mut Runtime<App>| {
+        rt.update(|app, _| ore_feature_accounts::renew(app, fixture::WORK));
+        rt.frame(1.0 / 60.0);
+        click(rt, "account-sheet-submit");
+        until_page(rt, &woken);
+    };
+
+    again(&mut rt);
+    assert_eq!(google.hints(), [Some("nok@ore.example".to_owned())], "Google offers the account's own first");
+    back.send(as_person("ploy@gmail.com", None)).unwrap();
+    settle(&mut rt, &woken);
+    let why = "You signed in to Google as ploy@gmail.com. Sign in as nok@ore.example to keep its mail in step.";
+    assert_eq!(said(&rt).as_deref(), Some(why));
+    assert!(keychain.written().is_empty(), "another account's sign-in isn't this one's");
+
+    click(&mut rt, "account-sheet-cancel");
+    again(&mut rt);
+    back.send(as_person("nok@ore.example", None)).unwrap();
+    settle(&mut rt, &woken);
+    assert_eq!(keychain.read(fixture::WORK).unwrap(), Some(Secret::new("refresh-for-nok@ore.example")));
+    assert!(!rt.state.account_sheet.is_open());
+}
+
+#[test]
+fn a_run_that_reaches_no_service_offers_gmail_and_says_so_on_signing_in() {
+    let (mut rt, woken) = ore(MailStore::new(), Arc::new(Nowhere), Arc::new(Watched::default()));
+    click(&mut rt, "welcome-add-gmail");
+    click(&mut rt, "account-sheet-submit");
+    settle(&mut rt, &woken);
+    let why = "This run of Ore doesn’t reach Google: its accounts last as long as it does.";
+    assert_eq!(said(&rt).as_deref(), Some(why));
+    assert!(rt.take_url_requests().is_empty(), "no page to open");
+}
+
+#[test]
+fn a_copy_given_no_client_at_google_offers_no_gmail() {
+    let browser = Browser::new(None, Arc::new(Offline));
+    assert!(!browser.offers(Service::Google));
+    let refused = browser.sign_in(Service::Google, None, &mut |_| panic!("no page"));
+    assert_eq!(refused, Err("This copy of Ore wasn’t given a way to sign in to Google.".to_owned()));
+
+    let (mut rt, _) = ore(MailStore::new(), Arc::new(browser), Arc::new(Watched::default()));
+    rt.frame(1.0 / 60.0);
+    assert!(!shown(&rt, "welcome-add-gmail") && shown(&rt, "welcome-add-icloud"));
+}

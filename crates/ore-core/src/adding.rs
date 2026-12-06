@@ -6,6 +6,13 @@
 //! Which servers a preset names and which usernames each may take are known here; reaching them
 //! is the app's. iCloud Mail's IMAP server usually takes the name before the `@` and its SMTP
 //! server the whole address, so each is tried both ways, its usual form first.
+//!
+//! An account of a service that signs people in on its own page asks for nothing: the service says
+//! who signed in ([`web`]). What Add Account offers is either ([`Offer`]).
+
+mod web;
+
+pub use web::{Offer, Renewal, Service, WebSignIn, already_in};
 
 use crate::account::names_a_mailbox;
 use crate::address::same_email;
@@ -17,7 +24,7 @@ use crate::{
 /// another domain, or an iCloud+ custom domain, is no IMAP login.
 const ICLOUD_DOMAINS: [&str; 3] = ["icloud.com", "me.com", "mac.com"];
 
-/// Which kind of account is added.
+/// Which kind of account that signs in to its servers with a password is added.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Kind {
     /// iCloud Mail: its servers are known, and Ore signs in with an app-specific password.

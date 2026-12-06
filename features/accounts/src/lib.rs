@@ -1,11 +1,13 @@
-//! Adding accounts and renewing their passwords. The Add Account sheet asks for an iCloud Mail
-//! address and an app-specific password, or for any other provider's IMAP and SMTP servers; the
-//! Password Required sheet asks an account whose servers turned its password down for a new one.
-//! Either signs in with what was entered before anything is kept, and says what went wrong when
-//! that fails. Before Ore has any account, the window welcomes the person with the way to add one.
+//! Adding accounts and signing them in again. The Add Account sheet asks for an iCloud Mail
+//! address and an app-specific password, or for any other provider's IMAP and SMTP servers, or
+//! sends the person to Google's page to sign in to Gmail there. The Password Required sheet asks an
+//! account whose servers turned its password down for a new one; Sign In Required sends the person
+//! back to their service's page. Each signs in before anything is kept, and says what went wrong
+//! when that fails. Before Ore has any account, the window welcomes the person with the way to add
+//! one.
 //!
 //! What the sheet shows is one state machine, [`Sheet`]; signing in goes through
-//! [`AccountsHost`], whose answer comes back through [`signed_in`].
+//! [`AccountsHost`], whose answer comes back through [`page_opened`] and [`signed_in`].
 
 #![forbid(unsafe_code)]
 
@@ -13,13 +15,13 @@ mod sheet;
 mod state;
 mod welcome;
 
-use ore_core::adding::Kind;
+use ore_core::adding::{Offer, Service};
 use ore_core::{AccountId, MailStore};
 use ore_ui::{Scheme, icons};
 use rune::El;
 use rune_kit::{IconButton, IconButtonVariant};
 
-pub use state::{Attempt, Effect, Event, Form, Phase, Purpose, Said, Sheet, State, step};
+pub use state::{Attempt, Browser, Effect, Event, Form, Phase, Purpose, Said, Sheet, State, step};
 pub use welcome::view as welcome;
 
 /// What adding accounts needs from the app that embeds it.
@@ -28,35 +30,55 @@ pub trait AccountsHost: 'static {
     fn store(&self) -> &MailStore;
     fn sheet(&self) -> &Sheet;
     fn sheet_mut(&mut self) -> &mut Sheet;
-    /// Signs in as `attempt` says, away from the window, and keeps its password once its servers
-    /// took it: the account it adds goes in then, or the account it renews syncs again. The end
-    /// comes back through [`signed_in`].
+    /// Whether people can sign in on `service`'s page: this copy of Ore knows how.
+    fn signs_in_on(&self, service: Service) -> bool;
+    /// Signs in as `attempt` says, away from the window, and keeps what signs the account in once
+    /// that was taken: the account it adds goes in then, or the account it renews syncs again. A
+    /// sign-in on a service's page has the person's browser open the page, and says so through
+    /// [`page_opened`]; the end comes back through [`signed_in`].
     fn sign_in(&mut self, attempt: Attempt);
     /// Stops waiting for the sign-in under way: the person cancelled it. What it comes to
-    /// changes nothing, and a password it kept for an account never added is forgotten.
+    /// changes nothing, and what it kept for an account never added is forgotten.
     fn stop_signing_in(&mut self);
 }
 
-/// Opens Add Account on the form for `kind`, unless the sheet is open already.
-pub fn add<H: AccountsHost>(host: &mut H, kind: Kind) {
-    act(host, Event::Add(kind));
+/// What Add Account offers: every kind of account that signs in with a password, and each service
+/// whose page people can sign in on.
+pub fn offers<H: AccountsHost>(host: &H) -> Vec<Offer> {
+    Offer::ALL
+        .into_iter()
+        .filter(|offer| match offer {
+            Offer::Password(_) => true,
+            Offer::Web(service) => host.signs_in_on(*service),
+        })
+        .collect()
 }
 
-/// Opens Password Required for `account`, unless the sheet is open already or the account signs
-/// in with no password Ore keeps.
+/// Opens Add Account on the form for `offer`, unless the sheet is open already.
+pub fn add<H: AccountsHost>(host: &mut H, offer: Offer) {
+    act(host, Event::Add(offer));
+}
+
+/// Opens Password Required or Sign In Required for `account`, unless the sheet is open already or
+/// the account signs in with nothing Ore keeps.
 pub fn renew<H: AccountsHost>(host: &mut H, account: AccountId) {
     let Some(account) = host.store().account(account).cloned() else { return };
     act(host, Event::Renew(&account));
 }
 
-/// The sign-in [`AccountsHost::sign_in`] ran has ended: its servers took it, or what to tell the
-/// person.
+/// The browser was asked to open `page`, the service's page the sign-in under way waits on: it
+/// did, or why it didn't.
+pub fn page_opened<H: AccountsHost>(host: &mut H, page: String, opened: Result<(), String>) {
+    act(host, Event::PageOpened { page, opened });
+}
+
+/// The sign-in [`AccountsHost::sign_in`] ran has ended: it was taken, or what to tell the person.
 pub fn signed_in<H: AccountsHost>(host: &mut H, signed_in: Result<(), String>) {
     act(host, Event::SignedIn(signed_in));
 }
 
-/// Tells the sheet the accounts changed: asking for the password of an account removed meanwhile,
-/// it closes.
+/// Tells the sheet the accounts changed: signing in again an account removed meanwhile, it
+/// closes.
 pub fn refresh<H: AccountsHost>(host: &mut H) {
     let gone = host.sheet().renewing().is_some_and(|account| host.store().account(account).is_none());
     if gone {
@@ -64,14 +86,14 @@ pub fn refresh<H: AccountsHost>(host: &mut H) {
     }
 }
 
-/// The button at the foot of the sidebar that opens Add Account, on the form for the kind most
+/// The button at the foot of the sidebar that opens Add Account, on the form for the account most
 /// people add.
 pub fn button<H: AccountsHost>(scheme: &Scheme) -> El {
     IconButton::new(&icons::ADD_ACCOUNT)
         .variant(IconButtonVariant::GhostMuted)
         .label("Add Account")
         .help("Add Account")
-        .on_press(|host: &mut H| add(host, Kind::default()))
+        .on_press(|host: &mut H| add(host, Offer::default()))
         .build(&scheme.kit)
         .key("add-account-button")
 }
@@ -79,7 +101,7 @@ pub fn button<H: AccountsHost>(scheme: &Scheme) -> El {
 /// The sheet, laid in `layer` while it is open.
 pub fn overlay<H: AccountsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     if let Some(form) = host.sheet().form() {
-        sheet::view::<H>(form, &scheme.kit, layer);
+        sheet::view::<H>(form, &offers(host), &scheme.kit, layer);
     }
 }
 

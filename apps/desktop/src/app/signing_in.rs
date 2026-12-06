@@ -1,24 +1,31 @@
-//! Signing in with what the person entered on the account sheet, before Ore keeps anything of it:
-//! Add Account and Password Required. Each sign-in runs on a worker of its own, which keeps the
-//! password in the system's credential store once the servers took it. The window then adds the
-//! account, or has the account whose password was renewed sync again.
+//! Signing in from the account sheet, before Ore keeps anything of it: Add Account, Password
+//! Required and Sign In Required. Each sign-in runs on a worker of its own. One with a password
+//! signs in to the account's servers; one on a service's page has the person's browser open the
+//! page, and waits for them to come back from it ([`web`]). Once that was taken, the worker keeps
+//! what signs the account in, in the system's credential store: the password, or the refresh token
+//! the service gave. The window then adds the account, or has the account it renewed sync again.
 //!
-//! A sign-in the person cancelled is left to finish, as a connection can't be taken back half
-//! made; what it comes to changes nothing on the sheet. A password it kept for an account never
-//! added is forgotten; one it kept for an account Ore has is the password the person gave, and the
-//! account syncs with it.
+//! A sign-in the person cancelled changes nothing on the sheet. One with a password is left to
+//! finish, as a connection can't be taken back half made; one on a service's page stops waiting
+//! for the person. What either kept for an account never added is forgotten; what it kept for an
+//! account Ore has is what the person gave, and the account syncs with it.
+
+mod web;
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use ore_core::adding::{NotSignedIn, Trial};
+use ore_core::adding::{self, NotSignedIn, Service, Trial, WebSignIn};
 use ore_core::{AccountId, Protocol, Secret, ServerError, Servers};
 use ore_feature_accounts::{self as accounts, Attempt};
 use ore_keychain::Keychain;
 use ore_sync::Credentials;
+use rune::Tx;
+
+pub(crate) use web::{Browser, OnWeb, Page, Stop};
 
 use super::wake::Wake;
-use super::{App, random_bytes};
+use super::{App, random_bytes, unopened};
 
 /// What signs in to an account's servers with a password.
 pub(crate) trait SignIn: Send + Sync {
@@ -46,12 +53,12 @@ impl SignIn for Nowhere {
     }
 }
 
-/// Whose password a sign-in tries.
+/// Whose sign-in it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Whose {
-    /// An account to add, under this id once its servers take it.
+    /// An account to add, under this id once its sign-in is taken.
     New(AccountId),
-    /// The account Ore has, whose password is renewed.
+    /// The account Ore has, which signs in again.
     Known(AccountId),
 }
 
@@ -63,93 +70,157 @@ impl Whose {
     }
 }
 
-/// A sign-in handed to a worker.
-struct Job {
-    ticket: u64,
-    whose: Whose,
-    trial: Trial,
-    password: Secret,
+/// What a sign-in handed to a worker signs in with.
+enum Job {
+    /// The servers `trial` tries, with `password`.
+    Password { trial: Box<Trial>, password: Secret },
+    /// The service's page, in the person's browser.
+    Web(WebSignIn),
 }
 
-/// What came of a sign-in: its servers took it and its password is kept, or what to tell the
-/// person.
+/// What a worker says of its sign-in.
+enum Report {
+    /// The service's page the sign-in `ticket` waits on is ready, for the person's browser.
+    Page { ticket: u64, page: Page },
+    /// The sign-in ended.
+    Signed(Signed),
+}
+
+/// What came of a sign-in: it was taken and what signs the account in is kept, or what to tell
+/// the person.
 struct Signed {
     ticket: u64,
     whose: Whose,
     came: Result<Taken, String>,
 }
 
-/// A sign-in the servers took: what it tried, and the servers as they took it.
-struct Taken {
-    trial: Trial,
-    servers: Servers,
+/// A sign-in taken.
+enum Taken {
+    /// The servers `trial` tried took the password, as they took it.
+    Servers { trial: Box<Trial>, servers: Servers },
+    /// Someone signed in on `service`'s page as `email`, by `name` there when it gave one.
+    Web { service: Service, email: String, name: Option<String> },
+}
+
+impl Taken {
+    /// The address of the account signed in to.
+    fn email(&self) -> &str {
+        match self {
+            Self::Servers { trial, .. } => &trial.email,
+            Self::Web { email, .. } => email,
+        }
+    }
+}
+
+/// What the window hears of the sign-ins.
+enum Heard {
+    /// The page the sheet's sign-in, `ticket`, waits on is ready, at `address`.
+    Page { ticket: u64, address: String },
+    /// A sign-in ended, and whether the sheet waited for it.
+    Signed { signed: Signed, awaited: bool },
 }
 
 /// The window's side of the sign-ins.
 pub(crate) struct SignIns {
     sign_in: Arc<dyn SignIn>,
+    on_web: Arc<dyn OnWeb>,
     keychain: Arc<dyn Keychain>,
-    /// Where the workers hand what came of their sign-ins, and the window takes it from.
-    done: Sender<Signed>,
-    signed: Receiver<Signed>,
+    /// Where the workers say what came of their sign-ins, and the window hears it.
+    reports: Sender<Report>,
+    heard: Receiver<Report>,
     wake: Wake,
     /// The ticket the next sign-in takes.
     next: u64,
     /// The sign-in the sheet waits for; none once the person cancelled it, or when none runs.
     awaited: Option<u64>,
+    /// What stops the sign-in the sheet waits for waiting for the person on a service's page,
+    /// while it does.
+    stop: Option<Stop>,
     /// Sign-ins started whose end hasn't come in, those cancelled included.
     out: usize,
 }
 
 impl SignIns {
-    pub(crate) fn new(sign_in: Arc<dyn SignIn>, keychain: Arc<dyn Keychain>, wake: Wake) -> Self {
-        let (done, signed) = mpsc::channel();
-        Self { sign_in, keychain, done, signed, wake, next: 0, awaited: None, out: 0 }
+    pub(crate) fn new(
+        sign_in: Arc<dyn SignIn>,
+        on_web: Arc<dyn OnWeb>,
+        keychain: Arc<dyn Keychain>,
+        wake: Wake,
+    ) -> Self {
+        let (reports, heard) = mpsc::channel();
+        Self { sign_in, on_web, keychain, reports, heard, wake, next: 0, awaited: None, stop: None, out: 0 }
     }
 
-    /// Signs in to `trial`'s servers with `password`, for `whose` account, on a worker of its own,
-    /// the sheet waiting for it. When no worker can start, what came of it comes at once.
-    fn start(&mut self, whose: Whose, trial: Trial, password: Secret) {
+    /// Whether people can sign in on `service`'s page.
+    fn offers(&self, service: Service) -> bool {
+        self.on_web.offers(service)
+    }
+
+    /// Signs in as `job` says, for `whose` account, on a worker of its own, the sheet waiting for
+    /// it. When no worker can start, what came of it comes at once.
+    fn start(&mut self, whose: Whose, job: Job) {
         let ticket = self.next;
         self.next += 1;
         self.awaited = Some(ticket);
         self.out += 1;
-        let job = Job { ticket, whose, trial, password };
-        let (sign_in, keychain, done, wake) =
-            (self.sign_in.clone(), self.keychain.clone(), self.done.clone(), self.wake.clone());
+        let (sign_in, on_web, keychain, reports, wake) =
+            (self.sign_in.clone(), self.on_web.clone(), self.keychain.clone(), self.reports.clone(), self.wake.clone());
         let started = rune::task::spawn("ore-sign-in", move || {
-            let signed = run(&*sign_in, &*keychain, job);
-            // Sending fails only once the window has gone, and with it anyone to tell.
-            if done.send(signed).is_ok() {
-                wake.wake();
-            }
+            // Saying fails only once the window has gone, and with it anyone to tell.
+            let say = |report| {
+                if reports.send(report).is_ok() {
+                    wake.wake();
+                }
+            };
+            let came = run(&*sign_in, &*on_web, &*keychain, whose, job, &mut |page| say(Report::Page { ticket, page }));
+            say(Report::Signed(Signed { ticket, whose, came }));
         });
         if let Err(err) = started {
             let came = Err(format!("Ore couldn’t start signing in: {err}."));
             // The receiving end is this one's own, so it is there to take it.
-            self.done.send(Signed { ticket, whose, came }).ok();
+            self.reports.send(Report::Signed(Signed { ticket, whose, came })).ok();
         }
     }
 
-    /// The person cancelled: what the sign-in under way comes to changes nothing on the sheet.
-    fn stop_waiting(&mut self) {
-        self.awaited = None;
+    /// Whether the sheet waits for the sign-in `ticket`.
+    fn awaits(&self, ticket: u64) -> bool {
+        self.awaited == Some(ticket)
     }
 
-    /// What came of the sign-ins since the last look, each with whether the sheet waits for it.
-    fn take(&mut self) -> Vec<(Signed, bool)> {
-        let signed: Vec<Signed> = self.signed.try_iter().collect();
-        self.out -= signed.len();
-        signed
-            .into_iter()
-            .map(|signed| {
-                let awaited = self.awaited == Some(signed.ticket);
-                if awaited {
-                    self.awaited = None;
+    /// The person cancelled: what the sign-in under way comes to changes nothing on the sheet, and
+    /// one waiting for them on a service's page stops.
+    fn stop_waiting(&mut self) {
+        self.awaited = None;
+        if let Some(stop) = self.stop.take() {
+            halt(stop);
+        }
+    }
+
+    /// What the workers said since the last look. A page the sheet no longer waits on is stopped
+    /// at once.
+    fn take(&mut self) -> Vec<Heard> {
+        let reports: Vec<Report> = self.heard.try_iter().collect();
+        let mut heard = Vec::with_capacity(reports.len());
+        for report in reports {
+            match report {
+                Report::Page { ticket, page } if self.awaits(ticket) => {
+                    self.stop = Some(page.stop);
+                    heard.push(Heard::Page { ticket, address: page.address });
                 }
-                (signed, awaited)
-            })
-            .collect()
+                Report::Page { page, .. } => halt(page.stop),
+                Report::Signed(signed) => {
+                    self.out -= 1;
+                    let awaited = self.awaits(signed.ticket);
+                    if awaited {
+                        self.awaited = None;
+                        // The wait it would stop has ended.
+                        self.stop = None;
+                    }
+                    heard.push(Heard::Signed { signed, awaited });
+                }
+            }
+        }
+        heard
     }
 
     /// Whether every sign-in started has ended, and what came of it has been taken in.
@@ -158,29 +229,71 @@ impl SignIns {
     }
 }
 
-/// Signs in as `job` says, and keeps its password once the servers took it.
-fn run(sign_in: &dyn SignIn, keychain: &dyn Keychain, job: Job) -> Signed {
-    let Job { ticket, whose, trial, password } = job;
-    let came = match sign_in.sign_in(&trial, &password) {
-        Ok(servers) => match keychain.write(whose.account(), &password) {
-            Ok(()) => Ok(Taken { trial, servers }),
-            Err(err) => Err(format!("Ore signed in, but couldn’t keep the password: {err}.")),
-        },
-        Err(not) => Err(trial.why_not(&not)),
-    };
-    Signed { ticket, whose, came }
+/// Stops a sign-in waiting for the person, on a worker, as stopping reaches the way back to Ore on
+/// this computer. Only when the system has no thread left to give does the window stop it itself.
+fn halt(stop: Stop) {
+    let worker = stop.clone();
+    if rune::task::spawn("ore-sign-in", move || worker()).is_err() {
+        stop();
+    }
+}
+
+/// Signs in as `job` says, for `whose` account, handing `ready` the page a sign-in on a service's
+/// page waits on; and keeps what signs the account in once the sign-in was taken.
+fn run(
+    sign_in: &dyn SignIn,
+    on_web: &dyn OnWeb,
+    keychain: &dyn Keychain,
+    whose: Whose,
+    job: Job,
+    ready: &mut dyn FnMut(Page),
+) -> Result<Taken, String> {
+    match job {
+        Job::Password { trial, password } => {
+            let servers = sign_in.sign_in(&trial, &password).map_err(|not| trial.why_not(&not))?;
+            keychain
+                .write(whose.account(), &password)
+                .map_err(|err| format!("Ore signed in, but couldn’t keep the password: {err}."))?;
+            Ok(Taken::Servers { trial, servers })
+        }
+        Job::Web(web) => {
+            let service = web.service();
+            let signed = on_web.sign_in(service, web.hint(), ready)?;
+            if let Some(why) = web.mismatch(&signed.email) {
+                return Err(why);
+            }
+            keychain
+                .write(whose.account(), &signed.refresh)
+                .map_err(|err| format!("Ore signed in, but couldn’t keep the sign-in: {err}."))?;
+            Ok(Taken::Web { service, email: signed.email, name: signed.name })
+        }
+    }
 }
 
 impl App {
     /// Signs in as `attempt` says, for the account sheet: an account to add takes an id no
     /// account has had.
     pub(crate) fn sign_in(&mut self, attempt: Attempt) {
-        let Attempt { trial, password, renewing } = attempt;
+        let (renewing, job) = match attempt {
+            Attempt::Password { trial, password, renewing } => (renewing, Job::Password { trial, password }),
+            Attempt::Web(web) => {
+                let renewing = match &web {
+                    WebSignIn::Add(_) => None,
+                    WebSignIn::Renew(renewal) => Some(renewal.account),
+                };
+                (renewing, Job::Web(web))
+            }
+        };
         let whose = match renewing {
             Some(account) => Whose::Known(account),
             None => Whose::New(self.store.fresh_account_id(random_u64)),
         };
-        self.sign_ins.start(whose, trial, password);
+        self.sign_ins.start(whose, job);
+    }
+
+    /// Whether people can sign in on `service`'s page.
+    pub(crate) fn signs_in_on(&self, service: Service) -> bool {
+        self.sign_ins.offers(service)
     }
 
     /// The person cancelled the sign-in the sheet waited for.
@@ -188,44 +301,76 @@ impl App {
         self.sign_ins.stop_waiting();
     }
 
-    /// Takes in what came of the sign-ins: an account added, or one that syncs again with the
-    /// password the person gave; and tells the sheet what came of the one it waits for. True when
-    /// what the window shows changed.
-    pub(crate) fn take_signed_in(&mut self) -> bool {
-        let taken = self.sign_ins.take();
-        let changed = !taken.is_empty();
-        for (Signed { whose, came, .. }, awaited) in taken {
-            let told = match (whose, came) {
-                (Whose::New(account), Ok(taken)) if awaited => self.add_signed_in(account, taken),
-                // Never added: nothing is to sign in with the password kept for it.
-                (Whose::New(account), Ok(taken)) => {
-                    self.keys.forget(account, &taken.trial.email);
-                    continue;
-                }
-                (Whose::Known(account), Ok(_)) => {
-                    self.refresh_account(account);
-                    Ok(())
-                }
-                (_, Err(why)) => Err(why),
-            };
-            if awaited {
-                accounts::signed_in(self, told);
+    /// Takes in what came of the sign-ins: a page for the person's browser to open, an account
+    /// added, or one that syncs again with what the person gave; and tells the sheet what came of
+    /// the one it waits for. True when what the window shows changed.
+    pub(crate) fn take_signed_in(&mut self, tx: &mut Tx) -> bool {
+        let heard = self.sign_ins.take();
+        let changed = !heard.is_empty();
+        for heard in heard {
+            match heard {
+                Heard::Page { ticket, address } => self.open_sign_in_page(ticket, address, tx),
+                Heard::Signed { signed, awaited } => self.end_sign_in(signed, awaited),
             }
         }
         changed
     }
 
-    /// Adds the account `taken` signed in to, under `account`; or says why it couldn't be, its
-    /// password then forgotten.
-    fn add_signed_in(&mut self, account: AccountId, taken: Taken) -> Result<(), String> {
-        let Taken { trial, servers } = taken;
-        match self.store.add_account(trial.account(account, servers), Vec::new()) {
-            Ok(()) => Ok(()),
-            Err(err) => {
-                self.keys.forget(account, &trial.email);
-                Err(format!("Ore couldn’t add the account: {err}."))
+    /// Has the person's browser open `page`, which the sheet's sign-in `ticket` waits on, and tells
+    /// the sheet whether it did.
+    fn open_sign_in_page(&mut self, ticket: u64, page: String, tx: &mut Tx) {
+        let told = page.clone();
+        let asked = tx.open_url_then(&page, move |app: &mut App, opened, _| {
+            // The person may have cancelled meanwhile, and started another.
+            if app.sign_ins.awaits(ticket) {
+                accounts::page_opened(app, told, opened.map_err(unopened));
             }
+        });
+        if let Err(err) = asked {
+            accounts::page_opened(self, page, Err(unopened(err)));
         }
+    }
+
+    /// Takes in what came of a sign-in, telling the sheet when it `awaited` it.
+    fn end_sign_in(&mut self, signed: Signed, awaited: bool) {
+        let Signed { whose, came, .. } = signed;
+        let told = match (whose, came) {
+            (Whose::New(account), Ok(taken)) if awaited => self.add_signed_in(account, taken),
+            // Never added: nothing is to sign in with what was kept for it.
+            (Whose::New(account), Ok(taken)) => {
+                self.keys.forget(account, taken.email());
+                return;
+            }
+            (Whose::Known(account), Ok(_)) => {
+                self.refresh_account(account);
+                Ok(())
+            }
+            (_, Err(why)) => Err(why),
+        };
+        if awaited {
+            accounts::signed_in(self, told);
+        }
+    }
+
+    /// Adds the account `taken` signed in to, under `account`; or says why it couldn't be, what
+    /// was kept for it then forgotten.
+    fn add_signed_in(&mut self, account: AccountId, taken: Taken) -> Result<(), String> {
+        let email = taken.email().to_owned();
+        let new = match taken {
+            Taken::Servers { trial, servers } => Ok(trial.account(account, servers)),
+            // Only the service said who signed in, so only now is it known whether Ore has them.
+            Taken::Web { service, email, name } => match adding::already_in(&self.store, &email) {
+                Some(why) => Err(why),
+                None => Ok(service.account(account, &email, name.as_deref())),
+            },
+        };
+        let added = new.and_then(|new| {
+            self.store.add_account(new, Vec::new()).map_err(|err| format!("Ore couldn’t add the account: {err}."))
+        });
+        if added.is_err() {
+            self.keys.forget(account, &email);
+        }
+        added
     }
 }
 

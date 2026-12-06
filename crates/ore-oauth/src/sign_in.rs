@@ -1,0 +1,59 @@
+//! One sign-in on a service's page, from opening the way back to Ore to the account's refresh
+//! token: [`SignIn::begin`] gives the page to send the person to, [`SignIn::finish`] waits for them
+//! to come back from it.
+
+use ore_core::Secret;
+use ore_net::Http;
+
+use crate::{Authorization, Client, Loopback, SignInError, Stopper, exchange};
+
+/// A sign-in under way: the page, and the way back to Ore waiting for the person.
+pub struct SignIn {
+    client: Client,
+    authorization: Authorization,
+    loopback: Loopback,
+}
+
+/// What a sign-in came to: who signed in, and what keeps the account signed in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedIn {
+    pub email: String,
+    pub name: Option<String>,
+    pub refresh: Secret,
+}
+
+impl SignIn {
+    /// Opens the way back to Ore for a sign-in on `client`'s page, the person's address `hint`ed
+    /// where Ore knows it.
+    pub fn begin(client: Client, hint: Option<&str>) -> Result<Self, SignInError> {
+        let loopback = Loopback::open()?;
+        let authorization = Authorization::new(&client, &loopback.redirect(), hint);
+        Ok(Self { client, authorization, loopback })
+    }
+
+    /// The page to open in the person's browser.
+    pub fn page(&self) -> &str {
+        self.authorization.url()
+    }
+
+    /// What stops [`SignIn::finish`] waiting, from another thread.
+    pub fn stopper(&self) -> Stopper {
+        self.loopback.stopper()
+    }
+
+    /// Waits for the person to come back from the page, and trades the code it sent back: who
+    /// signed in, and the account's refresh token.
+    pub fn finish(self, http: &dyn Http) -> Result<SignedIn, SignInError> {
+        let answer = self.loopback.wait()?;
+        let code = self.authorization.code(&answer)?;
+        let tokens = exchange(http, &self.client, &self.authorization, &code)?;
+        let refresh = tokens.refresh.ok_or(SignInError::NoRefreshToken)?;
+        let Some(email) = tokens.identity.email else {
+            return Err(SignInError::Refused("The service didn’t say which account signed in.".to_owned()));
+        };
+        Ok(SignedIn { email, name: tokens.identity.name, refresh })
+    }
+}
+
+#[cfg(test)]
+mod tests;

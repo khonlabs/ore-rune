@@ -4,7 +4,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use ore_core::{Secret, ServerError};
 use ore_net::{FetchError, Http, Request, Response};
 use serde::Deserialize;
@@ -17,9 +17,9 @@ const DEFAULT_LIFETIME: SignedDuration = SignedDuration::from_hours(1);
 /// What the token server handed out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tokens {
-    /// What requests carry, until `expires`.
+    /// What requests carry, for as long as it `lasts` from when it was handed out.
     pub access: Secret,
-    pub expires: Timestamp,
+    pub lasts: SignedDuration,
     /// What trades for the next access token: handed out with the first, and again where the
     /// server replaces it.
     pub refresh: Option<Secret>,
@@ -43,7 +43,6 @@ pub fn exchange(
     client: &Client,
     authorization: &Authorization,
     code: &str,
-    now: Timestamp,
 ) -> Result<Tokens, ServerError> {
     let pairs = [
         ("grant_type", "authorization_code"),
@@ -51,12 +50,12 @@ pub fn exchange(
         ("code_verifier", authorization.pkce().verifier().expose()),
         ("redirect_uri", authorization.redirect()),
     ];
-    ask(http, client, &pairs, now)
+    ask(http, client, &pairs)
 }
 
 /// A new access token, traded for the account's `refresh` token.
-pub fn refresh(http: &dyn Http, client: &Client, refresh: &Secret, now: Timestamp) -> Result<Tokens, ServerError> {
-    ask(http, client, &[("grant_type", "refresh_token"), ("refresh_token", refresh.expose())], now)
+pub fn refresh(http: &dyn Http, client: &Client, refresh: &Secret) -> Result<Tokens, ServerError> {
+    ask(http, client, &[("grant_type", "refresh_token"), ("refresh_token", refresh.expose())])
 }
 
 /// Ends the grant behind `token`, where the service can. Google ends every token of the grant
@@ -75,7 +74,7 @@ pub fn revoke(http: &dyn Http, client: &Client, token: &Secret) -> Result<(), Se
 }
 
 /// Asks `client`'s token server with `pairs`, Ore's registration added.
-fn ask(http: &dyn Http, client: &Client, pairs: &[(&str, &str)], now: Timestamp) -> Result<Tokens, ServerError> {
+fn ask(http: &dyn Http, client: &Client, pairs: &[(&str, &str)]) -> Result<Tokens, ServerError> {
     let mut pairs = pairs.to_vec();
     pairs.push(("client_id", &client.id));
     if let Some(secret) = &client.secret {
@@ -84,7 +83,7 @@ fn ask(http: &dyn Http, client: &Client, pairs: &[(&str, &str)], now: Timestamp)
     let request = Request::post(&client.token)
         .header("Accept", "application/json")
         .body("application/x-www-form-urlencoded", form::encode(&pairs));
-    read(&http.send(&request).map_err(unreachable)?, now)
+    read(&http.send(&request).map_err(unreachable)?)
 }
 
 #[derive(Deserialize)]
@@ -98,7 +97,7 @@ struct Answer {
 }
 
 /// The tokens in a token server's `response`, or what its refusal means.
-pub(crate) fn read(response: &Response, now: Timestamp) -> Result<Tokens, ServerError> {
+pub(crate) fn read(response: &Response) -> Result<Tokens, ServerError> {
     let answer = serde_json::from_slice::<Answer>(&response.body).ok();
     let answer = match answer {
         Some(answer) if response.is_success() => answer,
@@ -107,10 +106,9 @@ pub(crate) fn read(response: &Response, now: Timestamp) -> Result<Tokens, Server
     let Some(access) = answer.access_token else {
         return Err(ServerError::Garbled("The sign-in server handed out no access token.".to_owned()));
     };
-    let lifetime = answer.expires_in.map_or(DEFAULT_LIFETIME, |seconds| SignedDuration::from_secs(seconds.max(0)));
     Ok(Tokens {
         access: Secret::new(access),
-        expires: now.saturating_add(lifetime).unwrap_or(now),
+        lasts: answer.expires_in.map_or(DEFAULT_LIFETIME, |seconds| SignedDuration::from_secs(seconds.max(0))),
         refresh: answer.refresh_token.map(Secret::new),
         identity: answer.id_token.as_deref().map(identity).unwrap_or_default(),
     })

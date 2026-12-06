@@ -33,7 +33,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
 
     let content = match &s.mail {
         // Before any account, the window says how to add one.
-        Mail::Open if s.store.accounts().is_empty() => accounts::welcome::<App>(scheme),
+        Mail::Open if s.store.accounts().is_empty() => accounts::welcome(s, scheme),
         Mail::Open => SplitPane::horizontal(s.list_ratio, message_list::view(s, scheme), reader::view(s, scheme))
             .key("list-reader")
             .min_sizes(LIST_MIN, READER_MIN)

@@ -2841,6 +2841,7 @@ dependencies = [
  "ore-keychain",
  "ore-mime",
  "ore-net",
+ "ore-oauth",
  "ore-store",
  "ore-sync",
  "ore-ui",
@@ -3007,6 +3008,7 @@ dependencies = [
  "ore-keychain",
  "ore-mime",
  "ore-net",
+ "ore-oauth",
  "ore-smtp",
 ]
 

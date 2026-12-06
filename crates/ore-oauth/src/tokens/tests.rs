@@ -6,10 +6,6 @@ use super::*;
 use crate::Pkce;
 use crate::testing::{Server, answer, client};
 
-fn now() -> Timestamp {
-    "2026-12-06T09:00:00Z".parse().unwrap()
-}
-
 fn id_token(claims: &str) -> String {
     format!("eyJhbGciOiJSUzI1NiJ9.{}.signature", URL_SAFE_NO_PAD.encode(claims))
 }
@@ -25,9 +21,9 @@ fn a_code_is_traded_with_its_proof_for_tokens_that_say_who_signed_in() {
     let authorization = Authorization::with(&client(), "http://127.0.0.1:5000", None, "s".to_owned(), pkce);
     let secretive = Client { secret: Some("not-really".to_owned()), ..client() };
 
-    let tokens = exchange(&server, &secretive, &authorization, "4/0Ab", now()).unwrap();
+    let tokens = exchange(&server, &secretive, &authorization, "4/0Ab").unwrap();
     assert_eq!(tokens.access, Secret::new("ya29.a"));
-    assert_eq!(tokens.expires, now() + SignedDuration::from_secs(3599));
+    assert_eq!(tokens.lasts, SignedDuration::from_secs(3599));
     assert_eq!(tokens.refresh, Some(Secret::new("1//0g")));
     assert_eq!(
         tokens.identity,
@@ -46,9 +42,9 @@ fn a_code_is_traded_with_its_proof_for_tokens_that_say_who_signed_in() {
 #[test]
 fn a_refresh_trades_the_refresh_token_and_may_keep_it() {
     let server = Server::answering(vec![answer(200, r#"{"access_token":"ya29.b"}"#)]);
-    let tokens = refresh(&server, &client(), &Secret::new("1//0g"), now()).unwrap();
+    let tokens = refresh(&server, &client(), &Secret::new("1//0g")).unwrap();
     assert_eq!((tokens.access, tokens.refresh), (Secret::new("ya29.b"), None));
-    assert_eq!(tokens.expires, now() + DEFAULT_LIFETIME, "an hour, when the server doesn't say");
+    assert_eq!(tokens.lasts, DEFAULT_LIFETIME, "an hour, when the server doesn't say");
     assert_eq!(tokens.identity, Identity::default());
     let body = String::from_utf8(server.asked()[0].body.clone()).unwrap();
     assert_eq!(body, "grant_type=refresh_token&refresh_token=1%2F%2F0g&client_id=ore-desktop");
@@ -56,7 +52,7 @@ fn a_refresh_trades_the_refresh_token_and_may_keep_it() {
 
 #[test]
 fn a_refusal_says_whether_signing_in_again_would_help() {
-    let read = |status, json| super::read(&answer(status, json), now()).unwrap_err();
+    let read = |status, json| super::read(&answer(status, json)).unwrap_err();
     assert_eq!(
         read(400, r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#),
         ServerError::SignInRefused("Token has been expired or revoked.".to_owned())
@@ -68,7 +64,7 @@ fn a_refusal_says_whether_signing_in_again_would_help() {
     assert!(matches!(read(400, r#"{"error":"temporarily_unavailable"}"#), ServerError::Unavailable(_)));
     assert_eq!(read(400, r#"{"error":"invalid_client"}"#), ServerError::Refused("invalid_client".to_owned()));
     assert!(matches!(read(200, r#"{"token_type":"Bearer"}"#), ServerError::Garbled(_)));
-    let silent = refresh(&Server::answering(Vec::new()), &client(), &Secret::new("1//0g"), now()).unwrap_err();
+    let silent = refresh(&Server::answering(Vec::new()), &client(), &Secret::new("1//0g")).unwrap_err();
     assert!(matches!(silent, ServerError::Unavailable(_)));
 }
 

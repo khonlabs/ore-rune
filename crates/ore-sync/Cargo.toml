@@ -12,6 +12,7 @@ ore-imap.workspace = true
 ore-keychain.workspace = true
 ore-mime.workspace = true
 ore-net.workspace = true
+ore-oauth.workspace = true
 ore-smtp.workspace = true
 
 [dev-dependencies]

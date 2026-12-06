@@ -33,6 +33,7 @@ ore-keychain.workspace = true
 ore-mime.workspace = true
 ore-net.workspace = true
 ore-store.workspace = true
+ore-oauth.workspace = true
 ore-sync.workspace = true
 ore-ui.workspace = true
 # The system's own Save dialog.

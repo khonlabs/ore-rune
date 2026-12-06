@@ -213,7 +213,7 @@ impl App {
     }
 
     fn start(source: Source, store: MailStore, mail: Mail, outside: Outside) -> Self {
-        let Outside { prefs, servers, keychain, sign_in, web, logos, folders, notifier } = outside;
+        let Outside { prefs, servers, keychain, sign_in, on_web, web, logos, folders, notifier } = outside;
         let wake = Wake::default();
         let (preferences, kept) = Preferences::start(prefs, wake.clone());
         let mut disk = Disk::start(source, wake.clone());
@@ -232,7 +232,7 @@ impl App {
             attaching: Attaching::new(wake.clone()),
             mailer: Mailer::new(wake.clone()),
             syncs: Syncs::new(servers, wake.clone()),
-            sign_ins: SignIns::new(sign_in, keychain.clone(), wake.clone()),
+            sign_ins: SignIns::new(sign_in, on_web, keychain.clone(), wake.clone()),
             keys: Keys::start(keychain, wake.clone()),
             notifications: Notifications::start(notifier, wake.clone()),
             account_sheet: Sheet::default(),
@@ -283,7 +283,7 @@ impl App {
         let mailed = self.poll_outbox(now, tx);
         // Before syncing moves on, so an account just added starts at once, and what a click on a
         // notification asks of a server is asked in this pass.
-        let signed = self.take_signed_in();
+        let signed = self.take_signed_in(tx);
         let clicked = self.hear_notifications();
         let synced = self.poll_sync(now, tx);
         self.follow_notifications();
@@ -609,11 +609,7 @@ impl App {
     }
 
     fn link_failed(&mut self, err: OpenUrlError) {
-        let why = match err {
-            OpenUrlError::Failed(why) => why,
-            other => other.to_string(),
-        };
-        self.tell(format!("Couldn’t open the link: {why}."));
+        self.tell(format!("Couldn’t open the link: {}.", unopened(err)));
     }
 
     /// Shows `scope`, ending any search: choosing a scope is going to it.
@@ -738,6 +734,14 @@ fn random_bytes() -> [u8; 16] {
     #[expect(clippy::expect_used, reason = "every platform Ore runs on gives random bytes")]
     getrandom::fill(&mut bytes).expect("the system gives random bytes");
     bytes
+}
+
+/// Why the system didn't open a page or a link, in the words of a sentence's end.
+fn unopened(err: OpenUrlError) -> String {
+    match err {
+        OpenUrlError::Failed(why) => why,
+        other => other.to_string(),
+    }
 }
 
 /// What makes mail written at `date` its own wherever it is copied: that date, which its Date

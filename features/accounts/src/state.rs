@@ -1,8 +1,9 @@
-//! The sheet that adds an account or renews its password, as one state machine: closed, or open on
-//! a form the person fills in, which waits while Ore signs in with what they entered. [`step`]
-//! moves it on and returns what the host is to do.
+//! The sheet that adds an account or renews its sign-in, as one state machine: closed, or open on
+//! a form the person fills in, which waits while Ore signs in with what they entered, or while the
+//! person signs in on their service's page in their browser. [`step`] moves it on and returns what
+//! the host is to do.
 
-use ore_core::adding::{self, Entered, EnteredServer, Field, Kind, Problem, Trial};
+use ore_core::adding::{self, Entered, EnteredServer, Field, Kind, Offer, Problem, Renewal, Service, Trial, WebSignIn};
 use ore_core::{Account, AccountId, MailStore, Protocol, Secret, Security};
 use rune::TextEdit;
 
@@ -38,10 +39,11 @@ impl Sheet {
         }
     }
 
-    /// The account whose password the sheet asks for, while it does.
+    /// The account the sheet signs in again, while it does.
     pub fn renewing(&self) -> Option<AccountId> {
-        match self.form()?.purpose {
-            Purpose::Renew { account, .. } => Some(account),
+        match &self.form()?.purpose {
+            Purpose::Renew { account, .. } => Some(*account),
+            Purpose::SignInAgain(renewal) => Some(renewal.account),
             Purpose::Add(_) => None,
         }
     }
@@ -61,10 +63,12 @@ impl Sheet {
 /// What the sheet is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Purpose {
-    /// Adding an account of this kind.
-    Add(Kind),
+    /// Adding an account of the kind offered.
+    Add(Offer),
     /// Giving `account` its password again: what signing in tries is known from it.
     Renew { account: AccountId, trial: Box<Trial> },
+    /// Signing an account in again on its service's page.
+    SignInAgain(Renewal),
 }
 
 /// The form: what it is for, what the person entered, and where it stands.
@@ -110,6 +114,26 @@ pub enum Phase {
     Entering(Option<Said>),
     /// Ore signs in with what was entered: the fields wait, and Cancel stops waiting.
     SigningIn,
+    /// The person signs in on their service's page, in their browser: Cancel stops waiting.
+    InBrowser(Browser),
+}
+
+/// Where the service's page stands, while the person signs in on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Browser {
+    /// Ore readies the page and has the browser open it.
+    Opening,
+    /// The browser opened the page at this address, which the person can open again.
+    Opened(String),
+    /// The browser didn't open the page at `page`, for the reason given: the person opens it.
+    Unopened { page: String, why: String },
+}
+
+impl Phase {
+    /// Whether Ore waits for a sign-in: the form's fields and choices wait with it.
+    pub fn is_waiting(&self) -> bool {
+        !matches!(self, Self::Entering(_))
+    }
 }
 
 /// Why the last try didn't work.
@@ -139,11 +163,21 @@ impl Form {
         &self.purpose
     }
 
-    /// The kind of account it adds or renews.
-    pub fn kind(&self) -> Kind {
+    /// The kind of account it adds or renews, when that signs in with a password.
+    pub fn kind(&self) -> Option<Kind> {
         match &self.purpose {
-            Purpose::Add(kind) => *kind,
-            Purpose::Renew { trial, .. } => trial.kind,
+            Purpose::Add(Offer::Password(kind)) => Some(*kind),
+            Purpose::Renew { trial, .. } => Some(trial.kind),
+            Purpose::Add(Offer::Web(_)) | Purpose::SignInAgain(_) => None,
+        }
+    }
+
+    /// The service whose page the person signs in on, for an account that does.
+    pub fn service(&self) -> Option<Service> {
+        match &self.purpose {
+            Purpose::Add(Offer::Web(service)) => Some(*service),
+            Purpose::SignInAgain(renewal) => Some(renewal.service),
+            Purpose::Add(Offer::Password(_)) | Purpose::Renew { .. } => None,
         }
     }
 
@@ -209,18 +243,32 @@ impl Form {
     }
 
     /// Whether Ore can try what was entered: it waits for the person, and every field a sign-in
-    /// can't do without has something in it. What they hold is read once the person tries.
+    /// can't do without has something in it. What they hold is read once the person tries. A
+    /// sign-in on a service's page asks for nothing.
     pub fn can_submit(&self) -> bool {
-        if self.phase == Phase::SigningIn || self.kind().password(&self.password.text).is_empty() {
+        if self.phase.is_waiting() {
+            return false;
+        }
+        let Some(kind) = self.kind() else { return true };
+        if kind.password(&self.password.text).is_empty() {
             return false;
         }
         let filled = |edit: &TextEdit| !edit.text.trim().is_empty();
         match &self.purpose {
-            Purpose::Renew { .. } => true,
-            Purpose::Add(Kind::Icloud) => self.email.text.contains('@'),
-            Purpose::Add(Kind::Imap) => {
+            Purpose::Add(Offer::Password(Kind::Icloud)) => self.email.text.contains('@'),
+            Purpose::Add(Offer::Password(Kind::Imap)) => {
                 self.email.text.contains('@') && filled(&self.imap.host) && filled(&self.smtp.host)
             }
+            Purpose::Renew { .. } | Purpose::Add(Offer::Web(_)) | Purpose::SignInAgain(_) => true,
+        }
+    }
+
+    /// The address of the service's page the person signs in on, once the browser was asked to
+    /// open it.
+    pub fn page(&self) -> Option<&str> {
+        match &self.phase {
+            Phase::InBrowser(Browser::Opened(page) | Browser::Unopened { page, .. }) => Some(page),
+            _ => None,
         }
     }
 
@@ -228,7 +276,7 @@ impl Form {
     /// holds the accounts Ore has, which a new one mustn't repeat.
     pub fn read(&self, store: &MailStore) -> Result<Attempt, Problem> {
         match &self.purpose {
-            Purpose::Add(kind) => {
+            Purpose::Add(Offer::Password(kind)) => {
                 let entered = Entered {
                     kind: *kind,
                     name: self.name.text.clone(),
@@ -239,43 +287,48 @@ impl Form {
                 };
                 let trial = adding::read(&entered, store)?;
                 let password = adding::password(*kind, entered.password.expose())?;
-                Ok(Attempt { trial, password, renewing: None })
+                Ok(Attempt::Password { trial: Box::new(trial), password, renewing: None })
             }
             Purpose::Renew { account, trial } => {
                 let password = adding::password(trial.kind, &self.password.text)?;
-                Ok(Attempt { trial: (**trial).clone(), password, renewing: Some(*account) })
+                Ok(Attempt::Password { trial: trial.clone(), password, renewing: Some(*account) })
             }
+            Purpose::Add(Offer::Web(service)) => Ok(Attempt::Web(WebSignIn::Add(*service))),
+            Purpose::SignInAgain(renewal) => Ok(Attempt::Web(WebSignIn::Renew(renewal.clone()))),
         }
     }
 }
 
-/// A sign-in for the host to run: what it tries, with the password the person gave, and the
-/// account whose password it renews (none for an account to add).
+/// A sign-in for the host to run.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Attempt {
-    pub trial: Trial,
-    pub password: Secret,
-    pub renewing: Option<AccountId>,
+pub enum Attempt {
+    /// Signing in to the servers `trial` tries with the password the person gave: for an account
+    /// to add, or to renew the password of the account `renewing`.
+    Password { trial: Box<Trial>, password: Secret, renewing: Option<AccountId> },
+    /// The person signing in on their service's page.
+    Web(WebSignIn),
 }
 
 /// What happens to the sheet.
 #[derive(Clone, Debug)]
 pub enum Event<'a> {
-    /// Add Account: the sheet opens on the form for `kind`.
-    Add(Kind),
-    /// Update Password: the sheet opens on `account`'s password.
+    /// Add Account: the sheet opens on the form for what is offered.
+    Add(Offer),
+    /// Update Password or Sign In Again: the sheet opens on what `account` signs in with.
     Renew(&'a Account),
     /// Another kind of account was picked, while one is added.
-    Pick(Kind),
+    Pick(Offer),
     /// Another way of making a server's connections private was picked.
     Secure(Protocol, Security),
     /// The person changed what a field holds.
     Edited,
     /// Sign In or Save, or Return in a field: what the fields read as ([`Form::read`]).
     Submitted(Result<Box<Attempt>, Problem>),
+    /// The browser was asked to open the service's page at `page`: it did, or why it didn't.
+    PageOpened { page: String, opened: Result<(), String> },
     /// Cancel, Escape, or the close button.
     Cancel,
-    /// The sign-in under way ended: its servers took it, or what to tell the person.
+    /// The sign-in under way ended: it was taken, or what to tell the person.
     SignedIn(Result<(), String>),
 }
 
@@ -284,7 +337,8 @@ pub enum Event<'a> {
 pub enum Effect {
     /// Nothing more.
     None,
-    /// Sign in as `attempt` says, and answer with [`Event::SignedIn`].
+    /// Sign in as `attempt` says, and answer with [`Event::SignedIn`]; for a sign-in on a
+    /// service's page, with [`Event::PageOpened`] first.
     SignIn(Box<Attempt>),
     /// Stop waiting for the sign-in under way: what it comes to changes nothing on the sheet.
     StopSigningIn,
@@ -294,25 +348,43 @@ pub enum Effect {
 pub fn step(sheet: &mut Sheet, event: Event<'_>) -> Effect {
     let state = &mut sheet.state;
     match (&mut *state, event) {
-        (State::Closed, Event::Add(kind)) => open(state, Purpose::Add(kind)),
-        (State::Closed, Event::Renew(account)) => match Trial::renewing(account) {
-            Some(trial) => open(state, Purpose::Renew { account: account.id, trial: Box::new(trial) }),
+        (State::Closed, Event::Add(offer)) => open(state, Purpose::Add(offer)),
+        (State::Closed, Event::Renew(account)) => match renewal(account) {
+            Some(purpose) => open(state, purpose),
             None => Effect::None,
         },
         (State::Open(form), Event::Cancel) => {
-            let signing_in = form.phase == Phase::SigningIn;
+            let waiting = form.phase.is_waiting();
             *state = State::Closed;
-            if signing_in { Effect::StopSigningIn } else { Effect::None }
+            if waiting { Effect::StopSigningIn } else { Effect::None }
         }
-        (State::Open(form), Event::SignedIn(signed_in)) if form.phase == Phase::SigningIn => {
+        (State::Open(form), Event::SignedIn(signed_in)) if form.phase.is_waiting() => {
             match signed_in {
                 Ok(()) => *state = State::Closed,
                 Err(why) => form.phase = Phase::Entering(Some(Said::Servers(why))),
             }
             Effect::None
         }
-        (State::Open(form), event) if matches!(form.phase, Phase::Entering(_)) => enter(form, event),
+        (State::Open(form), Event::PageOpened { page, opened }) => {
+            if form.phase == Phase::InBrowser(Browser::Opening) {
+                form.phase = Phase::InBrowser(match opened {
+                    Ok(()) => Browser::Opened(page),
+                    Err(why) => Browser::Unopened { page, why },
+                });
+            }
+            Effect::None
+        }
+        (State::Open(form), event) if !form.phase.is_waiting() => enter(form, event),
         _ => Effect::None,
+    }
+}
+
+/// What signing `account` in again asks for: its password, or a sign-in on its service's page.
+/// None for an account that signs in with neither.
+fn renewal(account: &Account) -> Option<Purpose> {
+    match Trial::renewing(account) {
+        Some(trial) => Some(Purpose::Renew { account: account.id, trial: Box::new(trial) }),
+        None => Renewal::of(account).map(Purpose::SignInAgain),
     }
 }
 
@@ -324,8 +396,8 @@ fn open(state: &mut State, purpose: Purpose) -> Effect {
 /// Moves on a form the person is filling in.
 fn enter(form: &mut Form, event: Event<'_>) -> Effect {
     match event {
-        Event::Pick(kind) if matches!(form.purpose, Purpose::Add(_)) => {
-            form.purpose = Purpose::Add(kind);
+        Event::Pick(offer) if matches!(form.purpose, Purpose::Add(_)) => {
+            form.purpose = Purpose::Add(offer);
             form.phase = Phase::Entering(None);
         }
         Event::Secure(protocol, security) => {
@@ -335,7 +407,10 @@ fn enter(form: &mut Form, event: Event<'_>) -> Effect {
         Event::Edited => form.phase = Phase::Entering(None),
         Event::Submitted(read) if form.can_submit() => match read {
             Ok(attempt) => {
-                form.phase = Phase::SigningIn;
+                form.phase = match *attempt {
+                    Attempt::Password { .. } => Phase::SigningIn,
+                    Attempt::Web(_) => Phase::InBrowser(Browser::Opening),
+                };
                 return Effect::SignIn(attempt);
             }
             Err(problem) => form.phase = Phase::Entering(Some(Said::Field(problem))),

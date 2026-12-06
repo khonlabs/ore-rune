@@ -68,7 +68,7 @@ impl AccessTokens {
         {
             return Err(why.clone());
         }
-        match tokens::refresh(&*self.http, &self.client, &refresh, now) {
+        match tokens::refresh(&*self.http, &self.client, &refresh) {
             Ok(tokens) => {
                 if let Some(replaced) = tokens.refresh.filter(|replaced| *replaced != refresh) {
                     // A service that hands out a new refresh token keeps the old one good for a
@@ -76,7 +76,9 @@ impl AccessTokens {
                     self.keep.replace(&replaced).ok();
                 }
                 held.refused = None;
-                held.current = Some((tokens.access.clone(), tokens.expires));
+                // Dated from before it was asked for, so it is never taken to last longer than it does.
+                let expires = now.saturating_add(tokens.lasts).unwrap_or(now);
+                held.current = Some((tokens.access.clone(), expires));
                 Ok(tokens.access)
             }
             Err(error) => {
