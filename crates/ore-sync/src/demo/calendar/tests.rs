@@ -1,0 +1,234 @@
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use ore_calendar::change::EventChanges;
+use ore_calendar::event::{Conference, ConferenceStatus};
+use ore_calendar::intent::new_event;
+use ore_calendar::request::{HOLD, Setback};
+use ore_calendar::store::Listing;
+use ore_calendar::sync::{FULL_PASS_EVERY, State};
+use ore_calendar::{
+    AccessRole, Calendar, CalendarId, CalendarIntent, CalendarStore, Event, EventId, EventTime, Recurrence, Rule,
+    Scope, Series, Status, Window,
+};
+use ore_core::{AccountId, ServerError};
+
+use super::{DemoCalendar, meet};
+use crate::calendar::{Job, Syncing, Turn, run};
+
+const ACCOUNT: AccountId = AccountId(1);
+const MINE: &str = "nok@demo.example";
+const TEAM: &str = "team@demo.example";
+
+fn at(text: &str) -> Timestamp {
+    text.parse().unwrap()
+}
+
+fn now() -> Timestamp {
+    at("2026-12-06T03:00:00Z")
+}
+
+fn timed(id: &str, start: &str, end: &str) -> Event {
+    let mut event = Event::new(CalendarId::default(), id, EventTime::timed(at(start), at(end), None));
+    event.title = id.to_owned();
+    event
+}
+
+/// The account's own calendar and its team's, both shown. Its own holds a review this week, an
+/// offsite in March and a kickoff from before the year sync keeps; the team's, a weekly standup
+/// since last week.
+fn service() -> DemoCalendar {
+    let mut mine = Calendar::new(CalendarId::default(), ACCOUNT, MINE, MINE);
+    mine.primary = true;
+    mine.access = AccessRole::Owner;
+    mine.conference_types = vec![Conference::GOOGLE_MEET.to_owned()];
+    let mut team = Calendar::new(CalendarId::default(), ACCOUNT, TEAM, "Team");
+    team.access = AccessRole::Writer;
+    let service = DemoCalendar::new(vec![mine, team], now);
+    service.put(MINE, timed("review", "2026-12-08T02:00:00Z", "2026-12-08T03:00:00Z"));
+    service.put(MINE, timed("offsite", "2027-03-01T02:00:00Z", "2027-03-01T09:00:00Z"));
+    service.put(MINE, timed("kickoff", "2024-11-01T02:00:00Z", "2024-11-01T03:00:00Z"));
+    let mut standup = timed("standup", "2026-11-30T02:30:00Z", "2026-11-30T02:45:00Z");
+    standup.series = Series::Recurring(Recurrence::of(&"FREQ=WEEKLY".parse::<Rule>().unwrap()));
+    service.put(TEAM, standup);
+    service
+}
+
+/// Does each job `job` leads to through `service` at `now`, until there is none: the changes that
+/// didn't go through.
+fn drive(
+    syncing: &mut Syncing,
+    store: &mut CalendarStore,
+    service: &DemoCalendar,
+    job: Option<Job>,
+    now: Timestamp,
+) -> Vec<Setback> {
+    let mut session = service.session();
+    let (mut job, mut setbacks) = (job, Vec::new());
+    while let Some(next) = job {
+        let Turn { job: after, setbacks: more } = syncing.finished(store, run(&mut session, next), now);
+        setbacks.extend(more);
+        job = after;
+    }
+    setbacks
+}
+
+/// The account synced once with `service`, at `now()`.
+fn synced(service: &DemoCalendar) -> (Syncing, CalendarStore) {
+    let mut syncing = Syncing::new(ACCOUNT, now());
+    let mut store = CalendarStore::new();
+    let job = syncing.wake(&mut store, now());
+    drive(&mut syncing, &mut store, service, job, now());
+    (syncing, store)
+}
+
+/// A full pass at `at`, with whatever came due by then.
+fn pass(syncing: &mut Syncing, store: &mut CalendarStore, service: &DemoCalendar, at: Timestamp) -> Vec<Setback> {
+    let job = syncing.wake(store, at);
+    drive(syncing, store, service, job, at)
+}
+
+fn id_of(store: &CalendarStore, remote: &str) -> CalendarId {
+    store.calendars().into_iter().find(|calendar| calendar.remote == remote).unwrap().id
+}
+
+/// The titles of what `calendar` shows in the store, each occurrence once, in order.
+fn shown(store: &CalendarStore, calendar: &str) -> Vec<String> {
+    let id = id_of(store, calendar);
+    let window = Window::new(at("2020-01-01T00:00:00Z"), at("2026-12-20T00:00:00Z"));
+    let mut titles: Vec<String> = store
+        .occurrences(window, &TimeZone::UTC)
+        .into_iter()
+        .filter(|occurrence| occurrence.event.calendar == id)
+        .map(|occurrence| occurrence.event.title.clone())
+        .collect();
+    titles.dedup();
+    titles
+}
+
+/// The standup on the 14th, as the store names it.
+fn standup_on_the_14th(store: &CalendarStore) -> EventId {
+    let window = Window::new(at("2026-12-14T00:00:00Z"), at("2026-12-15T00:00:00Z"));
+    store.occurrences(window, &TimeZone::UTC).iter().find(|o| o.event.title == "standup").unwrap().id()
+}
+
+#[test]
+fn a_first_sync_shows_each_calendar_then_reads_on_from_where_it_got() {
+    let service = service();
+    let (mut syncing, mut store) = synced(&service);
+    assert_eq!(shown(&store, MINE), ["review"], "the kickoff is from before the year kept; the offsite is later");
+    assert!(store.event(&EventId { calendar: id_of(&store, MINE), event: "offsite".into(), instance: None }).is_some());
+    assert!(shown(&store, TEAM).iter().all(|title| title == "standup"));
+    assert!(matches!(store.listing(id_of(&store, MINE)), Some(Listing::Read { .. })));
+    assert!(matches!(syncing.state(), State::Resting { .. }), "{:?}", syncing.state());
+
+    // Changed elsewhere: a lunch made, the review deleted.
+    service.put(MINE, timed("lunch", "2026-12-09T05:00:00Z", "2026-12-09T06:00:00Z"));
+    service.delete(MINE, "review");
+    assert!(pass(&mut syncing, &mut store, &service, now() + FULL_PASS_EVERY).is_empty());
+    assert_eq!(shown(&store, MINE), ["lunch"]);
+}
+
+#[test]
+fn an_event_made_here_reaches_the_service_with_its_call_and_comes_back_as_its_copy() {
+    let service = service();
+    let (mut syncing, mut store) = synced(&service);
+    let calendar = store.calendar(id_of(&store, MINE)).unwrap().clone();
+    let time = EventTime::timed(at("2026-12-10T07:00:00Z"), at("2026-12-10T08:00:00Z"), None);
+    let mut event = new_event(&calendar, time, &mut || 5);
+    event.title = "Planning".to_owned();
+    event.conference = Some(Conference::new_google_meet("call-1"));
+    let id = event.id();
+    store.apply(CalendarIntent::Create { event: Box::new(event), notify: false }, now(), || 7).unwrap();
+
+    assert!(pass(&mut syncing, &mut store, &service, now() + HOLD).is_empty());
+    let kept = service.event(MINE, &id.event).expect("on the service");
+    let call = kept.conference.clone().unwrap();
+    assert_eq!(call.status, Some(ConferenceStatus::Made));
+    assert_eq!(call, meet("call-1"), "the same call for every ask under its request id");
+    let here = store.event(&id).unwrap();
+    assert_eq!((here.etag.clone(), here.conference.clone()), (kept.etag, Some(call)), "the service's copy");
+}
+
+#[test]
+fn a_change_to_an_event_deleted_elsewhere_is_let_go() {
+    let service = service();
+    let (mut syncing, mut store) = synced(&service);
+    let review = EventId { calendar: id_of(&store, MINE), event: "review".into(), instance: None };
+    let changes = EventChanges { title: Some("Design review".to_owned()), ..EventChanges::default() };
+    let intent = CalendarIntent::Update { occurrence: review.clone(), scope: Scope::AllEvents, changes, notify: false };
+    store.apply(intent, now(), || 7).unwrap();
+    service.delete(MINE, "review");
+
+    let setbacks = pass(&mut syncing, &mut store, &service, now() + HOLD);
+    assert_eq!(setbacks, [Setback::DeletedElsewhere]);
+    assert!(store.event(&review).is_none());
+}
+
+#[test]
+fn an_event_moved_leaves_its_calendar_for_the_other() {
+    let service = service();
+    let (mut syncing, mut store) = synced(&service);
+    let review = EventId { calendar: id_of(&store, MINE), event: "review".into(), instance: None };
+    let to = id_of(&store, TEAM);
+    let intent = CalendarIntent::Move { occurrence: review, to, changes: EventChanges::default(), notify: false };
+    store.apply(intent, now(), || 7).unwrap();
+
+    assert!(pass(&mut syncing, &mut store, &service, now() + HOLD).is_empty());
+    assert!(service.event(MINE, "review").is_none());
+    assert!(service.event(TEAM, "review").is_some());
+    assert!(pass(&mut syncing, &mut store, &service, now() + HOLD + FULL_PASS_EVERY).is_empty());
+    assert!(!shown(&store, MINE).contains(&"review".to_owned()));
+    assert!(shown(&store, TEAM).contains(&"review".to_owned()));
+}
+
+#[test]
+fn an_instance_deleted_stays_cancelled_until_its_series_goes_whole() {
+    let service = service();
+    let (mut syncing, mut store) = synced(&service);
+    let instance = standup_on_the_14th(&store);
+    let intent = CalendarIntent::Delete { occurrence: instance.clone(), scope: Scope::ThisEvent, notify: false };
+    store.apply(intent, now(), || 7).unwrap();
+    assert!(pass(&mut syncing, &mut store, &service, now() + HOLD).is_empty());
+    let cancelled = service.event(TEAM, "standup_20261214T023000Z").expect("the instance's own row");
+    assert_eq!(cancelled.status, Status::Cancelled);
+
+    let series = EventId { instance: None, ..instance };
+    let intent = CalendarIntent::Delete { occurrence: series, scope: Scope::AllEvents, notify: false };
+    store.apply(intent, now(), || 7).unwrap();
+    assert!(pass(&mut syncing, &mut store, &service, now() + HOLD * 2).is_empty());
+    assert!(service.event(TEAM, "standup").is_none());
+    assert!(service.event(TEAM, "standup_20261214T023000Z").is_none(), "gone with its series");
+    assert!(pass(&mut syncing, &mut store, &service, now() + HOLD * 2 + FULL_PASS_EVERY).is_empty());
+    assert!(shown(&store, TEAM).is_empty());
+}
+
+#[test]
+fn a_token_run_out_has_the_calendar_read_whole_again() {
+    let service = service();
+    let (mut syncing, mut store) = synced(&service);
+    service.expire_tokens();
+    service.put(MINE, timed("lunch", "2026-12-09T05:00:00Z", "2026-12-09T06:00:00Z"));
+    assert!(pass(&mut syncing, &mut store, &service, now() + FULL_PASS_EVERY).is_empty());
+    assert_eq!(shown(&store, MINE), ["review", "lunch"]);
+    assert!(matches!(store.listing(id_of(&store, MINE)), Some(Listing::Read { .. })));
+}
+
+#[test]
+fn a_service_out_of_reach_pauses_the_calendars() {
+    let service = service();
+    let (mut syncing, mut store) = synced(&service);
+    let unreachable = ServerError::Unavailable("The calendar service can’t be reached.".to_owned());
+    service.fail_with(Some(unreachable.clone()));
+    pass(&mut syncing, &mut store, &service, now() + FULL_PASS_EVERY);
+    assert!(matches!(syncing.state(), State::Paused { error, .. } if *error == unreachable), "{:?}", syncing.state());
+    assert_eq!(shown(&store, MINE), ["review"], "what was read stays");
+}
+
+#[test]
+fn a_page_it_never_gave_is_garbled() {
+    let service = service();
+    let calendar = Calendar::new(CalendarId(1), ACCOUNT, MINE, MINE);
+    let read = ore_calendar::sync::EventRead::Changes("v1".to_owned());
+    let error = crate::calendar::CalendarSession::events(&mut service.session(), &calendar, &read, Some("p2"));
+    assert!(matches!(error, Err(ServerError::Garbled(_))), "{error:?}");
+}

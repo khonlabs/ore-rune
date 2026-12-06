@@ -18,6 +18,9 @@
 //! A watch of it ([`DemoServer::watch`]) hears of each change made to it elsewhere: mail arriving,
 //! and messages changed or deleted by another device. What Ore asks of it, it already knows. A
 //! server made [`silent`](DemoServer::silent) says nothing, as one without IMAP IDLE.
+//!
+//! The demo accounts' calendars keep in step with a calendar service in memory of their own
+//! ([`DemoCalendar`]).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -32,10 +35,12 @@ use ore_mime::message::ParsedMessage;
 
 use crate::{SendError, Session, Transport};
 
+mod calendar;
 mod reading;
 mod searching;
 mod watch;
 
+pub use calendar::{DemoCalendar, DemoCalendarSession};
 pub use watch::DemoWatch;
 
 /// How many messages one change set holds at most, unless the server is made with another size.

@@ -143,7 +143,8 @@ ore-rune/
 │   │                       `imap::ImapSession` (session ของ IMAP), `imap::ImapTransport` (ส่งผ่าน SMTP + file สำเนาใน
 │   │                       Sent), `smtp` (ต่อ SMTP + sign in + แปลคำตอบ), `sign_in` (ลอง `Trial` ก่อนเก็บอะไร),
 │   │                       `Watch` + `Stop` (รอ server บอกเองว่าอะไรเปลี่ยน; `imap::ImapWatch`: IDLE บน Inbox),
-│   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `google` (client ของ Ore ที่
+│   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `demo::DemoCalendar` (service
+│   │                       ของปฏิทินใน memory), `google` (client ของ Ore ที่
 │   │                       Google: endpoint + scope; `Google` = การขอ API ใดของ Google ก็ได้: bearer token, คำปฏิเสธ),
 │   │                       `gmail` (`GmailAccount` → `GmailSession` + `GmailTransport` + `GmailWatch` ผ่าน Gmail
 │   │                       API), `calendar` (`CalendarSession`: สิ่งที่ขอ service ของปฏิทินทุกชนิด, `run(Job)` +
@@ -1500,6 +1501,14 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   store (`apply_calendar_list` + สี + ค่าตั้ง, `apply_events` + listing ถัดไป, `answer` → `Setback` ใน `Turn` ให้ app เขียน
   notice) แล้วคืน job ถัดไป; token หมดอายุ (`Expired`) = อ่านใหม่ทั้งหมดจาก `HORIZON`; `next_wake` บอกเวลาที่ต้องปลุก.
   สีและค่าตั้งอ่านกับรายชื่อในรอบแรกแล้วทุก `EXTRAS_EVERY` (1 ชั่วโมง)
+- **`demo::DemoCalendar`** — service ของปฏิทินใน memory ของ account demo และของ test (`DemoCalendarSession` เป็น
+  `CalendarSession` ตัวจริง: ทุกอย่างเหนือ session ทำงานเหมือนกับ Google). การเปลี่ยนทุกครั้งได้ version ถัดไป token = version
+  (`Changes` ให้ event ที่เปลี่ยนตามที่เป็นตอนนี้ + id ที่ถูกลบ; token ก่อน `expire_tokens` หรือที่ไม่เคยให้ = `Expired`); อ่าน
+  หน้าเดียวจบ, รายชื่อให้ทั้งหมดทุกครั้ง. คำขอ: ตรวจว่าสิ่งที่คำขอชี้ยังอยู่ (ไม่อยู่ = `Gone` เหมือน Google; create ที่มีแล้ว =
+  สำเนาเดิม) แล้ว**เก็บแถวที่ store คำนวณมากับ call** (`Call::rows`) เป็นของมันพร้อม version, etag และ `updated` จาก clock
+  ที่ให้มา: กฎของการแก้มีที่เดียวคือ store. event เดี่ยวหรือ series ที่ลบถูกเก็บไว้ข้าง ๆ พร้อม instance ของมัน (restore ได้),
+  instance ที่ยกเลิกอยู่เป็นแถวยกเลิกตราบที่ series ยังอยู่, ย้าย = ลบจากต้นทาง + แถวที่ปลายทาง, call ที่ขอ (Pending) = Google
+  Meet ทันที (call เดิมทุกครั้งต่อ request id). `put` / `delete` / `list` = การเปลี่ยนจากเครื่องอื่น, `fail_with`
 - **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
   ข้อความเป็นคำของ "Google Calendar"); 404/410 = `Gone`, 409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
   - อ่าน — รายชื่อจาก `calendarList` (250 ต่อหน้า, `showDeleted` + `showHidden`: ที่ถูกลบหรือออกจากรายชื่อเป็น `removed`);
