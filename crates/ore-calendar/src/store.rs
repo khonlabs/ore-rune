@@ -16,21 +16,24 @@ use jiff::tz::TimeZone;
 use ore_core::AccountId;
 
 use crate::calendar::{Calendar, CalendarId, Palette, Settings};
-use crate::event::{Event, EventId, Series};
+use crate::event::{Event, EventId, Series, Status};
 use crate::occurrence::{self, Occurrence};
 use crate::request::{Request, RequestId};
 use crate::time::Window;
 
+mod apply;
 mod families;
 mod journal;
 mod listing;
 mod overlay;
+mod requests;
 
 #[cfg(test)]
 mod tests;
 
 pub use journal::{CalendarChanges, SavedCalendars};
 pub use listing::{CalendarList, EventPage, Listing};
+pub use requests::Call;
 
 use families::Families;
 use journal::Journal;
@@ -41,7 +44,8 @@ pub struct CalendarAccount {
     /// The colours its events and calendars can take.
     pub palette: Palette,
     pub settings: Settings,
-    /// Kinds of event its service refused to make (Google's `eventType`): not offered again.
+    /// Kinds of event its service refused to make, by [`Kind::name`](crate::event::Kind::name):
+    /// not offered again.
     pub unsupported: BTreeSet<String>,
     /// Where the next read of its calendar list starts; None to read the list whole.
     pub list_token: Option<String>,
@@ -138,16 +142,18 @@ impl CalendarStore {
         self.listed.get(&id).map(|listed| &listed.listing)
     }
 
-    /// The row shown under `id`: a single event, a series, or an instance with a row of its own.
+    /// The row shown under `id`: a single event, a series, or an instance with a row of its own;
+    /// none for an instance deleted on its own.
     pub fn event(&self, id: &EventId) -> Option<&Arc<Event>> {
-        self.rows.get(id)
+        self.rows.get(id).filter(|row| row.status != Status::Cancelled)
     }
 
     /// The occurrence `id` names: a single event, or an instance of a series, whether it has a row
-    /// of its own or its series makes it.
+    /// of its own or its series makes it; none for an instance deleted on its own.
     pub fn occurrence(&self, id: &EventId) -> Option<Occurrence> {
         if let Some(row) = self.rows.get(id) {
-            return Some(Occurrence::new(row.clone(), row.time.clone(), id.instance));
+            let shown = row.status != Status::Cancelled;
+            return shown.then(|| Occurrence::new(row.clone(), row.time.clone(), id.instance));
         }
         let start = id.instance?;
         let series = self.rows.get(&id.whole()).filter(|series| matches!(series.series, Series::Recurring(_)))?;
@@ -222,13 +228,14 @@ impl CalendarStore {
                 overlay::apply(&request.work, &mut shown, &zone_of);
             }
         }
+        shown.drop_deleted();
         for whole in &families {
             for row in self.rows.take_family(whole) {
                 self.forget_uid(&row);
             }
         }
         for row in shown.rows() {
-            if let Some(uid) = &row.uid {
+            if let Some(uid) = row.uid.as_ref().filter(|_| row.status != Status::Cancelled) {
                 self.uids.entry(uid.clone()).or_default().insert(row.id());
             }
             self.rows.insert(row.clone());

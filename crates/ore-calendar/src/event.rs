@@ -247,6 +247,22 @@ pub enum Kind {
     Other(String),
 }
 
+impl Kind {
+    /// Its name as Google Calendar writes it (`eventType`), without what it carries: how an
+    /// account keeps the kinds its calendars can't have.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Standard => "default",
+            Self::OutOfOffice(_) => "outOfOffice",
+            Self::FocusTime(_) => "focusTime",
+            Self::WorkingLocation(_) => "workingLocation",
+            Self::Birthday => "birthday",
+            Self::FromMail => "fromGmail",
+            Self::Other(name) => name,
+        }
+    }
+}
+
 /// What an out-of-office or focus-time event does besides taking the time.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct KindDetails {

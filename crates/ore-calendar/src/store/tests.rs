@@ -184,10 +184,10 @@ fn a_deleted_instance_whose_series_isnt_here_goes_when_the_listing_ends() {
     let one_instance =
         Event { remote: "elsewhere_1".to_owned(), ..lonely_series.instance_row(invited_once, &TimeZone::UTC) };
     store.apply_events(page(WORK, vec![deleted.clone()]));
-    assert!(store.event(&id(WORK, "elsewhere", Some(start))).is_some(), "kept while the listing goes on");
+    assert!(store.server.get(&id(WORK, "elsewhere", Some(start))).is_some(), "kept while the listing goes on");
     let ending = EventPage { listing: Some(Listing::Read { token: "e-1".to_owned() }), ..page(WORK, Vec::new()) };
     store.apply_events(ending.clone());
-    assert!(store.event(&id(WORK, "elsewhere", Some(start))).is_none());
+    assert!(store.server.get(&id(WORK, "elsewhere", Some(start))).is_none());
     store.apply_events(EventPage { events: vec![one_instance, deleted], ..ending });
     assert_eq!(
         shown(&store, weeks(7, 13)),

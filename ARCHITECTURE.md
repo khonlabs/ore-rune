@@ -98,7 +98,9 @@ ore-rune/
 │   │                       occurrence, layout (ตารางเวลา, แถบหลายวัน, แถวของเดือน), grid (สัปดาห์/เดือน/เลขสัปดาห์),
 │   │                       busy (เวลาไม่ว่าง, ช่องที่ทุกคนว่าง), alert (reminder ที่ถึงเวลา), permissions, change
 │   │                       (`EventChanges`, `CalendarListChange`), describe + repeat (คำบอกกฎแบบ Google), ical
-│   │                       (RFC 5545 + VTIMEZONE → zone), invitation (คำเชิญในเมล + REPLY ทางเมล)
+│   │                       (RFC 5545 + VTIMEZONE → zone), invitation (คำเชิญในเมล + REPLY ทางเมล), request (คำขอ
+│   │                       ถึง service + state machine ของมัน), intent (การแก้ของผู้ใช้ + scope ของ series), store
+│   │                       (`CalendarStore`: สำเนาของ service + คำขอที่ทำทับ, claim/answer, apply/undo, journal)
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account (provider + `Servers` ของ account ที่เก็บเมลบน
 │   │                       IMAP), Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Selection (state machine ของแถวที่เลือก),
@@ -1376,8 +1378,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 ## ปฏิทิน (`ore-calendar`)
 
 domain ของปฏิทินแยกจากเมล (crate ของตัวเอง ใช้ `ore-core` แค่ `AccountId`) เพราะคนละเรื่องกันทั้งข้อมูลและกฎ: ไม่มี UI,
-disk, network หรือนาฬิกา (เวลา "ตอนนี้" เป็น argument เสมอ) feature ใช้ได้ (เหมือน `ore-core`) ส่วน store, sync และ disk
-ของปฏิทินมาใน M7b–M7c
+disk, network หรือนาฬิกา (เวลา "ตอนนี้" เป็น argument เสมอ) feature ใช้ได้ (เหมือน `ore-core`) ส่วน sync และ disk ของ
+ปฏิทินมาใน M7c
 
 - **ตัวตน** — `CalendarId` เป็นเลขที่ store ให้ (id ของ service อยู่ใน `Calendar.remote`); `EventId { calendar, event,
   instance }` ใช้ทั้งกับแถวและ occurrence: `event` คือ id ของ event เดี่ยวหรือของ series, `instance` คือที่ที่ series วาง
@@ -1412,6 +1414,35 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   offset คงที่; `Invitation::read` ได้ method, uid, instance, sequence, เวลา (DURATION นับวันบนนาฬิกาแล้วเวลาจริง, จำกัด
   3,660 วัน; เวลาที่ไม่มี zone อ่านใน zone ของผู้ใช้), organizer, แขก และบรรทัดการซ้ำ; `Invitation::reply` เขียน iTIP REPLY
   สำหรับส่งคำตอบทางเมลให้ปฏิทินที่รับคำตอบแบบนั้น
+- **Store** (`CalendarStore`) — ที่เดียวที่ UI อ่านปฏิทินและ event และที่เดียวที่เปลี่ยนมัน. เก็บ**สำเนาของ service แยกจาก
+  คำขอที่กำลังไป**: สิ่งที่แสดง = สำเนาของ service + คำขอที่ยังไม่จบทำทับตามลำดับที่ทำ คำนวณใหม่ทีละ *family* (event เดี่ยว
+  หรือ series กับ instance ที่แก้แยก ภายใต้ `EventId::whole`) ที่ถูกแตะ พร้อม family อื่นที่คำขอเดียวกันแตะ (ย้ายปฏิทิน:
+  ต้นทาง + ปลายทาง; split: series + series ที่ต่อ). ผลคือไม่มีตัวนับ pending, recheck หรือ snapshot: sync เขียนสำเนาได้
+  เสมอโดยการแก้ที่รออยู่ยังแสดงทับ; Undo ก่อนส่ง = ทิ้งคำขอ; service ปฏิเสธ = สำเนาของมันกลับมาแสดงเอง. การเปลี่ยนรายชื่อ
+  ปฏิทินทำทับ `Calendar` แบบเดียวกัน
+  - หน้า event จาก service (`apply_events`): สำเนาที่เก่ากว่า (`updated`) ไม่แทนที่ใหม่กว่า, สำเนาเดิม (etag + เนื้อหาเท่า)
+    ไม่ลง journal; event เดี่ยวหรือ series ที่ยกเลิก = ลบทั้ง family, instance ที่ยกเลิกเก็บเป็น tombstone ตราบที่ series ยังอยู่
+    และ tombstone ที่ไม่มี series ถูกเก็บกวาดตอนจบ listing; อ่านใหม่ทั้งหมด (`Listing::Rereading { since }`) ลบแถวที่ไม่ถูก
+    list ซ้ำ ยกเว้นที่จบก่อน `since`. แถวที่ยกเลิกไม่แสดง (`event`, `occurrence`, `copies` ไม่ให้มัน)
+  - `journal` + `take_changes` ให้ disk thread เขียนเฉพาะสิ่งที่คำนวณใหม่ไม่ได้ (account, ปฏิทินที่ list + ระยะที่อ่าน, สำเนา
+    ของ service, คำขอ); `load` คืน store และคำขอที่ถามค้างตอนปิดกลับเป็น due
+- **คำขอ** (`request`) — `Work` ต่อ service (create, update, delete, respond, move, split, restore, เปลี่ยนรายชื่อปฏิทิน)
+  พร้อม `Stage` (state machine `Due → Asked → Due/Failed`): รอ `HOLD` 5 วินาทีก่อนถาม (Undo ทันได้), ติดต่อไม่ได้ = ถามใหม่
+  นานขึ้นทุกครั้ง (15 วินาทีคูณสองถึง 1 ชั่วโมง, ไม่มีที่สิ้นสุด), trouble นับ (ครั้งที่ 8 = ปฏิเสธ), `reached` (อาจทำไปแล้ว
+  → ค้นก่อนส่งซ้ำ) ไม่หายเมื่อ Try Again. คำขอที่แตะ `Key` เดียวกันไปทีละอัน (`claim` ให้เฉพาะหัวคิว; คำขอที่ล้มเหลวกั้นคิว
+  ของมันจนกว่าจะ Try Again หรือ Discard). `Call` มีทุกอย่างที่ต้องใช้ถาม (id ของปฏิทินบน service, แถวที่คำขอจะทำให้เป็น).
+  `answer`: ทำแล้ว = สำเนารับงานนั้น แล้วสำเนาที่ service ตอบกลับทับ; ไม่พบ = ลบเสร็จแล้ว (สำหรับ delete) หรือ "ถูกลบที่อื่น"
+  (event หายพร้อมคำขอ); ปฏิเสธ = create/update/split เก็บไว้ (`Setback::NotSaved`, ยังแสดง) ส่วนอื่นทิ้ง (`Setback::Refused`);
+  create ของ kind ที่ account ทำไม่ได้ จำ kind นั้นไว้ไม่เสนออีก (`Setback::UnsupportedKind`). คำตอบใหม่ของคำเชิญเดียวกัน
+  และการเปลี่ยนค่าเดียวกันของปฏิทิน แทนอันก่อนที่ยังไม่ถูกถาม
+- **Intent** (`CalendarIntent` → `CalendarStore::apply`) — การแก้ในภาษาของผู้ใช้ กับ `Scope` ของ series: *This event*
+  (instance ได้แถวของตัวเองทันที; การเปลี่ยนการซ้ำทำกับ instance ไม่ได้), *All events* (เวลาเลื่อนตามที่ occurrence เลื่อน
+  บนนาฬิกาของ series และ series รายสัปดาห์วันเดียวย้ายวันตาม), *This and following* (split: series เดิมจบก่อน instance นั้น
+  และ series ใหม่ — `following_series`: แขกถูกเชิญใหม่, call ใหม่ — ต่อจากที่นั่น; ที่ instance แรก = ทั้ง series; split ไม่ได้
+  = `CantSplit` ไม่ขยายเป็นทั้ง series). ย้ายปฏิทินย้ายทั้ง series ภายใน account เดียว (+ การแก้ที่ปลายทางเป็นอีก step).
+  ได้ `Change` (`Notice` ให้ app เขียนข้อความ + step พร้อม reversal); `undo` ทิ้งคำขอที่ยังไม่ถูกถามทั้งชุด หรือถ้าส่งไปแล้ว
+  และทุก step มี reversal ก็ส่ง reversal (ไม่รอ hold) จาก step หลังสุด: create → delete, update → `reverting`, move → ย้ายกลับ,
+  delete → restore (เฉพาะ event เดี่ยวของตัวเอง); การแก้ที่แจ้งแขกทางเมลแล้วไม่มี reversal
 
 ## Feature pattern
 

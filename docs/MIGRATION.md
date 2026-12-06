@@ -244,7 +244,17 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     ใน M7f)
   - บรรทัดที่อ่านไม่ออกในคำเชิญถูกข้าม ไม่ทำให้ทั้งคำเชิญหาย; เวลาแบบ `HHMM` (ไม่มีวินาที) อ่านได้
   - `reverting` ไม่ให้ undo การเลิกซ้ำของ series (instance ที่แก้แยกหายไปแล้ว ใส่กฎคืนก็ไม่กลับมา)
-- [ ] Store + sync + Google Calendar provider
+- [x] Store (`CalendarStore`), คำขอถึง service และ intent พร้อม scope และ undo — ต่างจากเดิม:
+  - เก็บสำเนาของ service แยกจากคำขอที่กำลังไป และแสดงสำเนา + คำขอทำทับตามลำดับ: ไม่มีตัวนับ pending, recheck และ
+    snapshot (ของเดิม sync ต้องข้ามแถวที่ถูกถือแล้วอ่านใหม่ทีหลัง และ Undo ต้องคืน snapshot); สำเนาที่ service ส่งมาระหว่างที่
+    การแก้รออยู่ แสดงทันทีโดยการแก้ยังทับอยู่
+  - `reached` ("อาจถึง service แล้ว") ไม่ถูกล้างเมื่อ Try Again: create/move/split ที่ลองใหม่ยังค้นก่อนส่งซ้ำ (ของเดิมล้าง
+    แล้วอาจได้ "ถูกลบที่อื่น" ผิด ๆ)
+  - tombstone ของ instance ที่ไม่มี series แล้วถูกเก็บกวาดตอนจบ listing (ของเดิมสะสมตลอดไป)
+  - "This and following" ที่ split ไม่ได้ หรืออ่าน series ไม่ได้ ไม่ขยายไปลบ/แก้ทั้ง series (ของเดิมทำเมื่ออ่าน series พลาด)
+  - ทุกการแก้รอ hold เท่ากัน (รวมการตอบคำเชิญ): เปลี่ยนคำตอบเร็ว ๆ ส่งเฉพาะคำตอบสุดท้าย
+  - การเปลี่ยนรายชื่อปฏิทินที่ถูกปฏิเสธ ไม่ต้องล้าง token ของรายชื่อ (สำเนาของ service ยังอยู่ครบ)
+- [ ] Disk + sync + Google Calendar provider
 - [ ] Views: day, week, month, year, schedule, mini month, search
 - [ ] Event editor, details, RSVP, find a time, alerts, undo
 - [ ] Invitation card ในเมล

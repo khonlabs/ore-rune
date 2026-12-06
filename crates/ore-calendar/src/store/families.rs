@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::calendar::CalendarId;
-use crate::event::{Event, EventId};
+use crate::event::{Event, EventId, Status};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Families {
@@ -52,6 +52,20 @@ impl Families {
     pub fn take_family(&mut self, whole: &EventId) -> Vec<Arc<Event>> {
         let ids = self.members.remove(whole).unwrap_or_default();
         ids.iter().filter_map(|id| self.rows.remove(id)).collect()
+    }
+
+    /// Takes out every family whose single event or series is cancelled: deleted, with its
+    /// instances. An instance cancelled on its own stays, to keep its series from making it.
+    pub fn drop_deleted(&mut self) {
+        let deleted: Vec<EventId> = self
+            .rows
+            .values()
+            .filter(|row| row.status == Status::Cancelled && row.series.instance_start().is_none())
+            .map(|row| row.id())
+            .collect();
+        for whole in deleted {
+            self.take_family(&whole);
+        }
     }
 
     /// The families of `calendar`, by their ids.

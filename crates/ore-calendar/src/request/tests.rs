@@ -21,7 +21,7 @@ fn asked(stage: &mut Stage, now: Timestamp) {
 #[test]
 fn a_request_is_held_before_it_is_asked_and_asked_once_until_answered() {
     let now = at("2026-12-07T09:00:00Z");
-    let request = Request::new(RequestId(1), Work::Delete { target: id(1, "e", None) }, false, now);
+    let request = Request::new(RequestId(1), Work::Delete { target: id(1, "e", None) }, false, now + HOLD);
     let mut stage = request.stage.clone();
     assert_eq!(stage.due(), Some(now + HOLD));
     assert!(!request.reached);

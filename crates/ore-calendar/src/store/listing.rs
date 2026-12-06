@@ -111,29 +111,13 @@ impl CalendarStore {
         };
         let mut changed = BTreeSet::new();
         for event in page.events.into_iter().filter(|event| event.calendar == page.calendar) {
-            let id = event.id();
             if let Some(relisted) = self.relisted.get_mut(&page.calendar) {
-                relisted.insert(id.clone());
+                relisted.insert(event.id());
             }
-            let gone = event.status == Status::Cancelled && !matches!(event.series, Series::Instance { .. });
-            if gone {
-                self.remove_server_family(&id, &mut changed);
-            } else if self.takes(&event) {
-                self.journal.events.insert(id.clone());
-                self.server.insert(Arc::new(event));
-                changed.insert(id.whole());
-            }
+            self.take_copy(event, &mut changed);
         }
         for id in &page.removed {
-            match id.instance {
-                None => self.remove_server_family(id, &mut changed),
-                Some(_) => {
-                    if self.server.remove(id).is_some() {
-                        self.journal.events.insert(id.clone());
-                        changed.insert(id.whole());
-                    }
-                }
-            }
+            self.remove_copy(id, &mut changed);
         }
         if let Some(listing) = page.listing {
             if let (Some(since), Listing::Read { .. }) = (rereading, &listing) {
@@ -146,6 +130,35 @@ impl CalendarStore {
             }
         }
         self.rebuild(changed);
+    }
+
+    /// Takes a service's copy of an event, noting its family in `changed`. A single event or a
+    /// series cancelled is gone, with its instances; an instance cancelled stays, to keep its
+    /// series from making it.
+    pub(super) fn take_copy(&mut self, event: Event, changed: &mut BTreeSet<EventId>) {
+        let id = event.id();
+        let gone = event.status == Status::Cancelled && !matches!(event.series, Series::Instance { .. });
+        if gone {
+            self.remove_server_family(&id, changed);
+        } else if self.takes(&event) {
+            self.journal.events.insert(id.clone());
+            self.server.insert(Arc::new(event));
+            changed.insert(id.whole());
+        }
+    }
+
+    /// Takes out a row its service deleted: a single event or a series with its instances, or one
+    /// instance's own row.
+    pub(super) fn remove_copy(&mut self, id: &EventId, changed: &mut BTreeSet<EventId>) {
+        match id.instance {
+            None => self.remove_server_family(id, changed),
+            Some(_) => {
+                if self.server.remove(id).is_some() {
+                    self.journal.events.insert(id.clone());
+                    changed.insert(id.whole());
+                }
+            }
+        }
     }
 
     /// Whether the service's copy `event` takes the place of the one here: not when it is the

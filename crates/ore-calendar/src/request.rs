@@ -41,9 +41,10 @@ pub struct Request {
 }
 
 impl Request {
-    /// A request for `work` made at `now`, held for [`HOLD`] before it is asked.
-    pub fn new(id: RequestId, work: Work, notify: bool, now: Timestamp) -> Self {
-        Self { id, work, notify, stage: Stage::first(now + HOLD), reached: false }
+    /// A request for `work`, to be asked from `due` on: [`HOLD`] after it was made, or at once for
+    /// one that takes back a change its service already has.
+    pub fn new(id: RequestId, work: Work, notify: bool, due: Timestamp) -> Self {
+        Self { id, work, notify, stage: Stage::first(due), reached: false }
     }
 }
 
@@ -248,6 +249,21 @@ pub struct Answer {
     pub removed: Vec<EventId>,
     /// Its copy of the calendar, for a change to how a calendar shows.
     pub calendar: Option<Box<Calendar>>,
+}
+
+/// A change that didn't go through, for the person to be told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Setback {
+    /// The event was deleted elsewhere: the change is let go.
+    DeletedElsewhere,
+    /// The service refused to save the change. It stays shown, kept until the person tries it
+    /// again or lets it go.
+    NotSaved { request: RequestId, reason: String },
+    /// The account can't have the kind of event, by [`Kind::name`](crate::event::Kind::name): it
+    /// isn't offered again. Kept like [`Setback::NotSaved`].
+    UnsupportedKind { request: RequestId, kind: String, reason: String },
+    /// The service refused the change, which is let go: what the service has shows again.
+    Refused { work: Box<Work>, reason: String },
 }
 
 #[cfg(test)]
