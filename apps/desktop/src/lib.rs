@@ -44,6 +44,13 @@ pub fn run() {
         let menus = app.handle();
         handle.update(move |app, _| app.menu_bar.attach(menus));
     }
+    // Which app opens email links, in Settings, where the system says and lets Ore become it.
+    // Snapshots and scripts leave the system alone: their scenes bring their own.
+    #[cfg(target_os = "macos")]
+    if !rune::is_headless() {
+        let links = std::sync::Arc::new(app::LaunchServices::new(app.handle()));
+        handle.update(move |app, _| app.offer_mail_app(links));
+    }
     app.chrome(chrome)
         // The window, each time the system makes it, for its icon to count the mail unread.
         .on_window(move |window| {
@@ -53,6 +60,8 @@ pub fn run() {
         .settle_ready(SETTLE, App::is_settled)
         // A `mailto:` link the system opens with Ore, the one that launched it included.
         .on_open_url(App::open_url)
+        // Back at the front, Ore looks again at what may have changed behind its back.
+        .on_focus(App::focus)
         // Whichever comes first writes what is left to save; the other finds the mail closed.
         .on_quit(App::close)
         .on_close(App::close)

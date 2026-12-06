@@ -12,7 +12,7 @@ use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, Fil
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost};
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_reader::{self as reader, Picture, Reader, ReaderHost, Reading};
-use ore_feature_settings::{Choice, Choices, Settings, SettingsHost};
+use ore_feature_settings::{Choice, Choices, MailApp, Settings, SettingsHost};
 use ore_feature_sidebar::{Arrangement, SidebarHost};
 use ore_ui::keys::ShortcutGroup;
 use rune::{PointerPress, Tx};
@@ -80,6 +80,14 @@ impl SettingsHost for App {
 
     fn remove_account(&mut self, id: AccountId, tx: &mut Tx) {
         App::remove_account(self, id, tx.clock());
+    }
+
+    fn mail_app(&self) -> Option<&MailApp> {
+        self.mail_app.as_ref().map(|mail_app| mail_app.record())
+    }
+
+    fn make_default_mail_app(&mut self) {
+        App::make_default_mail_app(self);
     }
 }
 

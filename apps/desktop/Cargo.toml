@@ -39,9 +39,12 @@ rune-kit.workspace = true
 getrandom.workspace = true
 tempfile.workspace = true
 
-# Marking files from mail for Gatekeeper.
 [target.'cfg(target_os = "macos")'.dependencies]
+# Marking files from mail for Gatekeeper.
 xattr.workspace = true
+# Which app opens email links, from Launch Services.
+objc2-app-kit = { workspace = true, features = ["std", "NSWorkspace"] }
+objc2-foundation = { workspace = true, features = ["std", "NSBundle", "NSFileManager", "NSString", "NSURL"] }
 
 [lints]
 workspace = true

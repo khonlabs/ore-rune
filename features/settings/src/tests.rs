@@ -16,6 +16,10 @@ pub(crate) struct Host {
     /// Every choice made, in order.
     pub(crate) made: Vec<Choice>,
     pub(crate) store: MailStore,
+    /// Which app opens email links, where the system would say; none to start with.
+    pub(crate) mail_app: Option<MailApp>,
+    /// How many times the system has been asked to make Ore that app.
+    pub(crate) claims: usize,
 }
 
 impl SettingsHost for Host {
@@ -61,6 +65,17 @@ impl SettingsHost for Host {
     fn remove_account(&mut self, id: AccountId, _: &mut Tx) {
         self.store.remove_account(id).unwrap();
     }
+
+    fn mail_app(&self) -> Option<&MailApp> {
+        self.mail_app.as_ref()
+    }
+
+    fn make_default_mail_app(&mut self) {
+        let Some(mail_app) = &mut self.mail_app else { return };
+        if mail_app.step(MailAppEvent::Ask) == MailAppEffect::Claim {
+            self.claims += 1;
+        }
+    }
 }
 
 const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
@@ -80,6 +95,8 @@ pub(crate) fn window() -> Runtime<Host> {
         choices: Choices::DEFAULT,
         made: Vec::new(),
         store: fixture::demo(),
+        mail_app: None,
+        claims: 0,
     };
     let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

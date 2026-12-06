@@ -109,6 +109,12 @@ A `mailto:` link, in a message or opened with Ore by the system, opens a compose
 cc, bcc, subject and body are read: a link can't attach a file or add a header of its own. A link that launches Ore
 opens once your mail has.
 
+On a Mac, Settings › General names the app email links open in and, with Make Ore Default, asks macOS to make it Ore
+(macOS may ask you to confirm). What it shows is read from macOS each time General shows and each time Ore comes back
+to the front, so a choice made in another mail app since is never mistaken for Ore's. A copy of Ore that isn't
+running from its app bundle, or a macOS before 12, can't ask, and General says so. On Windows and Linux, the system's
+own settings choose the app.
+
 ## Sending
 
 Send (⇧⌘D) takes a message out of Drafts and holds it for five seconds (or as long as you choose in Settings, from

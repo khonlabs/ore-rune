@@ -8,6 +8,7 @@ mod files;
 mod history;
 mod icon;
 mod mail;
+mod mail_app;
 mod notices;
 mod outbox;
 mod prefs;
@@ -45,6 +46,9 @@ pub(crate) use history::{ChangeId, History};
 use icon::Icon;
 use mail::MailEffect;
 pub(crate) use mail::{Mail, MailEvent, Unopened};
+#[cfg(target_os = "macos")]
+pub(crate) use mail_app::LaunchServices;
+use mail_app::{DefaultMailApp, DemoLinks};
 pub(crate) use notices::{Notice, Notices};
 #[cfg(test)]
 pub(crate) use outbox::Transport;
@@ -104,6 +108,8 @@ pub struct App {
     pub(crate) icon: Icon,
     /// The menu bar, offering what the keys do.
     pub(crate) menu_bar: MenuBar,
+    /// Which app opens email links, where the system says and lets Ore become it.
+    pub(crate) mail_app: Option<DefaultMailApp>,
     /// What the Outbox shows of the messages whose tries failed.
     pub(crate) outbox: Outbox,
     /// The changes the person made, to take back.
@@ -186,6 +192,7 @@ impl App {
             window_appearance: None,
             icon: Icon::default(),
             menu_bar: MenuBar::default(),
+            mail_app: None,
             outbox: Outbox::default(),
             wake,
             scope: Scope::AllInboxes,
@@ -214,8 +221,9 @@ impl App {
     }
 
     /// Takes in what work on other threads finished, keeps the drafts due, starts the mail due on
-    /// its way, saves what changed, starts what the window now needs, has the icon and the menu bar
-    /// follow, and shows and closes notices by the clock, `now`. True when what it shows changed.
+    /// its way, saves what changed, starts what the window now needs, has the icon, the default
+    /// mail app's row and the menu bar follow, and shows and closes notices by the clock, `now`.
+    /// True when what it shows changed.
     pub(crate) fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.follow_appearance(tx);
         let saving = self.files.transfers().saving();
@@ -237,6 +245,7 @@ impl App {
             self.tell(why);
         }
         self.follow_unread();
+        let linked = self.follow_mail_app();
         let menus = shell::menu_bar(self);
         self.menu_bar.show(menus);
         let told = self.notices.poll(now, tx.window_visible());
@@ -244,7 +253,7 @@ impl App {
             Some(due) => tx.wake_at_key(NOTICE_DUE, due),
             None => tx.cancel_wake(NOTICE_DUE),
         }
-        self.refresh_bodies() | changed | kept | mailed | told
+        self.refresh_bodies() | changed | kept | mailed | told | linked
     }
 
     /// Sends what changed in the store since the last save to the disk. Whatever the disk is
@@ -308,6 +317,7 @@ impl App {
             && self.files.transfers().is_idle()
             && self.dock.is_settled()
             && self.mailer.is_idle()
+            && self.mail_app.as_ref().is_none_or(DefaultMailApp::is_settled)
     }
 
     /// Takes in what the disk finished. True when what the window shows changed.

@@ -50,6 +50,9 @@ getrandom = "0.4"
 icu_normalizer = "2"
 jiff = "0.2"
 memchr = "2"
+# AppKit's Launch Services lookups, safe as bound here, the versions Rune itself uses.
+objc2-app-kit = { version = "0.3", default-features = false }
+objc2-foundation = { version = "0.3", default-features = false }
 rusqlite = { version = "0.43", default-features = false }
 tempfile = "3"
 unicode-segmentation = "1"

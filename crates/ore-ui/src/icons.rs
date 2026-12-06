@@ -169,6 +169,13 @@ pub static WARNING: Icon = Icon {
     body: r#"<path d="M7.13 3.03C7.52 2.36 8.48 2.36 8.87 3.03L13.6 11.25C13.98 11.92 13.5 12.75 12.73 12.75H3.27C2.5 12.75 2.02 11.92 2.4 11.25L7.13 3.03Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M8 6.25V8.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/><circle cx="8" cy="10.75" r="0.75" fill="currentColor"/>"#,
 };
 
+/// A check in a circle: done, as Ore being the app that opens email links.
+pub static DONE: Icon = Icon {
+    name: "ore-done",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M5.6 8.2L7.2 9.8L10.4 6.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 /// A question in a circle: no one knows yet, as whether a message lost on its way arrived.
 pub static QUESTION: Icon = Icon {
     name: "ore-question",

@@ -26,4 +26,22 @@ impl Wake {
         let wake = self.clone();
         Arc::new(move || wake.wake())
     }
+
+    /// This, as the waker of a future the window polls: the window looks again once it is ready.
+    pub(crate) fn task_waker(&self) -> std::task::Waker {
+        std::task::Waker::from(Arc::new(Window(self.clone())))
+    }
+}
+
+/// Wakes the window for a future.
+struct Window(Wake);
+
+impl std::task::Wake for Window {
+    fn wake(self: Arc<Self>) {
+        self.0.wake();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.wake();
+    }
 }

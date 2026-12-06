@@ -2604,6 +2604,8 @@ name = "ore-desktop"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "ore-core",
  "ore-feature-composer",
  "ore-feature-message-list",

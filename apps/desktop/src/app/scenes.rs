@@ -1,6 +1,7 @@
 //! The named states `--snap --scene` renders the window in, each built on the demo.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use ore_core::outbox::Failure;
 use ore_core::selection::Event;
@@ -15,7 +16,7 @@ use ore_feature_sidebar::Arrangement;
 use ore_ui::format;
 use rune::PointerPress;
 
-use super::{App, MAIL_FILE, Mail, Unopened, random_bytes};
+use super::{App, DemoLinks, MAIL_FILE, Mail, Unopened, random_bytes};
 
 /// A named state for headless snapshots: its name, and how it changes the launch state.
 pub(crate) type Scene = (&'static str, fn(&mut App));
@@ -47,6 +48,12 @@ pub(crate) const SCENES: &[Scene] = &[
     // Settings, open on General.
     ("settings", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
+        s.settings.open();
+    }),
+    // General on a Mac, where Mail opens email links until Ore is made the default.
+    ("settings-mail-app", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.offer_mail_app(Arc::new(DemoLinks::default()));
         s.settings.open();
     }),
     // Settings on Shortcuts: every key, single keys on.

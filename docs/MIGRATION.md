@@ -92,7 +92,9 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   ด้วยชุดเดียวแบบ Gmail ที่เปิด/ปิดได้; chord แบบ Apple Mail (⌃⌘A, ⇧⌘J, ⇧⌘U/⌥⌘U, ⇧⌘L, ⌥⌘→/⌥⌘← …)
 - [x] Menu bar ของ Mac: ทุกคำสั่งพร้อมคีย์จากตารางเดียวกัน (File, Edit, View, Message), ชื่อและ enabled ตาม state
 - [x] จำนวนเมลที่ยังไม่อ่านบนไอคอนใน Dock (Mac) / taskbar (Windows)
-- [~] `mailto:` เปิดใน Ore — ยังไม่มี: ตั้งเป็น default mail app; notifications เมลใหม่ + actions → M6
+- [x] `mailto:` เปิดใน Ore; Settings › General › Default mail app (Mac): บอก app ที่เปิดลิงก์อีเมลจาก Launch Services
+  (อ่านใหม่ทุกครั้งที่เห็นและเมื่อกลับมาหน้าสุด) + Make Ore Default — Windows/Linux ตั้งในระบบ จนกว่าจะมี installer
+  ที่ลงทะเบียน Ore (Rune ถามไม่ได้ว่า app ไหนเปิดลิงก์); notifications เมลใหม่ + actions → M6
 
 ## M6 — Sync + providers ⬜
 

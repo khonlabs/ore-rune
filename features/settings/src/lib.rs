@@ -1,7 +1,8 @@
 //! Settings: a panel over the window, opened with the gear at the foot of the sidebar or with ⌘,
 //! ([`OPEN`]). Its pages are General, where the person makes the [`Choices`] that hold for the
 //! whole app (how Ore looks, whether pictures on the web load unasked, how long a message sent can
-//! be taken back); Accounts, which puts the accounts in the sidebar's order and opens each to name
+//! be taken back) and, where the host's system tells, sees which app opens email links
+//! ([`MailApp`]); Accounts, which puts the accounts in the sidebar's order and opens each to name
 //! it, say how its mail goes out and remove it; and Shortcuts, which turns single keys off or on
 //! and lists every key, as the host's features read them ([`SettingsHost::shortcuts`]). The host
 //! keeps each choice and each change to an account, and carries it out where it applies.
@@ -13,6 +14,7 @@ mod accounts;
 mod choices;
 mod general;
 mod layout;
+mod mail_app;
 mod panel;
 mod shortcuts;
 
@@ -23,6 +25,7 @@ use rune::{Chord, ChordKey, ChordMod, El, Tx};
 use rune_kit::{IconButton, IconButtonVariant};
 
 pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_title};
+pub use mail_app::{Asking, Effect as MailAppEffect, Event as MailAppEvent, Handler, MailApp};
 pub use panel::{Page, Settings, overlay};
 
 /// ⌘, on a Mac, Ctrl+, elsewhere: opens Settings, as in every Mac app.
@@ -48,6 +51,11 @@ pub trait SettingsHost: 'static {
     /// Removes account `id`, and all Ore holds of it on this computer. `tx` is the window's, for
     /// what closes with the account.
     fn remove_account(&mut self, id: AccountId, tx: &mut Tx);
+    /// Which app opens email links, where the system says and lets Ore become it; `None` where
+    /// it doesn't, and General leaves the row out.
+    fn mail_app(&self) -> Option<&MailApp>;
+    /// Asks the system to make Ore the app that opens email links ([`MailAppEvent::Ask`]).
+    fn make_default_mail_app(&mut self);
 }
 
 /// Asks whether to remove the account open in Settings, as its Remove… button does.

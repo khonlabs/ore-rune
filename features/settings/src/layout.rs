@@ -31,8 +31,9 @@ pub(crate) fn setting(k: &Kit, name: &str, detail: &str, control: El) -> El {
     setting_with_detail(k, name, text(detail).font(k.ty.caption()).color(k.c.text_muted).wrap(), control)
 }
 
-/// A setting whose words under its name say something of their own, as a warning.
-pub(crate) fn setting_with_detail(k: &Kit, name: &str, detail: El, control: El) -> El {
+/// A setting whose words under its name say something of their own, as a warning; one with
+/// nothing to change for now has no control.
+pub(crate) fn setting_with_detail(k: &Kit, name: &str, detail: El, control: impl Into<Option<El>>) -> El {
     row()
         .w_full()
         .gap(space::MD)
@@ -40,7 +41,7 @@ pub(crate) fn setting_with_detail(k: &Kit, name: &str, detail: El, control: El) 
         .py(space::SM)
         .center_y()
         .child(col().grow(1.0).min_w(0.0).child(text(name).font(k.ty.ui).color(k.c.text_base)).child(detail))
-        .child(control)
+        .children(control.into())
 }
 
 /// The hairline between two rows of a card, inset as the rows are.

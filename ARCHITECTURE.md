@@ -30,6 +30,7 @@ ore-rune/
 │           │               เก็บ/ทิ้ง draft, `mailto:`
 │           ├── app/outbox  ส่งเมล: hold ไว้ให้ undo, `Mailer` (worker ส่งทีละฉบับตามลำดับ), `Transport`, Outbox
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
+│           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
 │           ├── app/disk    thread เก็บเมลลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน body,
@@ -440,6 +441,20 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 - **ไอคอนของ app (`app/icon`)** — Dock บน Mac, taskbar บน Windows นับเมลที่ยังไม่อ่านใน inbox เท่ากับ All Inboxes ขณะ
   `unread_badge` เปิด (หัวข้อ Dock/Taskbar ในหน้า General; Linux ไม่แสดงอะไรบนไอคอน จึงไม่มีหัวข้อนี้); `on_window` ส่ง
   `WindowHandle` ทุกครั้งที่ระบบสร้างหน้าต่าง แล้ว `App::poll` บอกไอคอน (`Taskbar`) เฉพาะเมื่อจำนวนเปลี่ยน พร้อมคำที่ screen reader อ่าน
+- **default mail app (`settings/mail_app`, `app/mail_app`)** — เฉพาะ Mac: แถว System › Default mail app บอก app ที่เปิดลิงก์
+  `mailto:` และปุ่ม Make Ore Default
+  - `MailApp` = คำตอบล่าสุด (`Handler`: Ore / Other(ชื่อที่ Finder แสดง) / Nothing) + `Lookup` (Stale/Pending/Current) +
+    `Asking` (Idle/Waiting/Failed(why)/Unable(why)); `step(Event) -> Effect`: `Seen(true)` ขณะ Stale → `LookUp`;
+    ออกจากสายตา (`Seen(false)`) หรือกลับมาหน้าสุด (`Returned`, จาก `on_focus`) → Stale; `Ask` → `Claim`; คำตอบของการขอ
+    → Stale อีกครั้ง เพื่ออ่านจากระบบแทนการเดา (คนอาจปฏิเสธ dialog ของ macOS); `Unsupported` → Unable ไม่มีปุ่มอีก
+  - ไม่เก็บข้าม launch: ระบบถือคำตอบ และ app อื่นเปลี่ยนได้ลับหลัง Ore
+  - `DefaultMailApp` (app): lookup บน worker ของมันเอง (`rune::task::serve`; เริ่มไม่ได้ = ไม่มีแถว), future ของ
+    `AppHandle::register_url_scheme("mailto")` ที่ `poll` ถามด้วย waker ของหน้าต่าง (`Wake::task_waker`), `is_settled`
+    ให้ `--settle` รอคำตอบ; `LaunchServices` (macos.rs) ใช้ `NSWorkspace::URLForApplicationToOpenURL` (objc2 ที่ bind เป็น
+    safe จึงไม่มี unsafe) เทียบ path ของ bundle ไม่ใช่ bundle id (build อื่นของ Ore ไม่นับ)
+  - Windows/Linux ไม่มีแถว: Rune ถามไม่ได้ว่า app ไหนเปิดลิงก์ และบน Windows การเขียน `HKCU\Software\Classes\mailto`
+    ไม่ชนะ UserChoice ที่ผู้ใช้เลือกไว้ จึงบอกว่า "เป็น Ore แล้ว" ไม่ได้แน่นอน — รอ installer ลงทะเบียน Ore กับระบบ
+  - headless ไม่แตะระบบ: scene `settings-mail-app` ใช้ `DemoLinks` (Mail จน Ore ขอ)
 - **theme** — `App::poll` บอกหน้าต่างด้วย `tx.set_color_scheme` เฉพาะเมื่อเปลี่ยน (`window_appearance`), ส่วน view ตัดสินเองว่ามืดไหม
   (`Appearance::is_dark(cx.system_dark())`) เพราะบาง platform บังคับ scheme แล้ว `system_dark` ไม่ตาม
 - **panel** — `Settings { state: Closed { last } | Open { page } }`: เปิดคืนที่หน้าเดิม, `show` ได้เฉพาะตอนเปิด; rune-kit `Dialog`
