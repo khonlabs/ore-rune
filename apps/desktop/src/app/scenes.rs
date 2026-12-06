@@ -253,6 +253,16 @@ pub(crate) const SCENES: &[Scene] = &[
     // planning it is invited to and hasn't answered, Going? asked at their foot.
     ("calendar-details", |s: &mut App| scene_details(s, "review")),
     ("calendar-details-invitation", |s: &mut App| scene_details(s, "planning")),
+    // The editor beside the week: a new event, today at the next half hour on the demo account's
+    // own calendar; the design review being changed, its details closed for it.
+    ("calendar-editor-new", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        ore_feature_calendar::new_event(s);
+    }),
+    ("calendar-editor-edit", |s: &mut App| {
+        scene_details(s, "review");
+        ore_feature_calendar::edit_picked(s);
+    }),
     // Deleting this week's 1:1, one of a series the demo account called with a guest: which of its
     // events goes is asked first.
     ("calendar-delete-series", |s: &mut App| {

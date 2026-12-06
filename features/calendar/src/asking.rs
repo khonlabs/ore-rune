@@ -1,10 +1,12 @@
 //! What the calendar asks before it changes an event, one question at a time: which of a repeating
 //! event's events a change reaches, then whether to email the guests about it. An event of one
-//! that no guest would hear of changes at once, asking nothing.
+//! that no guest would hear of changes at once, asking nothing. Edits saved from the editor, a
+//! deletion and an answer to an invitation all go this way.
 //!
 //! The questions are a state machine ([`Asking`], [`step`]): each answer either asks the next one
 //! or settles the change, which [`step`] gives back for the host to make.
 
+use ore_calendar::draft::{Draft, Save};
 use ore_calendar::event::{EventId, Response};
 use ore_calendar::intent::{CalendarIntent, Scope};
 use ore_ui::{Scheme, space};
@@ -23,15 +25,25 @@ pub(crate) enum Pending {
     Delete(EventId),
     /// Answers the invitation to the event.
     Respond(EventId, Response),
+    /// Saves an event edited in the editor: adds it, changes it, or moves it to another calendar.
+    Save(Save),
 }
 
 impl Pending {
     /// The scopes the person chooses from, in the order the question offers them: an answer goes
-    /// to one event or to the whole series, as Google Calendar answers.
+    /// to one event or to the whole series, as Google Calendar answers; a change to how a series
+    /// repeats reaches this event and those after it, or all of them; a series moves whole, and a
+    /// new event is one of its own.
     fn scopes(&self) -> &'static [Scope] {
+        const EVERY: &[Scope] = &[Scope::ThisEvent, Scope::ThisAndFollowing, Scope::AllEvents];
         match self {
-            Self::Delete(_) => &[Scope::ThisEvent, Scope::ThisAndFollowing, Scope::AllEvents],
+            Self::Delete(_) => EVERY,
             Self::Respond(..) => &[Scope::ThisEvent, Scope::AllEvents],
+            Self::Save(Save::Update { changes, .. }) if changes.recurrence.is_some() => {
+                &[Scope::ThisAndFollowing, Scope::AllEvents]
+            }
+            Self::Save(Save::Update { .. }) => EVERY,
+            Self::Save(Save::Create(_) | Save::Move { .. }) => &[Scope::AllEvents],
         }
     }
 
@@ -40,6 +52,7 @@ impl Pending {
         match self {
             Self::Delete(_) => "Delete this event only, or every event in the series?",
             Self::Respond(..) => "Answer for this event only, or for every event in the series?",
+            Self::Save(_) => "Change this event only, or every event in the series?",
         }
     }
 
@@ -49,6 +62,8 @@ impl Pending {
         match self {
             Self::Delete(_) => Some("Email the guests that the event is cancelled?"),
             Self::Respond(..) => None,
+            Self::Save(Save::Create(_)) => Some("Send invitations to the guests?"),
+            Self::Save(Save::Update { .. } | Save::Move { .. }) => Some("Email the guests about this change?"),
         }
     }
 
@@ -62,6 +77,13 @@ impl Pending {
                     Scope::ThisEvent | Scope::ThisAndFollowing => occurrence,
                 };
                 CalendarIntent::Respond { target, response, comment: None }
+            }
+            Self::Save(Save::Create(event)) => CalendarIntent::Create { event, notify },
+            Self::Save(Save::Update { occurrence, changes }) => {
+                CalendarIntent::Update { occurrence, scope, changes: *changes, notify }
+            }
+            Self::Save(Save::Move { occurrence, to, changes }) => {
+                CalendarIntent::Move { occurrence, to, changes: *changes, notify }
             }
         }
     }
@@ -94,17 +116,26 @@ pub(crate) enum Event {
     Cancel,
 }
 
+impl Event {
+    /// Asked to save `draft`: an occurrence of a series asks which of its events the edit reaches,
+    /// and guests who would hear of it whether to email them.
+    pub(crate) fn saving(draft: Draft) -> Self {
+        let (repeats, guests) = (draft.changes_a_series(), draft.concerns_guests());
+        Self::Start { pending: Pending::Save(draft.save()), repeats, guests }
+    }
+}
+
 /// Moves `asking` on by `event`. Gives the change once nothing is left to ask: none while
 /// something is, or when the person let it go. A new change asked for replaces one waiting.
 pub(crate) fn step(asking: &mut Asking, event: Event) -> Option<CalendarIntent> {
     match (std::mem::take(asking), event) {
         (_, Event::Start { pending, repeats, guests }) => {
             let then_notify = guests && pending.notify_question().is_some();
-            if repeats {
+            if repeats && pending.scopes().len() > 1 {
                 *asking = Asking::Scope { pending, then_notify };
                 None
             } else if then_notify {
-                // A single event is changed whole, whatever the scope.
+                // A single event is changed whole, whatever the scope, and a series moves whole.
                 *asking = Asking::Notify { pending, scope: Scope::AllEvents };
                 None
             } else {
@@ -130,13 +161,14 @@ pub(crate) fn step(asking: &mut Asking, event: Event) -> Option<CalendarIntent> 
 }
 
 /// Moves the calendar's questions on by `event`, and makes the change once it is settled: a
-/// deleted event is no longer picked.
+/// deleted event is no longer picked, and the editor closes on the event it saved or deleted.
 pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
     let half = host.calendar_half_mut();
     let Some(intent) = step(&mut half.asking, event) else { return };
     if matches!(intent, CalendarIntent::Delete { .. }) {
         half.browsing_mut().pick(None);
     }
+    half.editor.settle(&intent);
     host.change_calendars(intent);
 }
 

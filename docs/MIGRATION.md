@@ -320,8 +320,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     Weeks") ทั้งในเมนูและ tooltip ของลูกศร และเดินได้แม้ยังไม่มีปฏิทิน (ของเดิมปิดจนมีปฏิทิน)
   - Refresh Calendars ถามเฉพาะ service ของปฏิทิน เปิดเมื่อมี account ที่ sync ปฏิทิน; Get Mail ยังถามทั้งเมลและปฏิทิน
   - เมนู Message ของครึ่งปฏิทินมีแค่ Send เพราะ composer ลอยอยู่เหนือทั้งสองครึ่ง (ของเดิมเป็นหน้าต่างของมันเอง); เมนู Event
-    มี Open Event, Join Video Call, Email Guests…, Accept / Maybe / Decline และ Delete Event; New Event (c / ⌘N), Edit และ
-    Duplicate มากับ editor
+    มี Open Event, Edit Event, Duplicate Event, Join Video Call, Email Guests…, Accept / Maybe / Decline และ Delete Event;
+    เมนู File มี New Event (⌘N) และ Save Event (⌘S) ส่วน New Message ยังอยู่โดยไม่มีคีย์
   - คีย์ที่ปฏิทินมีเป็นของมันเท่านั้นขณะแสดง (⌘+ ที่สุดแล้วไม่ไปขยายตัวอักษรของเมลที่ซ่อนอยู่) และ Escape ปิด list ข้างหน้า
 - [x] เลือก event และรายละเอียดของมัน — ส่วนเดียวกับของเดิม (เมื่อไร, ซ้ำ, zone, Join + เบอร์, ที่ + แผนที่, แขก 8 คน + "and N
   more", notes, ไฟล์, ปฏิทิน, การเตือน, Email Guests, Open in Google Calendar); ต่างจากเดิม:
@@ -340,5 +340,16 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - การเปลี่ยนปฏิทินอยู่ใน History เดียวกับเมล: ⌘Z เอาคืนอันใหม่สุดไม่ว่าจะเป็นเมลหรือปฏิทิน และเอา account ออกลืมการเปลี่ยน
     ของมันทั้งสองแบบ; store ไม่ส่งการเอาคืนถึงปฏิทินที่ไปพร้อม account แล้ว
   - instance ที่ series ไม่ได้สร้าง (เลยจุดจบหลัง split, วันที่ series ไม่ลง) ไม่ถูกแสดงหรือแก้เหมือนมีอยู่
-- [ ] Event editor (New Event, Edit, Duplicate), ลากเพื่อย้าย/ยืด/สร้าง, find a time, alerts
+- [x] Event editor — panel ข้างหน้า มีส่วนเดียวกับของเดิม (ชนิด, ชื่อ, When, Calendar + สี, Details + Google Meet, Guests,
+  Notifications, ว่าง/ไม่ว่างและใครเห็น, ของ out of office / focus time / working location) เปิดจากปุ่ม + ใน toolbar, c / ⌘N,
+  Edit / Duplicate ในรายละเอียด เมนูของ event และเมนู Event; ต่างจากเดิม:
+  - กฎทั้งหมดอยู่ใน `Draft` ของ domain (ของเดิมอยู่ใน view): เลื่อนเริ่มแล้วจบตาม, การซ้ำรายสัปดาห์ย้ายวันตาม, แขกคนแรกพา
+    ผู้ใช้เข้ารายชื่อ, ชนิดตั้งสิ่งที่มันต้องการ — test ได้โดยไม่มี UI
+  - เปิด/ปิดเป็น state machine เดียว (`Editing`): เปิด event อื่นหรือปิดขณะมีการแก้ถามก่อน ไม่ว่าจะมาจากทางไหน
+  - ⌘S บันทึก (ของเดิมไม่มีคีย์) Return ในชื่อก็บันทึก; Escape ปิด; ปิดแล้วคีย์ของปฏิทินใช้ได้ทันที (⌘Z เอาการเพิ่มคืน)
+  - ระหว่าง editor เปิด คีย์ที่จะเปลี่ยน event ที่เลือกไว้ข้างหลัง (⌫, e, คำตอบ) รอ — ของเดิม ⌫ ลบ event ข้างหลังได้
+  - ที่อยู่แขกที่พิมพ์ค้างไว้เข้าตอนบันทึก ที่อยู่ผิดบอกใต้ช่องและหยุดการบันทึก
+  - วันหยุดที่อ่านอย่างเดียว Duplicate ได้ (สำเนาไปอยู่บนปฏิทินของผู้ใช้)
+- [ ] Editor: การซ้ำแบบกำหนดเอง (Custom… sheet) และคำแนะนำแขกจากรายชื่อ
+- [ ] ลากเพื่อย้าย/ยืด/สร้าง, find a time, alerts
 - [ ] Invitation card ในเมล

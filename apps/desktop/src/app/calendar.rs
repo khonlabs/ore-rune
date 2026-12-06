@@ -9,7 +9,7 @@ use rune::{Tx, WakeKey};
 use super::history::{Change, ChangeId};
 use super::notices::Notice;
 use super::prefs::Preference;
-use super::{App, random_bytes};
+use super::{App, random_number};
 
 /// The wake that moves the calendar on to the next minute while it shows.
 const MINUTE_DUE: WakeKey = WakeKey::new(6);
@@ -146,7 +146,7 @@ impl App {
     /// in turn. A change that doesn't show for itself is kept to take back and said, with Undo:
     /// "Event deleted". Tells them when it can't be made.
     pub(crate) fn change_calendars(&mut self, intent: CalendarIntent) {
-        let change = match self.calendars.apply(intent, format::now(), || u128::from_le_bytes(random_bytes())) {
+        let change = match self.calendars.apply(intent, format::now(), random_number) {
             Ok(change) => change,
             Err(IntentError::Unchanged) => return,
             Err(err) => return self.tell(format!("The calendar couldn’t be changed. {err}")),

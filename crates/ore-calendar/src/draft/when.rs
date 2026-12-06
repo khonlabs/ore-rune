@@ -1,0 +1,227 @@
+//! When the event happens, as the editor changes it: all day or at a time, its start and end as
+//! the person's clock shows them, and how it repeats.
+
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+
+use super::Draft;
+use crate::describe::describe;
+use crate::event::Series;
+use crate::recurrence::Recurrence;
+use crate::repeat::Repeat;
+use crate::time::{EventTime, add_days, instant, zone_named};
+
+/// How an event repeats, as an editor offers it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Repeating {
+    /// It happens once.
+    Never,
+    Preset(Repeat),
+    /// Some other way, in words; or in a way Ore can't show, kept as it is.
+    Custom(String),
+}
+
+/// What a repeat Ore can't read is called: it stays as it is unless another is chosen.
+const UNREADABLE: &str = "Repeats in a way Ore can’t show. It’s kept as it is.";
+
+/// The time of day an event made all-day starts at when it is given a time again, having had none.
+const WORKING_DAY_STARTS: Time = Time::constant(9, 0, 0, 0);
+
+/// When a new event made on `day` starts, `minutes` long, in `zone`: today at the next half hour
+/// (from 23:30, now), any other day at 09:00.
+pub fn new_event_time(day: Date, now: Timestamp, zone: &TimeZone, minutes: u32) -> EventTime {
+    let local = zone.to_datetime(now);
+    let start = if day != local.date() {
+        instant(day.to_datetime(WORKING_DAY_STARTS), zone)
+    } else {
+        let minute = i64::from(local.hour()) * 60 + i64::from(local.minute());
+        let next = (minute / 30 + 1) * 30;
+        // The next half hour is tomorrow's: now, to the minute.
+        let minutes = if next < 24 * 60 { next } else { minute };
+        instant(day.to_datetime(Time::midnight()).saturating_add(SignedDuration::from_mins(minutes)), zone)
+    };
+    let end = start.saturating_add(SignedDuration::from_mins(minutes.into())).unwrap_or(start);
+    EventTime::timed(start, end, zone.iana_name())
+}
+
+impl Draft {
+    /// The start as the editor shows it on the clocks of `zone`: an all-day event's first day.
+    pub fn starts(&self, zone: &TimeZone) -> DateTime {
+        match &self.event.time {
+            EventTime::AllDay { start, .. } => start.to_datetime(Time::midnight()),
+            EventTime::Timed { start, .. } => zone.to_datetime(*start),
+        }
+    }
+
+    /// The end as the editor shows it on the clocks of `zone`: an all-day event's last day, which
+    /// its time holds as the day after.
+    pub fn ends(&self, zone: &TimeZone) -> DateTime {
+        match &self.event.time {
+            EventTime::AllDay { start, end } => (*start).max(add_days(*end, -1)).to_datetime(Time::midnight()),
+            EventTime::Timed { end, .. } => zone.to_datetime(*end),
+        }
+    }
+
+    /// Makes the event all-day, over the days it touches on the clocks of `zone`; or gives it a time
+    /// again on its first day: the time of day and length it had, else 09:00 for an hour.
+    pub fn set_all_day(&mut self, all_day: bool, zone: &TimeZone) {
+        let time = match (&self.event.time, all_day) {
+            (EventTime::Timed { start, end, .. }, true) => {
+                self.timed = Some(self.event.time.clone());
+                let first = zone.to_datetime(*start).date();
+                // The moment before the end is the last one it covers.
+                let last_moment =
+                    if end > start { end.saturating_sub(SignedDuration::from_nanos(1)).unwrap_or(*end) } else { *end };
+                let last = zone.to_datetime(last_moment).date().max(first);
+                EventTime::AllDay { start: first, end: add_days(last, 1) }
+            }
+            (EventTime::AllDay { start: day, .. }, false) => match &self.timed {
+                Some(EventTime::Timed { start, end, zone: start_zone, end_zone }) => {
+                    // Its time of day and length before, on its own clock, on the day it now starts.
+                    let clock = start_zone.as_deref().and_then(zone_named).unwrap_or_else(|| zone.clone());
+                    let moved = instant(day.to_datetime(clock.to_datetime(*start).time()), &clock);
+                    let length = end.duration_since(*start);
+                    EventTime::Timed {
+                        start: moved,
+                        end: moved.saturating_add(length).unwrap_or(moved),
+                        zone: start_zone.clone(),
+                        end_zone: end_zone.clone(),
+                    }
+                }
+                _ => {
+                    let start = instant(day.to_datetime(WORKING_DAY_STARTS), zone);
+                    let end = start.saturating_add(SignedDuration::from_hours(1)).unwrap_or(start);
+                    EventTime::timed(start, end, zone.iana_name())
+                }
+            },
+            _ => return,
+        };
+        self.set_time(time, zone);
+    }
+
+    /// Moves the start to `at` on the clocks of `zone`, keeping the event's length: an all-day
+    /// event's start to the day of `at`, over as many days as before.
+    pub fn set_start(&mut self, at: DateTime, zone: &TimeZone) {
+        let time = match &self.event.time {
+            EventTime::AllDay { start, end } => {
+                let days = end.since(*start).map_or(1, |span| span.get_days()).max(1);
+                EventTime::AllDay { start: at.date(), end: add_days(at.date(), days) }
+            }
+            EventTime::Timed { start, end, zone: start_zone, end_zone } => {
+                let moved = instant(at, zone);
+                EventTime::Timed {
+                    start: moved,
+                    end: moved.saturating_add(end.duration_since(*start)).unwrap_or(moved),
+                    zone: start_zone.clone(),
+                    end_zone: end_zone.clone(),
+                }
+            }
+        };
+        self.set_time(time, zone);
+    }
+
+    /// Moves the end to `at` on the clocks of `zone`, never before the start: an all-day event's
+    /// last day to the day of `at`.
+    pub fn set_end(&mut self, at: DateTime, zone: &TimeZone) {
+        self.event.time = match &self.event.time {
+            EventTime::AllDay { start, .. } => {
+                EventTime::AllDay { start: *start, end: add_days(at.date().max(*start), 1) }
+            }
+            EventTime::Timed { start, zone: start_zone, end_zone, .. } => EventTime::Timed {
+                start: *start,
+                end: instant(at, zone).max(*start),
+                zone: start_zone.clone(),
+                end_zone: end_zone.clone(),
+            },
+        };
+    }
+
+    /// The event's own zone when its clock reads otherwise than `zone`'s at its start: the times
+    /// shown are on the person's clock, and this says the event was written on another.
+    pub fn other_zone(&self, zone: &TimeZone) -> Option<&str> {
+        let EventTime::Timed { start, zone: Some(name), .. } = &self.event.time else { return None };
+        let own = zone_named(name)?;
+        (own.to_offset(*start) != zone.to_offset(*start)).then_some(name.as_str())
+    }
+
+    /// The day the event, or its series, starts on, on the clock it counts on (its own, else
+    /// `zone`'s): what its repeats are read from.
+    pub fn first_day(&self, zone: &TimeZone) -> Date {
+        match &self.event.time {
+            EventTime::AllDay { start, .. } => *start,
+            EventTime::Timed { start, .. } => self.series_zone(zone).to_datetime(*start).date(),
+        }
+    }
+
+    /// How the event repeats; None for one instance of a series, which repeats as its series does.
+    pub fn repeating(&self, zone: &TimeZone) -> Option<Repeating> {
+        match &self.event.series {
+            Series::Instance { .. } => None,
+            Series::Single => Some(Repeating::Never),
+            Series::Recurring(recurrence) => {
+                let series_zone = self.series_zone(zone);
+                let first = self.first_day(zone);
+                let parsed = recurrence.parsed(self.event.time.is_all_day(), &series_zone);
+                Some(match parsed.editable_rule() {
+                    Some(rule) => match Repeat::of(rule, first) {
+                        Some(repeat) => Repeating::Preset(repeat),
+                        None => Repeating::Custom(describe(rule, first, &series_zone)),
+                    },
+                    None => Repeating::Custom(UNREADABLE.to_owned()),
+                })
+            }
+        }
+    }
+
+    /// Makes the event repeat as `repeat` says from its first day, or happen once. A series whose
+    /// rule could be shown keeps the dates it leaves out; one instance of a series can't choose.
+    pub fn set_repeat(&mut self, repeat: Option<Repeat>, zone: &TimeZone) {
+        if self.repeating(zone) == Some(repeat.map_or(Repeating::Never, Repeating::Preset)) {
+            return;
+        }
+        self.event.series = match (&self.event.series, repeat) {
+            (Series::Instance { .. }, _) => return,
+            (_, None) => Series::Single,
+            (series, Some(repeat)) => {
+                let rule = repeat.rule(self.first_day(zone));
+                Series::Recurring(match series {
+                    Series::Recurring(recurrence) if self.editable_rule(recurrence, zone).is_some() => {
+                        recurrence.replacing_rule(&rule)
+                    }
+                    _ => Recurrence::of(&rule),
+                })
+            }
+        };
+    }
+
+    /// Changes the time, and a repeat chosen in this editor with it when the first day moves: weekly
+    /// on the new weekday, monthly on the new date. A repeat the series already had stays as it is:
+    /// moving one of its events keeps it, and the store moves a weekly series' day with its time.
+    fn set_time(&mut self, time: EventTime, zone: &TimeZone) {
+        let old = self.first_day(zone);
+        self.event.time = time;
+        let chosen_here = self.is_new() || self.event.series != self.original.series;
+        let Series::Recurring(recurrence) = &self.event.series else { return };
+        if !chosen_here {
+            return;
+        }
+        if let Some(rule) = self.editable_rule(recurrence, zone) {
+            let following = Repeat::following(&rule, old, self.first_day(zone));
+            self.event.series = Series::Recurring(recurrence.replacing_rule(&following));
+        }
+    }
+
+    /// The one plain rule of `recurrence` an editor can change, read on the event's clock.
+    fn editable_rule(&self, recurrence: &Recurrence, zone: &TimeZone) -> Option<crate::rule::Rule> {
+        recurrence.parsed(self.event.time.is_all_day(), &self.series_zone(zone)).editable_rule().cloned()
+    }
+
+    /// The clock the event counts its days on: its own zone, else `zone`.
+    fn series_zone(&self, zone: &TimeZone) -> TimeZone {
+        self.event.time.zone().unwrap_or_else(|| zone.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests;

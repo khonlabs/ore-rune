@@ -120,6 +120,7 @@ fn the_menu_offers_what_would_do_something_now() {
     assert_eq!(
         enabled(&rt),
         [
+            "New Event",
             "Day",
             "Month",
             "Year",
@@ -133,14 +134,25 @@ fn the_menu_offers_what_would_do_something_now() {
         ],
         "not the week, which shows, nor today, which the page is on, nor the actual size, which it is"
     );
-    assert_eq!(offers(&rt.state)[0].keys.menu_key(), "mod+1".parse().ok());
+    let day = offers(&rt.state).into_iter().find(|offer| offer.command == Command::Show(Kind::Day)).unwrap();
+    assert_eq!(day.keys.menu_key(), "mod+1".parse().ok());
 
     type_key(&mut rt, 'a');
     type_key(&mut rt, 'j');
     rt.update(|host, _| host.statuses.clear());
     assert_eq!(
         enabled(&rt),
-        ["Day", "Week", "Month", "Year", "Go to Today", "Go to Date…", "Previous Four Weeks", "Next Four Weeks"],
+        [
+            "New Event",
+            "Day",
+            "Week",
+            "Month",
+            "Year",
+            "Go to Today",
+            "Go to Date…",
+            "Previous Four Weeks",
+            "Next Four Weeks"
+        ],
         "the schedule has no hours, and no service is there to ask"
     );
 }
@@ -163,6 +175,8 @@ fn settings_lists_every_key_under_calendar() {
     assert_eq!(
         does,
         [
+            "New Event",
+            "Save Event",
             "Day",
             "Week",
             "Month",
@@ -177,12 +191,15 @@ fn settings_lists_every_key_under_calendar() {
             "Zoom Out",
             "Actual Size",
             "Open Event",
+            "Edit Event",
+            "Duplicate Event",
             "Join Video Call",
             "Delete Event",
             "Deselect Event"
         ]
     );
-    assert_eq!(group.shortcuts[6].keys.single, Some('g'));
+    assert_eq!(group.shortcuts[0].keys.single, Some('c'));
+    assert_eq!(group.shortcuts[8].keys.single, Some('g'));
 }
 
 #[test]
@@ -238,4 +255,64 @@ fn delete_and_backspace_delete_the_event_picked() {
         assert!(rt.state.store.occurrence(&id).is_none(), "{remote} is gone");
         assert_eq!(rt.state.half.browsing().picked(), None);
     }
+}
+
+/// What the menu offers `command` as now: its title, and whether it would do anything.
+fn offered(rt: &Runtime<Host>, command: Command) -> (&'static str, bool) {
+    let offer = offers(&rt.state).into_iter().find(|offer| offer.command == command).unwrap();
+    (offer.title, offer.enabled)
+}
+
+#[test]
+fn c_or_command_n_opens_a_new_event_and_command_s_adds_it() {
+    let mut rt = window(host(Kind::Week));
+    assert_eq!(offered(&rt, Command::Save), ("Save Event", false), "nothing to save");
+    assert!(!press(&mut rt, Key::Command('s'), command()));
+
+    assert!(type_key(&mut rt, 'c'));
+    assert!(rt.state.half.is_editing());
+    assert_eq!(offered(&rt, Command::Save), ("Add Event", true), "a new event can be added as it is");
+    let new = rt.state.half.editor.editor().unwrap().draft().event().clone();
+    assert!(press(&mut rt, Key::Command('s'), command()));
+    assert!(!rt.state.half.is_editing(), "added: the editor closes");
+    assert!(rt.state.store.event(&EventId { calendar: OWN, event: new.remote, instance: None }).is_some());
+
+    assert!(press(&mut rt, Key::Command('n'), command()), "⌘N, Apple Calendar's");
+    assert!(rt.state.half.is_editing());
+}
+
+#[test]
+fn command_e_edits_the_event_picked_and_command_d_copies_it() {
+    let mut rt = window(host(Kind::Week));
+    assert!(!press(&mut rt, Key::Command('e'), command()), "nothing is picked");
+    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    rt.update(|host, _| host.half.browsing_mut().pick(Some(standup.clone())));
+    assert_eq!(offered(&rt, Command::Edit), ("Edit Event", true));
+    assert!(press(&mut rt, Key::Command('e'), command()));
+    assert!(rt.state.half.editor.edits(&standup));
+    assert_eq!(offered(&rt, Command::Edit), ("Edit Event", false), "it is open already");
+    assert!(!press(&mut rt, Key::Command('e'), command()));
+    assert_eq!(offered(&rt, Command::Save), ("Save Event", false), "nothing changed yet");
+
+    assert!(press(&mut rt, Key::Command('d'), command()), "nothing changed: the copy opens at once");
+    let editor = rt.state.half.editor.editor().unwrap();
+    assert!(editor.draft().is_new());
+    assert_eq!(editor.draft().event().title, "Standup");
+}
+
+#[test]
+fn while_the_editor_is_open_what_would_change_the_event_behind_it_waits() {
+    let mut rt = window(host(Kind::Week));
+    let review = EventId { calendar: OWN, event: "Design review".to_owned(), instance: None };
+    rt.update(|host, _| host.half.browsing_mut().pick(Some(review.clone())));
+    assert!(type_key(&mut rt, 'c'));
+    for command in [Command::OpenEvent, Command::Accept, Command::Maybe, Command::Decline, Command::Delete] {
+        assert!(!offered(&rt, command).1, "{command:?}");
+        let mut done = true;
+        rt.update(|host, tx| done = run(host, command, tx));
+        assert!(!done, "{command:?}");
+    }
+    assert!(!press(&mut rt, Key::Backspace, Mods::default()), "a key pressed in the editor deletes nothing");
+    assert!(rt.state.store.occurrence(&review).is_some());
+    assert_eq!(rt.state.store.event(&review).unwrap().my_response(), Some(Response::Declined));
 }

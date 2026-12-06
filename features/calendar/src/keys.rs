@@ -1,12 +1,15 @@
-//! The calendar's keys, and what the menu bar offers of it ([`Command`]): the views (d, w, m, y
-//! and a, Google Calendar's, or ⌘1 to ⌘5, Apple Calendar's), Today (t, ⌘T), Go to Date… (g, ⇧⌘T),
-//! the pages either side (j and k, or ⌥⌘→ and ⌥⌘← on a Mac and Ctrl+PgDn and Ctrl+PgUp elsewhere,
-//! where ⌃⌥ with an arrow changes workspace), Refresh Calendars (⇧⌘N, the mail's Get All New Mail),
-//! how tall an hour of the day and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the mail's
-//! text size), and the event picked: Open Event (e, ⌘O) shows its details again, Join Video Call
-//! (⇧⌘J), Email Guests…, Accept, Maybe and Decline, Delete Event (⌫, ⌦ or ⌘⌫, the mail's Trash and
-//! Apple Calendar's), and Escape lets go of it. One table: the window runs presses through it while
-//! the calendar shows, Settings lists it and the menu bar offers it.
+//! The calendar's keys, and what the menu bar offers of it ([`Command`]): New Event (c, Google
+//! Calendar's, or ⌘N, Apple Calendar's; the mail's New Message keys, which the calendar takes while
+//! it shows) and Save Event (⌘S) in the editor, the views (d, w, m, y and a, Google Calendar's, or
+//! ⌘1 to ⌘5, Apple Calendar's), Today (t, ⌘T), Go to Date… (g, ⇧⌘T), the pages either side (j and
+//! k, or ⌥⌘→ and ⌥⌘← on a Mac and Ctrl+PgDn and Ctrl+PgUp elsewhere, where ⌃⌥ with an arrow changes
+//! workspace), Refresh Calendars (⇧⌘N, the mail's Get All New Mail), how tall an hour of the day
+//! and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the mail's text size), and the event picked:
+//! Open Event (e, ⌘O) shows its details again, Edit Event (⌘E), Duplicate Event (⌘D), Join Video
+//! Call (⇧⌘J), Email Guests…, Accept, Maybe and Decline, Delete Event (⌫, ⌦ or ⌘⌫, the mail's Trash
+//! and Apple Calendar's), and Escape lets go of it. While the editor is open, what would change the
+//! event picked behind it waits: its details, its answer, deleting it. One table: the window runs
+//! presses through it while the calendar shows, Settings lists it and the menu bar offers it.
 
 use ore_calendar::event::{EventId, Response};
 use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup, mac_or};
@@ -14,11 +17,15 @@ use rune::{Chord, ChordKey, ChordMod, Tx};
 
 use crate::actions::{self, Actions};
 use crate::header::{move_page, show};
-use crate::{Browsing, CalendarChoice, CalendarHost, HourHeight, Kind, go_to};
+use crate::{Browsing, CalendarChoice, CalendarHost, HourHeight, Kind, editor, go_to};
 
 /// What the calendar does from a key or from the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    /// Opens a new event in the editor.
+    NewEvent,
+    /// Saves the event in the editor.
+    Save,
     /// Shows the view, around the same day.
     Show(Kind),
     Today,
@@ -32,6 +39,10 @@ pub enum Command {
     ActualZoom,
     /// Shows the details of the event picked.
     OpenEvent,
+    /// Opens the event picked in the editor.
+    Edit,
+    /// Opens a copy of the event picked in the editor.
+    Duplicate,
     /// Joins the video call of the event picked.
     JoinCall,
     /// Opens a message to the guests of the event picked.
@@ -45,6 +56,12 @@ pub enum Command {
     /// Lets go of the event picked.
     Deselect,
 }
+
+/// c or ⌘N: a new event.
+pub const NEW_EVENT: Keys = Keys::single('c').or(&[command('n')]);
+
+/// The editor, in the order the File menu offers it.
+const EDITING: [(Command, Keys); 2] = [(Command::NewEvent, NEW_EVENT), (Command::Save, Keys::chords(&[command('s')]))];
 
 /// The views, in the order the header and the View menu offer them.
 const VIEWS: [(Command, Keys); 5] = [
@@ -79,8 +96,10 @@ const NONE: Keys = Keys::chords(&[]);
 
 /// The event picked, in the order the Event menu offers it. Escape lets go of it once its details
 /// are closed: they hear it first, wherever the keyboard is.
-const EVENTS: [(Command, Keys); 8] = [
+const EVENTS: [(Command, Keys); 10] = [
     (Command::OpenEvent, Keys::single('e').or(&[command('o')])),
+    (Command::Edit, Keys::chords(&[command('e')])),
+    (Command::Duplicate, Keys::chords(&[command('d')])),
     (Command::JoinCall, Keys::chords(&[command('j').with(ChordMod::Shift)])),
     (Command::EmailGuests, NONE),
     (Command::Accept, NONE),
@@ -101,6 +120,8 @@ impl Command {
     /// What it does, as Settings lists it.
     fn title(self) -> &'static str {
         match self {
+            Self::NewEvent => "New Event",
+            Self::Save => "Save Event",
             Self::Show(kind) => kind.title(),
             Self::Today => "Go to Today",
             Self::GoToDate => "Go to Date…",
@@ -111,6 +132,8 @@ impl Command {
             Self::ZoomOut => "Zoom Out",
             Self::ActualZoom => "Actual Size",
             Self::OpenEvent => "Open Event",
+            Self::Edit => "Edit Event",
+            Self::Duplicate => "Duplicate Event",
             Self::JoinCall => "Join Video Call",
             Self::EmailGuests => "Email Guests…",
             Self::Accept => "Accept",
@@ -124,13 +147,22 @@ impl Command {
 
 /// Every key of the calendar's, table by table.
 fn tables() -> impl Iterator<Item = &'static (Command, Keys)> {
-    VIEWS.iter().chain(&PAGES).chain(&SERVICES).chain(&ZOOM).chain(&EVENTS)
+    EDITING.iter().chain(&VIEWS).chain(&PAGES).chain(&SERVICES).chain(&ZOOM).chain(&EVENTS)
 }
 
 /// The command `press` asks for, if any. While the calendar shows, a key it has is its alone,
 /// whether or not the command would do anything: ⌘+ zooms, and never grows the hidden mail's text.
 pub fn command_for(press: Press<'_>, tx: &Tx) -> Option<Command> {
     tables().find(|(_, keys)| keys.matches(press, tx)).map(|&(command, _)| command)
+}
+
+/// Whether the calendar takes any of `keys` while it shows: the window's item with them shows none
+/// then, as the calendar's own has them.
+pub fn takes(keys: &Keys) -> bool {
+    tables().any(|(_, ours)| {
+        ours.single.is_some_and(|single| keys.single == Some(single))
+            || ours.chords.iter().any(|chord| keys.chords.contains(chord))
+    })
 }
 
 /// The calendar's keys, as Settings lists them: what has none isn't listed.
@@ -147,10 +179,20 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
     let browsing = half.browsing();
     let height = host.calendar_choices().hour_height;
     let hours = matches!(browsing.kind(), Kind::Day | Kind::Week);
-    let picked = browsing.picked().and_then(|id| Actions::of(host.calendars(), id));
-    let answers = picked.as_ref().is_some_and(|actions| actions.answer.is_some());
+    let store = host.calendars();
+    let picked = browsing.picked().and_then(|id| Actions::of(store, id));
+    let editor = half.editor.editor();
+    // While the editor is open, what would change the event picked behind it waits.
+    let free = editor.is_none();
+    let answers = free && picked.as_ref().is_some_and(|actions| actions.answer.is_some());
+    let editing_picked = browsing.picked().is_some_and(|id| half.editor.edits(id));
     let offer = |&(command, keys): &(Command, Keys)| {
         let (title, enabled) = match command {
+            Command::NewEvent => (command.title(), store.default_calendar().is_some()),
+            Command::Save => match editor {
+                Some(editor) if editor.draft().is_new() => ("Add Event", half.editor.can_save()),
+                _ => (command.title(), half.editor.can_save()),
+            },
             Command::Show(kind) => (command.title(), kind != browsing.kind()),
             Command::Today => (command.title(), !browsing.is_on_today() || half.is_searching()),
             Command::GoToDate => (command.title(), !half.go_to.is_open()),
@@ -160,11 +202,15 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
             Command::ZoomIn => (command.title(), hours && height.taller().is_some()),
             Command::ZoomOut => (command.title(), hours && height.shorter().is_some()),
             Command::ActualZoom => (command.title(), hours && !height.is_actual_size()),
-            Command::OpenEvent => (command.title(), picked.is_some() && browsing.details().is_none()),
+            Command::OpenEvent => (command.title(), free && picked.is_some() && browsing.details().is_none()),
+            Command::Edit => {
+                (command.title(), !editing_picked && picked.as_ref().is_some_and(|actions| actions.may_edit))
+            }
+            Command::Duplicate => (command.title(), picked.as_ref().is_some_and(|actions| actions.may_duplicate)),
             Command::JoinCall => (command.title(), picked.as_ref().is_some_and(|actions| actions.call.is_some())),
             Command::EmailGuests => (command.title(), picked.as_ref().is_some_and(|actions| actions.email.is_some())),
             Command::Accept | Command::Maybe | Command::Decline => (command.title(), answers),
-            Command::Delete => (command.title(), picked.as_ref().is_some_and(|actions| actions.may_delete)),
+            Command::Delete => (command.title(), free && picked.as_ref().is_some_and(|actions| actions.may_delete)),
             Command::Deselect => (command.title(), browsing.picked().is_some()),
         };
         Offer { command, title, keys, enabled }
@@ -172,11 +218,15 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
     tables().map(offer).collect()
 }
 
-/// Does `command`. False when it does nothing: the view shows already, the page is on today, there
-/// is no calendar service to ask, the hours can't grow or shrink further, or aren't shown, or no
-/// event is picked, its details show already, or the person may not do that with it.
+/// Does `command`. False when it does nothing: there is no calendar to add an event to or nothing
+/// to save, the view shows already, the page is on today, there is no calendar service to ask, the
+/// hours can't grow or shrink further, or aren't shown, or no event is picked, its details show
+/// already, the editor is open on it, or the person may not do that with it.
 pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
+    let editing = host.calendar_half().editor.is_open();
     match command {
+        Command::NewEvent => actions::new_event(host),
+        Command::Save => editor::save(host),
         Command::Show(kind) => show(host, kind),
         Command::Today => {
             let half = host.calendar_half();
@@ -197,7 +247,11 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
         Command::ZoomIn => zoom(host, HourHeight::taller),
         Command::ZoomOut => zoom(host, HourHeight::shorter),
         Command::ActualZoom => zoom(host, |_| Some(HourHeight::ACTUAL_SIZE)),
+        // While the editor is open, what would change the event picked behind it waits.
+        Command::OpenEvent | Command::Accept | Command::Maybe | Command::Decline | Command::Delete if editing => false,
         Command::OpenEvent => open_event(host.calendar_half_mut().browsing_mut()),
+        Command::Edit => with_picked(host, |host, id| actions::edit(host, id)),
+        Command::Duplicate => with_picked(host, |host, id| actions::duplicate(host, id)),
         Command::JoinCall => with_picked(host, |host, id| actions::join(host, id, tx)),
         Command::EmailGuests => with_picked(host, |host, id| actions::email_guests(host, id)),
         Command::Accept => with_picked(host, |host, id| actions::respond(host, id, Response::Accepted)),

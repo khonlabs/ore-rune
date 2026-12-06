@@ -8,7 +8,7 @@
 //! where it really goes, as a link in a message does.
 
 mod sections;
-mod words;
+pub(crate) mod words;
 
 use ore_calendar::event::EventId;
 use ore_core::document::{Href, LinkCheck};
@@ -71,7 +71,7 @@ pub(crate) fn popover<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme,
     let store = host.calendars();
     let calendar = store.calendar(occurrence.event.calendar);
     let look = Look::new(occurrence, store, half.zone(), half.now(), true, k.dark);
-    let actions = calendar.map(|calendar| Actions::new(occurrence, calendar));
+    let actions = Actions::new(occurrence, store);
     let details = Details { host, occurrence, calendar, look, actions, zone: half.zone(), scheme };
     let body = col()
         .key(format!("{KEY}-body"))

@@ -35,6 +35,16 @@ pub(crate) fn overlay<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Ve
         host.calendar_half_mut().browsing_mut().open(id.clone());
     });
     let mut menu = rune_kit::context_menu(KEY, el(), Some(open.at)).label("Event").item(open_details);
+    if can.may_edit {
+        menu = menu.item(item("Edit", "edit", &id, |host: &mut H, id| {
+            actions::edit(host, id);
+        }));
+    }
+    if can.may_duplicate {
+        menu = menu.item(item("Duplicate", "duplicate", &id, |host: &mut H, id| {
+            actions::duplicate(host, id);
+        }));
+    }
     if can.call.is_some() {
         menu = menu.item(item_tx("Join Video Call", "join", &id, |host: &mut H, id, tx| {
             actions::join(host, id, tx);

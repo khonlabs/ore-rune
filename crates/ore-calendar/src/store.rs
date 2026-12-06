@@ -140,6 +140,24 @@ impl CalendarStore {
         self.calendars.get(&id)
     }
 
+    /// The calendars events can be added to, in [`calendars`](Self::calendars)' order: those the
+    /// person can write to and keeps in their list.
+    pub fn writable_calendars(&self) -> Vec<&Calendar> {
+        self.calendars().into_iter().filter(|calendar| calendar.is_writable() && !calendar.hidden).collect()
+    }
+
+    /// The calendar new events go on: the first account's primary calendar, else the first one
+    /// events can be added to.
+    pub fn default_calendar(&self) -> Option<&Calendar> {
+        let writable = self.writable_calendars();
+        writable.iter().find(|calendar| calendar.primary).or(writable.first()).copied()
+    }
+
+    /// `account`'s settings, or the usual ones while its service hasn't given them.
+    pub fn settings(&self, account: AccountId) -> Settings {
+        self.accounts.get(&account).map(|kept| kept.settings).unwrap_or_default()
+    }
+
     /// `account`'s calendar its service calls `remote`.
     pub fn calendar_named(&self, account: AccountId, remote: &str) -> Option<&Calendar> {
         self.calendars.values().find(|calendar| calendar.account == account && calendar.remote == remote)

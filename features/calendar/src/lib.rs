@@ -13,6 +13,7 @@ mod choices;
 mod day;
 mod details;
 mod drawn;
+mod editor;
 mod event_menu;
 mod go_to;
 mod header;
@@ -26,6 +27,7 @@ mod search;
 mod settings;
 pub mod sidebar;
 mod time_grid;
+mod values;
 mod when;
 mod year;
 
@@ -50,7 +52,7 @@ use rune::{Derived, El, Tx, col, row};
 
 pub use browsing::{Aside, Browsing, Picked};
 pub use choices::{CalendarChoice, CalendarChoices, HourHeight, WeekStart, WorkingHours};
-pub use header::{heading, navigation};
+pub use header::{heading, navigation, new_event_button};
 pub use page::{Kind, Page, Weeks, month_and_year, stepped};
 pub use search::field as search_field;
 pub use settings::settings_page;
@@ -98,6 +100,8 @@ pub trait CalendarHost: 'static {
     fn open_link(&mut self, href: &Href, tx: &mut Tx);
     /// Opens a composer for a new message filled in as `prefill` asks: one to an event's guests.
     fn write(&mut self, prefill: Prefill);
+    /// A random number, for the ids of the events and video calls made here.
+    fn random(&self) -> u128;
 }
 
 /// The calendar's own state: where the person is in it, and the clock it is drawn by.
@@ -136,6 +140,8 @@ pub struct CalendarHalf {
     link_check: Option<LinkCheck>,
     /// What the calendar asks before it changes an event.
     asking: asking::Asking,
+    /// The editor beside the page.
+    editor: editor::Panel,
 }
 
 impl CalendarHalf {
@@ -159,6 +165,7 @@ impl CalendarHalf {
             notes: Derived::new(),
             link_check: None,
             asking: asking::Asking::Nothing,
+            editor: editor::Panel::default(),
         }
     }
 
@@ -224,14 +231,21 @@ impl CalendarHalf {
     }
 
     /// Whether the calendar asks something over the window: a calendar's or an event's context
-    /// menu, Go to Date…'s month, whether to open a link from an event's details, or what a change
-    /// to an event reaches. Nothing behind it moves by key or from the menu bar.
+    /// menu, Go to Date…'s month, whether to open a link from an event's details, what a change
+    /// to an event reaches, or whether to let go of the changes made in the editor. Nothing behind
+    /// it moves by key or from the menu bar.
     pub fn is_asking(&self) -> bool {
         self.calendar_menu.is_some()
             || self.event_menu.is_some()
             || self.go_to.is_open()
             || self.link_check.is_some()
             || self.asking != asking::Asking::Nothing
+            || self.editor.is_asking()
+    }
+
+    /// Whether the editor is open beside the page.
+    pub fn is_editing(&self) -> bool {
+        self.editor.is_open()
     }
 
     /// Closes what Settings › Calendar has open, as Settings closes with it open: a menu, or the
@@ -241,7 +255,7 @@ impl CalendarHalf {
     }
 
     /// Closes what the calendar laid over the window, as the person leaves it for the mail: the
-    /// event picked stays picked.
+    /// event picked stays picked, and the editor stays open, its changes kept.
     pub fn dismiss(&mut self) {
         self.calendar_menu = None;
         self.event_menu = None;
@@ -249,6 +263,7 @@ impl CalendarHalf {
         self.browsing.close_details();
         self.link_check = None;
         self.asking = asking::Asking::Nothing;
+        self.editor.dismiss();
     }
 
     /// The page's events sorted out, as the store holds them now.
@@ -304,28 +319,46 @@ pub fn ask_to_delete<H: CalendarHost>(host: &mut H) -> bool {
     }
 }
 
-/// The calendar's page, as the view the person chose draws it, and the day listed beside it, with
-/// the details of the event whose details show hanging from it into `layer`; while the search field
-/// holds words, the events they find instead.
+/// Opens the editor on a new event on the day in view, as New Event does. False when no calendar
+/// takes new events.
+pub fn new_event<H: CalendarHost>(host: &mut H) -> bool {
+    actions::new_event(host)
+}
+
+/// Opens the picked event in the editor, as its Edit Event item does. False when nothing is picked,
+/// or the person may not change it.
+pub fn edit_picked<H: CalendarHost>(host: &mut H) -> bool {
+    match host.calendar_half().browsing().picked().cloned() {
+        Some(id) => actions::edit(host, &id),
+        None => false,
+    }
+}
+
+/// The calendar's page, as the view the person chose draws it, with the details of the event whose
+/// details show hanging from it into `layer`; while the search field holds words, the events they
+/// find instead. Beside it, the editor while it is open, else the day listed beside the month or
+/// the year.
 pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let half = host.calendar_half();
     half.details_anchor.take();
-    if half.is_searching() {
-        return search::view(host, scheme);
-    }
-    let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
-    let page = match half.browsing.kind() {
-        Kind::Day | Kind::Week => time_grid::view(host, &drawn, scheme),
-        Kind::Month => month::view(host, &drawn, scheme),
-        Kind::Year => year::view(host, &drawn.busy, scheme),
-        Kind::Schedule => schedule::view(host, &drawn, scheme),
+    let (page, aside) = if half.is_searching() {
+        (search::view(host, scheme), None)
+    } else {
+        let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
+        let page = match half.browsing.kind() {
+            Kind::Day | Kind::Week => time_grid::view(host, &drawn, scheme),
+            Kind::Month => month::view(host, &drawn, scheme),
+            Kind::Year => year::view(host, &drawn.busy, scheme),
+            Kind::Schedule => schedule::view(host, &drawn, scheme),
+        };
+        let aside = aside::view(host, &drawn, scheme);
+        details::popover(host, &drawn, scheme, layer);
+        (page, aside)
     };
-    let content = match aside::view(host, &drawn, scheme) {
-        Some(aside) => row().w_full().h_full().child(col().grow(1.0).min_w(0.0).h_full().child(page)).child(aside),
+    match editor::view(host, scheme, layer).or(aside) {
+        Some(beside) => row().w_full().h_full().child(col().grow(1.0).min_w(0.0).h_full().child(page)).child(beside),
         None => page,
-    };
-    details::popover(host, &drawn, scheme, layer);
-    content
+    }
 }
 
 #[cfg(test)]

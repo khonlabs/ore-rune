@@ -760,6 +760,11 @@ impl Default for App {
     }
 }
 
+/// A random number, for the ids of events and video calls made here.
+pub(crate) fn random_number() -> u128 {
+    u128::from_le_bytes(random_bytes())
+}
+
 /// 16 random bytes, for the ids a draft or a message sent has everywhere it is copied.
 fn random_bytes() -> [u8; 16] {
     let mut bytes = [0; 16];
@@ -781,7 +786,7 @@ fn unopened(err: OpenUrlError) -> String {
 /// What makes mail written at `date` its own wherever it is copied: that date, which its Date
 /// header says, and a random number its Message-ID and MIME boundaries are made of.
 fn stamp(date: Timestamp) -> Stamp {
-    Stamp { date, unique: u128::from_le_bytes(random_bytes()) }
+    Stamp { date, unique: random_number() }
 }
 
 /// Whether this run asks for the demo: `--demo`, in a debug build.

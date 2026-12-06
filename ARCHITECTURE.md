@@ -1363,11 +1363,13 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   — ชื่อตามสิ่งที่จะทำ (Unflag เมื่อทุกข้อความติดธงแล้ว, Not Junk ใน Junk, Delete Forever… ใน Trash, Show/Hide Sidebar) และเปิด
   เฉพาะเมื่อจะทำอะไรจริง (Mark as Read เมื่อมีข้อความที่ยังไม่อ่าน, Move to… เมื่อมีที่ให้ย้าย, Send เมื่อปุ่มส่งกดได้)
 - **`menus::bar(s) -> Vec<Menu>`** — จัดเป็นเมนูตามลำดับของ Mac และตามครึ่งที่แสดง (แบบ `WindowCommands` ของ Swift) คีย์ที่
-  มีความหมายต่างกันในสองครึ่ง (⌘+, ⇧⌘N) จึงมีรายการเดียวให้สั่ง: เมนู Ore (Settings… ต่อจาก About), File, Edit (ต่อจาก
+  มีความหมายต่างกันในสองครึ่ง (⌘+, ⇧⌘N, ⌘N) จึงมีรายการเดียวให้สั่ง: เมนู Ore (Settings… ต่อจาก About), File (ครึ่งปฏิทิน:
+  New Event ⌘N, New Message ไม่มีคีย์ — `keys::offer` ทิ้งคีย์ที่ `calendar::keys::takes` บอกว่าเป็นของปฏิทิน — ─, Save Event;
+  แล้ว Attach / Discard ของ composer), Edit (ต่อจาก
   "selectAll:"), View (Show Mail, Show Calendar, เส้นคั่น, [ครึ่งปฏิทิน: Day…Schedule, เส้นคั่น], sidebar, เส้นคั่น, แล้ว
   Bigger/Smaller Text/Actual Size หรือ Zoom In/Zoom Out/Actual Size ของชั่วโมง), แล้วครึ่งเมล: Mailbox (Get All New Mail) +
   Message (Send และของ reader); ครึ่งปฏิทิน: Calendar (Go to Today, Go to Date…, ─, Previous/Next ตาม view เช่น "Next Week",
-  ─, Refresh Calendars) + Event (Open Event) + Message ที่มีแค่ Send เพราะ composer ลอยอยู่เหนือทั้งสองครึ่ง (Swift เป็น
+  ─, Refresh Calendars) + Event (Open Event, Edit Event, Duplicate Event, Join, Email Guests…, คำตอบ, Delete) + Message ที่มีแค่ Send เพราะ composer ลอยอยู่เหนือทั้งสองครึ่ง (Swift เป็น
   หน้าต่างของมันเอง);
   Window เป็นของระบบ; รายการ `Does { Window | Reader | Calendar | Composer }` สั่งผ่าน `menus::run`;
   ระหว่าง `keys::asking` เปิดเฉพาะของ sidebar เหมือนคีย์
@@ -1554,6 +1556,20 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   หลังสุด: create → delete, update → `reverting`, move → ย้ายกลับ, delete → restore (เฉพาะ event เดี่ยวของตัวเอง); การแก้ที่
   แจ้งแขกทางเมลแล้วไม่มี reversal (`UndoError::AlreadySaved` "That change has already been saved."); ปฏิทินที่ไปพร้อม account
   ที่ถูกเอาออกไม่ได้รับ reversal (`UndoError::NotFound`) — ไม่มีคำขอค้างถึงปฏิทินที่ไม่อยู่แล้ว
+- **Draft** (`draft`) — event ระหว่างที่ผู้ใช้แก้ก่อนบันทึก กฎของ editor ทั้งหมดอยู่ที่นี่ไม่ใช่ใน view: `Draft::new_on(store, day,
+  now, zone, random)` (event ใหม่บน `store.default_calendar()` — ปฏิทินหลักที่เขียนได้ ไม่งั้นอันแรกที่เขียนได้; ไม่มีก็ `None`
+  — เวลาจาก `new_event_time`: วันนี้ = ครึ่งชั่วโมงถัดไป วันอื่น = 09:00, ยาวตาม `default_event_minutes` ของ account),
+  `Draft::of(&occurrence)` (event ที่มีอยู่ ณ เวลาของ occurrence นั้น), `Draft::duplicate(&occurrence, store, random)` (สำเนา
+  บนปฏิทินเดิมเมื่อเพิ่มได้ ไม่งั้นบนปฏิทินที่ event ใหม่ไป: ผู้ใช้เป็นผู้จัด แขกถูกเชิญใหม่ call ใหม่ — `copy_of`). การแก้: ชื่อ ที่
+  notes (notes ที่ไม่ได้แตะคง markup เดิม), สี, ปฏิทิน (`calendar_choices`: ใน account เดียวกันสำหรับ event ที่มีอยู่), ทั้งวัน
+  (กลับเป็นมีเวลาได้เวลาเดิมคืน), เริ่ม (จบเลื่อนตามโดยยาวเท่าเดิม และการซ้ำรายสัปดาห์ย้ายวันตาม) / จบ (ก่อนเริ่มไม่ได้),
+  การซ้ำ (`Repeating::{Never, Preset, Own}`: แบบของ series เองคงไว้จนเลือกอื่น), ชนิด (`KindChoice`: event / out of office
+  / focus time / working location — แต่ละชนิดตั้งสิ่งที่มันต้องการ), แขก (`read_guests` อ่านที่อยู่ที่พิมพ์คั่นด้วย , ; หรือขึ้น
+  บรรทัด, `GuestError` บอกอันที่ไม่ใช่ที่อยู่; แขกคนแรกพาผู้ใช้เข้ารายชื่อเป็นผู้จัด), การเตือน (ของปฏิทิน หรือของ event เอง),
+  ว่าง/ไม่ว่าง, ใครเห็น, video call. `permissions(store)` / `read_only_reason` ตามสิทธิ์ของต้นฉบับ (คำเชิญแก้ชื่อไม่ได้ แต่สี
+  และการเตือนเป็นของผู้ใช้). `has_changes` เทียบกับตอนเปิด, `can_save` = ใหม่ หรือมีการเปลี่ยน, `changes_a_series` (instance
+  ของ series), `concerns_guests` (แขกจะได้ยินไหม); `save()` → `Save::Create(event)` / `Update { occurrence, changes }` /
+  `Move { occurrence, to, changes }` ให้ผู้เรียกถามก่อนแล้วส่งเป็น intent
 
 ## ปฏิทินบน service (`ore_calendar::sync`, `ore_sync::{calendar, google_calendar}`)
 
@@ -1698,10 +1714,14 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **คีย์และเมนู** (`keys`) — ตารางเดียว `[(Command, Keys)]` ที่หน้าต่างอ่านขณะครึ่งปฏิทินแสดง Settings แสดง และ menu bar
   เสนอ: view (d w m y a ของ Google Calendar หรือ ⌘1–⌘5 ของ Apple Calendar), Today (t, ⌘T), Go to Date… (g, ⇧⌘T), หน้าก่อน/
   ถัดไป (k / j, ⌥⌘← / ⌥⌘→ บน Mac, Ctrl+PgUp / Ctrl+PgDn ที่อื่น), Refresh Calendars (⇧⌘N), ความสูงของชั่วโมง (⌘+ หรือ ⌘=,
-  ⌘-, ⌘0; ทำเฉพาะ Day/Week), Open Event (e, ⌘O; เปิดเมื่อเลือก event ไว้และรายละเอียดยังไม่เปิด), Join Video Call (⇧⌘J),
-  Email Guests…, Accept / Maybe / Decline (ไม่มีคีย์ของตัวเอง: อยู่ในเมนู Event, `NONE` ไม่ขึ้นใน Settings), Delete Event
-  (Backspace, Delete, ⌘⌫), Deselect Event (Escape; ไม่อยู่ในเมนู) — คำสั่งของ event ทำกับ event ที่เลือกผ่าน `Actions::of`
-  ตัวเดียวกับรายละเอียดและเมนูของ event จึงเปิด/ปิดตรงกันทุกที่. `command_for(press, tx)`, `run(host, command, tx)`,
+  ⌘-, ⌘0; ทำเฉพาะ Day/Week), New Event (c, ⌘N; เปิดเมื่อมีปฏิทินให้ใส่), Save Event (⌘S; ชื่อ "Add Event" สำหรับ event ใหม่,
+  เปิดเมื่อ `Panel::can_save`), Open Event (e, ⌘O; เปิดเมื่อเลือก event ไว้และรายละเอียดยังไม่เปิด), Edit Event (⌘E),
+  Duplicate Event (⌘D), Join Video Call (⇧⌘J), Email Guests…, Accept / Maybe / Decline (ไม่มีคีย์ของตัวเอง: อยู่ในเมนู Event,
+  `NONE` ไม่ขึ้นใน Settings), Delete Event (Backspace, Delete, ⌘⌫), Deselect Event (Escape; ไม่อยู่ในเมนู) — คำสั่งของ event
+  ทำกับ event ที่เลือกผ่าน `Actions::of` ตัวเดียวกับรายละเอียดและเมนูของ event จึงเปิด/ปิดตรงกันทุกที่. ระหว่าง editor เปิด
+  สิ่งที่จะเปลี่ยน event ที่เลือกไว้ข้างหลัง (Open, คำตอบ, Delete) รอ — ⌫ บน switch ที่ focus อยู่จึงไม่ลบ event; chord (⌘S)
+  ทำงานแม้กำลังพิมพ์ คีย์เดี่ยวไม่. `takes(keys)` บอกหน้าต่างว่าคีย์ไหนเป็นของปฏิทิน (⌘N ของ New Message เป็นของ New Event
+  ขณะครึ่งปฏิทินแสดง). `command_for(press, tx)`, `run(host, command, tx)`,
   `offers(host)` (ชื่อตามที่จะทำ: `stepping(kind, ±1)` = "Next Week", "Previous Four Weeks" ซึ่งลูกศรใน header ใช้เป็น
   tooltip ด้วย; เปิดเฉพาะเมื่อจะทำอะไร; คำตอบที่ตอบอยู่ติ๊ก), `shortcuts()` (กลุ่ม "Calendar")
 - **Go to Date…** (`go_to`) — กดชื่อหน้าใน toolbar (key `calendar-heading`, role button) g, ⇧⌘T หรือเมนู Calendar เปิดเดือนของ
@@ -1727,7 +1747,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     ลิงก์ใน rich text), ไฟล์แนบ; แล้วปฏิทิน ("Also on …", "Organized by …") และการเตือนแบบ popup ไม่ซ้ำ
   - **ท้าย** (`{KEY}-footer`, มีเมื่อมีอะไรให้ทำ) — "Going?" + `SegmentedControl` Yes / Maybe / No (`{KEY}-going`, เฉพาะคำเชิญที่
     ปฏิทินนี้ตอบได้; ยังไม่ตอบ = ไม่มีอันไหนเลือก) แล้วแถวปุ่มไอคอน: Email Guests (`{KEY}-email`: ปิดรายละเอียดแล้ว
-    `CalendarHost::write(Prefill)` ถึงแขกยกเว้นตัวเองและห้อง หัวเรื่องเป็นชื่อ event จาก account ของปฏิทิน), Delete Event
+    `CalendarHost::write(Prefill)` ถึงแขกยกเว้นตัวเองและห้อง หัวเรื่องเป็นชื่อ event จาก account ของปฏิทิน) — ก่อนหน้านั้น
+    Edit Event (`{KEY}-edit`) และ Duplicate Event (`{KEY}-duplicate`) ซึ่งปิดรายละเอียดให้ editor — Delete Event
     (`{KEY}-delete`) และ Open in Google Calendar (`{KEY}-open`, `event.link`) ชิดขวา
   - **ลิงก์** — ทุกลิงก์ (Join, ที่, notes, ไฟล์) ผ่าน `details::press`: `LinkCheck::of(href, ข้อความที่ลิงก์เขียน)` ของ ore-core
     ตัวเดียวกับในเมล — ไม่มีอะไรน่าสงสัยเปิดทันทีด้วย `CalendarHost::open_link` (mailto → composer ของ Ore), ไม่งั้น
@@ -1737,10 +1758,15 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     ยังไม่ตอบ: Going? ท้ายรายละเอียด)
 - **สิ่งที่ทำกับ event ได้** (`actions`) — `Actions::new(occurrence, calendar)` / `Actions::of(store, id)` ตัดสินครั้งเดียวจาก
   `Permissions::of` ว่าทำอะไรได้: `call` (ที่อยู่ของ video call ที่อ่านได้), `email` (`Prefill` ถึงแขก), `answer` (คำตอบตอนนี้
-  เมื่อปฏิทินนี้ตอบได้), `may_delete`, ซ้ำหรือไม่ และ `hosting` (ผู้ใช้จัดและมีแขก) — รายละเอียด, ตารางคีย์ และเมนูของ event
-  อ่านจากที่เดียวกัน. `respond` / `delete` เริ่มคำถาม (`asking`), `join` เปิดลิงก์ผ่าน `details::press` (ตรวจลิงก์ก่อน),
+  เมื่อปฏิทินนี้ตอบได้), `may_delete`, `may_edit` (แก้รายละเอียด หรือแค่สีและการเตือนของตัวเอง), `may_duplicate` (อ่านได้และมี
+  ปฏิทินให้ใส่สำเนา), ซ้ำหรือไม่ และ `hosting` (ผู้ใช้จัดและมีแขก) — รายละเอียด, ตารางคีย์ และเมนูของ event อ่านจากที่เดียวกัน.
+  `new_event` (วันที่หน้าไป), `edit` (ไม่เปิดซ้ำเมื่อ editor แก้ event นั้นอยู่แล้ว) และ `duplicate` สร้าง `Draft` แล้วเปิด editor
+  (id ของ event ใหม่และ call มาจาก `CalendarHost::random`: app สุ่มจากระบบ, test นับขึ้น); `respond` / `delete` เริ่มคำถาม (`asking`), `join` เปิดลิงก์ผ่าน `details::press` (ตรวจลิงก์ก่อน),
   `email_guests` ปิดรายละเอียดให้ composer
-- **ถามก่อนเปลี่ยน** (`asking`) — state machine `Asking` (`Nothing` / `Scope { pending, then_notify }` / `Notify { pending, scope }`)
+- **ถามก่อนเปลี่ยน** (`asking`) — `Pending::{Delete, Respond, Save(Save)}`: การบันทึกจาก editor ถามแบบเดียวกับการลบ — event
+  ใหม่ถามแค่ "Send invitations to the guests?" เมื่อมีแขก, แก้ instance ของ series ถาม This / This and Following / All Events
+  (เปลี่ยนการซ้ำ: This and Following / All Events), ย้ายปฏิทินย้ายทั้ง series; แขกถูกถามเมื่อ `Draft::concerns_guests`.
+  state machine `Asking` (`Nothing` / `Scope { pending, then_notify }` / `Notify { pending, scope }`)
   กับ `step(&mut Asking, Event) -> Option<CalendarIntent>`: `Start { pending, repeats, guests }` → event ซ้ำถาม scope ก่อน
   (ลบ: This / This and Following / All Events; ตอบ: This / All Events ซึ่งตอบทั้ง series ภายใต้ `EventId::whole`), ลบ event ที่
   ผู้ใช้จัดและมีแขกถามว่าจะบอกแขกไหม (Cancel / Don't Send / Send); ไม่มีอะไรต้องถามได้ intent ทันที (event เดี่ยว = All Events).
@@ -1749,11 +1775,30 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   `calendar-asking-notify-dialog` (ปุ่ม `calendar-asking-{this,following,all,cancel,send,dont-send}`; Cancel เป็นปุ่ม default
   ของคำถาม scope, Send ของคำถามแขก). scene `calendar-delete-series` (ลบ 1:1 รายสัปดาห์ของ demo)
 - **เมนูของ event** (`event_menu`) — คลิกขวา chip ใดก็ได้เลือก event นั้น (ปิดรายละเอียดของมัน) แล้ววาง `context_menu` ที่จุดกด
-  (`EventMenu { id, at }` ใน `CalendarHalf`, overlay เท่านั้น): Open, Join Video Call, Email Guests…, Accept / Maybe / Decline
-  (ติ๊กคำตอบตอนนี้), Delete Event (danger) — เฉพาะที่ `Actions` บอกว่าทำได้ (วันหยุดที่อ่านอย่างเดียวมีแค่ Open); key
-  `calendar-event-menu-{open,join,email,accept,maybe,decline,delete}`
-- **Escape** — ปิด list ข้างหน้า (`El::on_escape` บน aside: ทำงานไม่ว่า focus อยู่ตรงไหนในนั้น), ปิดรายละเอียด, แล้วปล่อย event
-  ที่เลือก (Deselect Event ในตารางคีย์)
+  (`EventMenu { id, at }` ใน `CalendarHalf`, overlay เท่านั้น): Open, Edit, Duplicate, Join Video Call, Email Guests…, Accept /
+  Maybe / Decline (ติ๊กคำตอบตอนนี้), Delete Event (danger) — เฉพาะที่ `Actions` บอกว่าทำได้ (วันหยุดที่อ่านอย่างเดียวมี Open
+  กับ Duplicate ซึ่งสำเนาไปอยู่บนปฏิทินของผู้ใช้); key
+  `calendar-event-menu-{open,edit,duplicate,join,email,accept,maybe,decline,delete}`
+- **Editor** (`editor`, key `calendar-editor`) — panel กว้าง 43 grid ข้างหน้า (แทน list ข้างหน้า) ที่เพิ่มหรือแก้ event: แสดง
+  `Draft` และส่งการแก้ของผู้ใช้ให้มัน กฎอยู่ใน domain ทั้งหมด. เปิดจากปุ่ม + ใน toolbar (`header::new_event_button`, key
+  `calendar-new-event`, tooltip บอกคีย์), c / ⌘N, ปุ่ม Edit / Duplicate ในรายละเอียด, เมนูของ event และเมนู Event; เปิดแล้ว
+  รายละเอียดปิด
+  - **เปิดอยู่ไหม** — state machine `Editing` (`Closed` / `Open(editor)` / `Discarding { editor, then }`) กับ `step`: เปิด event
+    อื่นหรือปิดขณะมีการแก้ ถาม "Discard your changes to this event?" (Discard Changes / Keep Editing) ก่อน `then` (`Close` หรือ
+    `Open(next)`); `Done` (intent ที่ทำแล้วบันทึกหรือลบ event ของมัน: `Panel::settle`) ปิด; ไปเมล (`dismiss`) คงการแก้ไว้
+  - **ส่วนต่าง ๆ** (`editor/sections.rs`, `when.rs`, `guests.rs`, `reminders.rs`) จากบนลงล่าง: ชนิด (เฉพาะ event ใหม่บนปฏิทิน
+    ที่รองรับ), ชื่อ (Return บันทึก), When (All day, Starts / Ends เป็น `DateField` ที่ยืดตามที่เหลือข้าง `TimeField` กว้างคงที่,
+    Repeat, "Part of a repeating event", zone ที่เขียนเมื่อต่างจากของผู้ใช้), Calendar (ปฏิทิน + สี 12 สีของ Google), Details
+    (ที่, Google Meet, notes), Guests (ช่องพิมพ์ที่อยู่ — error ใต้ช่อง, ลบ/optional ต่อคน), Notifications, ว่าง/ไม่ว่างและใครเห็น;
+    ป้ายหน้าแถวกว้าง `LABEL_WIDTH` ทุกแถวเท่ากัน. สิ่งที่สิทธิ์ไม่ให้แก้ปิดอยู่พร้อมบรรทัด `read_only_reason`
+  - **ท้าย** — Delete (event ที่มีอยู่และลบได้), Cancel, Add / Save (`editor::save`: เวลาที่พิมพ์ค้างและแขกที่พิมพ์ไว้เข้า draft
+    ก่อน ที่อยู่ที่ผิดหยุดการบันทึก แล้ว `asking` ถาม; editor ปิดเมื่อ intent ทำแล้ว ยัง Cancel คำถามได้โดย editor ยังอยู่)
+  - **คีย์บอร์ด** — Escape (`El::on_escape` ของ panel) ปิด (ถามก่อนเมื่อมีการแก้); ปิดแล้ว focus กลับไปที่ปุ่ม + (`focus_return`)
+    ไม่ใช่ช่องค้นข้าง ๆ คีย์ของปฏิทินจึงใช้ได้ทันที (⌘Z เอาการเพิ่มคืน). handler ของช่องอ่านข้อความ**ก่อน** `change` เพราะ
+    `edit` ยก editor ออกจาก host ระหว่างแก้ (`mem::take`)
+  - scene `calendar-editor-new` (event ใหม่วันนี้), `calendar-editor-edit` (design review ของ demo)
+- **Escape** — ปิด editor (ถามก่อนเมื่อมีการแก้), ปิด list ข้างหน้า (`El::on_escape` บน aside: ทำงานไม่ว่า focus อยู่ตรงไหน
+  ในนั้น), ปิดรายละเอียด, แล้วปล่อย event ที่เลือก (Deselect Event ในตารางคีย์)
 - **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน,
   Day/Week: ทุกวันที่ event ข้ามเที่ยงคืนไปถึง) ใช้ `when::event_key_on(id, day)`; บรรทัดแรกของ block = `chips::title_key(key)`
 

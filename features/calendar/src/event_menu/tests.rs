@@ -19,7 +19,7 @@ fn right_click(rt: &mut Runtime<Host>, id: &EventId, day: i8) {
 }
 
 fn items(rt: &Runtime<Host>) -> Vec<&'static str> {
-    let names = ["open", "join", "email", "accept", "maybe", "decline", "delete"];
+    let names = ["open", "edit", "duplicate", "join", "email", "accept", "maybe", "decline", "delete"];
     names.into_iter().filter(|name| shown(rt, &format!("calendar-event-menu-{name}"))).collect()
 }
 
@@ -31,7 +31,7 @@ fn an_invitations_menu_answers_it_and_picks_it() {
     assert_eq!(rt.state.half.browsing().picked(), Some(&review), "picked as its menu opens");
     assert_eq!(rt.state.half.browsing().details(), None);
     assert!(rt.state.half.is_asking(), "nothing behind it moves by key");
-    assert_eq!(items(&rt), ["open", "accept", "maybe", "decline", "delete"]);
+    assert_eq!(items(&rt), ["open", "edit", "duplicate", "accept", "maybe", "decline", "delete"]);
 
     click(&mut rt, "calendar-event-menu-accept");
     assert_eq!(rt.state.half.event_menu, None, "the menu closes");
@@ -43,7 +43,7 @@ fn an_event_of_ones_own_opens_or_goes_from_its_menu() {
     let mut rt = window(host(Kind::Week));
     let standup = id(OWN, "Standup");
     right_click(&mut rt, &standup, 8);
-    assert_eq!(items(&rt), ["open", "delete"], "no invitation to answer, no guests to write to");
+    assert_eq!(items(&rt), ["open", "edit", "duplicate", "delete"], "no invitation to answer, no guests to write to");
     click(&mut rt, "calendar-event-menu-open");
     assert_eq!(rt.state.half.browsing().details(), Some(&standup));
 
@@ -54,7 +54,7 @@ fn an_event_of_ones_own_opens_or_goes_from_its_menu() {
 }
 
 #[test]
-fn a_calendar_that_can_only_be_read_offers_only_to_open_its_events() {
+fn a_calendar_that_can_only_be_read_offers_only_to_open_its_events_or_copy_them() {
     let mut rt = window(host(Kind::Week));
     let page = date(2027, 1, 1);
     rt.update(|host, _| host.half.browsing_mut().go_to(page));
@@ -64,5 +64,20 @@ fn a_calendar_that_can_only_be_read_offers_only_to_open_its_events() {
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     settle(&mut rt);
-    assert_eq!(items(&rt), ["open"]);
+    assert_eq!(items(&rt), ["open", "duplicate"]);
+
+    click(&mut rt, "calendar-event-menu-duplicate");
+    let copy = rt.state.half.editor.editor().expect("the copy opens in the editor");
+    assert_eq!(copy.draft().event().calendar, OWN, "on the person's own calendar");
+}
+
+#[test]
+fn edit_opens_the_event_in_the_editor() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    right_click(&mut rt, &standup, 8);
+    click(&mut rt, "calendar-event-menu-edit");
+    assert_eq!(rt.state.half.event_menu, None, "the menu closes");
+    assert!(rt.state.half.editor.edits(&standup));
+    assert!(shown(&rt, "calendar-editor"));
 }

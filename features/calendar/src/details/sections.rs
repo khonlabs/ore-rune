@@ -61,8 +61,8 @@ impl<H: CalendarHost> Details<'_, H> {
     }
 
     /// What is under the details, while there is any: whether the person is going, when they were
-    /// invited, then the buttons that email the guests, delete it and show it on its calendar's own
-    /// pages.
+    /// invited, then the buttons that edit it, duplicate it, email the guests, delete it and show it
+    /// on its calendar's own pages.
     pub(super) fn footer(&self) -> Option<El> {
         let k = &self.scheme.kit;
         let mut parts = Vec::new();
@@ -117,6 +117,32 @@ impl<H: CalendarHost> Details<'_, H> {
         let id = self.occurrence.id();
         let mut buttons = Vec::new();
         let actions = self.actions.as_ref();
+        if actions.is_some_and(|actions| actions.may_edit) {
+            let id = id.clone();
+            let edit = IconButton::new(&icons::EDIT)
+                .variant(IconButtonVariant::GhostMuted)
+                .label("Edit Event")
+                .help("Edit Event")
+                .on_press(move |host: &mut H| {
+                    actions::edit(host, &id);
+                })
+                .build(k)
+                .key(format!("{KEY}-edit"));
+            buttons.push(edit);
+        }
+        if actions.is_some_and(|actions| actions.may_duplicate) {
+            let id = id.clone();
+            let duplicate = IconButton::new(&icons::DUPLICATE)
+                .variant(IconButtonVariant::GhostMuted)
+                .label("Duplicate Event")
+                .help("Duplicate Event")
+                .on_press(move |host: &mut H| {
+                    actions::duplicate(host, &id);
+                })
+                .build(k)
+                .key(format!("{KEY}-duplicate"));
+            buttons.push(duplicate);
+        }
         if actions.is_some_and(|actions| actions.email.is_some()) {
             let id = id.clone();
             let email = IconButton::new(&icons::MAIL)

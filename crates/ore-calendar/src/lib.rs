@@ -8,6 +8,7 @@ pub mod busy;
 pub mod calendar;
 pub mod change;
 pub mod describe;
+pub mod draft;
 pub mod event;
 pub mod grid;
 pub mod ical;
@@ -28,6 +29,7 @@ pub mod time;
 pub mod zones;
 
 pub use calendar::{AccessRole, Calendar, CalendarId, Palette, Settings, Swatch};
+pub use draft::{Draft, Save};
 pub use event::{Attendee, Event, EventId, Person, Response, Series, Status};
 pub use intent::{CalendarIntent, Change, IntentError, Notice, Scope, UndoError};
 pub use invitation::{Invitation, Method};

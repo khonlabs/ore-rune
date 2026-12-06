@@ -169,9 +169,14 @@ impl std::error::Error for UndoError {}
 /// A new event of the person's own on `calendar` at `time`, with nothing else said about it yet:
 /// they organize it, and it is reminded of as the calendar reminds. `random` draws its id.
 pub fn new_event(calendar: &Calendar, time: EventTime, random: &mut impl FnMut() -> u128) -> Event {
-    // A primary calendar's id is its owner's address; another calendar's names no one.
-    let me = Person { email: calendar.primary.then(|| calendar.remote.clone()), name: None, is_self: true };
+    let me = owner(calendar);
     Event { organizer: Some(me.clone()), creator: Some(me), ..Event::new(calendar.id, new_event_id(random()), time) }
+}
+
+/// The person whose calendar `calendar` is, as an event of theirs names them. A primary calendar's
+/// id is its owner's address; another calendar's names no one.
+pub fn owner(calendar: &Calendar) -> Person {
+    Person { email: calendar.primary.then(|| calendar.remote.clone()), name: None, is_self: true }
 }
 
 /// A new event like `event` on `calendar` at `time`: what it says and who comes, the guests invited

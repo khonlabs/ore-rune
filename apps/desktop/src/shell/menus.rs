@@ -1,13 +1,15 @@
 //! The menu bar, where the system has one: a Mac's. It follows the half that shows, so a key that
-//! means one thing in each (⌘+, ⇧⌘N) has one item to run. Settings… in Ore's own menu; File: New
-//! Message, then Attach Files… and Discard Draft; Edit: Search and Go to Field after the system's
-//! own items; View: the halves, the calendar's views while it shows, the sidebar, then the size of
-//! what messages say or how tall the calendar's hours are. While the mail shows, Mailbox: Get All
-//! New Mail; Message: Send, answering the open message, filing and marking the chosen messages, and
-//! opening up or closing the conversation. While the calendar shows, Calendar: Go to Today, Go to
-//! Date…, the pages either side and Refresh Calendars; Event: Open Event, Join Video Call and Email
-//! Guests…, then Accept, Maybe and Decline, then Delete Event, for the event picked; Message: Send
-//! alone, for the composers docked over either half. The Window menu is the system's.
+//! means one thing in each (⌘N, ⌘+, ⇧⌘N) has one item to run. Settings… in Ore's own menu; File:
+//! New Message, or New Event, New Message and Save Event while the calendar shows, then Attach
+//! Files… and Discard Draft; Edit: Search and Go to Field after the system's own items; View: the
+//! halves, the calendar's views while it shows, the sidebar, then the size of what messages say or
+//! how tall the calendar's hours are. While the mail shows, Mailbox: Get All New Mail; Message:
+//! Send, answering the open message, filing and marking the chosen messages, and opening up or
+//! closing the conversation. While the calendar shows, Calendar: Go to Today, Go to Date…, the
+//! pages either side and Refresh Calendars; Event: Open Event, Edit Event, Duplicate Event, Join
+//! Video Call and Email Guests…, then Accept, Maybe and Decline, then Delete Event, for the event
+//! picked; Message: Send alone, for the composers docked over either half. The Window menu is the
+//! system's.
 //!
 //! Every item comes from the tables of keys (the window's [`keys`], the reader's, the calendar's and
 //! the composer's), a few with no key of their own: it shows its key, reads as what it would do now
@@ -78,7 +80,16 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
         offers.map(|&offer| entry(offer, Does::Calendar, free)).collect::<Vec<_>>()
     };
 
-    let mut file = vec![window(Action::NewMessage), Entry::Separator];
+    let mut file = match s.half {
+        Half::Mail => vec![window(Action::NewMessage)],
+        Half::Calendar => {
+            let mut file = calendar(|command| command == Calendar::NewEvent);
+            file.extend([window(Action::NewMessage), Entry::Separator]);
+            file.extend(calendar(|command| command == Calendar::Save));
+            file
+        }
+    };
+    file.push(Entry::Separator);
     file.extend([composer::Command::Attach, composer::Command::Discard].into_iter().filter_map(composer));
     let mut view = vec![window(Action::ShowMail), window(Action::ShowCalendar), Entry::Separator];
     let mut message: Vec<Entry> = composer(composer::Command::Send).into_iter().collect();
@@ -101,8 +112,16 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
             pages.extend(calendar(|command| command == Calendar::Refresh));
             let sizes =
                 calendar(|command| matches!(command, Calendar::ZoomIn | Calendar::ZoomOut | Calendar::ActualZoom));
-            let mut event =
-                calendar(|command| matches!(command, Calendar::OpenEvent | Calendar::JoinCall | Calendar::EmailGuests));
+            let mut event = calendar(|command| {
+                matches!(
+                    command,
+                    Calendar::OpenEvent
+                        | Calendar::Edit
+                        | Calendar::Duplicate
+                        | Calendar::JoinCall
+                        | Calendar::EmailGuests
+                )
+            });
             event.push(Entry::Separator);
             event.extend(calendar(|command| matches!(command, Calendar::Accept | Calendar::Maybe | Calendar::Decline)));
             event.push(Entry::Separator);

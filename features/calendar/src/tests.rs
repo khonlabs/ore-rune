@@ -2,6 +2,7 @@
 //! calendars, read in UTC around Wednesday 9 December 2026, for the views' tests; and the
 //! calendar's clock.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use jiff::civil::{Date, Weekday, date};
@@ -52,6 +53,8 @@ pub(crate) struct Host {
     pub opened: Vec<Href>,
     /// The messages the person set out to write, in order.
     pub written: Vec<Prefill>,
+    /// The random numbers drawn so far: each is the next, 1 first.
+    pub drawn: Cell<u128>,
 }
 
 impl CalendarHost for Host {
@@ -92,6 +95,12 @@ impl CalendarHost for Host {
 
     fn unread_calendar(&self, id: CalendarId) -> Option<ServerError> {
         self.unread.get(&id).cloned()
+    }
+
+    /// One more than the last, for ids a test can name.
+    fn random(&self) -> u128 {
+        self.drawn.set(self.drawn.get() + 1);
+        self.drawn.get()
     }
 
     fn change_calendars(&mut self, intent: CalendarIntent) {
@@ -254,6 +263,7 @@ pub(crate) fn host(kind: Kind) -> Host {
         refreshed: 0,
         opened: Vec::new(),
         written: Vec::new(),
+        drawn: Cell::new(0),
     }
 }
 

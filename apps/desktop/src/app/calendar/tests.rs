@@ -19,7 +19,7 @@ use crate::app::sync::demo;
 use crate::app::{Mail, Outside};
 use crate::testing::{
     click, command, press, press_tab, reading, right_click, settle, shift_command, shows, texts, told, type_key,
-    type_text, window,
+    type_text, typing, window,
 };
 
 /// Presses the switch's segment for `half`.
@@ -259,4 +259,54 @@ fn go_to_date_hangs_a_month_under_the_toolbars_title_and_goes_to_the_day_picked(
     press(&mut rt, Key::Command('t'), shift_command());
     settle(&mut rt, &woken);
     assert!(shown(&rt, picker), "and so does ⇧⌘T");
+}
+
+/// The titles of the events on today's page.
+fn today(rt: &Runtime<App>) -> Vec<String> {
+    let half = &rt.state.calendar.half;
+    let day = half.browsing().today();
+    let window = ore_calendar::time::Window::days(day, day, half.zone());
+    let found = rt.state.calendars.occurrences(window, half.zone());
+    found.into_iter().map(|occurrence| occurrence.event.title.clone()).collect()
+}
+
+#[test]
+fn the_toolbars_new_event_is_added_with_command_s_and_taken_back_like_any_change() {
+    let (mut rt, woken, _) = with_calendars();
+    switch_to(&mut rt, &woken, Half::Calendar);
+    click(&mut rt, &woken, "calendar-new-event");
+    assert!(shown(&rt, "calendar-editor"));
+    click(&mut rt, &woken, "calendar-editor-title");
+    type_text(&mut rt, "Lunch with Mika");
+    // ⌘S saves from the field being typed in.
+    press(&mut rt, Key::Command('s'), command());
+    settle(&mut rt, &woken);
+    assert!(!shown(&rt, "calendar-editor"), "added: the editor closes");
+    assert!(today(&rt).contains(&"Lunch with Mika".to_owned()), "{:?}", today(&rt));
+    assert_eq!(said(&rt), ["Event added"]);
+
+    assert!(!typing(&mut rt), "the keyboard is the calendar's again, not a field's beside the editor");
+    press(&mut rt, Key::Command('z'), command());
+    settle(&mut rt, &woken);
+    assert!(!today(&rt).contains(&"Lunch with Mika".to_owned()), "⌘Z takes it back");
+}
+
+#[test]
+fn keys_pressed_in_the_editor_leave_the_event_behind_it_alone() {
+    let (mut rt, woken, own) = with_calendars();
+    switch_to(&mut rt, &woken, Half::Calendar);
+    let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
+    rt.update(|app, _| app.calendar.half.browsing_mut().pick(Some(review.clone())));
+    press(&mut rt, Key::Command('e'), command());
+    settle(&mut rt, &woken);
+    assert!(shown(&rt, "calendar-editor"), "⌘E edits the event picked");
+
+    click(&mut rt, &woken, "calendar-editor-location");
+    type_text(&mut rt, "Room 5");
+    press(&mut rt, Key::Backspace, Mods::default());
+    click(&mut rt, &woken, "calendar-editor-all-day");
+    press(&mut rt, Key::Backspace, Mods::default());
+    settle(&mut rt, &woken);
+    assert!(rt.state.calendars.event(&review).is_some(), "⌫ deletes nothing while the editor is open");
+    assert!(told(&rt).is_empty());
 }

@@ -315,3 +315,20 @@ fn leaving_for_the_mail_closes_the_details() {
     assert!(!shown(&rt, KEY));
     assert_eq!(rt.state.half.browsing().picked(), Some(&id(OWN, "Planning")));
 }
+
+#[test]
+fn edit_and_duplicate_open_the_editor_in_place_of_the_details() {
+    let mut rt = with_planning(Kind::Week);
+    click(&mut rt, &planning_block());
+    click(&mut rt, &format!("{KEY}-edit"));
+    assert!(!shown(&rt, KEY), "the details close for the editor");
+    assert!(rt.state.half.editor.edits(&id(OWN, "Planning")));
+    assert!(shown(&rt, "calendar-editor"));
+
+    click(&mut rt, "calendar-editor-cancel");
+    click(&mut rt, &planning_block());
+    click(&mut rt, &format!("{KEY}-duplicate"));
+    let copy = rt.state.half.editor.editor().expect("the copy opens in the editor");
+    assert!(copy.draft().is_new());
+    assert_eq!(copy.draft().event().title, "Planning");
+}

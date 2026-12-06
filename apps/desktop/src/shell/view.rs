@@ -129,11 +129,12 @@ fn mail_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
         .trailing(reader::actions(s, scheme))
 }
 
-/// The calendar's toolbar: the page it shows, which opens Go to Date…'s month in `layer`, then the
-/// way to the pages around it, the views and the search field.
+/// The calendar's toolbar: the button that adds an event, the page it shows, which opens Go to
+/// Date…'s month in `layer`, then the way to the pages around it, the views and the search field.
 fn calendar_toolbar(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> Toolbar {
     Toolbar::new()
         .leading(halves(s, scheme))
+        .leading(calendar::new_event_button(s, scheme, s.choices.single_keys))
         .leading(calendar::heading(s, scheme, layer))
         .trailing(calendar::navigation(s, scheme))
         .trailing(calendar::search_field(s, scheme))

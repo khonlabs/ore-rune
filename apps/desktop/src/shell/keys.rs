@@ -1,7 +1,7 @@
 //! Keys that work anywhere in the window, after the focused control has passed on them. While the
-//! calendar shows, its own come first ([`calendar::keys`]: d, w, m, y and a or ⌘1 to ⌘5 for its
-//! views, t for today, j and k for the pages either side, ⌘+ and ⌘- for its hours), and a key it
-//! has is its alone. Then the window's own ([`WINDOW`], [`VIEW`], [`LIST`]): c or ⌘N writes a new
+//! calendar shows, its own come first ([`calendar::keys`]: c or ⌘N for a new event, d, w, m, y and
+//! a or ⌘1 to ⌘5 for its views, t for today, j and k for the pages either side, ⌘+ and ⌘- for its
+//! hours), and a key it has is its alone. Then the window's own ([`WINDOW`], [`VIEW`], [`LIST`]): c or ⌘N writes a new
 //! message, ⇧⌘N gets new mail, / or ⌘F searches the half that shows, ⌘Z takes back the last change,
 //! ⌘, opens Settings, ⌃⌘1 and ⌃⌘2 (Alt+1 and Alt+2 off a Mac) show the mail and the calendar, ⌘+
 //! (or ⌘=) and ⌘- set what messages say larger and smaller and ⌘0 back as written, j and k (or ↓
@@ -52,6 +52,8 @@ pub(crate) enum Action {
 
 /// c or ⌘N: a new message. The chord works from wherever the keyboard is, a composer included.
 pub(crate) const NEW_MESSAGE: Keys = Keys::single('c').or(&[command(ChordKey::Char('n'))]);
+/// No keys.
+const NONE: Keys = Keys::chords(&[]);
 /// ⌘Z: takes back the last change.
 pub(crate) const UNDO: Keys = Keys::chords(&[command(ChordKey::Char('z'))]);
 
@@ -200,7 +202,9 @@ pub(super) fn asking(s: &App) -> bool {
 /// show, or a size left for the text to take. Whether anything asks over the window is the menu
 /// bar's to weigh ([`asking`]).
 pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
-    let keys = tables().find(|(each, _)| *each == action).map_or(Keys::chords(&[]), |&(_, keys)| keys);
+    let keys = tables().find(|(each, _)| *each == action).map_or(NONE, |&(_, keys)| keys);
+    // While the calendar shows, a key it has is its alone: New Message's are New Event's.
+    let keys = if s.half == Half::Calendar && calendar::keys::takes(&keys) { NONE } else { keys };
     let (title, enabled) = match action {
         Action::Settings => ("Settings…", true),
         Action::Sidebar if s.sidebar.is_open() => ("Hide Sidebar", true),

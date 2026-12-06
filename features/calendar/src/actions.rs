@@ -1,9 +1,9 @@
 //! What may be done with an event, wherever it is offered: under its details, from the Event menu
 //! and its keys, and from the menu on the event itself. One place decides what the person may do,
-//! by its calendar's rules ([`Permissions`]), and does it: join its call, email its guests, answer
-//! its invitation, delete it.
+//! by its calendar's rules ([`Permissions`]), and does it: edit it, duplicate it, join its call,
+//! email its guests, answer its invitation, delete it. A new event starts here too.
 
-use ore_calendar::calendar::Calendar;
+use ore_calendar::draft::Draft;
 use ore_calendar::event::{Attendee, EventId, Response};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::permissions::Permissions;
@@ -13,7 +13,7 @@ use ore_core::{Address, Prefill};
 use rune::Tx;
 
 use crate::asking::{self, Pending};
-use crate::{CalendarHost, details};
+use crate::{CalendarHost, details, editor};
 
 /// What may be done with an event now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +27,11 @@ pub(crate) struct Actions {
     pub email: Option<Prefill>,
     /// The person's answer to its invitation, while they may answer it: awaited until they do.
     pub answer: Option<Response>,
+    /// It opens in the editor: the person may change what it is, or at least their own settings
+    /// for it (its colour, their reminders).
+    pub may_edit: bool,
+    /// A copy of it can be made: its details can be read, and there is a calendar to put it on.
+    pub may_duplicate: bool,
     pub may_delete: bool,
     /// It is one of a series: a change asks which of its events it reaches.
     repeats: bool,
@@ -37,14 +42,13 @@ pub(crate) struct Actions {
 impl Actions {
     /// What may be done with event `id`: none when it is no longer in the calendar.
     pub(crate) fn of(store: &CalendarStore, id: &EventId) -> Option<Self> {
-        let occurrence = store.occurrence(id)?;
-        let calendar = store.calendar(occurrence.event.calendar)?;
-        Some(Self::new(&occurrence, calendar))
+        Self::new(&store.occurrence(id)?, store)
     }
 
-    /// What may be done with `occurrence`, on `calendar`.
-    pub(crate) fn new(occurrence: &Occurrence, calendar: &Calendar) -> Self {
+    /// What may be done with `occurrence`: none when its calendar is gone.
+    pub(crate) fn new(occurrence: &Occurrence, store: &CalendarStore) -> Option<Self> {
         let event = &occurrence.event;
+        let calendar = store.calendar(event.calendar)?;
         let may = Permissions::of(event, calendar);
         let readable = may.see_details;
         let call = event.conference.as_ref().and_then(|conference| conference.video_link()).and_then(Href::parse);
@@ -55,15 +59,17 @@ impl Actions {
             account: Some(calendar.account),
             ..Prefill::default()
         });
-        Self {
+        Some(Self {
             id: occurrence.id(),
             call: call.filter(|_| readable),
             email,
             answer: event.my_response().filter(|_| may.respond),
+            may_edit: may.edit_details || may.change_own_settings,
+            may_duplicate: readable && store.default_calendar().is_some(),
             may_delete: may.delete,
             repeats: event.is_recurring(),
             hosting: event.is_organizer() && has_guests,
-        }
+        })
     }
 
     /// What answering `response` asks first: none while the person may not answer.
@@ -78,6 +84,43 @@ impl Actions {
         let pending = Pending::Delete(self.id.clone());
         self.may_delete.then_some(asking::Event::Start { pending, repeats: self.repeats, guests: self.hosting })
     }
+}
+
+/// Opens a new event in the editor on the day the page is on, at the next half hour today and at
+/// 09:00 another day, on the calendar new events go on. False when there is no calendar to put one
+/// on.
+pub(crate) fn new_event<H: CalendarHost>(host: &mut H) -> bool {
+    let half = host.calendar_half();
+    let day = half.browsing().anchor();
+    let draft = Draft::new_on(host.calendars(), day, half.now(), half.zone(), &mut || host.random());
+    open(host, draft)
+}
+
+/// Opens event `id` in the editor. False when the person may change nothing about it, or the
+/// editor is open on it already.
+pub(crate) fn edit<H: CalendarHost>(host: &mut H, id: &EventId) -> bool {
+    let store = host.calendars();
+    let editing = host.calendar_half().editor.edits(id);
+    let may = !editing && Actions::of(store, id).is_some_and(|actions| actions.may_edit);
+    let draft = store.occurrence(id).filter(|_| may).map(|occurrence| Draft::of(&occurrence));
+    open(host, draft)
+}
+
+/// Opens a copy of event `id` in the editor, to add once the person has looked it over. False when
+/// no copy can be made.
+pub(crate) fn duplicate<H: CalendarHost>(host: &mut H, id: &EventId) -> bool {
+    let store = host.calendars();
+    let may = Actions::of(store, id).is_some_and(|actions| actions.may_duplicate);
+    let occurrence = store.occurrence(id).filter(|_| may);
+    let draft = occurrence.and_then(|occurrence| Draft::duplicate(&occurrence, store, &mut || host.random()));
+    open(host, draft)
+}
+
+/// Opens `draft` in the editor, when there is one.
+fn open<H: CalendarHost>(host: &mut H, draft: Option<Draft>) -> bool {
+    let Some(draft) = draft else { return false };
+    editor::open(host, draft);
+    true
 }
 
 /// Answers the invitation to event `id` with `response`, once the person has said which of a

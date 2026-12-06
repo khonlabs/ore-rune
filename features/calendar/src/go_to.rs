@@ -3,12 +3,12 @@
 //! the keyboard, so the arrows move from it and Return picks. Picking a day shows it in the view the
 //! calendar is in.
 
-use jiff::civil::{Date, Weekday};
 use ore_ui::Scheme;
 use rune::{El, Tx};
 use rune_kit::{DatePicker, DatePickerState, DateValue, Placement, Popover};
 
 use crate::header::move_page;
+use crate::values::{date, date_value, weekday};
 use crate::{CalendarHalf, CalendarHost};
 
 /// The popover's key; the title it hangs from is its trigger.
@@ -91,23 +91,6 @@ fn pick<H: CalendarHost>(host: &mut H, day: DateValue) {
 /// The key of the month's cell for `day`.
 fn day_key(day: DateValue) -> String {
     format!("{PICKER}-day-{:04}-{:02}-{:02}", day.year(), day.month(), day.day())
-}
-
-/// `date` as the picker reads it; none before year 1 or after 9999, which it can't show.
-fn date_value(date: Date) -> Option<DateValue> {
-    let (month, day) = (u8::try_from(date.month()).ok()?, u8::try_from(date.day()).ok()?);
-    DateValue::new(i32::from(date.year()), month, day)
-}
-
-/// The day `value` is; the picker's years all are.
-fn date(value: DateValue) -> Option<Date> {
-    let year = i16::try_from(value.year()).ok()?;
-    let (month, day) = (i8::try_from(value.month()).ok()?, i8::try_from(value.day()).ok()?);
-    Date::new(year, month, day).ok()
-}
-
-fn weekday(day: Weekday) -> rune_kit::Weekday {
-    rune_kit::Weekday::from_sunday_index(day.to_sunday_zero_offset().unsigned_abs())
 }
 
 #[cfg(test)]

@@ -1,0 +1,107 @@
+//! Who comes, as the editor shows it: each guest, optional or not and taken off the list where
+//! the person may, and a field to invite more by address. Addresses typed join the event when
+//! the person presses Return in the field, or saves; one that isn't an address says so under the
+//! field, and the event waits.
+
+use ore_calendar::event::Attendee;
+use ore_ui::widgets::avatar;
+use ore_ui::{icons, space};
+use rune::{El, Tx, col, row, text};
+use rune_kit::{Checkbox, IconButton, IconButtonVariant, TextInput};
+
+use super::sections::{Sections, section as titled};
+use super::{Editor, Field, KEY, edit};
+use crate::CalendarHost;
+use crate::actions::address;
+
+/// The section, while the event has guests or the person may invite some.
+pub(super) fn section<H: CalendarHost>(sections: &Sections<H>) -> Option<El> {
+    let k = sections.kit();
+    let editor = sections.editor;
+    let draft = &editor.draft;
+    let takes = draft.takes_guests(sections.host.calendars());
+    let guests: Vec<&Attendee> = draft.guests().collect();
+    if guests.is_empty() && !takes {
+        return None;
+    }
+    let manages = sections.permissions().manage_guests;
+    let mut parts: Vec<El> = guests.iter().map(|guest| row_of::<H>(sections, guest, manages)).collect();
+    if takes {
+        let field = TextInput::new(&editor.fields.guests)
+            .width(None)
+            .label("Add guests")
+            .placeholder("Add guests by email")
+            .spellcheck(false)
+            .invalid(editor.guest_error.is_some())
+            .on_edit(|host: &mut H| host.calendar_half_mut().editor.fields_mut().edit_mut(Field::Guests))
+            .on_change(|host: &mut H, _: &mut Tx| edit(host, |editor, _| editor.guest_error = None))
+            .on_submit(|host: &mut H, _: &mut Tx| edit(host, add_typed))
+            .build(k)
+            .key(format!("{KEY}-guests-field"));
+        parts.push(field);
+        if let Some(error) = &editor.guest_error {
+            let says = text(error.to_string()).font(k.ty.caption()).color(k.c.warning.fg).wrap();
+            parts.push(says.key(format!("{KEY}-guests-error")));
+        }
+    }
+    Some(titled(k, "Guests", "guests", parts))
+}
+
+/// A guest: their initials and name, then, where the person may, whether they may skip it and the
+/// button that takes them off the list.
+fn row_of<H: CalendarHost>(sections: &Sections<H>, guest: &Attendee, manages: bool) -> El {
+    let k = sections.kit();
+    let email = guest.email.clone();
+    let name = guest.display_name().to_owned();
+    let mut line = row()
+        .key(format!("{KEY}-guest-{email}"))
+        .w_full()
+        .gap(space::SM)
+        .center_y()
+        .child(avatar(k, &address(guest).initials()))
+        .child(col().grow(1.0).min_w(0.0).child(text(name.clone()).font(k.ty.ui).color(k.c.text_base).truncate()));
+    if manages {
+        let optional = guest.optional;
+        let toggled = email.clone();
+        let checkbox = Checkbox::new(optional)
+            .label("Optional")
+            .on_toggle(move |host: &mut H| {
+                let email = toggled.clone();
+                super::change(host, move |draft, _| draft.set_optional(&email, !optional));
+            })
+            .build(k)
+            .key(format!("{KEY}-optional-{email}"));
+        let remove = IconButton::new(&icons::CLOSE)
+            .variant(IconButtonVariant::GhostMuted)
+            .label(format!("Remove {name}"))
+            .help(format!("Remove {name}"))
+            .on_press(move |host: &mut H| {
+                let email = email.clone();
+                super::change(host, move |draft, _| draft.remove_guest(&email));
+            })
+            .build(k)
+            .key(format!("{KEY}-remove-{}", guest.email));
+        line = line.child(checkbox).child(remove);
+    }
+    line
+}
+
+/// Invites the guests typed in the editor's field, which empties; or says why one isn't an
+/// address, and leaves the field as it is. Nothing is typed where the editor takes no guests.
+pub(super) fn add_typed<H: CalendarHost>(editor: &mut Editor, host: &H) {
+    let store = host.calendars();
+    let typed = editor.fields.guests.text.clone();
+    if typed.trim().is_empty() || !editor.draft.takes_guests(store) {
+        return;
+    }
+    let zone = host.calendar_half().zone().clone();
+    let mut invited = Ok(());
+    editor.change(&zone, |draft| invited = draft.invite(&typed, store, &mut || host.random()));
+    match invited {
+        Ok(()) => {
+            super::show(&mut editor.fields.guests, "");
+            editor.guest_error = None;
+        }
+        Err(error) => editor.guest_error = Some(error),
+    }
+}

@@ -389,3 +389,17 @@ pub static OPEN_OUTSIDE: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M7 3.5H4.5C3.95 3.5 3.5 3.95 3.5 4.5V11.5C3.5 12.05 3.95 12.5 4.5 12.5H11.5C12.05 12.5 12.5 12.05 12.5 11.5V9M9.5 3.5H12.5V6.5M12.5 3.5L7.5 8.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// A pencil: change what something says.
+pub static EDIT: Icon = Icon {
+    name: "ore-edit",
+    view: 16.0,
+    body: r#"<path d="M10.25 3.25L12.75 5.75M3 13L3.5 10.25L10.75 3C11.16 2.59 11.84 2.59 12.25 3L13 3.75C13.41 4.16 13.41 4.84 13 5.25L5.75 12.5L3 13Z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Two sheets, one over the other: a copy.
+pub static DUPLICATE: Icon = Icon {
+    name: "ore-duplicate",
+    view: 16.0,
+    body: r#"<rect x="5.5" y="5.5" width="8" height="8" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.5 3.75V3.25C10.5 2.84 10.16 2.5 9.75 2.5H3.25C2.84 2.5 2.5 2.84 2.5 3.25V9.75C2.5 10.16 2.84 10.5 3.25 10.5H3.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};

@@ -1,5 +1,5 @@
-//! The calendar's part of the toolbar: what the page shows, which opens Go to Date…, the arrows and
-//! Today to move through the pages, and the views to choose from.
+//! The calendar's part of the toolbar: the button that adds an event, what the page shows, which
+//! opens Go to Date…, the arrows and Today to move through the pages, and the views to choose from.
 
 use jiff::civil::Date;
 use ore_calendar::describe::long_date;
@@ -8,8 +8,30 @@ use ore_ui::{Scheme, icons, space};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl};
 
-use crate::keys::stepping;
-use crate::{Browsing, CalendarHost, Kind, go_to};
+use crate::keys::{NEW_EVENT, stepping};
+use crate::{Browsing, CalendarHost, Kind, actions, go_to};
+
+/// The key of the button that opens a new event: the editor hands the keyboard back to it as it
+/// closes.
+pub(crate) const NEW_EVENT_BUTTON: &str = "calendar-new-event";
+
+/// The button that opens a new event in the editor, where the mail's toolbar has the one that
+/// writes a new message; its tooltip names its key, the single one while `single_keys` are on. Off
+/// while there is no calendar to add an event to.
+pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, single_keys: bool) -> El {
+    let mut button = IconButton::new(&icons::ADD)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("New Event")
+        .help("New Event")
+        .disabled(host.calendars().default_calendar().is_none())
+        .on_press(|host: &mut H| {
+            actions::new_event(host);
+        });
+    if let Some(hint) = NEW_EVENT.hint(single_keys) {
+        button = button.shortcut(hint);
+    }
+    button.build(&scheme.kit).key(NEW_EVENT_BUTTON)
+}
 
 /// What the page shows, as its title says ("December 2026", "Nov – Dec 2026"), and what more there
 /// is to say of it under that ("Week 50", "Wednesday · Today"). Pressing it opens Go to Date…, the

@@ -27,7 +27,7 @@ use ore_ui::prose::TextScale;
 use rune::{El, Image, PointerPress, Tx};
 use rune_kit::Kit;
 
-use crate::{App, shell};
+use crate::{App, app, shell};
 
 impl AccountsHost for App {
     fn store(&self) -> &MailStore {
@@ -94,6 +94,10 @@ impl CalendarHost for App {
 
     fn change_calendars(&mut self, intent: CalendarIntent) {
         App::change_calendars(self, intent);
+    }
+
+    fn random(&self) -> u128 {
+        app::random_number()
     }
 
     fn sign_in_again(&mut self, account: AccountId) {

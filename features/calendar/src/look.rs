@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use ore_calendar::calendar::Calendar;
+use ore_calendar::calendar::{Calendar, Swatch};
 use ore_calendar::event::{Event, Kind, Response, Status};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::permissions::Permissions;
@@ -162,13 +162,19 @@ pub(crate) fn tint(event: &Event, store: &CalendarStore, dark: bool) -> Color {
     let calendar = store.calendar(event.calendar);
     let own = event.color.as_deref().and_then(|color| {
         let account = store.account(calendar?.account)?;
-        account.palette.events.get(color).and_then(|swatch| rune::color::hex(&swatch.background))
+        account.palette.events.get(color).and_then(|swatch| swatch_tint(swatch, dark))
     });
     match (own, calendar) {
-        (Some(own), _) => shown(own, dark),
+        (Some(own), _) => own,
         (None, Some(calendar)) => calendar_tint(calendar, dark),
         (None, None) => shown(srgb(DEFAULT_BLUE), dark),
     }
+}
+
+/// An event colour of a calendar's palette as the window shows it ([`shown`]); None when it
+/// can't be read.
+pub(crate) fn swatch_tint(swatch: &Swatch, dark: bool) -> Option<Color> {
+    rune::color::hex(&swatch.background).map(|color| shown(color, dark))
 }
 
 /// The colour Google gives a calendar that has none of its own.

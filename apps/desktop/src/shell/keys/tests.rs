@@ -8,7 +8,7 @@ use ore_ui::keys::{Keys, Shortcut};
 use rune::{Chord, Key, KeyEvent, KeyPlatform, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
 use rune_kit::shell;
 
-use super::{shortcuts, tables};
+use super::{Action, calendar, shortcuts, tables};
 use crate::app::{App, Half};
 use crate::testing::{click, command, press, reading, rows, settle, shift_command, texts, type_key, typing, window};
 
@@ -311,10 +311,15 @@ fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
     };
 
     // A key means one thing in each half: in the mail every key but the calendar's; in the
-    // calendar its own, the window's that work there and the composer's.
+    // calendar its own, the window's that work there but those it takes (New Message's are New
+    // Event's) and the composer's.
     one_thing_each(&keys_of(&mail), "the mail");
     let mut calendar = keys_of(&["Calendar", "Writing"]);
-    calendar.extend(tables().filter(|(action, _)| action.works_in(Half::Calendar)).map(|&(_, keys)| keys));
+    let works_there = || tables().filter(|(action, _)| action.works_in(Half::Calendar));
+    let taken: Vec<Action> =
+        works_there().filter(|(_, keys)| calendar::keys::takes(keys)).map(|&(action, _)| action).collect();
+    assert_eq!(taken, [Action::NewMessage]);
+    calendar.extend(works_there().filter(|(_, keys)| !calendar::keys::takes(keys)).map(|&(_, keys)| keys));
     one_thing_each(&calendar, "the calendar");
 
     // The sidebar's key is read by rune-kit: the one listed is one it reads.
