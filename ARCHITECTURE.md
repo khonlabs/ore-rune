@@ -101,7 +101,7 @@ ore-rune/
 │   │                       write_file / search_bodies / search_text
 │   ├── ore-sync/           sync กับ server และส่งเมล: `Session` (สิ่งที่ขอ server ทุกชนิด), `Transport` (สิ่งที่ส่งเมล),
 │   │                       `run(Job)` บน worker ของ account, `Syncing` (ระหว่าง state machine กับ store),
-│   │                       `demo::DemoServer` (mail server ใน memory)
+│   │                       `imap::ImapSession` (session ของ IMAP), `demo::DemoServer` (mail server ใน memory)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
 │                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`)
 └── scripts/arch-check.sh   guardrails
@@ -450,6 +450,45 @@ KWallet) ผ่าน keyring-core กับ store ของแต่ละ plat
 - **app** — `Outside::own` ให้ `SystemKeychain` (`Outside::memory`: `MemoryKeychain`); ลบ account → `Keys::forget` บน
   worker `ore-keychain` ตามลำดับ, ลืมไม่ได้ → บอกผู้ใช้ ("The password for “…” is still kept: …"); ปิด Ore รอ (≤ 2 s) ให้ลืมที่
   ค้างอยู่. account ใหม่ได้ id สุ่มที่ไม่ซ้ำกับที่เคยมี รหัสผ่านที่ห้อยกับ id จึงไม่มีทางกลายเป็นของ account อื่น
+
+## Session IMAP (`ore_sync::imap`)
+
+`ImapSession<D: Dial>` คือ `Session` ของ account ที่เก็บเมลบน IMAP: อ่านทีละ mailbox (`SyncScope::Mailbox`; `Account` =
+Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (`names::Name`, อ่านจากขวาเพราะชื่อ mailbox มี `:` ได้) —
+เมลที่ย้ายจึงได้ชื่อใหม่
+
+- **connection (`link`)** — `Dial` ทำ connection ที่เข้ารหัสและ sign in แล้ว (`ImapServer`: TLS หรือ STARTTLS ตาม `Server`,
+  รหัสผ่านอ่านจาก keychain ผ่าน `Credentials` ทุกครั้งที่ sign in ไม่ค้างใน memory); ทำเมื่อใช้ครั้งแรกแล้วเก็บไว้; ตัวที่เก็บไว้หลุด
+  (server ตัด connection ที่นิ่ง) → ทำใหม่แล้วทำ call ซ้ำ *ครั้งเดียว* บอก call ว่าเป็นครั้งที่สอง (connection ใหม่ที่หลุดไม่ลองซ้ำ);
+  Closed/Garbled/TooLarge ทิ้ง connection (ไม่รู้ว่าคำตอบถัดไปเริ่มตรงไหน); mailbox ที่เลือกอยู่จำไว้ (`Choose::AsItWas` ไม่
+  SELECT ซ้ำ, sync ใช้ `Afresh` เพื่อได้ UIDNEXT/HIGHESTMODSEQ ของตอนนี้)
+- **error** — sign in ถูกปฏิเสธ (NO ใด ๆ ยกเว้น `[UNAVAILABLE]`) → `SignInRefused`; ไม่มีรหัสผ่าน → `NoCredentials`;
+  หลุด/`[UNAVAILABLE]` → `Unavailable`; NO/BAD อื่น → `Refused`; อ่านไม่ออก → `Garbled`
+- **mailbox (`folders`)** — SPECIAL-USE ก่อน (`\Sent \Drafts \Archive \Junk \Trash \All \Flagged`), INBOX ตามชื่อ, แล้วชื่อที่ใช้กัน
+  ทั่วไปที่ชั้นบนสุด (Sent Messages, Deleted Items, Spam …); role ละไม่เกินหนึ่ง mailbox; `\Noselect`/`\NonExistent`/ชื่อที่
+  ไม่ใช่ UTF-8 ข้าม; ไม่มี INBOX = Garbled; อ่านตามลำดับ Inbox, Sent, Drafts, Archive, ของผู้ใช้, Junk, Trash (All Mail กับ
+  Flagged ไม่อ่าน: เป็นสำเนาของที่อื่น)
+- **cursor (`names::Cursor`)** — `imap1 <validity> <next> <modseq|-> <oldest> <unlisted|->`: UIDVALIDITY ที่อ่าน, UID ที่เมลใหม่
+  เริ่ม, mod-sequence ที่อ่าน flag ล่าสุด, UID เก่าสุดที่อ่านย้อนถึง, UID ที่เจอแล้วแต่ยังไม่ list (เขียนเป็น range); cursor ที่อ่าน
+  ไม่ออกหรือ UIDVALIDITY เปลี่ยน → `reset` แล้วอ่านใหม่
+- **sync (`reading`)** — ครั้งแรก `UID SEARCH ALL` เอา 200 ฉบับใหม่สุด (ที่เก่ากว่ารอ Load Older; `reached_end` เมื่ออ่านถึง UID 1);
+  ครั้งต่อไป `UID SEARCH UID <next>:4294967295`; ที่เจอ list ใหม่สุดก่อนครั้งละ 50 (`more` จนหมด); จบ pass: ชื่อที่ store มีแต่อยู่
+  mailbox/UIDVALIDITY อื่น → vanished, `UID SEARCH UID <ที่มี>` (ไม่เกิน 1000 UID ต่อ command) อันที่ไม่อยู่ → vanished, flag:
+  CONDSTORE อ่านเฉพาะที่เปลี่ยนตั้งแต่ mod-sequence ของ pass ก่อน (`CHANGEDSINCE`; mailbox ไม่เปลี่ยน = ไม่อ่าน), ไม่มี
+  CONDSTORE อ่านทั้งหมด
+- **list โดยไม่อ่านทั้งฉบับ** — FETCH `UID FLAGS INTERNALDATE BODYSTRUCTURE` + header field ที่แถวใช้ → `ore_mime::listing::listed`
+  (ไฟล์แนบจาก BODYSTRUCTURE, ขนาด base64 นับแบบที่ decode แล้ว); preview จาก `BODY.PEEK[<part>]<0.4096>` (HTML 16384)
+  command เดียวต่อ part ที่อยู่ตำแหน่งเดียวกัน; received = INTERNALDATE (ไม่มี → Date)
+- **ทำ call (`changing`)** — ทีละ mailbox; ชื่อใต้ UIDVALIDITY เก่าหรือใน mailbox ที่หายไปข้าม (sync ครั้งหน้าบอกเอง); STORE
+  +/− flag แล้วย้ายเมื่อ `Refile::To` มีที่เดียว (labels/หลายที่ = Refused); ชื่อใหม่จาก COPYUID (UIDPLUS), ไม่มี = sync เห็นเมล
+  ออกจากที่หนึ่งเข้าอีกที่; ไม่มี MOVE = COPY แล้วลบ — ลองซ้ำ (`tries > 1` หรือ connection หลุดกลางทาง) หาสำเนาที่ครั้งก่อนทำไว้
+  ด้วย Message-ID (SEARCH HEADER หาแค่ text ข้างใน จึงตรวจ id ทั้งตัวของทุกอันที่เจอ, สำเนาหนึ่งคู่กับต้นฉบับเดียว) จึงไม่ copy
+  ซ้ำและไม่ลบต้นฉบับที่ไม่มีสำเนาจริง; DeleteForever = `\Deleted` + UID EXPUNGE เฉพาะที่ขอ
+- **draft** — APPEND ลง Drafts พร้อม flag + `\Draft` ลงวันที่ที่ save; ชื่อจาก APPENDUID, ไม่มี → เมลใหม่สุดที่ Message-ID ตรงกัน;
+  แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้าม)
+- **test** — `testing::TestServer`: IMAP server ใน memory ที่เก็บ mailbox, UID, flag, mod-sequence จริง และพูดกับ `Client`
+  ตัวเดียวกับของจริงผ่าน connection ใน memory (เอา capability ออกได้ทีละตัว, ตัด connection, เปลี่ยนรหัสผ่าน, ให้เลขใหม่);
+  มี test รอบเต็มกับ `MailStore` จริง (archive ที่นี่ → call → ชื่อใหม่ → sync: เมลเดิมอยู่ใน Archive ฉบับเดียว)
 
 ## เมลบน disk (`ore-store`, `app/disk`)
 

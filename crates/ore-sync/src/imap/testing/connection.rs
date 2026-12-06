@@ -1,0 +1,223 @@
+//! A connection in memory to a [`TestServer`](super::TestServer): what the client writes is read
+//! as commands once whole, literals and all, and the server's answers wait to be read.
+
+use std::collections::VecDeque;
+use std::io::{self, Read, Write};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use ore_imap::Private;
+
+use super::State;
+use super::commands;
+
+/// One connection, and the mailbox chosen on it.
+pub(crate) struct Connection {
+    state: Arc<Mutex<State>>,
+    /// What the client sent that isn't a whole command yet.
+    sent: Vec<u8>,
+    answers: VecDeque<u8>,
+    pub(super) selected: Option<String>,
+    closed: bool,
+}
+
+/// One part of a command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Token {
+    /// A word, with any `[…]` in it whole: `BODY.PEEK[HEADER.FIELDS (FROM)]<0.10>`.
+    Atom(String),
+    /// A quoted string or a literal.
+    Text(Vec<u8>),
+    List(Vec<Token>),
+}
+
+impl Token {
+    /// The token as text: an atom's word or a string's bytes.
+    pub(super) fn text(&self) -> String {
+        match self {
+            Self::Atom(word) => word.clone(),
+            Self::Text(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+            Self::List(_) => String::new(),
+        }
+    }
+}
+
+impl Connection {
+    pub(super) fn new(state: Arc<Mutex<State>>) -> Self {
+        let capabilities = state.lock().unwrap_or_else(PoisonError::into_inner).capabilities.join(" ");
+        let greeting = format!("* OK [CAPABILITY {capabilities}] Test server ready\r\n");
+        Self { state, sent: Vec::new(), answers: greeting.into_bytes().into(), selected: None, closed: false }
+    }
+
+    /// Answers each whole command sent so far.
+    fn answer(&mut self) {
+        while !self.closed {
+            let Some((tokens, length)) = command(&self.sent, &mut self.answers) else { return };
+            self.sent.drain(..length);
+            let state = self.state.clone();
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.commands.push(written(tokens.get(1..).unwrap_or_default()));
+            if std::mem::take(&mut state.hang_up) {
+                self.closed = true;
+                return;
+            }
+            let answer = commands::answer(&mut state, self, &tokens);
+            self.answers.extend(answer);
+        }
+    }
+
+    pub(super) fn close(&mut self) {
+        self.closed = true;
+    }
+}
+
+impl Read for Connection {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.answers.is_empty() && self.closed {
+            return Ok(0);
+        }
+        let mut read = 0;
+        while read < buf.len()
+            && let Some(byte) = self.answers.pop_front()
+        {
+            buf[read] = byte;
+            read += 1;
+        }
+        Ok(read)
+    }
+}
+
+impl Write for Connection {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.closed {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the server hung up"));
+        }
+        self.sent.extend_from_slice(buf);
+        self.answer();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Private for Connection {}
+
+/// The first whole command in `sent`, read into tokens, and how many bytes it took; none while
+/// it isn't whole. A literal the client waits to be told to send (`{n}`) is told to go ahead in
+/// `answers`.
+fn command(sent: &[u8], answers: &mut VecDeque<u8>) -> Option<(Vec<Token>, usize)> {
+    let mut at = 0;
+    loop {
+        let end = at + sent[at..].windows(2).position(|pair| pair == b"\r\n")?;
+        let line = &sent[at..end];
+        let Some(open) = line.iter().rposition(|&byte| byte == b'{').filter(|_| line.ends_with(b"}")) else {
+            let mut cursor = Tokens { bytes: &sent[..end], at: 0 };
+            return Some((cursor.all(), end + 2));
+        };
+        let length = String::from_utf8_lossy(&line[open + 1..line.len() - 1]);
+        let waits = !length.ends_with('+');
+        let length: usize = length.trim_end_matches('+').parse().ok()?;
+        if waits && sent.len() == end + 2 {
+            answers.extend(b"+ Ready for the literal\r\n");
+        }
+        at = end + 2 + length;
+        if sent.len() < at {
+            return None;
+        }
+    }
+}
+
+/// Reads tokens from a whole command.
+struct Tokens<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Tokens<'_> {
+    fn all(&mut self) -> Vec<Token> {
+        let mut tokens = Vec::new();
+        while let Some(token) = self.next(false) {
+            tokens.push(token);
+        }
+        tokens
+    }
+
+    /// The next token; none at the end, or at the `)` that closes a list when `in_list`.
+    fn next(&mut self, in_list: bool) -> Option<Token> {
+        while self.bytes.get(self.at) == Some(&b' ') {
+            self.at += 1;
+        }
+        match *self.bytes.get(self.at)? {
+            b')' if in_list => {
+                self.at += 1;
+                None
+            }
+            b'(' => {
+                self.at += 1;
+                let mut items = Vec::new();
+                while let Some(item) = self.next(true) {
+                    items.push(item);
+                }
+                Some(Token::List(items))
+            }
+            b'"' => Some(Token::Text(self.quoted())),
+            b'{' => Some(Token::Text(self.literal())),
+            _ => Some(Token::Atom(self.atom())),
+        }
+    }
+
+    fn quoted(&mut self) -> Vec<u8> {
+        self.at += 1;
+        let mut text = Vec::new();
+        while let Some(&byte) = self.bytes.get(self.at) {
+            self.at += 1;
+            match byte {
+                b'"' => break,
+                b'\\' => {
+                    text.extend(self.bytes.get(self.at));
+                    self.at += 1;
+                }
+                byte => text.push(byte),
+            }
+        }
+        text
+    }
+
+    fn literal(&mut self) -> Vec<u8> {
+        let close = self.at + self.bytes[self.at..].iter().position(|&byte| byte == b'}').unwrap_or(0);
+        let length: usize =
+            String::from_utf8_lossy(&self.bytes[self.at + 1..close]).trim_end_matches('+').parse().unwrap_or(0);
+        let start = close + 3;
+        self.at = start + length;
+        self.bytes[start..self.at].to_vec()
+    }
+
+    fn atom(&mut self) -> String {
+        let start = self.at;
+        let mut depth = 0;
+        while let Some(&byte) = self.bytes.get(self.at) {
+            match byte {
+                b'[' => depth += 1,
+                b']' => depth -= 1,
+                b' ' | b'(' | b')' if depth == 0 => break,
+                _ => {}
+            }
+            self.at += 1;
+        }
+        String::from_utf8_lossy(&self.bytes[start..self.at]).into_owned()
+    }
+}
+
+/// `tokens` written out again, for a test to read.
+fn written(tokens: &[Token]) -> String {
+    let words: Vec<String> = tokens
+        .iter()
+        .map(|token| match token {
+            Token::Atom(word) => word.clone(),
+            Token::Text(bytes) => format!("\"{}\"", String::from_utf8_lossy(bytes)),
+            Token::List(items) => format!("({})", written(items)),
+        })
+        .collect();
+    words.join(" ")
+}

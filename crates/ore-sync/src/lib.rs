@@ -1,20 +1,24 @@
 //! Keeping Ore's accounts in step with their servers, and sending their mail. A [`Session`] is what
 //! Ore asks of a server, whatever kind it is, and a [`Transport`] what sends through it: each
-//! provider gives its own (the [`demo`] server for now). An account's worker holds its session and
-//! does one [`Job`] at a time ([`run`]). [`Syncing`] stands between the account's state machine
-//! ([`ore_core::sync`]) and the store: what each job takes from the store, and what its result does
-//! to it.
+//! provider gives its own ([`imap`], the [`demo`] server). A session that signs in with a password
+//! reads it from the system's credential store ([`Credentials`]) each time it signs in. An
+//! account's worker holds its session and does one [`Job`] at a time ([`run`]). [`Syncing`] stands
+//! between the account's state machine ([`ore_core::sync`]) and the store: what each job takes from
+//! the store, and what its result does to it.
 //!
 //! Nothing here touches the disk, the screen or the clock: the app runs the workers and the timers.
 
 #![forbid(unsafe_code)]
 
+mod credentials;
 pub mod demo;
+pub mod imap;
 mod job;
 mod session;
 mod syncing;
 mod transport;
 
+pub use credentials::Credentials;
 pub use job::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
 pub use session::{Session, Synced};
 pub use syncing::{Syncing, Turn};

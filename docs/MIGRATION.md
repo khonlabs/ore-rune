@@ -131,7 +131,11 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     SMTPUTF8), ผู้รับถูกปฏิเสธ = ไม่ส่งถึงใคร, รอคำตอบหลังข้อความ 10 นาที, ไม่มีคำตอบ = อาจส่งไปแล้ว
   - [x] server ของ account (`Provider::Icloud(Servers)` / `Imap(Servers)`: host, port, TLS หรือ STARTTLS, username ต่อ
     server; preset iCloud) บน disk (V9)
-  - [ ] session IMAP + transport SMTP (`ore-sync`), IDLE
+  - [x] session IMAP (`ore_sync::imap`): mailbox ตาม SPECIAL-USE, list ใหม่สุดก่อนทีละ 50 (200 ฉบับแรก), flag ตั้งแต่
+    mod-sequence (CONDSTORE), เมลที่หาย, mailbox ที่ได้เลขใหม่, ย้าย (MOVE หรือ COPY ที่ลองซ้ำไม่ copy ซ้ำ), ชื่อใหม่จาก COPYUID,
+    draft (APPENDUID หรือหาด้วย Message-ID), connection ที่ server ตัดทำใหม่; test กับ IMAP server ใน memory
+  - [ ] transport SMTP + สำเนาใน Sent (`ore-sync`)
+  - [ ] IDLE
 - [x] รหัสผ่านของ account ในที่เก็บของระบบ (`ore-keychain`: keychain ของ macOS, Credential Manager, Secret Service;
   อ่านกลับหลังเขียน, ลืมเมื่อลบ account บน worker, demo/scene ใช้ใน memory)
 - [ ] OAuth 2.0 PKCE

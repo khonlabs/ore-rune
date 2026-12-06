@@ -1,0 +1,350 @@
+//! An IMAP server in memory, for the session's tests: it keeps mailboxes and messages as a server
+//! does, and speaks as much IMAP as the session asks of one, over a connection in memory, to the
+//! same client a real server's connection gets. What the session sent is kept, to look at.
+
+mod commands;
+mod connection;
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use ore_core::{
+    AccountId, ChangeSet, Header, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState, Timestamp,
+};
+use ore_imap::Client;
+use ore_keychain::{Keychain, MemoryKeychain, Secret};
+
+use super::dial::sign_in;
+use super::{Dial, ImapSession};
+use crate::{Credentials, Session, Synced};
+use connection::Connection;
+
+pub(crate) const USERNAME: &str = "me@example.com";
+pub(crate) const PASSWORD: &str = "app-specific password";
+
+/// What a server offers unless a test takes some away.
+const CAPABILITIES: [&str; 9] =
+    ["IMAP4rev1", "LITERAL+", "SASL-IR", "AUTH=PLAIN", "MOVE", "UIDPLUS", "CONDSTORE", "SPECIAL-USE", "LIST-EXTENDED"];
+
+/// A server in memory. Each handle is the same server.
+#[derive(Clone)]
+pub(crate) struct TestServer {
+    state: Arc<Mutex<State>>,
+}
+
+struct State {
+    capabilities: Vec<&'static str>,
+    password: String,
+    mailboxes: Vec<Mailbox>,
+    /// Every command sent, without its tag, literals and all.
+    commands: Vec<String>,
+    connections: usize,
+    /// The connection hangs up on the next command, unanswered.
+    hang_up: bool,
+    /// The mod-sequence of the server's last change.
+    modseq: u64,
+}
+
+struct Mailbox {
+    name: String,
+    attributes: Vec<String>,
+    validity: u32,
+    next_uid: u32,
+    highest_modseq: u64,
+    messages: BTreeMap<u32, Message>,
+}
+
+#[derive(Clone)]
+struct Message {
+    flags: Vec<String>,
+    modseq: u64,
+    date: Timestamp,
+    source: Vec<u8>,
+}
+
+impl TestServer {
+    /// A server with the usual mailboxes, each marked for its use, and nothing in them.
+    pub(crate) fn new() -> Self {
+        let mailbox = |name: &str, attribute: Option<&str>, validity: u32| Mailbox {
+            name: name.to_owned(),
+            attributes: attribute.into_iter().map(str::to_owned).collect(),
+            validity,
+            next_uid: 1,
+            highest_modseq: 1,
+            messages: BTreeMap::new(),
+        };
+        let state = State {
+            capabilities: CAPABILITIES.to_vec(),
+            password: PASSWORD.to_owned(),
+            mailboxes: vec![
+                mailbox("INBOX", None, 101),
+                mailbox("Sent", Some("\\Sent"), 102),
+                mailbox("Drafts", Some("\\Drafts"), 103),
+                mailbox("Archive", Some("\\Archive"), 104),
+                mailbox("Junk", Some("\\Junk"), 105),
+                mailbox("Trash", Some("\\Trash"), 106),
+            ],
+            commands: Vec::new(),
+            connections: 0,
+            hang_up: false,
+            modseq: 1,
+        };
+        Self { state: Arc::new(Mutex::new(state)) }
+    }
+
+    /// The same server, not offering `capability`.
+    pub(crate) fn without(self, capability: &str) -> Self {
+        self.lock().capabilities.retain(|offered| *offered != capability);
+        self
+    }
+
+    /// A session with it, signed in with the password the account keeps.
+    pub(crate) fn session(&self) -> ImapSession<TestDial> {
+        let keychain = MemoryKeychain::new();
+        let account = AccountId(1);
+        keychain.write(account, &Secret::new(PASSWORD)).expect("a keychain in memory keeps it");
+        self.session_with(Credentials::new(Arc::new(keychain), account))
+    }
+
+    /// A session with it, signed in with what `credentials` keep.
+    pub(crate) fn session_with(&self, credentials: Credentials) -> ImapSession<TestDial> {
+        ImapSession::new(TestDial { server: self.clone(), credentials })
+    }
+
+    /// Files `source` in `mailbox` flagged `flags`, as mail arriving or filed elsewhere: its UID.
+    pub(crate) fn deliver(&self, mailbox: &str, source: &str, flags: &[&str]) -> u32 {
+        let mut state = self.lock();
+        let modseq = state.next_modseq();
+        let mailbox = state.mailbox_mut(mailbox).expect("a mailbox the server has");
+        let date = Timestamp::from_second(1_790_000_000 + i64::from(mailbox.next_uid)).expect("a date");
+        let flags = flags.iter().map(|flag| (*flag).to_owned()).collect();
+        mailbox.add(Message { flags, modseq, date, source: source.as_bytes().to_vec() })
+    }
+
+    /// Makes `mailbox` list as well, marked with `attributes`.
+    pub(crate) fn add_mailbox(&self, name: &str, attributes: &[&str]) {
+        let mut state = self.lock();
+        let validity = 200 + state.mailboxes.len() as u32;
+        state.mailboxes.push(Mailbox {
+            name: name.to_owned(),
+            attributes: attributes.iter().map(|attribute| (*attribute).to_owned()).collect(),
+            validity,
+            next_uid: 1,
+            highest_modseq: 1,
+            messages: BTreeMap::new(),
+        });
+    }
+
+    /// Gives message `uid` of `mailbox` these flags, as another device does.
+    pub(crate) fn set_flags(&self, mailbox: &str, uid: u32, flags: &[&str]) {
+        let mut state = self.lock();
+        let modseq = state.next_modseq();
+        let mailbox = state.mailbox_mut(mailbox).expect("a mailbox the server has");
+        let message = mailbox.messages.get_mut(&uid).expect("a message the mailbox has");
+        message.flags = flags.iter().map(|flag| (*flag).to_owned()).collect();
+        message.modseq = modseq;
+        mailbox.highest_modseq = modseq;
+    }
+
+    /// Deletes message `uid` of `mailbox` for good, as another device does.
+    pub(crate) fn expunge(&self, mailbox: &str, uid: u32) {
+        let mut state = self.lock();
+        let modseq = state.next_modseq();
+        let mailbox = state.mailbox_mut(mailbox).expect("a mailbox the server has");
+        mailbox.messages.remove(&uid);
+        mailbox.highest_modseq = modseq;
+    }
+
+    /// Numbers `mailbox`'s messages afresh under a new UIDVALIDITY, as a server rebuilt does.
+    pub(crate) fn renumber(&self, mailbox: &str) {
+        let mut state = self.lock();
+        let mailbox = state.mailbox_mut(mailbox).expect("a mailbox the server has");
+        let messages: Vec<Message> = std::mem::take(&mut mailbox.messages).into_values().collect();
+        mailbox.validity += 1_000;
+        mailbox.next_uid = 1;
+        for message in messages {
+            mailbox.add(message);
+        }
+    }
+
+    /// The UIDs `mailbox` holds, ascending.
+    pub(crate) fn uids(&self, mailbox: &str) -> Vec<u32> {
+        self.lock().mailbox(mailbox).map(|mailbox| mailbox.messages.keys().copied().collect()).unwrap_or_default()
+    }
+
+    /// The flags of message `uid` of `mailbox`.
+    pub(crate) fn flags(&self, mailbox: &str, uid: u32) -> Vec<String> {
+        let state = self.lock();
+        let message = state.mailbox(mailbox).and_then(|mailbox| mailbox.messages.get(&uid));
+        message.map(|message| message.flags.clone()).unwrap_or_default()
+    }
+
+    /// What message `uid` of `mailbox` says, whole.
+    pub(crate) fn source(&self, mailbox: &str, uid: u32) -> Option<String> {
+        let state = self.lock();
+        let message = state.mailbox(mailbox)?.messages.get(&uid)?;
+        Some(String::from_utf8_lossy(&message.source).into_owned())
+    }
+
+    /// `mailbox`'s UIDVALIDITY.
+    pub(crate) fn validity(&self, mailbox: &str) -> u32 {
+        self.lock().mailbox(mailbox).map_or(0, |mailbox| mailbox.validity)
+    }
+
+    /// Every command sent since the last time they were taken, without tags.
+    pub(crate) fn take_commands(&self) -> Vec<String> {
+        std::mem::take(&mut self.lock().commands)
+    }
+
+    /// How many connections were made to it.
+    pub(crate) fn connections(&self) -> usize {
+        self.lock().connections
+    }
+
+    /// Hangs up on the next command, as a server that dropped an idle connection does.
+    pub(crate) fn hang_up(&self) {
+        self.lock().hang_up = true;
+    }
+
+    /// Takes `password` from now on.
+    pub(crate) fn change_password(&self, password: &str) {
+        self.lock().password = password.to_owned();
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl State {
+    fn next_modseq(&mut self) -> u64 {
+        self.modseq += 1;
+        self.modseq
+    }
+
+    fn offers(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|offered| offered.eq_ignore_ascii_case(capability))
+    }
+
+    fn mailbox(&self, name: &str) -> Option<&Mailbox> {
+        self.mailboxes.iter().find(|mailbox| mailbox.is(name))
+    }
+
+    fn mailbox_mut(&mut self, name: &str) -> Option<&mut Mailbox> {
+        self.mailboxes.iter_mut().find(|mailbox| mailbox.is(name))
+    }
+}
+
+impl Mailbox {
+    fn is(&self, name: &str) -> bool {
+        self.name == name || (self.name == "INBOX" && name.eq_ignore_ascii_case("INBOX"))
+    }
+
+    /// Files `message` under the next UID: the UID.
+    fn add(&mut self, message: Message) -> u32 {
+        let uid = self.next_uid;
+        self.next_uid += 1;
+        self.highest_modseq = self.highest_modseq.max(message.modseq);
+        self.messages.insert(uid, message);
+        uid
+    }
+}
+
+/// How a test session reaches a [`TestServer`]: a connection in memory, signed in as a real one
+/// is.
+pub(crate) struct TestDial {
+    server: TestServer,
+    credentials: Credentials,
+}
+
+impl Dial for TestDial {
+    type Connection = Connection;
+
+    fn dial(&mut self) -> Result<Client<Connection>, ServerError> {
+        self.server.lock().connections += 1;
+        let client = Client::greet(Connection::new(self.server.state.clone())).map_err(super::link::failure)?;
+        sign_in(client, USERNAME, &self.credentials)
+    }
+}
+
+/// The `n`th note from Ploy, as sent: plain text, with a Message-ID of its own.
+pub(crate) fn note(n: u32) -> String {
+    format!(
+        "From: Ploy <ploy@example.com>\r\nTo: Me <me@example.com>\r\nSubject: Note {n}\r\n\
+         Date: Tue, 1 Jan 2030 09:00:00 +0000\r\nMessage-ID: <note-{n}@example.com>\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\r\nWhat note {n} says.\r\n"
+    )
+}
+
+/// The mailbox the server calls `name`.
+pub(crate) fn mailbox(name: &str) -> RemoteMailboxId {
+    RemoteMailboxId::new(name)
+}
+
+/// The scope that reads the mailbox the server calls `name`.
+pub(crate) fn scope(name: &str) -> SyncScope {
+    SyncScope::Mailbox(mailbox(name))
+}
+
+/// The name of message `uid` of `mailbox`, numbered under `validity`.
+pub(crate) fn named(mailbox: &str, validity: u32, uid: u32) -> RemoteRef {
+    RemoteRef::new(format!("{mailbox}:{validity}:{uid}"))
+}
+
+/// What Ore keeps of one mailbox between syncs, as the store does: how far it was read, and each
+/// message it holds, by name.
+#[derive(Default)]
+pub(crate) struct Held {
+    pub(crate) state: SyncState,
+    pub(crate) messages: BTreeMap<RemoteRef, Header>,
+}
+
+impl Held {
+    /// One sync of `scope`, taken in: what it said.
+    pub(crate) fn sync(&mut self, session: &mut impl Session, scope: &SyncScope) -> Synced {
+        let synced = session.sync(scope, &self.state).expect("the server answers");
+        self.take(&synced.changes);
+        synced
+    }
+
+    /// Syncs `scope` until a pass ends: each change set it took.
+    pub(crate) fn sync_through(&mut self, session: &mut impl Session, scope: &SyncScope) -> Vec<ChangeSet> {
+        let mut taken = Vec::new();
+        loop {
+            let Synced { changes, more } = self.sync(session, scope);
+            taken.push(changes);
+            if !more {
+                return taken;
+            }
+        }
+    }
+
+    /// The subjects of the messages held, newest first.
+    pub(crate) fn subjects(&self) -> Vec<String> {
+        let mut headers: Vec<&Header> = self.messages.values().collect();
+        headers.sort_by_key(|header| std::cmp::Reverse(header.received));
+        headers.into_iter().map(|header| header.subject.clone()).collect()
+    }
+
+    fn take(&mut self, changes: &ChangeSet) {
+        if changes.reset {
+            *self = Self::default();
+        }
+        for header in &changes.upserts {
+            self.messages.insert(header.reference.clone(), header.clone());
+        }
+        for (reference, flags) in &changes.flags {
+            if let Some(header) = self.messages.get_mut(reference) {
+                header.flags = *flags;
+            }
+        }
+        for reference in &changes.vanished {
+            self.messages.remove(reference);
+        }
+        if let Some(cursor) = &changes.cursor {
+            self.state.progress.cursor = Some(cursor.clone());
+        }
+        self.state.progress.reached_end |= changes.reached_end;
+        self.state.known = self.messages.keys().cloned().collect();
+    }
+}

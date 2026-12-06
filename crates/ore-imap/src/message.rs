@@ -57,6 +57,23 @@ impl<S: Read + Write> Client<S> {
         Ok(searched)
     }
 
+    /// The UIDs of the messages whose header field `field` (`Message-ID`, Ore's own word) holds
+    /// `value`, which goes as a string, whatever it holds: it may come from anyone's mail.
+    pub fn uid_search_header(&mut self, field: &str, value: &str) -> Result<Searched, Error> {
+        let command = Command::new("UID SEARCH HEADER").string(field.as_bytes()).string(value.as_bytes());
+        let answer = self.run(&command)?;
+        let uids = answer
+            .data
+            .into_iter()
+            .filter_map(|item| match item {
+                Data::Search { numbers, .. } => Some(numbers),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        Ok(Searched { uids, highest_modseq: None })
+    }
+
     /// `items` (`(UID FLAGS)`, `(UID BODY.PEEK[])`) of each message `uids` names, those changed
     /// since `changed_since` only when given (CONDSTORE). Each message comes once, in the order
     /// the server first spoke of it; what the server said of other messages on the way is
