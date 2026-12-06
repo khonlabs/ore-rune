@@ -8,6 +8,7 @@ members = [
     "crates/ore-smtp",
     "crates/ore-mime",
     "crates/ore-net",
+    "crates/ore-oauth",
     "crates/ore-store",
     "crates/ore-sync",
     "crates/ore-ui",
@@ -35,6 +36,7 @@ ore-keychain = { path = "crates/ore-keychain" }
 ore-smtp = { path = "crates/ore-smtp" }
 ore-mime = { path = "crates/ore-mime" }
 ore-net = { path = "crates/ore-net" }
+ore-oauth = { path = "crates/ore-oauth" }
 ore-store = { path = "crates/ore-store" }
 ore-sync = { path = "crates/ore-sync" }
 ore-ui = { path = "crates/ore-ui" }
@@ -69,9 +71,13 @@ zbus-secret-service-keyring-store = { version = "1", default-features = false }
 # AppKit's Launch Services lookups, safe as bound here, the versions Rune itself uses.
 objc2-app-kit = { version = "0.3", default-features = false }
 objc2-foundation = { version = "0.3", default-features = false }
+percent-encoding = "2"
 rusqlite = { version = "0.43", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
 tempfile = "3"
 unicode-segmentation = "1"
 ureq = { version = "3", default-features = false }

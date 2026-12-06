@@ -113,8 +113,12 @@ ore-rune/
 │   │                       HTML → text, builder, mailto:, listing (header ของ list จาก header block + `Outline` +
 │   │                       ต้นของ text part ที่ server ให้ ก่อนอ่านทั้งฉบับ) — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น, จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls);
+│   │                       `Http`: request ไป API ของ service (method, header, body → status ใดก็ได้ + body);
 │   │                       `stream`: connection ไป mail server (TCP, TLS ตั้งแต่ byte แรกหรือหลัง STARTTLS, `HangUp`
 │   │                       จาก thread อื่น)
+│   ├── ore-oauth/          sign in ด้วย OAuth 2.0 สำหรับ native app: หน้า sign in ใน browser (`Authorization`, `Pkce`),
+│   │                       browser กลับมาที่เครื่องนี้ (`Loopback`), แลก token (`exchange` / `refresh` / `revoke`),
+│   │                       `AccessTokens` (access token ที่ request ของ account ใช้)
 │   ├── ore-smtp/           SMTP client บน connection ใดก็ได้: อ่าน reply, EHLO, STARTTLS, sign in (AUTH PLAIN/LOGIN),
 │   │                       ส่งทีละข้อความ (MAIL/RCPT/DATA)
 │   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body /
@@ -140,6 +144,7 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       ├─▶ crates/ore-store ─────────┤ ──▶ rusqlite (SQLite bundled)
       ├─▶ crates/ore-sync ──────────┘
       ├─▶ crates/ore-imap, ore-smtp ──▶ crates/ore-net
+      ├─▶ crates/ore-oauth ──▶ crates/ore-net, ore-core, serde_json, sha2
       ├─▶ crates/ore-keychain ──▶ keyring-core + store ของแต่ละ platform
       ├─▶ rune-notify (notifications ของระบบ; rev เดียวกับ rune)
       └─▶ crates/ore-net ──▶ ureq, rustls (platform verifier)
@@ -147,7 +152,7 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
 
 `ore-ui` ไม่รู้จัก `ore-core` (ไม่รู้เรื่องเมล): feature แปลงค่า domain เป็น string/flag ให้ widget เอง
 
-feature ไม่ depend `ore-imap`, `ore-keychain`, `ore-mime`, `ore-net`, `ore-smtp`, `ore-store` หรือ `ore-sync` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
+feature ไม่ depend `ore-imap`, `ore-keychain`, `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store` หรือ `ore-sync` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
 `Attachment`, `Document`) เป็น type ของ `ore-core` ส่วน `ore-mime` แปลง bytes ↔ type เหล่านั้นให้ชั้นที่คุยกับ disk
 และ network, และ app เป็นคนอ่าน `Body` เป็น `Document` ให้ reader
 
@@ -204,8 +209,9 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   - รูปจากเว็บ fetch เฉพาะข้อความที่ผู้ใช้อนุญาต ผ่าน `ore_net::Fetch` ที่ inject ได้ (test ไม่ออกเน็ต) ทีละไม่เกิน
     4 request (`Workers`, `app/workers.rs`); job ที่ยังรอของข้อความที่ปิดไปแล้วถูกทิ้ง
   - เก็บ Document + รูปของข้อความที่แสดงอยู่ และ 8 ข้อความล่าสุด; ที่เหลือปล่อย
-- **`ore-net`** — `Web` (ureq agent เดียว): HTTPS เท่านั้นรวม redirect (ไม่เกิน 5), cert ตรวจแบบเดียวกับ browser
-  ของ OS (platform verifier), timeout 30 s, รูปไม่เกิน 8 MB, ไม่ส่ง cookie หรือ referrer, user agent กลาง ๆ
+- **`ore-net`** — `Web` (ureq agent ของรูปกับของ API): HTTPS เท่านั้นรวม redirect (ไม่เกิน 5), cert ตรวจแบบเดียวกับ browser
+  ของ OS (platform verifier), ไม่ส่ง cookie หรือ referrer, user agent กลาง ๆ; รูป: timeout 30 s, ไม่เกิน 8 MB; API (`Http`):
+  status ใดก็ได้เป็นคำตอบ (body ของ 4xx บอกเหตุผล), timeout 5 นาที (เมลใหญ่บน connection ช้า), ไม่เกิน 96 MB
 
 ## Conversation (`reader/conversation`, `reader/card`)
 
@@ -707,6 +713,31 @@ KWallet) ผ่าน keyring-core กับ store ของแต่ละ plat
 - **app** — `Outside::own` ให้ `SystemKeychain` ตัวเดียวแก่ `Keys` และ `Providers` (`Outside::memory`: `MemoryKeychain`); ลบ account → `Keys::forget` บน
   worker `ore-keychain` ตามลำดับ, ลืมไม่ได้ → บอกผู้ใช้ ("The password for “…” is still kept: …"); ปิด Ore รอ (≤ 2 s) ให้ลืมที่
   ค้างอยู่. account ใหม่ได้ id สุ่มที่ไม่ซ้ำกับที่เคยมี รหัสผ่านที่ห้อยกับ id จึงไม่มีทางกลายเป็นของ account อื่น
+
+## Sign in ผ่านเว็บ (`ore-oauth`)
+
+account ของ Google (และต่อไป Microsoft) sign in บนหน้าของ service เองใน browser ของผู้ใช้ตาม OAuth 2.0 สำหรับ native app
+(RFC 8252): Ore ไม่เคยเห็นรหัสผ่าน, refresh token คือ secret ของ account ใน keychain (ดูรหัสผ่าน)
+
+- **`Client`** — endpoint ของ service (`authorize`, `token`, `revoke`), client id ของ Ore, scope; `secret` เฉพาะที่ service
+  ขอ (desktop client ของ Google: ทุกสำเนาของ Ore มีมัน จึงไม่ใช่ความลับ — สิ่งที่พิสูจน์ว่า Ore ตัวที่ขอคือตัวที่แลกคือ PKCE)
+- **`Authorization`** — หน้า sign in: `client_id`, `redirect_uri`, `response_type=code`, scope, `code_challenge` (S256 ของ `Pkce`
+  verifier 32 byte สุ่ม), `state` (32 byte สุ่ม), `login_hint` เมื่อรู้ address; `code(query)`: `error=access_denied` →
+  `Declined`, error อื่น → `Refused(เหตุผล)`, state ไม่ตรง → `Mismatched`, ไม่มี code → `Refused`
+- **`Loopback`** — `127.0.0.1:<port ที่ระบบเลือก>` ฟังเฉพาะขณะ sign in รอ (redirect `http://127.0.0.1:<port>`); request แรกที่
+  `/?…` คือคำตอบ: ตอบหน้า "You’re signed in / Ore wasn’t signed in — close this tab" (ไม่แสดง code กลับ, `no-store`,
+  `no-referrer`) แล้วคืน query; อย่างอื่น (favicon) 404; connection ที่ browser เปิดไว้ก่อนแต่ไม่ถามอะไรถูกปิดหลัง 1 s;
+  `Stopper::stop` จาก thread อื่น (ปุ่ม Cancel) → `Stopped`
+- **`exchange` / `refresh` / `revoke`** — form POST ไป token server (escape ทุกอย่างนอก unreserved ของ RFC 3986 ให้ `+ / =`
+  ใน token รอด); `Tokens { access, expires (expires_in หรือ 1 ชม.), refresh, identity }`; `Identity` (email, name) อ่านจาก
+  ID token ที่มาจาก token server ตรง ๆ บน TLS (OpenID Connect Core §3.1.3.7) ไม่ตรวจ signature และไม่ใช้ให้สิทธิ์อะไร;
+  ปฏิเสธ → `ServerError`: `invalid_grant` / `interaction_required` / `consent_required` / `login_required` / 401 →
+  `SignInRefused` (ต้อง sign in ใหม่), 429 → `RateLimited`, 5xx / `temporarily_unavailable` / ไม่มีคำตอบ → `Unavailable`,
+  อื่น ๆ (`invalid_client`) → `Refused`; `revoke` ส่ง token ใน body (ไม่อยู่ใน address/log), 400 = จบไปแล้ว
+- **`AccessTokens`** — ถือ access token ไว้จนเหลือ 1 นาที แล้วแลกใหม่ด้วย refresh token ที่อ่านจาก `Keep` (keychain) ตอนนั้น;
+  `Mutex`: ทุก thread ของ account (worker, การส่ง) รอการแลกครั้งเดียวกัน; `rejected(token)` (service ตอบ 401) → ไม่แจก
+  อีก; refresh token ที่ถูกปฏิเสธถาวรจำไว้คู่กับตัวมัน: ทุก request fail ทันทีโดยไม่ถามซ้ำจนมีตัวใหม่ใน keychain (sign in
+  ใหม่); service ที่ให้ refresh token ใหม่ (Microsoft) → `Keep::replace`; นาฬิกา inject (`Clock`) — ทุกการอ่านเวลาผ่าน Rune
 
 ## Session IMAP (`ore_sync::imap`)
 
@@ -1284,7 +1315,7 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 
 1. Rune pin แค่ใน root `Cargo.toml`, rev เดียวกันทุกบรรทัด (รวม `[patch.crates-io]`)
 2. `crates/` ห้าม depend `features/` หรือ `apps/`; feature ห้าม depend feature อื่น, `apps/`, `ore-imap`, `ore-keychain`,
-   `ore-mime`, `ore-net`, `ore-smtp`, `ore-store` หรือ `ore-sync`
+   `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store` หรือ `ore-sync`
 3. feature crate ชื่อ `ore-feature-<folder>`
 4. ทุก crate ของ Ore มี `#![forbid(unsafe_code)]` (FFI ในอนาคตแยกเป็น leaf module ที่ allow เฉพาะจุด)
 5. ไฟล์ `.rs` ไม่เกิน 800 บรรทัด (test อยู่ใน `tests.rs` ข้าง ๆ)

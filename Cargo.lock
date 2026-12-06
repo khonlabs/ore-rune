@@ -2964,6 +2964,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ore-oauth"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.3",
+ "jiff",
+ "ore-core",
+ "ore-net",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "ore-smtp"
 version = "0.1.0"
 dependencies = [

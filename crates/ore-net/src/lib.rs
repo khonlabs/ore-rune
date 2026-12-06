@@ -1,16 +1,21 @@
 //! Ore's connections: its requests to the web and its connections to mail servers ([`stream`]).
 //!
-//! The web gives, for now, the pictures a message shows from the web, fetched once the person
-//! allows it.
+//! The web gives the pictures a message shows from the web, fetched once the person allows it
+//! ([`Fetch`]), and answers the web services an account is kept on: their APIs and their sign-in
+//! servers ([`Http`]).
 //!
 //! A request goes only to an `https:` address, its redirects included, and the server's
-//! certificate is checked the way the system checks a browser's. A request gives up after
-//! [`TIMEOUT`] and reads at most [`MAX_PICTURE`] bytes. It tells the server as little as it can:
-//! no cookies, no referrer, and the most common user agent rather than Ore and its version.
+//! certificate is checked the way the system checks a browser's. A picture is given up after
+//! [`TIMEOUT`] and read up to [`MAX_PICTURE`] bytes; an API's answer, which can carry a whole
+//! message, after [`API_TIMEOUT`] and up to [`MAX_ANSWER`]. A request tells the server as little as
+//! it can: no cookies, no referrer, and the most common user agent rather than Ore and its version.
 
 #![forbid(unsafe_code)]
 
+mod http;
 pub mod stream;
+
+pub use http::{API_TIMEOUT, Http, MAX_ANSWER, Method, Request, Response};
 
 use std::fmt;
 use std::time::Duration;
@@ -43,24 +48,28 @@ pub trait Fetch: Send + Sync {
     fn picture(&self, url: &str) -> Result<Vec<u8>, FetchError>;
 }
 
-/// The web, through one agent that keeps and reuses its connections. Making one does no work: it
-/// reads the system's certificates when it first makes a request.
+/// The web, through agents that keep and reuse their connections: one for pictures, one for APIs.
+/// Making one does no work: it reads the system's certificates when it first makes a request.
 pub struct Web {
     agent: Agent,
+    api: Agent,
 }
 
 impl Web {
     pub fn new() -> Self {
         let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build();
-        let config = Agent::config_builder()
-            .https_only(true)
-            .tls_config(tls)
-            .timeout_global(Some(TIMEOUT))
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .max_redirects(MAX_REDIRECTS)
-            .user_agent(USER_AGENT)
-            .build();
-        Self { agent: config.new_agent() }
+        let base = || {
+            Agent::config_builder()
+                .https_only(true)
+                .tls_config(tls.clone())
+                .timeout_connect(Some(CONNECT_TIMEOUT))
+                .max_redirects(MAX_REDIRECTS)
+                .user_agent(USER_AGENT)
+        };
+        let pictures = base().timeout_global(Some(TIMEOUT)).build();
+        // An API's refusal is an answer to read, not a failure: its body says why.
+        let api = base().timeout_global(Some(API_TIMEOUT)).http_status_as_error(false).build();
+        Self { agent: pictures.new_agent(), api: api.new_agent() }
     }
 }
 
@@ -94,7 +103,7 @@ pub enum FetchError {
     NotSecure,
     /// The server answered with this status instead.
     Status(u16),
-    /// More than [`MAX_PICTURE`] bytes.
+    /// More than [`MAX_PICTURE`] bytes of a picture, or [`MAX_ANSWER`] of an API's answer.
     TooLarge,
     /// No answer: no connection, a broken or untrusted one, or too slow. Says why, for a log.
     Unreachable(String),
@@ -116,7 +125,7 @@ impl fmt::Display for FetchError {
         match self {
             Self::NotSecure => f.write_str("not a secure (https) address"),
             Self::Status(status) => write!(f, "the server answered {status}"),
-            Self::TooLarge => write!(f, "larger than {} MB", MAX_PICTURE / (1024 * 1024)),
+            Self::TooLarge => f.write_str("larger than Ore reads from the web"),
             Self::Unreachable(why) => write!(f, "couldn't reach the server: {why}"),
         }
     }

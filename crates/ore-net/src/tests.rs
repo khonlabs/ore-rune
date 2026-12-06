@@ -35,5 +35,5 @@ fn a_refusal_says_what_the_server_answered() {
     assert_eq!(FetchError::from(ureq::Error::StatusCode(404)), FetchError::Status(404));
     assert_eq!(FetchError::from(ureq::Error::BodyExceedsLimit(MAX_PICTURE)), FetchError::TooLarge);
     assert_eq!(FetchError::Status(404).to_string(), "the server answered 404");
-    assert_eq!(FetchError::TooLarge.to_string(), "larger than 8 MB");
+    assert_eq!(FetchError::TooLarge.to_string(), "larger than Ore reads from the web");
 }
