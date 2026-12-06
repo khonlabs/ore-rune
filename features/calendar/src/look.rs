@@ -50,6 +50,9 @@ pub(crate) struct Look {
     /// It has ended.
     pub past: bool,
     pub picked: bool,
+    /// The person may read what it says besides when it is: its calendar shows them more than free
+    /// and busy times.
+    pub readable: bool,
     /// What its title says: its own, "(No title)", or "Busy" where only free and busy times can
     /// be seen.
     pub title: String,
@@ -69,8 +72,8 @@ impl Look {
     ) -> Self {
         let event = &occurrence.event;
         let calendar = store.calendar(event.calendar);
-        let details_hidden = calendar.is_none_or(|calendar| calendar.access < AccessRole::Reader);
-        let title = if details_hidden {
+        let readable = calendar.is_some_and(|calendar| calendar.access >= AccessRole::Reader);
+        let title = if !readable {
             "Busy".to_owned()
         } else if event.title.trim().is_empty() {
             "(No title)".to_owned()
@@ -82,6 +85,7 @@ impl Look {
             answer: Answer::of(event),
             past: occurrence.time.window(zone).end <= now,
             picked,
+            readable,
             title,
             symbol: symbol(&event.kind),
         }

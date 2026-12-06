@@ -1,8 +1,12 @@
 use jiff::civil::{Date, Weekday, date};
 use jiff::tz::TimeZone;
 
-use super::{CUSTOM, describe, list, ordinal, weekday_list};
+use super::{CUSTOM, describe, list, ordinal, repeats, weekday_list};
 use crate::Rule;
+use crate::calendar::CalendarId;
+use crate::event::{Event, Series};
+use crate::recurrence::Recurrence;
+use crate::time::{EventTime, InstanceStart};
 
 /// 7 December 2026 is a Monday.
 const MONDAY: Date = date(2026, 12, 7);
@@ -61,4 +65,21 @@ fn ordinals_and_lists_read_as_people_write_them() {
     assert_eq!(list(&["Nok"]), "Nok");
     assert_eq!(list(&["Nok", "Ploy"]), "Nok and Ploy");
     assert_eq!(weekday_list(vec![Weekday::Sunday, Weekday::Monday, Weekday::Sunday]), "Monday and Sunday");
+}
+
+#[test]
+fn an_event_says_how_it_repeats_or_that_it_is_part_of_a_series() {
+    let zone = TimeZone::get("Asia/Bangkok").unwrap();
+    // 09:00 in Bangkok on Monday 7 December 2026.
+    let start: jiff::Timestamp = "2026-12-07T02:00:00Z".parse().unwrap();
+    let time = EventTime::timed(start, start + jiff::SignedDuration::from_hours(1), Some("Asia/Bangkok"));
+    let mut event = Event::new(CalendarId(1), "standup", time);
+    assert_eq!(repeats(&event, &zone), None, "a single event");
+    let weekly = Recurrence { lines: vec!["RRULE:FREQ=WEEKLY;COUNT=4".to_owned()] };
+    event.series = Series::Recurring(weekly);
+    assert_eq!(repeats(&event, &zone).as_deref(), Some("Weekly on Monday, 4 times"));
+    event.series = Series::Recurring(Recurrence { lines: vec!["RDATE:20261209T020000Z".to_owned()] });
+    assert_eq!(repeats(&event, &zone).as_deref(), Some("Repeats"), "dates alone");
+    event.series = Series::Instance { series: "standup".to_owned(), start: InstanceStart::At(start) };
+    assert_eq!(repeats(&event, &zone).as_deref(), Some("Part of a series"));
 }

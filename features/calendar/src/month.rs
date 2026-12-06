@@ -16,6 +16,7 @@ use rune::{El, Tx, col, el, row, text};
 
 use crate::chips::{self, BAR, Continues, LANE, across};
 use crate::day::{DAY_NUMBER, month_day_number};
+use crate::details::Hang;
 use crate::drawn::Drawn;
 use crate::header::show;
 use crate::look::Look;
@@ -121,12 +122,15 @@ fn week_row<H: CalendarHost>(host: &H, drawn: &Drawn, week: &[Date], shape: Week
         let continues = Continues { before: bar.continues_before, after: bar.continues_after };
         let chip = chips::bar::<H>(occurrence, &look(occurrence), continues, half.zone(), scheme);
         let columns = [bar.first, bar.last + 1 - bar.first, week.len()];
-        area = area.child(across(when::event_key_on(&bar.id, week[bar.first]), columns, top(bar.row), chip));
+        let key = when::event_key_on(&bar.id, week[bar.first]);
+        half.hang_details(&bar.id, &key, Hang::Under);
+        area = area.child(across(key, columns, top(bar.row), chip));
     }
     for line in &layout.chips {
         let Some(occurrence) = by_id.get(&line.id) else { continue };
         let chip = chips::line::<H>(occurrence, &look(occurrence), half.zone(), scheme);
         let key = when::event_key_on(&line.id, week[line.column]);
+        half.hang_details(&line.id, &key, Hang::Beside);
         area = area.child(across(key, [line.column, 1, week.len()], top(line.row), chip));
     }
     for (&column, &hidden) in &layout.hidden {

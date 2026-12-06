@@ -14,6 +14,7 @@ pub mod ical;
 pub mod intent;
 pub mod invitation;
 pub mod layout;
+pub mod notes;
 pub mod occurrence;
 pub mod permissions;
 pub mod recurrence;

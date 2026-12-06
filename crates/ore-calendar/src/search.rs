@@ -25,10 +25,9 @@ use ore_core::search::{Field, Folded, Needle, SearchQuery, Searchable, Term};
 use crate::calendar::CalendarId;
 use crate::event::{Event, Series, Status};
 use crate::layout::days_of;
+use crate::notes;
 use crate::occurrence::{self, Occurrence};
 use crate::time::{InstanceStart, Window};
-
-mod plain;
 
 #[cfg(test)]
 mod tests;
@@ -233,7 +232,7 @@ impl Indexed {
         match part {
             Part::Title => Cow::Borrowed(&event.title),
             Part::Place => Cow::Borrowed(&event.location),
-            Part::Details => Cow::Owned(plain::text(&event.details)),
+            Part::Details => Cow::Owned(notes::words(&event.details)),
             Part::Organizer => Cow::Owned(event.organizer.as_ref().map_or_else(String::new, |organizer| {
                 person(organizer.name.as_deref(), organizer.email.as_deref().unwrap_or_default())
             })),

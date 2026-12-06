@@ -10,6 +10,7 @@ use ore_ui::{Scheme, space};
 use rune::{El, ScrollSpec, Shadow, col, row, text};
 
 use crate::day::day_number;
+use crate::details::Hang;
 use crate::drawn::Drawn;
 use crate::header::show;
 use crate::look::Look;
@@ -73,9 +74,11 @@ fn day_events<H: CalendarHost>(host: &H, day: Date, events: &[&Occurrence], sche
     for occurrence in events {
         let id = occurrence.id();
         let look = Look::new(occurrence, host.calendars(), zone, half.now(), browsing.picked() == Some(&id), k.dark);
+        let key = format!("schedule-{}", when::event_key_on(&id, day));
+        half.hang_details(&id, &key, Hang::Under);
         let listed = listing::event(occurrence, &look, day, zone, scheme)
-            .key(format!("schedule-{}", when::event_key_on(&id, day)))
-            .on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().pick(Some(id.clone())));
+            .key(key)
+            .on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().open(id.clone()));
         section = section.child(row().w_full().px(space::SM).child(listed.max_w(MEASURE)));
     }
     section

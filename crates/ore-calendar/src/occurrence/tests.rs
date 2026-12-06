@@ -60,6 +60,9 @@ fn a_changed_instance_takes_the_place_of_the_one_its_series_would_make() {
     assert_eq!(titles(&found), ["Standup", "Standup, later", "Standup"]);
     assert_eq!(found[1].id(), EventId { calendar: WORK, event: "s".to_owned(), instance: Some(tuesday) });
     assert_eq!(found[1].id().instance, Some(tuesday), "the moved one is still Tuesday's");
+    assert!(found[1].is(&found[1].id()), "an occurrence is the event its id names");
+    assert!(!found[1].is(&found[0].id()), "and not another instance of its series");
+    assert!(!found[1].is(&EventId { calendar: WORK, event: "s".to_owned(), instance: None }), "nor the series");
     assert_eq!(found[2].time.instance_start(), InstanceStart::At(at("2026-12-10T09:00:00Z")));
 }
 

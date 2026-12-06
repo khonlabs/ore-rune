@@ -24,14 +24,16 @@ fn the_week_heads_a_column_for_each_day_and_says_where_the_person_works() {
 #[test]
 fn timed_events_sit_in_the_hours_and_all_day_ones_in_the_lane_above() {
     let rt = window(host(Kind::Week));
-    let standup = element(&rt, &when::event_key(&event(OWN, "Standup")));
+    let standup = element(&rt, &when::event_key_on(&event(OWN, "Standup"), date(2026, 12, 8)));
     let offsite = element(&rt, &when::event_key(&event(TEAM, "Offsite")));
     let lane = element(&rt, "all-day");
     assert!(offsite.rect[1] >= lane.rect[1] && offsite.rect[1] < lane.rect[1] + lane.rect[3], "in the lane");
     let tuesday = element(&rt, "day-2026-12-08").rect;
     assert!(standup.rect[0] >= tuesday[0] && standup.rect[0] < tuesday[0] + tuesday[2], "under Tuesday");
-    let late = when::event_key(&event(OWN, "Late call"));
-    assert_eq!(rt.elements().iter().filter(|shown| shown.key.as_deref() == Some(late.as_str())).count(), 2);
+    let late = event(OWN, "Late call");
+    let (friday, saturday) =
+        (when::event_key_on(&late, date(2026, 12, 11)), when::event_key_on(&late, date(2026, 12, 12)));
+    assert!(shown(&rt, &friday) && shown(&rt, &saturday), "past midnight, on both days, keyed by each");
 }
 
 #[test]
@@ -55,19 +57,21 @@ fn a_press_on_a_day_shows_it_alone_and_keeps_the_view() {
 }
 
 #[test]
-fn a_press_on_an_event_picks_it() {
+fn a_press_on_an_event_picks_it_and_opens_its_details() {
     let mut rt = window(host(Kind::Week));
     let offsite = event(TEAM, "Offsite");
     click(&mut rt, &when::event_key(&offsite));
-    assert_eq!(rt.state.half.browsing().picked(), Some(&offsite));
+    assert_eq!(rt.state.half.browsing().details(), Some(&offsite));
     let standup = event(OWN, "Standup");
-    click(&mut rt, &when::event_key(&standup));
-    assert_eq!(rt.state.half.browsing().picked(), Some(&standup));
+    click(&mut rt, &when::event_key_on(&standup, date(2026, 12, 8)));
+    assert_eq!(rt.state.half.browsing().details(), Some(&standup));
+    click(&mut rt, "hours-2026-12-10");
+    assert_eq!(rt.state.half.browsing().picked(), None, "an empty hour lets go of it");
 }
 
 #[test]
 fn declined_invitations_show_only_while_the_person_keeps_them() {
-    let review = when::event_key(&event(OWN, "Design review"));
+    let review = when::event_key_on(&event(OWN, "Design review"), date(2026, 12, 9));
     let rt = window(host(Kind::Week));
     assert!(shown(&rt, &review));
     let mut hiding = host(Kind::Week);

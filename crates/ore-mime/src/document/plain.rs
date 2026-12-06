@@ -1,10 +1,9 @@
 //! Plain text as a [`Document`]: paragraphs between its blank lines, its lines kept as written,
 //! its `>` lines as quotes inside one another, and its web addresses as links.
 
-use ore_core::document::{Block, Document, Href, LinkSpan, Text};
+use ore_core::document::{Block, Document, Href, LinkSpan, Text, web_addresses};
 
 use super::MAX_NESTING;
-use crate::linkify;
 
 pub(crate) fn document(text: &str) -> Document {
     // The blocks of the document and of each quote open in it, outermost first.
@@ -53,7 +52,7 @@ fn add_paragraph(levels: &mut [Vec<Block>], lines: &mut Vec<&str>) {
     }
     let content = lines.join("\n");
     lines.clear();
-    let links = linkify::links(&content)
+    let links = web_addresses(&content)
         .filter_map(|range| Some(LinkSpan { href: Href::parse(&content[range.clone()])?, range }))
         .collect();
     if let Some(level) = levels.last_mut() {

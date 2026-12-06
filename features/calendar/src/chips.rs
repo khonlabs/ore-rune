@@ -1,6 +1,6 @@
 //! Events as the views draw them: a block in the day and week grids, as tall as the event is long,
 //! a bar across the days of an all-day event, and a line in a month's day for the rest. A press
-//! picks the event.
+//! picks the event and opens its details.
 
 use jiff::tz::TimeZone;
 use ore_calendar::occurrence::Occurrence;
@@ -38,21 +38,29 @@ pub(crate) fn detail_style(kit: &Kit) -> TextStyle {
     kit.ty.small.lh(14.0)
 }
 
-/// An event in the day and week grids, `width` by `height` points: its title, its time and its
-/// place, as far as the block has room for them.
+/// An event in the day and week grids, `width` by `height` points, keyed `key`: its title, its
+/// time and its place, as far as the block has room for them. Its first line is keyed
+/// [`title_key`].
 pub(crate) fn block<H: CalendarHost>(
     occurrence: &Occurrence,
     look: &Look,
     [width, height]: [f32; 2],
     zone: &TimeZone,
     scheme: &Scheme,
+    key: &str,
 ) -> El {
     let kit = &scheme.kit;
     let edge = if look.has_edge() { EDGE } else { 0.0 };
     let room = [width - edge - 2.0 * space::XS, height - 2.0 * GAP];
-    let content = block_text(occurrence, look, room, zone, kit);
-    let mut shape =
-        row().w_full().h_full().radius(RADIUS).clip_rounded(RADIUS).label(label(occurrence, look, zone)).role("button");
+    let content = block_text(occurrence, look, room, zone, kit, title_key(key));
+    let mut shape = row()
+        .key(key)
+        .w_full()
+        .h_full()
+        .radius(RADIUS)
+        .clip_rounded(RADIUS)
+        .label(label(occurrence, look, zone))
+        .role("button");
     if edge > 0.0 {
         shape = shape.child(el().w(edge).h_full().fill(look.tint));
     }
@@ -60,29 +68,42 @@ pub(crate) fn block<H: CalendarHost>(
     picks::<H>(look.paint(shape, kit.c.bg_base), occurrence, look)
 }
 
+/// The key of the first line of the block keyed `key`: its title, or its title and start.
+pub(crate) fn title_key(key: &str) -> String {
+    format!("{key}-title")
+}
+
 /// The most of an event's words that fit `[width, height]`: the whole title, its time and its
-/// place; a shorter title with them; title and time; or one line.
-fn block_text(occurrence: &Occurrence, look: &Look, [width, height]: [f32; 2], zone: &TimeZone, kit: &Kit) -> El {
+/// place; a shorter title with them; title and time; or one line. The first line is keyed
+/// `first_key`.
+fn block_text(
+    occurrence: &Occurrence,
+    look: &Look,
+    [width, height]: [f32; 2],
+    zone: &TimeZone,
+    kit: &Kit,
+    first_key: String,
+) -> El {
     let (title, detail) = (title_style(kit), detail_style(kit));
     let narrow = width < NARROW;
     let ink = look.ink(kit);
     let muted = kit.c.text_muted;
     if height < title.line_height + detail.line_height {
         // One line: the title, and its start beside it where there's room for both.
-        let mut line = row().w_full().gap(space::XS).child(title_text(look, title, ink, 1).shrink());
+        let mut line = row().key(first_key).w_full().gap(space::XS).child(title_text(look, title, ink, 1).shrink());
         if width >= TIME_BESIDE_TITLE {
             let start = occurrence.time.window(zone).start;
             line = line.child(text(when::time(start, zone)).font(detail).color(muted).truncate());
         }
         return line;
     }
-    let location = occurrence.event.location.trim();
+    let location = if look.readable { occurrence.event.location.trim() } else { "" };
     let details = if location.is_empty() { 1.0 } else { 2.0 };
     let title_lines = ((height - details * detail.line_height) / title.line_height).floor().clamp(1.0, 3.0);
     let title_lines = if narrow { 1 } else { title_lines as usize };
     let mut lines = col()
         .w_full()
-        .child(title_text(look, title, ink, title_lines))
+        .child(title_text(look, title, ink, title_lines).key(first_key))
         .child(text(when::range(&occurrence.time, zone)).font(detail).color(muted).truncate());
     if !location.is_empty() {
         lines = lines.child(text(location.to_owned()).font(detail).color(muted).wrap().max_lines(2));
@@ -211,9 +232,8 @@ pub(crate) fn label(occurrence: &Occurrence, look: &Look, zone: &TimeZone) -> St
     parts.join(", ")
 }
 
-/// `chip`, picking its event when pressed.
+/// `chip`, picking its event and opening its details when pressed.
 fn picks<H: CalendarHost>(chip: El, occurrence: &Occurrence, look: &Look) -> El {
     let id = occurrence.id();
-    chip.checked(look.picked)
-        .on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().pick(Some(id.clone())))
+    chip.checked(look.picked).on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().open(id.clone()))
 }

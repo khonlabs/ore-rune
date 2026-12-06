@@ -20,7 +20,9 @@ fn found(id: &EventId) -> String {
 pub(super) fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(host.dark);
     let toolbar = row().child(navigation(host, scheme)).child(field(host, scheme));
-    col().w_full().h_full().child(toolbar).child(crate::view(host, scheme))
+    let mut layer = Vec::new();
+    let page = crate::view(host, scheme, &mut layer);
+    rune_kit::root(col().w_full().h_full().child(toolbar).child(page), layer)
 }
 
 pub(super) fn window(host: Host) -> Runtime<Host> {

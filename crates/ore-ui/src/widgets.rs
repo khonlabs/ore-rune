@@ -2,8 +2,8 @@
 
 use std::ops::Range;
 
-use rune::{Align, Color, El, Image, Span, SurfaceFit, col, el, text};
-use rune_kit::{DialogMetrics, Kit};
+use rune::{Align, Color, El, Image, Span, SurfaceFit, Tx, col, el, rich, row, text};
+use rune_kit::{Button, ButtonVariant, Dialog, DialogMetrics, Kit};
 
 use crate::{Scheme, space};
 
@@ -98,4 +98,60 @@ pub fn dialog_body(k: &Kit, content: El) -> El {
 /// up with them.
 pub fn dialog_inset(k: &Kit) -> f32 {
     k.metrics.dialog.unwrap_or_else(|| DialogMetrics::kit(k)).padding
+}
+
+/// Asks whether to open a link that could mislead, saying why (`reasons`, a sentence each) over
+/// where it really goes: `address`, its host (`host`, a range of it) in full ink and bold as an
+/// address bar sets it apart, the rest muted. Staying is the default, as in a browser's warning:
+/// Cancel is the emphasised button, at the end where a dialog's default goes; Return presses it,
+/// as does Space, as it holds the focus; Escape closes the dialog. Only a deliberate press opens
+/// the link. Keyed `{key}-check`, its address `{key}-address` and its buttons `{key}-open` and
+/// `{key}-cancel`.
+pub struct LinkCheckDialog<'a> {
+    pub key: &'a str,
+    pub address: &'a str,
+    pub host: Option<Range<usize>>,
+    pub reasons: Vec<String>,
+}
+
+impl LinkCheckDialog<'_> {
+    /// Lays the dialog over the window in `layer`: `open` opens the link, `cancel` closes the
+    /// dialog.
+    pub fn build<S: 'static>(
+        self,
+        k: &Kit,
+        open: impl Fn(&mut S, &mut Tx) + 'static,
+        cancel: impl Fn(&mut S) + Clone + 'static,
+        layer: &mut Vec<El>,
+    ) {
+        let key = self.key;
+        let reasons = self.reasons.into_iter().map(|reason| text(reason).font(k.ty.ui).color(k.c.text_base).wrap());
+        let host = self.host.map(|range| Span::new(range.start, range.end).bold().color(k.c.text_base));
+        let address = rich(self.address.to_owned(), host.into_iter().collect())
+            .key(format!("{key}-address"))
+            .font(k.ty.mono)
+            .color(k.c.text_muted)
+            .wrap_anywhere()
+            .selectable(true);
+        let dismiss = cancel.clone();
+        let footer = row()
+            .gap(space::SM)
+            .child(Button::new("Open Link").on_press_tx(open).build(k).key(format!("{key}-open")))
+            .child(
+                Button::new("Cancel")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(dismiss)
+                    .build(k)
+                    .key(format!("{key}-cancel"))
+                    .default_button()
+                    .autofocus(),
+            );
+        Dialog::new(format!("{key}-check"), "Open this link?")
+            .child(dialog_body(k, col().gap(space::SM).children(reasons).child(address)))
+            .footer(footer)
+            .fit()
+            .open(true)
+            .on_close(cancel)
+            .build(k, layer);
+    }
 }

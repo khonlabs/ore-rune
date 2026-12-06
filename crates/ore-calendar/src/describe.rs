@@ -5,7 +5,9 @@
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
 
+use crate::event::{Event, Series};
 use crate::rule::{Ends, Frequency, NthWeekday, Rule, Until};
+use crate::time::EventTime;
 
 /// What a rule that no sentence below says is called.
 pub const CUSTOM: &str = "Custom";
@@ -30,6 +32,24 @@ pub fn describe(rule: &Rule, start: Date, zone: &TimeZone) -> String {
             format!("{pattern}, until {}", long_date(day))
         }
     }
+}
+
+/// How `event` repeats, in words, for its details: its rule's sentence for a series counting in
+/// `zone` (its own, else its calendar's), "Repeats" for one whose rules no sentence says, and "Part
+/// of a series" for an instance changed on its own; None for a single event.
+pub fn repeats(event: &Event, zone: &TimeZone) -> Option<String> {
+    let recurrence = match &event.series {
+        Series::Single => return None,
+        Series::Instance { .. } => return Some("Part of a series".to_owned()),
+        Series::Recurring(recurrence) => recurrence,
+    };
+    let parsed = recurrence.parsed(event.time.is_all_day(), zone);
+    let Some(rule) = parsed.rules.first() else { return Some("Repeats".to_owned()) };
+    let start = match event.time {
+        EventTime::AllDay { start, .. } => start,
+        EventTime::Timed { start, .. } => zone.to_datetime(start).date(),
+    };
+    Some(describe(rule, start, zone))
 }
 
 /// The sentence for how a rule repeats; None for one that takes more than one.

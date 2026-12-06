@@ -155,6 +155,44 @@ pub enum LinkRisk {
     MismatchedText(String),
 }
 
+impl std::fmt::Display for LinkRisk {
+    /// Why the link deserves a second look, in a sentence: where it really goes is shown under it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Credentials(user) => write!(f, "“{user}” is only a user name here, not where the link goes."),
+            Self::InternationalizedHost => f.write_str("Its site's name has letters that can pass for another's."),
+            Self::IpAddress => f.write_str("It goes to a bare network address rather than a named site."),
+            Self::MismatchedText(shown) => write!(f, "The link reads “{shown}” but goes to another site."),
+        }
+    }
+}
+
+/// A link the person pressed, held because something about it could mislead them, until they say
+/// whether to open it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkCheck {
+    href: Href,
+    risks: Vec<LinkRisk>,
+}
+
+impl LinkCheck {
+    /// `href`, pressed where each link to it reads as one of `shown`, to check before it opens;
+    /// `None` when nothing about it could mislead, and it opens at once.
+    pub fn of<'t>(href: &Href, shown: impl IntoIterator<Item = &'t str>) -> Option<Self> {
+        let risks = href.risks(shown);
+        (!risks.is_empty()).then(|| Self { href: href.clone(), risks })
+    }
+
+    pub fn href(&self) -> &Href {
+        &self.href
+    }
+
+    /// Why the link deserves a second look, a sentence for each risk.
+    pub fn reasons(&self) -> Vec<String> {
+        self.risks.iter().map(LinkRisk::to_string).collect()
+    }
+}
+
 /// Letters beyond ASCII, escapes a browser would decode into them, or punycode labels.
 fn is_internationalized(host: &str) -> bool {
     !host.is_ascii() || host.contains('%') || host.split('.').any(|label| label.starts_with("xn--"))

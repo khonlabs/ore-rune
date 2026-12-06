@@ -35,7 +35,7 @@ mod triage;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-use ore_core::document::{Href, RemoteContent, SourceId};
+use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
 use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
 use ore_ui::keys::{Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
@@ -48,7 +48,6 @@ use menu::MessagesMenu;
 pub use answer::answer;
 pub use conversation::expand_all;
 pub use files::ask_before_opening;
-pub use links::LinkCheck;
 pub use menu::open_menu;
 pub use offers::{Act, act, offers};
 pub use triage::{Command, ask, run};

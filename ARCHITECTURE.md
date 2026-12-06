@@ -94,8 +94,8 @@ ore-rune/
 │   │                       วันของหน้า, ก้าว, ช่วงที่อ่าน = หน้า ±1, ชื่อหัว), `Browsing` (view, วันที่ไป, event ที่เลือก, วันที่
 │   │                       list ข้าง ๆ), ช่องค้นใน toolbar + ผลแทนหน้า (`Search`), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
 │   │                       วันหยุดสุดสัปดาห์, เลขสัปดาห์, ชั่วโมงทำงาน, zone ที่สอง, คำเชิญที่ปฏิเสธ, ความสูงของชั่วโมง),
-│   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน), ตารางคีย์ (`keys`) และ
-│   │                       Go to Date… (`go_to`) — ดูหัวข้อปฏิทินในหน้าต่าง
+│   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน), รายละเอียดของ event
+│   │                       (`details`), ตารางคีย์ (`keys`) และ Go to Date… (`go_to`) — ดูหัวข้อปฏิทินในหน้าต่าง
 │   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Gmail / Other Mail Server), Password
 │   │                       Required และ Sign In Required (state machine `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน
 │   │                       browser), หน้า welcome ก่อนมี account, ปุ่ม Add Account
@@ -104,7 +104,8 @@ ore-rune/
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-calendar/       ปฏิทินแบบ domain ล้วน (ไม่มี UI/IO): Calendar, Event (+ `EventId` ของแถวและ occurrence),
 │   │                       EventTime/InstanceStart (เวลา + zone IANA), Rule + Recurrence (RRULE/RDATE/EXDATE/EXRULE),
-│   │                       occurrence, search (ค้น event ด้วยคำค้นเดียวกับเมล: กำลังมา + ที่ผ่านไป),
+│   │                       occurrence, search (ค้น event ด้วยคำค้นเดียวกับเมล: กำลังมา + ที่ผ่านไป), notes (notes ของ
+│   │                       event เป็น `Text`: HTML เล็ก ๆ ของ Google Calendar หรือข้อความล้วน → บรรทัด style ลิงก์ ผ่านครั้งเดียว),
 │   │                       layout (ตารางเวลา, แถบหลายวัน, แถวของเดือน), grid (สัปดาห์/เดือน/เลขสัปดาห์),
 │   │                       busy (เวลาไม่ว่าง, ช่องที่ทุกคนว่าง), alert (reminder ที่ถึงเวลา), permissions, change
 │   │                       (`EventChanges`, `CalendarListChange`), describe + repeat (คำบอกกฎแบบ Google), ical
@@ -219,7 +220,11 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
 - **`ore_core::Document`** — block (ย่อหน้า, หัวข้อ, pre, quote, list, ตารางข้อมูล, แถวรูป, เส้นคั่น) ของ `Text`
   ที่มี style (หนา, เอียง, ขีดเส้นใต้, ขีดฆ่า, code) และลิงก์; ไม่มีสี ฟอนต์ script หรือขนาดใด ๆ นอกจากขนาดรูป
   - ลิงก์เป็น `Href` (web หรือ mail เท่านั้น); `Href::risks` บอกว่าลิงก์หลอกตาไหม (user name หน้า host, IDN,
-    IP ตรง ๆ, ข้อความลิงก์เป็น address อื่น) โดยเทียบกับ `Document::link_texts`
+    IP ตรง ๆ, ข้อความลิงก์เป็น address อื่น) โดยเทียบกับ `Document::link_texts`; `LinkCheck::of(href, shown)` คือลิงก์ที่กดแล้ว
+    ต้องถามก่อน (`None` = เปิดได้ทันที) พร้อม `reasons()` เป็นประโยค — reader และรายละเอียดของ event ใช้ตัวเดียวกัน และวาดด้วย
+    `ore_ui::widgets::LinkCheckDialog` ตัวเดียวกัน (address เน้น host, เหตุผล, Cancel เป็น default)
+  - `document::web_addresses(text)` หา web address ที่เขียนเป็นข้อความ (ไม่รวมเครื่องหมายวรรคตอนท้ายประโยค, linear) — ที่เดียวที่
+    ทั้ง `ore_mime` (เมล) และ `ore_calendar::notes` ใช้
   - รูปอ้าง `SourceId` ในตาราง `sources` ของ document (source เดียวโหลดครั้งเดียวแม้แสดงหลายที่):
     `Attached` (cid: ของเมลเอง), `Embedded` (data:), `Remote` (https: เสมอ — http ถูกเปลี่ยนเป็น https)
 - **`ore_mime::document`** — tokenizer + CSS เท่าที่จำเป็น (ซ่อน, pre, หนา/เอียง) + flow → `Document`;
@@ -1360,7 +1365,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   "selectAll:"), View (Show Mail, Show Calendar, เส้นคั่น, [ครึ่งปฏิทิน: Day…Schedule, เส้นคั่น], sidebar, เส้นคั่น, แล้ว
   Bigger/Smaller Text/Actual Size หรือ Zoom In/Zoom Out/Actual Size ของชั่วโมง), แล้วครึ่งเมล: Mailbox (Get All New Mail) +
   Message (Send และของ reader); ครึ่งปฏิทิน: Calendar (Go to Today, Go to Date…, ─, Previous/Next ตาม view เช่น "Next Week",
-  ─, Refresh Calendars) + Message ที่มีแค่ Send เพราะ composer ลอยอยู่เหนือทั้งสองครึ่ง (Swift เป็นหน้าต่างของมันเอง);
+  ─, Refresh Calendars) + Event (Open Event) + Message ที่มีแค่ Send เพราะ composer ลอยอยู่เหนือทั้งสองครึ่ง (Swift เป็น
+  หน้าต่างของมันเอง);
   Window เป็นของระบบ; รายการ `Does { Window | Reader | Calendar | Composer }` สั่งผ่าน `menus::run`;
   ระหว่าง `keys::asking` เปิดเฉพาะของ sidebar เหมือนคีย์
 - **`MenuBar`** — `App::poll` คำนวณ bar ทุกครั้งแล้ว `set_menu` เฉพาะเมื่อเปลี่ยน; `Unsupported` (Linux) เลิกถือ handle,
@@ -1647,8 +1653,10 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 ## ปฏิทินในหน้าต่าง (`ore-feature-calendar`)
 
 - **หน้าและการเดิน** — `Page` คือวันที่ view หนึ่งวาด (Day, Week ตาม `Weeks`, Month = สัปดาห์เต็มของเดือน, Year, Schedule = 28 วัน
-  จากวันที่ไป ก้าวทีละ 28 วันจึงต่อกันพอดีไม่ว่าเดือนยาวเท่าไร); `Browsing` ถือ view, วันที่ไป, event ที่เลือก และ `Aside`
-  (วันที่ list ข้างหน้า) — เปลี่ยนหน้าแล้ว aside ปิด
+  จากวันที่ไป ก้าวทีละ 28 วันจึงต่อกันพอดีไม่ว่าเดือนยาวเท่าไร); `Browsing` ถือ view, วันที่ไป, `Picked` (`Nothing` /
+  `Event(id)` เลือกไว้ / `Details(id)` เลือกไว้และรายละเอียดเปิด — enum เดียวแทน id + bool) และ `Aside` (วันที่ list ข้างหน้า)
+  — เปลี่ยนหน้าแล้ว aside ปิด; `pick(Some/None)`, `open(id)`, `close_details()` (event ยังเลือกอยู่), `reveal(id, day)`
+  (ไปวันนั้นแล้วเปิดรายละเอียด)
 - **จัด event ครั้งเดียวต่อ frame** — `Drawn::new` แยก event ของหน้าเป็นแถบหลายวัน (`spanning`: ทั้งวัน หรือยาวตั้งแต่หนึ่งวัน),
   event มีเวลาของแต่ละวัน (`timed`: ข้ามเที่ยงคืนอยู่ทั้งสองวัน), ที่ทำงานของแต่ละวัน (`places`: Day/Week เขียนใต้วันที่ ไม่วาดเป็น
   event) และนาทีที่ไม่ว่างต่อวัน (`busy`); `of_day` คือ event ของวันหนึ่งตามลำดับที่ list: ทั้งวันก่อน แล้วตามเวลาเริ่ม ยาวก่อนสั้น
@@ -1664,12 +1672,12 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   อยู่ใต้ทุกวันของมัน เวลาบอกว่าเริ่มหรือจบในวันนั้น ("From 23:00" / "Until 01:00"); หน้าไม่มี event บอก "Nothing Scheduled";
   scroller มี key ตามวันแรกของหน้า หน้าใหม่จึงเริ่มบนสุด; แถวกว้างไม่เกิน `MEASURE` เวลา ชื่อ และคำตอบจึงไม่ห่างกันบนจอกว้าง
 - **list ข้างหน้า** (`aside`) — event ของวันหนึ่งเต็ม ๆ ข้าง Month/Year (panel ไม่ใช่ popover จึงไม่บังวันที่ดูอยู่): หัวเปิดวันใน
-  Day, กด event เปิดวันนั้นใน Day โดยเลือก event ไว้ (`Browsing::reveal`), ปุ่ม × ปิด
+  Day, กด event เปิดวันนั้นใน Day พร้อมรายละเอียดของมัน (`Browsing::reveal`), ปุ่ม × ปิด
 - **แถว event** (`listing::event`) — ที่เดียวที่ Schedule กับ aside ใช้: เวลาในวันนั้น (`when::on_day`), จุดสี (วงเมื่อยังไม่ตอบ),
   ชื่อ, ที่, เครื่องหมาย video call, คำตอบ; event ที่จบแล้วจางลง
 - **ค้น** (`search`) — ช่องค้นอยู่ท้าย toolbar ของปฏิทิน (key `calendar-search`) ค้นขณะพิมพ์; ระหว่างค้นผลแทนหน้า (และ
   aside): หัว "Coming Up" / "Past" ค้างบนสุด, แต่ละช่วงของวันมีบรรทัดวันจาง ๆ (เติมปีเมื่อไม่ใช่ปีนี้), แถวเป็น
-  `listing::event` (key `calendar-found-{event_key}`); กดแถวเปิดวันนั้นใน Day โดยเลือก event ไว้ และจบการค้น; ไม่เจอ →
+  `listing::event` (key `calendar-found-{event_key}`); กดแถวเปิดวันนั้นใน Day พร้อมรายละเอียดของ event และจบการค้น; ไม่เจอ →
   "No Events Match “คำ”" พร้อมบอกว่าค้นแค่ปฏิทินที่แสดง. Escape ล้างช่อง ถ้าว่างแล้วก็ออกจากช่อง, Return ออกจากช่อง (ผล
   ยังอยู่), ปุ่ม × ล้าง. เดินหน้า (ก่อน/วันนี้/ถัดไป, เปลี่ยน view, mini month, `reveal`) ผ่าน `header::move_page` ซึ่ง
   จบการค้นก่อนเสมอ ผู้ใช้จึงเห็นหน้าที่ไปทันที. `Search` จำ `Index` ต่อ revision ของ store และ `Found` ต่อ (revision, คำ,
@@ -1684,7 +1692,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **คีย์และเมนู** (`keys`) — ตารางเดียว `[(Command, Keys)]` ที่หน้าต่างอ่านขณะครึ่งปฏิทินแสดง Settings แสดง และ menu bar
   เสนอ: view (d w m y a ของ Google Calendar หรือ ⌘1–⌘5 ของ Apple Calendar), Today (t, ⌘T), Go to Date… (g, ⇧⌘T), หน้าก่อน/
   ถัดไป (k / j, ⌥⌘← / ⌥⌘→ บน Mac, Ctrl+PgUp / Ctrl+PgDn ที่อื่น), Refresh Calendars (⇧⌘N), ความสูงของชั่วโมง (⌘+ หรือ ⌘=,
-  ⌘-, ⌘0; ทำเฉพาะ Day/Week). `command_for(press, tx)`, `run(host, command, tx)`, `offers(host)` (ชื่อตามที่จะทำ:
+  ⌘-, ⌘0; ทำเฉพาะ Day/Week), Open Event (e, ⌘O; เปิดเมื่อเลือก event ไว้และรายละเอียดยังไม่เปิด), Deselect Event (Escape;
+  ไม่อยู่ในเมนู). `command_for(press, tx)`, `run(host, command, tx)`, `offers(host)` (ชื่อตามที่จะทำ:
   `stepping(kind, ±1)` = "Next Week", "Previous Four Weeks" ซึ่งลูกศรใน header ใช้เป็น tooltip ด้วย; เปิดเฉพาะเมื่อจะทำอะไร),
   `shortcuts()` (กลุ่ม "Calendar")
 - **Go to Date…** (`go_to`) — กดชื่อหน้าใน toolbar (key `calendar-heading`, role button) g, ⇧⌘T หรือเมนู Calendar เปิดเดือนของ
@@ -1692,9 +1701,33 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   และ Return เลือก; เลือกวัน → ปิดแล้ว `move_page(go_to(day))` ใน view เดิม; Escape หรือกดนอก popover ปิด. `GoToDate` ถือ
   `DatePickerState` ไว้แม้ปิด (picker ได้ยิน blur หลังปิดแล้วต้องหา state เดิมและคงปิด) + `open`; `CalendarHalf::open_go_to_date`
   เปิดโดยไม่ย้ายคีย์บอร์ดให้ scene `calendar-go-to-date`
-- **Escape** — ปิด list ข้างหน้า (`El::on_escape` บน aside: ทำงานไม่ว่า focus อยู่ตรงไหนในนั้น)
-- **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน)
-  ใช้ `when::event_key_on(id, day)`
+- **รายละเอียดของ event** (`details`, key `calendar-details`) — กด event ที่ไหนก็ได้ (block, แถบ, เส้นในเดือน, แถวของ Schedule)
+  เลือกมันและเปิดรายละเอียดใน popover ที่ห้อยจาก chip นั้น ไม่มี scrim: หน้ายังรับการกด — กด event อื่นเปิดของอันนั้นแทน กดชั่วโมง
+  หรือวันว่างปล่อย event, Escape (`El::on_escape` ของ popover) ปิดรายละเอียดโดย event ยังเลือกอยู่ Escape อีกทีปล่อย
+  - **ห้อยจากไหน** — ระหว่างวาด chip ของ event นั้นแต่ละตัวบอก `CalendarHalf::hang_details(id, key, Hang)` ตัวแรกที่วาดชนะ
+    (`RefCell<Option<Anchor>>` ล้างต้น `view` และ `details::popover` เอาไปท้าย `view`); `Hang::Beside` (block ใน Week, เส้นในเดือน,
+    แถวของ aside) = `Placement::RightStart` กลับซ้ายเมื่อขวาไม่พอ, `Hang::Under` (แถบทั้งวัน/หลายวัน, แถวของ Schedule, block ใน
+    Day ซึ่งห้อยใต้บรรทัดชื่อ `chips::title_key(key)` เพราะ block กว้างเต็มหน้า) = `Placement::BottomStart` กลับขึ้นเมื่อล่างไม่พอ;
+    `popover::anchored` ของ rune-kit ดันให้อยู่ในหน้าต่าง. event ที่หน้าไม่ได้วาด (อยู่สัปดาห์อื่น, เดือนพับไว้ใน "N more") ไม่มี
+    รายละเอียด — `Drawn::find(id)` หา occurrence จากที่หน้าจัดไว้ (`Occurrence::is(id)` เทียบโดยไม่สร้าง id ใหม่)
+  - **ส่วนต่าง ๆ** (`details/sections.rs`) จากบนลงล่าง: สีและชื่อ (ขีดฆ่าเมื่อปฏิเสธ, เลือกข้อความได้), เมื่อไร (`words::when`:
+    "Tuesday 8 December · 09:00 – 09:15", เติมปีเมื่อไม่ใช่ปีนี้), ซ้ำอย่างไร (`describe::repeats` ใน zone ของ series), zone ของ
+    มันเองเมื่อ offset ต่างจากของผู้ใช้; แล้วเฉพาะเมื่ออ่านได้ (`Look::readable`: ปฏิทินให้มากกว่าว่าง/ไม่ว่าง — กฎเดียวกับที่
+    block เขียน "Busy" และไม่เขียนที่): ปุ่ม Join (เป็นปุ่มหลักตั้งแต่ 10 นาทีก่อนเริ่มจนจบ) + ที่อยู่ของ call + เบอร์โทรพร้อม PIN,
+    ที่ (ลิงก์เมื่อเป็น URL, ปุ่มแผนที่ Apple Maps บน Mac / Google Maps ที่อื่น), แขก (สรุปคำตอบ, 8 คนแรก + "and N more", ห้อง
+    ไม่นับเป็นแขก, ผู้จัดและ optional มีป้าย, เครื่องหมายคำตอบสีของ Scheme), notes (`notes::read` จำต่อข้อความด้วย `Derived`,
+    ลิงก์ใน rich text), ไฟล์แนบ; แล้วปฏิทิน ("Also on …", "Organized by …") และการเตือนแบบ popup ไม่ซ้ำ
+  - **ท้าย** (`{KEY}-footer`, มีเมื่อมีปุ่ม) — Email Guests (`{KEY}-email`: ปิดรายละเอียดแล้ว `CalendarHost::write(Prefill)` ถึงแขก
+    ยกเว้นตัวเองและห้อง หัวเรื่องเป็นชื่อ event จาก account ของปฏิทิน) และ Open in Google Calendar (`{KEY}-open`, `event.link`)
+  - **ลิงก์** — ทุกลิงก์ (Join, ที่, notes, ไฟล์) ผ่าน `details::press`: `LinkCheck::of(href, ข้อความที่ลิงก์เขียน)` ของ ore-core
+    ตัวเดียวกับในเมล — ไม่มีอะไรน่าสงสัยเปิดทันทีด้วย `CalendarHost::open_link` (mailto → composer ของ Ore), ไม่งั้น
+    `CalendarHalf::link_check` ถือไว้และ `overlays` วาง `LinkCheckDialog` (`calendar-link-check-dialog`, `-open`, `-cancel`)
+    ระหว่างนั้น `is_asking`; ไปเมล (`dismiss`) ปิดทั้งรายละเอียดและคำถาม
+  - scene `calendar-details` (design review ของ demo ห้อยข้าง block ในสัปดาห์ของมัน)
+- **Escape** — ปิด list ข้างหน้า (`El::on_escape` บน aside: ทำงานไม่ว่า focus อยู่ตรงไหนในนั้น), ปิดรายละเอียด, แล้วปล่อย event
+  ที่เลือก (Deselect Event ในตารางคีย์)
+- **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน,
+  Day/Week: ทุกวันที่ event ข้ามเที่ยงคืนไปถึง) ใช้ `when::event_key_on(id, day)`; บรรทัดแรกของ block = `chips::title_key(key)`
 
 ## Feature pattern
 

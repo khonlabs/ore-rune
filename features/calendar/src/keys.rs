@@ -2,15 +2,16 @@
 //! and a, Google Calendar's, or ⌘1 to ⌘5, Apple Calendar's), Today (t, ⌘T), Go to Date… (g, ⇧⌘T),
 //! the pages either side (j and k, or ⌥⌘→ and ⌥⌘← on a Mac and Ctrl+PgDn and Ctrl+PgUp elsewhere,
 //! where ⌃⌥ with an arrow changes workspace), Refresh Calendars (⇧⌘N, the mail's Get All New Mail),
-//! and how tall an hour of the day and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the mail's
-//! text size). One table: the window runs presses through it while the calendar shows, Settings
-//! lists it and the menu bar offers it.
+//! how tall an hour of the day and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the mail's
+//! text size), and the event picked: Open Event (e, ⌘O) shows its details again, Escape lets go of
+//! it. One table: the window runs presses through it while the calendar shows, Settings lists it
+//! and the menu bar offers it.
 
 use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup, mac_or};
 use rune::{Chord, ChordKey, ChordMod, Tx};
 
 use crate::header::{move_page, show};
-use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, go_to};
+use crate::{Browsing, CalendarChoice, CalendarHost, HourHeight, Kind, go_to};
 
 /// What the calendar does from a key or from the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +27,10 @@ pub enum Command {
     ZoomIn,
     ZoomOut,
     ActualZoom,
+    /// Shows the details of the event picked.
+    OpenEvent,
+    /// Lets go of the event picked.
+    Deselect,
 }
 
 /// The views, in the order the header and the View menu offer them.
@@ -56,6 +61,13 @@ const ZOOM: [(Command, Keys); 3] = [
     (Command::ActualZoom, Keys::chords(&[command('0')])),
 ];
 
+/// The event picked, in the order the Event menu offers it. Escape lets go of it once its details
+/// are closed: they hear it first, wherever the keyboard is.
+const EVENTS: [(Command, Keys); 2] = [
+    (Command::OpenEvent, Keys::single('e').or(&[command('o')])),
+    (Command::Deselect, Keys::chords(&[Chord::new(ChordKey::Escape)])),
+];
+
 impl Command {
     /// What it does, as Settings lists it.
     fn title(self) -> &'static str {
@@ -69,13 +81,15 @@ impl Command {
             Self::ZoomIn => "Zoom In",
             Self::ZoomOut => "Zoom Out",
             Self::ActualZoom => "Actual Size",
+            Self::OpenEvent => "Open Event",
+            Self::Deselect => "Deselect Event",
         }
     }
 }
 
 /// Every key of the calendar's, table by table.
 fn tables() -> impl Iterator<Item = &'static (Command, Keys)> {
-    VIEWS.iter().chain(&PAGES).chain(&SERVICES).chain(&ZOOM)
+    VIEWS.iter().chain(&PAGES).chain(&SERVICES).chain(&ZOOM).chain(&EVENTS)
 }
 
 /// The command `press` asks for, if any. While the calendar shows, a key it has is its alone,
@@ -108,6 +122,8 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
             Command::ZoomIn => (command.title(), hours && height.taller().is_some()),
             Command::ZoomOut => (command.title(), hours && height.shorter().is_some()),
             Command::ActualZoom => (command.title(), hours && !height.is_actual_size()),
+            Command::OpenEvent => (command.title(), browsing.picked().is_some() && browsing.details().is_none()),
+            Command::Deselect => (command.title(), browsing.picked().is_some()),
         };
         Offer { command, title, keys, enabled }
     };
@@ -115,7 +131,8 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
 }
 
 /// Does `command`. False when it does nothing: the view shows already, the page is on today, there
-/// is no calendar service to ask, or the hours can't grow or shrink further, or aren't shown.
+/// is no calendar service to ask, the hours can't grow or shrink further, or aren't shown, or no
+/// event is picked, or its details show already.
 pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
     match command {
         Command::Show(kind) => show(host, kind),
@@ -138,6 +155,24 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
         Command::ZoomIn => zoom(host, HourHeight::taller),
         Command::ZoomOut => zoom(host, HourHeight::shorter),
         Command::ActualZoom => zoom(host, |_| Some(HourHeight::ACTUAL_SIZE)),
+        Command::OpenEvent => open_event(host.calendar_half_mut().browsing_mut()),
+        Command::Deselect => {
+            let browsing = host.calendar_half_mut().browsing_mut();
+            let picked = browsing.picked().is_some();
+            browsing.pick(None);
+            picked
+        }
+    }
+}
+
+/// Shows the details of the event picked, while they don't show.
+fn open_event(browsing: &mut Browsing) -> bool {
+    match browsing.picked().filter(|_| browsing.details().is_none()).cloned() {
+        Some(id) => {
+            browsing.open(id);
+            true
+        }
+        None => false,
     }
 }
 

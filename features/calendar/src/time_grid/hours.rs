@@ -15,9 +15,10 @@ use rune::{El, ScrollPos, ScrollSource, ScrollSpec, Tx, col, el, row, text};
 
 use super::GUTTER;
 use crate::chips::{self, GAP};
+use crate::details::Hang;
 use crate::drawn::Drawn;
 use crate::look::Look;
-use crate::{CalendarHost, when};
+use crate::{CalendarHost, Kind, when};
 
 /// The scroll viewport's key, which the hours are scrolled by.
 const HOURS: &str = "hours";
@@ -177,7 +178,13 @@ fn day_column<H: CalendarHost>(
         let picked = half.browsing().picked() == Some(&slot.id);
         let look = Look::new(occurrence, host.calendars(), zone, half.now(), picked, scheme.kit.dark);
         let size = block_size(&slot, hour, day_width);
-        let block = chips::block::<H>(occurrence, &look, size, zone, scheme).key(when::event_key(&slot.id));
+        // A day's block is about as wide as the page: the details hang under its first line.
+        let key = when::event_key_on(&slot.id, day);
+        match half.browsing().kind() {
+            Kind::Day => half.hang_details(&slot.id, &chips::title_key(&key), Hang::Under),
+            _ => half.hang_details(&slot.id, &key, Hang::Beside),
+        }
+        let block = chips::block::<H>(occurrence, &look, size, zone, scheme, &key);
         column = column.child(placed(&slot, hour, block));
     }
     column

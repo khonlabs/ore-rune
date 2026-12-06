@@ -38,7 +38,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let mut layer = Vec::new();
     let (content, toolbar) = match s.half {
         Half::Mail => (mail(s, scheme), mail_toolbar(s, scheme)),
-        Half::Calendar => (calendar::view(s, scheme), calendar_toolbar(s, scheme, &mut layer)),
+        Half::Calendar => (calendar::view(s, scheme, &mut layer), calendar_toolbar(s, scheme, &mut layer)),
     };
     // The notices lie beside the composers in the corner, and under one filling the window.
     let dock = composer::view(s, scheme, &mut layer);

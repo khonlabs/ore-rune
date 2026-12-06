@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ore_calendar::EventId;
 use ore_core::adding::{Field, Kind, NotSignedIn, Offer, Service};
 use ore_core::outbox::Failure;
 use ore_core::selection::Event;
@@ -247,6 +248,19 @@ pub(crate) const SCENES: &[Scene] = &[
     ("calendar-go-to-date", |s: &mut App| {
         scene_calendar(s, CalendarView::Week);
         s.calendar.half.open_go_to_date();
+    }),
+    // The details of the demo account's design review, hanging beside it in its week.
+    ("calendar-details", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        let owner = demo::account();
+        let Some(own) = s.calendars.calendar_named(owner.id, &owner.email) else { return };
+        let review = EventId { calendar: own.id, event: "review".to_owned(), instance: None };
+        let Some(occurrence) = s.calendars.occurrence(&review) else { return };
+        let zone = format::zone();
+        let day = occurrence.time.window(&zone).start.to_zoned(zone).date();
+        let browsing = s.calendar.half.browsing_mut();
+        browsing.go_to(day);
+        browsing.open(review);
     }),
     // The events a search finds in place of the page, and a search that finds none.
     ("calendar-search", |s: &mut App| {

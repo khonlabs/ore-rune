@@ -203,3 +203,21 @@ fn hostile_text_is_read_in_one_pass() {
     let dots = ".".repeat(500_000);
     assert_eq!(href("https://evil.example/").risks([dots.as_str()]), []);
 }
+
+#[test]
+fn a_check_holds_a_link_that_could_mislead_and_says_why() {
+    assert_eq!(LinkCheck::of(&href("https://ore.example/a"), ["ore.example"]), None, "nothing to check");
+    let check = LinkCheck::of(&href("https://bank.example@203.0.113.7/"), []).unwrap();
+    assert_eq!(check.href().as_str(), "https://bank.example@203.0.113.7/");
+    assert_eq!(
+        check.reasons(),
+        [
+            "“bank.example” is only a user name here, not where the link goes.",
+            "It goes to a bare network address rather than a named site.",
+        ]
+    );
+    let check = LinkCheck::of(&href("https://xn--pypal-4ve.com/"), []).unwrap();
+    assert_eq!(check.reasons(), ["Its site's name has letters that can pass for another's."]);
+    let check = LinkCheck::of(&href("https://evil.example/login"), ["paypal.com"]).unwrap();
+    assert_eq!(check.reasons(), ["The link reads “paypal.com” but goes to another site."]);
+}

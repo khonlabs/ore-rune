@@ -120,7 +120,7 @@ impl App {
     }
 
     /// Opens a composer for a new message filled in as `prefill` asks.
-    pub(super) fn write(&mut self, prefill: Prefill) {
+    pub(crate) fn write(&mut self, prefill: Prefill) {
         if !composer::open(self, Request::New(Box::new(prefill))) {
             self.tell("Ore can’t write the message: there’s no account to send it from.".to_owned());
         }

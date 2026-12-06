@@ -1,9 +1,10 @@
 use jiff::ToSpan;
+use ore_calendar::event::EventId;
 use ore_ui::keys::Press;
 use rune::{Key, KeyEvent, KeyPlatform, Mods, Runtime};
 
 use super::*;
-use crate::tests::{Host, host, settle, today, window};
+use crate::tests::{Host, OWN, host, settle, today, window};
 
 /// Presses `key` with `mods` as the window hands it to the calendar while it shows, with no single
 /// key: a chord. True when the calendar did something with it.
@@ -59,7 +60,7 @@ fn google_calendars_single_keys_show_the_views_and_move_through_the_pages() {
     assert!(type_key(&mut rt, 't'));
     assert_eq!(anchor(&rt), today());
     assert!(!type_key(&mut rt, 't'), "on today already");
-    assert!(!type_key(&mut rt, 'e'), "not the calendar's");
+    assert!(!type_key(&mut rt, 'e'), "no event is picked to open");
 }
 
 #[test]
@@ -174,8 +175,28 @@ fn settings_lists_every_key_under_calendar() {
             "Refresh Calendars",
             "Zoom In",
             "Zoom Out",
-            "Actual Size"
+            "Actual Size",
+            "Open Event",
+            "Deselect Event"
         ]
     );
     assert_eq!(group.shortcuts[6].keys.single, Some('g'));
+}
+
+#[test]
+fn open_event_shows_the_details_of_the_event_picked_again_and_escape_lets_go_of_it() {
+    let mut rt = window(host(Kind::Week));
+    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    assert!(!press(&mut rt, Key::Command('o'), command()), "nothing is picked");
+    rt.update(|host, _| host.half.browsing_mut().pick(Some(standup.clone())));
+    let open = |rt: &Runtime<Host>| offers(&rt.state).into_iter().find(|offer| offer.command == Command::OpenEvent);
+    assert!(open(&rt).is_some_and(|offer| offer.enabled));
+    assert!(type_key(&mut rt, 'e'));
+    assert_eq!(rt.state.half.browsing().details(), Some(&standup));
+    assert!(!press(&mut rt, Key::Command('o'), command()), "its details show already");
+    assert!(open(&rt).is_some_and(|offer| !offer.enabled));
+
+    assert!(press(&mut rt, Key::Escape, Mods::default()));
+    assert_eq!(rt.state.half.browsing().picked(), None);
+    assert!(!press(&mut rt, Key::Escape, Mods::default()), "nothing is left to let go of");
 }

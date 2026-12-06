@@ -10,7 +10,8 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(host.dark);
     let mut layer = Vec::new();
     let title = heading(host, scheme, &mut layer);
-    rune_kit::root(col().w_full().h_full().child(title).child(crate::view(host, scheme)), layer)
+    let page = crate::view(host, scheme, &mut layer);
+    rune_kit::root(col().w_full().h_full().child(title).child(page), layer)
 }
 
 fn window(host: Host) -> Runtime<Host> {

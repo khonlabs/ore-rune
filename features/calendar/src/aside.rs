@@ -6,6 +6,7 @@ use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{IconButton, IconButtonVariant};
 
+use crate::details::Hang;
 use crate::drawn::Drawn;
 use crate::header::{reveal, show};
 use crate::look::Look;
@@ -51,9 +52,10 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
     for occurrence in events {
         let id = occurrence.id();
         let look = Look::new(occurrence, host.calendars(), zone, half.now(), browsing.picked() == Some(&id), k.dark);
-        let start = when::event_key(&id);
+        let key = format!("aside-{}", when::event_key(&id));
+        half.hang_details(&id, &key, Hang::Beside);
         let listed = listing::event(occurrence, &look, day, zone, scheme)
-            .key(format!("aside-{start}"))
+            .key(key)
             .on_press(move |host: &mut H| reveal(host, id.clone(), day));
         list = list.child(listed);
     }

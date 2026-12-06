@@ -38,6 +38,12 @@ impl Occurrence {
         EventId { calendar: self.event.calendar, event, instance: self.instance }
     }
 
+    /// Whether this is event `id`: [`Occurrence::id`] compared without making it.
+    pub fn is(&self, id: &EventId) -> bool {
+        let event = self.event.series_remote().unwrap_or(&self.event.remote);
+        self.event.calendar == id.calendar && self.instance == id.instance && event == id.event
+    }
+
     pub fn is_recurring(&self) -> bool {
         self.instance.is_some()
     }

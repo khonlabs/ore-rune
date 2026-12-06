@@ -5,8 +5,8 @@
 //! what messages say or how tall the calendar's hours are. While the mail shows, Mailbox: Get All
 //! New Mail; Message: Send, answering the open message, filing and marking the chosen messages, and
 //! opening up or closing the conversation. While the calendar shows, Calendar: Go to Today, Go to
-//! Date…, the pages either side and Refresh Calendars; Message: Send alone, for the composers
-//! docked over either half. The Window menu is the system's.
+//! Date…, the pages either side and Refresh Calendars; Event: Open Event; Message: Send alone, for
+//! the composers docked over either half. The Window menu is the system's.
 //!
 //! Every item is something a key does too, offered from the same tables (the window's [`keys`],
 //! the reader's, the calendar's and the composer's): it shows that key, reads as what it would do
@@ -88,7 +88,7 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
                 message.extend(section.into_iter().map(|offer| entry(offer, Does::Reader, free)));
             }
             let sizes = vec![window(Action::BiggerText), window(Action::SmallerText), window(Action::ActualSize)];
-            (sizes, Menu { name: Some("Mailbox"), after: None, entries: vec![window(Action::GetMail)] })
+            (sizes, vec![Menu { name: Some("Mailbox"), after: None, entries: vec![window(Action::GetMail)] }])
         }
         Half::Calendar => {
             view.extend(calendar(|command| matches!(command, Calendar::Show(_))));
@@ -100,13 +100,18 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
             pages.extend(calendar(|command| command == Calendar::Refresh));
             let sizes =
                 calendar(|command| matches!(command, Calendar::ZoomIn | Calendar::ZoomOut | Calendar::ActualZoom));
-            (sizes, Menu { name: Some("Calendar"), after: None, entries: pages })
+            let event = calendar(|command| command == Calendar::OpenEvent);
+            let menus = vec![
+                Menu { name: Some("Calendar"), after: None, entries: pages },
+                Menu { name: Some("Event"), after: None, entries: event },
+            ];
+            (sizes, menus)
         }
     };
     // The sidebar shows and hides whatever else is going on, as its key does.
     view.extend([entry(keys::offer(s, Action::Sidebar), Does::Window, true), Entry::Separator]);
     view.extend(sizes);
-    vec![
+    let mut menus = vec![
         Menu { name: None, after: None, entries: vec![Entry::Separator, window(Action::Settings)] },
         Menu { name: Some("File"), after: None, entries: file },
         Menu {
@@ -115,9 +120,10 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
             entries: vec![Entry::Separator, window(Action::Search), Entry::Submenu("Go to Field", fields)],
         },
         Menu { name: Some("View"), after: None, entries: view },
-        browsing,
-        Menu { name: Some("Message"), after: None, entries: message },
-    ]
+    ];
+    menus.extend(browsing);
+    menus.push(Menu { name: Some("Message"), after: None, entries: message });
+    menus
 }
 
 /// Runs what an item picked from the bar does. False when it does nothing.

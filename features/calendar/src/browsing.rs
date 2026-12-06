@@ -1,5 +1,6 @@
 //! Where the person is in the calendar: the view, the day it is made around, the event picked in
-//! it, a day of the month or the year listed beside it, and the month the sidebar shows. The app
+//! it and whether its details show, a day of the month or the year listed beside it, and the month
+//! the sidebar shows. The app
 //! holds it rather than a view, so switching to mail and back finds the calendar where it was.
 
 use jiff::civil::Date;
@@ -7,6 +8,16 @@ use ore_calendar::event::EventId;
 use ore_calendar::grid::month_start;
 
 use crate::page::{Kind, Page, Weeks};
+
+/// The event picked, which keys and the Event menu act on, and whether its details show beside it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Picked {
+    #[default]
+    Nothing,
+    Event(EventId),
+    /// Picked, its details showing beside it.
+    Details(EventId),
+}
 
 /// What lies beside the view.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -25,9 +36,8 @@ pub struct Browsing {
     /// The page shown, made around the day the person went to.
     page: Page,
     today: Date,
-    /// The event picked, which keys and the Event menu act on: one drawn on the page, as a step
-    /// to another page lets it go.
-    picked: Option<EventId>,
+    /// The event picked: one drawn on the page, as a step to another page lets it go.
+    picked: Picked,
     aside: Aside,
     /// The month the sidebar shows, its first day, when the person browsed it away from the page's
     /// own: the page moving brings it back.
@@ -38,7 +48,7 @@ impl Browsing {
     /// The calendar on `today`, in `kind`, its weeks made as `weeks` says.
     pub fn new(kind: Kind, today: Date, weeks: Weeks) -> Self {
         let page = Page::new(kind, today, weeks);
-        Self { page, today, picked: None, aside: Aside::Nothing, month: None }
+        Self { page, today, picked: Picked::Nothing, aside: Aside::Nothing, month: None }
     }
 
     pub fn kind(&self) -> Kind {
@@ -64,7 +74,18 @@ impl Browsing {
     }
 
     pub fn picked(&self) -> Option<&EventId> {
-        self.picked.as_ref()
+        match &self.picked {
+            Picked::Nothing => None,
+            Picked::Event(id) | Picked::Details(id) => Some(id),
+        }
+    }
+
+    /// The event whose details show.
+    pub fn details(&self) -> Option<&EventId> {
+        match &self.picked {
+            Picked::Details(id) => Some(id),
+            Picked::Nothing | Picked::Event(_) => None,
+        }
     }
 
     pub fn aside(&self) -> &Aside {
@@ -101,7 +122,7 @@ impl Browsing {
     /// Goes to `day`, in the same view. A day on the page keeps the event picked on it.
     pub fn go_to(&mut self, day: Date) {
         if !self.page.contains(day) {
-            self.picked = None;
+            self.picked = Picked::Nothing;
         }
         self.aside = Aside::Nothing;
         self.set_page(Page::new(self.kind(), day, self.weeks()));
@@ -120,9 +141,9 @@ impl Browsing {
         }
     }
 
-    /// Shows the event `id` that starts on `day`, picked. The month and the year don't draw every
-    /// event, so they give way to the day, as does a week without its weekends for an event on
-    /// one.
+    /// Shows the event `id` that starts on `day`, picked, its details open. The month and the year
+    /// don't draw every event, so they give way to the day, as does a week without its weekends
+    /// for an event on one.
     pub fn reveal(&mut self, id: EventId, day: Date) {
         let kind = match self.kind() {
             Kind::Month | Kind::Year => Kind::Day,
@@ -131,12 +152,32 @@ impl Browsing {
         };
         self.set_page(Page::new(kind, day, self.weeks()));
         self.aside = Aside::Nothing;
-        self.picked = Some(id);
+        self.picked = Picked::Details(id);
     }
 
-    /// Picks `id`, or nothing.
+    /// Picks `id`, or nothing, its details closed.
     pub fn pick(&mut self, id: Option<EventId>) {
-        self.picked = id;
+        self.picked = id.map_or(Picked::Nothing, Picked::Event);
+    }
+
+    /// Picks `id` and opens its details.
+    pub fn open(&mut self, id: EventId) {
+        self.picked = Picked::Details(id);
+    }
+
+    /// Closes the details, the event staying picked.
+    /// - Returns: whether they showed.
+    pub fn close_details(&mut self) -> bool {
+        match std::mem::take(&mut self.picked) {
+            Picked::Details(id) => {
+                self.picked = Picked::Event(id);
+                true
+            }
+            picked => {
+                self.picked = picked;
+                false
+            }
+        }
     }
 
     /// Lists the events of `day` beside the month or the year; nothing beside another view.
@@ -177,7 +218,7 @@ impl Browsing {
 
     /// Another page is up: what was picked or listed on the one left goes with it.
     fn leave_page(&mut self) {
-        self.picked = None;
+        self.picked = Picked::Nothing;
         self.aside = Aside::Nothing;
     }
 }

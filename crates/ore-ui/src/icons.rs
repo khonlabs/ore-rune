@@ -339,3 +339,53 @@ pub static VIDEO: Icon = Icon {
     view: 16.0,
     body: r#"<rect x="2" y="4.5" width="8.5" height="7" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.5 7L13.75 5.25V10.75L10.5 9" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// Two arrows chasing each other round: an event that repeats.
+pub static REPEAT: Icon = Icon {
+    name: "ore-repeat",
+    view: 16.0,
+    body: r#"<path d="M3 7.5V7C3 5.62 4.12 4.5 5.5 4.5H12.5M10.5 2.5L12.5 4.5L10.5 6.5M13 8.5V9C13 10.38 11.88 11.5 10.5 11.5H3.5M5.5 13.5L3.5 11.5L5.5 9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A globe: somewhere else in the world, as an event in a time zone of its own.
+pub static GLOBE: Icon = Icon {
+    name: "ore-globe",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M2.5 8H13.5M8 2.5C6.5 4 5.75 6 5.75 8C5.75 10 6.5 12 8 13.5C9.5 12 10.25 10 10.25 8C10.25 6 9.5 4 8 2.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A telephone handset: a number to dial into a call.
+pub static PHONE: Icon = Icon {
+    name: "ore-phone",
+    view: 16.0,
+    body: r#"<path d="M5.6 2.75H4.25C3.42 2.75 2.75 3.42 2.75 4.25C2.75 9.08 6.92 13.25 11.75 13.25C12.58 13.25 13.25 12.58 13.25 11.75V10.4L10.75 9.4L9.5 10.65C7.78 9.9 6.1 8.22 5.35 6.5L6.6 5.25L5.6 2.75Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Two links of a chain: a web address.
+pub static LINK: Icon = Icon {
+    name: "ore-link",
+    view: 16.0,
+    body: r#"<path d="M7 9C7.75 9.75 8.95 9.75 9.7 9L12 6.7C12.75 5.95 12.75 4.75 12 4C11.25 3.25 10.05 3.25 9.3 4L8.5 4.8M9 7C8.25 6.25 7.05 6.25 6.3 7L4 9.3C3.25 10.05 3.25 11.25 4 12C4.75 12.75 5.95 12.75 6.7 12L7.5 11.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A folded map: where a place is, in a maps app.
+pub static MAP: Icon = Icon {
+    name: "ore-map",
+    view: 16.0,
+    body: r#"<path d="M2.5 4.25L6 2.75L10 4.25L13.5 2.75V11.75L10 13.25L6 11.75L2.5 13.25V4.25Z M6 2.75V11.75M10 4.25V13.25" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A bell: a reminder that comes before an event.
+pub static BELL: Icon = Icon {
+    name: "ore-bell",
+    view: 16.0,
+    body: r#"<path d="M4 11V7.5C4 5.29 5.79 3.5 8 3.5C10.21 3.5 12 5.29 12 7.5V11L13 12H3L4 11Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M6.75 13.75C7 14.2 7.47 14.5 8 14.5C8.53 14.5 9 14.2 9.25 13.75M8 2V3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// An arrow out of a box: open what this is about somewhere else, as an event on its calendar's
+/// own pages.
+pub static OPEN_OUTSIDE: Icon = Icon {
+    name: "ore-open-outside",
+    view: 16.0,
+    body: r#"<path d="M7 3.5H4.5C3.95 3.5 3.5 3.95 3.5 4.5V11.5C3.5 12.05 3.95 12.5 4.5 12.5H11.5C12.05 12.5 12.5 12.05 12.5 11.5V9M9.5 3.5H12.5V6.5M12.5 3.5L7.5 8.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};

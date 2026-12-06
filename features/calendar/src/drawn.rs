@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::busy::busy_minutes;
-use ore_calendar::event::{Kind, WorkPlace};
+use ore_calendar::event::{EventId, Kind, WorkPlace};
 use ore_calendar::layout::{days_of, is_spanning};
 use ore_calendar::occurrence::Occurrence;
 
@@ -48,6 +48,11 @@ impl Drawn {
             }
         }
         drawn
+    }
+
+    /// The occurrence `id` of the page's, if it is drawn as an event.
+    pub(crate) fn find(&self, id: &EventId) -> Option<&Occurrence> {
+        self.spanning.iter().chain(self.timed.iter().flatten()).find(|occurrence| occurrence.is(id))
     }
 
     /// The events on `day`, the day at `place` on the page, in the order a day lists them: all-day

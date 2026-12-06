@@ -8,11 +8,13 @@
 //! colours, no fonts and no sizes beyond a picture's.
 
 mod link;
+mod web;
 
 use std::ops::Range;
 use std::sync::Arc;
 
-pub use link::{Destination, Href, LinkRisk};
+pub use link::{Destination, Href, LinkCheck, LinkRisk};
+pub use web::web_addresses;
 
 /// A body's blocks, top to bottom, and where its pictures come from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

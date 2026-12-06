@@ -11,8 +11,8 @@ use ore_core::selection::Event;
 use ore_core::server_search;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountEdit, AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Scope,
-    SearchQuery, Selection, ServerError,
+    Account, AccountEdit, AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Prefill,
+    Scope, SearchQuery, Selection, ServerError,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_calendar::{self as calendar, CalendarChoice, CalendarChoices, CalendarHalf, CalendarHost, Kind};
@@ -114,6 +114,14 @@ impl CalendarHost for App {
 
     fn services_searched(&self, words: &[String]) -> Vec<(AccountId, Option<Searched>)> {
         self.calendar_services_searched(words)
+    }
+
+    fn open_link(&mut self, href: &Href, tx: &mut Tx) {
+        App::open_link(self, href, tx);
+    }
+
+    fn write(&mut self, prefill: Prefill) {
+        App::write(self, prefill);
     }
 }
 

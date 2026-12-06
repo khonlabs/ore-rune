@@ -9,6 +9,7 @@ mod browsing;
 mod chips;
 mod choices;
 mod day;
+mod details;
 mod drawn;
 mod go_to;
 mod header;
@@ -25,7 +26,7 @@ mod time_grid;
 mod when;
 mod year;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use std::collections::BTreeSet;
@@ -38,12 +39,13 @@ use ore_calendar::intent::CalendarIntent;
 use ore_calendar::store::CalendarStore;
 use ore_calendar::sync::Searched;
 use ore_calendar::time::Window;
+use ore_core::document::{Href, LinkCheck, Text};
 use ore_core::sync::Status;
-use ore_core::{Account, AccountId, ServerError};
+use ore_core::{Account, AccountId, Prefill, ServerError};
 use ore_ui::Scheme;
-use rune::{Derived, El, col, row};
+use rune::{Derived, El, Tx, col, row};
 
-pub use browsing::{Aside, Browsing};
+pub use browsing::{Aside, Browsing, Picked};
 pub use choices::{CalendarChoice, CalendarChoices, HourHeight, WeekStart, WorkingHours};
 pub use header::{heading, navigation};
 pub use page::{Kind, Page, Weeks, month_and_year, stepped};
@@ -88,6 +90,11 @@ pub trait CalendarHost: 'static {
     /// person's order: None where they weren't asked for since Ore opened, or other words were
     /// asked for since.
     fn services_searched(&self, words: &[String]) -> Vec<(AccountId, Option<Searched>)>;
+    /// Opens `href`, a link in an event the person pressed: a mail address in a composer, anything
+    /// else with the system.
+    fn open_link(&mut self, href: &Href, tx: &mut Tx);
+    /// Opens a composer for a new message filled in as `prefill` asks: one to an event's guests.
+    fn write(&mut self, prefill: Prefill);
 }
 
 /// The calendar's own state: where the person is in it, and the clock it is drawn by.
@@ -114,6 +121,14 @@ pub struct CalendarHalf {
     search: search::Search,
     /// Go to Date…'s month, under the page's title.
     go_to: go_to::GoToDate,
+    /// Where the details of the event whose details show hang from, as the page last drew it: the
+    /// first place it drew the event ([`CalendarHalf::hang_details`]).
+    details_anchor: RefCell<Option<details::Anchor>>,
+    /// The notes of the event whose details show, read, kept until they change.
+    notes: Derived<Text>,
+    /// The link in an event's details waiting for the person's word, as something about it could
+    /// mislead them.
+    link_check: Option<LinkCheck>,
 }
 
 impl CalendarHalf {
@@ -132,6 +147,9 @@ impl CalendarHalf {
             settings: settings::SettingsMenus::default(),
             search: search::Search::default(),
             go_to: go_to::GoToDate::default(),
+            details_anchor: RefCell::default(),
+            notes: Derived::new(),
+            link_check: None,
         }
     }
 
@@ -196,10 +214,11 @@ impl CalendarHalf {
         go_to::open_on_anchor(self).is_some()
     }
 
-    /// Whether the calendar asks something over the window: a calendar's context menu, or Go to
-    /// Date…'s month. Nothing behind it moves by key or from the menu bar.
+    /// Whether the calendar asks something over the window: a calendar's context menu, Go to
+    /// Date…'s month, or whether to open a link from an event's details. Nothing behind it moves by
+    /// key or from the menu bar.
     pub fn is_asking(&self) -> bool {
-        self.calendar_menu.is_some() || self.go_to.is_open()
+        self.calendar_menu.is_some() || self.go_to.is_open() || self.link_check.is_some()
     }
 
     /// Closes what Settings › Calendar has open, as Settings closes with it open: a menu, or the
@@ -208,10 +227,13 @@ impl CalendarHalf {
         self.settings.close();
     }
 
-    /// Closes what the calendar laid over the window, as the person leaves it for the mail.
+    /// Closes what the calendar laid over the window, as the person leaves it for the mail: the
+    /// event picked stays picked.
     pub fn dismiss(&mut self) {
         self.calendar_menu = None;
         self.go_to.close();
+        self.browsing.close_details();
+        self.link_check = None;
     }
 
     /// The page's events sorted out, as the store holds them now.
@@ -248,15 +270,19 @@ fn to_the_minute(at: Timestamp) -> Timestamp {
     Timestamp::from_second(at.as_second().div_euclid(60) * 60).unwrap_or(at)
 }
 
-/// What the calendar lays over the window: the context menu open on a calendar in its sidebar.
+/// What the calendar lays over the window: the context menu open on a calendar in its sidebar, and
+/// the question whether to open a link from an event's details.
 pub fn overlays<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     sidebar::overlay(host, scheme, layer);
+    details::link_dialog(host, scheme, layer);
 }
 
-/// The calendar's page, as the view the person chose draws it, and the day listed beside it; while
-/// the search field holds words, the events they find instead.
-pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
+/// The calendar's page, as the view the person chose draws it, and the day listed beside it, with
+/// the details of the event whose details show hanging from it into `layer`; while the search field
+/// holds words, the events they find instead.
+pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let half = host.calendar_half();
+    half.details_anchor.take();
     if half.is_searching() {
         return search::view(host, scheme);
     }
@@ -267,10 +293,12 @@ pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
         Kind::Year => year::view(host, &drawn.busy, scheme),
         Kind::Schedule => schedule::view(host, &drawn, scheme),
     };
-    match aside::view(host, &drawn, scheme) {
+    let content = match aside::view(host, &drawn, scheme) {
         Some(aside) => row().w_full().h_full().child(col().grow(1.0).min_w(0.0).h_full().child(page)).child(aside),
         None => page,
-    }
+    };
+    details::popover(host, &drawn, scheme, layer);
+    content
 }
 
 #[cfg(test)]

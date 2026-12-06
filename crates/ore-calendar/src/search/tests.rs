@@ -5,7 +5,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use ore_core::search::SearchQuery;
 
-use super::{Found, Index, MOST, plain, service_searches};
+use super::{Found, Index, MOST, service_searches};
 use crate::calendar::CalendarId;
 use crate::event::{Attachment, Attendee, Event, Person, Series, Status};
 use crate::recurrence::Recurrence;
@@ -227,21 +227,6 @@ fn each_list_holds_the_nearest_most_events() {
 fn thai_is_found_inside_words() {
     let events = [event("a", "การประชุมทีม", "2026-12-08T09:00:00Z")];
     assert_eq!(all(&events, "ประชุม"), ["การประชุมทีม"]);
-}
-
-#[test]
-fn details_in_html_read_as_words() {
-    assert_eq!(plain::text("Plain text stays"), "Plain text stays");
-    assert_eq!(plain::text("<p>One</p><p>Two</p>"), " One  Two ", "blocks apart");
-    assert_eq!(plain::text("Line<br>break"), "Line break");
-    assert_eq!(plain::text("<b>Ore</b>s and <a href=\"x\">links</a>"), "Ores and links", "inline tags run on");
-    assert_eq!(plain::text("Tom &amp; Jerry &lt;3 &quot;hi&quot; &#39;x&#39;"), "Tom & Jerry <3 \"hi\" 'x'");
-    assert_eq!(plain::text("caf&#233; &#xE9;t&eacute;"), "café ét&eacute;", "numbered; unknown names stay");
-    assert_eq!(plain::text("a < b && c > d"), "a < b && c > d", "no tag, no reference");
-    assert_eq!(plain::text("x<!-- a > b -->y"), "xy", "comments");
-    assert_eq!(plain::text("unclosed <b"), "unclosed <b");
-    assert_eq!(plain::text("&#0;&#x110000;"), "&#0;&#x110000;", "nothing a person reads");
-    assert_eq!(plain::text("ราคา &ไทย"), "ราคา &ไทย", "an & before letters many bytes long");
 }
 
 /// What a calendar service's search is asked for when the person types `typed`.

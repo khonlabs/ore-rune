@@ -2,10 +2,12 @@ use std::collections::HashSet;
 use std::sync::mpsc;
 
 use jiff::ToSpan;
+use ore_calendar::EventId;
 use ore_core::{MessageId, Scope, fixture};
 use ore_feature_calendar::Kind;
 use ore_feature_composer::{self as composer, Field};
 use ore_feature_reader::{self as reader, Act};
+use ore_ui::format;
 use ore_ui::keys::Keys;
 use rune::{Key, Mods, Runtime};
 
@@ -168,11 +170,12 @@ fn while_something_asks_or_settings_is_open_only_the_sidebar_is_on() {
 }
 
 #[test]
-fn while_the_calendar_shows_the_bar_offers_its_views_pages_and_hours() {
+fn while_the_calendar_shows_the_bar_offers_its_views_pages_events_and_hours() {
     let (rt, _woken) = calendar_showing();
     let menus = bar(&rt.state);
     let names: Vec<Option<&str>> = menus.iter().map(|menu| menu.name).collect();
-    assert_eq!(names, [None, Some("File"), Some("Edit"), Some("View"), Some("Calendar"), Some("Message")]);
+    let calendar = [None, Some("File"), Some("Edit"), Some("View"), Some("Calendar"), Some("Event"), Some("Message")];
+    assert_eq!(names, calendar);
     let laid_out: Vec<Vec<String>> = menus.iter().map(lines).collect();
     assert_eq!(
         laid_out[3],
@@ -197,10 +200,11 @@ fn while_the_calendar_shows_the_bar_offers_its_views_pages_and_hours() {
         laid_out[4],
         ["Go to Today", "Go to Date…", "—", "Previous Week", "Next Week", "—", "Refresh Calendars"]
     );
-    assert_eq!(laid_out[5], ["Send"], "for a composer docked over the calendar, and nothing of the reader's");
+    assert_eq!(laid_out[5], ["Open Event"]);
+    assert_eq!(laid_out[6], ["Send"], "for a composer docked over the calendar, and nothing of the reader's");
 
     assert!(on(&rt, "Show Mail") && on(&rt, "Day") && on(&rt, "Go to Date…") && on(&rt, "Zoom In"));
-    for title in ["Show Calendar", "Week", "Go to Today", "Actual Size", "Refresh Calendars"] {
+    for title in ["Show Calendar", "Week", "Go to Today", "Actual Size", "Refresh Calendars", "Open Event"] {
         assert!(!on(&rt, title), "{title} would do nothing: no calendar service to ask");
     }
 }
@@ -274,4 +278,57 @@ fn every_item_has_an_id_of_its_own_and_shows_keys_settings_lists() {
     let shown: Vec<String> =
         items.iter().filter_map(|offer| offer.keys.menu_key()).map(|key| key.to_string()).collect();
     assert_eq!(shown.iter().collect::<HashSet<_>>().len(), shown.len(), "a key is one item's: {shown:?}");
+}
+
+/// Ore on the demo with its demo account, whose calendars come in from its calendar service, the
+/// calendar showing the week of the account's design review with the review picked.
+fn review_picked() -> (Runtime<App>, mpsc::Receiver<()>) {
+    let mut app = demo();
+    app.add_demo_account();
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    rt.update(|app, _| {
+        let owner = app.store.accounts().last().expect("the demo account").clone();
+        let own = app.calendars.calendar_named(owner.id, &owner.email).expect("its own calendar is listed").id;
+        let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
+        let occurrence = app.calendars.occurrence(&review).expect("the review is read");
+        let zone = format::zone();
+        let day = occurrence.time.window(&zone).start.to_zoned(zone).date();
+        app.show_half(Half::Calendar);
+        let browsing = app.calendar.half.browsing_mut();
+        browsing.go_to(day);
+        browsing.pick(Some(review));
+    });
+    settle(&mut rt, &woken);
+    (rt, woken)
+}
+
+#[test]
+fn open_event_shows_the_picked_events_details_and_email_guests_writes_to_them_from_its_account() {
+    let (mut rt, woken) = review_picked();
+    assert!(on(&rt, "Open Event"));
+    assert!(pick(&mut rt, &woken, Does::Calendar(Calendar::OpenEvent)));
+    assert!(rt.find("calendar-details").is_some());
+    assert!(!on(&rt, "Open Event"), "its details show already");
+
+    rt.click("calendar-details-email");
+    settle(&mut rt, &woken);
+    assert!(rt.find("calendar-details").is_none(), "the details make way for the message");
+    assert!(rt.find("composer-1-page").is_some());
+    let to = words_in(&rt, "composer-1-to");
+    for guest in ["ploy@ore.example", "mika@ore.example", "anan@example.org"] {
+        assert!(to.contains(guest), "{guest} in {to:?}");
+    }
+    assert!(!to.contains("demo.example"), "not the account itself: {to:?}");
+    assert_eq!(words_in(&rt, "composer-1-subject"), "Design review: Calendar");
+    let from = words_in(&rt, "composer-1-from-trigger");
+    assert!(from.contains("nok@demo.example"), "from the account whose calendar it is on: {from:?}");
+}
+
+/// The words drawn inside the element keyed `key`, run together.
+fn words_in(rt: &Runtime<App>, key: &str) -> String {
+    let elements = rt.elements();
+    let Some(field) = elements.iter().find(|element| element.key.as_deref() == Some(key)) else { return String::new() };
+    let inside = elements.iter().filter(|element| element.path.starts_with(&field.path));
+    inside.filter_map(|element| element.text.as_deref()).collect()
 }

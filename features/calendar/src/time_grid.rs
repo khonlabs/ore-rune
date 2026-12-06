@@ -17,6 +17,7 @@ use rune_kit::{IconButton, IconButtonVariant};
 
 use crate::chips::{self, BAR, Continues, GAP, LANE, across};
 use crate::day::day_number;
+use crate::details::Hang;
 use crate::drawn::Drawn;
 use crate::header::show;
 use crate::look::Look;
@@ -166,7 +167,9 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         );
         let chip = chips::bar::<H>(occurrence, &look, continues, zone, scheme);
         let columns = [bar.first, bar.last + 1 - bar.first, days];
-        area = area.child(across(when::event_key(&bar.id), columns, bar.lane as f32 * LANE + GAP, chip));
+        let key = when::event_key(&bar.id);
+        half.hang_details(&bar.id, &key, Hang::Under);
+        area = area.child(across(key, columns, bar.lane as f32 * LANE + GAP, chip));
     }
     if folds {
         for column in 0..days {

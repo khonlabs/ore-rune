@@ -48,6 +48,10 @@ pub(crate) struct Host {
     pub searches: BTreeMap<AccountId, (Vec<String>, Searched)>,
     /// How many times the calendar services were asked what changed.
     pub refreshed: usize,
+    /// The links opened, in order.
+    pub opened: Vec<Href>,
+    /// The messages the person set out to write, in order.
+    pub written: Vec<Prefill>,
 }
 
 impl CalendarHost for Host {
@@ -125,6 +129,14 @@ impl CalendarHost for Host {
             (asked == words).then(|| searched.clone())
         };
         self.statuses.keys().map(|account| (*account, searched(account))).collect()
+    }
+
+    fn open_link(&mut self, href: &Href, _: &mut Tx) {
+        self.opened.push(href.clone());
+    }
+
+    fn write(&mut self, prefill: Prefill) {
+        self.written.push(prefill);
     }
 }
 
@@ -240,6 +252,8 @@ pub(crate) fn host(kind: Kind) -> Host {
         signing_in: Vec::new(),
         searches: BTreeMap::new(),
         refreshed: 0,
+        opened: Vec::new(),
+        written: Vec::new(),
     }
 }
 
@@ -248,7 +262,7 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(host.dark);
     let mut layer = Vec::new();
     let side = col().w(SIDEBAR).h_full().child(sidebar::view(host, scheme, el()));
-    let page = col().grow(1.0).min_w(0.0).h_full().child(super::view(host, scheme));
+    let page = col().grow(1.0).min_w(0.0).h_full().child(super::view(host, scheme, &mut layer));
     overlays(host, scheme, &mut layer);
     rune_kit::root(row().w_full().h_full().child(side).child(page), layer)
 }

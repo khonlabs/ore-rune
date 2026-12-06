@@ -92,6 +92,7 @@ fn revealing_an_event_shows_its_day_in_a_view_that_draws_it() {
     let mut month = browsing(Kind::Month);
     month.reveal(standup(), saturday);
     assert_eq!((month.kind(), month.anchor(), month.picked()), (Kind::Day, saturday, Some(&standup())));
+    assert_eq!(month.details(), Some(&standup()), "its details open");
 
     let mut work_week = Browsing::new(Kind::Week, today(), WORK_WEEKS);
     work_week.reveal(standup(), saturday);
@@ -103,6 +104,24 @@ fn revealing_an_event_shows_its_day_in_a_view_that_draws_it() {
     let mut schedule = browsing(Kind::Schedule);
     schedule.reveal(standup(), date(2027, 2, 3));
     assert_eq!((schedule.kind(), schedule.anchor()), (Kind::Schedule, date(2027, 2, 3)));
+}
+
+#[test]
+fn an_event_opened_shows_its_details_until_they_close_or_another_is_picked() {
+    let mut browsing = browsing(Kind::Week);
+    browsing.pick(Some(standup()));
+    assert_eq!((browsing.picked(), browsing.details()), (Some(&standup()), None), "a pick alone opens nothing");
+    browsing.open(standup());
+    assert_eq!((browsing.picked(), browsing.details()), (Some(&standup()), Some(&standup())));
+    assert!(browsing.close_details());
+    assert_eq!((browsing.picked(), browsing.details()), (Some(&standup()), None), "closing keeps the pick");
+    assert!(!browsing.close_details(), "nothing more to close");
+    browsing.open(standup());
+    browsing.pick(None);
+    assert_eq!((browsing.picked(), browsing.details()), (None, None));
+    browsing.open(standup());
+    browsing.step(1);
+    assert_eq!(browsing.details(), None, "another page closes them");
 }
 
 #[test]

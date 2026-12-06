@@ -1,9 +1,7 @@
 //! The paragraph being written: text appended a piece at a time as a page lays it out, with the
 //! style each piece is set in and the link it is part of.
 
-use ore_core::document::{Href, LinkSpan, Style, Styled, Text};
-
-use crate::linkify;
+use ore_core::document::{Href, LinkSpan, Style, Styled, Text, web_addresses};
 
 /// A paragraph in progress.
 #[derive(Debug, Default)]
@@ -165,7 +163,7 @@ fn text_links(content: &str, links: &[LinkSpan]) -> Vec<LinkSpan> {
     let mut existing = links.iter().map(|link| link.range.clone()).collect::<Vec<_>>();
     existing.sort_by_key(|range| range.start);
     let mut next = existing.iter().peekable();
-    linkify::links(content)
+    web_addresses(content)
         .filter(|range| {
             while next.peek().is_some_and(|link| link.end <= range.start) {
                 next.next();
