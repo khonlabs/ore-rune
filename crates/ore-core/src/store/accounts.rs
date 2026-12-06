@@ -26,6 +26,18 @@ impl PendingWork {
 }
 
 impl MailStore {
+    /// An id no account here has, drawn from `random`. Ids are random over the 63 bits a stored one
+    /// has, never handed out in turn: a password left behind under an id that was once another
+    /// account's is never taken for a new one's.
+    pub fn fresh_account_id(&self, mut random: impl FnMut() -> u64) -> AccountId {
+        loop {
+            let id = AccountId(random() >> 1);
+            if id.0 != 0 && self.account(id).is_none() {
+                return id;
+            }
+        }
+    }
+
     /// Adds an account with its mailboxes, which must all be its own, each under a name of its own
     /// on the server if it has one. It goes last in the sidebar.
     pub fn add_account(&mut self, account: Account, mailboxes: Vec<Mailbox>) -> Result<(), StoreError> {

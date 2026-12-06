@@ -79,7 +79,7 @@ fn sign_in_plain(state: &State, args: &[Token]) -> Done {
 }
 
 fn sign_in(state: &State, username: &str, password: &str) -> Done {
-    if username == super::USERNAME && password == state.password {
+    if username == state.username && password == state.password {
         Ok(String::new())
     } else {
         Err("NO [AUTHENTICATIONFAILED] Invalid credentials".to_owned())

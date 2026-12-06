@@ -32,6 +32,8 @@ pub(crate) struct Taken {
 }
 
 struct State {
+    /// Who signs in, and with what.
+    username: String,
     password: String,
     /// What a step answers in place of going on, once: by the command (`AUTH`, `MAIL`, `RCPT`,
     /// `DATA`, or `.` for the line that ends the message), its reply line.
@@ -48,6 +50,7 @@ impl TestSmtp {
     /// A server that takes mail from [`USERNAME`] signed in with `password`.
     pub(crate) fn new(password: &str) -> Self {
         let state = State {
+            username: USERNAME.to_owned(),
             password: password.to_owned(),
             instead: Vec::new(),
             hang_up_after_message: false,
@@ -60,7 +63,17 @@ impl TestSmtp {
 
     /// What reaches it, signing in with what `credentials` keep.
     pub(crate) fn submission(&self, credentials: Credentials) -> TestSubmission {
-        TestSubmission { server: self.clone(), credentials }
+        self.submission_as(USERNAME, credentials)
+    }
+
+    /// What reaches it, signing in as `username` with what `credentials` keep.
+    pub(crate) fn submission_as(&self, username: &str, credentials: Credentials) -> TestSubmission {
+        TestSubmission { server: self.clone(), username: username.to_owned(), credentials }
+    }
+
+    /// Signs in no one but `username` from now on.
+    pub(crate) fn take_username(&self, username: &str) {
+        self.lock().username = username.to_owned();
     }
 
     /// Has the next `command` answered `reply` (`550 5.1.1 No such user`), once.
@@ -95,6 +108,7 @@ impl TestSmtp {
 /// is.
 pub(crate) struct TestSubmission {
     server: TestSmtp,
+    username: String,
     credentials: Credentials,
 }
 
@@ -105,7 +119,7 @@ impl Submission for TestSubmission {
         let password = self.credentials.password()?;
         let connection = Connection::new(self.server.state.clone());
         let client = Client::greet(connection).map_err(super::failure)?;
-        sign_in(client, USERNAME, &password)
+        sign_in(client, &self.username, &password)
     }
 }
 
@@ -185,7 +199,7 @@ impl Connection {
                 "250-smtp.example.com\r\n250-AUTH PLAIN LOGIN\r\n250-SIZE 10000000\r\n250 8BITMIME\r\n".to_owned()
             }
             "AUTH" => {
-                let expected = BASE64.encode(format!("\0{USERNAME}\0{}", state.password));
+                let expected = BASE64.encode(format!("\0{}\0{}", state.username, state.password));
                 if rest.strip_prefix("PLAIN ") == Some(expected.as_str()) {
                     "235 2.7.0 Signed in\r\n".to_owned()
                 } else {

@@ -1,31 +1,46 @@
-//! The password an account signs in to its servers with, read from the system's credential store
-//! each time a connection signs in: a password changed there is the one the next connection uses,
-//! and none is kept in memory between connections.
+//! The password an account signs in to its servers with. An account Ore has keeps it in the
+//! system's credential store, read each time a connection signs in: a password changed there is
+//! the one the next connection uses, and none is kept in memory between connections. A password
+//! the person has just given is held as given, to sign in with before it is kept.
 
 use std::sync::Arc;
 
 use ore_core::{AccountId, ServerError};
 use ore_keychain::{Keychain, Secret};
 
-/// Where an account's password is kept.
+/// Where an account's password comes from.
 #[derive(Clone)]
-pub struct Credentials {
-    keychain: Arc<dyn Keychain>,
-    account: AccountId,
+pub struct Credentials(Source);
+
+#[derive(Clone)]
+enum Source {
+    /// Kept in `keychain` under `account`.
+    Kept { keychain: Arc<dyn Keychain>, account: AccountId },
+    /// Just given by the person, and kept nowhere yet.
+    Given(Secret),
 }
 
 impl Credentials {
+    /// The password kept in `keychain` for `account`.
     pub fn new(keychain: Arc<dyn Keychain>, account: AccountId) -> Self {
-        Self { keychain, account }
+        Self(Source::Kept { keychain, account })
     }
 
-    /// The account's password as kept now. None kept is [`ServerError::NoCredentials`]; a store
-    /// Ore can't reach or isn't let into stops everything until it can be read again.
+    /// `password`, as the person gave it, for signing in before it is kept.
+    pub fn given(password: Secret) -> Self {
+        Self(Source::Given(password))
+    }
+
+    /// The account's password now. None kept is [`ServerError::NoCredentials`]; a store Ore can't
+    /// reach or isn't let into stops everything until it can be read again.
     pub(crate) fn password(&self) -> Result<Secret, ServerError> {
-        match self.keychain.read(self.account) {
-            Ok(Some(password)) => Ok(password),
-            Ok(None) => Err(ServerError::NoCredentials),
-            Err(error) => Err(ServerError::Unavailable(error.to_string())),
+        match &self.0 {
+            Source::Kept { keychain, account } => match keychain.read(*account) {
+                Ok(Some(password)) => Ok(password),
+                Ok(None) => Err(ServerError::NoCredentials),
+                Err(error) => Err(ServerError::Unavailable(error.to_string())),
+            },
+            Source::Given(password) => Ok(password.clone()),
         }
     }
 }

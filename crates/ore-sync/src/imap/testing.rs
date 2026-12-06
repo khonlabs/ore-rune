@@ -34,6 +34,8 @@ pub(crate) struct TestServer {
 
 struct State {
     capabilities: Vec<&'static str>,
+    /// Who signs in, and with what.
+    username: String,
     password: String,
     mailboxes: Vec<Mailbox>,
     /// Every command sent, without its tag, literals and all.
@@ -75,6 +77,7 @@ impl TestServer {
         };
         let state = State {
             capabilities: CAPABILITIES.to_vec(),
+            username: USERNAME.to_owned(),
             password: PASSWORD.to_owned(),
             mailboxes: vec![
                 mailbox("INBOX", None, 101),
@@ -110,7 +113,12 @@ impl TestServer {
 
     /// What reaches it, signing in with what `credentials` keep.
     pub(crate) fn dial(&self, credentials: Credentials) -> TestDial {
-        TestDial { server: self.clone(), credentials }
+        self.dial_as(USERNAME, credentials)
+    }
+
+    /// What reaches it, signing in as `username` with what `credentials` keep.
+    pub(crate) fn dial_as(&self, username: &str, credentials: Credentials) -> TestDial {
+        TestDial { server: self.clone(), username: username.to_owned(), credentials }
     }
 
     /// Files `source` in `mailbox` flagged `flags`, as mail arriving or filed elsewhere: its UID.
@@ -213,6 +221,11 @@ impl TestServer {
         self.lock().password = password.to_owned();
     }
 
+    /// Signs in no one but `username` from now on.
+    pub(crate) fn take_username(&self, username: &str) {
+        self.lock().username = username.to_owned();
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -256,6 +269,7 @@ impl Mailbox {
 /// is.
 pub(crate) struct TestDial {
     server: TestServer,
+    username: String,
     credentials: Credentials,
 }
 
@@ -266,7 +280,7 @@ impl Dial for TestDial {
         let password = self.credentials.password()?;
         self.server.lock().connections += 1;
         let client = Client::greet(Connection::new(self.server.state.clone())).map_err(super::link::failure)?;
-        sign_in(client, USERNAME, &password)
+        sign_in(client, &self.username, &password)
     }
 }
 

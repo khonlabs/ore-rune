@@ -13,6 +13,36 @@ pub enum Security {
     StartTls,
 }
 
+impl Security {
+    /// The port a server of `protocol` usually listens on for connections made private this way.
+    pub fn usual_port(self, protocol: Protocol) -> u16 {
+        match (protocol, self) {
+            (Protocol::Imap, Self::Tls) => 993,
+            (Protocol::Imap, Self::StartTls) => 143,
+            (Protocol::Smtp, Self::Tls) => 465,
+            (Protocol::Smtp, Self::StartTls) => 587,
+        }
+    }
+}
+
+/// What a server of an IMAP account is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Protocol {
+    /// Keeping its mail.
+    Imap,
+    /// Sending it.
+    Smtp,
+}
+
+impl Protocol {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Imap => "IMAP",
+            Self::Smtp => "SMTP",
+        }
+    }
+}
+
 /// One server: where it is, how a connection to it is made private, and the name the account
 /// signs in to it with.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

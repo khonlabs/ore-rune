@@ -1,7 +1,8 @@
 //! Keeping Ore's accounts in step with their servers, and sending their mail. A [`Session`] is what
 //! Ore asks of a server, whatever kind it is, and a [`Transport`] what sends through it: each
 //! provider gives its own ([`imap`] with [`smtp`], the [`demo`] server). A connection that signs in
-//! with a password reads it from the system's credential store ([`Credentials`]) each time. An
+//! with a password reads it from the system's credential store ([`Credentials`]) each time, and an
+//! account is signed in to before it is added, or its password kept ([`sign_in`]). An
 //! account's worker holds its session and does one [`Job`] at a time ([`run`]). [`Syncing`] stands
 //! between the account's state machine ([`ore_core::sync`]) and the store: what each job takes from
 //! the store, and what its result does to it.
@@ -15,6 +16,7 @@ pub mod demo;
 pub mod imap;
 mod job;
 mod session;
+mod sign_in;
 pub mod smtp;
 mod syncing;
 mod transport;
@@ -22,6 +24,7 @@ mod transport;
 pub use credentials::Credentials;
 pub use job::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
 pub use session::{Session, Synced};
+pub use sign_in::sign_in;
 pub use syncing::{Syncing, Turn};
 pub use transport::{SendError, Transport};
 

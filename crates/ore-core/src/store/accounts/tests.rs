@@ -147,3 +147,13 @@ fn changes_that_missed_a_removal_catch_up_with_it() {
     assert!(changes.removed().any(|id| id == message));
     assert_eq!(changes.body(message), None);
 }
+
+#[test]
+fn a_fresh_account_id_is_random_over_63_bits_and_never_one_an_account_here_has() {
+    let store = store();
+    let mut drawn = vec![u64::MAX, 0, 1, PERSONAL.0 << 1, 0x1234_5678_9abc_def0].into_iter();
+    let first = store.fresh_account_id(|| drawn.next().unwrap());
+    assert_eq!(first, AccountId(u64::MAX >> 1), "kept to what a stored id holds");
+    let next = store.fresh_account_id(|| drawn.next().unwrap());
+    assert_eq!(next, AccountId(0x1234_5678_9abc_def0 >> 1), "neither none nor an account's own");
+}

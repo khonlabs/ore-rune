@@ -223,7 +223,7 @@ pub enum AccountEdit {
 }
 
 /// Whether `entry` is an address a server could take mail for: one `@`, and a dotted domain.
-fn names_a_mailbox(entry: &str) -> bool {
+pub(crate) fn names_a_mailbox(entry: &str) -> bool {
     let Some((local, domain)) = entry.split_once('@') else { return false };
     is_envelope_path(entry)
         && !local.is_empty()
