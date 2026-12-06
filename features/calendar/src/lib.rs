@@ -16,6 +16,7 @@ mod look;
 mod month;
 mod page;
 mod schedule;
+mod search;
 mod settings;
 pub mod sidebar;
 mod time_grid;
@@ -43,6 +44,7 @@ pub use browsing::{Aside, Browsing};
 pub use choices::{CalendarChoice, CalendarChoices, HourHeight, WeekStart, WorkingHours};
 pub use header::{heading, navigation};
 pub use page::{Kind, Page, Weeks, month_and_year, stepped};
+pub use search::field as search_field;
 pub use settings::settings_page;
 
 use drawn::Drawn;
@@ -92,6 +94,8 @@ pub struct CalendarHalf {
     calendar_menu: Option<sidebar::CalendarMenu>,
     /// What Settings › Calendar has open over it.
     settings: settings::SettingsMenus,
+    /// The search field and what its words find, shown in place of the page.
+    search: search::Search,
 }
 
 impl CalendarHalf {
@@ -108,6 +112,7 @@ impl CalendarHalf {
             all_lanes: false,
             calendar_menu: None,
             settings: settings::SettingsMenus::default(),
+            search: search::Search::default(),
         }
     }
 
@@ -148,6 +153,21 @@ impl CalendarHalf {
         self.now = now;
         self.zone = zone;
         self.browsing.set_today(today) || changed
+    }
+
+    /// Whether the search field holds words, whose events show in place of the page.
+    pub fn is_searching(&self) -> bool {
+        self.search.is_on()
+    }
+
+    /// Searches for `words`, as if typed in the search field.
+    pub fn search_for(&mut self, words: &str) {
+        self.search.search_for(words);
+    }
+
+    /// Puts the person in the search field, what it holds chosen, to type over it.
+    pub fn focus_search(&mut self) {
+        self.search.focus();
     }
 
     /// Closes what the calendar laid over the window, as the person leaves it for the mail.
@@ -194,9 +214,13 @@ pub fn overlays<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>)
     sidebar::overlay(host, scheme, layer);
 }
 
-/// The calendar's page, as the view the person chose draws it, and the day listed beside it.
+/// The calendar's page, as the view the person chose draws it, and the day listed beside it; while
+/// the search field holds words, the events they find instead.
 pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let half = host.calendar_half();
+    if half.is_searching() {
+        return search::view(host, scheme);
+    }
     let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
     let page = match half.browsing.kind() {
         Kind::Day | Kind::Week => time_grid::view(host, &drawn, scheme),

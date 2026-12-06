@@ -111,13 +111,16 @@ pub fn occurrences(
 }
 
 /// The first of `event`'s occurrences in `window`, or with `latest` the last, found without
-/// placing and ordering them all: a search lists a series by one. None when none happens there.
+/// placing and ordering them all: a search lists a series by one. An instance for which `own_row`
+/// is true has a row of its own, which stands for it wherever it moved, and is passed over. None
+/// when none happens there.
 pub fn first_in(
     event: &Arc<Event>,
     window: Window,
     latest: bool,
     display: &TimeZone,
     series_zone: impl Fn(&Event) -> Option<TimeZone>,
+    own_row: impl Fn(InstanceStart) -> bool,
 ) -> Option<Occurrence> {
     if event.status == Status::Cancelled {
         return None;
@@ -131,6 +134,7 @@ pub fn first_in(
     let mut placed = recurrence
         .starts(event.time.instance_start(), &zone, length, window)
         .into_iter()
+        .filter(|start| !own_row(*start))
         .map(|start| (start, event.time.moved_to(start, &zone)))
         .filter(|(_, time)| happens_in(Bounds::of(time, display), window));
     let found = if latest { placed.next_back() } else { placed.next() };

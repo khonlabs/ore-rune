@@ -27,7 +27,6 @@ fn the_calendar_opens_on_today_with_nothing_picked() {
     assert_eq!(browsing.picked(), None);
     assert_eq!(browsing.aside(), &Aside::Nothing);
     assert!(browsing.is_on_today());
-    assert!(!browsing.is_searching());
     assert_eq!(browsing.page(), &Page::new(Kind::Week, today(), SUNDAY_WEEKS));
 }
 
@@ -104,16 +103,6 @@ fn revealing_an_event_shows_its_day_in_a_view_that_draws_it() {
     let mut schedule = browsing(Kind::Schedule);
     schedule.reveal(standup(), date(2027, 2, 3));
     assert_eq!((schedule.kind(), schedule.anchor()), (Kind::Schedule, date(2027, 2, 3)));
-}
-
-#[test]
-fn searching_is_words_in_the_field_not_spaces() {
-    let mut browsing = browsing(Kind::Week);
-    browsing.set_search("  ".to_owned());
-    assert!(!browsing.is_searching());
-    browsing.set_search("standup".to_owned());
-    assert!(browsing.is_searching());
-    assert_eq!(browsing.search(), "standup");
 }
 
 #[test]

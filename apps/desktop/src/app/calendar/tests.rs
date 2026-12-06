@@ -17,7 +17,7 @@ use super::*;
 use crate::app::fake_web::FakeWeb;
 use crate::app::sync::demo;
 use crate::app::{Mail, Outside};
-use crate::testing::{press_tab, reading, right_click, settle, told, window};
+use crate::testing::{click, press_tab, reading, right_click, settle, shows, texts, told, type_text, window};
 
 /// Presses the switch's segment for `half`.
 fn switch_to(rt: &mut Runtime<App>, woken: &Receiver<()>, half: Half) {
@@ -123,4 +123,29 @@ fn showing_a_calendar_shown_already_changes_nothing_and_says_nothing() {
     settle(&mut rt, &woken);
     assert!(told(&rt).is_empty());
     assert_eq!(rt.state.calendars.revision(), revision);
+}
+
+#[test]
+fn the_toolbars_search_finds_an_event_and_a_press_shows_it_on_its_day() {
+    let (mut rt, woken, _) = with_calendars();
+    switch_to(&mut rt, &woken, Half::Calendar);
+    rt.update(|app, _| app.calendar.half.focus_search());
+    settle(&mut rt, &woken);
+    type_text(&mut rt, "lunch");
+    settle(&mut rt, &woken);
+    assert!(!shown(&rt, "day-columns"), "the found events in place of the week");
+    let lunch = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref().is_some_and(|key| key.starts_with("calendar-found-")))
+        .and_then(|e| e.key)
+        .expect("an event found");
+    assert!(shows(&rt, "Team lunch"), "{:?}", texts(&rt));
+
+    click(&mut rt, &woken, &lunch);
+    let half = &rt.state.calendar.half;
+    assert!(!half.is_searching());
+    let picked = half.browsing().picked().cloned().expect("the event picked");
+    assert_eq!(rt.state.calendars.event(&picked).map(|event| event.title.as_str()), Some("Team lunch"));
+    assert!(shown(&rt, "day-columns"), "the page again, the event on it");
 }

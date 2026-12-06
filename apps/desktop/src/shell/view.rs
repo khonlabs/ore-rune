@@ -129,12 +129,14 @@ fn mail_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
         .trailing(reader::actions(s, scheme))
 }
 
-/// The calendar's toolbar: the page it shows, then the way to the pages around it and the views.
+/// The calendar's toolbar: the page it shows, then the way to the pages around it, the views and
+/// the search field.
 fn calendar_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
     Toolbar::new()
         .leading(halves(s, scheme))
         .leading(calendar::heading(s, scheme))
         .trailing(calendar::navigation(s, scheme))
+        .trailing(calendar::search_field(s, scheme))
 }
 
 /// Mail | Calendar as symbols, the switch between the window's halves: first in the toolbar, so

@@ -15,6 +15,7 @@ use rune::{El, Icon, TextStyle, col, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::drawn::is_event;
+use crate::header::move_page;
 use crate::page::month_and_year;
 use crate::{CalendarHalf, CalendarHost, when};
 
@@ -101,7 +102,7 @@ fn day_cell<H: CalendarHost>(day: Date, today: bool, banded: bool, busy: bool, s
         .role("button")
         .label(when::weekday_and_date(day))
         .child(circle)
-        .on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().go_to(day));
+        .on_press(move |host: &mut H| move_page(host, |browsing| browsing.go_to(day)));
     if busy {
         cell = cell.a11y_value("Has events");
     }

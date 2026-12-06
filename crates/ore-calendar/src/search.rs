@@ -1,0 +1,226 @@
+//! Finding events by what they say, typed as the mail's search field types it: words matched from
+//! where they start, `"phrases"`, `-words` left out, `OR`, `subject:` for titles, `from:` for who
+//! organized the event, `to:` and `cc:` for its guests, and `filename:` for its files. What the
+//! mail's syntax says of dates, mailboxes and flags means nothing for events, and is passed over.
+//!
+//! Each event is listed once: a single event or an instance changed on its own by its own time, a
+//! series by its next time, else by its last. An [`Index`] of the events keeps what it folds of
+//! them for search from one search to the next, as the person types on.
+
+use std::borrow::Cow;
+use std::cell::OnceCell;
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+use ore_core::search::{Field, Folded, Needle, SearchQuery, Searchable};
+
+use crate::calendar::CalendarId;
+use crate::event::{Event, Series, Status};
+use crate::layout::days_of;
+use crate::occurrence::{self, Occurrence};
+use crate::time::{InstanceStart, Window};
+
+mod plain;
+
+#[cfg(test)]
+mod tests;
+
+/// What a search found, coming and past apart.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    /// Happening now or ahead, the soonest first.
+    pub coming: Vec<Occurrence>,
+    /// Over, the latest day first, each day's in the order they happened.
+    pub past: Vec<Occurrence>,
+}
+
+impl Found {
+    pub fn is_empty(&self) -> bool {
+        self.coming.is_empty() && self.past.is_empty()
+    }
+}
+
+/// The most events each of [`Found`]'s lists holds.
+pub const MOST: usize = 100;
+
+/// How far ahead of now a series is looked through for its next time, and behind now for its last:
+/// two years, as far as the calendar is read either way and a little more.
+const REACH: SignedDuration = SignedDuration::from_hours(2 * 366 * 24);
+
+/// The shown calendars' events made ready to search: each part of an event folded for search the
+/// first time a search looks in it, and kept for the searches after, as the person types on. Made
+/// again whenever the events change.
+pub struct Index {
+    /// Single events, series and their changed instances, each with what of it is folded so far.
+    events: Vec<Indexed>,
+    /// The instances of each series with a row of their own, by calendar and series: the series
+    /// passes over them.
+    own_rows: HashMap<CalendarId, HashMap<String, HashSet<InstanceStart>>>,
+    /// Each calendar's zone, which a timed series without one of its own counts in.
+    zones: HashMap<CalendarId, TimeZone>,
+    /// Each calendar's place: which of an event's copies stands for the others.
+    order: HashMap<CalendarId, usize>,
+}
+
+impl Index {
+    /// `events` as the store holds them: single events, series and their changed instances, those
+    /// cancelled on their own among them.
+    pub fn new(events: &[Arc<Event>], zones: HashMap<CalendarId, TimeZone>, order: HashMap<CalendarId, usize>) -> Self {
+        let mut own_rows: HashMap<CalendarId, HashMap<String, HashSet<InstanceStart>>> = HashMap::new();
+        for event in events {
+            if let Series::Instance { series, start } = &event.series {
+                own_rows.entry(event.calendar).or_default().entry(series.clone()).or_default().insert(*start);
+            }
+        }
+        let events = events
+            .iter()
+            .filter(|event| event.status != Status::Cancelled)
+            .map(|event| Indexed { event: Arc::clone(event), folded: Default::default() })
+            .collect();
+        Self { events, own_rows, zones, order }
+    }
+
+    /// The events `query` finds, as of `now`, their days read in `display`, the person's zone.
+    /// Copies of one event on several calendars are listed once.
+    pub fn search(&self, query: &SearchQuery, now: Timestamp, display: &TimeZone) -> Found {
+        let matcher = query.matcher(now, display);
+        if !matcher.looks_for_words() {
+            return Found::default();
+        }
+        let found: Vec<Occurrence> = self
+            .events
+            .iter()
+            .filter(|indexed| matcher.finds(*indexed))
+            .filter_map(|indexed| self.listed_by(&indexed.event, now, display))
+            .collect();
+        let ahead = Window::new(now, Timestamp::MAX);
+        let (mut coming, mut past): (Vec<Listed>, Vec<Listed>) = occurrence::merging_copies(found, &self.order)
+            .into_iter()
+            .map(|occurrence| Listed::new(occurrence, display))
+            .partition(|listed| ahead.touches(listed.window.start, listed.window.end));
+        coming.sort_by(|a, b| a.in_time(b));
+        coming.truncate(MOST);
+        // The latest kept, then the latest day first, yet each day's events in the order they
+        // happened, as a day reads.
+        past.sort_by(|a, b| b.in_time(a));
+        past.truncate(MOST);
+        past.sort_by(|a, b| b.day.cmp(&a.day).then_with(|| a.in_time(b)));
+        let listed = |found: Vec<Listed>| found.into_iter().map(|listed| listed.occurrence).collect();
+        Found { coming: listed(coming), past: listed(past) }
+    }
+
+    /// The time `event` is listed by: its own, or a series' next within [`REACH`], else its last.
+    fn listed_by(&self, event: &Arc<Event>, now: Timestamp, display: &TimeZone) -> Option<Occurrence> {
+        if !matches!(event.series, Series::Recurring(_)) {
+            return Some(Occurrence::new(Arc::clone(event), event.time.clone(), event.series.instance_start()));
+        }
+        let zone = |event: &Event| self.zones.get(&event.calendar).cloned();
+        let own_rows = self.own_rows.get(&event.calendar).and_then(|series| series.get(event.remote.as_str()));
+        let own_row = |start| own_rows.is_some_and(|starts| starts.contains(&start));
+        let next = Window::new(now, now.saturating_add(REACH).unwrap_or(Timestamp::MAX));
+        let last = Window::new(now.saturating_sub(REACH).unwrap_or(Timestamp::MIN), now);
+        occurrence::first_in(event, next, false, display, zone, own_row)
+            .or_else(|| occurrence::first_in(event, last, true, display, zone, own_row))
+    }
+}
+
+/// An occurrence found, with its place in time worked out once for sorting.
+struct Listed {
+    occurrence: Occurrence,
+    window: Window,
+    /// The day it starts on, in the person's zone.
+    day: Date,
+    title: String,
+}
+
+impl Listed {
+    fn new(occurrence: Occurrence, display: &TimeZone) -> Self {
+        let window = occurrence.time.window(display);
+        let (day, _) = days_of(&occurrence.time, display);
+        let title = occurrence.event.title.to_lowercase();
+        Self { occurrence, window, day, title }
+    }
+
+    /// The earlier first; at the same time, by title without case, then by which event it is.
+    fn in_time(&self, other: &Self) -> Ordering {
+        self.window
+            .start
+            .cmp(&other.window.start)
+            .then_with(|| self.title.cmp(&other.title))
+            .then_with(|| self.occurrence.id().cmp(&other.occurrence.id()))
+    }
+}
+
+/// The parts of an event a word can be looked for in.
+#[derive(Clone, Copy, Debug)]
+enum Part {
+    Title,
+    Place,
+    Details,
+    Organizer,
+    Guests,
+    Files,
+}
+
+const PARTS: usize = 6;
+
+impl Part {
+    fn of(field: Field) -> &'static [Part] {
+        use Part::*;
+        match field {
+            Field::Any => &[Title, Place, Details, Organizer, Guests],
+            Field::Subject => &[Title],
+            Field::From => &[Organizer],
+            Field::To | Field::Cc => &[Guests],
+            Field::Filename => &[Files],
+        }
+    }
+}
+
+/// One event, each part folded the first time a word is looked for in it.
+struct Indexed {
+    event: Arc<Event>,
+    folded: [OnceCell<Folded>; PARTS],
+}
+
+impl Indexed {
+    fn text(&self, part: Part) -> Cow<'_, str> {
+        let event = &self.event;
+        match part {
+            Part::Title => Cow::Borrowed(&event.title),
+            Part::Place => Cow::Borrowed(&event.location),
+            Part::Details => Cow::Owned(plain::text(&event.details)),
+            Part::Organizer => Cow::Owned(event.organizer.as_ref().map_or_else(String::new, |organizer| {
+                person(organizer.name.as_deref(), organizer.email.as_deref().unwrap_or_default())
+            })),
+            Part::Guests => Cow::Owned(
+                event
+                    .attendees
+                    .iter()
+                    .map(|guest| person(guest.name.as_deref(), &guest.email))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+            Part::Files => {
+                Cow::Owned(event.attachments.iter().map(|file| file.title.as_str()).collect::<Vec<_>>().join("\n"))
+            }
+        }
+    }
+}
+
+impl Searchable for Indexed {
+    fn has(&self, field: Field, needle: &Needle) -> bool {
+        Part::of(field)
+            .iter()
+            .any(|&part| self.folded[part as usize].get_or_init(|| Folded::new(&self.text(part))).contains(needle))
+    }
+}
+
+/// A name and an address, each its own run of words.
+fn person(name: Option<&str>, email: &str) -> String {
+    format!("{} <{email}>", name.unwrap_or_default())
+}

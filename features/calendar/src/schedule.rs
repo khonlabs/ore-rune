@@ -17,7 +17,7 @@ use crate::{CalendarHost, Kind, listing, when};
 
 /// How wide an event's row grows: room for its time, title, place and answer together, which a
 /// wide window would otherwise pull apart.
-const MEASURE: f32 = 90.0 * space::GRID;
+pub(crate) const MEASURE: f32 = 90.0 * space::GRID;
 
 /// The schedule page.
 pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) -> El {

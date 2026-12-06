@@ -1,7 +1,6 @@
 //! Where the person is in the calendar: the view, the day it is made around, the event picked in
-//! it, a day of the month or the year listed beside it, the month the sidebar shows, and what the
-//! search field holds. The app holds it rather than a view, so switching to mail and back finds the
-//! calendar where it was.
+//! it, a day of the month or the year listed beside it, and the month the sidebar shows. The app
+//! holds it rather than a view, so switching to mail and back finds the calendar where it was.
 
 use jiff::civil::Date;
 use ore_calendar::event::EventId;
@@ -33,16 +32,13 @@ pub struct Browsing {
     /// The month the sidebar shows, its first day, when the person browsed it away from the page's
     /// own: the page moving brings it back.
     month: Option<Date>,
-    /// What the search field holds: while it holds words, the events they find show in place of
-    /// the view.
-    search: String,
 }
 
 impl Browsing {
     /// The calendar on `today`, in `kind`, its weeks made as `weeks` says.
     pub fn new(kind: Kind, today: Date, weeks: Weeks) -> Self {
         let page = Page::new(kind, today, weeks);
-        Self { page, today, picked: None, aside: Aside::Nothing, month: None, search: String::new() }
+        Self { page, today, picked: None, aside: Aside::Nothing, month: None }
     }
 
     pub fn kind(&self) -> Kind {
@@ -84,15 +80,6 @@ impl Browsing {
     /// page where it is.
     pub fn browse_month(&mut self, months: i32) {
         self.month = Some(month_start(self.month(), months));
-    }
-
-    pub fn search(&self) -> &str {
-        &self.search
-    }
-
-    /// Whether the search field holds words, whose events show in place of the view.
-    pub fn is_searching(&self) -> bool {
-        !self.search.trim().is_empty()
     }
 
     /// Whether Today would change nothing: the page is made around today, and shows it.
@@ -161,11 +148,6 @@ impl Browsing {
 
     pub fn close_aside(&mut self) {
         self.aside = Aside::Nothing;
-    }
-
-    /// Holds `text` in the search field.
-    pub fn set_search(&mut self, text: String) {
-        self.search = text;
     }
 
     /// The day is now `today`, as the clock says: the page stays where the person put it.

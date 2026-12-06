@@ -23,8 +23,8 @@ use jiff::{Span, Timestamp, ToSpan};
 pub use bodies::{BodyHits, BodyIndex, BodyTexts};
 pub use excerpt::excerpt;
 pub use index::{IndexText, Lookup};
-pub use matcher::Matcher;
-pub use text::{Needle, Reach, fold, word_ranges};
+pub use matcher::{Matcher, Searchable};
+pub use text::{Folded, Needle, Reach, fold, word_ranges};
 
 use crate::MailboxRole;
 

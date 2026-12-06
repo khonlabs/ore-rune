@@ -1,0 +1,134 @@
+use jiff::civil::date;
+use ore_calendar::calendar::CalendarId;
+use ore_calendar::event::EventId;
+use ore_calendar::store::EventPage;
+use rune::{Cx, Env, Mods, Runtime};
+
+use super::*;
+use crate::tests::{Host, OWN, TEAM, click, element, host, meeting, settle, shown, shows, texts};
+use crate::{Kind, navigation};
+
+fn event(calendar: CalendarId, remote: &str) -> EventId {
+    EventId { calendar, event: remote.to_owned(), instance: None }
+}
+
+fn found(id: &EventId) -> String {
+    format!("calendar-found-{}", when::event_key(id))
+}
+
+/// The toolbar's search field and arrows over the calendar's page.
+fn view(host: &Host, _: &mut Cx<Host>) -> El {
+    let scheme = host.theme.scheme(host.dark);
+    let toolbar = row().child(navigation(host, scheme)).child(field(host, scheme));
+    col().w_full().h_full().child(toolbar).child(crate::view(host, scheme))
+}
+
+fn window(host: Host) -> Runtime<Host> {
+    let mut rt = Runtime::new(host, view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+    rt.frame(0.0);
+    settle(&mut rt);
+    rt
+}
+
+/// Types `words` into the search field, as the person would.
+fn type_in(rt: &mut Runtime<Host>, words: &str) {
+    rt.update(|host, _| host.half.focus_search());
+    rt.frame(1.0 / 60.0);
+    press(rt, Key::Text(words.to_owned()));
+}
+
+fn press(rt: &mut Runtime<Host>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
+    settle(rt);
+}
+
+#[test]
+fn typing_shows_the_events_found_in_place_of_the_page() {
+    let mut rt = window(host(Kind::Week));
+    assert!(shown(&rt, "time-grid"), "the page, before a search");
+    type_in(&mut rt, "call standup");
+    assert!(!shown(&rt, "time-grid"));
+    // Two words: an event must hold both, so neither is found.
+    assert!(shows(&rt, "No Events Match “call standup”"), "{:?}", texts(&rt));
+
+    rt.update(|host, _| host.half.search_for("call OR standup"));
+    settle(&mut rt);
+    assert!(shows(&rt, "Coming Up") && shows(&rt, "Past"), "{:?}", texts(&rt));
+    let (late, standup) = (event(OWN, "Late call"), event(OWN, "Standup"));
+    assert!(shown(&rt, &found(&late)) && shown(&rt, &found(&standup)));
+    assert!(shows(&rt, "Fri 11 Dec") && shows(&rt, "Tue 8 Dec"), "each under its day: {:?}", texts(&rt));
+    let (coming, past) = (element(&rt, "calendar-search-coming"), element(&rt, "calendar-search-past"));
+    assert!(coming.rect[1] < past.rect[1], "coming up first");
+}
+
+#[test]
+fn a_past_day_of_another_year_says_its_year() {
+    let mut old = host(Kind::Week);
+    let retro = meeting(TEAM, "Retro 2025", "2025-06-04T09:00:00Z", "2025-06-04T10:00:00Z");
+    old.store.apply_events(EventPage { calendar: TEAM, events: vec![retro], removed: Vec::new(), listing: None });
+    let mut rt = window(old);
+    rt.update(|host, _| host.half.search_for("retro"));
+    settle(&mut rt);
+    assert!(shows(&rt, "Wed 4 Jun 2025"), "{:?}", texts(&rt));
+    assert!(!shows(&rt, "Coming Up"), "a section with nothing in it isn't headed");
+}
+
+#[test]
+fn a_press_shows_the_event_on_its_day_and_ends_the_search() {
+    let mut rt = window(host(Kind::Month));
+    rt.update(|host, _| host.half.search_for("late"));
+    settle(&mut rt);
+    let late = event(OWN, "Late call");
+    click(&mut rt, &found(&late));
+    let browsing = rt.state.half.browsing();
+    assert_eq!((browsing.kind(), browsing.anchor(), browsing.picked()), (Kind::Day, date(2026, 12, 11), Some(&late)));
+    assert!(!rt.state.half.is_searching());
+    assert_eq!(rt.state.kept, [Kind::Day], "the month gave way to the day, kept");
+}
+
+#[test]
+fn moving_the_page_ends_the_search() {
+    let mut rt = window(host(Kind::Week));
+    rt.update(|host, _| host.half.search_for("standup"));
+    settle(&mut rt);
+    click(&mut rt, "calendar-next");
+    assert!(!rt.state.half.is_searching());
+    assert_eq!(rt.state.half.browsing().anchor(), date(2026, 12, 16));
+}
+
+#[test]
+fn escape_empties_the_field_then_leaves_it() {
+    let mut rt = window(host(Kind::Week));
+    type_in(&mut rt, "offsite");
+    assert!(rt.state.half.is_searching());
+    assert!(shown(&rt, &found(&event(TEAM, "Offsite"))));
+
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.half.is_searching());
+    assert!(rt.state.half.search.field.focused, "still in the field");
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.half.search.field.focused, "empty, Escape leaves it");
+}
+
+#[test]
+fn the_clear_button_ends_the_search() {
+    let mut rt = window(host(Kind::Week));
+    rt.update(|host, _| host.half.search_for("offsite"));
+    settle(&mut rt);
+    let clear = rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Clear Search")).expect("a clear button");
+    let [x, y, w, h] = clear.rect;
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt);
+    assert!(!rt.state.half.is_searching());
+}
+
+#[test]
+fn spaces_alone_search_for_nothing() {
+    let mut rt = window(host(Kind::Week));
+    rt.update(|host, _| host.half.search_for("   "));
+    settle(&mut rt);
+    assert!(!rt.state.half.is_searching());
+    assert!(!shown(&rt, "calendar-search-empty") && !shown(&rt, "calendar-search-results"));
+}

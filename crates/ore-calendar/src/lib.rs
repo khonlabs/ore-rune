@@ -20,6 +20,7 @@ pub mod recurrence;
 pub mod repeat;
 pub mod request;
 pub mod rule;
+pub mod search;
 pub mod store;
 pub mod sync;
 pub mod time;

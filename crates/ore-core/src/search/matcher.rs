@@ -47,11 +47,21 @@ impl Matcher {
     /// Whether `message` is mail the query looks for, asking `bodies` for the words of its body.
     /// Where it is filed is the caller's to decide.
     pub fn matches(&self, message: &Message, bodies: &dyn BodyIndex) -> bool {
-        if !self.admits(message) {
-            return false;
-        }
-        let document = Document::new(message, bodies);
-        self.groups.iter().all(|group| group.iter().any(|term| document.has(term) != term.negated))
+        self.admits(message) && self.finds(&Document::new(message, bodies))
+    }
+
+    /// Whether the query's words are in `document`, whatever it is: every group has a term whose
+    /// words are all in its field, or, for a word left out, one whose words aren't. A query of no
+    /// words finds everything.
+    pub fn finds(&self, document: &impl Searchable) -> bool {
+        self.groups.iter().all(|group| {
+            group.iter().any(|term| term.needles.iter().all(|needle| document.has(term.field, needle)) != term.negated)
+        })
+    }
+
+    /// Whether the query looks for some word, rather than only leaving words out or only filtering.
+    pub fn looks_for_words(&self) -> bool {
+        self.groups.iter().flatten().any(|term| !term.negated)
     }
 
     /// Whether `message` meets all the query asks but its words: whether it is unread or flagged,
@@ -116,6 +126,13 @@ fn compile(term: &Term, short_words_count: bool) -> Option<Compiled> {
     (!needles.is_empty()).then_some(Compiled { field: term.field, needles, negated: term.negated })
 }
 
+/// What a query's words can be looked for in: anything that can say whether one of its fields holds
+/// a word. Folding each field once, with [`Folded`], spares folding it for every word.
+pub trait Searchable {
+    /// Whether `field` holds `needle`; [`Field::Any`] is everywhere a word can be.
+    fn has(&self, field: Field, needle: &Needle) -> bool;
+}
+
 /// The parts of a message a term can be looked for in.
 #[derive(Clone, Copy, Debug)]
 enum Part {
@@ -163,12 +180,6 @@ impl<'a> Document<'a> {
         Self { message, bodies, folded: Default::default() }
     }
 
-    /// Whether every word of `term` is somewhere in its field.
-    fn has(&self, term: &Compiled) -> bool {
-        let parts = Part::of(term.field);
-        term.needles.iter().all(|needle| parts.iter().any(|part| self.part_has(*part, needle)))
-    }
-
     fn part_has(&self, part: Part, needle: &Needle) -> bool {
         match part {
             Part::Held(held) => {
@@ -187,6 +198,12 @@ impl<'a> Document<'a> {
             Held::Copied => people(&m.cc),
             Held::Files => Cow::Owned(m.files().map(|f| f.name.as_str()).collect::<Vec<_>>().join("\n")),
         }
+    }
+}
+
+impl Searchable for Document<'_> {
+    fn has(&self, field: Field, needle: &Needle) -> bool {
+        Part::of(field).iter().any(|part| self.part_has(*part, needle))
     }
 }
 

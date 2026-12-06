@@ -8,7 +8,7 @@ use ore_ui::{Scheme, icons, space};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl};
 
-use crate::{CalendarHost, Kind};
+use crate::{Browsing, CalendarHost, Kind};
 
 /// What the page shows, as its title says ("December 2026", "Nov – Dec 2026"), and what more there
 /// is to say of it under that ("Week 50", "Wednesday · Today").
@@ -36,7 +36,7 @@ pub fn navigation<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
         .variant(IconButtonVariant::GhostMuted)
         .label("Previous")
         .help(format!("Previous {}", browsing.kind().title()))
-        .on_press(|host: &mut H| host.calendar_half_mut().browsing_mut().step(-1))
+        .on_press(|host: &mut H| move_page(host, |browsing| browsing.step(-1)))
         .build(k)
         .key("calendar-previous");
     let today = Button::new("Today")
@@ -44,14 +44,14 @@ pub fn navigation<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
         .control_size(ControlSize::Regular)
         .help("Go to Today")
         .disabled(browsing.is_on_today())
-        .on_press(|host: &mut H| host.calendar_half_mut().browsing_mut().go_to_today())
+        .on_press(|host: &mut H| move_page(host, Browsing::go_to_today))
         .build(k)
         .key("calendar-today");
     let next = IconButton::new(&icons::NEXT)
         .variant(IconButtonVariant::GhostMuted)
         .label("Next")
         .help(format!("Next {}", browsing.kind().title()))
-        .on_press(|host: &mut H| host.calendar_half_mut().browsing_mut().step(1))
+        .on_press(|host: &mut H| move_page(host, |browsing| browsing.step(1)))
         .build(k)
         .key("calendar-next");
     let titles: Vec<&str> = Kind::ALL.iter().map(|kind| kind.title()).collect();
@@ -75,9 +75,17 @@ pub fn navigation<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
         .child(views)
 }
 
+/// Moves the page as `go` says, ending a search: the page it moves to is what the person
+/// asked to see.
+pub(crate) fn move_page<H: CalendarHost, R>(host: &mut H, go: impl FnOnce(&mut Browsing) -> R) -> R {
+    let half = host.calendar_half_mut();
+    half.search.end();
+    go(half.browsing_mut())
+}
+
 /// Shows `kind`, kept for the next time the calendar opens.
 pub(crate) fn show<H: CalendarHost>(host: &mut H, kind: Kind) {
-    if host.calendar_half_mut().browsing_mut().show(kind) {
+    if move_page(host, |browsing| browsing.show(kind)) {
         host.keep_view(kind);
     }
 }
@@ -87,10 +95,11 @@ pub(crate) fn show<H: CalendarHost>(host: &mut H, kind: Kind) {
 ///
 /// [`Browsing::reveal`]: crate::Browsing::reveal
 pub(crate) fn reveal<H: CalendarHost>(host: &mut H, id: EventId, day: Date) {
-    let browsing = host.calendar_half_mut().browsing_mut();
-    let before = browsing.kind();
-    browsing.reveal(id, day);
-    let after = browsing.kind();
+    let (before, after) = move_page(host, |browsing| {
+        let before = browsing.kind();
+        browsing.reveal(id, day);
+        (before, browsing.kind())
+    });
     if after != before {
         host.keep_view(after);
     }

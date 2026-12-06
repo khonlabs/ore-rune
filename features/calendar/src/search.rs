@@ -1,0 +1,194 @@
+//! The calendar's search: a field in the toolbar and, while it holds words, the events they find in
+//! place of the page. Those coming up come first, the soonest at the top, then those past, the
+//! latest at the top, each under the day it starts. A press shows the event on its day and ends the
+//! search; so does moving the calendar to another page. Escape empties the field, and leaves it
+//! once it is empty.
+
+use std::rc::Rc;
+
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use ore_calendar::layout::days_of;
+use ore_calendar::occurrence::Occurrence;
+use ore_calendar::search::{Found, Index};
+use ore_calendar::store::CalendarStore;
+use ore_core::search::SearchQuery;
+use ore_ui::widgets::empty_state;
+use ore_ui::{Scheme, icons, space};
+use rune::{Derived, El, Key, KeyEvent, ScrollSpec, Shadow, TextEdit, Tx, col, row, text};
+use rune_kit::TextInput;
+
+use crate::header::reveal;
+use crate::look::Look;
+use crate::schedule::MEASURE;
+use crate::{CalendarHost, listing, when};
+
+/// The field's width: room for a few words without crowding the toolbar.
+const WIDTH: f32 = 24.0 * space::GRID;
+/// The field's height: a regular control's, as the toolbar's others are.
+const HEIGHT: f32 = 4.0 * space::GRID;
+
+/// What the search field holds, and the events its words find.
+#[derive(Default)]
+pub(crate) struct Search {
+    field: TextEdit,
+    /// The events made ready to search, kept while they stay as they are: what it folds of them for
+    /// one search the next finds folded.
+    index: Derived<Index>,
+    /// Kept until the words, the events, the minute or the zone change.
+    found: Derived<Found>,
+}
+
+impl Search {
+    /// Whether the field holds words, whose events show in place of the page.
+    pub(crate) fn is_on(&self) -> bool {
+        !self.field.text.trim().is_empty()
+    }
+
+    /// Holds `words` in the field, as if typed there.
+    pub(crate) fn search_for(&mut self, words: &str) {
+        self.field.replace_text(words);
+    }
+
+    /// Puts the person in the field, what it holds chosen.
+    pub(crate) fn focus(&mut self) {
+        self.field.focused = true;
+        self.field.set_selection(0, self.field.text.len());
+    }
+
+    /// Empties the field, leaving the person where they were: the page shows again.
+    pub(crate) fn end(&mut self) {
+        self.field.clear();
+    }
+
+    /// The events the field's words find in `store`, as of `now` in `zone`.
+    fn found(&self, store: &CalendarStore, now: Timestamp, zone: &TimeZone) -> Rc<Found> {
+        let key = (store.revision(), self.field.text.as_str(), now, zone.iana_name());
+        self.found.get_or_compute(key, || {
+            let index = self.index.get_or_compute(store.revision(), || store.search_index());
+            index.search(&SearchQuery::parse(&self.field.text), now, zone)
+        })
+    }
+}
+
+/// The search field, for the calendar's part of the toolbar.
+pub fn field<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
+    let edit = &host.calendar_half().search.field;
+    let mut input = TextInput::new(edit)
+        .placeholder("Search")
+        .label("Search events")
+        .leading_icon(&icons::SEARCH)
+        .spellcheck(false)
+        .width(Some(WIDTH))
+        .height(HEIGHT);
+    if !edit.text.is_empty() {
+        input = input
+            .clear_button()
+            .clear_button_label("Clear Search")
+            .on_action(|host: &mut H, _| host.calendar_half_mut().search.end());
+    }
+    input
+        .on_edit(|host: &mut H| &mut host.calendar_half_mut().search.field)
+        .on_key(key::<H>)
+        .on_submit(|_: &mut H, tx: &mut Tx| tx.blur())
+        .build(&scheme.kit)
+        .key("calendar-search")
+        // Apart from the views as the toolbar's groups are from each other.
+        .ml(space::XS)
+}
+
+/// Escape empties the field, or, empty, leaves it.
+fn key<H: CalendarHost>(host: &mut H, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.key != Key::Escape || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.shift {
+        return false;
+    }
+    let search = &mut host.calendar_half_mut().search;
+    if search.field.text.is_empty() {
+        tx.blur();
+    } else {
+        search.end();
+    }
+    true
+}
+
+/// The events the search finds, coming then past, or word that none were found.
+pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
+    let half = host.calendar_half();
+    let found = half.search.found(host.calendars(), half.now(), half.zone());
+    if found.is_empty() {
+        let title = format!("No Events Match “{}”", half.search.field.text.trim());
+        return empty_state(&scheme.kit, &title, "Events on the calendars shown were searched.")
+            .key("calendar-search-empty");
+    }
+    // Inset, so the headings' ground stays off the page's edge.
+    col()
+        .key("calendar-search-results")
+        .w_full()
+        .h_full()
+        .px(space::XS)
+        .pb(space::LG)
+        .scroll(ScrollSpec::default())
+        .children(section(host, "Coming Up", "calendar-search-coming", &found.coming, scheme))
+        .children(section(host, "Past", "calendar-search-past", &found.past, scheme))
+}
+
+/// `occurrences` under `title`, which stays at the top while they scroll under it, each run of them
+/// on one day under that day; nothing when there are none.
+fn section<H: CalendarHost>(
+    host: &H,
+    title: &str,
+    key: &str,
+    occurrences: &[Occurrence],
+    scheme: &Scheme,
+) -> Option<El> {
+    if occurrences.is_empty() {
+        return None;
+    }
+    let k = &scheme.kit;
+    let half = host.calendar_half();
+    let zone = half.zone();
+    let heading = row()
+        .key(format!("{key}-heading"))
+        .w_full()
+        .px(space::SM)
+        .py(space::SM)
+        .fill(k.c.bg_base)
+        .sticky_top(0.0)
+        .stuck_shadow(Shadow { y: 0.5, color: k.c.border_muted, ..Shadow::default() })
+        .child(text(title.to_owned()).font(k.ty.ui_medium).color(k.c.text_base));
+    let mut list = col().key(key.to_owned()).w_full().child(heading);
+    let mut last_day = None;
+    for occurrence in occurrences {
+        let (day, _) = days_of(&occurrence.time, zone);
+        if last_day != Some(day) {
+            last_day = Some(day);
+            list = list.child(day_line(day, half.browsing().today(), scheme));
+        }
+        let id = occurrence.id();
+        let look = Look::new(occurrence, host.calendars(), zone, half.now(), false, k.dark);
+        let listed = listing::event(occurrence, &look, day, zone, scheme)
+            .key(format!("calendar-found-{}", when::event_key(&id)))
+            .on_press(move |host: &mut H| reveal(host, id.clone(), day));
+        list = list.child(row().w_full().px(space::SM).child(listed.max_w(MEASURE)));
+    }
+    Some(list)
+}
+
+/// The day a run of events found starts on, its year said when it isn't this year's.
+fn day_line(day: Date, today: Date, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let mut said = when::weekday_and_date(day);
+    if day.year() != today.year() {
+        said = format!("{said} {}", day.year());
+    }
+    text(said)
+        .key(format!("calendar-search-day-{day}"))
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .px(space::MD)
+        .pt(space::SM)
+}
+
+#[cfg(test)]
+mod tests;

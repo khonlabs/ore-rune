@@ -411,3 +411,21 @@ fn reading_again_whole_after_ore_reopened_takes_out_only_what_the_new_try_didnt_
     let left: Vec<&str> = reopened.rows.rows().map(|row| row.remote.as_str()).collect();
     assert_eq!(left, ["kept"]);
 }
+
+#[test]
+fn a_search_finds_events_on_the_calendars_shown_alone() {
+    let mut store = store();
+    store.apply_events(page(WORK, vec![meeting(WORK, "kickoff", "2026-12-08T09:00:00Z", "2026-12-08T10:00:00Z")]));
+    store.apply_events(page(TEAM, vec![meeting(TEAM, "kickoff-team", "2026-12-09T09:00:00Z", "2026-12-09T10:00:00Z")]));
+    let query = ore_core::search::SearchQuery::parse("kickoff");
+    let now = at("2026-12-07T12:00:00Z");
+    let found = |store: &CalendarStore| -> Vec<String> {
+        store.search_index().search(&query, now, &TimeZone::UTC).coming.iter().map(|o| o.event.title.clone()).collect()
+    };
+    assert_eq!(found(&store), ["kickoff", "kickoff-team"]);
+
+    let team = Calendar { hidden: true, ..listed("team", "Team", AccessRole::Writer) };
+    let work = Calendar { primary: true, ..listed("work", "Work", AccessRole::Owner) };
+    store.apply_calendar_list(ACCOUNT, whole_list(vec![work, team]));
+    assert_eq!(found(&store), ["kickoff"]);
+}

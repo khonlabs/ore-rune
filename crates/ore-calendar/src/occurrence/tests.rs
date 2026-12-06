@@ -130,12 +130,18 @@ fn a_search_finds_a_series_first_or_last_occurrence_in_a_stretch() {
     weekly.series = Series::Recurring(Recurrence { lines: vec!["RRULE:FREQ=WEEKLY;COUNT=10".to_owned()] });
     let weekly = Arc::new(weekly);
     let window = Window::days(date(2026, 12, 10), date(2027, 1, 31), &TimeZone::UTC);
-    let first = first_in(&weekly, window, false, &TimeZone::UTC, none).unwrap();
+    let no_rows = |_: InstanceStart| false;
+    let first = first_in(&weekly, window, false, &TimeZone::UTC, none, no_rows).unwrap();
     assert_eq!(first.instance, Some(InstanceStart::At(at("2026-12-14T09:00:00Z"))));
-    let last = first_in(&weekly, window, true, &TimeZone::UTC, none).unwrap();
+    let last = first_in(&weekly, window, true, &TimeZone::UTC, none, no_rows).unwrap();
     assert_eq!(last.instance, Some(InstanceStart::At(at("2027-01-25T09:00:00Z"))));
     let before = Window::days(date(2026, 11, 1), date(2026, 11, 30), &TimeZone::UTC);
-    assert_eq!(first_in(&weekly, before, false, &TimeZone::UTC, none), None);
+    assert_eq!(first_in(&weekly, before, false, &TimeZone::UTC, none, no_rows), None);
+
+    // The first instance moved or was cancelled on its own: its own row stands for it.
+    let moved = |start: InstanceStart| start == InstanceStart::At(at("2026-12-14T09:00:00Z"));
+    let first = first_in(&weekly, window, false, &TimeZone::UTC, none, moved).unwrap();
+    assert_eq!(first.instance, Some(InstanceStart::At(at("2026-12-21T09:00:00Z"))));
 
     let page = occurrences(&[weekly], window, &TimeZone::UTC, none);
     let week = Window::days(date(2026, 12, 20), date(2026, 12, 26), &TimeZone::UTC);

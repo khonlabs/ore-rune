@@ -92,7 +92,7 @@ ore-rune/
 │   │                       Send Again / Try Now / Edit / Discard…
 │   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
 │   │                       วันของหน้า, ก้าว, ช่วงที่อ่าน = หน้า ±1, ชื่อหัว), `Browsing` (view, วันที่ไป, event ที่เลือก, วันที่
-│   │                       list ข้าง ๆ, คำค้น), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
+│   │                       list ข้าง ๆ), ช่องค้นใน toolbar + ผลแทนหน้า (`Search`), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
 │   │                       วันหยุดสุดสัปดาห์, เลขสัปดาห์, ชั่วโมงทำงาน, zone ที่สอง, คำเชิญที่ปฏิเสธ, ความสูงของชั่วโมง),
 │   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน) — ดูหัวข้อปฏิทินในหน้าต่าง
 │   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Gmail / Other Mail Server), Password
@@ -103,7 +103,8 @@ ore-rune/
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-calendar/       ปฏิทินแบบ domain ล้วน (ไม่มี UI/IO): Calendar, Event (+ `EventId` ของแถวและ occurrence),
 │   │                       EventTime/InstanceStart (เวลา + zone IANA), Rule + Recurrence (RRULE/RDATE/EXDATE/EXRULE),
-│   │                       occurrence, layout (ตารางเวลา, แถบหลายวัน, แถวของเดือน), grid (สัปดาห์/เดือน/เลขสัปดาห์),
+│   │                       occurrence, search (ค้น event ด้วยคำค้นเดียวกับเมล: กำลังมา + ที่ผ่านไป),
+│   │                       layout (ตารางเวลา, แถบหลายวัน, แถวของเดือน), grid (สัปดาห์/เดือน/เลขสัปดาห์),
 │   │                       busy (เวลาไม่ว่าง, ช่องที่ทุกคนว่าง), alert (reminder ที่ถึงเวลา), permissions, change
 │   │                       (`EventChanges`, `CalendarListChange`), describe + repeat (คำบอกกฎแบบ Google), ical
 │   │                       (RFC 5545 + VTIMEZONE → zone), invitation (คำเชิญในเมล + REPLY ทางเมล), request (คำขอ
@@ -114,7 +115,8 @@ ore-rune/
 │   │                       IMAP), Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Selection (state machine ของแถวที่เลือก),
 │   │                       Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย),
-│   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), compose (Reply/Reply All/Forward → Prefill), Draft,
+│   │                       SearchQuery (+ `Matcher` ที่ใช้กับอะไรก็ได้ที่ `Searchable`, excerpt รอบคำที่ค้นเจอ),
+│   │                       compose (Reply/Reply All/Forward → Prefill), Draft,
 │   │                       outbox (`Phase` + `step`), OutgoingMessage, remote (ชื่อบน server, scope, cursor,
 │   │                       ChangeSet ที่ store apply), change (`Change`: สิ่งที่การเปลี่ยนทำกับ flag และที่ file),
 │   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), upload (draft ที่กำลังไป
@@ -1455,6 +1457,19 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **Occurrence** — `occurrences` ขยาย series ใน window (instance ที่ถูกแก้แทนของ series, ที่ถูกยกเลิกหายไป), เรียงแบบปฏิทิน
   (all-day ก่อน, เริ่มก่อน, ยาวกว่าก่อน, ชื่อ); `merging_copies` รวมสำเนาเดียวกันข้ามปฏิทิน (uid + instance) เลือกสำเนาของ
   organizer ก่อน (`also_on` บอกปฏิทินอื่นที่มีมัน)
+- **ค้น** (`search`) — คำค้นเป็น `SearchQuery` เดียวกับเมล และตัดสินด้วย `Matcher::finds` ของ `ore-core` ผ่าน trait
+  `Searchable` (`has(field, needle)`) — ความหมายของ "คำนี้อยู่ในนั้น" (`Folded` + `Reach`: ต้นคำ/ทั้งคำ, ไทยทุกที่ในคำ)
+  จึงมีที่เดียวสำหรับทั้งเมลและปฏิทิน. field ไปที่ส่วนของ event: คำเปล่า = ชื่อ, ที่, รายละเอียด, organizer, แขก;
+  `subject:` = ชื่อ, `from:` = organizer, `to:`/`cc:` = แขก (ชื่อ + email), `filename:` = ไฟล์แนบ; รายละเอียดที่เป็น HTML
+  อ่านเป็นข้อความ (`plain`: tag หาย, inline tag ไม่เติมช่องว่าง, entity แปลงกลับ); วันที่ mailbox และ flag ไม่มีความหมาย
+  กับ event จึงถูกข้าม และคำค้นที่ไม่มีคำที่ต้องการเลย (มีแต่ `-คำ` หรือ filter) ไม่เจออะไร
+  - `Index` (`CalendarStore::search_index`: แถวของปฏิทินที่แสดง + zone + ลำดับปฏิทิน) สร้างครั้งเดียวต่อ revision ของ
+    store; แต่ละส่วนของ event fold ครั้งแรกที่การค้นมองมัน (`OnceCell`) แล้วเก็บไว้ให้คำค้นถัด ๆ ไประหว่างพิมพ์
+  - แต่ละ event อยู่ครั้งเดียว: event เดี่ยวและ instance ที่แก้แยกตามเวลาของมัน, series ตามครั้งถัดไปภายใน `REACH`
+    (สองปี) ไม่อย่างนั้นครั้งสุดท้ายที่ผ่านมา — ข้าม instance ที่มีแถวของตัวเอง (`occurrence::first_in` รับ `own_row`)
+    เพราะแถวนั้นถูก list เอง; event ที่ยกเลิกไม่อยู่; สำเนาข้ามปฏิทินรวมด้วย `merging_copies`
+  - `Found { coming, past }`: กำลังมา (ยังไม่จบ) เร็วสุดก่อน; ที่ผ่านไปเก็บ `MOST` (100) อันล่าสุด แล้วเรียงวันล่าสุดก่อน
+    ในวันเรียงตามเวลา (อ่านทีละวันได้เหมือนปฏิทิน)
 - **Layout** (กฎแบบ Google Calendar) — ตารางเวลาใช้นาทีบนนาฬิกาของวันนั้น สูงอย่างน้อย 15 นาที แบ่ง cluster และคอลัมน์
   แล้วขยายไปทางขวาเท่าที่ว่าง; แถบหลายวันใช้ lane (ยาวกว่าก่อน); แถวของเดือนวางแถบ + chip และวันที่ล้นแสดง rows−1 แถว +
   "N more"; `grid` ให้สัปดาห์ตามวันเริ่มสัปดาห์ เดือนเป็นแถวละ 7 วัน และเลขสัปดาห์ ISO จากวันกลางสัปดาห์
@@ -1618,6 +1633,14 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   Day, กด event เปิดวันนั้นใน Day โดยเลือก event ไว้ (`Browsing::reveal`), ปุ่ม × ปิด
 - **แถว event** (`listing::event`) — ที่เดียวที่ Schedule กับ aside ใช้: เวลาในวันนั้น (`when::on_day`), จุดสี (วงเมื่อยังไม่ตอบ),
   ชื่อ, ที่, เครื่องหมาย video call, คำตอบ; event ที่จบแล้วจางลง
+- **ค้น** (`search`) — ช่องค้นอยู่ท้าย toolbar ของปฏิทิน (key `calendar-search`) ค้นขณะพิมพ์; ระหว่างค้นผลแทนหน้า (และ
+  aside): หัว "Coming Up" / "Past" ค้างบนสุด, แต่ละช่วงของวันมีบรรทัดวันจาง ๆ (เติมปีเมื่อไม่ใช่ปีนี้), แถวเป็น
+  `listing::event` (key `calendar-found-{event_key}`); กดแถวเปิดวันนั้นใน Day โดยเลือก event ไว้ และจบการค้น; ไม่เจอ →
+  "No Events Match “คำ”" พร้อมบอกว่าค้นแค่ปฏิทินที่แสดง. Escape ล้างช่อง ถ้าว่างแล้วก็ออกจากช่อง, Return ออกจากช่อง (ผล
+  ยังอยู่), ปุ่ม × ล้าง. เดินหน้า (ก่อน/วันนี้/ถัดไป, เปลี่ยน view, mini month, `reveal`) ผ่าน `header::move_page` ซึ่ง
+  จบการค้นก่อนเสมอ ผู้ใช้จึงเห็นหน้าที่ไปทันที. `Search` จำ `Index` ต่อ revision ของ store และ `Found` ต่อ (revision, คำ,
+  นาที, zone) ด้วย `Derived` — frame ที่ไม่มีอะไรเปลี่ยนไม่ค้นใหม่; `CalendarHalf::search_for` / `focus_search` ให้ app
+  (scene, ⌘F)
 - **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน)
   ใช้ `when::event_key_on(id, day)`
 

@@ -19,6 +19,7 @@ use crate::calendar::{Calendar, CalendarId, Palette, Settings};
 use crate::event::{Event, EventId, Series, Status};
 use crate::occurrence::{self, Occurrence};
 use crate::request::{Request, RequestId};
+use crate::search::Index;
 use crate::time::Window;
 
 mod apply;
@@ -170,15 +171,32 @@ impl CalendarStore {
     /// What happens in `window` on the shown calendars, as a day shows it, copies of one event on
     /// several calendars shown once. All-day events' days are read in `display`, the person's zone.
     pub fn occurrences(&self, window: Window, display: &TimeZone) -> Vec<Occurrence> {
+        let found = occurrence::occurrences(&self.shown_rows(), window, display, |event| self.calendar_zone(event));
+        occurrence::merging_copies(found, &self.order())
+    }
+
+    /// The events of the shown calendars made ready to search, as the store holds them now.
+    pub fn search_index(&self) -> Index {
+        let zones = self.calendars.values().filter_map(|calendar| Some((calendar.id, calendar.time_zone()?))).collect();
+        Index::new(&self.shown_rows(), zones, self.order())
+    }
+
+    /// The rows of the shown calendars, instances cancelled on their own among them.
+    fn shown_rows(&self) -> Vec<Arc<Event>> {
         let shown: HashSet<CalendarId> =
             self.calendars.values().filter(|calendar| calendar.is_shown()).map(|calendar| calendar.id).collect();
-        let rows: Vec<Arc<Event>> = self.rows.rows().filter(|row| shown.contains(&row.calendar)).cloned().collect();
-        let found = occurrence::occurrences(&rows, window, display, |event| {
-            event.time.zone().or_else(|| self.calendars.get(&event.calendar).and_then(Calendar::time_zone))
-        });
-        let order: HashMap<CalendarId, usize> =
-            self.calendars().into_iter().enumerate().map(|(place, calendar)| (calendar.id, place)).collect();
-        occurrence::merging_copies(found, &order)
+        self.rows.rows().filter(|row| shown.contains(&row.calendar)).cloned().collect()
+    }
+
+    /// Each calendar's place in [`calendars`](Self::calendars): which of an event's copies stands
+    /// for the others.
+    fn order(&self) -> HashMap<CalendarId, usize> {
+        self.calendars().into_iter().enumerate().map(|(place, calendar)| (calendar.id, place)).collect()
+    }
+
+    /// The zone a timed series without one of its own counts in: its calendar's.
+    fn calendar_zone(&self, event: &Event) -> Option<TimeZone> {
+        self.calendars.get(&event.calendar).and_then(Calendar::time_zone)
     }
 
     /// Every copy shown of the event with this UID, on any calendar: how an invitation in mail
@@ -189,11 +207,7 @@ impl CalendarStore {
 
     /// The zone a series counts its instances in: its own, else its calendar's, else UTC.
     fn series_zone(&self, event: &Event) -> TimeZone {
-        event
-            .time
-            .zone()
-            .or_else(|| self.calendars.get(&event.calendar).and_then(Calendar::time_zone))
-            .unwrap_or(TimeZone::UTC)
+        event.time.zone().or_else(|| self.calendar_zone(event)).unwrap_or(TimeZone::UTC)
     }
 
     fn change_account(&mut self, account: AccountId, change: impl FnOnce(&mut CalendarAccount)) {

@@ -243,6 +243,15 @@ pub(crate) const SCENES: &[Scene] = &[
         browsing.list_day(browsing.today());
     }),
     ("calendar-schedule", |s: &mut App| scene_calendar(s, CalendarView::Schedule)),
+    // The events a search finds in place of the page, and a search that finds none.
+    ("calendar-search", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        s.calendar.half.search_for("ploy");
+    }),
+    ("calendar-search-none", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        s.calendar.half.search_for("quokka");
+    }),
     // The demo account kept in step with its server, its welcome downloaded on opening.
     ("demo-account", |s: &mut App| {
         scene_demo_account(s, None, Here::All);

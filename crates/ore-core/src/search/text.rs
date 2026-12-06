@@ -79,14 +79,14 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !is_word_char(c)).filter(|w| !w.is_empty())
 }
 
-/// Text folded for search.
+/// Text folded for search, once, to look for any number of words in.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Folded {
+pub struct Folded {
     text: String,
 }
 
 impl Folded {
-    pub(crate) fn new(text: &str) -> Self {
+    pub fn new(text: &str) -> Self {
         let mut folded = String::with_capacity(text.len());
         fold_each(text, |c, _| folded.push(c));
         Self { text: folded }
@@ -97,7 +97,8 @@ impl Folded {
         &self.text
     }
 
-    pub(crate) fn contains(&self, needle: &Needle) -> bool {
+    /// Whether `needle` is in the text, as far into its words as it reaches.
+    pub fn contains(&self, needle: &Needle) -> bool {
         self.find(needle).next().is_some()
     }
 
