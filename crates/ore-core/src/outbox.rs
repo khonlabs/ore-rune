@@ -6,11 +6,15 @@
 //!
 //! What each message goes through is one state machine, [`step`]: the store keeps each message
 //! with its [`Phase`], and the app does what each step returns.
+//!
+//! A message that went from an account whose server keeps no copy of what it sends (SMTP) leaves
+//! the outbox as a [`SentCopy`]: Ore files its copy in the server's Sent, asked as each request to
+//! a server is ([`Stage`]), until the server has it or never will.
 
 use jiff::Timestamp;
 
 use crate::retry::wait_after;
-use crate::{AccountId, Draft, OutboxId, Stamp};
+use crate::{AccountId, Draft, OutboxId, Stage, Stamp};
 
 /// What an interrupted try is said to have run into, when Ore opens again.
 const CLOSED_WHILE_SENDING: &str = "Ore closed before the server answered.";
@@ -28,6 +32,26 @@ pub struct Queued {
 
 impl Queued {
     /// The account it goes from.
+    pub fn account(&self) -> AccountId {
+        self.draft.account
+    }
+}
+
+/// A message that went, whose copy Ore is to file in its account's Sent on the server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentCopy {
+    /// The id it had in the outbox.
+    pub id: OutboxId,
+    /// The message as the person wrote it, and what it went with: the copy is built from them
+    /// again, the same bytes each try sent.
+    pub draft: Draft,
+    pub stamp: Stamp,
+    /// Where filing it stands.
+    pub stage: Stage,
+}
+
+impl SentCopy {
+    /// The account it went from.
     pub fn account(&self) -> AccountId {
         self.draft.account
     }

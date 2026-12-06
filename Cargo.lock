@@ -2972,12 +2972,14 @@ dependencies = [
 name = "ore-sync"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "jiff",
  "ore-core",
  "ore-imap",
  "ore-keychain",
  "ore-mime",
  "ore-net",
+ "ore-smtp",
 ]
 
 [[package]]

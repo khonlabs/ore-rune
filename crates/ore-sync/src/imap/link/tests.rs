@@ -1,10 +1,7 @@
-use std::sync::Arc;
+use ore_core::ServerError;
 
-use ore_core::{AccountId, ServerError};
-use ore_keychain::MemoryKeychain;
-
-use super::super::testing::{Held, TestServer, named, note, scope};
-use crate::{Credentials, Session};
+use super::super::testing::{Held, TestServer, keeping, named, note, scope};
+use crate::Session;
 
 #[test]
 fn one_connection_serves_the_session() {
@@ -65,6 +62,5 @@ fn a_password_the_server_turns_down_is_sign_in_refused() {
 #[test]
 fn an_account_with_no_password_kept_has_no_credentials() {
     let server = TestServer::new();
-    let credentials = Credentials::new(Arc::new(MemoryKeychain::new()), AccountId(1));
-    assert_eq!(server.session_with(credentials).mailboxes(), Err(ServerError::NoCredentials));
+    assert_eq!(server.session_with(keeping(None)).mailboxes(), Err(ServerError::NoCredentials));
 }

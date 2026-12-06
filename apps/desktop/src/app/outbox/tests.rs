@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ore_core::sync::Status;
-use ore_core::{Account, Draft, MailboxId, MailboxRole, MessageId, Phase, Prefill, Scope, ServerError, fixture};
+use ore_core::{
+    Account, Draft, MailboxId, MailboxRole, MessageId, Phase, Prefill, RemoteMailbox, RemoteMailboxId, Scope,
+    ServerError, Stage, fixture,
+};
 use ore_mime::builder::Built;
 use ore_sync::demo::DemoServer;
 use ore_sync::{SendError, Session, Transport};
@@ -26,6 +29,9 @@ struct Script {
     answers: VecDeque<SendError>,
     /// What it took, as it took it.
     taken: Vec<String>,
+    filing_answers: VecDeque<ServerError>,
+    /// Each copy it was given to file in Sent: where, and the copy as it was given.
+    filed: Vec<(RemoteMailboxId, String)>,
 }
 
 impl Server {
@@ -34,8 +40,17 @@ impl Server {
         self.script().answers.push_back(error);
     }
 
+    /// Turns the next copy to file in Sent away with `error`.
+    fn refuse_next_copy(&self, error: ServerError) {
+        self.script().filing_answers.push_back(error);
+    }
+
     fn taken(&self) -> Vec<String> {
         self.script().taken.clone()
+    }
+
+    fn filed(&self) -> Vec<(RemoteMailboxId, String)> {
+        self.script().filed.clone()
     }
 
     fn script(&self) -> MutexGuard<'_, Script> {
@@ -60,6 +75,15 @@ impl Transport for Server {
             return Err(error);
         }
         script.taken.push(String::from_utf8_lossy(&message.bytes).into());
+        Ok(())
+    }
+
+    fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {
+        let mut script = self.script();
+        if let Some(error) = script.filing_answers.pop_front() {
+            return Err(error);
+        }
+        script.filed.push((sent.clone(), String::from_utf8_lossy(&message.bytes).into()));
         Ok(())
     }
 }
@@ -378,4 +402,86 @@ fn a_message_turned_away_for_its_accounts_password_waits_for_the_person_to_sign_
     let (_, phase) = only_queued(&rt.state);
     let Phase::Retrying { tries: 2, error, .. } = phase else { panic!("tried again later: {phase:?}") };
     assert_eq!(error, "The server turned down the password.");
+}
+
+/// A window sending to `server` each message at once, the personal account (iCloud, whose server
+/// keeps no copy of what it sends) listing its mailboxes as its server names them.
+fn sending_from_personal(server: &Server) -> (Runtime<App>, Receiver<()>) {
+    let mut app = testing::demo().syncing_with(Box::new(server.clone()));
+    let listed = [
+        ("INBOX", MailboxRole::Inbox),
+        ("Drafts", MailboxRole::Drafts),
+        ("Sent Messages", MailboxRole::Sent),
+        ("Deleted Messages", MailboxRole::Trash),
+    ];
+    let listed = listed.map(|(name, role)| RemoteMailbox::new(RemoteMailboxId::new(name), role, name));
+    app.store.replace_mailboxes(fixture::PERSONAL, listed.into()).expect("the personal account");
+    app.choices.undo_send = Duration::ZERO;
+    window(app)
+}
+
+/// Sends a note about `subject` from the personal account to Ploy, copied blind to Anan.
+fn send_from_personal(rt: &mut Runtime<App>, woken: &Receiver<()>, subject: &str) {
+    rt.update(|app, _| {
+        let account = app.store.account(fixture::PERSONAL).expect("the personal account").clone();
+        let mut draft = Draft::start(app.new_draft_id(), &Prefill::default(), &account);
+        draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
+        draft.bcc = "anan@example.org".to_owned();
+        draft.subject = subject.to_owned();
+        draft.text.insert_str(0, "See you there.");
+        app.send(draft);
+    });
+    settle(rt, woken);
+}
+
+/// Where each copy yet to be filed in Sent on its server stands.
+fn copies(app: &App) -> Vec<Stage> {
+    app.store.sent_copies().map(|copy| copy.stage).collect()
+}
+
+#[test]
+fn a_message_whose_server_keeps_no_copy_has_its_copy_filed_in_sent_there() {
+    let server = Server::default();
+    let (mut rt, woken) = sending_from_personal(&server);
+    send_from_personal(&mut rt, &woken, "Kept in Sent");
+
+    let taken = server.taken();
+    let [went] = &taken[..] else { panic!("one message went: {taken:?}") };
+    let filed = server.filed();
+    let [(sent, copy)] = &filed[..] else { panic!("one copy filed: {filed:?}") };
+    assert_eq!(sent.as_str(), "Sent Messages", "in Sent, as the server names it");
+    assert_eq!(copy, went, "the message that went, which the transport files with its Bcc");
+    assert!(copies(&rt.state).is_empty(), "nothing left to do");
+    assert!(told(&rt).is_empty());
+    let sent_here = rt.state.store.mailbox_with_role(fixture::PERSONAL, MailboxRole::Sent).unwrap().id;
+    let subjects = in_mailbox(&rt.state, sent_here).into_iter().filter_map(|m| rt.state.store.message(m));
+    assert_eq!(subjects.filter(|m| m.subject == "Kept in Sent").count(), 1, "filed here as it went");
+}
+
+#[test]
+fn a_copy_that_cant_be_filed_for_now_is_filed_later_quietly() {
+    let server = Server::default();
+    server.refuse_next_copy(ServerError::Unavailable("No connection.".to_owned()));
+    let (mut rt, woken) = sending_from_personal(&server);
+    send_from_personal(&mut rt, &woken, "Filed later");
+
+    assert_eq!(server.taken().len(), 1, "it went");
+    assert!(server.filed().is_empty());
+    let stages = copies(&rt.state);
+    assert!(matches!(stages[..], [Stage::Due { tries: 1, .. }]), "tried again later: {stages:?}");
+    assert!(rt.state.store.outbox_due().is_some(), "the window wakes for it");
+    assert!(told(&rt).is_empty(), "nothing for the person to do");
+    assert!(rt.find("outbox-button").is_none(), "nothing waits to send");
+}
+
+#[test]
+fn a_copy_the_server_wont_take_is_given_up_with_a_word() {
+    let server = Server::default();
+    server.refuse_next_copy(ServerError::Refused("Sent is full.".to_owned()));
+    let (mut rt, woken) = sending_from_personal(&server);
+    send_from_personal(&mut rt, &woken, "Given up");
+
+    assert!(server.filed().is_empty());
+    assert!(copies(&rt.state).is_empty(), "not tried again");
+    assert!(shows(&rt, "“Given up” was sent, but its copy couldn’t be kept in Sent on the server. Sent is full."));
 }

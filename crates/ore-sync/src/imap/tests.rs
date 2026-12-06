@@ -1,11 +1,14 @@
 use jiff::SignedDuration;
 use ore_core::{
-    Account, AccountId, Action, MailIntent, MailStore, MailboxRole, MessageId, Outcome, Provider, Scope, Security,
-    Server, ServerError, Servers, SyncScope, SyncState, Timestamp,
+    Account, AccountId, Action, Address, MailIntent, MailStore, MailboxRole, MessageId, Outcome, Provider, Scope,
+    Security, Server, ServerError, Servers, SyncScope, SyncState, Timestamp,
 };
 
-use super::testing::{TestServer, USERNAME, mailbox, note, scope};
-use crate::Session;
+use super::ImapTransport;
+use super::testing::{PASSWORD, TestDial, TestServer, USERNAME, keeping, mailbox, note, scope};
+use crate::demo::tests::note as sent_note;
+use crate::smtp::testing::{TestSmtp, TestSubmission};
+use crate::{Session, Transport};
 
 #[test]
 fn the_server_lists_its_mailboxes_each_for_what_it_is_for_and_reads_them_in_turn() {
@@ -108,4 +111,60 @@ fn mail_archived_here_is_archived_on_the_server_and_kept_here_once() {
     assert_eq!(subjects_in(&store, "INBOX"), ["Note 1", "Note 3"]);
     assert_eq!(shown_in(&store, "Archive"), [("Note 2".to_owned(), second)], "the same message, once");
     assert!(store.claim(ACCOUNT, later + SignedDuration::from_mins(1)).is_empty(), "nothing left to ask");
+}
+
+/// A transport for an account whose IMAP server is `server`, sending through `smtp`.
+fn transport(server: &TestServer, smtp: &TestSmtp) -> ImapTransport<TestSubmission, TestDial> {
+    ImapTransport::new(smtp.submission(keeping(Some(PASSWORD))), server.dial(keeping(Some(PASSWORD))))
+}
+
+#[test]
+fn a_message_goes_through_smtp_and_its_copy_is_filed_in_sent_once_bcc_and_all() {
+    let (server, smtp) = (TestServer::new(), TestSmtp::new(PASSWORD));
+    let mut transport = transport(&server, &smtp);
+    let message = sent_note(Address::email("anan@example.org"));
+    transport.send(&message).unwrap();
+    assert_eq!(smtp.taken().len(), 1);
+    assert!(server.uids("Sent").is_empty(), "an SMTP server keeps no copy");
+
+    transport.file_sent(&message, &mailbox("Sent")).unwrap();
+    assert_eq!(server.uids("Sent"), [1]);
+    assert_eq!(server.flags("Sent", 1), ["\\Seen"]);
+    let copy = server.source("Sent", 1).unwrap();
+    assert!(copy.contains("Bcc: anan@example.org"), "the sender's copy names Bcc:\n{copy}");
+    assert!(copy.ends_with("Noon at the usual place?\r\n"), "the message whole");
+
+    transport.file_sent(&message, &mailbox("Sent")).unwrap();
+    assert_eq!(server.uids("Sent"), [1], "a try made again files nothing more");
+    assert_eq!(server.connections(), 1, "one IMAP connection for both");
+}
+
+#[test]
+fn a_copy_a_server_filed_itself_is_left_as_it_is_and_one_only_like_it_is_another() {
+    let (server, smtp) = (TestServer::new(), TestSmtp::new(PASSWORD));
+    let message = sent_note(Address::email("anan@example.org"));
+    let kept = String::from_utf8(message.bytes.clone()).unwrap();
+    let longer_id = kept.replace(&message.message_id, &format!("{}.2", message.message_id));
+    server.deliver("Sent", &longer_id, &[]);
+    transport(&server, &smtp).file_sent(&message, &mailbox("Sent")).unwrap();
+    assert_eq!(server.uids("Sent"), [1, 2], "a Message-ID that holds this one names another message");
+
+    let server = TestServer::new();
+    server.deliver("Sent", &kept, &["\\Seen"]);
+    transport(&server, &smtp).file_sent(&message, &mailbox("Sent")).unwrap();
+    assert_eq!(server.uids("Sent"), [1], "filed already");
+}
+
+#[test]
+fn a_copy_is_filed_on_a_new_connection_when_the_server_dropped_the_one_kept() {
+    let (server, smtp) = (TestServer::new(), TestSmtp::new(PASSWORD));
+    let mut transport = transport(&server, &smtp);
+    let message = sent_note(Address::email("anan@example.org"));
+    transport.file_sent(&message, &mailbox("Sent")).unwrap();
+    server.hang_up();
+    transport.file_sent(&message, &mailbox("Sent")).unwrap();
+    assert_eq!((server.uids("Sent"), server.connections()), (vec![1], 2), "asked again, filed once");
+
+    let refused = transport.file_sent(&message, &mailbox("Sent Items"));
+    assert!(matches!(refused, Err(ServerError::Refused(_))), "no such mailbox: {refused:?}");
 }

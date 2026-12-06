@@ -12,6 +12,7 @@
 //! the account sends itself arrives in its Inbox; it goes nowhere else. A draft saved to it is
 //! kept as a message of its own, in place of the copy it replaces.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -193,12 +194,26 @@ impl Server {
         });
         let inbox = to_itself.then(|| self.role(MailboxRole::Inbox).ok_or_else(|| refused("The server has no Inbox.")));
         let inbox = inbox.transpose()?;
-        let copy = adding_bcc(&message.bytes, &message.envelope);
-        let date = ParsedMessage::parse(&copy).summary().date;
-        let received = date.ok_or_else(|| refused("The server takes no message without a date."))?;
+        let (copy, received) = senders_copy(message)?;
         self.file(&copy, sent, Flags::SEEN, received);
         if let Some(inbox) = inbox {
             self.file(&message.bytes, inbox, Flags::empty(), received);
+        }
+        Ok(())
+    }
+
+    /// Files the copy its sender keeps of `message`, which went, in `sent`, unless one with its
+    /// Message-ID is there: what [`send`](Self::send) files itself.
+    fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {
+        if !self.lists(sent) {
+            return Err(ServerError::Refused(format!("The server has no mailbox “{sent}”.")));
+        }
+        let message_id = Some(message.message_id.as_str());
+        let filed =
+            |kept: &Kept| kept.header.message_id.as_deref() == message_id && kept.header.mailboxes.contains(sent);
+        if !self.messages.values().any(filed) {
+            let (copy, received) = senders_copy(message)?;
+            self.file(&copy, sent.clone(), Flags::SEEN, received);
         }
         Ok(())
     }
@@ -302,6 +317,10 @@ impl Transport for DemoTransport {
         // It answers at once, or turns the message back: it never leaves one in doubt.
         call(&self.server).and_then(|mut server| server.send(message)).map_err(SendError::TurnedBack)
     }
+
+    fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {
+        call(&self.server)?.file_sent(message, sent)
+    }
 }
 
 impl Session for DemoSession {
@@ -377,6 +396,15 @@ fn call(server: &Mutex<Server>) -> Result<MutexGuard<'_, Server>, ServerError> {
         Some(failure) => Err(failure.clone()),
         None => Ok(server),
     }
+}
+
+/// The copy of `message` its sender keeps, naming its Bcc recipients, and when it was sent.
+fn senders_copy(message: &Built) -> Result<(Cow<'_, [u8]>, Timestamp), ServerError> {
+    let copy = adding_bcc(&message.bytes, &message.envelope);
+    let date = ParsedMessage::parse(&copy).summary().date;
+    let received =
+        date.ok_or_else(|| ServerError::Refused("The server takes no message without a date.".to_owned()))?;
+    Ok((copy, received))
 }
 
 /// The server, even if a thread panicked holding it: each change leaves it whole.

@@ -134,7 +134,9 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - [x] session IMAP (`ore_sync::imap`): mailbox ตาม SPECIAL-USE, list ใหม่สุดก่อนทีละ 50 (200 ฉบับแรก), flag ตั้งแต่
     mod-sequence (CONDSTORE), เมลที่หาย, mailbox ที่ได้เลขใหม่, ย้าย (MOVE หรือ COPY ที่ลองซ้ำไม่ copy ซ้ำ), ชื่อใหม่จาก COPYUID,
     draft (APPENDUID หรือหาด้วย Message-ID), connection ที่ server ตัดทำใหม่; test กับ IMAP server ใน memory
-  - [ ] transport SMTP + สำเนาใน Sent (`ore-sync`)
+  - [x] transport SMTP + สำเนาใน Sent (`ore-sync`): connection ใหม่ต่อฉบับ, 4xx ลองใหม่ทีหลัง, 5xx รอผู้ใช้, ไม่มีคำตอบหลัง
+    ข้อความ = อาจส่งไปแล้ว; สำเนาใน Sent (มี Bcc) file ผ่าน IMAP หลังเมลไป เป็นงานที่ลองใหม่ได้และเก็บบน disk, หา Message-ID
+    ก่อน APPEND ทุกครั้ง (file ครั้งเดียว), server ไม่รับ → ทิ้งพร้อมบอกผู้ใช้; test กับ SMTP และ IMAP server ใน memory
   - [ ] IDLE
 - [x] รหัสผ่านของ account ในที่เก็บของระบบ (`ore-keychain`: keychain ของ macOS, Credential Manager, Secret Service;
   อ่านกลับหลังเขียน, ลืมเมื่อลบ account บน worker, demo/scene ใช้ใน memory)

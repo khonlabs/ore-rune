@@ -1,10 +1,10 @@
 use jiff::Timestamp;
 use ore_core::outbox::Failure;
-use ore_core::{MailStore, Phase, Stamp, fixture};
+use ore_core::{MailStore, MailboxRole, Phase, RemoteMailbox, ServerError, Stage, Stamp, fixture};
 use rusqlite::Connection;
 
 use crate::Database;
-use crate::tests::{as_left_by, drafting, saved};
+use crate::tests::{HOME, as_left_by, drafting, imap_account, remote, saved};
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(1_796_428_800 + seconds).unwrap()
@@ -140,4 +140,83 @@ fn a_file_from_before_the_outbox_takes_it_once_opened() {
     let id = store.queue(draft, STAMP, at(5)).unwrap();
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.load().unwrap().outbox, [store.queued(id).unwrap().clone()]);
+}
+
+/// An IMAP account, whose server keeps no copy of what it sends, with a Sent on its server, and
+/// a message from it carrying `files` on its way, nothing of it saved yet.
+fn on_its_way(files: &[(&str, &[u8])]) -> (MailStore, ore_core::OutboxId) {
+    let (_, mut draft) = drafting(files);
+    draft.to = "Ploy <ploy@x.com>".to_owned();
+    let mut store = MailStore::new();
+    store.add_account(imap_account(HOME), Vec::new()).unwrap();
+    let listed = [("INBOX", MailboxRole::Inbox), ("Sent", MailboxRole::Sent)];
+    let listed = listed.map(|(name, role)| RemoteMailbox::new(remote(name), role, name));
+    store.replace_mailboxes(HOME, listed.into()).unwrap();
+    let id = store.queue(draft, STAMP, at(0)).unwrap();
+    store.send_due(at(0));
+    (store, id)
+}
+
+/// [`on_its_way`], saved to a database.
+fn sending_to_file(files: &[(&str, &[u8])]) -> (MailStore, ore_core::OutboxId, Database) {
+    let (mut store, id) = on_its_way(files);
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    (store, id, db)
+}
+
+#[test]
+fn a_copy_for_sent_keeps_its_row_and_files_until_it_is_filed() {
+    let (mut store, id, mut db) = sending_to_file(&[("plan.txt", b"plan")]);
+    store.delivered(id, "abc@home.example", at(1)).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    let loaded = db.load().unwrap();
+    assert!(loaded.outbox.is_empty(), "gone");
+    assert_eq!(loaded.sent_copies, [store.sent_copy(id).unwrap().clone()], "files and all");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox_file"), 1);
+
+    store.file_due(at(1));
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().sent_copies[0].stage, Stage::Asked { since: at(1), tries: 1 });
+    let restored = MailStore::restore(db.load().unwrap()).unwrap();
+    assert_eq!(restored.sent_copy(id).unwrap().stage, Stage::Due { at: at(1), tries: 1 }, "asked again");
+
+    store.copy_not_filed(id, &ServerError::Unavailable("No connection.".to_owned()), at(2));
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().sent_copies[0].stage, Stage::Due { at: at(17), tries: 1 });
+
+    store.file_due(at(17));
+    store.copy_filed(id);
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox"), 0);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox_file"), 0, "its files go with it");
+    assert!(db.load().unwrap().sent_copies.is_empty());
+}
+
+#[test]
+fn a_message_sent_and_gone_between_saves_is_written_whole_as_its_copy() {
+    let (mut store, id) = on_its_way(&[("plan.txt", b"plan")]);
+    store.delivered(id, "abc@home.example", at(1)).unwrap();
+    let changes = store.take_changes();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&changes).unwrap();
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded.sent_copies, [store.sent_copy(id).unwrap().clone()], "files and all");
+    assert_eq!(loaded, saved(&changes));
+}
+
+#[test]
+fn a_copy_for_sent_holding_what_no_ore_writes_is_refused() {
+    for corrupt in [
+        "UPDATE outbox SET due = NULL",
+        "UPDATE outbox SET error = 'Late.'",
+        "UPDATE outbox SET maybe_sent = 1",
+        "UPDATE outbox SET stage = 'copy-filed'",
+    ] {
+        let (mut store, id, mut db) = sending_to_file(&[]);
+        store.delivered(id, "abc@home.example", at(1)).unwrap();
+        db.save(&store.take_changes()).unwrap();
+        db.connection.execute(corrupt, []).unwrap();
+        assert!(matches!(db.load(), Err(crate::Error::Corrupt(_))), "{corrupt}");
+    }
 }

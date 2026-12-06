@@ -237,7 +237,7 @@ fn sending_listing() -> Vec<RemoteMailbox> {
 }
 
 /// A note from the account's owner to Ploy, `blind` copied blind, built to be sent.
-fn note(blind: Address) -> Built {
+pub(crate) fn note(blind: Address) -> Built {
     let message = OutgoingMessage {
         from: Address::new("Me", "me@demo.example"),
         to: vec![Address::new("Ploy", "ploy@example.com")],
@@ -291,6 +291,28 @@ fn mail_the_account_sends_itself_arrives_in_its_inbox_too() {
     assert_ne!(arrived.reference, sent.reference, "two copies");
     assert_eq!((arrived.flags, arrived.message_id.clone()), (Flags::empty(), sent.message_id.clone()));
     assert!(arrived.bcc.is_empty() && !String::from_utf8_lossy(&source).contains("Bcc:"), "as it went");
+}
+
+#[test]
+fn a_copy_filed_in_sent_is_filed_once_and_not_beside_the_one_it_kept() {
+    let server = DemoServer::new(sending_listing());
+    let message = note(anan());
+    let mut transport = server.transport();
+    transport.file_sent(&message, &name("Sent")).unwrap();
+    let (copy, source) = only_in(&server, "Sent");
+    assert_eq!((copy.flags, copy.message_id.as_deref()), (Flags::SEEN, Some(message.message_id.as_str())));
+    assert!(String::from_utf8_lossy(&source).starts_with("Bcc: anan@example.org\r\n"));
+    transport.file_sent(&message, &name("Sent")).unwrap();
+    only_in(&server, "Sent");
+
+    let sent_here = DemoServer::new(sending_listing());
+    let mut transport = sent_here.transport();
+    transport.send(&message).unwrap();
+    transport.file_sent(&message, &name("Sent")).unwrap();
+    only_in(&sent_here, "Sent");
+
+    let refused = transport.file_sent(&message, &name("Sent Items"));
+    assert!(matches!(refused, Err(ServerError::Refused(_))), "{refused:?}");
 }
 
 #[test]

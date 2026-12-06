@@ -100,15 +100,17 @@ impl TestServer {
 
     /// A session with it, signed in with the password the account keeps.
     pub(crate) fn session(&self) -> ImapSession<TestDial> {
-        let keychain = MemoryKeychain::new();
-        let account = AccountId(1);
-        keychain.write(account, &Secret::new(PASSWORD)).expect("a keychain in memory keeps it");
-        self.session_with(Credentials::new(Arc::new(keychain), account))
+        self.session_with(keeping(Some(PASSWORD)))
     }
 
     /// A session with it, signed in with what `credentials` keep.
     pub(crate) fn session_with(&self, credentials: Credentials) -> ImapSession<TestDial> {
-        ImapSession::new(TestDial { server: self.clone(), credentials })
+        ImapSession::new(self.dial(credentials))
+    }
+
+    /// What reaches it, signing in with what `credentials` keep.
+    pub(crate) fn dial(&self, credentials: Credentials) -> TestDial {
+        TestDial { server: self.clone(), credentials }
     }
 
     /// Files `source` in `mailbox` flagged `flags`, as mail arriving or filed elsewhere: its UID.
@@ -265,6 +267,17 @@ impl Dial for TestDial {
         let client = Client::greet(Connection::new(self.server.state.clone())).map_err(super::link::failure)?;
         sign_in(client, USERNAME, &self.credentials)
     }
+}
+
+/// The credentials of an account whose password, kept in a keychain in memory, is `password`;
+/// none kept for `None`.
+pub(crate) fn keeping(password: Option<&str>) -> Credentials {
+    let keychain = MemoryKeychain::new();
+    let account = AccountId(1);
+    if let Some(password) = password {
+        keychain.write(account, &Secret::new(password)).expect("a keychain in memory keeps it");
+    }
+    Credentials::new(Arc::new(keychain), account)
 }
 
 /// The `n`th note from Ploy, as sent: plain text, with a Message-ID of its own.

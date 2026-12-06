@@ -7,8 +7,8 @@ use jiff::Timestamp;
 
 use crate::{
     Account, AccountId, Attachment, Body, Discarded, Draft, Mailbox, MailboxId, MailboxRole, Message, MessageId,
-    NewMessage, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef, Request, Scope, ServerCopy, Stage, SyncScope,
-    ThreadId, Unsendable, Upload,
+    NewMessage, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef, Request, Scope, SentCopy, ServerCopy, Stage,
+    SyncScope, ThreadId, Unsendable, Upload,
 };
 
 mod accounts;
@@ -34,7 +34,7 @@ pub use journal::{AccountRecord, Changes};
 pub use threading::{base_subject, normalize_message_id};
 
 use index::Index;
-use journal::{Journal, MessageRecord};
+use journal::{Journal, MessageRecord, OutboxRecord};
 use servers::Servers;
 use threading::Threads;
 
@@ -143,6 +143,8 @@ pub struct MailStore {
     drafts: HashMap<MessageId, Draft>,
     /// The messages sent and not yet gone, oldest first.
     outbox: BTreeMap<OutboxId, Queued>,
+    /// The messages gone whose copy for Sent Ore is yet to file on their server, oldest first.
+    sent_copies: BTreeMap<OutboxId, SentCopy>,
     /// Each synced message's copy on its server, and how far each server has been read.
     servers: Servers,
     index: Index,
@@ -167,6 +169,8 @@ pub struct Saved {
     pub drafts: Vec<(MessageId, Draft)>,
     /// The messages sent and not yet gone, each as it stood when it was saved.
     pub outbox: Vec<Queued>,
+    /// The messages gone whose copy for Sent was yet to be filed on their server.
+    pub sent_copies: Vec<SentCopy>,
     /// Each synced message's copy on its server.
     pub servers: Vec<(MessageId, ServerCopy)>,
     /// How far each account's server has been read, scope by scope.
@@ -213,6 +217,9 @@ impl MailStore {
         }
         for queued in saved.outbox {
             store.restore_queued(queued)?;
+        }
+        for copy in saved.sent_copies {
+            store.restore_sent_copy(copy)?;
         }
         for (id, copy) in saved.servers {
             store.restore_copy(id, copy)?;
@@ -272,7 +279,9 @@ impl MailStore {
             changes.record_message(id, record);
         }
         for id in journal.outbox {
-            changes.record_queued(id, self.outbox.get(&id).cloned());
+            let queued = self.outbox.get(&id).cloned().map(OutboxRecord::Queued);
+            let record = queued.or_else(|| self.sent_copies.get(&id).cloned().map(OutboxRecord::Copy));
+            changes.record_outbox(id, record);
         }
         for (id, body) in journal.bodies {
             if self.messages.contains_key(&id) {

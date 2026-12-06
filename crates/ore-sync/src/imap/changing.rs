@@ -1,6 +1,6 @@
 //! Changing what an IMAP server keeps: flags set and cleared, messages moved to another mailbox
-//! (which gives them new names there) or deleted for good, and drafts filed in place of the copy
-//! they replace.
+//! (which gives them new names there) or deleted for good, drafts filed in place of the copy they
+//! replace, and the copy of each message sent filed in Sent.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -176,6 +176,24 @@ pub(super) fn save_draft<D: Dial>(
         delete(link, replaced)?;
     }
     Ok(kept.reference())
+}
+
+/// Files `copy`, the copy its sender keeps of a message that went as `message_id`, in `mailbox`,
+/// read and dated when it went: unless a message with that Message-ID is there already, which a
+/// try before this one, or a server that keeps what it sends, filed.
+pub(super) fn file_sent<D: Dial>(
+    link: &mut Link<D>,
+    mailbox: &RemoteMailboxId,
+    copy: &[u8],
+    message_id: &str,
+) -> Result<(), ServerError> {
+    link.select(mailbox, Choose::Afresh)?;
+    if !with_message_id(link, message_id)?.is_empty() {
+        return Ok(());
+    }
+    let flags = outline::flag_names(Flags::SEEN);
+    let date = HeaderSummary::of_message(copy).date;
+    link.run(|client| client.append(mailbox.as_str().as_bytes(), &flags, date, copy)).map(drop)
 }
 
 /// Where a server that didn't say keeps `source`, filed in `mailbox` just now: the newest message

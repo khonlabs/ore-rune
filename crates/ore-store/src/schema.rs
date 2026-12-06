@@ -198,8 +198,9 @@ CREATE TABLE outbox (
     -- sends the same bytes.
     sent INTEGER NOT NULL,
     stamp TEXT NOT NULL,
-    -- Where it stands (outbox::Stage): when it moves on by the clock, the tries made, the last
-    -- one's answer, and whether it may have arrived.
+    -- Where it stands (outbox::Columns): when it moves on by the clock, the tries made, the last
+    -- one's answer, and whether it may have arrived. Gone, with its copy for Sent yet to be filed
+    -- on its server, it stands as that copy: due from, or asked for at, `due`.
     stage TEXT NOT NULL,
     due INTEGER,
     tries INTEGER NOT NULL,

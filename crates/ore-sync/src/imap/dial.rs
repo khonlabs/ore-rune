@@ -3,10 +3,10 @@
 
 use ore_core::{Security, Server, ServerError};
 use ore_imap::{Client, Code, Error, Private};
-use ore_net::stream::{self, ConnectError, Secure};
+use ore_net::stream::{self, Secure};
 
 use super::link::{Dial, failure};
-use crate::Credentials;
+use crate::{Credentials, unreachable};
 
 /// An account's IMAP server, signed in to with the password its credentials keep.
 pub struct ImapServer {
@@ -54,9 +54,4 @@ pub(super) fn sign_in<S: Private>(
         }
         Err(error) => Err(failure(error)),
     }
-}
-
-/// A server that couldn't be reached, or not privately, stops everything until it can.
-fn unreachable(error: ConnectError) -> ServerError {
-    ServerError::Unavailable(error.to_string())
 }

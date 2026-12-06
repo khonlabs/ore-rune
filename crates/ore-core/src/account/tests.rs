@@ -47,3 +47,13 @@ fn typed_aliases_that_name_no_mailbox_are_given_back_as_written() {
     assert_eq!(invalid.unwrap_err(), ["nobody", "a@b@c.example", "x@localhost", "y@.example", "z@d.example."]);
     assert_eq!(account.read_aliases("<x@home.example>").unwrap_err(), ["<x@home.example>"]);
 }
+
+#[test]
+fn ore_files_what_it_sends_in_sent_only_where_the_sending_server_doesnt() {
+    let servers = crate::fixture::servers;
+    assert!(!Provider::Imap(servers()).keeps_sent(), "an SMTP server keeps no copy");
+    assert!(!Provider::Icloud(servers()).keeps_sent());
+    for keeps in [Provider::Demo, Provider::Gmail, Provider::Microsoft] {
+        assert!(keeps.keeps_sent(), "{} files it", keeps.name());
+    }
+}

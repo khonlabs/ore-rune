@@ -10,7 +10,7 @@ use jiff::Timestamp;
 
 use crate::{
     Account, AccountId, Body, Draft, Mailbox, Message, MessageId, OutboxId, Progress, Queued, RemoteRef, Request,
-    ServerCopy, Stage, SyncScope, Upload,
+    SentCopy, ServerCopy, Stage, SyncScope, Upload,
 };
 
 /// Which records changed since the changes were last taken, and the bodies and files that came
@@ -63,18 +63,27 @@ pub(super) struct MessageRecord {
     pub upload: Option<Upload>,
 }
 
+/// A message of the outbox as it now stands: on its way, or gone with its copy for Sent yet to be
+/// filed on its server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum OutboxRecord {
+    Queued(Queued),
+    Copy(SentCopy),
+}
+
 /// The store's changes, each record as it last stood: an account with its mailboxes or an account
 /// gone, a message with the draft it is filed for, its copy on its server and what the server is
-/// yet to be asked or sent of it, a message gone for good, a message in the outbox or gone from it, a body
-/// or a file that came, how far a scope of a server has been read or that it is read no more, a
-/// message to delete for good from a server or one deleted. An account gone has each of its
-/// messages, outbox messages, scopes and messages to delete gone among them too. Applying them in
-/// any order leaves a copy as the store is, but for one rule: a record's account comes before it.
+/// yet to be asked or sent of it, a message gone for good, a message in the outbox, its copy for
+/// Sent yet to be filed or nothing left of it, a body or a file that came, how far a scope of a
+/// server has been read or that it is read no more, a message to delete for good from a server or
+/// one deleted. An account gone has each of its messages, outbox messages, scopes and messages to
+/// delete gone among them too. Applying them in any order leaves a copy as the store is, but for
+/// one rule: a record's account comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     accounts: BTreeMap<AccountId, Option<AccountRecord>>,
     messages: BTreeMap<MessageId, Option<MessageRecord>>,
-    outbox: BTreeMap<OutboxId, Option<Queued>>,
+    outbox: BTreeMap<OutboxId, Option<OutboxRecord>>,
     bodies: BTreeMap<MessageId, Body>,
     files: BTreeMap<FileKey, Arc<[u8]>>,
     progress: BTreeMap<ScopeKey, Option<Progress>>,
@@ -144,12 +153,25 @@ impl Changes {
 
     /// Messages put in the outbox or moved on in it, as they now are.
     pub fn queued(&self) -> impl Iterator<Item = &Queued> {
-        self.outbox.values().flatten()
+        self.outbox.values().filter_map(|record| match record {
+            Some(OutboxRecord::Queued(queued)) => Some(queued),
+            _ => None,
+        })
     }
 
-    /// Messages gone from the outbox: sent, taken back or thrown away.
+    /// Messages that went whose copy for Sent is yet to be filed on their server, as they now
+    /// are: each kept in the outbox's place.
+    pub fn sent_copies(&self) -> impl Iterator<Item = &SentCopy> {
+        self.outbox.values().filter_map(|record| match record {
+            Some(OutboxRecord::Copy(copy)) => Some(copy),
+            _ => None,
+        })
+    }
+
+    /// Messages gone from the outbox, and whose copy for Sent is not to be filed: gone (and filed,
+    /// where Ore files it), taken back or thrown away.
     pub fn unqueued(&self) -> impl Iterator<Item = OutboxId> + '_ {
-        self.outbox.iter().filter(|(_, queued)| queued.is_none()).map(|(id, _)| *id)
+        self.outbox.iter().filter(|(_, record)| record.is_none()).map(|(id, _)| *id)
     }
 
     /// Bodies that came, each for a message that is still there.
@@ -227,8 +249,8 @@ impl Changes {
         self.messages.insert(id, record);
     }
 
-    pub(super) fn record_queued(&mut self, id: OutboxId, queued: Option<Queued>) {
-        self.outbox.insert(id, queued);
+    pub(super) fn record_outbox(&mut self, id: OutboxId, record: Option<OutboxRecord>) {
+        self.outbox.insert(id, record);
     }
 
     pub(super) fn record_body(&mut self, id: MessageId, body: Body) {

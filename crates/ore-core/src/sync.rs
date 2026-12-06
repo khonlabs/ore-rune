@@ -47,6 +47,12 @@ impl ServerError {
         !matches!(self, Self::Refused(_) | Self::Garbled(_))
     }
 
+    /// Whether the server didn't let Ore in: the account's credentials were turned down, or there
+    /// are none. Only the person signing in again moves it on.
+    pub fn wants_sign_in(&self) -> bool {
+        matches!(self, Self::SignInRefused(_) | Self::NoCredentials)
+    }
+
     /// Whether it is the same kind of failure as `other`, whatever each says.
     fn is_like(&self, other: &Self) -> bool {
         mem::discriminant(self) == mem::discriminant(other)

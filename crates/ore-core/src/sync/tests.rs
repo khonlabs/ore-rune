@@ -306,6 +306,14 @@ fn server_errors_tell_the_person_why() {
 }
 
 #[test]
+fn only_credentials_turned_down_or_missing_want_the_person_to_sign_in() {
+    assert!(ServerError::SignInRefused("Wrong password.".to_owned()).wants_sign_in());
+    assert!(ServerError::NoCredentials.wants_sign_in());
+    let others = [offline(), refused(), ServerError::RateLimited(String::new()), ServerError::Garbled(String::new())];
+    assert!(others.iter().all(|error| !error.wants_sign_in()));
+}
+
+#[test]
 fn the_person_is_shown_where_each_account_stands() {
     let mut state = State::new(at(0));
     assert_eq!(state.status(), Status::Updated(None), "not yet checked since Ore opened");

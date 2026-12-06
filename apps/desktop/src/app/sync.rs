@@ -21,7 +21,6 @@ use std::io;
 use std::ops::ControlFlow;
 use std::sync::mpsc::{self, Receiver, SendError, Sender, TryRecvError};
 
-use ore_core::outbox::Failure;
 use ore_core::sync::{Event, State, Status};
 use ore_core::{Account, AccountId, Call, DraftSave, MailStore, MessageId, Provider, ServerError, Timestamp, Work};
 use ore_sync::demo::DemoServer;
@@ -151,15 +150,16 @@ impl Syncs {
         self.stopped.contains(&account).then(|| Status::Failed(ServerError::Unavailable(STOPPED.to_owned())))
     }
 
-    /// What sends `account`'s mail now, or why nothing does: Ore can't send from that kind of
-    /// account yet, or the account waits for the person to sign in again, which a try wouldn't
-    /// change and its server would hold against it.
-    pub(crate) fn transport(&mut self, account: &Account) -> Result<Box<dyn Transport>, Failure> {
+    /// What sends `account`'s mail now, or why nothing does: the account waits for the person to
+    /// sign in again, which a try wouldn't change and its server would hold against it, or Ore
+    /// can't send from that kind of account yet.
+    pub(crate) fn transport(&mut self, account: &Account) -> Result<Box<dyn Transport>, ServerError> {
         let waiting = self.lines.get(&account.id).and_then(|line| line.syncing.state().waits_for_sign_in());
         if let Some(why) = waiting {
-            return Err(Failure::Later(why.to_string()));
+            return Err(why);
         }
-        let unsupported = || Failure::Refused(format!("Ore can’t send from {} accounts yet.", account.provider.name()));
+        let unsupported =
+            || ServerError::Refused(format!("Ore can’t send from {} accounts yet.", account.provider.name()));
         self.servers.transport(account).ok_or_else(unsupported)
     }
 

@@ -1,7 +1,7 @@
 //! Keeping Ore's accounts in step with their servers, and sending their mail. A [`Session`] is what
 //! Ore asks of a server, whatever kind it is, and a [`Transport`] what sends through it: each
-//! provider gives its own ([`imap`], the [`demo`] server). A session that signs in with a password
-//! reads it from the system's credential store ([`Credentials`]) each time it signs in. An
+//! provider gives its own ([`imap`] with [`smtp`], the [`demo`] server). A connection that signs in
+//! with a password reads it from the system's credential store ([`Credentials`]) each time. An
 //! account's worker holds its session and does one [`Job`] at a time ([`run`]). [`Syncing`] stands
 //! between the account's state machine ([`ore_core::sync`]) and the store: what each job takes from
 //! the store, and what its result does to it.
@@ -15,6 +15,7 @@ pub mod demo;
 pub mod imap;
 mod job;
 mod session;
+pub mod smtp;
 mod syncing;
 mod transport;
 
@@ -23,3 +24,11 @@ pub use job::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer
 pub use session::{Session, Synced};
 pub use syncing::{Syncing, Turn};
 pub use transport::{SendError, Transport};
+
+use ore_core::ServerError;
+use ore_net::stream::ConnectError;
+
+/// A server that couldn't be reached, or not privately, stops everything until it can.
+fn unreachable(error: ConnectError) -> ServerError {
+    ServerError::Unavailable(error.to_string())
+}

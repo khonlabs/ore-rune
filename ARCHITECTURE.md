@@ -28,7 +28,8 @@ ore-rune/
 │           │               choose(event), perform(intent), setup/poll/close
 │           ├── app/compose composer ในหน้าต่าง: อ่านเมลต้นทางของคำตอบบน disk thread, อ่านไฟล์ที่แนบบน worker,
 │           │               เก็บ/ทิ้ง draft, `mailto:`
-│           ├── app/outbox  ส่งเมล: hold ไว้ให้ undo, `Mailer` (worker ส่งทีละฉบับตามลำดับ ผ่าน transport ของ account), Outbox
+│           ├── app/outbox  ส่งเมล: hold ไว้ให้ undo, `Mailer` (worker ส่งทีละฉบับตามลำดับ ผ่าน transport ของ account และ
+│           │               file สำเนาใน Sent ของ server ที่ไม่เก็บเอง), Outbox
 │           ├── app/sync    ให้ทุก account ตรงกับ server: `Servers` (session ต่อ account), worker ต่อ account,
 │           │               `Syncing` บน UI thread, timer เดียว (`SYNC_DUE`), Get Mail, ตื่นจาก sleep → `Reconnect`;
 │           │               sync/downloads: ดาวน์โหลดเมลทั้งฉบับ (body ที่ reader แสดง + เมลใหม่ล่วงหน้า);
@@ -101,7 +102,8 @@ ore-rune/
 │   │                       write_file / search_bodies / search_text
 │   ├── ore-sync/           sync กับ server และส่งเมล: `Session` (สิ่งที่ขอ server ทุกชนิด), `Transport` (สิ่งที่ส่งเมล),
 │   │                       `run(Job)` บน worker ของ account, `Syncing` (ระหว่าง state machine กับ store),
-│   │                       `imap::ImapSession` (session ของ IMAP), `demo::DemoServer` (mail server ใน memory)
+│   │                       `imap::ImapSession` (session ของ IMAP), `imap::ImapTransport` (ส่งผ่าน SMTP + file สำเนาใน
+│   │                       Sent), `smtp` (ต่อ SMTP + sign in + แปลคำตอบ), `demo::DemoServer` (mail server ใน memory)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
 │                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`)
 └── scripts/arch-check.sh   guardrails
@@ -332,10 +334,12 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, source)` → เก็บ draft
   ใน Drafts ด้วย flag ของมัน แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้ามไป) คืนชื่อใหม่ (IMAP APPEND + ลบ, Gmail drafts)
 - **`Transport`** — สิ่งที่ส่งเมลของ account ผ่าน server (SMTP ข้าง IMAP, API ของ Gmail/Microsoft), blocking บน worker ส่งเมล:
-  `send(&Built)`; server รับแล้ว account ต้องมีสำเนาใน Sent (มี Bcc) ให้ sync ถัดไปเจอ — server เก็บเอง (Gmail, Microsoft, demo)
-  หรือ transport file เอง. `SendError`: `TurnedBack(ServerError)` (ไม่ได้ไป) / `Uncertain` (server รับแล้วคำตอบไม่มา) →
-  `failure()`: `stops_all` → `Failure::Later`, `Refused`/`Garbled` → `Refused`, `Uncertain` → `Uncertain`; `wants_sign_in()`
-  เมื่อ server ไม่รับ credentials (หรือไม่มี)
+  `send(&Built)`; server ที่เก็บสำเนาของสิ่งที่ส่งเอง (`Provider::keeps_sent`: Gmail, Microsoft, demo) มีสำเนาใน Sent (มี Bcc)
+  ให้ sync ถัดไปเจอ; SMTP ไม่เก็บ → `file_sent(&Built, sent)` file สำเนา (อ่านแล้ว, มี Bcc) ใน Sent ของ server หลังเมลไปแล้ว
+  เว้นแต่มีเมลที่ Message-ID เดียวกันอยู่แล้ว (try ก่อนหน้า หรือ server ที่เก็บเองอยู่ดี) — ขอกี่ครั้งก็ file ครั้งเดียว.
+  `SendError`: `TurnedBack(ServerError)` (ไม่ได้ไป) / `Uncertain` (server รับแล้วคำตอบไม่มา) → `failure()`: `stops_all` →
+  `Failure::Later`, `Refused`/`Garbled` → `Refused`, `Uncertain` → `Uncertain`; `wants_sign_in()` เมื่อ server ไม่รับ
+  credentials (หรือไม่มี: `ServerError::wants_sign_in`)
 - **`run(session, Job) -> Done`** — `List` → `Listing { mailboxes, scopes }`; `Perform { calls, saves }` ส่งทีละ call แล้ว
   upload ทีละ draft (สร้าง bytes บน worker: `build(copy, Purpose::Draft, stamp)`) จนเจอความล้มเหลวที่หยุดทุกอย่าง (ที่เหลือ
   เป็น `Later` โดยไม่ได้ลอง); draft ได้ `SaveReply`: `Saved(ชื่อ)` | `Later` | `Refused(why)`; การลบที่ถูกปฏิเสธถูกอ่านกลับ
@@ -353,8 +357,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   (`put` / `put_whole` พร้อม source, `change`, `delete`, `list`), `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอ
   ความล้มเหลว), `calls`. `transport()` ส่งผ่าน server: file สำเนาใน Sent (`adding_bcc`, อ่านแล้ว, เวลาจาก Date, ชื่อ `filed-<version>`
   ที่ไม่เคยมีใคร) และเมลที่ส่งถึงตัวเอง (`receiving_at(address)`) เข้า Inbox อีกฉบับ (ไม่มี Bcc, ยังไม่อ่าน); ไม่มี Sent หรือ
-  ไม่มี Date → `Refused`; ไม่เคยทิ้งเมลไว้ในความไม่แน่นอน. `save_draft` file draft แบบเดียวกัน (เวลาที่ save) แล้วลบสำเนาที่มัน
-  แทน; mailbox ที่ไม่ list → `Refused`
+  ไม่มี Date → `Refused`; ไม่เคยทิ้งเมลไว้ในความไม่แน่นอน; `file_sent` file สำเนาแบบเดียวกันเมื่อ Sent ยังไม่มี Message-ID
+  นั้น. `save_draft` file draft แบบเดียวกัน (เวลาที่ save) แล้วลบสำเนาที่มันแทน; mailbox ที่ไม่ list → `Refused`
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่
   ต่อจนเมลแรก (`None` = ยังส่งจาก account แบบนั้นไม่ได้); `Providers` ตาม `Account::provider` — ตอนนี้ไปถึงแค่ demo; ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
@@ -486,9 +490,18 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   ซ้ำและไม่ลบต้นฉบับที่ไม่มีสำเนาจริง; DeleteForever = `\Deleted` + UID EXPUNGE เฉพาะที่ขอ
 - **draft** — APPEND ลง Drafts พร้อม flag + `\Draft` ลงวันที่ที่ save; ชื่อจาก APPENDUID, ไม่มี → เมลใหม่สุดที่ Message-ID ตรงกัน;
   แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้าม)
+- **ส่งเมล (`ImapTransport<S: Submission, D: Dial>`)** — `send` ผ่าน SMTP (`smtp::submit`): connection ใหม่ต่อฉบับ (Ore ส่งไม่
+  บ่อย, connection ที่เก็บไว้มีแต่จะเจอ server ที่ตัดทิ้ง) TLS หรือ STARTTLS ตาม `Servers.smtp` (`SmtpServer`), sign in ด้วย
+  `Credentials`, QUIT เมื่อ connection ยังคุยกันรู้เรื่อง (server ตอบรับ/ปฏิเสธ, ตรวจไม่ผ่านก่อนพูด); คำตอบ → `ServerError`:
+  หลุด → `Unavailable`, 530/534/535 → `SignInRefused`, 4xx (MAIL/RCPT/หลังข้อความ/AUTH 454) → `Unavailable`, 5xx/
+  Unsupported/Unsendable/TooLarge → `Refused`, อ่านไม่ออก → `Garbled`, ไม่มีคำตอบหลังข้อความ → `SendError::Uncertain`;
+  `file_sent` ผ่าน IMAP `Link` ของตัวเอง (ทำเมื่อ file ครั้งแรกแล้วเก็บไว้, หลุดทำใหม่ครั้งเดียว): SELECT Sent → หา Message-ID
+  (ตรวจ id ทั้งตัว) → ไม่มีจึง APPEND สำเนา `adding_bcc` พร้อม `\Seen` ลงวันที่จาก Date
 - **test** — `testing::TestServer`: IMAP server ใน memory ที่เก็บ mailbox, UID, flag, mod-sequence จริง และพูดกับ `Client`
   ตัวเดียวกับของจริงผ่าน connection ใน memory (เอา capability ออกได้ทีละตัว, ตัด connection, เปลี่ยนรหัสผ่าน, ให้เลขใหม่);
-  มี test รอบเต็มกับ `MailStore` จริง (archive ที่นี่ → call → ชื่อใหม่ → sync: เมลเดิมอยู่ใน Archive ฉบับเดียว)
+  มี test รอบเต็มกับ `MailStore` จริง (archive ที่นี่ → call → ชื่อใหม่ → sync: เมลเดิมอยู่ใน Archive ฉบับเดียว);
+  `smtp::testing::TestSmtp`: SMTP server ใน memory (AUTH PLAIN, MAIL/RCPT/DATA, เก็บสิ่งที่รับ, ตอบขั้นไหนก็ได้แทนครั้งเดียว,
+  วางสายหลังข้อความ) พูดกับ `ore_smtp::Client` ตัวจริง
 
 ## เมลบน disk (`ore-store`, `app/disk`)
 
@@ -724,6 +737,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 
 - **`Phase`** — `Held { until }` (รอให้ undo) → `Sending { tries }` → ไปแล้ว (ออกจาก outbox, file สำเนาใน Sent ต่อ conversation)
   | `Retrying { at, tries, error }` | `Unsent { tries, error, maybe_sent }`
+- **`SentCopy { id, draft, stamp, stage }`** — ไปแล้วจาก account ที่ server ไม่เก็บสำเนา (`!keeps_sent()`) และ Sent ของมันมีชื่อบน
+  server: สำเนาต้อง file ใน Sent ของ server ด้วย. `stage` คือ `request::Stage` (`Due { at, tries }` → `Asked { since, tries }`)
+  ผ่าน `request::step` เหมือน request: `Tick` → ขอ, `Later` → รอ `wait_after(tries)`; ไม่แสดงใน Outbox (เมลไปแล้วสำหรับผู้ใช้)
   - `Failure` บอกว่าลองใหม่ได้ไหม: `Later` (ไม่มีเน็ต, server ยุ่งหรือล่ม) → `Retrying` 15 s แล้วเท่าตัวทุกครั้ง ไม่เกินชั่วโมง;
     `Refused` (ผู้รับที่ server ไม่รับ, เมลใหญ่เกิน) → `Unsent`; `Uncertain` (คำตอบของ server ไม่มา อาจถึงแล้ว) →
     `Unsent { maybe_sent: true }` — สองอย่างหลังไม่ลองเองจนกว่าผู้ใช้สั่ง
@@ -733,21 +749,29 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     ไม่ส่งซ้ำเอง
 - **store** — `queue(draft, stamp, hold_until)` ตรวจว่าส่งได้ (`Draft::outgoing`) แล้วเอาออกจาก Drafts; `send_due(now)` เริ่มทุกฉบับ
   ที่ถึงเวลา เก่าก่อน; `delivered` / `not_delivered` / `take_back` / `send_now` / `withdraw` เป็น step ละหนึ่ง event;
-  `outbox_due()` บอกเวลาที่ต้องปลุกครั้งถัดไป; `Stamp { date, unique }` ทำ Date และ Message-ID ครั้งเดียวตอนส่ง ทุก try จึงเป็น
-  bytes เดิม
+  `outbox_due()` บอกเวลาที่ต้องปลุกครั้งถัดไป (รวมสำเนาที่ต้อง file); `Stamp { date, unique }` ทำ Date และ Message-ID ครั้งเดียว
+  ตอนส่ง ทุก try จึงเป็น bytes เดิม และสำเนาที่ file คือเมลที่ไปจริง
+  - สำเนา: `delivered` เก็บ `SentCopy` (ถึงเวลาทันที); `file_due(now)` เริ่มทุกสำเนาที่ถึงเวลา; `copy_filed` จบ; `copy_not_filed(id,
+    error, now)` — `stops_all` (ไม่มีเน็ต, server ยุ่ง, sign in) → รอแล้วลองใหม่, อื่น ๆ → ทิ้งแล้วคืนสำเนาให้บอกผู้ใช้ (ฉบับที่ file
+    ไว้ที่นี่อยู่ที่นี่อย่างเดียว); เปิด Ore ใหม่ สำเนาที่กำลัง file ตอนปิดลองใหม่ทันที (`Stage::reopened`: หา Message-ID ก่อนอยู่แล้ว);
+    ลบ account เอาสำเนาไปด้วย และ `pending_work.changes` นับมัน
 - **app** — `App::send` (จาก composer หลัง save draft ล่าสุด): `queue` ด้วย hold `choices.undo_send` (เลือกใน Settings: ปิด, 5–30 s) → notice
   "Sending…" + Undo และ ⌘Z (`Change::Send` ใน `History`) → `unsend` เอาคืนเป็น draft แล้วเปิด composer อีกครั้ง
-  - `poll_outbox` ทุก poll: รับผลจาก `Mailer` → `delivered` แล้ว `Refresh` account นั้น (สำเนาใน Sent ของ server มาแทนฉบับที่
-    file ไว้ตอนส่ง — ดู `filed_here_first`) / `not_delivered(error.failure())` และ `Refresh` เมื่อ `wants_sign_in` (sync ของ account
-    ตรวจ sign-in เอง: SMTP ที่ไม่รับรหัสไม่ได้แปลว่า IMAP ไม่รับ); `send_due` → ฉบับที่ออกเดินทางแล้ว undo ไม่ได้ notice ของมัน
-    จึงปิด → `hand_over`; ปลุกหน้าต่างด้วย `wake_at_key(OUTBOX_DUE)` ตอน `outbox_due`
-  - `hand_over` (UI thread) — ฉบับที่ลองไม่ได้ล้มทันทีโดยไม่ถึง server: อ่านเป็นเมลที่ส่งได้ไม่ได้แล้ว (Settings เปลี่ยน) →
-    `Refused`; `Syncs::transport` — account รอ sign-in ใหม่ (`waits_for_sign_in`) → `Later` (ลองไปก็ถูกปฏิเสธ และ server
-    นับไว้), ไม่มี transport → `Refused` ("Ore can’t send from … accounts yet.")
-  - `Mailer` — queue + worker เดียว (`rune::task::spawn`) ส่งทีละฉบับตามลำดับที่ส่ง ไม่มีฉบับไหนแซงฉบับก่อน; `Job` ถือ
-    `OutgoingMessage` และ transport ของ account (ใหม่ทุกฉบับ: สร้างไม่ทำงาน); worker `build` (`Purpose::Transmission`) แล้ว
-    `Transport::send`; start worker ไม่ได้ → ทุกฉบับเป็น `Unavailable` (`Later`); `is_idle` นับฉบับที่ให้ไปจนผลถูกรับเข้า
-    (`out`) ไม่ใช่แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้ (`syncing_with`)
+  - `poll_outbox` ทุก poll: รับผลจาก `Mailer` → `Came::Sent`: `delivered` แล้ว `Refresh` account นั้น (สำเนาใน Sent ของ server
+    มาแทนฉบับที่ file ไว้ตอนส่ง — ดู `filed_here_first`) / `not_delivered(error.failure())` และ `Refresh` เมื่อ `wants_sign_in`
+    (sync ของ account ตรวจ sign-in เอง: SMTP ที่ไม่รับรหัสไม่ได้แปลว่า IMAP ไม่รับ); `Came::Filed`: `copy_filed` แล้ว `Refresh` /
+    `copy_not_filed` (ทิ้งแล้ว → notice "“…” was sent, but its copy couldn’t be kept in Sent on the server. …"); `send_due` →
+    ฉบับที่ออกเดินทางแล้ว undo ไม่ได้ notice ของมันจึงปิด → `hand_over`; `file_due` → `file_copy`; ปลุกหน้าต่างด้วย
+    `wake_at_key(OUTBOX_DUE)` ตอน `outbox_due`
+  - `hand_over` / `file_copy` (UI thread) — ที่ลองไม่ได้ล้มทันทีโดยไม่ถึง server: อ่านเป็นเมลที่ส่งได้ไม่ได้แล้ว (Settings เปลี่ยน)
+    → `Refused`; Sent ไม่มีชื่อบน server แล้ว → `Refused` (สำเนา); `Syncs::transport` — account รอ sign-in ใหม่
+    (`waits_for_sign_in`) → error นั้น (`Later`: ลองไปก็ถูกปฏิเสธ และ server นับไว้), ไม่มี transport → `Refused` ("Ore can’t
+    send from … accounts yet.")
+  - `Mailer` — queue + worker เดียว (`rune::task::spawn`) ทำทีละ job ตามลำดับ ไม่มีฉบับไหนแซงฉบับก่อน; `Job` ถือ
+    `OutgoingMessage`, `Task` (`Send` | `File(ชื่อ Sent บน server)`) และ transport ของ account (ใหม่ทุก job: สร้างไม่ทำงาน);
+    worker `build` (`Purpose::Transmission`) แล้ว `Transport::send` หรือ `file_sent`; start worker ไม่ได้ → ทุก job เป็น
+    `Unavailable` (`Later`); `is_idle` นับ job ที่ให้ไปจนผลถูกรับเข้า (`out`) ไม่ใช่แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้
+    (`syncing_with`)
 - **Outbox (`features/outbox`)** — ปุ่มที่ footer ของ sidebar เฉพาะเมื่อมีฉบับที่ลองแล้วไม่ไป (`Phase::has_failed`): ไอคอนเตือนเมื่อมีฉบับ
   ที่ไม่ได้ส่ง ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด, accessible name คือทั้งหมด ("1 Unsent Message, 2 Messages Waiting to
   Send") → popover ของ rune-kit (Escape ปิด) รายการ unsent ก่อน: หัวเรื่อง ผู้รับ เหตุผล (เวลาที่จะลองใหม่ด้วย
@@ -757,7 +781,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     ไม่เหลืออะไรก็ปิด
   - เปิดอยู่ = คีย์ของหน้าต่างไม่ทำงาน (`Outbox::is_open`); Edit และ Show Sent ปิด popover ก่อน (`Event::Leave`)
 - **บน disk** — ตาราง `outbox` (V5) เก็บสำเนาของสิ่งที่เขียนและไฟล์ของมันเอง (ออกจาก Drafts แล้ว) เขียนครั้งเดียว ต่อจากนั้นเปลี่ยน
-  แค่ phase; ไป / ถูกเอาคืน / ถูกทิ้ง → ลบพร้อมไฟล์
+  แค่ phase; ไป / ถูกเอาคืน / ถูกทิ้ง → ลบพร้อมไฟล์ — ยกเว้นฉบับที่สำเนายังต้อง file: แถวเดิมอยู่ต่อเป็นสำเนา (`stage`
+  `copy-due` / `copy-asked`, `due` = ถึงเวลา / ขอเมื่อ, `tries`) จน file แล้วหรือทิ้ง (ไม่ต้อง migration)
 
 ## Settings และคีย์ (`features/settings`, `ore_ui::keys`, `shell/keys`)
 

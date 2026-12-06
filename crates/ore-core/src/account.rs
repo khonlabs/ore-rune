@@ -36,6 +36,12 @@ impl Provider {
             Self::Demo | Self::Gmail | Self::Microsoft => None,
         }
     }
+
+    /// Whether the server that sends the account's mail files a copy of each message in Sent
+    /// itself, as Gmail and Microsoft do. An SMTP server keeps none: Ore files it there.
+    pub fn keeps_sent(&self) -> bool {
+        self.servers().is_none()
+    }
 }
 
 /// How an account files mail.

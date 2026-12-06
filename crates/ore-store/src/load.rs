@@ -18,11 +18,13 @@ use crate::codec::{Field, IMAP, SMTP, flags, id, items, key, provider, scope_of,
 use crate::{Error, outbox, requests};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
+    let outbox::Loaded { outbox, sent_copies } = outbox::load(connection)?;
     Ok(Saved {
         accounts: accounts(connection)?,
         messages: messages(connection)?,
         drafts: drafts(connection)?,
-        outbox: outbox::load(connection)?,
+        outbox,
+        sent_copies,
         servers: servers(connection)?,
         progress: progress(connection)?,
         requests: requests::requests(connection)?,

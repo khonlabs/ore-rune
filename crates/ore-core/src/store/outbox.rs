@@ -1,14 +1,20 @@
 //! The outbox: the messages the person sent, each kept with its [`Phase`] until it has gone. Every
 //! change of phase is one step of the outbox's state machine ([`outbox::step`]); the store keeps
-//! what it leaves, and files the copy Sent keeps once a message has gone.
+//! what it leaves, and files the copy Sent keeps once a message has gone. Where the account's
+//! server keeps no copy of what it sends, the message stays on as a [`SentCopy`] until Ore has
+//! filed the copy there too.
 
 use std::sync::Arc;
 
 use jiff::Timestamp;
 
 use super::drafts::{attachment, part};
-use crate::outbox::{self, Effect, Event, Failure, Phase, Queued};
-use crate::{Body, Draft, Flags, MailStore, MailboxRole, MessageId, NewMessage, OutboxId, Stamp, StoreError};
+use crate::outbox::{self, Effect, Event, Failure, Phase, Queued, SentCopy};
+use crate::request::{self, Stage};
+use crate::{
+    AccountId, Body, Draft, Flags, MailStore, MailboxRole, MessageId, NewMessage, OutboxId, ServerError, Stamp,
+    StoreError,
+};
 
 impl MailStore {
     /// Sends `draft` from its account, stamped `stamp`: it leaves Drafts, and waits in the outbox,
@@ -36,9 +42,11 @@ impl MailStore {
         self.outbox.get(&id)
     }
 
-    /// When a message in the outbox next moves on by the clock: a hold ends, or a try is due.
+    /// When a message in the outbox next moves on by the clock: a hold ends, a try is due, or a
+    /// copy for Sent is to be filed.
     pub fn outbox_due(&self) -> Option<Timestamp> {
-        self.outbox.values().filter_map(|queued| queued.phase.due()).min()
+        let queued = self.outbox.values().filter_map(|queued| queued.phase.due());
+        queued.chain(self.sent_copies.values().filter_map(|copy| copy.stage.due())).min()
     }
 
     /// Starts each message due at `now` on its way, oldest first, and gives them, for each to be
@@ -54,13 +62,65 @@ impl MailStore {
     }
 
     /// The server took message `id` at `at`, sent as `message_id`: it leaves the outbox, and the
-    /// copy Sent keeps is filed in its account's Sent, joining its conversation. Gives that copy;
-    /// `None` when the account has no Sent, or the message wasn't on its way.
+    /// copy Sent keeps is filed in its account's Sent, joining its conversation. Where the server
+    /// keeps no copy of what it sends, the copy is to be filed there too, from `at` on
+    /// ([`file_due`](Self::file_due)). Gives the copy filed here; `None` when the account has no
+    /// Sent, or the message wasn't on its way.
     pub fn delivered(&mut self, id: OutboxId, message_id: &str, at: Timestamp) -> Option<MessageId> {
-        match self.step_outbox(id, Event::Sent) {
-            (Effect::Delivered, Some(queued)) => self.file_sent(&queued, message_id, at),
-            _ => None,
+        let (Effect::Delivered, Some(queued)) = self.step_outbox(id, Event::Sent) else { return None };
+        let filed = self.file_sent(&queued, message_id, at);
+        if filed.is_some() && self.files_sent(queued.account()) {
+            let Queued { id, draft, stamp, .. } = queued;
+            self.sent_copies.insert(id, SentCopy { id, draft, stamp, stage: Stage::first(at) });
         }
+        filed
+    }
+
+    /// Starts filing each copy for Sent due at `now`, oldest first, and gives them, for each to be
+    /// handed to its account's server.
+    pub fn file_due(&mut self, now: Timestamp) -> Vec<OutboxId> {
+        let mut due = Vec::new();
+        for copy in self.sent_copies.values_mut() {
+            if request::step(&mut copy.stage, request::Event::Tick(now)) == request::Effect::Ask {
+                due.push(copy.id);
+            }
+        }
+        self.journal.outbox.extend(due.iter().copied());
+        due
+    }
+
+    /// The copies for Sent yet to be filed on their servers, oldest first.
+    pub fn sent_copies(&self) -> impl Iterator<Item = &SentCopy> {
+        self.sent_copies.values()
+    }
+
+    /// The copy for Sent of message `id`, while it is yet to be filed on its server.
+    pub fn sent_copy(&self, id: OutboxId) -> Option<&SentCopy> {
+        self.sent_copies.get(&id)
+    }
+
+    /// The server of message `id`'s account keeps its copy in Sent now: nothing more is to be done
+    /// for it.
+    pub fn copy_filed(&mut self, id: OutboxId) {
+        if self.sent_copies.remove(&id).is_some() {
+            self.journal.outbox.insert(id);
+        }
+    }
+
+    /// Filing message `id`'s copy in Sent failed at `now`, for `error`: tried again, later each
+    /// time, when what stopped it passes; given up otherwise, the copy filed here staying here
+    /// alone. Gives the copy when it was given up.
+    pub fn copy_not_filed(&mut self, id: OutboxId, error: &ServerError, now: Timestamp) -> Option<SentCopy> {
+        if error.stops_all() {
+            let copy = self.sent_copies.get_mut(&id)?;
+            if request::step(&mut copy.stage, request::Event::Later(now)) != request::Effect::None {
+                self.journal.outbox.insert(id);
+            }
+            return None;
+        }
+        let copy = self.sent_copies.remove(&id)?;
+        self.journal.outbox.insert(id);
+        Some(copy)
     }
 
     /// A try of message `id` failed at `now`, for `failure`. False when it wasn't on its way.
@@ -97,6 +157,28 @@ impl MailStore {
         self.next_queued = self.next_queued.max(queued.id.0);
         self.outbox.insert(queued.id, Queued { phase: queued.phase.reopened(), ..queued });
         Ok(())
+    }
+
+    /// Takes in `copy` as it was saved, for [`MailStore::restore`]: a try that was on its way when
+    /// Ore closed is made again at once, and looks for what it may have filed first.
+    pub(super) fn restore_sent_copy(&mut self, copy: SentCopy) -> Result<(), StoreError> {
+        if self.account(copy.account()).is_none() {
+            return Err(StoreError::UnknownAccount(copy.account()));
+        }
+        if self.outbox.contains_key(&copy.id) || self.sent_copies.contains_key(&copy.id) {
+            return Err(StoreError::DuplicateQueued(copy.id));
+        }
+        self.next_queued = self.next_queued.max(copy.id.0);
+        self.sent_copies.insert(copy.id, SentCopy { stage: copy.stage.reopened(), ..copy });
+        Ok(())
+    }
+
+    /// Whether Ore files the copy of what `account` sends in its server's Sent: its server keeps
+    /// none itself, and has a Sent.
+    fn files_sent(&self, account: AccountId) -> bool {
+        let keeps_sent = self.account(account).is_none_or(|account| account.provider.keeps_sent());
+        let sent = self.mailbox_with_role(account, MailboxRole::Sent);
+        !keeps_sent && sent.is_some_and(|sent| sent.remote.is_some())
     }
 
     /// Moves message `id` on by `event`, keeping what the step leaves. Gives the step's effect, and

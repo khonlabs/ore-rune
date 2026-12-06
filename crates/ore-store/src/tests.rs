@@ -48,6 +48,7 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
         messages: changes.messages().map(|m| (m.id, NewMessage::from(m.clone()))).collect(),
         drafts: changes.messages().filter_map(|m| Some((m.id, changes.draft(m.id)?.clone()))).collect(),
         outbox: changes.queued().cloned().collect(),
+        sent_copies: changes.sent_copies().cloned().collect(),
         servers: changes.messages().filter_map(|m| Some((m.id, changes.server_copy(m.id)?.clone()))).collect(),
         progress: changes
             .progress()
@@ -67,7 +68,7 @@ pub(crate) fn account(id: AccountId) -> Account {
 }
 
 /// An account that keeps its mail on an IMAP server, signing in to each of its servers its own way.
-fn imap_account(id: AccountId) -> Account {
+pub(crate) fn imap_account(id: AccountId) -> Account {
     let servers = Servers {
         imap: Server::new("imap.home.example", 993, Security::Tls, "me"),
         smtp: Server::new("smtp.home.example", 587, Security::StartTls, "me@home.example"),

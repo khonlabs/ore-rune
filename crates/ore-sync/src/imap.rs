@@ -7,6 +7,9 @@
 //! call where the server says it, and otherwise the next syncs see it leave one mailbox and arrive
 //! in the other. The session holds one connection, made when first needed, signed in by its
 //! [`Dial`], and made again once when the server dropped the one it kept.
+//!
+//! An IMAP account sends through its SMTP server ([`ImapTransport`]), which keeps no copy of what
+//! it sends: the transport files each copy in Sent over a connection of its own.
 
 mod changing;
 mod dial;
@@ -16,15 +19,19 @@ mod names;
 mod outline;
 mod reading;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
-use ore_core::{Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, ServerError, SyncScope, SyncState};
+use ore_core::{
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState,
+};
+use ore_mime::builder::{Built, adding_bcc};
 
 pub use dial::ImapServer;
 pub use link::Dial;
 use link::Link;
 
-use crate::{Session, Synced};
+use crate::smtp::{self, Submission};
+use crate::{SendError, Session, Synced, Transport};
 
 /// A session with an IMAP server, reached through `D`.
 pub struct ImapSession<D: Dial> {
@@ -69,6 +76,32 @@ impl<D: Dial> Session for ImapSession<D> {
 
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
         self.link.call(|link, _| reading::source(link, reference))
+    }
+}
+
+/// What sends an IMAP account's mail: its SMTP server, reached through `S`, delivers each message,
+/// and the copy its sender keeps is filed in Sent on its IMAP server, reached through `D`. The
+/// IMAP connection is made when a copy is first filed, and kept for the next.
+pub struct ImapTransport<S: Submission, D: Dial> {
+    submission: S,
+    link: Link<D>,
+}
+
+impl<S: Submission, D: Dial> ImapTransport<S, D> {
+    /// A transport that connects with its first message.
+    pub fn new(submission: S, dial: D) -> Self {
+        Self { submission, link: Link::new(dial) }
+    }
+}
+
+impl<S: Submission, D: Dial> Transport for ImapTransport<S, D> {
+    fn send(&mut self, message: &Built) -> Result<(), SendError> {
+        smtp::submit(&mut self.submission, message)
+    }
+
+    fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {
+        let copy = adding_bcc(&message.bytes, &message.envelope);
+        self.link.call(|link, _| changing::file_sent(link, sent, &copy, &message.message_id))
     }
 }
 
