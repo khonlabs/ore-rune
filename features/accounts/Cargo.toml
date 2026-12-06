@@ -1,0 +1,16 @@
+[package]
+name = "ore-feature-accounts"
+description = "Ore's Add Account and Password Required sheets, and the welcome page before any account"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ore-core.workspace = true
+ore-ui.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+
+[lints]
+workspace = true

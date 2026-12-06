@@ -9,7 +9,9 @@
 
 use crate::account::names_a_mailbox;
 use crate::address::same_email;
-use crate::{Account, AccountId, MailStore, Protocol, Provider, Security, Server, ServerError, Servers, single_line};
+use crate::{
+    Account, AccountId, MailStore, Protocol, Provider, Secret, Security, Server, ServerError, Servers, single_line,
+};
 
 /// The domains of the addresses iCloud Mail signs in with. An Apple Account's own address at
 /// another domain, or an iCloud+ custom domain, is no IMAP login.
@@ -40,10 +42,15 @@ impl Kind {
     /// The password as its servers take it, from what the person typed: an app-specific password,
     /// pasted with the spaces or line break it was shown with, loses them. Any other password is
     /// taken as typed, spaces and all.
-    pub fn password(self, typed: &str) -> String {
+    pub fn password(self, typed: &str) -> Secret {
         match self {
-            Self::Icloud => typed.chars().filter(|c| !c.is_whitespace()).collect(),
-            Self::Imap => typed.to_owned(),
+            Self::Icloud => {
+                // Room for all of it from the start: a buffer that grew would leave its old copy behind.
+                let mut kept = String::with_capacity(typed.len());
+                kept.extend(typed.chars().filter(|c| !c.is_whitespace()));
+                Secret::new(kept)
+            }
+            Self::Imap => Secret::new(typed),
         }
     }
 }
@@ -55,7 +62,7 @@ pub struct Entered {
     /// The name recipients see on mail from the account; empty for the address's local part.
     pub name: String,
     pub email: String,
-    pub password: String,
+    pub password: Secret,
     /// Where another kind's servers are; iCloud's are known.
     pub imap: EnteredServer,
     pub smtp: EnteredServer,
@@ -69,7 +76,7 @@ impl Entered {
             kind,
             name: String::new(),
             email: String::new(),
-            password: String::new(),
+            password: Secret::default(),
             imap: EnteredServer::new(Security::Tls),
             smtp: EnteredServer::new(Security::StartTls),
         }
@@ -179,13 +186,7 @@ pub fn read(entered: &Entered, store: &MailStore) -> Result<Trial, Problem> {
     if store.accounts().iter().any(|account| same_email(&account.email, email)) {
         return Err(Problem::new(Field::Email, format!("{email} is in Ore already.")));
     }
-    if kind.password(&entered.password).is_empty() {
-        let why = match kind {
-            Kind::Icloud => "Enter an app-specific password for Ore.",
-            Kind::Imap => "Enter the account’s password.",
-        };
-        return Err(Problem::new(Field::Password, why));
-    }
+    password(kind, entered.password.expose())?;
     let (imap, smtp) = match kind {
         Kind::Icloud => icloud(email),
         Kind::Imap => (
@@ -196,6 +197,20 @@ pub fn read(entered: &Entered, store: &MailStore) -> Result<Trial, Problem> {
     let name = single_line(entered.name.trim());
     let name = if name.is_empty() { local_part(email).to_owned() } else { name };
     Ok(Trial { kind, email: email.to_owned(), name, imap, smtp })
+}
+
+/// The password an account of `kind` signs in with, from what the person typed
+/// ([`Kind::password`]); or, when that is nothing, the field to fill in.
+pub fn password(kind: Kind, typed: &str) -> Result<Secret, Problem> {
+    let password = kind.password(typed);
+    if password.is_empty() {
+        let why = match kind {
+            Kind::Icloud => "Enter an app-specific password for Ore.",
+            Kind::Imap => "Enter the account’s password.",
+        };
+        return Err(Problem::new(Field::Password, why));
+    }
+    Ok(password)
 }
 
 impl Trial {

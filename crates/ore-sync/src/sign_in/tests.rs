@@ -1,6 +1,5 @@
 use ore_core::adding::{Entered, Kind, NotSignedIn, Trial, read};
-use ore_core::{MailStore, Protocol, ServerError};
-use ore_keychain::Secret;
+use ore_core::{MailStore, Protocol, Secret, ServerError};
 
 use super::check;
 use crate::Credentials;
@@ -12,7 +11,7 @@ const EMAIL: &str = "ploy@icloud.com";
 /// What adding the iCloud account `EMAIL` tries: IMAP as `ploy` then as the whole address, SMTP
 /// the other way round.
 fn trial() -> Trial {
-    let entered = Entered { email: EMAIL.to_owned(), password: PASSWORD.to_owned(), ..Entered::new(Kind::Icloud) };
+    let entered = Entered { email: EMAIL.to_owned(), password: Secret::new(PASSWORD), ..Entered::new(Kind::Icloud) };
     read(&entered, &MailStore::new()).unwrap()
 }
 

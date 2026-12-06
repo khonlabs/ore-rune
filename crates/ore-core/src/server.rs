@@ -14,6 +14,16 @@ pub enum Security {
 }
 
 impl Security {
+    /// The ways, in the order the person is offered them.
+    pub const ALL: [Self; 2] = [Self::Tls, Self::StartTls];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tls => "TLS",
+            Self::StartTls => "STARTTLS",
+        }
+    }
+
     /// The port a server of `protocol` usually listens on for connections made private this way.
     pub fn usual_port(self, protocol: Protocol) -> u16 {
         match (protocol, self) {

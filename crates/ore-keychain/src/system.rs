@@ -4,10 +4,10 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use keyring_core::{CredentialStore, Entry, Error as Refusal};
-use ore_core::AccountId;
+use ore_core::{AccountId, Secret};
 use zeroize::Zeroizing;
 
-use crate::{Error, Keychain, Secret};
+use crate::{Error, Keychain};
 
 /// What reaches a credential store: this computer's, or one a test stands up.
 type Open = Box<dyn Fn() -> keyring_core::Result<Arc<CredentialStore>> + Send + Sync>;

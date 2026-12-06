@@ -9,10 +9,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ore_core::{
-    AccountId, ChangeSet, Header, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState, Timestamp,
+    AccountId, ChangeSet, Header, RemoteMailboxId, RemoteRef, Secret, ServerError, SyncScope, SyncState, Timestamp,
 };
 use ore_imap::Client;
-use ore_keychain::{Keychain, MemoryKeychain, Secret};
+use ore_keychain::{Keychain, MemoryKeychain};
 
 use super::dial::sign_in;
 use super::{Dial, ImapSession};

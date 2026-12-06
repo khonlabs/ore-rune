@@ -13,33 +13,10 @@ mod tests;
 
 use std::fmt;
 
-use ore_core::AccountId;
-use zeroize::Zeroizing;
+use ore_core::{AccountId, Secret};
 
 pub use memory::MemoryKeychain;
 pub use system::SystemKeychain;
-
-/// What an account signs in with. Its text is wiped from memory once it is dropped, and never
-/// shows in a debug print.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Secret(Zeroizing<String>);
-
-impl Secret {
-    pub fn new(text: impl Into<String>) -> Self {
-        Self(Zeroizing::new(text.into()))
-    }
-
-    /// The text itself, for the server that asks for it.
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Secret(…)")
-    }
-}
 
 /// Where the accounts' secrets are kept.
 pub trait Keychain: Send + Sync {

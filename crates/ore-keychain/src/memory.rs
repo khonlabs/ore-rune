@@ -4,9 +4,9 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
-use ore_core::AccountId;
+use ore_core::{AccountId, Secret};
 
-use crate::{Error, Keychain, Secret};
+use crate::{Error, Keychain};
 
 /// A keychain that forgets everything when it is dropped.
 #[derive(Debug, Default)]

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use ore_core::{AccountId, fixture};
-use ore_keychain::{Error, Keychain, MemoryKeychain, STORE, Secret};
+use ore_core::{AccountId, Secret, fixture};
+use ore_keychain::{Error, Keychain, MemoryKeychain, STORE};
 
 use super::*;
 use crate::app::fake_web::FakeWeb;

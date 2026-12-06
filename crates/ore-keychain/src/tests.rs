@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use keyring_core::api::{CredentialApi, CredentialStoreApi};
 use keyring_core::{Credential, CredentialStore, Entry, mock};
-use ore_core::AccountId;
+use ore_core::{AccountId, Secret};
 
 use super::*;
 
@@ -102,13 +102,6 @@ fn what_no_ore_saved_is_refused_without_showing_it() {
     let error = over(&store).read(HOME).unwrap_err();
     assert!(matches!(error, Error::Failed(_)));
     assert!(!format!("{error} {error:?}").contains("sec"));
-}
-
-#[test]
-fn a_secret_never_shows_in_a_debug_print() {
-    let secret = Secret::new("hunter2");
-    assert_eq!(format!("{secret:?}"), "Secret(…)");
-    assert_eq!(secret.expose(), "hunter2");
 }
 
 #[test]

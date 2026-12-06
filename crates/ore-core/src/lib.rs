@@ -27,6 +27,7 @@ pub mod request;
 mod retry;
 mod scope;
 pub mod search;
+mod secret;
 pub mod selection;
 mod server;
 mod store;
@@ -58,6 +59,7 @@ pub use remote::{
 pub use request::{Call, Outcome, Request, Stage, Work};
 pub use scope::Scope;
 pub use search::{Location, SearchQuery};
+pub use secret::Secret;
 pub use selection::Selection;
 pub use server::{Protocol, Security, Server, Servers};
 pub use store::{

@@ -8,8 +8,7 @@
 
 use std::io::{Read, Write};
 
-use ore_core::{Security, Server, ServerError};
-use ore_keychain::Secret;
+use ore_core::{Secret, Security, Server, ServerError};
 use ore_mime::builder::Built;
 use ore_net::stream::{self, Secure};
 use ore_smtp::{Client, Error, Private, Wait};

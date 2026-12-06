@@ -2819,6 +2819,7 @@ dependencies = [
  "icu_normalizer",
  "jiff",
  "unicode-segmentation",
+ "zeroize",
 ]
 
 [[package]]
@@ -2846,6 +2847,16 @@ dependencies = [
  "rune-kit",
  "tempfile",
  "xattr",
+]
+
+[[package]]
+name = "ore-feature-accounts"
+version = "0.1.0"
+dependencies = [
+ "ore-core",
+ "ore-ui",
+ "rune",
+ "rune-kit",
 ]
 
 [[package]]

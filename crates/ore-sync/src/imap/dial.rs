@@ -2,9 +2,8 @@
 //! with STARTTLS before anything else is said, then signed in with the account's password. The
 //! password is read before the server is reached, so an account that has none kept reaches no one.
 
-use ore_core::{Security, Server, ServerError};
+use ore_core::{Secret, Security, Server, ServerError};
 use ore_imap::{Client, Code, Error, Private};
-use ore_keychain::Secret;
 use ore_net::stream::{self, Secure};
 
 use super::link::{Dial, failure};

@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use ore_core::{AccountId, ServerError};
-use ore_keychain::{Keychain, Secret};
+use ore_core::{AccountId, Secret, ServerError};
+use ore_keychain::Keychain;
 
 /// Where an account's password comes from.
 #[derive(Clone)]

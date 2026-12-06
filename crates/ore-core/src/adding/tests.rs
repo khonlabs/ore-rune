@@ -2,14 +2,14 @@ use super::*;
 use crate::fixture::{self, PERSONAL, WORK};
 
 fn icloud(email: &str, password: &str) -> Entered {
-    Entered { email: email.to_owned(), password: password.to_owned(), ..Entered::new(Kind::Icloud) }
+    Entered { email: email.to_owned(), password: Secret::new(password), ..Entered::new(Kind::Icloud) }
 }
 
 /// An account on `imap_host` and `smtp_host`, as `email`, with the rest as entered fresh.
 fn other(email: &str, imap_host: &str, smtp_host: &str) -> Entered {
     let mut entered = Entered::new(Kind::Imap);
     entered.email = email.to_owned();
-    entered.password = "a password".to_owned();
+    entered.password = Secret::new("a password");
     entered.imap.host = imap_host.to_owned();
     entered.smtp.host = smtp_host.to_owned();
     entered
@@ -50,13 +50,13 @@ fn icloud_mail_signs_in_only_with_an_icloud_address() {
 
 #[test]
 fn an_app_specific_password_loses_the_spaces_it_was_pasted_with_and_any_other_is_kept_whole() {
-    assert_eq!(Kind::Icloud.password(" abcd efgh\nijkl-mnop "), "abcdefghijkl-mnop");
-    assert_eq!(Kind::Imap.password(" correct horse "), " correct horse ");
+    assert_eq!(Kind::Icloud.password(" abcd efgh\nijkl-mnop ").expose(), "abcdefghijkl-mnop");
+    assert_eq!(Kind::Imap.password(" correct horse ").expose(), " correct horse ");
 
     let refused = problem(&icloud("ploy@icloud.com", " \n "));
     assert_eq!(refused, Problem::new(Field::Password, "Enter an app-specific password for Ore."));
     let blank =
-        Entered { password: String::new(), ..other("ploy@ploy.example", "imap.ploy.example", "smtp.ploy.example") };
+        Entered { password: Secret::default(), ..other("ploy@ploy.example", "imap.ploy.example", "smtp.ploy.example") };
     assert_eq!(problem(&blank).field, Field::Password);
 }
 
