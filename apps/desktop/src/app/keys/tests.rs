@@ -48,7 +48,7 @@ fn a_password_the_keychain_wont_forget_is_told() {
     let store = fixture::demo();
     let account = store.account(fixture::WORK).unwrap();
 
-    keys.forget(account);
+    keys.forget(account.id, account.title());
     keys.close();
 
     let told = keys.failure().unwrap();
@@ -65,6 +65,7 @@ fn nothing_is_asked_once_closed() {
     keys.close();
 
     let store = fixture::demo();
-    keys.forget(store.account(fixture::WORK).unwrap());
+    let account = store.account(fixture::WORK).unwrap();
+    keys.forget(account.id, account.title());
     assert_eq!(keychain.read(fixture::WORK).unwrap(), Some(Secret::new("pw")));
 }

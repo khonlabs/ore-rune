@@ -36,6 +36,8 @@ ore-rune/
 │           │               sync/demo: demo provider (server ใน memory ต่อ demo account + เมลตัวอย่าง)
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
 │           ├── app/keys    รหัสผ่านของ account ในที่เก็บของระบบ: worker ลืมรหัสผ่านของ account ที่ถูกลบตามลำดับ
+│           ├── app/signing_in sign in ด้วยสิ่งที่กรอกใน sheet ของ account (Add Account, Password Required) บน worker ต่อครั้ง,
+│           │               เก็บรหัสเมื่อ server รับ แล้วเพิ่ม account หรือให้ account ที่ได้รหัสใหม่ sync อีกครั้ง
 │           ├── app/outside สิ่งที่ Ore ใช้นอกหน้าต่าง (preferences, server, keychain, เว็บ, folder): ของผู้ใช้ หรือใน memory
 │           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
@@ -51,9 +53,10 @@ ore-rune/
 │           ├── app/history History: การเปลี่ยนที่ undo ได้ (ใหม่สุดท้าย, เก็บ 100) ระบุด้วย `ChangeId`
 │           ├── app/notices Notices: บอกว่าการเปลี่ยนทำอะไร (+ Undo) และอะไรผิดพลาด จับเวลาด้วย rune-kit `ToastStack`
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
-│           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost / ComposerHost / OutboxHost / SettingsHost
-│           │               for App
-│           ├── shell/      view.rs (SplitView: sidebar + Outbox + ปุ่ม Settings | list | reader, dock ของ composer)
+│           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost / ComposerHost / OutboxHost / SettingsHost /
+│           │               AccountsHost for App
+│           ├── shell/      view.rs (SplitView: sidebar + Outbox + ปุ่ม Add Account และ Settings | list | reader, dock ของ
+│           │               composer; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings)
 │           │               · keys.rs (ตารางคีย์ของหน้าต่าง `WINDOW`/`VIEW`/`LIST` แล้วส่งต่อ reader; รวมทุกตารางให้ Settings)
 │           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · menus.rs (menu bar ของ Mac จากตารางคีย์เดียวกัน)
 │           │               · notices.rs (แถบ notice ใต้ content)
@@ -73,6 +76,8 @@ ore-rune/
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง
 │   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไป (state machine `Outbox`),
 │   │                       Send Again / Try Now / Edit / Discard…
+│   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Other Mail Server) และ Password Required
+│   │                       (state machine `Sheet`: ปิด, กรอก, รอ sign in), หน้า welcome ก่อนมี account, ปุ่ม Add Account
 │   └── settings/           ore-feature-settings: `Choices` (theme, remote content, undo send, คีย์เดี่ยว) + panel (state
 │                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account) และ Shortcuts
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
@@ -86,11 +91,13 @@ ore-rune/
 │   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), upload (draft ที่กำลังไป
 │   │                       server: `Upload`, `DraftSave`, `SaveOutcome`), sync (state machine ของ
 │   │                       การ sync ต่อ account: pass, หยุดพัก, `ServerError`), filename (ชื่อไฟล์ที่ปลอดภัย
-│   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), Platform, fixture
+│   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), adding (สิ่งที่กรอก
+│   │                       เพื่อเพิ่ม account → `Trial` ที่ลอง sign in หรือ `Problem` ที่ต้องแก้), `Secret` (รหัสผ่านที่
+│   │                       ลบจาก memory เมื่อ drop), Platform, fixture
 │   ├── ore-imap/           IMAP client บน connection ใดก็ได้ (`Read + Write`): อ่าน/parse response, encode command,
 │   │                       `Client` (ทีละ command), STARTTLS, sign in, LIST/SELECT, UID SEARCH/FETCH/STORE/MOVE, APPEND
 │   ├── ore-keychain/       รหัสผ่านของ account ในที่เก็บของระบบ (keychain ของ macOS, Credential Manager, Secret
-│   │                       Service) ผ่าน keyring-core: `Keychain` (read/write/delete), `Secret` (ลบจาก memory เมื่อ drop)
+│   │                       Service) ผ่าน keyring-core: `Keychain` (read/write/delete ของ `Secret`)
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto:, listing (header ของ list จาก header block + `Outline` +
 │   │                       ต้นของ text part ที่ server ให้ ก่อนอ่านทั้งฉบับ) — ใช้โดย app, persistence และ providers ไม่ใช่ feature
@@ -103,7 +110,8 @@ ore-rune/
 │   ├── ore-sync/           sync กับ server และส่งเมล: `Session` (สิ่งที่ขอ server ทุกชนิด), `Transport` (สิ่งที่ส่งเมล),
 │   │                       `run(Job)` บน worker ของ account, `Syncing` (ระหว่าง state machine กับ store),
 │   │                       `imap::ImapSession` (session ของ IMAP), `imap::ImapTransport` (ส่งผ่าน SMTP + file สำเนาใน
-│   │                       Sent), `smtp` (ต่อ SMTP + sign in + แปลคำตอบ), `demo::DemoServer` (mail server ใน memory)
+│   │                       Sent), `smtp` (ต่อ SMTP + sign in + แปลคำตอบ), `sign_in` (ลอง `Trial` ก่อนเก็บอะไร),
+│   │                       `demo::DemoServer` (mail server ใน memory)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
 │                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`)
 └── scripts/arch-check.sh   guardrails
@@ -396,7 +404,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
 - **เครื่องหมายใน sidebar (`features/sidebar/src/status.rs`)** — ท้าย header ของ account (`SidebarSection::action`,
   key `status_key(account)`) เฉพาะเมื่อน่ามอง: `Updated` ไม่มีอะไร; `Checking` = `Loader` จาง ๆ ที่โผล่เมื่อ pass นานถึง 1 s
   (`enter_delay` — pass เร็ว ๆ ทุก 5 นาทีจึงไม่กระพริบ); หยุดพักเพราะออฟไลน์ = เมฆขีดฆ่า, เพราะ server ให้รอ = นาฬิกา (จาง ๆ);
-  sign in ไม่ผ่าน / ไม่มี credential = กุญแจ, ล้ม = เครื่องหมายเตือน (สี `warning`); เหตุผลและเวลาที่ลองใหม่อยู่ใน tooltip และ label
+  sign in ไม่ผ่าน / ไม่มี credential = กุญแจ (กดเพื่อให้รหัสใหม่ เมื่อ account มี server), ล้ม = เครื่องหมายเตือน (สี `warning`); เหตุผลและเวลาที่ลองใหม่อยู่ใน tooltip และ label
 
 ## คุยกับ mail server (`ore_net::stream`, `ore-imap`, `ore-smtp`)
 
@@ -453,10 +461,12 @@ KWallet) ผ่าน keyring-core กับ store ของแต่ละ plat
   (Secret Service อาจเริ่มหลัง Ore); หลายอันที่ชื่อเดียวกัน (โปรแกรมอื่นเขียนด้วย) ถูกลบให้อันใหม่. `Error` เป็นประโยค
   (`Unavailable` / `Locked` / `Failed`) ที่ไม่เคยมีรหัสผ่านอยู่ข้างใน
 - **`MemoryKeychain`** — demo, scene และ test ไม่เคยแตะ keychain ของผู้ใช้ (`Outside::memory`)
-- **`Secret`** — ข้อความที่ถูกเขียนทับเมื่อ drop (`zeroize`), debug print เป็น `Secret(…)`
+- **`Secret`** (`ore-core`) — ข้อความที่ถูกเขียนทับเมื่อ drop (`zeroize`), debug print เป็น `Secret(…)`; อยู่ใน `ore-core`
+  เพื่อให้รหัสที่พิมพ์ใน secure field เดินทางจาก form (feature) ถึง keychain เป็น `Secret` ตลอดทาง
 - **`Credentials`** (`ore-sync`) — รหัสผ่านของ account อ่านจาก keychain ทุกครั้งที่ connection จะ sign in (เปลี่ยนในที่เก็บแล้ว
   connection ถัดไปใช้อันใหม่, ไม่ถือไว้ใน memory ระหว่าง connection) และอ่าน **ก่อน** ต่อ server: ไม่มีรหัส → `NoCredentials`
-  โดยไม่แตะ network → sync ของ account เป็น `SignedOut` (กุญแจข้างชื่อ) และไม่มีเมลถูกส่งจนผู้ใช้ sign in
+  โดยไม่แตะ network → sync ของ account เป็น `SignedOut` (กุญแจข้างชื่อ) และไม่มีเมลถูกส่งจนผู้ใช้ sign in;
+  `Credentials::given(secret)` = รหัสที่ผู้ใช้เพิ่งกรอก ใช้ลอง sign in ก่อนเก็บ (`ore_sync::sign_in`)
 - **app** — `Outside::own` ให้ `SystemKeychain` ตัวเดียวแก่ `Keys` และ `Providers` (`Outside::memory`: `MemoryKeychain`); ลบ account → `Keys::forget` บน
   worker `ore-keychain` ตามลำดับ, ลืมไม่ได้ → บอกผู้ใช้ ("The password for “…” is still kept: …"); ปิด Ore รอ (≤ 2 s) ให้ลืมที่
   ค้างอยู่. account ใหม่ได้ id สุ่มที่ไม่ซ้ำกับที่เคยมี รหัสผ่านที่ห้อยกับ id จึงไม่มีทางกลายเป็นของ account อื่น
@@ -876,6 +886,43 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   scope ที่เป็น mailbox ของมันไป All Inboxes ไม่งั้น `Event::Changed { fallback }`; body ที่ cache ไว้และผลของเมลที่กำลังส่ง
   ไม่ต้องทำอะไร: id ของเมลและ outbox ไม่เคยใช้ซ้ำ store จึงข้ามผลของ id ที่ไม่รู้จัก
 
+### เพิ่ม account และรหัสผ่านใหม่ (`ore_core::adding`, `ore_sync::sign_in`, `features/accounts`, `app/signing_in`)
+
+ไม่มีอะไรถูกเก็บจนกว่า server จะรับสิ่งที่ผู้ใช้กรอก: sign in ก่อน แล้วจึงเก็บรหัสและเพิ่ม account
+
+- **domain (`adding`)** — `read(&Entered, &MailStore) -> Result<Trial, Problem>`: iCloud Mail (`Kind::Icloud`, ชื่อและ
+  ที่อยู่ `@icloud.com`/`@me.com`/`@mac.com` + app-specific password) หรือ Other Mail Server (`Kind::Imap`: host, port,
+  TLS/STARTTLS, username ของ IMAP และ SMTP); `Problem { field, why }` บอกช่องแรกที่ต้องแก้ (ที่อยู่เต็ม, ยังไม่มีใน Ore,
+  host เป็นแค่ชื่อ server, port เป็นเลข port); `Trial` = server ที่จะลอง + username ที่ลองตามลำดับต่อ server (iCloud: IMAP ลองชื่อหน้า
+  `@` ก่อน, SMTP ลองที่อยู่เต็มก่อน); `Trial::renewing(account)` ลอง server ที่ account ใช้อยู่ด้วย username ที่มันรับแล้ว;
+  `Trial::account(id, servers)` = account ใหม่พร้อม username ที่ server รับ; `why_not(NotSignedIn)` = ประโยคที่บอกว่า server
+  ไหนไม่รับเพราะอะไร (iCloud: เตือนเรื่อง app-specific password); `MailStore::fresh_account_id(random)` = id สุ่ม 63 bit ที่ไม่ซ้ำ
+- **sign in (`ore_sync::sign_in`)** — IMAP ก่อนแล้ว SMTP, แต่ละ server ลองทีละ username: ถูกปฏิเสธ → username ถัดไป,
+  อย่างอื่น (ไปไม่ถึง, คำตอบที่ไม่เข้าใจ) → จบเลยเพราะ username อื่นไม่ช่วย; connection ที่ sign in แล้ว LOGOUT/QUIT อย่างสุภาพ
+  — worker ของ account ต่อเอง
+- **sheet (`features/accounts`)** — `Sheet { state: Closed | Open(Box<Form>) }`; `Form` ถือ `purpose` (`Add(Kind)` |
+  `Renew { account, trial }`), ช่องที่กรอก และ `phase` (`Entering(Option<Said>)` | `SigningIn`); `step(&mut Sheet, Event) ->
+  Effect`: `Add`/`Renew`/`Pick`/`Secure`/`Edited`/`Submitted`/`Cancel`/`SignedIn` → `None` | `SignIn(Attempt)` |
+  `StopSigningIn`. Sign In/Save หรือ Return อ่าน form (`Form::read` ผ่าน `adding::read`) ก่อน step: ไม่ผ่าน →
+  `Said::Field(problem)` ใต้ช่องนั้น, ผ่าน → `SigningIn` (ช่องรอ, Cancel = เลิกรอ); server ไม่รับ → `Said::Servers(why)` เหนือปุ่ม;
+  แก้ช่องใดก็ล้างสิ่งที่บอกไว้; account ที่ถูกลบระหว่าง sheet ถามรหัส → sheet ปิด (`refresh`). label อยู่คอลัมน์ข้างช่อง
+  (`LABEL_WIDTH` พอสำหรับ "App-Specific Password"), รหัสใน secure field กลายเป็น `Secret` เมื่อส่ง
+- **ทางเข้า** — หน้า welcome (`accounts::welcome`) แทนทั้งหน้าต่างเมื่อเมลเปิดแล้วไม่มี account: ปุ่มต่อ `Kind`;
+  ปุ่ม Add Account (ไอคอน `ADD_ACCOUNT`) ที่ footer ของ sidebar ข้าง Settings; Settings › Accounts มีการ์ด Add Account ใต้
+  รายการ (`SettingsHost::add_account`); Password Required: กุญแจข้างชื่อ account ใน sidebar กดได้เมื่อ account รอ sign in
+  และมี server (`SidebarHost::update_password`), หน้า account ใน Settings มีแถว Password สำหรับ account ที่มี server
+  (`SettingsHost::update_password`) — เปลี่ยนรหัสก่อน server ปฏิเสธได้; sheet ทับ Settings และ Esc ปิดแค่ sheet
+- **app (`app/signing_in`)** — `SignIns`: ทุก `Attempt` ได้ worker ของตัวเอง (`rune::task::spawn("ore-sign-in")`) ที่ sign in
+  ผ่าน `Outside.sign_in: Arc<dyn SignIn>` (`Network` = `ore_sync::sign_in` กับ `Credentials::given`; `Nowhere` ใน demo,
+  scene และ test ที่ไม่แตะ server ของใคร) แล้ว `Keychain::write` เมื่อ server รับ; ผลกลับทาง channel + `Wake` พร้อม ticket;
+  `awaited` = ticket ที่ sheet รอ (Cancel ล้างมัน), `out` = ผลที่ยังไม่มา (`is_settled` รอจนครบ). `take_signed_in` ใน `poll`:
+  - account ใหม่ที่ sheet รอ → `MailStore::add_account` (ไปลง disk ทาง `take_changes` ตามปกติ) แล้ว `Syncs::follow` เริ่ม
+    worker ของมันใน poll ถัดไป; เพิ่มไม่ได้ → ลืมรหัสแล้วบอกบน sheet
+  - account ใหม่ที่ถูก Cancel แต่ server รับไปแล้ว → `Keys::forget` (connection ที่ทำไปแล้วยกเลิกกลางทางไม่ได้)
+  - รหัสใหม่ของ account ที่มีอยู่ → `refresh_account` (`Event::Refresh`: `SignedOut`/หยุดพักเพราะ `SignInRefused` ลองทันที
+    ด้วยรหัสที่เพิ่งเก็บ เพราะ `Credentials` อ่าน keychain ทุก connection) — แม้ Cancel ไปแล้ว รหัสที่ server รับคือรหัสที่ผู้ใช้ให้
+  - ไม่ผ่าน → ประโยคจาก `why_not` (หรือเก็บรหัสไม่ได้) ไปที่ sheet เฉพาะเมื่อ sheet รอผลนั้น
+
 ## Feature pattern
 
 feature ทุกตัวหน้าตาเดียวกัน:
@@ -895,7 +942,8 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 - handler ใน view เป็น `move |host: &mut H, tx| host.select_scope(scope, tx)` — feature ไม่รู้ว่า `H` คือ `App`
 - state ที่เป็นของ feature เอง (เมื่อมี) อยู่ใน struct ของ feature แล้ว host trait คืน `&FooState` / `&mut FooState`
 - feature ไม่รู้จักกัน app เป็นคนประกอบ: `outbox::view` คืน El ที่ `shell/view.rs` ส่งให้ `sidebar::view` เป็น footer;
-  overlay ของแต่ละ feature (`composer::overlays`, `outbox::overlays`) วางใน layer ของหน้าต่างตามลำดับ
+  overlay ของแต่ละ feature (`composer::overlays`, `outbox::overlays`, `settings::overlay`, `accounts::overlay`) วางใน layer
+  ของหน้าต่างตามลำดับ
 - **พฤติกรรมที่มี mode/phase** (drag, request/retry, compose/send, sync) ต้องเป็น state machine ชัด ๆ:
   `enum State` ที่แต่ละ variant ถือเฉพาะข้อมูลที่ valid + `fn step(&mut State, Event) -> Effects` ที่คืน effect
   ไม่ทำเอง (`rune::machine`) — ห้ามใช้ `bool`/`Option`/timestamp หลายตัวประกอบกันแทน mode
@@ -930,7 +978,8 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 
 **งานนอก UI thread:** `AppSpec::setup` ส่ง waker ให้ `App::setup`; disk thread หรือ worker ทำงานเสร็จแล้ว wake →
 `App::poll` รับผลและเริ่มงานที่หน้าต่างต้องการตอนนี้ (เช่น body ของข้อความที่เพิ่งเปิด) → คืน `true` เฉพาะเมื่อสิ่งที่วาดเปลี่ยน
-- `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ, ผลค้นหาและ excerpt มาครบ)
+- `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ, ผลค้นหาและ excerpt มาครบ,
+  sign-in ที่เริ่มแล้วจบครบ)
 
 **sync:** `App::poll_sync` → `Syncing::wake` / `finished` บน UI thread (store) → `Job` → worker ของ account
 (`ore_sync::run` ผ่าน `Session`) → `Done` + wake → `finished` (`apply_changes`, `answer`, `answer_save`) → `take_changes` (เมลกับ cursor ใน
@@ -938,6 +987,10 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 **body จาก server:** reader แสดง → disk ไม่มี (`Done::Body(_, Ok(None))`) → `body_missing` → `Downloads::want` → worker
 (`Session::source` + `ParsedMessage::content`) → wake → `poll_sync` (`set_body`/`set_file` → `take_changes` → disk) →
 `Bodies::downloaded` → reader
+
+**เพิ่ม account:** sheet → `Effect::SignIn(Attempt)` → `App::sign_in` (id ใหม่จาก `fresh_account_id`) → worker `ore-sign-in`
+(`SignIn::sign_in` แล้ว `Keychain::write`) → `Signed` + wake → `take_signed_in` → `MailStore::add_account` → `take_changes` (disk)
+และ `Syncs::follow` เริ่ม worker ของ account → `accounts::signed_in` ปิด sheet
 
 ## Notices (`app/notices`, `shell/notices`)
 

@@ -4,7 +4,8 @@
 //! through [`SidebarHost::select_scope`]; what opening it means is the host's decision. How the
 //! person arranged it is an [`Arrangement`], which the host keeps between launches. Beside each
 //! account's name is a mark of where keeping it in step with its server stands, when that is
-//! worth a look: being checked, out of reach, waiting for the person.
+//! worth a look: being checked, out of reach, waiting for the person, whom a password its servers
+//! turned down asks to give it again ([`SidebarHost::update_password`]).
 
 #![forbid(unsafe_code)]
 
@@ -32,6 +33,8 @@ pub trait SidebarHost: 'static {
     fn keep_arrangement(&mut self);
     /// Where keeping `account` in step with its server stands; None when it is kept here alone.
     fn sync_status(&self, account: AccountId) -> Option<Status>;
+    /// Asks for `account`'s password again: its servers turned down the one Ore keeps.
+    fn update_password(&mut self, account: AccountId);
 }
 
 /// The sidebar, `footer` at its foot under the mailboxes: what the app keeps there, as the Outbox.
@@ -109,7 +112,7 @@ fn account_section<H: SidebarHost>(host: &H, account: &Account, selected: Scope,
             host.keep_arrangement();
         })
         .rows(rows);
-    if let Some(mark) = host.sync_status(id).and_then(|status| status::mark(&status, status_key(id), k)) {
+    if let Some(mark) = host.sync_status(id).and_then(|status| status::mark::<H>(account, &status, status_key(id), k)) {
         section = section.action(mark);
     }
     section

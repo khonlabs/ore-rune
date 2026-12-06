@@ -14,6 +14,8 @@ struct Host {
     kept: usize,
     /// Where keeping each account in step stands; the rest are kept here alone.
     statuses: Vec<(AccountId, Status)>,
+    /// The accounts whose password the person asked to give again, in turn.
+    passwords: Vec<AccountId>,
 }
 
 impl SidebarHost for Host {
@@ -44,6 +46,10 @@ impl SidebarHost for Host {
     fn sync_status(&self, account: AccountId) -> Option<Status> {
         self.statuses.iter().find(|(each, _)| *each == account).map(|(_, status)| status.clone())
     }
+
+    fn update_password(&mut self, account: AccountId) {
+        self.passwords.push(account);
+    }
 }
 
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
@@ -52,8 +58,15 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
 }
 
 fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host> {
-    let host =
-        Host { theme: Theme::ore(), store, scope: Scope::AllInboxes, arrangement, kept: 0, statuses: Vec::new() };
+    let host = Host {
+        theme: Theme::ore(),
+        store,
+        scope: Scope::AllInboxes,
+        arrangement,
+        kept: 0,
+        statuses: Vec::new(),
+        passwords: Vec::new(),
+    };
     let mut rt = Runtime::new(host, view, (240.0, 900.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
@@ -230,7 +243,49 @@ fn an_accounts_name_is_marked_only_while_its_syncing_is_worth_a_look() {
     say(&mut rt, Status::Failed(ServerError::Refused("The server has no mailbox “Trips”.".to_owned())));
     assert_eq!(mark(&rt).and_then(|mark| mark.help).as_deref(), Some("The server has no mailbox “Trips”."));
     say(&mut rt, Status::SignedOut);
-    assert_eq!(mark(&rt).and_then(|mark| mark.label).as_deref(), Some("Ore isn’t signed in to this account."));
+    assert_eq!(mark(&rt).and_then(|mark| mark.help).as_deref(), Some("Ore isn’t signed in to this account."));
+}
+
+/// Presses the mark beside the one account's name.
+fn press_mark(rt: &mut Runtime<Host>) {
+    let (x, y) = middle(&mark(rt).expect("the mark"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+#[test]
+fn the_key_of_a_password_turned_down_asks_for_it_again() {
+    let mut rt = window(one_account(), Arrangement::default());
+    let until = Timestamp::from_second(1_796_428_920).unwrap();
+    let why = ServerError::SignInRefused("Wrong password.".to_owned());
+    say(&mut rt, Status::Paused { why, until });
+    let key = mark(&rt).expect("marked");
+    assert_eq!(key.label.as_deref(), Some("Update Password…"));
+    assert_eq!(key.role, "button");
+
+    press_mark(&mut rt);
+    assert_eq!(rt.state.passwords, [AccountId(1)]);
+    assert!(!rt.state.arrangement.is_closed(AccountId(1)), "the press is the key's, not the header's");
+
+    say(&mut rt, Status::SignedOut);
+    press_mark(&mut rt);
+    assert_eq!(rt.state.passwords, [AccountId(1), AccountId(1)]);
+}
+
+#[test]
+fn an_account_with_no_password_kept_has_a_key_that_only_says_why() {
+    let mut store = MailStore::new();
+    store.add_account(Account::new(AccountId(1), Provider::Demo, "pim@ore.example", "Pim"), Vec::new()).unwrap();
+    let mut rt = window(store, Arrangement::default());
+    say(&mut rt, Status::SignedOut);
+    let key = mark(&rt).expect("marked");
+    assert_eq!(key.label.as_deref(), Some("Ore isn’t signed in to this account."));
+    assert_ne!(key.role, "button");
+
+    press_mark(&mut rt);
+    assert!(rt.state.passwords.is_empty());
 }
 
 #[test]

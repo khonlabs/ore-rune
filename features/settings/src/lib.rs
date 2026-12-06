@@ -2,8 +2,9 @@
 //! ([`OPEN`]). Its pages are General, where the person makes the [`Choices`] that hold for the
 //! whole app (how Ore looks, whether pictures on the web load unasked, how long a message sent can
 //! be taken back) and, where the host's system tells, sees which app opens email links
-//! ([`MailApp`]); Accounts, which puts the accounts in the sidebar's order and opens each to name
-//! it, say how its mail goes out and remove it; and Shortcuts, which turns single keys off or on
+//! ([`MailApp`]); Accounts, which adds an account, puts the accounts in the sidebar's order and
+//! opens each to name it, say how its mail goes out, give it a new password and remove it; and
+//! Shortcuts, which turns single keys off or on
 //! and lists every key, as the host's features read them ([`SettingsHost::shortcuts`]). The host
 //! keeps each choice and each change to an account, and carries it out where it applies.
 
@@ -51,6 +52,11 @@ pub trait SettingsHost: 'static {
     /// Removes account `id`, and all Ore holds of it on this computer. `tx` is the window's, for
     /// what closes with the account.
     fn remove_account(&mut self, id: AccountId, tx: &mut Tx);
+    /// Opens the way to add an account, over Settings.
+    fn add_account(&mut self);
+    /// Opens the way to give account `id` a new password, over Settings: one it signs in with, which
+    /// Ore keeps.
+    fn update_password(&mut self, id: AccountId);
     /// Which app opens email links, where the system says and lets Ore become it; `None` where
     /// it doesn't, and General leaves the row out.
     fn mail_app(&self) -> Option<&MailApp>;

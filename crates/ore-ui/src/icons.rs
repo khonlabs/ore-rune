@@ -204,6 +204,13 @@ pub static KEY: Icon = Icon {
     body: r#"<circle cx="5.5" cy="10.5" r="2.75" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M7.45 8.55L12.75 3.25M10.75 5.25L12.5 7M9.25 6.75L10.5 8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// A person with a plus beside them: Add Account.
+pub static ADD_ACCOUNT: Icon = Icon {
+    name: "ore-add-account",
+    view: 16.0,
+    body: r#"<circle cx="6.5" cy="5.25" r="2.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M2.25 13.25C2.25 10.9 4.15 9.25 6.5 9.25C7.4 9.25 8.25 9.5 8.95 9.95M12 9.5V14M9.75 11.75H14.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 /// A gear: Settings.
 pub static SETTINGS: Icon = Icon {
     name: "ore-settings",

@@ -1,5 +1,6 @@
 //! An account's own page: what Ore calls it and the name its mail goes out under, the other
-//! addresses it sends from, its signature, and removing it. What the person writes is kept as they
+//! addresses it sends from, its signature, giving it a new password where Ore keeps one, and
+//! removing it. What the person writes is kept as they
 //! write it, but for addresses that aren't any: nothing of those is kept until they are fixed, and
 //! the page says so once the person leaves the field.
 
@@ -113,7 +114,17 @@ pub(crate) fn view<H: SettingsHost>(account: &Account, editor: &Editor, k: &Kit)
         ))
         .child(section(k, "Send As", vec![aliases::<H>(editor, k)]))
         .child(section(k, "Signature", vec![signature::<H>(editor, k)]))
-        .child(section(k, "Account", vec![address(account, k), removal::<H>(k)]))
+        .child(section(k, "Account", account_rows::<H>(account, k)))
+}
+
+/// Its address, its password where Ore keeps one, and removing it.
+fn account_rows<H: SettingsHost>(account: &Account, k: &Kit) -> Vec<El> {
+    let mut rows = vec![address(account, k)];
+    if account.provider.servers().is_some() {
+        rows.push(password::<H>(account.id, k));
+    }
+    rows.push(removal::<H>(k));
+    rows
 }
 
 /// The question before the account is removed, while it is asked.
@@ -257,6 +268,17 @@ fn signature<H: SettingsHost>(editor: &Editor, k: &Kit) -> El {
 fn address(account: &Account, k: &Kit) -> El {
     let email = text(account.email.clone()).font(k.ty.ui).color(k.c.text_muted).truncate();
     setting(k, "Email", account.provider.name(), email)
+}
+
+/// The way to give the account a new password: the one Ore keeps stops working once the person
+/// changes it with their provider, or revokes it.
+fn password<H: SettingsHost>(id: AccountId, k: &Kit) -> El {
+    let button = Button::new("Update Password…")
+        .on_press(move |host: &mut H| host.update_password(id))
+        .build(k)
+        .key("settings-update-password");
+    let detail = "Kept in your system’s credential store. Enter it again here once you change it with your provider.";
+    setting(k, "Password", detail, button)
 }
 
 fn removal<H: SettingsHost>(k: &Kit) -> El {

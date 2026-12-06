@@ -1,7 +1,8 @@
 //! What Ore reaches outside its window, handed to it as it starts: where the person's preferences
-//! are kept, the accounts' servers and passwords, the web, and the folders files are saved in. A
-//! run that must leave the person's own alone (the demo, the scenes, tests) keeps its preferences
-//! and passwords in memory, for the run alone, and reaches no server but the demo's.
+//! are kept, the accounts' servers and passwords, what signs in to an account being added, the web,
+//! and the folders files are saved in. A run that must leave the person's own alone (the demo, the
+//! scenes, tests) keeps its preferences and passwords in memory, for the run alone, and reaches no
+//! server but the demo's.
 
 use std::sync::Arc;
 
@@ -9,6 +10,7 @@ use ore_keychain::{Keychain, MemoryKeychain, SystemKeychain};
 use ore_net::Fetch;
 use rune::prefs::Prefs;
 
+use super::signing_in::{Network, Nowhere, SignIn};
 use super::sync::{Providers, Servers};
 use super::{APP_ID, Folders};
 
@@ -16,31 +18,35 @@ pub(crate) struct Outside {
     pub(crate) prefs: Prefs,
     pub(crate) servers: Box<dyn Servers>,
     pub(crate) keychain: Arc<dyn Keychain>,
+    pub(crate) sign_in: Arc<dyn SignIn>,
     pub(crate) web: Arc<dyn Fetch>,
     pub(crate) folders: Option<Folders>,
 }
 
 impl Outside {
-    /// The person's own preferences, their accounts' servers, and their system's credential store,
-    /// where Ore keeps its accounts' passwords under its app id. None is reached before it is
-    /// needed.
+    /// The person's own preferences, their accounts' servers, their system's credential store,
+    /// where Ore keeps its accounts' passwords under its app id, and the servers of accounts being
+    /// added, over the network. None is reached before it is needed.
     pub(crate) fn own(web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
         let keychain: Arc<dyn Keychain> = Arc::new(SystemKeychain::new(format!("{APP_ID}.accounts")));
         Self {
             prefs: Prefs::open(APP_ID),
             servers: Box::new(Providers::reaching(keychain.clone())),
             keychain,
+            sign_in: Arc::new(Network),
             web,
             folders,
         }
     }
 
-    /// Preferences and passwords that last as long as the run, and the demo's servers alone.
+    /// Preferences and passwords that last as long as the run, the demo's servers alone, and no
+    /// server to sign in to.
     pub(crate) fn memory(web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
         Self {
             prefs: Prefs::memory(),
             servers: Box::<Providers>::default(),
             keychain: Arc::new(MemoryKeychain::new()),
+            sign_in: Arc::new(Nowhere),
             web,
             folders,
         }

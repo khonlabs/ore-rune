@@ -71,7 +71,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 
 - [x] Sidebar: smart mailboxes (ลากเรียงได้, จำไว้), All Sent เมื่อมีสอง account ขึ้นไป, account ปิด/เปิดได้ (จำไว้),
   folder ซ้อน, unread badge (Flagged นับที่ flag), Outbox และปุ่ม Settings ที่ footer; ลำดับ account เรียงใน
-  Settings › Accounts — ปุ่ม Add Account รอ M6 (provider)
+  Settings › Accounts — ปุ่ม Add Account มากับ M6 (ข้างปุ่ม Settings ที่ footer)
 - [x] Message list: เลือกหลายแถว, คีย์ลัด, วันที่, empty/loading states — Load Older รอ M6 (server)
 - [x] Reader: conversation cards, header เต็ม, เนื้อหา, attachments (save/open + เตือนไฟล์เสี่ยง), action bar, Move to…,
   หลายข้อความ, context menu ของแถว
@@ -142,6 +142,13 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - [ ] IDLE
 - [x] รหัสผ่านของ account ในที่เก็บของระบบ (`ore-keychain`: keychain ของ macOS, Credential Manager, Secret Service;
   อ่านกลับหลังเขียน, ลืมเมื่อลบ account บน worker, demo/scene ใช้ใน memory)
+- [x] Add Account: iCloud Mail (ที่อยู่ iCloud + app-specific password พร้อมลิงก์ไปสร้าง) หรือ Other Mail Server (IMAP และ
+  SMTP: host, port, TLS/STARTTLS, username); ตรวจก่อนถาม server (ที่อยู่เต็ม, ไม่ซ้ำกับที่มี, host/port) แล้ว sign in IMAP และ
+  SMTP ด้วย username ที่น่าจะใช่ทีละแบบ ก่อนเก็บรหัสใน keychain และเพิ่ม account (เริ่ม sync ทันที); server ไม่รับ → บอกว่า
+  server ไหนพูดว่าอะไร, Cancel ระหว่าง sign in ไม่ทิ้งอะไรไว้ (รหัสที่เก็บไปแล้วถูกลืม); ทางเข้า: หน้า welcome เมื่อยังไม่มี
+  account, ปุ่ม Add Account ที่ footer ของ sidebar, Settings › Accounts
+- [x] Password Required: กุญแจข้างชื่อ account ที่ server ไม่รับรหัส (หรือไม่มีรหัส) กดเพื่อให้รหัสใหม่, หน้า account ใน
+  Settings มีแถว Password; รหัสใหม่ sign in ก่อนเก็บ แล้ว account sync ต่อทันที
 - [ ] OAuth 2.0 PKCE
 - [ ] Gmail REST (history sync, labels, send-as aliases)
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)

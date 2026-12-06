@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use ore_feature_accounts as accounts;
 use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
 use ore_feature_outbox as outbox;
@@ -31,6 +32,8 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = &scheme.kit;
 
     let content = match &s.mail {
+        // Before any account, the window says how to add one.
+        Mail::Open if s.store.accounts().is_empty() => accounts::welcome::<App>(scheme),
         Mail::Open => SplitPane::horizontal(s.list_ratio, message_list::view(s, scheme), reader::view(s, scheme))
             .key("list-reader")
             .min_sizes(LIST_MIN, READER_MIN)
@@ -95,18 +98,17 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     composer::overlays(s, scheme, &mut layer);
     outbox::overlays(s, scheme, &mut layer);
     settings::overlay(s, scheme, &mut layer);
+    // Over Settings, which opens it too.
+    accounts::overlay(s, scheme, &mut layer);
     unopened::dialog(s, scheme, &mut layer);
     rune_kit::root(window, layer)
 }
 
-/// The foot of the sidebar: the Outbox while anything waits in it, then quiet icons, the gear that
-/// opens Settings among them.
+/// The foot of the sidebar: the Outbox while anything waits in it, then quiet icons: the way to
+/// add an account, and the gear that opens Settings.
 fn sidebar_footer(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> El {
-    col()
-        .w_full()
-        .gap(space::XS)
-        .children(outbox::view(s, scheme, layer))
-        .child(row().gap(space::XS).child(settings::button::<App>(scheme)))
+    let icons = row().gap(space::XS).child(accounts::button::<App>(scheme)).child(settings::button::<App>(scheme));
+    col().w_full().gap(space::XS).children(outbox::view(s, scheme, layer)).child(icons)
 }
 
 /// The button that writes a new message, from the first account: off while there is none to write

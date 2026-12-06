@@ -3,12 +3,14 @@
 
 use std::path::PathBuf;
 
+use ore_core::adding::Kind;
 use ore_core::document::{Href, RemoteContent, SourceId};
 use ore_core::selection::Event;
 use ore_core::sync::Status;
 use ore_core::{
     AccountEdit, AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Scope, Selection,
 };
+use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost};
 use ore_feature_outbox::{Outbox, OutboxHost};
@@ -20,6 +22,28 @@ use ore_ui::prose::TextScale;
 use rune::{PointerPress, Tx};
 
 use crate::{App, shell};
+
+impl AccountsHost for App {
+    fn store(&self) -> &MailStore {
+        &self.store
+    }
+
+    fn sheet(&self) -> &Sheet {
+        &self.account_sheet
+    }
+
+    fn sheet_mut(&mut self) -> &mut Sheet {
+        &mut self.account_sheet
+    }
+
+    fn sign_in(&mut self, attempt: Attempt) {
+        App::sign_in(self, attempt);
+    }
+
+    fn stop_signing_in(&mut self) {
+        App::stop_signing_in(self);
+    }
+}
 
 impl SidebarHost for App {
     fn store(&self) -> &MailStore {
@@ -48,6 +72,10 @@ impl SidebarHost for App {
 
     fn sync_status(&self, account: AccountId) -> Option<Status> {
         self.account_status(account)
+    }
+
+    fn update_password(&mut self, account: AccountId) {
+        accounts::renew(self, account);
     }
 }
 
@@ -86,6 +114,14 @@ impl SettingsHost for App {
 
     fn remove_account(&mut self, id: AccountId, tx: &mut Tx) {
         App::remove_account(self, id, tx.clock());
+    }
+
+    fn add_account(&mut self) {
+        accounts::add(self, Kind::default());
+    }
+
+    fn update_password(&mut self, id: AccountId) {
+        accounts::renew(self, id);
     }
 
     fn mail_app(&self) -> Option<&MailApp> {

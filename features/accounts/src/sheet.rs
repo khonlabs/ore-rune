@@ -12,9 +12,9 @@ use rune_kit::{Button, ButtonVariant, Callout, Dialog, Kit, Link, Loader, Segmen
 use crate::{AccountsHost, Event, Form, Phase, Purpose, act, submit};
 
 /// The sheet's width: room for a label, and an address or a server's name beside it.
-const WIDTH: f32 = 60.0 * space::GRID;
-/// The labels' column.
-const LABEL_WIDTH: f32 = 16.0 * space::GRID;
+const WIDTH: f32 = 64.0 * space::GRID;
+/// The labels' column: room for the longest, App-Specific Password.
+const LABEL_WIDTH: f32 = 20.0 * space::GRID;
 /// A port's field: five digits and room to spare.
 const PORT_WIDTH: f32 = 10.0 * space::GRID;
 /// Where an Apple Account makes app-specific passwords, under Sign-In and Security.

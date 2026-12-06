@@ -15,8 +15,9 @@ mod welcome;
 
 use ore_core::adding::Kind;
 use ore_core::{AccountId, MailStore};
-use ore_ui::Scheme;
+use ore_ui::{Scheme, icons};
 use rune::El;
+use rune_kit::{IconButton, IconButtonVariant};
 
 pub use state::{Attempt, Effect, Event, Form, Phase, Purpose, Said, Sheet, State, step};
 pub use welcome::view as welcome;
@@ -61,6 +62,18 @@ pub fn refresh<H: AccountsHost>(host: &mut H) {
     if gone {
         act(host, Event::Cancel);
     }
+}
+
+/// The button at the foot of the sidebar that opens Add Account, on the form for the kind most
+/// people add.
+pub fn button<H: AccountsHost>(scheme: &Scheme) -> El {
+    IconButton::new(&icons::ADD_ACCOUNT)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Add Account")
+        .help("Add Account")
+        .on_press(|host: &mut H| add(host, Kind::default()))
+        .build(&scheme.kit)
+        .key("add-account-button")
 }
 
 /// The sheet, laid in `layer` while it is open.

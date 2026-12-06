@@ -15,6 +15,7 @@ mod outbox;
 mod outside;
 mod prefs;
 mod scenes;
+mod signing_in;
 mod sync;
 mod wake;
 
@@ -28,6 +29,7 @@ use ore_core::selection::{self, Effect, Event};
 use ore_core::{
     Action, MailIntent, MailStore, MessageId, Platform, Scope, Selection, Stamp, StoreError, Timestamp, Undo, fixture,
 };
+use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
 use ore_feature_outbox::Outbox;
@@ -60,6 +62,7 @@ use outbox::Mailer;
 pub(crate) use outside::Outside;
 use prefs::{Preference, Preferences};
 pub(crate) use scenes::SCENES;
+use signing_in::SignIns;
 use sync::Syncs;
 use wake::Wake;
 
@@ -106,8 +109,12 @@ pub struct App {
     mailer: Mailer,
     /// What keeps each account up to date with its server.
     syncs: Syncs,
-    /// What forgets the passwords of the accounts removed.
+    /// What forgets the passwords of the accounts removed, and of those never added.
     keys: Keys,
+    /// The sheet that adds an account, or renews an account's password.
+    pub(crate) account_sheet: Sheet,
+    /// What signs in with what the person entered on the sheet.
+    sign_ins: SignIns,
     /// Settings' panel: whether it is open, and on which page.
     pub(crate) settings: Settings,
     /// What the person chose in Settings.
@@ -188,7 +195,7 @@ impl App {
     }
 
     fn start(source: Source, store: MailStore, mail: Mail, outside: Outside) -> Self {
-        let Outside { prefs, servers, keychain, web, folders } = outside;
+        let Outside { prefs, servers, keychain, sign_in, web, folders } = outside;
         let wake = Wake::default();
         let (preferences, kept) = Preferences::start(prefs, wake.clone());
         let mut disk = Disk::start(source, wake.clone());
@@ -206,7 +213,9 @@ impl App {
             attaching: Attaching::new(wake.clone()),
             mailer: Mailer::new(wake.clone()),
             syncs: Syncs::new(servers, wake.clone()),
+            sign_ins: SignIns::new(sign_in, keychain.clone(), wake.clone()),
             keys: Keys::start(keychain, wake.clone()),
+            account_sheet: Sheet::default(),
             settings: Settings::default(),
             choices: kept.choices,
             text_scale: kept.text_scale,
@@ -252,6 +261,8 @@ impl App {
             None => tx.cancel_wake(DRAFT_DUE),
         }
         let mailed = self.poll_outbox(now, tx);
+        // Before syncing moves on, so an account just added starts at once.
+        let signed = self.take_signed_in();
         let synced = self.poll_sync(now, tx);
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
         self.save_changes();
@@ -271,7 +282,7 @@ impl App {
             Some(due) => tx.wake_at_key(NOTICE_DUE, due),
             None => tx.cancel_wake(NOTICE_DUE),
         }
-        self.refresh_bodies() | changed | kept | mailed | synced | told | linked
+        self.refresh_bodies() | changed | kept | mailed | signed | synced | told | linked
     }
 
     /// Sends what changed in the store since the last save to the disk. Whatever the disk is
@@ -339,7 +350,8 @@ impl App {
 
     /// Whether everything the window asked for has come, for a snapshot to wait on: the mail,
     /// the bodies it shows, a search's results, files opening and saving, what composers start
-    /// from and the files they attach, the messages on their way, and each account's server.
+    /// from and the files they attach, the messages on their way, each account's server, and the
+    /// sign-ins under way.
     pub(crate) fn is_settled(&self) -> bool {
         !matches!(self.mail, Mail::Opening(_))
             && self.bodies.is_settled()
@@ -348,6 +360,7 @@ impl App {
             && self.dock.is_settled()
             && self.mailer.is_idle()
             && self.syncs.is_idle()
+            && self.sign_ins.is_idle()
             && self.mail_app.as_ref().is_none_or(DefaultMailApp::is_settled)
     }
 

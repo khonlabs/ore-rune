@@ -1,15 +1,16 @@
 //! Accounts: every account in the order the sidebar lists them, which the person changes by
-//! dragging one, or with ⌥↑ and ⌥↓. Each opens a page of its own ([`account`](crate::account)).
+//! dragging one, or with ⌥↑ and ⌥↓, and the way to add another. Each opens a page of its own
+//! ([`account`](crate::account)).
 
 use ore_core::{Account, AccountId};
 use ore_ui::{icons, space, widgets};
 use rune::{Cursor, El, TextEdit, col, icon, row, text};
-use rune_kit::Kit;
 use rune_kit::sortable::{SortableItem, SortableKeyboardMode, SortableList, SortableMove, SortableState};
+use rune_kit::{Button, Kit};
 
 use crate::SettingsHost;
 use crate::account::{self, Editor, Field};
-use crate::layout::card;
+use crate::layout::{card, setting};
 
 /// How big a row's handle and chevron are.
 const ICON: f32 = 2.0 * space::GRID;
@@ -82,7 +83,15 @@ pub(crate) fn overlay<H: SettingsHost>(host: &H, k: &Kit, layer: &mut Vec<El>) {
     }
 }
 
+/// The accounts, or what says there are none yet, and the way to add one under them.
 fn list<H: SettingsHost>(host: &H, k: &Kit) -> El {
+    let add = Button::new("Add…").on_press(|host: &mut H| host.add_account()).build(k).key("settings-add-account");
+    let adding = card(k, setting(k, "Add Account", "Connect another mailbox to Ore.", add));
+    col().w_full().gap(space::LG).child(accounts::<H>(host, k)).child(adding)
+}
+
+/// The accounts in the sidebar's order, each dragged to a new place by its handle.
+fn accounts<H: SettingsHost>(host: &H, k: &Kit) -> El {
     let accounts = host.store().accounts();
     if accounts.is_empty() {
         return widgets::empty_state(k, "No Accounts", "The accounts you add to Ore are listed here.");

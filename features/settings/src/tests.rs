@@ -20,6 +20,10 @@ pub(crate) struct Host {
     pub(crate) mail_app: Option<MailApp>,
     /// How many times the system has been asked to make Ore that app.
     pub(crate) claims: usize,
+    /// How many times the way to add an account was opened.
+    pub(crate) adding: usize,
+    /// The accounts whose password the person asked to give again, in turn.
+    pub(crate) passwords: Vec<AccountId>,
 }
 
 impl SettingsHost for Host {
@@ -66,6 +70,14 @@ impl SettingsHost for Host {
         self.store.remove_account(id).unwrap();
     }
 
+    fn add_account(&mut self) {
+        self.adding += 1;
+    }
+
+    fn update_password(&mut self, id: AccountId) {
+        self.passwords.push(id);
+    }
+
     fn mail_app(&self) -> Option<&MailApp> {
         self.mail_app.as_ref()
     }
@@ -97,6 +109,8 @@ pub(crate) fn window() -> Runtime<Host> {
         store: fixture::demo(),
         mail_app: None,
         claims: 0,
+        adding: 0,
+        passwords: Vec::new(),
     };
     let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

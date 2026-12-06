@@ -198,3 +198,31 @@ fn the_question_says_what_removing_loses_that_is_here_alone() {
         )
     );
 }
+
+#[test]
+fn add_opens_the_way_to_add_an_account_with_accounts_or_without() {
+    let mut rt = accounts();
+    click(&mut rt, "settings-add-account");
+    assert_eq!(rt.state.adding, 1);
+    assert!(rt.state.settings.is_open(), "the way to add one opens over Settings");
+
+    rt.update(|host, _| {
+        for id in [PERSONAL, WORK] {
+            host.store.remove_account(id).unwrap();
+        }
+    });
+    settle(&mut rt);
+    click(&mut rt, "settings-add-account");
+    assert_eq!(rt.state.adding, 2);
+}
+
+#[test]
+fn an_account_whose_password_ore_keeps_can_be_given_a_new_one() {
+    let mut rt = account(PERSONAL);
+    tab_to(&mut rt, "settings-update-password");
+    click(&mut rt, "settings-update-password");
+    assert_eq!(rt.state.passwords, [PERSONAL]);
+
+    let rt = account(WORK);
+    assert!(!shown(&rt, "settings-update-password"), "it signs in with no password Ore keeps");
+}

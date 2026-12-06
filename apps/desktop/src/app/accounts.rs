@@ -43,7 +43,8 @@ impl App {
         if let Err(err) = self.store.remove_account(id) {
             return self.report(err);
         }
-        self.keys.forget(&account);
+        self.keys.forget(id, account.title());
+        ore_feature_accounts::refresh(self);
         let store = &self.store;
         let forgotten = self.history.forget(|change| match change {
             Change::Mail(undo) => undo.messages().all(|message| store.message(message).is_none()),

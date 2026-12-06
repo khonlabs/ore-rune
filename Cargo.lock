@@ -2831,6 +2831,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "ore-core",
+ "ore-feature-accounts",
  "ore-feature-composer",
  "ore-feature-message-list",
  "ore-feature-outbox",

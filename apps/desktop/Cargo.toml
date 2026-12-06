@@ -22,6 +22,7 @@ hot = ["rune/hot"]
 
 [dependencies]
 ore-core.workspace = true
+ore-feature-accounts.workspace = true
 ore-feature-composer.workspace = true
 ore-feature-message-list.workspace = true
 ore-feature-outbox.workspace = true

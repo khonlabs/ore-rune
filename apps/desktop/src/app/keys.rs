@@ -1,14 +1,16 @@
 //! The accounts' passwords, in the system's credential store. The window never waits on the
 //! store, which can take as long as the person takes to unlock it: a worker of its own forgets
-//! the password of each account removed, in the order they go, and quitting waits a moment for
-//! the last of them. Each account's syncing reads its own password where it signs in.
+//! the password of each account removed, or never added after a sign-in kept it, in the order
+//! they go, and quitting waits a moment for the last of them. Each account's syncing reads its
+//! own password where it signs in; a sign-in keeps the password it was given
+//! ([`super::signing_in`]).
 
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use ore_core::{Account, AccountId};
+use ore_core::AccountId;
 use ore_keychain::Keychain;
 
 use super::wake::Wake;
@@ -49,11 +51,12 @@ impl Keys {
         }
     }
 
-    /// Forgets the password of `account`, just removed, after those removed before it.
-    pub(crate) fn forget(&mut self, account: &Account) {
+    /// Forgets the password of `account`, named `name` as the person knows it, after those
+    /// forgotten before it: an account removed, or one never added.
+    pub(crate) fn forget(&mut self, account: AccountId, name: &str) {
         if let Some(jobs) = &self.jobs {
             // Sending fails only once the worker has gone, which `failure` has said.
-            jobs.send(Job::Forget(account.id, account.title().to_owned())).ok();
+            jobs.send(Job::Forget(account, name.to_owned())).ok();
         }
     }
 

@@ -3,12 +3,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ore_core::adding::{Field, Kind, NotSignedIn};
 use ore_core::outbox::Failure;
 use ore_core::selection::Event;
 use ore_core::{
-    Action, Answer, Draft, MailIntent, MailStore, MailboxId, MailboxRole, MessageId, OutboxId, Phase, Prefill, Scope,
-    ServerError, fixture,
+    Action, Answer, Draft, MailIntent, MailStore, MailboxId, MailboxRole, MessageId, OutboxId, Phase, Prefill,
+    Protocol, Scope, ServerError, fixture,
 };
+use ore_feature_accounts as accounts;
 use ore_feature_message_list as message_list;
 use ore_feature_outbox::{Outbox, Question};
 use ore_feature_reader as reader;
@@ -76,6 +78,14 @@ pub(crate) const SCENES: &[Scene] = &[
     ("settings-account", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
         scene_account(s);
+    }),
+    // The personal account in Settings, whose password Ore keeps and can be given a new one.
+    ("settings-icloud-account", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        s.settings.open();
+        if let Some(personal) = s.store.account(fixture::PERSONAL) {
+            s.settings.open_account(personal);
+        }
     }),
     // The question before the work account is removed, with what it would lose that is here alone.
     ("remove-account", |s: &mut App| {
@@ -212,7 +222,74 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_demo_account(s, Some(refused));
         scene_demo_reading(s, MailboxRole::Archive, "Lease renewal for 2027");
     }),
+    // Before any account: the welcome, with the way to add each kind.
+    ("welcome", |s: &mut App| s.store.replace(MailStore::new())),
+    // Add Account over the welcome, an iCloud Mail address and its app-specific password entered.
+    ("add-account", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        scene_icloud(s);
+    }),
+    // Add Account for any other provider's servers, over the mail.
+    ("add-account-other", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        accounts::add(s, Kind::Imap);
+        scene_enter(
+            s,
+            &[
+                (Field::Name, "Nok Chaiyo"),
+                (Field::Email, "nok@fastmail.example"),
+                (Field::Password, "correct horse battery"),
+                (Field::Host(Protocol::Imap), "imap.fastmail.example"),
+                (Field::Host(Protocol::Smtp), "smtp.fastmail.example"),
+            ],
+        );
+    }),
+    // …signing in with the iCloud Mail address.
+    ("signing-in", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        scene_icloud(s);
+        scene_signing_in(s);
+    }),
+    // …and iCloud Mail turning the password down.
+    ("sign-in-refused", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        scene_icloud(s);
+        if let Some(trial) = scene_signing_in(s) {
+            let refused = ServerError::SignInRefused("Authentication failed.".to_owned());
+            let why = trial.why_not(&NotSignedIn { protocol: Protocol::Imap, error: refused });
+            accounts::step(&mut s.account_sheet, accounts::Event::SignedIn(Err(why)));
+        }
+    }),
+    // Password Required for the personal account, whose servers turned its password down.
+    ("password-required", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        accounts::renew(s, fixture::PERSONAL);
+        scene_enter(s, &[(Field::Password, "abcd-efgh-ijkl-mnop")]);
+    }),
 ];
+
+/// Add Account open on iCloud Mail, an address and its app-specific password entered.
+fn scene_icloud(s: &mut App) {
+    accounts::add(s, Kind::Icloud);
+    scene_enter(s, &[(Field::Email, "nok@icloud.com"), (Field::Password, "abcd-efgh-ijkl-mnop")]);
+}
+
+/// Enters each text in its field of the account sheet, as the person types it.
+fn scene_enter(s: &mut App, entries: &[(Field, &str)]) {
+    for &(field, text) in entries {
+        s.account_sheet.field_mut(field).replace_text(text);
+        accounts::step(&mut s.account_sheet, accounts::Event::Edited);
+    }
+}
+
+/// Has the account sheet sign in with what was entered: what it tries, when that reads. The sheet
+/// waits for a sign-in the scene never starts, as a snapshot reaches no server.
+fn scene_signing_in(s: &mut App) -> Option<ore_core::adding::Trial> {
+    let read = s.account_sheet.form()?.read(&s.store);
+    let trial = read.as_ref().ok().map(|attempt| attempt.trial.clone());
+    accounts::step(&mut s.account_sheet, accounts::Event::Submitted(read.map(Box::new)));
+    trial
+}
 
 /// The mail file the `failed` and `start-over` scenes couldn't open.
 fn scene_unopened() -> Unopened {
