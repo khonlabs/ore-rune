@@ -53,8 +53,6 @@ pub(crate) use mail_app::LaunchServices;
 use mail_app::{DefaultMailApp, DemoLinks};
 pub(crate) use notices::{Notice, Notices};
 use outbox::Mailer;
-#[cfg(test)]
-pub(crate) use outbox::Transport;
 use prefs::{Preference, Preferences};
 pub(crate) use scenes::SCENES;
 use sync::{Servers, Syncs};
@@ -225,7 +223,7 @@ impl App {
             files: Files::new(folders, wake.clone()),
             dock: Dock::default(),
             attaching: Attaching::new(wake.clone()),
-            mailer: Mailer::new(Arc::new(outbox::Providers), wake.clone()),
+            mailer: Mailer::new(wake.clone()),
             syncs: Syncs::new(servers, wake.clone()),
             settings: Settings::default(),
             choices: kept.choices,
@@ -247,13 +245,6 @@ impl App {
             preferences,
             list_ratio: 0.4,
         }
-    }
-
-    /// This app, its messages handed to `transport` instead of their servers.
-    #[cfg(test)]
-    pub(crate) fn sending_through(mut self, transport: Arc<dyn Transport>) -> Self {
-        self.mailer = Mailer::new(transport, self.wake.clone());
-        self
     }
 
     /// Hands work on other threads the window's waker, once it has one.

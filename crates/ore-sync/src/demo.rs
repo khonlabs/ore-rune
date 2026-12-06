@@ -3,20 +3,25 @@
 //! so everything above a session runs as it does with a real one.
 //!
 //! Each message is kept whole: its header, as syncs give it, and its source, as
-//! [`Session::source`] gives it. The server is read as one scope, the whole account. Each change to a message takes the next
-//! version, and the cursor is the version a sync has read up to: a sync gives the messages changed
-//! since, oldest change first, a batch at a time. A cursor from past the server's last version,
-//! one a server started afresh has never given, resets the scope.
+//! [`Session::source`] gives it. The server is read as one scope, the whole account. Each change
+//! to a message takes the next version, and the cursor is the version a sync has read up to: a sync
+//! gives the messages changed since, oldest change first, a batch at a time. A cursor from past the
+//! server's last version, one a server started afresh has never given, resets the scope.
+//!
+//! Mail sent through it ([`DemoServer::transport`]) is filed in its Sent, as Gmail's is, and what
+//! the account sends itself arrives in its Inbox; it goes nowhere else.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ore_core::{
-    Call, Change, ChangeSet, Header, Placement, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, SyncCursor,
-    SyncScope, SyncState, Work,
+    Call, Change, ChangeSet, Flags, Header, MailboxRole, Placement, RemoteMailbox, RemoteMailboxId, RemoteRef,
+    ServerError, SyncCursor, SyncScope, SyncState, Timestamp, Work,
 };
+use ore_mime::builder::{Built, adding_bcc};
+use ore_mime::message::ParsedMessage;
 
-use crate::{Session, Synced};
+use crate::{SendError, Session, Synced, Transport};
 
 /// How many messages one change set holds at most, unless the server is made with another size.
 const BATCH: usize = 50;
@@ -33,6 +38,11 @@ pub struct DemoSession {
     server: Arc<Mutex<Server>>,
 }
 
+/// What sends mail through a [`DemoServer`].
+pub struct DemoTransport {
+    server: Arc<Mutex<Server>>,
+}
+
 struct Server {
     mailboxes: Vec<RemoteMailbox>,
     /// Every message, by its name.
@@ -43,6 +53,8 @@ struct Server {
     version: u64,
     /// The messages it won't change or delete.
     protected: HashSet<RemoteRef>,
+    /// The account's own address, which mail sent to arrives in its Inbox.
+    address: Option<String>,
     /// What every call meets while it can't be reached or turns Ore away.
     failure: Option<ServerError>,
     /// How many calls it has been asked, done or not.
@@ -66,6 +78,7 @@ impl DemoServer {
             changed: BTreeMap::new(),
             version: 0,
             protected: HashSet::new(),
+            address: None,
             failure: None,
             calls: 0,
             batch: BATCH,
@@ -79,9 +92,21 @@ impl DemoServer {
         self
     }
 
+    /// The same server, its account's address being `address`: mail the account sends itself
+    /// arrives in its Inbox.
+    pub fn receiving_at(self, address: impl Into<String>) -> Self {
+        lock(&self.server).address = Some(address.into());
+        self
+    }
+
     /// A session with it, as an account's worker holds one.
     pub fn session(&self) -> DemoSession {
         DemoSession { server: self.server.clone() }
+    }
+
+    /// What sends mail through it, as the worker sending mail holds one.
+    pub fn transport(&self) -> DemoTransport {
+        DemoTransport { server: self.server.clone() }
     }
 
     /// Lists `mailboxes` from now on, as mailboxes made, renamed and deleted elsewhere.
@@ -157,6 +182,40 @@ impl Server {
         self.put(header, source);
     }
 
+    /// Takes `message` to deliver: the copy its sender keeps goes in Sent, Bcc and all, and it
+    /// arrives in the Inbox when the account sent it itself.
+    fn send(&mut self, message: &Built) -> Result<(), ServerError> {
+        let refused = |why: &str| ServerError::Refused(why.to_owned());
+        let sent = self.role(MailboxRole::Sent).ok_or_else(|| refused("The server has no Sent mailbox."))?;
+        let to_itself = self.address.as_ref().is_some_and(|address| {
+            message.envelope.recipients.iter().any(|recipient| recipient.eq_ignore_ascii_case(address))
+        });
+        let inbox = to_itself.then(|| self.role(MailboxRole::Inbox).ok_or_else(|| refused("The server has no Inbox.")));
+        let inbox = inbox.transpose()?;
+        let copy = adding_bcc(&message.bytes, &message.envelope);
+        let date = ParsedMessage::parse(&copy).summary().date;
+        let received = date.ok_or_else(|| refused("The server takes no message without a date."))?;
+        self.file(&copy, sent, Flags::SEEN, received);
+        if let Some(inbox) = inbox {
+            self.file(&message.bytes, inbox, Flags::empty(), received);
+        }
+        Ok(())
+    }
+
+    /// Keeps `source` as a message of its own, filed in `mailbox` and flagged `flags`, which came
+    /// at `received`.
+    fn file(&mut self, source: &[u8], mailbox: RemoteMailboxId, flags: Flags, received: Timestamp) {
+        // Named by the version it comes at, it takes a name no message ever had.
+        let reference = RemoteRef::new(format!("sent-{}", self.version + 1));
+        let listed = ParsedMessage::parse(source).listed(reference, received);
+        self.put(Header { mailboxes: vec![mailbox], flags, ..listed }, source.into());
+    }
+
+    /// The mailbox it lists with `role`.
+    fn role(&self, role: MailboxRole) -> Option<RemoteMailboxId> {
+        self.mailboxes.iter().find(|mailbox| mailbox.role == role).map(|mailbox| mailbox.id.clone())
+    }
+
     fn delete(&mut self, reference: &RemoteRef) {
         if let Some(kept) = self.messages.remove(reference) {
             self.changed.remove(&kept.version);
@@ -218,15 +277,15 @@ impl Server {
 }
 
 impl DemoSession {
-    /// The server, for one call: counted, and turned back with the failure every call meets while
-    /// there is one.
     fn call(&self) -> Result<MutexGuard<'_, Server>, ServerError> {
-        let mut server = lock(&self.server);
-        server.calls += 1;
-        match &server.failure {
-            Some(failure) => Err(failure.clone()),
-            None => Ok(server),
-        }
+        call(&self.server)
+    }
+}
+
+impl Transport for DemoTransport {
+    fn send(&mut self, message: &Built) -> Result<(), SendError> {
+        // It answers at once, or turns the message back: it never leaves one in doubt.
+        call(&self.server).and_then(|mut server| server.send(message)).map_err(SendError::TurnedBack)
     }
 }
 
@@ -287,6 +346,17 @@ impl Session for DemoSession {
             Some(kept) => Ok(kept.source.to_vec()),
             None => Err(ServerError::Refused("The server no longer has that message.".to_owned())),
         }
+    }
+}
+
+/// `server`, for one call: counted, and turned back with the failure every call meets while there
+/// is one.
+fn call(server: &Mutex<Server>) -> Result<MutexGuard<'_, Server>, ServerError> {
+    let mut server = lock(server);
+    server.calls += 1;
+    match &server.failure {
+        Some(failure) => Err(failure.clone()),
+        None => Ok(server),
     }
 }
 

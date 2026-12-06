@@ -7,6 +7,9 @@
 //! Each account's messages download from its server beside its syncing ([`downloads`]): the
 //! bodies the reader shows that aren't here, and those of new mail, fetched ahead.
 //!
+//! Each account's mail is sent through its server's own transport ([`Servers::transport`]), handed
+//! out here so that no message is tried while its account waits for the person to sign in again.
+//!
 //! A demo account keeps in step with a server in Ore's memory ([`demo`]).
 //!
 //! A worker ends once its account is gone. One that stops on its own has met a problem of Ore's:
@@ -18,10 +21,11 @@ use std::io;
 use std::ops::ControlFlow;
 use std::sync::mpsc::{self, Receiver, SendError, Sender, TryRecvError};
 
+use ore_core::outbox::Failure;
 use ore_core::sync::{Event, State, Status};
 use ore_core::{Account, AccountId, Call, MailStore, MessageId, Provider, ServerError, Timestamp, Work};
 use ore_sync::demo::DemoServer;
-use ore_sync::{Done, Job, Session, Syncing};
+use ore_sync::{Done, Job, Session, Syncing, Transport};
 use ore_ui::format;
 use rune::{PowerEvent, Tx, WakeKey};
 
@@ -46,10 +50,14 @@ pub(crate) trait Servers {
     /// A session with `account`'s server. Making it does no work: it connects once its worker hands
     /// it a job. None when Ore can't reach that kind of server yet.
     fn session(&mut self, account: &Account) -> Option<Box<dyn Session>>;
+
+    /// What sends `account`'s mail. Making it does no work: it connects with its first message.
+    /// None when Ore can't send from that kind of account yet.
+    fn transport(&mut self, account: &Account) -> Option<Box<dyn Transport>>;
 }
 
 /// Each account's own server, by its provider. Ore reaches only the demo's yet; each other
-/// provider comes with its session.
+/// provider comes with its session and transport.
 #[derive(Default)]
 pub(crate) struct Providers {
     /// The server each demo account keeps in step with, from its first session on.
@@ -62,17 +70,24 @@ impl Providers {
         self.demo.insert(account, server.clone());
         self
     }
+
+    /// The server `account` keeps in step with and sends through, when it is a demo account: the
+    /// same one from the first time it is asked for.
+    fn demo(&mut self, account: &Account) -> Option<&DemoServer> {
+        match account.provider {
+            Provider::Demo => Some(self.demo.entry(account.id).or_insert_with(|| demo::server(account))),
+            Provider::Icloud | Provider::Imap | Provider::Gmail | Provider::Microsoft => None,
+        }
+    }
 }
 
 impl Servers for Providers {
     fn session(&mut self, account: &Account) -> Option<Box<dyn Session>> {
-        match account.provider {
-            Provider::Demo => {
-                let server = self.demo.entry(account.id).or_insert_with(|| demo::server(account));
-                Some(Box::new(server.session()))
-            }
-            Provider::Icloud | Provider::Imap | Provider::Gmail | Provider::Microsoft => None,
-        }
+        self.demo(account).map(|server| Box::new(server.session()) as Box<dyn Session>)
+    }
+
+    fn transport(&mut self, account: &Account) -> Option<Box<dyn Transport>> {
+        self.demo(account).map(|server| Box::new(server.transport()) as Box<dyn Transport>)
     }
 }
 
@@ -134,6 +149,18 @@ impl Syncs {
             return Some(line.syncing.state().status());
         }
         self.stopped.contains(&account).then(|| Status::Failed(ServerError::Unavailable(STOPPED.to_owned())))
+    }
+
+    /// What sends `account`'s mail now, or why nothing does: Ore can't send from that kind of
+    /// account yet, or the account waits for the person to sign in again, which a try wouldn't
+    /// change and its server would hold against it.
+    pub(crate) fn transport(&mut self, account: &Account) -> Result<Box<dyn Transport>, Failure> {
+        let waiting = self.lines.get(&account.id).and_then(|line| line.syncing.state().waits_for_sign_in());
+        if let Some(why) = waiting {
+            return Err(Failure::Later(why.to_string()));
+        }
+        let unsupported = || Failure::Refused(format!("Ore can’t send from {} accounts yet.", account.provider.name()));
+        self.servers.transport(account).ok_or_else(unsupported)
     }
 
     /// Whether no account's worker is at a job, nor any message downloading.
@@ -253,6 +280,16 @@ impl Syncs {
     fn refresh(&mut self, store: &mut MailStore, now: Timestamp) -> Vec<String> {
         self.stopped.clear();
         self.tell_all(store, Event::Refresh, now)
+    }
+
+    /// Asks `account`'s server what changed, now: a message it sent went, or was turned away for the
+    /// account's credentials, which its syncing checks.
+    fn refresh_account(&mut self, store: &mut MailStore, account: AccountId, now: Timestamp) -> Vec<String> {
+        let Some(line) = self.lines.get_mut(&account) else { return Vec::new() };
+        match line.handle(store, Event::Refresh, now) {
+            Ok(()) => Vec::new(),
+            Err(Stopped) => self.stop(store, vec![account]),
+        }
     }
 
     /// Moves every account's syncing on by `event` at `now`.
@@ -460,6 +497,14 @@ impl App {
             Asked::Downloading => self.bodies.downloading(message),
             Asked::Failed(why) => self.bodies.downloaded(message, Err(why)),
             Asked::Nowhere => self.bodies.arrived(message, None),
+        }
+    }
+
+    /// Asks `account`'s server what changed, now: a message it sent went, or was turned away for the
+    /// account's credentials.
+    pub(crate) fn refresh_account(&mut self, account: AccountId) {
+        for problem in self.syncs.refresh_account(&mut self.store, account, format::now()) {
+            self.tell(problem);
         }
     }
 

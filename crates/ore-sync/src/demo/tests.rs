@@ -5,8 +5,11 @@ use ore_core::{
     RemoteRef, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, Work,
 };
 
+use ore_core::{OutgoingMessage, Stamp};
+use ore_mime::builder::{self, Built, Purpose};
+
 use super::DemoServer;
-use crate::{Session, Synced};
+use crate::{SendError, Session, Synced, Transport};
 
 pub(crate) fn name(remote: &str) -> RemoteMailboxId {
     RemoteMailboxId::new(remote)
@@ -226,4 +229,81 @@ fn it_gives_each_message_whole_as_it_was_put_until_it_is_deleted() {
 
     server.delete(&reference("m4"));
     assert!(matches!(session.source(&reference("m4")), Err(ServerError::Refused(_))));
+}
+
+/// The folders a server sending mail lists: [`listing`] and Sent.
+fn sending_listing() -> Vec<RemoteMailbox> {
+    listing().into_iter().chain([RemoteMailbox::new(name("Sent"), MailboxRole::Sent, "Sent")]).collect()
+}
+
+/// A note from the account's owner to Ploy, `blind` copied blind, built to be sent.
+fn note(blind: Address) -> Built {
+    let message = OutgoingMessage {
+        from: Address::new("Me", "me@demo.example"),
+        to: vec![Address::new("Ploy", "ploy@example.com")],
+        bcc: vec![blind],
+        subject: "Lunch".to_owned(),
+        text: "Noon at the usual place?".to_owned(),
+        ..OutgoingMessage::default()
+    };
+    let date = Timestamp::from_second(1_796_428_800).unwrap();
+    builder::build(&message, Purpose::Transmission, Stamp { date, unique: 1 })
+}
+
+fn anan() -> Address {
+    Address::new("Anan", "anan@example.org")
+}
+
+/// The one message the server files in `mailbox`, as a sync from the start gives it, and its source.
+fn only_in(server: &DemoServer, mailbox: &str) -> (Header, Vec<u8>) {
+    let mut session = server.session();
+    let synced = session.sync(&SyncScope::Account, &SyncState::default()).unwrap();
+    let filed: Vec<&Header> =
+        synced.changes.upserts.iter().filter(|header| header.mailboxes.contains(&name(mailbox))).collect();
+    let [only] = filed[..] else { panic!("one message in {mailbox}: {filed:#?}") };
+    let source = session.source(&only.reference).unwrap();
+    (only.clone(), source)
+}
+
+#[test]
+fn mail_sent_through_it_is_kept_in_sent_bcc_and_all() {
+    let server = DemoServer::new(sending_listing());
+    let message = note(anan());
+    server.transport().send(&message).unwrap();
+
+    let (copy, source) = only_in(&server, "Sent");
+    assert_eq!(copy.subject, "Lunch");
+    assert_eq!(copy.message_id.as_deref(), Some(message.message_id.as_str()));
+    assert_eq!(copy.received, Timestamp::from_second(1_796_428_800).unwrap(), "when it was sent");
+    assert_eq!(copy.flags, Flags::SEEN, "read, as the sender wrote it");
+    assert_eq!(copy.bcc, vec![Address::new("", "anan@example.org")], "the sender's copy says who had it blind");
+    assert!(String::from_utf8_lossy(&source).starts_with("Bcc: anan@example.org\r\n"));
+    assert!(server.message(&copy.reference).is_some());
+}
+
+#[test]
+fn mail_the_account_sends_itself_arrives_in_its_inbox_too() {
+    let server = DemoServer::new(sending_listing()).receiving_at("Me@Demo.example");
+    server.transport().send(&note(Address::new("Me", "me@demo.example"))).unwrap();
+
+    let (sent, _) = only_in(&server, "Sent");
+    let (arrived, source) = only_in(&server, "INBOX");
+    assert_ne!(arrived.reference, sent.reference, "two copies");
+    assert_eq!((arrived.flags, arrived.message_id.clone()), (Flags::empty(), sent.message_id.clone()));
+    assert!(arrived.bcc.is_empty() && !String::from_utf8_lossy(&source).contains("Bcc:"), "as it went");
+}
+
+#[test]
+fn a_server_out_of_reach_or_with_nowhere_to_keep_it_turns_mail_back() {
+    let server = DemoServer::new(sending_listing());
+    let away = ServerError::Unavailable("The server can’t be reached.".to_owned());
+    server.fail_with(Some(away.clone()));
+    assert_eq!(server.transport().send(&note(anan())), Err(SendError::TurnedBack(away)));
+    assert_eq!(server.calls(), 1, "a try is a call");
+
+    let without_sent = DemoServer::new(listing());
+    let refused = ServerError::Refused("The server has no Sent mailbox.".to_owned());
+    assert_eq!(without_sent.transport().send(&note(anan())), Err(SendError::TurnedBack(refused)));
+    let mut session = without_sent.session();
+    assert!(session.sync(&SyncScope::Account, &SyncState::default()).unwrap().changes.upserts.is_empty());
 }

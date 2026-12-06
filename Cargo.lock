@@ -2719,6 +2719,7 @@ name = "ore-sync"
 version = "0.1.0"
 dependencies = [
  "ore-core",
+ "ore-mime",
 ]
 
 [[package]]

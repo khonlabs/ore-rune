@@ -12,7 +12,7 @@ use ore_core::{
 };
 use ore_feature_sidebar::status_key;
 use ore_sync::demo::DemoServer;
-use ore_sync::{Session, Synced};
+use ore_sync::{Session, Synced, Transport};
 use ore_ui::format;
 use rune::{Key, PowerEvent, Runtime};
 
@@ -29,6 +29,10 @@ struct Broken;
 impl Servers for Broken {
     fn session(&mut self, account: &Account) -> Option<Box<dyn Session>> {
         (account.id == SYNCED).then(|| Box::new(Panics) as Box<dyn Session>)
+    }
+
+    fn transport(&mut self, _: &Account) -> Option<Box<dyn Transport>> {
+        None
     }
 }
 

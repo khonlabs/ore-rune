@@ -114,7 +114,10 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] Body จาก server: ดาวน์โหลดเมื่อเปิด (worker แยกจาก sync), ดึงเมลใหม่ล่วงหน้า (Inbox ก่อน), บอกเหตุผล + Try Again
 - [x] demo account ที่ sync: `--demo` เพิ่ม account "Demo" ที่ sync กับ server ใน memory (เมลตัวอย่างเป็น RFC 5322
   ทั้งฉบับ, list จาก source เดียวกัน), scene `demo-account` / `offline` / `sign-in`
-- [ ] Outbox: ส่งครั้งเดียวจริง (exactly-once) ผ่าน session, drafts sync
+- [x] ส่งผ่าน `Transport` ของแต่ละ account (ore-sync): server เก็บสำเนาใน Sent แล้ว sync นำมาแทนฉบับที่ file ไว้ตอนส่ง
+  (ตาม Message-ID), ไม่ลองส่งระหว่างที่ account รอ sign-in, server ไม่รับ credentials → account ตรวจใหม่; demo server ส่งได้
+  (เก็บใน Sent, ส่งถึงตัวเองเข้า Inbox)
+- [ ] Drafts sync (draft ที่เขียนที่นี่ขึ้น server, draft จาก server แก้ต่อได้)
 - [ ] IMAP/SMTP (TLS, STARTTLS, IDLE, CONDSTORE) + preset iCloud
 - [ ] OAuth 2.0 PKCE + credential store ของ OS
 - [ ] Gmail REST (history sync, labels, send-as aliases)

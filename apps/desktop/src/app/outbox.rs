@@ -1,8 +1,10 @@
 //! Sending mail. A message sent waits in the store's outbox, held a moment for the person to take
-//! it back ([`App::send`]); once due, it is built and handed to its account's server on a worker,
-//! one message at a time, in the order they were sent ([`Mailer`]). What the server answered moves
-//! it on in the outbox: gone and filed in Sent, tried again later, or waiting for the person, who
-//! sends it again, changes it or throws it away from the Outbox.
+//! it back ([`App::send`]); once due, it is built and handed to its account's server through the
+//! account's transport on a worker, one message at a time, in the order they were sent
+//! ([`Mailer`]). What the server answered moves it on in the outbox: gone and filed in Sent, tried
+//! again later, or waiting for the person, who sends it again, changes it or throws it away from
+//! the Outbox. Once one went, its account's server is asked what changed: the copy it keeps in Sent
+//! takes the place of the one filed here.
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -11,12 +13,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ore_core::outbox::Failure;
 use ore_core::selection::Event;
 use ore_core::{
-    Account, AccountId, Draft, MailboxRole, OutboxId, Phase, Provider, Scope, Stamp, StoreError, Timestamp,
+    AccountId, Draft, MailboxRole, OutboxId, OutgoingMessage, Phase, Scope, ServerError, Stamp, StoreError, Timestamp,
     display_subject,
 };
 use ore_feature_composer::{self as composer, Request};
 use ore_feature_message_list as message_list;
-use ore_mime::builder::{self, Built, Purpose};
+use ore_mime::builder::{self, Purpose};
+use ore_sync::{SendError, Transport};
 use ore_ui::format;
 use rune::{Tx, WakeKey};
 
@@ -28,45 +31,32 @@ use crate::App;
 /// The wake that starts a message on its way once its hold ends or its next try is due.
 const OUTBOX_DUE: WakeKey = WakeKey::new(3);
 
-/// What hands a built message to its account's server: [`Providers`], or a stand-in.
-pub(crate) trait Transport: Send + Sync {
-    /// Hands `message` to `account`'s server, or says why the server didn't take it.
-    fn send(&self, account: &Account, message: &Built) -> Result<(), Failure>;
-}
-
-/// Each account's own server, by its provider. The demo's mail goes nowhere: it is taken at once.
-pub(crate) struct Providers;
-
-impl Transport for Providers {
-    fn send(&self, account: &Account, _: &Built) -> Result<(), Failure> {
-        match account.provider {
-            Provider::Demo => Ok(()),
-            other => Err(Failure::Refused(format!("Ore can’t send from {} accounts yet.", other.name()))),
-        }
-    }
-}
-
-/// A message to hand over: message `id` of the outbox, from `account`.
+/// A message to hand over: message `id` of the outbox, from `account`, going as `message` says
+/// through `transport`, its account's.
 struct Job {
     id: OutboxId,
-    account: Account,
-    draft: Draft,
+    account: AccountId,
+    message: OutgoingMessage,
     stamp: Stamp,
+    transport: Box<dyn Transport>,
 }
 
-/// What came of handing message `id` over: the Message-ID it went with, or why it didn't go.
+/// What came of handing message `id`, from `account`, over: the Message-ID it went with, or why it
+/// didn't go.
 pub(crate) struct Handed {
     id: OutboxId,
-    went: Result<String, Failure>,
+    account: AccountId,
+    went: Result<String, SendError>,
 }
 
 /// Hands messages to their servers on a worker, one at a time, in the order they came: a message
 /// never overtakes one sent before it.
 pub(crate) struct Mailer {
-    transport: Arc<dyn Transport>,
     queue: Arc<Mutex<Queue>>,
     done: Sender<Handed>,
     handed: Receiver<Handed>,
+    /// How many messages given to it have yet to come back, handed over or not.
+    out: usize,
     wake: Wake,
 }
 
@@ -78,53 +68,50 @@ struct Queue {
 }
 
 impl Mailer {
-    pub(crate) fn new(transport: Arc<dyn Transport>, wake: Wake) -> Self {
+    pub(crate) fn new(wake: Wake) -> Self {
         let (done, handed) = mpsc::channel();
-        Self { transport, queue: Arc::default(), done, handed, wake }
+        Self { queue: Arc::default(), done, handed, out: 0, wake }
     }
 
     /// Hands `job` over once the messages before it have been, starting the worker if it isn't at
     /// work. When no worker can start, what came of it comes at once: a try that failed for now.
-    fn send(&self, job: Job) {
+    fn send(&mut self, job: Job) {
+        self.out += 1;
         let mut queue = lock(&self.queue);
         queue.waiting.push_back(job);
         if queue.working {
             return;
         }
-        let worker = Worker {
-            transport: self.transport.clone(),
-            queue: self.queue.clone(),
-            done: self.done.clone(),
-            wake: self.wake.clone(),
-        };
+        let worker = Worker { queue: self.queue.clone(), done: self.done.clone(), wake: self.wake.clone() };
         // The worker takes its first job once this lets go of the queue.
         match rune::task::spawn("ore-send", move || worker.run()) {
             Ok(()) => queue.working = true,
             Err(err) => {
-                let why = format!("Ore couldn’t start sending: {err}.");
+                let why = ServerError::Unavailable(format!("Ore couldn’t start sending: {err}."));
                 for job in queue.waiting.drain(..) {
+                    let went = Err(SendError::TurnedBack(why.clone()));
                     // The receiving end is this one's own, so it is there to take it.
-                    self.done.send(Handed { id: job.id, went: Err(Failure::Later(why.clone())) }).ok();
+                    self.done.send(Handed { id: job.id, account: job.account, went }).ok();
                 }
             }
         }
     }
 
     /// What came of the messages handed over since the last look.
-    fn handed(&self) -> impl Iterator<Item = Handed> + '_ {
-        self.handed.try_iter()
+    fn handed(&mut self) -> Vec<Handed> {
+        let handed: Vec<Handed> = self.handed.try_iter().collect();
+        self.out -= handed.len();
+        handed
     }
 
-    /// Whether every message given to it has been handed over.
+    /// Whether every message given to it has come back, what came of it taken in.
     pub(crate) fn is_idle(&self) -> bool {
-        let queue = lock(&self.queue);
-        !queue.working && queue.waiting.is_empty()
+        self.out == 0
     }
 }
 
 /// Takes jobs off the queue, one at a time, until none are waiting.
 struct Worker {
-    transport: Arc<dyn Transport>,
     queue: Arc<Mutex<Queue>>,
     done: Sender<Handed>,
     wake: Wake,
@@ -132,10 +119,11 @@ struct Worker {
 
 impl Worker {
     fn run(self) {
-        while let Some(job) = self.next() {
-            let went = hand_over(self.transport.as_ref(), &job);
+        while let Some(mut job) = self.next() {
+            let built = builder::build(&job.message, Purpose::Transmission, job.stamp);
+            let went = job.transport.send(&built).map(|()| built.message_id);
             // Sending fails only once the app has gone, and with it anyone to tell.
-            if self.done.send(Handed { id: job.id, went }).is_err() {
+            if self.done.send(Handed { id: job.id, account: job.account, went }).is_err() {
                 return;
             }
             self.wake.wake();
@@ -149,18 +137,6 @@ impl Worker {
         queue.working = job.is_some();
         job
     }
-}
-
-/// Builds `job`'s message as it goes out and hands it to its server, giving its Message-ID.
-fn hand_over(transport: &dyn Transport, job: &Job) -> Result<String, Failure> {
-    // The store took it only as it can go: a Settings change since could still leave it short.
-    let outgoing = job
-        .draft
-        .outgoing(&job.account)
-        .map_err(|err| Failure::Refused(format!("It can’t go as it is: {}.", StoreError::Unsendable(err))))?;
-    let built = builder::build(&outgoing, Purpose::Transmission, job.stamp);
-    transport.send(&job.account, &built)?;
-    Ok(built.message_id)
 }
 
 /// The queue, also after the worker panicked holding it: each change to it is a single step.
@@ -202,18 +178,21 @@ impl App {
     /// changed.
     pub(crate) fn poll_outbox(&mut self, now: f64, tx: &mut Tx) -> bool {
         let at = format::now();
-        let handed: Vec<Handed> = self.mailer.handed().collect();
+        let handed = self.mailer.handed();
         let came = !handed.is_empty();
-        for Handed { id, went } in handed {
+        for Handed { id, account, went } in handed {
             match went {
                 Ok(message_id) => {
                     self.store.delivered(id, &message_id, at);
+                    self.refresh_account(account);
                 }
-                Err(failure) => self.not_delivered(id, failure, at),
+                Err(error) => {
+                    if error.wants_sign_in() {
+                        self.refresh_account(account);
+                    }
+                    self.not_delivered(id, error.failure(), at);
+                }
             }
-        }
-        if came {
-            ore_feature_outbox::refresh(self);
         }
         let due = self.store.send_due(at);
         let started = !due.is_empty();
@@ -222,7 +201,10 @@ impl App {
             if let Some(change) = self.history.sent(id) {
                 self.notices.withdraw(change, now);
             }
-            self.hand_over(id);
+            self.hand_over(id, at);
+        }
+        if came || started {
+            ore_feature_outbox::refresh(self);
         }
         match self.store.outbox_due() {
             Some(due) => tx.wake_at_key(OUTBOX_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),
@@ -234,7 +216,7 @@ impl App {
     /// Sends message `id` again now, its tries having failed: the Outbox's Send Again or Try Now.
     pub(crate) fn send_now(&mut self, id: OutboxId) {
         if self.store.send_now(id) {
-            self.hand_over(id);
+            self.hand_over(id, format::now());
         }
     }
 
@@ -259,13 +241,23 @@ impl App {
         }
     }
 
-    /// Hands message `id`, on its way, to the mailer.
-    fn hand_over(&mut self, id: OutboxId) {
+    /// Hands message `id`, on its way at `at`, to the mailer with its account's transport. When it
+    /// can't be tried (it can't go as it reads, or nothing would send it now), the try fails at once.
+    fn hand_over(&mut self, id: OutboxId, at: Timestamp) {
         let Some(queued) = self.store.queued(id) else { return };
         // Never missing: an account removed takes its outbox with it.
         let Some(account) = self.store.account(queued.account()) else { return };
-        let job = Job { id, account: account.clone(), draft: queued.draft.clone(), stamp: queued.stamp };
-        self.mailer.send(job);
+        // The store took it only as it can go: a Settings change since could still leave it short.
+        let message = queued
+            .draft
+            .outgoing(account)
+            .map_err(|err| Failure::Refused(format!("It can’t go as it is: {}.", StoreError::Unsendable(err))));
+        let stamp = queued.stamp;
+        let account = account.clone();
+        match message.and_then(|message| Ok((message, self.syncs.transport(&account)?))) {
+            Ok((message, transport)) => self.mailer.send(Job { id, account: account.id, message, stamp, transport }),
+            Err(failure) => self.not_delivered(id, failure, at),
+        }
     }
 
     /// Notes that a try of message `id` failed at `at`, telling the person when it waits for them.

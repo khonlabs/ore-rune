@@ -1,51 +1,92 @@
 use std::collections::VecDeque;
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use ore_core::outbox::Failure;
-use ore_core::{Account, Draft, MailboxId, MessageId, Phase, Prefill, Scope, fixture};
+use ore_core::sync::Status;
+use ore_core::{Account, Draft, MailboxId, MailboxRole, MessageId, Phase, Prefill, Scope, ServerError, fixture};
 use ore_mime::builder::Built;
+use ore_sync::demo::DemoServer;
+use ore_sync::{SendError, Session, Transport};
 use rune::{Key, Mods, Runtime};
 
-use super::Transport;
 use crate::app::App;
-use crate::testing::{click, command, press, reading, settle, shift_command, shows, told, window};
+use crate::app::sync::{Providers, Servers, demo};
+use crate::testing::{self, click, command, press, reading, settle, shift_command, shows, told, window};
 
 /// A server that takes every message, or gives the answers it was told to give, one per message.
-#[derive(Default)]
+/// It sends the mail of every account, and syncs none.
+#[derive(Clone, Default)]
 struct Server {
-    answers: Mutex<VecDeque<Failure>>,
+    script: Arc<Mutex<Script>>,
+}
+
+#[derive(Default)]
+struct Script {
+    answers: VecDeque<SendError>,
     /// What it took, as it took it.
-    taken: Mutex<Vec<String>>,
+    taken: Vec<String>,
 }
 
 impl Server {
-    /// Turns the next message away with `failure`.
-    fn refuse_next(&self, failure: Failure) {
-        self.answers.lock().unwrap_or_else(PoisonError::into_inner).push_back(failure);
+    /// Turns the next message away with `error`.
+    fn refuse_next(&self, error: SendError) {
+        self.script().answers.push_back(error);
     }
 
     fn taken(&self) -> Vec<String> {
-        self.taken.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.script().taken.clone()
+    }
+
+    fn script(&self) -> MutexGuard<'_, Script> {
+        self.script.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Servers for Server {
+    fn session(&mut self, _: &Account) -> Option<Box<dyn Session>> {
+        None
+    }
+
+    fn transport(&mut self, _: &Account) -> Option<Box<dyn Transport>> {
+        Some(Box::new(self.clone()))
     }
 }
 
 impl Transport for Server {
-    fn send(&self, _: &Account, message: &Built) -> Result<(), Failure> {
-        if let Some(failure) = self.answers.lock().unwrap_or_else(PoisonError::into_inner).pop_front() {
-            return Err(failure);
+    fn send(&mut self, message: &Built) -> Result<(), SendError> {
+        let mut script = self.script();
+        if let Some(error) = script.answers.pop_front() {
+            return Err(error);
         }
-        self.taken.lock().unwrap_or_else(PoisonError::into_inner).push(String::from_utf8_lossy(&message.bytes).into());
+        script.taken.push(String::from_utf8_lossy(&message.bytes).into());
         Ok(())
+    }
+}
+
+/// Servers that send no account's mail, and sync none.
+struct Unsupported;
+
+impl Servers for Unsupported {
+    fn session(&mut self, _: &Account) -> Option<Box<dyn Session>> {
+        None
+    }
+
+    fn transport(&mut self, _: &Account) -> Option<Box<dyn Transport>> {
+        None
     }
 }
 
 /// The work inbox's newest message open, in a window sending to `server` after holding each message
 /// sent for `hold`.
-fn sending(server: &Arc<Server>, hold: Duration) -> (Runtime<App>, Receiver<()>, MessageId) {
+fn sending(server: &Server, hold: Duration) -> (Runtime<App>, Receiver<()>, MessageId) {
+    sending_through(Box::new(server.clone()), hold)
+}
+
+/// [`sending`], through `servers`.
+fn sending_through(servers: Box<dyn Servers>, hold: Duration) -> (Runtime<App>, Receiver<()>, MessageId) {
     let (mut app, open) = reading(Scope::Mailbox(fixture::WORK_INBOX));
-    app = app.sending_through(server.clone());
+    app = app.syncing_with(servers);
     app.choices.undo_send = hold;
     let (rt, woken) = window(app);
     (rt, woken, open)
@@ -81,7 +122,7 @@ fn writing(rt: &Runtime<App>, subject: &str) -> bool {
 
 #[test]
 fn a_message_sent_is_held_with_undo_and_leaves_drafts() {
-    let server = Arc::new(Server::default());
+    let server = Server::default();
     let (mut rt, woken, _) = sending(&server, Duration::from_secs(5));
     let drafts_before = in_mailbox(&rt.state, fixture::WORK_DRAFTS);
     reply_and_send(&mut rt, &woken);
@@ -95,7 +136,7 @@ fn a_message_sent_is_held_with_undo_and_leaves_drafts() {
 
 #[test]
 fn undo_takes_a_held_message_back_to_drafts_and_opens_it_again() {
-    let server = Arc::new(Server::default());
+    let server = Server::default();
     let (mut rt, woken, _) = sending(&server, Duration::from_secs(5));
     reply_and_send(&mut rt, &woken);
     let (id, _) = told(&rt)[0].clone();
@@ -112,7 +153,7 @@ fn undo_takes_a_held_message_back_to_drafts_and_opens_it_again() {
 
 #[test]
 fn command_z_takes_back_the_message_just_sent() {
-    let server = Arc::new(Server::default());
+    let server = Server::default();
     let (mut rt, woken, _) = sending(&server, Duration::from_secs(5));
     reply_and_send(&mut rt, &woken);
     press(&mut rt, Key::Command('z'), command());
@@ -123,7 +164,7 @@ fn command_z_takes_back_the_message_just_sent() {
 
 #[test]
 fn a_message_goes_once_its_hold_ends_and_is_filed_in_sent_in_its_conversation() {
-    let server = Arc::new(Server::default());
+    let server = Server::default();
     let (mut rt, woken, open) = sending(&server, Duration::from_millis(20));
     reply_and_send(&mut rt, &woken);
 
@@ -143,7 +184,7 @@ fn a_message_goes_once_its_hold_ends_and_is_filed_in_sent_in_its_conversation() 
 
 #[test]
 fn a_message_sent_without_a_hold_goes_at_once() {
-    let server = Arc::new(Server::default());
+    let server = Server::default();
     let (mut rt, woken, _) = sending(&server, Duration::ZERO);
     reply_and_send(&mut rt, &woken);
     assert!(told(&rt).is_empty(), "nothing to take back");
@@ -152,8 +193,8 @@ fn a_message_sent_without_a_hold_goes_at_once() {
 
 #[test]
 fn a_try_that_fails_for_now_waits_quietly_until_tried_again() {
-    let server = Arc::new(Server::default());
-    server.refuse_next(Failure::Later("No connection.".to_owned()));
+    let server = Server::default();
+    server.refuse_next(SendError::TurnedBack(ServerError::Unavailable("No connection.".to_owned())));
     let (mut rt, woken, _) = sending(&server, Duration::ZERO);
     reply_and_send(&mut rt, &woken);
 
@@ -170,8 +211,8 @@ fn a_try_that_fails_for_now_waits_quietly_until_tried_again() {
 
 #[test]
 fn a_message_refused_waits_in_the_outbox_to_be_changed() {
-    let server = Arc::new(Server::default());
-    server.refuse_next(Failure::Refused("Recipient unknown.".to_owned()));
+    let server = Server::default();
+    server.refuse_next(SendError::TurnedBack(ServerError::Refused("Recipient unknown.".to_owned())));
     let (mut rt, woken, _) = sending(&server, Duration::ZERO);
     reply_and_send(&mut rt, &woken);
 
@@ -197,8 +238,8 @@ fn a_message_refused_waits_in_the_outbox_to_be_changed() {
 
 #[test]
 fn a_message_that_may_have_arrived_says_so_and_can_be_thrown_away() {
-    let server = Arc::new(Server::default());
-    server.refuse_next(Failure::Uncertain("The connection dropped.".to_owned()));
+    let server = Server::default();
+    server.refuse_next(SendError::Uncertain("The connection dropped.".to_owned()));
     let (mut rt, woken, _) = sending(&server, Duration::ZERO);
     reply_and_send(&mut rt, &woken);
 
@@ -225,7 +266,7 @@ fn note(app: &mut App, words: &str) -> Draft {
 
 #[test]
 fn messages_due_together_go_in_the_order_they_were_sent() {
-    let server = Arc::new(Server::default());
+    let server = Server::default();
     let (mut rt, woken, _) = sending(&server, Duration::ZERO);
     rt.update(|app, _| {
         for words in ["The first note", "The second note", "The third note"] {
@@ -244,8 +285,8 @@ fn messages_due_together_go_in_the_order_they_were_sent() {
 
 #[test]
 fn while_the_outbox_is_open_the_windows_keys_wait_and_escape_closes_it() {
-    let server = Arc::new(Server::default());
-    server.refuse_next(Failure::Refused("Recipient unknown.".to_owned()));
+    let server = Server::default();
+    server.refuse_next(SendError::TurnedBack(ServerError::Refused("Recipient unknown.".to_owned())));
     let (mut rt, woken, open) = sending(&server, Duration::ZERO);
     reply_and_send(&mut rt, &woken);
     click(&mut rt, &woken, "outbox-button");
@@ -258,4 +299,83 @@ fn while_the_outbox_is_open_the_windows_keys_wait_and_escape_closes_it() {
     settle(&mut rt, &woken);
     assert!(!rt.state.outbox.is_open());
     assert!(rt.find("outbox-button").is_some(), "the message still waits");
+}
+
+#[test]
+fn a_message_from_an_account_ore_cant_send_from_yet_waits_in_the_outbox() {
+    let (mut rt, woken, _) = sending_through(Box::new(Unsupported), Duration::ZERO);
+    reply_and_send(&mut rt, &woken);
+
+    let (_, phase) = only_queued(&rt.state);
+    let Phase::Unsent { error, maybe_sent: false, .. } = phase else { panic!("waiting for the person: {phase:?}") };
+    assert_eq!(error, "Ore can’t send from Gmail accounts yet.");
+}
+
+/// A window with the demo account kept in step with `server`, sending each message at once.
+fn sending_from_demo(server: &DemoServer) -> (Runtime<App>, Receiver<()>) {
+    let servers = Providers::default().serving(demo::ACCOUNT, server);
+    let mut app = testing::demo().syncing_with(Box::new(servers));
+    app.add_demo_account();
+    app.choices.undo_send = Duration::ZERO;
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    (rt, woken)
+}
+
+/// Sends a note about `subject` from the demo account to Ploy, copied blind to `blind`.
+fn send_from_demo(rt: &mut Runtime<App>, woken: &Receiver<()>, subject: &str, blind: &str) {
+    rt.update(|app, _| {
+        let account = app.store.account(demo::ACCOUNT).expect("the demo account").clone();
+        let mut draft = Draft::start(app.new_draft_id(), &Prefill::default(), &account);
+        draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
+        draft.bcc = blind.to_owned();
+        draft.subject = subject.to_owned();
+        draft.text.insert_str(0, "See you there.");
+        app.send(draft);
+    });
+    settle(rt, woken);
+}
+
+/// The messages about `subject` in the demo account's mailbox with `role`.
+fn about(app: &App, role: MailboxRole, subject: &str) -> Vec<MessageId> {
+    let mailbox = app.store.mailbox_with_role(demo::ACCOUNT, role).expect("the demo account's mailbox").id;
+    let filed = app.store.messages_in(Scope::Mailbox(mailbox));
+    filed.iter().copied().filter(|&id| app.store.message(id).is_some_and(|m| m.subject == subject)).collect()
+}
+
+#[test]
+fn mail_sent_from_the_demo_account_comes_back_from_its_server() {
+    let server = demo::server(&demo::account());
+    let (mut rt, woken) = sending_from_demo(&server);
+    send_from_demo(&mut rt, &woken, "Back from the server", "nok@demo.example");
+
+    assert_eq!(rt.state.store.outbox().count(), 0, "it went");
+    let sent = about(&rt.state, MailboxRole::Sent, "Back from the server");
+    let [copy] = sent[..] else { panic!("one copy in Sent: {sent:?}") };
+    assert!(rt.state.store.server_copy(copy).is_some(), "the server's, in place of the one filed as it went");
+    let inbox = about(&rt.state, MailboxRole::Inbox, "Back from the server");
+    let [arrived] = inbox[..] else { panic!("sent to itself, it arrived: {inbox:?}") };
+    assert!(!rt.state.store.message(arrived).is_some_and(|m| m.is_read()), "new");
+}
+
+#[test]
+fn a_message_turned_away_for_its_accounts_password_waits_for_the_person_to_sign_in_again() {
+    let server = demo::server(&demo::account());
+    let (mut rt, woken) = sending_from_demo(&server);
+    let refused = ServerError::SignInRefused("The server turned down the password.".to_owned());
+    server.fail_with(Some(refused.clone()));
+    send_from_demo(&mut rt, &woken, "Turned away", "anan@example.org");
+
+    let (id, phase) = only_queued(&rt.state);
+    assert!(matches!(phase, Phase::Retrying { tries: 1, .. }), "{phase:?}");
+    let status = rt.state.account_status(demo::ACCOUNT);
+    assert!(matches!(&status, Some(Status::Paused { why, .. }) if *why == refused), "its account checked: {status:?}");
+
+    let calls = server.calls();
+    rt.update(|app, _| app.send_now(id));
+    settle(&mut rt, &woken);
+    assert_eq!(server.calls(), calls, "not tried while its account waits for the person");
+    let (_, phase) = only_queued(&rt.state);
+    let Phase::Retrying { tries: 2, error, .. } = phase else { panic!("tried again later: {phase:?}") };
+    assert_eq!(error, "The server turned down the password.");
 }

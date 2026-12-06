@@ -124,9 +124,14 @@ seconds later, then twice as long after each try, up to an hour.
 
 A message the server refuses, or one lost on its way with no word of whether it arrived, waits in the Outbox at the
 foot of the sidebar until you send it again, change it or discard it. One that may have arrived says so, offers to
-show Sent, and asks before going again; so does one that was on its way when Ore quit. Sending through iCloud, IMAP,
-Gmail and Outlook comes with syncing those accounts; until then only the demo accounts send, and a message from any
-other waits in the Outbox, saying why.
+show Sent, and asks before going again; so does one that was on its way when Ore quit.
+
+Each message goes through its own account's server, which keeps a copy in Sent; once it went, Ore asks that server
+what changed, and the server's copy takes the place of the one filed at once. While an account waits for you to sign
+in again, its mail isn't tried: the server would only turn it away. Sending through iCloud, IMAP, Gmail and Outlook
+comes with syncing those accounts; until then only the demo accounts send (the demo server keeps what they send in
+Sent, and what they send themselves arrives in their Inbox), and a message from any other waits in the Outbox, saying
+why.
 
 ## Keeping in step
 
