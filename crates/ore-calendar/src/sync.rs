@@ -19,7 +19,9 @@
 //! Events are kept in step from [`HORIZON`] back on. When the person goes further back, the
 //! calendars they see are read for that stretch ([`Event::LookBack`]): between passes, or after
 //! the jobs of the pass under way. What of it they were read for, a month at a time, is kept
-//! until Ore quits ([`Past`]).
+//! until Ore quits ([`Past`]). The person can also have the calendars they see searched by their
+//! service, whenever the events are ([`Event::Search`]), read the same way; how that went is
+//! followed by a [`Search`].
 
 use std::collections::VecDeque;
 use std::mem;
@@ -33,8 +35,10 @@ use crate::store::Listing;
 use crate::time::Window;
 
 mod past;
+mod search;
 
 pub use past::Past;
+pub use search::{Search, Searched};
 
 /// How long after a full pass ends the next one starts, unless something brings it sooner.
 pub const FULL_PASS_EVERY: SignedDuration = SignedDuration::from_mins(5);
@@ -63,6 +67,9 @@ pub enum EventRead {
     /// Those that touch the window, a stretch before the [`HORIZON`] the person went to. It leaves
     /// how far the calendar is read as it was.
     Past(Window),
+    /// Those the service's search finds for the words, whenever they are: older ones than the
+    /// [`HORIZON`] among them. It leaves how far the calendar is read as it was.
+    Matching(String),
 }
 
 impl EventRead {
@@ -87,7 +94,7 @@ impl EventRead {
             (Self::Since(_) | Self::Changes(_), None) => Err(ServerError::Garbled(
                 "The calendar’s service didn’t say where to read its changes from next.".to_owned(),
             )),
-            (Self::Past(_), _) => Ok(None),
+            (Self::Past(_) | Self::Matching(_), _) => Ok(None),
         }
     }
 
@@ -96,7 +103,7 @@ impl EventRead {
     pub fn ended(&self) -> Progress {
         match self {
             Self::Between(_) => Progress::Later,
-            Self::Since(_) | Self::Changes(_) | Self::Past(_) => Progress::Done,
+            Self::Since(_) | Self::Changes(_) | Self::Past(_) | Self::Matching(_) => Progress::Done,
         }
     }
 }
@@ -176,11 +183,29 @@ impl State {
     /// The stretches before the horizon being read, or to be in the pass under way, each with its
     /// calendar.
     pub fn looking_back(&self) -> impl Iterator<Item = (CalendarId, Window)> + '_ {
+        self.reads_aside().filter_map(|(calendar, read)| match read {
+            EventRead::Past(window) => Some((calendar, *window)),
+            _ => None,
+        })
+    }
+
+    /// The words the service's search is asked for, or to be in the pass under way, each with the
+    /// calendar it searches.
+    pub fn searching(&self) -> impl Iterator<Item = (CalendarId, &str)> + '_ {
+        self.reads_aside().filter_map(|(calendar, read)| match read {
+            EventRead::Matching(words) => Some((calendar, words.as_str())),
+            _ => None,
+        })
+    }
+
+    /// The reads apart from keeping the calendars in step under way, or to be in the pass under
+    /// way, each with its calendar.
+    fn reads_aside(&self) -> impl Iterator<Item = (CalendarId, &EventRead)> + '_ {
         let jobs = match self {
             Self::Working(pass) => Some(std::iter::once(&pass.job).chain(&pass.plan)),
             Self::Resting { .. } | Self::Paused { .. } | Self::SignedOut => None,
         };
-        jobs.into_iter().flatten().filter_map(Job::past)
+        jobs.into_iter().flatten().filter_map(Job::aside)
     }
 
     /// When the clock next means something to it ([`Event::Tick`]): a full pass comes due or a
@@ -311,19 +336,26 @@ impl Job {
         Self::Read { calendar, page: None }
     }
 
-    /// Reading `calendar` for the stretch `window` before the horizon.
-    fn read_past((calendar, window): (CalendarId, Window)) -> Self {
-        Self::Read { calendar, page: Some(Page { read: EventRead::Past(window), token: None }) }
+    /// Reading `calendar` by `read` from its start: for a stretch before the horizon, or a search.
+    fn read_aside((calendar, read): (CalendarId, EventRead)) -> Self {
+        Self::Read { calendar, page: Some(Page { read, token: None }) }
     }
 
-    /// The stretch before the horizon it reads, with its calendar, when it reads one.
-    fn past(&self) -> Option<(CalendarId, Window)> {
+    /// The read it makes apart from keeping the calendar in step, with its calendar, when it makes
+    /// one: a stretch before the horizon, or a search.
+    fn aside(&self) -> Option<(CalendarId, &EventRead)> {
         match self {
-            Self::Read { calendar, page: Some(Page { read: EventRead::Past(window), .. }) } => {
-                Some((*calendar, *window))
-            }
+            Self::Read {
+                calendar,
+                page: Some(Page { read: read @ (EventRead::Past(_) | EventRead::Matching(_)), .. }),
+            } => Some((*calendar, read)),
             Self::List | Self::Perform | Self::Read { .. } => None,
         }
+    }
+
+    /// Whether it is a search's read.
+    fn searches(&self) -> bool {
+        matches!(self.aside(), Some((_, EventRead::Matching(_))))
     }
 }
 
@@ -368,9 +400,9 @@ impl Pass {
                 None
             }
             (job @ Job::Read { calendar, .. }, Event::Failed(error)) => {
-                // A stretch before the horizon is asked again when the person goes back to it: the
-                // calendar is no less in step for it.
-                if job.past().is_none() {
+                // A stretch before the horizon is asked again when the person goes back to it, a
+                // search when they ask again: the calendar is no less in step for either.
+                if job.aside().is_none() {
                     self.skipped.push((*calendar, error));
                 }
                 None
@@ -434,6 +466,11 @@ pub enum Event {
     /// ([`Past::wanted`]), between passes or after the jobs of the pass under way. Paused or signed
     /// out, they are not.
     LookBack(Vec<(CalendarId, Window)>),
+    /// The person asked for the events the service's search finds for words, on calendars they
+    /// see: each calendar is searched for its words, between passes or after the jobs of the pass
+    /// under way, in place of what an earlier search had yet to start. Paused or signed out, they
+    /// are not.
+    Search(Vec<(CalendarId, String)>),
     /// The worker read the calendar list and the store took it: these calendars are read, in this
     /// order.
     Listed(Vec<CalendarId>),
@@ -488,11 +525,12 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 enter(state, State::Working(pass))
             }
             Event::LookBack(stretches) => {
-                let mut jobs = stretches.into_iter().map(Job::read_past);
-                let Some(job) = jobs.next() else { return Effect::None };
-                let mut pass = Pass::new(job, Kind::Between { next: *next, last: last.clone() }, None);
-                pass.plan.extend(jobs);
-                enter(state, State::Working(pass))
+                let reads = stretches.into_iter().map(|(calendar, window)| (calendar, EventRead::Past(window)));
+                read_aside(state, reads.collect())
+            }
+            Event::Search(searches) => {
+                let reads = searches.into_iter().map(|(calendar, words)| (calendar, EventRead::Matching(words)));
+                read_aside(state, reads.collect())
             }
             _ => Effect::None,
         },
@@ -514,7 +552,14 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 Effect::None
             }
             Event::LookBack(stretches) => {
-                pass.plan.extend(stretches.into_iter().map(Job::read_past));
+                let reads = stretches.into_iter().map(|(calendar, window)| (calendar, EventRead::Past(window)));
+                pass.plan.extend(reads.map(Job::read_aside));
+                Effect::None
+            }
+            Event::Search(searches) => {
+                pass.plan.retain(|job| !job.searches());
+                let reads = searches.into_iter().map(|(calendar, words)| (calendar, EventRead::Matching(words)));
+                pass.plan.extend(reads.map(Job::read_aside));
                 Effect::None
             }
             Event::Refresh | Event::Reconnect => {
@@ -552,6 +597,17 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             _ => Effect::None,
         },
     }
+}
+
+/// Starts a pass between full passes from `state`, resting, that makes `reads` apart from keeping
+/// the calendars in step, each of its calendar; none when there are none.
+fn read_aside(state: &mut State, reads: Vec<(CalendarId, EventRead)>) -> Effect {
+    let State::Resting { next, last } = state else { return Effect::None };
+    let mut jobs = reads.into_iter().map(Job::read_aside);
+    let Some(job) = jobs.next() else { return Effect::None };
+    let mut pass = Pass::new(job, Kind::Between { next: *next, last: last.clone() }, None);
+    pass.plan.extend(jobs);
+    enter(state, State::Working(pass))
 }
 
 /// Puts the account in `new`, saying what that asks.

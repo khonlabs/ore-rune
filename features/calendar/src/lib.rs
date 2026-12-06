@@ -34,6 +34,7 @@ use jiff::tz::TimeZone;
 use ore_calendar::calendar::CalendarId;
 use ore_calendar::intent::CalendarIntent;
 use ore_calendar::store::CalendarStore;
+use ore_calendar::sync::Searched;
 use ore_calendar::time::Window;
 use ore_core::sync::Status;
 use ore_core::{Account, AccountId, ServerError};
@@ -72,6 +73,14 @@ pub trait CalendarHost: 'static {
     fn change_calendars(&mut self, intent: CalendarIntent);
     /// Asks the person to sign in to `account` again, whose calendar service waits for it.
     fn sign_in_again(&mut self, account: AccountId);
+    /// Asks each account's calendar service for the events its search finds for each of `words`
+    /// ([`service_searches`](ore_calendar::search::service_searches)), older ones than Ore keeps
+    /// among them: what they find joins the calendars.
+    fn search_services(&mut self, words: &[String]);
+    /// How asking for `words` stands at each account whose calendars Ore keeps in step, in the
+    /// person's order: None where they weren't asked for since Ore opened, or other words were
+    /// asked for since.
+    fn services_searched(&self, words: &[String]) -> Vec<(AccountId, Option<Searched>)>;
 }
 
 /// The calendar's own state: where the person is in it, and the clock it is drawn by.

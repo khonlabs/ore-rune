@@ -149,3 +149,18 @@ fn the_toolbars_search_finds_an_event_and_a_press_shows_it_on_its_day() {
     assert_eq!(rt.state.calendars.event(&picked).map(|event| event.title.as_str()), Some("Team lunch"));
     assert!(shown(&rt, "day-columns"), "the page again, the event on it");
 }
+
+#[test]
+fn the_calendar_service_is_searched_for_an_event_older_than_ore_keeps() {
+    let (mut rt, woken, _) = with_calendars();
+    switch_to(&mut rt, &woken, Half::Calendar);
+    rt.update(|app, _| app.calendar.half.search_for("kickoff"));
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "No Events Match “kickoff”"), "two years back, not kept: {:?}", texts(&rt));
+
+    click(&mut rt, &woken, "calendar-search-older");
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Project kickoff"), "{:?}", texts(&rt));
+    let title = demo::account().title().to_owned();
+    assert!(shows(&rt, &format!("Searched {title} for older events.")), "{:?}", texts(&rt));
+}

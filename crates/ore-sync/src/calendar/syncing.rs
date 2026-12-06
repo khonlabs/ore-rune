@@ -1,11 +1,12 @@
 //! One account's calendar syncing, between its state machine ([`ore_calendar::sync`]) and the
 //! store: what each step asks of the store before the account's worker can start its job, and what
-//! the worker's result does to the store before the state machine hears how it went.
+//! the worker's result does to the store before the state machine hears how it went. It follows the
+//! last search of the account's calendar service that the person asked for, too.
 
 use jiff::{SignedDuration, Timestamp};
 use ore_calendar::request::Setback;
 use ore_calendar::store::{EventPage, Listing};
-use ore_calendar::sync::{Effect, Event, EventRead, HORIZON, Page, Past, Progress, State, step};
+use ore_calendar::sync::{Effect, Event, EventRead, HORIZON, Page, Past, Progress, Search, Searched, State, step};
 use ore_calendar::{Calendar, CalendarId, CalendarStore, Window};
 use ore_core::AccountId;
 
@@ -25,6 +26,8 @@ pub struct Syncing {
     extras_due: Timestamp,
     /// What of each calendar's past before the horizon was read since Ore opened.
     past: Past,
+    /// The last search of the account's calendar service the person asked for since Ore opened.
+    search: Option<Search>,
 }
 
 /// What moving an account's calendar syncing on came to.
@@ -39,7 +42,7 @@ pub struct Turn {
 impl Syncing {
     /// `account`'s calendar syncing as Ore opens, its first full pass due at `now`.
     pub fn new(account: AccountId, now: Timestamp) -> Self {
-        Self { account, state: State::new(now), extras_due: now, past: Past::default() }
+        Self { account, state: State::new(now), extras_due: now, past: Past::default(), search: None }
     }
 
     pub fn account(&self) -> AccountId {
@@ -73,6 +76,15 @@ impl Syncing {
     /// Moves it on by `event` at `now`, doing what the step asks of the store. The job for the
     /// worker, when one starts.
     pub fn handle(&mut self, store: &mut CalendarStore, event: Event, now: Timestamp) -> Option<Job> {
+        let job = self.advance(store, event, now);
+        if let Some(search) = &mut self.search {
+            search.settle(&self.state);
+        }
+        job
+    }
+
+    /// Steps the state machine on from `event` at `now` as long as what it asks needs no worker.
+    fn advance(&mut self, store: &mut CalendarStore, event: Event, now: Timestamp) -> Option<Job> {
         let mut event = event;
         loop {
             match step(&mut self.state, event, now) {
@@ -105,8 +117,7 @@ impl Syncing {
     /// what of it lies before the horizon, as far as it wasn't since Ore opened. The job for the
     /// worker, when one starts.
     pub fn look_back(&mut self, store: &mut CalendarStore, window: Window, now: Timestamp) -> Option<Job> {
-        let shown = |id: &CalendarId| store.calendar(*id).is_some_and(Calendar::is_shown);
-        let calendars: Vec<CalendarId> = store.to_read(self.account).into_iter().filter(shown).collect();
+        let calendars = self.shown(store);
         let reading: Vec<(CalendarId, Window)> = self.state.looking_back().collect();
         let wanted = self.past.wanted(&calendars, window, now, &reading);
         if wanted.is_empty() {
@@ -115,10 +126,37 @@ impl Syncing {
         self.handle(store, Event::LookBack(wanted), now)
     }
 
+    /// The person asked the account's calendar service at `now` for the events its search finds
+    /// for each of `words`: each calendar of the account they see is searched for each, in place of
+    /// an earlier search. The job for the worker, when one starts.
+    pub fn search(&mut self, store: &mut CalendarStore, words: Vec<String>, now: Timestamp) -> Option<Job> {
+        let searches = self
+            .shown(store)
+            .into_iter()
+            .flat_map(|calendar| words.iter().map(move |words| (calendar, words.clone())))
+            .collect();
+        self.search = Some(Search::new(words));
+        self.handle(store, Event::Search(searches), now)
+    }
+
+    /// How the last search of the account's calendar service stands, when it asked for `words`.
+    pub fn searched(&self, words: &[String]) -> Option<Searched> {
+        self.search.as_ref().filter(|search| search.is_for(words)).map(Search::searched)
+    }
+
+    /// The account's calendars the person sees, that its full passes read.
+    fn shown(&self, store: &CalendarStore) -> Vec<CalendarId> {
+        let shown = |id: &CalendarId| store.calendar(*id).is_some_and(Calendar::is_shown);
+        store.to_read(self.account).into_iter().filter(shown).collect()
+    }
+
     /// Takes what the worker did into the store at `now`, then moves on: the next job, and what
     /// the store took that the app acts on.
     pub fn finished(&mut self, store: &mut CalendarStore, done: Done, now: Timestamp) -> Turn {
         let mut turn = Turn::default();
+        if let (Some(search), Done::Read { read, result: Err(why), .. }) = (&mut self.search, &done) {
+            search.failed(read, why);
+        }
         let event = match done {
             Done::Listed { extras, result: Ok(read) } => {
                 self.take_account(store, read, extras, now);

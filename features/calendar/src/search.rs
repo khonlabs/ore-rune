@@ -2,7 +2,8 @@
 //! place of the page. Those coming up come first, the soonest at the top, then those past, the
 //! latest at the top, each under the day it starts. A press shows the event on its day and ends the
 //! search; so does moving the calendar to another page. Escape empties the field, and leaves it
-//! once it is empty.
+//! once it is empty. The calendar services can be asked for more, older events among them
+//! ([`services`]).
 
 use std::rc::Rc;
 
@@ -11,10 +12,10 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::layout::days_of;
 use ore_calendar::occurrence::Occurrence;
-use ore_calendar::search::{Found, Index};
+use ore_calendar::search::{Found, Index, service_searches};
 use ore_calendar::store::CalendarStore;
 use ore_core::search::SearchQuery;
-use ore_ui::widgets::empty_state;
+use ore_ui::widgets::{empty_state, empty_state_with_actions};
 use ore_ui::{Scheme, icons, space};
 use rune::{Derived, El, Key, KeyEvent, ScrollSpec, Shadow, TextEdit, Tx, col, row, text};
 use rune_kit::TextInput;
@@ -23,6 +24,8 @@ use crate::header::reveal;
 use crate::look::Look;
 use crate::schedule::MEASURE;
 use crate::{CalendarHost, listing, when};
+
+mod services;
 
 /// The field's width: room for a few words without crowding the toolbar.
 const WIDTH: f32 = 24.0 * space::GRID;
@@ -38,6 +41,8 @@ pub(crate) struct Search {
     index: Derived<Index>,
     /// Kept until the words, the events, the minute or the zone change.
     found: Derived<Found>,
+    /// What the calendar services' searches are asked for, for the field's words.
+    service_words: Derived<Vec<String>>,
 }
 
 impl Search {
@@ -60,6 +65,12 @@ impl Search {
     /// Empties the field, leaving the person where they were: the page shows again.
     pub(crate) fn end(&mut self) {
         self.field.clear();
+    }
+
+    /// What the calendar services' searches are asked for, for the field's words.
+    fn service_words(&self) -> Rc<Vec<String>> {
+        let text = self.field.text.as_str();
+        self.service_words.get_or_compute(text, || service_searches(&SearchQuery::parse(text)))
     }
 
     /// The events the field's words find in `store`, as of `now` in `zone`.
@@ -116,10 +127,15 @@ fn key<H: CalendarHost>(host: &mut H, ev: &KeyEvent, tx: &mut Tx) -> bool {
 pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let half = host.calendar_half();
     let found = half.search.found(host.calendars(), half.now(), half.zone());
+    let foot = services::foot(host, &half.search.service_words(), scheme);
     if found.is_empty() {
         let title = format!("No Events Match “{}”", half.search.field.text.trim());
-        return empty_state(&scheme.kit, &title, "Events on the calendars shown were searched.")
-            .key("calendar-search-empty");
+        let detail = "Events on the calendars shown were searched.";
+        let empty = match foot {
+            Some(foot) => empty_state_with_actions(&scheme.kit, &title, detail, foot),
+            None => empty_state(&scheme.kit, &title, detail),
+        };
+        return empty.key("calendar-search-empty");
     }
     // Inset, so the headings' ground stays off the page's edge.
     col()
@@ -131,6 +147,10 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
         .scroll(ScrollSpec::default())
         .children(section(host, "Coming Up", "calendar-search-coming", &found.coming, scheme))
         .children(section(host, "Past", "calendar-search-past", &found.past, scheme))
+        // Under the rows, within their measure.
+        .children(foot.map(|foot| {
+            row().w_full().px(space::SM).child(col().w_full().max_w(MEASURE).center().py(space::MD).child(foot))
+        }))
 }
 
 /// `occurrences` under `title`, which stays at the top while they scroll under it, each run of them

@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use ore_calendar::intent::new_event;
 use ore_calendar::request::{HOLD, Setback};
 use ore_calendar::store::Listing;
-use ore_calendar::sync::{Event as SyncEvent, EventRead, FULL_PASS_EVERY, HORIZON, State};
+use ore_calendar::sync::{Event as SyncEvent, EventRead, FULL_PASS_EVERY, HORIZON, Searched, State};
 use ore_calendar::{CalendarId, CalendarIntent, CalendarStore, EventTime, Window};
 use ore_core::sync::Status;
 use ore_core::{AccountId, ServerError};
@@ -78,7 +78,7 @@ fn asked(google: &GoogleCalendar, from: usize) -> Vec<String> {
             let named: Vec<String> = query
                 .split('&')
                 .filter_map(|pair| pair.split_once('='))
-                .filter(|(name, _)| ["timeMin", "timeMax", "syncToken", "pageToken"].contains(name))
+                .filter(|(name, _)| ["timeMin", "timeMax", "syncToken", "pageToken", "q"].contains(name))
                 .map(|(name, value)| format!("{name}={}", percent_decode_str(value).decode_utf8_lossy()))
                 .collect();
             let path = percent_decode_str(path).decode_utf8_lossy().into_owned();
@@ -335,4 +335,85 @@ fn a_stretch_that_cant_be_read_is_asked_again_when_the_person_goes_back() {
     drive(&mut syncing, &mut store, &mut session(&google), job, now());
     assert_eq!(titles(&store, MINE), ["kickoff", "offsite", "review"]);
     assert_eq!(syncing.look_back(&mut store, week, now()), None);
+}
+
+/// The words "kickoff" asks a calendar service's search for.
+fn kickoff() -> Vec<String> {
+    vec!["kickoff".to_owned()]
+}
+
+#[test]
+fn a_search_asks_google_calendar_of_each_calendar_shown_and_keeps_what_it_finds() {
+    let google = google();
+    google.put(TEAM, timed("Kickoff party", "2023-06-01T10:00:00Z", "2023-06-01T12:00:00Z"));
+    let (mut syncing, mut store) = synced(&google);
+    let listing = store.listing(MINE).cloned();
+    assert_eq!(syncing.searched(&kickoff()), None, "not asked yet");
+    let from = google.asked().len();
+    let job = syncing.search(&mut store, kickoff(), now());
+    assert_eq!(syncing.searched(&kickoff()), Some(Searched::Searching));
+    assert_eq!(syncing.state().status(), Status::Updated(Some(now())), "the person isn't shown a check");
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    assert_eq!(
+        asked(&google, from),
+        [format!("GET calendars/{PRIMARY}/events q=kickoff"), format!("GET calendars/{TEAM}/events q=kickoff")],
+        "the holidays, not shown, aren't searched"
+    );
+    assert_eq!(syncing.searched(&kickoff()), Some(Searched::Done));
+    assert_eq!(syncing.searched(&["party".to_owned()]), None, "for other words");
+    assert_eq!(titles(&store, MINE), ["kickoff", "offsite", "review"]);
+    assert_eq!(titles(&store, SHARED), ["Kickoff party", "standup"]);
+    assert_eq!(store.listing(MINE).cloned(), listing, "kept in step as before");
+}
+
+#[test]
+fn a_search_asks_once_for_each_run_of_words() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    let from = google.asked().len();
+    let words = vec!["team kickoff".to_owned(), "team offsite".to_owned()];
+    let job = syncing.search(&mut store, words.clone(), now());
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    let asked: Vec<String> = asked(&google, from).into_iter().filter(|asked| asked.contains(PRIMARY)).collect();
+    assert_eq!(
+        asked,
+        [
+            format!("GET calendars/{PRIMARY}/events q=team kickoff"),
+            format!("GET calendars/{PRIMARY}/events q=team offsite")
+        ]
+    );
+    assert_eq!(syncing.searched(&words), Some(Searched::Done));
+}
+
+#[test]
+fn a_calendar_that_cant_be_searched_fails_the_search_and_its_calendar_stays_in_step() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    google.fail_next(Method::Get, 404, "{}");
+    let job = syncing.search(&mut store, kickoff(), now());
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    assert!(matches!(syncing.searched(&kickoff()), Some(Searched::Failed(ServerError::Refused(_)))));
+    assert_eq!(syncing.state().unread(), [], "the calendar is no less in step");
+    assert_eq!(syncing.state().status(), Status::Updated(Some(now())));
+
+    let job = syncing.search(&mut store, kickoff(), now());
+    assert_eq!(syncing.searched(&kickoff()), Some(Searched::Searching), "asked again");
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    assert_eq!(syncing.searched(&kickoff()), Some(Searched::Done));
+    assert_eq!(titles(&store, MINE), ["kickoff", "offsite", "review"]);
+}
+
+#[test]
+fn a_search_while_the_account_cant_reach_google_calendar_fails_at_once_with_why() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    google.fail_next(Method::Get, 503, "{}");
+    let job = syncing.search(&mut store, kickoff(), now());
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    let paused = syncing.searched(&kickoff());
+    assert!(matches!(paused, Some(Searched::Failed(ServerError::Unavailable(_)))), "{paused:?}");
+    assert!(matches!(syncing.state(), State::Paused { .. }));
+
+    assert_eq!(syncing.search(&mut store, kickoff(), now()), None, "nothing is asked while paused");
+    assert!(matches!(syncing.searched(&kickoff()), Some(Searched::Failed(ServerError::Unavailable(_)))));
 }

@@ -14,7 +14,7 @@ use std::io;
 use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 
 use ore_calendar::request::Work;
-use ore_calendar::sync::{Event, State};
+use ore_calendar::sync::{Event, Searched, State};
 use ore_calendar::{CalendarId, CalendarStore, Setback, Window};
 use ore_core::sync::Status;
 use ore_core::{AccountId, MailStore, ServerError, Timestamp};
@@ -104,7 +104,7 @@ impl CalendarSyncs {
     /// Keeps the calendars of each account in `mail` up to date that aren't already, from `now`,
     /// when Ore reaches its calendar service; an account gone stops being, its worker ending once it
     /// is done with its job, and its calendars leave `store`. Says in `problems` what couldn't start.
-    fn follow(
+    pub(super) fn follow(
         &mut self,
         servers: &mut dyn Servers,
         mail: &MailStore,
@@ -188,6 +188,19 @@ impl CalendarSyncs {
         now: Timestamp,
     ) -> Vec<String> {
         self.move_each(mail, store, now, |syncing, store| syncing.look_back(store, window, now))
+    }
+
+    /// The person asked at `now` for the events each account's calendar service finds for each of
+    /// `words`, on the calendars they see.
+    fn search(&mut self, mail: &MailStore, store: &mut CalendarStore, words: &[String], now: Timestamp) -> Vec<String> {
+        self.move_each(mail, store, now, |syncing, store| syncing.search(store, words.to_vec(), now))
+    }
+
+    /// How asking for `words` stands at each account of `mail` whose calendars are kept up to date,
+    /// in the person's order: None where they weren't asked for, or other words were since.
+    fn searched(&self, mail: &MailStore, words: &[String]) -> Vec<(AccountId, Option<Searched>)> {
+        let line = |account: &AccountId| self.lines.get(account).map(|line| (*account, line.syncing.searched(words)));
+        mail.accounts().iter().filter_map(|account| line(&account.id)).collect()
     }
 
     /// Moves each account's calendar syncing on by `step` at `now`, handing its worker the job it
@@ -390,6 +403,21 @@ impl App {
         for problem in problems {
             self.tell(problem);
         }
+    }
+
+    /// Asks each account's calendar service for the events its search finds for each of `words`,
+    /// on the calendars the person sees: what they find joins the calendars.
+    pub(crate) fn search_calendar_services(&mut self, words: &[String]) {
+        let problems = self.syncs.calendars.search(&self.store, &mut self.calendars, words, format::now());
+        for problem in problems {
+            self.tell(problem);
+        }
+    }
+
+    /// How asking for `words` stands at each account whose calendars are kept up to date, in the
+    /// person's order: None where they weren't asked for, or other words were since.
+    pub(crate) fn calendar_services_searched(&self, words: &[String]) -> Vec<(AccountId, Option<Searched>)> {
+        self.syncs.calendars.searched(&self.store, words)
     }
 
     /// Asks `account`'s calendar service what changed, now: the person gave the account

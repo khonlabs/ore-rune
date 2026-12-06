@@ -17,13 +17,13 @@ fn found(id: &EventId) -> String {
 }
 
 /// The toolbar's search field and arrows over the calendar's page.
-fn view(host: &Host, _: &mut Cx<Host>) -> El {
+pub(super) fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(host.dark);
     let toolbar = row().child(navigation(host, scheme)).child(field(host, scheme));
     col().w_full().h_full().child(toolbar).child(crate::view(host, scheme))
 }
 
-fn window(host: Host) -> Runtime<Host> {
+pub(super) fn window(host: Host) -> Runtime<Host> {
     let mut rt = Runtime::new(host, view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     settle(&mut rt);

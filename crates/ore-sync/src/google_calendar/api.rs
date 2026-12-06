@@ -103,7 +103,8 @@ impl Api {
     }
 
     /// A page of `calendar`'s events by `read`. Series come whole, with the instances changed or
-    /// cancelled on their own beside them; a read of what changed lists what was deleted too.
+    /// cancelled on their own beside them; a read of what changed lists what was deleted too. A
+    /// search is Google Calendar's own: the words in the title, place, details or people.
     pub fn events(&self, calendar: &str, read: &EventRead, page: Option<&str>) -> Result<Events, ServerError> {
         let bounds: Vec<(&str, String)> = match read {
             EventRead::Between(window) | EventRead::Past(window) => {
@@ -111,6 +112,7 @@ impl Api {
             }
             EventRead::Since(since) => vec![("timeMin", since.to_string())],
             EventRead::Changes(token) => vec![("syncToken", token.clone())],
+            EventRead::Matching(words) => vec![("q", words.clone())],
         };
         let mut pairs = vec![("maxResults", EVENTS_PER_PAGE)];
         pairs.extend(bounds.iter().map(|(name, value)| (*name, value.as_str())));

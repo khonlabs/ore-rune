@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use ore_calendar::sync::Searched;
 use ore_calendar::{CalendarId, CalendarIntent, CalendarStore};
 use ore_core::adding::{Offer, Service};
 use ore_core::document::{Href, RemoteContent, SourceId};
@@ -97,6 +98,14 @@ impl CalendarHost for App {
 
     fn sign_in_again(&mut self, account: AccountId) {
         accounts::renew(self, account);
+    }
+
+    fn search_services(&mut self, words: &[String]) {
+        self.search_calendar_services(words);
+    }
+
+    fn services_searched(&self, words: &[String]) -> Vec<(AccountId, Option<Searched>)> {
+        self.calendar_services_searched(words)
     }
 }
 

@@ -44,6 +44,8 @@ pub(crate) struct Host {
     pub kept: Vec<Kind>,
     /// The accounts the person was asked to sign in to again.
     pub signing_in: Vec<AccountId>,
+    /// The last search each account's calendar service was asked for, and how it stands.
+    pub searches: BTreeMap<AccountId, (Vec<String>, Searched)>,
 }
 
 impl CalendarHost for Host {
@@ -95,6 +97,22 @@ impl CalendarHost for Host {
 
     fn sign_in_again(&mut self, account: AccountId) {
         self.signing_in.push(account);
+    }
+
+    /// As the app does, for each account whose calendars are kept in step: they search until a
+    /// test says how it went.
+    fn search_services(&mut self, words: &[String]) {
+        for account in self.statuses.keys() {
+            self.searches.insert(*account, (words.to_vec(), Searched::Searching));
+        }
+    }
+
+    fn services_searched(&self, words: &[String]) -> Vec<(AccountId, Option<Searched>)> {
+        let searched = |account| {
+            let (asked, searched) = self.searches.get(account)?;
+            (asked == words).then(|| searched.clone())
+        };
+        self.statuses.keys().map(|account| (*account, searched(account))).collect()
     }
 }
 
@@ -208,6 +226,7 @@ pub(crate) fn host(kind: Kind) -> Host {
         unread: BTreeMap::new(),
         kept: Vec::new(),
         signing_in: Vec::new(),
+        searches: BTreeMap::new(),
     }
 }
 

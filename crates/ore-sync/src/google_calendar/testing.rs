@@ -2,8 +2,10 @@
 //! against, with Google's token server beside it. It keeps the account's calendar list and each
 //! calendar's events as Google Calendar writes them, numbers every change, and answers the API's
 //! requests as Google Calendar does, as far as Ore asks: a sync token is the number of the last
-//! change a read saw, an instance a series makes has the id `<series>_<start>`, and a patch merges
-//! into what is there. What tests do to it stands for other devices and other people.
+//! change a read saw, an instance a series makes has the id `<series>_<start>`, a patch merges into
+//! what is there, and a search (`q`) finds the events that hold each word, without regard to case,
+//! in their title, place, details or people. What tests do to it stands for other devices and other
+//! people.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -262,6 +264,8 @@ impl State {
         };
         let moment = |name: &str| query.get(name).and_then(|at| at.parse::<Timestamp>().ok());
         let (from, until) = (moment("timeMin"), moment("timeMax"));
+        let words: Vec<String> =
+            query.get("q").map_or_else(Vec::new, |q| q.split_whitespace().map(str::to_lowercase).collect());
         let items = events.iter().filter(|kept| {
             let event = &kept.resource;
             if let Some(since) = since {
@@ -276,6 +280,7 @@ impl State {
             let repeats = event.get("recurrence").is_some();
             from.is_none_or(|from| repeats || end.is_none_or(|end| end > from))
                 && until.is_none_or(|until| start.is_none_or(|start| start < until))
+                && holds(event, &words)
         });
         self.page(items.map(|kept| kept.resource.clone()).collect(), query)
     }
@@ -447,6 +452,20 @@ impl State {
         events.push(Kept { resource: event.clone(), changed });
         answer(200, &event.to_string())
     }
+}
+
+/// Whether `event` holds each of `words`, lower case, in its title, place, details or people.
+fn holds(event: &Value, words: &[String]) -> bool {
+    let people = event["attendees"].as_array().into_iter().flatten().chain([&event["organizer"]]);
+    let text = ["summary", "location", "description"]
+        .iter()
+        .map(|name| &event[*name])
+        .chain(people.flat_map(|person| [&person["email"], &person["displayName"]]))
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_lowercase();
+    words.iter().all(|word| text.contains(word.as_str()))
 }
 
 /// When `event` starts and ends, its days from their midnights in UTC.

@@ -7,7 +7,9 @@
 //! read of what changed gives each event changed since as it is now, and those deleted since by
 //! their ids. A token from before the service forgot what changed
 //! ([`expire_tokens`](DemoCalendar::expire_tokens)), or one it never gave, has the calendar read
-//! whole again. Every read comes in one page, and the calendar list is given whole each time.
+//! whole again. Every read comes in one page, and the calendar list is given whole each time. A
+//! search finds the events that hold each of its words, without regard to case, in their title,
+//! place, details or people, as Google Calendar's does.
 //!
 //! A change Ore hands over comes with the rows it makes ([`Call::rows`]): the service checks that
 //! what the change names is still there, as Google Calendar does, then keeps those rows as its own,
@@ -28,6 +30,7 @@ use ore_calendar::store::CalendarList;
 use ore_calendar::sync::EventRead;
 use ore_calendar::{Calendar, CalendarId, Call, Event, EventId, InstanceStart, Palette, Series, Settings, Status};
 use ore_core::ServerError;
+use ore_core::search::fold;
 
 use crate::calendar::{CalendarSession, CallError, EventsRead, Next};
 
@@ -289,6 +292,14 @@ impl Service {
             EventRead::Since(since) => {
                 (live().filter(|event| reaches(event, *since, Timestamp::MAX)).map(shown).collect(), Vec::new())
             }
+            EventRead::Matching(words) => {
+                let words: Vec<String> = fold(words).split_whitespace().map(str::to_owned).collect();
+                let holds = |event: &Event| {
+                    let text = fold(&searched_text(event));
+                    event.status != Status::Cancelled && words.iter().all(|word| text.contains(word.as_str()))
+                };
+                (live().filter(|event| holds(event)).map(shown).collect(), Vec::new())
+            }
             EventRead::Changes(token) => {
                 let Some(after) = self.version_of(token) else { return Ok(EventsRead::Expired) };
                 let (mut events, mut removed) = (Vec::new(), Vec::new());
@@ -302,7 +313,7 @@ impl Service {
             }
         };
         let token = match read {
-            EventRead::Between(_) | EventRead::Past(_) => None,
+            EventRead::Between(_) | EventRead::Past(_) | EventRead::Matching(_) => None,
             EventRead::Since(_) | EventRead::Changes(_) => Some(format!("v{}", self.version)),
         };
         Ok(EventsRead::Page { events, removed, next: Next::End { token } })
@@ -374,6 +385,20 @@ impl Service {
         }
         Ok(answer)
     }
+}
+
+/// What of `event` a search looks in: its title, place, details, organizer and guests, each name
+/// and address.
+fn searched_text(event: &Event) -> String {
+    let organizer = event.organizer.iter().flat_map(|person| [person.name.as_deref(), person.email.as_deref()]);
+    let guests = event.attendees.iter().flat_map(|guest| [guest.name.as_deref(), Some(guest.email.as_str())]);
+    [Some(event.title.as_str()), Some(event.location.as_str()), Some(event.details.as_str())]
+        .into_iter()
+        .chain(organizer)
+        .chain(guests)
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The Google Meet call made for a request asked under `request`: the same one for every ask.

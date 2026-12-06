@@ -5,7 +5,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use ore_core::search::SearchQuery;
 
-use super::{Found, Index, MOST, plain};
+use super::{Found, Index, MOST, plain, service_searches};
 use crate::calendar::CalendarId;
 use crate::event::{Attachment, Attendee, Event, Person, Series, Status};
 use crate::recurrence::Recurrence;
@@ -242,4 +242,34 @@ fn details_in_html_read_as_words() {
     assert_eq!(plain::text("unclosed <b"), "unclosed <b");
     assert_eq!(plain::text("&#0;&#x110000;"), "&#0;&#x110000;", "nothing a person reads");
     assert_eq!(plain::text("ราคา &ไทย"), "ราคา &ไทย", "an & before letters many bytes long");
+}
+
+/// What a calendar service's search is asked for when the person types `typed`.
+fn asked(typed: &str) -> Vec<String> {
+    service_searches(&SearchQuery::parse(typed))
+}
+
+#[test]
+fn a_service_is_asked_for_the_words_every_event_found_holds() {
+    assert_eq!(asked("budget review"), ["budget review"]);
+    assert_eq!(asked("subject:budget from:ploy \"new office\""), ["budget ploy new office"]);
+    // What such a search can't narrow by is left to the search here.
+    assert_eq!(asked("budget -draft filename:sheet is:unread"), ["budget"]);
+}
+
+#[test]
+fn a_service_is_asked_once_for_each_alternative_of_the_first_set() {
+    assert_eq!(asked("review standup OR retro"), ["review standup", "review retro"]);
+    assert_eq!(asked("plan a OR b c OR d"), ["plan a", "plan b"]);
+    // A set with an alternative such a search can't look for narrows nothing: the next does.
+    assert_eq!(asked("filename:deck OR plan lunch OR dinner"), ["lunch", "dinner"]);
+    assert_eq!(asked("lunch OR lunch"), ["lunch"]);
+}
+
+#[test]
+fn a_service_is_asked_nothing_for_a_search_it_cant_look_for() {
+    assert!(asked("").is_empty());
+    assert!(asked("-draft").is_empty());
+    assert!(asked("filename:deck").is_empty());
+    assert!(asked("before:2025/01/01 has:attachment").is_empty());
 }

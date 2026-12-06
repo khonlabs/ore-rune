@@ -488,6 +488,20 @@ impl Syncs {
         problems
     }
 
+    /// Keeps the calendars of the accounts in `mail` in step at once, as the window's next poll
+    /// would: for a scene that asks their calendar services something before the window first
+    /// polls. What couldn't start.
+    pub(crate) fn follow_calendars_now(
+        &mut self,
+        mail: &MailStore,
+        calendars: &mut CalendarStore,
+        now: Timestamp,
+    ) -> Vec<String> {
+        let mut problems = Vec::new();
+        self.calendars.follow(self.servers.as_mut(), mail, calendars, now, &self.wake, &mut problems);
+        problems
+    }
+
     /// Get Mail: asks every account's server and calendar service what changed, now. Accounts whose
     /// workers stopped start again from the next poll.
     fn refresh(&mut self, store: &mut MailStore, calendars: &mut CalendarStore, now: Timestamp) -> Vec<String> {

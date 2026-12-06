@@ -232,3 +232,20 @@ fn a_page_it_never_gave_is_garbled() {
     let error = crate::calendar::CalendarSession::events(&mut service.session(), &calendar, &read, Some("p2"));
     assert!(matches!(error, Err(ServerError::Garbled(_))), "{error:?}");
 }
+
+#[test]
+fn a_search_finds_what_holds_each_word_whenever_it_is_and_without_regard_to_case() {
+    let service = service();
+    let mut old = timed("Kickoff: Ledger", "2023-03-01T02:00:00Z", "2023-03-01T03:00:00Z");
+    old.location = "Room 4B".to_owned();
+    service.put(TEAM, old);
+    let (mut syncing, mut store) = synced(&service);
+    assert_eq!(shown(&store, TEAM).first().map(String::as_str), Some("standup"), "from before the year kept");
+
+    let words = vec!["KICKOFF room".to_owned()];
+    let job = syncing.search(&mut store, words.clone(), now());
+    drive(&mut syncing, &mut store, &service, job, now());
+    assert_eq!(syncing.searched(&words), Some(ore_calendar::sync::Searched::Done));
+    assert_eq!(shown(&store, TEAM).first().map(String::as_str), Some("Kickoff: Ledger"));
+    assert_eq!(shown(&store, MINE), ["review"], "the kickoff there has no room");
+}

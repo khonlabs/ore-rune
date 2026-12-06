@@ -252,6 +252,16 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_calendar(s, CalendarView::Week);
         s.calendar.half.search_for("quokka");
     }),
+    // The demo account's calendar service searched too: the kickoff two years back, older than Ore
+    // keeps, found there.
+    ("calendar-search-older", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        for problem in s.syncs.follow_calendars_now(&s.store, &mut s.calendars, format::now()) {
+            s.tell(problem);
+        }
+        s.calendar.half.search_for("kickoff");
+        s.search_calendar_services(&["kickoff".to_owned()]);
+    }),
     // The demo account kept in step with its server, its welcome downloaded on opening.
     ("demo-account", |s: &mut App| {
         scene_demo_account(s, None, Here::All);

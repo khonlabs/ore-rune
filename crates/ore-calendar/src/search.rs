@@ -6,6 +6,10 @@
 //! Each event is listed once: a single event or an instance changed on its own by its own time, a
 //! series by its next time, else by its last. An [`Index`] of the events keeps what it folds of
 //! them for search from one search to the next, as the person types on.
+//!
+//! Ore keeps a calendar's events from a year back on. Older ones are found by asking its service,
+//! whose own search looks for plain words alone ([`service_searches`]): what it finds is kept with
+//! the rest, and searched here as they are.
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -16,7 +20,7 @@ use std::sync::Arc;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use ore_core::search::{Field, Folded, Needle, SearchQuery, Searchable};
+use ore_core::search::{Field, Folded, Needle, SearchQuery, Searchable, Term};
 
 use crate::calendar::CalendarId;
 use crate::event::{Event, Series, Status};
@@ -126,6 +130,42 @@ impl Index {
         occurrence::first_in(event, next, false, display, zone, own_row)
             .or_else(|| occurrence::first_in(event, last, true, display, zone, own_row))
     }
+}
+
+/// What to ask a calendar service's search for, so that what it finds holds every event `query`
+/// finds: each a run of words for a search that looks for them in an event's title, place,
+/// details and people, as Google Calendar's does. The words every event found holds are in each;
+/// the first set of alternatives (`OR`) is asked once for each. Words left out, file names, which
+/// such a search doesn't look in, and further alternatives aren't asked for, so it may find more
+/// than `query` does: what it finds is searched here as the rest. Nothing when `query` names
+/// nothing such a search can look for.
+pub fn service_searches(query: &SearchQuery) -> Vec<String> {
+    let asked = |term: &Term| !term.negated && term.field != Field::Filename;
+    let mut always: Vec<&str> = Vec::new();
+    let mut either: Option<&[Term]> = None;
+    for group in &query.clauses {
+        match group.as_slice() {
+            [term] => {
+                if asked(term) {
+                    always.push(&term.value);
+                }
+            }
+            alternatives => {
+                if either.is_none() && alternatives.iter().all(asked) {
+                    either = Some(alternatives);
+                }
+            }
+        }
+    }
+    let with = |alternative: Option<&str>| always.iter().copied().chain(alternative).collect::<Vec<_>>().join(" ");
+    let mut searches: Vec<String> = match either {
+        Some(alternatives) => alternatives.iter().map(|term| with(Some(&term.value))).collect(),
+        None if always.is_empty() => Vec::new(),
+        None => vec![with(None)],
+    };
+    let mut seen = HashSet::new();
+    searches.retain(|search| seen.insert(search.clone()));
+    searches
 }
 
 /// An occurrence found, with its place in time worked out once for sorting.

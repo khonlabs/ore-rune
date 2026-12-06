@@ -1,7 +1,8 @@
 //! What the demo account's calendars hold: a believable few weeks around today, made to show what a
 //! calendar has to: series, with an instance moved and one cancelled; invitations answered each way
 //! and one not yet; the kinds of events Google Calendar has besides the usual; events at the same
-//! time, whole days and several, a yearly birthday, and the holidays of this year and the next.
+//! time, whole days and several, a yearly birthday, and the holidays of this year and the next. The
+//! team's kickoff two years back is older than sync keeps: a search of the service finds it.
 //! Everything is placed by the days of the week around today, read in the person's zone.
 
 use jiff::civil::{Date, Weekday};
@@ -231,7 +232,8 @@ impl Week {
     }
 
     /// The team's events: the daily standup, with this Wednesday's later and Friday's off for the
-    /// offsite; lunch, a release check at the same time as the review, and the offsite.
+    /// offsite; lunch, a release check at the same time as the review, the offsite, and the kickoff
+    /// of the project two years back.
     fn team(&self) -> Vec<Event> {
         let team = Person { email: Some(TEAM.to_owned()), name: Some("Team".to_owned()), is_self: true };
         let standup = Event {
@@ -270,7 +272,19 @@ impl Week {
             location: "Hua Hin".to_owned(),
             ..Event::new(CalendarId::default(), "offsite", self.days(3, 3))
         };
-        vec![standup, later, off, lunch, release, offsite]
+        let kickoff = Event {
+            title: "Project kickoff".to_owned(),
+            location: "Room 4B".to_owned(),
+            details: "Why Ore, who does what, and the first milestones.".to_owned(),
+            organizer: Some(PLOY.person()),
+            attendees: vec![
+                PLOY.guest(Response::Accepted),
+                MIKA.guest(Response::Accepted),
+                self.me_as(Response::Accepted, false),
+            ],
+            ..Event::new(CalendarId::default(), "kickoff", self.timed(-2 * 52 * 7, (10, 0), 120))
+        };
+        vec![standup, later, off, lunch, release, offsite, kickoff]
     }
 
     /// The holidays of this year and the next.

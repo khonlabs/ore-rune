@@ -642,6 +642,9 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     (`look_at_calendars`); ทุก poll ขณะครึ่งปฏิทินแสดง ถ้า `reading_window` ของหน้าเปลี่ยนจากที่ขอครั้งก่อน → `look_back` ทุก
     account (`look_back_in_calendars`) — ขอเฉพาะเมื่อหน้าเลื่อน ไม่ใช่ทุก frame: ช่วงที่อ่านไม่ได้จึงไม่ถูกขอรัว; สลับไปเมล
     ลืมหน้าที่ขอแล้ว กลับมาจึงขอสิ่งที่อ่านไม่ได้อีกครั้ง
+  - ค้นบน service — `search_calendar_services(words)` ให้ `Syncing::search` ของทุก account (ปัญหาเป็น notice),
+    `calendar_services_searched(words)` ให้ `(account, Searched)` ตามลำดับ account เฉพาะ account ที่มีปฏิทิน;
+    `follow_calendars_now` (scene, test) ทำงานของปฏิทินจนนิ่งบน thread ที่เรียก
   - `Setback` → notice ต่อ account หนึ่งประโยคต่อชนิด (`told`): ถูกลบที่อื่น ("… was deleted elsewhere, so your change is let
     go."), ไม่ถูกบันทึก (เก็บไว้ลองใหม่), kind ที่ account เก็บไม่ได้ (ไม่เสนออีก), ถูกปฏิเสธ (คำตาม `Work`: "refused to delete an
     event, so it’s back." …; หลายอันรวมเป็นจำนวน)
@@ -658,7 +661,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     ในโซนของผู้ใช้: standup วันธรรมดา (series ตั้งแต่สองสัปดาห์ก่อน, พุธนี้เลื่อนไปสาย, ศุกร์งดเพราะ offsite), design review ที่
     แขกตอบครบทุกแบบ, คำเชิญที่ตอบ ยังไม่แน่ใจ ปฏิเสธ และยังไม่ตอบ, 1:1 รายสัปดาห์, สองประชุมทับ review บนสองปฏิทิน, focus time,
     out of office สัปดาห์หน้า, working location ทุกวันธรรมดา, offsite ทั้งวันหลายวัน, วันเกิดรายปี, วันหยุดวันที่ตายตัวของไทยปีนี้กับ
-    ปีหน้า (สงกรานต์สามวัน) และประชุมประจำของห้าสัปดาห์; คนเดียวกับเมลตัวอย่าง (Ploy, Mika, Anan), call ของ Meet ที่ service ทำ
+    ปีหน้า (สงกรานต์สามวัน), ประชุมประจำของห้าสัปดาห์ และ project kickoff เมื่อสองปีก่อน (ก่อน horizon: พบได้ด้วยการค้นบน
+    service เท่านั้น); คนเดียวกับเมลตัวอย่าง (Ploy, Mika, Anan), call ของ Meet ที่ service ทำ
 - **ดาวน์โหลด (`app/sync/downloads`)** — เมลทั้งฉบับจาก server ข้าง ๆ sync: `Downloads` ต่อ account มี worker และ session
   ของมันเอง (session ที่สองจาก `Servers`, เริ่มเมื่อเมลแรกถูกขอ) เมลที่เปิดจึงไม่ต้องรอหลัง sync ยาว ๆ; ทีละฉบับ, ที่ reader
   แสดงหรือ composer ตอบก่อน (`Wanted::Now`, ขอล่าสุดก่อน) แล้วที่ดึงล่วงหน้า (`Wanted::Ahead`, ตามลำดับ); worker อ่านด้วย
@@ -1470,6 +1474,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     เพราะแถวนั้นถูก list เอง; event ที่ยกเลิกไม่อยู่; สำเนาข้ามปฏิทินรวมด้วย `merging_copies`
   - `Found { coming, past }`: กำลังมา (ยังไม่จบ) เร็วสุดก่อน; ที่ผ่านไปเก็บ `MOST` (100) อันล่าสุด แล้วเรียงวันล่าสุดก่อน
     ในวันเรียงตามเวลา (อ่านทีละวันได้เหมือนปฏิทิน)
+  - `service_searches(query)` — สิ่งที่ถาม service ได้จากคำค้นเดียวกัน (สำหรับ event ก่อนที่ sync เก็บ): คำที่ต้องมี (ไม่ใช่ `-คำ`
+    และ `filename:`) อยู่ในทุกการค้น, กลุ่ม OR แรกที่ทุกทางเลือกถามได้ให้หนึ่งการค้นต่อทางเลือก (service รู้แค่ "มีทุกคำ");
+    ไม่มีคำที่ถามได้ = ไม่ถาม. คำตอบของ service กว้างกว่า (ไม่สน field) แต่ผลที่แสดงยังผ่าน `Matcher` ในเครื่องเสมอ
 - **Layout** (กฎแบบ Google Calendar) — ตารางเวลาใช้นาทีบนนาฬิกาของวันนั้น สูงอย่างน้อย 15 นาที แบ่ง cluster และคอลัมน์
   แล้วขยายไปทางขวาเท่าที่ว่าง; แถบหลายวันใช้ lane (ยาวกว่าก่อน); แถวของเดือนวางแถบ + chip และวันที่ล้นแสดง rows−1 แถว +
   "N more"; `grid` ให้สัปดาห์ตามวันเริ่มสัปดาห์ เดือนเป็นแถวละ 7 วัน และเลขสัปดาห์ ISO จากวันกลางสัปดาห์
@@ -1527,7 +1534,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ปฏิทิน (`CalendarList`: ทั้งหมดเมื่อไม่มี token, สิ่งที่เปลี่ยนเมื่อมี; token ที่หมดอายุ → อ่านทั้งหมดใหม่เป็น `complete`),
   `palette()` = สีของปฏิทินและ event, `settings()` = ค่าตั้งของ account, `events(calendar, read, page)` อ่าน event ทีละหน้าตาม
   `EventRead` (`Between(window)` = ช่วงที่จะแสดงก่อน, `Since(t)` = ทุกอย่างตั้งแต่ t จบด้วย token, `Changes(token)` = สิ่งที่
-  เปลี่ยนหลัง token, `Past(window)` = ช่วงก่อน `HORIZON` ที่ผู้ใช้ไปดู: ไม่เปลี่ยน listing) ได้ `EventsRead::Page { events, removed, next }` (`Next::Page(token)` หรือ `End { token }`) หรือ `Expired`
+  เปลี่ยนหลัง token, `Past(window)` = ช่วงก่อน `HORIZON` ที่ผู้ใช้ไปดู, `Matching(words)` = event ที่มีทุกคำ ไม่ว่าเมื่อไร: สองอย่าง
+  หลังไม่เปลี่ยน listing) ได้ `EventsRead::Page { events, removed, next }` (`Next::Page(token)` หรือ `End { token }`) หรือ `Expired`
   (token หมดอายุ: อ่านใหม่), และ `perform(call)` ทำ `Call` ของ store หนึ่งคำขอ → `Answer` หรือ `CallError` (`Gone` = ไม่มี
   แล้ว, `Trouble` = ลองใหม่ทีหลัง, `Server(ServerError)`)
 - **State machine** (`ore_calendar::sync`) — หนึ่งตัวต่อ account แยกจากของเมล (`ore_core::sync`): service ของปฏิทินที่ล้มหยุด
@@ -1550,6 +1558,13 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     (`Past(window)`) เป็นรอบเงียบของตัวเองระหว่าง full pass (status คงที่รอบก่อนบอก) หรือต่อท้าย job ของรอบที่ทำอยู่; หยุดพัก
     หรือ signed out = ไม่อ่าน. ช่วงที่อ่านไม่ได้ไม่ทำให้ปฏิทินเป็น "อ่านไม่ได้" (`skipped`): ปฏิทินยังตรงกับ service อยู่ และช่วงนั้น
     ถูกขออีกเมื่อผู้ใช้กลับไปดู. `State::looking_back()` บอกช่วงที่กำลังอ่านหรือรออยู่ในรอบ (ไม่มีสถานะเก็บซ้ำ)
+  - ค้นบน service (`Search(reads)`) — คู่ (ปฏิทิน, คำ) แต่ละคู่เป็น `Matching` read ข้าง ๆ แบบเดียวกับ `Past`: รอบเงียบของตัวเอง
+    ระหว่าง full pass หรือต่อท้าย job ของรอบที่ทำอยู่ โดยแทน search read ที่ยังไม่เริ่ม (คำใหม่แทนคำเก่า; read ที่ทำอยู่ทำจนจบ);
+    หยุดพักหรือ signed out = ไม่ค้น; ล้มก็ไม่ทำให้ปฏิทินเป็น "อ่านไม่ได้". `State::searching()` บอก read ที่กำลังค้นหรือรออยู่
+  - `Search` — ตามการค้นหนึ่งครั้ง (คำของมัน, `Stage::{Reading { missed }, Ended(result)}`): `failed(read, why)` จดเหตุผล
+    แรกที่ read ของมันเองล้ม, `settle(state)` จบเมื่อ `searching()` ไม่มี read ของมันเหลือ — ล้มด้วยเหตุผลที่จดไว้, ด้วย error
+    ของการหยุดพัก หรือ `NoCredentials` เมื่อ account หยุด ไม่อย่างนั้นสำเร็จ; `searched()` → `Searched::{Searching, Done,
+    Failed(error)}`
   - `Past` — เดือน (UTC) ก่อน horizon ที่แต่ละปฏิทินอ่านแล้วตั้งแต่ Ore เปิด: `wanted(calendars, window, now, reading)` ให้แต่ละ
     ช่วงเดือนติดกันที่ยังไม่อ่านและไม่ได้กำลังอ่าน เป็นหนึ่ง stretch ที่จบไม่เกิน horizon — เดินทีละวันในเดือนเก่าอ่านเดือนนั้นครั้งเดียว,
     หน้าปีอ่านเฉพาะเดือนที่ยังไม่อ่าน; `read(calendar, stretch)` จดเมื่อ stretch อ่านจบหน้าสุดท้าย
@@ -1564,7 +1579,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   notice) แล้วคืน job ถัดไป; token หมดอายุ (`Expired`) = อ่านใหม่ทั้งหมดจาก `HORIZON`; `next_wake` บอกเวลาที่ต้องปลุก.
   สีและค่าตั้งอ่านกับรายชื่อในรอบแรกแล้วทุก `EXTRAS_EVERY` (1 ชั่วโมง). `look_back(store, window, now)` = ผู้ใช้ไปที่
   `window`: ปฏิทินของ account ที่แสดง (`to_read` ∩ `is_shown`) ได้ `LookBack` ของสิ่งที่ `Past::wanted` ให้ (ลบที่
-  `looking_back` อ่านอยู่); `Past` ของ `Syncing` จดเมื่อ `Past` read จบ
+  `looking_back` อ่านอยู่); `Past` ของ `Syncing` จดเมื่อ `Past` read จบ. `search(store, words, now)` = ทุกปฏิทินที่แสดง ×
+  ทุกคำ เป็น `Search` ใหม่ (แทนอันก่อน), `searched(words)` บอกผลเมื่อคำตรงกัน; event ที่เจอลง store ด้วย `apply_events` แบบ
+  read อื่น ๆ (ไม่เปลี่ยน listing) การค้นในเครื่องจึงเจอมันทันที
 - **`demo::DemoCalendar`** — service ของปฏิทินใน memory ของ account demo และของ test (`DemoCalendarSession` เป็น
   `CalendarSession` ตัวจริง: ทุกอย่างเหนือ session ทำงานเหมือนกับ Google). การเปลี่ยนทุกครั้งได้ version ถัดไป token = version
   (`Changes` ให้ event ที่เปลี่ยนตามที่เป็นตอนนี้ + id ที่ถูกลบ; token ก่อน `expire_tokens` หรือที่ไม่เคยให้ = `Expired`); อ่าน
@@ -1572,7 +1589,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   สำเนาเดิม) แล้ว**เก็บแถวที่ store คำนวณมากับ call** (`Call::rows`) เป็นของมันพร้อม version, etag และ `updated` จาก clock
   ที่ให้มา: กฎของการแก้มีที่เดียวคือ store. event เดี่ยวหรือ series ที่ลบถูกเก็บไว้ข้าง ๆ พร้อม instance ของมัน (restore ได้),
   instance ที่ยกเลิกอยู่เป็นแถวยกเลิกตราบที่ series ยังอยู่, ย้าย = ลบจากต้นทาง + แถวที่ปลายทาง, call ที่ขอ (Pending) = Google
-  Meet ทันที (call เดิมทุกครั้งต่อ request id). `put` / `delete` / `list` = การเปลี่ยนจากเครื่องอื่น, `fail_with`
+  Meet ทันที (call เดิมทุกครั้งต่อ request id). `Matching` ให้ event ที่ไม่ยกเลิกซึ่งมีทุกคำ (fold แบบเดียวกับ `ore-core`) ในชื่อ ที่
+  รายละเอียด organizer หรือแขก. `put` / `delete` / `list` = การเปลี่ยนจากเครื่องอื่น, `fail_with`
 - **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
   ข้อความเป็นคำของ "Google Calendar"); 404/410 = `Gone`, 409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
   - scope (`google::SCOPES`, ขอพร้อมของ Gmail ตอน sign in) — `calendar.events` (event ทุกปฏิทิน: อ่าน แก้ ย้าย ตอบ),
@@ -1584,7 +1602,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     ถูกปล่อยเมื่อถูกปฏิเสธครั้งถัดไปและขออีกครั้งทันที (ด้านบน) + app `refresh_calendars(account)`
   - อ่าน — รายชื่อจาก `calendarList` (250 ต่อหน้า, `showDeleted` + `showHidden`: ที่ถูกลบหรือออกจากรายชื่อเป็น `removed`);
     event ด้วย `singleEvents=false` (series มาเป็น series, instance วางที่นี่) ทีละ 500 ตาม `timeMin`/`timeMax` หรือ `syncToken`;
-    `Between`/`Past` จบโดยไม่มี token, `Since`/`Changes` ต้องจบด้วย token (ไม่มี = `Garbled`); `api::Events` แยก 410 ของ `Changes`
+    `Matching(words)` ส่ง `q=words` (Google ค้นชื่อ ที่ รายละเอียด และคน) ไม่จำกัดเวลา;
+    `Between`/`Past`/`Matching` จบโดยไม่มี token, `Since`/`Changes` ต้องจบด้วย token (ไม่มี = `Garbled`); `api::Events` แยก 410 ของ `Changes`
     (token หมดอายุ = `Expired`) จาก 404 (ปฏิทินหายจาก Google = `Refused`): ปฏิทินที่หายถูกข้ามพร้อมเหตุผล ไม่ถูกอ่านใหม่
     ทั้งหมด
   - แปล (`mapping`) — event เดี่ยวหรือ series ที่ยกเลิก = `Removed(id)`, instance ที่ยกเลิก = แถวที่ยกเลิก เวลาจาก
@@ -1641,6 +1660,12 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   จบการค้นก่อนเสมอ ผู้ใช้จึงเห็นหน้าที่ไปทันที. `Search` จำ `Index` ต่อ revision ของ store และ `Found` ต่อ (revision, คำ,
   นาที, zone) ด้วย `Derived` — frame ที่ไม่มีอะไรเปลี่ยนไม่ค้นใหม่; `CalendarHalf::search_for` / `focus_search` ให้ app
   (scene, ⌘F)
+  - ท้ายผล (`search::services`, key `calendar-search-services`, ในระยะอ่านของแถว; ใต้ข้อความเมื่อไม่เจอ) — event ก่อนที่ sync
+    เก็บ: ยังไม่ถาม → ปุ่ม "Search Server for Older Events" (`calendar-search-older`) ที่ส่ง `service_searches` ให้
+    `CalendarHost::search_services`; ระหว่างค้น → spinner + "Searching {account}…"; account ที่ล้ม → หนึ่งบรรทัดต่อ account
+    ตามชนิด (ไปไม่ถึง, ขอถี่ไป, sign in ใหม่, ถูกปฏิเสธ, คำตอบอ่านไม่ได้) + "Try Again" (`calendar-search-again`); ครบ →
+    "Searched {accounts} for older events.". ไม่แสดงเมื่อไม่มีคำที่ถามได้หรือไม่มี account ที่มีปฏิทิน; สถานะอ่านจาก
+    `services_searched(words)` ทุก frame (คำใหม่ = ยังไม่ถาม). scene `calendar-search-older` (kickoff ของ demo)
 - **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน)
   ใช้ `when::event_key_on(id, day)`
 
