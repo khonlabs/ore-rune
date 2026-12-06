@@ -19,8 +19,9 @@ use ore_core::{
 use ore_sync::Session;
 use ore_ui::format;
 
-use super::{STOPPED, Syncs, stream};
+use super::{STOPPED, Syncs};
 use crate::App;
+use crate::app::serving::stream;
 use crate::app::wake::Wake;
 
 /// Why an account's server isn't searched once the worker searching it stopped.
@@ -98,7 +99,8 @@ impl Searcher {
     /// Searches through `session`, held by a worker of its own, which wakes the window through
     /// `wake` with each part of a page, and as it ends.
     fn start(session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
-        let (jobs, answers) = stream("ore-search", session, wake, read_page)?;
+        let (jobs, answers) =
+            stream("ore-search", session, wake, |session, asked, tell| read_page(session, asked, tell))?;
         Ok(Self { jobs, answers, reading: 0 })
     }
 

@@ -1,6 +1,7 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+use ore_calendar::store::CalendarChanges;
 use ore_core::{Body, InlineImage, MailStore, MessageId, NewMessage, Scope, fixture};
 use ore_feature_reader::{Picture, Reading};
 use ore_mime::document::from_text;
@@ -31,7 +32,7 @@ fn setup(web: FakeWeb) -> Setup {
     wake.set(Arc::new(move || woke.send(()).unwrap_or(())));
     let mut disk = Disk::start(Source::Memory, wake.clone());
     let mut store = fixture::demo();
-    disk.save(store.take_changes());
+    disk.save(store.take_changes(), CalendarChanges::default());
     Setup { bodies: Bodies::new(web.clone(), wake), disk, store, web, woken }
 }
 
@@ -40,7 +41,7 @@ impl Setup {
     fn open(&mut self, body: Body) -> MessageId {
         let message = self.store.messages_in(Scope::AllInboxes)[0];
         self.store.set_body(message, body).unwrap();
-        self.disk.save(self.store.take_changes());
+        self.disk.save(self.store.take_changes(), CalendarChanges::default());
         message
     }
 
@@ -128,7 +129,7 @@ fn a_message_without_a_body_shows_its_preview() {
     let message = t.store.messages_in(Scope::AllInboxes)[0];
     let new = NewMessage::from(t.store.message(message).unwrap().clone());
     let bodiless = t.store.ingest(NewMessage { message_id: None, ..new }).unwrap();
-    t.disk.save(t.store.take_changes());
+    t.disk.save(t.store.take_changes(), CalendarChanges::default());
     t.settle(&[bodiless], false);
     assert!(matches!(t.bodies.reading(bodiless), Reading::Unavailable));
 }

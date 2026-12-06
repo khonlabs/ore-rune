@@ -15,7 +15,7 @@ use ore_core::sync::State;
 use ore_core::{SyncScope, Timestamp};
 use ore_sync::{Stop, Unwatched, Watch};
 
-use super::Waking;
+use crate::app::serving::Waking;
 use crate::app::wake::Wake;
 
 /// Whether an account's server is watched.

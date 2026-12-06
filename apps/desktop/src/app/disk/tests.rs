@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use ore_calendar::store::{CalendarList, EventPage};
+use ore_calendar::{Calendar, CalendarId, Event, EventId, EventTime};
 use ore_core::{
     Account, AccountId, Address, Body, Mailbox, MailboxId, MailboxRole, NewMessage, Provider, Scope, fixture,
 };
@@ -19,14 +21,30 @@ fn next(disk: &Disk) -> Done {
     disk.finished.recv_timeout(Duration::from_secs(10)).expect("the disk answers")
 }
 
-/// The store the file at `path` holds, opened afresh.
-fn reopen(path: &Path) -> (Disk, MailStore) {
+/// What the file at `path` holds, opened afresh.
+fn open(path: &Path) -> (Disk, Loaded) {
     let disk = start(Source::File(path.to_owned()));
     match next(&disk) {
-        Done::Loaded(store) => (disk, *store),
+        Done::Loaded(loaded) => (disk, *loaded),
         Done::Unopened(unopened) => panic!("{}", unopened.why),
         _ => panic!("the file's mail comes first"),
     }
+}
+
+/// The mail the file at `path` holds, opened afresh.
+fn reopen(path: &Path) -> (Disk, MailStore) {
+    let (disk, loaded) = open(path);
+    (disk, loaded.mail)
+}
+
+/// Writes what changed in the mail, the calendars unchanged.
+fn save(disk: &mut Disk, mail: Changes) {
+    disk.save(mail, CalendarChanges::default());
+}
+
+/// Closes the file, with nothing left to write.
+fn close(disk: &mut Disk) {
+    disk.close(Changes::default(), CalendarChanges::default());
 }
 
 fn body(disk: &mut Disk, message: MessageId) -> Option<Body> {
@@ -51,11 +69,11 @@ fn arrival(subject: &str) -> NewMessage {
 fn a_body_is_read_back_after_the_save_that_wrote_it() {
     let mut store = fixture::demo();
     let mut disk = start(Source::Memory);
-    disk.save(store.take_changes());
+    save(&mut disk, store.take_changes());
 
     let newest = store.messages_in(Scope::AllInboxes)[0];
     store.set_body(newest, Body::text("Changed my mind: noon.")).unwrap();
-    disk.save(store.take_changes());
+    save(&mut disk, store.take_changes());
     assert_eq!(body(&mut disk, newest), Some(Body::text("Changed my mind: noon.")));
     assert_eq!(body(&mut disk, MessageId(404)), None, "never saved");
 }
@@ -68,8 +86,8 @@ fn a_new_file_opens_empty_and_keeps_what_is_saved_to_it() {
     assert!(empty.accounts().is_empty());
 
     let mut store = fixture::demo();
-    disk.save(store.take_changes());
-    disk.close(Changes::default());
+    save(&mut disk, store.take_changes());
+    close(&mut disk);
 
     let (mut disk, loaded) = reopen(&path);
     assert_eq!(loaded.accounts(), store.accounts());
@@ -97,12 +115,12 @@ fn a_failed_save_is_kept_and_written_with_the_next() {
     store.set_body(message, Body::text("Noon?")).unwrap();
 
     // The message before its account: the file has nowhere to put it.
-    disk.save(store.take_changes());
+    save(&mut disk, store.take_changes());
     assert!(matches!(next(&disk), Done::SaveFailed(_)));
     assert_eq!(body(&mut disk, message), Some(Body::text("Noon?")), "read from the save still to be written");
 
-    disk.save(account);
-    disk.close(Changes::default());
+    save(&mut disk, account);
+    close(&mut disk);
     let (mut disk, loaded) = reopen(&path);
     assert_eq!(loaded.message(message), store.message(message));
     assert_eq!(body(&mut disk, message), Some(Body::text("Noon?")));
@@ -115,9 +133,9 @@ fn closing_writes_the_last_changes_before_it_returns() {
     let (mut disk, _) = reopen(&path);
     let mut store = fixture::demo();
 
-    disk.close(store.take_changes());
-    disk.close(Changes::default());
-    disk.save(Changes::default());
+    disk.close(store.take_changes(), CalendarChanges::default());
+    close(&mut disk);
+    save(&mut disk, Changes::default());
 
     let (_, loaded) = reopen(&path);
     assert_eq!(loaded.accounts(), store.accounts(), "written before closing returned");
@@ -145,15 +163,15 @@ fn starting_over_sets_the_file_aside_and_opens_a_new_one() {
     assert!(matches!(next(&disk), Done::Unopened(_)));
 
     disk.start_over(path.clone(), "2026-12-05 19.30.07".to_owned());
-    let Done::Loaded(store) = next(&disk) else { panic!("a new file opens") };
-    assert!(store.accounts().is_empty());
+    let Done::Loaded(loaded) = next(&disk) else { panic!("a new file opens") };
+    assert!(loaded.mail.accounts().is_empty());
     let backup = folder.path().join("Backups").join("Mail 2026-12-05 19.30.07").join("Mail.sqlite");
     assert_eq!(std::fs::read(backup).unwrap(), b"Not a database: someone's notes.");
 
     // The new file keeps what is saved to it.
     let mut demo = fixture::demo();
-    disk.save(demo.take_changes());
-    disk.close(Changes::default());
+    save(&mut disk, demo.take_changes());
+    close(&mut disk);
     let (_, loaded) = reopen(&path);
     assert_eq!(loaded.accounts(), demo.accounts());
 }
@@ -174,6 +192,100 @@ fn a_file_that_cant_be_set_aside_stays_as_it_was_and_says_why() {
     assert!(unopened.why.starts_with("Ore couldn’t set your mail file aside"), "{}", unopened.why);
     assert!(unopened.why.ends_with("Nothing was moved."), "{}", unopened.why);
     assert_eq!(std::fs::read(&path).unwrap(), b"Not a database: someone's notes.");
+}
+
+const WORK: CalendarId = CalendarId(1);
+
+/// The home account's own calendar, listed.
+fn listed() -> CalendarStore {
+    let mut calendars = CalendarStore::new();
+    let work = Calendar { primary: true, ..Calendar::new(CalendarId(0), HOME, "work", "Work") };
+    let list = CalendarList { calendars: vec![work], removed: Vec::new(), complete: true, token: None };
+    calendars.apply_calendar_list(HOME, list);
+    calendars
+}
+
+/// The home account's own calendar, with a review on it.
+fn calendars() -> CalendarStore {
+    let mut calendars = listed();
+    calendars.apply_events(EventPage { calendar: WORK, events: vec![review()], removed: Vec::new(), listing: None });
+    calendars
+}
+
+fn review() -> Event {
+    let start = "2026-12-07T09:00:00Z".parse().unwrap();
+    let end = "2026-12-07T10:00:00Z".parse().unwrap();
+    Event { title: "Review".to_owned(), ..Event::new(WORK, "review", EventTime::timed(start, end, None)) }
+}
+
+fn review_id() -> EventId {
+    review().id()
+}
+
+#[test]
+fn calendars_are_kept_beside_the_mail_and_read_back_with_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut disk, empty) = open(&path);
+    assert!(empty.calendars.calendars().is_empty());
+    assert!(empty.calendars_unread.is_none());
+
+    let mut mail = fixture::demo();
+    let mut kept = calendars();
+    disk.close(mail.take_changes(), kept.take_changes());
+
+    let (_, loaded) = open(&path);
+    assert_eq!(loaded.mail.accounts(), mail.accounts());
+    assert_eq!(loaded.calendars.calendars(), kept.calendars());
+    assert_eq!(loaded.calendars.event(&review_id()).map(|row| row.title.as_str()), Some("Review"));
+    assert!(loaded.calendars_unread.is_none());
+}
+
+#[test]
+fn a_failed_calendar_save_is_kept_and_written_with_the_next() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut disk, _) = open(&path);
+    let mut kept = listed();
+    let calendar = kept.take_changes();
+    kept.apply_events(EventPage { calendar: WORK, events: vec![review()], removed: Vec::new(), listing: None });
+
+    // The event before its calendar: the file has nowhere to put it.
+    disk.save(Changes::default(), kept.take_changes());
+    assert!(matches!(next(&disk), Done::SaveFailed(_)));
+    let retitled = Event { title: "Design review".to_owned(), ..review() };
+    kept.apply_events(EventPage { calendar: WORK, events: vec![retitled], removed: Vec::new(), listing: None });
+    disk.save(Changes::default(), kept.take_changes());
+
+    disk.close(Changes::default(), calendar);
+    let (_, loaded) = open(&path);
+    assert_eq!(loaded.calendars.calendars(), kept.calendars());
+    let title = loaded.calendars.event(&review_id()).map(|row| row.title.clone());
+    assert_eq!(title.as_deref(), Some("Design review"), "the later copy stands");
+}
+
+#[test]
+fn calendars_that_cant_be_read_are_let_go_and_the_mail_opens_as_ever() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut disk, _) = open(&path);
+    let mut mail = fixture::demo();
+    disk.close(mail.take_changes(), calendars().take_changes());
+    // Colours no Ore writes.
+    let file = rusqlite::Connection::open(&path).unwrap();
+    file.execute_batch("UPDATE calendar_account SET palette = '[]'").unwrap();
+    drop(file);
+
+    let (mut disk, loaded) = open(&path);
+    assert_eq!(loaded.mail.accounts(), mail.accounts());
+    assert!(loaded.calendars.calendars().is_empty(), "to be read again from their services");
+    let why = loaded.calendars_unread.unwrap();
+    assert!(why.starts_with("Ore couldn’t read the calendars it kept"), "{why}");
+    close(&mut disk);
+
+    let (_, again) = open(&path);
+    assert!(again.calendars_unread.is_none(), "they were let go");
+    assert!(again.calendars.calendars().is_empty());
 }
 
 /// What the disk recalls of `domain`'s logo.
@@ -197,7 +309,7 @@ fn a_logo_kept_is_recalled_by_the_next_run_until_forgotten() {
 
     disk.keep_logo("studio.example".to_owned(), logo.clone());
     disk.keep_logo("shop.example".to_owned(), lacking.clone());
-    disk.close(Changes::default());
+    close(&mut disk);
 
     let (mut disk, _) = reopen(&path);
     assert_eq!(recall(&mut disk, "studio.example"), Some(logo));

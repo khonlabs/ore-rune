@@ -276,6 +276,30 @@ fn changes_name_each_record_once_as_it_now_stands() {
     assert!(store.take_changes().is_empty());
 }
 
+#[test]
+fn changes_merged_are_those_taken_once_after_both() {
+    let review = meeting(WORK, "review", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z");
+    let lunch = meeting(WORK, "lunch", "2026-12-08T05:00:00Z", "2026-12-08T06:00:00Z");
+    let first = |store: &mut CalendarStore| store.apply_events(page(WORK, vec![review.clone(), lunch.clone()]));
+    let then = |store: &mut CalendarStore| {
+        store.apply_events(page(WORK, vec![Event { title: "Review!".to_owned(), ..review.clone() }]));
+        store.apply_events(EventPage { removed: vec![lunch.id()], ..page(WORK, Vec::new()) });
+    };
+    let mut store = store();
+    first(&mut store);
+    let mut missed = store.take_changes();
+    then(&mut store);
+    missed.merge(store.take_changes());
+
+    let mut once = self::store();
+    first(&mut once);
+    then(&mut once);
+    assert_eq!(missed, once.take_changes());
+    let events: Vec<(EventId, Option<&str>)> =
+        missed.events.iter().map(|(id, row)| (id.clone(), row.as_ref().map(|row| row.title.as_str()))).collect();
+    assert_eq!(events, [(lunch.id(), None), (review.id(), Some("Review!"))]);
+}
+
 /// What `changes` leave kept, as a saved store.
 fn saved(changes: CalendarChanges) -> SavedCalendars {
     SavedCalendars {

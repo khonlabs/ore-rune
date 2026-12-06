@@ -17,6 +17,7 @@ mod outbox;
 mod outside;
 mod prefs;
 mod scenes;
+mod serving;
 mod signing_in;
 mod sync;
 mod wake;
@@ -26,6 +27,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ore_calendar::store::CalendarStore;
 use ore_core::document::{Destination, Href};
 use ore_core::search::BodyHits;
 use ore_core::selection::{self, Effect, Event};
@@ -49,7 +51,7 @@ use rune_kit::shell::PaneState;
 use avatars::Avatars;
 pub(crate) use bodies::Bodies;
 use compose::{Attaching, Originals};
-use disk::{Disk, Done, Source};
+use disk::{Disk, Done, Loaded, Source};
 pub(crate) use files::Folders;
 use files::{FileRef, Files};
 use history::Change;
@@ -101,6 +103,8 @@ pub struct App {
     pub(crate) mail: Mail,
     /// The mail, all but its bodies; empty until it has loaded.
     pub(crate) store: MailStore,
+    /// The calendars, their events and the changes on their way; empty until they have loaded.
+    pub(crate) calendars: CalendarStore,
     /// Where the mail is kept, and its bodies read from.
     disk: Disk,
     /// What wakes the window when work on another thread finishes.
@@ -226,6 +230,7 @@ impl App {
             theme: Theme::ore(),
             mail,
             store,
+            calendars: CalendarStore::new(),
             disk,
             bodies: Bodies::new(web, wake.clone()),
             avatars: Avatars::new(logos, wake.clone()),
@@ -316,13 +321,10 @@ impl App {
         self.refresh_bodies() | faces | changed | kept | mailed | signed | clicked | synced | asked | told | linked
     }
 
-    /// Sends what changed in the store since the last save to the disk. Whatever the disk is
-    /// asked after it reads what it holds: a body, a search.
+    /// Sends what changed in the mail and the calendars since the last save to the disk.
+    /// Whatever the disk is asked after it reads what it holds: a body, a search.
     fn save_changes(&mut self) {
-        let changes = self.store.take_changes();
-        if !changes.is_empty() {
-            self.disk.save(changes);
-        }
+        self.disk.save(self.store.take_changes(), self.calendars.take_changes());
     }
 
     /// Has the disk find the bodies holding what `search` looks for, in the mail as it stands.
@@ -341,7 +343,7 @@ impl App {
     /// mail file, waiting for that: the window is going, or the app quitting.
     pub(crate) fn close(&mut self, _: &mut Tx) {
         composer::leave_all(self);
-        self.disk.close(self.store.take_changes());
+        self.disk.close(self.store.take_changes(), self.calendars.take_changes());
         self.preferences.close();
         self.keys.close();
     }
@@ -437,9 +439,14 @@ impl App {
         let mut changed = false;
         for done in finished {
             changed |= match done {
-                Done::Loaded(store) => {
-                    self.store.replace(*store);
+                Done::Loaded(loaded) => {
+                    let Loaded { mail, calendars, calendars_unread } = *loaded;
+                    self.store.replace(mail);
+                    self.calendars = calendars;
                     self.history.clear();
+                    if let Some(why) = calendars_unread {
+                        self.tell(why);
+                    }
                     self.step_mail(MailEvent::Loaded);
                     true
                 }

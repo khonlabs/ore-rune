@@ -21,6 +21,7 @@ test = false
 hot = ["rune/hot"]
 
 [dependencies]
+ore-calendar.workspace = true
 ore-core.workspace = true
 ore-feature-accounts.workspace = true
 ore-feature-composer.workspace = true
@@ -45,6 +46,10 @@ getrandom.workspace = true
 # The times the demo server's sample mail came.
 jiff.workspace = true
 tempfile.workspace = true
+
+[dev-dependencies]
+# Damaging a file the way a failing disk or another program would.
+rusqlite.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Marking files from mail for Gatekeeper.

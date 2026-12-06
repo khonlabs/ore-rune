@@ -2838,6 +2838,7 @@ dependencies = [
  "jiff",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "ore-calendar",
  "ore-core",
  "ore-feature-accounts",
  "ore-feature-composer",
@@ -2856,6 +2857,7 @@ dependencies = [
  "rune",
  "rune-kit",
  "rune-notify",
+ "rusqlite",
  "tempfile",
  "xattr",
 ]

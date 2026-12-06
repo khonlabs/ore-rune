@@ -1,9 +1,14 @@
-//! The mail on disk, kept by a thread of its own so no read or write holds up a frame.
+//! The mail and the calendars on disk, kept by a thread of its own so no read or write holds up a
+//! frame.
 //!
-//! The window works from the [`MailStore`] in memory. After each frame what changed in it goes
-//! to the disk thread to be written ([`Disk::save`]), and a body the reader opens is read from
-//! there ([`Disk::body`]). The thread does its jobs one at a time, in the order they were sent,
-//! so a body asked for after it was saved is always found.
+//! The window works from the [`MailStore`] and the [`CalendarStore`] in memory. After each frame
+//! what changed in them goes to the disk thread to be written ([`Disk::save`]), and a body the
+//! reader opens is read from there ([`Disk::body`]). The thread does its jobs one at a time, in the
+//! order they were sent, so a body asked for after it was saved is always found.
+//!
+//! The calendars are kept in the mail's file, apart from the mail: calendars that can't be read
+//! are let go as the file opens, to be read again from their services, and the mail opens as
+//! ever ([`Loaded::calendars_unread`]).
 //!
 //! Search asks the disk for the bodies that hold its words ([`Disk::find`]), and for excerpts of
 //! where they hold them ([`Disk::excerpts`]). A find the window asked for again before its turn
@@ -35,6 +40,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+use ore_calendar::store::{CalendarChanges, CalendarStore};
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, excerpt};
 use ore_core::{Body, Changes, MailStore, MessageId, OutgoingAttachment};
@@ -59,9 +65,9 @@ pub(crate) enum Source {
 
 /// What the disk finished, for the window to take in.
 pub(crate) enum Done {
-    /// The file's mail, its conversations and lists worked out: the store to put in place of
-    /// the empty one the window opened with.
-    Loaded(Box<MailStore>),
+    /// What the file holds, worked out: the stores to put in place of the empty ones the window
+    /// opened with.
+    Loaded(Box<Loaded>),
     /// The mail file couldn't be opened, and is as it was.
     Unopened(Unopened),
     /// Mail can't be kept at all: why, as a sentence.
@@ -87,6 +93,17 @@ pub(crate) enum Done {
     Closed,
 }
 
+/// What the file holds, worked out.
+pub(crate) struct Loaded {
+    /// The mail, its conversations and lists.
+    pub(crate) mail: MailStore,
+    /// The calendars, their events and the changes on their way to their services.
+    pub(crate) calendars: CalendarStore,
+    /// Why the calendars kept couldn't be read, when they couldn't, as a sentence: they were let
+    /// go, and `calendars` is empty, for each to be read again from its service.
+    pub(crate) calendars_unread: Option<String>,
+}
+
 /// The window's side of the disk thread.
 pub(crate) struct Disk {
     /// Where jobs go, until the disk is closed or its thread is found stopped.
@@ -107,7 +124,7 @@ enum Job {
         path: PathBuf,
         stamp: String,
     },
-    Save(Changes),
+    Save(Changes, CalendarChanges),
     Body(MessageId),
     /// The find asked for `nth`.
     Find {
@@ -159,6 +176,7 @@ impl Disk {
         let mut keeper = Keeper {
             database: None,
             unsaved: Changes::default(),
+            unsaved_calendars: CalendarChanges::default(),
             answers: answers.clone(),
             wake,
             finds: finds.clone(),
@@ -185,9 +203,12 @@ impl Disk {
         self.send(Job::StartOver { path, stamp });
     }
 
-    /// Writes `changes`, after everything sent before them.
-    pub(crate) fn save(&mut self, changes: Changes) {
-        self.send(Job::Save(changes));
+    /// Writes what changed in the mail and in the calendars, after everything sent before them.
+    /// Nothing goes when neither changed.
+    pub(crate) fn save(&mut self, mail: Changes, calendars: CalendarChanges) {
+        if !mail.is_empty() || !calendars.is_empty() {
+            self.send(Job::Save(mail, calendars));
+        }
     }
 
     /// Reads `message`'s body; it comes as [`Done::Body`].
@@ -247,13 +268,11 @@ impl Disk {
         self.finished.try_iter()
     }
 
-    /// Writes `last`, the store's final changes, and closes the file, waiting up to
-    /// [`CLOSE_WAIT`] for that: a disk that hangs mustn't keep the app from quitting. Nothing is
-    /// sent after; closing again does nothing.
-    pub(crate) fn close(&mut self, last: Changes) {
-        if !last.is_empty() {
-            self.send(Job::Save(last));
-        }
+    /// Writes the stores' final changes and closes the file, waiting up to [`CLOSE_WAIT`] for
+    /// that: a disk that hangs mustn't keep the app from quitting. Nothing is sent after; closing
+    /// again does nothing.
+    pub(crate) fn close(&mut self, mail: Changes, calendars: CalendarChanges) {
+        self.save(mail, calendars);
         if !self.send(Job::Close) {
             return;
         }
@@ -291,6 +310,7 @@ impl Disk {
 struct Keeper {
     database: Option<Database>,
     unsaved: Changes,
+    unsaved_calendars: CalendarChanges,
     answers: Sender<Done>,
     wake: Wake,
     /// How many finds the window has asked for.
@@ -302,7 +322,7 @@ impl Keeper {
         match job {
             Job::Open(source) => self.open(source),
             Job::StartOver { path, stamp } => self.start_over(path, &stamp),
-            Job::Save(changes) => self.save(changes),
+            Job::Save(mail, calendars) => self.save(mail, calendars),
             Job::Body(message) => {
                 let body = self.body(message);
                 self.answer(Done::Body(message, body));
@@ -349,9 +369,9 @@ impl Keeper {
                 Err(err) => self.answer(Done::Failed(format!("Ore couldn’t keep mail in memory: {err}."))),
             },
             Source::File(path) => match load(&path) {
-                Ok((database, store)) => {
+                Ok((database, loaded)) => {
                     self.database = Some(database);
-                    self.answer(Done::Loaded(Box::new(store)));
+                    self.answer(Done::Loaded(Box::new(loaded)));
                 }
                 Err(why) => self.answer(Done::Unopened(Unopened { path, why })),
             },
@@ -372,16 +392,31 @@ impl Keeper {
         }
     }
 
-    /// Writes `changes` with any a failed save left, all in one. Without a database (it couldn't
-    /// be opened, which the window was told) there is nowhere to write them.
-    fn save(&mut self, changes: Changes) {
+    /// Writes what changed with any a failed save left: the mail all in one, the calendars all in
+    /// another. Without a database (it couldn't be opened, which the window was told) there is
+    /// nowhere to write them.
+    fn save(&mut self, mail: Changes, calendars: CalendarChanges) {
         let Some(database) = &mut self.database else { return };
-        let failing = !self.unsaved.is_empty();
-        self.unsaved.merge(changes);
-        match database.save(&self.unsaved) {
-            Ok(()) => self.unsaved = Changes::default(),
-            Err(err) if !failing => self.answer(Done::SaveFailed(err.to_string())),
-            Err(_) => {}
+        let failing = !self.unsaved.is_empty() || !self.unsaved_calendars.is_empty();
+        self.unsaved.merge(mail);
+        self.unsaved_calendars.merge(calendars);
+        let mut failed = None;
+        if !self.unsaved.is_empty() {
+            match database.save(&self.unsaved) {
+                Ok(()) => self.unsaved = Changes::default(),
+                Err(err) => failed = Some(err),
+            }
+        }
+        if !self.unsaved_calendars.is_empty() {
+            match database.save_calendars(&self.unsaved_calendars) {
+                Ok(()) => self.unsaved_calendars = CalendarChanges::default(),
+                Err(err) => failed = failed.or(Some(err)),
+            }
+        }
+        if let Some(err) = failed
+            && !failing
+        {
+            self.answer(Done::SaveFailed(err.to_string()));
         }
     }
 
@@ -483,17 +518,33 @@ impl Keeper {
     }
 }
 
-/// Opens the file at `path` and restores the store it holds.
-fn load(path: &Path) -> Result<(Database, MailStore), String> {
+/// Opens the file at `path` and restores the stores it holds.
+fn load(path: &Path) -> Result<(Database, Loaded), String> {
     // Opening changes nothing that isn't Ore's own (a newer Ore's file, another program's), and
     // saying so spares the person a worry.
     let couldnt = |why: &dyn std::fmt::Display| {
         format!("Ore couldn’t open {}: {why}. Ore left the file as it was.", path.display())
     };
-    let database = Database::open(path).map_err(|err| couldnt(&err))?;
+    let mut database = Database::open(path).map_err(|err| couldnt(&err))?;
     let saved = database.load().map_err(|err| couldnt(&err))?;
-    let store = MailStore::restore(saved).map_err(|err| couldnt(&format!("it holds mail that can’t be: {err}")))?;
-    Ok((database, store))
+    let mail = MailStore::restore(saved).map_err(|err| couldnt(&format!("it holds mail that can’t be: {err}")))?;
+    let (calendars, calendars_unread) = match database.load_calendars() {
+        Ok(saved) => (CalendarStore::load(saved), None),
+        Err(err) => (CalendarStore::new(), Some(let_calendars_go(&mut database, &err))),
+    };
+    Ok((database, Loaded { mail, calendars, calendars_unread }))
+}
+
+/// Lets go of the calendars `database` keeps, which can't be read, `err` saying why, for each to
+/// be read again from its service. What to tell the person of it.
+fn let_calendars_go(database: &mut Database, err: &ore_store::Error) -> String {
+    // Should they stay, the next run finds them as unreadable and tries again; until then, what
+    // is read again stands over them.
+    database.clear_calendars().ok();
+    format!(
+        "Ore couldn’t read the calendars it kept ({err}), so it reads them again from their services. \
+         Any change to an event not yet sent to them is lost."
+    )
 }
 
 #[cfg(test)]

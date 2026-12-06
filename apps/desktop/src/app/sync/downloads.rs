@@ -13,7 +13,8 @@ use ore_core::{Attachments, Body, MailStore, MailboxRole, Message, MessageId, Re
 use ore_mime::message::{Content, File, ParsedMessage};
 use ore_sync::Session;
 
-use super::{Stopped, serve};
+use super::Stopped;
+use crate::app::serving::serve;
 use crate::app::wake::Wake;
 
 /// How many messages new in a pass are fetched ahead at most: the rest download when shown.
@@ -69,7 +70,8 @@ impl Downloads {
     /// Downloads through `session`, held by a worker of their own, which wakes the window through
     /// `wake` each time it is done with a message, and as it ends.
     pub(super) fn start(session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
-        let (jobs, done) = serve("ore-download", session, wake, download)?;
+        #[expect(clippy::redundant_closure, reason = "a boxed session's lifetime doesn't coerce in a bound")]
+        let (jobs, done) = serve("ore-download", session, wake, |session, wanted| download(session, wanted))?;
         Ok(Self { jobs, done, busy: None, now: VecDeque::new(), ahead: VecDeque::new() })
     }
 

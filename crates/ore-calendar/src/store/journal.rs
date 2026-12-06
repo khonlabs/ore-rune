@@ -3,7 +3,7 @@
 //! worked out again is kept: the services' copies, how far each calendar is read, and the changes
 //! on their way. What is shown follows from those.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ore_core::AccountId;
@@ -37,6 +37,23 @@ impl CalendarChanges {
     pub fn is_empty(&self) -> bool {
         self.accounts.is_empty() && self.calendars.is_empty() && self.events.is_empty() && self.requests.is_empty()
     }
+
+    /// These changes followed by `later`: where both name a record, `later`'s stands. What a copy
+    /// that missed some changes (a write that failed) needs to catch up. Each record as it last
+    /// stood is as the store had it, so the copy comes out as the store is.
+    pub fn merge(&mut self, later: CalendarChanges) {
+        merge_records(&mut self.accounts, later.accounts);
+        merge_records(&mut self.calendars, later.calendars);
+        merge_records(&mut self.events, later.events);
+        merge_records(&mut self.requests, later.requests);
+    }
+}
+
+/// `records` followed by `later`, each record once, as `later` has it where it has it.
+fn merge_records<K: Ord, R>(records: &mut Vec<(K, R)>, later: Vec<(K, R)>) {
+    let mut merged: BTreeMap<K, R> = std::mem::take(records).into_iter().collect();
+    merged.extend(later);
+    *records = merged.into_iter().collect();
 }
 
 /// A store as it was kept.

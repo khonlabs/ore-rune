@@ -26,9 +26,8 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::ops::ControlFlow;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, SendError, Sender, TryRecvError};
+use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 
 use ore_core::sync::{Event, State, Status};
 use ore_core::{Account, AccountId, Call, DraftSave, MailStore, MessageId, Provider, ServerError, Timestamp, Work};
@@ -45,6 +44,7 @@ use ore_ui::format;
 use rune::{PowerEvent, Tx, WakeKey};
 
 use super::outside::Clients;
+use super::serving::serve;
 use super::wake::Wake;
 use crate::App;
 use downloads::{Downloaded, Downloads, Wanted, worth_fetching};
@@ -501,7 +501,8 @@ impl Line {
     /// `account` kept up to date from `now` through `session`, held by a worker of its own, which
     /// wakes the window through `wake` each time it is done with a job, and as it ends.
     fn start(account: AccountId, session: Box<dyn Session>, now: Timestamp, wake: &Wake) -> io::Result<Self> {
-        let (jobs, done) = serve("ore-sync", session, wake, ore_sync::run)?;
+        #[expect(clippy::redundant_closure, reason = "a boxed session's lifetime doesn't coerce in a bound")]
+        let (jobs, done) = serve("ore-sync", session, wake, |session, job| ore_sync::run(session, job))?;
         let syncing = Syncing::new(account, now);
         Ok(Self { syncing, jobs, done, inserted: Vec::new(), arrived: Vec::new(), watcher: Watcher::new() })
     }
@@ -570,73 +571,6 @@ impl Line {
         let why = ServerError::Unavailable("Ore’s worker for this account stopped.".to_owned());
         self.syncing.finished(store, job.failed(why), now);
         Err(Stopped)
-    }
-}
-
-/// Starts a worker named `name`, holding `session`: it does each job sent it with `work`, one at a
-/// time, hands back what came of it and wakes the window through `wake`, and wakes it once more as
-/// it ends. Where its jobs go, and where what came of them comes in.
-fn serve<J: Send + 'static, D: Send + 'static>(
-    name: &str,
-    session: Box<dyn Session>,
-    wake: &Wake,
-    work: fn(&mut dyn Session, J) -> D,
-) -> io::Result<(Sender<J>, Receiver<D>)> {
-    stream(name, session, wake, move |session: &mut dyn Session, job: J, tell: &mut dyn FnMut(D)| {
-        tell(work(session, job));
-    })
-}
-
-/// [`serve`], for work that hands back what comes of a job a piece at a time: `work` tells each
-/// piece as it comes, and the window is woken for each.
-fn stream<J, D, W>(
-    name: &str,
-    session: Box<dyn Session>,
-    wake: &Wake,
-    mut work: W,
-) -> io::Result<(Sender<J>, Receiver<D>)>
-where
-    J: Send + 'static,
-    D: Send + 'static,
-    W: FnMut(&mut dyn Session, J, &mut dyn FnMut(D)) + Send + 'static,
-{
-    let (jobs, asked) = mpsc::channel();
-    let (finished, done) = mpsc::channel();
-    let mut worker = Worker { session, finished, wake: Waking(wake.clone()) };
-    rune::task::serve(name, asked, move |job| worker.take(job, &mut work))?;
-    Ok((jobs, done))
-}
-
-/// What a worker holds. As it ends, however it ends, these go in this order: the window, woken
-/// last, finds what came of its jobs no longer coming.
-struct Worker<D> {
-    session: Box<dyn Session>,
-    finished: Sender<D>,
-    wake: Waking,
-}
-
-impl<D> Worker<D> {
-    /// Does `job` with `work`, handing back each piece of what came of it and waking the window.
-    fn take<J>(&mut self, job: J, work: &mut impl FnMut(&mut dyn Session, J, &mut dyn FnMut(D))) -> ControlFlow<()> {
-        let Self { session, finished, wake } = self;
-        let mut unheard = false;
-        work(session.as_mut(), job, &mut |piece| {
-            // Sending fails only once no one waits for what it does: the worker's done.
-            match finished.send(piece) {
-                Ok(()) => wake.0.wake(),
-                Err(_) => unheard = true,
-            }
-        });
-        if unheard { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
-    }
-}
-
-/// Wakes the window when it goes, as well as when asked.
-struct Waking(Wake);
-
-impl Drop for Waking {
-    fn drop(&mut self) {
-        self.0.wake();
     }
 }
 
