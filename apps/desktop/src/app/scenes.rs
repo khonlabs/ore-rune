@@ -10,7 +10,7 @@ use ore_core::{
 use ore_feature_message_list as message_list;
 use ore_feature_outbox::{Outbox, Question};
 use ore_feature_reader as reader;
-use ore_feature_settings::Page;
+use ore_feature_settings::{self as settings, Page};
 use ore_feature_sidebar::Arrangement;
 use ore_ui::format;
 use rune::PointerPress;
@@ -54,6 +54,29 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_reading(s, fixture::WORK_INBOX);
         s.settings.open();
         s.settings.show(Page::Shortcuts);
+    }),
+    // Settings on Accounts: each account, to open and to put in order.
+    ("settings-accounts", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.settings.open();
+        s.settings.show(Page::Accounts);
+    }),
+    // The work account in Settings: its names, the addresses it sends as and its signature.
+    ("settings-account", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        scene_account(s);
+    }),
+    // The question before the work account is removed, with what it would lose that is here alone.
+    ("remove-account", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        scene_outbox(s);
+        if let Some(draft) = scene_draft(s, "Offsite agenda", "team@ore.example")
+            && let Err(err) = s.store.save_draft(draft, None, format::now())
+        {
+            s.report(err);
+        }
+        scene_account(s);
+        settings::ask_to_remove_account(s);
     }),
     // A search, its words found in bodies too, each row showing where.
     ("search", |s: &mut App| message_list::search_for(s, "providers")),
@@ -171,6 +194,14 @@ fn scene_reading(s: &mut App, mailbox: MailboxId) {
     s.open_scope(Scope::Mailbox(mailbox));
     if let Some(first) = message_list::rows(s).first().copied() {
         s.open_message(first);
+    }
+}
+
+/// Settings open on the work account, for a scene.
+fn scene_account(s: &mut App) {
+    s.settings.open();
+    if let Some(work) = s.store.account(fixture::WORK) {
+        s.settings.open_account(work);
     }
 }
 

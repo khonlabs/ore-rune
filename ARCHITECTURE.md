@@ -29,6 +29,7 @@ ore-rune/
 │           ├── app/compose composer ในหน้าต่าง: อ่านเมลต้นทางของคำตอบบน disk thread, อ่านไฟล์ที่แนบบน worker,
 │           │               เก็บ/ทิ้ง draft, `mailto:`
 │           ├── app/outbox  ส่งเมล: hold ไว้ให้ undo, `Mailer` (worker ส่งทีละฉบับตามลำดับ), `Transport`, Outbox
+│           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
 │           ├── app/disk    thread เก็บเมลลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน body,
@@ -63,7 +64,7 @@ ore-rune/
 │   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไป (state machine `Outbox`),
 │   │                       Send Again / Try Now / Edit / Discard…
 │   └── settings/           ore-feature-settings: `Choices` (theme, remote content, undo send, คีย์เดี่ยว) + panel (state
-│                           machine `Settings`): หน้า General และ Shortcuts
+│                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account) และ Shortcuts
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account, Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Selection (state machine ของแถวที่เลือก),
@@ -214,6 +215,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - draft ที่เขียนที่นี่: ตาราง `draft` (V4) ข้างเมลที่มัน file ไว้ใน Drafts (field ตามที่พิมพ์, signature ที่ Ore วาง) — body ของเมล
     คือ text ของมัน ไฟล์คือไฟล์ของเมล; `Changes::draft(id)` มากับเมลนั้น
   - เมลที่ส่งแล้วยังไม่ไป: ตาราง `outbox` (V5) — ดูหัวข้อส่งเมล
+  - account ที่ถูกลบ: `Changes::removed_accounts()` → `DELETE FROM account` แถวเดียว ที่เหลือ (aliases, mailbox, เมล,
+    outbox และทุกอย่างที่ห้อยกับมัน) ตามไปด้วย `ON DELETE CASCADE`; เมลของมันอยู่ในเมลที่ลบด้วย จึงออกจาก search ตามทางปกติ
 - **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Empty → Save → Body
   → WriteFile → Close): body และไฟล์ที่ขอหลัง save จึงเจอเสมอ
   - `App::poll` ทุก frame: รับผลจาก disk → ส่ง `take_changes()` ไป save → ค่อยขอ body (หลัง save ใน queue)
@@ -448,6 +451,26 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     คือคีย์ที่ rune-kit อ่าน และไม่มีคีย์ไหนทำสองอย่าง
 - **ลำดับใน `shell::on_key`** — sidebar → (มีอะไรถามหรือ Settings เปิดอยู่: จบ) → ตารางของหน้าต่าง (New Message, Search,
   Sidebar, Settings ทำงานแม้มีที่พิมพ์; ที่เหลือไม่) → ระหว่างพิมพ์: ของ field → `reader::on_key`
+
+## Accounts (`ore_core::account`, `store/accounts.rs`, `settings/accounts`, `app/accounts`)
+
+- **domain** — `Account::edit(AccountEdit)` (Nickname, DisplayName, Aliases, Signature) บอกว่าเปลี่ยนจริงไหม;
+  `read_aliases(text)` แยกด้วย `,` `;` หรือขึ้นบรรทัด, ข้าม address ของ account เองและที่ซ้ำ (`same_email`), เก็บ
+  ข้อมูลเดิมของ alias ที่ยังอยู่, คืน `Err` พร้อมรายการที่ไม่ใช่ address ตามที่พิมพ์
+- **`MailStore`** — `edit_account` (จด journal เมื่อเปลี่ยน), `move_account(id, position)` (จด account ทุกตัวที่ย้ายที่,
+  เรียง mailbox ใหม่ตามลำดับ account), `remove_account` (เอาเมล, draft, outbox, index, threads และ mailbox ของมันออก;
+  journal จดเป็น `None` = ลบ พร้อมเมลและ outbox ทุกอัน), `pending_work(id)` = สิ่งที่มีแค่ในเครื่องนี้ (`unsent`, `drafts`)
+- **Settings › Accounts** — `Accounts { view: List | Account(Editor), sorting }`: รายการเป็น rune-kit `SortableList`
+  (ลากที่ grip — ส่วนที่เหลือของแถวกดเปิดหน้า account, ⌥↑/⌥↓ บนแถวที่ focus) → `SettingsHost::move_account`;
+  หน้า account มี `TextEdit` ของแต่ละช่องที่ส่ง `edit_account` ทุกครั้งที่พิมพ์ (ชื่อ trim, signature ตามที่พิมพ์), aliases ส่งเมื่อ
+  ทุกรายการเป็น address เท่านั้น ส่วนคำเตือนแสดงเมื่อออกจากช่องหรือกด Return; Remove… นับ `pending_work` ตอนถาม
+  (`Editor::removing`) แล้ว `Dialog` ที่ Cancel เป็น default; ปิด panel หรือเปลี่ยนหน้า → กลับไปที่รายการ, account ที่หายไป →
+  แสดงรายการ
+- **app** — `App::remove_account(id, now)`: จำแถวที่จะเลือกแทน (นับเฉพาะแถวที่อยู่ต่อ + แถวที่เลือก) → ปิด composer ของ account
+  (`composer::forget_account`: ที่เขียนจากมัน หรือกำลังเตรียมตอบ/แก้เมลของมัน ไม่เก็บอะไร) ก่อนลบจาก store → `History::forget`
+  การเปลี่ยนที่ไม่เหลืออะไรให้เอาคืน แล้วปิด notice ของมัน → `Arrangement::forget` (ว่า account เคยปิดไว้) → refresh Outbox →
+  scope ที่เป็น mailbox ของมันไป All Inboxes ไม่งั้น `Event::Changed { fallback }`; body ที่ cache ไว้และผลของเมลที่กำลังส่ง
+  ไม่ต้องทำอะไร: id ของเมลและ outbox ไม่เคยใช้ซ้ำ store จึงข้ามผลของ id ที่ไม่รู้จัก
 
 ## Feature pattern
 

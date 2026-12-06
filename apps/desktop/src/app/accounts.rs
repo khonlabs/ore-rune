@@ -1,0 +1,62 @@
+//! The accounts, as the person changes them in Settings: named, put in order, removed. Removing
+//! one takes with it what the window held of it: its composers, the list and the reader on its
+//! mail, the changes to its mail kept to take back, and its place in the sidebar's arrangement.
+
+use ore_core::selection::Event;
+use ore_core::{AccountEdit, AccountId, Scope};
+use ore_feature_composer as composer;
+use ore_feature_message_list as message_list;
+
+use super::App;
+use super::history::Change;
+
+impl App {
+    pub(crate) fn edit_account(&mut self, id: AccountId, edit: AccountEdit) {
+        if let Err(err) = self.store.edit_account(id, edit) {
+            self.report(err);
+        }
+    }
+
+    pub(crate) fn move_account(&mut self, id: AccountId, position: usize) {
+        if let Err(err) = self.store.move_account(id, position) {
+            self.report(err);
+        }
+    }
+
+    /// Removes account `id` and its mail from this computer. What the window showed of it goes:
+    /// a mailbox of its shown gives way to All Inboxes, and its messages chosen to the nearest
+    /// row that stays. `now` is the window's clock, for the notices of changes to its mail to
+    /// close.
+    pub(crate) fn remove_account(&mut self, id: AccountId, now: f64) {
+        // The row to fall back on is one that stays: of the rows going, only those chosen count.
+        let staying: Vec<_> = message_list::rows(self)
+            .iter()
+            .copied()
+            .filter(|&m| self.selection.contains(m) || self.store.message(m).is_some_and(|m| m.account != id))
+            .collect();
+        let fallback = self.selection.fallback(&staying);
+        composer::forget_account(self, id);
+        if let Err(err) = self.store.remove_account(id) {
+            return self.report(err);
+        }
+        let store = &self.store;
+        let forgotten = self.history.forget(|change| match change {
+            Change::Mail(undo) => undo.messages().all(|message| store.message(message).is_none()),
+            Change::Send(queued) => store.queued(*queued).is_none(),
+        });
+        for change in forgotten {
+            self.notices.withdraw(change, now);
+        }
+        if self.arrangement.forget(id) {
+            self.keep_arrangement();
+        }
+        ore_feature_outbox::refresh(self);
+        match self.scope {
+            Scope::Mailbox(mailbox) if self.store.mailbox(mailbox).is_none() => self.open_scope(Scope::AllInboxes),
+            _ => self.choose(Event::Changed { fallback }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

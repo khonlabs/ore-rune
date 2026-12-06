@@ -1,11 +1,11 @@
 //! How a message leaves its composer: closed and kept as a draft, thrown away, or sent.
 
-use ore_core::{Draft, Typed, Unsendable, parse_typed};
+use ore_core::{AccountId, Draft, Typed, Unsendable, parse_typed};
 
 use crate::ComposerHost;
 use crate::asking::{Asking, ask};
 use crate::autosave::{Effect, Event};
-use crate::dock::{ComposerId, Stage};
+use crate::dock::{ComposerId, Opened, Stage};
 use crate::start::listed;
 use crate::writing::{Field, Writing};
 
@@ -33,6 +33,29 @@ pub(crate) fn ask_to_discard<H: ComposerHost>(host: &mut H, id: ComposerId) {
 pub(crate) fn discard<H: ComposerHost>(host: &mut H, id: ComposerId) {
     if let Some(writing) = take(host, id) {
         host.discard_draft(&writing.draft.id, writing.taken_from);
+    }
+}
+
+/// Closes every composer of `account`: writing from it, or getting ready to answer one of its
+/// messages or to go on with one of its drafts. Nothing in them is kept: the account is going,
+/// with its drafts.
+pub(crate) fn forget_account<H: ComposerHost>(host: &mut H, account: AccountId) {
+    let store = host.store();
+    let of_account: Vec<ComposerId> = host
+        .dock()
+        .composers()
+        .iter()
+        .filter(|composer| match (composer.writing(), composer.opened_for) {
+            (Some(writing), _) => writing.draft.account == account,
+            (None, Opened::Answer(message, _) | Opened::Edit(message)) => {
+                store.message(message).is_some_and(|message| message.account == account)
+            }
+            (None, Opened::New) => false,
+        })
+        .map(|composer| composer.id)
+        .collect();
+    for id in of_account {
+        host.dock_mut().remove(id);
     }
 }
 

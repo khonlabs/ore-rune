@@ -129,6 +129,13 @@ whether pictures on the web load without asking (never in Junk: they tell sender
 message) and how long a message you send can be taken back. Shortcuts turns the single keys off or on and lists every
 key Ore has, from the same tables the keys are read by. Each choice holds at once and from one launch to the next.
 
+Accounts lists your accounts in the order the sidebar shows them: drag one by its handle, or press ⌥↑ or ⌥↓, to
+move it. Open one to change what the sidebar calls it, the name people see on mail you send, the other addresses you
+send from (an entry that isn't an email address is pointed out, and nothing changes until it is fixed) and its
+signature; each change holds as you type. Remove… asks first, saying what would go that exists only on this
+computer (drafts, messages not yet sent), then deletes the account's mail from this computer: nothing is deleted on
+the server. Its composers close, and what showed its mail moves on.
+
 ## Keys
 
 | Key | Action |

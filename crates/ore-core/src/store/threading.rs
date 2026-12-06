@@ -116,6 +116,13 @@ impl Threads {
         }
     }
 
+    /// Forgets every conversation of `account`: the account is gone. Conversations never span
+    /// accounts, so no other's changes.
+    pub fn forget(&mut self, account: AccountId) {
+        self.threads.retain(|_, thread| thread.account != account);
+        self.by_token.retain(|(of, _), _| *of != account);
+    }
+
     pub fn members(&self, thread: ThreadId) -> &[MessageId] {
         self.threads.get(&thread).map_or(&[], |t| t.members.as_slice())
     }

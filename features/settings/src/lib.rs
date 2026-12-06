@@ -1,21 +1,25 @@
 //! Settings: a panel over the window, opened with the gear at the foot of the sidebar or with ⌘,
 //! ([`OPEN`]). Its pages are General, where the person makes the [`Choices`] that hold for the
 //! whole app (how Ore looks, whether pictures on the web load unasked, how long a message sent can
-//! be taken back), and Shortcuts, which turns single keys off or on and lists every key, as the
-//! host's features read them ([`SettingsHost::shortcuts`]). The host keeps each choice and carries
-//! it out where it applies.
+//! be taken back); Accounts, which puts the accounts in the sidebar's order and opens each to name
+//! it, say how its mail goes out and remove it; and Shortcuts, which turns single keys off or on
+//! and lists every key, as the host's features read them ([`SettingsHost::shortcuts`]). The host
+//! keeps each choice and each change to an account, and carries it out where it applies.
 
 #![forbid(unsafe_code)]
 
+mod account;
+mod accounts;
 mod choices;
 mod general;
 mod layout;
 mod panel;
 mod shortcuts;
 
+use ore_core::{AccountEdit, AccountId, MailStore};
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::{Scheme, icons};
-use rune::{Chord, ChordKey, ChordMod, El};
+use rune::{Chord, ChordKey, ChordMod, El, Tx};
 use rune_kit::{IconButton, IconButtonVariant};
 
 pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_title};
@@ -35,6 +39,20 @@ pub trait SettingsHost: 'static {
     /// Every key that works, grouped as the Shortcuts page lists them, from the tables the keys
     /// are read by.
     fn shortcuts(&self) -> Vec<ShortcutGroup>;
+    /// The mail, whose accounts the Accounts page lists and edits.
+    fn store(&self) -> &MailStore;
+    /// Takes `edit` for account `id`, and keeps it.
+    fn edit_account(&mut self, id: AccountId, edit: AccountEdit);
+    /// Puts account `id` at `position` among the accounts, from the top of the sidebar.
+    fn move_account(&mut self, id: AccountId, position: usize);
+    /// Removes account `id`, and all Ore holds of it on this computer. `tx` is the window's, for
+    /// what closes with the account.
+    fn remove_account(&mut self, id: AccountId, tx: &mut Tx);
+}
+
+/// Asks whether to remove the account open in Settings, as its Remove… button does.
+pub fn ask_to_remove_account<H: SettingsHost>(host: &mut H) {
+    account::ask_removal(host);
 }
 
 /// The gear at the foot of the sidebar, which opens Settings.

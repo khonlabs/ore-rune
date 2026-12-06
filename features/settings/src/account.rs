@@ -1,0 +1,316 @@
+//! An account's own page: what Ore calls it and the name its mail goes out under, the other
+//! addresses it sends from, its signature, and removing it. What the person writes is kept as they
+//! write it, but for addresses that aren't any: nothing of those is kept until they are fixed, and
+//! the page says so once the person leaves the field.
+
+use ore_core::{Account, AccountEdit, AccountId, PendingWork};
+use ore_ui::{icons, space, widgets};
+use rune::{El, TextEdit, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
+
+use crate::SettingsHost;
+use crate::layout::{section, setting, setting_with_detail};
+
+/// How wide a field at the end of a setting's row is.
+const FIELD_WIDTH: f32 = 30.0 * space::GRID;
+/// How many lines the signature's field shows before it scrolls.
+const SIGNATURE_ROWS: usize = 4;
+
+/// One of the fields an account's page edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Field {
+    Nickname,
+    Sender,
+    Aliases,
+    Signature,
+}
+
+impl Field {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Nickname => "Account Name",
+            Self::Sender => "Sender Name",
+            Self::Aliases => "Also Send As",
+            Self::Signature => "Signature",
+        }
+    }
+
+    /// The field's element key.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Nickname => "settings-account-nickname",
+            Self::Sender => "settings-account-sender",
+            Self::Aliases => "settings-account-aliases",
+            Self::Signature => "settings-account-signature",
+        }
+    }
+}
+
+/// What is being written for the account open, and what its page asks.
+#[derive(Clone, Debug)]
+pub(crate) struct Editor {
+    id: AccountId,
+    nickname: TextEdit,
+    sender: TextEdit,
+    aliases: TextEdit,
+    signature: TextEdit,
+    /// What was written in Also Send As that names no address, as the person left the field.
+    invalid: Vec<String>,
+    /// Asking whether to remove the account, which would lose this.
+    removing: Option<PendingWork>,
+}
+
+impl Editor {
+    pub(crate) fn new(account: &Account) -> Self {
+        Self {
+            id: account.id,
+            nickname: TextEdit::new(account.nickname.clone()),
+            sender: TextEdit::new(account.display_name.clone()),
+            aliases: TextEdit::new(account.aliases_text()),
+            signature: TextEdit::new(account.signature.clone()),
+            invalid: Vec::new(),
+            removing: None,
+        }
+    }
+
+    pub(crate) fn id(&self) -> AccountId {
+        self.id
+    }
+
+    fn field(&self, field: Field) -> &TextEdit {
+        match field {
+            Field::Nickname => &self.nickname,
+            Field::Sender => &self.sender,
+            Field::Aliases => &self.aliases,
+            Field::Signature => &self.signature,
+        }
+    }
+
+    pub(crate) fn field_mut(&mut self, field: Field) -> &mut TextEdit {
+        match field {
+            Field::Nickname => &mut self.nickname,
+            Field::Sender => &mut self.sender,
+            Field::Aliases => &mut self.aliases,
+            Field::Signature => &mut self.signature,
+        }
+    }
+}
+
+pub(crate) fn view<H: SettingsHost>(account: &Account, editor: &Editor, k: &Kit) -> El {
+    let nickname = input::<H>(editor, Field::Nickname, &account.email, k);
+    let sender = input::<H>(editor, Field::Sender, "Your name", k);
+    col()
+        .w_full()
+        .gap(space::LG)
+        .child(header::<H>(account, k))
+        .child(section(
+            k,
+            "Names",
+            vec![
+                setting(k, Field::Nickname.name(), "How this account appears in the sidebar.", nickname),
+                setting(k, Field::Sender.name(), "The name recipients see on mail you send.", sender),
+            ],
+        ))
+        .child(section(k, "Send As", vec![aliases::<H>(editor, k)]))
+        .child(section(k, "Signature", vec![signature::<H>(editor, k)]))
+        .child(section(k, "Account", vec![address(account, k), removal::<H>(k)]))
+}
+
+/// The question before the account is removed, while it is asked.
+pub(crate) fn overlay<H: SettingsHost>(account: &Account, editor: &Editor, k: &Kit, layer: &mut Vec<El>) {
+    let Some(pending) = editor.removing else { return };
+    let mut said = String::from(
+        "Messages downloaded for this account will be deleted from this computer. Nothing is deleted on the server.",
+    );
+    if let Some(lost) = lost(pending) {
+        said = format!("{said} {lost}");
+    }
+    let footer = row()
+        .gap(space::SM)
+        .child(
+            Button::new("Remove Account")
+                .variant(ButtonVariant::Danger)
+                .on_press_tx(remove::<H>)
+                .build(k)
+                .key("settings-remove-account-confirm"),
+        )
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Submit)
+                .on_press(stop_asking::<H>)
+                .build(k)
+                .key("settings-remove-account-cancel")
+                .default_button()
+                .autofocus(),
+        );
+    Dialog::new("settings-remove-account", format!("Remove {}?", account.email))
+        .child(widgets::dialog_body(k, text(said).font(k.ty.ui).color(k.c.text_base).wrap()))
+        .footer(footer)
+        .fit()
+        .open(true)
+        .on_close(stop_asking::<H>)
+        .build(k, layer);
+}
+
+/// What removing an account would lose that is here alone, as a sentence; none when nothing.
+pub(crate) fn lost(pending: PendingWork) -> Option<String> {
+    let counted = |count: usize, one: &str, many: &str| match count {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        count => Some(format!("{count} {many}")),
+    };
+    let parts: Vec<String> = [
+        counted(pending.unsent, "message that hasn’t been sent", "messages that haven’t been sent"),
+        counted(pending.drafts, "draft kept only on this computer", "drafts kept only on this computer"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| format!("This also deletes {}.", parts.join(" and ")))
+}
+
+/// The way back to the list, beside what the account is called.
+fn header<H: SettingsHost>(account: &Account, k: &Kit) -> El {
+    let back = IconButton::new(&icons::BACK)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Back to Accounts")
+        .help("Back to Accounts")
+        .on_press(|host: &mut H| host.settings_mut().accounts_mut().back())
+        .build(k)
+        .key("settings-account-back");
+    row().w_full().gap(space::SM).center_y().child(back).child(
+        text(account.title().to_owned())
+            .font(k.ty.body_medium)
+            .color(k.c.text_base)
+            .truncate()
+            .key("settings-account-title"),
+    )
+}
+
+fn input<H: SettingsHost>(editor: &Editor, field: Field, placeholder: &str, k: &Kit) -> El {
+    TextInput::new(editor.field(field))
+        .width(Some(FIELD_WIDTH))
+        .label(field.name())
+        .placeholder(placeholder)
+        .on_edit(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
+        .on_change(move |host: &mut H, _: &mut Tx| typed(host, field))
+        .build(k)
+        .key(field.key())
+}
+
+/// Also Send As, which says what names no address once the person leaves it.
+fn aliases<H: SettingsHost>(editor: &Editor, k: &Kit) -> El {
+    let field = Field::Aliases;
+    let control = TextInput::new(editor.field(field))
+        .width(Some(FIELD_WIDTH))
+        .label(field.name())
+        .placeholder("alias@example.com")
+        .spellcheck(false)
+        .invalid(!editor.invalid.is_empty())
+        .on_edit(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
+        .on_change(move |host: &mut H, _: &mut Tx| typed(host, field))
+        .on_submit(|host: &mut H, _: &mut Tx| check_aliases(host))
+        .on_focus_change(|host: &mut H, focused, _: &mut Tx| {
+            if !focused {
+                check_aliases(host);
+            }
+        })
+        .build(k)
+        .key(field.key());
+    let detail = match editor.invalid.as_slice() {
+        [] => {
+            text("Other addresses you send from, separated by commas. Your provider must accept them for this account.")
+                .color(k.c.text_muted)
+        }
+        [entry] => text(format!("“{entry}” isn’t an email address.")).color(k.c.warning.fg),
+        entries => {
+            let quoted: Vec<String> = entries.iter().map(|entry| format!("“{entry}”")).collect();
+            text(format!("{} aren’t email addresses.", quoted.join(", "))).color(k.c.warning.fg)
+        }
+    };
+    let detail = detail.font(k.ty.caption()).wrap().key("settings-account-aliases-detail");
+    setting_with_detail(k, field.name(), detail, control)
+}
+
+fn signature<H: SettingsHost>(editor: &Editor, k: &Kit) -> El {
+    let field = Field::Signature;
+    let area = TextArea::new(editor.field(field))
+        .width(None)
+        .rows(SIGNATURE_ROWS)
+        .label(field.name())
+        .on_edit(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
+        .on_change(move |host: &mut H, _: &mut Tx| typed(host, field))
+        .build(k)
+        .key(field.key());
+    let detail = "Plain text, added under the messages you write from this account.";
+    col()
+        .w_full()
+        .gap(space::SM)
+        .padding(space::MD)
+        .child(area)
+        .child(text(detail).font(k.ty.caption()).color(k.c.text_muted).wrap())
+}
+
+fn address(account: &Account, k: &Kit) -> El {
+    let email = text(account.email.clone()).font(k.ty.ui).color(k.c.text_muted).truncate();
+    setting(k, "Email", account.provider.name(), email)
+}
+
+fn removal<H: SettingsHost>(k: &Kit) -> El {
+    let button = Button::new("Remove…").on_press(ask_removal::<H>).build(k).key("settings-remove-account");
+    let detail = "Deletes its downloaded mail from this computer. Nothing is deleted on the server.";
+    setting(k, "Remove Account", detail, button)
+}
+
+/// Keeps what was just written in `field`, as it stands: names without the spaces around them,
+/// and addresses only once every one is an address.
+fn typed<H: SettingsHost>(host: &mut H, field: Field) {
+    let Some(editor) = host.settings().accounts().opened() else { return };
+    let (id, written) = (editor.id, editor.field(field).text.clone());
+    let edit = match field {
+        Field::Nickname => AccountEdit::Nickname(written.trim().to_owned()),
+        Field::Sender => AccountEdit::DisplayName(written.trim().to_owned()),
+        Field::Signature => AccountEdit::Signature(written),
+        Field::Aliases => {
+            let Some(Ok(aliases)) = host.store().account(id).map(|account| account.read_aliases(&written)) else {
+                return;
+            };
+            if let Some(editor) = host.settings_mut().accounts_mut().opened_mut() {
+                editor.invalid.clear();
+            }
+            AccountEdit::Aliases(aliases)
+        }
+    };
+    host.edit_account(id, edit);
+}
+
+/// The person left Also Send As: say what in it names no address.
+fn check_aliases<H: SettingsHost>(host: &mut H) {
+    let Some(editor) = host.settings().accounts().opened() else { return };
+    let Some(account) = host.store().account(editor.id) else { return };
+    let invalid = account.read_aliases(&editor.aliases.text).err().unwrap_or_default();
+    if let Some(editor) = host.settings_mut().accounts_mut().opened_mut() {
+        editor.invalid = invalid;
+    }
+}
+
+/// Asks before removing the account, saying what that would lose, counted as the question opens.
+pub(crate) fn ask_removal<H: SettingsHost>(host: &mut H) {
+    let Some(id) = host.settings().accounts().opened().map(Editor::id) else { return };
+    let pending = host.store().pending_work(id);
+    if let Some(editor) = host.settings_mut().accounts_mut().opened_mut() {
+        editor.removing = Some(pending);
+    }
+}
+
+fn remove<H: SettingsHost>(host: &mut H, tx: &mut Tx) {
+    let Some(id) = host.settings().accounts().opened().map(Editor::id) else { return };
+    host.settings_mut().accounts_mut().back();
+    host.remove_account(id, tx);
+}
+
+fn stop_asking<H: SettingsHost>(host: &mut H) {
+    if let Some(editor) = host.settings_mut().accounts_mut().opened_mut() {
+        editor.removing = None;
+    }
+}

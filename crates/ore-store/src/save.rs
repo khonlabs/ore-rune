@@ -1,7 +1,7 @@
 //! Writing the store's changes, each record as it now stands. A record is updated where it is,
 //! never deleted and made again, so what hangs off it (a message's body, a mailbox's filings)
 //! stays; the lists inside a record (a message's addresses, an account's aliases) are written
-//! afresh. What search reads of a message follows it: its preview until its body comes, then
+//! afresh. An account removed goes with all it held. What search reads of a message follows it: its preview until its body comes, then
 //! its body. A file is written once it comes, and goes with its message or its part. A draft is
 //! written with the message it is filed as, and goes when that is no draft any more. The outbox
 //! is written as [`outbox`](crate::outbox) says.
@@ -15,6 +15,11 @@ use crate::{Error, outbox, search};
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for record in changes.accounts() {
         account(tx, record)?;
+    }
+    for id in changes.removed_accounts() {
+        // Its aliases, mailboxes, messages and outbox go with it, and all that hangs off those. Its
+        // messages are among those removed too, which takes their text out of search.
+        tx.prepare_cached("DELETE FROM account WHERE id = ?1")?.execute([key(id.0)?])?;
     }
     for record in changes.messages() {
         message(tx, record)?;

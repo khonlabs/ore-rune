@@ -25,7 +25,7 @@ pub mod search;
 pub mod selection;
 mod store;
 
-pub use account::{Account, Organization, Provider, SenderAlias};
+pub use account::{Account, AccountEdit, Organization, Provider, SenderAlias};
 pub use address::{
     Address, Typed, addr_spec, breaks_line, is_envelope_path, parse_typed, phrase, single_line, unescape_quoted_pairs,
 };
@@ -45,4 +45,6 @@ pub use platform::Platform;
 pub use scope::Scope;
 pub use search::{Location, SearchQuery};
 pub use selection::Selection;
-pub use store::{AccountRecord, Changes, MailStore, Saved, StoreError, Undo, base_subject, normalize_message_id};
+pub use store::{
+    AccountRecord, Changes, MailStore, PendingWork, Saved, StoreError, Undo, base_subject, normalize_message_id,
+};

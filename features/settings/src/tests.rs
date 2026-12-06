@@ -1,18 +1,20 @@
 use std::time::Duration;
 
 use ore_core::document::RemoteContent;
+use ore_core::{AccountEdit, AccountId, MailStore, fixture};
 use ore_ui::Theme;
 use ore_ui::keys::{Keys, Shortcut, ShortcutGroup};
-use rune::{Cx, ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, row};
+use rune::{Cx, ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Tx, row};
 
 use super::*;
 
-struct Host {
+pub(crate) struct Host {
     theme: Theme,
-    settings: Settings,
-    choices: Choices,
+    pub(crate) settings: Settings,
+    pub(crate) choices: Choices,
     /// Every choice made, in order.
-    made: Vec<Choice>,
+    pub(crate) made: Vec<Choice>,
+    pub(crate) store: MailStore,
 }
 
 impl SettingsHost for Host {
@@ -42,6 +44,22 @@ impl SettingsHost for Host {
             ShortcutGroup { title: "Mail", shortcuts: vec![undo] },
         ]
     }
+
+    fn store(&self) -> &MailStore {
+        &self.store
+    }
+
+    fn edit_account(&mut self, id: AccountId, edit: AccountEdit) {
+        self.store.edit_account(id, edit).unwrap();
+    }
+
+    fn move_account(&mut self, id: AccountId, position: usize) {
+        self.store.move_account(id, position).unwrap();
+    }
+
+    fn remove_account(&mut self, id: AccountId, _: &mut Tx) {
+        self.store.remove_account(id).unwrap();
+    }
 }
 
 const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
@@ -54,28 +72,34 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
     rune_kit::root(row().w_full().h_full().child(button::<Host>(scheme)), layer)
 }
 
-fn window() -> Runtime<Host> {
-    let host = Host { theme: Theme::ore(), settings: Settings::default(), choices: Choices::DEFAULT, made: Vec::new() };
+pub(crate) fn window() -> Runtime<Host> {
+    let host = Host {
+        theme: Theme::ore(),
+        settings: Settings::default(),
+        choices: Choices::DEFAULT,
+        made: Vec::new(),
+        store: fixture::demo(),
+    };
     let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
 }
 
-fn settle(rt: &mut Runtime<Host>) {
+pub(crate) fn settle(rt: &mut Runtime<Host>) {
     rt.frame(1.0 / 60.0);
     rt.frame(1.0);
 }
 
-fn element(rt: &Runtime<Host>, found: impl Fn(&ElementInfo) -> bool) -> Option<ElementInfo> {
+pub(crate) fn element(rt: &Runtime<Host>, found: impl Fn(&ElementInfo) -> bool) -> Option<ElementInfo> {
     rt.elements().into_iter().find(|element| !element.exiting && found(element))
 }
 
-fn shown(rt: &Runtime<Host>, key: &str) -> bool {
+pub(crate) fn shown(rt: &Runtime<Host>, key: &str) -> bool {
     element(rt, |element| element.key.as_deref() == Some(key)).is_some()
 }
 
 /// Presses the segment named `name` of a choice or of the tabs.
-fn pick(rt: &mut Runtime<Host>, name: &str) {
+pub(crate) fn pick(rt: &mut Runtime<Host>, name: &str) {
     let segment = element(rt, |e| matches!(e.role, "radio" | "tab") && e.label.as_deref() == Some(name));
     let [x, y, w, h] = segment.unwrap_or_else(|| panic!("a segment named {name}")).rect;
     let (x, y) = (x + w / 2.0, y + h / 2.0);
@@ -86,7 +110,7 @@ fn pick(rt: &mut Runtime<Host>, name: &str) {
 }
 
 /// The gear opens Settings, on its first page.
-fn opened() -> Runtime<Host> {
+pub(crate) fn opened() -> Runtime<Host> {
     let mut rt = window();
     rt.click("settings-button");
     settle(&mut rt);

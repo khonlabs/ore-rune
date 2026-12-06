@@ -7,35 +7,39 @@ use rune_kit::{Divider, Kit};
 
 /// A titled group of settings: the rows in one card, a hairline between each.
 pub(crate) fn section(k: &Kit, title: &str, rows: Vec<El>) -> El {
-    let mut card = col().w_full().radius(k.radius.lg).border(1.0, k.c.border_muted);
+    let mut lines = col().w_full();
     for (at, setting) in rows.into_iter().enumerate() {
         if at > 0 {
-            card = card.child(hairline(k));
+            lines = lines.child(hairline(k));
         }
-        card = card.child(setting);
+        lines = lines.child(setting);
     }
     col()
         .w_full()
         .gap(space::SM)
         .child(text(title).font(k.ty.small_medium).color(k.c.text_muted).px(space::MD))
-        .child(card)
+        .child(card(k, lines))
+}
+
+/// The card a group of settings lies in.
+pub(crate) fn card(k: &Kit, content: El) -> El {
+    col().w_full().radius(k.radius.lg).border(1.0, k.c.border_muted).child(content)
 }
 
 /// A setting: its name, and what it does, beside the control that changes it.
 pub(crate) fn setting(k: &Kit, name: &str, detail: &str, control: El) -> El {
+    setting_with_detail(k, name, text(detail).font(k.ty.caption()).color(k.c.text_muted).wrap(), control)
+}
+
+/// A setting whose words under its name say something of their own, as a warning.
+pub(crate) fn setting_with_detail(k: &Kit, name: &str, detail: El, control: El) -> El {
     row()
         .w_full()
         .gap(space::MD)
         .px(space::MD)
         .py(space::SM)
         .center_y()
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(text(name).font(k.ty.ui).color(k.c.text_base))
-                .child(text(detail).font(k.ty.caption()).color(k.c.text_muted).wrap()),
-        )
+        .child(col().grow(1.0).min_w(0.0).child(text(name).font(k.ty.ui).color(k.c.text_base)).child(detail))
         .child(control)
 }
 

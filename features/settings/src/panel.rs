@@ -4,7 +4,10 @@ use ore_ui::{Scheme, space, widgets};
 use rune::{El, ScrollSpec, col, row};
 use rune_kit::{Dialog, SegmentedControl};
 
-use crate::{SettingsHost, general, shortcuts};
+use ore_core::{Account, AccountId};
+
+use crate::accounts::Accounts;
+use crate::{SettingsHost, accounts, general, shortcuts};
 
 /// The panel's size, in points: room for a setting's words beside its control. The window's
 /// margin caps its height.
@@ -16,16 +19,18 @@ const HEIGHT: f32 = 560.0;
 pub enum Page {
     #[default]
     General,
+    Accounts,
     Shortcuts,
 }
 
 impl Page {
     /// Every page, in the order of the panel's tabs.
-    const ALL: [Self; 2] = [Self::General, Self::Shortcuts];
+    const ALL: [Self; 3] = [Self::General, Self::Accounts, Self::Shortcuts];
 
     fn title(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Accounts => "Accounts",
             Self::Shortcuts => "Shortcuts",
         }
     }
@@ -34,15 +39,18 @@ impl Page {
     fn name(self) -> &'static str {
         match self {
             Self::General => "general",
+            Self::Accounts => "accounts",
             Self::Shortcuts => "shortcuts",
         }
     }
 }
 
-/// Whether Settings is open, and on which page.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Whether Settings is open, and on which page; on Accounts, the account open, if one is.
+#[derive(Clone, Debug, Default)]
 pub struct Settings {
     state: State,
+    /// Back at its list each time the person leaves the page.
+    accounts: Accounts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +82,7 @@ impl Settings {
     pub fn close(&mut self) {
         if let State::Open { page } = self.state {
             self.state = State::Closed { last: page };
+            self.accounts.back();
         }
     }
 
@@ -91,9 +100,33 @@ impl Settings {
 
     /// Shows `page`, while the panel is open.
     pub fn show(&mut self, page: Page) {
-        if let State::Open { page: shown } = &mut self.state {
+        if let State::Open { page: shown } = &mut self.state
+            && *shown != page
+        {
             *shown = page;
+            self.accounts.back();
         }
+    }
+
+    /// Opens `account`'s page, while the panel is open.
+    pub fn open_account(&mut self, account: &Account) {
+        if self.is_open() {
+            self.show(Page::Accounts);
+            self.accounts.open(account);
+        }
+    }
+
+    /// The account whose page is open.
+    pub fn opened_account(&self) -> Option<AccountId> {
+        self.accounts.opened().map(|editor| editor.id())
+    }
+
+    pub(crate) fn accounts(&self) -> &Accounts {
+        &self.accounts
+    }
+
+    pub(crate) fn accounts_mut(&mut self) -> &mut Accounts {
+        &mut self.accounts
     }
 }
 
@@ -118,6 +151,7 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
         .key("settings-tabs");
     let content = match page {
         Page::General => general::view(host, k),
+        Page::Accounts => accounts::view(host, k),
         Page::Shortcuts => shortcuts::view(host, k),
     };
     let body = col()
@@ -143,4 +177,7 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
         .open(true)
         .on_close(|host: &mut H| host.settings_mut().close())
         .build(k, layer);
+    if page == Page::Accounts {
+        accounts::overlay(host, k, layer);
+    }
 }

@@ -78,6 +78,15 @@ impl Index {
             remove_sorted(ids, message.id, key, messages);
         }
     }
+
+    /// Forgets `account` and its `mailboxes`, with everything filed in them: the account is gone.
+    pub fn forget(&mut self, account: AccountId, mailboxes: &[MailboxId]) {
+        for mailbox in mailboxes {
+            self.filed.remove(mailbox);
+            self.unread.remove(mailbox);
+        }
+        self.kept.remove(&account);
+    }
 }
 
 /// The mailboxes `message` shows in, and whether it counts as kept (outside Trash and Junk).

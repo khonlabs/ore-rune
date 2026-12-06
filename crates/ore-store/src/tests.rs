@@ -3,8 +3,9 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use ore_core::{
-    Account, AccountId, Action, Address, Attachment, Body, Changes, Draft, DraftId, InlineImage, MailIntent, MailStore,
-    Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill, Provider, Saved, fixture,
+    Account, AccountEdit, AccountId, Action, Address, Attachment, Body, Changes, Draft, DraftId, InlineImage,
+    MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill,
+    Provider, Saved, Stamp, fixture,
 };
 use rusqlite::Connection;
 
@@ -249,6 +250,76 @@ fn a_mailbox_an_account_no_longer_has_goes_with_its_filings() {
     let mailboxes: Vec<MailboxId> = loaded.accounts[0].1.iter().map(|m| m.id).collect();
     assert_eq!(mailboxes, [INBOX, TRASH]);
     assert_eq!(loaded.messages[0].1.mailboxes, [INBOX], "{m:?} is still filed where it was kept");
+}
+
+#[test]
+fn an_edited_and_moved_account_reads_back_as_it_now_stands() {
+    let mut store = fixture::demo();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    let work = store.account(fixture::WORK).unwrap();
+    let aliases = work.read_aliases("team@ore.example, me@elsewhere.example").unwrap();
+    for edit in [
+        AccountEdit::Nickname("Office".to_owned()),
+        AccountEdit::DisplayName("Ploy S.".to_owned()),
+        AccountEdit::Aliases(aliases),
+        AccountEdit::Signature("Ploy\nOre".to_owned()),
+    ] {
+        store.edit_account(fixture::WORK, edit).unwrap();
+    }
+    store.move_account(fixture::WORK, 0).unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    let restored = MailStore::restore(db.load().unwrap()).unwrap();
+    assert_eq!(restored.accounts(), store.accounts());
+    assert_eq!(restored.mailboxes(), store.mailboxes());
+}
+
+/// How many rows of `table` name a message no longer saved.
+fn orphans(db: &Database, table: &str, column: &str) -> i64 {
+    let query = format!("SELECT count(*) FROM {table} WHERE {column} NOT IN (SELECT id FROM message)");
+    db.connection.query_row(&query, [], |row| row.get(0)).unwrap()
+}
+
+#[test]
+fn a_removed_account_leaves_nothing_behind() {
+    let mut store = fixture::demo();
+    let account = store.account(fixture::PERSONAL).unwrap();
+    let draft = |id: &str| Draft {
+        to: "ploy@ore.example".to_owned(),
+        ..Draft::start(DraftId::new(id), &Prefill::default(), account)
+    };
+    let (written, sent) = (draft("D-1"), draft("D-2"));
+    store.save_draft(written, None, fixture::DAY0).unwrap();
+    store.queue(sent, Stamp { date: fixture::DAY0, unique: 7 }, fixture::DAY0).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    let personal: Vec<MessageId> =
+        db.load().unwrap().messages.iter().filter(|(_, m)| m.account == fixture::PERSONAL).map(|(id, _)| *id).collect();
+
+    store.remove_account(fixture::PERSONAL).unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded.accounts.iter().map(|(account, _)| account.id).collect::<Vec<_>>(), [fixture::WORK]);
+    assert!(loaded.messages.iter().all(|(_, m)| m.account == fixture::WORK));
+    assert_eq!((loaded.drafts.len(), loaded.outbox.len()), (0, 0));
+    for table in ["alias", "mailbox", "message", "outbox"] {
+        let query = format!("SELECT count(*) FROM {table} WHERE account = ?1");
+        let rows: i64 = db.connection.query_row(&query, [fixture::PERSONAL.0 as i64], |row| row.get(0)).unwrap();
+        assert_eq!(rows, 0, "{table}");
+    }
+    for table in ["filed", "address", "attachment", "body", "inline_image", "file", "draft"] {
+        assert_eq!(orphans(&db, table, "message"), 0, "{table}");
+    }
+    for index in ["search_words", "search_thai"] {
+        assert_eq!(orphans(&db, index, "rowid"), 0, "{index}");
+    }
+    assert!(personal.iter().all(|&id| db.search_text(id).unwrap().is_none()));
+    let restored = MailStore::restore(loaded).unwrap();
+    assert_eq!(restored.accounts(), store.accounts());
+    assert_eq!(restored.mailboxes(), store.mailboxes());
 }
 
 #[test]

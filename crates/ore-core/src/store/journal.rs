@@ -32,13 +32,14 @@ pub struct AccountRecord {
     pub mailboxes: Vec<Mailbox>,
 }
 
-/// The store's changes, each record as it last stood: an account with its mailboxes, a message
-/// with the draft it is filed for if it is one, a message gone for good, a message in the outbox or
-/// gone from it, a body or a file that came. Applying them in any order leaves a copy as the store
-/// is, but for one rule: a record's account comes before it.
+/// The store's changes, each record as it last stood: an account with its mailboxes or an account
+/// gone, a message with the draft it is filed for if it is one, a message gone for good, a message
+/// in the outbox or gone from it, a body or a file that came. An account gone has each of its
+/// messages and outbox messages gone among them too. Applying them in any order leaves a copy as
+/// the store is, but for one rule: a record's account comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
-    accounts: BTreeMap<AccountId, AccountRecord>,
+    accounts: BTreeMap<AccountId, Option<AccountRecord>>,
     messages: BTreeMap<MessageId, Option<Message>>,
     /// For each of `messages`, the draft it is filed for, if it is one.
     drafts: BTreeMap<MessageId, Draft>,
@@ -56,9 +57,14 @@ impl Changes {
             && self.files.is_empty()
     }
 
-    /// Accounts added or moved, as they now are.
+    /// Accounts added, edited or moved, as they now are.
     pub fn accounts(&self) -> impl Iterator<Item = &AccountRecord> {
-        self.accounts.values()
+        self.accounts.values().flatten()
+    }
+
+    /// Accounts removed, with all they held.
+    pub fn removed_accounts(&self) -> impl Iterator<Item = AccountId> + '_ {
+        self.accounts.iter().filter(|(_, record)| record.is_none()).map(|(id, _)| *id)
     }
 
     /// Messages added or changed, as they now are.
@@ -129,8 +135,8 @@ impl Changes {
         self.files.extend(later.files);
     }
 
-    pub(super) fn record_account(&mut self, record: AccountRecord) {
-        self.accounts.insert(record.account.id, record);
+    pub(super) fn record_account(&mut self, id: AccountId, record: Option<AccountRecord>) {
+        self.accounts.insert(id, record);
     }
 
     pub(super) fn record_message(&mut self, id: MessageId, message: Option<Message>, draft: Option<Draft>) {

@@ -26,7 +26,7 @@ mod panel;
 mod start;
 mod writing;
 
-use ore_core::{Draft, DraftId, MailStore, MessageId, OutgoingAttachment};
+use ore_core::{AccountId, Draft, DraftId, MailStore, MessageId, OutgoingAttachment};
 use ore_ui::Scheme;
 use ore_ui::keys::ShortcutGroup;
 use rune::El;
@@ -115,6 +115,12 @@ pub fn leave_all<H: ComposerHost>(host: &mut H) {
     for id in edited {
         save(host, id);
     }
+}
+
+/// Closes every composer of `account`, keeping nothing written in them: the account is being
+/// removed, with its drafts.
+pub fn forget_account<H: ComposerHost>(host: &mut H, account: AccountId) {
+    leaving::forget_account(host, account);
 }
 
 /// The dock's layers, for the window to lay over its content. The From menu goes into `layer`.

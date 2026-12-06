@@ -110,3 +110,11 @@ fn the_flagged_count_follows_the_store() {
     store.apply(&MailIntent::new(Action::Flag(true), unflagged)).unwrap();
     assert_eq!(arrangement.flagged(&store), before + 1);
 }
+
+#[test]
+fn an_account_removed_is_forgotten_with_whether_it_was_closed() {
+    let mut arrangement = Arrangement::restore(&[], [AccountId(1), AccountId(2)]);
+    assert!(arrangement.forget(AccountId(2)));
+    assert!(!arrangement.forget(AccountId(3)), "never closed: nothing to keep again");
+    assert_eq!(arrangement.closed().collect::<Vec<_>>(), [AccountId(1)]);
+}

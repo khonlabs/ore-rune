@@ -140,6 +140,11 @@ impl Arrangement {
         }
     }
 
+    /// Forgets `account`, which is gone. True when the arrangement changed: it was closed.
+    pub fn forget(&mut self, account: AccountId) -> bool {
+        self.closed.remove(&account)
+    }
+
     /// How many messages are flagged across accounts, outside Trash and Junk.
     pub(crate) fn flagged(&self, store: &MailStore) -> usize {
         *self.flagged.get_or_compute(store.revision(), || store.messages_in(Scope::Flagged).len())

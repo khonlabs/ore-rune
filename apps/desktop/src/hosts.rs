@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use ore_core::document::{Href, RemoteContent, SourceId};
 use ore_core::selection::Event;
-use ore_core::{AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Scope, Selection};
+use ore_core::{
+    AccountEdit, AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Scope, Selection,
+};
 use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost};
 use ore_feature_outbox::{Outbox, OutboxHost};
@@ -62,6 +64,22 @@ impl SettingsHost for App {
 
     fn shortcuts(&self) -> Vec<ShortcutGroup> {
         shell::shortcuts()
+    }
+
+    fn store(&self) -> &MailStore {
+        &self.store
+    }
+
+    fn edit_account(&mut self, id: AccountId, edit: AccountEdit) {
+        App::edit_account(self, id, edit);
+    }
+
+    fn move_account(&mut self, id: AccountId, position: usize) {
+        App::move_account(self, id, position);
+    }
+
+    fn remove_account(&mut self, id: AccountId, tx: &mut Tx) {
+        App::remove_account(self, id, tx.clock());
     }
 }
 

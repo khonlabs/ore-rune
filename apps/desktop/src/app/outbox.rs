@@ -262,17 +262,10 @@ impl App {
     /// Hands message `id`, on its way, to the mailer.
     fn hand_over(&mut self, id: OutboxId) {
         let Some(queued) = self.store.queued(id) else { return };
-        let job = self.store.account(queued.account()).map(|account| Job {
-            id,
-            account: account.clone(),
-            draft: queued.draft.clone(),
-            stamp: queued.stamp,
-        });
-        match job {
-            Some(job) => self.mailer.send(job),
-            // Its account went while it waited: it waits for the person, who can still keep it.
-            None => self.not_delivered(id, Failure::Refused("Its account is gone.".to_owned()), format::now()),
-        }
+        // Never missing: an account removed takes its outbox with it.
+        let Some(account) = self.store.account(queued.account()) else { return };
+        let job = Job { id, account: account.clone(), draft: queued.draft.clone(), stamp: queued.stamp };
+        self.mailer.send(job);
     }
 
     /// Notes that a try of message `id` failed at `at`, telling the person when it waits for them.

@@ -69,6 +69,14 @@ impl History {
         self.changes.remove(at).map(|(id, _)| id)
     }
 
+    /// Lets go of every change `gone` says has nothing left to take back. Gives them, for their
+    /// notices to close.
+    pub(crate) fn forget(&mut self, gone: impl Fn(&Change) -> bool) -> Vec<ChangeId> {
+        let forgotten = self.changes.iter().filter(|(_, change)| gone(change)).map(|(id, _)| *id).collect();
+        self.changes.retain(|(_, change)| !gone(change));
+        forgotten
+    }
+
     /// Lets every change go: the mail they changed is no longer the mail open.
     pub(crate) fn clear(&mut self) {
         self.changes.clear();

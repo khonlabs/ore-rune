@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ore_core::{Answer, MessageId, Scope, fixture};
+use ore_core::{Answer, MessageId, Prefill, Scope, fixture};
 use ore_ui::Theme;
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
 
@@ -379,6 +379,32 @@ fn a_reply_waits_for_what_it_quotes() {
 
     rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
     assert_eq!(rt.state.dock.composers().len(), 1, "one reply to a message at a time");
+}
+
+#[test]
+fn an_account_removed_takes_its_composers_and_keeps_nothing_of_them() {
+    let mut rt = window();
+    let lunch = message(&rt.state.store, "lunch@example.org");
+    let going = rt.state.store.message(lunch).unwrap().account;
+    let staying = rt.state.store.accounts().iter().map(|a| a.id).find(|&id| id != going).unwrap();
+    let from = |account| Request::New(Box::new(Prefill { account: Some(account), ..Prefill::default() }));
+    rt.update(|host, _| assert!(open(host, from(staying))));
+    rt.update(|host, _| assert!(open(host, from(going))));
+    settle(&mut rt);
+    type_text(&mut rt, "ploy@ore.example");
+    rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
+    settle(&mut rt);
+    let [(reply, _, _)] = rt.state.reads.as_slice() else { panic!("the reply waits for what it quotes") };
+    let reply = *reply;
+
+    rt.update(|host, _| forget_account(host, going));
+    settle(&mut rt);
+    assert!(rt.find("composer-1-panel").is_some(), "the other account's message stays");
+    assert!(rt.find("composer-2-panel").is_none() && rt.find("composer-3-panel").is_none());
+    assert_eq!(rt.state.saves, 0, "what was typed from the account going is not kept");
+
+    rt.update(|host, _| read_original(host, reply, "Lunch?".to_owned()));
+    assert_eq!(rt.state.dock.composers().len(), 1, "what comes for the reply after is passed over");
 }
 
 fn read_original(host: &mut Host, composer: ComposerId, text: String) {

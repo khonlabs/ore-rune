@@ -1,4 +1,4 @@
-use crate::address::same_email;
+use crate::address::{is_envelope_path, same_email};
 use crate::{AccountId, Address};
 
 /// Where an account's mail lives. The UI shows the provider's name and mark; behaviour keys off
@@ -146,8 +146,77 @@ impl Account {
         (!reply_to.is_empty()).then(|| Address::email(reply_to))
     }
 
+    /// Takes `edit`; false when it asked for what already was.
+    pub fn edit(&mut self, edit: AccountEdit) -> bool {
+        fn set<T: PartialEq>(field: &mut T, value: T) -> bool {
+            let changed = *field != value;
+            *field = value;
+            changed
+        }
+        match edit {
+            AccountEdit::Nickname(nickname) => set(&mut self.nickname, nickname),
+            AccountEdit::DisplayName(name) => set(&mut self.display_name, name),
+            AccountEdit::Aliases(aliases) => set(&mut self.aliases, aliases),
+            AccountEdit::Signature(signature) => set(&mut self.signature, signature),
+        }
+    }
+
+    /// The other addresses the account sends from, as the person writes them: separated by commas.
+    pub fn aliases_text(&self) -> String {
+        self.aliases.iter().map(|alias| alias.email.as_str()).collect::<Vec<_>>().join(", ")
+    }
+
+    /// `typed`, the other addresses the account sends from as the person wrote them (separated by
+    /// commas, semicolons or line breaks), as its aliases: an address it had already keeps what is
+    /// stored with it, and its own address or one written twice counts once. `Err` with the
+    /// entries that name no address a server could take mail for, as written.
+    pub fn read_aliases(&self, typed: &str) -> Result<Vec<SenderAlias>, Vec<String>> {
+        let entries = typed.split([',', ';', '\n', '\r']).map(str::trim).filter(|entry| !entry.is_empty());
+        let (addresses, invalid): (Vec<&str>, Vec<&str>) = entries.partition(|entry| names_a_mailbox(entry));
+        if !invalid.is_empty() {
+            return Err(invalid.into_iter().map(str::to_owned).collect());
+        }
+        let mut aliases: Vec<SenderAlias> = Vec::new();
+        for email in addresses {
+            if same_email(email, &self.email) || aliases.iter().any(|alias| same_email(&alias.email, email)) {
+                continue;
+            }
+            let kept = self.aliases.iter().find(|alias| same_email(&alias.email, email));
+            aliases.push(kept.cloned().unwrap_or_else(|| SenderAlias::new(email)));
+        }
+        Ok(aliases)
+    }
+
     fn alias_address(&self, alias: &SenderAlias) -> Address {
         let name = if alias.name.trim().is_empty() { &self.display_name } else { &alias.name };
         Address::new(name.clone(), alias.email.clone())
     }
 }
+
+/// A change the person makes to an account: what it is called and how its mail goes out. The rest
+/// (its address, its provider, how it files mail) is its server's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AccountEdit {
+    /// What Ore calls it; empty for its address.
+    Nickname(String),
+    /// The sender name recipients see on its mail.
+    DisplayName(String),
+    /// The other addresses it sends from.
+    Aliases(Vec<SenderAlias>),
+    /// Plain text put under the messages written from it; empty for none.
+    Signature(String),
+}
+
+/// Whether `entry` is an address a server could take mail for: one `@`, and a dotted domain.
+fn names_a_mailbox(entry: &str) -> bool {
+    let Some((local, domain)) = entry.split_once('@') else { return false };
+    is_envelope_path(entry)
+        && !local.is_empty()
+        && !domain.contains('@')
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+}
+
+#[cfg(test)]
+mod tests;

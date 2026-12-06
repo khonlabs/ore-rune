@@ -8,6 +8,7 @@ use crate::{
     NewMessage, OutboxId, Queued, Scope, ThreadId, Unsendable,
 };
 
+mod accounts;
 mod apply;
 mod drafts;
 mod index;
@@ -19,6 +20,7 @@ mod threading;
 #[cfg(test)]
 mod tests;
 
+pub use accounts::PendingWork;
 pub use apply::Undo;
 pub use journal::{AccountRecord, Changes};
 pub use threading::{base_subject, normalize_message_id};
@@ -184,11 +186,13 @@ impl MailStore {
     pub fn take_changes(&mut self) -> Changes {
         let journal = std::mem::take(&mut self.journal);
         let mut changes = Changes::default();
-        for (position, account) in self.accounts.iter().enumerate() {
-            if journal.accounts.contains(&account.id) {
-                let mailboxes = self.mailboxes_of(account.id).cloned().collect();
-                changes.record_account(AccountRecord { position, account: account.clone(), mailboxes });
-            }
+        for id in journal.accounts {
+            let record = self.position(id).map(|position| AccountRecord {
+                position,
+                account: self.accounts[position].clone(),
+                mailboxes: self.mailboxes_of(id).cloned().collect(),
+            });
+            changes.record_account(id, record);
         }
         for id in journal.messages {
             changes.record_message(id, self.messages.get(&id).cloned(), self.drafts.get(&id).cloned());
@@ -207,29 +211,6 @@ impl MailStore {
             }
         }
         changes
-    }
-
-    /// Adds an account with its mailboxes, which must all be its own.
-    pub fn add_account(&mut self, account: Account, mailboxes: Vec<Mailbox>) -> Result<(), StoreError> {
-        if self.account(account.id).is_some() {
-            return Err(StoreError::DuplicateAccount(account.id));
-        }
-        for (i, mailbox) in mailboxes.iter().enumerate() {
-            if mailbox.account != account.id {
-                return Err(StoreError::UnknownAccount(mailbox.account));
-            }
-            if self.mailbox(mailbox.id).is_some() || mailboxes[..i].iter().any(|m| m.id == mailbox.id) {
-                return Err(StoreError::DuplicateMailbox(mailbox.id));
-            }
-        }
-        self.journal.accounts.insert(account.id);
-        self.accounts.push(account);
-        self.mailboxes.extend(mailboxes);
-        let order: HashMap<AccountId, usize> = self.accounts.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
-        self.mailboxes
-            .sort_by(|a, b| (order.get(&a.account), a.role, &a.path).cmp(&(order.get(&b.account), b.role, &b.path)));
-        self.revision += 1;
-        Ok(())
     }
 
     /// Stores a message that arrived, filing it and putting it in its conversation.

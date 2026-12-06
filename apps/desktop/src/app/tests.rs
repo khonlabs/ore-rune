@@ -494,6 +494,21 @@ fn closing_writes_what_is_left_and_the_next_run_finds_it() {
 }
 
 #[test]
+fn an_account_removed_is_gone_when_ore_opens_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut rt, woken) = on_file(&path);
+    let message = add_mail(&mut rt.state);
+    settle(&mut rt, &woken);
+    rt.update(|app, tx| app.remove_account(HOME, tx.clock()));
+    rt.update(|app, tx| app.close(tx));
+
+    let (next, _) = on_file(&path);
+    assert!(next.state.store.accounts().is_empty());
+    assert!(next.state.store.message(message).is_none());
+}
+
+#[test]
 fn mail_that_cant_be_opened_says_why_and_is_left_alone() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("Mail.sqlite");

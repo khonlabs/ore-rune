@@ -62,3 +62,13 @@ fn a_message_on_its_way_leaves_the_history() {
     assert_eq!(history.take(sent), None, "past taking back");
     assert_eq!(history.latest(), Some(archived));
 }
+
+#[test]
+fn changes_with_nothing_left_to_take_back_are_let_go() {
+    let mut history = History::default();
+    let kept = history.record(Change::Send(OutboxId(1)));
+    let gone = history.record(Change::Send(OutboxId(2)));
+    assert_eq!(history.forget(|change| *change == Change::Send(OutboxId(2))), [gone]);
+    assert_eq!(history.take(gone), None);
+    assert_eq!(history.latest(), Some(kept));
+}
