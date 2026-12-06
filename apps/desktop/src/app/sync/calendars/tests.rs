@@ -4,11 +4,12 @@
 use std::sync::mpsc::Receiver;
 
 use jiff::SignedDuration;
+use ore_calendar::event::Conference;
 use ore_calendar::request::{HOLD, Setback, Work};
 use ore_calendar::store::CalendarList;
 use ore_calendar::sync::EventRead;
 use ore_calendar::{
-    AccessRole, Calendar, CalendarId, CalendarIntent, Event, EventId, EventTime, Palette, Scope, Settings,
+    AccessRole, Calendar, CalendarId, CalendarIntent, Event, EventId, EventTime, Palette, Scope, Settings, Window,
 };
 use ore_core::{Account, AccountId, ServerError, Timestamp};
 use ore_sync::demo::DemoCalendar;
@@ -202,6 +203,15 @@ fn a_demo_account_keeps_its_calendars_with_the_demo_service() {
     let owner = demo::account();
     assert_eq!(titles(&rt), [owner.email.as_str(), "Holidays in Thailand", "Team"], "its own first, then by title");
     assert!(rt.state.calendars.account(SYNCED).is_some_and(|kept| !kept.palette.events.is_empty()));
+
+    // Its weeks around today came in with its calendars, each series' call made by the service.
+    let now = format::now();
+    let fortnight = SignedDuration::from_hours(14 * 24);
+    let around = Window::new(now - fortnight, now + fortnight);
+    let shown = rt.state.calendars.occurrences(around, &format::zone());
+    let standup = shown.iter().find(|occurrence| occurrence.event.title == "Daily standup").unwrap();
+    assert!(standup.event.conference.as_ref().and_then(Conference::video_link).is_some());
+    assert!(shown.iter().any(|occurrence| occurrence.event.title == "1:1 with Ploy"));
 }
 
 #[test]

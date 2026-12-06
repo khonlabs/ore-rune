@@ -37,7 +37,8 @@ ore-rune/
 │           │               sync/watching: watch ต่อ account (server บอกเองว่าอะไรเปลี่ยน → อ่าน scope นั้นทันที);
 │           │               sync/older: เมลเก่ากว่าที่นี่จาก server ที่มี ตามที่ list ขอ (Load Older);
 │           │               sync/searching: ค้นบน server ของทุก account (worker ค้นต่อ account, ทีละ part ที่ได้);
-│           │               sync/demo: demo provider (server ใน memory ต่อ demo account + เมลตัวอย่าง)
+│           │               sync/demo: demo provider (server ใน memory ต่อ demo account + เมลตัวอย่าง,
+│           │               service ปฏิทินพร้อม event รอบสัปดาห์นี้)
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
 │           ├── app/keys    รหัสผ่านของ account ในที่เก็บของระบบ: worker ลืมรหัสผ่านของ account ที่ถูกลบตามลำดับ
 │           ├── app/signing_in sign in จาก sheet ของ account (Add Account, Password Required, Sign In Required) บน worker ต่อครั้ง:
@@ -641,6 +642,12 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   (`ParsedMessage::listed`) header กับเมลทั้งฉบับจึงตรงกันโดยโครงสร้าง; ถึง/จากเจ้าของ account, ตอบต่อ conversation
   (In-Reply-To + References); Inbox, Drafts, Sent, Archive, Junk, Trash, Projects/Ore. อ่านครั้งแรกได้ 12 ฉบับใหม่สุด
   (`window(FIRST_READ)`, แบบหน้าแรกของ server จริง) ที่เหลือมาเมื่อเลื่อนไปถึง. server ลืมทุกอย่างเมื่อ Ore ปิด
+  - ปฏิทิน (`demo::calendar`) — `DemoCalendar` ที่มีปฏิทินของเจ้าของ (primary, owner, เตือน 10 นาที, Meet), Team (writer) และ
+    Holidays in Thailand (reader, Asia/Bangkok) ในสีของ Google; event (`calendar/events`) วางตามวันของสัปดาห์รอบวันที่ Ore เปิด
+    ในโซนของผู้ใช้: standup วันธรรมดา (series ตั้งแต่สองสัปดาห์ก่อน, พุธนี้เลื่อนไปสาย, ศุกร์งดเพราะ offsite), design review ที่
+    แขกตอบครบทุกแบบ, คำเชิญที่ตอบ ยังไม่แน่ใจ ปฏิเสธ และยังไม่ตอบ, 1:1 รายสัปดาห์, สองประชุมทับ review บนสองปฏิทิน, focus time,
+    out of office สัปดาห์หน้า, working location ทุกวันธรรมดา, offsite ทั้งวันหลายวัน, วันเกิดรายปี, วันหยุดวันที่ตายตัวของไทยปีนี้กับ
+    ปีหน้า (สงกรานต์สามวัน) และประชุมประจำของห้าสัปดาห์; คนเดียวกับเมลตัวอย่าง (Ploy, Mika, Anan), call ของ Meet ที่ service ทำ
 - **ดาวน์โหลด (`app/sync/downloads`)** — เมลทั้งฉบับจาก server ข้าง ๆ sync: `Downloads` ต่อ account มี worker และ session
   ของมันเอง (session ที่สองจาก `Servers`, เริ่มเมื่อเมลแรกถูกขอ) เมลที่เปิดจึงไม่ต้องรอหลัง sync ยาว ๆ; ทีละฉบับ, ที่ reader
   แสดงหรือ composer ตอบก่อน (`Wanted::Now`, ขอล่าสุดก่อน) แล้วที่ดึงล่วงหน้า (`Wanted::Ahead`, ตามลำดับ); worker อ่านด้วย

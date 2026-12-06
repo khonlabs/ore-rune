@@ -1,7 +1,10 @@
 //! The demo's calendar service: each demo account's calendars in Ore's memory, kept as a calendar
 //! service keeps them, so the whole calendar runs on them as on a Google account's. The account
-//! has its own calendar, its team's and the holidays it follows, in the service's colours. What
-//! changes on them is forgotten when Ore quits.
+//! has its own calendar, its team's and the holidays it follows, in the service's colours, with
+//! the weeks around the day Ore opened on them ([`events`]). What changes on them is forgotten
+//! when Ore quits.
+
+mod events;
 
 use std::collections::BTreeMap;
 
@@ -17,9 +20,14 @@ const TEAM: &str = "team@group.calendar.demo.example";
 /// The holidays the demo account follows.
 const HOLIDAYS: &str = "th.holiday@group.v.calendar.demo.example";
 
-/// The calendar service of `owner`, a demo account, read by its clock.
+/// The calendar service of `owner`, a demo account, read by its clock, with the weeks around now
+/// on its calendars.
 pub(crate) fn calendar(owner: &Account) -> DemoCalendar {
-    DemoCalendar::new(calendars(owner), format::now).with_palette(palette())
+    let service = DemoCalendar::new(calendars(owner), format::now).with_palette(palette());
+    for (calendar, event) in events::around(owner, format::now(), &format::zone()) {
+        service.put(&calendar, event);
+    }
+    service
 }
 
 /// `owner`'s calendars as its service lists them: its own, its team's, and the holidays.
@@ -72,3 +80,6 @@ fn palette() -> Palette {
         calendars: swatches(&[("1", "#ac725e"), ("7", "#42d692"), ("14", "#9fe1e7"), ("17", "#9a9cff")]),
     }
 }
+
+#[cfg(test)]
+mod tests;

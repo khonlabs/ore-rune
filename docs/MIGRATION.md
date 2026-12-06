@@ -280,7 +280,10 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - ลบ series แล้ว instance ที่แก้แยกหายไปด้วย และ token ที่ไม่เคยให้ก็หมดอายุ (ของเดิมรับทุก token)
 - [x] Sync ของปฏิทิน: ต่อกับ app (ปฏิทินบน disk ข้างเมล, worker ต่อ account แยกจากเมล, Get Mail / ตื่นจาก sleep, notice ของ `Setback`)
 - [x] Sync ของปฏิทิน: scope ของ Google Calendar (account ที่ sign in ก่อนหน้า → ปฏิทินรอ sign in ใหม่, เมลทำงานต่อ)
-- [ ] Sync ของปฏิทิน: เนื้อหา demo
+- [x] Sync ของปฏิทิน: เนื้อหา demo (สัปดาห์รอบวันนี้แบบของเดิม) — ต่างจากเดิม:
+  - instance ที่งด (standup ศุกร์ที่ offsite) นอกจากที่เลื่อน, คนเดียวกับเมลตัวอย่าง, วันหยุดวันที่ตายตัวของไทยครบ (สงกรานต์สามวัน)
+  - out of office ตรงกับข้อความ ("Away until Thursday" = อังคาร–พุธ), วันเกิดไม่ถูกตัดเป็นวันที่ 28 (ของเดิม `min(day + 2, 28)`),
+    ประชุมประจำอยู่เฉพาะวันธรรมดา
 - [ ] Views: day, week, month, year, schedule, mini month, search
 - [ ] Event editor, details, RSVP, find a time, alerts, undo
 - [ ] Invitation card ในเมล
