@@ -60,7 +60,8 @@ fn a_password_the_server_turns_down_is_sign_in_refused() {
 }
 
 #[test]
-fn an_account_with_no_password_kept_has_no_credentials() {
+fn an_account_with_no_password_kept_has_no_credentials_and_reaches_no_server() {
     let server = TestServer::new();
     assert_eq!(server.session_with(keeping(None)).mailboxes(), Err(ServerError::NoCredentials));
+    assert_eq!(server.connections(), 0);
 }

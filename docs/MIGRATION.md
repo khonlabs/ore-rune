@@ -137,6 +137,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - [x] transport SMTP + สำเนาใน Sent (`ore-sync`): connection ใหม่ต่อฉบับ, 4xx ลองใหม่ทีหลัง, 5xx รอผู้ใช้, ไม่มีคำตอบหลัง
     ข้อความ = อาจส่งไปแล้ว; สำเนาใน Sent (มี Bcc) file ผ่าน IMAP หลังเมลไป เป็นงานที่ลองใหม่ได้และเก็บบน disk, หา Message-ID
     ก่อน APPEND ทุกครั้ง (file ครั้งเดียว), server ไม่รับ → ทิ้งพร้อมบอกผู้ใช้; test กับ SMTP และ IMAP server ใน memory
+  - [x] app ไปถึง account iCloud/IMAP (`Providers::reaching`): session และ transport sign in ด้วยรหัสใน keychain ของระบบ,
+    อ่านรหัสก่อนต่อ server (ไม่มีรหัส = รอผู้ใช้ sign in โดยไม่แตะ network); demo/scene/test ไปถึงแค่ demo server
   - [ ] IDLE
 - [x] รหัสผ่านของ account ในที่เก็บของระบบ (`ore-keychain`: keychain ของ macOS, Credential Manager, Secret Service;
   อ่านกลับหลังเขียน, ลืมเมื่อลบ account บน worker, demo/scene ใช้ใน memory)

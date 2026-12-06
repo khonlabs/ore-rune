@@ -361,7 +361,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   นั้น. `save_draft` file draft แบบเดียวกัน (เวลาที่ save) แล้วลบสำเนาที่มันแทน; mailbox ที่ไม่ list → `Refused`
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่
-  ต่อจนเมลแรก (`None` = ยังส่งจาก account แบบนั้นไม่ได้); `Providers` ตาม `Account::provider` — ตอนนี้ไปถึงแค่ demo; ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
+  ต่อจนเมลแรก (`None` = ยังส่งจาก account แบบนั้นไม่ได้); `Providers` ตาม `Account::provider`: demo → `DemoServer` ใน memory
+  (อันเดียวกันตั้งแต่ครั้งแรกที่ขอ), iCloud/IMAP → `ImapSession` + `ImapTransport` (`SmtpServer` + `ImapServer`) ที่ sign in ด้วย
+  `Credentials` ของ account จาก keychain ตัวเดียวกับ `Keys` (`Providers::reaching`, จาก `Outside::own`), Gmail/Microsoft →
+  `None`; `Outside::memory` (demo, scene, test) ไปถึงแค่ demo (`Providers::default()`); ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
   `Syncing` + worker ของมันเอง บน `rune::task::serve`, account ที่ถูกลบปล่อย channel → worker จบหลัง job ที่ทำอยู่) แล้วรับ `Done`
   เข้า `finished` ส่ง job ถัดไป และ `wake` ตามนาฬิกา; ปลุกหน้าต่างครั้งเดียวที่ `next_wake` ที่เร็วสุด
   - Get Mail (⇧⌘N, เมนู Mailbox) → `Refresh` ทุก account; เครื่องตื่นจาก sleep (`on_power`) → `Reconnect`
@@ -451,7 +454,10 @@ KWallet) ผ่าน keyring-core กับ store ของแต่ละ plat
   (`Unavailable` / `Locked` / `Failed`) ที่ไม่เคยมีรหัสผ่านอยู่ข้างใน
 - **`MemoryKeychain`** — demo, scene และ test ไม่เคยแตะ keychain ของผู้ใช้ (`Outside::memory`)
 - **`Secret`** — ข้อความที่ถูกเขียนทับเมื่อ drop (`zeroize`), debug print เป็น `Secret(…)`
-- **app** — `Outside::own` ให้ `SystemKeychain` (`Outside::memory`: `MemoryKeychain`); ลบ account → `Keys::forget` บน
+- **`Credentials`** (`ore-sync`) — รหัสผ่านของ account อ่านจาก keychain ทุกครั้งที่ connection จะ sign in (เปลี่ยนในที่เก็บแล้ว
+  connection ถัดไปใช้อันใหม่, ไม่ถือไว้ใน memory ระหว่าง connection) และอ่าน **ก่อน** ต่อ server: ไม่มีรหัส → `NoCredentials`
+  โดยไม่แตะ network → sync ของ account เป็น `SignedOut` (กุญแจข้างชื่อ) และไม่มีเมลถูกส่งจนผู้ใช้ sign in
+- **app** — `Outside::own` ให้ `SystemKeychain` ตัวเดียวแก่ `Keys` และ `Providers` (`Outside::memory`: `MemoryKeychain`); ลบ account → `Keys::forget` บน
   worker `ore-keychain` ตามลำดับ, ลืมไม่ได้ → บอกผู้ใช้ ("The password for “…” is still kept: …"); ปิด Ore รอ (≤ 2 s) ให้ลืมที่
   ค้างอยู่. account ใหม่ได้ id สุ่มที่ไม่ซ้ำกับที่เคยมี รหัสผ่านที่ห้อยกับ id จึงไม่มีทางกลายเป็นของ account อื่น
 
@@ -462,7 +468,7 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
 เมลที่ย้ายจึงได้ชื่อใหม่
 
 - **connection (`link`)** — `Dial` ทำ connection ที่เข้ารหัสและ sign in แล้ว (`ImapServer`: TLS หรือ STARTTLS ตาม `Server`,
-  รหัสผ่านอ่านจาก keychain ผ่าน `Credentials` ทุกครั้งที่ sign in ไม่ค้างใน memory); ทำเมื่อใช้ครั้งแรกแล้วเก็บไว้; ตัวที่เก็บไว้หลุด
+  รหัสผ่านอ่านจาก keychain ผ่าน `Credentials` ก่อนต่อทุกครั้ง ไม่ค้างใน memory); ทำเมื่อใช้ครั้งแรกแล้วเก็บไว้; ตัวที่เก็บไว้หลุด
   (server ตัด connection ที่นิ่ง) → ทำใหม่แล้วทำ call ซ้ำ *ครั้งเดียว* บอก call ว่าเป็นครั้งที่สอง (connection ใหม่ที่หลุดไม่ลองซ้ำ);
   Closed/Garbled/TooLarge ทิ้ง connection (ไม่รู้ว่าคำตอบถัดไปเริ่มตรงไหน); mailbox ที่เลือกอยู่จำไว้ (`Choose::AsItWas` ไม่
   SELECT ซ้ำ, sync ใช้ `Afresh` เพื่อได้ UIDNEXT/HIGHESTMODSEQ ของตอนนี้)

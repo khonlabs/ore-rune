@@ -1,6 +1,7 @@
 //! Accounts kept up to date with their servers in a window, a demo server standing in for each.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use ore_core::request::HOLD;
@@ -11,6 +12,7 @@ use ore_core::{
     SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
 use ore_feature_sidebar::status_key;
+use ore_keychain::MemoryKeychain;
 use ore_sync::demo::DemoServer;
 use ore_sync::{Session, Synced, Transport};
 use ore_ui::format;
@@ -218,6 +220,23 @@ fn accounts_ore_cant_reach_are_kept_here_alone() {
     let syncs = &rt.state.syncs;
     assert_eq!(syncs.lines.keys().copied().collect::<Vec<_>>(), vec![SYNCED]);
     assert_eq!(syncs.unreached, BTreeSet::from([fixture::PERSONAL, fixture::WORK]));
+}
+
+#[test]
+fn an_icloud_account_with_no_password_kept_waits_for_the_person_to_sign_in_and_reaches_no_server() {
+    let (mut rt, woken) = opened(Providers::reaching(Arc::new(MemoryKeychain::new())));
+    settle(&mut rt, &woken);
+
+    let syncs = &rt.state.syncs;
+    assert_eq!(syncs.unreached, BTreeSet::from([fixture::WORK]), "Gmail comes later");
+    // Its server out of reach would have paused it instead: no password, no connection.
+    assert_eq!(syncs.lines[&fixture::PERSONAL].syncing.state(), &State::SignedOut);
+    let personal = rt.state.store.account(fixture::PERSONAL).unwrap().clone();
+    let transport = rt.state.syncs.transport(&personal).map(|_| ());
+    assert_eq!(transport, Err(ServerError::NoCredentials), "nothing is sent until the person signs in");
+    let key = status_key(fixture::PERSONAL);
+    let mark = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(&key)).map(|mark| mark.help);
+    assert_eq!(mark, Some(Some(ServerError::NoCredentials.to_string())));
 }
 
 #[test]

@@ -49,9 +49,11 @@ fn credentials_turned_down_or_missing_want_the_person_to_sign_in() {
     assert!(matches!(refused, Err(SendError::TurnedBack(ServerError::SignInRefused(_)))), "{refused:?}");
     assert!(refused.unwrap_err().wants_sign_in());
 
+    let connections = server.connections();
     let missing = submit(&mut server.submission(keeping(None)), &message());
     assert_eq!(missing, Err(SendError::TurnedBack(ServerError::NoCredentials)));
     assert!(server.taken().is_empty());
+    assert_eq!(server.connections(), connections, "no password, no connection");
 }
 
 #[test]

@@ -10,7 +10,9 @@
 //! Each account's mail is sent through its server's own transport ([`Servers::transport`]), handed
 //! out here so that no message is tried while its account waits for the person to sign in again.
 //!
-//! A demo account keeps in step with a server in Ore's memory ([`demo`]).
+//! An iCloud or other IMAP account is reached over the network, signed in to with the password kept
+//! for it in the system's credential store ([`Providers`]). A demo account keeps in step with a
+//! server in Ore's memory ([`demo`]).
 //!
 //! A worker ends once its account is gone. One that stops on its own has met a problem of Ore's:
 //! the person is told, and Get Mail starts another.
@@ -19,12 +21,16 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::ControlFlow;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SendError, Sender, TryRecvError};
 
 use ore_core::sync::{Event, State, Status};
 use ore_core::{Account, AccountId, Call, DraftSave, MailStore, MessageId, Provider, ServerError, Timestamp, Work};
+use ore_keychain::Keychain;
 use ore_sync::demo::DemoServer;
-use ore_sync::{Done, Job, Session, Syncing, Transport};
+use ore_sync::imap::{ImapServer, ImapSession, ImapTransport};
+use ore_sync::smtp::SmtpServer;
+use ore_sync::{Credentials, Done, Job, Session, Syncing, Transport};
 use ore_ui::format;
 use rune::{PowerEvent, Tx, WakeKey};
 
@@ -55,38 +61,75 @@ pub(crate) trait Servers {
     fn transport(&mut self, account: &Account) -> Option<Box<dyn Transport>>;
 }
 
-/// Each account's own server, by its provider. Ore reaches only the demo's yet; each other
-/// provider comes with its session and transport.
+/// Each account's own server, by its provider: a demo account's in Ore's memory, an iCloud or other
+/// IMAP account's over the network. A run that must leave the person's servers alone (the demo, the
+/// scenes, tests) reaches the demo's alone. Gmail and Microsoft accounts come with sessions and
+/// transports of their own.
 #[derive(Default)]
 pub(crate) struct Providers {
     /// The server each demo account keeps in step with, from its first session on.
     demo: BTreeMap<AccountId, DemoServer>,
+    /// Where each account on a server over the network keeps its password; none in a run that
+    /// reaches no such server.
+    keychain: Option<Arc<dyn Keychain>>,
 }
 
 impl Providers {
+    /// Providers that reach every server Ore can, each account's signed in to with the password
+    /// `keychain` keeps for it.
+    pub(crate) fn reaching(keychain: Arc<dyn Keychain>) -> Self {
+        Self { demo: BTreeMap::new(), keychain: Some(keychain) }
+    }
+
     /// These providers, `server` being the demo `account`'s.
     pub(crate) fn serving(mut self, account: AccountId, server: &DemoServer) -> Self {
         self.demo.insert(account, server.clone());
         self
     }
 
-    /// The server `account` keeps in step with and sends through, when it is a demo account: the
-    /// same one from the first time it is asked for.
-    fn demo(&mut self, account: &Account) -> Option<&DemoServer> {
+    /// Where `account`'s mail is kept and sent through, when Ore reaches it. A demo account's
+    /// server is the same one from the first time it is asked for.
+    fn reach<'a>(&'a mut self, account: &'a Account) -> Option<Reached<'a>> {
         match &account.provider {
-            Provider::Demo => Some(self.demo.entry(account.id).or_insert_with(|| demo::server(account))),
-            Provider::Icloud(_) | Provider::Imap(_) | Provider::Gmail | Provider::Microsoft => None,
+            Provider::Demo => Some(Reached::Demo(self.demo.entry(account.id).or_insert_with(|| demo::server(account)))),
+            Provider::Icloud(servers) | Provider::Imap(servers) => {
+                let keychain = self.keychain.clone()?;
+                Some(Reached::Imap(servers, Credentials::new(keychain, account.id)))
+            }
+            Provider::Gmail | Provider::Microsoft => None,
         }
     }
 }
 
+/// An account's server, as Ore reaches it.
+enum Reached<'a> {
+    /// A demo account's, in Ore's memory.
+    Demo(&'a DemoServer),
+    /// An IMAP account's, over the network: its mail kept on one server and sent through another,
+    /// each signed in to with the password its credentials keep.
+    Imap(&'a ore_core::Servers, Credentials),
+}
+
 impl Servers for Providers {
     fn session(&mut self, account: &Account) -> Option<Box<dyn Session>> {
-        self.demo(account).map(|server| Box::new(server.session()) as Box<dyn Session>)
+        let session: Box<dyn Session> = match self.reach(account)? {
+            Reached::Demo(server) => Box::new(server.session()),
+            Reached::Imap(servers, credentials) => {
+                Box::new(ImapSession::new(ImapServer::new(servers.imap.clone(), credentials)))
+            }
+        };
+        Some(session)
     }
 
     fn transport(&mut self, account: &Account) -> Option<Box<dyn Transport>> {
-        self.demo(account).map(|server| Box::new(server.transport()) as Box<dyn Transport>)
+        let transport: Box<dyn Transport> = match self.reach(account)? {
+            Reached::Demo(server) => Box::new(server.transport()),
+            Reached::Imap(servers, credentials) => {
+                let submission = SmtpServer::new(servers.smtp.clone(), credentials.clone());
+                Box::new(ImapTransport::new(submission, ImapServer::new(servers.imap.clone(), credentials)))
+            }
+        };
+        Some(transport)
     }
 }
 

@@ -2,11 +2,14 @@
 //! connection of its own, made private from the first byte or with STARTTLS before anything else
 //! is said, signed in with the account's password, and closed once the server has answered: Ore
 //! sends seldom, and a connection kept between messages would only meet a server that dropped it.
+//! The password is read before the server is reached, so an account that has none kept reaches no
+//! one.
 //! What the server answers is put in the outbox's terms ([`SendError`]).
 
 use std::io::{Read, Write};
 
 use ore_core::{Security, Server, ServerError};
+use ore_keychain::Secret;
 use ore_mime::builder::Built;
 use ore_net::stream::{self, Secure};
 use ore_smtp::{Client, Error, Private, Wait};
@@ -39,6 +42,7 @@ impl Submission for SmtpServer {
 
     fn dial(&mut self) -> Result<Client<Secure>, ServerError> {
         let Server { host, port, security, username } = &self.server;
+        let password = self.credentials.password()?;
         let client = match security {
             Security::Tls => {
                 Client::greet(stream::connect_secure(host, *port).map_err(unreachable)?).map_err(failure)?
@@ -49,17 +53,16 @@ impl Submission for SmtpServer {
                 Client::after_start_tls(plain.secure().map_err(unreachable)?).map_err(failure)?
             }
         };
-        sign_in(client, username, &self.credentials)
+        sign_in(client, username, &password)
     }
 }
 
-/// `client`, signed in as `username` with the password `credentials` keep.
+/// `client`, signed in as `username` with `password`.
 pub(crate) fn sign_in<S: Read + Write + Private>(
     mut client: Client<S>,
     username: &str,
-    credentials: &Credentials,
+    password: &Secret,
 ) -> Result<Client<S>, ServerError> {
-    let password = credentials.password()?;
     client.sign_in(username, password.expose()).map_err(failure)?;
     Ok(client)
 }

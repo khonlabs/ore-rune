@@ -263,9 +263,10 @@ impl Dial for TestDial {
     type Connection = Connection;
 
     fn dial(&mut self) -> Result<Client<Connection>, ServerError> {
+        let password = self.credentials.password()?;
         self.server.lock().connections += 1;
         let client = Client::greet(Connection::new(self.server.state.clone())).map_err(super::link::failure)?;
-        sign_in(client, USERNAME, &self.credentials)
+        sign_in(client, USERNAME, &password)
     }
 }
 

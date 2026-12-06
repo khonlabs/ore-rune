@@ -102,9 +102,10 @@ impl Submission for TestSubmission {
     type Connection = Connection;
 
     fn dial(&mut self) -> Result<Client<Connection>, ServerError> {
+        let password = self.credentials.password()?;
         let connection = Connection::new(self.server.state.clone());
         let client = Client::greet(connection).map_err(super::failure)?;
-        sign_in(client, USERNAME, &self.credentials)
+        sign_in(client, USERNAME, &password)
     }
 }
 

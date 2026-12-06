@@ -1,7 +1,7 @@
 //! What Ore reaches outside its window, handed to it as it starts: where the person's preferences
 //! are kept, the accounts' servers and passwords, the web, and the folders files are saved in. A
 //! run that must leave the person's own alone (the demo, the scenes, tests) keeps its preferences
-//! and passwords in memory, for the run alone.
+//! and passwords in memory, for the run alone, and reaches no server but the demo's.
 
 use std::sync::Arc;
 
@@ -21,19 +21,21 @@ pub(crate) struct Outside {
 }
 
 impl Outside {
-    /// The person's own preferences, and their system's credential store, where Ore keeps its
-    /// accounts' passwords under its app id. Neither is reached before it is needed.
+    /// The person's own preferences, their accounts' servers, and their system's credential store,
+    /// where Ore keeps its accounts' passwords under its app id. None is reached before it is
+    /// needed.
     pub(crate) fn own(web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
+        let keychain: Arc<dyn Keychain> = Arc::new(SystemKeychain::new(format!("{APP_ID}.accounts")));
         Self {
             prefs: Prefs::open(APP_ID),
-            servers: Box::<Providers>::default(),
-            keychain: Arc::new(SystemKeychain::new(format!("{APP_ID}.accounts"))),
+            servers: Box::new(Providers::reaching(keychain.clone())),
+            keychain,
             web,
             folders,
         }
     }
 
-    /// Preferences and passwords that last as long as the run.
+    /// Preferences and passwords that last as long as the run, and the demo's servers alone.
     pub(crate) fn memory(web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
         Self {
             prefs: Prefs::memory(),
