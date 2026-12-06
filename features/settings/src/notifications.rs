@@ -7,8 +7,8 @@ use ore_core::Platform;
 use rune::{El, text};
 use rune_kit::{Button, Kit, Switch};
 
-use crate::layout::{setting, setting_with_detail};
 use crate::{Choice, SettingsHost};
+use ore_ui::settings::{setting, setting_with_detail};
 
 /// Whether the system shows Ore's notifications, as the host last heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

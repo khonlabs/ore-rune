@@ -3,16 +3,18 @@
 
 use std::path::PathBuf;
 
+use ore_calendar::{CalendarId, CalendarIntent, CalendarStore};
 use ore_core::adding::{Offer, Service};
 use ore_core::document::{Href, RemoteContent, SourceId};
 use ore_core::selection::Event;
 use ore_core::server_search;
 use ore_core::sync::Status;
 use ore_core::{
-    AccountEdit, AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Scope, SearchQuery,
-    Selection,
+    Account, AccountEdit, AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Scope,
+    SearchQuery, Selection, ServerError,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
+use ore_feature_calendar::{self as calendar, CalendarChoice, CalendarChoices, CalendarHalf, CalendarHost, Kind};
 use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail};
 use ore_feature_outbox::{Outbox, OutboxHost};
@@ -21,7 +23,8 @@ use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Setting
 use ore_feature_sidebar::{Arrangement, SidebarHost};
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::prose::TextScale;
-use rune::{Image, PointerPress, Tx};
+use rune::{El, Image, PointerPress, Tx};
+use rune_kit::Kit;
 
 use crate::{App, shell};
 
@@ -48,6 +51,52 @@ impl AccountsHost for App {
 
     fn stop_signing_in(&mut self) {
         App::stop_signing_in(self);
+    }
+}
+
+impl CalendarHost for App {
+    fn calendars(&self) -> &CalendarStore {
+        &self.calendars
+    }
+
+    fn calendar_half(&self) -> &CalendarHalf {
+        &self.calendar.half
+    }
+
+    fn calendar_half_mut(&mut self) -> &mut CalendarHalf {
+        &mut self.calendar.half
+    }
+
+    fn calendar_choices(&self) -> &CalendarChoices {
+        &self.calendar.choices
+    }
+
+    fn make_calendar_choice(&mut self, choice: CalendarChoice) {
+        App::make_calendar_choice(self, choice);
+    }
+
+    fn keep_view(&mut self, kind: Kind) {
+        self.keep_calendar_view(kind);
+    }
+
+    fn accounts(&self) -> &[Account] {
+        self.store.accounts()
+    }
+
+    fn calendar_status(&self, account: AccountId) -> Option<Status> {
+        App::calendar_status(self, account)
+    }
+
+    fn unread_calendar(&self, id: CalendarId) -> Option<ServerError> {
+        App::unread_calendar(self, id)
+    }
+
+    fn change_calendars(&mut self, intent: CalendarIntent) {
+        App::change_calendars(self, intent);
+    }
+
+    fn sign_in_again(&mut self, account: AccountId) {
+        accounts::renew(self, account);
     }
 }
 
@@ -144,6 +193,10 @@ impl SettingsHost for App {
 
     fn open_notification_settings(&mut self, tx: &mut Tx) {
         App::open_notification_settings(self, tx);
+    }
+
+    fn calendar_settings(&self, k: &Kit, layer: &mut Vec<El>) -> El {
+        calendar::settings_page(self, k, layer)
     }
 }
 

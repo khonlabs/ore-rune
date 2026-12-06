@@ -1,0 +1,81 @@
+//! The calendar's part of the toolbar: what the page shows, the arrows and Today to move through
+//! the pages, and the views to choose from.
+
+use ore_calendar::describe::long_date;
+use ore_ui::{Scheme, icons, space};
+use rune::{El, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl};
+
+use crate::{CalendarHost, Kind};
+
+/// What the page shows, as its title says ("December 2026", "Nov – Dec 2026"), and what more there
+/// is to say of it under that ("Week 50", "Wednesday · Today").
+pub fn heading<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let browsing = host.calendar_half().browsing();
+    let page = browsing.page();
+    let mut lines = col()
+        .key("calendar-heading")
+        .min_w(0.0)
+        .shrink()
+        .help(long_date(browsing.anchor()))
+        .child(text(page.title()).key("calendar-title").font(k.ty.ui_medium).color(k.c.text_base).truncate());
+    if let Some(subtitle) = page.subtitle(browsing.today()) {
+        lines = lines.child(text(subtitle).key("calendar-subtitle").font(k.ty.small).color(k.c.text_muted).truncate());
+    }
+    lines
+}
+
+/// ‹ Today › to move through the pages, and the views side by side.
+pub fn navigation<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let browsing = host.calendar_half().browsing();
+    let previous = IconButton::new(&icons::PREVIOUS)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Previous")
+        .help(format!("Previous {}", browsing.kind().title()))
+        .on_press(|host: &mut H| host.calendar_half_mut().browsing_mut().step(-1))
+        .build(k)
+        .key("calendar-previous");
+    let today = Button::new("Today")
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Regular)
+        .help("Go to Today")
+        .disabled(browsing.is_on_today())
+        .on_press(|host: &mut H| host.calendar_half_mut().browsing_mut().go_to_today())
+        .build(k)
+        .key("calendar-today");
+    let next = IconButton::new(&icons::NEXT)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Next")
+        .help(format!("Next {}", browsing.kind().title()))
+        .on_press(|host: &mut H| host.calendar_half_mut().browsing_mut().step(1))
+        .build(k)
+        .key("calendar-next");
+    let titles: Vec<&str> = Kind::ALL.iter().map(|kind| kind.title()).collect();
+    let shown = Kind::ALL.iter().position(|kind| *kind == browsing.kind());
+    let views = SegmentedControl::new(&titles, shown)
+        .label("View")
+        .as_tabs()
+        .fit()
+        .on_pick(|host: &mut H, i, _: &mut Tx| {
+            if let Some(&kind) = Kind::ALL.get(i) {
+                show(host, kind);
+            }
+        })
+        .build(k)
+        .key("calendar-views");
+    row()
+        .key("calendar-navigation")
+        .gap(space::SM)
+        .center_y()
+        .child(row().gap(space::XS).center_y().child(previous).child(today).child(next))
+        .child(views)
+}
+
+/// Shows `kind`, kept for the next time the calendar opens.
+pub(crate) fn show<H: CalendarHost>(host: &mut H, kind: Kind) {
+    if host.calendar_half_mut().browsing_mut().show(kind) {
+        host.keep_view(kind);
+    }
+}

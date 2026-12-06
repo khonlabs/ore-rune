@@ -1,12 +1,13 @@
-//! How a page lays out its settings: titled groups, each a card of rows, a row saying what the
-//! setting is and does beside the control that changes it.
+//! How a page of settings is laid out: titled groups, each a card of rows, a row saying what the
+//! setting is and does beside the control that changes it. Settings' own pages use it, and the
+//! pages features hand Settings.
 
-use ore_ui::space;
+use crate::space;
 use rune::{El, col, row, text};
 use rune_kit::{Divider, Kit};
 
 /// A titled group of settings: the rows in one card, a hairline between each.
-pub(crate) fn section(k: &Kit, title: &str, rows: Vec<El>) -> El {
+pub fn section(k: &Kit, title: &str, rows: Vec<El>) -> El {
     let mut lines = col().w_full();
     for (at, setting) in rows.into_iter().enumerate() {
         if at > 0 {
@@ -22,18 +23,18 @@ pub(crate) fn section(k: &Kit, title: &str, rows: Vec<El>) -> El {
 }
 
 /// The card a group of settings lies in.
-pub(crate) fn card(k: &Kit, content: El) -> El {
+pub fn card(k: &Kit, content: El) -> El {
     col().w_full().radius(k.radius.lg).border(1.0, k.c.border_muted).child(content)
 }
 
 /// A setting: its name, and what it does, beside the control that changes it.
-pub(crate) fn setting(k: &Kit, name: &str, detail: &str, control: El) -> El {
+pub fn setting(k: &Kit, name: &str, detail: &str, control: El) -> El {
     setting_with_detail(k, name, text(detail).font(k.ty.caption()).color(k.c.text_muted).wrap(), control)
 }
 
 /// A setting whose words under its name say something of their own, as a warning; one with
 /// nothing to change for now has no control.
-pub(crate) fn setting_with_detail(k: &Kit, name: &str, detail: El, control: impl Into<Option<El>>) -> El {
+pub fn setting_with_detail(k: &Kit, name: &str, detail: El, control: impl Into<Option<El>>) -> El {
     row()
         .w_full()
         .gap(space::MD)

@@ -11,7 +11,7 @@ use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
 
 use crate::SettingsHost;
-use crate::layout::{section, setting, setting_with_detail};
+use ore_ui::settings::{section, setting, setting_with_detail};
 
 /// How wide a field at the end of a setting's row is.
 const FIELD_WIDTH: f32 = 30.0 * space::GRID;

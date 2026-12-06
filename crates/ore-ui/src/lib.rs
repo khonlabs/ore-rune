@@ -7,8 +7,9 @@ pub mod format;
 pub mod icons;
 pub mod keys;
 pub mod prose;
+pub mod settings;
 pub mod space;
 mod theme;
 pub mod widgets;
 
-pub use theme::{Scheme, Theme};
+pub use theme::{Scheme, Theme, srgb};

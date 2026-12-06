@@ -7,8 +7,8 @@ use ore_ui::space;
 use rune::{Chord, El, KeyPlatform, col, row, text};
 use rune_kit::{Keybind, KeybindVariant, Kit, Switch};
 
-use crate::layout::{section, setting};
 use crate::{Choice, SettingsHost};
+use ore_ui::settings::{section, setting};
 
 pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     let single_keys = host.choices().single_keys;

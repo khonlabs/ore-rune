@@ -3,11 +3,12 @@
 //! whole app (how Ore looks, whether pictures on the web load unasked, whether Ore tells of new
 //! mail, how long a message sent can be taken back) and, where the host's system tells, sees which
 //! app opens email links ([`MailApp`]) and whether the system shows Ore's notifications
-//! ([`NotificationAccess`]); Accounts, which adds an account, puts the accounts in the sidebar's order and
-//! opens each to name it, say how its mail goes out, give it a new password and remove it; and
-//! Shortcuts, which turns single keys off or on
-//! and lists every key, as the host's features read them ([`SettingsHost::shortcuts`]). The host
-//! keeps each choice and each change to an account, and carries it out where it applies.
+//! ([`NotificationAccess`]); Accounts, which adds an account, puts the accounts in the sidebar's
+//! order and opens each to name it, say how its mail goes out, give it a new password and remove
+//! it; Calendar, where the host's calendar lays out its own choices
+//! ([`SettingsHost::calendar_settings`]); and Shortcuts, which turns single keys off or on and
+//! lists every key, as the host's features read them ([`SettingsHost::shortcuts`]). The host keeps
+//! each choice and each change to an account, and carries it out where it applies.
 
 #![forbid(unsafe_code)]
 
@@ -15,7 +16,6 @@ mod account;
 mod accounts;
 mod choices;
 mod general;
-mod layout;
 mod mail_app;
 mod notifications;
 mod panel;
@@ -25,7 +25,7 @@ use ore_core::{AccountEdit, AccountId, MailStore};
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::{Scheme, icons};
 use rune::{Chord, ChordKey, ChordMod, El, Tx};
-use rune_kit::{IconButton, IconButtonVariant};
+use rune_kit::{IconButton, IconButtonVariant, Kit};
 
 pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_title};
 pub use mail_app::{Asking, Effect as MailAppEffect, Event as MailAppEvent, Handler, MailApp};
@@ -70,6 +70,9 @@ pub trait SettingsHost: 'static {
     /// Opens the system's settings at Ore's notifications, where the person turns them back on.
     /// `tx` is the window's, to open them with.
     fn open_notification_settings(&mut self, tx: &mut Tx);
+    /// The Calendar page, as the calendar lays out its own choices; what it lays over the page,
+    /// as an open menu, goes in `layer`.
+    fn calendar_settings(&self, k: &Kit, layer: &mut Vec<El>) -> El;
 }
 
 /// Asks whether to remove the account open in Settings, as its Remove… button does.

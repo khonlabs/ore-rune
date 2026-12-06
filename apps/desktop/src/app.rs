@@ -1,6 +1,7 @@
 mod accounts;
 mod avatars;
 mod bodies;
+mod calendar;
 mod compose;
 mod disk;
 #[cfg(test)]
@@ -50,6 +51,7 @@ use rune_kit::shell::PaneState;
 
 use avatars::Avatars;
 pub(crate) use bodies::Bodies;
+pub(crate) use calendar::{Calendar, Half};
 use compose::{Attaching, Originals};
 use disk::{Disk, Done, Loaded, Source};
 pub(crate) use files::Folders;
@@ -105,6 +107,10 @@ pub struct App {
     pub(crate) store: MailStore,
     /// The calendars, their events and the changes on their way; empty until they have loaded.
     pub(crate) calendars: CalendarStore,
+    /// The half of the window that shows: the mail or the calendar.
+    pub(crate) half: Half,
+    /// Where the person is in the calendar, and how they chose it look.
+    pub(crate) calendar: Calendar,
     /// Where the mail is kept, and its bodies read from.
     disk: Disk,
     /// What wakes the window when work on another thread finishes.
@@ -231,6 +237,8 @@ impl App {
             mail,
             store,
             calendars: CalendarStore::new(),
+            half: kept.half,
+            calendar: Calendar::new(kept.calendar_view, kept.calendar_choices),
             disk,
             bodies: Bodies::new(web, wake.clone()),
             avatars: Avatars::new(logos, wake.clone()),
@@ -274,7 +282,7 @@ impl App {
     /// Takes in what work on other threads finished, keeps the drafts due, starts the mail due on
     /// its way, moves each account's syncing on, saves what changed, starts what the window now
     /// needs, has the icon, the default mail app's row and the menu bar follow, and shows and closes
-    /// notices by the clock, `now`. True when what it shows changed.
+    /// notices and moves the calendar on by the clock, `now`. True when what it shows changed.
     pub(crate) fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.follow_appearance(tx);
         let saving = self.files.transfers().saving();
@@ -318,7 +326,19 @@ impl App {
             None => tx.cancel_wake(NOTICE_DUE),
         }
         let faces = self.refresh_faces();
-        self.refresh_bodies() | faces | changed | kept | mailed | signed | clicked | synced | asked | told | linked
+        let ticked = self.poll_calendar(now, tx);
+        self.refresh_bodies()
+            | faces
+            | changed
+            | kept
+            | mailed
+            | signed
+            | clicked
+            | synced
+            | asked
+            | told
+            | linked
+            | ticked
     }
 
     /// Sends what changed in the mail and the calendars since the last save to the disk.

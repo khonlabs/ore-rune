@@ -20,17 +20,21 @@ pub enum Page {
     #[default]
     General,
     Accounts,
+    /// The calendar's choices, as the host's calendar lays them out
+    /// ([`SettingsHost::calendar_settings`]).
+    Calendar,
     Shortcuts,
 }
 
 impl Page {
     /// Every page, in the order of the panel's tabs.
-    const ALL: [Self; 3] = [Self::General, Self::Accounts, Self::Shortcuts];
+    const ALL: [Self; 4] = [Self::General, Self::Accounts, Self::Calendar, Self::Shortcuts];
 
     fn title(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Accounts => "Accounts",
+            Self::Calendar => "Calendar",
             Self::Shortcuts => "Shortcuts",
         }
     }
@@ -40,6 +44,7 @@ impl Page {
         match self {
             Self::General => "general",
             Self::Accounts => "accounts",
+            Self::Calendar => "calendar",
             Self::Shortcuts => "shortcuts",
         }
     }
@@ -149,9 +154,12 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
         })
         .build(k)
         .key("settings-tabs");
+    // What the page lays over the panel, as its menus, goes over it once the panel is laid.
+    let mut over_page = Vec::new();
     let content = match page {
         Page::General => general::view(host, k),
         Page::Accounts => accounts::view(host, k),
+        Page::Calendar => host.calendar_settings(k, &mut over_page),
         Page::Shortcuts => shortcuts::view(host, k),
     };
     let body = col()
@@ -177,6 +185,7 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
         .open(true)
         .on_close(|host: &mut H| host.settings_mut().close())
         .build(k, layer);
+    layer.extend(over_page);
     if page == Page::Accounts {
         accounts::overlay(host, k, layer);
     }

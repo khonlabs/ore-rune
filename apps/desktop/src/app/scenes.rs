@@ -11,12 +11,14 @@ use ore_core::{
     Protocol, Scope, SenderAlias, ServerError, fixture,
 };
 use ore_feature_accounts as accounts;
+use ore_feature_calendar::Kind as CalendarView;
 use ore_feature_message_list as message_list;
 use ore_feature_outbox::{Outbox, Question};
 use ore_feature_reader as reader;
 use ore_feature_settings::{self as settings, Page};
 use ore_feature_sidebar::Arrangement;
 use ore_sync::Syncing;
+use ore_sync::calendar::{self as calendar_sync};
 use ore_ui::format;
 use ore_ui::prose::TextScale;
 use rune::PointerPress;
@@ -24,7 +26,7 @@ use rune_notify::Permission;
 
 use super::notify::MemoryNotifier;
 use super::sync::{Providers, Syncs, demo};
-use super::{App, DemoLinks, MAIL_FILE, Mail, Unopened, stamp};
+use super::{App, DemoLinks, Half, MAIL_FILE, Mail, Unopened, stamp};
 
 /// A named state for headless snapshots: its name, and how it changes the launch state.
 pub(crate) type Scene = (&'static str, fn(&mut App));
@@ -69,6 +71,12 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_reading(s, fixture::WORK_INBOX);
         s.notify_through(Arc::new(MemoryNotifier::allowing(Permission::Denied)));
         s.settings.open();
+    }),
+    // Settings on Calendar: how weeks and days are laid out, a second zone, declined events.
+    ("settings-calendar", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.settings.open();
+        s.settings.show(Page::Calendar);
     }),
     // Settings on Shortcuts: every key, single keys on.
     ("settings-shortcuts", |s: &mut App| {
@@ -218,6 +226,9 @@ pub(crate) const SCENES: &[Scene] = &[
         }
     }),
     // The demo account kept in step with its server, its welcome downloaded on opening.
+    // The calendar on this week, the demo account's calendars read.
+    ("calendar-week", |s: &mut App| scene_calendar(s, CalendarView::Week)),
+    ("calendar-day", |s: &mut App| scene_calendar(s, CalendarView::Day)),
     ("demo-account", |s: &mut App| {
         scene_demo_account(s, None, Here::All);
         scene_demo_reading(s, MailboxRole::Inbox, "Welcome to your demo account");
@@ -474,4 +485,20 @@ fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
         }
     }
     sent
+}
+
+/// The calendar half in `view` on today, the demo account added and its calendars read from its
+/// calendar service.
+fn scene_calendar(s: &mut App, view: CalendarView) {
+    s.add_demo_account();
+    let now = format::now();
+    let service = demo::calendar(&demo::account());
+    let mut session = service.session();
+    let mut syncing = calendar_sync::Syncing::new(demo::ACCOUNT, now);
+    let mut job = syncing.wake(&mut s.calendars, now);
+    while let Some(next) = job {
+        job = syncing.finished(&mut s.calendars, calendar_sync::run(&mut session, next), now).job;
+    }
+    s.show_half(Half::Calendar);
+    s.calendar.half.browsing_mut().show(view);
 }

@@ -9,9 +9,9 @@ use ore_ui::space;
 use rune::{El, col};
 use rune_kit::{Kit, SegmentedControl, Switch};
 
-use crate::layout::{section, setting};
 use crate::{Appearance, Choice, SettingsHost, UNDO_SEND_CHOICES, undo_send_title};
 use crate::{mail_app, notifications};
+use ore_ui::settings::{section, setting};
 
 pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     let choices = host.choices();

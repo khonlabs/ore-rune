@@ -5,9 +5,182 @@
 #![forbid(unsafe_code)]
 
 mod browsing;
+mod chips;
 mod choices;
+mod drawn;
+mod header;
+mod look;
 mod page;
+mod settings;
+pub mod sidebar;
+mod time_grid;
+mod when;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use std::collections::BTreeSet;
+
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use ore_calendar::calendar::CalendarId;
+use ore_calendar::intent::CalendarIntent;
+use ore_calendar::store::CalendarStore;
+use ore_core::sync::Status;
+use ore_core::{Account, AccountId, ServerError};
+use ore_ui::Scheme;
+use rune::{Derived, El};
 
 pub use browsing::{Aside, Browsing};
 pub use choices::{CalendarChoice, CalendarChoices, HourHeight, WeekStart, WorkingHours};
+pub use header::{heading, navigation};
 pub use page::{Kind, Page, Weeks, month_and_year, stepped};
+pub use settings::settings_page;
+
+use drawn::Drawn;
+
+/// What the calendar needs from the app.
+pub trait CalendarHost: 'static {
+    /// Every calendar and event of every account.
+    fn calendars(&self) -> &CalendarStore;
+    fn calendar_half(&self) -> &CalendarHalf;
+    fn calendar_half_mut(&mut self) -> &mut CalendarHalf;
+    fn calendar_choices(&self) -> &CalendarChoices;
+    /// Makes `choice` of how the calendar looks, its pages laid out again by it, and keeps it.
+    fn make_calendar_choice(&mut self, choice: CalendarChoice);
+    /// Keeps the view the person chose, for the calendar to open in next time.
+    fn keep_view(&mut self, kind: Kind);
+    /// Every account, in the person's order: the sidebar lists each one's calendars under it.
+    fn accounts(&self) -> &[Account];
+    /// Where keeping `account`'s calendars in step with its calendar service stands; None when Ore
+    /// doesn't keep them.
+    fn calendar_status(&self, account: AccountId) -> Option<Status>;
+    /// Why calendar `id`'s events couldn't be read the last time its account's were read whole,
+    /// when they couldn't.
+    fn unread_calendar(&self, id: CalendarId) -> Option<ServerError>;
+    /// Makes the change the person asked for.
+    fn change_calendars(&mut self, intent: CalendarIntent);
+    /// Asks the person to sign in to `account` again, whose calendar service waits for it.
+    fn sign_in_again(&mut self, account: AccountId);
+}
+
+/// The calendar's own state: where the person is in it, and the clock it is drawn by.
+pub struct CalendarHalf {
+    browsing: Browsing,
+    zone: TimeZone,
+    /// The time, to the minute: events fade as they end, and the line across today moves, minute
+    /// by minute.
+    now: Timestamp,
+    /// The page's events sorted out for drawing, kept until the calendars or the page change.
+    drawn: Derived<Drawn>,
+    /// The days of the sidebar's month with events, kept until the calendars or the month change.
+    busy: Derived<BTreeSet<Date>>,
+    /// What the window last showed of the day and week grids.
+    seen: Rc<GridSeen>,
+    /// Whether the all-day lane of the day and week grids shows every lane, rather than folding
+    /// those past the first few into counts.
+    all_lanes: bool,
+    /// The context menu open on a calendar in the sidebar.
+    calendar_menu: Option<sidebar::CalendarMenu>,
+    /// What Settings › Calendar has open over it.
+    settings: settings::SettingsMenus,
+}
+
+impl CalendarHalf {
+    /// The calendar at `now` in `zone`, in `kind`, its weeks made as `weeks` says.
+    pub fn new(kind: Kind, now: Timestamp, zone: TimeZone, weeks: Weeks) -> Self {
+        let today = now.to_zoned(zone.clone()).date();
+        Self {
+            browsing: Browsing::new(kind, today, weeks),
+            zone,
+            now: to_the_minute(now),
+            drawn: Derived::new(),
+            busy: Derived::new(),
+            seen: Rc::default(),
+            all_lanes: false,
+            calendar_menu: None,
+            settings: settings::SettingsMenus::default(),
+        }
+    }
+
+    pub fn browsing(&self) -> &Browsing {
+        &self.browsing
+    }
+
+    pub fn browsing_mut(&mut self) -> &mut Browsing {
+        &mut self.browsing
+    }
+
+    /// The zone the calendar is read in: the person's.
+    pub fn zone(&self) -> &TimeZone {
+        &self.zone
+    }
+
+    pub fn now(&self) -> Timestamp {
+        self.now
+    }
+
+    /// When the clock alone next changes how the calendar is drawn: the start of the next minute.
+    pub fn next_minute(&self) -> Timestamp {
+        Timestamp::from_second(self.now.as_second() + 60).unwrap_or(self.now)
+    }
+
+    /// Follows the clock, `now`, in the person's zone, which may have changed as they travelled.
+    /// - Returns: whether the calendar is drawn differently: another minute, day or zone.
+    pub fn keep_time(&mut self, now: Timestamp, zone: TimeZone) -> bool {
+        let now = to_the_minute(now);
+        let changed = now != self.now || zone.iana_name() != self.zone.iana_name();
+        let today = now.to_zoned(zone.clone()).date();
+        self.now = now;
+        self.zone = zone;
+        self.browsing.set_today(today) || changed
+    }
+
+    /// Closes what the calendar laid over the window, as the person leaves it for the mail.
+    pub fn dismiss(&mut self) {
+        self.calendar_menu = None;
+    }
+
+    /// The page's events sorted out, as the store holds them now.
+    fn drawn(&self, store: &CalendarStore, declined: bool) -> Rc<Drawn> {
+        let page = self.browsing.page();
+        let key = (store.revision(), page.first(), page.last(), page.days().len(), self.zone.iana_name(), declined);
+        self.drawn.get_or_compute(key, || {
+            let occurrences = store.occurrences(page.window(&self.zone), &self.zone);
+            Drawn::new(&occurrences, page.days(), &self.zone, declined)
+        })
+    }
+}
+
+/// What the window last showed of the day and week grids, as their layout and scrolling report
+/// it: the hour at the top, for the grid to open there again, and how wide the days are, for each
+/// event to show as much as its block has room for.
+#[derive(Debug, Default)]
+struct GridSeen {
+    /// None until the person scrolls the hours.
+    top_hour: Cell<Option<f32>>,
+    /// The width of the days together, in points; none before the grid is first laid out.
+    days_width: Cell<Option<f32>>,
+}
+
+/// `at`, its seconds dropped.
+fn to_the_minute(at: Timestamp) -> Timestamp {
+    Timestamp::from_second(at.as_second().div_euclid(60) * 60).unwrap_or(at)
+}
+
+/// What the calendar lays over the window: the context menu open on a calendar in its sidebar.
+pub fn overlays<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
+    sidebar::overlay(host, scheme, layer);
+}
+
+/// The calendar's page, as the view the person chose draws it.
+pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
+    match host.calendar_half().browsing.kind() {
+        Kind::Day | Kind::Week => time_grid::view(host, scheme),
+        Kind::Month | Kind::Year | Kind::Schedule => time_grid::view(host, scheme),
+    }
+}
+
+#[cfg(test)]
+mod tests;

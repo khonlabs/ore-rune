@@ -4,6 +4,8 @@
 //! edit to a repeating event reaches the instances the person chose: this one, this one and those
 //! after it, or all of them.
 
+use std::fmt;
+
 use jiff::civil::Weekday;
 use jiff::tz::TimeZone;
 
@@ -124,6 +126,22 @@ pub enum IntentError {
     /// It would change nothing.
     Unchanged,
 }
+
+impl fmt::Display for IntentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotFound => "It’s no longer in the calendar.",
+            Self::ReadOnly => "That calendar can only be read.",
+            Self::OtherAccount => "Events move only between the calendars of one account.",
+            Self::CantSplit => "Nothing of the series is left from this event on.",
+            Self::RepeatsWholeSeries => "Whether an event repeats is changed for its whole series.",
+            Self::NotInvited => "That calendar isn’t invited to the event.",
+            Self::Unchanged => "That would change nothing.",
+        })
+    }
+}
+
+impl std::error::Error for IntentError {}
 
 /// Why a change couldn't be taken back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

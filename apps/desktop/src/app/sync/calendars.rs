@@ -15,7 +15,8 @@ use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 
 use ore_calendar::request::Work;
 use ore_calendar::sync::{Event, State};
-use ore_calendar::{CalendarStore, Setback};
+use ore_calendar::{CalendarId, CalendarStore, Setback};
+use ore_core::sync::Status;
 use ore_core::{AccountId, MailStore, ServerError, Timestamp};
 use ore_sync::CalendarSession;
 use ore_sync::calendar::{self, Done, Job, Syncing};
@@ -55,6 +56,18 @@ impl CalendarSyncs {
     /// Whether no account's calendar worker is at a job.
     pub(super) fn is_idle(&self) -> bool {
         self.lines.values().all(|line| !matches!(line.syncing.state(), State::Working(_)))
+    }
+
+    /// Where keeping `account`'s calendars in step stands; None when Ore doesn't keep them.
+    fn status(&self, account: AccountId) -> Option<Status> {
+        self.lines.get(&account).map(|line| line.syncing.state().status())
+    }
+
+    /// Why calendar `id` of `account` couldn't be read in the last full pass, when it couldn't.
+    fn unread(&self, account: AccountId, id: CalendarId) -> Option<ServerError> {
+        let line = self.lines.get(&account)?;
+        let unread = line.syncing.state().unread();
+        unread.iter().find(|(calendar, _)| *calendar == id).map(|(_, why)| why.clone())
     }
 
     /// When an account's calendars next have something to do on their own.
@@ -343,6 +356,19 @@ impl App {
         for problem in problems {
             self.tell(problem);
         }
+    }
+
+    /// Where keeping `account`'s calendars in step with its calendar service stands; None when Ore
+    /// doesn't keep them.
+    pub(crate) fn calendar_status(&self, account: AccountId) -> Option<Status> {
+        self.syncs.calendars.status(account)
+    }
+
+    /// Why calendar `id` couldn't be read when its account's calendars were last read whole, when
+    /// it couldn't: what it shows may be out of date.
+    pub(crate) fn unread_calendar(&self, id: CalendarId) -> Option<ServerError> {
+        let account = self.calendars.calendar(id)?.account;
+        self.syncs.calendars.unread(account, id)
     }
 }
 

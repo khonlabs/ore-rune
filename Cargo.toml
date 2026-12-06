@@ -66,6 +66,8 @@ encoding_rs = "0.8"
 getrandom = "0.4"
 icu_normalizer = "2"
 jiff = "0.2"
+# The IANA zones built in, for listing the world's cities without reading the disk.
+jiff-tzdb = "0.1"
 memchr = "2"
 # The credential store API, and the store native to each desktop under it.
 keyring-core = "1.1"

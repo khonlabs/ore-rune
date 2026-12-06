@@ -1,0 +1,117 @@
+use jiff::civil::date;
+use ore_calendar::calendar::CalendarId;
+use ore_calendar::event::EventId;
+use ore_calendar::store::EventPage;
+
+use super::*;
+use crate::tests::{OWN, TEAM, all_day, click, element, host, settle, shown, shows, texts, window};
+
+fn event(calendar: CalendarId, remote: &str) -> EventId {
+    EventId { calendar, event: remote.to_owned(), instance: None }
+}
+
+#[test]
+fn the_week_heads_a_column_for_each_day_and_says_where_the_person_works() {
+    let rt = window(host(Kind::Week));
+    for day in 7..=13 {
+        assert!(shown(&rt, &format!("day-{}", date(2026, 12, day))), "{day}");
+    }
+    assert!(shows(&rt, "Bangkok HQ"), "Monday at the office");
+    assert!(!shows(&rt, "works-2026-12-07"), "not drawn as an event");
+    assert_eq!(element(&rt, "day-2026-12-09").label.as_deref(), Some("Wed 9 Dec"));
+}
+
+#[test]
+fn timed_events_sit_in_the_hours_and_all_day_ones_in_the_lane_above() {
+    let rt = window(host(Kind::Week));
+    let standup = element(&rt, &when::event_key(&event(OWN, "Standup")));
+    let offsite = element(&rt, &when::event_key(&event(TEAM, "Offsite")));
+    let lane = element(&rt, "all-day");
+    assert!(offsite.rect[1] >= lane.rect[1] && offsite.rect[1] < lane.rect[1] + lane.rect[3], "in the lane");
+    let tuesday = element(&rt, "day-2026-12-08").rect;
+    assert!(standup.rect[0] >= tuesday[0] && standup.rect[0] < tuesday[0] + tuesday[2], "under Tuesday");
+    let late = when::event_key(&event(OWN, "Late call"));
+    assert_eq!(rt.elements().iter().filter(|shown| shown.key.as_deref() == Some(late.as_str())).count(), 2);
+}
+
+#[test]
+fn now_runs_across_today_while_today_is_on_the_page() {
+    let mut rt = window(host(Kind::Week));
+    assert!(shown(&rt, "now"));
+    rt.update(|host, _| host.half.browsing_mut().step(1));
+    settle(&mut rt);
+    assert!(!shown(&rt, "now"));
+}
+
+#[test]
+fn a_press_on_a_day_shows_it_alone_and_keeps_the_view() {
+    let mut rt = window(host(Kind::Week));
+    click(&mut rt, "day-2026-12-11");
+    let browsing = rt.state.half.browsing();
+    assert_eq!((browsing.kind(), browsing.anchor()), (Kind::Day, date(2026, 12, 11)));
+    assert_eq!(rt.state.kept, [Kind::Day]);
+    assert!(shown(&rt, "day-2026-12-11"));
+    assert!(!shown(&rt, "day-2026-12-10"));
+}
+
+#[test]
+fn a_press_on_an_event_picks_it() {
+    let mut rt = window(host(Kind::Week));
+    let offsite = event(TEAM, "Offsite");
+    click(&mut rt, &when::event_key(&offsite));
+    assert_eq!(rt.state.half.browsing().picked(), Some(&offsite));
+    let standup = event(OWN, "Standup");
+    click(&mut rt, &when::event_key(&standup));
+    assert_eq!(rt.state.half.browsing().picked(), Some(&standup));
+}
+
+#[test]
+fn declined_invitations_show_only_while_the_person_keeps_them() {
+    let review = when::event_key(&event(OWN, "Design review"));
+    let rt = window(host(Kind::Week));
+    assert!(shown(&rt, &review));
+    let mut hiding = host(Kind::Week);
+    hiding.choices.declined = false;
+    let rt = window(hiding);
+    assert!(!shown(&rt, &review));
+}
+
+#[test]
+fn all_day_lanes_past_three_fold_into_counts_until_opened() {
+    let mut crowded = host(Kind::Week);
+    let thursday = date(2026, 12, 10);
+    let events = (1..=4).map(|n| all_day(TEAM, &format!("Away {n}"), thursday, thursday)).collect();
+    crowded.store.apply_events(EventPage { calendar: TEAM, events, removed: Vec::new(), listing: None });
+    let mut rt = window(crowded);
+    assert!(shown(&rt, "more-2026-12-10"));
+    assert!(shows(&rt, "+3"), "two lanes open, the rest counted: {:?}", texts(&rt));
+    assert!(!shown(&rt, "more-2026-12-09"), "nothing folded away on Wednesday");
+
+    click(&mut rt, "more-2026-12-10");
+    assert!(rt.state.half.all_lanes);
+    assert!(!shown(&rt, "more-2026-12-10"));
+    click(&mut rt, "all-day-lanes");
+    assert!(!rt.state.half.all_lanes, "folded away again");
+}
+
+#[test]
+fn a_second_zone_runs_its_own_hours_beside_the_grids() {
+    let mut beside = host(Kind::Week);
+    beside.choices.second_zone = Some("Asia/Bangkok".to_owned());
+    let rt = window(beside);
+    assert!(shows(&rt, "+07") && shows(&rt, "UTC"), "each ruler named: {:?}", texts(&rt));
+
+    let mut same = host(Kind::Week);
+    same.choices.second_zone = Some("UTC".to_owned());
+    let rt = window(same);
+    assert!(!shows(&rt, "UTC"), "the grid's own zone needs no second ruler");
+}
+
+#[test]
+fn folded_bars_are_counted_on_each_day_they_cross() {
+    let bar = |lane, first, last| SpanPlaced { id: event(TEAM, &format!("{lane}-{first}")), lane, first, last };
+    let placed = [bar(0, 0, 6), bar(1, 2, 3), bar(2, 3, 4), bar(3, 3, 3)];
+    assert_eq!(folded(&placed, 2, 3), 2);
+    assert_eq!(folded(&placed, 2, 4), 1);
+    assert_eq!(folded(&placed, 2, 0), 0);
+}

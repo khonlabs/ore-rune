@@ -53,7 +53,7 @@ impl Default for Theme {
 }
 
 /// An opaque colour from its `0xRRGGBB` sRGB value, decoded to the linear light [`Color`] holds.
-fn srgb(rgb: u32) -> Color {
+pub fn srgb(rgb: u32) -> Color {
     let channel = |shift: u32| rune::color::srgb_decode(((rgb >> shift) & 0xFF) as f32 / 255.0);
     Color { r: channel(16), g: channel(8), b: channel(0), a: 1.0 }
 }

@@ -10,7 +10,7 @@ use rune_kit::{Button, Kit};
 
 use crate::SettingsHost;
 use crate::account::{self, Editor, Field};
-use crate::layout::{card, setting};
+use ore_ui::settings::{card, setting};
 
 /// How big a row's handle and chevron are.
 const ICON: f32 = 2.0 * space::GRID;

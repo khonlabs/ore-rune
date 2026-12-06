@@ -4,7 +4,8 @@ use ore_core::document::RemoteContent;
 use ore_core::{AccountEdit, AccountId, MailStore, Platform, fixture};
 use ore_ui::Theme;
 use ore_ui::keys::{Keys, Shortcut, ShortcutGroup};
-use rune::{Cx, ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Tx, row};
+use rune::{Cx, El, ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Tx, row, text};
+use rune_kit::Kit;
 
 use super::*;
 use crate::general::AppIcon;
@@ -99,6 +100,11 @@ impl SettingsHost for Host {
 
     fn open_notification_settings(&mut self, _: &mut Tx) {
         self.notification_settings += 1;
+    }
+
+    fn calendar_settings(&self, _: &Kit, layer: &mut Vec<El>) -> El {
+        layer.push(text("Over the page").key("calendar-settings-over"));
+        text("The calendar's choices").key("calendar-settings")
     }
 }
 
@@ -268,6 +274,23 @@ fn shortcuts_lists_each_key_beside_what_it_does_and_settings_opens_again_on_it()
     rt.click("settings-button");
     settle(&mut rt);
     assert_eq!(rt.state.settings.page(), Some(Page::Shortcuts), "where the person left it");
+}
+
+#[test]
+fn the_calendar_page_is_the_hosts_with_what_it_lays_over_the_panel_on_top() {
+    let mut rt = opened();
+    pick(&mut rt, "Calendar");
+    assert_eq!(rt.state.settings.page(), Some(Page::Calendar));
+    assert!(shown(&rt, "settings-page-calendar"));
+    assert!(shown(&rt, "calendar-settings"), "the host's page, in the panel");
+
+    let elements = rt.elements();
+    let at = |key: &str| elements.iter().position(|e| !e.exiting && e.key.as_deref() == Some(key));
+    let (page, over) = (at("settings-page-calendar"), at("calendar-settings-over"));
+    assert!(over.is_some() && over > page, "its menus sit over the panel, not under it");
+
+    pick(&mut rt, "General");
+    assert!(!shown(&rt, "calendar-settings-over"), "only while its page is shown");
 }
 
 #[test]

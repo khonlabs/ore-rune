@@ -9,11 +9,13 @@ use std::time::Duration;
 
 use ore_core::AccountId;
 use ore_core::document::RemoteContent;
+use ore_feature_calendar::{CalendarChoice, CalendarChoices, HourHeight, Kind, WeekStart, WorkingHours};
 use ore_feature_settings::{Appearance, Choice, Choices, UNDO_SEND_CHOICES};
 use ore_feature_sidebar::Arrangement;
 use ore_ui::prose::TextScale;
 use rune::prefs::{Prefs, PrefsError};
 
+use super::calendar::Half;
 use super::wake::Wake;
 
 /// The longest quitting waits for the preferences still to be written.
@@ -31,6 +33,17 @@ const UNDO_SEND_SECONDS: &str = "sending.undo-send-seconds";
 const UNREAD_BADGE: &str = "app-icon.unread-count";
 const NOTIFY_NEW_MAIL: &str = "notifications.new-mail";
 const SINGLE_KEYS: &str = "shortcuts.single-keys";
+const HALF: &str = "window.half";
+const CALENDAR_VIEW: &str = "calendar.view";
+const WEEK_START: &str = "calendar.week-start";
+const WEEKENDS: &str = "calendar.weekends";
+const WEEK_NUMBERS: &str = "calendar.week-numbers";
+const DAY_START_HOUR: &str = "calendar.day-start-hour";
+const DAY_END_HOUR: &str = "calendar.day-end-hour";
+/// An IANA zone's name; empty for none.
+const SECOND_ZONE: &str = "calendar.second-zone";
+const SHOW_DECLINED: &str = "calendar.show-declined";
+const HOUR_HEIGHT: &str = "calendar.hour-height";
 
 /// A preference the person changed.
 pub(crate) enum Preference {
@@ -40,6 +53,12 @@ pub(crate) enum Preference {
     Choice(Choice),
     /// How large they read what messages say.
     TextScale(TextScale),
+    /// The half of the window that shows.
+    Half(Half),
+    /// The calendar's view they chose last.
+    CalendarView(Kind),
+    /// One of their choices of how the calendar looks.
+    Calendar(CalendarChoice),
 }
 
 impl Preference {
@@ -53,6 +72,9 @@ pub(crate) struct Kept {
     pub(crate) arrangement: Arrangement,
     pub(crate) choices: Choices,
     pub(crate) text_scale: TextScale,
+    pub(crate) half: Half,
+    pub(crate) calendar_view: Kind,
+    pub(crate) calendar_choices: CalendarChoices,
 }
 
 impl Kept {
@@ -81,7 +103,31 @@ impl Kept {
                 single_keys: prefs.get(SINGLE_KEYS).unwrap_or(defaults.single_keys),
             },
             text_scale: prefs.get(TEXT_SCALE).map(TextScale::nearest).unwrap_or_default(),
+            half: prefs.get::<String>(HALF).and_then(|name| Half::named(&name)).unwrap_or_default(),
+            calendar_view: prefs.get::<String>(CALENDAR_VIEW).and_then(|name| Kind::named(&name)).unwrap_or_default(),
+            calendar_choices: calendar_choices(prefs),
         }
+    }
+}
+
+/// The calendar's choices `prefs` holds, each it lacks or can't read at its default.
+fn calendar_choices(prefs: &Prefs) -> CalendarChoices {
+    let defaults = CalendarChoices::DEFAULT;
+    let hours = defaults.working_hours;
+    CalendarChoices {
+        week_start: prefs
+            .get::<String>(WEEK_START)
+            .and_then(|name| WeekStart::named(&name))
+            .unwrap_or(defaults.week_start),
+        weekends: prefs.get(WEEKENDS).unwrap_or(defaults.weekends),
+        week_numbers: prefs.get(WEEK_NUMBERS).unwrap_or(defaults.week_numbers),
+        working_hours: WorkingHours::new(
+            prefs.get(DAY_START_HOUR).unwrap_or(hours.start()),
+            prefs.get(DAY_END_HOUR).unwrap_or(hours.end()),
+        ),
+        second_zone: prefs.get::<String>(SECOND_ZONE).filter(|zone| !zone.is_empty()).or(defaults.second_zone),
+        declined: prefs.get(SHOW_DECLINED).unwrap_or(defaults.declined),
+        hour_height: prefs.get(HOUR_HEIGHT).map(HourHeight::nearest).unwrap_or(defaults.hour_height),
     }
 }
 
@@ -190,6 +236,19 @@ impl Writer {
             Preference::Choice(Choice::NotifyNewMail(on)) => prefs.set(NOTIFY_NEW_MAIL, &on),
             Preference::Choice(Choice::SingleKeys(on)) => prefs.set(SINGLE_KEYS, &on),
             Preference::TextScale(scale) => prefs.set(TEXT_SCALE, &scale.percent()),
+            Preference::Half(half) => prefs.set(HALF, half.name()),
+            Preference::CalendarView(kind) => prefs.set(CALENDAR_VIEW, kind.name()),
+            Preference::Calendar(CalendarChoice::WeekStart(start)) => prefs.set(WEEK_START, start.name()),
+            Preference::Calendar(CalendarChoice::Weekends(on)) => prefs.set(WEEKENDS, &on),
+            Preference::Calendar(CalendarChoice::WeekNumbers(on)) => prefs.set(WEEK_NUMBERS, &on),
+            Preference::Calendar(CalendarChoice::WorkingHours(hours)) => {
+                prefs.set(DAY_START_HOUR, &hours.start()).and_then(|()| prefs.set(DAY_END_HOUR, &hours.end()))
+            }
+            Preference::Calendar(CalendarChoice::SecondZone(zone)) => {
+                prefs.set(SECOND_ZONE, zone.as_deref().unwrap_or_default())
+            }
+            Preference::Calendar(CalendarChoice::Declined(on)) => prefs.set(SHOW_DECLINED, &on),
+            Preference::Calendar(CalendarChoice::HourHeight(height)) => prefs.set(HOUR_HEIGHT, &height.whole()),
         }
     }
 }

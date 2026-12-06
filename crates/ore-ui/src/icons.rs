@@ -57,11 +57,27 @@ pub static FLAG_FILLED: Icon = Icon {
     body: r#"<path d="M3.5 14V2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/><path d="M3.5 3H12L10 6L12 9H3.5Z" fill="currentColor"/>"#,
 };
 
+/// A closed envelope, which stands for mail itself as well as for a message not read yet.
+const ENVELOPE: &str = r#"<rect x="2.5" y="3.5" width="11" height="9" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M3 4.5L8 8.5L13 4.5" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#;
+
 /// A closed envelope: "mark as unread".
-pub static UNREAD: Icon = Icon {
-    name: "ore-unread",
+pub static UNREAD: Icon = Icon { name: "ore-unread", view: 16.0, body: ENVELOPE };
+
+/// A closed envelope: the mail half of the window.
+pub static MAIL: Icon = Icon { name: "ore-mail", view: 16.0, body: ENVELOPE };
+
+/// A page of a calendar, its rings on top: the calendar half of the window.
+pub static CALENDAR: Icon = Icon {
+    name: "ore-calendar",
     view: 16.0,
-    body: r#"<rect x="2.5" y="3.5" width="11" height="9" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M3 4.5L8 8.5L13 4.5" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+    body: r#"<rect x="2.5" y="3.5" width="11" height="10" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M2.5 6.5H13.5M5.5 2V4.5M10.5 2V4.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/><circle cx="5.5" cy="9" r="0.75" fill="currentColor"/><circle cx="8" cy="9" r="0.75" fill="currentColor"/><circle cx="10.5" cy="9" r="0.75" fill="currentColor"/><circle cx="5.5" cy="11.25" r="0.75" fill="currentColor"/><circle cx="8" cy="11.25" r="0.75" fill="currentColor"/>"#,
+};
+
+/// A plus: something new, as an event.
+pub static ADD: Icon = Icon {
+    name: "ore-add",
+    view: 16.0,
+    body: r#"<path d="M8 3V13M3 8H13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
 };
 
 /// Junk: a warning sign.
@@ -218,23 +234,94 @@ pub static SETTINGS: Icon = Icon {
     body: r#"<path d="M6.9 3.43L7.2 2.05H8.8L9.1 3.43L10.46 3.99L11.64 3.23L12.77 4.36L12.01 5.54L12.57 6.9L13.95 7.2V8.8L12.57 9.1L12.01 10.46L12.77 11.64L11.64 12.77L10.46 12.01L9.1 12.57L8.8 13.95H7.2L6.9 12.57L5.54 12.01L4.36 12.77L3.23 11.64L3.99 10.46L3.43 9.1L2.05 8.8V7.2L3.43 6.9L3.99 5.54L3.23 4.36L4.36 3.23L5.54 3.99Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2" fill="none"/>"#,
 };
 
+const CHEVRON_LEFT: &str = r#"<path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#;
+const CHEVRON_RIGHT: &str = r#"<path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#;
+
 /// A chevron pointing back: to the page this one was opened from.
-pub static BACK: Icon = Icon {
-    name: "ore-back",
-    view: 16.0,
-    body: r#"<path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};
+pub static BACK: Icon = Icon { name: "ore-back", view: 16.0, body: CHEVRON_LEFT };
 
 /// A chevron pointing on: a row opens a page of its own.
-pub static DISCLOSURE: Icon = Icon {
-    name: "ore-disclosure",
-    view: 16.0,
-    body: r#"<path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};
+pub static DISCLOSURE: Icon = Icon { name: "ore-disclosure", view: 16.0, body: CHEVRON_RIGHT };
+
+/// A chevron pointing left: the period before this one, as last week.
+pub static PREVIOUS: Icon = Icon { name: "ore-previous", view: 16.0, body: CHEVRON_LEFT };
+
+/// A chevron pointing right: the period after this one, as next week.
+pub static NEXT: Icon = Icon { name: "ore-next", view: 16.0, body: CHEVRON_RIGHT };
 
 /// Two columns of dots: a handle that drags its row to a new place.
 pub static GRIP: Icon = Icon {
     name: "ore-grip",
     view: 16.0,
     body: r#"<circle cx="6" cy="4" r="1" fill="currentColor"/><circle cx="10" cy="4" r="1" fill="currentColor"/><circle cx="6" cy="8" r="1" fill="currentColor"/><circle cx="10" cy="8" r="1" fill="currentColor"/><circle cx="6" cy="12" r="1" fill="currentColor"/><circle cx="10" cy="12" r="1" fill="currentColor"/>"#,
+};
+
+/// An airplane: an event out of the office.
+pub static AWAY: Icon = Icon {
+    name: "ore-away",
+    view: 16.0,
+    body: r#"<path d="M8 2.25C8.55 2.25 9 2.7 9 3.25V6.5L13.5 9V10.5L9 9.25V11.75L10.5 12.75V13.75L8 13.1L5.5 13.75V12.75L7 11.75V9.25L2.5 10.5V9L7 6.5V3.25C7 2.7 7.45 2.25 8 2.25Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Headphones: time kept for focus.
+pub static FOCUS: Icon = Icon {
+    name: "ore-focus",
+    view: 16.0,
+    body: r#"<path d="M3 10V8C3 5.24 5.24 3 8 3C10.76 3 13 5.24 13 8V10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/><rect x="2.5" y="9.5" width="2.75" height="4" rx="1" stroke="currentColor" stroke-width="1.2" fill="none"/><rect x="10.75" y="9.5" width="2.75" height="4" rx="1" stroke="currentColor" stroke-width="1.2" fill="none"/>"#,
+};
+
+/// A wrapped present: a birthday.
+pub static BIRTHDAY: Icon = Icon {
+    name: "ore-birthday",
+    view: 16.0,
+    body: r#"<rect x="2.5" y="6" width="11" height="2.5" rx="0.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M3.5 8.5V13.5H12.5V8.5M8 6V13.5M8 6C7.25 4.25 6.25 3.25 5.25 3.5C4.25 3.75 4.5 6 8 6ZM8 6C8.75 4.25 9.75 3.25 10.75 3.5C11.75 3.75 11.5 6 8 6Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A house: working from home.
+pub static HOME: Icon = Icon {
+    name: "ore-home",
+    view: 16.0,
+    body: r#"<path d="M2.5 7.5L8 3L13.5 7.5M4 6.25V13H12V6.25M6.75 13V10H9.25V13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A building: working from an office.
+pub static OFFICE: Icon = Icon {
+    name: "ore-office",
+    view: 16.0,
+    body: r#"<path d="M3.5 13.5V3H9.5V13.5M9.5 6.5H12.5V13.5M2.5 13.5H13.5M5.5 5.5H7.5M5.5 8H7.5M5.5 10.5H7.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A map pin: a place, as working somewhere else.
+pub static PLACE: Icon = Icon {
+    name: "ore-place",
+    view: 16.0,
+    body: r#"<path d="M8 14C8 14 12.5 9.75 12.5 6.5C12.5 4.01 10.49 2 8 2C5.51 2 3.5 4.01 3.5 6.5C3.5 9.75 8 14 8 14Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><circle cx="8" cy="6.5" r="1.75" stroke="currentColor" stroke-width="1.2" fill="none"/>"#,
+};
+
+/// A chevron pointing up: fold what was opened away again.
+pub static FOLD: Icon = Icon {
+    name: "ore-fold",
+    view: 16.0,
+    body: r#"<path d="M3.5 10L8 5.5L12.5 10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A chevron pointing down: open what was folded away.
+pub static UNFOLD: Icon = Icon {
+    name: "ore-unfold",
+    view: 16.0,
+    body: r#"<path d="M3.5 6L8 10.5L12.5 6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A padlock: what only its owner can change, as a calendar the person can only read.
+pub static LOCK: Icon = Icon {
+    name: "ore-lock",
+    view: 16.0,
+    body: r#"<rect x="3.5" y="7" width="9" height="6.5" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M5.5 7V5.25C5.5 3.87 6.62 2.75 8 2.75C9.38 2.75 10.5 3.87 10.5 5.25V7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// A tick on its own, bold enough for a small box: a calendar whose events show.
+pub static CHECK: Icon = Icon {
+    name: "ore-check",
+    view: 16.0,
+    body: r#"<path d="M3.75 8.5L6.75 11.5L12.25 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };

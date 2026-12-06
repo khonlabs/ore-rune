@@ -12,7 +12,7 @@ use rune::{El, UrlSchemeError, icon, text};
 use rune_kit::{Button, Kit, State};
 
 use crate::SettingsHost;
-use crate::layout::setting_with_detail;
+use ore_ui::settings::setting_with_detail;
 
 /// The app the system opens email links with.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -23,6 +23,7 @@ pub mod rule;
 pub mod store;
 pub mod sync;
 pub mod time;
+pub mod zones;
 
 pub use calendar::{AccessRole, Calendar, CalendarId, Palette, Settings, Swatch};
 pub use event::{Attendee, Event, EventId, Person, Response, Series, Status};

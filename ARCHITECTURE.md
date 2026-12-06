@@ -170,7 +170,7 @@ ore-rune/
 ```text
 apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-kit
       │              │
-      ├──────────────┼────────▶ crates/ore-calendar ──▶ ore-core, jiff
+      ├──────────────┼────────▶ crates/ore-calendar ──▶ ore-core, jiff, jiff-tzdb
       ├──────────────┴────────▶ crates/ore-core ──▶ jiff
       ├─▶ crates/ore-mime ──────────▲
       ├─▶ crates/ore-store ─────────┤ ──▶ rusqlite (SQLite bundled), ore-calendar, serde_json
@@ -1665,7 +1665,8 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 
 - **8pt grid** — ระยะทุกค่ามาจาก `ore_ui::space` (`XS`=4 half-step, `SM`=8, `MD`=16, `LG`=24, `XL`=32); test ตรวจว่าทุก token อยู่บน grid
 - **สี (ink + signal)** — `Theme::ore()` สร้าง `Kit` จาก `PaletteSeed` ครั้งเดียวตอน launch (light: page #FFFFFF, ink #161616 · dark: page #161616, ink #F2F2F2)
-  - **signal** vermilion (#D2460F / #E85A28) ใช้เฉพาะ unread dot และ flag
+  - **signal** vermilion (#D2460F / #E85A28) ใช้เฉพาะ unread dot, flag และ "ตอนนี้" ของปฏิทิน (เส้นเวลาปัจจุบัน
+    และวงกลมของวันนี้ในหัววันและ mini month)
 - **ตัวอักษร** — ใช้ `k.ty.*` ของ rune-kit (`ui`, `ui_medium`, `small`, `body`, `body_medium`)
 - **prose** — `ore_ui::prose` สำหรับเนื้อหาที่อ่านยาว (เนื้อหาเมล): ระยะระหว่าง block/รายการ, หัวข้อ 3 ระดับ, pre;
   ทุก style รับ `TextScale` — ขั้นคงที่ 80, 90, 100, 110, 125, 150, 175, 200 % (`bigger`/`smaller` เป็น `None` ที่ปลาย)

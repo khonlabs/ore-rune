@@ -28,7 +28,7 @@ fn the_calendar_opens_on_today_with_nothing_picked() {
     assert_eq!(browsing.aside(), &Aside::Nothing);
     assert!(browsing.is_on_today());
     assert!(!browsing.is_searching());
-    assert_eq!(browsing.page(), Page::new(Kind::Week, today(), SUNDAY_WEEKS));
+    assert_eq!(browsing.page(), &Page::new(Kind::Week, today(), SUNDAY_WEEKS));
 }
 
 #[test]
@@ -146,4 +146,22 @@ fn today_is_only_reached_on_a_page_that_shows_it() {
     let saturday = date(2026, 12, 12);
     let browsing = Browsing::new(Kind::Week, saturday, WORK_WEEKS);
     assert!(!browsing.is_on_today(), "a week without weekends doesn't show Saturday");
+}
+
+#[test]
+fn the_sidebar_browses_months_on_its_own_and_a_new_page_brings_it_back() {
+    let mut browsing = browsing(Kind::Week);
+    assert_eq!(browsing.month(), date(2026, 12, 1));
+    browsing.browse_month(1);
+    browsing.browse_month(1);
+    assert_eq!(browsing.month(), date(2027, 2, 1));
+    assert_eq!(browsing.anchor(), today(), "the page stays");
+    browsing.browse_month(-3);
+    assert_eq!(browsing.month(), date(2026, 11, 1));
+
+    browsing.step(1);
+    assert_eq!(browsing.month(), date(2026, 12, 1), "the page's month again");
+    browsing.browse_month(1);
+    browsing.go_to(date(2027, 3, 20));
+    assert_eq!(browsing.month(), date(2027, 3, 1));
 }
