@@ -1,4 +1,4 @@
-use crate::{AccountId, MailboxId};
+use crate::{AccountId, MailboxId, RemoteMailboxId};
 
 /// What a mailbox is for. Behaviour keys off the role, never off a mailbox's display name, so a
 /// provider that calls its archive "All Mail" still archives into it.
@@ -77,19 +77,21 @@ pub struct Mailbox {
     /// Where it sits under its parents, e.g. `["Projects", "2026"]`; empty for a top-level system
     /// mailbox.
     pub path: Vec<String>,
+    /// The server's name for it, once the server has listed it; `None` for one known here alone.
+    pub remote: Option<RemoteMailboxId>,
 }
 
 impl Mailbox {
     pub fn new(id: MailboxId, account: AccountId, role: MailboxRole, name: impl Into<String>) -> Self {
         let name = name.into();
         let path = if role == MailboxRole::Custom { vec![name.clone()] } else { Vec::new() };
-        Self { id, account, role, name, path }
+        Self { id, account, role, name, path, remote: None }
     }
 
     /// A custom mailbox under parents: `["Projects", "2026"]` is named "2026".
     pub fn nested(id: MailboxId, account: AccountId, path: Vec<String>) -> Self {
         let name = path.last().cloned().unwrap_or_default();
-        Self { id, account, role: MailboxRole::Custom, name, path }
+        Self { id, account, role: MailboxRole::Custom, name, path, remote: None }
     }
 
     /// The name the sidebar shows: a system mailbox by its role, whatever the server calls it, so

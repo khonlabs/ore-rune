@@ -8,12 +8,13 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use ore_core::{
-    Account, AccountId, Address, Attachment, Body, Draft, DraftId, Flags, InlineImage, Mailbox, MailboxId, MessageId,
-    NewMessage, OutgoingAttachment, Saved, SenderAlias, Signature,
+    Account, AccountId, Address, Attachment, Body, Draft, DraftId, InlineImage, Mailbox, MailboxId, MessageId,
+    NewMessage, OutgoingAttachment, Progress, RemoteMailboxId, RemoteRef, Saved, SenderAlias, ServerCopy, Signature,
+    SyncCursor, SyncScope,
 };
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
-use crate::codec::{Field, id, items, key, tagged, timestamp};
+use crate::codec::{Field, flags, id, items, key, scope_of, tagged, timestamp};
 use crate::{Error, outbox};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
@@ -22,6 +23,8 @@ pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
         messages: messages(connection)?,
         drafts: drafts(connection)?,
         outbox: outbox::load(connection)?,
+        servers: servers(connection)?,
+        progress: progress(connection)?,
     })
 }
 
@@ -57,7 +60,7 @@ fn accounts(connection: &Connection) -> Result<Vec<(Account, Vec<Mailbox>)>, Err
         accounts[place].0.aliases.push(alias);
     }
 
-    let mut statement = connection.prepare("SELECT id, account, role, name, path FROM mailbox ORDER BY id")?;
+    let mut statement = connection.prepare("SELECT id, account, role, name, path, remote FROM mailbox ORDER BY id")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let account = AccountId(id(row.get(1)?)?);
@@ -68,6 +71,7 @@ fn accounts(connection: &Connection) -> Result<Vec<(Account, Vec<Mailbox>)>, Err
             role: tagged(&row.get::<_, String>(2)?)?,
             name: row.get(3)?,
             path: items(&row.get::<_, String>(4)?)?,
+            remote: row.get::<_, Option<String>>(5)?.map(RemoteMailboxId::new),
         };
         accounts[place].1.push(mailbox);
     }
@@ -83,17 +87,12 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
     )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        let bits: u8 = row.get(5)?;
-        let flags = Flags::from_bits(bits);
-        if flags.bits() != bits {
-            return Err(Error::Corrupt(format!("unknown message flags {bits:#b}")));
-        }
         let message = NewMessage {
             account: AccountId(id(row.get(1)?)?),
             subject: row.get(2)?,
             preview: row.get(3)?,
             received: timestamp(row.get(4)?)?,
-            flags,
+            flags: flags(row.get(5)?)?,
             message_id: row.get(6)?,
             in_reply_to: row.get(7)?,
             references: items(&row.get::<_, String>(8)?)?,
@@ -146,6 +145,43 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
         messages[place].1.attachments.push(attachment);
     }
     Ok(messages)
+}
+
+/// Each synced message's copy on its server, with the mailboxes the server files it in.
+fn servers(connection: &Connection) -> Result<Vec<(MessageId, ServerCopy)>, Error> {
+    let mut copies = Vec::new();
+    let mut statement = connection.prepare("SELECT message, name, flags FROM server_copy ORDER BY message")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let copy = ServerCopy {
+            reference: RemoteRef::new(row.get::<_, String>(1)?),
+            mailboxes: Vec::new(),
+            flags: flags(row.get(2)?)?,
+        };
+        copies.push((MessageId(id(row.get(0)?)?), copy));
+    }
+    let places = places(copies.iter().map(|(id, _)| *id));
+
+    let mut statement = connection.prepare("SELECT message, mailbox FROM server_filed ORDER BY message, mailbox")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let place = place(&places, MessageId(id(row.get(0)?)?), "a server's filing")?;
+        copies[place].1.mailboxes.push(MailboxId(id(row.get(1)?)?));
+    }
+    Ok(copies)
+}
+
+/// How far each scope of each account's server has been read.
+fn progress(connection: &Connection) -> Result<Vec<(AccountId, SyncScope, Progress)>, Error> {
+    let mut statement =
+        connection.prepare("SELECT account, scope, cursor, reached_end FROM sync_progress ORDER BY account, scope")?;
+    let mut rows = statement.query([])?;
+    let mut progress = Vec::new();
+    while let Some(row) = rows.next()? {
+        let read = Progress { cursor: row.get::<_, Option<String>>(2)?.map(SyncCursor::new), reached_end: row.get(3)? };
+        progress.push((AccountId(id(row.get(0)?)?), scope_of(&row.get::<_, String>(1)?)?, read));
+    }
+    Ok(progress)
 }
 
 /// The signature Ore placed in a draft, `block` with `after` bytes of its text after it; none in a

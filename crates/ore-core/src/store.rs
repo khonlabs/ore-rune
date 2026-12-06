@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use crate::{
     Account, AccountId, Attachment, Body, Discarded, Draft, Mailbox, MailboxId, MailboxRole, Message, MessageId,
-    NewMessage, OutboxId, Queued, Scope, ThreadId, Unsendable,
+    NewMessage, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef, Scope, ServerCopy, SyncScope, ThreadId,
+    Unsendable,
 };
 
 mod accounts;
@@ -13,8 +14,11 @@ mod apply;
 mod drafts;
 mod index;
 mod journal;
+mod listing;
 mod outbox;
 mod search;
+mod servers;
+mod sync;
 mod threading;
 
 #[cfg(test)]
@@ -26,7 +30,8 @@ pub use journal::{AccountRecord, Changes};
 pub use threading::{base_subject, normalize_message_id};
 
 use index::Index;
-use journal::Journal;
+use journal::{Journal, MessageRecord};
+use servers::Servers;
 use threading::Threads;
 
 /// Why the store refused a change. The store is unchanged after an error.
@@ -67,6 +72,21 @@ pub enum StoreError {
     NoLabels(AccountId),
     /// A message was sent that can't go as it is.
     Unsendable(Unsendable),
+    /// A server's list named one mailbox twice.
+    DuplicateRemoteMailbox {
+        account: AccountId,
+        mailbox: RemoteMailboxId,
+    },
+    /// A change named a mailbox the account's server hasn't listed: list them again.
+    UnknownRemoteMailbox {
+        account: AccountId,
+        mailbox: RemoteMailboxId,
+    },
+    /// A saved store gave two messages one name on their server.
+    DuplicateRemoteRef {
+        account: AccountId,
+        reference: RemoteRef,
+    },
 }
 
 impl fmt::Display for StoreError {
@@ -89,6 +109,11 @@ impl fmt::Display for StoreError {
             Self::Unsendable(Unsendable::Unreadable(entries)) => {
                 write!(f, "the message goes to what names no address: {}", entries.join(", "))
             }
+            Self::DuplicateRemoteMailbox { mailbox, .. } => write!(f, "the server listed mailbox {mailbox} twice"),
+            Self::UnknownRemoteMailbox { mailbox, .. } => {
+                write!(f, "the server named mailbox {mailbox}, which it hasn’t listed")
+            }
+            Self::DuplicateRemoteRef { reference, .. } => write!(f, "two messages were saved as {reference}"),
         }
     }
 }
@@ -97,7 +122,8 @@ impl std::error::Error for StoreError {}
 
 /// The local copy of every account, mailbox and message: the only place the UI reads mail from,
 /// and the only thing that changes it. Bodies are kept apart, by whatever saves the store: the
-/// store passes each on as it comes ([`MailStore::take_changes`]).
+/// store passes each on as it comes ([`MailStore::take_changes`]). What each account's server
+/// holds reaches it as change sets ([`MailStore::apply_changes`]).
 ///
 /// Every mailbox keeps its messages newest first, so a list asks for a slice and finds a row by
 /// id in O(1), however long the mailbox. [`MailStore::revision`] moves on every change, so a view
@@ -112,9 +138,12 @@ pub struct MailStore {
     drafts: HashMap<MessageId, Draft>,
     /// The messages sent and not yet gone, oldest first.
     outbox: BTreeMap<OutboxId, Queued>,
+    /// Each synced message's copy on its server, and how far each server has been read.
+    servers: Servers,
     index: Index,
     threads: Threads,
     journal: Journal,
+    next_mailbox: u64,
     next_message: u64,
     next_queued: u64,
     revision: u64,
@@ -133,6 +162,10 @@ pub struct Saved {
     pub drafts: Vec<(MessageId, Draft)>,
     /// The messages sent and not yet gone, each as it stood when it was saved.
     pub outbox: Vec<Queued>,
+    /// Each synced message's copy on its server.
+    pub servers: Vec<(MessageId, ServerCopy)>,
+    /// How far each account's server has been read, scope by scope.
+    pub progress: Vec<(AccountId, SyncScope, Progress)>,
 }
 
 impl MailStore {
@@ -166,6 +199,12 @@ impl MailStore {
         for queued in saved.outbox {
             store.restore_queued(queued)?;
         }
+        for (id, copy) in saved.servers {
+            store.restore_copy(id, copy)?;
+        }
+        for (account, scope, progress) in saved.progress {
+            store.restore_progress(account, scope, progress)?;
+        }
         store.journal = Journal::default();
         Ok(store)
     }
@@ -195,7 +234,12 @@ impl MailStore {
             changes.record_account(id, record);
         }
         for id in journal.messages {
-            changes.record_message(id, self.messages.get(&id).cloned(), self.drafts.get(&id).cloned());
+            let record = self.messages.get(&id).map(|message| MessageRecord {
+                message: message.clone(),
+                draft: self.drafts.get(&id).cloned(),
+                server: self.servers.copy(id).cloned(),
+            });
+            changes.record_message(id, record);
         }
         for id in journal.outbox {
             changes.record_queued(id, self.outbox.get(&id).cloned());
@@ -209,6 +253,10 @@ impl MailStore {
             if self.messages.contains_key(&file.0) {
                 changes.record_file(file, data);
             }
+        }
+        for key in journal.progress {
+            let progress = self.servers.progress(key.0, &key.1).cloned();
+            changes.record_progress(key, progress);
         }
         changes
     }
@@ -225,18 +273,29 @@ impl MailStore {
         if self.account(new.account).is_none() {
             return Err(StoreError::UnknownAccount(new.account));
         }
-        let mut mailboxes = new.mailboxes.clone();
-        mailboxes.sort_unstable();
-        mailboxes.dedup();
-        for &id in &mailboxes {
+        self.check_filing(new.account, &new.mailboxes)?;
+        self.insert_checked(id, new);
+        Ok(())
+    }
+
+    /// Refuses mailboxes a message of `account` can't be filed in: another account's, or one
+    /// whose contents follow from the rest.
+    fn check_filing(&self, account: AccountId, mailboxes: &[MailboxId]) -> Result<(), StoreError> {
+        for &id in mailboxes {
             let mailbox = self.mailbox(id).ok_or(StoreError::UnknownMailbox(id))?;
-            if mailbox.account != new.account {
+            if mailbox.account != account {
                 return Err(StoreError::UnknownMailbox(id));
             }
             if mailbox.role.is_derived() {
                 return Err(StoreError::Derived(id));
             }
         }
+        Ok(())
+    }
+
+    /// [`insert`](Self::insert), once its account and mailboxes are known to take it.
+    fn insert_checked(&mut self, id: MessageId, new: NewMessage) {
+        let mailboxes = filing(new.mailboxes.clone());
         self.next_message = self.next_message.max(id.0);
         let trusted = !mailboxes.iter().any(|m| self.role(*m) == Some(MailboxRole::Junk));
         let joined = self.threads.join(id, &new, trusted);
@@ -259,14 +318,13 @@ impl MailStore {
             preview: new.preview,
             received: new.received,
             flags: new.flags,
-            message_id: new.message_id.map(|m| normalize_message_id(&m)).filter(|m| !m.is_empty()),
+            message_id: message_id(new.message_id),
             in_reply_to: new.in_reply_to,
             references: new.references,
             thread_hint: new.thread_hint,
             attachments: new.attachments,
         };
         self.put(message);
-        Ok(())
     }
 
     /// Takes `body` as `message`'s content, passing it on to whatever keeps bodies, which the
@@ -300,7 +358,8 @@ impl MailStore {
             .ok_or_else(|| StoreError::UnknownPart { message, part: part.to_owned() })
     }
 
-    /// A number that moves on every change: equal revisions mean equal contents.
+    /// A number that moves on every change to what the store shows: equal revisions mean equal
+    /// contents. What only its servers' copies hold changes no revision.
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -497,13 +556,32 @@ impl MailStore {
         self.revision += 1;
     }
 
-    /// Forgets `id` entirely: its filing, conversation, body and draft.
+    /// Forgets `id` entirely: its filing, conversation, body, draft and copy on its server.
     fn remove(&mut self, id: MessageId) {
-        let Some(message) = self.messages.remove(&id) else { return };
+        self.unindex(id);
+        self.forget(id);
+    }
+
+    /// Takes `id` out of every list it shows in, as its mailboxes' roles now place it.
+    fn unindex(&mut self, id: MessageId) {
+        let Some(message) = self.messages.get(&id) else { return };
         let discarded = self.discarded_mailboxes(message.account);
-        self.index.remove(&message, &discarded, &self.messages);
+        self.index.remove(message, &discarded, &self.messages);
+    }
+
+    /// Puts `id` in every list it shows in, as its mailboxes' roles now place it.
+    fn reindex(&mut self, id: MessageId) {
+        let Some(message) = self.messages.get(&id) else { return };
+        let discarded = self.discarded_mailboxes(message.account);
+        self.index.insert(message, &discarded, &self.messages);
+    }
+
+    /// [`remove`](Self::remove), for a message already out of every list.
+    fn forget(&mut self, id: MessageId) {
+        let Some(message) = self.messages.remove(&id) else { return };
         self.threads.leave(id, message.thread);
         self.drafts.remove(&id);
+        self.servers.forget(message.account, id);
         self.journal.messages.insert(id);
         self.journal.bodies.remove(&id);
         self.revision += 1;
@@ -512,4 +590,16 @@ impl MailStore {
     fn discarded_mailboxes(&self, account: AccountId) -> Vec<MailboxId> {
         self.mailboxes_of(account).filter(|m| m.role.is_discarded()).map(|m| m.id).collect()
     }
+}
+
+/// Mailboxes as a message is filed in them: sorted, without repeats.
+fn filing(mut mailboxes: Vec<MailboxId>) -> Vec<MailboxId> {
+    mailboxes.sort_unstable();
+    mailboxes.dedup();
+    mailboxes
+}
+
+/// A `Message-ID` as the store keeps it: without angle brackets, and none for a blank one.
+fn message_id(raw: Option<String>) -> Option<String> {
+    raw.map(|m| normalize_message_id(&m)).filter(|m| !m.is_empty())
 }

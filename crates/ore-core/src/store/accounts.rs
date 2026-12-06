@@ -22,7 +22,8 @@ impl PendingWork {
 }
 
 impl MailStore {
-    /// Adds an account with its mailboxes, which must all be its own. It goes last in the sidebar.
+    /// Adds an account with its mailboxes, which must all be its own, each under a name of its own
+    /// on the server if it has one. It goes last in the sidebar.
     pub fn add_account(&mut self, account: Account, mailboxes: Vec<Mailbox>) -> Result<(), StoreError> {
         if self.account(account.id).is_some() {
             return Err(StoreError::DuplicateAccount(account.id));
@@ -31,12 +32,19 @@ impl MailStore {
             if mailbox.account != account.id {
                 return Err(StoreError::UnknownAccount(mailbox.account));
             }
-            if self.mailbox(mailbox.id).is_some() || mailboxes[..i].iter().any(|m| m.id == mailbox.id) {
+            let earlier = &mailboxes[..i];
+            if self.mailbox(mailbox.id).is_some() || earlier.iter().any(|m| m.id == mailbox.id) {
                 return Err(StoreError::DuplicateMailbox(mailbox.id));
+            }
+            if let Some(remote) = &mailbox.remote
+                && earlier.iter().any(|m| m.remote.as_ref() == Some(remote))
+            {
+                return Err(StoreError::DuplicateRemoteMailbox { account: account.id, mailbox: remote.clone() });
             }
         }
         self.journal.accounts.insert(account.id);
         self.accounts.push(account);
+        self.next_mailbox = mailboxes.iter().map(|m| m.id.0).fold(self.next_mailbox, u64::max);
         self.mailboxes.extend(mailboxes);
         self.sort_mailboxes();
         self.revision += 1;
@@ -72,8 +80,9 @@ impl MailStore {
     }
 
     /// Forgets account `id` and all it holds: its mailboxes, its messages with their bodies,
-    /// files and drafts, and what it has in the outbox, of which
-    /// [`pending_work`](Self::pending_work) says what is here alone. Its server keeps its own copy.
+    /// files, drafts and copies on the server, how far the server was read, and what it has in
+    /// the outbox, of which [`pending_work`](Self::pending_work) says what is here alone. Its
+    /// server keeps its own copy.
     pub fn remove_account(&mut self, id: AccountId) -> Result<(), StoreError> {
         let position = self.position(id).ok_or(StoreError::UnknownAccount(id))?;
         let mailboxes: Vec<MailboxId> = self.mailboxes_of(id).map(|m| m.id).collect();
@@ -81,17 +90,19 @@ impl MailStore {
         let queued: Vec<OutboxId> =
             self.outbox.extract_if(.., |_, q| q.draft.account == id).map(|(id, _)| id).collect();
         self.drafts.retain(|_, draft| draft.account != id);
+        let scopes = self.servers.forget_account(id);
         self.index.forget(id, &mailboxes);
         self.threads.forget(id);
         self.mailboxes.retain(|m| m.account != id);
         self.accounts.remove(position);
 
-        // Each record goes: the account and every message and outbox message it had. Each
+        // Each record goes: the account and every message, outbox message and scope it had. Each
         // account below it moves up one.
         self.journal.accounts.insert(id);
         self.journal.accounts.extend(self.accounts[position..].iter().map(|a| a.id));
         self.journal.messages.extend(messages);
         self.journal.outbox.extend(queued);
+        self.journal.progress.extend(scopes);
         let messages = &self.messages;
         self.journal.bodies.retain(|message, _| messages.contains_key(message));
         self.journal.files.retain(|(message, _), _| messages.contains_key(message));
@@ -114,7 +125,7 @@ impl MailStore {
     }
 
     /// Puts the mailboxes in sidebar order: by account, then role, then path.
-    fn sort_mailboxes(&mut self) {
+    pub(super) fn sort_mailboxes(&mut self) {
         let order: HashMap<AccountId, usize> = self.accounts.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
         self.mailboxes
             .sort_by(|a, b| (order.get(&a.account), a.role, &a.path).cmp(&(order.get(&b.account), b.role, &b.path)));

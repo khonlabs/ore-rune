@@ -20,6 +20,7 @@ mod message;
 pub mod outbox;
 mod outgoing;
 mod platform;
+mod remote;
 mod scope;
 pub mod search;
 pub mod selection;
@@ -42,6 +43,10 @@ pub use message::{Attachment, Flags, Message, NewMessage, display_subject};
 pub use outbox::{Phase, Queued};
 pub use outgoing::{DraftId, Envelope, OutgoingAttachment, OutgoingMessage, Prefill, Stamp};
 pub use platform::Platform;
+pub use remote::{
+    Applied, ChangeSet, Header, Progress, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerCopy, SyncCursor, SyncScope,
+    SyncState,
+};
 pub use scope::Scope;
 pub use search::{Location, SearchQuery};
 pub use selection::Selection;

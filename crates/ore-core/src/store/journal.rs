@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::{Account, AccountId, Body, Draft, Mailbox, Message, MessageId, OutboxId, Queued};
+use crate::{
+    Account, AccountId, Body, Draft, Mailbox, Message, MessageId, OutboxId, Progress, Queued, ServerCopy, SyncScope,
+};
 
 /// Which records changed since the changes were last taken, and the bodies and files that came
 /// meanwhile: the store keeps neither itself, so each waits here until it is taken.
@@ -17,7 +19,12 @@ pub(super) struct Journal {
     pub outbox: BTreeSet<OutboxId>,
     pub bodies: BTreeMap<MessageId, Body>,
     pub files: BTreeMap<FileKey, Arc<[u8]>>,
+    /// The scopes whose progress changed: read further, or forgotten.
+    pub progress: BTreeSet<ScopeKey>,
 }
+
+/// One scope of one account's server.
+pub(super) type ScopeKey = (AccountId, SyncScope);
 
 /// One of a message's files: the message, and the file's part in it.
 pub(super) type FileKey = (MessageId, String);
@@ -32,20 +39,30 @@ pub struct AccountRecord {
     pub mailboxes: Vec<Mailbox>,
 }
 
+/// A message as it now stands, with what is kept beside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct MessageRecord {
+    pub message: Message,
+    /// The draft it is filed for, when it is one written here.
+    pub draft: Option<Draft>,
+    /// Its copy on its server, when it is synced.
+    pub server: Option<ServerCopy>,
+}
+
 /// The store's changes, each record as it last stood: an account with its mailboxes or an account
-/// gone, a message with the draft it is filed for if it is one, a message gone for good, a message
-/// in the outbox or gone from it, a body or a file that came. An account gone has each of its
-/// messages and outbox messages gone among them too. Applying them in any order leaves a copy as
-/// the store is, but for one rule: a record's account comes before it.
+/// gone, a message with the draft it is filed for and its copy on its server, a message gone for
+/// good, a message in the outbox or gone from it, a body or a file that came, how far a scope of a
+/// server has been read or that it is read no more. An account gone has each of its messages,
+/// outbox messages and scopes gone among them too. Applying them in any order leaves a copy as the
+/// store is, but for one rule: a record's account comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     accounts: BTreeMap<AccountId, Option<AccountRecord>>,
-    messages: BTreeMap<MessageId, Option<Message>>,
-    /// For each of `messages`, the draft it is filed for, if it is one.
-    drafts: BTreeMap<MessageId, Draft>,
+    messages: BTreeMap<MessageId, Option<MessageRecord>>,
     outbox: BTreeMap<OutboxId, Option<Queued>>,
     bodies: BTreeMap<MessageId, Body>,
     files: BTreeMap<FileKey, Arc<[u8]>>,
+    progress: BTreeMap<ScopeKey, Option<Progress>>,
 }
 
 impl Changes {
@@ -55,6 +72,7 @@ impl Changes {
             && self.outbox.is_empty()
             && self.bodies.is_empty()
             && self.files.is_empty()
+            && self.progress.is_empty()
     }
 
     /// Accounts added, edited or moved, as they now are.
@@ -69,13 +87,19 @@ impl Changes {
 
     /// Messages added or changed, as they now are.
     pub fn messages(&self) -> impl Iterator<Item = &Message> {
-        self.messages.values().flatten()
+        self.messages.values().flatten().map(|record| &record.message)
     }
 
     /// The draft `message` is filed for, when it is among them and is one written here; a message
     /// among them without one is no draft (any more).
     pub fn draft(&self, message: MessageId) -> Option<&Draft> {
-        self.drafts.get(&message)
+        self.record(message)?.draft.as_ref()
+    }
+
+    /// `message`'s copy on its server, when it is among them and is synced; a message among them
+    /// without one is known here alone.
+    pub fn server_copy(&self, message: MessageId) -> Option<&ServerCopy> {
+        self.record(message)?.server.as_ref()
     }
 
     /// Messages gone for good, with their bodies.
@@ -114,37 +138,45 @@ impl Changes {
         self.files.get(&(message, part.to_owned()))
     }
 
+    /// Scopes read further, each with how far it has now been read.
+    pub fn progress(&self) -> impl Iterator<Item = (AccountId, &SyncScope, &Progress)> {
+        self.progress.iter().filter_map(|((account, scope), progress)| Some((*account, scope, progress.as_ref()?)))
+    }
+
+    /// Scopes read no more: their mailbox is gone, their names went stale, or their account is
+    /// gone.
+    pub fn removed_progress(&self) -> impl Iterator<Item = (AccountId, &SyncScope)> {
+        self.progress.iter().filter(|(_, progress)| progress.is_none()).map(|((account, scope), _)| (*account, scope))
+    }
+
     /// These changes followed by `later`: where both have a record, `later`'s stands, and a
     /// message gone for good takes its body and files with it. What a copy that missed some
     /// changes (a write that failed) needs to catch up.
     pub fn merge(&mut self, later: Changes) {
         self.accounts.extend(later.accounts);
-        for (id, message) in later.messages {
-            match later.drafts.get(&id) {
-                Some(draft) => self.drafts.insert(id, draft.clone()),
-                None => self.drafts.remove(&id),
-            };
-            if message.is_none() {
+        for (id, record) in later.messages {
+            if record.is_none() {
                 self.bodies.remove(&id);
                 self.files.retain(|(of, _), _| *of != id);
             }
-            self.messages.insert(id, message);
+            self.messages.insert(id, record);
         }
         self.outbox.extend(later.outbox);
         self.bodies.extend(later.bodies);
         self.files.extend(later.files);
+        self.progress.extend(later.progress);
+    }
+
+    fn record(&self, message: MessageId) -> Option<&MessageRecord> {
+        self.messages.get(&message)?.as_ref()
     }
 
     pub(super) fn record_account(&mut self, id: AccountId, record: Option<AccountRecord>) {
         self.accounts.insert(id, record);
     }
 
-    pub(super) fn record_message(&mut self, id: MessageId, message: Option<Message>, draft: Option<Draft>) {
-        match draft {
-            Some(draft) => self.drafts.insert(id, draft),
-            None => self.drafts.remove(&id),
-        };
-        self.messages.insert(id, message);
+    pub(super) fn record_message(&mut self, id: MessageId, record: Option<MessageRecord>) {
+        self.messages.insert(id, record);
     }
 
     pub(super) fn record_queued(&mut self, id: OutboxId, queued: Option<Queued>) {
@@ -157,6 +189,10 @@ impl Changes {
 
     pub(super) fn record_file(&mut self, file: FileKey, data: Arc<[u8]>) {
         self.files.insert(file, data);
+    }
+
+    pub(super) fn record_progress(&mut self, scope: ScopeKey, progress: Option<Progress>) {
+        self.progress.insert(scope, progress);
     }
 }
 

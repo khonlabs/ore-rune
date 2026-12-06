@@ -72,7 +72,8 @@ ore-rune/
 │   │                       MailStore (index, threads, apply/undo, search), Selection (state machine ของแถวที่เลือก),
 │   │                       Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย),
 │   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), compose (Reply/Reply All/Forward → Prefill), Draft,
-│   │                       outbox (`Phase` + `step`), OutgoingMessage, filename (ชื่อไฟล์ที่ปลอดภัย
+│   │                       outbox (`Phase` + `step`), OutgoingMessage, remote (ชื่อบน server, scope, cursor,
+│   │                       ChangeSet ที่ store apply), filename (ชื่อไฟล์ที่ปลอดภัย
 │   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), Platform, fixture
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto: — ใช้โดย app, persistence และ providers ไม่ใช่ feature
@@ -198,6 +199,41 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
 - **ล้างตอนเริ่ม** — `Disk::empty` เป็น job แรกหลังเปิด: ลบ `Opened` และ `Saving` ที่ run ก่อนเขียนไว้ ก่อนเขียนอะไรใหม่
   (copy มีไว้ดู ไฟล์ที่จะเก็บต้อง Save…)
 
+## สิ่งที่ server มี (`ore-core` `remote`, `store/sync.rs`, `store/listing.rs`)
+
+ชื่อที่ server ให้เมลและ mailbox และ bookmark ว่าอ่านถึงไหนเป็นของ provider — core เก็บ เทียบ และส่งคืน ไม่อ่านข้างใน
+(`RemoteRef`, `RemoteMailboxId`, `SyncCursor` เป็น `Arc<str>` clone ถูก)
+
+- **scope** — `SyncScope::Account` (ทั้ง account ทีเดียว: Gmail history, demo) หรือ `Mailbox(ชื่อ)` (IMAP folder);
+  แต่ละ scope มี `Progress { cursor, reached_end }` ของตัวเอง
+- **`MailStore::replace_mailboxes(account, Vec<RemoteMailbox>)`** — รายการจาก server คือ mailbox ของ account ตอนนี้: จับคู่ด้วย
+  ชื่อบน server (เปลี่ยนชื่อ/ย้าย/เปลี่ยน role ได้ `MailboxId` เดิม), ที่ใหม่ได้ id ใหม่, ที่ไม่อยู่ในรายการหายไป
+  - ปฏิเสธรายการที่ไม่มี Inbox หรือมีชื่อซ้ำ; รายการเดิมซ้ำ (ลำดับใดก็ได้) ไม่เปลี่ยนอะไร — ไม่มี revision ไม่มี journal
+  - folder หาย → เมลที่ sync มาซึ่ง server เก็บไว้ที่นั่นที่เดียวหายไปด้วย (server เอาไปด้วย); label หาย → เมลเหลือใน label อื่น
+    (ไม่มีเลย = All Mail); mailbox ที่ถูกเปลี่ยนเป็น role ที่ไม่ file อะไร (All Mail, Flagged) ปฏิบัติแบบเดียวกัน
+  - เมลที่อยู่ที่นี่ที่เดียว (draft ที่เขียนที่นี่) ไม่หายเด็ดขาด: ย้ายไป mailbox ที่ตอนนี้ทำหน้าที่เดียวกัน หรือ Inbox
+    (account แบบ folder) เมื่อไม่มี
+  - role เปลี่ยน (folder กลายเป็น Trash) → เมลที่นั่นออกจากทุก list ด้วย role เดิมแล้วเข้าใหม่ด้วย role ใหม่ (`unindex` / `reindex`)
+  - scope ของ mailbox ที่หายไปถูกลืม (`Changes::removed_progress`)
+- **`MailStore::apply_changes(account, ChangeSet)`** — ทั้งชุดหรือไม่เลย: หา mailbox ทุกชื่อก่อนเปลี่ยนอะไร ชื่อที่ server
+  ยังไม่ list → `StoreError::UnknownRemoteMailbox` (coordinator list ใหม่แล้วขอใหม่). ทำตามลำดับ field: `reset` →
+  `upserts` → `placements` → `flags` → `vanished` → cursor
+  - `reset` — ชื่อใน scope หมดอายุ (IMAP UIDVALIDITY): ลืมเมลที่ scope ถือและ progress ของมัน (scope ทั้ง account ลืม
+    ทุก scope ของ account); provider ที่ชื่อไม่เคยหมดอายุไม่ตั้ง
+  - upsert ชื่อที่รู้จัก: ถ้าเนื้อหาเหมือนเดิม (`says_the_same`: ทุกอย่างยกเว้นที่ file, flag, preview) อยู่ที่เดิม `MessageId`
+    เดิม; ถ้าพูดอย่างอื่นแล้ว (draft ที่แก้บน server) เป็นอีกฉบับ — ฉบับเก่าออก (body ไปด้วย) ฉบับใหม่เข้าแทน
+  - mailbox ที่เนื้อหาตามส่วนที่เหลือ (Starred, All Mail) ใน header ถูกข้าม — flag บอกว่า Flagged มีอะไร
+  - `flags`/`placements` ของชื่อที่ไม่อยู่ที่นี่ข้ามไป (มาทั้งฉบับทีหลัง); `vanished` ชนะทุก field
+  - cursor `None` = คงเดิม; `reached_end` พบแล้วพบตลอดจน reset
+  - คืน `Applied { inserted }` — เมลที่ใหม่สำหรับ Ore ตามลำดับที่ server ให้ (ไม่นับฉบับที่แทนฉบับเดิม หรือที่มาแล้วหายใน
+    ชุดเดียวกัน) สำหรับ new mail และดึง body ล่วงหน้า
+- **`ServerCopy { reference, mailboxes, flags }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
+  `Message` ที่ UI อ่าน; ตอนนี้ server ชนะ เมลจึงแสดงตามนั้น — คิว operation (M6b) จะแสดง = server ⊕ operation ที่ยังไม่ถึง
+  server เปลี่ยนแค่ copy ไม่ขยับ `revision`
+- **`sync_state(account, scope)`** — `SyncState { progress, known }`: known = ชื่อเมลของทั้ง account หรือที่ server file ใน
+  mailbox นั้น ให้ provider บอกได้ว่าอะไรหายจาก server
+- เมลที่อยู่ที่นี่ที่เดียวไม่มีชื่อบน server จึงไม่มี change set ไหนแตะ
+
 ## เมลบน disk (`ore-store`, `app/disk`)
 
 memory ถือสิ่งที่หน้าต่างวาด (account, mailbox, header ของเมล); disk ถือ fact ทั้งหมดรวม body. ส่วนที่คำนวณได้
@@ -218,6 +254,10 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - draft ที่เขียนที่นี่: ตาราง `draft` (V4) ข้างเมลที่มัน file ไว้ใน Drafts (field ตามที่พิมพ์, signature ที่ Ore วาง) — body ของเมล
     คือ text ของมัน ไฟล์คือไฟล์ของเมล; `Changes::draft(id)` มากับเมลนั้น
   - เมลที่ส่งแล้วยังไม่ไป: ตาราง `outbox` (V5) — ดูหัวข้อส่งเมล
+  - สิ่งที่ server มี (V6): `mailbox.remote` (ชื่อของ mailbox บน server), `server_copy` + `server_filed` (ชื่อของเมลบน
+    server, flag และที่ file ตามที่ server บอกล่าสุด; `Changes::server_copy(id)` มากับเมลนั้น เหมือน draft), `sync_progress`
+    (cursor + `reached_end` ต่อ scope; scope เก็บเป็นข้อความ `account` / `mailbox:<ชื่อ>` — `codec::scope`). ไม่มี UNIQUE บนชื่อ:
+    ใน `Changes` ชุดเดียวชื่อหนึ่งย้ายจากเมลเก่าไปเมลใหม่ได้ — `MailStore::restore` เป็นที่ตรวจว่าชื่อหนึ่งเป็นของเมลเดียว
   - account ที่ถูกลบ: `Changes::removed_accounts()` → `DELETE FROM account` แถวเดียว ที่เหลือ (aliases, mailbox, เมล,
     outbox และทุกอย่างที่ห้อยกับมัน) ตามไปด้วย `ON DELETE CASCADE`; เมลของมันอยู่ในเมลที่ลบด้วย จึงออกจาก search ตามทางปกติ
 - **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Empty → Save → Body
@@ -577,8 +617,9 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 `App::poll` รับผลและเริ่มงานที่หน้าต่างต้องการตอนนี้ (เช่น body ของข้อความที่เพิ่งเปิด) → คืน `true` เฉพาะเมื่อสิ่งที่วาดเปลี่ยน
 - `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ, ผลค้นหาและ excerpt มาครบ)
 
-**ต่อไป (providers):** sync worker นอก UI thread (`rune::task::serve`) → `ChangeSet` → `MailStore::apply` →
-wake `poll` → view. เริ่มงานช้า (network, index) ใน `on_ready` หลัง frame แรกเสมอ
+**ต่อไป (providers):** sync worker นอก UI thread (`rune::task::serve`) → `ChangeSet` → `MailStore::apply_changes` →
+`take_changes` (เมลกับ cursor ใน transaction เดียว) → wake `poll` → view. เริ่มงานช้า (network, index) ใน `on_ready` หลัง
+frame แรกเสมอ
 
 ## Notices (`app/notices`, `shell/notices`)
 

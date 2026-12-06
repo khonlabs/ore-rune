@@ -1,4 +1,4 @@
-use ore_core::{MailboxRole, Organization, Provider};
+use ore_core::{Flags, MailboxRole, Organization, Provider, RemoteMailboxId, SyncScope};
 
 use super::*;
 
@@ -64,4 +64,27 @@ fn ids_and_dates_keep_their_range() {
     let first = Timestamp::from_second(Timestamp::MIN.as_second()).unwrap();
     assert_eq!(timestamp(micros(first)).unwrap(), first);
     assert!(timestamp(i64::MAX).is_err());
+}
+
+#[test]
+fn scopes_read_back_as_written_and_nothing_else_does() {
+    let scopes = [
+        SyncScope::Account,
+        SyncScope::Mailbox(RemoteMailboxId::new("INBOX")),
+        SyncScope::Mailbox(RemoteMailboxId::new("account")),
+        SyncScope::Mailbox(RemoteMailboxId::new("")),
+        SyncScope::Mailbox(RemoteMailboxId::new("Projects/ประชุม:2026")),
+    ];
+    for scope in scopes {
+        assert_eq!(scope_of(&super::scope(&scope)).unwrap(), scope);
+    }
+    for column in ["", "Account", "mailbox", "folder:INBOX"] {
+        assert!(matches!(scope_of(column), Err(Error::Corrupt(_))), "{column:?}");
+    }
+}
+
+#[test]
+fn flags_no_ore_sets_are_corrupt() {
+    assert_eq!(flags(Flags::SEEN.union(Flags::DRAFT).bits()).unwrap(), Flags::SEEN | Flags::DRAFT);
+    assert!(matches!(flags(1 << 7), Err(Error::Corrupt(_))));
 }

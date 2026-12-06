@@ -1,15 +1,19 @@
 //! Writing the store's changes, each record as it now stands. A record is updated where it is,
 //! never deleted and made again, so what hangs off it (a message's body, a mailbox's filings)
 //! stays; the lists inside a record (a message's addresses, an account's aliases) are written
-//! afresh. An account removed goes with all it held. What search reads of a message follows it: its preview until its body comes, then
-//! its body. A file is written once it comes, and goes with its message or its part. A draft is
-//! written with the message it is filed as, and goes when that is no draft any more. The outbox
-//! is written as [`outbox`](crate::outbox) says.
+//! afresh. An account removed goes with all it held. What search reads of a message follows it:
+//! its preview until its body comes, then its body. A file is written once it comes, and goes
+//! with its message or its part. A draft is written with the message it is filed as, and goes
+//! when that is no draft any more; a server's copy of a message likewise, when the message is
+//! known here alone. How far a scope was read is written with the messages that read brought,
+//! in the same transaction. The outbox is written as [`outbox`](crate::outbox) says.
 
-use ore_core::{AccountRecord, Address, Body, Changes, Draft, Message, MessageId};
+use ore_core::{
+    AccountId, AccountRecord, Address, Body, Changes, Draft, Message, MessageId, Progress, ServerCopy, SyncScope,
+};
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use crate::codec::{Field, Tagged, key, list, micros};
+use crate::codec::{Field, Tagged, key, list, micros, scope};
 use crate::{Error, outbox, search};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
@@ -24,6 +28,7 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
     for record in changes.messages() {
         message(tx, record)?;
         draft(tx, record.id, changes.draft(record.id))?;
+        server_copy(tx, record.id, changes.server_copy(record.id))?;
     }
     for id in changes.removed() {
         let id = key(id.0)?;
@@ -34,6 +39,13 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
         body(tx, id, record)?;
     }
     outbox::save(tx, changes)?;
+    for (account, read, progress) in changes.progress() {
+        self::progress(tx, account, read, progress)?;
+    }
+    for (account, read) in changes.removed_progress() {
+        tx.prepare_cached("DELETE FROM sync_progress WHERE account = ?1 AND scope = ?2")?
+            .execute(params![key(account.0)?, scope(read)])?;
+    }
     for (id, part, data) in changes.files() {
         tx.prepare_cached(
             "INSERT INTO file (message, part, data) VALUES (?1, ?2, ?3)
@@ -82,11 +94,12 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
         tx.prepare_cached("DELETE FROM mailbox WHERE id = ?1")?.execute([gone])?;
     }
     let mut mailbox = tx.prepare_cached(
-        "INSERT INTO mailbox (id, account, role, name, path) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (id) DO UPDATE SET account = ?2, role = ?3, name = ?4, path = ?5",
+        "INSERT INTO mailbox (id, account, role, name, path, remote) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (id) DO UPDATE SET account = ?2, role = ?3, name = ?4, path = ?5, remote = ?6",
     )?;
     for m in &record.mailboxes {
-        mailbox.execute(params![key(m.id.0)?, id, m.role.tag(), m.name, list(&m.path)])?;
+        let remote = m.remote.as_ref().map(|remote| remote.as_str());
+        mailbox.execute(params![key(m.id.0)?, id, m.role.tag(), m.name, list(&m.path), remote])?;
     }
     Ok(())
 }
@@ -200,6 +213,41 @@ fn draft(tx: &Transaction<'_>, message: MessageId, draft: Option<&Draft>) -> Res
         list(&draft.references),
         draft.signature.as_ref().map(|signature| signature.block.as_str()),
         draft.signature.as_ref().map(|signature| key(signature.after as u64)).transpose()?,
+    ])?;
+    Ok(())
+}
+
+/// `message`'s copy on its server as it now stands, or none when it is known here alone.
+fn server_copy(tx: &Transaction<'_>, message: MessageId, copy: Option<&ServerCopy>) -> Result<(), Error> {
+    let id = key(message.0)?;
+    let Some(copy) = copy else {
+        tx.prepare_cached("DELETE FROM server_copy WHERE message = ?1")?.execute([id])?;
+        return Ok(());
+    };
+    tx.prepare_cached(
+        "INSERT INTO server_copy (message, name, flags) VALUES (?1, ?2, ?3)
+         ON CONFLICT (message) DO UPDATE SET name = ?2, flags = ?3",
+    )?
+    .execute(params![id, copy.reference.as_str(), copy.flags.bits()])?;
+    tx.prepare_cached("DELETE FROM server_filed WHERE message = ?1")?.execute([id])?;
+    let mut filed = tx.prepare_cached("INSERT INTO server_filed (message, mailbox) VALUES (?1, ?2)")?;
+    for mailbox in &copy.mailboxes {
+        filed.execute([id, key(mailbox.0)?])?;
+    }
+    Ok(())
+}
+
+/// How far `account`'s scope `read` has now been read.
+fn progress(tx: &Transaction<'_>, account: AccountId, read: &SyncScope, progress: &Progress) -> Result<(), Error> {
+    tx.prepare_cached(
+        "INSERT INTO sync_progress (account, scope, cursor, reached_end) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (account, scope) DO UPDATE SET cursor = ?3, reached_end = ?4",
+    )?
+    .execute(params![
+        key(account.0)?,
+        scope(read),
+        progress.cursor.as_ref().map(|cursor| cursor.as_str()),
+        progress.reached_end,
     ])?;
     Ok(())
 }

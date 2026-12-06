@@ -204,9 +204,8 @@ fn the_outbox_is_saved_and_a_try_cut_short_waits_for_the_person() {
     let held = store.queue(held_draft, stamp(), at(50)).unwrap();
     let saved = Saved {
         accounts: store.accounts().iter().map(|a| (a.clone(), store.mailboxes_of(a.id).cloned().collect())).collect(),
-        messages: Vec::new(),
-        drafts: Vec::new(),
         outbox: store.outbox().cloned().collect(),
+        ..Saved::default()
     };
 
     let mut restored = MailStore::restore(saved.clone()).unwrap();

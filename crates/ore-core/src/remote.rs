@@ -1,0 +1,205 @@
+//! What Ore knows of each account's server. The server's names for its messages and mailboxes,
+//! and the bookmark that says how far Ore has read it, belong to the provider and are opaque here:
+//! the store keeps them, compares them and hands them back, and never reads inside. A provider
+//! reports what changed on the server as [`ChangeSet`]s, which the store applies one at a time,
+//! each one whole with its bookmark ([`MailStore::apply_changes`](crate::MailStore::apply_changes)).
+
+use std::collections::HashSet;
+use std::fmt;
+use std::sync::Arc;
+
+use jiff::Timestamp;
+
+use crate::{Address, Attachment, Flags, MailboxId, MailboxRole, MessageId};
+
+macro_rules! name {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(Arc<str>);
+
+        impl $name {
+            pub fn new(name: impl Into<Arc<str>>) -> Self {
+                Self(name.into())
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "{}({:?})", stringify!($name), &*self.0)
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    };
+}
+
+name!(
+    /// A message's name on its server: an IMAP mailbox, UIDVALIDITY and UID, or a Gmail or Graph
+    /// id. One message's alone within its account; a server that renames a message, as an IMAP
+    /// move does, reports it under the new name as another.
+    RemoteRef
+);
+name!(
+    /// A mailbox's name on its server: an IMAP path, a Gmail label id, a Graph folder id.
+    RemoteMailboxId
+);
+name!(
+    /// How far Ore has read a scope, in the provider's own words: handed back with the next
+    /// sync, so the server says only what changed since.
+    SyncCursor
+);
+
+/// What one sync reads: the whole account at once (Gmail's history, the demo server), or one of
+/// its mailboxes (an IMAP folder).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SyncScope {
+    Account,
+    Mailbox(RemoteMailboxId),
+}
+
+/// How far Ore has read one scope.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// The bookmark the last change set left; `None` before the first, when the server is read
+    /// from the newest message down.
+    pub cursor: Option<SyncCursor>,
+    /// Whether reading back in time found the oldest message: there is nothing older to load.
+    pub reached_end: bool,
+}
+
+/// What a provider is given to sync a scope with: how far Ore has read it, and the messages it
+/// holds from there, by which the provider tells what the server no longer has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SyncState {
+    pub progress: Progress,
+    /// The messages the scope holds here: the whole account's, or those the server last said are
+    /// filed in the mailbox.
+    pub known: HashSet<RemoteRef>,
+}
+
+/// A mailbox as its server lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteMailbox {
+    pub id: RemoteMailboxId,
+    pub role: MailboxRole,
+    /// The server's name for it; as [`Mailbox::name`](crate::Mailbox::name).
+    pub name: String,
+    /// Where it sits under its parents; as [`Mailbox::path`](crate::Mailbox::path).
+    pub path: Vec<String>,
+}
+
+impl RemoteMailbox {
+    /// A mailbox at the top: a system mailbox by its role, or a folder of the person's own.
+    pub fn new(id: RemoteMailboxId, role: MailboxRole, name: impl Into<String>) -> Self {
+        let name = name.into();
+        let path = if role == MailboxRole::Custom { vec![name.clone()] } else { Vec::new() };
+        Self { id, role, name, path }
+    }
+
+    /// A folder of the person's own under parents: `["Projects", "2026"]` is named "2026".
+    pub fn nested(id: RemoteMailboxId, path: Vec<String>) -> Self {
+        let name = path.last().cloned().unwrap_or_default();
+        Self { id, role: MailboxRole::Custom, name, path }
+    }
+}
+
+/// A message as its server describes it: everything the list and the reader's header show, in
+/// the server's names. Its body is fetched apart, when it is opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub reference: RemoteRef,
+    /// Where it is filed: one folder or any number of labels. A mailbox whose contents follow
+    /// from the rest (All Mail, Flagged) is left out; the flags say what Flagged holds.
+    pub mailboxes: Vec<RemoteMailboxId>,
+    pub from: Address,
+    pub to: Vec<Address>,
+    pub cc: Vec<Address>,
+    /// Known for mail sent from this account (Sent, Drafts) only.
+    pub bcc: Vec<Address>,
+    pub reply_to: Vec<Address>,
+    pub subject: String,
+    /// The start of the body on one line: the server's snippet, or the start Ore read.
+    pub preview: String,
+    pub received: Timestamp,
+    pub flags: Flags,
+    pub message_id: Option<String>,
+    pub in_reply_to: Option<String>,
+    pub references: Vec<String>,
+    /// The server's own conversation id, when it has one (Gmail's `threadId`).
+    pub thread_hint: Option<String>,
+    pub attachments: Vec<Attachment>,
+}
+
+/// What changed in one scope on the server since its cursor, to be applied whole: the messages
+/// and the cursor past them are kept together or not at all, so a sync cut short starts again
+/// from the last change set kept and never skips one. The store takes the parts in the order they
+/// are listed here, so a message named among `vanished` is gone, whatever else names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeSet {
+    pub scope: SyncScope,
+    /// The scope's names went stale (an IMAP mailbox's UIDVALIDITY changed): every message the
+    /// scope held is forgotten, with how far it was read, before the rest is taken. A provider
+    /// whose names never go stale never sets it.
+    pub reset: bool,
+    /// Messages new to Ore, or changed on the server. One already here keeps its place in Ore
+    /// while only its flags, filing or preview change; one that says something else is another
+    /// message now and takes the old one's place.
+    pub upserts: Vec<Header>,
+    /// Flags changed on the server, for messages already here.
+    pub flags: Vec<(RemoteRef, Flags)>,
+    /// Messages filed elsewhere on the server, each with every mailbox it is in now.
+    pub placements: Vec<(RemoteRef, Vec<RemoteMailboxId>)>,
+    /// Messages the server no longer has.
+    pub vanished: Vec<RemoteRef>,
+    /// Where the next sync of the scope starts; `None` keeps the cursor there is.
+    pub cursor: Option<SyncCursor>,
+    /// Reading back in time found the oldest message. Once found, it stays found until a reset.
+    pub reached_end: bool,
+}
+
+impl ChangeSet {
+    /// A change set for `scope` that changes nothing yet.
+    pub fn new(scope: SyncScope) -> Self {
+        Self {
+            scope,
+            reset: false,
+            upserts: Vec::new(),
+            flags: Vec::new(),
+            placements: Vec::new(),
+            vanished: Vec::new(),
+            cursor: None,
+            reached_end: false,
+        }
+    }
+}
+
+/// A synced message's copy on its server: its name there, and where the server last said it is
+/// filed and how it is flagged. The message itself shows what the person sees, which differs from
+/// this while a change they made is on its way to the server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerCopy {
+    pub reference: RemoteRef,
+    /// Sorted, without repeats, as a message's own mailboxes are.
+    pub mailboxes: Vec<MailboxId>,
+    pub flags: Flags,
+}
+
+/// What applying a change set did that the app acts on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Applied {
+    /// The messages new to Ore, in the order the server gave them: what may be new mail, and
+    /// whose bodies are worth fetching ahead.
+    pub inserted: Vec<MessageId>,
+}
+
+#[cfg(test)]
+mod tests;

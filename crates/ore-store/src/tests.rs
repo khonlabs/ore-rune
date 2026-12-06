@@ -3,9 +3,10 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use ore_core::{
-    Account, AccountEdit, AccountId, Action, Address, Attachment, Body, Changes, Draft, DraftId, InlineImage,
-    MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill,
-    Provider, Saved, Stamp, fixture,
+    Account, AccountEdit, AccountId, Action, Address, Attachment, Body, ChangeSet, Changes, Draft, DraftId, Flags,
+    Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
+    OutgoingAttachment, Prefill, Progress, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Saved, Stamp,
+    SyncCursor, SyncScope, fixture,
 };
 use rusqlite::Connection;
 
@@ -22,6 +23,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE file; ALTER TABLE attachment DROP COLUMN sent_as;",
     "DROP TABLE draft;",
     "DROP TABLE outbox_file; DROP TABLE outbox;",
+    "DROP TABLE sync_progress; DROP TABLE server_filed; DROP TABLE server_copy; ALTER TABLE mailbox DROP COLUMN remote;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -43,6 +45,11 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
         messages: changes.messages().map(|m| (m.id, NewMessage::from(m.clone()))).collect(),
         drafts: changes.messages().filter_map(|m| Some((m.id, changes.draft(m.id)?.clone()))).collect(),
         outbox: changes.queued().cloned().collect(),
+        servers: changes.messages().filter_map(|m| Some((m.id, changes.server_copy(m.id)?.clone()))).collect(),
+        progress: changes
+            .progress()
+            .map(|(account, scope, progress)| (account, scope.clone(), progress.clone()))
+            .collect(),
     }
 }
 
@@ -497,4 +504,139 @@ fn a_file_from_before_drafts_were_kept_takes_them_once_opened() {
     let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
+}
+
+fn remote(name: &str) -> RemoteMailboxId {
+    RemoteMailboxId::new(name)
+}
+
+/// What HOME's server says of its message `name`, filed in `mailbox`.
+fn header(name: &str, mailbox: &str) -> Header {
+    Header {
+        reference: RemoteRef::new(name),
+        mailboxes: vec![remote(mailbox)],
+        from: Address::new("Ploy", "ploy@example.com"),
+        to: vec![Address::new("", "me1@home.example")],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        reply_to: Vec::new(),
+        subject: format!("Message {name}"),
+        preview: format!("What {name} says"),
+        received: Timestamp::from_second(1_796_428_800).unwrap(),
+        flags: Flags::SEEN,
+        message_id: Some(format!("<{name}@example.com>")),
+        in_reply_to: None,
+        references: Vec::new(),
+        thread_hint: None,
+        attachments: Vec::new(),
+    }
+}
+
+/// One account as its server lists it, a message synced into its Inbox and one into a folder, each
+/// scope read some way, and nothing taken from it yet.
+fn synced() -> MailStore {
+    let mut store = MailStore::new();
+    store.add_account(account(HOME), Vec::new()).unwrap();
+    let listing = vec![
+        RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::nested(remote("Work/Projects"), vec!["Work".to_owned(), "Projects".to_owned()]),
+    ];
+    store.replace_mailboxes(HOME, listing).unwrap();
+    let changes = ChangeSet {
+        upserts: vec![header("1", "INBOX"), header("2", "Work/Projects")],
+        cursor: Some(SyncCursor::new("A")),
+        reached_end: true,
+        ..ChangeSet::new(SyncScope::Account)
+    };
+    store.apply_changes(HOME, changes).unwrap();
+    let folder = ChangeSet { cursor: Some(SyncCursor::new("P")), ..ChangeSet::new(projects_scope()) };
+    store.apply_changes(HOME, folder).unwrap();
+    store
+}
+
+fn projects_scope() -> SyncScope {
+    SyncScope::Mailbox(remote("Work/Projects"))
+}
+
+#[test]
+fn what_a_server_holds_reads_back_as_it_was_saved() {
+    let mut store = synced();
+    let changes = store.take_changes();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&changes).unwrap();
+
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded, saved(&changes));
+    assert_eq!((loaded.servers.len(), loaded.progress.len()), (2, 2));
+    let restored = MailStore::restore(loaded).unwrap();
+    assert_eq!(restored.mailboxes(), store.mailboxes(), "each under the server's name for it");
+    for scope in [SyncScope::Account, projects_scope(), SyncScope::Mailbox(remote("INBOX"))] {
+        assert_eq!(restored.sync_state(HOME, &scope), store.sync_state(HOME, &scope), "{scope:?}");
+    }
+    for name in ["1", "2"] {
+        let id = store.message_named(HOME, &RemoteRef::new(name)).unwrap();
+        assert_eq!(restored.server_copy(id), store.server_copy(id));
+    }
+}
+
+#[test]
+fn what_a_server_no_longer_holds_leaves_nothing_behind() {
+    let mut store = synced();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    let inbox = RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX");
+
+    let vanished = ChangeSet { vanished: vec![RemoteRef::new("1")], ..ChangeSet::new(SyncScope::Account) };
+    store.apply_changes(HOME, vanished).unwrap();
+    store.replace_mailboxes(HOME, vec![inbox]).unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    let loaded = db.load().unwrap();
+    assert!(loaded.messages.is_empty() && loaded.servers.is_empty(), "the folder took its mail along");
+    let account = Progress { cursor: Some(SyncCursor::new("A")), reached_end: true };
+    assert_eq!(loaded.progress, vec![(HOME, SyncScope::Account, account)], "the folder is read no more");
+    for table in ["server_copy", "server_filed"] {
+        assert_eq!(orphans(&db, table, "message"), 0, "{table}");
+    }
+}
+
+#[test]
+fn a_file_from_before_servers_were_kept_takes_them_once_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = store();
+    let m = add(&mut store, &[INBOX], "Plan");
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 5);
+
+    let mut db = Database::open(&path).unwrap();
+    let loaded = db.load().unwrap();
+    assert!(loaded.accounts[0].1.iter().all(|mailbox| mailbox.remote.is_none()), "known here alone");
+    assert!(loaded.servers.is_empty() && loaded.progress.is_empty());
+    store.replace_mailboxes(HOME, vec![RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX")]).unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    let restored = MailStore::restore(db.load().unwrap()).unwrap();
+    let inbox = restored.mailbox_named(HOME, &remote("INBOX")).unwrap().id;
+    assert_eq!(restored.message(m).unwrap().mailboxes, vec![inbox], "mail known here alone moves along");
+}
+
+#[test]
+fn a_server_record_no_ore_writes_is_refused() {
+    let corruptions = [
+        "UPDATE sync_progress SET scope = 'folder:INBOX' WHERE scope = 'account'",
+        "UPDATE server_copy SET flags = 128",
+        "UPDATE server_copy SET name = (SELECT name FROM server_copy ORDER BY message LIMIT 1)",
+    ];
+    for corruption in corruptions {
+        let mut db = Database::in_memory().unwrap();
+        db.save(&synced().take_changes()).unwrap();
+        db.connection.execute(corruption, []).unwrap();
+        let refused = match db.load() {
+            Err(Error::Corrupt(_)) => true,
+            Ok(saved) => MailStore::restore(saved).is_err(),
+            Err(_) => false,
+        };
+        assert!(refused, "{corruption}");
+    }
 }

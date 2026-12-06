@@ -653,5 +653,10 @@ pub(super) fn saved(changes: &Changes) -> Saved {
         messages: changes.messages().map(|m| (m.id, NewMessage::from(m.clone()))).collect(),
         drafts: changes.messages().filter_map(|m| Some((m.id, changes.draft(m.id)?.clone()))).collect(),
         outbox: changes.queued().cloned().collect(),
+        servers: changes.messages().filter_map(|m| Some((m.id, changes.server_copy(m.id)?.clone()))).collect(),
+        progress: changes
+            .progress()
+            .map(|(account, scope, progress)| (account, scope.clone(), progress.clone()))
+            .collect(),
     }
 }

@@ -16,6 +16,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V3)?),
     |c| Ok(c.execute_batch(V4)?),
     |c| Ok(c.execute_batch(V5)?),
+    |c| Ok(c.execute_batch(V6)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -214,6 +215,41 @@ CREATE TABLE outbox_file (
     data BLOB NOT NULL,
     PRIMARY KEY (message, position)
 ) STRICT;
+";
+
+/// What each account's server holds: its names for its mailboxes and messages, where it files
+/// each message and how it flags it, and how far each scope has been read. A name is the
+/// provider's own, never read here; the store keeps each one a single message's or mailbox's.
+const V6: &str = "
+-- The server's name for each mailbox it listed; NULL for one known here alone.
+ALTER TABLE mailbox ADD COLUMN remote TEXT;
+
+-- Each synced message's copy on its server: its name there, and how the server last said it is
+-- flagged.
+CREATE TABLE server_copy (
+    message INTEGER PRIMARY KEY REFERENCES message (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    flags INTEGER NOT NULL
+) STRICT;
+
+-- The mailboxes the server last said each synced message is filed in.
+CREATE TABLE server_filed (
+    message INTEGER NOT NULL REFERENCES server_copy (message) ON DELETE CASCADE,
+    mailbox INTEGER NOT NULL REFERENCES mailbox (id) ON DELETE CASCADE,
+    PRIMARY KEY (message, mailbox)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX server_filed_mailbox ON server_filed (mailbox);
+
+-- How far each scope of an account's server has been read.
+CREATE TABLE sync_progress (
+    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    -- The whole account, or one of its mailboxes by the server's name for it (codec::scope).
+    scope TEXT NOT NULL,
+    -- The provider's bookmark; NULL before the first.
+    cursor TEXT,
+    reached_end INTEGER NOT NULL,
+    PRIMARY KEY (account, scope)
+) STRICT, WITHOUT ROWID;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

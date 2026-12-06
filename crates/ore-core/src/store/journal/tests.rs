@@ -130,3 +130,36 @@ fn a_drafts_later_record_stands_and_goes_with_it() {
     changes.merge(store.take_changes());
     assert_eq!((changes.draft(id), changes.removed().collect::<Vec<_>>()), (None, vec![id]));
 }
+
+#[test]
+fn a_server_copy_and_how_far_a_scope_was_read_follow_their_later_records() {
+    use crate::store::sync::tests::{HOME, header, inbox, named, store, upserts};
+    use crate::{ChangeSet, RemoteRef, SyncCursor};
+
+    let mut store = store();
+    let first = ChangeSet { cursor: Some(SyncCursor::new("A")), ..upserts(inbox(), vec![header("1", &["INBOX"], 10)]) };
+    store.apply_changes(HOME, first).unwrap();
+    let id = named(&store, HOME, "1");
+    let mut changes = store.take_changes();
+    assert_eq!(changes.server_copy(id).map(|copy| copy.flags), Some(Flags::empty()));
+
+    let later = ChangeSet {
+        flags: vec![(RemoteRef::new("1"), Flags::SEEN)],
+        cursor: Some(SyncCursor::new("B")),
+        ..ChangeSet::new(inbox())
+    };
+    store.apply_changes(HOME, later).unwrap();
+    changes.merge(store.take_changes());
+    assert_eq!(changes.server_copy(id).map(|copy| copy.flags), Some(Flags::SEEN));
+    let cursors: Vec<_> = changes.progress().map(|(_, _, progress)| progress.cursor.clone()).collect();
+    assert_eq!(cursors, vec![Some(SyncCursor::new("B"))]);
+
+    store.apply_changes(HOME, ChangeSet { reset: true, ..ChangeSet::new(inbox()) }).unwrap();
+    changes.merge(store.take_changes());
+    assert_eq!((changes.server_copy(id), changes.removed().collect::<Vec<_>>()), (None, vec![id]));
+    assert_eq!(changes.progress().count(), 0);
+    assert_eq!(
+        changes.removed_progress().map(|(account, scope)| (account, scope.clone())).collect::<Vec<_>>(),
+        vec![(HOME, inbox())]
+    );
+}

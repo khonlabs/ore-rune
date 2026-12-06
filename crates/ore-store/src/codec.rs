@@ -3,7 +3,7 @@
 //! doesn't know is [`Error::Corrupt`], never a guess.
 
 use jiff::Timestamp;
-use ore_core::{MailboxRole, Organization, Provider};
+use ore_core::{Flags, MailboxRole, Organization, Provider, RemoteMailboxId, SyncScope};
 
 use crate::Error;
 
@@ -25,6 +25,37 @@ pub(crate) fn micros(at: Timestamp) -> i64 {
 
 pub(crate) fn timestamp(micros: i64) -> Result<Timestamp, Error> {
     Timestamp::from_microsecond(micros).map_err(|err| Error::Corrupt(format!("a date out of range: {err}")))
+}
+
+/// A message's flags read back, refusing bits no Ore sets.
+pub(crate) fn flags(bits: u8) -> Result<Flags, Error> {
+    let flags = Flags::from_bits(bits);
+    if flags.bits() == bits { Ok(flags) } else { Err(Error::Corrupt(format!("unknown message flags {bits:#b}"))) }
+}
+
+/// What a column holds for the whole account's scope.
+const ACCOUNT_SCOPE: &str = "account";
+/// What a column holding a mailbox's scope starts with, before the server's name for it.
+const MAILBOX_SCOPE: &str = "mailbox:";
+
+/// A scope of a server in one column: the whole account, or one of its mailboxes by the
+/// server's name for it.
+pub(crate) fn scope(scope: &SyncScope) -> String {
+    match scope {
+        SyncScope::Account => ACCOUNT_SCOPE.to_owned(),
+        SyncScope::Mailbox(mailbox) => format!("{MAILBOX_SCOPE}{mailbox}"),
+    }
+}
+
+/// A scope [`scope`] wrote, read back.
+pub(crate) fn scope_of(column: &str) -> Result<SyncScope, Error> {
+    if column == ACCOUNT_SCOPE {
+        return Ok(SyncScope::Account);
+    }
+    match column.strip_prefix(MAILBOX_SCOPE) {
+        Some(mailbox) => Ok(SyncScope::Mailbox(RemoteMailboxId::new(mailbox))),
+        None => Err(Error::Corrupt(format!("an unknown scope “{column}”"))),
+    }
 }
 
 /// A list of texts in one column: each item ends with a line feed, and a backslash or line feed

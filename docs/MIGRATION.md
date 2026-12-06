@@ -100,7 +100,9 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 
 ## M6 — Sync + providers ⬜
 
-- [ ] `MailProvider`/`MailSession` traits, `ChangeSet`, sync cursor
+- [x] Sync model: ชื่อบน server (เมล, mailbox) + cursor ต่อ scope; `ChangeSet` apply ทั้งชุดพร้อม cursor (server ชนะ);
+  รายการ mailbox จาก server (เปลี่ยนชื่อ/role, หาย, เมลที่อยู่ที่นี่ที่เดียวไม่หาย); บน disk (schema V6)
+- [ ] `MailProvider`/`MailSession` traits
 - [ ] Coordinator ต่อ account (state machine บน service thread): refresh, backfill, hints, offline/backoff
 - [ ] Outbox: ส่งครั้งเดียวจริง (exactly-once), undo window, drafts sync, refused actions rollback
 - [ ] Demo provider (in-memory server) สำหรับ dev/test

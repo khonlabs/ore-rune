@@ -81,11 +81,16 @@ impl Index {
 
     /// Forgets `account` and its `mailboxes`, with everything filed in them: the account is gone.
     pub fn forget(&mut self, account: AccountId, mailboxes: &[MailboxId]) {
-        for mailbox in mailboxes {
-            self.filed.remove(mailbox);
-            self.unread.remove(mailbox);
+        for &mailbox in mailboxes {
+            self.forget_mailbox(mailbox);
         }
         self.kept.remove(&account);
+    }
+
+    /// Forgets `mailbox`, with everything filed in it: the mailbox is gone.
+    pub fn forget_mailbox(&mut self, mailbox: MailboxId) {
+        self.filed.remove(&mailbox);
+        self.unread.remove(&mailbox);
     }
 }
 
