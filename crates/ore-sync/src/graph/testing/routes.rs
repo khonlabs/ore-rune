@@ -1,0 +1,379 @@
+//! (Tests only.) What the Outlook in memory answers each request: folders, messages and their
+//! changes, drafts and mail made from RFC 5322 source, files added to messages and upload sessions,
+//! and batches of requests, answered out of order, as Graph answers them. A request carries at
+//! most 4 MiB, and a batch at most 20 requests.
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use ore_core::Timestamp;
+use ore_mime::message::HeaderSummary;
+use ore_net::{Method, Request, Response};
+use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use serde_json::{Value, json};
+
+use super::{File, JSON, Kept, Sent, State, UPLOADS, Upload, listing};
+use crate::graph::api::ROOT;
+
+/// The most bytes a request carries.
+const MOST_REQUEST: usize = 4 * 1024 * 1024;
+/// What an upload session's pieces are a multiple of, all but the last.
+const PIECE: usize = 320 * 1024;
+
+/// What Graph answers a request.
+pub(super) struct Reply {
+    status: u16,
+    body: Vec<u8>,
+}
+
+pub(super) fn ok(json: Value) -> Reply {
+    Reply { status: 200, body: json.to_string().into_bytes() }
+}
+
+fn made(json: Value) -> Reply {
+    Reply { status: 201, body: json.to_string().into_bytes() }
+}
+
+/// Taken in, with nothing to say (`202 Accepted`).
+fn accepted() -> Reply {
+    Reply { status: 202, body: Vec::new() }
+}
+
+fn done() -> Reply {
+    Reply { status: 204, body: Vec::new() }
+}
+
+pub(super) fn refused(status: u16, code: &str, message: &str) -> Reply {
+    Reply { status, body: json!({ "error": { "code": code, "message": message } }).to_string().into_bytes() }
+}
+
+pub(super) fn not_found() -> Reply {
+    refused(404, "ErrorItemNotFound", "The specified object was not found in the store.")
+}
+
+fn respond(reply: Reply) -> Response {
+    Response { status: reply.status, content_type: Some(JSON.to_owned()), body: reply.body }
+}
+
+/// A request's query, its values decoded, in the order written.
+pub(super) struct Query(Vec<(String, String)>);
+
+impl Query {
+    fn parse(query: &str) -> Self {
+        Self(
+            query
+                .split('&')
+                .filter(|pair| !pair.is_empty())
+                .map(|pair| {
+                    let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+                    (decode(name), decode(value))
+                })
+                .collect(),
+        )
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+    }
+
+    pub fn number(&self, name: &str) -> Option<usize> {
+        self.get(name).and_then(|value| value.parse().ok())
+    }
+
+    /// The query written again, `name` set to `value`.
+    pub fn with(&self, name: &str, value: &str) -> String {
+        let pairs = self.0.iter().filter(|(key, _)| key != name).map(|(key, value)| (key.as_str(), value.as_str()));
+        pairs
+            .chain([(name, value)])
+            .map(|(key, value)| format!("{}={}", encode(key), encode(value)))
+            .collect::<Vec<_>>()
+            .join("&")
+    }
+}
+
+fn decode(text: &str) -> String {
+    percent_decode_str(text).decode_utf8_lossy().into_owned()
+}
+
+fn encode(text: &str) -> String {
+    utf8_percent_encode(text, NON_ALPHANUMERIC).to_string()
+}
+
+fn header<'r>(request: &'r Request, name: &str) -> Option<&'r str> {
+    request.headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
+}
+
+pub(super) fn answer(state: &mut State, request: &Request) -> Response {
+    if request.body.len() > MOST_REQUEST {
+        return respond(refused(413, "RequestEntityTooLarge", "The request is larger than Graph takes."));
+    }
+    let path = request.url.strip_prefix(ROOT).unwrap_or(&request.url);
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    if path == "/$batch" {
+        return respond(batch(state, &request.body));
+    }
+    let query = Query::parse(query);
+    let page = header(request, "Prefer")
+        .and_then(|prefer| prefer.split(',').find_map(|part| part.trim().strip_prefix("odata.maxpagesize=")))
+        .and_then(|size| size.parse().ok());
+    respond(route(state, request, path, &query, page))
+}
+
+fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: Option<usize>) -> Reply {
+    let segments: Vec<String> = path.trim_start_matches('/').split('/').map(decode).collect();
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
+    let body = &request.body;
+    match (request.method, segments.as_slice()) {
+        (Method::Get, ["me", "mailFolders"]) => children(state, "f-msgfolderroot"),
+        (Method::Get, ["me", "mailFolders", folder]) => match state.folder_id(folder) {
+            Some(id) => ok(state.describe_folder(state.folders.iter().find(|folder| folder.id == id).unwrap())),
+            None => not_found(),
+        },
+        (Method::Get, ["me", "mailFolders", folder, "childFolders"]) => match state.folder_id(folder) {
+            Some(id) => children(state, &id),
+            None => not_found(),
+        },
+        (Method::Get, ["me", "mailFolders", folder, "messages"]) => listing::list(state, Some(folder), path, query),
+        (Method::Get, ["me", "mailFolders", folder, "messages", "delta"]) => listing::delta(state, folder, query, page),
+        (Method::Post, ["me", "mailFolders", folder, "messages"]) => {
+            make(state, folder, header(request, "Content-Type"), body)
+        }
+        (Method::Get, ["me", "messages"]) => listing::list(state, None, path, query),
+        (Method::Get, ["me", "messages", id]) => state.describe(id).map_or_else(not_found, ok),
+        (Method::Get, ["me", "messages", id, "$value"]) => match state.messages.get(*id) {
+            Some(kept) => Reply { status: 200, body: kept.source.clone() },
+            None => not_found(),
+        },
+        (Method::Patch, ["me", "messages", id]) => flag(state, id, body),
+        (Method::Delete, ["me", "messages", id]) | (Method::Post, ["me", "messages", id, "permanentDelete"]) => {
+            if state.delete(id) { done() } else { not_found() }
+        }
+        (Method::Post, ["me", "messages", id, "move"]) => move_to(state, id, body),
+        (Method::Post, ["me", "messages", id, "send"]) => send_draft(state, id),
+        (Method::Post, ["me", "messages", id, "attachments"]) => attach(state, id, body),
+        (Method::Post, ["me", "messages", id, "attachments", "createUploadSession"]) => open_upload(state, id, body),
+        (Method::Post, ["me", "sendMail"]) => send_mail(state, header(request, "Content-Type"), body),
+        _ => refused(400, "BadRequest", "Unsupported segment type."),
+    }
+}
+
+/// The folders in `parent`, all on one page.
+fn children(state: &State, parent: &str) -> Reply {
+    let folders: Vec<Value> = state
+        .folders
+        .iter()
+        .filter(|folder| folder.parent.as_deref() == Some(parent))
+        .map(|folder| state.describe_folder(folder))
+        .collect();
+    ok(json!({ "value": folders }))
+}
+
+/// `body` as JSON, or the refusal of a body that isn't.
+fn json_of(body: &[u8]) -> Result<Value, Reply> {
+    serde_json::from_slice(body).map_err(|_| refused(400, "BadRequest", "Unable to read JSON request payload."))
+}
+
+/// RFC 5322 source sent base64-encoded as `text/plain`, as Graph takes MIME.
+fn mime(content_type: Option<&str>, body: &[u8]) -> Result<Vec<u8>, Reply> {
+    if content_type != Some("text/plain") {
+        return Err(refused(415, "UnsupportedMediaType", "MIME content is sent as text/plain."));
+    }
+    STANDARD.decode(body).map_err(|_| refused(400, "ErrorMimeContentInvalidBase64String", "Invalid base64 string."))
+}
+
+/// When a message made from `source` came: the date it says.
+fn dated(source: &[u8]) -> Timestamp {
+    HeaderSummary::of_message(source).date.unwrap_or(Timestamp::UNIX_EPOCH)
+}
+
+fn make(state: &mut State, folder: &str, content_type: Option<&str>, body: &[u8]) -> Reply {
+    let source = match mime(content_type, body) {
+        Ok(source) => source,
+        Err(refusal) => return refusal,
+    };
+    let Some(folder) = state.folder_id(folder) else { return not_found() };
+    let received = dated(&source);
+    let kept = Kept { folder, source, received, read: true, flagged: false, draft: true, files: Vec::new() };
+    let id = state.add(kept);
+    made(state.describe(&id).unwrap())
+}
+
+fn flag(state: &mut State, id: &str, body: &[u8]) -> Reply {
+    let asked = match json_of(body) {
+        Ok(asked) => asked,
+        Err(refusal) => return refusal,
+    };
+    let read = asked["isRead"].as_bool();
+    let flagged = asked["flag"]["flagStatus"].as_str().map(|status| status == "flagged");
+    let changed = state.change(id, |kept| {
+        kept.read = read.unwrap_or(kept.read);
+        kept.flagged = flagged.unwrap_or(kept.flagged);
+    });
+    if changed { ok(state.describe(id).unwrap()) } else { not_found() }
+}
+
+fn move_to(state: &mut State, id: &str, body: &[u8]) -> Reply {
+    let asked = match json_of(body) {
+        Ok(asked) => asked,
+        Err(refusal) => return refusal,
+    };
+    let Some(folder) = asked["destinationId"].as_str().and_then(|folder| state.folder_id(folder)) else {
+        return refused(400, "ErrorInvalidIdMalformed", "Id is malformed.");
+    };
+    if state.change(id, |kept| kept.folder = folder) { made(state.describe(id).unwrap()) } else { not_found() }
+}
+
+/// Sends the draft `id`, the files added to it with it, and files it in Sent Items.
+fn send_draft(state: &mut State, id: &str) -> Reply {
+    let Some(kept) = state.messages.get(id) else { return not_found() };
+    if !kept.draft {
+        return refused(400, "ErrorInvalidRequest", "Only drafts can be sent.");
+    }
+    state.sent.push(Sent { source: kept.source.clone(), files: kept.files.clone() });
+    state.change(id, |kept| {
+        kept.folder = "f-sentitems".to_owned();
+        kept.draft = false;
+    });
+    accepted()
+}
+
+/// Sends the message whose source `body` carries, and files a copy in Sent Items.
+fn send_mail(state: &mut State, content_type: Option<&str>, body: &[u8]) -> Reply {
+    let source = match mime(content_type, body) {
+        Ok(source) => source,
+        Err(refusal) => return refusal,
+    };
+    state.sent.push(Sent { source: source.clone(), files: Vec::new() });
+    let received = dated(&source);
+    let kept = Kept {
+        folder: "f-sentitems".to_owned(),
+        source,
+        received,
+        read: true,
+        flagged: false,
+        draft: false,
+        files: Vec::new(),
+    };
+    state.add(kept);
+    accepted()
+}
+
+fn attach(state: &mut State, id: &str, body: &[u8]) -> Reply {
+    let asked = match json_of(body) {
+        Ok(asked) => asked,
+        Err(refusal) => return refusal,
+    };
+    if asked["@odata.type"] != "#microsoft.graph.fileAttachment" {
+        return refused(400, "ErrorInvalidRequest", "Only file attachments are taken.");
+    }
+    let Some(data) = asked["contentBytes"].as_str().and_then(|bytes| STANDARD.decode(bytes).ok()) else {
+        return refused(400, "ErrorInvalidRequest", "No content bytes.");
+    };
+    let file = File {
+        name: asked["name"].as_str().unwrap_or_default().to_owned(),
+        content_type: asked["contentType"].as_str().unwrap_or_default().to_owned(),
+        data,
+    };
+    let name = file.name.clone();
+    if state.change(id, |kept| kept.files.push(file)) { made(json!({ "id": "a1", "name": name })) } else { not_found() }
+}
+
+fn open_upload(state: &mut State, id: &str, body: &[u8]) -> Reply {
+    let asked = match json_of(body) {
+        Ok(asked) => asked,
+        Err(refusal) => return refusal,
+    };
+    let item = &asked["AttachmentItem"];
+    if !state.messages.contains_key(id) {
+        return not_found();
+    }
+    if item["attachmentType"] != "file" {
+        return refused(400, "ErrorInvalidRequest", "Only files are uploaded.");
+    }
+    let upload = Upload {
+        message: id.to_owned(),
+        name: item["name"].as_str().unwrap_or_default().to_owned(),
+        content_type: item["contentType"].as_str().unwrap_or_default().to_owned(),
+        size: item["size"].as_u64().unwrap_or_default() as usize,
+        data: Vec::new(),
+    };
+    let session = state.name("u");
+    state.uploads.insert(session.clone(), upload);
+    made(json!({ "uploadUrl": format!("{UPLOADS}{session}?authtoken=t"), "nextExpectedRanges": ["0-"] }))
+}
+
+/// What an upload session answers a piece of its file. A piece that carries the account's token
+/// is turned down, as Outlook turns it down.
+pub(super) fn upload(state: &mut State, request: &Request, authorized: bool) -> Response {
+    if authorized {
+        return respond(refused(401, "InvalidAuthenticationToken", "Upload sessions carry their own token."));
+    }
+    let session = request.url.strip_prefix(UPLOADS).and_then(|rest| rest.split('?').next()).unwrap_or_default();
+    let range = header(request, "Content-Range").and_then(|range| range.strip_prefix("bytes ")).and_then(|range| {
+        let (span, size) = range.split_once('/')?;
+        let (first, last) = span.split_once('-')?;
+        Some((first.parse::<usize>().ok()?, last.parse::<usize>().ok()?, size.parse::<usize>().ok()?))
+    });
+    let Some(upload) = state.uploads.get_mut(session) else { return respond(not_found()) };
+    let fits = range.is_some_and(|(first, last, size)| {
+        let piece = request.body.len();
+        first == upload.data.len()
+            && last + 1 - first == piece
+            && size == upload.size
+            && piece <= MOST_REQUEST
+            && (piece.is_multiple_of(PIECE) || last + 1 == size)
+    });
+    if request.method != Method::Put || !fits {
+        return respond(refused(400, "InvalidRange", "The range doesn't follow on."));
+    }
+    upload.data.extend_from_slice(&request.body);
+    if upload.data.len() < upload.size {
+        return respond(ok(json!({ "nextExpectedRanges": [format!("{}-", upload.data.len())] })));
+    }
+    let upload = state.uploads.remove(session).unwrap();
+    let file = File { name: upload.name, content_type: upload.content_type, data: upload.data };
+    state.change(&upload.message, |kept| kept.files.push(file));
+    respond(made(json!({})))
+}
+
+/// The answers to a batch's requests, in reverse order, as Graph answers in whatever order it got
+/// to them; each of the first it is told to be busy for turned away.
+fn batch(state: &mut State, body: &[u8]) -> Reply {
+    let asked = match json_of(body) {
+        Ok(asked) => asked,
+        Err(refusal) => return refusal,
+    };
+    let requests = asked["requests"].as_array().cloned().unwrap_or_default();
+    if requests.len() > 20 {
+        return refused(400, "BadRequest", "A batch holds at most 20 requests.");
+    }
+    let mut responses = Vec::new();
+    for item in requests {
+        let id = item["id"].clone();
+        if state.busy > 0 {
+            state.busy -= 1;
+            let busy = json!({ "error": { "code": "ApplicationThrottled", "message": "Too many requests." } });
+            responses.push(json!({ "id": id, "status": 429, "body": busy }));
+            continue;
+        }
+        let method = match item["method"].as_str() {
+            Some("GET") => Method::Get,
+            Some("POST") => Method::Post,
+            Some("PATCH") => Method::Patch,
+            Some("PUT") => Method::Put,
+            Some("DELETE") => Method::Delete,
+            _ => return refused(400, "BadRequest", "Unknown method."),
+        };
+        let mut request = Request::new(method, format!("{ROOT}{}", item["url"].as_str().unwrap_or_default()));
+        if let Some(body) = item.get("body") {
+            request = request.body("application/json", body.to_string());
+        }
+        let answer = answer(state, &request);
+        let mut response = json!({ "id": id, "status": answer.status, "headers": { "Content-Type": JSON } });
+        if let Ok(body) = serde_json::from_slice::<Value>(&answer.body) {
+            response["body"] = body;
+        }
+        responses.push(response);
+    }
+    responses.reverse();
+    ok(json!({ "responses": responses }))
+}

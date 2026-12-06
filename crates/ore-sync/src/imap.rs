@@ -36,6 +36,7 @@ pub use link::Dial;
 use link::Link;
 pub use watch::ImapWatch;
 
+use crate::session::mailbox_scopes;
 use crate::smtp::{self, Submission};
 use crate::{SendError, Session, Transport};
 
@@ -58,7 +59,7 @@ impl<D: Dial> Session for ImapSession<D> {
     }
 
     fn scopes(&self, mailboxes: &[RemoteMailbox]) -> Vec<SyncScope> {
-        folders::scopes(mailboxes)
+        mailbox_scopes(mailboxes)
     }
 
     fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {

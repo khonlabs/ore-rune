@@ -3,9 +3,21 @@
 //! store's terms: the server's names for its mailboxes and messages, and change sets.
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, SearchHits, SearchPage, SenderAlias, ServerError,
-    ServerSearch, SyncScope, SyncState,
+    Call, ChangeSet, DraftSave, MailboxRole, RemoteMailbox, RemoteRef, SearchHits, SearchPage, SenderAlias,
+    ServerError, ServerSearch, SyncScope, SyncState,
 };
+
+/// The order a server's mailboxes are read in, where each is read by itself: what the person looks
+/// at first, first.
+const READ_ORDER: [MailboxRole; 7] = [
+    MailboxRole::Inbox,
+    MailboxRole::Sent,
+    MailboxRole::Drafts,
+    MailboxRole::Archive,
+    MailboxRole::Custom,
+    MailboxRole::Junk,
+    MailboxRole::Trash,
+];
 
 /// A connection to one account's server, which the account's worker holds. Each call blocks until
 /// the server answers or gives up, so a session is only ever used on its worker, one call at a
@@ -71,3 +83,17 @@ pub trait Session: Send {
     /// refused.
     fn search(&mut self, search: &ServerSearch, found: &mut dyn FnMut(SearchHits)) -> Result<SearchPage, ServerError>;
 }
+
+/// The scopes of a server whose `mailboxes` are each read by itself, in [`READ_ORDER`]: one each,
+/// but for those whose contents follow from the rest (All Mail, Flagged), which hold copies of what
+/// the others hold.
+pub(crate) fn mailbox_scopes(mailboxes: &[RemoteMailbox]) -> Vec<SyncScope> {
+    READ_ORDER
+        .iter()
+        .flat_map(|&role| mailboxes.iter().filter(move |mailbox| mailbox.role == role))
+        .map(|mailbox| SyncScope::Mailbox(mailbox.id.clone()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

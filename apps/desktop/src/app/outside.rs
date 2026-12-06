@@ -37,17 +37,17 @@ pub(crate) struct Outside {
 }
 
 impl Outside {
-    /// The person's own preferences, their accounts' servers, Google's API among them, through
-    /// `web`, their system's credential store, where Ore keeps what signs its accounts in under its
-    /// app id, the servers of accounts being added, over the network, and the services' pages in
-    /// the person's browser, logos from `web`, and the system's notifications. None is reached
-    /// before it is needed.
+    /// The person's own preferences, their accounts' servers, Google's and Microsoft's APIs among
+    /// them, through `web`, their system's credential store, where Ore keeps what signs its
+    /// accounts in under its app id, the servers of accounts being added, over the network, and the
+    /// services' pages in the person's browser, logos from `web`, and the system's notifications.
+    /// None is reached before it is needed.
     pub(crate) fn own(web: Arc<Web>, folders: Option<Folders>) -> Self {
         let keychain: Arc<dyn Keychain> = Arc::new(SystemKeychain::new(format!("{APP_ID}.accounts")));
         let clients = Clients::configured();
         Self {
             prefs: Prefs::open(APP_ID),
-            servers: Box::new(Providers::reaching(keychain.clone(), clients.google.clone(), web.clone())),
+            servers: Box::new(Providers::reaching(keychain.clone(), clients.clone(), web.clone())),
             keychain,
             sign_in: Arc::new(Network),
             on_web: Arc::new(Browser::new(clients, web.clone())),

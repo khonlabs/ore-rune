@@ -164,7 +164,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   client id เป็น configuration (`ORE_MICROSOFT_CLIENT_ID`) ไม่มี → ไม่ offer Outlook. app registration ใน Microsoft Entra:
   public client (ไม่มี secret), account ทุกชนิด (authority `common`), redirect URI `http://127.0.0.1` ใต้ Mobile and desktop
   applications (ตรงกับ host ที่ Ore ฟัง; Microsoft ไม่ดู port ของ loopback ที่ Ore เปิดตอน sign in), delegated permission `User.Read`,
-  `Mail.ReadWrite`, `Mail.Send`, `offline_access` — account ที่เพิ่มแล้วยังอยู่ที่นี่อย่างเดียวจนถึง Microsoft Graph ด้านล่าง
+  `Mail.ReadWrite`, `Mail.Send`, `offline_access`
 - [x] Gmail REST (history sync, labels, send-as aliases)
   - [x] session และ transport ของ Gmail (`ore_sync::gmail`, test กับ Gmail ใน memory): ทุก request มี access token (401 →
     แลกใหม่แล้วขออีกครั้ง), request หลายฉบับรวมเป็น batch ทีละ 20 (ฉบับที่ถูกจำกัดอัตราหรือล้มชั่วคราวขอเดี่ยวอีกครั้ง);
@@ -189,7 +189,19 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     sync, ที่นี่มากับ list ของ sync (request เล็กเดียว) จึงตามทันที่เปลี่ยนใน Gmail เร็วกว่าและไม่มีตัวจับเวลาแยก
 - [x] เมลจาก server ที่อธิบาย MIME tree ไม่ได้ (Microsoft Graph): แถวรู้แค่ว่ามีไฟล์ (`Attachments::Unlisted`), เปิดอ่านแล้ว
   list ไฟล์จากเมลทั้งฉบับและเก็บไว้ (V12); ดึงล่วงหน้าข้ามเมลที่มีไฟล์ไม่รู้ขนาด
-- [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)
+- [x] Microsoft Graph (`ore_sync::graph`, test กับ Outlook ใน memory): ทุก request มี access token และขอ id ที่ไม่เปลี่ยนเมื่อเมล
+  ย้าย, request หลายฉบับรวมเป็น JSON batch ทีละ 20 (ฉบับที่ Outlook ปัดไปก่อนขอใน batch ถัดไป); folder = mailbox (role จาก
+  well-known name, Outbox และ Sync Issues ไม่นับ); อ่านทีละ folder: ครั้งแรก list 200 ฉบับใหม่สุดทีละ 50 แล้วอ่าน delta ของ folder
+  เป็นรอบ (เมลมา, flag เปลี่ยน, ย้าย, หาย; draft อ่านใหม่ทั้งฉบับ), หลังรอบแรก sweep หาเมลที่ออกจาก folder ไปโดยไม่เห็น, รอบที่
+  Graph ลืมแล้ว → เริ่มรอบแรกใหม่โดยไม่ลืมอะไร; เมลเก่าทีละ 50; flag แล้วย้ายทีละ batch, ลบถาวรด้วย `permanentDelete`; draft
+  สร้างจาก source แทนสำเนาเดิม; ส่งจาก source พร้อม Bcc, Outlook เก็บใน Sent เอง; ข้อความใหญ่เกิน request เดียว (3 MB) → draft
+  ที่ไม่มีไฟล์ + ไฟล์ทีละไฟล์ (ใหญ่ → upload session ทีละ 3.75 MiB) แล้วส่ง draft นั้น, ไฟล์ไปไม่ครบ → ลบ draft แล้วลองทั้งฉบับ
+  ใหม่ภายหลัง (ก่อนลองลบ draft ที่ครั้งก่อนทิ้งไว้ตาม Message-ID); ค้นด้วย KQL (`$search`) ทั้ง account หรือทีละ folder, อ่าน/flag
+  และวันที่ถึงวินาทีตรวจที่ hit (KQL ทำไม่ได้), เมลใหม่ที่ไม่มีที่นี่ปล่อยให้ sync; app ไปถึง account Outlook แบบ Gmail (access
+  token ชุดเดียวต่อ account; copy ที่ไม่ได้เป็น client ของ Microsoft เก็บ account ไว้ที่นี่อย่างเดียว) — ต่างจากเดิม: Swift ถาม
+  จำนวนเมลของ Inbox ทุก 45 s, ที่นี่ถามทุก folder ที่แสดงใน batch เดียว (ทีละ 20) จึงรู้ทันทีเมื่อเมลถูกอ่าน ย้าย หรือมาใน folder
+  อื่นจากเครื่องอื่น; แยกไฟล์จาก source ที่สร้างแล้ว (`detach_files`) แทนการสร้างข้อความสองแบบ transport จึงรับแค่ข้อความที่สร้าง
+  แล้วเหมือน provider อื่น
 - [x] Load Older: อ่านครั้งแรกได้แค่เมลใหม่สุด (IMAP 200, demo 12) ที่เก่ากว่ามาทีละ batch (IMAP 50) เมื่อ list เลื่อนใกล้ท้าย
   (ล่วงหน้า 25 แถว) หรือ list ว่าง; แถวท้ายแสดง spinner ระหว่างอ่าน, ล้ม → เหตุผล + Try Again (จบการหยุดพักก่อนแบบ Get Mail),
   ลืมความล้มเมื่อเปลี่ยน scope; เมลที่อ่านย้อนไม่ "มาถึง" (ไม่ notify) ไม่ดึง body ล่วงหน้า; ระหว่าง pass อ่านย้อนก่อน scope อื่น,

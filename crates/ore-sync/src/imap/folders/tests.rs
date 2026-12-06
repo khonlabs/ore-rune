@@ -122,28 +122,3 @@ fn mailboxes_that_hold_no_mail_are_left_out() {
 fn a_list_without_the_inbox_is_garbled() {
     assert!(matches!(mailboxes(vec![item(&["\\Sent"], "Sent")]), Err(ServerError::Garbled(_))));
 }
-
-#[test]
-fn mailboxes_are_read_inbox_first_and_copies_of_the_rest_never() {
-    let listed = mailboxes(vec![
-        item(&["\\Trash"], "Trash"),
-        item(&[], "Receipts"),
-        item(&["\\Junk"], "Junk"),
-        item(&["\\All"], "All Mail"),
-        item(&["\\Flagged"], "Flagged"),
-        item(&["\\Drafts"], "Drafts"),
-        item(&[], "INBOX"),
-        item(&["\\Archive"], "Archive"),
-        item(&["\\Sent"], "Sent"),
-        item(&[], "Notes"),
-    ])
-    .unwrap();
-    let order: Vec<_> = scopes(&listed)
-        .into_iter()
-        .map(|scope| match scope {
-            SyncScope::Mailbox(id) => id.as_str().to_owned(),
-            SyncScope::Account => "account".to_owned(),
-        })
-        .collect();
-    assert_eq!(order, ["INBOX", "Sent", "Drafts", "Archive", "Receipts", "Notes", "Junk", "Trash"]);
-}

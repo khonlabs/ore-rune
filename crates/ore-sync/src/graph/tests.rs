@@ -1,10 +1,12 @@
 use std::sync::Mutex;
 
-use ore_core::{Secret, ServerError};
+use ore_core::{MailboxRole, RemoteMailboxId, Secret, ServerError, SyncScope, SyncState};
 use ore_net::{FetchError, Http, Request, Response};
 use ore_oauth::Identity;
 
+use super::testing::{Graph, account, at, message, note};
 use super::{client, who};
+use crate::{Session, Transport};
 
 /// Graph answering `/me` with `status` and `body`, keeping what it was asked.
 struct Me {
@@ -63,4 +65,51 @@ fn an_account_with_no_mail_address_is_its_sign_in_name() {
 fn a_token_graph_turns_down_asks_the_person_to_sign_in_again() {
     let graph = Me::answering(401, r#"{"error":{"code":"InvalidAuthenticationToken","message":"Expired."}}"#);
     assert!(matches!(who(&graph, &Secret::new("eyJ0")), Err(ServerError::SignInRefused(_))));
+}
+
+#[test]
+fn an_account_is_read_a_folder_at_a_time_the_inbox_first() {
+    let graph = Graph::new();
+    graph.folder("f-paid", "Paid", "f-inbox");
+    let mut session = account(&graph).session();
+
+    let mailboxes = session.mailboxes().unwrap();
+    let scopes = session.scopes(&mailboxes);
+
+    assert_eq!(scopes[0], SyncScope::Mailbox(RemoteMailboxId::new("f-inbox")));
+    assert_eq!(scopes.len(), mailboxes.len());
+    assert!(mailboxes.iter().any(|mailbox| mailbox.role == MailboxRole::Sent));
+    let whole = session.sync(&SyncScope::Account, &SyncState::default());
+    assert!(matches!(whole, Err(ServerError::Refused(_))), "{whole:?}");
+}
+
+#[test]
+fn a_session_lists_the_folders_once_for_all_it_reads() {
+    let graph = Graph::new();
+    let id = graph.put(&message("ploy@example.com", "Hi", "hi@x"), "f-inbox", at(1_796_600_000));
+    let mut session = account(&graph).session();
+    let inbox = SyncScope::Mailbox(RemoteMailboxId::new("f-inbox"));
+
+    // The first level of folders is listed in a batch, with the folders Graph names.
+    let listing = |request: &Request| String::from_utf8_lossy(&request.body).contains("/me/mailFolders?");
+    let listings = || graph.asked().iter().filter(|request| listing(request)).count();
+
+    let read = session.sync(&inbox, &SyncState::default()).unwrap();
+    let listed = listings();
+    session.sync(&inbox, &SyncState::default()).unwrap();
+
+    assert_eq!(read.upserts[0].reference.as_str(), id);
+    assert_eq!((listed, listings()), (1, 1));
+}
+
+#[test]
+fn mail_outlook_sent_is_in_sent_already() {
+    let graph = Graph::new();
+    let mut transport = account(&graph).transport();
+    let built = note(Vec::new());
+
+    transport.send(&built).unwrap();
+    transport.file_sent(&built, &RemoteMailboxId::new("f-sentitems")).unwrap();
+
+    assert_eq!(graph.ids_in("f-sentitems").len(), 1, "filed once, by Outlook");
 }

@@ -136,7 +136,8 @@ ore-rune/
 │   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `gmail` (client ของ Ore ที่
 │   │                       Google: endpoint + scope; `GmailAccount` → `GmailSession` + `GmailTransport` +
 │   │                       `GmailWatch` ผ่าน Gmail API), `graph` (client ของ Ore ที่ Microsoft: endpoint + scope,
-│   │                       `who` = ใครที่ sign in ตาม Microsoft Graph)
+│   │                       `who` = ใครที่ sign in ตาม Microsoft Graph; `GraphAccount` → `GraphSession` +
+│   │                       `GraphTransport` + `GraphWatch` ผ่าน Microsoft Graph)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
 │                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`)
 └── scripts/arch-check.sh   guardrails
@@ -525,14 +526,60 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - `testing::Gmail` (test เท่านั้น) — Gmail ใน memory หลัง `Http`: label, เมล (source, label, thread, เวลา), history, draft,
     batch, คำค้น (`finding`), send-as (`send_as`), token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `relabel`, `delete`,
     `forget_history`), `fail_with`, `cut_off`, `cut_off_uploads` (ตัดเฉพาะ upload); `note(from)` = เมลที่ส่งได้จาก address นั้น
+- **`graph::GraphSession`** — account บน Outlook.com / Microsoft 365 ผ่าน Microsoft Graph (`GraphAccount::new(http, tokens)` →
+  `session()` + `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน): ทุก request มี bearer token และขอ id ที่ไม่เปลี่ยนเมื่อ
+  เมลย้าย (`Prefer: IdType="ImmutableId"`), 401 → แลก token ใหม่แล้วขออีกครั้ง (`api`); request หลายฉบับเป็น JSON batch
+  (`$batch`) ทีละ 20 จับคู่คำตอบด้วย id, ฉบับที่ Outlook ปัดไปก่อน (429 ใน batch) ขอใน batch ถัดไปตราบที่แต่ละ batch ได้งาน
+  อย่างน้อยหนึ่งฉบับ (`batch`); 404 = ไม่มี, 401 และ 403 ที่ปฏิเสธสิทธิ์ (request เดี่ยว) → `SignInRefused`, mailbox ที่ Graph
+  ไปไม่ถึง → `Refused`, 413 → `Refused` (ใหญ่เกิน), 429 → `RateLimited`, 5xx → `Unavailable`, ที่เหลือ → `Refused` ด้วยข้อความ
+  ของ Microsoft; request ที่สร้างของ (ส่ง, draft, ไฟล์) แล้วไม่มีคำตอบ → `Uncertain` (`Api::create`)
+  - folder (`folders`) — แต่ละ folder เป็น mailbox ตาม id: role จาก well-known name (inbox, sentitems, drafts, deleteditems,
+    junkemail, archive) ที่ขอใน batch เดียวกับ folder ชั้นแรก, ชั้นถัดไปขอจากทุก folder ที่มีลูกทีละชั้น; Outbox และ Sync Issues
+    กับที่อยู่ใต้มันไม่นับ; เมลใน folder ที่ไม่ได้ list ไม่ใช่เมลที่ Ore แสดง (`Folders::shows`) จนกว่าจะ list ใหม่ (`mailboxes`)
+  - เมล (`messages`) — header จาก field ของ Graph (ผู้ส่ง ผู้รับ subject preview, `isRead`/`flag`/`isDraft` → SEEN/FLAGGED/DRAFT)
+    + Message-ID / In-Reply-To / References จาก MAPI property ที่ขอพร้อมกัน; Graph ไม่บอกโครง MIME บอกแค่ว่ามีไฟล์
+    (`Attachments::Unlisted`) ไฟล์ list เมื่ออ่านทั้งฉบับ
+  - อ่าน (`reading`) — ทีละ folder (`SyncScope::Mailbox`; `Account` → `Refused`), cursor `graph1:` + JSON (`back` = เวลาของฉบับ
+    เก่าสุดที่อ่าน, phase `Listing`/`FirstRound`/`Sweeping`/`Rounds`): ครั้งแรก list ใหม่สุดทีละ 50 จนครบ 200 แล้ว delta รอบแรก
+    (ทุกฉบับใน folder: เอาที่มาระหว่าง list เข้า, ตั้ง flag ของที่มี) ตามด้วย sweep ทีละ 100 หาฉบับที่ออกจาก folder ไปโดยไม่เห็น;
+    จากนั้น delta ทีละรอบ ทีละหน้า (500): ฉบับที่มีอ่าน flag ใหม่ (draft อ่านทั้งฉบับ: Graph แก้ draft ในที่), ฉบับที่ไม่มีและมาใน
+    range ของ folder → list, เก่ากว่า → ปล่อยให้ Load Older, ที่หายจาก folder → หาตาม id: อยู่ folder อื่น (placement) หรือหายไป
+    (`vanished`); รอบที่ Graph ลืมแล้ว (410) → เริ่มรอบแรกใหม่ (id ไม่เคย stale จึงไม่ต้องลืมอะไร); `older` = list ก่อน `back`
+    ทีละ 50; `refetch` ตาม id; `source` = `$value`
+  - เปลี่ยน (`changing`) — flag (`isRead`, `flag`) เป็น PATCH ทีละ batch ก่อน แล้ว `move` ทีละ batch (id เปลี่ยน → คู่ชื่อใหม่);
+    `Refile::To` ต้องมี folder เดียว, label → `Refused`; `DeleteForever` → `permanentDelete`; เมลที่หายข้ามไป, ซ้ำได้ไม่เกินครั้ง
+    เดียว. draft = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag จึง PATCH เฉพาะ
+    เมื่อต่างจากนั้น) แล้วลบสำเนาที่มันแทน; ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม draft id)
+  - `GraphTransport` — ส่ง source พร้อม Bcc ของ envelope (`adding_bcc`) ด้วย `sendMail`, Outlook เก็บใน Sent เอง (`file_sent` ไม่มี
+    อะไรต้องทำ); request หนึ่งรับไม่เกิน `MOST_INLINE` (3 MB, base64 แล้วราว 4 MB): ข้อความที่ใหญ่กว่า → ลบ draft ที่การลองครั้งก่อน
+    ทิ้งไว้ (Message-ID เดียวกันใน Drafts), สร้าง draft จาก source ที่ไม่มีไฟล์ (`ore_mime::builder::detach_files`: byte เท่ากับข้อความ
+    เดียวกันที่สร้างโดยไม่มีไฟล์), เพิ่มไฟล์ทีละไฟล์ (`attaching`: ไม่เกิน 3 MB ใน request เดียว, ใหญ่กว่า → upload session ทีละ
+    3.75 MiB ไป address ของมันโดยไม่มี token ของ account) แล้ว `send` draft นั้น; ไฟล์ไปไม่ครบ → ลบ draft (`TurnedBack`), `send`
+    ไม่มีคำตอบ → `Uncertain`, ไม่มีไฟล์แล้วยังใหญ่เกิน → `Refused` โดยไม่ถาม Outlook
+  - ค้น (`searching`) — `SearchQuery` เป็น KQL ใน `$search` (Outlook เรียงใหม่สุดก่อน ไม่เกิน 1,000 ฉบับ): field เป็น property
+    (`from:`, `subject:`, `attachment:` …), กลุ่ม OR ในวงเล็บ, ที่ไม่เอาต่อท้ายด้วย `NOT` (ไม่เอาอย่างเดียว → `Refused`), ค่าที่มี
+    syntax ของ KQL ใส่ quote (คำในภาษาใดก็ได้ไม่ต้อง); วันที่ขยายข้างละวัน (KQL เป็นวันเต็ม) แล้วตรวจถึงวินาทีที่แต่ละ hit, อ่าน/flag
+    ค้นไม่ได้จึงตรวจที่ hit, query ที่มีแค่สองอย่างนั้น → `$filter` + `$orderby`; AllMail ทั้ง account ไม่รวม Junk/Deleted Items,
+    Anywhere รวม, Mailboxes ทีละ folder เป็น part ของตัวเอง; เมลใน folder ที่ไม่แสดงไม่ใช่ hit; hit ที่ไม่มีที่นี่ใน range ที่ sync
+    อ่าน folder แล้ว (หรือใต้ cursor ที่ session นี้ไม่ได้เขียน) = เมลใหม่ ปล่อยให้ sync; token `graph-search1:` + JSON ของ folder +
+    link ของหน้า + จำนวนที่ครอบไปในหน้านั้น
+  - `GraphWatch` (`watching`) — Graph บอกการเปลี่ยนด้วยการเรียก address (desktop app ไม่มี) จึงถามเอง: ตอนเริ่มและทุก 45 s อ่าน
+    `totalItemCount`/`unreadItemCount` ของทุก folder ที่แสดง (batch ละ 20) → ข่าวของแต่ละ folder ที่ตัวเลขขยับ
+    (`SyncScope::Mailbox`); folder ที่หายทำให้ list folder ใหม่ในการถามครั้งถัดไป; หยุดทันทีด้วย hang-up ของ `Stop` (หยุดก่อนเริ่ม →
+    ไม่ถามอะไร); ถามไม่ได้ → `Failed`
+  - `testing::Graph` (test เท่านั้น) — Outlook ใน memory หลัง `Http`: folder (well-known `f-<name>`), เมล (source, folder, เวลา,
+    อ่าน, flag, draft, ไฟล์), delta (`listing`), KQL (`finding`), batch (ไม่รักษาลำดับ, ปัดเมื่อ `busy`), upload session, `sendMail` /
+    `send`, token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `set_read`, `set_flagged`, `move_to`, `delete`, `remove_folder`,
+    `forget_rounds`), `fail_with`, `fail_at`, `cut_off`, `cut_off_at`, `heal`; `note(files)` = เมลที่ส่งได้
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่
   ต่อจนเมลแรก (`None` = ยังส่งจาก account แบบนั้นไม่ได้); `Providers` ตาม `Account::provider`: demo → `DemoServer` ใน memory
   (อันเดียวกันตั้งแต่ครั้งแรกที่ขอ), iCloud/IMAP → `ImapSession` + `ImapTransport` (`SmtpServer` + `ImapServer`) ที่ sign in ด้วย
-  `Credentials` ของ account จาก keychain ตัวเดียวกับ `Keys` (`Providers::reaching(keychain, google, http)`, จาก
+  `Credentials` ของ account จาก keychain ตัวเดียวกับ `Keys` (`Providers::reaching(keychain, clients, http)`, จาก
   `Outside::own`), Gmail → `GmailAccount` ต่อ account (อันเดียวกันตั้งแต่ครั้งแรกที่ขอ: session ของ worker, ของ download,
   transport และ watch ใช้ `AccessTokens` ชุดเดียว ที่แลกด้วย `RefreshToken` ใน keychain และนาฬิกา `format::now`) เมื่อ copy นี้
-  เป็น client ของ Google (ไม่มี client → `None`), Microsoft → `None`; `Outside::memory` (demo, scene, test) ไปถึงแค่ demo
+  เป็น client ของ Google, Outlook → `GraphAccount` ต่อ account แบบเดียวกันเมื่อเป็น client ของ Microsoft (ไม่มี client → `None`);
+  `Outside::memory` (demo, scene, test) ไปถึงแค่ demo
   (`Providers::default()`); ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
   `Syncing` + worker ของมันเอง บน `rune::task::serve`, account ที่ถูกลบปล่อย channel → worker จบหลัง job ที่ทำอยู่) แล้วรับ `Done`
   เข้า `finished` ส่ง job ถัดไป และ `wake` ตามนาฬิกา; ปลุกหน้าต่างครั้งเดียวที่ `next_wake` ที่เร็วสุด

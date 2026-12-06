@@ -16,10 +16,10 @@ use ore_core::{
 };
 use ore_imap::SearchKey;
 
-use super::folders;
 use super::link::{Choose, Dial, Link};
 use super::names::{Cursor, Name};
 use super::reading::list;
+use crate::session::mailbox_scopes;
 
 /// Where a mailbox's next page starts: its UIDVALIDITY then, and the UID its next hits are below.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,7 +81,7 @@ pub(super) fn search<D: Dial>(
 /// the rest (All Mail, Flagged) never, as sync never reads them.
 fn searched(search: &ServerSearch) -> Vec<RemoteMailboxId> {
     let role = |id: &RemoteMailboxId| search.mailboxes.iter().find(|m| m.id == *id).map(|m| m.role);
-    folders::scopes(&search.mailboxes)
+    mailbox_scopes(&search.mailboxes)
         .into_iter()
         .filter_map(|scope| match scope {
             SyncScope::Mailbox(mailbox) => Some(mailbox),

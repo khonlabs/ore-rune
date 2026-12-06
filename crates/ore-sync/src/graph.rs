@@ -1,11 +1,44 @@
 //! Outlook.com and Microsoft 365, through Microsoft Graph: the client Ore is at Microsoft, which
-//! people sign in to Outlook with, and who signed in.
+//! people sign in to Outlook with, who signed in, and the session, transport and watch of an
+//! account kept there.
+//!
+//! Each folder is a mailbox ([`folders`]), read by itself: a message is in one folder at a time,
+//! under an id that outlives its moves. A folder's newest mail is listed first, and what changes in
+//! it read in rounds of Graph's delta after ([`reading`]). A change sets a message's flags and moves
+//! it ([`changing`]). Graph keeps drafts and sends mail from its RFC 5322 source, filing what it
+//! sends in Sent; a message larger than a request carries goes as a draft, its files added one at
+//! a time ([`attaching`]). A search is in KQL ([`searching`]). Every request carries the account's
+//! access token ([`api`]), and those for many messages go in batches ([`batch`]). Graph says what
+//! changes only by calling a web address, which a desktop app has none of: the account's watch asks
+//! how many messages each folder holds instead, every so often ([`watching`]).
 
 mod api;
+mod attaching;
+mod batch;
+mod changing;
+mod folders;
+mod messages;
+mod reading;
+mod searching;
+#[cfg(test)]
+pub(crate) mod testing;
+mod watching;
 
-use ore_core::{Secret, ServerError};
+use std::sync::Arc;
+
+use ore_core::{
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, Secret, ServerError,
+    ServerSearch, SyncScope, SyncState,
+};
+use ore_mime::builder::Built;
 use ore_net::Http;
-use ore_oauth::{Client, Identity};
+use ore_oauth::{AccessTokens, Client, Identity};
+
+use crate::session::mailbox_scopes;
+use crate::{SendError, Session, Transport};
+use api::Api;
+use folders::Folders;
+pub use watching::GraphWatch;
 
 /// Microsoft's page people sign in on, for work, school and personal accounts alike.
 const AUTHORIZE: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
@@ -34,6 +67,123 @@ pub fn client(id: String) -> Client {
 /// gives, needn't be its mail address.
 pub fn who(http: &dyn Http, access: &Secret) -> Result<Identity, ServerError> {
     api::who(http, access)
+}
+
+/// An account kept on Outlook: what its sessions, transport and watch ask Graph through, carrying
+/// one access token between them.
+#[derive(Clone)]
+pub struct GraphAccount {
+    api: Api,
+}
+
+impl GraphAccount {
+    /// The account whose requests go through `http` with the access tokens `tokens` hands out.
+    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>) -> Self {
+        Self { api: Api::new(http, tokens) }
+    }
+
+    /// A session with the account. Making one does no work: it asks Graph with its first call.
+    pub fn session(&self) -> GraphSession {
+        GraphSession { api: self.api.clone(), folders: None }
+    }
+
+    /// What sends the account's mail.
+    pub fn transport(&self) -> GraphTransport {
+        GraphTransport { api: self.api.clone() }
+    }
+
+    /// A watch of the account, which tells of each folder whose mail changed while it watched.
+    /// Making one does no work: it asks Graph as it starts.
+    pub fn watch(&self) -> GraphWatch {
+        GraphWatch::new(self.api.clone())
+    }
+}
+
+/// A session with an Outlook account.
+pub struct GraphSession {
+    api: Api,
+    /// The folders Graph listed last, read when first needed: mail filed in one it didn't list is
+    /// none Ore shows. Read again with the mailboxes.
+    folders: Option<Folders>,
+}
+
+impl GraphSession {
+    fn folders(&mut self) -> Result<&Folders, ServerError> {
+        let folders = match self.folders.take() {
+            Some(folders) => folders,
+            None => folders::list(&self.api)?,
+        };
+        Ok(self.folders.insert(folders))
+    }
+}
+
+/// The folder `scope` is, the scope a Graph session reads by.
+fn folder(scope: &SyncScope) -> Result<&RemoteMailboxId, ServerError> {
+    match scope {
+        SyncScope::Mailbox(folder) => Ok(folder),
+        SyncScope::Account => Err(ServerError::Refused("Outlook is read a folder at a time.".to_owned())),
+    }
+}
+
+impl Session for GraphSession {
+    fn mailboxes(&mut self) -> Result<Vec<RemoteMailbox>, ServerError> {
+        let folders = folders::list(&self.api)?;
+        let mailboxes = folders.mailboxes.clone();
+        self.folders = Some(folders);
+        Ok(mailboxes)
+    }
+
+    fn scopes(&self, mailboxes: &[RemoteMailbox]) -> Vec<SyncScope> {
+        mailbox_scopes(mailboxes)
+    }
+
+    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
+        let api = self.api.clone();
+        reading::sync(&api, self.folders()?, folder(scope)?, state)
+    }
+
+    fn older(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
+        let api = self.api.clone();
+        reading::older(&api, self.folders()?, folder(scope)?, state)
+    }
+
+    fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+        changing::perform(&self.api, call)
+    }
+
+    fn save_draft(&mut self, save: &DraftSave, source: &[u8]) -> Result<RemoteRef, ServerError> {
+        changing::save_draft(&self.api, save, source)
+    }
+
+    fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
+        let api = self.api.clone();
+        Ok(vec![reading::refetch(&api, self.folders()?, references)?])
+    }
+
+    fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
+        reading::source(&self.api, reference)
+    }
+
+    fn search(&mut self, search: &ServerSearch, found: &mut dyn FnMut(SearchHits)) -> Result<SearchPage, ServerError> {
+        let api = self.api.clone();
+        searching::search(&api, self.folders()?, search, found)
+    }
+}
+
+/// What sends an Outlook account's mail: Outlook itself, which keeps what it sends in Sent.
+pub struct GraphTransport {
+    api: Api,
+}
+
+impl Transport for GraphTransport {
+    fn send(&mut self, message: &Built) -> Result<(), SendError> {
+        changing::send(&self.api, message)
+    }
+
+    fn file_sent(&mut self, _: &Built, _: &RemoteMailboxId) -> Result<(), ServerError> {
+        // Outlook filed the copy in Sent as it sent the message: there is nothing left to file.
+        Ok(())
+    }
 }
 
 #[cfg(test)]

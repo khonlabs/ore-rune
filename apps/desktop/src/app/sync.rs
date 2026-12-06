@@ -16,9 +16,9 @@
 //! out here so that no message is tried while its account waits for the person to sign in again.
 //!
 //! An iCloud or other IMAP account is reached over the network, signed in to with the password kept
-//! for it in the system's credential store, and a Gmail account through Google's API, with the
-//! refresh token kept for it there ([`Providers`]). A demo account keeps in step with a server in
-//! Ore's memory ([`demo`]).
+//! for it in the system's credential store, and a Gmail or Outlook account through Google's or
+//! Microsoft's API, with the refresh token kept for it there ([`Providers`]). A demo account keeps
+//! in step with a server in Ore's memory ([`demo`]).
 //!
 //! A worker ends once its account is gone. One that stops on its own has met a problem of Ore's:
 //! the person is told, and Get Mail starts another.
@@ -37,12 +37,14 @@ use ore_net::Http;
 use ore_oauth::{AccessTokens, Client};
 use ore_sync::demo::DemoServer;
 use ore_sync::gmail::GmailAccount;
+use ore_sync::graph::GraphAccount;
 use ore_sync::imap::{ImapServer, ImapSession, ImapTransport, ImapWatch};
 use ore_sync::smtp::SmtpServer;
 use ore_sync::{Credentials, Done, Job, RefreshToken, Session, Syncing, Transport, Watch};
 use ore_ui::format;
 use rune::{PowerEvent, Tx, WakeKey};
 
+use super::outside::Clients;
 use super::wake::Wake;
 use crate::App;
 use downloads::{Downloaded, Downloads, Wanted, worth_fetching};
@@ -80,9 +82,9 @@ pub(crate) trait Servers {
 }
 
 /// Each account's own server, by its provider: a demo account's in Ore's memory, an iCloud or other
-/// IMAP account's over the network, a Gmail account's through Google's API. A run that must leave
-/// the person's servers alone (the demo, the scenes, tests) reaches the demo's alone. Microsoft
-/// accounts come with sessions and transports of their own.
+/// IMAP account's over the network, a Gmail or Outlook account's through Google's or Microsoft's
+/// API. A run that must leave the person's servers alone (the demo, the scenes, tests) reaches the
+/// demo's alone.
 #[derive(Default)]
 pub(crate) struct Providers {
     /// The server each demo account keeps in step with, from its first session on.
@@ -91,39 +93,44 @@ pub(crate) struct Providers {
     /// token. None in a run that reaches no such account.
     keychain: Option<Arc<dyn Keychain>>,
     /// Google's API, when this copy of Ore is a client there.
-    google: Option<Google>,
+    google: Option<WebService>,
+    /// Microsoft's, when this copy of Ore is a client there.
+    microsoft: Option<WebService>,
     /// Each Gmail account, from its first session on: its sessions, transport and watch carry one
     /// access token between them.
     gmail: BTreeMap<AccountId, GmailAccount>,
+    /// Each Outlook account, from its first session on, as each Gmail account.
+    outlook: BTreeMap<AccountId, GraphAccount>,
 }
 
-/// Google's API, as Ore reaches it.
-struct Google {
-    /// The client Ore is at Google.
+/// A service whose API Ore reaches as a client there, signed in to with a refresh token.
+struct WebService {
+    /// The client Ore is at the service.
     client: Client,
     /// What its requests go through.
     http: Arc<dyn Http>,
 }
 
-impl Google {
-    /// `account`, a Gmail account, its access tokens traded for the refresh token `keychain` keeps
-    /// for it.
-    fn account(&self, keychain: Arc<dyn Keychain>, account: &Account) -> GmailAccount {
-        let refresh = RefreshToken::new(keychain, account.id);
-        let tokens = AccessTokens::new(self.client.clone(), self.http.clone(), refresh, Arc::new(format::now));
-        GmailAccount::new(self.http.clone(), Arc::new(tokens), account.email.clone())
+impl WebService {
+    /// The access tokens of `account`, traded for the refresh token `keychain` keeps for it.
+    fn tokens(&self, keychain: Arc<dyn Keychain>, account: AccountId) -> Arc<AccessTokens> {
+        let refresh = RefreshToken::new(keychain, account);
+        Arc::new(AccessTokens::new(self.client.clone(), self.http.clone(), refresh, Arc::new(format::now)))
     }
 }
 
 impl Providers {
     /// Providers that reach every server Ore can, each account's signed in to with what `keychain`
-    /// keeps for it, Google's API through `http` as the client `google`, when this copy is one.
-    pub(crate) fn reaching(keychain: Arc<dyn Keychain>, google: Option<Client>, http: Arc<dyn Http>) -> Self {
+    /// keeps for it, the services this copy is a client of (`clients`) through `http`.
+    pub(crate) fn reaching(keychain: Arc<dyn Keychain>, clients: Clients, http: Arc<dyn Http>) -> Self {
+        let service = |client: Option<Client>| client.map(|client| WebService { client, http: http.clone() });
         Self {
             demo: BTreeMap::new(),
             keychain: Some(keychain),
-            google: google.map(|client| Google { client, http }),
+            google: service(clients.google),
+            microsoft: service(clients.microsoft),
             gmail: BTreeMap::new(),
+            outlook: BTreeMap::new(),
         }
     }
 
@@ -134,7 +141,7 @@ impl Providers {
     }
 
     /// Where `account`'s mail is kept and sent through, when Ore reaches it. A demo account's
-    /// server, and a Gmail account, is the same one from the first time it is asked for.
+    /// server, and a Gmail or Outlook account, is the same one from the first time it is asked for.
     fn reach<'a>(&'a mut self, account: &'a Account) -> Option<Reached<'a>> {
         match &account.provider {
             Provider::Demo => Some(Reached::Demo(self.demo.entry(account.id).or_insert_with(|| demo::server(account)))),
@@ -143,11 +150,19 @@ impl Providers {
                 Some(Reached::Imap(servers, Credentials::new(keychain, account.id)))
             }
             Provider::Gmail => {
-                let keychain = self.keychain.clone()?;
-                let google = self.google.as_ref()?;
-                Some(Reached::Gmail(self.gmail.entry(account.id).or_insert_with(|| google.account(keychain, account))))
+                let (keychain, google) = (self.keychain.clone()?, self.google.as_ref()?);
+                let gmail = self.gmail.entry(account.id).or_insert_with(|| {
+                    GmailAccount::new(google.http.clone(), google.tokens(keychain, account.id), account.email.clone())
+                });
+                Some(Reached::Gmail(gmail))
             }
-            Provider::Microsoft => None,
+            Provider::Microsoft => {
+                let (keychain, microsoft) = (self.keychain.clone()?, self.microsoft.as_ref()?);
+                let outlook = self.outlook.entry(account.id).or_insert_with(|| {
+                    GraphAccount::new(microsoft.http.clone(), microsoft.tokens(keychain, account.id))
+                });
+                Some(Reached::Outlook(outlook))
+            }
         }
     }
 }
@@ -161,6 +176,8 @@ enum Reached<'a> {
     Imap(&'a ore_core::Servers, Credentials),
     /// A Gmail account, through Google's API.
     Gmail(&'a GmailAccount),
+    /// An Outlook account, through Microsoft Graph.
+    Outlook(&'a GraphAccount),
 }
 
 impl Servers for Providers {
@@ -171,6 +188,7 @@ impl Servers for Providers {
                 Box::new(ImapSession::new(ImapServer::new(servers.imap.clone(), credentials)))
             }
             Reached::Gmail(account) => Box::new(account.session()),
+            Reached::Outlook(account) => Box::new(account.session()),
         };
         Some(session)
     }
@@ -183,6 +201,7 @@ impl Servers for Providers {
                 Box::new(ImapTransport::new(submission, ImapServer::new(servers.imap.clone(), credentials)))
             }
             Reached::Gmail(account) => Box::new(account.transport()),
+            Reached::Outlook(account) => Box::new(account.transport()),
         };
         Some(transport)
     }
@@ -194,6 +213,7 @@ impl Servers for Providers {
                 Box::new(ImapWatch::new(ImapServer::new(servers.imap.clone(), credentials)))
             }
             Reached::Gmail(account) => Box::new(account.watch()),
+            Reached::Outlook(account) => Box::new(account.watch()),
         };
         Some(watch)
     }

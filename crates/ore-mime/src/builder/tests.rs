@@ -273,3 +273,50 @@ fn every_message_ends_with_a_line_break() {
     let message = OutgoingMessage { text: "Body\n".to_owned(), ..outgoing("to@x.com") };
     assert!(sent(&message).bytes.ends_with(b"\r\n\r\nBody\r\n"));
 }
+
+#[test]
+fn files_detach_from_the_message_they_were_built_into() {
+    let without_files = OutgoingMessage {
+        bcc: vec![Address::email("hidden@example.com")],
+        html: Some("<p>Body</p>".to_owned()),
+        ..outgoing("you@example.com")
+    };
+    let files = vec![
+        file("รายงานประจำปี ๒๕๖๙ ฉบับสมบูรณ์ พร้อมภาคผนวก.pdf", "application/pdf", &[0, 159, 146, 150, 255]),
+        file("notes.txt", "text/plain", b"line one\r\nline two\r\n"),
+    ];
+    let with_files = OutgoingMessage { attachments: files.clone(), ..without_files.clone() };
+    for purpose in [Purpose::Transmission, Purpose::Draft] {
+        let built = build(&with_files, purpose, STAMP);
+        let sent = adding_bcc(&built.bytes, &built.envelope);
+
+        let detached = detach_files(&sent).expect("files");
+
+        let plain = build(&without_files, purpose, STAMP);
+        assert_eq!(detached.bytes, adding_bcc(&plain.bytes, &plain.envelope).as_ref());
+        assert_eq!(detached.files, files);
+    }
+}
+
+#[test]
+fn a_text_alone_keeps_its_own_fields() {
+    let without_files = outgoing("you@example.com");
+    let with_files = OutgoingMessage {
+        attachments: vec![file("a.bin", "application/octet-stream", b"\x01\x02")],
+        ..without_files.clone()
+    };
+
+    let detached = detach_files(&sent(&with_files).bytes).expect("files");
+
+    assert_eq!(detached.bytes, sent(&without_files).bytes);
+    let lines = header_lines(&detached.bytes);
+    assert_eq!(lines.iter().filter(|line| line.starts_with("Content-Type:")).count(), 1, "{lines:?}");
+}
+
+#[test]
+fn a_message_without_files_has_nothing_to_detach() {
+    let html = OutgoingMessage { html: Some("<p>Body</p>".to_owned()), ..outgoing("you@example.com") };
+
+    assert_eq!(detach_files(&sent(&outgoing("you@example.com")).bytes), None);
+    assert_eq!(detach_files(&sent(&html).bytes), None);
+}

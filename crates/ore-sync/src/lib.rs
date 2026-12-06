@@ -1,6 +1,6 @@
 //! Keeping Ore's accounts in step with their servers, and sending their mail. A [`Session`] is what
 //! Ore asks of a server, whatever kind it is, and a [`Transport`] what sends through it: each
-//! provider gives its own ([`imap`] with [`smtp`], [`gmail`], the [`demo`] server). A connection that
+//! provider gives its own ([`imap`] with [`smtp`], [`gmail`], [`graph`], the [`demo`] server). A connection that
 //! signs in with a password reads it from the system's credential store ([`Credentials`]) each
 //! time, and an account is signed in to before it is added, or its password kept ([`sign_in`]);
 //! people sign in to Gmail on Google's page and to Outlook on Microsoft's ([`graph`]), with the

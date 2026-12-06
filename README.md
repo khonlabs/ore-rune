@@ -136,10 +136,11 @@ show Sent, and asks before going again; so does one that was on its way when Ore
 
 Each message goes through its own account's server, which keeps a copy in Sent; once it went, Ore asks that server
 what changed, and the server's copy takes the place of the one filed at once. While an account waits for you to sign
-in again, its mail isn't tried: the server would only turn it away. Sending through iCloud, IMAP, Gmail and Outlook
-comes with syncing those accounts; until then only the demo accounts send (the demo server keeps what they send in
-Sent, and what they send themselves arrives in their Inbox), and a message from any other waits in the Outbox, saying
-why.
+in again, its mail isn't tried: the server would only turn it away. iCloud and other IMAP accounts send through their
+SMTP server, and Ore files the copy in Sent; Gmail and Outlook file their own. Outlook takes a message of a few
+megabytes in one request: a larger one goes up as a draft without its files, the files after it one at a time, and
+then that draft is sent. The demo server keeps what the demo accounts send in Sent, and what they send themselves
+arrives in their Inbox.
 
 ## Keeping in step
 
@@ -161,7 +162,16 @@ Try Again. After each pass, new mail downloads ahead, up to fifteen messages, in
 out mail in Trash or Junk and messages whose files add up to more than 2 MB. Nothing is asked of a server while it
 waits for you to sign in again: each sign-in it turns down counts toward locking the account.
 
-Ore reaches only demo servers so far: `--demo` opens one, in memory, beside the demo's other two accounts.
+Ore keeps iCloud and other IMAP accounts in step over IMAP, told at once of what changes in the Inbox by a server that
+can say (IDLE); Gmail and Outlook through their own APIs, asked every 45 seconds whether anything changed, since
+neither tells a desktop app. `--demo` opens a demo server in memory instead, beside the demo's other two accounts.
+
+Add Account, at the foot of the sidebar or in Settings › Accounts, adds iCloud (with an app-specific password), Gmail,
+Outlook or any other mail server. Ore signs in before it keeps anything: a password goes in your system's credential
+store once the server takes it. Gmail and Outlook ask nothing here: you sign in on Google's or Microsoft's page in
+your browser, and Ore keeps the token it is given in the same store. A copy of Ore offers Gmail and Outlook only when
+it is built or started with its client id at Google (`ORE_GOOGLE_CLIENT_ID`, with `ORE_GOOGLE_CLIENT_SECRET`) or at
+Microsoft (`ORE_MICROSOFT_CLIENT_ID`).
 
 ## Settings
 

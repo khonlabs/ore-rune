@@ -15,6 +15,7 @@ use ore_core::{
 use ore_feature_sidebar::status_key;
 use ore_keychain::{Keychain, MemoryKeychain};
 use ore_net::{FetchError, Http, Request, Response};
+use ore_oauth::Client;
 use ore_sync::demo::DemoServer;
 use ore_sync::{Session, Transport, Watch};
 use ore_ui::format;
@@ -22,6 +23,7 @@ use rune::{Key, PowerEvent, Runtime};
 
 use super::watching::Watcher;
 use super::{Providers, Servers, demo, unkept};
+use crate::app::outside::Clients;
 use crate::app::{App, stamp};
 use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, window};
 
@@ -255,42 +257,56 @@ fn accounts_ore_cant_reach_are_kept_here_alone() {
     assert_eq!(syncs.unreached, BTreeSet::from([fixture::PERSONAL, fixture::WORK]));
 }
 
-/// Google as tests see it: an access token for every refresh token, and its API out of service.
+/// Google's and Microsoft's APIs as tests see them: an access token for every refresh token, and
+/// the APIs out of service.
 #[derive(Default)]
-struct Google {
+struct Services {
     /// Every address asked, in order.
     asked: Mutex<Vec<String>>,
 }
 
-impl Google {
-    const TOKEN: &str = "https://oauth2.googleapis.com/token";
-
+impl Services {
     fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
+
+    /// How many times a refresh token was traded at `client`'s service.
+    fn trades(&self, client: &Client) -> usize {
+        self.asked().into_iter().filter(|url| *url == client.token).count()
+    }
 }
 
-impl Http for Google {
+impl Http for Services {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
         self.asked.lock().unwrap_or_else(PoisonError::into_inner).push(request.url.clone());
-        let (status, body) = if request.url == Self::TOKEN {
+        let (status, body) = if request.url == google().token || request.url == microsoft().token {
             (200, r#"{"access_token":"access","expires_in":3600,"token_type":"Bearer"}"#)
         } else {
-            (503, r#"{"error":{"code":503,"message":"Back soon."}}"#)
+            (503, r#"{"error":{"code":"ServiceUnavailable","message":"Back soon."}}"#)
         };
         Ok(Response { status, content_type: Some("application/json".to_owned()), body: body.as_bytes().to_vec() })
     }
 }
 
-/// Providers reaching the accounts signed in with what `keychain` keeps, Google through `google`.
-fn reaching(keychain: Arc<dyn Keychain>, google: &Arc<Google>) -> Providers {
-    Providers::reaching(keychain, Some(ore_sync::gmail::client("ore".to_owned(), None)), google.clone())
+fn google() -> Client {
+    ore_sync::gmail::client("ore".to_owned(), None)
+}
+
+fn microsoft() -> Client {
+    ore_sync::graph::client("ore".to_owned())
+}
+
+/// Providers reaching the accounts signed in with what `keychain` keeps, Google and Microsoft
+/// through `services`.
+fn reaching(keychain: Arc<dyn Keychain>, services: &Arc<Services>) -> Providers {
+    let clients = Clients { google: Some(google()), microsoft: Some(microsoft()) };
+    Providers::reaching(keychain, clients, services.clone())
 }
 
 #[test]
 fn an_icloud_account_with_no_password_kept_waits_for_the_person_to_sign_in_and_reaches_no_server() {
     let (mut rt, woken) =
-        opened(Providers::reaching(Arc::new(MemoryKeychain::new()), None, Arc::new(Google::default())));
+        opened(Providers::reaching(Arc::new(MemoryKeychain::new()), Clients::default(), Arc::new(Services::default())));
     settle(&mut rt, &woken);
 
     let syncs = &rt.state.syncs;
@@ -307,8 +323,8 @@ fn an_icloud_account_with_no_password_kept_waits_for_the_person_to_sign_in_and_r
 
 #[test]
 fn a_gmail_account_with_no_refresh_token_kept_waits_for_the_person_to_sign_in_and_asks_google_nothing() {
-    let google = Arc::new(Google::default());
-    let (mut rt, woken) = opened(reaching(Arc::new(MemoryKeychain::new()), &google));
+    let services = Arc::new(Services::default());
+    let (mut rt, woken) = opened(reaching(Arc::new(MemoryKeychain::new()), &services));
     settle(&mut rt, &woken);
 
     assert!(rt.state.syncs.unreached.is_empty());
@@ -316,25 +332,41 @@ fn a_gmail_account_with_no_refresh_token_kept_waits_for_the_person_to_sign_in_an
     let work = rt.state.store.account(fixture::WORK).unwrap().clone();
     let transport = rt.state.syncs.transport(&work).map(|_| ());
     assert_eq!(transport, Err(ServerError::NoCredentials), "nothing is sent until the person signs in");
-    assert!(google.asked().is_empty(), "{:?}", google.asked());
+    assert!(services.asked().is_empty(), "{:?}", services.asked());
 }
 
 #[test]
-fn a_gmail_accounts_sessions_transport_and_watch_carry_one_access_token() {
-    let google = Arc::new(Google::default());
+fn a_gmail_or_outlook_accounts_sessions_transport_and_watch_carry_one_access_token() {
+    let services = Arc::new(Services::default());
     let keychain = Arc::new(MemoryKeychain::new());
-    keychain.write(fixture::WORK, &Secret::new("refresh")).unwrap();
-    let mut providers = reaching(keychain, &google);
     let work = fixture::demo().account(fixture::WORK).unwrap().clone();
-
-    for _ in 0..2 {
-        let mut session = providers.session(&work).expect("Gmail is reached");
-        assert!(matches!(session.mailboxes(), Err(ServerError::Unavailable(_))));
+    let outlook = Account::new(AccountId(9), Provider::Microsoft, "nok@outlook.com".to_owned(), "Nok".to_owned());
+    for account in [&work, &outlook] {
+        keychain.write(account.id, &Secret::new("refresh")).unwrap();
     }
-    assert!(providers.transport(&work).is_some());
-    assert!(providers.watch(&work).is_some());
-    let trades = google.asked().into_iter().filter(|url| url == Google::TOKEN).count();
-    assert_eq!(trades, 1, "the token traded for once is carried by every request: {:?}", google.asked());
+    let mut providers = reaching(keychain, &services);
+
+    for (account, client) in [(&work, google()), (&outlook, microsoft())] {
+        for _ in 0..2 {
+            let mut session = providers.session(account).expect("its service is reached");
+            assert!(matches!(session.mailboxes(), Err(ServerError::Unavailable(_))));
+        }
+        assert!(providers.transport(account).is_some());
+        assert!(providers.watch(account).is_some());
+        assert_eq!(services.trades(&client), 1, "one token for every request: {:?}", services.asked());
+    }
+}
+
+#[test]
+fn an_outlook_account_is_reached_only_by_a_copy_that_is_microsofts_client() {
+    let outlook = Account::new(AccountId(9), Provider::Microsoft, "nok@outlook.com".to_owned(), "Nok".to_owned());
+    let keychain: Arc<dyn Keychain> = Arc::new(MemoryKeychain::new());
+    let google_only = Clients { google: Some(google()), microsoft: None };
+    let mut providers = Providers::reaching(keychain, google_only, Arc::new(Services::default()));
+
+    assert!(providers.session(&outlook).is_none());
+    assert!(providers.transport(&outlook).is_none());
+    assert!(providers.watch(&outlook).is_none());
 }
 
 #[test]

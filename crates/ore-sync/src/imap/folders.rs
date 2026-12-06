@@ -3,7 +3,7 @@
 //! RFC 6154); a server that says nothing has its usual names read instead, as the first mail
 //! programs to use them named them.
 
-use ore_core::{MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError, SyncScope};
+use ore_core::{MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
 use ore_imap::{ListItem, decode_name};
 
 /// The names a server that marks no special use gives each role's mailbox, any case.
@@ -13,17 +13,6 @@ const USUAL_NAMES: [(MailboxRole, &[&str]); 5] = [
     (MailboxRole::Archive, &["Archive", "Archives"]),
     (MailboxRole::Junk, &["Junk", "Spam", "Junk E-mail", "Junk Email", "Bulk Mail"]),
     (MailboxRole::Trash, &["Trash", "Deleted Messages", "Deleted Items", "Bin"]),
-];
-
-/// The order a server's mailboxes are read in: what the person looks at first, first.
-const READ_ORDER: [MailboxRole; 7] = [
-    MailboxRole::Inbox,
-    MailboxRole::Sent,
-    MailboxRole::Drafts,
-    MailboxRole::Archive,
-    MailboxRole::Custom,
-    MailboxRole::Junk,
-    MailboxRole::Trash,
 ];
 
 /// The mailboxes `items` lists, each role given to one at most: the first the server marks, else
@@ -54,16 +43,6 @@ pub(super) fn mailboxes(items: Vec<ListItem>) -> Result<Vec<RemoteMailbox>, Serv
         return Err(ServerError::Garbled("The server listed no Inbox.".to_owned()));
     }
     Ok(listed.into_iter().zip(roles).map(|(mailbox, role)| mailbox.remote(role)).collect())
-}
-
-/// The scopes `mailboxes` are read by, in [`READ_ORDER`]: one each, but for those whose contents
-/// follow from the rest (All Mail, Flagged), which hold copies of what the others hold.
-pub(super) fn scopes(mailboxes: &[RemoteMailbox]) -> Vec<SyncScope> {
-    READ_ORDER
-        .iter()
-        .flat_map(|&role| mailboxes.iter().filter(move |mailbox| mailbox.role == role))
-        .map(|mailbox| SyncScope::Mailbox(mailbox.id.clone()))
-        .collect()
 }
 
 /// A mailbox the server listed that can hold mail.

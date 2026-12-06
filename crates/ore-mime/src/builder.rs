@@ -9,7 +9,9 @@ use ore_core::{Address, Envelope, OutgoingAttachment, OutgoingMessage, Stamp, ad
 use crate::address;
 use crate::date;
 use crate::encoded_word;
+use crate::headers::{Headers, Params};
 use crate::message::HeaderSummary;
+use crate::part::{self, Role};
 use crate::safety;
 use crate::transfer;
 
@@ -32,6 +34,16 @@ pub struct Built {
     /// Its Message-ID, without angle brackets.
     pub message_id: String,
     pub envelope: Envelope,
+}
+
+/// A message [`build`] wrote, its files taken out, for a server whose requests carry only a few
+/// megabytes (Outlook): it takes the message, then each file on its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detached {
+    /// The message without its files: the same header fields, Bcc and Message-ID included, and
+    /// the same text, as [`build`] writes it for a message with no files.
+    pub bytes: Vec<u8>,
+    pub files: Vec<OutgoingAttachment>,
 }
 
 /// Longest file name written as a plain quoted parameter; a longer or non-ASCII one is written in
@@ -114,6 +126,73 @@ pub fn adding_bcc<'m>(message: &'m [u8], envelope: &Envelope) -> Cow<'m, [u8]> {
     let mut copy = format!("Bcc: {}\r\n", bcc.join(",\r\n ")).into_bytes();
     copy.extend_from_slice(message);
     Cow::Owned(copy)
+}
+
+/// `message`, as [`build`] (and [`adding_bcc`]) wrote it, without the files of its top-level
+/// `multipart/mixed`; `None` when it carries none.
+pub fn detach_files(message: &[u8]) -> Option<Detached> {
+    let (header_end, body_start) = part::header_boundary(message);
+    let head = &message[..header_end];
+    let content_type = Params::parse(Headers::parse(head).get("Content-Type")?);
+    let boundary = content_type.get("boundary").filter(|_| content_type.value == "multipart/mixed")?;
+    let mut kept = Vec::new();
+    let mut files = Vec::new();
+    for raw in part::split_multipart(&message[body_start..], boundary, part::MAX_PARTS) {
+        let entity = part::parse(raw);
+        if entity.is_multipart() || entity.role() != Role::Attachment {
+            kept.push(raw);
+            continue;
+        }
+        files.push(OutgoingAttachment {
+            name: entity.sent_filename().unwrap_or("attachment").to_owned(),
+            mime_type: entity.mime_type().to_owned(),
+            data: entity.decoded().into(),
+        });
+    }
+    if files.is_empty() {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(message.len());
+    match kept.as_slice() {
+        // The one part left is the whole body: its own fields stand in for the container's.
+        [only] => {
+            bytes.extend(fields(head, &["Content-Type", "Content-Transfer-Encoding"]));
+            bytes.extend_from_slice(only);
+        }
+        parts => {
+            bytes.extend(fields(head, &[]));
+            bytes.extend_from_slice(b"\r\n");
+            for part in parts {
+                bytes.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+                bytes.extend_from_slice(part);
+                bytes.extend_from_slice(b"\r\n");
+            }
+            bytes.extend_from_slice(format!("--{boundary}--").as_bytes());
+        }
+    }
+    if !bytes.ends_with(b"\r\n") {
+        bytes.extend_from_slice(b"\r\n");
+    }
+    Some(Detached { bytes, files })
+}
+
+/// The header fields of `head`, each line ending in CRLF, without those named in `dropping`.
+fn fields(head: &[u8], dropping: &[&str]) -> Vec<u8> {
+    let mut kept = Vec::with_capacity(head.len() + 2);
+    let mut keeps = true;
+    for line in head.split(|&byte| byte == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        // A folded line goes with the field it continues.
+        if !matches!(line.first(), Some(b' ' | b'\t')) {
+            let name = line.split(|&byte| byte == b':').next().unwrap_or_default().trim_ascii();
+            keeps = !dropping.iter().any(|dropped| name.eq_ignore_ascii_case(dropped.as_bytes()));
+        }
+        if keeps {
+            kept.extend_from_slice(line);
+            kept.extend_from_slice(b"\r\n");
+        }
+    }
+    kept
 }
 
 /// The domain of a Message-ID: the sender's, when it is a plain ASCII host name.
