@@ -8,14 +8,14 @@ use std::time::Duration;
 use ore_core::request::HOLD;
 use ore_core::sync::State;
 use ore_core::{
-    Account, AccountId, Action, Address, Draft, DraftId, DraftSave, Flags, Header, MailIntent, MailboxId, MailboxRole,
-    MessageId, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerError,
-    SyncCursor, SyncScope, SyncState, Timestamp, fixture,
+    Account, AccountId, Action, Address, ChangeSet, Draft, DraftId, DraftSave, Flags, Header, MailIntent, MailboxId,
+    MailboxRole, MessageId, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
+    ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
 use ore_feature_sidebar::status_key;
 use ore_keychain::MemoryKeychain;
 use ore_sync::demo::DemoServer;
-use ore_sync::{Session, Synced, Transport, Watch};
+use ore_sync::{Session, Transport, Watch};
 use ore_ui::format;
 use rune::{Key, PowerEvent, Runtime};
 
@@ -55,7 +55,7 @@ impl Session for Panics {
         vec![SyncScope::Account]
     }
 
-    fn sync(&mut self, _: &SyncScope, _: &SyncState) -> Result<Synced, ServerError> {
+    fn sync(&mut self, _: &SyncScope, _: &SyncState) -> Result<ChangeSet, ServerError> {
         panic!("a bug in the session")
     }
 

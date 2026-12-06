@@ -74,6 +74,10 @@ pub struct Progress {
     pub cursor: Option<SyncCursor>,
     /// Whether reading back in time found the oldest message: there is nothing older to load.
     pub reached_end: bool,
+    /// Whether the scope has been read up to the present: what the change sets after bring came
+    /// since. False through its first read, which reads what was already there, and again once a
+    /// reset forgets how far it was read.
+    pub caught_up: bool,
 }
 
 /// What a provider is given to sync a scope with: how far Ore has read it, and the messages it
@@ -166,6 +170,8 @@ pub struct ChangeSet {
     pub cursor: Option<SyncCursor>,
     /// Reading back in time found the oldest message. Once found, it stays found until a reset.
     pub reached_end: bool,
+    /// The server has more to say since: the scope is read again from where this leaves it.
+    pub more: bool,
 }
 
 impl ChangeSet {
@@ -180,6 +186,7 @@ impl ChangeSet {
             vanished: Vec::new(),
             cursor: None,
             reached_end: false,
+            more: false,
         }
     }
 }
@@ -198,9 +205,13 @@ pub struct ServerCopy {
 /// What applying a change set did that the app acts on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Applied {
-    /// The messages new to Ore, in the order the server gave them: what may be new mail, and
-    /// whose bodies are worth fetching ahead.
+    /// The messages new to Ore, in the order the server gave them: whose bodies are worth fetching
+    /// ahead.
     pub inserted: Vec<MessageId>,
+    /// Those of them that arrived: read past where their scope had been read up to the present
+    /// ([`Progress::caught_up`]), not by its first read, a reset or a read-back. What may be new
+    /// mail ([`new_mail`](crate::new_mail)).
+    pub arrived: Vec<MessageId>,
 }
 
 #[cfg(test)]

@@ -25,7 +25,7 @@ mod watch;
 
 pub use credentials::Credentials;
 pub use job::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
-pub use session::{Session, Synced};
+pub use session::Session;
 pub use sign_in::sign_in;
 pub use syncing::{Syncing, Turn};
 pub use transport::{SendError, Transport};

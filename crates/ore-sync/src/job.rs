@@ -4,7 +4,7 @@
 use ore_core::{Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, ServerError, SyncScope, SyncState, Work};
 use ore_mime::builder::{Purpose, build};
 
-use crate::{Session, Synced};
+use crate::Session;
 
 /// One job for an account's worker, with what it needs from the store.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub enum Job {
 pub enum Done {
     Listed(Result<Listing, ServerError>),
     Performed(Performed),
-    Synced(Result<Synced, ServerError>),
+    Synced(Result<ChangeSet, ServerError>),
 }
 
 /// The account's mailboxes as the server lists them, and the scopes it is read by.

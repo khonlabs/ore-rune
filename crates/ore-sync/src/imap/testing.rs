@@ -17,7 +17,7 @@ use ore_keychain::{Keychain, MemoryKeychain};
 
 use super::dial::sign_in;
 use super::{Dial, ImapSession};
-use crate::{Credentials, Session, Synced};
+use crate::{Credentials, Session};
 use connection::Connection;
 
 pub(crate) const USERNAME: &str = "me@example.com";
@@ -378,17 +378,18 @@ pub(crate) struct Held {
 
 impl Held {
     /// One sync of `scope`, taken in: what it said.
-    pub(crate) fn sync(&mut self, session: &mut impl Session, scope: &SyncScope) -> Synced {
-        let synced = session.sync(scope, &self.state).expect("the server answers");
-        self.take(&synced.changes);
-        synced
+    pub(crate) fn sync(&mut self, session: &mut impl Session, scope: &SyncScope) -> ChangeSet {
+        let changes = session.sync(scope, &self.state).expect("the server answers");
+        self.take(&changes);
+        changes
     }
 
     /// Syncs `scope` until a pass ends: each change set it took.
     pub(crate) fn sync_through(&mut self, session: &mut impl Session, scope: &SyncScope) -> Vec<ChangeSet> {
         let mut taken = Vec::new();
         loop {
-            let Synced { changes, more } = self.sync(session, scope);
+            let changes = self.sync(session, scope);
+            let more = changes.more;
             taken.push(changes);
             if !more {
                 return taken;

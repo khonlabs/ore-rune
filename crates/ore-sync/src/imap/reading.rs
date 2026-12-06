@@ -20,7 +20,6 @@ use ore_mime::transfer::TransferEncoding;
 use super::link::{Choose, Dial, Link};
 use super::names::{Cursor, Name};
 use super::outline;
-use crate::Synced;
 
 /// How many of a mailbox's newest messages its first read lists: a list's worth several times
 /// over. Older ones are read back when asked for.
@@ -42,7 +41,7 @@ pub(super) fn sync<D: Dial>(
     link: &mut Link<D>,
     mailbox: &RemoteMailboxId,
     state: &SyncState,
-) -> Result<Synced, ServerError> {
+) -> Result<ChangeSet, ServerError> {
     let selected = link.select(mailbox, Choose::Afresh)?;
     let mut changes = ChangeSet::new(SyncScope::Mailbox(mailbox.clone()));
     let read =
@@ -71,9 +70,9 @@ pub(super) fn sync<D: Dial>(
         cursor.modseq = selected.highest_modseq;
     }
     changes.reached_end = cursor.reached_end();
-    let more = !cursor.unlisted.is_empty();
+    changes.more = !cursor.unlisted.is_empty();
     changes.cursor = Some(cursor.write());
-    Ok(Synced { changes, more })
+    Ok(changes)
 }
 
 /// The mailbox read for the first time: its newest messages, to be listed, and how far back that

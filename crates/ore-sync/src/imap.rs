@@ -34,7 +34,7 @@ use link::Link;
 pub use watch::ImapWatch;
 
 use crate::smtp::{self, Submission};
-use crate::{SendError, Session, Synced, Transport};
+use crate::{SendError, Session, Transport};
 
 /// A session with an IMAP server, reached through `D`.
 pub struct ImapSession<D: Dial> {
@@ -58,7 +58,7 @@ impl<D: Dial> Session for ImapSession<D> {
         folders::scopes(mailboxes)
     }
 
-    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<Synced, ServerError> {
+    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
         let SyncScope::Mailbox(mailbox) = scope else {
             return Err(ServerError::Refused("An IMAP server is read a mailbox at a time.".to_owned()));
         };

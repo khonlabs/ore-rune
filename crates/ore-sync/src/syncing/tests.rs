@@ -39,6 +39,7 @@ fn work(syncing: &mut Syncing, store: &mut MailStore, server: &DemoServer, job: 
     while let Some(next) = job {
         let turn = syncing.finished(store, run(&mut session, next), now);
         all.inserted.extend(turn.inserted);
+        all.arrived.extend(turn.arrived);
         all.refused.extend(turn.refused);
         all.unsaved.extend(turn.unsaved);
         job = turn.job;
@@ -73,6 +74,7 @@ fn the_first_full_pass_brings_the_servers_mailboxes_and_mail() {
     assert!(store.mailbox_named(ACCOUNT, &name("Projects")).is_some());
     let arrived: Vec<MessageId> = ["m1", "m2", "m3"].iter().map(|remote| named(&store, remote)).collect();
     assert_eq!(turn.inserted, arrived);
+    assert!(turn.arrived.is_empty(), "the first pass reads what was there already");
     assert!(arrived.iter().all(|id| store.message(*id).unwrap().is_filed_in(inbox)));
     let last = Last::Synced { at: at(0), skipped: vec![] };
     assert_eq!(syncing.state(), &State::Resting { next: at(0) + FULL_PASS_EVERY, last });
@@ -126,6 +128,7 @@ fn what_changes_on_the_server_shows_here_at_the_next_full_pass() {
     let turn = work(&mut syncing, &mut store, &server, job, at(300));
     assert!(store.message(named(&store, "m2")).unwrap().is_flagged());
     assert_eq!(turn.inserted, [named(&store, "m4")]);
+    assert_eq!(turn.arrived, turn.inserted, "read past where the first pass read up to");
     assert_eq!(store.message_named(ACCOUNT, &reference("m3")), None);
 }
 
@@ -176,6 +179,7 @@ fn a_message_the_server_wont_delete_comes_back() {
     assert!(matches!(job, Some(Job::Perform { .. })), "a deletion doesn't wait: it can't be undone");
     let turn = work(&mut syncing, &mut store, &server, job, at(10));
     assert_eq!(turn.inserted, [named(&store, "m1")]);
+    assert!(turn.arrived.is_empty(), "read back, it was here before");
     assert_eq!(turn.refused.len(), 1);
     assert_eq!(store.pending_work(ACCOUNT).changes, 0);
 }

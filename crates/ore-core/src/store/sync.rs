@@ -12,6 +12,10 @@
 //! is filed and flagged, never what it says. Another copy of it in Drafts is one an upload in doubt
 //! left there, and goes from the server. Once its server has its latest save, the draft goes when
 //! its copy does, deleted or sent elsewhere.
+//!
+//! Mail new to Ore arrived only when a change set reads its scope on from where it had been read
+//! up to the present ([`Progress::caught_up`]): a first read and a reset read what was there
+//! already, and a read-back what Ore knew.
 
 use std::collections::{HashMap, HashSet};
 
@@ -84,13 +88,16 @@ impl MailStore {
             .collect::<Result<_, StoreError>>()?;
 
         // Every mailbox named is known: nothing refuses from here on.
+        let arrives = changes.cursor.is_some()
+            && !changes.reset
+            && self.servers.progress(account, &changes.scope).is_some_and(|read| read.caught_up);
         if changes.reset {
             self.forget_scope(account, &changes.scope, scope_mailbox);
         }
-        let mut arrived = Vec::new();
+        let mut inserted = Vec::new();
         for (mailboxes, header) in upserts {
             if !self.is_doomed(account, &header.reference) {
-                arrived.extend(self.upsert(account, header, mailboxes));
+                inserted.extend(self.upsert(account, header, mailboxes));
             }
         }
         for (reference, mailboxes) in placements {
@@ -105,9 +112,10 @@ impl MailStore {
             }
             self.undoom(account, reference);
         }
-        self.advance(account, changes.scope, changes.cursor, changes.reached_end);
-        arrived.retain(|id| self.messages.contains_key(id));
-        Ok(Applied { inserted: arrived })
+        self.advance(account, changes.scope, changes.cursor, changes.reached_end, changes.more);
+        inserted.retain(|id| self.messages.contains_key(id));
+        let arrived = if arrives { inserted.clone() } else { Vec::new() };
+        Ok(Applied { inserted, arrived })
     }
 
     /// Takes `header` as the message its server calls by its name, filed in `mailboxes`: in place
@@ -254,10 +262,22 @@ impl MailStore {
     }
 
     /// Notes how far `scope` has now been read.
-    fn advance(&mut self, account: AccountId, scope: SyncScope, cursor: Option<SyncCursor>, reached_end: bool) {
+    fn advance(
+        &mut self,
+        account: AccountId,
+        scope: SyncScope,
+        cursor: Option<SyncCursor>,
+        reached_end: bool,
+        more: bool,
+    ) {
         let was = self.servers.progress(account, &scope).cloned().unwrap_or_default();
-        let now =
-            Progress { cursor: cursor.or_else(|| was.cursor.clone()), reached_end: was.reached_end || reached_end };
+        let reached_end = was.reached_end || reached_end;
+        let now = match cursor {
+            // Read on: up to the present once the server has nothing more to say.
+            Some(cursor) => Progress { cursor: Some(cursor), reached_end, caught_up: was.caught_up || !more },
+            // Where it was: a read-back, or nothing changed.
+            None => Progress { reached_end, ..was.clone() },
+        };
         if now != was {
             self.servers.set_progress(account, scope.clone(), now);
             self.journal.progress.insert((account, scope));

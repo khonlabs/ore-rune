@@ -27,6 +27,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE doomed; DROP TABLE waiting; DROP TABLE request_mailbox; DROP TABLE request;",
     "DROP TABLE upload;",
     "DROP TABLE account_server;",
+    "ALTER TABLE sync_progress DROP COLUMN caught_up;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -605,7 +606,8 @@ pub(crate) fn header(name: &str, mailbox: &str) -> Header {
 }
 
 /// One account as its server lists it, a message synced into its Inbox and one into a folder, each
-/// scope read some way, and nothing taken from it yet.
+/// scope read some way (the account up to the present, the folder not), and nothing taken from it
+/// yet.
 pub(crate) fn synced() -> MailStore {
     let mut store = MailStore::new();
     store.add_account(account(HOME), Vec::new()).unwrap();
@@ -621,7 +623,7 @@ pub(crate) fn synced() -> MailStore {
         ..ChangeSet::new(SyncScope::Account)
     };
     store.apply_changes(HOME, changes).unwrap();
-    let folder = ChangeSet { cursor: Some(SyncCursor::new("P")), ..ChangeSet::new(projects_scope()) };
+    let folder = ChangeSet { cursor: Some(SyncCursor::new("P")), more: true, ..ChangeSet::new(projects_scope()) };
     store.apply_changes(HOME, folder).unwrap();
     store
 }
@@ -665,7 +667,7 @@ fn what_a_server_no_longer_holds_leaves_nothing_behind() {
 
     let loaded = db.load().unwrap();
     assert!(loaded.messages.is_empty() && loaded.servers.is_empty(), "the folder took its mail along");
-    let account = Progress { cursor: Some(SyncCursor::new("A")), reached_end: true };
+    let account = Progress { cursor: Some(SyncCursor::new("A")), reached_end: true, caught_up: true };
     assert_eq!(loaded.progress, vec![(HOME, SyncScope::Account, account)], "the folder is read no more");
     for table in ["server_copy", "server_filed"] {
         assert_eq!(orphans(&db, table, "message"), 0, "{table}");
@@ -691,6 +693,22 @@ fn a_file_from_before_servers_were_kept_takes_them_once_opened() {
     let restored = MailStore::restore(db.load().unwrap()).unwrap();
     let inbox = restored.mailbox_named(HOME, &remote("INBOX")).unwrap().id;
     assert_eq!(restored.message(m).unwrap().mailboxes, vec![inbox], "mail known here alone moves along");
+}
+
+#[test]
+fn a_file_from_before_scopes_were_known_read_up_to_the_present_takes_none_as_read_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = synced();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 9);
+
+    let loaded = Database::open(&path).unwrap().load().unwrap();
+    assert_eq!(loaded.progress.len(), 2);
+    for (_, scope, progress) in &loaded.progress {
+        assert!(progress.cursor.is_some(), "{scope:?} read as far as it was");
+        assert!(!progress.caught_up, "{scope:?}: nothing already there passes for new mail");
+    }
 }
 
 #[test]

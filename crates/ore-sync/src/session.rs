@@ -18,11 +18,11 @@ pub trait Session: Send {
     fn scopes(&self, mailboxes: &[RemoteMailbox]) -> Vec<SyncScope>;
 
     /// What changed in `scope` since `state` says Ore read it, as one change set the store applies
-    /// whole: its cursor goes past what it holds and no further. A scope read for the first time
-    /// starts from its newest mail. What `state` knows of that the server no longer has goes in
-    /// `vanished`. A cursor the server no longer honours is answered by a change set that resets
-    /// the scope and starts it again.
-    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<Synced, ServerError>;
+    /// whole: its cursor goes past what it holds and no further, and it says whether the server has
+    /// `more` to say since. A scope read for the first time starts from its newest mail. What
+    /// `state` knows of that the server no longer has goes in `vanished`. A cursor the server no
+    /// longer honours is answered by a change set that resets the scope and starts it again.
+    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError>;
 
     /// Does what `call` asks, of each message it names, giving each one it renamed doing so: the
     /// name the call gave with the new one, as an IMAP move gives a message a new UID. A message
@@ -46,12 +46,4 @@ pub trait Session: Send {
     /// says, and the files it came with. A message the server no longer has is refused: the next
     /// sync says it vanished.
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError>;
-}
-
-/// One change set of a scope, as [`Session::sync`] read it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Synced {
-    pub changes: ChangeSet,
-    /// The server has more to say since: the scope is read again from where this leaves it.
-    pub more: bool,
 }

@@ -1,9 +1,9 @@
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Address, Call, ChangeSet, Draft, DraftId, Flags, Header, MailStore, MailboxId, MailboxRole,
-    MessageId, NewMessage, Organization, Progress, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
-    ServerCopy, StoreError, SyncCursor, SyncScope, Work,
+    Account, AccountId, Address, Applied, Call, ChangeSet, Draft, DraftId, Flags, Header, MailStore, MailboxId,
+    MailboxRole, MessageId, NewMessage, Organization, Progress, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef,
+    Scope, ServerCopy, StoreError, SyncCursor, SyncScope, Work,
 };
 
 use crate::fixture;
@@ -267,15 +267,17 @@ fn nothing_is_filed_where_contents_follow_from_the_rest() {
 #[test]
 fn a_cursor_moves_with_its_changes_and_stays_where_none_is_given() {
     let mut store = store();
-    let first = ChangeSet { cursor: cursor("A"), ..upserts(inbox(), vec![header("1", &["INBOX"], 10)]) };
+    let first = ChangeSet { cursor: cursor("A"), more: true, ..upserts(inbox(), vec![header("1", &["INBOX"], 10)]) };
     store.apply_changes(HOME, first).unwrap();
-    assert_eq!(store.sync_state(HOME, &inbox()).progress, Progress { cursor: cursor("A"), reached_end: false });
+    let progress = Progress { cursor: cursor("A"), reached_end: false, caught_up: false };
+    assert_eq!(store.sync_state(HOME, &inbox()).progress, progress);
 
     store.apply_changes(HOME, ChangeSet { reached_end: true, ..ChangeSet::new(inbox()) }).unwrap();
-    assert_eq!(store.sync_state(HOME, &inbox()).progress, Progress { cursor: cursor("A"), reached_end: true });
+    let progress = Progress { cursor: cursor("A"), reached_end: true, caught_up: false };
+    assert_eq!(store.sync_state(HOME, &inbox()).progress, progress, "read no further, so not up to the present");
 
     store.apply_changes(HOME, ChangeSet { cursor: cursor("B"), ..ChangeSet::new(inbox()) }).unwrap();
-    let progress = Progress { cursor: cursor("B"), reached_end: true };
+    let progress = Progress { cursor: cursor("B"), reached_end: true, caught_up: true };
     assert_eq!(store.sync_state(HOME, &inbox()).progress, progress, "the oldest message stays found");
     store.take_changes();
 
@@ -283,6 +285,66 @@ fn a_cursor_moves_with_its_changes_and_stays_where_none_is_given() {
     assert!(store.take_changes().is_empty(), "nothing new read, nothing to save");
     let archive = SyncScope::Mailbox(name("Archive"));
     assert_eq!(store.sync_state(HOME, &archive).progress, Progress::default(), "each scope is read apart");
+}
+
+/// `remotes` read on in HOME's Inbox to `at`, `more` to come: what applying them did.
+fn read_on(store: &mut MailStore, remotes: &[&str], at: &str, more: bool) -> Applied {
+    let headers = remotes.iter().map(|remote| header(remote, &["INBOX"], 10)).collect();
+    store.apply_changes(HOME, ChangeSet { cursor: cursor(at), more, ..upserts(inbox(), headers) }).unwrap()
+}
+
+#[test]
+fn mail_arrives_once_its_scope_has_been_read_up_to_the_present() {
+    let mut store = store();
+    for (remotes, at, more) in [(["1", "2"], "A", true), (["3", "4"], "B", false)] {
+        let applied = read_on(&mut store, &remotes, at, more);
+        assert_eq!(applied.inserted.len(), 2);
+        assert!(applied.arrived.is_empty(), "the first read reads what was there already");
+    }
+
+    for (remotes, at, more) in [(["5", "6"], "C", true), (["7", "8"], "D", false)] {
+        let applied = read_on(&mut store, &remotes, at, more);
+        assert_eq!(applied.arrived, applied.inserted, "each change set of a read after it");
+        assert_eq!(applied.arrived.len(), 2);
+    }
+    let again = read_on(&mut store, &["8"], "E", false);
+    assert!(again.inserted.is_empty() && again.arrived.is_empty(), "a message already here doesn't arrive again");
+}
+
+#[test]
+fn a_first_read_cut_short_brings_no_arrivals_when_it_goes_on() {
+    let mut store = store();
+    read_on(&mut store, &["1", "2"], "A", true);
+    // The pass failed, or Ore quit: the next reads on from where the first left off.
+    assert!(read_on(&mut store, &["3"], "B", true).arrived.is_empty());
+    assert!(read_on(&mut store, &["4"], "C", false).arrived.is_empty());
+    assert_eq!(read_on(&mut store, &["5"], "D", false).arrived.len(), 1);
+}
+
+#[test]
+fn neither_a_reset_nor_a_read_back_brings_arrivals() {
+    let mut store = store();
+    read_on(&mut store, &["1"], "A", false);
+
+    let back = upserts(inbox(), vec![header("2", &["INBOX"], 10)]);
+    let applied = store.apply_changes(HOME, back).unwrap();
+    assert_eq!(applied.inserted.len(), 1);
+    assert!(applied.arrived.is_empty(), "read back, without moving the cursor on");
+
+    let reset = ChangeSet { reset: true, cursor: cursor("X"), ..upserts(inbox(), vec![header("3", &["INBOX"], 10)]) };
+    let applied = store.apply_changes(HOME, reset).unwrap();
+    assert_eq!(applied.inserted.len(), 1);
+    assert!(applied.arrived.is_empty(), "a reset reads its scope anew");
+    assert_eq!(read_on(&mut store, &["4"], "Y", false).arrived.len(), 1, "read up to the present again");
+}
+
+#[test]
+fn each_scope_is_read_up_to_the_present_apart() {
+    let mut store = store();
+    read_on(&mut store, &["1"], "A", false);
+    let archive = SyncScope::Mailbox(name("Archive"));
+    let first = ChangeSet { cursor: cursor("X"), ..upserts(archive, vec![header("9", &["Archive"], 5)]) };
+    assert!(store.apply_changes(HOME, first).unwrap().arrived.is_empty());
 }
 
 #[test]

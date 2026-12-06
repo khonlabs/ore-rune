@@ -19,6 +19,7 @@ mod ids;
 mod intent;
 mod mailbox;
 mod message;
+pub mod new_mail;
 pub mod outbox;
 mod outgoing;
 mod platform;

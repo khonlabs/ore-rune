@@ -57,9 +57,10 @@ fn sync_all(store: &mut MailStore, session: &mut impl Session) {
     store.replace_mailboxes(ACCOUNT, mailboxes.clone()).unwrap();
     for scope in session.scopes(&mailboxes) {
         loop {
-            let synced = session.sync(&scope, &store.sync_state(ACCOUNT, &scope)).unwrap();
-            store.apply_changes(ACCOUNT, synced.changes).unwrap();
-            if !synced.more {
+            let changes = session.sync(&scope, &store.sync_state(ACCOUNT, &scope)).unwrap();
+            let more = changes.more;
+            store.apply_changes(ACCOUNT, changes).unwrap();
+            if !more {
                 break;
             }
         }

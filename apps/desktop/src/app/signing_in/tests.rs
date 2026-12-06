@@ -12,7 +12,7 @@ use ore_feature_accounts::Purpose;
 use ore_feature_settings::Page;
 use ore_feature_sidebar::status_key;
 use ore_keychain::{Error, Keychain, MemoryKeychain};
-use ore_sync::{Session, Synced, Transport, Watch};
+use ore_sync::{Session, Transport, Watch};
 use rune::{Key, Mods, Runtime};
 
 use super::SignIn;
@@ -305,7 +305,7 @@ impl Session for Signed {
         self.session.scopes(mailboxes)
     }
 
-    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<Synced, ServerError> {
+    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
         self.signed_in()?;
         self.session.sync(scope, state)
     }

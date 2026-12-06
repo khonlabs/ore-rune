@@ -21,8 +21,11 @@ pub struct Syncing {
 pub struct Turn {
     /// The job for the account's worker, when one starts.
     pub job: Option<Job>,
-    /// The messages new to Ore that came: maybe new mail, and bodies worth fetching ahead.
+    /// The messages new to Ore that came: bodies worth fetching ahead.
     pub inserted: Vec<MessageId>,
+    /// Those of them that arrived, read past where their scope had been read up to the present:
+    /// what may be new mail ([`ore_core::new_mail`]).
+    pub arrived: Vec<MessageId>,
     /// What the server refused, each call with why: what it changed here is undone.
     pub refused: Vec<(Call, ServerError)>,
     /// The drafts the server refused to keep, each with why: they stay here as saved.
@@ -103,14 +106,18 @@ impl Syncing {
                 Err(error) => Event::Failed(not_taken(error)),
             },
             Done::Listed(Err(error)) | Done::Synced(Err(error)) => Event::Failed(error),
-            Done::Synced(Ok(synced)) => match store.apply_changes(self.account, synced.changes) {
-                Ok(applied) => {
-                    turn.inserted = applied.inserted;
-                    Event::Synced { more: synced.more }
+            Done::Synced(Ok(changes)) => {
+                let more = changes.more;
+                match store.apply_changes(self.account, changes) {
+                    Ok(applied) => {
+                        turn.inserted = applied.inserted;
+                        turn.arrived = applied.arrived;
+                        Event::Synced { more }
+                    }
+                    Err(StoreError::UnknownRemoteMailbox { .. }) => Event::Unlisted,
+                    Err(error) => Event::Failed(not_taken(error)),
                 }
-                Err(StoreError::UnknownRemoteMailbox { .. }) => Event::Unlisted,
-                Err(error) => Event::Failed(not_taken(error)),
-            },
+            }
             Done::Performed(performed) => self.take_answers(store, performed, &mut turn, now),
         };
         // Requests that came due during the job go before the pass's next one: noted, they start

@@ -20,6 +20,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V7)?),
     |c| Ok(c.execute_batch(V8)?),
     |c| Ok(c.execute_batch(V9)?),
+    |c| Ok(c.execute_batch(V10)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -333,6 +334,13 @@ CREATE TABLE account_server (
     username TEXT NOT NULL,
     PRIMARY KEY (account, protocol)
 ) STRICT, WITHOUT ROWID;
+";
+
+/// Whether each scope has been read up to the present, so that what is read after arrived. A
+/// scope read before is taken as not, so that nothing already there passes for new mail: the next
+/// pass to read it to the end makes it so.
+const V10: &str = "
+ALTER TABLE sync_progress ADD COLUMN caught_up INTEGER NOT NULL DEFAULT 0;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

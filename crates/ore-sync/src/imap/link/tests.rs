@@ -37,7 +37,7 @@ fn a_connection_the_server_dropped_is_made_again_for_the_call() {
     server.hang_up();
     server.deliver("INBOX", &note(2), &[]);
     let synced = held.sync(&mut session, &scope("INBOX"));
-    assert_eq!(synced.changes.upserts.len(), 1);
+    assert_eq!(synced.upserts.len(), 1);
     assert_eq!(held.subjects(), ["Note 2", "Note 1"]);
     assert_eq!(server.connections(), 2);
 }

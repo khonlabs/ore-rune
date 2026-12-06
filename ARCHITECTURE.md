@@ -249,7 +249,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
 (`RemoteRef`, `RemoteMailboxId`, `SyncCursor` เป็น `Arc<str>` clone ถูก)
 
 - **scope** — `SyncScope::Account` (ทั้ง account ทีเดียว: Gmail history, demo) หรือ `Mailbox(ชื่อ)` (IMAP folder);
-  แต่ละ scope มี `Progress { cursor, reached_end }` ของตัวเอง
+  แต่ละ scope มี `Progress { cursor, reached_end, caught_up }` ของตัวเอง — `caught_up`: เคยอ่านถึงปัจจุบันแล้ว สิ่งที่ change
+  set ถัดไปนำมาจึง "มาถึง" หลังจากนั้น; false ตลอดการอ่านครั้งแรก (อ่านของที่มีอยู่แล้ว) และหลัง reset
 - **`MailStore::replace_mailboxes(account, Vec<RemoteMailbox>)`** — รายการจาก server คือ mailbox ของ account ตอนนี้: จับคู่ด้วย
   ชื่อบน server (เปลี่ยนชื่อ/ย้าย/เปลี่ยน role ได้ `MailboxId` เดิม), ที่ใหม่ได้ id ใหม่, ที่ไม่อยู่ในรายการหายไป
   - ปฏิเสธรายการที่ไม่มี Inbox หรือมีชื่อซ้ำ; รายการเดิมซ้ำ (ลำดับใดก็ได้) ไม่เปลี่ยนอะไร — ไม่มี revision ไม่มี journal
@@ -277,9 +278,12 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     `reset` → ลืมสำเนาของ draft ทุกอันแต่ draft อยู่; ไม่มี upload ค้าง สำเนาหาย = draft ถูกลบที่อื่น → ออกจากที่นี่ด้วย
   - mailbox ที่เนื้อหาตามส่วนที่เหลือ (Starred, All Mail) ใน header ถูกข้าม — flag บอกว่า Flagged มีอะไร
   - `flags`/`placements` ของชื่อที่ไม่อยู่ที่นี่ข้ามไป (มาทั้งฉบับทีหลัง); `vanished` ชนะทุก field
-  - cursor `None` = คงเดิม; `reached_end` พบแล้วพบตลอดจน reset
-  - คืน `Applied { inserted }` — เมลที่ใหม่สำหรับ Ore ตามลำดับที่ server ให้ (ไม่นับฉบับที่แทนฉบับชื่อเดิม หรือที่มาแล้วหายใน
-    ชุดเดียวกัน) สำหรับ new mail และดึง body ล่วงหน้า
+  - cursor `None` = คงเดิม (ทั้ง progress: read-back หรือไม่มีอะไรเปลี่ยน); `reached_end` พบแล้วพบตลอดจน reset; มี cursor และ
+    `more == false` → `caught_up` (ถึงปัจจุบันแล้ว อยู่อย่างนั้นตลอด batch ของการอ่านครั้งถัดไปจน reset)
+  - คืน `Applied { inserted, arrived }` — `inserted`: เมลที่ใหม่สำหรับ Ore ตามลำดับที่ server ให้ (ไม่นับฉบับที่แทนฉบับชื่อเดิม
+    หรือที่มาแล้วหายในชุดเดียวกัน) สำหรับดึง body ล่วงหน้า; `arrived`: ฉบับเหล่านั้นเมื่อ change set พา cursor ไปต่อจาก scope ที่
+    `caught_up` อยู่แล้วและไม่ reset — การอ่านครั้งแรก (แม้ถูกตัดกลางคันแล้วอ่านต่อ pass หลัง), reset และ read-back จึงไม่มี
+    เมลมาถึง: สิ่งที่อาจเป็น new mail (`ore_core::new_mail`)
 - **`ServerCopy { reference, mailboxes, flags }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
   `Message` ที่ UI อ่าน; เมลแสดง = copy ⊕ สิ่งที่ยังขอ server อยู่ (หัวข้อถัดไป) — เปลี่ยนแค่ copy ไม่ขยับ `revision`
 - **`sync_state(account, scope)`** — `SyncState { progress, known }`: known = ชื่อเมลของทั้ง account หรือที่ server file ใน
@@ -348,7 +352,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
 - **`Status`** — สิ่งที่ผู้ใช้เห็นของ state (`State::status`): `Checking` (ระหว่าง full pass เท่านั้น — request สั้น ๆ ไม่นับ),
   `Updated(at)`, `Failed(why)` (pass ล้ม หรือข้าม scope ไป), `Paused { why, until }`, `SignedOut`
 - **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),
-  `sync(scope, state)` → change set เดียว + `more`, `perform(call)` → ชื่อใหม่, `refetch(refs)`, `source(ref)` → เมลทั้งฉบับ
+  `sync(scope, state)` → `ChangeSet` เดียว (`more` เมื่อ server ยังมีอีก), `perform(call)` → ชื่อใหม่, `refetch(refs)`, `source(ref)` → เมลทั้งฉบับ
   (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, source)` → เก็บ draft
   ใน Drafts ด้วย flag ของมัน แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้ามไป) คืนชื่อใหม่ (IMAP APPEND + ลบ, Gmail drafts)
 - **`Transport`** — สิ่งที่ส่งเมลของ account ผ่าน server (SMTP ข้าง IMAP, API ของ Gmail/Microsoft), blocking บน worker ส่งเมล:
@@ -366,7 +370,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
 - **`Syncing`** — `wake(store, now)` (request ที่ถึงเวลา แล้ว `Tick`), `handle` (ทำสิ่งที่ step ขอจาก store: `hurry`,
   `claim` + `claim_saves` — ว่างทั้งคู่ก็ `Performed` ทันที, `sync_state`), `finished(store, done, now) -> Turn` (เอาผลเข้า store:
   `replace_mailboxes`, `apply_changes` — `UnknownRemoteMailbox` คือ `Unlisted`, `answer`, `answer_save`; สิ่งที่ store ไม่รับเป็น
-  `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่) + `refused` (call ที่
+  `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่สำหรับ Ore) + `arrived`
+  (ที่มาถึง: อาจเป็น new mail) + `refused` (call ที่
   server ปฏิเสธพร้อมเหตุผล) + `unsaved` (draft ที่ server ไม่ยอมเก็บพร้อมเหตุผล);
   `next_wake(store)` เวลาที่ต้องปลุก (request ที่ถึงเวลานับเฉพาะเมื่อ state สนใจ: `heeds_due`)
 - **`Watch`** — รอให้ server บอกเองว่าอะไรเปลี่ยน บน connection และ thread ของมันเอง: `watch(&Stop, news: FnMut(SyncScope))

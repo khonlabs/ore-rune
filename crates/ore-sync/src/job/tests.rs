@@ -4,8 +4,8 @@ use ore_core::{
 };
 
 use super::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
+use crate::Session;
 use crate::demo::tests::{draft_save, header, listing, name, reference, server};
-use crate::{Session, Synced};
 
 fn call(work: Work, references: &[&str]) -> Call {
     Call { account: AccountId(1), work, references: references.iter().map(|r| reference(r)).collect(), tries: 1 }
@@ -42,7 +42,8 @@ fn listing_gives_the_mailboxes_and_the_scopes_they_are_read_by() {
 #[test]
 fn a_sync_reads_one_change_set() {
     let done = run(&mut server().session(), Job::Sync { scope: SyncScope::Account, state: SyncState::default() });
-    let Done::Synced(Ok(Synced { changes, more: true })) = done else { panic!("{done:?}") };
+    let Done::Synced(Ok(changes)) = done else { panic!("{done:?}") };
+    assert!(changes.more);
     assert_eq!(changes.upserts.len(), 2);
 }
 
@@ -133,7 +134,7 @@ impl Session for Stubborn {
         vec![SyncScope::Account]
     }
 
-    fn sync(&mut self, _: &SyncScope, _: &SyncState) -> Result<Synced, ServerError> {
+    fn sync(&mut self, _: &SyncScope, _: &SyncState) -> Result<ChangeSet, ServerError> {
         Err(ServerError::Refused("No.".to_owned()))
     }
 

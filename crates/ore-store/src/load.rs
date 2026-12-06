@@ -216,12 +216,13 @@ fn servers(connection: &Connection) -> Result<Vec<(MessageId, ServerCopy)>, Erro
 
 /// How far each scope of each account's server has been read.
 fn progress(connection: &Connection) -> Result<Vec<(AccountId, SyncScope, Progress)>, Error> {
-    let mut statement =
-        connection.prepare("SELECT account, scope, cursor, reached_end FROM sync_progress ORDER BY account, scope")?;
+    let mut statement = connection
+        .prepare("SELECT account, scope, cursor, reached_end, caught_up FROM sync_progress ORDER BY account, scope")?;
     let mut rows = statement.query([])?;
     let mut progress = Vec::new();
     while let Some(row) = rows.next()? {
-        let read = Progress { cursor: row.get::<_, Option<String>>(2)?.map(SyncCursor::new), reached_end: row.get(3)? };
+        let cursor = row.get::<_, Option<String>>(2)?.map(SyncCursor::new);
+        let read = Progress { cursor, reached_end: row.get(3)?, caught_up: row.get(4)? };
         progress.push((AccountId(id(row.get(0)?)?), scope_of(&row.get::<_, String>(1)?)?, read));
     }
     Ok(progress)

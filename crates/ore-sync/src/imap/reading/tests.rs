@@ -64,11 +64,11 @@ fn new_mail_is_listed_after_what_was_read() {
     server.deliver("INBOX", &note(5), &[]);
     let synced = held.sync(&mut server.session(), &scope("INBOX"));
     assert!(!synced.more);
-    assert_eq!(uids(&synced.changes.upserts), vec![4, 5]);
+    assert_eq!(uids(&synced.upserts), vec![4, 5]);
     assert_eq!(held.subjects(), ["Note 5", "Note 4", "Note 3", "Note 2", "Note 1"]);
 
     let quiet = held.sync(&mut server.session(), &scope("INBOX"));
-    assert!(quiet.changes.upserts.is_empty() && quiet.changes.flags.is_empty() && quiet.changes.vanished.is_empty());
+    assert!(quiet.upserts.is_empty() && quiet.flags.is_empty() && quiet.vanished.is_empty());
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn flags_changed_elsewhere_are_read_since_the_last_pass() {
     let (server, mut held) = read_through(3);
     server.set_flags("INBOX", 2, &["\\Seen", "\\Answered"]);
     let synced = held.sync(&mut server.session(), &scope("INBOX"));
-    assert_eq!(synced.changes.flags, vec![(named("INBOX", 101, 2), Flags::SEEN.union(Flags::ANSWERED))]);
+    assert_eq!(synced.flags, vec![(named("INBOX", 101, 2), Flags::SEEN.union(Flags::ANSWERED))]);
     assert!(server.take_commands().iter().any(|command| command.contains("(UID FLAGS) (CHANGEDSINCE")));
 
     held.sync(&mut server.session(), &scope("INBOX"));
@@ -94,7 +94,7 @@ fn a_server_keeping_no_mod_sequences_has_every_flag_read_each_pass() {
     held.sync_through(&mut server.session(), &scope("INBOX"));
     server.set_flags("INBOX", 3, &["$Forwarded"]);
     let synced = held.sync(&mut server.session(), &scope("INBOX"));
-    let mut flags = synced.changes.flags;
+    let mut flags = synced.flags;
     flags.sort_by(|a, b| a.0.cmp(&b.0));
     let expected = vec![
         (named("INBOX", 101, 1), Flags::empty()),
@@ -109,7 +109,7 @@ fn mail_deleted_elsewhere_vanishes() {
     let (server, mut held) = read_through(3);
     server.expunge("INBOX", 2);
     let synced = held.sync(&mut server.session(), &scope("INBOX"));
-    assert_eq!(synced.changes.vanished, vec![named("INBOX", 101, 2)]);
+    assert_eq!(synced.vanished, vec![named("INBOX", 101, 2)]);
     assert_eq!(held.subjects(), ["Note 3", "Note 1"]);
 }
 
@@ -119,7 +119,7 @@ fn what_ore_holds_under_another_mailbox_or_numbering_isnt_this_mailboxs() {
     let strays = [named("Archive", 104, 1), named("INBOX", 99, 1)];
     held.state.known.extend(strays.iter().cloned());
     let synced = held.sync(&mut server.session(), &scope("INBOX"));
-    assert_eq!(synced.changes.vanished, strays.to_vec());
+    assert_eq!(synced.vanished, strays.to_vec());
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn a_mailbox_numbered_afresh_is_read_anew() {
     let (server, mut held) = read_through(3);
     server.renumber("INBOX");
     let synced = held.sync(&mut server.session(), &scope("INBOX"));
-    assert!(synced.changes.reset, "what the scope held is forgotten");
+    assert!(synced.reset, "what the scope held is forgotten");
     let validity = server.validity("INBOX");
     let mut references: Vec<RemoteRef> = held.messages.keys().cloned().collect();
     references.sort();
@@ -139,13 +139,13 @@ fn a_cursor_the_session_didnt_write_has_the_mailbox_read_anew() {
     let server = TestServer::new();
     server.deliver("INBOX", &note(1), &[]);
     let state = SyncState {
-        progress: Progress { cursor: Some(SyncCursor::new("imap0 7")), reached_end: true },
+        progress: Progress { cursor: Some(SyncCursor::new("imap0 7")), reached_end: true, caught_up: true },
         known: HashSet::from([named("INBOX", 101, 1)]),
     };
     let synced = server.session().sync(&scope("INBOX"), &state).unwrap();
-    assert!(synced.changes.reset);
-    assert_eq!(uids(&synced.changes.upserts), vec![1]);
-    assert!(synced.changes.vanished.is_empty(), "the reset forgets what was held");
+    assert!(synced.reset);
+    assert_eq!(uids(&synced.upserts), vec![1]);
+    assert!(synced.vanished.is_empty(), "the reset forgets what was held");
 }
 
 #[test]

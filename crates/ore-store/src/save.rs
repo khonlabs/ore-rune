@@ -253,14 +253,15 @@ fn server_copy(tx: &Transaction<'_>, message: MessageId, copy: Option<&ServerCop
 /// How far `account`'s scope `read` has now been read.
 fn progress(tx: &Transaction<'_>, account: AccountId, read: &SyncScope, progress: &Progress) -> Result<(), Error> {
     tx.prepare_cached(
-        "INSERT INTO sync_progress (account, scope, cursor, reached_end) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (account, scope) DO UPDATE SET cursor = ?3, reached_end = ?4",
+        "INSERT INTO sync_progress (account, scope, cursor, reached_end, caught_up) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (account, scope) DO UPDATE SET cursor = ?3, reached_end = ?4, caught_up = ?5",
     )?
     .execute(params![
         key(account.0)?,
         scope(read),
         progress.cursor.as_ref().map(|cursor| cursor.as_str()),
         progress.reached_end,
+        progress.caught_up,
     ])?;
     Ok(())
 }

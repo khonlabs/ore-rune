@@ -27,7 +27,7 @@ use ore_core::{
 use ore_mime::builder::{Built, adding_bcc};
 use ore_mime::message::ParsedMessage;
 
-use crate::{SendError, Session, Synced, Transport};
+use crate::{SendError, Session, Transport};
 
 mod watch;
 
@@ -314,7 +314,7 @@ impl Server {
     }
 
     /// The change set after the version `since`, given what `known` the scope holds here.
-    fn changes_since(&self, since: u64, known: &HashSet<RemoteRef>) -> Synced {
+    fn changes_since(&self, since: u64, known: &HashSet<RemoteRef>) -> ChangeSet {
         let mut changes = ChangeSet::new(SyncScope::Account);
         // A cursor this server never gave: whatever the scope holds is forgotten, and read anew.
         let since = if since > self.version {
@@ -330,8 +330,8 @@ impl Server {
             }
             read = *version;
         }
-        let more = self.changed.range(read + 1..).next().is_some();
-        if !more {
+        changes.more = self.changed.range(read + 1..).next().is_some();
+        if !changes.more {
             // Read to the end: what Ore holds that the server doesn't has gone.
             let mut vanished: Vec<RemoteRef> =
                 known.iter().filter(|reference| !self.messages.contains_key(*reference)).cloned().collect();
@@ -343,7 +343,7 @@ impl Server {
         if read != since || changes.reset {
             changes.cursor = Some(SyncCursor::new(read.to_string()));
         }
-        Synced { changes, more }
+        changes
     }
 }
 
@@ -374,7 +374,7 @@ impl Session for DemoSession {
         vec![SyncScope::Account]
     }
 
-    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<Synced, ServerError> {
+    fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
         let server = self.call()?;
         if *scope != SyncScope::Account {
             return Err(ServerError::Refused("The demo server is read whole.".to_owned()));

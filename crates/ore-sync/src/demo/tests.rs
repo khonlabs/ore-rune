@@ -1,14 +1,14 @@
 use std::collections::HashSet;
 
 use ore_core::{
-    AccountId, Address, Call, Change, DraftId, DraftSave, Flags, Header, MailboxRole, MessageId, OutgoingMessage,
-    Progress, Refile, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, Stamp, SyncCursor, SyncScope, SyncState,
-    Timestamp, Work,
+    AccountId, Address, Call, Change, ChangeSet, DraftId, DraftSave, Flags, Header, MailboxRole, MessageId,
+    OutgoingMessage, Progress, Refile, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, Stamp, SyncCursor,
+    SyncScope, SyncState, Timestamp, Work,
 };
 use ore_mime::builder::{self, Built, Purpose};
 
 use super::DemoServer;
-use crate::{SendError, Session, Synced, Transport};
+use crate::{SendError, Session, Transport};
 
 pub(crate) fn name(remote: &str) -> RemoteMailboxId {
     RemoteMailboxId::new(remote)
@@ -63,13 +63,13 @@ pub(crate) fn server() -> DemoServer {
 /// How far a scope was read, and what it holds here.
 fn read(cursor: &str, known: &[&str]) -> SyncState {
     SyncState {
-        progress: Progress { cursor: Some(SyncCursor::new(cursor)), reached_end: true },
+        progress: Progress { cursor: Some(SyncCursor::new(cursor)), reached_end: true, caught_up: true },
         known: known.iter().map(|remote| reference(remote)).collect(),
     }
 }
 
-fn names(synced: &Synced) -> Vec<&str> {
-    synced.changes.upserts.iter().map(|header| header.reference.as_str()).collect()
+fn names(changes: &ChangeSet) -> Vec<&str> {
+    changes.upserts.iter().map(|header| header.reference.as_str()).collect()
 }
 
 fn call(work: Work, references: &[&str]) -> Call {
@@ -86,18 +86,18 @@ fn a_first_sync_reads_every_message_a_batch_at_a_time() {
     let first = session.sync(&SyncScope::Account, &SyncState::default()).unwrap();
     assert_eq!(names(&first), ["m1", "m2"]);
     assert!(first.more);
-    assert_eq!(first.changes.cursor, Some(SyncCursor::new("2")));
-    assert!(!first.changes.reached_end && first.changes.vanished.is_empty());
+    assert_eq!(first.cursor, Some(SyncCursor::new("2")));
+    assert!(!first.reached_end && first.vanished.is_empty());
 
     let rest = session.sync(&SyncScope::Account, &read("2", &["m1", "m2"])).unwrap();
     assert_eq!(names(&rest), ["m3"]);
     assert!(!rest.more);
-    assert_eq!(rest.changes.cursor, Some(SyncCursor::new("3")));
-    assert!(rest.changes.reached_end, "everything there is has been read");
+    assert_eq!(rest.cursor, Some(SyncCursor::new("3")));
+    assert!(rest.reached_end, "everything there is has been read");
 
     let nothing = session.sync(&SyncScope::Account, &read("3", &["m1", "m2", "m3"])).unwrap();
     assert!(names(&nothing).is_empty() && !nothing.more);
-    assert_eq!(nothing.changes.cursor, None, "the cursor stays where it is");
+    assert_eq!(nothing.cursor, None, "the cursor stays where it is");
 }
 
 #[test]
@@ -109,26 +109,26 @@ fn what_changes_on_the_server_comes_once_from_the_cursor_on() {
     server.change(&reference("gone"), &flag);
     let changed = session.sync(&SyncScope::Account, &read("3", &["m1", "m2", "m3"])).unwrap();
     assert_eq!(names(&changed), ["m1"]);
-    assert_eq!(changed.changes.upserts[0].flags, Flags::FLAGGED);
-    assert_eq!(changed.changes.cursor, Some(SyncCursor::new("4")));
+    assert_eq!(changed.upserts[0].flags, Flags::FLAGGED);
+    assert_eq!(changed.cursor, Some(SyncCursor::new("4")));
 
     server.delete(&reference("m2"));
     server.put(header("m4", "Projects", 9));
     let state = read("4", &["m1", "m2", "m3"]);
     let after = session.sync(&SyncScope::Account, &state).unwrap();
     assert_eq!(names(&after), ["m4"]);
-    assert_eq!(after.changes.vanished, [reference("m2")]);
-    assert_eq!(after.changes.cursor, Some(SyncCursor::new("6")), "past the deletion too");
+    assert_eq!(after.vanished, [reference("m2")]);
+    assert_eq!(after.cursor, Some(SyncCursor::new("6")), "past the deletion too");
 }
 
 #[test]
 fn a_cursor_the_server_never_gave_reads_the_scope_anew() {
     let mut session = server().batches_of(10).session();
     let synced = session.sync(&SyncScope::Account, &read("99", &["m1", "old"])).unwrap();
-    assert!(synced.changes.reset);
+    assert!(synced.reset);
     assert_eq!(names(&synced), ["m1", "m2", "m3"]);
-    assert_eq!(synced.changes.vanished, [reference("old")]);
-    assert_eq!(synced.changes.cursor, Some(SyncCursor::new("3")));
+    assert_eq!(synced.vanished, [reference("old")]);
+    assert_eq!(synced.cursor, Some(SyncCursor::new("3")));
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn a_message_put_again_under_its_name_takes_the_old_ones_place() {
     let mut session = server.batches_of(10).session();
     let synced = session.sync(&SyncScope::Account, &read("3", &["m1", "m2", "m3"])).unwrap();
     assert_eq!(names(&synced), ["m1"]);
-    assert_eq!(synced.changes.upserts[0].subject, "Another");
+    assert_eq!(synced.upserts[0].subject, "Another");
     let all = session.sync(&SyncScope::Account, &SyncState { progress: Progress::default(), known: HashSet::new() });
     assert_eq!(names(&all.unwrap()), ["m2", "m3", "m1"], "oldest change first");
 }
@@ -259,7 +259,7 @@ fn only_in(server: &DemoServer, mailbox: &str) -> (Header, Vec<u8>) {
     let mut session = server.session();
     let synced = session.sync(&SyncScope::Account, &SyncState::default()).unwrap();
     let filed: Vec<&Header> =
-        synced.changes.upserts.iter().filter(|header| header.mailboxes.contains(&name(mailbox))).collect();
+        synced.upserts.iter().filter(|header| header.mailboxes.contains(&name(mailbox))).collect();
     let [only] = filed[..] else { panic!("one message in {mailbox}: {filed:#?}") };
     let source = session.source(&only.reference).unwrap();
     (only.clone(), source)
@@ -327,7 +327,7 @@ fn a_server_out_of_reach_or_with_nowhere_to_keep_it_turns_mail_back() {
     let refused = ServerError::Refused("The server has no Sent mailbox.".to_owned());
     assert_eq!(without_sent.transport().send(&note(anan())), Err(SendError::TurnedBack(refused)));
     let mut session = without_sent.session();
-    assert!(session.sync(&SyncScope::Account, &SyncState::default()).unwrap().changes.upserts.is_empty());
+    assert!(session.sync(&SyncScope::Account, &SyncState::default()).unwrap().upserts.is_empty());
 }
 
 /// The upload of the owner's draft "Plans" to Drafts, in place of the copy `replacing` names.
@@ -379,7 +379,7 @@ fn a_draft_saved_to_it_is_kept_in_drafts_in_place_of_the_copy_it_replaces() {
     assert_eq!(only_in(&server, "Drafts").0.reference, replaced);
     let read = read("1", &[kept.as_str()]);
     let synced = server.session().sync(&SyncScope::Account, &read).unwrap();
-    assert_eq!(synced.changes.vanished, vec![kept.clone()], "the copy it replaced went");
+    assert_eq!(synced.vanished, vec![kept.clone()], "the copy it replaced went");
 
     let gone_already = DraftSave { replacing: Some(kept), ..draft_save(None) };
     assert!(upload(&server, &gone_already).is_ok(), "one already gone is passed over");
@@ -391,5 +391,5 @@ fn a_draft_with_nowhere_to_go_is_refused() {
     let refused = ServerError::Refused("The server has no mailbox “Drafts”.".to_owned());
     assert_eq!(upload(&server, &draft_save(None)), Err(refused));
     let mut session = server.session();
-    assert!(session.sync(&SyncScope::Account, &SyncState::default()).unwrap().changes.upserts.is_empty());
+    assert!(session.sync(&SyncScope::Account, &SyncState::default()).unwrap().upserts.is_empty());
 }
