@@ -26,8 +26,15 @@ impl<S: Read + Write> Client<S> {
     /// Every mailbox of the account, with the special uses it has (`\Sent`, `\Trash`) where the
     /// server says.
     pub fn list(&mut self) -> Result<Vec<ListItem>, Error> {
+        self.list_matching(b"*")
+    }
+
+    /// The mailboxes whose names `pattern` matches, as LIST matches them (`*` any part of a name,
+    /// `%` any part of one level), with the special uses they have: `INBOX` alone names the Inbox,
+    /// as the server spells it.
+    pub fn list_matching(&mut self, pattern: &[u8]) -> Result<Vec<ListItem>, Error> {
         self.capabilities()?;
-        let mut command = Command::new("LIST").string(b"").string(b"*");
+        let mut command = Command::new("LIST").string(b"").string(pattern);
         if self.offers("LIST-EXTENDED") && self.offers("SPECIAL-USE") {
             command = command.arg("RETURN (SPECIAL-USE)");
         }
@@ -46,9 +53,20 @@ impl<S: Read + Write> Client<S> {
     /// asking for its mod-sequences where the server keeps them. A mailbox that can't be chosen
     /// leaves none chosen.
     pub fn select(&mut self, mailbox: &[u8]) -> Result<Selected, Error> {
+        self.choose("SELECT", mailbox)
+    }
+
+    /// Chooses `mailbox` as [`select`](Self::select) does, to look at alone (EXAMINE): nothing
+    /// done through this connection changes it, nor marks its mail seen.
+    pub fn examine(&mut self, mailbox: &[u8]) -> Result<Selected, Error> {
+        self.choose("EXAMINE", mailbox)
+    }
+
+    /// Chooses `mailbox` with `verb`, SELECT or EXAMINE.
+    fn choose(&mut self, verb: &str, mailbox: &[u8]) -> Result<Selected, Error> {
         self.capabilities()?;
         let condstore = self.offers("CONDSTORE");
-        let mut command = Command::new("SELECT").string(mailbox);
+        let mut command = Command::new(verb).string(mailbox);
         if condstore {
             command = command.arg("(CONDSTORE)");
         }

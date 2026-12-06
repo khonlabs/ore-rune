@@ -3,7 +3,7 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::Duration;
 
-use super::{ConnectError, Wait, broke, connect};
+use super::{ConnectError, Hang, Wait, broke, connect};
 
 /// A server on this computer that runs `serve` on the one connection it takes: its port.
 fn local(serve: impl FnOnce(std::net::TcpStream) + Send + 'static) -> u16 {
@@ -87,4 +87,20 @@ fn a_broken_connection_reads_as_a_sentence() {
     assert_eq!(broke(&closed), "The server closed the connection mid-answer.");
     let reset = io::Error::new(io::ErrorKind::ConnectionReset, "reset by peer");
     assert_eq!(broke(&reset), "The connection to the server broke: reset by peer");
+}
+
+#[test]
+fn a_connection_hung_up_from_another_thread_stops_waiting_at_once() {
+    // A server that says nothing, and listens until Ore goes.
+    let port = local(|mut stream| {
+        stream.read_to_end(&mut Vec::new()).unwrap_or_default();
+    });
+    let mut plain = connect("127.0.0.1", port).unwrap();
+    plain.wait_up_to(Some(Duration::from_secs(600))).unwrap();
+    let handle = plain.hang_up_handle().unwrap();
+    let waiting = thread::spawn(move || plain.read(&mut [0; 1]));
+    handle.hang_up();
+    let read = waiting.join().unwrap();
+    assert!(matches!(read, Ok(0) | Err(_)), "the wait ended without the server: {read:?}");
+    handle.hang_up();
 }

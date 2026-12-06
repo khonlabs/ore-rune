@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
 use ore_core::request::HOLD;
 use ore_core::sync::State;
@@ -14,10 +15,11 @@ use ore_core::{
 use ore_feature_sidebar::status_key;
 use ore_keychain::MemoryKeychain;
 use ore_sync::demo::DemoServer;
-use ore_sync::{Session, Synced, Transport};
+use ore_sync::{Session, Synced, Transport, Watch};
 use ore_ui::format;
 use rune::{Key, PowerEvent, Runtime};
 
+use super::watching::Watcher;
 use super::{Providers, Servers, demo, unkept};
 use crate::app::{App, stamp};
 use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, window};
@@ -34,6 +36,10 @@ impl Servers for Broken {
     }
 
     fn transport(&mut self, _: &Account) -> Option<Box<dyn Transport>> {
+        None
+    }
+
+    fn watch(&mut self, _: &Account) -> Option<Box<dyn Watch>> {
         None
     }
 }
@@ -187,6 +193,20 @@ fn state(app: &App) -> &State {
     app.syncs.lines[&SYNCED].syncing.state()
 }
 
+/// Whether the synced account's server is watched.
+fn watcher(app: &App) -> &Watcher {
+    &app.syncs.lines[&SYNCED].watcher
+}
+
+/// Lets the window take in what its servers tell it unasked, until `done` holds of it.
+fn until(rt: &mut Runtime<App>, woken: &Receiver<()>, done: impl Fn(&App) -> bool) {
+    settle(rt, woken);
+    while !done(&rt.state) {
+        woken.recv_timeout(Duration::from_secs(10)).expect("what a server tells wakes the window");
+        settle(rt, woken);
+    }
+}
+
 /// What the mark beside the synced account's name says, when it shows.
 fn marked(rt: &Runtime<App>) -> Option<String> {
     let key = status_key(SYNCED);
@@ -241,17 +261,55 @@ fn an_icloud_account_with_no_password_kept_waits_for_the_person_to_sign_in_and_r
 
 #[test]
 fn get_mail_brings_what_changed_on_the_server_since() {
-    let server = server();
+    let server = server().silent();
     let (mut rt, woken) = synced(&server);
+    until(&mut rt, &woken, |app| matches!(watcher(app), Watcher::Never));
     server.put(header("m3", 2));
     rt.frame(1.0 / 60.0);
-    assert_eq!(named(&rt.state, "m3"), None, "not before the next pass");
+    assert_eq!(named(&rt.state, "m3"), None, "a server that never says is read a pass at a time");
 
     press(&mut rt, Key::Text("n".to_owned()), shift_command());
     settle(&mut rt, &woken);
     assert!(named(&rt.state, "m3").is_some(), "⇧⌘N gets new mail");
     let progress = rt.state.store.sync_state(SYNCED, &SyncScope::Account).progress;
     assert_eq!(progress.cursor, Some(SyncCursor::new("3")), "read to the server's latest");
+}
+
+#[test]
+fn mail_arriving_on_a_server_that_says_so_comes_at_once_and_the_next_full_pass_stays_due() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    assert!(matches!(watcher(&rt.state), Watcher::On(_)), "watched once the first pass reached it");
+    let rested = state(&rt.state).clone();
+
+    server.put(header("m3", 2));
+    until(&mut rt, &woken, |app| named(app, "m3").is_some());
+    assert_eq!(state(&rt.state), &rested, "it rests as before");
+    server.delete(&RemoteRef::new("m1"));
+    until(&mut rt, &woken, |app| named(app, "m1").is_none());
+    assert_eq!(marked(&rt), None, "in step");
+}
+
+#[test]
+fn a_watch_that_fails_is_tried_again_once_the_next_full_pass_reaches_the_server() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    server.fail_with(Some(ServerError::Unavailable("The connection broke.".to_owned())));
+    until(&mut rt, &woken, |app| matches!(watcher(app), Watcher::Off { .. }));
+    server.fail_with(None);
+    assert!(matches!(state(&rt.state), State::Resting { .. }), "the account's syncing goes on as it was");
+    assert!(told(&rt).is_empty(), "nothing for the person to do");
+
+    server.put(header("m3", 2));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(named(&rt.state, "m3"), None, "unwatched, it waits for the next pass");
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    assert!(named(&rt.state, "m3").is_some());
+    assert!(matches!(watcher(&rt.state), Watcher::On(_)), "watched again");
+
+    server.put(header("m4", 3));
+    until(&mut rt, &woken, |app| named(app, "m4").is_some());
 }
 
 #[test]
@@ -352,6 +410,7 @@ fn a_server_out_of_reach_pauses_quietly_and_is_tried_again_when_the_machine_wake
     assert!(told(&rt).is_empty(), "nothing for the person to do");
     let tried_again = format!("No connection. Ore tries again at {}.", format::time_of_day(*until));
     assert_eq!(marked(&rt), Some(tried_again), "the account's name says so");
+    assert!(matches!(watcher(&rt.state), Watcher::Off { .. }), "nor is it watched");
 
     server.fail_with(None);
     server.put(header("m3", 2));
@@ -360,6 +419,7 @@ fn a_server_out_of_reach_pauses_quietly_and_is_tried_again_when_the_machine_wake
     assert!(matches!(state(&rt.state), State::Resting { .. }), "{:?}", state(&rt.state));
     assert!(named(&rt.state, "m3").is_some());
     assert_eq!(marked(&rt), None, "in step again");
+    assert!(matches!(watcher(&rt.state), Watcher::On(_)), "and watched again");
 }
 
 #[test]

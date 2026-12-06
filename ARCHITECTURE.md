@@ -33,6 +33,7 @@ ore-rune/
 │           ├── app/sync    ให้ทุก account ตรงกับ server: `Servers` (session ต่อ account), worker ต่อ account,
 │           │               `Syncing` บน UI thread, timer เดียว (`SYNC_DUE`), Get Mail, ตื่นจาก sleep → `Reconnect`;
 │           │               sync/downloads: ดาวน์โหลดเมลทั้งฉบับ (body ที่ reader แสดง + เมลใหม่ล่วงหน้า);
+│           │               sync/watching: watch ต่อ account (server บอกเองว่าอะไรเปลี่ยน → อ่าน scope นั้นทันที);
 │           │               sync/demo: demo provider (server ใน memory ต่อ demo account + เมลตัวอย่าง)
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
 │           ├── app/keys    รหัสผ่านของ account ในที่เก็บของระบบ: worker ลืมรหัสผ่านของ account ที่ถูกลบตามลำดับ
@@ -95,14 +96,16 @@ ore-rune/
 │   │                       เพื่อเพิ่ม account → `Trial` ที่ลอง sign in หรือ `Problem` ที่ต้องแก้), `Secret` (รหัสผ่านที่
 │   │                       ลบจาก memory เมื่อ drop), Platform, fixture
 │   ├── ore-imap/           IMAP client บน connection ใดก็ได้ (`Read + Write`): อ่าน/parse response, encode command,
-│   │                       `Client` (ทีละ command), STARTTLS, sign in, LIST/SELECT, UID SEARCH/FETCH/STORE/MOVE, APPEND
+│   │                       `Client` (ทีละ command), STARTTLS, sign in, LIST/SELECT/EXAMINE, UID SEARCH/FETCH/STORE/MOVE,
+│   │                       APPEND, IDLE
 │   ├── ore-keychain/       รหัสผ่านของ account ในที่เก็บของระบบ (keychain ของ macOS, Credential Manager, Secret
 │   │                       Service) ผ่าน keyring-core: `Keychain` (read/write/delete ของ `Secret`)
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto:, listing (header ของ list จาก header block + `Outline` +
 │   │                       ต้นของ text part ที่ server ให้ ก่อนอ่านทั้งฉบับ) — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น, จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls);
-│   │                       `stream`: connection ไป mail server (TCP, TLS ตั้งแต่ byte แรกหรือหลัง STARTTLS)
+│   │                       `stream`: connection ไป mail server (TCP, TLS ตั้งแต่ byte แรกหรือหลัง STARTTLS, `HangUp`
+│   │                       จาก thread อื่น)
 │   ├── ore-smtp/           SMTP client บน connection ใดก็ได้: อ่าน reply, EHLO, STARTTLS, sign in (AUTH PLAIN/LOGIN),
 │   │                       ส่งทีละข้อความ (MAIL/RCPT/DATA)
 │   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body /
@@ -111,7 +114,8 @@ ore-rune/
 │   │                       `run(Job)` บน worker ของ account, `Syncing` (ระหว่าง state machine กับ store),
 │   │                       `imap::ImapSession` (session ของ IMAP), `imap::ImapTransport` (ส่งผ่าน SMTP + file สำเนาใน
 │   │                       Sent), `smtp` (ต่อ SMTP + sign in + แปลคำตอบ), `sign_in` (ลอง `Trial` ก่อนเก็บอะไร),
-│   │                       `demo::DemoServer` (mail server ใน memory)
+│   │                       `Watch` + `Stop` (รอ server บอกเองว่าอะไรเปลี่ยน; `imap::ImapWatch`: IDLE บน Inbox),
+│   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
 │                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`)
 └── scripts/arch-check.sh   guardrails
@@ -328,6 +332,12 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - request ที่ถึงเวลา (`Due`) ไปก่อนงานถัดไปของ pass (ระหว่าง batch ก็ได้) หรือเป็น pass สั้นของมันเองระหว่าง full pass
     แล้วกลับไปพักอย่างเดิม; full pass ที่ถูกขอระหว่างทำงานเริ่มเมื่อ pass นี้จบ (เว้นแต่ pass นี้เป็น full pass ที่ยังไม่ list)
   - change set ที่เอ่ยถึง mailbox ที่ store ไม่รู้จัก (`Unlisted`) → list ใหม่แล้วอ่าน scope นั้นอีกครั้งเดียว; ซ้ำอีก → ข้าม scope
+  - server บอกเองว่า scope หนึ่งเปลี่ยน (`Pushed(scope)`, จาก watch) → ระหว่างพักเป็น pass สั้นที่อ่าน scope นั้นแล้วกลับไปพัก
+    อย่างเดิม (full pass ถัดไปยังถึงเวลาเดิม); ระหว่าง pass อ่านอีกครั้งหลังงานที่วางไว้ — ครั้งเดียว, ไม่ซ้ำกับที่วางไว้แล้ว และไม่
+    เพิ่มถ้า pass นี้จะอ่านทุก scope อยู่ดี; ระหว่างหยุดพัก / `SignedOut` ไม่สนใจ
+  - `State::synced_at` — เวลาที่ full pass ล่าสุดจบโดยไปถึง server (`Last::Synced`) ขณะ account ยังอยู่ตรงที่มันทิ้งไว้ (พัก
+    หรือ pass สั้นระหว่างนั้น); `None` ระหว่าง full pass, หยุดพัก, `SignedOut`, หรือ pass ล่าสุด list ไม่ได้ — สิ่งที่ watch ใช้รู้ว่า
+    เริ่มใหม่ได้เมื่อไร
 - **ล้มเหลว** — `ServerError` บอกว่าหยุดอะไร (`stops_all`):
   - `Refused` / `Garbled` หยุดแค่สิ่งนั้น: scope ข้ามไปและ pass ทำต่อ (`Last::Synced { skipped }`), list ไม่ได้ → pass ล้ม
     (`Last::Failed`) รอ full pass ถัดไป, call → `Outcome::Refused`
@@ -359,6 +369,12 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่) + `refused` (call ที่
   server ปฏิเสธพร้อมเหตุผล) + `unsaved` (draft ที่ server ไม่ยอมเก็บพร้อมเหตุผล);
   `next_wake(store)` เวลาที่ต้องปลุก (request ที่ถึงเวลานับเฉพาะเมื่อ state สนใจ: `heeds_due`)
+- **`Watch`** — รอให้ server บอกเองว่าอะไรเปลี่ยน บน connection และ thread ของมันเอง: `watch(&Stop, news: FnMut(SyncScope))
+  -> Unwatched` บอก scope ของทุกการเปลี่ยนจนกว่าจะถูกหยุด หรือ server/connection ล้ม; `Unwatched`: `Stopped` |
+  `Unsupported` (server ไม่บอกอะไรเลย — watch ใหม่ก็ไม่ดีกว่า) | `Failed(ServerError)` (watch ทีหลังอาจดีกว่า)
+  - `Stop` — หยุด watch จาก thread ไหนก็ได้ (clone = watch เดียวกัน): `Going` | `Waiting(HangUp)` | `Stopped`; watch ลงทะเบียน
+    สิ่งที่มันรอ (`hang_up_with`), `stop()` วางสายสิ่งนั้น *หลัง* ปล่อย lock ของตัวเอง (hang-up ที่ต้องรอ lock ของ watch จึงไม่
+    deadlock กับ watch ที่กำลังดู `is_stopped`) — watch จบทันทีไม่ต้องรอ server พูดครั้งหน้า; หยุดก่อนลงทะเบียน → วางสายทันทีที่ลงทะเบียน
 - **`demo::DemoServer`** — mail server ใน memory: อ่านเป็น scope เดียว (ทั้ง account), ทุกการเปลี่ยนได้ version ถัดไป,
   cursor = version ที่อ่านถึง; ส่งเมลที่เปลี่ยนหลัง cursor ทีละ batch (เปลี่ยนก่อนมาก่อน), `vanished` จาก `known` เมื่ออ่านถึงท้าย,
   cursor ที่ server ไม่เคยให้ → reset. เก็บเมลทั้งฉบับ: header + source. handle เดียวกันเปลี่ยน server แบบที่อุปกรณ์อื่นทำ
@@ -366,7 +382,11 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   ความล้มเหลว), `calls`. `transport()` ส่งผ่าน server: file สำเนาใน Sent (`adding_bcc`, อ่านแล้ว, เวลาจาก Date, ชื่อ `filed-<version>`
   ที่ไม่เคยมีใคร) และเมลที่ส่งถึงตัวเอง (`receiving_at(address)`) เข้า Inbox อีกฉบับ (ไม่มี Bcc, ยังไม่อ่าน); ไม่มี Sent หรือ
   ไม่มี Date → `Refused`; ไม่เคยทิ้งเมลไว้ในความไม่แน่นอน; `file_sent` file สำเนาแบบเดียวกันเมื่อ Sent ยังไม่มี Message-ID
-  นั้น. `save_draft` file draft แบบเดียวกัน (เวลาที่ save) แล้วลบสำเนาที่มันแทน; mailbox ที่ไม่ list → `Refused`
+  นั้น. `save_draft` file draft แบบเดียวกัน (เวลาที่ save) แล้วลบสำเนาที่มันแทน; mailbox ที่ไม่ list → `Refused`.
+  `watch()` → `DemoWatch` ได้ยินทุกการเปลี่ยนจากที่อื่น*หลัง*ที่มันถูกสร้าง (`put`/`change`/`delete` ที่เปลี่ยนอะไรจริง — สิ่งที่ Ore
+  ขอเองมันรู้อยู่แล้ว) เป็นข่าวของ `SyncScope::Account`; รอบน `Condvar` ของ server, hang-up ถือ lock ของ server ก่อน notify จึงไม่
+  หลุดระหว่างดูกับรอ; สิ่งที่เปลี่ยนก่อน server ล้มยังบอกก่อน แล้ว `fail_with` จบ watch ด้วยความล้มเหลวนั้น; `silent()` = server
+  ที่ไม่บอกอะไร (ไม่มี IDLE): ทุก watch จบ `Unsupported` ทันที
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่
   ต่อจนเมลแรก (`None` = ยังส่งจาก account แบบนั้นไม่ได้); `Providers` ตาม `Account::provider`: demo → `DemoServer` ใน memory
@@ -401,6 +421,17 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - ดึงล่วงหน้า: pass ที่จบดี (`Resting`) ส่งเมลใหม่ของ pass (`Turn::inserted`) ผ่าน `worth_fetching`: ไม่เกิน 15 ฉบับ,
     ใน Inbox ก่อน ใหม่สุดก่อน แล้วที่เหลือ, ไม่เอาที่ทิ้งแล้ว (Trash/Junk) หรือไฟล์รวมเกิน 2 MB; pass ที่จบสั้นไม่ดึง
   - worker ที่หยุดเอง → เมลที่ reader รออยู่ขึ้น Failed ("Ore stopped downloading …"), ขอครั้งหน้าเริ่ม worker ใหม่
+- **watch (`app/sync/watching`)** — `Servers::watch(account)` ให้ watch ที่ยังไม่ต่อจนเริ่ม (demo → `DemoWatch`, iCloud/IMAP →
+  `ImapWatch` ด้วย `Credentials` เดียวกัน, ที่ Ore ยัง watch ไม่ได้ → `None`); `Watcher` ต่อ account ข้าง worker:
+  `Off { after }` | `On(Watching)` | `Never`
+  - เริ่มเมื่อ full pass ที่จบหลัง `after` ไปถึง server แล้ว (`State::synced_at() > after`) — ไม่เริ่มคู่กับ pass แรก (รหัสผิดจะได้
+    ไม่ถูกปฏิเสธสองครั้ง); รันบน `rune::task::spawn` ("ore-watch"), ทุกข่าว/การจบส่งเข้า channel แล้วปลุกหน้าต่าง (`Teller`:
+    channel drop ก่อน wake หน้าต่างจึงเห็นว่า watch ที่ panic หายไป)
+  - ทุก poll: ข่าว → `Event::Pushed(scope)` (เมลใหม่มาทันทีโดย full pass ถัดไปยังถึงเวลาเดิม); account หยุดพักหรือ `SignedOut`
+    → หยุด watch (`Off { after: None }`: ระหว่างนั้น Ore ไม่ถาม server อะไร); watch ล้ม/panic → `Off { after: synced_at }` เริ่มใหม่
+    หลัง full pass *ถัดไป* — server ที่ตัด watch ซ้ำ ๆ ถูกลองครั้งละ pass ไม่วน; `Unsupported` / ไม่มี watch → `Never`
+  - `Watching` drop (account ถูกลบ, worker หยุด, หยุดพัก) → `Stop::stop` วางสายทันที; watch ที่ถูกหยุดไม่บอกอะไรอีก (channel ปิดแล้ว);
+    watch ไม่นับใน `is_settled` (มันรอเสมอ) — test ที่ต้องการข่าวรอด้วย `until(...)`, test ที่ต้องไม่มีข่าวใช้ `DemoServer::silent()`
 - **เครื่องหมายใน sidebar (`features/sidebar/src/status.rs`)** — ท้าย header ของ account (`SidebarSection::action`,
   key `status_key(account)`) เฉพาะเมื่อน่ามอง: `Updated` ไม่มีอะไร; `Checking` = `Loader` จาง ๆ ที่โผล่เมื่อ pass นานถึง 1 s
   (`enter_delay` — pass เร็ว ๆ ทุก 5 นาทีจึงไม่กระพริบ); หยุดพักเพราะออฟไลน์ = เมฆขีดฆ่า, เพราะ server ให้รอ = นาฬิกา (จาง ๆ);
@@ -415,7 +446,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   TLS 1.2+) ตรวจ cert แบบเดียวกับ browser ของ OS (platform verifier); ไม่มี connection ที่ไม่เข้ารหัสไปถึงการ sign in
   เพราะ `Private` (marker trait) มีแค่ `Secure`; `ConnectError`: Unreachable (ไปไม่ถึง/หลุด) | Untrusted (ทำให้เป็นส่วนตัวไม่ได้:
   cert ผิด, server ไม่พูด TLS) — คนละเรื่องกันสำหรับผู้ใช้; `Wait` ให้ protocol รอนานกว่า 60 s โดยตั้งใจ (IDLE, คำตอบของ
-  SMTP หลังข้อความทั้งฉบับ), `broke` คือประโยคที่บอกว่า connection หลุดหรือเงียบเพราะอะไร
+  SMTP หลังข้อความทั้งฉบับ), `broke` คือประโยคที่บอกว่า connection หลุดหรือเงียบเพราะอะไร; `Hang::hang_up_handle()` →
+  `HangUp` ที่ส่งไป thread อื่นได้: `hang_up()` ปิด connection ทั้งสองทาง (`shutdown`) — การรอบน connection นั้นจบทันที
 - **`ore-imap`** — `Client<S: Read + Write>` ส่งทีละ command ด้วย tag ของมัน แล้วอ่านจนได้ผล เก็บ untagged data ที่มาระหว่างทาง;
   test ใช้ connection ที่ server พูดตาม script (`testing::Wire`) ไม่ออกเน็ต
   - **อ่าน** (`reader`) — ทีละ response ทั้งก้อน: บรรทัด + literal ทุกตัวที่บรรทัดประกาศ (`{n}`) ก่อน parse จึงไม่มีวันรอ
@@ -434,6 +466,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - **UID** — `UidSet` เป็น range ขึ้นเสมอ; "ตั้งแต่ n" เขียน `n:4294967295` ไม่ใช่ `n:*` (ที่ได้เมลใหม่สุดแม้เก่ากว่า n);
     `uid_fetch` เก็บเฉพาะ UID ที่ขอ (ข่าวของเมลอื่นที่มาระหว่างทางข้ามไป) และรวม FETCH หลายก้อนของเมลเดียว;
     `uid_move` = MOVE หรือ COPY → `\Deleted` → UID EXPUNGE (ไม่มี UIDPLUS → EXPUNGE ทั้ง mailbox อย่าง client อื่น)
+  - **IDLE** (`client/idle`, RFC 2177) — `idle(renew)`: ไม่มี IDLE ใน capability → Unsupported; รอ `+` แล้วรอ untagged data
+    ใด ๆ หรือความเงียบ `renew` (ดูด้วย `fill_buf` ใต้ read timeout ก่อนกิน byte ไหน จึงไม่ตัด response กลางทาง) → `DONE` → tagged
+    OK; คืน data ที่ได้ยิน (capability ที่มาระหว่างทางเรียนรู้ด้วย); server จบ IDLE เองก็รับ; BYE ระหว่างรอ → Closed พร้อมเหตุผล
+    ทันที (server ปล่อยแล้ว ไม่ส่ง DONE); `list_matching(pattern)`, `examine` (SELECT แบบดูอย่างเดียว)
   - **`Error`** — Closed (หลุด/เงียบนาน/BYE พร้อมเหตุผล) | Refused (NO) | Rejected (BAD) | Unsupported | Garbled | TooLarge
 - **`ore-smtp`** — `Client<S>` ส่งทีละ command รอ reply (`250-…` จนถึง `250 …`, บรรทัดไม่เกิน 4 KiB, ไม่เกิน 256 บรรทัด);
   EHLO ด้วย `[127.0.0.1]` (ไม่ใช่ `localhost` ที่บาง server นับเป็น spam); STARTTLS แบบเดียวกับ IMAP (ต้องมี, ไม่มี byte ค้าง,
@@ -513,8 +549,14 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   Unsupported/Unsendable/TooLarge → `Refused`, อ่านไม่ออก → `Garbled`, ไม่มีคำตอบหลังข้อความ → `SendError::Uncertain`;
   `file_sent` ผ่าน IMAP `Link` ของตัวเอง (ทำเมื่อ file ครั้งแรกแล้วเก็บไว้, หลุดทำใหม่ครั้งเดียว): SELECT Sent → หา Message-ID
   (ตรวจ id ทั้งตัว) → ไม่มีจึง APPEND สำเนา `adding_bcc` พร้อม `\Seen` ลงวันที่จาก Date
+- **watch (`ImapWatch<D: Dial>`)** — connection ของตัวเอง (dial เมื่อเริ่ม บน thread ของ watch), ลงทะเบียน `HangUp` กับ
+  `Stop`, ไม่มี IDLE → `Unsupported`; หา Inbox ด้วย `LIST "" INBOX` (ชื่อตามที่ server สะกด — ตรงกับ scope ของ session) →
+  EXAMINE → `idle(9 นาที)` วนจนถูกหยุด (ต่ออายุก่อน 30 นาทีที่ server รอ และก่อน router ลืม connection ที่เงียบ); EXISTS/EXPUNGE/
+  FETCH = ข่าวของ `SyncScope::Mailbox(INBOX)`; error → `Failed(failure(error))`; ถูกหยุดระหว่างรอ → `Stopped` ไม่ใช่ error ของ
+  connection ที่ถูกวางสาย. watch แค่ Inbox: connection หนึ่งรอได้ mailbox เดียว และเมลมาที่นั่น — ที่อื่นรอ full pass
 - **test** — `testing::TestServer`: IMAP server ใน memory ที่เก็บ mailbox, UID, flag, mod-sequence จริง และพูดกับ `Client`
-  ตัวเดียวกับของจริงผ่าน connection ใน memory (เอา capability ออกได้ทีละตัว, ตัด connection, เปลี่ยนรหัสผ่าน, ให้เลขใหม่);
+  ตัวเดียวกับของจริงผ่าน connection ใน memory (เอา capability ออกได้ทีละตัว, ตัด connection, เปลี่ยนรหัสผ่าน, ให้เลขใหม่,
+  สิ่งที่เกิดระหว่าง IDLE ตาม script: `while_idle([Idle::Deliver/Flag/Expunge/Quiet/Bye])` ทีละ IDLE, หมด script = วางสาย);
   มี test รอบเต็มกับ `MailStore` จริง (archive ที่นี่ → call → ชื่อใหม่ → sync: เมลเดิมอยู่ใน Archive ฉบับเดียว);
   `smtp::testing::TestSmtp`: SMTP server ใน memory (AUTH PLAIN, MAIL/RCPT/DATA, เก็บสิ่งที่รับ, ตอบขั้นไหนก็ได้แทนครั้งเดียว,
   วางสายหลังข้อความ) พูดกับ `ore_smtp::Client` ตัวจริง

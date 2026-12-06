@@ -1,6 +1,6 @@
 //! IMAP for Ore: a client that speaks IMAP4rev1 (RFC 3501) with the extensions Ore reads mail
-//! by (CONDSTORE, ENABLE, UIDPLUS, MOVE, LITERAL+, SASL-IR, SPECIAL-USE) over any connection that
-//! reads and writes bytes. It knows nothing of Ore's mail: it says what the server said, and the
+//! by (CONDSTORE, ENABLE, UIDPLUS, MOVE, LITERAL+, SASL-IR, SPECIAL-USE, IDLE) over any connection
+//! that reads and writes bytes. It knows nothing of Ore's mail: it says what the server said, and the
 //! IMAP session in `ore-sync` makes Ore's sense of it.
 //!
 //! A [`Client`] sends one command at a time and reads until the command's outcome, gathering the
@@ -27,7 +27,7 @@ use std::fmt;
 pub use client::Client;
 pub use mailbox::Selected;
 pub use message::{Appended, Moved, Searched, Store};
-pub use ore_net::stream::Private;
+pub use ore_net::stream::{Private, Wait};
 pub use response::{Code, Condition, Data, Fetch, FetchItem, ListItem, State};
 pub use structure::{Disposition, Single, Structure};
 pub use uids::{UidRange, UidSet};

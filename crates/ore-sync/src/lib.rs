@@ -3,7 +3,8 @@
 //! provider gives its own ([`imap`] with [`smtp`], the [`demo`] server). A connection that signs in
 //! with a password reads it from the system's credential store ([`Credentials`]) each time, and an
 //! account is signed in to before it is added, or its password kept ([`sign_in`]). An
-//! account's worker holds its session and does one [`Job`] at a time ([`run`]). [`Syncing`] stands
+//! account's worker holds its session and does one [`Job`] at a time ([`run`]). Beside it, a
+//! [`Watch`] waits for the server to say what changes, unasked. [`Syncing`] stands
 //! between the account's state machine ([`ore_core::sync`]) and the store: what each job takes from
 //! the store, and what its result does to it.
 //!
@@ -20,6 +21,7 @@ mod sign_in;
 pub mod smtp;
 mod syncing;
 mod transport;
+mod watch;
 
 pub use credentials::Credentials;
 pub use job::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
@@ -27,6 +29,7 @@ pub use session::{Session, Synced};
 pub use sign_in::sign_in;
 pub use syncing::{Syncing, Turn};
 pub use transport::{SendError, Transport};
+pub use watch::{Stop, Unwatched, Watch};
 
 use ore_core::ServerError;
 use ore_net::stream::ConnectError;

@@ -8,7 +8,9 @@
 //! scope the server is read by, in the order it gives. One comes [`FULL_PASS_EVERY`], when the
 //! person asks for mail, and when the way to the server may have opened again. Changes made here
 //! go to the server as they come due: before the next job of a pass, or in a short pass of their own
-//! between full passes. A failure of one thing (a scope the server won't read) lets the pass go on.
+//! between full passes. A scope the server says changed, unasked (IMAP IDLE), is read the same way:
+//! next in a pass under way, or in a short pass between full passes. A failure of one thing (a scope
+//! the server won't read) lets the pass go on.
 //! A failure that stops everything (no connection, too many requests, a sign-in turned down) pauses
 //! the account, longer each time it happens again in a row.
 
@@ -114,7 +116,7 @@ impl State {
             Self::Resting { last, .. } => last.status(),
             Self::Working(pass) => match &pass.kind {
                 Kind::Full => Status::Checking,
-                Kind::Requests { last, .. } => last.status(),
+                Kind::Between { last, .. } => last.status(),
             },
             Self::Paused { until, error, .. } => Status::Paused { why: error.clone(), until: *until },
             Self::SignedOut => Status::SignedOut,
@@ -132,6 +134,21 @@ impl State {
         }
     }
 
+    /// When the last full pass ended, having reached the server, while the account stands where it
+    /// left it: resting after it, or between it and the next. None before any, during a full pass,
+    /// while paused or signed out, and when the last couldn't list the mailboxes or hand over
+    /// requests.
+    pub fn synced_at(&self) -> Option<Timestamp> {
+        let last = match self {
+            Self::Resting { last, .. } | Self::Working(Pass { kind: Kind::Between { last, .. }, .. }) => last,
+            Self::Working(_) | Self::Paused { .. } | Self::SignedOut => return None,
+        };
+        match last {
+            Last::Synced { at, .. } => Some(*at),
+            Last::Never | Last::Failed(_) => None,
+        }
+    }
+
     /// When the clock next means something to it ([`Event::Tick`]): a full pass comes due or a
     /// pause ends. None while only a job's result or the person moves it on.
     pub fn next_tick(&self) -> Option<Timestamp> {
@@ -139,7 +156,7 @@ impl State {
             Self::Resting { next, .. } => Some(*next),
             Self::Paused { until, .. } => Some(*until),
             Self::Working(pass) => match &pass.kind {
-                Kind::Requests { next, .. } if !pass.again => Some(*next),
+                Kind::Between { next, .. } if !pass.again => Some(*next),
                 _ => None,
             },
             Self::SignedOut => None,
@@ -220,9 +237,10 @@ pub struct Pass {
 enum Kind {
     /// Listing the mailboxes and reading every scope.
     Full,
-    /// Handing over requests that came due between full passes, then resting as before: until
-    /// `next`, the last full pass having ended as `last` says.
-    Requests { next: Timestamp, last: Last },
+    /// Between full passes, handing over requests that came due or reading a scope the server
+    /// said changed, then resting as before: until `next`, the last full pass having ended as
+    /// `last` says.
+    Between { next: Timestamp, last: Last },
 }
 
 /// Failures of one kind in a row.
@@ -264,9 +282,10 @@ impl Pass {
         Self::new(Job::List, Kind::Full, streak)
     }
 
-    /// A pass handing over requests, between full passes.
-    fn requests(next: Timestamp, last: Last) -> Self {
-        Self::new(Job::Perform, Kind::Requests { next, last }, None)
+    /// A pass between full passes that starts with `job`: handing over requests, or reading a
+    /// scope the server said changed.
+    fn between(job: Job, next: Timestamp, last: Last) -> Self {
+        Self::new(job, Kind::Between { next, last }, None)
     }
 
     fn new(job: Job, kind: Kind, streak: Option<Streak>) -> Self {
@@ -281,6 +300,15 @@ impl Pass {
     /// Whether it makes the full pass asked for now: a full pass that has yet to list the mailboxes.
     fn covers_full_pass(&self) -> bool {
         self.job == Job::List
+    }
+
+    /// Reads `scope` once the jobs planned are done, as the server said it changed: unless this
+    /// pass has yet to list the mailboxes, and so to plan every scope, or plans to read it already.
+    fn read_again(&mut self, scope: SyncScope) {
+        let planned = self.plan.iter().any(|job| matches!(job, Job::Sync { scope: planned, .. } if *planned == scope));
+        if !self.covers_full_pass() && !planned {
+            self.plan.push_back(Job::Sync { scope, relisted: false });
+        }
     }
 
     /// Takes how its job went, short of a failure that stops everything.
@@ -326,13 +354,13 @@ impl Pass {
     /// Where the account stands once this pass ends at `now`, failed with `failure` or not: in
     /// another full pass when one was asked for or came due, resting otherwise.
     fn end(self, now: Timestamp, failure: Option<ServerError>) -> State {
-        let due = matches!(&self.kind, Kind::Requests { next, .. } if *next <= now);
+        let due = matches!(&self.kind, Kind::Between { next, .. } if *next <= now);
         if self.again || due {
             return State::Working(Pass::full(None));
         }
         let (next, last) = match self.kind {
             Kind::Full => (now + FULL_PASS_EVERY, Last::Synced { at: now, skipped: self.skipped }),
-            Kind::Requests { next, last } => (next, last),
+            Kind::Between { next, last } => (next, last),
         };
         State::Resting { next, last: failure.map_or(last, Last::Failed) }
     }
@@ -359,6 +387,9 @@ pub enum Event {
     Refresh,
     /// The way to servers may have opened again: the network changed, the computer woke.
     Reconnect,
+    /// The server said, unasked, that something changed in this scope: mail came or went, or a
+    /// message's flags changed elsewhere (IMAP IDLE).
+    Pushed(SyncScope),
     /// The worker listed the mailboxes and the store took them: the server is read by these scopes,
     /// in this order.
     Listed(Vec<SyncScope>),
@@ -396,14 +427,18 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             Event::Tick if *next <= now => enter(state, State::Working(Pass::full(None))),
             Event::Refresh | Event::Reconnect => enter(state, State::Working(Pass::full(None))),
             Event::Due => {
-                let pass = Pass::requests(*next, last.clone());
+                let pass = Pass::between(Job::Perform, *next, last.clone());
+                enter(state, State::Working(pass))
+            }
+            Event::Pushed(scope) => {
+                let pass = Pass::between(Job::Sync { scope, relisted: false }, *next, last.clone());
                 enter(state, State::Working(pass))
             }
             _ => Effect::None,
         },
         State::Working(pass) => match event {
             Event::Tick => {
-                if matches!(&pass.kind, Kind::Requests { next, .. } if *next <= now) {
+                if matches!(&pass.kind, Kind::Between { next, .. } if *next <= now) {
                     pass.again = true;
                 }
                 Effect::None
@@ -414,6 +449,10 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             }
             Event::Refresh | Event::Reconnect => {
                 pass.again |= !pass.covers_full_pass();
+                Effect::None
+            }
+            Event::Pushed(scope) => {
+                pass.read_again(scope);
                 Effect::None
             }
             Event::Failed(error) if error.stops_all() => {

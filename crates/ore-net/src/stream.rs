@@ -6,11 +6,12 @@
 //!
 //! Each read and write gives up after [`TIMEOUT`] of silence, unless the protocol waits longer on
 //! purpose ([`Wait`]); connecting gives up after [`CONNECT_TIMEOUT`] on each of the server's
-//! addresses.
+//! addresses. A connection that waits long can be hung up from another thread ([`Hang`]), which
+//! ends the wait at once.
 
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -34,6 +35,42 @@ pub trait Wait {
     /// (IMAP IDLE) stays quiet for long, or one handed a whole message (SMTP) checks it before it
     /// answers; [`TIMEOUT`] again with `None`.
     fn wait_up_to(&self, limit: Option<Duration>) -> io::Result<()>;
+}
+
+/// A connection another thread can end at once: one held open for the server to say when mail
+/// comes (IMAP IDLE) is let go without waiting for the server to speak.
+pub trait Hang {
+    /// What hangs this connection up from another thread.
+    fn hang_up_handle(&self) -> io::Result<HangUp>;
+}
+
+/// What ends a connection from another thread: a read or write waiting on it fails at once, and
+/// any after it.
+pub struct HangUp(Box<dyn Fn() + Send + Sync>);
+
+impl HangUp {
+    /// What does `hang_up` to end a connection: for a connection that isn't TCP, as tests have.
+    pub fn new(hang_up: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(Box::new(hang_up))
+    }
+
+    /// The handle that shuts `tcp` down, both ways.
+    fn of(tcp: &TcpStream) -> io::Result<Self> {
+        let tcp = tcp.try_clone()?;
+        // Shutting down a connection already shut, or broken, changes nothing.
+        Ok(Self::new(move || tcp.shutdown(Shutdown::Both).unwrap_or_default()))
+    }
+
+    /// Ends the connection. Ending one that has ended changes nothing.
+    pub fn hang_up(&self) {
+        (self.0)();
+    }
+}
+
+impl fmt::Debug for HangUp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HangUp")
+    }
 }
 
 /// A TCP connection to a server, before TLS: what it greets on and offers STARTTLS on.
@@ -112,6 +149,18 @@ impl Wait for Plain {
 impl Wait for Secure {
     fn wait_up_to(&self, limit: Option<Duration>) -> io::Result<()> {
         self.tls.sock.set_read_timeout(Some(limit.unwrap_or(TIMEOUT)))
+    }
+}
+
+impl Hang for Plain {
+    fn hang_up_handle(&self) -> io::Result<HangUp> {
+        HangUp::of(&self.tcp)
+    }
+}
+
+impl Hang for Secure {
+    fn hang_up_handle(&self) -> io::Result<HangUp> {
+        HangUp::of(&self.tls.sock)
     }
 }
 

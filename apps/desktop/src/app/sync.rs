@@ -5,7 +5,8 @@
 //! server Ore can't reach yet is kept here alone.
 //!
 //! Each account's messages download from its server beside its syncing ([`downloads`]): the
-//! bodies the reader shows that aren't here, and those of new mail, fetched ahead.
+//! bodies the reader shows that aren't here, and those of new mail, fetched ahead. Its server is
+//! watched beside it too ([`watching`]), so that what changes there is read as it changes.
 //!
 //! Each account's mail is sent through its server's own transport ([`Servers::transport`]), handed
 //! out here so that no message is tried while its account waits for the person to sign in again.
@@ -28,18 +29,20 @@ use ore_core::sync::{Event, State, Status};
 use ore_core::{Account, AccountId, Call, DraftSave, MailStore, MessageId, Provider, ServerError, Timestamp, Work};
 use ore_keychain::Keychain;
 use ore_sync::demo::DemoServer;
-use ore_sync::imap::{ImapServer, ImapSession, ImapTransport};
+use ore_sync::imap::{ImapServer, ImapSession, ImapTransport, ImapWatch};
 use ore_sync::smtp::SmtpServer;
-use ore_sync::{Credentials, Done, Job, Session, Syncing, Transport};
+use ore_sync::{Credentials, Done, Job, Session, Syncing, Transport, Watch};
 use ore_ui::format;
 use rune::{PowerEvent, Tx, WakeKey};
 
 use super::wake::Wake;
 use crate::App;
 use downloads::{Downloaded, Downloads, Wanted, worth_fetching};
+use watching::Watcher;
 
 pub(crate) mod demo;
 mod downloads;
+mod watching;
 
 /// Why an account whose worker stopped is kept here alone, until Get Mail.
 const STOPPED: &str = "Ore stopped keeping this account up to date after a problem of its own. Get Mail tries again.";
@@ -59,6 +62,10 @@ pub(crate) trait Servers {
     /// What sends `account`'s mail. Making it does no work: it connects with its first message.
     /// None when Ore can't send from that kind of account yet.
     fn transport(&mut self, account: &Account) -> Option<Box<dyn Transport>>;
+
+    /// A watch of `account`'s server. Making it does no work: it connects once it starts. None when
+    /// Ore can't watch that kind of server.
+    fn watch(&mut self, account: &Account) -> Option<Box<dyn Watch>>;
 }
 
 /// Each account's own server, by its provider: a demo account's in Ore's memory, an iCloud or other
@@ -130,6 +137,16 @@ impl Servers for Providers {
             }
         };
         Some(transport)
+    }
+
+    fn watch(&mut self, account: &Account) -> Option<Box<dyn Watch>> {
+        let watch: Box<dyn Watch> = match self.reach(account)? {
+            Reached::Demo(server) => Box::new(server.watch()),
+            Reached::Imap(servers, credentials) => {
+                Box::new(ImapWatch::new(ImapServer::new(servers.imap.clone(), credentials)))
+            }
+        };
+        Some(watch)
     }
 }
 
@@ -227,7 +244,11 @@ impl Syncs {
         for (&account, line) in &mut self.lines {
             let mut refused = Refused::default();
             match line.poll(store, now, &mut refused) {
-                Ok(moved) => polled.changed |= moved,
+                Ok(moved) => {
+                    polled.changed |= moved;
+                    let watch = || store.account(account).and_then(|account| self.servers.watch(account));
+                    line.watcher.follow(line.syncing.state(), watch, &self.wake);
+                }
                 Err(Stopped) => stopped.push(account),
             }
             polled.problems.extend(refused.told(title(store, account)));
@@ -370,6 +391,8 @@ struct Line {
     done: Receiver<Done>,
     /// The mail new to Ore in the pass under way, some fetched ahead once it ends.
     arrived: Vec<MessageId>,
+    /// Whether its server is watched, beside the worker.
+    watcher: Watcher,
 }
 
 /// An account's worker stopped: it panicked, and with it went the job it was doing.
@@ -381,11 +404,12 @@ impl Line {
     /// wakes the window through `wake` each time it is done with a job, and as it ends.
     fn start(account: AccountId, session: Box<dyn Session>, now: Timestamp, wake: &Wake) -> io::Result<Self> {
         let (jobs, done) = serve("ore-sync", session, wake, ore_sync::run)?;
-        Ok(Self { syncing: Syncing::new(account, now), jobs, done, arrived: Vec::new() })
+        Ok(Self { syncing: Syncing::new(account, now), jobs, done, arrived: Vec::new(), watcher: Watcher::new() })
     }
 
     /// Takes in what the worker finished, gathering what the server refused in `refused`, then what
-    /// came due by `now`, handing the worker its next job. Whether the syncing moved.
+    /// came due by `now` and what the server told of unasked, handing the worker its next job.
+    /// Whether the syncing moved.
     fn poll(&mut self, store: &mut MailStore, now: Timestamp, refused: &mut Refused) -> Result<bool, Stopped> {
         let mut moved = false;
         loop {
@@ -404,6 +428,9 @@ impl Line {
         let job = self.syncing.wake(store, now);
         moved |= job.is_some();
         self.hand_over(store, job, now)?;
+        for scope in self.watcher.take_news(self.syncing.state()) {
+            self.handle(store, Event::Pushed(scope), now)?;
+        }
         Ok(moved)
     }
 

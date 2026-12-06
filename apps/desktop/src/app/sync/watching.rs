@@ -1,0 +1,131 @@
+//! Hearing from each account's server unasked. Once a full pass has reached an account's server, a
+//! watch of it ([`Watch`]) runs on a thread of its own: each change it tells of moves the account's
+//! syncing on to read that scope ([`Event::Pushed`](ore_core::sync::Event::Pushed)), so new mail
+//! comes as it arrives rather than with the next full pass.
+//!
+//! While the account's syncing is paused, or waits for the person to sign in again, its server is
+//! not watched: Ore asks it nothing then. A watch that fails starts again once the next full pass
+//! has reached the server, so a server that keeps letting go of it is tried once a pass, never in a
+//! loop. One whose server never says what changes is not started again.
+
+use std::io;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+
+use ore_core::sync::State;
+use ore_core::{SyncScope, Timestamp};
+use ore_sync::{Stop, Unwatched, Watch};
+
+use super::Waking;
+use crate::app::wake::Wake;
+
+/// Whether an account's server is watched.
+pub(super) enum Watcher {
+    /// Not watched: a watch starts once a full pass that ended after `after` has reached the
+    /// server, or any full pass that has, when there is no `after`.
+    Off { after: Option<Timestamp> },
+    /// Watched.
+    On(Watching),
+    /// The server never says what changes, or Ore can't watch that kind of server.
+    Never,
+}
+
+/// A watch running on a thread of its own. Dropping it stops the watch.
+pub(super) struct Watching {
+    stop: Stop,
+    heard: Receiver<Heard>,
+}
+
+/// What a watch tells the window.
+enum Heard {
+    /// Something changed in this scope.
+    News(SyncScope),
+    /// The watch ended on its own, for this reason.
+    Ended(Unwatched),
+}
+
+impl Watcher {
+    /// An account's server, not watched until a full pass has reached it.
+    pub(super) fn new() -> Self {
+        Self::Off { after: None }
+    }
+
+    /// The scopes the watch told of since last asked, the account's syncing standing in `state`. A
+    /// watch that has ended is off from now on, or for good when its server never says.
+    pub(super) fn take_news(&mut self, state: &State) -> Vec<SyncScope> {
+        let Self::On(watching) = self else { return Vec::new() };
+        let mut news = Vec::new();
+        let never = loop {
+            match watching.heard.try_recv() {
+                Ok(Heard::News(scope)) => news.push(scope),
+                Ok(Heard::Ended(ended)) => break ended == Unwatched::Unsupported,
+                Err(TryRecvError::Empty) => return news,
+                // The thread went without a word: it panicked, which a later watch may not.
+                Err(TryRecvError::Disconnected) => break false,
+            }
+        };
+        *self = if never { Self::Never } else { Self::Off { after: state.synced_at() } };
+        news
+    }
+
+    /// Starts or stops watching as the account's syncing in `state` allows: `watch` makes a watch
+    /// of its server, which wakes the window through `wake` each time it tells something.
+    pub(super) fn follow(&mut self, state: &State, watch: impl FnOnce() -> Option<Box<dyn Watch>>, wake: &Wake) {
+        match self {
+            Self::On(_) if matches!(state, State::Paused { .. } | State::SignedOut) => {
+                *self = Self::Off { after: None };
+            }
+            Self::Off { after } if state.synced_at() > *after => {
+                *self = match watch() {
+                    None => Self::Never,
+                    // With no thread to give, the account is read a pass at a time, as one unwatched.
+                    Some(watch) => {
+                        Watching::start(watch, wake).map_or(Self::Off { after: state.synced_at() }, Self::On)
+                    }
+                };
+            }
+            Self::On(_) | Self::Off { .. } | Self::Never => {}
+        }
+    }
+}
+
+impl Watching {
+    /// Runs `watch` on a thread of its own, which wakes the window through `wake` each time it
+    /// tells something.
+    fn start(mut watch: Box<dyn Watch>, wake: &Wake) -> io::Result<Self> {
+        let stop = Stop::new();
+        let (tell, heard) = mpsc::channel();
+        let teller = Teller { tell, wake: Waking(wake.clone()) };
+        let stopping = stop.clone();
+        rune::task::spawn("ore-watch", move || {
+            let ended = watch.watch(&stopping, &mut |scope| teller.tell(Heard::News(scope)));
+            teller.tell(Heard::Ended(ended));
+        })?;
+        Ok(Self { stop, heard })
+    }
+}
+
+/// What a watch's thread holds. As it ends, however it ends, these go in this order: the window,
+/// woken last, finds the watch no longer telling.
+struct Teller {
+    tell: Sender<Heard>,
+    wake: Waking,
+}
+
+impl Teller {
+    /// Tells the window `heard` and wakes it, while it still listens: a watch stopped was let go
+    /// of.
+    fn tell(&self, heard: Heard) {
+        if self.tell.send(heard).is_ok() {
+            self.wake.0.wake();
+        }
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        self.stop.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests;

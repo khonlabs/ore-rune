@@ -27,6 +27,18 @@ fn list_names_every_mailbox() {
 }
 
 #[test]
+fn list_matching_names_the_mailboxes_a_pattern_matches() {
+    let mut client = client("", "* LIST (\\HasChildren) \".\" Inbox\r\na1 OK LIST completed\r\n");
+    let listed = client.list_matching(b"INBOX").unwrap();
+    assert_eq!(sent(&client), "a1 LIST \"\" \"INBOX\"\r\n");
+    assert_eq!(
+        listed.iter().map(|item| item.name.as_slice()).collect::<Vec<_>>(),
+        [b"Inbox"],
+        "as the server spells it"
+    );
+}
+
+#[test]
 fn list_asks_for_special_uses_where_it_must() {
     let mut client = client("LIST-EXTENDED SPECIAL-USE", "a1 OK\r\n");
     client.list().unwrap();
@@ -91,4 +103,18 @@ fn a_mailbox_whose_uids_are_good_for_nothing_is_garbled() {
 fn a_mailbox_the_server_hasnt_is_refused() {
     let mut client = client("", "a1 NO [NONEXISTENT] Unknown Mailbox\r\n");
     assert!(matches!(client.select(b"Gone"), Err(Error::Refused(_))));
+}
+
+#[test]
+fn examine_chooses_a_mailbox_to_look_at_alone() {
+    let mut client = client(
+        "CONDSTORE",
+        "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n* OK [HIGHESTMODSEQ 90] ok\r\na1 OK [READ-ONLY] EXAMINE completed\r\n",
+    );
+    let examined = client.examine(b"INBOX").unwrap();
+    assert_eq!(sent(&client), "a1 EXAMINE \"INBOX\" (CONDSTORE)\r\n");
+    assert_eq!(
+        examined,
+        Selected { exists: 3, uid_validity: 7, uid_next: None, highest_modseq: Some(90), read_only: true }
+    );
 }

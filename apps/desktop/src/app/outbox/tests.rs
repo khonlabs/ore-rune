@@ -10,7 +10,7 @@ use ore_core::{
 };
 use ore_mime::builder::Built;
 use ore_sync::demo::DemoServer;
-use ore_sync::{SendError, Session, Transport};
+use ore_sync::{SendError, Session, Transport, Watch};
 use rune::{Key, Mods, Runtime};
 
 use crate::app::App;
@@ -66,6 +66,10 @@ impl Servers for Server {
     fn transport(&mut self, _: &Account) -> Option<Box<dyn Transport>> {
         Some(Box::new(self.clone()))
     }
+
+    fn watch(&mut self, _: &Account) -> Option<Box<dyn Watch>> {
+        None
+    }
 }
 
 impl Transport for Server {
@@ -97,6 +101,10 @@ impl Servers for Unsupported {
     }
 
     fn transport(&mut self, _: &Account) -> Option<Box<dyn Transport>> {
+        None
+    }
+
+    fn watch(&mut self, _: &Account) -> Option<Box<dyn Watch>> {
         None
     }
 }

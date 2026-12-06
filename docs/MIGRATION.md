@@ -120,7 +120,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] Drafts sync: draft ที่เขียนที่นี่ขึ้น Drafts บน server (`HOLD` หลัง save ล่าสุด, ทีละ save แทนสำเนาเดิม, ระหว่างทาง draft ที่นี่
   ชนะ, server ไม่ยอมเก็บ → บอกผู้ใช้), draft จาก server แก้ต่อได้และ save แทนสำเนานั้น, ทิ้ง/ส่งที่นี่ลบจาก server, ลบที่อื่น
   ลบจากที่นี่; สำเนาที่ upload ไม่รู้ผลทิ้งไว้หาเจอด้วย `X-Ore-Draft-ID`; upload บน disk (V8); demo server เก็บ draft
-- [ ] IMAP/SMTP (TLS, STARTTLS, IDLE, CONDSTORE) + preset iCloud
+- [x] IMAP/SMTP (TLS, STARTTLS, IDLE, CONDSTORE) + preset iCloud
   - [x] connection ไป mail server (`ore_net::stream`): TLS ตั้งแต่ byte แรกหรือหลัง STARTTLS, cert แบบ browser ของ OS
   - [x] IMAP client (`ore-imap`): response ทั้งก้อนพร้อม literal, literal รอหรือไม่รอ (LITERAL+/-), STARTTLS ที่ลอกไม่ได้,
     sign in เฉพาะ connection ที่เข้ารหัส, LIST (SPECIAL-USE), SELECT (CONDSTORE), UID SEARCH/FETCH (CHANGEDSINCE)/STORE/MOVE/
@@ -139,7 +139,10 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     ก่อน APPEND ทุกครั้ง (file ครั้งเดียว), server ไม่รับ → ทิ้งพร้อมบอกผู้ใช้; test กับ SMTP และ IMAP server ใน memory
   - [x] app ไปถึง account iCloud/IMAP (`Providers::reaching`): session และ transport sign in ด้วยรหัสใน keychain ของระบบ,
     อ่านรหัสก่อนต่อ server (ไม่มีรหัส = รอผู้ใช้ sign in โดยไม่แตะ network); demo/scene/test ไปถึงแค่ demo server
-  - [ ] IDLE
+  - [x] IDLE: watch ต่อ account บน connection ของตัวเอง (`ore_sync::Watch`): Inbox ถูก EXAMINE แล้ว IDLE ต่ออายุทุก 9 นาที,
+    เมลมา/หาย/flag เปลี่ยนที่อื่น → อ่าน Inbox ทันทีใน pass สั้น (`Event::Pushed`, full pass ถัดไปยังถึงเวลาเดิม); เริ่มหลัง full pass
+    แรกที่ไปถึง server, หยุดระหว่างหยุดพัก/รอ sign in, ล้มแล้วเริ่มใหม่หลัง full pass ถัดไป (ไม่วน), server ไม่มี IDLE → ไม่ watch
+    อีก; หยุดจาก UI thread วางสาย connection ทันที (`HangUp`); demo server บอกการเปลี่ยนจากที่อื่นแบบเดียวกัน
 - [x] รหัสผ่านของ account ในที่เก็บของระบบ (`ore-keychain`: keychain ของ macOS, Credential Manager, Secret Service;
   อ่านกลับหลังเขียน, ลืมเมื่อลบ account บน worker, demo/scene ใช้ใน memory)
 - [x] Add Account: iCloud Mail (ที่อยู่ iCloud + app-specific password พร้อมลิงก์ไปสร้าง) หรือ Other Mail Server (IMAP และ

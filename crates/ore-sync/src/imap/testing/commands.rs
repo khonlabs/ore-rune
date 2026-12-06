@@ -6,7 +6,7 @@ use ore_mime::part::{self, Part};
 use ore_mime::transfer::decode_base64;
 
 use super::connection::{Connection, Token};
-use super::{Message, State};
+use super::{Idle, Message, State};
 
 /// The answer to `tokens`, a whole command, tag first.
 pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[Token]) -> Vec<u8> {
@@ -16,6 +16,9 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
         "UID" => (format!("UID {}", word(2)), tokens.get(3..).unwrap_or_default()),
         name => (name.to_owned(), tokens.get(2..).unwrap_or_default()),
     };
+    if name == "IDLE" && state.offers("IDLE") {
+        return idle(state, connection, &tag);
+    }
     let mut out = Out { bytes: Vec::new() };
     let done = match name.as_str() {
         "CAPABILITY" => {
@@ -25,12 +28,14 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
         "AUTHENTICATE" => sign_in_plain(state, args),
         "LOGIN" => sign_in(state, &args[0].text(), &args[1].text()),
         "LIST" => {
-            for mailbox in &state.mailboxes {
+            let pattern = args.get(1).map(Token::text).unwrap_or_default();
+            for mailbox in state.mailboxes.iter().filter(|mailbox| pattern == "*" || mailbox.is(&pattern)) {
                 out.line(&format!("* LIST ({}) \"/\" \"{}\"", mailbox.attributes.join(" "), mailbox.name));
             }
             Ok(String::new())
         }
-        "SELECT" => select(state, connection, &args[0].text(), &mut out),
+        "SELECT" => select(state, connection, &args[0].text(), &mut out).map(|()| "[READ-WRITE] ".to_owned()),
+        "EXAMINE" => select(state, connection, &args[0].text(), &mut out).map(|()| "[READ-ONLY] ".to_owned()),
         "UID SEARCH" => search(state, connection, args, &mut out),
         "UID FETCH" => fetch(state, connection, args, &mut out),
         "UID STORE" => store(state, connection, args),
@@ -86,7 +91,7 @@ fn sign_in(state: &State, username: &str, password: &str) -> Done {
     }
 }
 
-fn select(state: &State, connection: &mut Connection, name: &str, out: &mut Out) -> Done {
+fn select(state: &State, connection: &mut Connection, name: &str, out: &mut Out) -> Result<(), String> {
     connection.selected = None;
     let mailbox = state.mailbox(name).ok_or("NO [NONEXISTENT] No such mailbox")?;
     out.line("* FLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft $Forwarded)");
@@ -97,7 +102,57 @@ fn select(state: &State, connection: &mut Connection, name: &str, out: &mut Out)
         out.line(&format!("* OK [HIGHESTMODSEQ {}] Highest", mailbox.highest_modseq));
     }
     connection.selected = Some(mailbox.name.clone());
-    Ok("[READ-WRITE] ".to_owned())
+    Ok(())
+}
+
+/// The answer to IDLE, under `tag`: the connection waits, and the next thing scripted to happen
+/// while one does happens now, told of where it changes the mailbox chosen. With nothing left to
+/// happen, the server hangs up.
+fn idle(state: &mut State, connection: &mut Connection, tag: &str) -> Vec<u8> {
+    let mut out = Out { bytes: Vec::new() };
+    let Some(event) = state.idle.pop_front() else {
+        connection.close();
+        return out.bytes;
+    };
+    out.line("+ idling");
+    connection.idling = Some(tag.to_owned());
+    let chosen = |mailbox: &str| {
+        connection
+            .selected
+            .as_deref()
+            .is_some_and(|selected| state.mailbox(mailbox).is_some_and(|m| m.name == selected))
+    };
+    match event {
+        Idle::Quiet => {}
+        Idle::Deliver { mailbox, source } => {
+            let told = chosen(mailbox);
+            state.deliver(mailbox, &source, &[]);
+            if told {
+                let count = state.mailbox(mailbox).map_or(0, |held| held.messages.len());
+                out.line(&format!("* {count} EXISTS"));
+            }
+        }
+        Idle::Flag { mailbox, uid, flags } => {
+            let told = chosen(mailbox);
+            state.set_flags(mailbox, uid, flags);
+            let number = state.mailbox(mailbox).and_then(|held| held.number(uid));
+            if let Some(number) = number.filter(|_| told) {
+                out.line(&format!("* {number} FETCH (UID {uid} FLAGS ({}))", flags.join(" ")));
+            }
+        }
+        Idle::Expunge { mailbox, uid } => {
+            let number = state.mailbox(mailbox).and_then(|held| held.number(uid)).filter(|_| chosen(mailbox));
+            state.expunge(mailbox, uid);
+            if let Some(number) = number {
+                out.line(&format!("* {number} EXPUNGE"));
+            }
+        }
+        Idle::Bye => {
+            out.line("* BYE Autologout; idle for too long");
+            connection.close();
+        }
+    }
+    out.bytes
 }
 
 /// The UIDs a set names: `4:7,9`.

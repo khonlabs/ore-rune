@@ -12,7 +12,7 @@ use ore_feature_accounts::Purpose;
 use ore_feature_settings::Page;
 use ore_feature_sidebar::status_key;
 use ore_keychain::{Error, Keychain, MemoryKeychain};
-use ore_sync::{Session, Synced, Transport};
+use ore_sync::{Session, Synced, Transport, Watch};
 use rune::{Key, Mods, Runtime};
 
 use super::SignIn;
@@ -271,6 +271,10 @@ impl AccountServers for Guarded {
     }
 
     fn transport(&mut self, _: &Account) -> Option<Box<dyn Transport>> {
+        None
+    }
+
+    fn watch(&mut self, _: &Account) -> Option<Box<dyn Watch>> {
         None
     }
 }

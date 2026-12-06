@@ -9,7 +9,8 @@
 //! [`Dial`], and made again once when the server dropped the one it kept.
 //!
 //! An IMAP account sends through its SMTP server ([`ImapTransport`]), which keeps no copy of what
-//! it sends: the transport files each copy in Sent over a connection of its own.
+//! it sends: the transport files each copy in Sent over a connection of its own. The server says
+//! what changes in the Inbox over another ([`ImapWatch`]).
 
 mod changing;
 mod dial;
@@ -20,6 +21,7 @@ mod outline;
 mod reading;
 #[cfg(test)]
 pub(crate) mod testing;
+mod watch;
 
 use ore_core::{
     Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState,
@@ -29,6 +31,7 @@ use ore_mime::builder::{Built, adding_bcc};
 pub use dial::ImapServer;
 pub use link::Dial;
 use link::Link;
+pub use watch::ImapWatch;
 
 use crate::smtp::{self, Submission};
 use crate::{SendError, Session, Synced, Transport};

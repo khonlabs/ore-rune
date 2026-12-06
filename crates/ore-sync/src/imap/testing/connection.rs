@@ -1,11 +1,15 @@
 //! A connection in memory to a [`TestServer`](super::TestServer): what the client writes is read
-//! as commands once whole, literals and all, and the server's answers wait to be read.
+//! as commands once whole, literals and all, and the server's answers wait to be read. While the
+//! client waits (IDLE) with nothing to read, a read waits in vain, as one past its time limit does.
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use ore_imap::Private;
+use ore_net::stream::{Hang, HangUp, Wait};
 
 use super::State;
 use super::commands;
@@ -17,7 +21,10 @@ pub(crate) struct Connection {
     sent: Vec<u8>,
     answers: VecDeque<u8>,
     pub(super) selected: Option<String>,
-    closed: bool,
+    /// The tag of the IDLE the client waits under, while it does.
+    pub(super) idling: Option<String>,
+    /// Hung up, by the server or from another thread.
+    closed: Arc<AtomicBool>,
 }
 
 /// One part of a command.
@@ -45,19 +52,29 @@ impl Connection {
     pub(super) fn new(state: Arc<Mutex<State>>) -> Self {
         let capabilities = state.lock().unwrap_or_else(PoisonError::into_inner).capabilities.join(" ");
         let greeting = format!("* OK [CAPABILITY {capabilities}] Test server ready\r\n");
-        Self { state, sent: Vec::new(), answers: greeting.into_bytes().into(), selected: None, closed: false }
+        let answers = greeting.into_bytes().into();
+        Self { state, sent: Vec::new(), answers, selected: None, idling: None, closed: Arc::default() }
     }
 
     /// Answers each whole command sent so far.
     fn answer(&mut self) {
-        while !self.closed {
+        while !self.is_closed() {
+            if let Some(tag) = &self.idling {
+                // While the client waits, all it says is that it's done.
+                let Some(done) = self.sent.strip_prefix(b"DONE\r\n") else { return };
+                self.sent = done.to_vec();
+                self.state.lock().unwrap_or_else(PoisonError::into_inner).commands.push("DONE".to_owned());
+                self.answers.extend(format!("{tag} OK IDLE terminated\r\n").into_bytes());
+                self.idling = None;
+                continue;
+            }
             let Some((tokens, length)) = command(&self.sent, &mut self.answers) else { return };
             self.sent.drain(..length);
             let state = self.state.clone();
             let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
             state.commands.push(written(tokens.get(1..).unwrap_or_default()));
             if std::mem::take(&mut state.hang_up) {
-                self.closed = true;
+                self.close();
                 return;
             }
             let answer = commands::answer(&mut state, self, &tokens);
@@ -66,14 +83,21 @@ impl Connection {
     }
 
     pub(super) fn close(&mut self) {
-        self.closed = true;
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
     }
 }
 
 impl Read for Connection {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.answers.is_empty() && self.closed {
+        if self.answers.is_empty() && self.is_closed() {
             return Ok(0);
+        }
+        if self.answers.is_empty() && self.idling.is_some() {
+            return Err(io::ErrorKind::WouldBlock.into());
         }
         let mut read = 0;
         while read < buf.len()
@@ -88,7 +112,7 @@ impl Read for Connection {
 
 impl Write for Connection {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.closed {
+        if self.is_closed() {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the server hung up"));
         }
         self.sent.extend_from_slice(buf);
@@ -102,6 +126,19 @@ impl Write for Connection {
 }
 
 impl Private for Connection {}
+
+impl Wait for Connection {
+    fn wait_up_to(&self, _: Option<Duration>) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Hang for Connection {
+    fn hang_up_handle(&self) -> io::Result<HangUp> {
+        let closed = self.closed.clone();
+        Ok(HangUp::new(move || closed.store(true, Ordering::SeqCst)))
+    }
+}
 
 /// The first whole command in `sent`, read into tokens, and how many bytes it took; none while
 /// it isn't whole. A literal the client waits to be told to send (`{n}`) is told to go ahead in

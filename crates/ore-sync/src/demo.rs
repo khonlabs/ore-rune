@@ -11,10 +11,14 @@
 //! Mail sent through it ([`DemoServer::transport`]) is filed in its Sent, as Gmail's is, and what
 //! the account sends itself arrives in its Inbox; it goes nowhere else. A draft saved to it is
 //! kept as a message of its own, in place of the copy it replaces.
+//!
+//! A watch of it ([`DemoServer::watch`]) hears of each change made to it elsewhere: mail arriving,
+//! and messages changed or deleted by another device. What Ore asks of it, it already knows. A
+//! server made [`silent`](DemoServer::silent) says nothing, as one without IMAP IDLE.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use ore_core::{
     Call, Change, ChangeSet, DraftSave, Flags, Header, MailboxRole, Placement, RemoteMailbox, RemoteMailboxId,
@@ -25,6 +29,10 @@ use ore_mime::message::ParsedMessage;
 
 use crate::{SendError, Session, Synced, Transport};
 
+mod watch;
+
+pub use watch::DemoWatch;
+
 /// How many messages one change set holds at most, unless the server is made with another size.
 const BATCH: usize = 50;
 
@@ -33,6 +41,8 @@ const BATCH: usize = 50;
 #[derive(Clone)]
 pub struct DemoServer {
     server: Arc<Mutex<Server>>,
+    /// Told each time the server changes from elsewhere, or starts failing: what wakes its watches.
+    changed: Arc<Condvar>,
 }
 
 /// A session with a [`DemoServer`].
@@ -61,6 +71,10 @@ struct Server {
     failure: Option<ServerError>,
     /// How many calls it has been asked, done or not.
     calls: usize,
+    /// How many times it has changed from elsewhere: what its watches hear of.
+    outside: u64,
+    /// Whether it never says what changes on it.
+    silent: bool,
     batch: usize,
 }
 
@@ -83,9 +97,11 @@ impl DemoServer {
             address: None,
             failure: None,
             calls: 0,
+            outside: 0,
+            silent: false,
             batch: BATCH,
         };
-        Self { server: Arc::new(Mutex::new(server)) }
+        Self { server: Arc::new(Mutex::new(server)), changed: Arc::new(Condvar::new()) }
     }
 
     /// The same server, giving at most `size` messages a change set (at least one).
@@ -101,6 +117,12 @@ impl DemoServer {
         self
     }
 
+    /// The same server, never saying what changes on it: each watch of it ends at once.
+    pub fn silent(self) -> Self {
+        lock(&self.server).silent = true;
+        self
+    }
+
     /// A session with it, as an account's worker holds one.
     pub fn session(&self) -> DemoSession {
         DemoSession { server: self.server.clone() }
@@ -109,6 +131,11 @@ impl DemoServer {
     /// What sends mail through it, as the worker sending mail holds one.
     pub fn transport(&self) -> DemoTransport {
         DemoTransport { server: self.server.clone() }
+    }
+
+    /// A watch of it, which hears of each change made to it elsewhere from now on.
+    pub fn watch(&self) -> DemoWatch {
+        DemoWatch::new(self.server.clone(), self.changed.clone())
     }
 
     /// Lists `mailboxes` from now on, as mailboxes made, renamed and deleted elsewhere.
@@ -125,17 +152,18 @@ impl DemoServer {
 
     /// [`put`](Self::put), with `source`, the whole message as RFC 5322 source.
     pub fn put_whole(&self, header: Header, source: impl Into<Arc<[u8]>>) {
-        lock(&self.server).put(header, source.into());
+        let source = source.into();
+        self.change_elsewhere(|server| server.put(header, source));
     }
 
     /// Makes `change` to the message it calls `reference`, as another device does.
     pub fn change(&self, reference: &RemoteRef, change: &Change<RemoteMailboxId>) {
-        lock(&self.server).change(reference, change);
+        self.change_elsewhere(|server| server.change(reference, change));
     }
 
     /// Deletes the message it calls `reference`, as another device does.
     pub fn delete(&self, reference: &RemoteRef) {
-        lock(&self.server).delete(reference);
+        self.change_elsewhere(|server| server.delete(reference));
     }
 
     /// Won't change or delete the message it calls `reference` when asked to, as a server keeping
@@ -148,6 +176,7 @@ impl DemoServer {
     /// none answers as it should again.
     pub fn fail_with(&self, failure: Option<ServerError>) {
         lock(&self.server).failure = failure;
+        self.changed.notify_all();
     }
 
     /// The message it calls `reference`, when it has one.
@@ -158,6 +187,18 @@ impl DemoServer {
     /// How many calls it has been asked to do, whether it did them or not.
     pub fn calls(&self) -> usize {
         lock(&self.server).calls
+    }
+
+    /// Does `make` to the server as a change made elsewhere: its watches hear of it, when it
+    /// changed anything.
+    fn change_elsewhere(&self, make: impl FnOnce(&mut Server)) {
+        let mut server = lock(&self.server);
+        let before = server.version;
+        make(&mut server);
+        if server.version != before {
+            server.outside += 1;
+            self.changed.notify_all();
+        }
     }
 }
 

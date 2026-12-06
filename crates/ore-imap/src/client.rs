@@ -1,7 +1,9 @@
 //! The client's side of a connection: one command at a time, each sent under a tag of its own
 //! and read until the server gives its outcome, with the untagged data that came on the way.
 //! Signing in and making the connection private are here too, since what follows each starts
-//! the conversation over.
+//! the conversation over. Waiting for the server to say when mail comes is apart ([`idle`]).
+
+mod idle;
 
 use std::io::{BufReader, Read, Write};
 
@@ -121,8 +123,7 @@ impl<S: Read + Write> Client<S> {
 
     /// Sends `command` and reads until its outcome: the data that came with it, when it was done.
     pub(crate) fn run(&mut self, command: &Command) -> Result<Answer, Error> {
-        self.tag = self.tag.wrapping_add(1);
-        let tag = format!("a{}", self.tag);
+        let tag = self.next_tag();
         let mut data = Vec::new();
         let mut line = format!("{tag} ").into_bytes();
         for piece in command.pieces() {
@@ -156,6 +157,12 @@ impl<S: Read + Write> Client<S> {
             Waited::Done(done) => self.finish(done, data),
             Waited::GoAhead => Err(Error::Garbled("The server asked for more than the command held.".to_owned())),
         }
+    }
+
+    /// The tag of the command about to be sent.
+    fn next_tag(&mut self) -> String {
+        self.tag = self.tag.wrapping_add(1);
+        format!("a{}", self.tag)
     }
 
     /// Sends `line`, then waits for the server to be ready for the rest of the command: or for

@@ -1,11 +1,12 @@
 //! An IMAP server in memory, for the session's tests: it keeps mailboxes and messages as a server
 //! does, and speaks as much IMAP as the session asks of one, over a connection in memory, to the
-//! same client a real server's connection gets. What the session sent is kept, to look at.
+//! same client a real server's connection gets. What the session sent is kept, to look at. What
+//! happens on the server while a connection waits (IDLE) is scripted ([`Idle`]).
 
 mod commands;
 mod connection;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ore_core::{
@@ -23,8 +24,18 @@ pub(crate) const USERNAME: &str = "me@example.com";
 pub(crate) const PASSWORD: &str = "app-specific password";
 
 /// What a server offers unless a test takes some away.
-const CAPABILITIES: [&str; 9] =
-    ["IMAP4rev1", "LITERAL+", "SASL-IR", "AUTH=PLAIN", "MOVE", "UIDPLUS", "CONDSTORE", "SPECIAL-USE", "LIST-EXTENDED"];
+const CAPABILITIES: [&str; 10] = [
+    "IMAP4rev1",
+    "LITERAL+",
+    "SASL-IR",
+    "AUTH=PLAIN",
+    "MOVE",
+    "UIDPLUS",
+    "CONDSTORE",
+    "SPECIAL-USE",
+    "LIST-EXTENDED",
+    "IDLE",
+];
 
 /// A server in memory. Each handle is the same server.
 #[derive(Clone)]
@@ -45,6 +56,23 @@ struct State {
     hang_up: bool,
     /// The mod-sequence of the server's last change.
     modseq: u64,
+    /// What happens while connections wait, one each time one starts to.
+    idle: VecDeque<Idle>,
+}
+
+/// What happens on the server as a connection starts to wait (IDLE): what a server tells of
+/// changes in the mailbox the connection chose, it tells then.
+pub(crate) enum Idle {
+    /// Nothing: the connection waits in vain.
+    Quiet,
+    /// `source` arrives in `mailbox`.
+    Deliver { mailbox: &'static str, source: String },
+    /// Message `uid` of `mailbox` is given `flags` elsewhere.
+    Flag { mailbox: &'static str, uid: u32, flags: &'static [&'static str] },
+    /// Message `uid` of `mailbox` is deleted for good elsewhere.
+    Expunge { mailbox: &'static str, uid: u32 },
+    /// The server lets the connection go, saying so.
+    Bye,
 }
 
 struct Mailbox {
@@ -91,6 +119,7 @@ impl TestServer {
             connections: 0,
             hang_up: false,
             modseq: 1,
+            idle: VecDeque::new(),
         };
         Self { state: Arc::new(Mutex::new(state)) }
     }
@@ -123,12 +152,7 @@ impl TestServer {
 
     /// Files `source` in `mailbox` flagged `flags`, as mail arriving or filed elsewhere: its UID.
     pub(crate) fn deliver(&self, mailbox: &str, source: &str, flags: &[&str]) -> u32 {
-        let mut state = self.lock();
-        let modseq = state.next_modseq();
-        let mailbox = state.mailbox_mut(mailbox).expect("a mailbox the server has");
-        let date = Timestamp::from_second(1_790_000_000 + i64::from(mailbox.next_uid)).expect("a date");
-        let flags = flags.iter().map(|flag| (*flag).to_owned()).collect();
-        mailbox.add(Message { flags, modseq, date, source: source.as_bytes().to_vec() })
+        self.lock().deliver(mailbox, source, flags)
     }
 
     /// Makes `mailbox` list as well, marked with `attributes`.
@@ -147,22 +171,18 @@ impl TestServer {
 
     /// Gives message `uid` of `mailbox` these flags, as another device does.
     pub(crate) fn set_flags(&self, mailbox: &str, uid: u32, flags: &[&str]) {
-        let mut state = self.lock();
-        let modseq = state.next_modseq();
-        let mailbox = state.mailbox_mut(mailbox).expect("a mailbox the server has");
-        let message = mailbox.messages.get_mut(&uid).expect("a message the mailbox has");
-        message.flags = flags.iter().map(|flag| (*flag).to_owned()).collect();
-        message.modseq = modseq;
-        mailbox.highest_modseq = modseq;
+        self.lock().set_flags(mailbox, uid, flags);
     }
 
     /// Deletes message `uid` of `mailbox` for good, as another device does.
     pub(crate) fn expunge(&self, mailbox: &str, uid: u32) {
-        let mut state = self.lock();
-        let modseq = state.next_modseq();
-        let mailbox = state.mailbox_mut(mailbox).expect("a mailbox the server has");
-        mailbox.messages.remove(&uid);
-        mailbox.highest_modseq = modseq;
+        self.lock().expunge(mailbox, uid);
+    }
+
+    /// What happens while connections wait: one of `events` each time one starts to, in turn.
+    /// Once none is left, the next connection to wait is hung up on.
+    pub(crate) fn while_idle(&self, events: impl IntoIterator<Item = Idle>) {
+        self.lock().idle.extend(events);
     }
 
     /// Numbers `mailbox`'s messages afresh under a new UIDVALIDITY, as a server rebuilt does.
@@ -237,6 +257,30 @@ impl State {
         self.modseq
     }
 
+    fn deliver(&mut self, mailbox: &str, source: &str, flags: &[&str]) -> u32 {
+        let modseq = self.next_modseq();
+        let mailbox = self.mailbox_mut(mailbox).expect("a mailbox the server has");
+        let date = Timestamp::from_second(1_790_000_000 + i64::from(mailbox.next_uid)).expect("a date");
+        let flags = flags.iter().map(|flag| (*flag).to_owned()).collect();
+        mailbox.add(Message { flags, modseq, date, source: source.as_bytes().to_vec() })
+    }
+
+    fn set_flags(&mut self, mailbox: &str, uid: u32, flags: &[&str]) {
+        let modseq = self.next_modseq();
+        let mailbox = self.mailbox_mut(mailbox).expect("a mailbox the server has");
+        let message = mailbox.messages.get_mut(&uid).expect("a message the mailbox has");
+        message.flags = flags.iter().map(|flag| (*flag).to_owned()).collect();
+        message.modseq = modseq;
+        mailbox.highest_modseq = modseq;
+    }
+
+    fn expunge(&mut self, mailbox: &str, uid: u32) {
+        let modseq = self.next_modseq();
+        let mailbox = self.mailbox_mut(mailbox).expect("a mailbox the server has");
+        mailbox.messages.remove(&uid);
+        mailbox.highest_modseq = modseq;
+    }
+
     fn offers(&self, capability: &str) -> bool {
         self.capabilities.iter().any(|offered| offered.eq_ignore_ascii_case(capability))
     }
@@ -253,6 +297,11 @@ impl State {
 impl Mailbox {
     fn is(&self, name: &str) -> bool {
         self.name == name || (self.name == "INBOX" && name.eq_ignore_ascii_case("INBOX"))
+    }
+
+    /// The message number of message `uid`: where it stands among the messages, counting from 1.
+    fn number(&self, uid: u32) -> Option<usize> {
+        self.messages.keys().position(|&held| held == uid).map(|index| index + 1)
     }
 
     /// Files `message` under the next UID: the UID.
