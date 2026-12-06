@@ -6,6 +6,7 @@ mod disk;
 pub(crate) mod fake_web;
 mod files;
 mod history;
+mod icon;
 mod mail;
 mod notices;
 mod outbox;
@@ -41,6 +42,7 @@ pub(crate) use files::Folders;
 use files::{FileRef, Files};
 use history::Change;
 pub(crate) use history::{ChangeId, History};
+use icon::Icon;
 use mail::MailEffect;
 pub(crate) use mail::{Mail, MailEvent, Unopened};
 pub(crate) use notices::{Notice, Notices};
@@ -96,6 +98,8 @@ pub struct App {
     pub(crate) choices: Choices,
     /// The appearance the window's frame was last told to take: `None` until it first is.
     window_appearance: Option<Appearance>,
+    /// Ore's icon, counting the mail unread.
+    pub(crate) icon: Icon,
     /// What the Outbox shows of the messages whose tries failed.
     pub(crate) outbox: Outbox,
     /// The changes the person made, to take back.
@@ -176,6 +180,7 @@ impl App {
             settings: Settings::default(),
             choices: kept.choices,
             window_appearance: None,
+            icon: Icon::default(),
             outbox: Outbox::default(),
             wake,
             scope: Scope::AllInboxes,
@@ -226,6 +231,7 @@ impl App {
         if let Some(why) = self.preferences.failure() {
             self.tell(why);
         }
+        self.follow_unread();
         let told = self.notices.poll(now, tx.window_visible());
         match self.notices.next_due() {
             Some(due) => tx.wake_at_key(NOTICE_DUE, due),

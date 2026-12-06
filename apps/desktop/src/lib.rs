@@ -29,20 +29,26 @@ pub fn run() {
     rune::prewarm_gpu();
     // Content runs under the title bar; the traffic lights sit centred on the in-panel toolbar.
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
-    rune::App::new(AppSpec {
+    let app = rune::App::new(AppSpec {
         min_size: Some(MIN_SIZE),
         scenes: app::SCENES,
         setup: Some(App::setup),
         poll: Some(App::poll),
         on_key: Some(shell::on_key),
         ..AppSpec::new("Ore", SIZE, App::new, shell::view)
-    })
-    .chrome(chrome)
-    .settle_ready(SETTLE, App::is_settled)
-    // A `mailto:` link the system opens with Ore, the one that launched it included.
-    .on_open_url(App::open_url)
-    // Whichever comes first writes what is left to save; the other finds the mail closed.
-    .on_quit(App::close)
-    .on_close(App::close)
-    .run();
+    });
+    let handle = app.handle();
+    app.chrome(chrome)
+        // The window, each time the system makes it, for its icon to count the mail unread.
+        .on_window(move |window| {
+            let window = window.clone();
+            handle.update(move |app, _| app.icon.attach(window));
+        })
+        .settle_ready(SETTLE, App::is_settled)
+        // A `mailto:` link the system opens with Ore, the one that launched it included.
+        .on_open_url(App::open_url)
+        // Whichever comes first writes what is left to save; the other finds the mail closed.
+        .on_quit(App::close)
+        .on_close(App::close)
+        .run();
 }
