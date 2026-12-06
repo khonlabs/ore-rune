@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "apps/desktop",
+    "crates/ore-calendar",
     "crates/ore-core",
     "crates/ore-imap",
     "crates/ore-keychain",
@@ -30,6 +31,7 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates. Layers flow downward only: apps -> features -> crates (see ARCHITECTURE.md).
+ore-calendar = { path = "crates/ore-calendar" }
 ore-core = { path = "crates/ore-core" }
 ore-imap = { path = "crates/ore-imap" }
 ore-keychain = { path = "crates/ore-keychain" }

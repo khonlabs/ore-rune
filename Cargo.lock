@@ -2813,6 +2813,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ore-calendar"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "ore-core",
+]
+
+[[package]]
 name = "ore-core"
 version = "0.1.0"
 dependencies = [

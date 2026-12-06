@@ -1,0 +1,294 @@
+//! Events as calendars keep them: a single event, a repeating series, or one instance of a series
+//! changed or cancelled on its own. Shaped after Google Calendar's events, which carry the most of
+//! the calendars Ore talks to; what another calendar lacks stays at its default.
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+
+use crate::calendar::CalendarId;
+use crate::recurrence::Recurrence;
+use crate::time::{EventTime, InstanceStart};
+
+mod extras;
+mod people;
+
+pub use extras::{
+    Attachment, Conference, ConferenceStatus, EntryKind, EntryPoint, Reminder, ReminderMethod, Reminders,
+};
+pub use people::{Attendee, GuestPermissions, Person, Response};
+
+/// Which event a row or an occurrence is: its calendar, the calendar's id for the single event or
+/// for the series, and for an instance its place in the series. An instance's id is the same
+/// whether the series makes it or it has a row of its own, so changing one instance of a series
+/// doesn't change which one it is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EventId {
+    pub calendar: CalendarId,
+    /// The calendar's id for the single event, or for the series an instance belongs to.
+    pub event: String,
+    /// Where the series puts the instance; None for a single event or a series as a whole.
+    pub instance: Option<InstanceStart>,
+}
+
+/// An event row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub calendar: CalendarId,
+    /// The calendar's id for it: made here for an event made here, so it can be named before its
+    /// calendar has seen it. Empty for an instance changed here that its calendar hasn't named yet.
+    pub remote: String,
+    /// RFC 5545 UID, shared by a series and its instances and by every guest's copy: how an
+    /// invitation in mail finds it.
+    pub uid: Option<String>,
+    /// The calendar's version of it, for changes made only if nobody changed it meanwhile.
+    pub etag: Option<String>,
+    pub status: Status,
+    pub series: Series,
+    pub time: EventTime,
+    /// Its calendar was given no end; `time` holds the length it assumed.
+    pub end_unspecified: bool,
+    pub title: String,
+    /// HTML, as Google Calendar writes it.
+    pub details: String,
+    pub location: String,
+    /// One of the calendar's event colours; None for the calendar's own.
+    pub color: Option<String>,
+    pub availability: Availability,
+    pub visibility: Visibility,
+    pub kind: Kind,
+    pub organizer: Option<Person>,
+    pub creator: Option<Person>,
+    pub attendees: Vec<Attendee>,
+    /// Some guests were left out of what the calendar sent: the list isn't the whole guest list
+    /// and must never be written back as if it were.
+    pub attendees_omitted: bool,
+    pub guest_permissions: GuestPermissions,
+    /// A copy only this calendar has: changes to it reach nobody else.
+    pub private_copy: bool,
+    /// Its calendar allows only some changes (an event made from an email, say).
+    pub locked: bool,
+    pub reminders: Reminders,
+    pub conference: Option<Conference>,
+    pub attachments: Vec<Attachment>,
+    /// The event in its calendar's own web pages.
+    pub link: Option<String>,
+    pub updated: Option<Timestamp>,
+}
+
+impl Event {
+    /// A confirmed single event at `time`, with nothing else said about it.
+    pub fn new(calendar: CalendarId, remote: impl Into<String>, time: EventTime) -> Self {
+        Self {
+            calendar,
+            remote: remote.into(),
+            uid: None,
+            etag: None,
+            status: Status::Confirmed,
+            series: Series::Single,
+            time,
+            end_unspecified: false,
+            title: String::new(),
+            details: String::new(),
+            location: String::new(),
+            color: None,
+            availability: Availability::Busy,
+            visibility: Visibility::Default,
+            kind: Kind::Standard,
+            organizer: None,
+            creator: None,
+            attendees: Vec::new(),
+            attendees_omitted: false,
+            guest_permissions: GuestPermissions::default(),
+            private_copy: false,
+            locked: false,
+            reminders: Reminders::CalendarDefault,
+            conference: None,
+            attachments: Vec::new(),
+            link: None,
+            updated: None,
+        }
+    }
+
+    pub fn id(&self) -> EventId {
+        match &self.series {
+            Series::Instance { series, start } => {
+                EventId { calendar: self.calendar, event: series.clone(), instance: Some(*start) }
+            }
+            Series::Single | Series::Recurring(_) => {
+                EventId { calendar: self.calendar, event: self.remote.clone(), instance: None }
+            }
+        }
+    }
+
+    /// The calendar's owner among the guests: who answers the invitation on this copy.
+    pub fn self_attendee(&self) -> Option<&Attendee> {
+        self.attendees.iter().find(|attendee| attendee.is_self)
+    }
+
+    /// The calendar's own answer, when someone else invited it.
+    pub fn my_response(&self) -> Option<Response> {
+        if self.is_organizer() { None } else { self.self_attendee().map(|attendee| attendee.response) }
+    }
+
+    /// The calendar is the organizer: an event with no organizer is the calendar's own.
+    pub fn is_organizer(&self) -> bool {
+        self.organizer.as_ref().is_none_or(|organizer| organizer.is_self)
+    }
+
+    /// The guests besides the calendar itself, rooms left out.
+    pub fn guests(&self) -> impl Iterator<Item = &Attendee> {
+        self.attendees.iter().filter(|attendee| !attendee.is_self && !attendee.resource)
+    }
+
+    pub fn is_recurring(&self) -> bool {
+        !matches!(self.series, Series::Single)
+    }
+
+    /// The series' id for a series or one of its instances.
+    pub fn series_remote(&self) -> Option<&str> {
+        match &self.series {
+            Series::Single => None,
+            Series::Recurring(_) => Some(&self.remote),
+            Series::Instance { series, .. } => Some(series),
+        }
+    }
+
+    /// This copy with the calendar's own answer changed.
+    pub fn responding(&self, response: Response, comment: Option<String>) -> Event {
+        let mut changed = self.clone();
+        if let Some(attendee) = changed.attendees.iter_mut().find(|attendee| attendee.is_self) {
+            attendee.response = response;
+            attendee.comment = comment;
+        }
+        changed
+    }
+
+    /// The row an instance of this series gets when it changes on its own: the series' copy,
+    /// moved to `start`, which `zone` (the zone the series counts in) places.
+    pub fn instance_row(&self, start: InstanceStart, zone: &TimeZone) -> Event {
+        let mut instance = self.clone();
+        instance.series = Series::Instance { series: self.remote.clone(), start };
+        instance.remote = String::new();
+        instance.time = self.time.moved_to(start, zone);
+        instance
+    }
+}
+
+/// Whether an event stands alone, repeats, or is one instance of a series.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Series {
+    Single,
+    /// A repeating series: its recurrence makes its instances, and the event's time is the first
+    /// one's.
+    Recurring(Recurrence),
+    /// One instance of the series `series` (its calendar's id), changed or cancelled on its own;
+    /// `start` is where the series put it.
+    Instance {
+        series: String,
+        start: InstanceStart,
+    },
+}
+
+impl Series {
+    /// Where an instance's series put it; None for a single event or a series as a whole.
+    pub fn instance_start(&self) -> Option<InstanceStart> {
+        match self {
+            Self::Instance { start, .. } => Some(*start),
+            Self::Single | Self::Recurring(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Status {
+    Confirmed,
+    Tentative,
+    /// Gone: for an instance of a series, the mark that keeps the series from making it.
+    Cancelled,
+}
+
+/// Whether the time shows as taken to people looking for a free slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Availability {
+    Busy,
+    Free,
+}
+
+/// Who sees the event's details.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Visibility {
+    /// As its calendar is shared.
+    Default,
+    Public,
+    /// Only people with full access to the calendar; others see a busy block.
+    Private,
+    Confidential,
+}
+
+/// What kind of event it is. Kinds other than `Standard` come from a calendar's own features and
+/// allow only some changes; one this crate doesn't know is kept as it was written.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Standard,
+    OutOfOffice(KindDetails),
+    FocusTime(KindDetails),
+    WorkingLocation(WorkPlace),
+    Birthday,
+    /// Made from an email: a flight, a booking.
+    FromMail,
+    Other(String),
+}
+
+/// What an out-of-office or focus-time event does besides taking the time.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct KindDetails {
+    pub auto_decline: AutoDecline,
+    /// What declined invitations are answered with.
+    pub decline_message: Option<String>,
+    /// For focus time: how chat shows the person.
+    pub chat_status: Option<ChatStatus>,
+}
+
+/// Which invitations an out-of-office or focus-time event declines.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AutoDecline {
+    #[default]
+    None,
+    All,
+    NewOnly,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChatStatus {
+    Available,
+    DoNotDisturb,
+}
+
+/// Where a working-location event says the person works.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum WorkPlace {
+    Home,
+    Office { label: Option<String> },
+    Elsewhere { label: Option<String> },
+}
+
+/// Event ids a calendar takes from the app, so later changes can name an event before its calendar
+/// has answered, and a create whose answer was lost can be looked up rather than sent twice:
+/// base32hex (`0-9`, `a-v`), as Google Calendar asks, 26 of them for 128 random bits.
+pub fn new_event_id(random: u128) -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    // 26 digits of five bits hold 130 bits: the top two are always zero.
+    (0..26).rev().map(|digit| char::from(ALPHABET[((random >> (digit * 5)) & 31) as usize])).collect()
+}
+
+/// Whether a link in an event, which whoever wrote the event chose, may open at a click: a web,
+/// mail or phone address. Another scheme (a file, a network share, an app's own) could open or
+/// run something on this machine.
+pub fn is_openable(link: &str) -> bool {
+    link.split_once(':').is_some_and(|(scheme, _)| {
+        ["http", "https", "mailto", "tel"].iter().any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+    })
+}
+
+#[cfg(test)]
+mod tests;

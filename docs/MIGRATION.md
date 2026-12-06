@@ -231,9 +231,19 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   ของ Ore (Mac/Windows) หรือเหตุผลเมื่อระบบแสดงไม่ได้ — ต่างจากเดิม: ไม่ reconcile กับ notification ที่ค้างจาก launch ก่อน
   (rune-notify ไม่ list สิ่งที่ส่งไปแล้ว)
 
-## M7 — Calendar ⬜
+## M7 — Calendar 🚧
 
-- [ ] Domain: civil date/time, time zones, RRULE + exceptions, occurrences, layout
+- [x] Domain (`crates/ore-calendar`): ปฏิทินและ event (Google Calendar v3 เป็นแม่แบบ: kind, conference, แขก, สิทธิ์แขก,
+  reminder), เวลา + zone IANA, RRULE ทุก BY* + RDATE/EXDATE/EXRULE, occurrences + รวมสำเนาข้ามปฏิทิน, layout ของตาราง
+  เวลา/แถบหลายวัน/แถวเดือน, เวลาไม่ว่าง + ช่องว่างของทุกคน, reminder ที่ถึงเวลา, สิทธิ์, การแก้แบบ field (+ undo หลังส่ง),
+  คำบอกกฎและ preset การซ้ำแบบ Google, iCalendar + คำเชิญในเมล — ต่างจากเดิม:
+  - EXRULE ไม่ตัดวันเริ่มของ series เว้นแต่กฎเลือกวันนั้นเอง (ของเดิมตัดเสมอ)
+  - VTIMEZONE ที่ระบบไม่รู้จักกลายเป็น zone จริง (DST ทุกปีผ่านกฎ POSIX) แทน offset คงที่ของช่วงเวลาเดียว: เวลาที่อยู่อีก
+    ฝั่งของการเลื่อนนาฬิกาก็ถูก
+  - เขียน iTIP REPLY ได้ (ของเดิมตอบได้เฉพาะผ่าน Google Calendar API): account IMAP และ Outlook ตอบคำเชิญทางเมลได้ (ต่อสาย
+    ใน M7f)
+  - บรรทัดที่อ่านไม่ออกในคำเชิญถูกข้าม ไม่ทำให้ทั้งคำเชิญหาย; เวลาแบบ `HHMM` (ไม่มีวินาที) อ่านได้
+  - `reverting` ไม่ให้ undo การเลิกซ้ำของ series (instance ที่แก้แยกหายไปแล้ว ใส่กฎคืนก็ไม่กลับมา)
 - [ ] Store + sync + Google Calendar provider
 - [ ] Views: day, week, month, year, schedule, mini month, search
 - [ ] Event editor, details, RSVP, find a time, alerts, undo

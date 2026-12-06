@@ -93,6 +93,12 @@ ore-rune/
 │   └── settings/           ore-feature-settings: `Choices` (theme, remote content, logo, undo send, คีย์เดี่ยว) + panel (state
 │                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account) และ Shortcuts
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
+│   ├── ore-calendar/       ปฏิทินแบบ domain ล้วน (ไม่มี UI/IO): Calendar, Event (+ `EventId` ของแถวและ occurrence),
+│   │                       EventTime/InstanceStart (เวลา + zone IANA), Rule + Recurrence (RRULE/RDATE/EXDATE/EXRULE),
+│   │                       occurrence, layout (ตารางเวลา, แถบหลายวัน, แถวของเดือน), grid (สัปดาห์/เดือน/เลขสัปดาห์),
+│   │                       busy (เวลาไม่ว่าง, ช่องที่ทุกคนว่าง), alert (reminder ที่ถึงเวลา), permissions, change
+│   │                       (`EventChanges`, `CalendarListChange`), describe + repeat (คำบอกกฎแบบ Google), ical
+│   │                       (RFC 5545 + VTIMEZONE → zone), invitation (คำเชิญในเมล + REPLY ทางเมล)
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account (provider + `Servers` ของ account ที่เก็บเมลบน
 │   │                       IMAP), Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Selection (state machine ของแถวที่เลือก),
@@ -148,6 +154,7 @@ ore-rune/
 ```text
 apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-kit
       │              │
+      ├──────────────┼────────▶ crates/ore-calendar ──▶ ore-core, jiff
       ├──────────────┴────────▶ crates/ore-core ──▶ jiff
       ├─▶ crates/ore-mime ──────────▲
       ├─▶ crates/ore-store ─────────┤ ──▶ rusqlite (SQLite bundled)
@@ -1365,6 +1372,46 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   loopback บนเครื่อง จึงทำบน worker. renew: เช็ก `mismatch` ก่อนเขียน keychain (sign in เป็นคนอื่นไม่ทับของ account นี้);
   เพิ่ม: `already_in` บนหน้าต่าง → ลืม refresh token ที่เพิ่งเก็บแล้วบอกบน sheet — ไม่ revoke เพราะการ revoke ของ Google
   จบ grant ทั้งหมด รวมของ account ที่มีอยู่แล้ว
+
+## ปฏิทิน (`ore-calendar`)
+
+domain ของปฏิทินแยกจากเมล (crate ของตัวเอง ใช้ `ore-core` แค่ `AccountId`) เพราะคนละเรื่องกันทั้งข้อมูลและกฎ: ไม่มี UI,
+disk, network หรือนาฬิกา (เวลา "ตอนนี้" เป็น argument เสมอ) feature ใช้ได้ (เหมือน `ore-core`) ส่วน store, sync และ disk
+ของปฏิทินมาใน M7b–M7c
+
+- **ตัวตน** — `CalendarId` เป็นเลขที่ store ให้ (id ของ service อยู่ใน `Calendar.remote`); `EventId { calendar, event,
+  instance }` ใช้ทั้งกับแถวและ occurrence: `event` คือ id ของ event เดี่ยวหรือของ series, `instance` คือที่ที่ series วาง
+  instance นั้น (`InstanceStart`: วันสำหรับ all-day, instant สำหรับเวลา) — instance ที่ถูกแก้แยกจึงมี id เดิมเสมอ ไม่ว่า series
+  สร้างมันหรือมันมีแถวของตัวเอง; `new_event_id` ทำ id (base32hex 26 ตัว) ให้ event ที่สร้างที่นี่ก่อน server ตอบ (create
+  ส่งซ้ำได้โดยไม่เกิดสองอัน)
+- **เวลา** — `EventTime::AllDay { start, end }` (วันปฏิทิน ไม่มี zone, `end` คือวันถัดจากวันสุดท้าย) หรือ `Timed { start,
+  end, zone, end_zone }` (instant + ชื่อ zone IANA เป็น string, resolve ด้วย jiff); เวลาบนนาฬิกาที่ไม่มีจริง (ช่วงเลื่อน
+  นาฬิกา) อ่านเป็นหลังช่วงนั้น, เวลาที่มีสองครั้งอ่านเป็นครั้งแรก; `Window` ยาวศูนย์ "เกิด" ที่ต้นของมัน
+- **การซ้ำ** — `Rule` คือ RRULE หนึ่งบรรทัด (Daily–Yearly + BY* ทุกตัว + BYSETPOS + WKST; ซ้ำในวันถูกปฏิเสธ), `Rule::dates`
+  ไล่วันที่ตาม RFC 5545 เอง (`skip_to` ข้ามช่วงเวลาที่ไม่ต้องอ่านของกฎที่ไม่จบด้วย COUNT); `Recurrence` เก็บบรรทัดตามที่
+  เขียนมา (บรรทัดที่อ่านไม่ออกเก็บไว้ ส่งกลับไปเหมือนเดิม) และให้ `starts` ในหน้าต่างเวลา, `last_start`, `split` (this and
+  following: series เดิมจบก่อน instance นั้น, series ใหม่เริ่มที่มันพร้อม COUNT ที่เหลือ), `replacing_rule`, `moving_weekday`
+- **Occurrence** — `occurrences` ขยาย series ใน window (instance ที่ถูกแก้แทนของ series, ที่ถูกยกเลิกหายไป), เรียงแบบปฏิทิน
+  (all-day ก่อน, เริ่มก่อน, ยาวกว่าก่อน, ชื่อ); `merging_copies` รวมสำเนาเดียวกันข้ามปฏิทิน (uid + instance) เลือกสำเนาของ
+  organizer ก่อน (`also_on` บอกปฏิทินอื่นที่มีมัน)
+- **Layout** (กฎแบบ Google Calendar) — ตารางเวลาใช้นาทีบนนาฬิกาของวันนั้น สูงอย่างน้อย 15 นาที แบ่ง cluster และคอลัมน์
+  แล้วขยายไปทางขวาเท่าที่ว่าง; แถบหลายวันใช้ lane (ยาวกว่าก่อน); แถวของเดือนวางแถบ + chip และวันที่ล้นแสดง rows−1 แถว +
+  "N more"; `grid` ให้สัปดาห์ตามวันเริ่มสัปดาห์ เดือนเป็นแถวละ 7 วัน และเลขสัปดาห์ ISO จากวันกลางสัปดาห์
+- **เวลาว่าง** — `busy_minutes` (นาทีที่ไม่ว่างต่อวัน, วันทำงาน 480 นาที), `FreeBusy` + `free_slots` (ช่องที่ทุกคนว่างทีละ
+  15 นาทีในเวลาทำงาน)
+- **Reminder** — `due_reminders` ให้ popup ที่ถึงเวลาใน window (ของ event เองหรือค่า default ของปฏิทิน; all-day ไม่มี
+  default) ข้ามปฏิทินที่ซ่อน, event ที่ยกเลิก, ที่ปฏิเสธ และที่ยังไม่ตอบเมื่อตั้ง `reminds_answered_only`
+- **สิทธิ์** — `Permissions::of(event, calendar)` ตามกฎของ Google: แก้รายละเอียด, เชิญ/จัดการแขก, เปลี่ยนสิทธิ์แขก, ลบ, ตอบ,
+  ตั้งค่าของตัวเอง, ย้ายปฏิทิน, เห็นรายละเอียด (kind พิเศษ, event ที่ล็อก, รายชื่อแขกไม่ครบ และสำเนาส่วนตัวจำกัดตามที่ควร)
+- **การแก้** — `EventChanges` เก็บเฉพาะ field ที่เปลี่ยน (ส่งแบบ patch: field อื่นที่คนอื่นแก้ระหว่างนั้นอยู่ครบ), แขกเป็น
+  `GuestChanges` (เพิ่ม/เอาออก/optional ตาม email ไม่สนตัวพิมพ์) ที่ทำกับรายชื่อล่าสุดของ server; `between` หาการแก้จากสอง
+  สำเนา, `reverting` ให้การแก้ที่ undo ได้หลังส่งแล้ว (None เมื่อย้อนไม่ครบ: แขกที่เชิญใหม่เสียคำตอบ, call ที่เอาออก, series ที่
+  เลิกซ้ำ); `CalendarListChange` (เลือก, สี, ชื่อ, ซ่อน, reminder default) — ตัวหลังแทนตัวก่อนชนิดเดียวกันได้
+- **คำเชิญในเมล** — `ical` อ่าน/เขียน RFC 5545 (unfold, escape, fold ที่ 75 octet; บรรทัดพังใน component ถูกข้าม) และ
+  `defined_zone` แปลง VTIMEZONE ที่ระบบไม่รู้จัก (ชื่อ zone ของ Outlook) เป็น zone ของ jiff จริงผ่านกฎ POSIX (DST ทุกปี) หรือ
+  offset คงที่; `Invitation::read` ได้ method, uid, instance, sequence, เวลา (DURATION นับวันบนนาฬิกาแล้วเวลาจริง, จำกัด
+  3,660 วัน; เวลาที่ไม่มี zone อ่านใน zone ของผู้ใช้), organizer, แขก และบรรทัดการซ้ำ; `Invitation::reply` เขียน iTIP REPLY
+  สำหรับส่งคำตอบทางเมลให้ปฏิทินที่รับคำตอบแบบนั้น
 
 ## Feature pattern
 

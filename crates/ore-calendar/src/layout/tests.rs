@@ -1,0 +1,175 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use jiff::civil::{Date, date};
+use jiff::tz::TimeZone;
+
+use super::{
+    Bar, Chip, GridItem, GridPlaced, MINUTES_PER_DAY, SpanItem, days_of, grid_items, is_spanning, place_in_grid,
+    place_month_row, place_spans, span_items,
+};
+use crate::calendar::CalendarId;
+use crate::event::{Event, EventId};
+use crate::occurrence::Occurrence;
+use crate::time::EventTime;
+
+fn at(text: &str) -> Timestamp {
+    text.parse().unwrap()
+}
+
+fn id(name: &str) -> EventId {
+    EventId { calendar: CalendarId(1), event: name.to_owned(), instance: None }
+}
+
+fn occurrence(name: &str, time: EventTime) -> Occurrence {
+    Occurrence::new(Arc::new(Event::new(CalendarId(1), name, time.clone())), time, None)
+}
+
+fn timed(name: &str, start: &str, end: &str) -> Occurrence {
+    occurrence(name, EventTime::timed(at(start), at(end), None))
+}
+
+fn item(name: &str, start: i32, end: i32) -> GridItem {
+    GridItem { id: id(name), start, end }
+}
+
+/// Each placed item as (name, column, span, columns).
+fn columns(placed: &[GridPlaced]) -> Vec<(&str, usize, usize, usize)> {
+    placed.iter().map(|p| (p.id.event.as_str(), p.column, p.span, p.columns)).collect()
+}
+
+#[test]
+fn a_days_grid_holds_the_part_of_each_timed_event_on_it_in_minutes_of_its_clock() {
+    let utc = TimeZone::UTC;
+    let found = grid_items(
+        &[
+            timed("review", "2026-12-07T09:00:00Z", "2026-12-07T10:30:00Z"),
+            timed("late", "2026-12-06T22:00:00Z", "2026-12-07T01:00:00Z"),
+            timed("overnight", "2026-12-07T23:00:00Z", "2026-12-08T02:00:00Z"),
+            timed("deadline", "2026-12-07T00:00:00Z", "2026-12-07T00:00:00Z"),
+            timed("conference", "2026-12-07T08:00:00Z", "2026-12-08T09:00:00Z"),
+            timed("tomorrow", "2026-12-08T00:00:00Z", "2026-12-08T01:00:00Z"),
+            occurrence("holiday", EventTime::day(date(2026, 12, 7))),
+        ],
+        date(2026, 12, 7),
+        &utc,
+    );
+    let minutes: Vec<(&str, i32, i32)> = found.iter().map(|i| (i.id.event.as_str(), i.start, i.end)).collect();
+    assert_eq!(
+        minutes,
+        [("review", 540, 630), ("late", 0, 60), ("overnight", 1_380, MINUTES_PER_DAY), ("deadline", 0, 0)]
+    );
+
+    // New York's clocks skip from 02:00 to 03:00 on 8 March 2026: 03:00 stays where 03:00 is.
+    let new_york = TimeZone::get("America/New_York").unwrap();
+    let after_the_gap = timed("after", "2026-03-08T07:00:00Z", "2026-03-08T08:00:00Z");
+    let found = grid_items(&[after_the_gap], date(2026, 3, 8), &new_york);
+    assert_eq!((found[0].start, found[0].end), (180, 240));
+}
+
+#[test]
+fn overlapping_events_sit_side_by_side_and_widen_where_nothing_is_beside_them() {
+    let placed = place_in_grid(
+        vec![
+            item("long", 540, 720),
+            item("a", 540, 600),
+            item("b", 540, 600),
+            item("after", 600, 660),
+            item("lunch", 780, 840),
+        ],
+        15,
+    );
+    assert_eq!(
+        columns(&placed),
+        [("long", 0, 1, 3), ("a", 1, 1, 3), ("b", 2, 1, 3), ("after", 1, 2, 3), ("lunch", 0, 1, 1)]
+    );
+}
+
+#[test]
+fn short_events_make_room_for_each_other_as_if_drawn_their_minimum_height() {
+    let placed = place_in_grid(vec![item("first", 540, 545), item("second", 550, 555)], 15);
+    assert_eq!(columns(&placed), [("first", 0, 1, 2), ("second", 1, 1, 2)]);
+    let apart = place_in_grid(vec![item("first", 540, 545), item("second", 555, 560)], 15);
+    assert_eq!(columns(&apart), [("first", 0, 1, 1), ("second", 0, 1, 1)]);
+}
+
+#[test]
+fn whole_days_and_events_a_day_long_are_bars_even_on_a_short_day() {
+    let utc = TimeZone::UTC;
+    let new_york = TimeZone::get("America/New_York").unwrap();
+    assert!(is_spanning(&EventTime::day(date(2026, 12, 7)), &utc));
+    assert!(is_spanning(&EventTime::timed(at("2026-12-07T09:00:00Z"), at("2026-12-08T09:00:00Z"), None), &utc));
+    assert!(!is_spanning(&EventTime::timed(at("2026-12-07T09:00:00Z"), at("2026-12-08T08:00:00Z"), None), &utc));
+    // Midnight to midnight on 8 March 2026 in New York is 23 hours.
+    let short_day = EventTime::timed(at("2026-03-08T05:00:00Z"), at("2026-03-09T04:00:00Z"), None);
+    assert!(is_spanning(&short_day, &new_york));
+    assert!(!is_spanning(&short_day, &utc));
+}
+
+#[test]
+fn an_event_ending_at_midnight_doesnt_touch_the_next_day() {
+    let utc = TimeZone::UTC;
+    let to_midnight = EventTime::timed(at("2026-12-07T09:00:00Z"), at("2026-12-09T00:00:00Z"), None);
+    assert_eq!(days_of(&to_midnight, &utc), (date(2026, 12, 7), date(2026, 12, 8)));
+    let trip = EventTime::AllDay { start: date(2026, 12, 7), end: date(2026, 12, 10) };
+    assert_eq!(days_of(&trip, &utc), (date(2026, 12, 7), date(2026, 12, 9)));
+    let moment = EventTime::timed(at("2026-12-07T09:00:00Z"), at("2026-12-07T09:00:00Z"), None);
+    assert_eq!(days_of(&moment, &utc), (date(2026, 12, 7), date(2026, 12, 7)));
+}
+
+#[test]
+fn bars_are_cut_to_the_days_shown_and_longer_ones_settle_on_top() {
+    let workweek: Vec<Date> = (7..=11).map(|day| date(2026, 12, day)).collect();
+    let bars = span_items(
+        &[
+            occurrence("weekend trip", EventTime::AllDay { start: date(2026, 12, 4), end: date(2026, 12, 8) }),
+            occurrence("saturday", EventTime::day(date(2026, 12, 12))),
+            occurrence("course", EventTime::AllDay { start: date(2026, 12, 8), end: date(2026, 12, 11) }),
+            occurrence("holiday", EventTime::day(date(2026, 12, 8))),
+            timed("meeting", "2026-12-08T09:00:00Z", "2026-12-08T10:00:00Z"),
+        ],
+        &workweek,
+        &TimeZone::UTC,
+    );
+    let spans: Vec<(&str, usize, usize)> = bars.iter().map(|b| (b.id.event.as_str(), b.first, b.last)).collect();
+    assert_eq!(spans, [("weekend trip", 0, 0), ("course", 1, 3), ("holiday", 1, 1)]);
+    let lanes: Vec<(String, usize)> = place_spans(bars).into_iter().map(|p| (p.id.event, p.lane)).collect();
+    let lanes: Vec<(&str, usize)> = lanes.iter().map(|(name, lane)| (name.as_str(), *lane)).collect();
+    assert_eq!(lanes, [("weekend trip", 0), ("course", 0), ("holiday", 1)]);
+}
+
+#[test]
+fn a_crowded_day_of_a_month_week_counts_what_it_leaves_out_and_cuts_bars_through_it() {
+    let span = |name: &str, first, last| SpanItem { id: id(name), first, last };
+    let mut singles: Vec<Vec<EventId>> = vec![Vec::new(); 7];
+    singles[1] = vec![id("lunch"), id("dentist")];
+    singles[3] = vec![id("call")];
+    let continuing = HashMap::from([(id("trip"), (true, false))]);
+    let row = place_month_row(vec![span("trip", 0, 4), span("course", 2, 3)], &continuing, &singles, 2);
+
+    // Tuesday holds the trip, lunch and the dentist: a row too many, so "N more" takes its last.
+    assert_eq!(row.more_row, 1);
+    assert_eq!(row.hidden.get(&1), Some(&2), "lunch and the dentist go");
+    assert_eq!(row.hidden.get(&3), Some(&2), "Thursday's course and call go");
+    assert_eq!(row.hidden.get(&2), None, "Wednesday's trip and course fit");
+    assert!(row.chips.is_empty());
+    assert_eq!(
+        row.bars,
+        [
+            Bar { id: id("trip"), first: 0, last: 4, row: 0, continues_before: true, continues_after: false },
+            Bar { id: id("course"), first: 2, last: 2, row: 1, continues_before: false, continues_after: true },
+        ]
+    );
+
+    let roomy = place_month_row(vec![span("trip", 0, 4)], &HashMap::new(), &singles, 4);
+    assert!(roomy.hidden.is_empty());
+    assert_eq!(
+        roomy.chips,
+        [
+            Chip { id: id("lunch"), column: 1, row: 1 },
+            Chip { id: id("dentist"), column: 1, row: 2 },
+            Chip { id: id("call"), column: 3, row: 1 },
+        ]
+    );
+}
