@@ -1,0 +1,149 @@
+use jiff::civil::{Date, Weekday, date};
+use ore_calendar::calendar::CalendarId;
+use ore_calendar::event::EventId;
+
+use super::*;
+
+const SUNDAY_WEEKS: Weeks = Weeks { first: Weekday::Sunday, weekends: true };
+const WORK_WEEKS: Weeks = Weeks { first: Weekday::Sunday, weekends: false };
+
+/// Wednesday 9 December 2026.
+fn today() -> Date {
+    date(2026, 12, 9)
+}
+
+fn standup() -> EventId {
+    EventId { calendar: CalendarId(1), event: "standup".to_owned(), instance: None }
+}
+
+fn browsing(kind: Kind) -> Browsing {
+    Browsing::new(kind, today(), SUNDAY_WEEKS)
+}
+
+#[test]
+fn the_calendar_opens_on_today_with_nothing_picked() {
+    let browsing = browsing(Kind::Week);
+    assert_eq!((browsing.kind(), browsing.anchor(), browsing.today()), (Kind::Week, today(), today()));
+    assert_eq!(browsing.picked(), None);
+    assert_eq!(browsing.aside(), &Aside::Nothing);
+    assert!(browsing.is_on_today());
+    assert!(!browsing.is_searching());
+    assert_eq!(browsing.page(), Page::new(Kind::Week, today(), SUNDAY_WEEKS));
+}
+
+#[test]
+fn a_step_moves_the_page_and_lets_go_of_what_was_picked_on_it() {
+    let mut browsing = browsing(Kind::Week);
+    browsing.pick(Some(standup()));
+    browsing.step(1);
+    assert_eq!(browsing.anchor(), date(2026, 12, 16));
+    assert_eq!(browsing.picked(), None);
+    assert!(!browsing.is_on_today());
+
+    browsing.pick(Some(standup()));
+    browsing.step(0);
+    assert_eq!(browsing.picked(), Some(&standup()), "no step, no new page");
+    browsing.go_to_today();
+    assert!(browsing.is_on_today());
+}
+
+#[test]
+fn going_to_a_day_on_the_page_keeps_the_pick_and_one_off_it_lets_it_go() {
+    let mut browsing = browsing(Kind::Week);
+    browsing.pick(Some(standup()));
+    browsing.go_to(date(2026, 12, 11));
+    assert_eq!(browsing.picked(), Some(&standup()));
+    assert_eq!(browsing.anchor(), date(2026, 12, 11));
+    browsing.go_to(date(2026, 12, 25));
+    assert_eq!(browsing.picked(), None);
+}
+
+#[test]
+fn another_view_is_said_once_and_starts_with_nothing_picked_or_listed() {
+    let mut browsing = browsing(Kind::Month);
+    browsing.pick(Some(standup()));
+    browsing.list_day(date(2026, 12, 11));
+    assert_eq!(browsing.aside(), &Aside::Day(date(2026, 12, 11)));
+    assert!(!browsing.show(Kind::Month), "the same view is no change to keep");
+    assert!(browsing.show(Kind::Day));
+    assert_eq!(browsing.kind(), Kind::Day);
+    assert_eq!(browsing.anchor(), today(), "around the same day");
+    assert_eq!((browsing.picked(), browsing.aside()), (None, &Aside::Nothing));
+}
+
+#[test]
+fn only_the_month_and_the_year_list_a_day_beside_them() {
+    let mut week = browsing(Kind::Week);
+    week.list_day(today());
+    assert_eq!(week.aside(), &Aside::Nothing);
+
+    let mut year = browsing(Kind::Year);
+    year.list_day(today());
+    assert_eq!(year.aside(), &Aside::Day(today()));
+    year.close_aside();
+    assert_eq!(year.aside(), &Aside::Nothing);
+    year.list_day(today());
+    year.go_to(date(2026, 3, 1));
+    assert_eq!(year.aside(), &Aside::Nothing, "going elsewhere closes the list");
+}
+
+#[test]
+fn revealing_an_event_shows_its_day_in_a_view_that_draws_it() {
+    let saturday = date(2026, 12, 12);
+    let mut month = browsing(Kind::Month);
+    month.reveal(standup(), saturday);
+    assert_eq!((month.kind(), month.anchor(), month.picked()), (Kind::Day, saturday, Some(&standup())));
+
+    let mut work_week = Browsing::new(Kind::Week, today(), WORK_WEEKS);
+    work_week.reveal(standup(), saturday);
+    assert_eq!(work_week.kind(), Kind::Day, "a week without its weekends doesn't draw Saturday");
+    let mut work_day = Browsing::new(Kind::Week, today(), WORK_WEEKS);
+    work_day.reveal(standup(), date(2026, 12, 17));
+    assert_eq!((work_day.kind(), work_day.picked()), (Kind::Week, Some(&standup())));
+
+    let mut schedule = browsing(Kind::Schedule);
+    schedule.reveal(standup(), date(2027, 2, 3));
+    assert_eq!((schedule.kind(), schedule.anchor()), (Kind::Schedule, date(2027, 2, 3)));
+}
+
+#[test]
+fn searching_is_words_in_the_field_not_spaces() {
+    let mut browsing = browsing(Kind::Week);
+    browsing.set_search("  ".to_owned());
+    assert!(!browsing.is_searching());
+    browsing.set_search("standup".to_owned());
+    assert!(browsing.is_searching());
+    assert_eq!(browsing.search(), "standup");
+}
+
+#[test]
+fn a_new_day_moves_today_but_not_the_page() {
+    let mut browsing = browsing(Kind::Day);
+    assert!(!browsing.set_today(today()));
+    assert!(browsing.set_today(date(2026, 12, 10)));
+    assert_eq!((browsing.today(), browsing.anchor()), (date(2026, 12, 10), today()));
+    assert!(!browsing.is_on_today());
+}
+
+#[test]
+fn new_weeks_make_a_page_of_weeks_again_and_leave_a_day_as_it_is() {
+    let mut week = browsing(Kind::Week);
+    week.pick(Some(standup()));
+    week.set_weeks(SUNDAY_WEEKS);
+    assert_eq!(week.picked(), Some(&standup()), "the same weeks change nothing");
+    week.set_weeks(WORK_WEEKS);
+    assert_eq!(week.picked(), None);
+    assert_eq!(week.page().days().len(), 5);
+
+    let mut day = browsing(Kind::Day);
+    day.pick(Some(standup()));
+    day.set_weeks(WORK_WEEKS);
+    assert_eq!(day.picked(), Some(&standup()));
+}
+
+#[test]
+fn today_is_only_reached_on_a_page_that_shows_it() {
+    let saturday = date(2026, 12, 12);
+    let browsing = Browsing::new(Kind::Week, saturday, WORK_WEEKS);
+    assert!(!browsing.is_on_today(), "a week without weekends doesn't show Saturday");
+}

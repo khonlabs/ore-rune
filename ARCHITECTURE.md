@@ -90,6 +90,10 @@ ore-rune/
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง
 │   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไป (state machine `Outbox`),
 │   │                       Send Again / Try Now / Edit / Discard…
+│   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
+│   │                       วันของหน้า, ก้าว, ช่วงที่อ่าน = หน้า ±1, ชื่อหัว), `Browsing` (view, วันที่ไป, event ที่เลือก, วันที่
+│   │                       list ข้าง ๆ, คำค้น), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
+│   │                       วันหยุดสุดสัปดาห์, เลขสัปดาห์, ชั่วโมงทำงาน, zone ที่สอง, คำเชิญที่ปฏิเสธ, ความสูงของชั่วโมง)
 │   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Gmail / Other Mail Server), Password
 │   │                       Required และ Sign In Required (state machine `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน
 │   │                       browser), หน้า welcome ก่อนมี account, ปุ่ม Add Account

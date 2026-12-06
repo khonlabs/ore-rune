@@ -1,0 +1,181 @@
+//! Where the person is in the calendar: the view, the day it is made around, the event picked in
+//! it, a day of the month or the year listed beside it, and what the search field holds. The app
+//! holds it rather than a view, so switching to mail and back finds the calendar where it was.
+
+use jiff::civil::Date;
+use ore_calendar::event::EventId;
+
+use crate::page::{self, Kind, Page, Weeks};
+
+/// What lies beside the view.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Aside {
+    /// Nothing: the view has the whole width.
+    #[default]
+    Nothing,
+    /// The events of a day the month or the year shows, listed in full: the month folds a crowded
+    /// day's away, and the year draws none.
+    Day(Date),
+}
+
+/// The calendar as the person is browsing it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Browsing {
+    kind: Kind,
+    /// The day the pages are made around: the one the person went to.
+    anchor: Date,
+    today: Date,
+    weeks: Weeks,
+    /// The event picked, which keys and the Event menu act on: one drawn on the page, as a step
+    /// to another page lets it go.
+    picked: Option<EventId>,
+    aside: Aside,
+    /// What the search field holds: while it holds words, the events they find show in place of
+    /// the view.
+    search: String,
+}
+
+impl Browsing {
+    /// The calendar on `today`, in `kind`, its weeks made as `weeks` says.
+    pub fn new(kind: Kind, today: Date, weeks: Weeks) -> Self {
+        Self { kind, anchor: today, today, weeks, picked: None, aside: Aside::Nothing, search: String::new() }
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    pub fn anchor(&self) -> Date {
+        self.anchor
+    }
+
+    pub fn today(&self) -> Date {
+        self.today
+    }
+
+    pub fn weeks(&self) -> Weeks {
+        self.weeks
+    }
+
+    /// The page the view draws.
+    pub fn page(&self) -> Page {
+        Page::new(self.kind, self.anchor, self.weeks)
+    }
+
+    pub fn picked(&self) -> Option<&EventId> {
+        self.picked.as_ref()
+    }
+
+    pub fn aside(&self) -> &Aside {
+        &self.aside
+    }
+
+    pub fn search(&self) -> &str {
+        &self.search
+    }
+
+    /// Whether the search field holds words, whose events show in place of the view.
+    pub fn is_searching(&self) -> bool {
+        !self.search.trim().is_empty()
+    }
+
+    /// Whether Today would change nothing: the page is made around today, and shows it.
+    pub fn is_on_today(&self) -> bool {
+        self.anchor == self.today && self.page().contains(self.today)
+    }
+
+    /// Shows `kind`, around the same day.
+    /// - Returns: whether it was another view, for the host to keep the new one.
+    pub fn show(&mut self, kind: Kind) -> bool {
+        if kind == self.kind {
+            return false;
+        }
+        self.kind = kind;
+        self.leave_page();
+        true
+    }
+
+    /// Goes to `day`, in the same view. A day on the page keeps the event picked on it.
+    pub fn go_to(&mut self, day: Date) {
+        if !self.page().contains(day) {
+            self.picked = None;
+        }
+        self.aside = Aside::Nothing;
+        self.anchor = day;
+    }
+
+    pub fn go_to_today(&mut self) {
+        self.go_to(self.today);
+    }
+
+    /// Moves `steps` pages on, back when negative: a day, a week, a month, a year or the
+    /// schedule's run of days at a time.
+    pub fn step(&mut self, steps: i32) {
+        if steps != 0 {
+            self.anchor = page::stepped(self.anchor, steps, self.kind);
+            self.leave_page();
+        }
+    }
+
+    /// Shows the event `id` that starts on `day`, picked. The month and the year don't draw every
+    /// event, so they give way to the day, as does a week without its weekends for an event on
+    /// one.
+    pub fn reveal(&mut self, id: EventId, day: Date) {
+        match self.kind {
+            Kind::Month | Kind::Year => self.kind = Kind::Day,
+            Kind::Week if !Page::new(Kind::Week, day, self.weeks).contains(day) => self.kind = Kind::Day,
+            Kind::Day | Kind::Week | Kind::Schedule => {}
+        }
+        self.go_to(day);
+        self.picked = Some(id);
+    }
+
+    /// Picks `id`, or nothing.
+    pub fn pick(&mut self, id: Option<EventId>) {
+        self.picked = id;
+    }
+
+    /// Lists the events of `day` beside the month or the year; nothing beside another view.
+    pub fn list_day(&mut self, day: Date) {
+        if matches!(self.kind, Kind::Month | Kind::Year) {
+            self.aside = Aside::Day(day);
+        }
+    }
+
+    pub fn close_aside(&mut self) {
+        self.aside = Aside::Nothing;
+    }
+
+    /// Holds `text` in the search field.
+    pub fn set_search(&mut self, text: String) {
+        self.search = text;
+    }
+
+    /// The day is now `today`, as the clock says: the page stays where the person put it.
+    /// - Returns: whether it was another day.
+    pub fn set_today(&mut self, today: Date) -> bool {
+        let changed = today != self.today;
+        self.today = today;
+        changed
+    }
+
+    /// Makes weeks as `weeks` says from now on, after the person chose so in Settings: a page of
+    /// weeks is made again, a day stays as it is.
+    pub fn set_weeks(&mut self, weeks: Weeks) {
+        if weeks != self.weeks {
+            self.weeks = weeks;
+            if self.kind != Kind::Day {
+                self.leave_page();
+            }
+        }
+    }
+
+    /// Another page is up: what was picked or listed on the one left goes with it.
+    fn leave_page(&mut self) {
+        self.picked = None;
+        self.aside = Aside::Nothing;
+    }
+}
+
+#[cfg(test)]
+mod tests;
