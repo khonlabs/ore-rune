@@ -1,13 +1,14 @@
 //! Accounts kept up to date with their servers in a window, a demo server standing in for each.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::mpsc::Receiver;
 
 use ore_core::request::HOLD;
 use ore_core::sync::State;
 use ore_core::{
-    Account, AccountId, Action, Address, Flags, Header, MailIntent, MailboxRole, MessageId, Provider, RemoteMailbox,
-    RemoteMailboxId, RemoteRef, Scope, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
+    Account, AccountId, Action, Address, Flags, Header, MailIntent, MailboxId, MailboxRole, MessageId, Provider,
+    RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerError, SyncCursor, SyncScope, SyncState, Timestamp,
+    fixture,
 };
 use ore_feature_sidebar::status_key;
 use ore_sync::demo::DemoServer;
@@ -15,36 +16,18 @@ use ore_sync::{Session, Synced};
 use ore_ui::format;
 use rune::{Key, PowerEvent, Runtime};
 
-use super::Servers;
+use super::{Providers, Servers, demo};
 use crate::app::App;
 use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, window};
 
 /// The account the tests keep up to date, beside the demo's own.
 const SYNCED: AccountId = AccountId(3);
 
-/// A demo server for each account that has one.
-#[derive(Default)]
-struct DemoServers(BTreeMap<AccountId, DemoServer>);
-
-impl DemoServers {
-    fn with(mut self, account: AccountId, server: &DemoServer) -> Self {
-        self.0.insert(account, server.clone());
-        self
-    }
-}
-
-impl Servers for DemoServers {
-    fn session(&self, account: &Account) -> Option<Box<dyn Session>> {
-        let server = self.0.get(&account.id).filter(|_| account.provider == Provider::Demo)?;
-        Some(Box::new(server.session()))
-    }
-}
-
 /// A server for the account kept up to date, whose every job panics as a bug in a session would.
 struct Broken;
 
 impl Servers for Broken {
-    fn session(&self, account: &Account) -> Option<Box<dyn Session>> {
+    fn session(&mut self, account: &Account) -> Option<Box<dyn Session>> {
         (account.id == SYNCED).then(|| Box::new(Panics) as Box<dyn Session>)
     }
 }
@@ -127,14 +110,19 @@ fn saying(says: &str) -> Vec<u8> {
 
 /// Opens the message the server calls `remote`, in the mailbox of the synced account's with `role`.
 fn open(rt: &mut Runtime<App>, woken: &Receiver<()>, role: MailboxRole, remote: &str) -> MessageId {
-    let mailbox = rt.state.store.mailbox_with_role(SYNCED, role).map(|mailbox| mailbox.id).unwrap();
     let message = named(&rt.state, remote).unwrap();
+    open_in(rt, woken, (SYNCED, role), message);
+    message
+}
+
+/// Opens `message` in the mailbox `account` has with `role`.
+fn open_in(rt: &mut Runtime<App>, woken: &Receiver<()>, (account, role): (AccountId, MailboxRole), message: MessageId) {
+    let mailbox = rt.state.store.mailbox_with_role(account, role).map(|mailbox| mailbox.id).unwrap();
     rt.update(|app, _| {
         app.open_scope(Scope::Mailbox(mailbox));
         app.open_message(message);
     });
     settle(rt, woken);
-    message
 }
 
 /// The demo with a third account, which Ore reaches through `servers`, in a window.
@@ -148,7 +136,15 @@ fn opened(servers: impl Servers + 'static) -> (Runtime<App>, Receiver<()>) {
 
 /// The demo with a third account kept up to date with `server`, its first pass done.
 fn synced(server: &DemoServer) -> (Runtime<App>, Receiver<()>) {
-    opened(DemoServers::default().with(SYNCED, server))
+    opened(Providers::default().serving(SYNCED, server))
+}
+
+/// The demo account's message about `subject`.
+fn titled(app: &App, subject: &str) -> MessageId {
+    let mailboxes: Vec<MailboxId> = app.store.mailboxes_of(demo::ACCOUNT).map(|mailbox| mailbox.id).collect();
+    let messages =
+        mailboxes.into_iter().flat_map(|mailbox| app.store.messages_in(Scope::Mailbox(mailbox)).into_owned());
+    messages.into_iter().find(|id| app.store.message(*id).is_some_and(|message| message.subject == subject)).unwrap()
 }
 
 fn named(app: &App, remote: &str) -> Option<MessageId> {
@@ -355,4 +351,27 @@ fn nothing_is_downloaded_while_the_account_waits_for_the_person_to_sign_in_again
     open(&mut rt, &woken, MailboxRole::Trash, "m3");
     assert!(shows(&rt, "Couldn’t download this message. The server turned down the password."));
     assert_eq!(server.calls(), before, "not one more sign-in for the server to turn down");
+}
+
+/// The demo account `--demo` opens: its mailboxes and sample mail come from its server in memory,
+/// new mail downloaded ahead with the pass; older mail downloads once it is opened.
+#[test]
+fn the_demo_account_brings_its_sample_mail_and_downloads_older_mail_once_opened() {
+    let server = demo::server(&demo::account());
+    let servers = Providers::default().serving(demo::ACCOUNT, &server);
+    let mut app = demo().syncing_with(Box::new(servers));
+    app.add_demo_account();
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    let after_the_pass = server.calls();
+
+    let welcome = titled(&rt.state, "Welcome to your demo account");
+    open_in(&mut rt, &woken, (demo::ACCOUNT, MailboxRole::Inbox), welcome);
+    assert!(shows(&rt, "Get Mail asks the server what changed, right away."));
+    assert_eq!(server.calls(), after_the_pass, "new mail came whole with the pass");
+
+    let older = titled(&rt.state, "Welcome aboard!");
+    open_in(&mut rt, &woken, (demo::ACCOUNT, MailboxRole::Archive), older);
+    assert!(shows(&rt, "Your desk is the one by the window"));
+    assert_eq!(server.calls(), after_the_pass + 1, "downloaded once opened");
 }

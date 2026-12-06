@@ -31,7 +31,8 @@ ore-rune/
 │           ├── app/outbox  ส่งเมล: hold ไว้ให้ undo, `Mailer` (worker ส่งทีละฉบับตามลำดับ), `Transport`, Outbox
 │           ├── app/sync    ให้ทุก account ตรงกับ server: `Servers` (session ต่อ account), worker ต่อ account,
 │           │               `Syncing` บน UI thread, timer เดียว (`SYNC_DUE`), Get Mail, ตื่นจาก sleep → `Reconnect`;
-│           │               sync/downloads: ดาวน์โหลดเมลทั้งฉบับ (body ที่ reader แสดง + เมลใหม่ล่วงหน้า)
+│           │               sync/downloads: ดาวน์โหลดเมลทั้งฉบับ (body ที่ reader แสดง + เมลใหม่ล่วงหน้า);
+│           │               sync/demo: demo provider (server ใน memory ต่อ demo account + เมลตัวอย่าง)
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
 │           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
@@ -122,6 +123,8 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
   อะไรเป็นไฟล์ → `content()` คืน `ore_core::Body` + preview + `Attachment` ที่ชื่อไฟล์ถูก sanitize แล้ว
   - `Layout` ใช้ร่วมกันทุก provider: IMAP BODYSTRUCTURE และ Gmail payload สร้าง `Outline` เองได้โดยไม่ต้องมี bytes
   - `HeaderSummary::of_message` อ่านแค่ header block (sync ไม่ต้อง parse ไฟล์แนบ)
+  - `listed(reference, received)` → `Header` แบบที่ server list เมลฉบับนั้น (preview และ attachments ตรงกับที่
+    `content()` ให้เมื่อดาวน์โหลด); ที่ file, flag และ conversation id เป็นของ server — ผู้เรียกเติมเอง
 - **เขียน:** `builder::build(&OutgoingMessage, Purpose, Stamp)` — `Stamp { date, unique }` มาจากผู้เรียก builder
   จึงไม่อ่านนาฬิกาหรือสุ่มเอง (bytes เดิมทุกครั้งสำหรับ stamp เดิม); ทุกค่าที่มาจากเมลขาเข้า (ชื่อ, id, ชื่อไฟล์)
   ผ่าน `single_line`/`addr_spec` ก่อนลง header และทุกบรรทัดไม่เกิน 998 octets
@@ -316,7 +319,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   (`put` / `put_whole` พร้อม source, `change`, `delete`, `list`), `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอ
   ความล้มเหลว), `calls`
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
-  server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`); ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
+  server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`; `Providers` ตาม `Account::provider` — ตอนนี้ไปถึงแค่
+  demo); ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
   `Syncing` + worker ของมันเอง บน `rune::task::serve`, account ที่ถูกลบปล่อย channel → worker จบหลัง job ที่ทำอยู่) แล้วรับ `Done`
   เข้า `finished` ส่ง job ถัดไป และ `wake` ตามนาฬิกา; ปลุกหน้าต่างครั้งเดียวที่ `next_wake` ที่เร็วสุด
   - Get Mail (⇧⌘N, เมนู Mailbox) → `Refresh` ทุก account; เครื่องตื่นจาก sleep (`on_power`) → `Reconnect`
@@ -327,6 +331,11 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - `is_settled` รอจนไม่มี account ไหนอยู่ระหว่าง pass หรือมีเมลกำลังดาวน์โหลด
   - `SidebarHost::sync_status(account)` ← `Syncs::status` (`stopped` เป็น `Failed`; `unreached` ไม่มีสถานะ)
   - worker ทั้งสองชนิดเริ่มด้วย `serve(name, session, wake, work)` เดียวกัน (`Worker<D>`: ส่งผล → ปลุก, `Waking` ตอนจบ)
+- **demo provider (`app/sync/demo`)** — demo account แต่ละ account (`Provider::Demo`) ได้ `DemoServer` ของมันเองตั้งแต่ session
+  แรก (sync และดาวน์โหลดใช้ server เดียวกัน); เมลตัวอย่างเป็นข้อมูลล้วน (`Sample`: ใคร, ถึงใคร, หัวเรื่อง, text/HTML, ไฟล์,
+  เวลาจาก `fixture::DAY0`, flag, ตอบฉบับไหน) สร้างเป็น RFC 5322 ด้วย `builder::build` แล้ว list จาก source เดียวกัน
+  (`ParsedMessage::listed`) header กับเมลทั้งฉบับจึงตรงกันโดยโครงสร้าง; ถึง/จากเจ้าของ account, ตอบต่อ conversation
+  (In-Reply-To + References); Inbox, Drafts, Sent, Archive, Junk, Trash, Projects/Ore. server ลืมทุกอย่างเมื่อ Ore ปิด
 - **ดาวน์โหลด (`app/sync/downloads`)** — เมลทั้งฉบับจาก server ข้าง ๆ sync: `Downloads` ต่อ account มี worker และ session
   ของมันเอง (session ที่สองจาก `Servers`, เริ่มเมื่อเมลแรกถูกขอ) เมลที่เปิดจึงไม่ต้องรอหลัง sync ยาว ๆ; ทีละฉบับ, ที่ reader
   แสดงก่อน (`Wanted::Now`, ขอล่าสุดก่อน) แล้วที่ดึงล่วงหน้า (`Wanted::Ahead`, ตามลำดับ); worker อ่านด้วย ore-mime
@@ -406,7 +415,10 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     จึงผ่านตรง (test เทียบกับนิยามทีละตัว); ตำแหน่งต้นฉบับ (`Traced`) เก็บเฉพาะตอน mark คำที่ตรง
 - **search text ทีละเมล** — `Database::search_text(id)` (`body.plain` หรือ preview) ให้ excerpt ตัดจาก text เดียวกับที่ค้น
 - **demo** — snapshot/scripted run (`rune::is_headless()`) และ `--demo` ใน debug build เปิด demo accounts
-  ใน database ใน memory: ไม่อ่านหรือเปลี่ยนเมลจริงของใคร; store สร้างทันทีจึงใช้กับ scene ได้
+  ใน database ใน memory: ไม่อ่านหรือเปลี่ยนเมลจริงของใคร; store สร้างทันทีจึงใช้กับ scene ได้. `--demo` เพิ่ม demo account
+  (`add_demo_account`: "Demo", `Provider::Demo`) ข้าง account ของ fixture ซึ่ง sync กับ server ใน memory จริง ๆ;
+  snapshot ไม่มี — scene ที่แสดงมัน (`demo-account`, `offline`, `sign-in`) เพิ่มเองในสภาพที่ run ก่อนทิ้งไว้ (sync แล้ว
+  ยังไม่ดาวน์โหลด) ผ่าน `Syncing` + `ore_sync::run` เดียวกับ worker
 
 ## ค้นหา (`message-list`)
 

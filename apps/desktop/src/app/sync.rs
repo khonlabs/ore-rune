@@ -7,6 +7,8 @@
 //! Each account's messages download from its server beside its syncing ([`downloads`]): the
 //! bodies the reader shows that aren't here, and those of new mail, fetched ahead.
 //!
+//! A demo account keeps in step with a server in Ore's memory ([`demo`]).
+//!
 //! A worker ends once its account is gone. One that stops on its own has met a problem of Ore's:
 //! the person is told, and Get Mail starts another.
 
@@ -17,7 +19,8 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::{self, Receiver, SendError, Sender, TryRecvError};
 
 use ore_core::sync::{Event, State, Status};
-use ore_core::{Account, AccountId, Call, MailStore, MessageId, ServerError, Timestamp, Work};
+use ore_core::{Account, AccountId, Call, MailStore, MessageId, Provider, ServerError, Timestamp, Work};
+use ore_sync::demo::DemoServer;
 use ore_sync::{Done, Job, Session, Syncing};
 use ore_ui::format;
 use rune::{PowerEvent, Tx, WakeKey};
@@ -26,6 +29,7 @@ use super::wake::Wake;
 use crate::App;
 use downloads::{Downloaded, Downloads, Wanted, worth_fetching};
 
+pub(crate) mod demo;
 mod downloads;
 
 /// Why an account whose worker stopped is kept here alone, until Get Mail.
@@ -41,16 +45,34 @@ const SYNC_DUE: WakeKey = WakeKey::new(4);
 pub(crate) trait Servers {
     /// A session with `account`'s server. Making it does no work: it connects once its worker hands
     /// it a job. None when Ore can't reach that kind of server yet.
-    fn session(&self, account: &Account) -> Option<Box<dyn Session>>;
+    fn session(&mut self, account: &Account) -> Option<Box<dyn Session>>;
 }
 
-/// Each account's own server, by its provider. Ore reaches none yet: each provider comes with its
-/// session, and the demo's server with the demo run.
-pub(crate) struct Providers;
+/// Each account's own server, by its provider. Ore reaches only the demo's yet; each other
+/// provider comes with its session.
+#[derive(Default)]
+pub(crate) struct Providers {
+    /// The server each demo account keeps in step with, from its first session on.
+    demo: BTreeMap<AccountId, DemoServer>,
+}
+
+impl Providers {
+    /// These providers, `server` being the demo `account`'s.
+    pub(crate) fn serving(mut self, account: AccountId, server: &DemoServer) -> Self {
+        self.demo.insert(account, server.clone());
+        self
+    }
+}
 
 impl Servers for Providers {
-    fn session(&self, _: &Account) -> Option<Box<dyn Session>> {
-        None
+    fn session(&mut self, account: &Account) -> Option<Box<dyn Session>> {
+        match account.provider {
+            Provider::Demo => {
+                let server = self.demo.entry(account.id).or_insert_with(|| demo::server(account));
+                Some(Box::new(server.session()))
+            }
+            Provider::Icloud | Provider::Imap | Provider::Gmail | Provider::Microsoft => None,
+        }
     }
 }
 

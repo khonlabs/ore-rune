@@ -141,8 +141,14 @@ impl App {
         let web = Arc::new(Web::new());
         let dirs = AppDirs::new(APP_ID);
         let folders = dirs.as_ref().map(Folders::of);
-        if rune::is_headless() || asks_for_demo() {
+        // Snapshots leave the demo account out: each scene that shows it adds it.
+        if rune::is_headless() {
             return Self::demo(web, folders);
+        }
+        if asks_for_demo() {
+            let mut app = Self::demo(web, folders);
+            app.add_demo_account();
+            return app;
         }
         let prefs = Prefs::open(APP_ID);
         match dirs {
@@ -152,7 +158,7 @@ impl App {
                 MailStore::new(),
                 Mail::Failed("Ore found no folder of yours to keep mail in.".to_owned()),
                 prefs,
-                Box::new(sync::Providers),
+                Box::<sync::Providers>::default(),
                 web,
                 folders,
             ),
@@ -167,17 +173,32 @@ impl App {
             fixture::demo(),
             Mail::Open,
             Prefs::memory(),
-            Box::new(sync::Providers),
+            Box::<sync::Providers>::default(),
             web,
             folders,
         )
+    }
+
+    /// Adds the demo account beside the fixture's, its mailboxes and mail on its server in memory.
+    pub(crate) fn add_demo_account(&mut self) {
+        if let Err(err) = self.store.add_account(sync::demo::account(), Vec::new()) {
+            panic!("the demo account doesn’t fit beside the fixture’s: {err}");
+        }
     }
 
     /// Ore on the mail in the file at `path`, made if there is none, and on `prefs`; the mail opens
     /// on the disk thread.
     pub(crate) fn on_file(path: PathBuf, prefs: Prefs, web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
         let opening = Mail::Opening(Vec::new());
-        Self::start(Source::File(path), MailStore::new(), opening, prefs, Box::new(sync::Providers), web, folders)
+        Self::start(
+            Source::File(path),
+            MailStore::new(),
+            opening,
+            prefs,
+            Box::<sync::Providers>::default(),
+            web,
+            folders,
+        )
     }
 
     fn start(

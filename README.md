@@ -12,7 +12,7 @@ Ore, a local-first desktop mail client, rebuilt in Rust on [Rune](https://github
 
 ```sh
 cargo run                       # open Ore on your mail
-cargo run -- --demo             # the demo accounts, kept in memory: your mail is left alone
+cargo run -- --demo             # the demo accounts in memory, one syncing with a server in memory: your mail is left alone
 rune dev                        # live patching / watch-and-restart
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
@@ -127,6 +127,22 @@ foot of the sidebar until you send it again, change it or discard it. One that m
 show Sent, and asks before going again; so does one that was on its way when Ore quit. Sending through iCloud, IMAP,
 Gmail and Outlook comes with syncing those accounts; until then only the demo accounts send, and a message from any
 other waits in the Outbox, saying why.
+
+## Keeping in step
+
+Each account Ore reaches keeps in step with its server: a full pass as Ore opens and every five minutes after, at once
+with Get All New Mail (⇧⌘N), and again as the computer wakes from sleep. What you do to a message holds here at once
+and reaches the server five seconds later, so Undo never has to ask it; a change the server refuses is undone, saying
+why. Beside an account's name, a mark shows while a check takes long enough to notice, and when the server can't be
+reached, asks Ore to wait, turns down your sign-in or fails; point at it for why, and when Ore tries again.
+
+A message you open whose body isn't on this computer downloads from its server, beside the account's syncing, so it
+never waits behind a long sync; one that takes a while shows a loader, and one the server can't give says why, with
+Try Again. After each pass, new mail downloads ahead, up to fifteen messages, inboxes first and newest first, leaving
+out mail in Trash or Junk and messages whose files add up to more than 2 MB. Nothing is asked of a server while it
+waits for you to sign in again: each sign-in it turns down counts toward locking the account.
+
+Ore reaches only demo servers so far: `--demo` opens one, in memory, beside the demo's other two accounts.
 
 ## Settings
 

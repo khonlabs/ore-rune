@@ -6,17 +6,20 @@ use std::sync::Arc;
 use ore_core::outbox::Failure;
 use ore_core::selection::Event;
 use ore_core::{
-    Action, Answer, Draft, MailIntent, MailStore, MailboxId, OutboxId, Phase, Prefill, Scope, Stamp, fixture,
+    Action, Answer, Draft, MailIntent, MailStore, MailboxId, MailboxRole, MessageId, OutboxId, Phase, Prefill, Scope,
+    ServerError, Stamp, fixture,
 };
 use ore_feature_message_list as message_list;
 use ore_feature_outbox::{Outbox, Question};
 use ore_feature_reader as reader;
 use ore_feature_settings::{self as settings, Page};
 use ore_feature_sidebar::Arrangement;
+use ore_sync::Syncing;
 use ore_ui::format;
 use ore_ui::prose::TextScale;
 use rune::PointerPress;
 
+use super::sync::{Providers, Syncs, demo};
 use super::{App, DemoLinks, MAIL_FILE, Mail, Unopened, random_bytes};
 
 /// A named state for headless snapshots: its name, and how it changes the launch state.
@@ -193,6 +196,22 @@ pub(crate) const SCENES: &[Scene] = &[
             s.outbox = Outbox::Asking(Question::SendAgain(lost));
         }
     }),
+    // The demo account kept in step with its server, its welcome downloaded on opening.
+    ("demo-account", |s: &mut App| {
+        scene_demo_account(s, None);
+        scene_demo_reading(s, MailboxRole::Inbox, "Welcome to your demo account");
+    }),
+    // Its server out of reach: the mark beside its name, and a message that couldn't download.
+    ("offline", |s: &mut App| {
+        scene_demo_account(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())));
+        scene_demo_reading(s, MailboxRole::Archive, "Welcome aboard!");
+    }),
+    // Its server turning down the password: nothing more is asked of it until the person signs in.
+    ("sign-in", |s: &mut App| {
+        let refused = ServerError::SignInRefused("The server turned down the password.".to_owned());
+        scene_demo_account(s, Some(refused));
+        scene_demo_reading(s, MailboxRole::Archive, "Lease renewal for 2027");
+    }),
 ];
 
 /// The mail file the `failed` and `start-over` scenes couldn't open.
@@ -207,6 +226,35 @@ fn scene_reading(s: &mut App, mailbox: MailboxId) {
     s.open_scope(Scope::Mailbox(mailbox));
     if let Some(first) = message_list::rows(s).first().copied() {
         s.open_message(first);
+    }
+}
+
+/// The demo account as an earlier run left it, its mailboxes and mail listed and nothing
+/// downloaded, kept in step with its server from now on; a server that answers each call with
+/// `failure` from now on, when there is one. The fixture's accounts are closed in the sidebar, for
+/// the demo account's to show.
+fn scene_demo_account(s: &mut App, failure: Option<ServerError>) {
+    s.add_demo_account();
+    s.arrangement = Arrangement::restore(&[], [fixture::PERSONAL, fixture::WORK]);
+    let server = demo::server(&demo::account());
+    let now = format::now();
+    let mut syncing = Syncing::new(demo::ACCOUNT, now);
+    let mut session = server.session();
+    let mut job = syncing.wake(&mut s.store, now);
+    while let Some(next) = job {
+        job = syncing.finished(&mut s.store, ore_sync::run(&mut session, next), now).job;
+    }
+    server.fail_with(failure);
+    s.syncs = Syncs::new(Box::new(Providers::default().serving(demo::ACCOUNT, &server)), s.wake.clone());
+}
+
+/// Opens the demo account's mailbox with `role`, and its message about `subject`.
+fn scene_demo_reading(s: &mut App, role: MailboxRole, subject: &str) {
+    let Some(mailbox) = s.store.mailbox_with_role(demo::ACCOUNT, role).map(|mailbox| mailbox.id) else { return };
+    s.open_scope(Scope::Mailbox(mailbox));
+    let titled = |id: &&MessageId| s.store.message(**id).is_some_and(|message| message.subject == subject);
+    if let Some(&message) = message_list::rows(s).iter().find(titled) {
+        s.open_message(message);
     }
 }
 

@@ -102,6 +102,37 @@ fn content_is_what_the_store_keeps() {
     assert_eq!(parts, [("2", 8), ("3", 30)]);
 }
 
+/// A server in memory lists a message from its source: what the list shows of it is what the
+/// message gives once downloaded, so the store never finds it changed.
+#[test]
+fn a_message_is_listed_as_its_content_gives_it() {
+    let message = ParsedMessage::parse(REPORT.as_bytes());
+    let received = Timestamp::from_second(1_792_118_000).unwrap();
+    let header = message.listed(RemoteRef::new("r1"), received);
+    let content = message.content();
+    assert_eq!((header.reference.as_str(), header.received), ("r1", received));
+    assert_eq!(header.from, Address::new("Maya", "maya@x.com"));
+    assert_eq!(header.to, [Address::new("", "me@icloud.com")]);
+    assert_eq!(header.subject, "รายงาน Q3");
+    assert_eq!(header.message_id.as_deref(), Some("m1@x"));
+    assert_eq!((header.preview, header.attachments), (content.preview, content.attachments));
+    // Where it is filed, its flags and conversation are the server's own.
+    assert!(header.mailboxes.is_empty() && header.flags.is_empty() && header.thread_hint.is_none());
+}
+
+/// A message no one signed is listed from no one, not left out.
+#[test]
+fn a_message_from_no_one_is_listed_from_an_empty_address() {
+    let source = b"Subject: Hi\r\nIn-Reply-To: <a@x>\r\nReferences: <r@x> <a@x>\r\n\r\nHello\r\n";
+    let header = ParsedMessage::parse(source).listed(RemoteRef::new("r2"), Timestamp::UNIX_EPOCH);
+    assert_eq!(header.from, Address::default());
+    assert_eq!(
+        (header.in_reply_to.as_deref(), header.references),
+        (Some("a@x"), vec!["r@x".to_owned(), "a@x".to_owned()])
+    );
+    assert_eq!(header.preview, "Hello");
+}
+
 /// A message without a text part is searched and previewed by its page's words.
 #[test]
 fn an_html_message_is_searched_by_its_words() {

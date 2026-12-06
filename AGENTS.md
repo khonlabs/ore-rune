@@ -14,7 +14,8 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 
 ## Commands
 
-- `cargo run` — opens Ore on your mail; `cargo run -- --demo` opens the demo accounts in memory instead.
+- `cargo run` — opens Ore on your mail; `cargo run -- --demo` opens the demo accounts in memory instead, one of them
+  kept in step with a server in memory.
 - `cargo test --workspace` — domain, formatting and headless UI tests.
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `scripts/arch-check.sh` — layer, pin, naming, unsafe and file-size rules.

@@ -1,11 +1,11 @@
 //! A whole received message: the header fields every list row needs, the body it shows, and the
-//! parts it lists as files.
+//! parts it lists as files; and the message as a server lists it, read from its source.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use ore_core::{Address, InlineImage, single_line};
+use ore_core::{Address, Flags, Header, InlineImage, RemoteRef, single_line};
 
 use crate::address;
 use crate::content_id;
@@ -87,11 +87,42 @@ impl<'a> ParsedMessage<'a> {
         )
     }
 
+    /// The message as a server lists it under `reference`, having come at `received`: who it is
+    /// from and to, what it is about, the start of what it says and the files it lists, each as
+    /// [`content`](Self::content) gives them once it is downloaded. Where the server files it, its
+    /// flags and any conversation id of the server's own are the server's to say: none here.
+    pub fn listed(&self, reference: RemoteRef, received: Timestamp) -> Header {
+        let summary = self.summary();
+        Header {
+            reference,
+            mailboxes: Vec::new(),
+            from: summary.from.into_iter().next().unwrap_or_default(),
+            to: summary.to,
+            cc: summary.cc,
+            bcc: summary.bcc,
+            reply_to: summary.reply_to,
+            subject: summary.subject,
+            preview: text::snippet(&self.plain(), text::PREVIEW_LEN),
+            received,
+            flags: Flags::empty(),
+            message_id: summary.message_id,
+            in_reply_to: summary.in_reply_to,
+            references: summary.references,
+            thread_hint: None,
+            attachments: self.body.attachments.iter().map(stored_attachment).collect(),
+        }
+    }
+
+    /// What the body says in plain words, as search reads it.
+    fn plain(&self) -> String {
+        text::searchable_text(self.body.text.as_deref(), self.body.html.as_deref()).into_owned()
+    }
+
     /// The message as the store keeps it: its body with the pictures its page shows, its preview
     /// and its attachments.
     pub fn content(&self) -> Content {
         let Body { html, text, attachments } = &self.body;
-        let plain = text::searchable_text(text.as_deref(), html.as_deref()).into_owned();
+        let plain = self.plain();
         let shown = html.as_deref().map(content_id::referenced).unwrap_or_default();
         let images = self
             .image_parts()

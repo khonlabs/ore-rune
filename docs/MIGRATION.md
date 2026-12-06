@@ -112,7 +112,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] App รัน sync: worker ต่อ account, timer เดียว, Get Mail (⇧⌘N), ตื่นจาก sleep ลองใหม่, บอกสิ่งที่ server ปฏิเสธ
 - [x] สถานะของ account ข้างชื่อใน sidebar: กำลังเช็ก (เมื่อนานพอให้เห็น), ออฟไลน์, รอ server, sign in ไม่ผ่าน, ล้ม พร้อมเหตุผล
 - [x] Body จาก server: ดาวน์โหลดเมื่อเปิด (worker แยกจาก sync), ดึงเมลใหม่ล่วงหน้า (Inbox ก่อน), บอกเหตุผล + Try Again
-- [ ] demo account ที่ sync
+- [x] demo account ที่ sync: `--demo` เพิ่ม account "Demo" ที่ sync กับ server ใน memory (เมลตัวอย่างเป็น RFC 5322
+  ทั้งฉบับ, list จาก source เดียวกัน), scene `demo-account` / `offline` / `sign-in`
 - [ ] Outbox: ส่งครั้งเดียวจริง (exactly-once) ผ่าน session, drafts sync
 - [ ] IMAP/SMTP (TLS, STARTTLS, IDLE, CONDSTORE) + preset iCloud
 - [ ] OAuth 2.0 PKCE + credential store ของ OS

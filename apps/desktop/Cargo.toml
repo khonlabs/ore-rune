@@ -38,6 +38,8 @@ rune = { workspace = true, features = ["native-file-dialog"] }
 rune-kit.workspace = true
 # Draft ids no other device has.
 getrandom.workspace = true
+# The times the demo server's sample mail came.
+jiff.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
