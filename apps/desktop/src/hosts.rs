@@ -15,6 +15,7 @@ use ore_feature_reader::{self as reader, Picture, Reader, ReaderHost, Reading};
 use ore_feature_settings::{Choice, Choices, MailApp, Settings, SettingsHost};
 use ore_feature_sidebar::{Arrangement, SidebarHost};
 use ore_ui::keys::ShortcutGroup;
+use ore_ui::prose::TextScale;
 use rune::{PointerPress, Tx};
 
 use crate::{App, shell};
@@ -156,6 +157,10 @@ impl ReaderHost for App {
 
     fn single_keys(&self) -> bool {
         self.choices.single_keys
+    }
+
+    fn text_scale(&self) -> TextScale {
+        self.text_scale
     }
 
     fn apply(&mut self, intent: MailIntent, _: &mut Tx) {

@@ -73,7 +73,7 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
     assert_eq!(laid_out[1], ["New Message", "—", "Attach Files…", "Discard Draft"]);
     assert_eq!(laid_out[2], ["—", "Search", "Go to Field › To, Cc, Bcc, Subject"]);
     assert_eq!(menus[2].after, Some("selectAll:"), "after the system's Select All");
-    assert_eq!(laid_out[3], ["Hide Sidebar"]);
+    assert_eq!(laid_out[3], ["Hide Sidebar", "—", "Bigger Text", "Smaller Text", "Actual Size"]);
     assert_eq!(
         laid_out[4],
         [
@@ -111,6 +111,26 @@ fn an_item_is_on_only_while_it_would_do_something() {
     let (rt, _woken, _) = reading_inbox();
     assert!(on(&rt, "Reply") && on(&rt, "Archive") && on(&rt, "Mark as Unread"));
     assert!(!on(&rt, "Mark as Read"), "opened, it is read");
+}
+
+#[test]
+fn the_text_grows_and_shrinks_to_the_last_step_and_back_to_as_written() {
+    let (mut rt, woken, _) = reading_inbox();
+    assert!(on(&rt, "Bigger Text") && on(&rt, "Smaller Text"));
+    assert!(!on(&rt, "Actual Size"), "already as written");
+
+    let mut grown = 0;
+    while pick(&mut rt, &woken, Does::Window(Action::BiggerText)) {
+        grown += 1;
+    }
+    assert_eq!((grown, rt.state.text_scale.percent()), (5, 200), "110, 125, 150, 175, then 200");
+    assert!(!on(&rt, "Bigger Text") && on(&rt, "Actual Size"));
+
+    assert!(pick(&mut rt, &woken, Does::Window(Action::ActualSize)));
+    assert!(rt.state.text_scale.is_actual());
+    while pick(&mut rt, &woken, Does::Window(Action::SmallerText)) {}
+    assert_eq!(rt.state.text_scale.percent(), 80);
+    assert!(!on(&rt, "Smaller Text") && on(&rt, "Bigger Text"));
 }
 
 #[test]

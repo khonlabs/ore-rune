@@ -96,7 +96,8 @@ fn a_preference_kept_in_a_shape_ore_cant_read_starts_at_its_default() {
         "reading.load-remote-content": "yes",
         "sending.undo-send-seconds": 7,
         "app-icon.unread-count": "on",
-        "shortcuts.single-keys": null
+        "shortcuts.single-keys": null,
+        "reading.text-scale-percent": "large"
     }"#;
     fs::write(&path, written).unwrap();
 
@@ -104,6 +105,26 @@ fn a_preference_kept_in_a_shape_ore_cant_read_starts_at_its_default() {
     assert_eq!(kept.arrangement.order(), ["all-inboxes", "flagged", "all-sent", "all-mail"]);
     assert_eq!(kept.arrangement.closed().count(), 0);
     assert_eq!(kept.choices, Choices::DEFAULT);
+    assert_eq!(kept.text_scale, TextScale::ACTUAL);
+}
+
+#[test]
+fn the_text_size_is_there_the_next_time_ore_starts_and_one_between_steps_lands_on_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    let (mut preferences, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.text_scale, TextScale::ACTUAL, "nothing kept: as written");
+    preferences.keep(Preference::TextScale(TextScale::nearest(150)));
+    preferences.close();
+
+    let (_, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.text_scale.percent(), 150);
+    let file = fs::read_to_string(&path).unwrap();
+    assert!(file.contains(r#""reading.text-scale-percent": 150"#), "{file}");
+
+    fs::write(&path, r#"{ "reading.text-scale-percent": 137 }"#).unwrap();
+    let (_, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.text_scale.percent(), 125);
 }
 
 #[test]

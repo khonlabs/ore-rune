@@ -441,7 +441,7 @@ fn how_the_sidebar_was_arranged_is_there_when_ore_opens_again() {
 }
 
 #[test]
-fn the_choices_made_in_settings_are_there_when_ore_opens_again() {
+fn the_choices_made_in_settings_and_the_text_size_are_there_when_ore_opens_again() {
     let folder = tempfile::tempdir().unwrap();
     let (mail, prefs) = (folder.path().join("Mail.sqlite"), folder.path().join("prefs.json"));
     let open = || App::on_file(mail.clone(), Prefs::at(&prefs), Arc::new(FakeWeb::default()), None);
@@ -451,6 +451,7 @@ fn the_choices_made_in_settings_are_there_when_ore_opens_again() {
     rt.update(|app, _| {
         app.make_choice(Choice::Appearance(Appearance::Dark));
         app.make_choice(Choice::UndoSend(Duration::ZERO));
+        assert!(app.scale_text(TextScale::nearest(175)));
     });
     rt.update(|app, tx| app.close(tx));
 
@@ -458,6 +459,7 @@ fn the_choices_made_in_settings_are_there_when_ore_opens_again() {
     settle(&mut next, &woken);
     let expected = Choices { appearance: Appearance::Dark, undo_send: Duration::ZERO, ..Choices::DEFAULT };
     assert_eq!(next.state.choices, expected);
+    assert_eq!(next.state.text_scale.percent(), 175);
 }
 
 #[test]

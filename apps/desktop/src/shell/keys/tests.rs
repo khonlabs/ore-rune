@@ -253,10 +253,32 @@ fn c_writes_a_new_message_and_once_single_keys_are_off_only_command_n_does() {
 }
 
 #[test]
+fn command_plus_and_minus_set_what_messages_say_larger_and_smaller_and_command_zero_as_written() {
+    let (mut rt, _woken, _) = reading_inbox();
+    let percent = |rt: &Runtime<App>| rt.state.text_scale.percent();
+    press(&mut rt, Key::Command('='), command());
+    assert_eq!(percent(&rt), 110, "⌘= is ⌘+ without the Shift a US keyboard types + with");
+    press(&mut rt, Key::Command('+'), shift_command());
+    assert_eq!(percent(&rt), 125);
+    for _ in 0..3 {
+        press(&mut rt, Key::Command('-'), command());
+    }
+    assert_eq!(percent(&rt), 90);
+
+    // From the search field too, as from the menu bar: what is typed there isn't set larger,
+    // but the message beside it is.
+    type_key(&mut rt, '/');
+    assert!(typing(&mut rt));
+    press(&mut rt, Key::Command('0'), command());
+    assert_eq!(percent(&rt), 100);
+    assert!(typing(&mut rt), "the search field keeps the keyboard");
+}
+
+#[test]
 fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
     let groups = shortcuts();
     let titles: Vec<&str> = groups.iter().map(|group| group.title).collect();
-    assert_eq!(titles, ["Mail", "Message List", "Messages", "Answering", "Conversation", "Writing"]);
+    assert_eq!(titles, ["Mail", "Message List", "Messages", "Answering", "Conversation", "View", "Writing"]);
     let listed: Vec<Shortcut> = groups.iter().flat_map(|group| group.shortcuts.iter().copied()).collect();
 
     let singles: Vec<char> = listed.iter().filter_map(|shortcut| shortcut.keys.single).collect();

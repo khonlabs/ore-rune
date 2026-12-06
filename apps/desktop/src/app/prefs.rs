@@ -11,6 +11,7 @@ use ore_core::AccountId;
 use ore_core::document::RemoteContent;
 use ore_feature_settings::{Appearance, Choice, Choices, UNDO_SEND_CHOICES};
 use ore_feature_sidebar::Arrangement;
+use ore_ui::prose::TextScale;
 use rune::prefs::{Prefs, PrefsError};
 
 use super::wake::Wake;
@@ -24,6 +25,7 @@ const SIDEBAR_ORDER: &str = "sidebar.order";
 const CLOSED_ACCOUNTS: &str = "sidebar.closed-accounts";
 const APPEARANCE: &str = "appearance";
 const LOAD_REMOTE_CONTENT: &str = "reading.load-remote-content";
+const TEXT_SCALE: &str = "reading.text-scale-percent";
 const UNDO_SEND_SECONDS: &str = "sending.undo-send-seconds";
 const UNREAD_BADGE: &str = "app-icon.unread-count";
 const SINGLE_KEYS: &str = "shortcuts.single-keys";
@@ -34,6 +36,8 @@ pub(crate) enum Preference {
     Sidebar(Vec<&'static str>, Vec<AccountId>),
     /// One of their choices in Settings.
     Choice(Choice),
+    /// How large they read what messages say.
+    TextScale(TextScale),
 }
 
 impl Preference {
@@ -46,6 +50,7 @@ impl Preference {
 pub(crate) struct Kept {
     pub(crate) arrangement: Arrangement,
     pub(crate) choices: Choices,
+    pub(crate) text_scale: TextScale,
 }
 
 impl Kept {
@@ -71,6 +76,7 @@ impl Kept {
                 unread_badge: prefs.get(UNREAD_BADGE).unwrap_or(defaults.unread_badge),
                 single_keys: prefs.get(SINGLE_KEYS).unwrap_or(defaults.single_keys),
             },
+            text_scale: prefs.get(TEXT_SCALE).map(TextScale::nearest).unwrap_or_default(),
         }
     }
 }
@@ -177,6 +183,7 @@ impl Writer {
             Preference::Choice(Choice::UndoSend(hold)) => prefs.set(UNDO_SEND_SECONDS, &hold.as_secs()),
             Preference::Choice(Choice::UnreadBadge(on)) => prefs.set(UNREAD_BADGE, &on),
             Preference::Choice(Choice::SingleKeys(on)) => prefs.set(SINGLE_KEYS, &on),
+            Preference::TextScale(scale) => prefs.set(TEXT_SCALE, &scale.percent()),
         }
     }
 }

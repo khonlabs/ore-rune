@@ -30,6 +30,7 @@ use ore_feature_reader::{self as reader, Reader};
 use ore_feature_settings::{Appearance, Choice, Choices, Settings};
 use ore_feature_sidebar::Arrangement;
 use ore_net::{Fetch, Web};
+use ore_ui::prose::TextScale;
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
 use rune::prefs::Prefs;
@@ -102,6 +103,8 @@ pub struct App {
     pub(crate) settings: Settings,
     /// What the person chose in Settings.
     pub(crate) choices: Choices,
+    /// How large the person reads what messages say.
+    pub(crate) text_scale: TextScale,
     /// The appearance the window's frame was last told to take: `None` until it first is.
     window_appearance: Option<Appearance>,
     /// Ore's icon, counting the mail unread.
@@ -189,6 +192,7 @@ impl App {
             mailer: Mailer::new(Arc::new(Providers), wake.clone()),
             settings: Settings::default(),
             choices: kept.choices,
+            text_scale: kept.text_scale,
             window_appearance: None,
             icon: Icon::default(),
             menu_bar: MenuBar::default(),
@@ -295,6 +299,17 @@ impl App {
     pub(crate) fn make_choice(&mut self, choice: Choice) {
         self.choices.apply(choice);
         self.preferences.keep(Preference::Choice(choice));
+    }
+
+    /// Sets how large the person reads what messages say, and keeps it for the next launch. False
+    /// when the text was that size already.
+    pub(crate) fn scale_text(&mut self, scale: TextScale) -> bool {
+        if self.text_scale == scale {
+            return false;
+        }
+        self.text_scale = scale;
+        self.preferences.keep(Preference::TextScale(scale));
+        true
     }
 
     /// Has the window's frame, and the system's menus over it, take the appearance chosen, once

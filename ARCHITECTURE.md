@@ -46,7 +46,7 @@ ore-rune/
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost / ComposerHost / OutboxHost / SettingsHost
 │           │               for App
 │           ├── shell/      view.rs (SplitView: sidebar + Outbox + ปุ่ม Settings | list | reader, dock ของ composer)
-│           │               · keys.rs (ตารางคีย์ของหน้าต่าง `WINDOW`/`LIST` แล้วส่งต่อ reader; รวมทุกตารางให้ Settings)
+│           │               · keys.rs (ตารางคีย์ของหน้าต่าง `WINDOW`/`VIEW`/`LIST` แล้วส่งต่อ reader; รวมทุกตารางให้ Settings)
 │           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · menus.rs (menu bar ของ Mac จากตารางคีย์เดียวกัน)
 │           │               · notices.rs (แถบ notice ใต้ content)
 │           │               · unopened.rs (หน้าเปิดเมลไม่ได้)
@@ -132,7 +132,8 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   linear ในขนาด input, nest ไม่เกิน `MAX_NESTING` 16, ตารางไม่เกิน `MAX_COLUMNS` 12 (กว้างกว่านั้นถือเป็นตารางจัดหน้า),
   รูปไม่เกิน `MAX_IMAGES` 256 source; web address ที่เขียนเป็นข้อความกลายเป็นลิงก์
 - **reader (`features/reader`)** — `body.rs` วาด `Document` เป็น selection เดียวทั้งหน้า (copy เป็น plain text
-  ย่อหน้าห่างกัน, list copy พร้อม marker); ระยะและตัวอักษรจาก `ore_ui::prose`; ลิงก์สี ink ขีดเส้นใต้จาง ๆ
+  ย่อหน้าห่างกัน, list copy พร้อม marker); ระยะและตัวอักษรจาก `ore_ui::prose` ที่ขนาดซึ่งผู้ใช้อ่าน
+  (`ReaderHost::text_scale` — preview ที่แสดงแทน body ก็ใหญ่ตาม, ความกว้างของ marker โตตามตัวอักษร); ลิงก์สี ink ขีดเส้นใต้จาง ๆ
   (ไม่ใช้ signal); ลิงก์ที่เสี่ยงขึ้น dialog บอกเหตุผล และแสดง address โดยเน้น host แบบ address bar ก่อนเปิด
   (`links.rs`; Cancel เป็นปุ่ม default ที่ Return/Space/Escape ไปถึง, เปิดลิงก์ได้ต้องกด Open Link เท่านั้น); รูปจากเว็บซ่อนไว้จนผู้ใช้กด
   Load Images ทีละข้อความ (ระหว่างนั้นแสดง alt text) เว้นแต่เลือกใน Settings ให้โหลดเอง — `RemoteContent::loads_unasked(in_junk)`:
@@ -350,7 +351,10 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
     บอกครั้งเดียวต่อช่วงที่ล้ม (notice ปัญหา); `close` ตอน quit รอที่ยังไม่ได้เขียนไม่เกิน 2 s แบบเดียวกับเมล
   - ค่าที่อ่านไม่ได้ (ชนิดผิด หรือค่านอกตัวเลือก เช่น undo send ที่ไม่อยู่ใน `UNDO_SEND_CHOICES`) เป็นค่าเริ่มต้นของมัน;
     key คงที่: `sidebar.order`, `sidebar.closed-accounts`, `appearance`, `reading.load-remote-content`,
-    `sending.undo-send-seconds`, `shortcuts.single-keys` — หนึ่ง key ต่อหนึ่ง `Choice` เพราะทุก `set` เขียนทั้งไฟล์
+    `sending.undo-send-seconds`, `shortcuts.single-keys`, `reading.text-scale-percent` — หนึ่ง key ต่อหนึ่ง `Choice`
+    เพราะทุก `set` เขียนทั้งไฟล์
+  - ขนาดตัวอักษรของเนื้อหาเมล (`Preference::TextScale`, `App::scale_text`) ไม่ใช่ `Choice` ของ Settings แต่มาจาก View
+    menu และคีย์ ⌘+ ⌘- ⌘0; เก็บเป็น percent, ค่าที่อยู่ระหว่างขั้นหรือนอกช่วงลงที่ขั้นใกล้สุด (`TextScale::nearest`)
   - demo, snapshot และ test ใช้ `Prefs::memory()` จึงไม่แตะ preferences ของผู้ใช้; test ที่ต้องการไฟล์ใช้ `Prefs::at`
 
 ## เขียนเมล (`ore_core::{compose, draft}`, `features/composer`, `app/compose`)
@@ -461,7 +465,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   640×560 มี tab (`SegmentedControl::as_tabs`) เหนือหน้าที่ scroll ได้ แต่ละหน้า key ของตัวเองจึงเปิดที่บนสุด; เปิดด้วยปุ่ม gear
   ที่ footer ของ sidebar หรือ ⌘, (`settings::OPEN`); ระหว่างเปิด คีย์ของหน้าต่างไม่ทำงาน
 - **คีย์: ตารางเดียวต่อเจ้าของ** — แต่ละ feature มีตาราง `[(Action, Keys)]` ของตัวเอง (`triage::KEYS`, `answer::KEYS`,
-  `conversation::EXPAND_ALL`/`COLLAPSE_ALL`, `composer` `keys::KEYS`, หน้าต่าง `WINDOW`/`LIST`) ที่ใช้ทั้ง
+  `conversation::EXPAND_ALL`/`COLLAPSE_ALL`, `composer` `keys::KEYS`, หน้าต่าง `WINDOW`/`VIEW`/`LIST`) ที่ใช้ทั้ง
   - อ่านคีย์: `Keys::matches(Press, tx)` — คีย์เดี่ยวเทียบกับ `Press::single` (ตัวที่พิมพ์บน layout ใดก็ได้ เป็น `None` เมื่อคีย์เดี่ยว
     ปิดอยู่ มีที่พิมพ์ หรือกด ⌘/Ctrl/⌥), chord เทียบด้วย `Chord::matches_tx`
   - tooltip: `Keys::hint(single_keys)` — คีย์เดี่ยวเมื่อเปิดอยู่ ไม่งั้น chord แรก ("shift+i" ที่ rune-kit แสดงเป็น ⇧I / Shift+I)
@@ -470,7 +474,10 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - คีย์ ⇧⌘B ของ sidebar rune-kit อ่านเอง (`shell::is_sidebar_toggle`) ก่อนอย่างอื่น ตารางมีไว้ให้ Settings แสดง; test ตรวจว่าคีย์ที่แสดง
     คือคีย์ที่ rune-kit อ่าน และไม่มีคีย์ไหนทำสองอย่าง
 - **ลำดับใน `shell::on_key`** — sidebar → (มีอะไรถามหรือ Settings เปิดอยู่ `keys::asking`: จบ) → ตารางของหน้าต่าง
-  (New Message, Search, Sidebar, Settings ทำงานแม้มีที่พิมพ์; ที่เหลือไม่) → ระหว่างพิมพ์: ของ field → `reader::on_key`
+  (New Message, Search, Settings และ `VIEW` — sidebar, ขนาดตัวอักษร — ทำงานแม้มีที่พิมพ์; ที่เหลือไม่) → ระหว่างพิมพ์:
+  ของ field → `reader::on_key`
+- **ขนาดตัวอักษร** — ⌘+ (และ ⌘= ซึ่งคือ ⌘+ ที่ไม่ได้กด Shift บนคีย์บอร์ด US; chord บนตัวอักษรที่ต้องกด Shift ตรงกันทั้งกดและ
+  ไม่กด Shift), ⌘-, ⌘0; ทำงานจากช่องค้นและ composer ด้วยแบบเดียวกับ menu bar เพราะ field ไม่ได้ใช้คีย์เหล่านี้
 - **chord เฉพาะ Mac** — `on_mac(chords)` (const) คืน chord บน Mac และไม่มีที่อื่น: ⌃⌘A/⌃⌘I บน Windows/Linux จะเหลือ Ctrl+A
   (เลือกทั้งหมด) และ Ctrl+Alt+ลูกศรเป็นคีย์เปลี่ยน workspace ของ desktop
 
@@ -478,11 +485,13 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 
 - **รายการมาจากตารางคีย์** — แต่ละเจ้าของบอกสิ่งที่ตัวเองทำได้ตอนนี้เป็น `Offer<C> { command, title, keys, enabled }`:
   `reader::offers(host)` (สี่กลุ่ม: ตอบ, ย้าย, mark, เปิด/ยุบ; สั่งด้วย `reader::act`), `composer::offers(host)` (Send, Attach,
-  Discard, ไปที่ field; `composer::run`), หน้าต่าง `keys::offer(s, action)` (Settings…, sidebar, New Message, Search, Choose All)
+  Discard, ไปที่ field; `composer::run`), หน้าต่าง `keys::offer(s, action)` (Settings…, sidebar, New Message, Search,
+  Choose All, Bigger/Smaller Text เมื่อยังมีขั้นให้ไป, Actual Size เมื่อไม่ได้อยู่ที่ 100 %)
   — ชื่อตามสิ่งที่จะทำ (Unflag เมื่อทุกข้อความติดธงแล้ว, Not Junk ใน Junk, Delete Forever… ใน Trash, Show/Hide Sidebar) และเปิด
   เฉพาะเมื่อจะทำอะไรจริง (Mark as Read เมื่อมีข้อความที่ยังไม่อ่าน, Move to… เมื่อมีที่ให้ย้าย, Send เมื่อปุ่มส่งกดได้)
 - **`menus::bar(s) -> Vec<Menu>`** — จัดเป็นเมนูตามลำดับของ Mac: เมนู Ore (Settings… ต่อจาก About), File, Edit (ต่อจาก
-  "selectAll:"), View, Message; Window เป็นของระบบ; รายการ `Does { Window | Reader | Composer }` สั่งผ่าน `menus::run`;
+  "selectAll:"), View (sidebar, เส้นคั่น, Bigger Text, Smaller Text, Actual Size), Message; Window เป็นของระบบ; รายการ
+  `Does { Window | Reader | Composer }` สั่งผ่าน `menus::run`;
   ระหว่าง `keys::asking` เปิดเฉพาะของ sidebar เหมือนคีย์
 - **`MenuBar`** — `App::poll` คำนวณ bar ทุกครั้งแล้ว `set_menu` เฉพาะเมื่อเปลี่ยน; `Unsupported` (Linux) เลิกถือ handle,
   `NotRunning` ลองใหม่ครั้งหน้า; ไม่ attach บน Windows ที่จะกลายเป็นแถบเมนูใต้ title bar
@@ -589,7 +598,9 @@ wake `poll` → view. เริ่มงานช้า (network, index) ใน 
 - **สี (ink + signal)** — `Theme::ore()` สร้าง `Kit` จาก `PaletteSeed` ครั้งเดียวตอน launch (light: page #FFFFFF, ink #161616 · dark: page #161616, ink #F2F2F2)
   - **signal** vermilion (#D2460F / #E85A28) ใช้เฉพาะ unread dot และ flag
 - **ตัวอักษร** — ใช้ `k.ty.*` ของ rune-kit (`ui`, `ui_medium`, `small`, `body`, `body_medium`)
-- **prose** — `ore_ui::prose` สำหรับเนื้อหาที่อ่านยาว (เนื้อหาเมล): ระยะระหว่าง block/รายการ, หัวข้อ 3 ระดับ, pre
+- **prose** — `ore_ui::prose` สำหรับเนื้อหาที่อ่านยาว (เนื้อหาเมล): ระยะระหว่าง block/รายการ, หัวข้อ 3 ระดับ, pre;
+  ทุก style รับ `TextScale` — ขั้นคงที่ 80, 90, 100, 110, 125, 150, 175, 200 % (`bigger`/`smaller` เป็น `None` ที่ปลาย)
+  ขยายเฉพาะขนาดตัวอักษรและความสูงบรรทัด (ปัดเป็น point เต็ม); ระยะระหว่าง block ยังอยู่บน grid และรูปคงขนาด
 - **ไอคอน** — `ore_ui::icons` เป็น SVG 16pt `currentColor`
 - **popover** — `Scheme::new` เปิด `kit.popover_escape`: Escape ปิด popover (เช่น Outbox) แบบเดียวกับ menu และ dialog
 - **format** — `ore_ui::format`: วันที่ในรายการ/header, `time_of_day` ("14:05"), ขนาดไฟล์; อ่านนาฬิกาด้วย `now()` และ zone ด้วย `zone()`

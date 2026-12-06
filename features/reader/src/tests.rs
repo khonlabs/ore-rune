@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ore_core::document::{Block, Image as Placed, ImageSource, LinkSpan, RemoteContent, Text};
+use ore_core::document::{Block, Image as Placed, ImageSource, LinkSpan, List, ListKind, RemoteContent, Text};
 use ore_core::{MailStore, Scope, Selection, fixture};
-use ore_ui::Theme;
+use ore_ui::{Theme, prose};
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
@@ -15,6 +15,7 @@ pub(crate) struct Host {
     pub(crate) selection: Selection,
     pub(crate) remote_content: RemoteContent,
     pub(crate) single_keys: bool,
+    pub(crate) text_scale: TextScale,
     pub(crate) reader: Reader,
     /// Each body that came, read or found unreadable; the rest are on their way.
     pub(crate) bodies: HashMap<MessageId, Option<Document>>,
@@ -53,6 +54,10 @@ impl ReaderHost for Host {
 
     fn single_keys(&self) -> bool {
         self.single_keys
+    }
+
+    fn text_scale(&self) -> TextScale {
+        self.text_scale
     }
 
     fn apply(&mut self, intent: MailIntent, _: &mut Tx) {
@@ -153,6 +158,7 @@ pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document:
         selection: Selection::One(open),
         remote_content: RemoteContent::Ask,
         single_keys: true,
+        text_scale: TextScale::ACTUAL,
         reader: Reader::default(),
         bodies: HashMap::from([(open, Some(document))]),
         pictures: HashMap::new(),
@@ -231,6 +237,35 @@ fn a_body_shows_its_document_its_preview_without_one_and_nothing_while_it_comes(
     settle(&mut rt);
     assert!(rt.find(&body).is_none());
     assert!(rt.find(&preview).is_none(), "on its way: nothing yet, so the page doesn't jump");
+}
+
+#[test]
+fn a_body_and_the_preview_standing_in_for_it_are_as_large_as_the_person_reads() {
+    let paragraph = Block::Paragraph(Text::plain("Lunch at noon?"));
+    let list = Block::List(List { kind: ListKind::Numbers { start: 9 }, items: vec![vec![paragraph.clone()]; 2] });
+    let (mut rt, open) = runtime(Document::new(vec![paragraph, list], Vec::new()));
+    let height = |rt: &Runtime<Host>, key: &str| {
+        let element = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key) && !element.exiting);
+        element.unwrap_or_else(|| panic!("{key} shows")).rect[3]
+    };
+    let (body, preview) = (format!("reader-body-{}", open.0), format!("reader-preview-{}", open.0));
+
+    let written = height(&rt, &body);
+    rt.update(|host, _| host.text_scale = TextScale::nearest(200));
+    settle(&mut rt);
+    // The paragraph, then the list's two items: its lines are twice as tall, the room between
+    // them (a block's, then an item's) as it was.
+    let room = prose::BLOCK_GAP + prose::ITEM_GAP;
+    assert_eq!(height(&rt, &body), written * 2.0 - room);
+
+    rt.update(|host, _| {
+        host.bodies.insert(open, None);
+    });
+    settle(&mut rt);
+    let doubled = height(&rt, &preview);
+    rt.update(|host, _| host.text_scale = TextScale::ACTUAL);
+    settle(&mut rt);
+    assert!(height(&rt, &preview) < doubled);
 }
 
 #[test]

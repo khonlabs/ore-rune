@@ -5,6 +5,7 @@
 use std::f32::consts::PI;
 
 use ore_core::{Address, Attachment, Message, MessageId};
+use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Span, col, el, icon, row, text};
 use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit};
@@ -171,7 +172,7 @@ fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
         }
         Reading::Pending => {}
         // Without a body to read, its first lines stand in for it.
-        Reading::Unavailable => content = content.child(preview(message, scheme)),
+        Reading::Unavailable => content = content.child(preview(message, host.text_scale(), scheme)),
     }
     let files: Vec<&Attachment> = message.files().collect();
     if !files.is_empty() {
@@ -180,12 +181,12 @@ fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
     content
 }
 
-/// The start of what `message` says, where its body can't be had.
-fn preview(message: &Message, scheme: &Scheme) -> El {
+/// The start of what `message` says, where its body can't be had, as large as the body would be.
+fn preview(message: &Message, scale: TextScale, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     text(message.preview.clone())
         .key(format!("reader-preview-{}", message.id.0))
-        .font(k.ty.body)
+        .font(prose::body(k, scale))
         .color(k.c.text_muted)
         .wrap()
         .selectable(true)

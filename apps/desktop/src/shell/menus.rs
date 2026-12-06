@@ -1,7 +1,8 @@
 //! The menu bar, where the system has one: a Mac's. Settings… in Ore's own menu; File: New
 //! Message, then Attach Files… and Discard Draft; Edit: Search and Go to Field after the system's
-//! own items; View: the sidebar; Message: Send, answering the open message, filing and marking the
-//! chosen messages, and opening up or closing the conversation. The Window menu is the system's.
+//! own items; View: the sidebar, then the size of what messages say; Message: Send, answering the
+//! open message, filing and marking the chosen messages, and opening up or closing the
+//! conversation. The Window menu is the system's.
 //!
 //! Every item is something a key does too, offered from the same tables (the window's [`keys`],
 //! the reader's and the composer's): it shows that key, reads as what it would do now ("Unflag"
@@ -80,11 +81,17 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
             after: Some("selectAll:"),
             entries: vec![Entry::Separator, window(Action::Search), Entry::Submenu("Go to Field", fields)],
         },
-        // The sidebar shows and hides whatever else is going on, as its key does.
         Menu {
             name: Some("View"),
             after: None,
-            entries: vec![entry(keys::offer(s, Action::Sidebar), Does::Window, true)],
+            entries: vec![
+                // The sidebar shows and hides whatever else is going on, as its key does.
+                entry(keys::offer(s, Action::Sidebar), Does::Window, true),
+                Entry::Separator,
+                window(Action::BiggerText),
+                window(Action::SmallerText),
+                window(Action::ActualSize),
+            ],
         },
         Menu { name: Some("Message"), after: None, entries: message },
     ]

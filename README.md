@@ -49,9 +49,9 @@ macOS, `%APPDATA%\com.khonlabs.ore` on Windows, `~/.local/share/com.khonlabs.ore
 moves it, for an isolated run. When the file can't be opened, Ore says why and leaves it as it was; starting over
 moves it into `Backups` beside it, never deleting it.
 
-Your preferences, such as how the sidebar is arranged and what you chose in Settings, are kept in `prefs.json` in
-Ore's config folder: the data folder on macOS and Windows, `~/.config/com.khonlabs.ore` elsewhere. A snapshot, a test
-or `--demo` keeps its own in memory.
+Your preferences, such as how the sidebar is arranged, how large you read messages and what you chose in Settings,
+are kept in `prefs.json` in Ore's config folder: the data folder on macOS and Windows, `~/.config/com.khonlabs.ore`
+elsewhere. A snapshot, a test or `--demo` keeps its own in memory.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
 
@@ -170,6 +170,7 @@ the server. Its composers close, and what showed its mail moves on.
 | Return, in the search field | Go to the results, opening the first |
 | Escape, in the search field | Empty the field, then leave it |
 | ⇧⌘B | Show / hide the sidebar |
+| ⌘+ or ⌘=, ⌘-, ⌘0 | Bigger / smaller message text, back to its actual size |
 | ⌘, | Settings |
 | Escape, in a menu, dialog or the Outbox | Close it |
 
@@ -179,8 +180,12 @@ say, the single keys are the keys a US keyboard has in their place. On Windows a
 ⌃⌘A, ⌃⌘I, ⌥⌘→ and ⌥⌘← are a Mac's alone, since there they would be Ctrl+A, which chooses everything, and the
 desktop's own keys for changing workspace.
 
+⌘+ and ⌘- set what messages say larger and smaller, a step at a time from 80% to 200%, and ⌘0 sets it back as written.
+Only the text grows: pictures and the room between paragraphs keep their size, so a newsletter laid out in columns still
+fits. Ore keeps the size for the next time it opens.
+
 On a Mac the menu bar has every command too, each with its key: Settings… in the Ore menu; New Message, Attach
-Files… and Discard Draft under File; Search and Go to Field under Edit; Show or Hide Sidebar under View; and under
-Message, Send, the answers, filing, marking and opening up the conversation, each named for what it would do (Unflag
-when every chosen message is flagged, Not Junk in Junk). An item is dimmed while it would do nothing; while a menu,
-dialog or Settings is open, all but the sidebar's are.
+Files… and Discard Draft under File; Search and Go to Field under Edit; Show or Hide Sidebar, Bigger Text, Smaller
+Text and Actual Size under View; and under Message, Send, the answers, filing, marking and opening up the
+conversation, each named for what it would do (Unflag when every chosen message is flagged, Not Junk in Junk). An
+item is dimmed while it would do nothing; while a menu, dialog or Settings is open, all but the sidebar's are.

@@ -5,13 +5,15 @@
 //! never changes mail itself. The toolbar's buttons and the keys run the same [`Command`]s on the
 //! chosen messages, and a row's context menu runs them on its messages ([`open_menu`]); `;` and
 //! `:` open up and close the whole conversation ([`on_key`]). Settings lists every key
-//! ([`shortcuts`]), and the menu bar offers what the keys do ([`offers`]). A message is answered, or a draft gone on with, by a composer the app opens
-//! for it ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
+//! ([`shortcuts`]), and the menu bar offers what the keys do ([`offers`]). A message is answered,
+//! or a draft gone on with, by a composer the app opens for it ([`ReaderHost::compose_answer`],
+//! [`ReaderHost::edit_draft`]).
 //!
-//! A body shows as its [`Document`], which the app reads from it off the UI thread. Pictures on
-//! the web wait for the person to load them, a message at a time, unless they chose in Settings to
-//! load them (never in Junk: [`RemoteContent`]), and a link that could mislead about where it goes
-//! is shown to them before it opens.
+//! A body shows as its [`Document`], which the app reads from it off the UI thread, its text as
+//! large as the person reads it ([`ReaderHost::text_scale`]). Pictures on the web wait for the
+//! person to load them, a message at a time, unless they chose in Settings to load them (never in
+//! Junk: [`RemoteContent`]), and a link that could mislead about where it goes is shown to them
+//! before it opens.
 
 #![forbid(unsafe_code)]
 
@@ -32,6 +34,7 @@ use std::collections::{HashMap, HashSet};
 use ore_core::document::{Href, RemoteContent, SourceId};
 use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
 use ore_ui::keys::{Press, ShortcutGroup};
+use ore_ui::prose::TextScale;
 use ore_ui::{Scheme, space, widgets};
 use rune::{El, Image, PointerPress, Tx, row};
 
@@ -58,6 +61,8 @@ pub trait ReaderHost: 'static {
     fn remote_content(&self) -> RemoteContent;
     /// Whether single keys act, as the person chose in Settings: tooltips name them only then.
     fn single_keys(&self) -> bool;
+    /// How large the person reads what messages say.
+    fn text_scale(&self) -> TextScale;
     fn apply(&mut self, intent: MailIntent, tx: &mut Tx);
     fn reader(&self) -> &Reader;
     fn reader_mut(&mut self) -> &mut Reader;

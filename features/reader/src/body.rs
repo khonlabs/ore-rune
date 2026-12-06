@@ -1,5 +1,6 @@
-//! A message's [`Document`] as the reader shows it, in Ore's type: one selection from top to
-//! bottom, as a web page's text is, that copies as plain text with its paragraphs apart.
+//! A message's [`Document`] as the reader shows it, in Ore's type at the size the person reads at:
+//! one selection from top to bottom, as a web page's text is, that copies as plain text with its
+//! paragraphs apart.
 //!
 //! The body is keyed `reader-body-<message>`; each picture `reader-picture-<message>-<n>`, the
 //! n-th in reading order, as [`Document::images`] lists them.
@@ -8,7 +9,8 @@ use std::cell::Cell;
 
 use ore_core::MessageId;
 use ore_core::document::{Block, Document, Href, Image, ImageSource, List, ListKind, Table, Text};
-use ore_ui::{Scheme, prose, space};
+use ore_ui::prose::{self, TextScale};
+use ore_ui::{Scheme, space};
 use rune::{Align, Cursor, El, Link, LinkPaint, Span, TextStyle, Tx, col, el, hairline, rich, row, text};
 use rune_kit::Kit;
 
@@ -22,6 +24,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, message: MessageId, document: &Docum
         document,
         loads_remote_images: crate::loads_remote_images(host, message),
         pictures: Cell::new(0),
+        scale: host.text_scale(),
         k: &scheme.kit,
     };
     page.blocks(&document.blocks, Setting::default())
@@ -48,6 +51,7 @@ struct Page<'a, H> {
     /// How many pictures came before, in reading order: a picture's place keys it, as one
     /// source can show more than once.
     pictures: Cell<usize>,
+    scale: TextScale,
     k: &'a Kit,
 }
 
@@ -66,13 +70,13 @@ impl<H: ReaderHost> Page<'_, H> {
     }
 
     fn block(&self, block: &Block, setting: Setting) -> El {
-        let k = self.k;
+        let (k, scale) = (self.k, self.scale);
         match block {
-            Block::Paragraph(text) => self.text(text, prose::body(k), setting),
-            Block::Heading(heading) => self.text(&heading.text, prose::heading(k, heading.level), setting),
+            Block::Paragraph(text) => self.text(text, prose::body(k, scale), setting),
+            Block::Heading(heading) => self.text(&heading.text, prose::heading(k, heading.level, scale), setting),
             // Set as written: a line too long for the pane scrolls rather than breaks.
             Block::Preformatted(text) => {
-                row().w_full().scroll_x().child(self.text(text, prose::preformatted(k), setting).nowrap())
+                row().w_full().scroll_x().child(self.text(text, prose::preformatted(k, scale), setting).nowrap())
             }
             Block::Quote(inner) => self.quote(inner, setting),
             Block::List(list) => self.list(list, setting),
@@ -153,7 +157,7 @@ impl<H: ReaderHost> Page<'_, H> {
     /// Items beside their bullets or numbers, which line up on their right edge. A marker isn't
     /// part of the selection, but an item copies with its own in front.
     fn list(&self, list: &List, setting: Setting) -> El {
-        let k = self.k;
+        let (k, scale) = (self.k, self.scale);
         let markers: Vec<String> = match list.kind {
             ListKind::Bullets => vec!["•".to_owned(); list.items.len()],
             ListKind::Numbers { start } => {
@@ -161,11 +165,11 @@ impl<H: ReaderHost> Page<'_, H> {
             }
         };
         let widest = markers.iter().map(|marker| marker.chars().count()).max().unwrap_or(1);
-        let marker_width = space::MD.max(widest as f32 * space::SM);
+        let marker_width = scale.length(space::MD.max(widest as f32 * space::SM));
         let items = list.items.iter().zip(markers).map(|(item, marker)| {
             let blocks = col().gap(prose::BLOCK_GAP).children(item.iter().enumerate().map(|(n, block)| match block {
                 Block::Paragraph(text) if n == 0 => {
-                    self.text(text, prose::body(k), setting).copy_prefix(format!("{marker} "))
+                    self.text(text, prose::body(k, scale), setting).copy_prefix(format!("{marker} "))
                 }
                 _ => self.block(block, setting),
             }));
@@ -173,7 +177,7 @@ impl<H: ReaderHost> Page<'_, H> {
                 .w_full()
                 .items_start()
                 .gap(space::SM)
-                .child(text(marker).font(prose::body(k)).color(k.c.text_muted).w(marker_width).align(Align::End))
+                .child(text(marker).font(prose::body(k, scale)).color(k.c.text_muted).w(marker_width).align(Align::End))
                 .child(blocks.grow(1.0).shrink())
         });
         col().gap(prose::ITEM_GAP).children(items)

@@ -67,7 +67,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] เปิดไฟล์ไม่ได้ → บอกเหตุผล, Try Again, Start Over… (ย้ายไฟล์ไป Backups ไม่ลบ)
 - [x] drafts (V4) และ outbox (V5) บน disk
 
-## M5 — Mail UI 🚧
+## M5 — Mail UI ✅
 
 - [x] Sidebar: smart mailboxes (ลากเรียงได้, จำไว้), All Sent เมื่อมีสอง account ขึ้นไป, account ปิด/เปิดได้ (จำไว้),
   folder ซ้อน, unread badge (Flagged นับที่ flag), Outbox และปุ่ม Settings ที่ footer; ลำดับ account เรียงใน
@@ -78,8 +78,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] Notice + Undo (archive/trash/move/send), error ที่ dismiss ได้
 - [x] Search: ช่องค้น, scope bar (All Mail / mailbox นี้), highlight คำที่ match — More Results (server search) รอ M6
 - [x] Composer: เปิดจาก `mailto:` (ในเมลและจากระบบ), To/Cc/Bcc, From (aliases), subject, signature, attachments,
-  drafts (autosave, draft ที่เขียนที่อื่น), Undo Send, Outbox (ลองใหม่, ส่งไม่ได้, อาจส่งไปแล้ว) — ยังไม่มี:
-  autocomplete ผู้รับ, rich text
+  drafts (autosave, draft ที่เขียนที่อื่น), Undo Send, Outbox (ลองใหม่, ส่งไม่ได้, อาจส่งไปแล้ว) — เขียนเป็น plain text
+  แบบ Ore เดิม (ไม่มี rich text และไม่มี autocomplete ผู้รับ; การแนะนำคนที่เคยติดต่อของเดิมใช้กับแขกของนัดหมาย → M7)
 - [x] Reply / Reply All / Forward: ผู้รับ (รวมการ follow up เมลที่ตัวเองส่ง), From ตาม address ที่เมลถูกส่งถึง,
   References, quote ทุกบรรทัด, forward ทั้งฉบับพร้อมไฟล์แนบ
 - [x] Settings (gear ที่ footer, ⌘,): General — Theme (System/Light/Dark), Load remote content (ไม่โหลดใน Junk เสมอ),
@@ -91,6 +91,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   หน้า Shortcuts แสดงทุกคีย์จากตารางเดียวกับที่ใช้อ่านคีย์และ tooltip (`ore_ui::keys`) — แทนการเลือก layout (Ore/Gmail)
   ด้วยชุดเดียวแบบ Gmail ที่เปิด/ปิดได้; chord แบบ Apple Mail (⌃⌘A, ⇧⌘J, ⇧⌘U/⌥⌘U, ⇧⌘L, ⌥⌘→/⌥⌘← …)
 - [x] Menu bar ของ Mac: ทุกคำสั่งพร้อมคีย์จากตารางเดียวกัน (File, Edit, View, Message), ชื่อและ enabled ตาม state
+- [x] ขนาดตัวอักษรของเนื้อหาเมล: View › Bigger Text / Smaller Text / Actual Size (⌘+ หรือ ⌘=, ⌘-, ⌘0) ทีละขั้น
+  80–200 % จำไว้ข้าม launch; โตเฉพาะตัวอักษร รูปและระยะระหว่างย่อหน้าคงเดิม จดหมายข่าวที่จัดเป็นคอลัมน์จึงยังพอดี
 - [x] จำนวนเมลที่ยังไม่อ่านบนไอคอนใน Dock (Mac) / taskbar (Windows)
 - [x] `mailto:` เปิดใน Ore; Settings › General › Default mail app (Mac): บอก app ที่เปิดลิงก์อีเมลจาก Launch Services
   (อ่านใหม่ทุกครั้งที่เห็นและเมื่อกลับมาหน้าสุด) + Make Ore Default — Windows/Linux ตั้งในระบบ จนกว่าจะมี installer

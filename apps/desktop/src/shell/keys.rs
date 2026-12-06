@@ -1,6 +1,7 @@
 //! Keys that work anywhere in the window, after the focused control has passed on them. The
-//! window's own ([`WINDOW`], [`LIST`]): c or ⌘N writes a new message, / or ⌘F searches, ⌘Z takes
-//! back the last change, ⌘, opens Settings, j and k (or ↓ and ↑) move through the list, ⇧↓ and
+//! window's own ([`WINDOW`], [`VIEW`], [`LIST`]): c or ⌘N writes a new message, / or ⌘F searches,
+//! ⌘Z takes back the last change, ⌘, opens Settings, ⌘+ (or ⌘=) and ⌘- set what messages say
+//! larger and smaller and ⌘0 back as written, j and k (or ↓ and ↑) move through the list, ⇧↓ and
 //! ⇧↑ choose the rows they pass over and ⌘A every row. Then the reader's, on the chosen messages:
 //! e archives, ⌫ moves to Trash, r or ⌘R replies, ; opens up the whole conversation (see
 //! [`reader::on_key`]). ⇧⌘B shows and hides the sidebar whatever else is going on.
@@ -16,6 +17,7 @@ use ore_feature_message_list as message_list;
 use ore_feature_reader as reader;
 use ore_feature_settings as settings;
 use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup};
+use ore_ui::prose::TextScale;
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, Tx};
 use rune_kit::shell;
 
@@ -28,8 +30,11 @@ pub(crate) enum Action {
     NewMessage,
     Search,
     Undo,
-    Sidebar,
     Settings,
+    Sidebar,
+    BiggerText,
+    SmallerText,
+    ActualSize,
     Next,
     Previous,
     ChooseNext,
@@ -42,15 +47,22 @@ pub(crate) const NEW_MESSAGE: Keys = Keys::single('c').or(&[command(ChordKey::Ch
 /// ⌘Z: takes back the last change.
 pub(crate) const UNDO: Keys = Keys::chords(&[command(ChordKey::Char('z'))]);
 
-/// The window's keys for the mail, in the order Settings lists them. The sidebar's are read
-/// before anything else, by `rune_kit` ([`shell::is_sidebar_toggle`], ⌃⌘S on a Mac besides ⇧⌘B):
-/// the table names them for Settings.
-const WINDOW: [(Action, Keys); 5] = [
+/// The window's keys for the mail, in the order Settings lists them.
+const WINDOW: [(Action, Keys); 4] = [
     (Action::NewMessage, NEW_MESSAGE),
     (Action::Search, Keys::single('/').or(&[command(ChordKey::Char('f'))])),
     (Action::Undo, UNDO),
-    (Action::Sidebar, Keys::chords(&[command(ChordKey::Char('b')).with(ChordMod::Shift)])),
     (Action::Settings, Keys::chords(&[settings::OPEN])),
+];
+
+/// The window's keys for how it shows, in the order Settings lists them. The sidebar's are read
+/// before anything else, by `rune_kit` ([`shell::is_sidebar_toggle`], ⌃⌘S on a Mac besides ⇧⌘B):
+/// the table names them for Settings. ⌘+ is ⌘⇧= on a US keyboard, so ⌘= grows the text too.
+const VIEW: [(Action, Keys); 4] = [
+    (Action::Sidebar, Keys::chords(&[command(ChordKey::Char('b')).with(ChordMod::Shift)])),
+    (Action::BiggerText, Keys::chords(&[command(ChordKey::Char('+')), command(ChordKey::Char('='))])),
+    (Action::SmallerText, Keys::chords(&[command(ChordKey::Char('-'))])),
+    (Action::ActualSize, Keys::chords(&[command(ChordKey::Char('0'))])),
 ];
 
 /// The window's keys for the list, in the order Settings lists them.
@@ -69,8 +81,11 @@ impl Action {
             Self::NewMessage => "New Message",
             Self::Search => "Search",
             Self::Undo => "Undo",
-            Self::Sidebar => "Show or Hide Sidebar",
             Self::Settings => "Settings",
+            Self::Sidebar => "Show or Hide Sidebar",
+            Self::BiggerText => "Bigger Text",
+            Self::SmallerText => "Smaller Text",
+            Self::ActualSize => "Actual Size",
             Self::Next => "Next Message",
             Self::Previous => "Previous Message",
             Self::ChooseNext => "Choose Next Too",
@@ -82,8 +97,22 @@ impl Action {
     /// Whether it acts while something takes typing: what the keyboard is typing into would
     /// otherwise keep its key.
     fn while_typing(self) -> bool {
-        matches!(self, Self::NewMessage | Self::Search | Self::Sidebar | Self::Settings)
+        matches!(
+            self,
+            Self::NewMessage
+                | Self::Search
+                | Self::Settings
+                | Self::Sidebar
+                | Self::BiggerText
+                | Self::SmallerText
+                | Self::ActualSize
+        )
     }
+}
+
+/// The window's own keys, table by table, in the order they are read.
+fn tables() -> impl Iterator<Item = &'static (Action, Keys)> {
+    WINDOW.iter().chain(&VIEW).chain(&LIST)
 }
 
 pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -95,7 +124,7 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let typing = tx.text_focused();
     let press = Press { event: ev, single: single_key(s, ev, tx) };
-    match WINDOW.iter().chain(&LIST).find(|(_, keys)| keys.matches(press, tx)) {
+    match tables().find(|(_, keys)| keys.matches(press, tx)) {
         Some(&(action, _)) if !typing || action.while_typing() => run(s, action, tx),
         // Keys belong to whatever is being typed into, and chords besides these to the menus.
         _ if typing => false,
@@ -112,23 +141,26 @@ pub(super) fn asking(s: &App) -> bool {
 
 /// `action` as the menu bar offers it now, with its keys: Settings… as a Mac names the item that
 /// opens it, the sidebar's as what it would do, and whether there is a message to write (an
-/// account to write from) or mail to search. Whether anything asks over the window is the menu
-/// bar's to weigh ([`asking`]).
+/// account to write from), mail to search, or a size left for the text to take. Whether anything
+/// asks over the window is the menu bar's to weigh ([`asking`]).
 pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
-    let keys =
-        WINDOW.iter().chain(&LIST).find(|(each, _)| *each == action).map_or(Keys::chords(&[]), |&(_, keys)| keys);
+    let keys = tables().find(|(each, _)| *each == action).map_or(Keys::chords(&[]), |&(_, keys)| keys);
     let (title, enabled) = match action {
         Action::Settings => ("Settings…", true),
         Action::Sidebar if s.sidebar.is_open() => ("Hide Sidebar", true),
         Action::Sidebar => ("Show Sidebar", true),
         Action::NewMessage => (action.title(), !s.store.accounts().is_empty()),
         Action::Search | Action::ChooseAll => (action.title(), s.mail == Mail::Open),
+        Action::BiggerText => (action.title(), s.text_scale.bigger().is_some()),
+        Action::SmallerText => (action.title(), s.text_scale.smaller().is_some()),
+        Action::ActualSize => (action.title(), !s.text_scale.is_actual()),
         _ => (action.title(), true),
     };
     Offer { command: action, title, keys, enabled }
 }
 
-/// Every key, as Settings lists them: the window's, then the reader's and the composer's.
+/// Every key, as Settings lists them: the window's for the mail and the list, the reader's, the
+/// window's for how it shows, then the composer's.
 pub(crate) fn shortcuts() -> Vec<ShortcutGroup> {
     let listed = |table: &[(Action, Keys)]| -> Vec<Shortcut> {
         table.iter().map(|&(action, keys)| Shortcut { does: action.title(), keys }).collect()
@@ -138,6 +170,7 @@ pub(crate) fn shortcuts() -> Vec<ShortcutGroup> {
         ShortcutGroup { title: "Message List", shortcuts: listed(&LIST) },
     ];
     groups.extend(reader::shortcuts());
+    groups.push(ShortcutGroup { title: "View", shortcuts: listed(&VIEW) });
     groups.push(composer::shortcuts());
     groups
 }
@@ -160,6 +193,9 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
             s.settings.open();
             true
         }
+        Action::BiggerText => s.text_scale.bigger().is_some_and(|scale| s.scale_text(scale)),
+        Action::SmallerText => s.text_scale.smaller().is_some_and(|scale| s.scale_text(scale)),
+        Action::ActualSize => s.scale_text(TextScale::ACTUAL),
         Action::Next => message_list::step(s, 1),
         Action::Previous => message_list::step(s, -1),
         Action::ChooseNext => message_list::extend(s, 1),

@@ -14,6 +14,7 @@ use ore_feature_reader as reader;
 use ore_feature_settings::{self as settings, Page};
 use ore_feature_sidebar::Arrangement;
 use ore_ui::format;
+use ore_ui::prose::TextScale;
 use rune::PointerPress;
 
 use super::{App, DemoLinks, MAIL_FILE, Mail, Unopened, random_bytes};
@@ -97,6 +98,11 @@ pub(crate) const SCENES: &[Scene] = &[
             s.report(err);
         }
         reader::expand_all(s, true);
+    }),
+    // What the open message says set larger, as ⌘+ sets it, the list beside it as it was.
+    ("bigger-text", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.scale_text(TextScale::nearest(150));
     }),
     // Three messages chosen together, the reader showing them as a stack.
     ("several", |s: &mut App| {
