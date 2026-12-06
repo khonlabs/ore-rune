@@ -33,7 +33,10 @@ fn performed(answers: Vec<Answer>, failure: Option<ServerError>) -> Done {
 fn listing_gives_the_mailboxes_and_the_scopes_they_are_read_by() {
     let server = server();
     let done = run(&mut server.session(), Job::List);
-    assert_eq!(done, Done::Listed(Ok(Listing { mailboxes: listing(), scopes: vec![SyncScope::Account] })));
+    assert_eq!(
+        done,
+        Done::Listed(Ok(Listing { mailboxes: listing(), scopes: vec![SyncScope::Account], senders: None }))
+    );
 
     server.fail_with(Some(offline()));
     assert_eq!(run(&mut server.session(), Job::List), Done::Listed(Err(offline())));

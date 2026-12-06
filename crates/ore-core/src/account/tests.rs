@@ -57,3 +57,29 @@ fn ore_files_what_it_sends_in_sent_only_where_the_sending_server_doesnt() {
         assert!(keeps.keeps_sent(), "{} files it", keeps.name());
     }
 }
+
+#[test]
+fn listed_aliases_count_each_address_once_and_none_that_names_no_mailbox() {
+    let account = account();
+    let alias = |email: &str, name: &str| SenderAlias { name: name.into(), ..SenderAlias::new(email) };
+
+    let listed = vec![
+        alias(" sales@home.example ", "Sales"),
+        alias("ME@home.example", "Me"),
+        alias("SALES@home.example", "Sales again"),
+        alias("nobody", ""),
+        alias("team@work.example", ""),
+    ];
+
+    let aliases = account.listed_aliases(listed);
+    assert_eq!(aliases, [alias("sales@home.example", "Sales"), alias("team@work.example", "")]);
+}
+
+#[test]
+fn only_gmail_lists_the_addresses_an_account_sends_from() {
+    let servers = crate::fixture::servers;
+    assert!(Provider::Gmail.lists_senders());
+    for typed in [Provider::Demo, Provider::Icloud(servers()), Provider::Imap(servers()), Provider::Microsoft] {
+        assert!(!typed.lists_senders(), "{} accounts' are written by the person", typed.name());
+    }
+}

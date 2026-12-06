@@ -39,7 +39,8 @@ mod upload;
 
 pub use account::{Account, AccountEdit, Organization, Provider, SenderAlias};
 pub use address::{
-    Address, Typed, addr_spec, breaks_line, is_envelope_path, parse_typed, phrase, single_line, unescape_quoted_pairs,
+    Address, Typed, addr_spec, breaks_line, is_envelope_path, parse_typed, phrase, same_email, single_line,
+    unescape_quoted_pairs,
 };
 pub use body::{Body, Content, InlineImage};
 pub use change::{Change, Placement, Refile};

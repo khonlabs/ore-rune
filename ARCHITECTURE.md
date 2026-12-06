@@ -435,7 +435,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `perform(call)` → ชื่อใหม่, `refetch(refs)`, `source(ref)` → เมลทั้งฉบับ
   (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, source)` → เก็บ draft
   ใน Drafts ด้วย flag ของมัน แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้ามไป) คืนชื่อใหม่ (IMAP APPEND + ลบ, Gmail drafts),
-  `search(search, found)` → หน้าหนึ่งของการค้นบน server ทีละ part (ดู ค้นบน server)
+  `search(search, found)` → หน้าหนึ่งของการค้นบน server ทีละ part (ดู ค้นบน server), `senders` → address ที่ account ส่งในนามได้
+  ตามที่ server จด (`None` = server แบบนี้ไม่ list: ค่า default; `Provider::lists_senders`: Gmail)
 - **`Transport`** — สิ่งที่ส่งเมลของ account ผ่าน server (SMTP ข้าง IMAP, API ของ Gmail/Microsoft), blocking บน worker ส่งเมล:
   `send(&Built)`; server ที่เก็บสำเนาของสิ่งที่ส่งเอง (`Provider::keeps_sent`: Gmail, Microsoft, demo) มีสำเนาใน Sent (มี Bcc)
   ให้ sync ถัดไปเจอ; SMTP ไม่เก็บ → `file_sent(&Built, sent)` file สำเนา (อ่านแล้ว, มี Bcc) ใน Sent ของ server หลังเมลไปแล้ว
@@ -443,14 +444,15 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `SendError`: `TurnedBack(ServerError)` (ไม่ได้ไป) / `Uncertain` (server รับแล้วคำตอบไม่มา) → `failure()`: `stops_all` →
   `Failure::Later`, `Refused`/`Garbled` → `Refused`, `Uncertain` → `Uncertain`; `wants_sign_in()` เมื่อ server ไม่รับ
   credentials (หรือไม่มี: `ServerError::wants_sign_in`)
-- **`run(session, Job) -> Done`** — `List` → `Listing { mailboxes, scopes }`; `Perform { calls, saves }` ส่งทีละ call แล้ว
+- **`run(session, Job) -> Done`** — `List` → `Listing { mailboxes, scopes, senders }` (`list`: senders ที่อ่านไม่ได้ด้วยเหตุที่
+  ไม่หยุดทุกอย่างเป็น `None` ให้ alias ที่มีอยู่คงไว้; ที่หยุดทุกอย่างทำให้ list ล้ม); `Perform { calls, saves }` ส่งทีละ call แล้ว
   upload ทีละ draft (สร้าง bytes บน worker: `build(copy, Purpose::Draft, stamp)`) จนเจอความล้มเหลวที่หยุดทุกอย่าง (ที่เหลือ
   เป็น `Later` โดยไม่ได้ลอง); draft ได้ `SaveReply`: `Saved(ชื่อ)` | `Later` | `Refused(why)`; การลบที่ถูกปฏิเสธถูกอ่านกลับ
   (`ReadBack`: refetch + mailbox ตอนนี้ ให้รู้จักที่ที่มัน file) — อ่านกลับไม่ได้ → `Later` (ขอลบใหม่ ถูกปฏิเสธอีก แล้วค่อย
   อ่านกลับ) เมลจึงไม่หายจากที่นี่เงียบ ๆ
 - **`Syncing`** — `wake(store, now)` (request ที่ถึงเวลา แล้ว `Tick`), `handle` (ทำสิ่งที่ step ขอจาก store: `hurry`,
   `claim` + `claim_saves` — ว่างทั้งคู่ก็ `Performed` ทันที, `sync_state`), `finished(store, done, now) -> Turn` (เอาผลเข้า store:
-  `replace_mailboxes`, `apply_changes` — `UnknownRemoteMailbox` คือ `Unlisted`, `answer`, `answer_save`; สิ่งที่ store ไม่รับเป็น
+  `replace_mailboxes` + `list_senders` เมื่อ listing มี senders (`take_listing`), `apply_changes` — `UnknownRemoteMailbox` คือ `Unlisted`, `answer`, `answer_save`; สิ่งที่ store ไม่รับเป็น
   `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่สำหรับ Ore) + `arrived`
   (ที่มาถึง: อาจเป็น new mail) + `refused` (call ที่
   server ปฏิเสธพร้อมเหตุผล) + `unsaved` (draft ที่ server ไม่ยอมเก็บพร้อมเหตุผล);
@@ -480,7 +482,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   ขอเองมันรู้อยู่แล้ว) เป็นข่าวของ `SyncScope::Account`; รอบน `Condvar` ของ server, hang-up ถือ lock ของ server ก่อน notify จึงไม่
   หลุดระหว่างดูกับรอ; สิ่งที่เปลี่ยนก่อน server ล้มยังบอกก่อน แล้ว `fail_with` จบ watch ด้วยความล้มเหลวนั้น; `silent()` = server
   ที่ไม่บอกอะไร (ไม่มี IDLE): ทุก watch จบ `Unsupported` ทันที
-- **`gmail::GmailSession`** — account บน Gmail ผ่าน Gmail API (`GmailAccount::new(http, tokens)` → `session()` +
+- **`gmail::GmailSession`** — account บน Gmail ผ่าน Gmail API (`GmailAccount::new(http, tokens, address)` → `session()` +
   `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน): ทุก request มี bearer token, 401 → `AccessTokens::rejected` แล้วขออีกครั้ง
   (`api`); request หลายฉบับเป็น `multipart/mixed` batch ทีละ 20 จับคู่คำตอบด้วย Content-ID, ฉบับที่ได้ 401 / ถูกจำกัดอัตรา /
   5xx ขอเดี่ยวอีกครั้ง (`batch`); 404 = ไม่มี (ให้ผู้เรียกตีความ), 401 และ 403 `insufficientPermissions` → `SignInRefused`,
@@ -501,7 +503,13 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     (untrash → modify → trash), ซ้ำได้ไม่เกินครั้งเดียว, เมลที่หายข้ามไป, Gmail ไม่เปลี่ยนชื่อเมล; `DeleteForever` → Trash (scope
     `gmail.modify` ลบถาวรไม่ได้); draft = upload `/drafts` แล้วลบ draft ที่มันแทน (หา id ของ draft จาก `drafts.list`);
     reply (draft และที่ส่ง) ได้ `threadId` ของเมลที่ตอบ (`rfc822msgid:` ของ In-Reply-To หรือ References ท้ายสุด)
-  - `GmailTransport` — upload `/messages/send` พร้อม Bcc ของ envelope (`adding_bcc`), Gmail เก็บใน Sent เอง (`file_sent` ไม่มี
+  - send-as (`senders`) — `GET /settings/sendAs` (ได้ด้วย `gmail.modify`): ไม่มี entry หลัก → `Garbled`; alias = ที่ไม่ใช่ address
+    หลักและ Gmail verify แล้ว (`verificationStatus` ไม่ใช่ `pending`), ชื่อจาก `displayName` (trim), `replyToAddress`,
+    `treatAsAlias` (ไม่มี = จริง) → `is_own`; อ่านทุก `List` (`GmailSession::senders`); `confirm(api, from)` ก่อนส่งจาก address
+    อื่นที่ไม่ใช่ของ account เอง (address หลัก Gmail ส่งได้เสมอ จึงไม่ถาม) อ่านรายการทุกครั้ง (เปลี่ยนได้ใน settings ของ Gmail): address
+    ที่ไม่อยู่ในรายการหรือรอ verify → `Refused` พร้อมเหตุผลที่บอกว่าแก้ที่ไหน (Gmail จะส่งในนาม address หลักแทนเงียบ ๆ),
+    รายการที่หยุดทุกอย่าง → error นั้น, ที่อ่านไม่ได้ด้วยเหตุอื่น → ส่งต่อ (ให้ Gmail ตัดสิน)
+  - `GmailTransport` — `senders::confirm` ก่อน แล้ว upload `/messages/send` พร้อม Bcc ของ envelope (`adding_bcc`), Gmail เก็บใน Sent เอง (`file_sent` ไม่มี
     อะไรต้องทำ); ไม่มีคำตอบหลังส่ง (`FetchError::Unanswered`) → `SendError::Uncertain`, ต่อไม่ติด → `TurnedBack(Unavailable)`
   - ค้น (`searching`) — `SearchQuery` เป็นคำค้นของ Gmail (กลุ่ม OR เป็น `{…}`, `-` = ไม่เอา, field, `is:unread`, `is:starred`,
     `has:attachment`, วันที่เป็นวินาทีใน time zone ของผู้ใช้); AllMail ทั้ง account ไม่รวม Spam/Trash, Anywhere รวม, Mailboxes
@@ -513,8 +521,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     session ขยับเมื่อ `sync` ได้ cursor ใหม่); รอด้วย `recv_timeout` บน channel ที่ hang-up ของ `Stop` ส่งเข้า จึงหยุดทันที;
     ถามไม่ได้ → `Failed` (เริ่มใหม่หลัง full pass ถัดไปเหมือน IMAP)
   - `testing::Gmail` (test เท่านั้น) — Gmail ใน memory หลัง `Http`: label, เมล (source, label, thread, เวลา), history, draft,
-    batch, คำค้น (`finding`), token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `relabel`, `delete`, `forget_history`), `fail_with`,
-    `cut_off`
+    batch, คำค้น (`finding`), send-as (`send_as`), token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `relabel`, `delete`,
+    `forget_history`), `fail_with`, `cut_off`, `cut_off_uploads` (ตัดเฉพาะ upload); `note(from)` = เมลที่ส่งได้จาก address นั้น
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่
   ต่อจนเมลแรก (`None` = ยังส่งจาก account แบบนั้นไม่ได้); `Providers` ตาม `Account::provider`: demo → `DemoServer` ใน memory
@@ -1209,15 +1217,18 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 
 - **domain** — `Account::edit(AccountEdit)` (Nickname, DisplayName, Aliases, Signature) บอกว่าเปลี่ยนจริงไหม;
   `read_aliases(text)` แยกด้วย `,` `;` หรือขึ้นบรรทัด, ข้าม address ของ account เองและที่ซ้ำ (`same_email`), เก็บ
-  ข้อมูลเดิมของ alias ที่ยังอยู่, คืน `Err` พร้อมรายการที่ไม่ใช่ address ตามที่พิมพ์
-- **`MailStore`** — `edit_account` (จด journal เมื่อเปลี่ยน), `move_account(id, position)` (จด account ทุกตัวที่ย้ายที่,
+  ข้อมูลเดิมของ alias ที่ยังอยู่, คืน `Err` พร้อมรายการที่ไม่ใช่ address ตามที่พิมพ์; `listed_aliases(listed)` ทำความสะอาดรายการ
+  จาก server แบบเดียวกัน (trim, ข้าม address ของ account เอง ที่ซ้ำ และที่ไม่ใช่ mailbox)
+- **`MailStore`** — `edit_account` (จด journal เมื่อเปลี่ยน), `list_senders(id, listed)` (aliases = ที่ server list ตอนนี้, จด
+  journal เมื่อเปลี่ยนเท่านั้น), `move_account(id, position)` (จด account ทุกตัวที่ย้ายที่,
   เรียง mailbox ใหม่ตามลำดับ account), `remove_account` (เอาเมล, draft, outbox, index, threads และ mailbox ของมันออก;
   journal จดเป็น `None` = ลบ พร้อมเมลและ outbox ทุกอัน), `pending_work(id)` = สิ่งที่มีแค่ในเครื่องนี้ (`unsent`, `drafts` ที่
   server ยังไม่มีอย่างที่ save ล่าสุด, `changes`)
 - **Settings › Accounts** — `Accounts { view: List | Account(Editor), sorting }`: รายการเป็น rune-kit `SortableList`
   (ลากที่ grip — ส่วนที่เหลือของแถวกดเปิดหน้า account, ⌥↑/⌥↓ บนแถวที่ focus) → `SettingsHost::move_account`;
   หน้า account มี `TextEdit` ของแต่ละช่องที่ส่ง `edit_account` ทุกครั้งที่พิมพ์ (ชื่อ trim, signature ตามที่พิมพ์), aliases ส่งเมื่อ
-  ทุกรายการเป็น address เท่านั้น ส่วนคำเตือนแสดงเมื่อออกจากช่องหรือกด Return; Remove… นับ `pending_work` ตอนถาม
+  ทุกรายการเป็น address เท่านั้น ส่วนคำเตือนแสดงเมื่อออกจากช่องหรือกด Return (account ที่ server list address เอง
+  — `Provider::lists_senders` — แสดง Also Send As แบบอ่านอย่างเดียว พร้อมบอกให้เพิ่มหรือ verify ที่ settings ของ provider); Remove… นับ `pending_work` ตอนถาม
   (`Editor::removing`) แล้ว `Dialog` ที่ Cancel เป็น default; ปิด panel หรือเปลี่ยนหน้า → กลับไปที่รายการ, account ที่หายไป →
   แสดงรายการ
 - **app** — `App::remove_account(id, now)`: จำแถวที่จะเลือกแทน (นับเฉพาะแถวที่อยู่ต่อ + แถวที่เลือก) → ปิด composer ของ account

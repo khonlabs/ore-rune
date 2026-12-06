@@ -108,10 +108,10 @@ struct Google {
 impl Google {
     /// `account`, a Gmail account, its access tokens traded for the refresh token `keychain` keeps
     /// for it.
-    fn account(&self, keychain: Arc<dyn Keychain>, account: AccountId) -> GmailAccount {
-        let refresh = RefreshToken::new(keychain, account);
+    fn account(&self, keychain: Arc<dyn Keychain>, account: &Account) -> GmailAccount {
+        let refresh = RefreshToken::new(keychain, account.id);
         let tokens = AccessTokens::new(self.client.clone(), self.http.clone(), refresh, Arc::new(format::now));
-        GmailAccount::new(self.http.clone(), Arc::new(tokens))
+        GmailAccount::new(self.http.clone(), Arc::new(tokens), account.email.clone())
     }
 }
 
@@ -145,9 +145,7 @@ impl Providers {
             Provider::Gmail => {
                 let keychain = self.keychain.clone()?;
                 let google = self.google.as_ref()?;
-                Some(Reached::Gmail(
-                    self.gmail.entry(account.id).or_insert_with(|| google.account(keychain, account.id)),
-                ))
+                Some(Reached::Gmail(self.gmail.entry(account.id).or_insert_with(|| google.account(keychain, account))))
             }
             Provider::Microsoft => None,
         }

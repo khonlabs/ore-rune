@@ -8,7 +8,7 @@ use ore_core::outbox::Failure;
 use ore_core::selection::Event;
 use ore_core::{
     Action, Answer, Draft, MailIntent, MailStore, MailboxId, MailboxRole, MessageId, OutboxId, Phase, Prefill,
-    Protocol, Scope, ServerError, fixture,
+    Protocol, Scope, SenderAlias, ServerError, fixture,
 };
 use ore_feature_accounts as accounts;
 use ore_feature_message_list as message_list;
@@ -82,9 +82,12 @@ pub(crate) const SCENES: &[Scene] = &[
         s.settings.open();
         s.settings.show(Page::Accounts);
     }),
-    // The work account in Settings: its names, the addresses it sends as and its signature.
+    // The work account in Settings: its names, the addresses Gmail lets it send as and its
+    // signature.
     ("settings-account", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
+        let listed = vec![SenderAlias::new("nok@chaiyo.example"), SenderAlias::new("team@ore.example")];
+        s.store.list_senders(fixture::WORK, listed).ok();
         scene_account(s);
     }),
     // The personal account in Settings, whose password Ore keeps and can be given a new one.

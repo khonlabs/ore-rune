@@ -162,6 +162,22 @@ fn addresses_are_kept_once_each_is_one_and_the_page_says_which_is_not_once_left(
 }
 
 #[test]
+fn an_account_whose_server_lists_its_addresses_shows_them_to_be_changed_there() {
+    let mut rt = account(WORK);
+    let says = |rt: &Runtime<Host>, words: &str| element(rt, |e| e.text.as_deref() == Some(words)).is_some();
+    assert!(!shown(&rt, "settings-account-aliases"), "nothing to write them in");
+    assert!(shown(&rt, "settings-account-listed-aliases"));
+    assert!(says(&rt, "None"));
+    assert!(says(&rt, "Read from your Gmail settings. Add or verify addresses there."));
+
+    let listed = vec![SenderAlias::new("team@ore.example"), SenderAlias::new("nok@chaiyo.example")];
+    rt.update(|host, _| host.store.list_senders(WORK, listed).unwrap());
+    settle(&mut rt);
+    assert!(says(&rt, "team@ore.example") && says(&rt, "nok@chaiyo.example"));
+    assert!(!says(&rt, "None"));
+}
+
+#[test]
 fn removing_asks_first_and_goes_back_to_the_list() {
     let mut rt = account(PERSONAL);
     tab_to(&mut rt, "settings-remove-account");

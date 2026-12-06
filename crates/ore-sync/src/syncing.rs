@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 
 use ore_core::sync::{Effect, Event, State, step};
 use ore_core::{
-    AccountId, Call, DraftSave, MailStore, MessageId, Outcome, Reading, SaveOutcome, ServerError, StoreError,
-    SyncScope, Timestamp,
+    AccountId, Call, DraftSave, MailStore, MessageId, Outcome, Reading, RemoteMailbox, SaveOutcome, SenderAlias,
+    ServerError, StoreError, SyncScope, Timestamp,
 };
 
 use crate::{Answer, Done, Job, Performed, ReadBack, Reply, SaveAnswer, SaveReply};
@@ -175,7 +175,7 @@ impl Syncing {
     pub fn finished(&mut self, store: &mut MailStore, done: Done, now: Timestamp) -> Turn {
         let mut turn = Turn::default();
         let event = match done {
-            Done::Listed(Ok(listing)) => match store.replace_mailboxes(self.account, listing.mailboxes) {
+            Done::Listed(Ok(listing)) => match take_listing(store, self.account, listing.mailboxes, listing.senders) {
                 Ok(()) => Event::Listed(listing.scopes),
                 Err(error) => Event::Failed(not_taken(error)),
             },
@@ -257,6 +257,20 @@ impl Syncing {
             inserted.extend(store.apply_changes(self.account, changes)?.inserted);
         }
         Ok(())
+    }
+}
+
+/// Takes the `mailboxes` `account`'s server lists into `store`, and the `senders`, when it says.
+fn take_listing(
+    store: &mut MailStore,
+    account: AccountId,
+    mailboxes: Vec<RemoteMailbox>,
+    senders: Option<Vec<SenderAlias>>,
+) -> Result<(), StoreError> {
+    store.replace_mailboxes(account, mailboxes)?;
+    match senders {
+        Some(senders) => store.list_senders(account, senders),
+        None => Ok(()),
     }
 }
 

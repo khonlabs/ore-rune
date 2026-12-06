@@ -86,7 +86,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   Undo send delay (ปิด, 5–30 s); Accounts — ลำดับ (ลาก หรือ ⌥↑/⌥↓), ชื่อใน sidebar, ชื่อผู้ส่ง, aliases (ตรวจว่าเป็น
   address), signature, ลบ account (ถามก่อน บอกสิ่งที่มีแค่ในเครื่องนี้ที่จะหายไป); Shortcuts — จำไว้ข้าม launch —
   Dock/Taskbar นับเมลที่ยังไม่อ่าน (เปิด/ปิดได้) — Notifications ไปกับ M6 (มาพร้อมเมลใหม่จาก sync); สถานะการเชื่อมต่อ
-  ของ account และ aliases ที่ Gmail กำหนดรอ M6
+  ของ account มากับ M6; aliases ของ account Gmail อ่านจาก Gmail (แก้ที่นี่ไม่ได้: แสดงแบบอ่านอย่างเดียว)
 - [x] Shortcuts: single-key แบบ Gmail (+ c เขียนใหม่) ทำงานแม้ใช้ input source ไทย ปิดได้ใน Settings, ⌘ chords, ⌫/⌦;
   หน้า Shortcuts แสดงทุกคีย์จากตารางเดียวกับที่ใช้อ่านคีย์และ tooltip (`ore_ui::keys`) — แทนการเลือก layout (Ore/Gmail)
   ด้วยชุดเดียวแบบ Gmail ที่เปิด/ปิดได้; chord แบบ Apple Mail (⌃⌘A, ⇧⌘J, ⇧⌘U/⌥⌘U, ⇧⌘L, ⌥⌘→/⌥⌘← …)
@@ -159,7 +159,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   แล้วเพิ่ม account (มีอยู่แล้ว → บอกและลืม token); Sign In Required ของ account Gmail เสนอ address ของมันก่อน และไม่รับ
   การ sign in เป็น account อื่น; client id เป็น configuration (`ORE_GOOGLE_CLIENT_ID`) ไม่มี → ไม่ offer Gmail — ต่างจากเดิม:
   Swift ใช้ redirect scheme ของ iOS/macOS client, ที่นี่ใช้ loopback ที่ทำงานเหมือนกันทุก platform
-- [ ] Gmail REST (history sync, labels, send-as aliases)
+- [x] Gmail REST (history sync, labels, send-as aliases)
   - [x] session และ transport ของ Gmail (`ore_sync::gmail`, test กับ Gmail ใน memory): ทุก request มี access token (401 →
     แลกใหม่แล้วขออีกครั้ง), request หลายฉบับรวมเป็น batch ทีละ 20 (ฉบับที่ถูกจำกัดอัตราหรือล้มชั่วคราวขอเดี่ยวอีกครั้ง);
     label = mailbox (Inbox, Important, Sent, Drafts, Spam, Trash, label ของผู้ใช้ซ้อนด้วย `/`, Starred = Flagged ที่ตาม flag,
@@ -176,7 +176,11 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     เป็น client ของ Google เก็บ account Gmail ไว้ที่นี่อย่างเดียว); Gmail บอกการเปลี่ยนผ่าน Pub/Sub เท่านั้น จึงถาม history id
     ของ profile ทุก 45 s (request เล็กเดียว) และอ่านทั้ง account เมื่อมันเลยที่อ่านถึง — เหมือนเดิม; refresh token ที่ Google
     ไม่รับแล้ว → Sign In Required
-  - [ ] send-as aliases
+  - [x] send-as aliases: อ่านจาก settings ของ Gmail พร้อม label ทุกครั้งที่ list (ชื่อ, Reply-To, ของคนเอง หรือ mailbox ที่ส่งในนาม;
+    ที่ยังรอ verify ไม่นับ) แทน aliases ของ account; Settings แสดงแบบอ่านอย่างเดียวพร้อมบอกให้เพิ่มหรือ verify ที่ Gmail; ก่อน
+    ส่งจาก address อื่นที่ไม่ใช่ของ account เองถามรายการอีกครั้ง — address ที่หายไปหรือรอ verify → ไม่ส่ง พร้อมบอกเหตุผล (Gmail
+    จะส่งในนาม address หลักแทนเงียบ ๆ), ถาม Gmail ไม่ได้ → ลองใหม่ภายหลัง — เหมือนเดิม; ต่างจากเดิม: Swift อ่านวันละครั้งแยกจาก
+    sync, ที่นี่มากับ list ของ sync (request เล็กเดียว) จึงตามทันที่เปลี่ยนใน Gmail เร็วกว่าและไม่มีตัวจับเวลาแยก
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)
 - [x] Load Older: อ่านครั้งแรกได้แค่เมลใหม่สุด (IMAP 200, demo 12) ที่เก่ากว่ามาทีละ batch (IMAP 50) เมื่อ list เลื่อนใกล้ท้าย
   (ล่วงหน้า 25 แถว) หรือ list ว่าง; แถวท้ายแสดง spinner ระหว่างอ่าน, ล้ม → เหตุผล + Try Again (จบการหยุดพักก่อนแบบ Get Mail),

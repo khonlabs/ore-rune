@@ -1,7 +1,7 @@
 //! (Tests only.) Gmail in memory, behind [`Http`]: what Gmail sessions and transports are tried
 //! against, with Google's token server beside it. It keeps labels, messages (each its source, the
-//! labels it carries, its conversation and when it came), the history of what changed, and drafts,
-//! and answers the API's requests, and batches of them, as Gmail does, as far as Ore asks
+//! labels it carries, its conversation and when it came), the history of what changed, drafts and
+//! the addresses the account sends as, and answers the API's requests, and batches of them, as Gmail does, as far as Ore asks
 //! ([`routes`]). What tests do to it stands for mail arriving and other devices.
 
 mod finding;
@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE;
-use ore_core::{RemoteRef, Secret, ServerError, Timestamp};
+use ore_core::{Address, OutgoingMessage, RemoteRef, Secret, ServerError, Stamp, Timestamp};
+use ore_mime::builder::{self, Built, Purpose};
 use ore_mime::message::ParsedMessage;
 use ore_mime::part::{self, Part};
 use ore_net::{FetchError, Http, Request, Response};
@@ -50,6 +51,8 @@ struct State {
     messages: BTreeMap<String, Kept>,
     /// Each draft's id, with its message's.
     drafts: BTreeMap<String, String>,
+    /// The addresses the account sends as, as Gmail lists them.
+    send_as: Value,
     history: Vec<Record>,
     history_id: u64,
     /// History up to here is gone: a read from before it is answered 404.
@@ -58,11 +61,33 @@ struct State {
     next: u64,
     /// Every request to Gmail itself, batches whole.
     asked: Vec<Request>,
-    /// What every request to Gmail meets instead of its answer, when set: a refusal, or a
-    /// connection that fails.
-    failure: Option<Result<Response, FetchError>>,
+    /// What requests to Gmail meet instead of their answers, when set.
+    failure: Option<Failure>,
     /// How many access tokens the token server has handed out.
     trades: u32,
+}
+
+/// What requests to Gmail meet instead of their answers: a refusal, or a connection that fails.
+struct Failure {
+    meets: Meets,
+    answer: Result<Response, FetchError>,
+}
+
+/// Which requests a failure meets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Meets {
+    Every,
+    /// Only those uploading a whole message.
+    Uploads,
+}
+
+impl Failure {
+    fn meets(&self, request: &Request) -> bool {
+        match self.meets {
+            Meets::Every => true,
+            Meets::Uploads => request.url.contains("/upload/"),
+        }
+    }
 }
 
 /// A message as Gmail keeps it.
@@ -101,6 +126,7 @@ impl Gmail {
             labels,
             messages: BTreeMap::new(),
             drafts: BTreeMap::new(),
+            send_as: json!([{ "sendAsEmail": "me@gmail.com", "displayName": "", "isPrimary": true }]),
             history: Vec::new(),
             history_id: 100,
             forgotten: 0,
@@ -123,6 +149,12 @@ impl Gmail {
         let mut state = self.lock();
         let thread = state.thread_answered(source);
         state.add(source.to_vec(), labels.iter().map(|label| (*label).to_owned()).collect(), received, thread)
+    }
+
+    /// The addresses the account sends as from now on, as Gmail lists them: `send_as`, a JSON
+    /// array. Gmail's own list holds the account's address, `me@gmail.com`.
+    pub fn send_as(&self, send_as: Value) {
+        self.lock().send_as = send_as;
     }
 
     /// Puts `add` on message `id` and takes `remove` off it, as another device does.
@@ -178,12 +210,18 @@ impl Gmail {
     /// Answers every request with `status` and `json` from now on, until [`heal`](Self::heal).
     pub fn fail_with(&self, status: u16, json: &str) {
         let refusal = Response { status, content_type: Some(JSON.to_owned()), body: json.as_bytes().to_vec() };
-        self.lock().failure = Some(Ok(refusal));
+        self.lock().failure = Some(Failure { meets: Meets::Every, answer: Ok(refusal) });
     }
 
     /// Fails every request with `error` from now on, until [`heal`](Self::heal).
     pub fn cut_off(&self, error: FetchError) {
-        self.lock().failure = Some(Err(error));
+        self.lock().failure = Some(Failure { meets: Meets::Every, answer: Err(error) });
+    }
+
+    /// Fails each upload of a whole message with `error` from now on, until [`heal`](Self::heal),
+    /// answering the rest as it should.
+    pub fn cut_off_uploads(&self, error: FetchError) {
+        self.lock().failure = Some(Failure { meets: Meets::Uploads, answer: Err(error) });
     }
 
     /// Answers every request as it should again.
@@ -306,8 +344,8 @@ impl Http for Gmail {
             return Ok(Response { status: 200, content_type: Some(JSON.to_owned()), body: tokens.into_bytes() });
         }
         state.asked.push(request.clone());
-        if let Some(failure) = &state.failure {
-            return failure.clone();
+        if let Some(failure) = state.failure.as_ref().filter(|failure| failure.meets(request)) {
+            return failure.answer.clone();
         }
         let signed_in =
             request.headers.iter().any(|(name, value)| *name == "Authorization" && value.starts_with("Bearer token-"));
@@ -335,7 +373,21 @@ pub(crate) fn account(gmail: &Arc<Gmail>) -> GmailAccount {
     }
     let clock: Clock = Arc::new(|| Timestamp::from_second(1_800_000_000).unwrap());
     let tokens = AccessTokens::new(client("ore".to_owned(), None), gmail.clone(), Kept, clock);
-    GmailAccount::new(gmail.clone(), Arc::new(tokens))
+    GmailAccount::new(gmail.clone(), Arc::new(tokens), "me@gmail.com".to_owned())
+}
+
+/// A message the account sends from `from` to Ploy, blind copied to Anan, as built to go.
+pub(crate) fn note(from: &str) -> Built {
+    let message = OutgoingMessage {
+        from: Address::new("Me", from),
+        to: vec![Address::new("Ploy", "ploy@example.com")],
+        bcc: vec![Address::new("Anan", "anan@example.org")],
+        subject: "Lunch".to_owned(),
+        text: "Noon at the usual place?".to_owned(),
+        ..OutgoingMessage::default()
+    };
+    let date = Timestamp::from_second(1_796_428_800).unwrap();
+    builder::build(&message, Purpose::Transmission, Stamp { date, unique: 1 })
 }
 
 /// A message from `from` to the account, with `subject` and the Message-ID `message_id`, as RFC 5322

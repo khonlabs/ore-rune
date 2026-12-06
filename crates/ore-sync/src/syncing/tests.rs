@@ -5,13 +5,13 @@ use ore_core::request::HOLD;
 use ore_core::sync::{FULL_PASS_EVERY, Last, State};
 use ore_core::{
     Account, AccountId, Action, Change, Draft, DraftId, Flags, MailIntent, MailStore, MailboxRole, MessageId, Prefill,
-    Provider, RemoteMailbox, Scope, ServerError, Stage, SyncScope, Timestamp, fixture,
+    Provider, RemoteMailbox, Scope, SenderAlias, ServerError, Stage, SyncScope, Timestamp, fixture,
 };
 
 use super::{Older, Syncing, Turn};
 use crate::demo::DemoServer;
 use crate::demo::tests::{header, listing, name, reference, server};
-use crate::{Job, run};
+use crate::{Done, Job, Listing, run};
 
 const ACCOUNT: AccountId = AccountId(1);
 
@@ -80,6 +80,23 @@ fn the_first_full_pass_brings_the_servers_mailboxes_and_mail() {
     assert_eq!(syncing.state(), &State::Resting { next: at(0) + FULL_PASS_EVERY, last });
     assert_eq!(syncing.next_wake(&store), Some(at(0) + FULL_PASS_EVERY));
     assert_eq!(server.calls(), 3, "listed, then read in two batches");
+}
+
+#[test]
+fn the_senders_a_listing_brings_become_the_accounts_aliases_and_one_without_leaves_them() {
+    let mut store = store();
+    let mut syncing = Syncing::new(ACCOUNT, at(0));
+    syncing.wake(&mut store, at(0));
+    let senders = vec![SenderAlias::new("team@demo.example")];
+    let listed = Listing { mailboxes: listing(), scopes: vec![SyncScope::Account], senders: Some(senders.clone()) };
+    syncing.finished(&mut store, Done::Listed(Ok(listed)), at(0));
+    assert_eq!(store.account(ACCOUNT).unwrap().aliases, senders);
+
+    let mut syncing = Syncing::new(ACCOUNT, at(1));
+    syncing.wake(&mut store, at(1));
+    let listed = Listing { mailboxes: listing(), scopes: vec![SyncScope::Account], senders: None };
+    syncing.finished(&mut store, Done::Listed(Ok(listed)), at(1));
+    assert_eq!(store.account(ACCOUNT).unwrap().aliases, senders, "a server that doesn't say leaves them");
 }
 
 #[test]

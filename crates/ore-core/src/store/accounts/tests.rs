@@ -157,3 +157,19 @@ fn a_fresh_account_id_is_random_over_63_bits_and_never_one_an_account_here_has()
     let next = store.fresh_account_id(|| drawn.next().unwrap());
     assert_eq!(next, AccountId(0x1234_5678_9abc_def0 >> 1), "neither none nor an account's own");
 }
+
+#[test]
+fn the_senders_a_server_lists_replace_the_accounts_aliases_journaled_only_when_they_change() {
+    let mut store = store();
+    let listed = || vec![SenderAlias::new("nok@ore.example"), SenderAlias::new("team@ore.example")];
+
+    store.list_senders(WORK, listed()).unwrap();
+
+    assert_eq!(store.account(WORK).unwrap().aliases, [SenderAlias::new("team@ore.example")], "its own counts once");
+    assert_eq!(store.take_changes().accounts().count(), 1);
+    store.list_senders(WORK, listed()).unwrap();
+    assert!(store.take_changes().is_empty(), "the same list again changes nothing");
+    store.list_senders(WORK, Vec::new()).unwrap();
+    assert!(store.account(WORK).unwrap().aliases.is_empty(), "an address the server no longer lists is gone");
+    assert_eq!(store.list_senders(AccountId(99), listed()), Err(StoreError::UnknownAccount(AccountId(99))));
+}

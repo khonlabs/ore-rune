@@ -1,7 +1,9 @@
 //! The work an account's worker does for its syncing: one [`Job`] at a time through the account's
 //! session ([`run`]), what came of it handed back as [`Done`] for the store.
 
-use ore_core::{Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, ServerError, SyncScope, SyncState, Work};
+use ore_core::{
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, SenderAlias, ServerError, SyncScope, SyncState, Work,
+};
 use ore_mime::builder::{Purpose, build};
 
 use crate::Session;
@@ -9,7 +11,8 @@ use crate::Session;
 /// One job for an account's worker, with what it needs from the store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
-    /// List the mailboxes, and the scopes the server is read by.
+    /// List the mailboxes, the scopes the server is read by, and the addresses it lets the account
+    /// send from.
     List,
     /// Hand these calls over, then upload these drafts, as the store claimed them.
     Perform { calls: Vec<Call>, saves: Vec<DraftSave> },
@@ -28,11 +31,14 @@ pub enum Done {
     Synced(Result<ChangeSet, ServerError>),
 }
 
-/// The account's mailboxes as the server lists them, and the scopes it is read by.
+/// The account's mailboxes as the server lists them, the scopes it is read by, and the addresses
+/// besides its own it lets the account send from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listing {
     pub mailboxes: Vec<RemoteMailbox>,
     pub scopes: Vec<SyncScope>,
+    /// None when the server doesn't say, or wouldn't this time: the account's stay as they are.
+    pub senders: Option<Vec<SenderAlias>>,
 }
 
 /// How the server answered the calls and the drafts handed over.
@@ -111,13 +117,23 @@ impl Job {
 /// Does `job` through `session`.
 pub fn run(session: &mut dyn Session, job: Job) -> Done {
     match job {
-        Job::List => {
-            Done::Listed(session.mailboxes().map(|mailboxes| Listing { scopes: session.scopes(&mailboxes), mailboxes }))
-        }
+        Job::List => Done::Listed(list(session)),
         Job::Perform { calls, saves } => Done::Performed(perform(session, calls, saves)),
         Job::Sync { scope, state } => Done::Synced(session.sync(&scope, &state)),
         Job::Older { scope, state } => Done::Synced(session.older(&scope, &state)),
     }
+}
+
+/// The account's mailboxes, scopes and senders. A server that won't list the senders, but goes on
+/// serving, leaves the account's as they are rather than failing the listing.
+fn list(session: &mut dyn Session) -> Result<Listing, ServerError> {
+    let mailboxes = session.mailboxes()?;
+    let senders = match session.senders() {
+        Ok(senders) => senders,
+        Err(error) if error.stops_all() => return Err(error),
+        Err(_) => None,
+    };
+    Ok(Listing { scopes: session.scopes(&mailboxes), mailboxes, senders })
 }
 
 /// Hands `calls` over in turn, then uploads `saves`, until one meets a failure that stops

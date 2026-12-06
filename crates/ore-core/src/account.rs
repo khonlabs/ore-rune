@@ -42,6 +42,12 @@ impl Provider {
     pub fn keeps_sent(&self) -> bool {
         self.servers().is_none()
     }
+
+    /// Whether the account's server lists the other addresses it sends from, as Gmail does: they
+    /// are read from it ([`Account::listed_aliases`]), and the person adds them there, not in Ore.
+    pub fn lists_senders(&self) -> bool {
+        matches!(self, Self::Gmail)
+    }
 }
 
 /// How an account files mail.
@@ -200,6 +206,22 @@ impl Account {
             aliases.push(kept.cloned().unwrap_or_else(|| SenderAlias::new(email)));
         }
         Ok(aliases)
+    }
+
+    /// `listed`, the other addresses the account's server lists it as sending from, as its aliases:
+    /// its own address, and one listed twice, count once; one no server could take mail for, not
+    /// at all.
+    pub fn listed_aliases(&self, listed: Vec<SenderAlias>) -> Vec<SenderAlias> {
+        let mut aliases: Vec<SenderAlias> = Vec::with_capacity(listed.len());
+        for mut alias in listed {
+            alias.email = alias.email.trim().to_owned();
+            let counted =
+                same_email(&alias.email, &self.email) || aliases.iter().any(|a| same_email(&a.email, &alias.email));
+            if !counted && names_a_mailbox(&alias.email) {
+                aliases.push(alias);
+            }
+        }
+        aliases
     }
 
     fn alias_address(&self, alias: &SenderAlias) -> Address {

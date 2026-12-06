@@ -8,8 +8,7 @@ use ore_mime::builder::{self, Purpose};
 use ore_net::{FetchError, Method};
 
 use super::*;
-use crate::demo::tests::note;
-use crate::gmail::testing::{self, Gmail, message};
+use crate::gmail::testing::{self, Gmail, message, note};
 use crate::{Session, Transport};
 
 fn ids(labels: &[&str]) -> Vec<RemoteMailboxId> {
@@ -209,7 +208,7 @@ fn a_reply_drafted_or_sent_joins_the_conversation_it_answers() {
 fn mail_sent_names_its_bcc_recipients_and_gmail_keeps_it_in_sent() {
     let gmail = Gmail::new();
     let mut transport = testing::account(&gmail).transport();
-    let message = note(Address::new("Anan", "anan@example.org"));
+    let message = note("me@gmail.com");
     transport.send(&message).unwrap();
     let [sent] = gmail.ids().try_into().unwrap();
     assert_eq!(gmail.labels_of(&sent).unwrap(), ["SENT"]);
@@ -225,9 +224,9 @@ fn mail_sent_names_its_bcc_recipients_and_gmail_keeps_it_in_sent() {
 fn a_message_whose_answer_never_came_may_have_gone() {
     let gmail = Gmail::new();
     let mut transport = testing::account(&gmail).transport();
-    let message = note(Address::new("Anan", "anan@example.org"));
+    let message = note("me@gmail.com");
 
-    gmail.cut_off(FetchError::Unanswered("connection reset".to_owned()));
+    gmail.cut_off_uploads(FetchError::Unanswered("connection reset".to_owned()));
     assert!(matches!(transport.send(&message), Err(SendError::Uncertain(_))));
     gmail.cut_off(FetchError::Unreachable("no route to host".to_owned()));
     assert!(matches!(transport.send(&message), Err(SendError::TurnedBack(ServerError::Unavailable(_)))));

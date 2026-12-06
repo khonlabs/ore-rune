@@ -4,7 +4,9 @@
 
 use std::collections::HashMap;
 
-use crate::{Account, AccountEdit, AccountId, MailStore, Mailbox, MailboxId, MessageId, OutboxId, StoreError};
+use crate::{
+    Account, AccountEdit, AccountId, MailStore, Mailbox, MailboxId, MessageId, OutboxId, SenderAlias, StoreError,
+};
 
 /// What an account holds here alone, not on its server: lost if it is removed now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -75,6 +77,13 @@ impl MailStore {
             self.revision += 1;
         }
         Ok(())
+    }
+
+    /// The other addresses `account`'s server lists it as sending from, in place of the aliases it
+    /// had ([`Account::listed_aliases`]).
+    pub fn list_senders(&mut self, account: AccountId, listed: Vec<SenderAlias>) -> Result<(), StoreError> {
+        let aliases = self.account(account).ok_or(StoreError::UnknownAccount(account))?.listed_aliases(listed);
+        self.edit_account(account, AccountEdit::Aliases(aliases))
     }
 
     /// Puts account `id` at `position` among the accounts, from the top of the sidebar; a

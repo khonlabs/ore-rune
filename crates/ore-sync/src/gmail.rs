@@ -4,8 +4,8 @@
 //! The account is read whole, as one scope: Gmail numbers every change it keeps a history of, and
 //! the cursor holds how far Ore has read it ([`reading`]). Each label is a mailbox, and a message is
 //! in each it carries ([`labels`]); a change puts labels on and takes them off ([`changing`]).
-//! Gmail keeps drafts and sends mail itself, filing what it sends in Sent. A search is Gmail's own
-//! ([`searching`]). Every request carries the account's access token ([`api`]), and those for
+//! Gmail keeps drafts and sends mail itself, filing what it sends in Sent, from the addresses it
+//! lets the account send as ([`senders`]). A search is Gmail's own ([`searching`]). Every request carries the account's access token ([`api`]), and those for
 //! many messages go in batches ([`batch`]). Gmail says what changes only through Google's
 //! messaging service, which a desktop app has no way to hear: the account's watch asks Gmail how
 //! far its history has come instead, every so often ([`watching`]).
@@ -17,6 +17,7 @@ mod labels;
 mod messages;
 mod reading;
 mod searching;
+mod senders;
 #[cfg(test)]
 pub(crate) mod testing;
 mod watching;
@@ -24,8 +25,8 @@ mod watching;
 use std::sync::Arc;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, ServerError,
-    ServerSearch, SyncScope, SyncState,
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SenderAlias,
+    ServerError, ServerSearch, SyncScope, SyncState, same_email,
 };
 use ore_mime::builder::Built;
 use ore_net::Http;
@@ -62,17 +63,20 @@ pub fn client(id: String, secret: Option<String>) -> Client {
 }
 
 /// An account kept on Gmail: what its sessions, transport and watch ask Gmail's API through,
-/// carrying one access token between them, and how far its history has been heard of.
+/// carrying one access token between them, how far its history has been heard of, and the
+/// account's own address.
 #[derive(Clone)]
 pub struct GmailAccount {
     api: Api,
     heard: Heard,
+    address: String,
 }
 
 impl GmailAccount {
-    /// The account whose requests go through `http` with the access tokens `tokens` hands out.
-    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>) -> Self {
-        Self { api: Api::new(http, tokens), heard: Heard::default() }
+    /// The account at `address`, whose requests go through `http` with the access tokens
+    /// `tokens` hands out.
+    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>, address: String) -> Self {
+        Self { api: Api::new(http, tokens), heard: Heard::default(), address }
     }
 
     /// A session with the account. Making one does no work: it asks Gmail with its first call.
@@ -82,7 +86,7 @@ impl GmailAccount {
 
     /// What sends the account's mail.
     pub fn transport(&self) -> GmailTransport {
-        GmailTransport { api: self.api.clone() }
+        GmailTransport { api: self.api.clone(), address: self.address.clone() }
     }
 
     /// A watch of the account, which tells of what changed since its sessions last read it.
@@ -136,6 +140,10 @@ impl Session for GmailSession {
         vec![SyncScope::Account]
     }
 
+    fn senders(&mut self) -> Result<Option<Vec<SenderAlias>>, ServerError> {
+        senders::aliases(&self.api).map(Some)
+    }
+
     fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
         whole(scope)?;
         let places = self.places()?;
@@ -181,10 +189,17 @@ impl Session for GmailSession {
 /// What sends a Gmail account's mail: Gmail itself, which keeps what it sends in Sent.
 pub struct GmailTransport {
     api: Api,
+    /// The account's own address, which Gmail always sends from.
+    address: String,
 }
 
 impl Transport for GmailTransport {
     fn send(&mut self, message: &Built) -> Result<(), SendError> {
+        // Asked before anything goes, so that a failure turns the message back whole.
+        let from = &message.envelope.from;
+        if !same_email(from, &self.address) {
+            senders::confirm(&self.api, from).map_err(SendError::TurnedBack)?;
+        }
         changing::send(&self.api, message)
     }
 

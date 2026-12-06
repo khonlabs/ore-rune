@@ -3,8 +3,8 @@
 //! store's terms: the server's names for its mailboxes and messages, and change sets.
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, SearchHits, SearchPage, ServerError, ServerSearch, SyncScope,
-    SyncState,
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, SearchHits, SearchPage, SenderAlias, ServerError,
+    ServerSearch, SyncScope, SyncState,
 };
 
 /// A connection to one account's server, which the account's worker holds. Each call blocks until
@@ -19,6 +19,13 @@ pub trait Session: Send {
     /// The scopes the server is read by, given its `mailboxes`, the one most wanted first: the
     /// whole account at once, or each mailbox apart, the Inbox first.
     fn scopes(&self, mailboxes: &[RemoteMailbox]) -> Vec<SyncScope>;
+
+    /// The addresses besides its own the server lets the account send from, as it lists them now
+    /// ([`Provider::lists_senders`](ore_core::Provider::lists_senders)). None from a server that
+    /// doesn't say: the person writes them.
+    fn senders(&mut self) -> Result<Option<Vec<SenderAlias>>, ServerError> {
+        Ok(None)
+    }
 
     /// What changed in `scope` since `state` says Ore read it, as one change set the store applies
     /// whole: its cursor goes past what it holds and no further, and it says whether the server has

@@ -89,6 +89,7 @@ fn mailbox(state: &mut State, method: Method, path: &str, query: &Query, body: &
         (Method::Get, ["profile"]) => {
             ok(json!({ "emailAddress": "me@gmail.com", "historyId": state.history_id.to_string() }))
         }
+        (Method::Get, ["settings", "sendAs"]) => ok(json!({ "sendAs": state.send_as })),
         (Method::Get, ["labels"]) => {
             let labels: Vec<Value> =
                 state.labels.iter().map(|(id, name, kind)| json!({ "id": id, "name": name, "type": kind })).collect();

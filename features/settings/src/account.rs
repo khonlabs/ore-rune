@@ -1,8 +1,9 @@
 //! An account's own page: what Ore calls it and the name its mail goes out under, the other
 //! addresses it sends from, its signature, giving it a new password where Ore keeps one, and
-//! removing it. What the person writes is kept as they
-//! write it, but for addresses that aren't any: nothing of those is kept until they are fixed, and
-//! the page says so once the person leaves the field.
+//! removing it. What the person writes is kept as they write it, but for addresses that aren't
+//! any: nothing of those is kept until they are fixed, and the page says so once the person leaves
+//! the field. An account whose server lists the other addresses it sends from shows them as the
+//! server lists them, for the person to change there.
 
 use ore_core::{Account, AccountEdit, AccountId, PendingWork};
 use ore_ui::{icons, space, widgets};
@@ -112,7 +113,7 @@ pub(crate) fn view<H: SettingsHost>(account: &Account, editor: &Editor, k: &Kit)
                 setting(k, Field::Sender.name(), "The name recipients see on mail you send.", sender),
             ],
         ))
-        .child(section(k, "Send As", vec![aliases::<H>(editor, k)]))
+        .child(section(k, "Send As", vec![send_as::<H>(account, editor, k)]))
         .child(section(k, "Signature", vec![signature::<H>(editor, k)]))
         .child(section(k, "Account", account_rows::<H>(account, k)))
 }
@@ -210,6 +211,25 @@ fn input<H: SettingsHost>(editor: &Editor, field: Field, placeholder: &str, k: &
         .on_change(move |host: &mut H, _: &mut Tx| typed(host, field))
         .build(k)
         .key(field.key())
+}
+
+/// The other addresses the account sends from: as its server lists them, or as the person writes
+/// them.
+fn send_as<H: SettingsHost>(account: &Account, editor: &Editor, k: &Kit) -> El {
+    if account.provider.lists_senders() { listed_aliases(account, k) } else { aliases::<H>(editor, k) }
+}
+
+/// Also Send As, as the account's server lists it.
+fn listed_aliases(account: &Account, k: &Kit) -> El {
+    let shown = |address: &str| text(address.to_owned()).font(k.ty.ui).color(k.c.text_muted).truncate();
+    let addresses = if account.aliases.is_empty() {
+        col().child(shown("None"))
+    } else {
+        col().children(account.aliases.iter().map(|alias| shown(&alias.email)))
+    };
+    let detail = format!("Read from your {} settings. Add or verify addresses there.", account.provider.name());
+    let addresses = addresses.items_end().max_w(FIELD_WIDTH).key("settings-account-listed-aliases");
+    setting(k, Field::Aliases.name(), &detail, addresses)
 }
 
 /// Also Send As, which says what names no address once the person leaves it.
