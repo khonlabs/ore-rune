@@ -275,7 +275,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - เก็บแถวที่ store คำนวณมากับคำขอ (`Call::rows`) แทนเขียนกฎของแต่ละคำขอซ้ำ (ของเดิมทำ insert/update/move/respond ใหม่
     เองทั้งหมด): demo ทำต่างจาก store ไม่ได้ ตรวจแค่ว่าสิ่งที่คำขอชี้ยังอยู่ (ไม่อยู่ = `Gone` แบบ Google)
   - ลบ series แล้ว instance ที่แก้แยกหายไปด้วย และ token ที่ไม่เคยให้ก็หมดอายุ (ของเดิมรับทุก token)
-- [ ] Sync ของปฏิทิน: ต่อกับ app (+ เนื้อหา demo)
+- [x] Sync ของปฏิทิน: ต่อกับ app (ปฏิทินบน disk ข้างเมล, worker ต่อ account แยกจากเมล, Get Mail / ตื่นจาก sleep, notice ของ `Setback`)
+- [ ] Sync ของปฏิทิน: scope ของ Google Calendar + เนื้อหา demo
 - [ ] Views: day, week, month, year, schedule, mini month, search
 - [ ] Event editor, details, RSVP, find a time, alerts, undo
 - [ ] Invitation card ในเมล

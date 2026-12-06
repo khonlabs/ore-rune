@@ -1,0 +1,350 @@
+//! Keeping each account's calendars in step with its calendar service, beside its mail: a Google
+//! account's through Google Calendar, a demo account's with a service in Ore's memory. Each such
+//! account has a calendar worker of its own, apart from its mail's, which holds its calendar session
+//! and does one job at a time ([`calendar::run`]). The account's calendar syncing
+//! ([`calendar::Syncing`]) runs here, on the window's thread, between that worker and the
+//! [`CalendarStore`], and its timers share the mail's wake.
+//!
+//! An account gone takes its calendars with it, from the store too. A change its service didn't take
+//! is told to the person ([`told`]). A worker that stops on its own has met a problem of Ore's: the
+//! person is told, and Get Mail starts another.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
+
+use ore_calendar::request::Work;
+use ore_calendar::sync::{Event, State};
+use ore_calendar::{CalendarStore, Setback};
+use ore_core::{AccountId, MailStore, ServerError, Timestamp};
+use ore_sync::CalendarSession;
+use ore_sync::calendar::{self, Done, Job, Syncing};
+use ore_ui::format;
+
+use super::{Servers, Stopped, Syncs, title};
+use crate::App;
+use crate::app::serving::serve;
+use crate::app::wake::Wake;
+
+/// Each account's calendar syncing, and the workers doing its jobs.
+#[derive(Default)]
+pub(super) struct CalendarSyncs {
+    /// The accounts whose calendars are kept up to date, each with its worker.
+    lines: BTreeMap<AccountId, Line>,
+    /// The accounts whose calendar services Ore doesn't reach, kept here alone.
+    unreached: BTreeSet<AccountId>,
+    /// The accounts whose calendar workers stopped or couldn't start, kept here alone until Get Mail.
+    stopped: BTreeSet<AccountId>,
+}
+
+/// What moving the accounts' calendar syncing on came to.
+#[derive(Debug, Default)]
+pub(super) struct Polled {
+    /// Whether the calendars changed, or where an account's stand.
+    pub(super) changed: bool,
+    /// What to tell the person, each a sentence or two.
+    pub(super) problems: Vec<String>,
+}
+
+impl CalendarSyncs {
+    /// Whether Get Mail would ask any calendar service anything.
+    pub(super) fn can_refresh(&self) -> bool {
+        !self.lines.is_empty() || !self.stopped.is_empty()
+    }
+
+    /// Whether no account's calendar worker is at a job.
+    pub(super) fn is_idle(&self) -> bool {
+        self.lines.values().all(|line| !matches!(line.syncing.state(), State::Working(_)))
+    }
+
+    /// When an account's calendars next have something to do on their own.
+    pub(super) fn next_wake(&self, store: &CalendarStore) -> Option<Timestamp> {
+        self.lines.values().filter_map(|line| line.syncing.next_wake(store)).min()
+    }
+
+    /// Follows the accounts in `mail`, reaching their calendar services through `servers`, then
+    /// takes in what their workers finished and starts what came due by `now`.
+    pub(super) fn poll(
+        &mut self,
+        servers: &mut dyn Servers,
+        mail: &MailStore,
+        store: &mut CalendarStore,
+        now: Timestamp,
+        wake: &Wake,
+    ) -> Polled {
+        let mut polled = Polled::default();
+        self.follow(servers, mail, store, now, wake, &mut polled.problems);
+        let mut stopped = Vec::new();
+        for (&account, line) in &mut self.lines {
+            let mut setbacks = Vec::new();
+            match line.poll(store, now, &mut setbacks) {
+                Ok(moved) => polled.changed |= moved,
+                Err(Stopped) => stopped.push(account),
+            }
+            polled.problems.extend(told(title(mail, account), &setbacks));
+        }
+        polled.changed |= !stopped.is_empty();
+        polled.problems.extend(self.stop(mail, stopped));
+        polled
+    }
+
+    /// Keeps the calendars of each account in `mail` up to date that aren't already, from `now`,
+    /// when Ore reaches its calendar service; an account gone stops being, its worker ending once it
+    /// is done with its job, and its calendars leave `store`. Says in `problems` what couldn't start.
+    fn follow(
+        &mut self,
+        servers: &mut dyn Servers,
+        mail: &MailStore,
+        store: &mut CalendarStore,
+        now: Timestamp,
+        wake: &Wake,
+        problems: &mut Vec<String>,
+    ) {
+        let kept = |account: &AccountId| mail.account(*account).is_some();
+        self.lines.retain(|account, _| kept(account));
+        self.unreached.retain(kept);
+        self.stopped.retain(kept);
+        for gone in store.accounts().into_iter().filter(|account| !kept(account)) {
+            store.remove_account(gone);
+        }
+        for account in mail.accounts() {
+            let id = account.id;
+            if self.lines.contains_key(&id) || self.unreached.contains(&id) || self.stopped.contains(&id) {
+                continue;
+            }
+            let Some(session) = servers.calendar(account) else {
+                self.unreached.insert(id);
+                continue;
+            };
+            match Line::start(id, session, now, wake) {
+                Ok(line) => {
+                    self.lines.insert(id, line);
+                }
+                Err(err) => {
+                    self.stopped.insert(id);
+                    let title = account.title();
+                    problems.push(format!(
+                        "Ore couldn’t start keeping {title}’s calendars up to date: {err}. Get Mail tries again."
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Get Mail: asks every account's calendar service what changed, now. Accounts whose workers
+    /// stopped start again from the next poll.
+    pub(super) fn refresh(&mut self, mail: &MailStore, store: &mut CalendarStore, now: Timestamp) -> Vec<String> {
+        self.stopped.clear();
+        self.tell_all(mail, store, &Event::Refresh, now)
+    }
+
+    /// Asks `account`'s calendar service what changed, now: the person gave the account
+    /// credentials.
+    fn refresh_account(
+        &mut self,
+        mail: &MailStore,
+        store: &mut CalendarStore,
+        account: AccountId,
+        now: Timestamp,
+    ) -> Vec<String> {
+        let Some(line) = self.lines.get_mut(&account) else { return Vec::new() };
+        match line.handle(store, Event::Refresh, now) {
+            Ok(()) => Vec::new(),
+            Err(Stopped) => self.stop(mail, vec![account]),
+        }
+    }
+
+    /// Moves every account's calendar syncing on by `event` at `now`.
+    pub(super) fn tell_all(
+        &mut self,
+        mail: &MailStore,
+        store: &mut CalendarStore,
+        event: &Event,
+        now: Timestamp,
+    ) -> Vec<String> {
+        let mut stopped = Vec::new();
+        for (&account, line) in &mut self.lines {
+            if line.handle(store, event.clone(), now).is_err() {
+                stopped.push(account);
+            }
+        }
+        self.stop(mail, stopped)
+    }
+
+    /// Keeps `accounts`, whose calendar workers stopped, here alone until Get Mail: what to tell the
+    /// person.
+    fn stop(&mut self, mail: &MailStore, accounts: Vec<AccountId>) -> Vec<String> {
+        let mut problems = Vec::with_capacity(accounts.len());
+        for account in accounts {
+            self.lines.remove(&account);
+            self.stopped.insert(account);
+            let title = title(mail, account);
+            problems.push(format!(
+                "Ore stopped keeping {title}’s calendars up to date after a problem of its own. Get Mail tries again."
+            ));
+        }
+        problems
+    }
+}
+
+/// One account's calendars kept up to date: their syncing, and the worker doing its jobs.
+struct Line {
+    syncing: Syncing,
+    /// Where its jobs go to the worker.
+    jobs: Sender<Job>,
+    /// What came of them.
+    done: Receiver<Done>,
+}
+
+impl Line {
+    /// `account`'s calendars kept up to date from `now` through `session`, held by a worker of its
+    /// own, which wakes the window through `wake` each time it is done with a job, and as it ends.
+    fn start(account: AccountId, session: Box<dyn CalendarSession>, now: Timestamp, wake: &Wake) -> io::Result<Self> {
+        #[expect(clippy::redundant_closure, reason = "a boxed session's lifetime doesn't coerce in a bound")]
+        let (jobs, done) = serve("ore-calendar", session, wake, |session, job| calendar::run(session, job))?;
+        Ok(Self { syncing: Syncing::new(account, now), jobs, done })
+    }
+
+    /// Takes in what the worker finished, gathering the changes that didn't go through in
+    /// `setbacks`, then what came due by `now`, handing the worker its next job. Whether the
+    /// syncing moved.
+    fn poll(
+        &mut self,
+        store: &mut CalendarStore,
+        now: Timestamp,
+        setbacks: &mut Vec<Setback>,
+    ) -> Result<bool, Stopped> {
+        let mut moved = false;
+        loop {
+            let done = match self.done.try_recv() {
+                Ok(done) => done,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return Err(Stopped),
+            };
+            moved = true;
+            let turn = self.syncing.finished(store, done, now);
+            setbacks.extend(turn.setbacks);
+            self.hand_over(store, turn.job, now)?;
+        }
+        let job = self.syncing.wake(store, now);
+        moved |= job.is_some();
+        self.hand_over(store, job, now)?;
+        Ok(moved)
+    }
+
+    /// Moves the syncing on by `event` at `now`, handing the worker the job it starts.
+    fn handle(&mut self, store: &mut CalendarStore, event: Event, now: Timestamp) -> Result<(), Stopped> {
+        let job = self.syncing.handle(store, event, now);
+        self.hand_over(store, job, now)
+    }
+
+    /// Hands `job` to the worker. When the worker has stopped, the job fails at once instead, so the
+    /// calls it hands over are asked again later.
+    fn hand_over(&mut self, store: &mut CalendarStore, job: Option<Job>, now: Timestamp) -> Result<(), Stopped> {
+        let Some(job) = job else { return Ok(()) };
+        let Err(SendError(job)) = self.jobs.send(job) else { return Ok(()) };
+        let why = ServerError::Unavailable("Ore’s calendar worker for this account stopped.".to_owned());
+        self.syncing.finished(store, job.failed(why), now);
+        Err(Stopped)
+    }
+}
+
+/// What to tell the person of the changes to `account`'s calendars that didn't go through, each
+/// kind of setback in a sentence or two: none when every change did.
+fn told(account: &str, setbacks: &[Setback]) -> Vec<String> {
+    let mut told = Vec::new();
+    let elsewhere = setbacks.iter().filter(|setback| matches!(setback, Setback::DeletedElsewhere)).count();
+    match elsewhere {
+        0 => {}
+        1 => told.push(format!("An event you changed in {account} was deleted elsewhere, so your change is let go.")),
+        count => told.push(format!(
+            "{count} events you changed in {account} were deleted elsewhere, so your changes are let go."
+        )),
+    }
+    let unsaved: Vec<&str> = setbacks
+        .iter()
+        .filter_map(|setback| match setback {
+            Setback::NotSaved { reason, .. } => Some(reason.as_str()),
+            _ => None,
+        })
+        .collect();
+    if let Some(why) = unsaved.first() {
+        told.push(match unsaved.len() {
+            1 => format!("{account} didn’t save your change to an event, so it’s kept here to try again. {why}"),
+            count => format!(
+                "{account} didn’t save {count} of your changes to events, so they’re kept here to try again. {why}"
+            ),
+        });
+    }
+    let mut kinds = BTreeSet::new();
+    for setback in setbacks {
+        if let Setback::UnsupportedKind { kind, reason, .. } = setback
+            && kinds.insert(kind.as_str())
+        {
+            let kind = kind_name(kind);
+            told.push(format!("{account} can’t keep {kind} events, so Ore won’t offer them there again. {reason}"));
+        }
+    }
+    let refused: Vec<(&Work, &str)> = setbacks
+        .iter()
+        .filter_map(|setback| match setback {
+            Setback::Refused { work, reason } => Some((work.as_ref(), reason.as_str())),
+            _ => None,
+        })
+        .collect();
+    match refused.as_slice() {
+        [] => {}
+        [(work, why)] => told.push(format!("{account} {}. {why}", refusal(work))),
+        [(_, why), ..] => told
+            .push(format!("{account} refused {} of your changes to events, so they’re undone. {why}", refused.len())),
+    }
+    told
+}
+
+/// What `account` did, said after its name, when it refused `work`: what the change did is undone.
+fn refusal(work: &Work) -> &'static str {
+    match work {
+        Work::Delete { .. } => "refused to delete an event, so it’s back",
+        Work::Respond { .. } => "refused your answer to an invitation, so it’s as it was",
+        Work::Move { .. } => "refused to move an event, so it’s back where it was",
+        Work::Restore(_) => "refused to put back an event you deleted, so it stays deleted",
+        Work::ChangeCalendar { .. } => "refused your change to a calendar, so it’s as it was",
+        Work::Create(_) | Work::Update { .. } | Work::Split { .. } => "refused your change to an event, so it’s undone",
+    }
+}
+
+/// A kind of event, by the name its service gives it, in the words of a sentence.
+fn kind_name(name: &str) -> &str {
+    match name {
+        "outOfOffice" => "out-of-office",
+        "focusTime" => "focus time",
+        "workingLocation" => "working location",
+        "fromGmail" => "from Gmail",
+        other => other,
+    }
+}
+
+impl App {
+    /// Moves each account's calendar syncing on by the clock, `now`: takes in what its worker
+    /// finished and starts what came due. True when what the window shows changed.
+    pub(super) fn poll_calendars(&mut self, now: Timestamp) -> bool {
+        let Syncs { servers, calendars, wake, .. } = &mut self.syncs;
+        let polled = calendars.poll(servers.as_mut(), &self.store, &mut self.calendars, now, wake);
+        for problem in polled.problems {
+            self.tell(problem);
+        }
+        polled.changed
+    }
+
+    /// Asks `account`'s calendar service what changed, now: the person gave the account
+    /// credentials.
+    pub(crate) fn refresh_calendars(&mut self, account: AccountId) {
+        let problems = self.syncs.calendars.refresh_account(&self.store, &mut self.calendars, account, format::now());
+        for problem in problems {
+            self.tell(problem);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

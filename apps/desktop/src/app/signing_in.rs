@@ -343,6 +343,7 @@ impl App {
             }
             (Whose::Known(account), Ok(_)) => {
                 self.refresh_account(account);
+                self.refresh_calendars(account);
                 Ok(())
             }
             (_, Err(why)) => Err(why),

@@ -12,7 +12,7 @@ use ore_feature_accounts::Purpose;
 use ore_feature_settings::Page;
 use ore_feature_sidebar::status_key;
 use ore_keychain::{Error, Keychain, MemoryKeychain};
-use ore_sync::{Session, Transport, Watch};
+use ore_sync::{CalendarSession, Session, Transport, Watch};
 use rune::{Key, Mods, Runtime};
 
 use super::SignIn;
@@ -275,6 +275,10 @@ impl AccountServers for Guarded {
     }
 
     fn watch(&mut self, _: &Account) -> Option<Box<dyn Watch>> {
+        None
+    }
+
+    fn calendar(&mut self, _: &Account) -> Option<Box<dyn CalendarSession>> {
         None
     }
 }

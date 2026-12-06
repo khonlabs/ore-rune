@@ -4,6 +4,9 @@
 //! goes through the same server, which keeps it in Sent and delivers what the account sends itself.
 //! Like a real server's first page, its first read lists only the newest mail; the older mail comes
 //! as the person scrolls to it. The server forgets all that changed on it when Ore quits.
+//!
+//! Each demo account's calendars are kept beside its mail, by a calendar service of its own in Ore's
+//! memory ([`calendar`]).
 
 use jiff::SignedDuration;
 use ore_core::fixture::DAY0;
@@ -14,6 +17,10 @@ use ore_core::{
 use ore_mime::builder::{self, Purpose};
 use ore_mime::message::ParsedMessage;
 use ore_sync::demo::DemoServer;
+
+mod calendar;
+
+pub(crate) use calendar::calendar;
 
 /// The demo account `--demo` opens beside the fixture's two.
 pub(crate) const ACCOUNT: AccountId = AccountId(3);

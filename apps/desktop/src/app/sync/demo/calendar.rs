@@ -1,0 +1,74 @@
+//! The demo's calendar service: each demo account's calendars in Ore's memory, kept as a calendar
+//! service keeps them, so the whole calendar runs on them as on a Google account's. The account
+//! has its own calendar, its team's and the holidays it follows, in the service's colours. What
+//! changes on them is forgotten when Ore quits.
+
+use std::collections::BTreeMap;
+
+use ore_calendar::event::{Conference, Reminder, ReminderMethod};
+use ore_calendar::{AccessRole, Calendar, CalendarId, Palette, Swatch};
+use ore_core::Account;
+use ore_sync::demo::DemoCalendar;
+use ore_ui::format;
+
+/// The team calendar the demo account writes on, beside its own.
+const TEAM: &str = "team@group.calendar.demo.example";
+
+/// The holidays the demo account follows.
+const HOLIDAYS: &str = "th.holiday@group.v.calendar.demo.example";
+
+/// The calendar service of `owner`, a demo account, read by its clock.
+pub(crate) fn calendar(owner: &Account) -> DemoCalendar {
+    DemoCalendar::new(calendars(owner), format::now).with_palette(palette())
+}
+
+/// `owner`'s calendars as its service lists them: its own, its team's, and the holidays.
+fn calendars(owner: &Account) -> Vec<Calendar> {
+    let zone = format::zone().iana_name().map(str::to_owned);
+    let listed = |remote: &str, summary: &str, access, background: &str| Calendar {
+        zone: zone.clone(),
+        background: Some(background.to_owned()),
+        foreground: Some("#000000".to_owned()),
+        access,
+        ..Calendar::new(CalendarId::default(), owner.id, remote, summary)
+    };
+    let own = Calendar {
+        primary: true,
+        default_reminders: vec![Reminder { method: ReminderMethod::Popup, minutes: 10 }],
+        conference_types: vec![Conference::GOOGLE_MEET.to_owned()],
+        ..listed(&owner.email, &owner.email, AccessRole::Owner, "#9a9cff")
+    };
+    let team = Calendar {
+        conference_types: vec![Conference::GOOGLE_MEET.to_owned()],
+        ..listed(TEAM, "Team", AccessRole::Writer, "#42d692")
+    };
+    let holidays = Calendar {
+        zone: Some("Asia/Bangkok".to_owned()),
+        ..listed(HOLIDAYS, "Holidays in Thailand", AccessRole::Reader, "#ac725e")
+    };
+    vec![own, team, holidays]
+}
+
+/// The service's colours, as Google Calendar gives them.
+fn palette() -> Palette {
+    let swatches = |colours: &[(&str, &str)]| -> BTreeMap<String, Swatch> {
+        let swatch = |background: &str| Swatch { background: background.to_owned(), foreground: "#1d1d1d".to_owned() };
+        colours.iter().map(|(id, background)| ((*id).to_owned(), swatch(background))).collect()
+    };
+    Palette {
+        events: swatches(&[
+            ("1", "#a4bdfc"),
+            ("2", "#7ae7bf"),
+            ("3", "#dbadff"),
+            ("4", "#ff887c"),
+            ("5", "#fbd75b"),
+            ("6", "#ffb878"),
+            ("7", "#46d6db"),
+            ("8", "#e1e1e1"),
+            ("9", "#5484ed"),
+            ("10", "#51b749"),
+            ("11", "#dc2127"),
+        ]),
+        calendars: swatches(&[("1", "#ac725e"), ("7", "#42d692"), ("14", "#9fe1e7"), ("17", "#9a9cff")]),
+    }
+}

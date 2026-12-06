@@ -15,6 +15,9 @@
 //! Each account's mail is sent through its server's own transport ([`Servers::transport`]), handed
 //! out here so that no message is tried while its account waits for the person to sign in again.
 //!
+//! A Google or demo account's calendars are kept in step with its calendar service beside its mail,
+//! by a worker of their own ([`calendars`]).
+//!
 //! An iCloud or other IMAP account is reached over the network, signed in to with the password kept
 //! for it in the system's credential store, and a Gmail or Outlook account through Google's or
 //! Microsoft's API, with the refresh token kept for it there ([`Providers`]). A demo account keeps
@@ -29,17 +32,19 @@ use std::io;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 
+use ore_calendar::CalendarStore;
 use ore_core::sync::{Event, State, Status};
 use ore_core::{Account, AccountId, Call, DraftSave, MailStore, MessageId, Provider, ServerError, Timestamp, Work};
 use ore_keychain::Keychain;
 use ore_net::Http;
 use ore_oauth::{AccessTokens, Client};
-use ore_sync::demo::DemoServer;
+use ore_sync::demo::{DemoCalendar, DemoServer};
 use ore_sync::gmail::GmailAccount;
+use ore_sync::google_calendar::GoogleCalendarSession;
 use ore_sync::graph::GraphAccount;
 use ore_sync::imap::{ImapServer, ImapSession, ImapTransport, ImapWatch};
 use ore_sync::smtp::SmtpServer;
-use ore_sync::{Credentials, Done, Job, RefreshToken, Session, Syncing, Transport, Watch};
+use ore_sync::{CalendarSession, Credentials, Done, Job, RefreshToken, Session, Syncing, Transport, Watch};
 use ore_ui::format;
 use rune::{PowerEvent, Tx, WakeKey};
 
@@ -47,10 +52,12 @@ use super::outside::Clients;
 use super::serving::serve;
 use super::wake::Wake;
 use crate::App;
+use calendars::CalendarSyncs;
 use downloads::{Downloaded, Downloads, Wanted, worth_fetching};
 use searching::Searching;
 use watching::Watcher;
 
+mod calendars;
 pub(crate) mod demo;
 mod downloads;
 mod older;
@@ -79,16 +86,23 @@ pub(crate) trait Servers {
     /// A watch of `account`'s server. Making it does no work: it connects once it starts. None when
     /// Ore can't watch that kind of server.
     fn watch(&mut self, account: &Account) -> Option<Box<dyn Watch>>;
+
+    /// A session with `account`'s calendar service. Making it does no work: it connects once its
+    /// worker hands it a job. None when Ore doesn't keep that kind of account's calendars.
+    fn calendar(&mut self, account: &Account) -> Option<Box<dyn CalendarSession>>;
 }
 
 /// Each account's own server, by its provider: a demo account's in Ore's memory, an iCloud or other
 /// IMAP account's over the network, a Gmail or Outlook account's through Google's or Microsoft's
 /// API. A run that must leave the person's servers alone (the demo, the scenes, tests) reaches the
-/// demo's alone.
+/// demo's alone. Calendars are kept for Google and demo accounts.
 #[derive(Default)]
 pub(crate) struct Providers {
     /// The server each demo account keeps in step with, from its first session on.
     demo: BTreeMap<AccountId, DemoServer>,
+    /// The calendar service each demo account keeps its calendars in step with, from its first
+    /// calendar session on.
+    demo_calendars: BTreeMap<AccountId, DemoCalendar>,
     /// Where each account over the network keeps what signs it in: its password, or its refresh
     /// token. None in a run that reaches no such account.
     keychain: Option<Arc<dyn Keychain>>,
@@ -96,9 +110,8 @@ pub(crate) struct Providers {
     google: Option<WebService>,
     /// Microsoft's, when this copy of Ore is a client there.
     microsoft: Option<WebService>,
-    /// Each Gmail account, from its first session on: its sessions, transport and watch carry one
-    /// access token between them.
-    gmail: BTreeMap<AccountId, GmailAccount>,
+    /// Each Google account, from its first session on.
+    google_accounts: BTreeMap<AccountId, GoogleAccount>,
     /// Each Outlook account, from its first session on, as each Gmail account.
     outlook: BTreeMap<AccountId, GraphAccount>,
 }
@@ -119,6 +132,21 @@ impl WebService {
     }
 }
 
+/// A Google account, as Ore reaches it: its mail through Gmail, its calendars through Google
+/// Calendar. Every session, transport and watch of it carries one access token.
+struct GoogleAccount {
+    gmail: GmailAccount,
+    /// What its calendar sessions' requests go through, and the tokens they carry.
+    http: Arc<dyn Http>,
+    tokens: Arc<AccessTokens>,
+}
+
+impl GoogleAccount {
+    fn calendar(&self) -> GoogleCalendarSession {
+        GoogleCalendarSession::new(self.http.clone(), self.tokens.clone())
+    }
+}
+
 impl Providers {
     /// Providers that reach every server Ore can, each account's signed in to with what `keychain`
     /// keeps for it, the services this copy is a client of (`clients`) through `http`.
@@ -126,10 +154,11 @@ impl Providers {
         let service = |client: Option<Client>| client.map(|client| WebService { client, http: http.clone() });
         Self {
             demo: BTreeMap::new(),
+            demo_calendars: BTreeMap::new(),
             keychain: Some(keychain),
             google: service(clients.google),
             microsoft: service(clients.microsoft),
-            gmail: BTreeMap::new(),
+            google_accounts: BTreeMap::new(),
             outlook: BTreeMap::new(),
         }
     }
@@ -149,13 +178,7 @@ impl Providers {
                 let keychain = self.keychain.clone()?;
                 Some(Reached::Imap(servers, Credentials::new(keychain, account.id)))
             }
-            Provider::Gmail => {
-                let (keychain, google) = (self.keychain.clone()?, self.google.as_ref()?);
-                let gmail = self.gmail.entry(account.id).or_insert_with(|| {
-                    GmailAccount::new(google.http.clone(), google.tokens(keychain, account.id), account.email.clone())
-                });
-                Some(Reached::Gmail(gmail))
-            }
+            Provider::Gmail => Some(Reached::Gmail(&self.google(account)?.gmail)),
             Provider::Microsoft => {
                 let (keychain, microsoft) = (self.keychain.clone()?, self.microsoft.as_ref()?);
                 let outlook = self.outlook.entry(account.id).or_insert_with(|| {
@@ -164,6 +187,18 @@ impl Providers {
                 Some(Reached::Outlook(outlook))
             }
         }
+    }
+
+    /// `account`, a Google account, the same one from the first time it is asked for: None in a run
+    /// that reaches no such account, or when this copy of Ore isn't a client at Google.
+    fn google(&mut self, account: &Account) -> Option<&GoogleAccount> {
+        let (keychain, google) = (self.keychain.clone()?, self.google.as_ref()?);
+        let reached = self.google_accounts.entry(account.id).or_insert_with(|| {
+            let tokens = google.tokens(keychain, account.id);
+            let gmail = GmailAccount::new(google.http.clone(), tokens.clone(), account.email.clone());
+            GoogleAccount { gmail, http: google.http.clone(), tokens }
+        });
+        Some(reached)
     }
 }
 
@@ -217,6 +252,18 @@ impl Servers for Providers {
         };
         Some(watch)
     }
+
+    fn calendar(&mut self, account: &Account) -> Option<Box<dyn CalendarSession>> {
+        let session: Box<dyn CalendarSession> = match &account.provider {
+            Provider::Demo => {
+                Box::new(self.demo_calendars.entry(account.id).or_insert_with(|| demo::calendar(account)).session())
+            }
+            Provider::Gmail => Box::new(self.google(account)?.calendar()),
+            // Outlook's calendars, iCloud's and other servers' aren't kept yet.
+            Provider::Microsoft | Provider::Icloud(_) | Provider::Imap(_) => return None,
+        };
+        Some(session)
+    }
 }
 
 /// Each account's syncing, and the workers doing its jobs.
@@ -232,6 +279,8 @@ pub(crate) struct Syncs {
     downloads: BTreeMap<AccountId, Downloads>,
     /// The search on the servers, and each account's worker asking them.
     searching: Searching,
+    /// Each account's calendars kept up to date with its calendar service.
+    calendars: CalendarSyncs,
     wake: Wake,
 }
 
@@ -267,13 +316,14 @@ impl Syncs {
             stopped: BTreeSet::new(),
             downloads: BTreeMap::new(),
             searching: Searching::default(),
+            calendars: CalendarSyncs::default(),
             wake,
         }
     }
 
-    /// Whether Get Mail would ask any server anything.
+    /// Whether Get Mail would ask any server or calendar service anything.
     pub(crate) fn can_refresh(&self) -> bool {
-        !self.lines.is_empty() || !self.stopped.is_empty()
+        !self.lines.is_empty() || !self.stopped.is_empty() || self.calendars.can_refresh()
     }
 
     /// Where keeping `account` in step stands; None when Ore can't reach its server.
@@ -304,16 +354,19 @@ impl Syncs {
     }
 
     /// Whether no account's worker is at a job, nor any message downloading, nor any server
-    /// searching.
+    /// searching, nor any calendar service read.
     pub(crate) fn is_idle(&self) -> bool {
         self.lines.values().all(|line| !matches!(line.syncing.state(), State::Working(_)))
             && self.downloads.values().all(Downloads::is_idle)
             && self.searching.is_idle()
+            && self.calendars.is_idle()
     }
 
-    /// When an account next has something to do on its own.
-    fn next_wake(&self, store: &MailStore) -> Option<Timestamp> {
-        self.lines.values().filter_map(|line| line.syncing.next_wake(store)).min()
+    /// When an account's mail, in `store`, or its calendars, in `calendars`, next have something to
+    /// do on their own.
+    fn next_wake(&self, store: &MailStore, calendars: &CalendarStore) -> Option<Timestamp> {
+        let mail = self.lines.values().filter_map(|line| line.syncing.next_wake(store));
+        mail.chain(self.calendars.next_wake(calendars)).min()
     }
 
     /// Follows the accounts in `store`, then takes in what their workers finished and starts what
@@ -435,11 +488,20 @@ impl Syncs {
         problems
     }
 
-    /// Get Mail: asks every account's server what changed, now. Accounts whose workers stopped
-    /// start again from the next poll.
-    fn refresh(&mut self, store: &mut MailStore, now: Timestamp) -> Vec<String> {
+    /// Get Mail: asks every account's server and calendar service what changed, now. Accounts whose
+    /// workers stopped start again from the next poll.
+    fn refresh(&mut self, store: &mut MailStore, calendars: &mut CalendarStore, now: Timestamp) -> Vec<String> {
         self.stopped.clear();
-        self.tell_all(store, Event::Refresh, now)
+        let mut problems = self.tell_all(store, Event::Refresh, now);
+        problems.extend(self.calendars.refresh(store, calendars, now));
+        problems
+    }
+
+    /// The way to each server and calendar service may be open again: the machine woke from sleep.
+    fn reconnect(&mut self, store: &mut MailStore, calendars: &mut CalendarStore, now: Timestamp) -> Vec<String> {
+        let mut problems = self.tell_all(store, Event::Reconnect, now);
+        problems.extend(self.calendars.tell_all(store, calendars, &ore_calendar::sync::Event::Reconnect, now));
+        problems
     }
 
     /// Asks `account`'s server what changed, now: a message it sent went, or was turned away for the
@@ -630,8 +692,8 @@ impl App {
         self
     }
 
-    /// Moves each account's syncing on: takes in what its worker finished and starts what came due,
-    /// then wakes the window when the next is due. `now` is the window's clock. True when what the
+    /// Moves each account's syncing on, its mail's and its calendars': takes in what its workers
+    /// finished and starts what came due, then wakes the window when the next is due. `now` is the window's clock. True when what the
     /// window shows changed.
     pub(crate) fn poll_sync(&mut self, now: f64, tx: &mut Tx) -> bool {
         let at = format::now();
@@ -639,11 +701,12 @@ impl App {
         for problem in polled.problems {
             self.tell(problem);
         }
-        match self.syncs.next_wake(&self.store) {
+        let calendared = self.poll_calendars(at);
+        match self.syncs.next_wake(&self.store, &self.calendars) {
             Some(due) => tx.wake_at_key(SYNC_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),
             None => tx.cancel_wake(SYNC_DUE),
         }
-        let mut changed = polled.changed;
+        let mut changed = polled.changed | calendared;
         for Downloaded { message, body } in polled.downloaded {
             changed |= self.original_downloaded(message, body.is_ok());
             changed |= self.bodies.downloaded(message, body);
@@ -681,27 +744,27 @@ impl App {
         self.syncs.status(account)
     }
 
-    /// Whether Get Mail would ask any server anything.
+    /// Whether Get Mail would ask any server or calendar service anything.
     pub(crate) fn can_get_mail(&self) -> bool {
         self.syncs.can_refresh()
     }
 
-    /// Asks every account's server what changed, now: Get Mail. False when there is no server to
-    /// ask.
+    /// Asks every account's server and calendar service what changed, now: Get Mail. False when
+    /// there is no server to ask.
     pub(crate) fn get_mail(&mut self) -> bool {
         if !self.syncs.can_refresh() {
             return false;
         }
-        for problem in self.syncs.refresh(&mut self.store, format::now()) {
+        for problem in self.syncs.refresh(&mut self.store, &mut self.calendars, format::now()) {
             self.tell(problem);
         }
         true
     }
 
-    /// The machine woke from sleep: the way to each server may be open again.
+    /// The machine woke from sleep: the way to each server and calendar service may be open again.
     pub(crate) fn power(&mut self, event: PowerEvent, _: &mut Tx) {
         if let PowerEvent::DidWake { .. } = event {
-            for problem in self.syncs.tell_all(&mut self.store, Event::Reconnect, format::now()) {
+            for problem in self.syncs.reconnect(&mut self.store, &mut self.calendars, format::now()) {
                 self.tell(problem);
             }
         }

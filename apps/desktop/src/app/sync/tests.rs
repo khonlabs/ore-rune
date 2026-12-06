@@ -17,7 +17,7 @@ use ore_keychain::{Keychain, MemoryKeychain};
 use ore_net::{FetchError, Http, Request, Response};
 use ore_oauth::Client;
 use ore_sync::demo::DemoServer;
-use ore_sync::{Session, Transport, Watch};
+use ore_sync::{CalendarSession, Session, Transport, Watch};
 use ore_ui::format;
 use rune::{Key, PowerEvent, Runtime};
 
@@ -43,6 +43,10 @@ impl Servers for Broken {
     }
 
     fn watch(&mut self, _: &Account) -> Option<Box<dyn Watch>> {
+        None
+    }
+
+    fn calendar(&mut self, _: &Account) -> Option<Box<dyn CalendarSession>> {
         None
     }
 }

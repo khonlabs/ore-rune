@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -110,6 +111,22 @@ fn listed_calendars_keep_their_ids_show_in_order_and_leave_with_their_events() {
     store.apply_calendar_list(ACCOUNT, whole_list(vec![listed("work", "Work", AccessRole::Owner)]));
     assert_eq!(store.calendars().len(), 1, "a whole list leaves out what it doesn't name");
     assert_eq!(store.account(ACCOUNT).and_then(|account| account.list_token.as_deref()), Some("list-1"));
+}
+
+#[test]
+fn an_account_removed_leaves_nothing_of_it_kept() {
+    let mut store = store();
+    store.apply_events(page(WORK, vec![meeting(WORK, "review", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z")]));
+    assert_eq!(store.accounts(), BTreeSet::from([ACCOUNT]));
+    store.take_changes();
+
+    store.remove_account(ACCOUNT);
+    assert!(store.accounts().is_empty());
+    assert!(store.calendars().is_empty());
+    let changes = store.take_changes();
+    assert_eq!(changes.accounts, [(ACCOUNT, None)]);
+    assert_eq!(changes.calendars, [(WORK, None), (TEAM, None)]);
+    assert_eq!(changes.events.len(), 1);
 }
 
 #[test]

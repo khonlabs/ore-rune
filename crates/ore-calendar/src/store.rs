@@ -94,6 +94,12 @@ impl CalendarStore {
         self.accounts.get(&account)
     }
 
+    /// The accounts it keeps anything of: their colours and settings, or calendars.
+    pub fn accounts(&self) -> BTreeSet<AccountId> {
+        let listed = self.listed.values().map(|listed| listed.calendar.account);
+        self.accounts.keys().copied().chain(listed).collect()
+    }
+
     /// Keeps the colours `account`'s service offers.
     pub fn set_palette(&mut self, account: AccountId, palette: Palette) {
         self.change_account(account, |kept| kept.palette = palette);
