@@ -5,7 +5,7 @@ use super::*;
 /// A store with the one account, nothing in it.
 fn one_account() -> MailStore {
     let mut store = MailStore::new();
-    let account = Account::new(AccountId(1), Provider::Imap, "pim@ore.example", "Pim");
+    let account = Account::new(AccountId(1), Provider::Imap(ore_core::fixture::servers()), "pim@ore.example", "Pim");
     let inbox = Mailbox::new(MailboxId(1), account.id, MailboxRole::Inbox, "INBOX");
     store.add_account(account, vec![inbox]).unwrap();
     store

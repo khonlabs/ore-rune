@@ -73,7 +73,8 @@ ore-rune/
 │   └── settings/           ore-feature-settings: `Choices` (theme, remote content, undo send, คีย์เดี่ยว) + panel (state
 │                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account) และ Shortcuts
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
-│   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account, Mailbox, Message, Scope, MailIntent,
+│   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account (provider + `Servers` ของ account ที่เก็บเมลบน
+│   │                       IMAP), Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Selection (state machine ของแถวที่เลือก),
 │   │                       Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย),
 │   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), compose (Reply/Reply All/Forward → Prefill), Draft,
@@ -452,6 +453,10 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     `waiting(id)` มากับเมลนั้น, `doomed()` / `undoomed()`
   - draft ที่กำลังไป server (V8): `upload` (save ล่าสุด: `stamp` + ที่ upload อยู่) ห้อยกับ `draft` จึงหายตามกัน;
     `Changes::upload(id)` มากับเมลนั้น; โหลดกลับ `Asked` → `Due` ทันที (ไม่รู้ว่า server เก็บไว้หรือยัง: sync หาด้วย draft id)
+  - server ของ account (V9): `account_server` (account + protocol `imap`/`smtp` → host, port, security, username);
+    `account.provider` เก็บแค่ชนิด (`codec::provider_tag`) — iCloud/IMAP ต้องมีครบสองแถว ชนิดอื่นไม่มีเลย, ขาด/เกิน/port
+    เกิน u16 → `Corrupt`; save account อีกครั้งเขียนแถวของมันใหม่ทั้งหมด. รหัสผ่านไม่เคยลงไฟล์นี้. Ore ก่อน V9 เพิ่ม account
+    แบบนี้ไม่ได้ V9 จึงแค่สร้างตาราง
   - account ที่ถูกลบ: `Changes::removed_accounts()` → `DELETE FROM account` แถวเดียว ที่เหลือ (aliases, mailbox, เมล,
     outbox และทุกอย่างที่ห้อยกับมัน) ตามไปด้วย `ON DELETE CASCADE`; เมลของมันอยู่ในเมลที่ลบด้วย จึงออกจาก search ตามทางปกติ
 - **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Empty → Save → Body

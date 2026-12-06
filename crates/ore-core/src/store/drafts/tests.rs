@@ -210,7 +210,7 @@ fn deleting_a_drafts_message_forever_forgets_the_draft() {
 #[test]
 fn an_account_without_drafts_saves_none() {
     let mut store = MailStore::new();
-    let account = Account::new(AccountId(9), Provider::Imap, "me@x.example", "Me");
+    let account = Account::new(AccountId(9), Provider::Imap(crate::fixture::servers()), "me@x.example", "Me");
     let inbox = Mailbox::new(MailboxId(90), account.id, MailboxRole::Inbox, "INBOX");
     store.add_account(account.clone(), vec![inbox]).unwrap();
     let revision = store.revision();

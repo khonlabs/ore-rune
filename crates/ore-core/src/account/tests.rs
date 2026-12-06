@@ -1,7 +1,7 @@
 use super::*;
 
 fn account() -> Account {
-    let mut account = Account::new(AccountId(1), Provider::Imap, "me@home.example", "Me");
+    let mut account = Account::new(AccountId(1), Provider::Imap(crate::fixture::servers()), "me@home.example", "Me");
     account.aliases = vec![SenderAlias {
         email: "support@home.example".into(),
         name: "Support".into(),

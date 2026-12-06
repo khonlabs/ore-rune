@@ -19,6 +19,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V6)?),
     |c| Ok(c.execute_batch(V7)?),
     |c| Ok(c.execute_batch(V8)?),
+    |c| Ok(c.execute_batch(V9)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -312,6 +313,25 @@ CREATE TABLE upload (
     at INTEGER NOT NULL,
     tries INTEGER NOT NULL
 ) STRICT;
+";
+
+/// Where each account that keeps its mail on IMAP signs in. No Ore before could add such an
+/// account, so no file holds one without its servers.
+const V9: &str = "
+-- The servers of each iCloud and IMAP account (ore_core::Servers): the IMAP server its mail is
+-- kept on, and the SMTP server it is sent through.
+CREATE TABLE account_server (
+    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    -- 'imap' or 'smtp'.
+    protocol TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    -- How its connection is made private: 'tls' or 'starttls'.
+    security TEXT NOT NULL,
+    -- The name the account signs in with.
+    username TEXT NOT NULL,
+    PRIMARY KEY (account, protocol)
+) STRICT, WITHOUT ROWID;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

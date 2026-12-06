@@ -294,7 +294,7 @@ fn a_flag_changed_while_an_upload_is_on_its_way_is_asked_of_its_copy_after_it() 
 fn a_draft_moved_to_another_account_goes_from_the_first_ones_server() {
     let mut store = store();
     let elsewhere = AccountId(9);
-    let account = Account::new(elsewhere, Provider::Imap, "me@elsewhere.example", "Me");
+    let account = Account::new(elsewhere, Provider::Imap(crate::fixture::servers()), "me@elsewhere.example", "Me");
     let drafts = Mailbox::new(MailboxId(900), elsewhere, MailboxRole::Drafts, "Drafts");
     let inbox = Mailbox::new(MailboxId(901), elsewhere, MailboxRole::Inbox, "Inbox");
     store.add_account(account, vec![inbox, drafts]).unwrap();

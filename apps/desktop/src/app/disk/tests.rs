@@ -86,7 +86,12 @@ fn a_failed_save_is_kept_and_written_with_the_next() {
 
     let mut store = MailStore::new();
     let inbox = Mailbox::new(INBOX, HOME, MailboxRole::Inbox, "INBOX");
-    store.add_account(Account::new(HOME, Provider::Imap, "me@home.example", "Me"), vec![inbox]).unwrap();
+    store
+        .add_account(
+            Account::new(HOME, Provider::Imap(ore_core::fixture::servers()), "me@home.example", "Me"),
+            vec![inbox],
+        )
+        .unwrap();
     let account = store.take_changes();
     let message = store.ingest(arrival("Lunch")).unwrap();
     store.set_body(message, Body::text("Noon?")).unwrap();

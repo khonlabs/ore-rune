@@ -11,7 +11,7 @@ const JUNK: MailboxId = MailboxId(3);
 /// One account, "me@home.example", that also sends as its own "me@alias.example" and from a
 /// shared "help@home.example" that isn't the person's.
 fn store() -> MailStore {
-    let mut account = Account::new(ME, Provider::Imap, "me@home.example", "Me");
+    let mut account = Account::new(ME, Provider::Imap(crate::fixture::servers()), "me@home.example", "Me");
     account.aliases = vec![
         SenderAlias::new("me@alias.example"),
         SenderAlias { is_own: false, ..SenderAlias::new("help@home.example") },

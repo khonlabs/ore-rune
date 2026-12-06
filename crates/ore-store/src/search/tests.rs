@@ -25,7 +25,12 @@ fn needles(input: &str) -> Vec<Needle> {
 fn store() -> MailStore {
     let mut store = MailStore::new();
     let inbox = Mailbox::new(INBOX, HOME, MailboxRole::Inbox, "INBOX");
-    store.add_account(Account::new(HOME, Provider::Imap, "me@home.example", "Me"), vec![inbox]).unwrap();
+    store
+        .add_account(
+            Account::new(HOME, Provider::Imap(ore_core::fixture::servers()), "me@home.example", "Me"),
+            vec![inbox],
+        )
+        .unwrap();
     store
 }
 

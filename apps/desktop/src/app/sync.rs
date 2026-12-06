@@ -74,9 +74,9 @@ impl Providers {
     /// The server `account` keeps in step with and sends through, when it is a demo account: the
     /// same one from the first time it is asked for.
     fn demo(&mut self, account: &Account) -> Option<&DemoServer> {
-        match account.provider {
+        match &account.provider {
             Provider::Demo => Some(self.demo.entry(account.id).or_insert_with(|| demo::server(account))),
-            Provider::Icloud | Provider::Imap | Provider::Gmail | Provider::Microsoft => None,
+            Provider::Icloud(_) | Provider::Imap(_) | Provider::Gmail | Provider::Microsoft => None,
         }
     }
 }

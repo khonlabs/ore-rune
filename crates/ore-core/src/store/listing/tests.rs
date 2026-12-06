@@ -23,7 +23,9 @@ fn the_first_listing_makes_each_mailbox_under_its_servers_name_in_sidebar_order(
     let mut store = MailStore::new();
     let earlier = Mailbox::new(MailboxId(40), AccountId(7), MailboxRole::Inbox, "Inbox");
     store.add_account(Account::new(AccountId(7), Provider::Demo, "demo@example.com", "Demo"), vec![earlier]).unwrap();
-    store.add_account(Account::new(HOME, Provider::Imap, "me@home.example", "Me"), Vec::new()).unwrap();
+    store
+        .add_account(Account::new(HOME, Provider::Imap(crate::fixture::servers()), "me@home.example", "Me"), Vec::new())
+        .unwrap();
 
     store.replace_mailboxes(HOME, home_listing()).unwrap();
 
@@ -214,7 +216,7 @@ fn mailboxes_are_saved_and_restored_under_their_servers_names() {
     assert_eq!(restored.mailboxes(), store.mailboxes());
 
     let mut twice = MailStore::new();
-    let account = Account::new(AccountId(3), Provider::Imap, "x@example.com", "X");
+    let account = Account::new(AccountId(3), Provider::Imap(crate::fixture::servers()), "x@example.com", "X");
     let mailbox = |id, remote: &str| Mailbox {
         remote: Some(name(remote)),
         ..Mailbox::new(MailboxId(id), AccountId(3), MailboxRole::Inbox, "INBOX")

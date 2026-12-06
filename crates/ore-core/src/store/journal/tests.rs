@@ -7,7 +7,7 @@ use crate::{Address, Flags, MailboxId, MailboxRole, NewMessage, Provider, Timest
 
 fn store() -> crate::MailStore {
     let mut store = crate::MailStore::new();
-    let account = Account::new(AccountId(1), Provider::Imap, "me@home.example", "Me");
+    let account = Account::new(AccountId(1), Provider::Imap(crate::fixture::servers()), "me@home.example", "Me");
     let inbox = Mailbox::new(MailboxId(1), AccountId(1), MailboxRole::Inbox, "INBOX");
     store.add_account(account, vec![inbox]).unwrap();
     store
@@ -116,7 +116,7 @@ fn a_message_gone_for_good_takes_its_files_with_it() {
 fn a_drafts_later_record_stands_and_goes_with_it() {
     let mut store = store();
     let drafts = Mailbox::new(MailboxId(2), AccountId(9), MailboxRole::Drafts, "Drafts");
-    let account = Account::new(AccountId(9), Provider::Imap, "me@x.example", "Me");
+    let account = Account::new(AccountId(9), Provider::Imap(crate::fixture::servers()), "me@x.example", "Me");
     store.add_account(account.clone(), vec![drafts]).unwrap();
     let mut draft = crate::Draft::start(crate::DraftId::new("D-1"), &crate::Prefill::default(), &account);
     let id = store.save_draft(draft.clone(), None, stamp(Timestamp::UNIX_EPOCH)).unwrap();

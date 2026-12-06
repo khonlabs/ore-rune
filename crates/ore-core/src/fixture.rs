@@ -8,8 +8,16 @@ use std::sync::Arc;
 
 use crate::{
     Account, AccountId, Address, Attachment, Body, Flags, InlineImage, MailStore, Mailbox, MailboxId, MailboxRole,
-    NewMessage, Organization, Provider, Stamp, filename,
+    NewMessage, Organization, Provider, Security, Server, Servers, Stamp, filename,
 };
+
+/// Servers for an IMAP account in tests and scenes, which no test connects to.
+pub fn servers() -> Servers {
+    Servers {
+        imap: Server::new("imap.example.com", 993, Security::Tls, "me"),
+        smtp: Server::new("smtp.example.com", 587, Security::StartTls, "me"),
+    }
+}
 
 pub const PERSONAL: AccountId = AccountId(1);
 pub const WORK: AccountId = AccountId(2);
@@ -72,7 +80,12 @@ fn build() -> Result<MailStore, crate::StoreError> {
 }
 
 fn personal() -> (Account, Vec<Mailbox>) {
-    let mut account = Account::new(PERSONAL, Provider::Icloud, "nok@example.com", "Nok Chaiyo");
+    let mut account = Account::new(
+        PERSONAL,
+        Provider::Icloud(Servers::icloud("nok", "nok@example.com")),
+        "nok@example.com",
+        "Nok Chaiyo",
+    );
     account.nickname = "Personal".to_owned();
     let mailbox = |id, role, name| Mailbox::new(id, PERSONAL, role, name);
     let mailboxes = vec![

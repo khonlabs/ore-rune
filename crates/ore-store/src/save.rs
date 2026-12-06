@@ -14,7 +14,7 @@ use ore_core::{
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use crate::codec::{Field, Tagged, key, list, micros, scope};
+use crate::codec::{Field, IMAP, SMTP, Tagged, key, list, micros, provider_tag, scope};
 use crate::{Error, outbox, requests, search};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
@@ -70,7 +70,7 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
     .execute(params![
         id,
         key(record.position as u64)?,
-        account.provider.tag(),
+        provider_tag(&account.provider),
         account.organization.tag(),
         account.email,
         account.display_name,
@@ -84,6 +84,17 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
     )?;
     for (position, a) in account.aliases.iter().enumerate() {
         alias.execute(params![id, key(position as u64)?, a.email, a.name, a.reply_to, a.is_own])?;
+    }
+
+    tx.prepare_cached("DELETE FROM account_server WHERE account = ?1")?.execute([id])?;
+    if let Some(servers) = account.provider.servers() {
+        let mut server = tx.prepare_cached(
+            "INSERT INTO account_server (account, protocol, host, port, security, username)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        for (protocol, s) in [(IMAP, &servers.imap), (SMTP, &servers.smtp)] {
+            server.execute(params![id, protocol, s.host, s.port, s.security.tag(), s.username])?;
+        }
     }
 
     // Mailboxes it no longer has go, with their filings; the rest are updated where they are.

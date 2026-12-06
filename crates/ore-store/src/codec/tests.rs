@@ -1,4 +1,4 @@
-use ore_core::{Flags, MailboxRole, Organization, Provider, RemoteMailboxId, SyncScope};
+use ore_core::{Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, SyncScope};
 
 use super::*;
 
@@ -28,7 +28,7 @@ fn every_kind_reads_back_by_its_name() {
         }
         assert!(matches!(tagged::<T>("unheard-of"), Err(Error::Corrupt(_))));
     }
-    round_trip(&[Provider::Demo, Provider::Icloud, Provider::Imap, Provider::Gmail, Provider::Microsoft]);
+    round_trip(&[Security::Tls, Security::StartTls]);
     round_trip(&[Organization::Folders, Organization::Labels]);
     round_trip(&[
         MailboxRole::Inbox,
@@ -87,4 +87,30 @@ fn scopes_read_back_as_written_and_nothing_else_does() {
 fn flags_no_ore_sets_are_corrupt() {
     assert_eq!(flags(Flags::SEEN.union(Flags::DRAFT).bits()).unwrap(), Flags::SEEN | Flags::DRAFT);
     assert!(matches!(flags(1 << 7), Err(Error::Corrupt(_))));
+}
+
+#[test]
+fn a_provider_reads_back_with_the_servers_kept_for_it() {
+    let servers = ore_core::fixture::servers();
+    let providers = [
+        Provider::Demo,
+        Provider::Icloud(servers.clone()),
+        Provider::Imap(servers.clone()),
+        Provider::Gmail,
+        Provider::Microsoft,
+    ];
+    for written in providers {
+        let read = provider(provider_tag(&written), written.servers().cloned()).unwrap();
+        assert_eq!(read, written);
+    }
+}
+
+#[test]
+fn a_provider_without_the_servers_it_needs_or_with_some_it_doesnt_is_corrupt() {
+    let servers = ore_core::fixture::servers();
+    assert!(matches!(provider("imap", None), Err(Error::Corrupt(_))));
+    assert!(matches!(provider("icloud", None), Err(Error::Corrupt(_))));
+    assert!(matches!(provider("gmail", Some(servers.clone())), Err(Error::Corrupt(_))));
+    assert!(matches!(provider("pager", Some(servers)), Err(Error::Corrupt(_))));
+    assert!(matches!(provider("pager", None), Err(Error::Corrupt(_))));
 }

@@ -322,7 +322,12 @@ fn on_file(path: &Path) -> (Runtime<App>, mpsc::Receiver<()>) {
 /// An account with an inbox and one message in it, `Lunch`, with its body.
 fn add_mail(app: &mut App) -> MessageId {
     let inbox = Mailbox::new(INBOX, HOME, MailboxRole::Inbox, "INBOX");
-    app.store.add_account(Account::new(HOME, Provider::Imap, "me@home.example", "Me"), vec![inbox]).unwrap();
+    app.store
+        .add_account(
+            Account::new(HOME, Provider::Imap(ore_core::fixture::servers()), "me@home.example", "Me"),
+            vec![inbox],
+        )
+        .unwrap();
     let lunch = NewMessage {
         account: HOME,
         mailboxes: vec![INBOX],

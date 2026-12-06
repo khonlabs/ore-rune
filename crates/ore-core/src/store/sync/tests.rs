@@ -53,7 +53,9 @@ pub(in crate::store) fn work_listing() -> Vec<RemoteMailbox> {
 /// Both accounts as their servers first list them, with nothing in them.
 pub(in crate::store) fn listed() -> MailStore {
     let mut store = MailStore::new();
-    store.add_account(Account::new(HOME, Provider::Imap, "me@home.example", "Me"), Vec::new()).unwrap();
+    store
+        .add_account(Account::new(HOME, Provider::Imap(crate::fixture::servers()), "me@home.example", "Me"), Vec::new())
+        .unwrap();
     store.replace_mailboxes(HOME, home_listing()).unwrap();
     let work = Account::new(WORK, Provider::Gmail, "me@work.example", "Me").with_organization(Organization::Labels);
     store.add_account(work, Vec::new()).unwrap();

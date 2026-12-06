@@ -3,7 +3,7 @@
 //! doesn't know is [`Error::Corrupt`], never a guess.
 
 use jiff::Timestamp;
-use ore_core::{Flags, MailboxRole, Organization, Provider, RemoteMailboxId, SyncScope};
+use ore_core::{Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, Servers, SyncScope};
 
 use crate::Error;
 
@@ -149,26 +149,51 @@ pub(crate) fn tagged<T: Tagged>(tag: &str) -> Result<T, Error> {
     T::from_tag(tag).ok_or_else(|| Error::Corrupt(format!("an unknown {} “{tag}”", T::KIND)))
 }
 
-impl Tagged for Provider {
-    const KIND: &'static str = "provider";
+/// What an account's `provider` column holds: the kind of provider. What reaching it takes, an
+/// IMAP account's servers, is kept in `account_server`.
+pub(crate) fn provider_tag(provider: &Provider) -> &'static str {
+    match provider {
+        Provider::Demo => "demo",
+        Provider::Icloud(_) => "icloud",
+        Provider::Imap(_) => "imap",
+        Provider::Gmail => "gmail",
+        Provider::Microsoft => "microsoft",
+    }
+}
+
+/// The provider `tag` stands for, with the `servers` kept for its account: an account that keeps
+/// its mail on IMAP has them, and no other does.
+pub(crate) fn provider(tag: &str, servers: Option<Servers>) -> Result<Provider, Error> {
+    match (tag, servers) {
+        ("demo", None) => Ok(Provider::Demo),
+        ("icloud", Some(servers)) => Ok(Provider::Icloud(servers)),
+        ("imap", Some(servers)) => Ok(Provider::Imap(servers)),
+        ("gmail", None) => Ok(Provider::Gmail),
+        ("microsoft", None) => Ok(Provider::Microsoft),
+        ("icloud" | "imap", None) => Err(Error::Corrupt(format!("an {tag} account without its servers"))),
+        ("demo" | "gmail" | "microsoft", Some(_)) => Err(Error::Corrupt(format!("servers kept for a {tag} account"))),
+        _ => Err(Error::Corrupt(format!("an unknown provider “{tag}”"))),
+    }
+}
+
+/// What an `account_server` row's `protocol` holds for an account's IMAP server, and for its SMTP one.
+pub(crate) const IMAP: &str = "imap";
+pub(crate) const SMTP: &str = "smtp";
+
+impl Tagged for Security {
+    const KIND: &'static str = "connection security";
 
     fn tag(&self) -> &'static str {
         match self {
-            Provider::Demo => "demo",
-            Provider::Icloud => "icloud",
-            Provider::Imap => "imap",
-            Provider::Gmail => "gmail",
-            Provider::Microsoft => "microsoft",
+            Security::Tls => "tls",
+            Security::StartTls => "starttls",
         }
     }
 
     fn from_tag(tag: &str) -> Option<Self> {
         Some(match tag {
-            "demo" => Provider::Demo,
-            "icloud" => Provider::Icloud,
-            "imap" => Provider::Imap,
-            "gmail" => Provider::Gmail,
-            "microsoft" => Provider::Microsoft,
+            "tls" => Security::Tls,
+            "starttls" => Security::StartTls,
             _ => return None,
         })
     }

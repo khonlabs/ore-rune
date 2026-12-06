@@ -9,12 +9,12 @@ use std::sync::Arc;
 
 use ore_core::{
     Account, AccountId, Address, Attachment, Body, Draft, DraftId, InlineImage, Mailbox, MailboxId, MessageId,
-    NewMessage, OutgoingAttachment, Progress, RemoteMailboxId, RemoteRef, Saved, SenderAlias, ServerCopy, Signature,
-    SyncCursor, SyncScope,
+    NewMessage, OutgoingAttachment, Progress, RemoteMailboxId, RemoteRef, Saved, SenderAlias, Server, ServerCopy,
+    Servers, Signature, SyncCursor, SyncScope,
 };
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
-use crate::codec::{Field, flags, id, items, key, scope_of, tagged, timestamp};
+use crate::codec::{Field, IMAP, SMTP, flags, id, items, key, provider, scope_of, tagged, timestamp};
 use crate::{Error, outbox, requests};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
@@ -34,6 +34,7 @@ pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
 
 /// Each account with its aliases and mailboxes, the accounts in sidebar order.
 fn accounts(connection: &Connection) -> Result<Vec<(Account, Vec<Mailbox>)>, Error> {
+    let mut servers = account_servers(connection)?;
     let mut accounts = Vec::new();
     let mut statement = connection.prepare(
         "SELECT id, provider, organization, email, display_name, nickname, signature FROM account
@@ -41,9 +42,10 @@ fn accounts(connection: &Connection) -> Result<Vec<(Account, Vec<Mailbox>)>, Err
     )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
+        let account_id = AccountId(id(row.get(0)?)?);
         let account = Account {
-            id: AccountId(id(row.get(0)?)?),
-            provider: tagged(&row.get::<_, String>(1)?)?,
+            id: account_id,
+            provider: provider(&row.get::<_, String>(1)?, servers.remove(&account_id))?,
             organization: tagged(&row.get::<_, String>(2)?)?,
             email: row.get(3)?,
             display_name: row.get(4)?,
@@ -52,6 +54,9 @@ fn accounts(connection: &Connection) -> Result<Vec<(Account, Vec<Mailbox>)>, Err
             signature: row.get(6)?,
         };
         accounts.push((account, Vec::new()));
+    }
+    if !servers.is_empty() {
+        return Err(Error::Corrupt("servers kept for an account not there".into()));
     }
     let places = places(accounts.iter().map(|(account, _)| account.id));
 
@@ -80,6 +85,38 @@ fn accounts(connection: &Connection) -> Result<Vec<(Account, Vec<Mailbox>)>, Err
         accounts[place].1.push(mailbox);
     }
     Ok(accounts)
+}
+
+/// The servers kept for each account that keeps its mail on IMAP: one row for its IMAP server
+/// and one for its SMTP server, never only one of them.
+fn account_servers(connection: &Connection) -> Result<HashMap<AccountId, Servers>, Error> {
+    let mut halves: HashMap<AccountId, (Option<Server>, Option<Server>)> = HashMap::new();
+    let mut statement =
+        connection.prepare("SELECT account, protocol, host, port, security, username FROM account_server")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let account = AccountId(id(row.get(0)?)?);
+        let port = row.get::<_, i64>(3)?;
+        let server = Server {
+            host: row.get(2)?,
+            port: u16::try_from(port).map_err(|_| Error::Corrupt(format!("a server on port {port}")))?,
+            security: tagged(&row.get::<_, String>(4)?)?,
+            username: row.get(5)?,
+        };
+        let (imap, smtp) = halves.entry(account).or_default();
+        match row.get::<_, String>(1)?.as_str() {
+            IMAP => *imap = Some(server),
+            SMTP => *smtp = Some(server),
+            other => return Err(Error::Corrupt(format!("a server for an unknown protocol “{other}”"))),
+        }
+    }
+    halves
+        .into_iter()
+        .map(|(account, halves)| match halves {
+            (Some(imap), Some(smtp)) => Ok((account, Servers { imap, smtp })),
+            _ => Err(Error::Corrupt("an account with only one of its servers".into())),
+        })
+        .collect()
 }
 
 /// Every message with the id it was given, with its filings, addresses and attachments.

@@ -1,16 +1,17 @@
 use crate::address::{is_envelope_path, same_email};
+use crate::server::Servers;
 use crate::{AccountId, Address};
 
-/// Where an account's mail lives. The UI shows the provider's name and mark; behaviour keys off
-/// [`Organization`] and mailbox roles, never off which provider it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Where an account's mail lives, and what it takes to reach it. The UI shows the provider's name
+/// and mark; behaviour keys off [`Organization`] and mailbox roles, never off which provider it is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Provider {
     /// The built-in sample account, for trying Ore without signing in.
     Demo,
     /// iCloud Mail, over IMAP and SMTP with an app-specific password.
-    Icloud,
+    Icloud(Servers),
     /// Any other IMAP and SMTP server.
-    Imap,
+    Imap(Servers),
     /// Gmail and Google Workspace, over the Gmail API.
     Gmail,
     /// Outlook.com and Microsoft 365, over Microsoft Graph.
@@ -18,13 +19,21 @@ pub enum Provider {
 }
 
 impl Provider {
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             Self::Demo => "Demo",
-            Self::Icloud => "iCloud",
-            Self::Imap => "IMAP",
+            Self::Icloud(_) => "iCloud",
+            Self::Imap(_) => "IMAP",
             Self::Gmail => "Gmail",
             Self::Microsoft => "Outlook",
+        }
+    }
+
+    /// The servers the account signs in to, when it keeps its mail on IMAP.
+    pub fn servers(&self) -> Option<&Servers> {
+        match self {
+            Self::Icloud(servers) | Self::Imap(servers) => Some(servers),
+            Self::Demo | Self::Gmail | Self::Microsoft => None,
         }
     }
 }

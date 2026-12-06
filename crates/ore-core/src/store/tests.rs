@@ -26,7 +26,7 @@ const TRAVEL: MailboxId = MailboxId(18);
 
 fn store() -> MailStore {
     let mut store = MailStore::new();
-    let folders = Account::new(FOLDERS, Provider::Imap, "me@home.example", "Me");
+    let folders = Account::new(FOLDERS, Provider::Imap(crate::fixture::servers()), "me@home.example", "Me");
     let mailbox = |id, account, role, name| Mailbox::new(id, account, role, name);
     store
         .add_account(
@@ -106,9 +106,9 @@ fn mailboxes_keep_sidebar_order() {
 fn adding_an_account_twice_or_with_foreign_mailboxes_fails() {
     let mut store = store();
     let revision = store.revision();
-    let again = Account::new(FOLDERS, Provider::Imap, "x@example.com", "X");
+    let again = Account::new(FOLDERS, Provider::Imap(crate::fixture::servers()), "x@example.com", "X");
     assert_eq!(store.add_account(again, Vec::new()), Err(StoreError::DuplicateAccount(FOLDERS)));
-    let other = Account::new(AccountId(3), Provider::Imap, "y@example.com", "Y");
+    let other = Account::new(AccountId(3), Provider::Imap(crate::fixture::servers()), "y@example.com", "Y");
     let foreign = vec![Mailbox::new(MailboxId(30), FOLDERS, MailboxRole::Inbox, "INBOX")];
     assert_eq!(store.add_account(other.clone(), foreign), Err(StoreError::UnknownAccount(FOLDERS)));
     let taken = vec![Mailbox::new(INBOX, other.id, MailboxRole::Inbox, "INBOX")];
@@ -336,7 +336,7 @@ fn an_account_without_the_mailbox_asked_for_refuses() {
     let mut store = store();
     let bare = AccountId(3);
     let inbox = MailboxId(31);
-    let account = Account::new(bare, Provider::Imap, "bare@example.com", "Bare");
+    let account = Account::new(bare, Provider::Imap(crate::fixture::servers()), "bare@example.com", "Bare");
     store.add_account(account, vec![Mailbox::new(inbox, bare, MailboxRole::Inbox, "INBOX")]).unwrap();
     let m = add(&mut store, bare, &[inbox], 100);
     for (action, role) in [

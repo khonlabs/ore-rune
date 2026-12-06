@@ -127,7 +127,9 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     EXPUNGE, APPEND (APPENDUID)
   - [x] SMTP client (`ore-smtp`): STARTTLS, AUTH PLAIN/LOGIN เฉพาะ connection ที่เข้ารหัส, ตรวจก่อนส่ง (address, SIZE,
     SMTPUTF8), ผู้รับถูกปฏิเสธ = ไม่ส่งถึงใคร, รอคำตอบหลังข้อความ 10 นาที, ไม่มีคำตอบ = อาจส่งไปแล้ว
-  - [ ] session IMAP + transport SMTP (`ore-sync`), IDLE, preset iCloud
+  - [x] server ของ account (`Provider::Icloud(Servers)` / `Imap(Servers)`: host, port, TLS หรือ STARTTLS, username ต่อ
+    server; preset iCloud) บน disk (V9)
+  - [ ] session IMAP + transport SMTP (`ore-sync`), IDLE
 - [ ] OAuth 2.0 PKCE + credential store ของ OS
 - [ ] Gmail REST (history sync, labels, send-as aliases)
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)

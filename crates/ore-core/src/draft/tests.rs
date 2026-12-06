@@ -7,7 +7,7 @@ const HOME: AccountId = AccountId(1);
 const WORK: AccountId = AccountId(2);
 
 fn home() -> Account {
-    let mut account = Account::new(HOME, Provider::Imap, "me@home.example", "Me");
+    let mut account = Account::new(HOME, Provider::Imap(crate::fixture::servers()), "me@home.example", "Me");
     account.aliases = vec![SenderAlias::new("me@alias.example")];
     account.signature = "Anan\nBangkok".to_owned();
     account
@@ -20,7 +20,7 @@ fn work() -> Account {
 }
 
 fn unsigned() -> Account {
-    Account::new(AccountId(3), Provider::Imap, "anan@plain.example", "Anan")
+    Account::new(AccountId(3), Provider::Imap(crate::fixture::servers()), "anan@plain.example", "Anan")
 }
 
 fn id() -> DraftId {

@@ -27,6 +27,7 @@ mod retry;
 mod scope;
 pub mod search;
 pub mod selection;
+mod server;
 mod store;
 pub mod sync;
 mod upload;
@@ -57,6 +58,7 @@ pub use request::{Call, Outcome, Request, Stage, Work};
 pub use scope::Scope;
 pub use search::{Location, SearchQuery};
 pub use selection::Selection;
+pub use server::{Security, Server, Servers};
 pub use store::{
     AccountRecord, Changes, MailStore, PendingWork, Saved, StoreError, Undo, base_subject, normalize_message_id,
 };

@@ -5,8 +5,8 @@ use jiff::Timestamp;
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Body, ChangeSet, Changes, Draft, DraftId, Flags,
     Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
-    OutgoingAttachment, Prefill, Progress, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Saved, Stamp,
-    SyncCursor, SyncScope, fixture,
+    OutgoingAttachment, Prefill, Progress, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Saved, Security,
+    Server, Servers, Stamp, SyncCursor, SyncScope, fixture,
 };
 use rusqlite::Connection;
 
@@ -26,6 +26,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE sync_progress; DROP TABLE server_filed; DROP TABLE server_copy; ALTER TABLE mailbox DROP COLUMN remote;",
     "DROP TABLE doomed; DROP TABLE waiting; DROP TABLE request_mailbox; DROP TABLE request;",
     "DROP TABLE upload;",
+    "DROP TABLE account_server;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -59,8 +60,19 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
     }
 }
 
+/// An account any Ore could have saved: one without servers, so the files older Ores left still
+/// hold it as it was.
 pub(crate) fn account(id: AccountId) -> Account {
-    Account::new(id, Provider::Imap, format!("me{}@home.example", id.0), "Me")
+    Account::new(id, Provider::Demo, format!("me{}@home.example", id.0), "Me")
+}
+
+/// An account that keeps its mail on an IMAP server, signing in to each of its servers its own way.
+fn imap_account(id: AccountId) -> Account {
+    let servers = Servers {
+        imap: Server::new("imap.home.example", 993, Security::Tls, "me"),
+        smtp: Server::new("smtp.home.example", 587, Security::StartTls, "me@home.example"),
+    };
+    Account { provider: Provider::Imap(servers), ..account(id) }
 }
 
 /// A store with one account, its inbox, trash and a folder, and nothing taken from it yet.
@@ -318,7 +330,7 @@ fn a_removed_account_leaves_nothing_behind() {
     assert_eq!(loaded.accounts.iter().map(|(account, _)| account.id).collect::<Vec<_>>(), [fixture::WORK]);
     assert!(loaded.messages.iter().all(|(_, m)| m.account == fixture::WORK));
     assert_eq!((loaded.drafts.len(), loaded.outbox.len()), (0, 0));
-    for table in ["alias", "mailbox", "message", "outbox"] {
+    for table in ["alias", "account_server", "mailbox", "message", "outbox"] {
         let query = format!("SELECT count(*) FROM {table} WHERE account = ?1");
         let rows: i64 = db.connection.query_row(&query, [fixture::PERSONAL.0 as i64], |row| row.get(0)).unwrap();
         assert_eq!(rows, 0, "{table}");
@@ -405,6 +417,58 @@ fn a_file_holding_what_no_ore_writes_is_refused() {
     db.save(&store().take_changes()).unwrap();
     db.connection.execute("UPDATE mailbox SET path = 'cut short'", []).unwrap();
     assert!(matches!(db.load(), Err(Error::Corrupt(_))));
+}
+
+#[test]
+fn an_accounts_servers_read_back_as_they_were_saved() {
+    let mut store = MailStore::new();
+    store.add_account(imap_account(AccountId(1)), Vec::new()).unwrap();
+    store.add_account(account(AccountId(2)), Vec::new()).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    // Saved again as it now stands, its servers are kept once, not twice.
+    store.edit_account(AccountId(1), AccountEdit::Nickname("Home".to_owned())).unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    let restored = MailStore::restore(db.load().unwrap()).unwrap();
+    assert_eq!(restored.accounts(), store.accounts());
+    let rows: i64 = db.connection.query_row("SELECT count(*) FROM account_server", [], |row| row.get(0)).unwrap();
+    assert_eq!(rows, 2, "its IMAP server and its SMTP server");
+}
+
+#[test]
+fn servers_no_ore_writes_are_refused() {
+    let broken = [
+        "DELETE FROM account_server WHERE protocol = 'smtp'",
+        "UPDATE account_server SET protocol = 'pop' WHERE protocol = 'smtp'",
+        "UPDATE account_server SET port = 70000",
+        "UPDATE account_server SET security = 'none'",
+        "UPDATE account SET provider = 'gmail'",
+        "UPDATE account SET provider = 'demo'",
+    ];
+    for breaking in broken {
+        let mut store = MailStore::new();
+        store.add_account(imap_account(HOME), Vec::new()).unwrap();
+        let mut db = Database::in_memory().unwrap();
+        db.save(&store.take_changes()).unwrap();
+        db.connection.execute(breaking, []).unwrap();
+        assert!(matches!(db.load(), Err(Error::Corrupt(_))), "{breaking}");
+    }
+}
+
+#[test]
+fn a_file_from_before_accounts_had_servers_takes_them_once_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = store();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 8);
+
+    let mut db = Database::open(&path).unwrap();
+    assert_eq!(db.load().unwrap().accounts[0].0, account(HOME));
+    store.add_account(imap_account(AccountId(2)), Vec::new()).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(MailStore::restore(db.load().unwrap()).unwrap().accounts(), store.accounts());
 }
 
 /// A store with one account and its Drafts, and a draft to it from that account with `files`.
