@@ -98,7 +98,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   (อ่านใหม่ทุกครั้งที่เห็นและเมื่อกลับมาหน้าสุด) + Make Ore Default — Windows/Linux ตั้งในระบบ จนกว่าจะมี installer
   ที่ลงทะเบียน Ore (Rune ถามไม่ได้ว่า app ไหนเปิดลิงก์); notifications เมลใหม่ + actions → M6
 
-## M6 — Sync + providers ⬜
+## M6 — Sync + providers ✅
 
 - [x] Sync model: ชื่อบน server (เมล, mailbox) + cursor ต่อ scope; `ChangeSet` apply ทั้งชุดพร้อม cursor (server ชนะ);
   รายการ mailbox จาก server (เปลี่ยนชื่อ/role, หาย, เมลที่อยู่ที่นี่ที่เดียวไม่หาย); บน disk (schema V6)
