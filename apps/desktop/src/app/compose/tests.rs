@@ -1,8 +1,16 @@
+use std::sync::mpsc::Receiver;
+
 use ore_core::document::Href;
-use ore_core::{MessageId, Scope, fixture};
-use rune::Key;
+use ore_core::{
+    Account, AccountId, Address, Answer, Attachments, Flags, Header, MailboxRole, MessageId, Provider, RemoteMailbox,
+    RemoteMailboxId, RemoteRef, Scope, ServerError, Timestamp, fixture,
+};
+use ore_feature_composer::{self as composer, Request};
+use ore_sync::demo::DemoServer;
+use rune::{Key, Runtime};
 
 use crate::app::App;
+use crate::app::sync::Providers;
 use crate::testing::{
     click, command, demo, press, reading, rows, settle, shift_command, shows, texts, told, type_text, typing, window,
 };
@@ -153,4 +161,132 @@ fn a_mailto_link_in_a_message_opens_a_composer_filled_in_as_it_asks() {
     assert!(rt.find("composer-1-page").is_some(), "Ore writes it itself");
     assert!(shows(&rt, "Reader notes") && shows(&rt, "Two things"));
     assert!(told(&rt).is_empty(), "nothing went to the system: {:?}", told(&rt));
+}
+
+/// The account whose server has the message answered, beside the demo's own.
+const SYNCED: AccountId = AccountId(3);
+
+/// "Plans", whose body and file are on its server alone: in a Trash, where no one fetches mail
+/// ahead, its file not listed (as Outlook lists none).
+fn plans() -> Header {
+    Header {
+        reference: RemoteRef::new("plans"),
+        mailboxes: vec![RemoteMailboxId::new("Trash")],
+        from: Address::new("Ploy", "ploy@example.com"),
+        to: vec![Address::new("Me", "me@demo.example")],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        reply_to: Vec::new(),
+        subject: "Plans".to_owned(),
+        preview: "The full plan is three pages".to_owned(),
+        received: Timestamp::from_second(1_796_428_800).unwrap(),
+        flags: Flags::empty(),
+        message_id: Some("<plans@example.com>".to_owned()),
+        in_reply_to: None,
+        references: Vec::new(),
+        thread_hint: None,
+        attachments: Attachments::Unlisted { files: true },
+        draft_id: None,
+    }
+}
+
+/// The whole of "Plans": more than its preview says, and a file.
+const PLANS: &str = "Subject: Plans\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"cut\"\r\n\
+\r\n\
+--cut\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\
+\r\n\
+The full plan is three pages long, the budget on the last.\r\n\
+--cut\r\n\
+Content-Type: application/pdf; name=\"plan.pdf\"\r\n\
+Content-Disposition: attachment; filename=\"plan.pdf\"\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+JVBERi0xLjQK\r\n\
+--cut--\r\n";
+
+/// A server with an Inbox and a Trash, "Plans" in the Trash.
+fn keeping_plans() -> DemoServer {
+    let server = DemoServer::new(vec![
+        RemoteMailbox::new(RemoteMailboxId::new("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(RemoteMailboxId::new("Trash"), MailboxRole::Trash, "Trash"),
+    ]);
+    server.put_whole(plans(), PLANS.as_bytes().to_vec());
+    server
+}
+
+/// The demo with a third account kept up to date with `server`, its first pass done.
+fn synced(server: &DemoServer) -> (Runtime<App>, Receiver<()>) {
+    let mut app = demo().syncing_with(Box::new(Providers::default().serving(SYNCED, server)));
+    app.store.add_account(Account::new(SYNCED, Provider::Demo, "me@demo.example", "Me"), Vec::new()).unwrap();
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    (rt, woken)
+}
+
+/// Answers "Plans" as `answer` says without showing it, as a notification's Reply does, and lets
+/// the composer start.
+fn answer_plans(rt: &mut Runtime<App>, woken: &Receiver<()>, answer: Answer) {
+    let plans = rt.state.store.message_named(SYNCED, &RemoteRef::new("plans")).unwrap();
+    rt.update(|app, _| assert!(composer::open(app, Request::Answer(plans, answer))));
+    settle(rt, woken);
+}
+
+#[test]
+fn a_reply_to_mail_whose_body_is_on_its_server_waits_for_it_and_quotes_it_whole() {
+    let server = keeping_plans();
+    let (mut rt, woken) = synced(&server);
+    let before = server.calls();
+
+    answer_plans(&mut rt, &woken, Answer::Reply);
+    assert!(shows(&rt, "Re: Plans"));
+    assert!(shows(&rt, "the budget on the last"), "all of it is quoted: {:?}", texts(&rt));
+    assert!(!shows(&rt, "Reply Incomplete"));
+    assert_eq!(server.calls(), before + 1, "downloaded once");
+}
+
+#[test]
+fn a_forward_of_mail_on_its_server_carries_the_file_its_server_didnt_list() {
+    let server = keeping_plans();
+    let (mut rt, woken) = synced(&server);
+
+    answer_plans(&mut rt, &woken, Answer::Forward);
+    assert!(shows(&rt, "Fwd: Plans"));
+    assert!(shows(&rt, "the budget on the last"));
+    assert!(shows(&rt, "plan.pdf"), "its file is attached: {:?}", texts(&rt));
+    assert!(!shows(&rt, "Forward Incomplete"));
+}
+
+#[test]
+fn an_answer_to_mail_its_server_cant_give_starts_from_its_preview_and_says_so() {
+    let server = keeping_plans();
+    let (mut rt, woken) = synced(&server);
+    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+
+    answer_plans(&mut rt, &woken, Answer::Reply);
+    assert!(shows(&rt, "Re: Plans"), "it started all the same");
+    assert!(shows(&rt, "Reply Incomplete"));
+    assert!(shows(&rt, "The full plan is three pages") && !shows(&rt, "the budget on the last"), "its preview");
+    assert!(rt.state.is_settled(), "nothing left on its way");
+}
+
+#[test]
+fn a_message_opened_and_answered_at_once_downloads_once_for_both() {
+    let server = keeping_plans();
+    let (mut rt, woken) = synced(&server);
+    let before = server.calls();
+    let plans = rt.state.store.message_named(SYNCED, &RemoteRef::new("plans")).unwrap();
+    let trash = rt.state.store.mailbox_with_role(SYNCED, MailboxRole::Trash).unwrap().id;
+
+    rt.update(|app, _| {
+        app.open_scope(Scope::Mailbox(trash));
+        app.open_message(plans);
+        assert!(composer::open(app, Request::Answer(plans, Answer::Reply)));
+    });
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Re: Plans"));
+    assert!(texts(&rt).iter().filter(|text| text.contains("the budget on the last")).count() >= 2, "shown and quoted");
+    assert_eq!(server.calls(), before + 1, "downloaded once");
 }

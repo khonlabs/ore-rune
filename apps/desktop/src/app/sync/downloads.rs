@@ -1,8 +1,9 @@
 //! Downloading whole messages from an account's server, beside its syncing: the bodies the reader
-//! shows, and those of new mail fetched ahead. An account's downloads have a worker and a session
-//! of their own, so a message opened never waits behind a long sync. The worker downloads one
-//! message at a time, those the reader shows before those fetched ahead, and reads each into what
-//! the store keeps of it, off the window's thread.
+//! shows and the messages composers answer, and those of new mail fetched ahead. An account's
+//! downloads have a worker and a session of their own, so a message opened never waits behind a
+//! long sync. The worker downloads one message at a time, those wanted now before those fetched
+//! ahead, and reads each into what the store keeps of it, off the window's thread. Each message
+//! asked for comes back downloaded, or with why it couldn't be, so nothing waits for it forever.
 
 use std::collections::VecDeque;
 use std::io;
@@ -18,13 +19,16 @@ use crate::app::wake::Wake;
 /// How many messages new in a pass are fetched ahead at most: the rest download when shown.
 const AHEAD: usize = 15;
 
+/// Why a message waiting to download wasn't: it went from its server, or from here, meanwhile.
+const GONE: &str = "It’s no longer on its server.";
+
 /// The most bytes of files a message fetched ahead comes with: a larger one downloads when shown.
 const AHEAD_FILES: u64 = 2 * 1024 * 1024;
 
 /// Who wants a message downloaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Wanted {
-    /// The reader, which shows it now.
+    /// The reader, which shows it now, or a composer, which answers it.
     Now,
     /// No one yet: new mail, fetched ahead so that it opens at once, and offline.
     Ahead,
@@ -102,27 +106,30 @@ impl Downloads {
             match self.done.try_recv() {
                 Ok(done) => {
                     self.busy = None;
-                    downloaded.extend(keep(store, done));
+                    downloaded.push(keep(store, done));
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return Err(Stopped),
             }
         }
-        self.hand_over(store)?;
+        self.hand_over(store, &mut downloaded)?;
         Ok(downloaded)
     }
 
-    /// The messages the reader is left waiting for once the worker has stopped.
+    /// The messages the reader or a composer is left waiting for once the worker has stopped.
     pub(super) fn left(self) -> impl Iterator<Item = MessageId> {
         self.busy.into_iter().chain(self.now)
     }
 
-    /// Hands the worker the next message waiting, when it is free: one its server still has.
-    fn hand_over(&mut self, store: &MailStore) -> Result<(), Stopped> {
+    /// Hands the worker the next message waiting, when it is free: one its server still has. Those
+    /// gone from it since, or from here, go to `downloaded`, with nothing to download.
+    fn hand_over(&mut self, store: &MailStore, downloaded: &mut Vec<Downloaded>) -> Result<(), Stopped> {
         while self.busy.is_none() {
             let Some(message) = self.now.pop_front().or_else(|| self.ahead.pop_front()) else { break };
-            // Gone from its server since, or from here: there is nothing to download.
-            let Some(copy) = store.server_copy(message) else { continue };
+            let Some(copy) = store.server_copy(message) else {
+                downloaded.push(Downloaded { message, body: Err(GONE.to_owned()) });
+                continue;
+            };
             self.busy = Some(message);
             if self.jobs.send(Download { message, reference: copy.reference.clone() }).is_err() {
                 return Err(Stopped);
@@ -159,15 +166,15 @@ fn download(session: &mut dyn Session, job: Download) -> Read {
     Read { message: job.message, content }
 }
 
-/// Keeps what `read` says in `store`. The body for the reader, or why there is none; nothing when
-/// the message is gone from here since, and no one waits for it.
-fn keep(store: &mut MailStore, read: Read) -> Option<Downloaded> {
+/// Keeps what `read` says in `store`: the body for whoever waits for it, or why there is none.
+fn keep(store: &mut MailStore, read: Read) -> Downloaded {
     let Read { message, content } = read;
     let body = match content {
-        Ok(content) => Ok(take_whole(store, message, content).ok()?),
+        // Kept only while the message is still here: gone meanwhile, most likely, when it isn't.
+        Ok(content) => take_whole(store, message, content).map_err(|err| format!("Ore couldn’t keep it: {err}.")),
         Err(why) => Err(why.to_string()),
     };
-    Some(Downloaded { message, body })
+    Downloaded { message, body }
 }
 
 /// Keeps `message`'s `content`, read whole: its body, the files it carries where its server didn't

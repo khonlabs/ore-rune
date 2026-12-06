@@ -118,6 +118,12 @@ impl Dock {
         self.expanded().and_then(|id| self.composer(id)).is_some_and(|composer| composer.asking.is_some())
     }
 
+    /// Whether composer `id` is open and waits for what it starts from: the message it answers,
+    /// or a draft written elsewhere.
+    pub fn is_preparing(&self, id: ComposerId) -> bool {
+        self.composer(id).is_some_and(|composer| matches!(composer.stage, Stage::Preparing))
+    }
+
     pub(crate) fn composers(&self) -> &[Composer] {
         &self.composers
     }

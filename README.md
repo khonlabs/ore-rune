@@ -158,7 +158,8 @@ one deleted on another device goes from here.
 
 A message you open whose body isn't on this computer downloads from its server, beside the account's syncing, so it
 never waits behind a long sync; one that takes a while shows a loader, and one the server can't give says why, with
-Try Again. After each pass, new mail downloads ahead, up to fifteen messages, inboxes first and newest first, leaving
+Try Again. Reply to or forward such a message and it downloads first: the composer quotes it whole, with its files when
+you forward it, or, should the server not give it, starts from its preview and says so. After each pass, new mail downloads ahead, up to fifteen messages, inboxes first and newest first, leaving
 out mail in Trash or Junk and messages whose files add up to more than 2 MB. Nothing is asked of a server while it
 waits for you to sign in again: each sign-in it turns down counts toward locking the account.
 

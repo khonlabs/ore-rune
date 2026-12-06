@@ -1,10 +1,12 @@
 //! What the app does for the composers docked in its window. The message an answer, or a draft
-//! written elsewhere, starts from is read on the disk thread ([`App::read_original`]); the files
-//! the person attaches are read on a worker of their own ([`Attaching`]). Drafts are kept in and
-//! thrown out of the store, from which the disk writes them as it writes every change; a message
+//! written elsewhere, starts from is read on the disk thread ([`App::read_original`]); one not on
+//! this computer is downloaded from its server first, and read once it came ([`Originals`]). The
+//! files the person attaches are read on a worker of their own ([`Attaching`]). Drafts are kept in
+//! and thrown out of the store, from which the disk writes them as it writes every change; a message
 //! sent goes to the outbox (`outbox.rs`). A `mailto:` link, from a message or from the system,
 //! opens a composer filled in as it asks.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -20,6 +22,11 @@ use super::disk::FileWanted;
 use super::wake::Wake;
 use super::{MailEvent, random_bytes, stamp};
 use crate::App;
+
+mod originals;
+
+use originals::Effect;
+pub(crate) use originals::Originals;
 
 /// Files read for a composer: those that could be, and the names of those that couldn't.
 pub(crate) struct Attached {
@@ -124,9 +131,62 @@ impl App {
         DraftId::random(random_bytes())
     }
 
-    /// Reads `message`'s text, and its files when `files`, for composer `composer` to start from,
-    /// on the disk thread, after what changed is saved.
+    /// Reads `message`'s text, and its files when `files`, for composer `composer` to start from:
+    /// from the disk, or from its server when its body isn't on this computer.
     pub(crate) fn read_original(&mut self, composer: ComposerId, message: MessageId, files: bool) {
+        self.step_originals(originals::Event::Open { composer, message, files });
+    }
+
+    /// The disk read composer `composer`'s original as `original`.
+    pub(crate) fn original_read(&mut self, composer: ComposerId, original: Original) {
+        self.step_originals(originals::Event::Read(composer, original));
+    }
+
+    /// `message` came from its server, or couldn't (not `came`). True when a composer waiting for
+    /// it started.
+    pub(crate) fn original_downloaded(&mut self, message: MessageId, came: bool) -> bool {
+        self.step_originals(originals::Event::Downloaded { message, came })
+    }
+
+    /// Forgets what composers closed since waited for: those of an account removed, whose
+    /// downloads end with it unreported.
+    pub(crate) fn forget_closed_originals(&mut self) {
+        let dock = &self.dock;
+        self.originals.retain(|composer| dock.is_preparing(composer));
+    }
+
+    /// Moves the composers waiting for their originals on by `event`, doing what that asks. True
+    /// when one started.
+    fn step_originals(&mut self, event: originals::Event) -> bool {
+        let mut events = VecDeque::from([event]);
+        let mut started = false;
+        while let Some(event) = events.pop_front() {
+            for effect in self.originals.step(event) {
+                match effect {
+                    Effect::Read { composer, message, files } => {
+                        if !self.read_from_disk(composer, message, files) {
+                            events.push_back(originals::Event::Unreadable(composer));
+                        }
+                    }
+                    Effect::Download(message) => {
+                        if !self.download_original(message) {
+                            events.push_back(originals::Event::Downloaded { message, came: false });
+                        }
+                    }
+                    Effect::Start(composer, original) => {
+                        composer::read(self, composer, original);
+                        started = true;
+                    }
+                }
+            }
+        }
+        started
+    }
+
+    /// Has the disk read `message` for composer `composer`, with its files when `files`, once what
+    /// changed is written: what came from its server among it. False when the disk is gone, which
+    /// the window hears.
+    fn read_from_disk(&mut self, composer: ComposerId, message: MessageId, files: bool) -> bool {
         let wanted = match self.store.message(message) {
             Some(found) if files => found
                 .files()
@@ -139,10 +199,7 @@ impl App {
             _ => Vec::new(),
         };
         self.save_changes();
-        if !self.disk.original(composer, message, wanted) {
-            // The disk is gone, which the window hears; the composer says what it starts without.
-            composer::read(self, composer, Original::default());
-        }
+        self.disk.original(composer, message, wanted)
     }
 
     /// Reads the files at `paths` for `batch`, off the UI thread.

@@ -112,6 +112,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] App รัน sync: worker ต่อ account, timer เดียว, Get Mail (⇧⌘N), ตื่นจาก sleep ลองใหม่, บอกสิ่งที่ server ปฏิเสธ
 - [x] สถานะของ account ข้างชื่อใน sidebar: กำลังเช็ก (เมื่อนานพอให้เห็น), ออฟไลน์, รอ server, sign in ไม่ผ่าน, ล้ม พร้อมเหตุผล
 - [x] Body จาก server: ดาวน์โหลดเมื่อเปิด (worker แยกจาก sync), ดึงเมลใหม่ล่วงหน้า (Inbox ก่อน), บอกเหตุผล + Try Again
+- [x] ตอบหรือ forward เมลที่ body ยังอยู่บน server: ดาวน์โหลดก่อน (composer รอ) แล้ว quote ทั้งฉบับ + ไฟล์ (รวมไฟล์ที่ server
+  ไม่ list เช่น Outlook); server ให้ไม่ได้ → เริ่มจาก preview และบอกว่าไม่ครบ — เหมือน `MailEngine.original` ของ Ore เดิม
 - [x] demo account ที่ sync: `--demo` เพิ่ม account "Demo" ที่ sync กับ server ใน memory (เมลตัวอย่างเป็น RFC 5322
   ทั้งฉบับ, list จาก source เดียวกัน), scene `demo-account` / `offline` / `sign-in`
 - [x] ส่งผ่าน `Transport` ของแต่ละ account (ore-sync): server เก็บสำเนาใน Sent แล้ว sync นำมาแทนฉบับที่ file ไว้ตอนส่ง

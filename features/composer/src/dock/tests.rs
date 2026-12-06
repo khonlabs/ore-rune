@@ -150,3 +150,17 @@ fn the_dock_settles_once_nothing_it_waits_for_is_on_its_way() {
     assert!(dock.writing_mut(answer).unwrap().arrived(attempt));
     assert!(dock.is_settled());
 }
+
+#[test]
+fn a_composer_prepares_from_opening_until_it_starts_or_closes() {
+    let mut dock = Dock::default();
+    let reply = dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply), Stage::Preparing);
+    let forward = dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Forward), Stage::Preparing);
+    assert!(dock.is_preparing(reply) && dock.is_preparing(forward));
+
+    let Stage::Writing(started) = writing("D-1") else { unreachable!() };
+    dock.start(reply, *started);
+    assert!(!dock.is_preparing(reply), "started");
+    dock.remove(forward);
+    assert!(!dock.is_preparing(forward), "closed");
+}

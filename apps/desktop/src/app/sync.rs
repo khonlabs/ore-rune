@@ -711,6 +711,7 @@ impl App {
         }
         let mut changed = polled.changed;
         for Downloaded { message, body } in polled.downloaded {
+            changed |= self.original_downloaded(message, body.is_ok());
             changed |= self.bodies.downloaded(message, body);
         }
         self.tell_new_mail(polled.arrived, at);
@@ -725,6 +726,12 @@ impl App {
             Asked::Failed(why) => self.bodies.downloaded(message, Err(why)),
             Asked::Nowhere => self.bodies.arrived(message, None),
         }
+    }
+
+    /// Asks `message`'s server for it whole, for a composer that answers it or takes it up: whether
+    /// it is on its way.
+    pub(crate) fn download_original(&mut self, message: MessageId) -> bool {
+        matches!(self.syncs.download(&self.store, message, Wanted::Now), Asked::Downloading)
     }
 
     /// Asks `account`'s server what changed, now: a message it sent went, or was turned away for the

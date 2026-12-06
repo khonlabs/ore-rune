@@ -48,7 +48,7 @@ use rune_kit::shell::PaneState;
 
 use avatars::Avatars;
 pub(crate) use bodies::Bodies;
-use compose::Attaching;
+use compose::{Attaching, Originals};
 use disk::{Disk, Done, Source};
 pub(crate) use files::Folders;
 use files::{FileRef, Files};
@@ -119,6 +119,8 @@ pub struct App {
     files: Files,
     /// The messages being written, docked in the window's corner.
     pub(crate) dock: Dock,
+    /// What each composer waiting for the message it starts from waits on.
+    originals: Originals,
     /// The files the person attaches, being read.
     attaching: Attaching,
     /// What hands the messages sent to their servers.
@@ -229,6 +231,7 @@ impl App {
             avatars: Avatars::new(logos, wake.clone()),
             files: Files::new(folders, wake.clone()),
             dock: Dock::default(),
+            originals: Originals::default(),
             attaching: Attaching::new(wake.clone()),
             mailer: Mailer::new(wake.clone()),
             syncs: Syncs::new(servers, wake.clone()),
@@ -479,7 +482,7 @@ impl App {
                     false
                 }
                 Done::Original(composer, original) => {
-                    composer::read(self, composer, original);
+                    self.original_read(composer, original);
                     true
                 }
                 Done::Logo(domain, kept) => self.avatars.recalled(domain, kept, &mut self.disk, format::now()),

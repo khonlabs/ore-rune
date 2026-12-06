@@ -26,13 +26,13 @@ ore-rune/
 │           ├── lib.rs      AppSpec (+ `on_open_url` รับ `mailto:` จากระบบ), window chrome, run()
 │           ├── app.rs      struct App (state ของหน้าต่าง), Mail (Opening/Open/Failed), scope + selection,
 │           │               choose(event), perform(intent), setup/poll/close
-│           ├── app/compose composer ในหน้าต่าง: อ่านเมลต้นทางของคำตอบบน disk thread, อ่านไฟล์ที่แนบบน worker,
-│           │               เก็บ/ทิ้ง draft, `mailto:`
+│           ├── app/compose composer ในหน้าต่าง: อ่านเมลต้นทางของคำตอบบน disk thread (body ไม่อยู่ที่นี่ → ดาวน์โหลด
+│           │               จาก server ก่อน: `Originals`), อ่านไฟล์ที่แนบบน worker, เก็บ/ทิ้ง draft, `mailto:`
 │           ├── app/outbox  ส่งเมล: hold ไว้ให้ undo, `Mailer` (worker ส่งทีละฉบับตามลำดับ ผ่าน transport ของ account และ
 │           │               file สำเนาใน Sent ของ server ที่ไม่เก็บเอง), Outbox
 │           ├── app/sync    ให้ทุก account ตรงกับ server: `Servers` (session ต่อ account), worker ต่อ account,
 │           │               `Syncing` บน UI thread, timer เดียว (`SYNC_DUE`), Get Mail, ตื่นจาก sleep → `Reconnect`;
-│           │               sync/downloads: ดาวน์โหลดเมลทั้งฉบับ (body ที่ reader แสดง + เมลใหม่ล่วงหน้า);
+│           │               sync/downloads: ดาวน์โหลดเมลทั้งฉบับ (body ที่ reader แสดง, เมลที่ composer ตอบ + เมลใหม่ล่วงหน้า);
 │           │               sync/watching: watch ต่อ account (server บอกเองว่าอะไรเปลี่ยน → อ่าน scope นั้นทันที);
 │           │               sync/older: เมลเก่ากว่าที่นี่จาก server ที่มี ตามที่ list ขอ (Load Older);
 │           │               sync/searching: ค้นบน server ของทุก account (worker ค้นต่อ account, ทีละ part ที่ได้);
@@ -605,8 +605,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   (`window(FIRST_READ)`, แบบหน้าแรกของ server จริง) ที่เหลือมาเมื่อเลื่อนไปถึง. server ลืมทุกอย่างเมื่อ Ore ปิด
 - **ดาวน์โหลด (`app/sync/downloads`)** — เมลทั้งฉบับจาก server ข้าง ๆ sync: `Downloads` ต่อ account มี worker และ session
   ของมันเอง (session ที่สองจาก `Servers`, เริ่มเมื่อเมลแรกถูกขอ) เมลที่เปิดจึงไม่ต้องรอหลัง sync ยาว ๆ; ทีละฉบับ, ที่ reader
-  แสดงก่อน (`Wanted::Now`, ขอล่าสุดก่อน) แล้วที่ดึงล่วงหน้า (`Wanted::Ahead`, ตามลำดับ); worker อ่านด้วย ore-mime
-  (`ParsedMessage::content`) นอก UI thread
+  แสดงหรือ composer ตอบก่อน (`Wanted::Now`, ขอล่าสุดก่อน) แล้วที่ดึงล่วงหน้า (`Wanted::Ahead`, ตามลำดับ); worker อ่านด้วย
+  ore-mime (`ParsedMessage::content`) นอก UI thread
+  - ทุกฉบับที่ขอได้ `Downloaded` กลับเสมอ (body หรือเหตุผล): เก็บไม่ได้, หายจาก server หรือจากที่นี่ระหว่างรอคิว (`GONE`),
+    worker หยุด (`DOWNLOADS_STOPPED`) — reader และ composer ที่รอจึงไม่ค้าง
   - เก็บ: `set_body` + `set_file` เฉพาะไฟล์ที่ header ของ server บอก — header ของ server คือความจริงของแถวและไฟล์
     (`says_the_same` เทียบ attachments: ถ้าเอาของเมลทั้งฉบับมาแทน upsert ครั้งหน้าจะกลายเป็นเมลอื่นและ body หาย)
   - server ที่อธิบาย MIME tree ไม่ได้ (Microsoft Graph) ให้ header ที่ไฟล์ยังไม่ list (`Attachments::Unlisted { files }`:
@@ -1138,6 +1140,12 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - `composer::open(host, Request)`: ข้อความใหม่และ draft ที่เขียนที่นี่เริ่มทันที; คำตอบและ draft จากที่อื่นขอ
     `read_message` → app อ่าน body (+ ไฟล์เมื่อ forward หรือ take up) บน disk thread หลัง save → `composer::read`; ได้ไม่ครบที่ขอ
     (quote ได้แค่ preview, ไฟล์ที่หาไม่เจอ) composer บอก
+  - **`Originals` (`app/compose/originals.rs`)** — state machine ต่อ composer ที่ยัง `Preparing`: `Disk` → body ไม่อยู่ที่นี่ →
+    `Server { read }` (ขอ server ทั้งฉบับ `Wanted::Now`, เก็บสิ่งที่ disk อ่านได้ไว้) → มาแล้ว → `Downloaded` (อ่าน disk อีกครั้ง
+    หลัง save: body และไฟล์ที่เพิ่ง list เช่นของ Graph) → เริ่ม; server ให้ไม่ได้หรือไม่มี server (เมลที่อยู่ที่นี่อย่างเดียว,
+    account รอ sign in) → เริ่มจาก `read` ทันที (preview + บอกว่าไม่ครบ). เมลที่มาถึงขณะ disk ยังอ่านอยู่ (reader ขอไว้ก่อน)
+    → `Overtaken`: อ่านซ้ำแทนการขอ server รอบสอง; composer ที่ปิดระหว่างรอ (รวมของ account ที่ลบ) ถูกลืม
+    (`Dock::is_preparing`)
   - `Asking` ทีละอย่างทับหน้าต่างขณะ composer ขยาย: เมนู From, ถามก่อนทิ้ง draft ที่มีเนื้อหา, สิ่งที่ต้องบอก (เช่นส่งไม่ได้เพราะ
     ไม่มีผู้รับ แล้วพาไปที่ field นั้น); ระหว่างถาม คีย์ของหน้าต่างไม่ทำงาน (`Dock::is_asking`)
   - คีย์ของ composer มาก่อน field (`keys.rs`): ⇧⌘D ส่ง, ⇧⌘A แนบไฟล์, ⇧⌘⌫ ทิ้ง, ⌥⌘1–4 ไป To/Cc/Bcc/Subject; ⌘N ของหน้าต่าง

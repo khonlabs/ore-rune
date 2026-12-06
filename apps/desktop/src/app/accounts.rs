@@ -39,6 +39,7 @@ impl App {
             .collect();
         let fallback = self.selection.fallback(&staying);
         composer::forget_account(self, id);
+        self.forget_closed_originals();
         let Some(account) = self.store.account(id).cloned() else {
             return self.report(StoreError::UnknownAccount(id));
         };
