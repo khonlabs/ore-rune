@@ -237,16 +237,20 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     ทุก scope ของ account); provider ที่ชื่อไม่เคยหมดอายุไม่ตั้ง
   - upsert ชื่อที่รู้จัก: ถ้าเนื้อหาเหมือนเดิม (`says_the_same`: ทุกอย่างยกเว้นที่ file, flag, preview) อยู่ที่เดิม `MessageId`
     เดิม; ถ้าพูดอย่างอื่นแล้ว (draft ที่แก้บน server) เป็นอีกฉบับ — ฉบับเก่าออก (body ไปด้วย) ฉบับใหม่เข้าแทน
+  - upsert ชื่อใหม่ที่ Message-ID ตรงกับเมลที่อยู่ที่นี่ที่เดียวของ account เดียวกัน (สำเนาที่ Sent เก็บตอนส่ง, `filed_here_first`
+    หาผ่าน index ของ conversation ไม่ไล่ทุกฉบับ) — ฉบับที่นี่ออก (body และไฟล์ไปด้วย) สำเนาของ server เข้าแทนด้วย `MessageId` ใหม่
+    เพราะ body ของ id หนึ่งไม่เคยเปลี่ยน (reader และ disk ถือตามนั้น); นับใน `inserted` จึงดึง body จาก server ล่วงหน้า. draft ของ
+    Ore ไม่มี Message-ID จึงไม่ถูกแทน; เมลที่มีชื่อบน server แล้วไม่ถูกแทนด้วยชื่ออื่น (ส่งถึงตัวเอง = สองฉบับ)
   - mailbox ที่เนื้อหาตามส่วนที่เหลือ (Starred, All Mail) ใน header ถูกข้าม — flag บอกว่า Flagged มีอะไร
   - `flags`/`placements` ของชื่อที่ไม่อยู่ที่นี่ข้ามไป (มาทั้งฉบับทีหลัง); `vanished` ชนะทุก field
   - cursor `None` = คงเดิม; `reached_end` พบแล้วพบตลอดจน reset
-  - คืน `Applied { inserted }` — เมลที่ใหม่สำหรับ Ore ตามลำดับที่ server ให้ (ไม่นับฉบับที่แทนฉบับเดิม หรือที่มาแล้วหายใน
+  - คืน `Applied { inserted }` — เมลที่ใหม่สำหรับ Ore ตามลำดับที่ server ให้ (ไม่นับฉบับที่แทนฉบับชื่อเดิม หรือที่มาแล้วหายใน
     ชุดเดียวกัน) สำหรับ new mail และดึง body ล่วงหน้า
 - **`ServerCopy { reference, mailboxes, flags }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
   `Message` ที่ UI อ่าน; เมลแสดง = copy ⊕ สิ่งที่ยังขอ server อยู่ (หัวข้อถัดไป) — เปลี่ยนแค่ copy ไม่ขยับ `revision`
 - **`sync_state(account, scope)`** — `SyncState { progress, known }`: known = ชื่อเมลของทั้ง account หรือที่ server file ใน
   mailbox นั้น ให้ provider บอกได้ว่าอะไรหายจาก server
-- เมลที่อยู่ที่นี่ที่เดียวไม่มีชื่อบน server จึงไม่มี change set ไหนแตะ
+- เมลที่อยู่ที่นี่ที่เดียวไม่มีชื่อบน server จึงไม่มี change set ไหนแตะ ยกเว้นสำเนาใน Sent ที่ให้ที่แก่สำเนาของ server (ข้างบน)
 
 ## สิ่งที่ขอ server (`ore_core::{change, request}`, `store/requests.rs`)
 

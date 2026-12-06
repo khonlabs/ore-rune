@@ -3,7 +3,9 @@
 //! refuses the set and leaves the store as it was. What the server says stands over what the store
 //! held, but for what the server is yet to be asked, which stays made over it
 //! ([`request`](crate::request)): a message deleted for good here stays gone. A message known here
-//! alone, such as a draft written here, has no name on a server, so no change set reaches it.
+//! alone, such as a draft written here, has no name on a server, so no change set reaches it, but
+//! for the copy Sent keeps of a message sent: once the server's copy comes, known by its Message-ID,
+//! it takes that one's place, and its body comes from the server.
 
 use std::collections::{HashMap, HashSet};
 
@@ -105,7 +107,7 @@ impl MailStore {
     }
 
     /// Takes `header` as the message its server calls by its name, filed in `mailboxes`: in place
-    /// of the message of that name here, if there is one.
+    /// of the message of that name here, or of the one filed here first it is the server's copy of.
     fn upsert(&mut self, account: AccountId, header: Header, mailboxes: Vec<MailboxId>) {
         let copy =
             ServerCopy { reference: header.reference.clone(), mailboxes: mailboxes.clone(), flags: header.flags };
@@ -121,14 +123,27 @@ impl MailStore {
                 self.show_server_state(account, id, copy);
             }
             _ => {
-                if let Some(id) = known {
-                    self.remove(id);
+                // The message of that name changed beyond what changes on a server, or this is
+                // the server's copy of one filed here first: either gives way to the server's.
+                if let Some(stale) = known.or_else(|| self.filed_here_first(account, &new)) {
+                    self.remove(stale);
                 }
                 let id = MessageId(self.next_message + 1);
                 self.insert_checked(id, new);
                 self.keep_copy(account, id, copy);
             }
         }
+    }
+
+    /// The message of `account` that `new` is the server's copy of, filed here before the server
+    /// had it: the copy of a message sent that Sent keeps. It has `new`'s Message-ID and is here
+    /// alone, with no copy on a server; a draft of Ore's has no Message-ID, so it is never one.
+    fn filed_here_first(&self, account: AccountId, new: &NewMessage) -> Option<MessageId> {
+        let message_id = message_id(new.message_id.clone())?;
+        self.threads.conversation_naming(account, &message_id).iter().copied().find(|&id| {
+            self.servers.copy(id).is_none()
+                && self.messages.get(&id).is_some_and(|m| m.message_id.as_deref() == Some(&message_id))
+        })
     }
 
     /// Changes the server's copy of the message it calls `reference` as `change` says, and shows

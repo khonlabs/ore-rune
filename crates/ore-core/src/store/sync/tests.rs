@@ -348,6 +348,88 @@ fn mail_known_here_alone_is_out_of_every_servers_reach() {
     assert!(store.sync_state(HOME, &SyncScope::Mailbox(name("Drafts"))).known.is_empty());
 }
 
+/// HOME with its Sent listed, and the copy Sent keeps of an answer to `answered` filed there
+/// before the server had it, as it is once the answer went: sent as `<sent-1@home.example>`.
+fn sent_here(store: &mut MailStore, answered: &Header) -> MessageId {
+    let sent = RemoteMailbox::new(name("Sent"), MailboxRole::Sent, "Sent");
+    store.replace_mailboxes(HOME, home_listing().into_iter().chain([sent]).collect()).unwrap();
+    let copy = store
+        .ingest(NewMessage {
+            account: HOME,
+            mailboxes: vec![mailbox(store, HOME, "Sent")],
+            from: Address::new("Me", "me@home.example"),
+            to: vec![answered.from.clone()],
+            subject: format!("Re: {}", answered.subject),
+            received: at(30),
+            flags: Flags::SEEN,
+            message_id: Some("<sent-1@home.example>".to_owned()),
+            in_reply_to: answered.message_id.clone(),
+            references: answered.message_id.clone().into_iter().collect(),
+            ..NewMessage::default()
+        })
+        .unwrap();
+    store.take_changes();
+    copy
+}
+
+/// The server's copy of the answer [`sent_here`] filed, which it calls `remote`.
+fn sent_there(remote: &str, answered: &Header) -> Header {
+    Header {
+        from: Address::new("Me", "me@home.example"),
+        to: vec![answered.from.clone()],
+        subject: format!("Re: {}", answered.subject),
+        flags: Flags::SEEN,
+        message_id: Some("<SENT-1@home.example>".to_owned()),
+        in_reply_to: answered.message_id.clone(),
+        references: answered.message_id.clone().into_iter().collect(),
+        ..header(remote, &["Sent"], 31)
+    }
+}
+
+#[test]
+fn the_servers_copy_of_a_message_sent_takes_the_place_of_the_one_filed_here() {
+    let mut store = store();
+    let answered = header("1", &["INBOX"], 10);
+    store.apply_changes(HOME, upserts(inbox(), vec![answered.clone()])).unwrap();
+    let original = named(&store, HOME, "1");
+    let filed = sent_here(&mut store, &answered);
+
+    let sent = SyncScope::Mailbox(name("Sent"));
+    let applied = store.apply_changes(HOME, upserts(sent, vec![sent_there("7", &answered)])).unwrap();
+
+    let copy = named(&store, HOME, "7");
+    assert!(store.message(filed).is_none(), "the one filed here gave way");
+    assert_eq!(store.messages_in(Scope::Mailbox(mailbox(&store, HOME, "Sent"))).as_ref(), &[copy]);
+    assert_eq!(store.message(copy).unwrap().received, at(31), "as the server has it");
+    assert_eq!(store.conversation(original), vec![original, copy], "in the conversation it answers");
+    assert_eq!(applied.inserted, vec![copy], "its body is to come from the server");
+    let changes = store.take_changes();
+    assert_eq!(changes.removed().collect::<Vec<_>>(), vec![filed], "the body filed here goes with it");
+}
+
+#[test]
+fn only_mail_kept_here_alone_gives_way_to_a_servers_copy() {
+    let mut store = store();
+    let answered = header("1", &["INBOX"], 10);
+    store.apply_changes(HOME, upserts(inbox(), vec![answered.clone()])).unwrap();
+    let filed = sent_here(&mut store, &answered);
+
+    // Another account's copy of the same message is that account's own.
+    let elsewhere = Header { mailboxes: vec![name("INBOX")], ..sent_there("7", &answered) };
+    store.apply_changes(WORK, upserts(inbox(), vec![elsewhere])).unwrap();
+    assert!(store.message(filed).is_some());
+
+    // Once the server's copy came, a second of the same id is a second copy: sent to oneself, it
+    // is in the Inbox too.
+    let sent = SyncScope::Mailbox(name("Sent"));
+    store.apply_changes(HOME, upserts(sent, vec![sent_there("7", &answered)])).unwrap();
+    let received = Header { mailboxes: vec![name("INBOX")], ..sent_there("8", &answered) };
+    store.apply_changes(HOME, upserts(inbox(), vec![received])).unwrap();
+    let (seven, eight) = (named(&store, HOME, "7"), named(&store, HOME, "8"));
+    assert_ne!(seven, eight);
+    assert!(store.message(seven).is_some() && store.message(eight).is_some());
+}
+
 #[test]
 fn a_sync_starts_from_how_far_its_scope_was_read_and_what_it_holds() {
     let mut store = store();

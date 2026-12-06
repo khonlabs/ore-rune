@@ -127,6 +127,13 @@ impl Threads {
         self.threads.get(&thread).map_or(&[], |t| t.members.as_slice())
     }
 
+    /// The members of `account`'s conversation that `message_id`, normalised, belongs to or is
+    /// named by: where a message of that id is, when one is.
+    pub fn conversation_naming(&self, account: AccountId, message_id: &str) -> &[MessageId] {
+        let token = (account, Token::MessageId(message_id.to_owned()));
+        self.by_token.get(&token).map_or(&[], |&thread| self.members(thread))
+    }
+
     fn open(&mut self, account: AccountId, subject: String, hint: Option<String>) -> ThreadId {
         self.next += 1;
         let id = ThreadId(self.next);
