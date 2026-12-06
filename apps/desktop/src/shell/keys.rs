@@ -6,7 +6,8 @@
 //! [`reader::on_key`]). ⇧⌘B shows and hides the sidebar whatever else is going on.
 //!
 //! Single keys act only while the person keeps them on and nothing takes typing; Settings lists
-//! every key from the same tables ([`shortcuts`]).
+//! every key from the same tables ([`shortcuts`]), and the menu bar offers what they do
+//! ([`offer`], `menus`).
 
 mod latin;
 
@@ -14,7 +15,7 @@ use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
 use ore_feature_reader as reader;
 use ore_feature_settings as settings;
-use ore_ui::keys::{Keys, Press, Shortcut, ShortcutGroup};
+use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup};
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, Tx};
 use rune_kit::shell;
 
@@ -23,7 +24,7 @@ use crate::app::Mail;
 
 /// What the window's own keys do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
+pub(crate) enum Action {
     NewMessage,
     Search,
     Undo,
@@ -89,9 +90,7 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if shell::is_sidebar_toggle(ev) {
         return run(s, Action::Sidebar, tx);
     }
-    // While the reader, a composer or the Outbox asks something (a menu, a list, a question), or
-    // Settings is open, nothing behind it moves.
-    if s.reader.is_asking() || s.dock.is_asking() || s.outbox.is_open() || s.settings.is_open() {
+    if asking(s) {
         return false;
     }
     let typing = tx.text_focused();
@@ -102,6 +101,31 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         _ if typing => false,
         _ => reader::on_key(s, press, tx),
     }
+}
+
+/// Whether the reader, a composer or the Outbox asks something over the window (a menu, a list, a
+/// question), or Settings is open: nothing behind it moves, by key or from the menu bar, but the
+/// sidebar.
+pub(super) fn asking(s: &App) -> bool {
+    s.reader.is_asking() || s.dock.is_asking() || s.outbox.is_open() || s.settings.is_open()
+}
+
+/// `action` as the menu bar offers it now, with its keys: Settings… as a Mac names the item that
+/// opens it, the sidebar's as what it would do, and whether there is a message to write (an
+/// account to write from) or mail to search. Whether anything asks over the window is the menu
+/// bar's to weigh ([`asking`]).
+pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
+    let keys =
+        WINDOW.iter().chain(&LIST).find(|(each, _)| *each == action).map_or(Keys::chords(&[]), |&(_, keys)| keys);
+    let (title, enabled) = match action {
+        Action::Settings => ("Settings…", true),
+        Action::Sidebar if s.sidebar.is_open() => ("Hide Sidebar", true),
+        Action::Sidebar => ("Show Sidebar", true),
+        Action::NewMessage => (action.title(), !s.store.accounts().is_empty()),
+        Action::Search | Action::ChooseAll => (action.title(), s.mail == Mail::Open),
+        _ => (action.title(), true),
+    };
+    Offer { command: action, title, keys, enabled }
 }
 
 /// Every key, as Settings lists them: the window's, then the reader's and the composer's.
@@ -118,7 +142,8 @@ pub(crate) fn shortcuts() -> Vec<ShortcutGroup> {
     groups
 }
 
-fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
+/// Does `action`. False when it does nothing.
+pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
     match action {
         Action::NewMessage => s.new_message(),
         // From the search field too: it selects what was typed, to type over.

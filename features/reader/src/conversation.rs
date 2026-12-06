@@ -1,26 +1,43 @@
 //! The open message's conversation, oldest first: its subject, then each message in full or as
 //! a line to open it up by. The open message always shows in full, the others while unread; the
 //! person opens up or closes one by its header, or all of them at once: Expand All and Collapse
-//! All, or `;` and `:`.
+//! All, or `;` and `:` (⌥⌘→ and ⌥⌘← on a Mac besides).
 //!
 //! Each message opens at the top of its conversation, wherever the last one was scrolled to: the
 //! page is keyed by the open message, so another is a page of its own.
 
 use ore_core::{Message, MessageId};
-use ore_ui::keys::{Keys, Shortcut};
+use ore_ui::keys::{Keys, Shortcut, on_mac};
 use ore_ui::{Scheme, icons, space};
-use rune::{El, ScrollSpec, col, el, icon, row, text};
+use rune::{Chord, ChordKey, ChordMod, El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use crate::{Fold, ReaderHost, card};
 
-/// The single keys that open up every message of the conversation, and close them: Gmail's.
-pub(crate) const EXPAND_ALL: Keys = Keys::single(';');
-pub(crate) const COLLAPSE_ALL: Keys = Keys::single(':');
+/// The keys that open up every message of the conversation, and close them: Gmail's single keys,
+/// and on a Mac Apple Mail's ⌥⌘→ and ⌥⌘← ([`on_mac`]).
+pub(crate) const EXPAND_ALL: Keys = Keys::single(';').or(on_mac(&[command_option(ChordKey::Right)]));
+pub(crate) const COLLAPSE_ALL: Keys = Keys::single(':').or(on_mac(&[command_option(ChordKey::Left)]));
+
+/// ⌥⌘ and `key` on a Mac, Ctrl+Alt and `key` elsewhere.
+const fn command_option(key: ChordKey) -> Chord {
+    Chord::new(key).with(ChordMod::Primary).with(ChordMod::Alt)
+}
+
+/// Opening up every message of the conversation (`opened`), or closing them, as a button, a menu
+/// and a list of shortcuts name it, and its keys.
+pub(crate) const fn fold_all(opened: bool) -> (&'static str, Keys) {
+    if opened { ("Expand All", EXPAND_ALL) } else { ("Collapse All", COLLAPSE_ALL) }
+}
 
 /// Opening up and closing the conversation, and their keys, as Settings lists them.
 pub(crate) fn shortcuts() -> Vec<Shortcut> {
-    vec![Shortcut { does: "Expand All", keys: EXPAND_ALL }, Shortcut { does: "Collapse All", keys: COLLAPSE_ALL }]
+    [true, false]
+        .map(|opened| {
+            let (does, keys) = fold_all(opened);
+            Shortcut { does, keys }
+        })
+        .to_vec()
 }
 
 /// The conversation of `open`, the message open in the reader.
@@ -99,11 +116,9 @@ fn header<H: ReaderHost>(open: &Message, messages: &[(&Message, Fold)], single_k
 
 /// Expand All while a message is closed, Collapse All once none is.
 fn fold_all_button<H: ReaderHost>(any_closed: bool, single_keys: bool, k: &Kit) -> El {
-    let (label, keys, help, opened) = if any_closed {
-        ("Expand All", EXPAND_ALL, "Show every message in full", true)
-    } else {
-        ("Collapse All", COLLAPSE_ALL, "Show every message but this one as a line", false)
-    };
+    let opened = any_closed;
+    let (label, keys) = fold_all(opened);
+    let help = if opened { "Show every message in full" } else { "Show every message but this one as a line" };
     let mut button =
         Button::new(label).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).help(help).on_press(
             move |host: &mut H| {
@@ -119,9 +134,19 @@ fn fold_all_button<H: ReaderHost>(any_closed: bool, single_keys: bool, k: &Kit) 
 /// Opens up every message of the open conversation (`opened`), or closes every one but the
 /// open message, which always shows in full. False when that changes nothing.
 pub fn expand_all<H: ReaderHost>(host: &mut H, opened: bool) -> bool {
-    let Some(open) = host.selection().open() else { return false };
+    let turning = turning(host, opened);
+    for &message in &turning {
+        host.reader_mut().set_opened(message, opened);
+    }
+    !turning.is_empty()
+}
+
+/// The messages of the open conversation that opening up every one (`opened`), or closing them,
+/// would turn: none while no message is open.
+pub(crate) fn turning<H: ReaderHost>(host: &H, opened: bool) -> Vec<MessageId> {
+    let Some(open) = host.selection().open() else { return Vec::new() };
     let store = host.store();
-    let turning: Vec<MessageId> = store
+    store
         .conversation(open)
         .into_iter()
         .filter(|&id| {
@@ -131,11 +156,7 @@ pub fn expand_all<H: ReaderHost>(host: &mut H, opened: bool) -> bool {
                 Fold::Closed => opened,
             })
         })
-        .collect();
-    for &message in &turning {
-        host.reader_mut().set_opened(message, opened);
-    }
-    !turning.is_empty()
+        .collect()
 }
 
 /// Opens up `message` when it is closed, and closes it when it is opened up: its header.

@@ -4,9 +4,9 @@
 //! [`ReaderHost::apply`].
 
 use ore_core::{Action, Discarded, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId, Scope};
-use ore_ui::keys::{Keys, Press, Shortcut};
+use ore_ui::keys::{Keys, Offer, Press, Shortcut, on_mac};
 use ore_ui::{Scheme, icons, space, widgets};
-use rune::{Chord, ChordKey, El, Icon, Tx, el, icon, row, text};
+use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
 use crate::{Asking, ReaderHost, chosen, newest_first};
@@ -48,17 +48,24 @@ impl Command {
 }
 
 /// The keys that run each command on the chosen messages, in the order Settings lists them:
-/// Gmail's single keys, so habits carry over, and Delete for Trash besides, ⌫ or ⌦.
+/// Gmail's single keys, so habits carry over, and Apple Mail's chords, which work whether or not
+/// single keys are on: ⌃⌘A archives and ⌃⌘I moves to the Inbox on a Mac alone ([`on_mac`]), and
+/// Delete moves to Trash, ⌫ or ⌦.
 const KEYS: [(Command, Keys); 8] = [
-    (Command::Archive, Keys::single('e')),
-    (Command::Junk, Keys::single('!')),
+    (Command::Archive, Keys::single('e').or(on_mac(&[command('a').with(ChordMod::Ctrl)]))),
+    (Command::Junk, Keys::single('!').or(&[command('j').with(ChordMod::Shift)])),
     (Command::Trash, Keys::single('#').or(&[Chord::new(ChordKey::Backspace), Chord::new(ChordKey::Delete)])),
-    (Command::MoveToInbox, Keys::single('i')),
+    (Command::MoveToInbox, Keys::single('i').or(on_mac(&[command('i').with(ChordMod::Ctrl)]))),
     (Command::MoveTo, Keys::single('v')),
-    (Command::MarkRead(true), Keys::single('I')),
-    (Command::MarkRead(false), Keys::single('U')),
-    (Command::ToggleFlag, Keys::single('s')),
+    (Command::MarkRead(true), Keys::single('I').or(&[command('u').with(ChordMod::Shift)])),
+    (Command::MarkRead(false), Keys::single('U').or(&[command('u').with(ChordMod::Alt)])),
+    (Command::ToggleFlag, Keys::single('s').or(&[command('l').with(ChordMod::Shift)])),
 ];
+
+/// `key` with ⌘ on a Mac, Ctrl elsewhere.
+const fn command(key: char) -> Chord {
+    Chord::new(ChordKey::Char(key)).with(ChordMod::Primary)
+}
 
 /// The keys that run `command`: none for Delete Forever, which is asked first.
 pub(crate) fn keys(command: Command) -> Keys {
@@ -73,6 +80,27 @@ pub(crate) fn command_for(press: Press<'_>, tx: &Tx) -> Option<Command> {
 /// The commands and their keys, as Settings lists them.
 pub(crate) fn shortcuts() -> Vec<Shortcut> {
     KEYS.iter().map(|&(command, keys)| Shortcut { does: command.title(), keys }).collect()
+}
+
+/// `command` as a menu offers it for `messages`, the chosen ones, in any order: what it reads for
+/// them, as the toolbar names it (Not Junk for mail all in Junk, Delete Forever… for mail all in
+/// Trash, Unflag once all are flagged), its keys, and whether it would do anything to them.
+pub(crate) fn offer(store: &MailStore, command: Command, messages: &[&Message]) -> Offer<Command> {
+    let lie = || discarded(store, messages);
+    let title = match command {
+        Command::Junk if lie() == Some(Discarded::Junk) => "Not Junk",
+        Command::Trash if lie() == Some(Discarded::Trash) => "Delete Forever…",
+        Command::ToggleFlag if !messages.is_empty() && all_flagged(messages) => "Unflag",
+        Command::ToggleFlag => "Flag",
+        command => command.title(),
+    };
+    let enabled = match command {
+        Command::MarkRead(read) => messages.iter().any(|m| m.is_read() != read),
+        Command::MoveTo => !store.move_targets(messages).is_empty(),
+        Command::DeleteForever => lie().is_some(),
+        _ => !messages.is_empty(),
+    };
+    Offer { command, title, keys: keys(command), enabled }
 }
 
 /// Runs `command` on the chosen messages. False when none is chosen, or the command has nothing

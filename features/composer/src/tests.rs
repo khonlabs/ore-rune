@@ -473,3 +473,51 @@ fn a_draft_written_elsewhere_is_saved_in_its_place() {
     let kept = rt.state.store.draft(elsewhere).expect("in the place of the one written elsewhere");
     assert_eq!(kept.text, "Friday works! 12:00? See you there.");
 }
+
+/// What the menu bar is offered, as `(title, enabled)`.
+fn offered(rt: &Runtime<Host>) -> Vec<(&'static str, bool)> {
+    offers(&rt.state).iter().map(|offer| (offer.title, offer.enabled)).collect()
+}
+
+#[test]
+fn the_menu_bar_is_offered_the_composers_commands_on_the_expanded_one() {
+    let mut rt = window();
+    assert!(offered(&rt).iter().all(|&(_, enabled)| !enabled), "no composer, nothing to do");
+    let mut ran = true;
+    rt.update(|host, tx| ran = run(host, Command::Send, tx));
+    assert!(!ran);
+
+    let mut rt = writing_new();
+    assert_eq!(
+        offered(&rt),
+        [
+            ("Send", false),
+            ("Attach Files…", true),
+            ("Discard Draft", true),
+            ("To", true),
+            ("Cc", true),
+            ("Bcc", true),
+            ("Subject", true),
+        ],
+        "Send waits for someone to send to; the fields go as their labels name them",
+    );
+    type_text(&mut rt, "ploy@ore.example");
+    assert_eq!(offered(&rt)[0], ("Send", true));
+
+    click(&mut rt, "composer-1-minimize");
+    assert!(offered(&rt).iter().all(|&(_, enabled)| !enabled), "minimized, it isn't the one written in");
+}
+
+#[test]
+fn a_command_from_the_menu_bar_does_what_its_key_does() {
+    let mut rt = writing_new();
+    let mut ran = false;
+    rt.update(|host, tx| ran = run(host, Command::GoTo(Field::Bcc), tx));
+    settle(&mut rt);
+    assert!(ran);
+    assert_eq!(focused(only(&rt)), Some(Field::Bcc), "Bcc shows, with the keyboard in it");
+
+    rt.update(|host, tx| ran = run(host, Command::Discard, tx));
+    settle(&mut rt);
+    assert!(rt.state.dock.composers().is_empty(), "an empty draft goes without asking");
+}

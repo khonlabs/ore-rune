@@ -1,9 +1,12 @@
-//! The window: where each feature sits, and the keys that work anywhere in it.
+//! The window: where each feature sits, the keys that work anywhere in it, and the menu bar that
+//! offers what they do.
 
 mod keys;
+mod menus;
 mod notices;
 mod unopened;
 mod view;
 
 pub(crate) use keys::{on_key, shortcuts};
+pub(crate) use menus::{MenuBar, bar as menu_bar};
 pub(crate) use view::view;

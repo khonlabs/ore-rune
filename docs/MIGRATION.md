@@ -85,11 +85,14 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] Settings (gear ที่ footer, ⌘,): General — Theme (System/Light/Dark), Load remote content (ไม่โหลดใน Junk เสมอ),
   Undo send delay (ปิด, 5–30 s); Accounts — ลำดับ (ลาก หรือ ⌥↑/⌥↓), ชื่อใน sidebar, ชื่อผู้ส่ง, aliases (ตรวจว่าเป็น
   address), signature, ลบ account (ถามก่อน บอกสิ่งที่มีแค่ในเครื่องนี้ที่จะหายไป); Shortcuts — จำไว้ข้าม launch —
-  Notifications ไปกับ M5h; สถานะการเชื่อมต่อของ account และ aliases ที่ Gmail กำหนดรอ M6
+  Dock/Taskbar นับเมลที่ยังไม่อ่าน (เปิด/ปิดได้) — Notifications ไปกับ M6 (มาพร้อมเมลใหม่จาก sync); สถานะการเชื่อมต่อ
+  ของ account และ aliases ที่ Gmail กำหนดรอ M6
 - [x] Shortcuts: single-key แบบ Gmail (+ c เขียนใหม่) ทำงานแม้ใช้ input source ไทย ปิดได้ใน Settings, ⌘ chords, ⌫/⌦;
   หน้า Shortcuts แสดงทุกคีย์จากตารางเดียวกับที่ใช้อ่านคีย์และ tooltip (`ore_ui::keys`) — แทนการเลือก layout (Ore/Gmail)
-  ด้วยชุดเดียวแบบ Gmail ที่เปิด/ปิดได้; เมนูของ app → M5h
-- [~] `mailto:` เปิดใน Ore — ยังไม่มี: notifications เมลใหม่ + actions, unread badge บน Dock, ตั้งเป็น default mail app
+  ด้วยชุดเดียวแบบ Gmail ที่เปิด/ปิดได้; chord แบบ Apple Mail (⌃⌘A, ⇧⌘J, ⇧⌘U/⌥⌘U, ⇧⌘L, ⌥⌘→/⌥⌘← …)
+- [x] Menu bar ของ Mac: ทุกคำสั่งพร้อมคีย์จากตารางเดียวกัน (File, Edit, View, Message), ชื่อและ enabled ตาม state
+- [x] จำนวนเมลที่ยังไม่อ่านบนไอคอนใน Dock (Mac) / taskbar (Windows)
+- [~] `mailto:` เปิดใน Ore — ยังไม่มี: ตั้งเป็น default mail app; notifications เมลใหม่ + actions → M6
 
 ## M6 — Sync + providers ⬜
 
@@ -102,6 +105,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [ ] Gmail REST (history sync, labels, send-as aliases)
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)
 - [ ] Server search, avatars
+- [ ] Notifications เมลใหม่ (+ actions: Archive, Mark as Read, Reply) เมื่อ sync นำเมลใหม่มา; Settings › Notifications
 
 ## M7 — Calendar ⬜
 

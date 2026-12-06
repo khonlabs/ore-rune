@@ -1,0 +1,83 @@
+//! What the reader does from a key or from the menu bar ([`Act`]): answer the open message, run a
+//! [`Command`] on the chosen messages, or open up or close the whole conversation. A key finds its
+//! act in the same tables the menu bar offers ([`offers`]), so the two never differ.
+
+use ore_core::{Answer, Message};
+use ore_ui::keys::{Offer, Press};
+use rune::Tx;
+
+use crate::triage::{self, Command};
+use crate::{ReaderHost, answer, conversation};
+
+/// What the reader does from a key or from the menu bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// Answers the message open in the reader.
+    Answer(Answer),
+    /// Runs a command on the chosen messages.
+    Run(Command),
+    /// Opens up every message of the open conversation.
+    ExpandAll,
+    /// Closes every message of the open conversation but the open one.
+    CollapseAll,
+}
+
+/// Filing the chosen messages, as the menu bar lists it.
+const FILING: [Command; 5] = [Command::Archive, Command::Junk, Command::Trash, Command::MoveToInbox, Command::MoveTo];
+
+/// Marking the chosen messages, as the menu bar lists it.
+const MARKING: [Command; 3] = [Command::MarkRead(true), Command::MarkRead(false), Command::ToggleFlag];
+
+/// The act `press` asks for, if any.
+pub(crate) fn act_for(press: Press<'_>, tx: &Tx) -> Option<Act> {
+    if conversation::EXPAND_ALL.matches(press, tx) {
+        return Some(Act::ExpandAll);
+    }
+    if conversation::COLLAPSE_ALL.matches(press, tx) {
+        return Some(Act::CollapseAll);
+    }
+    answer::answer_for(press, tx).map(Act::Answer).or_else(|| triage::command_for(press, tx).map(Act::Run))
+}
+
+/// Does `act`. False when it does nothing: no message is chosen, the open one can't be answered,
+/// or the conversation is already as `act` would leave it.
+pub fn act<H: ReaderHost>(host: &mut H, act: Act, tx: &mut Tx) -> bool {
+    match act {
+        Act::Answer(answer) => answer::answer(host, answer),
+        Act::Run(command) => triage::run(host, command, tx),
+        Act::ExpandAll => conversation::expand_all(host, true),
+        Act::CollapseAll => conversation::expand_all(host, false),
+    }
+}
+
+/// The acts the menu bar offers, with what each reads and whether it would do anything now, in
+/// the menu's sections: answering the open message, filing the chosen messages, marking them, and
+/// opening up or closing the open conversation.
+pub fn offers<H: ReaderHost>(host: &H) -> [Vec<Offer<Act>>; 4] {
+    let store = host.store();
+    let chosen: Vec<&Message> = host.selection().messages().filter_map(|id| store.message(id)).collect();
+    let run = |command| {
+        let offer = triage::offer(store, command, &chosen);
+        Offer { command: Act::Run(offer.command), title: offer.title, keys: offer.keys, enabled: offer.enabled }
+    };
+    let answerable = answer::answerable(host).is_some();
+    let answering = answer::KEYS
+        .iter()
+        .map(|&(answer, keys)| Offer {
+            command: Act::Answer(answer),
+            title: answer::title(answer),
+            keys,
+            enabled: answerable,
+        })
+        .collect();
+    let folding = [(Act::ExpandAll, true), (Act::CollapseAll, false)]
+        .map(|(act, opened)| {
+            let (title, keys) = conversation::fold_all(opened);
+            Offer { command: act, title, keys, enabled: !conversation::turning(host, opened).is_empty() }
+        })
+        .to_vec();
+    [answering, FILING.map(run).to_vec(), MARKING.map(run).to_vec(), folding]
+}
+
+#[cfg(test)]
+mod tests;

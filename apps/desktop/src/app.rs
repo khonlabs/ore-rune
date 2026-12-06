@@ -53,6 +53,8 @@ use prefs::{Preference, Preferences};
 pub(crate) use scenes::SCENES;
 use wake::Wake;
 
+use crate::shell::{self, MenuBar};
+
 /// Ore's id among the system's apps: where its files are kept is named after it.
 const APP_ID: &str = "com.khonlabs.ore";
 
@@ -100,6 +102,8 @@ pub struct App {
     window_appearance: Option<Appearance>,
     /// Ore's icon, counting the mail unread.
     pub(crate) icon: Icon,
+    /// The menu bar, offering what the keys do.
+    pub(crate) menu_bar: MenuBar,
     /// What the Outbox shows of the messages whose tries failed.
     pub(crate) outbox: Outbox,
     /// The changes the person made, to take back.
@@ -181,6 +185,7 @@ impl App {
             choices: kept.choices,
             window_appearance: None,
             icon: Icon::default(),
+            menu_bar: MenuBar::default(),
             outbox: Outbox::default(),
             wake,
             scope: Scope::AllInboxes,
@@ -209,8 +214,8 @@ impl App {
     }
 
     /// Takes in what work on other threads finished, keeps the drafts due, starts the mail due on
-    /// its way, saves what changed, starts what the window now needs, and shows and closes notices
-    /// by the clock, `now`. True when what it shows changed.
+    /// its way, saves what changed, starts what the window now needs, has the icon and the menu bar
+    /// follow, and shows and closes notices by the clock, `now`. True when what it shows changed.
     pub(crate) fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.follow_appearance(tx);
         let saving = self.files.transfers().saving();
@@ -232,6 +237,8 @@ impl App {
             self.tell(why);
         }
         self.follow_unread();
+        let menus = shell::menu_bar(self);
+        self.menu_bar.show(menus);
         let told = self.notices.poll(now, tx.window_visible());
         match self.notices.next_due() {
             Some(due) => tx.wake_at_key(NOTICE_DUE, due),

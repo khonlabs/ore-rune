@@ -1,8 +1,10 @@
 //! The expanded composer's keys, while the keyboard is anywhere in it, before its fields see them:
 //! ⇧⌘D sends, ⇧⌘A attaches files, ⇧⌘⌫ discards the draft, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and
-//! Subject. Its fields keep every other key, ⌘⌫ deleting to the start of the line among them.
+//! Subject. Its fields keep every other key, ⌘⌫ deleting to the start of the line among them. The
+//! menu bar offers the same [`Command`]s, on the expanded composer wherever the keyboard is
+//! ([`offers`], [`run`]).
 
-use ore_ui::keys::{Keys, Press, Shortcut};
+use ore_ui::keys::{Keys, Offer, Press, Shortcut};
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
 use crate::dock::ComposerId;
@@ -15,25 +17,29 @@ pub(crate) const ATTACH: Chord = command_shift(ChordKey::Char('a'));
 pub(crate) const DISCARD: Chord = command_shift(ChordKey::Backspace);
 
 /// What the composer's keys do, and the keys, in the order Settings lists them.
-const KEYS: [(Action, Keys); 7] = [
-    (Action::Send, Keys::chords(&[SEND])),
-    (Action::Attach, Keys::chords(&[ATTACH])),
-    (Action::Discard, Keys::chords(&[DISCARD])),
-    (Action::GoTo(Field::To), Keys::chords(&[command_option('1')])),
-    (Action::GoTo(Field::Cc), Keys::chords(&[command_option('2')])),
-    (Action::GoTo(Field::Bcc), Keys::chords(&[command_option('3')])),
-    (Action::GoTo(Field::Subject), Keys::chords(&[command_option('4')])),
+const KEYS: [(Command, Keys); 7] = [
+    (Command::Send, Keys::chords(&[SEND])),
+    (Command::Attach, Keys::chords(&[ATTACH])),
+    (Command::Discard, Keys::chords(&[DISCARD])),
+    (Command::GoTo(Field::To), Keys::chords(&[command_option('1')])),
+    (Command::GoTo(Field::Cc), Keys::chords(&[command_option('2')])),
+    (Command::GoTo(Field::Bcc), Keys::chords(&[command_option('3')])),
+    (Command::GoTo(Field::Subject), Keys::chords(&[command_option('4')])),
 ];
 
+/// What the person does with the composer they are writing in, from a key or the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
+pub enum Command {
     Send,
+    /// Asks which files to attach.
     Attach,
+    /// Throws the draft away, asking first when there is anything in it to lose.
     Discard,
+    /// Gives the keyboard to a field, showing Bcc first if need be.
     GoTo(Field),
 }
 
-impl Action {
+impl Command {
     /// What it does, as a list of shortcuts names it.
     fn title(self) -> &'static str {
         match self {
@@ -51,32 +57,57 @@ impl Action {
 
 /// The composer's keys, as Settings lists them.
 pub(crate) fn shortcuts() -> Vec<Shortcut> {
-    KEYS.iter().map(|&(action, keys)| Shortcut { does: action.title(), keys }).collect()
+    KEYS.iter().map(|&(command, keys)| Shortcut { does: command.title(), keys }).collect()
+}
+
+/// The commands the menu bar offers, with whether each would do anything now: Send, Attach Files…
+/// and Discard Draft, then going to each field, named as its label names it. All act on the
+/// expanded composer, once it is written in: none is while every composer is minimized, or the
+/// expanded one is still getting ready. Send waits, as its button does, for someone to send to
+/// and for the files on their way.
+pub fn offers<H: ComposerHost>(host: &H) -> Vec<Offer<Command>> {
+    let writing = host.dock().expanded().and_then(|id| host.dock().writing(id));
+    KEYS.iter()
+        .map(|&(command, keys)| {
+            let (title, enabled) = match command {
+                Command::Send => (command.title(), writing.is_some_and(|writing| writing.can_send())),
+                Command::GoTo(field) => (field.name(), writing.is_some()),
+                _ => (command.title(), writing.is_some()),
+            };
+            Offer { command, title, keys, enabled }
+        })
+        .collect()
+}
+
+/// Runs `command` on the expanded composer, from the menu bar. False when none is expanded.
+pub fn run<H: ComposerHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
+    let Some(id) = host.dock().expanded() else { return false };
+    run_on(host, id, command, tx);
+    true
 }
 
 /// Runs what `ev` asks of composer `id`. True when the key is one of its own, even held down: it
 /// acts once, and the field the keyboard is in never sees the key.
 pub(crate) fn on_key<H: ComposerHost>(host: &mut H, id: ComposerId, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let Some(action) = action(ev, tx) else { return false };
-    if tx.key_repeat() {
-        return true;
+    let press = Press { event: ev, single: None };
+    let Some(&(command, _)) = KEYS.iter().find(|(_, keys)| keys.matches(press, tx)) else { return false };
+    if !tx.key_repeat() {
+        run_on(host, id, command, tx);
     }
-    match action {
-        Action::Send => send(host, id),
-        Action::Attach => files::choose::<H>(id, tx),
-        Action::Discard => ask_to_discard(host, id),
-        Action::GoTo(field) => {
+    true
+}
+
+fn run_on<H: ComposerHost>(host: &mut H, id: ComposerId, command: Command, tx: &mut Tx) {
+    match command {
+        Command::Send => send(host, id),
+        Command::Attach => files::choose::<H>(id, tx),
+        Command::Discard => ask_to_discard(host, id),
+        Command::GoTo(field) => {
             if let Some(writing) = host.dock_mut().writing_mut(id) {
                 writing.focus(field);
             }
         }
     }
-    true
-}
-
-fn action(event: &KeyEvent, tx: &Tx) -> Option<Action> {
-    let press = Press { event, single: None };
-    KEYS.iter().find(|(_, keys)| keys.matches(press, tx)).map(|&(action, _)| action)
 }
 
 /// ⇧⌘ and `key` on a Mac, Ctrl+Shift and `key` elsewhere.

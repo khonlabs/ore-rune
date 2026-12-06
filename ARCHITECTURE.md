@@ -46,7 +46,8 @@ ore-rune/
 │           │               for App
 │           ├── shell/      view.rs (SplitView: sidebar + Outbox + ปุ่ม Settings | list | reader, dock ของ composer)
 │           │               · keys.rs (ตารางคีย์ของหน้าต่าง `WINDOW`/`LIST` แล้วส่งต่อ reader; รวมทุกตารางให้ Settings)
-│           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · notices.rs (แถบ notice ใต้ content)
+│           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · menus.rs (menu bar ของ Mac จากตารางคีย์เดียวกัน)
+│           │               · notices.rs (แถบ notice ใต้ content)
 │           │               · unopened.rs (หน้าเปิดเมลไม่ได้)
 │           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
@@ -78,7 +79,7 @@ ore-rune/
 │   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body /
 │   │                       write_file / search_bodies / search_text
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
-│                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง)
+│                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`)
 └── scripts/arch-check.sh   guardrails
 ```
 
@@ -321,7 +322,8 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   label ที่เปิดอยู่ด้วย (`Move { from }`)
 - **Delete Forever** — เฉพาะเมลใน Trash/Junk; Dialog ที่ Cancel เป็นปุ่ม default (Return = เก็บไว้) บอกหัวเรื่องเมื่อมีข้อความเดียว
   และจำนวนเมื่อหลายข้อความ
-- **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫/⌦ = Trash; `;` `:` เปิด/ยุบทั้ง conversation) อยู่ในตาราง `KEYS` ของ
+- **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫/⌦ = Trash; `;` `:` เปิด/ยุบทั้ง conversation) และ chord แบบ Apple Mail
+  ที่ใช้ได้แม้ปิดคีย์เดี่ยว (⌃⌘A, ⇧⌘J, ⌃⌘I, ⇧⌘U/⌥⌘U, ⇧⌘L, ⌥⌘→/⌥⌘←) อยู่ในตาราง `KEYS` ของ
   `triage`/`answer`/`conversation` (ดูหัวข้อ Settings และคีย์) — `shell/keys` อ่านตัวที่พิมพ์ด้วย `latin::shortcut_char`: layout ที่พิมพ์ตัวละติน
   ใช้ตัวที่พิมพ์ (E ของ Dvorak คือ E), layout อื่นเช่นไทยใช้ตัวของ US keyboard ที่ตำแหน่งนั้น (`tx.physical_key()`) — ตัดสิน
   ต่อ layout ด้วย `tx.key_base()` ไม่ใช่ต่อตัวอักษร: Shift-1 บนไทยพิมพ์ "+" แต่คือ "!"
@@ -432,9 +434,12 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 ## Settings และคีย์ (`features/settings`, `ore_ui::keys`, `shell/keys`)
 
 - **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app: `appearance` (System/Light/Dark), `remote_content` (Ask/Load),
-  `undo_send` (`Duration` จาก `UNDO_SEND_CHOICES`: 0, 5, 10, 20, 30 s), `single_keys`; เปลี่ยนทีละ `Choice`
+  `undo_send` (`Duration` จาก `UNDO_SEND_CHOICES`: 0, 5, 10, 20, 30 s), `single_keys`, `unread_badge`; เปลี่ยนทีละ `Choice`
   ผ่าน `SettingsHost::make_choice` → `App::make_choice` เปลี่ยนค่าแล้วส่ง `Preference::Choice` ให้ worker เก็บ;
   มีผลทันทีที่ที่ใช้มัน (reader อ่าน `remote_content`/`single_keys` ผ่าน `ReaderHost`, outbox อ่าน `undo_send` ตอนส่ง)
+- **ไอคอนของ app (`app/icon`)** — Dock บน Mac, taskbar บน Windows นับเมลที่ยังไม่อ่านใน inbox เท่ากับ All Inboxes ขณะ
+  `unread_badge` เปิด (หัวข้อ Dock/Taskbar ในหน้า General; Linux ไม่แสดงอะไรบนไอคอน จึงไม่มีหัวข้อนี้); `on_window` ส่ง
+  `WindowHandle` ทุกครั้งที่ระบบสร้างหน้าต่าง แล้ว `App::poll` บอกไอคอน (`Taskbar`) เฉพาะเมื่อจำนวนเปลี่ยน พร้อมคำที่ screen reader อ่าน
 - **theme** — `App::poll` บอกหน้าต่างด้วย `tx.set_color_scheme` เฉพาะเมื่อเปลี่ยน (`window_appearance`), ส่วน view ตัดสินเองว่ามืดไหม
   (`Appearance::is_dark(cx.system_dark())`) เพราะบาง platform บังคับ scheme แล้ว `system_dark` ไม่ตาม
 - **panel** — `Settings { state: Closed { last } | Open { page } }`: เปิดคืนที่หน้าเดิม, `show` ได้เฉพาะตอนเปิด; rune-kit `Dialog`
@@ -449,8 +454,28 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     แสดงด้วย rune-kit `Keybind` ตามชื่อคีย์ของ platform (`Chord::keycaps_on`); คีย์เดี่ยวจางลง (`KeybindVariant::Ghost`) เมื่อปิด
   - คีย์ ⇧⌘B ของ sidebar rune-kit อ่านเอง (`shell::is_sidebar_toggle`) ก่อนอย่างอื่น ตารางมีไว้ให้ Settings แสดง; test ตรวจว่าคีย์ที่แสดง
     คือคีย์ที่ rune-kit อ่าน และไม่มีคีย์ไหนทำสองอย่าง
-- **ลำดับใน `shell::on_key`** — sidebar → (มีอะไรถามหรือ Settings เปิดอยู่: จบ) → ตารางของหน้าต่าง (New Message, Search,
-  Sidebar, Settings ทำงานแม้มีที่พิมพ์; ที่เหลือไม่) → ระหว่างพิมพ์: ของ field → `reader::on_key`
+- **ลำดับใน `shell::on_key`** — sidebar → (มีอะไรถามหรือ Settings เปิดอยู่ `keys::asking`: จบ) → ตารางของหน้าต่าง
+  (New Message, Search, Sidebar, Settings ทำงานแม้มีที่พิมพ์; ที่เหลือไม่) → ระหว่างพิมพ์: ของ field → `reader::on_key`
+- **chord เฉพาะ Mac** — `on_mac(chords)` (const) คืน chord บน Mac และไม่มีที่อื่น: ⌃⌘A/⌃⌘I บน Windows/Linux จะเหลือ Ctrl+A
+  (เลือกทั้งหมด) และ Ctrl+Alt+ลูกศรเป็นคีย์เปลี่ยน workspace ของ desktop
+
+### Menu bar (`shell/menus`)
+
+- **รายการมาจากตารางคีย์** — แต่ละเจ้าของบอกสิ่งที่ตัวเองทำได้ตอนนี้เป็น `Offer<C> { command, title, keys, enabled }`:
+  `reader::offers(host)` (สี่กลุ่ม: ตอบ, ย้าย, mark, เปิด/ยุบ; สั่งด้วย `reader::act`), `composer::offers(host)` (Send, Attach,
+  Discard, ไปที่ field; `composer::run`), หน้าต่าง `keys::offer(s, action)` (Settings…, sidebar, New Message, Search, Choose All)
+  — ชื่อตามสิ่งที่จะทำ (Unflag เมื่อทุกข้อความติดธงแล้ว, Not Junk ใน Junk, Delete Forever… ใน Trash, Show/Hide Sidebar) และเปิด
+  เฉพาะเมื่อจะทำอะไรจริง (Mark as Read เมื่อมีข้อความที่ยังไม่อ่าน, Move to… เมื่อมีที่ให้ย้าย, Send เมื่อปุ่มส่งกดได้)
+- **`menus::bar(s) -> Vec<Menu>`** — จัดเป็นเมนูตามลำดับของ Mac: เมนู Ore (Settings… ต่อจาก About), File, Edit (ต่อจาก
+  "selectAll:"), View, Message; Window เป็นของระบบ; รายการ `Does { Window | Reader | Composer }` สั่งผ่าน `menus::run`;
+  ระหว่าง `keys::asking` เปิดเฉพาะของ sidebar เหมือนคีย์
+- **`MenuBar`** — `App::poll` คำนวณ bar ทุกครั้งแล้ว `set_menu` เฉพาะเมื่อเปลี่ยน; `Unsupported` (Linux) เลิกถือ handle,
+  `NotRunning` ลองใหม่ครั้งหน้า; ไม่ attach บน Windows ที่จะกลายเป็นแถบเมนูใต้ title bar
+- **คีย์ของรายการ** — `Keys::menu_key()` คือ chord แรก (ไม่ใช่คีย์เดี่ยว ที่ปิดได้) แปลงด้วย `Chord` → `rune::Shortcut`;
+  `MenuItem::keys_first`: หน้าต่างเห็นคีย์ก่อน (field ที่พิมพ์, composer, `shell::on_key`) รายการทำงานเมื่อไม่มีใครรับ หรือเมื่อถูกเลือก
+- **ทดสอบ** — headless Rune ตรวจและ dispatch เมนูทุก platform: id ของรายการคือ `Debug` ของ `Does` จึงไม่ซ้ำ และ script สั่งได้
+  (`{"t":0.5,"menu":"Reader(Run(ToggleFlag))"}`); test ตรวจ layout, enabled, ชื่อตาม state, การเลือก และว่าคีย์ในเมนูคือคีย์ที่
+  Settings แสดงและไม่ซ้ำกัน
 
 ## Accounts (`ore_core::account`, `store/accounts.rs`, `settings/accounts`, `app/accounts`)
 

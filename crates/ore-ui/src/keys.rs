@@ -1,9 +1,10 @@
 //! Keyboard shortcuts: how the keyboard reaches an action ([`Keys`]), what a key press is to them
-//! ([`Press`]), and how a list of them reads ([`Shortcut`], [`ShortcutGroup`]). Each feature keeps
-//! one table of its actions and their keys; the window runs presses through it, tooltips name its
-//! keys, and Settings lists it, so the three never disagree.
+//! ([`Press`]), how a list of them reads ([`Shortcut`], [`ShortcutGroup`]), and how a menu offers
+//! them ([`Offer`]). Each feature keeps one table of its actions and their keys; the window runs
+//! presses through it, tooltips name its keys, Settings lists it and the menu bar offers it, so
+//! the four never disagree.
 
-use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
+use rune::{Chord, ChordKey, ChordMod, KeyEvent, KeyPlatform, Tx};
 
 /// How the keyboard reaches an action: a single key, typed on its own while single-key shortcuts
 /// are on and nothing takes typing, and chords that work whether or not they are. Tooltips and
@@ -43,6 +44,23 @@ impl Keys {
         let single = self.single.filter(|_| single_keys).map(single_chord);
         single.or_else(|| self.chords.first().copied()).map(|chord| chord.to_string())
     }
+
+    /// The key a menu item shows beside it and answers to: the first chord. Never the single key,
+    /// which the menu would take whether or not single-key shortcuts are on. A chord writes itself
+    /// the way a shortcut reads ("mod+shift+r"), so every chord is one.
+    pub fn menu_key(&self) -> Option<rune::Shortcut> {
+        self.chords.first().and_then(|chord| chord.to_string().parse().ok())
+    }
+}
+
+/// `chords` on a Mac, none elsewhere: Apple Mail's chords that hold ⌃ with ⌘, or ⌥⌘ with an
+/// arrow. Elsewhere ⌘ is Ctrl too, so ⌃⌘A would come down to Ctrl+A, which selects all, and
+/// Ctrl+Alt with an arrow is the desktop's own, to change workspace.
+pub const fn on_mac(chords: &'static [Chord]) -> &'static [Chord] {
+    match KeyPlatform::current() {
+        KeyPlatform::Mac => chords,
+        _ => &[],
+    }
 }
 
 /// The chord typing `key` on its own is: a capital is typed with Shift ("I" is ⇧I).
@@ -72,6 +90,17 @@ pub struct Shortcut {
 pub struct ShortcutGroup {
     pub title: &'static str,
     pub shortcuts: Vec<Shortcut>,
+}
+
+/// A command as a menu offers it now: what it reads ("Flag", or "Unflag" once all are flagged),
+/// the keys that run it too, and whether it would do anything. `command` is the feature's own,
+/// for the app to hand back to it when the person picks the item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offer<C> {
+    pub command: C,
+    pub title: &'static str,
+    pub keys: Keys,
+    pub enabled: bool,
 }
 
 #[cfg(test)]

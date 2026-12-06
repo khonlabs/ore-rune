@@ -38,6 +38,12 @@ pub fn run() {
         ..AppSpec::new("Ore", SIZE, App::new, shell::view)
     });
     let handle = app.handle();
+    // The menu bar, where the system has one. Not on Windows, where it would be a classic menu bar
+    // hung under the title bar, which Ore's own toolbar does without.
+    if !cfg!(target_os = "windows") {
+        let menus = app.handle();
+        handle.update(move |app, _| app.menu_bar.attach(menus));
+    }
     app.chrome(chrome)
         // The window, each time the system makes it, for its icon to count the mail unread.
         .on_window(move |window| {

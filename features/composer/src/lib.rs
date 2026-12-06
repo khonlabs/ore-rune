@@ -11,7 +11,8 @@
 //! itself: the host does each of these ([`ComposerHost`]).
 //!
 //! Its keys work while the keyboard is in it, before its fields see them: ⇧⌘D sends, ⇧⌘A attaches
-//! files, ⇧⌘⌫ discards, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and Subject.
+//! files, ⇧⌘⌫ discards, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and Subject. The menu bar offers the same
+//! commands on the expanded composer ([`offers`], [`run`]).
 
 #![forbid(unsafe_code)]
 
@@ -36,6 +37,7 @@ use leaving::discard;
 
 pub use dock::{ComposerId, Dock};
 pub use files::FileBatch;
+pub use keys::{Command, offers, run};
 pub use start::{Original, Request};
 pub use writing::Field;
 

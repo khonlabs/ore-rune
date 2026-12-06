@@ -1,8 +1,8 @@
 use ore_core::{Document, MailStore, Selection, fixture};
-use rune::{Key, Mods, Runtime};
+use rune::{Key, KeyPlatform, Mods, Runtime};
 
 use super::*;
-use crate::tests::{Host, press, reading, settle, texts, type_key};
+use crate::tests::{Host, command as command_mods, press, reading, settle, texts, type_key};
 
 /// The first message `scope` lists, open beside it.
 fn open_first(scope: Scope) -> (Runtime<Host>, MessageId) {
@@ -39,7 +39,69 @@ fn single_keys_are_gmails_and_delete_moves_to_trash_too() {
     assert_eq!(single(Command::MoveTo), Some('v'));
     assert_eq!(keys(Command::DeleteForever), Keys::chords(&[]), "it is asked first");
     assert_eq!(keys(Command::Trash).hint(false).as_deref(), Some("backspace"), "⌫ works with single keys off");
-    assert_eq!(keys(Command::Archive).hint(false), None);
+}
+
+#[test]
+fn apple_mails_chords_run_their_commands_with_or_without_single_keys() {
+    let chord = |command| keys(command).chords.first().map(ToString::to_string);
+    assert_eq!(chord(Command::Junk).as_deref(), Some("mod+shift+j"));
+    assert_eq!(chord(Command::MarkRead(true)).as_deref(), Some("mod+shift+u"));
+    assert_eq!(chord(Command::MarkRead(false)).as_deref(), Some("mod+alt+u"));
+    assert_eq!(chord(Command::ToggleFlag).as_deref(), Some("mod+shift+l"));
+    // ⌃⌘ would be Ctrl alone elsewhere: Ctrl+A selects all.
+    let chords = |command| keys(command).chords.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let on_a_mac =
+        |chord: &str| if KeyPlatform::current() == KeyPlatform::Mac { vec![chord.to_owned()] } else { vec![] };
+    assert_eq!(chords(Command::Archive), on_a_mac("mod+ctrl+a"));
+    assert_eq!(chords(Command::MoveToInbox), on_a_mac("mod+ctrl+i"));
+    assert!(chords(Command::MoveTo).is_empty(), "Move to… asks where: v alone");
+
+    let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let shift_command = Mods { shift: true, ..command_mods() };
+    let option_command = Mods { alt: true, ..command_mods() };
+    assert!(press(&mut rt, Key::Command('l'), shift_command));
+    assert!(rt.state.store.message(open).unwrap().is_flagged());
+    assert!(press(&mut rt, Key::Command('u'), option_command));
+    assert!(!rt.state.store.message(open).unwrap().is_read());
+    assert!(press(&mut rt, Key::Command('u'), shift_command));
+    assert!(rt.state.store.message(open).unwrap().is_read());
+    assert!(press(&mut rt, Key::Command('j'), shift_command));
+    assert_eq!(mailboxes(&rt, open), [fixture::PERSONAL_JUNK]);
+}
+
+#[test]
+fn a_command_reads_for_the_chosen_messages_as_the_toolbar_names_it() {
+    let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let offered = |rt: &Runtime<Host>, command| {
+        let store = &rt.state.store;
+        let chosen: Vec<&Message> = rt.state.selection.messages().filter_map(|id| store.message(id)).collect();
+        let offer = offer(store, command, &chosen);
+        (offer.title, offer.enabled)
+    };
+    assert_eq!(offered(&rt, Command::Junk), ("Move to Junk", true));
+    assert_eq!(offered(&rt, Command::Trash), ("Move to Trash", true));
+    assert_eq!(offered(&rt, Command::MoveTo), ("Move to…", true));
+    assert_eq!(offered(&rt, Command::ToggleFlag), ("Flag", true));
+    assert!(!offered(&rt, Command::DeleteForever).1, "kept mail isn't deleted for good");
+
+    run_now(&mut rt, Command::MarkRead(true));
+    run_now(&mut rt, Command::ToggleFlag);
+    assert_eq!(offered(&rt, Command::MarkRead(true)), ("Mark as Read", false), "it is read");
+    assert_eq!(offered(&rt, Command::MarkRead(false)), ("Mark as Unread", true));
+    assert_eq!(offered(&rt, Command::ToggleFlag), ("Unflag", true));
+
+    run_now(&mut rt, Command::Junk);
+    assert_eq!(offered(&rt, Command::Junk), ("Not Junk", true));
+    assert_eq!(offered(&rt, Command::DeleteForever), ("Delete Forever…", true));
+    run_now(&mut rt, Command::Trash);
+    assert_eq!(discarded(&rt.state.store, open), Some(Discarded::Trash));
+    assert_eq!(offered(&rt, Command::Trash), ("Delete Forever…", true));
+
+    rt.update(|host, _| host.selection = Selection::None);
+    for command in [Command::Archive, Command::Trash, Command::MoveTo, Command::MarkRead(false)] {
+        assert!(!offered(&rt, command).1, "nothing chosen: {command:?}");
+    }
+    assert_eq!(offered(&rt, Command::ToggleFlag).0, "Flag");
 }
 
 #[test]
@@ -60,7 +122,8 @@ fn typed_keys_run_their_command_and_both_delete_keys_move_to_trash() {
 fn settings_lists_every_command_with_a_key_once() {
     let listed = shortcuts();
     assert_eq!(listed.len(), KEYS.len());
-    assert_eq!(listed[0], Shortcut { does: "Archive", keys: Keys::single('e') });
+    assert_eq!(listed[0], Shortcut { does: "Archive", keys: keys(Command::Archive) });
+    assert_eq!(listed[0].keys.single, Some('e'));
     assert!(listed.iter().all(|shortcut| shortcut.does != Command::DeleteForever.title()));
 }
 

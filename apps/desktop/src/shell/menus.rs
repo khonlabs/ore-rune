@@ -1,0 +1,194 @@
+//! The menu bar, where the system has one: a Mac's. Settings… in Ore's own menu; File: New
+//! Message, then Attach Files… and Discard Draft; Edit: Search and Go to Field after the system's
+//! own items; View: the sidebar; Message: Send, answering the open message, filing and marking the
+//! chosen messages, and opening up or closing the conversation. The Window menu is the system's.
+//!
+//! Every item is something a key does too, offered from the same tables (the window's [`keys`],
+//! the reader's and the composer's): it shows that key, reads as what it would do now ("Unflag"
+//! once all are flagged) and is on only while it would do anything. While something asks over the
+//! window, or Settings is open, only the sidebar's is on, as only its key works then.
+//!
+//! The window sees an item's key before the item does (`MenuItem::keys_first`): a field typing
+//! it, the composer it is pressed in, then [`keys::on_key`]. The item runs on what none takes, as
+//! ⌘R does while the search field has the keyboard, and whenever it is picked.
+
+use ore_feature_composer as composer;
+use ore_feature_reader as reader;
+use ore_ui::keys::Offer;
+use rune::{AppHandle, MenuError, MenuItem, Tx};
+
+use super::keys::{self, Action};
+use crate::App;
+
+/// What an item runs: one of the window's actions, the reader's or the composer's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Does {
+    Window(Action),
+    Reader(reader::Act),
+    Composer(composer::Command),
+}
+
+/// A line of a menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Entry {
+    Item(Offer<Does>),
+    /// Items under a title of their own, beside it.
+    Submenu(&'static str, Vec<Offer<Does>>),
+    Separator,
+}
+
+/// One of the bar's menus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Menu {
+    /// The name the system knows it by ("File"): `None` for Ore's own menu, where the entries
+    /// follow About Ore.
+    pub name: Option<&'static str>,
+    /// The system's item the entries follow, by its action ("selectAll:"); without one they close
+    /// the menu.
+    pub after: Option<&'static str>,
+    pub entries: Vec<Entry>,
+}
+
+/// The bar as it stands for `s`, menu by menu in the order a Mac lays them out.
+pub(crate) fn bar(s: &App) -> Vec<Menu> {
+    let free = !keys::asking(s);
+    let window = |action| entry(keys::offer(s, action), Does::Window, free);
+    let composing = composer::offers(s);
+    let composer = |command: composer::Command| {
+        composing.iter().find(|offer| offer.command == command).map(|&offer| entry(offer, Does::Composer, free))
+    };
+    let fields = composing
+        .iter()
+        .filter(|offer| matches!(offer.command, composer::Command::GoTo(_)))
+        .map(|&offer| gated(offer, Does::Composer, free))
+        .collect();
+    let [answering, filing, marking, folding] = reader::offers(s)
+        .map(|section| section.into_iter().map(|offer| entry(offer, Does::Reader, free)).collect::<Vec<_>>());
+
+    let mut message: Vec<Entry> = composer(composer::Command::Send).into_iter().collect();
+    for section in [answering, filing, marking, folding] {
+        message.push(Entry::Separator);
+        message.extend(section);
+    }
+    let mut file = vec![window(Action::NewMessage), Entry::Separator];
+    file.extend([composer::Command::Attach, composer::Command::Discard].into_iter().filter_map(composer));
+    vec![
+        Menu { name: None, after: None, entries: vec![Entry::Separator, window(Action::Settings)] },
+        Menu { name: Some("File"), after: None, entries: file },
+        Menu {
+            name: Some("Edit"),
+            after: Some("selectAll:"),
+            entries: vec![Entry::Separator, window(Action::Search), Entry::Submenu("Go to Field", fields)],
+        },
+        // The sidebar shows and hides whatever else is going on, as its key does.
+        Menu {
+            name: Some("View"),
+            after: None,
+            entries: vec![entry(keys::offer(s, Action::Sidebar), Does::Window, true)],
+        },
+        Menu { name: Some("Message"), after: None, entries: message },
+    ]
+}
+
+/// Runs what an item picked from the bar does. False when it does nothing.
+pub(crate) fn run(s: &mut App, does: Does, tx: &mut Tx) -> bool {
+    match does {
+        Does::Window(action) => keys::run(s, action, tx),
+        Does::Reader(act) => reader::act(s, act, tx),
+        Does::Composer(command) => composer::run(s, command, tx),
+    }
+}
+
+/// `offer` as an item running `does`, on only while the window is `free`.
+fn entry<C>(offer: Offer<C>, does: fn(C) -> Does, free: bool) -> Entry {
+    Entry::Item(gated(offer, does, free))
+}
+
+fn gated<C>(offer: Offer<C>, does: fn(C) -> Does, free: bool) -> Offer<Does> {
+    Offer { command: does(offer.command), title: offer.title, keys: offer.keys, enabled: offer.enabled && free }
+}
+
+/// The bar Ore shows through the system, and the handle it shows it through.
+#[derive(Default)]
+pub(crate) struct MenuBar {
+    /// `None` where Ore shows no menu bar: on Windows, without the system's, and in tests.
+    handle: Option<AppHandle<App>>,
+    /// What shows, to show the bar again only when it changes.
+    shown: Option<Vec<Menu>>,
+}
+
+impl MenuBar {
+    /// Shows the bar through `handle` from the next [`MenuBar::show`] on.
+    pub(crate) fn attach(&mut self, handle: AppHandle<App>) {
+        self.handle = Some(handle);
+        self.shown = None;
+    }
+
+    /// Shows `menus`, unless they are what shows already.
+    pub(crate) fn show(&mut self, menus: Vec<Menu>) {
+        let Some(handle) = &self.handle else { return };
+        if self.shown.as_ref() == Some(&menus) {
+            return;
+        }
+        match handle.set_menu(native(&menus)) {
+            Ok(()) => self.shown = Some(menus),
+            // The system has no menu bar: Linux's.
+            Err(MenuError::Unsupported) => self.handle = None,
+            // The window isn't up yet: the next poll shows it.
+            Err(MenuError::NotRunning) => {}
+            Err(err) => {
+                // A bar built wrong, which the tests keep from shipping: a release keeps the bar
+                // it had rather than try again every frame.
+                if cfg!(debug_assertions) {
+                    panic!("the menu bar: {err}");
+                }
+                self.shown = Some(menus);
+            }
+        }
+    }
+}
+
+/// `menus` as the system's items.
+fn native(menus: &[Menu]) -> Vec<MenuItem<App>> {
+    let mut items = Vec::new();
+    for menu in menus {
+        for entry in &menu.entries {
+            let mut item = match entry {
+                Entry::Item(offer) => native_item(offer),
+                Entry::Submenu(title, offers) => MenuItem::submenu(*title, offers.iter().map(native_item)),
+                Entry::Separator => MenuItem::separator(),
+            };
+            if let Some(name) = menu.name {
+                item = item.menu(name);
+            }
+            if let Some(anchor) = menu.after {
+                item = item.after(anchor);
+            }
+            items.push(item);
+        }
+    }
+    items
+}
+
+/// The item for `offer`, known by what it runs, whatever it reads.
+fn native_item(offer: &Offer<Does>) -> MenuItem<App> {
+    let does = offer.command;
+    let item = MenuItem::with_action(offer.title, move |s: &mut App, tx: &mut Tx| {
+        run(s, does, tx);
+    })
+    .id(id(does))
+    .enabled(offer.enabled)
+    .keys_first();
+    match offer.keys.menu_key() {
+        Some(key) => item.key_equivalent(key),
+        None => item,
+    }
+}
+
+/// The id of the item running `does`, one of its own: a headless script picks the item by it.
+fn id(does: Does) -> String {
+    format!("{does:?}")
+}
+
+#[cfg(test)]
+mod tests;

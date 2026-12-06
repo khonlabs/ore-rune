@@ -34,7 +34,7 @@ static DRAFT: [Writing; 1] = [("edit-draft", &icons::COMPOSE, "Edit Draft", Writ
 
 /// The keys that answer the open message: Gmail's single keys, as the reader's others are, and
 /// Apple Mail's chords.
-const KEYS: [(Answer, Keys); 3] = [
+pub(crate) const KEYS: [(Answer, Keys); 3] = [
     (Answer::Reply, Keys::single('r').or(&[command(ChordKey::Char('r'))])),
     (Answer::ReplyAll, Keys::single('a').or(&[command(ChordKey::Char('r')).with(ChordMod::Shift)])),
     (Answer::Forward, Keys::single('f').or(&[command(ChordKey::Char('f')).with(ChordMod::Shift)])),
@@ -61,7 +61,7 @@ pub(crate) fn shortcuts() -> Vec<Shortcut> {
 }
 
 /// What answering does, as a button and a list of shortcuts name it.
-const fn title(answer: Answer) -> &'static str {
+pub(crate) const fn title(answer: Answer) -> &'static str {
     match answer {
         Answer::Reply => "Reply",
         Answer::ReplyAll => "Reply All",
@@ -79,12 +79,15 @@ fn key_hint(write: Write, single_keys: bool) -> Option<String> {
 /// Answers the message open in the reader. False when none is open, or the open one is a draft,
 /// which is gone on with rather than answered.
 pub fn answer<H: ReaderHost>(host: &mut H, answer: Answer) -> bool {
-    let Some(open) = host.selection().open() else { return false };
-    if host.store().message(open).is_none() || host.store().is_draft(open) {
-        return false;
-    }
+    let Some(open) = answerable(host) else { return false };
     host.compose_answer(open, answer);
     true
+}
+
+/// The message open in the reader, when it can be answered: it is in the store, and no draft.
+pub(crate) fn answerable<H: ReaderHost>(host: &H) -> Option<MessageId> {
+    let open = host.selection().open()?;
+    (host.store().message(open).is_some() && !host.store().is_draft(open)).then_some(open)
 }
 
 fn write<H: ReaderHost>(host: &mut H, message: MessageId, write: Write) {

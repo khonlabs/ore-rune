@@ -4,8 +4,8 @@
 //! they are thrown away. Each is a [`MailIntent`] handed to [`ReaderHost::apply`]; the reader
 //! never changes mail itself. The toolbar's buttons and the keys run the same [`Command`]s on the
 //! chosen messages, and a row's context menu runs them on its messages ([`open_menu`]); `;` and
-//! `:` open up and close the whole conversation ([`on_key`]), and Settings lists every key
-//! ([`shortcuts`]). A message is answered, or a draft gone on with, by a composer the app opens
+//! `:` open up and close the whole conversation ([`on_key`]). Settings lists every key
+//! ([`shortcuts`]), and the menu bar offers what the keys do ([`offers`]). A message is answered, or a draft gone on with, by a composer the app opens
 //! for it ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
 //!
 //! A body shows as its [`Document`], which the app reads from it off the UI thread. Pictures on
@@ -22,6 +22,7 @@ mod conversation;
 mod files;
 mod links;
 mod menu;
+mod offers;
 mod several;
 mod triage;
 
@@ -42,6 +43,7 @@ pub use conversation::expand_all;
 pub use files::ask_before_opening;
 pub use links::LinkCheck;
 pub use menu::open_menu;
+pub use offers::{Act, act, offers};
 pub use triage::{Command, ask, run};
 
 /// What the reader needs from the app that embeds it.
@@ -259,16 +261,7 @@ pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
 /// message, and the rest run a [`Command`] on the chosen messages: e archives, ⌫ moves to Trash.
 /// False when it does nothing.
 pub fn on_key<H: ReaderHost>(host: &mut H, press: Press<'_>, tx: &mut Tx) -> bool {
-    if conversation::EXPAND_ALL.matches(press, tx) {
-        return expand_all(host, true);
-    }
-    if conversation::COLLAPSE_ALL.matches(press, tx) {
-        return expand_all(host, false);
-    }
-    if let Some(answer) = answer::answer_for(press, tx) {
-        return answer::answer(host, answer);
-    }
-    triage::command_for(press, tx).is_some_and(|command| run(host, command, tx))
+    offers::act_for(press, tx).is_some_and(|found| act(host, found, tx))
 }
 
 /// The reader's keys, as Settings lists them: filing and marking the chosen messages, answering

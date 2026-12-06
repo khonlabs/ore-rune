@@ -126,8 +126,10 @@ other waits in the Outbox, saying why.
 
 The gear at the foot of the sidebar, or ⌘,, opens Settings. General sets the theme (the system's, light or dark),
 whether pictures on the web load without asking (never in Junk: they tell senders when and where you opened their
-message) and how long a message you send can be taken back. Shortcuts turns the single keys off or on and lists every
-key Ore has, from the same tables the keys are read by. Each choice holds at once and from one launch to the next.
+message), how long a message you send can be taken back and, on a Mac or Windows, whether Ore's icon in the Dock or
+on the taskbar counts the mail unread in your inboxes, as All Inboxes does. Shortcuts turns the single keys off or on
+and lists every key Ore has, from the same tables the keys are read by. Each choice holds at once and from one launch
+to the next.
 
 Accounts lists your accounts in the order the sidebar shows them: drag one by its handle, or press ⌥↑ or ⌥↓, to
 move it. Open one to change what the sidebar calls it, the name people see on mail you send, the other addresses you
@@ -143,14 +145,14 @@ the server. Its composers close, and what showed its mail moves on.
 | ↓ / j, ↑ / k | Next / previous message |
 | ⇧↓, ⇧↑ | Choose the next / previous message as well |
 | ⌘A | Choose every message listed |
-| e | Archive |
-| ! | Move to Junk; in Junk, back to the Inbox |
+| e, ⌃⌘A | Archive |
+| !, ⇧⌘J | Move to Junk; in Junk, back to the Inbox |
 | #, ⌫ or ⌦ | Move to Trash; in Trash, delete forever, once you confirm |
-| i | Move to the Inbox |
-| ⇧I / ⇧U | Mark as read / unread |
-| s | Flag / unflag |
+| i, ⌃⌘I | Move to the Inbox |
+| ⇧I, ⇧⌘U / ⇧U, ⌥⌘U | Mark as read / unread |
+| s, ⇧⌘L | Flag / unflag |
 | v | Move to… |
-| ; / : | Open up / close every message of the conversation |
+| ; / :, ⌥⌘→ / ⌥⌘← | Open up / close every message of the conversation |
 | ⌘Z | Undo the last change, then the one before it; a message just sent comes back to its composer |
 | c, ⌘N | New message |
 | ⌘R / r, ⇧⌘R / a, ⇧⌘F / f | Reply, Reply All, Forward |
@@ -167,4 +169,12 @@ the server. Its composers close, and what showed its mail moves on.
 
 The single keys act on the chosen messages, as Gmail's do; turn them off in Settings › Shortcuts and only the other
 keys act. Filing a message says so at the foot of the window, with Undo. On a keyboard that types another script, Thai
-say, the single keys are the keys a US keyboard has in their place. On Windows and Linux, Ctrl stands in for ⌘.
+say, the single keys are the keys a US keyboard has in their place. On Windows and Linux, Ctrl stands in for ⌘;
+⌃⌘A, ⌃⌘I, ⌥⌘→ and ⌥⌘← are a Mac's alone, since there they would be Ctrl+A, which chooses everything, and the
+desktop's own keys for changing workspace.
+
+On a Mac the menu bar has every command too, each with its key: Settings… in the Ore menu; New Message, Attach
+Files… and Discard Draft under File; Search and Go to Field under Edit; Show or Hide Sidebar under View; and under
+Message, Send, the answers, filing, marking and opening up the conversation, each named for what it would do (Unflag
+when every chosen message is flagged, Not Junk in Junk). An item is dimmed while it would do nothing; while a menu,
+dialog or Settings is open, all but the sidebar's are.
