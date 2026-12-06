@@ -1,15 +1,15 @@
 //! Events as the views draw them: a block in the day and week grids, as tall as the event is long,
 //! a bar across the days of an all-day event, and a line in a month's day for the rest. A press
-//! picks the event and opens its details.
+//! picks the event and opens its details; a secondary press picks it and opens its menu.
 
 use jiff::tz::TimeZone;
 use ore_calendar::occurrence::Occurrence;
 use ore_ui::{Scheme, icons, space};
-use rune::{Color, El, TextStyle, col, el, icon, row, text};
+use rune::{Color, El, PointerPress, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use crate::look::{Answer, FILL, Look};
-use crate::{CalendarHost, when};
+use crate::{CalendarHost, event_menu, when};
 
 /// One lane of bars across days, and one line in a month's day.
 pub(crate) const LANE: f32 = 24.0;
@@ -232,8 +232,14 @@ pub(crate) fn label(occurrence: &Occurrence, look: &Look, zone: &TimeZone) -> St
     parts.join(", ")
 }
 
-/// `chip`, picking its event and opening its details when pressed.
+/// `chip`, picking its event and opening its details when pressed, and its menu when
+/// secondary-pressed.
 fn picks<H: CalendarHost>(chip: El, occurrence: &Occurrence, look: &Look) -> El {
     let id = occurrence.id();
-    chip.checked(look.picked).on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().open(id.clone()))
+    let menu = id.clone();
+    chip.checked(look.picked)
+        .on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().open(id.clone()))
+        .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| {
+            event_menu::open(host, menu.clone(), at);
+        })
 }

@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
+use jiff::SignedDuration;
 use jiff::tz::TimeZone;
 use ore_core::AccountId;
 
@@ -156,16 +157,21 @@ impl CalendarStore {
     }
 
     /// The occurrence `id` names: a single event, or an instance of a series, whether it has a row
-    /// of its own or its series makes it; none for an instance deleted on its own.
+    /// of its own or its series makes it; none for an instance deleted on its own, or one its
+    /// series doesn't make, as one cut short before it.
     pub fn occurrence(&self, id: &EventId) -> Option<Occurrence> {
         if let Some(row) = self.rows.get(id) {
             let shown = row.status != Status::Cancelled;
             return shown.then(|| Occurrence::new(row.clone(), row.time.clone(), id.instance));
         }
         let start = id.instance?;
-        let series = self.rows.get(&id.whole()).filter(|series| matches!(series.series, Series::Recurring(_)))?;
-        let time = series.time.moved_to(start, &self.series_zone(series));
-        Some(Occurrence::new(series.clone(), time, Some(start)))
+        let series = self.event(&id.whole())?;
+        let Series::Recurring(recurrence) = &series.series else { return None };
+        let zone = self.series_zone(series);
+        let moment = start.first_moment(&zone);
+        let around = Window::new(moment, moment + SignedDuration::from_secs(1));
+        let makes = recurrence.starts(series.time.instance_start(), &zone, SignedDuration::ZERO, around);
+        makes.contains(&start).then(|| Occurrence::new(series.clone(), series.time.moved_to(start, &zone), Some(start)))
     }
 
     /// What happens in `window` on the shown calendars, as a day shows it, copies of one event on

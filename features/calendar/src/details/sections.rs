@@ -9,17 +9,20 @@ use ore_calendar::notes;
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::zone_named;
 use ore_core::document::{Destination, Href, Text};
-use ore_core::{Address, Prefill};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::widgets::avatar;
 use ore_ui::{Scheme, icons, space};
 use rune::{Color, El, Icon, Link, LinkPaint, Span, Tx, col, el, icon, rich, row, text};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Link as TextLink};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Link as TextLink, SegmentedControl};
 
 use super::{KEY, press, words};
 use crate::CalendarHost;
+use crate::actions::{self, Actions, address};
 use crate::look::{Answer, Look, calendar_tint};
 
+/// The answers to an invitation, as the details offer them.
+const ANSWERS: [(&str, Response); 3] =
+    [("Yes", Response::Accepted), ("Maybe", Response::Tentative), ("No", Response::Declined)];
 /// The guests listed by name; the rest are counted.
 const GUESTS_SHOWN: usize = 8;
 /// How long before an event starts its call's button stands out.
@@ -36,6 +39,8 @@ pub(super) struct Details<'a, H> {
     pub occurrence: &'a Occurrence,
     pub calendar: Option<&'a Calendar>,
     pub look: Look,
+    /// What the person may do with it: none should its calendar be gone.
+    pub actions: Option<Actions>,
     /// The person's zone.
     pub zone: &'a TimeZone,
     pub scheme: &'a Scheme,
@@ -55,31 +60,87 @@ impl<H: CalendarHost> Details<'_, H> {
         sections
     }
 
-    /// The buttons under the details, while there is any: Email Guests, and the event on its
-    /// calendar's own pages.
+    /// What is under the details, while there is any: whether the person is going, when they were
+    /// invited, then the buttons that email the guests, delete it and show it on its calendar's own
+    /// pages.
     pub(super) fn footer(&self) -> Option<El> {
         let k = &self.scheme.kit;
+        let mut parts = Vec::new();
+        if let Some(answer) = self.actions.as_ref().and_then(|actions| actions.answer) {
+            parts.push(self.going(answer));
+        }
+        let buttons = self.buttons();
+        if buttons.len() > 1 {
+            parts.push(row().w_full().px(space::SM).py(space::XS).gap(space::XS).center_y().children(buttons));
+        }
+        (!parts.is_empty()).then(|| {
+            col()
+                .key(format!("{KEY}-footer"))
+                .w_full()
+                .border_sides([0.5, 0.0, 0.0, 0.0], k.c.border_muted)
+                .children(parts)
+        })
+    }
+
+    /// Whether the person is going: Yes, Maybe or No, their answer picked once they gave one.
+    fn going(&self, answer: Response) -> El {
+        let k = &self.scheme.kit;
+        let picked = ANSWERS.iter().position(|&(_, each)| each == answer);
+        let labels = ANSWERS.map(|(label, _)| label);
+        let id = self.occurrence.id();
+        let choice = SegmentedControl::new(&labels, picked)
+            .label("Going?")
+            .fit()
+            .on_pick(move |host: &mut H, picked: usize, _: &mut Tx| {
+                if let Some(&(_, response)) = ANSWERS.get(picked) {
+                    actions::respond(host, &id, response);
+                }
+            })
+            .build(k)
+            .key(format!("{KEY}-going"));
+        row()
+            .w_full()
+            .px(space::MD)
+            .py(space::SM)
+            .gap(space::SM)
+            .center_y()
+            .child(text("Going?").font(k.ty.ui_medium).color(k.c.text_base).a11y_hidden())
+            .child(el().grow(1.0))
+            .child(choice)
+    }
+
+    /// The buttons along the bottom, a gap between those that change it and the one that opens it
+    /// elsewhere.
+    fn buttons(&self) -> Vec<El> {
+        let k = &self.scheme.kit;
         let event = &self.occurrence.event;
+        let id = self.occurrence.id();
         let mut buttons = Vec::new();
-        if self.look.readable && event.guests().next().is_some() {
-            let to: Vec<Address> = event.guests().map(address).collect();
-            let prefill = Prefill {
-                to,
-                subject: event.title.clone(),
-                account: self.calendar.map(|calendar| calendar.account),
-                ..Prefill::default()
-            };
+        let actions = self.actions.as_ref();
+        if actions.is_some_and(|actions| actions.email.is_some()) {
+            let id = id.clone();
             let email = IconButton::new(&icons::MAIL)
                 .variant(IconButtonVariant::GhostMuted)
                 .label("Email Guests")
                 .help("Email Guests")
                 .on_press(move |host: &mut H| {
-                    host.calendar_half_mut().browsing_mut().close_details();
-                    host.write(prefill.clone());
+                    actions::email_guests(host, &id);
                 })
                 .build(k)
                 .key(format!("{KEY}-email"));
             buttons.push(email);
+        }
+        if actions.is_some_and(|actions| actions.may_delete) {
+            let delete = IconButton::new(&icons::TRASH)
+                .variant(IconButtonVariant::GhostMuted)
+                .label("Delete Event")
+                .help("Delete Event")
+                .on_press(move |host: &mut H| {
+                    actions::delete(host, &id);
+                })
+                .build(k)
+                .key(format!("{KEY}-delete"));
+            buttons.push(delete);
         }
         buttons.push(el().grow(1.0));
         if let Some(link) = event.link.as_deref().and_then(Href::parse) {
@@ -92,17 +153,7 @@ impl<H: CalendarHost> Details<'_, H> {
                 .key(format!("{KEY}-open"));
             buttons.push(open);
         }
-        (buttons.len() > 1).then(|| {
-            row()
-                .key(format!("{KEY}-footer"))
-                .w_full()
-                .px(space::SM)
-                .py(space::XS)
-                .gap(space::XS)
-                .center_y()
-                .border_sides([0.5, 0.0, 0.0, 0.0], k.c.border_muted)
-                .children(buttons)
-        })
+        buttons
     }
 
     /// Its colour, its title, when it is, how it repeats and the zone it keeps, when that isn't
@@ -436,11 +487,6 @@ impl<H: CalendarHost> Details<'_, H> {
             .child(icon(mark, MARK).color(k.c.text_muted))
             .child(row().grow(1.0).min_w(0.0).child(words))
     }
-}
-
-/// A guest as an address to write to.
-fn address(person: &Attendee) -> Address {
-    Address::new(person.name.clone().unwrap_or_default(), person.email.clone())
 }
 
 /// What each link in `notes` to `href` reads as.

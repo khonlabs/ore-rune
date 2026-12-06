@@ -275,6 +275,21 @@ fn an_instance_is_found_by_its_id_whether_its_series_makes_it_or_it_has_its_own_
 }
 
 #[test]
+fn an_instance_its_series_doesnt_make_isnt_found() {
+    let mut store = store();
+    let rule: Rule = "FREQ=WEEKLY;COUNT=2".parse().unwrap();
+    let series =
+        Event { series: Series::Recurring(Recurrence::of(&rule)), ..weekly(WORK, "standup", "2026-12-07T09:00:00Z") };
+    store.apply_events(page(WORK, vec![series]));
+    let second = InstanceStart::At(at("2026-12-14T09:00:00Z"));
+    assert!(store.occurrence(&id(WORK, "standup", Some(second))).is_some());
+    for missing in ["2026-12-21T09:00:00Z", "2026-12-15T09:00:00Z", "2026-12-14T10:00:00Z"] {
+        let instance = Some(InstanceStart::At(at(missing)));
+        assert!(store.occurrence(&id(WORK, "standup", instance)).is_none(), "{missing}: past its end, or off its days");
+    }
+}
+
+#[test]
 fn changes_name_each_record_once_as_it_now_stands() {
     let mut store = store();
     let first = store.take_changes();

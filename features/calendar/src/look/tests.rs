@@ -1,5 +1,5 @@
 use jiff::civil::date;
-use ore_calendar::calendar::CalendarId;
+use ore_calendar::calendar::{AccessRole, CalendarId};
 use ore_calendar::event::KindDetails;
 use ore_calendar::store::{CalendarList, EventPage};
 use ore_calendar::time::Window;

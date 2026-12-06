@@ -8,6 +8,7 @@ use std::fmt;
 
 use jiff::civil::Weekday;
 use jiff::tz::TimeZone;
+use ore_core::AccountId;
 
 use crate::calendar::{Calendar, CalendarId};
 use crate::change::{CalendarListChange, EventChanges, RecurrenceChange};
@@ -89,6 +90,8 @@ pub enum Notice {
 pub struct Change {
     /// None for a change that shows for itself (an answer, a calendar shown otherwise).
     pub notice: Option<Notice>,
+    /// The account whose calendars it changed: a change reaches one account's, never two.
+    pub account: AccountId,
     pub(crate) steps: Vec<Step>,
 }
 
@@ -146,10 +149,22 @@ impl std::error::Error for IntentError {}
 /// Why a change couldn't be taken back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UndoError {
-    /// Its service has it, and nothing puts it back as it was: "That change has already been
-    /// saved."
+    /// Its service has it, and nothing puts it back as it was.
     AlreadySaved,
+    /// A calendar it changed isn't here any more: its account was removed.
+    NotFound,
 }
+
+impl fmt::Display for UndoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::AlreadySaved => "That change has already been saved.",
+            Self::NotFound => "It’s no longer in the calendar.",
+        })
+    }
+}
+
+impl std::error::Error for UndoError {}
 
 /// A new event of the person's own on `calendar` at `time`, with nothing else said about it yet:
 /// they organize it, and it is reminded of as the calendar reminds. `random` draws its id.

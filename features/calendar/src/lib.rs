@@ -4,13 +4,16 @@
 
 #![forbid(unsafe_code)]
 
+mod actions;
 mod aside;
+mod asking;
 mod browsing;
 mod chips;
 mod choices;
 mod day;
 mod details;
 mod drawn;
+mod event_menu;
 mod go_to;
 mod header;
 pub mod keys;
@@ -115,6 +118,8 @@ pub struct CalendarHalf {
     all_lanes: bool,
     /// The context menu open on a calendar in the sidebar.
     calendar_menu: Option<sidebar::CalendarMenu>,
+    /// The context menu open on an event.
+    event_menu: Option<event_menu::EventMenu>,
     /// What Settings › Calendar has open over it.
     settings: settings::SettingsMenus,
     /// The search field and what its words find, shown in place of the page.
@@ -129,6 +134,8 @@ pub struct CalendarHalf {
     /// The link in an event's details waiting for the person's word, as something about it could
     /// mislead them.
     link_check: Option<LinkCheck>,
+    /// What the calendar asks before it changes an event.
+    asking: asking::Asking,
 }
 
 impl CalendarHalf {
@@ -144,12 +151,14 @@ impl CalendarHalf {
             seen: Rc::default(),
             all_lanes: false,
             calendar_menu: None,
+            event_menu: None,
             settings: settings::SettingsMenus::default(),
             search: search::Search::default(),
             go_to: go_to::GoToDate::default(),
             details_anchor: RefCell::default(),
             notes: Derived::new(),
             link_check: None,
+            asking: asking::Asking::Nothing,
         }
     }
 
@@ -214,11 +223,15 @@ impl CalendarHalf {
         go_to::open_on_anchor(self).is_some()
     }
 
-    /// Whether the calendar asks something over the window: a calendar's context menu, Go to
-    /// Date…'s month, or whether to open a link from an event's details. Nothing behind it moves by
-    /// key or from the menu bar.
+    /// Whether the calendar asks something over the window: a calendar's or an event's context
+    /// menu, Go to Date…'s month, whether to open a link from an event's details, or what a change
+    /// to an event reaches. Nothing behind it moves by key or from the menu bar.
     pub fn is_asking(&self) -> bool {
-        self.calendar_menu.is_some() || self.go_to.is_open() || self.link_check.is_some()
+        self.calendar_menu.is_some()
+            || self.event_menu.is_some()
+            || self.go_to.is_open()
+            || self.link_check.is_some()
+            || self.asking != asking::Asking::Nothing
     }
 
     /// Closes what Settings › Calendar has open, as Settings closes with it open: a menu, or the
@@ -231,9 +244,11 @@ impl CalendarHalf {
     /// event picked stays picked.
     pub fn dismiss(&mut self) {
         self.calendar_menu = None;
+        self.event_menu = None;
         self.go_to.close();
         self.browsing.close_details();
         self.link_check = None;
+        self.asking = asking::Asking::Nothing;
     }
 
     /// The page's events sorted out, as the store holds them now.
@@ -270,11 +285,23 @@ fn to_the_minute(at: Timestamp) -> Timestamp {
     Timestamp::from_second(at.as_second().div_euclid(60) * 60).unwrap_or(at)
 }
 
-/// What the calendar lays over the window: the context menu open on a calendar in its sidebar, and
-/// the question whether to open a link from an event's details.
+/// What the calendar lays over the window: the context menu open on a calendar in its sidebar or on
+/// an event, the question whether to open a link from an event's details, and what it asks before
+/// it changes an event.
 pub fn overlays<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     sidebar::overlay(host, scheme, layer);
+    event_menu::overlay(host, scheme, layer);
     details::link_dialog(host, scheme, layer);
+    asking::dialog(host, scheme, layer);
+}
+
+/// Asks about deleting the picked event, as its Delete Event item does: which of a series' events,
+/// and whether to tell its guests. False when nothing is picked, or the person may not delete it.
+pub fn ask_to_delete<H: CalendarHost>(host: &mut H) -> bool {
+    match host.calendar_half().browsing().picked().cloned() {
+        Some(id) => actions::delete(host, &id),
+        None => false,
+    }
 }
 
 /// The calendar's page, as the view the person chose draws it, and the day listed beside it, with

@@ -1,5 +1,5 @@
 use jiff::ToSpan;
-use ore_calendar::event::EventId;
+use ore_calendar::event::{EventId, Response};
 use ore_ui::keys::Press;
 use rune::{Key, KeyEvent, KeyPlatform, Mods, Runtime};
 
@@ -177,6 +177,8 @@ fn settings_lists_every_key_under_calendar() {
             "Zoom Out",
             "Actual Size",
             "Open Event",
+            "Join Video Call",
+            "Delete Event",
             "Deselect Event"
         ]
     );
@@ -199,4 +201,41 @@ fn open_event_shows_the_details_of_the_event_picked_again_and_escape_lets_go_of_
     assert!(press(&mut rt, Key::Escape, Mods::default()));
     assert_eq!(rt.state.half.browsing().picked(), None);
     assert!(!press(&mut rt, Key::Escape, Mods::default()), "nothing is left to let go of");
+}
+
+#[test]
+fn the_event_menu_offers_what_may_be_done_with_the_event_picked() {
+    let mut rt = window(host(Kind::Week));
+    let events =
+        [Command::JoinCall, Command::EmailGuests, Command::Accept, Command::Maybe, Command::Decline, Command::Delete];
+    let enabled = |rt: &Runtime<Host>| {
+        let offers = offers(&rt.state).into_iter().filter(|offer| offer.enabled && events.contains(&offer.command));
+        offers.map(|offer| offer.title).collect::<Vec<_>>()
+    };
+    assert!(enabled(&rt).is_empty(), "nothing is picked");
+
+    let review = EventId { calendar: OWN, event: "Design review".to_owned(), instance: None };
+    rt.update(|host, _| host.half.browsing_mut().pick(Some(review.clone())));
+    assert_eq!(enabled(&rt), ["Accept", "Maybe", "Decline", "Delete Event"], "no call, no guests but the person");
+    assert!(!press(&mut rt, Key::Command('j'), Mods { shift: true, cmd: true, ..Mods::default() }), "no call");
+
+    rt.update(|host, tx| assert!(run(host, Command::Maybe, tx)));
+    assert_eq!(rt.state.store.event(&review).unwrap().my_response(), Some(Response::Tentative));
+}
+
+#[test]
+fn delete_and_backspace_delete_the_event_picked() {
+    let mut rt = window(host(Kind::Week));
+    assert!(!press(&mut rt, Key::Backspace, Mods::default()), "nothing is picked");
+    for (remote, key, mods) in [
+        ("Standup", Key::Backspace, Mods::default()),
+        ("Late call", Key::Delete, Mods::default()),
+        ("Design review", Key::Backspace, command()),
+    ] {
+        let id = EventId { calendar: OWN, event: remote.to_owned(), instance: None };
+        rt.update(|host, _| host.half.browsing_mut().pick(Some(id.clone())));
+        assert!(press(&mut rt, key, mods), "{remote}");
+        assert!(rt.state.store.occurrence(&id).is_none(), "{remote} is gone");
+        assert_eq!(rt.state.half.browsing().picked(), None);
+    }
 }

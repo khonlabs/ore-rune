@@ -724,6 +724,7 @@ impl App {
         match undo {
             Change::Mail(undo) => self.take_back_mail(change, &undo, now),
             Change::Send(message) => self.unsend(message, change, now),
+            Change::Calendar(calendars) => self.take_back_calendars(change, &calendars, now),
         }
     }
 

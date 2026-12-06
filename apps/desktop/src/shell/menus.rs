@@ -5,12 +5,13 @@
 //! what messages say or how tall the calendar's hours are. While the mail shows, Mailbox: Get All
 //! New Mail; Message: Send, answering the open message, filing and marking the chosen messages, and
 //! opening up or closing the conversation. While the calendar shows, Calendar: Go to Today, Go to
-//! Date…, the pages either side and Refresh Calendars; Event: Open Event; Message: Send alone, for
-//! the composers docked over either half. The Window menu is the system's.
+//! Date…, the pages either side and Refresh Calendars; Event: Open Event, Join Video Call and Email
+//! Guests…, then Accept, Maybe and Decline, then Delete Event, for the event picked; Message: Send
+//! alone, for the composers docked over either half. The Window menu is the system's.
 //!
-//! Every item is something a key does too, offered from the same tables (the window's [`keys`],
-//! the reader's, the calendar's and the composer's): it shows that key, reads as what it would do
-//! now ("Unflag" once all are flagged, "Next Week") and is on only while it would do anything.
+//! Every item comes from the tables of keys (the window's [`keys`], the reader's, the calendar's and
+//! the composer's), a few with no key of their own: it shows its key, reads as what it would do now
+//! ("Unflag" once all are flagged, "Next Week") and is on only while it would do anything.
 //! While something asks over the window, or Settings is open, only the sidebar's is on, as only its
 //! key works then.
 //!
@@ -100,7 +101,12 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
             pages.extend(calendar(|command| command == Calendar::Refresh));
             let sizes =
                 calendar(|command| matches!(command, Calendar::ZoomIn | Calendar::ZoomOut | Calendar::ActualZoom));
-            let event = calendar(|command| command == Calendar::OpenEvent);
+            let mut event =
+                calendar(|command| matches!(command, Calendar::OpenEvent | Calendar::JoinCall | Calendar::EmailGuests));
+            event.push(Entry::Separator);
+            event.extend(calendar(|command| matches!(command, Calendar::Accept | Calendar::Maybe | Calendar::Decline)));
+            event.push(Entry::Separator);
+            event.extend(calendar(|command| command == Calendar::Delete));
             let menus = vec![
                 Menu { name: Some("Calendar"), after: None, entries: pages },
                 Menu { name: Some("Event"), after: None, entries: event },

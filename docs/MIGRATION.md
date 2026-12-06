@@ -320,7 +320,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     Weeks") ทั้งในเมนูและ tooltip ของลูกศร และเดินได้แม้ยังไม่มีปฏิทิน (ของเดิมปิดจนมีปฏิทิน)
   - Refresh Calendars ถามเฉพาะ service ของปฏิทิน เปิดเมื่อมี account ที่ sync ปฏิทิน; Get Mail ยังถามทั้งเมลและปฏิทิน
   - เมนู Message ของครึ่งปฏิทินมีแค่ Send เพราะ composer ลอยอยู่เหนือทั้งสองครึ่ง (ของเดิมเป็นหน้าต่างของมันเอง); เมนู Event
-    เริ่มด้วย Open Event (มากับรายละเอียด) ที่เหลือและ New Event (c / ⌘N) มากับ editor
+    มี Open Event, Join Video Call, Email Guests…, Accept / Maybe / Decline และ Delete Event; New Event (c / ⌘N), Edit และ
+    Duplicate มากับ editor
   - คีย์ที่ปฏิทินมีเป็นของมันเท่านั้นขณะแสดง (⌘+ ที่สุดแล้วไม่ไปขยายตัวอักษรของเมลที่ซ่อนอยู่) และ Escape ปิด list ข้างหน้า
 - [x] เลือก event และรายละเอียดของมัน — ส่วนเดียวกับของเดิม (เมื่อไร, ซ้ำ, zone, Join + เบอร์, ที่ + แผนที่, แขก 8 คน + "and N
   more", notes, ไฟล์, ปฏิทิน, การเตือน, Email Guests, Open in Google Calendar); ต่างจากเดิม:
@@ -331,5 +332,13 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     (ของเดิมเปิดทันที); mailto เปิด composer ของ Ore
   - ปฏิทินที่เห็นแค่ว่าง/ไม่ว่าง: block ไม่เขียนที่ และรายละเอียดมีแค่เวลา ปฏิทิน และการเตือน (กฎเดียวที่ `Look`)
   - zone ของ event บอกเฉพาะเมื่อ offset ต่างจากของผู้ใช้ (Jakarta ไม่ขึ้นสำหรับคนที่อยู่กรุงเทพ)
-- [ ] Event editor, RSVP, find a time, alerts, undo
+- [x] ตอบคำเชิญ ลบ และ undo — Going? (Yes / Maybe / No) ท้ายรายละเอียด, ปุ่มลบ, เมนูของ event (คลิกขวา) และเมนู Event ใน
+  menu bar; ถาม scope ของ series และว่าจะบอกแขกไหมเหมือนเดิม; notice + Undo และ ⌘Z ด้วยข้อความเดิม; ต่างจากเดิม:
+  - คำถามเป็น state machine เดียว (`asking`) ที่ทุกทางเข้า (รายละเอียด, คีย์, เมนู) ใช้ร่วม และสิ่งที่ทำได้ตัดสินที่เดียว
+    (`Actions` จาก `Permissions`): ปุ่ม คีย์ และเมนูจึงเปิด/ปิดตรงกันเสมอ
+  - ลบด้วย Backspace, Delete หรือ ⌘⌫ ได้ทั้งหมด; Join Video Call มีคีย์ ⇧⌘J
+  - การเปลี่ยนปฏิทินอยู่ใน History เดียวกับเมล: ⌘Z เอาคืนอันใหม่สุดไม่ว่าจะเป็นเมลหรือปฏิทิน และเอา account ออกลืมการเปลี่ยน
+    ของมันทั้งสองแบบ; store ไม่ส่งการเอาคืนถึงปฏิทินที่ไปพร้อม account แล้ว
+  - instance ที่ series ไม่ได้สร้าง (เลยจุดจบหลัง split, วันที่ series ไม่ลง) ไม่ถูกแสดงหรือแก้เหมือนมีอยู่
+- [ ] Event editor (New Event, Edit, Duplicate), ลากเพื่อย้าย/ยืด/สร้าง, find a time, alerts
 - [ ] Invitation card ในเมล

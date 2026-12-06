@@ -3,13 +3,16 @@
 //! the pages either side (j and k, or ⌥⌘→ and ⌥⌘← on a Mac and Ctrl+PgDn and Ctrl+PgUp elsewhere,
 //! where ⌃⌥ with an arrow changes workspace), Refresh Calendars (⇧⌘N, the mail's Get All New Mail),
 //! how tall an hour of the day and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the mail's
-//! text size), and the event picked: Open Event (e, ⌘O) shows its details again, Escape lets go of
-//! it. One table: the window runs presses through it while the calendar shows, Settings lists it
-//! and the menu bar offers it.
+//! text size), and the event picked: Open Event (e, ⌘O) shows its details again, Join Video Call
+//! (⇧⌘J), Email Guests…, Accept, Maybe and Decline, Delete Event (⌫, ⌦ or ⌘⌫, the mail's Trash and
+//! Apple Calendar's), and Escape lets go of it. One table: the window runs presses through it while
+//! the calendar shows, Settings lists it and the menu bar offers it.
 
+use ore_calendar::event::{EventId, Response};
 use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup, mac_or};
 use rune::{Chord, ChordKey, ChordMod, Tx};
 
+use crate::actions::{self, Actions};
 use crate::header::{move_page, show};
 use crate::{Browsing, CalendarChoice, CalendarHost, HourHeight, Kind, go_to};
 
@@ -29,6 +32,16 @@ pub enum Command {
     ActualZoom,
     /// Shows the details of the event picked.
     OpenEvent,
+    /// Joins the video call of the event picked.
+    JoinCall,
+    /// Opens a message to the guests of the event picked.
+    EmailGuests,
+    /// Answers the invitation to the event picked.
+    Accept,
+    Maybe,
+    Decline,
+    /// Deletes the event picked.
+    Delete,
     /// Lets go of the event picked.
     Deselect,
 }
@@ -61,10 +74,26 @@ const ZOOM: [(Command, Keys); 3] = [
     (Command::ActualZoom, Keys::chords(&[command('0')])),
 ];
 
+/// No keys: offered from the menu bar alone.
+const NONE: Keys = Keys::chords(&[]);
+
 /// The event picked, in the order the Event menu offers it. Escape lets go of it once its details
 /// are closed: they hear it first, wherever the keyboard is.
-const EVENTS: [(Command, Keys); 2] = [
+const EVENTS: [(Command, Keys); 8] = [
     (Command::OpenEvent, Keys::single('e').or(&[command('o')])),
+    (Command::JoinCall, Keys::chords(&[command('j').with(ChordMod::Shift)])),
+    (Command::EmailGuests, NONE),
+    (Command::Accept, NONE),
+    (Command::Maybe, NONE),
+    (Command::Decline, NONE),
+    (
+        Command::Delete,
+        Keys::chords(&[
+            Chord::new(ChordKey::Backspace),
+            Chord::new(ChordKey::Delete),
+            Chord::new(ChordKey::Backspace).with(ChordMod::Primary),
+        ]),
+    ),
     (Command::Deselect, Keys::chords(&[Chord::new(ChordKey::Escape)])),
 ];
 
@@ -82,6 +111,12 @@ impl Command {
             Self::ZoomOut => "Zoom Out",
             Self::ActualZoom => "Actual Size",
             Self::OpenEvent => "Open Event",
+            Self::JoinCall => "Join Video Call",
+            Self::EmailGuests => "Email Guests…",
+            Self::Accept => "Accept",
+            Self::Maybe => "Maybe",
+            Self::Decline => "Decline",
+            Self::Delete => "Delete Event",
             Self::Deselect => "Deselect Event",
         }
     }
@@ -98,9 +133,10 @@ pub fn command_for(press: Press<'_>, tx: &Tx) -> Option<Command> {
     tables().find(|(_, keys)| keys.matches(press, tx)).map(|&(command, _)| command)
 }
 
-/// The calendar's keys, as Settings lists them.
+/// The calendar's keys, as Settings lists them: what has none isn't listed.
 pub fn shortcuts() -> ShortcutGroup {
-    let shortcuts = tables().map(|&(command, keys)| Shortcut { does: command.title(), keys }).collect();
+    let with_keys = tables().filter(|(_, keys)| *keys != NONE);
+    let shortcuts = with_keys.map(|&(command, keys)| Shortcut { does: command.title(), keys }).collect();
     ShortcutGroup { title: "Calendar", shortcuts }
 }
 
@@ -111,6 +147,8 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
     let browsing = half.browsing();
     let height = host.calendar_choices().hour_height;
     let hours = matches!(browsing.kind(), Kind::Day | Kind::Week);
+    let picked = browsing.picked().and_then(|id| Actions::of(host.calendars(), id));
+    let answers = picked.as_ref().is_some_and(|actions| actions.answer.is_some());
     let offer = |&(command, keys): &(Command, Keys)| {
         let (title, enabled) = match command {
             Command::Show(kind) => (command.title(), kind != browsing.kind()),
@@ -122,7 +160,11 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
             Command::ZoomIn => (command.title(), hours && height.taller().is_some()),
             Command::ZoomOut => (command.title(), hours && height.shorter().is_some()),
             Command::ActualZoom => (command.title(), hours && !height.is_actual_size()),
-            Command::OpenEvent => (command.title(), browsing.picked().is_some() && browsing.details().is_none()),
+            Command::OpenEvent => (command.title(), picked.is_some() && browsing.details().is_none()),
+            Command::JoinCall => (command.title(), picked.as_ref().is_some_and(|actions| actions.call.is_some())),
+            Command::EmailGuests => (command.title(), picked.as_ref().is_some_and(|actions| actions.email.is_some())),
+            Command::Accept | Command::Maybe | Command::Decline => (command.title(), answers),
+            Command::Delete => (command.title(), picked.as_ref().is_some_and(|actions| actions.may_delete)),
             Command::Deselect => (command.title(), browsing.picked().is_some()),
         };
         Offer { command, title, keys, enabled }
@@ -132,7 +174,7 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
 
 /// Does `command`. False when it does nothing: the view shows already, the page is on today, there
 /// is no calendar service to ask, the hours can't grow or shrink further, or aren't shown, or no
-/// event is picked, or its details show already.
+/// event is picked, its details show already, or the person may not do that with it.
 pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
     match command {
         Command::Show(kind) => show(host, kind),
@@ -156,12 +198,26 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
         Command::ZoomOut => zoom(host, HourHeight::shorter),
         Command::ActualZoom => zoom(host, |_| Some(HourHeight::ACTUAL_SIZE)),
         Command::OpenEvent => open_event(host.calendar_half_mut().browsing_mut()),
+        Command::JoinCall => with_picked(host, |host, id| actions::join(host, id, tx)),
+        Command::EmailGuests => with_picked(host, |host, id| actions::email_guests(host, id)),
+        Command::Accept => with_picked(host, |host, id| actions::respond(host, id, Response::Accepted)),
+        Command::Maybe => with_picked(host, |host, id| actions::respond(host, id, Response::Tentative)),
+        Command::Decline => with_picked(host, |host, id| actions::respond(host, id, Response::Declined)),
+        Command::Delete => with_picked(host, |host, id| actions::delete(host, id)),
         Command::Deselect => {
             let browsing = host.calendar_half_mut().browsing_mut();
             let picked = browsing.picked().is_some();
             browsing.pick(None);
             picked
         }
+    }
+}
+
+/// Does `does` with the event picked, while one is.
+fn with_picked<H: CalendarHost>(host: &mut H, does: impl FnOnce(&mut H, &EventId) -> bool) -> bool {
+    match host.calendar_half().browsing().picked().cloned() {
+        Some(id) => does(host, &id),
+        None => false,
     }
 }
 

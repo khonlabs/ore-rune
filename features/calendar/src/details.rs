@@ -17,6 +17,7 @@ use ore_ui::{Scheme, space};
 use rune::{El, ScrollSpec, Tx, col};
 use rune_kit::{Placement, popover};
 
+use crate::actions::Actions;
 use crate::drawn::Drawn;
 use crate::look::Look;
 use crate::{CalendarHalf, CalendarHost};
@@ -70,7 +71,8 @@ pub(crate) fn popover<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme,
     let store = host.calendars();
     let calendar = store.calendar(occurrence.event.calendar);
     let look = Look::new(occurrence, store, half.zone(), half.now(), true, k.dark);
-    let details = Details { host, occurrence, calendar, look, zone: half.zone(), scheme };
+    let actions = calendar.map(|calendar| Actions::new(occurrence, calendar));
+    let details = Details { host, occurrence, calendar, look, actions, zone: half.zone(), scheme };
     let body = col()
         .key(format!("{KEY}-body"))
         .w_full()
@@ -103,7 +105,12 @@ pub(crate) fn popover<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme,
 
 /// The person pressed a link in the details to `href`, where each link to it reads as one of
 /// `shown`: it opens, or waits for their word when something about it could mislead them.
-fn press<'t, H: CalendarHost>(host: &mut H, href: &Href, shown: impl IntoIterator<Item = &'t str>, tx: &mut Tx) {
+pub(crate) fn press<'t, H: CalendarHost>(
+    host: &mut H,
+    href: &Href,
+    shown: impl IntoIterator<Item = &'t str>,
+    tx: &mut Tx,
+) {
     match LinkCheck::of(href, shown) {
         None => host.open_link(href, tx),
         Some(check) => host.calendar_half_mut().link_check = Some(check),

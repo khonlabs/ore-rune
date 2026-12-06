@@ -1,11 +1,13 @@
 //! The calendar half of the window: the page it shows, drawn by the clock to the minute, and the
 //! person's choices of how it looks, kept between launches.
 
-use ore_calendar::{CalendarIntent, IntentError, Window};
+use ore_calendar::{CalendarIntent, CalendarStore, IntentError, Notice as CalendarNotice, Window};
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, CalendarHalf, Kind, Weeks};
 use ore_ui::format;
 use rune::{Tx, WakeKey};
 
+use super::history::{Change, ChangeId};
+use super::notices::Notice;
 use super::prefs::Preference;
 use super::{App, random_bytes};
 
@@ -78,6 +80,23 @@ impl Calendar {
     }
 }
 
+/// What a change to the calendars did, in the words of its notice.
+fn said(calendars: &CalendarStore, notice: CalendarNotice) -> String {
+    let what = match notice {
+        CalendarNotice::Added => "Event added",
+        CalendarNotice::Moved => "Event moved",
+        CalendarNotice::Changed => "Event changed",
+        CalendarNotice::EventsChanged => "Events changed",
+        CalendarNotice::Deleted => "Event deleted",
+        CalendarNotice::EventsDeleted => "Events deleted",
+        CalendarNotice::MovedTo(to) => match calendars.calendar(to) {
+            Some(calendar) => return format!("Event moved to {}", calendar.title()),
+            None => "Event moved",
+        },
+    };
+    what.to_owned()
+}
+
 /// The weeks `choices` make, the day they start on read from `languages` when left to the system.
 fn weeks(choices: &CalendarChoices, languages: &[String]) -> Weeks {
     Weeks { first: choices.week_start.weekday(languages), weekends: choices.weekends }
@@ -124,12 +143,27 @@ impl App {
     }
 
     /// Makes the change to the calendars the person asked for; the store hands it to their services
-    /// in turn. Tells them when it can't be made. A calendar shown otherwise, the only change asked
-    /// for yet, shows for itself and is not kept to take back.
+    /// in turn. A change that doesn't show for itself is kept to take back and said, with Undo:
+    /// "Event deleted". Tells them when it can't be made.
     pub(crate) fn change_calendars(&mut self, intent: CalendarIntent) {
-        match self.calendars.apply(intent, format::now(), || u128::from_le_bytes(random_bytes())) {
-            Ok(_) | Err(IntentError::Unchanged) => {}
-            Err(err) => self.tell(format!("The calendar couldn’t be changed. {err}")),
+        let change = match self.calendars.apply(intent, format::now(), || u128::from_le_bytes(random_bytes())) {
+            Ok(change) => change,
+            Err(IntentError::Unchanged) => return,
+            Err(err) => return self.tell(format!("The calendar couldn’t be changed. {err}")),
+        };
+        if let Some(notice) = change.notice {
+            let what = said(&self.calendars, notice);
+            let change = self.history.record(Change::Calendar(change));
+            self.notices.say(Notice::Changed { what, change });
+        }
+    }
+
+    /// Takes back `calendars`, the change to them that history keeps as `change`; `now` is the
+    /// window's clock, for its notice to close. Tells the person when it is past taking back.
+    pub(super) fn take_back_calendars(&mut self, change: ChangeId, calendars: &ore_calendar::Change, now: f64) {
+        self.notices.withdraw(change, now);
+        if let Err(err) = self.calendars.undo(calendars, format::now()) {
+            self.tell(err.to_string());
         }
     }
 

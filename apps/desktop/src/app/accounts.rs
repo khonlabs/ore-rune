@@ -53,6 +53,7 @@ impl App {
         let forgotten = self.history.forget(|change| match change {
             Change::Mail(undo) => undo.messages().all(|message| store.message(message).is_none()),
             Change::Send(queued) => store.queued(*queued).is_none(),
+            Change::Calendar(change) => change.account == id,
         });
         for change in forgotten {
             self.notices.withdraw(change, now);

@@ -103,7 +103,9 @@ fn a_press_on_an_event_hangs_its_details_beside_it() {
     assert_eq!(rt.state.half.browsing().details(), Some(&id(OWN, "Planning")));
     let (block, details) = (element(&rt, &planning_block()).rect, element(&rt, KEY).rect);
     assert!(details[0] >= block[0] + block[2], "on its right: {block:?} {details:?}");
-    assert!((details[1] - block[1]).abs() < 1.0, "level with its top");
+    let window_height = 800.0;
+    assert!(details[1] <= block[1] + 0.5, "level with its top, or above it: {block:?} {details:?}");
+    assert!(details[1] + details[3] <= window_height, "moved up no further than it takes to fit the window");
     for words in ["Planning", "Wednesday 9 December · 11:00 – 12:00", "Join with Google Meet"] {
         assert!(shows(&rt, words), "{words}: {:?}", texts(&rt));
     }
@@ -220,6 +222,43 @@ fn email_guests_writes_to_them_from_the_calendars_account_and_closes_the_details
 }
 
 #[test]
+fn going_answers_the_invitation() {
+    let mut rt = with_planning(Kind::Week);
+    click(&mut rt, &planning_block());
+    assert!(shows(&rt, "Going?"));
+    pick(&mut rt, "Yes");
+    let planning = rt.state.store.event(&id(OWN, "Planning")).unwrap().clone();
+    assert_eq!(planning.my_response(), Some(Response::Accepted));
+    assert!(shown(&rt, KEY), "the details stay");
+}
+
+#[test]
+fn an_event_of_ones_own_has_no_answer_to_give_and_one_on_a_calendar_that_can_only_be_read_cant_go() {
+    let mut rt = with_planning(Kind::Week);
+    rt.update(|host, _| host.half.browsing_mut().open(id(OWN, "Standup")));
+    settle(&mut rt);
+    assert!(shown(&rt, &format!("{KEY}-delete")));
+    assert!(!shown(&rt, &format!("{KEY}-going")), "the person organizes it");
+
+    rt.update(|host, _| host.half.browsing_mut().go_to(date(2027, 1, 1)));
+    rt.update(|host, _| host.half.browsing_mut().open(id(HOLIDAYS, "New Year’s Day")));
+    settle(&mut rt);
+    assert!(shown(&rt, KEY));
+    assert!(!shown(&rt, &format!("{KEY}-delete")));
+}
+
+/// Presses the segment named `name`.
+fn pick(rt: &mut Runtime<Host>, name: &str) {
+    let segment = rt.elements().into_iter().find(|e| e.role == "radio" && e.label.as_deref() == Some(name));
+    let [x, y, w, h] = segment.unwrap_or_else(|| panic!("a segment named {name}")).rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+#[test]
 fn the_event_opens_on_its_calendars_own_pages() {
     let mut rt = with_planning(Kind::Week);
     click(&mut rt, &planning_block());
@@ -253,6 +292,9 @@ fn an_event_on_a_calendar_showing_only_free_and_busy_times_says_no_more() {
     assert!(shows(&rt, "Busy"));
     for hidden in ["Planning", "Join with Google Meet", "Siam Paragon, Bangkok", "Plan.pdf"] {
         assert!(!shows(&rt, hidden), "{hidden}");
+    }
+    for part in ["going", "email", "delete"] {
+        assert!(!shown(&rt, &format!("{KEY}-{part}")), "{part}: a calendar of free and busy times alone");
     }
 }
 

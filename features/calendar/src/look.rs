@@ -6,9 +6,10 @@ use std::sync::LazyLock;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use ore_calendar::calendar::{AccessRole, Calendar};
+use ore_calendar::calendar::Calendar;
 use ore_calendar::event::{Event, Kind, Response, Status};
 use ore_calendar::occurrence::Occurrence;
+use ore_calendar::permissions::Permissions;
 use ore_calendar::store::CalendarStore;
 use ore_ui::{icons, srgb};
 use rune::color::{srgb_decode, srgb_encode};
@@ -72,7 +73,7 @@ impl Look {
     ) -> Self {
         let event = &occurrence.event;
         let calendar = store.calendar(event.calendar);
-        let readable = calendar.is_some_and(|calendar| calendar.access >= AccessRole::Reader);
+        let readable = calendar.is_some_and(|calendar| Permissions::of(event, calendar).see_details);
         let title = if !readable {
             "Busy".to_owned()
         } else if event.title.trim().is_empty() {

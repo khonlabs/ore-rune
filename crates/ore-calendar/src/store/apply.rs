@@ -64,6 +64,8 @@ impl CalendarStore {
                 (None, vec![(Work::ChangeCalendar { calendar, change }, false, None)])
             }
         };
+        let calendar = planned.first().map(|(work, ..)| work.calendar());
+        let account = calendar.and_then(|calendar| self.calendars.get(&calendar)).ok_or(IntentError::NotFound)?.account;
         let steps = planned
             .into_iter()
             .map(|(work, notify, reversal)| {
@@ -72,11 +74,12 @@ impl CalendarStore {
                 Step { request: self.queue(work, notify, now + HOLD), reversal }
             })
             .collect();
-        Ok(Change { notice, steps })
+        Ok(Change { notice, account, steps })
     }
 
     /// Takes `change` back at `now`: drops its requests when their services haven't heard of
-    /// them, else queues what reverses each one sent, latest first.
+    /// them, else queues what reverses each one sent, latest first. Nothing is taken back of a
+    /// change to a calendar that has gone with its account.
     pub fn undo(&mut self, change: &Change, now: Timestamp) -> Result<(), UndoError> {
         let requests: Vec<_> = change.requests().collect();
         if self.cancel(&requests) {
@@ -85,6 +88,9 @@ impl CalendarStore {
         let reversals: Option<Vec<(_, Work)>> =
             change.steps.iter().map(|step| Some((step.request, step.reversal.clone()?))).collect();
         let reversals = reversals.ok_or(UndoError::AlreadySaved)?;
+        if reversals.iter().any(|(_, reversal)| !self.calendars.contains_key(&reversal.calendar())) {
+            return Err(UndoError::NotFound);
+        }
         for (request, reversal) in reversals.into_iter().rev() {
             if !self.cancel(&[request]) {
                 self.queue(reversal, false, now);

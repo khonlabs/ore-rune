@@ -153,6 +153,17 @@ fn a_change_its_guests_were_told_of_by_email_isnt_taken_back_once_sent() {
 }
 
 #[test]
+fn a_change_to_a_calendar_gone_with_its_account_isnt_taken_back() {
+    let mut store = store();
+    let lunch = meeting(WORK, "lunch");
+    let change = apply(&mut store, CalendarIntent::Create { event: Box::new(lunch), notify: false }).unwrap();
+    send_all(&mut store);
+    store.remove_account(ACCOUNT);
+    assert_eq!(store.undo(&change, now()), Err(UndoError::NotFound));
+    assert!(store.requests.is_empty(), "nothing is asked of a calendar that isn't here");
+}
+
+#[test]
 fn an_edit_shows_at_once_says_what_it_did_and_is_reversed_once_sent() {
     let mut store = store();
     let review = id(WORK, "review");
@@ -249,7 +260,7 @@ fn deleting_this_and_the_following_events_ends_the_series_before_the_instance() 
     let by_day =
         EventId { instance: Some(InstanceStart::Day(jiff::civil::date(2026, 12, 21))), ..id(WORK, "planning") };
     let intent = CalendarIntent::Delete { occurrence: by_day, scope: Scope::ThisAndFollowing, notify: false };
-    assert_eq!(apply(&mut store, intent), Err(IntentError::CantSplit), "named by a day, a timed series can't split");
+    assert_eq!(apply(&mut store, intent), Err(IntentError::NotFound), "a day names no instance of a timed series");
 }
 
 #[test]

@@ -63,7 +63,8 @@ ore-rune/
 │           ├── app/avatars logo ใน face ของผู้ส่ง: `Logos` ของ ore-core, ถามเว็บบน worker (sources: `WebLogos` /
 │           │               `DemoLogos`), decode ครั้งเดียว, จำไว้บน disk ผ่าน disk thread
 │           ├── app/workers `Workers<J, D>`: งานบน worker ไม่เกิน n อันพร้อมกัน ทิ้งงานที่ยังรอได้ (รูปจากเว็บ, logo)
-│           ├── app/history History: การเปลี่ยนที่ undo ได้ (ใหม่สุดท้าย, เก็บ 100) ระบุด้วย `ChangeId`
+│           ├── app/history History: การเปลี่ยนที่ undo ได้ — เมล, ปฏิทิน, เมลที่ hold ไว้ (ใหม่สุดท้าย, เก็บ 100)
+│           │               ระบุด้วย `ChangeId`
 │           ├── app/notices Notices: บอกว่าการเปลี่ยนทำอะไร (+ Undo) และอะไรผิดพลาด จับเวลาด้วย rune-kit `ToastStack`
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost / ComposerHost / OutboxHost / SettingsHost /
@@ -95,7 +96,8 @@ ore-rune/
 │   │                       list ข้าง ๆ), ช่องค้นใน toolbar + ผลแทนหน้า (`Search`), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
 │   │                       วันหยุดสุดสัปดาห์, เลขสัปดาห์, ชั่วโมงทำงาน, zone ที่สอง, คำเชิญที่ปฏิเสธ, ความสูงของชั่วโมง),
 │   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน), รายละเอียดของ event
-│   │                       (`details`), ตารางคีย์ (`keys`) และ Go to Date… (`go_to`) — ดูหัวข้อปฏิทินในหน้าต่าง
+│   │                       (`details`), สิ่งที่ทำกับ event ได้ (`actions`), คำถามก่อนเปลี่ยน (`asking`), เมนูของ event
+│   │                       (`event_menu`), ตารางคีย์ (`keys`) และ Go to Date… (`go_to`) — ดูหัวข้อปฏิทินในหน้าต่าง
 │   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Gmail / Other Mail Server), Password
 │   │                       Required และ Sign In Required (state machine `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน
 │   │                       browser), หน้า welcome ก่อนมี account, ปุ่ม Add Account
@@ -1527,6 +1529,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     และ tombstone ที่ไม่มี series ถูกเก็บกวาดตอนจบ listing; อ่านใหม่ทั้งหมด (`Listing::Rereading { since }`) ลบแถวที่ไม่ถูก
     list ซ้ำ ยกเว้นที่จบก่อน `since`: แต่ละครั้งที่ลอง (`begin_rereading`) จดแถวที่ list ใหม่ตั้งแต่ต้น และการอ่านใหม่ที่ค้าง
     ตอนปิด Ore ไม่มีอะไรจดไว้จึงไม่ลบอะไรจนกว่าครั้งใหม่จะจบ. แถวที่ยกเลิกไม่แสดง (`event`, `occurrence`, `copies` ไม่ให้มัน)
+  - `occurrence(id)` ของ instance ที่ยังไม่มีแถวของตัวเองให้เฉพาะเมื่อ series สร้างมันจริง (ตามกฎใน zone ของ series): id ที่ชี้
+    เลยจุดจบของ series ที่ split แล้ว หรือวันที่ series ไม่ได้ลง เป็น `NotFound` ไม่ใช่ occurrence ที่ไม่มีอยู่
   - `to_read(account)` — ปฏิทินที่ full pass อ่าน ตามลำดับ: ที่แสดงก่อน แล้วที่ซ่อนแต่เคยอ่าน (ให้ทันกับที่มีอยู่แล้ว);
     ที่ซ่อนและไม่เคยอ่านไม่ถูกอ่าน จนกว่าผู้ใช้จะเลือกแสดงมัน
   - `journal` + `take_changes` ให้ disk thread เขียนเฉพาะสิ่งที่คำนวณใหม่ไม่ได้ (account, ปฏิทินที่ list + ระยะที่อ่าน, สำเนา
@@ -1545,9 +1549,11 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   บนนาฬิกาของ series และ series รายสัปดาห์วันเดียวย้ายวันตาม), *This and following* (split: series เดิมจบก่อน instance นั้น
   และ series ใหม่ — `following_series`: แขกถูกเชิญใหม่, call ใหม่ — ต่อจากที่นั่น; ที่ instance แรก = ทั้ง series; split ไม่ได้
   = `CantSplit` ไม่ขยายเป็นทั้ง series). ย้ายปฏิทินย้ายทั้ง series ภายใน account เดียว (+ การแก้ที่ปลายทางเป็นอีก step).
-  ได้ `Change` (`Notice` ให้ app เขียนข้อความ + step พร้อม reversal); `undo` ทิ้งคำขอที่ยังไม่ถูกถามทั้งชุด หรือถ้าส่งไปแล้ว
-  และทุก step มี reversal ก็ส่ง reversal (ไม่รอ hold) จาก step หลังสุด: create → delete, update → `reverting`, move → ย้ายกลับ,
-  delete → restore (เฉพาะ event เดี่ยวของตัวเอง); การแก้ที่แจ้งแขกทางเมลแล้วไม่มี reversal
+  ได้ `Change` (`Notice` ให้ app เขียนข้อความ, `account` ที่มันแตะ — การเปลี่ยนหนึ่งถึง account เดียวเสมอ — + step พร้อม
+  reversal); `undo` ทิ้งคำขอที่ยังไม่ถูกถามทั้งชุด หรือถ้าส่งไปแล้วและทุก step มี reversal ก็ส่ง reversal (ไม่รอ hold) จาก step
+  หลังสุด: create → delete, update → `reverting`, move → ย้ายกลับ, delete → restore (เฉพาะ event เดี่ยวของตัวเอง); การแก้ที่
+  แจ้งแขกทางเมลแล้วไม่มี reversal (`UndoError::AlreadySaved` "That change has already been saved."); ปฏิทินที่ไปพร้อม account
+  ที่ถูกเอาออกไม่ได้รับ reversal (`UndoError::NotFound`) — ไม่มีคำขอค้างถึงปฏิทินที่ไม่อยู่แล้ว
 
 ## ปฏิทินบน service (`ore_calendar::sync`, `ore_sync::{calendar, google_calendar}`)
 
@@ -1692,10 +1698,12 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **คีย์และเมนู** (`keys`) — ตารางเดียว `[(Command, Keys)]` ที่หน้าต่างอ่านขณะครึ่งปฏิทินแสดง Settings แสดง และ menu bar
   เสนอ: view (d w m y a ของ Google Calendar หรือ ⌘1–⌘5 ของ Apple Calendar), Today (t, ⌘T), Go to Date… (g, ⇧⌘T), หน้าก่อน/
   ถัดไป (k / j, ⌥⌘← / ⌥⌘→ บน Mac, Ctrl+PgUp / Ctrl+PgDn ที่อื่น), Refresh Calendars (⇧⌘N), ความสูงของชั่วโมง (⌘+ หรือ ⌘=,
-  ⌘-, ⌘0; ทำเฉพาะ Day/Week), Open Event (e, ⌘O; เปิดเมื่อเลือก event ไว้และรายละเอียดยังไม่เปิด), Deselect Event (Escape;
-  ไม่อยู่ในเมนู). `command_for(press, tx)`, `run(host, command, tx)`, `offers(host)` (ชื่อตามที่จะทำ:
-  `stepping(kind, ±1)` = "Next Week", "Previous Four Weeks" ซึ่งลูกศรใน header ใช้เป็น tooltip ด้วย; เปิดเฉพาะเมื่อจะทำอะไร),
-  `shortcuts()` (กลุ่ม "Calendar")
+  ⌘-, ⌘0; ทำเฉพาะ Day/Week), Open Event (e, ⌘O; เปิดเมื่อเลือก event ไว้และรายละเอียดยังไม่เปิด), Join Video Call (⇧⌘J),
+  Email Guests…, Accept / Maybe / Decline (ไม่มีคีย์ของตัวเอง: อยู่ในเมนู Event, `NONE` ไม่ขึ้นใน Settings), Delete Event
+  (Backspace, Delete, ⌘⌫), Deselect Event (Escape; ไม่อยู่ในเมนู) — คำสั่งของ event ทำกับ event ที่เลือกผ่าน `Actions::of`
+  ตัวเดียวกับรายละเอียดและเมนูของ event จึงเปิด/ปิดตรงกันทุกที่. `command_for(press, tx)`, `run(host, command, tx)`,
+  `offers(host)` (ชื่อตามที่จะทำ: `stepping(kind, ±1)` = "Next Week", "Previous Four Weeks" ซึ่งลูกศรใน header ใช้เป็น
+  tooltip ด้วย; เปิดเฉพาะเมื่อจะทำอะไร; คำตอบที่ตอบอยู่ติ๊ก), `shortcuts()` (กลุ่ม "Calendar")
 - **Go to Date…** (`go_to`) — กดชื่อหน้าใน toolbar (key `calendar-heading`, role button) g, ⇧⌘T หรือเมนู Calendar เปิดเดือนของ
   rune-kit `DatePicker` ใน `Popover` ใต้ชื่อ เปิดที่วันที่หน้าสร้างรอบ ซึ่งรับคีย์บอร์ด (`focus_when_shown`) ลูกศรจึงเดินจากวันนั้น
   และ Return เลือก; เลือกวัน → ปิดแล้ว `move_page(go_to(day))` ใน view เดิม; Escape หรือกดนอก popover ปิด. `GoToDate` ถือ
@@ -1717,13 +1725,33 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     ที่ (ลิงก์เมื่อเป็น URL, ปุ่มแผนที่ Apple Maps บน Mac / Google Maps ที่อื่น), แขก (สรุปคำตอบ, 8 คนแรก + "and N more", ห้อง
     ไม่นับเป็นแขก, ผู้จัดและ optional มีป้าย, เครื่องหมายคำตอบสีของ Scheme), notes (`notes::read` จำต่อข้อความด้วย `Derived`,
     ลิงก์ใน rich text), ไฟล์แนบ; แล้วปฏิทิน ("Also on …", "Organized by …") และการเตือนแบบ popup ไม่ซ้ำ
-  - **ท้าย** (`{KEY}-footer`, มีเมื่อมีปุ่ม) — Email Guests (`{KEY}-email`: ปิดรายละเอียดแล้ว `CalendarHost::write(Prefill)` ถึงแขก
-    ยกเว้นตัวเองและห้อง หัวเรื่องเป็นชื่อ event จาก account ของปฏิทิน) และ Open in Google Calendar (`{KEY}-open`, `event.link`)
+  - **ท้าย** (`{KEY}-footer`, มีเมื่อมีอะไรให้ทำ) — "Going?" + `SegmentedControl` Yes / Maybe / No (`{KEY}-going`, เฉพาะคำเชิญที่
+    ปฏิทินนี้ตอบได้; ยังไม่ตอบ = ไม่มีอันไหนเลือก) แล้วแถวปุ่มไอคอน: Email Guests (`{KEY}-email`: ปิดรายละเอียดแล้ว
+    `CalendarHost::write(Prefill)` ถึงแขกยกเว้นตัวเองและห้อง หัวเรื่องเป็นชื่อ event จาก account ของปฏิทิน), Delete Event
+    (`{KEY}-delete`) และ Open in Google Calendar (`{KEY}-open`, `event.link`) ชิดขวา
   - **ลิงก์** — ทุกลิงก์ (Join, ที่, notes, ไฟล์) ผ่าน `details::press`: `LinkCheck::of(href, ข้อความที่ลิงก์เขียน)` ของ ore-core
     ตัวเดียวกับในเมล — ไม่มีอะไรน่าสงสัยเปิดทันทีด้วย `CalendarHost::open_link` (mailto → composer ของ Ore), ไม่งั้น
     `CalendarHalf::link_check` ถือไว้และ `overlays` วาง `LinkCheckDialog` (`calendar-link-check-dialog`, `-open`, `-cancel`)
     ระหว่างนั้น `is_asking`; ไปเมล (`dismiss`) ปิดทั้งรายละเอียดและคำถาม
-  - scene `calendar-details` (design review ของ demo ห้อยข้าง block ในสัปดาห์ของมัน)
+  - scene `calendar-details` (design review ของ demo ห้อยข้าง block ในสัปดาห์ของมัน), `calendar-details-invitation` (planning ที่
+    ยังไม่ตอบ: Going? ท้ายรายละเอียด)
+- **สิ่งที่ทำกับ event ได้** (`actions`) — `Actions::new(occurrence, calendar)` / `Actions::of(store, id)` ตัดสินครั้งเดียวจาก
+  `Permissions::of` ว่าทำอะไรได้: `call` (ที่อยู่ของ video call ที่อ่านได้), `email` (`Prefill` ถึงแขก), `answer` (คำตอบตอนนี้
+  เมื่อปฏิทินนี้ตอบได้), `may_delete`, ซ้ำหรือไม่ และ `hosting` (ผู้ใช้จัดและมีแขก) — รายละเอียด, ตารางคีย์ และเมนูของ event
+  อ่านจากที่เดียวกัน. `respond` / `delete` เริ่มคำถาม (`asking`), `join` เปิดลิงก์ผ่าน `details::press` (ตรวจลิงก์ก่อน),
+  `email_guests` ปิดรายละเอียดให้ composer
+- **ถามก่อนเปลี่ยน** (`asking`) — state machine `Asking` (`Nothing` / `Scope { pending, then_notify }` / `Notify { pending, scope }`)
+  กับ `step(&mut Asking, Event) -> Option<CalendarIntent>`: `Start { pending, repeats, guests }` → event ซ้ำถาม scope ก่อน
+  (ลบ: This / This and Following / All Events; ตอบ: This / All Events ซึ่งตอบทั้ง series ภายใต้ `EventId::whole`), ลบ event ที่
+  ผู้ใช้จัดและมีแขกถามว่าจะบอกแขกไหม (Cancel / Don't Send / Send); ไม่มีอะไรต้องถามได้ intent ทันที (event เดี่ยว = All Events).
+  คำตอบที่ไม่ได้ถาม (`Notify` ระหว่างถาม scope) ไม่ทำอะไร, การเปลี่ยนใหม่แทนอันที่รอ, Cancel / Escape / ไปเมล (`dismiss`)
+  ทิ้ง; intent ไปที่ `CalendarHost::change_calendars` และการลบปล่อย event ที่เลือก. dialog `calendar-asking-scope-dialog` /
+  `calendar-asking-notify-dialog` (ปุ่ม `calendar-asking-{this,following,all,cancel,send,dont-send}`; Cancel เป็นปุ่ม default
+  ของคำถาม scope, Send ของคำถามแขก). scene `calendar-delete-series` (ลบ 1:1 รายสัปดาห์ของ demo)
+- **เมนูของ event** (`event_menu`) — คลิกขวา chip ใดก็ได้เลือก event นั้น (ปิดรายละเอียดของมัน) แล้ววาง `context_menu` ที่จุดกด
+  (`EventMenu { id, at }` ใน `CalendarHalf`, overlay เท่านั้น): Open, Join Video Call, Email Guests…, Accept / Maybe / Decline
+  (ติ๊กคำตอบตอนนี้), Delete Event (danger) — เฉพาะที่ `Actions` บอกว่าทำได้ (วันหยุดที่อ่านอย่างเดียวมีแค่ Open); key
+  `calendar-event-menu-{open,join,email,accept,maybe,decline,delete}`
 - **Escape** — ปิด list ข้างหน้า (`El::on_escape` บน aside: ทำงานไม่ว่า focus อยู่ตรงไหนในนั้น), ปิดรายละเอียด, แล้วปล่อย event
   ที่เลือก (Deselect Event ในตารางคีย์)
 - **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน,
@@ -1774,6 +1802,10 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 - การเปลี่ยนทุกครั้งที่ undo ได้เข้า `History` (การ mark read เพราะเปิดอ่านไม่นับ); ⌘Z เอาอันใหม่สุดคืน, ปุ่ม Undo บน
   notice เอาคืนเฉพาะการเปลี่ยนที่ notice นั้นบอก (`ChangeId`) แม้มีการเปลี่ยนอื่นตามมา — ปลอดภัยเพราะ `MailStore::undo`
   คืนเฉพาะส่วนที่ยังเป็นอย่างที่การเปลี่ยนนั้นทิ้งไว้ (mailbox และ flag ทีละตัว) จึงไม่ทับการเปลี่ยนที่ใหม่กว่า
+- ปฏิทินเดินทางเดียวกัน: `CalendarIntent` → `CalendarHost::change_calendars` → `App::change_calendars` → `CalendarStore::apply`
+  → `Change` ที่มี notice เข้า `History` (`Change::Calendar`) พร้อม notice; `take_back_calendars` ปิด notice แล้ว
+  `CalendarStore::undo` ซึ่งบอกปัญหาเมื่อเอาคืนไม่ได้แล้ว. เอา account ออก = ลืมการเปลี่ยนของมันทั้งเมลและปฏิทิน
+  (`change.account`) และปิด notice ของมัน
 - error จาก store และจาก disk/ลิงก์ไม่ panic: กลายเป็น notice ปัญหา (`Notice::Problem`) อยู่จนผู้ใช้ปิด
 
 **ส่ง:** composer → `ComposerHost::save_draft` + `send` → `MailStore::queue` (Held) → `App::poll_outbox` → `send_due` →
@@ -1801,7 +1833,9 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 ## Notices (`app/notices`, `shell/notices`)
 
 - **สองชนิด** — `Changed { what, change }` ("Archived", "Moved to Japan 2027" จาก `what_changed` เฉพาะ action ที่ย้ายเมล
-  — read/flag เห็นอยู่แล้วที่แถว) ปิดเองหลัง 8 วินาที; `Problem(why)` อยู่จนปิด (role `alert`); ชนิดละอันเดียว อันใหม่แทนที่
+  — read/flag เห็นอยู่แล้วที่แถว; ปฏิทิน: "Event added", "Event moved", "Event changed", "Events changed", "Event deleted",
+  "Events deleted", "Event moved to Team" จาก `Notice` ของ `ore_calendar::Change` — คำตอบคำเชิญเห็นอยู่แล้วที่ event) ปิดเองหลัง
+  8 วินาที; `Problem(why)` อยู่จนปิด (role `alert`); ชนิดละอันเดียว อันใหม่แทนที่
 - **เวลา** — rune-kit `ToastStack` (key = ชนิด): หยุดเดินขณะ pointer อยู่บน notice หรือหน้าต่างถูกซ่อน
   (`tx.window_visible()`), เดินต่อจากที่เหลือ; `App::poll` ปลุกหน้าต่างด้วย `tx.wake_at_key` ตอน `next_due` (ไม่มีก็ยกเลิก)
 - **พูดได้ทุกที่** — `Notices::say` เก็บไว้ แล้ว `poll` (ซึ่ง rune เรียกหลังทุก handler ก่อนวาด) แสดงด้วยนาฬิกาของ frame นั้น

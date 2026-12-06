@@ -1,10 +1,13 @@
-//! The changes the person made that can be taken back, newest last: changes to mail, and messages
-//! sent while they are held. ⌘Z takes back the newest; a notice's Undo takes back the change it
-//! reports, whatever came after it. The store takes back only what still stands of a change to
-//! mail ([`MailStore::undo`]), so an older one never undoes a newer one; a message sent leaves the
-//! history once it is on its way, past taking back.
+//! The changes the person made that can be taken back, newest last: changes to mail and to
+//! calendars, and messages sent while they are held. ⌘Z takes back the newest; a notice's Undo
+//! takes back the change it reports, whatever came after it. The store takes back only what still
+//! stands of a change to mail ([`MailStore::undo`]), so an older one never undoes a newer one; a
+//! change to calendars is dropped before its service hears of it, or reversed after
+//! ([`CalendarStore::undo`]); a message sent leaves the history once it is on its way, past taking
+//! back.
 //!
 //! [`MailStore::undo`]: ore_core::MailStore::undo
+//! [`CalendarStore::undo`]: ore_calendar::CalendarStore::undo
 
 use std::collections::VecDeque;
 
@@ -21,6 +24,8 @@ pub(crate) enum Change {
     Mail(Undo),
     /// A message sent, held in the outbox for the person to take back.
     Send(OutboxId),
+    /// A change to calendars, which their store takes back.
+    Calendar(ore_calendar::Change),
 }
 
 #[derive(Debug, Default)]

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use jiff::civil::Weekday;
-use ore_calendar::change::CalendarListChange;
-use ore_calendar::{CalendarId, CalendarIntent, EventId, Scope};
+use ore_calendar::change::{CalendarListChange, EventChanges};
+use ore_calendar::{CalendarId, CalendarIntent, EventId, Response, Scope};
 use ore_core::Scope as MailScope;
 use ore_feature_calendar::sidebar::calendar_key;
 use ore_feature_calendar::{CalendarChoice, WeekStart};
@@ -18,8 +18,8 @@ use crate::app::fake_web::FakeWeb;
 use crate::app::sync::demo;
 use crate::app::{Mail, Outside};
 use crate::testing::{
-    click, press, press_tab, reading, right_click, settle, shift_command, shows, texts, told, type_key, type_text,
-    window,
+    click, command, press, press_tab, reading, right_click, settle, shift_command, shows, texts, told, type_key,
+    type_text, window,
 };
 
 /// Presses the switch's segment for `half`.
@@ -110,6 +110,71 @@ fn a_change_the_calendars_cant_make_says_why() {
     settle(&mut rt, &woken);
     let told: Vec<String> = told(&rt).into_iter().map(|(_, text)| text).collect();
     assert_eq!(told, ["The calendar couldn’t be changed. It’s no longer in the calendar."]);
+}
+
+/// What the notices showing say, oldest first.
+fn said(rt: &Runtime<App>) -> Vec<String> {
+    told(rt).into_iter().map(|(_, text)| text).collect()
+}
+
+#[test]
+fn a_change_to_the_calendars_is_said_and_taken_back_by_its_undo_or_command_z() {
+    let (mut rt, woken, own) = with_calendars();
+    let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
+    let delete = || CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::AllEvents, notify: false };
+    rt.update(|app, _| app.change_calendars(delete()));
+    settle(&mut rt, &woken);
+    assert!(rt.state.calendars.event(&review).is_none());
+    let [(id, what)] = &told(&rt)[..] else { panic!("one notice: {:?}", told(&rt)) };
+    assert_eq!(what, "Event deleted");
+
+    click(&mut rt, &woken, &format!("notice-{id}-undo"));
+    assert!(rt.state.calendars.event(&review).is_some(), "back before its service heard of it");
+    assert!(told(&rt).is_empty());
+
+    rt.update(|app, _| app.change_calendars(delete()));
+    settle(&mut rt, &woken);
+    press(&mut rt, Key::Command('z'), command());
+    settle(&mut rt, &woken);
+    assert!(rt.state.calendars.event(&review).is_some(), "⌘Z takes back the newest change");
+    assert!(told(&rt).is_empty());
+}
+
+#[test]
+fn each_change_says_what_it_did_and_an_answer_shows_for_itself() {
+    let (mut rt, woken, own) = with_calendars();
+    let team = rt.state.calendars.calendars().into_iter().find(|c| c.account == demo::ACCOUNT && c.title() == "Team");
+    let team = team.expect("the demo account's team calendar").id;
+    let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
+    rt.update(|app, _| {
+        let changes = EventChanges::default();
+        app.change_calendars(CalendarIntent::Move { occurrence: review, to: team, changes, notify: false });
+    });
+    settle(&mut rt, &woken);
+    assert_eq!(said(&rt), ["Event moved to Team"]);
+
+    let planning = EventId { calendar: own, event: "planning".to_owned(), instance: None };
+    rt.update(|app, _| {
+        app.change_calendars(CalendarIntent::Respond { target: planning, response: Response::Accepted, comment: None });
+    });
+    settle(&mut rt, &woken);
+    assert_eq!(said(&rt), ["Event moved to Team"], "the answer shows on the event");
+}
+
+#[test]
+fn removing_an_account_lets_go_of_its_calendars_changes() {
+    let (mut rt, woken, own) = with_calendars();
+    let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
+    rt.update(|app, _| {
+        app.change_calendars(CalendarIntent::Delete { occurrence: review, scope: Scope::AllEvents, notify: false });
+    });
+    settle(&mut rt, &woken);
+    assert_eq!(said(&rt), ["Event deleted"]);
+
+    rt.update(|app, tx| app.remove_account(demo::ACCOUNT, tx.clock()));
+    settle(&mut rt, &woken);
+    assert!(told(&rt).is_empty(), "nothing is left to take back");
+    assert_eq!(rt.state.history.latest(), None);
 }
 
 #[test]

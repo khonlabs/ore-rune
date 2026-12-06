@@ -13,7 +13,7 @@ use rune::{Key, Mods, Runtime};
 
 use super::*;
 use crate::shell::shortcuts;
-use crate::testing::{demo, press, reading, settle, window};
+use crate::testing::{demo, press, reading, settle, told, window};
 
 /// Ore with the first message of the personal Inbox open, and read.
 fn reading_inbox() -> (Runtime<App>, mpsc::Receiver<()>, MessageId) {
@@ -200,12 +200,18 @@ fn while_the_calendar_shows_the_bar_offers_its_views_pages_events_and_hours() {
         laid_out[4],
         ["Go to Today", "Go to Date…", "—", "Previous Week", "Next Week", "—", "Refresh Calendars"]
     );
-    assert_eq!(laid_out[5], ["Open Event"]);
+    assert_eq!(
+        laid_out[5],
+        ["Open Event", "Join Video Call", "Email Guests…", "—", "Accept", "Maybe", "Decline", "—", "Delete Event"]
+    );
     assert_eq!(laid_out[6], ["Send"], "for a composer docked over the calendar, and nothing of the reader's");
 
     assert!(on(&rt, "Show Mail") && on(&rt, "Day") && on(&rt, "Go to Date…") && on(&rt, "Zoom In"));
-    for title in ["Show Calendar", "Week", "Go to Today", "Actual Size", "Refresh Calendars", "Open Event"] {
+    for title in ["Show Calendar", "Week", "Go to Today", "Actual Size", "Refresh Calendars"] {
         assert!(!on(&rt, title), "{title} would do nothing: no calendar service to ask");
+    }
+    for title in ["Open Event", "Join Video Call", "Email Guests…", "Accept", "Delete Event"] {
+        assert!(!on(&rt, title), "{title} would do nothing: no event is picked");
     }
 }
 
@@ -323,6 +329,26 @@ fn open_event_shows_the_picked_events_details_and_email_guests_writes_to_them_fr
     assert_eq!(words_in(&rt, "composer-1-subject"), "Design review: Calendar");
     let from = words_in(&rt, "composer-1-from-trigger");
     assert!(from.contains("nok@demo.example"), "from the account whose calendar it is on: {from:?}");
+}
+
+#[test]
+fn delete_event_asks_whether_to_tell_the_guests_says_so_and_undo_brings_the_review_back() {
+    let (mut rt, woken) = review_picked();
+    let review = rt.state.calendar.half.browsing().picked().cloned().expect("the review picked");
+    assert!(on(&rt, "Delete Event") && on(&rt, "Join Video Call") && on(&rt, "Email Guests…"));
+    assert!(pick(&mut rt, &woken, Does::Calendar(Calendar::Delete)));
+    assert!(rt.find("calendar-asking-notify-dialog").is_some(), "the account called it: its guests are asked about");
+    rt.click("calendar-asking-dont-send");
+    settle(&mut rt, &woken);
+    assert!(rt.state.calendars.event(&review).is_none());
+    assert!(rt.state.calendar.half.browsing().picked().is_none(), "nothing is left picked");
+    let [(id, what)] = &told(&rt)[..] else { panic!("one notice: {:?}", told(&rt)) };
+    assert_eq!(what, "Event deleted");
+
+    rt.click(&format!("notice-{id}-undo"));
+    settle(&mut rt, &woken);
+    assert!(rt.state.calendars.event(&review).is_some(), "back, its guests never told");
+    assert!(told(&rt).is_empty());
 }
 
 /// The words drawn inside the element keyed `key`, run together.
