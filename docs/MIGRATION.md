@@ -121,6 +121,11 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   ชนะ, server ไม่ยอมเก็บ → บอกผู้ใช้), draft จาก server แก้ต่อได้และ save แทนสำเนานั้น, ทิ้ง/ส่งที่นี่ลบจาก server, ลบที่อื่น
   ลบจากที่นี่; สำเนาที่ upload ไม่รู้ผลทิ้งไว้หาเจอด้วย `X-Ore-Draft-ID`; upload บน disk (V8); demo server เก็บ draft
 - [ ] IMAP/SMTP (TLS, STARTTLS, IDLE, CONDSTORE) + preset iCloud
+  - [x] connection ไป mail server (`ore_net::stream`): TLS ตั้งแต่ byte แรกหรือหลัง STARTTLS, cert แบบ browser ของ OS
+  - [x] IMAP client (`ore-imap`): response ทั้งก้อนพร้อม literal, literal รอหรือไม่รอ (LITERAL+/-), STARTTLS ที่ลอกไม่ได้,
+    sign in เฉพาะ connection ที่เข้ารหัส, LIST (SPECIAL-USE), SELECT (CONDSTORE), UID SEARCH/FETCH (CHANGEDSINCE)/STORE/MOVE/
+    EXPUNGE, APPEND (APPENDUID)
+  - [ ] SMTP client, session IMAP + transport SMTP (`ore-sync`), IDLE, preset iCloud
 - [ ] OAuth 2.0 PKCE + credential store ของ OS
 - [ ] Gmail REST (history sync, labels, send-as aliases)
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)

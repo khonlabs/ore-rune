@@ -39,8 +39,9 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 | `features/outbox` | `ore-feature-outbox` | Mail not yet gone: the Outbox under the sidebar, and what to do with each message |
 | `features/settings` | `ore-feature-settings` | Settings: the choices for the whole app, and every key |
 | `crates/ore-core` | `ore-core` | Headless domain: mailboxes, messages, intents, store |
+| `crates/ore-imap` | `ore-imap` | IMAP: a client for mail servers, over any connection |
 | `crates/ore-mime` | `ore-mime` | Mail format: parsing, building, HTML and text to documents |
-| `crates/ore-net` | `ore-net` | Requests to the web: HTTPS only, bounded in time and size |
+| `crates/ore-net` | `ore-net` | Requests to the web, HTTPS only and bounded in time and size; private connections to mail servers |
 | `crates/ore-store` | `ore-store` | Mail on disk: one SQLite database |
 | `crates/ore-ui` | `ore-ui` | Design system: theme, 8 pt grid, icons, formatting, keyboard shortcuts |
 

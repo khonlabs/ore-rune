@@ -2686,6 +2686,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ore-imap"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "jiff",
+ "ore-net",
+]
+
+[[package]]
 name = "ore-mime"
 version = "0.1.0"
 dependencies = [
@@ -2701,6 +2710,8 @@ dependencies = [
 name = "ore-net"
 version = "0.1.0"
 dependencies = [
+ "rustls",
+ "rustls-platform-verifier",
  "ureq",
 ]
 

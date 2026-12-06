@@ -1,5 +1,7 @@
-//! Ore's requests to the web: for now, the pictures a message shows from the web, fetched once the
-//! person allows it.
+//! Ore's connections: its requests to the web and its connections to mail servers ([`stream`]).
+//!
+//! The web gives, for now, the pictures a message shows from the web, fetched once the person
+//! allows it.
 //!
 //! A request goes only to an `https:` address, its redirects included, and the server's
 //! certificate is checked the way the system checks a browser's. A request gives up after
@@ -7,6 +9,8 @@
 //! no cookies, no referrer, and the most common user agent rather than Ore and its version.
 
 #![forbid(unsafe_code)]
+
+pub mod stream;
 
 use std::fmt;
 use std::time::Duration;

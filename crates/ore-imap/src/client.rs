@@ -1,0 +1,277 @@
+//! The client's side of a connection: one command at a time, each sent under a tag of its own
+//! and read until the server gives its outcome, with the untagged data that came on the way.
+//! Signing in and making the connection private are here too, since what follows each starts
+//! the conversation over.
+
+use std::io::{BufReader, Read, Write};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use ore_net::stream::Private;
+
+use crate::command::{Command, Piece};
+use crate::response::{self, Code, Condition, Data, Response, State};
+use crate::{Error, reader};
+
+/// The largest literal a server that took LITERAL- (RFC 7888) takes unasked.
+const LITERAL_MINUS: usize = 4096;
+
+/// A conversation with a server over `S`.
+pub struct Client<S: Read + Write> {
+    connection: BufReader<S>,
+    /// The last command's tag number.
+    tag: u32,
+    /// What the server offers, as it last said: none when it may have changed since.
+    capabilities: Vec<String>,
+}
+
+/// What a command was answered, when it was done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Answer {
+    /// The untagged data that came while it ran, in order.
+    pub data: Vec<Data>,
+    /// Its outcome, OK, and the code the server gave it.
+    pub done: State,
+}
+
+/// Where a command's wait ended.
+enum Waited {
+    /// The server is ready for the rest of the command.
+    GoAhead,
+    /// The server gave the command's outcome.
+    Done(State),
+}
+
+impl<S: Read + Write> Client<S> {
+    /// Reads the server's greeting off `connection`. A server that turns Ore away greets it with
+    /// BYE; one that greets it signed in already (PREAUTH) isn't taken, since Ore signs in itself
+    /// and such a greeting is how a connection's privacy is stripped.
+    pub fn greet(connection: S) -> Result<Self, Error> {
+        let mut client = Self::over(connection);
+        match client.read()? {
+            Response::Untagged(Data::State(state)) => match state.condition {
+                Condition::Ok => {
+                    client.learn_code(state.code.as_ref());
+                    Ok(client)
+                }
+                Condition::Bye => Err(Error::Closed(farewell(&state.text))),
+                Condition::Preauth => Err(Error::Unsupported(
+                    "The server greeted Ore as signed in already, which it doesn’t trust.".to_owned(),
+                )),
+                Condition::No | Condition::Bad => Err(Error::Garbled(format!("The greeting was “{}”.", state.text))),
+            },
+            _ => Err(Error::Garbled("The server didn’t greet Ore first.".to_owned())),
+        }
+    }
+
+    /// The client for `connection` once [`start_tls`](Self::start_tls) made it private: no
+    /// greeting comes again, and what the server offers is asked anew.
+    pub fn after_start_tls(connection: S) -> Self {
+        Self::over(connection)
+    }
+
+    fn over(connection: S) -> Self {
+        Self { connection: BufReader::new(connection), tag: 0, capabilities: Vec::new() }
+    }
+
+    /// The connection, to set how long it waits.
+    pub fn connection(&self) -> &S {
+        self.connection.get_ref()
+    }
+
+    /// Whether the server offers `capability` (`MOVE`, `AUTH=PLAIN`), as it said last: ask with
+    /// [`capabilities`](Self::capabilities) first.
+    pub fn offers(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|offered| offered.eq_ignore_ascii_case(capability))
+    }
+
+    /// What the server offers, asked when it hasn't said since it could last have changed.
+    pub fn capabilities(&mut self) -> Result<&[String], Error> {
+        if self.capabilities.is_empty() {
+            self.run(&Command::new("CAPABILITY"))?;
+        }
+        Ok(&self.capabilities)
+    }
+
+    /// Asks the server to make the connection private, and gives the connection back to be made
+    /// so ([`Plain::secure`](ore_net::stream::Plain::secure)), and carried on with
+    /// [`after_start_tls`](Self::after_start_tls).
+    pub fn start_tls(mut self) -> Result<S, Error> {
+        self.capabilities()?;
+        if !self.offers("STARTTLS") {
+            return Err(Error::Unsupported("The server doesn’t offer to make the connection private.".to_owned()));
+        }
+        self.run(&Command::new("STARTTLS"))?;
+        // Anything already read came before privacy, and may be a stranger's.
+        if !self.connection.buffer().is_empty() {
+            return Err(Error::Garbled("The server said more than it should before going private.".to_owned()));
+        }
+        Ok(self.connection.into_inner())
+    }
+
+    /// Ends the conversation, politely: the server's answer, or its silence, changes nothing.
+    pub fn log_out(mut self) {
+        self.run(&Command::new("LOGOUT")).ok();
+    }
+
+    /// Asks the server what's new, which it says as untagged data: and whether it's still there.
+    pub fn noop(&mut self) -> Result<Vec<Data>, Error> {
+        self.run(&Command::new("NOOP")).map(|answer| answer.data)
+    }
+
+    /// Sends `command` and reads until its outcome: the data that came with it, when it was done.
+    pub(crate) fn run(&mut self, command: &Command) -> Result<Answer, Error> {
+        self.tag = self.tag.wrapping_add(1);
+        let tag = format!("a{}", self.tag);
+        let mut data = Vec::new();
+        let mut line = format!("{tag} ").into_bytes();
+        for piece in command.pieces() {
+            match piece {
+                Piece::Text(text) => line.extend_from_slice(text),
+                Piece::Literal(bytes) if self.takes_unasked(bytes.len()) => {
+                    line.extend_from_slice(format!("{{{}+}}\r\n", bytes.len()).as_bytes());
+                    self.write(&line)?;
+                    line.clear();
+                    self.write(bytes)?;
+                }
+                Piece::Literal(bytes) => {
+                    line.extend_from_slice(format!("{{{}}}\r\n", bytes.len()).as_bytes());
+                    if let Some(done) = self.go_ahead(&mut line, &tag, &mut data)? {
+                        return self.finish(done, data);
+                    }
+                    self.write(bytes)?;
+                }
+                Piece::Continuation(reply) => {
+                    line.extend_from_slice(b"\r\n");
+                    if let Some(done) = self.go_ahead(&mut line, &tag, &mut data)? {
+                        return self.finish(done, data);
+                    }
+                    self.write(reply)?;
+                }
+            }
+        }
+        line.extend_from_slice(b"\r\n");
+        self.write(&line)?;
+        match self.wait(&tag, &mut data)? {
+            Waited::Done(done) => self.finish(done, data),
+            Waited::GoAhead => Err(Error::Garbled("The server asked for more than the command held.".to_owned())),
+        }
+    }
+
+    /// Sends `line`, then waits for the server to be ready for the rest of the command: or for
+    /// its outcome, when it won't have the rest.
+    fn go_ahead(&mut self, line: &mut Vec<u8>, tag: &str, data: &mut Vec<Data>) -> Result<Option<State>, Error> {
+        self.write(line)?;
+        line.clear();
+        Ok(match self.wait(tag, data)? {
+            Waited::GoAhead => None,
+            Waited::Done(done) => Some(done),
+        })
+    }
+
+    /// Whether a literal of `size` bytes goes without waiting for the server to be ready.
+    fn takes_unasked(&self, size: usize) -> bool {
+        self.offers("LITERAL+") || (self.offers("LITERAL-") && size <= LITERAL_MINUS)
+    }
+
+    /// Reads until the server is ready for more of the command under `tag` or gives its outcome,
+    /// gathering untagged data into `data`.
+    fn wait(&mut self, tag: &str, data: &mut Vec<Data>) -> Result<Waited, Error> {
+        loop {
+            let response = match self.read() {
+                Ok(response) => response,
+                Err(Error::Closed(why)) => return Err(Error::Closed(said_bye(data).unwrap_or(why))),
+                Err(error) => return Err(error),
+            };
+            match response {
+                Response::Untagged(item) => {
+                    self.learn(&item);
+                    data.push(item);
+                }
+                Response::Continue(_) => return Ok(Waited::GoAhead),
+                Response::Tagged { tag: answered, state } if answered == tag => return Ok(Waited::Done(state)),
+                Response::Tagged { tag: answered, .. } => {
+                    return Err(Error::Garbled(format!("The server answered “{answered}”, which Ore never sent.")));
+                }
+            }
+        }
+    }
+
+    fn finish(&mut self, done: State, data: Vec<Data>) -> Result<Answer, Error> {
+        self.learn_code(done.code.as_ref());
+        match done.condition {
+            Condition::Ok => Ok(Answer { data, done }),
+            Condition::No => Err(Error::Refused(done)),
+            Condition::Bad => Err(Error::Rejected(done)),
+            Condition::Bye | Condition::Preauth => {
+                Err(Error::Garbled(format!("A command’s outcome was “{}”.", done.text)))
+            }
+        }
+    }
+
+    /// Keeps what the server says it offers.
+    fn learn(&mut self, data: &Data) {
+        match data {
+            Data::Capability(capabilities) => self.capabilities.clone_from(capabilities),
+            Data::State(state) => self.learn_code(state.code.as_ref()),
+            _ => {}
+        }
+    }
+
+    fn learn_code(&mut self, code: Option<&Code>) {
+        if let Some(Code::Capability(capabilities)) = code {
+            self.capabilities.clone_from(capabilities);
+        }
+    }
+
+    fn read(&mut self) -> Result<Response, Error> {
+        let bytes = reader::read_response(&mut self.connection)?;
+        response::parse(&bytes)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        let connection = self.connection.get_mut();
+        connection.write_all(bytes).and_then(|()| connection.flush()).map_err(reader::broken)
+    }
+}
+
+impl<S: Private> Client<S> {
+    /// Signs in as `username` with `password`: AUTHENTICATE PLAIN where the server offers it,
+    /// LOGIN otherwise. What the server offers is asked again afterwards, unless it said.
+    pub fn sign_in(&mut self, username: &str, password: &str) -> Result<(), Error> {
+        self.capabilities()?;
+        let command = if self.offers("AUTH=PLAIN") {
+            let token = BASE64.encode(format!("\0{username}\0{password}"));
+            if self.offers("SASL-IR") {
+                Command::new("AUTHENTICATE PLAIN").arg(&token)
+            } else {
+                Command::new("AUTHENTICATE PLAIN").continuation(token.as_bytes())
+            }
+        } else if self.offers("LOGINDISABLED") {
+            return Err(Error::Unsupported("The server doesn’t take a password to sign in with.".to_owned()));
+        } else {
+            Command::new("LOGIN").string(username.as_bytes()).string(password.as_bytes())
+        };
+        self.capabilities.clear();
+        self.run(&command).map(drop)
+    }
+}
+
+/// The text of the BYE that came before the connection closed, if one did.
+fn said_bye(data: &[Data]) -> Option<String> {
+    data.iter().rev().find_map(|item| match item {
+        Data::State(State { condition: Condition::Bye, text, .. }) => Some(farewell(text)),
+        _ => None,
+    })
+}
+
+fn farewell(text: &str) -> String {
+    if text.is_empty() {
+        "The server closed the connection.".to_owned()
+    } else {
+        format!("The server closed the connection: {text}")
+    }
+}
+
+#[cfg(test)]
+mod tests;

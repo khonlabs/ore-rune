@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "apps/desktop",
     "crates/ore-core",
+    "crates/ore-imap",
     "crates/ore-mime",
     "crates/ore-net",
     "crates/ore-store",
@@ -26,6 +27,7 @@ publish = false
 [workspace.dependencies]
 # Internal crates. Layers flow downward only: apps -> features -> crates (see ARCHITECTURE.md).
 ore-core = { path = "crates/ore-core" }
+ore-imap = { path = "crates/ore-imap" }
 ore-mime = { path = "crates/ore-mime" }
 ore-net = { path = "crates/ore-net" }
 ore-store = { path = "crates/ore-store" }
@@ -56,6 +58,8 @@ memchr = "2"
 objc2-app-kit = { version = "0.3", default-features = false }
 objc2-foundation = { version = "0.3", default-features = false }
 rusqlite = { version = "0.43", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 tempfile = "3"
 unicode-segmentation = "1"
 ureq = { version = "3", default-features = false }
