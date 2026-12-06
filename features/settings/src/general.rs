@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use ore_core::Platform;
 use ore_core::document::RemoteContent;
 use ore_ui::space;
 use rune::{El, col};
@@ -12,12 +13,40 @@ use crate::{Appearance, Choice, SettingsHost, UNDO_SEND_CHOICES, undo_send_title
 
 pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     let choices = host.choices();
-    col()
+    let mut page = col()
         .w_full()
         .gap(space::LG)
         .child(section(k, "Appearance", vec![appearance::<H>(choices.appearance, k)]))
-        .child(section(k, "Reading", vec![remote_content::<H>(choices.remote_content, k)]))
-        .child(section(k, "Sending", vec![undo_send::<H>(choices.undo_send, k)]))
+        .child(section(k, "Reading", vec![remote_content::<H>(choices.remote_content, k)]));
+    if let Some(icon) = AppIcon::on(Platform::current()) {
+        page = page.child(section(k, icon.place, vec![unread_badge::<H>(icon, choices.unread_badge, k)]));
+    }
+    page.child(section(k, "Sending", vec![undo_send::<H>(choices.undo_send, k)]))
+}
+
+/// Where Ore's icon is, which can count the mail unread, in the platform's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AppIcon {
+    /// What the platform calls where the icon sits.
+    pub(crate) place: &'static str,
+    /// What the count does there.
+    pub(crate) detail: &'static str,
+}
+
+impl AppIcon {
+    /// Ore's icon on `platform`; none where nothing shows a count on it.
+    pub(crate) fn on(platform: Platform) -> Option<Self> {
+        match platform {
+            Platform::Mac => {
+                Some(Self { place: "Dock", detail: "Unread messages across all inboxes appear on Ore’s Dock icon." })
+            }
+            Platform::Windows => Some(Self {
+                place: "Taskbar",
+                detail: "Unread messages across all inboxes appear on Ore’s taskbar button.",
+            }),
+            Platform::Linux => None,
+        }
+    }
 }
 
 fn appearance<H: SettingsHost>(chosen: Appearance, k: &Kit) -> El {
@@ -50,6 +79,16 @@ fn remote_content<H: SettingsHost>(chosen: RemoteContent, k: &Kit) -> El {
     let detail = "Pictures on the web tell senders when and where you opened their message. Off, you load \
                   them a message at a time. Mail in Junk never loads them.";
     setting(k, "Load remote content", detail, control)
+}
+
+fn unread_badge<H: SettingsHost>(icon: AppIcon, on: bool, k: &Kit) -> El {
+    let control = Switch::new(on)
+        .label("Show unread count")
+        .hide_label()
+        .on_toggle(move |host: &mut H| host.make_choice(Choice::UnreadBadge(!on)))
+        .build(k)
+        .key("settings-unread-badge");
+    setting(k, "Show unread count", icon.detail, control)
 }
 
 fn undo_send<H: SettingsHost>(chosen: Duration, k: &Kit) -> El {

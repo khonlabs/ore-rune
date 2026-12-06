@@ -1,6 +1,6 @@
 //! What the person chooses in Settings for the whole app: how it looks, whether pictures on the
-//! web load unasked, how long a message sent can be taken back, and whether single keys act on
-//! mail. The host keeps them between launches, in the plain terms each names itself by, and hands
+//! web load unasked, how long a message sent can be taken back, whether Ore's icon counts the
+//! mail unread, and whether single keys act on mail. The host keeps them between launches, in the plain terms each names itself by, and hands
 //! them back as Ore starts; it carries each out where it applies.
 
 use std::time::Duration;
@@ -16,6 +16,9 @@ pub struct Choices {
     /// How long a message sent is held for the person to take it back: one of
     /// [`UNDO_SEND_CHOICES`].
     pub undo_send: Duration,
+    /// Whether Ore's icon (in the Dock on a Mac, on the taskbar on Windows) shows how many
+    /// messages are unread in the inboxes, as All Inboxes counts them.
+    pub unread_badge: bool,
     /// Whether single keys (e archives, r replies…) act on mail while nothing takes typing. The
     /// chords with ⌘ always work.
     pub single_keys: bool,
@@ -23,11 +26,12 @@ pub struct Choices {
 
 impl Choices {
     /// The defaults: the system's appearance, pictures on the web on request, five seconds to
-    /// take a message back, single keys on.
+    /// take a message back, the unread count on the icon, single keys on.
     pub const DEFAULT: Self = Self {
         appearance: Appearance::System,
         remote_content: RemoteContent::Ask,
         undo_send: UNDO_SEND_CHOICES[1],
+        unread_badge: true,
         single_keys: true,
     };
 }
@@ -38,6 +42,7 @@ pub enum Choice {
     Appearance(Appearance),
     RemoteContent(RemoteContent),
     UndoSend(Duration),
+    UnreadBadge(bool),
     SingleKeys(bool),
 }
 
@@ -47,6 +52,7 @@ impl Choices {
             Choice::Appearance(appearance) => self.appearance = appearance,
             Choice::RemoteContent(remote_content) => self.remote_content = remote_content,
             Choice::UndoSend(undo_send) => self.undo_send = undo_send,
+            Choice::UnreadBadge(on) => self.unread_badge = on,
             Choice::SingleKeys(on) => self.single_keys = on,
         }
     }

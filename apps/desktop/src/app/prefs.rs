@@ -25,6 +25,7 @@ const CLOSED_ACCOUNTS: &str = "sidebar.closed-accounts";
 const APPEARANCE: &str = "appearance";
 const LOAD_REMOTE_CONTENT: &str = "reading.load-remote-content";
 const UNDO_SEND_SECONDS: &str = "sending.undo-send-seconds";
+const UNREAD_BADGE: &str = "app-icon.unread-count";
 const SINGLE_KEYS: &str = "shortcuts.single-keys";
 
 /// A preference the person changed.
@@ -67,6 +68,7 @@ impl Kept {
                 appearance: appearance.unwrap_or(defaults.appearance),
                 remote_content: remote_content.unwrap_or(defaults.remote_content),
                 undo_send: undo_send.unwrap_or(defaults.undo_send),
+                unread_badge: prefs.get(UNREAD_BADGE).unwrap_or(defaults.unread_badge),
                 single_keys: prefs.get(SINGLE_KEYS).unwrap_or(defaults.single_keys),
             },
         }
@@ -173,6 +175,7 @@ impl Writer {
                 prefs.set(LOAD_REMOTE_CONTENT, &(remote_content == RemoteContent::Load))
             }
             Preference::Choice(Choice::UndoSend(hold)) => prefs.set(UNDO_SEND_SECONDS, &hold.as_secs()),
+            Preference::Choice(Choice::UnreadBadge(on)) => prefs.set(UNREAD_BADGE, &on),
             Preference::Choice(Choice::SingleKeys(on)) => prefs.set(SINGLE_KEYS, &on),
         }
     }

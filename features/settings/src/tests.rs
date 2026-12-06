@@ -1,12 +1,13 @@
 use std::time::Duration;
 
 use ore_core::document::RemoteContent;
-use ore_core::{AccountEdit, AccountId, MailStore, fixture};
+use ore_core::{AccountEdit, AccountId, MailStore, Platform, fixture};
 use ore_ui::Theme;
 use ore_ui::keys::{Keys, Shortcut, ShortcutGroup};
 use rune::{Cx, ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Tx, row};
 
 use super::*;
+use crate::general::AppIcon;
 
 pub(crate) struct Host {
     theme: Theme,
@@ -165,6 +166,24 @@ fn the_switch_loads_pictures_on_the_web_unasked_and_again_on_request() {
     rt.click("settings-remote-content");
     settle(&mut rt);
     assert_eq!(rt.state.made, [Choice::RemoteContent(RemoteContent::Load), Choice::RemoteContent(RemoteContent::Ask)],);
+}
+
+#[test]
+fn the_unread_count_on_the_icon_is_offered_where_the_platform_shows_one() {
+    assert_eq!(AppIcon::on(Platform::Mac).map(|icon| icon.place), Some("Dock"));
+    assert_eq!(AppIcon::on(Platform::Windows).map(|icon| icon.place), Some("Taskbar"));
+    assert_eq!(AppIcon::on(Platform::Linux), None, "nothing shows a count on an app's icon there");
+
+    let mut rt = opened();
+    match AppIcon::on(Platform::current()) {
+        Some(_) => {
+            rt.click("settings-unread-badge");
+            settle(&mut rt);
+            assert_eq!(rt.state.made, [Choice::UnreadBadge(false)]);
+            assert!(!rt.state.choices.unread_badge);
+        }
+        None => assert!(rt.find("settings-unread-badge").is_none()),
+    }
 }
 
 #[test]

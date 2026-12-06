@@ -42,12 +42,14 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         appearance: Appearance::Dark,
         remote_content: RemoteContent::Load,
         undo_send: UNDO_SEND_CHOICES[4],
+        unread_badge: false,
         single_keys: false,
     };
     for choice in [
         Choice::Appearance(chosen.appearance),
         Choice::RemoteContent(chosen.remote_content),
         Choice::UndoSend(chosen.undo_send),
+        Choice::UnreadBadge(chosen.unread_badge),
         Choice::SingleKeys(chosen.single_keys),
     ] {
         preferences.keep(Preference::Choice(choice));
@@ -58,7 +60,13 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     assert_eq!(kept.choices, chosen);
     // Each in a shape that reads without Ore.
     let file = fs::read_to_string(&path).unwrap();
-    for kept in [r#""appearance": "dark""#, r#""sending.undo-send-seconds": 30"#, r#""shortcuts.single-keys": false"#] {
+    let written = [
+        r#""appearance": "dark""#,
+        r#""sending.undo-send-seconds": 30"#,
+        r#""app-icon.unread-count": false"#,
+        r#""shortcuts.single-keys": false"#,
+    ];
+    for kept in written {
         assert!(file.contains(kept), "{kept} in {file}");
     }
 }
@@ -87,6 +95,7 @@ fn a_preference_kept_in_a_shape_ore_cant_read_starts_at_its_default() {
         "appearance": "sepia",
         "reading.load-remote-content": "yes",
         "sending.undo-send-seconds": 7,
+        "app-icon.unread-count": "on",
         "shortcuts.single-keys": null
     }"#;
     fs::write(&path, written).unwrap();
