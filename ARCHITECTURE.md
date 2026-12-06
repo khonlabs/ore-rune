@@ -29,6 +29,8 @@ ore-rune/
 │           ├── app/compose composer ในหน้าต่าง: อ่านเมลต้นทางของคำตอบบน disk thread, อ่านไฟล์ที่แนบบน worker,
 │           │               เก็บ/ทิ้ง draft, `mailto:`
 │           ├── app/outbox  ส่งเมล: hold ไว้ให้ undo, `Mailer` (worker ส่งทีละฉบับตามลำดับ), `Transport`, Outbox
+│           ├── app/sync    ให้ทุก account ตรงกับ server: `Servers` (session ต่อ account), worker ต่อ account,
+│           │               `Syncing` บน UI thread, timer เดียว (`SYNC_DUE`), Get Mail, ตื่นจาก sleep → `Reconnect`
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
 │           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
@@ -270,7 +272,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   ซึ่งเอ่ยถึงมันถูกทิ้ง; `requests_due(account)` บอกเวลาที่ควรมา claim ครั้งถัดไป; `pending_work` นับสิ่งที่ยังไม่ถึง server
   (Settings ถามก่อนลบ account)
 
-## Sync ต่อ account (`ore_core::sync`, `ore-sync`)
+## Sync ต่อ account (`ore_core::sync`, `ore-sync`, `app/sync`)
 
 ทุก account มี state machine ตัวเดียว (`sync::step(&mut State, Event, now) -> Effect`) ที่ตัดสินว่าทำอะไรต่อ ไม่แตะ store
 ไม่แตะ network; `ore_sync::Syncing` อยู่ระหว่างมันกับ store; worker ของ account ทำงานที่ต้องคุยกับ server ทีละ `Job` ผ่าน
@@ -304,6 +306,16 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   cursor = version ที่อ่านถึง; ส่งเมลที่เปลี่ยนหลัง cursor ทีละ batch (เปลี่ยนก่อนมาก่อน), `vanished` จาก `known` เมื่ออ่านถึงท้าย,
   cursor ที่ server ไม่เคยให้ → reset. handle เดียวกันเปลี่ยน server แบบที่อุปกรณ์อื่นทำ (`put`, `change`, `delete`, `list`),
   `protect` (ไม่ยอมเปลี่ยน/ลบ), `fail_with` (ทุก call เจอความล้มเหลว), `calls`
+- **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
+  server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`); ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
+  `Syncing` + worker ของมันเอง บน `rune::task::serve`, account ที่ถูกลบปล่อย channel → worker จบหลัง job ที่ทำอยู่) แล้วรับ `Done`
+  เข้า `finished` ส่ง job ถัดไป และ `wake` ตามนาฬิกา; ปลุกหน้าต่างครั้งเดียวที่ `next_wake` ที่เร็วสุด
+  - Get Mail (⇧⌘N, เมนู Mailbox) → `Refresh` ทุก account; เครื่องตื่นจาก sleep (`on_power`) → `Reconnect`
+  - สิ่งที่ server ปฏิเสธ → notice หนึ่งอันต่อ account ("… refused your change to a message, so it’s undone. …");
+    หยุดพักเงียบ ๆ (สถานะของ account บอกเอง)
+  - worker ที่หยุดเอง (panic = bug ของ Ore) ปลุกหน้าต่างตอนจบ (`Waking` drop หลัง channel) → บอกผู้ใช้, account อยู่ใน
+    `stopped` จน Get Mail เริ่มใหม่; job ที่ส่งไม่ถึง worker → `Job::failed` (call ที่ claim ไว้กลับเป็น `Later`)
+  - `is_settled` รอจนไม่มี account ไหนอยู่ระหว่าง pass
 
 ## เมลบน disk (`ore-store`, `app/disk`)
 
@@ -691,9 +703,9 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 `App::poll` รับผลและเริ่มงานที่หน้าต่างต้องการตอนนี้ (เช่น body ของข้อความที่เพิ่งเปิด) → คืน `true` เฉพาะเมื่อสิ่งที่วาดเปลี่ยน
 - `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ, ผลค้นหาและ excerpt มาครบ)
 
-**sync (ต่อไป: app วาง worker และ timer):** `Syncing::wake` / `finished` บน UI thread (store) → `Job` → worker ของ
-account (`ore_sync::run` ผ่าน `Session`) → `Done` + wake → `finished` (`apply_changes`, `answer`) → `take_changes` (เมลกับ
-cursor ใน transaction เดียว) → view. เริ่มงานช้า (network, index) ใน `on_ready` หลัง frame แรกเสมอ
+**sync:** `App::poll_sync` → `Syncing::wake` / `finished` บน UI thread (store) → `Job` → worker ของ account
+(`ore_sync::run` ผ่าน `Session`) → `Done` + wake → `finished` (`apply_changes`, `answer`) → `take_changes` (เมลกับ cursor ใน
+transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pass, request หรือการหยุดพักถึงเวลา. session ต่อ server ใน worker เท่านั้น
 
 ## Notices (`app/notices`, `shell/notices`)
 

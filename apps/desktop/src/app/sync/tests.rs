@@ -1,0 +1,253 @@
+//! Accounts kept up to date with their servers in a window, a demo server standing in for each.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::mpsc::Receiver;
+
+use ore_core::request::HOLD;
+use ore_core::sync::State;
+use ore_core::{
+    Account, AccountId, Action, Address, Flags, Header, MailIntent, MailboxRole, MessageId, Provider, RemoteMailbox,
+    RemoteMailboxId, RemoteRef, Scope, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
+};
+use ore_sync::demo::DemoServer;
+use ore_sync::{Session, Synced};
+use ore_ui::format;
+use rune::{Key, PowerEvent, Runtime};
+
+use super::Servers;
+use crate::app::App;
+use crate::testing::{demo, press, rows, settle, shift_command, told, window};
+
+/// The account the tests keep up to date, beside the demo's own.
+const SYNCED: AccountId = AccountId(3);
+
+/// A demo server for each account that has one.
+#[derive(Default)]
+struct DemoServers(BTreeMap<AccountId, DemoServer>);
+
+impl DemoServers {
+    fn with(mut self, account: AccountId, server: &DemoServer) -> Self {
+        self.0.insert(account, server.clone());
+        self
+    }
+}
+
+impl Servers for DemoServers {
+    fn session(&self, account: &Account) -> Option<Box<dyn Session>> {
+        let server = self.0.get(&account.id).filter(|_| account.provider == Provider::Demo)?;
+        Some(Box::new(server.session()))
+    }
+}
+
+/// A server for the account kept up to date, whose every job panics as a bug in a session would.
+struct Broken;
+
+impl Servers for Broken {
+    fn session(&self, account: &Account) -> Option<Box<dyn Session>> {
+        (account.id == SYNCED).then(|| Box::new(Panics) as Box<dyn Session>)
+    }
+}
+
+struct Panics;
+
+impl Session for Panics {
+    fn mailboxes(&mut self) -> Result<Vec<RemoteMailbox>, ServerError> {
+        panic!("a bug in the session")
+    }
+
+    fn scopes(&self, _: &[RemoteMailbox]) -> Vec<SyncScope> {
+        vec![SyncScope::Account]
+    }
+
+    fn sync(&mut self, _: &SyncScope, _: &SyncState) -> Result<Synced, ServerError> {
+        panic!("a bug in the session")
+    }
+
+    fn perform(&mut self, _: &ore_core::Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+        panic!("a bug in the session")
+    }
+
+    fn refetch(&mut self, _: &[RemoteRef]) -> Result<Vec<ore_core::ChangeSet>, ServerError> {
+        panic!("a bug in the session")
+    }
+}
+
+fn name(remote: &str) -> RemoteMailboxId {
+    RemoteMailboxId::new(remote)
+}
+
+/// A message the server calls `remote`, unread in its Inbox, which came `minutes` in.
+fn header(remote: &str, minutes: i64) -> Header {
+    Header {
+        reference: RemoteRef::new(remote),
+        mailboxes: vec![name("INBOX")],
+        from: Address::new("Ploy", "ploy@example.com"),
+        to: vec![Address::new("Me", "me@demo.example")],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        reply_to: Vec::new(),
+        subject: format!("About {remote}"),
+        preview: String::new(),
+        received: Timestamp::from_second(1_796_428_800 + minutes * 60).unwrap(),
+        flags: Flags::empty(),
+        message_id: Some(format!("<{remote}@example.com>")),
+        in_reply_to: None,
+        references: Vec::new(),
+        thread_hint: None,
+        attachments: Vec::new(),
+    }
+}
+
+/// A server with an Inbox, Archive and Trash, m1 and m2 in its Inbox.
+fn server() -> DemoServer {
+    let server = DemoServer::new(vec![
+        RemoteMailbox::new(name("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(name("Archive"), MailboxRole::Archive, "Archive"),
+        RemoteMailbox::new(name("Trash"), MailboxRole::Trash, "Trash"),
+    ]);
+    server.put(header("m1", 0));
+    server.put(header("m2", 1));
+    server
+}
+
+/// The demo with a third account, which Ore reaches through `servers`, in a window.
+fn opened(servers: impl Servers + 'static) -> (Runtime<App>, Receiver<()>) {
+    let mut app = demo().syncing_with(Box::new(servers));
+    app.store.add_account(Account::new(SYNCED, Provider::Demo, "me@demo.example", "Me"), Vec::new()).unwrap();
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    (rt, woken)
+}
+
+/// The demo with a third account kept up to date with `server`, its first pass done.
+fn synced(server: &DemoServer) -> (Runtime<App>, Receiver<()>) {
+    opened(DemoServers::default().with(SYNCED, server))
+}
+
+fn named(app: &App, remote: &str) -> Option<MessageId> {
+    app.store.message_named(SYNCED, &RemoteRef::new(remote))
+}
+
+fn state(app: &App) -> &State {
+    app.syncs.lines[&SYNCED].syncing.state()
+}
+
+fn told_texts(rt: &Runtime<App>) -> Vec<String> {
+    told(rt).into_iter().map(|(_, text)| text).collect()
+}
+
+#[test]
+fn an_account_ore_reaches_brings_its_mailboxes_and_mail_on_opening() {
+    let server = server();
+    let (mut rt, _woken) = synced(&server);
+    let inbox = rt.state.store.mailbox_with_role(SYNCED, MailboxRole::Inbox).map(|inbox| inbox.id);
+    let inbox = inbox.expect("the server's mailboxes are listed");
+    rt.update(|app, _| app.open_scope(Scope::Mailbox(inbox)));
+
+    let arrived = [named(&rt.state, "m2"), named(&rt.state, "m1")];
+    assert_eq!(rows(&rt.state).into_iter().map(Some).collect::<Vec<_>>(), arrived, "newest first");
+    let State::Resting { next, .. } = state(&rt.state) else { panic!("{:?}", state(&rt.state)) };
+    assert!(*next > format::now(), "the next pass is a while off");
+    assert!(told(&rt).is_empty());
+}
+
+#[test]
+fn accounts_ore_cant_reach_are_kept_here_alone() {
+    let (rt, _woken) = synced(&server());
+    let syncs = &rt.state.syncs;
+    assert_eq!(syncs.lines.keys().copied().collect::<Vec<_>>(), vec![SYNCED]);
+    assert_eq!(syncs.unreached, BTreeSet::from([fixture::PERSONAL, fixture::WORK]));
+}
+
+#[test]
+fn get_mail_brings_what_changed_on_the_server_since() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    server.put(header("m3", 2));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(named(&rt.state, "m3"), None, "not before the next pass");
+
+    press(&mut rt, Key::Text("n".to_owned()), shift_command());
+    settle(&mut rt, &woken);
+    assert!(named(&rt.state, "m3").is_some(), "⇧⌘N gets new mail");
+    let progress = rt.state.store.sync_state(SYNCED, &SyncScope::Account).progress;
+    assert_eq!(progress.cursor, Some(SyncCursor::new("3")), "read to the server's latest");
+}
+
+#[test]
+fn a_change_made_here_reaches_the_server_once_its_hold_is_over() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    let m1 = named(&rt.state, "m1").unwrap();
+    // Made a hold ago, it's due now.
+    let read = MailIntent::one(Action::MarkRead(true), m1);
+    rt.state.store.apply(&read, format::now() - HOLD).unwrap();
+    settle(&mut rt, &woken);
+
+    let on_server = server.message(&RemoteRef::new("m1")).unwrap();
+    assert!(on_server.flags.contains(Flags::SEEN));
+    assert_eq!(rt.state.store.request(m1), None, "answered");
+    assert!(rt.state.store.message(m1).unwrap().is_read());
+}
+
+#[test]
+fn a_change_the_server_refuses_is_undone_and_told() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    let m1 = named(&rt.state, "m1").unwrap();
+    server.protect(RemoteRef::new("m1"));
+    let read = MailIntent::one(Action::MarkRead(true), m1);
+    rt.state.store.apply(&read, format::now() - HOLD).unwrap();
+    settle(&mut rt, &woken);
+
+    assert!(!rt.state.store.message(m1).unwrap().is_read(), "undone");
+    let refused =
+        "me@demo.example refused your change to a message, so it’s undone. The server won’t change that message.";
+    assert_eq!(told_texts(&rt), vec![refused]);
+}
+
+#[test]
+fn a_server_out_of_reach_pauses_quietly_and_is_tried_again_when_the_machine_wakes() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    assert!(matches!(state(&rt.state), State::Paused { failures: 1, .. }), "{:?}", state(&rt.state));
+    assert!(told(&rt).is_empty(), "nothing for the person to do");
+
+    server.fail_with(None);
+    server.put(header("m3", 2));
+    rt.update(|app, tx| app.power(PowerEvent::DidWake { user: true }, tx));
+    settle(&mut rt, &woken);
+    assert!(matches!(state(&rt.state), State::Resting { .. }), "{:?}", state(&rt.state));
+    assert!(named(&rt.state, "m3").is_some());
+}
+
+#[test]
+fn an_account_removed_is_no_longer_kept_up_to_date() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    let calls = server.calls();
+    rt.update(|app, tx| app.remove_account(SYNCED, tx.clock()));
+    settle(&mut rt, &woken);
+    assert!(rt.state.syncs.lines.is_empty());
+
+    assert!(!rt.update_if(|app, _| app.get_mail()), "no server is left to ask");
+    settle(&mut rt, &woken);
+    assert_eq!(server.calls(), calls, "its server is asked nothing more");
+}
+
+#[test]
+fn a_worker_that_stops_is_told_and_get_mail_starts_another() {
+    let (mut rt, woken) = opened(Broken);
+    let stopped = "Ore stopped keeping me@demo.example up to date after a problem of its own. Get Mail tries again.";
+    assert_eq!(told_texts(&rt), vec![stopped]);
+    assert!(rt.state.syncs.stopped.contains(&SYNCED));
+    assert!(rt.state.is_settled(), "nothing left waiting on it");
+
+    assert!(rt.update_if(|app, _| app.get_mail()), "Get Mail has a server to ask");
+    assert!(rt.state.syncs.stopped.is_empty(), "started again");
+    settle(&mut rt, &woken);
+    assert!(rt.state.syncs.stopped.contains(&SYNCED), "it stopped again");
+}

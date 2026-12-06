@@ -13,6 +13,7 @@ mod notices;
 mod outbox;
 mod prefs;
 mod scenes;
+mod sync;
 mod wake;
 
 use std::collections::HashSet;
@@ -51,11 +52,12 @@ pub(crate) use mail::{Mail, MailEvent, Unopened};
 pub(crate) use mail_app::LaunchServices;
 use mail_app::{DefaultMailApp, DemoLinks};
 pub(crate) use notices::{Notice, Notices};
+use outbox::Mailer;
 #[cfg(test)]
 pub(crate) use outbox::Transport;
-use outbox::{Mailer, Providers};
 use prefs::{Preference, Preferences};
 pub(crate) use scenes::SCENES;
+use sync::{Servers, Syncs};
 use wake::Wake;
 
 use crate::shell::{self, MenuBar};
@@ -99,6 +101,8 @@ pub struct App {
     attaching: Attaching,
     /// What hands the messages sent to their servers.
     mailer: Mailer,
+    /// What keeps each account up to date with its server.
+    syncs: Syncs,
     /// Settings' panel: whether it is open, and on which page.
     pub(crate) settings: Settings,
     /// What the person chose in Settings.
@@ -148,6 +152,7 @@ impl App {
                 MailStore::new(),
                 Mail::Failed("Ore found no folder of yours to keep mail in.".to_owned()),
                 prefs,
+                Box::new(sync::Providers),
                 web,
                 folders,
             ),
@@ -157,13 +162,22 @@ impl App {
     /// Ore on the demo accounts, kept in memory with its preferences, its pictures on the web
     /// fetched through `web`, and the files the person opens and saves written into `folders`.
     pub(crate) fn demo(web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
-        Self::start(Source::Memory, fixture::demo(), Mail::Open, Prefs::memory(), web, folders)
+        Self::start(
+            Source::Memory,
+            fixture::demo(),
+            Mail::Open,
+            Prefs::memory(),
+            Box::new(sync::Providers),
+            web,
+            folders,
+        )
     }
 
     /// Ore on the mail in the file at `path`, made if there is none, and on `prefs`; the mail opens
     /// on the disk thread.
     pub(crate) fn on_file(path: PathBuf, prefs: Prefs, web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
-        Self::start(Source::File(path), MailStore::new(), Mail::Opening(Vec::new()), prefs, web, folders)
+        let opening = Mail::Opening(Vec::new());
+        Self::start(Source::File(path), MailStore::new(), opening, prefs, Box::new(sync::Providers), web, folders)
     }
 
     fn start(
@@ -171,6 +185,7 @@ impl App {
         store: MailStore,
         mail: Mail,
         prefs: Prefs,
+        servers: Box<dyn Servers>,
         web: Arc<dyn Fetch>,
         folders: Option<Folders>,
     ) -> Self {
@@ -189,7 +204,8 @@ impl App {
             files: Files::new(folders, wake.clone()),
             dock: Dock::default(),
             attaching: Attaching::new(wake.clone()),
-            mailer: Mailer::new(Arc::new(Providers), wake.clone()),
+            mailer: Mailer::new(Arc::new(outbox::Providers), wake.clone()),
+            syncs: Syncs::new(servers, wake.clone()),
             settings: Settings::default(),
             choices: kept.choices,
             text_scale: kept.text_scale,
@@ -225,9 +241,9 @@ impl App {
     }
 
     /// Takes in what work on other threads finished, keeps the drafts due, starts the mail due on
-    /// its way, saves what changed, starts what the window now needs, has the icon, the default
-    /// mail app's row and the menu bar follow, and shows and closes notices by the clock, `now`.
-    /// True when what it shows changed.
+    /// its way, moves each account's syncing on, saves what changed, starts what the window now
+    /// needs, has the icon, the default mail app's row and the menu bar follow, and shows and closes
+    /// notices by the clock, `now`. True when what it shows changed.
     pub(crate) fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.follow_appearance(tx);
         let saving = self.files.transfers().saving();
@@ -242,6 +258,7 @@ impl App {
             None => tx.cancel_wake(DRAFT_DUE),
         }
         let mailed = self.poll_outbox(now, tx);
+        let synced = self.poll_sync(now, tx);
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
         self.save_changes();
         message_list::refresh(self);
@@ -257,7 +274,7 @@ impl App {
             Some(due) => tx.wake_at_key(NOTICE_DUE, due),
             None => tx.cancel_wake(NOTICE_DUE),
         }
-        self.refresh_bodies() | changed | kept | mailed | told | linked
+        self.refresh_bodies() | changed | kept | mailed | synced | told | linked
     }
 
     /// Sends what changed in the store since the last save to the disk. Whatever the disk is
@@ -324,7 +341,7 @@ impl App {
 
     /// Whether everything the window asked for has come, for a snapshot to wait on: the mail,
     /// the bodies it shows, a search's results, files opening and saving, what composers start
-    /// from and the files they attach, and the messages on their way.
+    /// from and the files they attach, the messages on their way, and each account's server.
     pub(crate) fn is_settled(&self) -> bool {
         !matches!(self.mail, Mail::Opening(_))
             && self.bodies.is_settled()
@@ -332,6 +349,7 @@ impl App {
             && self.files.transfers().is_idle()
             && self.dock.is_settled()
             && self.mailer.is_idle()
+            && self.syncs.is_idle()
             && self.mail_app.as_ref().is_none_or(DefaultMailApp::is_settled)
     }
 

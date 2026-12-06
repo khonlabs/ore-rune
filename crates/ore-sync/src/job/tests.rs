@@ -119,3 +119,14 @@ fn a_refused_deletion_that_cant_be_read_back_is_asked_again_later() {
     let done = run(&mut stubborn, Job::Perform(vec![deletion]));
     assert_eq!(done, Done::Performed(Performed { answers: vec![later], failure: Some(offline()) }));
 }
+
+#[test]
+fn a_job_no_worker_could_do_fails_and_leaves_its_calls_for_later() {
+    assert_eq!(Job::List.failed(offline()), Done::Listed(Err(offline())));
+    let sync = Job::Sync { scope: SyncScope::Account, state: SyncState::default() };
+    assert_eq!(sync.failed(offline()), Done::Synced(Err(offline())));
+
+    let calls = vec![call(read(), &["m1"]), call(Work::DeleteForever, &["m2"])];
+    let answers = calls.iter().map(|call| Answer { call: call.clone(), reply: Reply::Later }).collect();
+    assert_eq!(Job::Perform(calls).failed(offline()), Done::Performed(Performed { answers, failure: Some(offline()) }));
+}

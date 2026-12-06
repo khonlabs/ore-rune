@@ -67,15 +67,16 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
     let (rt, _woken, _) = reading_inbox();
     let menus = bar(&rt.state);
     let names: Vec<Option<&str>> = menus.iter().map(|menu| menu.name).collect();
-    assert_eq!(names, [None, Some("File"), Some("Edit"), Some("View"), Some("Message")]);
+    assert_eq!(names, [None, Some("File"), Some("Edit"), Some("View"), Some("Mailbox"), Some("Message")]);
     let laid_out: Vec<Vec<String>> = menus.iter().map(lines).collect();
     assert_eq!(laid_out[0], ["—", "Settings…"], "after About Ore");
     assert_eq!(laid_out[1], ["New Message", "—", "Attach Files…", "Discard Draft"]);
     assert_eq!(laid_out[2], ["—", "Search", "Go to Field › To, Cc, Bcc, Subject"]);
     assert_eq!(menus[2].after, Some("selectAll:"), "after the system's Select All");
     assert_eq!(laid_out[3], ["Hide Sidebar", "—", "Bigger Text", "Smaller Text", "Actual Size"]);
+    assert_eq!(laid_out[4], ["Get All New Mail"]);
     assert_eq!(
-        laid_out[4],
+        laid_out[5],
         [
             "Send",
             "—",
@@ -107,6 +108,7 @@ fn an_item_is_on_only_while_it_would_do_something() {
     for title in ["Reply", "Archive", "Mark as Unread", "Expand All", "Send", "Attach Files…", "To"] {
         assert!(!on(&rt, title), "nothing chosen, no composer: {title}");
     }
+    assert!(!on(&rt, "Get All New Mail"), "the demo's accounts are kept here alone");
 
     let (rt, _woken, _) = reading_inbox();
     assert!(on(&rt, "Reply") && on(&rt, "Archive") && on(&rt, "Mark as Unread"));

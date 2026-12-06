@@ -67,6 +67,21 @@ pub struct ReadBack {
     pub changes: Vec<ChangeSet>,
 }
 
+impl Job {
+    /// What came of this job when no worker could do it, for `error`: the calls it hands over are
+    /// asked again later.
+    pub fn failed(self, error: ServerError) -> Done {
+        match self {
+            Self::List => Done::Listed(Err(error)),
+            Self::Perform(calls) => Done::Performed(Performed {
+                answers: calls.into_iter().map(|call| Answer { call, reply: Reply::Later }).collect(),
+                failure: Some(error),
+            }),
+            Self::Sync { .. } => Done::Synced(Err(error)),
+        }
+    }
+}
+
 /// Does `job` through `session`.
 pub fn run(session: &mut dyn Session, job: Job) -> Done {
     match job {

@@ -109,7 +109,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] Coordinator ต่อ account (state machine ล้วน): full pass, request ไปก่อนงานถัดไป, list ใหม่เมื่อเจอ mailbox ที่ไม่รู้จัก,
   หยุดพักนานขึ้นเท่าตัว, รอ credential; `Syncing` ระหว่าง state machine กับ store; การลบที่ถูกปฏิเสธอ่านกลับ
 - [x] Demo provider (in-memory server) สำหรับ dev/test
-- [ ] App รัน sync: worker ต่อ account, timer, Get Mail, สถานะของ account, body จาก server
+- [x] App รัน sync: worker ต่อ account, timer เดียว, Get Mail (⇧⌘N), ตื่นจาก sleep ลองใหม่, บอกสิ่งที่ server ปฏิเสธ
+- [ ] สถานะของ account ใน sidebar, body จาก server, demo account ที่ sync
 - [ ] Outbox: ส่งครั้งเดียวจริง (exactly-once) ผ่าน session, drafts sync
 - [ ] IMAP/SMTP (TLS, STARTTLS, IDLE, CONDSTORE) + preset iCloud
 - [ ] OAuth 2.0 PKCE + credential store ของ OS

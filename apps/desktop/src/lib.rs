@@ -62,6 +62,8 @@ pub fn run() {
         .on_open_url(App::open_url)
         // Back at the front, Ore looks again at what may have changed behind its back.
         .on_focus(App::focus)
+        // Woken from sleep, Ore tries each server again at once.
+        .on_power(App::power)
         // Whichever comes first writes what is left to save; the other finds the mail closed.
         .on_quit(App::close)
         .on_close(App::close)

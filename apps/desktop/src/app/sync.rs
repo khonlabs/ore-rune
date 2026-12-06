@@ -1,0 +1,335 @@
+//! Keeping each account up to date with its server. An account whose server Ore reaches has a
+//! worker of its own, which holds the account's session and does one job at a time
+//! ([`ore_sync::run`]). The account's syncing ([`Syncing`]) runs here, on the window's thread,
+//! between that worker and the store, and every account's timers share one wake. An account whose
+//! server Ore can't reach yet is kept here alone.
+//!
+//! A worker ends once its account is gone. One that stops on its own has met a problem of Ore's:
+//! the person is told, and Get Mail starts another.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::ops::ControlFlow;
+use std::sync::mpsc::{self, Receiver, SendError, Sender, TryRecvError};
+
+use ore_core::sync::{Event, State};
+use ore_core::{Account, AccountId, Call, MailStore, ServerError, Timestamp, Work};
+use ore_sync::{Done, Job, Session, Syncing};
+use ore_ui::format;
+use rune::{PowerEvent, Tx, WakeKey};
+
+use super::wake::Wake;
+use crate::App;
+
+/// The wake that moves the accounts' syncing on when a pass or a request comes due, or a pause ends.
+const SYNC_DUE: WakeKey = WakeKey::new(4);
+
+/// What reaches each account's server.
+pub(crate) trait Servers {
+    /// A session with `account`'s server. Making it does no work: it connects once its worker hands
+    /// it a job. None when Ore can't reach that kind of server yet.
+    fn session(&self, account: &Account) -> Option<Box<dyn Session>>;
+}
+
+/// Each account's own server, by its provider. Ore reaches none yet: each provider comes with its
+/// session, and the demo's server with the demo run.
+pub(crate) struct Providers;
+
+impl Servers for Providers {
+    fn session(&self, _: &Account) -> Option<Box<dyn Session>> {
+        None
+    }
+}
+
+/// Each account's syncing, and the workers doing its jobs.
+pub(crate) struct Syncs {
+    servers: Box<dyn Servers>,
+    /// The accounts kept up to date, each with its worker.
+    lines: BTreeMap<AccountId, Line>,
+    /// The accounts whose servers Ore can't reach, kept here alone.
+    unreached: BTreeSet<AccountId>,
+    /// The accounts whose workers stopped or couldn't start, kept here alone until Get Mail.
+    stopped: BTreeSet<AccountId>,
+    wake: Wake,
+}
+
+/// What moving the accounts' syncing on came to.
+#[derive(Debug, Default)]
+struct Polled {
+    /// Whether the mail changed, or where an account stands.
+    changed: bool,
+    /// What to tell the person, each a sentence or two.
+    problems: Vec<String>,
+}
+
+impl Syncs {
+    pub(crate) fn new(servers: Box<dyn Servers>, wake: Wake) -> Self {
+        Self { servers, lines: BTreeMap::new(), unreached: BTreeSet::new(), stopped: BTreeSet::new(), wake }
+    }
+
+    /// Whether Get Mail would ask any server anything.
+    pub(crate) fn can_refresh(&self) -> bool {
+        !self.lines.is_empty() || !self.stopped.is_empty()
+    }
+
+    /// Whether no account's worker is at a job.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.lines.values().all(|line| !matches!(line.syncing.state(), State::Working(_)))
+    }
+
+    /// When an account next has something to do on its own.
+    fn next_wake(&self, store: &MailStore) -> Option<Timestamp> {
+        self.lines.values().filter_map(|line| line.syncing.next_wake(store)).min()
+    }
+
+    /// Follows the accounts in `store`, then takes in what their workers finished and starts what
+    /// came due by `now`.
+    fn poll(&mut self, store: &mut MailStore, now: Timestamp) -> Polled {
+        let mut polled = Polled::default();
+        self.follow(store, now, &mut polled.problems);
+        let mut stopped = Vec::new();
+        for (&account, line) in &mut self.lines {
+            let mut refused = Vec::new();
+            match line.poll(store, now, &mut refused) {
+                Ok(moved) => polled.changed |= moved,
+                Err(Stopped) => stopped.push(account),
+            }
+            polled.problems.extend(refusal(title(store, account), &refused));
+        }
+        polled.changed |= !stopped.is_empty();
+        polled.problems.extend(self.stop(store, stopped));
+        polled
+    }
+
+    /// Keeps each account in `store` up to date that isn't already, from `now`, when Ore reaches its
+    /// server; an account gone stops being, its worker ending once it is done with its job. Says in
+    /// `problems` what couldn't start.
+    fn follow(&mut self, store: &MailStore, now: Timestamp, problems: &mut Vec<String>) {
+        let kept = |account: &AccountId| store.account(*account).is_some();
+        self.lines.retain(|account, _| kept(account));
+        self.unreached.retain(kept);
+        self.stopped.retain(kept);
+        for account in store.accounts() {
+            let id = account.id;
+            if self.lines.contains_key(&id) || self.unreached.contains(&id) || self.stopped.contains(&id) {
+                continue;
+            }
+            let Some(session) = self.servers.session(account) else {
+                self.unreached.insert(id);
+                continue;
+            };
+            match Line::start(id, session, now, &self.wake) {
+                Ok(line) => {
+                    self.lines.insert(id, line);
+                }
+                Err(err) => {
+                    self.stopped.insert(id);
+                    let title = account.title();
+                    let why = format!("Ore couldn’t start keeping {title} up to date: {err}. Get Mail tries again.");
+                    problems.push(why);
+                }
+            }
+        }
+    }
+
+    /// Get Mail: asks every account's server what changed, now. Accounts whose workers stopped
+    /// start again from the next poll.
+    fn refresh(&mut self, store: &mut MailStore, now: Timestamp) -> Vec<String> {
+        self.stopped.clear();
+        self.tell_all(store, Event::Refresh, now)
+    }
+
+    /// Moves every account's syncing on by `event` at `now`.
+    fn tell_all(&mut self, store: &mut MailStore, event: Event, now: Timestamp) -> Vec<String> {
+        let mut stopped = Vec::new();
+        for (&account, line) in &mut self.lines {
+            if line.handle(store, event.clone(), now).is_err() {
+                stopped.push(account);
+            }
+        }
+        self.stop(store, stopped)
+    }
+
+    /// Keeps `accounts`, whose workers stopped, here alone until Get Mail: what to tell the person.
+    fn stop(&mut self, store: &MailStore, accounts: Vec<AccountId>) -> Vec<String> {
+        let mut problems = Vec::with_capacity(accounts.len());
+        for account in accounts {
+            self.lines.remove(&account);
+            self.stopped.insert(account);
+            let title = title(store, account);
+            problems.push(format!(
+                "Ore stopped keeping {title} up to date after a problem of its own. Get Mail tries again."
+            ));
+        }
+        problems
+    }
+}
+
+/// One account kept up to date: its syncing, and the worker doing its jobs.
+struct Line {
+    syncing: Syncing,
+    /// Where its jobs go to the worker.
+    jobs: Sender<Job>,
+    /// What came of them.
+    done: Receiver<Done>,
+}
+
+/// An account's worker stopped: it panicked, and with it went the job it was doing.
+#[derive(Debug)]
+struct Stopped;
+
+impl Line {
+    /// `account` kept up to date from `now` through `session`, held by a worker of its own, which
+    /// wakes the window through `wake` each time it is done with a job, and as it ends.
+    fn start(account: AccountId, session: Box<dyn Session>, now: Timestamp, wake: &Wake) -> io::Result<Self> {
+        let (jobs, asked) = mpsc::channel();
+        let (finished, done) = mpsc::channel();
+        let mut worker = Worker { session, finished, wake: Waking(wake.clone()) };
+        rune::task::serve("ore-sync", asked, move |job| worker.take(job))?;
+        Ok(Self { syncing: Syncing::new(account, now), jobs, done })
+    }
+
+    /// Takes in what the worker finished, gathering what the server refused in `refused`, then what
+    /// came due by `now`, handing the worker its next job. Whether the syncing moved.
+    fn poll(
+        &mut self,
+        store: &mut MailStore,
+        now: Timestamp,
+        refused: &mut Vec<(Call, ServerError)>,
+    ) -> Result<bool, Stopped> {
+        let mut moved = false;
+        loop {
+            let done = match self.done.try_recv() {
+                Ok(done) => done,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return Err(Stopped),
+            };
+            moved = true;
+            let turn = self.syncing.finished(store, done, now);
+            refused.extend(turn.refused);
+            self.hand_over(store, turn.job, now)?;
+        }
+        let job = self.syncing.wake(store, now);
+        moved |= job.is_some();
+        self.hand_over(store, job, now)?;
+        Ok(moved)
+    }
+
+    /// Moves the syncing on by `event` at `now`, handing the worker the job it starts.
+    fn handle(&mut self, store: &mut MailStore, event: Event, now: Timestamp) -> Result<(), Stopped> {
+        let job = self.syncing.handle(store, event, now);
+        self.hand_over(store, job, now)
+    }
+
+    /// Hands `job` to the worker. When the worker has stopped, the job fails at once instead, so the
+    /// calls it hands over are asked again later.
+    fn hand_over(&mut self, store: &mut MailStore, job: Option<Job>, now: Timestamp) -> Result<(), Stopped> {
+        let Some(job) = job else { return Ok(()) };
+        let Err(SendError(job)) = self.jobs.send(job) else { return Ok(()) };
+        let why = ServerError::Unavailable("Ore’s worker for this account stopped.".to_owned());
+        self.syncing.finished(store, job.failed(why), now);
+        Err(Stopped)
+    }
+}
+
+/// What an account's worker holds. As it ends, however it ends, these go in this order: the window,
+/// woken last, finds what came of its jobs no longer coming.
+struct Worker {
+    session: Box<dyn Session>,
+    finished: Sender<Done>,
+    wake: Waking,
+}
+
+impl Worker {
+    /// Does `job`, hands back what came of it and wakes the window.
+    fn take(&mut self, job: Job) -> ControlFlow<()> {
+        // Sending fails only once the account is no longer kept up to date: the worker's done.
+        if self.finished.send(ore_sync::run(self.session.as_mut(), job)).is_err() {
+            return ControlFlow::Break(());
+        }
+        self.wake.0.wake();
+        ControlFlow::Continue(())
+    }
+}
+
+/// Wakes the window when it goes, as well as when asked.
+struct Waking(Wake);
+
+impl Drop for Waking {
+    fn drop(&mut self) {
+        self.0.wake();
+    }
+}
+
+/// The name Ore shows for `account`.
+fn title(store: &MailStore, account: AccountId) -> &str {
+    store.account(account).map_or("an account", Account::title)
+}
+
+/// What to tell the person when `account`'s server refused the calls in `refused`, each with why:
+/// what they did is undone here. None when it refused nothing.
+fn refusal(account: &str, refused: &[(Call, ServerError)]) -> Option<String> {
+    let (_, why) = refused.first()?;
+    let count: usize = refused.iter().map(|(call, _)| call.references.len()).sum();
+    let deleting = refused.iter().all(|(call, _)| call.work == Work::DeleteForever);
+    Some(match (deleting, count) {
+        (true, 1) => format!("{account} refused to delete a message for good, so it’s back. {why}"),
+        (true, count) => format!("{account} refused to delete {count} messages for good, so they’re back. {why}"),
+        (false, 1) => format!("{account} refused your change to a message, so it’s undone. {why}"),
+        (false, count) => format!("{account} refused your changes to {count} messages, so they’re undone. {why}"),
+    })
+}
+
+impl App {
+    /// This app, its accounts' servers reached through `servers`.
+    #[cfg(test)]
+    pub(crate) fn syncing_with(mut self, servers: Box<dyn Servers>) -> Self {
+        self.syncs = Syncs::new(servers, self.wake.clone());
+        self
+    }
+
+    /// Moves each account's syncing on: takes in what its worker finished and starts what came due,
+    /// then wakes the window when the next is due. `now` is the window's clock. True when what the
+    /// window shows changed.
+    pub(crate) fn poll_sync(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let at = format::now();
+        let polled = self.syncs.poll(&mut self.store, at);
+        for problem in polled.problems {
+            self.tell(problem);
+        }
+        match self.syncs.next_wake(&self.store) {
+            Some(due) => tx.wake_at_key(SYNC_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),
+            None => tx.cancel_wake(SYNC_DUE),
+        }
+        polled.changed
+    }
+
+    /// Whether Get Mail would ask any server anything.
+    pub(crate) fn can_get_mail(&self) -> bool {
+        self.syncs.can_refresh()
+    }
+
+    /// Asks every account's server what changed, now: Get Mail. False when there is no server to
+    /// ask.
+    pub(crate) fn get_mail(&mut self) -> bool {
+        if !self.syncs.can_refresh() {
+            return false;
+        }
+        for problem in self.syncs.refresh(&mut self.store, format::now()) {
+            self.tell(problem);
+        }
+        true
+    }
+
+    /// The machine woke from sleep: the way to each server may be open again.
+    pub(crate) fn power(&mut self, event: PowerEvent, _: &mut Tx) {
+        if let PowerEvent::DidWake { .. } = event {
+            for problem in self.syncs.tell_all(&mut self.store, Event::Reconnect, format::now()) {
+                self.tell(problem);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

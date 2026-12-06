@@ -1,6 +1,6 @@
 //! Keys that work anywhere in the window, after the focused control has passed on them. The
-//! window's own ([`WINDOW`], [`VIEW`], [`LIST`]): c or ⌘N writes a new message, / or ⌘F searches,
-//! ⌘Z takes back the last change, ⌘, opens Settings, ⌘+ (or ⌘=) and ⌘- set what messages say
+//! window's own ([`WINDOW`], [`VIEW`], [`LIST`]): c or ⌘N writes a new message, ⇧⌘N gets new
+//! mail, / or ⌘F searches, ⌘Z takes back the last change, ⌘, opens Settings, ⌘+ (or ⌘=) and ⌘- set what messages say
 //! larger and smaller and ⌘0 back as written, j and k (or ↓ and ↑) move through the list, ⇧↓ and
 //! ⇧↑ choose the rows they pass over and ⌘A every row. Then the reader's, on the chosen messages:
 //! e archives, ⌫ moves to Trash, r or ⌘R replies, ; opens up the whole conversation (see
@@ -28,6 +28,7 @@ use crate::app::Mail;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     NewMessage,
+    GetMail,
     Search,
     Undo,
     Settings,
@@ -48,8 +49,9 @@ pub(crate) const NEW_MESSAGE: Keys = Keys::single('c').or(&[command(ChordKey::Ch
 pub(crate) const UNDO: Keys = Keys::chords(&[command(ChordKey::Char('z'))]);
 
 /// The window's keys for the mail, in the order Settings lists them.
-const WINDOW: [(Action, Keys); 4] = [
+const WINDOW: [(Action, Keys); 5] = [
     (Action::NewMessage, NEW_MESSAGE),
+    (Action::GetMail, Keys::chords(&[command(ChordKey::Char('n')).with(ChordMod::Shift)])),
     (Action::Search, Keys::single('/').or(&[command(ChordKey::Char('f'))])),
     (Action::Undo, UNDO),
     (Action::Settings, Keys::chords(&[settings::OPEN])),
@@ -79,6 +81,7 @@ impl Action {
     fn title(self) -> &'static str {
         match self {
             Self::NewMessage => "New Message",
+            Self::GetMail => "Get All New Mail",
             Self::Search => "Search",
             Self::Undo => "Undo",
             Self::Settings => "Settings",
@@ -100,6 +103,7 @@ impl Action {
         matches!(
             self,
             Self::NewMessage
+                | Self::GetMail
                 | Self::Search
                 | Self::Settings
                 | Self::Sidebar
@@ -141,7 +145,8 @@ pub(super) fn asking(s: &App) -> bool {
 
 /// `action` as the menu bar offers it now, with its keys: Settings… as a Mac names the item that
 /// opens it, the sidebar's as what it would do, and whether there is a message to write (an
-/// account to write from), mail to search, or a size left for the text to take. Whether anything
+/// account to write from), a server to get mail from, mail to search, or a size left for the text
+/// to take. Whether anything
 /// asks over the window is the menu bar's to weigh ([`asking`]).
 pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
     let keys = tables().find(|(each, _)| *each == action).map_or(Keys::chords(&[]), |&(_, keys)| keys);
@@ -150,6 +155,7 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
         Action::Sidebar if s.sidebar.is_open() => ("Hide Sidebar", true),
         Action::Sidebar => ("Show Sidebar", true),
         Action::NewMessage => (action.title(), !s.store.accounts().is_empty()),
+        Action::GetMail => (action.title(), s.can_get_mail()),
         Action::Search | Action::ChooseAll => (action.title(), s.mail == Mail::Open),
         Action::BiggerText => (action.title(), s.text_scale.bigger().is_some()),
         Action::SmallerText => (action.title(), s.text_scale.smaller().is_some()),
@@ -179,6 +185,7 @@ pub(crate) fn shortcuts() -> Vec<ShortcutGroup> {
 pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
     match action {
         Action::NewMessage => s.new_message(),
+        Action::GetMail => s.get_mail(),
         // From the search field too: it selects what was typed, to type over.
         Action::Search if s.mail == Mail::Open => {
             message_list::focus_search(s);

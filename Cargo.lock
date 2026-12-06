@@ -2616,6 +2616,7 @@ dependencies = [
  "ore-mime",
  "ore-net",
  "ore-store",
+ "ore-sync",
  "ore-ui",
  "rune",
  "rune-kit",
