@@ -1,7 +1,9 @@
 //! The calendar's part of the toolbar: what the page shows, the arrows and Today to move through
 //! the pages, and the views to choose from.
 
+use jiff::civil::Date;
 use ore_calendar::describe::long_date;
+use ore_calendar::event::EventId;
 use ore_ui::{Scheme, icons, space};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl};
@@ -77,5 +79,19 @@ pub fn navigation<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
 pub(crate) fn show<H: CalendarHost>(host: &mut H, kind: Kind) {
     if host.calendar_half_mut().browsing_mut().show(kind) {
         host.keep_view(kind);
+    }
+}
+
+/// Shows event `id` on `day`, picked, in the view that draws it ([`Browsing::reveal`]), kept for
+/// the next time the calendar opens when it is another.
+///
+/// [`Browsing::reveal`]: crate::Browsing::reveal
+pub(crate) fn reveal<H: CalendarHost>(host: &mut H, id: EventId, day: Date) {
+    let browsing = host.calendar_half_mut().browsing_mut();
+    let before = browsing.kind();
+    browsing.reveal(id, day);
+    let after = browsing.kind();
+    if after != before {
+        host.keep_view(after);
     }
 }

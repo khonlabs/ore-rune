@@ -15,7 +15,8 @@ use ore_ui::{Scheme, icons, space};
 use rune::{El, Icon, col, el, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant};
 
-use crate::chips::{self, BAR, Continues, GAP, LANE};
+use crate::chips::{self, BAR, Continues, GAP, LANE, across};
+use crate::day::day_number;
 use crate::drawn::Drawn;
 use crate::header::show;
 use crate::look::Look;
@@ -25,16 +26,13 @@ use crate::{CalendarHost, Kind, when};
 const GUTTER: f32 = 56.0;
 /// The header over each day's column: its weekday and date, and where the person works.
 const DAY_HEADER: f32 = 48.0;
-/// A day's number, in a circle on today.
-const DAY_NUMBER: f32 = 24.0;
 /// All-day lanes shown before the rest fold into "+N".
 const FOLDED_LANES: usize = 3;
 
 /// The day or week page.
-pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
+pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) -> El {
     let half = host.calendar_half();
     let choices = host.calendar_choices();
-    let drawn = half.drawn(host.calendars(), choices.declined);
     let second =
         choices.second_zone.as_deref().and_then(zone_named).filter(|zone| zone.iana_name() != half.zone().iana_name());
     let gutter = if second.is_some() { 2.0 * GUTTER } else { GUTTER };
@@ -42,10 +40,10 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
         .w_full()
         .border_sides([0.0, 0.0, 0.5, 0.0], scheme.kit.c.border_muted)
         .child(day_headers(host, &drawn.places, second.as_ref(), gutter, scheme))
-        .children(all_day_lane(host, &drawn, gutter, scheme));
+        .children(all_day_lane(host, drawn, gutter, scheme));
     col().key("time-grid").w_full().h_full().min_h(0.0).child(top).child(hours::view(
         host,
-        &drawn,
+        drawn,
         second.as_ref(),
         scheme,
     ))
@@ -116,18 +114,6 @@ fn day_header<H: CalendarHost>(day: Date, today: bool, place: Option<&WorkPlace>
     })
 }
 
-/// A day's number, in a circle of the signal colour on today: the calendar's "now".
-pub(crate) fn day_number(day: Date, today: bool, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
-    let number = text(day.day().to_string()).font(if today { k.ty.ui_medium } else { k.ty.ui }).color(if today {
-        k.c.white
-    } else {
-        k.c.text_base
-    });
-    let circle = row().h(DAY_NUMBER).min_w(DAY_NUMBER).px(space::XS).center().radius(DAY_NUMBER / 2.0).child(number);
-    if today { circle.fill(scheme.signal) } else { circle }
-}
-
 /// Where the person works on a day: home, an office, or elsewhere.
 fn work_place(place: &WorkPlace, scheme: &Scheme) -> El {
     let k = &scheme.kit;
@@ -178,15 +164,18 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
             half.browsing().picked() == Some(&bar.id),
             scheme.kit.dark,
         );
-        let chip = chips::bar::<H>(occurrence, &look, continues, zone, scheme).key(when::event_key(&bar.id));
-        area = area.child(across(bar.first, bar.last + 1 - bar.first, days, bar.lane as f32 * LANE + GAP, chip));
+        let chip = chips::bar::<H>(occurrence, &look, continues, zone, scheme);
+        let columns = [bar.first, bar.last + 1 - bar.first, days];
+        area = area.child(across(when::event_key(&bar.id), columns, bar.lane as f32 * LANE + GAP, chip));
     }
     if folds {
         for column in 0..days {
             let hidden = folded(&placed, open_lanes, column);
             if hidden > 0 {
-                let count = more::<H>(hidden, page.days()[column], scheme);
-                area = area.child(across(column, 1, days, open_lanes as f32 * LANE + GAP, count));
+                let day = page.days()[column];
+                let count = more::<H>(hidden, day, scheme);
+                area =
+                    area.child(across(format!("more-{day}"), [column, 1, days], open_lanes as f32 * LANE + GAP, count));
             }
         }
     }
@@ -198,22 +187,10 @@ fn folded(placed: &[SpanPlaced], open_lanes: usize, column: usize) -> usize {
     placed.iter().filter(|bar| bar.lane >= open_lanes && bar.first <= column && bar.last >= column).count()
 }
 
-/// `chip` over `span` of `days` equal columns from `first`, `top` points down: a row across the
-/// whole width, so the columns are fractions of it, whatever its width.
-fn across(first: usize, span: usize, days: usize, top: f32, chip: El) -> El {
-    let fraction = |columns: usize| columns as f32 / days.max(1) as f32;
-    row()
-        .pin(Some(0.0), Some(top), Some(0.0), None)
-        .h(BAR)
-        .child(el().w_frac(fraction(first)))
-        .child(row().w_frac(fraction(span)).px(GAP).child(chip))
-}
-
 /// "+N": the bars of a day folded away, which opens the lane.
 fn more<H: CalendarHost>(hidden: usize, day: Date, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let count = row()
-        .key(format!("more-{day}"))
         .w_full()
         .h(BAR)
         .px(space::XS)

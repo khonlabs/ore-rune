@@ -4,17 +4,22 @@
 
 #![forbid(unsafe_code)]
 
+mod aside;
 mod browsing;
 mod chips;
 mod choices;
+mod day;
 mod drawn;
 mod header;
+mod listing;
 mod look;
+mod month;
 mod page;
 mod settings;
 pub mod sidebar;
 mod time_grid;
 mod when;
+mod year;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -30,7 +35,7 @@ use ore_calendar::store::CalendarStore;
 use ore_core::sync::Status;
 use ore_core::{Account, AccountId, ServerError};
 use ore_ui::Scheme;
-use rune::{Derived, El};
+use rune::{Derived, El, col, row};
 
 pub use browsing::{Aside, Browsing};
 pub use choices::{CalendarChoice, CalendarChoices, HourHeight, WeekStart, WorkingHours};
@@ -76,8 +81,8 @@ pub struct CalendarHalf {
     drawn: Derived<Drawn>,
     /// The days of the sidebar's month with events, kept until the calendars or the month change.
     busy: Derived<BTreeSet<Date>>,
-    /// What the window last showed of the day and week grids.
-    seen: Rc<GridSeen>,
+    /// What the window last showed of the pages.
+    seen: Rc<Seen>,
     /// Whether the all-day lane of the day and week grids shows every lane, rather than folding
     /// those past the first few into counts.
     all_lanes: bool,
@@ -153,15 +158,22 @@ impl CalendarHalf {
     }
 }
 
-/// What the window last showed of the day and week grids, as their layout and scrolling report
-/// it: the hour at the top, for the grid to open there again, and how wide the days are, for each
-/// event to show as much as its block has room for.
+/// What the window last showed of the pages, as their layout and scrolling report it: the hour at
+/// the top of the day and week grids, for the grid to open there again; how wide their days are,
+/// for each event to show as much as its block has room for; how tall a week of the month is, for
+/// each day to show as many of its events as fit; and how large the year is, for its months to
+/// fill it.
 #[derive(Debug, Default)]
-struct GridSeen {
+struct Seen {
     /// None until the person scrolls the hours.
     top_hour: Cell<Option<f32>>,
-    /// The width of the days together, in points; none before the grid is first laid out.
+    /// The width of the grid's days together, in points; none before the grid is first laid out.
     days_width: Cell<Option<f32>>,
+    /// The height of a week of the month, in points; none before the month is first laid out.
+    week_height: Cell<Option<f32>>,
+    /// How large the year's months are together, in points; none before the year is first laid
+    /// out.
+    year_size: Cell<Option<[f32; 2]>>,
 }
 
 /// `at`, its seconds dropped.
@@ -174,11 +186,19 @@ pub fn overlays<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>)
     sidebar::overlay(host, scheme, layer);
 }
 
-/// The calendar's page, as the view the person chose draws it.
+/// The calendar's page, as the view the person chose draws it, and the day listed beside it.
 pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
-    match host.calendar_half().browsing.kind() {
-        Kind::Day | Kind::Week => time_grid::view(host, scheme),
-        Kind::Month | Kind::Year | Kind::Schedule => time_grid::view(host, scheme),
+    let half = host.calendar_half();
+    let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
+    let page = match half.browsing.kind() {
+        Kind::Day | Kind::Week => time_grid::view(host, &drawn, scheme),
+        Kind::Month => month::view(host, &drawn, scheme),
+        Kind::Year => year::view(host, &drawn.busy, scheme),
+        Kind::Schedule => time_grid::view(host, &drawn, scheme),
+    };
+    match aside::view(host, &drawn, scheme) {
+        Some(aside) => row().w_full().h_full().child(col().grow(1.0).min_w(0.0).h_full().child(page)).child(aside),
+        None => page,
     }
 }
 

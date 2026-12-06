@@ -1,5 +1,6 @@
 //! Events as the views draw them: a block in the day and week grids, as tall as the event is long,
-//! and a bar across the days of an all-day event. A press picks the event.
+//! a bar across the days of an all-day event, and a line in a month's day for the rest. A press
+//! picks the event.
 
 use jiff::tz::TimeZone;
 use ore_calendar::occurrence::Occurrence;
@@ -7,7 +8,7 @@ use ore_ui::{Scheme, icons, space};
 use rune::{Color, El, TextStyle, col, el, icon, row, text};
 use rune_kit::Kit;
 
-use crate::look::{Answer, Look};
+use crate::look::{Answer, FILL, Look};
 use crate::{CalendarHost, when};
 
 /// One lane of bars across days, and one line in a month's day.
@@ -20,6 +21,8 @@ pub(crate) const GAP: f32 = 2.0;
 const EDGE: f32 = 3.0;
 /// The rounding of an event's corners: small, as events are small shapes.
 const RADIUS: f32 = 4.0;
+/// How thick the ring of an invitation's dot is.
+const DOT_RING: f32 = 1.5;
 /// A block narrower than this cuts its title rather than break it between letters.
 const NARROW: f32 = 64.0;
 /// A block this wide has room for a short title and its time on one line.
@@ -66,7 +69,7 @@ fn block_text(occurrence: &Occurrence, look: &Look, [width, height]: [f32; 2], z
     let muted = kit.c.text_muted;
     if height < title.line_height + detail.line_height {
         // One line: the title, and its start beside it where there's room for both.
-        let mut line = row().w_full().gap(space::XS).child(title_text(look, title, ink).truncate().shrink());
+        let mut line = row().w_full().gap(space::XS).child(title_text(look, title, ink, 1).shrink());
         if width >= TIME_BESIDE_TITLE {
             let start = occurrence.time.window(zone).start;
             line = line.child(text(when::time(start, zone)).font(detail).color(muted).truncate());
@@ -79,7 +82,7 @@ fn block_text(occurrence: &Occurrence, look: &Look, [width, height]: [f32; 2], z
     let title_lines = if narrow { 1 } else { title_lines as usize };
     let mut lines = col()
         .w_full()
-        .child(title_text(look, title, ink).wrap().max_lines(title_lines))
+        .child(title_text(look, title, ink, title_lines))
         .child(text(when::range(&occurrence.time, zone)).font(detail).color(muted).truncate());
     if !location.is_empty() {
         lines = lines.child(text(location.to_owned()).font(detail).color(muted).wrap().max_lines(2));
@@ -87,9 +90,11 @@ fn block_text(occurrence: &Occurrence, look: &Look, [width, height]: [f32; 2], z
     lines
 }
 
-/// An event's title, its kind's mark before it, struck through when declined.
-fn title_text(look: &Look, style: TextStyle, ink: Color) -> El {
+/// An event's title on at most `lines` lines, cut short where one runs out of room, its kind's
+/// mark before it, struck through when declined.
+pub(crate) fn title_text(look: &Look, style: TextStyle, ink: Color, lines: usize) -> El {
     let mut words = text(look.title.clone()).font(style).color(ink);
+    words = if lines > 1 { words.wrap().max_lines(lines) } else { words.truncate() };
     if look.answer == Answer::Declined {
         words = words.strike(0, look.title.len(), None);
     }
@@ -137,7 +142,7 @@ pub(crate) fn bar<H: CalendarHost>(
     if continues.before {
         shape = shape.child(icon(&icons::PREVIOUS, 10.0).color(muted));
     }
-    shape = shape.child(title_text(look, TextStyle { weight: 500.0, ..title_style(kit) }, ink).truncate().shrink());
+    shape = shape.child(title_text(look, TextStyle { weight: 500.0, ..title_style(kit) }, ink, 1).shrink());
     if !occurrence.time.is_all_day() {
         let start = occurrence.time.window(zone).start;
         shape = shape.child(text(when::time(start, zone)).font(detail_style(kit)).color(muted).truncate());
@@ -149,8 +154,53 @@ pub(crate) fn bar<H: CalendarHost>(
     picks::<H>(look.paint(shape, kit.c.bg_base), occurrence, look)
 }
 
+/// An event of a single day in the month, as tall as a bar: a dot of its colour, its start and its
+/// title. Only a picked one is filled, so a crowded month stays calm.
+pub(crate) fn line<H: CalendarHost>(occurrence: &Occurrence, look: &Look, zone: &TimeZone, scheme: &Scheme) -> El {
+    let kit = &scheme.kit;
+    let start = occurrence.time.window(zone).start;
+    let mut shape = row()
+        .w_full()
+        .h(BAR)
+        .px(space::XS)
+        .gap(space::XS)
+        .center_y()
+        .radius(RADIUS)
+        .label(label(occurrence, look, zone))
+        .role("button")
+        .child(dot(look))
+        .child(text(when::time(start, zone)).font(detail_style(kit)).color(kit.c.text_muted))
+        .child(title_text(look, kit.ty.small, kit.c.text_base, 1).shrink());
+    if look.picked {
+        shape = shape.fill(look.tint.alpha(FILL));
+    }
+    picks::<H>(shape.opacity(look.opacity()), occurrence, look)
+}
+
+/// A dot of an event's colour: filled, or a ring while the invitation waits for an answer.
+pub(crate) fn dot(look: &Look) -> El {
+    let dot = el().size(space::SM, space::SM).radius(space::XS);
+    match look.answer {
+        Answer::Awaiting => dot.border(DOT_RING, look.tint),
+        Answer::Confirmed | Answer::Maybe | Answer::Declined => dot.fill(look.tint),
+    }
+}
+
+/// `chip`, keyed `key`, over `span` of `days` equal columns from `first`, `top` points down: in a
+/// row across the whole width, so the columns are fractions of it, whatever its width. The row is
+/// keyed by the chip, so chips coming and going as the room changes keep who they are.
+pub(crate) fn across(key: String, [first, span, days]: [usize; 3], top: f32, chip: El) -> El {
+    let fraction = |columns: usize| columns as f32 / days.max(1) as f32;
+    row()
+        .key(format!("{key}-across"))
+        .pin(Some(0.0), Some(top), Some(0.0), None)
+        .h(BAR)
+        .child(el().w_frac(fraction(first)))
+        .child(row().w_frac(fraction(span)).px(GAP).child(chip.key(key)))
+}
+
 /// What a screen reader says of an event: its title, when, the person's answer and its calendar.
-fn label(occurrence: &Occurrence, look: &Look, zone: &TimeZone) -> String {
+pub(crate) fn label(occurrence: &Occurrence, look: &Look, zone: &TimeZone) -> String {
     let mut parts = vec![look.title.clone(), when::range(&occurrence.time, zone)];
     match look.answer {
         Answer::Awaiting => parts.push("awaiting your answer".to_owned()),

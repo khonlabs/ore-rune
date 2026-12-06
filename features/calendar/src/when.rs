@@ -37,6 +37,20 @@ pub(crate) fn range(time: &EventTime, zone: &TimeZone) -> String {
     }
 }
 
+/// When an event happens on `day`, as a list under each of its days says it, in `zone`:
+/// `09:00 – 10:30` within the day, `All day` for whole days, and for one across days `From 22:00`
+/// on its first, `Until 01:00` on its last and `All day` on those between.
+pub(crate) fn on_day(time: &EventTime, day: Date, zone: &TimeZone) -> String {
+    let (first, last) = days_of(time, zone);
+    match time {
+        EventTime::AllDay { .. } => "All day".to_owned(),
+        EventTime::Timed { .. } if first == last => range(time, zone),
+        EventTime::Timed { start, .. } if day == first => format!("From {}", self::time(*start, zone)),
+        EventTime::Timed { end, .. } if day == last => format!("Until {}", self::time(*end, zone)),
+        EventTime::Timed { .. } => "All day".to_owned(),
+    }
+}
+
 /// A run of days: `9 – 11 Dec`, `30 Nov – 2 Dec`, `30 Dec 2026 – 2 Jan 2027`.
 pub(crate) fn days(first: Date, last: Date) -> String {
     if first.year() != last.year() {

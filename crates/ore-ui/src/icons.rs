@@ -325,3 +325,17 @@ pub static CHECK: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M3.75 8.5L6.75 11.5L12.25 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// A cross: close what lies beside the page.
+pub static CLOSE: Icon = Icon {
+    name: "ore-close",
+    view: 16.0,
+    body: r#"<path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// A film camera: a call to join by video.
+pub static VIDEO: Icon = Icon {
+    name: "ore-video",
+    view: 16.0,
+    body: r#"<rect x="2" y="4.5" width="8.5" height="7" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.5 7L13.75 5.25V10.75L10.5 9" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};

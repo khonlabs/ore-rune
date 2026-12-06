@@ -61,3 +61,17 @@ fn an_event_key_names_its_calendar_its_id_and_its_instance() {
     id.instance = Some(InstanceStart::At(at("2026-12-09T09:00:00Z")));
     assert_eq!(event_key(&id), "event-3-standup-20261209T090000Z");
 }
+
+#[test]
+fn a_list_says_how_an_event_across_days_stands_on_each_of_them() {
+    let across = EventTime::timed(at("2026-12-11T22:00:00Z"), at("2026-12-13T01:00:00Z"), None);
+    let utc = &TimeZone::UTC;
+    assert_eq!(on_day(&across, date(2026, 12, 11), utc), "From 22:00");
+    assert_eq!(on_day(&across, date(2026, 12, 12), utc), "All day");
+    assert_eq!(on_day(&across, date(2026, 12, 13), utc), "Until 01:00");
+
+    let within = EventTime::timed(at("2026-12-09T09:00:00Z"), at("2026-12-09T10:30:00Z"), None);
+    assert_eq!(on_day(&within, date(2026, 12, 9), utc), "09:00 – 10:30");
+    let days = EventTime::AllDay { start: date(2026, 12, 10), end: date(2026, 12, 12) };
+    assert_eq!(on_day(&days, date(2026, 12, 11), utc), "All day");
+}

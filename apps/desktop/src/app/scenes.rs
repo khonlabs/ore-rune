@@ -225,10 +225,23 @@ pub(crate) const SCENES: &[Scene] = &[
             s.outbox = Outbox::Asking(Question::SendAgain(lost));
         }
     }),
-    // The demo account kept in step with its server, its welcome downloaded on opening.
-    // The calendar on this week, the demo account's calendars read.
+    // The calendar on this week, the demo account's calendars read; today alone; this month, and
+    // with today's events listed beside it; this year, and with today listed beside it.
     ("calendar-week", |s: &mut App| scene_calendar(s, CalendarView::Week)),
     ("calendar-day", |s: &mut App| scene_calendar(s, CalendarView::Day)),
+    ("calendar-month", |s: &mut App| scene_calendar(s, CalendarView::Month)),
+    ("calendar-month-day", |s: &mut App| {
+        scene_calendar(s, CalendarView::Month);
+        let browsing = s.calendar.half.browsing_mut();
+        browsing.list_day(browsing.today());
+    }),
+    ("calendar-year", |s: &mut App| scene_calendar(s, CalendarView::Year)),
+    ("calendar-year-day", |s: &mut App| {
+        scene_calendar(s, CalendarView::Year);
+        let browsing = s.calendar.half.browsing_mut();
+        browsing.list_day(browsing.today());
+    }),
+    // The demo account kept in step with its server, its welcome downloaded on opening.
     ("demo-account", |s: &mut App| {
         scene_demo_account(s, None, Here::All);
         scene_demo_reading(s, MailboxRole::Inbox, "Welcome to your demo account");

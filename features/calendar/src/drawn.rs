@@ -1,9 +1,13 @@
 //! A page's events sorted out once, as its views draw them: bars across the days for all-day
-//! events and long ones, each day's timed events, and where the person works each day, which the
-//! day and week views write under the date rather than draw as an event.
+//! events and long ones, each day's timed events, where the person works each day, which the day
+//! and week views write under the date rather than draw as an event, and how much of each day
+//! events take, which the year shades its days by.
+
+use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use ore_calendar::busy::busy_minutes;
 use ore_calendar::event::{Kind, WorkPlace};
 use ore_calendar::layout::{days_of, is_spanning};
 use ore_calendar::occurrence::Occurrence;
@@ -20,14 +24,20 @@ pub(crate) struct Drawn {
     pub timed: Vec<Vec<Occurrence>>,
     /// Where the person works each day, by the day's place on the page.
     pub places: Vec<Option<WorkPlace>>,
+    /// The minutes events take on each day with any taken ([`busy_minutes`]).
+    pub busy: BTreeMap<Date, u32>,
 }
 
 impl Drawn {
     /// `occurrences` sorted out for the page of `days` (in order), read in `zone`. Declined events
     /// stay only while the person shows them.
     pub(crate) fn new(occurrences: &[Occurrence], days: &[Date], zone: &TimeZone, declined: bool) -> Self {
+        let busy = match (days.first(), days.last()) {
+            (Some(&first), Some(&last)) => busy_minutes(occurrences, first, last, zone),
+            _ => BTreeMap::new(),
+        };
         let mut drawn =
-            Self { spanning: Vec::new(), timed: vec![Vec::new(); days.len()], places: vec![None; days.len()] };
+            Self { spanning: Vec::new(), timed: vec![Vec::new(); days.len()], places: vec![None; days.len()], busy };
         for occurrence in occurrences {
             let on = page_days(days, days_of(&occurrence.time, zone));
             match &occurrence.event.kind {
@@ -38,6 +48,19 @@ impl Drawn {
             }
         }
         drawn
+    }
+
+    /// The events on `day`, the day at `place` on the page, in the order a day lists them: all-day
+    /// first, then by start, longer before shorter.
+    pub(crate) fn of_day(&self, place: usize, day: Date, zone: &TimeZone) -> Vec<&Occurrence> {
+        let spanning = self.spanning.iter().filter(|occurrence| {
+            let (first, last) = days_of(&occurrence.time, zone);
+            (first..=last).contains(&day)
+        });
+        let mut events: Vec<&Occurrence> = spanning.chain(self.timed.get(place).into_iter().flatten()).collect();
+        // Stable: of two starting together, the spanning one, the longer, stays first.
+        events.sort_by_key(|occurrence| (!occurrence.time.is_all_day(), occurrence.time.window(zone).start));
+        events
     }
 }
 

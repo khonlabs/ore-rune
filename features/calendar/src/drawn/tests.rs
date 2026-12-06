@@ -92,3 +92,29 @@ fn days_left_off_the_page_take_nothing_with_them() {
     assert_eq!(page_days(&days, (date(2026, 12, 12), date(2026, 12, 13))), 5..5);
     assert_eq!(page_days(&days, (date(2026, 12, 5), date(2026, 12, 8))), 0..2);
 }
+
+#[test]
+fn a_day_lists_its_all_day_events_first_then_the_rest_by_start() {
+    let mut store = store();
+    let events = vec![
+        meeting(TEAM, "Breakfast", "2026-12-10T07:00:00Z", "2026-12-10T08:00:00Z"),
+        meeting(TEAM, "Night shift", "2026-12-09T22:00:00Z", "2026-12-11T06:00:00Z"),
+    ];
+    store.apply_events(ore_calendar::store::EventPage { calendar: TEAM, events, removed: Vec::new(), listing: None });
+    let drawn = drawn(&store, &week(), true);
+    let thursday: Vec<&str> = drawn
+        .of_day(3, date(2026, 12, 10), &TimeZone::UTC)
+        .iter()
+        .map(|occurrence| occurrence.event.title.as_str())
+        .collect();
+    assert_eq!(thursday, ["Offsite", "Night shift", "Breakfast"]);
+    assert!(drawn.of_day(6, date(2026, 12, 13), &TimeZone::UTC).is_empty());
+}
+
+#[test]
+fn each_day_counts_the_minutes_its_events_take() {
+    let drawn = drawn(&store(), &week(), true);
+    assert_eq!(drawn.busy.get(&date(2026, 12, 8)), Some(&15), "the standup");
+    assert_eq!(drawn.busy.get(&date(2026, 12, 10)), Some(&480), "the offsite: a working day");
+    assert_eq!(drawn.busy.get(&date(2026, 12, 9)), None, "declined takes no time");
+}
