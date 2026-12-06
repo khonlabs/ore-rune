@@ -7,8 +7,8 @@
 //! Gmail keeps drafts and sends mail itself, filing what it sends in Sent. A search is Gmail's own
 //! ([`searching`]). Every request carries the account's access token ([`api`]), and those for
 //! many messages go in batches ([`batch`]). Gmail says what changes only through Google's
-//! messaging service, which a desktop app has no way to hear: the app asks again from time to
-//! time instead.
+//! messaging service, which a desktop app has no way to hear: the account's watch asks Gmail how
+//! far its history has come instead, every so often ([`watching`]).
 
 mod api;
 mod batch;
@@ -19,6 +19,7 @@ mod reading;
 mod searching;
 #[cfg(test)]
 pub(crate) mod testing;
+mod watching;
 
 use std::sync::Arc;
 
@@ -33,6 +34,9 @@ use ore_oauth::{AccessTokens, Client};
 use crate::{SendError, Session, Transport};
 use api::Api;
 use labels::{Label, Places};
+use reading::Cursor;
+pub use watching::GmailWatch;
+use watching::Heard;
 
 /// Google's page people sign in on.
 const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -57,33 +61,42 @@ pub fn client(id: String, secret: Option<String>) -> Client {
     }
 }
 
-/// An account kept on Gmail: what its session and transport ask Gmail's API through, carrying
-/// one access token between them.
+/// An account kept on Gmail: what its sessions, transport and watch ask Gmail's API through,
+/// carrying one access token between them, and how far its history has been heard of.
 #[derive(Clone)]
 pub struct GmailAccount {
     api: Api,
+    heard: Heard,
 }
 
 impl GmailAccount {
     /// The account whose requests go through `http` with the access tokens `tokens` hands out.
     pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>) -> Self {
-        Self { api: Api::new(http, tokens) }
+        Self { api: Api::new(http, tokens), heard: Heard::default() }
     }
 
     /// A session with the account. Making one does no work: it asks Gmail with its first call.
     pub fn session(&self) -> GmailSession {
-        GmailSession { api: self.api.clone(), labels: None }
+        GmailSession { api: self.api.clone(), heard: self.heard.clone(), labels: None }
     }
 
     /// What sends the account's mail.
     pub fn transport(&self) -> GmailTransport {
         GmailTransport { api: self.api.clone() }
     }
+
+    /// A watch of the account, which tells of what changed since its sessions last read it.
+    /// Making one does no work: it asks Gmail a while after it starts.
+    pub fn watch(&self) -> GmailWatch {
+        GmailWatch::new(self.api.clone(), self.heard.clone())
+    }
 }
 
 /// A session with a Gmail account.
 pub struct GmailSession {
     api: Api,
+    /// How far the account's history has been heard of, which each read moves on.
+    heard: Heard,
     /// The labels Gmail listed last, read when first needed: which of a message's labels file it,
     /// and every one a message moved is taken out of. Read again with the mailboxes.
     labels: Option<Vec<Label>>,
@@ -126,7 +139,11 @@ impl Session for GmailSession {
     fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
         whole(scope)?;
         let places = self.places()?;
-        reading::sync(&self.api, &places, state)
+        let changes = reading::sync(&self.api, &places, state)?;
+        if let Some(cursor) = changes.cursor.as_ref().and_then(Cursor::of) {
+            self.heard.read_to(cursor.history);
+        }
+        Ok(changes)
     }
 
     fn older(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {

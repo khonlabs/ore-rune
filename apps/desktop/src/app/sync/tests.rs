@@ -1,8 +1,8 @@
 //! Accounts kept up to date with their servers in a window, a demo server standing in for each.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ore_core::request::HOLD;
@@ -10,10 +10,11 @@ use ore_core::sync::State;
 use ore_core::{
     Account, AccountId, Action, Address, ChangeSet, Draft, DraftId, DraftSave, Flags, Header, MailIntent, MailboxId,
     MailboxRole, MessageId, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
-    ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
+    Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
 use ore_feature_sidebar::status_key;
-use ore_keychain::MemoryKeychain;
+use ore_keychain::{Keychain, MemoryKeychain};
+use ore_net::{FetchError, Http, Request, Response};
 use ore_sync::demo::DemoServer;
 use ore_sync::{Session, Transport, Watch};
 use ore_ui::format;
@@ -254,13 +255,46 @@ fn accounts_ore_cant_reach_are_kept_here_alone() {
     assert_eq!(syncs.unreached, BTreeSet::from([fixture::PERSONAL, fixture::WORK]));
 }
 
+/// Google as tests see it: an access token for every refresh token, and its API out of service.
+#[derive(Default)]
+struct Google {
+    /// Every address asked, in order.
+    asked: Mutex<Vec<String>>,
+}
+
+impl Google {
+    const TOKEN: &str = "https://oauth2.googleapis.com/token";
+
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Http for Google {
+    fn send(&self, request: &Request) -> Result<Response, FetchError> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner).push(request.url.clone());
+        let (status, body) = if request.url == Self::TOKEN {
+            (200, r#"{"access_token":"access","expires_in":3600,"token_type":"Bearer"}"#)
+        } else {
+            (503, r#"{"error":{"code":503,"message":"Back soon."}}"#)
+        };
+        Ok(Response { status, content_type: Some("application/json".to_owned()), body: body.as_bytes().to_vec() })
+    }
+}
+
+/// Providers reaching the accounts signed in with what `keychain` keeps, Google through `google`.
+fn reaching(keychain: Arc<dyn Keychain>, google: &Arc<Google>) -> Providers {
+    Providers::reaching(keychain, Some(ore_sync::gmail::client("ore".to_owned(), None)), google.clone())
+}
+
 #[test]
 fn an_icloud_account_with_no_password_kept_waits_for_the_person_to_sign_in_and_reaches_no_server() {
-    let (mut rt, woken) = opened(Providers::reaching(Arc::new(MemoryKeychain::new())));
+    let (mut rt, woken) =
+        opened(Providers::reaching(Arc::new(MemoryKeychain::new()), None, Arc::new(Google::default())));
     settle(&mut rt, &woken);
 
     let syncs = &rt.state.syncs;
-    assert_eq!(syncs.unreached, BTreeSet::from([fixture::WORK]), "Gmail comes later");
+    assert_eq!(syncs.unreached, BTreeSet::from([fixture::WORK]), "a copy that isn't Google's client reaches no Gmail");
     // Its server out of reach would have paused it instead: no password, no connection.
     assert_eq!(syncs.lines[&fixture::PERSONAL].syncing.state(), &State::SignedOut);
     let personal = rt.state.store.account(fixture::PERSONAL).unwrap().clone();
@@ -269,6 +303,38 @@ fn an_icloud_account_with_no_password_kept_waits_for_the_person_to_sign_in_and_r
     let key = status_key(fixture::PERSONAL);
     let mark = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(&key)).map(|mark| mark.help);
     assert_eq!(mark, Some(Some(ServerError::NoCredentials.to_string())));
+}
+
+#[test]
+fn a_gmail_account_with_no_refresh_token_kept_waits_for_the_person_to_sign_in_and_asks_google_nothing() {
+    let google = Arc::new(Google::default());
+    let (mut rt, woken) = opened(reaching(Arc::new(MemoryKeychain::new()), &google));
+    settle(&mut rt, &woken);
+
+    assert!(rt.state.syncs.unreached.is_empty());
+    assert_eq!(rt.state.syncs.lines[&fixture::WORK].syncing.state(), &State::SignedOut);
+    let work = rt.state.store.account(fixture::WORK).unwrap().clone();
+    let transport = rt.state.syncs.transport(&work).map(|_| ());
+    assert_eq!(transport, Err(ServerError::NoCredentials), "nothing is sent until the person signs in");
+    assert!(google.asked().is_empty(), "{:?}", google.asked());
+}
+
+#[test]
+fn a_gmail_accounts_sessions_transport_and_watch_carry_one_access_token() {
+    let google = Arc::new(Google::default());
+    let keychain = Arc::new(MemoryKeychain::new());
+    keychain.write(fixture::WORK, &Secret::new("refresh")).unwrap();
+    let mut providers = reaching(keychain, &google);
+    let work = fixture::demo().account(fixture::WORK).unwrap().clone();
+
+    for _ in 0..2 {
+        let mut session = providers.session(&work).expect("Gmail is reached");
+        assert!(matches!(session.mailboxes(), Err(ServerError::Unavailable(_))));
+    }
+    assert!(providers.transport(&work).is_some());
+    assert!(providers.watch(&work).is_some());
+    let trades = google.asked().into_iter().filter(|url| url == Google::TOKEN).count();
+    assert_eq!(trades, 1, "the token traded for once is carried by every request: {:?}", google.asked());
 }
 
 #[test]

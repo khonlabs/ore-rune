@@ -133,7 +133,8 @@ ore-rune/
 │   │                       Sent), `smtp` (ต่อ SMTP + sign in + แปลคำตอบ), `sign_in` (ลอง `Trial` ก่อนเก็บอะไร),
 │   │                       `Watch` + `Stop` (รอ server บอกเองว่าอะไรเปลี่ยน; `imap::ImapWatch`: IDLE บน Inbox),
 │   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `gmail` (client ของ Ore ที่
-│   │                       Google: endpoint + scope; `GmailAccount` → `GmailSession` + `GmailTransport` ผ่าน Gmail API)
+│   │                       Google: endpoint + scope; `GmailAccount` → `GmailSession` + `GmailTransport` +
+│   │                       `GmailWatch` ผ่าน Gmail API)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
 │                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`)
 └── scripts/arch-check.sh   guardrails
@@ -480,7 +481,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   หลุดระหว่างดูกับรอ; สิ่งที่เปลี่ยนก่อน server ล้มยังบอกก่อน แล้ว `fail_with` จบ watch ด้วยความล้มเหลวนั้น; `silent()` = server
   ที่ไม่บอกอะไร (ไม่มี IDLE): ทุก watch จบ `Unsupported` ทันที
 - **`gmail::GmailSession`** — account บน Gmail ผ่าน Gmail API (`GmailAccount::new(http, tokens)` → `session()` +
-  `transport()` ที่ใช้ access token ชุดเดียวกัน): ทุก request มี bearer token, 401 → `AccessTokens::rejected` แล้วขออีกครั้ง
+  `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน): ทุก request มี bearer token, 401 → `AccessTokens::rejected` แล้วขออีกครั้ง
   (`api`); request หลายฉบับเป็น `multipart/mixed` batch ทีละ 20 จับคู่คำตอบด้วย Content-ID, ฉบับที่ได้ 401 / ถูกจำกัดอัตรา /
   5xx ขอเดี่ยวอีกครั้ง (`batch`); 404 = ไม่มี (ให้ผู้เรียกตีความ), 401 และ 403 `insufficientPermissions` → `SignInRefused`,
   429/403 จำกัดอัตรา → `RateLimited`, 5xx → `Unavailable`, ที่เหลือ → `Refused` ด้วยข้อความของ Google
@@ -506,7 +507,11 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     `has:attachment`, วันที่เป็นวินาทีใน time zone ของผู้ใช้); AllMail ทั้ง account ไม่รวม Spam/Trash, Anywhere รวม, Mailboxes
     ค้นทีละ label (`labelIds`) เป็น part ของตัวเอง; ต่อ part ไม่เกิน limit ฉบับที่ไม่มีที่นี่ (ที่มีแล้วไม่นับ), token บอก label +
     page token ของ Gmail + จำนวนที่ครอบไปในหน้านั้น; ฉบับที่ไม่มีที่นี่ซึ่งเปลี่ยนหลัง history ที่ sync อ่านถึงปล่อยให้ sync
-  - Gmail บอกการเปลี่ยนผ่าน Pub/Sub เท่านั้น (desktop app ฟังไม่ได้): app ถามซ้ำเองเป็นระยะ
+  - `GmailWatch` (`watching`) — Gmail บอกการเปลี่ยนผ่าน Pub/Sub เท่านั้น (desktop app ไม่มี address ให้มันส่งมา) จึงถามเอง:
+    ทุก 45 s อ่าน history id ของ profile (`fields=historyId`, request เล็กเดียว) ถ้าเลยที่ session อ่านถึงหรือที่บอกไปแล้ว
+    → ข่าวของ `SyncScope::Account` ครั้งเดียว (`Heard`: `AtomicU64` ที่ session กับ watch ของ account เดียวกันใช้ร่วม,
+    session ขยับเมื่อ `sync` ได้ cursor ใหม่); รอด้วย `recv_timeout` บน channel ที่ hang-up ของ `Stop` ส่งเข้า จึงหยุดทันที;
+    ถามไม่ได้ → `Failed` (เริ่มใหม่หลัง full pass ถัดไปเหมือน IMAP)
   - `testing::Gmail` (test เท่านั้น) — Gmail ใน memory หลัง `Http`: label, เมล (source, label, thread, เวลา), history, draft,
     batch, คำค้น (`finding`), token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `relabel`, `delete`, `forget_history`), `fail_with`,
     `cut_off`
@@ -514,8 +519,11 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่
   ต่อจนเมลแรก (`None` = ยังส่งจาก account แบบนั้นไม่ได้); `Providers` ตาม `Account::provider`: demo → `DemoServer` ใน memory
   (อันเดียวกันตั้งแต่ครั้งแรกที่ขอ), iCloud/IMAP → `ImapSession` + `ImapTransport` (`SmtpServer` + `ImapServer`) ที่ sign in ด้วย
-  `Credentials` ของ account จาก keychain ตัวเดียวกับ `Keys` (`Providers::reaching`, จาก `Outside::own`), Gmail/Microsoft →
-  `None`; `Outside::memory` (demo, scene, test) ไปถึงแค่ demo (`Providers::default()`); ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
+  `Credentials` ของ account จาก keychain ตัวเดียวกับ `Keys` (`Providers::reaching(keychain, google, http)`, จาก
+  `Outside::own`), Gmail → `GmailAccount` ต่อ account (อันเดียวกันตั้งแต่ครั้งแรกที่ขอ: session ของ worker, ของ download,
+  transport และ watch ใช้ `AccessTokens` ชุดเดียว ที่แลกด้วย `RefreshToken` ใน keychain และนาฬิกา `format::now`) เมื่อ copy นี้
+  เป็น client ของ Google (ไม่มี client → `None`), Microsoft → `None`; `Outside::memory` (demo, scene, test) ไปถึงแค่ demo
+  (`Providers::default()`); ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
   `Syncing` + worker ของมันเอง บน `rune::task::serve`, account ที่ถูกลบปล่อย channel → worker จบหลัง job ที่ทำอยู่) แล้วรับ `Done`
   เข้า `finished` ส่ง job ถัดไป และ `wake` ตามนาฬิกา; ปลุกหน้าต่างครั้งเดียวที่ `next_wake` ที่เร็วสุด
   - Get Mail (⇧⌘N, เมนู Mailbox) → `Refresh` ทุก account; เครื่องตื่นจาก sleep (`on_power`) → `Reconnect`
@@ -552,7 +560,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     (เมลที่มาถึงยังถูกบอกเมื่อ pass จบแบบไหนก็ได้: ดู เมลใหม่)
   - worker ที่หยุดเอง → เมลที่ reader รออยู่ขึ้น Failed ("Ore stopped downloading …"), ขอครั้งหน้าเริ่ม worker ใหม่
 - **watch (`app/sync/watching`)** — `Servers::watch(account)` ให้ watch ที่ยังไม่ต่อจนเริ่ม (demo → `DemoWatch`, iCloud/IMAP →
-  `ImapWatch` ด้วย `Credentials` เดียวกัน, ที่ Ore ยัง watch ไม่ได้ → `None`); `Watcher` ต่อ account ข้าง worker:
+  `ImapWatch` ด้วย `Credentials` เดียวกัน, Gmail → `GmailWatch` ของ `GmailAccount` เดียวกัน, ที่ Ore ยัง watch ไม่ได้ →
+  `None`); `Watcher` ต่อ account ข้าง worker:
   `Off { after }` | `On(Watching)` | `Never`
   - เริ่มเมื่อ full pass ที่จบหลัง `after` ไปถึง server แล้ว (`State::synced_at() > after`) — ไม่เริ่มคู่กับ pass แรก (รหัสผิดจะได้
     ไม่ถูกปฏิเสธสองครั้ง); รันบน `rune::task::spawn` ("ore-watch"), ทุกข่าว/การจบส่งเข้า channel แล้วปลุกหน้าต่าง (`Teller`:

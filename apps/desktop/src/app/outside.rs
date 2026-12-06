@@ -7,7 +7,7 @@
 //!
 //! The client Ore is at Google is configuration, not code: `ORE_GOOGLE_CLIENT_ID` and, for a client
 //! Google gave a secret, `ORE_GOOGLE_CLIENT_SECRET`, as Ore was built or as it starts, the latter
-//! first. A copy given none doesn't offer Gmail.
+//! first. A copy given none doesn't offer Gmail, and keeps any Gmail account it has here alone.
 
 use std::sync::Arc;
 
@@ -35,18 +35,20 @@ pub(crate) struct Outside {
 }
 
 impl Outside {
-    /// The person's own preferences, their accounts' servers, their system's credential store,
-    /// where Ore keeps what signs its accounts in under its app id, the servers of accounts being
-    /// added, over the network, and the services' pages in the person's browser, logos from
-    /// `web`, and the system's notifications. None is reached before it is needed.
+    /// The person's own preferences, their accounts' servers, Google's API among them, through
+    /// `web`, their system's credential store, where Ore keeps what signs its accounts in under its
+    /// app id, the servers of accounts being added, over the network, and the services' pages in
+    /// the person's browser, logos from `web`, and the system's notifications. None is reached
+    /// before it is needed.
     pub(crate) fn own(web: Arc<Web>, folders: Option<Folders>) -> Self {
         let keychain: Arc<dyn Keychain> = Arc::new(SystemKeychain::new(format!("{APP_ID}.accounts")));
+        let google = google();
         Self {
             prefs: Prefs::open(APP_ID),
-            servers: Box::new(Providers::reaching(keychain.clone())),
+            servers: Box::new(Providers::reaching(keychain.clone(), google.clone(), web.clone())),
             keychain,
             sign_in: Arc::new(Network),
-            on_web: Arc::new(Browser::new(google(), web.clone())),
+            on_web: Arc::new(Browser::new(google, web.clone())),
             logos: Arc::new(WebLogos::new(web.clone())),
             web,
             folders,

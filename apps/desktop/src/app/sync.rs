@@ -16,8 +16,9 @@
 //! out here so that no message is tried while its account waits for the person to sign in again.
 //!
 //! An iCloud or other IMAP account is reached over the network, signed in to with the password kept
-//! for it in the system's credential store ([`Providers`]). A demo account keeps in step with a
-//! server in Ore's memory ([`demo`]).
+//! for it in the system's credential store, and a Gmail account through Google's API, with the
+//! refresh token kept for it there ([`Providers`]). A demo account keeps in step with a server in
+//! Ore's memory ([`demo`]).
 //!
 //! A worker ends once its account is gone. One that stops on its own has met a problem of Ore's:
 //! the person is told, and Get Mail starts another.
@@ -32,10 +33,13 @@ use std::sync::mpsc::{self, Receiver, SendError, Sender, TryRecvError};
 use ore_core::sync::{Event, State, Status};
 use ore_core::{Account, AccountId, Call, DraftSave, MailStore, MessageId, Provider, ServerError, Timestamp, Work};
 use ore_keychain::Keychain;
+use ore_net::Http;
+use ore_oauth::{AccessTokens, Client};
 use ore_sync::demo::DemoServer;
+use ore_sync::gmail::GmailAccount;
 use ore_sync::imap::{ImapServer, ImapSession, ImapTransport, ImapWatch};
 use ore_sync::smtp::SmtpServer;
-use ore_sync::{Credentials, Done, Job, Session, Syncing, Transport, Watch};
+use ore_sync::{Credentials, Done, Job, RefreshToken, Session, Syncing, Transport, Watch};
 use ore_ui::format;
 use rune::{PowerEvent, Tx, WakeKey};
 
@@ -76,23 +80,51 @@ pub(crate) trait Servers {
 }
 
 /// Each account's own server, by its provider: a demo account's in Ore's memory, an iCloud or other
-/// IMAP account's over the network. A run that must leave the person's servers alone (the demo, the
-/// scenes, tests) reaches the demo's alone. Gmail and Microsoft accounts come with sessions and
-/// transports of their own.
+/// IMAP account's over the network, a Gmail account's through Google's API. A run that must leave
+/// the person's servers alone (the demo, the scenes, tests) reaches the demo's alone. Microsoft
+/// accounts come with sessions and transports of their own.
 #[derive(Default)]
 pub(crate) struct Providers {
     /// The server each demo account keeps in step with, from its first session on.
     demo: BTreeMap<AccountId, DemoServer>,
-    /// Where each account on a server over the network keeps its password; none in a run that
-    /// reaches no such server.
+    /// Where each account over the network keeps what signs it in: its password, or its refresh
+    /// token. None in a run that reaches no such account.
     keychain: Option<Arc<dyn Keychain>>,
+    /// Google's API, when this copy of Ore is a client there.
+    google: Option<Google>,
+    /// Each Gmail account, from its first session on: its sessions, transport and watch carry one
+    /// access token between them.
+    gmail: BTreeMap<AccountId, GmailAccount>,
+}
+
+/// Google's API, as Ore reaches it.
+struct Google {
+    /// The client Ore is at Google.
+    client: Client,
+    /// What its requests go through.
+    http: Arc<dyn Http>,
+}
+
+impl Google {
+    /// `account`, a Gmail account, its access tokens traded for the refresh token `keychain` keeps
+    /// for it.
+    fn account(&self, keychain: Arc<dyn Keychain>, account: AccountId) -> GmailAccount {
+        let refresh = RefreshToken::new(keychain, account);
+        let tokens = AccessTokens::new(self.client.clone(), self.http.clone(), refresh, Arc::new(format::now));
+        GmailAccount::new(self.http.clone(), Arc::new(tokens))
+    }
 }
 
 impl Providers {
-    /// Providers that reach every server Ore can, each account's signed in to with the password
-    /// `keychain` keeps for it.
-    pub(crate) fn reaching(keychain: Arc<dyn Keychain>) -> Self {
-        Self { demo: BTreeMap::new(), keychain: Some(keychain) }
+    /// Providers that reach every server Ore can, each account's signed in to with what `keychain`
+    /// keeps for it, Google's API through `http` as the client `google`, when this copy is one.
+    pub(crate) fn reaching(keychain: Arc<dyn Keychain>, google: Option<Client>, http: Arc<dyn Http>) -> Self {
+        Self {
+            demo: BTreeMap::new(),
+            keychain: Some(keychain),
+            google: google.map(|client| Google { client, http }),
+            gmail: BTreeMap::new(),
+        }
     }
 
     /// These providers, `server` being the demo `account`'s.
@@ -102,7 +134,7 @@ impl Providers {
     }
 
     /// Where `account`'s mail is kept and sent through, when Ore reaches it. A demo account's
-    /// server is the same one from the first time it is asked for.
+    /// server, and a Gmail account, is the same one from the first time it is asked for.
     fn reach<'a>(&'a mut self, account: &'a Account) -> Option<Reached<'a>> {
         match &account.provider {
             Provider::Demo => Some(Reached::Demo(self.demo.entry(account.id).or_insert_with(|| demo::server(account)))),
@@ -110,7 +142,14 @@ impl Providers {
                 let keychain = self.keychain.clone()?;
                 Some(Reached::Imap(servers, Credentials::new(keychain, account.id)))
             }
-            Provider::Gmail | Provider::Microsoft => None,
+            Provider::Gmail => {
+                let keychain = self.keychain.clone()?;
+                let google = self.google.as_ref()?;
+                Some(Reached::Gmail(
+                    self.gmail.entry(account.id).or_insert_with(|| google.account(keychain, account.id)),
+                ))
+            }
+            Provider::Microsoft => None,
         }
     }
 }
@@ -122,6 +161,8 @@ enum Reached<'a> {
     /// An IMAP account's, over the network: its mail kept on one server and sent through another,
     /// each signed in to with the password its credentials keep.
     Imap(&'a ore_core::Servers, Credentials),
+    /// A Gmail account, through Google's API.
+    Gmail(&'a GmailAccount),
 }
 
 impl Servers for Providers {
@@ -131,6 +172,7 @@ impl Servers for Providers {
             Reached::Imap(servers, credentials) => {
                 Box::new(ImapSession::new(ImapServer::new(servers.imap.clone(), credentials)))
             }
+            Reached::Gmail(account) => Box::new(account.session()),
         };
         Some(session)
     }
@@ -142,6 +184,7 @@ impl Servers for Providers {
                 let submission = SmtpServer::new(servers.smtp.clone(), credentials.clone());
                 Box::new(ImapTransport::new(submission, ImapServer::new(servers.imap.clone(), credentials)))
             }
+            Reached::Gmail(account) => Box::new(account.transport()),
         };
         Some(transport)
     }
@@ -152,6 +195,7 @@ impl Servers for Providers {
             Reached::Imap(servers, credentials) => {
                 Box::new(ImapWatch::new(ImapServer::new(servers.imap.clone(), credentials)))
             }
+            Reached::Gmail(account) => Box::new(account.watch()),
         };
         Some(watch)
     }

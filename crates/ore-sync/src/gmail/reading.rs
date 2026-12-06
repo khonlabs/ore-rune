@@ -145,15 +145,20 @@ fn first_read(
     known: &HashSet<RemoteRef>,
     changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
+    let cursor = Cursor { history: history_now(api)?, back: None, first_left: FIRST_READ };
+    read_on_first(api, places, known, cursor, changes)
+}
+
+/// The number of the newest change in the account's history.
+pub(super) fn history_now(api: &Api) -> Result<u64, ServerError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Profile {
         history_id: String,
     }
-    let profile: Profile =
-        api.get("/profile")?.ok_or_else(|| ServerError::Garbled("Gmail has no profile.".to_owned()))?;
-    let cursor = Cursor { history: number(&profile.history_id)?, back: None, first_left: FIRST_READ };
-    read_on_first(api, places, known, cursor, changes)
+    let path = format!("/profile{}", query(&[("fields", "historyId")]));
+    let profile: Profile = api.get(&path)?.ok_or_else(|| ServerError::Garbled("Gmail has no profile.".to_owned()))?;
+    number(&profile.history_id)
 }
 
 /// The first read's next batch, back from where `cursor` left it.

@@ -172,7 +172,11 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     คำตอบไม่มาหลังส่ง = อาจส่งไปแล้ว (`FetchError::Unanswered` แยกจาก connection ที่ต่อไม่ติด); ค้นด้วยคำค้นของ Gmail
     (`{a b}` = อันใดก็ได้, `filename:`, `has:attachment`, วันที่เป็นวินาที) ทั้ง account หรือทีละ label, เมลใหม่ที่ไม่มีที่นี่
     ปล่อยให้ sync
-  - [ ] app ไปถึง account Gmail (`Providers`), ถาม Gmail ซ้ำเป็นระยะแทน push (Gmail บอกผ่าน Pub/Sub เท่านั้น), send-as aliases
+  - [x] app ไปถึง account Gmail (`Providers`: access token ชุดเดียวต่อ account จาก refresh token ใน keychain; copy ที่ไม่ได้
+    เป็น client ของ Google เก็บ account Gmail ไว้ที่นี่อย่างเดียว); Gmail บอกการเปลี่ยนผ่าน Pub/Sub เท่านั้น จึงถาม history id
+    ของ profile ทุก 45 s (request เล็กเดียว) และอ่านทั้ง account เมื่อมันเลยที่อ่านถึง — เหมือนเดิม; refresh token ที่ Google
+    ไม่รับแล้ว → Sign In Required
+  - [ ] send-as aliases
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)
 - [x] Load Older: อ่านครั้งแรกได้แค่เมลใหม่สุด (IMAP 200, demo 12) ที่เก่ากว่ามาทีละ batch (IMAP 50) เมื่อ list เลื่อนใกล้ท้าย
   (ล่วงหน้า 25 แถว) หรือ list ว่าง; แถวท้ายแสดง spinner ระหว่างอ่าน, ล้ม → เหตุผล + Try Again (จบการหยุดพักก่อนแบบ Get Mail),

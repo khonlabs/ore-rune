@@ -276,7 +276,7 @@ fn headers_are_read_in_batches() {
     let mut held = Held::default();
     held.sync(&api(&gmail));
     let urls: Vec<String> = gmail.asked().iter().map(|request| request.url.clone()).collect();
-    assert!(urls[0].ends_with("/profile"));
+    assert!(urls[0].ends_with("/profile?fields=historyId"));
     assert!(urls[1].contains("/messages?includeSpamTrash=true&maxResults=100"));
     // 45 headers, at most 20 a batch.
     assert_eq!(urls[2..].iter().filter(|url| url.ends_with("/batch/gmail/v1")).count(), 3);
