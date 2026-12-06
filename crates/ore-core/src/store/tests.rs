@@ -2,6 +2,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::*;
+use crate::fixture::DAY0;
 use crate::search::BodyTexts;
 use crate::{Action, Address, Flags, MailIntent, Organization, Provider, SearchQuery};
 
@@ -87,7 +88,7 @@ fn mailbox(id: MailboxId) -> Scope {
 }
 
 fn apply(store: &mut MailStore, action: Action, messages: &[MessageId]) -> Undo {
-    store.apply(&MailIntent::new(action, messages.iter().copied())).unwrap()
+    store.apply(&MailIntent::new(action, messages.iter().copied()), DAY0).unwrap()
 }
 
 // Accounts and mailboxes.
@@ -198,7 +199,7 @@ fn unified_scopes_merge_every_account() {
     let b = add(&mut store, LABELS, &[L_INBOX, DESIGN], 300);
     let c = add(&mut store, FOLDERS, &[INBOX], 200);
     let sent = add(&mut store, LABELS, &[L_SENT], 50);
-    store.apply(&MailIntent::one(Action::MarkRead(true), c)).unwrap();
+    store.apply(&MailIntent::one(Action::MarkRead(true), c), DAY0).unwrap();
     assert_eq!(shown(&store, Scope::AllInboxes), [b, c, a]);
     assert_eq!(store.unread_count(Scope::AllInboxes), 2);
     assert_eq!(shown(&store, Scope::AllSent), [sent]);
@@ -251,7 +252,7 @@ fn folders_have_no_labels() {
     let mut store = store();
     let m = add(&mut store, FOLDERS, &[INBOX], 100);
     let labels = Action::Labels { add: vec![PROJECTS], remove: Vec::new() };
-    assert_eq!(store.apply(&MailIntent::one(labels, m)), Err(StoreError::NoLabels(FOLDERS)));
+    assert_eq!(store.apply(&MailIntent::one(labels, m), DAY0), Err(StoreError::NoLabels(FOLDERS)));
 }
 
 // Intents on labels.
@@ -313,7 +314,7 @@ fn nothing_is_filed_where_it_cannot_be() {
     ];
     let revision = store.revision();
     for (action, error) in cases {
-        assert_eq!(store.apply(&MailIntent::one(action, m)), Err(error));
+        assert_eq!(store.apply(&MailIntent::one(action, m), DAY0), Err(error));
     }
     assert_eq!(store.revision(), revision);
     assert_eq!(store.message(m).unwrap().mailboxes, [L_INBOX]);
@@ -325,7 +326,7 @@ fn a_batch_that_fails_for_one_message_changes_none() {
     let m = add(&mut store, FOLDERS, &[INBOX], 100);
     let revision = store.revision();
     let intent = MailIntent::new(Action::Archive, [m, MessageId(99)]);
-    assert_eq!(store.apply(&intent), Err(StoreError::UnknownMessage(MessageId(99))));
+    assert_eq!(store.apply(&intent, DAY0), Err(StoreError::UnknownMessage(MessageId(99))));
     assert_eq!(store.revision(), revision);
     assert_eq!(store.message(m).unwrap().mailboxes, [INBOX]);
 }
@@ -344,7 +345,7 @@ fn an_account_without_the_mailbox_asked_for_refuses() {
         (Action::MarkJunk, MailboxRole::Junk),
     ] {
         assert_eq!(
-            store.apply(&MailIntent::one(action, m)),
+            store.apply(&MailIntent::one(action, m), DAY0),
             Err(StoreError::NoMailboxWithRole { account: bare, role })
         );
     }
@@ -369,14 +370,14 @@ fn undo_takes_back_only_its_own_change() {
     let archived = apply(&mut store, Action::Archive, &[m]);
     assert_eq!(archived.messages().collect::<Vec<_>>(), [m]);
     apply(&mut store, Action::Flag(true), &[m]);
-    store.undo(&archived);
+    store.undo(&archived, DAY0);
     let message = store.message(m).unwrap();
     assert_eq!(message.mailboxes, [INBOX]);
     assert!(message.is_flagged(), "a flag set since survives");
 
     let read = apply(&mut store, Action::MarkRead(true), &[m]);
     apply(&mut store, Action::Flag(false), &[m]);
-    store.undo(&read);
+    store.undo(&read, DAY0);
     assert_eq!(store.message(m).unwrap().flags, Flags::empty());
 }
 
@@ -386,7 +387,7 @@ fn undo_leaves_a_message_moved_again_where_it_is() {
     let m = add(&mut store, FOLDERS, &[INBOX], 100);
     let archived = apply(&mut store, Action::Archive, &[m]);
     apply(&mut store, Action::Move { to: PROJECTS, from: None }, &[m]);
-    store.undo(&archived);
+    store.undo(&archived, DAY0);
     assert_eq!(store.message(m).unwrap().mailboxes, [PROJECTS]);
 }
 
@@ -397,7 +398,7 @@ fn undo_of_a_batch_restores_each_message() {
     let b = add(&mut store, LABELS, &[L_INBOX, DESIGN], 200);
     let trashed = apply(&mut store, Action::Trash, &[a, b]);
     assert_eq!(store.unread_count(Scope::AllInboxes), 0);
-    store.undo(&trashed);
+    store.undo(&trashed, DAY0);
     assert_eq!(shown(&store, Scope::AllInboxes), [b, a]);
     assert_eq!(store.unread_count(Scope::AllInboxes), 2);
     assert_eq!(shown(&store, mailbox(DESIGN)), [b]);
@@ -557,8 +558,8 @@ fn the_text_revision_moves_only_when_what_search_reads_in_bodies_changes() {
     assert!(text(&store) > before, "a message came");
 
     let before = text(&store);
-    store.apply(&MailIntent::one(Action::MarkRead(true), m)).unwrap();
-    store.apply(&MailIntent::one(Action::Archive, m)).unwrap();
+    store.apply(&MailIntent::one(Action::MarkRead(true), m), DAY0).unwrap();
+    store.apply(&MailIntent::one(Action::Archive, m), DAY0).unwrap();
     assert_eq!(text(&store), before, "read and filed, its text is as it was");
     assert!(store.revision() > before);
 
@@ -658,5 +659,8 @@ pub(super) fn saved(changes: &Changes) -> Saved {
             .progress()
             .map(|(account, scope, progress)| (account, scope.clone(), progress.clone()))
             .collect(),
+        requests: changes.messages().filter_map(|m| Some((m.id, changes.request(m.id)?.clone()))).collect(),
+        waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
+        doomed: changes.doomed().map(|(account, reference, stage)| (account, reference.clone(), *stage)).collect(),
     }
 }

@@ -131,7 +131,7 @@ fn flagged_counts_the_mail_flagged_and_all_inboxes_the_mail_unread() {
         .iter()
         .copied()
         .find(|&id| store.message(id).is_some_and(|message| !message.is_flagged()));
-    store.apply(&MailIntent::new(Action::Flag(true), unflagged)).unwrap();
+    store.apply(&MailIntent::new(Action::Flag(true), unflagged), fixture::DAY0).unwrap();
     rt.update(|host, _| host.store = store);
     settle(&mut rt);
     assert_eq!(said(&rt, "scope-flagged"), Some((flagged + 1).to_string()));

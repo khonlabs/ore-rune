@@ -49,7 +49,7 @@ fn the_open_message_shows_in_full_and_read_ones_before_it_as_a_line() {
 fn an_unread_message_starts_open_until_it_is_closed() {
     let (mut rt, open, [first, _]) = design();
     rt.update(|host, _| {
-        host.store.apply(&MailIntent::one(Action::MarkRead(false), first)).unwrap();
+        host.store.apply(&MailIntent::one(Action::MarkRead(false), first), fixture::DAY0).unwrap();
     });
     settle(&mut rt);
     assert_eq!(shown(&rt.state), [first, open]);
@@ -166,7 +166,7 @@ fn each_message_opens_at_the_top_of_its_page() {
 fn a_message_gone_from_the_store_while_open_says_so() {
     let (mut rt, open, _) = design();
     rt.update(|host, _| {
-        host.store.apply(&MailIntent::one(Action::DeleteForever, open)).unwrap();
+        host.store.apply(&MailIntent::one(Action::DeleteForever, open), fixture::DAY0).unwrap();
     });
     settle(&mut rt);
     let shown = texts(&rt);
@@ -180,7 +180,7 @@ fn the_subject_carries_the_open_messages_flag() {
     let (mut rt, open, _) = design();
     assert!(rt.find("reader-flagged").is_none());
     rt.update(|host, _| {
-        host.store.apply(&MailIntent::one(Action::Flag(true), open)).unwrap();
+        host.store.apply(&MailIntent::one(Action::Flag(true), open), fixture::DAY0).unwrap();
     });
     settle(&mut rt);
     assert!(rt.find("reader-flagged").is_some());

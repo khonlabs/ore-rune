@@ -6,7 +6,8 @@
 //! with its message or its part. A draft is written with the message it is filed as, and goes
 //! when that is no draft any more; a server's copy of a message likewise, when the message is
 //! known here alone. How far a scope was read is written with the messages that read brought,
-//! in the same transaction. The outbox is written as [`outbox`](crate::outbox) says.
+//! in the same transaction. The outbox is written as [`outbox`](crate::outbox) says, and what
+//! each server is yet to be asked as [`requests`](crate::requests) does.
 
 use ore_core::{
     AccountId, AccountRecord, Address, Body, Changes, Draft, Message, MessageId, Progress, ServerCopy, SyncScope,
@@ -14,7 +15,7 @@ use ore_core::{
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::codec::{Field, Tagged, key, list, micros, scope};
-use crate::{Error, outbox, search};
+use crate::{Error, outbox, requests, search};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for record in changes.accounts() {
@@ -39,6 +40,7 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
         body(tx, id, record)?;
     }
     outbox::save(tx, changes)?;
+    requests::save(tx, changes)?;
     for (account, read, progress) in changes.progress() {
         self::progress(tx, account, read, progress)?;
     }

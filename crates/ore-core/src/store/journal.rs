@@ -6,8 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use jiff::Timestamp;
+
 use crate::{
-    Account, AccountId, Body, Draft, Mailbox, Message, MessageId, OutboxId, Progress, Queued, ServerCopy, SyncScope,
+    Account, AccountId, Body, Draft, Mailbox, Message, MessageId, OutboxId, Progress, Queued, RemoteRef, Request,
+    ServerCopy, Stage, SyncScope,
 };
 
 /// Which records changed since the changes were last taken, and the bodies and files that came
@@ -21,10 +24,15 @@ pub(super) struct Journal {
     pub files: BTreeMap<FileKey, Arc<[u8]>>,
     /// The scopes whose progress changed: read further, or forgotten.
     pub progress: BTreeSet<ScopeKey>,
+    /// The messages to delete for good whose deleting moved on, or is over.
+    pub doomed: BTreeSet<DoomKey>,
 }
 
 /// One scope of one account's server.
 pub(super) type ScopeKey = (AccountId, SyncScope);
+
+/// A message deleted for good here: its account, and its name on the server.
+pub(super) type DoomKey = (AccountId, RemoteRef);
 
 /// One of a message's files: the message, and the file's part in it.
 pub(super) type FileKey = (MessageId, String);
@@ -47,14 +55,19 @@ pub(super) struct MessageRecord {
     pub draft: Option<Draft>,
     /// Its copy on its server, when it is synced.
     pub server: Option<ServerCopy>,
+    /// The change its server is being asked to make, when there is one.
+    pub request: Option<Request>,
+    /// When it was last changed here beyond what its server has been asked, when it was.
+    pub waiting: Option<Timestamp>,
 }
 
 /// The store's changes, each record as it last stood: an account with its mailboxes or an account
-/// gone, a message with the draft it is filed for and its copy on its server, a message gone for
-/// good, a message in the outbox or gone from it, a body or a file that came, how far a scope of a
-/// server has been read or that it is read no more. An account gone has each of its messages,
-/// outbox messages and scopes gone among them too. Applying them in any order leaves a copy as the
-/// store is, but for one rule: a record's account comes before it.
+/// gone, a message with the draft it is filed for, its copy on its server and what the server is
+/// yet to be asked of it, a message gone for good, a message in the outbox or gone from it, a body
+/// or a file that came, how far a scope of a server has been read or that it is read no more, a
+/// message to delete for good from a server or one deleted. An account gone has each of its
+/// messages, outbox messages, scopes and messages to delete gone among them too. Applying them in
+/// any order leaves a copy as the store is, but for one rule: a record's account comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     accounts: BTreeMap<AccountId, Option<AccountRecord>>,
@@ -63,6 +76,7 @@ pub struct Changes {
     bodies: BTreeMap<MessageId, Body>,
     files: BTreeMap<FileKey, Arc<[u8]>>,
     progress: BTreeMap<ScopeKey, Option<Progress>>,
+    doomed: BTreeMap<DoomKey, Option<Stage>>,
 }
 
 impl Changes {
@@ -73,6 +87,7 @@ impl Changes {
             && self.bodies.is_empty()
             && self.files.is_empty()
             && self.progress.is_empty()
+            && self.doomed.is_empty()
     }
 
     /// Accounts added, edited or moved, as they now are.
@@ -100,6 +115,18 @@ impl Changes {
     /// without one is known here alone.
     pub fn server_copy(&self, message: MessageId) -> Option<&ServerCopy> {
         self.record(message)?.server.as_ref()
+    }
+
+    /// The change `message`'s server is being asked to make, when it is among them and there is
+    /// one.
+    pub fn request(&self, message: MessageId) -> Option<&Request> {
+        self.record(message)?.request.as_ref()
+    }
+
+    /// When `message` was last changed here beyond what its server has been asked, when it is
+    /// among them and was.
+    pub fn waiting(&self, message: MessageId) -> Option<Timestamp> {
+        self.record(message)?.waiting
     }
 
     /// Messages gone for good, with their bodies.
@@ -149,6 +176,18 @@ impl Changes {
         self.progress.iter().filter(|(_, progress)| progress.is_none()).map(|((account, scope), _)| (*account, scope))
     }
 
+    /// Messages to delete for good from their servers, by their names there, each with where its
+    /// deleting stands.
+    pub fn doomed(&self) -> impl Iterator<Item = (AccountId, &RemoteRef, &Stage)> {
+        self.doomed.iter().filter_map(|((account, reference), stage)| Some((*account, reference, stage.as_ref()?)))
+    }
+
+    /// Messages no longer to delete: their servers deleted them or refused to, or their account
+    /// is gone.
+    pub fn undoomed(&self) -> impl Iterator<Item = (AccountId, &RemoteRef)> {
+        self.doomed.iter().filter(|(_, stage)| stage.is_none()).map(|((account, reference), _)| (*account, reference))
+    }
+
     /// These changes followed by `later`: where both have a record, `later`'s stands, and a
     /// message gone for good takes its body and files with it. What a copy that missed some
     /// changes (a write that failed) needs to catch up.
@@ -165,6 +204,7 @@ impl Changes {
         self.bodies.extend(later.bodies);
         self.files.extend(later.files);
         self.progress.extend(later.progress);
+        self.doomed.extend(later.doomed);
     }
 
     fn record(&self, message: MessageId) -> Option<&MessageRecord> {
@@ -193,6 +233,10 @@ impl Changes {
 
     pub(super) fn record_progress(&mut self, scope: ScopeKey, progress: Option<Progress>) {
         self.progress.insert(scope, progress);
+    }
+
+    pub(super) fn record_doom(&mut self, doom: DoomKey, stage: Option<Stage>) {
+        self.doomed.insert(doom, stage);
     }
 }
 

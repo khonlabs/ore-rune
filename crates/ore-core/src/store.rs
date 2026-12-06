@@ -3,10 +3,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
+use jiff::Timestamp;
+
 use crate::{
     Account, AccountId, Attachment, Body, Discarded, Draft, Mailbox, MailboxId, MailboxRole, Message, MessageId,
-    NewMessage, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef, Scope, ServerCopy, SyncScope, ThreadId,
-    Unsendable,
+    NewMessage, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef, Request, Scope, ServerCopy, Stage, SyncScope,
+    ThreadId, Unsendable,
 };
 
 mod accounts;
@@ -16,6 +18,7 @@ mod index;
 mod journal;
 mod listing;
 mod outbox;
+mod requests;
 mod search;
 mod servers;
 mod sync;
@@ -123,7 +126,8 @@ impl std::error::Error for StoreError {}
 /// The local copy of every account, mailbox and message: the only place the UI reads mail from,
 /// and the only thing that changes it. Bodies are kept apart, by whatever saves the store: the
 /// store passes each on as it comes ([`MailStore::take_changes`]). What each account's server
-/// holds reaches it as change sets ([`MailStore::apply_changes`]).
+/// holds reaches it as change sets ([`MailStore::apply_changes`]), and what changes here reaches
+/// the server as requests ([`MailStore::claim`]).
 ///
 /// Every mailbox keeps its messages newest first, so a list asks for a slice and finds a row by
 /// id in O(1), however long the mailbox. [`MailStore::revision`] moves on every change, so a view
@@ -166,6 +170,13 @@ pub struct Saved {
     pub servers: Vec<(MessageId, ServerCopy)>,
     /// How far each account's server has been read, scope by scope.
     pub progress: Vec<(AccountId, SyncScope, Progress)>,
+    /// The change each synced message's server was being asked to make.
+    pub requests: Vec<(MessageId, Request)>,
+    /// When each synced message was last changed here beyond what its server had been asked.
+    pub waiting: Vec<(MessageId, Timestamp)>,
+    /// The messages deleted for good here that their servers were yet to delete, by their names
+    /// there.
+    pub doomed: Vec<(AccountId, RemoteRef, Stage)>,
 }
 
 impl MailStore {
@@ -175,8 +186,9 @@ impl MailStore {
 
     /// A store holding what was `saved`, its conversations and lists worked out again as each
     /// message first came, in the order they came. A message that was on its way out may have
-    /// arrived, and waits for the person ([`Phase::reopened`](crate::Phase::reopened)). Having come
-    /// from where it was saved, none of it is a change to save.
+    /// arrived, and waits for the person ([`Phase::reopened`](crate::Phase::reopened)); what a
+    /// server was being asked is asked again ([`Stage::reopened`]). Having come from where it was
+    /// saved, none of it is a change to save.
     pub fn restore(saved: Saved) -> Result<Self, StoreError> {
         let mut store = Self::new();
         for (account, mailboxes) in saved.accounts {
@@ -204,6 +216,15 @@ impl MailStore {
         }
         for (account, scope, progress) in saved.progress {
             store.restore_progress(account, scope, progress)?;
+        }
+        for (id, request) in saved.requests {
+            store.restore_request(id, request)?;
+        }
+        for (id, since) in saved.waiting {
+            store.restore_waiting(id, since)?;
+        }
+        for (account, reference, stage) in saved.doomed {
+            store.restore_doom(account, reference, stage)?;
         }
         store.journal = Journal::default();
         Ok(store)
@@ -238,6 +259,8 @@ impl MailStore {
                 message: message.clone(),
                 draft: self.drafts.get(&id).cloned(),
                 server: self.servers.copy(id).cloned(),
+                request: self.servers.requests.get(&id).cloned(),
+                waiting: self.servers.waiting.get(&id).copied(),
             });
             changes.record_message(id, record);
         }
@@ -257,6 +280,10 @@ impl MailStore {
         for key in journal.progress {
             let progress = self.servers.progress(key.0, &key.1).cloned();
             changes.record_progress(key, progress);
+        }
+        for key in journal.doomed {
+            let stage = self.servers.doomed.get(&key).copied();
+            changes.record_doom(key, stage);
         }
         changes
     }
@@ -359,7 +386,7 @@ impl MailStore {
     }
 
     /// A number that moves on every change to what the store shows: equal revisions mean equal
-    /// contents. What only its servers' copies hold changes no revision.
+    /// contents. What only its servers' copies, and what they are asked, hold changes no revision.
     pub fn revision(&self) -> u64 {
         self.revision
     }

@@ -136,7 +136,7 @@ fn rows_follow_the_scope_and_the_store() {
     assert_eq!(*inboxes, host.store.messages_in(Scope::AllInboxes).into_owned());
     assert!(Rc::ptr_eq(&inboxes, &rows(&host)), "unchanged, the rows are reused");
 
-    host.store.apply(&MailIntent::one(Action::Archive, inboxes[0])).unwrap();
+    host.store.apply(&MailIntent::one(Action::Archive, inboxes[0]), fixture::DAY0).unwrap();
     assert_eq!(rows(&host).len(), inboxes.len() - 1);
     host.scope = Scope::Flagged;
     assert_eq!(*rows(&host), host.store.messages_in(Scope::Flagged).into_owned());
@@ -227,7 +227,7 @@ fn new_mail_is_searched_once_its_text_is_in() {
 
     // Read and flagged, no message's text changes: nothing is found again.
     let first = rows(&host)[0];
-    host.store.apply(&MailIntent::one(Action::MarkRead(false), first)).unwrap();
+    host.store.apply(&MailIntent::one(Action::MarkRead(false), first), fixture::DAY0).unwrap();
     refresh(&mut host);
     assert!(host.finds.is_empty());
 

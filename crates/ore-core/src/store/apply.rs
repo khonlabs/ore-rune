@@ -1,24 +1,14 @@
 //! Intents become placements: for each message, the mailboxes and flags the action leaves it with
 //! in its own account. Every placement is worked out before any is made, so an intent that fails
-//! for one message changes none.
+//! for one message changes none. A synced message's server is asked to make the same change once
+//! the hold is over ([`request`](crate::request)).
+
+use jiff::Timestamp;
 
 use crate::{
     Account, Action, Flags, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId, Organization,
-    StoreError,
+    Placement, StoreError,
 };
-
-/// Where a message is filed and how it is flagged.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Placement {
-    mailboxes: Vec<MailboxId>,
-    flags: Flags,
-}
-
-impl Placement {
-    fn of(message: &Message) -> Self {
-        Self { mailboxes: message.mailboxes.clone(), flags: message.flags }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Change {
@@ -48,10 +38,11 @@ impl Undo {
 }
 
 impl MailStore {
-    /// Carries out `intent` on every message it names. Asking for what is already true (reading a
-    /// read message, archiving an archived one) changes nothing and succeeds. Returns what it
-    /// takes to undo it; empty for [`Action::DeleteForever`], which can't be undone.
-    pub fn apply(&mut self, intent: &MailIntent) -> Result<Undo, StoreError> {
+    /// Carries out `intent` on every message it names, at `now`. Asking for what is already true
+    /// (reading a read message, archiving an archived one) changes nothing and succeeds. Returns
+    /// what it takes to undo it; empty for [`Action::DeleteForever`], which can't be undone, and
+    /// whose servers are asked at once.
+    pub fn apply(&mut self, intent: &MailIntent, now: Timestamp) -> Result<Undo, StoreError> {
         let mut changes = Vec::new();
         for &id in &intent.messages {
             let message = self.message(id).ok_or(StoreError::UnknownMessage(id))?;
@@ -67,19 +58,21 @@ impl MailStore {
         }
         if intent.action == Action::DeleteForever {
             for &id in &intent.messages {
+                self.doom(id, now);
                 self.remove(id);
             }
             return Ok(Undo::default());
         }
         for change in &changes {
-            self.place(change.message, &change.after);
+            self.place(change.message, &change.after, now);
         }
         Ok(Undo { changes })
     }
 
-    /// Takes back what an applied intent did, wherever it still holds: a message moved again
-    /// since stays where it is now, and one deleted since stays gone.
-    pub fn undo(&mut self, undo: &Undo) {
+    /// Takes back what an applied intent did, wherever it still holds, at `now`: a message moved
+    /// again since stays where it is now, and one deleted since stays gone. Taken back before its
+    /// server was asked, a change never reaches it; after, the server is asked to change it back.
+    pub fn undo(&mut self, undo: &Undo, now: Timestamp) {
         for change in &undo.changes {
             let Some(message) = self.message(change.message) else { continue };
             let mut placement = Placement::of(message);
@@ -93,17 +86,19 @@ impl MailStore {
                 }
             }
             if placement != Placement::of(message) {
-                self.place(change.message, &placement);
+                self.place(change.message, &placement, now);
             }
         }
     }
 
-    fn place(&mut self, id: MessageId, placement: &Placement) {
+    /// Shows message `id` filed and flagged as `placement` says, changed so at `now`.
+    fn place(&mut self, id: MessageId, placement: &Placement, now: Timestamp) {
         let Some(message) = self.message(id) else { return };
         let mut message = message.clone();
         message.mailboxes = placement.mailboxes.clone();
         message.flags = placement.flags;
         self.put(message);
+        self.changed_here(id, now);
     }
 
     fn placement_after(&self, action: &Action, message: &Message, account: &Account) -> Result<Placement, StoreError> {

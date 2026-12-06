@@ -5,7 +5,7 @@ use super::*;
 /// What takes back `action` on the newest message of the demo's personal Inbox.
 fn undo_of(store: &mut MailStore, action: Action) -> Undo {
     let newest = store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX))[0];
-    store.apply(&MailIntent::one(action, newest)).unwrap()
+    store.apply(&MailIntent::one(action, newest), fixture::DAY0).unwrap()
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use ore_core::fixture::DAY0;
 use ore_core::search::{BodyIndex, BodyTexts};
 use ore_core::{
     Account, AccountId, Action, Address, Body, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, NewMessage,
@@ -152,7 +153,7 @@ fn the_preview_is_searched_until_the_body_comes_then_the_body_alone() {
     assert_eq!(database.search_text(MessageId(404)).unwrap(), None);
 
     // Saved again when it is read, the message keeps its body as what search reads.
-    store.apply(&MailIntent::one(Action::MarkRead(true), lunch)).unwrap();
+    store.apply(&MailIntent::one(Action::MarkRead(true), lunch), DAY0).unwrap();
     database.save(&store.take_changes()).unwrap();
     assert!(finds(&database, "dinner", lunch));
     assert!(!finds(&database, "noon", lunch));
@@ -165,7 +166,7 @@ fn a_message_gone_for_good_is_found_no_more() {
     let mut database = Database::in_memory().unwrap();
     database.save(&store.take_changes()).unwrap();
 
-    store.apply(&MailIntent::one(Action::DeleteForever, lunch)).unwrap();
+    store.apply(&MailIntent::one(Action::DeleteForever, lunch), DAY0).unwrap();
     database.save(&store.take_changes()).unwrap();
     assert!(!finds(&database, "noon", lunch));
 }

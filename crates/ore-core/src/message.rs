@@ -21,6 +21,15 @@ impl Flags {
         self.0 & other.0 == other.0
     }
 
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// These flags without `other`'s.
+    pub const fn difference(self, other: Flags) -> Self {
+        Self(self.0 & !other.0)
+    }
+
     pub const fn union(self, other: Flags) -> Self {
         Self(self.0 | other.0)
     }

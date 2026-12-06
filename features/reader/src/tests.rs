@@ -61,7 +61,7 @@ impl ReaderHost for Host {
     }
 
     fn apply(&mut self, intent: MailIntent, _: &mut Tx) {
-        self.store.apply(&intent).unwrap();
+        self.store.apply(&intent, fixture::DAY0).unwrap();
     }
 
     fn reader(&self) -> &Reader {

@@ -17,6 +17,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V4)?),
     |c| Ok(c.execute_batch(V5)?),
     |c| Ok(c.execute_batch(V6)?),
+    |c| Ok(c.execute_batch(V7)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -249,6 +250,49 @@ CREATE TABLE sync_progress (
     cursor TEXT,
     reached_end INTEGER NOT NULL,
     PRIMARY KEY (account, scope)
+) STRICT, WITHOUT ROWID;
+";
+
+/// What each server is yet to be asked: each synced message's change, when each was last changed
+/// beyond it, and the messages deleted for good that their servers are yet to delete.
+const V7: &str = "
+-- The change each synced message's server is being asked to make (ore_core::request).
+CREATE TABLE request (
+    message INTEGER PRIMARY KEY REFERENCES server_copy (message) ON DELETE CASCADE,
+    set_flags INTEGER NOT NULL,
+    clear_flags INTEGER NOT NULL,
+    -- How it files the message: 'to' (into its 'in' mailboxes alone), 'labels' (its 'in' put on,
+    -- its 'out' taken off), or NULL for nowhere new.
+    refile TEXT,
+    -- 'due' from `at` on, or 'asked' at `at`; `tries` asked so far.
+    stage TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    tries INTEGER NOT NULL
+) STRICT;
+
+-- The mailboxes each request files its message in ('in') or out of ('out').
+CREATE TABLE request_mailbox (
+    message INTEGER NOT NULL REFERENCES request (message) ON DELETE CASCADE,
+    mailbox INTEGER NOT NULL REFERENCES mailbox (id) ON DELETE CASCADE,
+    side TEXT NOT NULL,
+    PRIMARY KEY (message, mailbox)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX request_mailbox_mailbox ON request_mailbox (mailbox);
+
+-- When each synced message was last changed here beyond what its server has been asked.
+CREATE TABLE waiting (
+    message INTEGER PRIMARY KEY REFERENCES server_copy (message) ON DELETE CASCADE,
+    since INTEGER NOT NULL
+) STRICT;
+
+-- The messages deleted for good here that their servers are yet to delete, by their names there.
+CREATE TABLE doomed (
+    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    tries INTEGER NOT NULL,
+    PRIMARY KEY (account, name)
 ) STRICT, WITHOUT ROWID;
 ";
 

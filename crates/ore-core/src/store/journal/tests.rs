@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::StoreError;
+use crate::fixture::DAY0;
 use crate::{Address, Flags, MailboxId, MailboxRole, NewMessage, Provider, Timestamp};
 
 fn store() -> crate::MailStore {
@@ -32,7 +33,7 @@ fn later_changes_stand_over_earlier_ones() {
     let mut changes = store.take_changes();
 
     let read = crate::MailIntent::one(crate::Action::MarkRead(true), m);
-    store.apply(&read).unwrap();
+    store.apply(&read, DAY0).unwrap();
     store.set_body(m, Body::text("second")).unwrap();
     changes.merge(store.take_changes());
 
@@ -51,7 +52,7 @@ fn a_message_gone_for_good_takes_its_body_with_it() {
     store.set_body(m, Body::text("bye")).unwrap();
     let mut changes = store.take_changes();
 
-    store.apply(&crate::MailIntent::one(crate::Action::DeleteForever, m)).unwrap();
+    store.apply(&crate::MailIntent::one(crate::Action::DeleteForever, m), DAY0).unwrap();
     changes.merge(store.take_changes());
 
     assert_eq!(changes.messages().count(), 0);
@@ -100,14 +101,14 @@ fn a_message_gone_for_good_takes_its_files_with_it() {
     let m = arrive_with_file(&mut store);
     store.set_file(m, "2", Arc::from(&b"%PDF"[..])).unwrap();
     let mut changes = store.take_changes();
-    store.apply(&crate::MailIntent::one(crate::Action::DeleteForever, m)).unwrap();
+    store.apply(&crate::MailIntent::one(crate::Action::DeleteForever, m), DAY0).unwrap();
     changes.merge(store.take_changes());
     assert_eq!(changes.files().count(), 0);
 
     // Gone before its changes were taken, its file is never passed on.
     let m = arrive_with_file(&mut store);
     store.set_file(m, "2", Arc::from(&b"%PDF"[..])).unwrap();
-    store.apply(&crate::MailIntent::one(crate::Action::DeleteForever, m)).unwrap();
+    store.apply(&crate::MailIntent::one(crate::Action::DeleteForever, m), DAY0).unwrap();
     assert_eq!(store.take_changes().files().count(), 0);
 }
 

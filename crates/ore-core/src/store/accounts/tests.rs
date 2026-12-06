@@ -90,7 +90,7 @@ fn pending_work_counts_what_an_account_holds_here_alone() {
     let sent = draft(&store, PERSONAL, "D-2");
     store.queue(sent, Stamp { date: at(90), unique: 7 }, at(95)).unwrap();
 
-    assert_eq!(store.pending_work(PERSONAL), PendingWork { unsent: 1, drafts: 1 });
+    assert_eq!(store.pending_work(PERSONAL), PendingWork { unsent: 1, drafts: 1, changes: 0 });
     assert!(store.pending_work(WORK).is_empty());
 }
 

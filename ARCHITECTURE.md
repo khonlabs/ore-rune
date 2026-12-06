@@ -73,7 +73,8 @@ ore-rune/
 │   │                       Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย),
 │   │                       SearchQuery (+ excerpt รอบคำที่ค้นเจอ), compose (Reply/Reply All/Forward → Prefill), Draft,
 │   │                       outbox (`Phase` + `step`), OutgoingMessage, remote (ชื่อบน server, scope, cursor,
-│   │                       ChangeSet ที่ store apply), filename (ชื่อไฟล์ที่ปลอดภัย
+│   │                       ChangeSet ที่ store apply), change (`Change`: สิ่งที่การเปลี่ยนทำกับ flag และที่ file),
+│   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), filename (ชื่อไฟล์ที่ปลอดภัย
 │   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), Platform, fixture
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto: — ใช้โดย app, persistence และ providers ไม่ใช่ feature
@@ -228,11 +229,42 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - คืน `Applied { inserted }` — เมลที่ใหม่สำหรับ Ore ตามลำดับที่ server ให้ (ไม่นับฉบับที่แทนฉบับเดิม หรือที่มาแล้วหายใน
     ชุดเดียวกัน) สำหรับ new mail และดึง body ล่วงหน้า
 - **`ServerCopy { reference, mailboxes, flags }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
-  `Message` ที่ UI อ่าน; ตอนนี้ server ชนะ เมลจึงแสดงตามนั้น — คิว operation (M6b) จะแสดง = server ⊕ operation ที่ยังไม่ถึง
-  server เปลี่ยนแค่ copy ไม่ขยับ `revision`
+  `Message` ที่ UI อ่าน; เมลแสดง = copy ⊕ สิ่งที่ยังขอ server อยู่ (หัวข้อถัดไป) — เปลี่ยนแค่ copy ไม่ขยับ `revision`
 - **`sync_state(account, scope)`** — `SyncState { progress, known }`: known = ชื่อเมลของทั้ง account หรือที่ server file ใน
   mailbox นั้น ให้ provider บอกได้ว่าอะไรหายจาก server
 - เมลที่อยู่ที่นี่ที่เดียวไม่มีชื่อบน server จึงไม่มี change set ไหนแตะ
+
+## สิ่งที่ขอ server (`ore_core::{change, request}`, `store/requests.rs`)
+
+ทำที่นี่แล้วเห็นทันที (local-first); server รู้ทีหลัง. `MailStore::apply(&intent, now)` / `undo(&undo, now)` เปลี่ยนสิ่งที่
+แสดงเหมือนเดิม แล้วจดว่าเมลที่ sync มานั้นยังไม่ได้ขอ server — ทุกการเปลี่ยนวิ่งผ่าน `place` ทางเดียว
+
+- **`Change<M>`** — สิ่งที่การเปลี่ยนทำ ไม่ใช่ที่ที่มันทิ้งเมลไว้: flag ที่ set/clear (ตัวอื่นคงเดิม) + `Refile`:
+  `To(mailboxes)` สำหรับ folder (เมลอยู่ทีละ folder การย้ายจึงบอกที่ปลายทาง) หรือ `Labels { add, remove }` (label อื่นคงเดิม).
+  `Change::between(จาก, ถึง, organization)` / `applied_to(placement)`; `named` แปลงเป็นชื่อบน server ตอนขอ
+- **เมลหนึ่งมีอย่างมากสองอย่าง** — `Request { change, stage }` ที่กำลังขอ server (ขอแล้วคือสิ่งที่ขอเป๊ะจนกว่า server ตอบ)
+  และการเปลี่ยนที่ *รอ* อยู่หลังมัน ซึ่งไม่เก็บเป็น change แต่คำนวณ: รอ = `between(copy ⊕ request, ที่แสดง)`; store จดแค่
+  เวลาที่เปลี่ยนล่าสุด (`waiting_since`). จึงได้ฟรีว่า: undo ภายในเวลา hold → ไม่มี traffic; undo หลังขอแล้ว → ขอเปลี่ยนกลับ;
+  หลายการเปลี่ยนต่อเมลเดียว → ขอครั้งเดียว; server เปลี่ยนเองตรงกับที่รอ → ไม่ต้องขอ
+- **server เปลี่ยนข้างใต้** (`apply_changes`, คำตอบ, การปฏิเสธ, listing) — คำนวณการเปลี่ยนที่รอจากฐานเดิมก่อน แล้ววางทับ
+  ฐานใหม่ (`show_over`): flag ที่ตั้งที่นี่คงอยู่ไม่ว่า server เปลี่ยนตัวอื่นอย่างไร; ปฏิเสธ → ทิ้ง request เมลกลับไปแสดงตาม server
+  พร้อมสิ่งที่รอวางทับ (rollback อัตโนมัติ ไม่ต้องเก็บ snapshot)
+- **`HOLD` (5 s)** — การเปลี่ยนรอก่อนขอ server พอให้กด Undo ทัน; DeleteForever ไม่รอ (undo ไม่ได้)
+- **`claim(account, now) -> Vec<Call>`** — สิ่งที่ถึงเวลา: การเปลี่ยนที่พ้น hold และไม่มี request นำหน้า กลายเป็น request;
+  request/การลบที่ถึงรอบ; รวมเมลที่ขออย่างเดียวกันที่ try เดียวกันเป็น `Call { account, work, references, tries }` เดียว
+  (`Work::Change(Change<RemoteMailboxId>)` หรือ `DeleteForever`). แจกครั้งเดียวจนกว่าจะ `answer`
+- **`answer(&call, Outcome, now)`** — `Done { renamed }` → ทำลงใน copy (ชื่อใหม่ เช่น IMAP move ด้วย COPYUID; ถ้าคำบอกของ
+  server ใต้ชื่อนั้นมาก่อนแล้ว ฉบับนั้นยืนแทนและฉบับที่มาซ้ำออก) | `Later` → ลองใหม่ทีหลัง (15 s เท่าตัวถึง 1 ชม.
+  เหมือน outbox, `retry::wait_after`) | `Refused` → ทิ้ง. คำตอบของสิ่งที่เมลไม่ได้ขออยู่แล้ว (ลบ, แทนที่, try อื่น) ไม่ทำอะไร
+- **`Stage`** state machine (`request::step`): `Due { at, tries }` ⇄ `Asked { since, tries }` ด้วย `Tick`, `Later`, `Hurry`
+  (`hurry(account, now)` ตอนทางไป server เปิดอีกครั้ง); เปิด Ore ใหม่ `Asked` → `Due` ทันทีเป็น retry (`tries > 1` บอก provider
+  ให้ตรวจก่อนทำซ้ำในที่ที่ทำสองครั้งไม่เท่ากับครั้งเดียว)
+- **ลบถาวร** — เมลออกทันที ชื่อบน server เข้า `doomed` (account + ชื่อ) จน server ลบ: upsert ของชื่อนั้นถูกข้าม (ไม่กลับมา
+  ระหว่างรอ), `vanished` = ไม่ต้องลบแล้ว, ย้ายที่ได้ชื่อใหม่ระหว่างนั้น → ลบด้วยชื่อใหม่, ปฏิเสธ → coordinator อ่านเมลนั้น
+  จาก server ใหม่
+- เมลหายจาก server หรือถูกแทน → สิ่งที่ขออยู่ไปด้วย; mailbox ที่หาย/กลายเป็น role ที่ไม่ file อะไร → request หรือการเปลี่ยนที่รอ
+  ซึ่งเอ่ยถึงมันถูกทิ้ง; `requests_due(account)` บอกเวลาที่ควรมา claim ครั้งถัดไป; `pending_work` นับสิ่งที่ยังไม่ถึง server
+  (Settings ถามก่อนลบ account)
 
 ## เมลบน disk (`ore-store`, `app/disk`)
 
@@ -258,6 +290,9 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     server, flag และที่ file ตามที่ server บอกล่าสุด; `Changes::server_copy(id)` มากับเมลนั้น เหมือน draft), `sync_progress`
     (cursor + `reached_end` ต่อ scope; scope เก็บเป็นข้อความ `account` / `mailbox:<ชื่อ>` — `codec::scope`). ไม่มี UNIQUE บนชื่อ:
     ใน `Changes` ชุดเดียวชื่อหนึ่งย้ายจากเมลเก่าไปเมลใหม่ได้ — `MailStore::restore` เป็นที่ตรวจว่าชื่อหนึ่งเป็นของเมลเดียว
+  - สิ่งที่ขอ server (V7, `ore_store::requests`): `request` + `request_mailbox` (`in`/`out`), `waiting` (เวลาที่เปลี่ยนล่าสุด),
+    `doomed` (account + ชื่อ); ทั้งหมดห้อยกับ `server_copy` หรือ account จึงหายตามกัน; `Changes::request(id)` /
+    `waiting(id)` มากับเมลนั้น, `doomed()` / `undoomed()`
   - account ที่ถูกลบ: `Changes::removed_accounts()` → `DELETE FROM account` แถวเดียว ที่เหลือ (aliases, mailbox, เมล,
     outbox และทุกอย่างที่ห้อยกับมัน) ตามไปด้วย `ON DELETE CASCADE`; เมลของมันอยู่ในเมลที่ลบด้วย จึงออกจาก search ตามทางปกติ
 - **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Empty → Save → Body
@@ -618,8 +653,8 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 - `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ, ผลค้นหาและ excerpt มาครบ)
 
 **ต่อไป (providers):** sync worker นอก UI thread (`rune::task::serve`) → `ChangeSet` → `MailStore::apply_changes` →
-`take_changes` (เมลกับ cursor ใน transaction เดียว) → wake `poll` → view. เริ่มงานช้า (network, index) ใน `on_ready` หลัง
-frame แรกเสมอ
+`take_changes` (เมลกับ cursor ใน transaction เดียว) → wake `poll` → view; ทางกลับ `claim` → session ทำ `Call` → `answer`.
+เริ่มงานช้า (network, index) ใน `on_ready` หลัง frame แรกเสมอ
 
 ## Notices (`app/notices`, `shell/notices`)
 

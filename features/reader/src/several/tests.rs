@@ -30,7 +30,7 @@ fn run_now(rt: &mut Runtime<Host>, command: Command) -> bool {
 
 fn apply(rt: &mut Runtime<Host>, action: Action, messages: &[MessageId]) {
     rt.update(|host, _| {
-        host.store.apply(&MailIntent::new(action, messages.iter().copied())).unwrap();
+        host.store.apply(&MailIntent::new(action, messages.iter().copied()), fixture::DAY0).unwrap();
     });
     settle(rt);
 }

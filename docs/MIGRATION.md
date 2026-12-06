@@ -102,9 +102,12 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 
 - [x] Sync model: ชื่อบน server (เมล, mailbox) + cursor ต่อ scope; `ChangeSet` apply ทั้งชุดพร้อม cursor (server ชนะ);
   รายการ mailbox จาก server (เปลี่ยนชื่อ/role, หาย, เมลที่อยู่ที่นี่ที่เดียวไม่หาย); บน disk (schema V6)
+- [x] สิ่งที่ขอ server (local-first): แสดง = server ⊕ request ⊕ การเปลี่ยนที่รอ; hold 5 s ให้ Undo ไม่ถึง server, undo หลังขอ
+  = ขอเปลี่ยนกลับ, รวมเมลที่ขออย่างเดียวกันเป็น call เดียว, ลองใหม่ทีหลัง, ปฏิเสธ = rollback, ชื่อใหม่หลังย้าย, ลบถาวร
+  ไม่กลับมาระหว่างรอ; บน disk (schema V7) — ขอใหม่เป็น retry เมื่อเปิด Ore
 - [ ] `MailProvider`/`MailSession` traits
 - [ ] Coordinator ต่อ account (state machine บน service thread): refresh, backfill, hints, offline/backoff
-- [ ] Outbox: ส่งครั้งเดียวจริง (exactly-once), undo window, drafts sync, refused actions rollback
+- [ ] Outbox: ส่งครั้งเดียวจริง (exactly-once) ผ่าน session, drafts sync
 - [ ] Demo provider (in-memory server) สำหรับ dev/test
 - [ ] IMAP/SMTP (TLS, STARTTLS, IDLE, CONDSTORE) + preset iCloud
 - [ ] OAuth 2.0 PKCE + credential store ของ OS

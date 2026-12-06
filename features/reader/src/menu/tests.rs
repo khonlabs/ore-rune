@@ -29,7 +29,7 @@ fn pick(rt: &mut Runtime<Host>, key: &str) {
 /// Has the store take `action` on `message`, as a change from elsewhere would.
 fn apply(rt: &mut Runtime<Host>, action: Action, message: MessageId) {
     rt.update(|host, _| {
-        host.store.apply(&MailIntent::new(action, [message])).unwrap();
+        host.store.apply(&MailIntent::new(action, [message]), fixture::DAY0).unwrap();
     });
     settle(rt);
 }

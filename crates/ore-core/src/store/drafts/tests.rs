@@ -83,7 +83,7 @@ fn a_draft_the_person_flagged_stays_flagged() {
     let mut store = store();
     let written = draft(&store, "D-1");
     let id = store.save_draft(written.clone(), None, at(60)).unwrap();
-    store.apply(&MailIntent::new(Action::Flag(true), [id])).unwrap();
+    store.apply(&MailIntent::new(Action::Flag(true), [id]), fixture::DAY0).unwrap();
     store.save_draft(written, None, at(120)).unwrap();
     assert!(store.message(id).unwrap().is_flagged());
 }
@@ -195,7 +195,7 @@ fn a_draft_is_what_is_filed_in_drafts_written_here_or_elsewhere() {
     assert!(!store.is_draft(inbox));
     assert!(!store.is_draft(MessageId(999_999)));
 
-    store.apply(&MailIntent::one(Action::Trash, here)).unwrap();
+    store.apply(&MailIntent::one(Action::Trash, here), fixture::DAY0).unwrap();
     assert!(!store.is_draft(here), "thrown away, it is no longer gone on with");
 }
 
@@ -203,7 +203,7 @@ fn a_draft_is_what_is_filed_in_drafts_written_here_or_elsewhere() {
 fn deleting_a_drafts_message_forever_forgets_the_draft() {
     let mut store = store();
     let id = store.save_draft(draft(&store, "D-1"), None, at(60)).unwrap();
-    store.apply(&MailIntent::new(Action::DeleteForever, [id])).unwrap();
+    store.apply(&MailIntent::new(Action::DeleteForever, [id]), fixture::DAY0).unwrap();
     assert_eq!(store.draft_message(&DraftId::new("D-1")), None);
 }
 

@@ -94,7 +94,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("conversation", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
         let Some(open) = s.selection.open() else { return };
-        if let Err(err) = s.store.apply(&MailIntent::one(Action::Flag(true), open)) {
+        if let Err(err) = s.store.apply(&MailIntent::one(Action::Flag(true), open), format::now()) {
             s.report(err);
         }
         reader::expand_all(s, true);
@@ -144,7 +144,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("message-gone", |s: &mut App| {
         scene_reading(s, fixture::PERSONAL_INBOX);
         let Some(open) = s.selection.open() else { return };
-        if let Err(err) = s.store.apply(&MailIntent::one(Action::DeleteForever, open)) {
+        if let Err(err) = s.store.apply(&MailIntent::one(Action::DeleteForever, open), format::now()) {
             s.report(err);
         }
     }),

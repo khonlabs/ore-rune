@@ -15,7 +15,7 @@ use ore_core::{
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
 use crate::codec::{Field, flags, id, items, key, scope_of, tagged, timestamp};
-use crate::{Error, outbox};
+use crate::{Error, outbox, requests};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
     Ok(Saved {
@@ -25,6 +25,9 @@ pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
         outbox: outbox::load(connection)?,
         servers: servers(connection)?,
         progress: progress(connection)?,
+        requests: requests::requests(connection)?,
+        waiting: requests::waiting(connection)?,
+        doomed: requests::doomed(connection)?,
     })
 }
 

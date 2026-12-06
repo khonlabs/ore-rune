@@ -183,11 +183,18 @@ fn removing_asks_first_and_goes_back_to_the_list() {
 fn the_question_says_what_removing_loses_that_is_here_alone() {
     assert_eq!(lost(PendingWork::default()), None);
     assert_eq!(
-        lost(PendingWork { unsent: 1, drafts: 0 }).as_deref(),
+        lost(PendingWork { unsent: 1, drafts: 0, changes: 0 }).as_deref(),
         Some("This also deletes 1 message that hasn’t been sent.")
     );
     assert_eq!(
-        lost(PendingWork { unsent: 2, drafts: 3 }).as_deref(),
+        lost(PendingWork { unsent: 2, drafts: 3, changes: 0 }).as_deref(),
         Some("This also deletes 2 messages that haven’t been sent and 3 drafts kept only on this computer.")
+    );
+    assert_eq!(
+        lost(PendingWork { unsent: 1, drafts: 1, changes: 4 }).as_deref(),
+        Some(
+            "This also deletes 1 message that hasn’t been sent, 1 draft kept only on this computer and 4 changes \
+             the server doesn’t have yet."
+        )
     );
 }

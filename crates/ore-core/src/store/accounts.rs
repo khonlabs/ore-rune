@@ -13,6 +13,8 @@ pub struct PendingWork {
     pub unsent: usize,
     /// Drafts written here, which Ore keeps on this computer only.
     pub drafts: usize,
+    /// Messages changed or deleted here whose server doesn't have it yet.
+    pub changes: usize,
 }
 
 impl PendingWork {
@@ -80,9 +82,9 @@ impl MailStore {
     }
 
     /// Forgets account `id` and all it holds: its mailboxes, its messages with their bodies,
-    /// files, drafts and copies on the server, how far the server was read, and what it has in
-    /// the outbox, of which [`pending_work`](Self::pending_work) says what is here alone. Its
-    /// server keeps its own copy.
+    /// files, drafts and copies on the server, how far the server was read, what the server was
+    /// yet to be asked, and what it has in the outbox, of which
+    /// [`pending_work`](Self::pending_work) says what is here alone. Its server keeps its own copy.
     pub fn remove_account(&mut self, id: AccountId) -> Result<(), StoreError> {
         let position = self.position(id).ok_or(StoreError::UnknownAccount(id))?;
         let mailboxes: Vec<MailboxId> = self.mailboxes_of(id).map(|m| m.id).collect();
@@ -90,7 +92,7 @@ impl MailStore {
         let queued: Vec<OutboxId> =
             self.outbox.extract_if(.., |_, q| q.draft.account == id).map(|(id, _)| id).collect();
         self.drafts.retain(|_, draft| draft.account != id);
-        let scopes = self.servers.forget_account(id);
+        let (scopes, doomed) = self.servers.forget_account(id);
         self.index.forget(id, &mailboxes);
         self.threads.forget(id);
         self.mailboxes.retain(|m| m.account != id);
@@ -103,6 +105,7 @@ impl MailStore {
         self.journal.messages.extend(messages);
         self.journal.outbox.extend(queued);
         self.journal.progress.extend(scopes);
+        self.journal.doomed.extend(doomed);
         let messages = &self.messages;
         self.journal.bodies.retain(|message, _| messages.contains_key(message));
         self.journal.files.retain(|(message, _), _| messages.contains_key(message));
@@ -116,6 +119,7 @@ impl MailStore {
         PendingWork {
             unsent: self.outbox.values().filter(|queued| queued.draft.account == id).count(),
             drafts: self.drafts.values().filter(|draft| draft.account == id).count(),
+            changes: self.unsent_changes(id),
         }
     }
 

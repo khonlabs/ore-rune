@@ -162,11 +162,14 @@ pub(crate) fn lost(pending: PendingWork) -> Option<String> {
     let parts: Vec<String> = [
         counted(pending.unsent, "message that hasn’t been sent", "messages that haven’t been sent"),
         counted(pending.drafts, "draft kept only on this computer", "drafts kept only on this computer"),
+        counted(pending.changes, "change the server doesn’t have yet", "changes the server doesn’t have yet"),
     ]
     .into_iter()
     .flatten()
     .collect();
-    (!parts.is_empty()).then(|| format!("This also deletes {}.", parts.join(" and ")))
+    let (last, rest) = parts.split_last()?;
+    let all = if rest.is_empty() { last.clone() } else { format!("{} and {last}", rest.join(", ")) };
+    Some(format!("This also deletes {all}."))
 }
 
 /// The way back to the list, beside what the account is called.

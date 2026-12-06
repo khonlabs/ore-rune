@@ -1,8 +1,9 @@
 //! What each account's server reports changed, applied. A change set is taken whole or not at
 //! all: every mailbox it names is found before anything changes, so one the server hasn't listed
 //! refuses the set and leaves the store as it was. What the server says stands over what the store
-//! held. A message known here alone, such as a draft written here, has no name on a server, so no
-//! change set reaches it.
+//! held, but for what the server is yet to be asked, which stays made over it
+//! ([`request`](crate::request)): a message deleted for good here stays gone. A message known here
+//! alone, such as a draft written here, has no name on a server, so no change set reaches it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -78,6 +79,9 @@ impl MailStore {
         }
         let mut arrived = Vec::new();
         for (mailboxes, header) in upserts {
+            if self.is_doomed(account, &header.reference) {
+                continue;
+            }
             if self.servers.named(account, &header.reference).is_none() {
                 arrived.push(header.reference.clone());
             }
@@ -93,6 +97,7 @@ impl MailStore {
             if let Some(id) = self.servers.named(account, reference) {
                 self.remove(id);
             }
+            self.undoom(account, reference);
         }
         self.advance(account, changes.scope, changes.cursor, changes.reached_end);
         let inserted = arrived.iter().filter_map(|reference| self.servers.named(account, reference)).collect();
@@ -137,15 +142,11 @@ impl MailStore {
     }
 
     /// Takes `copy` as message `id`'s state on its server, and shows the message filed and
-    /// flagged as the server has it.
+    /// flagged as the server has it, with what the server is yet to be asked made over it.
     fn show_server_state(&mut self, account: AccountId, id: MessageId, copy: ServerCopy) {
-        if let Some(message) = self.messages.get(&id)
-            && (message.mailboxes != copy.mailboxes || message.flags != copy.flags)
-        {
-            let message = Message { mailboxes: copy.mailboxes.clone(), flags: copy.flags, ..message.clone() };
-            self.put(message);
-        }
+        let waiting = self.waiting_change(id);
         self.keep_copy(account, id, copy);
+        self.show_over(id, waiting);
     }
 
     /// Keeps `copy` as message `id`'s, for whatever saves the store to write.

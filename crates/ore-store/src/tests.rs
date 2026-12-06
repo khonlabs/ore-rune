@@ -24,6 +24,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE draft;",
     "DROP TABLE outbox_file; DROP TABLE outbox;",
     "DROP TABLE sync_progress; DROP TABLE server_filed; DROP TABLE server_copy; ALTER TABLE mailbox DROP COLUMN remote;",
+    "DROP TABLE doomed; DROP TABLE waiting; DROP TABLE request_mailbox; DROP TABLE request;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -50,6 +51,9 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
             .progress()
             .map(|(account, scope, progress)| (account, scope.clone(), progress.clone()))
             .collect(),
+        requests: changes.messages().filter_map(|m| Some((m.id, changes.request(m.id)?.clone()))).collect(),
+        waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
+        doomed: changes.doomed().map(|(account, reference, stage)| (account, reference.clone(), *stage)).collect(),
     }
 }
 
@@ -100,7 +104,7 @@ fn add(store: &mut MailStore, mailboxes: &[MailboxId], subject: &str) -> Message
 }
 
 fn apply(store: &mut MailStore, action: Action, message: MessageId) {
-    store.apply(&MailIntent::new(action, [message])).unwrap();
+    store.apply(&MailIntent::new(action, [message]), fixture::DAY0).unwrap();
 }
 
 fn rows(db: &Database, table: &str, message: MessageId) -> i64 {
@@ -284,7 +288,7 @@ fn an_edited_and_moved_account_reads_back_as_it_now_stands() {
 }
 
 /// How many rows of `table` name a message no longer saved.
-fn orphans(db: &Database, table: &str, column: &str) -> i64 {
+pub(crate) fn orphans(db: &Database, table: &str, column: &str) -> i64 {
     let query = format!("SELECT count(*) FROM {table} WHERE {column} NOT IN (SELECT id FROM message)");
     db.connection.query_row(&query, [], |row| row.get(0)).unwrap()
 }
@@ -506,12 +510,12 @@ fn a_file_from_before_drafts_were_kept_takes_them_once_opened() {
     assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
 }
 
-fn remote(name: &str) -> RemoteMailboxId {
+pub(crate) fn remote(name: &str) -> RemoteMailboxId {
     RemoteMailboxId::new(name)
 }
 
 /// What HOME's server says of its message `name`, filed in `mailbox`.
-fn header(name: &str, mailbox: &str) -> Header {
+pub(crate) fn header(name: &str, mailbox: &str) -> Header {
     Header {
         reference: RemoteRef::new(name),
         mailboxes: vec![remote(mailbox)],
@@ -534,7 +538,7 @@ fn header(name: &str, mailbox: &str) -> Header {
 
 /// One account as its server lists it, a message synced into its Inbox and one into a folder, each
 /// scope read some way, and nothing taken from it yet.
-fn synced() -> MailStore {
+pub(crate) fn synced() -> MailStore {
     let mut store = MailStore::new();
     store.add_account(account(HOME), Vec::new()).unwrap();
     let listing = vec![
@@ -554,7 +558,7 @@ fn synced() -> MailStore {
     store
 }
 
-fn projects_scope() -> SyncScope {
+pub(crate) fn projects_scope() -> SyncScope {
     SyncScope::Mailbox(remote("Work/Projects"))
 }
 

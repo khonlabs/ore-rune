@@ -107,7 +107,7 @@ fn the_flagged_count_follows_the_store() {
         .iter()
         .copied()
         .find(|&id| store.message(id).is_some_and(|message| !message.is_flagged()));
-    store.apply(&MailIntent::new(Action::Flag(true), unflagged)).unwrap();
+    store.apply(&MailIntent::new(Action::Flag(true), unflagged), fixture::DAY0).unwrap();
     assert_eq!(arrangement.flagged(&store), before + 1);
 }
 

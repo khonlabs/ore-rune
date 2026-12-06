@@ -1,11 +1,14 @@
 //! What the store keeps of each account's server: every synced message's copy there, found again
-//! by its name on the server, and how far each scope has been read.
+//! by its name on the server, how far each scope has been read, and what each server is yet to be
+//! asked.
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::{AccountId, MessageId, Progress, RemoteRef, ServerCopy, SyncScope};
+use jiff::Timestamp;
 
-use super::journal::ScopeKey;
+use crate::{AccountId, MessageId, Progress, RemoteRef, Request, ServerCopy, Stage, SyncScope};
+
+use super::journal::{DoomKey, ScopeKey};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Servers {
@@ -13,6 +16,15 @@ pub(super) struct Servers {
     /// Each account's synced messages, by their names on its server.
     named: HashMap<AccountId, HashMap<RemoteRef, MessageId>>,
     progress: BTreeMap<ScopeKey, Progress>,
+    /// The change each synced message's server is being asked to make.
+    pub(super) requests: BTreeMap<MessageId, Request>,
+    /// When each synced message was last changed here beyond what its server has been asked:
+    /// the change that waits, its server to be asked once the hold is over and any request
+    /// ahead of it answered.
+    pub(super) waiting: BTreeMap<MessageId, Timestamp>,
+    /// The messages deleted for good here, by their names on their servers, until each server
+    /// has deleted them too.
+    pub(super) doomed: BTreeMap<DoomKey, Stage>,
 }
 
 impl Servers {
@@ -47,8 +59,10 @@ impl Servers {
         true
     }
 
-    /// Forgets `message`'s copy, if it had one.
+    /// Forgets `message`'s copy, if it had one, and what its server was to be asked.
     pub fn forget(&mut self, account: AccountId, message: MessageId) -> Option<ServerCopy> {
+        self.requests.remove(&message);
+        self.waiting.remove(&message);
         let copy = self.copies.remove(&message)?;
         if let Some(named) = self.named.get_mut(&account) {
             named.remove(&copy.reference);
@@ -56,12 +70,19 @@ impl Servers {
         Some(copy)
     }
 
-    /// Forgets all `account`'s server held: the account is gone. Gives the scopes it forgot.
-    pub fn forget_account(&mut self, account: AccountId) -> Vec<ScopeKey> {
+    /// Forgets all `account`'s server held and was to be asked: the account is gone. Gives the
+    /// scopes it forgot and the messages it no longer has to delete.
+    pub fn forget_account(&mut self, account: AccountId) -> (Vec<ScopeKey>, Vec<DoomKey>) {
         for id in self.named.remove(&account).into_iter().flat_map(HashMap::into_values) {
             self.copies.remove(&id);
+            self.requests.remove(&id);
+            self.waiting.remove(&id);
         }
-        self.forget_progress(|key| key.0 == account)
+        let doomed: Vec<DoomKey> = self.doomed.keys().filter(|key| key.0 == account).cloned().collect();
+        for key in &doomed {
+            self.doomed.remove(key);
+        }
+        (self.forget_progress(|key| key.0 == account), doomed)
     }
 
     pub fn progress(&self, account: AccountId, scope: &SyncScope) -> Option<&Progress> {

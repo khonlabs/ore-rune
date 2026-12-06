@@ -1,0 +1,144 @@
+//! Changes made here on their way to each account's server. A message read, flagged or filed here
+//! shows so at once; its server is asked a moment later ([`HOLD`]), so a change taken back at once
+//! never reaches it. Whoever talks to the server takes what is due as [`Call`]s and answers each
+//! with an [`Outcome`] ([`MailStore::claim`](crate::MailStore::claim),
+//! [`MailStore::answer`](crate::MailStore::answer)).
+//!
+//! A synced message has at most one change on its way at a time: once asked, a change is exactly
+//! what the server was asked, until it answers. What changes here meanwhile waits behind it, as
+//! one change from where the server will then stand. A change the server refuses is dropped, and
+//! the message shows again what the server has, with what still waits made over it.
+//!
+//! When each request is asked is one state machine, [`step`]: the store keeps each with its
+//! [`Stage`].
+
+use jiff::{SignedDuration, Timestamp};
+
+use crate::retry::wait_after;
+use crate::{AccountId, Change, RemoteMailboxId, RemoteRef};
+
+/// How long a change made here waits before its server is asked: long enough to take it back
+/// with Undo at once, and for a run of changes to one message to go as one.
+pub const HOLD: SignedDuration = SignedDuration::from_secs(5);
+
+/// A change a synced message's server is asked to make, and where the asking stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub change: Change,
+    pub stage: Stage,
+}
+
+/// Where asking a server for something stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// To be asked from `at` on, after `tries` tries that failed for a reason that passes.
+    Due { at: Timestamp, tries: u32 },
+    /// Asked at `since`, its `tries`th try; the answer not yet come.
+    Asked { since: Timestamp, tries: u32 },
+}
+
+impl Stage {
+    /// Not asked yet, and to be from `at` on.
+    pub fn first(at: Timestamp) -> Self {
+        Self::Due { at, tries: 0 }
+    }
+
+    /// When it is next asked; none while an answer is awaited.
+    pub fn due(&self) -> Option<Timestamp> {
+        match self {
+            Self::Due { at, .. } => Some(*at),
+            Self::Asked { .. } => None,
+        }
+    }
+
+    /// How many times it has been asked.
+    pub fn tries(&self) -> u32 {
+        match self {
+            Self::Due { tries, .. } | Self::Asked { tries, .. } => *tries,
+        }
+    }
+
+    /// The stage one saved in this one is in when Ore opens again: a try that was on its way when
+    /// Ore closed is asked again at once, as a retry, since it may have reached the server.
+    pub fn reopened(self) -> Self {
+        match self {
+            Self::Asked { since, tries } => Self::Due { at: since, tries },
+            due => due,
+        }
+    }
+}
+
+/// What happens to a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// Whoever talks to the server came for what is due at this time.
+    Tick(Timestamp),
+    /// The server didn't do it at this time, for a reason that passes: no connection, a server
+    /// busy or down. Asked again, later each time.
+    Later(Timestamp),
+    /// The way to the server is open again at this time: what waited for it is asked at once.
+    Hurry(Timestamp),
+}
+
+/// What a step asks of whoever keeps the request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Nothing: the event means nothing in the stage it came in.
+    None,
+    /// Its stage changed; keep it as it now is.
+    Changed,
+    /// Ask the server.
+    Ask,
+}
+
+/// Moves a request in `stage` on by `event`.
+pub fn step(stage: &mut Stage, event: Event) -> Effect {
+    let next = match (*stage, event) {
+        (Stage::Due { at, tries }, Event::Tick(now)) if at <= now => Stage::Asked { since: now, tries: tries + 1 },
+        (Stage::Asked { tries, .. }, Event::Later(now)) => Stage::Due { at: now + wait_after(tries), tries },
+        (Stage::Due { at, tries }, Event::Hurry(now)) if at > now => Stage::Due { at: now, tries },
+        _ => return Effect::None,
+    };
+    let effect = if matches!(next, Stage::Asked { .. }) { Effect::Ask } else { Effect::Changed };
+    *stage = next;
+    effect
+}
+
+/// One thing to ask an account's server, of each message it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    pub account: AccountId,
+    pub work: Work,
+    /// The messages, by their names on the server.
+    pub references: Vec<RemoteRef>,
+    /// Which try this is. Past the first, the server may have done it already: what is asked
+    /// again is to be checked first where doing it twice isn't the same as once (an IMAP move
+    /// whose message has gone from where it was).
+    pub tries: u32,
+}
+
+/// What a call asks of the server.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Work {
+    /// Change each message's flags and filing so.
+    Change(Change<RemoteMailboxId>),
+    /// Delete each message for good.
+    DeleteForever,
+}
+
+/// How the server answered a call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// It did it. A message it gave a new name to, as an IMAP move does, is called so from now on:
+    /// each pair is a name the call gave and the message's new one.
+    Done { renamed: Vec<(RemoteRef, RemoteRef)> },
+    /// It didn't, for a reason that passes: asked again, later each time.
+    Later,
+    /// It won't, ever. A change is dropped, and its messages show again what the server has; a
+    /// message to delete for good is let be, and is to be read again from the server, which keeps
+    /// it.
+    Refused,
+}
+
+#[cfg(test)]
+mod tests;

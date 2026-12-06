@@ -552,7 +552,7 @@ impl App {
 
     fn mark_read(&mut self, message: MessageId) {
         if self.store.message(message).is_some_and(|m| !m.is_read())
-            && let Err(err) = self.store.apply(&MailIntent::one(Action::MarkRead(true), message))
+            && let Err(err) = self.store.apply(&MailIntent::one(Action::MarkRead(true), message), format::now())
         {
             self.report(err);
         }
@@ -564,7 +564,7 @@ impl App {
     /// every mail app.
     pub(crate) fn perform(&mut self, intent: MailIntent) {
         let fallback = self.selection.fallback(&message_list::rows(self));
-        let undo = match self.store.apply(&intent) {
+        let undo = match self.store.apply(&intent, format::now()) {
             Ok(undo) => undo,
             Err(err) => return self.report(err),
         };
@@ -603,7 +603,7 @@ impl App {
     }
 
     fn take_back_mail(&mut self, change: ChangeId, undo: &Undo, now: f64) {
-        self.store.undo(undo);
+        self.store.undo(undo, format::now());
         self.notices.withdraw(change, now);
         // What the change took away is back, chosen again where it was, and as it was: being
         // shown again doesn't read it.

@@ -7,6 +7,7 @@
 mod account;
 mod address;
 mod body;
+mod change;
 pub mod compose;
 pub mod document;
 mod draft;
@@ -21,6 +22,8 @@ pub mod outbox;
 mod outgoing;
 mod platform;
 mod remote;
+pub mod request;
+mod retry;
 mod scope;
 pub mod search;
 pub mod selection;
@@ -31,6 +34,7 @@ pub use address::{
     Address, Typed, addr_spec, breaks_line, is_envelope_path, parse_typed, phrase, single_line, unescape_quoted_pairs,
 };
 pub use body::{Body, Content, InlineImage};
+pub use change::{Change, Placement, Refile};
 pub use compose::Answer;
 pub use document::Document;
 pub use draft::{Draft, Signature, Unsendable};
@@ -47,6 +51,7 @@ pub use remote::{
     Applied, ChangeSet, Header, Progress, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerCopy, SyncCursor, SyncScope,
     SyncState,
 };
+pub use request::{Call, Outcome, Request, Stage, Work};
 pub use scope::Scope;
 pub use search::{Location, SearchQuery};
 pub use selection::Selection;

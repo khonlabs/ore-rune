@@ -6,8 +6,8 @@
 //! account of folders where none does, to the Inbox.
 
 use crate::{
-    AccountId, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Organization, RemoteMailbox, RemoteMailboxId,
-    ServerCopy, StoreError, SyncScope,
+    AccountId, Change, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Organization, Placement, RemoteMailbox,
+    RemoteMailboxId, ServerCopy, StoreError, SyncScope,
 };
 
 use super::filing;
@@ -55,7 +55,8 @@ impl MailStore {
         }
         let listed: Vec<RemoteMailboxId> = after.iter().filter_map(|m| m.remote.clone()).collect();
 
-        // Each message filed in a mailbox gone or recast leaves every list it shows in while the
+        // Each message filed in a mailbox gone or recast, or whose server is being asked to file it
+        // in or out of one mail can no longer be filed in, leaves every list it shows in while the
         // roles it was placed by are still there, and is filed again under the new ones.
         let touched: Vec<MailboxId> = gone.iter().chain(&recast).copied().collect();
         let is_unfiled = |mailbox: &MailboxId| unfiled.iter().any(|(id, _)| id == mailbox);
@@ -66,6 +67,7 @@ impl MailStore {
             .filter(|m| {
                 m.mailboxes.iter().any(|b| touched.contains(b))
                     || self.servers.copy(m.id).is_some_and(|copy| copy.mailboxes.iter().any(is_unfiled))
+                    || self.servers.requests.get(&m.id).is_some_and(|r| r.change.mailboxes().any(is_unfiled))
             })
             .map(|m| m.id)
             .collect();
@@ -118,41 +120,55 @@ impl MailStore {
     /// Files message `id`, out of every list, under its account's new mailboxes; `successors` names
     /// each mailbox mail can no longer be filed in, with the one mail known here alone moves to.
     /// A synced message the server held only in such folders is forgotten, as the server takes a
-    /// folder's mail along. Mail known here alone that would be left in no folder goes to the
-    /// Inbox, which every listing has.
+    /// folder's mail along; a change of one that names such a mailbox can no longer be asked, and
+    /// is dropped. Mail known here alone that would be left in no folder goes to the Inbox, which
+    /// every listing has.
     fn settle(&mut self, organization: Organization, id: MessageId, successors: &[(MailboxId, Option<MailboxId>)]) {
-        let Some((account, shown)) = self.messages.get(&id).map(|m| (m.account, m.mailboxes.clone())) else { return };
+        let Some((account, shown)) = self.messages.get(&id).map(|m| (m.account, Placement::of(m))) else { return };
         let is_unfiled = |mailbox: &MailboxId| successors.iter().any(|(unfiled, _)| unfiled == mailbox);
-        let mailboxes = match self.servers.copy(id).cloned() {
+        let names_unfiled = |change: &Change| change.mailboxes().any(is_unfiled);
+        let placement = match self.servers.copy(id).cloned() {
             Some(copy) => {
                 let held_only_there = !copy.mailboxes.is_empty() && copy.mailboxes.iter().all(is_unfiled);
                 if held_only_there && organization == Organization::Folders {
                     self.forget(id);
                     return;
                 }
+                let waiting = self.waiting_change(id).filter(|change| !names_unfiled(change));
+                if self.servers.requests.get(&id).is_some_and(|request| names_unfiled(&request.change)) {
+                    self.servers.requests.remove(&id);
+                }
                 let server = copy.mailboxes.iter().copied().filter(|m| !is_unfiled(m)).collect();
                 self.keep_copy(account, id, ServerCopy { mailboxes: server, ..copy });
-                shown.into_iter().filter(|m| !is_unfiled(m)).collect()
+                self.journal.messages.insert(id);
+                let base = self.base(id).unwrap_or_else(|| shown.clone());
+                let now = waiting.map_or_else(|| base.clone(), |change| change.applied_to(&base));
+                if now == base {
+                    self.servers.waiting.remove(&id);
+                }
+                now
             }
             None => {
                 let kept: Vec<MailboxId> = shown
+                    .mailboxes
                     .iter()
                     .filter_map(|m| match successors.iter().find(|(unfiled, _)| unfiled == m) {
                         Some((_, successor)) => *successor,
                         None => Some(*m),
                     })
                     .collect();
-                match self.mailbox_with_role(account, MailboxRole::Inbox) {
+                let mailboxes = match self.mailbox_with_role(account, MailboxRole::Inbox) {
                     Some(inbox) if kept.is_empty() && organization == Organization::Folders => vec![inbox.id],
                     _ => kept,
-                }
+                };
+                Placement { mailboxes: filing(mailboxes), flags: shown.flags }
             }
         };
-        let mailboxes = filing(mailboxes);
         if let Some(message) = self.messages.get_mut(&id)
-            && message.mailboxes != mailboxes
+            && Placement::of(message) != placement
         {
-            message.mailboxes = mailboxes;
+            message.mailboxes = placement.mailboxes;
+            message.flags = placement.flags;
             self.journal.messages.insert(id);
         }
         self.reindex(id);
