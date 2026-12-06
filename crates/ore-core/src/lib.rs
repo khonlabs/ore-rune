@@ -26,7 +26,7 @@ mod outgoing;
 mod platform;
 mod remote;
 pub mod request;
-mod retry;
+pub mod retry;
 mod scope;
 pub mod search;
 mod secret;

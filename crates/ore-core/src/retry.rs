@@ -13,7 +13,7 @@ const LONGEST_WAIT: SignedDuration = SignedDuration::from_hours(1);
 
 /// How long to wait after `tries` tries that failed for a reason that passes: 15 seconds after the
 /// first, doubling with each, up to an hour.
-pub(crate) fn wait_after(tries: u32) -> SignedDuration {
+pub fn wait_after(tries: u32) -> SignedDuration {
     let doublings = tries.saturating_sub(1).min(8);
     (FIRST_WAIT * (1_i32 << doublings)).min(LONGEST_WAIT)
 }

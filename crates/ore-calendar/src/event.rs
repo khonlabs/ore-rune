@@ -30,6 +30,14 @@ pub struct EventId {
     pub instance: Option<InstanceStart>,
 }
 
+impl EventId {
+    /// The single event, or the series as a whole: an instance's series. A series and its
+    /// instances changed on their own are one family under it, changed together.
+    pub fn whole(&self) -> EventId {
+        EventId { calendar: self.calendar, event: self.event.clone(), instance: None }
+    }
+}
+
 /// An event row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {

@@ -17,7 +17,9 @@ pub mod occurrence;
 pub mod permissions;
 pub mod recurrence;
 pub mod repeat;
+pub mod request;
 pub mod rule;
+pub mod store;
 pub mod time;
 
 pub use calendar::{AccessRole, Calendar, CalendarId, Palette, Settings, Swatch};
@@ -26,4 +28,5 @@ pub use invitation::{Invitation, Method};
 pub use occurrence::Occurrence;
 pub use recurrence::Recurrence;
 pub use rule::{BadRule, Ends, Frequency, NthWeekday, Rule, Until};
+pub use store::CalendarStore;
 pub use time::{EventTime, InstanceStart, Window};

@@ -1,0 +1,294 @@
+//! Every calendar and event of every account: the only place the UI reads them from, and the only
+//! thing that changes them. What each calendar's service holds reaches the store as pages
+//! ([`CalendarStore::apply_calendar_list`], [`CalendarStore::apply_events`]); what changes here
+//! reaches the services as requests.
+//!
+//! The store keeps the services' copies apart from the changes on their way to them, and shows
+//! each event as its service's copy with every change still on its way made over it, in the order
+//! the changes were made. So a service's copy can change underneath at any time without losing a
+//! change made here; a change taken back before it was asked is dropped; and a change the service
+//! refuses leaves the service's copy showing.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+
+use jiff::tz::TimeZone;
+use ore_core::AccountId;
+
+use crate::calendar::{Calendar, CalendarId, Palette, Settings};
+use crate::event::{Event, EventId, Series};
+use crate::occurrence::{self, Occurrence};
+use crate::request::{Request, RequestId};
+use crate::time::Window;
+
+mod families;
+mod journal;
+mod listing;
+mod overlay;
+
+#[cfg(test)]
+mod tests;
+
+pub use journal::{CalendarChanges, SavedCalendars};
+pub use listing::{CalendarList, EventPage, Listing};
+
+use families::Families;
+use journal::Journal;
+
+/// What the store keeps of an account beside its calendars.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CalendarAccount {
+    /// The colours its events and calendars can take.
+    pub palette: Palette,
+    pub settings: Settings,
+    /// Kinds of event its service refused to make (Google's `eventType`): not offered again.
+    pub unsupported: BTreeSet<String>,
+    /// Where the next read of its calendar list starts; None to read the list whole.
+    pub list_token: Option<String>,
+}
+
+/// A calendar as its service lists it, and how far its events have been read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub calendar: Calendar,
+    pub listing: Listing,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CalendarStore {
+    accounts: BTreeMap<AccountId, CalendarAccount>,
+    listed: BTreeMap<CalendarId, Listed>,
+    /// Calendars as shown: the services' copies with the changes on their way made over them.
+    calendars: BTreeMap<CalendarId, Calendar>,
+    /// Event rows as their services last gave them.
+    server: Families,
+    /// Event rows as shown.
+    rows: Families,
+    /// The rows shown under each UID: every copy of one event, across calendars.
+    uids: HashMap<String, BTreeSet<EventId>>,
+    requests: BTreeMap<RequestId, Request>,
+    /// For each calendar being read again whole, the rows listed again so far.
+    relisted: HashMap<CalendarId, HashSet<EventId>>,
+    next_calendar: u64,
+    next_request: u64,
+    journal: Journal,
+    revision: u64,
+}
+
+impl CalendarStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Moves on with every change to what the store shows, so a view can keep what it derives
+    /// until it does.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn account(&self, account: AccountId) -> Option<&CalendarAccount> {
+        self.accounts.get(&account)
+    }
+
+    /// Keeps the colours `account`'s service offers.
+    pub fn set_palette(&mut self, account: AccountId, palette: Palette) {
+        self.change_account(account, |kept| kept.palette = palette);
+    }
+
+    /// Keeps `account`'s settings as its service has them.
+    pub fn set_settings(&mut self, account: AccountId, settings: Settings) {
+        self.change_account(account, |kept| kept.settings = settings);
+    }
+
+    /// Forgets `account`: its calendars, their events and every change on its way to them.
+    pub fn remove_account(&mut self, account: AccountId) {
+        let calendars: Vec<CalendarId> =
+            self.listed.values().filter(|listed| listed.calendar.account == account).map(|l| l.calendar.id).collect();
+        for calendar in calendars {
+            self.remove_calendar(calendar);
+        }
+        if self.accounts.remove(&account).is_some() {
+            self.journal.accounts.insert(account);
+            self.revision += 1;
+        }
+    }
+
+    /// The calendars shown, every account's: by account, its primary calendar first, then those
+    /// it owns, then the others, each by title.
+    pub fn calendars(&self) -> Vec<&Calendar> {
+        let mut calendars: Vec<&Calendar> = self.calendars.values().collect();
+        calendars.sort_by_cached_key(|calendar| {
+            let owned = calendar.access == crate::calendar::AccessRole::Owner;
+            (calendar.account, !calendar.primary, !owned, calendar.title().to_lowercase(), calendar.id)
+        });
+        calendars
+    }
+
+    pub fn calendar(&self, id: CalendarId) -> Option<&Calendar> {
+        self.calendars.get(&id)
+    }
+
+    /// `account`'s calendar its service calls `remote`.
+    pub fn calendar_named(&self, account: AccountId, remote: &str) -> Option<&Calendar> {
+        self.calendars.values().find(|calendar| calendar.account == account && calendar.remote == remote)
+    }
+
+    /// How far calendar `id`'s events have been read.
+    pub fn listing(&self, id: CalendarId) -> Option<&Listing> {
+        self.listed.get(&id).map(|listed| &listed.listing)
+    }
+
+    /// The row shown under `id`: a single event, a series, or an instance with a row of its own.
+    pub fn event(&self, id: &EventId) -> Option<&Arc<Event>> {
+        self.rows.get(id)
+    }
+
+    /// The occurrence `id` names: a single event, or an instance of a series, whether it has a row
+    /// of its own or its series makes it.
+    pub fn occurrence(&self, id: &EventId) -> Option<Occurrence> {
+        if let Some(row) = self.rows.get(id) {
+            return Some(Occurrence::new(row.clone(), row.time.clone(), id.instance));
+        }
+        let start = id.instance?;
+        let series = self.rows.get(&id.whole()).filter(|series| matches!(series.series, Series::Recurring(_)))?;
+        let time = series.time.moved_to(start, &self.series_zone(series));
+        Some(Occurrence::new(series.clone(), time, Some(start)))
+    }
+
+    /// What happens in `window` on the shown calendars, as a day shows it, copies of one event on
+    /// several calendars shown once. All-day events' days are read in `display`, the person's zone.
+    pub fn occurrences(&self, window: Window, display: &TimeZone) -> Vec<Occurrence> {
+        let shown: HashSet<CalendarId> =
+            self.calendars.values().filter(|calendar| calendar.is_shown()).map(|calendar| calendar.id).collect();
+        let rows: Vec<Arc<Event>> = self.rows.rows().filter(|row| shown.contains(&row.calendar)).cloned().collect();
+        let found = occurrence::occurrences(&rows, window, display, |event| {
+            event.time.zone().or_else(|| self.calendars.get(&event.calendar).and_then(Calendar::time_zone))
+        });
+        let order: HashMap<CalendarId, usize> =
+            self.calendars().into_iter().enumerate().map(|(place, calendar)| (calendar.id, place)).collect();
+        occurrence::merging_copies(found, &order)
+    }
+
+    /// Every copy shown of the event with this UID, on any calendar: how an invitation in mail
+    /// finds the event it is about.
+    pub fn copies(&self, uid: &str) -> Vec<Arc<Event>> {
+        self.uids.get(uid).into_iter().flatten().filter_map(|id| self.rows.get(id).cloned()).collect()
+    }
+
+    /// The zone a series counts its instances in: its own, else its calendar's, else UTC.
+    fn series_zone(&self, event: &Event) -> TimeZone {
+        event
+            .time
+            .zone()
+            .or_else(|| self.calendars.get(&event.calendar).and_then(Calendar::time_zone))
+            .unwrap_or(TimeZone::UTC)
+    }
+
+    fn change_account(&mut self, account: AccountId, change: impl FnOnce(&mut CalendarAccount)) {
+        change(self.accounts.entry(account).or_default());
+        self.journal.accounts.insert(account);
+        self.revision += 1;
+    }
+
+    /// Shows the families `changed` again: their services' copies with every change on its way
+    /// to them made over them. A change that also changes other families (a move, a split) brings
+    /// those along.
+    fn rebuild(&mut self, changed: impl IntoIterator<Item = EventId>) {
+        let mut families: BTreeSet<EventId> = changed.into_iter().map(|id| id.whole()).collect();
+        if families.is_empty() {
+            return;
+        }
+        loop {
+            let before = families.len();
+            for request in self.requests.values() {
+                let touched: Vec<EventId> = request.work.events().collect();
+                if touched.iter().any(|whole| families.contains(whole)) {
+                    families.extend(touched);
+                }
+            }
+            if families.len() == before {
+                break;
+            }
+        }
+        let mut shown = Families::default();
+        for whole in &families {
+            for row in self.server.family(whole) {
+                shown.insert(row.clone());
+            }
+        }
+        let zone_of = |event: &Event| self.series_zone(event);
+        for request in self.requests.values() {
+            if request.work.events().any(|whole| families.contains(&whole)) {
+                overlay::apply(&request.work, &mut shown, &zone_of);
+            }
+        }
+        for whole in &families {
+            for row in self.rows.take_family(whole) {
+                self.forget_uid(&row);
+            }
+        }
+        for row in shown.rows() {
+            if let Some(uid) = &row.uid {
+                self.uids.entry(uid.clone()).or_default().insert(row.id());
+            }
+            self.rows.insert(row.clone());
+        }
+        self.revision += 1;
+    }
+
+    /// Shows calendar `id` again: its service's copy with every change on its way to it made over
+    /// it; none when its service no longer lists it.
+    fn rebuild_calendar(&mut self, id: CalendarId) {
+        match self.listed.get(&id) {
+            Some(listed) => {
+                let mut calendar = listed.calendar.clone();
+                for request in self.requests.values() {
+                    overlay::apply_to_calendar(&request.work, &mut calendar);
+                }
+                self.calendars.insert(id, calendar);
+            }
+            None => {
+                self.calendars.remove(&id);
+            }
+        }
+        self.revision += 1;
+    }
+
+    fn forget_uid(&mut self, row: &Event) {
+        let Some(uid) = &row.uid else { return };
+        if let Some(ids) = self.uids.get_mut(uid) {
+            ids.remove(&row.id());
+            if ids.is_empty() {
+                self.uids.remove(uid);
+            }
+        }
+    }
+
+    /// Takes calendar `id` out with its events and the changes on their way to it.
+    fn remove_calendar(&mut self, id: CalendarId) {
+        for whole in self.server.families_of(id) {
+            for row in self.server.take_family(&whole) {
+                self.journal.events.insert(row.id());
+            }
+        }
+        let gone: Vec<RequestId> = self
+            .requests
+            .values()
+            .filter(|request| request.work.calendar() == id || request.work.events().any(|whole| whole.calendar == id))
+            .map(|request| request.id)
+            .collect();
+        // Families elsewhere a dropped change reached (an event moving in) show without it again.
+        let mut changed = self.rows.families_of(id);
+        for request in gone {
+            if let Some(request) = self.requests.remove(&request) {
+                changed.extend(request.work.events());
+                self.journal.requests.insert(request.id);
+            }
+        }
+        self.listed.remove(&id);
+        self.relisted.remove(&id);
+        self.journal.calendars.insert(id);
+        self.rebuild(changed);
+        self.rebuild_calendar(id);
+    }
+}

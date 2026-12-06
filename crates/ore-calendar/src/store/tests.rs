@@ -1,0 +1,332 @@
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use jiff::civil::date;
+use jiff::tz::TimeZone;
+use ore_core::AccountId;
+
+use super::{CalendarChanges, CalendarList, CalendarStore, EventPage, Listing, SavedCalendars};
+use crate::calendar::{AccessRole, Calendar, CalendarId};
+use crate::change::EventChanges;
+use crate::event::{Attendee, Event, EventId, Person, Response, Series, Status};
+use crate::recurrence::Recurrence;
+use crate::request::{Request, RequestId, Stage, Tries, Work};
+use crate::rule::Rule;
+use crate::time::{EventTime, InstanceStart, Window};
+
+const ACCOUNT: AccountId = AccountId(1);
+
+fn at(text: &str) -> Timestamp {
+    text.parse().unwrap()
+}
+
+fn listed(remote: &str, summary: &str, access: AccessRole) -> Calendar {
+    Calendar { access, ..Calendar::new(CalendarId(0), ACCOUNT, remote, summary) }
+}
+
+fn whole_list(calendars: Vec<Calendar>) -> CalendarList {
+    CalendarList { calendars, removed: Vec::new(), complete: true, token: Some("list-1".to_owned()) }
+}
+
+/// A store listing a primary calendar `work` (1) and a shared calendar `team` (2).
+fn store() -> CalendarStore {
+    let mut store = CalendarStore::new();
+    let work = Calendar { primary: true, ..listed("work", "Work", AccessRole::Owner) };
+    store.apply_calendar_list(ACCOUNT, whole_list(vec![work, listed("team", "Team", AccessRole::Writer)]));
+    store
+}
+
+const WORK: CalendarId = CalendarId(1);
+const TEAM: CalendarId = CalendarId(2);
+
+fn meeting(calendar: CalendarId, remote: &str, start: &str, end: &str) -> Event {
+    Event { title: remote.to_owned(), ..Event::new(calendar, remote, EventTime::timed(at(start), at(end), None)) }
+}
+
+fn weekly(calendar: CalendarId, remote: &str, start: &str) -> Event {
+    let rule: Rule = "FREQ=WEEKLY".parse().unwrap();
+    let start = at(start);
+    let time = EventTime::timed(start, start + jiff::SignedDuration::from_hours(1), Some("UTC"));
+    Event {
+        title: remote.to_owned(),
+        series: Series::Recurring(Recurrence::of(&rule)),
+        ..Event::new(calendar, remote, time)
+    }
+}
+
+fn page(calendar: CalendarId, events: Vec<Event>) -> EventPage {
+    EventPage { calendar, events, removed: Vec::new(), listing: None }
+}
+
+fn id(calendar: CalendarId, event: &str, instance: Option<InstanceStart>) -> EventId {
+    EventId { calendar, event: event.to_owned(), instance }
+}
+
+fn weeks(first: i8, last: i8) -> Window {
+    Window::days(date(2026, 12, first), date(2026, 12, last), &TimeZone::UTC)
+}
+
+/// What shows in `window`: each occurrence's title and start.
+fn shown(store: &CalendarStore, window: Window) -> Vec<(String, Timestamp)> {
+    store
+        .occurrences(window, &TimeZone::UTC)
+        .into_iter()
+        .map(|occurrence| (occurrence.event.title.clone(), occurrence.time.window(&TimeZone::UTC).start))
+        .collect()
+}
+
+#[test]
+fn listed_calendars_keep_their_ids_show_in_order_and_leave_with_their_events() {
+    let mut store = store();
+    let birthdays = listed("birthdays", "Birthdays", AccessRole::Reader);
+    let alpha = listed("alpha", "Alpha squad", AccessRole::Reader);
+    let list = CalendarList { calendars: vec![birthdays, alpha], ..CalendarList::default() };
+    store.apply_calendar_list(ACCOUNT, list);
+    let titles: Vec<(&str, CalendarId)> = store.calendars().into_iter().map(|c| (c.title(), c.id)).collect();
+    assert_eq!(titles, [("Work", WORK), ("Alpha squad", CalendarId(4)), ("Birthdays", CalendarId(3)), ("Team", TEAM)]);
+    assert_eq!(
+        store.account(ACCOUNT).and_then(|account| account.list_token.as_deref()),
+        None,
+        "the last read said none"
+    );
+    let renamed = CalendarList {
+        calendars: vec![listed("team", "Team (shared)", AccessRole::Writer)],
+        ..CalendarList::default()
+    };
+    store.apply_calendar_list(ACCOUNT, renamed);
+    assert_eq!(
+        store.calendar(TEAM).map(Calendar::title),
+        Some("Team (shared)"),
+        "the same calendar, under the same id"
+    );
+    store.apply_events(page(TEAM, vec![meeting(TEAM, "standup", "2026-12-08T02:00:00Z", "2026-12-08T02:15:00Z")]));
+    assert_eq!(shown(&store, weeks(7, 13)).len(), 1);
+    store.take_changes();
+    let removed = CalendarList { removed: vec!["team".to_owned(), "alpha".to_owned()], ..CalendarList::default() };
+    store.apply_calendar_list(ACCOUNT, removed);
+    assert!(store.calendar(TEAM).is_none() && shown(&store, weeks(7, 13)).is_empty());
+    let changes = store.take_changes();
+    assert!(changes.calendars.contains(&(TEAM, None)) && changes.calendars.contains(&(CalendarId(4), None)));
+    store.apply_calendar_list(ACCOUNT, whole_list(vec![listed("work", "Work", AccessRole::Owner)]));
+    assert_eq!(store.calendars().len(), 1, "a whole list leaves out what it doesn't name");
+    assert_eq!(store.account(ACCOUNT).and_then(|account| account.list_token.as_deref()), Some("list-1"));
+}
+
+#[test]
+fn only_the_calendars_shown_show_their_events() {
+    let mut store = store();
+    store.apply_events(page(WORK, vec![meeting(WORK, "review", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z")]));
+    store.apply_events(page(TEAM, vec![meeting(TEAM, "standup", "2026-12-08T02:00:00Z", "2026-12-08T02:15:00Z")]));
+    let hidden = CalendarList {
+        calendars: vec![Calendar { selected: false, ..listed("team", "Team", AccessRole::Writer) }],
+        ..CalendarList::default()
+    };
+    store.apply_calendar_list(ACCOUNT, hidden);
+    assert_eq!(shown(&store, weeks(7, 13)), [("review".to_owned(), at("2026-12-07T09:00:00Z"))]);
+    assert!(store.event(&id(TEAM, "standup", None)).is_some(), "kept, only not shown");
+    let mut events = page(WORK, vec![meeting(WORK, "ghost", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z")]);
+    events.calendar = CalendarId(9);
+    store.apply_events(events);
+    assert!(store.event(&id(WORK, "ghost", None)).is_none(), "a page for a calendar not listed is passed over");
+}
+
+#[test]
+fn an_older_copy_never_takes_the_place_of_a_newer_one_and_the_same_copy_changes_nothing() {
+    let mut store = store();
+    let newer = Event {
+        etag: Some("2".to_owned()),
+        updated: Some(at("2026-12-06T10:00:00Z")),
+        title: "Review (moved)".to_owned(),
+        ..meeting(WORK, "review", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z")
+    };
+    store.apply_events(page(WORK, vec![newer.clone()]));
+    store.take_changes();
+    let older = Event {
+        etag: Some("1".to_owned()),
+        updated: Some(at("2026-12-05T10:00:00Z")),
+        title: "Review".to_owned(),
+        ..newer.clone()
+    };
+    let revision = store.revision();
+    store.apply_events(page(WORK, vec![older, newer.clone()]));
+    assert_eq!(store.event(&id(WORK, "review", None)).map(|row| row.title.as_str()), Some("Review (moved)"));
+    assert!(store.take_changes().is_empty(), "nothing new to keep");
+    assert!(store.revision() >= revision);
+}
+
+#[test]
+fn a_series_deleted_elsewhere_takes_its_instances_and_a_deleted_instance_keeps_its_series_from_making_it() {
+    let mut store = store();
+    let series = weekly(WORK, "standup", "2026-12-07T09:00:00Z");
+    let skipped = InstanceStart::At(at("2026-12-14T09:00:00Z"));
+    let cancelled = Event { status: Status::Cancelled, ..series.instance_row(skipped, &TimeZone::UTC) };
+    let moved_start = InstanceStart::At(at("2026-12-21T09:00:00Z"));
+    let moved = Event {
+        remote: "standup_20261221".to_owned(),
+        time: EventTime::timed(at("2026-12-22T09:00:00Z"), at("2026-12-22T10:00:00Z"), Some("UTC")),
+        ..series.instance_row(moved_start, &TimeZone::UTC)
+    };
+    store.apply_events(page(WORK, vec![cancelled, moved, series.clone()]));
+    let starts: Vec<Timestamp> = shown(&store, weeks(7, 28)).into_iter().map(|(_, start)| start).collect();
+    assert_eq!(starts, [at("2026-12-07T09:00:00Z"), at("2026-12-22T09:00:00Z"), at("2026-12-28T09:00:00Z")]);
+    store.apply_events(page(WORK, vec![Event { status: Status::Cancelled, ..series }]));
+    assert!(shown(&store, weeks(7, 28)).is_empty());
+    assert!(store.event(&id(WORK, "standup", Some(moved_start))).is_none(), "its instances went with it");
+}
+
+#[test]
+fn a_deleted_instance_whose_series_isnt_here_goes_when_the_listing_ends() {
+    let mut store = store();
+    let lonely_series = weekly(WORK, "elsewhere", "2026-12-07T09:00:00Z");
+    let start = InstanceStart::At(at("2026-12-14T09:00:00Z"));
+    let deleted = Event { status: Status::Cancelled, ..lonely_series.instance_row(start, &TimeZone::UTC) };
+    let invited_once = InstanceStart::At(at("2026-12-07T09:00:00Z"));
+    let one_instance =
+        Event { remote: "elsewhere_1".to_owned(), ..lonely_series.instance_row(invited_once, &TimeZone::UTC) };
+    store.apply_events(page(WORK, vec![deleted.clone()]));
+    assert!(store.event(&id(WORK, "elsewhere", Some(start))).is_some(), "kept while the listing goes on");
+    let ending = EventPage { listing: Some(Listing::Read { token: "e-1".to_owned() }), ..page(WORK, Vec::new()) };
+    store.apply_events(ending.clone());
+    assert!(store.event(&id(WORK, "elsewhere", Some(start))).is_none());
+    store.apply_events(EventPage { events: vec![one_instance, deleted], ..ending });
+    assert_eq!(
+        shown(&store, weeks(7, 13)),
+        [("elsewhere".to_owned(), at("2026-12-07T09:00:00Z"))],
+        "one instance shared"
+    );
+    assert_eq!(store.listing(WORK), Some(&Listing::Read { token: "e-1".to_owned() }));
+}
+
+#[test]
+fn reading_again_whole_takes_out_what_isnt_listed_again_but_what_was_over_before() {
+    let mut store = store();
+    let kept = meeting(WORK, "kept", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z");
+    let gone = meeting(WORK, "gone", "2026-12-08T09:00:00Z", "2026-12-08T10:00:00Z");
+    let old = meeting(WORK, "old", "2025-01-07T09:00:00Z", "2025-01-07T10:00:00Z");
+    let ended: Rule = "FREQ=WEEKLY;COUNT=2".parse().unwrap();
+    let old_series = Event {
+        series: Series::Recurring(Recurrence::of(&ended)),
+        ..weekly(WORK, "old-series", "2025-01-06T09:00:00Z")
+    };
+    let forever = weekly(WORK, "forever", "2025-01-06T09:00:00Z");
+    store.apply_events(page(WORK, vec![kept.clone(), gone, old, old_series, forever]));
+    let since = at("2025-12-07T00:00:00Z");
+    store.begin_rereading(WORK, since);
+    assert_eq!(store.listing(WORK), Some(&Listing::Rereading { since }));
+    let ending = EventPage { listing: Some(Listing::Read { token: "e-2".to_owned() }), ..page(WORK, vec![kept]) };
+    store.apply_events(ending);
+    let mut left: Vec<String> = store.rows.rows().map(|row| row.remote.clone()).collect();
+    left.sort();
+    assert_eq!(left, ["kept", "old", "old-series"]);
+}
+
+#[test]
+fn copies_of_one_event_are_found_by_its_uid_across_calendars() {
+    let mut store = store();
+    let invite = |calendar| Event {
+        uid: Some("u-1@example.com".to_owned()),
+        ..meeting(calendar, "invite", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z")
+    };
+    store.apply_events(page(WORK, vec![invite(WORK)]));
+    store.apply_events(page(TEAM, vec![invite(TEAM)]));
+    let mut calendars: Vec<CalendarId> = store.copies("u-1@example.com").iter().map(|copy| copy.calendar).collect();
+    calendars.sort();
+    assert_eq!(calendars, [WORK, TEAM]);
+    assert_eq!(store.occurrences(weeks(7, 13), &TimeZone::UTC).len(), 1, "shown once");
+    store.apply_events(EventPage { removed: vec![id(TEAM, "invite", None)], ..page(TEAM, Vec::new()) });
+    assert_eq!(store.copies("u-1@example.com").len(), 1);
+    assert!(store.copies("nobody").is_empty());
+}
+
+#[test]
+fn an_instance_is_found_by_its_id_whether_its_series_makes_it_or_it_has_its_own_row() {
+    let mut store = store();
+    let series = weekly(WORK, "standup", "2026-12-07T09:00:00Z");
+    let changed_start = InstanceStart::At(at("2026-12-21T09:00:00Z"));
+    let changed = Event { title: "Standup (long)".to_owned(), ..series.instance_row(changed_start, &TimeZone::UTC) };
+    store.apply_events(page(WORK, vec![series, changed]));
+    let made = InstanceStart::At(at("2026-12-14T09:00:00Z"));
+    let occurrence = store.occurrence(&id(WORK, "standup", Some(made))).unwrap();
+    assert_eq!(
+        (occurrence.event.title.as_str(), occurrence.time.window(&TimeZone::UTC).start),
+        ("standup", at("2026-12-14T09:00:00Z"))
+    );
+    assert_eq!(occurrence.id(), id(WORK, "standup", Some(made)));
+    let own = store.occurrence(&id(WORK, "standup", Some(changed_start))).unwrap();
+    assert_eq!(own.event.title, "Standup (long)");
+    assert!(store.occurrence(&id(WORK, "nothing", Some(made))).is_none());
+}
+
+#[test]
+fn changes_name_each_record_once_as_it_now_stands() {
+    let mut store = store();
+    let first = store.take_changes();
+    assert_eq!(first.accounts.len(), 1);
+    assert_eq!(
+        first.calendars.iter().map(|(id, listed)| (*id, listed.is_some())).collect::<Vec<_>>(),
+        [(WORK, true), (TEAM, true)]
+    );
+    let review = meeting(WORK, "review", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z");
+    store.apply_events(page(WORK, vec![review.clone(), Event { title: "Review!".to_owned(), ..review.clone() }]));
+    let changes = store.take_changes();
+    assert_eq!(changes.events.len(), 1);
+    assert_eq!(changes.events[0].1.as_ref().map(|row| row.title.as_str()), Some("Review!"));
+    store.apply_events(EventPage { removed: vec![review.id()], ..page(WORK, Vec::new()) });
+    assert_eq!(store.take_changes().events, [(review.id(), None)]);
+    assert!(store.take_changes().is_empty());
+}
+
+/// What `changes` leave kept, as a saved store.
+fn saved(changes: CalendarChanges) -> SavedCalendars {
+    SavedCalendars {
+        accounts: changes.accounts.into_iter().filter_map(|(id, account)| Some((id, account?))).collect(),
+        calendars: changes.calendars.into_iter().filter_map(|(_, listed)| listed).collect(),
+        events: changes.events.into_iter().filter_map(|(_, row)| row.map(|row| (*row).clone())).collect(),
+        requests: changes.requests.into_iter().filter_map(|(_, request)| request).collect(),
+    }
+}
+
+#[test]
+fn a_kept_store_reads_back_with_its_changes_on_their_way_shown_over_the_services_copies() {
+    let mut store = store();
+    let me = Attendee { is_self: true, ..Attendee::new("me@example.com") };
+    let organizer = Some(Person { email: Some("ploy@example.com".to_owned()), ..Person::default() });
+    let standup = Event { attendees: vec![me], organizer, ..weekly(TEAM, "standup", "2026-12-07T09:00:00Z") };
+    let review = meeting(WORK, "review", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z");
+    let lunch = meeting(WORK, "lunch", "2026-12-08T05:00:00Z", "2026-12-08T06:00:00Z");
+    let retro = weekly(WORK, "retro", "2026-12-11T09:00:00Z");
+    store.apply_events(page(WORK, vec![review.clone(), lunch.clone(), retro.clone()]));
+    store.apply_events(page(TEAM, vec![standup.clone()]));
+    let mut kept = saved(store.take_changes());
+    let now = at("2026-12-07T08:00:00Z");
+    let second = InstanceStart::At(at("2026-12-14T09:00:00Z"));
+    let request = |id: u64, work: Work| Request::new(RequestId(id), work, false, now);
+    let new = meeting(WORK, "new-1", "2026-12-09T09:00:00Z", "2026-12-09T09:30:00Z");
+    let retitled = EventChanges { title: Some("Design review".to_owned()), ..EventChanges::default() };
+    kept.requests = vec![
+        request(1, Work::Update { target: review.id(), changes: retitled }),
+        request(2, Work::Move { event: lunch.id(), to: TEAM }),
+        request(3, Work::Delete { target: retro.id() }),
+        request(
+            4,
+            Work::Respond { target: id(TEAM, "standup", Some(second)), response: Response::Accepted, comment: None },
+        ),
+        Request {
+            stage: Stage::Asked { since: now, tries: Tries { asked: 1, troubles: 0 } },
+            reached: true,
+            ..request(5, Work::Create(new))
+        },
+    ];
+    let mut loaded = CalendarStore::load(kept);
+    let mut titles: Vec<String> = shown(&loaded, weeks(7, 13)).into_iter().map(|(title, _)| title).collect();
+    titles.sort();
+    assert_eq!(titles, ["Design review", "lunch", "new-1", "standup"], "the retro series is deleted");
+    assert_eq!(loaded.event(&id(TEAM, "lunch", None)).map(|row| row.calendar), Some(TEAM));
+    assert!(loaded.event(&id(WORK, "lunch", None)).is_none());
+    let answered = loaded.event(&id(TEAM, "standup", Some(second))).unwrap();
+    assert_eq!(answered.my_response(), Some(Response::Accepted), "the instance answered got a row of its own");
+    assert_eq!(loaded.event(&id(TEAM, "standup", None)).unwrap().my_response(), Some(Response::NeedsAction));
+    assert_eq!(loaded.requests[&RequestId(5)].stage, Stage::Due { at: now, tries: Tries { asked: 1, troubles: 0 } });
+    assert!(loaded.take_changes().is_empty(), "reading back changes nothing kept");
+    assert_eq!(loaded.event(&review.id()).map(|row| Arc::strong_count(row) >= 1), Some(true));
+}

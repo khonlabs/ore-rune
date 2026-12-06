@@ -1,0 +1,211 @@
+//! What the services hold, as it reaches the store: an account's calendar list, and pages of a
+//! calendar's events. A service's copy always takes the place of the one here, but for an older
+//! copy (from a search, or a read of a stretch of time) arriving after a newer one; the changes on
+//! their way stay shown over it.
+
+use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use ore_core::AccountId;
+
+use super::{CalendarStore, Listed};
+use crate::calendar::{Calendar, CalendarId};
+use crate::event::{Event, EventId, Series, Status};
+
+/// How far a calendar's events have been read from its service.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Listing {
+    /// Not at all: nothing of it is here yet.
+    #[default]
+    Unread,
+    /// The weeks around the day it was first looked at; not yet the rest.
+    Glimpsed,
+    /// Every event from a year back on; what changed since is read from `token`.
+    Read { token: String },
+    /// Being read again whole from `since` on, its token having run out: an event of that stretch
+    /// its service doesn't list again by the end is gone.
+    Rereading { since: Timestamp },
+}
+
+/// An account's calendar list as its service gave it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CalendarList {
+    /// The calendars listed, matched to the ones here by their service's id; each one's `id` is
+    /// the store's to give, so what it holds is passed over.
+    pub calendars: Vec<Calendar>,
+    /// Calendars the service says left the list, by its ids for them.
+    pub removed: Vec<String>,
+    /// The list is whole: a calendar here that isn't in it left it.
+    pub complete: bool,
+    /// Where the next read of the list starts.
+    pub token: Option<String>,
+}
+
+/// A page of a calendar's events as its service gave them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventPage {
+    pub calendar: CalendarId,
+    pub events: Vec<Event>,
+    /// Rows the service deleted: a single event, a whole series, or one instance's own row.
+    pub removed: Vec<EventId>,
+    /// On the page that ends a listing, how far the calendar is read after it; None while more
+    /// pages follow.
+    pub listing: Option<Listing>,
+}
+
+impl CalendarStore {
+    /// Takes `account`'s calendar list from its service.
+    pub fn apply_calendar_list(&mut self, account: AccountId, list: CalendarList) {
+        let listed: HashSet<String> = list.calendars.iter().map(|calendar| calendar.remote.clone()).collect();
+        for calendar in list.calendars {
+            let existing =
+                self.listed.values().find(|l| l.calendar.account == account && l.calendar.remote == calendar.remote);
+            let (id, listing) = match existing {
+                Some(existing) => (existing.calendar.id, existing.listing.clone()),
+                None => {
+                    self.next_calendar += 1;
+                    (CalendarId(self.next_calendar), Listing::Unread)
+                }
+            };
+            let calendar = Calendar { id, account, ..calendar };
+            if self.listed.get(&id).is_some_and(|kept| kept.calendar == calendar) {
+                continue;
+            }
+            self.listed.insert(id, Listed { calendar, listing });
+            self.journal.calendars.insert(id);
+            self.rebuild_calendar(id);
+        }
+        let gone: Vec<CalendarId> = self
+            .listed
+            .values()
+            .filter(|l| l.calendar.account == account)
+            .filter(|l| {
+                let remote = &l.calendar.remote;
+                if list.complete { !listed.contains(remote) } else { list.removed.contains(remote) }
+            })
+            .map(|l| l.calendar.id)
+            .collect();
+        for id in gone {
+            self.remove_calendar(id);
+        }
+        let token = list.token;
+        self.change_account(account, |kept| kept.list_token = token);
+    }
+
+    /// Starts reading calendar `id` again whole from `since` on, its token having run out.
+    pub fn begin_rereading(&mut self, id: CalendarId, since: Timestamp) {
+        let Some(listed) = self.listed.get_mut(&id) else { return };
+        listed.listing = Listing::Rereading { since };
+        self.relisted.insert(id, HashSet::new());
+        self.journal.calendars.insert(id);
+    }
+
+    /// Takes a page of a calendar's events from its service. A page for a calendar no longer
+    /// listed is passed over.
+    pub fn apply_events(&mut self, page: EventPage) {
+        let Some(listed) = self.listed.get(&page.calendar) else { return };
+        let rereading = match listed.listing {
+            Listing::Rereading { since } => Some(since),
+            _ => None,
+        };
+        let mut changed = BTreeSet::new();
+        for event in page.events.into_iter().filter(|event| event.calendar == page.calendar) {
+            let id = event.id();
+            if let Some(relisted) = self.relisted.get_mut(&page.calendar) {
+                relisted.insert(id.clone());
+            }
+            let gone = event.status == Status::Cancelled && !matches!(event.series, Series::Instance { .. });
+            if gone {
+                self.remove_server_family(&id, &mut changed);
+            } else if self.takes(&event) {
+                self.journal.events.insert(id.clone());
+                self.server.insert(Arc::new(event));
+                changed.insert(id.whole());
+            }
+        }
+        for id in &page.removed {
+            match id.instance {
+                None => self.remove_server_family(id, &mut changed),
+                Some(_) => {
+                    if self.server.remove(id).is_some() {
+                        self.journal.events.insert(id.clone());
+                        changed.insert(id.whole());
+                    }
+                }
+            }
+        }
+        if let Some(listing) = page.listing {
+            if let (Some(since), Listing::Read { .. }) = (rereading, &listing) {
+                self.sweep_unlisted(page.calendar, since, &mut changed);
+            }
+            self.prune_orphan_cancellations(page.calendar, &mut changed);
+            if let Some(listed) = self.listed.get_mut(&page.calendar) {
+                listed.listing = listing;
+                self.journal.calendars.insert(page.calendar);
+            }
+        }
+        self.rebuild(changed);
+    }
+
+    /// Whether the service's copy `event` takes the place of the one here: not when it is the
+    /// same, nor when it is older.
+    fn takes(&self, event: &Event) -> bool {
+        let Some(kept) = self.server.get(&event.id()) else { return true };
+        let same = kept.etag.is_some() && kept.etag == event.etag && **kept == *event;
+        let older = matches!((event.updated, kept.updated), (Some(incoming), Some(kept)) if incoming < kept);
+        !same && !older
+    }
+
+    fn remove_server_family(&mut self, id: &EventId, changed: &mut BTreeSet<EventId>) {
+        let whole = id.whole();
+        for row in self.server.take_family(&whole) {
+            self.journal.events.insert(row.id());
+        }
+        changed.insert(whole);
+    }
+
+    /// After calendar `id` was read again whole from `since` on, takes out the rows its service
+    /// didn't list again, but for those over before `since`, which the reading didn't reach.
+    fn sweep_unlisted(&mut self, id: CalendarId, since: Timestamp, changed: &mut BTreeSet<EventId>) {
+        let relisted = self.relisted.remove(&id).unwrap_or_default();
+        let unlisted: Vec<EventId> = self
+            .server
+            .rows()
+            .filter(|row| row.calendar == id && !relisted.contains(&row.id()))
+            .filter(|row| !self.over_before(row, since))
+            .map(|row| row.id())
+            .collect();
+        for row in unlisted {
+            self.server.remove(&row);
+            self.journal.events.insert(row.clone());
+            changed.insert(row.whole());
+        }
+    }
+
+    /// Whether `row` happens wholly before `since`: a series, its last instance.
+    fn over_before(&self, row: &Event, since: Timestamp) -> bool {
+        let zone = self.series_zone(row);
+        let window = row.time.window(&zone);
+        match &row.series {
+            Series::Recurring(recurrence) => recurrence
+                .last_start(row.time.instance_start(), &zone)
+                .is_some_and(|last| last + window.duration() < since),
+            Series::Single | Series::Instance { .. } => window.end < since,
+        }
+    }
+
+    /// Takes out the instances of calendar `id` deleted on their own whose series isn't here: they
+    /// only kept a series from making them.
+    fn prune_orphan_cancellations(&mut self, id: CalendarId, changed: &mut BTreeSet<EventId>) {
+        for whole in self.server.families_of(id) {
+            let orphaned = self
+                .server
+                .family(&whole)
+                .all(|row| row.series.instance_start().is_some() && row.status == Status::Cancelled);
+            if orphaned {
+                self.remove_server_family(&whole, changed);
+            }
+        }
+    }
+}
