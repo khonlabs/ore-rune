@@ -8,6 +8,7 @@
 //! reaches and who hears of it ([`asking`]); the editor closes once the change is made, and stays
 //! open should the person let it go.
 
+pub(crate) mod custom_repeat;
 mod guests;
 mod reminders;
 mod sections;
@@ -18,6 +19,7 @@ use jiff::tz::TimeZone;
 use ore_calendar::draft::{Draft, GuestError};
 use ore_calendar::event::EventId;
 use ore_calendar::intent::CalendarIntent;
+use ore_calendar::repeat::CustomRepeat;
 use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, DateFieldState, Dialog, IconButton, IconButtonVariant, TimeFieldState};
@@ -96,8 +98,18 @@ pub(crate) struct Editor {
     fields: Fields,
     /// What was wrong with the guests typed, until they are typed again.
     guest_error: Option<GuestError>,
-    /// The menu open in it.
-    menu: Option<Menu>,
+    over: Over,
+}
+
+/// What the editor lays over the window beside it.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum Over {
+    #[default]
+    Nothing,
+    /// One of its menus, open.
+    Menu(Menu),
+    /// The sheet building a repeat of the person's own, as it is so far.
+    CustomRepeat(CustomRepeat),
 }
 
 impl Editor {
@@ -105,7 +117,7 @@ impl Editor {
     pub(crate) fn new(draft: Draft, zone: &TimeZone) -> Self {
         let mut fields = Fields::default();
         fields.show(&draft, zone);
-        Self { draft, fields, guest_error: None, menu: None }
+        Self { draft, fields, guest_error: None, over: Over::Nothing }
     }
 
     pub(crate) fn draft(&self) -> &Draft {
@@ -180,11 +192,12 @@ impl Panel {
         !matches!(self.editing, Editing::Closed)
     }
 
-    /// Whether it asks something over the window: whether to let changes go, or one of its menus.
+    /// Whether it asks something over the window: whether to let changes go, one of its menus, or
+    /// how the event repeats.
     pub(crate) fn is_asking(&self) -> bool {
         match &self.editing {
             Editing::Closed => false,
-            Editing::Open(editor) => editor.menu.is_some(),
+            Editing::Open(editor) => editor.over != Over::Nothing,
             Editing::Discarding { .. } => true,
         }
     }
@@ -201,11 +214,11 @@ impl Panel {
     }
 
     /// Answers what is asked over the window as the person leaves the calendar: the changes are
-    /// kept, and its menu closes.
+    /// kept, and its menu or sheet closes as if cancelled.
     pub(crate) fn dismiss(&mut self) {
         step(&mut self.editing, Event::Keep);
         if let Editing::Open(editor) = &mut self.editing {
-            editor.menu = None;
+            editor.over = Over::Nothing;
         }
     }
 
@@ -242,6 +255,8 @@ struct Fields {
     place: TextEdit,
     starts: When,
     ends: When,
+    /// The custom repeat sheet's.
+    repeat: custom_repeat::Fields,
 }
 
 impl Fields {
@@ -448,15 +463,22 @@ fn change<H: CalendarHost>(host: &mut H, change: impl FnOnce(&mut Draft, &H)) {
 
 /// Opens menu `menu` of the editor, or closes it when it is open.
 fn toggle_menu<H: CalendarHost>(host: &mut H, menu: Menu) {
-    edit(host, |editor, _| editor.menu = if editor.menu == Some(menu) { None } else { Some(menu) });
+    edit(host, |editor, _| {
+        editor.over = if editor.over == Over::Menu(menu) { Over::Nothing } else { Over::Menu(menu) };
+    });
 }
 
+/// Closes the menu open in the editor, if one is.
 fn close_menu<H: CalendarHost>(host: &mut H) {
-    edit(host, |editor, _| editor.menu = None);
+    edit(host, |editor, _| {
+        if matches!(editor.over, Over::Menu(_)) {
+            editor.over = Over::Nothing;
+        }
+    });
 }
 
-/// The editor beside the page, its menus and question laid over the window in `layer`; None while
-/// it is closed.
+/// The editor beside the page, its menus, sheet and question laid over the window in `layer`; None
+/// while it is closed.
 pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
     let k = &scheme.kit;
     let editor = host.calendar_half().editor.editor()?;
@@ -470,6 +492,7 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
         .gap(space::LG)
         .scroll(ScrollSpec::default())
         .children(sections.all(layer));
+    custom_repeat::view(host, editor, k, layer);
     discard_dialog::<H>(&host.calendar_half().editor.editing, scheme, layer);
     Some(
         col()

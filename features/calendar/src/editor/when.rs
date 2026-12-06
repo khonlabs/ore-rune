@@ -10,14 +10,15 @@ use rune::{El, col, row};
 use rune_kit::{DateField, SelectOption, Switch, TimeField};
 
 use super::sections::{Sections, labelled, note, section as titled};
-use super::{Bound, Editor, KEY, Menu, change, edit};
+use super::{Bound, Editor, KEY, Menu, change, custom_repeat, edit};
 use crate::CalendarHost;
 use crate::values::{date_value, weekday};
 
-/// The repeat choice that is none, and the one that is the series' own when it is none of the
-/// presets.
+/// The repeat choice that is none; the one that is the series' own when it is none of the presets;
+/// and the one that opens the sheet to build one's own.
 const NEVER: &str = "never";
 const OWN: &str = "own";
+const CUSTOM: &str = "custom";
 /// How wide a time field is: its hour and minute, never squeezed by the date beside it.
 const TIME_WIDTH: f32 = 9.0 * space::GRID;
 
@@ -104,7 +105,7 @@ fn take<H: CalendarHost>(host: &mut H, which: Bound) {
 }
 
 /// How the event repeats: never, one of the presets, read from its first day, or the series' own
-/// way when it is none of them, which stays unless another is chosen.
+/// way when it is none of them, which stays unless another is chosen; Custom… builds one.
 fn repeat<H: CalendarHost>(sections: &Sections<H>, repeating: &Repeating, may: bool, layer: &mut Vec<El>) -> El {
     let draft = &sections.editor.draft;
     let first = draft.first_day(sections.host.calendar_half().zone());
@@ -118,10 +119,15 @@ fn repeat<H: CalendarHost>(sections: &Sections<H>, repeating: &Repeating, may: b
             OWN
         }
     };
+    options.push(SelectOption::new(CUSTOM, "Custom…"));
     let menu = sections.menu(Menu::Repeat, &options, chosen, |host: &mut H, id| {
         let repeat = match id {
             NEVER => None,
             OWN => return,
+            CUSTOM => {
+                custom_repeat::open(host);
+                return;
+            }
             id => match Repeat::ALL.into_iter().find(|&repeat| repeat_name(repeat) == id) {
                 Some(repeat) => Some(repeat),
                 None => return,

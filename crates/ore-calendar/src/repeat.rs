@@ -1,11 +1,16 @@
 //! The repeats an editor offers in one click, each a plain rule for the event's first day: daily,
-//! every weekday, weekly on its weekday, monthly on its date or its weekday, annually.
+//! every weekday, weekly on its weekday, monthly on its date or its weekday, annually; and one of
+//! the person's own ([`CustomRepeat`]).
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 use crate::describe::describe;
 use crate::rule::{Frequency, NthWeekday, Rule};
+
+mod custom;
+
+pub use custom::{CustomRepeat, MonthlyOn, Stop};
 
 /// One of the repeats an editor offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -56,15 +61,25 @@ impl Repeat {
     pub fn of(rule: &Rule, start: Date) -> Option<Repeat> {
         Self::ALL.into_iter().find(|repeat| repeat.rule(start) == *rule)
     }
+}
 
-    /// The repeat chosen for `old`, kept for the event's new first day `new`: weekly on the new
-    /// weekday, monthly on the new date. A rule that is none of them stays as it is.
-    pub fn following(rule: &Rule, old: Date, new: Date) -> Rule {
-        match Self::of(&Rule { ends: crate::rule::Ends::Never, ..rule.clone() }, old) {
-            Some(repeat) => Rule { ends: rule.ends, ..repeat.rule(new) },
-            None => rule.clone(),
+/// `rule`, chosen for a series whose first day was `old`, kept for its new first day `new`: a day
+/// it takes from its first day moves with it, weekly on that weekday alone or monthly on its date
+/// or its weekday's place, so "every 2 weeks on Monday" becomes "on Wednesday", its interval and
+/// end kept. Any other rule stays as it is: every weekday, weekly on several days.
+pub fn following(rule: &Rule, old: Date, new: Date) -> Rule {
+    let on = |day: Date| -> Vec<Rule> {
+        let plain = Rule { ends: rule.ends, week_start: rule.week_start, ..Rule::new(rule.frequency, rule.interval) };
+        match rule.frequency {
+            Frequency::Weekly => vec![Rule { weekdays: vec![NthWeekday::every(day.weekday())], ..plain }],
+            Frequency::Monthly => vec![
+                Rule { month_days: vec![day.day()], ..plain.clone() },
+                Rule { weekdays: vec![NthWeekday::nth(place_in_month(day), day.weekday())], ..plain },
+            ],
+            Frequency::Daily | Frequency::Yearly => Vec::new(),
         }
-    }
+    };
+    on(old).into_iter().zip(on(new)).find(|(was, _)| was == rule).map_or_else(|| rule.clone(), |(_, moved)| moved)
 }
 
 /// Which of its weekday in its month `day` is: 1 to 4, or -1 when it is the last, as the last

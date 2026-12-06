@@ -1556,6 +1556,12 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   หลังสุด: create → delete, update → `reverting`, move → ย้ายกลับ, delete → restore (เฉพาะ event เดี่ยวของตัวเอง); การแก้ที่
   แจ้งแขกทางเมลแล้วไม่มี reversal (`UndoError::AlreadySaved` "That change has already been saved."); ปฏิทินที่ไปพร้อม account
   ที่ถูกเอาออกไม่ได้รับ reversal (`UndoError::NotFound`) — ไม่มีคำขอค้างถึงปฏิทินที่ไม่อยู่แล้ว
+- **การซ้ำแบบของผู้ใช้** (`repeat::CustomRepeat`) — สิ่งที่ sheet Custom… สร้าง: ทุก `every` วัน/สัปดาห์/เดือน/ปี (1–99),
+  วันในสัปดาห์ของรายสัปดาห์ (อย่างน้อยหนึ่งวัน: วันสุดท้าย toggle ออกไม่ได้), รายเดือนตามวันที่หรือวันในสัปดาห์ลำดับที่ของวัน
+  แรก (`MonthlyOn`), และหยุดเมื่อไร (`Stop::{Never, OnDate, AfterTimes}`; วันสุดท้ายและจำนวนครั้ง 1–999 จำไว้ระหว่างสลับ).
+  `of(rule, start, zone)` อ่านจากกฎของ series (ไม่มีกฎ = รายสัปดาห์วันของวันแรก, จบสามเดือนหลัง, 10 ครั้ง), `rule(start, all_day,
+  zone)` เขียนกฎสำหรับวันแรก — วันสุดท้ายก่อนวันแรกเป็นวันแรก; event ทั้งวันจบด้วยวันที่ มีเวลาจบด้วยวินาทีสุดท้ายของวันนั้น
+  เป็น instant แบบที่ Google เขียน; `words(start)` คือคำที่ sheet แสดง ("Every 2 weeks on Monday and Wednesday, 6 times")
 - **Draft** (`draft`) — event ระหว่างที่ผู้ใช้แก้ก่อนบันทึก กฎของ editor ทั้งหมดอยู่ที่นี่ไม่ใช่ใน view: `Draft::new_on(store, day,
   now, zone, random)` (event ใหม่บน `store.default_calendar()` — ปฏิทินหลักที่เขียนได้ ไม่งั้นอันแรกที่เขียนได้; ไม่มีก็ `None`
   — เวลาจาก `new_event_time`: วันนี้ = ครึ่งชั่วโมงถัดไป วันอื่น = 09:00, ยาวตาม `default_event_minutes` ของ account),
@@ -1563,7 +1569,10 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   บนปฏิทินเดิมเมื่อเพิ่มได้ ไม่งั้นบนปฏิทินที่ event ใหม่ไป: ผู้ใช้เป็นผู้จัด แขกถูกเชิญใหม่ call ใหม่ — `copy_of`). การแก้: ชื่อ ที่
   notes (notes ที่ไม่ได้แตะคง markup เดิม), สี, ปฏิทิน (`calendar_choices`: ใน account เดียวกันสำหรับ event ที่มีอยู่), ทั้งวัน
   (กลับเป็นมีเวลาได้เวลาเดิมคืน), เริ่ม (จบเลื่อนตามโดยยาวเท่าเดิม และการซ้ำรายสัปดาห์ย้ายวันตาม) / จบ (ก่อนเริ่มไม่ได้),
-  การซ้ำ (`Repeating::{Never, Preset, Own}`: แบบของ series เองคงไว้จนเลือกอื่น), ชนิด (`KindChoice`: event / out of office
+  การซ้ำ (`Repeating::{Never, Preset(Repeat), Custom(words)}`: แบบของ series เองคงไว้จนเลือกอื่น; `custom_repeat` /
+  `set_custom_repeat` อ่านและเขียนแบบที่ผู้ใช้สร้างเอง — กฎเดิมได้ไม่เปลี่ยนอะไร วันที่ series เว้นไว้คงอยู่; เลื่อนวันแรกแล้ว
+  การซ้ำที่เลือกใน editor ซึ่งเอาวันมาจากวันแรก — รายสัปดาห์วันเดียว, รายเดือนวันที่หรือวันในสัปดาห์ลำดับที่เท่านั้น — ย้ายตาม
+  ไม่ว่าจะเป็น preset หรือแบบของผู้ใช้: `repeat::following`), ชนิด (`KindChoice`: event / out of office
   / focus time / working location — แต่ละชนิดตั้งสิ่งที่มันต้องการ), แขก (`read_guests` อ่านที่อยู่ที่พิมพ์คั่นด้วย , ; หรือขึ้น
   บรรทัด, `GuestError` บอกอันที่ไม่ใช่ที่อยู่; แขกคนแรกพาผู้ใช้เข้ารายชื่อเป็นผู้จัด), การเตือน (ของปฏิทิน หรือของ event เอง),
   ว่าง/ไม่ว่าง, ใครเห็น, video call. `permissions(store)` / `read_only_reason` ตามสิทธิ์ของต้นฉบับ (คำเชิญแก้ชื่อไม่ได้ แต่สี
@@ -1796,7 +1805,17 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   - **คีย์บอร์ด** — Escape (`El::on_escape` ของ panel) ปิด (ถามก่อนเมื่อมีการแก้); ปิดแล้ว focus กลับไปที่ปุ่ม + (`focus_return`)
     ไม่ใช่ช่องค้นข้าง ๆ คีย์ของปฏิทินจึงใช้ได้ทันที (⌘Z เอาการเพิ่มคืน). handler ของช่องอ่านข้อความ**ก่อน** `change` เพราะ
     `edit` ยก editor ออกจาก host ระหว่างแก้ (`mem::take`)
-  - scene `calendar-editor-new` (event ใหม่วันนี้), `calendar-editor-edit` (design review ของ demo)
+  - **สิ่งที่วางเหนือหน้าต่าง** — `Over::{Nothing, Menu(menu), CustomRepeat(repeat)}`: เมนูที่เปิดหรือ sheet ที่สร้างการซ้ำ
+    อย่างใดอย่างหนึ่ง (ไม่ใช่ `Option` สองตัว); ระหว่างนั้น `is_asking` และไปเมล (`dismiss`) ปิดเหมือน Cancel
+  - **Custom Repeat** (`editor/custom_repeat.rs`, key `calendar-editor-custom-*`) — "Custom…" ท้ายเมนู Repeat (หรือ
+    `ore_feature_calendar::custom_repeat`) เปิด dialog กว้าง 54 grid บน `CustomRepeat` ของ event: Repeats (segmented Daily /
+    Weekly / Monthly / Yearly), Every (`NumberField` + stepper + หน่วยตามจำนวน), On (รายสัปดาห์: ปุ่ม toggle 7 วันเริ่มจากวันแรก
+    ของสัปดาห์ที่ผู้ใช้ตั้ง ตัวอักษรเดียว ชื่อเต็มให้ assistive technology; รายเดือน: radio "On day 9" / "On the second
+    Wednesday" ป้ายตรงกับตัวเลือกแรก — `labelled_choices`), Ends (Never / On Date / After แล้ว `DateField` ตั้งแต่วันแรก หรือ
+    จำนวนครั้ง), และคำของการซ้ำใต้แถว. Done ให้ draft (`set_custom_repeat`), Cancel / Escape / ×  ไม่เปลี่ยนอะไร; picker ของวันที่
+    วางเหนือ dialog (สร้างใส่ `over` แล้ว `layer.extend` หลัง dialog เหมือน Settings)
+  - scene `calendar-editor-new` (event ใหม่วันนี้), `calendar-editor-edit` (design review ของ demo), `calendar-editor-custom-repeat`
+    (sheet บน event ใหม่)
 - **Escape** — ปิด editor (ถามก่อนเมื่อมีการแก้), ปิด list ข้างหน้า (`El::on_escape` บน aside: ทำงานไม่ว่า focus อยู่ตรงไหน
   ในนั้น), ปิดรายละเอียด, แล้วปล่อย event ที่เลือก (Deselect Event ในตารางคีย์)
 - **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน,

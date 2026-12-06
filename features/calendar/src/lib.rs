@@ -334,6 +334,13 @@ pub fn edit_picked<H: CalendarHost>(host: &mut H) -> bool {
     }
 }
 
+/// Opens the sheet that builds a repeat of the person's own over the editor, as the Repeat menu's
+/// Custom… does. False when the editor is closed, or the event's repeat isn't the person's to
+/// change.
+pub fn custom_repeat<H: CalendarHost>(host: &mut H) -> bool {
+    editor::custom_repeat::open(host)
+}
+
 /// The calendar's page, as the view the person chose draws it, with the details of the event whose
 /// details show hanging from it into `layer`; while the search field holds words, the events they
 /// find instead. Beside it, the editor while it is open, else the day listed beside the month or

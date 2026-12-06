@@ -263,6 +263,12 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_details(s, "review");
         ore_feature_calendar::edit_picked(s);
     }),
+    // Custom… over the new event: weekly on today's weekday until another way is built.
+    ("calendar-editor-custom-repeat", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        ore_feature_calendar::new_event(s);
+        ore_feature_calendar::custom_repeat(s);
+    }),
     // Deleting this week's 1:1, one of a series the demo account called with a guest: which of its
     // events goes is asked first.
     ("calendar-delete-series", |s: &mut App| {

@@ -1,6 +1,6 @@
 use jiff::civil::date;
 
-use super::{Repeat, place_in_month};
+use super::{Repeat, following, place_in_month};
 use crate::Rule;
 
 #[test]
@@ -42,12 +42,19 @@ fn the_last_weekday_of_a_month_is_last_rather_than_fourth_or_fifth() {
 }
 
 #[test]
-fn a_repeat_follows_the_first_day_when_it_moves_and_any_other_rule_stays() {
-    let weekly: Rule = "FREQ=WEEKLY;BYDAY=MO;COUNT=4".parse().unwrap();
-    let moved = Repeat::following(&weekly, date(2026, 12, 7), date(2026, 12, 9));
-    assert_eq!(moved.to_string(), "FREQ=WEEKLY;COUNT=4;BYDAY=WE", "its end kept");
-    let custom: Rule = "FREQ=WEEKLY;BYDAY=MO,TH".parse().unwrap();
-    assert_eq!(Repeat::following(&custom, date(2026, 12, 7), date(2026, 12, 9)), custom);
-    assert_eq!(Repeat::of(&"FREQ=DAILY".parse().unwrap(), date(2026, 12, 7)), Some(Repeat::Daily));
-    assert_eq!(Repeat::of(&"FREQ=MONTHLY;BYMONTHDAY=8".parse().unwrap(), date(2026, 12, 7)), None);
+fn a_repeat_on_its_first_days_day_follows_it_and_any_other_rule_stays() {
+    let (monday, wednesday) = (date(2026, 12, 7), date(2026, 12, 9));
+    let moved = |rule: &str, to| following(&rule.parse().unwrap(), monday, to).to_string();
+    assert_eq!(moved("FREQ=WEEKLY;BYDAY=MO;COUNT=4", wednesday), "FREQ=WEEKLY;COUNT=4;BYDAY=WE", "its end kept");
+    assert_eq!(moved("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", wednesday), "FREQ=WEEKLY;INTERVAL=2;BYDAY=WE", "its own too");
+    assert_eq!(moved("FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=7", wednesday), "FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=9");
+    // 7 December is the first Monday; 30 December the last Wednesday.
+    assert_eq!(moved("FREQ=MONTHLY;BYDAY=1MO", date(2026, 12, 30)), "FREQ=MONTHLY;BYDAY=-1WE");
+    for stays in
+        ["FREQ=WEEKLY;BYDAY=MO,TH", "FREQ=WEEKLY;BYDAY=TU", "FREQ=MONTHLY;BYMONTHDAY=7;BYMONTH=3", "FREQ=DAILY"]
+    {
+        assert_eq!(moved(stays, wednesday), stays.parse::<Rule>().unwrap().to_string(), "{stays}");
+    }
+    assert_eq!(Repeat::of(&"FREQ=DAILY".parse().unwrap(), monday), Some(Repeat::Daily));
+    assert_eq!(Repeat::of(&"FREQ=MONTHLY;BYMONTHDAY=8".parse().unwrap(), monday), None);
 }

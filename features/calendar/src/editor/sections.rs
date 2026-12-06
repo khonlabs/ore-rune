@@ -11,12 +11,14 @@ use ore_ui::{Scheme, icons, space};
 use rune::{El, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, Select, SelectOption, Switch, TextArea, TextInput};
 
-use super::{Editor, Field, KEY, Menu, change, close_menu, edit, guests, reminders, toggle_menu, when};
+use super::{Editor, Field, KEY, Menu, Over, change, close_menu, edit, guests, reminders, toggle_menu, when};
 use crate::CalendarHost;
 use crate::look::{calendar_tint, swatch_tint};
 
 /// How wide the names in front of a row's control are: room for "Visibility".
 pub(super) const LABEL_WIDTH: f32 = 10.0 * space::GRID;
+/// The line a radio choice's words are set on.
+const CHOICE_LINE: f32 = 20.0;
 /// The lines of the notes field before it scrolls.
 const NOTE_ROWS: usize = 4;
 /// The size of a colour's swatch, and of the dot by a calendar's name.
@@ -77,7 +79,7 @@ impl<H: CalendarHost> Sections<'_, H> {
             .current(Some(chosen))
             .label(which.label())
             .fill()
-            .open(self.editor.menu == Some(which))
+            .open(self.editor.over == Over::Menu(which))
             .on_toggle(move |host: &mut H| toggle_menu(host, which))
             .on_close(|host: &mut H| close_menu(host))
             .on_choose(move |host: &mut H, id: &str, _: &mut Tx| {
@@ -420,11 +422,20 @@ pub(super) fn section(k: &Kit, title: &str, name: &str, parts: Vec<El>) -> El {
 
 /// `control`, named `name` in front of it.
 pub(super) fn labelled(k: &Kit, name: &str, control: El) -> El {
+    label_row(k, text(name).font(k.ty.ui), control).center_y()
+}
+
+/// [`labelled`], for a list of choices: the name level with the first of them, as rune-kit sets a
+/// radio choice's words on a line of [`CHOICE_LINE`].
+pub(super) fn labelled_choices(k: &Kit, name: &str, choices: El) -> El {
+    label_row(k, text(name).font(k.ty.ui.lh(CHOICE_LINE)), choices).items_start()
+}
+
+fn label_row(k: &Kit, name: El, control: El) -> El {
     row()
         .w_full()
         .gap(space::SM)
-        .center_y()
-        .child(text(name).font(k.ty.ui).color(k.c.text_base).w(LABEL_WIDTH).a11y_hidden())
+        .child(name.color(k.c.text_base).w(LABEL_WIDTH).a11y_hidden())
         .child(col().grow(1.0).min_w(0.0).child(control))
 }
 

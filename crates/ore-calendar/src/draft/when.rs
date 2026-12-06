@@ -9,7 +9,8 @@ use super::Draft;
 use crate::describe::describe;
 use crate::event::Series;
 use crate::recurrence::Recurrence;
-use crate::repeat::Repeat;
+use crate::repeat::{self, CustomRepeat, Repeat};
+use crate::rule::Rule;
 use crate::time::{EventTime, add_days, instant, zone_named};
 
 /// How an event repeats, as an editor offers it.
@@ -174,29 +175,46 @@ impl Draft {
         }
     }
 
-    /// Makes the event repeat as `repeat` says from its first day, or happen once. A series whose
-    /// rule could be shown keeps the dates it leaves out; one instance of a series can't choose.
+    /// Makes the event repeat as `repeat` says from its first day, or happen once.
     pub fn set_repeat(&mut self, repeat: Option<Repeat>, zone: &TimeZone) {
-        if self.repeating(zone) == Some(repeat.map_or(Repeating::Never, Repeating::Preset)) {
-            return;
-        }
-        self.event.series = match (&self.event.series, repeat) {
-            (Series::Instance { .. }, _) => return,
-            (_, None) => Series::Single,
-            (series, Some(repeat)) => {
-                let rule = repeat.rule(self.first_day(zone));
-                Series::Recurring(match series {
-                    Series::Recurring(recurrence) if self.editable_rule(recurrence, zone).is_some() => {
-                        recurrence.replacing_rule(&rule)
-                    }
-                    _ => Recurrence::of(&rule),
-                })
-            }
+        let rule = repeat.map(|repeat| repeat.rule(self.first_day(zone)));
+        self.set_rule(rule, zone);
+    }
+
+    /// The repeat of the person's own a sheet opens on: the series' rule, or weekly on the first
+    /// day's weekday.
+    pub fn custom_repeat(&self, zone: &TimeZone) -> CustomRepeat {
+        let rule = match &self.event.series {
+            Series::Recurring(recurrence) => self.editable_rule(recurrence, zone),
+            Series::Single | Series::Instance { .. } => None,
+        };
+        CustomRepeat::of(rule.as_ref(), self.first_day(zone), &self.series_zone(zone))
+    }
+
+    /// Makes the event repeat as the person's own `custom` says from its first day.
+    pub fn set_custom_repeat(&mut self, custom: &CustomRepeat, zone: &TimeZone) {
+        let rule = custom.rule(self.first_day(zone), self.event.time.is_all_day(), &self.series_zone(zone));
+        self.set_rule(Some(rule), zone);
+    }
+
+    /// Makes the event repeat by `rule`, or happen once. The rule it has already changes nothing; a
+    /// series whose rule could be shown keeps the dates it leaves out, and one instance of a series
+    /// can't choose.
+    fn set_rule(&mut self, rule: Option<Rule>, zone: &TimeZone) {
+        self.event.series = match (&self.event.series, rule) {
+            (Series::Instance { .. }, _) | (Series::Single, None) => return,
+            (Series::Recurring(_), None) => Series::Single,
+            (Series::Single, Some(rule)) => Series::Recurring(Recurrence::of(&rule)),
+            (Series::Recurring(recurrence), Some(rule)) => match self.editable_rule(recurrence, zone) {
+                Some(current) if current == rule => return,
+                Some(_) => Series::Recurring(recurrence.replacing_rule(&rule)),
+                None => Series::Recurring(Recurrence::of(&rule)),
+            },
         };
     }
 
     /// Changes the time, and a repeat chosen in this editor with it when the first day moves: weekly
-    /// on the new weekday, monthly on the new date. A repeat the series already had stays as it is:
+    /// on the new weekday, monthly on the new date ([`repeat::following`]). A repeat the series already had stays as it is:
     /// moving one of its events keeps it, and the store moves a weekly series' day with its time.
     fn set_time(&mut self, time: EventTime, zone: &TimeZone) {
         let old = self.first_day(zone);
@@ -207,13 +225,13 @@ impl Draft {
             return;
         }
         if let Some(rule) = self.editable_rule(recurrence, zone) {
-            let following = Repeat::following(&rule, old, self.first_day(zone));
+            let following = repeat::following(&rule, old, self.first_day(zone));
             self.event.series = Series::Recurring(recurrence.replacing_rule(&following));
         }
     }
 
     /// The one plain rule of `recurrence` an editor can change, read on the event's clock.
-    fn editable_rule(&self, recurrence: &Recurrence, zone: &TimeZone) -> Option<crate::rule::Rule> {
+    fn editable_rule(&self, recurrence: &Recurrence, zone: &TimeZone) -> Option<Rule> {
         recurrence.parsed(self.event.time.is_all_day(), &self.series_zone(zone)).editable_rule().cloned()
     }
 

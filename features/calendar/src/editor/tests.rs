@@ -265,6 +265,118 @@ fn the_details_close_for_the_editor_and_its_menus_ask_over_the_window() {
     assert!(!rt.state.half.is_asking() && rt.state.half.is_editing(), "leaving the calendar keeps the editor");
 }
 
+/// The custom repeat sheet's part `name`.
+fn sheet(name: &str) -> String {
+    custom_repeat::key(name)
+}
+
+/// Opens the event's Repeat menu and picks Custom…, its last choice, scrolled to: the test window
+/// leaves the menu room to show only some of its choices.
+fn open_custom(rt: &mut Runtime<Host>) {
+    click(rt, &key("repeat-trigger"));
+    let (x, y) = rt.find(&key("repeat-option-never")).expect("the menu is open");
+    rt.wheel(x, y, -400.0);
+    settle(rt);
+    click(rt, &key("repeat-option-custom"));
+}
+
+/// The repeat the sheet builds, while it is open.
+fn building(rt: &Runtime<Host>) -> Option<&ore_calendar::repeat::CustomRepeat> {
+    match &rt.state.half.editor.editor()?.over {
+        Over::CustomRepeat(custom) => Some(custom),
+        Over::Nothing | Over::Menu(_) => None,
+    }
+}
+
+/// The lines saying how the draft repeats; none for a single event.
+fn repeat_lines(rt: &Runtime<Host>) -> Vec<String> {
+    match &draft(rt).unwrap().event().series {
+        ore_calendar::Series::Recurring(recurrence) => recurrence.lines.clone(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn custom_builds_a_repeat_of_the_persons_own_and_done_gives_it_to_the_event() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    type_into(&mut rt, "title", "Swim");
+    open_custom(&mut rt);
+    assert!(shown(&rt, &sheet("dialog")) && rt.state.half.is_asking(), "the sheet asks over the window");
+    assert!(shows(&rt, "Weekly on Wednesday"), "weekly on the first day to begin with: {:?}", texts(&rt));
+    assert!(!shown(&rt, &sheet("times")) && !shown(&rt, &sheet("until")), "it never stops to begin with");
+
+    click(&mut rt, &sheet("friday"));
+    click(&mut rt, &format!("{}/stepper/increment", sheet("every")));
+    click(&mut rt, &format!("{}/segment2", sheet("ends")));
+    assert!(shown(&rt, &sheet("times")));
+    click(&mut rt, &format!("{}/stepper/decrement", sheet("times")));
+    assert!(shows(&rt, "Every 2 weeks on Wednesday and Friday, 9 times"), "{:?}", texts(&rt));
+    assert!(repeat_lines(&rt).is_empty(), "nothing changes before Done");
+
+    click(&mut rt, &sheet("done"));
+    assert!(!shown(&rt, &sheet("dialog")) && !rt.state.half.is_asking());
+    assert_eq!(repeat_lines(&rt), ["RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=9;BYDAY=WE,FR"]);
+    assert!(shows(&rt, "Every 2 weeks on Wednesday and Friday, 9 times"), "the Repeat menu says it");
+
+    open_custom(&mut rt);
+    assert!(shows(&rt, "Every 2 weeks on Wednesday and Friday, 9 times"), "it opens again as it was built");
+    click(&mut rt, &sheet("cancel"));
+    click(&mut rt, &key("save"));
+    assert!(!shown(&rt, KEY), "saved");
+}
+
+#[test]
+fn a_weekly_repeat_keeps_one_day_and_a_monthly_one_keeps_a_date_or_a_weekday() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    open_custom(&mut rt);
+    click(&mut rt, &sheet("wednesday"));
+    assert!(building(&rt).unwrap().falls_on(jiff::civil::Weekday::Wednesday), "the last day it falls on stays");
+
+    click(&mut rt, &format!("{}/segment2", sheet("frequency")));
+    assert!(!shown(&rt, &sheet("wednesday")) && shown(&rt, &sheet("monthly")), "a month's days instead");
+    assert!(shows(&rt, "On day 9") && shows(&rt, "On the second Wednesday"), "{:?}", texts(&rt));
+    click(&mut rt, &format!("{}/items/item1", sheet("monthly")));
+    click(&mut rt, &format!("{}/segment1", sheet("ends")));
+    assert!(shown(&rt, &sheet("until")), "the last day, three months on to begin with");
+    click(&mut rt, &sheet("done"));
+    assert_eq!(repeat_lines(&rt), ["RRULE:FREQ=MONTHLY;UNTIL=20270309T235959Z;BYDAY=2WE"], "to the end of that day");
+}
+
+#[test]
+fn cancel_escape_and_leaving_the_calendar_leave_the_event_as_it_was() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, actions::new_event);
+    open_custom(&mut rt);
+    click(&mut rt, &sheet("monday"));
+    click(&mut rt, &sheet("cancel"));
+    assert!(!shown(&rt, &sheet("dialog")) && repeat_lines(&rt).is_empty());
+
+    open_custom(&mut rt);
+    assert!(!building(&rt).unwrap().falls_on(jiff::civil::Weekday::Monday), "it opens on the event as it is");
+    press(&mut rt, Key::Escape);
+    assert!(!shown(&rt, &sheet("dialog")) && shown(&rt, KEY), "Escape closes the sheet, not the editor");
+    assert!(repeat_lines(&rt).is_empty());
+
+    open_custom(&mut rt);
+    rt.update(|host, _| host.half.dismiss());
+    settle(&mut rt);
+    assert!(
+        !shown(&rt, &sheet("dialog")) && rt.state.half.is_editing(),
+        "leaving the calendar closes it, not the editor"
+    );
+}
+
+#[test]
+fn only_an_event_whose_repeat_is_the_persons_to_change_opens_the_sheet() {
+    let mut rt = window(host(Kind::Week));
+    assert!(!act(&mut rt, crate::custom_repeat), "the editor is closed");
+    act(&mut rt, |host| actions::edit(host, &id(OWN, "Design review")));
+    assert!(!act(&mut rt, crate::custom_repeat), "an invitation repeats as its organizer says");
+    assert!(!shown(&rt, &sheet("dialog")));
+}
+
 /// An editor on the draft of event `remote`, new or already there.
 fn editor(remote: &str, new: bool) -> Box<Editor> {
     let event = meeting(OWN, remote, "2026-12-09T09:00:00Z", "2026-12-09T10:00:00Z");
