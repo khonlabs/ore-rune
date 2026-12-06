@@ -3003,6 +3003,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "jiff",
+ "memchr",
  "ore-core",
  "ore-imap",
  "ore-keychain",
@@ -3010,6 +3011,9 @@ dependencies = [
  "ore-net",
  "ore-oauth",
  "ore-smtp",
+ "percent-encoding",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

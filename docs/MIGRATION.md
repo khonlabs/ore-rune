@@ -160,6 +160,19 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   การ sign in เป็น account อื่น; client id เป็น configuration (`ORE_GOOGLE_CLIENT_ID`) ไม่มี → ไม่ offer Gmail — ต่างจากเดิม:
   Swift ใช้ redirect scheme ของ iOS/macOS client, ที่นี่ใช้ loopback ที่ทำงานเหมือนกันทุก platform
 - [ ] Gmail REST (history sync, labels, send-as aliases)
+  - [x] session และ transport ของ Gmail (`ore_sync::gmail`, test กับ Gmail ใน memory): ทุก request มี access token (401 →
+    แลกใหม่แล้วขออีกครั้ง), request หลายฉบับรวมเป็น batch ทีละ 20 (ฉบับที่ถูกจำกัดอัตราหรือล้มชั่วคราวขอเดี่ยวอีกครั้ง);
+    label = mailbox (Inbox, Important, Sent, Drafts, Spam, Trash, label ของผู้ใช้ซ้อนด้วย `/`, Starred = Flagged ที่ตาม flag,
+    All Mail), Unread/Starred = flag, category และ chat ไม่นับ; อ่านทั้ง account เป็น scope เดียว: ครั้งแรกจด history id แล้ว
+    list 200 ฉบับใหม่สุดทีละ 50, ต่อจากนั้นอ่าน history (เมลมา, label เปลี่ยน, หาย; เมลที่ไม่มีที่นี่ถูก file ใหม่หรือออกจาก
+    Spam/Trash → list), history ที่ Gmail ไม่เก็บแล้ว → อ่านใหม่ทั้ง account; เมลเก่าทีละ 50 ด้วย `before:`; เปลี่ยน flag/label
+    ทีละ batch เป็นขั้น (ออกจาก Trash → label → เข้า Trash: Gmail ไม่รักษาลำดับใน batch), ลบถาวร = ใส่ Trash (scope
+    `gmail.modify` ลบเองไม่ได้, Gmail ล้าง Trash ใน 30 วัน — เหมือนเดิม); draft อยู่ใน drafts ของ Gmail แทนสำเนาเดิม, reply
+    (draft และที่ส่ง) เข้า conversation ของเมลที่ตอบ (หาด้วย Message-ID); ส่งผ่าน Gmail พร้อม Bcc, Gmail เก็บใน Sent เอง,
+    คำตอบไม่มาหลังส่ง = อาจส่งไปแล้ว (`FetchError::Unanswered` แยกจาก connection ที่ต่อไม่ติด); ค้นด้วยคำค้นของ Gmail
+    (`{a b}` = อันใดก็ได้, `filename:`, `has:attachment`, วันที่เป็นวินาที) ทั้ง account หรือทีละ label, เมลใหม่ที่ไม่มีที่นี่
+    ปล่อยให้ sync
+  - [ ] app ไปถึง account Gmail (`Providers`), ถาม Gmail ซ้ำเป็นระยะแทน push (Gmail บอกผ่าน Pub/Sub เท่านั้น), send-as aliases
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)
 - [x] Load Older: อ่านครั้งแรกได้แค่เมลใหม่สุด (IMAP 200, demo 12) ที่เก่ากว่ามาทีละ batch (IMAP 50) เมื่อ list เลื่อนใกล้ท้าย
   (ล่วงหน้า 25 แถว) หรือ list ว่าง; แถวท้ายแสดง spinner ระหว่างอ่าน, ล้ม → เหตุผล + Try Again (จบการหยุดพักก่อนแบบ Get Mail),

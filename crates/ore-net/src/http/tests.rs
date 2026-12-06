@@ -21,6 +21,6 @@ fn only_secure_services_are_asked() {
 
 #[test]
 fn a_success_is_any_two_hundred() {
-    assert!(Response { status: 204, body: Vec::new() }.is_success());
-    assert!(!Response { status: 401, body: Vec::new() }.is_success());
+    assert!(Response { status: 204, content_type: None, body: Vec::new() }.is_success());
+    assert!(!Response { status: 401, content_type: None, body: Vec::new() }.is_success());
 }

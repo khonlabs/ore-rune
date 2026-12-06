@@ -47,5 +47,5 @@ impl Http for Server {
 }
 
 pub(crate) fn answer(status: u16, json: &str) -> Response {
-    Response { status, body: json.as_bytes().to_vec() }
+    Response { status, content_type: Some("application/json".to_owned()), body: json.as_bytes().to_vec() }
 }

@@ -105,8 +105,12 @@ pub enum FetchError {
     Status(u16),
     /// More than [`MAX_PICTURE`] bytes of a picture, or [`MAX_ANSWER`] of an API's answer.
     TooLarge,
-    /// No answer: no connection, a broken or untrusted one, or too slow. Says why, for a log.
+    /// Not asked: no such server, no connection to it, or an untrusted one. Says why, for a log.
     Unreachable(String),
+    /// No answer: the connection broke, or was too slow, once made, so the server may have had the
+    /// request, whole. A request that does something the server doesn't do twice as once (sending a
+    /// message) may have done it. Says why, for a log.
+    Unanswered(String),
 }
 
 impl From<ureq::Error> for FetchError {
@@ -115,8 +119,30 @@ impl From<ureq::Error> for FetchError {
             ureq::Error::RequireHttpsOnly(_) => Self::NotSecure,
             ureq::Error::StatusCode(status) => Self::Status(status),
             ureq::Error::BodyExceedsLimit(_) => Self::TooLarge,
-            other => Self::Unreachable(other.to_string()),
+            err if before_asking(&err) => Self::Unreachable(err.to_string()),
+            err => Self::Unanswered(err.to_string()),
         }
+    }
+}
+
+/// Whether `err` stopped a request before any of it went: the server's name not found, a
+/// connection not made or not trusted, or an address that is no address. Any other failure, the
+/// connection broken or too slow once made, may have come after the server had the request.
+fn before_asking(err: &ureq::Error) -> bool {
+    use std::io::ErrorKind;
+    match err {
+        ureq::Error::Io(io) => matches!(
+            io.kind(),
+            ErrorKind::ConnectionRefused
+                | ErrorKind::NetworkUnreachable
+                | ErrorKind::HostUnreachable
+                | ErrorKind::NetworkDown
+                | ErrorKind::AddrNotAvailable
+        ),
+        ureq::Error::Timeout(timeout) => matches!(timeout, ureq::Timeout::Resolve | ureq::Timeout::Connect),
+        ureq::Error::Protocol(_) => false,
+        // Making the request, finding the server and trusting it all come before it goes.
+        _ => true,
     }
 }
 
@@ -127,6 +153,7 @@ impl fmt::Display for FetchError {
             Self::Status(status) => write!(f, "the server answered {status}"),
             Self::TooLarge => f.write_str("larger than Ore reads from the web"),
             Self::Unreachable(why) => write!(f, "couldn't reach the server: {why}"),
+            Self::Unanswered(why) => write!(f, "the server's answer never came: {why}"),
         }
     }
 }

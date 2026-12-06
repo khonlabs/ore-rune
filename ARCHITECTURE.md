@@ -132,8 +132,8 @@ ore-rune/
 │   │                       `imap::ImapSession` (session ของ IMAP), `imap::ImapTransport` (ส่งผ่าน SMTP + file สำเนาใน
 │   │                       Sent), `smtp` (ต่อ SMTP + sign in + แปลคำตอบ), `sign_in` (ลอง `Trial` ก่อนเก็บอะไร),
 │   │                       `Watch` + `Stop` (รอ server บอกเองว่าอะไรเปลี่ยน; `imap::ImapWatch`: IDLE บน Inbox),
-│   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `gmail::client` (client ของ Ore
-│   │                       ที่ Google: endpoint + scope)
+│   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `gmail` (client ของ Ore ที่
+│   │                       Google: endpoint + scope; `GmailAccount` → `GmailSession` + `GmailTransport` ผ่าน Gmail API)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
 │                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`)
 └── scripts/arch-check.sh   guardrails
@@ -216,7 +216,9 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   - เก็บ Document + รูปของข้อความที่แสดงอยู่ และ 8 ข้อความล่าสุด; ที่เหลือปล่อย
 - **`ore-net`** — `Web` (ureq agent ของรูปกับของ API): HTTPS เท่านั้นรวม redirect (ไม่เกิน 5), cert ตรวจแบบเดียวกับ browser
   ของ OS (platform verifier), ไม่ส่ง cookie หรือ referrer, user agent กลาง ๆ; รูป: timeout 30 s, ไม่เกิน 8 MB; API (`Http`):
-  status ใดก็ได้เป็นคำตอบ (body ของ 4xx บอกเหตุผล), timeout 5 นาที (เมลใหญ่บน connection ช้า), ไม่เกิน 96 MB
+  status ใดก็ได้เป็นคำตอบ (body ของ 4xx บอกเหตุผล), timeout 5 นาที (เมลใหญ่บน connection ช้า), ไม่เกิน 96 MB; ไม่มีคำตอบ
+  แยกสองแบบ: `Unreachable` (ยังไม่ได้ถาม: หาชื่อ server ไม่เจอ, ต่อไม่ติด, cert ไม่ผ่าน) / `Unanswered` (connection ขาดหรือช้า
+  เกินหลังต่อแล้ว: server อาจได้ request ไปทั้งก้อน — เมลที่ส่งอาจไปแล้ว)
 
 ## Conversation (`reader/conversation`, `reader/card`)
 
@@ -477,6 +479,37 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   ขอเองมันรู้อยู่แล้ว) เป็นข่าวของ `SyncScope::Account`; รอบน `Condvar` ของ server, hang-up ถือ lock ของ server ก่อน notify จึงไม่
   หลุดระหว่างดูกับรอ; สิ่งที่เปลี่ยนก่อน server ล้มยังบอกก่อน แล้ว `fail_with` จบ watch ด้วยความล้มเหลวนั้น; `silent()` = server
   ที่ไม่บอกอะไร (ไม่มี IDLE): ทุก watch จบ `Unsupported` ทันที
+- **`gmail::GmailSession`** — account บน Gmail ผ่าน Gmail API (`GmailAccount::new(http, tokens)` → `session()` +
+  `transport()` ที่ใช้ access token ชุดเดียวกัน): ทุก request มี bearer token, 401 → `AccessTokens::rejected` แล้วขออีกครั้ง
+  (`api`); request หลายฉบับเป็น `multipart/mixed` batch ทีละ 20 จับคู่คำตอบด้วย Content-ID, ฉบับที่ได้ 401 / ถูกจำกัดอัตรา /
+  5xx ขอเดี่ยวอีกครั้ง (`batch`); 404 = ไม่มี (ให้ผู้เรียกตีความ), 401 และ 403 `insufficientPermissions` → `SignInRefused`,
+  429/403 จำกัดอัตรา → `RateLimited`, 5xx → `Unavailable`, ที่เหลือ → `Refused` ด้วยข้อความของ Google
+  - label (`labels`) — place ของ Gmail (Inbox, Important, Sent, Drafts, Spam, Trash) + label ของผู้ใช้ (ซ้อนด้วย `/`) เป็น mailbox
+    ตาม id, Starred เป็น Flagged (ไม่อยู่ใน mailbox ของเมล: เป็น flag), All Mail ได้ id ของ Ore เอง (`ore:all-mail`, Gmail ไม่มี
+    label นี้); Unread/Starred/Drafts → flag; category, chat และ mark อื่นของ Gmail ไม่นับ (`Places` จาก label ที่ list ล่าสุด:
+    label ที่ไม่รู้จักนับเป็น place → store ขอ list ใหม่). session อ่าน label ครั้งแรกที่ต้องใช้ แล้วอ่านใหม่ทุก `mailboxes`
+  - อ่าน (`reading`) — scope เดียว `SyncScope::Account`, cursor `gmail1:<history>:<ms ของฉบับเก่าสุด|->:<ที่อ่านครั้งแรกเหลือ>`:
+    ครั้งแรกจด history id ของ profile ก่อน แล้ว list ใหม่สุดทีละ 50 (`includeSpamTrash`) จนครบ 200 (`Reading::On { more }`);
+    ต่อจากนั้นอ่าน history ทีละหน้า (ตัดเมื่อมีเมลต้องดึงครบ 50): `messagesAdded` → ดึง, `messagesDeleted` → `vanished`, label
+    เปลี่ยนของเมลที่มี → placement + flag จาก label ตอนนี้, ของเมลที่ไม่มี → ดึงเมื่อถูก file ใหม่หรือออกจาก Spam/Trash;
+    history ที่ Gmail ไม่เก็บแล้ว (404) หรือ cursor ที่ session นี้ไม่ได้เขียน → reset แล้วอ่านใหม่; `older` = list `before:` วินาที
+    ของฉบับเก่าสุด (+1, ข้ามที่มีแล้ว) ทีละ 50; header จาก `format=full` ที่ขอเฉพาะ field ที่ list ใช้ (`messages`: payload ไม่มี
+    body → `listing::listed` แบบเดียวกับเมลที่อ่านทั้งฉบับ); `source` = `format=raw`
+  - เปลี่ยน (`changing`) — flag + label เป็น `modify` ทีละ batch, Sent/Drafts/All Mail ไม่ส่ง (Gmail file เอง), `Refile::To`
+    เอาออกจากทุก label ที่ file เมลนอกจากที่ย้ายไป; Trash ด้วย `trash`/`untrash` ของ Gmail; batch ไม่รักษาลำดับจึงทำเป็นขั้น
+    (untrash → modify → trash), ซ้ำได้ไม่เกินครั้งเดียว, เมลที่หายข้ามไป, Gmail ไม่เปลี่ยนชื่อเมล; `DeleteForever` → Trash (scope
+    `gmail.modify` ลบถาวรไม่ได้); draft = upload `/drafts` แล้วลบ draft ที่มันแทน (หา id ของ draft จาก `drafts.list`);
+    reply (draft และที่ส่ง) ได้ `threadId` ของเมลที่ตอบ (`rfc822msgid:` ของ In-Reply-To หรือ References ท้ายสุด)
+  - `GmailTransport` — upload `/messages/send` พร้อม Bcc ของ envelope (`adding_bcc`), Gmail เก็บใน Sent เอง (`file_sent` ไม่มี
+    อะไรต้องทำ); ไม่มีคำตอบหลังส่ง (`FetchError::Unanswered`) → `SendError::Uncertain`, ต่อไม่ติด → `TurnedBack(Unavailable)`
+  - ค้น (`searching`) — `SearchQuery` เป็นคำค้นของ Gmail (กลุ่ม OR เป็น `{…}`, `-` = ไม่เอา, field, `is:unread`, `is:starred`,
+    `has:attachment`, วันที่เป็นวินาทีใน time zone ของผู้ใช้); AllMail ทั้ง account ไม่รวม Spam/Trash, Anywhere รวม, Mailboxes
+    ค้นทีละ label (`labelIds`) เป็น part ของตัวเอง; ต่อ part ไม่เกิน limit ฉบับที่ไม่มีที่นี่ (ที่มีแล้วไม่นับ), token บอก label +
+    page token ของ Gmail + จำนวนที่ครอบไปในหน้านั้น; ฉบับที่ไม่มีที่นี่ซึ่งเปลี่ยนหลัง history ที่ sync อ่านถึงปล่อยให้ sync
+  - Gmail บอกการเปลี่ยนผ่าน Pub/Sub เท่านั้น (desktop app ฟังไม่ได้): app ถามซ้ำเองเป็นระยะ
+  - `testing::Gmail` (test เท่านั้น) — Gmail ใน memory หลัง `Http`: label, เมล (source, label, thread, เวลา), history, draft,
+    batch, คำค้น (`finding`), token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `relabel`, `delete`, `forget_history`), `fail_with`,
+    `cut_off`
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่
   ต่อจนเมลแรก (`None` = ยังส่งจาก account แบบนั้นไม่ได้); `Providers` ตาม `Account::provider`: demo → `DemoServer` ใน memory

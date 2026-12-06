@@ -1,9 +1,10 @@
 //! Keeping Ore's accounts in step with their servers, and sending their mail. A [`Session`] is what
 //! Ore asks of a server, whatever kind it is, and a [`Transport`] what sends through it: each
-//! provider gives its own ([`imap`] with [`smtp`], the [`demo`] server). A connection that signs in
-//! with a password reads it from the system's credential store ([`Credentials`]) each time, and an
-//! account is signed in to before it is added, or its password kept ([`sign_in`]); people sign in
-//! to Gmail on Google's page, with the client Ore is there ([`gmail`]). An
+//! provider gives its own ([`imap`] with [`smtp`], [`gmail`], the [`demo`] server). A connection that
+//! signs in with a password reads it from the system's credential store ([`Credentials`]) each
+//! time, and an account is signed in to before it is added, or its password kept ([`sign_in`]);
+//! people sign in to Gmail on Google's page, with the client Ore is there, and its refresh token is
+//! kept in the same store ([`RefreshToken`]). An
 //! account's worker holds its session and does one [`Job`] at a time ([`run`]). Beside it, a
 //! [`Watch`] waits for the server to say what changes, unasked. [`Syncing`] stands
 //! between the account's state machine ([`ore_core::sync`]) and the store: what each job takes from
@@ -25,7 +26,7 @@ mod syncing;
 mod transport;
 mod watch;
 
-pub use credentials::Credentials;
+pub use credentials::{Credentials, RefreshToken};
 pub use job::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
 pub use session::Session;
 pub use sign_in::sign_in;

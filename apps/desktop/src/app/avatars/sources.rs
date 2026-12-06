@@ -38,7 +38,7 @@ impl LogoSource for WebLogos {
         // A logo domain is letters, digits, dots and hyphens alone: nothing to escape.
         match self.web.picture(&format!("{FAVICONS}?domain={domain}&sz={ASKED_PIXELS}")) {
             Ok(bytes) => Answer::Logo(bytes.into()),
-            Err(FetchError::Unreachable(_)) => Answer::Unreached,
+            Err(FetchError::Unreachable(_) | FetchError::Unanswered(_)) => Answer::Unreached,
             // Busy or failing: worth asking again later.
             Err(FetchError::Status(status)) if status == 429 || status >= 500 => Answer::Unreached,
             // None to be had (404 and the like), or none Ore takes.

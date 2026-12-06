@@ -37,3 +37,20 @@ fn a_refusal_says_what_the_server_answered() {
     assert_eq!(FetchError::Status(404).to_string(), "the server answered 404");
     assert_eq!(FetchError::TooLarge.to_string(), "larger than Ore reads from the web");
 }
+
+#[test]
+fn a_request_stopped_before_it_went_is_told_from_one_that_may_have_gone() {
+    use std::io::{Error, ErrorKind};
+    let unreachable = |err: ureq::Error| matches!(FetchError::from(err), FetchError::Unreachable(_));
+    assert!(unreachable(ureq::Error::HostNotFound));
+    assert!(unreachable(ureq::Error::ConnectionFailed));
+    assert!(unreachable(ureq::Error::Timeout(ureq::Timeout::Connect)));
+    assert!(unreachable(ureq::Error::Io(Error::from(ErrorKind::ConnectionRefused))));
+    assert!(unreachable(ureq::Error::Io(Error::from(ErrorKind::NetworkUnreachable))));
+
+    let unanswered = |err: ureq::Error| matches!(FetchError::from(err), FetchError::Unanswered(_));
+    assert!(unanswered(ureq::Error::Io(Error::from(ErrorKind::ConnectionReset))));
+    assert!(unanswered(ureq::Error::Io(Error::from(ErrorKind::UnexpectedEof))));
+    assert!(unanswered(ureq::Error::Timeout(ureq::Timeout::RecvResponse)));
+    assert!(unanswered(ureq::Error::Timeout(ureq::Timeout::Global)));
+}

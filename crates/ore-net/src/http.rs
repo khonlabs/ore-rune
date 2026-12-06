@@ -65,6 +65,8 @@ impl Request {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Response {
     pub status: u16,
+    /// What the body is, as the service said (`application/json; charset=UTF-8`), when it said.
+    pub content_type: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -102,11 +104,13 @@ impl Http for Web {
             self.api.run(built(&request.body[..])?)
         }?;
         let status = response.status().as_u16();
+        let content_type =
+            response.headers().get(http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(str::to_owned);
         let body = response.body_mut();
         if body.content_length().is_some_and(|length| length > MAX_ANSWER) {
             return Err(FetchError::TooLarge);
         }
-        Ok(Response { status, body: body.with_config().limit(MAX_ANSWER).read_to_vec()? })
+        Ok(Response { status, content_type, body: body.with_config().limit(MAX_ANSWER).read_to_vec()? })
     }
 }
 
