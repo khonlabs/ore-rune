@@ -38,25 +38,34 @@ pub struct GridPlaced {
 /// (longer ones are bars), cut at the day's midnights in `zone`. Minutes are the clock's, so on a
 /// day the clocks change the hours stay in their places.
 pub fn grid_items(occurrences: &[Occurrence], day: Date, zone: &TimeZone) -> Vec<GridItem> {
+    occurrences
+        .iter()
+        .filter_map(|occurrence| {
+            let [start, end] = grid_minutes(&occurrence.time, day, zone)?;
+            Some(GridItem { id: occurrence.id(), start, end })
+        })
+        .collect()
+}
+
+/// The minutes of `day`'s clock in `zone` that `time` takes in the time grid, from and to (0 to
+/// 1,440); None when it isn't in that day's column: on other days, or a bar across days.
+pub fn grid_minutes(time: &EventTime, day: Date, zone: &TimeZone) -> Option<[i32; 2]> {
+    if is_spanning(time, zone) {
+        return None;
+    }
     let (day_start, next_day) = (start_of(day, zone), start_of(add_days(day, 1), zone));
     let minute_of = |at| {
         let local = zone.to_datetime(at);
         i32::from(local.hour()) * 60 + i32::from(local.minute())
     };
-    occurrences
-        .iter()
-        .filter(|occurrence| !is_spanning(&occurrence.time, zone))
-        .filter_map(|occurrence| {
-            let window = occurrence.time.window(zone);
-            let reaches = window.end > day_start || (window.end == window.start && window.start >= day_start);
-            if window.start >= next_day || !reaches {
-                return None;
-            }
-            let start = if window.start <= day_start { 0 } else { minute_of(window.start) };
-            let end = if window.end >= next_day { MINUTES_PER_DAY } else { minute_of(window.end) };
-            Some(GridItem { id: occurrence.id(), start, end: end.max(start) })
-        })
-        .collect()
+    let window = time.window(zone);
+    let reaches = window.end > day_start || (window.end == window.start && window.start >= day_start);
+    if window.start >= next_day || !reaches {
+        return None;
+    }
+    let start = if window.start <= day_start { 0 } else { minute_of(window.start) };
+    let end = if window.end >= next_day { MINUTES_PER_DAY } else { minute_of(window.end) };
+    Some([start, end.max(start)])
 }
 
 /// Places `items` as Google Calendar does: overlapping items side by side, each as wide as it can
@@ -230,6 +239,23 @@ pub struct MonthRow {
     pub hidden: BTreeMap<usize, usize>,
     /// The row a crowded day's "N more" takes.
     pub more_row: usize,
+}
+
+impl MonthRow {
+    /// The first of the week's `rows` that nothing but `moved` takes on any of the columns `first`
+    /// to `last`: where an event carried there shows without covering another. None when every
+    /// row is taken on one of them.
+    pub fn free_row(&self, first: usize, last: usize, rows: usize, moved: &EventId) -> Option<usize> {
+        let columns = first..=last;
+        let bar_takes = |row: usize| {
+            self.bars.iter().any(|bar| bar.row == row && bar.first <= last && bar.last >= first && bar.id != *moved)
+        };
+        let chip_takes = |row: usize| {
+            self.chips.iter().any(|chip| chip.row == row && columns.contains(&chip.column) && chip.id != *moved)
+        };
+        let more_takes = |row: usize| row == self.more_row && self.hidden.keys().any(|column| columns.contains(column));
+        (0..rows).find(|&row| !bar_takes(row) && !chip_takes(row) && !more_takes(row))
+    }
 }
 
 /// Lays out one week of the month view: bars in lanes across it, then each day's other events in

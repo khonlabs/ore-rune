@@ -6,8 +6,8 @@ use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
 
 use super::{
-    Bar, Chip, GridItem, GridPlaced, MINUTES_PER_DAY, SpanItem, days_of, grid_items, is_spanning, place_in_grid,
-    place_month_row, place_spans, span_items,
+    Bar, Chip, GridItem, GridPlaced, MINUTES_PER_DAY, SpanItem, days_of, grid_items, grid_minutes, is_spanning,
+    place_in_grid, place_month_row, place_spans, span_items,
 };
 use crate::calendar::CalendarId;
 use crate::event::{Event, EventId};
@@ -66,6 +66,12 @@ fn a_days_grid_holds_the_part_of_each_timed_event_on_it_in_minutes_of_its_clock(
     let after_the_gap = timed("after", "2026-03-08T07:00:00Z", "2026-03-08T08:00:00Z");
     let found = grid_items(&[after_the_gap], date(2026, 3, 8), &new_york);
     assert_eq!((found[0].start, found[0].end), (180, 240));
+
+    // A time of its own, one being dragged, by the same rules.
+    let review = EventTime::timed(at("2026-12-07T09:00:00Z"), at("2026-12-07T10:30:00Z"), None);
+    assert_eq!(grid_minutes(&review, date(2026, 12, 7), &utc), Some([540, 630]));
+    assert_eq!(grid_minutes(&review, date(2026, 12, 8), &utc), None);
+    assert_eq!(grid_minutes(&EventTime::day(date(2026, 12, 7)), date(2026, 12, 7), &utc), None, "a bar");
 }
 
 #[test]
@@ -172,4 +178,23 @@ fn a_crowded_day_of_a_month_week_counts_what_it_leaves_out_and_cuts_bars_through
             Chip { id: id("call"), column: 3, row: 1 },
         ]
     );
+}
+
+#[test]
+fn an_event_carried_into_a_month_week_takes_the_first_row_free_on_its_days() {
+    let span = |name: &str, first, last| SpanItem { id: id(name), first, last };
+    let mut singles: Vec<Vec<EventId>> = vec![Vec::new(); 7];
+    singles[1] = vec![id("lunch"), id("dentist")];
+    singles[3] = vec![id("call")];
+    let row = place_month_row(vec![span("trip", 0, 2)], &HashMap::new(), &singles, 4);
+
+    assert_eq!(row.free_row(4, 4, 4, &id("moved")), Some(0), "Friday is empty");
+    assert_eq!(row.free_row(3, 3, 4, &id("moved")), Some(1), "under the call");
+    assert_eq!(row.free_row(1, 3, 4, &id("moved")), Some(3), "a bar needs the row free on all its days");
+    assert_eq!(row.free_row(1, 1, 4, &id("dentist")), Some(2), "the dentist moved leaves its own row free");
+    assert_eq!(row.free_row(1, 1, 3, &id("moved")), None, "Tuesday has no row left");
+
+    let crowded = place_month_row(vec![span("trip", 0, 2)], &HashMap::new(), &singles, 2);
+    assert_eq!(crowded.free_row(1, 1, 2, &id("moved")), None, "the trip and \"N more\" take Tuesday's two rows");
+    assert_eq!(crowded.free_row(4, 4, 2, &id("moved")), Some(0));
 }

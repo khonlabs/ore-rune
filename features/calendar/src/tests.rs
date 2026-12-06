@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use jiff::civil::{Date, Weekday, date};
 use jiff::tz::TimeZone;
 use ore_calendar::calendar::{AccessRole, Calendar, Palette, Swatch};
-use ore_calendar::event::{Attendee, Event, Kind as EventKind, Person, Response, WorkPlace};
+use ore_calendar::event::{Attendee, Event, EventId, Kind as EventKind, Person, Response, WorkPlace};
 use ore_calendar::intent::IntentError;
 use ore_calendar::store::{CalendarList, EventPage};
 use ore_calendar::time::{EventTime, zone_named};
@@ -334,6 +334,26 @@ pub(crate) fn shows(rt: &Runtime<Host>, text: &str) -> bool {
 
 pub(crate) fn shown(rt: &Runtime<Host>, key: &str) -> bool {
     rt.elements().into_iter().any(|element| !element.exiting && element.key.as_deref() == Some(key))
+}
+
+/// Presses at `from` and carries the pointer `by` points, not letting go yet.
+pub(crate) fn carry(rt: &mut Runtime<Host>, (x, y): (f32, f32), [dx, dy]: [f32; 2]) {
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + dx / 2.0, y + dy / 2.0);
+    rt.pointer_move(x + dx, y + dy);
+    settle(rt);
+}
+
+/// Lets go of what was pressed at `from`, `by` points on from there.
+pub(crate) fn let_go(rt: &mut Runtime<Host>, (x, y): (f32, f32), [dx, dy]: [f32; 2]) {
+    rt.pointer_up(x + dx, y + dy);
+    settle(rt);
+}
+
+/// When event `id` is now.
+pub(crate) fn time_of(rt: &Runtime<Host>, id: &EventId) -> EventTime {
+    rt.state.store.occurrence(id).unwrap_or_else(|| panic!("{id:?} is in the calendar")).time
 }
 
 /// The element keyed `key`, as the window last drew it.

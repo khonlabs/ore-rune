@@ -1,5 +1,6 @@
 //! The day and week views: a column per day under its header, the all-day events in a lane across
 //! the top, and the timed ones on a scrolling ruler of 24 hours, side by side where they overlap.
+//! In a week, the bars of the all-day lane move across its days by dragging them.
 
 mod hours;
 
@@ -18,10 +19,11 @@ use rune_kit::{IconButton, IconButtonVariant};
 use crate::chips::{self, BAR, Continues, GAP, LANE, across};
 use crate::day::day_number;
 use crate::details::Hang;
+use crate::dragging::{self, Grip, Scale};
 use crate::drawn::Drawn;
 use crate::header::show;
 use crate::look::Look;
-use crate::{CalendarHost, Kind, when};
+use crate::{CalendarHalf, CalendarHost, Kind, actions, when};
 
 /// The ruler of hours beside the days, and the all-day lane's name.
 const GUTTER: f32 = 56.0;
@@ -136,15 +138,24 @@ fn work_place(place: &WorkPlace, scheme: &Scheme) -> El {
         .child(text(name).font(k.ty.small).color(k.c.text_muted).truncate())
 }
 
-/// All-day events, and timed ones a day or longer, as bars across their days. Past three lanes
-/// the rest fold away into "+N" on each day, until the lane is opened. None while there are no
-/// such events.
+/// How wide one of the page's days is, in points: as the grid was last laid out, or as wide as a
+/// day usually is before then.
+fn day_width(half: &CalendarHalf) -> f32 {
+    let days = half.browsing().page().days().len().max(1) as f32;
+    half.seen.days_width.get().map_or(200.0, |width| width / days)
+}
+
+/// All-day events, and timed ones a day or longer, as bars across their days, and the bar a drag
+/// would land. Past three lanes the rest fold away into "+N" on each day, until the lane is opened.
+/// None while there are no such events.
 fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &Scheme) -> Option<El> {
     let half = host.calendar_half();
-    let zone = half.zone();
+    let (zone, store) = (half.zone(), host.calendars());
     let page = half.browsing().page();
     let placed = place_spans(span_items(&drawn.spanning, page.days(), zone));
     let lanes = placed.iter().map(|bar| bar.lane + 1).max()?;
+    // Bars cross the days of a week; a day's page has none to cross to.
+    let drag = (page.days().len() > 1).then(|| Scale { day: day_width(half), week: 0.0, hour: 0.0 });
     let folds = lanes > FOLDED_LANES && !half.all_lanes;
     // One lane gives way to the counts while the rest are folded.
     let open_lanes = if folds { FOLDED_LANES - 1 } else { lanes };
@@ -152,24 +163,38 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
     let by_id: HashMap<EventId, &Occurrence> =
         drawn.spanning.iter().map(|occurrence| (occurrence.id(), occurrence)).collect();
     let days = page.days().len();
+    let top = |lane: usize| lane as f32 * LANE + GAP;
     let mut area = el().key("all-day").grow(1.0).min_w(0.0).h(shown_lanes as f32 * LANE + GAP);
+    // The lane of the bar being dragged, where its ghost runs.
+    let mut held_lane = 0;
     for bar in placed.iter().filter(|bar| bar.lane < open_lanes) {
         let Some(occurrence) = by_id.get(&bar.id) else { continue };
-        let (first, last) = days_of(&occurrence.time, zone);
-        let continues = Continues { before: first < page.days()[bar.first], after: last > page.days()[bar.last] };
-        let look = Look::new(
-            occurrence,
-            host.calendars(),
-            zone,
-            half.now(),
-            half.browsing().picked() == Some(&bar.id),
-            scheme.kit.dark,
-        );
-        let chip = chips::bar::<H>(occurrence, &look, continues, zone, scheme);
+        let continues = continues(occurrence, page.days(), [bar.first, bar.last], zone);
+        let picked = half.browsing().picked() == Some(&bar.id);
+        let look = Look::new(occurrence, store, zone, half.now(), picked, scheme.kit.dark);
+        let mut chip = chips::bar::<H>(occurrence, &look, continues, zone, scheme);
+        if let Some(drag) = drag.filter(|_| actions::may_move(occurrence, store)) {
+            let id = bar.id.clone();
+            chip = dragging::draggable::<H>(chip, drag, move |_| Grip::Event(id.clone()));
+        }
+        if half.dragging.holds(&bar.id) {
+            chip = dragging::held(chip);
+            held_lane = bar.lane;
+        }
         let columns = [bar.first, bar.last + 1 - bar.first, days];
         let key = when::event_key(&bar.id);
         half.hang_details(&bar.id, &key, Hang::Under);
-        area = area.child(across(key, columns, bar.lane as f32 * LANE + GAP, chip));
+        area = area.child(across(key, columns, top(bar.lane), chip));
+    }
+    let ghost = half.dragging.ghost(drawn, store, zone);
+    if let Some(ghost) = &ghost
+        && let Some(span) = span_items(std::slice::from_ref(ghost), page.days(), zone).first()
+    {
+        let continues = continues(ghost, page.days(), [span.first, span.last], zone);
+        let look = Look::new(ghost, store, zone, half.now(), true, scheme.kit.dark);
+        let chip = chips::lifted(chips::bar_shape(ghost, &look, continues, zone, scheme), &scheme.kit);
+        let columns = [span.first, span.last + 1 - span.first, days];
+        area = area.child(across("lifted-all-day".to_owned(), columns, top(held_lane), chip));
     }
     if folds {
         for column in 0..days {
@@ -183,6 +208,13 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         }
     }
     Some(row().w_full().child(lane_gutter::<H>(lanes, half.all_lanes, gutter, scheme)).child(area))
+}
+
+/// Whether `occurrence`, drawn over the page's `days` from column `first` to `last`, carries on
+/// before or after them.
+fn continues(occurrence: &Occurrence, days: &[Date], [first, last]: [usize; 2], zone: &TimeZone) -> Continues {
+    let (from, to) = days_of(&occurrence.time, zone);
+    Continues { before: from < days[first], after: to > days[last] }
 }
 
 /// How many of the bars on day `column` lie in the lanes folded away, from `open_lanes` on.

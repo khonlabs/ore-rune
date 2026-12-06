@@ -2,7 +2,7 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use super::{drawn, lengthened, moved};
+use super::{drawn, lengthened, moved, quarter_start};
 use crate::time::EventTime;
 
 fn zone(name: &str) -> TimeZone {
@@ -94,4 +94,14 @@ fn a_time_drawn_across_a_day_holds_every_quarter_hour_touched_within_the_day() {
     let EventTime::Timed { start, end, .. } = skipped else { panic!("{skipped:?}") };
     assert_eq!(start, at("2026-03-08T07:00:00Z"), "02:00 is skipped: 03:00");
     assert_eq!(end.duration_since(start), SignedDuration::from_mins(15), "still a quarter hour long");
+}
+
+#[test]
+fn a_place_on_the_hours_starts_at_the_quarter_hour_it_falls_in() {
+    let bangkok = zone("Asia/Bangkok");
+    let day = date(2026, 12, 7);
+    assert_eq!(quarter_start(day, 9 * 60 + 14, &bangkok), at("2026-12-07T02:00:00Z"));
+    assert_eq!(quarter_start(day, 9 * 60 + 15, &bangkok), at("2026-12-07T02:15:00Z"));
+    assert_eq!(quarter_start(day, -5, &bangkok), at("2026-12-06T17:00:00Z"), "before the day: its first");
+    assert_eq!(quarter_start(day, 24 * 60, &bangkok), at("2026-12-07T16:45:00Z"), "past the day: its last");
 }

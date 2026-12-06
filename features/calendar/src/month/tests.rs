@@ -3,7 +3,12 @@ use ore_calendar::calendar::CalendarId;
 use ore_calendar::store::EventPage;
 
 use super::*;
-use crate::tests::{OWN, TEAM, click, element, host, meeting, shown, shows, texts, window};
+use ore_calendar::time::EventTime;
+use rune::Runtime;
+
+use crate::tests::{
+    Host, OWN, TEAM, at, carry, click, element, host, let_go, meeting, shown, shows, texts, time_of, window,
+};
 
 fn event(calendar: CalendarId, remote: &str) -> EventId {
     EventId { calendar, event: remote.to_owned(), instance: None }
@@ -113,4 +118,43 @@ fn a_week_has_room_for_a_lane_of_events_for_each_lane_under_its_numbers() {
     assert_eq!(rows_fitting(NUMBERED - 1.0), 0);
     assert_eq!(rows_fitting(NUMBERED + LANE - 1.0), 0);
     assert_eq!(rows_fitting(NUMBERED + 3.0 * LANE), 3);
+}
+
+/// Where the event drawn as `id` from `day` is, in the window: the middle of its start.
+fn grab(rt: &Runtime<Host>, id: &EventId, day: Date) -> (f32, f32) {
+    let [x, y, _, h] = element(rt, &when::event_key_on(id, day)).rect;
+    (x + 12.0, y + h / 2.0)
+}
+
+/// How far a day across the month is, and a week down it, in points.
+fn day_and_week(rt: &Runtime<Host>) -> [f32; 2] {
+    let week = element(rt, "week-2026-12-07").rect;
+    [week[2] / 7.0, week[3]]
+}
+
+#[test]
+fn an_event_dragged_across_the_month_moves_to_the_day_it_is_let_go_on_at_its_own_time() {
+    let mut rt = window(host(Kind::Month));
+    let standup = event(OWN, "Standup");
+    let at_standup = grab(&rt, &standup, date(2026, 12, 8));
+    let [day, week] = day_and_week(&rt);
+    let by = [day, week];
+    carry(&mut rt, at_standup, by);
+    assert!(shown(&rt, "lifted-2026-12-14"), "its ghost in the next week");
+    assert!(!shown(&rt, "lifted-2026-12-07"));
+    let_go(&mut rt, at_standup, by);
+    let wednesday_after = EventTime::timed(at("2026-12-16T09:00:00Z"), at("2026-12-16T09:15:00Z"), Some("UTC"));
+    assert_eq!(time_of(&rt, &standup), wednesday_after);
+}
+
+#[test]
+fn days_dragged_back_across_the_month_keep_their_length() {
+    let mut rt = window(host(Kind::Month));
+    let offsite = event(TEAM, "Offsite");
+    let at_offsite = grab(&rt, &offsite, date(2026, 12, 10));
+    let [day, _] = day_and_week(&rt);
+    let by = [-2.0 * day, 0.0];
+    carry(&mut rt, at_offsite, by);
+    let_go(&mut rt, at_offsite, by);
+    assert_eq!(time_of(&rt, &offsite), EventTime::AllDay { start: date(2026, 12, 8), end: date(2026, 12, 10) });
 }

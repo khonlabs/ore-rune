@@ -4,7 +4,11 @@ use ore_calendar::event::EventId;
 use ore_calendar::store::EventPage;
 
 use super::*;
-use crate::tests::{OWN, TEAM, all_day, click, element, host, settle, shown, shows, texts, window};
+use ore_calendar::time::EventTime;
+
+use crate::tests::{
+    OWN, TEAM, all_day, carry, click, element, host, let_go, settle, shown, shows, texts, time_of, window,
+};
 
 fn event(calendar: CalendarId, remote: &str) -> EventId {
     EventId { calendar, event: remote.to_owned(), instance: None }
@@ -118,4 +122,27 @@ fn folded_bars_are_counted_on_each_day_they_cross() {
     assert_eq!(folded(&placed, 2, 3), 2);
     assert_eq!(folded(&placed, 2, 4), 1);
     assert_eq!(folded(&placed, 2, 0), 0);
+}
+
+#[test]
+fn a_bar_of_the_all_day_lane_moves_across_the_week_and_not_across_a_day_alone() {
+    let mut rt = window(host(Kind::Week));
+    let offsite = event(TEAM, "Offsite");
+    let [x, y, _, h] = element(&rt, &when::event_key(&offsite)).rect;
+    let at_offsite = (x + 12.0, y + h / 2.0);
+    let by = [element(&rt, "hours-2026-12-08").rect[2], 0.0];
+    carry(&mut rt, at_offsite, by);
+    assert!(shown(&rt, "lifted-all-day"));
+    let_go(&mut rt, at_offsite, by);
+    assert_eq!(time_of(&rt, &offsite), EventTime::AllDay { start: date(2026, 12, 11), end: date(2026, 12, 13) });
+
+    let mut day = host(Kind::Day);
+    day.half.browsing_mut().go_to(date(2026, 12, 11));
+    let mut rt = window(day);
+    let [x, y, w, h] = element(&rt, &when::event_key(&offsite)).rect;
+    let at_offsite = (x + 12.0, y + h / 2.0);
+    carry(&mut rt, at_offsite, [w, 0.0]);
+    assert!(!shown(&rt, "lifted-all-day"), "a day alone has no other day to move it to");
+    let_go(&mut rt, at_offsite, [w, 0.0]);
+    assert_eq!(time_of(&rt, &offsite), EventTime::AllDay { start: date(2026, 12, 10), end: date(2026, 12, 12) });
 }

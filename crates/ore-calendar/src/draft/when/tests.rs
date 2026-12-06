@@ -19,14 +19,7 @@ fn rule_of(draft: &Draft) -> Option<Rule> {
 fn a_new_event_starts_at_the_next_half_hour_today_and_at_nine_on_another_day() {
     let zone = bangkok();
     let today = date(2026, 12, 6);
-    let start = |now: &str, day| match new_event_time(day, at(now), &zone, 45) {
-        EventTime::Timed { start, end, zone: Some(name), .. } => {
-            assert_eq!(end.duration_since(start).as_mins(), 45);
-            assert_eq!(name, "Asia/Bangkok");
-            zone_clock(start)
-        }
-        other => panic!("{other:?}"),
-    };
+    let start = |now: &str, day| zone_clock(new_event_start(day, at(now), &zone));
     assert_eq!(start("2026-12-06T02:10:00Z", today), datetime(2026, 12, 6, 9, 30, 0, 0));
     assert_eq!(start("2026-12-06T02:30:00Z", today), datetime(2026, 12, 6, 10, 0, 0, 0));
     assert_eq!(start("2026-12-06T16:40:25Z", today), datetime(2026, 12, 6, 23, 40, 0, 0), "late: now, to the minute");

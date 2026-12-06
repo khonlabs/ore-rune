@@ -1,8 +1,10 @@
 //! Events as the views draw them: a block in the day and week grids, as tall as the event is long,
 //! a bar across the days of an all-day event, and a line in a month's day for the rest. A press
-//! picks the event and opens its details; a secondary press picks it and opens its menu.
+//! picks the event and opens its details; a secondary press picks it and opens its menu. Each
+//! shape also comes bare, to be [`lifted`] where a drag would land its event.
 
 use jiff::tz::TimeZone;
+use ore_calendar::event::EventId;
 use ore_calendar::occurrence::Occurrence;
 use ore_ui::{Scheme, icons, space};
 use rune::{Color, El, PointerPress, TextStyle, Tx, col, el, icon, row, text};
@@ -38,10 +40,21 @@ pub(crate) fn detail_style(kit: &Kit) -> TextStyle {
     kit.ty.small.lh(14.0)
 }
 
-/// An event in the day and week grids, `width` by `height` points, keyed `key`: its title, its
-/// time and its place, as far as the block has room for them. Its first line is keyed
-/// [`title_key`].
+/// An event in the day and week grids, `size` points, keyed `key`: its title, its time and its
+/// place, as far as the block has room for them. Its first line is keyed [`title_key`].
 pub(crate) fn block<H: CalendarHost>(
+    occurrence: &Occurrence,
+    look: &Look,
+    size: [f32; 2],
+    zone: &TimeZone,
+    scheme: &Scheme,
+    key: &str,
+) -> El {
+    picks::<H>(block_shape(occurrence, look, size, zone, scheme, key), occurrence, look)
+}
+
+/// A [`block`] with nothing to press.
+pub(crate) fn block_shape(
     occurrence: &Occurrence,
     look: &Look,
     [width, height]: [f32; 2],
@@ -65,7 +78,7 @@ pub(crate) fn block<H: CalendarHost>(
         shape = shape.child(el().w(edge).h_full().fill(look.tint));
     }
     let shape = shape.child(col().grow(1.0).min_w(0.0).h_full().px(space::XS).py(GAP).child(content));
-    picks::<H>(look.paint(shape, kit.c.bg_base), occurrence, look)
+    look.paint(shape, kit.c.bg_base)
 }
 
 /// The key of the first line of the block keyed `key`: its title, or its title and start.
@@ -146,6 +159,17 @@ pub(crate) fn bar<H: CalendarHost>(
     zone: &TimeZone,
     scheme: &Scheme,
 ) -> El {
+    picks::<H>(bar_shape(occurrence, look, continues, zone, scheme), occurrence, look)
+}
+
+/// A [`bar`] with nothing to press.
+pub(crate) fn bar_shape(
+    occurrence: &Occurrence,
+    look: &Look,
+    continues: Continues,
+    zone: &TimeZone,
+    scheme: &Scheme,
+) -> El {
     let kit = &scheme.kit;
     let ink = look.ink(kit);
     let muted = kit.c.text_muted;
@@ -172,12 +196,17 @@ pub(crate) fn bar<H: CalendarHost>(
     if continues.after {
         shape = shape.child(icon(&icons::NEXT, 10.0).color(muted));
     }
-    picks::<H>(look.paint(shape, kit.c.bg_base), occurrence, look)
+    look.paint(shape, kit.c.bg_base)
 }
 
 /// An event of a single day in the month, as tall as a bar: a dot of its colour, its start and its
 /// title. Only a picked one is filled, so a crowded month stays calm.
 pub(crate) fn line<H: CalendarHost>(occurrence: &Occurrence, look: &Look, zone: &TimeZone, scheme: &Scheme) -> El {
+    picks::<H>(line_shape(occurrence, look, zone, scheme), occurrence, look)
+}
+
+/// A [`line`] with nothing to press.
+pub(crate) fn line_shape(occurrence: &Occurrence, look: &Look, zone: &TimeZone, scheme: &Scheme) -> El {
     let kit = &scheme.kit;
     let start = occurrence.time.window(zone).start;
     let mut shape = row()
@@ -195,7 +224,14 @@ pub(crate) fn line<H: CalendarHost>(occurrence: &Occurrence, look: &Look, zone: 
     if look.picked {
         shape = shape.fill(look.tint.alpha(FILL));
     }
-    picks::<H>(shape.opacity(look.opacity()), occurrence, look)
+    shape.opacity(look.opacity())
+}
+
+/// `shape`, a bare event where a drag would land it: lifted off the page on its own ground and a
+/// shadow, over whatever is there. A screen reader hears of the change once it is made.
+pub(crate) fn lifted(shape: El, kit: &Kit) -> El {
+    let ground = col().w_full().h_full().radius(RADIUS).fill(kit.c.bg_base).a11y_hidden().child(shape);
+    kit.elevate(ground, &kit.elevation.raised)
 }
 
 /// A dot of an event's colour: filled, or a ring while the invitation waits for an answer.
@@ -235,11 +271,16 @@ pub(crate) fn label(occurrence: &Occurrence, look: &Look, zone: &TimeZone) -> St
 /// `chip`, picking its event and opening its details when pressed, and its menu when
 /// secondary-pressed.
 fn picks<H: CalendarHost>(chip: El, occurrence: &Occurrence, look: &Look) -> El {
-    let id = occurrence.id();
+    presses::<H>(chip.checked(look.picked), occurrence.id())
+}
+
+/// `el`, event `id`'s chip or a part of it with a drag of its own: pressed, it picks the event and
+/// opens its details; secondary-pressed, its menu.
+pub(crate) fn presses<H: CalendarHost>(el: El, id: EventId) -> El {
     let menu = id.clone();
-    chip.checked(look.picked)
-        .on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().open(id.clone()))
-        .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| {
+    el.on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().open(id.clone())).on_secondary_press(
+        move |host: &mut H, at: PointerPress, _: &mut Tx| {
             event_menu::open(host, menu.clone(), at);
-        })
+        },
+    )
 }

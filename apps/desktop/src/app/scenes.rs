@@ -275,6 +275,28 @@ pub(crate) const SCENES: &[Scene] = &[
         ore_feature_calendar::new_event(s);
         ore_feature_calendar::type_guests(s, "ore");
     }),
+    // Dragging in the week: the design review carried to the next day, half an hour later, faint
+    // where it was and its ghost where letting go would land it; its end carried 45 minutes on; a
+    // new event drawn across the afternoon two days after it.
+    ("calendar-drag-move", |s: &mut App| {
+        scene_details(s, "review");
+        ore_feature_calendar::carry_picked(s, 1, 30);
+    }),
+    ("calendar-drag-end", |s: &mut App| {
+        scene_details(s, "review");
+        ore_feature_calendar::stretch_picked(s, 45);
+    }),
+    ("calendar-drag-draw", |s: &mut App| {
+        scene_details(s, "review");
+        let day = s.calendar.half.browsing().anchor().saturating_add(jiff::Span::new().days(2));
+        s.calendar.half.browsing_mut().pick(None);
+        ore_feature_calendar::draw_across(s, day, 13 * 60, 14 * 60 + 30);
+    }),
+    // Dragging in the month: the design review carried a week and a day on.
+    ("calendar-drag-month", |s: &mut App| {
+        scene_details_in(s, CalendarView::Month, "review");
+        ore_feature_calendar::carry_picked(s, 8, 0);
+    }),
     // Deleting this week's 1:1, one of a series the demo account called with a guest: which of its
     // events goes is asked first.
     ("calendar-delete-series", |s: &mut App| {
@@ -566,7 +588,12 @@ fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
 
 /// The week of the demo account's own event `event`, its details open.
 fn scene_details(s: &mut App, event: &str) {
-    scene_calendar(s, CalendarView::Week);
+    scene_details_in(s, CalendarView::Week, event);
+}
+
+/// As [`scene_details`], in `view`.
+fn scene_details_in(s: &mut App, view: CalendarView, event: &str) {
+    scene_calendar(s, view);
     let owner = demo::account();
     let Some(own) = s.calendars.calendar_named(owner.id, &owner.email) else { return };
     let id = EventId { calendar: own.id, event: event.to_owned(), instance: None };

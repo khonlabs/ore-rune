@@ -51,8 +51,7 @@ pub fn lengthened(time: &EventTime, minutes: i32, zone: &TimeZone) -> EventTime 
 /// in either order: every quarter hour the drag touched, at least one, and within the day. Written
 /// in `zone`.
 pub fn drawn(day: Date, from: i32, to: i32, zone: &TimeZone) -> EventTime {
-    let last_quarter = MINUTES_PER_DAY - QUARTER_HOUR;
-    let first = from.min(to).clamp(0, last_quarter) / QUARTER_HOUR * QUARTER_HOUR;
+    let first = quarter_of(from.min(to));
     let past = (from.max(to).clamp(0, MINUTES_PER_DAY) + QUARTER_HOUR - 1) / QUARTER_HOUR * QUARTER_HOUR;
     let past = past.max(first + QUARTER_HOUR);
     let at = |minute: i32| match minute {
@@ -63,6 +62,18 @@ pub fn drawn(day: Date, from: i32, to: i32, zone: &TimeZone) -> EventTime {
     // Across the hour the clocks skip, the quarter's both ends read after the gap.
     let shortest = start.saturating_add(SignedDuration::from_mins(QUARTER_HOUR.into())).unwrap_or(start);
     EventTime::timed(start, at(past).max(shortest), zone.iana_name())
+}
+
+/// The start of the quarter hour of `day` that minute `minute` of its clock in `zone` falls in:
+/// where a new event placed there starts.
+pub fn quarter_start(day: Date, minute: i32, zone: &TimeZone) -> Timestamp {
+    instant(minute_of(day, quarter_of(minute)), zone)
+}
+
+/// The first minute of the quarter hour of a day that `minute` falls in, the day's first or last
+/// quarter for a minute before or past it.
+fn quarter_of(minute: i32) -> i32 {
+    minute.clamp(0, MINUTES_PER_DAY - QUARTER_HOUR) / QUARTER_HOUR * QUARTER_HOUR
 }
 
 /// `at`, `by` later on the clocks of `zone`: read there, moved there, and read back, a time the

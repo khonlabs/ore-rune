@@ -4,8 +4,8 @@
 //! kind of event sets, which reminders a calendar's give way to. Saving turns the edit into the
 //! change to make ([`Save`]), which the caller asks the person about and hands to the store.
 
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::calendar::{Calendar, CalendarId};
 use crate::change::EventChanges;
@@ -27,7 +27,7 @@ mod when;
 pub use guests::{GuestError, choosing_guest, read_guests, typing_guest};
 pub use kinds::{KindChoice, work_place_title};
 pub use reminders::reminder_choices;
-pub use when::{Repeating, new_event_time};
+pub use when::{Repeating, new_event_start};
 
 /// An event being edited.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,7 +79,7 @@ impl Draft {
         Some(Self::new(new_event(calendar, time, random)))
     }
 
-    /// A draft of a new event on `day` (read in `zone`), at the time [`new_event_time`] picks for
+    /// A draft of a new event on `day` (read in `zone`), at the time [`new_event_start`] picks for
     /// it and as long as its account's events usually are; None without a calendar to put it on.
     pub fn new_on(
         store: &CalendarStore,
@@ -88,9 +88,21 @@ impl Draft {
         zone: &TimeZone,
         random: &mut impl FnMut() -> u128,
     ) -> Option<Self> {
+        Self::new_from(store, new_event_start(day, now, zone), zone, random)
+    }
+
+    /// A draft of a new event from `start`, written in `zone`, as long as its account's events
+    /// usually are, on the calendar new events go on; None without a calendar to put it on.
+    pub fn new_from(
+        store: &CalendarStore,
+        start: Timestamp,
+        zone: &TimeZone,
+        random: &mut impl FnMut() -> u128,
+    ) -> Option<Self> {
         let calendar = store.default_calendar()?;
         let minutes = store.settings(calendar.account).default_event_minutes;
-        Some(Self::new(new_event(calendar, new_event_time(day, now, zone, minutes), random)))
+        let end = start.saturating_add(SignedDuration::from_mins(minutes.into())).unwrap_or(start);
+        Some(Self::new(new_event(calendar, EventTime::timed(start, end, zone.iana_name()), random)))
     }
 
     /// A draft of `occurrence`: its event at its own time.

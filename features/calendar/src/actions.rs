@@ -3,11 +3,14 @@
 //! by its calendar's rules ([`Permissions`]), and does it: edit it, duplicate it, join its call,
 //! email its guests, answer its invitation, delete it. A new event starts here too.
 
-use ore_calendar::draft::Draft;
+use jiff::Timestamp;
+use ore_calendar::change::EventChanges;
+use ore_calendar::draft::{Draft, Save};
 use ore_calendar::event::{Attendee, EventId, Response};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::permissions::Permissions;
 use ore_calendar::store::CalendarStore;
+use ore_calendar::time::EventTime;
 use ore_core::document::Href;
 use ore_core::{Address, Prefill};
 use rune::Tx;
@@ -33,6 +36,8 @@ pub(crate) struct Actions {
     /// A copy of it can be made: its details can be read, and there is a calendar to put it on.
     pub may_duplicate: bool,
     pub may_delete: bool,
+    /// It moves to another time, and its end does: the person may change what it is.
+    pub may_move: bool,
     /// It is one of a series: a change asks which of its events it reaches.
     repeats: bool,
     /// The person organizes it for guests, who could be emailed about a change.
@@ -67,6 +72,7 @@ impl Actions {
             may_edit: may.edit_details || may.change_own_settings,
             may_duplicate: readable && store.default_calendar().is_some(),
             may_delete: may.delete,
+            may_move: moves(&may),
             repeats: event.is_recurring(),
             hosting: event.is_organizer() && has_guests,
         })
@@ -79,11 +85,30 @@ impl Actions {
         Some(asking::Event::Start { pending, repeats: self.repeats, guests: false })
     }
 
+    /// What moving it to `time` asks first: none while the person may not move it.
+    fn rescheduling(&self, time: EventTime) -> Option<asking::Event> {
+        let changes = EventChanges { time: Some(time), ..EventChanges::default() };
+        let pending = Pending::Save(Save::Update { occurrence: self.id.clone(), changes: Box::new(changes) });
+        self.may_move.then_some(asking::Event::Start { pending, repeats: self.repeats, guests: self.hosting })
+    }
+
     /// What deleting it asks first: none while the person may not delete it.
     fn deleting(&self) -> Option<asking::Event> {
         let pending = Pending::Delete(self.id.clone());
         self.may_delete.then_some(asking::Event::Start { pending, repeats: self.repeats, guests: self.hosting })
     }
+}
+
+/// Whether `occurrence` moves to another time, and its end does, by dragging it or from the
+/// keyboard.
+pub(crate) fn may_move(occurrence: &Occurrence, store: &CalendarStore) -> bool {
+    let calendar = store.calendar(occurrence.event.calendar);
+    calendar.is_some_and(|calendar| moves(&Permissions::of(&occurrence.event, calendar)))
+}
+
+/// An event moves while the person may change what it is.
+fn moves(may: &Permissions) -> bool {
+    may.edit_details
 }
 
 /// Opens a new event in the editor on the day the page is on, at the next half hour today and at
@@ -93,6 +118,20 @@ pub(crate) fn new_event<H: CalendarHost>(host: &mut H) -> bool {
     let half = host.calendar_half();
     let day = half.browsing().anchor();
     let draft = Draft::new_on(host.calendars(), day, half.now(), half.zone(), &mut || host.random());
+    open(host, draft)
+}
+
+/// Opens a new event at `time` in the editor, on the calendar new events go on. False when there
+/// is no calendar to put one on.
+pub(crate) fn new_event_at<H: CalendarHost>(host: &mut H, time: EventTime) -> bool {
+    let draft = Draft::new_at(host.calendars(), time, &mut || host.random());
+    open(host, draft)
+}
+
+/// Opens a new event from `start` in the editor, as long as its account's events usually are, on
+/// the calendar new events go on. False when there is no calendar to put one on.
+pub(crate) fn new_event_from<H: CalendarHost>(host: &mut H, start: Timestamp) -> bool {
+    let draft = Draft::new_from(host.calendars(), start, host.calendar_half().zone(), &mut || host.random());
     open(host, draft)
 }
 
@@ -127,6 +166,15 @@ fn open<H: CalendarHost>(host: &mut H, draft: Option<Draft>) -> bool {
 /// series' events the answer goes to. False when they may not answer it.
 pub(crate) fn respond<H: CalendarHost>(host: &mut H, id: &EventId, response: Response) -> bool {
     let start = Actions::of(host.calendars(), id).and_then(|actions| actions.responding(response));
+    ask(host, start)
+}
+
+/// Moves event `id` to `time`, once the person has said which of a series' events go with it, and
+/// whether its guests hear of it. False when they may not move it, or it is at that time already.
+pub(crate) fn reschedule<H: CalendarHost>(host: &mut H, id: &EventId, time: EventTime) -> bool {
+    let store = host.calendars();
+    let moves = store.occurrence(id).is_some_and(|occurrence| occurrence.time != time);
+    let start = Actions::of(store, id).filter(|_| moves).and_then(|actions| actions.rescheduling(time));
     ask(host, start)
 }
 

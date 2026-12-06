@@ -154,6 +154,12 @@ fn a_new_event_goes_on_the_first_primary_calendar_at_the_time_picked_for_its_day
         Draft::new_on(&CalendarStore::new(), date(2026, 12, 8), at("2026-12-06T02:10:00Z"), &bangkok(), &mut random()),
         None
     );
+    let placed = Draft::new_from(&short, at("2026-12-08T09:15:00Z"), &bangkok(), &mut random()).unwrap();
+    assert_eq!(
+        placed.event().time,
+        EventTime::timed(at("2026-12-08T09:15:00Z"), at("2026-12-08T09:45:00Z"), Some("Asia/Bangkok")),
+        "one placed by hand starts where it was placed, as long as its account's events usually are"
+    );
     let mut store = store();
     store.remove_account(HOME);
     assert_eq!(

@@ -29,21 +29,18 @@ const UNREADABLE: &str = "Repeats in a way Ore can’t show. It’s kept as it i
 /// The time of day an event made all-day starts at when it is given a time again, having had none.
 const WORKING_DAY_STARTS: Time = Time::constant(9, 0, 0, 0);
 
-/// When a new event made on `day` starts, `minutes` long, in `zone`: today at the next half hour
-/// (from 23:30, now), any other day at 09:00.
-pub fn new_event_time(day: Date, now: Timestamp, zone: &TimeZone, minutes: u32) -> EventTime {
+/// When a new event made on `day` starts, in `zone`: today at the next half hour (from 23:30,
+/// now), any other day at 09:00.
+pub fn new_event_start(day: Date, now: Timestamp, zone: &TimeZone) -> Timestamp {
     let local = zone.to_datetime(now);
-    let start = if day != local.date() {
-        instant(day.to_datetime(WORKING_DAY_STARTS), zone)
-    } else {
-        let minute = i64::from(local.hour()) * 60 + i64::from(local.minute());
-        let next = (minute / 30 + 1) * 30;
-        // The next half hour is tomorrow's: now, to the minute.
-        let minutes = if next < 24 * 60 { next } else { minute };
-        instant(day.to_datetime(Time::midnight()).saturating_add(SignedDuration::from_mins(minutes)), zone)
-    };
-    let end = start.saturating_add(SignedDuration::from_mins(minutes.into())).unwrap_or(start);
-    EventTime::timed(start, end, zone.iana_name())
+    if day != local.date() {
+        return instant(day.to_datetime(WORKING_DAY_STARTS), zone);
+    }
+    let minute = i64::from(local.hour()) * 60 + i64::from(local.minute());
+    let next = (minute / 30 + 1) * 30;
+    // The next half hour is tomorrow's: now, to the minute.
+    let minutes = if next < 24 * 60 { next } else { minute };
+    instant(day.to_datetime(Time::midnight()).saturating_add(SignedDuration::from_mins(minutes)), zone)
 }
 
 impl Draft {

@@ -12,6 +12,7 @@ mod chips;
 mod choices;
 mod day;
 mod details;
+mod dragging;
 mod drawn;
 mod editor;
 mod event_menu;
@@ -145,6 +146,8 @@ pub struct CalendarHalf {
     asking: asking::Asking,
     /// The editor beside the page.
     editor: editor::Panel,
+    /// What the person is dragging on the page.
+    dragging: dragging::Dragging,
 }
 
 impl CalendarHalf {
@@ -169,6 +172,7 @@ impl CalendarHalf {
             link_check: None,
             asking: asking::Asking::Nothing,
             editor: editor::Panel::default(),
+            dragging: dragging::Dragging::Still,
         }
     }
 
@@ -291,8 +295,8 @@ struct Seen {
     top_hour: Cell<Option<f32>>,
     /// The width of the grid's days together, in points; none before the grid is first laid out.
     days_width: Cell<Option<f32>>,
-    /// The height of a week of the month, in points; none before the month is first laid out.
-    week_height: Cell<Option<f32>>,
+    /// How large a week of the month is, in points; none before the month is first laid out.
+    week_size: Cell<Option<[f32; 2]>>,
     /// How large the year's months are together, in points; none before the year is first laid
     /// out.
     year_size: Cell<Option<[f32; 2]>>,
@@ -341,6 +345,37 @@ pub fn edit_picked<H: CalendarHost>(host: &mut H) -> bool {
 /// people it could mean are suggested under it.
 pub fn type_guests<H: CalendarHost>(host: &mut H, typed: &str) {
     editor::type_guests(host, typed);
+}
+
+/// Carries the picked event `days` days and `minutes` minutes on, as a drag would, and holds it
+/// there: it stays faint where it was, its ghost where letting go would land it. False when nothing
+/// is picked.
+pub fn carry_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> bool {
+    let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
+    let travel = dragging::Travel { days: days as f32, weeks: 0.0, minutes: minutes as f32 };
+    hold(host, dragging::Grip::Event(id), travel);
+    true
+}
+
+/// Carries the picked event's end `minutes` on, as dragging its bottom edge would, and holds it
+/// there. False when nothing is picked.
+pub fn stretch_picked<H: CalendarHost>(host: &mut H, minutes: i32) -> bool {
+    let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
+    hold(host, dragging::Grip::End(id), dragging::Travel { minutes: minutes as f32, ..Default::default() });
+    true
+}
+
+/// Draws a new event across `day`'s hours from minute `from` to minute `to`, as a drag would, and
+/// holds it there.
+pub fn draw_across<H: CalendarHost>(host: &mut H, day: Date, from: i32, to: i32) {
+    let travel = dragging::Travel { minutes: (to - from) as f32, ..Default::default() };
+    hold(host, dragging::Grip::Hours { day, minute: from }, travel);
+}
+
+/// Presses `grip` and carries it `travel`, not letting go.
+fn hold<H: CalendarHost>(host: &mut H, grip: dragging::Grip, travel: dragging::Travel) {
+    dragging::act(host, dragging::Event::Press(grip));
+    dragging::act(host, dragging::Event::Travel(travel));
 }
 
 /// Opens the sheet that builds a repeat of the person's own over the editor, as the Repeat menu's
