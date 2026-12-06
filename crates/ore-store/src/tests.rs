@@ -476,7 +476,7 @@ fn a_discarded_draft_leaves_nothing_behind() {
     let id = store.save_draft(draft.clone(), None, Timestamp::UNIX_EPOCH).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
-    store.discard_draft(&draft.id, None);
+    store.discard_draft(&draft.id, None, fixture::DAY0);
     db.save(&store.take_changes()).unwrap();
     for table in ["draft", "file", "body"] {
         assert_eq!(rows(&db, table, id), 0, "{table}");

@@ -70,7 +70,7 @@ impl ComposerHost for Host {
     }
 
     fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {
-        self.store.discard_draft(id, taken_from);
+        self.store.discard_draft(id, taken_from, fixture::DAY0);
     }
 
     fn send(&mut self, draft: Draft) {

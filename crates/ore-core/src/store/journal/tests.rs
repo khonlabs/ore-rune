@@ -127,7 +127,7 @@ fn a_drafts_later_record_stands_and_goes_with_it() {
     changes.merge(store.take_changes());
     assert_eq!(changes.draft(id), Some(&draft));
 
-    store.discard_draft(&draft.id, None);
+    store.discard_draft(&draft.id, None, Timestamp::UNIX_EPOCH);
     changes.merge(store.take_changes());
     assert_eq!((changes.draft(id), changes.removed().collect::<Vec<_>>()), (None, vec![id]));
 }

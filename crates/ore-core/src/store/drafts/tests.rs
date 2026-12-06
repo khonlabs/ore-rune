@@ -136,7 +136,7 @@ fn a_discarded_draft_goes_for_good() {
     let before = in_drafts(&store);
     let id = store.save_draft(draft(&store, "D-1"), None, at(60)).unwrap();
     store.take_changes();
-    store.discard_draft(&DraftId::new("D-1"), None);
+    store.discard_draft(&DraftId::new("D-1"), None, at(240));
     assert_eq!(in_drafts(&store), before);
     assert_eq!((store.message(id), store.draft(id)), (None, None));
     let changes = store.take_changes();
@@ -144,7 +144,7 @@ fn a_discarded_draft_goes_for_good() {
     assert_eq!(changes.draft(id), None);
 
     let revision = store.revision();
-    store.discard_draft(&DraftId::new("never saved"), None);
+    store.discard_draft(&DraftId::new("never saved"), None, at(240));
     assert_eq!(store.revision(), revision, "nothing to throw away");
 }
 
@@ -176,12 +176,12 @@ fn a_draft_taken_up_from_elsewhere_is_saved_in_its_place() {
 fn discarding_a_draft_taken_up_from_elsewhere_deletes_it() {
     let mut store = store();
     let elsewhere = in_drafts(&store)[0];
-    store.discard_draft(&DraftId::new("never saved"), Some(elsewhere));
+    store.discard_draft(&DraftId::new("never saved"), Some(elsewhere), at(240));
     assert!(store.message(elsewhere).is_none());
     assert_eq!(store.take_changes().removed().collect::<Vec<_>>(), [elsewhere]);
 
     let inbox = store.messages_in(Scope::Mailbox(PERSONAL_INBOX))[0];
-    store.discard_draft(&DraftId::new("never saved"), Some(inbox));
+    store.discard_draft(&DraftId::new("never saved"), Some(inbox), at(240));
     assert!(store.message(inbox).is_some(), "a message that is no draft stays");
 }
 

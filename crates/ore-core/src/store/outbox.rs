@@ -18,7 +18,7 @@ impl MailStore {
     pub fn queue(&mut self, draft: Draft, stamp: Stamp, hold_until: Timestamp) -> Result<OutboxId, StoreError> {
         let account = self.account(draft.account).ok_or(StoreError::UnknownAccount(draft.account))?;
         draft.outgoing(account).map_err(StoreError::Unsendable)?;
-        self.discard_draft(&draft.id, None);
+        self.discard_draft(&draft.id, None, stamp.date);
         self.next_queued += 1;
         let id = OutboxId(self.next_queued);
         self.outbox.insert(id, Queued { id, draft, stamp, phase: Phase::Held { until: hold_until } });

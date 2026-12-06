@@ -173,7 +173,7 @@ impl App {
     /// from. What it takes out of the list is no longer chosen, as with any change.
     pub(crate) fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {
         let fallback = self.selection.fallback(&message_list::rows(self));
-        self.store.discard_draft(id, taken_from);
+        self.store.discard_draft(id, taken_from, format::now());
         self.choose(Event::Changed { fallback });
     }
 }

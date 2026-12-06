@@ -1,9 +1,9 @@
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Address, ChangeSet, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage,
-    Organization, Progress, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError,
-    SyncCursor, SyncScope,
+    Account, AccountId, Address, Call, ChangeSet, Draft, DraftId, Flags, Header, MailStore, MailboxId, MailboxRole,
+    MessageId, NewMessage, Organization, Progress, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
+    ServerCopy, StoreError, SyncCursor, SyncScope, Work,
 };
 
 use crate::store::tests::saved;
@@ -428,6 +428,27 @@ fn only_mail_kept_here_alone_gives_way_to_a_servers_copy() {
     let (seven, eight) = (named(&store, HOME, "7"), named(&store, HOME, "8"));
     assert_ne!(seven, eight);
     assert!(store.message(seven).is_some() && store.message(eight).is_some());
+}
+
+#[test]
+fn a_draft_on_a_server_that_goes_here_goes_from_the_server_too() {
+    let mut store = store();
+    let drafts = ["1", "2"].map(|remote| Header { flags: Flags::DRAFT, ..header(remote, &["Drafts"], 10) });
+    store.apply_changes(HOME, upserts(SyncScope::Account, drafts.to_vec())).unwrap();
+    let (discarded, taken) = (named(&store, HOME, "1"), named(&store, HOME, "2"));
+
+    store.discard_draft(&DraftId::new("D-1"), Some(discarded), at(20));
+    let message = store.message(taken).unwrap();
+    let account = store.account(HOME).unwrap();
+    let draft = Draft::take_up(DraftId::new("D-2"), message, account, "Going on with it", Vec::new());
+    assert_eq!(store.save_draft(draft, Some(taken), at(20)), Ok(taken), "the one message, written here now");
+
+    assert!(store.server_copy(taken).is_none(), "on no server until it is saved there");
+    let references = vec![reference("1"), reference("2")];
+    let delete = Call { account: HOME, work: Work::DeleteForever, references, tries: 1 };
+    assert_eq!(store.claim(HOME, at(20)), [delete]);
+    store.apply_changes(HOME, upserts(SyncScope::Account, drafts.to_vec())).unwrap();
+    assert_eq!(store.message_named(HOME, &reference("1")), None, "nor do they come back meanwhile");
 }
 
 #[test]
