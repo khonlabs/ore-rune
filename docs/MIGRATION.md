@@ -254,7 +254,13 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - "This and following" ที่ split ไม่ได้ หรืออ่าน series ไม่ได้ ไม่ขยายไปลบ/แก้ทั้ง series (ของเดิมทำเมื่ออ่าน series พลาด)
   - ทุกการแก้รอ hold เท่ากัน (รวมการตอบคำเชิญ): เปลี่ยนคำตอบเร็ว ๆ ส่งเฉพาะคำตอบสุดท้าย
   - การเปลี่ยนรายชื่อปฏิทินที่ถูกปฏิเสธ ไม่ต้องล้าง token ของรายชื่อ (สำเนาของ service ยังอยู่ครบ)
-- [ ] Disk + sync + Google Calendar provider
+- [x] Disk (`ore-store` V13: `save_calendars` / `load_calendars` / `clear_calendars`) — ต่างจากเดิม:
+  - เก็บเฉพาะสิ่งที่คำนวณใหม่ไม่ได้ (สำเนาของ service, ระยะที่อ่าน, คำขอ) สิ่งที่แสดงคำนวณใหม่ตอนโหลด
+  - JSON ของ event และคำขอเขียนด้วยมือทีละ field (ของเดิมใช้ Codable ตามรูปของ type): เปลี่ยนชื่อใน code ไม่ทำให้ไฟล์เก่า
+    อ่านไม่ได้, field ที่เพิ่มทีหลังอ่านไฟล์เก่าได้โดยไม่ต้อง migrate
+  - อ่านไม่ออก = `Corrupt` ไม่เงียบ (ของเดิม `try?` แล้วได้ค่าว่าง เช่น kind ที่ไม่รับหรือสีหายโดยไม่มีใครรู้)
+  - ปฏิทินล้างแล้วอ่านใหม่ได้โดยไม่แตะเมล
+- [ ] Sync + Google Calendar provider
 - [ ] Views: day, week, month, year, schedule, mini month, search
 - [ ] Event editor, details, RSVP, find a time, alerts, undo
 - [ ] Invitation card ในเมล

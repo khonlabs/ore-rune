@@ -30,6 +30,7 @@ const UNDO: &[&str] = &[
     "ALTER TABLE sync_progress DROP COLUMN caught_up;",
     "DROP TABLE logo;",
     "ALTER TABLE message DROP COLUMN unlisted_files;",
+    "DROP TABLE calendar_request; DROP TABLE calendar_event; DROP TABLE calendar; DROP TABLE calendar_account;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step

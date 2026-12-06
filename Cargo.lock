@@ -3000,8 +3000,10 @@ name = "ore-store"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "ore-calendar",
  "ore-core",
  "rusqlite",
+ "serde_json",
  "tempfile",
 ]
 

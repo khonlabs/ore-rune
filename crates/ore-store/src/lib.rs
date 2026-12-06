@@ -1,5 +1,5 @@
-//! Ore's mail on disk: one SQLite database holding every account, mailbox, message and body, and
-//! the messages sent and not yet gone.
+//! Ore's mail and calendars on disk: one SQLite database holding every account, mailbox, message
+//! and body, the messages sent and not yet gone, and every calendar and event.
 //!
 //! The window works from the [`MailStore`](ore_core::MailStore) in memory. This keeps a copy of
 //! it: [`Database::save`] writes the store's [`Changes`] as they are taken, [`Database::load`]
@@ -8,7 +8,9 @@
 //! it, the parts the store doesn't hold. [`Database::search_bodies`] finds words in bodies, for
 //! the store's search to ask, and [`Database::search_text`] reads back the text it found them in.
 //! Beside the mail it keeps what was learned of the logos of the domains people write from
-//! ([`Database::logo`]).
+//! ([`Database::logo`]), and each account's calendars: [`Database::save_calendars`] writes a
+//! [`CalendarStore`](ore_calendar::CalendarStore)'s changes and [`Database::load_calendars`] reads
+//! back what it is loaded from.
 //!
 //! Every call does its work on the calling thread. A `Database` belongs to one thread at a time,
 //! the app's disk thread, never the UI thread.
@@ -16,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 mod aside;
+mod calendar;
 mod codec;
 mod load;
 mod logos;
@@ -30,6 +33,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ore_calendar::store::{CalendarChanges, SavedCalendars};
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, Needle};
 use ore_core::{Body, Changes, MessageId, Saved};
@@ -129,6 +133,29 @@ impl Database {
     /// Forgets every logo, as when the person turns them off or removes an account.
     pub fn clear_logos(&mut self) -> Result<(), Error> {
         logos::clear(&self.connection)
+    }
+
+    /// Writes a calendar store's `changes`, all or none of them.
+    pub fn save_calendars(&mut self, changes: &CalendarChanges) -> Result<(), Error> {
+        let tx = self.connection.transaction()?;
+        calendar::save(&tx, changes)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every calendar kept, as a calendar store is [loaded](ore_calendar::CalendarStore::load)
+    /// from. Read apart from the mail, so calendars that can't be read keep no one from it.
+    pub fn load_calendars(&self) -> Result<SavedCalendars, Error> {
+        calendar::load(&self.connection)
+    }
+
+    /// Forgets every calendar and all that goes with them, for each to be read from its service
+    /// again: as when what was kept of them can't be read. The mail stays.
+    pub fn clear_calendars(&mut self) -> Result<(), Error> {
+        let tx = self.connection.transaction()?;
+        calendar::clear(&tx)?;
+        tx.commit()?;
+        Ok(())
     }
 }
 
