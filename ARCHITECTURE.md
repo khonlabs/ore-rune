@@ -1369,7 +1369,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   "selectAll:"), View (Show Mail, Show Calendar, เส้นคั่น, [ครึ่งปฏิทิน: Day…Schedule, เส้นคั่น], sidebar, เส้นคั่น, แล้ว
   Bigger/Smaller Text/Actual Size หรือ Zoom In/Zoom Out/Actual Size ของชั่วโมง), แล้วครึ่งเมล: Mailbox (Get All New Mail) +
   Message (Send และของ reader); ครึ่งปฏิทิน: Calendar (Go to Today, Go to Date…, ─, Previous/Next ตาม view เช่น "Next Week",
-  ─, Refresh Calendars) + Event (Open Event, Edit Event, Duplicate Event, Join, Email Guests…, คำตอบ, Delete) + Message ที่มีแค่ Send เพราะ composer ลอยอยู่เหนือทั้งสองครึ่ง (Swift เป็น
+  ─, Refresh Calendars) + Event (Open Event, Edit Event, Duplicate Event, Join, Email Guests…, คำตอบ, ย้าย 15 นาที / หนึ่งวัน, Delete) + Message ที่มีแค่ Send เพราะ composer ลอยอยู่เหนือทั้งสองครึ่ง (Swift เป็น
   หน้าต่างของมันเอง);
   Window เป็นของระบบ; รายการ `Does { Window | Reader | Calendar | Composer }` สั่งผ่าน `menus::run`;
   ระหว่าง `keys::asking` เปิดเฉพาะของ sidebar เหมือนคีย์
@@ -1503,8 +1503,15 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     และ `filename:`) อยู่ในทุกการค้น, กลุ่ม OR แรกที่ทุกทางเลือกถามได้ให้หนึ่งการค้นต่อทางเลือก (service รู้แค่ "มีทุกคำ");
     ไม่มีคำที่ถามได้ = ไม่ถาม. คำตอบของ service กว้างกว่า (ไม่สน field) แต่ผลที่แสดงยังผ่าน `Matcher` ในเครื่องเสมอ
 - **Layout** (กฎแบบ Google Calendar) — ตารางเวลาใช้นาทีบนนาฬิกาของวันนั้น สูงอย่างน้อย 15 นาที แบ่ง cluster และคอลัมน์
-  แล้วขยายไปทางขวาเท่าที่ว่าง; แถบหลายวันใช้ lane (ยาวกว่าก่อน); แถวของเดือนวางแถบ + chip และวันที่ล้นแสดง rows−1 แถว +
-  "N more"; `grid` ให้สัปดาห์ตามวันเริ่มสัปดาห์ เดือนเป็นแถวละ 7 วัน และเลขสัปดาห์ ISO จากวันกลางสัปดาห์
+  แล้วขยายไปทางขวาเท่าที่ว่าง (`grid_minutes` ให้นาทีของเวลาหนึ่งบนวันหนึ่ง — ไม่มีเมื่อเป็นแถบหรือไม่อยู่บนวันนั้น);
+  แถบหลายวันใช้ lane (ยาวกว่าก่อน); แถวของเดือนวางแถบ + chip และวันที่ล้นแสดง rows−1 แถว + "N more" (`MonthRow::free_row`
+  ให้แถวแรกที่ว่างทุกวันในช่วงหนึ่ง ไม่นับ event ที่กำลังย้าย); `grid` ให้สัปดาห์ตามวันเริ่มสัปดาห์ เดือนเป็นแถวละ 7 วัน และ
+  เลขสัปดาห์ ISO จากวันกลางสัปดาห์
+- **ย้ายด้วยมือ** (`moving`) — เวลาที่ผู้ใช้ให้ event ด้วยการลากหรือ ⌥ + ลูกศร อ่านบนนาฬิกาของ zone ที่ปฏิทินแสดงเสมอ (วางที่
+  เส้น 10:00 ก็เริ่ม 10:00 แม้วันนั้นเลื่อนนาฬิกา): `moved(time, days, minutes, zone)` (ยาวเท่าเดิม, all-day ย้ายเป็นวัน),
+  `lengthened` (ยืด/หดจากปลาย ไม่สั้นกว่า 15 นาทีและไม่เลยวันที่มันจบ), `drawn(day, from, to, zone)` (event ใหม่ที่ลากบน
+  ชั่วโมงของวันหนึ่ง ลากขึ้นหรือลงก็ได้ อย่างน้อย 15 นาที), `quarter_start(day, minute, zone)` (ต้น 15 นาทีที่นาทีนั้นอยู่) —
+  ทุกอันลงที่ 15 นาที (`QUARTER_HOUR`)
 - **เวลาว่าง** — `busy_minutes` (นาทีที่ไม่ว่างต่อวัน, วันทำงาน 480 นาที), `FreeBusy` + `free_slots` (ช่องที่ทุกคนว่างทีละ
   15 นาทีในเวลาทำงาน)
 - **Reminder** — `due_reminders` ให้ popup ที่ถึงเวลาใน window (ของ event เองหรือค่า default ของปฏิทิน; all-day ไม่มี
@@ -1564,7 +1571,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   เป็น instant แบบที่ Google เขียน; `words(start)` คือคำที่ sheet แสดง ("Every 2 weeks on Monday and Wednesday, 6 times")
 - **Draft** (`draft`) — event ระหว่างที่ผู้ใช้แก้ก่อนบันทึก กฎของ editor ทั้งหมดอยู่ที่นี่ไม่ใช่ใน view: `Draft::new_on(store, day,
   now, zone, random)` (event ใหม่บน `store.default_calendar()` — ปฏิทินหลักที่เขียนได้ ไม่งั้นอันแรกที่เขียนได้; ไม่มีก็ `None`
-  — เวลาจาก `new_event_time`: วันนี้ = ครึ่งชั่วโมงถัดไป วันอื่น = 09:00, ยาวตาม `default_event_minutes` ของ account),
+  — เริ่มที่ `new_event_start`: วันนี้ = ครึ่งชั่วโมงถัดไป วันอื่น = 09:00, ยาวตาม `default_event_minutes` ของ account),
+  `Draft::new_from(store, start, zone, random)` (เหมือนกันแต่เริ่มที่ที่ให้: ดับเบิลคลิกบนชั่วโมงที่ว่าง),
   `Draft::of(&occurrence)` (event ที่มีอยู่ ณ เวลาของ occurrence นั้น), `Draft::duplicate(&occurrence, store, random)` (สำเนา
   บนปฏิทินเดิมเมื่อเพิ่มได้ ไม่งั้นบนปฏิทินที่ event ใหม่ไป: ผู้ใช้เป็นผู้จัด แขกถูกเชิญใหม่ call ใหม่ — `copy_of`). การแก้: ชื่อ ที่
   notes (notes ที่ไม่ได้แตะคง markup เดิม), สี, ปฏิทิน (`calendar_choices`: ใน account เดียวกันสำหรับ event ที่มีอยู่), ทั้งวัน
@@ -1740,10 +1748,12 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ⌘-, ⌘0; ทำเฉพาะ Day/Week), New Event (c, ⌘N; เปิดเมื่อมีปฏิทินให้ใส่), Save Event (⌘S; ชื่อ "Add Event" สำหรับ event ใหม่,
   เปิดเมื่อ `Panel::can_save`), Open Event (e, ⌘O; เปิดเมื่อเลือก event ไว้และรายละเอียดยังไม่เปิด), Edit Event (⌘E),
   Duplicate Event (⌘D), Join Video Call (⇧⌘J), Email Guests…, Accept / Maybe / Decline (ไม่มีคีย์ของตัวเอง: อยู่ในเมนู Event,
-  `NONE` ไม่ขึ้นใน Settings), Delete Event (Backspace, Delete, ⌘⌫), Deselect Event (Escape; ไม่อยู่ในเมนู) — คำสั่งของ event
-  ทำกับ event ที่เลือกผ่าน `Actions::of` ตัวเดียวกับรายละเอียดและเมนูของ event จึงเปิด/ปิดตรงกันทุกที่. ระหว่าง editor เปิด
-  สิ่งที่จะเปลี่ยน event ที่เลือกไว้ข้างหลัง (Open, คำตอบ, Delete) รอ — ⌫ บน switch ที่ focus อยู่จึงไม่ลบ event; chord (⌘S)
-  ทำงานแม้กำลังพิมพ์ คีย์เดี่ยวไม่. `takes(keys)` บอกหน้าต่างว่าคีย์ไหนเป็นของปฏิทิน (⌘N ของ New Message เป็นของ New Event
+  `NONE` ไม่ขึ้นใน Settings), ย้าย (`Nudge`: ⌥↑ / ⌥↓ เร็ว/ช้าลง 15 นาที, ⌥← / ⌥→ วันก่อน/วันถัดไป ผ่าน `actions::nudge`
+  — เปิดเมื่อ `actions::nudged` ให้เวลาใหม่: event ทั้งวันไม่ย้ายด้วยนาที), Delete Event (Backspace, Delete, ⌘⌫), Deselect
+  Event (Escape; ไม่อยู่ในเมนู) — คำสั่งของ event ทำกับ event ที่เลือกผ่าน `Actions::of` ตัวเดียวกับรายละเอียดและเมนูของ event
+  จึงเปิด/ปิดตรงกันทุกที่. ระหว่าง editor เปิด สิ่งที่จะเปลี่ยน event ที่เลือกไว้ข้างหลัง (Open, คำตอบ, ย้าย, Delete) รอ — ⌫ บน
+  switch ที่ focus อยู่จึงไม่ลบ event; chord (⌘S) ทำงานแม้กำลังพิมพ์ คีย์เดี่ยวไม่ ส่วน ⌥ + ลูกศรช่องที่กำลังพิมพ์เก็บไว้เลื่อน
+  caret. `takes(keys)` บอกหน้าต่างว่าคีย์ไหนเป็นของปฏิทิน (⌘N ของ New Message เป็นของ New Event
   ขณะครึ่งปฏิทินแสดง). `command_for(press, tx)`, `run(host, command, tx)`,
   `offers(host)` (ชื่อตามที่จะทำ: `stepping(kind, ±1)` = "Next Week", "Previous Four Weeks" ซึ่งลูกศรใน header ใช้เป็น
   tooltip ด้วย; เปิดเฉพาะเมื่อจะทำอะไร; คำตอบที่ตอบอยู่ติ๊ก), `shortcuts()` (กลุ่ม "Calendar")
@@ -1782,10 +1792,12 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **สิ่งที่ทำกับ event ได้** (`actions`) — `Actions::new(occurrence, calendar)` / `Actions::of(store, id)` ตัดสินครั้งเดียวจาก
   `Permissions::of` ว่าทำอะไรได้: `call` (ที่อยู่ของ video call ที่อ่านได้), `email` (`Prefill` ถึงแขก), `answer` (คำตอบตอนนี้
   เมื่อปฏิทินนี้ตอบได้), `may_delete`, `may_edit` (แก้รายละเอียด หรือแค่สีและการเตือนของตัวเอง), `may_duplicate` (อ่านได้และมี
-  ปฏิทินให้ใส่สำเนา), ซ้ำหรือไม่ และ `hosting` (ผู้ใช้จัดและมีแขก) — รายละเอียด, ตารางคีย์ และเมนูของ event อ่านจากที่เดียวกัน.
-  `new_event` (วันที่หน้าไป), `edit` (ไม่เปิดซ้ำเมื่อ editor แก้ event นั้นอยู่แล้ว) และ `duplicate` สร้าง `Draft` แล้วเปิด editor
-  (id ของ event ใหม่และ call มาจาก `CalendarHost::random`: app สุ่มจากระบบ, test นับขึ้น); `respond` / `delete` เริ่มคำถาม (`asking`), `join` เปิดลิงก์ผ่าน `details::press` (ตรวจลิงก์ก่อน),
-  `email_guests` ปิดรายละเอียดให้ composer
+  ปฏิทินให้ใส่สำเนา), `may_move` (แก้รายละเอียดได้: ลากและ ⌥ + ลูกศรได้ — `actions::may_move(occurrence, store)` ให้ view ถาม
+  ทีละ chip), ซ้ำหรือไม่ และ `hosting` (ผู้ใช้จัดและมีแขก) — รายละเอียด, ตารางคีย์ และเมนูของ event อ่านจากที่เดียวกัน.
+  `new_event` (วันที่หน้าไป), `new_event_from` (เวลาที่ให้: ดับเบิลคลิกบนชั่วโมง), `edit` (ไม่เปิดซ้ำเมื่อ editor แก้ event นั้น
+  อยู่แล้ว) และ `duplicate` สร้าง `Draft` แล้วเปิด editor (id ของ event ใหม่และ call มาจาก `CalendarHost::random`: app สุ่มจาก
+  ระบบ, test นับขึ้น); `respond` / `delete` / `reschedule` (เวลาใหม่ของการลากและ `nudge`) เริ่มคำถาม (`asking`), `join` เปิด
+  ลิงก์ผ่าน `details::press` (ตรวจลิงก์ก่อน), `email_guests` ปิดรายละเอียดให้ composer
 - **ถามก่อนเปลี่ยน** (`asking`) — `Pending::{Delete, Respond, Save(Save)}`: การบันทึกจาก editor ถามแบบเดียวกับการลบ — event
   ใหม่ถามแค่ "Send invitations to the guests?" เมื่อมีแขก, แก้ instance ของ series ถาม This / This and Following / All Events
   (เปลี่ยนการซ้ำ: This and Following / All Events), ย้ายปฏิทินย้ายทั้ง series; แขกถูกถามเมื่อ `Draft::concerns_guests`.
@@ -1839,7 +1851,23 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     address ที่จับไว้ตอนวาด ไม่ใช่ลำดับ. ปิดเมื่อเลือก, ไปเมล (`dismiss`) หรือข้อความไม่มีส่วนที่กำลังพิมพ์
   - scene `calendar-editor-new` (event ใหม่วันนี้), `calendar-editor-edit` (design review ของ demo), `calendar-editor-custom-repeat`
     (sheet บน event ใหม่), `calendar-editor-guests` ("ore" ในช่องแขกของ event ใหม่)
-- **Escape** — ปิด editor (ถามก่อนเมื่อมีการแก้), ปิด list ข้างหน้า (`El::on_escape` บน aside: ทำงานไม่ว่า focus อยู่ตรงไหน
+- **ลาก** (`dragging`) — event ที่ย้ายได้ (`may_move`) ลากใน Day/Week ข้ามวันและลงชั่วโมงทีละ 15 นาที ขอบล่างของ block ในวันที่
+  มันจบ (`{key}-end`, cursor ResizeNs, กดเฉย ๆ ยังเปิดรายละเอียด) ยืด/หด, แถบทั้งวันข้ามวันอย่างเดียว, ใน Month ข้ามวันและลง
+  สัปดาห์โดยคงเวลาของวัน; ลากบนชั่วโมงที่ว่างวาด event ใหม่ที่เปิดใน editor และดับเบิลคลิกวาง event ยาว `default_event_minutes`
+  ที่ต้น 15 นาทีนั้น. state machine `Dragging` (`Still` / `Pressed(Grip)` / `Moving { id, days, minutes }` / `Lengthening { id,
+  minutes }` / `Drawing { day, from, to }`) กับ `step(&mut Dragging, Event) -> Option<Effect>`: `Press(Grip::{Event, End,
+  Hours})`, `Travel` (วัน สัปดาห์ และนาทีจากจุดกด ตาม `Scale` ของ view — ยังเป็นการกดจนไปครึ่ง 15 นาทีหรือครึ่งวัน), `Release {
+  clicks }`, `Cancel` (Escape) → `Effect::Lifted` (ปิดรายละเอียดและเมนูของ event), `Drop` (`moving::{moved, lengthened,
+  drawn}` แล้ว `actions::reschedule` ผ่านคำถามเดียวกับ editor หรือเปิด editor ของ event ที่วาด), `Place` (ดับเบิลคลิก →
+  `moving::quarter_start` → `actions::new_event_from`); ระหว่าง editor เปิดไม่มีอะไรถูกกด. Rune ส่ง drag ให้ element ลึกสุดที่มี
+  handler เท่านั้น: block ที่ย้ายไม่ได้จึงไม่ส่งการลากต่อให้คอลัมน์. ระหว่างลาก ตัวเดิมจาง (`dragging::held`, cursor Grabbing)
+  และ ghost (`Dragging::ghost`: สำเนาที่เวลาใหม่ หรือ event ไม่มีชื่อบนปฏิทินที่ event ใหม่ไป) ลอยขึ้น (`chips::lifted`: พื้น
+  `bg_base` + เงา raised, key `lifted-{day}`, `lifted-all-day`, `lifted-{วันแรกของสัปดาห์}`): ในชั่วโมงอยู่ที่ช่องของตัวเดิม
+  เมื่อเริ่มที่เดิม (ยืด/หด) ไม่งั้นเต็มวัน, ในเดือนอยู่แถวแรกที่ว่างทุกวันของมัน (`MonthRow::free_row`) ไม่งั้นแถว "N more" —
+  ไม่บัง event อื่น. `chips::{block_shape, bar_shape, line_shape}` วาดรูปร่างอย่างเดียว `chips::presses` ใส่การกด (เปิด, เมนู)
+  ให้ chip และขอบ. scene `calendar-drag-move`, `calendar-drag-end`, `calendar-drag-draw`, `calendar-drag-month` (design review
+  ของ demo)
+- **Escape** — ระหว่างลากวางคืนที่เดิม; ไม่งั้นปิด editor (ถามก่อนเมื่อมีการแก้), ปิด list ข้างหน้า (`El::on_escape` บน aside: ทำงานไม่ว่า focus อยู่ตรงไหน
   ในนั้น), ปิดรายละเอียด, แล้วปล่อย event ที่เลือก (Deselect Event ในตารางคีย์)
 - **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน,
   Day/Week: ทุกวันที่ event ข้ามเที่ยงคืนไปถึง) ใช้ `when::event_key_on(id, day)`; บรรทัดแรกของ block = `chips::title_key(key)`

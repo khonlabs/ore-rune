@@ -7,8 +7,8 @@
 //! Send, answering the open message, filing and marking the chosen messages, and opening up or
 //! closing the conversation. While the calendar shows, Calendar: Go to Today, Go to Date…, the
 //! pages either side and Refresh Calendars; Event: Open Event, Edit Event, Duplicate Event, Join
-//! Video Call and Email Guests…, then Accept, Maybe and Decline, then Delete Event, for the event
-//! picked; Message: Send alone, for the composers docked over either half. The Window menu is the
+//! Video Call and Email Guests…, then Accept, Maybe and Decline, then moving it a quarter hour or a
+//! day, then Delete Event, for the event picked; Message: Send alone, for the composers docked over either half. The Window menu is the
 //! system's.
 //!
 //! Every item comes from the tables of keys (the window's [`keys`], the reader's, the calendar's and
@@ -124,6 +124,8 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
             });
             event.push(Entry::Separator);
             event.extend(calendar(|command| matches!(command, Calendar::Accept | Calendar::Maybe | Calendar::Decline)));
+            event.push(Entry::Separator);
+            event.extend(calendar(|command| matches!(command, Calendar::Nudge(_))));
             event.push(Entry::Separator);
             event.extend(calendar(|command| command == Calendar::Delete));
             let menus = vec![

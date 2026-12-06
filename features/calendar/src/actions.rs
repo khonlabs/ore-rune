@@ -1,12 +1,14 @@
 //! What may be done with an event, wherever it is offered: under its details, from the Event menu
 //! and its keys, and from the menu on the event itself. One place decides what the person may do,
 //! by its calendar's rules ([`Permissions`]), and does it: edit it, duplicate it, join its call,
-//! email its guests, answer its invitation, delete it. A new event starts here too.
+//! email its guests, answer its invitation, move it, delete it. A new event starts here too.
 
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use ore_calendar::change::EventChanges;
 use ore_calendar::draft::{Draft, Save};
 use ore_calendar::event::{Attendee, EventId, Response};
+use ore_calendar::moving;
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::permissions::Permissions;
 use ore_calendar::store::CalendarStore;
@@ -176,6 +178,27 @@ pub(crate) fn reschedule<H: CalendarHost>(host: &mut H, id: &EventId, time: Even
     let moves = store.occurrence(id).is_some_and(|occurrence| occurrence.time != time);
     let start = Actions::of(store, id).filter(|_| moves).and_then(|actions| actions.rescheduling(time));
     ask(host, start)
+}
+
+/// Moves event `id` `days` days and `minutes` minutes on (back, when negative), as dragging it
+/// would, through the same questions. False when it doesn't move so ([`nudged`]).
+pub(crate) fn nudge<H: CalendarHost>(host: &mut H, id: &EventId, days: i32, minutes: i32) -> bool {
+    let time = nudged(host.calendars(), id, days, minutes, host.calendar_half().zone());
+    time.is_some_and(|time| reschedule(host, id, time))
+}
+
+/// The time event `id` would take moved `days` days and `minutes` minutes on, on the clocks of
+/// `zone`: none when it is gone, the person may not move it, or that doesn't move it, as minutes
+/// alone don't move an event of whole days.
+pub(crate) fn nudged(
+    store: &CalendarStore,
+    id: &EventId,
+    days: i32,
+    minutes: i32,
+    zone: &TimeZone,
+) -> Option<EventTime> {
+    let occurrence = store.occurrence(id).filter(|occurrence| may_move(occurrence, store))?;
+    Some(moving::moved(&occurrence.time, days, minutes, zone)).filter(|time| *time != occurrence.time)
 }
 
 /// Deletes event `id`, once the person has said which of a series' events go, and whether its

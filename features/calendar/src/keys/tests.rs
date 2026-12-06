@@ -1,10 +1,12 @@
 use jiff::ToSpan;
+use jiff::civil::date;
 use ore_calendar::event::{EventId, Response};
+use ore_calendar::time::EventTime;
 use ore_ui::keys::Press;
 use rune::{Key, KeyEvent, KeyPlatform, Mods, Runtime};
 
 use super::*;
-use crate::tests::{Host, OWN, host, settle, today, window};
+use crate::tests::{Host, OWN, TEAM, at, host, settle, time_of, today, window};
 
 /// Presses `key` with `mods` as the window hands it to the calendar while it shows, with no single
 /// key: a chord. True when the calendar did something with it.
@@ -194,6 +196,10 @@ fn settings_lists_every_key_under_calendar() {
             "Edit Event",
             "Duplicate Event",
             "Join Video Call",
+            "Move 15 Minutes Earlier",
+            "Move 15 Minutes Later",
+            "Move to the Day Before",
+            "Move to the Day After",
             "Delete Event",
             "Deselect Event"
         ]
@@ -315,4 +321,55 @@ fn while_the_editor_is_open_what_would_change_the_event_behind_it_waits() {
     assert!(!press(&mut rt, Key::Backspace, Mods::default()), "a key pressed in the editor deletes nothing");
     assert!(rt.state.store.occurrence(&review).is_some());
     assert_eq!(rt.state.store.event(&review).unwrap().my_response(), Some(Response::Declined));
+}
+
+/// ⌥ on a Mac, Alt elsewhere.
+fn option() -> Mods {
+    Mods { alt: true, ..Mods::default() }
+}
+
+fn utc(start: &str, end: &str) -> EventTime {
+    EventTime::timed(at(start), at(end), Some("UTC"))
+}
+
+#[test]
+fn option_and_an_arrow_move_the_event_picked_a_quarter_hour_or_a_day() {
+    let mut rt = window(host(Kind::Week));
+    assert!(!press(&mut rt, Key::Down, option()), "nothing is picked");
+    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    rt.update(|host, _| host.half.browsing_mut().pick(Some(standup.clone())));
+    assert_eq!(offered(&rt, Command::Nudge(Nudge::Later)), ("Move 15 Minutes Later", true));
+    assert!(press(&mut rt, Key::Down, option()));
+    assert_eq!(time_of(&rt, &standup), utc("2026-12-08T09:15:00Z", "2026-12-08T09:30:00Z"));
+    assert!(press(&mut rt, Key::Right, option()));
+    assert_eq!(time_of(&rt, &standup), utc("2026-12-09T09:15:00Z", "2026-12-09T09:30:00Z"));
+    assert!(press(&mut rt, Key::Up, option()));
+    assert!(press(&mut rt, Key::Left, option()));
+    assert_eq!(time_of(&rt, &standup), utc("2026-12-08T09:00:00Z", "2026-12-08T09:15:00Z"), "back where it was");
+    assert_eq!(rt.state.half.browsing().picked(), Some(&standup), "still picked");
+
+    let offsite = EventId { calendar: TEAM, event: "Offsite".to_owned(), instance: None };
+    rt.update(|host, _| host.half.browsing_mut().pick(Some(offsite.clone())));
+    assert_eq!(offered(&rt, Command::Nudge(Nudge::Earlier)), ("Move 15 Minutes Earlier", false), "whole days");
+    assert!(!press(&mut rt, Key::Up, option()));
+    assert!(press(&mut rt, Key::Right, option()));
+    assert_eq!(time_of(&rt, &offsite), EventTime::AllDay { start: date(2026, 12, 11), end: date(2026, 12, 13) });
+
+    let review = EventId { calendar: OWN, event: "Design review".to_owned(), instance: None };
+    rt.update(|host, _| host.half.browsing_mut().pick(Some(review.clone())));
+    let nudges = [Nudge::Earlier, Nudge::Later, Nudge::DayBefore, Nudge::DayAfter];
+    assert!(nudges.iter().all(|&nudge| !offered(&rt, Command::Nudge(nudge)).1), "Ploy decides when it is");
+    assert!(!press(&mut rt, Key::Right, option()));
+    assert_eq!(time_of(&rt, &review), utc("2026-12-09T14:00:00Z", "2026-12-09T15:00:00Z"));
+}
+
+#[test]
+fn a_nudge_waits_while_the_editor_is_open() {
+    let mut rt = window(host(Kind::Week));
+    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    rt.update(|host, _| host.half.browsing_mut().pick(Some(standup.clone())));
+    assert!(type_key(&mut rt, 'c'));
+    assert!(!offered(&rt, Command::Nudge(Nudge::Later)).1);
+    assert!(!press(&mut rt, Key::Down, option()));
+    assert_eq!(time_of(&rt, &standup), utc("2026-12-08T09:00:00Z", "2026-12-08T09:15:00Z"));
 }

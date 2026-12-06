@@ -217,6 +217,11 @@ fn while_the_calendar_shows_the_bar_offers_its_views_pages_events_and_hours() {
             "Maybe",
             "Decline",
             "—",
+            "Move 15 Minutes Earlier",
+            "Move 15 Minutes Later",
+            "Move to the Day Before",
+            "Move to the Day After",
+            "—",
             "Delete Event"
         ]
     );

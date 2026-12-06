@@ -6,12 +6,15 @@
 //! workspace), Refresh Calendars (⇧⌘N, the mail's Get All New Mail), how tall an hour of the day
 //! and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the mail's text size), and the event picked:
 //! Open Event (e, ⌘O) shows its details again, Edit Event (⌘E), Duplicate Event (⌘D), Join Video
-//! Call (⇧⌘J), Email Guests…, Accept, Maybe and Decline, Delete Event (⌫, ⌦ or ⌘⌫, the mail's Trash
-//! and Apple Calendar's), and Escape lets go of it. While the editor is open, what would change the
-//! event picked behind it waits: its details, its answer, deleting it. One table: the window runs
-//! presses through it while the calendar shows, Settings lists it and the menu bar offers it.
+//! Call (⇧⌘J), Email Guests…, Accept, Maybe and Decline, ⌥ with an arrow moves it a quarter hour
+//! earlier or later or to the day before or after, as dragging it would, Delete Event (⌫, ⌦ or ⌘⌫,
+//! the mail's Trash and Apple Calendar's), and Escape lets go of it. While the editor is open, what
+//! would change the event picked behind it waits: its details, its answer, its time, deleting it.
+//! One table: the window runs presses through it while the calendar shows, Settings lists it and
+//! the menu bar offers it. A field being typed in keeps ⌥ and the arrows, which move its caret.
 
 use ore_calendar::event::{EventId, Response};
+use ore_calendar::moving::QUARTER_HOUR;
 use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup, mac_or};
 use rune::{Chord, ChordKey, ChordMod, Tx};
 
@@ -51,10 +54,34 @@ pub enum Command {
     Accept,
     Maybe,
     Decline,
+    /// Moves the event picked a step.
+    Nudge(Nudge),
     /// Deletes the event picked.
     Delete,
     /// Lets go of the event picked.
     Deselect,
+}
+
+/// A step the event picked takes from the keyboard, as dragging it would take it: a quarter hour
+/// down or up the hours, or a day across them. An event of whole days moves by days alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Nudge {
+    Earlier,
+    Later,
+    DayBefore,
+    DayAfter,
+}
+
+impl Nudge {
+    /// How far it moves the event: days, and minutes.
+    const fn by(self) -> (i32, i32) {
+        match self {
+            Self::Earlier => (0, -QUARTER_HOUR),
+            Self::Later => (0, QUARTER_HOUR),
+            Self::DayBefore => (-1, 0),
+            Self::DayAfter => (1, 0),
+        }
+    }
 }
 
 /// c or ⌘N: a new event.
@@ -96,7 +123,7 @@ const NONE: Keys = Keys::chords(&[]);
 
 /// The event picked, in the order the Event menu offers it. Escape lets go of it once its details
 /// are closed: they hear it first, wherever the keyboard is.
-const EVENTS: [(Command, Keys); 10] = [
+const EVENTS: [(Command, Keys); 14] = [
     (Command::OpenEvent, Keys::single('e').or(&[command('o')])),
     (Command::Edit, Keys::chords(&[command('e')])),
     (Command::Duplicate, Keys::chords(&[command('d')])),
@@ -105,6 +132,10 @@ const EVENTS: [(Command, Keys); 10] = [
     (Command::Accept, NONE),
     (Command::Maybe, NONE),
     (Command::Decline, NONE),
+    (Command::Nudge(Nudge::Earlier), Keys::chords(&[option(ChordKey::Up)])),
+    (Command::Nudge(Nudge::Later), Keys::chords(&[option(ChordKey::Down)])),
+    (Command::Nudge(Nudge::DayBefore), Keys::chords(&[option(ChordKey::Left)])),
+    (Command::Nudge(Nudge::DayAfter), Keys::chords(&[option(ChordKey::Right)])),
     (
         Command::Delete,
         Keys::chords(&[
@@ -139,6 +170,10 @@ impl Command {
             Self::Accept => "Accept",
             Self::Maybe => "Maybe",
             Self::Decline => "Decline",
+            Self::Nudge(Nudge::Earlier) => "Move 15 Minutes Earlier",
+            Self::Nudge(Nudge::Later) => "Move 15 Minutes Later",
+            Self::Nudge(Nudge::DayBefore) => "Move to the Day Before",
+            Self::Nudge(Nudge::DayAfter) => "Move to the Day After",
             Self::Delete => "Delete Event",
             Self::Deselect => "Deselect Event",
         }
@@ -210,6 +245,11 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
             Command::JoinCall => (command.title(), picked.as_ref().is_some_and(|actions| actions.call.is_some())),
             Command::EmailGuests => (command.title(), picked.as_ref().is_some_and(|actions| actions.email.is_some())),
             Command::Accept | Command::Maybe | Command::Decline => (command.title(), answers),
+            Command::Nudge(nudge) => {
+                let (days, minutes) = nudge.by();
+                let moves = browsing.picked().and_then(|id| actions::nudged(store, id, days, minutes, half.zone()));
+                (command.title(), free && moves.is_some())
+            }
             Command::Delete => (command.title(), free && picked.as_ref().is_some_and(|actions| actions.may_delete)),
             Command::Deselect => (command.title(), browsing.picked().is_some()),
         };
@@ -221,7 +261,7 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
 /// Does `command`. False when it does nothing: there is no calendar to add an event to or nothing
 /// to save, the view shows already, the page is on today, there is no calendar service to ask, the
 /// hours can't grow or shrink further, or aren't shown, or no event is picked, its details show
-/// already, the editor is open on it, or the person may not do that with it.
+/// already, the editor is open on it, the person may not do that with it, or it doesn't move so.
 pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
     let editing = host.calendar_half().editor.is_open();
     match command {
@@ -248,7 +288,16 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
         Command::ZoomOut => zoom(host, HourHeight::shorter),
         Command::ActualZoom => zoom(host, |_| Some(HourHeight::ACTUAL_SIZE)),
         // While the editor is open, what would change the event picked behind it waits.
-        Command::OpenEvent | Command::Accept | Command::Maybe | Command::Decline | Command::Delete if editing => false,
+        Command::OpenEvent
+        | Command::Accept
+        | Command::Maybe
+        | Command::Decline
+        | Command::Nudge(_)
+        | Command::Delete
+            if editing =>
+        {
+            false
+        }
         Command::OpenEvent => open_event(host.calendar_half_mut().browsing_mut()),
         Command::Edit => with_picked(host, |host, id| actions::edit(host, id)),
         Command::Duplicate => with_picked(host, |host, id| actions::duplicate(host, id)),
@@ -257,6 +306,10 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
         Command::Accept => with_picked(host, |host, id| actions::respond(host, id, Response::Accepted)),
         Command::Maybe => with_picked(host, |host, id| actions::respond(host, id, Response::Tentative)),
         Command::Decline => with_picked(host, |host, id| actions::respond(host, id, Response::Declined)),
+        Command::Nudge(nudge) => {
+            let (days, minutes) = nudge.by();
+            with_picked(host, |host, id| actions::nudge(host, id, days, minutes))
+        }
         Command::Delete => with_picked(host, |host, id| actions::delete(host, id)),
         Command::Deselect => {
             let browsing = host.calendar_half_mut().browsing_mut();
@@ -322,6 +375,10 @@ pub(crate) fn stepping(kind: Kind, steps: i32) -> &'static str {
 /// `key` with ⌘ on a Mac, Ctrl elsewhere.
 const fn command(key: char) -> Chord {
     Chord::new(ChordKey::Char(key)).with(ChordMod::Primary)
+}
+
+const fn option(key: ChordKey) -> Chord {
+    Chord::new(key).with(ChordMod::Alt)
 }
 
 const fn command_option(key: ChordKey) -> Chord {
