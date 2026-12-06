@@ -156,7 +156,13 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [ ] Gmail REST (history sync, labels, send-as aliases)
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)
 - [ ] Server search, Load Older (backfill), avatars, hints (IDLE/push)
-- [ ] Notifications เมลใหม่ (+ actions: Archive, Mark as Read, Reply) เมื่อ sync นำเมลใหม่มา; Settings › Notifications
+- [x] Notifications เมลใหม่: เมลที่มาถึงหลัง scope อ่านถึงปัจจุบันแล้ว (ไม่ใช่การอ่านครั้งแรก, reset หรือ read-back) ที่รอใน
+  Inbox, ยังไม่อ่าน, ไม่ได้มาจากเจ้าของ, ไม่เก่ากว่า 3 วัน — บอกครั้งเดียว (ledger ตาม Message-ID), เกิน 5 ฉบับใน pass เดียว
+  เป็น summary ต่อ account; ปุ่ม Mark as Read / Archive / Move to Trash (ทำที่ Ore อยู่, undo ได้) / Reply (ดึง Ore ขึ้นมา),
+  คลิกเปิดเมล (summary เปิด Inbox ของ account); เก็บคืนเมื่อเมลถูกจัดการแล้วที่นี่หรือเครื่องอื่น; เงียบขณะหน้าต่าง focus; ขอ
+  อนุญาตเมื่อ account แรก sync แล้วเท่านั้น ครั้งเดียวต่อ run; Settings › Notifications: สวิตช์ + ทางไปตั้งค่าของระบบเมื่อระบบปิด
+  ของ Ore (Mac/Windows) หรือเหตุผลเมื่อระบบแสดงไม่ได้ — ต่างจากเดิม: ไม่ reconcile กับ notification ที่ค้างจาก launch ก่อน
+  (rune-notify ไม่ list สิ่งที่ส่งไปแล้ว)
 
 ## M7 — Calendar ⬜
 

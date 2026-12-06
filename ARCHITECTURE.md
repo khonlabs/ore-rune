@@ -41,6 +41,7 @@ ore-rune/
 │           │               เก็บรหัสเมื่อ server รับ แล้วเพิ่ม account หรือให้ account ที่ได้รหัสใหม่ sync อีกครั้ง
 │           ├── app/outside สิ่งที่ Ore ใช้นอกหน้าต่าง (preferences, server, keychain, เว็บ, folder): ของผู้ใช้ หรือใน memory
 │           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
+│           ├── app/notify  เมลใหม่ใน notifications ของระบบ (rune-notify) บน worker: post, ปุ่ม, เก็บคืน, ขออนุญาต (`consent`)
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
 │           ├── app/disk    thread เก็บเมลลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน body,
@@ -132,6 +133,7 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       ├─▶ crates/ore-sync ──────────┘
       ├─▶ crates/ore-imap, ore-smtp ──▶ crates/ore-net
       ├─▶ crates/ore-keychain ──▶ keyring-core + store ของแต่ละ platform
+      ├─▶ rune-notify (notifications ของระบบ; rev เดียวกับ rune)
       └─▶ crates/ore-net ──▶ ureq, rustls (platform verifier)
 ```
 
@@ -425,6 +427,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     account ที่ Ore ไปไม่ถึง / เมลที่อยู่ที่นี่อย่างเดียว → `Unavailable`
   - ดึงล่วงหน้า: pass ที่จบดี (`Resting`) ส่งเมลใหม่ของ pass (`Turn::inserted`) ผ่าน `worth_fetching`: ไม่เกิน 15 ฉบับ,
     ใน Inbox ก่อน ใหม่สุดก่อน แล้วที่เหลือ, ไม่เอาที่ทิ้งแล้ว (Trash/Junk) หรือไฟล์รวมเกิน 2 MB; pass ที่จบสั้นไม่ดึง
+    (เมลที่มาถึงยังถูกบอกเมื่อ pass จบแบบไหนก็ได้: ดู เมลใหม่)
   - worker ที่หยุดเอง → เมลที่ reader รออยู่ขึ้น Failed ("Ore stopped downloading …"), ขอครั้งหน้าเริ่ม worker ใหม่
 - **watch (`app/sync/watching`)** — `Servers::watch(account)` ให้ watch ที่ยังไม่ต่อจนเริ่ม (demo → `DemoWatch`, iCloud/IMAP →
   `ImapWatch` ด้วย `Credentials` เดียวกัน, ที่ Ore ยัง watch ไม่ได้ → `None`); `Watcher` ต่อ account ข้าง worker:
@@ -441,6 +444,49 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   key `status_key(account)`) เฉพาะเมื่อน่ามอง: `Updated` ไม่มีอะไร; `Checking` = `Loader` จาง ๆ ที่โผล่เมื่อ pass นานถึง 1 s
   (`enter_delay` — pass เร็ว ๆ ทุก 5 นาทีจึงไม่กระพริบ); หยุดพักเพราะออฟไลน์ = เมฆขีดฆ่า, เพราะ server ให้รอ = นาฬิกา (จาง ๆ);
   sign in ไม่ผ่าน / ไม่มี credential = กุญแจ (กดเพื่อให้รหัสใหม่ เมื่อ account มี server), ล้ม = เครื่องหมายเตือน (สี `warning`); เหตุผลและเวลาที่ลองใหม่อยู่ใน tooltip และ label
+
+## เมลใหม่ (`ore_core::new_mail`, `app/notify`, `settings/notifications`)
+
+เมลใหม่คือเมลที่*มาถึง* (`Applied::arrived`) แล้วรออยู่ใน Inbox: กฎอยู่ใน domain ส่วน app แค่ post, ให้ปุ่ม และเก็บคืน
+
+- **กฎ (`ore_core::new_mail`)** — `announce(store, account, arrived, now, &mut Told) -> Option<Announcement>`
+  - นับเมื่อ: ยังไม่อ่านและไม่ใช่ draft; อยู่ใน mailbox ที่ role เป็น Inbox และไม่อยู่ใน Junk/Trash/Sent/Drafts; ไม่ได้มาจาก
+    ที่อยู่ของเจ้าของ (`Account::owns`); ไม่เก่ากว่า `RECENT` (3 วัน; วันในอนาคตนับเป็นตอนนี้) — เมลเก่าที่ server เพิ่งให้มา
+    จึงไม่ท่วม notifications
+  - `Told` (ledger) บอกแต่ละฉบับครั้งเดียว: key คือ Message-ID ที่ normalize (ตัด `<>` และช่องว่าง, ตัวพิมพ์เล็ก) หรือ id ของ
+    ที่นี่, จำ 1000 ฉบับล่าสุด — สำเนาเดียวกันในหลาย mailbox บอกครั้งเดียว; admit แม้ notifications ปิดหรือหน้าต่างอยู่หน้าสุด
+    เมลจึงไม่ถูกบอกทีหลัง
+  - เรียงเก่าก่อน; เกิน `BURST` (5) → `Summary` (นับทั้งหมด, 50 ฉบับใหม่สุด, ผู้ส่งต่างกันไม่เกิน 3 ใหม่สุดก่อน + จำนวนผู้ส่ง)
+  - `Posted` จำ notification ที่แสดงอยู่ (`Notice::Message(id)` | `Notice::Summary(account)`, 200 อัน) กับเมลที่แต่ละอันบอก;
+    `out_of_date(store)` = อันที่ไม่มีเมลไหนรอใน Inbox แล้ว (`waits_in_inbox`) — อ่าน ย้าย ทิ้ง ลบ ที่นี่หรือเครื่องอื่นเหมือนกัน
+- **เมลมาถึงเมื่อไร** — ตาม `caught_up` (สิ่งที่ server มี): อ่านครั้งแรก, reset และ read-back ไม่มีเมลมาถึง; `Line` (app/sync)
+  เก็บ `Turn::arrived` แยกจาก `inserted` (ดึงล่วงหน้า) แล้วส่ง (`Polled::arrived`) เมื่อ pass จบไม่ว่าจบแบบไหน — เมลอยู่ที่นี่แล้ว,
+  และเมลหลายฉบับใน pass เดียวรวมเป็น summary ได้
+- **app (`app/notify`)** — `Notifications` บน UI thread; `Notifier` (trait) บน worker ของมันเอง ("ore-notify"; บน Linux call
+  แรกต่อ D-Bus นานได้ถึง ~2.5 s)
+  - `SystemNotifier` = rune-notify (`register` identity ใน `run()` ก่อนเปิดหน้าต่าง ยกเว้น headless); `MemoryNotifier` (demo,
+    scene, test) จำสิ่งที่ถูกขอ (`Asked`) และตอบแบบระบบ — ถูกถามแล้วอนุญาต; test รอ worker ด้วย `take_asked_once` (`Condvar`)
+  - job: `Read` | `Ask` | `Post` | `Remove`; คำตอบ permission และ click (จาก thread ไหนก็ได้) เข้า channel แล้วปลุกหน้าต่าง
+    (`Teller`); `bring_to_front` บน UI thread
+  - ชื่อ: `mail.<id>` (บอกซ้ำแทนอันเดิม), `summary.<account>` (burst ใหม่แทนอันเก่าของ account); เมล: title = ผู้ส่ง, body =
+    หัวเรื่อง (`display_subject`) + preview, เสียง, ปุ่ม Mark as Read / Archive / Move to Trash / Reply; summary: "N New
+    Messages", ชื่อ account + "Ana, Ben and Cat" / "Ana, Ben, Cat and 2 more", ไม่มีปุ่ม (ปุ่มเป็นของเมลฉบับเดียว)
+  - post เมื่อ `notify_new_mail` เปิด, ระบบอนุญาต (ตามที่ได้ยินล่าสุด) และหน้าต่างไม่ได้ focus (`on_focus`: list แสดงอยู่แล้ว
+    และไอคอนนับ); ไม่งั้นแค่ admit ใน ledger
+  - consent (`notify/consent`): `Reading` → `Known(p)`; `Wanted` ขณะ `Known(NotDetermined)` → `Asking` → `Answered(p)` — ถาม
+    คนเฉพาะเมื่อ notifications เปิดและมี account ที่ sync ถึง server แล้ว (`Syncs::has_synced`), ไม่เกินครั้งละ run แม้ระบบยัง
+    ตอบว่าไม่เคยถาม; กลับมาหน้าสุด (`Returned`) อ่านใหม่โดยถือคำตอบเดิมไว้ระหว่างรอ; `is_settled` รอคำตอบแรก
+  - ใน `poll`: `hear_notifications` (คำตอบ + click; สิ่งที่ click ขอ server ไปใน pass นี้) → `poll_sync` บอกเมลที่มาถึง
+    (`tell_new_mail`) → `follow_notifications` (ขออนุญาตเมื่อถึงเวลา, เก็บคืนเมื่อ `store.revision()` เปลี่ยน); permission ที่
+    เปลี่ยนนับเป็นสิ่งที่หน้าต่างแสดงเปลี่ยน (Settings)
+  - click: เมล → ปิด Settings, เปิดเมลที่ list แสดงอยู่ ไม่งั้นใน All Inboxes (ยังรอใน Inbox) หรือ mailbox ที่มัน file แล้ว
+    `bring_to_front`; summary → Inbox ของ account นั้น (All Inboxes ถ้าไม่มี); Mark as Read / Archive / Move to Trash ทำที่ Ore
+    อยู่ผ่าน `perform` (undo ได้, ไม่ดึงหน้าต่างขึ้นมา); Reply → เปิดเมล + composer + `bring_to_front`; เมลที่หายไปแล้ว → ไม่ทำอะไร
+- **Settings › General › Notifications (`settings/notifications`)** — สวิตช์ Notify about new mail (`Choice::NotifyNewMail`,
+  เก็บเป็น `notifications.new-mail`); ขณะเปิด: ระบบปิดของ Ore (`NotificationAccess::Denied`) → แถวเตือน + Open System
+  Settings (Mac: `x-apple.systempreferences:…Notifications-Settings.extension?id=<APP_ID>`) / Open Settings (Windows:
+  `ms-settings:notifications`), Linux ไม่มีหน้าให้เปิด; ระบบแสดงของ Ore ไม่ได้ (`Unavailable`) → เหตุผลของ platform (Mac นอก
+  .app, Windows ไม่รับ registration, Linux ไม่มี notification service); `NotDetermined` นับเป็น Allowed (Ore ถามเมื่อมีเมลให้บอก)
 
 ## คุยกับ mail server (`ore_net::stream`, `ore-imap`, `ore-smtp`)
 
@@ -850,7 +896,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 ## Settings และคีย์ (`features/settings`, `ore_ui::keys`, `shell/keys`)
 
 - **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app: `appearance` (System/Light/Dark), `remote_content` (Ask/Load),
-  `undo_send` (`Duration` จาก `UNDO_SEND_CHOICES`: 0, 5, 10, 20, 30 s), `single_keys`, `unread_badge`; เปลี่ยนทีละ `Choice`
+  `undo_send` (`Duration` จาก `UNDO_SEND_CHOICES`: 0, 5, 10, 20, 30 s), `single_keys`, `unread_badge`, `notify_new_mail`
+  (ดู เมลใหม่); เปลี่ยนทีละ `Choice`
   ผ่าน `SettingsHost::make_choice` → `App::make_choice` เปลี่ยนค่าแล้วส่ง `Preference::Choice` ให้ worker เก็บ;
   มีผลทันทีที่ที่ใช้มัน (reader อ่าน `remote_content`/`single_keys` ผ่าน `ReaderHost`, outbox อ่าน `undo_send` ตอนส่ง)
 - **ไอคอนของ app (`app/icon`)** — Dock บน Mac, taskbar บน Windows นับเมลที่ยังไม่อ่านใน inbox เท่ากับ All Inboxes ขณะ
