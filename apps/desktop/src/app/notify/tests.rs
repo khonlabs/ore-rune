@@ -3,20 +3,21 @@
 
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
 use jiff::SignedDuration;
 use ore_core::{
-    Account, AccountId, Address, Flags, Header, MailboxRole, MessageId, Provider, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, Scope, Selection,
+    Account, AccountId, Address, Flags, Header, MailboxRole, MessageId, Platform, Provider, RemoteMailbox,
+    RemoteMailboxId, RemoteRef, Scope, Selection,
 };
-use ore_feature_settings::Choice;
+use ore_feature_settings::{Choice, NotificationAccess};
 use ore_sync::demo::DemoServer;
 use ore_ui::format;
 use rune::Runtime;
 use rune_notify::{Notification, Permission};
 
-use super::Asked;
 use super::notifier::MemoryNotifier;
+use super::{Asked, access, settings_page};
 use crate::app::App;
 use crate::app::sync::Providers;
 use crate::testing::{demo, rows, settle, shows, window};
@@ -276,4 +277,39 @@ fn nothing_is_posted_where_the_system_wont_let_ore() {
     assert_eq!(notifier.take_asked(), [Asked::Read]);
     arrive(&mut rt, &woken, &server, &["m2"]);
     assert_eq!(quiet(&mut rt, &woken, &notifier), [], "never asked, nothing posted");
+}
+
+#[test]
+fn settings_says_whether_the_system_shows_ores_notifications() {
+    let shows_them = [Permission::Allowed, Permission::Provisional, Permission::NotDetermined];
+    for permission in shows_them {
+        assert_eq!(access(permission), NotificationAccess::Allowed, "{permission:?}");
+    }
+    assert_eq!(access(Permission::Denied), NotificationAccess::Denied);
+    assert_eq!(access(Permission::Unavailable), NotificationAccess::Unavailable);
+
+    let mac = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.khonlabs.ore";
+    assert_eq!(settings_page(Platform::Mac).as_deref(), Some(mac));
+    assert_eq!(settings_page(Platform::Windows).as_deref(), Some("ms-settings:notifications"));
+    assert_eq!(settings_page(Platform::Linux), None);
+}
+
+#[test]
+fn notifications_turned_back_on_in_the_systems_settings_show_once_ore_is_back_at_the_front() {
+    let notifier = MemoryNotifier::allowing(Permission::Denied);
+    let (mut rt, woken) = window(demo().notifying_with(Arc::new(notifier.clone())));
+    rt.update(|app, _| app.settings.open());
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Notifications are off for Ore"));
+
+    notifier.set_permission(Permission::Allowed);
+    rt.update(|app, tx| app.focus(false, tx));
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Notifications are off for Ore"), "Ore reads it again only once back");
+    rt.update(|app, tx| app.focus(true, tx));
+    while rt.state.notifications.access() != Some(NotificationAccess::Allowed) {
+        woken.recv_timeout(Duration::from_secs(10)).expect("the system's answer wakes the window");
+        settle(&mut rt, &woken);
+    }
+    assert!(!shows(&rt, "Notifications are off for Ore"));
 }

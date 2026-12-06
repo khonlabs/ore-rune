@@ -119,7 +119,7 @@ pub struct App {
     /// What forgets the passwords of the accounts removed, and of those never added.
     keys: Keys,
     /// What tells the person of new mail in the system's notifications.
-    notifications: Notifications,
+    pub(crate) notifications: Notifications,
     /// The sheet that adds an account, or renews an account's password.
     pub(crate) account_sheet: Sheet,
     /// What signs in with what the person entered on the sheet.

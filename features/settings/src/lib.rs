@@ -1,8 +1,9 @@
 //! Settings: a panel over the window, opened with the gear at the foot of the sidebar or with ⌘,
 //! ([`OPEN`]). Its pages are General, where the person makes the [`Choices`] that hold for the
-//! whole app (how Ore looks, whether pictures on the web load unasked, how long a message sent can
-//! be taken back) and, where the host's system tells, sees which app opens email links
-//! ([`MailApp`]); Accounts, which adds an account, puts the accounts in the sidebar's order and
+//! whole app (how Ore looks, whether pictures on the web load unasked, whether Ore tells of new
+//! mail, how long a message sent can be taken back) and, where the host's system tells, sees which
+//! app opens email links ([`MailApp`]) and whether the system shows Ore's notifications
+//! ([`NotificationAccess`]); Accounts, which adds an account, puts the accounts in the sidebar's order and
 //! opens each to name it, say how its mail goes out, give it a new password and remove it; and
 //! Shortcuts, which turns single keys off or on
 //! and lists every key, as the host's features read them ([`SettingsHost::shortcuts`]). The host
@@ -16,6 +17,7 @@ mod choices;
 mod general;
 mod layout;
 mod mail_app;
+mod notifications;
 mod panel;
 mod shortcuts;
 
@@ -27,6 +29,7 @@ use rune_kit::{IconButton, IconButtonVariant};
 
 pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_title};
 pub use mail_app::{Asking, Effect as MailAppEffect, Event as MailAppEvent, Handler, MailApp};
+pub use notifications::NotificationAccess;
 pub use panel::{Page, Settings, overlay};
 
 /// ⌘, on a Mac, Ctrl+, elsewhere: opens Settings, as in every Mac app.
@@ -62,6 +65,11 @@ pub trait SettingsHost: 'static {
     fn mail_app(&self) -> Option<&MailApp>;
     /// Asks the system to make Ore the app that opens email links ([`MailAppEvent::Ask`]).
     fn make_default_mail_app(&mut self);
+    /// Whether the system shows Ore's notifications, as last heard; `None` until it says.
+    fn notification_access(&self) -> Option<NotificationAccess>;
+    /// Opens the system's settings at Ore's notifications, where the person turns them back on.
+    /// `tx` is the window's, to open them with.
+    fn open_notification_settings(&mut self, tx: &mut Tx);
 }
 
 /// Asks whether to remove the account open in Settings, as its Remove… button does.

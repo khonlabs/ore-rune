@@ -24,6 +24,10 @@ pub(crate) struct Host {
     pub(crate) adding: usize,
     /// The accounts whose password the person asked to give again, in turn.
     pub(crate) passwords: Vec<AccountId>,
+    /// Whether the system would show Ore's notifications; unknown to start with.
+    pub(crate) notification_access: Option<NotificationAccess>,
+    /// How many times the system's settings for Ore's notifications were opened.
+    pub(crate) notification_settings: usize,
 }
 
 impl SettingsHost for Host {
@@ -88,6 +92,14 @@ impl SettingsHost for Host {
             self.claims += 1;
         }
     }
+
+    fn notification_access(&self) -> Option<NotificationAccess> {
+        self.notification_access
+    }
+
+    fn open_notification_settings(&mut self, _: &mut Tx) {
+        self.notification_settings += 1;
+    }
 }
 
 const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
@@ -111,6 +123,8 @@ pub(crate) fn window() -> Runtime<Host> {
         claims: 0,
         adding: 0,
         passwords: Vec::new(),
+        notification_access: None,
+        notification_settings: 0,
     };
     let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

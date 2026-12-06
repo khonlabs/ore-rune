@@ -15,7 +15,7 @@ use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, Fil
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost};
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_reader::{self as reader, Picture, Reader, ReaderHost, Reading};
-use ore_feature_settings::{Choice, Choices, MailApp, Settings, SettingsHost};
+use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Settings, SettingsHost};
 use ore_feature_sidebar::{Arrangement, SidebarHost};
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::prose::TextScale;
@@ -130,6 +130,14 @@ impl SettingsHost for App {
 
     fn make_default_mail_app(&mut self) {
         App::make_default_mail_app(self);
+    }
+
+    fn notification_access(&self) -> Option<NotificationAccess> {
+        self.notifications.access()
+    }
+
+    fn open_notification_settings(&mut self, tx: &mut Tx) {
+        App::open_notification_settings(self, tx);
     }
 }
 

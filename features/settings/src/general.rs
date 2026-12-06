@@ -10,8 +10,8 @@ use rune::{El, col};
 use rune_kit::{Kit, SegmentedControl, Switch};
 
 use crate::layout::{section, setting};
-use crate::mail_app;
 use crate::{Appearance, Choice, SettingsHost, UNDO_SEND_CHOICES, undo_send_title};
+use crate::{mail_app, notifications};
 
 pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     let choices = host.choices();
@@ -19,11 +19,10 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     if let Some(mail_app) = host.mail_app() {
         page = page.child(section(k, "System", vec![mail_app::view::<H>(mail_app, k)]));
     }
-    page = page.child(section(k, "Appearance", vec![appearance::<H>(choices.appearance, k)])).child(section(
-        k,
-        "Reading",
-        vec![remote_content::<H>(choices.remote_content, k)],
-    ));
+    page = page
+        .child(section(k, "Appearance", vec![appearance::<H>(choices.appearance, k)]))
+        .child(section(k, "Reading", vec![remote_content::<H>(choices.remote_content, k)]))
+        .child(section(k, "Notifications", notifications::rows(host, k)));
     if let Some(icon) = AppIcon::on(Platform::current()) {
         page = page.child(section(k, icon.place, vec![unread_badge::<H>(icon, choices.unread_badge, k)]));
     }

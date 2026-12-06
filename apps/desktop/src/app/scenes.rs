@@ -20,7 +20,9 @@ use ore_sync::Syncing;
 use ore_ui::format;
 use ore_ui::prose::TextScale;
 use rune::PointerPress;
+use rune_notify::Permission;
 
+use super::notify::MemoryNotifier;
 use super::sync::{Providers, Syncs, demo};
 use super::{App, DemoLinks, MAIL_FILE, Mail, Unopened, stamp};
 
@@ -60,6 +62,12 @@ pub(crate) const SCENES: &[Scene] = &[
     ("settings-mail-app", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
         s.offer_mail_app(Arc::new(DemoLinks::default()));
+        s.settings.open();
+    }),
+    // General where the person turned Ore's notifications off in the system's settings.
+    ("settings-notifications-off", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.notify_through(Arc::new(MemoryNotifier::allowing(Permission::Denied)));
         s.settings.open();
     }),
     // Settings on Shortcuts: every key, single keys on.

@@ -124,6 +124,12 @@ impl MemoryNotifier {
         std::mem::take(&mut memory.asked)
     }
 
+    /// The person lets Ore notify, or not, in the system's settings: `permission` from now on.
+    #[cfg(test)]
+    pub(crate) fn set_permission(&self, permission: Permission) {
+        self.lock().permission = permission;
+    }
+
     /// The person clicks: on the notification posted under `name`, or on its button `action`.
     #[cfg(test)]
     pub(crate) fn click(&self, name: &str, action: Option<&str>) {

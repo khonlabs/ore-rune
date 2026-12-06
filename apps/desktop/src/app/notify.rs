@@ -18,13 +18,17 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::new_mail::{self, Notice, Posted, Told};
-use ore_core::{AccountId, Action, Answer, MailIntent, MailStore, MailboxId, MailboxRole, MessageId, Scope, Timestamp};
+use ore_core::{
+    AccountId, Action, Answer, MailIntent, MailStore, MailboxId, MailboxRole, MessageId, Platform, Scope, Timestamp,
+};
 use ore_feature_composer::{self as composer, Request};
 use ore_feature_message_list as message_list;
+use ore_feature_settings::NotificationAccess;
+use rune::Tx;
 use rune_notify::{Click, Notification, Permission};
 
-use super::App;
 use super::wake::Wake;
+use super::{APP_ID, App};
 use consent::{Consent, Effect, Event};
 use content::Act;
 #[cfg(test)]
@@ -96,6 +100,11 @@ impl Notifications {
     /// Why no worker started, once.
     fn failure(&mut self) -> Option<String> {
         self.unstarted.take()
+    }
+
+    /// Whether the system shows Ore's notifications, as last heard: None until it first says.
+    pub(crate) fn access(&self) -> Option<NotificationAccess> {
+        self.consent.permission().map(access)
     }
 
     /// Whether the system has answered what Ore first asked of it, or would ask, for a snapshot
@@ -175,8 +184,13 @@ impl App {
     /// This app, telling of new mail through `notifier`.
     #[cfg(test)]
     pub(crate) fn notifying_with(mut self, notifier: Arc<dyn Notifier>) -> Self {
-        self.notifications = Notifications::start(notifier, self.wake.clone());
+        self.notify_through(notifier);
         self
+    }
+
+    /// Tells of new mail through `notifier` from now on, starting over with it.
+    pub(crate) fn notify_through(&mut self, notifier: Arc<dyn Notifier>) {
+        self.notifications = Notifications::start(notifier, self.wake.clone());
     }
 
     /// Tells of the new mail among what `arrived` in each account, as of `now`.
@@ -188,14 +202,16 @@ impl App {
     }
 
     /// Takes in what the system said, and does what each click on a notification asks. True when
-    /// what the window shows changed.
+    /// what the window shows changed: Settings shows whether the system shows Ore's
+    /// notifications.
     pub(crate) fn hear_notifications(&mut self) -> bool {
+        let access = self.notifications.access();
         let clicks = self.notifications.take_clicks();
-        let clicked = !clicks.is_empty();
+        let changed = !clicks.is_empty() || self.notifications.access() != access;
         for click in clicks {
             self.answer_click(&click);
         }
-        clicked
+        changed
     }
 
     /// Has the notifications follow the mail as it now stands: asks the person to let Ore notify
@@ -209,6 +225,20 @@ impl App {
             self.notifications.want();
         }
         self.notifications.take_back(&self.store);
+    }
+
+    /// Opens the system's settings at Ore's notifications, where the person turns them back on.
+    /// Says so when that fails.
+    pub(crate) fn open_notification_settings(&mut self, tx: &mut Tx) {
+        let Some(page) = settings_page(Platform::current()) else { return };
+        let asked = tx.open_url_then(&page, |app: &mut App, opened, _| {
+            if let Err(err) = opened {
+                app.tell(format!("Couldn’t open the system’s settings: {err}."));
+            }
+        });
+        if let Err(err) = asked {
+            self.tell(format!("Couldn’t open the system’s settings: {err}."));
+        }
     }
 
     /// Does what `click` asks: a notification brings Ore forward on what it tells of; a button
@@ -267,6 +297,29 @@ impl App {
         if self.store.message(message).is_some() {
             self.perform(MailIntent::one(action, message));
         }
+    }
+}
+
+/// What `permission` comes to in Settings: whether Ore's notifications show.
+fn access(permission: Permission) -> NotificationAccess {
+    match permission {
+        Permission::Denied => NotificationAccess::Denied,
+        // Not asked yet: Ore asks once it has mail to tell of.
+        Permission::NotDetermined => NotificationAccess::Allowed,
+        allowed if allowed.is_allowed() => NotificationAccess::Allowed,
+        // Unavailable, or an answer Ore doesn't know: none of its notifications show.
+        _ => NotificationAccess::Unavailable,
+    }
+}
+
+/// The link to `platform`'s settings at Ore's notifications, where it has one.
+fn settings_page(platform: Platform) -> Option<String> {
+    match platform {
+        Platform::Mac => {
+            Some(format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={APP_ID}"))
+        }
+        Platform::Windows => Some("ms-settings:notifications".to_owned()),
+        Platform::Linux => None,
     }
 }
 
