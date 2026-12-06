@@ -283,7 +283,7 @@ impl Service {
                 || event.time.window(&event.time.zone().unwrap_or_else(|| zone.clone())).touches(start, end)
         };
         let (events, removed) = match read {
-            EventRead::Between(window) => {
+            EventRead::Between(window) | EventRead::Past(window) => {
                 (live().filter(|event| reaches(event, window.start, window.end)).map(shown).collect(), Vec::new())
             }
             EventRead::Since(since) => {
@@ -302,7 +302,7 @@ impl Service {
             }
         };
         let token = match read {
-            EventRead::Between(_) => None,
+            EventRead::Between(_) | EventRead::Past(_) => None,
             EventRead::Since(_) | EventRead::Changes(_) => Some(format!("v{}", self.version)),
         };
         Ok(EventsRead::Page { events, removed, next: Next::End { token } })

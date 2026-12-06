@@ -46,6 +46,21 @@ pub(crate) fn settle(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) {
     }
 }
 
+/// Presses the tab labelled `label`, a segment of a switch or of a panel's tabs, and lets what
+/// that asked for come in.
+pub(crate) fn press_tab(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, label: &str) {
+    // What moves in, as a half of the window does, rests before the press.
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    let tab = rt.elements().into_iter().find(|e| !e.exiting && e.role == "tab" && e.label.as_deref() == Some(label));
+    let [x, y, w, h] = tab.unwrap_or_else(|| panic!("a tab is labelled {label}")).rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt, woken);
+}
+
 /// Clicks `key` and lets what that asked for come in.
 pub(crate) fn click(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str) {
     rt.click(key);

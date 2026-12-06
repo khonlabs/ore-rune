@@ -4,8 +4,8 @@ use jiff::Timestamp;
 use ore_calendar::intent::new_event;
 use ore_calendar::request::{HOLD, Setback};
 use ore_calendar::store::Listing;
-use ore_calendar::sync::{Event as SyncEvent, FULL_PASS_EVERY, HORIZON, State};
-use ore_calendar::{CalendarId, CalendarIntent, CalendarStore, EventTime};
+use ore_calendar::sync::{Event as SyncEvent, EventRead, FULL_PASS_EVERY, HORIZON, State};
+use ore_calendar::{CalendarId, CalendarIntent, CalendarStore, EventTime, Window};
 use ore_core::sync::Status;
 use ore_core::{AccountId, ServerError};
 use ore_net::Method;
@@ -90,10 +90,7 @@ fn asked(google: &GoogleCalendar, from: usize) -> Vec<String> {
 
 fn titles(store: &CalendarStore, calendar: CalendarId) -> Vec<String> {
     let mut titles: Vec<String> = store
-        .occurrences(
-            ore_calendar::Window::new(at("2020-01-01T00:00:00Z"), at("2030-01-01T00:00:00Z")),
-            &jiff::tz::TimeZone::UTC,
-        )
+        .occurrences(Window::new(at("2020-01-01T00:00:00Z"), at("2030-01-01T00:00:00Z")), &jiff::tz::TimeZone::UTC)
         .into_iter()
         .filter(|occurrence| occurrence.event.calendar == calendar)
         .map(|occurrence| occurrence.event.title.clone())
@@ -273,4 +270,69 @@ fn a_failure_that_stops_everything_pauses_with_the_changes_asked_again_later() {
     assert!(matches!(syncing.state(), State::Paused { error: ServerError::Unavailable(_), .. }));
     assert!(store.requests_due(ACCOUNT).is_some_and(|due| due > asked_at), "asked again, later");
     assert_eq!(google.ids(PRIMARY).len(), 3, "not made");
+}
+
+#[test]
+fn going_back_past_the_horizon_reads_the_months_there_once_for_each_calendar_shown() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    let listing = store.listing(MINE).cloned();
+    let from = google.asked().len();
+    let week = Window::new(at("2024-10-28T00:00:00Z"), at("2024-11-04T00:00:00Z"));
+    let job = syncing.look_back(&mut store, week, now());
+    assert_eq!(syncing.look_back(&mut store, week, now()), None, "being read already");
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    let (start, end) = ("2024-10-01T00:00:00Z", "2024-12-01T00:00:00Z");
+    assert_eq!(
+        asked(&google, from),
+        [
+            format!("GET calendars/{PRIMARY}/events timeMin={start} timeMax={end}"),
+            format!("GET calendars/{TEAM}/events timeMin={start} timeMax={end}"),
+        ],
+        "the holidays, not shown, aren't read"
+    );
+    assert_eq!(titles(&store, MINE), ["kickoff", "offsite", "review"]);
+    assert_eq!(store.listing(MINE).cloned(), listing, "kept in step as before");
+    assert_eq!(syncing.state().status(), Status::Updated(Some(now())));
+
+    let day = Window::new(at("2024-11-01T00:00:00Z"), at("2024-11-02T00:00:00Z"));
+    assert_eq!(syncing.look_back(&mut store, day, now()), None, "read once");
+    let from = google.asked().len();
+    let years = Window::new(at("2024-01-01T00:00:00Z"), at("2027-01-01T00:00:00Z"));
+    let job = syncing.look_back(&mut store, years, now());
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    let horizon = (now() - HORIZON).to_string();
+    let (january, october, december) = ("2024-01-01T00:00:00Z", "2024-10-01T00:00:00Z", "2024-12-01T00:00:00Z");
+    assert_eq!(
+        asked(&google, from),
+        [
+            format!("GET calendars/{PRIMARY}/events timeMin={january} timeMax={october}"),
+            format!("GET calendars/{PRIMARY}/events timeMin={december} timeMax={horizon}"),
+            format!("GET calendars/{TEAM}/events timeMin={january} timeMax={october}"),
+            format!("GET calendars/{TEAM}/events timeMin={december} timeMax={horizon}"),
+        ],
+        "the months not read yet, up to the horizon"
+    );
+}
+
+#[test]
+fn a_stretch_that_cant_be_read_is_asked_again_when_the_person_goes_back() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    let week = Window::new(at("2024-10-28T00:00:00Z"), at("2024-11-04T00:00:00Z"));
+    google.fail_next(Method::Get, 404, "{}");
+    let job = syncing.look_back(&mut store, week, now());
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    assert_eq!(syncing.state().unread(), [], "the calendar is no less in step");
+    assert_eq!(syncing.state().status(), Status::Updated(Some(now())));
+    assert_eq!(titles(&store, MINE), ["offsite", "review"]);
+
+    let job = syncing.look_back(&mut store, week, now());
+    assert!(
+        matches!(&job, Some(Job::Read { calendar, read: EventRead::Past(_), .. }) if calendar.id == MINE),
+        "{job:?}"
+    );
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    assert_eq!(titles(&store, MINE), ["kickoff", "offsite", "review"]);
+    assert_eq!(syncing.look_back(&mut store, week, now()), None);
 }

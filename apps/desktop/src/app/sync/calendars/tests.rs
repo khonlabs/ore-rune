@@ -20,7 +20,7 @@ use rune::{Key, Runtime};
 use super::told;
 use crate::app::sync::{Servers, demo};
 use crate::app::{App, sync};
-use crate::testing::{press, settle, shift_command, told as notices, window};
+use crate::testing::{click, press, press_tab, settle, shift_command, told as notices, window};
 
 /// The demo account, whose calendars the tests keep up to date.
 const SYNCED: AccountId = sync::demo::ACCOUNT;
@@ -141,6 +141,24 @@ fn an_accounts_calendars_come_in_and_follow_what_changes_on_their_service() {
     settle(&mut rt, &woken);
     assert!(rt.state.calendars.event(&event_id(&rt, TEAM, "lunch")).is_some(), "Get Mail reads the calendars too");
     assert!(rt.state.calendars.event(&review).is_none());
+    assert!(notices(&rt).is_empty(), "{:?}", notices(&rt));
+}
+
+#[test]
+fn going_back_past_the_year_kept_in_step_reads_the_events_there() {
+    let service = service();
+    service.put(TEAM, meeting("kickoff", -2 * 365 * 24 * 60));
+    let (mut rt, woken) = calendars_of(&service, false);
+    settle(&mut rt, &woken);
+    let kickoff = event_id(&rt, TEAM, "kickoff");
+    assert!(rt.state.calendars.event(&kickoff).is_none(), "two years ago, before the year kept in step");
+
+    press_tab(&mut rt, &woken, "Calendar");
+    press_tab(&mut rt, &woken, "Year");
+    assert!(rt.state.calendars.event(&kickoff).is_none(), "this year's page reads back only to last year");
+    click(&mut rt, &woken, "calendar-previous");
+    let read = rt.state.calendars.event(&kickoff).map(|row| row.title.as_str());
+    assert_eq!(read, Some("kickoff"), "last year's page reads the year before it too");
     assert!(notices(&rt).is_empty(), "{:?}", notices(&rt));
 }
 

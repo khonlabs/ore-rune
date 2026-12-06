@@ -5,9 +5,9 @@
 use jiff::{SignedDuration, Timestamp};
 use ore_calendar::request::Setback;
 use ore_calendar::store::{EventPage, Listing};
-use ore_calendar::sync::{Effect, Event, EventRead, HORIZON, NextPage, Progress, State, step};
-use ore_calendar::{CalendarId, CalendarStore};
-use ore_core::{AccountId, ServerError};
+use ore_calendar::sync::{Effect, Event, EventRead, HORIZON, Page, Past, Progress, State, step};
+use ore_calendar::{Calendar, CalendarId, CalendarStore, Window};
+use ore_core::AccountId;
 
 use super::{AccountRead, Done, EventsRead, Job, Next, Performed};
 
@@ -23,6 +23,8 @@ pub struct Syncing {
     /// When the service's colours and the account's settings are read next, with the calendar
     /// list: in the first full pass, then [`EXTRAS_EVERY`] after they last were.
     extras_due: Timestamp,
+    /// What of each calendar's past before the horizon was read since Ore opened.
+    past: Past,
 }
 
 /// What moving an account's calendar syncing on came to.
@@ -37,7 +39,7 @@ pub struct Turn {
 impl Syncing {
     /// `account`'s calendar syncing as Ore opens, its first full pass due at `now`.
     pub fn new(account: AccountId, now: Timestamp) -> Self {
-        Self { account, state: State::new(now), extras_due: now }
+        Self { account, state: State::new(now), extras_due: now, past: Past::default() }
     }
 
     pub fn account(&self) -> AccountId {
@@ -99,6 +101,20 @@ impl Syncing {
         }
     }
 
+    /// The person went to `window` at `now`: each calendar of the account they see is read for
+    /// what of it lies before the horizon, as far as it wasn't since Ore opened. The job for the
+    /// worker, when one starts.
+    pub fn look_back(&mut self, store: &mut CalendarStore, window: Window, now: Timestamp) -> Option<Job> {
+        let shown = |id: &CalendarId| store.calendar(*id).is_some_and(Calendar::is_shown);
+        let calendars: Vec<CalendarId> = store.to_read(self.account).into_iter().filter(shown).collect();
+        let reading: Vec<(CalendarId, Window)> = self.state.looking_back().collect();
+        let wanted = self.past.wanted(&calendars, window, now, &reading);
+        if wanted.is_empty() {
+            return None;
+        }
+        self.handle(store, Event::LookBack(wanted), now)
+    }
+
     /// Takes what the worker did into the store at `now`, then moves on: the next job, and what
     /// the store took that the app acts on.
     pub fn finished(&mut self, store: &mut CalendarStore, done: Done, now: Timestamp) -> Turn {
@@ -109,7 +125,7 @@ impl Syncing {
                 Event::Listed(store.to_read(self.account))
             }
             Done::Listed { result: Err(error), .. } | Done::Read { result: Err(error), .. } => Event::Failed(error),
-            Done::Read { calendar, read, result: Ok(events) } => take_events(store, calendar, read, events, now),
+            Done::Read { calendar, read, result: Ok(events) } => self.take_events(store, calendar, read, events, now),
             Done::Performed(performed) => take_answers(store, performed, &mut turn, now),
         };
         // Requests that came due during the job go before the pass's next one: noted, they start
@@ -135,16 +151,50 @@ impl Syncing {
             self.extras_due = now + EXTRAS_EVERY;
         }
     }
+
+    /// Takes a page of `calendar`'s events, read by `read`, into `store` at `now`: where reading
+    /// the calendar stands after it. A token that ran out has the calendar read whole again, from
+    /// [`HORIZON`] back; a stretch of its past read to the end isn't asked for again.
+    fn take_events(
+        &mut self,
+        store: &mut CalendarStore,
+        calendar: CalendarId,
+        read: EventRead,
+        events: EventsRead,
+        now: Timestamp,
+    ) -> Event {
+        let (events, removed, next) = match events {
+            EventsRead::Page { events, removed, next } => (events, removed, next),
+            EventsRead::Expired => {
+                store.begin_rereading(calendar, now - HORIZON);
+                return Event::Read(Progress::More { page: None });
+            }
+        };
+        let (listing, progress) = match next {
+            Next::Page(token) => (None, Progress::More { page: Some(Page { read, token: Some(token) }) }),
+            Next::End { token } => match read.listing_after(token) {
+                Ok(listing) => {
+                    if let EventRead::Past(stretch) = read {
+                        self.past.read(calendar, stretch);
+                    }
+                    (listing, read.ended())
+                }
+                Err(error) => return Event::Failed(error),
+            },
+        };
+        store.apply_events(EventPage { calendar, events, removed, listing });
+        Event::Read(progress)
+    }
 }
 
 /// The job that reads a page of `calendar`'s events at `now`: the one `page` names, or the first
 /// of the read its listing calls for. Each try at reading it whole again starts over. None for a
 /// calendar no longer listed.
-fn read(store: &mut CalendarStore, calendar: CalendarId, page: Option<NextPage>, now: Timestamp) -> Option<Job> {
+fn read(store: &mut CalendarStore, calendar: CalendarId, page: Option<Page>, now: Timestamp) -> Option<Job> {
     let listing = store.listing(calendar)?.clone();
     let shown = Box::new(store.calendar(calendar)?.clone());
     Some(match page {
-        Some(NextPage { read, token }) => Job::Read { calendar: shown, read, page: Some(token) },
+        Some(Page { read, token }) => Job::Read { calendar: shown, read, page: token },
         None => {
             if let Listing::Rereading { since } = listing {
                 store.begin_rereading(calendar, since);
@@ -152,34 +202,6 @@ fn read(store: &mut CalendarStore, calendar: CalendarId, page: Option<NextPage>,
             Job::Read { calendar: shown, read: EventRead::of(&listing, now), page: None }
         }
     })
-}
-
-/// Takes a page of `calendar`'s events, read by `read`, into `store` at `now`: where reading the
-/// calendar stands after it. A token that ran out has the calendar read whole again, from
-/// [`HORIZON`] back.
-fn take_events(
-    store: &mut CalendarStore,
-    calendar: CalendarId,
-    read: EventRead,
-    events: EventsRead,
-    now: Timestamp,
-) -> Event {
-    let (events, removed, next) = match events {
-        EventsRead::Page { events, removed, next } => (events, removed, next),
-        EventsRead::Expired => {
-            store.begin_rereading(calendar, now - HORIZON);
-            return Event::Read(Progress::More { page: None });
-        }
-    };
-    let (listing, progress) = match next {
-        Next::Page(token) => (None, Progress::More { page: Some(NextPage { read, token }) }),
-        Next::End { token } => match read.listing_after(token) {
-            Some(listing) => (Some(listing), read.ended()),
-            None => return Event::Failed(untokened()),
-        },
-    };
-    store.apply_events(EventPage { calendar, events, removed, listing });
-    Event::Read(progress)
 }
 
 /// Takes the service's answers to the calls handed over into `store` at `now`, noting in `turn`
@@ -192,11 +214,6 @@ fn take_answers(store: &mut CalendarStore, performed: Performed, turn: &mut Turn
         Some(error) => Event::Failed(error),
         None => Event::Performed,
     }
-}
-
-/// A whole read of a calendar that ended without saying where the next starts.
-fn untokened() -> ServerError {
-    ServerError::Garbled("The calendar’s service didn’t say where to read its changes from next.".to_owned())
 }
 
 #[cfg(test)]

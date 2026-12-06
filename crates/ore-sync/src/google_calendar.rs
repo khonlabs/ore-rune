@@ -123,7 +123,7 @@ impl CalendarSession for GoogleCalendarSession {
         }
         let next = match (listed.next_page_token, read) {
             (Some(next), _) => Next::Page(next),
-            (None, EventRead::Between(_)) => Next::End { token: None },
+            (None, EventRead::Between(_) | EventRead::Past(_)) => Next::End { token: None },
             (None, EventRead::Since(_) | EventRead::Changes(_)) => match listed.next_sync_token {
                 Some(token) => Next::End { token: Some(token) },
                 None => {

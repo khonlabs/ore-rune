@@ -636,6 +636,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   รวมกับของเมลใน `SYNC_DUE` เดียว
   - Get Mail → `Refresh` ปฏิทินด้วย (และนับ worker ปฏิทินใน `can_refresh`), ตื่นจาก sleep → `Reconnect`, sign in ใหม่ของ account
     ที่มีอยู่ → `refresh_calendars(account)`
+  - ผู้ใช้ดูปฏิทิน (สลับมาครึ่งปฏิทิน หรือหน้าต่างกลับมา focus ขณะครึ่งปฏิทินแสดง) → `Look` ทุก account
+    (`look_at_calendars`); ทุก poll ขณะครึ่งปฏิทินแสดง ถ้า `reading_window` ของหน้าเปลี่ยนจากที่ขอครั้งก่อน → `look_back` ทุก
+    account (`look_back_in_calendars`) — ขอเฉพาะเมื่อหน้าเลื่อน ไม่ใช่ทุก frame: ช่วงที่อ่านไม่ได้จึงไม่ถูกขอรัว; สลับไปเมล
+    ลืมหน้าที่ขอแล้ว กลับมาจึงขอสิ่งที่อ่านไม่ได้อีกครั้ง
   - `Setback` → notice ต่อ account หนึ่งประโยคต่อชนิด (`told`): ถูกลบที่อื่น ("… was deleted elsewhere, so your change is let
     go."), ไม่ถูกบันทึก (เก็บไว้ลองใหม่), kind ที่ account เก็บไม่ได้ (ไม่เสนออีก), ถูกปฏิเสธ (คำตาม `Work`: "refused to delete an
     event, so it’s back." …; หลายอันรวมเป็นจำนวน)
@@ -1508,7 +1512,7 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ปฏิทิน (`CalendarList`: ทั้งหมดเมื่อไม่มี token, สิ่งที่เปลี่ยนเมื่อมี; token ที่หมดอายุ → อ่านทั้งหมดใหม่เป็น `complete`),
   `palette()` = สีของปฏิทินและ event, `settings()` = ค่าตั้งของ account, `events(calendar, read, page)` อ่าน event ทีละหน้าตาม
   `EventRead` (`Between(window)` = ช่วงที่จะแสดงก่อน, `Since(t)` = ทุกอย่างตั้งแต่ t จบด้วย token, `Changes(token)` = สิ่งที่
-  เปลี่ยนหลัง token) ได้ `EventsRead::Page { events, removed, next }` (`Next::Page(token)` หรือ `End { token }`) หรือ `Expired`
+  เปลี่ยนหลัง token, `Past(window)` = ช่วงก่อน `HORIZON` ที่ผู้ใช้ไปดู: ไม่เปลี่ยน listing) ได้ `EventsRead::Page { events, removed, next }` (`Next::Page(token)` หรือ `End { token }`) หรือ `Expired`
   (token หมดอายุ: อ่านใหม่), และ `perform(call)` ทำ `Call` ของ store หนึ่งคำขอ → `Answer` หรือ `CallError` (`Gone` = ไม่มี
   แล้ว, `Trouble` = ลองใหม่ทีหลัง, `Server(ServerError)`)
 - **State machine** (`ore_calendar::sync`) — หนึ่งตัวต่อ account แยกจากของเมล (`ore_core::sync`): service ของปฏิทินที่ล้มหยุด
@@ -1519,13 +1523,21 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   - **Full pass** — อ่านรายชื่อ (`Listed(to_read)`) แล้ว event ของแต่ละปฏิทิน หน้าละหนึ่ง job ตามลำดับ. ปฏิทินที่ยังไม่เคยอ่าน
     อ่านก่อนแค่ช่วงรอบวันนี้ (`GLIMPSE`: 6 สัปดาห์ก่อน 10 สัปดาห์หลัง, `Progress::Later` ต่อท้ายคิว) แล้วส่วนที่เหลือ
     (`Since(now − HORIZON)`, 365 วัน) หลังทุกปฏิทินในรอบได้ดูครั้งแรกแล้ว: account ใหม่เห็นทุกปฏิทินเร็ว; ปฏิทินที่อ่านแล้ว
-    อ่านแค่สิ่งที่เปลี่ยน (`Changes(token)`). หน้าต่อไปถามด้วย read เดิม (`NextPage { read, token }`) แม้เวลาผ่านไประหว่างหน้า
+    อ่านแค่สิ่งที่เปลี่ยน (`Changes(token)`). หน้าต่อไปถามด้วย read เดิม (`Page { read, token }`; token `None` = หน้าแรก)
+    แม้เวลาผ่านไประหว่างหน้า
   - เริ่มเมื่อ — ครบ `FULL_PASS_EVERY` (5 นาที) หลังรอบก่อน, ผู้ใช้สั่ง (`Refresh`), ทางไป service อาจเปิดแล้ว (`Reconnect`),
     และผู้ใช้ดูปฏิทินขณะที่รอบก่อนเก่ากว่า `LOOKED_AFTER` (1 นาที, `Look`); ระหว่างรอบ สิ่งเหล่านี้จดไว้ให้รอบสั้นตามมา
   - คำขอที่ถึงเวลา (`Due`) — ไปก่อน job ถัดไปของรอบ หรือเป็นรอบสั้นของตัวเองระหว่าง full pass (status คงที่รอบก่อนบอก)
   - ล้ม — ปฏิทินที่อ่านไม่ได้ (refused, garbled …) ถูกข้าม (`Last::Synced { skipped }` + `unread()` บอกเหตุผล) ให้ที่เหลือ
     ไปต่อ; สิ่งที่หยุดทุกอย่าง (ติดต่อไม่ได้, ขอถี่ไป, sign in ถูกปฏิเสธ) หยุดพักนานขึ้นทุกครั้งที่ซ้ำ; ไม่มี credential =
     `SignedOut` จนกว่าจะ `Refresh`
+  - ย้อนไปก่อน `HORIZON` (`LookBack(stretches)`) — sync เก็บแค่หนึ่งปีย้อนหลัง; หน้าที่ไปไกลกว่านั้นให้ปฏิทินที่แสดงอ่านช่วงนั้น
+    (`Past(window)`) เป็นรอบเงียบของตัวเองระหว่าง full pass (status คงที่รอบก่อนบอก) หรือต่อท้าย job ของรอบที่ทำอยู่; หยุดพัก
+    หรือ signed out = ไม่อ่าน. ช่วงที่อ่านไม่ได้ไม่ทำให้ปฏิทินเป็น "อ่านไม่ได้" (`skipped`): ปฏิทินยังตรงกับ service อยู่ และช่วงนั้น
+    ถูกขออีกเมื่อผู้ใช้กลับไปดู. `State::looking_back()` บอกช่วงที่กำลังอ่านหรือรออยู่ในรอบ (ไม่มีสถานะเก็บซ้ำ)
+  - `Past` — เดือน (UTC) ก่อน horizon ที่แต่ละปฏิทินอ่านแล้วตั้งแต่ Ore เปิด: `wanted(calendars, window, now, reading)` ให้แต่ละ
+    ช่วงเดือนติดกันที่ยังไม่อ่านและไม่ได้กำลังอ่าน เป็นหนึ่ง stretch ที่จบไม่เกิน horizon — เดินทีละวันในเดือนเก่าอ่านเดือนนั้นครั้งเดียว,
+    หน้าปีอ่านเฉพาะเดือนที่ยังไม่อ่าน; `read(calendar, stretch)` จดเมื่อ stretch อ่านจบหน้าสุดท้าย
 - **`Job` + `run`** (`ore_sync::calendar::job`) — งานหนึ่งชิ้นบน worker ของ account: `List { token, extras }` (รายชื่อ + สีและ
   ค่าตั้งเมื่อ `extras`; service ที่ไม่ให้สีหรือค่าตั้งแต่ยังตอบอยู่ = คงของเดิม ไม่ทำให้รายชื่อล้ม), `Perform(calls)` (ทีละคำขอ:
   `Gone`/`Trouble`/`Refused` เป็น `Outcome` ของคำขอนั้น, สิ่งที่หยุดทุกอย่างหยุด job และคำขอนั้นกับที่เหลือเป็น `Unreachable`),
@@ -1535,7 +1547,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   `claim`, read ของ listing — ครั้งแรกของการอ่านใหม่ทั้งหมดเรียก `begin_rereading`) แล้วคืน `Job`, `finished(done)` เอาผลลง
   store (`apply_calendar_list` + สี + ค่าตั้ง, `apply_events` + listing ถัดไป, `answer` → `Setback` ใน `Turn` ให้ app เขียน
   notice) แล้วคืน job ถัดไป; token หมดอายุ (`Expired`) = อ่านใหม่ทั้งหมดจาก `HORIZON`; `next_wake` บอกเวลาที่ต้องปลุก.
-  สีและค่าตั้งอ่านกับรายชื่อในรอบแรกแล้วทุก `EXTRAS_EVERY` (1 ชั่วโมง)
+  สีและค่าตั้งอ่านกับรายชื่อในรอบแรกแล้วทุก `EXTRAS_EVERY` (1 ชั่วโมง). `look_back(store, window, now)` = ผู้ใช้ไปที่
+  `window`: ปฏิทินของ account ที่แสดง (`to_read` ∩ `is_shown`) ได้ `LookBack` ของสิ่งที่ `Past::wanted` ให้ (ลบที่
+  `looking_back` อ่านอยู่); `Past` ของ `Syncing` จดเมื่อ `Past` read จบ
 - **`demo::DemoCalendar`** — service ของปฏิทินใน memory ของ account demo และของ test (`DemoCalendarSession` เป็น
   `CalendarSession` ตัวจริง: ทุกอย่างเหนือ session ทำงานเหมือนกับ Google). การเปลี่ยนทุกครั้งได้ version ถัดไป token = version
   (`Changes` ให้ event ที่เปลี่ยนตามที่เป็นตอนนี้ + id ที่ถูกลบ; token ก่อน `expire_tokens` หรือที่ไม่เคยให้ = `Expired`); อ่าน
@@ -1555,7 +1569,7 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     ถูกปล่อยเมื่อถูกปฏิเสธครั้งถัดไปและขออีกครั้งทันที (ด้านบน) + app `refresh_calendars(account)`
   - อ่าน — รายชื่อจาก `calendarList` (250 ต่อหน้า, `showDeleted` + `showHidden`: ที่ถูกลบหรือออกจากรายชื่อเป็น `removed`);
     event ด้วย `singleEvents=false` (series มาเป็น series, instance วางที่นี่) ทีละ 500 ตาม `timeMin`/`timeMax` หรือ `syncToken`;
-    `Between` จบโดยไม่มี token, `Since`/`Changes` ต้องจบด้วย token (ไม่มี = `Garbled`); `api::Events` แยก 410 ของ `Changes`
+    `Between`/`Past` จบโดยไม่มี token, `Since`/`Changes` ต้องจบด้วย token (ไม่มี = `Garbled`); `api::Events` แยก 410 ของ `Changes`
     (token หมดอายุ = `Expired`) จาก 404 (ปฏิทินหายจาก Google = `Refused`): ปฏิทินที่หายถูกข้ามพร้อมเหตุผล ไม่ถูกอ่านใหม่
     ทั้งหมด
   - แปล (`mapping`) — event เดี่ยวหรือ series ที่ยกเลิก = `Removed(id)`, instance ที่ยกเลิก = แถวที่ยกเลิก เวลาจาก

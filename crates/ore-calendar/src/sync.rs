@@ -15,6 +15,11 @@
 //! their own between full passes. A calendar that can't be read lets the pass go on; a failure
 //! that stops everything (no connection, too many requests, a sign-in turned down) pauses the
 //! account's calendars, longer each time it happens again in a row.
+//!
+//! Events are kept in step from [`HORIZON`] back on. When the person goes further back, the
+//! calendars they see are read for that stretch ([`Event::LookBack`]): between passes, or after
+//! the jobs of the pass under way. What of it they were read for, a month at a time, is kept
+//! until Ore quits ([`Past`]).
 
 use std::collections::VecDeque;
 use std::mem;
@@ -27,6 +32,10 @@ use crate::calendar::CalendarId;
 use crate::store::Listing;
 use crate::time::Window;
 
+mod past;
+
+pub use past::Past;
+
 /// How long after a full pass ends the next one starts, unless something brings it sooner.
 pub const FULL_PASS_EVERY: SignedDuration = SignedDuration::from_mins(5);
 
@@ -35,7 +44,7 @@ pub const FULL_PASS_EVERY: SignedDuration = SignedDuration::from_mins(5);
 pub const LOOKED_AFTER: SignedDuration = SignedDuration::from_mins(1);
 
 /// How far back from now a calendar's events are kept in step: older ones are read when the
-/// person goes to them.
+/// person goes to them ([`EventRead::Past`]).
 pub const HORIZON: SignedDuration = SignedDuration::from_hours(365 * 24);
 
 /// A calendar's first look: the weeks before and after now, read before the rest of it.
@@ -51,6 +60,9 @@ pub enum EventRead {
     Since(Timestamp),
     /// What changed since the token was given.
     Changes(String),
+    /// Those that touch the window, a stretch before the [`HORIZON`] the person went to. It leaves
+    /// how far the calendar is read as it was.
+    Past(Window),
 }
 
 impl EventRead {
@@ -66,12 +78,16 @@ impl EventRead {
         }
     }
 
-    /// How far the calendar is read once this read ends with `token`: None for a read that has to
-    /// end with one and didn't.
-    pub fn listing_after(&self, token: Option<String>) -> Option<Listing> {
+    /// How far the calendar is read once this read ends with `token`, None when the read leaves it
+    /// as it was. A read that has to end with a token and didn't is the service's failure.
+    pub fn listing_after(&self, token: Option<String>) -> Result<Option<Listing>, ServerError> {
         match (self, token) {
-            (Self::Between(_), _) => Some(Listing::Glimpsed),
-            (Self::Since(_) | Self::Changes(_), token) => token.map(|token| Listing::Read { token }),
+            (Self::Between(_), _) => Ok(Some(Listing::Glimpsed)),
+            (Self::Since(_) | Self::Changes(_), Some(token)) => Ok(Some(Listing::Read { token })),
+            (Self::Since(_) | Self::Changes(_), None) => Err(ServerError::Garbled(
+                "The calendar’s service didn’t say where to read its changes from next.".to_owned(),
+            )),
+            (Self::Past(_), _) => Ok(None),
         }
     }
 
@@ -80,17 +96,17 @@ impl EventRead {
     pub fn ended(&self) -> Progress {
         match self {
             Self::Between(_) => Progress::Later,
-            Self::Since(_) | Self::Changes(_) => Progress::Done,
+            Self::Since(_) | Self::Changes(_) | Self::Past(_) => Progress::Done,
         }
     }
 }
 
-/// Where a read of a calendar's events goes on: the read, and its service's token for the next
-/// page. The pages of one read are asked by the same read.
+/// A page of a calendar's events to read: one of `read`'s, the one its service's `token` names,
+/// or its first when none. The pages of one read are asked by the same read.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NextPage {
+pub struct Page {
     pub read: EventRead,
-    pub token: String,
+    pub token: Option<String>,
 }
 
 /// Where keeping one account's calendars in step stands.
@@ -155,6 +171,16 @@ impl State {
             Some(Last::Synced { at, .. }) => Some(*at),
             _ => None,
         }
+    }
+
+    /// The stretches before the horizon being read, or to be in the pass under way, each with its
+    /// calendar.
+    pub fn looking_back(&self) -> impl Iterator<Item = (CalendarId, Window)> + '_ {
+        let jobs = match self {
+            Self::Working(pass) => Some(std::iter::once(&pass.job).chain(&pass.plan)),
+            Self::Resting { .. } | Self::Paused { .. } | Self::SignedOut => None,
+        };
+        jobs.into_iter().flatten().filter_map(Job::past)
     }
 
     /// When the clock next means something to it ([`Event::Tick`]): a full pass comes due or a
@@ -266,8 +292,9 @@ enum Job {
     List,
     /// Handing over the requests that are due.
     Perform,
-    /// Reading a page of a calendar's events: the one `page` names, or the first of its next read.
-    Read { calendar: CalendarId, page: Option<NextPage> },
+    /// Reading a page of a calendar's events: the one `page` names, or the first of the read its
+    /// listing calls for.
+    Read { calendar: CalendarId, page: Option<Page> },
 }
 
 impl Job {
@@ -282,6 +309,21 @@ impl Job {
 
     fn read(calendar: CalendarId) -> Self {
         Self::Read { calendar, page: None }
+    }
+
+    /// Reading `calendar` for the stretch `window` before the horizon.
+    fn read_past((calendar, window): (CalendarId, Window)) -> Self {
+        Self::Read { calendar, page: Some(Page { read: EventRead::Past(window), token: None }) }
+    }
+
+    /// The stretch before the horizon it reads, with its calendar, when it reads one.
+    fn past(&self) -> Option<(CalendarId, Window)> {
+        match self {
+            Self::Read { calendar, page: Some(Page { read: EventRead::Past(window), .. }) } => {
+                Some((*calendar, *window))
+            }
+            Self::List | Self::Perform | Self::Read { .. } => None,
+        }
     }
 }
 
@@ -325,8 +367,12 @@ impl Pass {
                 self.plan.push_back(Job::read(*calendar));
                 None
             }
-            (Job::Read { calendar, .. }, Event::Failed(error)) => {
-                self.skipped.push((*calendar, error));
+            (job @ Job::Read { calendar, .. }, Event::Failed(error)) => {
+                // A stretch before the horizon is asked again when the person goes back to it: the
+                // calendar is no less in step for it.
+                if job.past().is_none() {
+                    self.skipped.push((*calendar, error));
+                }
                 None
             }
             (Job::List | Job::Perform, Event::Failed(error)) => Some(error),
@@ -384,6 +430,10 @@ pub enum Event {
     /// The person looks at their calendars: a full pass, when the last ended over
     /// [`LOOKED_AFTER`] ago. Nothing is asked of the service while paused or signed out.
     Look,
+    /// The person went back past the horizon: each calendar is read for its stretch before it
+    /// ([`Past::wanted`]), between passes or after the jobs of the pass under way. Paused or signed
+    /// out, they are not.
+    LookBack(Vec<(CalendarId, Window)>),
     /// The worker read the calendar list and the store took it: these calendars are read, in this
     /// order.
     Listed(Vec<CalendarId>),
@@ -398,8 +448,9 @@ pub enum Event {
 /// Where reading a calendar stands after a page of it was applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Progress {
-    /// More of it is read next: from `page`, or from the start of its next read when none.
-    More { page: Option<NextPage> },
+    /// More of it is read next: from `page`, or from the start of the read its listing calls for
+    /// when none.
+    More { page: Option<Page> },
     /// The weeks around today are read: the rest is read once the pass's other calendars have
     /// been looked at.
     Later,
@@ -422,7 +473,7 @@ pub enum Effect {
     Perform,
     /// Read a page of `calendar`'s events: the one `page` names, or the first of the read its
     /// listing calls for ([`EventRead::of`]).
-    Read { calendar: CalendarId, page: Option<NextPage> },
+    Read { calendar: CalendarId, page: Option<Page> },
 }
 
 /// Moves an account's calendar syncing in `state` on by `event`, which came at `now`.
@@ -434,6 +485,13 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             Event::Refresh | Event::Reconnect => enter(state, State::Working(Pass::full(None))),
             Event::Due => {
                 let pass = Pass::between(*next, last.clone());
+                enter(state, State::Working(pass))
+            }
+            Event::LookBack(stretches) => {
+                let mut jobs = stretches.into_iter().map(Job::read_past);
+                let Some(job) = jobs.next() else { return Effect::None };
+                let mut pass = Pass::new(job, Kind::Between { next: *next, last: last.clone() }, None);
+                pass.plan.extend(jobs);
                 enter(state, State::Working(pass))
             }
             _ => Effect::None,
@@ -453,6 +511,10 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             }
             Event::Due => {
                 pass.due = true;
+                Effect::None
+            }
+            Event::LookBack(stretches) => {
+                pass.plan.extend(stretches.into_iter().map(Job::read_past));
                 Effect::None
             }
             Event::Refresh | Event::Reconnect => {

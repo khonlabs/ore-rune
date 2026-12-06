@@ -33,6 +33,7 @@ use jiff::tz::TimeZone;
 use ore_calendar::calendar::CalendarId;
 use ore_calendar::intent::CalendarIntent;
 use ore_calendar::store::CalendarStore;
+use ore_calendar::time::Window;
 use ore_core::sync::Status;
 use ore_core::{Account, AccountId, ServerError};
 use ore_ui::Scheme;
@@ -125,6 +126,12 @@ impl CalendarHalf {
 
     pub fn now(&self) -> Timestamp {
         self.now
+    }
+
+    /// What the calendar reads to draw the page it shows, in the person's zone: that page and the
+    /// ones either side of it, so a step finds its events read already.
+    pub fn reading_window(&self) -> Window {
+        self.browsing.page().reading_window(&self.zone)
     }
 
     /// When the clock alone next changes how the calendar is drawn: the start of the next minute.

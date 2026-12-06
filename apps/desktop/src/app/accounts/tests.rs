@@ -1,4 +1,3 @@
-use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use ore_core::{AccountEdit, AccountId, Action, MailIntent, MessageId, Prefill, Scope, Selection, fixture};
@@ -7,7 +6,7 @@ use ore_feature_sidebar::Arrangement;
 use rune::{Key, Mods, Runtime};
 
 use crate::app::App;
-use crate::testing::{click, command, demo, press, reading, rows, settle, shift_command, shows, window};
+use crate::testing::{click, command, demo, press, press_tab, reading, rows, settle, shift_command, shows, window};
 
 fn account(app: &App, message: MessageId) -> AccountId {
     app.store.message(message).expect("listed messages are in the store").account
@@ -22,15 +21,6 @@ fn first_row(app: &App, of: AccountId) -> MessageId {
 fn top(rt: &Runtime<App>, key: &str) -> f32 {
     let element = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key));
     element.unwrap_or_else(|| panic!("{key} is on screen")).rect[1]
-}
-
-/// Clicks the tab named `name`.
-fn pick_tab(rt: &mut Runtime<App>, woken: &Receiver<()>, name: &str) {
-    let tab = rt.elements().into_iter().find(|e| e.role == "tab" && e.label.as_deref() == Some(name));
-    let [x, y, w, h] = tab.unwrap_or_else(|| panic!("a tab named {name}")).rect;
-    rt.pointer_down(x + w / 2.0, y + h / 2.0);
-    rt.pointer_up(x + w / 2.0, y + h / 2.0);
-    settle(rt, woken);
 }
 
 /// Presses Tab until the keyboard is on `key`.
@@ -56,7 +46,7 @@ fn removing_an_account_in_settings_takes_it_and_what_the_window_held_of_it() {
 
     press(&mut rt, Key::Text(",".to_owned()), command());
     settle(&mut rt, &woken);
-    pick_tab(&mut rt, &woken, "Accounts");
+    press_tab(&mut rt, &woken, "Accounts");
     click(&mut rt, &woken, "settings-account-2");
     // At the foot of the page, out of sight: Tab brings it into view.
     tab_to(&mut rt, "settings-remove-account");

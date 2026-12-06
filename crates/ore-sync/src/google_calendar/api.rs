@@ -106,7 +106,7 @@ impl Api {
     /// cancelled on their own beside them; a read of what changed lists what was deleted too.
     pub fn events(&self, calendar: &str, read: &EventRead, page: Option<&str>) -> Result<Events, ServerError> {
         let bounds: Vec<(&str, String)> = match read {
-            EventRead::Between(window) => {
+            EventRead::Between(window) | EventRead::Past(window) => {
                 vec![("timeMin", window.start.to_string()), ("timeMax", window.end.to_string())]
             }
             EventRead::Since(since) => vec![("timeMin", since.to_string())],

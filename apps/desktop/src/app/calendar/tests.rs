@@ -17,18 +17,11 @@ use super::*;
 use crate::app::fake_web::FakeWeb;
 use crate::app::sync::demo;
 use crate::app::{Mail, Outside};
-use crate::testing::{reading, right_click, settle, told, window};
+use crate::testing::{press_tab, reading, right_click, settle, told, window};
 
 /// Presses the switch's segment for `half`.
 fn switch_to(rt: &mut Runtime<App>, woken: &Receiver<()>, half: Half) {
-    let segment =
-        rt.elements().into_iter().find(|e| !e.exiting && e.role == "tab" && e.label.as_deref() == Some(half.title()));
-    let [x, y, w, h] = segment.unwrap_or_else(|| panic!("the switch offers {}", half.title())).rect;
-    let (x, y) = (x + w / 2.0, y + h / 2.0);
-    rt.pointer_move(x, y);
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    settle(rt, woken);
+    press_tab(rt, woken, half.title());
 }
 
 fn shown(rt: &Runtime<App>, key: &str) -> bool {

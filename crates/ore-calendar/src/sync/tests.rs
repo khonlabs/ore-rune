@@ -3,7 +3,7 @@ use ore_core::ServerError;
 use ore_core::sync::Status;
 
 use super::{
-    Effect, Event, EventRead, FULL_PASS_EVERY, GLIMPSE, HORIZON, LOOKED_AFTER, Last, NextPage, Progress, State, step,
+    Effect, Event, EventRead, FULL_PASS_EVERY, GLIMPSE, HORIZON, LOOKED_AFTER, Last, Page, Progress, State, step,
 };
 use crate::store::Listing;
 use crate::{CalendarId, Window};
@@ -24,8 +24,21 @@ fn refused() -> ServerError {
 }
 
 /// The next page of a read of what changed since `sync-1`.
-fn page(token: &str) -> NextPage {
-    NextPage { read: EventRead::Changes("sync-1".to_owned()), token: token.to_owned() }
+fn page(token: &str) -> Page {
+    Page { read: EventRead::Changes("sync-1".to_owned()), token: Some(token.to_owned()) }
+}
+
+/// A month before the horizon, `months` back from the one at 0.
+fn old_month(months: i64) -> Window {
+    let start = at(0) - HORIZON - SignedDuration::from_hours(24 * 31 * months);
+    Window::new(start, start + SignedDuration::from_hours(24 * 30))
+}
+
+/// Reading `calendar` for the stretch `window` before the horizon, from the page `token` names or
+/// its first.
+fn read_past(calendar: CalendarId, window: Window, token: Option<&str>) -> Effect {
+    let page = Page { read: EventRead::Past(window), token: token.map(str::to_owned) };
+    Effect::Read { calendar, page: Some(page) }
 }
 
 fn read(calendar: CalendarId, token: Option<&str>) -> Effect {
@@ -264,20 +277,84 @@ fn a_calendars_listing_says_how_it_is_read_and_how_far_once_it_is() {
     let now = at(0);
     let glimpse = EventRead::of(&Listing::Unread, now);
     assert_eq!(glimpse, EventRead::Between(Window::new(now - GLIMPSE.0, now + GLIMPSE.1)));
-    assert_eq!(glimpse.listing_after(None), Some(Listing::Glimpsed));
+    assert_eq!(glimpse.listing_after(None), Ok(Some(Listing::Glimpsed)));
     assert_eq!(glimpse.ended(), Progress::Later);
 
     let whole = EventRead::of(&Listing::Glimpsed, now);
     assert_eq!(whole, EventRead::Since(now - HORIZON));
     let read = Listing::Read { token: "sync-1".to_owned() };
-    assert_eq!(whole.listing_after(Some("sync-1".to_owned())), Some(read.clone()));
-    assert_eq!(whole.listing_after(None), None, "a whole read ends with a token");
+    assert_eq!(whole.listing_after(Some("sync-1".to_owned())), Ok(Some(read.clone())));
+    assert!(matches!(whole.listing_after(None), Err(ServerError::Garbled(_))), "a whole read ends with a token");
     assert_eq!(whole.ended(), Progress::Done);
 
     let changes = EventRead::of(&read, now);
     assert_eq!(changes, EventRead::Changes("sync-1".to_owned()));
-    assert_eq!(changes.listing_after(Some("sync-2".to_owned())), Some(Listing::Read { token: "sync-2".to_owned() }));
+    let after = changes.listing_after(Some("sync-2".to_owned()));
+    assert_eq!(after, Ok(Some(Listing::Read { token: "sync-2".to_owned() })));
+
+    let past = EventRead::Past(old_month(2));
+    assert_eq!(past.listing_after(None), Ok(None), "the stretch leaves how far the calendar is read as it was");
+    assert_eq!(past.ended(), Progress::Done);
 
     let since = at(-1_000);
     assert_eq!(EventRead::of(&Listing::Rereading { since }, now), EventRead::Since(since), "from where it began");
+}
+
+#[test]
+fn looking_back_between_passes_reads_each_stretch_quietly_and_rests_as_before() {
+    let (work, home) = (old_month(2), old_month(5));
+    let mut state = synced(at(0));
+    let effect = step(&mut state, Event::LookBack(vec![(WORK, work), (HOME, home)]), at(10));
+    assert_eq!(effect, read_past(WORK, work, None));
+    assert_eq!(state.status(), Status::Updated(Some(at(0))), "the person isn't shown a check");
+    assert_eq!(state.looking_back().collect::<Vec<_>>(), vec![(WORK, work), (HOME, home)]);
+
+    let next = Page { read: EventRead::Past(work), token: Some("p2".to_owned()) };
+    assert_eq!(
+        step(&mut state, Event::Read(Progress::More { page: Some(next) }), at(11)),
+        read_past(WORK, work, Some("p2"))
+    );
+    assert_eq!(step(&mut state, DONE, at(12)), read_past(HOME, home, None));
+    assert_eq!(state.looking_back().collect::<Vec<_>>(), vec![(HOME, home)]);
+    assert_eq!(step(&mut state, DONE, at(13)), Effect::Changed);
+    assert_eq!(state, synced(at(0)));
+    assert_eq!(state.looking_back().count(), 0);
+}
+
+#[test]
+fn looking_back_during_a_pass_reads_after_its_jobs() {
+    let stretch = old_month(1);
+    let mut state = reading_work();
+    assert_eq!(step(&mut state, Event::LookBack(vec![(HOME, stretch)]), at(2)), Effect::None);
+    assert_eq!(step(&mut state, DONE, at(3)), read(HOME, None));
+    assert_eq!(step(&mut state, DONE, at(4)), read_past(HOME, stretch, None));
+    assert_eq!(step(&mut state, DONE, at(5)), Effect::Changed);
+    assert_eq!(state, synced(at(5)));
+}
+
+#[test]
+fn a_stretch_that_cant_be_read_leaves_the_calendar_in_step() {
+    let stretch = old_month(3);
+    let mut state = reading_work();
+    step(&mut state, Event::LookBack(vec![(WORK, stretch)]), at(2));
+    assert_eq!(step(&mut state, DONE, at(3)), read(HOME, None));
+    assert_eq!(step(&mut state, DONE, at(4)), read_past(WORK, stretch, None));
+    assert_eq!(step(&mut state, Event::Failed(refused()), at(5)), Effect::Changed);
+    assert_eq!(state.unread(), &[], "asked again when the person goes back to it");
+    assert_eq!(state, synced(at(5)));
+}
+
+#[test]
+fn nothing_is_looked_back_on_while_paused_or_signed_out_or_asked_for() {
+    let stretch = vec![(WORK, old_month(1))];
+    let paused = State::Paused { until: at(100), error: offline(), failures: 1 };
+    for before in [paused, State::SignedOut] {
+        let mut state = before.clone();
+        assert_eq!(step(&mut state, Event::LookBack(stretch.clone()), at(10)), Effect::None);
+        assert_eq!(state, before);
+        assert_eq!(state.looking_back().count(), 0);
+    }
+    let mut resting = synced(at(0));
+    assert_eq!(step(&mut resting, Event::LookBack(Vec::new()), at(10)), Effect::None);
+    assert_eq!(resting, synced(at(0)));
 }

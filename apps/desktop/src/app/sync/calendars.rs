@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 
 use ore_calendar::request::Work;
 use ore_calendar::sync::{Event, State};
-use ore_calendar::{CalendarId, CalendarStore, Setback};
+use ore_calendar::{CalendarId, CalendarStore, Setback, Window};
 use ore_core::sync::Status;
 use ore_core::{AccountId, MailStore, ServerError, Timestamp};
 use ore_sync::CalendarSession;
@@ -175,9 +175,34 @@ impl CalendarSyncs {
         event: &Event,
         now: Timestamp,
     ) -> Vec<String> {
+        self.move_each(mail, store, now, |syncing, store| syncing.handle(store, event.clone(), now))
+    }
+
+    /// The person went to `window` at `now`: each account's calendars they see are read for what
+    /// of it lies before the horizon, as far as they weren't since Ore opened.
+    fn look_back(
+        &mut self,
+        mail: &MailStore,
+        store: &mut CalendarStore,
+        window: Window,
+        now: Timestamp,
+    ) -> Vec<String> {
+        self.move_each(mail, store, now, |syncing, store| syncing.look_back(store, window, now))
+    }
+
+    /// Moves each account's calendar syncing on by `step` at `now`, handing its worker the job it
+    /// starts: what to tell the person of the workers that stopped.
+    fn move_each(
+        &mut self,
+        mail: &MailStore,
+        store: &mut CalendarStore,
+        now: Timestamp,
+        mut step: impl FnMut(&mut Syncing, &mut CalendarStore) -> Option<Job>,
+    ) -> Vec<String> {
         let mut stopped = Vec::new();
         for (&account, line) in &mut self.lines {
-            if line.handle(store, event.clone(), now).is_err() {
+            let job = step(&mut line.syncing, store);
+            if line.hand_over(store, job, now).is_err() {
                 stopped.push(account);
             }
         }
@@ -347,6 +372,24 @@ impl App {
             self.tell(problem);
         }
         polled.changed
+    }
+
+    /// The person looks at their calendars: each account's are read again when they were last
+    /// read over a minute ago ([`Event::Look`]).
+    pub(crate) fn look_at_calendars(&mut self) {
+        let problems = self.syncs.calendars.tell_all(&self.store, &mut self.calendars, &Event::Look, format::now());
+        for problem in problems {
+            self.tell(problem);
+        }
+    }
+
+    /// The person went to `window` in the calendar: each account's calendars they see are read
+    /// for what of it lies before the horizon, once.
+    pub(crate) fn look_back_in_calendars(&mut self, window: Window) {
+        let problems = self.syncs.calendars.look_back(&self.store, &mut self.calendars, window, format::now());
+        for problem in problems {
+            self.tell(problem);
+        }
     }
 
     /// Asks `account`'s calendar service what changed, now: the person gave the account
