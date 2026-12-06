@@ -5,13 +5,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use ore_core::{Address, DraftId, Flags, Header, InlineImage, RemoteRef, single_line};
+use ore_core::{Address, Header, InlineImage, RemoteRef, single_line};
 
 use crate::address;
 use crate::content_id;
 use crate::date;
 use crate::headers::{Headers, Params};
 use crate::layout::{Attachment, Body, Layout, Leaf};
+use crate::listing;
 use crate::part::{self, Part, is_inline_image};
 use crate::text;
 
@@ -92,26 +93,9 @@ impl<'a> ParsedMessage<'a> {
     /// [`content`](Self::content) gives them once it is downloaded. Where the server files it, its
     /// flags and any conversation id of the server's own are the server's to say: none here.
     pub fn listed(&self, reference: RemoteRef, received: Timestamp) -> Header {
-        let summary = self.summary();
-        Header {
-            reference,
-            mailboxes: Vec::new(),
-            from: summary.from.into_iter().next().unwrap_or_default(),
-            to: summary.to,
-            cc: summary.cc,
-            bcc: summary.bcc,
-            reply_to: summary.reply_to,
-            subject: summary.subject,
-            preview: text::snippet(&self.plain(), text::PREVIEW_LEN),
-            received,
-            flags: Flags::empty(),
-            message_id: summary.message_id,
-            in_reply_to: summary.in_reply_to,
-            references: summary.references,
-            thread_hint: None,
-            attachments: self.body.attachments.iter().map(stored_attachment).collect(),
-            draft_id: summary.draft_id.map(DraftId::new),
-        }
+        let preview = text::snippet(&self.plain(), text::PREVIEW_LEN);
+        let attachments = self.body.attachments.iter().map(stored_attachment).collect();
+        listing::header_of(self.summary(), preview, attachments, reference, received)
     }
 
     /// What the body says in plain words, as search reads it.

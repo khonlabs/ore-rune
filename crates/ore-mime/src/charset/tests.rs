@@ -75,3 +75,20 @@ fn short_thai_reads_as_thai_not_utf8() {
     }
     assert_eq!(decode(&[0xC5, 0xD2, 0xA1, 0xD4, 0xA8], None), "ลากิจ");
 }
+
+/// Text cut anywhere reads up to the last character the cut left whole, in any charset.
+#[test]
+fn text_cut_short_leaves_out_the_character_it_halved() {
+    let thai = "สวัสดี".as_bytes();
+    for cut in 1..thai.len() {
+        let start = decode_start(&thai[..cut], Some("utf-8"));
+        assert!("สวัสดี".starts_with(&start) && start.len() + 3 > cut, "cut {cut}: {start:?}");
+        assert_eq!(decode_start(&thai[..cut], None), start, "cut {cut} unlabeled");
+    }
+    let shift_jis = [0x82, 0xa0, 0x82, 0xa2]; // あい
+    assert_eq!(decode_start(&shift_jis[..3], Some("shift_jis")), "あ");
+    let windows_874 = [0xCA, 0xC7, 0xD1, 0xCA, 0xB4, 0xD5]; // สวัสดี, one byte a character
+    assert_eq!(decode_start(&windows_874[..5], Some("tis-620")), "สวัสด");
+    assert_eq!(decode_start(&windows_874[..5], None), "สวัสด");
+    assert_eq!(decode_start(b"", Some("utf-8")), "");
+}

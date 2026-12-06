@@ -20,6 +20,20 @@ pub fn decode(bytes: &[u8], charset: Option<&str>) -> String {
         .map_or_else(|| decode_unlabeled(bytes), |text| text.into_owned())
 }
 
+/// The start of a text cut short anywhere, in the `charset` it is labeled with, read as [`decode`]
+/// reads it, less a last character the cut halved: that is left out rather than read as a wrong one
+/// or as mojibake. No charset Ore reads spends more than four bytes on a character, so a cut leaves
+/// three of one at most.
+pub fn decode_start(bytes: &[u8], charset: Option<&str>) -> String {
+    let encoding = charset.and_then(labeled).filter(|encoding| *encoding != UTF_8);
+    let reads_whole = |start: &[u8]| match encoding {
+        Some(encoding) => encoding.decode_without_bom_handling_and_without_replacement(start).is_some(),
+        None => std::str::from_utf8(start).is_ok(),
+    };
+    let start = (0..=bytes.len().min(3)).map(|cut| &bytes[..bytes.len() - cut]).find(|start| reads_whole(start));
+    decode(start.unwrap_or(bytes), charset)
+}
+
 /// Text whose charset is unknown or wrong. UTF-8 when it is, or when it nearly is: a stray bad byte
 /// or a last character cut short becomes U+FFFD and the rest stays readable, instead of the whole
 /// text turning to mojibake. Otherwise legacy 8-bit text: Thai (windows-874) when its 8-bit bytes

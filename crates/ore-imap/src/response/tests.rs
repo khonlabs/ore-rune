@@ -213,14 +213,9 @@ fn fetch_items_ore_didnt_ask_for_are_passed_over() {
          BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"utf-8\") NIL NIL \"7BIT\" 3 1) X-GM-MSGID 1278455344230334865 UID 2)\r\n",
     );
     assert_eq!(fetch.uid(), Some(2));
-    assert_eq!(
-        fetch.items[..3],
-        [
-            FetchItem::Other("ENVELOPE".into()),
-            FetchItem::Other("BODYSTRUCTURE".into()),
-            FetchItem::Other("X-GM-MSGID".into())
-        ]
-    );
+    assert_eq!(fetch.items[0], FetchItem::Other("ENVELOPE".into()));
+    assert!(fetch.structure().is_some(), "the structure is read");
+    assert_eq!(fetch.items[2], FetchItem::Other("X-GM-MSGID".into()));
 }
 
 #[test]

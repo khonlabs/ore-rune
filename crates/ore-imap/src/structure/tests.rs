@@ -1,0 +1,133 @@
+use super::{Disposition, Single, Structure};
+use crate::Error;
+use crate::response::{Data, Response, parse};
+
+/// The structure a FETCH of `structure` gives.
+fn read(structure: &str) -> Result<Structure, Error> {
+    let line = format!("* 1 FETCH (UID 7 BODYSTRUCTURE {structure})\r\n");
+    match parse(line.as_bytes())? {
+        Response::Untagged(Data::Fetch(fetch)) => Ok(fetch.structure().cloned().expect("a structure")),
+        other => panic!("a FETCH, not {other:?}"),
+    }
+}
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect()
+}
+
+fn single(structure: &Structure) -> &Single {
+    match structure {
+        Structure::Single(single) => single,
+        Structure::Multipart { .. } => panic!("one part, not {structure:?}"),
+    }
+}
+
+#[test]
+fn a_text_message_is_one_part() {
+    let structure = read(r#"("TEXT" "PLAIN" ("CHARSET" "US-ASCII") NIL NIL "7BIT" 3028 92)"#).unwrap();
+    assert_eq!(
+        structure,
+        Structure::Single(Single {
+            mime_type: "text/plain".to_owned(),
+            params: pairs(&[("CHARSET", "US-ASCII")]),
+            id: None,
+            encoding: "7bit".to_owned(),
+            size: 3028,
+            disposition: None,
+        })
+    );
+}
+
+#[test]
+fn a_message_with_versions_and_a_file_nests_its_parts_in_order() {
+    let structure = read(concat!(
+        r#"((("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "QUOTED-PRINTABLE" 1234 30 NIL NIL NIL)"#,
+        r#"("TEXT" "HTML" ("CHARSET" "UTF-8") NIL NIL "QUOTED-PRINTABLE" 5678 100 NIL NIL NIL)"#,
+        r#" "ALTERNATIVE" ("BOUNDARY" "b1") NIL NIL)"#,
+        r#"("APPLICATION" "PDF" ("NAME" "report.pdf") "<att1@x>" NIL "BASE64" 10240 NIL"#,
+        r#" ("ATTACHMENT" ("FILENAME" "report.pdf")) NIL) "MIXED" ("BOUNDARY" "b0") NIL NIL)"#,
+    ))
+    .unwrap();
+
+    let Structure::Multipart { subtype, params, parts } = &structure else { panic!("{structure:?}") };
+    assert_eq!((subtype.as_str(), params), ("mixed", &pairs(&[("BOUNDARY", "b0")])));
+    let Structure::Multipart { subtype, parts: versions, .. } = &parts[0] else { panic!("{:?}", parts[0]) };
+    assert_eq!(subtype, "alternative");
+    assert_eq!(single(&versions[0]).mime_type, "text/plain");
+    assert_eq!(single(&versions[1]).encoding, "quoted-printable");
+    assert_eq!(
+        single(&parts[1]),
+        &Single {
+            mime_type: "application/pdf".to_owned(),
+            params: pairs(&[("NAME", "report.pdf")]),
+            id: Some("<att1@x>".to_owned()),
+            encoding: "base64".to_owned(),
+            size: 10240,
+            disposition: Some(Disposition {
+                value: "attachment".to_owned(),
+                params: pairs(&[("FILENAME", "report.pdf")])
+            }),
+        }
+    );
+}
+
+#[test]
+fn an_attached_message_is_a_file_whose_insides_are_passed_over() {
+    let structure = read(concat!(
+        r#"(("TEXT" "PLAIN" NIL NIL NIL "7BIT" 10 1)"#,
+        r#"("MESSAGE" "RFC822" NIL NIL NIL "7BIT" 500"#,
+        r#" ("Mon, 7 Feb 1994 21:52:25 -0800" "Hi" (("Ann" NIL "ann" "x.example")) NIL NIL NIL NIL NIL NIL "<m@x>")"#,
+        r#" ("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 20 2) 12"#,
+        r#" NIL ("INLINE" NIL) NIL) "MIXED")"#,
+    ))
+    .unwrap();
+
+    let Structure::Multipart { parts, params, .. } = &structure else { panic!("{structure:?}") };
+    assert!(params.is_empty(), "a server may leave the extension data out");
+    assert_eq!(single(&parts[0]).params, []);
+    let attached = single(&parts[1]);
+    assert_eq!((attached.mime_type.as_str(), attached.size), ("message/rfc822", 500));
+    assert_eq!(attached.disposition, Some(Disposition { value: "inline".to_owned(), params: Vec::new() }));
+}
+
+#[test]
+fn the_shorter_form_reads_the_same_without_a_disposition() {
+    let line = "* 3 FETCH (BODY (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 10 1))\r\n";
+    let Ok(Response::Untagged(Data::Fetch(fetch))) = parse(line.as_bytes()) else { panic!("a FETCH") };
+    let structure = fetch.structure().unwrap();
+    assert_eq!(single(structure).mime_type, "text/plain");
+    assert_eq!(single(structure).disposition, None);
+}
+
+#[test]
+fn what_servers_write_loosely_is_read_as_they_mean_it() {
+    // A space between parts, no encoding, a name in a literal, encoded the RFC 2231 way.
+    let structure = read(concat!(
+        r#"(("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL NIL 10 1)"#,
+        " (\"IMAGE\" \"PNG\" NIL \"<logo@x>\" NIL \"BASE64\" 100 NIL (\"inline\" (\"FILENAME*\" {20}\r\nutf-8''%E0%B8%81.png)))",
+        r#" "RELATED" ("TYPE" "text/html" "START" "<root@x>") NIL NIL "extra" (1 2))"#,
+    ))
+    .unwrap();
+
+    let Structure::Multipart { parts, params, .. } = &structure else { panic!("{structure:?}") };
+    assert_eq!(params[1], ("START".to_owned(), "<root@x>".to_owned()));
+    assert_eq!(single(&parts[0]).encoding, "7bit");
+    let image = single(&parts[1]);
+    assert_eq!(
+        image.disposition,
+        Some(Disposition { value: "inline".to_owned(), params: pairs(&[("FILENAME*", "utf-8''%E0%B8%81.png")]) })
+    );
+}
+
+#[test]
+fn parts_nested_past_any_mail_program_are_refused() {
+    let leaf = r#"("TEXT" "PLAIN" NIL NIL NIL "7BIT" 1 1)"#;
+    let deep = format!("{}{leaf}{}", "(".repeat(40), r#" "MIXED")"#.repeat(40));
+    assert!(matches!(read(&deep), Err(Error::Garbled(_))));
+}
+
+#[test]
+fn a_part_cut_short_is_garbled() {
+    assert!(matches!(read(r#"("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT")"#), Err(Error::Garbled(_))));
+    assert!(matches!(read(r#"("TEXT" "PLAIN" ("CHARSET") NIL NIL "7BIT" 1 1)"#), Err(Error::Garbled(_))));
+}

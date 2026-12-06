@@ -7,6 +7,7 @@ use jiff::Timestamp;
 
 use crate::Error;
 use crate::parse::Cursor;
+use crate::structure::{self, Structure};
 use crate::uids::{UidRange, UidSet};
 
 /// One response.
@@ -154,6 +155,14 @@ impl Fetch {
         })
     }
 
+    /// The message's MIME tree, as BODYSTRUCTURE described it.
+    pub fn structure(&self) -> Option<&Structure> {
+        self.items.iter().rev().find_map(|item| match item {
+            FetchItem::Structure(structure) => Some(structure),
+            _ => None,
+        })
+    }
+
     /// The bytes of the body section asked as `section` (`HEADER`, `` for the whole message), any
     /// case; none when the server didn't send it or sent NIL.
     pub fn body(&self, section: &str) -> Option<&[u8]> {
@@ -174,6 +183,8 @@ pub enum FetchItem {
     InternalDate(Timestamp),
     Size(u64),
     ModSeq(u64),
+    /// The message's MIME tree: BODYSTRUCTURE, or BODY without a section, its shorter form.
+    Structure(Structure),
     /// A body section: what was asked (`HEADER`, `` for the whole message) and its bytes, none
     /// for NIL.
     Body {
@@ -402,6 +413,7 @@ fn fetch_item(cursor: &mut Cursor<'_>) -> Result<FetchItem, Error> {
             let date = cursor.string()?;
             FetchItem::InternalDate(internal_date(&date).ok_or_else(|| cursor.garbled("a date and time"))?)
         }
+        ("BODYSTRUCTURE" | "BODY", None) => FetchItem::Structure(structure::structure(cursor)?),
         ("MODSEQ", None) => {
             cursor.expect(b'(')?;
             let modseq = cursor.number()?;

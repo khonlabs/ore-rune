@@ -124,7 +124,9 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - [x] connection ไป mail server (`ore_net::stream`): TLS ตั้งแต่ byte แรกหรือหลัง STARTTLS, cert แบบ browser ของ OS
   - [x] IMAP client (`ore-imap`): response ทั้งก้อนพร้อม literal, literal รอหรือไม่รอ (LITERAL+/-), STARTTLS ที่ลอกไม่ได้,
     sign in เฉพาะ connection ที่เข้ารหัส, LIST (SPECIAL-USE), SELECT (CONDSTORE), UID SEARCH/FETCH (CHANGEDSINCE)/STORE/MOVE/
-    EXPUNGE, APPEND (APPENDUID)
+    EXPUNGE, APPEND (APPENDUID), BODYSTRUCTURE
+  - [x] list เมลก่อนอ่านทั้งฉบับ (`ore_mime::listing`): header block + โครง MIME ให้ผู้คน หัวข้อ และไฟล์แนบ (ตาม part id
+    เดียวกับที่อ่านทั้งฉบับ), preview จากต้นของ text part ที่ตัดตรงไหนก็ได้ (ตัวอักษร/escape/tag/`<style>` ที่ขาดไม่โผล่)
   - [x] SMTP client (`ore-smtp`): STARTTLS, AUTH PLAIN/LOGIN เฉพาะ connection ที่เข้ารหัส, ตรวจก่อนส่ง (address, SIZE,
     SMTPUTF8), ผู้รับถูกปฏิเสธ = ไม่ส่งถึงใคร, รอคำตอบหลังข้อความ 10 นาที, ไม่มีคำตอบ = อาจส่งไปแล้ว
   - [x] server ของ account (`Provider::Icloud(Servers)` / `Imap(Servers)`: host, port, TLS หรือ STARTTLS, username ต่อ

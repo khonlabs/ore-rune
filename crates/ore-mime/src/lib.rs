@@ -17,6 +17,7 @@ mod entities;
 pub mod headers;
 pub mod layout;
 pub mod linkify;
+pub mod listing;
 pub mod mailto;
 pub mod message;
 pub mod part;

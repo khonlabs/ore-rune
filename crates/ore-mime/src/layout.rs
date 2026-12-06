@@ -160,6 +160,16 @@ impl Layout {
         self.leaves.iter().filter(move |leaf| ids.contains(leaf.part_id.as_str()))
     }
 
+    /// The part a list's preview is read from: the first the plain text is made of, so a message
+    /// sent as plain text and HTML previews its plain text.
+    pub fn preview_part(&self) -> Option<&Leaf> {
+        let id = self.plain_text.iter().find_map(|piece| match piece {
+            Piece::Text(id) | Piece::Html(id) => Some(id),
+            Piece::Image(_) => None,
+        })?;
+        self.leaves.iter().find(|leaf| &leaf.part_id == id)
+    }
+
     /// The images the page may show, in place or by `cid:`, in document order: what a body fetch
     /// may bring along.
     pub fn images(&self) -> impl Iterator<Item = &Leaf> {
