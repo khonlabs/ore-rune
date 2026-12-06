@@ -4,6 +4,7 @@ members = [
     "apps/desktop",
     "crates/ore-core",
     "crates/ore-imap",
+    "crates/ore-keychain",
     "crates/ore-smtp",
     "crates/ore-mime",
     "crates/ore-net",
@@ -29,6 +30,7 @@ publish = false
 # Internal crates. Layers flow downward only: apps -> features -> crates (see ARCHITECTURE.md).
 ore-core = { path = "crates/ore-core" }
 ore-imap = { path = "crates/ore-imap" }
+ore-keychain = { path = "crates/ore-keychain" }
 ore-smtp = { path = "crates/ore-smtp" }
 ore-mime = { path = "crates/ore-mime" }
 ore-net = { path = "crates/ore-net" }
@@ -56,6 +58,11 @@ getrandom = "0.4"
 icu_normalizer = "2"
 jiff = "0.2"
 memchr = "2"
+# The credential store API, and the store native to each desktop under it.
+keyring-core = "1.1"
+apple-native-keyring-store = { version = "1", default-features = false }
+windows-native-keyring-store = { version = "1.1", default-features = false }
+zbus-secret-service-keyring-store = { version = "1", default-features = false }
 # AppKit's Launch Services lookups, safe as bound here, the versions Rune itself uses.
 objc2-app-kit = { version = "0.3", default-features = false }
 objc2-foundation = { version = "0.3", default-features = false }
@@ -66,6 +73,7 @@ tempfile = "3"
 unicode-segmentation = "1"
 ureq = { version = "3", default-features = false }
 xattr = "1"
+zeroize = "1"
 
 # Cargo does not inherit `[patch.crates-io]` from a git dependency: these are Rune's vendored
 # fixes to winit, wgpu-hal, naga, parley and AccessKit, at the same rev as `rune` above.

@@ -1,0 +1,173 @@
+use std::any::Any;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use keyring_core::api::{CredentialApi, CredentialStoreApi};
+use keyring_core::{Credential, CredentialStore, Entry, mock};
+use ore_core::AccountId;
+
+use super::*;
+
+const SERVICE: &str = "com.khonlabs.ore.tests";
+const HOME: AccountId = AccountId(1);
+const WORK: AccountId = AccountId(2);
+
+/// A keychain over `store`, as `SystemKeychain` stands on this computer's.
+fn over(store: &Arc<mock::Store>) -> SystemKeychain {
+    let store: Arc<CredentialStore> = store.clone();
+    SystemKeychain::with(SERVICE, Box::new(move || Ok(Arc::clone(&store))))
+}
+
+/// The mock credential `store` keeps for `account`, to break or look into.
+fn kept(store: &mock::Store, account: AccountId) -> Entry {
+    store.build(SERVICE, &account.0.to_string(), None).unwrap()
+}
+
+fn cred(entry: &Entry) -> &mock::Cred {
+    entry.as_any().downcast_ref().unwrap()
+}
+
+/// Every keychain keeps, replaces and forgets a secret alike.
+fn keeps_replaces_and_forgets(keychain: &dyn Keychain) {
+    assert_eq!(keychain.read(HOME).unwrap(), None);
+    keychain.write(HOME, &Secret::new("first")).unwrap();
+    keychain.write(WORK, &Secret::new("work")).unwrap();
+    keychain.write(HOME, &Secret::new("second")).unwrap();
+    assert_eq!(keychain.read(HOME).unwrap(), Some(Secret::new("second")));
+
+    keychain.delete(HOME).unwrap();
+    assert_eq!(keychain.read(HOME).unwrap(), None);
+    keychain.delete(HOME).unwrap();
+    assert_eq!(keychain.read(WORK).unwrap(), Some(Secret::new("work")), "each account's own");
+}
+
+#[test]
+fn a_memory_keychain_keeps_replaces_and_forgets() {
+    keeps_replaces_and_forgets(&MemoryKeychain::new());
+}
+
+#[test]
+fn the_system_keychain_keeps_replaces_and_forgets() {
+    keeps_replaces_and_forgets(&over(&mock::Store::new().unwrap()));
+}
+
+#[test]
+fn a_secret_is_kept_under_the_service_named_by_its_account() {
+    let store = mock::Store::new().unwrap();
+    over(&store).write(WORK, &Secret::new("work")).unwrap();
+    assert_eq!(kept(&store, WORK).get_password().unwrap(), "work");
+
+    let other: Arc<CredentialStore> = store.clone();
+    let other = SystemKeychain::with("another.app", Box::new(move || Ok(Arc::clone(&other))));
+    assert_eq!(other.read(WORK).unwrap(), None, "another service's secrets are its own");
+}
+
+#[test]
+fn a_store_out_of_reach_is_tried_again_until_it_is_reached() {
+    let store = mock::Store::new().unwrap();
+    let tries = Arc::new(AtomicUsize::new(0));
+    let keychain = {
+        let (store, tries): (Arc<CredentialStore>, _) = (store.clone(), tries.clone());
+        SystemKeychain::with(
+            SERVICE,
+            Box::new(move || match tries.fetch_add(1, Ordering::SeqCst) {
+                0 => Err(keyring_core::Error::PlatformFailure("no secret service is running".into())),
+                _ => Ok(Arc::clone(&store)),
+            }),
+        )
+    };
+
+    let error = keychain.read(HOME).unwrap_err();
+    assert_eq!(error, Error::Unavailable("no secret service is running".to_owned()));
+    keychain.write(HOME, &Secret::new("pw")).unwrap();
+    keychain.read(HOME).unwrap();
+    assert_eq!(tries.load(Ordering::SeqCst), 2, "reached once, then kept");
+}
+
+#[test]
+fn a_locked_store_says_so() {
+    let store = mock::Store::new().unwrap();
+    let entry = kept(&store, HOME);
+    cred(&entry).set_error(keyring_core::Error::NoStorageAccess("the keychain is locked".into()));
+    assert_eq!(over(&store).read(HOME), Err(Error::Locked("the keychain is locked".to_owned())));
+}
+
+#[test]
+fn what_no_ore_saved_is_refused_without_showing_it() {
+    let store = mock::Store::new().unwrap();
+    let entry = kept(&store, HOME);
+    cred(&entry).inner.lock().unwrap().get_mut().secret = Some(vec![0xff, b's', b'e', b'c']);
+
+    let error = over(&store).read(HOME).unwrap_err();
+    assert!(matches!(error, Error::Failed(_)));
+    assert!(!format!("{error} {error:?}").contains("sec"));
+}
+
+#[test]
+fn a_secret_never_shows_in_a_debug_print() {
+    let secret = Secret::new("hunter2");
+    assert_eq!(format!("{secret:?}"), "Secret(…)");
+    assert_eq!(secret.expose(), "hunter2");
+}
+
+#[test]
+fn a_secret_the_store_loses_is_not_kept() {
+    let keychain = SystemKeychain::with(SERVICE, Box::new(|| Ok(Arc::new(Forgetful))));
+    let error = keychain.write(HOME, &Secret::new("pw")).unwrap_err();
+    assert_eq!(error, Error::Failed("the password didn’t stay saved".to_owned()));
+}
+
+#[test]
+fn the_store_is_named_in_what_went_wrong() {
+    let error = Error::Locked("it is locked".to_owned());
+    assert_eq!(error.to_string(), format!("Ore wasn’t let into {STORE}: it is locked"));
+}
+
+/// A store that takes every secret and keeps none.
+#[derive(Debug)]
+struct Forgetful;
+
+impl CredentialStoreApi for Forgetful {
+    fn vendor(&self) -> String {
+        "forgetful".to_owned()
+    }
+
+    fn id(&self) -> String {
+        "forgetful".to_owned()
+    }
+
+    fn build(&self, _: &str, _: &str, _: Option<&HashMap<&str, &str>>) -> keyring_core::Result<Entry> {
+        Ok(Entry::new_with_credential(Arc::new(Forgetful)))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl CredentialApi for Forgetful {
+    fn set_secret(&self, _: &[u8]) -> keyring_core::Result<()> {
+        Ok(())
+    }
+
+    fn get_secret(&self) -> keyring_core::Result<Vec<u8>> {
+        Err(keyring_core::Error::NoEntry)
+    }
+
+    fn delete_credential(&self) -> keyring_core::Result<()> {
+        Err(keyring_core::Error::NoEntry)
+    }
+
+    fn get_credential(&self) -> keyring_core::Result<Option<Arc<Credential>>> {
+        Ok(None)
+    }
+
+    fn get_specifiers(&self) -> Option<(String, String)> {
+        None
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}

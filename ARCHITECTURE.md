@@ -34,6 +34,8 @@ ore-rune/
 │           │               sync/downloads: ดาวน์โหลดเมลทั้งฉบับ (body ที่ reader แสดง + เมลใหม่ล่วงหน้า);
 │           │               sync/demo: demo provider (server ใน memory ต่อ demo account + เมลตัวอย่าง)
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
+│           ├── app/keys    รหัสผ่านของ account ในที่เก็บของระบบ: worker ลืมรหัสผ่านของ account ที่ถูกลบตามลำดับ
+│           ├── app/outside สิ่งที่ Ore ใช้นอกหน้าต่าง (preferences, server, keychain, เว็บ, folder): ของผู้ใช้ หรือใน memory
 │           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
@@ -86,6 +88,8 @@ ore-rune/
 │   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), Platform, fixture
 │   ├── ore-imap/           IMAP client บน connection ใดก็ได้ (`Read + Write`): อ่าน/parse response, encode command,
 │   │                       `Client` (ทีละ command), STARTTLS, sign in, LIST/SELECT, UID SEARCH/FETCH/STORE/MOVE, APPEND
+│   ├── ore-keychain/       รหัสผ่านของ account ในที่เก็บของระบบ (keychain ของ macOS, Credential Manager, Secret
+│   │                       Service) ผ่าน keyring-core: `Keychain` (read/write/delete), `Secret` (ลบจาก memory เมื่อ drop)
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto: — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น, จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls);
@@ -112,12 +116,13 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       ├─▶ crates/ore-store ─────────┤ ──▶ rusqlite (SQLite bundled)
       ├─▶ crates/ore-sync ──────────┘
       ├─▶ crates/ore-imap, ore-smtp ──▶ crates/ore-net
+      ├─▶ crates/ore-keychain ──▶ keyring-core + store ของแต่ละ platform
       └─▶ crates/ore-net ──▶ ureq, rustls (platform verifier)
 ```
 
 `ore-ui` ไม่รู้จัก `ore-core` (ไม่รู้เรื่องเมล): feature แปลงค่า domain เป็น string/flag ให้ widget เอง
 
-feature ไม่ depend `ore-imap`, `ore-mime`, `ore-net`, `ore-smtp`, `ore-store` หรือ `ore-sync` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
+feature ไม่ depend `ore-imap`, `ore-keychain`, `ore-mime`, `ore-net`, `ore-smtp`, `ore-store` หรือ `ore-sync` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
 `Attachment`, `Document`) เป็น type ของ `ore-core` ส่วน `ore-mime` แปลง bytes ↔ type เหล่านั้นให้ชั้นที่คุยกับ disk
 และ network, และ app เป็นคนอ่าน `Body` เป็น `Document` ให้ reader
 
@@ -423,6 +428,25 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     ไม่ส่งซ้ำเอง); connection หลุดระหว่างส่งข้อความ = `Closed` (ข้อความไม่จบ server ทิ้ง ส่งใหม่ได้ปลอดภัย)
   - **`Error`** — Closed | Refused(`Reply`: code บอกว่ารอแล้วอาจได้ `is_transient`, credential ไม่ผ่าน `refuses_sign_in`) |
     RecipientRefused | Unsupported | Unsendable | TooLarge | Garbled | Uncertain
+
+## รหัสผ่าน (`ore-keychain`, `app/keys`)
+
+รหัสผ่านของ account (app-specific password ของ iCloud, รหัสผ่าน IMAP; ต่อไป refresh token) อยู่ในที่เก็บของระบบเท่านั้น
+ไม่เคยลงไฟล์ของ Ore: keychain ของ login (macOS), Credential Manager (Windows), Secret Service (Linux: GNOME Keyring,
+KWallet) ผ่าน keyring-core กับ store ของแต่ละ platform
+
+- **`Keychain`** — `read(account) -> Option<Secret>`, `write` (แทนของเดิม แล้วอ่านกลับให้แน่ว่าเก็บไว้จริง: store ที่รับแล้วทำหาย
+  fail ตอนนี้ ไม่ใช่ตอน sign in ครั้งถัดไป), `delete` (ไม่มีอยู่ = ลืมแล้ว). ทุก call อาจนาน (ระบบถามผู้ใช้ให้ปลดล็อก) → เรียกบน
+  worker เท่านั้น
+- **`SystemKeychain::new(service)`** — generic password ชื่อ service ของ Ore (`com.khonlabs.ore.accounts`) ต่อ account (ชื่อ
+  = id ของ account); ไม่แตะระบบจนถูกขอครั้งแรก, ไปไม่ถึง (Linux ที่ไม่มี Secret Service) → `Unavailable` แล้วลองใหม่ครั้งถัดไป
+  (Secret Service อาจเริ่มหลัง Ore); หลายอันที่ชื่อเดียวกัน (โปรแกรมอื่นเขียนด้วย) ถูกลบให้อันใหม่. `Error` เป็นประโยค
+  (`Unavailable` / `Locked` / `Failed`) ที่ไม่เคยมีรหัสผ่านอยู่ข้างใน
+- **`MemoryKeychain`** — demo, scene และ test ไม่เคยแตะ keychain ของผู้ใช้ (`Outside::memory`)
+- **`Secret`** — ข้อความที่ถูกเขียนทับเมื่อ drop (`zeroize`), debug print เป็น `Secret(…)`
+- **app** — `Outside::own` ให้ `SystemKeychain` (`Outside::memory`: `MemoryKeychain`); ลบ account → `Keys::forget` บน
+  worker `ore-keychain` ตามลำดับ, ลืมไม่ได้ → บอกผู้ใช้ ("The password for “…” is still kept: …"); ปิด Ore รอ (≤ 2 s) ให้ลืมที่
+  ค้างอยู่. account ใหม่ได้ id สุ่มที่ไม่ซ้ำกับที่เคยมี รหัสผ่านที่ห้อยกับ id จึงไม่มีทางกลายเป็นของ account อื่น
 
 ## เมลบน disk (`ore-store`, `app/disk`)
 
@@ -874,8 +898,8 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 ## Rules (scripts/arch-check.sh)
 
 1. Rune pin แค่ใน root `Cargo.toml`, rev เดียวกันทุกบรรทัด (รวม `[patch.crates-io]`)
-2. `crates/` ห้าม depend `features/` หรือ `apps/`; feature ห้าม depend feature อื่น, `apps/`, `ore-imap`, `ore-mime`,
-   `ore-net`, `ore-smtp`, `ore-store` หรือ `ore-sync`
+2. `crates/` ห้าม depend `features/` หรือ `apps/`; feature ห้าม depend feature อื่น, `apps/`, `ore-imap`, `ore-keychain`,
+   `ore-mime`, `ore-net`, `ore-smtp`, `ore-store` หรือ `ore-sync`
 3. feature crate ชื่อ `ore-feature-<folder>`
 4. ทุก crate ของ Ore มี `#![forbid(unsafe_code)]` (FFI ในอนาคตแยกเป็น leaf module ที่ allow เฉพาะจุด)
 5. ไฟล์ `.rs` ไม่เกิน 800 บรรทัด (test อยู่ใน `tests.rs` ข้าง ๆ)

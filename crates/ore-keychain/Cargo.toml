@@ -1,0 +1,26 @@
+[package]
+name = "ore-keychain"
+description = "Ore's account secrets, kept in the system's credential store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+keyring-core.workspace = true
+ore-core.workspace = true
+zeroize.workspace = true
+
+# The credential store native to each desktop: the login keychain, Credential Manager and the
+# Secret Service (GNOME Keyring, KWallet).
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { workspace = true, features = ["keychain"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store.workspace = true
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store = { workspace = true, features = ["crypto-rust"] }
+
+[lints]
+workspace = true

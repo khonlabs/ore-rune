@@ -1,0 +1,103 @@
+//! The accounts' passwords, in the system's credential store. The window never waits on the
+//! store, which can take as long as the person takes to unlock it: a worker of its own forgets
+//! the password of each account removed, in the order they go, and quitting waits a moment for
+//! the last of them. Each account's syncing reads its own password where it signs in.
+
+use std::ops::ControlFlow;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Duration;
+
+use ore_core::{Account, AccountId};
+use ore_keychain::Keychain;
+
+use super::wake::Wake;
+
+/// The longest quitting waits for the passwords still to be forgotten.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
+
+enum Job {
+    /// Forget the password of the account, named as the sidebar names it.
+    Forget(AccountId, String),
+    /// Do nothing more; say so on the channel once everything before is done.
+    Close(Sender<()>),
+}
+
+/// The window's side of the keychain's worker.
+pub(crate) struct Keys {
+    /// Where jobs go; `None` once closed, or when no worker started.
+    jobs: Option<Sender<Job>>,
+    /// What went wrong, for the person to hear.
+    failures: Receiver<String>,
+    /// Why no worker started, until it is told.
+    unstarted: Option<String>,
+}
+
+impl Keys {
+    /// Starts the worker on `keychain`, waking the window through `wake` when something it was
+    /// asked fails.
+    pub(crate) fn start(keychain: Arc<dyn Keychain>, wake: Wake) -> Self {
+        let (jobs, inbox) = mpsc::channel();
+        let (failed, failures) = mpsc::channel();
+        let keeper = Keeper { keychain, failed, wake };
+        match rune::task::serve("ore-keychain", inbox, move |job| keeper.run(job)) {
+            Ok(()) => Self { jobs: Some(jobs), failures, unstarted: None },
+            Err(err) => {
+                let why = format!("Ore couldn’t start the thread that looks after your passwords: {err}.");
+                Self { jobs: None, failures, unstarted: Some(why) }
+            }
+        }
+    }
+
+    /// Forgets the password of `account`, just removed, after those removed before it.
+    pub(crate) fn forget(&mut self, account: &Account) {
+        if let Some(jobs) = &self.jobs {
+            // Sending fails only once the worker has gone, which `failure` has said.
+            jobs.send(Job::Forget(account.id, account.title().to_owned())).ok();
+        }
+    }
+
+    /// What went wrong since the last look, if anything did.
+    pub(crate) fn failure(&mut self) -> Option<String> {
+        self.unstarted.take().or_else(|| self.failures.try_recv().ok())
+    }
+
+    /// Does nothing more, waiting a moment for the passwords not yet forgotten.
+    pub(crate) fn close(&mut self) {
+        let Some(jobs) = self.jobs.take() else { return };
+        let (done, finished) = mpsc::channel();
+        if jobs.send(Job::Close(done)).is_ok() {
+            finished.recv_timeout(CLOSE_WAIT).ok();
+        }
+    }
+}
+
+/// The worker's side: the keychain, and the window to tell.
+struct Keeper {
+    keychain: Arc<dyn Keychain>,
+    failed: Sender<String>,
+    wake: Wake,
+}
+
+impl Keeper {
+    fn run(&self, job: Job) -> ControlFlow<()> {
+        match job {
+            Job::Forget(account, name) => {
+                if let Err(err) = self.keychain.delete(account) {
+                    // Sending fails only once the window has gone, and with it anyone to tell.
+                    if self.failed.send(format!("The password for “{name}” is still kept: {err}.")).is_ok() {
+                        self.wake.wake();
+                    }
+                }
+                ControlFlow::Continue(())
+            }
+            Job::Close(done) => {
+                done.send(()).ok();
+                ControlFlow::Break(())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

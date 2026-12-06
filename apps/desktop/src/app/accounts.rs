@@ -1,9 +1,10 @@
 //! The accounts, as the person changes them in Settings: named, put in order, removed. Removing
 //! one takes with it what the window held of it: its composers, the list and the reader on its
-//! mail, the changes to its mail kept to take back, and its place in the sidebar's arrangement.
+//! mail, the changes to its mail kept to take back, its place in the sidebar's arrangement, and
+//! its password.
 
 use ore_core::selection::Event;
-use ore_core::{AccountEdit, AccountId, Scope};
+use ore_core::{AccountEdit, AccountId, Scope, StoreError};
 use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
 
@@ -36,9 +37,13 @@ impl App {
             .collect();
         let fallback = self.selection.fallback(&staying);
         composer::forget_account(self, id);
+        let Some(account) = self.store.account(id).cloned() else {
+            return self.report(StoreError::UnknownAccount(id));
+        };
         if let Err(err) = self.store.remove_account(id) {
             return self.report(err);
         }
+        self.keys.forget(&account);
         let store = &self.store;
         let forgotten = self.history.forget(|change| match change {
             Change::Mail(undo) => undo.messages().all(|message| store.message(message).is_none()),

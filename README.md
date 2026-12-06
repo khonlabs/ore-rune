@@ -40,6 +40,7 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 | `features/settings` | `ore-feature-settings` | Settings: the choices for the whole app, and every key |
 | `crates/ore-core` | `ore-core` | Headless domain: mailboxes, messages, intents, store |
 | `crates/ore-imap` | `ore-imap` | IMAP: a client for mail servers, over any connection |
+| `crates/ore-keychain` | `ore-keychain` | Account passwords, kept in the system's credential store |
 | `crates/ore-mime` | `ore-mime` | Mail format: parsing, building, HTML and text to documents |
 | `crates/ore-net` | `ore-net` | Requests to the web, HTTPS only and bounded in time and size; private connections to mail servers |
 | `crates/ore-smtp` | `ore-smtp` | SMTP: handing mail to a server to deliver, over any connection |
@@ -54,6 +55,11 @@ moves it into `Backups` beside it, never deleting it.
 Your preferences, such as how the sidebar is arranged, how large you read messages and what you chose in Settings,
 are kept in `prefs.json` in Ore's config folder: the data folder on macOS and Windows, `~/.config/com.khonlabs.ore`
 elsewhere. A snapshot, a test or `--demo` keeps its own in memory.
+
+Your accounts' passwords are never in Ore's files: they are kept in your system's credential store, under
+`com.khonlabs.ore.accounts`: the login keychain on macOS, Credential Manager on Windows, and the Secret Service
+(GNOME Keyring, KWallet) elsewhere, which has to be running for Ore to keep one. Removing an account in Settings
+removes its password too.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
 

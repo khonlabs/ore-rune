@@ -28,6 +28,7 @@ ore-feature-outbox.workspace = true
 ore-feature-reader.workspace = true
 ore-feature-settings.workspace = true
 ore-feature-sidebar.workspace = true
+ore-keychain.workspace = true
 ore-mime.workspace = true
 ore-net.workspace = true
 ore-store.workspace = true

@@ -130,7 +130,9 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - [x] server ของ account (`Provider::Icloud(Servers)` / `Imap(Servers)`: host, port, TLS หรือ STARTTLS, username ต่อ
     server; preset iCloud) บน disk (V9)
   - [ ] session IMAP + transport SMTP (`ore-sync`), IDLE
-- [ ] OAuth 2.0 PKCE + credential store ของ OS
+- [x] รหัสผ่านของ account ในที่เก็บของระบบ (`ore-keychain`: keychain ของ macOS, Credential Manager, Secret Service;
+  อ่านกลับหลังเขียน, ลืมเมื่อลบ account บน worker, demo/scene ใช้ใน memory)
+- [ ] OAuth 2.0 PKCE
 - [ ] Gmail REST (history sync, labels, send-as aliases)
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)
 - [ ] Server search, Load Older (backfill), avatars, hints (IDLE/push)

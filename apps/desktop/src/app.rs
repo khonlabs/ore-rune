@@ -7,10 +7,12 @@ pub(crate) mod fake_web;
 mod files;
 mod history;
 mod icon;
+mod keys;
 mod mail;
 mod mail_app;
 mod notices;
 mod outbox;
+mod outside;
 mod prefs;
 mod scenes;
 mod sync;
@@ -36,7 +38,6 @@ use ore_net::{Fetch, Web};
 use ore_ui::prose::TextScale;
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
-use rune::prefs::Prefs;
 use rune::{FileDialogOptions, OpenPathError, OpenUrlError, Tx, WakeKey, Waker};
 use rune_kit::shell::PaneState;
 
@@ -48,6 +49,7 @@ use files::{FileRef, Files};
 use history::Change;
 pub(crate) use history::{ChangeId, History};
 use icon::Icon;
+use keys::Keys;
 use mail::MailEffect;
 pub(crate) use mail::{Mail, MailEvent, Unopened};
 #[cfg(target_os = "macos")]
@@ -55,9 +57,10 @@ pub(crate) use mail_app::LaunchServices;
 use mail_app::{DefaultMailApp, DemoLinks};
 pub(crate) use notices::{Notice, Notices};
 use outbox::Mailer;
+pub(crate) use outside::Outside;
 use prefs::{Preference, Preferences};
 pub(crate) use scenes::SCENES;
-use sync::{Servers, Syncs};
+use sync::Syncs;
 use wake::Wake;
 
 use crate::shell::{self, MenuBar};
@@ -103,6 +106,8 @@ pub struct App {
     mailer: Mailer,
     /// What keeps each account up to date with its server.
     syncs: Syncs,
+    /// What forgets the passwords of the accounts removed.
+    keys: Keys,
     /// Settings' panel: whether it is open, and on which page.
     pub(crate) settings: Settings,
     /// What the person chose in Settings.
@@ -150,33 +155,23 @@ impl App {
             app.add_demo_account();
             return app;
         }
-        let prefs = Prefs::open(APP_ID);
+        let outside = Outside::own(web, folders);
         match dirs {
-            Some(dirs) => Self::on_file(dirs.data().join(MAIL_FILE), prefs, web, folders),
+            Some(dirs) => Self::on_file(dirs.data().join(MAIL_FILE), outside),
             None => Self::start(
                 Source::Memory,
                 MailStore::new(),
                 Mail::Failed("Ore found no folder of yours to keep mail in.".to_owned()),
-                prefs,
-                Box::<sync::Providers>::default(),
-                web,
-                folders,
+                outside,
             ),
         }
     }
 
-    /// Ore on the demo accounts, kept in memory with its preferences, its pictures on the web
-    /// fetched through `web`, and the files the person opens and saves written into `folders`.
+    /// Ore on the demo accounts, kept in memory with its preferences and passwords, its pictures
+    /// on the web fetched through `web`, and the files the person opens and saves written into
+    /// `folders`.
     pub(crate) fn demo(web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
-        Self::start(
-            Source::Memory,
-            fixture::demo(),
-            Mail::Open,
-            Prefs::memory(),
-            Box::<sync::Providers>::default(),
-            web,
-            folders,
-        )
+        Self::start(Source::Memory, fixture::demo(), Mail::Open, Outside::memory(web, folders))
     }
 
     /// Adds the demo account beside the fixture's, its mailboxes and mail on its server in memory.
@@ -186,30 +181,14 @@ impl App {
         }
     }
 
-    /// Ore on the mail in the file at `path`, made if there is none, and on `prefs`; the mail opens
-    /// on the disk thread.
-    pub(crate) fn on_file(path: PathBuf, prefs: Prefs, web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
-        let opening = Mail::Opening(Vec::new());
-        Self::start(
-            Source::File(path),
-            MailStore::new(),
-            opening,
-            prefs,
-            Box::<sync::Providers>::default(),
-            web,
-            folders,
-        )
+    /// Ore on the mail in the file at `path`, made if there is none, and on what is `outside`;
+    /// the mail opens on the disk thread.
+    pub(crate) fn on_file(path: PathBuf, outside: Outside) -> Self {
+        Self::start(Source::File(path), MailStore::new(), Mail::Opening(Vec::new()), outside)
     }
 
-    fn start(
-        source: Source,
-        store: MailStore,
-        mail: Mail,
-        prefs: Prefs,
-        servers: Box<dyn Servers>,
-        web: Arc<dyn Fetch>,
-        folders: Option<Folders>,
-    ) -> Self {
+    fn start(source: Source, store: MailStore, mail: Mail, outside: Outside) -> Self {
+        let Outside { prefs, servers, keychain, web, folders } = outside;
         let wake = Wake::default();
         let (preferences, kept) = Preferences::start(prefs, wake.clone());
         let mut disk = Disk::start(source, wake.clone());
@@ -227,6 +206,7 @@ impl App {
             attaching: Attaching::new(wake.clone()),
             mailer: Mailer::new(wake.clone()),
             syncs: Syncs::new(servers, wake.clone()),
+            keys: Keys::start(keychain, wake.clone()),
             settings: Settings::default(),
             choices: kept.choices,
             text_scale: kept.text_scale,
@@ -279,6 +259,9 @@ impl App {
         if let Some(why) = self.preferences.failure() {
             self.tell(why);
         }
+        while let Some(why) = self.keys.failure() {
+            self.tell(why);
+        }
         self.follow_unread();
         let linked = self.follow_mail_app();
         let menus = shell::menu_bar(self);
@@ -318,6 +301,7 @@ impl App {
         composer::leave_all(self);
         self.disk.close(self.store.take_changes());
         self.preferences.close();
+        self.keys.close();
     }
 
     /// Keeps how the person arranged the sidebar for the next launch.

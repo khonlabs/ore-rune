@@ -23,7 +23,7 @@ fi
 
 # 2. Layers point down: crates/ never depend on features/ or apps/; features/ never on apps/, on
 #    each other, or on the crates that read, fetch, send, store and sync mail (ore-imap,
-#    ore-mime, ore-net, ore-smtp, ore-store, ore-sync), which are the app's to use: a feature
+#    ore-keychain, ore-mime, ore-net, ore-smtp, ore-store, ore-sync), which are the app's to use: a feature
 #    sees mail through ore-core alone.
 for manifest in crates/*/Cargo.toml; do
     if grep -nE '^ore-(feature-|desktop)' "$manifest" >/dev/null; then
@@ -34,8 +34,8 @@ for manifest in features/*/Cargo.toml; do
     if grep -nE '^ore-(feature-|desktop)' "$manifest" >/dev/null; then
         fail "$manifest: a feature may not depend on another feature or on apps/"
     fi
-    if grep -nE '^ore-(imap|mime|net|smtp|store|sync)\b' "$manifest" >/dev/null; then
-        fail "$manifest: a feature may not depend on ore-imap, ore-mime, ore-net, ore-smtp, ore-store or ore-sync; the app does their work"
+    if grep -nE '^ore-(imap|keychain|mime|net|smtp|store|sync)\b' "$manifest" >/dev/null; then
+        fail "$manifest: a feature may not depend on ore-imap, ore-keychain, ore-mime, ore-net, ore-smtp, ore-store or ore-sync; the app does their work"
     fi
 done
 
