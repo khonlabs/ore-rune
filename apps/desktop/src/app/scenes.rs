@@ -226,7 +226,8 @@ pub(crate) const SCENES: &[Scene] = &[
         }
     }),
     // The calendar on this week, the demo account's calendars read; today alone; this month, and
-    // with today's events listed beside it; this year, and with today listed beside it.
+    // with today's events listed beside it; this year, and with today listed beside it; the four
+    // weeks from today as a list.
     ("calendar-week", |s: &mut App| scene_calendar(s, CalendarView::Week)),
     ("calendar-day", |s: &mut App| scene_calendar(s, CalendarView::Day)),
     ("calendar-month", |s: &mut App| scene_calendar(s, CalendarView::Month)),
@@ -241,6 +242,7 @@ pub(crate) const SCENES: &[Scene] = &[
         let browsing = s.calendar.half.browsing_mut();
         browsing.list_day(browsing.today());
     }),
+    ("calendar-schedule", |s: &mut App| scene_calendar(s, CalendarView::Schedule)),
     // The demo account kept in step with its server, its welcome downloaded on opening.
     ("demo-account", |s: &mut App| {
         scene_demo_account(s, None, Here::All);

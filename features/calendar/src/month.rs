@@ -121,12 +121,12 @@ fn week_row<H: CalendarHost>(host: &H, drawn: &Drawn, week: &[Date], shape: Week
         let continues = Continues { before: bar.continues_before, after: bar.continues_after };
         let chip = chips::bar::<H>(occurrence, &look(occurrence), continues, half.zone(), scheme);
         let columns = [bar.first, bar.last + 1 - bar.first, week.len()];
-        area = area.child(across(event_key(&bar.id, week[bar.first]), columns, top(bar.row), chip));
+        area = area.child(across(when::event_key_on(&bar.id, week[bar.first]), columns, top(bar.row), chip));
     }
     for line in &layout.chips {
         let Some(occurrence) = by_id.get(&line.id) else { continue };
         let chip = chips::line::<H>(occurrence, &look(occurrence), half.zone(), scheme);
-        let key = event_key(&line.id, week[line.column]);
+        let key = when::event_key_on(&line.id, week[line.column]);
         area = area.child(across(key, [line.column, 1, week.len()], top(line.row), chip));
     }
     for (&column, &hidden) in &layout.hidden {
@@ -226,12 +226,6 @@ fn more<H: CalendarHost>(hidden: usize, day: Date, scheme: &Scheme) -> El {
     k.interactive(count)
         .radius(k.radius.sm)
         .on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().list_day(day))
-}
-
-/// The key of event `id` as the month draws it from `day`: a bar across weeks is drawn once in
-/// each.
-pub(crate) fn event_key(id: &EventId, day: Date) -> String {
-    format!("{}-on-{day}", when::event_key(id))
 }
 
 #[cfg(test)]

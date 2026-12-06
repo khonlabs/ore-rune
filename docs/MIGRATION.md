@@ -284,6 +284,10 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - instance ที่งด (standup ศุกร์ที่ offsite) นอกจากที่เลื่อน, คนเดียวกับเมลตัวอย่าง, วันหยุดวันที่ตายตัวของไทยครบ (สงกรานต์สามวัน)
   - out of office ตรงกับข้อความ ("Away until Thursday" = อังคาร–พุธ), วันเกิดไม่ถูกตัดเป็นวันที่ 28 (ของเดิม `min(day + 2, 28)`),
     ประชุมประจำอยู่เฉพาะวันธรรมดา
-- [ ] Views: day, week, month, year, schedule, mini month, search
+- [x] Views: day, week, month, year, schedule, mini month — ต่างจากเดิม:
+  - event ของวันหนึ่งเป็น panel ข้าง Month/Year แทน popover: ไม่บังวันที่ดูอยู่ และกด event แล้วเปิดวันนั้นโดยเลือก event ไว้
+  - Year แรเงาด้วยหมึก (ของเดิมใช้ accent ซึ่งเป็นสีเดียวกับวันนี้) และเลือกจำนวนเดือนต่อแถวตามขนาดหน้า
+  - Schedule ก้าวทีละ 28 วันจากวันที่ไป หน้าต่อกันพอดี (ของเดิมหนึ่งเดือนปฏิทิน) และแถวกว้างไม่เกินระยะอ่าน
+- [ ] Search ของปฏิทิน
 - [ ] Event editor, details, RSVP, find a time, alerts, undo
 - [ ] Invitation card ในเมล

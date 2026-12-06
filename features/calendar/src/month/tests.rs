@@ -40,17 +40,20 @@ fn the_month_lays_out_its_whole_weeks_under_the_days_of_the_week() {
 #[test]
 fn events_over_days_run_as_bars_and_the_rest_as_lines_on_the_day_they_start() {
     let rt = window(host(Kind::Month));
-    let offsite = element(&rt, &event_key(&event(TEAM, "Offsite"), date(2026, 12, 10))).rect;
+    let offsite = element(&rt, &when::event_key_on(&event(TEAM, "Offsite"), date(2026, 12, 10))).rect;
     let (thursday, friday) = (element(&rt, "day-2026-12-10").rect, element(&rt, "day-2026-12-11").rect);
     assert!(offsite[0] <= thursday[0] && offsite[0] + offsite[2] > friday[0], "across Thursday and Friday");
 
-    let standup = element(&rt, &event_key(&event(OWN, "Standup"), date(2026, 12, 8))).rect;
+    let standup = element(&rt, &when::event_key_on(&event(OWN, "Standup"), date(2026, 12, 8))).rect;
     let tuesday = element(&rt, "day-2026-12-08").rect;
     assert!(standup[0] >= tuesday[0] - 8.0 && standup[0] < tuesday[0] + tuesday[2], "in Tuesday's column");
     assert!(standup[1] > tuesday[1] + tuesday[3], "under the day's number");
 
-    assert!(shown(&rt, &event_key(&event(OWN, "Late call"), date(2026, 12, 11))));
-    assert!(!shown(&rt, &event_key(&event(OWN, "Late call"), date(2026, 12, 12))), "only on the day it starts");
+    assert!(shown(&rt, &when::event_key_on(&event(OWN, "Late call"), date(2026, 12, 11))));
+    assert!(
+        !shown(&rt, &when::event_key_on(&event(OWN, "Late call"), date(2026, 12, 12))),
+        "only on the day it starts"
+    );
 }
 
 #[test]
@@ -58,7 +61,8 @@ fn a_crowded_day_shows_what_fits_and_folds_the_rest_into_a_count() {
     let mut rt = window(crowded(9));
     let rows = rows_fitting(element(&rt, "week-2026-12-14").rect[3]);
     assert!(rows >= 3, "a week of an 800-point window has room for a few events: {rows}");
-    let lines = (0..9).filter(|n| shown(&rt, &event_key(&event(TEAM, &format!("Meeting {n}")), date(2026, 12, 17))));
+    let lines =
+        (0..9).filter(|n| shown(&rt, &when::event_key_on(&event(TEAM, &format!("Meeting {n}")), date(2026, 12, 17))));
     assert_eq!(lines.count(), rows - 1, "the last row says how many more there are");
     let hidden = 9 - (rows - 1);
     assert!(shows(&rt, &format!("{hidden} more")), "{:?}", texts(&rt));
@@ -85,7 +89,7 @@ fn a_press_on_a_days_number_shows_the_day_alone() {
 fn a_press_on_an_event_picks_it_and_one_on_the_rest_of_the_day_lets_it_go() {
     let mut rt = window(host(Kind::Month));
     let standup = event(OWN, "Standup");
-    click(&mut rt, &event_key(&standup, date(2026, 12, 8)));
+    click(&mut rt, &when::event_key_on(&standup, date(2026, 12, 8)));
     assert_eq!(rt.state.half.browsing().picked(), Some(&standup));
     let week = element(&rt, "week-2026-12-21").rect;
     rt.pointer_down(week[0] + 40.0, week[1] + week[3] - 8.0);

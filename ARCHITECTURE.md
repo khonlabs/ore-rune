@@ -93,7 +93,8 @@ ore-rune/
 │   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
 │   │                       วันของหน้า, ก้าว, ช่วงที่อ่าน = หน้า ±1, ชื่อหัว), `Browsing` (view, วันที่ไป, event ที่เลือก, วันที่
 │   │                       list ข้าง ๆ, คำค้น), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
-│   │                       วันหยุดสุดสัปดาห์, เลขสัปดาห์, ชั่วโมงทำงาน, zone ที่สอง, คำเชิญที่ปฏิเสธ, ความสูงของชั่วโมง)
+│   │                       วันหยุดสุดสัปดาห์, เลขสัปดาห์, ชั่วโมงทำงาน, zone ที่สอง, คำเชิญที่ปฏิเสธ, ความสูงของชั่วโมง),
+│   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน) — ดูหัวข้อปฏิทินในหน้าต่าง
 │   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Gmail / Other Mail Server), Password
 │   │                       Required และ Sign In Required (state machine `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน
 │   │                       browser), หน้า welcome ก่อนมี account, ปุ่ม Add Account
@@ -1580,6 +1581,32 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     เปลี่ยนเป็น sync token (`forget_tokens`), instance ที่ series สร้าง (`<series>_<start>`), patch แบบ merge + etag, move,
     `page_by`, `fail_next(method, …)`, `lose_next_answer`
 
+## ปฏิทินในหน้าต่าง (`ore-feature-calendar`)
+
+- **หน้าและการเดิน** — `Page` คือวันที่ view หนึ่งวาด (Day, Week ตาม `Weeks`, Month = สัปดาห์เต็มของเดือน, Year, Schedule = 28 วัน
+  จากวันที่ไป ก้าวทีละ 28 วันจึงต่อกันพอดีไม่ว่าเดือนยาวเท่าไร); `Browsing` ถือ view, วันที่ไป, event ที่เลือก และ `Aside`
+  (วันที่ list ข้างหน้า) — เปลี่ยนหน้าแล้ว aside ปิด
+- **จัด event ครั้งเดียวต่อ frame** — `Drawn::new` แยก event ของหน้าเป็นแถบหลายวัน (`spanning`: ทั้งวัน หรือยาวตั้งแต่หนึ่งวัน),
+  event มีเวลาของแต่ละวัน (`timed`: ข้ามเที่ยงคืนอยู่ทั้งสองวัน), ที่ทำงานของแต่ละวัน (`places`: Day/Week เขียนใต้วันที่ ไม่วาดเป็น
+  event) และนาทีที่ไม่ว่างต่อวัน (`busy`); `of_day` คือ event ของวันหนึ่งตามลำดับที่ list: ทั้งวันก่อน แล้วตามเวลาเริ่ม ยาวก่อนสั้น
+- **Day/Week** (`time_grid`) — คอลัมน์ต่อวัน, แถบทั้งวันด้านบน, ไม้บรรทัด 24 ชั่วโมงที่เลื่อนได้ (เปิดที่ต้นชั่วโมงทำงาน หรือก่อน
+  ตอนนี้หนึ่งชั่วโมงในวันนี้) วาง event ซ้อนกันตาม layout ของ `ore-calendar` และเส้นเวลาตอนนี้
+- **Month** (`month`) — สัปดาห์เต็มของเดือนแบ่งความสูงเท่ากัน ความสูงของสัปดาห์แรก (`Seen::week_height`) บอกว่ามีที่กี่แถว
+  (`place_month_row`): event หลายวันเป็นแถบข้ามวัน วันเดียวเป็นเส้นในวัน แถวสุดท้ายของวันที่ล้นเป็น "N more"; กดวันหรือ
+  "N more" list วันนั้นข้างเดือน กดสองทีเปิดวันใน Day
+- **Year** (`year`) — 12 เดือนเต็มหน้า จำนวนเดือนต่อแถวเลือกจากขนาดหน้า (`Seen::year_size`) ให้วันใหญ่ที่สุด (มี aside ก็เหลือ
+  สามต่อแถว); แต่ละวันแรเงาด้วยหมึก (`text_base` โปร่ง) ตามนาทีที่ไม่ว่าง 5 ขั้นพร้อม legend — ไม่ใช่ signal ซึ่งเป็นของวันนี้;
+  กดวัน list วันนั้น กดสองทีเปิด Day กดชื่อเดือนเปิด Month
+- **Schedule** (`schedule`) — วันของหน้าที่มี event เรียงกัน หัววันค้างบนสุด (`sticky_top`) จนหัววันถัดไปดันออก; event หลายวัน
+  อยู่ใต้ทุกวันของมัน เวลาบอกว่าเริ่มหรือจบในวันนั้น ("From 23:00" / "Until 01:00"); หน้าไม่มี event บอก "Nothing Scheduled";
+  scroller มี key ตามวันแรกของหน้า หน้าใหม่จึงเริ่มบนสุด; แถวกว้างไม่เกิน `MEASURE` เวลา ชื่อ และคำตอบจึงไม่ห่างกันบนจอกว้าง
+- **list ข้างหน้า** (`aside`) — event ของวันหนึ่งเต็ม ๆ ข้าง Month/Year (panel ไม่ใช่ popover จึงไม่บังวันที่ดูอยู่): หัวเปิดวันใน
+  Day, กด event เปิดวันนั้นใน Day โดยเลือก event ไว้ (`Browsing::reveal`), ปุ่ม × ปิด
+- **แถว event** (`listing::event`) — ที่เดียวที่ Schedule กับ aside ใช้: เวลาในวันนั้น (`when::on_day`), จุดสี (วงเมื่อยังไม่ตอบ),
+  ชื่อ, ที่, เครื่องหมาย video call, คำตอบ; event ที่จบแล้วจางลง
+- **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน)
+  ใช้ `when::event_key_on(id, day)`
+
 ## Feature pattern
 
 feature ทุกตัวหน้าตาเดียวกัน:
@@ -1665,8 +1692,9 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 
 - **8pt grid** — ระยะทุกค่ามาจาก `ore_ui::space` (`XS`=4 half-step, `SM`=8, `MD`=16, `LG`=24, `XL`=32); test ตรวจว่าทุก token อยู่บน grid
 - **สี (ink + signal)** — `Theme::ore()` สร้าง `Kit` จาก `PaletteSeed` ครั้งเดียวตอน launch (light: page #FFFFFF, ink #161616 · dark: page #161616, ink #F2F2F2)
-  - **signal** vermilion (#D2460F / #E85A28) ใช้เฉพาะ unread dot, flag และ "ตอนนี้" ของปฏิทิน (เส้นเวลาปัจจุบัน
-    และวงกลมของวันนี้ในหัววันและ mini month)
+  - **signal** vermilion (#D2460F / #E85A28) ใช้เฉพาะ unread dot, flag และ "ตอนนี้" ของปฏิทิน (เส้นเวลาปัจจุบัน,
+    วงกลมของวันนี้ในหัววัน mini month และ Year, ชื่อเดือนนี้ใน Year) — accent ของ kit มาจาก signal จึงไม่ใช้ `bg_accent`/
+    `text_accent` แทนสีอื่นในปฏิทิน
 - **ตัวอักษร** — ใช้ `k.ty.*` ของ rune-kit (`ui`, `ui_medium`, `small`, `body`, `body_medium`)
 - **prose** — `ore_ui::prose` สำหรับเนื้อหาที่อ่านยาว (เนื้อหาเมล): ระยะระหว่าง block/รายการ, หัวข้อ 3 ระดับ, pre;
   ทุก style รับ `TextScale` — ขั้นคงที่ 80, 90, 100, 110, 125, 150, 175, 200 % (`bigger`/`smaller` เป็น `None` ที่ปลาย)

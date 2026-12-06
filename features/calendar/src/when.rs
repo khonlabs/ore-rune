@@ -86,5 +86,11 @@ pub(crate) fn event_key(id: &EventId) -> String {
     }
 }
 
+/// The key of event `id` as a view draws it from `day`, for the views that draw an event more
+/// than once: the month in each week it reaches, the schedule under each of its days.
+pub(crate) fn event_key_on(id: &EventId, day: Date) -> String {
+    format!("{}-on-{day}", event_key(id))
+}
+
 #[cfg(test)]
 mod tests;

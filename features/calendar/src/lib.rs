@@ -15,6 +15,7 @@ mod listing;
 mod look;
 mod month;
 mod page;
+mod schedule;
 mod settings;
 pub mod sidebar;
 mod time_grid;
@@ -194,7 +195,7 @@ pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
         Kind::Day | Kind::Week => time_grid::view(host, &drawn, scheme),
         Kind::Month => month::view(host, &drawn, scheme),
         Kind::Year => year::view(host, &drawn.busy, scheme),
-        Kind::Schedule => time_grid::view(host, &drawn, scheme),
+        Kind::Schedule => schedule::view(host, &drawn, scheme),
     };
     match aside::view(host, &drawn, scheme) {
         Some(aside) => row().w_full().h_full().child(col().grow(1.0).min_w(0.0).h_full().child(page)).child(aside),
