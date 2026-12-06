@@ -2716,6 +2716,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ore-smtp"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ore-net",
+]
+
+[[package]]
 name = "ore-store"
 version = "0.1.0"
 dependencies = [

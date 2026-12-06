@@ -89,6 +89,8 @@ ore-rune/
 │   │                       HTML → text, builder, mailto: — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น, จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls);
 │   │                       `stream`: connection ไป mail server (TCP, TLS ตั้งแต่ byte แรกหรือหลัง STARTTLS)
+│   ├── ore-smtp/           SMTP client บน connection ใดก็ได้: อ่าน reply, EHLO, STARTTLS, sign in (AUTH PLAIN/LOGIN),
+│   │                       ส่งทีละข้อความ (MAIL/RCPT/DATA)
 │   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body /
 │   │                       write_file / search_bodies / search_text
 │   ├── ore-sync/           sync กับ server และส่งเมล: `Session` (สิ่งที่ขอ server ทุกชนิด), `Transport` (สิ่งที่ส่งเมล),
@@ -108,13 +110,13 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       ├─▶ crates/ore-mime ──────────▲
       ├─▶ crates/ore-store ─────────┤ ──▶ rusqlite (SQLite bundled)
       ├─▶ crates/ore-sync ──────────┘
-      ├─▶ crates/ore-imap ──▶ crates/ore-net
+      ├─▶ crates/ore-imap, ore-smtp ──▶ crates/ore-net
       └─▶ crates/ore-net ──▶ ureq, rustls (platform verifier)
 ```
 
 `ore-ui` ไม่รู้จัก `ore-core` (ไม่รู้เรื่องเมล): feature แปลงค่า domain เป็น string/flag ให้ widget เอง
 
-feature ไม่ depend `ore-imap`, `ore-mime`, `ore-net`, `ore-store` หรือ `ore-sync` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
+feature ไม่ depend `ore-imap`, `ore-mime`, `ore-net`, `ore-smtp`, `ore-store` หรือ `ore-sync` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
 `Attachment`, `Document`) เป็น type ของ `ore-core` ส่วน `ore-mime` แปลง bytes ↔ type เหล่านั้นให้ชั้นที่คุยกับ disk
 และ network, และ app เป็นคนอ่าน `Body` เป็น `Document` ให้ reader
 
@@ -382,7 +384,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   (`enter_delay` — pass เร็ว ๆ ทุก 5 นาทีจึงไม่กระพริบ); หยุดพักเพราะออฟไลน์ = เมฆขีดฆ่า, เพราะ server ให้รอ = นาฬิกา (จาง ๆ);
   sign in ไม่ผ่าน / ไม่มี credential = กุญแจ, ล้ม = เครื่องหมายเตือน (สี `warning`); เหตุผลและเวลาที่ลองใหม่อยู่ใน tooltip และ label
 
-## คุยกับ mail server (`ore_net::stream`, `ore-imap`)
+## คุยกับ mail server (`ore_net::stream`, `ore-imap`, `ore-smtp`)
 
 ทุกอย่างในชั้นนี้ block และรันบน worker ของ account เท่านั้น; ไม่รู้เรื่องเมลของ Ore — session ใน `ore-sync` เป็นคนแปล
 
@@ -390,7 +392,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `Plain` (ก่อน STARTTLS) → `secure()` จับมือ TLS ทันที, `connect_secure` (TLS ตั้งแต่ byte แรก); TLS เป็น rustls (aws-lc-rs,
   TLS 1.2+) ตรวจ cert แบบเดียวกับ browser ของ OS (platform verifier); ไม่มี connection ที่ไม่เข้ารหัสไปถึงการ sign in
   เพราะ `Private` (marker trait) มีแค่ `Secure`; `ConnectError`: Unreachable (ไปไม่ถึง/หลุด) | Untrusted (ทำให้เป็นส่วนตัวไม่ได้:
-  cert ผิด, server ไม่พูด TLS) — คนละเรื่องกันสำหรับผู้ใช้
+  cert ผิด, server ไม่พูด TLS) — คนละเรื่องกันสำหรับผู้ใช้; `Wait` ให้ protocol รอนานกว่า 60 s โดยตั้งใจ (IDLE, คำตอบของ
+  SMTP หลังข้อความทั้งฉบับ), `broke` คือประโยคที่บอกว่า connection หลุดหรือเงียบเพราะอะไร
 - **`ore-imap`** — `Client<S: Read + Write>` ส่งทีละ command ด้วย tag ของมัน แล้วอ่านจนได้ผล เก็บ untagged data ที่มาระหว่างทาง;
   test ใช้ connection ที่ server พูดตาม script (`testing::Wire`) ไม่ออกเน็ต
   - **อ่าน** (`reader`) — ทีละ response ทั้งก้อน: บรรทัด + literal ทุกตัวที่บรรทัดประกาศ (`{n}`) ก่อน parse จึงไม่มีวันรอ
@@ -408,6 +411,17 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     `uid_fetch` เก็บเฉพาะ UID ที่ขอ (ข่าวของเมลอื่นที่มาระหว่างทางข้ามไป) และรวม FETCH หลายก้อนของเมลเดียว;
     `uid_move` = MOVE หรือ COPY → `\Deleted` → UID EXPUNGE (ไม่มี UIDPLUS → EXPUNGE ทั้ง mailbox อย่าง client อื่น)
   - **`Error`** — Closed (หลุด/เงียบนาน/BYE พร้อมเหตุผล) | Refused (NO) | Rejected (BAD) | Unsupported | Garbled | TooLarge
+- **`ore-smtp`** — `Client<S>` ส่งทีละ command รอ reply (`250-…` จนถึง `250 …`, บรรทัดไม่เกิน 4 KiB, ไม่เกิน 256 บรรทัด);
+  EHLO ด้วย `[127.0.0.1]` (ไม่ใช่ `localhost` ที่บาง server นับเป็น spam); STARTTLS แบบเดียวกับ IMAP (ต้องมี, ไม่มี byte ค้าง,
+  EHLO ใหม่หลัง TLS); `sign_in` เฉพาะ `S: Private` (AUTH PLAIN ไม่งั้น AUTH LOGIN)
+  - **`send(from, recipients, message)`** — สิ่งที่รู้ว่าจะไม่ผ่านตรวจก่อนพูดอะไร: ไม่มีผู้รับ, address ที่จะทำให้ command ขาด
+    (ช่องว่าง, control, `<` `>`), address นอก ASCII บน server ที่ไม่มี SMTPUTF8, ใหญ่กว่า SIZE ของ server (`TooLarge`);
+    ผู้รับคนหนึ่งถูกปฏิเสธ = ไม่ส่งถึงใครเลย (`RecipientRefused` บอกว่าใคร) แล้ว RSET ให้ connection พร้อมข้อความถัดไป;
+    dot-stuffing + CRLF ทุกบรรทัด, SIZE นับตาม RFC 1870 (ไม่นับจุดที่เติม)
+  - **คำตอบหลังข้อความทั้งฉบับ** — รอได้ 10 นาที (`Wait`); ไม่มาหรืออ่านไม่ออก = `Uncertain` (server อาจรับไปแล้ว: outbox
+    ไม่ส่งซ้ำเอง); connection หลุดระหว่างส่งข้อความ = `Closed` (ข้อความไม่จบ server ทิ้ง ส่งใหม่ได้ปลอดภัย)
+  - **`Error`** — Closed | Refused(`Reply`: code บอกว่ารอแล้วอาจได้ `is_transient`, credential ไม่ผ่าน `refuses_sign_in`) |
+    RecipientRefused | Unsupported | Unsendable | TooLarge | Garbled | Uncertain
 
 ## เมลบน disk (`ore-store`, `app/disk`)
 
@@ -856,7 +870,7 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 
 1. Rune pin แค่ใน root `Cargo.toml`, rev เดียวกันทุกบรรทัด (รวม `[patch.crates-io]`)
 2. `crates/` ห้าม depend `features/` หรือ `apps/`; feature ห้าม depend feature อื่น, `apps/`, `ore-imap`, `ore-mime`,
-   `ore-net`, `ore-store` หรือ `ore-sync`
+   `ore-net`, `ore-smtp`, `ore-store` หรือ `ore-sync`
 3. feature crate ชื่อ `ore-feature-<folder>`
 4. ทุก crate ของ Ore มี `#![forbid(unsafe_code)]` (FFI ในอนาคตแยกเป็น leaf module ที่ allow เฉพาะจุด)
 5. ไฟล์ `.rs` ไม่เกิน 800 บรรทัด (test อยู่ใน `tests.rs` ข้าง ๆ)

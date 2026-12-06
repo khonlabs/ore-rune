@@ -4,6 +4,7 @@ members = [
     "apps/desktop",
     "crates/ore-core",
     "crates/ore-imap",
+    "crates/ore-smtp",
     "crates/ore-mime",
     "crates/ore-net",
     "crates/ore-store",
@@ -28,6 +29,7 @@ publish = false
 # Internal crates. Layers flow downward only: apps -> features -> crates (see ARCHITECTURE.md).
 ore-core = { path = "crates/ore-core" }
 ore-imap = { path = "crates/ore-imap" }
+ore-smtp = { path = "crates/ore-smtp" }
 ore-mime = { path = "crates/ore-mime" }
 ore-net = { path = "crates/ore-net" }
 ore-store = { path = "crates/ore-store" }

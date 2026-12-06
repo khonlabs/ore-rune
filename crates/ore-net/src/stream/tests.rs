@@ -1,8 +1,9 @@
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::thread;
+use std::time::Duration;
 
-use super::{ConnectError, connect};
+use super::{ConnectError, Wait, broke, connect};
 
 /// A server on this computer that runs `serve` on the one connection it takes: its port.
 fn local(serve: impl FnOnce(std::net::TcpStream) + Send + 'static) -> u16 {
@@ -66,4 +67,24 @@ fn what_went_wrong_reads_as_a_sentence() {
     assert_eq!(untrusted.to_string(), "The connection to the server couldn’t be made private: unknown issuer");
     let unreachable = ConnectError::Unreachable("connection refused".to_owned());
     assert_eq!(unreachable.to_string(), "The server couldn’t be reached: connection refused");
+}
+
+#[test]
+fn a_connection_can_be_told_how_long_to_wait() {
+    // A server that says nothing, and listens until Ore goes.
+    let port = local(|mut stream| {
+        stream.read_to_end(&mut Vec::new()).unwrap_or_default();
+    });
+    let mut plain = connect("127.0.0.1", port).unwrap();
+    plain.wait_up_to(Some(Duration::from_millis(50))).unwrap();
+    let error = plain.read(&mut [0; 1]).unwrap_err();
+    assert_eq!(broke(&error), "The server took too long to answer.");
+}
+
+#[test]
+fn a_broken_connection_reads_as_a_sentence() {
+    let closed = io::Error::from(io::ErrorKind::UnexpectedEof);
+    assert_eq!(broke(&closed), "The server closed the connection mid-answer.");
+    let reset = io::Error::new(io::ErrorKind::ConnectionReset, "reset by peer");
+    assert_eq!(broke(&reset), "The connection to the server broke: reset by peer");
 }

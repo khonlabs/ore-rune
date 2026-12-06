@@ -1,0 +1,14 @@
+[package]
+name = "ore-smtp"
+description = "SMTP for Ore: message submission over a private connection, through any connection"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+ore-net.workspace = true
+
+[lints]
+workspace = true

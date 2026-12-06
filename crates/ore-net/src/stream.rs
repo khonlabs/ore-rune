@@ -5,8 +5,8 @@
 //! private connection is handed a password: the protocols ask for one by that trait.
 //!
 //! Each read and write gives up after [`TIMEOUT`] of silence, unless the protocol waits longer on
-//! purpose ([`Secure::wait_up_to`]); connecting gives up after [`CONNECT_TIMEOUT`] on each of the
-//! server's addresses.
+//! purpose ([`Wait`]); connecting gives up after [`CONNECT_TIMEOUT`] on each of the server's
+//! addresses.
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -27,6 +27,14 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// A connection that keeps what is said on it between Ore and its server: what may carry a
 /// password, or mail. [`Secure`] is one; tests stand in their own.
 pub trait Private: Read + Write {}
+
+/// A connection that can be told to wait longer for its server to answer.
+pub trait Wait {
+    /// Waits up to `limit` for each read from now on, as a server told to say when mail comes
+    /// (IMAP IDLE) stays quiet for long, or one handed a whole message (SMTP) checks it before it
+    /// answers; [`TIMEOUT`] again with `None`.
+    fn wait_up_to(&self, limit: Option<Duration>) -> io::Result<()>;
+}
 
 /// A TCP connection to a server, before TLS: what it greets on and offers STARTTLS on.
 #[derive(Debug)]
@@ -93,15 +101,28 @@ impl Plain {
     }
 }
 
-impl Secure {
-    /// Waits up to `limit` for each read from now on, as a server told to say when mail comes
-    /// (IMAP IDLE) stays quiet for long; [`TIMEOUT`] again with `None`.
-    pub fn wait_up_to(&self, limit: Option<Duration>) -> io::Result<()> {
+impl Private for Secure {}
+
+impl Wait for Plain {
+    fn wait_up_to(&self, limit: Option<Duration>) -> io::Result<()> {
+        self.tcp.set_read_timeout(Some(limit.unwrap_or(TIMEOUT)))
+    }
+}
+
+impl Wait for Secure {
+    fn wait_up_to(&self, limit: Option<Duration>) -> io::Result<()> {
         self.tls.sock.set_read_timeout(Some(limit.unwrap_or(TIMEOUT)))
     }
 }
 
-impl Private for Secure {}
+/// Why a connection that was made broke, or went quiet, in a sentence.
+pub fn broke(error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => "The server took too long to answer.".to_owned(),
+        io::ErrorKind::UnexpectedEof => "The server closed the connection mid-answer.".to_owned(),
+        _ => format!("The connection to the server broke: {error}"),
+    }
+}
 
 impl Read for Plain {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {

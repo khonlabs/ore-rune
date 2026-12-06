@@ -125,7 +125,9 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - [x] IMAP client (`ore-imap`): response ทั้งก้อนพร้อม literal, literal รอหรือไม่รอ (LITERAL+/-), STARTTLS ที่ลอกไม่ได้,
     sign in เฉพาะ connection ที่เข้ารหัส, LIST (SPECIAL-USE), SELECT (CONDSTORE), UID SEARCH/FETCH (CHANGEDSINCE)/STORE/MOVE/
     EXPUNGE, APPEND (APPENDUID)
-  - [ ] SMTP client, session IMAP + transport SMTP (`ore-sync`), IDLE, preset iCloud
+  - [x] SMTP client (`ore-smtp`): STARTTLS, AUTH PLAIN/LOGIN เฉพาะ connection ที่เข้ารหัส, ตรวจก่อนส่ง (address, SIZE,
+    SMTPUTF8), ผู้รับถูกปฏิเสธ = ไม่ส่งถึงใคร, รอคำตอบหลังข้อความ 10 นาที, ไม่มีคำตอบ = อาจส่งไปแล้ว
+  - [ ] session IMAP + transport SMTP (`ore-sync`), IDLE, preset iCloud
 - [ ] OAuth 2.0 PKCE + credential store ของ OS
 - [ ] Gmail REST (history sync, labels, send-as aliases)
 - [ ] Microsoft Graph (delta sync, batch, upload session; ข้อความใหญ่เกิน request เดียวแยกไฟล์แนบส่งทีละไฟล์)

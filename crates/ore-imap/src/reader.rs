@@ -56,13 +56,7 @@ fn announced_literal(line: &[u8]) -> Option<usize> {
 
 /// A connection that broke, or kept silent too long, as Ore's error.
 pub(crate) fn broken(error: io::Error) -> Error {
-    match error.kind() {
-        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
-            Error::Closed("The server took too long to answer.".to_owned())
-        }
-        io::ErrorKind::UnexpectedEof => Error::Closed("The server closed the connection mid-answer.".to_owned()),
-        _ => Error::Closed(format!("The connection to the server broke: {error}")),
-    }
+    Error::Closed(ore_net::stream::broke(&error))
 }
 
 #[cfg(test)]

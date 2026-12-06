@@ -42,6 +42,7 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 | `crates/ore-imap` | `ore-imap` | IMAP: a client for mail servers, over any connection |
 | `crates/ore-mime` | `ore-mime` | Mail format: parsing, building, HTML and text to documents |
 | `crates/ore-net` | `ore-net` | Requests to the web, HTTPS only and bounded in time and size; private connections to mail servers |
+| `crates/ore-smtp` | `ore-smtp` | SMTP: handing mail to a server to deliver, over any connection |
 | `crates/ore-store` | `ore-store` | Mail on disk: one SQLite database |
 | `crates/ore-ui` | `ore-ui` | Design system: theme, 8 pt grid, icons, formatting, keyboard shortcuts |
 
