@@ -43,6 +43,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         remote_content: RemoteContent::Load,
         undo_send: UNDO_SEND_CHOICES[4],
         unread_badge: false,
+        notify_new_mail: false,
         single_keys: false,
     };
     for choice in [
@@ -50,6 +51,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         Choice::RemoteContent(chosen.remote_content),
         Choice::UndoSend(chosen.undo_send),
         Choice::UnreadBadge(chosen.unread_badge),
+        Choice::NotifyNewMail(chosen.notify_new_mail),
         Choice::SingleKeys(chosen.single_keys),
     ] {
         preferences.keep(Preference::Choice(choice));
@@ -64,6 +66,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         r#""appearance": "dark""#,
         r#""sending.undo-send-seconds": 30"#,
         r#""app-icon.unread-count": false"#,
+        r#""notifications.new-mail": false"#,
         r#""shortcuts.single-keys": false"#,
     ];
     for kept in written {

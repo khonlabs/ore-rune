@@ -52,6 +52,7 @@ ore-feature-sidebar = { path = "features/sidebar" }
 # patch list with its `[patch.crates-io]`, replace the rev everywhere, run `cargo check`.
 rune = { git = "https://github.com/anomalyco/rune", rev = "29ae84f4eb1dff7ffb27ec4bc4f7e371614b82d2" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "29ae84f4eb1dff7ffb27ec4bc4f7e371614b82d2", default-features = false }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "29ae84f4eb1dff7ffb27ec4bc4f7e371614b82d2" }
 
 # Shared external crates.
 base64 = "0.22"

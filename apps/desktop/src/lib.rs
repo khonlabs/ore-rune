@@ -25,6 +25,11 @@ const SETTLE: Duration = Duration::from_secs(10);
 
 /// Opens Ore's main window and runs until it closes.
 pub fn run() {
+    // Ore's name on its notifications, which the system takes before any window opens. Snapshots
+    // and scripts leave the system alone.
+    if !rune::is_headless() {
+        app::register_notifications();
+    }
     // Start the GPU device and shaders while the event loop and window come up.
     rune::prewarm_gpu();
     // Content runs under the title bar; the traffic lights sit centred on the in-panel toolbar.

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 
 use ore_feature_settings::{Handler, MailApp, MailAppEffect, MailAppEvent, Page};
-use rune::{Tx, UrlSchemeError};
+use rune::UrlSchemeError;
 
 use super::App;
 use super::wake::Wake;
@@ -160,10 +160,10 @@ impl App {
         self.mail_app.as_mut().is_some_and(|mail_app| mail_app.poll(seen))
     }
 
-    /// The window came to the front, `focused`, or left it: back, the person may have picked
-    /// another app to open email links meanwhile.
-    pub(crate) fn focus(&mut self, focused: bool, _: &mut Tx) {
-        if let Some(mail_app) = self.mail_app.as_mut().filter(|_| focused) {
+    /// The window came back to the front: the person may have picked another app to open email
+    /// links meanwhile.
+    pub(super) fn returned_to_mail_app(&mut self) {
+        if let Some(mail_app) = self.mail_app.as_mut() {
             mail_app.step(MailAppEvent::Returned);
         }
     }

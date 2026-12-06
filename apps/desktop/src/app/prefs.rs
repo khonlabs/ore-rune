@@ -28,6 +28,7 @@ const LOAD_REMOTE_CONTENT: &str = "reading.load-remote-content";
 const TEXT_SCALE: &str = "reading.text-scale-percent";
 const UNDO_SEND_SECONDS: &str = "sending.undo-send-seconds";
 const UNREAD_BADGE: &str = "app-icon.unread-count";
+const NOTIFY_NEW_MAIL: &str = "notifications.new-mail";
 const SINGLE_KEYS: &str = "shortcuts.single-keys";
 
 /// A preference the person changed.
@@ -74,6 +75,7 @@ impl Kept {
                 remote_content: remote_content.unwrap_or(defaults.remote_content),
                 undo_send: undo_send.unwrap_or(defaults.undo_send),
                 unread_badge: prefs.get(UNREAD_BADGE).unwrap_or(defaults.unread_badge),
+                notify_new_mail: prefs.get(NOTIFY_NEW_MAIL).unwrap_or(defaults.notify_new_mail),
                 single_keys: prefs.get(SINGLE_KEYS).unwrap_or(defaults.single_keys),
             },
             text_scale: prefs.get(TEXT_SCALE).map(TextScale::nearest).unwrap_or_default(),
@@ -182,6 +184,7 @@ impl Writer {
             }
             Preference::Choice(Choice::UndoSend(hold)) => prefs.set(UNDO_SEND_SECONDS, &hold.as_secs()),
             Preference::Choice(Choice::UnreadBadge(on)) => prefs.set(UNREAD_BADGE, &on),
+            Preference::Choice(Choice::NotifyNewMail(on)) => prefs.set(NOTIFY_NEW_MAIL, &on),
             Preference::Choice(Choice::SingleKeys(on)) => prefs.set(SINGLE_KEYS, &on),
             Preference::TextScale(scale) => prefs.set(TEXT_SCALE, &scale.percent()),
         }

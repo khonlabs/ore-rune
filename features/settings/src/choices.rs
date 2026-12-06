@@ -1,7 +1,8 @@
 //! What the person chooses in Settings for the whole app: how it looks, whether pictures on the
 //! web load unasked, how long a message sent can be taken back, whether Ore's icon counts the
-//! mail unread, and whether single keys act on mail. The host keeps them between launches, in the plain terms each names itself by, and hands
-//! them back as Ore starts; it carries each out where it applies.
+//! mail unread, whether Ore tells of new mail in the system's notifications, and whether single
+//! keys act on mail. The host keeps them between launches, in the plain terms each names itself
+//! by, and hands them back as Ore starts; it carries each out where it applies.
 
 use std::time::Duration;
 
@@ -19,6 +20,8 @@ pub struct Choices {
     /// Whether Ore's icon (in the Dock on a Mac, on the taskbar on Windows) shows how many
     /// messages are unread in the inboxes, as All Inboxes counts them.
     pub unread_badge: bool,
+    /// Whether Ore tells of new mail in the system's notifications, where the system lets it.
+    pub notify_new_mail: bool,
     /// Whether single keys (e archives, r replies…) act on mail while nothing takes typing. The
     /// chords with ⌘ always work.
     pub single_keys: bool,
@@ -26,12 +29,14 @@ pub struct Choices {
 
 impl Choices {
     /// The defaults: the system's appearance, pictures on the web on request, five seconds to
-    /// take a message back, the unread count on the icon, single keys on.
+    /// take a message back, the unread count on the icon, notifications of new mail, single keys
+    /// on.
     pub const DEFAULT: Self = Self {
         appearance: Appearance::System,
         remote_content: RemoteContent::Ask,
         undo_send: UNDO_SEND_CHOICES[1],
         unread_badge: true,
+        notify_new_mail: true,
         single_keys: true,
     };
 }
@@ -43,6 +48,7 @@ pub enum Choice {
     RemoteContent(RemoteContent),
     UndoSend(Duration),
     UnreadBadge(bool),
+    NotifyNewMail(bool),
     SingleKeys(bool),
 }
 
@@ -53,6 +59,7 @@ impl Choices {
             Choice::RemoteContent(remote_content) => self.remote_content = remote_content,
             Choice::UndoSend(undo_send) => self.undo_send = undo_send,
             Choice::UnreadBadge(on) => self.unread_badge = on,
+            Choice::NotifyNewMail(on) => self.notify_new_mail = on,
             Choice::SingleKeys(on) => self.single_keys = on,
         }
     }

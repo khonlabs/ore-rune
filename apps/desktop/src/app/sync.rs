@@ -173,6 +173,8 @@ struct Polled {
     problems: Vec<String>,
     /// The messages downloaded, each with its body or why it couldn't be had.
     downloaded: Vec<Downloaded>,
+    /// The mail that arrived in each account whose pass has ended, to tell of.
+    arrived: Vec<(AccountId, Vec<MessageId>)>,
 }
 
 /// What came of asking for a message's body from its server.
@@ -223,6 +225,12 @@ impl Syncs {
         self.servers.transport(account).ok_or_else(unsupported)
     }
 
+    /// Whether any account has been kept up to date with its server since Ore opened, and stands
+    /// where that left it.
+    pub(crate) fn has_synced(&self) -> bool {
+        self.lines.values().any(|line| line.syncing.state().synced_at().is_some())
+    }
+
     /// Whether no account's worker is at a job, nor any message downloading.
     pub(crate) fn is_idle(&self) -> bool {
         self.lines.values().all(|line| !matches!(line.syncing.state(), State::Working(_)))
@@ -252,7 +260,11 @@ impl Syncs {
                 Err(Stopped) => stopped.push(account),
             }
             polled.problems.extend(refused.told(title(store, account)));
-            ahead.extend(line.take_arrived(store));
+            ahead.extend(line.take_ahead(store));
+            let arrived = line.take_arrived();
+            if !arrived.is_empty() {
+                polled.arrived.push((account, arrived));
+            }
         }
         polled.changed |= !stopped.is_empty();
         polled.problems.extend(self.stop(store, stopped));
@@ -390,6 +402,8 @@ struct Line {
     /// What came of them.
     done: Receiver<Done>,
     /// The mail new to Ore in the pass under way, some fetched ahead once it ends.
+    inserted: Vec<MessageId>,
+    /// The mail that arrived in the pass under way, told of once it ends.
     arrived: Vec<MessageId>,
     /// Whether its server is watched, beside the worker.
     watcher: Watcher,
@@ -404,7 +418,8 @@ impl Line {
     /// wakes the window through `wake` each time it is done with a job, and as it ends.
     fn start(account: AccountId, session: Box<dyn Session>, now: Timestamp, wake: &Wake) -> io::Result<Self> {
         let (jobs, done) = serve("ore-sync", session, wake, ore_sync::run)?;
-        Ok(Self { syncing: Syncing::new(account, now), jobs, done, arrived: Vec::new(), watcher: Watcher::new() })
+        let syncing = Syncing::new(account, now);
+        Ok(Self { syncing, jobs, done, inserted: Vec::new(), arrived: Vec::new(), watcher: Watcher::new() })
     }
 
     /// Takes in what the worker finished, gathering what the server refused in `refused`, then what
@@ -422,7 +437,8 @@ impl Line {
             let turn = self.syncing.finished(store, done, now);
             refused.calls.extend(turn.refused);
             refused.drafts.extend(turn.unsaved);
-            self.arrived.extend(turn.inserted);
+            self.inserted.extend(turn.inserted);
+            self.arrived.extend(turn.arrived);
             self.hand_over(store, turn.job, now)?;
         }
         let job = self.syncing.wake(store, now);
@@ -436,14 +452,23 @@ impl Line {
 
     /// Once a pass has ended, the mail new to Ore in it worth fetching ahead: none when it ended
     /// short, as its server would give none of it either.
-    fn take_arrived(&mut self, store: &MailStore) -> Vec<MessageId> {
+    fn take_ahead(&mut self, store: &MailStore) -> Vec<MessageId> {
         match self.syncing.state() {
             State::Working(_) => Vec::new(),
-            State::Resting { .. } => worth_fetching(store, &std::mem::take(&mut self.arrived)),
+            State::Resting { .. } => worth_fetching(store, &std::mem::take(&mut self.inserted)),
             State::Paused { .. } | State::SignedOut => {
-                self.arrived.clear();
+                self.inserted.clear();
                 Vec::new()
             }
+        }
+    }
+
+    /// Once a pass has ended, however it ended, the mail that arrived in it: here now, whatever
+    /// came of the rest.
+    fn take_arrived(&mut self) -> Vec<MessageId> {
+        match self.syncing.state() {
+            State::Working(_) => Vec::new(),
+            State::Resting { .. } | State::Paused { .. } | State::SignedOut => std::mem::take(&mut self.arrived),
         }
     }
 
@@ -582,6 +607,7 @@ impl App {
         for Downloaded { message, body } in polled.downloaded {
             changed |= self.bodies.downloaded(message, body);
         }
+        self.tell_new_mail(polled.arrived, at);
         changed
     }
 

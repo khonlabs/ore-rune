@@ -11,6 +11,7 @@ mod keys;
 mod mail;
 mod mail_app;
 mod notices;
+mod notify;
 mod outbox;
 mod outside;
 mod prefs;
@@ -58,6 +59,7 @@ pub(crate) use mail::{Mail, MailEvent, Unopened};
 pub(crate) use mail_app::LaunchServices;
 use mail_app::{DefaultMailApp, DemoLinks};
 pub(crate) use notices::{Notice, Notices};
+use notify::Notifications;
 use outbox::Mailer;
 pub(crate) use outside::Outside;
 use prefs::{Preference, Preferences};
@@ -73,6 +75,11 @@ const APP_ID: &str = "com.khonlabs.ore";
 
 /// The file in Ore's data folder that holds the person's mail.
 const MAIL_FILE: &str = "Mail.sqlite";
+
+/// Registers Ore with the system's notifications, under its id: before any window opens.
+pub(crate) fn register_notifications() {
+    notify::register(APP_ID, "Ore");
+}
 
 /// The wake that closes a notice once its time is up.
 const NOTICE_DUE: WakeKey = WakeKey::new(1);
@@ -111,6 +118,8 @@ pub struct App {
     syncs: Syncs,
     /// What forgets the passwords of the accounts removed, and of those never added.
     keys: Keys,
+    /// What tells the person of new mail in the system's notifications.
+    notifications: Notifications,
     /// The sheet that adds an account, or renews an account's password.
     pub(crate) account_sheet: Sheet,
     /// What signs in with what the person entered on the sheet.
@@ -195,7 +204,7 @@ impl App {
     }
 
     fn start(source: Source, store: MailStore, mail: Mail, outside: Outside) -> Self {
-        let Outside { prefs, servers, keychain, sign_in, web, folders } = outside;
+        let Outside { prefs, servers, keychain, sign_in, web, folders, notifier } = outside;
         let wake = Wake::default();
         let (preferences, kept) = Preferences::start(prefs, wake.clone());
         let mut disk = Disk::start(source, wake.clone());
@@ -215,6 +224,7 @@ impl App {
             syncs: Syncs::new(servers, wake.clone()),
             sign_ins: SignIns::new(sign_in, keychain.clone(), wake.clone()),
             keys: Keys::start(keychain, wake.clone()),
+            notifications: Notifications::start(notifier, wake.clone()),
             account_sheet: Sheet::default(),
             settings: Settings::default(),
             choices: kept.choices,
@@ -261,9 +271,12 @@ impl App {
             None => tx.cancel_wake(DRAFT_DUE),
         }
         let mailed = self.poll_outbox(now, tx);
-        // Before syncing moves on, so an account just added starts at once.
+        // Before syncing moves on, so an account just added starts at once, and what a click on a
+        // notification asks of a server is asked in this pass.
         let signed = self.take_signed_in();
+        let clicked = self.hear_notifications();
         let synced = self.poll_sync(now, tx);
+        self.follow_notifications();
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
         self.save_changes();
         message_list::refresh(self);
@@ -282,7 +295,7 @@ impl App {
             Some(due) => tx.wake_at_key(NOTICE_DUE, due),
             None => tx.cancel_wake(NOTICE_DUE),
         }
-        self.refresh_bodies() | changed | kept | mailed | signed | synced | told | linked
+        self.refresh_bodies() | changed | kept | mailed | signed | clicked | synced | told | linked
     }
 
     /// Sends what changed in the store since the last save to the disk. Whatever the disk is
@@ -313,6 +326,16 @@ impl App {
         self.disk.close(self.store.take_changes());
         self.preferences.close();
         self.keys.close();
+    }
+
+    /// The window came to the front, `focused`, or left it. Ore's notifications stay quiet while
+    /// it is there; back, Ore looks again at what may have changed behind its back: what the
+    /// system lets it notify, and which app opens email links.
+    pub(crate) fn focus(&mut self, focused: bool, _: &mut Tx) {
+        self.notifications.focus(focused);
+        if focused {
+            self.returned_to_mail_app();
+        }
     }
 
     /// Keeps how the person arranged the sidebar for the next launch.
@@ -350,8 +373,8 @@ impl App {
 
     /// Whether everything the window asked for has come, for a snapshot to wait on: the mail,
     /// the bodies it shows, a search's results, files opening and saving, what composers start
-    /// from and the files they attach, the messages on their way, each account's server, and the
-    /// sign-ins under way.
+    /// from and the files they attach, the messages on their way, each account's server, the
+    /// sign-ins under way, and what the system's notifications let Ore do.
     pub(crate) fn is_settled(&self) -> bool {
         !matches!(self.mail, Mail::Opening(_))
             && self.bodies.is_settled()
@@ -361,6 +384,7 @@ impl App {
             && self.mailer.is_idle()
             && self.syncs.is_idle()
             && self.sign_ins.is_idle()
+            && self.notifications.is_settled()
             && self.mail_app.as_ref().is_none_or(DefaultMailApp::is_settled)
     }
 
