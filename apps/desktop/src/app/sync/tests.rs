@@ -289,7 +289,7 @@ impl Http for Services {
 }
 
 fn google() -> Client {
-    ore_sync::gmail::client("ore".to_owned(), None)
+    ore_sync::google::client("ore".to_owned(), None)
 }
 
 fn microsoft() -> Client {

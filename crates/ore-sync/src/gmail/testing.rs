@@ -13,15 +13,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE;
-use ore_core::{Address, OutgoingMessage, RemoteRef, Secret, ServerError, Stamp, Timestamp};
+use ore_core::{Address, OutgoingMessage, RemoteRef, Stamp, Timestamp};
 use ore_mime::builder::{self, Built, Purpose};
 use ore_mime::message::ParsedMessage;
 use ore_mime::part::{self, Part};
 use ore_net::{FetchError, Http, Request, Response};
-use ore_oauth::{AccessTokens, Clock, Keep};
 use serde_json::{Value, json};
 
-use super::{GmailAccount, client};
+use super::GmailAccount;
+use crate::google::testing::{token_server, tokens};
 
 /// Gmail's own labels, as it lists them for every account.
 const SYSTEM: [&str; 14] = [
@@ -339,10 +339,8 @@ fn escaped(text: &str) -> String {
 impl Http for Gmail {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
         let mut state = self.lock();
-        if request.url == client(String::new(), None).token {
-            state.trades += 1;
-            let tokens = format!(r#"{{"access_token":"token-{}","expires_in":3600}}"#, state.trades);
-            return Ok(Response { status: 200, content_type: Some(JSON.to_owned()), body: tokens.into_bytes() });
+        if let Some(traded) = token_server(request, &mut state.trades) {
+            return Ok(traded);
         }
         state.asked.push(request.clone());
         if let Some(failure) = state.failure.as_ref().filter(|failure| failure.meets(request)) {
@@ -363,18 +361,7 @@ const JSON: &str = "application/json; charset=UTF-8";
 
 /// The account on `gmail`, signed in with a refresh token kept in memory.
 pub(crate) fn account(gmail: &Arc<Gmail>) -> GmailAccount {
-    struct Kept;
-    impl Keep for Kept {
-        fn read(&self) -> Result<Secret, ServerError> {
-            Ok(Secret::new("refresh"))
-        }
-        fn replace(&self, _: &Secret) -> Result<(), ServerError> {
-            Ok(())
-        }
-    }
-    let clock: Clock = Arc::new(|| Timestamp::from_second(1_800_000_000).unwrap());
-    let tokens = AccessTokens::new(client("ore".to_owned(), None), gmail.clone(), Kept, clock);
-    GmailAccount::new(gmail.clone(), Arc::new(tokens), "me@gmail.com".to_owned())
+    GmailAccount::new(gmail.clone(), tokens(gmail.clone()), "me@gmail.com".to_owned())
 }
 
 /// A message the account sends from `from` to Ploy, blind copied to Anan, as built to go.

@@ -1,5 +1,5 @@
-//! Gmail, through Google's API: the client Ore is at Google, which people sign in to Gmail with,
-//! and the session and transport of an account kept there.
+//! Gmail, through Google's API: the session, transport and watch of an account kept there, which
+//! people sign in to with the client Ore is at Google ([`crate::google::client`]).
 //!
 //! The account is read whole, as one scope: Gmail numbers every change it keeps a history of, and
 //! the cursor holds how far Ore has read it ([`reading`]). Each label is a mailbox, and a message
@@ -31,7 +31,7 @@ use ore_core::{
 };
 use ore_mime::builder::Built;
 use ore_net::Http;
-use ore_oauth::{AccessTokens, Client};
+use ore_oauth::AccessTokens;
 
 use crate::{SendError, Session, Transport};
 use api::Api;
@@ -39,29 +39,6 @@ use labels::{Label, Places};
 use reading::Cursor;
 pub use watching::GmailWatch;
 use watching::Heard;
-
-/// Google's page people sign in on.
-const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-/// Where Google trades codes and refresh tokens for access tokens.
-const TOKEN: &str = "https://oauth2.googleapis.com/token";
-/// Where Google ends a grant.
-const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
-/// What Ore asks Google to let it do: say who signed in, and by what name, and read, send and
-/// file their mail. Mail deleted from Gmail goes to its Trash, which Gmail empties itself.
-const SCOPES: [&str; 4] = ["openid", "email", "profile", "https://www.googleapis.com/auth/gmail.modify"];
-
-/// The client Ore is at Google, registered there as a desktop app with `id`, and the `secret`
-/// Google gave it, when it gave one.
-pub fn client(id: String, secret: Option<String>) -> Client {
-    Client {
-        authorize: AUTHORIZE.to_owned(),
-        token: TOKEN.to_owned(),
-        revoke: Some(REVOKE.to_owned()),
-        id,
-        secret,
-        scopes: SCOPES.map(str::to_owned).to_vec(),
-    }
-}
 
 /// An account kept on Gmail: what its sessions, transport and watch ask Gmail's API through,
 /// carrying one access token between them, how far its history has been heard of, and the

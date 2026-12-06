@@ -142,9 +142,10 @@ ore-rune/
 │   │                       `imap::ImapSession` (session ของ IMAP), `imap::ImapTransport` (ส่งผ่าน SMTP + file สำเนาใน
 │   │                       Sent), `smtp` (ต่อ SMTP + sign in + แปลคำตอบ), `sign_in` (ลอง `Trial` ก่อนเก็บอะไร),
 │   │                       `Watch` + `Stop` (รอ server บอกเองว่าอะไรเปลี่ยน; `imap::ImapWatch`: IDLE บน Inbox),
-│   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `gmail` (client ของ Ore ที่
-│   │                       Google: endpoint + scope; `GmailAccount` → `GmailSession` + `GmailTransport` +
-│   │                       `GmailWatch` ผ่าน Gmail API), `graph` (client ของ Ore ที่ Microsoft: endpoint + scope,
+│   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `google` (client ของ Ore ที่
+│   │                       Google: endpoint + scope; `Google` = การขอ API ใดของ Google ก็ได้: bearer token, คำปฏิเสธ),
+│   │                       `gmail` (`GmailAccount` → `GmailSession` + `GmailTransport` + `GmailWatch` ผ่าน Gmail
+│   │                       API), `graph` (client ของ Ore ที่ Microsoft: endpoint + scope,
 │   │                       `who` = ใครที่ sign in ตาม Microsoft Graph; `GraphAccount` → `GraphSession` +
 │   │                       `GraphTransport` + `GraphWatch` ผ่าน Microsoft Graph)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
@@ -496,10 +497,12 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   หลุดระหว่างดูกับรอ; สิ่งที่เปลี่ยนก่อน server ล้มยังบอกก่อน แล้ว `fail_with` จบ watch ด้วยความล้มเหลวนั้น; `silent()` = server
   ที่ไม่บอกอะไร (ไม่มี IDLE): ทุก watch จบ `Unsupported` ทันที
 - **`gmail::GmailSession`** — account บน Gmail ผ่าน Gmail API (`GmailAccount::new(http, tokens, address)` → `session()` +
-  `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน): ทุก request มี bearer token, 401 → `AccessTokens::rejected` แล้วขออีกครั้ง
-  (`api`); request หลายฉบับเป็น `multipart/mixed` batch ทีละ 20 จับคู่คำตอบด้วย Content-ID, ฉบับที่ได้ 401 / ถูกจำกัดอัตรา /
-  5xx ขอเดี่ยวอีกครั้ง (`batch`); 404 = ไม่มี (ให้ผู้เรียกตีความ), 401 และ 403 `insufficientPermissions` → `SignInRefused`,
-  429/403 จำกัดอัตรา → `RateLimited`, 5xx → `Unavailable`, ที่เหลือ → `Refused` ด้วยข้อความของ Google
+  `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน) ขอผ่าน `google::Google` ที่ Gmail กับ Google Calendar ใช้ร่วมกัน:
+  ทุก request มี bearer token, 401 → `AccessTokens::rejected` แล้วขออีกครั้ง; 404 = ไม่มี (ให้ผู้เรียกตีความ), 401 และ 403
+  `insufficientPermissions` / `ACCESS_TOKEN_SCOPE_INSUFFICIENT` (ใน `errors` หรือ `details`) → `SignInRefused`, 429/403
+  จำกัดอัตรา → `RateLimited`, 5xx → `Unavailable`, ที่เหลือ → `Refused` ด้วยข้อความของ Google — ทุกข้อความเป็นคำของ API
+  ที่ขอ (`Service`: ชื่อ, สิ่งที่เข้าถึง, สิ่งที่ผู้ใช้อนุญาต); request หลายฉบับเป็น `multipart/mixed` batch ทีละ 20 จับคู่คำตอบ
+  ด้วย Content-ID, ฉบับที่ได้ 401 / ถูกจำกัดอัตรา / 5xx ขอเดี่ยวอีกครั้ง (`gmail::batch`)
   - label (`labels`) — place ของ Gmail (Inbox, Important, Sent, Drafts, Spam, Trash) + label ของผู้ใช้ (ซ้อนด้วย `/`) เป็น mailbox
     ตาม id, Starred เป็น Flagged (ไม่อยู่ใน mailbox ของเมล: เป็น flag), All Mail ได้ id ของ Ore เอง (`ore:all-mail`, Gmail ไม่มี
     label นี้); Unread/Starred/Drafts → flag; category, chat และ mark อื่นของ Gmail ไม่นับ (`Places` จาก label ที่ list ล่าสุด:

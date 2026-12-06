@@ -87,7 +87,7 @@ impl Clients {
     fn configured() -> Self {
         let google = configured("ORE_GOOGLE_CLIENT_ID", option_env!("ORE_GOOGLE_CLIENT_ID")).map(|id| {
             let secret = configured("ORE_GOOGLE_CLIENT_SECRET", option_env!("ORE_GOOGLE_CLIENT_SECRET"));
-            ore_sync::gmail::client(id, secret)
+            ore_sync::google::client(id, secret)
         });
         let microsoft =
             configured("ORE_MICROSOFT_CLIENT_ID", option_env!("ORE_MICROSOFT_CLIENT_ID")).map(ore_sync::graph::client);
