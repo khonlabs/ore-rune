@@ -1,0 +1,51 @@
+use super::*;
+
+#[test]
+fn the_defaults_follow_the_system_ask_before_loading_and_hold_five_seconds() {
+    let choices = Choices::default();
+    assert_eq!(choices, Choices::DEFAULT);
+    assert_eq!(choices.appearance, Appearance::System);
+    assert_eq!(choices.remote_content, RemoteContent::Ask);
+    assert_eq!(choices.undo_send, Duration::from_secs(5));
+    assert!(choices.single_keys);
+}
+
+#[test]
+fn an_appearance_is_dark_as_chosen_or_as_the_system_is() {
+    assert!(Appearance::System.is_dark(true));
+    assert!(!Appearance::System.is_dark(false));
+    assert!(!Appearance::Light.is_dark(true));
+    assert!(Appearance::Dark.is_dark(false));
+    assert_eq!(Appearance::Dark.color_scheme(), ColorScheme::Dark);
+    assert_eq!(Appearance::System.color_scheme(), ColorScheme::System);
+}
+
+#[test]
+fn an_appearance_reads_back_by_its_name_and_by_nothing_else() {
+    for appearance in Appearance::ALL {
+        assert_eq!(Appearance::named(appearance.name()), Some(appearance));
+    }
+    assert_eq!(Appearance::named("Dark"), None);
+    assert_eq!(Appearance::named("sepia"), None);
+}
+
+#[test]
+fn settings_offers_no_hold_or_five_to_thirty_seconds() {
+    let seconds: Vec<u64> = UNDO_SEND_CHOICES.iter().map(Duration::as_secs).collect();
+    assert_eq!(seconds, [0, 5, 10, 20, 30]);
+    let titles: Vec<String> = UNDO_SEND_CHOICES.into_iter().map(undo_send_title).collect();
+    assert_eq!(titles, ["Off", "5 seconds", "10 seconds", "20 seconds", "30 seconds"]);
+}
+
+#[test]
+fn a_choice_changes_only_what_it_names() {
+    let mut choices = Choices::DEFAULT;
+    choices.apply(Choice::Appearance(Appearance::Dark));
+    choices.apply(Choice::UndoSend(Duration::ZERO));
+    assert_eq!(choices, Choices { appearance: Appearance::Dark, undo_send: Duration::ZERO, ..Choices::DEFAULT },);
+    choices.apply(Choice::RemoteContent(RemoteContent::Load));
+    choices.apply(Choice::SingleKeys(false));
+    assert_eq!(choices.remote_content, RemoteContent::Load);
+    assert!(!choices.single_keys);
+    assert_eq!(choices.appearance, Appearance::Dark);
+}

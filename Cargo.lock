@@ -2609,6 +2609,7 @@ dependencies = [
  "ore-feature-message-list",
  "ore-feature-outbox",
  "ore-feature-reader",
+ "ore-feature-settings",
  "ore-feature-sidebar",
  "ore-mime",
  "ore-net",
@@ -2652,6 +2653,16 @@ dependencies = [
 
 [[package]]
 name = "ore-feature-reader"
+version = "0.1.0"
+dependencies = [
+ "ore-core",
+ "ore-ui",
+ "rune",
+ "rune-kit",
+]
+
+[[package]]
+name = "ore-feature-settings"
 version = "0.1.0"
 dependencies = [
  "ore-core",

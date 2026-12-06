@@ -429,6 +429,11 @@ impl MailStore {
         message.mailboxes.iter().any(|m| self.role(*m).is_some_and(MailboxRole::is_discarded))
     }
 
+    /// Whether `message` is in its account's Junk, whatever else it is filed in.
+    pub fn is_junk(&self, message: &Message) -> bool {
+        message.mailboxes.iter().any(|m| self.role(*m) == Some(MailboxRole::Junk))
+    }
+
     /// Where `message` lies, thrown away: in Trash or in Junk; `None` while it is kept. Mail in
     /// both, as labels allow, counts as in Trash, the further of the two.
     pub fn discarded(&self, message: &Message) -> Option<Discarded> {

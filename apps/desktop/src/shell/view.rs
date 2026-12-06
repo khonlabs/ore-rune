@@ -4,9 +4,10 @@ use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
 use ore_feature_outbox as outbox;
 use ore_feature_reader as reader;
+use ore_feature_settings as settings;
 use ore_feature_sidebar as sidebar;
 use ore_ui::{Scheme, icons, space, widgets};
-use rune::{Cx, El, Spring, col, el};
+use rune::{Cx, El, Spring, col, el, row};
 use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitPane, SplitView, Toolbar};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 
@@ -26,7 +27,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // (e, j, ⌘Z…) keep working after it, and a button that goes with what it did leaves no
     // focus behind to fall into the search field. Fields and lists still take it.
     cx.keyboard_focus_only();
-    let scheme = s.theme.scheme(cx.system_dark());
+    let scheme = s.theme.scheme(s.choices.appearance.is_dark(cx.system_dark()));
     let k = &scheme.kit;
 
     let content = match &s.mail {
@@ -62,9 +63,9 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let title = message_list::title(s);
     let toolbar = Toolbar::new().leading(new_message(s, scheme)).title(title).trailing(reader::actions(s, scheme));
 
-    let outbox = outbox::view(s, scheme, &mut layer);
+    let footer = sidebar_footer(s, scheme, &mut layer);
     let window = SplitView::new(main)
-        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar::view(s, scheme, outbox))
+        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar::view(s, scheme, Some(footer)))
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(space::FRAME_INSET)
@@ -93,22 +94,34 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     reader::overlays(s, scheme, &mut layer);
     composer::overlays(s, scheme, &mut layer);
     outbox::overlays(s, scheme, &mut layer);
+    settings::overlay(s, scheme, &mut layer);
     unopened::dialog(s, scheme, &mut layer);
     rune_kit::root(window, layer)
+}
+
+/// The foot of the sidebar: the Outbox while anything waits in it, then quiet icons, the gear that
+/// opens Settings among them.
+fn sidebar_footer(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> El {
+    col()
+        .w_full()
+        .gap(space::XS)
+        .children(outbox::view(s, scheme, layer))
+        .child(row().gap(space::XS).child(settings::button::<App>(scheme)))
 }
 
 /// The button that writes a new message, from the first account: off while there is none to write
 /// from.
 fn new_message(s: &App, scheme: &Scheme) -> El {
-    IconButton::new(&icons::COMPOSE)
+    let mut button = IconButton::new(&icons::COMPOSE)
         .variant(IconButtonVariant::GhostMuted)
         .label("New Message")
         .help("New Message")
-        .shortcut(keys::NEW_MESSAGE.to_string())
         .disabled(!s.can_write())
         .on_press(|s: &mut App| {
             s.new_message();
-        })
-        .build(&scheme.kit)
-        .key("new-message")
+        });
+    if let Some(hint) = keys::NEW_MESSAGE.hint(s.choices.single_keys) {
+        button = button.shortcut(hint);
+    }
+    button.build(&scheme.kit).key("new-message")
 }

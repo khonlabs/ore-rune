@@ -1,103 +1,166 @@
-//! Keys that work anywhere in the window, after the focused control has passed on them: ⇧⌘B
-//! shows and hides the sidebar, ⌘N writes a new message, ⌘F and / search, ⌘Z takes back the last
-//! change, ↑ and ↓ (or k and j) move through the list, ⇧↑ and ⇧↓ choose the rows they pass over,
-//! ⌘A chooses every row, ⌘R, ⇧⌘R and ⇧⌘F answer the open message, as in Apple Mail, and the
-//! reader's single keys act on the chosen messages (e archives, ⌫ moves to Trash, r replies,
-//! ; opens up the open one's whole conversation; see [`reader::on_key`]).
+//! Keys that work anywhere in the window, after the focused control has passed on them. The
+//! window's own ([`WINDOW`], [`LIST`]): c or ⌘N writes a new message, / or ⌘F searches, ⌘Z takes
+//! back the last change, ⌘, opens Settings, j and k (or ↓ and ↑) move through the list, ⇧↓ and
+//! ⇧↑ choose the rows they pass over and ⌘A every row. Then the reader's, on the chosen messages:
+//! e archives, ⌫ moves to Trash, r or ⌘R replies, ; opens up the whole conversation (see
+//! [`reader::on_key`]). ⇧⌘B shows and hides the sidebar whatever else is going on.
+//!
+//! Single keys act only while the person keeps them on and nothing takes typing; Settings lists
+//! every key from the same tables ([`shortcuts`]).
 
 mod latin;
 
-use ore_core::Answer;
+use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
-use ore_feature_reader::{self as reader, Command};
+use ore_feature_reader as reader;
+use ore_feature_settings as settings;
+use ore_ui::keys::{Keys, Press, Shortcut, ShortcutGroup};
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, Tx};
 use rune_kit::shell;
 
 use crate::App;
 use crate::app::Mail;
 
-/// ⌘N: a new message, from wherever the keyboard is, a composer included.
-pub(crate) const NEW_MESSAGE: Chord = command(ChordKey::Char('n'));
+/// What the window's own keys do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    NewMessage,
+    Search,
+    Undo,
+    Sidebar,
+    Settings,
+    Next,
+    Previous,
+    ChooseNext,
+    ChoosePrevious,
+    ChooseAll,
+}
 
-/// Apple Mail's chords for answering the open message.
-const ANSWERS: [(Chord, Answer); 3] = [
-    (command(ChordKey::Char('r')), Answer::Reply),
-    (command(ChordKey::Char('r')).with(ChordMod::Shift), Answer::ReplyAll),
-    (command(ChordKey::Char('f')).with(ChordMod::Shift), Answer::Forward),
+/// c or ⌘N: a new message. The chord works from wherever the keyboard is, a composer included.
+pub(crate) const NEW_MESSAGE: Keys = Keys::single('c').or(&[command(ChordKey::Char('n'))]);
+/// ⌘Z: takes back the last change.
+pub(crate) const UNDO: Keys = Keys::chords(&[command(ChordKey::Char('z'))]);
+
+/// The window's keys for the mail, in the order Settings lists them. The sidebar's are read
+/// before anything else, by `rune_kit` ([`shell::is_sidebar_toggle`], ⌃⌘S on a Mac besides ⇧⌘B):
+/// the table names them for Settings.
+const WINDOW: [(Action, Keys); 5] = [
+    (Action::NewMessage, NEW_MESSAGE),
+    (Action::Search, Keys::single('/').or(&[command(ChordKey::Char('f'))])),
+    (Action::Undo, UNDO),
+    (Action::Sidebar, Keys::chords(&[command(ChordKey::Char('b')).with(ChordMod::Shift)])),
+    (Action::Settings, Keys::chords(&[settings::OPEN])),
 ];
+
+/// The window's keys for the list, in the order Settings lists them.
+const LIST: [(Action, Keys); 5] = [
+    (Action::Next, Keys::single('j').or(&[Chord::new(ChordKey::Down)])),
+    (Action::Previous, Keys::single('k').or(&[Chord::new(ChordKey::Up)])),
+    (Action::ChooseNext, Keys::chords(&[Chord::new(ChordKey::Down).with(ChordMod::Shift)])),
+    (Action::ChoosePrevious, Keys::chords(&[Chord::new(ChordKey::Up).with(ChordMod::Shift)])),
+    (Action::ChooseAll, Keys::chords(&[command(ChordKey::Char('a'))])),
+];
+
+impl Action {
+    /// What it does, as Settings names it.
+    fn title(self) -> &'static str {
+        match self {
+            Self::NewMessage => "New Message",
+            Self::Search => "Search",
+            Self::Undo => "Undo",
+            Self::Sidebar => "Show or Hide Sidebar",
+            Self::Settings => "Settings",
+            Self::Next => "Next Message",
+            Self::Previous => "Previous Message",
+            Self::ChooseNext => "Choose Next Too",
+            Self::ChoosePrevious => "Choose Previous Too",
+            Self::ChooseAll => "Choose All",
+        }
+    }
+
+    /// Whether it acts while something takes typing: what the keyboard is typing into would
+    /// otherwise keep its key.
+    fn while_typing(self) -> bool {
+        matches!(self, Self::NewMessage | Self::Search | Self::Sidebar | Self::Settings)
+    }
+}
 
 pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if shell::is_sidebar_toggle(ev) {
-        s.sidebar.toggle();
-        return true;
+        return run(s, Action::Sidebar, tx);
     }
-    // While the reader, a composer or the Outbox asks something (a menu, a list, a question)
-    // nothing behind it moves.
-    let asking = s.reader.is_asking() || s.dock.is_asking() || s.outbox.is_open();
-    if NEW_MESSAGE.matches_tx(ev, tx) && !asking {
-        return s.new_message();
-    }
-    // From the search field too: it selects what was typed, to type over.
-    if is_find(ev) && s.mail == Mail::Open {
-        message_list::focus_search(s);
-        return true;
-    }
-    // Keys belong to whatever is being typed into, and chords besides these to the menus.
-    if tx.text_focused() || asking {
+    // While the reader, a composer or the Outbox asks something (a menu, a list, a question), or
+    // Settings is open, nothing behind it moves.
+    if s.reader.is_asking() || s.dock.is_asking() || s.outbox.is_open() || s.settings.is_open() {
         return false;
     }
-    if is_undo(ev) {
-        return s.undo(tx.clock());
+    let typing = tx.text_focused();
+    let press = Press { event: ev, single: single_key(s, ev, tx) };
+    match WINDOW.iter().chain(&LIST).find(|(_, keys)| keys.matches(press, tx)) {
+        Some(&(action, _)) if !typing || action.while_typing() => run(s, action, tx),
+        // Keys belong to whatever is being typed into, and chords besides these to the menus.
+        _ if typing => false,
+        _ => reader::on_key(s, press, tx),
     }
-    if let Some(&(_, answer)) = ANSWERS.iter().find(|(chord, _)| chord.matches_tx(ev, tx)) {
-        return reader::answer(s, answer);
+}
+
+/// Every key, as Settings lists them: the window's, then the reader's and the composer's.
+pub(crate) fn shortcuts() -> Vec<ShortcutGroup> {
+    let listed = |table: &[(Action, Keys)]| -> Vec<Shortcut> {
+        table.iter().map(|&(action, keys)| Shortcut { does: action.title(), keys }).collect()
+    };
+    let mut groups = vec![
+        ShortcutGroup { title: "Mail", shortcuts: listed(&WINDOW) },
+        ShortcutGroup { title: "Message List", shortcuts: listed(&LIST) },
+    ];
+    groups.extend(reader::shortcuts());
+    groups.push(composer::shortcuts());
+    groups
+}
+
+fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
+    match action {
+        Action::NewMessage => s.new_message(),
+        // From the search field too: it selects what was typed, to type over.
+        Action::Search if s.mail == Mail::Open => {
+            message_list::focus_search(s);
+            true
+        }
+        Action::Undo => s.undo(tx.clock()),
+        Action::Sidebar => {
+            s.sidebar.toggle();
+            true
+        }
+        Action::Settings => {
+            s.settings.open();
+            true
+        }
+        Action::Next => message_list::step(s, 1),
+        Action::Previous => message_list::step(s, -1),
+        Action::ChooseNext => message_list::extend(s, 1),
+        Action::ChoosePrevious => message_list::extend(s, -1),
+        // Selected text in the reader keeps ⌘A, to select all of that text.
+        Action::ChooseAll if s.mail == Mail::Open && tx.text_selection().is_none() => {
+            message_list::choose_all(s);
+            true
+        }
+        Action::Search | Action::ChooseAll => false,
     }
-    // Selected text in the reader keeps ⌘A, to select all of that text.
-    if is_select_all(ev) && s.mail == Mail::Open && tx.text_selection().is_none() {
-        message_list::choose_all(s);
-        return true;
+}
+
+/// The single key `ev` types, the same key on every layout, while single keys act: the person
+/// keeps them on, nothing takes typing, and no modifier but Shift is held.
+fn single_key(s: &App, ev: &KeyEvent, tx: &Tx) -> Option<char> {
+    let Key::Text(typed) = &ev.key else { return None };
+    if !s.choices.single_keys || tx.text_focused() || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
+        return None;
     }
-    if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
-        return false;
-    }
-    match &ev.key {
-        Key::Down if ev.mods.shift => message_list::extend(s, 1),
-        Key::Up if ev.mods.shift => message_list::extend(s, -1),
-        Key::Down => message_list::step(s, 1),
-        Key::Up => message_list::step(s, -1),
-        Key::Backspace | Key::Delete => reader::run(s, Command::Trash, tx),
-        Key::Text(typed) => match latin::shortcut_char(typed, tx.key_base(), tx.physical_key(), ev.mods.shift) {
-            Some('j') => message_list::step(s, 1),
-            Some('k') => message_list::step(s, -1),
-            Some('/') if s.mail == Mail::Open => {
-                message_list::focus_search(s);
-                true
-            }
-            Some(key) => reader::on_key(s, key, tx),
-            None => false,
-        },
-        _ => false,
-    }
+    latin::shortcut_char(typed, tx.key_base(), tx.physical_key(), ev.mods.shift)
 }
 
 /// `key` with ⌘ on a Mac, Ctrl elsewhere.
 const fn command(key: ChordKey) -> Chord {
     Chord::new(key).with(ChordMod::Primary)
-}
-
-/// ⌘F on a Mac, Ctrl+F elsewhere.
-fn is_find(ev: &KeyEvent) -> bool {
-    ev.is_command('f') && !ev.mods.shift && !ev.mods.alt
-}
-
-/// ⌘A on a Mac, Ctrl+A elsewhere.
-fn is_select_all(ev: &KeyEvent) -> bool {
-    ev.is_command('a') && !ev.mods.shift && !ev.mods.alt
-}
-
-/// ⌘Z on a Mac, Ctrl+Z elsewhere; with Shift it would be redo.
-fn is_undo(ev: &KeyEvent) -> bool {
-    ev.is_command('z') && !ev.mods.shift && !ev.mods.alt
 }
 
 #[cfg(test)]

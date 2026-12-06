@@ -1,8 +1,8 @@
 use ore_core::{Document, MailStore, Selection, fixture};
-use rune::Runtime;
+use rune::{Key, Mods, Runtime};
 
 use super::*;
-use crate::tests::{Host, reading, settle, texts};
+use crate::tests::{Host, press, reading, settle, texts, type_key};
 
 /// The first message `scope` lists, open beside it.
 fn open_first(scope: Scope) -> (Runtime<Host>, MessageId) {
@@ -27,20 +27,41 @@ fn discarded(store: &MailStore, message: MessageId) -> Option<Discarded> {
 }
 
 #[test]
-fn single_keys_are_gmails() {
-    assert_eq!(command_for('e'), Some(Command::Archive));
-    assert_eq!(command_for('!'), Some(Command::Junk));
-    assert_eq!(command_for('#'), Some(Command::Trash));
-    assert_eq!(command_for('i'), Some(Command::MoveToInbox));
-    assert_eq!(command_for('I'), Some(Command::MarkRead(true)));
-    assert_eq!(command_for('U'), Some(Command::MarkRead(false)));
-    assert_eq!(command_for('s'), Some(Command::ToggleFlag));
-    assert_eq!(command_for('v'), Some(Command::MoveTo));
-    assert_eq!(command_for('E'), None, "shifted letters are keys of their own");
-    assert_eq!(key_hint(Command::Archive).as_deref(), Some("E"));
-    assert_eq!(key_hint(Command::MarkRead(true)).as_deref(), Some("⇧I"));
-    assert_eq!(key_hint(Command::Trash).as_deref(), Some("⌫"));
-    assert_eq!(key_hint(Command::DeleteForever), None);
+fn single_keys_are_gmails_and_delete_moves_to_trash_too() {
+    let single = |command| keys(command).single;
+    assert_eq!(single(Command::Archive), Some('e'));
+    assert_eq!(single(Command::Junk), Some('!'));
+    assert_eq!(single(Command::Trash), Some('#'));
+    assert_eq!(single(Command::MoveToInbox), Some('i'));
+    assert_eq!(single(Command::MarkRead(true)), Some('I'), "shifted letters are keys of their own");
+    assert_eq!(single(Command::MarkRead(false)), Some('U'));
+    assert_eq!(single(Command::ToggleFlag), Some('s'));
+    assert_eq!(single(Command::MoveTo), Some('v'));
+    assert_eq!(keys(Command::DeleteForever), Keys::chords(&[]), "it is asked first");
+    assert_eq!(keys(Command::Trash).hint(false).as_deref(), Some("backspace"), "⌫ works with single keys off");
+    assert_eq!(keys(Command::Archive).hint(false), None);
+}
+
+#[test]
+fn typed_keys_run_their_command_and_both_delete_keys_move_to_trash() {
+    let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    assert!(type_key(&mut rt, 's'));
+    assert!(rt.state.store.message(open).unwrap().is_flagged());
+    assert!(!type_key(&mut rt, 'S'), "a capital is a key of its own");
+
+    assert!(press(&mut rt, Key::Delete, Mods::default()));
+    assert_eq!(mailboxes(&rt, open), [fixture::PERSONAL_TRASH]);
+    assert!(type_key(&mut rt, 'i'));
+    assert!(press(&mut rt, Key::Backspace, Mods::default()));
+    assert_eq!(mailboxes(&rt, open), [fixture::PERSONAL_TRASH]);
+}
+
+#[test]
+fn settings_lists_every_command_with_a_key_once() {
+    let listed = shortcuts();
+    assert_eq!(listed.len(), KEYS.len());
+    assert_eq!(listed[0], Shortcut { does: "Archive", keys: Keys::single('e') });
+    assert!(listed.iter().all(|shortcut| shortcut.does != Command::DeleteForever.title()));
 }
 
 #[test]

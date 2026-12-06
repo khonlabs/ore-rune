@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ore_core::document::{Block, Image as Placed, ImageSource, LinkSpan, Text};
+use ore_core::document::{Block, Image as Placed, ImageSource, LinkSpan, RemoteContent, Text};
 use ore_core::{MailStore, Scope, Selection, fixture};
 use ore_ui::Theme;
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
@@ -13,6 +13,8 @@ pub(crate) struct Host {
     pub(crate) store: MailStore,
     pub(crate) scope: Scope,
     pub(crate) selection: Selection,
+    pub(crate) remote_content: RemoteContent,
+    pub(crate) single_keys: bool,
     pub(crate) reader: Reader,
     /// Each body that came, read or found unreadable; the rest are on their way.
     pub(crate) bodies: HashMap<MessageId, Option<Document>>,
@@ -43,6 +45,14 @@ impl ReaderHost for Host {
 
     fn selection(&self) -> &Selection {
         &self.selection
+    }
+
+    fn remote_content(&self) -> RemoteContent {
+        self.remote_content
+    }
+
+    fn single_keys(&self) -> bool {
+        self.single_keys
     }
 
     fn apply(&mut self, intent: MailIntent, _: &mut Tx) {
@@ -141,6 +151,8 @@ pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document:
         store,
         scope,
         selection: Selection::One(open),
+        remote_content: RemoteContent::Ask,
+        single_keys: true,
         reader: Reader::default(),
         bodies: HashMap::from([(open, Some(document))]),
         pictures: HashMap::new(),
@@ -164,6 +176,31 @@ pub(crate) fn texts(rt: &Runtime<Host>) -> Vec<String> {
 pub(crate) fn settle(rt: &mut Runtime<Host>) {
     rt.frame(1.0 / 60.0);
     rt.frame(1.0);
+}
+
+/// Presses `key` with `mods` as the window hands it to the reader, with no single key: a chord,
+/// ⌫. True when the reader did something with it.
+pub(crate) fn press(rt: &mut Runtime<Host>, key: Key, mods: Mods) -> bool {
+    hand_over(rt, &KeyEvent { key, mods }, None)
+}
+
+/// Types `key` on its own as the window hands it to the reader while single keys act. True when
+/// the reader did something with it.
+pub(crate) fn type_key(rt: &mut Runtime<Host>, key: char) -> bool {
+    let mods = Mods { shift: key.is_uppercase(), ..Mods::default() };
+    hand_over(rt, &KeyEvent { key: Key::Text(key.to_string()), mods }, Some(key))
+}
+
+fn hand_over(rt: &mut Runtime<Host>, event: &KeyEvent, single: Option<char>) -> bool {
+    let mut done = false;
+    rt.update(|host, tx| done = on_key(host, Press { event, single }, tx));
+    settle(rt);
+    done
+}
+
+/// ⌘ on a Mac, Ctrl elsewhere.
+pub(crate) fn command() -> Mods {
+    Mods { cmd: true, ..Mods::default() }
 }
 
 #[test]
@@ -270,10 +307,31 @@ fn pictures_from_the_web_wait_for_the_person() {
 
     rt.click(&format!("reader-load-images-{}", open.0));
     settle(&mut rt);
-    assert!(rt.state.reader.loads_remote_images(open));
+    assert!(loads_remote_images(&rt.state, open));
     assert!(rt.find(&banner).is_none());
     // On their way, pictures of a known size keep their room.
     assert!(rt.find(&format!("reader-picture-{}-1", open.0)).is_some());
+}
+
+#[test]
+fn pictures_from_the_web_load_unasked_when_chosen_but_never_in_junk() {
+    let document = || {
+        Document::new(
+            vec![Block::Images(vec![picture(0, "Our logo", Some((120, 40)))])],
+            vec![ImageSource::Remote(href("https://x.example/logo.png"))],
+        )
+    };
+    let store = fixture::demo();
+    let inbox = store.messages_in(Scope::AllInboxes)[0];
+    let spam_box = Scope::Mailbox(fixture::WORK_SPAM);
+    let spam = store.messages_in(spam_box)[0];
+    for (open, scope, loads) in [(inbox, Scope::AllInboxes, true), (spam, spam_box, false)] {
+        let mut rt = reading(fixture::demo(), scope, open, document());
+        rt.update(|host, _| host.remote_content = RemoteContent::Load);
+        settle(&mut rt);
+        assert_eq!(loads_remote_images(&rt.state, open), loads);
+        assert_eq!(rt.find(&format!("reader-remote-images-{}", open.0)).is_none(), loads);
+    }
 }
 
 #[test]

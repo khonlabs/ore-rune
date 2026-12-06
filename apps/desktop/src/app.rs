@@ -12,9 +12,9 @@ mod prefs;
 mod scenes;
 mod wake;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use ore_core::document::{Destination, Href};
 use ore_core::search::BodyHits;
@@ -24,6 +24,7 @@ use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
 use ore_feature_outbox::Outbox;
 use ore_feature_reader::{self as reader, Reader};
+use ore_feature_settings::{Appearance, Choice, Choices, Settings};
 use ore_feature_sidebar::Arrangement;
 use ore_net::{Fetch, Web};
 use ore_ui::{Theme, format};
@@ -88,8 +89,12 @@ pub struct App {
     attaching: Attaching,
     /// What hands the messages sent to their servers.
     mailer: Mailer,
-    /// How long a message sent is held for the person to take it back.
-    pub(crate) undo_send: Duration,
+    /// Settings' panel: whether it is open, and on which page.
+    pub(crate) settings: Settings,
+    /// What the person chose in Settings.
+    pub(crate) choices: Choices,
+    /// The appearance the window's frame was last told to take: `None` until it first is.
+    window_appearance: Option<Appearance>,
     /// What the Outbox shows of the messages whose tries failed.
     pub(crate) outbox: Outbox,
     /// The changes the person made, to take back.
@@ -167,7 +172,9 @@ impl App {
             dock: Dock::default(),
             attaching: Attaching::new(wake.clone()),
             mailer: Mailer::new(Arc::new(Providers), wake.clone()),
-            undo_send: outbox::UNDO_SEND,
+            settings: Settings::default(),
+            choices: kept.choices,
+            window_appearance: None,
             outbox: Outbox::default(),
             wake,
             scope: Scope::AllInboxes,
@@ -199,6 +206,7 @@ impl App {
     /// its way, saves what changed, starts what the window now needs, and shows and closes notices
     /// by the clock, `now`. True when what it shows changed.
     pub(crate) fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.follow_appearance(tx);
         let saving = self.files.transfers().saving();
         let changed = self.take_disk(tx);
         self.take_moved(tx);
@@ -257,6 +265,23 @@ impl App {
     /// Keeps how the person arranged the sidebar for the next launch.
     pub(crate) fn keep_arrangement(&mut self) {
         self.preferences.keep(Preference::sidebar(&self.arrangement));
+    }
+
+    /// Takes in `choice`, made in Settings, and keeps it for the next launch. The window's frame
+    /// takes a new appearance as the frame after it is drawn.
+    pub(crate) fn make_choice(&mut self, choice: Choice) {
+        self.choices.apply(choice);
+        self.preferences.keep(Preference::Choice(choice));
+    }
+
+    /// Has the window's frame, and the system's menus over it, take the appearance chosen, once
+    /// for each time it changes: the first time before the window first shows.
+    fn follow_appearance(&mut self, tx: &mut Tx) {
+        let appearance = self.choices.appearance;
+        if self.window_appearance != Some(appearance) {
+            tx.set_color_scheme(appearance.color_scheme());
+            self.window_appearance = Some(appearance);
+        }
     }
 
     /// Whether everything the window asked for has come, for a snapshot to wait on: the mail,
@@ -428,8 +453,9 @@ impl App {
     /// Reads the bodies the reader shows and loads their pictures.
     fn refresh_bodies(&mut self) -> bool {
         let shown = reader::shown(self);
-        let reader = &self.reader;
-        self.bodies.refresh(&mut self.disk, &shown, |message| reader.loads_remote_images(message))
+        let from_web: HashSet<MessageId> =
+            shown.iter().copied().filter(|&message| reader::loads_remote_images(self, message)).collect();
+        self.bodies.refresh(&mut self.disk, &shown, |message| from_web.contains(&message))
     }
 
     /// Opens `href`: a mail address in a composer of Ore's own, anything else with the system, a

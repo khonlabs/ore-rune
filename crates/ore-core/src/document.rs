@@ -274,6 +274,30 @@ impl SourceId {
     }
 }
 
+/// Whether a message's pictures on the web load before the person asks for them. Loading one
+/// tells the sender when and where the message was read, so the person allows it one message at a
+/// time unless they choose otherwise: a conversation mixes senders, and allowing one says nothing
+/// about the others.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RemoteContent {
+    /// Only once the person asks, a message at a time.
+    #[default]
+    Ask,
+    /// In every message but those in Junk, where a picture loaded tells whoever sent it that the
+    /// address is live and read.
+    Load,
+}
+
+impl RemoteContent {
+    /// Whether a message's pictures on the web load before the person asks, `in_junk` or not.
+    pub fn loads_unasked(self, in_junk: bool) -> bool {
+        match self {
+            Self::Ask => false,
+            Self::Load => !in_junk,
+        }
+    }
+}
+
 /// Where a picture's bytes are.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ImageSource {

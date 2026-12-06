@@ -59,10 +59,11 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
     let mut menu =
         rune_kit::context_menu("reader-menu", el(), Some(open.at)).label(label).on_close(triage::dismiss::<H>);
     if let [only] = ids.as_slice() {
-        menu = answer::menu_items::<H>(store, *only, triage::dismiss::<H>).fold(menu, Menu::item).separator();
+        menu = answer::menu_items::<H>(host, *only, triage::dismiss::<H>).fold(menu, Menu::item).separator();
     }
+    let single_keys = host.single_keys();
     for &filing in triage::filing(triage::discarded(store, messages)) {
-        menu = menu.item(item::<H>(filing, &ids));
+        menu = menu.item(item::<H>(filing, &ids, single_keys));
     }
     let targets = store.move_targets(messages);
     if !targets.is_empty() {
@@ -78,13 +79,13 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
     }
     menu = menu.separator();
     for filing in triage::marking(messages) {
-        menu = menu.item(item::<H>(filing, &ids));
+        menu = menu.item(item::<H>(filing, &ids, single_keys));
     }
     menu
 }
 
 /// The item that runs `command` on `messages`, with the key that runs it on the chosen ones.
-fn item<H: ReaderHost>((key, glyph, label, command): Filing, messages: &[MessageId]) -> MenuItem {
+fn item<H: ReaderHost>((key, glyph, label, command): Filing, messages: &[MessageId], single_keys: bool) -> MenuItem {
     let messages = messages.to_vec();
     let item = MenuItem::new(label)
         .key(format!("reader-menu-{key}"))
@@ -94,7 +95,7 @@ fn item<H: ReaderHost>((key, glyph, label, command): Filing, messages: &[Message
             triage::dismiss(host);
             triage::run_on(host, command, &messages, tx);
         });
-    match triage::key_hint(command) {
+    match triage::keys(command).hint(single_keys) {
         Some(hint) => item.shortcut(hint),
         None => item,
     }

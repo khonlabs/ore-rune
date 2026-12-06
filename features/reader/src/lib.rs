@@ -2,15 +2,16 @@
 //! how many there are. What can be done with the chosen messages, one or several: file them
 //! (Archive, Junk, Trash, Move to…, back to the Inbox), mark them, or delete them for good once
 //! they are thrown away. Each is a [`MailIntent`] handed to [`ReaderHost::apply`]; the reader
-//! never changes mail itself. The toolbar's buttons and the window's single keys run the same
-//! [`Command`]s on the chosen messages, and a row's context menu runs them on its messages
-//! ([`open_menu`]); `;` and `:` open up and close the whole conversation ([`on_key`]). A message
-//! is answered, or a draft gone on with, by a composer the app opens for it
-//! ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
+//! never changes mail itself. The toolbar's buttons and the keys run the same [`Command`]s on the
+//! chosen messages, and a row's context menu runs them on its messages ([`open_menu`]); `;` and
+//! `:` open up and close the whole conversation ([`on_key`]), and Settings lists every key
+//! ([`shortcuts`]). A message is answered, or a draft gone on with, by a composer the app opens
+//! for it ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
 //!
 //! A body shows as its [`Document`], which the app reads from it off the UI thread. Pictures on
-//! the web wait for the person to load them, a message at a time, and a link that could mislead
-//! about where it goes is shown to them before it opens.
+//! the web wait for the person to load them, a message at a time, unless they chose in Settings to
+//! load them (never in Junk: [`RemoteContent`]), and a link that could mislead about where it goes
+//! is shown to them before it opens.
 
 #![forbid(unsafe_code)]
 
@@ -27,8 +28,9 @@ mod triage;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-use ore_core::document::{Href, SourceId};
+use ore_core::document::{Href, RemoteContent, SourceId};
 use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
+use ore_ui::keys::{Press, ShortcutGroup};
 use ore_ui::{Scheme, space, widgets};
 use rune::{El, Image, PointerPress, Tx, row};
 
@@ -40,7 +42,7 @@ pub use conversation::expand_all;
 pub use files::ask_before_opening;
 pub use links::LinkCheck;
 pub use menu::open_menu;
-pub use triage::{Command, ask, command_for, run};
+pub use triage::{Command, ask, run};
 
 /// What the reader needs from the app that embeds it.
 pub trait ReaderHost: 'static {
@@ -50,6 +52,10 @@ pub trait ReaderHost: 'static {
     fn scope(&self) -> Scope;
     /// The messages chosen in the list: the one open, or several.
     fn selection(&self) -> &Selection;
+    /// Whether pictures on the web load before the person asks, as they chose in Settings.
+    fn remote_content(&self) -> RemoteContent;
+    /// Whether single keys act, as the person chose in Settings: tooltips name them only then.
+    fn single_keys(&self) -> bool;
     fn apply(&mut self, intent: MailIntent, tx: &mut Tx);
     fn reader(&self) -> &Reader;
     fn reader_mut(&mut self) -> &mut Reader;
@@ -113,7 +119,7 @@ pub struct Reader {
     /// rest show as they start (see `fold`), and all are forgotten when the reader leaves the
     /// conversation.
     opened: HashMap<MessageId, bool>,
-    /// The messages whose pictures on the web the person chose to load.
+    /// The messages whose pictures on the web the person asked to load.
     remote_images: HashSet<MessageId>,
     /// What the reader is asking of the person, over the window.
     asking: Option<Asking>,
@@ -137,12 +143,6 @@ enum Asking {
 }
 
 impl Reader {
-    /// Whether `message`'s pictures on the web load: only once the person asks, since loading
-    /// them tells the sender when and where the message is read.
-    pub fn loads_remote_images(&self, message: MessageId) -> bool {
-        self.remote_images.contains(&message)
-    }
-
     /// The link waiting for the person's word, if one is.
     pub fn link_check(&self) -> Option<&LinkCheck> {
         match &self.asking {
@@ -217,6 +217,15 @@ enum Fold {
     Closed,
 }
 
+/// Whether `message`'s pictures on the web load: once the person asks, or before that when they
+/// chose so in Settings and the message isn't in Junk. Loading them tells the sender when and where
+/// the message was read.
+pub fn loads_remote_images<H: ReaderHost>(host: &H, message: MessageId) -> bool {
+    let store = host.store();
+    host.reader().remote_images.contains(&message)
+        || store.message(message).is_some_and(|m| host.remote_content().loads_unasked(store.is_junk(m)))
+}
+
 /// The messages the reader shows in full, whose bodies the app reads into documents: the open
 /// conversation's messages that are opened up, oldest first.
 pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
@@ -245,19 +254,31 @@ pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     }
 }
 
-/// Does what `key`, typed on its own while nothing takes typing, does in the reader: `;` opens up
-/// every message of the conversation and `:` closes them, r, a and f answer the open message, as
-/// in Gmail, and the rest run a [`Command`] on the chosen messages ([`command_for`]). False when
-/// it does nothing.
-pub fn on_key<H: ReaderHost>(host: &mut H, key: char, tx: &mut Tx) -> bool {
-    match key {
-        ';' => expand_all(host, true),
-        ':' => expand_all(host, false),
-        _ => match answer::answer_for(key) {
-            Some(answer) => answer::answer(host, answer),
-            None => command_for(key).is_some_and(|command| run(host, command, tx)),
-        },
+/// Does what `press` does in the reader, while nothing takes typing: `;` opens up every message
+/// of the conversation and `:` closes them, r, a and f (or ⌘R, ⇧⌘R and ⇧⌘F) answer the open
+/// message, and the rest run a [`Command`] on the chosen messages: e archives, ⌫ moves to Trash.
+/// False when it does nothing.
+pub fn on_key<H: ReaderHost>(host: &mut H, press: Press<'_>, tx: &mut Tx) -> bool {
+    if conversation::EXPAND_ALL.matches(press, tx) {
+        return expand_all(host, true);
     }
+    if conversation::COLLAPSE_ALL.matches(press, tx) {
+        return expand_all(host, false);
+    }
+    if let Some(answer) = answer::answer_for(press, tx) {
+        return answer::answer(host, answer);
+    }
+    triage::command_for(press, tx).is_some_and(|command| run(host, command, tx))
+}
+
+/// The reader's keys, as Settings lists them: filing and marking the chosen messages, answering
+/// the open one, and opening up and closing its conversation.
+pub fn shortcuts() -> [ShortcutGroup; 3] {
+    [
+        ShortcutGroup { title: "Messages", shortcuts: triage::shortcuts() },
+        ShortcutGroup { title: "Answering", shortcuts: answer::shortcuts() },
+        ShortcutGroup { title: "Conversation", shortcuts: conversation::shortcuts() },
+    ]
 }
 
 /// What the reader lays over the window: the question whether to open a link or a file that
@@ -281,9 +302,9 @@ pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     let mut actions =
         row().key("reader-actions").gap(space::MD).center_y().child(triage::filing_buttons::<H>(host, &chosen, k));
     if let [open] = chosen.as_slice() {
-        actions = actions.child(answer::toolbar::<H>(host.store(), open.id, k));
+        actions = actions.child(answer::toolbar::<H>(host, open.id, k));
     }
-    actions.child(triage::marking_buttons::<H>(&chosen, k))
+    actions.child(triage::marking_buttons::<H>(host, &chosen, k))
 }
 
 /// The chosen messages still in the store, newest first, as the list shows them.

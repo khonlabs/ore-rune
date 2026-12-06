@@ -1,0 +1,53 @@
+//! Settings: a panel over the window, opened with the gear at the foot of the sidebar or with ⌘,
+//! ([`OPEN`]). Its pages are General, where the person makes the [`Choices`] that hold for the
+//! whole app (how Ore looks, whether pictures on the web load unasked, how long a message sent can
+//! be taken back), and Shortcuts, which turns single keys off or on and lists every key, as the
+//! host's features read them ([`SettingsHost::shortcuts`]). The host keeps each choice and carries
+//! it out where it applies.
+
+#![forbid(unsafe_code)]
+
+mod choices;
+mod general;
+mod layout;
+mod panel;
+mod shortcuts;
+
+use ore_ui::keys::ShortcutGroup;
+use ore_ui::{Scheme, icons};
+use rune::{Chord, ChordKey, ChordMod, El};
+use rune_kit::{IconButton, IconButtonVariant};
+
+pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_title};
+pub use panel::{Page, Settings, overlay};
+
+/// ⌘, on a Mac, Ctrl+, elsewhere: opens Settings, as in every Mac app.
+pub const OPEN: Chord = Chord::new(ChordKey::Char(',')).with(ChordMod::Primary);
+
+/// What Settings needs from the app that embeds it.
+pub trait SettingsHost: 'static {
+    fn settings(&self) -> &Settings;
+    fn settings_mut(&mut self) -> &mut Settings;
+    /// What the person chose for the whole app.
+    fn choices(&self) -> &Choices;
+    /// Takes in `choice`, carries it out and keeps it for the next launch.
+    fn make_choice(&mut self, choice: Choice);
+    /// Every key that works, grouped as the Shortcuts page lists them, from the tables the keys
+    /// are read by.
+    fn shortcuts(&self) -> Vec<ShortcutGroup>;
+}
+
+/// The gear at the foot of the sidebar, which opens Settings.
+pub fn button<H: SettingsHost>(scheme: &Scheme) -> El {
+    IconButton::new(&icons::SETTINGS)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Settings")
+        .help("Settings")
+        .shortcut(OPEN.to_string())
+        .on_press(|host: &mut H| host.settings_mut().open())
+        .build(&scheme.kit)
+        .key("settings-button")
+}
+
+#[cfg(test)]
+mod tests;

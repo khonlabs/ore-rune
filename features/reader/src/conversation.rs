@@ -7,11 +7,21 @@
 //! page is keyed by the open message, so another is a page of its own.
 
 use ore_core::{Message, MessageId};
+use ore_ui::keys::{Keys, Shortcut};
 use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use crate::{Fold, ReaderHost, card};
+
+/// The single keys that open up every message of the conversation, and close them: Gmail's.
+pub(crate) const EXPAND_ALL: Keys = Keys::single(';');
+pub(crate) const COLLAPSE_ALL: Keys = Keys::single(':');
+
+/// Opening up and closing the conversation, and their keys, as Settings lists them.
+pub(crate) fn shortcuts() -> Vec<Shortcut> {
+    vec![Shortcut { does: "Expand All", keys: EXPAND_ALL }, Shortcut { does: "Collapse All", keys: COLLAPSE_ALL }]
+}
 
 /// The conversation of `open`, the message open in the reader.
 pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> El {
@@ -38,7 +48,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> 
             .px(space::MD)
             .py(space::LG)
             .gap(space::SM)
-            .child(header::<H>(open, &messages, scheme))
+            .child(header::<H>(open, &messages, host.single_keys(), scheme))
             .child(list),
     )
 }
@@ -50,7 +60,7 @@ fn page_key(open: MessageId) -> String {
 
 /// The conversation's subject, flagged when the open message is, and, when there is more than
 /// one message, how many there are and the button that opens up or closes them all.
-fn header<H: ReaderHost>(open: &Message, messages: &[(&Message, Fold)], scheme: &Scheme) -> El {
+fn header<H: ReaderHost>(open: &Message, messages: &[(&Message, Fold)], single_keys: bool, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let mut subject = row().w_full().gap(space::SM).child(
         text(open.display_subject().to_owned())
@@ -81,29 +91,29 @@ fn header<H: ReaderHost>(open: &Message, messages: &[(&Message, Fold)], scheme: 
                         .color(k.c.text_muted)
                         .grow(1.0),
                 )
-                .child(fold_all_button::<H>(any_closed, k)),
+                .child(fold_all_button::<H>(any_closed, single_keys, k)),
         );
     }
     header
 }
 
 /// Expand All while a message is closed, Collapse All once none is.
-fn fold_all_button<H: ReaderHost>(any_closed: bool, k: &Kit) -> El {
-    let (label, key, help, opened) = if any_closed {
-        ("Expand All", ";", "Show every message in full", true)
+fn fold_all_button<H: ReaderHost>(any_closed: bool, single_keys: bool, k: &Kit) -> El {
+    let (label, keys, help, opened) = if any_closed {
+        ("Expand All", EXPAND_ALL, "Show every message in full", true)
     } else {
-        ("Collapse All", ":", "Show every message but this one as a line", false)
+        ("Collapse All", COLLAPSE_ALL, "Show every message but this one as a line", false)
     };
-    Button::new(label)
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
-        .help(help)
-        .shortcut(key)
-        .on_press(move |host: &mut H| {
-            expand_all(host, opened);
-        })
-        .build(k)
-        .key(if opened { "reader-expand-all" } else { "reader-collapse-all" })
+    let mut button =
+        Button::new(label).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small).help(help).on_press(
+            move |host: &mut H| {
+                expand_all(host, opened);
+            },
+        );
+    if let Some(hint) = keys.hint(single_keys) {
+        button = button.shortcut(hint);
+    }
+    button.build(k).key(if opened { "reader-expand-all" } else { "reader-collapse-all" })
 }
 
 /// Opens up every message of the open conversation (`opened`), or closes every one but the

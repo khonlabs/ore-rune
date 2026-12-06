@@ -182,3 +182,10 @@ pub static CLOCK: Icon = Icon {
     view: 16.0,
     body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M8 5V8L10 9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// A gear: Settings.
+pub static SETTINGS: Icon = Icon {
+    name: "ore-settings",
+    view: 16.0,
+    body: r#"<path d="M6.9 3.43L7.2 2.05H8.8L9.1 3.43L10.46 3.99L11.64 3.23L12.77 4.36L12.01 5.54L12.57 6.9L13.95 7.2V8.8L12.57 9.1L12.01 10.46L12.77 11.64L11.64 12.77L10.46 12.01L9.1 12.57L8.8 13.95H7.2L6.9 12.57L5.54 12.01L4.36 12.77L3.23 11.64L3.99 10.46L3.43 9.1L2.05 8.8V7.2L3.43 6.9L3.99 5.54L3.23 4.36L4.36 3.23L5.54 3.99Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2" fill="none"/>"#,
+};

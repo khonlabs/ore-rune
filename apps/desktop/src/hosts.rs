@@ -3,17 +3,19 @@
 
 use std::path::PathBuf;
 
-use ore_core::document::{Href, SourceId};
+use ore_core::document::{Href, RemoteContent, SourceId};
 use ore_core::selection::Event;
 use ore_core::{AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Scope, Selection};
 use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost};
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_reader::{self as reader, Picture, Reader, ReaderHost, Reading};
+use ore_feature_settings::{Choice, Choices, Settings, SettingsHost};
 use ore_feature_sidebar::{Arrangement, SidebarHost};
+use ore_ui::keys::ShortcutGroup;
 use rune::{PointerPress, Tx};
 
-use crate::App;
+use crate::{App, shell};
 
 impl SidebarHost for App {
     fn store(&self) -> &MailStore {
@@ -38,6 +40,28 @@ impl SidebarHost for App {
 
     fn keep_arrangement(&mut self) {
         App::keep_arrangement(self);
+    }
+}
+
+impl SettingsHost for App {
+    fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    fn settings_mut(&mut self) -> &mut Settings {
+        &mut self.settings
+    }
+
+    fn choices(&self) -> &Choices {
+        &self.choices
+    }
+
+    fn make_choice(&mut self, choice: Choice) {
+        App::make_choice(self, choice);
+    }
+
+    fn shortcuts(&self) -> Vec<ShortcutGroup> {
+        shell::shortcuts()
     }
 }
 
@@ -98,6 +122,14 @@ impl ReaderHost for App {
 
     fn selection(&self) -> &Selection {
         &self.selection
+    }
+
+    fn remote_content(&self) -> RemoteContent {
+        self.choices.remote_content
+    }
+
+    fn single_keys(&self) -> bool {
+        self.choices.single_keys
     }
 
     fn apply(&mut self, intent: MailIntent, _: &mut Tx) {

@@ -11,6 +11,7 @@ members = [
     "features/message-list",
     "features/outbox",
     "features/reader",
+    "features/settings",
     "features/sidebar",
 ]
 default-members = ["apps/desktop"]
@@ -32,6 +33,7 @@ ore-feature-composer = { path = "features/composer" }
 ore-feature-message-list = { path = "features/message-list" }
 ore-feature-outbox = { path = "features/outbox" }
 ore-feature-reader = { path = "features/reader" }
+ore-feature-settings = { path = "features/settings" }
 ore-feature-sidebar = { path = "features/sidebar" }
 
 # Rune, pinned to one `dev` revision. Every `anomalyco/rune` line below, including each

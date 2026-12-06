@@ -288,6 +288,16 @@ fn keys_go_to_each_field_and_bcc_shows_for_it() {
 }
 
 #[test]
+fn settings_lists_the_composers_keys_in_the_order_it_reads_them() {
+    let writing = shortcuts();
+    assert_eq!(writing.title, "Writing");
+    let does: Vec<&str> = writing.shortcuts.iter().map(|shortcut| shortcut.does).collect();
+    assert_eq!(does, ["Send", "Attach Files…", "Discard Draft", "Go to To", "Go to Cc", "Go to Bcc", "Go to Subject"]);
+    assert_eq!(writing.shortcuts[0].keys.chords, [keys::SEND]);
+    assert!(writing.shortcuts.iter().all(|shortcut| shortcut.keys.single.is_none()), "keys go into the fields");
+}
+
+#[test]
 fn one_composer_is_expanded_at_a_time_and_its_title_bar_brings_one_forward() {
     let mut rt = writing_new();
     type_text(&mut rt, "ploy@ore.example");

@@ -1,6 +1,7 @@
 use std::fs;
 
 use ore_core::fixture;
+use ore_feature_settings::UNDO_SEND_CHOICES;
 
 use super::*;
 
@@ -13,6 +14,7 @@ fn with_nothing_kept_the_sidebar_starts_as_standard() {
     let (mut preferences, kept) = Preferences::start(Prefs::memory(), wake());
     assert_eq!(kept.arrangement.order(), ["all-inboxes", "flagged", "all-sent", "all-mail"]);
     assert_eq!(kept.arrangement.closed().count(), 0);
+    assert_eq!(kept.choices, Choices::DEFAULT);
     assert_eq!(preferences.failure(), None);
 }
 
@@ -29,6 +31,36 @@ fn what_the_person_changed_is_there_the_next_time_ore_starts() {
     let (_, kept) = Preferences::start(Prefs::at(&path), wake());
     assert_eq!(kept.arrangement.order(), order);
     assert!(kept.arrangement.is_closed(fixture::WORK) && !kept.arrangement.is_closed(fixture::PERSONAL));
+}
+
+#[test]
+fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    let (mut preferences, _) = Preferences::start(Prefs::at(&path), wake());
+    let chosen = Choices {
+        appearance: Appearance::Dark,
+        remote_content: RemoteContent::Load,
+        undo_send: UNDO_SEND_CHOICES[4],
+        single_keys: false,
+    };
+    for choice in [
+        Choice::Appearance(chosen.appearance),
+        Choice::RemoteContent(chosen.remote_content),
+        Choice::UndoSend(chosen.undo_send),
+        Choice::SingleKeys(chosen.single_keys),
+    ] {
+        preferences.keep(Preference::Choice(choice));
+    }
+    preferences.close();
+
+    let (_, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.choices, chosen);
+    // Each in a shape that reads without Ore.
+    let file = fs::read_to_string(&path).unwrap();
+    for kept in [r#""appearance": "dark""#, r#""sending.undo-send-seconds": 30"#, r#""shortcuts.single-keys": false"#] {
+        assert!(file.contains(kept), "{kept} in {file}");
+    }
 }
 
 #[test]
@@ -49,11 +81,20 @@ fn the_last_change_made_is_the_one_kept() {
 fn a_preference_kept_in_a_shape_ore_cant_read_starts_at_its_default() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("prefs.json");
-    fs::write(&path, r#"{"sidebar.order": 7, "sidebar.closed-accounts": [2, "three"]}"#).unwrap();
+    let written = r#"{
+        "sidebar.order": 7,
+        "sidebar.closed-accounts": [2, "three"],
+        "appearance": "sepia",
+        "reading.load-remote-content": "yes",
+        "sending.undo-send-seconds": 7,
+        "shortcuts.single-keys": null
+    }"#;
+    fs::write(&path, written).unwrap();
 
     let (_, kept) = Preferences::start(Prefs::at(&path), wake());
     assert_eq!(kept.arrangement.order(), ["all-inboxes", "flagged", "all-sent", "all-mail"]);
     assert_eq!(kept.arrangement.closed().count(), 0);
+    assert_eq!(kept.choices, Choices::DEFAULT);
 }
 
 #[test]

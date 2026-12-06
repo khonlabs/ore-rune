@@ -7,7 +7,6 @@
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use ore_core::outbox::Failure;
 use ore_core::selection::Event;
@@ -25,9 +24,6 @@ use super::history::{Change, ChangeId};
 use super::wake::Wake;
 use super::{Notice, random_bytes};
 use crate::App;
-
-/// How long a message sent is held for the person to take it back, until Settings let them choose.
-pub(crate) const UNDO_SEND: Duration = Duration::from_secs(5);
 
 /// The wake that starts a message on its way once its hold ends or its next try is due.
 const OUTBOX_DUE: WakeKey = WakeKey::new(3);
@@ -179,8 +175,9 @@ impl App {
         let now = format::now();
         let stamp = Stamp { date: now, unique: u128::from_le_bytes(random_bytes()) };
         let fallback = self.selection.fallback(&message_list::rows(self));
-        match self.store.queue(draft, stamp, now + self.undo_send) {
-            Ok(id) if !self.undo_send.is_zero() => {
+        let hold = self.choices.undo_send;
+        match self.store.queue(draft, stamp, now + hold) {
+            Ok(id) if !hold.is_zero() => {
                 let change = self.history.record(Change::Send(id));
                 self.notices.say(Notice::Sending { change });
             }

@@ -1,10 +1,15 @@
+use std::collections::HashSet;
 use std::sync::mpsc;
 
 use ore_core::{MailboxId, MessageId, Scope, fixture};
-use rune::{Key, KeyEvent, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
+use ore_feature_settings::{Choice, Page};
+use ore_ui::keys::Shortcut;
+use rune::{Chord, Key, KeyEvent, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
+use rune_kit::shell;
 
+use super::shortcuts;
 use crate::app::App;
-use crate::testing::{click, command, press, reading, rows, settle, texts, type_key, typing, window};
+use crate::testing::{click, command, press, reading, rows, settle, shift_command, texts, type_key, typing, window};
 
 /// Ore with the first message of the personal Inbox open.
 fn reading_inbox() -> (Runtime<App>, mpsc::Receiver<()>, MessageId) {
@@ -50,6 +55,43 @@ fn single_keys_file_and_mark_the_open_message_and_command_z_takes_it_back() {
     press(&mut rt, Key::Command('z'), command());
     assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
     assert_eq!(rt.state.selection.open(), Some(open), "and it opens again where it was");
+}
+
+#[test]
+fn with_single_keys_turned_off_letters_do_nothing_and_the_list_keys_still_work() {
+    let (mut rt, _woken, open) = reading_inbox();
+    rt.update(|app, _| app.make_choice(Choice::SingleKeys(false)));
+    type_key(&mut rt, 'e');
+    type_key(&mut rt, 's');
+    type_key(&mut rt, 'j');
+    assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
+    assert!(!rt.state.store.message(open).unwrap().is_flagged());
+    assert_eq!(rt.state.selection.open(), Some(open), "j moves nothing");
+
+    press(&mut rt, Key::Down, Mods::default());
+    assert_ne!(rt.state.selection.open(), Some(open), "↓ still does");
+    press(&mut rt, Key::Up, Mods::default());
+    press(&mut rt, Key::Backspace, Mods::default());
+    assert!(filed_in(&rt, open, fixture::PERSONAL_TRASH), "so does ⌫");
+    press(&mut rt, Key::Command('z'), command());
+    assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX), "and ⌘Z");
+}
+
+#[test]
+fn command_comma_opens_settings_and_nothing_behind_it_moves_while_it_is_open() {
+    let (mut rt, _woken, open) = reading_inbox();
+    press(&mut rt, Key::Command(','), command());
+    assert!(rt.state.settings.is_open());
+    assert!(rt.find("settings-appearance").is_some());
+    type_key(&mut rt, 'e');
+    press(&mut rt, Key::Down, Mods::default());
+    assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
+    assert_eq!(rt.state.selection.open(), Some(open));
+
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.settings.is_open());
+    type_key(&mut rt, 'e');
+    assert!(filed_in(&rt, open, fixture::PERSONAL_ARCHIVE), "closed, the keys are the list's again");
 }
 
 #[test]
@@ -188,4 +230,57 @@ fn command_a_chooses_every_row_unless_typing_takes_it() {
     let chosen = rt.state.selection.clone();
     press(&mut rt, Key::Command('a'), command());
     assert_eq!(rt.state.selection, chosen, "in the search field it selects what was typed");
+}
+
+#[test]
+fn c_writes_a_new_message_and_once_single_keys_are_off_only_command_n_does() {
+    let (mut rt, woken, _) = reading_inbox();
+    type_key(&mut rt, 'c');
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-1-page").is_some());
+    type_key(&mut rt, 'c');
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-2-page").is_none(), "in To, c is typed");
+
+    let (mut rt, woken, _) = reading_inbox();
+    rt.update(|app, _| app.make_choice(Choice::SingleKeys(false)));
+    type_key(&mut rt, 'c');
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-1-page").is_none());
+    press(&mut rt, Key::Command('n'), command());
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-1-page").is_some());
+}
+
+#[test]
+fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
+    let groups = shortcuts();
+    let titles: Vec<&str> = groups.iter().map(|group| group.title).collect();
+    assert_eq!(titles, ["Mail", "Message List", "Messages", "Answering", "Conversation", "Writing"]);
+    let listed: Vec<Shortcut> = groups.iter().flat_map(|group| group.shortcuts.iter().copied()).collect();
+
+    let singles: Vec<char> = listed.iter().filter_map(|shortcut| shortcut.keys.single).collect();
+    assert_eq!(singles.iter().collect::<HashSet<_>>().len(), singles.len(), "a single key does one thing: {singles:?}");
+    let chords: Vec<Chord> = listed.iter().flat_map(|shortcut| shortcut.keys.chords.iter().copied()).collect();
+    assert_eq!(chords.iter().collect::<HashSet<_>>().len(), chords.len(), "a chord does one thing");
+
+    // The sidebar's key is read by rune-kit: the one listed is one it reads.
+    let sidebar = listed.iter().find(|shortcut| shortcut.does == "Show or Hide Sidebar").unwrap();
+    let toggle = KeyEvent { key: Key::Command('b'), mods: shift_command() };
+    assert!(sidebar.keys.chords[0].matches(&toggle) && shell::is_sidebar_toggle(&toggle));
+}
+
+#[test]
+fn the_shortcuts_page_lists_the_keys_of_the_window_the_reader_and_the_composer() {
+    let (mut rt, woken, _) = reading_inbox();
+    rt.update(|app, _| {
+        app.settings.open();
+        app.settings.show(Page::Shortcuts);
+    });
+    settle(&mut rt, &woken);
+    for key in
+        ["New Message-single", "Next Message-chord", "Archive-single", "Reply-chord", "Expand All-single", "Send-chord"]
+    {
+        assert!(rt.find(&format!("settings-shortcut-{key}")).is_some(), "{key} is listed");
+    }
 }

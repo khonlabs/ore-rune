@@ -128,6 +128,10 @@ fn mail_thrown_away_lies_in_trash_or_junk_trash_first() {
     assert_eq!(discarded(junk), Some(Discarded::Junk));
     assert_eq!(discarded(trash), Some(Discarded::Trash));
     assert_eq!(discarded(both), Some(Discarded::Trash));
+    // In Junk counts wherever else it is: spam in Trash too still tells a spammer it was read.
+    let is_junk = |id| store.is_junk(store.message(id).unwrap());
+    assert!(!is_junk(kept) && !is_junk(trash));
+    assert!(is_junk(junk) && is_junk(both));
 }
 
 #[test]

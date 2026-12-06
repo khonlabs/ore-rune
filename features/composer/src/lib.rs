@@ -28,6 +28,7 @@ mod writing;
 
 use ore_core::{Draft, DraftId, MailStore, MessageId, OutgoingAttachment};
 use ore_ui::Scheme;
+use ore_ui::keys::ShortcutGroup;
 use rune::El;
 
 use autosave::{Effect, Event};
@@ -139,6 +140,11 @@ pub fn footprint(dock: &Dock) -> f32 {
 /// What the expanded composer asks, laid over the window above everything else.
 pub fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     asking::overlays(host, scheme, layer);
+}
+
+/// The expanded composer's keys, as Settings lists them.
+pub fn shortcuts() -> ShortcutGroup {
+    ShortcutGroup { title: "Writing", shortcuts: keys::shortcuts() }
 }
 
 /// Keeps composer `id`'s draft as it stands, unless there is nothing in it: what was kept before

@@ -5,5 +5,5 @@ mod notices;
 mod unopened;
 mod view;
 
-pub(crate) use keys::on_key;
+pub(crate) use keys::{on_key, shortcuts};
 pub(crate) use view::view;

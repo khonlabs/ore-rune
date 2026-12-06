@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::sync::mpsc;
+use std::time::Duration;
 
+use ore_core::document::RemoteContent;
 use ore_core::{
     Account, AccountId, Action, Address, Body, MailIntent, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
     Provider, Scope, fixture,
@@ -220,6 +222,22 @@ fn pictures_on_the_web_load_once_the_person_allows_them() {
     assert_eq!(role(&rt, &format!("reader-picture-{}-0", newest.0)), Some("img"));
 }
 
+#[test]
+fn pictures_on_the_web_load_unasked_once_the_person_chooses_so_in_settings() {
+    let logo = "https://news.example/logo.svg";
+    let web = Arc::new(FakeWeb::with(logo, br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>"#));
+    let (mut rt, woken) = demo_window(web.clone());
+    rt.update(|app, _| app.make_choice(Choice::RemoteContent(RemoteContent::Load)));
+    let newest = rows(&rt.state)[0];
+    let page = format!(r#"<p>News</p><img src="{logo}" width="40" height="20" alt="News logo">"#);
+    rt.state.store.set_body(newest, Body { html: Some(page), ..Body::default() }).unwrap();
+    click(&mut rt, &woken, &format!("message-{}", newest.0));
+    settle(&mut rt, &woken);
+    assert_eq!(web.asked(), [logo]);
+    assert!(rt.find(&format!("reader-load-images-{}", newest.0)).is_none(), "nothing to ask");
+    assert_eq!(role(&rt, &format!("reader-picture-{}-0", newest.0)), Some("img"));
+}
+
 // Search.
 
 fn titled(app: &App, subject: &str) -> MessageId {
@@ -420,6 +438,26 @@ fn how_the_sidebar_was_arranged_is_there_when_ore_opens_again() {
     settle(&mut next, &woken);
     assert!(next.state.arrangement.is_closed(HOME));
     assert!(next.find(&inbox).is_none(), "it opens closed");
+}
+
+#[test]
+fn the_choices_made_in_settings_are_there_when_ore_opens_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mail, prefs) = (folder.path().join("Mail.sqlite"), folder.path().join("prefs.json"));
+    let open = || App::on_file(mail.clone(), Prefs::at(&prefs), Arc::new(FakeWeb::default()), None);
+    let (mut rt, woken) = window(open());
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.choices, Choices::DEFAULT);
+    rt.update(|app, _| {
+        app.make_choice(Choice::Appearance(Appearance::Dark));
+        app.make_choice(Choice::UndoSend(Duration::ZERO));
+    });
+    rt.update(|app, tx| app.close(tx));
+
+    let (mut next, woken) = window(open());
+    settle(&mut next, &woken);
+    let expected = Choices { appearance: Appearance::Dark, undo_send: Duration::ZERO, ..Choices::DEFAULT };
+    assert_eq!(next.state.choices, expected);
 }
 
 #[test]

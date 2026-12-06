@@ -20,7 +20,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, message: MessageId, document: &Docum
         host,
         message,
         document,
-        loads_remote_images: host.reader().loads_remote_images(message),
+        loads_remote_images: crate::loads_remote_images(host, message),
         pictures: Cell::new(0),
         k: &scheme.kit,
     };

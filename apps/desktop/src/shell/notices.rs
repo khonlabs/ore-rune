@@ -8,6 +8,7 @@ use ore_ui::{Scheme, space};
 use rune::{Edge, El, Spring, Transition, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
+use super::keys;
 use crate::App;
 use crate::app::Notice;
 
@@ -62,8 +63,10 @@ fn banner(s: &App, id: u64, notice: &Notice, k: &Kit) -> El {
             .control_size(ControlSize::Small)
             .on_press_tx(move |s: &mut App, tx: &mut Tx| s.undo_change(change, tx.clock()));
         // ⌘Z takes back the newest change: the key is this button's only while it reports that.
-        if s.history.latest() == Some(change) {
-            undo = undo.shortcut("mod+z").show_shortcut();
+        if s.history.latest() == Some(change)
+            && let Some(hint) = keys::UNDO.hint(s.choices.single_keys)
+        {
+            undo = undo.shortcut(hint).show_shortcut();
         }
         line = line.child(undo.build(k).key(format!("notice-{id}-undo")));
     }

@@ -1,11 +1,12 @@
-//! Filing and marking the chosen messages, one or several: the toolbar's buttons and the single
-//! keys that do the same ([`Command`], [`command_for`]), the Move to… menu, and the question
-//! before messages are deleted for good. Each ends as one [`MailIntent`] for all of them, handed
-//! to [`ReaderHost::apply`].
+//! Filing and marking the chosen messages, one or several: the toolbar's buttons and the keys
+//! that do the same ([`Command`]), the Move to… menu, and the question before messages are
+//! deleted for good. Each ends as one [`MailIntent`] for all of them, handed to
+//! [`ReaderHost::apply`].
 
 use ore_core::{Action, Discarded, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId, Scope};
+use ore_ui::keys::{Keys, Press, Shortcut};
 use ore_ui::{Scheme, icons, space, widgets};
-use rune::{El, Icon, Tx, el, icon, row, text};
+use rune::{Chord, ChordKey, El, Icon, Tx, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
 use crate::{Asking, ReaderHost, chosen, newest_first};
@@ -29,31 +30,49 @@ pub enum Command {
     DeleteForever,
 }
 
-/// The single keys that run a command while nothing takes typing: Gmail's, so habits carry
-/// over. ⌫ moves to Trash as well; the window reads that key itself.
-const KEYS: [(char, Command); 8] = [
-    ('e', Command::Archive),
-    ('!', Command::Junk),
-    ('#', Command::Trash),
-    ('i', Command::MoveToInbox),
-    ('I', Command::MarkRead(true)),
-    ('U', Command::MarkRead(false)),
-    ('s', Command::ToggleFlag),
-    ('v', Command::MoveTo),
-];
-
-/// The command `key`, typed on its own, runs.
-pub fn command_for(key: char) -> Option<Command> {
-    KEYS.iter().find(|(k, _)| *k == key).map(|&(_, command)| command)
+impl Command {
+    /// What the command does, as a list of shortcuts names it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Archive => "Archive",
+            Self::Junk => "Move to Junk",
+            Self::Trash => "Move to Trash",
+            Self::MoveToInbox => "Move to Inbox",
+            Self::MarkRead(true) => "Mark as Read",
+            Self::MarkRead(false) => "Mark as Unread",
+            Self::ToggleFlag => "Flag or Unflag",
+            Self::MoveTo => "Move to…",
+            Self::DeleteForever => "Delete Forever…",
+        }
+    }
 }
 
-/// How a button's tooltip names the key that does what it does: "E", "⇧I", "!".
-pub(crate) fn key_hint(command: Command) -> Option<String> {
-    if command == Command::Trash {
-        return Some("⌫".to_owned());
-    }
-    let (key, _) = KEYS.iter().find(|(_, c)| *c == command)?;
-    Some(if key.is_uppercase() { format!("⇧{key}") } else { key.to_uppercase().collect() })
+/// The keys that run each command on the chosen messages, in the order Settings lists them:
+/// Gmail's single keys, so habits carry over, and Delete for Trash besides, ⌫ or ⌦.
+const KEYS: [(Command, Keys); 8] = [
+    (Command::Archive, Keys::single('e')),
+    (Command::Junk, Keys::single('!')),
+    (Command::Trash, Keys::single('#').or(&[Chord::new(ChordKey::Backspace), Chord::new(ChordKey::Delete)])),
+    (Command::MoveToInbox, Keys::single('i')),
+    (Command::MoveTo, Keys::single('v')),
+    (Command::MarkRead(true), Keys::single('I')),
+    (Command::MarkRead(false), Keys::single('U')),
+    (Command::ToggleFlag, Keys::single('s')),
+];
+
+/// The keys that run `command`: none for Delete Forever, which is asked first.
+pub(crate) fn keys(command: Command) -> Keys {
+    KEYS.iter().find(|(c, _)| *c == command).map_or(Keys::chords(&[]), |&(_, keys)| keys)
+}
+
+/// The command `press` runs.
+pub(crate) fn command_for(press: Press<'_>, tx: &Tx) -> Option<Command> {
+    KEYS.iter().find(|(_, keys)| keys.matches(press, tx)).map(|&(command, _)| command)
+}
+
+/// The commands and their keys, as Settings lists them.
+pub(crate) fn shortcuts() -> Vec<Shortcut> {
+    KEYS.iter().map(|&(command, keys)| Shortcut { does: command.title(), keys }).collect()
 }
 
 /// Runs `command` on the chosen messages. False when none is chosen, or the command has nothing
@@ -194,8 +213,8 @@ pub(crate) fn marking(messages: &[&Message]) -> [Filing; 2] {
 /// offers the way back and the way out for good rather than the way in.
 pub(crate) fn filing_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> El {
     let mut filed = row().gap(space::XS).center_y();
-    for &(key, glyph, label, command) in filing(discarded(host.store(), chosen)) {
-        filed = filed.child(button::<H>(k, key, glyph, label, command));
+    for &filing in filing(discarded(host.store(), chosen)) {
+        filed = filed.child(button::<H>(filing, host.single_keys(), k));
     }
     match move_menu(host, chosen, k) {
         Some(menu) => filed.child(menu.build_trigger(k)),
@@ -204,22 +223,23 @@ pub(crate) fn filing_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &K
 }
 
 /// The toolbar's buttons for how `chosen` are marked.
-pub(crate) fn marking_buttons<H: ReaderHost>(chosen: &[&Message], k: &Kit) -> El {
+pub(crate) fn marking_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> El {
     let mut marked = row().gap(space::XS).center_y();
-    for (key, glyph, label, command) in marking(chosen) {
-        marked = marked.child(button::<H>(k, key, glyph, label, command));
+    for filing in marking(chosen) {
+        marked = marked.child(button::<H>(filing, host.single_keys(), k));
     }
     marked
 }
 
-fn button<H: ReaderHost>(k: &Kit, key: &str, glyph: &'static Icon, label: &str, command: Command) -> El {
+/// The button that runs `command`; its tooltip names the key that does too.
+fn button<H: ReaderHost>((key, glyph, label, command): Filing, single_keys: bool, k: &Kit) -> El {
     let mut button =
         IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label).help(label).on_press_tx(
             move |host: &mut H, tx: &mut Tx| {
                 run(host, command, tx);
             },
         );
-    if let Some(hint) = key_hint(command) {
+    if let Some(hint) = keys(command).hint(single_keys) {
         button = button.shortcut(hint);
     }
     button.build(k).key(format!("reader-{key}"))
@@ -240,7 +260,7 @@ fn move_menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Option<Me
         .label("Move to…")
         .help("Move to…")
         .on_press(move |host: &mut H| host.reader_mut().asking = Some(Asking::MoveTo(asked.clone())));
-    if let Some(hint) = key_hint(Command::MoveTo) {
+    if let Some(hint) = keys(Command::MoveTo).hint(host.single_keys()) {
         trigger = trigger.shortcut(hint);
     }
     let menu = Menu::new("reader-move")

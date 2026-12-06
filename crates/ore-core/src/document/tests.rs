@@ -89,3 +89,12 @@ fn a_table_is_as_wide_as_its_widest_row() {
     assert_eq!(table.columns(), 3);
     assert_eq!(Table::default().columns(), 0);
 }
+
+#[test]
+fn pictures_on_the_web_load_unasked_only_when_chosen_and_never_in_junk() {
+    assert_eq!(RemoteContent::default(), RemoteContent::Ask);
+    assert!(!RemoteContent::Ask.loads_unasked(false));
+    assert!(!RemoteContent::Ask.loads_unasked(true));
+    assert!(RemoteContent::Load.loads_unasked(false));
+    assert!(!RemoteContent::Load.loads_unasked(true));
+}

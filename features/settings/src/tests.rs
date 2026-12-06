@@ -1,0 +1,199 @@
+use std::time::Duration;
+
+use ore_core::document::RemoteContent;
+use ore_ui::Theme;
+use ore_ui::keys::{Keys, Shortcut, ShortcutGroup};
+use rune::{Cx, ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, row};
+
+use super::*;
+
+struct Host {
+    theme: Theme,
+    settings: Settings,
+    choices: Choices,
+    /// Every choice made, in order.
+    made: Vec<Choice>,
+}
+
+impl SettingsHost for Host {
+    fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    fn settings_mut(&mut self) -> &mut Settings {
+        &mut self.settings
+    }
+
+    fn choices(&self) -> &Choices {
+        &self.choices
+    }
+
+    fn make_choice(&mut self, choice: Choice) {
+        self.choices.apply(choice);
+        self.made.push(choice);
+    }
+
+    fn shortcuts(&self) -> Vec<ShortcutGroup> {
+        let reply = Shortcut { does: "Reply", keys: Keys::single('r').or(&[REPLY]) };
+        let read = Shortcut { does: "Mark as Read", keys: Keys::single('I') };
+        let undo = Shortcut { does: "Undo", keys: Keys::chords(&[UNDO]) };
+        vec![
+            ShortcutGroup { title: "Messages", shortcuts: vec![reply, read] },
+            ShortcutGroup { title: "Mail", shortcuts: vec![undo] },
+        ]
+    }
+}
+
+const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
+const UNDO: Chord = Chord::new(ChordKey::Char('z')).with(ChordMod::Primary);
+
+fn view(host: &Host, _: &mut Cx<Host>) -> El {
+    let scheme = host.theme.scheme(false);
+    let mut layer = Vec::new();
+    overlay(host, scheme, &mut layer);
+    rune_kit::root(row().w_full().h_full().child(button::<Host>(scheme)), layer)
+}
+
+fn window() -> Runtime<Host> {
+    let host = Host { theme: Theme::ore(), settings: Settings::default(), choices: Choices::DEFAULT, made: Vec::new() };
+    let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
+    rt.frame(0.0);
+    rt
+}
+
+fn settle(rt: &mut Runtime<Host>) {
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0);
+}
+
+fn element(rt: &Runtime<Host>, found: impl Fn(&ElementInfo) -> bool) -> Option<ElementInfo> {
+    rt.elements().into_iter().find(|element| !element.exiting && found(element))
+}
+
+fn shown(rt: &Runtime<Host>, key: &str) -> bool {
+    element(rt, |element| element.key.as_deref() == Some(key)).is_some()
+}
+
+/// Presses the segment named `name` of a choice or of the tabs.
+fn pick(rt: &mut Runtime<Host>, name: &str) {
+    let segment = element(rt, |e| matches!(e.role, "radio" | "tab") && e.label.as_deref() == Some(name));
+    let [x, y, w, h] = segment.unwrap_or_else(|| panic!("a segment named {name}")).rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+/// The gear opens Settings, on its first page.
+fn opened() -> Runtime<Host> {
+    let mut rt = window();
+    rt.click("settings-button");
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn the_gear_opens_settings_on_general_and_escape_closes_it() {
+    let mut rt = window();
+    assert!(!shown(&rt, "settings"));
+    rt.click("settings-button");
+    settle(&mut rt);
+    assert_eq!(rt.state.settings.page(), Some(Page::General));
+    assert!(shown(&rt, "settings-appearance"));
+
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(!rt.state.settings.is_open());
+    assert!(!shown(&rt, "settings-appearance"));
+}
+
+#[test]
+fn opening_settings_again_while_open_leaves_it_as_it_is() {
+    let mut settings = Settings::default();
+    assert_eq!(settings.page(), None);
+    settings.show(Page::General);
+    assert_eq!(settings.page(), None, "a page shows only while open");
+    settings.open();
+    settings.open();
+    assert_eq!(settings.page(), Some(Page::General));
+    settings.close();
+    settings.close();
+    assert!(!settings.is_open());
+}
+
+#[test]
+fn the_theme_is_chosen_from_system_light_and_dark() {
+    let mut rt = opened();
+    pick(&mut rt, "Dark");
+    assert_eq!(rt.state.made, [Choice::Appearance(Appearance::Dark)]);
+    assert_eq!(rt.state.choices.appearance, Appearance::Dark);
+    pick(&mut rt, "System");
+    assert_eq!(rt.state.choices.appearance, Appearance::System);
+}
+
+#[test]
+fn the_switch_loads_pictures_on_the_web_unasked_and_again_on_request() {
+    let mut rt = opened();
+    rt.click("settings-remote-content");
+    settle(&mut rt);
+    assert_eq!(rt.state.choices.remote_content, RemoteContent::Load);
+    rt.click("settings-remote-content");
+    settle(&mut rt);
+    assert_eq!(rt.state.made, [Choice::RemoteContent(RemoteContent::Load), Choice::RemoteContent(RemoteContent::Ask)],);
+}
+
+#[test]
+fn the_hold_to_take_a_message_back_is_off_or_up_to_thirty_seconds() {
+    let mut rt = opened();
+    pick(&mut rt, "Off");
+    assert_eq!(rt.state.choices.undo_send, Duration::ZERO);
+    pick(&mut rt, "30 s");
+    assert_eq!(rt.state.made, [Choice::UndoSend(Duration::ZERO), Choice::UndoSend(Duration::from_secs(30))]);
+}
+
+/// The label of the keycaps keyed `key`: their keys, as this platform names them.
+fn caps(rt: &Runtime<Host>, key: &str) -> Option<String> {
+    element(rt, |element| element.key.as_deref() == Some(key)).and_then(|element| element.label)
+}
+
+#[test]
+fn shortcuts_lists_each_key_beside_what_it_does_and_settings_opens_again_on_it() {
+    let mut rt = opened();
+    pick(&mut rt, "Shortcuts");
+    assert_eq!(rt.state.settings.page(), Some(Page::Shortcuts));
+    assert!(shown(&rt, "settings-page-shortcuts"), "a page of its own, which opens at its top");
+    assert!(!shown(&rt, "settings-appearance"));
+
+    let platform = KeyPlatform::current();
+    assert_eq!(caps(&rt, "settings-shortcut-Reply-single").as_deref(), Some("R"));
+    assert_eq!(caps(&rt, "settings-shortcut-Reply-chord"), Some(REPLY.keycaps_on(platform).join(" ")));
+    assert_eq!(
+        caps(&rt, "settings-shortcut-Mark as Read-single"),
+        Some(ore_ui::keys::single_chord('I').keycaps_on(platform).join(" "))
+    );
+    assert!(shown(&rt, "settings-shortcut-Undo-chord"));
+    assert!(!shown(&rt, "settings-shortcut-Undo-single"), "it has no single key");
+
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    settle(&mut rt);
+    rt.click("settings-button");
+    settle(&mut rt);
+    assert_eq!(rt.state.settings.page(), Some(Page::Shortcuts), "where the person left it");
+}
+
+#[test]
+fn turning_single_keys_off_dims_them_and_leaves_the_chords() {
+    let mut rt = opened();
+    pick(&mut rt, "Shortcuts");
+    rt.click("settings-single-keys");
+    settle(&mut rt);
+    assert_eq!(rt.state.made, [Choice::SingleKeys(false)]);
+    assert_eq!(caps(&rt, "settings-shortcut-Reply-single").as_deref(), Some("R, turned off"));
+    assert_eq!(caps(&rt, "settings-shortcut-Reply-chord"), Some(REPLY.keycaps_on(KeyPlatform::current()).join(" ")));
+
+    rt.click("settings-single-keys");
+    settle(&mut rt);
+    assert!(rt.state.choices.single_keys);
+    assert_eq!(caps(&rt, "settings-shortcut-Reply-single").as_deref(), Some("R"));
+}

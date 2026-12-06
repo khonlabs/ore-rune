@@ -46,7 +46,7 @@ impl Transport for Server {
 fn sending(server: &Arc<Server>, hold: Duration) -> (Runtime<App>, Receiver<()>, MessageId) {
     let (mut app, open) = reading(Scope::Mailbox(fixture::WORK_INBOX));
     app = app.sending_through(server.clone());
-    app.undo_send = hold;
+    app.choices.undo_send = hold;
     let (rt, woken) = window(app);
     (rt, woken, open)
 }

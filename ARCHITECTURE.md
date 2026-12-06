@@ -41,9 +41,10 @@ ore-rune/
 │           ├── app/history History: การเปลี่ยนที่ undo ได้ (ใหม่สุดท้าย, เก็บ 100) ระบุด้วย `ChangeId`
 │           ├── app/notices Notices: บอกว่าการเปลี่ยนทำอะไร (+ Undo) และอะไรผิดพลาด จับเวลาด้วย rune-kit `ToastStack`
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
-│           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost / ComposerHost / OutboxHost for App
-│           ├── shell/      view.rs (SplitView: sidebar + Outbox | list | reader, dock ของ composer) · keys.rs (คีย์ทั้งหน้าต่าง:
-│           │               ⌘N, ⌘F, ⌘Z, ⌘A, ⌘R/⇧⌘R/⇧⌘F, ↑/↓, ⇧↑/⇧↓, คีย์เดี่ยว)
+│           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost / ComposerHost / OutboxHost / SettingsHost
+│           │               for App
+│           ├── shell/      view.rs (SplitView: sidebar + Outbox + ปุ่ม Settings | list | reader, dock ของ composer)
+│           │               · keys.rs (ตารางคีย์ของหน้าต่าง `WINDOW`/`LIST` แล้วส่งต่อ reader; รวมทุกตารางให้ Settings)
 │           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · notices.rs (แถบ notice ใต้ content)
 │           │               · unopened.rs (หน้าเปิดเมลไม่ได้)
 │           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
@@ -59,8 +60,10 @@ ore-rune/
 │   │                       เขียนตอบ (Reply / Reply All / Forward, Edit Draft)
 │   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง), field, ไฟล์ที่แนบ,
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง
-│   └── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไป (state machine `Outbox`),
-│                           Send Again / Try Now / Edit / Discard…
+│   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไป (state machine `Outbox`),
+│   │                       Send Again / Try Now / Edit / Discard…
+│   └── settings/           ore-feature-settings: `Choices` (theme, remote content, undo send, คีย์เดี่ยว) + panel (state
+│                           machine `Settings`): หน้า General และ Shortcuts
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account, Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Selection (state machine ของแถวที่เลือก),
@@ -73,7 +76,8 @@ ore-rune/
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น, จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls)
 │   ├── ore-store/          เมลบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load / body /
 │   │                       write_file / search_bodies / search_text
-│   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets
+│   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
+│                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง)
 └── scripts/arch-check.sh   guardrails
 ```
 
@@ -128,7 +132,8 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   ย่อหน้าห่างกัน, list copy พร้อม marker); ระยะและตัวอักษรจาก `ore_ui::prose`; ลิงก์สี ink ขีดเส้นใต้จาง ๆ
   (ไม่ใช้ signal); ลิงก์ที่เสี่ยงขึ้น dialog บอกเหตุผล และแสดง address โดยเน้น host แบบ address bar ก่อนเปิด
   (`links.rs`; Cancel เป็นปุ่ม default ที่ Return/Space/Escape ไปถึง, เปิดลิงก์ได้ต้องกด Open Link เท่านั้น); รูปจากเว็บซ่อนไว้จนผู้ใช้กด
-  Load Images ทีละข้อความ (ระหว่างนั้นแสดง alt text)
+  Load Images ทีละข้อความ (ระหว่างนั้นแสดง alt text) เว้นแต่เลือกใน Settings ให้โหลดเอง — `RemoteContent::loads_unasked(in_junk)`:
+  เมลใน Junk (`MailStore::is_junk`) ไม่โหลดเองเด็ดขาด; `reader::loads_remote_images` เป็นที่เดียวที่ตัดสิน ทั้ง reader และ app ใช้
 - **app (`app/bodies`)** — ผ่าน `ReaderHost::{reading, picture}`:
   - body ขอจาก disk thread ตอนข้อความถูกแสดง (`Stage`: Fetching → Parsing → Read | Unavailable); reader เห็นเป็น
     `Reading`: Pending (ยังไม่แสดงอะไร ไม่ให้หน้ากระโดดจาก preview เป็น body), Read (Document),
@@ -313,7 +318,8 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   label ที่เปิดอยู่ด้วย (`Move { from }`)
 - **Delete Forever** — เฉพาะเมลใน Trash/Junk; Dialog ที่ Cancel เป็นปุ่ม default (Return = เก็บไว้) บอกหัวเรื่องเมื่อมีข้อความเดียว
   และจำนวนเมื่อหลายข้อความ
-- **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫ = Trash; `;` `:` เปิด/ยุบทั้ง conversation) — `shell/keys` อ่านด้วย `latin::shortcut_char`: layout ที่พิมพ์ตัวละติน
+- **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫/⌦ = Trash; `;` `:` เปิด/ยุบทั้ง conversation) อยู่ในตาราง `KEYS` ของ
+  `triage`/`answer`/`conversation` (ดูหัวข้อ Settings และคีย์) — `shell/keys` อ่านตัวที่พิมพ์ด้วย `latin::shortcut_char`: layout ที่พิมพ์ตัวละติน
   ใช้ตัวที่พิมพ์ (E ของ Dvorak คือ E), layout อื่นเช่นไทยใช้ตัวของ US keyboard ที่ตำแหน่งนั้น (`tx.physical_key()`) — ตัดสิน
   ต่อ layout ด้วย `tx.key_base()` ไม่ใช่ต่อตัวอักษร: Shift-1 บนไทยพิมพ์ "+" แต่คือ "!"
 - **คลิกไม่เอาโฟกัส** — `shell::view` เรียก `cx.keyboard_focus_only()`: ปุ่มที่คลิกไม่รับ keyboard focus (แบบ AppKit)
@@ -336,7 +342,9 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   - อ่านครั้งเดียวตอนสร้าง `App` ก่อน frame แรก เพราะ frame แรกแสดงมัน (ไฟล์ไม่กี่บรรทัด) — ครั้งเดียวที่ UI thread อ่านไฟล์
   - `Preferences::keep(Preference)` ส่งให้ worker (`rune::task::serve("ore-prefs")`) เขียนตามลำดับที่เปลี่ยน; เขียนไม่ได้ →
     บอกครั้งเดียวต่อช่วงที่ล้ม (notice ปัญหา); `close` ตอน quit รอที่ยังไม่ได้เขียนไม่เกิน 2 s แบบเดียวกับเมล
-  - ค่าที่อ่านไม่ได้ (ชนิดผิด) เป็นค่าเริ่มต้นของมัน; key คงที่ (`sidebar.order`, `sidebar.closed-accounts`)
+  - ค่าที่อ่านไม่ได้ (ชนิดผิด หรือค่านอกตัวเลือก เช่น undo send ที่ไม่อยู่ใน `UNDO_SEND_CHOICES`) เป็นค่าเริ่มต้นของมัน;
+    key คงที่: `sidebar.order`, `sidebar.closed-accounts`, `appearance`, `reading.load-remote-content`,
+    `sending.undo-send-seconds`, `shortcuts.single-keys` — หนึ่ง key ต่อหนึ่ง `Choice` เพราะทุก `set` เขียนทั้งไฟล์
   - demo, snapshot และ test ใช้ `Prefs::memory()` จึงไม่แตะ preferences ของผู้ใช้; test ที่ต้องการไฟล์ใช้ `Prefs::at`
 
 ## เขียนเมล (`ore_core::{compose, draft}`, `features/composer`, `app/compose`)
@@ -399,7 +407,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   ที่ถึงเวลา เก่าก่อน; `delivered` / `not_delivered` / `take_back` / `send_now` / `withdraw` เป็น step ละหนึ่ง event;
   `outbox_due()` บอกเวลาที่ต้องปลุกครั้งถัดไป; `Stamp { date, unique }` ทำ Date และ Message-ID ครั้งเดียวตอนส่ง ทุก try จึงเป็น
   bytes เดิม
-- **app** — `App::send` (จาก composer หลัง save draft ล่าสุด): `queue` ด้วย hold `UNDO_SEND` (5 s, จนกว่าจะมี Settings) → notice
+- **app** — `App::send` (จาก composer หลัง save draft ล่าสุด): `queue` ด้วย hold `choices.undo_send` (เลือกใน Settings: ปิด, 5–30 s) → notice
   "Sending…" + Undo และ ⌘Z (`Change::Send` ใน `History`) → `unsend` เอาคืนเป็น draft แล้วเปิด composer อีกครั้ง
   - `poll_outbox` ทุก poll: รับผลจาก `Mailer` → `delivered`/`not_delivered`; `send_due` → ฉบับที่ออกเดินทางแล้ว undo ไม่ได้
     notice ของมันจึงปิด → `Mailer`; ปลุกหน้าต่างด้วย `wake_at_key(OUTBOX_DUE)` ตอน `outbox_due`
@@ -417,6 +425,29 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - เปิดอยู่ = คีย์ของหน้าต่างไม่ทำงาน (`Outbox::is_open`); Edit และ Show Sent ปิด popover ก่อน (`Event::Leave`)
 - **บน disk** — ตาราง `outbox` (V5) เก็บสำเนาของสิ่งที่เขียนและไฟล์ของมันเอง (ออกจาก Drafts แล้ว) เขียนครั้งเดียว ต่อจากนั้นเปลี่ยน
   แค่ phase; ไป / ถูกเอาคืน / ถูกทิ้ง → ลบพร้อมไฟล์
+
+## Settings และคีย์ (`features/settings`, `ore_ui::keys`, `shell/keys`)
+
+- **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app: `appearance` (System/Light/Dark), `remote_content` (Ask/Load),
+  `undo_send` (`Duration` จาก `UNDO_SEND_CHOICES`: 0, 5, 10, 20, 30 s), `single_keys`; เปลี่ยนทีละ `Choice`
+  ผ่าน `SettingsHost::make_choice` → `App::make_choice` เปลี่ยนค่าแล้วส่ง `Preference::Choice` ให้ worker เก็บ;
+  มีผลทันทีที่ที่ใช้มัน (reader อ่าน `remote_content`/`single_keys` ผ่าน `ReaderHost`, outbox อ่าน `undo_send` ตอนส่ง)
+- **theme** — `App::poll` บอกหน้าต่างด้วย `tx.set_color_scheme` เฉพาะเมื่อเปลี่ยน (`window_appearance`), ส่วน view ตัดสินเองว่ามืดไหม
+  (`Appearance::is_dark(cx.system_dark())`) เพราะบาง platform บังคับ scheme แล้ว `system_dark` ไม่ตาม
+- **panel** — `Settings { state: Closed { last } | Open { page } }`: เปิดคืนที่หน้าเดิม, `show` ได้เฉพาะตอนเปิด; rune-kit `Dialog`
+  640×560 มี tab (`SegmentedControl::as_tabs`) เหนือหน้าที่ scroll ได้ แต่ละหน้า key ของตัวเองจึงเปิดที่บนสุด; เปิดด้วยปุ่ม gear
+  ที่ footer ของ sidebar หรือ ⌘, (`settings::OPEN`); ระหว่างเปิด คีย์ของหน้าต่างไม่ทำงาน
+- **คีย์: ตารางเดียวต่อเจ้าของ** — แต่ละ feature มีตาราง `[(Action, Keys)]` ของตัวเอง (`triage::KEYS`, `answer::KEYS`,
+  `conversation::EXPAND_ALL`/`COLLAPSE_ALL`, `composer` `keys::KEYS`, หน้าต่าง `WINDOW`/`LIST`) ที่ใช้ทั้ง
+  - อ่านคีย์: `Keys::matches(Press, tx)` — คีย์เดี่ยวเทียบกับ `Press::single` (ตัวที่พิมพ์บน layout ใดก็ได้ เป็น `None` เมื่อคีย์เดี่ยว
+    ปิดอยู่ มีที่พิมพ์ หรือกด ⌘/Ctrl/⌥), chord เทียบด้วย `Chord::matches_tx`
+  - tooltip: `Keys::hint(single_keys)` — คีย์เดี่ยวเมื่อเปิดอยู่ ไม่งั้น chord แรก ("shift+i" ที่ rune-kit แสดงเป็น ⇧I / Shift+I)
+  - หน้า Shortcuts: `reader::shortcuts()`, `composer::shortcuts()`, `shell::shortcuts()` รวมเป็น `SettingsHost::shortcuts`
+    แสดงด้วย rune-kit `Keybind` ตามชื่อคีย์ของ platform (`Chord::keycaps_on`); คีย์เดี่ยวจางลง (`KeybindVariant::Ghost`) เมื่อปิด
+  - คีย์ ⇧⌘B ของ sidebar rune-kit อ่านเอง (`shell::is_sidebar_toggle`) ก่อนอย่างอื่น ตารางมีไว้ให้ Settings แสดง; test ตรวจว่าคีย์ที่แสดง
+    คือคีย์ที่ rune-kit อ่าน และไม่มีคีย์ไหนทำสองอย่าง
+- **ลำดับใน `shell::on_key`** — sidebar → (มีอะไรถามหรือ Settings เปิดอยู่: จบ) → ตารางของหน้าต่าง (New Message, Search,
+  Sidebar, Settings ทำงานแม้มีที่พิมพ์; ที่เหลือไม่) → ระหว่างพิมพ์: ของ field → `reader::on_key`
 
 ## Feature pattern
 
@@ -486,7 +517,7 @@ wake `poll` → view. เริ่มงานช้า (network, index) ใน 
 - **พูดได้ทุกที่** — `Notices::say` เก็บไว้ แล้ว `poll` (ซึ่ง rune เรียกหลังทุก handler ก่อนวาด) แสดงด้วยนาฬิกาของ frame นั้น
   โค้ดที่ไม่มี `Tx` (เช่น error ใน `open_message`) จึงบอกได้โดยไม่ต้องลากนาฬิกาผ่านทุกชั้น
 - **เอาคืน** — การเปลี่ยนที่ถูก undo (⌘Z หรือปุ่ม) ปิด notice ของมันด้วย (`withdraw`) แม้ยังไม่ทันแสดง; ปุ่ม Undo บอกคีย์
-  (`mod+z`: ⌘Z / Ctrl+Z) เฉพาะเมื่อการเปลี่ยนนั้นเป็นอันใหม่สุด เพราะคีย์เอาคืนอันใหม่สุดเสมอ
+  (`keys::UNDO`: ⌘Z / Ctrl+Z) เฉพาะเมื่อการเปลี่ยนนั้นเป็นอันใหม่สุด เพราะคีย์เอาคืนอันใหม่สุดเสมอ
 - **วาง** — ลอยกลางล่างของ content pane (layer ใน `main` ไม่ใช่ทั้งหน้าต่าง) ใต้ dialog; มีแต่ตัว notice ที่รับ pointer
 
 ## Design system (`ore-ui`)
@@ -500,7 +531,9 @@ wake `poll` → view. เริ่มงานช้า (network, index) ใน 
 - **popover** — `Scheme::new` เปิด `kit.popover_escape`: Escape ปิด popover (เช่น Outbox) แบบเดียวกับ menu และ dialog
 - **format** — `ore_ui::format`: วันที่ในรายการ/header, `time_of_day` ("14:05"), ขนาดไฟล์; อ่านนาฬิกาด้วย `now()` และ zone ด้วย `zone()`
 - **widgets** — `ore_ui::widgets`: empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
-  ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer)
+  ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer; `dialog_inset` คือระยะนั้น)
+- **keys** — `ore_ui::keys`: `Keys` (คีย์เดี่ยว + chord ของ action หนึ่ง), `Press` (คีย์ที่กด + ตัวที่พิมพ์เมื่อคีย์เดี่ยวใช้ได้),
+  `Shortcut`/`ShortcutGroup` (สิ่งที่ Settings แสดง) — ไม่รู้เรื่องเมล ชื่อ action มาจาก feature
 
 ## Rules (scripts/arch-check.sh)
 

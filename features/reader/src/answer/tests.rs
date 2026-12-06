@@ -1,9 +1,9 @@
 use ore_core::selection::{self, Event};
 use ore_core::{Answer, Document, MessageId, Scope, Selection, fixture};
-use rune::{PointerPress, Runtime};
+use rune::{Key, Mods, PointerPress, Runtime};
 
-use crate::tests::{Host, reading, settle};
-use crate::{on_key, open_menu};
+use crate::open_menu;
+use crate::tests::{Host, command, press, reading, settle, type_key};
 
 /// The design conversation, its newest message open: Ploy's second answer, after her first message
 /// and Nok's reply.
@@ -42,13 +42,6 @@ fn click(rt: &mut Runtime<Host>, key: &str) {
     settle(rt);
 }
 
-fn key(rt: &mut Runtime<Host>, typed: char) -> bool {
-    let mut done = false;
-    rt.update(|host, tx| done = on_key(host, typed, tx));
-    settle(rt);
-    done
-}
-
 #[test]
 fn the_toolbar_answers_the_open_message() {
     let (mut rt, open, _) = design();
@@ -63,9 +56,20 @@ fn the_toolbar_answers_the_open_message() {
 #[test]
 fn r_a_and_f_answer_the_open_message() {
     let (mut rt, open, _) = design();
-    assert!(key(&mut rt, 'r'));
-    assert!(key(&mut rt, 'a'));
-    assert!(key(&mut rt, 'f'));
+    assert!(type_key(&mut rt, 'r'));
+    assert!(type_key(&mut rt, 'a'));
+    assert!(type_key(&mut rt, 'f'));
+    assert_eq!(rt.state.answers, [(open, Answer::Reply), (open, Answer::ReplyAll), (open, Answer::Forward)]);
+}
+
+#[test]
+fn apple_mails_chords_answer_the_open_message_too() {
+    let (mut rt, open, _) = design();
+    let shift_command = Mods { shift: true, ..command() };
+    assert!(press(&mut rt, Key::Command('r'), command()));
+    assert!(press(&mut rt, Key::Command('r'), shift_command));
+    assert!(press(&mut rt, Key::Command('f'), shift_command));
+    assert!(!press(&mut rt, Key::Command('f'), command()), "⌘F is the window's: search");
     assert_eq!(rt.state.answers, [(open, Answer::Reply), (open, Answer::ReplyAll), (open, Answer::Forward)]);
 }
 
@@ -91,7 +95,7 @@ fn a_draft_is_gone_on_with_rather_than_answered() {
     click(&mut rt, &format!("reader-message-{}-edit-draft", draft.0));
     assert_eq!(rt.state.edited, [draft, draft]);
 
-    assert!(!key(&mut rt, 'r'), "a draft isn't answered");
+    assert!(!type_key(&mut rt, 'r'), "a draft isn't answered");
     assert!(rt.state.answers.is_empty());
 }
 
@@ -101,7 +105,7 @@ fn several_chosen_have_nothing_to_answer() {
     choose_two(&mut rt);
     assert!(rt.find("reader-actions").is_some(), "they are filed and marked together");
     assert!(rt.find("reader-reply").is_none());
-    assert!(!key(&mut rt, 'r'));
+    assert!(!type_key(&mut rt, 'r'));
     assert!(rt.state.answers.is_empty());
 }
 

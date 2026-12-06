@@ -82,7 +82,7 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
     }
     line = line.child(text(date.clone()).font(k.ty.small).color(c.text_muted));
     if fold != Fold::Closed {
-        line = line.child(answer::card::<H>(host.store(), id, from.display_name(), k));
+        line = line.child(answer::card::<H>(host, id, from.display_name(), k));
     }
     if fold == Fold::Open {
         return line;
@@ -164,7 +164,7 @@ fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
     let mut content = col().w_full().px(space::SM).pt(space::SM).pb(space::SM).gap(space::MD);
     match host.reading(id) {
         Reading::Read(document) => {
-            if document.has_remote_images() && !host.reader().loads_remote_images(id) {
+            if document.has_remote_images() && !crate::loads_remote_images(host, id) {
                 content = content.child(remote_images_withheld::<H>(id, scheme));
             }
             content = content.child(body::view(host, id, document, scheme));

@@ -1,0 +1,74 @@
+//! General: the choices that hold for the whole app, each taking effect as it is made.
+
+use std::time::Duration;
+
+use ore_core::document::RemoteContent;
+use ore_ui::space;
+use rune::{El, col};
+use rune_kit::{Kit, SegmentedControl, Switch};
+
+use crate::layout::{section, setting};
+use crate::{Appearance, Choice, SettingsHost, UNDO_SEND_CHOICES, undo_send_title};
+
+pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
+    let choices = host.choices();
+    col()
+        .w_full()
+        .gap(space::LG)
+        .child(section(k, "Appearance", vec![appearance::<H>(choices.appearance, k)]))
+        .child(section(k, "Reading", vec![remote_content::<H>(choices.remote_content, k)]))
+        .child(section(k, "Sending", vec![undo_send::<H>(choices.undo_send, k)]))
+}
+
+fn appearance<H: SettingsHost>(chosen: Appearance, k: &Kit) -> El {
+    let titles = Appearance::ALL.map(Appearance::title);
+    let picked = Appearance::ALL.iter().position(|&appearance| appearance == chosen);
+    let control = SegmentedControl::new(&titles, picked)
+        .label("Theme")
+        .fit()
+        .on_pick(|host: &mut H, picked, _| {
+            if let Some(&appearance) = Appearance::ALL.get(picked) {
+                host.make_choice(Choice::Appearance(appearance));
+            }
+        })
+        .build(k)
+        .key("settings-appearance");
+    setting(k, "Theme", "Match the system, or always use light or dark.", control)
+}
+
+fn remote_content<H: SettingsHost>(chosen: RemoteContent, k: &Kit) -> El {
+    let loads = chosen == RemoteContent::Load;
+    let control = Switch::new(loads)
+        .label("Load remote content")
+        .hide_label()
+        .on_toggle(move |host: &mut H| {
+            let flipped = if loads { RemoteContent::Ask } else { RemoteContent::Load };
+            host.make_choice(Choice::RemoteContent(flipped));
+        })
+        .build(k)
+        .key("settings-remote-content");
+    let detail = "Pictures on the web tell senders when and where you opened their message. Off, you load \
+                  them a message at a time. Mail in Junk never loads them.";
+    setting(k, "Load remote content", detail, control)
+}
+
+fn undo_send<H: SettingsHost>(chosen: Duration, k: &Kit) -> El {
+    let labels: Vec<String> = UNDO_SEND_CHOICES
+        .iter()
+        .map(|hold| if hold.is_zero() { "Off".to_owned() } else { format!("{} s", hold.as_secs()) })
+        .collect();
+    let picked = UNDO_SEND_CHOICES.iter().position(|&hold| hold == chosen);
+    let mut control = SegmentedControl::new(&labels, picked).label("Undo send delay").fit();
+    for (at, &hold) in UNDO_SEND_CHOICES.iter().enumerate() {
+        control = control.help(at, undo_send_title(hold));
+    }
+    let control = control
+        .on_pick(|host: &mut H, picked, _| {
+            if let Some(&hold) = UNDO_SEND_CHOICES.get(picked) {
+                host.make_choice(Choice::UndoSend(hold));
+            }
+        })
+        .build(k)
+        .key("settings-undo-send");
+    setting(k, "Undo send delay", "How long you have to take a message back after sending it.", control)
+}

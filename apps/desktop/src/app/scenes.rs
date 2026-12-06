@@ -10,6 +10,7 @@ use ore_core::{
 use ore_feature_message_list as message_list;
 use ore_feature_outbox::{Outbox, Question};
 use ore_feature_reader as reader;
+use ore_feature_settings::Page;
 use ore_feature_sidebar::Arrangement;
 use ore_ui::format;
 use rune::PointerPress;
@@ -42,6 +43,17 @@ pub(crate) const SCENES: &[Scene] = &[
         let order = ["flagged", "all-inboxes"].map(str::to_owned);
         s.arrangement = Arrangement::restore(&order, [fixture::WORK]);
         s.open_scope(Scope::Flagged);
+    }),
+    // Settings, open on General.
+    ("settings", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.settings.open();
+    }),
+    // Settings on Shortcuts: every key, single keys on.
+    ("settings-shortcuts", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.settings.open();
+        s.settings.show(Page::Shortcuts);
     }),
     // A search, its words found in bodies too, each row showing where.
     ("search", |s: &mut App| message_list::search_for(s, "providers")),

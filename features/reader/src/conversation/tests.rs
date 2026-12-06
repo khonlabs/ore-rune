@@ -3,8 +3,8 @@ use ore_core::{Action, Document, MailIntent, MessageId, Scope, Selection, fixtur
 use rune::Runtime;
 
 use super::*;
-use crate::tests::{Host, reading, settle, texts};
-use crate::{on_key, shown};
+use crate::shown;
+use crate::tests::{Host, reading, settle, texts, type_key};
 
 /// The newest message of the design conversation open: Ploy's second answer, unread, after her
 /// first message and Nok's reply, both read.
@@ -90,12 +90,7 @@ fn expand_all_and_collapse_all_turn_every_message_but_the_open_one() {
 #[test]
 fn semicolon_opens_up_the_whole_conversation_and_colon_closes_it() {
     let (mut rt, open, [first, reply]) = design();
-    let mut press = |key: char| {
-        let mut done = false;
-        rt.update(|host, tx| done = on_key(host, key, tx));
-        settle(&mut rt);
-        (done, shown(&rt.state))
-    };
+    let mut press = |key: char| (type_key(&mut rt, key), shown(&rt.state));
     assert_eq!(press(';'), (true, vec![first, reply, open]));
     assert!(!press(';').0, "nothing left to open up");
     assert_eq!(press(':'), (true, vec![open]));

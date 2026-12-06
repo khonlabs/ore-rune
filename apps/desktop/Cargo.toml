@@ -26,6 +26,7 @@ ore-feature-composer.workspace = true
 ore-feature-message-list.workspace = true
 ore-feature-outbox.workspace = true
 ore-feature-reader.workspace = true
+ore-feature-settings.workspace = true
 ore-feature-sidebar.workspace = true
 ore-mime.workspace = true
 ore-net.workspace = true

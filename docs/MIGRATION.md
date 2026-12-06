@@ -70,8 +70,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 ## M5 — Mail UI 🚧
 
 - [x] Sidebar: smart mailboxes (ลากเรียงได้, จำไว้), All Sent เมื่อมีสอง account ขึ้นไป, account ปิด/เปิดได้ (จำไว้),
-  folder ซ้อน, unread badge (Flagged นับที่ flag), Outbox ที่ footer — ยังไม่มี: เรียง account (ไปอยู่ Settings › Accounts),
-  ปุ่ม Add Account และ Settings ที่ footer
+  folder ซ้อน, unread badge (Flagged นับที่ flag), Outbox และปุ่ม Settings ที่ footer — ยังไม่มี: เรียง account
+  (ไปอยู่ Settings › Accounts), ปุ่ม Add Account
 - [x] Message list: เลือกหลายแถว, คีย์ลัด, วันที่, empty/loading states — Load Older รอ M6 (server)
 - [x] Reader: conversation cards, header เต็ม, เนื้อหา, attachments (save/open + เตือนไฟล์เสี่ยง), action bar, Move to…,
   หลายข้อความ, context menu ของแถว
@@ -82,9 +82,12 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   autocomplete ผู้รับ, rich text
 - [x] Reply / Reply All / Forward: ผู้รับ (รวมการ follow up เมลที่ตัวเองส่ง), From ตาม address ที่เมลถูกส่งถึง,
   References, quote ทุกบรรทัด, forward ทั้งฉบับพร้อมไฟล์แนบ
-- [ ] Settings: Theme, Reading (remote content: ถามทีละข้อความ / โหลดเสมอ, ไม่โหลดใน Junk เสมอ), Sending (undo delay),
-  Accounts (ชื่อ, signature, aliases, ลำดับ, ลบ), Notifications, Shortcuts — preferences พร้อมแล้ว (`app/prefs`)
-- [~] Shortcuts: single-key แบบ Gmail ทำงานแม้ใช้ input source ไทย, ⌘ chords — ยังไม่มี: เมนูของ app, เลือก layout
+- [~] Settings (gear ที่ footer, ⌘,): General — Theme (System/Light/Dark), Load remote content (ไม่โหลดใน Junk เสมอ),
+  Undo send delay (ปิด, 5–30 s); Shortcuts — จำไว้ข้าม launch — ยังไม่มี: Accounts (ชื่อ, signature, aliases, ลำดับ, ลบ),
+  Notifications (M5h)
+- [x] Shortcuts: single-key แบบ Gmail (+ c เขียนใหม่) ทำงานแม้ใช้ input source ไทย ปิดได้ใน Settings, ⌘ chords, ⌫/⌦;
+  หน้า Shortcuts แสดงทุกคีย์จากตารางเดียวกับที่ใช้อ่านคีย์และ tooltip (`ore_ui::keys`) — แทนการเลือก layout (Ore/Gmail)
+  ด้วยชุดเดียวแบบ Gmail ที่เปิด/ปิดได้; เมนูของ app → M5h
 - [~] `mailto:` เปิดใน Ore — ยังไม่มี: notifications เมลใหม่ + actions, unread badge บน Dock, ตั้งเป็น default mail app
 
 ## M6 — Sync + providers ⬜

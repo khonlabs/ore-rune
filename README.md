@@ -37,20 +37,21 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 | `features/reader` | `ore-feature-reader` | Conversation, body, files, filing and marking, one message or several |
 | `features/composer` | `ore-feature-composer` | Messages being written: the dock, their fields and files, drafts kept as you write |
 | `features/outbox` | `ore-feature-outbox` | Mail not yet gone: the Outbox under the sidebar, and what to do with each message |
+| `features/settings` | `ore-feature-settings` | Settings: the choices for the whole app, and every key |
 | `crates/ore-core` | `ore-core` | Headless domain: mailboxes, messages, intents, store |
 | `crates/ore-mime` | `ore-mime` | Mail format: parsing, building, HTML and text to documents |
 | `crates/ore-net` | `ore-net` | Requests to the web: HTTPS only, bounded in time and size |
 | `crates/ore-store` | `ore-store` | Mail on disk: one SQLite database |
-| `crates/ore-ui` | `ore-ui` | Design system: theme, 8 pt grid, icons, formatting |
+| `crates/ore-ui` | `ore-ui` | Design system: theme, 8 pt grid, icons, formatting, keyboard shortcuts |
 
 Ore keeps your mail in `Mail.sqlite` in its data folder: `~/Library/Application Support/com.khonlabs.ore` on
 macOS, `%APPDATA%\com.khonlabs.ore` on Windows, `~/.local/share/com.khonlabs.ore` elsewhere. `RUNE_DIRS_ROOT`
 moves it, for an isolated run. When the file can't be opened, Ore says why and leaves it as it was; starting over
 moves it into `Backups` beside it, never deleting it.
 
-Your preferences, such as how the sidebar is arranged, are kept in `prefs.json` in Ore's config folder: the data
-folder on macOS and Windows, `~/.config/com.khonlabs.ore` elsewhere. A snapshot, a test or `--demo` keeps its own in
-memory.
+Your preferences, such as how the sidebar is arranged and what you chose in Settings, are kept in `prefs.json` in
+Ore's config folder: the data folder on macOS and Windows, `~/.config/com.khonlabs.ore` elsewhere. A snapshot, a test
+or `--demo` keeps its own in memory.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
 
@@ -110,8 +111,8 @@ opens once your mail has.
 
 ## Sending
 
-Send (⇧⌘D) takes a message out of Drafts and holds it for five seconds, with Undo at the foot of the window (or ⌘Z)
-to take it back to its composer. Then it goes, one message at a time in the order they were sent, and its copy is
+Send (⇧⌘D) takes a message out of Drafts and holds it for five seconds (or as long as you choose in Settings, from
+none to thirty), with Undo at the foot of the window (or ⌘Z) to take it back to its composer. Then it goes, one message at a time in the order they were sent, and its copy is
 filed in Sent. A try that fails for a reason that passes (no connection, a server busy or down) is made again 15
 seconds later, then twice as long after each try, up to an hour.
 
@@ -120,6 +121,13 @@ foot of the sidebar until you send it again, change it or discard it. One that m
 show Sent, and asks before going again; so does one that was on its way when Ore quit. Sending through iCloud, IMAP,
 Gmail and Outlook comes with syncing those accounts; until then only the demo accounts send, and a message from any
 other waits in the Outbox, saying why.
+
+## Settings
+
+The gear at the foot of the sidebar, or ⌘,, opens Settings. General sets the theme (the system's, light or dark),
+whether pictures on the web load without asking (never in Junk: they tell senders when and where you opened their
+message) and how long a message you send can be taken back. Shortcuts turns the single keys off or on and lists every
+key Ore has, from the same tables the keys are read by. Each choice holds at once and from one launch to the next.
 
 ## Keys
 
@@ -130,14 +138,14 @@ other waits in the Outbox, saying why.
 | ⌘A | Choose every message listed |
 | e | Archive |
 | ! | Move to Junk; in Junk, back to the Inbox |
-| #, ⌫ | Move to Trash; in Trash, delete forever, once you confirm |
+| #, ⌫ or ⌦ | Move to Trash; in Trash, delete forever, once you confirm |
 | i | Move to the Inbox |
 | ⇧I / ⇧U | Mark as read / unread |
 | s | Flag / unflag |
 | v | Move to… |
 | ; / : | Open up / close every message of the conversation |
 | ⌘Z | Undo the last change, then the one before it; a message just sent comes back to its composer |
-| ⌘N | New message |
+| c, ⌘N | New message |
 | ⌘R / r, ⇧⌘R / a, ⇧⌘F / f | Reply, Reply All, Forward |
 | ⇧⌘D, in a composer | Send |
 | ⇧⌘A, in a composer | Attach files |
@@ -147,8 +155,9 @@ other waits in the Outbox, saying why.
 | Return, in the search field | Go to the results, opening the first |
 | Escape, in the search field | Empty the field, then leave it |
 | ⇧⌘B | Show / hide the sidebar |
+| ⌘, | Settings |
 | Escape, in a menu, dialog or the Outbox | Close it |
 
-The single keys act on the chosen messages, as Gmail's do. Filing a message says so at the foot of the window, with Undo.
-On a keyboard that types another script, Thai say, they are the keys a US keyboard has in their place. On Windows and
-Linux, Ctrl stands in for ⌘.
+The single keys act on the chosen messages, as Gmail's do; turn them off in Settings › Shortcuts and only the other
+keys act. Filing a message says so at the foot of the window, with Undo. On a keyboard that types another script, Thai
+say, the single keys are the keys a US keyboard has in their place. On Windows and Linux, Ctrl stands in for ⌘.

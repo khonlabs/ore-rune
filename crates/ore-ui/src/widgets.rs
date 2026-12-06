@@ -69,6 +69,12 @@ pub fn avatar(k: &Kit, initials: &str) -> El {
 /// A dialog's content, inset to line up with its title and its buttons. A rune-kit `Dialog`
 /// pads its header and footer by its metrics but leaves its body to what goes in it.
 pub fn dialog_body(k: &Kit, content: El) -> El {
-    let inset = k.metrics.dialog.unwrap_or_else(|| DialogMetrics::kit(k)).padding;
+    let inset = dialog_inset(k);
     content.w_full().px(inset).pb(inset)
+}
+
+/// How far a dialog's title and buttons sit in from its edges, for what goes in its body to line
+/// up with them.
+pub fn dialog_inset(k: &Kit) -> f32 {
+    k.metrics.dialog.unwrap_or_else(|| DialogMetrics::kit(k)).padding
 }
