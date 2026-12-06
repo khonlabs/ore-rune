@@ -15,6 +15,8 @@ pub enum Job {
     Perform { calls: Vec<Call>, saves: Vec<DraftSave> },
     /// Read what changed in `scope` since `state`.
     Sync { scope: SyncScope, state: SyncState },
+    /// Read a batch of the mail in `scope` older than `state` was read back to.
+    Older { scope: SyncScope, state: SyncState },
 }
 
 /// What came of a job.
@@ -22,6 +24,7 @@ pub enum Job {
 pub enum Done {
     Listed(Result<Listing, ServerError>),
     Performed(Performed),
+    /// A scope read on, or back for older mail.
     Synced(Result<ChangeSet, ServerError>),
 }
 
@@ -100,7 +103,7 @@ impl Job {
                 saves: saves.into_iter().map(|save| SaveAnswer { save, reply: SaveReply::Later }).collect(),
                 failure: Some(error),
             }),
-            Self::Sync { .. } => Done::Synced(Err(error)),
+            Self::Sync { .. } | Self::Older { .. } => Done::Synced(Err(error)),
         }
     }
 }
@@ -113,6 +116,7 @@ pub fn run(session: &mut dyn Session, job: Job) -> Done {
         }
         Job::Perform { calls, saves } => Done::Performed(perform(session, calls, saves)),
         Job::Sync { scope, state } => Done::Synced(session.sync(&scope, &state)),
+        Job::Older { scope, state } => Done::Synced(session.older(&scope, &state)),
     }
 }
 

@@ -43,7 +43,7 @@ fn listing_gives_the_mailboxes_and_the_scopes_they_are_read_by() {
 fn a_sync_reads_one_change_set() {
     let done = run(&mut server().session(), Job::Sync { scope: SyncScope::Account, state: SyncState::default() });
     let Done::Synced(Ok(changes)) = done else { panic!("{done:?}") };
-    assert!(changes.more);
+    assert!(changes.more());
     assert_eq!(changes.upserts.len(), 2);
 }
 
@@ -135,6 +135,10 @@ impl Session for Stubborn {
     }
 
     fn sync(&mut self, _: &SyncScope, _: &SyncState) -> Result<ChangeSet, ServerError> {
+        Err(ServerError::Refused("No.".to_owned()))
+    }
+
+    fn older(&mut self, _: &SyncScope, _: &SyncState) -> Result<ChangeSet, ServerError> {
         Err(ServerError::Refused("No.".to_owned()))
     }
 

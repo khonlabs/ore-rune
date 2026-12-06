@@ -85,18 +85,18 @@ fn a_first_sync_reads_every_message_a_batch_at_a_time() {
     let mut session = server().session();
     let first = session.sync(&SyncScope::Account, &SyncState::default()).unwrap();
     assert_eq!(names(&first), ["m1", "m2"]);
-    assert!(first.more);
+    assert!(first.more());
     assert_eq!(first.cursor, Some(SyncCursor::new("2")));
     assert!(!first.reached_end && first.vanished.is_empty());
 
     let rest = session.sync(&SyncScope::Account, &read("2", &["m1", "m2"])).unwrap();
     assert_eq!(names(&rest), ["m3"]);
-    assert!(!rest.more);
+    assert!(!rest.more());
     assert_eq!(rest.cursor, Some(SyncCursor::new("3")));
     assert!(rest.reached_end, "everything there is has been read");
 
     let nothing = session.sync(&SyncScope::Account, &read("3", &["m1", "m2", "m3"])).unwrap();
-    assert!(names(&nothing).is_empty() && !nothing.more);
+    assert!(names(&nothing).is_empty() && !nothing.more());
     assert_eq!(nothing.cursor, None, "the cursor stays where it is");
 }
 
@@ -127,7 +127,7 @@ fn a_cursor_the_server_never_gave_reads_the_scope_anew() {
     let synced = session.sync(&SyncScope::Account, &read("99", &["m1", "old"])).unwrap();
     assert!(synced.reset);
     assert_eq!(names(&synced), ["m1", "m2", "m3"]);
-    assert_eq!(synced.vanished, [reference("old")]);
+    assert!(synced.vanished.is_empty(), "the reset forgets what was held");
     assert_eq!(synced.cursor, Some(SyncCursor::new("3")));
 }
 

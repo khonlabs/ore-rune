@@ -221,6 +221,77 @@ fn nothing_is_read_on_a_push_while_paused_or_signed_out() {
 }
 
 #[test]
+fn older_mail_asked_for_between_passes_is_read_back_a_batch_in_a_pass_of_its_own() {
+    let mut state = reading_inbox();
+    finish(&mut state, at(10));
+    let resting = state.clone();
+
+    assert_eq!(step(&mut state, Event::Older(inbox()), at(20)), Effect::Older(inbox()));
+    assert!(state.loads_older(&inbox()) && !state.loads_older(&archive()));
+    assert_eq!(state.status(), Status::Updated(Some(at(10))), "not shown checking");
+    assert_eq!(step(&mut state, Event::Synced { more: true }, at(21)), Effect::Changed, "a batch at a time");
+    assert!(!state.loads_older(&inbox()));
+    assert_eq!(state, resting);
+}
+
+#[test]
+fn older_mail_asked_for_during_a_pass_is_read_back_once_before_the_other_scopes() {
+    let mut state = reading_inbox();
+    assert_eq!(step(&mut state, Event::Older(archive()), at(2)), Effect::None);
+    assert_eq!(step(&mut state, Event::Older(archive()), at(2)), Effect::None, "planned once");
+    assert!(state.loads_older(&archive()));
+    assert_eq!(step(&mut state, Event::Synced { more: true }, at(3)), Effect::Sync(inbox()), "the scope read first");
+    assert_eq!(step(&mut state, Event::Synced { more: false }, at(4)), Effect::Older(archive()));
+    assert_eq!(step(&mut state, Event::Older(archive()), at(4)), Effect::None, "being read back already");
+    assert_eq!(step(&mut state, Event::Synced { more: false }, at(5)), Effect::Sync(archive()));
+    assert!(!state.loads_older(&archive()));
+    assert_eq!(step(&mut state, Event::Synced { more: false }, at(6)), Effect::Changed);
+
+    // Asked for before the listing, it goes before every scope.
+    let mut state = State::new(at(0));
+    step(&mut state, Event::Tick, at(0));
+    assert_eq!(step(&mut state, Event::Older(archive()), at(0)), Effect::None);
+    assert_eq!(step(&mut state, Event::Listed(vec![inbox(), archive()]), at(1)), Effect::Older(archive()));
+    assert_eq!(step(&mut state, Event::Synced { more: false }, at(2)), Effect::Sync(inbox()));
+}
+
+#[test]
+fn older_mail_that_cant_be_read_leaves_the_pass_and_the_accounts_state_as_they_were() {
+    let mut state = reading_inbox();
+    finish(&mut state, at(10));
+    let resting = state.clone();
+    step(&mut state, Event::Older(inbox()), at(20));
+    assert_eq!(step(&mut state, Event::Failed(refused()), at(21)), Effect::Changed);
+    assert_eq!(state, resting, "the person hears of it from what asked");
+
+    let mut state = reading_inbox();
+    step(&mut state, Event::Older(archive()), at(2));
+    assert_eq!(step(&mut state, Event::Synced { more: false }, at(3)), Effect::Older(archive()));
+    assert_eq!(step(&mut state, Event::Unlisted, at(4)), Effect::List { hurry: false });
+    assert!(state.loads_older(&archive()), "until listed again");
+    assert_eq!(step(&mut state, Event::Listed(vec![inbox(), archive()]), at(5)), Effect::Older(archive()));
+    assert_eq!(step(&mut state, Event::Unlisted, at(6)), Effect::Sync(archive()));
+    assert_eq!(step(&mut state, Event::Synced { more: false }, at(7)), Effect::Changed);
+    assert_eq!(state.status(), Status::Updated(Some(at(7))), "no scope skipped");
+
+    // A failure that stops everything drops it with the rest of the pass.
+    let mut state = reading_inbox();
+    step(&mut state, Event::Older(archive()), at(2));
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(3)), Effect::Changed);
+    assert!(!state.loads_older(&archive()));
+}
+
+#[test]
+fn nothing_is_read_back_while_paused_or_signed_out() {
+    for mut state in [paused(offline(), 1), State::SignedOut] {
+        let before = state.clone();
+        assert_eq!(step(&mut state, Event::Older(inbox()), at(1)), Effect::None);
+        assert_eq!(state, before);
+        assert!(!state.loads_older(&inbox()));
+    }
+}
+
+#[test]
 fn a_change_set_naming_an_unlisted_mailbox_lists_them_again_once_before_reading_on() {
     let mut state = reading_inbox();
     assert_eq!(step(&mut state, Event::Unlisted, at(2)), Effect::List { hurry: false });

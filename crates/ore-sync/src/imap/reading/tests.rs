@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use ore_core::{Flags, Header, Progress, RemoteRef, ServerError, SyncCursor, SyncState, Timestamp};
+use ore_core::{Flags, Header, Progress, Reading, RemoteRef, ServerError, SyncCursor, SyncState, Timestamp};
 
 use super::super::names::Name;
 use super::super::testing::{Held, TestServer, named, note, scope};
@@ -58,12 +58,49 @@ fn a_big_mailbox_is_read_back_only_so_far_at_first() {
 }
 
 #[test]
+fn older_mail_is_read_back_a_batch_at_a_time_down_to_the_first() {
+    let (server, mut held) = read_through(260);
+    let mut session = server.session();
+    let inbox = scope("INBOX");
+
+    let back = held.older(&mut session, &inbox);
+    assert_eq!(back.reading, Reading::Back);
+    assert_eq!(uids(&back.upserts), (11..=60).collect::<Vec<_>>(), "the newest of the older");
+    assert!(!back.reached_end);
+    let back = held.older(&mut session, &inbox);
+    assert_eq!(uids(&back.upserts), (1..=10).collect::<Vec<_>>());
+    assert!(back.reached_end, "down to the first message");
+    assert_eq!(held.messages.len(), 260);
+
+    let nothing = held.older(&mut session, &inbox);
+    assert!(nothing.upserts.is_empty() && nothing.cursor.is_none() && nothing.reached_end);
+
+    // What was read back is held like the rest: gone from the server, it vanishes.
+    server.expunge("INBOX", 5);
+    server.deliver("INBOX", &note(261), &[]);
+    let synced = held.sync(&mut session, &inbox);
+    assert_eq!(uids(&synced.upserts), vec![261]);
+    assert_eq!(synced.vanished, vec![named("INBOX", 101, 5)]);
+}
+
+#[test]
+fn nothing_older_is_read_from_a_mailbox_numbered_afresh_or_never_read() {
+    let (server, mut held) = read_through(230);
+    server.renumber("INBOX");
+    let back = held.older(&mut server.session(), &scope("INBOX"));
+    assert!(back.upserts.is_empty() && back.cursor.is_none() && !back.reset, "the next sync reads it anew");
+
+    let never = server.session().older(&scope("INBOX"), &SyncState::default()).unwrap();
+    assert!(never.upserts.is_empty() && never.cursor.is_none());
+}
+
+#[test]
 fn new_mail_is_listed_after_what_was_read() {
     let (server, mut held) = read_through(3);
     server.deliver("INBOX", &note(4), &[]);
     server.deliver("INBOX", &note(5), &[]);
     let synced = held.sync(&mut server.session(), &scope("INBOX"));
-    assert!(!synced.more);
+    assert!(!synced.more());
     assert_eq!(uids(&synced.upserts), vec![4, 5]);
     assert_eq!(held.subjects(), ["Note 5", "Note 4", "Note 3", "Note 2", "Note 1"]);
 

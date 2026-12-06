@@ -5,8 +5,8 @@ use jiff::Timestamp;
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Body, ChangeSet, Changes, Draft, DraftId, Flags,
     Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
-    OutgoingAttachment, Prefill, Progress, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Saved, Security,
-    Server, Servers, Stamp, SyncCursor, SyncScope, fixture,
+    OutgoingAttachment, Prefill, Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Saved,
+    Security, Server, Servers, Stamp, SyncCursor, SyncScope, fixture,
 };
 use rusqlite::Connection;
 
@@ -623,7 +623,11 @@ pub(crate) fn synced() -> MailStore {
         ..ChangeSet::new(SyncScope::Account)
     };
     store.apply_changes(HOME, changes).unwrap();
-    let folder = ChangeSet { cursor: Some(SyncCursor::new("P")), more: true, ..ChangeSet::new(projects_scope()) };
+    let folder = ChangeSet {
+        cursor: Some(SyncCursor::new("P")),
+        reading: Reading::On { more: true },
+        ..ChangeSet::new(projects_scope())
+    };
     store.apply_changes(HOME, folder).unwrap();
     store
 }

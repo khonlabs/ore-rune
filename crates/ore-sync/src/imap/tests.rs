@@ -58,7 +58,7 @@ fn sync_all(store: &mut MailStore, session: &mut impl Session) {
     for scope in session.scopes(&mailboxes) {
         loop {
             let changes = session.sync(&scope, &store.sync_state(ACCOUNT, &scope)).unwrap();
-            let more = changes.more;
+            let more = changes.more();
             store.apply_changes(ACCOUNT, changes).unwrap();
             if !more {
                 break;

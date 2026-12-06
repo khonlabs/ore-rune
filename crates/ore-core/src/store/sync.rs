@@ -23,7 +23,8 @@ use jiff::Timestamp;
 
 use crate::{
     AccountId, Applied, ChangeSet, DraftId, Header, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId,
-    NewMessage, Progress, RemoteMailboxId, RemoteRef, ServerCopy, StoreError, SyncCursor, SyncScope, SyncState,
+    NewMessage, Progress, Reading, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor, SyncScope,
+    SyncState,
 };
 
 use super::{filing, message_id};
@@ -64,6 +65,43 @@ impl MailStore {
         SyncState { progress, known }
     }
 
+    /// The scopes whose servers may keep mail older than any `scope` shows of them: read at least
+    /// once, and not yet back to their oldest message. Flagged has none: its mail is filed anywhere,
+    /// and reading every mailbox back for the few flagged would bring in all the rest.
+    pub fn older_mail(&self, scope: Scope) -> Vec<(AccountId, SyncScope)> {
+        self.servers
+            .every_progress()
+            .filter(|(_, progress)| progress.cursor.is_some() && !progress.reached_end)
+            .filter(|((account, read), _)| self.shows_read(scope, *account, read))
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    /// Whether `scope` shows mail `account`'s server keeps under `read`.
+    fn shows_read(&self, scope: Scope, account: AccountId, read: &SyncScope) -> bool {
+        let filed = match read {
+            SyncScope::Account => None,
+            SyncScope::Mailbox(remote) => match self.mailbox_named(account, remote) {
+                Some(mailbox) => Some(mailbox),
+                None => return false,
+            },
+        };
+        let kept = || filed.is_none_or(|m| !m.role.is_discarded());
+        match scope {
+            Scope::Flagged => false,
+            Scope::AllInboxes | Scope::AllSent => filed.is_none_or(|m| Some(m.role) == scope.unified_role()),
+            Scope::AllMail => kept(),
+            Scope::Mailbox(id) => match self.mailbox(id) {
+                Some(shown) if shown.account == account => match shown.role {
+                    MailboxRole::Flagged => false,
+                    MailboxRole::AllMail => kept(),
+                    _ => filed.is_none_or(|m| m.id == id),
+                },
+                _ => false,
+            },
+        }
+    }
+
     /// Applies what `account`'s server reports changed in one scope. A change set naming a
     /// mailbox the server hasn't listed is refused whole: the mailboxes are to be listed again
     /// ([`replace_mailboxes`](Self::replace_mailboxes)) and the changes asked for again.
@@ -90,6 +128,7 @@ impl MailStore {
         // Every mailbox named is known: nothing refuses from here on.
         let arrives = changes.cursor.is_some()
             && !changes.reset
+            && changes.reading != Reading::Back
             && self.servers.progress(account, &changes.scope).is_some_and(|read| read.caught_up);
         if changes.reset {
             self.forget_scope(account, &changes.scope, scope_mailbox);
@@ -112,7 +151,7 @@ impl MailStore {
             }
             self.undoom(account, reference);
         }
-        self.advance(account, changes.scope, changes.cursor, changes.reached_end, changes.more);
+        self.advance(account, changes.scope, changes.cursor, changes.reached_end, changes.reading);
         inserted.retain(|id| self.messages.contains_key(id));
         let arrived = if arrives { inserted.clone() } else { Vec::new() };
         Ok(Applied { inserted, arrived })
@@ -268,13 +307,17 @@ impl MailStore {
         scope: SyncScope,
         cursor: Option<SyncCursor>,
         reached_end: bool,
-        more: bool,
+        reading: Reading,
     ) {
         let was = self.servers.progress(account, &scope).cloned().unwrap_or_default();
         let reached_end = was.reached_end || reached_end;
         let now = match cursor {
-            // Read on: up to the present once the server has nothing more to say.
-            Some(cursor) => Progress { cursor: Some(cursor), reached_end, caught_up: was.caught_up || !more },
+            // Read on: up to the present once the server has nothing more to say. Read back: as far
+            // toward the present as before.
+            Some(cursor) => {
+                let caught_up = was.caught_up || reading == (Reading::On { more: false });
+                Progress { cursor: Some(cursor), reached_end, caught_up }
+            }
             // Where it was: a read-back, or nothing changed.
             None => Progress { reached_end, ..was.clone() },
         };

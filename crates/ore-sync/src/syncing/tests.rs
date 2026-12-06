@@ -5,10 +5,10 @@ use ore_core::request::HOLD;
 use ore_core::sync::{FULL_PASS_EVERY, Last, State};
 use ore_core::{
     Account, AccountId, Action, Change, Draft, DraftId, Flags, MailIntent, MailStore, MailboxRole, MessageId, Prefill,
-    Provider, RemoteMailbox, ServerError, Stage, Timestamp, fixture,
+    Provider, RemoteMailbox, Scope, ServerError, Stage, SyncScope, Timestamp, fixture,
 };
 
-use super::{Syncing, Turn};
+use super::{Older, Syncing, Turn};
 use crate::demo::DemoServer;
 use crate::demo::tests::{header, listing, name, reference, server};
 use crate::{Job, run};
@@ -310,4 +310,77 @@ fn a_draft_the_server_wont_keep_stays_here_and_is_told() {
     assert_eq!((store.upload(id), store.server_copy(id)), (None, None));
     assert_eq!(store.draft(id).map(|draft| draft.text.as_str()), Some("Half"), "still here as saved");
     assert_eq!(syncing.next_wake(&store), Some(at(0) + FULL_PASS_EVERY), "not tried again until saved again");
+}
+
+/// A server holding m1 to m5 in INBOX whose first read lists the newest two, and whose reads back
+/// give two at a time.
+fn windowed() -> DemoServer {
+    let server = DemoServer::new(listing()).window(2).batches_of(2);
+    for n in 1..=5 {
+        server.put(header(&format!("m{n}"), "INBOX", n));
+    }
+    server
+}
+
+fn here(store: &MailStore, remote: &str) -> bool {
+    store.message_named(ACCOUNT, &reference(remote)).is_some()
+}
+
+#[test]
+fn older_mail_asked_for_is_read_back_a_batch_at_a_time_and_the_ask_settles() {
+    let server = windowed();
+    let (mut store, mut syncing) = synced(&server);
+    assert!(here(&store, "m4") && !here(&store, "m3"));
+    assert_eq!(store.older_mail(Scope::AllInboxes), [(ACCOUNT, SyncScope::Account)]);
+
+    let job = syncing.load_older(&mut store, SyncScope::Account, at(10));
+    assert!(matches!(job, Some(Job::Older { .. })));
+    assert_eq!(syncing.older(&SyncScope::Account), Some(&Older::Loading));
+    let turn = work(&mut syncing, &mut store, &server, job, at(10));
+    assert!(turn.inserted.is_empty(), "older mail isn't fetched ahead");
+    assert!(turn.arrived.is_empty());
+    assert_eq!(syncing.older(&SyncScope::Account), None, "read");
+    assert!(here(&store, "m3") && here(&store, "m2") && !here(&store, "m1"));
+
+    let job = syncing.load_older(&mut store, SyncScope::Account, at(11));
+    work(&mut syncing, &mut store, &server, job, at(11));
+    assert!(here(&store, "m1"));
+    assert!(store.older_mail(Scope::AllInboxes).is_empty(), "back to the oldest");
+    assert!(matches!(syncing.state(), State::Resting { .. }));
+}
+
+#[test]
+fn older_mail_asked_for_while_paused_fails_at_once_and_asking_again_ends_the_pause() {
+    let server = windowed();
+    let (mut store, mut syncing) = synced(&server);
+    server.fail_with(Some(offline()));
+    let job = syncing.wake(&mut store, at(0) + FULL_PASS_EVERY);
+    work(&mut syncing, &mut store, &server, job, at(0) + FULL_PASS_EVERY);
+    assert!(matches!(syncing.state(), State::Paused { .. }));
+
+    assert_eq!(syncing.load_older(&mut store, SyncScope::Account, at(301)), None);
+    assert_eq!(syncing.older(&SyncScope::Account), Some(&Older::Failed(offline())));
+
+    server.fail_with(None);
+    let job = syncing.retry_older(&mut store, SyncScope::Account, at(302));
+    assert_eq!(job, Some(Job::List), "a full pass, the older mail first in it");
+    assert_eq!(syncing.older(&SyncScope::Account), Some(&Older::Loading));
+    work(&mut syncing, &mut store, &server, job, at(302));
+    assert_eq!(syncing.older(&SyncScope::Account), None);
+    assert!(here(&store, "m3"));
+}
+
+#[test]
+fn older_mail_that_cant_be_read_fails_for_its_reason_until_the_person_turns_away() {
+    let server = windowed();
+    let (mut store, mut syncing) = synced(&server);
+    let refused = ServerError::Refused("Not now.".to_owned());
+    server.fail_with(Some(refused.clone()));
+    let job = syncing.load_older(&mut store, SyncScope::Account, at(10));
+    work(&mut syncing, &mut store, &server, job, at(10));
+    assert_eq!(syncing.older(&SyncScope::Account), Some(&Older::Failed(refused)));
+    assert_eq!(syncing.state().status(), ore_core::sync::Status::Updated(Some(at(0))), "the account is as it was");
+
+    syncing.forget_failed_older();
+    assert_eq!(syncing.older(&SyncScope::Account), None);
 }

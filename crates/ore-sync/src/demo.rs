@@ -6,7 +6,9 @@
 //! [`Session::source`] gives it. The server is read as one scope, the whole account. Each change
 //! to a message takes the next version, and the cursor is the version a sync has read up to: a sync
 //! gives the messages changed since, oldest change first, a batch at a time. A cursor from past the
-//! server's last version, one a server started afresh has never given, resets the scope.
+//! server's last version, one a server started afresh has never given, resets the scope. A server
+//! with a [`window`](DemoServer::window) lists only its newest messages at first, and the rest
+//! when read back ([`reading`]).
 //!
 //! Mail sent through it ([`DemoServer::transport`]) is filed in its Sent, as Gmail's is, and what
 //! the account sends itself arrives in its Inbox; it goes nowhere else. A draft saved to it is
@@ -22,13 +24,14 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use ore_core::{
     Call, Change, ChangeSet, DraftSave, Flags, Header, MailboxRole, Placement, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, Work,
+    RemoteRef, ServerError, SyncScope, SyncState, Timestamp, Work,
 };
 use ore_mime::builder::{Built, adding_bcc};
 use ore_mime::message::ParsedMessage;
 
 use crate::{SendError, Session, Transport};
 
+mod reading;
 mod watch;
 
 pub use watch::DemoWatch;
@@ -76,6 +79,8 @@ struct Server {
     /// Whether it never says what changes on it.
     silent: bool,
     batch: usize,
+    /// How many of its newest messages a first read lists, when not all of them.
+    window: Option<usize>,
 }
 
 /// A message, whole, and the version it last changed at.
@@ -100,6 +105,7 @@ impl DemoServer {
             outside: 0,
             silent: false,
             batch: BATCH,
+            window: None,
         };
         Self { server: Arc::new(Mutex::new(server)), changed: Arc::new(Condvar::new()) }
     }
@@ -107,6 +113,13 @@ impl DemoServer {
     /// The same server, giving at most `size` messages a change set (at least one).
     pub fn batches_of(self, size: usize) -> Self {
         lock(&self.server).batch = size.max(1);
+        self
+    }
+
+    /// The same server, a first read listing only its `newest` messages by when they came (at least
+    /// one): the older ones wait to be read back ([`Session::older`]), a batch at a time.
+    pub fn window(self, newest: usize) -> Self {
+        lock(&self.server).window = Some(newest.max(1));
         self
     }
 
@@ -312,39 +325,6 @@ impl Server {
         };
         protected.then(|| ServerError::Refused(why.to_owned()))
     }
-
-    /// The change set after the version `since`, given what `known` the scope holds here.
-    fn changes_since(&self, since: u64, known: &HashSet<RemoteRef>) -> ChangeSet {
-        let mut changes = ChangeSet::new(SyncScope::Account);
-        // A cursor this server never gave: whatever the scope holds is forgotten, and read anew.
-        let since = if since > self.version {
-            changes.reset = true;
-            0
-        } else {
-            since
-        };
-        let mut read = since;
-        for (version, reference) in self.changed.range(since + 1..).take(self.batch) {
-            if let Some(kept) = self.messages.get(reference) {
-                changes.upserts.push(kept.header.clone());
-            }
-            read = *version;
-        }
-        changes.more = self.changed.range(read + 1..).next().is_some();
-        if !changes.more {
-            // Read to the end: what Ore holds that the server doesn't has gone.
-            let mut vanished: Vec<RemoteRef> =
-                known.iter().filter(|reference| !self.messages.contains_key(*reference)).cloned().collect();
-            vanished.sort_unstable();
-            changes.vanished = vanished;
-            read = self.version;
-            changes.reached_end = true;
-        }
-        if read != since || changes.reset {
-            changes.cursor = Some(SyncCursor::new(read.to_string()));
-        }
-        changes
-    }
 }
 
 impl DemoSession {
@@ -376,17 +356,14 @@ impl Session for DemoSession {
 
     fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
         let server = self.call()?;
-        if *scope != SyncScope::Account {
-            return Err(ServerError::Refused("The demo server is read whole.".to_owned()));
-        }
-        let since = match &state.progress.cursor {
-            None => 0,
-            Some(cursor) => cursor
-                .as_str()
-                .parse()
-                .map_err(|_| ServerError::Garbled(format!("“{cursor}” isn’t a place in the demo server.")))?,
-        };
-        Ok(server.changes_since(since, &state.known))
+        whole(scope)?;
+        server.sync(state)
+    }
+
+    fn older(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
+        let server = self.call()?;
+        whole(scope)?;
+        server.older(state)
     }
 
     fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
@@ -425,6 +402,14 @@ impl Session for DemoSession {
             Some(kept) => Ok(kept.source.to_vec()),
             None => Err(ServerError::Refused("The server no longer has that message.".to_owned())),
         }
+    }
+}
+
+/// Refuses to read the server by any `scope` but the whole account.
+fn whole(scope: &SyncScope) -> Result<(), ServerError> {
+    match scope {
+        SyncScope::Account => Ok(()),
+        SyncScope::Mailbox(_) => Err(ServerError::Refused("The demo server is read whole.".to_owned())),
     }
 }
 

@@ -101,6 +101,11 @@ impl Servers {
         self.progress.get(&(account, scope.clone()))
     }
 
+    /// How far each scope read so far has been read, by account and scope.
+    pub fn every_progress(&self) -> impl Iterator<Item = (&ScopeKey, &Progress)> {
+        self.progress.iter()
+    }
+
     /// Sets how far `scope` has been read. Whether anything changed.
     pub fn set_progress(&mut self, account: AccountId, scope: SyncScope, progress: Progress) -> bool {
         let key = (account, scope);

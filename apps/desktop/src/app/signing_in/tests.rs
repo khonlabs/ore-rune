@@ -310,6 +310,11 @@ impl Session for Signed {
         self.session.sync(scope, state)
     }
 
+    fn older(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
+        self.signed_in()?;
+        self.session.older(scope, state)
+    }
+
     fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
         self.signed_in()?;
         self.session.perform(call)

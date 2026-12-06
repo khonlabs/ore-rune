@@ -13,7 +13,7 @@ use super::{SAMPLES, account, server};
 fn listed(owner: &Account) -> (DemoServer, Vec<Header>) {
     let server = server(owner);
     let synced = server.session().sync(&SyncScope::Account, &SyncState::default()).unwrap();
-    assert!(!synced.more, "one change set holds it all");
+    assert!(!synced.more(), "one change set holds it all");
     (server, synced.upserts)
 }
 

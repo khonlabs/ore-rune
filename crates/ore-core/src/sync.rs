@@ -9,13 +9,14 @@
 //! person asks for mail, and when the way to the server may have opened again. Changes made here
 //! go to the server as they come due: before the next job of a pass, or in a short pass of their own
 //! between full passes. A scope the server says changed, unasked (IMAP IDLE), is read the same way:
-//! next in a pass under way, or in a short pass between full passes. A failure of one thing (a scope
-//! the server won't read) lets the pass go on.
+//! next in a pass under way, or in a short pass between full passes. Older mail the person asks for
+//! is read back the same way, a batch at a time, before the pass's other scopes. A failure of one
+//! thing (a scope the server won't read) lets the pass go on.
 //! A failure that stops everything (no connection, too many requests, a sign-in turned down) pauses
 //! the account, longer each time it happens again in a row.
 
 use std::collections::VecDeque;
-use std::{fmt, mem};
+use std::{fmt, iter, mem};
 
 use jiff::{SignedDuration, Timestamp};
 
@@ -53,6 +54,11 @@ impl ServerError {
     /// are none. Only the person signing in again moves it on.
     pub fn wants_sign_in(&self) -> bool {
         matches!(self, Self::SignInRefused(_) | Self::NoCredentials)
+    }
+
+    /// A change set named a mailbox the server doesn't list, even once listed again.
+    pub fn unlisted() -> Self {
+        Self::Garbled("The server sent mail filed in a mailbox it doesn’t list.".to_owned())
     }
 
     /// Whether it is the same kind of failure as `other`, whatever each says.
@@ -163,6 +169,12 @@ impl State {
         }
     }
 
+    /// Whether it reads `scope` back for older mail, now or later in the pass under way
+    /// ([`Event::Older`]).
+    pub fn loads_older(&self, scope: &SyncScope) -> bool {
+        matches!(self, Self::Working(pass) if pass.reads_back(scope))
+    }
+
     /// Whether requests coming due move it on ([`Event::Due`]): not while paused or signed out,
     /// nor once the pass under way has noted them.
     pub fn heeds_due(&self) -> bool {
@@ -237,9 +249,9 @@ pub struct Pass {
 enum Kind {
     /// Listing the mailboxes and reading every scope.
     Full,
-    /// Between full passes, handing over requests that came due or reading a scope the server
-    /// said changed, then resting as before: until `next`, the last full pass having ended as
-    /// `last` says.
+    /// Between full passes, handing over requests that came due, reading a scope the server said
+    /// changed or reading one back for older mail, then resting as before: until `next`, the last
+    /// full pass having ended as `last` says.
     Between { next: Timestamp, last: Last },
 }
 
@@ -255,13 +267,22 @@ struct Streak {
 enum Job {
     /// Listing the mailboxes, to read the scopes the server gives for them.
     List,
-    /// Listing the mailboxes again, for a change set of the scope that named one the store didn't
-    /// know, before reading the scope again.
-    Relist(SyncScope),
+    /// Listing the mailboxes again, for a change set of the read that named one the store didn't
+    /// know, before reading again.
+    Relist(Read),
     /// Handing over the requests that are due.
     Perform,
-    /// Reading what changed in a scope; `relisted` once the mailboxes were listed again for it.
-    Sync { scope: SyncScope, relisted: bool },
+    /// Reading a scope; `relisted` once the mailboxes were listed again for it.
+    Read { read: Read, relisted: bool },
+}
+
+/// Which way a job reads a scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Read {
+    /// On: what changed since the store last read it.
+    On(SyncScope),
+    /// Back: a batch of the mail older than the oldest the scope was read back to.
+    Back(SyncScope),
 }
 
 impl Job {
@@ -271,8 +292,19 @@ impl Job {
             Self::List => Effect::List { hurry: true },
             Self::Relist(_) => Effect::List { hurry: false },
             Self::Perform => Effect::Perform,
-            Self::Sync { scope, .. } => Effect::Sync(scope.clone()),
+            Self::Read { read: Read::On(scope), .. } => Effect::Sync(scope.clone()),
+            Self::Read { read: Read::Back(scope), .. } => Effect::Older(scope.clone()),
         }
+    }
+
+    /// Reading `scope` on from where the store read it up to.
+    fn sync(scope: SyncScope) -> Self {
+        Self::Read { read: Read::On(scope), relisted: false }
+    }
+
+    /// Whether it reads `scope` back for older mail, or lists the mailboxes again to.
+    fn reads_back(&self, scope: &SyncScope) -> bool {
+        matches!(self, Self::Read { read: Read::Back(back), .. } | Self::Relist(Read::Back(back)) if back == scope)
     }
 }
 
@@ -282,8 +314,8 @@ impl Pass {
         Self::new(Job::List, Kind::Full, streak)
     }
 
-    /// A pass between full passes that starts with `job`: handing over requests, or reading a
-    /// scope the server said changed.
+    /// A pass between full passes that starts with `job`: handing over requests, reading a scope
+    /// the server said changed, or reading one back for older mail.
     fn between(job: Job, next: Timestamp, last: Last) -> Self {
         Self::new(job, Kind::Between { next, last }, None)
     }
@@ -305,39 +337,58 @@ impl Pass {
     /// Reads `scope` once the jobs planned are done, as the server said it changed: unless this
     /// pass has yet to list the mailboxes, and so to plan every scope, or plans to read it already.
     fn read_again(&mut self, scope: SyncScope) {
-        let planned = self.plan.iter().any(|job| matches!(job, Job::Sync { scope: planned, .. } if *planned == scope));
+        let planned =
+            self.plan.iter().any(|job| matches!(job, Job::Read { read: Read::On(planned), .. } if *planned == scope));
         if !self.covers_full_pass() && !planned {
-            self.plan.push_back(Job::Sync { scope, relisted: false });
+            self.plan.push_back(Job::sync(scope));
         }
+    }
+
+    /// Reads `scope` back for older mail next, as the person asked: unless it does already.
+    fn read_back(&mut self, scope: SyncScope) {
+        if !self.reads_back(&scope) {
+            self.plan.push_front(Job::Read { read: Read::Back(scope), relisted: false });
+        }
+    }
+
+    /// Whether it reads `scope` back for older mail, now or later.
+    fn reads_back(&self, scope: &SyncScope) -> bool {
+        iter::once(&self.job).chain(&self.plan).any(|job| job.reads_back(scope))
     }
 
     /// Takes how its job went, short of a failure that stops everything.
     fn took(&mut self, result: Event) -> Took {
         let failure = match (&self.job, result) {
             (Job::List, Event::Listed(scopes)) => {
-                self.plan.extend(scopes.into_iter().map(|scope| Job::Sync { scope, relisted: false }));
+                self.plan.extend(scopes.into_iter().map(Job::sync));
                 None
             }
-            (Job::Relist(scope), Event::Listed(_)) => {
-                self.plan.push_front(Job::Sync { scope: scope.clone(), relisted: true });
+            (Job::Relist(read), Event::Listed(_)) => {
+                self.plan.push_front(Job::Read { read: read.clone(), relisted: true });
                 None
             }
-            (Job::Perform, Event::Performed) | (Job::Sync { .. }, Event::Synced { more: false }) => None,
-            (Job::Sync { scope, relisted }, Event::Synced { more: true }) => {
-                self.plan.push_front(Job::Sync { scope: scope.clone(), relisted: *relisted });
+            (Job::Perform, Event::Performed)
+            | (Job::Read { read: Read::On(_), .. }, Event::Synced { more: false })
+            // One batch of older mail at a time: the person asks again for more.
+            | (Job::Read { read: Read::Back(_), .. }, Event::Synced { .. }) => None,
+            (Job::Read { read: Read::On(scope), relisted }, Event::Synced { more: true }) => {
+                self.plan.push_front(Job::Read { read: Read::On(scope.clone()), relisted: *relisted });
                 None
             }
-            (Job::Sync { scope, relisted: false }, Event::Unlisted) => {
-                self.plan.push_front(Job::Relist(scope.clone()));
+            (Job::Read { read, relisted: false }, Event::Unlisted) => {
+                self.plan.push_front(Job::Relist(read.clone()));
                 None
             }
-            (Job::Sync { scope, relisted: true }, Event::Unlisted) => {
-                let why = "The server sent mail filed in a mailbox it doesn’t list.";
-                self.skipped.push((scope.clone(), ServerError::Garbled(why.to_owned())));
+            (Job::Read { read: Read::On(scope), relisted: true }, Event::Unlisted) => {
+                self.skipped.push((scope.clone(), ServerError::unlisted()));
                 None
             }
-            (Job::Sync { scope, .. } | Job::Relist(scope), Event::Failed(error)) => {
+            (Job::Read { read: Read::On(scope), .. } | Job::Relist(Read::On(scope)), Event::Failed(error)) => {
                 self.skipped.push((scope.clone(), error));
+                None
+            }
+            // Older mail that couldn't be read is the person's to hear of, not the account's state.
+            (Job::Read { read: Read::Back(_), .. } | Job::Relist(Read::Back(_)), Event::Unlisted | Event::Failed(_)) => {
                 None
             }
             (Job::List | Job::Perform, Event::Failed(error)) => Some(error),
@@ -390,12 +441,17 @@ pub enum Event {
     /// The server said, unasked, that something changed in this scope: mail came or went, or a
     /// message's flags changed elsewhere (IMAP IDLE).
     Pushed(SyncScope),
+    /// The person asked for mail in this scope older than the oldest it was read back to
+    /// ([`MailStore::older_mail`](crate::MailStore::older_mail)): a batch of it is read next.
+    /// Nothing is asked of the server while paused or signed out.
+    Older(SyncScope),
     /// The worker listed the mailboxes and the store took them: the server is read by these scopes,
     /// in this order.
     Listed(Vec<SyncScope>),
     /// The requests handed over were answered.
     Performed,
-    /// A change set of the scope being read was applied; `more` when the server has more to say.
+    /// A change set of the scope being read was applied; `more` when the server has more to say
+    /// since ([`ChangeSet::more`](crate::ChangeSet::more)).
     Synced { more: bool },
     /// A change set of the scope being read named a mailbox the store doesn't know, and was refused.
     Unlisted,
@@ -418,6 +474,8 @@ pub enum Effect {
     Perform,
     /// Read what changed in the scope since the store last read it.
     Sync(SyncScope),
+    /// Read a batch of the mail in the scope older than the oldest the store read it back to.
+    Older(SyncScope),
 }
 
 /// Moves an account's syncing in `state` on by `event`, which came at `now`.
@@ -431,7 +489,12 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 enter(state, State::Working(pass))
             }
             Event::Pushed(scope) => {
-                let pass = Pass::between(Job::Sync { scope, relisted: false }, *next, last.clone());
+                let pass = Pass::between(Job::sync(scope), *next, last.clone());
+                enter(state, State::Working(pass))
+            }
+            Event::Older(scope) => {
+                let job = Job::Read { read: Read::Back(scope), relisted: false };
+                let pass = Pass::between(job, *next, last.clone());
                 enter(state, State::Working(pass))
             }
             _ => Effect::None,
@@ -453,6 +516,10 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             }
             Event::Pushed(scope) => {
                 pass.read_again(scope);
+                Effect::None
+            }
+            Event::Older(scope) => {
+                pass.read_back(scope);
                 Effect::None
             }
             Event::Failed(error) if error.stops_all() => {

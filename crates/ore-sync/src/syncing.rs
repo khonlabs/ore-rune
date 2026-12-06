@@ -1,10 +1,14 @@
 //! One account's syncing, between its state machine ([`ore_core::sync`]) and the store: what each
 //! step asks of the store before the account's worker can start its job, and what the worker's
-//! result does to the store before the state machine hears how it went.
+//! result does to the store before the state machine hears how it went. It keeps how each of the
+//! person's asks for older mail stands, until the mail is read or the ask fails.
+
+use std::collections::BTreeMap;
 
 use ore_core::sync::{Effect, Event, State, step};
 use ore_core::{
-    AccountId, Call, DraftSave, MailStore, MessageId, Outcome, SaveOutcome, ServerError, StoreError, Timestamp,
+    AccountId, Call, DraftSave, MailStore, MessageId, Outcome, Reading, SaveOutcome, ServerError, StoreError,
+    SyncScope, Timestamp,
 };
 
 use crate::{Answer, Done, Job, Performed, ReadBack, Reply, SaveAnswer, SaveReply};
@@ -14,6 +18,18 @@ use crate::{Answer, Done, Job, Performed, ReadBack, Reply, SaveAnswer, SaveReply
 pub struct Syncing {
     account: AccountId,
     state: State,
+    /// The person's asks for older mail, by scope: each until it is read, or once it failed until
+    /// they ask again.
+    older: BTreeMap<SyncScope, Older>,
+}
+
+/// How the person's ask for older mail in one scope stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Older {
+    /// Being read back, now or later in the pass under way.
+    Loading,
+    /// It couldn't be read, for this reason.
+    Failed(ServerError),
 }
 
 /// What moving an account's syncing on came to.
@@ -21,7 +37,8 @@ pub struct Syncing {
 pub struct Turn {
     /// The job for the account's worker, when one starts.
     pub job: Option<Job>,
-    /// The messages new to Ore that came: bodies worth fetching ahead.
+    /// The messages new to Ore that came reading on: bodies worth fetching ahead. Older mail read
+    /// back isn't.
     pub inserted: Vec<MessageId>,
     /// Those of them that arrived, read past where their scope had been read up to the present:
     /// what may be new mail ([`ore_core::new_mail`]).
@@ -35,7 +52,7 @@ pub struct Turn {
 impl Syncing {
     /// `account`'s syncing as Ore opens, its first full pass due at `now`.
     pub fn new(account: AccountId, now: Timestamp) -> Self {
-        Self { account, state: State::new(now) }
+        Self { account, state: State::new(now), older: BTreeMap::new() }
     }
 
     pub fn account(&self) -> AccountId {
@@ -44,6 +61,59 @@ impl Syncing {
 
     pub fn state(&self) -> &State {
         &self.state
+    }
+
+    /// How the person's last ask for older mail in `scope` stands: none once it was read.
+    pub fn older(&self, scope: &SyncScope) -> Option<&Older> {
+        self.older.get(scope)
+    }
+
+    /// The person asked for mail in `scope` older than the store holds of it, at `now`: a batch of
+    /// it is read next. While syncing is paused or waits for the person to sign in, none can be,
+    /// and the ask fails at once for that reason. The job for the worker, when one starts.
+    pub fn load_older(&mut self, store: &mut MailStore, scope: SyncScope, now: Timestamp) -> Option<Job> {
+        self.older.insert(scope.clone(), Older::Loading);
+        let job = self.handle(store, Event::Older(scope), now);
+        self.settle_older(None);
+        job
+    }
+
+    /// [`load_older`](Self::load_older), the person asking again after it failed: a pause, or the
+    /// wait for them to sign in, ends first, as when they ask for mail.
+    pub fn retry_older(&mut self, store: &mut MailStore, scope: SyncScope, now: Timestamp) -> Option<Job> {
+        let refreshed = match self.state {
+            State::Paused { .. } | State::SignedOut => self.handle(store, Event::Refresh, now),
+            State::Resting { .. } | State::Working(_) => None,
+        };
+        let job = self.load_older(store, scope, now);
+        refreshed.or(job)
+    }
+
+    /// Forgets the asks for older mail that failed, as the person turns to other mail: theirs to
+    /// ask afresh.
+    pub fn forget_failed_older(&mut self) {
+        self.older.retain(|_, older| *older == Older::Loading);
+    }
+
+    /// Settles each ask for older mail the state machine no longer reads back: read, or failed for
+    /// `failure` when the step that ended it failed, or for what stopped the account.
+    fn settle_older(&mut self, failure: Option<&ServerError>) {
+        let stopped = match &self.state {
+            State::Paused { error, .. } => Some(error.clone()),
+            State::SignedOut => Some(ServerError::NoCredentials),
+            State::Resting { .. } | State::Working(_) => None,
+        };
+        let why = failure.cloned().or(stopped);
+        let state = &self.state;
+        self.older.retain(|scope, older| match (&*older, &why) {
+            (Older::Failed(_), _) => true,
+            (Older::Loading, _) if state.loads_older(scope) => true,
+            (Older::Loading, Some(why)) => {
+                *older = Older::Failed(why.clone());
+                true
+            }
+            (Older::Loading, None) => false,
+        });
     }
 
     /// When it next has something to do on its own: a full pass or requests come due, a pause
@@ -92,6 +162,10 @@ impl Syncing {
                     let state = store.sync_state(self.account, &scope);
                     return Some(Job::Sync { scope, state });
                 }
+                Effect::Older(scope) => {
+                    let state = store.sync_state(self.account, &scope);
+                    return Some(Job::Older { scope, state });
+                }
             }
         }
     }
@@ -107,12 +181,14 @@ impl Syncing {
             },
             Done::Listed(Err(error)) | Done::Synced(Err(error)) => Event::Failed(error),
             Done::Synced(Ok(changes)) => {
-                let more = changes.more;
+                let reading = changes.reading;
                 match store.apply_changes(self.account, changes) {
                     Ok(applied) => {
-                        turn.inserted = applied.inserted;
+                        if reading != Reading::Back {
+                            turn.inserted = applied.inserted;
+                        }
                         turn.arrived = applied.arrived;
-                        Event::Synced { more }
+                        Event::Synced { more: reading == (Reading::On { more: true }) }
                     }
                     Err(StoreError::UnknownRemoteMailbox { .. }) => Event::Unlisted,
                     Err(error) => Event::Failed(not_taken(error)),
@@ -120,12 +196,18 @@ impl Syncing {
             }
             Done::Performed(performed) => self.take_answers(store, performed, &mut turn, now),
         };
+        let failure = match &event {
+            Event::Failed(error) => Some(error.clone()),
+            Event::Unlisted => Some(ServerError::unlisted()),
+            _ => None,
+        };
         // Requests that came due during the job go before the pass's next one: noted, they start
         // nothing yet.
         if self.requests_due(store, now) {
             step(&mut self.state, Event::Due, now);
         }
         turn.job = self.handle(store, event, now);
+        self.settle_older(failure.as_ref());
         turn
     }
 

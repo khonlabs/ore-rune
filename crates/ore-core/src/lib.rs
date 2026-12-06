@@ -54,8 +54,8 @@ pub use outbox::{Phase, Queued, SentCopy};
 pub use outgoing::{DraftId, Envelope, OutgoingAttachment, OutgoingMessage, Prefill, Stamp};
 pub use platform::Platform;
 pub use remote::{
-    Applied, ChangeSet, Header, Progress, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerCopy, SyncCursor, SyncScope,
-    SyncState,
+    Applied, ChangeSet, Header, Progress, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerCopy, SyncCursor,
+    SyncScope, SyncState,
 };
 pub use request::{Call, Outcome, Request, Stage, Work};
 pub use scope::Scope;

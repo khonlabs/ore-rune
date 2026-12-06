@@ -4,12 +4,13 @@
 //! A mailbox read for the first time lists its newest messages. Each read after lists the mail
 //! that came since, newest first, a batch at a time, and at the end of the pass reads what changed
 //! of what Ore holds: the flags changed since the last pass (all of them on a server that keeps no
-//! mod-sequences), and the messages gone. A message is listed from its header fields, its MIME
-//! tree and the start of the part its preview comes from, never its whole body.
+//! mod-sequences), and the messages gone. Older mail is read back a batch at a time, from below
+//! the oldest UID read so far, when the person asks for it. A message is listed from its header
+//! fields, its MIME tree and the start of the part its preview comes from, never its whole body.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use ore_core::{ChangeSet, Header, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState, Timestamp};
+use ore_core::{ChangeSet, Header, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState, Timestamp};
 use ore_imap::{Fetch, FetchItem, Selected, Structure, UidSet};
 use ore_mime::headers::{Headers, Params};
 use ore_mime::layout::{Layout, Outline};
@@ -70,8 +71,41 @@ pub(super) fn sync<D: Dial>(
         cursor.modseq = selected.highest_modseq;
     }
     changes.reached_end = cursor.reached_end();
-    changes.more = !cursor.unlisted.is_empty();
+    changes.reading = Reading::On { more: !cursor.unlisted.is_empty() };
     changes.cursor = Some(cursor.write());
+    Ok(changes)
+}
+
+/// The newest batch of the mail in `mailbox` older than the oldest UID `state` read it back to.
+/// Read under UIDs that no longer hold, or in words this session doesn't write, nothing
+/// older is read: the next sync reads the mailbox anew.
+pub(super) fn older<D: Dial>(
+    link: &mut Link<D>,
+    mailbox: &RemoteMailboxId,
+    state: &SyncState,
+) -> Result<ChangeSet, ServerError> {
+    let selected = link.select(mailbox, Choose::AsItWas)?;
+    let mut changes = ChangeSet::older(SyncScope::Mailbox(mailbox.clone()));
+    let read = state.progress.cursor.as_ref().and_then(Cursor::of);
+    let Some(mut cursor) = read.filter(|cursor| cursor.validity == selected.uid_validity) else {
+        return Ok(changes);
+    };
+    if !cursor.reached_end() {
+        let range = format!("UID 1:{}", cursor.oldest - 1);
+        let mut below = link.run(|client| client.uid_search(&range))?.uids;
+        below.retain(|&uid| uid < cursor.oldest);
+        below.sort_unstable();
+        below.dedup();
+        let batch = below.split_off(below.len().saturating_sub(BATCH));
+        // Everything from the oldest listed up is read; from 1 once nothing is left below it.
+        cursor.oldest = match (below.is_empty(), batch.first()) {
+            (false, Some(&oldest)) => oldest,
+            _ => 1,
+        };
+        changes.upserts = list(link, mailbox, selected.uid_validity, &batch)?;
+        changes.cursor = Some(cursor.write());
+    }
+    changes.reached_end = cursor.reached_end();
     Ok(changes)
 }
 

@@ -65,6 +65,13 @@ impl<D: Dial> Session for ImapSession<D> {
         self.link.call(|link, _| reading::sync(link, mailbox, state))
     }
 
+    fn older(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
+        let SyncScope::Mailbox(mailbox) = scope else {
+            return Err(ServerError::Refused("An IMAP server is read a mailbox at a time.".to_owned()));
+        };
+        self.link.call(|link, _| reading::older(link, mailbox, state))
+    }
+
     fn perform(&mut self, call: &Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
         self.link.call(|link, again| changing::perform(link, call, again || call.tries > 1))
     }

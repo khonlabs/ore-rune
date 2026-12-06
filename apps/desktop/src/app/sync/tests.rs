@@ -59,6 +59,10 @@ impl Session for Panics {
         panic!("a bug in the session")
     }
 
+    fn older(&mut self, _: &SyncScope, _: &SyncState) -> Result<ChangeSet, ServerError> {
+        panic!("a bug in the session")
+    }
+
     fn perform(&mut self, _: &ore_core::Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
         panic!("a bug in the session")
     }

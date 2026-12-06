@@ -170,8 +170,20 @@ pub struct ChangeSet {
     pub cursor: Option<SyncCursor>,
     /// Reading back in time found the oldest message. Once found, it stays found until a reset.
     pub reached_end: bool,
-    /// The server has more to say since: the scope is read again from where this leaves it.
-    pub more: bool,
+    /// Which way it reads the scope.
+    pub reading: Reading,
+}
+
+/// Which way a change set reads its scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// On toward the present, from where the scope was read up to; `more` when the server has
+    /// more to say since, and the scope is read again from where this leaves it.
+    On { more: bool },
+    /// Back in time, past the oldest message the scope was read back to, as the person asked for
+    /// older mail: what it brings was there all along, so none of it arrived, and how far the
+    /// scope is read up to the present stays as it was. It never resets the scope.
+    Back,
 }
 
 impl ChangeSet {
@@ -186,8 +198,19 @@ impl ChangeSet {
             vanished: Vec::new(),
             cursor: None,
             reached_end: false,
-            more: false,
+            reading: Reading::On { more: false },
         }
+    }
+
+    /// A change set for `scope` that reads it back in time and changes nothing yet.
+    pub fn older(scope: SyncScope) -> Self {
+        Self { reading: Reading::Back, ..Self::new(scope) }
+    }
+
+    /// Whether the server has more to say since: the scope is read on again from where this leaves
+    /// it. Never for a change set that reads back in time.
+    pub fn more(&self) -> bool {
+        self.reading == Reading::On { more: true }
     }
 }
 

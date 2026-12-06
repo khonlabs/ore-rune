@@ -384,12 +384,19 @@ impl Held {
         changes
     }
 
+    /// One read back of `scope` for older mail, taken in: what it said.
+    pub(crate) fn older(&mut self, session: &mut impl Session, scope: &SyncScope) -> ChangeSet {
+        let changes = session.older(scope, &self.state).expect("the server answers");
+        self.take(&changes);
+        changes
+    }
+
     /// Syncs `scope` until a pass ends: each change set it took.
     pub(crate) fn sync_through(&mut self, session: &mut impl Session, scope: &SyncScope) -> Vec<ChangeSet> {
         let mut taken = Vec::new();
         loop {
             let changes = self.sync(session, scope);
-            let more = changes.more;
+            let more = changes.more();
             taken.push(changes);
             if !more {
                 return taken;

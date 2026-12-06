@@ -24,6 +24,13 @@ pub trait Session: Send {
     /// longer honours is answered by a change set that resets the scope and starts it again.
     fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError>;
 
+    /// The newest batch of the mail in `scope` older than the oldest `state` says Ore read it back
+    /// to, as a change set that reads back ([`ChangeSet::older`]): its cursor goes back
+    /// past what it holds and no further, and it says when that found the scope's oldest message
+    /// (`reached_end`). Read under a cursor the server no longer honours, it changes nothing: the
+    /// next sync resets the scope.
+    fn older(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError>;
+
     /// Does what `call` asks, of each message it names, giving each one it renamed doing so: the
     /// name the call gave with the new one, as an IMAP move gives a message a new UID. A message
     /// the server no longer has is passed over: the next sync says it vanished. A call past its
