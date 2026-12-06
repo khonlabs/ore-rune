@@ -13,6 +13,7 @@ use ore_calendar::intent::IntentError;
 use ore_calendar::store::{CalendarList, EventPage};
 use ore_calendar::time::{EventTime, zone_named};
 use ore_core::Provider;
+use ore_core::people::{Met, People};
 use ore_ui::Theme;
 use rune::{Cx, Env, Runtime, col, el, row};
 
@@ -55,6 +56,8 @@ pub(crate) struct Host {
     pub written: Vec<Prefill>,
     /// The random numbers drawn so far: each is the next, 1 first.
     pub drawn: Cell<u128>,
+    /// Whom the account exchanges mail with, as often as each was met.
+    pub correspondents: Vec<Address>,
 }
 
 impl CalendarHost for Host {
@@ -146,6 +149,19 @@ impl CalendarHost for Host {
 
     fn write(&mut self, prefill: Prefill) {
         self.written.push(prefill);
+    }
+
+    /// As the app does, with the correspondents for its mail.
+    fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
+        let mut people = People::default();
+        self.store.meet_guests(&mut people);
+        for person in &self.correspondents {
+            people.meet(&person.name, &person.email, Met::InMail);
+        }
+        for sender in self.accounts.iter().flat_map(Account::senders) {
+            people.forget(&sender.email);
+        }
+        people.matching(typed, limit)
     }
 }
 
@@ -264,7 +280,20 @@ pub(crate) fn host(kind: Kind) -> Host {
         opened: Vec::new(),
         written: Vec::new(),
         drawn: Cell::new(0),
+        correspondents: correspondents(),
     }
+}
+
+/// Whom the account exchanges mail with: Ploy, who invites it to events, Anan most often, Pim,
+/// and the account itself.
+pub(crate) fn correspondents() -> Vec<Address> {
+    vec![
+        Address::new("Anan Wong", "anan@ore.example"),
+        Address::new("Anan Wong", "anan@ore.example"),
+        Address::new("Ploy Srisuk", "ploy@ore.example"),
+        Address::new("Pim", "pim@ore.example"),
+        Address::new("Nok", "nok@ore.example"),
+    ]
 }
 
 /// The sidebar beside the page, and what the calendar lays over them.

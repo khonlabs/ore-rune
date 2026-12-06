@@ -12,6 +12,7 @@ pub(crate) mod custom_repeat;
 mod guests;
 mod reminders;
 mod sections;
+mod suggestions;
 mod when;
 
 use jiff::civil::{DateTime, Time};
@@ -25,6 +26,8 @@ use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, DateFieldState, Dialog, IconButton, IconButtonVariant, TimeFieldState};
 
 use crate::{CalendarHost, actions, asking, header, values};
+pub(crate) use guests::type_guests;
+use suggestions::Suggesting;
 
 /// The editor's key; its parts are keyed under it (`calendar-editor-title`).
 pub(crate) const KEY: &str = "calendar-editor";
@@ -99,6 +102,8 @@ pub(crate) struct Editor {
     /// What was wrong with the guests typed, until they are typed again.
     guest_error: Option<GuestError>,
     over: Over,
+    /// Whom the guests field suggests for the guest being typed.
+    suggesting: Suggesting,
 }
 
 /// What the editor lays over the window beside it.
@@ -117,7 +122,7 @@ impl Editor {
     pub(crate) fn new(draft: Draft, zone: &TimeZone) -> Self {
         let mut fields = Fields::default();
         fields.show(&draft, zone);
-        Self { draft, fields, guest_error: None, over: Over::Nothing }
+        Self { draft, fields, guest_error: None, over: Over::Nothing, suggesting: Suggesting::Hidden }
     }
 
     pub(crate) fn draft(&self) -> &Draft {
@@ -214,11 +219,12 @@ impl Panel {
     }
 
     /// Answers what is asked over the window as the person leaves the calendar: the changes are
-    /// kept, and its menu or sheet closes as if cancelled.
+    /// kept, and its menu, sheet or people suggested close as if cancelled.
     pub(crate) fn dismiss(&mut self) {
         step(&mut self.editing, Event::Keep);
         if let Editing::Open(editor) = &mut self.editing {
             editor.over = Over::Nothing;
+            editor.suggesting = Suggesting::Hidden;
         }
     }
 

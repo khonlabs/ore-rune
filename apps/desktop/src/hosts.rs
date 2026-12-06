@@ -11,8 +11,8 @@ use ore_core::selection::Event;
 use ore_core::server_search;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountEdit, AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Prefill,
-    Scope, SearchQuery, Selection, ServerError,
+    Account, AccountEdit, AccountId, Address, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId,
+    Prefill, Scope, SearchQuery, Selection, ServerError,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_calendar::{self as calendar, CalendarChoice, CalendarChoices, CalendarHalf, CalendarHost, Kind};
@@ -98,6 +98,10 @@ impl CalendarHost for App {
 
     fn random(&self) -> u128 {
         app::random_number()
+    }
+
+    fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
+        App::people_matching(self, typed, limit)
     }
 
     fn sign_in_again(&mut self, account: AccountId) {

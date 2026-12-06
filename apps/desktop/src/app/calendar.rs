@@ -2,6 +2,8 @@
 //! person's choices of how it looks, kept between launches.
 
 use ore_calendar::{CalendarIntent, CalendarStore, IntentError, Notice as CalendarNotice, Window};
+use ore_core::people::People;
+use ore_core::{Account, Address};
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, CalendarHalf, Kind, Weeks};
 use ore_ui::format;
 use rune::{Tx, WakeKey};
@@ -13,6 +15,9 @@ use super::{App, random_number};
 
 /// The wake that moves the calendar on to the next minute while it shows.
 const MINUTE_DUE: WakeKey = WakeKey::new(6);
+
+/// How many of the newest messages say whom the person exchanges mail with.
+const CORRESPONDENCE: usize = 2_000;
 
 /// The half of the window that shows. Each keeps where the person was in it while the other shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -103,6 +108,19 @@ fn weeks(choices: &CalendarChoices, languages: &[String]) -> Weeks {
 }
 
 impl App {
+    /// Up to `limit` people `typed` could mean: those the person's events are with first, then those
+    /// they exchange mail with ([`CORRESPONDENCE`]); never the person, at any address they send
+    /// from. Read from the stores in memory as each letter is typed.
+    pub(crate) fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
+        let mut people = People::default();
+        self.calendars.meet_guests(&mut people);
+        self.store.meet_correspondents(&mut people, CORRESPONDENCE);
+        for sender in self.store.accounts().iter().flat_map(Account::senders) {
+            people.forget(&sender.email);
+        }
+        people.matching(typed, limit)
+    }
+
     /// Shows `half` of the window, which it opens on next time too.
     pub(crate) fn show_half(&mut self, half: Half) {
         if self.half == half {

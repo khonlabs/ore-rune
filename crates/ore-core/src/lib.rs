@@ -23,6 +23,7 @@ mod message;
 pub mod new_mail;
 pub mod outbox;
 mod outgoing;
+pub mod people;
 mod platform;
 mod remote;
 pub mod request;

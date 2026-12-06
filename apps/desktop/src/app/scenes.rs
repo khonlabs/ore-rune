@@ -269,6 +269,12 @@ pub(crate) const SCENES: &[Scene] = &[
         ore_feature_calendar::new_event(s);
         ore_feature_calendar::custom_repeat(s);
     }),
+    // The new event's guests field, "ore" typed: the people it could mean, under it, those met on events first.
+    ("calendar-editor-guests", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        ore_feature_calendar::new_event(s);
+        ore_feature_calendar::type_guests(s, "ore");
+    }),
     // Deleting this week's 1:1, one of a series the demo account called with a guest: which of its
     // events goes is asked first.
     ("calendar-delete-series", |s: &mut App| {

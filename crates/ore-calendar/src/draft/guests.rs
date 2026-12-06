@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use ore_core::{Address, Typed, is_envelope_path, parse_typed};
+use ore_core::{Address, Typed, is_envelope_path, parse_typed, same_email};
 
 use super::{Draft, add_organizer};
 use crate::event::{Attendee, Conference, new_event_id};
@@ -44,6 +44,43 @@ pub fn read_guests(typed: &str) -> Result<Vec<Address>, GuestError> {
     Ok(guests)
 }
 
+/// The fewest letters of a guest typed before people are suggested for them.
+const SUGGESTED_FROM: usize = 2;
+
+/// The guest still being typed at the end of `typed`, to suggest people for: what follows the last
+/// comma, semicolon, `>` or address typed in full, once it is two letters or more.
+pub fn typing_guest(typed: &str) -> Option<&str> {
+    let typing = typed[typing_from(typed)..].trim();
+    (typing.chars().count() >= SUGGESTED_FROM).then_some(typing)
+}
+
+/// `typed` with the guest still being typed ([`typing_guest`]) replaced by `person`, as a name and
+/// an address read back as one guest (`Ploy Srisuk <ploy@example.com>`), after the guests typed
+/// before it.
+pub fn choosing_guest(typed: &str, person: &Address) -> String {
+    let before = typed[..typing_from(typed)].trim_end();
+    match before {
+        "" => person.to_string(),
+        _ if before.ends_with([',', ';']) => format!("{before} {person}"),
+        _ => format!("{before}, {person}"),
+    }
+}
+
+/// Where the guest still being typed starts in `typed`: past the last comma, semicolon or `>`, and
+/// past any address typed in full after it.
+fn typing_from(typed: &str) -> usize {
+    let from = typed.rfind([',', ';', '>']).map_or(0, |at| at + 1);
+    let mut start = from;
+    let mut at = from;
+    for word in typed[from..].split_inclusive(char::is_whitespace) {
+        at += word.len();
+        if checked(Address::email(word.trim())).is_ok() {
+            start = at;
+        }
+    }
+    start
+}
+
 /// `address`, when it is one a calendar can invite: a local part, one `@` and a domain with a dot
 /// inside it, and nothing that would break the line it is written on.
 fn checked(address: Address) -> Result<Address, GuestError> {
@@ -66,6 +103,14 @@ impl Draft {
         self.event.attendees.iter().filter(|attendee| !attendee.is_self)
     }
 
+    /// Whether `email` is on the event already, whatever its case: as a guest, the person, or its
+    /// organizer. Inviting them changes nothing.
+    pub fn lists(&self, email: &str) -> bool {
+        let organizer = self.event.organizer.as_ref().and_then(|organizer| organizer.email.as_deref());
+        self.event.attendees.iter().any(|attendee| attendee.is(email))
+            || organizer.is_some_and(|it| same_email(it, email))
+    }
+
     /// Whether guests can be typed in: on an ordinary event whose guests the person may add to.
     pub fn takes_guests(&self, store: &CalendarStore) -> bool {
         self.event.kind == crate::event::Kind::Standard && self.permissions(store).invite_guests
@@ -82,11 +127,9 @@ impl Draft {
     ) -> Result<(), GuestError> {
         let typed = read_guests(typed)?;
         let Some(calendar) = self.calendar(store) else { return Ok(()) };
-        let organizer = self.event.organizer.as_ref().and_then(|organizer| organizer.email.clone());
         let had_guests = self.guests().next().is_some();
         for address in typed {
-            let listed = self.event.attendees.iter().any(|attendee| attendee.is(&address.email));
-            if listed || organizer.as_deref().is_some_and(|email| address.is(email)) {
+            if self.lists(&address.email) {
                 continue;
             }
             let name = (!address.name.is_empty()).then_some(address.name);

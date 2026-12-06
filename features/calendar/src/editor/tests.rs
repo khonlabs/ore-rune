@@ -14,17 +14,17 @@ fn id(calendar: CalendarId, remote: &str) -> EventId {
     EventId { calendar, event: remote.to_owned(), instance: None }
 }
 
-fn key(name: &str) -> String {
+pub(super) fn key(name: &str) -> String {
     format!("{KEY}-{name}")
 }
 
-fn press(rt: &mut Runtime<Host>, key: Key) {
+pub(super) fn press(rt: &mut Runtime<Host>, key: Key) {
     rt.key(KeyEvent { key, mods: Mods::default() });
     settle(rt);
 }
 
 /// Types `words` into the editor's field `name`, after what it holds.
-fn type_into(rt: &mut Runtime<Host>, name: &str, words: &str) {
+pub(super) fn type_into(rt: &mut Runtime<Host>, name: &str, words: &str) {
     click(rt, &key(name));
     press(rt, Key::Text(words.to_owned()));
 }
@@ -37,7 +37,7 @@ fn act(rt: &mut Runtime<Host>, does: impl FnOnce(&mut Host) -> bool) -> bool {
     done
 }
 
-fn draft(rt: &Runtime<Host>) -> Option<&Draft> {
+pub(super) fn draft(rt: &Runtime<Host>) -> Option<&Draft> {
     rt.state.half.editor.editor().map(Editor::draft)
 }
 

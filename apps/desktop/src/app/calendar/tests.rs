@@ -310,3 +310,18 @@ fn keys_pressed_in_the_editor_leave_the_event_behind_it_alone() {
     assert!(rt.state.calendars.event(&review).is_some(), "⌫ deletes nothing while the editor is open");
     assert!(told(&rt).is_empty());
 }
+
+#[test]
+fn the_people_a_guest_could_be_are_those_met_on_events_then_in_mail_never_the_person() {
+    let (rt, _, _) = with_calendars();
+    let found =
+        |typed: &str| rt.state.people_matching(typed, 8).into_iter().map(|person| person.email).collect::<Vec<_>>();
+    assert_eq!(found("pl"), ["ploy@ore.example"]);
+    let everyone = found("ore");
+    assert_eq!(everyone[0], "ploy@ore.example", "Ploy, the demo account's guest, first: {everyone:?}");
+    assert!(everyone.contains(&"builds@ore.example".to_owned()), "then whom there is mail from");
+    for own in rt.state.store.accounts().iter().flat_map(ore_core::Account::senders) {
+        let local = own.email.split('@').next().unwrap_or_default();
+        assert!(!found(local).iter().any(|email| ore_core::same_email(email, &own.email)), "never {}", own.email);
+    }
+}

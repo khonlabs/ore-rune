@@ -1,21 +1,28 @@
 //! Who comes, as the editor shows it: each guest, optional or not and taken off the list where
-//! the person may, and a field to invite more by address. Addresses typed join the event when
-//! the person presses Return in the field, or saves; one that isn't an address says so under the
-//! field, and the event waits.
+//! the person may, and a field to invite more by address, which suggests people as a name is
+//! typed ([`suggestions`](super::suggestions)). Addresses typed join the event when the person
+//! presses Return in the field, or saves; one that isn't an address says so under the field, and
+//! the event waits.
 
 use ore_calendar::event::Attendee;
 use ore_ui::widgets::avatar;
 use ore_ui::{icons, space};
-use rune::{El, Tx, col, row, text};
+use rune::{AutoComplete, El, Tx, col, row, text};
 use rune_kit::{Checkbox, IconButton, IconButtonVariant, TextInput};
 
 use super::sections::{Sections, section as titled};
-use super::{Editor, Field, KEY, edit};
+use super::{Editor, Field, KEY, edit, suggestions};
 use crate::CalendarHost;
 use crate::actions::address;
 
-/// The section, while the event has guests or the person may invite some.
-pub(super) fn section<H: CalendarHost>(sections: &Sections<H>) -> Option<El> {
+/// The key of the field guests are typed in, which the people suggested hang from.
+pub(super) fn field_key() -> String {
+    format!("{KEY}-guests-field")
+}
+
+/// The section, while the event has guests or the person may invite some; the people suggested
+/// for the guest being typed are laid over the window in `layer`.
+pub(super) fn section<H: CalendarHost>(sections: &Sections<H>, layer: &mut Vec<El>) -> Option<El> {
     let k = sections.kit();
     let editor = sections.editor;
     let draft = &editor.draft;
@@ -33,12 +40,19 @@ pub(super) fn section<H: CalendarHost>(sections: &Sections<H>) -> Option<El> {
             .placeholder("Add guests by email")
             .spellcheck(false)
             .invalid(editor.guest_error.is_some())
+            .auto_complete(AutoComplete::List)
+            .active_descendant(suggestions::active_row(editor))
             .on_edit(|host: &mut H| host.calendar_half_mut().editor.fields_mut().edit_mut(Field::Guests))
-            .on_change(|host: &mut H, _: &mut Tx| edit(host, |editor, _| editor.guest_error = None))
+            .on_change(|host: &mut H, _: &mut Tx| {
+                edit(host, |editor, _| editor.guest_error = None);
+                suggestions::suggest(host);
+            })
+            .on_key(suggestions::key::<H>)
             .on_submit(|host: &mut H, _: &mut Tx| edit(host, add_typed))
             .build(k)
-            .key(format!("{KEY}-guests-field"));
+            .key(field_key());
         parts.push(field);
+        suggestions::view::<H>(k, editor, layer);
         if let Some(error) = &editor.guest_error {
             let says = text(error.to_string()).font(k.ty.caption()).color(k.c.warning.fg).wrap();
             parts.push(says.key(format!("{KEY}-guests-error")));
@@ -84,6 +98,17 @@ fn row_of<H: CalendarHost>(sections: &Sections<H>, guest: &Attendee, manages: bo
         line = line.child(checkbox).child(remove);
     }
     line
+}
+
+/// Types `typed` in the open editor's guests field, after what it holds, and suggests people for
+/// the guest being typed, as typing there does.
+pub(crate) fn type_guests<H: CalendarHost>(host: &mut H, typed: &str) {
+    edit(host, |editor, _| {
+        let text = format!("{}{typed}", editor.fields.guests.text);
+        super::show(&mut editor.fields.guests, &text);
+        editor.guest_error = None;
+    });
+    suggestions::suggest(host);
 }
 
 /// Invites the guests typed in the editor's field, which empties; or says why one isn't an

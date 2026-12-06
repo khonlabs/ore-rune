@@ -15,6 +15,7 @@ use std::sync::Arc;
 use jiff::SignedDuration;
 use jiff::tz::TimeZone;
 use ore_core::AccountId;
+use ore_core::people::{Met, People};
 
 use crate::calendar::{Calendar, CalendarId, Palette, Settings};
 use crate::event::{Event, EventId, Series, Status};
@@ -221,6 +222,21 @@ impl CalendarStore {
     /// The zone a timed series without one of its own counts in: its calendar's.
     fn calendar_zone(&self, event: &Event) -> Option<TimeZone> {
         self.calendars.get(&event.calendar).and_then(Calendar::time_zone)
+    }
+
+    /// Meets everyone the person's events are with, on any calendar: each event's organizer and
+    /// guests, never the person themselves nor a room. An event cancelled is with no one.
+    pub fn meet_guests(&self, people: &mut People) {
+        for event in self.rows.rows().filter(|row| row.status != Status::Cancelled) {
+            if let Some(organizer) = event.organizer.as_ref().filter(|organizer| !organizer.is_self)
+                && let Some(email) = &organizer.email
+            {
+                people.meet(organizer.name.as_deref().unwrap_or_default(), email, Met::OnEvent);
+            }
+            for guest in event.attendees.iter().filter(|guest| !guest.is_self && !guest.resource) {
+                people.meet(guest.name.as_deref().unwrap_or_default(), &guest.email, Met::OnEvent);
+            }
+        }
     }
 
     /// Every copy shown of the event with this UID, on any calendar: how an invitation in mail

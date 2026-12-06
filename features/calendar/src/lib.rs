@@ -46,7 +46,7 @@ use ore_calendar::sync::Searched;
 use ore_calendar::time::Window;
 use ore_core::document::{Href, LinkCheck, Text};
 use ore_core::sync::Status;
-use ore_core::{Account, AccountId, Prefill, ServerError};
+use ore_core::{Account, AccountId, Address, Prefill, ServerError};
 use ore_ui::Scheme;
 use rune::{Derived, El, Tx, col, row};
 
@@ -102,6 +102,9 @@ pub trait CalendarHost: 'static {
     fn write(&mut self, prefill: Prefill);
     /// A random number, for the ids of the events and video calls made here.
     fn random(&self) -> u128;
+    /// Up to `limit` people `typed` could mean, as a guest is typed: those the person's events are
+    /// with first, then those they exchange mail with; never the person themselves.
+    fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address>;
 }
 
 /// The calendar's own state: where the person is in it, and the clock it is drawn by.
@@ -332,6 +335,12 @@ pub fn edit_picked<H: CalendarHost>(host: &mut H) -> bool {
         Some(id) => actions::edit(host, &id),
         None => false,
     }
+}
+
+/// Types `typed` in the open editor's guests field, after what it holds, as the person would: the
+/// people it could mean are suggested under it.
+pub fn type_guests<H: CalendarHost>(host: &mut H, typed: &str) {
+    editor::type_guests(host, typed);
 }
 
 /// Opens the sheet that builds a repeat of the person's own over the editor, as the Repeat menu's

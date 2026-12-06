@@ -24,7 +24,7 @@ mod kinds;
 mod reminders;
 mod when;
 
-pub use guests::{GuestError, read_guests};
+pub use guests::{GuestError, choosing_guest, read_guests, typing_guest};
 pub use kinds::{KindChoice, work_place_title};
 pub use reminders::reminder_choices;
 pub use when::{Repeating, new_event_time};

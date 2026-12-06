@@ -130,7 +130,7 @@ ore-rune/
 │   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), adding (สิ่งที่กรอก
 │   │                       เพื่อเพิ่ม account → `Trial` ที่ลอง sign in หรือ `Problem` ที่ต้องแก้), `Secret` (รหัสผ่านที่
 │   │                       ลบจาก memory เมื่อ drop), avatar (domain ของ logo ผู้ส่ง, state machine `Logos`),
-│   │                       Platform, fixture
+│   │                       people (คนที่เคยพบในเมลและบน event → คนที่ข้อความที่พิมพ์อาจหมายถึง), Platform, fixture
 │   ├── ore-imap/           IMAP client บน connection ใดก็ได้ (`Read + Write`): อ่าน/parse response, encode command,
 │   │                       `Client` (ทีละ command), STARTTLS, sign in, LIST/SELECT/EXAMINE, UID SEARCH/FETCH/STORE/MOVE,
 │   │                       APPEND, IDLE, `SearchKey` (ค้นด้วยคำของผู้ใช้เป็น string, `CHARSET UTF-8` เมื่อเกิน ASCII)
@@ -1574,11 +1574,25 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   การซ้ำที่เลือกใน editor ซึ่งเอาวันมาจากวันแรก — รายสัปดาห์วันเดียว, รายเดือนวันที่หรือวันในสัปดาห์ลำดับที่เท่านั้น — ย้ายตาม
   ไม่ว่าจะเป็น preset หรือแบบของผู้ใช้: `repeat::following`), ชนิด (`KindChoice`: event / out of office
   / focus time / working location — แต่ละชนิดตั้งสิ่งที่มันต้องการ), แขก (`read_guests` อ่านที่อยู่ที่พิมพ์คั่นด้วย , ; หรือขึ้น
-  บรรทัด, `GuestError` บอกอันที่ไม่ใช่ที่อยู่; แขกคนแรกพาผู้ใช้เข้ารายชื่อเป็นผู้จัด), การเตือน (ของปฏิทิน หรือของ event เอง),
+  บรรทัด, `GuestError` บอกอันที่ไม่ใช่ที่อยู่; แขกคนแรกพาผู้ใช้เข้ารายชื่อเป็นผู้จัด; `lists` = อยู่ในรายชื่อแล้ว ทั้งแขกและผู้จัด
+  — ไม่ถูกเชิญซ้ำ), การเตือน (ของปฏิทิน หรือของ event เอง),
   ว่าง/ไม่ว่าง, ใครเห็น, video call. `permissions(store)` / `read_only_reason` ตามสิทธิ์ของต้นฉบับ (คำเชิญแก้ชื่อไม่ได้ แต่สี
   และการเตือนเป็นของผู้ใช้). `has_changes` เทียบกับตอนเปิด, `can_save` = ใหม่ หรือมีการเปลี่ยน, `changes_a_series` (instance
   ของ series), `concerns_guests` (แขกจะได้ยินไหม); `save()` → `Save::Create(event)` / `Update { occurrence, changes }` /
   `Move { occurrence, to, changes }` ให้ผู้เรียกถามก่อนแล้วส่งเป็น intent
+- **คนที่แขกอาจเป็น** (`ore_core::people`, `MailStore::meet_correspondents`, `CalendarStore::meet_guests`,
+  `draft::{typing_guest, choosing_guest}`) — `People` จำคนตาม address (ไม่สนตัวพิมพ์, เขียนตามที่พบครั้งแรก): พบบน event
+  กี่ครั้ง ในเมลกี่ครั้ง และชื่อที่ถูกเรียก (`Met::{OnEvent, InMail}`; ชื่อหลายบรรทัดหรือเว้นวรรคหลายตัวเป็นชื่อเดียว, ชื่อที่เป็น
+  address ไม่นับเป็นชื่อ, address ที่ส่งถึงไม่ได้ไม่นับ). `matching(typed, limit)`: ทุกคำที่พิมพ์ต้องเป็นต้นคำของชื่อหรือ
+  address (`Needle` แบบ `Reach::Prefix` ของการค้น — ไม่สนเครื่องหมายเสียงและตัวพิมพ์, ภาษาไทยได้, domain เป็นคำหนึ่ง; ไม่มีคำ
+  = ไม่มีใคร) เรียงคนที่พบบน event ก่อน แล้วที่พบในเมลบ่อยกว่า แล้วตาม address; ชื่อที่ให้คือชื่อที่ถูกเรียกบ่อยสุด (เท่ากัน =
+  ชื่อที่ยาวกว่า แล้วตามตัวอักษร — ไม่ขึ้นกับลำดับที่พบ เพราะทั้งสอง store อ่านแบบไม่มีลำดับ). `meet_correspondents(people, newest)` = From/To/Cc ของเมล `newest` ฉบับล่าสุด (`select_nth_unstable` ไม่เรียง
+  ทั้งหมด) ไม่นับเมลใน Junk และไม่เคยนับ Bcc; `meet_guests` = ผู้จัด (ยกเว้นผู้ใช้) และแขก (ยกเว้นผู้ใช้และห้อง) ของ event ที่
+  ไม่ถูกยกเลิก. ข้อความในช่องแขก: `typing_guest` = ส่วนที่กำลังพิมพ์ (หลัง `,` `;` `>` หรือ address ที่ครบแล้ว, อย่างน้อย 2 ตัว;
+  ไม่มีก็ `None`), `choosing_guest(typed, person)` แทนส่วนนั้นด้วย `ชื่อ <address>` (ชื่อที่ต้อง quote ถูก quote — อ่านกลับด้วย
+  `read_guests` ได้คนเดิม). app (`App::people_matching`) สร้าง `People` จากปฏิทินและเมล 2,000 ฉบับล่าสุดทุกครั้งที่ถาม แล้ว
+  `forget` ทุก address ของผู้ใช้ (`senders()` ของทุก account ตอนนั้น) — งานในหน่วยความจำที่มีขอบเขต ทำทุกตัวอักษรได้
+  ไม่ต้องหน่วง
 
 ## ปฏิทินบน service (`ore_calendar::sync`, `ore_sync::{calendar, google_calendar}`)
 
@@ -1798,7 +1812,7 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   - **ส่วนต่าง ๆ** (`editor/sections.rs`, `when.rs`, `guests.rs`, `reminders.rs`) จากบนลงล่าง: ชนิด (เฉพาะ event ใหม่บนปฏิทิน
     ที่รองรับ), ชื่อ (Return บันทึก), When (All day, Starts / Ends เป็น `DateField` ที่ยืดตามที่เหลือข้าง `TimeField` กว้างคงที่,
     Repeat, "Part of a repeating event", zone ที่เขียนเมื่อต่างจากของผู้ใช้), Calendar (ปฏิทิน + สี 12 สีของ Google), Details
-    (ที่, Google Meet, notes), Guests (ช่องพิมพ์ที่อยู่ — error ใต้ช่อง, ลบ/optional ต่อคน), Notifications, ว่าง/ไม่ว่างและใครเห็น;
+    (ที่, Google Meet, notes), Guests (ช่องพิมพ์ที่อยู่ — คำแนะนำและ error ใต้ช่อง, ลบ/optional ต่อคน), Notifications, ว่าง/ไม่ว่างและใครเห็น;
     ป้ายหน้าแถวกว้าง `LABEL_WIDTH` ทุกแถวเท่ากัน. สิ่งที่สิทธิ์ไม่ให้แก้ปิดอยู่พร้อมบรรทัด `read_only_reason`
   - **ท้าย** — Delete (event ที่มีอยู่และลบได้), Cancel, Add / Save (`editor::save`: เวลาที่พิมพ์ค้างและแขกที่พิมพ์ไว้เข้า draft
     ก่อน ที่อยู่ที่ผิดหยุดการบันทึก แล้ว `asking` ถาม; editor ปิดเมื่อ intent ทำแล้ว ยัง Cancel คำถามได้โดย editor ยังอยู่)
@@ -1814,8 +1828,17 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     Wednesday" ป้ายตรงกับตัวเลือกแรก — `labelled_choices`), Ends (Never / On Date / After แล้ว `DateField` ตั้งแต่วันแรก หรือ
     จำนวนครั้ง), และคำของการซ้ำใต้แถว. Done ให้ draft (`set_custom_repeat`), Cancel / Escape / ×  ไม่เปลี่ยนอะไร; picker ของวันที่
     วางเหนือ dialog (สร้างใส่ `over` แล้ว `layer.extend` หลัง dialog เหมือน Settings)
+  - **คำแนะนำแขก** (`editor/suggestions.rs`, key `calendar-editor-guest-suggestions`) — แต่ละตัวอักษรในช่อง Guests ถาม
+    `CalendarHost::people_matching(typed, limit)` (`ore_feature_calendar::type_guests` พิมพ์แทนผู้ใช้ใน scene) ได้คนที่อาจหมายถึง
+    8 คน ไม่นับคนที่อยู่ในรายชื่อแล้ว (`Draft::lists`) เป็น `PopupList` ใต้ช่อง กว้างเท่าช่อง (ขึ้นเหนือเมื่อข้างล่างไม่พอ;
+    `non_blocking_dismiss`: กดที่อื่นได้เลยโดยรายการปิดเอง). state `Suggesting::{Hidden, Shown { people, active }}` แยกจาก `Over`
+    เพราะไม่ได้บังหน้าต่าง: menu bar และ `is_asking` ไม่เปลี่ยน. คีย์ของช่อง (`on_key`): ↓/↑ เลื่อนแถวที่เลือก (วน, แถวแรก
+    เลือกไว้), Return เชิญคนนั้นทันทีด้วยชื่อ (`choosing_guest` แล้ว `add_typed`: ที่พิมพ์ไว้ก่อนหน้าเข้าด้วย ช่องว่าง), Escape
+    ปิดรายการโดยกินคีย์ (editor ยังอยู่จนกด Escape อีกครั้ง), Tab ปิดแล้วปล่อยให้ focus ไปต่อ; ระหว่าง IME composing หรือกด
+    ⌘/⌃/⌥ ไม่ยุ่ง. ช่องบอก assistive technology ด้วย `auto_complete(List)` + `active_descendant` ของแถวที่เลือก; แถวหาคนด้วย
+    address ที่จับไว้ตอนวาด ไม่ใช่ลำดับ. ปิดเมื่อเลือก, ไปเมล (`dismiss`) หรือข้อความไม่มีส่วนที่กำลังพิมพ์
   - scene `calendar-editor-new` (event ใหม่วันนี้), `calendar-editor-edit` (design review ของ demo), `calendar-editor-custom-repeat`
-    (sheet บน event ใหม่)
+    (sheet บน event ใหม่), `calendar-editor-guests` ("ore" ในช่องแขกของ event ใหม่)
 - **Escape** — ปิด editor (ถามก่อนเมื่อมีการแก้), ปิด list ข้างหน้า (`El::on_escape` บน aside: ทำงานไม่ว่า focus อยู่ตรงไหน
   ในนั้น), ปิดรายละเอียด, แล้วปล่อย event ที่เลือก (Deselect Event ในตารางคีย์)
 - **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน,

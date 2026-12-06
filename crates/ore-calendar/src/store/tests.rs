@@ -444,3 +444,46 @@ fn a_search_finds_events_on_the_calendars_shown_alone() {
     store.apply_calendar_list(ACCOUNT, whole_list(vec![work, team]));
     assert_eq!(found(&store), ["kickoff"]);
 }
+
+#[test]
+fn the_people_met_on_events_are_their_organizers_and_guests_never_the_person_nor_rooms() {
+    let mut store = store();
+    let guest = |name: &str, email: &str| Attendee { name: Some(name.to_owned()), ..Attendee::new(email) };
+    let planning = Event {
+        organizer: Some(Person {
+            email: Some("ploy@example.com".to_owned()),
+            name: Some("Ploy".to_owned()),
+            is_self: false,
+        }),
+        attendees: vec![
+            Attendee { is_self: true, ..guest("Me", "me@example.com") },
+            guest("Anan", "anan@example.com"),
+            Attendee { resource: true, ..guest("Annex Room", "annex@resource.example") },
+        ],
+        ..meeting(WORK, "planning", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z")
+    };
+    let review = Event {
+        organizer: Some(Person { email: Some("me@example.com".to_owned()), name: None, is_self: true }),
+        attendees: vec![guest("Anan Wong", "anan@example.com")],
+        ..meeting(TEAM, "review", "2026-12-08T09:00:00Z", "2026-12-08T10:00:00Z")
+    };
+    let cancelled = Event {
+        status: Status::Cancelled,
+        attendees: vec![guest("Annie", "annie@example.com")],
+        ..meeting(WORK, "cancelled", "2026-12-09T09:00:00Z", "2026-12-09T10:00:00Z")
+    };
+    store.apply_events(page(WORK, vec![planning, cancelled]));
+    store.apply_events(page(TEAM, vec![review]));
+
+    let mut people = ore_core::people::People::default();
+    store.meet_guests(&mut people);
+    let found =
+        |typed: &str| people.matching(typed, 8).into_iter().map(|person| person.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        found("an"),
+        ["Anan Wong <anan@example.com>"],
+        "one guest under the fuller name, across calendars; neither the room nor a cancelled event's guest"
+    );
+    assert_eq!(found("ploy"), ["Ploy <ploy@example.com>"]);
+    assert!(found("me").is_empty());
+}

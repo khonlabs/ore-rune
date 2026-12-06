@@ -18,6 +18,7 @@ mod index;
 mod journal;
 mod listing;
 mod outbox;
+mod people;
 mod requests;
 mod search;
 mod servers;

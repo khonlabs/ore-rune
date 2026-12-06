@@ -45,7 +45,7 @@ impl<H: CalendarHost> Sections<'_, H> {
         if self.event().kind == Kind::Standard {
             all.push(self.calendar(layer));
             all.push(self.details());
-            all.extend(guests::section(self));
+            all.extend(guests::section(self, layer));
             all.push(reminders::section(self, layer));
             all.push(self.availability(layer));
         } else {
