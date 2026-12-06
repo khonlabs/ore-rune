@@ -6,9 +6,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Attachment, Body, Discarded, Draft, Mailbox, MailboxId, MailboxRole, Message, MessageId,
-    NewMessage, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef, Request, Scope, SentCopy, ServerCopy, Stage,
-    SyncScope, ThreadId, Unsendable, Upload,
+    Account, AccountId, Attachment, Attachments, Body, Discarded, Draft, Mailbox, MailboxId, MailboxRole, Message,
+    MessageId, NewMessage, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef, Request, Scope, SentCopy,
+    ServerCopy, Stage, SyncScope, ThreadId, Unsendable, Upload,
 };
 
 mod accounts;
@@ -382,6 +382,18 @@ impl MailStore {
         Ok(())
     }
 
+    /// Lists `message`'s files as it reads whole, `listed`, where its server didn't list them
+    /// ([`Attachments::Unlisted`]): its files can then be kept, opened and saved. Files listed
+    /// already stay as they are.
+    pub fn list_files(&mut self, message: MessageId, listed: Vec<Attachment>) -> Result<(), StoreError> {
+        let known = self.messages.get(&message).ok_or(StoreError::UnknownMessage(message))?;
+        if let Attachments::Unlisted { .. } = known.attachments {
+            let message = Message { attachments: Attachments::Listed(listed), ..known.clone() };
+            self.put(message);
+        }
+        Ok(())
+    }
+
     /// Takes `data` as the bytes of `message`'s file `part`, passing them on to whatever keeps
     /// files, which they are read from when the person opens or saves the file. The store keeps
     /// none itself, and shows nothing different for having them.
@@ -396,6 +408,7 @@ impl MailStore {
         let known = self.messages.get(&message).ok_or(StoreError::UnknownMessage(message))?;
         known
             .attachments
+            .listed()
             .iter()
             .find(|attachment| attachment.part == part)
             .ok_or_else(|| StoreError::UnknownPart { message, part: part.to_owned() })

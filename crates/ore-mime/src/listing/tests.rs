@@ -96,7 +96,8 @@ fn a_message_lists_from_its_parts_as_it_does_read_whole() {
 #[test]
 fn files_keep_the_part_ids_the_server_fetches_them_by() {
     let header = listed_from_parts(MIXED, usize::MAX);
-    let files: Vec<_> = header.attachments.iter().map(|file| (file.part.as_str(), file.name.as_str())).collect();
+    let files: Vec<_> =
+        header.attachments.listed().iter().map(|file| (file.part.as_str(), file.name.as_str())).collect();
     assert_eq!(files, [("2", "รายงาน.pdf"), ("3", "ก.png")]);
     assert_eq!(header.preview, "Numbers attached.");
 }

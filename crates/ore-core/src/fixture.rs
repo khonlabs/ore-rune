@@ -68,8 +68,13 @@ fn build() -> Result<MailStore, crate::StoreError> {
     store.add_account(work, work_mailboxes)?;
     for seed in SEEDS {
         let message = seed.message();
-        let files: Vec<(String, &[u8])> =
-            message.attachments.iter().zip(seed.files).map(|(file, seeded)| (file.part.clone(), seeded.data)).collect();
+        let files: Vec<(String, &[u8])> = message
+            .attachments
+            .listed()
+            .iter()
+            .zip(seed.files)
+            .map(|(file, seeded)| (file.part.clone(), seeded.data))
+            .collect();
         let id = store.ingest(message)?;
         store.set_body(id, seed.content())?;
         for (part, data) in files {
@@ -214,7 +219,7 @@ impl Seed {
             in_reply_to: self.in_reply_to.map(str::to_owned),
             references: self.in_reply_to.map(|r| vec![r.to_owned()]).unwrap_or_default(),
             thread_hint: self.thread.map(str::to_owned),
-            attachments: self.attachments(),
+            attachments: self.attachments().into(),
             ..NewMessage::default()
         }
     }

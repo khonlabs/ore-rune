@@ -105,7 +105,7 @@ fn a_file_passes_on_once_and_again_only_when_it_changes() {
     let mut written = draft(&store, "D-1");
     written.files = vec![file("plan.txt", b"plan"), file("map\u{202E}gpj.exe", b"map")];
     let id = store.save_draft(written.clone(), None, fixture::stamp(at(60))).unwrap();
-    let attachments = &store.message(id).unwrap().attachments;
+    let attachments = store.message(id).unwrap().attachments.listed();
     assert_eq!(attachments.iter().map(|a| a.part.as_str()).collect::<Vec<_>>(), ["1", "2"]);
     assert_eq!((attachments[0].name.as_str(), attachments[0].size), ("plan.txt", 4));
     assert_eq!(attachments[1].name, "mapgpj.exe", "names are cleaned as any file's");
@@ -127,7 +127,7 @@ fn a_file_passes_on_once_and_again_only_when_it_changes() {
         changes.files().map(|(_, part, data)| (part, data)).collect::<Vec<_>>(),
         [("1", &b"map"[..]), ("2", &b"notes"[..])]
     );
-    assert_eq!(changes.messages().next().map(|m| m.attachments.len()), Some(2));
+    assert_eq!(changes.messages().next().map(|m| m.attachments.listed().len()), Some(2));
 }
 
 #[test]

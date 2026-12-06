@@ -419,7 +419,8 @@ fn arriving(account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Ne
 }
 
 /// Whether `message` is the message `new` describes: all it says is the same. Its filing, flags
-/// and preview may differ, as they change on a server while the message stays itself.
+/// and preview may differ, as they change on a server while the message stays itself, and a server
+/// that lists no files leaves those listed here as they are.
 fn says_the_same(message: &Message, new: &NewMessage) -> bool {
     message.from == new.from
         && message.to == new.to
@@ -432,7 +433,7 @@ fn says_the_same(message: &Message, new: &NewMessage) -> bool {
         && message.in_reply_to == new.in_reply_to
         && message.references == new.references
         && message.thread_hint == new.thread_hint
-        && message.attachments == new.attachments
+        && message.attachments.agrees_with(&new.attachments)
 }
 
 #[cfg(test)]

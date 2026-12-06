@@ -85,7 +85,7 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
         line = line.child(text(email).font(k.ty.small).color(c.text_muted).truncate().shrink().selectable(true));
     }
     line = line.child(el().grow(1.0));
-    if fold == Fold::Closed && message.files().next().is_some() {
+    if fold == Fold::Closed && message.has_files() {
         line = line.child(icon(&icons::PAPERCLIP, 14.0).color(c.icon_muted).label("Has files"));
     }
     line = line.child(text(date.clone()).font(k.ty.small).color(c.text_muted));

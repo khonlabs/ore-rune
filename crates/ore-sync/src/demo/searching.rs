@@ -83,7 +83,7 @@ impl Server {
 fn finds(query: &SearchQuery, search: &ServerSearch, kept: &Kept) -> bool {
     let header = &kept.header;
     let at = |bound: Option<ore_core::search::DateBound>| bound.and_then(|b| b.resolve(search.now, &search.tz));
-    let files = header.attachments.iter().any(|attachment| !attachment.inline);
+    let files = header.attachments.has_files();
     if query.unread.is_some_and(|unread| unread == header.flags.contains(ore_core::Flags::SEEN))
         || query.flagged.is_some_and(|flagged| flagged != header.flags.contains(ore_core::Flags::FLAGGED))
         || query.attachment.is_some_and(|attachment| attachment != files)
@@ -113,7 +113,7 @@ fn holds<'k>(kept: &Kept, term: &Term, body: &dyn Fn() -> &'k str) -> bool {
         Field::To => people(&header.to),
         Field::Cc => people(&header.cc),
         Field::Subject => header.subject.clone(),
-        Field::Filename => header.attachments.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join("\n"),
+        Field::Filename => header.attachments.listed().iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join("\n"),
     };
     text.to_lowercase().contains(&term.value.to_lowercase())
 }

@@ -8,9 +8,9 @@ use std::time::Duration;
 use ore_core::request::HOLD;
 use ore_core::sync::State;
 use ore_core::{
-    Account, AccountId, Action, Address, ChangeSet, Draft, DraftId, DraftSave, Flags, Header, MailIntent, MailboxId,
-    MailboxRole, MessageId, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
-    Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
+    Account, AccountId, Action, Address, Attachments, ChangeSet, Draft, DraftId, DraftSave, Flags, Header, MailIntent,
+    MailboxId, MailboxRole, MessageId, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef,
+    Scope, Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
 use ore_feature_sidebar::status_key;
 use ore_keychain::{Keychain, MemoryKeychain};
@@ -111,7 +111,7 @@ fn header(remote: &str, minutes: i64) -> Header {
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
-        attachments: Vec::new(),
+        attachments: Attachments::default(),
         draft_id: None,
     }
 }

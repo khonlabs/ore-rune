@@ -52,7 +52,7 @@ pub use intent::{Action, MailIntent};
 pub use jiff::Timestamp;
 pub use jiff::tz::TimeZone;
 pub use mailbox::{Discarded, Mailbox, MailboxRole};
-pub use message::{Attachment, Flags, Message, NewMessage, display_subject};
+pub use message::{Attachment, Attachments, Flags, Message, NewMessage, display_subject};
 pub use outbox::{Phase, Queued, SentCopy};
 pub use outgoing::{DraftId, Envelope, OutgoingAttachment, OutgoingMessage, Prefill, Stamp};
 pub use platform::Platform;

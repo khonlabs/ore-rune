@@ -1,9 +1,9 @@
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Address, Applied, Call, ChangeSet, Draft, DraftId, Flags, Header, MailStore, MailboxId,
-    MailboxRole, MessageId, NewMessage, Organization, Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, Scope, ServerCopy, StoreError, SyncCursor, SyncScope, Work,
+    Account, AccountId, Address, Applied, Attachment, Attachments, Call, ChangeSet, Draft, DraftId, Flags, Header,
+    MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization, Progress, Provider, Reading, RemoteMailbox,
+    RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor, SyncScope, Work,
 };
 
 use crate::fixture;
@@ -92,7 +92,7 @@ pub(in crate::store) fn header(remote: &str, mailboxes: &[&str], seconds: i64) -
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
-        attachments: Vec::new(),
+        attachments: Attachments::default(),
         draft_id: None,
     }
 }
@@ -667,4 +667,31 @@ fn an_account_removed_takes_what_its_server_held_with_it() {
         changes.removed_progress().map(|(account, scope)| (account, scope.clone())).collect::<Vec<_>>(),
         vec![(HOME, inbox())]
     );
+}
+
+#[test]
+fn files_a_server_doesnt_list_are_listed_once_the_message_reads_whole_and_stay_listed() {
+    let mut store = store();
+    let mut unlisted = header("1", &["INBOX"], 10);
+    unlisted.attachments = Attachments::Unlisted { files: true };
+    store.apply_changes(HOME, upserts(inbox(), vec![unlisted.clone()])).unwrap();
+    let id = named(&store, HOME, "1");
+    let message = store.message(id).unwrap();
+    assert!(message.has_files() && message.files().next().is_none(), "it has files, none listed yet");
+    assert!(store.attachment(id, "2").is_err(), "nothing to keep the bytes of");
+    store.take_changes();
+
+    let plan = Attachment { part: "2".to_owned(), name: "plan.pdf".to_owned(), size: 9, ..Attachment::default() };
+    store.list_files(id, vec![plan.clone()]).unwrap();
+    assert_eq!(store.message(id).unwrap().files().collect::<Vec<_>>(), [&plan]);
+    assert_eq!(store.take_changes().messages().map(|m| m.id).collect::<Vec<_>>(), [id], "to be kept on disk");
+
+    // The server, which lists none, says the same of it again: it keeps its place, and its files.
+    unlisted.flags = Flags::SEEN;
+    store.apply_changes(HOME, upserts(inbox(), vec![unlisted])).unwrap();
+    assert_eq!(named(&store, HOME, "1"), id);
+    assert!(store.message(id).is_some_and(|message| message.is_read() && message.files().count() == 1));
+
+    store.list_files(id, Vec::new()).unwrap();
+    assert_eq!(store.message(id).unwrap().files().count(), 1, "listed once, as it is");
 }

@@ -225,6 +225,7 @@ fn a_list_shows_files_and_previews_without_the_whole_message_read() {
     assert_eq!(plan.preview, "Lunch at the café on Friday?");
     let files: Vec<(&str, &str, &str, u64)> = plan
         .attachments
+        .listed()
         .iter()
         .map(|file| (file.part.as_str(), file.name.as_str(), file.mime_type.as_str(), file.size))
         .collect();

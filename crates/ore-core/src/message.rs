@@ -86,6 +86,59 @@ impl Attachment {
     }
 }
 
+/// What is known of a message's files and inline images.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Attachments {
+    /// Each part of its MIME tree the reader shows as a file or in the body, under the part id it
+    /// has once read whole: its server described the tree (IMAP, Gmail), or it was read whole.
+    Listed(Vec<Attachment>),
+    /// Its server describes no message's MIME tree (Microsoft Graph), only whether it carries
+    /// files: they are listed once it is read whole.
+    Unlisted { files: bool },
+}
+
+impl Attachments {
+    /// Those listed: none until they are.
+    pub fn listed(&self) -> &[Attachment] {
+        match self {
+            Self::Listed(listed) => listed,
+            Self::Unlisted { .. } => &[],
+        }
+    }
+
+    /// Whether it carries files a person would save, listed or not.
+    pub fn has_files(&self) -> bool {
+        match self {
+            Self::Listed(listed) => listed.iter().any(|attachment| !attachment.inline),
+            Self::Unlisted { files } => *files,
+        }
+    }
+
+    /// Whether `self`, what is known here, agrees with `new`, what its server says now: the same,
+    /// or what was listed here of files the server doesn't list.
+    pub fn agrees_with(&self, new: &Self) -> bool {
+        matches!((self, new), (Self::Listed(_), Self::Unlisted { .. })) || self == new
+    }
+}
+
+impl Default for Attachments {
+    fn default() -> Self {
+        Self::Listed(Vec::new())
+    }
+}
+
+impl From<Vec<Attachment>> for Attachments {
+    fn from(listed: Vec<Attachment>) -> Self {
+        Self::Listed(listed)
+    }
+}
+
+impl FromIterator<Attachment> for Attachments {
+    fn from_iter<I: IntoIterator<Item = Attachment>>(listed: I) -> Self {
+        Self::Listed(listed.into_iter().collect())
+    }
+}
+
 /// Everything the list and the reader's header need about one message. Its body is kept apart and
 /// read when the message is opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,7 +168,7 @@ pub struct Message {
     /// The provider's own conversation id, when it has one (Gmail's `threadId`): kept so the
     /// conversation is found again whenever the store is rebuilt.
     pub thread_hint: Option<String>,
-    pub attachments: Vec<Attachment>,
+    pub attachments: Attachments,
 }
 
 impl Message {
@@ -131,13 +184,14 @@ impl Message {
         self.mailboxes.binary_search(&mailbox).is_ok()
     }
 
-    /// Files a person would save: inline images don't count.
+    /// Files a person would save, as listed: inline images don't count.
     pub fn files(&self) -> impl Iterator<Item = &Attachment> {
-        self.attachments.iter().filter(|a| !a.inline)
+        self.attachments.listed().iter().filter(|a| !a.inline)
     }
 
+    /// Whether it carries files a person would save, listed yet or not.
     pub fn has_files(&self) -> bool {
-        self.files().next().is_some()
+        self.attachments.has_files()
     }
 
     /// The subject to show: "(No subject)" for a blank one.
@@ -172,7 +226,7 @@ pub struct NewMessage {
     pub references: Vec<String>,
     /// The provider's own conversation id, when it has one (Gmail's `threadId`).
     pub thread_hint: Option<String>,
-    pub attachments: Vec<Attachment>,
+    pub attachments: Attachments,
 }
 
 impl From<Message> for NewMessage {
@@ -199,3 +253,6 @@ impl From<Message> for NewMessage {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

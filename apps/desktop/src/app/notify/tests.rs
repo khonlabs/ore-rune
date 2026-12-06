@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use jiff::SignedDuration;
 use ore_core::{
-    Account, AccountId, Address, Flags, Header, MailboxRole, MessageId, Platform, Provider, RemoteMailbox,
+    Account, AccountId, Address, Attachments, Flags, Header, MailboxRole, MessageId, Platform, Provider, RemoteMailbox,
     RemoteMailboxId, RemoteRef, Scope, Selection,
 };
 use ore_feature_settings::{Choice, NotificationAccess};
@@ -47,7 +47,7 @@ fn header(remote: &str) -> Header {
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
-        attachments: Vec::new(),
+        attachments: Attachments::default(),
         draft_id: None,
     }
 }

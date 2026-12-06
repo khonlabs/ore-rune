@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use ore_core::{
-    Account, AccountEdit, AccountId, Action, Address, Attachment, Body, ChangeSet, Changes, Draft, DraftId, Flags,
-    Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
+    Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, ChangeSet, Changes, Draft,
+    DraftId, Flags, Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
     OutgoingAttachment, Prefill, Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Saved,
     Security, Server, Servers, Stamp, SyncCursor, SyncScope, fixture,
 };
@@ -29,6 +29,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE account_server;",
     "ALTER TABLE sync_progress DROP COLUMN caught_up;",
     "DROP TABLE logo;",
+    "ALTER TABLE message DROP COLUMN unlisted_files;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -114,7 +115,8 @@ fn add(store: &mut MailStore, mailboxes: &[MailboxId], subject: &str) -> Message
                 size: 48_213,
                 content_id: None,
                 inline: false,
-            }],
+            }]
+            .into(),
             ..NewMessage::default()
         })
         .unwrap()
@@ -381,6 +383,27 @@ fn a_file_keeps_the_mail_between_runs() {
 }
 
 #[test]
+fn files_a_server_didnt_list_read_back_unlisted_until_they_are() {
+    let mut store = store();
+    let m = store
+        .ingest(NewMessage {
+            account: HOME,
+            mailboxes: vec![INBOX],
+            attachments: Attachments::Unlisted { files: true },
+            ..NewMessage::default()
+        })
+        .unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().messages[0].1.attachments, Attachments::Unlisted { files: true });
+
+    let file = Attachment { part: "2".to_owned(), name: "plan.pdf".to_owned(), ..Attachment::default() };
+    store.list_files(m, vec![file.clone()]).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().messages[0].1.attachments, Attachments::Listed(vec![file]));
+}
+
+#[test]
 fn a_file_from_before_files_were_kept_takes_them_once_opened() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("Mail.sqlite");
@@ -391,7 +414,7 @@ fn a_file_from_before_files_were_kept_takes_them_once_opened() {
 
     let mut db = Database::open(&path).unwrap();
     let loaded = db.load().unwrap();
-    assert_eq!(loaded.messages[0].1.attachments[0].sent_as, None, "nobody knew");
+    assert_eq!(loaded.messages[0].1.attachments.listed()[0].sent_as, None, "nobody knew");
     store.set_file(m, "2", Arc::from(&b"%PDF"[..])).unwrap();
     db.save(&store.take_changes()).unwrap();
     assert_eq!(written(&db, m, "2").as_deref(), Some(&b"%PDF"[..]));
@@ -601,7 +624,7 @@ pub(crate) fn header(name: &str, mailbox: &str) -> Header {
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
-        attachments: Vec::new(),
+        attachments: Attachments::default(),
         draft_id: None,
     }
 }

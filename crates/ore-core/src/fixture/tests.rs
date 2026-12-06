@@ -32,7 +32,7 @@ fn the_newest_message_is_a_page_showing_a_picture_of_its_own() {
     assert!(body.html.as_deref().is_some_and(|html| html.contains("cid:reader-states@ore.example")));
     assert_eq!(body.image("reader-states@ore.example").unwrap().mime_type, "image/svg+xml");
     let parts: Vec<_> =
-        store.message(newest).unwrap().attachments.iter().map(|a| (a.part.as_str(), a.inline)).collect();
+        store.message(newest).unwrap().attachments.listed().iter().map(|a| (a.part.as_str(), a.inline)).collect();
     assert_eq!(parts, [("2", false), ("3", true)], "the file, then the picture the page shows");
 }
 
@@ -56,10 +56,10 @@ fn every_file_comes_with_its_bytes_and_the_spams_is_a_page_dressed_as_a_pdf() {
             assert_eq!(file.size, data.len() as u64, "{}", file.name);
         }
     }
-    let claim = &store.message(spam).unwrap().attachments[0];
+    let claim = &store.message(spam).unwrap().attachments.listed()[0];
     assert_eq!((claim.name.as_str(), claim.mime_type.as_str()), ("claim-formfdp.html", "application/pdf"));
     assert_eq!(claim.sent_as.as_deref(), Some("claim-form[U+202E]fdp.html"));
-    assert!(store.message(spam).is_some_and(|m| m.attachments.iter().all(|a| a.part == "2")));
+    assert!(store.message(spam).is_some_and(|m| m.attachments.listed().iter().all(|a| a.part == "2")));
 }
 
 /// The bodies the demo passed on, by message.

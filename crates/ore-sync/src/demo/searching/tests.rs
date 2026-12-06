@@ -143,7 +143,8 @@ fn flags_files_and_dates_narrow_what_is_found() {
         size: 1_024,
         content_id: None,
         inline: false,
-    }];
+    }]
+    .into();
     server.put(with_file);
 
     let found = |input: &str| hits(&search(&server, &asking(input, SearchArea::AllMail)).0).join(" ");

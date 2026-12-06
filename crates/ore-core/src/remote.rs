@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use crate::{Address, Attachment, DraftId, Flags, MailboxId, MailboxRole, MessageId};
+use crate::{Address, Attachments, DraftId, Flags, MailboxId, MailboxRole, MessageId};
 
 macro_rules! name {
     ($(#[$doc:meta])* $name:ident) => {
@@ -145,7 +145,7 @@ pub struct Header {
     pub references: Vec<String>,
     /// The server's own conversation id, when it has one (Gmail's `threadId`).
     pub thread_hint: Option<String>,
-    pub attachments: Vec<Attachment>,
+    pub attachments: Attachments,
     /// The draft written in Ore it is a copy of (`X-Ore-Draft-ID`), when it is one.
     pub draft_id: Option<DraftId>,
 }

@@ -3,8 +3,8 @@
 use std::sync::mpsc::Receiver;
 
 use ore_core::{
-    Account, AccountId, Address, Flags, Header, MailboxRole, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef,
-    Scope, ServerError, Timestamp,
+    Account, AccountId, Address, Attachments, Flags, Header, MailboxRole, Provider, RemoteMailbox, RemoteMailboxId,
+    RemoteRef, Scope, ServerError, Timestamp,
 };
 use ore_feature_message_list as message_list;
 use ore_sync::demo::DemoServer;
@@ -45,7 +45,7 @@ fn header(n: usize) -> Header {
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
-        attachments: Vec::new(),
+        attachments: Attachments::default(),
         draft_id: None,
     }
 }

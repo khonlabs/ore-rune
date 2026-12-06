@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
-use ore_core::{Body, MailStore, MailboxRole, Message, MessageId, RemoteRef, ServerError, StoreError};
+use ore_core::{Attachments, Body, MailStore, MailboxRole, Message, MessageId, RemoteRef, ServerError, StoreError};
 use ore_mime::message::{Content, File, ParsedMessage};
 use ore_sync::Session;
 
@@ -133,16 +133,20 @@ impl Downloads {
 }
 
 /// Of `arrived`, the mail new to Ore in a pass, what to fetch ahead: at most [`AHEAD`], those in an
-/// Inbox first, newest first, then the rest; none thrown away, nor any whose files are large.
+/// Inbox first, newest first, then the rest; none thrown away, nor any whose files are large, or of
+/// a size its server didn't say.
 pub(super) fn worth_fetching(store: &MailStore, arrived: &[MessageId]) -> Vec<MessageId> {
     let in_inbox = |message: &Message| {
         message.mailboxes.iter().any(|&id| store.mailbox(id).is_some_and(|mailbox| mailbox.role == MailboxRole::Inbox))
     };
-    let files = |message: &Message| message.attachments.iter().map(|file| file.size).sum::<u64>();
+    let small_files = |message: &Message| match &message.attachments {
+        Attachments::Listed(listed) => listed.iter().map(|file| file.size).sum::<u64>() <= AHEAD_FILES,
+        Attachments::Unlisted { files } => !files,
+    };
     let mut worth: Vec<(bool, &Message)> = arrived
         .iter()
         .filter_map(|&id| store.message(id))
-        .filter(|message| !store.is_discarded(message) && files(message) <= AHEAD_FILES)
+        .filter(|message| !store.is_discarded(message) && small_files(message))
         .map(|message| (in_inbox(message), message))
         .collect();
     worth.sort_by(|(a_in, a), (b_in, b)| b_in.cmp(a_in).then(b.received.cmp(&a.received)));
@@ -166,10 +170,11 @@ fn keep(store: &mut MailStore, read: Read) -> Option<Downloaded> {
     Some(Downloaded { message, body })
 }
 
-/// Keeps `message`'s `content`, read whole: its body, and the bytes of each file its server lists
-/// it with (only those show). Its body.
+/// Keeps `message`'s `content`, read whole: its body, the files it carries where its server didn't
+/// list them, and the bytes of each file listed (only those show). Its body.
 fn take_whole(store: &mut MailStore, message: MessageId, content: Content) -> Result<Body, StoreError> {
     store.set_body(message, content.body.clone())?;
+    store.list_files(message, content.attachments)?;
     let listed: Vec<File> =
         content.files.into_iter().filter(|file| store.attachment(message, &file.part).is_ok()).collect();
     for file in listed {

@@ -115,7 +115,7 @@ fn a_message_is_listed_as_its_content_gives_it() {
     assert_eq!(header.to, [Address::new("", "me@icloud.com")]);
     assert_eq!(header.subject, "รายงาน Q3");
     assert_eq!(header.message_id.as_deref(), Some("m1@x"));
-    assert_eq!((header.preview, header.attachments), (content.preview, content.attachments));
+    assert_eq!((header.preview, header.attachments), (content.preview, content.attachments.into()));
     // Where it is filed, its flags and conversation are the server's own.
     assert!(header.mailboxes.is_empty() && header.flags.is_empty() && header.thread_hint.is_none());
 }

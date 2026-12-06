@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
 use ore_core::{
-    AccountId, Address, Call, Change, ChangeSet, DraftId, DraftSave, Flags, Header, MailboxRole, MessageId,
-    OutgoingMessage, Progress, Refile, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, Stamp, SyncCursor,
-    SyncScope, SyncState, Timestamp, Work,
+    AccountId, Address, Attachments, Call, Change, ChangeSet, DraftId, DraftSave, Flags, Header, MailboxRole,
+    MessageId, OutgoingMessage, Progress, Refile, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, Stamp,
+    SyncCursor, SyncScope, SyncState, Timestamp, Work,
 };
 use ore_mime::builder::{self, Built, Purpose};
 
@@ -46,7 +46,7 @@ pub(crate) fn header(remote: &str, mailbox: &str, seconds: i64) -> Header {
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
-        attachments: Vec::new(),
+        attachments: Attachments::default(),
         draft_id: None,
     }
 }

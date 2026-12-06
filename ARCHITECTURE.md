@@ -336,8 +336,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `upserts` → `placements` → `flags` → `vanished` → cursor
   - `reset` — ชื่อใน scope หมดอายุ (IMAP UIDVALIDITY): ลืมเมลที่ scope ถือและ progress ของมัน (scope ทั้ง account ลืม
     ทุก scope ของ account); provider ที่ชื่อไม่เคยหมดอายุไม่ตั้ง
-  - upsert ชื่อที่รู้จัก: ถ้าเนื้อหาเหมือนเดิม (`says_the_same`: ทุกอย่างยกเว้นที่ file, flag, preview) อยู่ที่เดิม `MessageId`
-    เดิม; ถ้าพูดอย่างอื่นแล้ว (draft ที่แก้บน server) เป็นอีกฉบับ — ฉบับเก่าออก (body ไปด้วย) ฉบับใหม่เข้าแทน
+  - upsert ชื่อที่รู้จัก: ถ้าเนื้อหาเหมือนเดิม (`says_the_same`: ทุกอย่างยกเว้นที่ file, flag, preview; ไฟล์ที่ list ที่นี่แล้ว
+    ไม่ขัดกับ server ที่ list ไม่ได้ — `Attachments::agrees_with`) อยู่ที่เดิม `MessageId` เดิม; ถ้าพูดอย่างอื่นแล้ว (draft ที่แก้บน server) เป็นอีกฉบับ — ฉบับเก่าออก (body ไปด้วย) ฉบับใหม่เข้าแทน
   - upsert ชื่อใหม่ที่ Message-ID ตรงกับเมลที่อยู่ที่นี่ที่เดียวของ account เดียวกัน (สำเนาที่ Sent เก็บตอนส่ง, `filed_here_first`
     หาผ่าน index ของ conversation ไม่ไล่ทุกฉบับ) — ฉบับที่นี่ออก (body และไฟล์ไปด้วย) สำเนาของ server เข้าแทนด้วย `MessageId` ใหม่
     เพราะ body ของ id หนึ่งไม่เคยเปลี่ยน (reader และ disk ถือตามนั้น); นับใน `inserted` จึงดึง body จาก server ล่วงหน้า. draft ของ
@@ -562,6 +562,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   (`ParsedMessage::content`) นอก UI thread
   - เก็บ: `set_body` + `set_file` เฉพาะไฟล์ที่ header ของ server บอก — header ของ server คือความจริงของแถวและไฟล์
     (`says_the_same` เทียบ attachments: ถ้าเอาของเมลทั้งฉบับมาแทน upsert ครั้งหน้าจะกลายเป็นเมลอื่นและ body หาย)
+  - server ที่อธิบาย MIME tree ไม่ได้ (Microsoft Graph) ให้ header ที่ไฟล์ยังไม่ list (`Attachments::Unlisted { files }`:
+    รู้แค่ว่ามีไฟล์ไหม — แถวยังแสดงคลิปได้); เมลทั้งฉบับ list ไฟล์ให้ครั้งเดียว (`MailStore::list_files` → `Listed`
+    แล้วเก็บ bytes ทุกไฟล์) และ upsert ครั้งหน้าที่ยัง `Unlisted` ไม่ลบ listing นั้น (`agrees_with`). ดึงล่วงหน้าข้ามเมลที่มีไฟล์
+    แต่ไม่รู้ขนาด (`Unlisted { files: true }`) เหมือนเมลที่ไฟล์ใหญ่
   - ไม่ลองเลยระหว่างที่ account รอผู้ใช้ sign in ใหม่ (`State::waits_for_sign_in`: `SignedOut`, หยุดพักเพราะ `SignInRefused`)
     — ทุก sign-in ที่ server ปฏิเสธพาเข้าใกล้การล็อก account; account ที่ worker หยุด → `Failed(STOPPED)`;
     account ที่ Ore ไปไม่ถึง / เมลที่อยู่ที่นี่อย่างเดียว → `Unavailable`
@@ -901,6 +905,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     เกิน u16 → `Corrupt`; save account อีกครั้งเขียนแถวของมันใหม่ทั้งหมด. รหัสผ่านไม่เคยลงไฟล์นี้. Ore ก่อน V9 เพิ่ม account
     แบบนี้ไม่ได้ V9 จึงแค่สร้างตาราง
   - logo ของ domain (V11): ตาราง `logo` — ไม่ใช่เมล ไม่ผ่าน `Changes` (ดู Avatars)
+  - ไฟล์ที่ server ยังไม่ list (V12): `message.unlisted_files` — NULL = list แล้ว (แถว `attachment` คือไฟล์ทั้งหมด),
+    0/1 = `Unlisted { files }`; เมลที่ไม่ list แต่มีแถว `attachment` → `Corrupt`
   - account ที่ถูกลบ: `Changes::removed_accounts()` → `DELETE FROM account` แถวเดียว ที่เหลือ (aliases, mailbox, เมล,
     outbox และทุกอย่างที่ห้อยกับมัน) ตามไปด้วย `ON DELETE CASCADE`; เมลของมันอยู่ในเมลที่ลบด้วย จึงออกจาก search ตามทางปกติ
 - **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Empty → Save → Body

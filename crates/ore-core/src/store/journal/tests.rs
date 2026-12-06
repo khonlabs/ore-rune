@@ -70,7 +70,7 @@ fn arrive_with_file(store: &mut crate::MailStore) -> MessageId {
             account: AccountId(1),
             mailboxes: vec![MailboxId(1)],
             received: Timestamp::UNIX_EPOCH,
-            attachments: vec![file],
+            attachments: vec![file].into(),
             ..NewMessage::default()
         })
         .unwrap()

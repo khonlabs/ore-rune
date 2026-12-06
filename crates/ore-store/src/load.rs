@@ -8,9 +8,9 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use ore_core::{
-    Account, AccountId, Address, Attachment, Body, Draft, DraftId, InlineImage, Mailbox, MailboxId, MessageId,
-    NewMessage, OutgoingAttachment, Progress, RemoteMailboxId, RemoteRef, Saved, SenderAlias, Server, ServerCopy,
-    Servers, Signature, SyncCursor, SyncScope,
+    Account, AccountId, Address, Attachment, Attachments, Body, Draft, DraftId, InlineImage, Mailbox, MailboxId,
+    MessageId, NewMessage, OutgoingAttachment, Progress, RemoteMailboxId, RemoteRef, Saved, SenderAlias, Server,
+    ServerCopy, Servers, Signature, SyncCursor, SyncScope,
 };
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
@@ -125,7 +125,8 @@ fn account_servers(connection: &Connection) -> Result<HashMap<AccountId, Servers
 fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Error> {
     let mut messages = Vec::new();
     let mut statement = connection.prepare(
-        "SELECT id, account, subject, preview, received, flags, message_id, in_reply_to, refs, thread_hint
+        "SELECT id, account, subject, preview, received, flags, message_id, in_reply_to, refs, thread_hint,
+             unlisted_files
          FROM message ORDER BY id",
     )?;
     let mut rows = statement.query([])?;
@@ -140,6 +141,10 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
             in_reply_to: row.get(7)?,
             references: items(&row.get::<_, String>(8)?)?,
             thread_hint: row.get(9)?,
+            attachments: match row.get(10)? {
+                Some(files) => Attachments::Unlisted { files },
+                None => Attachments::Listed(Vec::new()),
+            },
             ..NewMessage::default()
         };
         messages.push((MessageId(id(row.get(0)?)?), message));
@@ -176,6 +181,9 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let place = place(&places, MessageId(id(row.get(0)?)?), "an attachment")?;
+        let Attachments::Listed(listed) = &mut messages[place].1.attachments else {
+            return Err(Error::Corrupt("an attachment of a message whose files aren’t listed".into()));
+        };
         let attachment = Attachment {
             part: row.get(1)?,
             name: row.get(2)?,
@@ -185,7 +193,7 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
             content_id: row.get(6)?,
             inline: row.get(7)?,
         };
-        messages[place].1.attachments.push(attachment);
+        listed.push(attachment);
     }
     Ok(messages)
 }

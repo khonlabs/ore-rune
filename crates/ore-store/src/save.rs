@@ -10,7 +10,8 @@
 //! each server is yet to be asked as [`requests`](crate::requests) does.
 
 use ore_core::{
-    AccountId, AccountRecord, Address, Body, Changes, Draft, Message, MessageId, Progress, ServerCopy, SyncScope,
+    AccountId, AccountRecord, Address, Attachments, Body, Changes, Draft, Message, MessageId, Progress, ServerCopy,
+    SyncScope,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -117,16 +118,25 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
     Ok(())
 }
 
+/// What the message table keeps of `attachments` beside the attachment table: whether the message
+/// carries files, while they aren't listed.
+fn unlisted_files(attachments: &Attachments) -> Option<bool> {
+    match attachments {
+        Attachments::Listed(_) => None,
+        Attachments::Unlisted { files } => Some(*files),
+    }
+}
+
 fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
     let id = key(message.id.0)?;
     let preview: Option<String> =
         tx.prepare_cached("SELECT preview FROM message WHERE id = ?1")?.query_row([id], |row| row.get(0)).optional()?;
     tx.prepare_cached(
         "INSERT INTO message (id, account, subject, preview, received, flags, message_id, in_reply_to, refs,
-             thread_hint)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             thread_hint, unlisted_files)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (id) DO UPDATE SET account = ?2, subject = ?3, preview = ?4, received = ?5, flags = ?6,
-             message_id = ?7, in_reply_to = ?8, refs = ?9, thread_hint = ?10",
+             message_id = ?7, in_reply_to = ?8, refs = ?9, thread_hint = ?10, unlisted_files = ?11",
     )?
     .execute(params![
         id,
@@ -139,6 +149,7 @@ fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
         message.in_reply_to,
         list(&message.references),
         message.thread_hint,
+        unlisted_files(&message.attachments),
     ])?;
     // Search reads a new preview, until there is a body to read instead.
     if preview.as_ref() != Some(&message.preview) {
@@ -177,7 +188,7 @@ fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
         "INSERT INTO attachment (message, position, part, name, sent_as, mime_type, size, content_id, inline)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )?;
-    for (position, a) in message.attachments.iter().enumerate() {
+    for (position, a) in message.attachments.listed().iter().enumerate() {
         attachment.execute(params![
             id,
             key(position as u64)?,

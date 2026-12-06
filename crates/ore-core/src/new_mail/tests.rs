@@ -2,8 +2,8 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::{
-    Account, Action, Address, ChangeSet, Header, MailIntent, Organization, Provider, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, SenderAlias, SyncScope, fixture,
+    Account, Action, Address, Attachments, ChangeSet, Header, MailIntent, Organization, Provider, RemoteMailbox,
+    RemoteMailboxId, RemoteRef, SenderAlias, SyncScope, fixture,
 };
 
 /// An account of IMAP folders, with an alias of its own and a shared one.
@@ -72,7 +72,7 @@ fn header(remote: &str, mailboxes: &[&str], from: Address, ago: SignedDuration) 
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
-        attachments: Vec::new(),
+        attachments: Attachments::default(),
         draft_id: None,
     }
 }

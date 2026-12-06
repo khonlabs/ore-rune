@@ -72,7 +72,7 @@ fn a_message_is_listed_from_what_gmail_says_of_it() {
     assert_eq!(header.thread_hint.as_deref(), Some("18c0"));
     assert_eq!(header.mailboxes, ["INBOX", "IMPORTANT", "Label_1"].map(RemoteMailboxId::new));
     assert_eq!(header.flags, Flags::empty());
-    let [file] = header.attachments.as_slice() else { panic!("{:?}", header.attachments) };
+    let [file] = header.attachments.listed() else { panic!("{:?}", header.attachments) };
     assert_eq!((file.part.as_str(), file.name.as_str(), file.size, file.inline), ("2", "plan.pdf", 48_213, false));
 }
 

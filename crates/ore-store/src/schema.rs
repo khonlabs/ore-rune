@@ -22,6 +22,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V9)?),
     |c| Ok(c.execute_batch(V10)?),
     |c| Ok(c.execute_batch(V11)?),
+    |c| Ok(c.execute_batch(V12)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -354,6 +355,14 @@ CREATE TABLE logo (
     image BLOB,
     checked INTEGER NOT NULL
 ) STRICT;
+";
+
+/// Messages whose server lists none of their files until they are read whole (Microsoft Graph).
+/// Every message before was listed.
+const V12: &str = "
+-- Whether a message carries files, 0 or 1, while its files aren't listed (ore_core::Attachments);
+-- none once they are, in attachment.
+ALTER TABLE message ADD COLUMN unlisted_files INTEGER;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

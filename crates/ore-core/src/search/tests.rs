@@ -2,7 +2,7 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 
 use super::*;
-use crate::{AccountId, Address, Attachment, Flags, Message, MessageId, ThreadId};
+use crate::{AccountId, Address, Attachment, Attachments, Flags, Message, MessageId, ThreadId};
 
 fn term(value: &str) -> Term {
     Term::new(value, Field::Any)
@@ -191,7 +191,8 @@ fn message() -> Message {
             name: "Budget-Q4.xlsx".to_owned(),
             mime_type: "application/vnd.ms-excel".to_owned(),
             ..Attachment::default()
-        }],
+        }]
+        .into(),
     }
 }
 
@@ -266,7 +267,7 @@ fn filters_narrow_by_flags_files_and_dates() {
     assert!(!finds("before:2026/12/05", &m, None));
     assert!(finds("newer_than:1d", &m, None));
     assert!(!finds("older_than:1d", &m, None));
-    m.attachments.clear();
+    m.attachments = Attachments::default();
     assert!(finds("-has:attachment", &m, None));
 }
 

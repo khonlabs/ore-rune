@@ -45,14 +45,14 @@ fn each_sample_is_listed_as_it_downloads() {
         let source = session.source(&header.reference).unwrap();
         let content = ParsedMessage::parse(&source).content();
         assert_eq!(
-            (&content.preview, &content.attachments),
-            (&header.preview, &header.attachments),
+            (&content.preview, content.attachments.as_slice()),
+            (&header.preview, header.attachments.listed()),
             "{}",
             header.subject
         );
         assert!(!content.body.plain.is_empty(), "{} says something", header.subject);
         let files: Vec<&str> = content.files.iter().map(|file| file.part.as_str()).collect();
-        let listed: Vec<&str> = header.attachments.iter().map(|file| file.part.as_str()).collect();
+        let listed: Vec<&str> = header.attachments.listed().iter().map(|file| file.part.as_str()).collect();
         assert_eq!(files, listed, "{}", header.subject);
     }
     let ids: HashSet<_> = headers.iter().map(|header| header.message_id.clone()).collect();

@@ -16,7 +16,7 @@ fn with_file(store: &MailStore, scope: ore_core::Scope, name: &str) -> (MessageI
         .messages_in(scope)
         .iter()
         .find_map(|&id| {
-            let file = store.message(id)?.attachments.iter().find(|file| file.name == name)?;
+            let file = store.message(id)?.attachments.listed().iter().find(|file| file.name == name)?;
             Some((id, file.part.clone()))
         })
         .expect("the demo has the file")
