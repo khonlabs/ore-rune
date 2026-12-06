@@ -16,6 +16,7 @@ mod message;
 mod parse;
 mod reader;
 mod response;
+mod search;
 mod structure;
 #[cfg(test)]
 mod testing;
@@ -29,6 +30,7 @@ pub use mailbox::Selected;
 pub use message::{Appended, Moved, Searched, Store};
 pub use ore_net::stream::{Private, Wait};
 pub use response::{Code, Condition, Data, Fetch, FetchItem, ListItem, State};
+pub use search::SearchKey;
 pub use structure::{Disposition, Single, Structure};
 pub use uids::{UidRange, UidSet};
 pub use utf7::decode as decode_name;

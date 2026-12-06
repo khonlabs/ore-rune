@@ -87,6 +87,10 @@ const NOTICE_DUE: WakeKey = WakeKey::new(1);
 /// The wake that keeps a draft once the person has paused typing.
 const DRAFT_DUE: WakeKey = WakeKey::new(2);
 
+/// The wake that asks the servers for what the search field holds once the person has paused
+/// typing.
+const SEARCH_DUE: WakeKey = WakeKey::new(5);
+
 /// The window's state. Features reach it only through their host traits (`hosts.rs`).
 pub struct App {
     pub(crate) theme: Theme,
@@ -279,7 +283,11 @@ impl App {
         self.follow_notifications();
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
         self.save_changes();
-        let asked_older = message_list::refresh(self);
+        let asked = message_list::refresh(self, now);
+        match message_list::next_due(self) {
+            Some(due) => tx.wake_at_key(SEARCH_DUE, due),
+            None => tx.cancel_wake(SEARCH_DUE),
+        }
         if let Some(why) = self.preferences.failure() {
             self.tell(why);
         }
@@ -295,7 +303,7 @@ impl App {
             Some(due) => tx.wake_at_key(NOTICE_DUE, due),
             None => tx.cancel_wake(NOTICE_DUE),
         }
-        self.refresh_bodies() | changed | kept | mailed | signed | clicked | synced | asked_older | told | linked
+        self.refresh_bodies() | changed | kept | mailed | signed | clicked | synced | asked | told | linked
     }
 
     /// Sends what changed in the store since the last save to the disk. Whatever the disk is

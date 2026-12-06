@@ -76,7 +76,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] Reader: conversation cards, header เต็ม, เนื้อหา, attachments (save/open + เตือนไฟล์เสี่ยง), action bar, Move to…,
   หลายข้อความ, context menu ของแถว
 - [x] Notice + Undo (archive/trash/move/send), error ที่ dismiss ได้
-- [x] Search: ช่องค้น, scope bar (All Mail / mailbox นี้), highlight คำที่ match — More Results (server search) รอ M6
+- [x] Search: ช่องค้น, scope bar (All Mail / mailbox นี้), highlight คำที่ match — ค้นบน server มากับ M6
 - [x] Composer: เปิดจาก `mailto:` (ในเมลและจากระบบ), To/Cc/Bcc, From (aliases), subject, signature, attachments,
   drafts (autosave, draft ที่เขียนที่อื่น), Undo Send, Outbox (ลองใหม่, ส่งไม่ได้, อาจส่งไปแล้ว) — เขียนเป็น plain text
   แบบ Ore เดิม (ไม่มี rich text และไม่มี autocomplete ผู้รับ; การแนะนำคนที่เคยติดต่อของเดิมใช้กับแขกของนัดหมาย → M7)
@@ -160,7 +160,14 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   ลืมความล้มเมื่อเปลี่ยน scope; เมลที่อ่านย้อนไม่ "มาถึง" (ไม่ notify) ไม่ดึง body ล่วงหน้า; ระหว่าง pass อ่านย้อนก่อน scope อื่น,
   ระหว่างพักเป็น pass สั้นของมันเอง — ต่างจากเดิม: Swift หยุดขอเองเมื่อ batch ไม่เพิ่มแถว (ค้าง spinner), ที่นี่ขอต่อจนท้ายเลยจอ
   พอหรือถึงฉบับแรก และแถวท้ายบอกเหตุผลที่ล้มเองแทน notice ("status ใน sidebar บอกเหตุผล")
-- [ ] Server search, avatars
+- [x] Server search: store แสดงผลของตัวเองทันที แล้วถาม server ของทุก account ที่มีที่ให้ค้น (ตาม `in:` แล้ว scope) เมื่อหยุดพิมพ์
+  0.8 s (คำยาว ≥ 3 ตัวหรือ filter ล้วน) หรือกด Return / Search on Server; แต่ละ account มี worker และ session ของตัวเอง ส่ง hit
+  ทีละ part (IMAP ทีละ mailbox ด้วย `UID SEARCH`, `CHARSET UTF-8` ให้ภาษาไทย) เก็บ header ของ hit ที่ไม่มีไว้ (ค้นครั้งหน้าเจอที่นี่
+  แม้ offline; ไม่ notify) ไม่แตะเมลใหม่ที่ sync ยังไม่อ่าน; หน้าละ 25 hit ใหม่ ซ่อนเมลที่เก่ากว่า frontier จนหน้าถัดไปมา (แถวใหม่
+  ไม่แทรกกลางที่เห็นแล้ว); แถวท้ายบอกว่ากำลังค้น server ไหน และเหตุผลที่ล้มต่อ account + More Results / Try Again —
+  ต่างจากเดิม: หน้าถัดไปมาเองเมื่อเลื่อนใกล้ท้าย (แบบ Load Older) แทนการกด More Results ทุกหน้า ปุ่มเหลือไว้เมื่อบาง server ล้ม;
+  ค้นเจอแล้วยังกรองด้วยสิ่งที่ store ตัดสินเองได้ (ยังไม่อ่าน, flag, ไฟล์, วันที่) ผลจึงตรงกับ query แม้ server ตีความต่าง
+- [ ] Avatars
 - [x] Notifications เมลใหม่: เมลที่มาถึงหลัง scope อ่านถึงปัจจุบันแล้ว (ไม่ใช่การอ่านครั้งแรก, reset หรือ read-back) ที่รอใน
   Inbox, ยังไม่อ่าน, ไม่ได้มาจากเจ้าของ, ไม่เก่ากว่า 3 วัน — บอกครั้งเดียว (ledger ตาม Message-ID), เกิน 5 ฉบับใน pass เดียว
   เป็น summary ต่อ account; ปุ่ม Mark as Read / Archive / Move to Trash (ทำที่ Ore อยู่, undo ได้) / Reply (ดึง Ore ขึ้นมา),

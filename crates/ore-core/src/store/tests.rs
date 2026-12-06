@@ -4,7 +4,7 @@ use jiff::tz::TimeZone;
 use super::*;
 use crate::fixture::DAY0;
 use crate::search::BodyTexts;
-use crate::{Action, Address, Flags, MailIntent, Organization, Provider, SearchQuery};
+use crate::{Action, Address, Flags, MailIntent, Organization, Provider, SearchQuery, ServerHits};
 
 const FOLDERS: AccountId = AccountId(1);
 const INBOX: MailboxId = MailboxId(1);
@@ -538,7 +538,7 @@ fn search_looks_in_the_scope_or_where_in_says() {
     let now = at(1_000);
     let mut bodies = BodyTexts::default();
     let search = |input: &str, scope, bodies: &BodyTexts| {
-        store.search(&SearchQuery::parse(input), scope, now, &TimeZone::UTC, bodies)
+        store.search(&SearchQuery::parse(input), scope, now, &TimeZone::UTC, bodies, ServerHits::default())
     };
     assert_eq!(search("budget", mailbox(INBOX), &bodies), [inbox]);
     assert_eq!(search("budget", Scope::AllMail, &bodies), [work, inbox]);

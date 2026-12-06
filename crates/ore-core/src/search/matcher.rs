@@ -47,16 +47,22 @@ impl Matcher {
     /// Whether `message` is mail the query looks for, asking `bodies` for the words of its body.
     /// Where it is filed is the caller's to decide.
     pub fn matches(&self, message: &Message, bodies: &dyn BodyIndex) -> bool {
-        if self.unread.is_some_and(|unread| unread == message.is_read())
-            || self.flagged.is_some_and(|flagged| flagged != message.is_flagged())
-            || self.attachment.is_some_and(|attachment| attachment != message.has_files())
-            || self.after.is_some_and(|after| message.received < after)
-            || self.before.is_some_and(|before| message.received >= before)
-        {
+        if !self.admits(message) {
             return false;
         }
         let document = Document::new(message, bodies);
         self.groups.iter().all(|group| group.iter().any(|term| document.has(term) != term.negated))
+    }
+
+    /// Whether `message` meets all the query asks but its words: whether it is unread or flagged,
+    /// has files, and came within its dates. What a server found by its words, the store can still
+    /// judge this much of.
+    pub fn admits(&self, message: &Message) -> bool {
+        self.unread.is_none_or(|unread| unread != message.is_read())
+            && self.flagged.is_none_or(|flagged| flagged == message.is_flagged())
+            && self.attachment.is_none_or(|attachment| attachment == message.has_files())
+            && self.after.is_none_or(|after| message.received >= after)
+            && self.before.is_none_or(|before| message.received < before)
     }
 }
 

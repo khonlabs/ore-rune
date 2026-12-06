@@ -6,7 +6,8 @@
 //! A message's name holds its mailbox, so a move renames it: the new name comes back with the
 //! call where the server says it, and otherwise the next syncs see it leave one mailbox and arrive
 //! in the other. The session holds one connection, made when first needed, signed in by its
-//! [`Dial`], and made again once when the server dropped the one it kept.
+//! [`Dial`], and made again once when the server dropped the one it kept. A search reads a
+//! mailbox at a time too, and lists only the hits Ore lacks.
 //!
 //! An IMAP account sends through its SMTP server ([`ImapTransport`]), which keeps no copy of what
 //! it sends: the transport files each copy in Sent over a connection of its own. The server says
@@ -19,12 +20,14 @@ mod link;
 mod names;
 mod outline;
 mod reading;
+mod searching;
 #[cfg(test)]
 pub(crate) mod testing;
 mod watch;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState,
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, ServerError,
+    ServerSearch, SyncScope, SyncState,
 };
 use ore_mime::builder::{Built, adding_bcc};
 
@@ -86,6 +89,10 @@ impl<D: Dial> Session for ImapSession<D> {
 
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
         self.link.call(|link, _| reading::source(link, reference))
+    }
+
+    fn search(&mut self, search: &ServerSearch, found: &mut dyn FnMut(SearchHits)) -> Result<SearchPage, ServerError> {
+        self.link.call(|link, _| searching::search(link, search, found))
     }
 }
 

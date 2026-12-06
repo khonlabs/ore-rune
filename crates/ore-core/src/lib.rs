@@ -31,6 +31,7 @@ pub mod search;
 mod secret;
 pub mod selection;
 mod server;
+pub mod server_search;
 mod store;
 pub mod sync;
 mod upload;
@@ -54,8 +55,8 @@ pub use outbox::{Phase, Queued, SentCopy};
 pub use outgoing::{DraftId, Envelope, OutgoingAttachment, OutgoingMessage, Prefill, Stamp};
 pub use platform::Platform;
 pub use remote::{
-    Applied, ChangeSet, Header, Progress, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, ServerCopy, SyncCursor,
-    SyncScope, SyncState,
+    Applied, ChangeSet, Header, Progress, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchToken, ServerCopy,
+    SyncCursor, SyncScope, SyncState,
 };
 pub use request::{Call, Outcome, Request, Stage, Work};
 pub use scope::Scope;
@@ -63,6 +64,7 @@ pub use search::{Location, SearchQuery};
 pub use secret::Secret;
 pub use selection::Selection;
 pub use server::{Protocol, Security, Server, Servers};
+pub use server_search::{SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
 pub use store::{
     AccountRecord, Changes, MailStore, PendingWork, Saved, StoreError, Undo, base_subject, normalize_message_id,
 };

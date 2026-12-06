@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ore_core::search::{BodyIndex, BodyTexts, excerpt};
+use ore_core::server_search::{self, ServerHits};
 use ore_core::{Action, MailIntent, MailStore, MessageId, Scope, Selection, ServerError, fixture, selection};
 use ore_ui::Theme;
 use rune::{Cx, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
@@ -9,12 +10,12 @@ use super::*;
 
 /// A host whose bodies are the demo's, held in memory; it answers what the list asks of it when
 /// a test says, as an app's disk would.
-struct Host {
+pub(crate) struct Host {
     theme: Theme,
-    store: MailStore,
+    pub(crate) store: MailStore,
     scope: Scope,
     selection: Selection,
-    list: MessageList,
+    pub(crate) list: MessageList,
     bodies: BodyTexts,
     texts: HashMap<MessageId, String>,
     finds: Vec<BodySearch>,
@@ -27,6 +28,14 @@ struct Host {
     older: OlderMail,
     /// Each time the list asked for older mail, whether it asked again after a failure.
     loads: Vec<bool>,
+    /// Whether an account is kept in step with a server, for a search to ask.
+    pub(crate) can_search: bool,
+    /// The search on the servers the list last asked for, which a test moves on.
+    pub(crate) servers: Option<server_search::Search>,
+    /// Each time the list asked the servers to search, what for; none to stop.
+    pub(crate) searched: Vec<Option<(SearchQuery, Scope)>>,
+    /// Each time the list asked for more results, whether it asked again after a failure.
+    pub(crate) mores: Vec<bool>,
 }
 
 impl MessageListHost for Host {
@@ -84,9 +93,33 @@ impl MessageListHost for Host {
         self.loads.push(again);
         self.older = OlderMail::Loading;
     }
+
+    fn can_search_servers(&self) -> bool {
+        self.can_search
+    }
+
+    fn server_search(&self) -> Option<&server_search::Search> {
+        self.servers.as_ref()
+    }
+
+    /// Asks both of the demo's accounts.
+    fn search_servers(&mut self, search: Option<(SearchQuery, Scope)>) {
+        self.searched.push(search.clone());
+        let number = self.searched.len() as u64;
+        self.servers = search.map(|(query, scope)| {
+            server_search::Search::start(number, query, scope, [fixture::PERSONAL, fixture::WORK]).0
+        });
+    }
+
+    fn more_results(&mut self, again: bool) {
+        self.mores.push(again);
+        if let Some(search) = &mut self.servers {
+            let _asks = server_search::step(search, server_search::Event::More { again });
+        }
+    }
 }
 
-fn host(scope: Scope) -> Host {
+pub(crate) fn host(scope: Scope) -> Host {
     let mut store = fixture::demo();
     let mut bodies = BodyTexts::default();
     let mut texts = HashMap::new();
@@ -108,12 +141,16 @@ fn host(scope: Scope) -> Host {
         edited: Vec::new(),
         older: OlderMail::None,
         loads: Vec::new(),
+        can_search: false,
+        servers: None,
+        searched: Vec::new(),
+        mores: Vec::new(),
     }
 }
 
 impl Host {
     /// Answers every find asked, as the disk would.
-    fn answer_finds(&mut self) {
+    pub(crate) fn answer_finds(&mut self) {
         for asked in std::mem::take(&mut self.finds) {
             let mut hits = BodyHits::default();
             for needle in asked.needles() {
@@ -140,7 +177,7 @@ impl Host {
     /// What the store's own search finds for `input`, with the bodies in hand.
     fn expected(&self, input: &str, area: Scope) -> Vec<MessageId> {
         let query = SearchQuery::parse(input);
-        self.store.search(&query, area, format::now(), &TimeZone::system(), &self.bodies)
+        self.store.search(&query, area, format::now(), &TimeZone::system(), &self.bodies, ServerHits::default())
     }
 }
 
@@ -243,7 +280,7 @@ fn new_mail_is_searched_once_its_text_is_in() {
     // Read and flagged, no message's text changes: nothing is found again.
     let first = rows(&host)[0];
     host.store.apply(&MailIntent::one(Action::MarkRead(false), first), fixture::DAY0).unwrap();
-    refresh(&mut host);
+    refresh(&mut host, 0.0);
     assert!(host.finds.is_empty());
 
     let new = host
@@ -259,7 +296,7 @@ fn new_mail_is_searched_once_its_text_is_in() {
         .unwrap();
     host.texts.insert(new, "Two new providers this week.".to_owned());
     host.bodies.insert(new, "Two new providers this week.");
-    refresh(&mut host);
+    refresh(&mut host, 0.0);
     assert_eq!(rows(&host).len(), before, "the results stand while it is found");
     host.answer_finds();
     assert_eq!(rows(&host).len(), before + 1);
@@ -294,7 +331,7 @@ fn view_in_window(host: &Host, cx: &mut Cx<Host>) -> El {
     view(host, host.theme.scheme(cx.system_dark()))
 }
 
-fn window(scope: Scope) -> Runtime<Host> {
+pub(crate) fn window(scope: Scope) -> Runtime<Host> {
     let mut rt = Runtime::new(host(scope), view_in_window, (420.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
@@ -305,7 +342,7 @@ fn press(rt: &mut Runtime<Host>, key: Key) {
     rt.frame(1.0 / 60.0);
 }
 
-fn texts(rt: &Runtime<Host>) -> Vec<String> {
+pub(crate) fn texts(rt: &Runtime<Host>) -> Vec<String> {
     rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
 }
 
@@ -465,7 +502,7 @@ fn a_right_click_asks_for_the_rows_menu_and_chooses_nothing() {
 // Older mail on the servers.
 
 /// Whether the window shows the element keyed `key`.
-fn has(rt: &Runtime<Host>, key: &str) -> bool {
+pub(crate) fn has(rt: &Runtime<Host>, key: &str) -> bool {
     rt.elements().into_iter().any(|element| !element.exiting && element.key.as_deref() == Some(key))
 }
 
@@ -479,7 +516,7 @@ fn rect(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
 fn older(rt: &mut Runtime<Host>, stands: OlderMail) {
     rt.update(|s, _| {
         s.older = stands;
-        refresh(s);
+        refresh(s, 0.0);
     });
     rt.frame(1.0 / 60.0);
 }

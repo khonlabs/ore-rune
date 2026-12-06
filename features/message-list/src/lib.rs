@@ -12,6 +12,11 @@
 //! answered with [`found`]), and each result on screen shows where in its body it has them
 //! ([`MessageListHost::cut_excerpts`], answered with [`excerpts_cut`]).
 //!
+//! A search looks on the servers too, for mail a sync never brought in: once typing pauses on a
+//! query worth a server's time, or at once on Return ([`MessageListHost::search_servers`]). Their
+//! hits join the results as they come, and further pages are asked for as the end of the results
+//! comes near ([`MessageListHost::more_results`]).
+//!
 //! Under the last row, older mail than the list shows is asked for from the servers that hold it
 //! as the end of the list comes near ([`MessageListHost::load_older`]), and shows loading or why it
 //! couldn't be had ([`OlderMail`]).
@@ -23,6 +28,7 @@ mod field;
 mod older;
 mod row;
 mod search;
+mod servers;
 
 #[cfg(test)]
 mod tests;
@@ -33,7 +39,8 @@ use std::rc::Rc;
 
 use ore_core::search::BodyHits;
 use ore_core::selection::Event as Choice;
-use ore_core::{MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, TimeZone};
+use ore_core::server_search;
+use ore_core::{MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, TimeZone, Timestamp};
 use ore_ui::{Scheme, format, space, widgets};
 use rune::{Derived, El, GrowthSpec, PointerPress, ScrollSpec, TextEdit, col};
 
@@ -45,6 +52,10 @@ use search::{Effect, Event, Search};
 
 /// A row's height: three lines of text and their padding, on the 8 pt grid.
 pub const ROW_HEIGHT: f32 = 9.0 * space::GRID;
+
+/// How many rows short of the end more is asked for (older mail, a search's next pages), so that
+/// it comes before the person reaches the end: about two screens of rows.
+const AHEAD: usize = 25;
 
 /// What the list needs from the app that embeds it.
 pub trait MessageListHost: 'static {
@@ -74,6 +85,16 @@ pub trait MessageListHost: 'static {
     /// Asks the open scope's servers for a batch of the older mail they hold: `again` when the
     /// person asks after it failed.
     fn load_older(&mut self, again: bool);
+    /// Whether any account is kept in step with a server, for a search to ask.
+    fn can_search_servers(&self) -> bool;
+    /// The search on the servers the list last asked for, and how it stands; none before, or once
+    /// it was stopped.
+    fn server_search(&self) -> Option<&server_search::Search>;
+    /// Asks the servers of the accounts it reaches what the search for a query from a scope finds,
+    /// in place of any search of them before; with none, stops searching them.
+    fn search_servers(&mut self, search: Option<(SearchQuery, Scope)>);
+    /// Asks each server with more results for its next page: `again`, each whose page failed too.
+    fn more_results(&mut self, again: bool);
 }
 
 /// The list's own state.
@@ -89,8 +110,20 @@ pub struct MessageList {
     excerpts: Excerpts,
     /// The rows on screen, by index.
     visible: Range<usize>,
-    /// The scope whose list's rows on screen were last seen near its end, while it showed them.
-    near_end: Option<Scope>,
+    /// What the list showed when its rows on screen were last seen near its end.
+    near_end: Option<Shown>,
+    /// When the servers are asked for what the field holds, on the window's clock: once typing
+    /// has paused on a query worth their time.
+    servers_due: Option<f64>,
+}
+
+/// What the list shows, to know whether its end was seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown {
+    /// The open scope's mail.
+    Scope(Scope),
+    /// A search's results.
+    Search,
 }
 
 /// Where a search looks, short of what its `in:` says.
@@ -111,14 +144,26 @@ impl MessageList {
             Within::Scope => scope,
         }
     }
+
+    /// What the list shows, with `scope` open.
+    fn shown(&self, scope: Scope) -> Shown {
+        match self.search.shown() {
+            Some(_) => Shown::Search,
+            None => Shown::Scope(scope),
+        }
+    }
 }
 
 /// What the rows come from, to know them by.
 #[derive(Hash)]
 enum Listing<'a> {
     Scope(Scope),
-    Search { query: &'a SearchQuery, found_at: Option<u64>, area: Scope },
+    Search { query: &'a SearchQuery, found_at: Option<u64>, area: Scope, servers: Option<ServersFound> },
 }
+
+/// How far the servers' search for what the list shows has got, to know its rows by: its
+/// number, how many hits it found, and how far back its pages reached.
+type ServersFound = (u64, usize, Option<Timestamp>);
 
 /// The rows shown: the open scope's messages, or a search's results, newest first. Put together
 /// once per change to the store or to what they come from, however many rows and handlers ask.
@@ -130,9 +175,12 @@ pub fn rows<H: MessageListHost>(host: &H) -> Rc<Vec<MessageId>> {
             .get_or_compute((Listing::Scope(scope), store.revision()), || store.messages_in(scope).into_owned()),
         Some(found) => {
             let area = list.area(scope);
-            let listing = Listing::Search { query: &found.query, found_at: found.found_at, area };
+            let servers = servers::shown(host);
+            let progress = servers.map(|search| (search.number(), search.hits().len(), search.frontier()));
+            let listing = Listing::Search { query: &found.query, found_at: found.found_at, area, servers: progress };
             list.rows.get_or_compute((listing, store.revision()), || {
-                store.search(&found.query, area, format::now(), &TimeZone::system(), &*found.hits)
+                let hits = servers.map(server_search::Search::server_hits).unwrap_or_default();
+                store.search(&found.query, area, format::now(), &TimeZone::system(), &*found.hits, hits)
             })
         }
     }
@@ -166,7 +214,7 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
             return older;
         }
         return match list.search.shown() {
-            Some(found) => widgets::empty_state(k, "No Results", &no_results_detail(host, &found.query)),
+            Some(found) => servers::empty(host, scheme, no_results_detail(host, &found.query)),
             None => widgets::empty_state(k, &format!("{} is empty", store.title(scope)), empty_detail(store, scope)),
         }
         .key("message-list-empty");
@@ -176,8 +224,10 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     let focus = host.selection().focus().filter(|id| ids.contains(id)).map(row::key);
     let row_scheme = scheme.clone();
     let now = format::now();
-    // While the servers hold older mail, a footer row follows the last message's.
-    let count = ids.len() + usize::from(older::has_footer(host));
+    // While the servers hold older mail, or have something to say of a search, a footer row
+    // follows the last message's.
+    let count = ids.len() + usize::from(older::has_footer(host) || servers::has_footer(host));
+    let footer_key = if list.search.shown().is_some() { servers::FOOTER } else { older::FOOTER };
     let rows_el = col()
         .key("message-rows")
         .w_full()
@@ -188,22 +238,23 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
         .virtual_rows(
             count,
             ROW_HEIGHT,
-            |host: &H, i| match rows(host).get(i) {
+            move |host: &H, i| match rows(host).get(i) {
                 Some(id) => Cow::Owned(row::key(*id)),
-                None => Cow::Borrowed(older::FOOTER),
+                None => Cow::Borrowed(footer_key),
             },
             move |host: &H, i| match rows(host).get(i) {
                 Some(_) => row::build(host, i, &row_scheme, now),
+                None if host.message_list().search.shown().is_some() => servers::footer(host, &row_scheme),
                 None => older::footer(host, &row_scheme),
             },
         )
         .reveal_selected(true)
         .virtual_selected_row(focus.as_deref())
         .on_visible_rows(|host: &mut H, visible| {
-            older::seen(host, &visible);
+            seen(host, &visible);
             host.message_list_mut().visible = visible;
             ask_excerpts(host);
-            older::ask(host)
+            older::ask(host) | servers::ask_more(host)
         });
 
     let scroll_key = match list.search.shown() {
@@ -243,16 +294,22 @@ pub fn focus_search<H: MessageListHost>(host: &mut H) {
     field.set_selection(0, field.text.len());
 }
 
-/// Searches for `input` as if it were typed into the field.
+/// Searches for `input` as if it were typed into the field and Return pressed: the servers are
+/// asked at once.
 pub fn search_for<H: MessageListHost>(host: &mut H, input: &str) {
     host.message_list_mut().field = TextEdit::new(input);
-    typed(host);
+    let text_revision = host.store().text_revision();
+    run(host, Event::Typed { query: SearchQuery::parse(input), text_revision });
+    servers::ask_now(host);
 }
 
-/// Ends the search, emptying the field: the list shows the open scope again.
+/// Ends the search, emptying the field: the list shows the open scope again, and the servers
+/// are searched no more.
 pub fn end_search<H: MessageListHost>(host: &mut H) {
     host.message_list_mut().field.clear();
-    typed(host);
+    let text_revision = host.store().text_revision();
+    run(host, Event::Typed { query: SearchQuery::default(), text_revision });
+    servers::stop(host);
 }
 
 /// Takes in the bodies found for `asked`. True when the list shows a search's results it didn't.
@@ -268,14 +325,22 @@ pub fn excerpts_cut<H: MessageListHost>(host: &mut H, request: ExcerptRequest, c
     host.message_list_mut().excerpts.cut(request, cut)
 }
 
-/// Finds a search's words in bodies again when the store's text changed since they were found,
-/// and asks for older mail while the end of the list shows and some waits on a server: for after
-/// each change is passed on to whatever finds them. True when it asked for older mail, which may
-/// have failed at once.
-pub fn refresh<H: MessageListHost>(host: &mut H) -> bool {
+/// Finds a search's words in bodies again when the store's text changed since they were found;
+/// asks the servers for what the field holds once typing has paused by `now`, the window's clock,
+/// and for more as the end of the list shows or comes near: older mail some server holds, or a
+/// search's next pages. For after each change is passed on to whatever finds them. True when it
+/// asked a server, which may have failed at once.
+pub fn refresh<H: MessageListHost>(host: &mut H, now: f64) -> bool {
     let text_revision = host.store().text_revision();
     run(host, Event::Changed { text_revision });
-    older::ask(host)
+    let asked = servers::poll(host, now);
+    older::ask(host) | asked
+}
+
+/// When the list next has something to do on its own, on the window's clock: ask the servers once
+/// typing has paused.
+pub fn next_due<H: MessageListHost>(host: &H) -> Option<f64> {
+    host.message_list().servers_due
 }
 
 /// Whether everything the list asked of the host has come: a search's bodies, and the excerpts
@@ -285,11 +350,27 @@ pub fn is_settled<H: MessageListHost>(host: &H) -> bool {
     !list.search.is_finding() && list.excerpts.is_settled()
 }
 
-/// The field's text changed: searches for what it now says.
-fn typed<H: MessageListHost>(host: &mut H) {
+/// The field's text changed at `now`, the window's clock: searches for what it now says, and has
+/// the servers asked for it once typing pauses.
+fn typed<H: MessageListHost>(host: &mut H, now: f64) {
     let text_revision = host.store().text_revision();
     let query = SearchQuery::parse(&host.message_list().field.text);
     run(host, Event::Typed { query, text_revision });
+    servers::typed(host, now);
+}
+
+/// The rows `visible` are on screen: notes whether they come near the end of what the list shows.
+fn seen<H: MessageListHost>(host: &mut H, visible: &Range<usize>) {
+    let near = visible.end + AHEAD >= rows(host).len();
+    let shown = host.message_list().shown(host.scope());
+    host.message_list_mut().near_end = near.then_some(shown);
+}
+
+/// Whether the list shows its end or comes near it: it is empty, or its rows on screen were last
+/// seen near the end of what it shows.
+fn near_end<H: MessageListHost>(host: &H) -> bool {
+    let list = host.message_list();
+    rows(host).is_empty() || list.near_end == Some(list.shown(host.scope()))
 }
 
 /// Moves the search on by `event`, has the host find what that asks, keeps what is chosen to the
@@ -309,11 +390,12 @@ fn run<H: MessageListHost>(host: &mut H, event: Event) {
     ask_excerpts(host);
 }
 
-/// Searches `within`, from now on.
+/// Searches `within`, from now on: the servers too.
 fn search_within<H: MessageListHost>(host: &mut H, within: Within) {
     host.message_list_mut().within = within;
     host.choose(Choice::Relisted);
     ask_excerpts(host);
+    servers::moved(host);
 }
 
 /// Asks for the excerpts of the rows on screen that haven't been asked for, while a search with

@@ -1,0 +1,109 @@
+//! Searching the chosen mailbox by keys (RFC 3501 §6.4.4) built from what a person typed: their
+//! words go as strings, never as Ore's own, and in UTF-8 when they need more than ASCII
+//! (`CHARSET UTF-8`), so Thai is searched for as written. A server's keys match substrings, and
+//! its days are those of its own time zone.
+
+use std::io::{Read, Write};
+
+use jiff::civil::Date;
+
+use crate::command::Command;
+use crate::response::Data;
+use crate::{Client, Error, Searched};
+
+/// One search key, or one or two put together. Keys side by side must all match.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SearchKey {
+    /// Every message.
+    All,
+    /// Text anywhere in the header or the body.
+    Text(String),
+    From(String),
+    /// Text in To.
+    To(String),
+    Cc(String),
+    Subject(String),
+    /// Arrived on or after this day.
+    Since(Date),
+    /// Arrived before this day.
+    Before(Date),
+    Seen,
+    Unseen,
+    Flagged,
+    Unflagged,
+    Not(Box<SearchKey>),
+    Or(Box<SearchKey>, Box<SearchKey>),
+}
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+impl SearchKey {
+    /// Whether any word it holds needs more than ASCII.
+    fn needs_utf8(&self) -> bool {
+        match self {
+            Self::Text(text) | Self::From(text) | Self::To(text) | Self::Cc(text) | Self::Subject(text) => {
+                !text.is_ascii()
+            }
+            Self::Not(key) => key.needs_utf8(),
+            Self::Or(one, other) => one.needs_utf8() || other.needs_utf8(),
+            Self::All
+            | Self::Since(_)
+            | Self::Before(_)
+            | Self::Seen
+            | Self::Unseen
+            | Self::Flagged
+            | Self::Unflagged => false,
+        }
+    }
+
+    /// `command` with this key after a space.
+    fn write(&self, command: Command) -> Command {
+        match self {
+            Self::All => command.arg("ALL"),
+            Self::Text(text) => command.arg("TEXT").string(text.as_bytes()),
+            Self::From(text) => command.arg("FROM").string(text.as_bytes()),
+            Self::To(text) => command.arg("TO").string(text.as_bytes()),
+            Self::Cc(text) => command.arg("CC").string(text.as_bytes()),
+            Self::Subject(text) => command.arg("SUBJECT").string(text.as_bytes()),
+            Self::Since(day) => command.arg("SINCE").arg(&imap_date(*day)),
+            Self::Before(day) => command.arg("BEFORE").arg(&imap_date(*day)),
+            Self::Seen => command.arg("SEEN"),
+            Self::Unseen => command.arg("UNSEEN"),
+            Self::Flagged => command.arg("FLAGGED"),
+            Self::Unflagged => command.arg("UNFLAGGED"),
+            Self::Not(key) => key.write(command.arg("NOT")),
+            Self::Or(one, other) => other.write(one.write(command.arg("OR"))),
+        }
+    }
+}
+
+/// `1-Feb-2026`: a day as IMAP writes it (`date`), in the Gregorian calendar whatever the person's.
+fn imap_date(day: Date) -> String {
+    format!("{}-{}-{}", day.day(), MONTHS[usize::from(day.month().unsigned_abs()) - 1], day.year())
+}
+
+impl<S: Read + Write> Client<S> {
+    /// The UIDs of the messages in the chosen mailbox that match every one of `keys`: all of them
+    /// when there are none.
+    pub fn uid_search_keys(&mut self, keys: &[SearchKey]) -> Result<Searched, Error> {
+        let mut command = Command::new("UID SEARCH");
+        if keys.iter().any(SearchKey::needs_utf8) {
+            command = command.arg("CHARSET UTF-8");
+        }
+        command = match keys {
+            [] => command.arg("ALL"),
+            keys => keys.iter().fold(command, |command, key| key.write(command)),
+        };
+        let answer = self.run(&command)?;
+        let mut searched = Searched::default();
+        for item in answer.data {
+            if let Data::Search { numbers, .. } = item {
+                searched.uids.extend(numbers);
+            }
+        }
+        Ok(searched)
+    }
+}
+
+#[cfg(test)]
+mod tests;

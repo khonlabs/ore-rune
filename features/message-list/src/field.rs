@@ -1,8 +1,8 @@
 //! The search field at the top of the list and, while a search is on and the open scope isn't
 //! All Mail, the choice of where it looks.
 //!
-//! Escape empties the field, and leaves it once it is empty; Return goes to the results, opening
-//! the first unless one is chosen, so ↑ and ↓ move through them.
+//! Escape empties the field, and leaves it once it is empty; Return asks the servers at once, and
+//! goes to the results, opening the first unless one is chosen, so ↑ and ↓ move through them.
 
 use ore_core::Scope;
 use ore_core::selection::Event;
@@ -10,7 +10,7 @@ use ore_ui::{Scheme, icons, space};
 use rune::{El, Key, KeyEvent, Tx, col, row};
 use rune_kit::{Kit, SegmentedControl, TextInput};
 
-use crate::{MessageListHost, Within, end_search, rows, search_within, typed};
+use crate::{MessageListHost, Within, end_search, rows, search_within, servers, typed};
 
 /// The field's height: a regular control's, on the 8 pt grid.
 const HEIGHT: f32 = 4.0 * space::GRID;
@@ -30,7 +30,7 @@ pub(crate) fn view<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     }
     let field = input
         .on_edit(|host: &mut H| &mut host.message_list_mut().field)
-        .on_change(|host: &mut H, _| typed(host))
+        .on_change(|host: &mut H, tx: &mut Tx| typed(host, tx.clock()))
         .on_key(key::<H>)
         .on_submit(submit::<H>)
         .build(k)
@@ -79,10 +79,12 @@ fn key<H: MessageListHost>(host: &mut H, ev: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-/// Return goes to the results: the first opens, unless one of them is chosen, and keys move
-/// through them from there. While the results are still coming, it only leaves the field.
+/// Return asks the servers at once, and goes to the results: the first opens, unless one of them
+/// is chosen, and keys move through them from there. While the results are still coming, it only
+/// leaves the field.
 fn submit<H: MessageListHost>(host: &mut H, tx: &mut Tx) {
     tx.blur();
+    servers::ask_now(host);
     let list = host.message_list();
     if list.search.shown().is_none() || list.search.is_finding() {
         return;

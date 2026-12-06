@@ -2,7 +2,10 @@
 //! Graph, the demo server) gives a [`Session`] that speaks its own protocol and answers in the
 //! store's terms: the server's names for its mailboxes and messages, and change sets.
 
-use ore_core::{Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, ServerError, SyncScope, SyncState};
+use ore_core::{
+    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteRef, SearchHits, SearchPage, ServerError, ServerSearch, SyncScope,
+    SyncState,
+};
 
 /// A connection to one account's server, which the account's worker holds. Each call blocks until
 /// the server answers or gives up, so a session is only ever used on its worker, one call at a
@@ -53,4 +56,11 @@ pub trait Session: Send {
     /// says, and the files it came with. A message the server no longer has is refused: the next
     /// sync says it vanished.
     fn source(&mut self, reference: &RemoteRef) -> Result<Vec<u8>, ServerError>;
+
+    /// One page of what the server finds for `search`, newest first, changing nothing there. Each
+    /// part of the account the server searches apart goes to `found` as soon as it is read, with
+    /// the headers of the hits Ore lacked ([`ServerSearch::known`]) up to the page's limit; mail
+    /// sync has yet to read that Ore lacks is left to it. A query the server can't search for is
+    /// refused.
+    fn search(&mut self, search: &ServerSearch, found: &mut dyn FnMut(SearchHits)) -> Result<SearchPage, ServerError>;
 }

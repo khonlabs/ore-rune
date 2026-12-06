@@ -234,6 +234,13 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_demo_account(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())), Here::Newest);
         scene_demo_mailbox(s, MailboxRole::Archive);
     }),
+    // A search for the leases, all older than what the demo account's first pass read: only its
+    // server finds them, and Ore keeps them from then on.
+    ("server-search", |s: &mut App| scene_server_search(s, None)),
+    // The same, its server out of reach: why, and Try Again.
+    ("server-search-failed", |s: &mut App| {
+        scene_server_search(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())));
+    }),
     // Its server turning down the password: nothing more is asked of it until the person signs in.
     ("sign-in", |s: &mut App| {
         let refused = ServerError::SignInRefused("The server turned down the password.".to_owned());
@@ -357,6 +364,16 @@ fn scene_demo_account(s: &mut App, failure: Option<ServerError>, here: Here) {
     }
     server.fail_with(failure);
     s.syncs = Syncs::new(Box::new(Providers::default().serving(demo::ACCOUNT, &server)), s.wake.clone());
+}
+
+/// The demo account as its first pass left it, searched for "lease" there and on its server,
+/// which answers each call with `failure` when there is one.
+fn scene_server_search(s: &mut App, failure: Option<ServerError>) {
+    scene_demo_account(s, failure, Here::Newest);
+    for problem in s.syncs.follow_now(&s.store, format::now()) {
+        s.tell(problem);
+    }
+    message_list::search_for(s, "lease");
 }
 
 /// Opens the demo account's mailbox with `role`, and its message about `subject`.

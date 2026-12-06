@@ -1,6 +1,6 @@
 use ore_core::{
-    AccountId, Call, Change, ChangeSet, DraftSave, Flags, MailboxRole, RemoteMailbox, RemoteRef, ServerError,
-    SyncScope, SyncState, Work,
+    AccountId, Call, Change, ChangeSet, DraftSave, Flags, MailboxRole, RemoteMailbox, RemoteRef, SearchHits,
+    SearchPage, ServerError, ServerSearch, SyncScope, SyncState, Work,
 };
 
 use super::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
@@ -155,6 +155,10 @@ impl Session for Stubborn {
     }
 
     fn source(&mut self, _: &RemoteRef) -> Result<Vec<u8>, ServerError> {
+        Err(ServerError::Refused("No.".to_owned()))
+    }
+
+    fn search(&mut self, _: &ServerSearch, _: &mut dyn FnMut(SearchHits)) -> Result<SearchPage, ServerError> {
         Err(ServerError::Refused("No.".to_owned()))
     }
 }

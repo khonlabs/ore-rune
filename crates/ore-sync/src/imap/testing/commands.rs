@@ -178,29 +178,100 @@ fn selected<'s>(state: &'s mut State, connection: &Connection) -> Result<&'s mut
 
 fn search(state: &mut State, connection: &Connection, args: &[Token], out: &mut Out) -> Done {
     let mailbox = selected(state, connection)?;
-    let mut found: Vec<u32> = mailbox.messages.keys().copied().collect();
-    let mut keys = args.iter();
-    while let Some(key) = keys.next() {
-        match key.text().to_ascii_uppercase().as_str() {
-            "ALL" => {}
-            "UID" => {
-                let ranges = set(&keys.next().map(Token::text).unwrap_or_default());
-                found.retain(|&uid| in_set(&ranges, uid));
-            }
-            "HEADER" => {
-                let field = keys.next().map(Token::text).unwrap_or_default();
-                let value = keys.next().map(Token::text).unwrap_or_default().to_ascii_lowercase();
-                found.retain(|uid| {
-                    let fields = header_fields(&mailbox.messages[uid].source, &[field.as_str()]);
-                    String::from_utf8_lossy(&fields).to_ascii_lowercase().contains(&value)
-                });
-            }
-            other => return Err(format!("BAD Ore’s test server doesn’t search by {other}")),
+    let mut tokens = args.iter().peekable();
+    if tokens.peek().is_some_and(|token| token.text().eq_ignore_ascii_case("CHARSET")) {
+        tokens.next();
+        let charset = tokens.next().map(Token::text).unwrap_or_default();
+        if !charset.eq_ignore_ascii_case("UTF-8") {
+            return Err("NO [BADCHARSET (UTF-8)] Only UTF-8".to_owned());
         }
     }
-    let uids: String = found.iter().map(|uid| format!(" {uid}")).collect();
+    let mut keys = Vec::new();
+    while tokens.peek().is_some() {
+        keys.push(search_key(&mut tokens)?);
+    }
+    let found = mailbox.messages.iter().filter(|(uid, message)| keys.iter().all(|key| key.matches(**uid, message)));
+    let uids: String = found.map(|(uid, _)| format!(" {uid}")).collect();
     out.line(&format!("* SEARCH{uids}"));
     Ok(String::new())
+}
+
+/// A search key as the test server reads it.
+enum Key {
+    All,
+    Uids(Vec<(u32, u32)>),
+    /// Text in the named header fields, or anywhere when none are named.
+    Holds(Vec<String>, String),
+    Since(jiff::civil::Date),
+    Before(jiff::civil::Date),
+    Flag(&'static str, bool),
+    Not(Box<Key>),
+    Or(Box<Key>, Box<Key>),
+}
+
+impl Key {
+    fn matches(&self, uid: u32, message: &Message) -> bool {
+        let day = || message.date.to_zoned(TimeZone::UTC).date();
+        match self {
+            Self::All => true,
+            Self::Uids(ranges) => in_set(ranges, uid),
+            Self::Holds(fields, text) => {
+                let names: Vec<&str> = fields.iter().map(String::as_str).collect();
+                let looked_in =
+                    if names.is_empty() { message.source.clone() } else { header_fields(&message.source, &names) };
+                String::from_utf8_lossy(&looked_in).to_lowercase().contains(&text.to_lowercase())
+            }
+            Self::Since(since) => day() >= *since,
+            Self::Before(before) => day() < *before,
+            Self::Flag(flag, set) => message.flags.iter().any(|f| f.eq_ignore_ascii_case(flag)) == *set,
+            Self::Not(key) => !key.matches(uid, message),
+            Self::Or(one, other) => one.matches(uid, message) || other.matches(uid, message),
+        }
+    }
+}
+
+/// The next whole key of a search.
+fn search_key<'t>(tokens: &mut std::iter::Peekable<impl Iterator<Item = &'t Token>>) -> Result<Key, String> {
+    let word = tokens.next().map(Token::text).unwrap_or_default().to_ascii_uppercase();
+    let mut text = || tokens.next().map(Token::text).ok_or_else(|| format!("BAD {word} wants a string"));
+    let holds = |fields: &[&str], text: String| Key::Holds(fields.iter().map(|f| (*f).to_owned()).collect(), text);
+    Ok(match word.as_str() {
+        "ALL" => Key::All,
+        "UID" => Key::Uids(set(&text()?)),
+        "HEADER" => {
+            let field = text()?;
+            holds(&[field.as_str()], text()?)
+        }
+        "TEXT" => holds(&[], text()?),
+        "FROM" => holds(&["From"], text()?),
+        "TO" => holds(&["To"], text()?),
+        "CC" => holds(&["Cc"], text()?),
+        "SUBJECT" => holds(&["Subject"], text()?),
+        "SINCE" => Key::Since(imap_day(&text()?)?),
+        "BEFORE" => Key::Before(imap_day(&text()?)?),
+        "SEEN" => Key::Flag("\\Seen", true),
+        "UNSEEN" => Key::Flag("\\Seen", false),
+        "FLAGGED" => Key::Flag("\\Flagged", true),
+        "UNFLAGGED" => Key::Flag("\\Flagged", false),
+        "NOT" => Key::Not(Box::new(search_key(tokens)?)),
+        "OR" => {
+            let one = search_key(tokens)?;
+            Key::Or(Box::new(one), Box::new(search_key(tokens)?))
+        }
+        other => return Err(format!("BAD Ore’s test server doesn’t search by {other}")),
+    })
+}
+
+/// `1-Feb-2026`, an IMAP day.
+fn imap_day(written: &str) -> Result<jiff::civil::Date, String> {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let bad = || format!("BAD “{written}” isn’t a day");
+    let mut fields = written.split('-');
+    let day: i8 = fields.next().and_then(|d| d.parse().ok()).ok_or_else(bad)?;
+    let month =
+        fields.next().and_then(|m| MONTHS.iter().position(|name| name.eq_ignore_ascii_case(m))).ok_or_else(bad)?;
+    let year: i16 = fields.next().and_then(|y| y.parse().ok()).ok_or_else(bad)?;
+    jiff::civil::Date::new(year, i8::try_from(month + 1).map_err(|_| bad())?, day).map_err(|_| bad())
 }
 
 fn fetch(state: &mut State, connection: &Connection, args: &[Token], out: &mut Out) -> Done {

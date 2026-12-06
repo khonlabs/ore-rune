@@ -334,6 +334,15 @@ impl Session for Signed {
         self.signed_in()?;
         self.session.source(reference)
     }
+
+    fn search(
+        &mut self,
+        search: &ore_core::ServerSearch,
+        found: &mut dyn FnMut(ore_core::SearchHits),
+    ) -> Result<ore_core::SearchPage, ServerError> {
+        self.signed_in()?;
+        self.session.search(search, found)
+    }
 }
 
 /// The demo's iCloud account with no password kept, waiting for the person to give it, in a

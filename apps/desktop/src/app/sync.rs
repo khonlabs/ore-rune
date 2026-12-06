@@ -9,7 +9,8 @@
 //! watched beside it too ([`watching`]), so that what changes there is read as it changes.
 //!
 //! Older mail than the store holds is read back from the servers that hold it as the person asks
-//! ([`older`]).
+//! ([`older`]), and a search asks the servers for what they find, each account's beside its
+//! syncing ([`searching`]).
 //!
 //! Each account's mail is sent through its server's own transport ([`Servers::transport`]), handed
 //! out here so that no message is tried while its account waits for the person to sign in again.
@@ -41,11 +42,13 @@ use rune::{PowerEvent, Tx, WakeKey};
 use super::wake::Wake;
 use crate::App;
 use downloads::{Downloaded, Downloads, Wanted, worth_fetching};
+use searching::Searching;
 use watching::Watcher;
 
 pub(crate) mod demo;
 mod downloads;
 mod older;
+mod searching;
 mod watching;
 
 /// Why an account whose worker stopped is kept here alone, until Get Mail.
@@ -165,6 +168,8 @@ pub(crate) struct Syncs {
     stopped: BTreeSet<AccountId>,
     /// Each account's downloads, from the first message it downloads.
     downloads: BTreeMap<AccountId, Downloads>,
+    /// The search on the servers, and each account's worker asking them.
+    searching: Searching,
     wake: Wake,
 }
 
@@ -199,6 +204,7 @@ impl Syncs {
             unreached: BTreeSet::new(),
             stopped: BTreeSet::new(),
             downloads: BTreeMap::new(),
+            searching: Searching::default(),
             wake,
         }
     }
@@ -235,10 +241,12 @@ impl Syncs {
         self.lines.values().any(|line| line.syncing.state().synced_at().is_some())
     }
 
-    /// Whether no account's worker is at a job, nor any message downloading.
+    /// Whether no account's worker is at a job, nor any message downloading, nor any server
+    /// searching.
     pub(crate) fn is_idle(&self) -> bool {
         self.lines.values().all(|line| !matches!(line.syncing.state(), State::Working(_)))
             && self.downloads.values().all(Downloads::is_idle)
+            && self.searching.is_idle()
     }
 
     /// When an account next has something to do on its own.
@@ -276,6 +284,7 @@ impl Syncs {
             self.download(store, message, Wanted::Ahead);
         }
         polled.downloaded = self.take_downloads(store);
+        polled.changed |= self.take_search_answers(store);
         polled
     }
 
@@ -330,6 +339,7 @@ impl Syncs {
         let kept = |account: &AccountId| store.account(*account).is_some();
         self.lines.retain(|account, _| kept(account));
         self.downloads.retain(|account, _| kept(account));
+        self.searching.follow(kept);
         self.unreached.retain(kept);
         self.stopped.retain(kept);
         for account in store.accounts() {
@@ -353,6 +363,14 @@ impl Syncs {
                 }
             }
         }
+    }
+
+    /// Follows the accounts in `store` at once, as the window's next poll would: for a scene that
+    /// asks their servers something before the window first polls. What couldn't start.
+    pub(crate) fn follow_now(&mut self, store: &MailStore, now: Timestamp) -> Vec<String> {
+        let mut problems = Vec::new();
+        self.follow(store, now, &mut problems);
+        problems
     }
 
     /// Get Mail: asks every account's server what changed, now. Accounts whose workers stopped
@@ -502,10 +520,28 @@ fn serve<J: Send + 'static, D: Send + 'static>(
     wake: &Wake,
     work: fn(&mut dyn Session, J) -> D,
 ) -> io::Result<(Sender<J>, Receiver<D>)> {
+    stream(name, session, wake, move |session: &mut dyn Session, job: J, tell: &mut dyn FnMut(D)| {
+        tell(work(session, job));
+    })
+}
+
+/// [`serve`], for work that hands back what comes of a job a piece at a time: `work` tells each
+/// piece as it comes, and the window is woken for each.
+fn stream<J, D, W>(
+    name: &str,
+    session: Box<dyn Session>,
+    wake: &Wake,
+    mut work: W,
+) -> io::Result<(Sender<J>, Receiver<D>)>
+where
+    J: Send + 'static,
+    D: Send + 'static,
+    W: FnMut(&mut dyn Session, J, &mut dyn FnMut(D)) + Send + 'static,
+{
     let (jobs, asked) = mpsc::channel();
     let (finished, done) = mpsc::channel();
     let mut worker = Worker { session, finished, wake: Waking(wake.clone()) };
-    rune::task::serve(name, asked, move |job| worker.take(job, work))?;
+    rune::task::serve(name, asked, move |job| worker.take(job, &mut work))?;
     Ok((jobs, done))
 }
 
@@ -518,14 +554,18 @@ struct Worker<D> {
 }
 
 impl<D> Worker<D> {
-    /// Does `job` with `work`, hands back what came of it and wakes the window.
-    fn take<J>(&mut self, job: J, work: fn(&mut dyn Session, J) -> D) -> ControlFlow<()> {
-        // Sending fails only once no one waits for what it does: the worker's done.
-        if self.finished.send(work(self.session.as_mut(), job)).is_err() {
-            return ControlFlow::Break(());
-        }
-        self.wake.0.wake();
-        ControlFlow::Continue(())
+    /// Does `job` with `work`, handing back each piece of what came of it and waking the window.
+    fn take<J>(&mut self, job: J, work: &mut impl FnMut(&mut dyn Session, J, &mut dyn FnMut(D))) -> ControlFlow<()> {
+        let Self { session, finished, wake } = self;
+        let mut unheard = false;
+        work(session.as_mut(), job, &mut |piece| {
+            // Sending fails only once no one waits for what it does: the worker's done.
+            match finished.send(piece) {
+                Ok(()) => wake.0.wake(),
+                Err(_) => unheard = true,
+            }
+        });
+        if unheard { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
     }
 }
 

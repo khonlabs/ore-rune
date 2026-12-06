@@ -78,6 +78,14 @@ impl Session for Panics {
     fn source(&mut self, _: &RemoteRef) -> Result<Vec<u8>, ServerError> {
         panic!("a bug in the session")
     }
+
+    fn search(
+        &mut self,
+        _: &ore_core::ServerSearch,
+        _: &mut dyn FnMut(ore_core::SearchHits),
+    ) -> Result<ore_core::SearchPage, ServerError> {
+        panic!("a bug in the session")
+    }
 }
 
 fn name(remote: &str) -> RemoteMailboxId {

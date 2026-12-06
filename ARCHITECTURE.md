@@ -35,6 +35,7 @@ ore-rune/
 │           │               sync/downloads: ดาวน์โหลดเมลทั้งฉบับ (body ที่ reader แสดง + เมลใหม่ล่วงหน้า);
 │           │               sync/watching: watch ต่อ account (server บอกเองว่าอะไรเปลี่ยน → อ่าน scope นั้นทันที);
 │           │               sync/older: เมลเก่ากว่าที่นี่จาก server ที่มี ตามที่ list ขอ (Load Older);
+│           │               sync/searching: ค้นบน server ของทุก account (worker ค้นต่อ account, ทีละ part ที่ได้);
 │           │               sync/demo: demo provider (server ใน memory ต่อ demo account + เมลตัวอย่าง)
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
 │           ├── app/keys    รหัสผ่านของ account ในที่เก็บของระบบ: worker ลืมรหัสผ่านของ account ที่ถูกลบตามลำดับ
@@ -70,7 +71,8 @@ ore-rune/
 │   │                       เครื่องหมายสถานะ sync ข้างชื่อ account, `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา
 │   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
 │   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
-│   │                       excerpt ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again)
+│   │                       excerpt ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again),
+│   │                       ค้นบน server (`servers`: ถามเมื่อหยุดพิมพ์, หน้าถัดไปเมื่อใกล้ท้าย, แถวท้ายบอกสถานะ)
 │   ├── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
 │   │                       ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
 │   │                       Read, Flag — ปุ่ม toolbar, คีย์เดี่ยว, context menu ของแถว), หลายข้อความ (กองการ์ด + ปุ่มหลัก),
@@ -93,13 +95,14 @@ ore-rune/
 │   │                       ChangeSet ที่ store apply), change (`Change`: สิ่งที่การเปลี่ยนทำกับ flag และที่ file),
 │   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), upload (draft ที่กำลังไป
 │   │                       server: `Upload`, `DraftSave`, `SaveOutcome`), sync (state machine ของ
-│   │                       การ sync ต่อ account: pass, หยุดพัก, `ServerError`), filename (ชื่อไฟล์ที่ปลอดภัย
+│   │                       การ sync ต่อ account: pass, หยุดพัก, `ServerError`), server_search (ค้นบน server:
+│   │                       หน้า, hit, frontier, state machine `Search`), filename (ชื่อไฟล์ที่ปลอดภัย
 │   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), adding (สิ่งที่กรอก
 │   │                       เพื่อเพิ่ม account → `Trial` ที่ลอง sign in หรือ `Problem` ที่ต้องแก้), `Secret` (รหัสผ่านที่
 │   │                       ลบจาก memory เมื่อ drop), Platform, fixture
 │   ├── ore-imap/           IMAP client บน connection ใดก็ได้ (`Read + Write`): อ่าน/parse response, encode command,
 │   │                       `Client` (ทีละ command), STARTTLS, sign in, LIST/SELECT/EXAMINE, UID SEARCH/FETCH/STORE/MOVE,
-│   │                       APPEND, IDLE
+│   │                       APPEND, IDLE, `SearchKey` (ค้นด้วยคำของผู้ใช้เป็น string, `CHARSET UTF-8` เมื่อเกิน ASCII)
 │   ├── ore-keychain/       รหัสผ่านของ account ในที่เก็บของระบบ (keychain ของ macOS, Credential Manager, Secret
 │   │                       Service) ผ่าน keyring-core: `Keychain` (read/write/delete ของ `Secret`)
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
@@ -372,7 +375,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   ฉบับเก่าสุดที่อ่านถึง (`Reading::Back`; ชื่อที่ server เปลี่ยนชุดแล้วหรือ cursor ที่อ่านไม่ออก → ชุดว่าง: sync ถัดไปอ่านใหม่),
   `perform(call)` → ชื่อใหม่, `refetch(refs)`, `source(ref)` → เมลทั้งฉบับ
   (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, source)` → เก็บ draft
-  ใน Drafts ด้วย flag ของมัน แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้ามไป) คืนชื่อใหม่ (IMAP APPEND + ลบ, Gmail drafts)
+  ใน Drafts ด้วย flag ของมัน แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้ามไป) คืนชื่อใหม่ (IMAP APPEND + ลบ, Gmail drafts),
+  `search(search, found)` → หน้าหนึ่งของการค้นบน server ทีละ part (ดู ค้นบน server)
 - **`Transport`** — สิ่งที่ส่งเมลของ account ผ่าน server (SMTP ข้าง IMAP, API ของ Gmail/Microsoft), blocking บน worker ส่งเมล:
   `send(&Built)`; server ที่เก็บสำเนาของสิ่งที่ส่งเอง (`Provider::keeps_sent`: Gmail, Microsoft, demo) มีสำเนาใน Sent (มี Bcc)
   ให้ sync ถัดไปเจอ; SMTP ไม่เก็บ → `file_sent(&Built, sent)` file สำเนา (อ่านแล้ว, มี Bcc) ใน Sent ของ server หลังเมลไปแล้ว
@@ -437,7 +441,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     แม้ที่หนึ่งล้ม), ล้มถ้าที่ขอแล้วอ่านไม่ได้, `None` ถ้าไม่มี server ไหนมี; `load_older(again)` ขอทุก server ที่ยังไม่ได้อ่านอยู่
     (`again` = ผู้ใช้กด Try Again: ขอที่ล้มด้วย ผ่าน `retry_older`); เปลี่ยน scope (`open_scope`) → `forget_failed_older`
   - `SidebarHost::sync_status(account)` ← `Syncs::status` (`stopped` เป็น `Failed`; `unreached` ไม่มีสถานะ)
-  - worker ทั้งสองชนิดเริ่มด้วย `serve(name, session, wake, work)` เดียวกัน (`Worker<D>`: ส่งผล → ปลุก, `Waking` ตอนจบ)
+  - worker ทุกชนิดเริ่มด้วย `stream(name, session, wake, work)` (`Worker`: งานหนึ่งส่งผลกี่ชิ้นก็ได้ แต่ละชิ้นปลุกหน้าต่าง,
+    `Waking` ตอนจบ); sync และดาวน์โหลดใช้ `serve` (ผลเดียวต่องาน) บน `stream`, ค้นบน server ส่งทีละ part
 - **demo provider (`app/sync/demo`)** — demo account แต่ละ account (`Provider::Demo`) ได้ `DemoServer` ของมันเองตั้งแต่ session
   แรก (sync และดาวน์โหลดใช้ server เดียวกัน); เมลตัวอย่างเป็นข้อมูลล้วน (`Sample`: ใคร, ถึงใคร, หัวเรื่อง, text/HTML, ไฟล์,
   เวลาจาก `fixture::DAY0`, flag, ตอบฉบับไหน) สร้างเป็น RFC 5322 ด้วย `builder::build` แล้ว list จาก source เดียวกัน
@@ -479,7 +484,7 @@ server ให้แค่เมลใหม่สุดตอนอ่านค�
 
 - **list (`features/message-list/src/older.rs`)** — `OlderMail`: `None` | `Waiting` | `Loading` | `Failed(ServerError)` จาก
   `MessageListHost::older_mail`; ขอเอง (`load_older(false)`) เมื่อ list ของ scope ที่เปิดใกล้ท้าย — แถวบนจอเลยแถวที่
-  `len − 25` (`AHEAD`, ประมาณสองหน้าจอ ให้มาก่อนผู้ใช้ถึงท้าย) หรือ list ว่าง — และเมลเก่ารออยู่ (`Waiting`): ตรวจทั้งตอนแถวบนจอ
+  `len − 25` (`AHEAD` ใน `lib.rs` ร่วมกับหน้าถัดไปของการค้นบน server, ประมาณสองหน้าจอ ให้มาก่อนผู้ใช้ถึงท้าย) หรือ list ว่าง — และเมลเก่ารออยู่ (`Waiting`): ตรวจทั้งตอนแถวบนจอ
   เปลี่ยน (`on_visible_rows`) และทุก poll (`refresh` คืน true เมื่อขอ: ล้มทันทีได้) จึงอ่านต่อเองจนเลยท้ายจอพอ หรือถึงฉบับแรก;
   `near_end` จำ scope ที่แถวบนจอถูกเห็นว่าใกล้ท้าย — scope อื่น (ก่อน layout แรกของ list ใหม่) และผลการค้นหาไม่ขอ
 - **แถวท้าย** — virtual row ถัดจากแถวสุดท้าย (key `message-older`; growth stack ต้องเป็นลูกสุดท้ายของ scroll จึงไม่ใช่ sibling)
@@ -488,6 +493,62 @@ server ให้แค่เมลใหม่สุดตอนอ่านค�
   "… is empty" (มันไม่ว่าง: เมลยังอยู่บน server); ล้มแล้วไม่ขอเองอีกจนผู้ใช้กด หรือเปลี่ยน scope
 - scene: `older-mail` (Sent ของ demo account: แถวใหม่สุด + ล้มเพราะ server ไปไม่ถึง), `older-mail-empty` (Archive ที่เมลเก่ากว่า
   ที่อ่านทั้งหมด)
+
+## ค้นบน server (`ore_core::server_search`, `message-list/servers`, `app/sync/searching`)
+
+เมลที่ sync ยังไม่เคยนำมา (เก่ากว่าที่อ่านครั้งแรก) หาเจอได้แค่บน server: store แสดงสิ่งที่มันหาเจอเองทันที แล้วถาม server ของทุก
+account ที่การค้นไปถึงข้าง ๆ กัน; hit ที่ Ore ไม่มีถูก list และเก็บไว้ตั้งแต่นั้น (ค้นครั้งหน้าเจอที่นี่เลย แม้ server ไปไม่ถึง)
+
+- **domain (`ore_core::server_search`)** — `ServerSearch` = หน้าหนึ่งที่ขอ session ของ account: query, `SearchArea` (`AllMail`
+  ไม่รวม Trash/Junk | `Anywhere` | `Mailboxes(ids)`), mailbox ของ account, cursor ของ sync ทุก scope (เมลบน server ที่เลยตรงนั้นคือ
+  เมลใหม่ ของ sync ที่จะนำมา — การค้นไม่แตะ), `known` (ชื่อเมลที่ Ore มี: hit พวกนี้ฟรี ไม่ list ซ้ำ), `after` (หน้าก่อนจบที่ไหน),
+  `limit` (`PAGE` = 25 hit ใหม่ต่อ part), `now` + `tz` ของวันที่ใน query
+  - session ตอบทีละ part ที่ server ค้นแยกกัน (IMAP: ทีละ mailbox, demo: ทั้ง account) เป็น `SearchHits` (hit ทั้งหมดของ part
+    ใหม่สุดก่อน + header ของที่ Ore ไม่มี เป็น change set ที่ไม่มี cursor: ไม่ขยับ scope ไหน และไม่ "มาถึง" — ไม่ notify) แล้วจบหน้า
+    ด้วย `SearchPage` (`next`: `SearchToken` ของหน้าถัดไป, `frontier`: hit เก่าสุดของแต่ละ part ที่ยังมีอีก)
+  - `Search` (state machine ของการค้นทั้งชุด, เลข `number` แยกคำตอบของการค้นก่อนหน้า) ถือ `Part` ต่อ account:
+    `Reading { after, frontier }` | `More { next, frontier }` | `Done` | `Failed { why, after, frontier }`; `step(&mut Search, Event)
+    -> Vec<Ask>`: `Found` (hit ที่เก็บแล้ว เรียงตามที่มา ไม่ซ้ำ) / `Ended` / `Failed` มีผลเฉพาะ part ที่กำลังอ่าน, `More { again }`
+    ให้ทุก part ที่มีอีกอ่านหน้าถัดไป (`again`: ที่ล้มอ่านหน้าเดิมอีกครั้ง), `Gone(account)` ทิ้ง part นั้น
+  - **frontier** — เมลที่เก่ากว่า frontier ใหม่สุดของ part ที่ยังมีอีก/กำลังอ่าน (`Search::frontier`) ยังไม่แสดง: server อาจมี hit
+    ใหม่กว่านั้นที่ยังไม่มีหน้าไหนไปถึง แสดงไปก่อนหน้าถัดไปก็จะแทรกกลางแถวที่เห็นแล้ว; part ที่กำลังอ่านถือ frontier ของหน้าก่อน
+    จนหน้านี้มา (ปล่อยระหว่างนั้นแถวเก่าจะโผล่แล้วหายอีก); part ที่ล้มหรือหมดแล้วไม่กั้น
+- **store** — `search_area(account, query, scope)` = ที่ที่ server ของ account ค้นแบบเดียวกับที่ store ค้นเอง (`in:` ก่อน แล้ว
+  scope; Flagged = All Mail + `is:flagged`; None เมื่อ account ไม่มีที่ให้ค้น เช่น `in:sent` ที่ไม่มี Sent บน server);
+  `server_search(…)` ประกอบ `ServerSearch`; `take_hits(account, hits)` เก็บ header (change set ที่ชื่อ mailbox ไม่รู้จักถูกปฏิเสธ
+  แบบ sync) คืน id ตามลำดับที่ server ให้; `search_frontier` = เวลาของ hit ใหม่สุดใน frontier ของหน้า;
+  `search(…, ServerHits { hits, frontier })` รวม hit ของ server ที่ยังอยู่ในที่ที่ค้นและผ่านสิ่งที่ store ตัดสินเองได้
+  (`Matcher::admits`: ยังไม่อ่าน, flag, ไฟล์, วันที่ — คำเป็นเรื่องของ server) กับผลของมันเอง ไม่เอาที่เก่ากว่า frontier
+- **`Session::search(search, found)`** — หน้าหนึ่ง ใหม่สุดก่อน ไม่เปลี่ยนอะไรบน server; query ที่ server ค้นไม่ได้ → `Refused`
+  - IMAP: ดู Session IMAP › ค้น; demo: `DemoServer` ค้นเองแบบง่าย ๆ (ไม่ใช้ matcher ของ Ore — แบบที่ server จริงมีของมันเอง):
+    คำอยู่ใน header หรือคำของ body (ไม่สนตัวพิมพ์), ไม่รวม Trash/Junk เว้นแต่ `Anywhere`, หน้าละ `limit` hit ใหม่ ใหม่สุดก่อน,
+    token = hit สุดท้ายที่หน้าครอบ `<วินาที> <ชื่อ>`; เมลที่เปลี่ยนหลัง version ที่ sync อ่านถึงซึ่ง Ore ไม่มีปล่อยให้ sync;
+    token อ่านไม่ออก → `Garbled`
+- **app (`app/sync/searching`)** — `Searching`: การค้นปัจจุบัน + worker ค้นต่อ account (`Searcher`: session ของมันเอง จาก
+  `Servers::session` ตัวที่สาม, `stream("ore-search", …)` ส่งทุก part ทันทีที่อ่านได้ แล้วปลุกหน้าต่าง)
+  - `search_servers(Some((query, scope)))` → `Search::start` กับ account ที่ Ore sync อยู่ซึ่ง `search_area` ไม่ใช่ None แล้วขอหน้าแรก;
+    `None` ทิ้งการค้น; `more_results(again)` → `Event::More`
+  - ขอแต่ละหน้า (`ask_page`): account รอ sign in → ล้มทันทีด้วยเหตุผลนั้น (ไม่ส่งรหัสที่ server ปฏิเสธซ้ำ), ไม่มีที่ให้ค้นแล้ว →
+    `Gone`, worker ส่งไม่ถึง → ทิ้ง worker แล้วล้ม (ขอครั้งหน้าเริ่มใหม่)
+  - ทุก poll (`take_search_answers`): part → `take_hits` → `Found` (คำตอบของการค้นก่อนหน้าก็เก็บ แต่ไม่ขยับการค้นไหน);
+    จบหน้า → `Ended` พร้อม frontier จาก `search_frontier`; account ที่ถูกลบ → `Gone`; ไม่นับว่า idle จนไม่มีหน้าค้างอยู่
+- **list (`features/message-list/src/servers.rs`)** — `MessageListHost::{can_search_servers, server_search, search_servers,
+  more_results}`; การค้นของ server เป็นของผลที่แสดงอยู่เมื่อ `is_for(query, area)` เท่านั้น
+  - **ถามเมื่อไร** — พิมพ์: รอให้หยุดพิมพ์ 0.8 s (`PAUSE`, `servers_due` บนนาฬิกาของหน้าต่าง, app ปลุกด้วย `SEARCH_DUE` ที่
+    `next_due`) เฉพาะเมื่อมี server ให้ถามและคำค้นเจาะจงพอ (`is_specific_enough_for_server`: คำยาว ≥ 3 ตัว หรือ filter ล้วน);
+    Return / `search_for` / ปุ่ม "Search on Server" ถามทันที (ถามแล้วและมีที่ล้ม → ขอที่ล้มอีกครั้ง); เปลี่ยน "Search in" ถามใหม่
+    ทันที; ล้างช่อง / จบการค้น → `search_servers(None)`
+  - **หน้าถัดไป** — มาเอง (`more_results(false)`) เมื่อผลค้นใกล้ท้ายแบบ Load Older (`near_end`, `AHEAD` ร่วมกัน), server มีอีก,
+    ไม่มีที่กำลังอ่าน และไม่มีที่ล้ม
+  - **แถวท้าย** (key `message-search-servers`) — spinner + "Searching {A, B and C}…" ระหว่างอ่าน, "Loading more results"
+    ระหว่างที่หน้าถัดไปจะมาเอง, ล้ม → เหตุผลต่อ account + ปุ่ม "More Results" (มีอีกด้วย) หรือ "Try Again" (key
+    `message-search-again`), ไม่มี account ไหนมีที่ให้ค้น → บอกว่าแสดงแค่เมลในเครื่อง; ยังไม่ได้ถามและไม่มีอะไรรอ → ปุ่ม
+    "Search on Server" (key `message-search-on-server`)
+  - **ว่าง** — "Searching…" ระหว่างรอถามหรือ server ยังให้ต่อได้; แล้ว "No Results" พร้อมเหตุผลของที่ล้ม/ไม่มีที่ค้น และปุ่มเดียวกัน
+  - ข้อความ: ไปไม่ถึง → "Couldn’t reach {name}. Showing mail on this computer."; ให้ช้าลง → "{name} asked Ore to slow down. Try
+    again in a minute."; sign in → "Sign in to {name} again to search its server."; ปฏิเสธ → "{name} can’t search for this on its
+    server. {why}"; อ่านไม่ออก → "Couldn’t search {name}: {why}"
+- scene: `server-search` (ค้น "ledger" ใน demo account: hit เก่าที่มีแค่บน server), `server-search-failed` (server ไปไม่ถึง)
 
 ## เมลใหม่ (`ore_core::new_mail`, `app/notify`, `settings/notifications`)
 
@@ -637,6 +698,13 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   ออกจากที่หนึ่งเข้าอีกที่; ไม่มี MOVE = COPY แล้วลบ — ลองซ้ำ (`tries > 1` หรือ connection หลุดกลางทาง) หาสำเนาที่ครั้งก่อนทำไว้
   ด้วย Message-ID (SEARCH HEADER หาแค่ text ข้างใน จึงตรวจ id ทั้งตัวของทุกอันที่เจอ, สำเนาหนึ่งคู่กับต้นฉบับเดียว) จึงไม่ copy
   ซ้ำและไม่ลบต้นฉบับที่ไม่มีสำเนาจริง; DeleteForever = `\Deleted` + UID EXPUNGE เฉพาะที่ขอ
+- **ค้น (`searching`)** — ทีละ mailbox ตามลำดับที่ sync อ่าน (All Mail/Flagged ไม่ค้น: เป็นสำเนาของที่อื่น; `AllMail` ไม่รวม
+  Junk/Trash), ด้วย key ที่ query กลายเป็น (`UID SEARCH`): กลุ่มคำละ key (OR ระหว่างคำในกลุ่ม), คำ → `TEXT`/`FROM`/`TO`/`CC`/
+  `SUBJECT`, คำที่เอาออก → `NOT`, วันที่ → `SINCE`/`BEFORE` เป็นวันใน `tz` (ใกล้สุดที่ IMAP ทำได้), `UNSEEN`/`SEEN`,
+  `FLAGGED`/`UNFLAGGED`; ไฟล์ → `Refused` (IMAP ไม่มี key ให้); หน้าละไม่เกิน `limit` hit ใหม่ต่อ mailbox ใหม่สุดก่อนตาม UID,
+  hit ที่ Ore มีมาด้วยฟรี; hit ที่เลย UID ที่ sync อ่านถึงซึ่ง Ore ไม่มีปล่อยให้ sync, mailbox ที่ UIDVALIDITY ไม่ตรงกับที่ sync อ่าน
+  ข้ามจน sync อ่านใหม่; mailbox ที่ server ไม่ยอมค้นข้ามไป เว้นแต่ไม่ยอมเลยสักที่ (→ `Refused`); token = `imap-search1` แล้ว
+  บรรทัดละ mailbox ที่ยังมีอีก `<validity> <below> <mailbox>`
 - **draft** — APPEND ลง Drafts พร้อม flag + `\Draft` ลงวันที่ที่ save; ชื่อจาก APPENDUID, ไม่มี → เมลใหม่สุดที่ Message-ID ตรงกัน;
   แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้าม)
 - **ส่งเมล (`ImapTransport<S: Submission, D: Dial>`)** — `send` ผ่าน SMTP (`smtp::submit`): connection ใหม่ต่อฉบับ (Ore ส่งไม่
@@ -745,10 +813,12 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   `replace`) แต่ไม่ขยับกับ read/flag/การ file; `App::poll` เรียก `message_list::refresh` → หาใหม่เฉพาะเมื่อจำเป็น
 - **disk** — `find_in_bodies` / `cut_excerpts` ส่ง `take_changes()` ไป save ก่อนเสมอ (disk ทำตามลำดับ จึงเห็นการเปลี่ยนล่าสุด);
   `Job::Find { nth }` ถูกข้ามถ้ามี find ใหม่กว่าถูกขอแล้วก่อนถึงคิว (`AtomicU64` ร่วมกับ thread) — พิมพ์เร็วไม่ทำให้คิวยาว
-- **แถว** — `rows` เป็น `Derived` ที่ key ด้วย `Listing` (`Scope` | `Search { query, found_at, area }`) + `revision()`;
-  ผลค้นหา = `MailStore::search(query, area, now, tz, hits)` เรียงใหม่สุดก่อน; title ของ toolbar เป็น "Search"
+- **แถว** — `rows` เป็น `Derived` ที่ key ด้วย `Listing` (`Scope` | `Search { query, found_at, area, servers }`) + `revision()`
+  (`servers` = เลขการค้นบน server, จำนวน hit, frontier); ผลค้นหา = `MailStore::search(query, area, now, tz, hits, servers)`
+  เรียงใหม่สุดก่อน (รวม hit ของ server: ดู ค้นบน server); title ของ toolbar เป็น "Search"
 - **ค้นที่ไหน** — All Mail เป็นค่าเริ่ม; เปิด scope อื่นอยู่ก็เลือก "Search in" (SegmentedControl) เป็น scope นั้นได้; `in:` ใน
-  คำค้นชนะเสมอ; เลือก scope ใน sidebar คือไปที่ scope นั้น จึงจบการค้นหา; ไม่เจอ → "No Results" (ค้นแค่ scope ก็บอกให้ลอง All Mail)
+  คำค้นชนะเสมอ; เลือก scope ใน sidebar คือไปที่ scope นั้น จึงจบการค้นหา; ไม่เจอ → "No Results" (ค้นแค่ scope ก็บอกให้ลอง All Mail;
+  ระหว่างที่ server ยังค้นอยู่เป็น "Searching…" แทน)
 - **excerpt** — แถวที่อยู่บนจอ (`on_visible_rows`) ขอ excerpt รอบคำแรกที่เจอ (`ore_core::search::excerpt`: ย้อนไม่เกิน 24
   grapheme ไปต้นคำ, ยาวไม่เกิน 200, ขึ้นต้น "…" เมื่อเริ่มกลางข้อความ) แทน preview; `Excerpts` จำต่อชุดคำ ขอแต่ละเมลครั้งเดียว
   และทิ้งคำตอบของชุดคำเก่า; คำที่เจอเป็นตัวหนา (`widgets::marked_text`) ทั้งผู้ส่ง หัวเรื่อง และบรรทัด body

@@ -4,7 +4,7 @@ use ore_core::fixture::DAY0;
 use ore_core::search::{BodyIndex, BodyTexts};
 use ore_core::{
     Account, AccountId, Action, Address, Body, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, NewMessage,
-    Provider, Scope, SearchQuery,
+    Provider, Scope, SearchQuery, ServerHits,
 };
 
 use super::*;
@@ -119,8 +119,8 @@ fn the_database_finds_what_bodies_in_memory_would() {
             }
         }
         assert_eq!(
-            store.search(&query, Scope::AllMail, now(), &TimeZone::UTC, &hits),
-            store.search(&query, Scope::AllMail, now(), &TimeZone::UTC, &bodies),
+            store.search(&query, Scope::AllMail, now(), &TimeZone::UTC, &hits, ServerHits::default()),
+            store.search(&query, Scope::AllMail, now(), &TimeZone::UTC, &bodies, ServerHits::default()),
             "{input:?}"
         );
     }

@@ -57,6 +57,11 @@ name!(
     /// sync, so the server says only what changed since.
     SyncCursor
 );
+name!(
+    /// Where the next page of a search on a server starts, in the provider's own words: handed
+    /// back with the ask for that page ([`ServerSearch::after`](crate::ServerSearch::after)).
+    SearchToken
+);
 
 /// What one sync reads: the whole account at once (Gmail's history, the demo server), or one of
 /// its mailboxes (an IMAP folder).

@@ -6,9 +6,11 @@ use std::path::PathBuf;
 use ore_core::adding::Kind;
 use ore_core::document::{Href, RemoteContent, SourceId};
 use ore_core::selection::Event;
+use ore_core::server_search;
 use ore_core::sync::Status;
 use ore_core::{
-    AccountEdit, AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Scope, Selection,
+    AccountEdit, AccountId, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId, Scope, SearchQuery,
+    Selection,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
@@ -192,6 +194,22 @@ impl MessageListHost for App {
 
     fn load_older(&mut self, again: bool) {
         App::load_older(self, again);
+    }
+
+    fn can_search_servers(&self) -> bool {
+        App::can_search_servers(self)
+    }
+
+    fn server_search(&self) -> Option<&server_search::Search> {
+        App::server_search(self)
+    }
+
+    fn search_servers(&mut self, search: Option<(SearchQuery, Scope)>) {
+        App::search_servers(self, search);
+    }
+
+    fn more_results(&mut self, again: bool) {
+        App::more_results(self, again);
     }
 }
 

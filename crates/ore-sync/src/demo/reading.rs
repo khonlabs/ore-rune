@@ -13,27 +13,27 @@ use super::{Kept, Server};
 /// How far Ore has read the server: on up to `version`, and back to the message `back_to`, when
 /// older ones are yet to be read back. Written `<version>`, or `<version> <second> <name>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Place {
-    version: u64,
+pub(super) struct Place {
+    pub(super) version: u64,
     back_to: Option<Age>,
 }
 
 /// Where a message stands among the rest by when it came, to the second: its name settles a tie.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Age {
-    second: i64,
-    reference: RemoteRef,
+pub(super) struct Age {
+    pub(super) second: i64,
+    pub(super) reference: RemoteRef,
 }
 
 impl Age {
-    fn of(kept: &Kept) -> Self {
+    pub(super) fn of(kept: &Kept) -> Self {
         Self { second: kept.header.received.as_second(), reference: kept.header.reference.clone() }
     }
 }
 
 impl Place {
     /// The place `cursor` writes, when this server could have written it.
-    fn of(cursor: &SyncCursor) -> Result<Self, ServerError> {
+    pub(super) fn of(cursor: &SyncCursor) -> Result<Self, ServerError> {
         let garbled = || ServerError::Garbled(format!("“{cursor}” isn’t a place in the demo server."));
         let mut fields = cursor.as_str().splitn(3, ' ');
         let version = fields.next().and_then(|version| version.parse().ok()).ok_or_else(garbled)?;
