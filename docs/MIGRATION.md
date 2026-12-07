@@ -505,3 +505,17 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     (`Reader::rest`)
   - ปฏิทินเดิมเลื่อนช่วงเวลาไปข้าง ๆ ด้วย modifier เดียวกัน (`slideIn(from: HorizontalEdge)`) ซึ่งไม่อยู่ใน release notes;
     `ore_ui::motion` รองรับทิศซ้าย/ขวาไว้แล้ว แต่หน้าของปฏิทินยังไม่ได้ key ตามช่วง จึงยังไม่ทำ
+- [x] สีอ่อนตามขอบบนของหน้าต่าง ("A soft color wash runs along the top of the window") — พีชทางซ้ายถึงลาเวนเดอร์ทางขวา
+  (มืด: ถ่านแดงถึงพลัม) โปร่ง 55 % / 45 % จางลงจนหมดที่ 160 pt, เรียบภายใต้ Reduce Transparency และ Increase Contrast เหมือนเดิม
+  (`ore_ui::wash`); ต่างจากเดิม: อยู่บนผิวที่ toolbar, list, reader และหน้าของปฏิทินวางอยู่ (แผ่นหลักของหน้าต่าง) ไม่ใช่ใต้
+  sidebar — ใน Ore นี้ sidebar วางบนกรอบของหน้าต่าง ไม่ใช่กระจกลอยเหนือผิวเดียวกันแบบ macOS 26, wash จึงอุ่นหัวของสิ่งที่อ่าน
+  ตามที่เดิมตั้งใจ ("warms the headers") และ sidebar เรียบ
+- [x] แถวที่เลื่อนใต้ switch Mail | Calendar และใต้แถบล่างของ sidebar จางหาย ("Rows that scroll under it still fade out",
+  "Rows that scroll under the sidebar footer blur … in both Mail and Calendar") — list ของ sidebar ทั้งเมลและปฏิทินเป็น
+  rune-kit `Sidebar` ซึ่งจางขอบบนและล่าง 16 pt เฉพาะเมื่อมีแถวซ่อนอยู่ตรงนั้น (`scroll_edge_fade`) อยู่แล้ว; ไม่มีเส้นใต้ switch;
+  ต่างจากเดิม: แถวไม่ลอดใต้ปุ่ม Add Account / Settings แล้วเบลอ แต่จางลงก่อนถึงแถบล่าง (แถบไม่ทับแถว จึงไม่มีอะไรให้เบลอหลังไอคอน)
+  และ switch อยู่บน toolbar ของแผ่นหลัก ไม่ได้อยู่เหนือ sidebar — ขอบบนของ list ใน sidebar จางแบบเดียวกัน
+- [ ] accent ที่เลือกใน System Settings แทน vermilion ("An accent you chose in System Settings still replaces vermilion") —
+  ยังทำไม่ได้: Rune รายงานแค่ `controlAccentColor` ซึ่งเป็นสีน้ำเงินของระบบเมื่อผู้ใช้ไม่ได้เลือก (Multicolor) Ore จึงแยกไม่ออกว่า
+  ผู้ใช้เลือกน้ำเงินเองหรือไม่ได้เลือก; ต้องให้ Rune บอกว่ามี accent ที่ผู้ใช้เลือกหรือไม่ (ค่าเดียวกับที่ AppKit ใช้ตัดสิน
+  `accentColor` ของ app) ก่อน — ระหว่างนี้ signal เป็น vermilion เสมอ

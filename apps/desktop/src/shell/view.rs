@@ -8,9 +8,9 @@ use ore_feature_outbox as outbox;
 use ore_feature_reader as reader;
 use ore_feature_settings as settings;
 use ore_feature_sidebar as sidebar;
-use ore_ui::{Contrast, Scheme, icons, space, widgets};
+use ore_ui::{Contrast, Scheme, icons, space, wash, widgets};
 use rune::{Cx, El, Icon, Spring, col, el, row};
-use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitPane, SplitView, Toolbar};
+use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitPane, SplitView, TOOLBAR_HEIGHT, Toolbar};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, SegmentedControl};
 
 use super::{keys, notices, unopened};
@@ -42,11 +42,17 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     };
     // The notices lie beside the composers in the corner, and under one filling the window.
     let dock = composer::view(s, scheme, &mut layer);
+    // The wash lies along the top of the surface the toolbar and content share, reaching up from
+    // the content behind the toolbar's band: the content paints below the toolbar's controls,
+    // and the wash below the content.
+    let wash = wash::view(scheme, cx).map(|wash| wash.pin(Some(0.0), Some(-TOOLBAR_HEIGHT), Some(0.0), None));
     let main = col()
         .key("main")
         .w_full()
         .h_full()
         .min_h(0.0)
+        .paint_order(-1)
+        .children(wash)
         .child(col().w_full().grow(1.0).min_h(0.0).child(content))
         .children(dock.corner)
         .children(notices::layer(s, scheme))
@@ -195,3 +201,6 @@ fn new_message(s: &App, scheme: &Scheme) -> El {
     }
     button.build(&scheme.kit).key("new-message")
 }
+
+#[cfg(test)]
+mod tests;

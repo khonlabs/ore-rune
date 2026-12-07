@@ -11,6 +11,7 @@ pub mod prose;
 pub mod settings;
 pub mod space;
 mod theme;
+pub mod wash;
 pub mod widgets;
 
 pub use theme::{Contrast, Scheme, Theme, srgb};

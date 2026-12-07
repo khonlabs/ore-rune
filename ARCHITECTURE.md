@@ -81,7 +81,8 @@ ore-rune/
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost / ComposerHost / OutboxHost / SettingsHost /
 │           │               AccountsHost for App
 │           ├── shell/      view.rs (SplitView: sidebar + Outbox + ปุ่ม Add Account และ Settings | list | reader, dock ของ
-│           │               composer; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings)
+│           │               composer; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings; wash
+│           │               ตามขอบบนของผิวที่ toolbar กับ content อยู่)
 │           │               · keys.rs (ตารางคีย์ของหน้าต่าง `WINDOW`/`VIEW`/`LIST` แล้วส่งต่อ reader; รวมทุกตารางให้ Settings)
 │           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · menus.rs (menu bar ของ Mac จากตารางคีย์เดียวกัน)
 │           │               · notices.rs (แถบ notice ใต้ content)
@@ -185,7 +186,8 @@ ore-rune/
 │   │                       `GraphTransport` + `GraphWatch` ผ่าน Microsoft Graph)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
 │                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
-│                           `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ)
+│                           `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ),
+│                           wash (สีอ่อนตามขอบบนของผิวหน้าต่าง)
 └── scripts/arch-check.sh   guardrails
 ```
 
@@ -2270,6 +2272,12 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   scheme แบบ `Increased` ใช้ `Kit::increased_contrast` (คำและไอคอนที่จางเข้าใกล้หมึก, เส้นขอบเข้มขึ้น; หมึก หน้า และ signal
   คงเดิม) และบอก `contrast` ไว้ให้ view ที่จางหรือตีเส้นตามกฎของตัวเอง: event ในปฏิทินไม่จาง (จบแล้ว, ปฏิเสธ) และมีเส้นรอบทุกอัน
   (`Look::opacity`, `Look::paint`)
+- **wash** — `ore_ui::wash::view(scheme, cx)`: แถบสีอ่อนตามขอบบนของผิวที่ list, reader และหน้าของปฏิทินวางอยู่ — พีชทางซ้าย
+  ลาเวนเดอร์ทางขวา (มืด: ถ่านแดงกับพลัม, `Scheme::wash` โปร่ง 55 % / 45 %) จางลงจนหมดที่ `DEPTH` (160 pt, `clip_fade_linear`)
+  ให้หัวของสิ่งที่อยู่ใต้มันอุ่นขึ้น ส่วนแถวข้างล่างอยู่บนหน้าเรียบ; Reduce Transparency หรือ Increase Contrast → `None` (ผิวเรียบ:
+  สีเรืองหลังตัวอักษรมีแต่ลดความชัด). ไม่รับ input สิ่งที่อยู่ใต้มันยังกดได้. `shell/view.rs` วางมันเป็นลูกแรกของ content ที่
+  ยื่นขึ้นไปหลังแถบ toolbar (`-TOOLBAR_HEIGHT`) และให้ content วาดใต้ toolbar (`paint_order(-1)`): ปุ่มบน toolbar วาดทับ wash,
+  wash อยู่ใต้ content; sidebar และ panel ที่ลอย (Settings, sheet) ไม่มี wash. test ใน `wash/tests.rs` และ `shell/view/tests.rs`
 - **popover** — `Scheme::new` เปิด `kit.popover_escape`: Escape ปิด popover (เช่น Outbox) แบบเดียวกับ menu และ dialog
 - **format** — `ore_ui::format`: วันที่ในรายการ/header, `time_of_day` ("14:05"), ขนาดไฟล์; อ่านนาฬิกาด้วย `now()` และ zone ด้วย `zone()`
   - `short_date` (แถวใน list) นับเป็นวันบนปฏิทินใน zone ของผู้ใช้ ไม่ใช่ช่วง 24 ชั่วโมง: วันนี้ → เวลา ("09:41"), เมื่อวาน →
