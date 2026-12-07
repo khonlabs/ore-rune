@@ -31,14 +31,28 @@ pub(crate) fn call_address(link: &Href) -> String {
     without_scheme.trim_end_matches('/').to_owned()
 }
 
+/// Where a mail or phone link written as an event's place goes, as it is written: without its
+/// scheme, or the subject and the like a mail link may carry.
+pub(crate) fn address(written: &str) -> String {
+    let (_, address) = written.split_once(':').unwrap_or(("", written));
+    address.split('?').next().unwrap_or(address).trim().to_owned()
+}
+
 /// A way to dial into a call: its number as the call writes it, and its PIN.
 pub(crate) fn phone(entry: &EntryPoint) -> String {
-    let number = entry.label.as_deref().filter(|label| !label.trim().is_empty());
-    let number = number.unwrap_or_else(|| entry.uri.strip_prefix("tel:").unwrap_or(&entry.uri));
-    match entry.code.as_deref().filter(|code| !code.is_empty()) {
-        Some(code) => format!("{number}, PIN {code}"),
-        None => number.to_owned(),
-    }
+    let number = phone_number(entry);
+    pin(entry).map_or_else(|| number.to_owned(), |pin| format!("{number}, {pin}"))
+}
+
+/// The number to dial into a call on, as the call writes it: its label, else its address.
+pub(crate) fn phone_number(entry: &EntryPoint) -> &str {
+    let label = entry.label.as_deref().map(str::trim).filter(|label| !label.is_empty());
+    label.unwrap_or_else(|| entry.uri.strip_prefix("tel:").unwrap_or(&entry.uri))
+}
+
+/// What to key in once through to a call: `PIN 123456`.
+pub(crate) fn pin(entry: &EntryPoint) -> Option<String> {
+    entry.code.as_deref().map(str::trim).filter(|code| !code.is_empty()).map(|code| format!("PIN {code}"))
 }
 
 /// How many guests there are and how they answered: `8 guests · 5 yes · 1 maybe · 2 awaiting`.

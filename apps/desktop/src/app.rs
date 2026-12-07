@@ -21,6 +21,7 @@ mod notices;
 mod notify;
 mod outbox;
 mod outside;
+mod phone;
 mod prefs;
 mod scenes;
 mod serving;
@@ -75,6 +76,7 @@ pub(crate) use notices::{Notice, Notices};
 use notify::Notifications;
 use outbox::Mailer;
 pub(crate) use outside::Outside;
+use phone::Phone;
 use prefs::{Preference, Preferences};
 pub(crate) use scenes::SCENES;
 use signing_in::SignIns;
@@ -155,6 +157,8 @@ pub struct App {
     keys: Keys,
     /// What tells the person of new mail, and alerts before events, in the system's notifications.
     pub(crate) notifications: Notifications,
+    /// What hands phone links to the app that makes calls.
+    phone: Phone,
     /// The alerts before events: what went off, what the person put off, what shows.
     pub(crate) alerts: Alerts,
     /// The sheet that adds an account, or renews an account's password.
@@ -244,7 +248,7 @@ impl App {
     }
 
     fn start(source: Source, store: MailStore, mail: Mail, outside: Outside) -> Self {
-        let Outside { prefs, servers, keychain, sign_in, on_web, web, logos, folders, notifier } = outside;
+        let Outside { prefs, servers, keychain, sign_in, on_web, web, logos, folders, notifier, dialer } = outside;
         let wake = Wake::default();
         let (preferences, kept) = Preferences::start(prefs, wake.clone());
         let mut disk = Disk::start(source, wake.clone());
@@ -272,6 +276,7 @@ impl App {
             sign_ins: SignIns::new(sign_in, on_web, keychain.clone(), wake.clone()),
             keys: Keys::start(keychain, wake.clone()),
             notifications: Notifications::start(notifier, wake.clone()),
+            phone: Phone::start(dialer, wake.clone()),
             alerts: Alerts::default(),
             account_sheet: Sheet::default(),
             settings: Settings::default(),
@@ -326,6 +331,7 @@ impl App {
         // notification asks of a server is asked in this pass.
         let signed = self.take_signed_in(tx);
         self.take_keys();
+        self.take_calls();
         let clicked = self.hear_notifications(tx);
         let synced = self.poll_sync(now, tx);
         self.follow_notifications();
@@ -512,6 +518,7 @@ impl App {
             && self.syncs.is_idle()
             && self.sign_ins.is_idle()
             && self.notifications.is_settled()
+            && self.phone.is_settled()
             && self.mail_app.as_ref().is_none_or(DefaultMailApp::is_settled)
     }
 
@@ -647,11 +654,14 @@ impl App {
         changed
     }
 
-    /// Opens `href`: a mail address in a composer of Ore's own, anything else with the system, a
-    /// browser for a web address. Says so when that fails.
+    /// Opens `href`: a mail address in a composer of Ore's own, a phone number with the app that
+    /// makes calls, anything else with the system, a browser for a web address. Says so when that
+    /// fails.
     pub(crate) fn open_link(&mut self, href: &Href, tx: &mut Tx) {
-        if href.destination() == Destination::Mail && self.write_to(href.as_str()) {
-            return;
+        match href.destination() {
+            Destination::Mail if self.write_to(href.as_str()) => return,
+            Destination::Phone => return self.call(href),
+            Destination::Web | Destination::Mail => {}
         }
         let asked = tx.open_url_then(href.as_str(), |app: &mut App, opened, _| {
             if let Err(err) = opened {

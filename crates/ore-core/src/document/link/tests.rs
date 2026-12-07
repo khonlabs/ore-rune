@@ -9,9 +9,16 @@ fn risks(link: &str) -> Vec<LinkRisk> {
 }
 
 #[test]
-fn keeps_web_and_mail_links_only() {
-    for link in ["https://example.com", "http://example.com/a?b#c", "mailto:a@x.com", "MAILTO:a@x.com", "HTTPS://X.COM"]
-    {
+fn keeps_web_mail_and_phone_links_only() {
+    for link in [
+        "https://example.com",
+        "http://example.com/a?b#c",
+        "mailto:a@x.com",
+        "MAILTO:a@x.com",
+        "HTTPS://X.COM",
+        "tel:+6621234567",
+        "TEL:+1-800-555-0199",
+    ] {
         assert!(Href::parse(link).is_some(), "{link}");
     }
     for link in [
@@ -22,7 +29,11 @@ fn keeps_web_and_mail_links_only() {
         "file:///etc/passwd",
         "data:text/html,<script>",
         "vbscript:x",
-        "tel:+6621234567",
+        "tel:",
+        "tel:12",
+        "tel:*2767*3855#",
+        "tel:+66;",
+        "sms:+6621234567",
         "ore-internal://x",
         "/relative/path",
         "#top",
@@ -73,6 +84,27 @@ fn knows_where_a_link_goes() {
     assert_eq!(href("mailto:a@x.com").host(), None);
     assert_eq!(href("mailto:a@x.com").destination(), Destination::Mail);
     assert_eq!(href("https://x.com").destination(), Destination::Web);
+    assert_eq!(href("tel:+6621234567").host(), None);
+    assert_eq!(href("tel:+6621234567").destination(), Destination::Phone);
+}
+
+#[test]
+fn a_phone_link_drops_the_spaces_that_group_its_digits() {
+    assert_eq!(href(" tel:+1 (800) 555-0199 ").as_str(), "tel:+1(800)555-0199");
+    assert_eq!(href("tel:+16699006833,,84512345678#").as_str(), "tel:+16699006833,,84512345678#");
+    assert_eq!(href("tel:+1-800-555-0199;ext=12").as_str(), "tel:+1-800-555-0199;ext=12");
+}
+
+#[test]
+fn a_number_written_out_calls_its_digits() {
+    assert_eq!(Href::phone("+44 (0)20 7946 0958").map(|link| link.to_string()).as_deref(), Some("tel:+442079460958"));
+    assert_eq!(Href::phone("02-123-4567").map(|link| link.to_string()).as_deref(), Some("tel:021234567"));
+    assert_eq!(Href::phone("12"), None);
+}
+
+#[test]
+fn phone_links_are_never_a_risk() {
+    assert!(href("tel:+6621234567").risks(["paypal.com", "+66 2 123 4567"]).is_empty());
 }
 
 #[test]

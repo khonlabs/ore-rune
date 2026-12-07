@@ -74,6 +74,9 @@ keyring-core = "1.1"
 apple-native-keyring-store = { version = "1", default-features = false }
 windows-native-keyring-store = { version = "1.1", default-features = false }
 zbus-secret-service-keyring-store = { version = "1", default-features = false }
+# Hands a phone link to the app that makes calls, which Rune's links don't reach: the shell's
+# own `ShellExecute` on Windows rather than PowerShell.
+open = { version = "5.3", features = ["shellexecute-on-windows"] }
 # AppKit's Launch Services lookups, safe as bound here, the versions Rune itself uses.
 objc2-app-kit = { version = "0.3", default-features = false }
 objc2-foundation = { version = "0.3", default-features = false }

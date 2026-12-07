@@ -376,6 +376,15 @@ fn an_ordinary_link_opens_at_once() {
 }
 
 #[test]
+fn a_phone_link_calls_at_once() {
+    let (mut rt, _) = runtime(Document::new(vec![linked("Call the desk.", "the desk", "tel:+66-2-123-4567")], vec![]));
+    rt.click("tel:+66-2-123-4567");
+    settle(&mut rt);
+    assert_eq!(rt.state.opened, [href("tel:+66-2-123-4567")]);
+    assert!(rt.state.reader.link_check().is_none());
+}
+
+#[test]
 fn a_link_that_reads_as_another_site_asks_first() {
     let document =
         Document::new(vec![linked("Sign in at paypal.com today.", "paypal.com", "https://evil.example/login")], vec![]);

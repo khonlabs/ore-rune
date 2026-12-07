@@ -619,17 +619,29 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] เส้นเหนือแถบล่างของ sidebar (0.0.3 / 0.0.18 "one line above the footer") — ถูกแทนในเดิมเองด้วยขอบที่จาง (0.0.23 "Rows that
   scroll under the sidebar footer blur", `scrollEdgeEffectStyle(.soft)`, ไม่มี `Divider` ที่แถบล่างใน source ล่าสุด) ซึ่ง Ore นี้ทำ
   แล้วข้างบน
+- [x] ลิงก์โทรศัพท์ (`tel:`) เปิดได้ (0.0.28 "Links in an event open only web, mail, and phone addresses") — เบอร์ dial-in ของ
+  call, ที่ของ event ที่เขียนเป็น `tel:` และเบอร์ที่เขียนไว้ใน notes เป็นลิงก์ กดแล้วส่งให้แอปโทรของระบบ (FaceTime/iPhone บน Mac,
+  แอปที่รับ `tel` บน Windows และ Linux); ลิงก์ `tel:` ที่ผู้ส่งเขียนในเมลก็เปิดได้เช่นกัน; ต่างจากเดิม:
+  - `Tx::open_url` ของ Rune เปิดแค่ `http:`, `https:` และ `mailto:` (ชุดเดียวกับ web build ของมัน) Ore จึงส่งเบอร์ให้ระบบเองแบบ
+    เดียวกับที่ทำกับ notifications และ keychain: `Dialer` (trait) บน worker "ore-phone" (`app/phone.rs`), `SystemDialer` = crate
+    `open` (`open` ของ macOS, `xdg-open`/`gio` ของ Linux, `ShellExecuteW` ของ Windows ไม่ผ่าน PowerShell), `MemoryDialer` ใน demo,
+    scene และ test (เบอร์ของ demo เป็นของสมมติ ไม่เคยถึงแอปโทรจริง); ไม่มีแอปไหนโทรได้ → notice "Couldn’t call …: no app on this
+    computer makes calls." แทนการเงียบ; web และ mail ยังไปทาง Rune
+  - เดิมหาเบอร์ใน notes ด้วย `NSDataDetector` (ของ Apple, ผลต่างกันตาม locale); Ore หาเองด้วย `document::phone_numbers` แบบระวัง
+    ซึ่งได้ผลเดียวกันทุกระบบ: สากล `+` 7–15 หลัก, ในประเทศขึ้นต้น `0` 9–12 หลัก, อเมริกาเหนือ 3-3-4 — วันที่ เวลา meeting ID,
+    PIN, เลขบัญชี เลขบัตร และ version ไม่ถูกเดาเป็นเบอร์; ลิงก์ที่เขียนไว้แล้วชนะเบอร์หรือ address ที่อยู่ในมัน
+  - เบอร์ dial-in เดิมเป็นข้อความ ตอนนี้เป็นลิงก์ (PIN ต่อท้ายเป็นข้อความจาง ไม่ใช่ส่วนของลิงก์ เพราะลิงก์โทรแค่เบอร์); ที่ของ event
+    ที่เป็น `tel:` หรือ `mailto:` เป็นลิงก์ที่แสดงเบอร์หรือที่อยู่ (เดิมรับแค่ URL ที่แสดง host)
+  - ลิงก์ `tel:` ตัดช่องว่างที่แบ่งกลุ่มตัวเลข และต้องมี 3–15 หลัก (`tel:12`, `tel:*2767*3855#` ไม่ใช่ลิงก์) — ไม่มี host จึงไม่มี
+    risk ให้ถาม; เบอร์สากลที่เขียน trunk `(0)` โทรโดยไม่มีมัน
+  - demo: Meet ของ demo มีเบอร์ dial-in (ช่วง 555-01xx ที่สงวนไว้ให้เรื่องแต่ง) พร้อม PIN, design review มีเบอร์ห้องใน notes
+  - แก้ไประหว่างทาง: ore-calendar เคยมีรายชื่อ scheme ของตัวเอง (`is_openable`, รวม `tel`) ให้ที่อยู่ของ video call ซึ่งทุกที่ต้อง
+    `Href::parse` ซ้ำ ตอนนี้ `Conference::video_link` ให้ `Href` ที่เป็น web เลย
 
 ### รอ Rune
 
-สองข้อที่เหลือ Ore ทำเองไม่ได้โดยไม่อ้อม framework: ต้องให้ Rune เปิดทางก่อน แล้วจึงเป็นงานเล็กในที่เดียวที่เขียนไว้ในแต่ละข้อ
+ข้อที่เหลือ Ore ทำเองไม่ได้โดยไม่อ้อม framework: ต้องให้ Rune เปิดทางก่อน แล้วจึงเป็นงานเล็กในที่เดียวที่เขียนไว้
 
-- [ ] ลิงก์โทรศัพท์ (`tel:`) ใน event เปิดได้ (0.0.28 "Links in an event open only web, mail, and phone addresses") —
-  ยังทำไม่ได้: `Tx::open_url` ของ Rune เปิดแค่ `http:`, `https:` และ `mailto:` (ชุดเดียวกับ web build ของมัน) และปฏิเสธ
-  `tel:` ก่อนจะทำอะไร การเปิดเองผ่าน `open`/`xdg-open`/`ShellExecute` คือการอ้อม framework; ต้องให้ Rune รับ `tel:` (ทุกระบบที่มัน
-  เปิด link ส่งต่อให้แอปโทรได้อยู่แล้ว). ระหว่างนี้ `Href` (กฎเดียวของสิ่งที่ Ore เปิด) ไม่รับ `tel:` เบอร์โทรเข้า call จึงเป็นข้อความที่
-  เลือกได้แบบเดิม (เดิมก็ไม่ใช่ลิงก์) — แก้ไประหว่างทาง: ore-calendar เคยมีรายชื่อ scheme ของตัวเอง (`is_openable`, รวม `tel`) ให้
-  ที่อยู่ของ video call ซึ่งทุกที่ต้อง `Href::parse` ซ้ำ ตอนนี้ `Conference::video_link` ให้ `Href` ที่เป็น web เลย
 - [ ] accent ที่เลือกใน System Settings แทน vermilion ("An accent you chose in System Settings still replaces vermilion") —
   ยังทำไม่ได้: Rune รายงานแค่ `controlAccentColor` ซึ่งเป็นสีน้ำเงินของระบบเมื่อผู้ใช้ไม่ได้เลือก (Multicolor) Ore จึงแยกไม่ออกว่า
   ผู้ใช้เลือกน้ำเงินเองหรือไม่ได้เลือก; ต้องให้ Rune บอกว่ามี accent ที่ผู้ใช้เลือกหรือไม่ (ค่าเดียวกับที่ AppKit ใช้ตัดสิน

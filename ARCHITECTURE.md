@@ -50,10 +50,11 @@ ore-rune/
 │           ├── app/signing_in sign in จาก sheet ของ account (Add Account, Password Required, Sign In Required) บน worker ต่อครั้ง:
 │           │               ด้วยรหัสกับ server หรือบนหน้าของ service ใน browser (`web`: `OnWeb`, `Browser`), เก็บรหัสหรือ
 │           │               refresh token เมื่อถูกรับ แล้วเพิ่ม account หรือให้ account ที่ sign in ใหม่ sync อีกครั้ง
-│           ├── app/outside สิ่งที่ Ore ใช้นอกหน้าต่าง (preferences, server, keychain, sign in, เว็บ, logo, folder): ของผู้ใช้
+│           ├── app/outside สิ่งที่ Ore ใช้นอกหน้าต่าง (preferences, server, keychain, sign in, เว็บ, logo, folder, แอปโทร): ของผู้ใช้
 │           │               หรือใน memory; client ของ Ore ที่ Google และ Microsoft (`Clients`) จาก
 │           │               `ORE_GOOGLE_CLIENT_ID` / `_SECRET` และ `ORE_MICROSOFT_CLIENT_ID`
 │           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
+│           ├── app/phone   ลิงก์โทรศัพท์ (`tel:`) ส่งให้แอปโทรของระบบ (`Dialer`) บน worker; โทรไม่ได้ → notice
 │           ├── app/notify  เมลใหม่ใน notifications ของระบบ (rune-notify) บน worker: post, ปุ่ม, เก็บคืน, ขออนุญาต (`consent`)
 │           ├── app/alerts  แจ้งเตือนก่อน event (reminder แบบ pop-up ที่ถึงเวลา) ผ่าน notifications: ดูปฏิทินตามนาฬิกา, Snooze,
 │           │               เก็บคืนเมื่อ event หาย, click เปิด event / Join
@@ -243,13 +244,26 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
 
 - **`ore_core::Document`** — block (ย่อหน้า, หัวข้อ, pre, quote, list, ตารางข้อมูล, แถวรูป, เส้นคั่น) ของ `Text`
   ที่มี style (หนา, เอียง, ขีดเส้นใต้, ขีดฆ่า, code) และลิงก์; ไม่มีสี ฟอนต์ script หรือขนาดใด ๆ นอกจากขนาดรูป
-  - ลิงก์เป็น `Href` (web หรือ mail เท่านั้น — กฎเดียวของสิ่งที่ Ore เปิดได้ ทั้งในเมลและใน event: ที่อยู่ของ video call ก็คือ
+  - ลิงก์เป็น `Href` (web, mail หรือ phone เท่านั้น — กฎเดียวของสิ่งที่ Ore เปิดได้ ทั้งในเมลและใน event: ที่อยู่ของ video call ก็คือ
     `Conference::video_link` → `Href` ที่เป็น web); `Href::risks` บอกว่าลิงก์หลอกตาไหม (user name หน้า host, IDN,
     IP ตรง ๆ, ข้อความลิงก์เป็น address อื่น) โดยเทียบกับ `Document::link_texts`; `LinkCheck::of(href, shown)` คือลิงก์ที่กดแล้ว
     ต้องถามก่อน (`None` = เปิดได้ทันที) พร้อม `reasons()` เป็นประโยค — reader และรายละเอียดของ event ใช้ตัวเดียวกัน และวาดด้วย
     `ore_ui::widgets::LinkCheckDialog` ตัวเดียวกัน (address เน้น host, เหตุผล, Cancel เป็น default)
   - `document::web_addresses(text)` หา web address ที่เขียนเป็นข้อความ (ไม่รวมเครื่องหมายวรรคตอนท้ายประโยค, linear) — ที่เดียวที่
     ทั้ง `ore_mime` (เมล) และ `ore_calendar::notes` ใช้
+  - **เบอร์โทร** — `Href` รับ `tel:`: ตัดช่องว่างที่แบ่งกลุ่มตัวเลข, ตัวเบอร์เป็นตัวเลขกับ `-.()` หลัง `+` (มีหรือไม่มี) 3–15 หลัก,
+    หลัง `,` เป็นปุ่มที่กดต่อ (`0-9 , * #`), parameter หลัง `;`; ไม่มี host จึงไม่มี risk. `document::phone_numbers(text)` หาเบอร์ที่
+    เขียนเป็นข้อความแบบระวัง (linear): สากล `+` 7–15 หลัก (trunk `(0)` ไม่นับ), ในประเทศขึ้นต้น `0` ตามด้วยเลขที่ไม่ใช่ 0 รวม 9–12
+    หลัก กลุ่มละ ≥ 2 หลัก, อเมริกาเหนือ 3-3-4 (area กับ exchange ขึ้นต้น 2–9, ตัวคั่นเหมือนกันหรือ area ในวงเล็บ); กลุ่มคั่นด้วย
+    ช่องว่าง `-` หรือ `.` ตัวเดียว, เบอร์ที่ใช้ `-`/`.` แล้วจบที่ช่องว่าง (PIN ที่ตามมาไม่ติดไปด้วย), ติดตัวอักษร ตัวเลข สกุลเงิน
+    หรือ `/ @ # * = & %` ไม่ใช่เบอร์ — วันที่ เวลา meeting ID, PIN, เลขบัญชี เลขบัตร และ version จึงไม่ถูกเดา; `Href::phone(written)`
+    ทำเป็นลิงก์ที่โทรตัวเลขของมัน. ใช้กับ notes ของ event (`ore_calendar::notes`: ลิงก์ที่เขียนไว้แล้วชนะเบอร์หรือ address ที่อยู่ใน
+    มัน); เมลไม่หาเบอร์ในข้อความ เหมือนเดิม (มีแค่ลิงก์ `tel:` ที่ผู้ส่งเขียน)
+  - **เปิด** — `App::open_link`: `Destination::Mail` → composer ของ Ore, `Destination::Phone` → `App::call` → `Phone`
+    (`app/phone.rs`, worker "ore-phone"): `Dialer::dial` — `SystemDialer` = crate `open` (`open` ของ macOS, `xdg-open`/`gio` ของ Linux,
+    `ShellExecuteW` ของ Windows) เพราะ `Tx::open_url` ของ Rune เปิดแค่ `http:`, `https:` และ `mailto:`; `MemoryDialer` ใน
+    `Outside::memory` (demo, scene, test: เบอร์ของ demo เป็นของสมมติ ไม่เคยถึงแอปโทรจริง); ไม่มีแอปไหนโทรได้ → notice
+    "Couldn’t call … : no app on this computer makes calls."; web ไปทาง Rune (`open_url_then`) เหมือนเดิม
   - รูปอ้าง `SourceId` ในตาราง `sources` ของ document (source เดียวโหลดครั้งเดียวแม้แสดงหลายที่):
     `Attached` (cid: ของเมลเอง), `Embedded` (data:), `Remote` (https: เสมอ — http ถูกเปลี่ยนเป็น https)
 - **`ore_mime::document`** — tokenizer + CSS เท่าที่จำเป็น (ซ่อน, pre, หนา/เอียง) + flow → `Document`;
@@ -2089,17 +2103,18 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   - **ส่วนต่าง ๆ** (`details/sections.rs`) จากบนลงล่าง: สีและชื่อ (ขีดฆ่าเมื่อปฏิเสธ, เลือกข้อความได้), เมื่อไร (`words::when`:
     "Tuesday 8 December · 09:00 – 09:15", เติมปีเมื่อไม่ใช่ปีนี้), ซ้ำอย่างไร (`describe::repeats` ใน zone ของ series), zone ของ
     มันเองเมื่อ offset ต่างจากของผู้ใช้; แล้วเฉพาะเมื่ออ่านได้ (`Look::readable`: ปฏิทินให้มากกว่าว่าง/ไม่ว่าง — กฎเดียวกับที่
-    block เขียน "Busy" และไม่เขียนที่): ปุ่ม Join (เป็นปุ่มหลักตั้งแต่ 10 นาทีก่อนเริ่มจนจบ) + ที่อยู่ของ call + เบอร์โทรพร้อม PIN,
-    ที่ (ลิงก์เมื่อเป็น URL, ปุ่มแผนที่ Apple Maps บน Mac / Google Maps ที่อื่น), แขก (สรุปคำตอบ, 8 คนแรก + "and N more", ห้อง
+    block เขียน "Busy" และไม่เขียนที่): ปุ่ม Join (เป็นปุ่มหลักตั้งแต่ 10 นาทีก่อนเริ่มจนจบ) + ที่อยู่ของ call + เบอร์ dial-in
+    เป็นลิงก์ที่โทร (PIN ต่อท้ายเป็นข้อความจาง ไม่ใช่ส่วนของลิงก์), ที่ (ลิงก์เมื่อเป็นที่อยู่ web, mail หรือ tel: web แสดง host,
+    mail และ tel แสดงที่อยู่ — `words::address`; ไม่งั้นข้อความกับปุ่มแผนที่ Apple Maps บน Mac / Google Maps ที่อื่น), แขก (สรุปคำตอบ, 8 คนแรก + "and N more", ห้อง
     ไม่นับเป็นแขก, ผู้จัดและ optional มีป้าย, เครื่องหมายคำตอบสีของ Scheme), notes (`notes::read` จำต่อข้อความด้วย `Derived`,
-    ลิงก์ใน rich text), ไฟล์แนบ; แล้วปฏิทิน ("Also on …", "Organized by …") และการเตือนแบบ popup ไม่ซ้ำ
+    ลิงก์ใน rich text, web address และเบอร์โทรที่เขียนเป็นข้อความ), ไฟล์แนบ; แล้วปฏิทิน ("Also on …", "Organized by …") และการเตือนแบบ popup ไม่ซ้ำ
   - **ท้าย** (`{KEY}-footer`, มีเมื่อมีอะไรให้ทำ) — "Going?" + `SegmentedControl` Yes / Maybe / No (`{KEY}-going`, เฉพาะคำเชิญที่
     ปฏิทินนี้ตอบได้; ยังไม่ตอบ = ไม่มีอันไหนเลือก) แล้วแถวปุ่มไอคอน: Email Guests (`{KEY}-email`: ปิดรายละเอียดแล้ว
     `CalendarHost::write(Prefill)` ถึงแขกยกเว้นตัวเองและห้อง หัวเรื่องเป็นชื่อ event จาก account ของปฏิทิน) — ก่อนหน้านั้น
     Edit Event (`{KEY}-edit`) และ Duplicate Event (`{KEY}-duplicate`) ซึ่งปิดรายละเอียดให้ editor — Delete Event
     (`{KEY}-delete`) และ Open in Google Calendar (`{KEY}-open`, `event.link`) ชิดขวา
   - **ลิงก์** — ทุกลิงก์ (Join, ที่, notes, ไฟล์) ผ่าน `details::press`: `LinkCheck::of(href, ข้อความที่ลิงก์เขียน)` ของ ore-core
-    ตัวเดียวกับในเมล — ไม่มีอะไรน่าสงสัยเปิดทันทีด้วย `CalendarHost::open_link` (mailto → composer ของ Ore), ไม่งั้น
+    ตัวเดียวกับในเมล — ไม่มีอะไรน่าสงสัยเปิดทันทีด้วย `CalendarHost::open_link` (mailto → composer ของ Ore, tel → แอปโทร), ไม่งั้น
     `CalendarHalf::link_check` ถือไว้และ `overlays` วาง `LinkCheckDialog` (`calendar-link-check-dialog`, `-open`, `-cancel`)
     ระหว่างนั้น `is_asking`; ไปเมล (`dismiss`) ปิดทั้งรายละเอียดและคำถาม
   - **เข้ามาในจอ** — ตัวรายละเอียดมี key ตาม event (`calendar-details-body-{event_key}`) จึง mount ใหม่ทุกครั้งที่เปิดกับ event

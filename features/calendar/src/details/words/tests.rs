@@ -31,6 +31,12 @@ fn a_call_is_joined_by_its_service_name_and_shown_as_an_address_bar_shows_it() {
 }
 
 #[test]
+fn a_place_written_as_a_link_reads_as_its_address() {
+    assert_eq!(address("tel:+66 2 123 4567"), "+66 2 123 4567");
+    assert_eq!(address("mailto:desk@ore.example?subject=Planning"), "desk@ore.example");
+}
+
+#[test]
 fn a_phone_way_in_says_its_number_and_pin() {
     let entry = |label: Option<&str>, code: Option<&str>| EntryPoint {
         kind: EntryKind::Phone,
@@ -41,6 +47,9 @@ fn a_phone_way_in_says_its_number_and_pin() {
     assert_eq!(phone(&entry(Some("+66 2 123 4567"), Some("123456"))), "+66 2 123 4567, PIN 123456");
     assert_eq!(phone(&entry(None, None)), "+66-2-123-4567", "the number from its address");
     assert_eq!(phone(&entry(Some(" "), Some(""))), "+66-2-123-4567");
+    assert_eq!(phone_number(&entry(Some("+66 2 123 4567"), Some("123456"))), "+66 2 123 4567");
+    assert_eq!(pin(&entry(None, Some(" 123 456# "))).as_deref(), Some("PIN 123 456#"));
+    assert_eq!(pin(&entry(None, None)), None);
 }
 
 #[test]

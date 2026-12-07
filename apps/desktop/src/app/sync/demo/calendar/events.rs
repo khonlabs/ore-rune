@@ -139,7 +139,8 @@ impl Week {
             uid: Some("review@ore.example".to_owned()),
             title: "Design review: Calendar".to_owned(),
             details: "<p>Agenda</p><ul><li>Week view</li><li>Drag to reschedule</li></ul>\
-                      <p>Notes: <a href=\"https://ore.example/notes\">ore.example/notes</a></p>"
+                      <p>Notes: <a href=\"https://ore.example/notes\">ore.example/notes</a></p>\
+                      <p>Running late? Call the room on 02 123 4567.</p>"
                 .to_owned(),
             location: "Room 4B".to_owned(),
             organizer: Some(self.me.clone()),

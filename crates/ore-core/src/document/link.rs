@@ -2,11 +2,13 @@
 
 use std::ops::Range;
 
+use super::phone;
+
 /// The longest link kept, in bytes: as long as the system will open.
 const MAX_LEN: usize = 8192;
 
-/// A link a message may hold: an `http:`, `https:` or `mailto:` address on one line. Anything else
-/// a page links to (`javascript:`, `file:`, an app's own scheme) is no link at all.
+/// A link a message may hold: an `http:`, `https:`, `mailto:` or `tel:` address on one line.
+/// Anything else a page links to (`javascript:`, `file:`, an app's own scheme) is no link at all.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Href(String);
 
@@ -17,12 +19,15 @@ pub enum Destination {
     Web,
     /// A message to write (`mailto:`).
     Mail,
+    /// A number to call (`tel:`).
+    Phone,
 }
 
 impl Href {
     /// `raw` as a link, as a browser reads an `href`: surrounding whitespace and control
-    /// characters go, tabs and line breaks inside go, spaces inside are escaped and the scheme is
-    /// lowercased. `None` for any other scheme, a web address without a host, a control character
+    /// characters go, tabs and line breaks inside go, spaces inside are escaped (or, grouping a
+    /// phone number's digits, go too) and the scheme is lowercased. `None` for any other scheme, a
+    /// web address without a host, a phone link to no number ([`phone`]), a control character
     /// left inside, or a link too long to open.
     pub fn parse(raw: &str) -> Option<Self> {
         let trimmed = raw.trim_matches(|c: char| c.is_ascii_control() || c == ' ');
@@ -30,25 +35,36 @@ impl Href {
         for c in trimmed.chars() {
             match c {
                 '\t' | '\n' | '\r' => {}
-                ' ' => link.push_str("%20"),
                 c if c.is_control() || is_line_separator(c) => return None,
                 c => link.push(c),
             }
         }
         let colon = link.find(':')?;
         let scheme = link[..colon].to_ascii_lowercase();
-        link.replace_range(..colon, &scheme);
         let destination = match scheme.as_str() {
             "http" | "https" => Destination::Web,
             "mailto" => Destination::Mail,
+            "tel" => Destination::Phone,
             _ => return None,
         };
-        let href = Self(link);
+        let rest = &link[colon + 1..];
+        let rest = match destination {
+            Destination::Phone => rest.replace(' ', ""),
+            Destination::Web | Destination::Mail => rest.replace(' ', "%20"),
+        };
+        let href = Self(format!("{scheme}:{rest}"));
         let complete = match destination {
             Destination::Web => href.host_range().is_some_and(|host| !host.is_empty()),
             Destination::Mail => true,
+            Destination::Phone => phone::is_dialable(&rest),
         };
         (complete && href.0.len() <= MAX_LEN).then_some(href)
+    }
+
+    /// A link that calls `written`, a phone number as text writes it ([`super::phone_numbers`]):
+    /// `tel:` and its digits, after a `+` when international.
+    pub fn phone(written: &str) -> Option<Self> {
+        Self::parse(&format!("tel:{}", phone::dialled(written)))
     }
 
     /// `raw` as the address of a picture to load: a web address, made `https:` when written as
@@ -69,11 +85,18 @@ impl Href {
     }
 
     pub fn destination(&self) -> Destination {
-        if self.0.starts_with("mailto:") { Destination::Mail } else { Destination::Web }
+        if self.0.starts_with("mailto:") {
+            Destination::Mail
+        } else if self.0.starts_with("tel:") {
+            Destination::Phone
+        } else {
+            Destination::Web
+        }
     }
 
     /// The host a web address goes to, as a browser compares it: lowercased, without the
-    /// brackets of an IPv6 address or the dot that can end a name. `None` for a mail link.
+    /// brackets of an IPv6 address or the dot that can end a name. `None` for a mail or phone
+    /// link.
     pub fn host(&self) -> Option<String> {
         let host = &self.0[self.host_range()?];
         let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
@@ -81,7 +104,8 @@ impl Href {
     }
 
     /// Where the host sits in the address as written, the part an address bar sets apart from
-    /// the rest: after any user name and password, before any port. `None` for a mail link.
+    /// the rest: after any user name and password, before any port. `None` for a mail or phone
+    /// link.
     pub fn host_range(&self) -> Option<Range<usize>> {
         let authority = self.authority_range()?;
         let written = &self.0[authority.clone()];
@@ -97,7 +121,8 @@ impl Href {
 
     /// What could mislead about where this link goes, in a fixed order; empty for an ordinary
     /// link. `shown` is how each link to it in the message reads. A mail link only ever starts
-    /// a message the person sees before sending, so it is never a risk.
+    /// a message the person sees before sending, and a phone link a call they see placed, so
+    /// neither is ever a risk.
     pub fn risks<'t>(&self, shown: impl IntoIterator<Item = &'t str>) -> Vec<LinkRisk> {
         let Some(authority) = self.authority_range().map(|range| &self.0[range]) else { return Vec::new() };
         let mut risks = Vec::new();

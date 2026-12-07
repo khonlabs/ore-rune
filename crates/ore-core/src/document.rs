@@ -2,18 +2,21 @@
 //! tables and pictures.
 //!
 //! Mail is written by anyone who can send it, so a document can only say what is safe to show:
-//! a link is a web or mail address ([`Href`]), a picture is a part of the message, bytes written
-//! into it, or a picture on the web that loads only once the person allows it ([`ImageSource`]).
+//! a link is a web, mail or phone address ([`Href`]), a picture is a part of the message, bytes
+//! written into it, or a picture on the web that loads only once the person allows it
+//! ([`ImageSource`]).
 //! Nothing in a document runs, loads by itself or restyles the app: it has no scripts, no
 //! colours, no fonts and no sizes beyond a picture's.
 
 mod link;
+mod phone;
 mod web;
 
 use std::ops::Range;
 use std::sync::Arc;
 
 pub use link::{Destination, Href, LinkCheck, LinkRisk};
+pub use phone::phone_numbers;
 pub use web::web_addresses;
 
 /// A body's blocks, top to bottom, and where its pictures come from.

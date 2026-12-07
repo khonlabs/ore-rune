@@ -117,7 +117,8 @@ fn the_details_say_how_to_join_where_it_is_who_comes_and_when_reminders_come() {
     click(&mut rt, &planning_block());
     for words in [
         "meet.google.com/abc-defg-hij",
-        "+66 2 123 4567, PIN 123456",
+        "+66 2 123 4567",
+        ", PIN 123456",
         "Siam Paragon, Bangkok",
         "3 guests · 1 yes · 1 maybe · 1 awaiting",
         "Ploy",
@@ -183,6 +184,43 @@ fn joining_opens_the_call_and_the_map_shows_the_place() {
     let opened: Vec<&str> = rt.state.opened.iter().map(Href::as_str).collect();
     assert_eq!(opened[0], "https://meet.google.com/abc-defg-hij");
     assert!(opened[1].ends_with("Siam%20Paragon%2C%20Bangkok"), "{opened:?}");
+}
+
+#[test]
+fn the_number_to_dial_in_and_a_place_written_as_a_number_call_them() {
+    let mut host = host(Kind::Week);
+    let planning = Event { location: "tel:+66 2 765 4321".to_owned(), ..planning() };
+    host.store.apply_events(EventPage { calendar: OWN, events: vec![planning], removed: Vec::new(), listing: None });
+    let mut rt = window(host);
+    click(&mut rt, &planning_block());
+    press_link(&mut rt, "+66 2 123 4567");
+    press_link(&mut rt, "+66 2 765 4321");
+    assert_eq!(rt.state.opened.iter().map(Href::as_str).collect::<Vec<_>>(), ["tel:+66-2-123-4567", "tel:+6627654321"]);
+}
+
+#[test]
+fn a_place_written_as_a_mail_address_writes_to_it() {
+    let mut host = host(Kind::Week);
+    let planning = Event { location: "mailto:desk@ore.example?subject=Planning".to_owned(), ..planning() };
+    host.store.apply_events(EventPage { calendar: OWN, events: vec![planning], removed: Vec::new(), listing: None });
+    let mut rt = window(host);
+    click(&mut rt, &planning_block());
+    press_link(&mut rt, "desk@ore.example");
+    assert_eq!(
+        rt.state.opened.iter().map(Href::as_str).collect::<Vec<_>>(),
+        ["mailto:desk@ore.example?subject=Planning"]
+    );
+}
+
+/// Presses the link that reads `words`.
+fn press_link(rt: &mut Runtime<Host>, words: &str) {
+    let link = rt.elements().into_iter().find(|e| e.role == "link" && e.label.as_deref() == Some(words));
+    let [x, y, w, h] = link.unwrap_or_else(|| panic!("a link reading {words}")).rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
 }
 
 #[test]

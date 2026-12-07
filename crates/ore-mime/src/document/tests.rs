@@ -151,13 +151,14 @@ fn keeps_emphasis() {
 }
 
 #[test]
-fn links_go_to_web_and_mail_addresses_only() {
+fn links_go_to_web_mail_and_phone_addresses_only() {
     assert_eq!(
         outline("Visit <a href=\"https://x.example/a?b=1&amp;c=2\">the site</a>."),
         "p: Visit [the site](https://x.example/a?b=1&c=2)."
     );
     assert_eq!(outline("<a href=\"mailto:a@x.com\">Write</a>"), "p: [Write](mailto:a@x.com)");
-    for href in ["javascript:alert(1)", "/relative", "#top", "file:///etc/passwd", "tel:123", ""] {
+    assert_eq!(outline("<a href=\"tel:+66 2 123 4567\">Call</a>"), "p: [Call](tel:+6621234567)");
+    for href in ["javascript:alert(1)", "/relative", "#top", "file:///etc/passwd", "sms:123", "tel:12", ""] {
         assert_eq!(outline(&format!("<a href=\"{href}\">text</a>")), "p: text", "{href}");
     }
     // A link starting inside another ends the first, as in a browser.

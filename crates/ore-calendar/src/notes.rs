@@ -1,17 +1,17 @@
 //! An event's notes as a person reads them. Calendars keep notes as plain text or as a little
 //! HTML: Google Calendar's editor writes line breaks, paragraphs, lists, bold, italics, underline
 //! and links. Whoever wrote the event chose every word, so the notes are read into a [`Text`],
-//! which holds styles and web and mail links and nothing else: any other markup is read for its
-//! words alone.
+//! which holds styles and web, mail and phone links and nothing else: any other markup is read for
+//! its words alone.
 //!
 //! A line break written into notes in HTML still breaks the line, as Google Calendar shows it;
 //! other runs of spaces are one space, as in a browser. Text in angle brackets that is no tag
-//! stays as written, and web addresses written out become links. One pass over the notes, however
-//! they are crafted.
+//! stays as written, and web addresses and phone numbers written out become links. One pass over
+//! the notes, however they are crafted.
 
 use std::ops::Range;
 
-use ore_core::document::{Href, LinkSpan, Style, Styled, Text, web_addresses};
+use ore_core::document::{Href, LinkSpan, Style, Styled, Text, phone_numbers, web_addresses};
 
 mod markup;
 
@@ -57,16 +57,20 @@ fn lay_out(notes: &str) -> Read {
     reader.read
 }
 
-/// Links for the web addresses written out in `words` outside the notes' own `links`.
+/// Links for the web addresses and phone numbers written out in `words` outside the notes' own
+/// `links`, in order. A number inside an address is the address's: the [`Text`] they make keeps the
+/// link that starts first.
 fn written_out(words: &str, links: &[LinkSpan]) -> Vec<LinkSpan> {
+    let addresses = web_addresses(words).filter_map(|range| Some((Href::parse(&words[range.clone()])?, range)));
+    let numbers = phone_numbers(words).filter_map(|range| Some((Href::phone(&words[range.clone()])?, range)));
+    let mut found: Vec<LinkSpan> = addresses.chain(numbers).map(|(href, range)| LinkSpan { href, range }).collect();
+    found.sort_by_key(|link| link.range.start);
     let mut links = links.iter().peekable();
-    web_addresses(words)
-        .filter(|range| {
-            while links.next_if(|link| link.range.end <= range.start).is_some() {}
-            links.peek().is_none_or(|link| link.range.start >= range.end)
-        })
-        .filter_map(|range| Some(LinkSpan { href: Href::parse(&words[range.clone()])?, range }))
-        .collect()
+    found.retain(|found| {
+        while links.next_if(|link| link.range.end <= found.range.start).is_some() {}
+        links.peek().is_none_or(|link| link.range.start >= found.range.end)
+    });
+    found
 }
 
 /// Lays notes in HTML out as their tags and words come.

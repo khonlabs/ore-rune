@@ -480,11 +480,10 @@ fn searched_text(event: &Event) -> String {
         .join("\n")
 }
 
-/// The Google Meet call made for a request asked under `request`: the same one for every ask.
+/// The Google Meet call made for a request asked under `request`: the same one for every ask, with
+/// a number to dial in on from the range kept for fiction, and its PIN.
 fn meet(request: &str) -> Conference {
-    let mut hasher = DefaultHasher::new();
-    request.hash(&mut hasher);
-    let mut bits = hasher.finish();
+    let mut bits = hashed(request);
     let mut letters = |count: usize| -> String {
         (0..count)
             .map(|_| {
@@ -495,21 +494,38 @@ fn meet(request: &str) -> Conference {
             .collect()
     };
     let code = format!("{}-{}-{}", letters(3), letters(4), letters(3));
+    let line = 100 + hashed((request, "line")) % 100;
+    let pin = hashed((request, "pin")) % 1_000_000_000;
     Conference {
         solution_name: Some("Google Meet".to_owned()),
         solution_type: Some(Conference::GOOGLE_MEET.to_owned()),
         icon: None,
         conference_id: Some(code.clone()),
         status: Some(ConferenceStatus::Made),
-        entry_points: vec![EntryPoint {
-            kind: EntryKind::Video,
-            uri: format!("https://meet.google.com/{code}"),
-            label: Some(format!("meet.google.com/{code}")),
-            code: None,
-        }],
+        entry_points: vec![
+            EntryPoint {
+                kind: EntryKind::Video,
+                uri: format!("https://meet.google.com/{code}"),
+                label: Some(format!("meet.google.com/{code}")),
+                code: None,
+            },
+            EntryPoint {
+                kind: EntryKind::Phone,
+                uri: format!("tel:+1-213-555-0{line}"),
+                label: Some(format!("+1 213-555-0{line}")),
+                code: Some(format!("{:03} {:03} {:03}#", pin / 1_000_000, pin / 1000 % 1000, pin % 1000)),
+            },
+        ],
         notes: None,
         request_id: Some(request.to_owned()),
     }
+}
+
+/// The same number for the same `value`, every time.
+fn hashed(value: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn lock(service: &Mutex<Service>) -> MutexGuard<'_, Service> {

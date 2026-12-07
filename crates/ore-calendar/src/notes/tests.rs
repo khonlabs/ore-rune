@@ -98,7 +98,27 @@ fn links_go_where_their_tags_say_and_addresses_written_out_link_too() {
 }
 
 #[test]
-fn only_web_and_mail_links_are_kept() {
+fn phone_numbers_written_out_call_them() {
+    let text = read("Dial in: +66 2 123 4567 (PIN 520 437 117#)<br>Front desk โทร 02-123-4567");
+    assert_eq!(linked(&text), [("+66 2 123 4567", "tel:+6621234567"), ("02-123-4567", "tel:021234567")]);
+    let text = read("<a href=\"tel:+1-800-555-0199\">Call us</a> at 1-800-555-0199");
+    assert_eq!(linked(&text), [("Call us", "tel:+1-800-555-0199"), ("1-800-555-0199", "tel:18005550199")]);
+}
+
+#[test]
+fn a_number_inside_an_address_or_a_link_is_theirs() {
+    let text = read("https://x.example/call/0812345678 or <a href=\"https://y.example\">081-234-5678</a>");
+    assert_eq!(
+        linked(&text),
+        [
+            ("https://x.example/call/0812345678", "https://x.example/call/0812345678"),
+            ("081-234-5678", "https://y.example"),
+        ]
+    );
+}
+
+#[test]
+fn only_web_mail_and_phone_links_are_kept() {
     let text = read("<a href=\"javascript:alert(1)\">run</a> <a href=\"file:///etc\">file</a> <a>bare</a>");
     assert_eq!(text.content(), "run file bare");
     assert!(text.links().is_empty());

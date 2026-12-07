@@ -44,6 +44,8 @@ rune-kit.workspace = true
 rune-notify.workspace = true
 # Draft ids no other device has.
 getrandom.workspace = true
+# Phone links, to the app that makes calls.
+open.workspace = true
 # The times the demo server's sample mail came.
 jiff.workspace = true
 # Where the window was, as the preferences file keeps it.

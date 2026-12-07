@@ -243,13 +243,20 @@ impl<H: CalendarHost> Details<'_, H> {
             .child(button)
             .child(text(address).font(k.ty.small).color(k.c.text_muted).selectable(true).truncate());
         for entry in conference.phone_entry_points() {
-            section = section.child(self.marked(&icons::PHONE, words::phone(entry)));
+            section = section.child(match Href::parse(&entry.uri) {
+                Some(link) if link.destination() == Destination::Phone => {
+                    let number = words::phone_number(entry).to_owned();
+                    let pin = words::pin(entry).map(|pin| format!(", {pin}"));
+                    self.link_in(&icons::PHONE, number, link, k.ty.small, pin)
+                }
+                _ => self.marked(&icons::PHONE, words::phone(entry)),
+            });
         }
         Some(section)
     }
 
-    /// Where it is: a link to a web address, else the place in words and a button that shows it on
-    /// a map.
+    /// Where it is: a link to a web page, a mail address or a phone number, else the place in words
+    /// and a button that shows it on a map.
     fn location(&self) -> Option<El> {
         let k = &self.scheme.kit;
         let location = self.occurrence.event.location.trim();
@@ -257,9 +264,13 @@ impl<H: CalendarHost> Details<'_, H> {
             return None;
         }
         let key = format!("{KEY}-location");
-        if let Some(link) = Href::parse(location).filter(|link| link.destination() == Destination::Web) {
-            let shown = link.host().unwrap_or_else(|| location.to_owned());
-            return Some(self.link(&icons::LINK, shown, link).key(key));
+        if let Some(link) = Href::parse(location) {
+            let (mark, shown) = match link.destination() {
+                Destination::Web => (&icons::LINK, link.host().unwrap_or_else(|| location.to_owned())),
+                Destination::Mail => (&icons::MAIL, words::address(location)),
+                Destination::Phone => (&icons::PHONE, words::address(location)),
+            };
+            return Some(self.link(mark, shown, link).key(key));
         }
         let mut line = row()
             .key(key)
@@ -495,21 +506,35 @@ impl<H: CalendarHost> Details<'_, H> {
 
     /// A link reading `shown` to `link`, a `mark` before it.
     fn link(&self, mark: &'static Icon, shown: String, link: Href) -> El {
+        self.link_in(mark, shown, link, self.scheme.kit.ty.ui, None)
+    }
+
+    /// [`Self::link`] in `style`, with quiet words `after` it that aren't part of it: the PIN after
+    /// a number to dial in on.
+    fn link_in(
+        &self,
+        mark: &'static Icon,
+        shown: String,
+        link: Href,
+        style: rune::TextStyle,
+        after: Option<String>,
+    ) -> El {
         let k = &self.scheme.kit;
         let pressed = (link.clone(), shown.clone());
         let words = TextLink::new(shown)
-            .font(k.ty.ui)
+            .font(style)
             .href(link.as_str())
             .help(link.as_str())
             .truncate()
             .on_press_tx(move |host: &mut H, tx: &mut Tx| press(host, &pressed.0, [pressed.1.as_str()], tx))
             .build(k);
-        row()
-            .w_full()
-            .gap(space::SM)
-            .center_y()
-            .child(icon(mark, MARK).color(k.c.text_muted))
-            .child(row().grow(1.0).min_w(0.0).child(words))
+        row().w_full().gap(space::SM).center_y().child(icon(mark, MARK).color(k.c.text_muted)).child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(words)
+                .children(after.map(|after| text(after).font(style).color(k.c.text_muted).selectable(true).nowrap())),
+        )
     }
 }
 
