@@ -94,7 +94,8 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] ขนาดตัวอักษรของเนื้อหาเมล: View › Bigger Text / Smaller Text / Actual Size (⌘+ หรือ ⌘=, ⌘-, ⌘0) ทีละขั้น
   80–200 % จำไว้ข้าม launch; โตเฉพาะตัวอักษร รูปและระยะระหว่างย่อหน้าคงเดิม จดหมายข่าวที่จัดเป็นคอลัมน์จึงยังพอดี
 - [x] จำนวนเมลที่ยังไม่อ่านบนไอคอนใน Dock (Mac) / taskbar (Windows)
-- [x] `mailto:` เปิดใน Ore; Settings › General › Default mail app (Mac): บอก app ที่เปิดลิงก์อีเมลจาก Launch Services
+- [x] `mailto:` เปิดใน Ore — ปิด Settings ก่อน composer เปิด (0.0.10), เขียนจาก account ของ mailbox ที่แสดงอยู่เหมือน New
+  Message, และตอนเปิดเมลไม่ได้บอกว่าเปิดลิงก์ไม่ได้แทนการทิ้งเงียบ ๆ; Settings › General › Default mail app (Mac): บอก app ที่เปิดลิงก์อีเมลจาก Launch Services
   (อ่านใหม่ทุกครั้งที่เห็นและเมื่อกลับมาหน้าสุด) + Make Ore Default — Windows/Linux ตั้งในระบบ จนกว่าจะมี installer
   ที่ลงทะเบียน Ore (Rune ถามไม่ได้ว่า app ไหนเปิดลิงก์); notifications เมลใหม่ + actions → M6
 

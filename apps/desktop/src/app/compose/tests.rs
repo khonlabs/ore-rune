@@ -163,6 +163,41 @@ fn a_mailto_link_in_a_message_opens_a_composer_filled_in_as_it_asks() {
     assert!(told(&rt).is_empty(), "nothing went to the system: {:?}", told(&rt));
 }
 
+/// The address composer `id` writes from, as its From menu names it.
+fn from(rt: &Runtime<App>, id: u32) -> String {
+    let tree = rt.accessibility_tree();
+    let key = format!("composer-{id}-from-trigger");
+    let (_, node) = tree.nodes.iter().find(|(_, node)| node.author_id() == Some(key.as_str())).expect("a From menu");
+    node.value().expect("the address chosen").to_owned()
+}
+
+#[test]
+fn a_new_message_goes_from_the_account_of_the_mailbox_shown_or_the_first() {
+    let (mut rt, woken) = window(demo());
+    rt.update(|app, _| app.open_scope(Scope::Mailbox(fixture::WORK_INBOX)));
+    click(&mut rt, &woken, "new-message");
+    assert_eq!(from(&rt, 1), "Nok Chaiyo <nok@ore.example>", "Work's own Inbox shows");
+
+    rt.update(|app, _| app.open_scope(Scope::AllInboxes));
+    click(&mut rt, &woken, "new-message");
+    assert_eq!(from(&rt, 2), "Nok Chaiyo <nok@example.com>", "every account's mail shows");
+}
+
+#[test]
+fn a_mailto_link_from_the_system_closes_settings_and_goes_from_the_account_of_the_mailbox_shown() {
+    let (mut rt, woken) = window(demo());
+    rt.update(|app, _| {
+        app.open_scope(Scope::Mailbox(fixture::WORK_INBOX));
+        app.settings.open();
+    });
+    rt.update(|app, tx| app.open_url("mailto:ploy@ore.example?subject=Lunch%20plans", tx));
+    settle(&mut rt, &woken);
+
+    assert!(!rt.state.settings.is_open(), "the composer doesn't sit behind Settings");
+    assert!(rt.find("composer-1-page").is_some() && shows(&rt, "Lunch plans"));
+    assert_eq!(from(&rt, 1), "Nok Chaiyo <nok@ore.example>");
+}
+
 /// The account whose server has the message answered, beside the demo's own.
 const SYNCED: AccountId = AccountId(3);
 

@@ -431,6 +431,13 @@ impl App {
         }
     }
 
+    /// Closes Settings, and what its Calendar page has open: Settings covers the window, and what
+    /// comes forward (a composer, a notification's message, an alert's event) mustn't sit behind it.
+    pub(crate) fn close_settings(&mut self) {
+        self.settings.close();
+        self.calendar.half.close_settings();
+    }
+
     /// The logo the face of the person writing from `email` shows, where the person shows logos
     /// and one has come.
     pub(crate) fn logo(&self, email: &str) -> Option<&Image> {
@@ -576,7 +583,8 @@ impl App {
             MailEffect::Open(path) => self.disk.open(Source::File(path)),
             // Named for the moment the person confirmed.
             MailEffect::StartOver(path) => self.disk.start_over(path, format::file_stamp(format::now())),
-            MailEffect::Write(messages) => messages.into_iter().for_each(|prefill| self.write(prefill)),
+            MailEffect::Write(messages) => self.write_links(messages),
+            MailEffect::Unwritten => self.links_unwritten(),
         }
     }
 

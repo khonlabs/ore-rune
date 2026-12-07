@@ -284,8 +284,7 @@ impl App {
     /// Shows the mail, for what a notification opens not to sit behind Settings, which covers the
     /// window, or behind the calendar.
     fn show_mail(&mut self) {
-        self.settings.close();
-        self.calendar.half.close_settings();
+        self.close_settings();
         self.show_half(Half::Mail);
     }
 

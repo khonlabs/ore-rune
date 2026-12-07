@@ -68,7 +68,7 @@ ore-rune/
 │           ├── app/files   ไฟล์แนบที่เปิดและบันทึก: `Transfers` (state machine ต่อการเปิด/บันทึก), เขียนทั้งก้อน,
 │           │               ย้ายไปที่ผู้ใช้เลือกบน thread ของมันเอง, ติด mark ของระบบ (quarantine)
 │           ├── app/mail    state machine ของ `Mail` (Opening → Open | Unopened → ConfirmingStartOver …);
-│           │               `Opening` ถือ `mailto:` ที่มาก่อนเมลเปิด
+│           │               `Opening` ถือ `mailto:` ที่มาก่อนเมลเปิด; เปิดเมลไม่ได้ → `Unwritten` บอกผู้ใช้
 │           ├── app/bodies  Document + รูปของเมลที่ reader แสดง (ขอ body จาก disk แล้วจาก server, decode รูป,
 │           │               fetch รูปจากเว็บ)
 │           ├── app/avatars logo ใน face ของผู้ส่ง: `Logos` ของ ore-core, ถามเว็บบน worker (sources: `WebLogos` /
@@ -1379,7 +1379,11 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - ลิงก์ในเมล: `open_link` ส่ง `Destination::Mail` มาที่นี่แทนการเปิดด้วย app อื่น
   - ระบบเปิดลิงก์ด้วย Ore: `AppSpec::on_open_url` → `App::open_url` (บน macOS ลิงก์ที่ launch Ore มาก่อน frame แรก)
   - `MailEvent::Write(prefill)`: เมลยังโหลดไม่เสร็จ (`Mail::Opening(waiting)`) ลิงก์รอในนั้นตามลำดับ แล้ว `Loaded` → `MailEffect::Write`
-    เปิดทีละอัน; เปิดเมลไม่ได้ ลิงก์ที่รอก็ไม่มีที่ให้เขียน; ไม่มี account ให้ส่งจาก → notice บอก
+    → `App::write_links` เปิดทีละอัน; เปิดเมลไม่ได้ (`Failed`/`Unopened` ทั้งที่รออยู่และที่มาทีหลัง) → `MailEffect::Unwritten`
+    → notice "Ore can’t open its mail right now…" แทนการทิ้งเงียบ ๆ; ไม่มี account ให้ส่งจาก → "Add an account first…"
+  - ทั้งสองทางปิด Settings ก่อน (`App::close_settings`, ตัวเดียวกับที่ notification และ alert ใช้): Settings คลุมทั้งหน้าต่าง
+    composer หรือ notice จะจมอยู่ข้างหลัง
+  - เขียนจาก account ของ mailbox ที่หน้าต่างแสดง (`Scope::Mailbox`) ไม่งั้น account แรก — New Message (⌘N, ปุ่ม) ก็เหมือนกัน
 
 ## ส่งเมล (`ore_core::outbox`, `store/outbox.rs`, `app/outbox`, `features/outbox`)
 

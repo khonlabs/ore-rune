@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::selection::Event;
-use ore_core::{Draft, DraftId, MessageId, OutgoingAttachment, Platform, Prefill, file_risk};
+use ore_core::{AccountId, Draft, DraftId, MessageId, OutgoingAttachment, Platform, Prefill, Scope, file_risk};
 use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request};
 use ore_feature_message_list as message_list;
 use ore_mime::mailto;
@@ -101,9 +101,17 @@ impl App {
         !self.store.accounts().is_empty()
     }
 
-    /// Opens a composer for a new message, from the first account. False when there is none.
+    /// Opens a composer for a new message, from the account of the mailbox the window shows, or
+    /// the first. False when there is none.
     pub(crate) fn new_message(&mut self) -> bool {
-        composer::open(self, Request::New(Box::default()))
+        let prefill = Prefill { account: self.shown_account(), ..Prefill::default() };
+        composer::open(self, Request::New(Box::new(prefill)))
+    }
+
+    /// The account of the mailbox the window shows; `None` while it shows several accounts' mail.
+    fn shown_account(&self) -> Option<AccountId> {
+        let Scope::Mailbox(mailbox) = self.scope else { return None };
+        self.store.mailbox(mailbox).map(|mailbox| mailbox.account)
     }
 
     /// Writes the message `link` asks for, a `mailto:` link from a message or from the system:
@@ -117,6 +125,26 @@ impl App {
     /// The system opened `link` with Ore: a `mailto:` link, the only kind Ore takes.
     pub(crate) fn open_url(&mut self, link: &str, _: &mut Tx) {
         self.write_to(link);
+    }
+
+    /// Opens a composer for each message `mailto:` links asked for, in order, from the account of
+    /// the mailbox the window shows, or the first. Settings closes first, not to cover them.
+    pub(crate) fn write_links(&mut self, messages: Vec<Prefill>) {
+        self.close_settings();
+        let account = self.shown_account();
+        for prefill in messages {
+            if !composer::open(self, Request::New(Box::new(Prefill { account, ..prefill }))) {
+                self.tell("Add an account first, then open the email link again.".to_owned());
+                return;
+            }
+        }
+    }
+
+    /// Says that the messages `mailto:` links asked for can't be written: the mail can't be
+    /// opened. Settings closes first, not to cover what it says.
+    pub(crate) fn links_unwritten(&mut self) {
+        self.close_settings();
+        self.tell("Ore can’t open its mail right now, so the email link couldn’t be opened.".to_owned());
     }
 
     /// Opens a composer for a new message filled in as `prefill` asks.

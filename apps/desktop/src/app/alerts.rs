@@ -205,8 +205,7 @@ impl App {
     /// Brings Ore forward on the calendar, occurrence `id` shown with its details open; on the
     /// calendar as it is once the event is gone.
     fn show_event(&mut self, id: EventId) {
-        self.settings.close();
-        self.calendar.half.close_settings();
+        self.close_settings();
         self.show_half(Half::Calendar);
         if let Some(occurrence) = self.calendars.occurrence(&id) {
             let (day, _) = days_of(&occurrence.time, self.calendar.half.zone());

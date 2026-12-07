@@ -411,7 +411,22 @@ fn a_mailto_link_with_no_account_to_write_from_says_so() {
     let (mut rt, woken) = window(app);
     settle(&mut rt, &woken);
     assert!(rt.find("composer-1-page").is_none());
-    assert!(shows(&rt, "Ore can’t write the message: there’s no account to send it from."));
+    assert!(shows(&rt, "Add an account first, then open the email link again."));
+}
+
+#[test]
+fn a_mailto_link_while_the_mail_cant_be_opened_says_so() {
+    let (mut rt, woken) = window(App::demo(Arc::new(FakeWeb::default()), None));
+    rt.update(|app, _| {
+        app.mail =
+            Mail::Unopened(Unopened { path: PathBuf::from("/home/me/Ore/Mail.sqlite"), why: "Damaged.".to_owned() });
+        app.settings.open();
+    });
+    rt.update(|app, tx| app.open_url("mailto:ploy@example.com", tx));
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-1-page").is_none());
+    assert!(!rt.state.settings.is_open(), "what it says doesn't sit behind Settings");
+    assert!(shows(&rt, "Ore can’t open its mail right now, so the email link couldn’t be opened."));
 }
 
 #[test]

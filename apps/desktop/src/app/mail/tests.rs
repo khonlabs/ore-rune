@@ -80,12 +80,22 @@ fn a_message_asked_for_with_the_mail_open_is_written_at_once() {
 }
 
 #[test]
-fn a_message_asked_for_with_no_mail_to_write_from_is_dropped() {
-    let failed = Mail::Failed("No folder.".to_owned());
-    assert_eq!(after(failed.clone(), MailEvent::Write(to("ploy@ore.example"))), (failed, MailEffect::None));
-    let damaged = Mail::Unopened(unopened());
-    assert_eq!(after(damaged.clone(), MailEvent::Write(to("ploy@ore.example"))), (damaged, MailEffect::None));
-    // The mail file couldn't be opened after all: what waited for it goes with it.
+fn a_message_asked_for_with_no_mail_to_write_from_is_dropped_and_the_person_told() {
+    for mail in
+        [Mail::Failed("No folder.".to_owned()), Mail::Unopened(unopened()), Mail::ConfirmingStartOver(unopened())]
+    {
+        assert_eq!(after(mail.clone(), MailEvent::Write(to("ploy@ore.example"))), (mail, MailEffect::Unwritten));
+    }
+    // The mail couldn't be opened after all: what waited for it goes with it.
     let waiting = Mail::Opening(vec![to("ploy@ore.example")]);
-    assert_eq!(after(waiting, MailEvent::Unopened(unopened())), (Mail::Unopened(unopened()), MailEffect::None));
+    assert_eq!(
+        after(waiting.clone(), MailEvent::Unopened(unopened())),
+        (Mail::Unopened(unopened()), MailEffect::Unwritten)
+    );
+    assert_eq!(
+        after(waiting, MailEvent::Failed("No folder.".to_owned())),
+        (Mail::Failed("No folder.".to_owned()), MailEffect::Unwritten)
+    );
+    // With nothing waiting there is nothing to say.
+    assert_eq!(after(opening(), MailEvent::Unopened(unopened())), (Mail::Unopened(unopened()), MailEffect::None));
 }
