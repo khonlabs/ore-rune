@@ -82,7 +82,8 @@ ore-rune/
 │           │               AccountsHost for App
 │           ├── shell/      view.rs (SplitView: sidebar + Outbox + ปุ่ม Add Account และ Settings | list | reader, dock ของ
 │           │               composer; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings; wash
-│           │               ตามขอบบนของผิวที่ toolbar กับ content อยู่)
+│           │               ตามขอบบนของผิวที่ toolbar กับ content อยู่; ปุ่มซ่อน/แสดง sidebar อยู่ถัดไฟจราจรที่เดิม
+│           │               ทั้งตอน sidebar เปิดและปิด switch Mail | Calendar นำหน้า toolbar)
 │           │               · keys.rs (ตารางคีย์ของหน้าต่าง `WINDOW`/`VIEW`/`LIST` แล้วส่งต่อ reader; รวมทุกตารางให้ Settings)
 │           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · menus.rs (menu bar ของ Mac จากตารางคีย์เดียวกัน)
 │           │               · notices.rs (แถบ notice ใต้ content)

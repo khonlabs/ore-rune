@@ -69,13 +69,10 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .frame_inset(space::FRAME_INSET)
         .toolbar_in_panel()
         .sidebar_padding(space::MD, space::SM)
+        // Past the traffic lights whether the sidebar is open or closed, so it stays under the
+        // pointer to undo what it just did.
         .sidebar_toggle(
-            SidebarToggle::new()
-                .size(ControlSize::Large)
-                .past_lights(space::MD)
-                .edge(space::MD)
-                .gap(space::XS)
-                .in_header(),
+            SidebarToggle::new().size(ControlSize::Large).past_lights(space::MD).edge(space::MD).gap(space::XS),
         )
         .pane_motion(PaneMotion::new().spring(Spring::new(0.3, 0.0)).fade_tail(0.15))
         .sidebar_peek(

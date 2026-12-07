@@ -56,6 +56,11 @@ pub(crate) const SCENES: &[Scene] = &[
         s.arrangement = Arrangement::restore(&order, [fixture::WORK]);
         s.open_scope(Scope::Flagged);
     }),
+    // Reading with the sidebar hidden: its toggle where it was, the toolbar's controls past it.
+    ("sidebar-hidden", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.sidebar.toggle();
+    }),
     // Settings, open on General.
     ("settings", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);

@@ -2,7 +2,7 @@ use rune::{Pick, Runtime};
 
 use crate::App;
 use crate::app::Half;
-use crate::testing::{demo, settle, tap_tab, window};
+use crate::testing::{click, demo, settle, tap_tab, window};
 
 fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
     rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0
@@ -36,4 +36,24 @@ fn what_lies_over_the_wash_still_takes_presses() {
 
     tap_tab(&mut rt, "Calendar");
     assert_eq!(rt.state.half, Half::Calendar);
+}
+
+#[test]
+fn the_sidebars_toggle_stays_past_the_traffic_lights_whether_the_sidebar_is_open_or_closed() {
+    let (mut rt, woken) = window(demo());
+    settle(&mut rt, &woken);
+    let open = rect(&rt, "sidebar-toggle");
+
+    click(&mut rt, &woken, "sidebar-toggle");
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.sidebar.is_open());
+    // Under the pointer still, to open the sidebar again where it closed it.
+    assert_eq!(rect(&rt, "sidebar-toggle"), open);
+
+    click(&mut rt, &woken, "sidebar-toggle");
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.sidebar.is_open());
+    assert_eq!(rect(&rt, "sidebar-toggle"), open);
 }

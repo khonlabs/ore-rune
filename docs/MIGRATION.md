@@ -515,6 +515,14 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   rune-kit `Sidebar` ซึ่งจางขอบบนและล่าง 16 pt เฉพาะเมื่อมีแถวซ่อนอยู่ตรงนั้น (`scroll_edge_fade`) อยู่แล้ว; ไม่มีเส้นใต้ switch;
   ต่างจากเดิม: แถวไม่ลอดใต้ปุ่ม Add Account / Settings แล้วเบลอ แต่จางลงก่อนถึงแถบล่าง (แถบไม่ทับแถว จึงไม่มีอะไรให้เบลอหลังไอคอน)
   และ switch อยู่บน toolbar ของแผ่นหลัก ไม่ได้อยู่เหนือ sidebar — ขอบบนของ list ใน sidebar จางแบบเดียวกัน
+- [x] switch Mail | Calendar ที่เดิมไม่ว่า sidebar เปิดหรือปิด ("Mail and Calendar switch with envelope and calendar icons in
+  the title bar, in the same place whether the sidebar is open or closed") — ไอคอนซองจดหมายกับปฏิทินมีอยู่แล้ว และปุ่มซ่อน/แสดง
+  sidebar อยู่ถัดไฟจราจรที่เดิมทั้งสองแบบ ปุ่มจึงอยู่ใต้ pointer ให้กดกลับได้ทันที (เดิมปุ่มไปอยู่ท้ายหัวของ sidebar ตอนเปิด);
+  ต่างจากเดิม: switch ยังนำหน้า toolbar ของแผ่นหลัก — ถัดปุ่มเมื่อ sidebar ปิด, ขอบซ้ายของแผ่นเมื่อเปิด — เพราะ rune-kit ไม่มีที่
+  ให้วางของถัดปุ่มบนแถบหัวของ sidebar และไม่บอก app ว่า sidebar ที่ peek อยู่ลอยเหนือ content หรือไม่ (`Peek` ไม่ public):
+  switch ที่ปักไว้เองจะถูก sidebar ที่ลอยบังและกดไม่ได้ หรือถ้า `raise` ไว้ตลอดก็จะลอยเหนือ dialog — รอ rune-kit มีที่ข้างปุ่ม
+- [x] ปฏิทินเปิดที่ view ที่เลือกล่าสุดหลังเปิด Ore ใหม่ ("Calendar opens in the view last chosen … after a relaunch") — เก็บใน
+  preferences (`calendar.view`); Ore นี้มีหน้าต่างเดียว
 - [ ] accent ที่เลือกใน System Settings แทน vermilion ("An accent you chose in System Settings still replaces vermilion") —
   ยังทำไม่ได้: Rune รายงานแค่ `controlAccentColor` ซึ่งเป็นสีน้ำเงินของระบบเมื่อผู้ใช้ไม่ได้เลือก (Multicolor) Ore จึงแยกไม่ออกว่า
   ผู้ใช้เลือกน้ำเงินเองหรือไม่ได้เลือก; ต้องให้ Rune บอกว่ามี accent ที่ผู้ใช้เลือกหรือไม่ (ค่าเดียวกับที่ AppKit ใช้ตัดสิน
