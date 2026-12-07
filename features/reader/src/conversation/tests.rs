@@ -163,6 +163,36 @@ fn each_message_opens_at_the_top_of_its_page() {
 }
 
 #[test]
+fn the_wheel_over_a_message_scrolls_the_whole_conversation() {
+    let (mut rt, open, _) = design();
+    let wide = "A line set as written, far too long for the pane to hold across. ".repeat(6);
+    let blocks = std::iter::once(Block::Preformatted(Text::plain(wide.clone())))
+        .chain((0..60).map(|i| Block::Paragraph(Text::plain(format!("Paragraph {i} of a long message.")))))
+        .collect();
+    rt.update(|host, _| {
+        host.bodies.insert(open, Some(Document::new(blocks, Vec::new())));
+    });
+    settle(&mut rt);
+    let line = |rt: &Runtime<Host>| {
+        let shown = rt.elements().into_iter().find(|element| element.text.as_deref() == Some(wide.as_str()));
+        shown.expect("the long line is shown").rect
+    };
+    let ([page_x, _, page_w, _], _) = rt.presented(&page_key(open)).unwrap();
+    let [line_x, line_y, line_w, line_h] = line(&rt);
+    assert!(line_w > page_w, "the line is wider than the pane, so it scrolls on its own");
+    let over_the_line = (page_x + page_w / 2.0, line_y + line_h / 2.0);
+
+    rt.wheel_xy(over_the_line.0, over_the_line.1, -300.0, 0.0);
+    settle(&mut rt);
+    assert!(line(&rt)[0] < line_x - 100.0, "sideways, the long line moves along");
+    assert_eq!(line(&rt)[1], line_y, "and the conversation stays put");
+
+    rt.wheel(over_the_line.0, over_the_line.1, -300.0);
+    settle(&mut rt);
+    assert!(line(&rt)[1] < line_y - 100.0, "up and down, the whole conversation scrolls");
+}
+
+#[test]
 fn a_message_gone_from_the_store_while_open_says_so() {
     let (mut rt, open, _) = design();
     rt.update(|host, _| {

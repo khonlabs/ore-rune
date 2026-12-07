@@ -473,3 +473,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] วันที่ใน list บอกวันในสัปดาห์แบบสั้น ("dates in the list show a short weekday") — วันนี้เป็นเวลา, เมื่อวานเป็น
   "Yesterday", 2–6 วันก่อนเป็นวันในสัปดาห์ นับเป็นวันบนปฏิทิน และเลื่อนตามเมื่อวันเปลี่ยน (เที่ยงคืน, ตั้งนาฬิกา, ย้าย zone)
   เหมือนเดิม; ต่างจากเดิม: ก่อนนั้นยังเป็น "3 Dec" / "3 Dec 2025" แบบที่ reader และส่วนอื่นของ Ore ใช้ แทนวันที่แบบตัวเลข
+- [x] ล้อเมาส์เหนือเมลเลื่อนทั้ง conversation ("the mouse wheel scrolls the whole thread while the pointer is over a
+  message") — ใน Rune เป็นอยู่แล้ว: conversation เป็นหน้าเลื่อนแนวตั้งหน้าเดียว และบรรทัด preformatted ที่ยาวเกินหน้า
+  (`scroll_x`) รับแค่การเลื่อนแนวนอน การเลื่อนขึ้นลงจึงถึงหน้าเสมอ; มี test ยึดไว้
+  (`the_wheel_over_a_message_scrolls_the_whole_conversation`)
