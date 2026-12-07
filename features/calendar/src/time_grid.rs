@@ -128,9 +128,11 @@ fn work_place(place: &WorkPlace, scheme: &Scheme) -> El {
         WorkPlace::Office { label } => (&icons::OFFICE, named(label, "Office")),
         WorkPlace::Elsewhere { label } => (&icons::PLACE, named(label, "Elsewhere")),
     };
+    // As wide as its day, the name cut short in a narrow one rather than running into the next.
     row()
+        .w_full()
         .min_w(0.0)
-        .shrink()
+        .justify_center()
         .gap(space::XS)
         .center_y()
         .px(space::XS)

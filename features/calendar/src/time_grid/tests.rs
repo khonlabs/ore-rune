@@ -26,6 +26,17 @@ fn the_week_heads_a_column_for_each_day_and_says_where_the_person_works() {
 }
 
 #[test]
+fn where_the_person_works_is_cut_short_in_a_narrow_day_and_stays_in_it() {
+    let mut rt = window(host(Kind::Week));
+    rt.set_viewport((640.0, 800.0), 1.0);
+    settle(&mut rt);
+    let [x, _, w, _] = element(&rt, "day-2026-12-07").rect;
+    let office = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Bangkok HQ")).expect("Monday's office");
+    let [left, _, width, _] = office.rect;
+    assert!(left >= x && left + width <= x + w + 0.5, "{:?} within Monday's {:?}", office.rect, [x, w]);
+}
+
+#[test]
 fn timed_events_sit_in_the_hours_and_all_day_ones_in_the_lane_above() {
     let rt = window(host(Kind::Week));
     let standup = element(&rt, &when::event_key_on(&event(OWN, "Standup"), date(2026, 12, 8)));
