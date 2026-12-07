@@ -26,7 +26,7 @@ use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, DateFieldState, Dialog, IconButton, IconButtonVariant, TimeFieldState};
 
-use crate::{CalendarHost, actions, asking, header, values};
+use crate::{CalendarHost, actions, asking, header, keys, values};
 pub(crate) use guests::type_guests;
 use suggestions::Suggesting;
 
@@ -539,7 +539,7 @@ fn footer<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Scheme) -> El {
         .key(format!("{KEY}-cancel"));
     let save_button = Button::new(if draft.is_new() { "Add" } else { "Save" })
         .variant(ButtonVariant::Submit)
-        .shortcut("⌘S")
+        .shortcut(keys::SAVE.hint(false).unwrap_or_default())
         .disabled(!draft.can_save())
         .on_press(|host: &mut H| {
             save(host);

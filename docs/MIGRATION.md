@@ -544,6 +544,10 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - เลือกจากความกว้างที่ layout ครั้งก่อนวัดได้ (ชื่อ, ที่ว่างของ toolbar, view) ด้วยกฎ pure (`Views::fitting`) แทนให้ layout
     ลองทุกแบบ — Rune ไม่มี `ViewThatFits`; ผลจึงตามขนาดหน้าต่างใน frame ถัดไป
   - แก้ไประหว่างทาง: anchor ของ Go to Date… ที่ห่อชื่อหน้าไม่หด ชื่อจึงล้นทับปุ่มด้านขวาเมื่อหน้าต่างแคบ แทนที่จะถูกตัดในที่ของมัน
+- [x] เมนูบอกคีย์แบบที่ระบบเขียน — แก้ไประหว่างทาง: เมนูของแถว (Mark as Unread, Reply, …) เคยแสดงคีย์เป็นข้อความของ
+  accelerator ("shift+u") เพราะ `MenuItem::shortcut` ของ rune-kit แสดงข้อความตามที่ให้ ไม่จัดให้แบบปุ่ม; ตอนนี้ `Keys::hint` ให้
+  แบบที่ระบบเขียน (⇧U บน Mac, Shift+U ที่อื่น) ทั้งเมนูและ tooltip, และปุ่ม Save ของ editor ปฏิทินที่เขียน "⌘S" ไว้เองอ่านจากตาราง
+  คีย์แทน จึงเป็น Ctrl+S นอก Mac
 - [ ] accent ที่เลือกใน System Settings แทน vermilion ("An accent you chose in System Settings still replaces vermilion") —
   ยังทำไม่ได้: Rune รายงานแค่ `controlAccentColor` ซึ่งเป็นสีน้ำเงินของระบบเมื่อผู้ใช้ไม่ได้เลือก (Multicolor) Ore จึงแยกไม่ออกว่า
   ผู้ใช้เลือกน้ำเงินเองหรือไม่ได้เลือก; ต้องให้ Rune บอกว่ามี accent ที่ผู้ใช้เลือกหรือไม่ (ค่าเดียวกับที่ AppKit ใช้ตัดสิน

@@ -111,8 +111,11 @@ impl Nudge {
 /// c or ⌘N: a new event.
 pub const NEW_EVENT: Keys = Keys::single('c').or(&[command('n')]);
 
+/// ⌘S: saves the event in the editor, whose Save button names it.
+pub(crate) const SAVE: Keys = Keys::chords(&[command('s')]);
+
 /// The editor, in the order the File menu offers it.
-const EDITING: [(Command, Keys); 2] = [(Command::NewEvent, NEW_EVENT), (Command::Save, Keys::chords(&[command('s')]))];
+const EDITING: [(Command, Keys); 2] = [(Command::NewEvent, NEW_EVENT), (Command::Save, SAVE)];
 
 /// The views, in the order the header and the View menu offer them.
 const VIEWS: [(Command, Keys); 5] = [

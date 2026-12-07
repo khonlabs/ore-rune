@@ -16,16 +16,25 @@ fn a_capital_is_typed_with_shift_and_anything_else_on_its_own() {
 #[test]
 fn a_tooltip_names_the_single_key_while_they_are_on_and_the_first_chord_otherwise() {
     let reply = Keys::single('r').or(&[REPLY]);
-    assert_eq!(reply.hint(true).as_deref(), Some("r"));
-    assert_eq!(reply.hint(false).as_deref(), Some("mod+r"));
+    assert_eq!(reply.hint(true), Some(single_chord('r').label()));
+    assert_eq!(reply.hint(false), Some(REPLY.label()));
 
     let mark_read = Keys::single('I');
-    assert_eq!(mark_read.hint(true).as_deref(), Some("shift+i"));
+    assert_eq!(mark_read.hint(true), Some(single_chord('I').label()));
     assert_eq!(mark_read.hint(false), None, "nothing else does it");
 
     let trash = Keys::single('#').or(&TRASH);
-    assert_eq!(trash.hint(false).as_deref(), Some("backspace"), "the first chord");
-    assert_eq!(Keys::chords(&TRASH).hint(true).as_deref(), Some("backspace"));
+    assert_eq!(trash.hint(false), Some(TRASH[0].label()), "the first chord");
+    assert_eq!(Keys::chords(&TRASH).hint(true), Some(TRASH[0].label()));
+}
+
+#[test]
+fn a_hint_reads_as_the_platform_writes_keys() {
+    let mac = KeyPlatform::current() == KeyPlatform::Mac;
+    let reads = |keys: Keys, single_keys| keys.hint(single_keys).unwrap_or_default();
+    assert_eq!(reads(Keys::single('U'), true), if mac { "⇧U" } else { "Shift+U" }, "not shift+u");
+    assert_eq!(reads(Keys::chords(&[REPLY]), false), if mac { "⌘R" } else { "Ctrl+R" });
+    assert_eq!(reads(Keys::single('r'), true), "R", "a key on its own reads as its keycap");
 }
 
 #[test]

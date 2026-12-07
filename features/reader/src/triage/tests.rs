@@ -38,7 +38,11 @@ fn single_keys_are_gmails_and_delete_moves_to_trash_too() {
     assert_eq!(single(Command::ToggleFlag), Some('s'));
     assert_eq!(single(Command::MoveTo), Some('v'));
     assert_eq!(keys(Command::DeleteForever), Keys::chords(&[]), "it is asked first");
-    assert_eq!(keys(Command::Trash).hint(false).as_deref(), Some("backspace"), "⌫ works with single keys off");
+    assert_eq!(
+        keys(Command::Trash).chords.first(),
+        Some(&Chord::new(ChordKey::Backspace)),
+        "⌫ works with single keys off"
+    );
 }
 
 #[test]

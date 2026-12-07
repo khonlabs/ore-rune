@@ -37,12 +37,12 @@ impl Keys {
             || self.chords.iter().any(|chord| chord.matches_tx(press.event, tx))
     }
 
-    /// The key a tooltip names: the single key while single-key shortcuts are on, otherwise the
-    /// first chord. Written as `rune_kit` buttons read a shortcut, which they lay out for the
-    /// platform: "shift+i" reads ⇧I on a Mac and Shift+I elsewhere.
+    /// The key a tooltip or a menu item names: the single key while single-key shortcuts are on,
+    /// otherwise the first chord. Written as the platform writes it: ⇧I on a Mac and Shift+I
+    /// elsewhere, as `rune_kit` buttons lay out a shortcut and menu items show one as given.
     pub fn hint(&self, single_keys: bool) -> Option<String> {
         let single = self.single.filter(|_| single_keys).map(single_chord);
-        single.or_else(|| self.chords.first().copied()).map(|chord| chord.to_string())
+        single.or_else(|| self.chords.first().copied()).map(|chord| chord.label())
     }
 
     /// The key a menu item shows beside it and answers to: the first chord. Never the single key,

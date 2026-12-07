@@ -1,5 +1,6 @@
 use ore_core::selection::{self, Event};
 use ore_core::{Action, Document, MailIntent, MessageId, Scope, Selection, fixture};
+use ore_ui::keys::single_chord;
 use rune::{Key, KeyEvent, Mods, Runtime};
 
 use super::*;
@@ -47,6 +48,20 @@ fn the_menu_files_moves_and_marks_as_the_toolbar_does() {
     }
     assert!(rt.find("reader-menu-delete").is_none(), "kept mail isn't deleted for good");
     assert_eq!(rt.state.reader.menu_messages(), [rows[1]], "the list outlines the row");
+}
+
+#[test]
+fn the_menu_names_its_keys_as_the_platform_writes_them() {
+    let (mut rt, rows) = inbox();
+    right_click(&mut rt, rows[1]);
+    let shortcut = |item: &str| {
+        let row = format!("reader-menu-{item}/");
+        let shown = rt.elements().into_iter().find(|e| e.path.contains(&row) && e.key.as_deref() == Some("shortcut"));
+        shown.and_then(|element| element.text).unwrap_or_default()
+    };
+    assert_eq!(shortcut("archive"), "E", "e, as its keycap reads");
+    let marks = [single_chord('I').label(), single_chord('U').label()];
+    assert!(marks.contains(&shortcut("read")), "⇧I or Shift+I, not shift+i: {}", shortcut("read"));
 }
 
 #[test]
