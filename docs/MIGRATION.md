@@ -32,7 +32,7 @@
 - [x] Transfer encodings: quoted-printable, base64 (รวม base64url ของ Gmail, base64 ที่พังครึ่งทาง), นับขนาดหลัง decode โดยไม่ decode; charsets รวม TIS-620/windows-874 และ UTF-8 ที่ไม่มี label หรือ label ผิด (header ที่เป็น TIS-620 ดิบอ่านทีละบรรทัด)
 - [x] MIME tree ที่ยืม body จาก bytes (ไม่ copy ไฟล์แนบ), จำกัด 24 ชั้น / 1,000 part
 - [x] Body layout ใช้ร่วมทุก provider (`Outline`): alternative เลือก version สุดท้ายที่แสดงได้, related (`start`, cid:), mixed แสดงทุกส่วนตามลำดับรวมข้อความหลังรูปหรือไฟล์, invitation เป็นไฟล์เสมอ, cid: แสดงได้เฉพาะรูป
-- [x] Plain text จาก HTML (scanner รอบเดียว, entity ครบ 253 ชื่อ, `> ` ตามชั้น blockquote สำหรับ quote), preview (ข้าม quote, หยุดที่ "On … wrote:"), วันที่ RFC 5322, linkify
+- [x] Plain text จาก HTML (scanner รอบเดียว, entity ครบ 253 ชื่อ, `>` ตามชั้น blockquote สำหรับ quote ที่คำตอบและ forward ของเมลที่มีแต่ HTML ใช้ — `>> ` สองชั้น แบบเดียวกับที่ quote ซ้อน), preview (ข้าม quote, หยุดที่ "On … wrote:"), วันที่ RFC 5322, linkify
 - [x] `ParsedMessage::content()` → `Body` + preview + attachments ที่ชื่อไฟล์ sanitize แล้ว (ไม่มีชื่อ → ตั้งตามชนิด เช่น `invite.ics`); `HeaderSummary::of_message` อ่านแค่ header block
 - [x] Builder: draft (มี Bcc + `X-Ore-Draft-ID`) / transmission, attachments (RFC 2231, `message/*` แบบ 7bit), Bcc สำหรับสำเนาผู้ส่ง, deterministic จาก `Stamp`; ค่าจากเมลขาเข้าลง header ไม่ได้ทั้ง line break และเกิน 998 octets
 - [x] `mailto:` (RFC 6068) → `Prefill`: อ่านแค่ to/cc/bcc/subject/body, field ที่มี control character ถูกทิ้งทั้ง field

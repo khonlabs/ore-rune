@@ -7,7 +7,7 @@ use memchr::{memchr, memmem};
 
 use crate::entities;
 
-/// The most "> " marks [`quoted_text`](super::quoted_text) puts on a line: every line costs at most
+/// The most ">" marks [`quoted_text`](super::quoted_text) puts on a line: every line costs at most
 /// that many, so the text stays linear in the markup however deep it nests.
 pub const MAX_QUOTE_LEVELS: usize = 10;
 
@@ -226,15 +226,16 @@ impl Output {
         }
     }
 
-    /// At the start of a line in a quote, "> " for each level it is in (at most
-    /// [`MAX_QUOTE_LEVELS`]), the last without its space on a blank line.
+    /// At the start of a line in a quote, ">" for each level it is in (at most
+    /// [`MAX_QUOTE_LEVELS`]), then a space unless the line is blank: ">> " two levels deep.
     fn mark_quote(&mut self, blank_line: bool) {
         let levels = self.quote_level.min(MAX_QUOTE_LEVELS);
-        for level in 0..levels {
-            self.bytes.push(b'>');
-            if !blank_line || level + 1 < levels {
-                self.bytes.push(b' ');
-            }
+        if levels == 0 {
+            return;
+        }
+        self.bytes.extend(std::iter::repeat_n(b'>', levels));
+        if !blank_line {
+            self.bytes.push(b' ');
         }
     }
 

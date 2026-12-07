@@ -47,10 +47,11 @@ pub fn plain_text(html: &str) -> String {
     markup::text(html, false)
 }
 
-/// [`plain_text`] with the text in a `<blockquote>` behind "> ", one more for each level it is
-/// nested in, as a text part shows it: Gmail, Apple Mail and Thunderbird put the conversation a
-/// reply quotes in blockquotes. A blank line in a quote keeps its marks, so the quote doesn't break
-/// there. Levels past [`MAX_QUOTE_LEVELS`] add no more marks.
+/// [`plain_text`] with the text in a `<blockquote>` behind a ">" for each level it is nested in,
+/// then a space (">> " two levels deep), as a text part shows it and as a reply nests its quotes:
+/// Gmail, Apple Mail and Thunderbird put the conversation a reply quotes in blockquotes. A blank
+/// line in a quote keeps its marks, so the quote doesn't break there. Levels past
+/// [`MAX_QUOTE_LEVELS`] add no more marks.
 pub fn quoted_text(html: &str) -> String {
     markup::text(html, true)
 }

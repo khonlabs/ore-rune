@@ -118,7 +118,7 @@ fn decodes_entities_once() {
 }
 
 /// A message without a text part, as a reply quotes it: each level of the conversation it quotes
-/// keeps its "> ", as Gmail, Apple Mail and Thunderbird set it in blockquotes.
+/// keeps its ">", as Gmail, Apple Mail and Thunderbird set it in blockquotes.
 #[test]
 fn quoted_text_marks_each_blockquote_level() {
     let gmail = concat!(
@@ -130,7 +130,7 @@ fn quoted_text_marks_each_blockquote_level() {
     assert_eq!(
         quoted_text(gmail),
         "Sounds good.\n\nPat\n\nOn Tue, 17 Nov 2026 at 10:00, Alex <alex@x.com> wrote:\n> Friday at 3?\n>\n\
-         > On Mon, 16 Nov 2026 at 09:00, Pat wrote:\n> > Can we meet?"
+         > On Mon, 16 Nov 2026 at 09:00, Pat wrote:\n>> Can we meet?"
     );
     // Search and previews read the same markup without marks.
     assert_eq!(
@@ -146,12 +146,12 @@ fn quoted_text_marks_every_line_of_a_quote_and_no_other() {
     let html = "<blockquote><p>a</p><p>b  c</p><pre>d\n\ne</pre></blockquote>after";
     assert_eq!(quoted_text(html), "> a\n> b c\n> d\n>\n> e\nafter");
     let nested = "<blockquote>a<br><br><blockquote>b<br><br>c</blockquote></blockquote>";
-    assert_eq!(quoted_text(nested), "> a\n>\n> > b\n> >\n> > c");
+    assert_eq!(quoted_text(nested), "> a\n>\n>> b\n>>\n>> c");
     // A stray end tag doesn't take the level below none.
     assert_eq!(quoted_text("</blockquote>x<BLOCKQUOTE type=\"cite\">y</blockquote>z"), "x\n> y\nz");
     // Levels past the cap add no more marks.
     let deep = "<blockquote>".repeat(50) + "deep";
-    assert_eq!(quoted_text(&deep), "> ".repeat(MAX_QUOTE_LEVELS) + "deep");
+    assert_eq!(quoted_text(&deep), ">".repeat(MAX_QUOTE_LEVELS) + " deep");
     // Markup without a quote reads as it does for search.
     for (html, _) in CORPUS.iter().filter(|(html, _)| !html.contains("blockquote")) {
         assert_eq!(quoted_text(html), plain_text(html), "{html}");

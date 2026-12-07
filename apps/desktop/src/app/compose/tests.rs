@@ -2,10 +2,11 @@ use std::sync::mpsc::Receiver;
 
 use ore_core::document::Href;
 use ore_core::{
-    Account, AccountId, Address, Answer, Attachments, Flags, Header, MailboxRole, MessageId, Provider, RemoteMailbox,
-    RemoteMailboxId, RemoteRef, Scope, ServerError, Timestamp, fixture,
+    Account, AccountId, Address, Answer, Attachments, Body, Flags, Header, MailboxRole, MessageId, Provider,
+    RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerError, Timestamp, fixture,
 };
 use ore_feature_composer::{self as composer, Request};
+use ore_mime::text::plain_text;
 use ore_sync::demo::DemoServer;
 use rune::{Key, Runtime};
 
@@ -64,6 +65,21 @@ fn a_reply_quotes_the_open_message_once_the_disk_has_read_it() {
     assert!(rt.find("composer-1-page").is_some(), "settled, it has started");
     assert!(shows(&rt, "Re: ร่างดีไซน์หน้า Reader รอบสอง"));
     assert!(shows(&rt, "Ploy Srisuk wrote:"), "it quotes the message: {:?}", texts(&rt));
+}
+
+#[test]
+fn a_reply_to_mail_written_in_html_alone_keeps_the_levels_of_what_it_quoted() {
+    let (app, open) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    let (mut rt, woken) = window(app);
+    let html = "<p>Noon works.</p><blockquote>Lunch on Friday?<blockquote>Shall we meet?</blockquote></blockquote>";
+    let body = Body { text: None, html: Some(html.to_owned()), plain: plain_text(html), images: Vec::new() };
+    rt.update(|app, _| app.store.set_body(open, body).unwrap());
+    settle(&mut rt, &woken);
+
+    click(&mut rt, &woken, "reader-reply");
+    assert!(shows(&rt, "> Noon works."), "{:?}", texts(&rt));
+    assert!(shows(&rt, ">> Lunch on Friday?"));
+    assert!(shows(&rt, ">>> Shall we meet?"), "each level it quoted stays a level deeper");
 }
 
 #[test]
