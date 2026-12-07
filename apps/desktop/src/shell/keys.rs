@@ -245,8 +245,10 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
     match action {
         Action::NewMessage => s.new_message(),
         Action::GetMail => s.get_mail(),
-        // From the search field too: it selects what was typed, to type over.
+        // From the search field too: it selects what was typed, to type over. The calendar's
+        // heads its sidebar, which shows to hold it.
         Action::Search if s.half == Half::Calendar => {
+            s.sidebar.set_open(true);
             s.calendar.half.focus_search();
             true
         }

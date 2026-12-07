@@ -109,7 +109,7 @@ ore-rune/
 │   │                       วันของหน้า, ก้าว, ช่วงที่อ่าน = หน้า ±1, ชื่อหัว), `Browsing` (view, วันที่ไป, event ที่เลือก, วันที่
 │   │                       list ข้าง ๆ), ช่องค้นใน toolbar + ผลแทนหน้า (`Search`), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
 │   │                       วันหยุดสุดสัปดาห์, เลขสัปดาห์, ชั่วโมงทำงาน, zone ที่สอง, คำเชิญที่ปฏิเสธ, ความสูงของชั่วโมง),
-│   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน, sheet Calendar Settings, sheet Add Calendar),
+│   │                       view ทั้งห้า + list ข้างหน้า + sidebar (ช่องค้น, mini month, รายชื่อปฏิทิน, sheet Calendar Settings, sheet Add Calendar),
 │   │                       รายละเอียดของ event
 │   │                       (`details`), สิ่งที่ทำกับ event ได้ (`actions`), คำถามก่อนเปลี่ยน (`asking`), เมนูของ event
 │   │                       (`event_menu`), editor ของ event (`editor`: Custom…, คำแนะนำแขก, Find a Time),
@@ -1500,7 +1500,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   Search, Undo, Settings, สลับครึ่ง, sidebar ทำงานทั้งสองครึ่ง; New Message, Search, Settings และ `VIEW` ทำงานแม้มีที่พิมพ์;
   ที่เหลือไม่) → ระหว่างพิมพ์: ของ field → ขณะครึ่งเมลแสดง `reader::on_key`
 - **สลับครึ่ง** — ⌃⌘1 / ⌃⌘2 (Show Mail / Show Calendar) บน Mac แบบ Swift; ที่อื่นเป็น Alt+1 / Alt+2 เพราะ ⌃⌘ เหลือ Ctrl
-  ซึ่ง Ctrl+1–5 คือ view ของปฏิทิน (`mac_or`); Search (/ ⌘F) ไปที่ช่องค้นของครึ่งที่แสดง
+  ซึ่ง Ctrl+1–5 คือ view ของปฏิทิน (`mac_or`); Search (/ ⌘F) ไปที่ช่องค้นของครึ่งที่แสดง (ของปฏิทินอยู่หัว sidebar: sidebar ที่ซ่อนอยู่เปิดก่อน)
 - **ขนาดตัวอักษร** — ⌘+ (และ ⌘= ซึ่งคือ ⌘+ ที่ไม่ได้กด Shift บนคีย์บอร์ด US; chord บนตัวอักษรที่ต้องกด Shift ตรงกันทั้งกดและ
   ไม่กด Shift), ⌘-, ⌘0; ทำงานจากช่องค้นและ composer ด้วยแบบเดียวกับ menu bar เพราะ field ไม่ได้ใช้คีย์เหล่านี้
 - **chord เฉพาะ Mac** — `on_mac(chords)` (const) คืน chord บน Mac และไม่มีที่อื่น: ⌃⌘A/⌃⌘I บน Windows/Linux จะเหลือ Ctrl+A
@@ -1962,7 +1962,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   `Toolbar` ที่ app อ่านด้วย `memo::layout_in_with` แล้วส่งมา) + ความกว้างของ view — คงที่ไม่ว่า view จะยืนแบบไหน เพราะชื่อหด
   ให้; tab เมื่อที่ที่เหลือหลังหัก tab ≥ ที่ชื่อต้องการทั้งบรรทัด (ก่อน layout ครั้งแรกเป็น tab). anchor ของ Go to Date… ที่ห่อชื่อ
   หดตามชื่อ (`shrink().min_w(0)`) ด้านซ้ายของ toolbar จึงไม่ล้นทับด้านขวา
-- **ค้น** (`search`) — ช่องค้นอยู่ท้าย toolbar ของปฏิทิน (key `calendar-search`) ค้นขณะพิมพ์; ระหว่างค้นผลแทนหน้า (และ
+- **ค้น** (`search`) — ช่องค้น ("Search Events") อยู่หัว sidebar ของปฏิทิน เหนือ mini month กว้างเต็ม sidebar แบบเดิม (key
+  `calendar-search`) toolbar จึงเหลือที่ให้ชื่อหน้ากับ view ในหน้าต่างแคบ; ค้นขณะพิมพ์; ระหว่างค้นผลแทนหน้า (และ
   aside): หัว "Coming Up" / "Past" ค้างบนสุด, แต่ละช่วงของวันมีบรรทัดวันจาง ๆ (เติมปีเมื่อไม่ใช่ปีนี้), แถวเป็น
   `listing::event` (key `calendar-found-{event_key}`); กดแถวเปิดวันนั้นใน Day พร้อมรายละเอียดของ event และจบการค้น; ไม่เจอ →
   "No Events Match “คำ”" พร้อมบอกว่าค้นแค่ปฏิทินที่แสดง. Escape ล้างช่อง ถ้าว่างแล้วก็ออกจากช่อง, Return ออกจากช่อง (ผล

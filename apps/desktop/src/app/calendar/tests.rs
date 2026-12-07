@@ -195,7 +195,7 @@ fn showing_a_calendar_shown_already_changes_nothing_and_says_nothing() {
 }
 
 #[test]
-fn the_toolbars_search_finds_an_event_and_a_press_shows_it_on_its_day() {
+fn the_sidebars_search_finds_an_event_and_a_press_shows_it_on_its_day() {
     let (mut rt, woken, _) = with_calendars();
     switch_to(&mut rt, &woken, Half::Calendar);
     rt.update(|app, _| app.calendar.half.focus_search());

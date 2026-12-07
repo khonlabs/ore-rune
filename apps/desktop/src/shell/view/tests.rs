@@ -75,7 +75,7 @@ fn the_calendar_header_folds_its_views_into_a_menu_before_it_cuts_the_title_shor
     assert!(rt.presented("calendar-views/segment0").is_some(), "the views as tabs, the window as wide as it opens");
     let whole = rect(&rt, "calendar-title")[2];
 
-    resize(&mut rt, 1000.0);
+    resize(&mut rt, 900.0);
     assert!(rt.presented("calendar-views/segment0").is_none());
     assert!(rt.presented("calendar-view-button").is_some(), "the views folded into one menu");
     assert_eq!(rect(&rt, "calendar-title")[2], whole, "the title whole still");

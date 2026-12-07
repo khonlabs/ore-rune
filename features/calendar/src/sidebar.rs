@@ -1,4 +1,4 @@
-//! The calendar's sidebar: a month to pick days from, then each account's calendars under its
+//! The calendar's sidebar: the search field and a month to pick days from, then each account's calendars under its
 //! address, a box in a calendar's colour showing or hiding its events, then the calendars hidden
 //! from the list, then the accounts whose calendars wait for the person to sign in again. Showing
 //! and hiding go to the calendars' services as any change does ([`CalendarHost::change_calendars`]),
@@ -15,12 +15,12 @@ use ore_calendar::intent::CalendarIntent;
 use ore_core::Account;
 use ore_core::sync::Status;
 use ore_ui::{Scheme, icons, space};
-use rune::{El, PointerPress, Tx, el, icon, row};
+use rune::{El, PointerPress, Tx, col, el, icon, row};
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 
-use crate::CalendarHost;
 use crate::look::calendar_tint;
+use crate::{CalendarHost, search};
 
 use status::waits_for_sign_in;
 
@@ -41,7 +41,8 @@ pub struct CalendarMenu {
 pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, footer: El) -> El {
     let k = &scheme.kit;
     let calendars = host.calendars().calendars();
-    let mut sidebar = Sidebar::new().label("Calendars").header(mini_month::view(host, scheme));
+    let head = col().w_full().gap(space::SM).child(search::field(host, scheme)).child(mini_month::view(host, scheme));
+    let mut sidebar = Sidebar::new().label("Calendars").header(head);
     let mut waiting = Vec::new();
     for account in host.accounts() {
         let status = host.calendar_status(account.id);

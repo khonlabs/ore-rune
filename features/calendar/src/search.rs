@@ -1,4 +1,4 @@
-//! The calendar's search: a field in the toolbar and, while it holds words, the events they find in
+//! The calendar's search: a field at the head of the sidebar and, while it holds words, the events they find in
 //! place of the page. Those coming up come first, the soonest at the top, then those past, the
 //! latest at the top, each under the day it starts. A press shows the event on its day and ends the
 //! search; so does moving the calendar to another page. Escape empties the field, and leaves it
@@ -27,9 +27,7 @@ use crate::{CalendarHost, listing, when};
 
 mod services;
 
-/// The field's width: room for a few words without crowding the toolbar.
-const WIDTH: f32 = 24.0 * space::GRID;
-/// The field's height: a regular control's, as the toolbar's others are.
+/// The field's height: a regular control's, as the mail list's search field is.
 const HEIGHT: f32 = 4.0 * space::GRID;
 
 /// What the search field holds, and the events its words find.
@@ -83,15 +81,15 @@ impl Search {
     }
 }
 
-/// The search field, for the calendar's part of the toolbar.
-pub fn field<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
+/// The search field, as wide as the sidebar it heads.
+pub(crate) fn field<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let edit = &host.calendar_half().search.field;
     let mut input = TextInput::new(edit)
-        .placeholder("Search")
+        .placeholder("Search Events")
         .label("Search events")
         .leading_icon(&icons::SEARCH)
         .spellcheck(false)
-        .width(Some(WIDTH))
+        .width(None)
         .height(HEIGHT);
     if !edit.text.is_empty() {
         input = input
@@ -105,8 +103,6 @@ pub fn field<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
         .on_submit(|_: &mut H, tx: &mut Tx| tx.blur())
         .build(&scheme.kit)
         .key("calendar-search")
-        // Apart from the views as the toolbar's groups are from each other.
-        .ml(space::XS)
 }
 
 /// Escape empties the field, or, empty, leaves it.

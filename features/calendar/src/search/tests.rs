@@ -17,13 +17,15 @@ fn found(id: &EventId) -> String {
     format!("calendar-found-{}", when::event_key(id))
 }
 
-/// The toolbar's search field and arrows over the calendar's page.
+/// The arrows over the calendar's page, beside a sidebar the search field heads, as the window has them.
 pub(super) fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(host.dark, Contrast::Standard);
     let mut layer = Vec::new();
-    let toolbar = row().child(navigation(host, scheme, 0.0, &mut layer)).child(field(host, scheme));
+    let side = col().w(30.0 * space::GRID).h_full().padding(space::SM).child(field(host, scheme));
+    let navigation = navigation(host, scheme, 0.0, &mut layer);
     let page = crate::view(host, scheme, &mut layer);
-    rune_kit::root(col().w_full().h_full().child(toolbar).child(page), layer)
+    let main = col().grow(1.0).min_w(0.0).h_full().child(navigation).child(page);
+    rune_kit::root(row().w_full().h_full().child(side).child(main), layer)
 }
 
 pub(super) fn window(host: Host) -> Runtime<Host> {

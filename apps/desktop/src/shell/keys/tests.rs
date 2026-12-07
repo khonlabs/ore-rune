@@ -381,6 +381,25 @@ fn while_the_calendar_shows_its_keys_come_first_and_the_mails_do_nothing() {
 }
 
 #[test]
+fn command_f_shows_the_hidden_sidebar_whose_head_holds_the_calendars_search() {
+    let (mut rt, woken, _) = reading_inbox();
+    rt.update(|app, _| {
+        app.show_half(Half::Calendar);
+        app.sidebar.set_open(false);
+    });
+    settle(&mut rt, &woken);
+    assert!(!rt.state.sidebar.is_open());
+
+    press(&mut rt, Key::Command('f'), command());
+    settle(&mut rt, &woken);
+    assert!(rt.state.sidebar.is_open(), "the sidebar shows, the field at its head");
+    assert!(typing(&mut rt), "the person is in the field");
+    press(&mut rt, Key::Text("lunch".to_owned()), Mods::default());
+    settle(&mut rt, &woken);
+    assert!(rt.state.calendar.half.is_searching());
+}
+
+#[test]
 fn with_no_event_for_it_to_pick_in_the_calendar_tab_moves_through_the_window() {
     let (mut rt, woken, _) = reading_inbox();
     rt.update(|app, _| app.show_half(Half::Calendar));
