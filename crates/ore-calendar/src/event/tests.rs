@@ -1,9 +1,10 @@
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use ore_core::document::Href;
 
 use super::{
     Attendee, Conference, EntryKind, EntryPoint, Event, EventId, Person, Reminder, Reminders, Response, Series,
-    is_openable, new_event_id,
+    new_event_id,
 };
 use crate::calendar::CalendarId;
 use crate::recurrence::Recurrence;
@@ -69,12 +70,16 @@ fn reminders_are_the_events_own_or_its_calendars_for_events_at_a_time_of_day() {
 }
 
 #[test]
-fn only_web_mail_and_phone_links_open_from_an_event() {
-    assert!(is_openable("https://meet.google.com/abc-defg-hij"));
-    assert!(is_openable("TEL:+66-2-123-4567"));
-    assert!(!is_openable("file:///etc/passwd"));
-    assert!(!is_openable("smb://share/folder"));
-    assert!(!is_openable("javascript:alert(1)"));
+fn a_call_is_joined_only_at_its_web_address() {
+    let call = |uri: &str| Conference {
+        entry_points: vec![EntryPoint { kind: EntryKind::Video, uri: uri.to_owned(), label: None, code: None }],
+        ..Conference::new_google_meet("r1")
+    };
+    let meet = call("https://meet.google.com/abc-defg-hij").video_link();
+    assert_eq!(meet.as_ref().map(Href::as_str), Some("https://meet.google.com/abc-defg-hij"));
+    for elsewhere in ["file:///etc/passwd", "smb://share/folder", "javascript:alert(1)", "mailto:a@b.example"] {
+        assert_eq!(call(elsewhere).video_link(), None, "{elsewhere}");
+    }
     let call = Conference {
         entry_points: vec![
             EntryPoint {

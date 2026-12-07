@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ore_calendar::change::EventChanges;
 use ore_calendar::draft::{Draft, Save};
-use ore_calendar::event::{Attendee, EventId, Response};
+use ore_calendar::event::{Attendee, Conference, EventId, Response};
 use ore_calendar::moving;
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::permissions::Permissions;
@@ -58,7 +58,7 @@ impl Actions {
         let calendar = store.calendar(event.calendar)?;
         let may = Permissions::of(event, calendar);
         let readable = may.see_details;
-        let call = event.conference.as_ref().and_then(|conference| conference.video_link()).and_then(Href::parse);
+        let call = event.conference.as_ref().and_then(Conference::video_link);
         let has_guests = event.guests().next().is_some();
         let email = (readable && has_guests).then(|| Prefill {
             to: event.guests().map(address).collect(),

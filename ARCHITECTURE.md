@@ -240,7 +240,8 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
 
 - **`ore_core::Document`** — block (ย่อหน้า, หัวข้อ, pre, quote, list, ตารางข้อมูล, แถวรูป, เส้นคั่น) ของ `Text`
   ที่มี style (หนา, เอียง, ขีดเส้นใต้, ขีดฆ่า, code) และลิงก์; ไม่มีสี ฟอนต์ script หรือขนาดใด ๆ นอกจากขนาดรูป
-  - ลิงก์เป็น `Href` (web หรือ mail เท่านั้น); `Href::risks` บอกว่าลิงก์หลอกตาไหม (user name หน้า host, IDN,
+  - ลิงก์เป็น `Href` (web หรือ mail เท่านั้น — กฎเดียวของสิ่งที่ Ore เปิดได้ ทั้งในเมลและใน event: ที่อยู่ของ video call ก็คือ
+    `Conference::video_link` → `Href` ที่เป็น web); `Href::risks` บอกว่าลิงก์หลอกตาไหม (user name หน้า host, IDN,
     IP ตรง ๆ, ข้อความลิงก์เป็น address อื่น) โดยเทียบกับ `Document::link_texts`; `LinkCheck::of(href, shown)` คือลิงก์ที่กดแล้ว
     ต้องถามก่อน (`None` = เปิดได้ทันที) พร้อม `reasons()` เป็นประโยค — reader และรายละเอียดของ event ใช้ตัวเดียวกัน และวาดด้วย
     `ore_ui::widgets::LinkCheckDialog` ตัวเดียวกัน (address เน้น host, เหตุผล, Cancel เป็น default)
@@ -937,7 +938,7 @@ reminder แบบ pop-up ของปฏิทินที่แสดงอย
     เริ่มอยู่ดี), `remove`, `wake_at_key(ALERT_DUE)` ที่ `next`; ขออนุญาต (`want`) เมื่อเปิดแจ้งเตือนและมีปฏิทินที่แสดง
   - click (`answer_click` ส่ง `event.*` ให้ `answer_alert`): ตัว alert → ปิด Settings, ไปครึ่ง Calendar,
     `ore_feature_calendar::reveal_event` (ทางเดียวกับกดผลค้น: จบการค้น, เก็บ view ที่เปลี่ยนไป, event ที่หายแล้วไม่เปลี่ยนอะไร)
-    event ในวันของมันพร้อมรายละเอียดและอยู่ในจอ, `bring_to_front`; Join → เปิด video link ที่ Ore อยู่ (`open_url_then`, พังบอกใน notice); Snooze → `snooze`
+    event ในวันของมันพร้อมรายละเอียดและอยู่ในจอ, `bring_to_front`; Join → `App::open_link` ของ video link โดย Ore อยู่ที่เดิม (พังบอกใน notice); Snooze → `snooze`
 - **Settings › General › Notifications** — สวิตช์ Alert before events (`Choice::EventAlerts`, เก็บเป็น
   `notifications.event-alerts`, ค่าเริ่มเปิด) ใต้ Notify about new mail; แถวเตือนเมื่อระบบปิดของ Ore แสดงเมื่อเปิดอันใดอันหนึ่ง
   และบอกว่าเปิดเพื่ออะไร ("to be told of new mail and alerted before events")

@@ -221,7 +221,7 @@ impl<H: CalendarHost> Details<'_, H> {
     fn join(&self) -> Option<El> {
         let k = &self.scheme.kit;
         let conference = self.occurrence.event.conference.as_ref()?;
-        let link = Href::parse(conference.video_link()?)?;
+        let link = conference.video_link()?;
         let now = self.host.calendar_half().now();
         let window = self.occurrence.time.window(self.zone);
         let soon = now.duration_until(window.start) < STARTS_SOON && window.end > now;

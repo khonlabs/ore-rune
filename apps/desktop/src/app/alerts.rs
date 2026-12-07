@@ -12,6 +12,7 @@ mod content;
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
+use ore_calendar::event::Conference;
 use ore_calendar::{CalendarStore, EventId, Occurrence, Window, alert};
 use ore_ui::format;
 use rune::{Tx, WakeKey};
@@ -214,14 +215,8 @@ impl App {
     fn join_call(&mut self, id: &EventId, tx: &mut Tx) {
         let occurrence = self.calendars.occurrence(id);
         let conference = occurrence.as_ref().and_then(|occurrence| occurrence.event.conference.as_ref());
-        let Some(link) = conference.and_then(|conference| conference.video_link()) else { return };
-        let asked = tx.open_url_then(link, |app: &mut App, opened, _| {
-            if let Err(err) = opened {
-                app.link_failed(err);
-            }
-        });
-        if let Err(err) = asked {
-            self.link_failed(err);
+        if let Some(link) = conference.and_then(Conference::video_link) {
+            self.open_link(&link, tx);
         }
     }
 }

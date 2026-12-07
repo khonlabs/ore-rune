@@ -556,6 +556,12 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   (เดิมของ Rune ข้ามไปเปลี่ยนหน้าตรง ๆ ผลค้นจึงยังบังหน้า); grid ชั่วโมงที่เปิดมาพร้อมรายละเอียดจัด event ไว้กลาง และรายละเอียดที่
   เปิดกับ event ใหม่เลื่อนให้มันเข้ามาในจอ — แก้ไประหว่างทาง: รายละเอียดเคยมี key เดียวสำหรับทุก event ที่เปิดต่อกันจึงค้างที่ตำแหน่ง
   เลื่อนของ event ก่อน
+- [ ] ลิงก์โทรศัพท์ (`tel:`) ใน event เปิดได้ (0.0.28 "Links in an event open only web, mail, and phone addresses") —
+  ยังทำไม่ได้: `Tx::open_url` ของ Rune เปิดแค่ `http:`, `https:` และ `mailto:` (ชุดเดียวกับ web build ของมัน) และปฏิเสธ
+  `tel:` ก่อนจะทำอะไร การเปิดเองผ่าน `open`/`xdg-open`/`ShellExecute` คือการอ้อม framework; ต้องให้ Rune รับ `tel:` (ทุกระบบที่มัน
+  เปิด link ส่งต่อให้แอปโทรได้อยู่แล้ว). ระหว่างนี้ `Href` (กฎเดียวของสิ่งที่ Ore เปิด) ไม่รับ `tel:` เบอร์โทรเข้า call จึงเป็นข้อความที่
+  เลือกได้แบบเดิม (เดิมก็ไม่ใช่ลิงก์) — แก้ไประหว่างทาง: ore-calendar เคยมีรายชื่อ scheme ของตัวเอง (`is_openable`, รวม `tel`) ให้
+  ที่อยู่ของ video call ซึ่งทุกที่ต้อง `Href::parse` ซ้ำ ตอนนี้ `Conference::video_link` ให้ `Href` ที่เป็น web เลย
 - [ ] accent ที่เลือกใน System Settings แทน vermilion ("An accent you chose in System Settings still replaces vermilion") —
   ยังทำไม่ได้: Rune รายงานแค่ `controlAccentColor` ซึ่งเป็นสีน้ำเงินของระบบเมื่อผู้ใช้ไม่ได้เลือก (Multicolor) Ore จึงแยกไม่ออกว่า
   ผู้ใช้เลือกน้ำเงินเองหรือไม่ได้เลือก; ต้องให้ Rune บอกว่ามี accent ที่ผู้ใช้เลือกหรือไม่ (ค่าเดียวกับที่ AppKit ใช้ตัดสิน

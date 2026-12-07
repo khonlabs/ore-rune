@@ -1,5 +1,7 @@
 //! What an event carries besides its time and people: reminders, a video call, attached files.
 
+use ore_core::document::{Destination, Href};
+
 /// How a reminder reaches the person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ReminderMethod {
@@ -83,13 +85,12 @@ impl Conference {
         }
     }
 
-    /// Where to join by video, when it's an address that may be opened.
-    pub fn video_link(&self) -> Option<&str> {
-        self.entry_points
-            .iter()
-            .find(|entry| entry.kind == EntryKind::Video)
-            .map(|entry| entry.uri.as_str())
-            .filter(|uri| super::is_openable(uri))
+    /// Where to join by video: the call's web address. Whoever wrote the event chose it, so an
+    /// app's own scheme (`zoommtg:`), a file or a network share, which could open or run something
+    /// on this machine, is no way to join.
+    pub fn video_link(&self) -> Option<Href> {
+        let entry = self.entry_points.iter().find(|entry| entry.kind == EntryKind::Video)?;
+        Href::parse(&entry.uri).filter(|link| link.destination() == Destination::Web)
     }
 
     pub fn phone_entry_points(&self) -> impl Iterator<Item = &EntryPoint> {

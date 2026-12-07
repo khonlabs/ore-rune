@@ -305,14 +305,5 @@ pub fn new_event_id(random: u128) -> String {
     (0..26).rev().map(|digit| char::from(ALPHABET[((random >> (digit * 5)) & 31) as usize])).collect()
 }
 
-/// Whether a link in an event, which whoever wrote the event chose, may open at a click: a web,
-/// mail or phone address. Another scheme (a file, a network share, an app's own) could open or
-/// run something on this machine.
-pub fn is_openable(link: &str) -> bool {
-    link.split_once(':').is_some_and(|(scheme, _)| {
-        ["http", "https", "mailto", "tel"].iter().any(|allowed| scheme.eq_ignore_ascii_case(allowed))
-    })
-}
-
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,7 @@
 use jiff::Timestamp;
 use jiff::civil::date;
 use ore_calendar::event::{EntryPoint, KindDetails};
+use ore_core::document::Href;
 use serde_json::{Value, json};
 
 use super::*;
@@ -91,7 +92,7 @@ fn an_event_reads_whole() {
     let call = event.conference.unwrap();
     assert_eq!(call.status, Some(ConferenceStatus::Made));
     assert_eq!(call.solution_type.as_deref(), Some(Conference::GOOGLE_MEET));
-    assert_eq!(call.video_link(), Some("https://meet.google.com/abc-defg-hij"));
+    assert_eq!(call.video_link().as_ref().map(Href::as_str), Some("https://meet.google.com/abc-defg-hij"));
     assert_eq!(call.request_id.as_deref(), Some("req-1"));
     assert_eq!(
         call.entry_points[1],
