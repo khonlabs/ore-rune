@@ -2120,6 +2120,10 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ไม่บัง event อื่น. `chips::{block_shape, bar_shape, line_shape}` วาดรูปร่างอย่างเดียว `chips::presses` ใส่การกด (เปิด, เมนู)
   ให้ chip และขอบ. scene `calendar-drag-move`, `calendar-drag-end`, `calendar-drag-draw`, `calendar-drag-month` (design review
   ของ demo)
+- **screen reader** — chip ทุกแบบ (`chips::picks`) เสนอ action ของมันเองนอกจากเปิด (`chips/spoken`, `El::a11y_action`): Edit
+  เมื่อ `actions::edits`, Move 15 Minutes Earlier/Later และ Move to the Day Before/After เฉพาะที่ย้ายมันได้จริง
+  (`actions::nudged_from`: event ทั้งวันย้ายได้แค่ทีละวัน), Delete เมื่อลบได้ — แต่ละอันเลือก event ก่อนแล้วไปทางเดียวกับเมนู
+  Event และ ⌥ + ลูกศร (`actions::{edit, nudge, delete}` ผ่านคำถาม); test กดผ่าน `Runtime::accessibility_action`
 - **Escape** — ระหว่างลากวางคืนที่เดิม; ไม่งั้นปิด editor (ถามก่อนเมื่อมีการแก้), ปิด list ข้างหน้า (`El::on_escape` บน aside: ทำงานไม่ว่า focus อยู่ตรงไหน
   ในนั้น), ปิดรายละเอียด, แล้วปล่อย event ที่เลือก (Deselect Event ในตารางคีย์)
 - **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน,

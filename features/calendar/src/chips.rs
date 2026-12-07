@@ -6,6 +6,7 @@
 use jiff::tz::TimeZone;
 use ore_calendar::event::EventId;
 use ore_calendar::occurrence::Occurrence;
+use ore_calendar::store::CalendarStore;
 use ore_calendar::words;
 use ore_ui::{Scheme, icons, space};
 use rune::{Color, El, PointerPress, TextStyle, Tx, col, el, icon, row, text};
@@ -47,11 +48,12 @@ pub(crate) fn block<H: CalendarHost>(
     occurrence: &Occurrence,
     look: &Look,
     size: [f32; 2],
+    store: &CalendarStore,
     zone: &TimeZone,
     scheme: &Scheme,
     key: &str,
 ) -> El {
-    picks::<H>(block_shape(occurrence, look, size, zone, scheme, key), occurrence, look)
+    picks::<H>(block_shape(occurrence, look, size, zone, scheme, key), occurrence, look, store, zone)
 }
 
 /// A [`block`] with nothing to press.
@@ -157,10 +159,11 @@ pub(crate) fn bar<H: CalendarHost>(
     occurrence: &Occurrence,
     look: &Look,
     continues: Continues,
+    store: &CalendarStore,
     zone: &TimeZone,
     scheme: &Scheme,
 ) -> El {
-    picks::<H>(bar_shape(occurrence, look, continues, zone, scheme), occurrence, look)
+    picks::<H>(bar_shape(occurrence, look, continues, zone, scheme), occurrence, look, store, zone)
 }
 
 /// A [`bar`] with nothing to press.
@@ -202,8 +205,14 @@ pub(crate) fn bar_shape(
 
 /// An event of a single day in the month, as tall as a bar: a dot of its colour, its start and its
 /// title. Only a picked one is filled, so a crowded month stays calm.
-pub(crate) fn line<H: CalendarHost>(occurrence: &Occurrence, look: &Look, zone: &TimeZone, scheme: &Scheme) -> El {
-    picks::<H>(line_shape(occurrence, look, zone, scheme), occurrence, look)
+pub(crate) fn line<H: CalendarHost>(
+    occurrence: &Occurrence,
+    look: &Look,
+    store: &CalendarStore,
+    zone: &TimeZone,
+    scheme: &Scheme,
+) -> El {
+    picks::<H>(line_shape(occurrence, look, zone, scheme), occurrence, look, store, zone)
 }
 
 /// A [`line`] with nothing to press.
@@ -270,9 +279,17 @@ pub(crate) fn label(occurrence: &Occurrence, look: &Look, zone: &TimeZone) -> St
 }
 
 /// `chip`, picking its event and opening its details when pressed, and its menu when
-/// secondary-pressed.
-fn picks<H: CalendarHost>(chip: El, occurrence: &Occurrence, look: &Look) -> El {
-    presses::<H>(chip.checked(look.picked), occurrence.id())
+/// secondary-pressed; a screen reader offers what else the person may do with it, read in `store`
+/// on the clocks of `zone`.
+fn picks<H: CalendarHost>(
+    chip: El,
+    occurrence: &Occurrence,
+    look: &Look,
+    store: &CalendarStore,
+    zone: &TimeZone,
+) -> El {
+    let chip = presses::<H>(chip.checked(look.picked), occurrence.id());
+    spoken::offered::<H>(chip, occurrence, store, zone)
 }
 
 /// `el`, event `id`'s chip or a part of it with a drag of its own: pressed, it picks the event and
@@ -285,3 +302,5 @@ pub(crate) fn presses<H: CalendarHost>(el: El, id: EventId) -> El {
         },
     )
 }
+
+mod spoken;

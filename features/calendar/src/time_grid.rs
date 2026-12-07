@@ -172,7 +172,7 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         let continues = continues(occurrence, page.days(), [bar.first, bar.last], zone);
         let picked = half.browsing().picked() == Some(&bar.id);
         let look = Look::new(occurrence, store, zone, half.now(), picked, scheme);
-        let mut chip = chips::bar::<H>(occurrence, &look, continues, zone, scheme);
+        let mut chip = chips::bar::<H>(occurrence, &look, continues, store, zone, scheme);
         if let Some(drag) = drag.filter(|_| actions::may_move(occurrence, store)) {
             let id = bar.id.clone();
             chip = dragging::draggable::<H>(chip, drag, move |_| Grip::Event(id.clone()));

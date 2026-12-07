@@ -80,13 +80,30 @@ pub enum Nudge {
 }
 
 impl Nudge {
+    pub(crate) const ALL: [Self; 4] = [Self::Earlier, Self::Later, Self::DayBefore, Self::DayAfter];
+
     /// How far it moves the event: days, and minutes.
-    const fn by(self) -> (i32, i32) {
+    pub(crate) const fn by(self) -> (i32, i32) {
         match self {
             Self::Earlier => (0, -QUARTER_HOUR),
             Self::Later => (0, QUARTER_HOUR),
             Self::DayBefore => (-1, 0),
             Self::DayAfter => (1, 0),
+        }
+    }
+
+    /// What it does, as the menus and a screen reader name it.
+    pub(crate) fn title(self) -> &'static str {
+        Command::Nudge(self).title()
+    }
+
+    /// Its name among an event's actions.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Earlier => "earlier",
+            Self::Later => "later",
+            Self::DayBefore => "day-before",
+            Self::DayAfter => "day-after",
         }
     }
 }

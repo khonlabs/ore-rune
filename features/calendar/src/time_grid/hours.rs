@@ -207,7 +207,7 @@ fn day_column<H: CalendarHost>(host: &H, day: Date, occurrences: &[Occurrence], 
             Kind::Day => half.drew(&slot.id, &chips::title_key(&key), Hang::Under),
             _ => half.drew(&slot.id, &key, Hang::Beside),
         }
-        let mut block = chips::block::<H>(occurrence, &look, size, zone, scheme, &key);
+        let mut block = chips::block::<H>(occurrence, &look, size, store, zone, scheme, &key);
         if actions::may_move(occurrence, store) {
             let ends_today = days_of(&occurrence.time, zone).1 == day;
             block = movable::<H>(block, occurrence.id(), ends_today.then_some(size[1]), grid, &key);

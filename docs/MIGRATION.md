@@ -378,6 +378,9 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     นาฬิกา, ยืดไม่สั้นกว่า 15 นาทีและไม่เลยวันที่มันจบ, ย้ายในเดือนคงเวลาของวัน — test ได้โดยไม่มี UI
   - ยืดได้ที่ขอบล่างเฉพาะในวันที่ event จบ (event ข้ามเที่ยงคืนไม่มีขอบกลางทาง); ระหว่าง editor เปิดไม่มีอะไรถูกลากหรือย้ายด้วยคีย์
   - ⌥ + ลูกศรอยู่ในเมนู Event และ Settings (ของเดิมมีแค่ในคีย์และ VoiceOver) และช่องที่กำลังพิมพ์เก็บไว้เลื่อน caret
+  - screen reader (VoiceOver บน Mac, AT-SPI บน Linux) เสนอบน event เหมือนเดิม: Edit, Move 15 Minutes Earlier/Later (ไม่ใช่
+    event ทั้งวัน), Move to the Day Before/After และ Delete เท่าที่ผู้ใช้ทำได้ (`chips/spoken`, `El::a11y_action`) — เลือก event
+    ก่อนแล้วไปทางเดียวกับเมนู Event และ ⌥ + ลูกศร รวมคำถาม series/แจ้งแขก; ที่อ่านได้อย่างเดียวไม่เสนออะไรนอกจากเปิด
 - [x] แจ้งเตือนก่อน event — reminder แบบ pop-up ของปฏิทินที่แสดง ใน notifications ของระบบ พร้อม Join (มี video call) และ
   Snooze 5 Minutes, กดแล้วเปิด event พร้อมรายละเอียด; สวิตช์ Alert before events ใน Settings › General › Notifications; ต่างจากเดิม:
   - บอกตอนนาฬิกาถึงขณะ Ore เปิดอยู่ แทนการตั้งล่วงหน้า 64 อันกับระบบ (rune-notify post ได้อย่างเดียว) — ไม่ติดเพดาน

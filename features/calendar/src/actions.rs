@@ -71,7 +71,7 @@ impl Actions {
             call: call.filter(|_| readable),
             email,
             answer: event.my_response().filter(|_| may.respond),
-            may_edit: may.edit_details || may.change_own_settings,
+            may_edit: edits(&may),
             may_duplicate: readable && store.default_calendar().is_some(),
             may_delete: may.delete,
             may_move: moves(&may),
@@ -111,6 +111,12 @@ pub(crate) fn may_move(occurrence: &Occurrence, store: &CalendarStore) -> bool {
 /// An event moves while the person may change what it is.
 fn moves(may: &Permissions) -> bool {
     may.edit_details
+}
+
+/// An event opens in the editor while the person may change what it is, or at least their own
+/// settings for it (its colour, their reminders).
+pub(crate) fn edits(may: &Permissions) -> bool {
+    may.edit_details || may.change_own_settings
 }
 
 /// Opens a new event in the editor on the day the page is on, at the next half hour today and at
@@ -197,8 +203,19 @@ pub(crate) fn nudged(
     minutes: i32,
     zone: &TimeZone,
 ) -> Option<EventTime> {
-    let occurrence = store.occurrence(id).filter(|occurrence| may_move(occurrence, store))?;
-    Some(moving::moved(&occurrence.time, days, minutes, zone)).filter(|time| *time != occurrence.time)
+    nudged_from(&store.occurrence(id)?, store, days, minutes, zone)
+}
+
+/// The time `occurrence` would take moved `days` days and `minutes` minutes on, as [`nudged`].
+pub(crate) fn nudged_from(
+    occurrence: &Occurrence,
+    store: &CalendarStore,
+    days: i32,
+    minutes: i32,
+    zone: &TimeZone,
+) -> Option<EventTime> {
+    let time = may_move(occurrence, store).then(|| moving::moved(&occurrence.time, days, minutes, zone));
+    time.filter(|time| *time != occurrence.time)
 }
 
 /// Deletes event `id`, once the person has said which of a series' events go, and whether its
