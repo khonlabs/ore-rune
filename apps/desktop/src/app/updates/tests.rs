@@ -1,0 +1,147 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+
+use ore_core::document::Href;
+use ore_feature_settings::{Newer, Page};
+use rune::Runtime;
+
+use super::{Software, VERSION, next_minor};
+use crate::App;
+use crate::testing::{demo, settle, window};
+
+/// A release feed offering `newer`, counting what is asked of it.
+#[derive(Default)]
+struct Feed {
+    newer: Option<Newer>,
+    looks: AtomicUsize,
+    stages: AtomicUsize,
+    installs: AtomicUsize,
+}
+
+impl Software for Feed {
+    fn latest(&self) -> Result<Option<Newer>, String> {
+        self.looks.fetch_add(1, Ordering::SeqCst);
+        Ok(self.newer.clone())
+    }
+
+    fn stage(&self, _: &str) -> Result<(), String> {
+        self.stages.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn install(&self) -> Result<(), String> {
+        self.installs.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+fn offering(held: Option<&str>) -> Arc<Feed> {
+    let page = Href::parse("https://updates.example/ore/Ore.dmg").unwrap();
+    let newer = Newer { version: "9.0.0".to_owned(), page, held: held.map(str::to_owned) };
+    Arc::new(Feed { newer: Some(newer), ..Feed::default() })
+}
+
+fn count(counter: &AtomicUsize) -> usize {
+    counter.load(Ordering::SeqCst)
+}
+
+/// The demo in a window, kept current through `feed`.
+fn updating(feed: Arc<Feed>) -> (Runtime<App>, mpsc::Receiver<()>) {
+    let mut app = demo();
+    app.offer_updates(feed);
+    window(app)
+}
+
+/// What the row in Settings › General says.
+fn words(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) -> Option<String> {
+    if rt.state.settings.page() != Some(Page::General) {
+        rt.update(|app, _| app.settings.open());
+        settle(rt, woken);
+    }
+    let detail = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-updates-detail"));
+    detail.and_then(|e| e.text)
+}
+
+#[test]
+fn ore_first_looks_a_while_after_its_window_opens_and_downloads_a_newer_ore_unasked() {
+    let feed = offering(None);
+    let (mut rt, woken) = updating(feed.clone());
+    settle(&mut rt, &woken);
+    assert_eq!(count(&feed.looks), 0, "never in the way of the first frames");
+
+    rt.frame(11.0);
+    settle(&mut rt, &woken);
+    assert_eq!((count(&feed.looks), count(&feed.stages), count(&feed.installs)), (1, 1, 0));
+    assert_eq!(words(&mut rt, &woken).as_deref(), Some("Ore 9.0.0 is ready. It goes in when you quit Ore, or now."));
+
+    rt.frame(60.0);
+    settle(&mut rt, &woken);
+    assert_eq!(count(&feed.looks), 1, "the next look waits hours");
+}
+
+#[test]
+fn a_downloaded_update_goes_in_as_ore_quits() {
+    let feed = offering(None);
+    let (mut rt, woken) = updating(feed.clone());
+    rt.update(|app, _| app.check_for_updates());
+    settle(&mut rt, &woken);
+    assert_eq!(count(&feed.stages), 1);
+
+    rt.update(|app, tx| app.close(tx));
+    assert_eq!(count(&feed.installs), 1, "in place before Ore has gone");
+    rt.update(|app, tx| app.close(tx));
+    assert_eq!(count(&feed.installs), 1, "once, whichever of quit and close comes first");
+}
+
+#[test]
+fn restart_to_update_puts_it_in_place_at_once() {
+    let feed = offering(None);
+    let (mut rt, woken) = updating(feed.clone());
+    rt.update(|app, _| app.check_for_updates());
+    settle(&mut rt, &woken);
+
+    rt.update(|app, _| app.restart_to_update());
+    settle(&mut rt, &woken);
+    assert_eq!(count(&feed.installs), 1);
+    assert_eq!(words(&mut rt, &woken).as_deref(), Some("Installing Ore 9.0.0…"), "until Ore has gone");
+}
+
+#[test]
+fn a_copy_that_cant_replace_itself_downloads_nothing_and_links_to_the_newer_ore() {
+    let why = "this copy of Ore can’t replace itself: move it to Applications";
+    let feed = offering(Some(why));
+    let (mut rt, woken) = updating(feed.clone());
+    rt.update(|app, _| app.check_for_updates());
+    settle(&mut rt, &woken);
+    assert_eq!(count(&feed.stages), 0);
+    assert_eq!(words(&mut rt, &woken), Some(format!("Ore 9.0.0 is out, but {why}.")));
+
+    rt.update(|app, tx| app.close(tx));
+    assert_eq!(count(&feed.installs), 0);
+}
+
+#[test]
+fn the_latest_ore_is_said_to_be_up_to_date() {
+    let feed = Arc::new(Feed::default());
+    let (mut rt, woken) = updating(feed.clone());
+    rt.update(|app, _| app.check_for_updates());
+    settle(&mut rt, &woken);
+    assert_eq!(words(&mut rt, &woken).as_deref(), Some("Ore is up to date."));
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(format!("Ore {VERSION}").as_str())));
+}
+
+#[test]
+fn a_copy_that_doesnt_keep_itself_current_has_no_row() {
+    let (mut rt, woken) = window(demo());
+    rt.update(|app, _| app.settings.open());
+    settle(&mut rt, &woken);
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("settings-appearance")), "General shows");
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("settings-updates-detail")));
+}
+
+#[test]
+fn the_demos_newer_ore_is_the_next_minor_version() {
+    assert_eq!(next_minor("0.1.3"), "0.2.0");
+    assert_eq!(next_minor("1.9.0"), "1.10.0");
+}

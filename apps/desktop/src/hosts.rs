@@ -22,7 +22,7 @@ use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, Fil
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail};
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_reader::{self as reader, Invited, Picture, Reader, ReaderHost, Reading};
-use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost};
+use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost, Updates};
 use ore_feature_sidebar::{Arrangement, SidebarHost};
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::prose::TextScale;
@@ -232,6 +232,18 @@ impl SettingsHost for App {
 
     fn make_default_mail_app(&mut self) {
         App::make_default_mail_app(self);
+    }
+
+    fn updates(&self) -> Option<&Updates> {
+        self.updating.as_ref().map(|updating| updating.record())
+    }
+
+    fn check_for_updates(&mut self) {
+        App::check_for_updates(self);
+    }
+
+    fn restart_to_update(&mut self) {
+        App::restart_to_update(self);
     }
 
     fn notification_access(&self) -> Option<NotificationAccess> {

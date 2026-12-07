@@ -1,0 +1,35 @@
+//! Keeping a copy of Ore current from Khon Labs' release feed, as Ore's own updater rather than a
+//! framework's: [`Feed`] reads the feed and says what it offers a copy at a [`Version`]; on a Mac,
+//! [`Updater`] downloads that, checks it is Khon Labs' notarized app, and puts it in the running
+//! copy's place ([`staging`]).
+//!
+//! Only a copy running from Khon Labs' signed app replaces itself. One built from source, run from
+//! where it was downloaded or kept in a folder the person can't change, learns of the newer Ore and
+//! points to its download page instead.
+
+#![forbid(unsafe_code)]
+
+mod feed;
+#[cfg(target_os = "macos")]
+mod mac;
+pub mod staging;
+#[cfg(target_os = "macos")]
+mod updater;
+mod version;
+
+pub use feed::{Download, Feed, Offer};
+#[cfg(target_os = "macos")]
+pub use updater::{Newer, Source, Updater};
+pub use version::Version;
+
+/// The kind of computer this copy is built for, as the feed names its downloads: `macos-arm64`,
+/// `macos-x64`; none for one the feed has no downloads for.
+pub fn target() -> Option<&'static str> {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some("macos-arm64")
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        Some("macos-x64")
+    } else {
+        None
+    }
+}

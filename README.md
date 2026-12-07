@@ -27,6 +27,14 @@ target/debug/ore --list-scenes
 target/debug/ore --snap reading.png --scene reading --theme dark --settle
 ```
 
+## Release
+
+`scripts/release.sh` builds Ore.app for Apple silicon Macs (macOS 13 and later), signs it with Khon Labs' Developer
+ID, notarizes it, and adds a DMG, a zip for copies of Ore to update from, release notes and a new `release.json` to
+the khonlabs/updates checkout's `public/ore/`. Raise the version in the root `Cargo.toml` and write
+`ReleaseNotes/<version>.html` first; its header lists the one-time setup (certificate, notary profile, OAuth
+clients). Publishing is pushing that repo.
+
 ## Layout
 
 | Path | Crate | What |
@@ -46,6 +54,7 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 | `crates/ore-smtp` | `ore-smtp` | SMTP: handing mail to a server to deliver, over any connection |
 | `crates/ore-store` | `ore-store` | Mail on disk: one SQLite database |
 | `crates/ore-ui` | `ore-ui` | Design system: theme, 8 pt grid, icons, formatting, keyboard shortcuts |
+| `crates/ore-update` | `ore-update` | Keeping Ore current: the release feed, checking a download, putting it in place |
 
 Ore keeps your mail in `Mail.sqlite` in its data folder: `~/Library/Application Support/com.khonlabs.ore` on
 macOS, `%APPDATA%\com.khonlabs.ore` on Windows, `~/.local/share/com.khonlabs.ore` elsewhere. `RUNE_DIRS_ROOT`
@@ -182,6 +191,12 @@ message), how long a message you send can be taken back and, on a Mac or Windows
 on the taskbar counts the mail unread in your inboxes, as All Inboxes does. Shortcuts turns the single keys off or on
 and lists every key Ore has, from the same tables the keys are read by. Each choice holds at once and from one launch
 to the next.
+
+On a Mac, General ends with Updates: which Ore this is, and whether a newer one is out. Ore looks a little after it
+opens and every six hours, downloads a newer Ore on its own, and puts it in place as you quit, or at once with Restart
+to Update. A download goes in only when it is Khon Labs' notarized app and is exactly what the release feed
+(`https://updates.khonlabs.com/ore/release.json`) says. A copy that can't replace itself (still on its disk image,
+or in a folder it can't write to) says why and links to the download instead.
 
 Accounts lists your accounts in the order the sidebar shows them: drag one by its handle, or press ⌥↑ or ⌥↓, to
 move it. Open one to change what the sidebar calls it, the name people see on mail you send, the other addresses you

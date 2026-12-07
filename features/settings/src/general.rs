@@ -1,5 +1,6 @@
 //! General: the choices that hold for the whole app, each taking effect as it is made, under the
-//! app that opens email links where the system tells.
+//! app that opens email links where the system tells, and over which Ore this is and its updates
+//! where the copy keeps itself current.
 
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use rune::{El, col};
 use rune_kit::{Kit, SegmentedControl, Switch};
 
 use crate::{Appearance, Choice, SettingsHost, UNDO_SEND_CHOICES, undo_send_title};
-use crate::{mail_app, notifications};
+use crate::{mail_app, notifications, updates};
 use ore_ui::settings::{section, setting};
 
 pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
@@ -30,7 +31,11 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     if let Some(icon) = AppIcon::on(Platform::current()) {
         page = page.child(section(k, icon.place, vec![unread_badge::<H>(icon, choices.unread_badge, k)]));
     }
-    page.child(section(k, "Sending", vec![undo_send::<H>(choices.undo_send, k)]))
+    page = page.child(section(k, "Sending", vec![undo_send::<H>(choices.undo_send, k)]));
+    if let Some(updates) = host.updates() {
+        page = page.child(section(k, "Updates", vec![updates::view::<H>(updates, k)]));
+    }
+    page
 }
 
 /// Where Ore's icon is, which can count the mail unread, in the platform's words.

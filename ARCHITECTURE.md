@@ -21,6 +21,7 @@ Rust 2024 · [Rune](https://github.com/anomalyco/rune) (GPU UI, pin `dev` rev) �
 ore-rune/
 ├── apps/
 │   └── desktop/            ore-desktop: composition root (lib `ore_desktop` + binary `ore`)
+│       ├── bundle/         `Info.plist` (template ของ release.sh) + `AppIcon.icns` ของ Ore.app
 │       └── src/
 │           ├── main.rs     binary บาง ๆ: เรียก ore_desktop::run()
 │           ├── lib.rs      AppSpec (+ `on_open_url` รับ `mailto:` จากระบบ), window chrome, run()
@@ -61,6 +62,8 @@ ore-rune/
 │           ├── app/notify  เมลใหม่ใน notifications ของระบบ (rune-notify) บน worker: post, ปุ่ม, เก็บคืน, ขออนุญาต (`consent`)
 │           ├── app/alerts  แจ้งเตือนก่อน event (reminder แบบ pop-up ที่ถึงเวลา) ผ่าน notifications: ดูปฏิทินตามนาฬิกา, Snooze,
 │           │               เก็บคืนเมื่อ event หาย, click เปิด event / Join
+│           ├── app/updates ทำให้ copy นี้เป็นตัวล่าสุด: `Updating` (worker `ore-updates` + `Updates` ของ settings), ดูตามนาฬิกา,
+│           │               ใส่ของที่ดาวน์โหลดแล้วตอน quit หรือ Restart to Update; `khon_labs()` = `ore_update::Updater` บน Mac
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
 │           ├── app/layout  หน้าต่างจัดไว้อย่างไรตอนปิด (กรอบบน desktop, sidebar, ส่วนของ list): เปิดครั้งหน้าแบบเดิม, กรอบที่
@@ -124,7 +127,7 @@ ore-rune/
 │   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Gmail / Other Mail Server), Password
 │   │                       Required และ Sign In Required (state machine `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน
 │   │                       browser), หน้า welcome ก่อนมี account, ปุ่ม Add Account
-│   └── settings/           ore-feature-settings: `Choices` (theme, remote content, logo, undo send, คีย์เดี่ยว) + panel (state
+│   └── settings/           ore-feature-settings: `Choices` (theme, remote content, logo, undo send, คีย์เดี่ยว), `Updates` + panel (state
 │                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account) และ Shortcuts
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-calendar/       ปฏิทินแบบ domain ล้วน (ไม่มี UI/IO): Calendar (+ `CalendarEdit`: ค่าที่ sheet Calendar
@@ -192,11 +195,17 @@ ore-rune/
 │   │                       `graph` (client ของ Ore ที่ Microsoft: endpoint + scope,
 │   │                       `who` = ใครที่ sign in ตาม Microsoft Graph; `GraphAccount` → `GraphSession` +
 │   │                       `GraphTransport` + `GraphWatch` ผ่าน Microsoft Graph)
-│   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
-│                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
-│                           `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ),
-│                           wash (สีอ่อนตามขอบบนของผิวหน้าต่าง)
-└── scripts/arch-check.sh   guardrails
+│   ├── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
+│   │                       keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
+│   │                       `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ),
+│   │                       wash (สีอ่อนตามขอบบนของผิวหน้าต่าง)
+│   └── ore-update/         ทำให้ Ore เป็นตัวล่าสุด: feed ของ Khon Labs (`Feed`, `Offer`, `Download`: size + SHA-256),
+│                           `Version`, `staging` (app เดียวใน zip ที่แตก, สลับ app ด้วย rename สองครั้งที่ย้อนได้),
+│                           macOS: `Updater` (`latest` / `stage` / `install`), `mac` (codesign, spctl, ditto, plutil)
+└── scripts/
+    ├── arch-check.sh       guardrails
+    ├── release.sh          release ของ Ore.app: build, sign, notarize, DMG + zip, `release.json` ใน repo updates
+    └── dmg/                พื้นหลังของหน้าต่าง DMG (`make-background.swift` → `background.tiff`)
 ```
 
 ทิศทาง dependency:
@@ -212,13 +221,14 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       ├─▶ crates/ore-imap, ore-smtp ──▶ crates/ore-net
       ├─▶ crates/ore-oauth ──▶ crates/ore-net, ore-core, serde_json, sha2
       ├─▶ crates/ore-keychain ──▶ keyring-core + store ของแต่ละ platform
+      ├─▶ crates/ore-update ──▶ crates/ore-net, serde_json, sha2 (+ codesign, spctl, ditto, plutil ของ macOS)
       ├─▶ rune-notify (notifications ของระบบ; rev เดียวกับ rune)
       └─▶ crates/ore-net ──▶ ureq, rustls (platform verifier)
 ```
 
 `ore-ui` ไม่รู้จัก `ore-core` (ไม่รู้เรื่องเมล): feature แปลงค่า domain เป็น string/flag ให้ widget เอง
 
-feature ไม่ depend `ore-imap`, `ore-keychain`, `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store` หรือ `ore-sync` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
+feature ไม่ depend `ore-imap`, `ore-keychain`, `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store`, `ore-sync` หรือ `ore-update` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
 `Attachment`, `Document`) เป็น type ของ `ore-core` ส่วน `ore-mime` แปลง bytes ↔ type เหล่านั้นให้ชั้นที่คุยกับ disk
 และ network, และ app เป็นคนอ่าน `Body` เป็น `Document` ให้ reader
 
@@ -2255,6 +2265,33 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
 - demo: เมล "Invitation: Sprint review" ของ account demo (`demo::SPRINT_REVIEW`, `SPRINT_REVIEW_AT`) มีสำเนาที่ยังไม่ตอบบน
   ปฏิทินของ account; scene `reading-invitation`
 
+## อัปเดต Ore (`ore-update`, `settings/updates`, `app/updates`)
+
+- **feed** — `https://updates.khonlabs.com/ore/release.json` (repo `khonlabs/updates`, Cloudflare Pages): version ล่าสุด,
+  `page` (DMG ที่โหลดเอง), `notes`, และ zip ของ app ต่อชนิดเครื่อง (`downloads["macos-arm64"]`: url, size, sha256);
+  `Feed::parse` รับเฉพาะ `https://` และ digest ที่เป็น SHA-256 ตัวเล็ก; `Feed::offer(this, target)` ไม่มีอะไรเมื่อไม่ใหม่กว่า
+- **เชื่อ feed แค่ไหน** — แค่เท่าที่ HTTPS ให้ (feed ไม่มี signature ของตัวเองแบบ Sparkle): zip ต้องยาวและมี SHA-256 ตามที่ feed
+  บอกก่อนแตก, app ข้างในต้องผ่าน `codesign --verify --deep --strict` กับ requirement ของ Developer ID ทีม `67MBMKNV87` สำหรับ
+  `com.khonlabs.ore` + `notarized` และ `spctl --assess` (Gatekeeper), และ version ใน Info.plist ต้องตรงกับที่ feed บอก
+- **`Updater` (macOS)** — `for_this_copy` ไม่มีเมื่อไม่ได้รันจาก `.app` (`cargo run`, test); `latest` อ่าน feed และบอก `held` เมื่อ
+  copy นี้แทนตัวเองไม่ได้ (ไม่มี zip สำหรับเครื่องนี้, รันจาก App Translocation หรือ DMG, folder เขียนไม่ได้, copy นี้ไม่ผ่าน
+  requirement): แถวลิงก์ไป DMG แทน; `stage` ดาวน์โหลด เช็ก แตกด้วย `ditto` ลง cache (`Updates/`) แล้วเช็ก app; `install`
+  เช็กอีกครั้ง (ไม่ถาม Gatekeeper) แล้วสลับ: ของใหม่ไปข้าง ๆ (`.Ore.app.update-…`, copy เมื่อข้าม volume), ของเดิมเป็น
+  `.previous-…`, ของใหม่เข้าที่, ล้มตรงไหนย้ายกลับ, แล้วลบของเดิม — ไม่มี unsafe ไม่มี helper process: `tx.relaunch()` ของ Rune
+  เปิด bundle ที่ path เดิมหลัง process จบ
+- **`Updates` (features/settings)** — state machine ของแถว General › Updates: `Phase` = Idle(Last) / Checking / Downloading /
+  Ready / Installing / Held; `step(Event) -> Effect` (Look, Download, Install { relaunch }, Relaunch); เจอตัวใหม่ → ดาวน์โหลดเอง;
+  การดูที่ผู้ใช้ไม่ได้ขอ (`Due`) ล้มแล้วเงียบ แสดงสิ่งเดิมต่อ; ปุ่ม Check Now / Restart to Update / Download (Held)
+- **`Updating` (app/updates)** — worker `ore-updates` ทำงานของ `Software` (`latest` / `stage` / `install` ที่ block); ดูครั้งแรก
+  10 s หลัง poll แรก แล้วทุก 6 ชม. (`UPDATE_DUE`); Restart to Update → install → `tx.relaunch()`; ตอนปิด (`App::close`) ของที่
+  Ready เข้าที่ก่อน Ore จบ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene `settings-updates` ใช้
+  `DemoSoftware`; Windows/Linux ยังไม่มีแถว
+- **release (`scripts/release.sh`)** — build `aarch64-apple-darwin` (macOS 13+), ประกอบ `Ore.app` จาก `apps/desktop/bundle/`,
+  sign ด้วย Developer ID ที่หมดอายุช้าสุด (hardened runtime) และเช็กกับ requirement เดียวกับ updater, notarize + staple app,
+  zip ให้ updater, DMG (create-dmg, `scripts/dmg/`), notarize + staple DMG, ไฟล์เกิน 25 MiB (ขีดของ Pages) ไม่ปล่อย; ลง
+  `updates/public/ore/releases/` และเขียน `release.json` เป็นอย่างสุดท้าย — ไม่วางข้าง `appcast.xml` ของ Ore (Swift) เพราะ
+  `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; publish = push repo updates
+
 ## Feature pattern
 
 feature ทุกตัวหน้าตาเดียวกัน:
@@ -2416,7 +2453,7 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 
 1. Rune pin แค่ใน root `Cargo.toml`, rev เดียวกันทุกบรรทัด (รวม `[patch.crates-io]`)
 2. `crates/` ห้าม depend `features/` หรือ `apps/`; feature ห้าม depend feature อื่น, `apps/`, `ore-imap`, `ore-keychain`,
-   `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store` หรือ `ore-sync`
+   `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store`, `ore-sync` หรือ `ore-update`
 3. feature crate ชื่อ `ore-feature-<folder>`
 4. ทุก crate ของ Ore มี `#![forbid(unsafe_code)]` (FFI ในอนาคตแยกเป็น leaf module ที่ allow เฉพาะจุด)
 5. ไฟล์ `.rs` ไม่เกิน 800 บรรทัด (test อยู่ใน `tests.rs` ข้าง ๆ)

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Ore.app's Info.plist. scripts/release.sh fills in @VERSION@ (the workspace version) and @BUILD@
+     (major * 10000 + minor * 100 + patch) as it puts the app together. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Ore</string>
+	<key>CFBundleDisplayName</key>
+	<string>Ore</string>
+	<!-- The updater checks every download is signed for this identifier (apps/desktop/src/app.rs APP_ID). -->
+	<key>CFBundleIdentifier</key>
+	<string>com.khonlabs.ore</string>
+	<key>CFBundleExecutable</key>
+	<string>ore</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@BUILD@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>© Khon Labs</string>
+	<!-- Lets Ore be chosen as the default mail app: the system opens email links (mailto:) with it,
+	     and Rune hands them to App::open_url. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Email Address</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>mailto</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

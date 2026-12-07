@@ -29,6 +29,7 @@ mod scenes;
 mod serving;
 mod signing_in;
 mod sync;
+mod updates;
 mod wake;
 mod workers;
 
@@ -84,6 +85,10 @@ pub(crate) use scenes::SCENES;
 use signing_in::SignIns;
 use sync::Syncs;
 use sync::nearby::Nearby;
+#[cfg(target_os = "macos")]
+pub(crate) use updates::khon_labs;
+use updates::DemoSoftware;
+use updates::Updating;
 use wake::Wake;
 
 use crate::shell::{self, MenuBar};
@@ -184,6 +189,8 @@ pub struct App {
     pub(crate) menu_bar: MenuBar,
     /// Which app opens email links, where the system says and lets Ore become it.
     pub(crate) mail_app: Option<DefaultMailApp>,
+    /// This copy's updates, where it keeps itself current.
+    pub(crate) updating: Option<Updating>,
     /// What the Outbox shows of the messages whose tries failed.
     pub(crate) outbox: Outbox,
     /// The changes the person made, to take back.
@@ -293,6 +300,7 @@ impl App {
             icon: Icon::default(),
             menu_bar: MenuBar::default(),
             mail_app: None,
+            updating: None,
             outbox: Outbox::default(),
             wake,
             scope: Scope::AllInboxes,
@@ -364,6 +372,7 @@ impl App {
         }
         self.follow_unread();
         let linked = self.follow_mail_app();
+        let updated = self.poll_updates(now, tx);
         let menus = shell::menu_bar(self);
         self.menu_bar.show(menus);
         let told = self.notices.poll(now, tx.window_visible());
@@ -390,6 +399,7 @@ impl App {
             | asked
             | told
             | linked
+            | updated
             | ticked
             | accented
     }
@@ -424,8 +434,8 @@ impl App {
     }
 
     /// Keeps every draft being written as it stands, saves what is left to save and closes the
-    /// mail file, and keeps how the window is laid out, waiting for that: the window is going, or
-    /// the app quitting.
+    /// mail file, keeps how the window is laid out and puts in place an update downloaded, waiting
+    /// for that: the window is going, or the app quitting.
     pub(crate) fn close(&mut self, _: &mut Tx) {
         composer::leave_all(self);
         // The last passwords forgotten first, so the file lists only those still kept.
@@ -434,6 +444,8 @@ impl App {
         self.disk.close(self.store.take_changes(), self.calendars.take_changes());
         self.keep_layout();
         self.preferences.close();
+        // Last, once all else is kept: an update downloaded goes in for the next launch.
+        self.install_on_quit();
     }
 
     /// The window came to the front, `focused`, or left it. Ore's notifications stay quiet while
@@ -536,6 +548,7 @@ impl App {
             && self.phone.is_settled()
             && self.accent_is_settled()
             && self.mail_app.as_ref().is_none_or(DefaultMailApp::is_settled)
+            && self.updating.as_ref().is_none_or(Updating::is_settled)
     }
 
     /// Takes in what the disk finished. True when what the window shows changed.
