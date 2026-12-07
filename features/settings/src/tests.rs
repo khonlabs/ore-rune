@@ -33,6 +33,10 @@ pub(crate) struct Host {
     pub(crate) notification_access: Option<NotificationAccess>,
     /// How many times the system's settings for Ore's notifications were opened.
     pub(crate) notification_settings: usize,
+    /// This copy's updates, where it would keep itself current; none to start with.
+    pub(crate) updates: Option<Updates>,
+    /// What the row asked of the updates, in turn.
+    pub(crate) update_effects: Vec<UpdatesEffect>,
 }
 
 impl SettingsHost for Host {
@@ -111,9 +115,30 @@ impl SettingsHost for Host {
         self.notification_settings += 1;
     }
 
+    fn updates(&self) -> Option<&Updates> {
+        self.updates.as_ref()
+    }
+
+    fn check_for_updates(&mut self) {
+        self.step_updates(UpdatesEvent::Check);
+    }
+
+    fn restart_to_update(&mut self) {
+        self.step_updates(UpdatesEvent::Restart);
+    }
+
     fn calendar_settings(&self, _: &Kit, layer: &mut Vec<El>) -> El {
         layer.push(text("Over the page").key("calendar-settings-over"));
         text("The calendar's choices").key("calendar-settings")
+    }
+}
+
+impl Host {
+    /// Takes `event` into the updates, keeping what it asks.
+    pub(crate) fn step_updates(&mut self, event: UpdatesEvent) {
+        let Some(updates) = &mut self.updates else { return };
+        let effect = updates.step(event);
+        self.update_effects.push(effect);
     }
 }
 
@@ -142,6 +167,8 @@ pub(crate) fn window() -> Runtime<Host> {
         links: Vec::new(),
         notification_access: None,
         notification_settings: 0,
+        updates: None,
+        update_effects: Vec::new(),
     };
     let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

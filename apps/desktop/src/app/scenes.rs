@@ -29,7 +29,7 @@ use rune_notify::Permission;
 use super::accent::AlwaysChosen;
 use super::notify::MemoryNotifier;
 use super::sync::{Providers, Syncs, demo};
-use super::{App, DemoLinks, Half, MAIL_FILE, Mail, Unopened, stamp};
+use super::{App, DemoLinks, DemoSoftware, Half, MAIL_FILE, Mail, Unopened, stamp};
 
 /// A named state for headless snapshots: its name, and how it changes the launch state.
 pub(crate) type Scene = (&'static str, fn(&mut App));
@@ -73,6 +73,13 @@ pub(crate) const SCENES: &[Scene] = &[
     ("settings-mail-app", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
         s.offer_mail_app(Arc::new(DemoLinks::default()));
+        s.settings.open();
+    }),
+    // General with a newer Ore downloaded, ready to go in: its row is at the foot of the page.
+    ("settings-updates", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.offer_updates(Arc::new(DemoSoftware));
+        s.check_for_updates();
         s.settings.open();
     }),
     // General where the person turned Ore's notifications off in the system's settings.

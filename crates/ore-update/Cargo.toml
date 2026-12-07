@@ -1,0 +1,16 @@
+[package]
+name = "ore-update"
+description = "Keeping a copy of Ore current: reading Khon Labs' release feed, downloading the newer Ore it offers, checking that it is Khon Labs' notarized app, and putting it in this copy's place"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ore-net.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

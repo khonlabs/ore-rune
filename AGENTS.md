@@ -10,9 +10,9 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - `crates/ore-core`: headless mail domain. No Rune, no UI, no I/O.
 - `crates/ore-ui`: design system on rune-kit (theme, 8 pt grid, icons, formatting, widgets). Knows nothing about mail.
 - `crates/ore-imap`, `crates/ore-smtp`, `crates/ore-keychain`, `crates/ore-mime`, `crates/ore-net`, `crates/ore-store`,
-  `crates/ore-sync`: talking to IMAP and SMTP servers, account passwords in the system's credential store, mail format,
-  web requests and connections, mail on disk, keeping accounts in step with their servers and sending through them.
-  The app's to use; features never depend on them.
+  `crates/ore-sync`, `crates/ore-update`: talking to IMAP and SMTP servers, account passwords in the system's credential
+  store, mail format, web requests and connections, mail on disk, keeping accounts in step with their servers and sending
+  through them, keeping Ore itself current from Khon Labs' release feed. The app's to use; features never depend on them.
 
 ## Commands
 
@@ -24,6 +24,8 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - Headless look: `cargo build && target/debug/ore --snap out.png --scene reading --theme dark --settle`
   (`--list-scenes`, `--tree tree.json`). Check UI changes this way before calling them done.
 - `rune dev` — live patching / watch-and-restart (`rune.toml`).
+- `scripts/release.sh` — builds Ore.app for Apple silicon, signs, notarizes, and adds its DMG, updater zip and
+  `release.json` to the khonlabs/updates checkout (publishing that site is a separate push).
 
 ## Rules
 

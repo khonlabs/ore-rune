@@ -63,6 +63,14 @@ pub fn run() {
         let links = std::sync::Arc::new(app::LaunchServices::new(app.handle()));
         handle.update(move |app, _| app.offer_mail_app(links));
     }
+    // Keeping this copy current, in Settings, where it runs from Ore's app on a Mac. Snapshots and
+    // scripts leave the release feed alone: their scenes bring their own.
+    #[cfg(target_os = "macos")]
+    if !rune::is_headless()
+        && let Some(software) = app::khon_labs()
+    {
+        handle.update(move |app, _| app.offer_updates(software));
+    }
     app.chrome(chrome)
         // The window, each time the system makes it, for its icon to count the mail unread.
         .on_window(move |window| {

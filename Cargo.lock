@@ -2887,6 +2887,7 @@ dependencies = [
  "ore-store",
  "ore-sync",
  "ore-ui",
+ "ore-update",
  "rune",
  "rune-kit",
  "rune-notify",
@@ -3084,6 +3085,16 @@ dependencies = [
  "jiff",
  "rune",
  "rune-kit",
+]
+
+[[package]]
+name = "ore-update"
+version = "0.1.0"
+dependencies = [
+ "ore-net",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

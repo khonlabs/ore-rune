@@ -38,6 +38,7 @@ ore-store.workspace = true
 ore-oauth.workspace = true
 ore-sync.workspace = true
 ore-ui.workspace = true
+ore-update.workspace = true
 # The system's own Save dialog.
 rune = { workspace = true, features = ["native-file-dialog"] }
 rune-kit.workspace = true
