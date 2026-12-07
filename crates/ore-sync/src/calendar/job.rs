@@ -19,6 +19,8 @@ pub enum Job {
     Perform(Vec<Call>),
     /// Read a page of `calendar`'s events by `read`: the one `page` names, or the first.
     Read { calendar: Box<Calendar>, read: EventRead, page: Option<String> },
+    /// Put the calendar the service knows by `remote` on the account's list.
+    Subscribe { remote: String },
 }
 
 /// What came of a job.
@@ -35,6 +37,11 @@ pub enum Done {
         calendar: CalendarId,
         read: EventRead,
         result: Result<EventsRead, ServerError>,
+    },
+    /// The calendar asked for by `remote`, as the account's list has it now.
+    Subscribed {
+        remote: String,
+        result: Result<Box<Calendar>, ServerError>,
     },
 }
 
@@ -69,6 +76,7 @@ impl Job {
                 failure: Some(error),
             }),
             Self::Read { calendar, read, .. } => Done::Read { calendar: calendar.id, read, result: Err(error) },
+            Self::Subscribe { remote } => Done::Subscribed { remote, result: Err(error) },
         }
     }
 }
@@ -81,6 +89,10 @@ pub fn run(session: &mut dyn CalendarSession, job: Job) -> Done {
         Job::Read { calendar, read, page } => {
             let result = session.events(&calendar, &read, page.as_deref());
             Done::Read { calendar: calendar.id, read, result }
+        }
+        Job::Subscribe { remote } => {
+            let result = session.subscribe(&remote).map(Box::new);
+            Done::Subscribed { remote, result }
         }
     }
 }

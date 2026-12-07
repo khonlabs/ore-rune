@@ -7,7 +7,9 @@
 //!
 //! An account gone takes its calendars with it, from the store too. A change its service didn't take
 //! is told to the person ([`told`]). A worker that stops on its own has met a problem of Ore's: the
-//! person is told, and Get Mail starts another.
+//! person is told, and Get Mail starts another. A calendar the person asked to add waits for its
+//! service's answer, which [`CalendarSyncs::take_added`] gives; one an account's worker stopped
+//! before asking for is answered with that.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -36,6 +38,25 @@ pub(super) struct CalendarSyncs {
     unreached: BTreeSet<AccountId>,
     /// The accounts whose calendar workers stopped or couldn't start, kept here alone until Get Mail.
     stopped: BTreeSet<AccountId>,
+    /// The calendars asked to be added that no service will be asked for, as their accounts'
+    /// calendars aren't kept up to date, until taken.
+    given_up: Vec<Added>,
+}
+
+/// How adding a calendar the person asked for went: whether the calendar `account`'s service knows
+/// by `remote` is on its list, as the store's calendar, or why it isn't.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Added {
+    pub(super) account: AccountId,
+    pub(super) remote: String,
+    pub(super) result: Result<CalendarId, ServerError>,
+}
+
+impl Added {
+    /// How adding each of `ended`, by its account's service's id, went for `account`.
+    fn all(account: AccountId, ended: Vec<(String, Result<CalendarId, ServerError>)>) -> impl Iterator<Item = Self> {
+        ended.into_iter().map(move |(remote, result)| Self { account, remote, result })
+    }
 }
 
 /// What moving the accounts' calendar syncing on came to.
@@ -196,6 +217,41 @@ impl CalendarSyncs {
         self.move_each(mail, store, now, |syncing, store| syncing.search(store, words.to_vec(), now))
     }
 
+    /// The person asked at `now` for the calendar `account`'s service knows by `remote` on its list:
+    /// what to tell them of a worker that stopped. How it went comes from
+    /// [`take_added`](Self::take_added).
+    fn add(
+        &mut self,
+        mail: &MailStore,
+        store: &mut CalendarStore,
+        account: AccountId,
+        remote: String,
+        now: Timestamp,
+    ) -> Vec<String> {
+        let Some(line) = self.lines.get_mut(&account) else {
+            let why = ServerError::Unavailable(
+                "Ore isn’t keeping this account’s calendars up to date right now. Get Mail tries again.".to_owned(),
+            );
+            self.given_up.push(Added { account, remote, result: Err(why) });
+            return Vec::new();
+        };
+        let job = line.syncing.add(store, remote, now);
+        match line.hand_over(store, job, now) {
+            Ok(()) => Vec::new(),
+            Err(Stopped) => self.stop(mail, vec![account]),
+        }
+    }
+
+    /// How adding each calendar the person asked for went, since this was last asked: those still
+    /// being added are followed on.
+    fn take_added(&mut self) -> Vec<Added> {
+        let mut added = std::mem::take(&mut self.given_up);
+        for (&account, line) in &mut self.lines {
+            added.extend(Added::all(account, line.syncing.take_added()));
+        }
+        added
+    }
+
     /// How asking for `words` stands at each account of `mail` whose calendars are kept up to date,
     /// in the person's order: None where they weren't asked for, or other words were since.
     fn searched(&self, mail: &MailStore, words: &[String]) -> Vec<(AccountId, Option<Searched>)> {
@@ -222,12 +278,15 @@ impl CalendarSyncs {
         self.stop(mail, stopped)
     }
 
-    /// Keeps `accounts`, whose calendar workers stopped, here alone until Get Mail: what to tell the
-    /// person.
+    /// Keeps `accounts`, whose calendar workers stopped, here alone until Get Mail, giving up on the
+    /// calendars they were adding: what to tell the person.
     fn stop(&mut self, mail: &MailStore, accounts: Vec<AccountId>) -> Vec<String> {
         let mut problems = Vec::with_capacity(accounts.len());
         for account in accounts {
-            self.lines.remove(&account);
+            if let Some(mut line) = self.lines.remove(&account) {
+                line.syncing.give_up(&worker_stopped());
+                self.given_up.extend(Added::all(account, line.syncing.take_added()));
+            }
             self.stopped.insert(account);
             let title = title(mail, account);
             problems.push(format!(
@@ -294,10 +353,14 @@ impl Line {
     fn hand_over(&mut self, store: &mut CalendarStore, job: Option<Job>, now: Timestamp) -> Result<(), Stopped> {
         let Some(job) = job else { return Ok(()) };
         let Err(SendError(job)) = self.jobs.send(job) else { return Ok(()) };
-        let why = ServerError::Unavailable("Ore’s calendar worker for this account stopped.".to_owned());
-        self.syncing.finished(store, job.failed(why), now);
+        self.syncing.finished(store, job.failed(worker_stopped()), now);
         Err(Stopped)
     }
+}
+
+/// Why what an account's calendar worker was to do won't be done: it stopped.
+fn worker_stopped() -> ServerError {
+    ServerError::Unavailable("Ore’s calendar worker for this account stopped. Get Mail starts it again.".to_owned())
 }
 
 /// What to tell the person of the changes to `account`'s calendars that didn't go through, each
@@ -385,7 +448,32 @@ impl App {
         for problem in polled.problems {
             self.tell(problem);
         }
-        polled.changed
+        let changed = self.answer_added() | polled.changed;
+        if changed {
+            ore_feature_calendar::follow(self);
+        }
+        changed
+    }
+
+    /// Asks `account`'s calendar service to put the calendar it knows by `remote` on the account's
+    /// list: Add Calendar hears how it went, now or once the service answers.
+    pub(crate) fn add_calendar(&mut self, account: AccountId, remote: String) {
+        let problems = self.syncs.calendars.add(&self.store, &mut self.calendars, account, remote, format::now());
+        for problem in problems {
+            self.tell(problem);
+        }
+        self.answer_added();
+    }
+
+    /// Tells Add Calendar how adding each calendar went that the person asked for. True when any
+    /// went either way.
+    fn answer_added(&mut self) -> bool {
+        let added = self.syncs.calendars.take_added();
+        let any = !added.is_empty();
+        for Added { account, remote, result } in added {
+            ore_feature_calendar::calendar_added(self, account, remote, result);
+        }
+        any
     }
 
     /// The person looks at their calendars: each account's are read again when they were last

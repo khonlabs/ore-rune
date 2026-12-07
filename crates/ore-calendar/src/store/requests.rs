@@ -339,7 +339,7 @@ impl CalendarStore {
     }
 
     /// Lets request `id` go unasked: what it changed shows as it would without it.
-    fn drop_request(&mut self, id: RequestId) {
+    pub(super) fn drop_request(&mut self, id: RequestId) {
         let Some(request) = self.requests.remove(&id) else { return };
         self.journal.requests.insert(id);
         self.rebuild(request.work.events().collect::<Vec<_>>());

@@ -12,6 +12,7 @@ use ore_core::AccountId;
 use super::{CalendarStore, Listed};
 use crate::calendar::{Calendar, CalendarId};
 use crate::event::{Event, EventId, Series, Status};
+use crate::request::{RequestId, Work};
 
 /// How far a calendar's events have been read from its service.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -59,22 +60,7 @@ impl CalendarStore {
     pub fn apply_calendar_list(&mut self, account: AccountId, list: CalendarList) {
         let listed: HashSet<String> = list.calendars.iter().map(|calendar| calendar.remote.clone()).collect();
         for calendar in list.calendars {
-            let existing =
-                self.listed.values().find(|l| l.calendar.account == account && l.calendar.remote == calendar.remote);
-            let (id, listing) = match existing {
-                Some(existing) => (existing.calendar.id, existing.listing.clone()),
-                None => {
-                    self.next_calendar += 1;
-                    (CalendarId(self.next_calendar), Listing::Unread)
-                }
-            };
-            let calendar = Calendar { id, account, ..calendar };
-            if self.listed.get(&id).is_some_and(|kept| kept.calendar == calendar) {
-                continue;
-            }
-            self.listed.insert(id, Listed { calendar, listing });
-            self.journal.calendars.insert(id);
-            self.rebuild_calendar(id);
+            self.take_listed(account, calendar);
         }
         let gone: Vec<CalendarId> = self
             .listed
@@ -91,6 +77,44 @@ impl CalendarStore {
         }
         let token = list.token;
         self.change_account(account, |kept| kept.list_token = token);
+    }
+
+    /// Takes `calendar`, which `account`'s service just put on its list as the person asked: the
+    /// store's id for it. Taking it off the list, which the person asked for before, is let go:
+    /// they want it after all, and its service has it.
+    pub fn take_added(&mut self, account: AccountId, calendar: Calendar) -> CalendarId {
+        let id = self.take_listed(account, calendar);
+        let leaving: Vec<RequestId> = self
+            .requests
+            .values()
+            .filter(|request| request.work == Work::Unsubscribe { calendar: id })
+            .map(|request| request.id)
+            .collect();
+        for request in leaving {
+            self.drop_request(request);
+        }
+        id
+    }
+
+    /// Takes `calendar` as `account`'s service lists it, matched to one here by its service's id:
+    /// the store's id for it.
+    fn take_listed(&mut self, account: AccountId, calendar: Calendar) -> CalendarId {
+        let existing =
+            self.listed.values().find(|l| l.calendar.account == account && l.calendar.remote == calendar.remote);
+        let (id, listing) = match existing {
+            Some(existing) => (existing.calendar.id, existing.listing.clone()),
+            None => {
+                self.next_calendar += 1;
+                (CalendarId(self.next_calendar), Listing::Unread)
+            }
+        };
+        let calendar = Calendar { id, account, ..calendar };
+        if self.listed.get(&id).is_none_or(|kept| kept.calendar != calendar) {
+            self.listed.insert(id, Listed { calendar, listing });
+            self.journal.calendars.insert(id);
+            self.rebuild_calendar(id);
+        }
+        id
     }
 
     /// The calendars of `account` a full pass reads, in the order they show: those shown first. One

@@ -159,3 +159,39 @@ fn a_calendar_no_longer_there_is_refused() {
     // Read by what changed, a calendar gone is still gone, not a token run out to read it whole by.
     assert_eq!(session.events(&gone, &EventRead::Changes("s1".to_owned()), None).unwrap_err(), refused);
 }
+
+#[test]
+fn a_calendar_shared_with_the_account_is_put_on_its_list_shown() {
+    let google = GoogleCalendar::new();
+    let team = "team@group.calendar.google.com";
+    google.share(json!({ "id": team, "summary": "Team", "accessRole": "writer", "backgroundColor": "#16a765" }));
+    let mut session = session(&google);
+    let added = session.subscribe(team).unwrap();
+    assert_eq!((added.remote.as_str(), added.summary.as_str()), (team, "Team"));
+    assert_eq!(added.access, AccessRole::Writer);
+    assert!(added.selected && !added.hidden, "shown with its events");
+    let asked = google.asked().pop().unwrap();
+    assert_eq!(asked.method, Method::Post);
+    assert!(asked.url.ends_with("/users/me/calendarList?colorRgbFormat=true"));
+    let listed = session.calendars(None).unwrap();
+    assert!(listed.calendars.iter().any(|calendar| calendar.remote == team));
+}
+
+#[test]
+fn a_calendar_on_the_list_already_is_shown_again() {
+    let google = GoogleCalendar::new();
+    let team = "team@group.calendar.google.com";
+    google.add_calendar(json!({ "id": team, "summary": "Team", "accessRole": "reader", "hidden": true }));
+    let added = session(&google).subscribe(team).unwrap();
+    assert!(added.selected && !added.hidden);
+    assert_eq!(google.calendar(team).unwrap()["hidden"], false);
+}
+
+#[test]
+fn a_calendar_google_has_none_of_by_that_id_is_refused_for_the_person() {
+    let google = GoogleCalendar::new();
+    let refused = session(&google).subscribe("nobody@example.com").unwrap_err();
+    assert_eq!(refused, ServerError::Refused(crate::calendar::NOT_FOUND.to_owned()));
+    google.fail_next(Method::Post, 503, r#"{"error":{"code":503,"message":"Backend Error"}}"#);
+    assert!(session(&google).subscribe("nobody@example.com").unwrap_err().stops_all());
+}

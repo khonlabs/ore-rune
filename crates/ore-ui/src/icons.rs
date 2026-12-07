@@ -227,6 +227,13 @@ pub static ADD_ACCOUNT: Icon = Icon {
     body: r#"<circle cx="6.5" cy="5.25" r="2.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M2.25 13.25C2.25 10.9 4.15 9.25 6.5 9.25C7.4 9.25 8.25 9.5 8.95 9.95M12 9.5V14M9.75 11.75H14.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// A page of a calendar with a plus beside it: Add Calendar.
+pub static ADD_CALENDAR: Icon = Icon {
+    name: "ore-add-calendar",
+    view: 16.0,
+    body: r#"<path d="M7.5 11.5H3.75C3.06 11.5 2.5 10.94 2.5 10.25V4.75C2.5 4.06 3.06 3.5 3.75 3.5H9.25C9.94 3.5 10.5 4.06 10.5 4.75V8.5M2.5 6.5H10.5M5 2V4.5M8 2V4.5M12 9.5V14M9.75 11.75H14.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 /// A gear: Settings.
 pub static SETTINGS: Icon = Icon {
     name: "ore-settings",

@@ -21,7 +21,10 @@
 //! the jobs of the pass under way. What of it they were read for, a month at a time, is kept
 //! until Ore quits ([`Past`]). The person can also have the calendars they see searched by their
 //! service, whenever the events are ([`Event::Search`]), read the same way; how that went is
-//! followed by a [`Search`].
+//! followed by a [`Search`]. A calendar the person adds to the account's list by its service's id
+//! ([`Event::Subscribe`]) is added before the rest of the pass under way, or in a pass of its own,
+//! then read first; how that went is followed by an [`Adding`]. What the person asked for that a
+//! pass didn't get to, it ending short, goes on after it.
 
 use std::collections::VecDeque;
 use std::mem;
@@ -34,9 +37,11 @@ use crate::calendar::CalendarId;
 use crate::store::Listing;
 use crate::time::Window;
 
+mod adding;
 mod past;
 mod search;
 
+pub use adding::Adding;
 pub use past::Past;
 pub use search::{Search, Searched};
 
@@ -160,6 +165,16 @@ impl State {
         }
     }
 
+    /// Why the account asks its service nothing until something moves it on: paused for a
+    /// failure, or signed out. None while it may ask.
+    pub fn stopped_for(&self) -> Option<ServerError> {
+        match self {
+            Self::Paused { error, .. } => Some(error.clone()),
+            Self::SignedOut => Some(ServerError::NoCredentials),
+            Self::Resting { .. } | Self::Working(_) => None,
+        }
+    }
+
     /// Why nothing more is to be asked of the service for now, when the account waits for the
     /// person to sign in again. None when Ore may ask.
     pub fn waits_for_sign_in(&self) -> Option<ServerError> {
@@ -198,14 +213,28 @@ impl State {
         })
     }
 
+    /// The ids of the calendars being added to the account's list, or to be in the pass under way,
+    /// as the person gave them.
+    pub fn subscribing(&self) -> impl Iterator<Item = &str> + '_ {
+        self.jobs().filter_map(|job| match job {
+            Job::Subscribe(remote) => Some(remote.as_str()),
+            Job::List | Job::Perform | Job::Read { .. } => None,
+        })
+    }
+
     /// The reads apart from keeping the calendars in step under way, or to be in the pass under
     /// way, each with its calendar.
     fn reads_aside(&self) -> impl Iterator<Item = (CalendarId, &EventRead)> + '_ {
-        let jobs = match self {
-            Self::Working(pass) => Some(std::iter::once(&pass.job).chain(&pass.plan)),
+        self.jobs().filter_map(Job::aside)
+    }
+
+    /// The job under way and those to come after it in the pass, while one is.
+    fn jobs(&self) -> impl Iterator<Item = &Job> + '_ {
+        let pass = match self {
+            Self::Working(pass) => Some(pass),
             Self::Resting { .. } | Self::Paused { .. } | Self::SignedOut => None,
         };
-        jobs.into_iter().flatten().filter_map(Job::aside)
+        pass.into_iter().flat_map(|pass| std::iter::once(&pass.job).chain(&pass.plan))
     }
 
     /// When the clock next means something to it ([`Event::Tick`]): a full pass comes due or a
@@ -320,6 +349,8 @@ enum Job {
     /// Reading a page of a calendar's events: the one `page` names, or the first of the read its
     /// listing calls for.
     Read { calendar: CalendarId, page: Option<Page> },
+    /// Adding the calendar its service knows by this id to the account's list.
+    Subscribe(String),
 }
 
 impl Job {
@@ -329,6 +360,7 @@ impl Job {
             Self::List => Effect::List { hurry: true },
             Self::Perform => Effect::Perform,
             Self::Read { calendar, page } => Effect::Read { calendar: *calendar, page: page.clone() },
+            Self::Subscribe(remote) => Effect::Subscribe { remote: remote.clone() },
         }
     }
 
@@ -349,13 +381,19 @@ impl Job {
                 calendar,
                 page: Some(Page { read: read @ (EventRead::Past(_) | EventRead::Matching(_)), .. }),
             } => Some((*calendar, read)),
-            Self::List | Self::Perform | Self::Read { .. } => None,
+            Self::List | Self::Perform | Self::Read { .. } | Self::Subscribe(_) => None,
         }
     }
 
     /// Whether it is a search's read.
     fn searches(&self) -> bool {
         matches!(self.aside(), Some((_, EventRead::Matching(_))))
+    }
+
+    /// Whether the person asked for it, apart from keeping the calendars in step: a calendar to
+    /// add, or a read aside.
+    fn is_asked(&self) -> bool {
+        matches!(self, Self::Subscribe(_)) || self.aside().is_some()
     }
 }
 
@@ -380,7 +418,20 @@ impl Pass {
 
     /// Whether it makes the full pass asked for now: a full pass that has yet to read the list.
     fn covers_full_pass(&self) -> bool {
-        self.job == Job::List
+        self.job == Job::List || self.plan.contains(&Job::List)
+    }
+
+    /// Puts `job` before the one it was to start with.
+    fn first(&mut self, job: Job) {
+        let then = mem::replace(&mut self.job, job);
+        self.plan.push_front(then);
+    }
+
+    /// Adds the calendar its service knows by `remote` next, after the job under way and any other
+    /// calendar being added before it.
+    fn subscribe_next(&mut self, remote: String) {
+        let at = self.plan.iter().take_while(|job| matches!(job, Job::Subscribe(_))).count();
+        self.plan.insert(at, Job::Subscribe(remote));
     }
 
     /// Takes how its job went, short of a failure that stops everything.
@@ -407,6 +458,14 @@ impl Pass {
                 }
                 None
             }
+            (Job::Subscribe(_), Event::Subscribed(calendar)) => {
+                if let Some(calendar) = calendar {
+                    self.plan.push_front(Job::read(calendar));
+                }
+                None
+            }
+            // The person is told why it isn't on the list: the calendars are no less in step.
+            (Job::Subscribe(_), Event::Failed(_)) => None,
             (Job::List | Job::Perform, Event::Failed(error)) => Some(error),
             _ => return Took::Ignored,
         };
@@ -419,11 +478,15 @@ impl Pass {
     }
 
     /// Where the account stands once this pass ends at `now`, failed with `failure` or not: in
-    /// another full pass when one was asked for or came due, resting otherwise.
+    /// another full pass when one was asked for or came due, resting otherwise. What the person
+    /// asked for that it didn't get to goes on after the full pass's jobs, or in a pass of its own.
     fn end(self, now: Timestamp, failure: Option<ServerError>) -> State {
+        let asked = self.plan.into_iter().filter(Job::is_asked);
         let due = matches!(&self.kind, Kind::Between { next, .. } if *next <= now);
         if self.again || due {
-            return State::Working(Pass::full(None));
+            let mut full = Pass::full(None);
+            full.plan.extend(asked);
+            return State::Working(full);
         }
         let (next, last) = match self.kind {
             Kind::Full => (now + FULL_PASS_EVERY, Last::Synced { at: now, skipped: self.skipped }),
@@ -433,7 +496,19 @@ impl Pass {
             Some(why) => Last::Failed { at: now, why },
             None => last,
         };
-        State::Resting { next, last }
+        match Pass::asked(next, &last, asked) {
+            Some(pass) => State::Working(pass),
+            None => State::Resting { next, last },
+        }
+    }
+
+    /// A pass between full passes that does `jobs`, the person's, then rests as before: until
+    /// `next`, the last full pass having ended as `last` says. None when there are none.
+    fn asked(next: Timestamp, last: &Last, jobs: impl IntoIterator<Item = Job>) -> Option<Self> {
+        let mut jobs = jobs.into_iter();
+        let mut pass = Self::new(jobs.next()?, Kind::Between { next, last: last.clone() }, None);
+        pass.plan.extend(jobs);
+        Some(pass)
     }
 }
 
@@ -471,6 +546,13 @@ pub enum Event {
     /// under way, in place of what an earlier search had yet to start. Paused or signed out, they
     /// are not.
     Search(Vec<(CalendarId, String)>),
+    /// The person asked for the calendar its service knows by this id on the account's list: it is
+    /// added after the job under way, or in a pass of its own between full passes. Paused, the
+    /// account tries again with it first; signed out, it isn't asked.
+    Subscribe(String),
+    /// The calendar asked for is on the account's list, and the store took it: it is read next
+    /// when some, the weeks around today first.
+    Subscribed(Option<CalendarId>),
     /// The worker read the calendar list and the store took it: these calendars are read, in this
     /// order.
     Listed(Vec<CalendarId>),
@@ -511,6 +593,8 @@ pub enum Effect {
     /// Read a page of `calendar`'s events: the one `page` names, or the first of the read its
     /// listing calls for ([`EventRead::of`]).
     Read { calendar: CalendarId, page: Option<Page> },
+    /// Add the calendar its service knows by `remote` to the account's list.
+    Subscribe { remote: String },
 }
 
 /// Moves an account's calendar syncing in `state` on by `event`, which came at `now`.
@@ -531,6 +615,10 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             Event::Search(searches) => {
                 let reads = searches.into_iter().map(|(calendar, words)| (calendar, EventRead::Matching(words)));
                 read_aside(state, reads.collect())
+            }
+            Event::Subscribe(remote) => {
+                let pass = Pass::new(Job::Subscribe(remote), Kind::Between { next: *next, last: last.clone() }, None);
+                enter(state, State::Working(pass))
             }
             _ => Effect::None,
         },
@@ -562,6 +650,10 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 pass.plan.extend(reads.map(Job::read_aside));
                 Effect::None
             }
+            Event::Subscribe(remote) => {
+                pass.subscribe_next(remote);
+                Effect::None
+            }
             Event::Refresh | Event::Reconnect => {
                 pass.again |= !pass.covers_full_pass();
                 Effect::None
@@ -580,17 +672,20 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             },
         },
         State::Paused { until, error, failures } => {
-            let resume = match event {
+            let resume = match &event {
                 Event::Tick => *until <= now,
-                Event::Refresh => true,
+                Event::Refresh | Event::Subscribe(_) => true,
                 Event::Reconnect => matches!(error, ServerError::Unavailable(_)),
                 _ => false,
             };
             if !resume {
                 return Effect::None;
             }
-            let streak = Streak { error: error.clone(), failures: *failures };
-            enter(state, State::Working(Pass::full(Some(streak))))
+            let mut pass = Pass::full(Some(Streak { error: error.clone(), failures: *failures }));
+            if let Event::Subscribe(remote) = event {
+                pass.first(Job::Subscribe(remote));
+            }
+            enter(state, State::Working(pass))
         }
         State::SignedOut => match event {
             Event::Refresh => enter(state, State::Working(Pass::full(None))),
@@ -603,11 +698,10 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
 /// the calendars in step, each of its calendar; none when there are none.
 fn read_aside(state: &mut State, reads: Vec<(CalendarId, EventRead)>) -> Effect {
     let State::Resting { next, last } = state else { return Effect::None };
-    let mut jobs = reads.into_iter().map(Job::read_aside);
-    let Some(job) = jobs.next() else { return Effect::None };
-    let mut pass = Pass::new(job, Kind::Between { next: *next, last: last.clone() }, None);
-    pass.plan.extend(jobs);
-    enter(state, State::Working(pass))
+    match Pass::asked(*next, last, reads.into_iter().map(Job::read_aside)) {
+        Some(pass) => enter(state, State::Working(pass)),
+        None => Effect::None,
+    }
 }
 
 /// Puts the account in `new`, saying what that asks.

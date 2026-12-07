@@ -4,9 +4,9 @@
 //!
 //! Besides the refusals every Google API gives, three answers say something of what was asked:
 //! nothing there (404, or 410 for an event deleted or a sync token run out), an id already taken
-//! by an event made (409), and an event changed since the version a change was made on (412). A
-//! read of a calendar's events tells the two kinds of nothing apart: a calendar gone (404) is not
-//! a sync token run out (410).
+//! by an event made or a calendar already on the list (409), and an event changed since the
+//! version a change was made on (412). A read of a calendar's events tells the two kinds of nothing
+//! apart: a calendar gone (404) is not a sync token run out (410).
 
 use std::sync::Arc;
 
@@ -194,6 +194,12 @@ impl Api {
     pub fn patch_calendar(&self, calendar: &str, body: &Value) -> Result<Reply<CalendarListEntry>, ServerError> {
         let url = format!("{HOST}/users/me/calendarList/{}{}", segment(calendar), query(&[("colorRgbFormat", "true")]));
         self.reply(json(Request::new(Method::Patch, url), body))
+    }
+
+    /// Puts a calendar on the account's list by `body`, which names it.
+    pub fn subscribe(&self, body: &Value) -> Result<Reply<CalendarListEntry>, ServerError> {
+        let url = format!("{HOST}/users/me/calendarList{}", query(&[("colorRgbFormat", "true")]));
+        self.reply(json(Request::post(url), body))
     }
 
     /// Takes `calendar` off the account's list.

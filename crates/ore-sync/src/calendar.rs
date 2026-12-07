@@ -2,7 +2,8 @@
 //! account's calendar list is read whole, with the service's colours and the account's settings;
 //! a calendar's events a page at a time, by an [`EventRead`]: the weeks around today first, then
 //! everything from a year back on, then only what changed since. Changes made here reach the
-//! service one call at a time ([`CalendarSession::perform`]).
+//! service one call at a time ([`CalendarSession::perform`]). A calendar the person adds by its id
+//! is put on the list at once, the person waiting on the answer ([`CalendarSession::subscribe`]).
 //!
 //! The account's worker holds its calendar session and does one [`Job`] at a time ([`run`]);
 //! [`Syncing`] stands between the account's calendar state machine ([`ore_calendar::sync`]) and
@@ -39,7 +40,16 @@ pub trait CalendarSession: Send {
 
     /// Asks the service to do what `call` asks: its copies of what it changed.
     fn perform(&mut self, call: &Call) -> Result<Answer, CallError>;
+
+    /// Puts the calendar the service knows by `remote` on the account's list, shown with its events:
+    /// the calendar as listed, with no ids of the store's. One the service has none by, or none the
+    /// account may see, is refused ([`NOT_FOUND`]); one on the list already is shown again.
+    fn subscribe(&mut self, remote: &str) -> Result<Calendar, ServerError>;
 }
+
+/// Why a calendar asked for by its id isn't added, when the service has none the account may see by
+/// it: the same whatever the service, said to the person.
+pub const NOT_FOUND: &str = "There’s no calendar with that ID, or it isn’t shared with you.";
 
 /// What a read of a calendar's events gave.
 #[derive(Clone, Debug, PartialEq, Eq)]

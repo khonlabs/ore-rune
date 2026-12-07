@@ -131,6 +131,10 @@ impl CalendarHost for App {
     fn write(&mut self, prefill: Prefill) {
         App::write(self, prefill);
     }
+
+    fn add_calendar(&mut self, account: AccountId, remote: String) {
+        App::add_calendar(self, account, remote);
+    }
 }
 
 impl SidebarHost for App {

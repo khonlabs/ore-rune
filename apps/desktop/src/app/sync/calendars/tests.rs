@@ -12,27 +12,32 @@ use ore_calendar::{
     AccessRole, Calendar, CalendarId, CalendarIntent, Event, EventId, EventTime, Palette, Scope, Settings, Window,
 };
 use ore_core::{Account, AccountId, ServerError, Timestamp};
-use ore_sync::demo::DemoCalendar;
+use ore_sync::calendar::NOT_FOUND;
+use ore_sync::demo::{DemoCalendar, DemoCalendarSession};
 use ore_sync::{CalendarSession, CallError, EventsRead, Session, Transport, Watch};
 use ore_ui::format;
-use rune::{Key, Runtime};
+use rune::{Key, Mods, Runtime};
 
 use super::told;
 use crate::app::sync::{Servers, demo};
 use crate::app::{App, sync};
-use crate::testing::{click, press, press_tab, settle, shift_command, told as notices, window};
+use crate::testing::{click, press, press_tab, settle, shift_command, shows, told as notices, type_text, window};
 
 /// The demo account, whose calendars the tests keep up to date.
 const SYNCED: AccountId = sync::demo::ACCOUNT;
 
 const MINE: &str = "nok@demo.example";
 const TEAM: &str = "team@demo.example";
+/// The lunch club's calendar, shared with the demo account, which may add it.
+const LUNCH: &str = "lunch@demo.example";
 
 /// The calendar service of the demo account alone: its mail, and every other account's, is kept
-/// here alone. A service that starts `broken` has its first session panic as a bug in one would.
+/// here alone. A service that starts `broken` has its first session panic as a bug in one would;
+/// one whose `adding_breaks` has its sessions panic when asked to add a calendar.
 struct Calendars {
     service: DemoCalendar,
     broken: bool,
+    adding_breaks: bool,
 }
 
 impl Servers for Calendars {
@@ -55,7 +60,40 @@ impl Servers for Calendars {
         if std::mem::take(&mut self.broken) {
             return Some(Box::new(Panics));
         }
-        Some(Box::new(self.service.session()))
+        let session = self.service.session();
+        if self.adding_breaks {
+            return Some(Box::new(PanicsAdding(session)));
+        }
+        Some(Box::new(session))
+    }
+}
+
+/// A session of the demo service that panics when asked to add a calendar, as a bug would.
+struct PanicsAdding(DemoCalendarSession);
+
+impl CalendarSession for PanicsAdding {
+    fn calendars(&mut self, token: Option<&str>) -> Result<CalendarList, ServerError> {
+        self.0.calendars(token)
+    }
+
+    fn palette(&mut self) -> Result<Palette, ServerError> {
+        self.0.palette()
+    }
+
+    fn settings(&mut self) -> Result<Settings, ServerError> {
+        self.0.settings()
+    }
+
+    fn events(&mut self, calendar: &Calendar, read: &EventRead, page: Option<&str>) -> Result<EventsRead, ServerError> {
+        self.0.events(calendar, read, page)
+    }
+
+    fn perform(&mut self, call: &ore_calendar::Call) -> Result<ore_calendar::request::Answer, CallError> {
+        self.0.perform(call)
+    }
+
+    fn subscribe(&mut self, _: &str) -> Result<Calendar, ServerError> {
+        panic!("a bug in adding a calendar")
     }
 }
 
@@ -79,6 +117,10 @@ impl CalendarSession for Panics {
     }
 
     fn perform(&mut self, _: &ore_calendar::Call) -> Result<ore_calendar::request::Answer, CallError> {
+        panic!("a bug in the calendar session")
+    }
+
+    fn subscribe(&mut self, _: &str) -> Result<Calendar, ServerError> {
         panic!("a bug in the calendar session")
     }
 }
@@ -110,9 +152,33 @@ fn service() -> DemoCalendar {
 /// The demo, the demo account beside its own, in a window reaching the calendars of `service`;
 /// a `broken` one's first session panics.
 fn calendars_of(service: &DemoCalendar, broken: bool) -> (Runtime<App>, Receiver<()>) {
-    let mut app = crate::testing::demo().syncing_with(Box::new(Calendars { service: service.clone(), broken }));
+    window_on(Calendars { service: service.clone(), broken, adding_breaks: false })
+}
+
+/// The demo, the demo account beside its own, in a window reaching `calendars`.
+fn window_on(calendars: Calendars) -> (Runtime<App>, Receiver<()>) {
+    let mut app = crate::testing::demo().syncing_with(Box::new(calendars));
     app.add_demo_account();
     window(app)
+}
+
+/// The service, sharing the lunch club's calendar with the account, a lunch on it in two hours.
+fn sharing() -> DemoCalendar {
+    let lunch =
+        Calendar { access: AccessRole::Reader, ..Calendar::new(CalendarId::default(), SYNCED, LUNCH, "Lunch Club") };
+    let service = service().with_shared(vec![lunch]);
+    service.put(LUNCH, meeting("khao soi", 2 * 60));
+    service
+}
+
+/// Opens Add Calendar from the calendar's sidebar, and asks for `id` in it.
+fn add(rt: &mut Runtime<App>, woken: &Receiver<()>, id: &str) {
+    press_tab(rt, woken, "Calendar");
+    click(rt, woken, "add-calendar-button");
+    click(rt, woken, "add-calendar-id");
+    type_text(rt, id);
+    press(rt, Key::Enter, Mods::default());
+    settle(rt, woken);
 }
 
 /// The id of the event `id` on the account's calendar its service calls `remote`.
@@ -262,4 +328,71 @@ fn setbacks_are_told_a_sentence_for_each_kind() {
             "Work can’t keep focus time events, so Ore won’t offer them there again. Not on this calendar.",
         ]
     );
+}
+
+#[test]
+fn a_calendar_added_by_its_id_joins_the_list_with_its_events_and_the_sheet_closes() {
+    let service = sharing();
+    let (mut rt, woken) = calendars_of(&service, false);
+    settle(&mut rt, &woken);
+    add(&mut rt, &woken, "Lunch@Demo.Example");
+    assert!(!rt.state.calendar.half.is_asking(), "the sheet closed");
+    assert_eq!(titles(&rt), [MINE, "Lunch Club", "Team"]);
+    assert!(rt.state.calendars.event(&event_id(&rt, LUNCH, "khao soi")).is_some(), "its events are read at once");
+    assert!(notices(&rt).is_empty(), "{:?}", notices(&rt));
+}
+
+#[test]
+fn an_id_its_service_doesnt_know_is_refused_in_the_sheet() {
+    let service = sharing();
+    let (mut rt, woken) = calendars_of(&service, false);
+    settle(&mut rt, &woken);
+    add(&mut rt, &woken, "nobody@demo.example");
+    assert!(rt.state.calendar.half.is_asking(), "the sheet stays to put the ID right");
+    assert!(shows(&rt, NOT_FOUND));
+    assert_eq!(titles(&rt), [MINE, "Team"]);
+    assert!(notices(&rt).is_empty(), "said in the sheet alone");
+}
+
+#[test]
+fn a_service_out_of_reach_is_said_and_the_calendar_added_once_it_is_back() {
+    let service = sharing();
+    let (mut rt, woken) = calendars_of(&service, false);
+    settle(&mut rt, &woken);
+    service.fail_with(Some(ServerError::Unavailable("The demo service is down.".to_owned())));
+    add(&mut rt, &woken, LUNCH);
+    assert!(rt.state.calendar.half.is_asking() && shows(&rt, "The demo service is down."));
+
+    service.fail_with(None);
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt, &woken);
+    assert!(!rt.state.calendar.half.is_asking());
+    assert_eq!(titles(&rt), [MINE, "Lunch Club", "Team"]);
+}
+
+#[test]
+fn a_worker_that_stops_while_adding_answers_the_sheet() {
+    let (mut rt, woken) = window_on(Calendars { service: sharing(), broken: false, adding_breaks: true });
+    settle(&mut rt, &woken);
+    add(&mut rt, &woken, LUNCH);
+    assert!(rt.state.calendar.half.is_asking(), "the sheet stays, told why");
+    assert!(shows(&rt, "Ore’s calendar worker for this account stopped. Get Mail starts it again."));
+    let told: Vec<String> = notices(&rt).into_iter().map(|(_, text)| text).collect();
+    assert_eq!(
+        told,
+        ["Ore stopped keeping Demo’s calendars up to date after a problem of its own. Get Mail tries again."]
+    );
+}
+
+#[test]
+fn removing_the_account_puts_its_sheet_away() {
+    let service = sharing();
+    let (mut rt, woken) = calendars_of(&service, false);
+    settle(&mut rt, &woken);
+    press_tab(&mut rt, &woken, "Calendar");
+    click(&mut rt, &woken, "add-calendar-button");
+    assert!(rt.state.calendar.half.is_asking());
+    rt.update(|app, _| app.remove_account(SYNCED, 0.0));
+    settle(&mut rt, &woken);
+    assert!(!rt.state.calendar.half.is_asking() && rt.find("add-calendar-dialog").is_none());
 }

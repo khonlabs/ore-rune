@@ -397,3 +397,27 @@ fn an_accounts_own_calendars_stay_in_its_list() {
     let gone = CalendarIntent::RemoveCalendar { calendar: CalendarId(9) };
     assert_eq!(apply(&mut store, gone), Err(IntentError::NotFound));
 }
+
+#[test]
+fn a_calendar_added_by_its_id_joins_the_list_unread_and_leaves_the_lists_token() {
+    let mut store = store();
+    store.apply_calendar_list(ACCOUNT, CalendarList { token: Some("list-1".to_owned()), ..CalendarList::default() });
+    let added = store.take_added(ACCOUNT, calendar("lunch@example.com", AccessRole::FreeBusyReader));
+    assert_eq!(added, CalendarId(4));
+    assert_eq!(store.calendar(added).map(|calendar| calendar.remote.as_str()), Some("lunch@example.com"));
+    assert_eq!(store.listing(added), Some(&crate::store::Listing::Unread));
+    assert_eq!(store.account(ACCOUNT).and_then(|account| account.list_token.as_deref()), Some("list-1"));
+    let again = store.take_added(ACCOUNT, calendar("lunch@example.com", AccessRole::FreeBusyReader));
+    assert_eq!(again, added, "one already listed keeps its id");
+}
+
+#[test]
+fn a_calendar_added_back_before_its_removal_reached_its_service_stays() {
+    let mut store = store();
+    let change = apply(&mut store, CalendarIntent::RemoveCalendar { calendar: TEAM }).unwrap();
+    assert_eq!(store.take_added(ACCOUNT, calendar("team", AccessRole::Writer)), TEAM);
+    assert!(store.calendar(TEAM).is_some() && store.event(&id(TEAM, "offsite")).is_some());
+    assert!(waiting(&store).is_empty(), "taking it off is let go");
+    assert_eq!(store.undo(&change, now()), Err(UndoError::AlreadySaved));
+    assert!(store.calendar(TEAM).is_some());
+}

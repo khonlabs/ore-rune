@@ -10,7 +10,7 @@ use ore_calendar::occurrence::{Occurrence, occurrences};
 use ore_calendar::{Response, Window};
 
 use super::events::around;
-use super::{HOLIDAYS, TEAM, calendars};
+use super::{COLLEAGUE, HOLIDAYS, LUNCH_CLUB, TEAM, calendars, shared};
 use crate::app::sync::demo::account;
 
 /// 10:00 on Wednesday 9 December 2026 in Bangkok.
@@ -124,11 +124,23 @@ fn the_offsite_and_holidays_take_whole_days() {
 }
 
 #[test]
-fn every_event_is_on_one_of_the_accounts_calendars() {
+fn every_event_is_on_one_of_the_accounts_calendars_or_one_shared_with_it() {
     let owner = account();
-    let listed: Vec<String> = calendars(&owner).into_iter().map(|calendar| calendar.remote).collect();
+    let listed: Vec<String> =
+        calendars(&owner).into_iter().chain(shared(&owner)).map(|calendar| calendar.remote).collect();
     let held = around(&owner, NOW.parse().unwrap(), &bangkok());
     assert!(held.iter().all(|(calendar, _)| listed.contains(calendar)));
-    assert!(held.iter().any(|(calendar, _)| calendar == TEAM));
-    assert!(held.iter().any(|(calendar, _)| *calendar == owner.email));
+    for calendar in [TEAM, owner.email.as_str(), COLLEAGUE, LUNCH_CLUB] {
+        assert!(held.iter().any(|(on, _)| on == calendar), "{calendar} has events");
+    }
+}
+
+#[test]
+fn the_lunch_club_eats_on_wednesday_and_the_colleague_sees_the_dentist_on_tuesday() {
+    let week = week();
+    let lunches: Vec<String> =
+        titled(&week, "Lunch club").iter().map(|(calendar, lunch)| format!("{} {calendar}", when(lunch))).collect();
+    assert_eq!(lunches, [format!("Wed 12:00 {LUNCH_CLUB}")]);
+    let dentist: Vec<String> = titled(&week, "Dentist").iter().map(|(_, visit)| when(visit)).collect();
+    assert_eq!(dentist, ["Tue 08:30"]);
 }

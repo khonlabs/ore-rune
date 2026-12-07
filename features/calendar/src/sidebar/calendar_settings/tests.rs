@@ -220,6 +220,22 @@ fn a_calendar_gone_while_its_settings_are_open_takes_them_with_it() {
     rt.update(|host, _| host.change_calendars(CalendarIntent::RemoveCalendar { calendar: HOLIDAYS }));
     settle(&mut rt);
     assert!(!shown(&rt, &key("dialog")), "nothing left to set");
+    rt.update(|host, _| crate::follow(host));
+    assert!(!rt.state.half.calendar_settings.is_open() && !rt.state.half.is_asking(), "the keys move again");
+}
+
+#[test]
+fn an_account_gone_takes_the_settings_of_its_calendars_with_it() {
+    let mut rt = colorful();
+    open_settings(&mut rt, TEAM);
+    rt.update(|host, _| crate::follow(host));
+    assert!(rt.state.half.calendar_settings.is_open(), "the calendar and its account are here");
+    rt.update(|host, _| {
+        host.accounts.clear();
+        crate::follow(host);
+    });
+    settle(&mut rt);
+    assert!(!rt.state.half.calendar_settings.is_open() && !shown(&rt, &key("dialog")));
 }
 
 #[test]

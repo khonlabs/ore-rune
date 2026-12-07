@@ -177,6 +177,33 @@ fn a_calendar_taken_off_the_list_here_stays_off_it() {
     assert!(pass(&mut syncing, &mut store, &service, now() + FULL_PASS_EVERY).is_empty());
     let remotes: Vec<String> = store.calendars().into_iter().map(|calendar| calendar.remote.clone()).collect();
     assert_eq!(remotes, [MINE], "the service lists it no more");
+
+    let job = syncing.add(&mut store, "Team@Demo.Example".to_owned(), now() + FULL_PASS_EVERY);
+    drive(&mut syncing, &mut store, &service, job, now() + FULL_PASS_EVERY);
+    let team = id_of(&store, TEAM);
+    assert_eq!(syncing.take_added(), [("Team@Demo.Example".to_owned(), Ok(team))], "added back by its id");
+    assert_eq!(shown(&store, TEAM), ["standup"]);
+}
+
+#[test]
+fn a_calendar_shared_with_the_account_is_added_by_its_id_and_any_other_is_refused() {
+    let lunch = Calendar::new(CalendarId::default(), ACCOUNT, "lunch@demo.example", "Lunch Club");
+    let service = service().with_shared(vec![Calendar { selected: false, hidden: true, ..lunch }]);
+    service.put("lunch@demo.example", timed("noodles", "2026-12-09T05:00:00Z", "2026-12-09T06:00:00Z"));
+    let (mut syncing, mut store) = synced(&service);
+    assert_eq!(store.calendars().len(), 2, "not on the list until added");
+
+    let job = syncing.add(&mut store, "lunch@demo.example".to_owned(), now());
+    drive(&mut syncing, &mut store, &service, job, now());
+    let lunch = id_of(&store, "lunch@demo.example");
+    assert!(store.calendar(lunch).is_some_and(|calendar| calendar.selected && !calendar.hidden), "shown");
+    assert_eq!(shown(&store, "lunch@demo.example"), ["noodles"]);
+
+    let job = syncing.add(&mut store, "nobody@demo.example".to_owned(), now());
+    drive(&mut syncing, &mut store, &service, job, now());
+    let added = syncing.take_added();
+    let refused = ServerError::Refused(crate::calendar::NOT_FOUND.to_owned());
+    assert_eq!(added, [("lunch@demo.example".to_owned(), Ok(lunch)), ("nobody@demo.example".to_owned(), Err(refused))]);
 }
 
 #[test]

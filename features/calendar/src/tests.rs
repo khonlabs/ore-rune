@@ -15,7 +15,7 @@ use ore_calendar::time::{EventTime, zone_named};
 use ore_core::Provider;
 use ore_core::people::{Met, People};
 use ore_ui::Theme;
-use rune::{Cx, Env, Runtime, col, el, row};
+use rune::{Cx, Env, Runtime, col, row};
 
 use super::*;
 
@@ -58,6 +58,8 @@ pub(crate) struct Host {
     pub drawn: Cell<u128>,
     /// Whom the account exchanges mail with, as often as each was met.
     pub correspondents: Vec<Address>,
+    /// The calendars each account's service was asked to add, by their IDs, in order.
+    pub added: Vec<(AccountId, String)>,
 }
 
 impl CalendarHost for Host {
@@ -162,6 +164,11 @@ impl CalendarHost for Host {
             people.forget(&sender.email);
         }
         people.matching(typed, limit)
+    }
+
+    /// As the app does: the service is asked, and answers once a test says how it went.
+    fn add_calendar(&mut self, account: AccountId, remote: String) {
+        self.added.push((account, remote));
     }
 }
 
@@ -281,6 +288,7 @@ pub(crate) fn host(kind: Kind) -> Host {
         written: Vec::new(),
         drawn: Cell::new(0),
         correspondents: correspondents(),
+        added: Vec::new(),
     }
 }
 
@@ -300,7 +308,8 @@ pub(crate) fn correspondents() -> Vec<Address> {
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(host.dark);
     let mut layer = Vec::new();
-    let side = col().w(SIDEBAR).h_full().child(sidebar::view(host, scheme, el()));
+    let footer = sidebar::add_calendar::button(host, scheme);
+    let side = col().w(SIDEBAR).h_full().child(sidebar::view(host, scheme, footer));
     let page = col().grow(1.0).min_w(0.0).h_full().child(super::view(host, scheme, &mut layer));
     overlays(host, scheme, &mut layer);
     rune_kit::root(row().w_full().h_full().child(side).child(page), layer)

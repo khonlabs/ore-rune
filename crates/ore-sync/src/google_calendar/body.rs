@@ -1,8 +1,8 @@
 //! What Ore writes to Google Calendar: a whole event to make, the fields an edit changes, an answer
-//! to an invitation, a calendar's settings in the account's list. An edit is a patch: it names only
-//! what it changes, and `null` takes a field back to its default (an event's colour back to its
-//! calendar's, a call off it). Times are written as moments with the zone they were written in, and
-//! a time that changes kind clears the other kind's field.
+//! to an invitation, a calendar's settings in the account's list, a calendar to add to it. An edit
+//! is a patch: it names only what it changes, and `null` takes a field back to its default (an
+//! event's colour back to its calendar's, a call off it). Times are written as moments with the
+//! zone they were written in, and a time that changes kind clears the other kind's field.
 
 use ore_calendar::change::{CalendarListChange, ColorChange, ConferenceChange, EventChanges, RecurrenceChange};
 use ore_calendar::event::{
@@ -137,6 +137,19 @@ pub(super) fn calendar_change(change: &CalendarListChange) -> Value {
             json!({ "defaultReminders": reminders.iter().map(reminder).collect::<Vec<_>>() })
         }
     }
+}
+
+/// The calendar `id`, to put on the account's list. It shows there with its events, as the person
+/// adding it expects: Google Calendar would add it with them hidden.
+pub(super) fn subscription(id: &str) -> Value {
+    let mut body = shown();
+    body["id"] = id.into();
+    body
+}
+
+/// A calendar shown in the account's list, with its events.
+pub(super) fn shown() -> Value {
+    json!({ "selected": true, "hidden": false })
 }
 
 fn put_text(body: &mut Map<String, Value>, name: &str, text: &str) {

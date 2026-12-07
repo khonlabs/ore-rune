@@ -4,8 +4,9 @@
 //! requests as Google Calendar does, as far as Ore asks: a sync token is the number of the last
 //! change a read saw, an instance a series makes has the id `<series>_<start>`, a patch merges into
 //! what is there, and a search (`q`) finds the events that hold each word, without regard to case,
-//! in their title, place, details or people. What tests do to it stands for other devices and other
-//! people.
+//! in their title, place, details or people. A calendar shared with the account may be put on its
+//! list by its id; one on the list already is a conflict (409). What tests do to it stands for
+//! other devices and other people.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -32,6 +33,8 @@ struct State {
     asked: Vec<Request>,
     /// The account's calendar list, as Google Calendar writes each entry.
     calendars: Vec<Kept>,
+    /// The calendars shared with the account that aren't on its list, as entries of it.
+    shared: Vec<Value>,
     /// Each calendar's events, by its id.
     events: BTreeMap<String, Vec<Kept>>,
     colors: Value,
@@ -84,6 +87,11 @@ impl GoogleCalendar {
         let id = entry["id"].as_str().unwrap_or_default().to_owned();
         state.events.entry(id).or_default();
         state.calendars.push(Kept { resource: entry, changed });
+    }
+
+    /// Shares `entry`'s calendar with the account, for it to put on its list by its id.
+    pub fn share(&self, entry: Value) {
+        self.lock().shared.push(entry);
     }
 
     /// Takes the calendar `id` out of the account's list.
@@ -214,6 +222,7 @@ impl State {
         let version = request.headers.iter().find(|(name, _)| *name == "If-Match").map(|(_, value)| value.as_str());
         match (request.method, segments.as_slice()) {
             (Method::Get, ["users", "me", "calendarList"]) => self.calendar_list(&query),
+            (Method::Post, ["users", "me", "calendarList"]) => self.subscribe(body),
             (Method::Patch, ["users", "me", "calendarList", id]) => self.patch_calendar(id, body),
             (Method::Delete, ["users", "me", "calendarList", id]) => self.unsubscribe(id),
             (Method::Get, ["colors"]) => answer(200, &self.colors.to_string()),
@@ -392,6 +401,30 @@ impl State {
             kept.changed = changed;
         }
         self.keep(destination, moved, Some(changed))
+    }
+
+    /// Puts the calendar `body` names on the list, as `body` says: one shared with the account, or
+    /// one it took off. One on it already is a conflict.
+    fn subscribe(&mut self, body: Value) -> Response {
+        let id = body["id"].as_str().unwrap_or_default().to_owned();
+        let changed = self.next_change();
+        if let Some(kept) = self.calendars.iter_mut().find(|kept| kept.resource["id"] == id.as_str()) {
+            if kept.resource["deleted"] != true {
+                return answer(409, r#"{"error":{"code":409,"message":"Already Exists"}}"#);
+            }
+            merge(&mut kept.resource, json!({ "deleted": null }));
+            merge(&mut kept.resource, body);
+            kept.changed = changed;
+            return answer(200, &kept.resource.to_string());
+        }
+        let Some(at) = self.shared.iter().position(|entry| entry["id"] == id.as_str()) else {
+            return answer(404, r#"{"error":{"code":404,"message":"Not Found"}}"#);
+        };
+        let mut entry = self.shared.remove(at);
+        merge(&mut entry, body);
+        self.events.entry(id).or_default();
+        self.calendars.push(Kept { resource: entry.clone(), changed });
+        answer(200, &entry.to_string())
     }
 
     /// Takes calendar `id` off the list, as a later read of what changed in it says.

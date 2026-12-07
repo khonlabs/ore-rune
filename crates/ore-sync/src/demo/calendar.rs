@@ -9,7 +9,9 @@
 //! ([`expire_tokens`](DemoCalendar::expire_tokens)), or one it never gave, has the calendar read
 //! whole again. Every read comes in one page, and the calendar list is given whole each time. A
 //! search finds the events that hold each of its words, without regard to case, in their title,
-//! place, details or people, as Google Calendar's does.
+//! place, details or people, as Google Calendar's does. Beside the list, it keeps the calendars the
+//! account may add to it by their ids, without regard to case: those shared with it, and those it
+//! took off.
 //!
 //! A change Ore hands over comes with the rows it makes ([`Call::rows`]): the service checks that
 //! what the change names is still there, as Google Calendar does, then keeps those rows as its own,
@@ -32,7 +34,7 @@ use ore_calendar::{Calendar, CalendarId, Call, Event, EventId, InstanceStart, Pa
 use ore_core::ServerError;
 use ore_core::search::fold;
 
-use crate::calendar::{CalendarSession, CallError, EventsRead, Next};
+use crate::calendar::{CalendarSession, CallError, EventsRead, NOT_FOUND, Next};
 
 /// What the service reads the time from, for when it last changed each event.
 type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
@@ -52,6 +54,8 @@ pub struct DemoCalendarSession {
 struct Service {
     /// The account's calendar list, in its order.
     calendars: Vec<Calendar>,
+    /// The calendars the account may add to its list by their ids, that aren't on it.
+    shared: Vec<Calendar>,
     /// Each calendar's events, by the calendar's id and then each event's.
     events: BTreeMap<String, BTreeMap<String, Kept>>,
     /// The version of the last change.
@@ -83,6 +87,7 @@ impl DemoCalendar {
     pub fn new(calendars: Vec<Calendar>, clock: impl Fn() -> Timestamp + Send + Sync + 'static) -> Self {
         let service = Service {
             calendars,
+            shared: Vec::new(),
             events: BTreeMap::new(),
             version: 0,
             oldest_token: 0,
@@ -103,6 +108,13 @@ impl DemoCalendar {
     /// The service, giving `settings` as the account's.
     pub fn with_settings(self, settings: Settings) -> Self {
         lock(&self.service).settings = settings;
+        self
+    }
+
+    /// The service, letting the account add `calendars` to its list by their ids, as calendars
+    /// shared with it are.
+    pub fn with_shared(self, calendars: Vec<Calendar>) -> Self {
+        lock(&self.service).shared = calendars;
         self
     }
 
@@ -181,6 +193,12 @@ impl CalendarSession for DemoCalendarSession {
         service.check()?;
         service.perform(call)
     }
+
+    fn subscribe(&mut self, remote: &str) -> Result<Calendar, ServerError> {
+        let mut service = lock(&self.service);
+        service.check()?;
+        service.subscribe(remote)
+    }
 }
 
 impl Service {
@@ -198,6 +216,21 @@ impl Service {
 
     fn rows(&self, calendar: &str) -> impl Iterator<Item = &Kept> {
         self.events.get(calendar).into_iter().flat_map(BTreeMap::values)
+    }
+
+    /// Puts the calendar known by `remote` on the account's list, shown with its events: one shared
+    /// with the account, or on the list already.
+    fn subscribe(&mut self, remote: &str) -> Result<Calendar, ServerError> {
+        let named = |calendar: &Calendar| calendar.remote.eq_ignore_ascii_case(remote);
+        if let Some(at) = self.shared.iter().position(named) {
+            let calendar = self.shared.remove(at);
+            self.calendars.push(calendar);
+        }
+        let listed = self.calendars.iter_mut().find(|calendar| named(calendar));
+        let listed = listed.ok_or_else(|| ServerError::Refused(NOT_FOUND.to_owned()))?;
+        listed.selected = true;
+        listed.hidden = false;
+        Ok(listed.clone())
     }
 
     /// The event `id` on `calendar`, when it is there and not cancelled.
@@ -359,9 +392,12 @@ impl Service {
                 *listed = change.applied_to(listed);
                 return Ok(Answer { calendar: Some(Box::new(listed.clone())), ..Answer::default() });
             }
-            // Off the list, its events kept for whoever else follows it.
+            // Off the list, its events kept for whoever else follows it, and for adding it back.
             Work::Unsubscribe { .. } => {
-                self.calendars.retain(|listed| listed.remote != calendar);
+                if let Some(at) = self.calendars.iter().position(|listed| listed.remote == calendar) {
+                    let left = self.calendars.remove(at);
+                    self.shared.push(left);
+                }
                 return Ok(Answer::default());
             }
         };

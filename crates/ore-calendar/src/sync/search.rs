@@ -72,12 +72,7 @@ impl Search {
         if state.searching().any(|(_, words)| self.words.iter().any(|asked| asked == words)) {
             return;
         }
-        let stopped = match state {
-            State::Paused { error, .. } => Some(error.clone()),
-            State::SignedOut => Some(ServerError::NoCredentials),
-            State::Resting { .. } | State::Working(_) => None,
-        };
-        self.stage = Stage::Ended(match missed.take().or(stopped) {
+        self.stage = Stage::Ended(match missed.take().or_else(|| state.stopped_for()) {
             Some(why) => Err(why),
             None => Ok(()),
         });

@@ -1,14 +1,17 @@
 //! One account's calendar syncing, between its state machine ([`ore_calendar::sync`]) and the
 //! store: what each step asks of the store before the account's worker can start its job, and what
 //! the worker's result does to the store before the state machine hears how it went. It follows the
-//! last search of the account's calendar service that the person asked for, too.
+//! last search of the account's calendar service that the person asked for, too, and each calendar
+//! they asked to add to the account's list until the app takes how that went.
 
 use jiff::{SignedDuration, Timestamp};
 use ore_calendar::request::Setback;
 use ore_calendar::store::{EventPage, Listing};
-use ore_calendar::sync::{Effect, Event, EventRead, HORIZON, Page, Past, Progress, Search, Searched, State, step};
+use ore_calendar::sync::{
+    Adding, Effect, Event, EventRead, HORIZON, Page, Past, Progress, Search, Searched, State, step,
+};
 use ore_calendar::{Calendar, CalendarId, CalendarStore, Window};
-use ore_core::AccountId;
+use ore_core::{AccountId, ServerError};
 
 use super::{AccountRead, Done, EventsRead, Job, Next, Performed};
 
@@ -28,6 +31,9 @@ pub struct Syncing {
     past: Past,
     /// The last search of the account's calendar service the person asked for since Ore opened.
     search: Option<Search>,
+    /// The calendars the person asked to add to the account's list, in the order asked, until the
+    /// app takes how adding each went.
+    adding: Vec<Adding>,
 }
 
 /// What moving an account's calendar syncing on came to.
@@ -42,7 +48,14 @@ pub struct Turn {
 impl Syncing {
     /// `account`'s calendar syncing as Ore opens, its first full pass due at `now`.
     pub fn new(account: AccountId, now: Timestamp) -> Self {
-        Self { account, state: State::new(now), extras_due: now, past: Past::default(), search: None }
+        Self {
+            account,
+            state: State::new(now),
+            extras_due: now,
+            past: Past::default(),
+            search: None,
+            adding: Vec::new(),
+        }
     }
 
     pub fn account(&self) -> AccountId {
@@ -80,6 +93,9 @@ impl Syncing {
         if let Some(search) = &mut self.search {
             search.settle(&self.state);
         }
+        for adding in &mut self.adding {
+            adding.settle(&self.state);
+        }
         job
     }
 
@@ -109,6 +125,7 @@ impl Syncing {
                     // Gone from the list since: nothing left to read of it.
                     None => event = Event::Read(Progress::Done),
                 },
+                Effect::Subscribe { remote } => return Some(Job::Subscribe { remote }),
             }
         }
     }
@@ -144,6 +161,30 @@ impl Syncing {
         self.search.as_ref().filter(|search| search.is_for(words)).map(Search::searched)
     }
 
+    /// The person asked at `now` for the calendar the account's service knows by `remote` on its
+    /// list. The job for the worker, when one starts.
+    pub fn add(&mut self, store: &mut CalendarStore, remote: String, now: Timestamp) -> Option<Job> {
+        self.adding.push(Adding::new(remote.clone()));
+        self.handle(store, Event::Subscribe(remote), now)
+    }
+
+    /// How adding each calendar the person asked for ended, since it was last asked, each by the id
+    /// they gave: the store's calendar on the list, or why it isn't there. Those still being added
+    /// are followed on.
+    pub fn take_added(&mut self) -> Vec<(String, Result<CalendarId, ServerError>)> {
+        let ended = self.adding.extract_if(.., |adding| adding.ended().is_some());
+        ended.filter_map(|adding| Some((adding.remote().to_owned(), adding.ended()?.clone()))).collect()
+    }
+
+    /// Ends the adding of each calendar still being added with `why`, as the account's calendars
+    /// stop being kept in step: its service won't be asked. [`take_added`](Self::take_added) gives
+    /// them.
+    pub fn give_up(&mut self, why: &ServerError) {
+        for adding in &mut self.adding {
+            adding.answered(Err(why.clone()));
+        }
+    }
+
     /// The account's calendars the person sees, that its full passes read.
     fn shown(&self, store: &CalendarStore) -> Vec<CalendarId> {
         let shown = |id: &CalendarId| store.calendar(*id).is_some_and(Calendar::is_shown);
@@ -165,6 +206,7 @@ impl Syncing {
             Done::Listed { result: Err(error), .. } | Done::Read { result: Err(error), .. } => Event::Failed(error),
             Done::Read { calendar, read, result: Ok(events) } => self.take_events(store, calendar, read, events, now),
             Done::Performed(performed) => take_answers(store, performed, &mut turn, now),
+            Done::Subscribed { remote, result } => self.take_subscribed(store, &remote, result),
         };
         // Requests that came due during the job go before the pass's next one: noted, they start
         // nothing yet.
@@ -188,6 +230,28 @@ impl Syncing {
         if extras {
             self.extras_due = now + EXTRAS_EVERY;
         }
+    }
+
+    /// Takes the calendar asked for by `remote`, as the account's list has it now, into `store`, or
+    /// why it isn't there: how the job went. It is read next when it shows.
+    fn take_subscribed(
+        &mut self,
+        store: &mut CalendarStore,
+        remote: &str,
+        result: Result<Box<Calendar>, ServerError>,
+    ) -> Event {
+        let (answer, event) = match result {
+            Ok(calendar) => {
+                let id = store.take_added(self.account, *calendar);
+                let read = store.to_read(self.account).contains(&id).then_some(id);
+                (Ok(id), Event::Subscribed(read))
+            }
+            Err(error) => (Err(error.clone()), Event::Failed(error)),
+        };
+        for adding in self.adding.iter_mut().filter(|adding| adding.remote() == remote) {
+            adding.answered(answer.clone());
+        }
+        event
     }
 
     /// Takes a page of `calendar`'s events, read by `read`, into `store` at `now`: where reading

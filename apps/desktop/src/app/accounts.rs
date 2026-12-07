@@ -46,6 +46,7 @@ impl App {
         if let Err(err) = self.store.remove_account(id) {
             return self.report(err);
         }
+        ore_feature_calendar::follow(self);
         self.keys.forget(id, account.title());
         self.avatars.forget(&mut self.disk, format::now());
         ore_feature_accounts::refresh(self);

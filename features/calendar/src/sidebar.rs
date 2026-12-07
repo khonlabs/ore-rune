@@ -4,6 +4,7 @@
 //! and hiding go to the calendars' services as any change does ([`CalendarHost::change_calendars`]),
 //! the same on the web and every device.
 
+pub mod add_calendar;
 pub mod calendar_settings;
 mod mini_month;
 mod status;
@@ -124,9 +125,11 @@ fn calendar_row<H: CalendarHost>(host: &H, calendar: &Calendar, k: &Kit) -> El {
     menu::<H>(calendar, at, shown).build_trigger(k)
 }
 
-/// The context menu open on a calendar, and the sheet of a calendar's settings, over the window.
+/// The context menu open on a calendar, the sheet of a calendar's settings, and Add Calendar, over
+/// the window.
 pub(crate) fn overlay<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     calendar_settings::overlay(host, &scheme.kit, layer);
+    add_calendar::overlay(host, &scheme.kit, layer);
     let Some(open) = host.calendar_half().calendar_menu else { return };
     let Some(calendar) = host.calendars().calendar(open.calendar) else { return };
     menu::<H>(calendar, Some(open.at), el()).build_overlay(&scheme.kit, layer);

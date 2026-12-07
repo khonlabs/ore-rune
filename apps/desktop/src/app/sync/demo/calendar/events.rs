@@ -2,7 +2,8 @@
 //! calendar has to: series, with an instance moved and one cancelled; invitations answered each way
 //! and one not yet; the kinds of events Google Calendar has besides the usual; events at the same
 //! time, whole days and several, a yearly birthday, and the holidays of this year and the next. The
-//! team's kickoff two years back is older than sync keeps: a search of the service finds it.
+//! team's kickoff two years back is older than sync keeps: a search of the service finds it. The
+//! calendars shared with the account have a few events of their own, for when it adds them.
 //! Everything is placed by the days of the week around today, read in the person's zone.
 
 use jiff::civil::{Date, Weekday};
@@ -18,10 +19,10 @@ use ore_calendar::{
 };
 use ore_core::Account;
 
-use super::{HOLIDAYS, TEAM};
+use super::{COLLEAGUE, HOLIDAYS, LUNCH_CLUB, TEAM};
 
 /// The people the demo account works with, as its mail knows them.
-const PLOY: Someone = Someone { email: "ploy@ore.example", name: "Ploy Srisuk" };
+const PLOY: Someone = Someone { email: COLLEAGUE, name: "Ploy Srisuk" };
 const MIKA: Someone = Someone { email: "mika@ore.example", name: "Mika Lindqvist" };
 const ANAN: Someone = Someone { email: "anan@example.org", name: "Anan Thongdee" };
 
@@ -62,7 +63,8 @@ impl Someone {
     }
 }
 
-/// `owner`'s calendars' events around `now`, read in `zone`, each with the calendar it is on.
+/// The events around `now`, read in `zone`, of `owner`'s calendars and of those shared with it,
+/// each with the calendar it is on.
 pub(super) fn around(owner: &Account, now: Timestamp, zone: &TimeZone) -> Vec<(String, Event)> {
     let week = Week::around(owner, now, zone);
     let mut events = Vec::new();
@@ -72,6 +74,8 @@ pub(super) fn around(owner: &Account, now: Timestamp, zone: &TimeZone) -> Vec<(S
     on(HOLIDAYS, week.holidays());
     on(&owner.email, week.routine(|index| index % 3 != 0));
     on(TEAM, week.routine(|index| index % 3 == 0));
+    on(COLLEAGUE, week.colleagues());
+    on(LUNCH_CLUB, week.lunch_club());
     events
 }
 
@@ -306,6 +310,31 @@ impl Week {
                 })
             })
             .collect()
+    }
+
+    /// The colleague's own events: a trip, and a morning out.
+    fn colleagues(&self) -> Vec<Event> {
+        let trip = Event {
+            title: "Chiang Mai trip".to_owned(),
+            location: "Chiang Mai".to_owned(),
+            ..Event::new(CalendarId::default(), "trip", self.days(8, 2))
+        };
+        let dentist = Event {
+            title: "Dentist".to_owned(),
+            ..Event::new(CalendarId::default(), "dentist", self.timed(1, (8, 30), 60))
+        };
+        vec![trip, dentist]
+    }
+
+    /// The lunch club's weekly lunch, each Wednesday.
+    fn lunch_club(&self) -> Vec<Event> {
+        let lunch = Event {
+            series: repeating("RRULE:FREQ=WEEKLY;BYDAY=WE"),
+            title: "Lunch club".to_owned(),
+            location: "Khao soi place, Soi Ari".to_owned(),
+            ..Event::new(CalendarId::default(), "weekly", self.timed(-12, (12, 0), 60))
+        };
+        vec![lunch]
     }
 
     /// The routine meetings of the weekdays from two weeks back to two weeks on, those `keeps`

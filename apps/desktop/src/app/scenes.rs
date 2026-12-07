@@ -312,6 +312,10 @@ pub(crate) const SCENES: &[Scene] = &[
     // among its service's, its notifications and taking it off the list; then that asked first.
     ("calendar-settings", |s: &mut App| scene_calendar_settings(s, false)),
     ("calendar-settings-remove", |s: &mut App| scene_calendar_settings(s, true)),
+    // Add Calendar over the week, a colleague's address typed in it; then an ID the demo account's
+    // calendar service doesn't know, asked for and refused.
+    ("add-calendar", |s: &mut App| scene_add_calendar(s, "ploy@ore.example", false)),
+    ("add-calendar-refused", |s: &mut App| scene_add_calendar(s, "someone@demo.example", true)),
     // The events a search finds in place of the page, and a search that finds none.
     ("calendar-search", |s: &mut App| {
         scene_calendar(s, CalendarView::Week);
@@ -621,6 +625,22 @@ fn scene_calendar_settings(s: &mut App, removing: bool) {
     ore_feature_calendar::calendar_settings(s, holidays.id);
     if removing {
         ore_feature_calendar::ask_to_remove_calendar(s);
+    }
+}
+
+/// The week, Add Calendar open over it with `id` typed in it; `asked` for of the demo account's
+/// calendar service, kept in step from now.
+fn scene_add_calendar(s: &mut App, id: &str, asked: bool) {
+    scene_calendar(s, CalendarView::Week);
+    for problem in s.syncs.follow_calendars_now(&s.store, &mut s.calendars, format::now()) {
+        s.tell(problem);
+    }
+    if !ore_feature_calendar::add_calendar(s) {
+        return;
+    }
+    ore_feature_calendar::type_calendar_id(s, id);
+    if asked {
+        ore_feature_calendar::add_typed_calendar(s);
     }
 }
 

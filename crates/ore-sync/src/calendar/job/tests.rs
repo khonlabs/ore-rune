@@ -47,6 +47,11 @@ impl CalendarSession for Scripted {
         self.asked.push(format!("perform {:?}", call.request));
         self.answers.pop_front().expect("an answer for each call")
     }
+
+    fn subscribe(&mut self, remote: &str) -> Result<Calendar, ServerError> {
+        self.asked.push(format!("subscribe {remote}"));
+        Ok(Calendar::new(CalendarId::default(), AccountId::default(), remote, "Team"))
+    }
 }
 
 fn call(request: u64) -> Call {
@@ -163,4 +168,17 @@ fn a_job_no_worker_could_do_fails_with_its_calls_asked_again_later() {
         Job::List { token: None, extras: true }.failed(offline()),
         Done::Listed { extras: true, result: Err(offline()) }
     );
+    assert_eq!(
+        Job::Subscribe { remote: "team@example.com".to_owned() }.failed(offline()),
+        Done::Subscribed { remote: "team@example.com".to_owned(), result: Err(offline()) }
+    );
+}
+
+#[test]
+fn a_calendar_is_added_by_the_id_asked_and_handed_back_with_it() {
+    let mut session = Scripted::default();
+    let added = run(&mut session, Job::Subscribe { remote: "team@example.com".to_owned() });
+    let team = Calendar::new(CalendarId::default(), AccountId::default(), "team@example.com", "Team");
+    assert_eq!(added, Done::Subscribed { remote: "team@example.com".to_owned(), result: Ok(Box::new(team)) });
+    assert_eq!(session.asked, ["subscribe team@example.com"]);
 }

@@ -54,7 +54,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
 
     let side = match s.half {
         Half::Mail => sidebar::view(s, scheme, Some(sidebar_footer(s, scheme, &mut layer))),
-        Half::Calendar => calendar::sidebar::view(s, scheme, calendar_footer(scheme)),
+        Half::Calendar => calendar::sidebar::view(s, scheme, calendar_footer(s, scheme)),
     };
     let window = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, side)
@@ -172,9 +172,11 @@ fn sidebar_footer(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     col().w_full().gap(space::XS).children(outbox::view(s, scheme, layer)).child(icons)
 }
 
-/// The foot of the calendar's sidebar: the gear that opens Settings.
-fn calendar_footer(scheme: &Scheme) -> El {
-    row().gap(space::XS).child(settings::button::<App>(scheme))
+/// The foot of the calendar's sidebar: quiet icons, the way to add a calendar shared with an
+/// account, and the gear that opens Settings.
+fn calendar_footer(s: &App, scheme: &Scheme) -> El {
+    let add = calendar::sidebar::add_calendar::button(s, scheme);
+    row().gap(space::XS).child(add).child(settings::button::<App>(scheme))
 }
 
 /// The button that writes a new message, from the first account: off while there is none to write

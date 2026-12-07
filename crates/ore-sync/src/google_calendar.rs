@@ -7,7 +7,8 @@
 //! calendar keeps them ([`mapping`]). A read of what changed lists what was deleted too, and one
 //! whose token has run out says so, for the calendar to be read whole again. Changes made here are
 //! carried out one call at a time ([`performing`]), each written as only what it changes
-//! ([`body`]).
+//! ([`body`]). A calendar added by its id is put on the list shown; one already there is shown
+//! again.
 
 mod api;
 mod body;
@@ -136,9 +137,28 @@ impl CalendarSession for GoogleCalendarSession {
         Ok(EventsRead::Page { events, removed, next })
     }
 
+    fn subscribe(&mut self, remote: &str) -> Result<Calendar, ServerError> {
+        let entry = match self.api.subscribe(&body::subscription(remote))? {
+            Reply::Done(entry) => entry,
+            // On the list already, perhaps hidden from it: shown there again.
+            Reply::Conflict => match self.api.patch_calendar(remote, &body::shown())? {
+                Reply::Done(entry) => entry,
+                Reply::Gone | Reply::Conflict => return Err(not_found()),
+            },
+            Reply::Gone => return Err(not_found()),
+        };
+        Ok(mapping::calendar(entry))
+    }
+
     fn perform(&mut self, call: &Call) -> Result<Answer, CallError> {
         performing::perform(&self.api, call)
     }
+}
+
+/// Why a calendar asked for by its id can't be added: Google Calendar has none the account may see
+/// by it.
+fn not_found() -> ServerError {
+    ServerError::Refused(crate::calendar::NOT_FOUND.to_owned())
 }
 
 #[cfg(test)]

@@ -417,3 +417,77 @@ fn a_search_while_the_account_cant_reach_google_calendar_fails_at_once_with_why(
     assert_eq!(syncing.search(&mut store, kickoff(), now()), None, "nothing is asked while paused");
     assert!(matches!(syncing.searched(&kickoff()), Some(Searched::Failed(ServerError::Unavailable(_)))));
 }
+
+const LUNCH: &str = "lunch@example.com";
+
+#[test]
+fn a_calendar_added_between_passes_is_put_on_the_list_then_read_first_and_the_app_hears_once() {
+    let google = google();
+    google.share(json!({ "id": LUNCH, "summary": "Lunch Club", "accessRole": "reader" }));
+    let (mut syncing, mut store) = synced(&google);
+    let from = google.asked().len();
+    let job = syncing.add(&mut store, LUNCH.to_owned(), now());
+    assert!(matches!(&job, Some(Job::Subscribe { remote }) if remote == LUNCH));
+    assert!(syncing.take_added().is_empty(), "still being added");
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+
+    let lunch = store.calendar_named(ACCOUNT, LUNCH).unwrap().id;
+    assert!(store.calendar(lunch).is_some_and(|calendar| calendar.selected));
+    assert!(matches!(store.listing(lunch), Some(Listing::Read { .. })), "read first, then whole");
+    let (glimpse_from, glimpse_to) = ("2026-10-25T03:00:00Z", "2027-02-14T03:00:00Z");
+    assert_eq!(
+        asked(&google, from),
+        [
+            "POST users/me/calendarList".to_owned(),
+            format!("GET calendars/{LUNCH}/events timeMin={glimpse_from} timeMax={glimpse_to}"),
+            format!("GET calendars/{LUNCH}/events timeMin={}", now() - HORIZON),
+        ]
+    );
+    assert_eq!(syncing.take_added(), [(LUNCH.to_owned(), Ok(lunch))]);
+    assert!(syncing.take_added().is_empty(), "taken once");
+    assert_eq!(syncing.state().status(), Status::Updated(Some(now())), "resting as before");
+}
+
+#[test]
+fn a_calendar_google_wont_add_leaves_the_others_in_step_and_says_why() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    let job = syncing.add(&mut store, "nobody@example.com".to_owned(), now());
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    let refused = ServerError::Refused(crate::calendar::NOT_FOUND.to_owned());
+    assert_eq!(syncing.take_added(), [("nobody@example.com".to_owned(), Err(refused))]);
+    assert_eq!(syncing.state().status(), Status::Updated(Some(now())));
+}
+
+#[test]
+fn a_calendar_added_while_paused_is_tried_again_and_while_signed_out_fails_at_once() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    google.fail_next(Method::Get, 503, "{}");
+    let job = syncing.handle(&mut store, SyncEvent::Refresh, now());
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+    assert!(matches!(syncing.state(), State::Paused { .. }));
+
+    let job = syncing.add(&mut store, LUNCH.to_owned(), now());
+    assert!(matches!(&job, Some(Job::Subscribe { .. })), "paused, it tries again for it");
+    let signed_out = ServerError::NoCredentials;
+    syncing.finished(&mut store, job.unwrap().failed(signed_out.clone()), now());
+    assert_eq!(syncing.state(), &State::SignedOut);
+    assert_eq!(syncing.take_added(), [(LUNCH.to_owned(), Err(signed_out.clone()))]);
+
+    assert_eq!(syncing.add(&mut store, LUNCH.to_owned(), now()), None, "nothing is asked signed out");
+    assert_eq!(syncing.take_added(), [(LUNCH.to_owned(), Err(signed_out))]);
+}
+
+#[test]
+fn giving_up_ends_what_is_still_being_added_and_leaves_what_ended() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    let job = syncing.add(&mut store, LUNCH.to_owned(), now());
+    assert!(matches!(&job, Some(Job::Subscribe { .. })));
+    let stopped = ServerError::Unavailable("The worker stopped.".to_owned());
+    syncing.give_up(&stopped);
+    syncing.give_up(&ServerError::NoCredentials);
+    assert_eq!(syncing.take_added(), [(LUNCH.to_owned(), Err(stopped))], "ended once, by the first");
+    assert_eq!(syncing.take_added(), []);
+}

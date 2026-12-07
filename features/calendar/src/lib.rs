@@ -107,6 +107,9 @@ pub trait CalendarHost: 'static {
     /// Up to `limit` people `typed` could mean, as a guest is typed: those the person's events are
     /// with first, then those they exchange mail with; never the person themselves.
     fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address>;
+    /// Asks `account`'s calendar service to put the calendar it knows by `remote` on the account's
+    /// list, and answers with [`calendar_added`] once it did or didn't.
+    fn add_calendar(&mut self, account: AccountId, remote: String);
 }
 
 /// The calendar's own state: where the person is in it, and the clock it is drawn by.
@@ -129,6 +132,8 @@ pub struct CalendarHalf {
     calendar_menu: Option<sidebar::CalendarMenu>,
     /// The sheet of a calendar's settings.
     calendar_settings: sidebar::calendar_settings::CalendarSettings,
+    /// The sheet that adds a calendar by its ID.
+    add_calendar: sidebar::add_calendar::AddCalendar,
     /// The context menu open on an event.
     event_menu: Option<event_menu::EventMenu>,
     /// What Settings › Calendar has open over it.
@@ -167,6 +172,7 @@ impl CalendarHalf {
             all_lanes: false,
             calendar_menu: None,
             calendar_settings: sidebar::calendar_settings::CalendarSettings::default(),
+            add_calendar: sidebar::add_calendar::AddCalendar::default(),
             event_menu: None,
             settings: settings::SettingsMenus::default(),
             search: search::Search::default(),
@@ -242,12 +248,13 @@ impl CalendarHalf {
     }
 
     /// Whether the calendar asks something over the window: a calendar's or an event's context
-    /// menu, a calendar's settings, Go to Date…'s month, whether to open a link from an event's details, what a change
-    /// to an event reaches, or whether to let go of the changes made in the editor. Nothing behind
-    /// it moves by key or from the menu bar.
+    /// menu, a calendar's settings, Add Calendar, Go to Date…'s month, whether to open a link from
+    /// an event's details, what a change to an event reaches, or whether to let go of the changes
+    /// made in the editor. Nothing behind it moves by key or from the menu bar.
     pub fn is_asking(&self) -> bool {
         self.calendar_menu.is_some()
             || self.calendar_settings.is_open()
+            || self.add_calendar.is_open()
             || self.event_menu.is_some()
             || self.go_to.is_open()
             || self.link_check.is_some()
@@ -271,6 +278,7 @@ impl CalendarHalf {
     pub fn dismiss(&mut self) {
         self.calendar_menu = None;
         self.calendar_settings.close();
+        self.add_calendar.close();
         self.event_menu = None;
         self.go_to.close();
         self.browsing.close_details();
@@ -314,8 +322,8 @@ fn to_the_minute(at: Timestamp) -> Timestamp {
 }
 
 /// What the calendar lays over the window: the context menu open on a calendar in its sidebar or on
-/// an event, a calendar's settings, the question whether to open a link from an event's details, and what it asks before
-/// it changes an event.
+/// an event, a calendar's settings, Add Calendar, the question whether to open a link from an
+/// event's details, and what it asks before it changes an event.
 pub fn overlays<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     sidebar::overlay(host, scheme, layer);
     event_menu::overlay(host, scheme, layer);
@@ -400,6 +408,40 @@ pub fn calendar_settings<H: CalendarHost>(host: &mut H, id: CalendarId) {
 /// Remove Calendar… does.
 pub fn ask_to_remove_calendar<H: CalendarHost>(host: &mut H) {
     sidebar::calendar_settings::ask_to_remove(host);
+}
+
+/// Opens Add Calendar on the first account whose calendars Ore keeps in step, as the sidebar's
+/// button does. False when there is none.
+pub fn add_calendar<H: CalendarHost>(host: &mut H) -> bool {
+    sidebar::add_calendar::open(host)
+}
+
+/// Types `typed` in Add Calendar's ID field where its caret is, as the person would.
+pub fn type_calendar_id<H: CalendarHost>(host: &mut H, typed: &str) {
+    sidebar::add_calendar::type_id(host, typed);
+}
+
+/// Asks for the calendar whose ID Add Calendar holds, as its Add does.
+pub fn add_typed_calendar<H: CalendarHost>(host: &mut H) {
+    sidebar::add_calendar::act(host, sidebar::add_calendar::Event::Add);
+}
+
+/// Takes in what `account`'s calendar service came to on adding the calendar it knows by `remote`
+/// ([`CalendarHost::add_calendar`]): Add Calendar closes once it is added, or says why it isn't.
+pub fn calendar_added<H: CalendarHost>(
+    host: &mut H,
+    account: AccountId,
+    remote: String,
+    result: Result<CalendarId, ServerError>,
+) {
+    sidebar::add_calendar::answer(host, account, remote, result);
+}
+
+/// Puts away what the calendar asks about that has gone, as the calendars or the accounts change:
+/// the settings of a calendar no longer listed, and Add Calendar for an account no longer here.
+pub fn follow<H: CalendarHost>(host: &mut H) {
+    sidebar::calendar_settings::follow(host);
+    sidebar::add_calendar::follow(host);
 }
 
 /// The calendar's page, as the view the person chose draws it, with the details of the event whose

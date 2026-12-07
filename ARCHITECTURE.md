@@ -97,7 +97,7 @@ ore-rune/
 │   │                       วันของหน้า, ก้าว, ช่วงที่อ่าน = หน้า ±1, ชื่อหัว), `Browsing` (view, วันที่ไป, event ที่เลือก, วันที่
 │   │                       list ข้าง ๆ), ช่องค้นใน toolbar + ผลแทนหน้า (`Search`), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
 │   │                       วันหยุดสุดสัปดาห์, เลขสัปดาห์, ชั่วโมงทำงาน, zone ที่สอง, คำเชิญที่ปฏิเสธ, ความสูงของชั่วโมง),
-│   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน, sheet Calendar Settings),
+│   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน, sheet Calendar Settings, sheet Add Calendar),
 │   │                       รายละเอียดของ event
 │   │                       (`details`), สิ่งที่ทำกับ event ได้ (`actions`), คำถามก่อนเปลี่ยน (`asking`), เมนูของ event
 │   │                       (`event_menu`), ตารางคีย์ (`keys`) และ Go to Date… (`go_to`) — ดูหัวข้อปฏิทินในหน้าต่าง
@@ -659,6 +659,12 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - ค้นบน service — `search_calendar_services(words)` ให้ `Syncing::search` ของทุก account (ปัญหาเป็น notice),
     `calendar_services_searched(words)` ให้ `(account, Searched)` ตามลำดับ account เฉพาะ account ที่มีปฏิทิน;
     `follow_calendars_now` (scene, test) ทำงานของปฏิทินจนนิ่งบน thread ที่เรียก
+  - เพิ่มปฏิทินด้วย ID — `App::add_calendar(account, id)` (`CalendarHost::add_calendar`) ให้ `Syncing::add` ของ account นั้น;
+    account ที่ไม่มี line ปฏิทินได้คำตอบทันที (`Unavailable`: "Ore isn’t keeping this account’s calendars up to date right
+    now. Get Mail tries again."). ทุก poll `answer_added` ส่งทุกการเพิ่มที่จบ (`CalendarSyncs::take_added`: ของแต่ละ line +
+    `given_up` ของ line ที่หยุดเองหรือถูกปล่อย ซึ่ง `give_up(worker_stopped())` ก่อน) ให้ `calendar_added` ของ feature: ทุกการขอ
+    ได้คำตอบเสมอ sheet จึงไม่ค้างรอ. poll ที่เปลี่ยนอะไรและ `remove_account` เรียก `ore_feature_calendar::follow`: sheet ที่สิ่ง
+    ของมันหายไป (ปฏิทินของ Calendar Settings, account ของ Add Calendar) ปิดตาม
   - `Setback` → notice ต่อ account หนึ่งประโยคต่อชนิด (`told`): ถูกลบที่อื่น ("… was deleted elsewhere, so your change is let
     go."), ไม่ถูกบันทึก (เก็บไว้ลองใหม่), kind ที่ account เก็บไม่ได้ (ไม่เสนออีก), ถูกปฏิเสธ (คำตาม `Work`: "refused to delete an
     event, so it’s back." …; หลายอันรวมเป็นจำนวน)
@@ -676,7 +682,9 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     แขกตอบครบทุกแบบ, คำเชิญที่ตอบ ยังไม่แน่ใจ ปฏิเสธ และยังไม่ตอบ, 1:1 รายสัปดาห์, สองประชุมทับ review บนสองปฏิทิน, focus time,
     out of office สัปดาห์หน้า, working location ทุกวันธรรมดา, offsite ทั้งวันหลายวัน, วันเกิดรายปี, วันหยุดวันที่ตายตัวของไทยปีนี้กับ
     ปีหน้า (สงกรานต์สามวัน), ประชุมประจำของห้าสัปดาห์ และ project kickoff เมื่อสองปีก่อน (ก่อน horizon: พบได้ด้วยการค้นบน
-    service เท่านั้น); คนเดียวกับเมลตัวอย่าง (Ploy, Mika, Anan), call ของ Meet ที่ service ทำ
+    service เท่านั้น); คนเดียวกับเมลตัวอย่าง (Ploy, Mika, Anan), call ของ Meet ที่ service ทำ. ปฏิทินที่ account เพิ่มได้ด้วย
+    ID (`with_shared`): ของ Ploy (`ploy@ore.example`: ทริปเชียงใหม่, หมอฟันวันอังคาร) และ Lunch Club
+    (`lunch.club@group.calendar.demo.example`: กินข้าวทุกวันพุธ) — ID อื่นถูกปฏิเสธด้วยคำของ `NOT_FOUND`
 - **ดาวน์โหลด (`app/sync/downloads`)** — เมลทั้งฉบับจาก server ข้าง ๆ sync: `Downloads` ต่อ account มี worker และ session
   ของมันเอง (session ที่สองจาก `Servers`, เริ่มเมื่อเมลแรกถูกขอ) เมลที่เปิดจึงไม่ต้องรอหลัง sync ยาว ๆ; ทีละฉบับ, ที่ reader
   แสดงหรือ composer ตอบก่อน (`Wanted::Now`, ขอล่าสุดก่อน) แล้วที่ดึงล่วงหน้า (`Wanted::Ahead`, ตามลำดับ); worker อ่านด้วย
@@ -1655,7 +1663,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   เปลี่ยนหลัง token, `Past(window)` = ช่วงก่อน `HORIZON` ที่ผู้ใช้ไปดู, `Matching(words)` = event ที่มีทุกคำ ไม่ว่าเมื่อไร: สองอย่าง
   หลังไม่เปลี่ยน listing) ได้ `EventsRead::Page { events, removed, next }` (`Next::Page(token)` หรือ `End { token }`) หรือ `Expired`
   (token หมดอายุ: อ่านใหม่), และ `perform(call)` ทำ `Call` ของ store หนึ่งคำขอ → `Answer` หรือ `CallError` (`Gone` = ไม่มี
-  แล้ว, `Trouble` = ลองใหม่ทีหลัง, `Server(ServerError)`)
+  แล้ว, `Trouble` = ลองใหม่ทีหลัง, `Server(ServerError)`), และ `subscribe(id)` ใส่ปฏิทินที่ service รู้จักด้วย ID นั้นลงรายชื่อ
+  ของ account แสดงพร้อม event → ปฏิทินตามที่รายชื่อมีตอนนี้; ไม่มี หรือ account เห็นไม่ได้ = `Refused(NOT_FOUND)` คำเดียวกัน
+  ทุก service ("There’s no calendar with that ID, or it isn’t shared with you."), อยู่ในรายชื่อแล้ว = แสดงอีกครั้ง
 - **State machine** (`ore_calendar::sync`) — หนึ่งตัวต่อ account แยกจากของเมล (`ore_core::sync`): service ของปฏิทินที่ล้มหยุด
   แค่ปฏิทิน. `State::{Resting { next, last }, Working(Pass), Paused { until, error, failures }, SignedOut}`, `Last::{Never,
   Synced { at, skipped }, Failed { at, why }}`; `step(&mut State, Event, now) -> Effect` (`List { hurry }`, `Perform`,
@@ -1679,6 +1689,13 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   - ค้นบน service (`Search(reads)`) — คู่ (ปฏิทิน, คำ) แต่ละคู่เป็น `Matching` read ข้าง ๆ แบบเดียวกับ `Past`: รอบเงียบของตัวเอง
     ระหว่าง full pass หรือต่อท้าย job ของรอบที่ทำอยู่ โดยแทน search read ที่ยังไม่เริ่ม (คำใหม่แทนคำเก่า; read ที่ทำอยู่ทำจนจบ);
     หยุดพักหรือ signed out = ไม่ค้น; ล้มก็ไม่ทำให้ปฏิทินเป็น "อ่านไม่ได้". `State::searching()` บอก read ที่กำลังค้นหรือรออยู่
+  - เพิ่มปฏิทิน (`Subscribe(id)`) — job `Subscribe` ต่อจาก job ที่ทำอยู่ (ก่อนที่เหลือของรอบ ต่อจากปฏิทินอื่นที่กำลังเพิ่ม)
+    หรือรอบของตัวเองระหว่าง full pass; หยุดพักอยู่ = ลองใหม่ทันทีโดยเพิ่มก่อน; signed out = ไม่ขอ. service ใส่ลงรายชื่อแล้ว
+    (`Subscribed(Some(calendar))`) → อ่านปฏิทินนั้นต่อทันที (ช่วงรอบวันนี้ก่อน); ปฏิเสธไม่ทำให้รอบล้ม (ผู้ใช้รู้เหตุผลใน sheet).
+    สิ่งที่ผู้ใช้ขอ (เพิ่ม, read ข้าง ๆ) ที่รอบไม่ได้ทำเพราะจบก่อน ไปต่อหลังรอบนั้น: ใน full pass ถัดไปหรือรอบของตัวเอง.
+    `State::subscribing()` บอก ID ที่กำลังเพิ่มหรือรออยู่, `stopped_for()` บอกเหตุที่ account ไม่ขออะไร (หยุดพัก, signed out)
+  - `Adding` — ตามการเพิ่มหนึ่งครั้ง (ID, `Stage::{Asking, Ended(result)}`): `answered(result)` เมื่อ service ตอบ,
+    `settle(state)` จบด้วย `stopped_for()` เมื่อ account หยุดโดยไม่มี job ของมันเหลือ
   - `Search` — ตามการค้นหนึ่งครั้ง (คำของมัน, `Stage::{Reading { missed }, Ended(result)}`): `failed(read, why)` จดเหตุผล
     แรกที่ read ของมันเองล้ม, `settle(state)` จบเมื่อ `searching()` ไม่มี read ของมันเหลือ — ล้มด้วยเหตุผลที่จดไว้, ด้วย error
     ของการหยุดพัก หรือ `NoCredentials` เมื่อ account หยุด ไม่อย่างนั้นสำเร็จ; `searched()` → `Searched::{Searching, Done,
@@ -1689,7 +1706,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **`Job` + `run`** (`ore_sync::calendar::job`) — งานหนึ่งชิ้นบน worker ของ account: `List { token, extras }` (รายชื่อ + สีและ
   ค่าตั้งเมื่อ `extras`; service ที่ไม่ให้สีหรือค่าตั้งแต่ยังตอบอยู่ = คงของเดิม ไม่ทำให้รายชื่อล้ม), `Perform(calls)` (ทีละคำขอ:
   `Gone`/`Trouble`/`Refused` เป็น `Outcome` ของคำขอนั้น, สิ่งที่หยุดทุกอย่างหยุด job และคำขอนั้นกับที่เหลือเป็น `Unreachable`),
-  `Read { calendar, read, page }` → `Done`; `Job::failed(error)` = ผลเมื่อไม่มี worker ทำได้
+  `Read { calendar, read, page }`, `Subscribe { remote }` → `Done` (`Subscribed { remote, result }`); `Job::failed(error)` =
+  ผลเมื่อไม่มี worker ทำได้
 - **`Syncing`** (`ore_sync::calendar::syncing`) — ระหว่าง state machine กับ `CalendarStore` เหมือน `Syncing` ของเมล: `wake(now)`
   (คำขอถึงเวลา, full pass ถึงเวลา, หยุดพักจบ), `handle(event)` ทำสิ่งที่ step ขอกับ store (`hurry` คำขอที่รอ, token ของรายชื่อ,
   `claim`, read ของ listing — ครั้งแรกของการอ่านใหม่ทั้งหมดเรียก `begin_rereading`) แล้วคืน `Job`, `finished(done)` เอาผลลง
@@ -1699,7 +1717,10 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   `window`: ปฏิทินของ account ที่แสดง (`to_read` ∩ `is_shown`) ได้ `LookBack` ของสิ่งที่ `Past::wanted` ให้ (ลบที่
   `looking_back` อ่านอยู่); `Past` ของ `Syncing` จดเมื่อ `Past` read จบ. `search(store, words, now)` = ทุกปฏิทินที่แสดง ×
   ทุกคำ เป็น `Search` ใหม่ (แทนอันก่อน), `searched(words)` บอกผลเมื่อคำตรงกัน; event ที่เจอลง store ด้วย `apply_events` แบบ
-  read อื่น ๆ (ไม่เปลี่ยน listing) การค้นในเครื่องจึงเจอมันทันที
+  read อื่น ๆ (ไม่เปลี่ยน listing) การค้นในเครื่องจึงเจอมันทันที. `add(store, id, now)` = ผู้ใช้ขอปฏิทินนั้น (`Adding` ใหม่ +
+  `Subscribe`); ปฏิทินที่ service ให้ลง store ด้วย `CalendarStore::take_added` (จับคู่กับแถวในรายชื่อแบบ `apply_calendar_list`
+  และทิ้งคำขอเอาออกจากรายชื่อที่ยังรออยู่ของมัน: ผู้ใช้อยากได้มันแล้ว และ service มีมันแล้ว); `take_added()` ให้การเพิ่มที่จบ
+  (ID, `Ok(calendar)` หรือเหตุผล), `give_up(why)` จบที่ยังรออยู่เมื่อ line ของ account หยุด
 - **`demo::DemoCalendar`** — service ของปฏิทินใน memory ของ account demo และของ test (`DemoCalendarSession` เป็น
   `CalendarSession` ตัวจริง: ทุกอย่างเหนือ session ทำงานเหมือนกับ Google). การเปลี่ยนทุกครั้งได้ version ถัดไป token = version
   (`Changes` ให้ event ที่เปลี่ยนตามที่เป็นตอนนี้ + id ที่ถูกลบ; token ก่อน `expire_tokens` หรือที่ไม่เคยให้ = `Expired`); อ่าน
@@ -1708,7 +1729,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ที่ให้มา: กฎของการแก้มีที่เดียวคือ store. event เดี่ยวหรือ series ที่ลบถูกเก็บไว้ข้าง ๆ พร้อม instance ของมัน (restore ได้),
   instance ที่ยกเลิกอยู่เป็นแถวยกเลิกตราบที่ series ยังอยู่, ย้าย = ลบจากต้นทาง + แถวที่ปลายทาง, call ที่ขอ (Pending) = Google
   Meet ทันที (call เดิมทุกครั้งต่อ request id). `Matching` ให้ event ที่ไม่ยกเลิกซึ่งมีทุกคำ (fold แบบเดียวกับ `ore-core`) ในชื่อ ที่
-  รายละเอียด organizer หรือแขก. `put` / `delete` / `list` = การเปลี่ยนจากเครื่องอื่น, `fail_with`
+  รายละเอียด organizer หรือแขก. `with_shared(calendars)` = ปฏิทินที่ account เพิ่มลงรายชื่อได้ด้วย ID (ไม่สนตัวพิมพ์): ที่แชร์ให้
+  และที่ account เอาออกไป (เพิ่มกลับได้, event ยังอยู่). `put` / `delete` / `list` = การเปลี่ยนจากเครื่องอื่น, `fail_with`
 - **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
   ข้อความเป็นคำของ "Google Calendar"); 404/410 = `Gone`, 409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
   - scope (`google::SCOPES`, ขอพร้อมของ Gmail ตอน sign in) — `calendar.events` (event ทุกปฏิทิน: อ่าน แก้ ย้าย ตอบ),
@@ -1743,6 +1765,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     - move — `move?destination=`; เมื่อ `reached` ค้นที่ปลายทางก่อน; คำตอบ = สำเนาที่ปลายทาง + แถวต้นทางเป็น `removed`
     - split — patch การซ้ำของ series ตามแถวของ call, ลบ instance ที่แก้แยกตั้งแต่จุด split (เป็น `removed`), สร้าง series ที่ต่อ
     - restore = patch `status: confirmed`; delete: 410 = `Gone`; เปลี่ยนรายชื่อ = patch `calendarList` (`colorRgbFormat=true`)
+  - เพิ่มปฏิทิน (`subscribe`) — `POST users/me/calendarList` ด้วย `{ id, selected: true, hidden: false }` (Google เพิ่มแบบไม่แสดง
+    event ถ้าไม่บอก); 409 = อยู่ในรายชื่อแล้ว (อาจซ่อนอยู่) → patch ให้แสดงอีกครั้ง; 404 = `Refused(NOT_FOUND)`. อยู่ใน scope
+    `calendar.calendarlist` ที่ขออยู่แล้ว
   - `testing::GoogleCalendar` (test เท่านั้น) — Google Calendar ใน memory หลัง `Http`: รายชื่อ, event ต่อปฏิทิน, เลขการ
     เปลี่ยนเป็น sync token (`forget_tokens`), instance ที่ series สร้าง (`<series>_<start>`), patch แบบ merge + etag, move,
     `page_by`, `fail_next(method, …)`, `lose_next_answer`
@@ -1815,8 +1840,19 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   แล้ว Remove Calendar… (เฉพาะปฏิทินของคนอื่น), Cancel, Save. กฎทั้งหมดอยู่ใน `CalendarEdit` (domain, test ได้โดยไม่มี UI):
   Save ส่ง `ChangeCalendar` หนึ่งอันต่อค่าที่เปลี่ยนจริง; Cancel, Escape และ × ไม่เปลี่ยนอะไร. สถานะของ sheet เป็น enum เดียว
   (`Stage`: Editing / Choosing(เมนูที่เปิด) / ConfirmingRemoval); Remove Calendar… ถามก่อน ("Remove “…”?", Cancel เป็น
-  default) แล้วส่ง `RemoveCalendar`; ปฏิทินที่หายระหว่างเปิด sheet พา sheet ไปด้วย; ออกจากครึ่งปฏิทินปิด sheet.
+  default) แล้วส่ง `RemoveCalendar`; ปฏิทินหรือ account ที่หายระหว่างเปิด sheet พา sheet ไปด้วย (`follow`); ออกจากครึ่งปฏิทินปิด sheet.
   scene `calendar-settings`, `calendar-settings-remove`
+- **Add Calendar** (`sidebar::add_calendar`) — ปุ่ม (`icons::ADD_CALENDAR`, key `add-calendar-button`) ท้าย sidebar ข้างเฟือง
+  Settings เปิด sheet (rune-kit `Dialog`, key `add-calendar`) ที่เพิ่มปฏิทินที่คนอื่นแชร์ให้ลงรายชื่อของ account ด้วย ID ที่ service
+  รู้จัก (email ของเพื่อนร่วมงาน หรือ ID ในค่าตั้งของปฏิทินบนเว็บ; key `add-calendar-id`, Return เพิ่ม). ปุ่มปิดเมื่อไม่มี account
+  ที่ Ore เก็บปฏิทินอยู่ (`calendar_status` เป็น `Some`); เมนู account (`add-calendar-account`) ขึ้นเมื่อมีมากกว่าหนึ่ง.
+  ไม่ใช่ local-first โดยตั้งใจ: มีแต่ service ที่รู้ว่ามีปฏิทินนั้นและ account เห็นได้หรือไม่ — Add ส่ง `CalendarHost::add_calendar(account,
+  id)` แล้วรอ ("Adding…" + loader, ช่องอ่านอย่างเดียว) จน app เรียก `calendar_added(account, id, result)`: ได้ → ปิด (ปฏิทินอยู่ใน
+  รายชื่อแล้วและถูกอ่านต่อทันที), ไม่ได้ → `Callout` "The calendar wasn’t added" พร้อมเหตุผล (`add-calendar-refused`, ช่อง
+  invalid) ลองใหม่ได้ และหายเมื่อพิมพ์. Cancel / Escape เลิกรอ ไม่ใช่เลิกขอ: ปฏิทินที่ service เพิ่มให้ภายหลังก็เข้ารายชื่อ; คำตอบที่
+  ไม่ใช่ของสิ่งที่รออยู่ (account หรือ ID อื่น, มาหลังปิด) ไม่ทำอะไร. สถานะเป็น enum เดียว (`State::{Closed, Open { account, phase
+  }}`, `Phase::{Typing { refused }, Choosing, Adding { remote }}`) กับ `step(&mut AddCalendar, Event) -> Effect`; ID ถูกตัดช่องว่าง
+  หัวท้าย ว่าง = เพิ่มไม่ได้; account ที่หายพา sheet ไปด้วย (`follow`). scene `add-calendar`, `add-calendar-refused`
 - **Go to Date…** (`go_to`) — กดชื่อหน้าใน toolbar (key `calendar-heading`, role button) g, ⇧⌘T หรือเมนู Calendar เปิดเดือนของ
   rune-kit `DatePicker` ใน `Popover` ใต้ชื่อ เปิดที่วันที่หน้าสร้างรอบ ซึ่งรับคีย์บอร์ด (`focus_when_shown`) ลูกศรจึงเดินจากวันนั้น
   และ Return เลือก; เลือกวัน → ปิดแล้ว `move_page(go_to(day))` ใน view เดิม; Escape หรือกดนอก popover ปิด. `GoToDate` ถือ

@@ -1,8 +1,9 @@
 //! The demo's calendar service: each demo account's calendars in Ore's memory, kept as a calendar
 //! service keeps them, so the whole calendar runs on them as on a Google account's. The account
 //! has its own calendar, its team's and the holidays it follows, in the service's colours, with
-//! the weeks around the day Ore opened on them ([`events`]). What changes on them is forgotten
-//! when Ore quits.
+//! the weeks around the day Ore opened on them ([`events`]). A colleague's calendar and a lunch
+//! club's are shared with it, to add by their ids. What changes on them is forgotten when Ore
+//! quits.
 
 mod events;
 
@@ -20,10 +21,16 @@ const TEAM: &str = "team@group.calendar.demo.example";
 /// The holidays the demo account follows.
 const HOLIDAYS: &str = "th.holiday@group.v.calendar.demo.example";
 
+/// A colleague's own calendar, shared with the demo account: added by the colleague's address.
+const COLLEAGUE: &str = "ploy@ore.example";
+
+/// The lunch club's calendar, shared with the demo account: added by its ID.
+const LUNCH_CLUB: &str = "lunch.club@group.calendar.demo.example";
+
 /// The calendar service of `owner`, a demo account, read by its clock, with the weeks around now
-/// on its calendars.
+/// on its calendars and on those shared with it.
 pub(crate) fn calendar(owner: &Account) -> DemoCalendar {
-    let service = DemoCalendar::new(calendars(owner), format::now).with_palette(palette());
+    let service = DemoCalendar::new(calendars(owner), format::now).with_palette(palette()).with_shared(shared(owner));
     for (calendar, event) in events::around(owner, format::now(), &format::zone()) {
         service.put(&calendar, event);
     }
@@ -56,6 +63,23 @@ fn calendars(owner: &Account) -> Vec<Calendar> {
         ..listed(HOLIDAYS, "Holidays in Thailand", AccessRole::Reader, "#ac725e")
     };
     vec![own, team, holidays]
+}
+
+/// The calendars shared with `owner`, which it may add to its list: a colleague's, and the lunch
+/// club's.
+fn shared(owner: &Account) -> Vec<Calendar> {
+    let shared = |remote: &str, summary: &str, background: &str| Calendar {
+        zone: Some("Asia/Bangkok".to_owned()),
+        background: Some(background.to_owned()),
+        foreground: Some("#000000".to_owned()),
+        access: AccessRole::Reader,
+        ..Calendar::new(CalendarId::default(), owner.id, remote, summary)
+    };
+    let lunch = Calendar {
+        details: Some("Where the lunch club eats each week".to_owned()),
+        ..shared(LUNCH_CLUB, "Lunch Club", "#fad165")
+    };
+    vec![shared(COLLEAGUE, COLLEAGUE, "#f691b2"), lunch]
 }
 
 /// The service's colours, as Google Calendar gives them.
