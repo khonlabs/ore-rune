@@ -1,15 +1,40 @@
-use rune::{Color, Cx};
+use rune::{Color, Cx, SystemAccent};
 use rune_kit::{Kit, PaletteSeed};
 
-/// Ore's look: a white or black page, *ink* for the one primary action in a context, and one warm
-/// *signal* colour used sparingly, for state worth noticing (the unread dot, a flag).
+/// Ore's look: a white or black page, *ink* for the one primary action in a context, and one
+/// *signal* colour used sparingly, for state worth noticing (the unread dot, a flag): vermilion,
+/// unless the person chose an accent for their computer.
 ///
-/// Every scheme is derived once, at launch; views borrow the one matching the appearance and the
-/// contrast the system asks for.
+/// Every scheme is derived once, when the theme is made; views borrow the one matching the
+/// appearance and the contrast the system asks for.
 #[derive(Clone)]
 pub struct Theme {
+    accent: Accent,
     light: Contrasts,
     dark: Contrasts,
+}
+
+/// The colour of the signal, and of rune-kit's accent with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Accent {
+    /// Vermilion, Ore's own.
+    Ore,
+    /// The accent the person chose for their computer, which an app's own gives way to: on a Mac,
+    /// one picked in System Settings › Appearance rather than Multicolor.
+    Chosen(SystemAccent),
+}
+
+impl Accent {
+    /// Vermilion on a light page, then on a dark one.
+    const VERMILION: [u32; 2] = [0xD2460F, 0xE85A28];
+
+    /// Its colour on a light page, then on a dark one.
+    fn colors(self) -> [Color; 2] {
+        match self {
+            Self::Ore => Self::VERMILION.map(srgb),
+            Self::Chosen(chosen) => [chosen.accent(false), chosen.accent(true)],
+        }
+    }
 }
 
 /// How strongly the window sets things apart: as Ore is designed, or more, where the system asks
@@ -48,8 +73,7 @@ pub struct Scheme {
 }
 
 impl Scheme {
-    fn new(page: u32, ink: u32, signal: u32, wash: [Color; 2]) -> Self {
-        let signal = srgb(signal);
+    fn new(page: u32, ink: u32, signal: Color, wash: [Color; 2]) -> Self {
         let mut kit = Kit::from_palette(PaletteSeed { bg: srgb(page), fg: srgb(ink), accent: signal });
         // A popover closes on Escape wherever focus is, as a Mac's does.
         kit.popover_escape = true;
@@ -79,21 +103,24 @@ impl Contrasts {
 }
 
 impl Theme {
+    /// Ore's look with its own vermilion.
     pub fn ore() -> Self {
+        Self::new(Accent::Ore)
+    }
+
+    /// Ore's look with its signal in `accent`.
+    pub fn new(accent: Accent) -> Self {
+        let [light, dark] = accent.colors();
         Self {
-            light: Contrasts::new(Scheme::new(
-                0xFFFFFF,
-                0x161616,
-                0xD2460F,
-                [tint(0xFFB38A, 0.55), tint(0xCDBBFF, 0.55)],
-            )),
-            dark: Contrasts::new(Scheme::new(
-                0x161616,
-                0xF2F2F2,
-                0xE85A28,
-                [tint(0x6B3420, 0.45), tint(0x3E3466, 0.45)],
-            )),
+            accent,
+            light: Contrasts::new(Scheme::new(0xFFFFFF, 0x161616, light, [tint(0xFFB38A, 0.55), tint(0xCDBBFF, 0.55)])),
+            dark: Contrasts::new(Scheme::new(0x161616, 0xF2F2F2, dark, [tint(0x6B3420, 0.45), tint(0x3E3466, 0.45)])),
         }
+    }
+
+    /// The accent its signal is in.
+    pub fn accent(&self) -> Accent {
+        self.accent
     }
 
     /// The scheme of a dark window or a light one, at `contrast`.

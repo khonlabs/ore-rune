@@ -26,6 +26,7 @@ use ore_ui::prose::TextScale;
 use rune::PointerPress;
 use rune_notify::Permission;
 
+use super::accent::AlwaysChosen;
 use super::notify::MemoryNotifier;
 use super::sync::{Providers, Syncs, demo};
 use super::{App, DemoLinks, Half, MAIL_FILE, Mail, Unopened, stamp};
@@ -35,10 +36,11 @@ pub(crate) type Scene = (&'static str, fn(&mut App));
 
 /// `--snap out.png --scene reading` renders the window in that state.
 pub(crate) const SCENES: &[Scene] = &[
-    ("reading", |s: &mut App| {
-        if let Some(first) = message_list::rows(s).first().copied() {
-            s.open_message(first);
-        }
+    ("reading", scene_open_first),
+    // …in the accent the person chose in System Settings, in place of vermilion.
+    ("reading-accent", |s: &mut App| {
+        s.follow_accent(Arc::new(AlwaysChosen));
+        scene_open_first(s);
     }),
     ("empty", |s: &mut App| s.open_scope(Scope::Mailbox(fixture::WORK_TRASH))),
     // The mail file couldn't be opened.
@@ -252,6 +254,11 @@ pub(crate) const SCENES: &[Scene] = &[
     // with today's events listed beside it; this year, and with today listed beside it; the four
     // weeks from today as a list.
     ("calendar-week", |s: &mut App| scene_calendar(s, CalendarView::Week)),
+    // …in the accent the person chose: today and the time now in it.
+    ("calendar-week-accent", |s: &mut App| {
+        s.follow_accent(Arc::new(AlwaysChosen));
+        scene_calendar(s, CalendarView::Week);
+    }),
     ("calendar-day", |s: &mut App| scene_calendar(s, CalendarView::Day)),
     ("calendar-month", |s: &mut App| scene_calendar(s, CalendarView::Month)),
     ("calendar-month-day", |s: &mut App| {
@@ -512,6 +519,11 @@ fn scene_unopened() -> Unopened {
 /// Opens `mailbox` and its first message, for a scene.
 fn scene_reading(s: &mut App, mailbox: MailboxId) {
     s.open_scope(Scope::Mailbox(mailbox));
+    scene_open_first(s);
+}
+
+/// The first message the list shows, open.
+fn scene_open_first(s: &mut App) {
     if let Some(first) = message_list::rows(s).first().copied() {
         s.open_message(first);
     }

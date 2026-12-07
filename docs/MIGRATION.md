@@ -637,12 +637,15 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - demo: Meet ของ demo มีเบอร์ dial-in (ช่วง 555-01xx ที่สงวนไว้ให้เรื่องแต่ง) พร้อม PIN, design review มีเบอร์ห้องใน notes
   - แก้ไประหว่างทาง: ore-calendar เคยมีรายชื่อ scheme ของตัวเอง (`is_openable`, รวม `tel`) ให้ที่อยู่ของ video call ซึ่งทุกที่ต้อง
     `Href::parse` ซ้ำ ตอนนี้ `Conference::video_link` ให้ `Href` ที่เป็น web เลย
-
-### รอ Rune
-
-ข้อที่เหลือ Ore ทำเองไม่ได้โดยไม่อ้อม framework: ต้องให้ Rune เปิดทางก่อน แล้วจึงเป็นงานเล็กในที่เดียวที่เขียนไว้
-
-- [ ] accent ที่เลือกใน System Settings แทน vermilion ("An accent you chose in System Settings still replaces vermilion") —
-  ยังทำไม่ได้: Rune รายงานแค่ `controlAccentColor` ซึ่งเป็นสีน้ำเงินของระบบเมื่อผู้ใช้ไม่ได้เลือก (Multicolor) Ore จึงแยกไม่ออกว่า
-  ผู้ใช้เลือกน้ำเงินเองหรือไม่ได้เลือก; ต้องให้ Rune บอกว่ามี accent ที่ผู้ใช้เลือกหรือไม่ (ค่าเดียวกับที่ AppKit ใช้ตัดสิน
-  `accentColor` ของ app) ก่อน — ระหว่างนี้ signal เป็น vermilion เสมอ
+- [x] accent ที่เลือกใน System Settings แทน vermilion (0.0.15 "An accent you chose in System Settings still replaces vermilion")
+  — unread dot, flag และ "ตอนนี้" ของปฏิทิน (วันนี้, เส้นเวลาปัจจุบัน, เดือนนี้ใน Year) เป็นสี accent ที่ผู้ใช้เลือกใน System
+  Settings › Appearance ทั้งสอง appearance, Multicolor ให้ vermilion ของ Ore เหมือนเดิม และเปลี่ยนตามทันทีที่ผู้ใช้เลือกใหม่; ต่างจากเดิม:
+  - เดิม AppKit ตัดสินให้ (`AccentColor` asset ของแอปถูกแทนเมื่อผู้ใช้เลือก accent); Rune ให้สีปัจจุบัน (`rune::system_accent()`,
+    วาดหน้าต่างใหม่เองเมื่อเปลี่ยน) แต่รายงานน้ำเงินของ macOS ทั้งตอน Multicolor และตอนเลือกน้ำเงิน Ore จึงถาม defaults เองว่ามี
+    `AppleAccentColor` ไหม (ค่าที่ AppKit ใช้ตัดสินเหมือนกัน; `app/accent/macos.rs`) บน worker "ore-accent" — ตอนเริ่ม ก่อนหน้าต่าง
+    แสดง (คำตอบมาก่อน frame แรก ไม่เห็น vermilion วาบก่อน) และทุกครั้งที่ Ore กลับมาหน้าสุด เพราะการเลือกเกิดในแอปอื่น; สีที่ระบบ
+    เปลี่ยนตามมาใน `poll` เอง (`App::take_accent` สร้าง `Theme` ใหม่เฉพาะเมื่อ `Accent` เปลี่ยน)
+  - Windows และ Linux คง vermilion: Windows มี accent เสมอ ไม่เคยปล่อยให้แต่ละแอปใช้สีตัวเอง จึงไม่มีทางรู้ว่าผู้ใช้ "เลือก"
+    และ Rune บน Linux ไม่รายงาน accent; demo, scene และ test (`Outside::memory`) ก็คง vermilion ไม่อ่านค่าของผู้ใช้
+  - ตัวอักษรบน signal (เลขของวันนี้) เป็นสีขาวเหมือน `alternateSelectedControlTextColor` ของเดิม อ่านได้บน accent ทุกสี
+  - scene `reading-accent` และ `calendar-week-accent` แสดง Ore ใน accent ที่เลือก (headless เป็นน้ำเงินของ macOS)

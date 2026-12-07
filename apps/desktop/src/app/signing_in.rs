@@ -30,8 +30,9 @@ use rune::Tx;
 
 pub(crate) use web::{Browser, OnWeb, Page, Stop};
 
+use super::links::unopened;
 use super::wake::Wake;
-use super::{App, random_bytes, unopened};
+use super::{App, random_bytes};
 
 /// What signs in to an account's servers with a password.
 pub(crate) trait SignIn: Send + Sync {

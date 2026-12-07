@@ -1,3 +1,4 @@
+mod accent;
 mod accounts;
 mod alerts;
 mod avatars;
@@ -14,6 +15,7 @@ mod icon;
 mod invitations;
 mod keys;
 mod layout;
+mod links;
 mod mail;
 mod mail_app;
 mod motion;
@@ -35,7 +37,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ore_calendar::store::CalendarStore;
-use ore_core::document::{Destination, Href};
 use ore_core::search::BodyHits;
 use ore_core::selection::Event;
 use ore_core::{MailIntent, MailStore, MessageId, Scope, Selection, Stamp, StoreError, Timestamp, Undo, fixture};
@@ -50,9 +51,10 @@ use ore_net::{Fetch, Web};
 use ore_ui::prose::TextScale;
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
-use rune::{Image, OpenUrlError, Tx, WakeKey, Waker};
+use rune::{Image, Tx, WakeKey, Waker};
 use rune_kit::shell::PaneState;
 
+use accent::ChosenAccent;
 pub(crate) use alerts::Alerts;
 use avatars::Avatars;
 pub(crate) use bodies::Bodies;
@@ -112,7 +114,10 @@ const DATES_DUE: WakeKey = WakeKey::new(8);
 
 /// The window's state. Features reach it only through their host traits (`hosts.rs`).
 pub struct App {
+    /// Ore's look, its signal in the accent the person chose for their computer or in vermilion.
     pub(crate) theme: Theme,
+    /// Whether the person chose an accent, as the system last said; none where it isn't asked.
+    accent: Option<ChosenAccent>,
     /// Whether the mail is there to show.
     pub(crate) mail: Mail,
     /// The mail, all but its bodies; empty until it has loaded.
@@ -248,15 +253,17 @@ impl App {
     }
 
     fn start(source: Source, store: MailStore, mail: Mail, outside: Outside) -> Self {
-        let Outside { prefs, servers, keychain, sign_in, on_web, web, logos, folders, notifier, dialer } = outside;
+        let Outside { prefs, servers, keychain, sign_in, on_web, web, logos, folders, notifier, dialer, accent } =
+            outside;
         let wake = Wake::default();
         let (preferences, kept) = Preferences::start(prefs, wake.clone());
         let mut disk = Disk::start(source, wake.clone());
         if let Some(folders) = &folders {
             disk.empty(folders.written());
         }
-        Self {
+        let mut app = Self {
             theme: Theme::ore(),
+            accent: None,
             mail,
             store,
             calendars: CalendarStore::new(),
@@ -299,7 +306,11 @@ impl App {
             preferences,
             list_ratio: kept.layout.list_ratio,
             frame: kept.layout.frame,
+        };
+        if let Some(setting) = accent {
+            app.follow_accent(setting);
         }
+        app
     }
 
     /// Hands work on other threads the window's waker, once it has one.
@@ -314,6 +325,7 @@ impl App {
     /// shows does. True when what it shows changed.
     pub(crate) fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let list = self.list_on_screen();
+        let accented = self.take_accent();
         self.follow_appearance(tx);
         let saving = self.files.transfers().saving();
         let changed = self.take_disk(tx);
@@ -379,6 +391,7 @@ impl App {
             | told
             | linked
             | ticked
+            | accented
     }
 
     /// Sends what changed in the mail and the calendars since the last save to the disk.
@@ -426,12 +439,14 @@ impl App {
     /// The window came to the front, `focused`, or left it. Ore's notifications stay quiet while
     /// it is there; back, Ore looks again at what may have changed behind its back: the time zone
     /// (the poll after this moves the dates and the calendar on with it), what the system lets it
-    /// notify, which app opens email links, and the calendars while they show.
+    /// notify, which app opens email links, the accent the person chose, and the calendars while
+    /// they show.
     pub(crate) fn focus(&mut self, focused: bool, _: &mut Tx) {
         self.notifications.focus(focused);
         if focused {
             format::reread_zone();
             self.returned_to_mail_app();
+            self.ask_accent();
             if self.half == Half::Calendar {
                 self.look_at_calendars();
             }
@@ -519,6 +534,7 @@ impl App {
             && self.sign_ins.is_idle()
             && self.notifications.is_settled()
             && self.phone.is_settled()
+            && self.accent_is_settled()
             && self.mail_app.as_ref().is_none_or(DefaultMailApp::is_settled)
     }
 
@@ -654,29 +670,6 @@ impl App {
         changed
     }
 
-    /// Opens `href`: a mail address in a composer of Ore's own, a phone number with the app that
-    /// makes calls, anything else with the system, a browser for a web address. Says so when that
-    /// fails.
-    pub(crate) fn open_link(&mut self, href: &Href, tx: &mut Tx) {
-        match href.destination() {
-            Destination::Mail if self.write_to(href.as_str()) => return,
-            Destination::Phone => return self.call(href),
-            Destination::Web | Destination::Mail => {}
-        }
-        let asked = tx.open_url_then(href.as_str(), |app: &mut App, opened, _| {
-            if let Err(err) = opened {
-                app.link_failed(err);
-            }
-        });
-        if let Err(err) = asked {
-            self.link_failed(err);
-        }
-    }
-
-    fn link_failed(&mut self, err: OpenUrlError) {
-        self.tell(format!("Couldn’t open the link: {}.", unopened(err)));
-    }
-
     /// Carries out `intent`, keeping what takes it back, and says what it did when that is not
     /// plain where it happened: "Archived", with Undo. What it takes out of the list is no longer
     /// chosen, and when nothing chosen is left, the row that slides into their place opens, as in
@@ -764,14 +757,6 @@ fn random_bytes() -> [u8; 16] {
     #[expect(clippy::expect_used, reason = "every platform Ore runs on gives random bytes")]
     getrandom::fill(&mut bytes).expect("the system gives random bytes");
     bytes
-}
-
-/// Why the system didn't open a page or a link, in the words of a sentence's end.
-fn unopened(err: OpenUrlError) -> String {
-    match err {
-        OpenUrlError::Failed(why) => why,
-        other => other.to_string(),
-    }
 }
 
 /// What makes mail written at `date` its own wherever it is copied: that date, which its Date

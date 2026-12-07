@@ -50,11 +50,14 @@ ore-rune/
 │           ├── app/signing_in sign in จาก sheet ของ account (Add Account, Password Required, Sign In Required) บน worker ต่อครั้ง:
 │           │               ด้วยรหัสกับ server หรือบนหน้าของ service ใน browser (`web`: `OnWeb`, `Browser`), เก็บรหัสหรือ
 │           │               refresh token เมื่อถูกรับ แล้วเพิ่ม account หรือให้ account ที่ sign in ใหม่ sync อีกครั้ง
-│           ├── app/outside สิ่งที่ Ore ใช้นอกหน้าต่าง (preferences, server, keychain, sign in, เว็บ, logo, folder, แอปโทร): ของผู้ใช้
-│           │               หรือใน memory; client ของ Ore ที่ Google และ Microsoft (`Clients`) จาก
+│           ├── app/outside สิ่งที่ Ore ใช้นอกหน้าต่าง (preferences, server, keychain, sign in, เว็บ, logo, folder, แอปโทร,
+│           │               accent ที่ผู้ใช้เลือก): ของผู้ใช้ หรือใน memory (ใช้ accent ของ Ore เอง); client ของ Ore ที่ Google และ Microsoft (`Clients`) จาก
 │           │               `ORE_GOOGLE_CLIENT_ID` / `_SECRET` และ `ORE_MICROSOFT_CLIENT_ID`
 │           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
+│           ├── app/links   ลิงก์ที่ผู้ใช้เปิด: อีเมล → composer ของ Ore, โทรศัพท์ → app/phone, ที่เหลือ → Rune (`open_url_then`)
 │           ├── app/phone   ลิงก์โทรศัพท์ (`tel:`) ส่งให้แอปโทรของระบบ (`Dialer`) บน worker; โทรไม่ได้ → notice
+│           ├── app/accent  accent ที่ผู้ใช้เลือกใน System Settings แทน vermilion: ถามระบบ (`AccentSetting`) บน worker ตอนเริ่ม
+│           │               และทุกครั้งที่ Ore กลับมาหน้าสุด, สีจาก `rune::system_accent()`; macos.rs = defaults
 │           ├── app/notify  เมลใหม่ใน notifications ของระบบ (rune-notify) บน worker: post, ปุ่ม, เก็บคืน, ขออนุญาต (`consent`)
 │           ├── app/alerts  แจ้งเตือนก่อน event (reminder แบบ pop-up ที่ถึงเวลา) ผ่าน notifications: ดูปฏิทินตามนาฬิกา, Snooze,
 │           │               เก็บคืนเมื่อ event หาย, click เปิด event / Join
@@ -2358,10 +2361,21 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 ## Design system (`ore-ui`)
 
 - **8pt grid** — ระยะทุกค่ามาจาก `ore_ui::space` (`XS`=4 half-step, `SM`=8, `MD`=16, `LG`=24, `XL`=32); test ตรวจว่าทุก token อยู่บน grid
-- **สี (ink + signal)** — `Theme::ore()` สร้าง `Kit` จาก `PaletteSeed` ครั้งเดียวตอน launch (light: page #FFFFFF, ink #161616 · dark: page #161616, ink #F2F2F2)
-  - **signal** vermilion (#D2460F / #E85A28) ใช้เฉพาะ unread dot, flag และ "ตอนนี้" ของปฏิทิน (เส้นเวลาปัจจุบัน,
-    วงกลมของวันนี้ในหัววัน mini month และ Year, ชื่อเดือนนี้ใน Year) — accent ของ kit มาจาก signal จึงไม่ใช้ `bg_accent`/
-    `text_accent` แทนสีอื่นในปฏิทิน
+- **สี (ink + signal)** — `Theme::new(accent)` สร้าง `Kit` จาก `PaletteSeed` ของทุก scheme ครั้งเดียว (light: page #FFFFFF,
+  ink #161616 · dark: page #161616, ink #F2F2F2); `Theme::ore()` = `Theme::new(Accent::Ore)`
+  - **signal** ใช้เฉพาะ unread dot, flag และ "ตอนนี้" ของปฏิทิน (เส้นเวลาปัจจุบัน, วงกลมของวันนี้ในหัววัน mini month และ Year,
+    ชื่อเดือนนี้ใน Year) — accent ของ kit มาจาก signal จึงไม่ใช้ `bg_accent`/`text_accent` แทนสีอื่นในปฏิทิน; ตัวอักษรบน signal
+    เป็นสีขาว (`alternateSelectedControlTextColor` ของต้นฉบับ) จึงอ่านได้บน accent ทุกสี
+  - **`Accent`** — `Ore`: vermilion (#D2460F / #E85A28) ของ Ore เอง | `Chosen(SystemAccent)`: accent ที่ผู้ใช้เลือกใน
+    System Settings › Appearance แทน vermilion ทั้งสอง appearance เหมือนที่ AppKit ทำกับต้นฉบับ (wash, หมึก และหน้าคงเดิม).
+    `app/accent`: Rune ให้สีปัจจุบันของ accent (`rune::system_accent()`, อัปเดตและวาดหน้าต่างใหม่เองเมื่อผู้ใช้เปลี่ยน) แต่แยก
+    Multicolor ออกจากสีน้ำเงินที่เลือกไม่ได้ (ทั้งคู่รายงานน้ำเงินของ macOS) Ore จึงถาม defaults ว่ามี `AppleAccentColor` ไหม
+    (`AccentSetting::chosen`; ไม่มี = Multicolor ซึ่งให้แต่ละแอปใช้สีของตัวเอง) บน worker "ore-accent" — ตอน `App` เริ่มก่อน
+    หน้าต่างแสดง (คำตอบมาก่อน frame แรก) และทุกครั้งที่ Ore กลับมาหน้าสุด (`App::focus`) เพราะการเลือกเกิดในแอปอื่น;
+    `poll` → `App::take_accent` สร้าง `Theme` ใหม่เฉพาะเมื่อ `Accent` เปลี่ยน (สีที่ระบบเปลี่ยนก็ผ่านทางนี้). Windows และ Linux
+    คง vermilion: Windows มี accent เสมอ ไม่เคยปล่อยให้แต่ละแอปเลือก, Rune บน Linux ไม่รายงาน accent; `Outside::memory`
+    (demo, scene, test) ก็คง vermilion. scene `reading-accent` / `calendar-week-accent` ใช้ `AlwaysChosen` (ไม่มีหน้าต่างจริง
+    จึงเป็นน้ำเงินของ macOS); test ใน `theme/tests.rs` และ `app/accent/tests.rs`
 - **ตัวอักษร** — ใช้ `k.ty.*` ของ rune-kit (`ui`, `ui_medium`, `small`, `body`, `body_medium`)
 - **prose** — `ore_ui::prose` สำหรับเนื้อหาที่อ่านยาว (เนื้อหาเมล): ระยะระหว่าง block/รายการ, หัวข้อ 3 ระดับ, pre;
   ทุก style รับ `TextScale` — ขั้นคงที่ 80, 90, 100, 110, 125, 150, 175, 200 % (`bigger`/`smaller` เป็น `None` ที่ปลาย)

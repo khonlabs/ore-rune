@@ -59,9 +59,17 @@ rusqlite.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 # Marking files from mail for Gatekeeper.
 xattr.workspace = true
-# Which app opens email links, from Launch Services.
+# Which app opens email links, from Launch Services; whether the person chose an accent, from
+# the defaults.
 objc2-app-kit = { workspace = true, features = ["std", "NSWorkspace"] }
-objc2-foundation = { workspace = true, features = ["std", "NSBundle", "NSFileManager", "NSString", "NSURL"] }
+objc2-foundation = { workspace = true, features = [
+  "std",
+  "NSBundle",
+  "NSFileManager",
+  "NSString",
+  "NSURL",
+  "NSUserDefaults",
+] }
 
 [lints]
 workspace = true
