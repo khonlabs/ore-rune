@@ -1,0 +1,16 @@
+[package]
+name = "ore-feature-outbox"
+description = "Ore's Outbox: messages whose tries failed, beside the sidebar's foot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ore-core.workspace = true
+ore-ui.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+
+[lints]
+workspace = true

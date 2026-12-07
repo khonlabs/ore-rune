@@ -1,0 +1,379 @@
+//! The changes on their way to each calendar's service. A change made here is queued and shows at
+//! once; its service is asked once its hold is over and every earlier change that shares a
+//! [`Key`] with it has been answered, so the changes to one event reach its service one at a time,
+//! in the order they were made. An answer lets the change go: done, the service's copies take the
+//! change in; refused, it is either kept for the person to try again or let go, the service's copy
+//! showing again.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use ore_core::AccountId;
+
+use super::families::Families;
+use super::{CalendarStore, overlay};
+use crate::calendar::{Calendar, CalendarId};
+use crate::event::{Event, EventId, Kind};
+use crate::request::{Answer, Effect, Key, Outcome, Request, RequestId, Setback, Signal, Stage, Work, step};
+
+/// A request handed out to be asked of its calendar's service, with what asking it takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    pub request: RequestId,
+    pub account: AccountId,
+    pub work: Work,
+    /// The guests are told by email.
+    pub notify: bool,
+    /// An earlier try may have done it, its answer lost: look first for what it did.
+    pub reached: bool,
+    /// The service's ids for the calendars the work names.
+    pub calendars: BTreeMap<CalendarId, String>,
+    /// The rows the work changes as it asks the service to make them: the service's copies with
+    /// this change made over them. A row deleted is here, cancelled.
+    pub rows: Vec<Arc<Event>>,
+}
+
+impl CalendarStore {
+    pub fn request(&self, id: RequestId) -> Option<&Request> {
+        self.requests.get(&id)
+    }
+
+    /// The changes their services refused that are kept for the person to try again or let go.
+    pub fn failed_requests(&self) -> impl Iterator<Item = &Request> {
+        self.requests.values().filter(|request| matches!(request.stage, Stage::Failed { .. }))
+    }
+
+    /// Queues `work`, shown at once and asked from `due` on. A later answer to the same
+    /// invitation, or a later change of the same setting of a calendar, takes the place of an
+    /// earlier one its service hasn't been asked yet.
+    pub(super) fn queue(&mut self, work: Work, notify: bool, due: Timestamp) -> RequestId {
+        if let Some(replaced) = self.replaced_by(&work) {
+            self.requests.remove(&replaced);
+            self.journal.requests.insert(replaced);
+        }
+        self.next_request += 1;
+        let id = RequestId(self.next_request);
+        let request = Request::new(id, work, notify, due);
+        self.journal.requests.insert(id);
+        let families: Vec<EventId> = request.work.events().collect();
+        let calendar = calendar_changed(&request.work);
+        self.requests.insert(id, request);
+        self.rebuild(families);
+        if let Some(calendar) = calendar {
+            self.rebuild_calendar(calendar);
+        }
+        id
+    }
+
+    /// When `account`'s services next have something to be asked: none while nothing is, or all
+    /// there is awaits an answer, a person, or a change ahead of it.
+    pub fn requests_due(&self, account: AccountId) -> Option<Timestamp> {
+        self.front_of_queue(account).filter_map(|request| request.stage.due()).min()
+    }
+
+    /// Hands out what `account`'s services are to be asked at `now`: each change at the front of
+    /// its queue whose time has come. Each is handed out once, until its call is answered
+    /// ([`answer`](Self::answer)).
+    pub fn claim(&mut self, account: AccountId, now: Timestamp) -> Vec<Call> {
+        let front: Vec<RequestId> = self.front_of_queue(account).map(|request| request.id).collect();
+        let mut calls = Vec::new();
+        for id in front {
+            let Some(request) = self.requests.get_mut(&id) else { continue };
+            if step(&mut request.stage, Signal::Tick(now)) != Effect::Ask {
+                continue;
+            }
+            request.reached = true;
+            let request = request.clone();
+            self.journal.requests.insert(id);
+            calls.push(self.call(account, request));
+        }
+        calls
+    }
+
+    /// Takes the service's answer to `call`, which [`claim`](Self::claim) handed out, at `now`;
+    /// what the person is to be told when the change didn't go through. An answer to a change no
+    /// longer asked (its calendar gone meanwhile) is let be.
+    pub fn answer(&mut self, call: &Call, outcome: Outcome, now: Timestamp) -> Option<Setback> {
+        let request = self.requests.get(&call.request).filter(|r| matches!(r.stage, Stage::Asked { .. }))?;
+        let deletes = matches!(request.work, Work::Delete { .. } | Work::Unsubscribe { .. });
+        let signal = match outcome {
+            Outcome::Done(answer) => {
+                self.done(call.request, Some(answer));
+                return None;
+            }
+            // Deleting what is already gone, or taking a calendar off a list it is already off, has
+            // done what it asked.
+            Outcome::Gone if deletes => {
+                self.done(call.request, None);
+                return None;
+            }
+            Outcome::Gone => {
+                self.deleted_elsewhere(call.request);
+                return Some(Setback::DeletedElsewhere);
+            }
+            Outcome::Unreachable => Signal::Unreachable(now),
+            Outcome::Trouble(reason) => Signal::Trouble { now, reason },
+            Outcome::Refused(reason) => Signal::Refused(reason),
+        };
+        let request = self.requests.get_mut(&call.request)?;
+        let effect = step(&mut request.stage, signal);
+        self.journal.requests.insert(call.request);
+        (effect == Effect::Failed).then(|| self.refused(call.request)).flatten()
+    }
+
+    /// Asks `account`'s services at once, at `now`, what waits for its hold or a later try: the way
+    /// to them is open again, or Ore is closing.
+    pub fn hurry(&mut self, account: AccountId, now: Timestamp) {
+        let waiting: Vec<RequestId> = self.requests_of(account).map(|request| request.id).collect();
+        for id in waiting {
+            let Some(request) = self.requests.get_mut(&id) else { continue };
+            if step(&mut request.stage, Signal::Hurry(now)) != Effect::None {
+                self.journal.requests.insert(id);
+            }
+        }
+    }
+
+    /// Asks again, from `now`, for a change its service refused; false when `id` names none.
+    pub fn retry(&mut self, id: RequestId, now: Timestamp) -> bool {
+        let Some(request) = self.requests.get_mut(&id) else { return false };
+        let retried = step(&mut request.stage, Signal::Retry(now)) != Effect::None;
+        if retried {
+            self.journal.requests.insert(id);
+            self.revision += 1;
+        }
+        retried
+    }
+
+    /// Lets go of a change its service refused: what the service has shows again. False when `id`
+    /// names none.
+    pub fn discard(&mut self, id: RequestId) -> bool {
+        if !self.requests.get(&id).is_some_and(|request| matches!(request.stage, Stage::Failed { .. })) {
+            return false;
+        }
+        self.drop_request(id);
+        true
+    }
+
+    /// Takes back changes before their services hear of them: all of them, or none when one may
+    /// have reached its service or a later change waits on one (taking it back would take the
+    /// later one's ground with it).
+    pub fn cancel(&mut self, ids: &[RequestId]) -> bool {
+        let taken: HashSet<RequestId> = ids.iter().copied().collect();
+        let takeable = ids.iter().all(|id| {
+            self.requests.get(id).is_some_and(|request| {
+                let unasked = !request.reached && !matches!(request.stage, Stage::Asked { .. });
+                let keys = request.work.keys();
+                let waited_on = self
+                    .requests
+                    .range(RequestId(id.0 + 1)..)
+                    .filter(|(later, _)| !taken.contains(later))
+                    .any(|(_, later)| later.work.keys().iter().any(|key| keys.contains(key)));
+                unasked && !waited_on
+            })
+        });
+        if takeable {
+            for id in ids {
+                self.drop_request(*id);
+            }
+        }
+        takeable
+    }
+
+    /// The requests made to `account`'s calendars, in the order they were made.
+    fn requests_of(&self, account: AccountId) -> impl Iterator<Item = &Request> {
+        self.requests.values().filter(move |request| {
+            self.listed.get(&request.work.calendar()).is_some_and(|listed| listed.calendar.account == account)
+        })
+    }
+
+    /// `account`'s requests that wait on no other: none made before them shares a key with them.
+    fn front_of_queue(&self, account: AccountId) -> impl Iterator<Item = &Request> {
+        let mut taken: HashSet<Key> = HashSet::new();
+        let front: HashSet<RequestId> = self
+            .requests
+            .values()
+            .filter(|request| {
+                let keys = request.work.keys();
+                let free = keys.iter().all(|key| !taken.contains(key));
+                taken.extend(keys);
+                free
+            })
+            .map(|request| request.id)
+            .collect();
+        self.requests_of(account).filter(move |request| front.contains(&request.id))
+    }
+
+    /// The earlier request `work` takes the place of: the last one sharing a key with it, when it
+    /// is the same kind of change to the same thing and was never asked.
+    fn replaced_by(&self, work: &Work) -> Option<RequestId> {
+        let keys = work.keys();
+        let latest =
+            self.requests.values().rev().find(|request| request.work.keys().iter().any(|k| keys.contains(k)))?;
+        let unasked = !latest.reached && matches!(latest.stage, Stage::Due { tries, .. } if tries.asked == 0);
+        let replaces = match (&latest.work, work) {
+            (Work::Respond { target: earlier, .. }, Work::Respond { target, .. }) => earlier == target,
+            (
+                Work::ChangeCalendar { calendar: earlier, change: earlier_change },
+                Work::ChangeCalendar { calendar, change },
+            ) => earlier == calendar && change.replaces(earlier_change),
+            _ => false,
+        };
+        (unasked && replaces).then_some(latest.id)
+    }
+
+    fn call(&self, account: AccountId, request: Request) -> Call {
+        let mut named: BTreeSet<CalendarId> = request.work.events().map(|whole| whole.calendar).collect();
+        named.insert(request.work.calendar());
+        let calendars =
+            named.into_iter().filter_map(|id| Some((id, self.listed.get(&id)?.calendar.remote.clone()))).collect();
+        let rows = self.made_over_copies(&request.work).rows().cloned().collect();
+        Call {
+            request: request.id,
+            account,
+            work: request.work,
+            notify: request.notify,
+            reached: request.reached,
+            calendars,
+            rows,
+        }
+    }
+
+    /// The services' copies of the families `work` changes, with it made over them.
+    fn made_over_copies(&self, work: &Work) -> Families {
+        let mut copies = Families::default();
+        for whole in work.events() {
+            for row in self.server.family(&whole) {
+                copies.insert(row.clone());
+            }
+        }
+        overlay::apply(work, &mut copies, &|event| self.series_zone(event));
+        copies
+    }
+
+    /// Request `id` was done: the services' copies take its work in, then whatever copies the
+    /// service gave back, which are its own word. A calendar taken off its list goes with its
+    /// events.
+    fn done(&mut self, id: RequestId, answer: Option<Answer>) {
+        let Some(request) = self.requests.remove(&id) else { return };
+        self.journal.requests.insert(id);
+        if let Work::Unsubscribe { calendar } = request.work {
+            self.remove_calendar(calendar);
+            return;
+        }
+        let mut changed: BTreeSet<EventId> = request.work.events().collect();
+        self.take_in(&request.work, &mut changed);
+        let answer = answer.unwrap_or_default();
+        for event in answer.events {
+            if self.listed.contains_key(&event.calendar) {
+                self.take_copy(event, &mut changed);
+            }
+        }
+        for removed in &answer.removed {
+            self.remove_copy(removed, &mut changed);
+        }
+        if let Some(calendar) = calendar_changed(&request.work)
+            && let Some(listed) = self.listed.get_mut(&calendar)
+        {
+            listed.calendar = match answer.calendar {
+                Some(copy) => Calendar { id: calendar, account: listed.calendar.account, ..*copy },
+                None => {
+                    let mut copy = listed.calendar.clone();
+                    overlay::apply_to_calendar(&request.work, &mut copy);
+                    copy
+                }
+            };
+            self.journal.calendars.insert(calendar);
+            self.rebuild_calendar(calendar);
+        }
+        self.rebuild(changed);
+    }
+
+    /// The service says the event request `id` was about isn't there: its copy goes as deleted
+    /// elsewhere, and the request with it.
+    fn deleted_elsewhere(&mut self, id: RequestId) {
+        let Some(request) = self.requests.remove(&id) else { return };
+        self.journal.requests.insert(id);
+        let mut changed: BTreeSet<EventId> = request.work.events().collect();
+        let target = match &request.work {
+            Work::Update { target, .. } | Work::Respond { target, .. } | Work::Delete { target } => Some(target),
+            Work::Move { event, .. } => Some(event),
+            Work::Split { series, .. } => Some(series),
+            Work::Create(_) | Work::Restore(_) | Work::ChangeCalendar { .. } | Work::Unsubscribe { .. } => None,
+        };
+        if let Some(target) = target {
+            self.take_in(&Work::Delete { target: target.clone() }, &mut changed);
+        }
+        self.rebuild(changed);
+        if let Some(calendar) = calendar_changed(&request.work) {
+            self.rebuild_calendar(calendar);
+        }
+    }
+
+    /// Request `id`, its stage now failed, was refused for good. A new event, an edit or a split
+    /// is kept, still shown, for the person to try again or let go; anything else is let go.
+    fn refused(&mut self, id: RequestId) -> Option<Setback> {
+        let request = self.requests.get(&id)?;
+        let Stage::Failed { reason } = &request.stage else { return None };
+        let (work, reason) = (request.work.clone(), reason.clone());
+        match work {
+            Work::Create(event) if event.kind != Kind::Standard => {
+                let kind = event.kind.name().to_owned();
+                if let Some(account) = self.listed.get(&event.calendar).map(|listed| listed.calendar.account) {
+                    let unsupported = kind.clone();
+                    self.change_account(account, |kept| {
+                        kept.unsupported.insert(unsupported);
+                    });
+                }
+                self.revision += 1;
+                Some(Setback::UnsupportedKind { request: id, kind, reason })
+            }
+            Work::Create(_) | Work::Update { .. } | Work::Split { .. } => {
+                self.revision += 1;
+                Some(Setback::NotSaved { request: id, reason })
+            }
+            work => {
+                self.drop_request(id);
+                Some(Setback::Refused { work: Box::new(work), reason })
+            }
+        }
+    }
+
+    /// Lets request `id` go unasked: what it changed shows as it would without it.
+    pub(super) fn drop_request(&mut self, id: RequestId) {
+        let Some(request) = self.requests.remove(&id) else { return };
+        self.journal.requests.insert(id);
+        self.rebuild(request.work.events().collect::<Vec<_>>());
+        if let Some(calendar) = calendar_changed(&request.work) {
+            self.rebuild_calendar(calendar);
+        }
+    }
+
+    /// The services' copies take in `work`, done by their service, noting the families in
+    /// `changed`. A single event or a series it cancels is gone, with its instances.
+    fn take_in(&mut self, work: &Work, changed: &mut BTreeSet<EventId>) {
+        let mut copies = self.made_over_copies(work);
+        copies.drop_deleted();
+        for whole in work.events() {
+            for row in self.server.take_family(&whole) {
+                self.journal.events.insert(row.id());
+            }
+        }
+        for row in copies.rows() {
+            self.journal.events.insert(row.id());
+            changed.insert(row.id().whole());
+            self.server.insert(row.clone());
+        }
+    }
+}
+
+/// The calendar whose place in its account's list `work` changes.
+fn calendar_changed(work: &Work) -> Option<CalendarId> {
+    match work {
+        Work::ChangeCalendar { calendar, .. } | Work::Unsubscribe { calendar } => Some(*calendar),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

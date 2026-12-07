@@ -1,0 +1,398 @@
+use std::sync::Arc;
+
+use super::*;
+use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, PERSONAL_SENT};
+use crate::store::sync::tests::{HOME, WORK};
+use crate::{
+    AccountId, Address, DraftId, OutgoingAttachment, Phase, Prefill, RemoteMailbox, Saved, Scope, Unsendable,
+    outbox::Failure,
+};
+
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_second(fixture::DAY0.as_second() + seconds).unwrap()
+}
+
+fn stamp() -> Stamp {
+    Stamp { date: at(0), unique: 7 }
+}
+
+fn store() -> MailStore {
+    let mut store = fixture::demo();
+    store.take_changes();
+    store
+}
+
+/// A reply to the newest message in the personal inbox, kept in Drafts, carrying a file.
+fn reply(store: &mut MailStore) -> (Draft, MessageId) {
+    let answered = store.messages_in(Scope::Mailbox(PERSONAL_INBOX))[0];
+    let original = store.message(answered).unwrap().clone();
+    let prefill = Prefill {
+        in_reply_to: original.message_id.clone(),
+        references: original.message_id.clone().into_iter().collect(),
+        ..Prefill::default()
+    };
+    let mut draft = Draft::start(DraftId::new("D-1"), &prefill, store.account(PERSONAL).unwrap());
+    draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
+    draft.bcc = "anan@example.org".to_owned();
+    draft.subject = format!("Re: {}", original.subject);
+    draft.text.insert_str(0, "Sounds good.");
+    draft.files.push(OutgoingAttachment {
+        name: "plan.txt".to_owned(),
+        mime_type: "text/plain".to_owned(),
+        data: Arc::from(&b"step one"[..]),
+    });
+    store.save_draft(draft.clone(), None, fixture::stamp(at(0))).unwrap();
+    store.take_changes();
+    (draft, answered)
+}
+
+fn in_mailbox(store: &MailStore, mailbox: crate::MailboxId) -> Vec<MessageId> {
+    store.messages_in(Scope::Mailbox(mailbox)).into_owned()
+}
+
+fn phase(store: &MailStore, id: OutboxId) -> Phase {
+    store.queued(id).unwrap().phase.clone()
+}
+
+/// A store with the reply queued at 0, held five seconds, and on its way.
+fn sending() -> (MailStore, OutboxId, MessageId) {
+    let mut store = store();
+    let (draft, answered) = reply(&mut store);
+    let id = store.queue(draft, stamp(), at(5)).unwrap();
+    assert_eq!(store.send_due(at(5)), [id]);
+    store.take_changes();
+    (store, id, answered)
+}
+
+#[test]
+fn a_message_sent_leaves_drafts_and_waits_held_in_the_outbox() {
+    let mut store = store();
+    let (draft, _) = reply(&mut store);
+    let filed = store.draft_message(&draft.id).unwrap();
+
+    let id = store.queue(draft.clone(), stamp(), at(5)).unwrap();
+    assert!(!in_mailbox(&store, PERSONAL_DRAFTS).contains(&filed), "gone from Drafts");
+    assert!(store.message(filed).is_none() && store.draft_message(&draft.id).is_none());
+    let queued = store.queued(id).unwrap();
+    assert_eq!((&queued.draft, queued.stamp, &queued.phase), (&draft, stamp(), &Phase::Held { until: at(5) }));
+    assert_eq!(queued.account(), PERSONAL);
+    assert_eq!(store.outbox().map(|q| q.id).collect::<Vec<_>>(), [id]);
+    assert_eq!(store.outbox_due(), Some(at(5)));
+
+    let changes = store.take_changes();
+    assert_eq!(changes.queued().map(|q| q.id).collect::<Vec<_>>(), [id]);
+    assert_eq!(changes.removed().collect::<Vec<_>>(), [filed], "the draft's copy goes with it");
+}
+
+#[test]
+fn a_message_that_cant_go_as_it_is_is_not_queued() {
+    let mut store = store();
+    let (mut draft, _) = reply(&mut store);
+    let filed = store.draft_message(&draft.id).unwrap();
+    draft.to = "bob".to_owned();
+    assert_eq!(
+        store.queue(draft.clone(), stamp(), at(5)),
+        Err(StoreError::Unsendable(Unsendable::Unreadable(vec!["bob".to_owned()])))
+    );
+    draft.account = AccountId(99);
+    assert_eq!(store.queue(draft, stamp(), at(5)), Err(StoreError::UnknownAccount(AccountId(99))));
+    assert!(store.message(filed).is_some(), "still in Drafts");
+    assert_eq!(store.outbox().count(), 0);
+    assert!(store.take_changes().is_empty());
+}
+
+#[test]
+fn messages_go_once_their_hold_ends_oldest_first() {
+    let mut store = store();
+    let (draft, _) = reply(&mut store);
+    let first = store.queue(draft.clone(), stamp(), at(5)).unwrap();
+    let second = store.queue(Draft { id: DraftId::new("D-2"), ..draft }, stamp(), at(3)).unwrap();
+    assert_eq!(store.outbox_due(), Some(at(3)), "the hold that ends first");
+
+    assert!(store.send_due(at(2)).is_empty());
+    assert_eq!(store.send_due(at(5)), [first, second], "in the order they were sent");
+    assert_eq!(phase(&store, first), Phase::Sending { tries: 1 });
+    assert_eq!(store.outbox_due(), None, "both on their way");
+    assert!(store.send_due(at(99)).is_empty(), "each handed over once");
+}
+
+#[test]
+fn a_message_delivered_is_filed_in_sent_in_its_conversation() {
+    let (mut store, id, answered) = sending();
+    let copy = store.delivered(id, "abc@ore.example", at(6)).unwrap();
+
+    assert_eq!(store.outbox().count(), 0);
+    assert_eq!(in_mailbox(&store, PERSONAL_SENT)[0], copy, "the newest in Sent");
+    let sent = store.message(copy).unwrap();
+    assert_eq!(sent.from, Address::new("Nok Chaiyo", "nok@example.com"));
+    assert_eq!(sent.to, [Address::new("Ploy Srisuk", "ploy@ore.example")]);
+    assert_eq!(sent.bcc, [Address::email("anan@example.org")], "the sender's copy names Bcc");
+    assert_eq!(sent.message_id.as_deref(), Some("abc@ore.example"));
+    assert_eq!(sent.received, at(6));
+    assert!(sent.is_read() && !sent.flags.contains(Flags::DRAFT));
+    assert_eq!(sent.preview, "Sounds good.");
+    assert_eq!(sent.files().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["plan.txt"]);
+    assert!(store.conversation(answered).contains(&copy), "with the message it answers");
+
+    let changes = store.take_changes();
+    assert_eq!(changes.unqueued().collect::<Vec<_>>(), [id]);
+    assert_eq!(changes.messages().map(|m| m.id).collect::<Vec<_>>(), [copy]);
+    assert!(changes.body(copy).unwrap().plain.starts_with("Sounds good."));
+    assert_eq!(changes.file(copy, "1").map(|data| &data[..]), Some(&b"step one"[..]));
+}
+
+#[test]
+fn a_message_not_on_its_way_isnt_delivered() {
+    let mut store = store();
+    let (draft, _) = reply(&mut store);
+    let id = store.queue(draft, stamp(), at(5)).unwrap();
+    assert_eq!(store.delivered(id, "abc@ore.example", at(6)), None);
+    assert_eq!(phase(&store, id), Phase::Held { until: at(5) });
+    assert_eq!(store.delivered(OutboxId(99), "abc@ore.example", at(6)), None);
+}
+
+#[test]
+fn a_try_that_fails_for_now_is_made_again_when_due() {
+    let (mut store, id, _) = sending();
+    assert!(store.not_delivered(id, Failure::Later("No connection.".to_owned()), at(6)));
+    assert_eq!(phase(&store, id), Phase::Retrying { at: at(21), tries: 1, error: "No connection.".to_owned() });
+    assert_eq!(store.outbox_due(), Some(at(21)));
+    let kept: Vec<Phase> = store.take_changes().queued().map(|q| q.phase.clone()).collect();
+    assert_eq!(kept, [phase(&store, id)], "kept as it now is");
+
+    assert!(store.send_due(at(20)).is_empty());
+    assert_eq!(store.send_due(at(21)), [id]);
+    assert_eq!(phase(&store, id), Phase::Sending { tries: 2 });
+}
+
+#[test]
+fn a_message_refused_waits_to_be_sent_again_or_withdrawn() {
+    let (mut store, id, _) = sending();
+    assert!(store.not_delivered(id, Failure::Refused("Mailbox full.".to_owned()), at(6)));
+    assert_eq!(store.outbox_due(), None, "never tried again on its own");
+    assert!(store.send_due(at(99_999)).is_empty());
+
+    assert!(store.send_now(id));
+    assert_eq!(phase(&store, id), Phase::Sending { tries: 2 });
+    assert!(!store.send_now(id), "already on its way");
+    assert_eq!(store.withdraw(id), None, "on its way");
+
+    store.not_delivered(id, Failure::Uncertain("The connection dropped.".to_owned()), at(7));
+    let draft = store.withdraw(id).unwrap();
+    assert_eq!(draft.id, DraftId::new("D-1"));
+    assert_eq!(store.outbox().count(), 0);
+    assert_eq!(store.take_changes().unqueued().collect::<Vec<_>>(), [id]);
+}
+
+#[test]
+fn a_message_is_taken_back_only_while_it_is_held() {
+    let mut store = store();
+    let (draft, _) = reply(&mut store);
+    let id = store.queue(draft.clone(), stamp(), at(5)).unwrap();
+    assert_eq!(store.withdraw(id), None, "held, it is taken back");
+    assert_eq!(store.take_back(id), Some(draft));
+    assert_eq!(store.outbox().count(), 0);
+    assert_eq!(store.take_back(id), None, "gone");
+
+    let (mut store, id, _) = sending();
+    assert_eq!(store.take_back(id), None, "on its way");
+    assert!(store.queued(id).is_some());
+}
+
+#[test]
+fn the_outbox_is_saved_and_a_try_cut_short_waits_for_the_person() {
+    let (mut store, sending_id, _) = sending();
+    let held_draft = Draft { id: DraftId::new("D-2"), ..store.queued(sending_id).unwrap().draft.clone() };
+    let held = store.queue(held_draft, stamp(), at(50)).unwrap();
+    let saved = Saved {
+        accounts: store.accounts().iter().map(|a| (a.clone(), store.mailboxes_of(a.id).cloned().collect())).collect(),
+        outbox: store.outbox().cloned().collect(),
+        ..Saved::default()
+    };
+
+    let mut restored = MailStore::restore(saved.clone()).unwrap();
+    assert!(restored.take_changes().is_empty(), "nothing to save");
+    assert_eq!(phase(&restored, held), Phase::Held { until: at(50) });
+    let Phase::Unsent { tries: 1, maybe_sent: true, .. } = phase(&restored, sending_id) else {
+        panic!("it may have arrived")
+    };
+    let draft = Draft { id: DraftId::new("D-3"), ..restored.queued(held).unwrap().draft.clone() };
+    let next = restored.queue(draft, stamp(), at(60)).unwrap();
+    assert!(next > held, "a new id");
+
+    let mut twice = saved.clone();
+    twice.outbox.push(saved.outbox[0].clone());
+    assert_eq!(MailStore::restore(twice).err(), Some(StoreError::DuplicateQueued(sending_id)));
+    let mut orphan = saved;
+    orphan.outbox[0].draft.account = AccountId(99);
+    assert_eq!(MailStore::restore(orphan).err(), Some(StoreError::UnknownAccount(AccountId(99))));
+}
+
+#[test]
+fn a_later_change_to_a_message_in_the_outbox_stands() {
+    let (mut store, id, _) = sending();
+    store.not_delivered(id, Failure::Later("No connection.".to_owned()), at(6));
+    let mut changes = store.take_changes();
+    store.withdraw(id);
+    changes.merge(store.take_changes());
+    assert_eq!(changes.queued().count(), 0);
+    assert_eq!(changes.unqueued().collect::<Vec<_>>(), [id]);
+}
+
+/// HOME (IMAP, whose server keeps no copy of what it sends) with a Sent on its server, and WORK
+/// (Gmail, whose server does) with one, nothing to save.
+fn filing() -> MailStore {
+    use crate::store::sync::tests::{home_listing, listed, name, work_listing};
+    let mut store = listed();
+    let with_sent = |mut listing: Vec<RemoteMailbox>, remote: &str| {
+        listing.push(RemoteMailbox::new(name(remote), MailboxRole::Sent, remote));
+        listing
+    };
+    store.replace_mailboxes(HOME, with_sent(home_listing(), "Sent")).unwrap();
+    store.replace_mailboxes(WORK, with_sent(work_listing(), "SENT")).unwrap();
+    store.take_changes();
+    store
+}
+
+/// A message from `account` of `store` put in the outbox at 0 and on its way at 5.
+fn sending_from(store: &mut MailStore, account: AccountId) -> OutboxId {
+    let mut draft = Draft::start(DraftId::new("D-9"), &Prefill::default(), store.account(account).unwrap());
+    draft.to = "ploy@ore.example".to_owned();
+    draft.subject = "Lunch".to_owned();
+    let id = store.queue(draft, stamp(), at(0)).unwrap();
+    assert_eq!(store.send_due(at(5)), [id]);
+    store.take_changes();
+    id
+}
+
+fn stage(store: &MailStore, id: OutboxId) -> Stage {
+    store.sent_copy(id).unwrap().stage
+}
+
+#[test]
+fn a_message_whose_server_keeps_no_copy_is_filed_in_its_sent_too() {
+    let mut store = filing();
+    let id = sending_from(&mut store, HOME);
+    let queued = store.queued(id).unwrap().clone();
+    let filed = store.delivered(id, "abc@home.example", at(6)).unwrap();
+
+    let sent = store.mailbox_with_role(HOME, MailboxRole::Sent).unwrap().id;
+    assert_eq!(in_mailbox(&store, sent), [filed], "filed here at once");
+    assert_eq!(store.outbox().count(), 0, "gone, as far as the person can tell");
+    let copy = store.sent_copy(id).unwrap();
+    assert_eq!((&copy.draft, copy.stamp, copy.stage), (&queued.draft, queued.stamp, Stage::first(at(6))));
+    assert_eq!(copy.account(), HOME);
+    assert_eq!(store.sent_copies().map(|copy| copy.id).collect::<Vec<_>>(), [id]);
+    assert_eq!(store.outbox_due(), Some(at(6)), "due at once");
+    let changes = store.take_changes();
+    assert_eq!(changes.sent_copies().map(|c| c.id).collect::<Vec<_>>(), [id], "kept to file");
+    assert_eq!((changes.queued().count(), changes.unqueued().count()), (0, 0));
+
+    assert!(store.file_due(at(5)).is_empty());
+    assert_eq!(store.file_due(at(6)), [id]);
+    assert_eq!(stage(&store, id), Stage::Asked { since: at(6), tries: 1 });
+    assert_eq!(store.outbox_due(), None, "on its way");
+    assert!(store.file_due(at(99)).is_empty(), "handed over once");
+    assert_eq!(store.take_changes().sent_copies().map(|c| c.stage).collect::<Vec<_>>(), [stage(&store, id)]);
+
+    store.copy_filed(id);
+    assert_eq!(store.sent_copy(id), None);
+    assert_eq!(store.take_changes().unqueued().collect::<Vec<_>>(), [id], "nothing more to do");
+    store.copy_filed(id);
+    assert!(store.take_changes().is_empty(), "filed once");
+}
+
+#[test]
+fn a_copy_not_filed_for_now_is_tried_again_and_one_turned_down_is_given_up() {
+    let mut store = filing();
+    let id = sending_from(&mut store, HOME);
+    store.delivered(id, "abc@home.example", at(6));
+    store.file_due(at(6));
+    store.take_changes();
+
+    let busy = ServerError::Unavailable("No connection.".to_owned());
+    assert_eq!(store.copy_not_filed(id, &busy, at(7)), None);
+    assert_eq!(stage(&store, id), Stage::Due { at: at(22), tries: 1 }, "later, as requests are");
+    assert_eq!(store.outbox_due(), Some(at(22)));
+    assert_eq!(store.take_changes().sent_copies().count(), 1);
+    assert_eq!(store.copy_not_filed(id, &busy, at(8)), None);
+    assert!(store.take_changes().is_empty(), "not asked: nothing came back");
+
+    assert_eq!(store.file_due(at(22)), [id]);
+    let signed_out = ServerError::SignInRefused("Wrong password.".to_owned());
+    assert_eq!(store.copy_not_filed(id, &signed_out, at(23)), None, "once the person signs in again");
+    assert_eq!(stage(&store, id), Stage::Due { at: at(53), tries: 2 });
+
+    assert_eq!(store.file_due(at(53)), [id]);
+    store.take_changes();
+    let refused = ServerError::Refused("Mailbox full.".to_owned());
+    let given_up = store.copy_not_filed(id, &refused, at(54)).unwrap();
+    assert_eq!((given_up.id, given_up.draft.subject.as_str()), (id, "Lunch"));
+    assert_eq!(store.sent_copy(id), None);
+    assert_eq!(store.outbox_due(), None);
+    assert_eq!(store.take_changes().unqueued().collect::<Vec<_>>(), [id]);
+    let sent = store.mailbox_with_role(HOME, MailboxRole::Sent).unwrap().id;
+    assert_eq!(in_mailbox(&store, sent).len(), 1, "the copy here stays");
+    assert_eq!(store.copy_not_filed(id, &refused, at(55)), None, "gone");
+}
+
+#[test]
+fn a_copy_is_left_to_a_server_that_keeps_its_own_or_to_no_sent_on_the_server() {
+    let mut store = filing();
+    let id = sending_from(&mut store, WORK);
+    assert!(store.delivered(id, "abc@work.example", at(6)).is_some(), "filed here");
+    assert_eq!(store.sent_copy(id), None, "Gmail files what it sends");
+    assert_eq!(store.take_changes().unqueued().collect::<Vec<_>>(), [id]);
+
+    let (mut store, id, _) = sending();
+    assert!(store.delivered(id, "abc@ore.example", at(6)).is_some());
+    assert_eq!(store.sent_copy(id), None, "a Sent known here alone");
+    assert!(store.file_due(at(99)).is_empty());
+}
+
+#[test]
+fn a_copy_to_file_is_saved_and_one_on_its_way_is_tried_again_when_ore_opens() {
+    let mut store = filing();
+    let id = sending_from(&mut store, HOME);
+    store.delivered(id, "abc@home.example", at(6));
+    store.file_due(at(6));
+    let accounts = store.accounts().iter().map(|a| (a.clone(), store.mailboxes_of(a.id).cloned().collect()));
+    let saved = Saved {
+        accounts: accounts.collect(),
+        sent_copies: store.take_changes().sent_copies().cloned().collect(),
+        ..Saved::default()
+    };
+
+    let mut restored = MailStore::restore(saved.clone()).unwrap();
+    assert!(restored.take_changes().is_empty(), "nothing to save");
+    assert_eq!(stage(&restored, id), Stage::Due { at: at(6), tries: 1 }, "it may have been filed");
+    assert_eq!(restored.file_due(at(7)), [id]);
+    let next = sending_from(&mut restored, HOME);
+    assert!(next > id, "a new id");
+
+    let mut twice = saved.clone();
+    twice.sent_copies.push(saved.sent_copies[0].clone());
+    assert_eq!(MailStore::restore(twice).err(), Some(StoreError::DuplicateQueued(id)));
+    let mut queued_too = saved.clone();
+    let draft = saved.sent_copies[0].draft.clone();
+    queued_too.outbox.push(Queued { id, draft, stamp: stamp(), phase: Phase::Held { until: at(0) } });
+    assert_eq!(MailStore::restore(queued_too).err(), Some(StoreError::DuplicateQueued(id)));
+    let mut orphan = saved;
+    orphan.sent_copies[0].draft.account = AccountId(99);
+    assert_eq!(MailStore::restore(orphan).err(), Some(StoreError::UnknownAccount(AccountId(99))));
+}
+
+#[test]
+fn a_copy_to_file_is_work_left_undone_and_goes_with_its_account() {
+    let mut store = filing();
+    let id = sending_from(&mut store, HOME);
+    store.delivered(id, "abc@home.example", at(6));
+    assert_eq!(store.pending_work(HOME).changes, 1, "Sent on the server doesn't have it yet");
+    assert_eq!(store.pending_work(WORK).changes, 0);
+    store.take_changes();
+
+    store.remove_account(HOME).unwrap();
+    assert_eq!(store.sent_copy(id), None);
+    assert!(store.file_due(at(99)).is_empty());
+    assert!(store.take_changes().unqueued().any(|gone| gone == id));
+}

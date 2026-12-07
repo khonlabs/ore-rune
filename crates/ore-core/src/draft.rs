@@ -1,0 +1,240 @@
+//! A message being written: what the person typed, as they typed it, until it is sent or thrown
+//! away.
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::address::written;
+use crate::compose::normalized;
+use crate::{
+    Account, AccountId, Address, DraftId, Message, OutgoingAttachment, OutgoingMessage, Prefill, Typed,
+    is_envelope_path, parse_typed, single_line,
+};
+
+/// Most characters of a draft's text a list row shows under its subject.
+const PREVIEW_LEN: usize = 200;
+
+/// A message being written. Its address fields hold what the person typed, unread until it is
+/// sent, so whatever they typed is kept as they left it, an unfinished address included.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    pub id: DraftId,
+    pub account: AccountId,
+    /// The address it goes from: the account's own, or one of its aliases.
+    pub from: String,
+    /// Addresses as typed, separated by commas.
+    pub to: String,
+    pub cc: String,
+    pub bcc: String,
+    pub subject: String,
+    /// What it says, as the person sees and edits it: their own text, then their signature, then
+    /// the quote a reply carries or the message a forward does. Lines are broken by LF.
+    pub text: String,
+    pub files: Vec<OutgoingAttachment>,
+    /// The message it answers, without angle brackets.
+    pub in_reply_to: Option<String>,
+    /// The conversation it continues, oldest first, without angle brackets.
+    pub references: Vec<String>,
+    /// Where Ore put the account's signature, so it follows a change of account while the person
+    /// leaves it as it was; `None` in a draft Ore didn't start, taken up from elsewhere.
+    pub signature: Option<Signature>,
+}
+
+/// Why a draft can't be sent as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unsendable {
+    /// It goes to no one.
+    NoRecipients,
+    /// What To, Cc or Bcc hold that names no address a server would take, entry by entry: a
+    /// name alone, or an address missing part of itself.
+    Unreadable(Vec<String>),
+}
+
+/// The signature Ore placed in a draft's text, where it placed it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Signature {
+    /// The signature as placed, with the lines that set it apart from the person's text; empty
+    /// while the account has none.
+    pub block: String,
+    /// How many bytes of the text follow it: the quote or the forwarded message, if any.
+    pub after: usize,
+}
+
+impl Draft {
+    /// A draft starting with `prefill`, from `account`: from the address the prefill asks for when
+    /// the account sends from it, else from the account's own. The account's signature goes under
+    /// the person's text: at the end of a new message, set apart by "-- " as signatures are, or
+    /// above the quote or the forwarded message, without the "-- " that would make what follows
+    /// read as part of it.
+    pub fn start(id: DraftId, prefill: &Prefill, account: &Account) -> Self {
+        let quoted = normalized(&prefill.quoted);
+        let below = if quoted.is_empty() { String::new() } else { format!("\n\n{quoted}") };
+        let block = signature_block(&account.signature, !below.is_empty());
+        let from = prefill.from.as_deref().map(str::trim).filter(|email| account.can_send_from(email));
+        Self {
+            id,
+            account: account.id,
+            from: from.unwrap_or(&account.email).to_owned(),
+            to: written(&prefill.to),
+            cc: written(&prefill.cc),
+            bcc: written(&prefill.bcc),
+            subject: single_line(&prefill.subject).trim().to_owned(),
+            text: format!("{}{block}{below}", normalized(&prefill.body)),
+            files: Vec::new(),
+            in_reply_to: prefill.in_reply_to.clone(),
+            references: prefill.references.clone(),
+            signature: Some(Signature { block, after: below.len() }),
+        }
+    }
+
+    /// Draft `id`, going on with `message`, a draft written elsewhere, from `account`: addressed as
+    /// it was filed, saying `text` and carrying `files`, as read from its body. Ore placed no
+    /// signature in it, so none follows a change of account.
+    pub fn take_up(
+        id: DraftId,
+        message: &Message,
+        account: &Account,
+        text: &str,
+        files: Vec<OutgoingAttachment>,
+    ) -> Self {
+        let from = if account.can_send_from(&message.from.email) { &message.from.email } else { &account.email };
+        Self {
+            id,
+            account: account.id,
+            from: from.clone(),
+            to: written(&message.to),
+            cc: written(&message.cc),
+            bcc: written(&message.bcc),
+            subject: single_line(&message.subject).trim().to_owned(),
+            text: normalized(text),
+            files,
+            in_reply_to: message.in_reply_to.clone(),
+            references: message.references.clone(),
+            signature: None,
+        }
+    }
+
+    /// Where the person's own text ends: ahead of the signature Ore placed, or the whole text once
+    /// they have changed it. The caret starts here.
+    pub fn own_text_end(&self) -> usize {
+        self.signature_at().unwrap_or(self.text.len())
+    }
+
+    /// Whether there is anything to keep: a recipient, a subject, a file, or text besides the
+    /// signature as Ore placed it. A signature alone is no message.
+    pub fn has_content(&self) -> bool {
+        let typed = [&self.to, &self.cc, &self.bcc, &self.subject].into_iter().any(|field| !field.trim().is_empty());
+        let text = match self.placed_signature() {
+            Some((at, signature)) => [&self.text[..at], &self.text[at + signature.block.len()..]].concat(),
+            None => self.text.clone(),
+        };
+        typed || !self.files.is_empty() || !text.trim().is_empty()
+    }
+
+    /// Sends it from `email` of `account`, or from the account's own address when the account
+    /// doesn't send from that. Moving to another account swaps in its signature, unless the person
+    /// changed the one Ore placed.
+    pub fn send_from(&mut self, account: &Account, email: &str) {
+        if account.id != self.account {
+            if let Some((at, Signature { block: placed, after })) =
+                self.placed_signature().map(|(at, s)| (at, s.clone()))
+            {
+                let block = signature_block(&account.signature, after > 0);
+                self.text.replace_range(at..at + placed.len(), &block);
+                self.signature = Some(Signature { block, after });
+            }
+            self.account = account.id;
+        }
+        let email = email.trim();
+        self.from = if account.can_send_from(email) { email.to_owned() } else { account.email.clone() };
+    }
+
+    /// The addresses typed in `field` (its To, Cc or Bcc), leaving out what names none: who the
+    /// copy filed in Drafts shows it going to.
+    pub fn addresses(field: &str) -> Vec<Address> {
+        parse_typed(field).into_iter().filter_map(Typed::address).collect()
+    }
+
+    /// The person's own text on one line, as a list row shows it under the subject.
+    pub fn preview(&self) -> String {
+        let own = self.text[..self.own_text_end()].split_whitespace().collect::<Vec<_>>().join(" ");
+        own.graphemes(true).take(PREVIEW_LEN).collect()
+    }
+
+    /// The message to send from `account`, its address fields read: from the address it goes from,
+    /// under the name that address goes out with and with its Reply-To. Refused while a field holds
+    /// what names no address, or it goes to no one.
+    pub fn outgoing(&self, account: &Account) -> Result<OutgoingMessage, Unsendable> {
+        let mut unreadable = Vec::new();
+        let mut read = |field: &str| -> Vec<Address> {
+            let mut addresses = Vec::new();
+            for entry in parse_typed(field) {
+                match entry {
+                    Typed::Address(address) if is_envelope_path(&address.email) => addresses.push(address),
+                    Typed::Address(address) => unreadable.push(address.to_string()),
+                    Typed::Unreadable(text) => unreadable.push(text),
+                }
+            }
+            addresses
+        };
+        let (to, cc, bcc) = (read(&self.to), read(&self.cc), read(&self.bcc));
+        if !unreadable.is_empty() {
+            return Err(Unsendable::Unreadable(unreadable));
+        }
+        if to.is_empty() && cc.is_empty() && bcc.is_empty() {
+            return Err(Unsendable::NoRecipients);
+        }
+        Ok(OutgoingMessage { to, cc, bcc, ..self.filed(account) })
+    }
+
+    /// The copy filed in Drafts as it now stands, from `account`: as [`outgoing`](Self::outgoing),
+    /// but for a draft as it is, unfinished, addressed to what its fields name so far.
+    pub fn filed(&self, account: &Account) -> OutgoingMessage {
+        let from = account.sender(&self.from);
+        OutgoingMessage {
+            draft: Some(self.id.clone()),
+            reply_to: account.reply_to(&from.email).into_iter().collect(),
+            from,
+            to: Self::addresses(&self.to),
+            cc: Self::addresses(&self.cc),
+            bcc: Self::addresses(&self.bcc),
+            subject: self.subject.clone(),
+            text: self.text.clone(),
+            html: None,
+            in_reply_to: self.in_reply_to.clone(),
+            references: self.references.clone(),
+            attachments: self.files.clone(),
+        }
+    }
+
+    /// Where the signature Ore placed starts, while it is there as placed.
+    fn signature_at(&self) -> Option<usize> {
+        self.placed_signature().map(|(at, _)| at)
+    }
+
+    /// The signature Ore placed and where it starts, while it is there as placed.
+    fn placed_signature(&self) -> Option<(usize, &Signature)> {
+        let signature = self.signature.as_ref()?;
+        let at = self.text.len().checked_sub(signature.after + signature.block.len())?;
+        (self.text.get(at..at + signature.block.len()) == Some(signature.block.as_str())).then_some((at, signature))
+    }
+}
+
+/// `signature` as it goes into a draft, set apart from the text above it: behind a "-- " line at the
+/// end of a message, alone above a quote. Empty for no signature.
+fn signature_block(signature: &str, above_quote: bool) -> String {
+    let signature = normalized(signature);
+    let signature = signature.trim();
+    // The person may have written the separator into the signature; Ore adds its own where it fits.
+    let signature = signature.strip_prefix("--").map_or(signature, |rest| match rest.trim_start_matches(' ') {
+        rest if rest.starts_with('\n') => rest.trim_start(),
+        _ => signature,
+    });
+    match (signature.is_empty(), above_quote) {
+        (true, _) => String::new(),
+        (false, true) => format!("\n\n{signature}"),
+        (false, false) => format!("\n\n-- \n{signature}"),
+    }
+}
+
+#[cfg(test)]
+mod tests;

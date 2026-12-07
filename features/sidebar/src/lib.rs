@@ -1,54 +1,156 @@
-//! The mailbox sidebar: every mailbox in the store, its unread count, and which one is open.
-//! Choosing a mailbox goes through [`SidebarHost::select_mailbox`]; what opening it means (which
-//! message to show next) is the host's decision.
+//! The sidebar: the views that span every account (All Inboxes, Flagged, All Sent, All Mail), in
+//! the order the person drags them into, then each account's own mailboxes, folders nested under
+//! their parents, an account's closing out of sight when the person closes it. Choosing one goes
+//! through [`SidebarHost::select_scope`]; what opening it means is the host's decision. How the
+//! person arranged it is an [`Arrangement`], which the host keeps between launches. Beside each
+//! account's name is a mark of where keeping it in step with its server stands, when that is
+//! worth a look: being checked, out of reach, waiting for the person, whom a password its servers
+//! turned down asks to give it again ([`SidebarHost::update_password`]).
 
 #![forbid(unsafe_code)]
 
-use ore_core::{MailStore, Mailbox, MailboxId, MailboxRole};
+mod arrangement;
+mod status;
+
+use ore_core::sync::Status;
+use ore_core::{Account, AccountId, MailStore, Mailbox, MailboxRole, Scope};
 use ore_ui::{Scheme, icons};
 use rune::{El, Icon, Tx};
 use rune_kit::Kit;
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection};
 
+pub use arrangement::Arrangement;
+use arrangement::View;
+
 /// What the sidebar needs from the app that embeds it.
 pub trait SidebarHost: 'static {
     fn store(&self) -> &MailStore;
-    fn selected_mailbox(&self) -> Option<MailboxId>;
-    fn select_mailbox(&mut self, mailbox: MailboxId, tx: &mut Tx);
+    fn selected_scope(&self) -> Scope;
+    fn select_scope(&mut self, scope: Scope, tx: &mut Tx);
+    fn arrangement(&self) -> &Arrangement;
+    fn arrangement_mut(&mut self) -> &mut Arrangement;
+    /// The person arranged the sidebar anew: keep the arrangement for the next launch.
+    fn keep_arrangement(&mut self);
+    /// Where keeping `account` in step with its server stands; None when it is kept here alone.
+    fn sync_status(&self, account: AccountId) -> Option<Status>;
+    /// Asks for `account`'s password again: its servers turned down the one Ore keeps.
+    fn update_password(&mut self, account: AccountId);
 }
 
-pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme) -> El {
+/// The sidebar, `footer` at its foot under the mailboxes: what the app keeps there, as the Outbox.
+pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El {
     let k = &scheme.kit;
     let store = host.store();
-    let selected = host.selected_mailbox();
-    let rows = store.mailboxes().iter().map(|mailbox| row::<H>(mailbox, store.unread_count(mailbox.id), selected, k));
-    Sidebar::new().label("Mailboxes").section(SidebarSection::new("Mailboxes").key("mailboxes").rows(rows)).build(k)
-}
-
-fn row<H: SidebarHost>(mailbox: &Mailbox, unread: usize, selected: Option<MailboxId>, k: &Kit) -> El {
-    let id = mailbox.id;
-    let mut row = SidebarRow::new(mailbox.name.clone())
-        .icon(icon(mailbox.role))
-        .selected(selected == Some(id))
-        .on_select(move |host: &mut H, tx| host.select_mailbox(id, tx));
-    // Counting unread mail in Sent or Trash is noise: only places mail arrives show it.
-    if unread > 0 && counts_unread(mailbox.role) {
-        row = row.badge(unread.to_string());
+    let selected = host.selected_scope();
+    let mut sidebar = Sidebar::new().label("Mailboxes").section(views::<H>(host, selected, k));
+    for account in store.accounts() {
+        sidebar = sidebar.section(account_section::<H>(host, account, selected, k));
     }
-    row.build(k).key(format!("mailbox-{}", id.0))
+    if let Some(footer) = footer {
+        sidebar = sidebar.footer(footer);
+    }
+    sidebar.build(k)
 }
 
-fn counts_unread(role: MailboxRole) -> bool {
-    matches!(role, MailboxRole::Inbox | MailboxRole::Custom)
+/// Builds the key the sidebar gives `scope`'s row.
+pub fn row_key(scope: Scope) -> String {
+    match scope {
+        Scope::AllInboxes => "scope-all-inboxes".to_owned(),
+        Scope::Flagged => "scope-flagged".to_owned(),
+        Scope::AllSent => "scope-all-sent".to_owned(),
+        Scope::AllMail => "scope-all-mail".to_owned(),
+        Scope::Mailbox(id) => format!("mailbox-{}", id.0),
+    }
 }
 
-fn icon(role: MailboxRole) -> &'static Icon {
+/// The views across accounts, in the person's order, each dragged to a new place by its row. All
+/// Inboxes counts its unread mail, and Flagged its flagged mail, which waits on the person; in
+/// All Sent and All Mail a count would be noise.
+fn views<H: SidebarHost>(host: &H, selected: Scope, k: &Kit) -> SidebarSection {
+    let (store, arrangement) = (host.store(), host.arrangement());
+    let shown = arrangement.shown(store);
+    let rows = shown.iter().enumerate().map(|(at, &view)| {
+        let scope = view.scope();
+        let count = match view {
+            View::AllInboxes => store.unread_count(scope),
+            View::Flagged => arrangement.flagged(store),
+            View::AllSent | View::AllMail => 0,
+        };
+        let moved = shown.clone();
+        let row = SidebarRow::new(store.title(scope)).icon(view.icon()).reorder(
+            &arrangement.drag,
+            at,
+            shown.len(),
+            |host: &mut H| &mut host.arrangement_mut().drag,
+            move |host: &mut H, from, to| {
+                host.arrangement_mut().move_view(&moved, from, to);
+                host.keep_arrangement();
+            },
+        );
+        finish::<H>(row, scope, count, selected, k)
+    });
+    SidebarSection::new("Mailboxes").key("unified").rows(rows)
+}
+
+/// An account's mailboxes under its name, which closes them out of sight and opens them again.
+fn account_section<H: SidebarHost>(host: &H, account: &Account, selected: Scope, k: &Kit) -> SidebarSection {
+    let store = host.store();
+    let id = account.id;
+    let rows = store.mailboxes_of(id).map(|mailbox| {
+        let scope = Scope::Mailbox(mailbox.id);
+        let row = SidebarRow::new(mailbox.title())
+            .icon(mailbox_icon(mailbox.role))
+            .depth(u8::try_from(mailbox.depth()).unwrap_or(u8::MAX));
+        let unread = if counts_unread(mailbox) { store.unread_count(scope) } else { 0 };
+        finish::<H>(row, scope, unread, selected, k)
+    });
+    let mut section = SidebarSection::new(account.title())
+        .key(format!("account-{}", id.0))
+        .collapsed(host.arrangement().is_closed(id))
+        .on_toggle(move |host: &mut H, _| {
+            host.arrangement_mut().toggle(id);
+            host.keep_arrangement();
+        })
+        .rows(rows);
+    if let Some(mark) = host.sync_status(id).and_then(|status| status::mark::<H>(account, &status, status_key(id), k)) {
+        section = section.action(mark);
+    }
+    section
+}
+
+/// Builds the key the mark beside `account`'s name takes.
+pub fn status_key(account: AccountId) -> String {
+    format!("account-{}-status", account.0)
+}
+
+fn finish<H: SidebarHost>(row: SidebarRow, scope: Scope, count: usize, selected: Scope, k: &Kit) -> El {
+    let mut row = row.selected(selected == scope).on_select(move |host: &mut H, tx| host.select_scope(scope, tx));
+    if count > 0 {
+        row = row.badge(count.to_string());
+    }
+    row.build(k).key(row_key(scope))
+}
+
+/// Unread mail is news only where mail arrives: an inbox, a folder or label it is filed in. In
+/// Sent, Drafts, Junk or Trash the count is noise.
+fn counts_unread(mailbox: &Mailbox) -> bool {
+    matches!(mailbox.role, MailboxRole::Inbox | MailboxRole::Important | MailboxRole::Custom)
+}
+
+fn mailbox_icon(role: MailboxRole) -> &'static Icon {
     match role {
         MailboxRole::Inbox => &icons::INBOX,
+        MailboxRole::Flagged => &icons::FLAG,
+        MailboxRole::Important => &icons::IMPORTANT,
         MailboxRole::Drafts => &icons::DRAFTS,
         MailboxRole::Sent => &icons::SENT,
         MailboxRole::Archive => &icons::ARCHIVE,
+        MailboxRole::AllMail => &icons::ALL_MAIL,
+        MailboxRole::Junk => &icons::JUNK,
         MailboxRole::Trash => &icons::TRASH,
         MailboxRole::Custom => &icons::FOLDER,
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,252 @@
+//! One message of a conversation: in full, or as a line to open it up by. Both start with the
+//! same header (who sent it, and when), so opening a message up only adds what it says beneath,
+//! and the header's chevron turns over rather than being replaced.
+
+use std::f32::consts::PI;
+
+use ore_core::{Address, Attachment, Message, MessageId};
+use ore_ui::prose::{self, TextScale};
+use ore_ui::{Scheme, format, icons, space, widgets};
+use rune::{El, Span, Transition, col, el, icon, row, text};
+use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
+
+use crate::{Fold, ReaderHost, Reading, answer, body, conversation, files, invitation};
+
+/// Seconds a body takes to come before a loader says it is coming: one from the disk never does,
+/// one from its server mostly does.
+const LOADER_AFTER: f32 = 0.5;
+
+/// `message` as `fold` has it: its header, and, unless it is closed, what it says and its files.
+pub(crate) fn view<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
+    let card = col()
+        .key(format!("reader-message-{}", message.id.0))
+        .w_full()
+        .py(space::SM)
+        .child(header(host, message, fold, scheme));
+    if fold == Fold::Closed { card } else { card.child(content(host, message, scheme)) }
+}
+
+/// Who sent `message` and when, beside their avatar, then who it went to; closed, the start of
+/// what it says in their place. For every message but the open one, pressing it opens it up or
+/// closes it, and so does its chevron, the button assistive technology and the keyboard reach.
+fn header<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let mut lines = col().grow(1.0).min_w(0.0).gap(space::XS).child(sender_line(host, message, fold, scheme));
+    if fold == Fold::Closed {
+        if !message.preview.is_empty() {
+            lines = lines.child(text(message.preview.clone()).font(k.ty.small).color(k.c.text_muted).truncate());
+        }
+    } else {
+        lines = lines.children(addresses(message, k));
+    }
+    let id = message.id;
+    let header = row()
+        .key(format!("reader-message-{}-header", id.0))
+        .w_full()
+        .gap(space::MD)
+        .padding(space::SM)
+        .radius(k.radius.md)
+        .child(
+            widgets::face(scheme, &message.from.initials(), host.logo(&message.from.email))
+                .key(format!("reader-message-{}-face", id.0)),
+        )
+        .child(lines);
+    if fold == Fold::Open {
+        header
+    } else {
+        k.interactive(header.on_press(move |host: &mut H| conversation::turn(host, id)))
+    }
+}
+
+/// The sender's name and address, then when it came, the buttons that answer it (or go on with
+/// it, a draft) while it shows in full, and the chevron. Closed, it also marks a message still
+/// unread, and one that has files.
+fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let c = &k.c;
+    let id = message.id;
+    let from = &message.from;
+    let date = format::long_date(message.received);
+
+    let mut line = row().w_full().gap(space::SM).center_y();
+    if fold == Fold::Closed && !message.is_read() {
+        line = line
+            .child(widgets::unread_dot(scheme.signal).key(format!("reader-message-{}-unread", id.0)).label("Unread"));
+    }
+    line = line.child(
+        text(from.display_name().to_owned())
+            .font(k.ty.ui_medium)
+            .color(c.text_base)
+            .truncate()
+            .shrink()
+            .selectable(true),
+    );
+    if let Some(email) = shown_email(from) {
+        line = line.child(text(email).font(k.ty.small).color(c.text_muted).truncate().shrink().selectable(true));
+    }
+    line = line.child(el().grow(1.0));
+    if fold == Fold::Closed && message.has_files() {
+        line = line.child(icon(&icons::PAPERCLIP, 14.0).color(c.icon_muted).label("Has files"));
+    }
+    line = line.child(text(date.clone()).font(k.ty.small).color(c.text_muted));
+    if fold != Fold::Closed {
+        line = line.child(answer::card::<H>(host, id, from.display_name(), k));
+    }
+    if fold == Fold::Open {
+        return line;
+    }
+    line.child(chevron::<H>(id, fold, &format!("Message from {}, {date}", from.display_name()), k))
+}
+
+/// The button that opens up or closes message `id`: a chevron, turning over between the two so
+/// it reads as one control changing state. `name` names the message to assistive technology.
+fn chevron<H: ReaderHost>(id: MessageId, fold: Fold, name: &str, k: &Kit) -> El {
+    let opened = fold == Fold::OpenedUp;
+    let turned = if opened { PI } else { 0.0 };
+    let glyph = k.glyph.chevron_down;
+    IconButton::from_el_with(move |ink| icon(glyph, 16.0).color(ink).rotate(turned))
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label(name)
+        .help(if opened { "Collapse" } else { "Expand" })
+        .on_press(move |host: &mut H| conversation::turn(host, id))
+        .build(k)
+        .key(format!("reader-message-{}-turn", id.0))
+        .expanded(opened)
+}
+
+/// The address beside a name, in angle brackets as mail writes it; none when the name is the
+/// address, as it is for a sender who gave no name.
+fn shown_email(person: &Address) -> Option<String> {
+    (!person.is(person.display_name())).then(|| format!("<{}>", person.email))
+}
+
+/// Who `message` went to, a row each for To, Cc, Bcc (known for mail sent from here) and
+/// Reply-To where replies go elsewhere than the sender; none when it names no one, as mail sent
+/// to Bcc alone does. Every address shows: whether to reply to all turns on who they are.
+fn addresses(message: &Message, k: &Kit) -> Vec<El> {
+    let replies_elsewhere = match message.reply_to.as_slice() {
+        [] => false,
+        [only] => !only.is(&message.from.email),
+        _ => true,
+    };
+    [
+        ("To", message.to.as_slice()),
+        ("Cc", message.cc.as_slice()),
+        ("Bcc", message.bcc.as_slice()),
+        ("Reply-To", if replies_elsewhere { message.reply_to.as_slice() } else { &[] }),
+    ]
+    .into_iter()
+    .filter(|(_, people)| !people.is_empty())
+    .map(|(label, people)| address_row(label, people, k))
+    .collect()
+}
+
+/// "To  Nok Chaiyo <nok@ore.example>, Ploy Srisuk <ploy@ore.example>": the names in the text's
+/// colour and the addresses quieter, wrapping under each other beside the label.
+fn address_row(label: &str, people: &[Address], k: &Kit) -> El {
+    let mut line = String::new();
+    let mut quiet = Vec::new();
+    for (i, person) in people.iter().enumerate() {
+        if i > 0 {
+            line.push_str(", ");
+        }
+        match shown_email(person) {
+            Some(email) => {
+                line.push_str(person.display_name());
+                line.push(' ');
+                quiet.push(Span::new(line.len(), line.len() + email.len()).color(k.c.text_muted));
+                line.push_str(&email);
+            }
+            None => line.push_str(&person.email),
+        }
+    }
+    row().w_full().gap(space::SM).child(text(label.to_owned()).font(k.ty.small).color(k.c.text_muted)).child(
+        text(line).spans(quiet).font(k.ty.small).color(k.c.text_base).wrap().selectable(true).grow(1.0).min_w(0.0),
+    )
+}
+
+/// What `message` says and the files it came with, under its header, the invitation it carries
+/// above them.
+fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
+    let id = message.id;
+    let mut content = col().w_full().px(space::SM).pt(space::SM).pb(space::SM).gap(space::MD);
+    if let Some(invited) = host.invitation(id) {
+        content = content.child(invitation::card::<H>(id, invited, scheme));
+    }
+    match host.reading(id) {
+        Reading::Read(document) => {
+            if document.has_remote_images() && !crate::loads_remote_images(host, id) {
+                content = content.child(remote_images_withheld::<H>(id, scheme));
+            }
+            content = content.child(body::view(host, id, document, scheme));
+        }
+        Reading::Pending => content = content.child(loading(id, scheme)),
+        // Without a body to read, its first lines stand in for it.
+        Reading::Unavailable => content = content.child(preview(message, host.text_scale(), scheme)),
+        Reading::Failed(why) => {
+            content = content.child(download_failed::<H>(id, why, scheme));
+            content = content.child(preview(message, host.text_scale(), scheme));
+        }
+    }
+    let files: Vec<&Attachment> = message.files().collect();
+    if !files.is_empty() {
+        content = content.child(files::chips(host, id, &files, scheme));
+    }
+    content
+}
+
+/// The start of what `message` says, where its body can't be had, as large as the body would be.
+fn preview(message: &Message, scale: TextScale, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    text(message.preview.clone())
+        .key(format!("reader-preview-{}", message.id.0))
+        .font(prose::body(k, scale))
+        .color(k.c.text_muted)
+        .wrap()
+        .selectable(true)
+}
+
+/// That `message`'s body is coming, once it takes long enough to notice.
+fn loading(message: MessageId, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let loader = Loader::new().size(space::MD).color(k.c.icon_faint).build(k);
+    el().key(format!("reader-loading-{}", message.0))
+        .child(loader)
+        .transition(Transition::opacity())
+        .enter_delay(LOADER_AFTER)
+}
+
+/// Why `message`'s server couldn't give its body, and the button that tries again.
+fn download_failed<H: ReaderHost>(message: MessageId, why: &str, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let again = Button::new("Try Again")
+        .control_size(ControlSize::Small)
+        .on_press(move |host: &mut H| host.download_again(message))
+        .build(k)
+        .key(format!("reader-download-again-{}", message.0));
+    Callout::warning()
+        .description(format!("Couldn’t download this message. {why}"))
+        .trailing(again)
+        .build(k)
+        .key(format!("reader-download-failed-{}", message.0))
+}
+
+/// Why `message`'s pictures from the web don't show, and the button that loads them.
+fn remote_images_withheld<H: ReaderHost>(message: MessageId, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let load = Button::new("Load Images")
+        .control_size(ControlSize::Small)
+        .on_press(move |host: &mut H| host.reader_mut().load_remote_images(message))
+        .build(k)
+        .key(format!("reader-load-images-{}", message.0));
+    Callout::neutral()
+        .icon(k.glyph.eye_off)
+        .description("Images from the web are hidden, so the sender can’t tell when you read this.")
+        .trailing(load)
+        .build(k)
+        .key(format!("reader-remote-images-{}", message.0))
+}
+
+#[cfg(test)]
+mod tests;

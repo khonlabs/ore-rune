@@ -1,0 +1,750 @@
+//! Accounts kept up to date with their servers in a window, a demo server standing in for each.
+
+use std::collections::BTreeSet;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use ore_core::request::HOLD;
+use ore_core::sync::State;
+use ore_core::{
+    Account, AccountId, Action, Address, Attachments, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header,
+    MailIntent, MailboxId, MailboxRole, MessageId, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
+    RemoteRef, Scope, Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
+};
+use ore_feature_composer as composer;
+use ore_feature_settings::Removal;
+use ore_feature_sidebar::status_key;
+use ore_keychain::{Keychain, MemoryKeychain};
+use ore_net::{FetchError, Http, Request, Response};
+use ore_oauth::Client;
+use ore_sync::demo::DemoServer;
+use ore_sync::{CalendarSession, Session, Transport, Watch};
+use ore_ui::format;
+use rune::{Key, PowerEvent, Runtime};
+
+use super::watching::Watcher;
+use super::{Providers, Revoker, Servers, demo, unkept};
+use crate::app::outside::Clients;
+use crate::app::{App, stamp};
+use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, type_text, window};
+
+/// The account the tests keep up to date, beside the demo's own.
+const SYNCED: AccountId = AccountId(3);
+
+/// A server for the account kept up to date, whose every job panics as a bug in a session would.
+struct Broken;
+
+impl Servers for Broken {
+    fn session(&mut self, account: &Account) -> Option<Box<dyn Session>> {
+        (account.id == SYNCED).then(|| Box::new(Panics) as Box<dyn Session>)
+    }
+
+    fn transport(&mut self, _: &Account) -> Option<Box<dyn Transport>> {
+        None
+    }
+
+    fn watch(&mut self, _: &Account) -> Option<Box<dyn Watch>> {
+        None
+    }
+
+    fn calendar(&mut self, _: &Account) -> Option<Box<dyn CalendarSession>> {
+        None
+    }
+
+    fn revoker(&self, _: &Account) -> Option<Revoker> {
+        None
+    }
+}
+
+struct Panics;
+
+impl Session for Panics {
+    fn mailboxes(&mut self) -> Result<Vec<RemoteMailbox>, ServerError> {
+        panic!("a bug in the session")
+    }
+
+    fn scopes(&self, _: &[RemoteMailbox]) -> Vec<SyncScope> {
+        vec![SyncScope::Account]
+    }
+
+    fn sync(&mut self, _: &SyncScope, _: &SyncState) -> Result<ChangeSet, ServerError> {
+        panic!("a bug in the session")
+    }
+
+    fn older(&mut self, _: &SyncScope, _: &SyncState) -> Result<ChangeSet, ServerError> {
+        panic!("a bug in the session")
+    }
+
+    fn perform(&mut self, _: &ore_core::Call) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+        panic!("a bug in the session")
+    }
+
+    fn save_draft(&mut self, _: &ore_core::DraftSave, _: &[u8]) -> Result<RemoteRef, ServerError> {
+        panic!("a bug in the session")
+    }
+
+    fn refetch(&mut self, _: &[RemoteRef]) -> Result<Vec<ore_core::ChangeSet>, ServerError> {
+        panic!("a bug in the session")
+    }
+
+    fn source(&mut self, _: &RemoteRef) -> Result<Vec<u8>, ServerError> {
+        panic!("a bug in the session")
+    }
+
+    fn search(
+        &mut self,
+        _: &ore_core::ServerSearch,
+        _: &mut dyn FnMut(ore_core::SearchHits),
+    ) -> Result<ore_core::SearchPage, ServerError> {
+        panic!("a bug in the session")
+    }
+
+    fn search_thread(&mut self, _: &ore_core::ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
+        panic!("a bug in the session")
+    }
+}
+
+fn name(remote: &str) -> RemoteMailboxId {
+    RemoteMailboxId::new(remote)
+}
+
+/// A message the server calls `remote`, unread in its Inbox, which came `minutes` in.
+fn header(remote: &str, minutes: i64) -> Header {
+    Header {
+        reference: RemoteRef::new(remote),
+        mailboxes: vec![name("INBOX")],
+        from: Address::new("Ploy", "ploy@example.com"),
+        to: vec![Address::new("Me", "me@demo.example")],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        reply_to: Vec::new(),
+        subject: format!("About {remote}"),
+        preview: String::new(),
+        received: Timestamp::from_second(1_796_428_800 + minutes * 60).unwrap(),
+        flags: Flags::empty(),
+        message_id: Some(format!("<{remote}@example.com>")),
+        in_reply_to: None,
+        references: Vec::new(),
+        thread_hint: None,
+        attachments: Attachments::default(),
+        draft_id: None,
+    }
+}
+
+/// An Inbox, Archive and Trash.
+fn folders() -> Vec<RemoteMailbox> {
+    vec![
+        RemoteMailbox::new(name("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(name("Archive"), MailboxRole::Archive, "Archive"),
+        RemoteMailbox::new(name("Trash"), MailboxRole::Trash, "Trash"),
+    ]
+}
+
+/// A server with [`folders`], m1 and m2 in its Inbox.
+fn server() -> DemoServer {
+    let server = DemoServer::new(folders());
+    server.put(header("m1", 0));
+    server.put(header("m2", 1));
+    server
+}
+
+/// [`server`], keeping drafts in a Drafts of its own.
+fn keeping_drafts() -> DemoServer {
+    let server = server();
+    let drafts = RemoteMailbox::new(name("Drafts"), MailboxRole::Drafts, "Drafts");
+    server.list(folders().into_iter().chain([drafts]).collect());
+    server
+}
+
+/// The synced account's draft "Plans", saved a hold ago so that its upload is due now.
+fn save_plans(rt: &mut Runtime<App>) -> MessageId {
+    let store = &mut rt.state.store;
+    let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), store.account(SYNCED).unwrap());
+    draft.subject = "Plans".to_owned();
+    store.save_draft(draft, None, stamp(format::now() - HOLD)).unwrap()
+}
+
+/// A message the server calls `remote`, in its Trash: mail no one fetches ahead.
+fn trashed(remote: &str) -> Header {
+    Header { mailboxes: vec![name("Trash")], ..header(remote, 2) }
+}
+
+/// The whole of a message that `says` it.
+fn saying(says: &str) -> Vec<u8> {
+    format!("Subject: Hello\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{says}\r\n").into_bytes()
+}
+
+/// Opens the message the server calls `remote`, in the mailbox of the synced account's with `role`.
+fn open(rt: &mut Runtime<App>, woken: &Receiver<()>, role: MailboxRole, remote: &str) -> MessageId {
+    let message = named(&rt.state, remote).unwrap();
+    open_in(rt, woken, (SYNCED, role), message);
+    message
+}
+
+/// Opens `message` in the mailbox `account` has with `role`.
+fn open_in(rt: &mut Runtime<App>, woken: &Receiver<()>, (account, role): (AccountId, MailboxRole), message: MessageId) {
+    let mailbox = rt.state.store.mailbox_with_role(account, role).map(|mailbox| mailbox.id).unwrap();
+    rt.update(|app, _| {
+        app.open_scope(Scope::Mailbox(mailbox));
+        app.open_message(message);
+    });
+    settle(rt, woken);
+}
+
+/// The demo with a third account, which Ore reaches through `servers`, in a window.
+fn opened(servers: impl Servers + 'static) -> (Runtime<App>, Receiver<()>) {
+    let mut app = demo().syncing_with(Box::new(servers));
+    app.store.add_account(Account::new(SYNCED, Provider::Demo, "me@demo.example", "Me"), Vec::new()).unwrap();
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    (rt, woken)
+}
+
+/// The demo with a third account kept up to date with `server`, its first pass done.
+fn synced(server: &DemoServer) -> (Runtime<App>, Receiver<()>) {
+    opened(Providers::default().serving(SYNCED, server))
+}
+
+/// The demo account's message about `subject`.
+fn titled(app: &App, subject: &str) -> MessageId {
+    let mailboxes: Vec<MailboxId> = app.store.mailboxes_of(demo::ACCOUNT).map(|mailbox| mailbox.id).collect();
+    let messages =
+        mailboxes.into_iter().flat_map(|mailbox| app.store.messages_in(Scope::Mailbox(mailbox)).into_owned());
+    messages.into_iter().find(|id| app.store.message(*id).is_some_and(|message| message.subject == subject)).unwrap()
+}
+
+fn named(app: &App, remote: &str) -> Option<MessageId> {
+    app.store.message_named(SYNCED, &RemoteRef::new(remote))
+}
+
+fn state(app: &App) -> &State {
+    app.syncs.lines[&SYNCED].syncing.state()
+}
+
+/// Whether the synced account's server is watched.
+fn watcher(app: &App) -> &Watcher {
+    &app.syncs.lines[&SYNCED].watcher
+}
+
+/// Lets the window take in what its servers tell it unasked, until `done` holds of it.
+fn until(rt: &mut Runtime<App>, woken: &Receiver<()>, done: impl Fn(&App) -> bool) {
+    settle(rt, woken);
+    while !done(&rt.state) {
+        woken.recv_timeout(Duration::from_secs(10)).expect("what a server tells wakes the window");
+        settle(rt, woken);
+    }
+}
+
+/// What the mark beside the synced account's name says, when it shows.
+fn marked(rt: &Runtime<App>) -> Option<String> {
+    let key = status_key(SYNCED);
+    let mark = rt.elements().into_iter().find(|element| !element.exiting && element.key.as_deref() == Some(&key))?;
+    Some(mark.help.unwrap_or_default())
+}
+
+fn told_texts(rt: &Runtime<App>) -> Vec<String> {
+    told(rt).into_iter().map(|(_, text)| text).collect()
+}
+
+#[test]
+fn an_account_ore_reaches_brings_its_mailboxes_and_mail_on_opening() {
+    let server = server();
+    let (mut rt, _woken) = synced(&server);
+    let inbox = rt.state.store.mailbox_with_role(SYNCED, MailboxRole::Inbox).map(|inbox| inbox.id);
+    let inbox = inbox.expect("the server's mailboxes are listed");
+    rt.update(|app, _| app.open_scope(Scope::Mailbox(inbox)));
+
+    let arrived = [named(&rt.state, "m2"), named(&rt.state, "m1")];
+    assert_eq!(rows(&rt.state).into_iter().map(Some).collect::<Vec<_>>(), arrived, "newest first");
+    let State::Resting { next, .. } = state(&rt.state) else { panic!("{:?}", state(&rt.state)) };
+    assert!(*next > format::now(), "the next pass is a while off");
+    assert!(told(&rt).is_empty());
+    assert_eq!(marked(&rt), None, "in step");
+}
+
+#[test]
+fn accounts_ore_cant_reach_are_kept_here_alone() {
+    let (rt, _woken) = synced(&server());
+    let syncs = &rt.state.syncs;
+    assert_eq!(syncs.lines.keys().copied().collect::<Vec<_>>(), vec![SYNCED]);
+    assert_eq!(syncs.unreached, BTreeSet::from([fixture::PERSONAL, fixture::WORK]));
+}
+
+/// Google's and Microsoft's APIs as tests see them: an access token for every refresh token, a grant
+/// ended whenever asked, and the APIs out of service.
+#[derive(Default)]
+struct Services {
+    /// Every address asked, in order.
+    asked: Mutex<Vec<String>>,
+}
+
+impl Services {
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// How many times a refresh token was traded at `client`'s service.
+    fn trades(&self, client: &Client) -> usize {
+        self.asked().into_iter().filter(|url| *url == client.token).count()
+    }
+}
+
+impl Http for Services {
+    fn send(&self, request: &Request) -> Result<Response, FetchError> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner).push(request.url.clone());
+        let (status, body) = if request.url == google().token || request.url == microsoft().token {
+            (200, r#"{"access_token":"access","expires_in":3600,"token_type":"Bearer"}"#)
+        } else if Some(&request.url) == google().revoke.as_ref() {
+            (200, "")
+        } else {
+            (503, r#"{"error":{"code":"ServiceUnavailable","message":"Back soon."}}"#)
+        };
+        Ok(Response { status, content_type: Some("application/json".to_owned()), body: body.as_bytes().to_vec() })
+    }
+}
+
+fn google() -> Client {
+    ore_sync::google::client("ore".to_owned(), None)
+}
+
+fn microsoft() -> Client {
+    ore_sync::graph::client("ore".to_owned())
+}
+
+/// Providers reaching the accounts signed in with what `keychain` keeps, Google and Microsoft
+/// through `services`.
+fn reaching(keychain: Arc<dyn Keychain>, services: &Arc<Services>) -> Providers {
+    let clients = Clients { google: Some(google()), microsoft: Some(microsoft()) };
+    Providers::reaching(keychain, clients, services.clone())
+}
+
+#[test]
+fn an_icloud_account_with_no_password_kept_waits_for_the_person_to_sign_in_and_reaches_no_server() {
+    let (mut rt, woken) =
+        opened(Providers::reaching(Arc::new(MemoryKeychain::new()), Clients::default(), Arc::new(Services::default())));
+    settle(&mut rt, &woken);
+
+    let syncs = &rt.state.syncs;
+    assert_eq!(syncs.unreached, BTreeSet::from([fixture::WORK]), "a copy that isn't Google's client reaches no Gmail");
+    // Its server out of reach would have paused it instead: no password, no connection.
+    assert_eq!(syncs.lines[&fixture::PERSONAL].syncing.state(), &State::SignedOut);
+    let personal = rt.state.store.account(fixture::PERSONAL).unwrap().clone();
+    let transport = rt.state.syncs.transport(&personal).map(|_| ());
+    assert_eq!(transport, Err(ServerError::NoCredentials), "nothing is sent until the person signs in");
+    let key = status_key(fixture::PERSONAL);
+    let mark = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(&key)).map(|mark| mark.help);
+    assert_eq!(mark, Some(Some(ServerError::NoCredentials.to_string())));
+}
+
+#[test]
+fn a_gmail_account_with_no_refresh_token_kept_waits_for_the_person_to_sign_in_and_asks_google_nothing() {
+    let services = Arc::new(Services::default());
+    let (mut rt, woken) = opened(reaching(Arc::new(MemoryKeychain::new()), &services));
+    settle(&mut rt, &woken);
+
+    assert!(rt.state.syncs.unreached.is_empty());
+    assert_eq!(rt.state.syncs.lines[&fixture::WORK].syncing.state(), &State::SignedOut);
+    let work = rt.state.store.account(fixture::WORK).unwrap().clone();
+    let transport = rt.state.syncs.transport(&work).map(|_| ());
+    assert_eq!(transport, Err(ServerError::NoCredentials), "nothing is sent until the person signs in");
+    assert!(services.asked().is_empty(), "{:?}", services.asked());
+}
+
+#[test]
+fn a_gmail_or_outlook_accounts_sessions_transport_and_watch_carry_one_access_token() {
+    let services = Arc::new(Services::default());
+    let keychain = Arc::new(MemoryKeychain::new());
+    let work = fixture::demo().account(fixture::WORK).unwrap().clone();
+    let outlook = Account::new(
+        AccountId(9),
+        Provider::Microsoft(Directory::Personal),
+        "nok@outlook.com".to_owned(),
+        "Nok".to_owned(),
+    );
+    for account in [&work, &outlook] {
+        keychain.write(account.id, &Secret::new("refresh")).unwrap();
+    }
+    let mut providers = reaching(keychain, &services);
+
+    for (account, client) in [(&work, google()), (&outlook, microsoft())] {
+        for _ in 0..2 {
+            let mut session = providers.session(account).expect("its service is reached");
+            assert!(matches!(session.mailboxes(), Err(ServerError::Unavailable(_))));
+        }
+        assert!(providers.transport(account).is_some());
+        assert!(providers.watch(account).is_some());
+        assert_eq!(services.trades(&client), 1, "one token for every request: {:?}", services.asked());
+    }
+}
+
+#[test]
+fn an_outlook_account_is_reached_only_by_a_copy_that_is_microsofts_client() {
+    let outlook = Account::new(
+        AccountId(9),
+        Provider::Microsoft(Directory::Personal),
+        "nok@outlook.com".to_owned(),
+        "Nok".to_owned(),
+    );
+    let keychain: Arc<dyn Keychain> = Arc::new(MemoryKeychain::new());
+    let google_only = Clients { google: Some(google()), microsoft: None };
+    let mut providers = Providers::reaching(keychain, google_only, Arc::new(Services::default()));
+
+    assert!(providers.session(&outlook).is_none());
+    assert!(providers.transport(&outlook).is_none());
+    assert!(providers.watch(&outlook).is_none());
+}
+
+#[test]
+fn ore_ends_only_a_gmail_accounts_access_itself_at_google() {
+    let services = Arc::new(Services::default());
+    let keychain: Arc<dyn Keychain> = Arc::new(MemoryKeychain::new());
+    let providers = reaching(keychain.clone(), &services);
+    let store = fixture::demo();
+    let gmail = store.account(fixture::WORK).unwrap();
+
+    let revoke = providers.revoker(gmail).expect("Google ends a grant when asked");
+    assert!(services.asked().is_empty(), "making it asks nothing");
+    assert_eq!(revoke(&Secret::new("1//refresh")), Ok(()));
+    assert_eq!(services.asked(), [google().revoke.unwrap()]);
+
+    let outlook = Account::new(AccountId(9), Provider::Microsoft(Directory::Organization), "nok@ore.example", "Nok");
+    for kept in [store.account(fixture::PERSONAL).unwrap(), &outlook, &demo::account()] {
+        assert!(providers.revoker(kept).is_none(), "{}: the person ends it, or there's none", kept.provider.name());
+    }
+    let microsoft_only = Clients { google: None, microsoft: Some(microsoft()) };
+    let providers = Providers::reaching(keychain, microsoft_only, services);
+    assert!(providers.revoker(gmail).is_none(), "no client at Google to ask as");
+}
+
+#[test]
+fn get_mail_brings_what_changed_on_the_server_since() {
+    let server = server().silent();
+    let (mut rt, woken) = synced(&server);
+    until(&mut rt, &woken, |app| matches!(watcher(app), Watcher::Never));
+    server.put(header("m3", 2));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(named(&rt.state, "m3"), None, "a server that never says is read a pass at a time");
+
+    press(&mut rt, Key::Text("n".to_owned()), shift_command());
+    settle(&mut rt, &woken);
+    assert!(named(&rt.state, "m3").is_some(), "⇧⌘N gets new mail");
+    let progress = rt.state.store.sync_state(SYNCED, &SyncScope::Account).progress;
+    assert_eq!(progress.cursor, Some(SyncCursor::new("3")), "read to the server's latest");
+}
+
+#[test]
+fn mail_arriving_on_a_server_that_says_so_comes_at_once_and_the_next_full_pass_stays_due() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    assert!(matches!(watcher(&rt.state), Watcher::On(_)), "watched once the first pass reached it");
+    let rested = state(&rt.state).clone();
+
+    server.put(header("m3", 2));
+    until(&mut rt, &woken, |app| named(app, "m3").is_some());
+    assert_eq!(state(&rt.state), &rested, "it rests as before");
+    server.delete(&RemoteRef::new("m1"));
+    until(&mut rt, &woken, |app| named(app, "m1").is_none());
+    assert_eq!(marked(&rt), None, "in step");
+}
+
+#[test]
+fn a_watch_that_fails_is_tried_again_once_the_next_full_pass_reaches_the_server() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    server.fail_with(Some(ServerError::Unavailable("The connection broke.".to_owned())));
+    until(&mut rt, &woken, |app| matches!(watcher(app), Watcher::Off { .. }));
+    server.fail_with(None);
+    assert!(matches!(state(&rt.state), State::Resting { .. }), "the account's syncing goes on as it was");
+    assert!(told(&rt).is_empty(), "nothing for the person to do");
+
+    server.put(header("m3", 2));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(named(&rt.state, "m3"), None, "unwatched, it waits for the next pass");
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    assert!(named(&rt.state, "m3").is_some());
+    assert!(matches!(watcher(&rt.state), Watcher::On(_)), "watched again");
+
+    server.put(header("m4", 3));
+    until(&mut rt, &woken, |app| named(app, "m4").is_some());
+}
+
+#[test]
+fn a_change_made_here_reaches_the_server_once_its_hold_is_over() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    let m1 = named(&rt.state, "m1").unwrap();
+    // Made a hold ago, it's due now.
+    let read = MailIntent::one(Action::MarkRead(true), m1);
+    rt.state.store.apply(&read, format::now() - HOLD).unwrap();
+    settle(&mut rt, &woken);
+
+    let on_server = server.message(&RemoteRef::new("m1")).unwrap();
+    assert!(on_server.flags.contains(Flags::SEEN));
+    assert_eq!(rt.state.store.request(m1), None, "answered");
+    assert!(rt.state.store.message(m1).unwrap().is_read());
+}
+
+#[test]
+fn a_change_the_server_refuses_is_undone_and_told() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    let m1 = named(&rt.state, "m1").unwrap();
+    server.protect(RemoteRef::new("m1"));
+    let read = MailIntent::one(Action::MarkRead(true), m1);
+    rt.state.store.apply(&read, format::now() - HOLD).unwrap();
+    settle(&mut rt, &woken);
+
+    assert!(!rt.state.store.message(m1).unwrap().is_read(), "undone");
+    let refused =
+        "me@demo.example refused your change to a message, so it’s undone. The server won’t change that message.";
+    assert_eq!(told_texts(&rt), vec![refused]);
+}
+
+#[test]
+fn a_draft_saved_here_is_kept_in_its_servers_drafts() {
+    let server = keeping_drafts();
+    let (mut rt, woken) = synced(&server);
+    let draft = save_plans(&mut rt);
+    settle(&mut rt, &woken);
+
+    let copy = rt.state.store.server_copy(draft).expect("kept on the server").reference.clone();
+    let on_server = server.message(&copy).unwrap();
+    assert_eq!((on_server.subject.as_str(), on_server.mailboxes), ("Plans", vec![name("Drafts")]));
+    assert_eq!(rt.state.store.upload(draft), None, "answered");
+    assert!(told(&rt).is_empty());
+}
+
+#[test]
+fn a_draft_the_server_wont_keep_stays_here_and_is_told() {
+    let server = keeping_drafts();
+    let (mut rt, woken) = synced(&server);
+    server.list(folders());
+    let draft = save_plans(&mut rt);
+    settle(&mut rt, &woken);
+
+    assert_eq!(rt.state.store.server_copy(draft), None);
+    assert!(rt.state.store.draft(draft).is_some(), "still here as saved");
+    let refused = "me@demo.example refused to keep your draft “Plans”, so it waits in the Outbox. The server has no mailbox “Drafts”.";
+    assert_eq!(told_texts(&rt), vec![refused]);
+}
+
+#[test]
+fn drafts_a_server_wont_keep_are_told_by_subject_or_by_count() {
+    let why = ServerError::Refused("It’s full.".to_owned());
+    let unkept_titled = |subjects: &[&str]| -> Vec<(DraftSave, ServerError)> {
+        let save = |subject: &&str| DraftSave {
+            account: SYNCED,
+            message: MessageId(1),
+            copy: OutgoingMessage { subject: (*subject).to_owned(), ..OutgoingMessage::default() },
+            stamp: stamp(format::now()),
+            mailbox: name("Drafts"),
+            flags: Flags::DRAFT,
+            replacing: None,
+            tries: 1,
+        };
+        subjects.iter().map(|subject| (save(subject), why.clone())).collect()
+    };
+    assert_eq!(unkept("Home", &[]), None);
+    let told = |subjects: &[&str]| unkept("Home", &unkept_titled(subjects)).unwrap();
+    assert_eq!(told(&[" "]), "Home refused to keep your draft, so it waits in the Outbox. It’s full.");
+    assert_eq!(
+        told(&["Plans", "Lunch"]),
+        "Home refused to keep 2 of your drafts, so they wait in the Outbox. It’s full."
+    );
+}
+
+#[test]
+fn a_server_out_of_reach_pauses_quietly_and_is_tried_again_when_the_machine_wakes() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    let State::Paused { until, failures: 1, .. } = state(&rt.state) else { panic!("{:?}", state(&rt.state)) };
+    assert!(told(&rt).is_empty(), "nothing for the person to do");
+    let tried_again = format!("No connection. Ore tries again at {}.", format::time_of_day(*until));
+    assert_eq!(marked(&rt), Some(tried_again), "the account's name says so");
+    assert!(matches!(watcher(&rt.state), Watcher::Off { .. }), "nor is it watched");
+
+    server.fail_with(None);
+    server.put(header("m3", 2));
+    rt.update(|app, tx| app.power(PowerEvent::DidWake { user: true }, tx));
+    settle(&mut rt, &woken);
+    assert!(matches!(state(&rt.state), State::Resting { .. }), "{:?}", state(&rt.state));
+    assert!(named(&rt.state, "m3").is_some());
+    assert_eq!(marked(&rt), None, "in step again");
+    assert!(matches!(watcher(&rt.state), Watcher::On(_)), "and watched again");
+}
+
+#[test]
+fn an_account_removed_is_no_longer_kept_up_to_date() {
+    let server = server();
+    let (mut rt, woken) = synced(&server);
+    let calls = server.calls();
+    rt.update(|app, tx| app.remove_account(SYNCED, Removal::Here, tx.clock()));
+    settle(&mut rt, &woken);
+    assert!(rt.state.syncs.lines.is_empty());
+
+    assert!(!rt.update_if(|app, _| app.get_mail()), "no server is left to ask");
+    settle(&mut rt, &woken);
+    assert_eq!(server.calls(), calls, "its server is asked nothing more");
+}
+
+#[test]
+fn a_message_kept_nowhere_goes_to_an_account_added_once_its_drafts_is_listed() {
+    let server = keeping_drafts();
+    let (mut rt, woken) = window(demo().syncing_with(Box::new(Providers::default().serving(SYNCED, &server))));
+    rt.update(|app, _| assert!(composer::open(app, composer::Request::New(Box::default()))));
+    settle(&mut rt, &woken);
+    type_text(&mut rt, "ploy@ore.example");
+    let accounts: Vec<AccountId> = rt.state.store.accounts().iter().map(|account| account.id).collect();
+    for account in accounts {
+        rt.update(|app, tx| app.remove_account(account, Removal::Here, tx.clock()));
+    }
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "there’s no other to send it from or keep it in"), "what was written stays open");
+    click(&mut rt, &woken, "composer-1-alert-ok");
+
+    let added = Account::new(SYNCED, Provider::Demo, "me@demo.example", "Me");
+    rt.update(|app, _| app.store.add_account(added, Vec::new()).unwrap());
+    let drafts = |app: &App| app.store.mailbox_with_role(SYNCED, MailboxRole::Drafts).map(|drafts| drafts.id);
+    let kept = |app: &App| drafts(app).map(|drafts| app.store.messages_in(Scope::Mailbox(drafts)).into_owned());
+    until(&mut rt, &woken, |app| kept(app).is_some_and(|kept| !kept.is_empty()));
+    let [draft] = kept(&rt.state).unwrap()[..] else { panic!("one draft kept") };
+    let draft = rt.state.store.message(draft).unwrap();
+    assert_eq!(
+        (draft.from.email.as_str(), draft.to.as_slice()),
+        ("me@demo.example", &Draft::addresses("ploy@ore.example")[..])
+    );
+}
+
+#[test]
+fn a_worker_that_stops_is_told_and_get_mail_starts_another() {
+    let (mut rt, woken) = opened(Broken);
+    let stopped = "Ore stopped keeping me@demo.example up to date after a problem of its own. Get Mail tries again.";
+    assert_eq!(told_texts(&rt), vec![stopped]);
+    assert!(rt.state.syncs.stopped.contains(&SYNCED));
+    assert!(rt.state.is_settled(), "nothing left waiting on it");
+    let why = "Ore stopped keeping this account up to date after a problem of its own. Get Mail tries again.";
+    assert_eq!(marked(&rt).as_deref(), Some(why), "until then, its name says so");
+
+    assert!(rt.update_if(|app, _| app.get_mail()), "Get Mail has a server to ask");
+    assert!(rt.state.syncs.stopped.is_empty(), "started again");
+    settle(&mut rt, &woken);
+    assert!(rt.state.syncs.stopped.contains(&SYNCED), "it stopped again");
+}
+
+#[test]
+fn a_message_opened_without_its_body_here_downloads_it_from_its_server_once() {
+    let server = server();
+    server.put_whole(trashed("m3"), saying("Hello from the server."));
+    let (mut rt, woken) = synced(&server);
+    let before = server.calls();
+
+    let m3 = open(&mut rt, &woken, MailboxRole::Trash, "m3");
+    assert!(shows(&rt, "Hello from the server."));
+    assert_eq!(server.calls(), before + 1, "downloaded");
+
+    // Read afresh, it comes from the disk.
+    rt.update(|app, _| app.bodies.forget(m3));
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Hello from the server."));
+    assert_eq!(server.calls(), before + 1, "kept");
+}
+
+#[test]
+fn the_messages_beside_the_one_opened_download_ahead_so_that_stepping_to_them_needs_no_server() {
+    let server = DemoServer::new(folders());
+    for (remote, minutes) in [("m3", 3), ("m4", 4), ("m5", 5)] {
+        let trashed = Header { mailboxes: vec![name("Trash")], ..header(remote, minutes) };
+        server.put_whole(trashed, saying(&format!("This is {remote}.")));
+    }
+    let (mut rt, woken) = synced(&server);
+    let before = server.calls();
+
+    open(&mut rt, &woken, MailboxRole::Trash, "m4");
+    assert!(shows(&rt, "This is m4."));
+    assert_eq!(server.calls(), before + 3, "the one opened, then the one after it and the one before");
+
+    open(&mut rt, &woken, MailboxRole::Trash, "m3");
+    assert!(shows(&rt, "This is m3."));
+    open(&mut rt, &woken, MailboxRole::Trash, "m5");
+    assert!(shows(&rt, "This is m5."));
+    assert_eq!(server.calls(), before + 3, "each came from the disk");
+}
+
+#[test]
+fn new_mail_is_downloaded_ahead_so_that_it_opens_without_its_server() {
+    let server = DemoServer::new(vec![
+        RemoteMailbox::new(name("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(name("Trash"), MailboxRole::Trash, "Trash"),
+    ]);
+    server.put_whole(header("m1", 0), saying("Lunch at noon?"));
+    let (mut rt, woken) = synced(&server);
+    let after_the_pass = server.calls();
+
+    open(&mut rt, &woken, MailboxRole::Inbox, "m1");
+    assert!(shows(&rt, "Lunch at noon?"));
+    assert_eq!(server.calls(), after_the_pass, "downloaded with the pass that brought it");
+}
+
+#[test]
+fn a_body_its_server_cant_give_says_why_and_try_again_downloads_it() {
+    let server = server();
+    server.put_whole(trashed("m3"), saying("Hello from the server."));
+    let (mut rt, woken) = synced(&server);
+    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+
+    let m3 = open(&mut rt, &woken, MailboxRole::Trash, "m3");
+    assert!(shows(&rt, "Couldn’t download this message. No connection."));
+    assert!(rt.state.is_settled(), "nothing left on its way");
+
+    server.fail_with(None);
+    click(&mut rt, &woken, &format!("reader-download-again-{}", m3.0));
+    assert!(shows(&rt, "Hello from the server."));
+    assert!(!shows(&rt, "Couldn’t download this message."));
+}
+
+#[test]
+fn nothing_is_downloaded_while_the_account_waits_for_the_person_to_sign_in_again() {
+    let server = server();
+    server.put_whole(trashed("m3"), saying("Hello from the server."));
+    let (mut rt, woken) = synced(&server);
+    server.fail_with(Some(ServerError::SignInRefused("The server turned down the password.".to_owned())));
+    assert!(rt.update_if(|app, _| app.get_mail()));
+    settle(&mut rt, &woken);
+    let before = server.calls();
+
+    open(&mut rt, &woken, MailboxRole::Trash, "m3");
+    assert!(shows(&rt, "Couldn’t download this message. The server turned down the password."));
+    assert_eq!(server.calls(), before, "not one more sign-in for the server to turn down");
+}
+
+/// The demo account `--demo` opens: its mailboxes and sample mail come from its server in memory,
+/// new mail downloaded ahead with the pass; older mail downloads once it is opened.
+#[test]
+fn the_demo_account_brings_its_sample_mail_and_downloads_older_mail_once_opened() {
+    let server = demo::server(&demo::account());
+    let servers = Providers::default().serving(demo::ACCOUNT, &server);
+    let mut app = demo().syncing_with(Box::new(servers));
+    app.add_demo_account();
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    let after_the_pass = server.calls();
+
+    let welcome = titled(&rt.state, "Welcome to your demo account");
+    open_in(&mut rt, &woken, (demo::ACCOUNT, MailboxRole::Inbox), welcome);
+    assert!(shows(&rt, "Get Mail asks the server what changed, right away."));
+    assert_eq!(server.calls(), after_the_pass, "new mail came whole with the pass");
+
+    let older = titled(&rt.state, "Welcome aboard!");
+    open_in(&mut rt, &woken, (demo::ACCOUNT, MailboxRole::Archive), older);
+    assert!(shows(&rt, "Your desk is the one by the window"));
+    let archived = rows(&rt.state);
+    let at = archived.iter().position(|&row| row == older).unwrap();
+    let beside = archived.len().min(at + 3) - at.saturating_sub(2) - 1;
+    assert!(beside > 0, "the Archive has older mail beside it");
+    assert_eq!(server.calls(), after_the_pass + 1 + beside, "downloaded once opened, the rows beside it ahead");
+}

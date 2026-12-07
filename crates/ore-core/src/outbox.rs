@@ -1,0 +1,177 @@
+//! Mail on its way out. A message sent is held a moment, for the person to take it back, then goes
+//! to its account's server. A try that fails for a reason that passes (no connection, a server
+//! busy or down) is made again, later each time; a message refused for good, or lost on its way
+//! with no word of whether it arrived, waits for the person to send it again, change it or throw
+//! it away.
+//!
+//! What each message goes through is one state machine, [`step`]: the store keeps each message
+//! with its [`Phase`], and the app does what each step returns.
+//!
+//! A message that went from an account whose server keeps no copy of what it sends (SMTP) leaves
+//! the outbox as a [`SentCopy`]: Ore files its copy in the server's Sent, asked as each request to
+//! a server is ([`Stage`]), until the server has it or never will.
+
+use jiff::Timestamp;
+
+use crate::retry::wait_after;
+use crate::{AccountId, Draft, OutboxId, Stage, Stamp};
+
+/// What an interrupted try is said to have run into, when Ore opens again.
+const CLOSED_WHILE_SENDING: &str = "Ore closed before the server answered.";
+
+/// A message the person sent, kept until it has gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Queued {
+    pub id: OutboxId,
+    /// The message as the person wrote it: from its account, to the addresses its fields read as.
+    pub draft: Draft,
+    /// When it was sent, and what its Message-ID is made from: every try sends the same bytes.
+    pub stamp: Stamp,
+    pub phase: Phase,
+}
+
+impl Queued {
+    /// The account it goes from.
+    pub fn account(&self) -> AccountId {
+        self.draft.account
+    }
+}
+
+/// A message that went, whose copy Ore is to file in its account's Sent on the server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentCopy {
+    /// The id it had in the outbox.
+    pub id: OutboxId,
+    /// The message as the person wrote it, and what it went with: the copy is built from them
+    /// again, the same bytes each try sent.
+    pub draft: Draft,
+    pub stamp: Stamp,
+    /// Where filing it stands.
+    pub stage: Stage,
+}
+
+impl SentCopy {
+    /// The account it went from.
+    pub fn account(&self) -> AccountId {
+        self.draft.account
+    }
+}
+
+/// Where a message in the outbox stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Held until `until`, for the person to take it back.
+    Held { until: Timestamp },
+    /// On its way to its account's server: its `tries`th try.
+    Sending { tries: u32 },
+    /// Waiting to be tried again at `at`, after `tries` tries that failed for a reason that
+    /// passes, the last answered `error`.
+    Retrying { at: Timestamp, tries: u32, error: String },
+    /// Not sent, and not tried again until the person asks: after `tries` tries, the last answered
+    /// `error`. When `maybe_sent`, the server's answer never came, so it may have arrived;
+    /// otherwise it certainly didn't.
+    Unsent { tries: u32, error: String, maybe_sent: bool },
+}
+
+impl Phase {
+    /// When it moves on by the clock: the end of its hold, or its next try.
+    pub fn due(&self) -> Option<Timestamp> {
+        match self {
+            Self::Held { until } => Some(*until),
+            Self::Retrying { at, .. } => Some(*at),
+            Self::Sending { .. } | Self::Unsent { .. } => None,
+        }
+    }
+
+    /// Whether a try failed: it is late, and the person may want to know why.
+    pub fn has_failed(&self) -> bool {
+        match self {
+            Self::Held { .. } => false,
+            Self::Sending { tries } => *tries > 1,
+            Self::Retrying { .. } | Self::Unsent { .. } => true,
+        }
+    }
+
+    /// The phase a message saved in this one is in when Ore opens again: a try that was on its way
+    /// when Ore closed may have reached the server, so it waits for the person, who may not want it
+    /// to arrive twice.
+    pub fn reopened(self) -> Self {
+        match self {
+            Self::Sending { tries } => Self::Unsent { tries, error: CLOSED_WHILE_SENDING.to_owned(), maybe_sent: true },
+            other => other,
+        }
+    }
+}
+
+/// Why a try failed, as the server or the way to it told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// Turned back before the server took it, for a reason that passes: no connection, a server
+    /// busy or down. Tried again, later each time.
+    Later(String),
+    /// Refused for good: a recipient the server won't take, a message too large. Sent again only
+    /// when the person asks.
+    Refused(String),
+    /// Lost on its way, the server's answer never coming: it may have arrived. Sent again only when
+    /// the person asks, knowing it could arrive twice.
+    Uncertain(String),
+}
+
+/// What happens to a message in the outbox.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// The clock reached this time.
+    Tick(Timestamp),
+    /// The server took it.
+    Sent,
+    /// The try failed at this time.
+    Failed(Failure, Timestamp),
+    /// The person took it back while it was held: Undo.
+    TakeBack,
+    /// The person asked for it to go now: Send Again, Try Now.
+    SendNow,
+    /// The person took it out of the outbox, to change it or to throw it away.
+    Withdraw,
+}
+
+/// What a step asks of whoever keeps the outbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Nothing: the event means nothing in the phase it came in.
+    None,
+    /// Its phase changed; keep it as it now is.
+    Changed,
+    /// Hand it to its account's server.
+    Send,
+    /// It went: file the copy Sent keeps, and let it go.
+    Delivered,
+    /// Out of the outbox: let it go, handing its draft back.
+    Removed,
+}
+
+/// Moves a message in `phase` on by `event`.
+pub fn step(phase: &mut Phase, event: Event) -> Effect {
+    let next = match (&*phase, event) {
+        (Phase::Held { until }, Event::Tick(now)) if *until <= now => Phase::Sending { tries: 1 },
+        (Phase::Retrying { at, tries, .. }, Event::Tick(now)) if *at <= now => Phase::Sending { tries: tries + 1 },
+        (Phase::Retrying { tries, .. } | Phase::Unsent { tries, .. }, Event::SendNow) => {
+            Phase::Sending { tries: tries + 1 }
+        }
+        (&Phase::Sending { tries }, Event::Failed(failure, now)) => match failure {
+            Failure::Later(error) => Phase::Retrying { at: now + wait_after(tries), tries, error },
+            Failure::Refused(error) => Phase::Unsent { tries, error, maybe_sent: false },
+            Failure::Uncertain(error) => Phase::Unsent { tries, error, maybe_sent: true },
+        },
+        (Phase::Sending { .. }, Event::Sent) => return Effect::Delivered,
+        (Phase::Held { .. }, Event::TakeBack) | (Phase::Retrying { .. } | Phase::Unsent { .. }, Event::Withdraw) => {
+            return Effect::Removed;
+        }
+        _ => return Effect::None,
+    };
+    let effect = if matches!(next, Phase::Sending { .. }) { Effect::Send } else { Effect::Changed };
+    *phase = next;
+    effect
+}
+
+#[cfg(test)]
+mod tests;

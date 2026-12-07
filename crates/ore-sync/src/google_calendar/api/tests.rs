@@ -1,0 +1,152 @@
+use jiff::Timestamp;
+use jiff::civil::date;
+use ore_calendar::Window;
+use serde_json::json;
+
+use super::*;
+use crate::google::testing::{Scripted, answer, authorization, tokens};
+
+const CALENDAR_URL: &str =
+    "https://www.googleapis.com/calendar/v3/calendars/en.th%23holiday%40group.v.calendar.google.com";
+
+fn api(google: &Arc<Scripted>) -> Api {
+    Api::new(google.clone(), tokens(google.clone()))
+}
+
+fn at(text: &str) -> Timestamp {
+    text.parse().unwrap()
+}
+
+fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
+    request.headers.iter().find(|(header, _)| *header == name).map(|(_, value)| value.as_str())
+}
+
+#[test]
+fn ids_go_into_paths_escaped_and_reads_say_what_they_read() {
+    let page = r#"{"items":[],"nextSyncToken":"s1"}"#;
+    let google = Scripted::answering(vec![answer(200, page), answer(200, page), answer(200, page), answer(200, page)]);
+    let api = api(&google);
+    let holidays = "en.th#holiday@group.v.calendar.google.com";
+    let window = Window::new(at("2026-11-30T00:00:00Z"), at("2027-01-04T00:00:00Z"));
+    api.events(holidays, &EventRead::Between(window), None).unwrap();
+    api.events(holidays, &EventRead::Since(at("2025-12-06T00:00:00Z")), Some("p2")).unwrap();
+    api.events(holidays, &EventRead::Changes("s0".to_owned()), None).unwrap();
+    api.calendar_list(Some("c0"), Some("p1")).unwrap();
+    let urls: Vec<String> = google.asked().into_iter().map(|request| request.url).collect();
+    assert_eq!(
+        urls,
+        [
+            format!("{CALENDAR_URL}/events?maxResults=500&timeMin=2026-11-30T00%3A00%3A00Z&timeMax=2027-01-04T00%3A00%3A00Z"),
+            format!("{CALENDAR_URL}/events?maxResults=500&timeMin=2025-12-06T00%3A00%3A00Z&pageToken=p2"),
+            format!("{CALENDAR_URL}/events?maxResults=500&syncToken=s0"),
+            "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250&showDeleted=true&showHidden=true&syncToken=c0&pageToken=p1".to_owned(),
+        ]
+    );
+    assert_eq!(authorization(&google.asked()[0]), Some("Bearer token-1"));
+}
+
+#[test]
+fn changes_say_who_is_told_and_keep_calls_and_files() {
+    let event = r#"{"id":"a"}"#;
+    let google = Scripted::answering(vec![
+        answer(200, event),
+        answer(200, event),
+        Response { status: 204, content_type: None, body: Vec::new() },
+        answer(200, event),
+        answer(200, r#"{"id":"c"}"#),
+        answer(200, r#"{"items":[{"id":"s_20261207"}]}"#),
+    ]);
+    let api = api(&google);
+    let body = json!({ "summary": "Hi" });
+    assert!(matches!(api.insert("c", &json!({ "id": "a" }), true).unwrap(), Reply::Done(_)));
+    assert!(matches!(api.patch("c", "a/b", &body, false, Some("\"7\"")).unwrap(), Reply::Done(_)));
+    assert!(matches!(api.delete("c", "a", true).unwrap(), Reply::Done(())));
+    assert!(matches!(api.move_to("c", "a", "team@group.calendar.google.com", false).unwrap(), Reply::Done(_)));
+    assert!(matches!(api.patch_calendar("c", &json!({ "selected": false })).unwrap(), Reply::Done(_)));
+    let instance = api.instance("c", "s", InstanceStart::Day(date(2026, 12, 7))).unwrap();
+    assert_eq!(instance.map(|instance| instance.id).as_deref(), Some("s_20261207"));
+
+    let asked = google.asked();
+    let base = "https://www.googleapis.com/calendar/v3";
+    assert_eq!(
+        (asked[0].method, asked[0].url.as_str()),
+        (
+            Method::Post,
+            format!("{base}/calendars/c/events?sendUpdates=all&conferenceDataVersion=1&supportsAttachments=true")
+                .as_str()
+        )
+    );
+    assert_eq!(serde_json::from_slice::<Value>(&asked[0].body).unwrap(), json!({ "id": "a" }));
+    assert_eq!(header(&asked[0], "Content-Type"), Some("application/json; charset=UTF-8"));
+    assert_eq!(
+        (asked[1].method, asked[1].url.as_str()),
+        (
+            Method::Patch,
+            format!(
+                "{base}/calendars/c/events/a%2Fb?sendUpdates=none&conferenceDataVersion=1&supportsAttachments=true"
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(header(&asked[1], "If-Match"), Some("\"7\""));
+    assert_eq!(
+        (asked[2].method, asked[2].url.as_str()),
+        (Method::Delete, format!("{base}/calendars/c/events/a?sendUpdates=all").as_str())
+    );
+    assert_eq!(
+        asked[3].url,
+        format!("{base}/calendars/c/events/a/move?destination=team%40group.calendar.google.com&sendUpdates=none")
+    );
+    assert_eq!(asked[4].url, format!("{base}/users/me/calendarList/c?colorRgbFormat=true"));
+    assert_eq!(
+        asked[5].url,
+        format!("{base}/calendars/c/events/s/instances?originalStart=2026-12-07&showDeleted=true")
+    );
+}
+
+#[test]
+fn what_is_gone_or_conflicts_is_told_apart_from_a_refusal() {
+    let google = Scripted::answering(vec![
+        answer(404, "{}"),
+        answer(410, r#"{"error":{"code":410,"message":"Resource has been deleted"}}"#),
+        answer(409, "{}"),
+        answer(412, "{}"),
+        answer(403, r#"{"error":{"code":403,"message":"You need to have writer access to this calendar."}}"#),
+        answer(403, r#"{"error":{"code":403,"errors":[{"reason":"rateLimitExceeded"}]}}"#),
+        answer(200, r#"{"id":7}"#),
+    ]);
+    let api = api(&google);
+    assert!(matches!(api.event("c", "a").unwrap(), Reply::Gone));
+    assert!(matches!(api.event("c", "a").unwrap(), Reply::Gone));
+    assert!(matches!(api.insert("c", &json!({}), false).unwrap(), Reply::Conflict));
+    assert!(matches!(api.patch("c", "a", &json!({}), false, Some("\"1\"")).unwrap(), Reply::Conflict));
+    assert_eq!(
+        api.event("c", "a").unwrap_err(),
+        ServerError::Refused("You need to have writer access to this calendar.".to_owned())
+    );
+    assert_eq!(
+        api.event("c", "a").unwrap_err(),
+        ServerError::RateLimited("Google Calendar asked Ore to slow down for a while.".to_owned())
+    );
+    assert_eq!(
+        api.event("c", "a").unwrap_err(),
+        ServerError::Garbled("Google Calendar answered in a way Ore couldn’t read.".to_owned())
+    );
+}
+
+#[test]
+fn a_token_turned_down_is_put_in_google_calendars_words() {
+    let google = Scripted::answering(vec![answer(401, "{}"), answer(401, "{}")]);
+    assert_eq!(
+        api(&google).colors().unwrap_err(),
+        ServerError::SignInRefused("Google no longer lets Ore reach this account’s calendars.".to_owned())
+    );
+    let scope = r#"{"error":{"code":403,"details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#;
+    let google = Scripted::answering(vec![answer(403, scope)]);
+    assert_eq!(
+        api(&google).colors().unwrap_err(),
+        ServerError::SignInRefused(
+            "Google didn’t let Ore see and change this account’s calendars: sign in again, and allow it.".to_owned()
+        )
+    );
+}

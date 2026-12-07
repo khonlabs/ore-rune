@@ -1,0 +1,17 @@
+[package]
+name = "ore-net"
+description = "Ore's connections: requests to the web (HTTPS only, bounded in time and size, telling servers as little as it can) and private connections to mail servers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The system's own certificate checks (trust store, revocation, enterprise roots), as a browser's.
+ureq = { workspace = true, features = ["rustls", "platform-verifier"] }
+# Mail servers' connections, checked the same way.
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+
+[lints]
+workspace = true

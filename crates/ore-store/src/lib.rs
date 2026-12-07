@@ -1,0 +1,232 @@
+//! Ore's mail and calendars on disk: one SQLite database holding every account, mailbox, message
+//! and body, the messages sent and not yet gone, and every calendar and event.
+//!
+//! The window works from the [`MailStore`](ore_core::MailStore) in memory. This keeps a copy of
+//! it: [`Database::save`] writes the store's [`Changes`] as they are taken, [`Database::load`]
+//! reads back what a store is [restored](ore_core::MailStore::restore) from, and
+//! [`Database::body`] and [`Database::write_file`] read one body or file when the person opens
+//! it, the parts the store doesn't hold. [`Database::search_bodies`] finds words in bodies, for
+//! the store's search to ask, and [`Database::search_text`] reads back the text it found them in.
+//! Beside the mail it keeps what was learned of the logos of the domains people write from
+//! ([`Database::logo`]), and each account's calendars: [`Database::save_calendars`] writes a
+//! [`CalendarStore`](ore_calendar::CalendarStore)'s changes and [`Database::load_calendars`] reads
+//! back what it is loaded from.
+//!
+//! What is deleted is zeroed where it was in the file; after an account's removal,
+//! [`Database::scrub`] clears what the file still kept of its mail elsewhere. Beside the mail it
+//! lists the accounts whose secret the system's credential store may still keep, written with the
+//! rest of the store's changes.
+//!
+//! Every call does its work on the calling thread. A `Database` belongs to one thread at a time,
+//! the app's disk thread, never the UI thread.
+
+#![forbid(unsafe_code)]
+
+mod aside;
+mod calendar;
+mod codec;
+mod load;
+mod logos;
+mod outbox;
+mod requests;
+mod save;
+mod schema;
+mod scrub;
+mod search;
+mod secrets;
+
+use std::fmt;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ore_calendar::store::{CalendarChanges, SavedCalendars};
+use ore_core::avatar::Kept;
+use ore_core::search::{BodyHits, Needle};
+use ore_core::{Body, Changes, MessageId, Saved};
+use rusqlite::Connection;
+
+/// How long a write waits on another program holding the file (a backup, say) before it fails.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The mail database: a file, or memory for a run that keeps nothing.
+pub struct Database {
+    connection: Connection,
+}
+
+impl Database {
+    /// The database in the file at `path`, made with its folder if there is none, and brought up
+    /// to this version of Ore.
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(|err| Error::Folder(err.to_string()))?;
+        }
+        let connection = Connection::open(path)?;
+        // Readers never wait on a write, and a write is safe on disk without waiting for it at
+        // every commit: a crash loses at most the last commits, never the file.
+        connection.pragma_update(None, "journal_mode", "wal")?;
+        connection.pragma_update(None, "synchronous", "normal")?;
+        Self::ready(connection)
+    }
+
+    /// A database in memory, gone with it: for a run that must leave the person's mail alone.
+    pub fn in_memory() -> Result<Self, Error> {
+        Self::ready(Connection::open_in_memory()?)
+    }
+
+    fn ready(mut connection: Connection) -> Result<Self, Error> {
+        connection.pragma_update(None, "foreign_keys", true)?;
+        // What is deleted is zeroed where it was, not left readable in the file until written
+        // over: a removed account's mail is gone from this computer ([`Database::scrub`]).
+        connection.pragma_update(None, "secure_delete", true)?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        schema::migrate(&mut connection)?;
+        Ok(Self { connection })
+    }
+
+    /// Writes `changes`, all or none of them.
+    pub fn save(&mut self, changes: &Changes) -> Result<(), Error> {
+        let tx = self.connection.transaction()?;
+        save::changes(&tx, changes)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Clears what the file still keeps of records deleted earlier: after an account's removal,
+    /// so nothing of its mail can be read back from the file. Every delete zeroes what it deletes;
+    /// this rebuilds search's indexes, which keep words of what was deleted from them, and empties
+    /// the log of recent writes, which keeps pages as they were. Takes as long as rewriting the
+    /// indexes does, so only for the rare removal: when [`Database::scrub_due`] says so.
+    pub fn scrub(&mut self) -> Result<(), Error> {
+        scrub::scrub(&self.connection)
+    }
+
+    /// Whether a scrub is owed: a save removed an account, and no scrub has finished since. The
+    /// file keeps this, so a scrub that failed, or that a quit cut off, is owed when it next opens.
+    pub fn scrub_due(&self) -> Result<bool, Error> {
+        scrub::due(&self.connection)
+    }
+
+    /// Sets the database at `path` aside, for Ore to start over on a new file while the old one
+    /// is kept: its files move into a new folder, `Backups/<name> <stamp>`, beside it, and that
+    /// folder is given back; `None` when there was no database there. All of them move, or none.
+    /// The database mustn't be open.
+    pub fn set_aside(path: &Path, stamp: &str) -> Result<Option<PathBuf>, Error> {
+        aside::set_aside(path, stamp)
+    }
+
+    /// Everything saved but bodies, as a store is restored from.
+    pub fn load(&self) -> Result<Saved, Error> {
+        load::saved(&self.connection)
+    }
+
+    /// `message`'s body, or `None` when none was saved.
+    pub fn body(&self, message: MessageId) -> Result<Option<Body>, Error> {
+        load::body(&self.connection, message)
+    }
+
+    /// Of `messages`, those with no body saved, in the order given.
+    pub fn without_bodies(&self, messages: &[MessageId]) -> Result<Vec<MessageId>, Error> {
+        load::without_bodies(&self.connection, messages)
+    }
+
+    /// Copies the bytes of `message`'s file `part` to `to`, a little at a time, so a large file
+    /// is never held whole; `false` when none were saved.
+    pub fn write_file(&self, message: MessageId, part: &str, to: &mut impl Write) -> Result<bool, Error> {
+        load::file(&self.connection, message, part, to)
+    }
+
+    /// The messages whose body, or preview while none was saved, holds each of `needles`: the
+    /// needles a search's [`Matcher`](ore_core::search::Matcher) looks for in bodies, found as
+    /// [`BodyTexts`](ore_core::search::BodyTexts) would find them.
+    pub fn search_bodies<'a>(&self, needles: impl IntoIterator<Item = &'a Needle>) -> Result<BodyHits, Error> {
+        search::find(&self.connection, needles)
+    }
+
+    /// What search reads of `message`, its body's plain text or its preview while none was
+    /// saved: for an [excerpt](ore_core::search::excerpt) of where a search found it. `None` for
+    /// a message that isn't saved.
+    pub fn search_text(&self, message: MessageId) -> Result<Option<String>, Error> {
+        search::text(&self.connection, message)
+    }
+
+    /// What an earlier run learned of `domain`'s logo; `None` when nothing was.
+    pub fn logo(&self, domain: &str) -> Result<Option<Kept>, Error> {
+        logos::recall(&self.connection, domain)
+    }
+
+    /// Keeps `kept` as what was learned of `domain`'s logo, in place of what was.
+    pub fn keep_logo(&mut self, domain: &str, kept: &Kept) -> Result<(), Error> {
+        logos::keep(&self.connection, domain, kept)
+    }
+
+    /// Forgets every logo, as when the person turns them off or removes an account.
+    pub fn clear_logos(&mut self) -> Result<(), Error> {
+        logos::clear(&self.connection)
+    }
+
+    /// Writes a calendar store's `changes`, all or none of them.
+    pub fn save_calendars(&mut self, changes: &CalendarChanges) -> Result<(), Error> {
+        let tx = self.connection.transaction()?;
+        calendar::save(&tx, changes)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every calendar kept, as a calendar store is [loaded](ore_calendar::CalendarStore::load)
+    /// from. Read apart from the mail, so calendars that can't be read keep no one from it.
+    pub fn load_calendars(&self) -> Result<SavedCalendars, Error> {
+        calendar::load(&self.connection)
+    }
+
+    /// Forgets every calendar and all that goes with them, for each to be read from its service
+    /// again: as when what was kept of them can't be read. The mail stays.
+    pub fn clear_calendars(&mut self) -> Result<(), Error> {
+        let tx = self.connection.transaction()?;
+        calendar::clear(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// Why the database couldn't be opened, read or written.
+#[derive(Debug)]
+pub enum Error {
+    /// The folder for the file couldn't be made.
+    Folder(String),
+    /// SQLite refused: a disk full or failing, a file locked or damaged.
+    Sqlite(rusqlite::Error),
+    /// The file is from a newer Ore, at this schema version.
+    Newer(i64),
+    /// The file holds what no Ore writes.
+    Corrupt(String),
+    /// The database couldn't be set aside: what went wrong, and what became of its files, in
+    /// sentences.
+    Move(String),
+    /// A file couldn't be written out where it was asked.
+    Output(std::io::Error),
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(err: rusqlite::Error) -> Self {
+        Self::Sqlite(err)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Folder(why) => write!(f, "couldn’t make the folder for the mail database: {why}"),
+            Self::Sqlite(err) => write!(f, "{err}"),
+            Self::Newer(version) => write!(f, "the mail database is from a newer Ore (version {version})"),
+            Self::Corrupt(what) => write!(f, "the mail database is damaged: {what}"),
+            Self::Move(why) => f.write_str(why),
+            Self::Output(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+#[cfg(test)]
+mod tests;

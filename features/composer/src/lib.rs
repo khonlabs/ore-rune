@@ -1,0 +1,189 @@
+//! The composer: messages being written, docked in the window's bottom-trailing corner. One is
+//! expanded at a time, in the corner or filling the window; the rest wait minimized to their title
+//! bars beside it.
+//!
+//! A composer writes a [`Draft`]. It opens for a [`Request`]: a new message, an answer to one, or a
+//! draft to go on with, a message whose sending was taken back among them. An answer or a draft
+//! written elsewhere starts once the host has read the message it starts from ([`read`]). The
+//! draft is kept in Drafts as the person writes, a moment after they pause ([`poll`]), and when
+//! they close the composer; an empty one isn't kept. Discarding it deletes it; sending it hands it
+//! to the host, which keeps it in its outbox until it has gone. The composer never changes mail
+//! itself: the host does each of these ([`ComposerHost`]).
+//!
+//! Its keys work while the keyboard is in it, before its fields see them: ⇧⌘D sends, ⇧⌘A attaches
+//! files, ⇧⌘⌫ discards, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and Subject. The menu bar offers the same
+//! commands on the expanded composer ([`offers`], [`run`]).
+
+#![forbid(unsafe_code)]
+
+mod asking;
+mod autosave;
+mod dock;
+mod fields;
+mod files;
+mod following;
+mod keys;
+mod leaving;
+mod panel;
+mod start;
+mod writing;
+
+use ore_core::{AccountId, Draft, DraftId, MailStore, MessageId, OutgoingAttachment};
+use ore_ui::Scheme;
+use ore_ui::keys::ShortcutGroup;
+use rune::El;
+
+use autosave::{Effect, Event};
+use leaving::discard;
+
+pub use dock::{ComposerId, Dock};
+pub use files::FileBatch;
+pub use keys::{Command, offers, run};
+pub use start::{Original, Request};
+pub use writing::Field;
+
+/// What the composer needs from the app that embeds it.
+pub trait ComposerHost: 'static {
+    fn store(&self) -> &MailStore;
+    fn dock(&self) -> &Dock;
+    fn dock_mut(&mut self) -> &mut Dock;
+    /// A draft id no draft has had, here or on any other device.
+    fn new_draft_id(&mut self) -> DraftId;
+    /// Reads `message`'s text, and its files when `files`, off the UI thread, for composer
+    /// `composer` to start from; hands them back with [`read`].
+    fn read_message(&mut self, composer: ComposerId, message: MessageId, files: bool);
+    /// Reads the files at `paths` off the UI thread, for a composer to attach; hands them back with
+    /// [`attach`].
+    fn read_files(&mut self, batch: FileBatch, paths: Vec<std::path::PathBuf>);
+    /// Keeps `draft` in Drafts as it stands: in place of `taken_from`, the draft written elsewhere
+    /// it was taken up from, while that is there.
+    fn save_draft(&mut self, draft: Draft, taken_from: Option<MessageId>);
+    /// Throws draft `id` away: what is kept of it goes, here and on the server, and so does
+    /// `taken_from`, the draft written elsewhere it was taken up from.
+    fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>);
+    /// Sends `draft`, kept in Drafts just before: its composer has closed, and keeping it until it
+    /// has gone is the host's.
+    fn send(&mut self, draft: Draft);
+}
+
+/// Opens a composer for `request`, or brings forward the one already open for it. False when
+/// there is nothing to write from: no account, or no message to answer.
+pub fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
+    start::open(host, request)
+}
+
+/// Starts composer `composer` with `original`, what the host read for it ([`ComposerHost::read_message`]).
+pub fn read<H: ComposerHost>(host: &mut H, composer: ComposerId, original: Original) {
+    start::read(host, composer, original);
+}
+
+/// Attaches `files`, which the host read for `batch` ([`ComposerHost::read_files`]), at `now`;
+/// `unreadable` names the files it couldn't read.
+pub fn attach<H: ComposerHost>(
+    host: &mut H,
+    batch: FileBatch,
+    files: Vec<OutgoingAttachment>,
+    unreadable: &[String],
+    now: f64,
+) {
+    files::arrived(host, batch, files, unreadable, now);
+}
+
+/// Throws draft `id` away, here and wherever it was kept, as the person asked from outside its
+/// composer: the composer writing it, if one is, closes unsaved, so it can't keep it again.
+pub fn discard_draft<H: ComposerHost>(host: &mut H, id: &DraftId) {
+    match host.dock().writing_draft(id) {
+        Some(composer) => discard(host, composer),
+        None => host.discard_draft(id, None),
+    }
+}
+
+/// Keeps each draft due to be kept at `now`. True when one was: the store changed.
+pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
+    let due: Vec<ComposerId> = host
+        .dock_mut()
+        .composers_mut()
+        .filter_map(|composer| {
+            let writing = composer.writing_mut()?;
+            (writing.saving.step(Event::Tick { now }) == Effect::Save).then_some(composer.id)
+        })
+        .collect();
+    for &id in &due {
+        save(host, id);
+    }
+    !due.is_empty()
+}
+
+/// Keeps every draft that has changed since it was last kept: the window is closing.
+pub fn leave_all<H: ComposerHost>(host: &mut H) {
+    let edited: Vec<ComposerId> = host
+        .dock_mut()
+        .composers_mut()
+        .filter_map(|composer| {
+            let writing = composer.writing_mut()?;
+            (writing.saving.step(Event::Leave) == Effect::Save).then_some(composer.id)
+        })
+        .collect();
+    for id in edited {
+        save(host, id);
+    }
+}
+
+/// Moves the composers writing from `account`, which is being removed with its drafts, to the
+/// first account that stays, kept there at once, saying so; with none staying they stay open, kept
+/// nowhere. Those getting ready to answer or go on with one of its messages close. Ask it before
+/// the account leaves the store.
+pub fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId) {
+    following::account_removed(host, account);
+}
+
+/// Moves each composer on from what the accounts no longer offer: ask it once an account is added
+/// or edited, or its server lists the addresses it sends from. An address its account no longer
+/// sends from gives way to the account's own, saying so; a message kept nowhere goes to the first
+/// account there is. True when a composer changed.
+pub fn follow_accounts<H: ComposerHost>(host: &mut H) -> bool {
+    following::follow_accounts(host)
+}
+
+/// The dock's layers, for the window to lay over its content. The From menu goes into `layer`.
+pub struct Layers {
+    /// The composers in the corner, side by side along the window's foot: none while none is
+    /// there. What else lies along the foot keeps clear of them ([`footprint`]).
+    pub corner: Option<El>,
+    /// While a composer fills the window, the dimming behind it and that one, over all the rest.
+    pub full_size: Vec<El>,
+}
+
+pub fn view<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Layers {
+    panel::dock(host, scheme, layer)
+}
+
+/// How far from the window's trailing edge the composers in the corner reach along its foot, for
+/// what else lies there, notices say, to keep clear of: none while none is there. Where the window
+/// is too narrow for them they take less.
+pub fn footprint(dock: &Dock) -> f32 {
+    panel::footprint(dock)
+}
+
+/// What the expanded composer asks, laid over the window above everything else.
+pub fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
+    asking::overlays(host, scheme, layer);
+}
+
+/// The expanded composer's keys, as Settings lists them.
+pub fn shortcuts() -> ShortcutGroup {
+    ShortcutGroup { title: "Writing", shortcuts: keys::shortcuts() }
+}
+
+/// Keeps composer `id`'s draft as it stands, unless there is nothing in it or nowhere to keep it:
+/// what was kept before stays until the composer closes.
+fn save<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    let Some(writing) = host.dock().writing(id) else { return };
+    if writing.draft.has_content() && following::is_kept_somewhere(host, id) {
+        let (draft, taken_from) = (writing.draft.clone(), writing.taken_from);
+        host.save_draft(draft, taken_from);
+    }
+}
+
+#[cfg(test)]
+mod tests;

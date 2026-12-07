@@ -1,0 +1,212 @@
+//! The outbox on disk: each message sent and not yet gone, as one `outbox` row and its files. What
+//! a message says is written once, with it; after that only where it stands changes. Gone, it
+//! leaves with its files, but for a message whose copy Ore is yet to file in its server's Sent:
+//! the row stays, standing as that copy, until the copy is filed or given up. Taken back or thrown
+//! away, it leaves at once.
+
+use std::sync::Arc;
+
+use ore_core::{
+    AccountId, Changes, Draft, DraftId, OutboxId, OutgoingAttachment, Phase, Queued, SentCopy, Stage, Stamp, Timestamp,
+};
+use rusqlite::{Connection, Row, Transaction, params};
+
+use crate::Error;
+use crate::codec::{id, items, key, list, micros, timestamp, unique, unique_hex};
+use crate::load::{place, places, signature};
+
+pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
+    for queued in changes.queued() {
+        message(tx, queued.id, &queued.draft, queued.stamp, &Columns::of(&queued.phase))?;
+    }
+    for copy in changes.sent_copies() {
+        message(tx, copy.id, &copy.draft, copy.stamp, &Columns::of_copy(copy.stage))?;
+    }
+    for gone in changes.unqueued() {
+        tx.prepare_cached("DELETE FROM outbox WHERE id = ?1")?.execute([key(gone.0)?])?;
+    }
+    Ok(())
+}
+
+/// What the outbox holds, as [`load`] reads it back: the messages on their way, and those gone
+/// whose copy for Sent is yet to be filed, each oldest first.
+pub(crate) struct Loaded {
+    pub outbox: Vec<Queued>,
+    pub sent_copies: Vec<SentCopy>,
+}
+
+/// Writes message `id`, `draft` stamped `stamp`, standing as `columns` say: the whole message the
+/// first time, where it stands after.
+fn message(
+    tx: &Transaction<'_>,
+    id: OutboxId,
+    draft: &Draft,
+    stamp: Stamp,
+    columns: &Columns<&str>,
+) -> Result<(), Error> {
+    let id = key(id.0)?;
+    tx.prepare_cached(
+        "INSERT INTO outbox (id, account, draft, sender, recipients_to, recipients_cc, recipients_bcc, subject, text,
+             in_reply_to, refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+         ON CONFLICT (id) DO UPDATE SET stage = ?16, due = ?17, tries = ?18, error = ?19, maybe_sent = ?20",
+    )?
+    .execute(params![
+        id,
+        key(draft.account.0)?,
+        draft.id.as_str(),
+        draft.from,
+        draft.to,
+        draft.cc,
+        draft.bcc,
+        draft.subject,
+        draft.text,
+        draft.in_reply_to,
+        list(&draft.references),
+        draft.signature.as_ref().map(|signature| signature.block.as_str()),
+        draft.signature.as_ref().map(|signature| key(signature.after as u64)).transpose()?,
+        micros(stamp.date),
+        unique_hex(stamp.unique),
+        columns.tag,
+        columns.due.map(micros),
+        columns.tries,
+        columns.error,
+        columns.maybe_sent,
+    ])?;
+    let mut file = tx.prepare_cached(
+        "INSERT INTO outbox_file (message, position, name, mime_type, data) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (message, position) DO NOTHING",
+    )?;
+    for (position, attached) in draft.files.iter().enumerate() {
+        file.execute(params![id, key(position as u64)?, attached.name, attached.mime_type, &attached.data[..]])?;
+    }
+    Ok(())
+}
+
+/// Each message in the outbox, oldest first, with its files' bytes: they are few, and each is
+/// ready to go as it stands.
+pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
+    let mut rows = Vec::new();
+    let mut statement = connection.prepare(
+        "SELECT id, account, draft, sender, recipients_to, recipients_cc, recipients_bcc, subject, text, in_reply_to,
+             refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent
+         FROM outbox ORDER BY id",
+    )?;
+    let mut query = statement.query([])?;
+    while let Some(row) = query.next()? {
+        rows.push(read(row)?);
+    }
+    let places = places(rows.iter().map(|(id, ..)| *id));
+
+    let mut statement =
+        connection.prepare("SELECT message, name, mime_type, data FROM outbox_file ORDER BY message, position")?;
+    let mut query = statement.query([])?;
+    while let Some(row) = query.next()? {
+        let place = place(&places, OutboxId(id(row.get(0)?)?), "a file in the outbox")?;
+        let data: Vec<u8> = row.get(3)?;
+        let file = OutgoingAttachment { name: row.get(1)?, mime_type: row.get(2)?, data: Arc::from(data) };
+        rows[place].1.files.push(file);
+    }
+
+    let mut loaded = Loaded { outbox: Vec::new(), sent_copies: Vec::new() };
+    for (id, draft, stamp, standing) in rows {
+        match standing {
+            Standing::Queued(phase) => loaded.outbox.push(Queued { id, draft, stamp, phase }),
+            Standing::Copy(stage) => loaded.sent_copies.push(SentCopy { id, draft, stamp, stage }),
+        }
+    }
+    Ok(loaded)
+}
+
+/// One row: the message, without its files, and where it stands.
+fn read(row: &Row<'_>) -> Result<(OutboxId, Draft, Stamp, Standing), Error> {
+    let draft = Draft {
+        id: DraftId::new(row.get::<_, String>(2)?),
+        account: AccountId(id(row.get(1)?)?),
+        from: row.get(3)?,
+        to: row.get(4)?,
+        cc: row.get(5)?,
+        bcc: row.get(6)?,
+        subject: row.get(7)?,
+        text: row.get(8)?,
+        files: Vec::new(),
+        in_reply_to: row.get(9)?,
+        references: items(&row.get::<_, String>(10)?)?,
+        signature: signature(row.get(11)?, row.get(12)?)?,
+    };
+    let stamp = Stamp { date: timestamp(row.get(13)?)?, unique: unique(&row.get::<_, String>(14)?)? };
+    let tries = u32::try_from(row.get::<_, i64>(17)?).map_err(|_| Error::Corrupt("a count of tries".to_owned()))?;
+    let columns = Columns {
+        tag: row.get::<_, String>(15)?,
+        due: row.get::<_, Option<i64>>(16)?.map(timestamp).transpose()?,
+        tries,
+        error: row.get(18)?,
+        maybe_sent: row.get(19)?,
+    };
+    Ok((OutboxId(id(row.get(0)?)?), draft, stamp, columns.standing()?))
+}
+
+/// Where a message of the outbox stands: on its way, or gone with its copy for Sent yet to be
+/// filed on its server.
+enum Standing {
+    Queued(Phase),
+    Copy(Stage),
+}
+
+/// Where a message stands as its columns hold it: a tag, and what each place carries, the rest
+/// left empty. A copy for Sent is due from `due`, or was asked for at `due`.
+struct Columns<T> {
+    tag: T,
+    due: Option<Timestamp>,
+    tries: u32,
+    error: Option<String>,
+    maybe_sent: bool,
+}
+
+impl Columns<&'static str> {
+    const EMPTY: Self = Columns { tag: "", due: None, tries: 0, error: None, maybe_sent: false };
+
+    fn of(phase: &Phase) -> Self {
+        match phase {
+            Phase::Held { until } => Columns { tag: "held", due: Some(*until), ..Self::EMPTY },
+            Phase::Sending { tries } => Columns { tag: "sending", tries: *tries, ..Self::EMPTY },
+            Phase::Retrying { at, tries, error } => {
+                Columns { tag: "retrying", due: Some(*at), tries: *tries, error: Some(error.clone()), ..Self::EMPTY }
+            }
+            Phase::Unsent { tries, error, maybe_sent } => Columns {
+                tag: "unsent",
+                tries: *tries,
+                error: Some(error.clone()),
+                maybe_sent: *maybe_sent,
+                ..Self::EMPTY
+            },
+        }
+    }
+
+    fn of_copy(stage: Stage) -> Self {
+        match stage {
+            Stage::Due { at, tries } => Columns { tag: "copy-due", due: Some(at), tries, ..Self::EMPTY },
+            Stage::Asked { since, tries } => Columns { tag: "copy-asked", due: Some(since), tries, ..Self::EMPTY },
+        }
+    }
+}
+
+impl Columns<String> {
+    /// Where these columns say the message stands; a tag no Ore writes, or a place missing what it
+    /// carries, is corrupt.
+    fn standing(self) -> Result<Standing, Error> {
+        let Columns { tag, due, tries, error, maybe_sent } = self;
+        Ok(match (tag.as_str(), due, error) {
+            ("held", Some(until), None) => Standing::Queued(Phase::Held { until }),
+            ("sending", None, None) => Standing::Queued(Phase::Sending { tries }),
+            ("retrying", Some(at), Some(error)) => Standing::Queued(Phase::Retrying { at, tries, error }),
+            ("unsent", None, Some(error)) => Standing::Queued(Phase::Unsent { tries, error, maybe_sent }),
+            ("copy-due", Some(at), None) if !maybe_sent => Standing::Copy(Stage::Due { at, tries }),
+            ("copy-asked", Some(since), None) if !maybe_sent => Standing::Copy(Stage::Asked { since, tries }),
+            _ => return Err(Error::Corrupt(format!("a message in the outbox at an unknown stage “{tag}”"))),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

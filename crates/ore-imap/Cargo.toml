@@ -1,0 +1,15 @@
+[package]
+name = "ore-imap"
+description = "IMAP for Ore: a client speaking IMAP4rev1 with the extensions Ore uses, over any connection"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+jiff.workspace = true
+ore-net.workspace = true
+
+[lints]
+workspace = true

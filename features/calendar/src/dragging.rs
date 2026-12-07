@@ -1,0 +1,302 @@
+//! Changing events by dragging them: an event moved to another time or day, its end dragged to make
+//! it longer or shorter, or a new one drawn across a day's empty hours. The drag is a state machine
+//! ([`Dragging`], [`step`]): a press is only a press until the pointer carries it half a quarter
+//! hour, or half a day, from where it went down; from then on the event is lifted, its new place
+//! shown under the pointer, and letting go there makes the change. Escape puts it back.
+//!
+//! A second press on the same spot of the hours, as a double click, places a new event there.
+//!
+//! The views measure the pointer's travel in the time it stands for ([`Travel`]); everything else,
+//! the snapping to quarter hours and days included, happens here.
+
+use std::sync::Arc;
+
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use ore_calendar::event::{Event as CalendarEvent, EventId};
+use ore_calendar::moving::{self, QUARTER_HOUR};
+use ore_calendar::occurrence::Occurrence;
+use ore_calendar::store::CalendarStore;
+use ore_calendar::time::EventTime;
+use rune::{Cursor, Drag, El, Phase, Tx};
+
+use crate::drawn::Drawn;
+use crate::{CalendarHost, actions};
+
+/// How faint an event being dragged stays where it was, under the pointer's ghost of it.
+const HELD: f32 = 0.35;
+
+/// What the person presses to drag.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Grip {
+    /// Event `id`, to move it.
+    Event(EventId),
+    /// The bottom edge of event `id`, to make it longer or shorter.
+    End(EventId),
+    /// An empty spot of `day`'s hours, at `minute` of the day, to draw a new event from.
+    Hours { day: Date, minute: i32 },
+}
+
+/// How far the pointer went from where it was pressed, in what the view it crossed stands for:
+/// days across, weeks down a month, and minutes down the hours.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Travel {
+    pub days: f32,
+    pub weeks: f32,
+    pub minutes: f32,
+}
+
+/// What is being dragged.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Dragging {
+    /// Nothing.
+    #[default]
+    Still,
+    /// `grip` is pressed but not carried far enough to change anything: so far, a press.
+    Pressed(Grip),
+    /// Event `id`, carried `days` days and `minutes` minutes on from its time.
+    Moving { id: EventId, days: i32, minutes: i32 },
+    /// Event `id`'s end, carried `minutes` on.
+    Lengthening { id: EventId, minutes: i32 },
+    /// A new event, drawn across `day`'s hours from minute `from` to minute `to` of the day.
+    Drawing { day: Date, from: i32, to: i32 },
+}
+
+/// What the pointer did.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Event {
+    Press(Grip),
+    Travel(Travel),
+    /// Let go, ending the press that was the `clicks`th of a run of them on the same spot: 2 for
+    /// the second of a double click.
+    Release {
+        clicks: u32,
+    },
+    /// The drag was taken away: Escape, or the window losing the pointer.
+    Cancel,
+}
+
+/// What the host does about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Effect {
+    /// The drag lifted what it holds: what is open about the page (an event's details, its menu)
+    /// makes way.
+    Lifted,
+    /// Let go where it changes something.
+    Drop(Drop),
+    /// A double click on `day`'s empty hours, at `minute` of the day: a new event there.
+    Place { day: Date, minute: i32 },
+}
+
+/// A change a drag ends in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Drop {
+    Move { id: EventId, days: i32, minutes: i32 },
+    Lengthen { id: EventId, minutes: i32 },
+    Draw { day: Date, from: i32, to: i32 },
+}
+
+impl Drop {
+    /// The time it gives, in `zone`: the event's, as `time_of` reads it now, moved or lengthened;
+    /// or the one drawn. None when the event is gone.
+    fn time(&self, time_of: impl FnOnce(&EventId) -> Option<EventTime>, zone: &TimeZone) -> Option<EventTime> {
+        Some(match self {
+            Self::Move { id, days, minutes } => moving::moved(&time_of(id)?, *days, *minutes, zone),
+            Self::Lengthen { id, minutes } => moving::lengthened(&time_of(id)?, *minutes, zone),
+            Self::Draw { day, from, to } => moving::drawn(*day, *from, *to, zone),
+        })
+    }
+}
+
+impl Dragging {
+    /// What letting go here would change: nothing while it is only pressed, nor once it is carried
+    /// back to where it started.
+    fn drop(&self) -> Option<Drop> {
+        match self {
+            Self::Still | Self::Pressed(_) => None,
+            Self::Moving { id, days, minutes } => {
+                (*days != 0 || *minutes != 0).then(|| Drop::Move { id: id.clone(), days: *days, minutes: *minutes })
+            }
+            Self::Lengthening { id, minutes } => {
+                (*minutes != 0).then(|| Drop::Lengthen { id: id.clone(), minutes: *minutes })
+            }
+            Self::Drawing { day, from, to } => Some(Drop::Draw { day: *day, from: *from, to: *to }),
+        }
+    }
+
+    /// The event `id`, while it is the one being dragged.
+    pub(crate) fn holds(&self, id: &EventId) -> bool {
+        match self {
+            Self::Moving { id: held, .. } | Self::Lengthening { id: held, .. } => held == id,
+            Self::Still | Self::Pressed(_) | Self::Drawing { .. } => false,
+        }
+    }
+
+    /// What is carried, where it would land if let go now, to show it there: the event dragged,
+    /// at its new time; or the new one drawn, untitled, on the calendar new events go on. None
+    /// while nothing is carried, or what is is gone.
+    pub(crate) fn ghost(&self, drawn: &Drawn, store: &CalendarStore, zone: &TimeZone) -> Option<Occurrence> {
+        let time_of = |id: &EventId| drawn.find(id).map(|occurrence| occurrence.time.clone());
+        match self {
+            Self::Still | Self::Pressed(_) => None,
+            Self::Moving { id, .. } | Self::Lengthening { id, .. } => {
+                let held = drawn.find(id)?;
+                // Carried back to where it was: shown where it is.
+                let time = match self.drop() {
+                    Some(drop) => drop.time(time_of, zone)?,
+                    None => held.time.clone(),
+                };
+                Some(Occurrence { time, ..held.clone() })
+            }
+            Self::Drawing { day, from, to } => {
+                let calendar = store.default_calendar()?;
+                let time = moving::drawn(*day, *from, *to, zone);
+                Some(Occurrence::new(Arc::new(CalendarEvent::new(calendar.id, "", time.clone())), time, None))
+            }
+        }
+    }
+}
+
+/// Steps `dragging` by what the pointer did.
+pub(crate) fn step(dragging: &mut Dragging, event: Event) -> Option<Effect> {
+    match event {
+        Event::Press(grip) => {
+            *dragging = Dragging::Pressed(grip);
+            None
+        }
+        Event::Travel(travel) => {
+            let carried = carry(dragging, travel)?;
+            let lifted = matches!(dragging, Dragging::Pressed(_));
+            *dragging = carried;
+            lifted.then_some(Effect::Lifted)
+        }
+        Event::Release { clicks } => match std::mem::take(dragging) {
+            Dragging::Pressed(Grip::Hours { day, minute }) if clicks == 2 => Some(Effect::Place { day, minute }),
+            released => released.drop().map(Effect::Drop),
+        },
+        Event::Cancel => {
+            *dragging = Dragging::Still;
+            None
+        }
+    }
+}
+
+/// What `dragging` becomes carried `travel` from where it was pressed: None while that is still a
+/// press, or nothing is held. Only an event moves across days: an end and a new event follow the
+/// pointer down the hours of their day.
+fn carry(dragging: &Dragging, travel: Travel) -> Option<Dragging> {
+    let days = whole(travel.days) + 7 * whole(travel.weeks);
+    let minutes = whole(travel.minutes / QUARTER_HOUR as f32) * QUARTER_HOUR;
+    let grip = match dragging {
+        Dragging::Still => return None,
+        Dragging::Pressed(grip) => grip.clone(),
+        Dragging::Moving { id, .. } => Grip::Event(id.clone()),
+        Dragging::Lengthening { id, .. } => Grip::End(id.clone()),
+        Dragging::Drawing { day, from, .. } => Grip::Hours { day: *day, minute: *from },
+    };
+    let carried = match grip {
+        Grip::Event(_) => days != 0 || minutes != 0,
+        Grip::End(_) | Grip::Hours { .. } => minutes != 0,
+    };
+    if matches!(dragging, Dragging::Pressed(_)) && !carried {
+        return None;
+    }
+    Some(match grip {
+        Grip::Event(id) => Dragging::Moving { id, days, minutes },
+        Grip::End(id) => Dragging::Lengthening { id, minutes },
+        // A new event follows the pointer itself, every quarter hour it touches.
+        Grip::Hours { day, minute } => Dragging::Drawing { day, from: minute, to: minute + travel.minutes as i32 },
+    })
+}
+
+/// How a view measures the pointer's travel, in points: the width of a day, and the height of a
+/// week's row in a month or of an hour in the day and week grids; nothing where it doesn't measure
+/// that way.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Scale {
+    pub day: f32,
+    pub week: f32,
+    pub hour: f32,
+}
+
+impl Scale {
+    /// What `[dx, dy]` points of travel stand for.
+    fn travel(self, [dx, dy]: [f32; 2]) -> Travel {
+        let per = |distance: f32, size: f32| if size > 0.0 { distance / size } else { 0.0 };
+        Travel { days: per(dx, self.day), weeks: per(dy, self.week), minutes: per(dy, self.hour) * 60.0 }
+    }
+}
+
+/// `el`, dragged across a view `scale` measures by what `grip` makes of where the pointer went
+/// down on it.
+pub(crate) fn draggable<H: CalendarHost>(el: El, scale: Scale, grip: impl Fn(&Drag) -> Grip + 'static) -> El {
+    el.on_drag(move |host: &mut H, drag: &mut Drag, _: &mut Tx| follow(host, drag, scale, &grip))
+}
+
+/// `chip`, of the event being dragged: faint where it was, under the closed hand while the pointer
+/// carries it.
+pub(crate) fn held(chip: El) -> El {
+    chip.opacity(HELD).cursor(Cursor::Grabbing)
+}
+
+/// Follows the pointer's `drag` of what `grip` makes of where it went down, across a view `scale`
+/// measures.
+fn follow<H: CalendarHost>(host: &mut H, drag: &Drag, scale: Scale, grip: impl Fn(&Drag) -> Grip) {
+    let event = match drag.phase {
+        Phase::Down => Event::Press(grip(drag)),
+        // From where it went down in what was pressed, so the hours scrolling under a held pointer
+        // carry it too.
+        Phase::Move => Event::Travel(scale.travel([drag.x - drag.start_x, drag.y - drag.start_y])),
+        Phase::Up if drag.cancelled() => Event::Cancel,
+        Phase::Up => Event::Release { clicks: drag.clicks },
+    };
+    act(host, event);
+}
+
+/// Steps what the person drags by `event`, and does what that says. Nothing is pressed while the
+/// editor is open: what it edits stays as it shows it.
+pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
+    if matches!(event, Event::Press(_)) && host.calendar_half().editor.is_open() {
+        return;
+    }
+    let half = host.calendar_half_mut();
+    match step(&mut half.dragging, event) {
+        None => {}
+        Some(Effect::Lifted) => {
+            half.browsing_mut().close_details();
+            half.event_menu = None;
+        }
+        Some(Effect::Drop(drop)) => land(host, &drop),
+        Some(Effect::Place { day, minute }) => {
+            let start = moving::quarter_start(day, minute, host.calendar_half().zone());
+            actions::new_event_from(host, start);
+        }
+    }
+}
+
+/// Makes the change `drop` lands: its event moved or lengthened, once the person has said which of
+/// a series' events that reaches and whether its guests hear of it; or the event drawn, opened in
+/// the editor to be named and added.
+fn land<H: CalendarHost>(host: &mut H, drop: &Drop) {
+    let zone = host.calendar_half().zone().clone();
+    let store = host.calendars();
+    let Some(time) = drop.time(|id| store.occurrence(id).map(|occurrence| occurrence.time), &zone) else { return };
+    match drop {
+        Drop::Move { id, .. } | Drop::Lengthen { id, .. } => {
+            host.calendar_half_mut().browsing_mut().pick(Some(id.clone()));
+            actions::reschedule(host, id, time);
+        }
+        Drop::Draw { .. } => {
+            actions::new_event_at(host, time);
+        }
+    }
+}
+
+/// How many whole steps `steps` comes to once it is past half of one: a pointer carried half a
+/// quarter hour or less is still where it was.
+fn whole(steps: f32) -> i32 {
+    ((steps.abs() - 0.5).ceil().max(0.0) * steps.signum()) as i32
+}
+
+#[cfg(test)]
+mod tests;

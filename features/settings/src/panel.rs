@@ -1,0 +1,192 @@
+//! The panel itself: whether it is open, the page it shows, and the dialog it lies in.
+
+use ore_ui::{Scheme, space, widgets};
+use rune::{El, ScrollSpec, col, row};
+use rune_kit::{Dialog, SegmentedControl};
+
+use ore_core::{Account, AccountId};
+
+use crate::accounts::Accounts;
+use crate::{SettingsHost, accounts, general, shortcuts};
+
+/// The panel's size, in points: room for a setting's words beside its control. The window's
+/// margin caps its height.
+const WIDTH: f32 = 640.0;
+const HEIGHT: f32 = 560.0;
+
+/// One of Settings' pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    General,
+    Accounts,
+    /// The calendar's choices, as the host's calendar lays them out
+    /// ([`SettingsHost::calendar_settings`]).
+    Calendar,
+    Shortcuts,
+}
+
+impl Page {
+    /// Every page, in the order of the panel's tabs.
+    const ALL: [Self; 4] = [Self::General, Self::Accounts, Self::Calendar, Self::Shortcuts];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Accounts => "Accounts",
+            Self::Calendar => "Calendar",
+            Self::Shortcuts => "Shortcuts",
+        }
+    }
+
+    /// How element keys name it.
+    fn name(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Accounts => "accounts",
+            Self::Calendar => "calendar",
+            Self::Shortcuts => "shortcuts",
+        }
+    }
+}
+
+/// Whether Settings is open, and on which page; on Accounts, the account open, if one is.
+#[derive(Clone, Debug, Default)]
+pub struct Settings {
+    state: State,
+    /// Back at its list each time the person leaves the page.
+    accounts: Accounts,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    /// Out of sight: it opens again on `last`, the page the person left it on.
+    Closed {
+        last: Page,
+    },
+    Open {
+        page: Page,
+    },
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self::Closed { last: Page::default() }
+    }
+}
+
+impl Settings {
+    /// Opens the panel on the page the person last left it on; open already, it stays as it is.
+    pub fn open(&mut self) {
+        if let State::Closed { last } = self.state {
+            self.state = State::Open { page: last };
+        }
+    }
+
+    /// Closes the panel, remembering its page.
+    pub fn close(&mut self) {
+        if let State::Open { page } = self.state {
+            self.state = State::Closed { last: page };
+            self.accounts.back();
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        matches!(self.state, State::Open { .. })
+    }
+
+    /// The page shown, while the panel is open.
+    pub fn page(&self) -> Option<Page> {
+        match self.state {
+            State::Open { page } => Some(page),
+            State::Closed { .. } => None,
+        }
+    }
+
+    /// Shows `page`, while the panel is open.
+    pub fn show(&mut self, page: Page) {
+        if let State::Open { page: shown } = &mut self.state
+            && *shown != page
+        {
+            *shown = page;
+            self.accounts.back();
+        }
+    }
+
+    /// Opens `account`'s page, while the panel is open.
+    pub fn open_account(&mut self, account: &Account) {
+        if self.is_open() {
+            self.show(Page::Accounts);
+            self.accounts.open(account);
+        }
+    }
+
+    /// The account whose page is open.
+    pub fn opened_account(&self) -> Option<AccountId> {
+        self.accounts.opened().map(|editor| editor.id())
+    }
+
+    pub(crate) fn accounts(&self) -> &Accounts {
+        &self.accounts
+    }
+
+    pub(crate) fn accounts_mut(&mut self) -> &mut Accounts {
+        &mut self.accounts
+    }
+}
+
+/// The panel, while open: its tabs above the page they show, which scrolls when it is taller than
+/// the window allows; each page opens at its top. Escape, the close button or a click outside
+/// close it.
+pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
+    let Some(page) = host.settings().page() else { return };
+    let k = &scheme.kit;
+    let titles = Page::ALL.map(Page::title);
+    let shown = Page::ALL.iter().position(|&each| each == page);
+    let tabs = SegmentedControl::new(&titles, shown)
+        .label("Settings pages")
+        .as_tabs()
+        .fit()
+        .on_pick(|host: &mut H, picked, _| {
+            if let Some(&page) = Page::ALL.get(picked) {
+                host.settings_mut().show(page);
+            }
+        })
+        .build(k)
+        .key("settings-tabs");
+    // What the page lays over the panel, as its menus, goes over it once the panel is laid.
+    let mut over_page = Vec::new();
+    let content = match page {
+        Page::General => general::view(host, k),
+        Page::Accounts => accounts::view(host, k),
+        Page::Calendar => host.calendar_settings(k, &mut over_page),
+        Page::Shortcuts => shortcuts::view(host, k),
+    };
+    let body = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(space::MD)
+        .child(row().w_full().px(widgets::dialog_inset(k)).child(tabs))
+        .child(
+            col()
+                .key(format!("settings-page-{}", page.name()))
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(widgets::dialog_body(k, content)),
+        );
+    Dialog::new("settings", "Settings")
+        .width(WIDTH)
+        .height(HEIGHT)
+        .child(body)
+        .open(true)
+        .on_close(|host: &mut H| host.settings_mut().close())
+        .build(k, layer);
+    layer.extend(over_page);
+    if page == Page::Accounts {
+        accounts::overlay(host, k, layer);
+    }
+}

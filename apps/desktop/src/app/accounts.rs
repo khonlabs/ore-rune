@@ -1,0 +1,99 @@
+//! The accounts, as the person changes them in Settings: named, put in order, removed. Removing
+//! one takes with it what the window held of it: its composers, the list and the reader on its
+//! mail, its calendars, the changes to its mail kept to take back, its place in the sidebar's
+//! arrangement, its password, and the logos of those who wrote to it: logos aren't kept by
+//! account, so every one goes, and those still shown are asked for afresh. Where the person asked,
+//! Ore's access to the account ends at its provider too ([`super::keys`]). Its mail and calendars
+//! leave the file in one save, which scrubs the file of them ([`super::disk`]); a password that
+//! couldn't be forgotten stays listed, and is forgotten when Ore next opens.
+
+use ore_core::selection::Event;
+use ore_core::{Account, AccountEdit, AccountId, Scope, StoreError};
+use ore_feature_composer as composer;
+use ore_feature_message_list as message_list;
+use ore_feature_settings::Removal;
+use ore_ui::format;
+
+use super::App;
+use super::history::Change;
+use super::keys::unrevoked;
+
+impl App {
+    pub(crate) fn edit_account(&mut self, id: AccountId, edit: AccountEdit) {
+        if let Err(err) = self.store.edit_account(id, edit) {
+            return self.report(err);
+        }
+        // An alias taken away may be what a composer writes from.
+        composer::follow_accounts(self);
+    }
+
+    pub(crate) fn move_account(&mut self, id: AccountId, position: usize) {
+        if let Err(err) = self.store.move_account(id, position) {
+            self.report(err);
+        }
+    }
+
+    /// Removes account `id` and its mail from this computer, ending Ore's access to it at its
+    /// provider too where `removal` says. What the window showed of it goes: a mailbox of its shown
+    /// gives way to All Inboxes, and its messages chosen to the nearest row that stays. `now` is
+    /// the window's clock, for the notices of changes to its mail to close.
+    pub(crate) fn remove_account(&mut self, id: AccountId, removal: Removal, now: f64) {
+        // The row to fall back on is one that stays: of the rows going, only those chosen count.
+        let staying: Vec<_> = message_list::rows(self)
+            .iter()
+            .copied()
+            .filter(|&m| self.selection.contains(m) || self.store.message(m).is_some_and(|m| m.account != id))
+            .collect();
+        let fallback = self.selection.fallback(&staying);
+        composer::account_removed(self, id);
+        self.forget_closed_originals();
+        let Some(account) = self.store.account(id).cloned() else {
+            return self.report(StoreError::UnknownAccount(id));
+        };
+        if let Err(err) = self.store.remove_account(id) {
+            return self.report(err);
+        }
+        // Gone from the file with its mail, in the same save.
+        self.calendars.remove_account(id);
+        ore_feature_calendar::follow(self);
+        self.forget_secret(&account, removal);
+        self.avatars.forget(&mut self.disk, format::now());
+        ore_feature_accounts::refresh(self);
+        let store = &self.store;
+        let forgotten = self.history.forget(|change| match change {
+            Change::Mail(undo) => undo.messages().all(|message| store.message(message).is_none()),
+            Change::Send(queued) => store.queued(*queued).is_none(),
+            Change::Calendar(change) => change.account == id,
+        });
+        for change in forgotten {
+            self.notices.withdraw(change, now);
+        }
+        if self.arrangement.forget(id) {
+            self.keep_arrangement();
+        }
+        ore_feature_outbox::refresh(self);
+        match self.scope {
+            Scope::Mailbox(mailbox) if self.store.mailbox(mailbox).is_none() => self.open_scope(Scope::AllInboxes),
+            _ => self.choose(Event::Changed { fallback }),
+        }
+    }
+
+    /// Forgets what signs `account`, just removed, in; and ends Ore's access to it at its provider
+    /// first where `removal` says, or tells the person that it stays where this copy of Ore can't.
+    fn forget_secret(&mut self, account: &Account, removal: Removal) {
+        let (id, name) = (account.id, account.title());
+        match removal {
+            Removal::Here => self.keys.forget(id, name),
+            Removal::Revoking => match self.syncs.revoker(account) {
+                Some(revoker) => self.keys.forget_and_revoke(id, name, revoker),
+                None => {
+                    self.keys.forget(id, name);
+                    self.tell(unrevoked(name));
+                }
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

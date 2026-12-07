@@ -1,0 +1,242 @@
+use jiff::tz::TimeZone;
+
+use super::*;
+use crate::{AccountId, Mailbox, MailboxId, MailboxRole, NewMessage, Provider, SenderAlias};
+
+const ME: AccountId = AccountId(1);
+const INBOX: MailboxId = MailboxId(1);
+const SENT: MailboxId = MailboxId(2);
+const JUNK: MailboxId = MailboxId(3);
+
+/// One account, "me@home.example", that also sends as its own "me@alias.example" and from a
+/// shared "help@home.example" that isn't the person's.
+fn store() -> MailStore {
+    let mut account = Account::new(ME, Provider::Imap(crate::fixture::servers()), "me@home.example", "Me");
+    account.aliases = vec![
+        SenderAlias::new("me@alias.example"),
+        SenderAlias { is_own: false, ..SenderAlias::new("help@home.example") },
+    ];
+    let mailboxes = vec![
+        Mailbox::new(INBOX, ME, MailboxRole::Inbox, "INBOX"),
+        Mailbox::new(SENT, ME, MailboxRole::Sent, "Sent"),
+        Mailbox::new(JUNK, ME, MailboxRole::Junk, "Junk"),
+    ];
+    let mut store = MailStore::new();
+    store.add_account(account, mailboxes).unwrap();
+    store
+}
+
+fn ploy() -> Address {
+    Address::new("Ploy Srisuk", "ploy@example.com")
+}
+
+/// A message to the person from Ploy, Fri 4 Dec 2026 at 17:00 UTC.
+fn received() -> NewMessage {
+    NewMessage {
+        account: ME,
+        mailboxes: vec![INBOX],
+        from: ploy(),
+        to: vec![Address::new("Me", "me@home.example")],
+        subject: "Lunch on Friday".to_owned(),
+        received: Timestamp::from_second(1_796_403_600).unwrap(),
+        message_id: Some("m3@example.com".to_owned()),
+        in_reply_to: Some("m2@example.com".to_owned()),
+        references: vec!["m1@example.com".to_owned(), "m2@example.com".to_owned()],
+        ..NewMessage::default()
+    }
+}
+
+fn answered(store: &mut MailStore, new: NewMessage, text: &str, how: Answer) -> Prefill {
+    let id = store.ingest(new).unwrap();
+    answer(store, store.message(id).unwrap(), text, how, &TimeZone::UTC).unwrap()
+}
+
+fn emails(addresses: &[Address]) -> Vec<&str> {
+    addresses.iter().map(|a| a.email.as_str()).collect()
+}
+
+#[test]
+fn a_reply_goes_back_to_the_sender_quoting_them() {
+    let reply = answered(&mut store(), received(), "See you there.\n\nPloy", Answer::Reply);
+    assert_eq!(reply.to, [ploy()]);
+    assert!(reply.cc.is_empty());
+    assert_eq!(reply.subject, "Re: Lunch on Friday");
+    assert_eq!(reply.quoted, "On Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> See you there.\n>\n> Ploy");
+    assert_eq!(reply.account, Some(ME));
+    assert_eq!(reply.from.as_deref(), Some("me@home.example"));
+    assert_eq!(reply.in_reply_to.as_deref(), Some("m3@example.com"));
+    assert_eq!(reply.references, ["m1@example.com", "m2@example.com", "m3@example.com"]);
+    assert_eq!((reply.body.as_str(), reply.forwards), ("", None));
+}
+
+#[test]
+fn a_reply_goes_where_the_message_asks_replies_to_go() {
+    let list = Address::new("Lunch Club", "club@lists.example");
+    let new = NewMessage { reply_to: vec![list.clone(), Address::email("CLUB@lists.example")], ..received() };
+    assert_eq!(answered(&mut store(), new, "", Answer::Reply).to, [list]);
+}
+
+#[test]
+fn a_reply_goes_from_the_address_the_message_came_to() {
+    let new = NewMessage {
+        to: vec![Address::email("friends@example.com")],
+        cc: vec![Address::email("Me@Alias.example")],
+        ..received()
+    };
+    assert_eq!(answered(&mut store(), new, "", Answer::Reply).from.as_deref(), Some("me@alias.example"));
+    let elsewhere = NewMessage { to: vec![Address::email("friends@example.com")], ..received() };
+    let reply = answered(&mut store(), elsewhere, "", Answer::Reply);
+    assert_eq!(reply.from.as_deref(), Some("me@home.example"), "the account's own, when it came to none of them");
+}
+
+#[test]
+fn replying_to_all_copies_everyone_else_once_and_never_the_person() {
+    let new = NewMessage {
+        to: vec![
+            Address::new("Me", "me@home.example"),
+            Address::email("anan@example.com"),
+            Address::email("PLOY@example.com"),
+        ],
+        cc: vec![
+            Address::email("me@alias.example"),
+            Address::email("help@home.example"),
+            Address::email("Anan@example.com"),
+            Address::email(" "),
+            Address::email("nok@example.com"),
+        ],
+        ..received()
+    };
+    let reply = answered(&mut store(), new, "", Answer::ReplyAll);
+    assert_eq!(reply.to, [ploy()]);
+    assert_eq!(emails(&reply.cc), ["anan@example.com", "help@home.example", "nok@example.com"]);
+    assert_eq!(reply.from.as_deref(), Some("me@home.example"));
+}
+
+#[test]
+fn a_reply_to_the_persons_own_message_goes_to_whoever_it_went_to() {
+    let mine = NewMessage {
+        mailboxes: vec![SENT],
+        from: Address::new("Me", "me@alias.example"),
+        to: vec![Address::email("me@home.example"), ploy()],
+        cc: vec![Address::email("anan@example.com")],
+        ..received()
+    };
+    let reply = answered(&mut store(), mine.clone(), "", Answer::Reply);
+    assert_eq!(reply.to, [ploy()]);
+    assert_eq!(reply.from.as_deref(), Some("me@alias.example"), "from the address it went from");
+    let all = answered(&mut store(), mine, "", Answer::ReplyAll);
+    assert_eq!(emails(&all.cc), ["anan@example.com"]);
+
+    let note = NewMessage {
+        from: Address::email("me@home.example"),
+        to: vec![Address::email("me@home.example")],
+        ..received()
+    };
+    assert_eq!(emails(&answered(&mut store(), note, "", Answer::Reply).to), ["me@home.example"], "a note to themself");
+}
+
+#[test]
+fn a_message_asking_for_replies_elsewhere_is_not_the_persons_own() {
+    let shared = NewMessage {
+        from: Address::email("me@home.example"),
+        reply_to: vec![Address::email("team@example.com")],
+        ..received()
+    };
+    assert_eq!(emails(&answered(&mut store(), shared, "", Answer::Reply).to), ["team@example.com"]);
+}
+
+#[test]
+fn a_reply_to_junk_continues_no_conversation_it_claims() {
+    let junk = NewMessage { mailboxes: vec![JUNK], ..received() };
+    assert_eq!(answered(&mut store(), junk, "", Answer::Reply).references, ["m3@example.com"]);
+}
+
+#[test]
+fn references_fall_back_to_in_reply_to_and_hold_each_id_once() {
+    let mut store = store();
+    let id = store.ingest(NewMessage { references: Vec::new(), ..received() }).unwrap();
+    let message = store.message(id).unwrap().clone();
+    assert_eq!(references(&message, false), ["m2@example.com", "m3@example.com"]);
+    let looped = Message { references: vec!["m1".into(), "m3@example.com".into(), "m1".into()], ..message.clone() };
+    assert_eq!(references(&looped, false), ["m1", "m3@example.com"]);
+    let unnamed = Message { message_id: None, ..message };
+    assert_eq!(references(&unnamed, false), ["m2@example.com"]);
+}
+
+#[test]
+fn subjects_say_once_that_they_answer() {
+    assert_eq!(reply_subject("Lunch"), "Re: Lunch");
+    assert_eq!(reply_subject("  RE: Lunch "), "RE: Lunch");
+    assert_eq!(reply_subject("re:Lunch"), "re:Lunch");
+    assert_eq!(reply_subject("Fwd: Lunch"), "Re: Fwd: Lunch");
+    assert_eq!(reply_subject(""), "Re:");
+    assert_eq!(reply_subject("Ré: ข่าว"), "Re: Ré: ข่าว", "a prefix only in ASCII is known");
+    assert_eq!(forward_subject("Lunch"), "Fwd: Lunch");
+    assert_eq!(forward_subject("FW: Lunch"), "FW: Lunch");
+    assert_eq!(forward_subject("fwd: Lunch"), "fwd: Lunch");
+    assert_eq!(forward_subject("Re: Lunch"), "Fwd: Re: Lunch");
+    assert_eq!(forward_subject(" "), "Fwd:");
+}
+
+#[test]
+fn quotes_nest_and_leave_no_line_ending_in_a_space() {
+    let text = "\r\n\r\nThanks!  \r\n\r\n> Are we on?\r\n>> Friday?\r\nPloy\r\n\r\n\r\n";
+    assert_eq!(quote(text, "On…"), "On…\n> Thanks!\n>\n>> Are we on?\n>>> Friday?\n> Ploy");
+    assert_eq!(quote(" \n\n ", "On…"), "On…", "nothing to quote");
+}
+
+#[test]
+fn an_attribution_names_the_sender_by_name_else_address() {
+    let unnamed = NewMessage { from: Address::email("ploy@example.com"), ..received() };
+    let reply = answered(&mut store(), unnamed, "Hi", Answer::Reply);
+    assert!(reply.quoted.starts_with("On Fri 4 Dec 2026 at 17:00, ploy@example.com wrote:\n"), "{}", reply.quoted);
+    let nobody = NewMessage { from: Address::default(), ..received() };
+    let reply = answered(&mut store(), nobody, "Hi", Answer::Reply);
+    assert!(reply.quoted.contains(", (No Sender) wrote:"), "{}", reply.quoted);
+    assert!(reply.to.is_empty(), "no one to reply to");
+}
+
+#[test]
+fn a_forward_carries_the_message_under_who_it_was_from_and_to() {
+    let new = NewMessage {
+        to: vec![Address::new("Me", "me@alias.example"), Address::new("Doe, Jane", "jane@example.com")],
+        cc: vec![Address::email("anan@example.com")],
+        subject: String::new(),
+        ..received()
+    };
+    let mut store = store();
+    let id = store.ingest(new).unwrap();
+    let forward = answer(&store, store.message(id).unwrap(), "Friday works.\r\n\r\n", Answer::Forward, &TimeZone::UTC);
+    let forward = forward.unwrap();
+    assert_eq!(
+        forward.quoted,
+        "---------- Forwarded message ----------\n\
+         From: Ploy Srisuk <ploy@example.com>\n\
+         Date: Fri 4 Dec 2026 at 17:00\n\
+         Subject: (No subject)\n\
+         To: Me <me@alias.example>, \"Doe, Jane\" <jane@example.com>\n\
+         Cc: anan@example.com\n\
+         \n\
+         Friday works."
+    );
+    assert_eq!(forward.subject, "Fwd:");
+    assert!(forward.to.is_empty() && forward.cc.is_empty());
+    assert_eq!(forward.from.as_deref(), Some("me@home.example"), "from the account's own address");
+    assert_eq!(forward.forwards, Some(id), "its files go along");
+    assert_eq!((forward.in_reply_to, forward.references), (None, Vec::new()), "a forward starts a conversation");
+}
+
+#[test]
+fn a_forward_without_text_or_copies_is_its_header_block() {
+    let forward = answered(&mut store(), received(), "  \n", Answer::Forward);
+    assert!(forward.quoted.ends_with("\nTo: Me <me@home.example>"), "{}", forward.quoted);
+}
+
+#[test]
+fn dates_read_in_the_persons_zone() {
+    let mut store = store();
+    let id = store.ingest(received()).unwrap();
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    let reply = answer(&store, store.message(id).unwrap(), "", Answer::Reply, &bangkok).unwrap();
+    assert_eq!(reply.quoted, "On Sat 5 Dec 2026 at 00:00, Ploy Srisuk wrote:");
+}

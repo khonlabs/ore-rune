@@ -1,0 +1,549 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use ore_core::document::{Block, Image as Placed, ImageSource, LinkSpan, List, ListKind, RemoteContent, Text};
+use ore_core::{MailStore, Scope, Selection, fixture};
+use ore_ui::{Contrast, Theme, prose};
+use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
+
+use super::*;
+
+pub(crate) struct Host {
+    pub(crate) theme: Theme,
+    pub(crate) store: MailStore,
+    pub(crate) scope: Scope,
+    pub(crate) selection: Selection,
+    pub(crate) remote_content: RemoteContent,
+    pub(crate) single_keys: bool,
+    pub(crate) text_scale: TextScale,
+    pub(crate) reader: Reader,
+    /// Each body that came, read or found unreadable; the rest are on their way.
+    pub(crate) bodies: HashMap<MessageId, Option<Document>>,
+    pictures: HashMap<(MessageId, SourceId), Image>,
+    /// Every picture that will come has: the rest can't be shown.
+    settled: bool,
+    opened: Vec<Href>,
+    /// The files opened, each as `(message, part)`.
+    pub(crate) opened_files: Vec<(MessageId, String)>,
+    /// The files the person asked to save.
+    pub(crate) saved_files: Vec<(MessageId, String)>,
+    /// The files being saved.
+    pub(crate) saving: HashSet<(MessageId, String)>,
+    /// The composers asked for, each answering a message.
+    pub(crate) answers: Vec<(MessageId, Answer)>,
+    /// The drafts asked to be gone on with.
+    pub(crate) edited: Vec<MessageId>,
+    /// The bodies their servers couldn't give, each with why.
+    pub(crate) failed: HashMap<MessageId, String>,
+    /// The bodies the person asked for again.
+    pub(crate) asked_again: Vec<MessageId>,
+    /// The logos the host has, by the address of who writes from their company.
+    pub(crate) logos: HashMap<String, Image>,
+    /// The invitations messages carry, read, with where each stands on the person's calendars.
+    pub(crate) invitations: HashMap<MessageId, (Invitation, Standing)>,
+    /// The person's zone.
+    pub(crate) zone: TimeZone,
+    /// The invitations answered, each as the event answered and the answer.
+    pub(crate) answered: Vec<(EventId, Response)>,
+}
+
+impl ReaderHost for Host {
+    fn store(&self) -> &MailStore {
+        &self.store
+    }
+
+    fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    fn selection(&self) -> &Selection {
+        &self.selection
+    }
+
+    fn remote_content(&self) -> RemoteContent {
+        self.remote_content
+    }
+
+    fn single_keys(&self) -> bool {
+        self.single_keys
+    }
+
+    fn text_scale(&self) -> TextScale {
+        self.text_scale
+    }
+
+    fn apply(&mut self, intent: MailIntent, _: &mut Tx) {
+        self.store.apply(&intent, fixture::DAY0).unwrap();
+    }
+
+    fn reader(&self) -> &Reader {
+        &self.reader
+    }
+
+    fn reader_mut(&mut self) -> &mut Reader {
+        &mut self.reader
+    }
+
+    fn reading(&self, message: MessageId) -> Reading<'_> {
+        if let Some(why) = self.failed.get(&message) {
+            return Reading::Failed(why);
+        }
+        match self.bodies.get(&message) {
+            Some(Some(document)) => Reading::Read(document),
+            Some(None) => Reading::Unavailable,
+            None => Reading::Pending,
+        }
+    }
+
+    fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_> {
+        match self.pictures.get(&(message, source)) {
+            Some(image) => Picture::Loaded(image),
+            None if self.settled => Picture::Unavailable,
+            None => Picture::Pending,
+        }
+    }
+
+    fn open_link(&mut self, href: &Href, _: &mut Tx) {
+        self.opened.push(href.clone());
+    }
+
+    fn open_file(&mut self, message: MessageId, part: &str, _: &mut Tx) {
+        self.opened_files.push((message, part.to_owned()));
+    }
+
+    fn save_file(&mut self, message: MessageId, part: &str, _: &mut Tx) {
+        self.saved_files.push((message, part.to_owned()));
+    }
+
+    fn is_saving(&self, message: MessageId, part: &str) -> bool {
+        self.saving.contains(&(message, part.to_owned()))
+    }
+
+    fn compose_answer(&mut self, message: MessageId, answer: Answer) {
+        self.answers.push((message, answer));
+    }
+
+    fn edit_draft(&mut self, message: MessageId) {
+        self.edited.push(message);
+    }
+
+    fn download_again(&mut self, message: MessageId) {
+        self.failed.remove(&message);
+        self.asked_again.push(message);
+    }
+
+    fn logo(&self, email: &str) -> Option<&Image> {
+        self.logos.get(email)
+    }
+
+    fn invitation(&self, message: MessageId) -> Option<Invited<'_>> {
+        let (invitation, standing) = self.invitations.get(&message)?;
+        Some(Invited { invitation, standing, zone: &self.zone })
+    }
+
+    fn answer_invitation(&mut self, target: EventId, response: Response) {
+        self.answered.push((target, response));
+    }
+}
+
+/// The reader under its toolbar, and what it lays over them.
+fn view_with_overlays(host: &Host, _: &mut Cx<Host>) -> El {
+    let scheme = host.theme.scheme(false, Contrast::Standard);
+    let mut layer = Vec::new();
+    overlays(host, scheme, &mut layer);
+    rune_kit::root(rune::col().w_full().h_full().child(actions(host, scheme)).child(view(host, scheme)), layer)
+}
+
+fn href(raw: &str) -> Href {
+    Href::parse(raw).unwrap()
+}
+
+/// A paragraph of `content` in which `linked` links to `to`.
+fn linked(content: &str, linked: &str, to: &str) -> Block {
+    let start = content.find(linked).unwrap();
+    let link = LinkSpan { range: start..start + linked.len(), href: href(to) };
+    Block::Paragraph(Text::new(content.to_owned(), Vec::new(), vec![link]))
+}
+
+fn picture(source: u32, alt: &str, size: Option<(u32, u32)>) -> Placed {
+    Placed {
+        source: SourceId(source),
+        alt: alt.to_owned(),
+        width: size.map(|(w, _)| w),
+        height: size.map(|(_, h)| h),
+        link: None,
+    }
+}
+
+/// The newest inbox message open in the reader, its body `document`.
+fn runtime(document: Document) -> (Runtime<Host>, MessageId) {
+    let store = fixture::demo();
+    let open = store.messages_in(Scope::AllInboxes)[0];
+    (reading(store, Scope::AllInboxes, open, document), open)
+}
+
+/// `open` open in the reader beside `scope`, its body `document`.
+pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document: Document) -> Runtime<Host> {
+    let host = Host {
+        theme: Theme::ore(),
+        store,
+        scope,
+        selection: Selection::One(open),
+        remote_content: RemoteContent::Ask,
+        single_keys: true,
+        text_scale: TextScale::ACTUAL,
+        reader: Reader::default(),
+        bodies: HashMap::from([(open, Some(document))]),
+        pictures: HashMap::new(),
+        settled: false,
+        opened: Vec::new(),
+        opened_files: Vec::new(),
+        saved_files: Vec::new(),
+        saving: HashSet::new(),
+        answers: Vec::new(),
+        edited: Vec::new(),
+        failed: HashMap::new(),
+        asked_again: Vec::new(),
+        logos: HashMap::new(),
+        invitations: HashMap::new(),
+        zone: TimeZone::get("Asia/Bangkok").unwrap(),
+        answered: Vec::new(),
+    };
+    let mut rt = Runtime::new(host, view_with_overlays, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
+    rt.frame(0.0);
+    rt
+}
+
+pub(crate) fn texts(rt: &Runtime<Host>) -> Vec<String> {
+    rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
+}
+
+/// A logo, decoded.
+pub(crate) fn logo() -> Image {
+    let svg =
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="32"/></svg>"#;
+    let logo = ImageCache::new(Arc::new(|| {})).load(&svg[..]);
+    logo.wait().expect("the logo decodes");
+    logo
+}
+
+/// What the element keyed `key` is drawn on.
+pub(crate) fn fill(rt: &Runtime<Host>, key: &str) -> rune::Color {
+    rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key)).expect("it is shown").fill
+}
+
+pub(crate) fn settle(rt: &mut Runtime<Host>) {
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0);
+}
+
+/// Presses `key` with `mods` as the window hands it to the reader, with no single key: a chord,
+/// ⌫. True when the reader did something with it.
+pub(crate) fn press(rt: &mut Runtime<Host>, key: Key, mods: Mods) -> bool {
+    hand_over(rt, &KeyEvent { key, mods }, None)
+}
+
+/// Types `key` on its own as the window hands it to the reader while single keys act. True when
+/// the reader did something with it.
+pub(crate) fn type_key(rt: &mut Runtime<Host>, key: char) -> bool {
+    let mods = Mods { shift: key.is_uppercase(), ..Mods::default() };
+    hand_over(rt, &KeyEvent { key: Key::Text(key.to_string()), mods }, Some(key))
+}
+
+fn hand_over(rt: &mut Runtime<Host>, event: &KeyEvent, single: Option<char>) -> bool {
+    let mut done = false;
+    rt.update(|host, tx| done = on_key(host, Press { event, single }, tx));
+    settle(rt);
+    done
+}
+
+/// ⌘ on a Mac, Ctrl elsewhere.
+pub(crate) fn command() -> Mods {
+    Mods { cmd: true, ..Mods::default() }
+}
+
+#[test]
+fn the_reader_shows_the_conversation_messages_it_has_opened_up() {
+    let (rt, open) = runtime(Document::default());
+    let shown = shown(&rt.state);
+    assert!(shown.contains(&open));
+    let conversation = rt.state.store.conversation(open);
+    assert!(shown.iter().all(|id| conversation.contains(id)));
+}
+
+#[test]
+fn a_body_shows_its_document_its_preview_without_one_and_nothing_while_it_comes() {
+    let (mut rt, open) = runtime(Document::new(vec![Block::Paragraph(Text::plain("Lunch at noon?"))], Vec::new()));
+    let (body, preview) = (format!("reader-body-{}", open.0), format!("reader-preview-{}", open.0));
+    assert!(rt.find(&body).is_some());
+    assert!(rt.find(&preview).is_none());
+    assert!(texts(&rt).iter().any(|text| text == "Lunch at noon?"));
+
+    rt.update(|host, _| {
+        host.bodies.insert(open, None);
+    });
+    settle(&mut rt);
+    assert!(rt.find(&body).is_none());
+    assert!(rt.find(&preview).is_some(), "no body to read: its first lines stand in");
+
+    rt.update(|host, _| host.bodies.clear());
+    settle(&mut rt);
+    assert!(rt.find(&body).is_none());
+    assert!(rt.find(&preview).is_none(), "on its way: nothing yet, so the page doesn't jump");
+}
+
+/// How visible the element keyed `key` is, when it is in the window.
+fn opacity(rt: &Runtime<Host>, key: &str) -> Option<f32> {
+    let element = rt.elements().into_iter().find(|element| !element.exiting && element.key.as_deref() == Some(key))?;
+    Some(element.opacity * element.layer_opacity)
+}
+
+#[test]
+fn a_body_coming_slowly_shows_a_loader_once_it_takes_long_enough_to_notice() {
+    let (mut rt, open) = runtime(Document::new(Vec::new(), Vec::new()));
+    let loading = format!("reader-loading-{}", open.0);
+    assert_eq!(opacity(&rt, &loading), None, "read");
+
+    rt.update(|host, _| host.bodies.clear());
+    rt.frame(0.25);
+    assert_eq!(opacity(&rt, &loading), Some(0.0), "the disk mostly gives it sooner");
+    rt.frame(0.5);
+    assert!(opacity(&rt, &loading).is_some_and(|shown| shown > 0.0), "a download takes this long");
+
+    rt.update(|host, _| {
+        host.bodies.insert(open, Some(Document::new(Vec::new(), Vec::new())));
+    });
+    settle(&mut rt);
+    assert_eq!(opacity(&rt, &loading), None, "come");
+}
+
+#[test]
+fn a_body_its_server_couldnt_give_says_why_over_its_preview_and_tries_again() {
+    let (mut rt, open) = runtime(Document::new(Vec::new(), Vec::new()));
+    let (failed, again) = (format!("reader-download-failed-{}", open.0), format!("reader-download-again-{}", open.0));
+    rt.update(|host, _| {
+        host.bodies.clear();
+        host.failed.insert(open, "No connection.".to_owned());
+    });
+    settle(&mut rt);
+    assert!(rt.find(&failed).is_some());
+    assert!(texts(&rt).iter().any(|text| text == "Couldn’t download this message. No connection."));
+    assert!(rt.find(&format!("reader-preview-{}", open.0)).is_some(), "its first lines stand in");
+
+    rt.click(&again);
+    settle(&mut rt);
+    assert_eq!(rt.state.asked_again, vec![open]);
+    assert!(rt.find(&failed).is_none(), "on its way again");
+}
+
+#[test]
+fn a_body_and_the_preview_standing_in_for_it_are_as_large_as_the_person_reads() {
+    let paragraph = Block::Paragraph(Text::plain("Lunch at noon?"));
+    let list = Block::List(List { kind: ListKind::Numbers { start: 9 }, items: vec![vec![paragraph.clone()]; 2] });
+    let (mut rt, open) = runtime(Document::new(vec![paragraph, list], Vec::new()));
+    let height = |rt: &Runtime<Host>, key: &str| {
+        let element = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key) && !element.exiting);
+        element.unwrap_or_else(|| panic!("{key} shows")).rect[3]
+    };
+    let (body, preview) = (format!("reader-body-{}", open.0), format!("reader-preview-{}", open.0));
+
+    let written = height(&rt, &body);
+    rt.update(|host, _| host.text_scale = TextScale::nearest(200));
+    settle(&mut rt);
+    // The paragraph, then the list's two items: its lines are twice as tall, the room between
+    // them (a block's, then an item's) as it was.
+    let room = prose::BLOCK_GAP + prose::ITEM_GAP;
+    assert_eq!(height(&rt, &body), written * 2.0 - room);
+
+    rt.update(|host, _| {
+        host.bodies.insert(open, None);
+    });
+    settle(&mut rt);
+    let doubled = height(&rt, &preview);
+    rt.update(|host, _| host.text_scale = TextScale::ACTUAL);
+    settle(&mut rt);
+    assert!(height(&rt, &preview) < doubled);
+}
+
+#[test]
+fn an_ordinary_link_opens_at_once() {
+    let (mut rt, _) =
+        runtime(Document::new(vec![linked("See the agenda.", "the agenda", "https://x.example/a")], vec![]));
+    rt.click("https://x.example/a");
+    settle(&mut rt);
+    assert_eq!(rt.state.opened, [href("https://x.example/a")]);
+    assert!(rt.state.reader.link_check().is_none());
+}
+
+#[test]
+fn a_phone_link_calls_at_once() {
+    let (mut rt, _) = runtime(Document::new(vec![linked("Call the desk.", "the desk", "tel:+66-2-123-4567")], vec![]));
+    rt.click("tel:+66-2-123-4567");
+    settle(&mut rt);
+    assert_eq!(rt.state.opened, [href("tel:+66-2-123-4567")]);
+    assert!(rt.state.reader.link_check().is_none());
+}
+
+#[test]
+fn a_link_that_reads_as_another_site_asks_first() {
+    let document =
+        Document::new(vec![linked("Sign in at paypal.com today.", "paypal.com", "https://evil.example/login")], vec![]);
+    let (mut rt, _) = runtime(document);
+    rt.click("https://evil.example/login");
+    settle(&mut rt);
+    assert!(rt.state.opened.is_empty(), "nothing opens before the person says so");
+    assert!(rt.find("reader-link-check-dialog").is_some());
+    assert!(texts(&rt).iter().any(|text| text == "The link reads “paypal.com” but goes to another site."));
+    assert!(texts(&rt).iter().any(|text| text == "https://evil.example/login"), "and where it does go");
+
+    rt.click("reader-link-cancel");
+    settle(&mut rt);
+    assert!(rt.state.opened.is_empty());
+    assert!(rt.state.reader.link_check().is_none());
+
+    rt.click("https://evil.example/login");
+    settle(&mut rt);
+    rt.click("reader-link-open");
+    settle(&mut rt);
+    assert_eq!(rt.state.opened, [href("https://evil.example/login")]);
+    assert!(rt.state.reader.link_check().is_none());
+}
+
+#[test]
+fn staying_is_the_default_answer_to_a_misleading_link() {
+    let document =
+        Document::new(vec![linked("Sign in at paypal.com today.", "paypal.com", "https://evil.example/login")], vec![]);
+    let (mut rt, _) = runtime(document);
+    rt.click("https://evil.example/login");
+    settle(&mut rt);
+    assert_eq!(rt.presented_focus_key(), Some("reader-link-cancel"));
+
+    // What the dialog says starts where its title does.
+    let left = |rt: &Runtime<Host>, wanted: &str| {
+        rt.elements().into_iter().find(|e| e.text.as_deref() == Some(wanted)).map(|e| e.rect[0])
+    };
+    let address = rt.presented("reader-link-address").map(|(rect, _)| rect[0]);
+    assert_eq!(address, left(&rt, "Open this link?"));
+
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.state.opened.is_empty(), "Return stays");
+    assert!(rt.state.reader.link_check().is_none());
+}
+
+#[test]
+fn pictures_from_the_web_wait_for_the_person() {
+    let document = Document::new(
+        vec![Block::Images(vec![picture(0, "Our logo", Some((120, 40))), picture(1, "", Some((600, 300)))])],
+        vec![
+            ImageSource::Remote(href("https://x.example/logo.png")),
+            ImageSource::Remote(href("https://x.example/hero.png")),
+        ],
+    );
+    let (mut rt, open) = runtime(document);
+    let banner = format!("reader-remote-images-{}", open.0);
+    assert!(rt.find(&banner).is_some());
+    assert!(texts(&rt).iter().any(|text| text == "Our logo"), "a withheld picture shows its words");
+    assert!(rt.find(&format!("reader-picture-{}-1", open.0)).is_none(), "one with no words shows nothing");
+
+    rt.click(&format!("reader-load-images-{}", open.0));
+    settle(&mut rt);
+    assert!(loads_remote_images(&rt.state, open));
+    assert!(rt.find(&banner).is_none());
+    // On their way, pictures of a known size keep their room.
+    assert!(rt.find(&format!("reader-picture-{}-1", open.0)).is_some());
+}
+
+#[test]
+fn pictures_from_the_web_load_unasked_when_chosen_but_never_in_junk() {
+    let document = || {
+        Document::new(
+            vec![Block::Images(vec![picture(0, "Our logo", Some((120, 40)))])],
+            vec![ImageSource::Remote(href("https://x.example/logo.png"))],
+        )
+    };
+    let store = fixture::demo();
+    let inbox = store.messages_in(Scope::AllInboxes)[0];
+    let spam_box = Scope::Mailbox(fixture::WORK_SPAM);
+    let spam = store.messages_in(spam_box)[0];
+    for (open, scope, loads) in [(inbox, Scope::AllInboxes, true), (spam, spam_box, false)] {
+        let mut rt = reading(fixture::demo(), scope, open, document());
+        rt.update(|host, _| host.remote_content = RemoteContent::Load);
+        settle(&mut rt);
+        assert_eq!(loads_remote_images(&rt.state, open), loads);
+        assert_eq!(rt.find(&format!("reader-remote-images-{}", open.0)).is_none(), loads);
+    }
+}
+
+#[test]
+fn a_picture_shows_once_it_has_loaded_at_the_width_its_page_gave_it() {
+    let document = Document::new(
+        vec![Block::Images(vec![picture(0, "Chart", Some((200, 100)))])],
+        vec![ImageSource::Attached("chart@x".into())],
+    );
+    let (mut rt, open) = runtime(document);
+    assert!(rt.find(&format!("reader-remote-images-{}", open.0)).is_none(), "nothing to load from the web");
+
+    let cache = ImageCache::new(Arc::new(|| {}));
+    let image = cache.rgba(4, 2, vec![255; 4 * 2 * 4]);
+    assert_eq!(image.wait(), Ok([4, 2]));
+    let key = format!("reader-picture-{}-0", open.0);
+    let role = |rt: &Runtime<Host>| {
+        let picture = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key.as_str()));
+        picture.map(|picture| picture.role)
+    };
+    assert_ne!(role(&rt), Some("img"), "on its way, its room is kept");
+    rt.update(|host, _| {
+        host.pictures.insert((open, SourceId(0)), image);
+    });
+    settle(&mut rt);
+    assert_eq!(role(&rt), Some("img"));
+    let (rect, _) = rt.presented(&key).unwrap();
+    assert_eq!((rect[2], rect[3]), (200.0, 100.0));
+}
+
+#[test]
+fn a_picture_that_is_a_link_goes_where_it_does() {
+    let mut placed = picture(0, "Open the report", None);
+    placed.link = Some(href("https://x.example/report"));
+    let document = Document::new(vec![Block::Images(vec![placed])], vec![ImageSource::Attached("missing@x".into())]);
+    let (mut rt, open) = runtime(document);
+    rt.update(|host, _| host.settled = true);
+    settle(&mut rt);
+    rt.click(&format!("reader-picture-{}-0", open.0));
+    settle(&mut rt);
+    assert_eq!(rt.state.opened, [href("https://x.example/report")]);
+}
+
+#[test]
+fn a_picture_shown_twice_is_two_pictures() {
+    let spacer = picture(0, "Spacer", Some((8, 8)));
+    let document =
+        Document::new(vec![Block::Images(vec![spacer.clone(), spacer])], vec![ImageSource::Attached("dot@x".into())]);
+    let (mut rt, open) = runtime(document);
+    rt.update(|host, _| host.settled = true);
+    settle(&mut rt);
+    let keys: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|element| element.key)
+        .filter(|key| key.starts_with("reader-picture-"))
+        .collect();
+    assert_eq!(keys, [format!("reader-picture-{}-0", open.0), format!("reader-picture-{}-1", open.0)]);
+}
+
+#[test]
+fn a_message_comes_in_from_the_side_the_list_holds_it_on_beside_the_one_shown_before() {
+    let rows = [MessageId(4), MessageId(7), MessageId(2)];
+    assert_eq!(Arrival::between(Some(MessageId(4)), MessageId(2), &rows), Arrival::FromBelow);
+    assert_eq!(Arrival::between(Some(MessageId(2)), MessageId(7), &rows), Arrival::FromAbove);
+}
+
+#[test]
+fn a_message_shows_in_place_with_nothing_beside_it_in_the_list() {
+    let rows = [MessageId(4), MessageId(7)];
+    assert_eq!(Arrival::between(None, MessageId(7), &rows), Arrival::InPlace, "nothing shown before");
+    assert_eq!(Arrival::between(Some(MessageId(9)), MessageId(7), &rows), Arrival::InPlace, "that one filed away");
+    assert_eq!(Arrival::between(Some(MessageId(4)), MessageId(9), &rows), Arrival::InPlace, "this one not listed");
+    assert_eq!(Arrival::between(Some(MessageId(7)), MessageId(7), &rows), Arrival::InPlace, "the same one");
+}

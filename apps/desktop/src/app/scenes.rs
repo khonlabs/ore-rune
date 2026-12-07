@@ -1,0 +1,739 @@
+//! The named states `--snap --scene` renders the window in, each built on the demo.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ore_calendar::EventId;
+use ore_core::adding::{Field, Kind, NotSignedIn, Offer, Service};
+use ore_core::outbox::Failure;
+use ore_core::request::HOLD;
+use ore_core::selection::Event;
+use ore_core::{
+    Account, AccountId, Action, Answer, Directory, Draft, MailIntent, MailStore, MailboxId, MailboxRole, MessageId,
+    Organization, OutboxId, Phase, Prefill, Protocol, Provider, SaveOutcome, Scope, SenderAlias, ServerError, fixture,
+};
+use ore_feature_accounts as accounts;
+use ore_feature_calendar::Kind as CalendarView;
+use ore_feature_message_list as message_list;
+use ore_feature_outbox::{Outbox, Question};
+use ore_feature_reader as reader;
+use ore_feature_settings::{self as settings, Page};
+use ore_feature_sidebar::Arrangement;
+use ore_sync::Syncing;
+use ore_sync::calendar::{self as calendar_sync};
+use ore_ui::format;
+use ore_ui::prose::TextScale;
+use rune::PointerPress;
+use rune_notify::Permission;
+
+use super::accent::AlwaysChosen;
+use super::notify::MemoryNotifier;
+use super::sync::{Providers, Syncs, demo};
+use super::{App, DemoLinks, Half, MAIL_FILE, Mail, Unopened, stamp};
+
+/// A named state for headless snapshots: its name, and how it changes the launch state.
+pub(crate) type Scene = (&'static str, fn(&mut App));
+
+/// `--snap out.png --scene reading` renders the window in that state.
+pub(crate) const SCENES: &[Scene] = &[
+    ("reading", scene_open_first),
+    // …in the accent the person chose in System Settings, in place of vermilion.
+    ("reading-accent", |s: &mut App| {
+        s.follow_accent(Arc::new(AlwaysChosen));
+        scene_open_first(s);
+    }),
+    ("empty", |s: &mut App| s.open_scope(Scope::Mailbox(fixture::WORK_TRASH))),
+    // The mail file couldn't be opened.
+    ("failed", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        s.mail = Mail::Unopened(scene_unopened());
+    }),
+    // …and the person asked to start over.
+    ("start-over", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        s.mail = Mail::ConfirmingStartOver(scene_unopened());
+    }),
+    // The sidebar as the person arranged it: Flagged first, the work account closed.
+    ("arranged", |s: &mut App| {
+        let order = ["flagged", "all-inboxes"].map(str::to_owned);
+        s.arrangement = Arrangement::restore(&order, [fixture::WORK]);
+        s.open_scope(Scope::Flagged);
+    }),
+    // Reading with the sidebar hidden: its toggle where it was, the toolbar's controls past it.
+    ("sidebar-hidden", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.sidebar.toggle();
+    }),
+    // Settings, open on General.
+    ("settings", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.settings.open();
+    }),
+    // General on a Mac, where Mail opens email links until Ore is made the default.
+    ("settings-mail-app", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.offer_mail_app(Arc::new(DemoLinks::default()));
+        s.settings.open();
+    }),
+    // General where the person turned Ore's notifications off in the system's settings.
+    ("settings-notifications-off", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.notify_through(Arc::new(MemoryNotifier::allowing(Permission::Denied)));
+        s.settings.open();
+    }),
+    // Settings on Calendar: how weeks and days are laid out, a second zone, declined events.
+    ("settings-calendar", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.settings.open();
+        s.settings.show(Page::Calendar);
+    }),
+    // Settings on Shortcuts: every key, single keys on.
+    ("settings-shortcuts", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.settings.open();
+        s.settings.show(Page::Shortcuts);
+    }),
+    // Settings on Accounts: each account, to open and to put in order.
+    ("settings-accounts", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.settings.open();
+        s.settings.show(Page::Accounts);
+    }),
+    // The work account in Settings: its names, the addresses Gmail lets it send as and its
+    // signature.
+    ("settings-account", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        let listed = vec![SenderAlias::new("nok@chaiyo.example"), SenderAlias::new("team@ore.example")];
+        s.store.list_senders(fixture::WORK, listed).ok();
+        scene_account(s);
+    }),
+    // The personal account in Settings, whose password Ore keeps and can be given a new one.
+    ("settings-icloud-account", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        s.settings.open();
+        if let Some(personal) = s.store.account(fixture::PERSONAL) {
+            s.settings.open_account(personal);
+        }
+    }),
+    // The question before the work account is removed, with what it would lose that is here alone.
+    ("remove-account", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        scene_outbox(s);
+        if let Some(draft) = scene_draft(s, "Offsite agenda", "team@ore.example")
+            && let Err(err) = s.store.save_draft(draft, None, stamp(format::now()))
+        {
+            s.report(err);
+        }
+        scene_account(s);
+        settings::ask_to_remove_account(s);
+    }),
+    // The question before a personal Outlook account is removed, offering the page where the person
+    // ends Ore's access to it, which Ore can't end itself.
+    ("remove-outlook-account", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        let outlook = Account::new(AccountId(7), Provider::Microsoft(Directory::Personal), "nok@outlook.com", "Nok")
+            .with_organization(Organization::Folders);
+        if let Err(err) = s.store.add_account(outlook.clone(), Vec::new()) {
+            return s.report(err);
+        }
+        s.settings.open();
+        s.settings.open_account(&outlook);
+        settings::ask_to_remove_account(s);
+    }),
+    // A search, its words found in bodies too, each row showing where.
+    ("search", |s: &mut App| message_list::search_for(s, "providers")),
+    // Spam with a link that misleads and a picture on the web, both held back.
+    ("junk", |s: &mut App| scene_reading(s, fixture::WORK_SPAM)),
+    // A conversation opened up in full, its open message flagged.
+    ("conversation", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        let Some(open) = s.selection.open() else { return };
+        if let Err(err) = s.store.apply(&MailIntent::one(Action::Flag(true), open), format::now()) {
+            s.report(err);
+        }
+        reader::expand_all(s, true);
+    }),
+    // What the open message says set larger, as ⌘+ sets it, the list beside it as it was.
+    ("bigger-text", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.scale_text(TextScale::nearest(150));
+    }),
+    // Three messages chosen together, the reader showing them as a stack.
+    ("several", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        s.choose(Event::ExtendBy(2));
+    }),
+    // The context menu of a row other than the open one, which it outlines, opened over it.
+    ("menu", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        if let Some(second) = message_list::rows(s).get(1).copied() {
+            reader::open_menu(s, second, PointerPress { x: 600.0, y: 170.0 });
+        }
+    }),
+    // The mailboxes a message can be moved to, a folder within a folder among them.
+    ("move-to", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        reader::ask(s, reader::Command::MoveTo);
+    }),
+    // What went wrong, and what a change did with the way to take it back.
+    ("notices", |s: &mut App| {
+        s.tell("Couldn’t save your changes: disk full. Ore tries again with the next one.".to_owned());
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        if let Some(open) = s.selection.open() {
+            s.perform(MailIntent::one(Action::Archive, open));
+        }
+    }),
+    // The question before a file that isn't what its sender says opens: the spam's page sent as
+    // a PDF.
+    ("open-file", |s: &mut App| {
+        scene_reading(s, fixture::WORK_SPAM);
+        let Some(open) = s.selection.open() else { return };
+        let files: Vec<String> =
+            s.store.message(open).map(|m| m.files().map(|f| f.part.clone()).collect()).unwrap_or_default();
+        if let Some(part) = files.first() {
+            reader::ask_before_opening(s, open, part);
+        }
+    }),
+    // The open message deleted from the store while it was open, as from another device.
+    ("message-gone", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        let Some(open) = s.selection.open() else { return };
+        if let Err(err) = s.store.apply(&MailIntent::one(Action::DeleteForever, open), format::now()) {
+            s.report(err);
+        }
+    }),
+    // The question before a message in Trash is deleted for good.
+    ("delete-forever", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_TRASH);
+        reader::ask(s, reader::Command::DeleteForever);
+    }),
+    // A new message, its composer in the corner.
+    ("compose", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        s.new_message();
+    }),
+    // A reply to everyone the open message went to, quoting it, beside a new message minimized,
+    // with a notice keeping clear of them.
+    ("reply", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.new_message();
+        reader::answer(s, Answer::ReplyAll);
+        s.tell("Couldn’t keep your draft: disk full.".to_owned());
+    }),
+    // A forward, carrying the original's file.
+    ("forward", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        reader::answer(s, Answer::Forward);
+    }),
+    // A reply just sent, held a moment beside the notice that takes it back.
+    ("sending", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        if let Some(draft) = scene_draft(s, "Re: ร่างดีไซน์หน้า Reader รอบสอง", "Ploy Srisuk <ploy@ore.example>")
+        {
+            s.send(draft);
+        }
+    }),
+    // The Outbox open at the sidebar's foot: a message refused, one that may have arrived, a draft
+    // the demo account's server refused to keep, and a message waiting for its next try.
+    ("outbox", |s: &mut App| {
+        scene_demo_account(s, None, Here::Newest);
+        s.arrangement = Arrangement::restore(&[], []);
+        scene_reading(s, fixture::WORK_INBOX);
+        scene_outbox(s);
+        scene_unsaved(s);
+        s.outbox = Outbox::Open;
+    }),
+    // The question before a message that may have arrived is sent again.
+    ("send-again", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        if let Some(&(_, lost)) = scene_outbox(s).iter().find(|(maybe_sent, _)| *maybe_sent) {
+            s.outbox = Outbox::Asking(Question::SendAgain(lost));
+        }
+    }),
+    // The calendar on this week, the demo account's calendars read; today alone; this month, and
+    // with today's events listed beside it; this year, and with today listed beside it; the four
+    // weeks from today as a list.
+    ("calendar-week", |s: &mut App| scene_calendar(s, CalendarView::Week)),
+    // …in the accent the person chose: today and the time now in it.
+    ("calendar-week-accent", |s: &mut App| {
+        s.follow_accent(Arc::new(AlwaysChosen));
+        scene_calendar(s, CalendarView::Week);
+    }),
+    ("calendar-day", |s: &mut App| scene_calendar(s, CalendarView::Day)),
+    ("calendar-month", |s: &mut App| scene_calendar(s, CalendarView::Month)),
+    ("calendar-month-day", |s: &mut App| {
+        scene_calendar(s, CalendarView::Month);
+        let browsing = s.calendar.half.browsing_mut();
+        browsing.list_day(browsing.today());
+    }),
+    ("calendar-year", |s: &mut App| scene_calendar(s, CalendarView::Year)),
+    ("calendar-year-day", |s: &mut App| {
+        scene_calendar(s, CalendarView::Year);
+        let browsing = s.calendar.half.browsing_mut();
+        browsing.list_day(browsing.today());
+    }),
+    ("calendar-schedule", |s: &mut App| scene_calendar(s, CalendarView::Schedule)),
+    // Go to Date…'s month, hanging under the week's title.
+    ("calendar-go-to-date", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        s.calendar.half.open_go_to_date();
+    }),
+    // The details of the demo account's design review, hanging beside it in its week; of the
+    // planning it is invited to and hasn't answered, Going? asked at their foot.
+    ("calendar-details", |s: &mut App| scene_details(s, "review")),
+    ("calendar-details-invitation", |s: &mut App| scene_details(s, "planning")),
+    // The editor beside the week: a new event, today at the next half hour on the demo account's
+    // own calendar; the design review being changed, its details closed for it.
+    ("calendar-editor-new", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        ore_feature_calendar::new_event(s);
+    }),
+    ("calendar-editor-edit", |s: &mut App| {
+        scene_details(s, "review");
+        ore_feature_calendar::edit_picked(s);
+    }),
+    // Custom… over the new event: weekly on today's weekday until another way is built.
+    ("calendar-editor-custom-repeat", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        ore_feature_calendar::new_event(s);
+        ore_feature_calendar::custom_repeat(s);
+    }),
+    // The new event's guests field, "ore" typed: the people it could mean, under it, those met on events first.
+    ("calendar-editor-guests", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        ore_feature_calendar::new_event(s);
+        ore_feature_calendar::type_guests(s, "ore");
+    }),
+    // Find a Time over the design review being changed: the person's day and each guest's, Ploy's
+    // and Mika's as their calendars shared with the account tell its service, Anan's not shared;
+    // the first times everyone is free, under them.
+    ("calendar-find-a-time", |s: &mut App| {
+        scene_details(s, "review");
+        scene_follow_calendars(s);
+        ore_feature_calendar::edit_picked(s);
+        ore_feature_calendar::find_time(s);
+    }),
+    // Dragging in the week: the design review carried to the next day, half an hour later, faint
+    // where it was and its ghost where letting go would land it; its end carried 45 minutes on; a
+    // new event drawn across the afternoon two days after it.
+    ("calendar-drag-move", |s: &mut App| {
+        scene_details(s, "review");
+        ore_feature_calendar::carry_picked(s, 1, 30);
+    }),
+    ("calendar-drag-end", |s: &mut App| {
+        scene_details(s, "review");
+        ore_feature_calendar::stretch_picked(s, 45);
+    }),
+    ("calendar-drag-draw", |s: &mut App| {
+        scene_details(s, "review");
+        let day = s.calendar.half.browsing().anchor().saturating_add(jiff::Span::new().days(2));
+        s.calendar.half.browsing_mut().pick(None);
+        ore_feature_calendar::draw_across(s, day, 13 * 60, 14 * 60 + 30);
+    }),
+    // Dragging in the month: the design review carried a week and a day on.
+    ("calendar-drag-month", |s: &mut App| {
+        scene_details_in(s, CalendarView::Month, "review");
+        ore_feature_calendar::carry_picked(s, 8, 0);
+    }),
+    // Deleting this week's 1:1, one of a series the demo account called with a guest: which of its
+    // events goes is asked first.
+    ("calendar-delete-series", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        let zone = format::zone();
+        let week = s.calendar.half.browsing().page().window(&zone);
+        let one_on_one = s.calendars.occurrences(week, &zone).into_iter().find(|o| o.event.title == "1:1 with Ploy");
+        let Some(one_on_one) = one_on_one else { return };
+        s.calendar.half.browsing_mut().pick(Some(one_on_one.id()));
+        ore_feature_calendar::ask_to_delete(s);
+    }),
+    // The settings of the holidays the demo account follows, over the week: its name, its colour
+    // among its service's, its notifications and taking it off the list; then that asked first.
+    ("calendar-settings", |s: &mut App| scene_calendar_settings(s, false)),
+    ("calendar-settings-remove", |s: &mut App| scene_calendar_settings(s, true)),
+    // Add Calendar over the week, a colleague's address typed in it; then an ID the demo account's
+    // calendar service doesn't know, asked for and refused.
+    ("add-calendar", |s: &mut App| scene_add_calendar(s, "ploy@ore.example", false)),
+    ("add-calendar-refused", |s: &mut App| scene_add_calendar(s, "someone@demo.example", true)),
+    // The events a search finds in place of the page, and a search that finds none.
+    ("calendar-search", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        s.calendar.half.search_for("ploy");
+    }),
+    ("calendar-search-none", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        s.calendar.half.search_for("quokka");
+    }),
+    // The demo account's calendar service searched too: the kickoff two years back, older than Ore
+    // keeps, found there.
+    ("calendar-search-older", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        for problem in s.syncs.follow_calendars_now(&s.store, &mut s.calendars, format::now()) {
+            s.tell(problem);
+        }
+        s.calendar.half.search_for("kickoff");
+        s.search_calendar_services(&["kickoff".to_owned()]);
+    }),
+    // The demo account kept in step with its server, its welcome downloaded on opening.
+    ("demo-account", |s: &mut App| {
+        scene_demo_account(s, None, Here::All);
+        scene_demo_reading(s, MailboxRole::Inbox, "Welcome to your demo account");
+    }),
+    // The sprint review the demo account's mail invites it to: its card above the message, the copy
+    // on the account's calendar not answered yet.
+    ("reading-invitation", |s: &mut App| {
+        scene_demo_account(s, None, Here::Newest);
+        scene_read_calendars(s);
+        scene_demo_reading(s, MailboxRole::Inbox, "Invitation: Sprint review, Thu 14:00");
+    }),
+    // Its server out of reach: the mark beside its name, and a message that couldn't download.
+    ("offline", |s: &mut App| {
+        scene_demo_account(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())), Here::All);
+        scene_demo_reading(s, MailboxRole::Archive, "Welcome aboard!");
+    }),
+    // Its server out of reach before its older mail was read: why under the newest, and Try Again.
+    ("older-mail", |s: &mut App| {
+        scene_demo_account(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())), Here::Newest);
+        scene_demo_mailbox(s, MailboxRole::Sent);
+    }),
+    // The same, in a mailbox whose mail is all older than what was read: why, in place of its mail.
+    ("older-mail-empty", |s: &mut App| {
+        scene_demo_account(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())), Here::Newest);
+        scene_demo_mailbox(s, MailboxRole::Archive);
+    }),
+    // A search for the leases, all older than what the demo account's first pass read: only its
+    // server finds them, and Ore keeps them from then on.
+    ("server-search", |s: &mut App| scene_server_search(s, None)),
+    // The same, its server out of reach: why, and Try Again.
+    ("server-search-failed", |s: &mut App| {
+        scene_server_search(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())));
+    }),
+    // Its server turning down the password: nothing more is asked of it until the person signs in.
+    ("sign-in", |s: &mut App| {
+        let refused = ServerError::SignInRefused("The server turned down the password.".to_owned());
+        scene_demo_account(s, Some(refused), Here::All);
+        scene_demo_reading(s, MailboxRole::Archive, "Lease renewal for 2027");
+    }),
+    // Before any account: the welcome, with the way to add each kind.
+    ("welcome", |s: &mut App| s.store.replace(MailStore::new())),
+    // Add Account over the welcome, an iCloud Mail address and its app-specific password entered.
+    ("add-account", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        scene_icloud(s);
+    }),
+    // Add Account for any other provider's servers, over the mail.
+    ("add-account-other", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        accounts::add(s, Offer::Password(Kind::Imap));
+        scene_enter(
+            s,
+            &[
+                (Field::Name, "Nok Chaiyo"),
+                (Field::Email, "nok@fastmail.example"),
+                (Field::Password, "correct horse battery"),
+                (Field::Host(Protocol::Imap), "imap.fastmail.example"),
+                (Field::Host(Protocol::Smtp), "smtp.fastmail.example"),
+            ],
+        );
+    }),
+    // …signing in with the iCloud Mail address.
+    ("signing-in", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        scene_icloud(s);
+        scene_signing_in(s);
+    }),
+    // …and iCloud Mail turning the password down.
+    ("sign-in-refused", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        scene_icloud(s);
+        if let Some(trial) = scene_signing_in(s) {
+            let refused = ServerError::SignInRefused("Authentication failed.".to_owned());
+            let why = trial.why_not(&NotSignedIn { protocol: Protocol::Imap, error: refused });
+            accounts::step(&mut s.account_sheet, accounts::Event::SignedIn(Err(why)));
+        }
+    }),
+    // Password Required for the personal account, whose servers turned its password down.
+    ("password-required", |s: &mut App| {
+        scene_reading(s, fixture::PERSONAL_INBOX);
+        accounts::renew(s, fixture::PERSONAL);
+        scene_enter(s, &[(Field::Password, "abcd-efgh-ijkl-mnop")]);
+    }),
+    // Add Account on Gmail, over the welcome: the person signs in on Google's page.
+    ("add-account-gmail", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        accounts::add(s, Offer::Web(Service::Google));
+    }),
+    // …Google's page open in the browser, Ore waiting for the person to sign in there.
+    ("gmail-in-browser", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        accounts::add(s, Offer::Web(Service::Google));
+        scene_signing_in(s);
+        let page = "https://accounts.google.com/o/oauth2/v2/auth".to_owned();
+        accounts::page_opened(s, page, Ok(()));
+    }),
+    // Add Account on Outlook: the person signs in on Microsoft's page.
+    ("add-account-outlook", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        accounts::add(s, Offer::Web(Service::Microsoft));
+    }),
+    // Sign In Required for the work account, whose sign-in Google took back.
+    ("sign-in-required", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        accounts::renew(s, fixture::WORK);
+    }),
+];
+
+/// Add Account open on iCloud Mail, an address and its app-specific password entered.
+fn scene_icloud(s: &mut App) {
+    accounts::add(s, Offer::Password(Kind::Icloud));
+    scene_enter(s, &[(Field::Email, "nok@icloud.com"), (Field::Password, "abcd-efgh-ijkl-mnop")]);
+}
+
+/// Enters each text in its field of the account sheet, as the person types it.
+fn scene_enter(s: &mut App, entries: &[(Field, &str)]) {
+    for &(field, text) in entries {
+        s.account_sheet.field_mut(field).replace_text(text);
+        accounts::step(&mut s.account_sheet, accounts::Event::Edited);
+    }
+}
+
+/// Has the account sheet sign in with what was entered: the servers it tries, when it signs in to
+/// them with a password. The sheet waits for a sign-in the scene never starts, as a snapshot
+/// reaches no server.
+fn scene_signing_in(s: &mut App) -> Option<ore_core::adding::Trial> {
+    let read = s.account_sheet.form()?.read(&s.store);
+    let trial = match &read {
+        Ok(accounts::Attempt::Password { trial, .. }) => Some((**trial).clone()),
+        Ok(accounts::Attempt::Web(_)) | Err(_) => None,
+    };
+    accounts::step(&mut s.account_sheet, accounts::Event::Submitted(read.map(Box::new)));
+    trial
+}
+
+/// The mail file the `failed` and `start-over` scenes couldn't open.
+fn scene_unopened() -> Unopened {
+    let path = PathBuf::from("~/.local/share/com.khonlabs.ore").join(MAIL_FILE);
+    let why = format!("Ore couldn’t open {}: file is not a database. Ore left the file as it was.", path.display());
+    Unopened { path, why }
+}
+
+/// Opens `mailbox` and its first message, for a scene.
+fn scene_reading(s: &mut App, mailbox: MailboxId) {
+    s.open_scope(Scope::Mailbox(mailbox));
+    scene_open_first(s);
+}
+
+/// The first message the list shows, open.
+fn scene_open_first(s: &mut App) {
+    if let Some(first) = message_list::rows(s).first().copied() {
+        s.open_message(first);
+    }
+}
+
+/// How much of the demo server's mail an earlier run read, for a scene.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Here {
+    /// The newest, as a first pass reads it.
+    Newest,
+    /// All of it, the older mail read back to the first.
+    All,
+}
+
+/// The demo account as an earlier run left it, its mailboxes and as much of its mail as `here`
+/// listed and nothing downloaded, kept in step with its server from now on; a server that answers
+/// each call with `failure` from now on, when there is one. The fixture's accounts are closed in
+/// the sidebar, for the demo account's to show.
+fn scene_demo_account(s: &mut App, failure: Option<ServerError>, here: Here) {
+    s.add_demo_account();
+    s.arrangement = Arrangement::restore(&[], [fixture::PERSONAL, fixture::WORK]);
+    let server = demo::server(&demo::account());
+    let now = format::now();
+    let mut syncing = Syncing::new(demo::ACCOUNT, now);
+    let mut session = server.session();
+    let mut job = syncing.wake(&mut s.store, now);
+    loop {
+        while let Some(next) = job {
+            job = syncing.finished(&mut s.store, ore_sync::run(&mut session, next), now).job;
+        }
+        let older = s.store.older_mail(Scope::AllMail).into_iter().next();
+        match (here, older) {
+            (Here::All, Some((_, read))) => job = syncing.load_older(&mut s.store, read, now),
+            (Here::All, None) | (Here::Newest, _) => break,
+        }
+    }
+    server.fail_with(failure);
+    s.syncs = Syncs::new(Box::new(Providers::default().serving(demo::ACCOUNT, &server)), s.wake.clone());
+}
+
+/// The demo account as its first pass left it, searched for "lease" there and on its server,
+/// which answers each call with `failure` when there is one.
+fn scene_server_search(s: &mut App, failure: Option<ServerError>) {
+    scene_demo_account(s, failure, Here::Newest);
+    for problem in s.syncs.follow_now(&s.store, format::now()) {
+        s.tell(problem);
+    }
+    message_list::search_for(s, "lease");
+}
+
+/// Opens the demo account's mailbox with `role`, and its message about `subject`.
+fn scene_demo_reading(s: &mut App, role: MailboxRole, subject: &str) {
+    scene_demo_mailbox(s, role);
+    let titled = |id: &&MessageId| s.store.message(**id).is_some_and(|message| message.subject == subject);
+    if let Some(&message) = message_list::rows(s).iter().find(titled) {
+        s.open_message(message);
+    }
+}
+
+/// Opens the demo account's mailbox with `role`.
+fn scene_demo_mailbox(s: &mut App, role: MailboxRole) {
+    if let Some(mailbox) = s.store.mailbox_with_role(demo::ACCOUNT, role).map(|mailbox| mailbox.id) {
+        s.open_scope(Scope::Mailbox(mailbox));
+    }
+}
+
+/// Settings open on the work account, for a scene.
+fn scene_account(s: &mut App) {
+    s.settings.open();
+    if let Some(work) = s.store.account(fixture::WORK) {
+        s.settings.open_account(work);
+    }
+}
+
+/// A message from the work account to `to` about `subject`, for a scene.
+fn scene_draft(s: &mut App, subject: &str, to: &str) -> Option<Draft> {
+    let id = s.new_draft_id();
+    let account = s.store.account(fixture::WORK)?;
+    let mut draft = Draft::start(id, &Prefill::default(), account);
+    draft.to = to.to_owned();
+    draft.subject = subject.to_owned();
+    draft.text.insert_str(0, "Here it is, as we said.");
+    Some(draft)
+}
+
+/// Three messages sent whose first tries failed: refused, lost on the way, and turned back for
+/// now. Each with whether it may have arrived.
+fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
+    let now = format::now();
+    let tries = [
+        (
+            "Quarterly plan",
+            "pim@ore.example",
+            Failure::Refused("550 5.1.1 pim@ore.example: no such user here.".to_owned()),
+        ),
+        (
+            "สัญญาเช่าออฟฟิศ",
+            "Ploy Srisuk <ploy@ore.example>, anan@example.org",
+            Failure::Uncertain("The connection closed before the server answered.".to_owned()),
+        ),
+        ("Release notes 0.4", "team@ore.example", Failure::Later("The server didn’t answer.".to_owned())),
+    ];
+    let mut sent = Vec::new();
+    for (subject, to, failure) in tries {
+        let Some(draft) = scene_draft(s, subject, to) else { continue };
+        let stamp = stamp(now);
+        match s.store.queue(draft, stamp, now) {
+            Ok(id) => {
+                s.store.send_due(now);
+                s.store.not_delivered(id, failure, now);
+                let maybe_sent =
+                    matches!(s.store.queued(id).map(|q| &q.phase), Some(Phase::Unsent { maybe_sent: true, .. }));
+                sent.push((maybe_sent, id));
+            }
+            Err(err) => s.report(err),
+        }
+    }
+    sent
+}
+
+/// A draft of the demo account's that its server refused to keep, as one too large to keep.
+fn scene_unsaved(s: &mut App) {
+    let now = format::now();
+    let id = s.new_draft_id();
+    let Some(account) = s.store.account(demo::ACCOUNT) else { return };
+    let mut draft = Draft::start(id, &Prefill::default(), account);
+    draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
+    draft.subject = "Site photos, all 214".to_owned();
+    if let Err(err) = s.store.save_draft(draft, None, stamp(now - HOLD)) {
+        return s.report(err);
+    }
+    let why = "552 5.3.4 The message is larger than the server keeps in Drafts.";
+    for save in s.store.claim_saves(demo::ACCOUNT, now) {
+        s.store.answer_save(&save, SaveOutcome::Refused(why.to_owned()), now);
+    }
+}
+
+/// The week of the demo account's own event `event`, its details open.
+fn scene_details(s: &mut App, event: &str) {
+    scene_details_in(s, CalendarView::Week, event);
+}
+
+/// As [`scene_details`], in `view`.
+fn scene_details_in(s: &mut App, view: CalendarView, event: &str) {
+    scene_calendar(s, view);
+    let owner = demo::account();
+    let Some(own) = s.calendars.calendar_named(owner.id, &owner.email) else { return };
+    let id = EventId { calendar: own.id, event: event.to_owned(), instance: None };
+    let Some(occurrence) = s.calendars.occurrence(&id) else { return };
+    let zone = format::zone();
+    let day = occurrence.time.window(&zone).start.to_zoned(zone).date();
+    let browsing = s.calendar.half.browsing_mut();
+    browsing.go_to(day);
+    browsing.open(id);
+}
+
+/// The week, the settings of the holidays the demo account follows open over it; with `removing`,
+/// whether to take them off its list asked.
+fn scene_calendar_settings(s: &mut App, removing: bool) {
+    scene_calendar(s, CalendarView::Week);
+    let Some(holidays) =
+        s.calendars.calendars().into_iter().find(|calendar| calendar.summary == "Holidays in Thailand")
+    else {
+        return;
+    };
+    ore_feature_calendar::calendar_settings(s, holidays.id);
+    if removing {
+        ore_feature_calendar::ask_to_remove_calendar(s);
+    }
+}
+
+/// The week, Add Calendar open over it with `id` typed in it; `asked` for of the demo account's
+/// calendar service, kept in step from now.
+fn scene_add_calendar(s: &mut App, id: &str, asked: bool) {
+    scene_calendar(s, CalendarView::Week);
+    scene_follow_calendars(s);
+    if !ore_feature_calendar::add_calendar(s) {
+        return;
+    }
+    ore_feature_calendar::type_calendar_id(s, id);
+    if asked {
+        ore_feature_calendar::add_typed_calendar(s);
+    }
+}
+
+/// Keeps the accounts' calendars in step from now, for a scene that asks their calendar services
+/// something, which the settled snap shows answered.
+fn scene_follow_calendars(s: &mut App) {
+    for problem in s.syncs.follow_calendars_now(&s.store, &mut s.calendars, format::now()) {
+        s.tell(problem);
+    }
+}
+
+/// The calendar half in `view` on today, the demo account added and its calendars read from its
+/// calendar service.
+fn scene_calendar(s: &mut App, view: CalendarView) {
+    s.add_demo_account();
+    scene_read_calendars(s);
+    s.show_half(Half::Calendar);
+    s.calendar.half.browsing_mut().show(view);
+}
+
+/// The demo account's calendars, read from its calendar service.
+fn scene_read_calendars(s: &mut App) {
+    let now = format::now();
+    let service = demo::calendar(&demo::account());
+    let mut session = service.session();
+    let mut syncing = calendar_sync::Syncing::new(demo::ACCOUNT, now);
+    let mut job = syncing.wake(&mut s.calendars, now);
+    while let Some(next) = job {
+        job = syncing.finished(&mut s.calendars, calendar_sync::run(&mut session, next), now).job;
+    }
+}

@@ -1,0 +1,106 @@
+use std::sync::mpsc;
+
+use ore_core::{MailboxId, MessageId, Scope, fixture};
+use ore_feature_settings::Choice;
+use rune::{Key, Runtime};
+
+use crate::app::App;
+use crate::testing::{click, command, press, reading, settle, told, type_key, window};
+
+/// Ore with the first message of the personal Inbox open.
+fn reading_inbox() -> (Runtime<App>, mpsc::Receiver<()>, MessageId) {
+    let (app, open) = reading(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    (rt, woken, open)
+}
+
+fn filed_in(rt: &Runtime<App>, message: MessageId, mailbox: MailboxId) -> bool {
+    rt.state.store.message(message).is_some_and(|m| m.is_filed_in(mailbox))
+}
+
+/// The one notice showing: its id and what it says.
+fn the_notice(rt: &Runtime<App>) -> (u64, String) {
+    let [notice] = &told(rt)[..] else { panic!("one notice: {:?}", told(rt)) };
+    notice.clone()
+}
+
+#[test]
+fn archiving_says_so_and_undo_there_brings_the_message_back() {
+    let (mut rt, woken, open) = reading_inbox();
+    click(&mut rt, &woken, "reader-archive");
+    let (id, said) = the_notice(&rt);
+    assert_eq!(said, "Archived");
+    assert!(rt.find(&format!("notice-{id}")).is_some());
+
+    click(&mut rt, &woken, &format!("notice-{id}-undo"));
+    assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
+    assert_eq!(rt.state.selection.open(), Some(open), "it opens again");
+    assert!(told(&rt).is_empty());
+}
+
+#[test]
+fn moving_says_where_and_the_next_change_takes_the_notices_place() {
+    let (mut rt, woken, _) = reading_inbox();
+    type_key(&mut rt, 'v');
+    click(&mut rt, &woken, &format!("move-to-{}", fixture::TRAVEL_JAPAN.0));
+    assert_eq!(the_notice(&rt).1, "Moved to Japan 2027");
+    type_key(&mut rt, '#');
+    assert_eq!(the_notice(&rt).1, "Moved to Trash");
+}
+
+#[test]
+fn a_notice_closes_on_its_own_but_not_while_the_pointer_rests_on_it() {
+    let (mut rt, _woken, _) = reading_inbox();
+    // Alerts before events would wake the window too.
+    rt.update(|app, _| app.make_choice(Choice::EventAlerts(false)));
+    type_key(&mut rt, 'e');
+    let (id, _) = the_notice(&rt);
+    // A window at rest draws nothing: it wakes when the notice is due.
+    assert_eq!(rt.wake_deadline(), rt.state.notices.next_due());
+    assert!(rt.wake_deadline().is_some());
+    let (rect, _) = rt.presented(&format!("notice-{id}")).unwrap();
+    rt.pointer_move(rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(60.0);
+    assert_eq!(told(&rt).len(), 1, "it waits under the pointer");
+
+    rt.pointer_move(1.0, 1.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(4.0);
+    assert_eq!(told(&rt).len(), 1, "the rest of its time runs from where it stopped");
+    rt.frame(5.0);
+    assert!(told(&rt).is_empty());
+    // Nothing is left to wake for until the day ends, when the list's dates move on: its wake is
+    // that far from the window's clock, which is past zero.
+    let day_end = ore_feature_message_list::dates_due(&rt.state, 0.0).expect("the list counts from today");
+    assert!(rt.wake_deadline().is_some_and(|due| due >= day_end), "nothing is left to wake for sooner");
+}
+
+#[test]
+fn a_notices_undo_takes_back_its_own_change_and_command_z_the_newest() {
+    let (mut rt, woken, open) = reading_inbox();
+    type_key(&mut rt, 'e');
+    let next = rt.state.selection.open().unwrap();
+    // Flagging shows where it happens: the archive's notice stays.
+    type_key(&mut rt, 's');
+    assert!(rt.state.store.message(next).unwrap().is_flagged());
+    let (id, said) = the_notice(&rt);
+    assert_eq!(said, "Archived");
+
+    click(&mut rt, &woken, &format!("notice-{id}-undo"));
+    assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
+    assert!(rt.state.store.message(next).unwrap().is_flagged(), "the flag set since stays");
+    press(&mut rt, Key::Command('z'), command());
+    assert!(!rt.state.store.message(next).unwrap().is_flagged());
+}
+
+#[test]
+fn command_z_closes_the_notice_of_the_change_it_takes_back() {
+    let (mut rt, _woken, open) = reading_inbox();
+    type_key(&mut rt, 'e');
+    assert_eq!(told(&rt).len(), 1);
+    press(&mut rt, Key::Command('z'), command());
+    assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
+    assert!(told(&rt).is_empty());
+}

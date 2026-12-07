@@ -1,0 +1,45 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Length 493 >>
+stream
+BT /F2 20 Tf 56 770 Td (Rune migration plan) Tj ET
+BT /F1 12 Tf 56 730 Td (Phase 1  ore-core: the mail domain, headless and tested.) Tj ET
+BT /F1 12 Tf 56 710 Td (Phase 2  Features: sidebar, message list, reader.) Tj ET
+BT /F1 12 Tf 56 690 Td (Phase 3  Mail on disk: one SQLite database, written behind.) Tj ET
+BT /F1 12 Tf 56 670 Td (Phase 4  Providers: Gmail, Microsoft 365, IMAP.) Tj ET
+BT /F1 12 Tf 56 630 Td (Each phase ships behind the same three gates: tests, clippy, arch-check.) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Title (Rune migration plan) /Producer (Ore demo) >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000000321 00000 n 
+0000000396 00000 n 
+0000000940 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R /Info 7 0 R >>
+startxref
+1011
+%%EOF

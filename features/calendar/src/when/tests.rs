@@ -1,0 +1,51 @@
+use jiff::civil::date;
+use ore_calendar::calendar::CalendarId;
+use ore_calendar::time::{InstanceStart, zone_named};
+
+use super::*;
+use crate::tests::at;
+
+fn bangkok() -> TimeZone {
+    zone_named("Asia/Bangkok").unwrap()
+}
+
+#[test]
+fn times_are_on_the_24_hour_clock_in_the_zone_read() {
+    assert_eq!(time(at("2026-12-09T02:41:00Z"), &TimeZone::UTC), "02:41");
+    assert_eq!(time(at("2026-12-09T14:41:00Z"), &bangkok()), "21:41");
+    assert_eq!(hour(9), "09:00");
+    assert_eq!(hour(23), "23:00");
+}
+
+#[test]
+fn weekdays_are_written_whole_short_and_as_an_initial() {
+    let day = date(2026, 12, 9);
+    assert_eq!(weekday_and_date(day), "Wed 9 Dec");
+    assert_eq!(short_weekday(day), "Wed");
+    assert_eq!(narrow_weekday(day), "W");
+    assert_eq!(narrow_weekday(date(2026, 12, 12)), "S");
+}
+
+#[test]
+fn an_event_key_names_its_calendar_its_id_and_its_instance() {
+    let mut id = EventId { calendar: CalendarId(3), event: "standup".to_owned(), instance: None };
+    assert_eq!(event_key(&id), "event-3-standup");
+    id.instance = Some(InstanceStart::Day(date(2026, 12, 9)));
+    assert_eq!(event_key(&id), "event-3-standup-20261209");
+    id.instance = Some(InstanceStart::At(at("2026-12-09T09:00:00Z")));
+    assert_eq!(event_key(&id), "event-3-standup-20261209T090000Z");
+}
+
+#[test]
+fn a_list_says_how_an_event_across_days_stands_on_each_of_them() {
+    let across = EventTime::timed(at("2026-12-11T22:00:00Z"), at("2026-12-13T01:00:00Z"), None);
+    let utc = &TimeZone::UTC;
+    assert_eq!(on_day(&across, date(2026, 12, 11), utc), "From 22:00");
+    assert_eq!(on_day(&across, date(2026, 12, 12), utc), "All day");
+    assert_eq!(on_day(&across, date(2026, 12, 13), utc), "Until 01:00");
+
+    let within = EventTime::timed(at("2026-12-09T09:00:00Z"), at("2026-12-09T10:30:00Z"), None);
+    assert_eq!(on_day(&within, date(2026, 12, 9), utc), "09:00 – 10:30");
+    let days = EventTime::AllDay { start: date(2026, 12, 10), end: date(2026, 12, 12) };
+    assert_eq!(on_day(&days, date(2026, 12, 11), utc), "All day");
+}

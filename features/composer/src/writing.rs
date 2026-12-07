@@ -1,0 +1,261 @@
+//! A message being written in a composer: its draft, the fields the person edits it in, whether
+//! it is kept, and the files on their way into it. The draft is what the composer saves and
+//! sends; each field's text goes into it as the person types.
+
+use std::sync::Arc;
+
+use ore_core::{Account, Draft, MessageId, OutgoingAttachment};
+use rune::TextEdit;
+use rune::machine::{Attempt, Seq};
+
+use crate::autosave::{Effect, Event, Saving};
+
+/// One of a composer's fields the person types in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Field {
+    To,
+    Cc,
+    Bcc,
+    Subject,
+    Body,
+}
+
+impl Field {
+    pub(crate) const ALL: [Self; 5] = [Self::To, Self::Cc, Self::Bcc, Self::Subject, Self::Body];
+
+    /// What it is called, as its label shows it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::To => "To",
+            Self::Cc => "Cc",
+            Self::Bcc => "Bcc",
+            Self::Subject => "Subject",
+            Self::Body => "Message",
+        }
+    }
+}
+
+/// Files picked or dropped on a composer, being read: their names show in their place until they
+/// come, and sending waits for them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Coming {
+    pub(crate) attempt: Attempt,
+    pub(crate) names: Vec<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Writing {
+    pub(crate) draft: Draft,
+    /// The draft written elsewhere this one was taken up from: its first save takes its place, and
+    /// throwing this one away deletes it.
+    pub(crate) taken_from: Option<MessageId>,
+    to: TextEdit,
+    cc: TextEdit,
+    bcc: TextEdit,
+    subject: TextEdit,
+    body: TextEdit,
+    /// The field the keyboard goes back to when the composer is expanded: the one it was in last.
+    resume: Field,
+    /// The person asked for the Bcc row. It shows anyway while it holds anyone.
+    pub(crate) asked_for_bcc: bool,
+    pub(crate) saving: Saving,
+    pub(crate) coming: Vec<Coming>,
+    attempts: Seq,
+}
+
+impl Writing {
+    /// Writing `draft`, its fields as it holds them. The keyboard, once given to it, goes to To
+    /// while that is empty, and else to the end of the person's own text.
+    pub(crate) fn new(draft: Draft, taken_from: Option<MessageId>) -> Self {
+        let mut body = TextEdit::new(draft.text.clone());
+        body.set_caret(draft.own_text_end());
+        let resume = if draft.to.trim().is_empty() { Field::To } else { Field::Body };
+        Self {
+            to: TextEdit::new(draft.to.clone()),
+            cc: TextEdit::new(draft.cc.clone()),
+            bcc: TextEdit::new(draft.bcc.clone()),
+            subject: TextEdit::new(draft.subject.clone()),
+            body,
+            draft,
+            taken_from,
+            resume,
+            asked_for_bcc: false,
+            saving: Saving::Saved,
+            coming: Vec::new(),
+            attempts: Seq::default(),
+        }
+    }
+
+    pub(crate) fn edit(&self, field: Field) -> &TextEdit {
+        match field {
+            Field::To => &self.to,
+            Field::Cc => &self.cc,
+            Field::Bcc => &self.bcc,
+            Field::Subject => &self.subject,
+            Field::Body => &self.body,
+        }
+    }
+
+    pub(crate) fn edit_mut(&mut self, field: Field) -> &mut TextEdit {
+        match field {
+            Field::To => &mut self.to,
+            Field::Cc => &mut self.cc,
+            Field::Bcc => &mut self.bcc,
+            Field::Subject => &mut self.subject,
+            Field::Body => &mut self.body,
+        }
+    }
+
+    /// Gives `field` the keyboard, and takes it from the others. Bcc shows to take it.
+    pub(crate) fn focus(&mut self, field: Field) {
+        for each in Field::ALL {
+            self.edit_mut(each).focused = each == field;
+        }
+        self.resume = field;
+        if field == Field::Bcc {
+            self.asked_for_bcc = true;
+        }
+    }
+
+    /// Gives the keyboard back to the field it was in last.
+    pub(crate) fn refocus(&mut self) {
+        self.focus(self.resume);
+    }
+
+    /// The keyboard came to `field`, however it did: that is where it goes back to.
+    pub(crate) fn entered(&mut self, field: Field) {
+        self.resume = field;
+    }
+
+    /// Hides the Bcc row, unless it holds anyone. Keyboard that was in it goes to To.
+    pub(crate) fn hide_bcc(&mut self) {
+        if self.has_bcc() {
+            return;
+        }
+        self.asked_for_bcc = false;
+        if self.bcc.focused {
+            self.focus(Field::To);
+        } else if self.resume == Field::Bcc {
+            self.resume = Field::To;
+        }
+    }
+
+    /// Its fields let go of the keyboard.
+    pub(crate) fn blur(&mut self) {
+        for field in Field::ALL {
+            self.edit_mut(field).focused = false;
+        }
+    }
+
+    /// Takes what the person typed in `field` into the draft at `now`.
+    pub(crate) fn typed(&mut self, field: Field, now: f64) {
+        let typed = self.edit(field).text.clone();
+        let into = match field {
+            Field::To => &mut self.draft.to,
+            Field::Cc => &mut self.draft.cc,
+            Field::Bcc => &mut self.draft.bcc,
+            Field::Subject => &mut self.draft.subject,
+            Field::Body => &mut self.draft.text,
+        };
+        if *into != typed {
+            *into = typed;
+            self.edited(now);
+        }
+    }
+
+    /// Sends it from `email` of `account`. Another account's signature takes the place of the one
+    /// Ore placed, and the caret stays where it was in the person's own text.
+    pub(crate) fn send_from(&mut self, account: &Account, email: &str, now: f64) {
+        if self.go_from(account, email) {
+            self.edited(now);
+        }
+    }
+
+    /// Goes from `email` of `account` because the account or address it went from went: what
+    /// changes is kept at once ([`Event::Moved`]).
+    pub(crate) fn moved_to(&mut self, account: &Account, email: &str) -> Effect {
+        if self.go_from(account, email) { self.saving.step(Event::Moved) } else { Effect::None }
+    }
+
+    /// Has the draft go from `email` of `account`, its signature following and the body showing it.
+    /// True when that changed it.
+    fn go_from(&mut self, account: &Account, email: &str) -> bool {
+        let (account_before, from_before) = (self.draft.account, self.draft.from.clone());
+        let own_end = self.draft.own_text_end();
+        self.draft.send_from(account, email);
+        if self.draft.account == account_before && self.draft.from == from_before {
+            return false;
+        }
+        if self.body.text != self.draft.text {
+            let (caret, _) = self.body.range();
+            let focused = self.body.focused;
+            self.body.replace_text(self.draft.text.clone());
+            self.body.focused = focused;
+            self.body.set_caret(if caret <= own_end { caret } else { self.draft.own_text_end() });
+        }
+        true
+    }
+
+    /// Attaches `files` at `now`.
+    pub(crate) fn attach(&mut self, files: Vec<OutgoingAttachment>, now: f64) {
+        if !files.is_empty() {
+            self.draft.files.extend(files);
+            self.edited(now);
+        }
+    }
+
+    /// Takes off the file holding `data` at `now`.
+    pub(crate) fn remove_file(&mut self, data: &Arc<[u8]>, now: f64) {
+        if let Some(at) = self.draft.files.iter().position(|file| Arc::ptr_eq(&file.data, data)) {
+            self.draft.files.remove(at);
+            self.edited(now);
+        }
+    }
+
+    /// Files named `names` are on their way in: the attempt that brings them.
+    pub(crate) fn expect(&mut self, names: Vec<String>) -> Attempt {
+        let attempt = self.attempts.next();
+        self.coming.push(Coming { attempt, names });
+        attempt
+    }
+
+    /// The files `attempt` brought have come, or not: their names give way. False when the
+    /// composer expects nothing from it.
+    pub(crate) fn arrived(&mut self, attempt: Attempt) -> bool {
+        let before = self.coming.len();
+        self.coming.retain(|coming| coming.attempt != attempt);
+        self.coming.len() != before
+    }
+
+    /// The title bar's words: the subject, once there is one.
+    pub(crate) fn title(&self) -> &str {
+        let subject = self.draft.subject.trim();
+        if subject.is_empty() { "New Message" } else { subject }
+    }
+
+    /// Whether the Bcc row shows: once asked for, and always while it holds anyone, who would
+    /// otherwise get the message without the person seeing they will.
+    pub(crate) fn shows_bcc(&self) -> bool {
+        self.asked_for_bcc || self.has_bcc()
+    }
+
+    /// Whether anyone is typed in Bcc, so the row can't be hidden.
+    pub(crate) fn has_bcc(&self) -> bool {
+        !self.draft.bcc.trim().is_empty()
+    }
+
+    /// Whether Send is offered: something is typed in To, Cc or Bcc, and no file is on its way.
+    /// Sending says what is wrong with what is typed rather than staying off without a reason.
+    pub(crate) fn can_send(&self) -> bool {
+        let typed = [&self.draft.to, &self.draft.cc, &self.draft.bcc].into_iter().any(|field| !field.trim().is_empty());
+        typed && self.coming.is_empty()
+    }
+
+    fn edited(&mut self, now: f64) {
+        let effect = self.saving.step(Event::Edited { now });
+        debug_assert_eq!(effect, Effect::None, "an edit is kept once typing pauses, never at once");
+    }
+}
+
+#[cfg(test)]
+mod tests;

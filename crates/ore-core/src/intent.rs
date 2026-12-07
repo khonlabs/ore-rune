@@ -1,20 +1,59 @@
-use crate::MessageId;
+use crate::{MailboxId, MessageId};
 
-/// A change the person asked for, in their terms. The store turns it into mechanics: archiving
-/// moves the message to the mailbox whose role is [`Archive`](crate::MailboxRole::Archive),
-/// whatever that mailbox is called.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MailIntent {
-    SetRead { message: MessageId, read: bool },
-    SetFlagged { message: MessageId, flagged: bool },
-    Archive { message: MessageId },
+/// A change the person asked for, in their terms. The store turns it into mechanics for each
+/// message's account: archiving takes the Inbox label off a Gmail message but moves an IMAP one to
+/// the folder whose role is Archive, whatever that folder is called.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailIntent {
+    pub action: Action,
+    pub messages: Vec<MessageId>,
 }
 
 impl MailIntent {
-    /// The message this intent changes.
-    pub fn message(self) -> MessageId {
-        match self {
-            Self::SetRead { message, .. } | Self::SetFlagged { message, .. } | Self::Archive { message } => message,
-        }
+    pub fn new(action: Action, messages: impl IntoIterator<Item = MessageId>) -> Self {
+        Self { action, messages: messages.into_iter().collect() }
+    }
+
+    pub fn one(action: Action, message: MessageId) -> Self {
+        Self { action, messages: vec![message] }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    MarkRead(bool),
+    Flag(bool),
+    /// Out of the inbox, kept: the Archive folder, or All Mail where mail has labels.
+    Archive,
+    Trash,
+    /// Junk: also teaches the server's filter.
+    MarkJunk,
+    /// Back to the inbox: Not Junk, or out of Trash.
+    MoveToInbox,
+    /// Into `to`, out of where it was. With labels, `from` is the mailbox it was moved out of (the
+    /// one being viewed), whose label comes off along with Inbox.
+    Move {
+        to: MailboxId,
+        from: Option<MailboxId>,
+    },
+    /// Labels on and off, leaving the rest (labels only).
+    Labels {
+        add: Vec<MailboxId>,
+        remove: Vec<MailboxId>,
+    },
+    /// Gone for good. Can't be undone.
+    DeleteForever,
+}
+
+impl Action {
+    /// Whether the action files messages somewhere else, as triage does: the notice that reports
+    /// it offers Undo, and a provider waits out the undo window before the server hears of it.
+    pub fn is_triage(&self) -> bool {
+        matches!(self, Self::Archive | Self::Trash | Self::MarkJunk | Self::MoveToInbox | Self::Move { .. })
+    }
+
+    /// Whether [`crate::MailStore::undo`] can take the action back.
+    pub fn is_undoable(&self) -> bool {
+        !matches!(self, Self::DeleteForever)
     }
 }

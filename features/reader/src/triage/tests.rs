@@ -1,0 +1,226 @@
+use ore_core::{Document, MailStore, Selection, fixture};
+use rune::{Key, KeyPlatform, Mods, Runtime};
+
+use super::*;
+use crate::tests::{Host, command as command_mods, press, reading, settle, texts, type_key};
+
+/// The first message `scope` lists, open beside it.
+fn open_first(scope: Scope) -> (Runtime<Host>, MessageId) {
+    let store = fixture::demo();
+    let first = store.messages_in(scope)[0];
+    (reading(store, scope, first, Document::default()), first)
+}
+
+fn run_now(rt: &mut Runtime<Host>, command: Command) -> bool {
+    let mut ran = false;
+    rt.update(|host, tx| ran = run(host, command, tx));
+    settle(rt);
+    ran
+}
+
+fn mailboxes(rt: &Runtime<Host>, message: MessageId) -> Vec<MailboxId> {
+    rt.state.store.message(message).map(|m| m.mailboxes.clone()).unwrap_or_default()
+}
+
+fn discarded(store: &MailStore, message: MessageId) -> Option<Discarded> {
+    store.discarded(store.message(message).unwrap())
+}
+
+#[test]
+fn single_keys_are_gmails_and_delete_moves_to_trash_too() {
+    let single = |command| keys(command).single;
+    assert_eq!(single(Command::Archive), Some('e'));
+    assert_eq!(single(Command::Junk), Some('!'));
+    assert_eq!(single(Command::Trash), Some('#'));
+    assert_eq!(single(Command::MoveToInbox), Some('i'));
+    assert_eq!(single(Command::MarkRead(true)), Some('I'), "shifted letters are keys of their own");
+    assert_eq!(single(Command::MarkRead(false)), Some('U'));
+    assert_eq!(single(Command::ToggleFlag), Some('s'));
+    assert_eq!(single(Command::MoveTo), Some('v'));
+    assert_eq!(keys(Command::DeleteForever), Keys::chords(&[]), "it is asked first");
+    assert_eq!(
+        keys(Command::Trash).chords.first(),
+        Some(&Chord::new(ChordKey::Backspace)),
+        "⌫ works with single keys off"
+    );
+}
+
+#[test]
+fn apple_mails_chords_run_their_commands_with_or_without_single_keys() {
+    let chord = |command| keys(command).chords.first().map(ToString::to_string);
+    assert_eq!(chord(Command::Junk).as_deref(), Some("mod+shift+j"));
+    assert_eq!(chord(Command::MarkRead(true)).as_deref(), Some("mod+shift+u"));
+    assert_eq!(chord(Command::MarkRead(false)).as_deref(), Some("mod+alt+u"));
+    assert_eq!(chord(Command::ToggleFlag).as_deref(), Some("mod+shift+l"));
+    // ⌃⌘ would be Ctrl alone elsewhere: Ctrl+A selects all.
+    let chords = |command| keys(command).chords.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let on_a_mac =
+        |chord: &str| if KeyPlatform::current() == KeyPlatform::Mac { vec![chord.to_owned()] } else { vec![] };
+    assert_eq!(chords(Command::Archive), on_a_mac("mod+ctrl+a"));
+    assert_eq!(chords(Command::MoveToInbox), on_a_mac("mod+ctrl+i"));
+    assert!(chords(Command::MoveTo).is_empty(), "Move to… asks where: v alone");
+
+    let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let shift_command = Mods { shift: true, ..command_mods() };
+    let option_command = Mods { alt: true, ..command_mods() };
+    assert!(press(&mut rt, Key::Command('l'), shift_command));
+    assert!(rt.state.store.message(open).unwrap().is_flagged());
+    assert!(press(&mut rt, Key::Command('u'), option_command));
+    assert!(!rt.state.store.message(open).unwrap().is_read());
+    assert!(press(&mut rt, Key::Command('u'), shift_command));
+    assert!(rt.state.store.message(open).unwrap().is_read());
+    assert!(press(&mut rt, Key::Command('j'), shift_command));
+    assert_eq!(mailboxes(&rt, open), [fixture::PERSONAL_JUNK]);
+}
+
+#[test]
+fn a_command_reads_for_the_chosen_messages_as_the_toolbar_names_it() {
+    let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let offered = |rt: &Runtime<Host>, command| {
+        let store = &rt.state.store;
+        let chosen: Vec<&Message> = rt.state.selection.messages().filter_map(|id| store.message(id)).collect();
+        let offer = offer(store, command, &chosen);
+        (offer.title, offer.enabled)
+    };
+    assert_eq!(offered(&rt, Command::Junk), ("Move to Junk", true));
+    assert_eq!(offered(&rt, Command::Trash), ("Move to Trash", true));
+    assert_eq!(offered(&rt, Command::MoveTo), ("Move to…", true));
+    assert_eq!(offered(&rt, Command::ToggleFlag), ("Flag", true));
+    assert!(!offered(&rt, Command::DeleteForever).1, "kept mail isn't deleted for good");
+
+    run_now(&mut rt, Command::MarkRead(true));
+    run_now(&mut rt, Command::ToggleFlag);
+    assert_eq!(offered(&rt, Command::MarkRead(true)), ("Mark as Read", false), "it is read");
+    assert_eq!(offered(&rt, Command::MarkRead(false)), ("Mark as Unread", true));
+    assert_eq!(offered(&rt, Command::ToggleFlag), ("Unflag", true));
+
+    run_now(&mut rt, Command::Junk);
+    assert_eq!(offered(&rt, Command::Junk), ("Not Junk", true));
+    assert_eq!(offered(&rt, Command::DeleteForever), ("Delete Forever…", true));
+    run_now(&mut rt, Command::Trash);
+    assert_eq!(discarded(&rt.state.store, open), Some(Discarded::Trash));
+    assert_eq!(offered(&rt, Command::Trash), ("Delete Forever…", true));
+
+    rt.update(|host, _| host.selection = Selection::None);
+    for command in [Command::Archive, Command::Trash, Command::MoveTo, Command::MarkRead(false)] {
+        assert!(!offered(&rt, command).1, "nothing chosen: {command:?}");
+    }
+    assert_eq!(offered(&rt, Command::ToggleFlag).0, "Flag");
+}
+
+#[test]
+fn typed_keys_run_their_command_and_both_delete_keys_move_to_trash() {
+    let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    assert!(type_key(&mut rt, 's'));
+    assert!(rt.state.store.message(open).unwrap().is_flagged());
+    assert!(!type_key(&mut rt, 'S'), "a capital is a key of its own");
+
+    assert!(press(&mut rt, Key::Delete, Mods::default()));
+    assert_eq!(mailboxes(&rt, open), [fixture::PERSONAL_TRASH]);
+    assert!(type_key(&mut rt, 'i'));
+    assert!(press(&mut rt, Key::Backspace, Mods::default()));
+    assert_eq!(mailboxes(&rt, open), [fixture::PERSONAL_TRASH]);
+}
+
+#[test]
+fn settings_lists_every_command_with_a_key_once() {
+    let listed = shortcuts();
+    assert_eq!(listed.len(), KEYS.len());
+    assert_eq!(listed[0], Shortcut { does: "Archive", keys: keys(Command::Archive) });
+    assert_eq!(listed[0].keys.single, Some('e'));
+    assert!(listed.iter().all(|shortcut| shortcut.does != Command::DeleteForever.title()));
+}
+
+#[test]
+fn commands_file_and_mark_the_open_message() {
+    let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    assert!(run_now(&mut rt, Command::ToggleFlag));
+    assert!(rt.state.store.message(open).unwrap().is_flagged());
+    assert!(run_now(&mut rt, Command::MarkRead(false)));
+    assert!(!rt.state.store.message(open).unwrap().is_read());
+
+    assert!(run_now(&mut rt, Command::Junk));
+    assert_eq!(mailboxes(&rt, open), [fixture::PERSONAL_JUNK]);
+    assert!(run_now(&mut rt, Command::Junk), "in Junk, it is the way out");
+    assert_eq!(mailboxes(&rt, open), [fixture::PERSONAL_INBOX]);
+    assert!(run_now(&mut rt, Command::Archive));
+    assert_eq!(mailboxes(&rt, open), [fixture::PERSONAL_ARCHIVE]);
+    assert!(run_now(&mut rt, Command::MoveToInbox));
+    assert_eq!(mailboxes(&rt, open), [fixture::PERSONAL_INBOX]);
+
+    rt.update(|host, _| host.selection = Selection::None);
+    assert!(!run_now(&mut rt, Command::Archive), "nothing open, nothing to do");
+}
+
+#[test]
+fn the_toolbar_offers_the_way_back_and_the_way_out_for_mail_thrown_away() {
+    let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let offered = |rt: &Runtime<Host>| -> Vec<&str> {
+        ["archive", "junk", "trash", "inbox", "delete", "move", "read", "flag"]
+            .into_iter()
+            .filter(|key| rt.find(&format!("reader-{key}")).is_some())
+            .collect()
+    };
+    assert_eq!(offered(&rt), ["archive", "junk", "trash", "move", "read", "flag"]);
+    run_now(&mut rt, Command::Junk);
+    assert_eq!(offered(&rt), ["trash", "inbox", "delete", "move", "read", "flag"]);
+    run_now(&mut rt, Command::Trash);
+    assert_eq!(discarded(&rt.state.store, open), Some(Discarded::Trash));
+    assert_eq!(offered(&rt), ["inbox", "delete", "move", "read", "flag"]);
+}
+
+#[test]
+fn trash_again_asks_before_deleting_for_good_and_keeping_it_is_the_default() {
+    let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    assert!(!run_now(&mut rt, Command::DeleteForever), "kept mail isn't deleted for good");
+    assert!(rt.find("reader-delete-dialog").is_none());
+    run_now(&mut rt, Command::Trash);
+    assert_eq!(discarded(&rt.state.store, open), Some(Discarded::Trash));
+
+    assert!(run_now(&mut rt, Command::Trash));
+    assert!(rt.find("reader-delete-dialog").is_some());
+    assert_eq!(rt.presented_focus_key(), Some("reader-delete-cancel"));
+    let subject = rt.state.store.message(open).unwrap().display_subject().to_owned();
+    assert!(texts(&rt).iter().any(|t| t.contains(&subject)), "it says which message");
+    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    settle(&mut rt);
+    assert!(rt.find("reader-delete-dialog").is_none());
+    assert!(rt.state.store.message(open).is_some(), "Return keeps it");
+
+    run_now(&mut rt, Command::DeleteForever);
+    rt.click("reader-delete-confirm");
+    settle(&mut rt);
+    assert!(rt.state.store.message(open).is_none());
+    assert!(!rt.state.reader.is_asking());
+}
+
+#[test]
+fn move_to_lists_where_the_message_can_go_and_moves_it_there() {
+    let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    rt.click("reader-move");
+    settle(&mut rt);
+    assert!(rt.state.reader.is_asking());
+    let item = |mailbox: MailboxId| format!("move-to-{}", mailbox.0);
+    assert!(rt.find(&item(fixture::PERSONAL_INBOX)).is_none(), "it is there already");
+    assert!(rt.find(&item(fixture::TRAVEL_JAPAN)).is_some());
+    assert!(rt.find(&item(fixture::WORK_INBOX)).is_none(), "another account's");
+    assert!(rt.find(&item(fixture::PERSONAL_DRAFTS)).is_none(), "mail comes there by being written");
+
+    rt.click(&item(fixture::RECEIPTS));
+    settle(&mut rt);
+    assert_eq!(mailboxes(&rt, open), [fixture::RECEIPTS]);
+    assert!(!rt.state.reader.is_asking());
+    assert!(rt.find(&item(fixture::TRAVEL_JAPAN)).is_none(), "the menu closed");
+}
+
+#[test]
+fn moving_out_of_the_open_label_takes_that_label_off() {
+    let store = fixture::demo();
+    let design = store.messages_in(Scope::Mailbox(fixture::DESIGN))[0];
+    assert!(store.message(design).unwrap().mailboxes.contains(&fixture::WORK_INBOX));
+    let mut rt = reading(store, Scope::Mailbox(fixture::DESIGN), design, Document::default());
+    run_now(&mut rt, Command::MoveTo);
+    rt.click(&format!("move-to-{}", fixture::RELEASE.0));
+    settle(&mut rt);
+    assert_eq!(mailboxes(&rt, design), [fixture::RELEASE], "out of the Inbox and Design both");
+}

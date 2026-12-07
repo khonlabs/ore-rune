@@ -4,14 +4,74 @@
 
 #![forbid(unsafe_code)]
 
+mod account;
+pub mod adding;
+mod address;
+pub mod avatar;
+mod body;
+mod change;
+pub mod compose;
+pub mod document;
+mod draft;
+pub mod file_risk;
+pub mod filename;
 pub mod fixture;
+mod ids;
 mod intent;
 mod mailbox;
 mod message;
+pub mod new_mail;
+pub mod outbox;
+mod outgoing;
+pub mod people;
+mod platform;
+mod remote;
+pub mod request;
+pub mod retry;
+mod scope;
+pub mod search;
+mod secret;
+pub mod selection;
+mod server;
+pub mod server_search;
 mod store;
+pub mod sync;
+pub mod thread_search;
+mod upload;
 
-pub use intent::MailIntent;
+pub use account::{Account, AccountEdit, Directory, Organization, Provider, Revocation, SenderAlias};
+pub use address::{
+    Address, Typed, addr_spec, breaks_line, is_envelope_path, parse_typed, phrase, same_email, single_line,
+    unescape_quoted_pairs,
+};
+pub use body::{Body, Content, InlineImage};
+pub use change::{Change, Placement, Refile};
+pub use compose::Answer;
+pub use document::Document;
+pub use draft::{Draft, Signature, Unsendable};
+pub use ids::{AccountId, MailboxId, MessageId, OutboxId, ThreadId};
+pub use intent::{Action, MailIntent};
 pub use jiff::Timestamp;
-pub use mailbox::{Mailbox, MailboxId, MailboxRole};
-pub use message::{Address, Message, MessageId};
-pub use store::{MailStore, StoreError};
+pub use jiff::tz::TimeZone;
+pub use mailbox::{Discarded, Mailbox, MailboxRole};
+pub use message::{Attachment, Attachments, Flags, Message, NewMessage, display_subject};
+pub use outbox::{Phase, Queued, SentCopy};
+pub use outgoing::{DraftId, Envelope, OutgoingAttachment, OutgoingMessage, Prefill, Stamp};
+pub use platform::Platform;
+pub use remote::{
+    Applied, ChangeSet, Header, Progress, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchToken, ServerCopy,
+    SyncCursor, SyncScope, SyncState,
+};
+pub use request::{Call, Outcome, Request, Stage, Work};
+pub use scope::Scope;
+pub use search::{Location, SearchQuery};
+pub use secret::Secret;
+pub use selection::Selection;
+pub use server::{Protocol, Security, Server, Servers};
+pub use server_search::{SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
+pub use store::{
+    AccountRecord, Changes, MailStore, PendingWork, Saved, StoreError, Undo, base_subject, normalize_message_id,
+};
+pub use sync::ServerError;
+pub use thread_search::ThreadSearch;
+pub use upload::{DraftSave, RefusedDraft, SaveOutcome, Upload};

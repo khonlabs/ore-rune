@@ -1,0 +1,643 @@
+use std::collections::VecDeque;
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use ore_core::request::HOLD;
+use ore_core::sync::Status;
+use ore_core::{
+    Account, AccountId, Draft, DraftId, MailboxId, MailboxRole, MessageId, Phase, Prefill, RemoteMailbox,
+    RemoteMailboxId, SaveOutcome, Scope, ServerError, Stage, fixture,
+};
+use ore_mime::builder::Built;
+use ore_sync::demo::DemoServer;
+use ore_sync::{CalendarSession, SendError, Session, Transport, Watch};
+use ore_ui::format;
+use rune::{Key, Mods, Runtime};
+
+use crate::app::sync::{Providers, Revoker, Servers, demo};
+use crate::app::{App, stamp};
+use crate::testing::{self, click, command, press, reading, settle, shift_command, shows, told, window};
+
+/// A server that takes every message, or gives the answers it was told to give, one per message.
+/// It sends the mail of every account, and syncs none.
+#[derive(Clone, Default)]
+struct Server {
+    script: Arc<Mutex<Script>>,
+}
+
+#[derive(Default)]
+struct Script {
+    answers: VecDeque<SendError>,
+    /// What it took, as it took it.
+    taken: Vec<String>,
+    filing_answers: VecDeque<ServerError>,
+    /// Each copy it was given to file in Sent: where, and the copy as it was given.
+    filed: Vec<(RemoteMailboxId, String)>,
+}
+
+impl Server {
+    /// Turns the next message away with `error`.
+    fn refuse_next(&self, error: SendError) {
+        self.script().answers.push_back(error);
+    }
+
+    /// Turns the next copy to file in Sent away with `error`.
+    fn refuse_next_copy(&self, error: ServerError) {
+        self.script().filing_answers.push_back(error);
+    }
+
+    fn taken(&self) -> Vec<String> {
+        self.script().taken.clone()
+    }
+
+    fn filed(&self) -> Vec<(RemoteMailboxId, String)> {
+        self.script().filed.clone()
+    }
+
+    fn script(&self) -> MutexGuard<'_, Script> {
+        self.script.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Servers for Server {
+    fn session(&mut self, _: &Account) -> Option<Box<dyn Session>> {
+        None
+    }
+
+    fn transport(&mut self, _: &Account) -> Option<Box<dyn Transport>> {
+        Some(Box::new(self.clone()))
+    }
+
+    fn watch(&mut self, _: &Account) -> Option<Box<dyn Watch>> {
+        None
+    }
+
+    fn calendar(&mut self, _: &Account) -> Option<Box<dyn CalendarSession>> {
+        None
+    }
+
+    fn revoker(&self, _: &Account) -> Option<Revoker> {
+        None
+    }
+}
+
+impl Transport for Server {
+    fn send(&mut self, message: &Built) -> Result<(), SendError> {
+        let mut script = self.script();
+        if let Some(error) = script.answers.pop_front() {
+            return Err(error);
+        }
+        script.taken.push(String::from_utf8_lossy(&message.bytes).into());
+        Ok(())
+    }
+
+    fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {
+        let mut script = self.script();
+        if let Some(error) = script.filing_answers.pop_front() {
+            return Err(error);
+        }
+        script.filed.push((sent.clone(), String::from_utf8_lossy(&message.bytes).into()));
+        Ok(())
+    }
+}
+
+/// Servers that send no account's mail, and sync none.
+struct Unsupported;
+
+impl Servers for Unsupported {
+    fn session(&mut self, _: &Account) -> Option<Box<dyn Session>> {
+        None
+    }
+
+    fn transport(&mut self, _: &Account) -> Option<Box<dyn Transport>> {
+        None
+    }
+
+    fn watch(&mut self, _: &Account) -> Option<Box<dyn Watch>> {
+        None
+    }
+
+    fn calendar(&mut self, _: &Account) -> Option<Box<dyn CalendarSession>> {
+        None
+    }
+
+    fn revoker(&self, _: &Account) -> Option<Revoker> {
+        None
+    }
+}
+
+/// The work inbox's newest message open, in a window sending to `server` after holding each message
+/// sent for `hold`.
+fn sending(server: &Server, hold: Duration) -> (Runtime<App>, Receiver<()>, MessageId) {
+    sending_through(Box::new(server.clone()), hold)
+}
+
+/// [`sending`], through `servers`.
+fn sending_through(servers: Box<dyn Servers>, hold: Duration) -> (Runtime<App>, Receiver<()>, MessageId) {
+    let (mut app, open) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    app = app.syncing_with(servers);
+    app.choices.undo_send = hold;
+    let (rt, woken) = window(app);
+    (rt, woken, open)
+}
+
+/// Replies to the open message and sends the reply with ⇧⌘D.
+fn reply_and_send(rt: &mut Runtime<App>, woken: &Receiver<()>) {
+    click(rt, woken, "reader-reply");
+    press(rt, Key::Text("d".to_owned()), shift_command());
+    settle(rt, woken);
+}
+
+fn in_mailbox(app: &App, mailbox: MailboxId) -> Vec<MessageId> {
+    app.store.messages_in(Scope::Mailbox(mailbox)).into_owned()
+}
+
+/// The one message in the outbox, and where it stands.
+fn only_queued(app: &App) -> (ore_core::OutboxId, Phase) {
+    let queued: Vec<_> = app.store.outbox().map(|queued| (queued.id, queued.phase.clone())).collect();
+    let [only] = &queued[..] else { panic!("one message in the outbox: {queued:?}") };
+    only.clone()
+}
+
+const SUBJECT: &str = "Re: ร่างดีไซน์หน้า Reader รอบสอง";
+
+/// Whether one composer is open, expanded, and the window shows `subject`.
+fn writing(rt: &Runtime<App>, subject: &str) -> bool {
+    let is_page = |key: &str| key.starts_with("composer-") && key.ends_with("-page");
+    let pages =
+        rt.elements().into_iter().filter(|element| !element.exiting && element.key.as_deref().is_some_and(is_page));
+    pages.count() == 1 && shows(rt, subject)
+}
+
+#[test]
+fn a_message_sent_is_held_with_undo_and_leaves_drafts() {
+    let server = Server::default();
+    let (mut rt, woken, _) = sending(&server, Duration::from_secs(5));
+    let drafts_before = in_mailbox(&rt.state, fixture::WORK_DRAFTS);
+    reply_and_send(&mut rt, &woken);
+
+    assert!(rt.find("composer-1-panel").is_none(), "its composer closed");
+    assert!(matches!(only_queued(&rt.state).1, Phase::Held { .. }));
+    assert_eq!(in_mailbox(&rt.state, fixture::WORK_DRAFTS), drafts_before, "kept in Drafts no longer");
+    assert_eq!(told(&rt).iter().map(|(_, said)| said.as_str()).collect::<Vec<_>>(), ["Sending…"]);
+    assert!(server.taken().is_empty(), "held");
+}
+
+#[test]
+fn undo_takes_a_held_message_back_to_drafts_and_opens_it_again() {
+    let server = Server::default();
+    let (mut rt, woken, _) = sending(&server, Duration::from_secs(5));
+    reply_and_send(&mut rt, &woken);
+    let (id, _) = told(&rt)[0].clone();
+    click(&mut rt, &woken, &format!("notice-{id}-undo"));
+
+    assert_eq!(rt.state.store.outbox().count(), 0);
+    assert!(told(&rt).is_empty(), "the notice closed");
+    assert!(writing(&rt, SUBJECT), "open again");
+    assert!(shows(&rt, SUBJECT));
+    let back = in_mailbox(&rt.state, fixture::WORK_DRAFTS);
+    assert!(back.iter().any(|m| rt.state.store.message(*m).is_some_and(|m| m.subject == SUBJECT)), "in Drafts");
+    assert!(server.taken().is_empty());
+}
+
+#[test]
+fn command_z_takes_back_the_message_just_sent() {
+    let server = Server::default();
+    let (mut rt, woken, _) = sending(&server, Duration::from_secs(5));
+    reply_and_send(&mut rt, &woken);
+    press(&mut rt, Key::Command('z'), command());
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.store.outbox().count(), 0);
+    assert!(writing(&rt, SUBJECT));
+}
+
+#[test]
+fn a_message_goes_once_its_hold_ends_and_is_filed_in_sent_in_its_conversation() {
+    let server = Server::default();
+    let (mut rt, woken, open) = sending(&server, Duration::from_millis(20));
+    reply_and_send(&mut rt, &woken);
+
+    std::thread::sleep(Duration::from_millis(30));
+    rt.frame(1.0);
+    settle(&mut rt, &woken);
+    assert!(told(&rt).is_empty(), "on its way, it can't be taken back");
+    let taken = server.taken();
+    assert_eq!(taken.len(), 1);
+    assert!(taken[0].contains("To: Ploy Srisuk <ploy@ore.example>"), "{}", taken[0]);
+    assert_eq!(rt.state.store.outbox().count(), 0);
+
+    let copy = in_mailbox(&rt.state, fixture::WORK_SENT)[0];
+    assert_eq!(rt.state.store.message(copy).map(|m| m.subject.as_str()), Some(SUBJECT));
+    assert!(rt.state.store.conversation(open).contains(&copy), "beside the message it answers");
+}
+
+#[test]
+fn a_message_sent_without_a_hold_goes_at_once() {
+    let server = Server::default();
+    let (mut rt, woken, _) = sending(&server, Duration::ZERO);
+    reply_and_send(&mut rt, &woken);
+    assert!(told(&rt).is_empty(), "nothing to take back");
+    assert_eq!(server.taken().len(), 1);
+}
+
+#[test]
+fn a_try_that_fails_for_now_waits_quietly_until_tried_again() {
+    let server = Server::default();
+    server.refuse_next(SendError::TurnedBack(ServerError::Unavailable("No connection.".to_owned())));
+    let (mut rt, woken, _) = sending(&server, Duration::ZERO);
+    reply_and_send(&mut rt, &woken);
+
+    let (id, phase) = only_queued(&rt.state);
+    assert!(matches!(phase, Phase::Retrying { tries: 1, .. }), "{phase:?}");
+    assert!(told(&rt).is_empty(), "nothing for the person to do");
+    assert!(shows(&rt, "1 Message Waiting to Send"), "the Outbox shows it waiting");
+
+    click(&mut rt, &woken, "outbox-button");
+    click(&mut rt, &woken, &format!("outbox-{}-send", id.0));
+    assert_eq!(rt.state.store.outbox().count(), 0, "it went");
+    assert_eq!(server.taken().len(), 1);
+}
+
+#[test]
+fn a_message_refused_waits_in_the_outbox_to_be_changed() {
+    let server = Server::default();
+    server.refuse_next(SendError::TurnedBack(ServerError::Refused("Recipient unknown.".to_owned())));
+    let (mut rt, woken, _) = sending(&server, Duration::ZERO);
+    reply_and_send(&mut rt, &woken);
+
+    let (id, phase) = only_queued(&rt.state);
+    assert!(matches!(phase, Phase::Unsent { maybe_sent: false, .. }), "{phase:?}");
+    assert!(shows(&rt, &format!("Couldn’t send “{SUBJECT}”. It waits in the Outbox.")));
+    assert!(shows(&rt, "1 Unsent Message"));
+
+    click(&mut rt, &woken, "outbox-button");
+    assert!(shows(&rt, "Recipient unknown."));
+    click(&mut rt, &woken, &format!("outbox-{}-edit", id.0));
+    assert_eq!(rt.state.store.outbox().count(), 0);
+    assert!(rt.find("outbox-button").is_none(), "nothing waits");
+    assert!(writing(&rt, SUBJECT), "open to change");
+    assert!(
+        in_mailbox(&rt.state, fixture::WORK_DRAFTS).iter().any(|m| rt
+            .state
+            .store
+            .message(*m)
+            .is_some_and(|m| m.subject == SUBJECT))
+    );
+}
+
+#[test]
+fn a_message_that_may_have_arrived_says_so_and_can_be_thrown_away() {
+    let server = Server::default();
+    server.refuse_next(SendError::Uncertain("The connection dropped.".to_owned()));
+    let (mut rt, woken, _) = sending(&server, Duration::ZERO);
+    reply_and_send(&mut rt, &woken);
+
+    let (id, phase) = only_queued(&rt.state);
+    assert!(matches!(phase, Phase::Unsent { maybe_sent: true, .. }), "{phase:?}");
+    assert!(shows(&rt, &format!("“{SUBJECT}” may not have been sent. It waits in the Outbox.")));
+
+    click(&mut rt, &woken, "outbox-button");
+    click(&mut rt, &woken, &format!("outbox-{}-discard", id.0));
+    click(&mut rt, &woken, "outbox-question-confirm");
+    assert_eq!(rt.state.store.outbox().count(), 0);
+    assert!(server.taken().is_empty());
+}
+
+/// A new message from the work account to Ploy, saying `words`.
+fn note(app: &mut App, words: &str) -> Draft {
+    note_from(app, fixture::WORK, words)
+}
+
+/// A new message from `account` to Ploy, saying `words`.
+fn note_from(app: &mut App, account: AccountId, words: &str) -> Draft {
+    let account = app.store.account(account).expect("the account").clone();
+    let mut draft = Draft::start(app.new_draft_id(), &Prefill::default(), &account);
+    draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
+    draft.subject = words.to_owned();
+    draft.text.insert_str(0, words);
+    draft
+}
+
+#[test]
+fn messages_due_together_go_in_the_order_they_were_sent() {
+    let server = Server::default();
+    let (mut rt, woken, _) = sending(&server, Duration::ZERO);
+    rt.update(|app, _| {
+        for words in ["The first note", "The second note", "The third note"] {
+            let draft = note(app, words);
+            app.send(draft);
+        }
+    });
+    settle(&mut rt, &woken);
+
+    let taken = server.taken();
+    let [first, second, third] = &taken[..] else { panic!("all went: {taken:#?}") };
+    assert!(first.contains("The first note"));
+    assert!(second.contains("The second note"));
+    assert!(third.contains("The third note"));
+}
+
+/// A server that keeps quiet until let go, then takes the message as `server` does: one that
+/// never finishes answering, for as long as a test needs it to.
+#[derive(Clone)]
+struct Quiet {
+    let_go: Arc<Mutex<Receiver<()>>>,
+    server: Server,
+}
+
+impl Transport for Quiet {
+    fn send(&mut self, message: &Built) -> Result<(), SendError> {
+        // Let go, or the test is over.
+        self.let_go.lock().unwrap_or_else(PoisonError::into_inner).recv().unwrap_or_default();
+        self.server.send(message)
+    }
+
+    fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {
+        self.server.file_sent(message, sent)
+    }
+}
+
+/// Servers that send the work account's mail through `quiet`, and every other account's through
+/// `server`. They sync none.
+struct OneQuiet {
+    quiet: Quiet,
+    server: Server,
+}
+
+impl Servers for OneQuiet {
+    fn session(&mut self, _: &Account) -> Option<Box<dyn Session>> {
+        None
+    }
+
+    fn transport(&mut self, account: &Account) -> Option<Box<dyn Transport>> {
+        if account.id == fixture::WORK {
+            Some(Box::new(self.quiet.clone()))
+        } else {
+            Some(Box::new(self.server.clone()))
+        }
+    }
+
+    fn watch(&mut self, _: &Account) -> Option<Box<dyn Watch>> {
+        None
+    }
+
+    fn calendar(&mut self, _: &Account) -> Option<Box<dyn CalendarSession>> {
+        None
+    }
+
+    fn revoker(&self, _: &Account) -> Option<Revoker> {
+        None
+    }
+}
+
+#[test]
+fn a_server_that_keeps_quiet_holds_back_its_own_accounts_mail_alone() {
+    let server = Server::default();
+    let (let_go, waiting) = mpsc::channel();
+    let quiet = Quiet { let_go: Arc::new(Mutex::new(waiting)), server: server.clone() };
+    let (mut rt, woken, _) = sending_through(Box::new(OneQuiet { quiet, server: server.clone() }), Duration::ZERO);
+    rt.update(|app, _| {
+        let work = note_from(app, fixture::WORK, "From work, to a server that keeps quiet");
+        app.send(work);
+        let home = note_from(app, fixture::PERSONAL, "From home, sent after it");
+        app.send(home);
+    });
+
+    // The work account's server keeps quiet; the message from home goes all the same, and leaves
+    // the outbox.
+    rt.frame(1.0 / 60.0);
+    while rt.state.store.outbox().count() > 1 {
+        woken.recv_timeout(Duration::from_secs(10)).expect("the message from home goes meanwhile");
+        rt.frame(1.0 / 60.0);
+    }
+    let taken = server.taken();
+    let [home] = &taken[..] else { panic!("only the message from home went: {taken:#?}") };
+    assert!(home.contains("From home, sent after it"));
+
+    // Once its server answers, the message from work goes too.
+    let_go.send(()).unwrap();
+    settle(&mut rt, &woken);
+    let taken = server.taken();
+    let [_, work] = &taken[..] else { panic!("both went: {taken:#?}") };
+    assert!(work.contains("From work, to a server that keeps quiet"));
+    assert_eq!(rt.state.store.outbox().count(), 0);
+}
+
+#[test]
+fn while_the_outbox_is_open_the_windows_keys_wait_and_escape_closes_it() {
+    let server = Server::default();
+    server.refuse_next(SendError::TurnedBack(ServerError::Refused("Recipient unknown.".to_owned())));
+    let (mut rt, woken, open) = sending(&server, Duration::ZERO);
+    reply_and_send(&mut rt, &woken);
+    click(&mut rt, &woken, "outbox-button");
+    assert!(rt.state.outbox.is_open());
+
+    press(&mut rt, Key::Text("e".to_owned()), Mods::default());
+    assert!(in_mailbox(&rt.state, fixture::WORK_INBOX).contains(&open), "e archives nothing behind the list");
+
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt, &woken);
+    assert!(!rt.state.outbox.is_open());
+    assert!(rt.find("outbox-button").is_some(), "the message still waits");
+}
+
+#[test]
+fn a_message_from_an_account_ore_cant_send_from_yet_waits_in_the_outbox() {
+    let (mut rt, woken, _) = sending_through(Box::new(Unsupported), Duration::ZERO);
+    reply_and_send(&mut rt, &woken);
+
+    let (_, phase) = only_queued(&rt.state);
+    let Phase::Unsent { error, maybe_sent: false, .. } = phase else { panic!("waiting for the person: {phase:?}") };
+    assert_eq!(error, "Ore can’t send from Gmail accounts yet.");
+}
+
+/// A window with the demo account kept in step with `server`, sending each message at once.
+fn sending_from_demo(server: &DemoServer) -> (Runtime<App>, Receiver<()>) {
+    let servers = Providers::default().serving(demo::ACCOUNT, server);
+    let mut app = testing::demo().syncing_with(Box::new(servers));
+    app.add_demo_account();
+    app.choices.undo_send = Duration::ZERO;
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    (rt, woken)
+}
+
+/// Sends a note about `subject` from the demo account to Ploy, copied blind to `blind`.
+fn send_from_demo(rt: &mut Runtime<App>, woken: &Receiver<()>, subject: &str, blind: &str) {
+    rt.update(|app, _| {
+        let account = app.store.account(demo::ACCOUNT).expect("the demo account").clone();
+        let mut draft = Draft::start(app.new_draft_id(), &Prefill::default(), &account);
+        draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
+        draft.bcc = blind.to_owned();
+        draft.subject = subject.to_owned();
+        draft.text.insert_str(0, "See you there.");
+        app.send(draft);
+    });
+    settle(rt, woken);
+}
+
+/// The messages about `subject` in the demo account's mailbox with `role`.
+fn about(app: &App, role: MailboxRole, subject: &str) -> Vec<MessageId> {
+    let mailbox = app.store.mailbox_with_role(demo::ACCOUNT, role).expect("the demo account's mailbox").id;
+    let filed = app.store.messages_in(Scope::Mailbox(mailbox));
+    filed.iter().copied().filter(|&id| app.store.message(id).is_some_and(|m| m.subject == subject)).collect()
+}
+
+#[test]
+fn mail_sent_from_the_demo_account_comes_back_from_its_server() {
+    let server = demo::server(&demo::account());
+    let (mut rt, woken) = sending_from_demo(&server);
+    send_from_demo(&mut rt, &woken, "Back from the server", "nok@demo.example");
+
+    assert_eq!(rt.state.store.outbox().count(), 0, "it went");
+    let sent = about(&rt.state, MailboxRole::Sent, "Back from the server");
+    let [copy] = sent[..] else { panic!("one copy in Sent: {sent:?}") };
+    assert!(rt.state.store.server_copy(copy).is_some(), "the server's, in place of the one filed as it went");
+    let inbox = about(&rt.state, MailboxRole::Inbox, "Back from the server");
+    let [arrived] = inbox[..] else { panic!("sent to itself, it arrived: {inbox:?}") };
+    assert!(!rt.state.store.message(arrived).is_some_and(|m| m.is_read()), "new");
+}
+
+#[test]
+fn a_message_turned_away_for_its_accounts_password_waits_for_the_person_to_sign_in_again() {
+    let server = demo::server(&demo::account());
+    let (mut rt, woken) = sending_from_demo(&server);
+    let refused = ServerError::SignInRefused("The server turned down the password.".to_owned());
+    server.fail_with(Some(refused.clone()));
+    send_from_demo(&mut rt, &woken, "Turned away", "anan@example.org");
+
+    let (id, phase) = only_queued(&rt.state);
+    assert!(matches!(phase, Phase::Retrying { tries: 1, .. }), "{phase:?}");
+    let status = rt.state.account_status(demo::ACCOUNT);
+    assert!(matches!(&status, Some(Status::Paused { why, .. }) if *why == refused), "its account checked: {status:?}");
+
+    let calls = server.calls();
+    rt.update(|app, _| app.send_now(id));
+    settle(&mut rt, &woken);
+    assert_eq!(server.calls(), calls, "not tried while its account waits for the person");
+    let (_, phase) = only_queued(&rt.state);
+    let Phase::Retrying { tries: 2, error, .. } = phase else { panic!("tried again later: {phase:?}") };
+    assert_eq!(error, "The server turned down the password.");
+}
+
+/// A window sending to `server` each message at once, the personal account (iCloud, whose server
+/// keeps no copy of what it sends) listing its mailboxes as its server names them.
+fn sending_from_personal(server: &Server) -> (Runtime<App>, Receiver<()>) {
+    let mut app = testing::demo().syncing_with(Box::new(server.clone()));
+    let listed = [
+        ("INBOX", MailboxRole::Inbox),
+        ("Drafts", MailboxRole::Drafts),
+        ("Sent Messages", MailboxRole::Sent),
+        ("Deleted Messages", MailboxRole::Trash),
+    ];
+    let listed = listed.map(|(name, role)| RemoteMailbox::new(RemoteMailboxId::new(name), role, name));
+    app.store.replace_mailboxes(fixture::PERSONAL, listed.into()).expect("the personal account");
+    app.choices.undo_send = Duration::ZERO;
+    window(app)
+}
+
+/// Sends a note about `subject` from the personal account to Ploy, copied blind to Anan.
+fn send_from_personal(rt: &mut Runtime<App>, woken: &Receiver<()>, subject: &str) {
+    rt.update(|app, _| {
+        let account = app.store.account(fixture::PERSONAL).expect("the personal account").clone();
+        let mut draft = Draft::start(app.new_draft_id(), &Prefill::default(), &account);
+        draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
+        draft.bcc = "anan@example.org".to_owned();
+        draft.subject = subject.to_owned();
+        draft.text.insert_str(0, "See you there.");
+        app.send(draft);
+    });
+    settle(rt, woken);
+}
+
+/// Where each copy yet to be filed in Sent on its server stands.
+fn copies(app: &App) -> Vec<Stage> {
+    app.store.sent_copies().map(|copy| copy.stage).collect()
+}
+
+#[test]
+fn a_message_whose_server_keeps_no_copy_has_its_copy_filed_in_sent_there() {
+    let server = Server::default();
+    let (mut rt, woken) = sending_from_personal(&server);
+    send_from_personal(&mut rt, &woken, "Kept in Sent");
+
+    let taken = server.taken();
+    let [went] = &taken[..] else { panic!("one message went: {taken:?}") };
+    let filed = server.filed();
+    let [(sent, copy)] = &filed[..] else { panic!("one copy filed: {filed:?}") };
+    assert_eq!(sent.as_str(), "Sent Messages", "in Sent, as the server names it");
+    assert_eq!(copy, went, "the message that went, which the transport files with its Bcc");
+    assert!(copies(&rt.state).is_empty(), "nothing left to do");
+    assert!(told(&rt).is_empty());
+    let sent_here = rt.state.store.mailbox_with_role(fixture::PERSONAL, MailboxRole::Sent).unwrap().id;
+    let subjects = in_mailbox(&rt.state, sent_here).into_iter().filter_map(|m| rt.state.store.message(m));
+    assert_eq!(subjects.filter(|m| m.subject == "Kept in Sent").count(), 1, "filed here as it went");
+}
+
+#[test]
+fn a_copy_that_cant_be_filed_for_now_is_filed_later_quietly() {
+    let server = Server::default();
+    server.refuse_next_copy(ServerError::Unavailable("No connection.".to_owned()));
+    let (mut rt, woken) = sending_from_personal(&server);
+    send_from_personal(&mut rt, &woken, "Filed later");
+
+    assert_eq!(server.taken().len(), 1, "it went");
+    assert!(server.filed().is_empty());
+    let stages = copies(&rt.state);
+    assert!(matches!(stages[..], [Stage::Due { tries: 1, .. }]), "tried again later: {stages:?}");
+    assert!(rt.state.store.outbox_due().is_some(), "the window wakes for it");
+    assert!(told(&rt).is_empty(), "nothing for the person to do");
+    assert!(rt.find("outbox-button").is_none(), "nothing waits to send");
+}
+
+#[test]
+fn a_copy_the_server_wont_take_is_given_up_with_a_word() {
+    let server = Server::default();
+    server.refuse_next_copy(ServerError::Refused("Sent is full.".to_owned()));
+    let (mut rt, woken) = sending_from_personal(&server);
+    send_from_personal(&mut rt, &woken, "Given up");
+
+    assert!(server.filed().is_empty());
+    assert!(copies(&rt.state).is_empty(), "not tried again");
+    assert!(shows(&rt, "“Given up” was sent, but its copy couldn’t be kept in Sent on the server. Sent is full."));
+}
+
+/// Has the work account keep its drafts on its server, which refuses to keep the draft "Budget"
+/// saved a hold ago: the message it is filed as, waiting in the Outbox.
+fn refused_budget(app: &mut App) -> MessageId {
+    let listing = [("INBOX", MailboxRole::Inbox), ("[Gmail]/Drafts", MailboxRole::Drafts)]
+        .map(|(name, role)| RemoteMailbox::new(RemoteMailboxId::new(name), role, name));
+    app.store.replace_mailboxes(fixture::WORK, listing.into()).unwrap();
+    let mut draft =
+        Draft::start(DraftId::new("budget"), &Prefill::default(), app.store.account(fixture::WORK).unwrap());
+    draft.subject = "Budget".to_owned();
+    let now = format::now();
+    let message = app.store.save_draft(draft, None, stamp(now - HOLD)).unwrap();
+    let saves = app.store.claim_saves(fixture::WORK, now);
+    let [save] = &saves[..] else { panic!("its upload is due: {saves:?}") };
+    app.store.answer_save(save, SaveOutcome::Refused("552 The message is too large to keep.".to_owned()), now);
+    message
+}
+
+#[test]
+fn a_draft_its_server_refused_waits_in_the_outbox_to_be_opened_or_discarded() {
+    let mut app = testing::demo().syncing_with(Box::new(Unsupported));
+    let budget = refused_budget(&mut app);
+    let (mut rt, woken) = window(app);
+    assert!(shows(&rt, "1 Draft Not Saved"));
+
+    click(&mut rt, &woken, "outbox-button");
+    assert!(shows(&rt, "552 The message is too large to keep."));
+    click(&mut rt, &woken, &format!("outbox-draft-{}-open", budget.0));
+    assert!(writing(&rt, "Budget"), "open to be changed");
+    assert!(rt.find("outbox-button").is_some(), "it waits until it is saved again");
+
+    click(&mut rt, &woken, "outbox-button");
+    click(&mut rt, &woken, &format!("outbox-draft-{}-discard", budget.0));
+    assert!(shows(&rt, "It isn’t on the server, and it can’t be recovered."));
+    click(&mut rt, &woken, "outbox-question-confirm");
+    assert!(rt.state.dock.is_empty(), "its composer closed, so it can't keep it again");
+    assert_eq!(rt.state.store.draft(budget), None);
+    assert!(rt.find("outbox-button").is_none());
+}

@@ -1,0 +1,208 @@
+//! The calendar half of the window: the page it shows, drawn by the clock to the minute, and the
+//! person's choices of how it looks, kept between launches.
+
+use ore_calendar::{CalendarIntent, CalendarStore, IntentError, Notice as CalendarNotice, Window};
+use ore_core::people::People;
+use ore_core::{Account, Address};
+use ore_feature_calendar::{CalendarChoice, CalendarChoices, CalendarHalf, Kind, Weeks};
+use ore_ui::format;
+use rune::{Tx, WakeKey};
+
+use super::history::{Change, ChangeId};
+use super::notices::Notice;
+use super::prefs::Preference;
+use super::{App, random_number};
+
+/// The wake that moves the calendar on to the next minute while it shows.
+const MINUTE_DUE: WakeKey = WakeKey::new(6);
+
+/// How many of the newest messages say whom the person exchanges mail with.
+const CORRESPONDENCE: usize = 2_000;
+
+/// The half of the window that shows. Each keeps where the person was in it while the other shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Half {
+    #[default]
+    Mail,
+    Calendar,
+}
+
+impl Half {
+    /// In the order the window's switch offers them.
+    pub(crate) const ALL: [Self; 2] = [Self::Mail, Self::Calendar];
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Mail => "Mail",
+            Self::Calendar => "Calendar",
+        }
+    }
+
+    /// How the preferences keep it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Mail => "mail",
+            Self::Calendar => "calendar",
+        }
+    }
+
+    /// The half kept as `name`, if it is one.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|half| half.name() == name)
+    }
+}
+
+/// The calendar's side of the window's state.
+pub(crate) struct Calendar {
+    /// Where the person is in it, and the clock it is drawn by.
+    pub(crate) half: CalendarHalf,
+    /// How the person chose it look.
+    pub(crate) choices: CalendarChoices,
+    /// The system's languages, most preferred first: their region says which day weeks start on
+    /// when the person leaves that to the system.
+    languages: Vec<String>,
+    /// What the page read when the calendars were last asked to look back: they are asked again
+    /// once it moves, or the calendar shows again.
+    looked_back: Option<Window>,
+}
+
+impl Calendar {
+    /// The calendar on today, in `view`, laid out as `choices` say.
+    pub(crate) fn new(view: Kind, choices: CalendarChoices) -> Self {
+        let languages = rune::system_languages();
+        let weeks = weeks(&choices, &languages);
+        let half = CalendarHalf::new(view, format::now(), format::zone(), weeks);
+        Self { half, choices, languages, looked_back: None }
+    }
+
+    fn weeks(&self) -> Weeks {
+        weeks(&self.choices, &self.languages)
+    }
+
+    /// Follows the clock and the system's zone. True when the calendar is drawn differently.
+    fn keep_time(&mut self) -> bool {
+        self.half.keep_time(format::now(), format::zone())
+    }
+}
+
+/// What a change to the calendars did, in the words of its notice.
+fn said(calendars: &CalendarStore, notice: CalendarNotice) -> String {
+    let what = match notice {
+        CalendarNotice::Added => "Event added",
+        CalendarNotice::Moved => "Event moved",
+        CalendarNotice::Changed => "Event changed",
+        CalendarNotice::EventsChanged => "Events changed",
+        CalendarNotice::Deleted => "Event deleted",
+        CalendarNotice::EventsDeleted => "Events deleted",
+        CalendarNotice::MovedTo(to) => match calendars.calendar(to) {
+            Some(calendar) => return format!("Event moved to {}", calendar.title()),
+            None => "Event moved",
+        },
+        CalendarNotice::CalendarRemoved => "Calendar removed",
+    };
+    what.to_owned()
+}
+
+/// The weeks `choices` make, the day they start on read from `languages` when left to the system.
+fn weeks(choices: &CalendarChoices, languages: &[String]) -> Weeks {
+    Weeks { first: choices.week_start.weekday(languages), weekends: choices.weekends }
+}
+
+impl App {
+    /// Up to `limit` people `typed` could mean: those the person's events are with first, then those
+    /// they exchange mail with ([`CORRESPONDENCE`]); never the person, at any address they send
+    /// from. Read from the stores in memory as each letter is typed.
+    pub(crate) fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
+        let mut people = People::default();
+        self.calendars.meet_guests(&mut people);
+        self.store.meet_correspondents(&mut people, CORRESPONDENCE);
+        for sender in self.store.accounts().iter().flat_map(Account::senders) {
+            people.forget(&sender.email);
+        }
+        people.matching(typed, limit)
+    }
+
+    /// Shows `half` of the window, which it opens on next time too.
+    pub(crate) fn show_half(&mut self, half: Half) {
+        if self.half == half {
+            return;
+        }
+        self.half = half;
+        // The half that shows is drawn anew: the message the reader shows doesn't come in again.
+        self.reader.rest();
+        match half {
+            Half::Calendar => {
+                // The clock moved on while the mail showed, the machine may have changed zone, and
+                // the calendars may have changed.
+                format::reread_zone();
+                self.calendar.keep_time();
+                self.look_at_calendars();
+            }
+            Half::Mail => {
+                self.calendar.half.dismiss();
+                // What couldn't be read of the past is asked for again when the calendar shows.
+                self.calendar.looked_back = None;
+            }
+        }
+        self.preferences.keep(Preference::Half(half));
+    }
+
+    /// Moves the calendar on with the clock while it shows, waking for the next minute, and has the
+    /// calendars read for what its page reaches back to before the horizon; `now` is the window's
+    /// clock. True when what it shows changed.
+    pub(super) fn poll_calendar(&mut self, now: f64, tx: &mut Tx) -> bool {
+        if self.half != Half::Calendar {
+            tx.cancel_wake(MINUTE_DUE);
+            return false;
+        }
+        let changed = self.calendar.keep_time();
+        let window = self.calendar.half.reading_window();
+        if self.calendar.looked_back.replace(window) != Some(window) {
+            self.look_back_in_calendars(window);
+        }
+        let wait = format::now().duration_until(self.calendar.half.next_minute());
+        tx.wake_at_key(MINUTE_DUE, now + wait.as_secs_f64().max(0.0));
+        changed
+    }
+
+    /// Makes the change to the calendars the person asked for; the store hands it to their services
+    /// in turn. A change that doesn't show for itself is kept to take back and said, with Undo:
+    /// "Event deleted". Tells them when it can't be made.
+    pub(crate) fn change_calendars(&mut self, intent: CalendarIntent) {
+        let change = match self.calendars.apply(intent, format::now(), random_number) {
+            Ok(change) => change,
+            Err(IntentError::Unchanged) => return,
+            Err(err) => return self.tell(format!("The calendar couldn’t be changed. {err}")),
+        };
+        if let Some(notice) = change.notice {
+            let what = said(&self.calendars, notice);
+            let change = self.history.record(Change::Calendar(change));
+            self.notices.say(Notice::Changed { what, change });
+        }
+    }
+
+    /// Takes back `calendars`, the change to them that history keeps as `change`; `now` is the
+    /// window's clock, for its notice to close. Tells the person when it is past taking back.
+    pub(super) fn take_back_calendars(&mut self, change: ChangeId, calendars: &ore_calendar::Change, now: f64) {
+        self.notices.withdraw(change, now);
+        if let Err(err) = self.calendars.undo(calendars, format::now()) {
+            self.tell(err.to_string());
+        }
+    }
+
+    /// Makes `choice` of how the calendar looks, its pages laid out again by it, and keeps it.
+    pub(crate) fn make_calendar_choice(&mut self, choice: CalendarChoice) {
+        self.calendar.choices.apply(choice.clone());
+        let weeks = self.calendar.weeks();
+        self.calendar.half.browsing_mut().set_weeks(weeks);
+        self.preferences.keep(Preference::Calendar(choice));
+    }
+
+    /// Keeps `kind`, the view the person chose, for the calendar to open in next time.
+    pub(crate) fn keep_calendar_view(&mut self, kind: Kind) {
+        self.preferences.keep(Preference::CalendarView(kind));
+    }
+}
+
+#[cfg(test)]
+mod tests;

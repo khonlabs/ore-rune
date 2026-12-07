@@ -1,0 +1,26 @@
+[package]
+name = "ore-sync"
+description = "Keeping Ore's accounts in step with their servers and sending their mail: the session and transport each provider gives (IMAP and SMTP, Gmail, Outlook, Google Calendar, the demo server), the jobs an account's worker does, and a mail server in memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+jiff.workspace = true
+memchr.workspace = true
+ore-calendar.workspace = true
+ore-core.workspace = true
+ore-imap.workspace = true
+ore-keychain.workspace = true
+ore-mime.workspace = true
+ore-net.workspace = true
+ore-oauth.workspace = true
+ore-smtp.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

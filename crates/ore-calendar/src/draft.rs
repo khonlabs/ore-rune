@@ -1,0 +1,347 @@
+//! An event as the person edits it before it is saved: a new one, a copy of another, or an
+//! occurrence of one already there. The editor's rules live here, not in the view: what moving the
+//! start does to the end and to a repeat, who joins the guest list with the first guest, what a
+//! kind of event sets, which reminders a calendar's give way to. Saving turns the edit into the
+//! change to make ([`Save`]), which the caller asks the person about and hands to the store.
+
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+
+use crate::calendar::{Calendar, CalendarId};
+use crate::change::EventChanges;
+use crate::event::{
+    Attendee, Availability, Conference, ConferenceStatus, Event, EventId, Kind, Response, Visibility, new_event_id,
+};
+use crate::intent::{copy_of, new_event, owner};
+use crate::notes;
+use crate::occurrence::Occurrence;
+use crate::permissions::Permissions;
+use crate::store::CalendarStore;
+use crate::time::EventTime;
+
+mod finding;
+mod guests;
+mod kinds;
+mod reminders;
+mod when;
+
+pub use guests::{GuestError, choosing_guest, read_guests, typing_guest};
+pub use kinds::{KindChoice, work_place_title};
+pub use reminders::{added_minutes, reminder_choices};
+pub use when::{Repeating, new_event_start};
+
+/// An event being edited.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    /// The event as it was when the editor opened: for an occurrence, its event at the
+    /// occurrence's time; for a new event, as it was made.
+    original: Event,
+    /// The occurrence it edits; None for a new event.
+    occurrence: Option<EventId>,
+    /// The event as edited, its notes aside.
+    event: Event,
+    /// The notes as plain text, as the person writes them.
+    notes: String,
+    /// The original's notes as plain text: notes the person left alone keep the original's markup.
+    original_notes: String,
+    /// The time the event had before it was made all-day, to give it back its time of day.
+    timed: Option<EventTime>,
+}
+
+/// What saving a draft does. The event and its changes are boxed: a save waits in what the
+/// person is asked, beside changes that carry only an id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Save {
+    Create(Box<Event>),
+    /// The occurrence edited by `changes`, as many of its series as the person chooses.
+    Update {
+        occurrence: EventId,
+        changes: Box<EventChanges>,
+    },
+    /// The event moved to another of its account's calendars, a series whole, edited on the way.
+    Move {
+        occurrence: EventId,
+        to: CalendarId,
+        changes: Box<EventChanges>,
+    },
+}
+
+impl Draft {
+    /// A draft of `event`, a new one ([`new_event`]) or a copy: saved, it is added.
+    pub fn new(event: Event) -> Self {
+        let notes = notes::words(&event.details);
+        Self { original: event.clone(), occurrence: None, event, original_notes: notes.clone(), notes, timed: None }
+    }
+
+    /// A draft of a new event at `time` on the calendar new events go on; None without a calendar
+    /// to put it on. `random` draws its id.
+    pub fn new_at(store: &CalendarStore, time: EventTime, random: &mut impl FnMut() -> u128) -> Option<Self> {
+        let calendar = store.default_calendar()?;
+        Some(Self::new(new_event(calendar, time, random)))
+    }
+
+    /// A draft of a new event on `day` (read in `zone`), at the time [`new_event_start`] picks for
+    /// it and as long as its account's events usually are; None without a calendar to put it on.
+    pub fn new_on(
+        store: &CalendarStore,
+        day: jiff::civil::Date,
+        now: Timestamp,
+        zone: &TimeZone,
+        random: &mut impl FnMut() -> u128,
+    ) -> Option<Self> {
+        Self::new_from(store, new_event_start(day, now, zone), zone, random)
+    }
+
+    /// A draft of a new event from `start`, written in `zone`, as long as its account's events
+    /// usually are, on the calendar new events go on; None without a calendar to put it on.
+    pub fn new_from(
+        store: &CalendarStore,
+        start: Timestamp,
+        zone: &TimeZone,
+        random: &mut impl FnMut() -> u128,
+    ) -> Option<Self> {
+        let calendar = store.default_calendar()?;
+        let minutes = store.settings(calendar.account).default_event_minutes;
+        let end = start.saturating_add(SignedDuration::from_mins(minutes.into())).unwrap_or(start);
+        Some(Self::new(new_event(calendar, EventTime::timed(start, end, zone.iana_name()), random)))
+    }
+
+    /// A draft of `occurrence`: its event at its own time.
+    pub fn of(occurrence: &Occurrence) -> Self {
+        let event = Event { time: occurrence.time.clone(), ..(*occurrence.event).clone() };
+        Self { occurrence: Some(occurrence.id()), ..Self::new(event) }
+    }
+
+    /// A draft of a new event like `occurrence`, at its time: on its calendar when events can be
+    /// added there, else on the calendar new events go on; None without one. The person organizes
+    /// the copy; its guests are invited anew, and it gets a call of its own when the original had
+    /// one ([`copy_of`]).
+    pub fn duplicate(
+        occurrence: &Occurrence,
+        store: &CalendarStore,
+        random: &mut impl FnMut() -> u128,
+    ) -> Option<Self> {
+        let source = &occurrence.event;
+        let calendar = store
+            .calendar(source.calendar)
+            .filter(|calendar| calendar.is_writable() && !calendar.hidden)
+            .or_else(|| store.default_calendar())?;
+        let copy = copy_of(source, calendar, occurrence.time.clone(), random);
+        let me = owner(calendar);
+        // The person's own copy of the original is theirs only on the calendar it was on.
+        let same_calendar = calendar.id == source.calendar;
+        let mut attendees = copy
+            .attendees
+            .iter()
+            .map(|attendee| match attendee.is_self && same_calendar {
+                true => Attendee { response: Response::Accepted, organizer: true, comment: None, ..attendee.clone() },
+                false => Attendee { is_self: false, organizer: false, ..attendee.clone() },
+            })
+            .collect();
+        add_organizer(&mut attendees, calendar);
+        Some(Self::new(Event { organizer: Some(me.clone()), creator: Some(me), attendees, ..copy }))
+    }
+
+    /// The event as edited, its notes aside: see [`notes`](Self::notes).
+    pub fn event(&self) -> &Event {
+        &self.event
+    }
+
+    /// The event as it was when the editor opened.
+    pub fn original(&self) -> &Event {
+        &self.original
+    }
+
+    /// The occurrence it edits; None for a new event.
+    pub fn occurrence(&self) -> Option<&EventId> {
+        self.occurrence.as_ref()
+    }
+
+    pub fn is_new(&self) -> bool {
+        self.occurrence.is_none()
+    }
+
+    /// The notes as plain text.
+    pub fn notes(&self) -> &str {
+        &self.notes
+    }
+
+    pub fn set_title(&mut self, title: String) {
+        self.event.title = title;
+    }
+
+    pub fn set_location(&mut self, location: String) {
+        self.event.location = location;
+    }
+
+    pub fn set_notes(&mut self, notes: String) {
+        self.notes = notes;
+    }
+
+    /// One of the calendar's event colours by its id in the palette; None for the calendar's own.
+    pub fn set_color(&mut self, color: Option<String>) {
+        self.event.color = color;
+    }
+
+    pub fn set_availability(&mut self, availability: Availability) {
+        self.event.availability = availability;
+    }
+
+    pub fn set_visibility(&mut self, visibility: Visibility) {
+        self.event.visibility = visibility;
+    }
+
+    /// The calendar the event is on as edited.
+    pub fn calendar<'a>(&self, store: &'a CalendarStore) -> Option<&'a Calendar> {
+        store.calendar(self.event.calendar)
+    }
+
+    /// The calendars the event may go on: any events can be added to, or for an event already
+    /// there, those of its own account (an event moves only within its account).
+    pub fn calendar_choices<'a>(&self, store: &'a CalendarStore) -> Vec<&'a Calendar> {
+        let account = store.calendar(self.original.calendar).map(|calendar| calendar.account);
+        let mut choices = store.writable_calendars();
+        choices.retain(|calendar| self.is_new() || Some(calendar.account) == account);
+        choices
+    }
+
+    /// Puts the event on `calendar`. A new event becomes the calendar owner's own; a call still to
+    /// be made goes when the calendar can't make one.
+    pub fn set_calendar(&mut self, calendar: &Calendar) {
+        self.event.calendar = calendar.id;
+        if self.is_new() {
+            let me = owner(calendar);
+            self.event.organizer = Some(me.clone());
+            self.event.creator = Some(me);
+            self.event.attendees.retain(|attendee| !attendee.is_self);
+            add_organizer(&mut self.event.attendees, calendar);
+        }
+        let pending = self.event.conference.as_ref().is_some_and(|call| call.status == Some(ConferenceStatus::Pending));
+        if pending && !calendar.can_add_google_meet() {
+            self.event.conference = None;
+        }
+    }
+
+    /// Whether the event has a call or can be given one.
+    pub fn can_have_call(&self, store: &CalendarStore) -> bool {
+        self.event.conference.is_some() || self.calendar(store).is_some_and(Calendar::can_add_google_meet)
+    }
+
+    /// Gives the event a video call, the one it had when the editor opened or a new Google Meet
+    /// call, or takes its call off. `random` draws the id a new call is asked for under.
+    pub fn set_call(&mut self, on: bool, random: &mut impl FnMut() -> u128) {
+        self.event.conference = on.then(|| {
+            self.original.conference.clone().unwrap_or_else(|| Conference::new_google_meet(new_event_id(random())))
+        });
+    }
+
+    /// What the person may change: everything on a new event, else what the event's calendar
+    /// allows on it as it was.
+    pub fn permissions(&self, store: &CalendarStore) -> Permissions {
+        if self.is_new() {
+            return Permissions {
+                edit_details: true,
+                invite_guests: true,
+                manage_guests: true,
+                change_guest_permissions: true,
+                delete: false,
+                respond: false,
+                change_own_settings: true,
+                move_to_another_calendar: true,
+                see_details: true,
+            };
+        }
+        store
+            .calendar(self.original.calendar)
+            .map(|calendar| Permissions::of(&self.original, calendar))
+            .unwrap_or_default()
+    }
+
+    /// Why the event's details can't be changed; None when they can.
+    pub fn read_only_reason(&self, store: &CalendarStore) -> Option<&'static str> {
+        if self.permissions(store).edit_details {
+            return None;
+        }
+        let writable = store.calendar(self.original.calendar).is_some_and(Calendar::is_writable);
+        Some(if !writable {
+            "This calendar is read-only."
+        } else if self.original.kind != Kind::Standard {
+            "This kind of event is changed in Google Calendar."
+        } else if self.original.locked {
+            "This event is locked."
+        } else {
+            "Only the organizer can change this event. Your reminders and color are yours to change."
+        })
+    }
+
+    /// The event as saving would leave it: with the notes the person wrote, if they changed them.
+    pub fn edited(&self) -> Event {
+        let mut event = self.event.clone();
+        if self.notes != self.original_notes {
+            event.details.clone_from(&self.notes);
+        }
+        event
+    }
+
+    /// Whether the draft differs from the event as it was: closing it, or opening another, asks
+    /// first.
+    pub fn has_changes(&self) -> bool {
+        let edited = self.edited();
+        match self.is_new() {
+            true => edited != self.original,
+            false => {
+                edited.calendar != self.original.calendar || !EventChanges::between(&self.original, &edited).is_empty()
+            }
+        }
+    }
+
+    /// Whether it can be saved: a new event always can, one already there once something changed.
+    pub fn can_save(&self) -> bool {
+        self.is_new() || self.has_changes()
+    }
+
+    /// Whether saving it changes one occurrence of a repeating event, whose person chooses which
+    /// of the series' events the change reaches.
+    pub fn changes_a_series(&self) -> bool {
+        self.occurrence.as_ref().is_some_and(|id| id.instance.is_some())
+    }
+
+    /// Whether guests besides the person would hear of saving it, were they emailed: a new event's
+    /// invitations; for an event the person organizes, a move, or a change to what, when or where
+    /// it is or to who else comes.
+    pub fn concerns_guests(&self) -> bool {
+        let edited = self.edited();
+        let has_guests = edited.guests().next().is_some();
+        if self.is_new() {
+            return has_guests;
+        }
+        let moved = edited.calendar != self.original.calendar;
+        let changes = EventChanges::between(&self.original, &edited);
+        self.original.is_organizer() && has_guests && (moved || changes.concerns_guests())
+    }
+
+    /// The change saving makes.
+    pub fn save(self) -> Save {
+        let edited = self.edited();
+        let Some(occurrence) = self.occurrence else { return Save::Create(Box::new(edited)) };
+        let changes = Box::new(EventChanges::between(&self.original, &edited));
+        match edited.calendar == self.original.calendar {
+            true => Save::Update { occurrence, changes },
+            false => Save::Move { occurrence, to: edited.calendar, changes },
+        }
+    }
+}
+
+/// Puts the owner of `calendar` at the head of a guest list that lacks them, as its organizer: an
+/// event with guests lists the person too. Only a primary calendar names its owner.
+fn add_organizer(attendees: &mut Vec<Attendee>, calendar: &Calendar) {
+    let Some(email) = owner(calendar).email.filter(|_| !attendees.is_empty()) else { return };
+    if attendees.iter().any(|attendee| attendee.is_self || attendee.is(&email)) {
+        return;
+    }
+    attendees
+        .insert(0, Attendee { response: Response::Accepted, is_self: true, organizer: true, ..Attendee::new(email) });
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

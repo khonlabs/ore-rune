@@ -1,0 +1,48 @@
+//! Keeping Ore's accounts in step with their servers, and sending their mail. A [`Session`] is what
+//! Ore asks of a server, whatever kind it is, and a [`Transport`] what sends through it: each
+//! provider gives its own ([`imap`] with [`smtp`], [`gmail`], [`graph`], the [`demo`] server). A connection that
+//! signs in with a password reads it from the system's credential store ([`Credentials`]) each
+//! time, and an account is signed in to before it is added, or its password kept ([`sign_in`]);
+//! people sign in to Google on its page ([`google`]) and to Outlook on Microsoft's ([`graph`]), with
+//! the client Ore is at each, and the refresh token is kept in the same store ([`RefreshToken`]). An
+//! account's worker holds its session and does one [`Job`] at a time ([`run`]). Beside it, a
+//! [`Watch`] waits for the server to say what changes, unasked. [`Syncing`] stands between the
+//! account's state machine ([`ore_core::sync`]) and the store: what each job takes from the store,
+//! and what its result does to it.
+//!
+//! Nothing here touches the disk, the screen or the clock: the app runs the workers and the timers.
+
+#![forbid(unsafe_code)]
+
+pub mod calendar;
+mod credentials;
+pub mod demo;
+pub mod gmail;
+pub mod google;
+pub mod google_calendar;
+pub mod graph;
+pub mod imap;
+mod job;
+mod session;
+mod sign_in;
+pub mod smtp;
+mod syncing;
+mod transport;
+mod watch;
+
+pub use calendar::{CalendarSession, CallError, EventsRead, Next};
+pub use credentials::{Credentials, RefreshToken};
+pub use job::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
+pub use session::Session;
+pub use sign_in::sign_in;
+pub use syncing::{Older, Syncing, Turn};
+pub use transport::{SendError, Transport};
+pub use watch::{Stop, Unwatched, Watch};
+
+use ore_core::ServerError;
+use ore_net::stream::ConnectError;
+
+/// A server that couldn't be reached, or not privately, stops everything until it can.
+fn unreachable(error: ConnectError) -> ServerError {
+    ServerError::Unavailable(error.to_string())
+}

@@ -1,11 +1,17 @@
 //! Small pieces every feature draws the same way.
 
-use rune::{Color, El, col, el, text};
-use rune_kit::Kit;
+use std::ops::Range;
 
-use crate::space;
+use rune::{Align, Color, El, Image, Shadow, Span, SurfaceFit, Tx, col, el, rich, row, text};
+use rune_kit::{Button, ButtonVariant, Dialog, DialogMetrics, Kit, SegmentedMetrics};
 
-/// What an empty pane says: a title and one line on why it is empty or what to do next.
+use crate::{Scheme, space};
+
+/// The widest an empty state's words run before they wrap: a comfortable line to read.
+const EMPTY_STATE_MEASURE: f32 = 52.0 * space::GRID;
+
+/// What an empty pane says: a title and a line or two on why it is empty or what to do next,
+/// centred, wrapping at a width that reads easily however wide the pane.
 pub fn empty_state(k: &Kit, title: &str, detail: &str) -> El {
     col()
         .w_full()
@@ -13,8 +19,27 @@ pub fn empty_state(k: &Kit, title: &str, detail: &str) -> El {
         .center()
         .gap(space::XS)
         .padding(space::LG)
-        .child(text(title.to_owned()).font(k.ty.body_medium).color(k.c.text_base))
-        .child(text(detail.to_owned()).font(k.ty.small).color(k.c.text_muted).wrap())
+        .child(text(title.to_owned()).font(k.ty.body_medium).color(k.c.text_base).align(Align::Center))
+        .child(
+            text(detail.to_owned())
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap()
+                .align(Align::Center)
+                .max_w(EMPTY_STATE_MEASURE),
+        )
+}
+
+/// An [`empty_state`] with what the person can do about it: `actions`, a row of buttons, under
+/// the words.
+pub fn empty_state_with_actions(k: &Kit, title: &str, detail: &str, actions: El) -> El {
+    empty_state(k, title, detail).child(actions.mt(space::MD))
+}
+
+/// `content` with the byte ranges `marks` in bold, which reads on any fill, a selected row's
+/// included: the words a search found, say.
+pub fn marked_text(content: String, marks: &[Range<usize>]) -> El {
+    text(content).spans(marks.iter().map(|mark| Span::new(mark.start, mark.end).bold()).collect::<Vec<_>>())
 }
 
 /// The unread marker beside a row: a dot in the signal colour.
@@ -26,3 +51,142 @@ pub fn unread_dot(signal: Color) -> El {
 pub fn dot_space() -> El {
     el().size(space::SM, space::SM)
 }
+
+/// How wide and tall an [`avatar`] is: the two lines of a name and what follows it.
+pub const AVATAR: f32 = 4.0 * space::GRID;
+
+/// A person shown by their `initials` on a quiet disc. It stands beside their name, which says
+/// who they are to assistive technology, so the disc says nothing itself.
+pub fn avatar(k: &Kit, initials: &str) -> El {
+    el().size(AVATAR, AVATAR)
+        .radius(AVATAR / 2.0)
+        .fill(k.c.layer_02)
+        .center()
+        .a11y_hidden()
+        .child(text(initials.to_owned()).font(k.ty.small_medium).color(k.c.text_muted))
+}
+
+/// How much of a logo's disc is left around it, each side: a logo's own edge is often its art.
+const LOGO_INSET: f32 = AVATAR * 0.18;
+
+/// A person's face: the `logo` of the company they write from, once decoded, on its own white
+/// disc ringed so it holds its edge on a white page; else their [`avatar`] of `initials`. It
+/// stands beside their name, so the disc says nothing itself either.
+pub fn face(scheme: &Scheme, initials: &str, logo: Option<&Image>) -> El {
+    let k = &scheme.kit;
+    match logo.filter(|logo| logo.is_ready() && logo.error().is_none()) {
+        Some(logo) => el()
+            .size(AVATAR, AVATAR)
+            .radius(AVATAR / 2.0)
+            .fill(scheme.logo_ground)
+            .border(1.0, k.c.border_muted)
+            .padding(LOGO_INSET)
+            .a11y_hidden()
+            .child(el().w_full().h_full().pixels_fit(logo.pixels(), SurfaceFit::Fit)),
+        None => avatar(k, initials),
+    }
+}
+
+/// `controls` side by side on the quiet track a rune-kit `SegmentedControl` stands on, at its
+/// height, ringed as it is: buttons that read as one row with tabs beside them, the calendar's
+/// ‹ Today › with its views. Each control is as tall as the track: `ControlSize::Large`.
+pub fn track(k: &Kit, controls: impl IntoIterator<Item = El>) -> El {
+    let m = segmented(k);
+    row()
+        .h(m.height)
+        .center_y()
+        .radius(m.radius)
+        .fill(k.c.layer_01)
+        .padding(m.inset)
+        .gap(m.gap)
+        .box_shadow(Shadow { spread: 0.5, color: k.c.border_base, ..Shadow::default() })
+        .children(controls)
+}
+
+/// How wide a rune-kit `SegmentedControl` of `labels` stands with each segment as wide as its
+/// label: give it to `SegmentedControl::width` for tabs sized to their names rather than each as
+/// wide as the widest, as the kit sizes them once an equal share would cut one
+/// (`Kit::segments_fit_labels`, on in Ore's theme).
+pub fn segments_width(k: &Kit, labels: &[&str]) -> f32 {
+    let m = segmented(k);
+    let segments: f32 =
+        labels.iter().map(|label| rune::text::measure(label, &[], k.ty.ui, None).0 + 2.0 * m.padding_x).sum();
+    segments + 2.0 * m.inset + m.gap * labels.len().saturating_sub(1) as f32
+}
+
+/// How the kit draws a `SegmentedControl`.
+fn segmented(k: &Kit) -> SegmentedMetrics {
+    k.metrics.segmented.unwrap_or_else(|| SegmentedMetrics::kit(k))
+}
+
+/// A dialog's content, inset to line up with its title and its buttons. A rune-kit `Dialog`
+/// pads its header and footer by its metrics but leaves its body to what goes in it.
+pub fn dialog_body(k: &Kit, content: El) -> El {
+    let inset = dialog_inset(k);
+    content.w_full().px(inset).pb(inset)
+}
+
+/// How far a dialog's title and buttons sit in from its edges, for what goes in its body to line
+/// up with them.
+pub fn dialog_inset(k: &Kit) -> f32 {
+    k.metrics.dialog.unwrap_or_else(|| DialogMetrics::kit(k)).padding
+}
+
+/// Asks whether to open a link that could mislead, saying why (`reasons`, a sentence each) over
+/// where it really goes: `address`, its host (`host`, a range of it) in full ink and bold as an
+/// address bar sets it apart, the rest muted. Staying is the default, as in a browser's warning:
+/// Cancel is the emphasised button, at the end where a dialog's default goes; Return presses it,
+/// as does Space, as it holds the focus; Escape closes the dialog. Only a deliberate press opens
+/// the link. Keyed `{key}-check`, its address `{key}-address` and its buttons `{key}-open` and
+/// `{key}-cancel`.
+pub struct LinkCheckDialog<'a> {
+    pub key: &'a str,
+    pub address: &'a str,
+    pub host: Option<Range<usize>>,
+    pub reasons: Vec<String>,
+}
+
+impl LinkCheckDialog<'_> {
+    /// Lays the dialog over the window in `layer`: `open` opens the link, `cancel` closes the
+    /// dialog.
+    pub fn build<S: 'static>(
+        self,
+        k: &Kit,
+        open: impl Fn(&mut S, &mut Tx) + 'static,
+        cancel: impl Fn(&mut S) + Clone + 'static,
+        layer: &mut Vec<El>,
+    ) {
+        let key = self.key;
+        let reasons = self.reasons.into_iter().map(|reason| text(reason).font(k.ty.ui).color(k.c.text_base).wrap());
+        let host = self.host.map(|range| Span::new(range.start, range.end).bold().color(k.c.text_base));
+        let address = rich(self.address.to_owned(), host.into_iter().collect())
+            .key(format!("{key}-address"))
+            .font(k.ty.mono)
+            .color(k.c.text_muted)
+            .wrap_anywhere()
+            .selectable(true);
+        let dismiss = cancel.clone();
+        let footer = row()
+            .gap(space::SM)
+            .child(Button::new("Open Link").on_press_tx(open).build(k).key(format!("{key}-open")))
+            .child(
+                Button::new("Cancel")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(dismiss)
+                    .build(k)
+                    .key(format!("{key}-cancel"))
+                    .default_button()
+                    .autofocus(),
+            );
+        Dialog::new(format!("{key}-check"), "Open this link?")
+            .child(dialog_body(k, col().gap(space::SM).children(reasons).child(address)))
+            .footer(footer)
+            .fit()
+            .open(true)
+            .on_close(cancel)
+            .build(k, layer);
+    }
+}
+
+#[cfg(test)]
+mod tests;

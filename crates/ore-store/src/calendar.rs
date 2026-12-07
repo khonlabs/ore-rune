@@ -1,0 +1,280 @@
+//! Calendars on disk: what the [`CalendarStore`](ore_calendar::CalendarStore) keeps that can't be
+//! worked out again. That is each account's colours and settings, its calendars and how far each
+//! has been read, every event row as its service last gave it, and the changes on their way to the
+//! services. Written as the store's changes are taken, read back whole for the store to be loaded
+//! from.
+//!
+//! The calendars are kept apart from the mail, though in the same file: what is kept of them can
+//! be cleared and read again from their services without touching the mail.
+
+use ore_calendar::calendar::{CalendarId, Settings};
+use ore_calendar::event::{Event, EventId};
+use ore_calendar::request::{Request, RequestId, Stage, Tries};
+use ore_calendar::store::{CalendarAccount, CalendarChanges, Listed, Listing, SavedCalendars};
+use ore_core::AccountId;
+use rusqlite::{Connection, Transaction, params};
+
+use crate::Error;
+use crate::codec::{id, items, key, list, micros, timestamp};
+
+mod json;
+
+#[cfg(test)]
+mod tests;
+
+/// Writes `changes`, each record as it now stands. A calendar is written before its events and
+/// the changes on their way to it, which need it; one gone takes those with it.
+pub(crate) fn save(tx: &Transaction<'_>, changes: &CalendarChanges) -> Result<(), Error> {
+    for (account, kept) in &changes.accounts {
+        save_account(tx, *account, kept.as_ref())?;
+    }
+    for (calendar, listed) in &changes.calendars {
+        save_calendar(tx, *calendar, listed.as_ref())?;
+    }
+    for (event, row) in &changes.events {
+        save_event(tx, event, row.as_deref())?;
+    }
+    for (request, kept) in &changes.requests {
+        save_request(tx, *request, kept.as_ref())?;
+    }
+    Ok(())
+}
+
+/// Everything kept, as a calendar store is loaded from.
+pub(crate) fn load(connection: &Connection) -> Result<SavedCalendars, Error> {
+    Ok(SavedCalendars {
+        accounts: accounts(connection)?,
+        calendars: calendars(connection)?,
+        events: events(connection)?,
+        requests: requests(connection)?,
+    })
+}
+
+/// Forgets every calendar and all that goes with them, for each to be read from its service
+/// again.
+pub(crate) fn clear(tx: &Transaction<'_>) -> Result<(), Error> {
+    // Events and requests go with their calendars.
+    tx.execute_batch("DELETE FROM calendar; DELETE FROM calendar_account;")?;
+    Ok(())
+}
+
+fn save_account(tx: &Transaction<'_>, account: AccountId, kept: Option<&CalendarAccount>) -> Result<(), Error> {
+    let account = key(account.0)?;
+    let Some(kept) = kept else {
+        tx.prepare_cached("DELETE FROM calendar_account WHERE account = ?1")?.execute([account])?;
+        return Ok(());
+    };
+    let Settings { default_event_minutes, reminds_answered_only, adds_calls } = kept.settings;
+    let unsupported: Vec<String> = kept.unsupported.iter().cloned().collect();
+    tx.prepare_cached(
+        "INSERT INTO calendar_account
+             (account, palette, default_event_minutes, reminds_answered_only, adds_calls, unsupported, list_token)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (account) DO UPDATE SET palette = ?2, default_event_minutes = ?3, reminds_answered_only = ?4,
+             adds_calls = ?5, unsupported = ?6, list_token = ?7",
+    )?
+    .execute(params![
+        account,
+        json::text(&json::palette(&kept.palette)),
+        default_event_minutes,
+        reminds_answered_only,
+        adds_calls,
+        list(&unsupported),
+        kept.list_token,
+    ])?;
+    Ok(())
+}
+
+fn accounts(connection: &Connection) -> Result<Vec<(AccountId, CalendarAccount)>, Error> {
+    let mut accounts = Vec::new();
+    let mut statement = connection.prepare(
+        "SELECT account, palette, default_event_minutes, reminds_answered_only, adds_calls, unsupported, list_token
+         FROM calendar_account ORDER BY account",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let account = AccountId(id(row.get(0)?)?);
+        let palette = json::palette_of(&json::parse(&row.get::<_, String>(1)?, "palette")?)?;
+        let minutes: i64 = row.get(2)?;
+        let settings = Settings {
+            default_event_minutes: u32::try_from(minutes)
+                .map_err(|_| Error::Corrupt(format!("an event length of {minutes} minutes")))?,
+            reminds_answered_only: row.get(3)?,
+            adds_calls: row.get(4)?,
+        };
+        let unsupported = items(&row.get::<_, String>(5)?)?.into_iter().collect();
+        accounts.push((account, CalendarAccount { palette, settings, unsupported, list_token: row.get(6)? }));
+    }
+    Ok(accounts)
+}
+
+fn save_calendar(tx: &Transaction<'_>, id: CalendarId, listed: Option<&Listed>) -> Result<(), Error> {
+    let id = key(id.0)?;
+    let Some(Listed { calendar, listing }) = listed else {
+        tx.prepare_cached("DELETE FROM calendar WHERE id = ?1")?.execute([id])?;
+        return Ok(());
+    };
+    let (listing, token, since) = listing_columns(listing);
+    // Updated in place rather than replaced, which would take its events with it.
+    tx.prepare_cached(
+        "INSERT INTO calendar (id, account, body, listing, listing_token, listing_since)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (id) DO UPDATE SET account = ?2, body = ?3, listing = ?4, listing_token = ?5,
+             listing_since = ?6",
+    )?
+    .execute(params![
+        id,
+        key(calendar.account.0)?,
+        json::text(&json::calendar(calendar)),
+        listing,
+        token,
+        since
+    ])?;
+    Ok(())
+}
+
+fn calendars(connection: &Connection) -> Result<Vec<Listed>, Error> {
+    let mut calendars = Vec::new();
+    let mut statement = connection
+        .prepare("SELECT id, account, body, listing, listing_token, listing_since FROM calendar ORDER BY id")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let calendar = CalendarId(id(row.get(0)?)?);
+        let account = AccountId(id(row.get(1)?)?);
+        let calendar = json::calendar_of(&json::parse(&row.get::<_, String>(2)?, "calendar")?, calendar, account)?;
+        let listing = listing(&row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)?;
+        calendars.push(Listed { calendar, listing });
+    }
+    Ok(calendars)
+}
+
+/// How far a calendar has been read, as its columns hold it: a tag, the token a read goes on
+/// from, and the moment a read whole began.
+fn listing_columns(listing: &Listing) -> (&'static str, Option<&str>, Option<i64>) {
+    match listing {
+        Listing::Unread => ("unread", None, None),
+        Listing::Glimpsed => ("glimpsed", None, None),
+        Listing::Read { token } => ("read", Some(token), None),
+        Listing::Rereading { since } => ("rereading", None, Some(micros(*since))),
+    }
+}
+
+/// How far [`listing_columns`] wrote a calendar was read, read back.
+fn listing(tag: &str, token: Option<String>, since: Option<i64>) -> Result<Listing, Error> {
+    match (tag, token, since) {
+        ("unread", None, None) => Ok(Listing::Unread),
+        ("glimpsed", None, None) => Ok(Listing::Glimpsed),
+        ("read", Some(token), None) => Ok(Listing::Read { token }),
+        ("rereading", None, Some(since)) => Ok(Listing::Rereading { since: timestamp(since)? }),
+        (tag, ..) => Err(Error::Corrupt(format!("a calendar read as far as “{tag}”"))),
+    }
+}
+
+fn save_event(tx: &Transaction<'_>, id: &EventId, row: Option<&Event>) -> Result<(), Error> {
+    let calendar = key(id.calendar.0)?;
+    let instance = json::instance(id.instance);
+    match row {
+        None => tx
+            .prepare_cached("DELETE FROM calendar_event WHERE calendar = ?1 AND event = ?2 AND instance = ?3")?
+            .execute(params![calendar, id.event, instance])?,
+        Some(row) => tx
+            .prepare_cached(
+                "INSERT INTO calendar_event (calendar, event, instance, body) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (calendar, event, instance) DO UPDATE SET body = ?4",
+            )?
+            .execute(params![calendar, id.event, instance, json::text(&json::event(row))])?,
+    };
+    Ok(())
+}
+
+fn events(connection: &Connection) -> Result<Vec<Event>, Error> {
+    let mut events = Vec::new();
+    let mut statement = connection
+        .prepare("SELECT calendar, event, instance, body FROM calendar_event ORDER BY calendar, event, instance")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let id = EventId {
+            calendar: CalendarId(id(row.get(0)?)?),
+            event: row.get(1)?,
+            instance: json::instance_of(&row.get::<_, String>(2)?)?,
+        };
+        let event = json::event_of(&json::parse(&row.get::<_, String>(3)?, "calendar event")?)?;
+        // A row is kept under its own id: one under another's would show twice, or not at all.
+        if event.id() != id {
+            return Err(Error::Corrupt(format!("a calendar event “{}” kept under another’s id", id.event)));
+        }
+        events.push(event);
+    }
+    Ok(events)
+}
+
+fn save_request(tx: &Transaction<'_>, id: RequestId, request: Option<&Request>) -> Result<(), Error> {
+    let id = key(id.0)?;
+    let Some(request) = request else {
+        tx.prepare_cached("DELETE FROM calendar_request WHERE id = ?1")?.execute([id])?;
+        return Ok(());
+    };
+    let (stage, at, tries, reason) = stage_columns(&request.stage);
+    tx.prepare_cached(
+        "INSERT INTO calendar_request (id, calendar, work, notify, reached, stage, at, asked, troubles, reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT (id) DO UPDATE SET calendar = ?2, work = ?3, notify = ?4, reached = ?5, stage = ?6, at = ?7,
+             asked = ?8, troubles = ?9, reason = ?10",
+    )?
+    .execute(params![
+        id,
+        key(request.work.calendar().0)?,
+        json::text(&json::work(&request.work)),
+        request.notify,
+        request.reached,
+        stage,
+        at,
+        tries.asked,
+        tries.troubles,
+        reason,
+    ])?;
+    Ok(())
+}
+
+fn requests(connection: &Connection) -> Result<Vec<Request>, Error> {
+    let mut requests = Vec::new();
+    let mut statement = connection.prepare(
+        "SELECT id, work, notify, reached, stage, at, asked, troubles, reason FROM calendar_request ORDER BY id",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let tries = Tries { asked: count(row.get(6)?)?, troubles: count(row.get(7)?)? };
+        requests.push(Request {
+            id: RequestId(id(row.get(0)?)?),
+            work: json::work_of(&json::parse(&row.get::<_, String>(1)?, "change to a calendar")?)?,
+            notify: row.get(2)?,
+            reached: row.get(3)?,
+            stage: stage(&row.get::<_, String>(4)?, row.get(5)?, tries, row.get(8)?)?,
+        });
+    }
+    Ok(requests)
+}
+
+/// A request's stage as its columns hold it: a tag, the moment it is due from or was asked at,
+/// how many times it was asked and in vain, and why it failed.
+fn stage_columns(stage: &Stage) -> (&'static str, Option<i64>, Tries, Option<&str>) {
+    match stage {
+        Stage::Due { at, tries } => ("due", Some(micros(*at)), *tries, None),
+        Stage::Asked { since, tries } => ("asked", Some(micros(*since)), *tries, None),
+        Stage::Failed { reason } => ("failed", None, Tries::default(), Some(reason)),
+    }
+}
+
+/// The stage [`stage_columns`] wrote, read back.
+fn stage(tag: &str, at: Option<i64>, tries: Tries, reason: Option<String>) -> Result<Stage, Error> {
+    match (tag, at, reason) {
+        ("due", Some(at), None) => Ok(Stage::Due { at: timestamp(at)?, tries }),
+        ("asked", Some(since), None) => Ok(Stage::Asked { since: timestamp(since)?, tries }),
+        ("failed", None, Some(reason)) => Ok(Stage::Failed { reason }),
+        (tag, ..) => Err(Error::Corrupt(format!("a change to a calendar at an unknown stage “{tag}”"))),
+    }
+}
+
+fn count(column: i64) -> Result<u32, Error> {
+    u32::try_from(column).map_err(|_| Error::Corrupt(format!("a count of tries {column}")))
+}

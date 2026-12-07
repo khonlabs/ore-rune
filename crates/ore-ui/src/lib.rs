@@ -5,8 +5,13 @@
 
 pub mod format;
 pub mod icons;
+pub mod keys;
+pub mod motion;
+pub mod prose;
+pub mod settings;
 pub mod space;
 mod theme;
+pub mod wash;
 pub mod widgets;
 
-pub use theme::{Scheme, Theme};
+pub use theme::{Accent, Contrast, Scheme, Theme, srgb};

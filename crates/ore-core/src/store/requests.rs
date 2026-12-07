@@ -1,0 +1,388 @@
+//! What each account's server is asked, so it has what changed here: each synced message's
+//! change, and each message deleted for good. A synced message shows its server's copy with the
+//! change being asked made over it, and over that the change that waits; whatever moves beneath
+//! (the server's own changes, a request answered or refused) leaves what waits standing over it.
+//! A draft on its way to its server goes whole, flags and all: what changed of it waits for its
+//! upload ([`uploads`](super::uploads)).
+
+use std::collections::BTreeSet;
+
+use jiff::Timestamp;
+
+use crate::request::{Effect, Event, HOLD, step};
+use crate::{
+    AccountId, Call, Change, MailStore, MessageId, Outcome, Placement, RemoteRef, Request, ServerCopy, Stage,
+    StoreError, Upload, Work,
+};
+
+use super::journal::DoomKey;
+
+impl MailStore {
+    /// The change message `id`'s server is being asked to make, when there is one.
+    pub fn request(&self, id: MessageId) -> Option<&Request> {
+        self.servers.requests.get(&id)
+    }
+
+    /// When message `id` was last changed here beyond what its server has been asked: none when
+    /// the server has been asked all of it.
+    pub fn waiting_since(&self, id: MessageId) -> Option<Timestamp> {
+        self.servers.waiting.get(&id).copied()
+    }
+
+    /// When `account`'s server next has something to be asked or sent: none while there is
+    /// nothing, or all there is awaits an answer or a request or an upload ahead of it.
+    pub fn requests_due(&self, account: AccountId) -> Option<Timestamp> {
+        let requests = self.requests_of(account).filter_map(|(_, request)| request.stage.due());
+        let doomed = self.doomed_of(account).filter_map(|(_, stage)| stage.due());
+        let waiting = self.releasable(account).map(|(_, since)| since + HOLD);
+        let uploads = self.uploads_of(account).filter_map(|(_, upload)| upload.stage()?.due());
+        requests.chain(doomed).chain(waiting).chain(uploads).min()
+    }
+
+    /// Hands out what `account`'s server is to be asked at `now`, as calls: each change whose hold
+    /// is over and that no request is ahead of, and each request and deletion due again. Each is
+    /// handed out once, until its call is answered ([`answer`](Self::answer)); messages asked the
+    /// same thing at the same try go in one call.
+    pub fn claim(&mut self, account: AccountId, now: Timestamp) -> Vec<Call> {
+        if self.account(account).is_none() {
+            return Vec::new();
+        }
+        self.release_waiting(account, now);
+        let mut calls = Vec::new();
+        let requested: Vec<MessageId> = self.requests_of(account).map(|(id, _)| id).collect();
+        for id in requested {
+            let (Some(request), Some(copy)) = (self.servers.requests.get(&id), self.servers.copy(id)) else { continue };
+            let mut stage = request.stage;
+            if step(&mut stage, Event::Tick(now)) != Effect::Ask {
+                continue;
+            }
+            let reference = copy.reference.clone();
+            match request.change.named(|mailbox| self.mailbox(*mailbox)?.remote.clone()) {
+                Some(change) => {
+                    self.set_request_stage(id, stage);
+                    gather(&mut calls, account, Work::Change(change), reference, stage.tries());
+                }
+                // A mailbox with no name on the server can't be asked for.
+                None => self.drop_request(id),
+            }
+        }
+        let doomed: Vec<DoomKey> = self.doomed_of(account).map(|(key, _)| key.clone()).collect();
+        for key in doomed {
+            let Some(stage) = self.servers.doomed.get_mut(&key) else { continue };
+            if step(stage, Event::Tick(now)) == Effect::Ask {
+                let tries = stage.tries();
+                self.journal.doomed.insert(key.clone());
+                gather(&mut calls, account, Work::DeleteForever, key.1, tries);
+            }
+        }
+        calls
+    }
+
+    /// Takes the server's answer to `call`, which [`claim`](Self::claim) handed out, at `now`. A
+    /// message no longer asked what the call asked, as one deleted or replaced since, is let be.
+    pub fn answer(&mut self, call: &Call, outcome: Outcome, now: Timestamp) {
+        if let Outcome::Done { renamed } = &outcome {
+            for (old, new) in renamed {
+                self.rename_doom(call.account, old, new);
+            }
+        }
+        for reference in &call.references {
+            match &call.work {
+                Work::Change(_) => self.answer_change(call, reference, &outcome, now),
+                Work::DeleteForever => self.answer_doom(call, reference, &outcome, now),
+            }
+        }
+    }
+
+    /// Asks `account`'s server at once, at `now`, what waits for a later try: the way to it is
+    /// open again.
+    pub fn hurry(&mut self, account: AccountId, now: Timestamp) {
+        let requested: Vec<MessageId> = self.requests_of(account).map(|(id, _)| id).collect();
+        for id in requested {
+            let Some(request) = self.servers.requests.get_mut(&id) else { continue };
+            if step(&mut request.stage, Event::Hurry(now)) != Effect::None {
+                self.journal.messages.insert(id);
+            }
+        }
+        let doomed: Vec<DoomKey> = self.doomed_of(account).map(|(key, _)| key.clone()).collect();
+        for key in doomed {
+            let Some(stage) = self.servers.doomed.get_mut(&key) else { continue };
+            if step(stage, Event::Hurry(now)) != Effect::None {
+                self.journal.doomed.insert(key);
+            }
+        }
+        let uploads: Vec<MessageId> = self.uploads_of(account).map(|(id, _)| id).collect();
+        for id in uploads {
+            let Some(Upload::Going { stage, .. }) = self.servers.uploads.get_mut(&id) else { continue };
+            if step(stage, Event::Hurry(now)) != Effect::None {
+                self.journal.messages.insert(id);
+            }
+        }
+    }
+
+    /// How many of `account`'s messages changed or deleted here its server doesn't have so yet.
+    pub(super) fn unsent_changes(&self, account: AccountId) -> usize {
+        let requested = self.requests_of(account).map(|(id, _)| id);
+        let changed: BTreeSet<MessageId> = requested.chain(self.waiting_of(account).map(|(id, _)| id)).collect();
+        changed.len() + self.doomed_of(account).count()
+    }
+
+    /// Notes that message `id` was shown otherwise at `now`: when it is synced, it now waits for
+    /// its server to be asked, unless it shows what the server has been asked already.
+    pub(super) fn changed_here(&mut self, id: MessageId, now: Timestamp) {
+        let (Some(base), Some(message)) = (self.base(id), self.messages.get(&id)) else { return };
+        if base == Placement::of(message) {
+            self.servers.waiting.remove(&id);
+        } else {
+            self.servers.waiting.insert(id, now);
+        }
+        self.journal.messages.insert(id);
+    }
+
+    /// Notes that message `id`, deleted for good at `now`, is to be deleted from its server too,
+    /// when it is synced.
+    pub(super) fn doom(&mut self, id: MessageId, now: Timestamp) {
+        let (Some(message), Some(copy)) = (self.messages.get(&id), self.servers.copy(id)) else { return };
+        let (account, reference) = (message.account, copy.reference.clone());
+        self.doom_named(account, reference, now);
+    }
+
+    /// Whether `account`'s message its server calls `reference` was deleted for good here, its
+    /// server yet to delete it.
+    pub(super) fn is_doomed(&self, account: AccountId, reference: &RemoteRef) -> bool {
+        self.servers.doomed.contains_key(&(account, reference.clone()))
+    }
+
+    /// Forgets that `account`'s message its server calls `reference` is to be deleted: the server
+    /// has none of that name.
+    pub(super) fn undoom(&mut self, account: AccountId, reference: &RemoteRef) {
+        let key = (account, reference.clone());
+        if self.servers.doomed.remove(&key).is_some() {
+            self.journal.doomed.insert(key);
+        }
+    }
+
+    /// Where message `id` stands on its server once the change being asked is made: what what
+    /// waits is made over. None when the message isn't synced.
+    pub(super) fn base(&self, id: MessageId) -> Option<Placement> {
+        let copy = self.servers.copy(id)?;
+        Some(self.base_on(id, copy))
+    }
+
+    /// Where message `id` stands on a server holding `copy`, once the change being asked is made.
+    pub(super) fn base_on(&self, id: MessageId, copy: &ServerCopy) -> Placement {
+        let server = Placement { mailboxes: copy.mailboxes.clone(), flags: copy.flags };
+        match self.servers.requests.get(&id) {
+            Some(request) => request.change.applied_to(&server),
+            None => server,
+        }
+    }
+
+    /// The change that waits for message `id`'s server to be asked: what turns where it will
+    /// stand into what it shows. None when nothing waits.
+    pub(super) fn waiting_change(&self, id: MessageId) -> Option<Change> {
+        let message = self.messages.get(&id)?;
+        let organization = self.account(message.account)?.organization;
+        Change::between(&self.base(id)?, &Placement::of(message), organization)
+    }
+
+    /// Shows message `id` as its server will stand with `waiting` made over it, once what lies
+    /// beneath changed. Nothing waits any more when it shows what the server has been asked.
+    pub(super) fn show_over(&mut self, id: MessageId, waiting: Option<Change>) {
+        let (Some(base), Some(message)) = (self.base(id), self.messages.get(&id)) else { return };
+        let shown = waiting.map_or_else(|| base.clone(), |change| change.applied_to(&base));
+        if shown == base && self.servers.waiting.remove(&id).is_some() {
+            self.journal.messages.insert(id);
+        }
+        if Placement::of(message) != shown {
+            let mut message = message.clone();
+            message.mailboxes = shown.mailboxes;
+            message.flags = shown.flags;
+            self.put(message);
+        }
+    }
+
+    /// Takes back message `id`'s request as it was saved.
+    pub(super) fn restore_request(&mut self, id: MessageId, request: Request) -> Result<(), StoreError> {
+        let account = self.synced(id)?;
+        let mailboxes: Vec<_> = request.change.mailboxes().copied().collect();
+        self.check_filing(account, &mailboxes)?;
+        let request = Request { stage: request.stage.reopened(), ..request };
+        self.servers.requests.insert(id, request);
+        Ok(())
+    }
+
+    /// Takes back when message `id` was last changed beyond what its server had been asked, as
+    /// it was saved.
+    pub(super) fn restore_waiting(&mut self, id: MessageId, since: Timestamp) -> Result<(), StoreError> {
+        self.synced(id)?;
+        self.servers.waiting.insert(id, since);
+        Ok(())
+    }
+
+    /// Takes back a message `account`'s server was to delete for good, as it was saved.
+    pub(super) fn restore_doom(
+        &mut self,
+        account: AccountId,
+        reference: RemoteRef,
+        stage: Stage,
+    ) -> Result<(), StoreError> {
+        if self.account(account).is_none() {
+            return Err(StoreError::UnknownAccount(account));
+        }
+        if self.servers.named(account, &reference).is_some() {
+            return Err(StoreError::DuplicateRemoteRef { account, reference });
+        }
+        self.servers.doomed.insert((account, reference), stage.reopened());
+        Ok(())
+    }
+
+    /// The account of message `id`, which a saved request or change is for: a synced message.
+    fn synced(&self, id: MessageId) -> Result<AccountId, StoreError> {
+        match self.messages.get(&id) {
+            Some(message) if self.servers.copy(id).is_some() => Ok(message.account),
+            _ => Err(StoreError::UnknownMessage(id)),
+        }
+    }
+
+    /// Asks for each change of `account`'s whose hold was over by `now` and that no request or
+    /// upload is ahead of: it becomes the message's request, due at once.
+    fn release_waiting(&mut self, account: AccountId, now: Timestamp) {
+        let released: Vec<MessageId> =
+            self.releasable(account).filter(|(_, since)| *since + HOLD <= now).map(|(id, _)| id).collect();
+        for id in released {
+            let change = self.waiting_change(id);
+            self.servers.waiting.remove(&id);
+            if let Some(change) = change {
+                self.servers.requests.insert(id, Request { change, stage: Stage::first(now) });
+            }
+            self.journal.messages.insert(id);
+        }
+    }
+
+    /// The server's answer, at `now`, to asking `call` of the message it calls `reference`.
+    fn answer_change(&mut self, call: &Call, reference: &RemoteRef, outcome: &Outcome, now: Timestamp) {
+        let Some(id) = self.servers.named(call.account, reference) else { return };
+        if !self.is_asked(id, call) {
+            return;
+        }
+        match outcome {
+            Outcome::Done { renamed } => {
+                let renamed = renamed.iter().find(|(old, _)| old == reference).map(|(_, new)| new.clone());
+                self.made(call.account, id, renamed);
+            }
+            Outcome::Later => {
+                if let Some(request) = self.servers.requests.get_mut(&id) {
+                    step(&mut request.stage, Event::Later(now));
+                    self.journal.messages.insert(id);
+                }
+            }
+            Outcome::Refused => self.drop_request(id),
+        }
+    }
+
+    /// Whether message `id` is being asked what `call` asks, at the call's try.
+    fn is_asked(&self, id: MessageId, call: &Call) -> bool {
+        let Some(request) = self.servers.requests.get(&id) else { return false };
+        let asked = matches!(request.stage, Stage::Asked { tries, .. } if tries == call.tries);
+        let same = request.change.named(|mailbox| self.mailbox(*mailbox)?.remote.clone());
+        asked && same.is_some_and(|change| call.work == Work::Change(change))
+    }
+
+    /// Message `id`'s server made the change it was asked, giving the message `renamed` as its new
+    /// name if it did. When the server's word on it under that name came meanwhile, that stands
+    /// for it, and the message it came as goes.
+    fn made(&mut self, account: AccountId, id: MessageId, renamed: Option<RemoteRef>) {
+        let Some(copy) = self.servers.copy(id).cloned() else { return };
+        let waiting = self.waiting_change(id);
+        let placed = self.base_on(id, &copy);
+        let reference = renamed.unwrap_or(copy.reference);
+        let mut copy = ServerCopy { reference, mailboxes: placed.mailboxes, flags: placed.flags };
+        if let Some(other) = self.servers.named(account, &copy.reference).filter(|other| *other != id) {
+            if let Some(theirs) = self.servers.copy(other) {
+                copy = theirs.clone();
+            }
+            self.remove(other);
+        }
+        self.servers.requests.remove(&id);
+        self.keep_copy(account, id, copy);
+        self.journal.messages.insert(id);
+        self.show_over(id, waiting);
+    }
+
+    /// Drops message `id`'s request, which its server won't make: it shows again what the server
+    /// has, with what waits made over it.
+    fn drop_request(&mut self, id: MessageId) {
+        let waiting = self.waiting_change(id);
+        if self.servers.requests.remove(&id).is_some() {
+            self.journal.messages.insert(id);
+        }
+        self.show_over(id, waiting);
+    }
+
+    fn set_request_stage(&mut self, id: MessageId, stage: Stage) {
+        if let Some(request) = self.servers.requests.get_mut(&id) {
+            request.stage = stage;
+            self.journal.messages.insert(id);
+        }
+    }
+
+    /// The server's answer, at `now`, to deleting for good the message it calls `reference`.
+    fn answer_doom(&mut self, call: &Call, reference: &RemoteRef, outcome: &Outcome, now: Timestamp) {
+        let key = (call.account, reference.clone());
+        let Some(stage) = self.servers.doomed.get_mut(&key) else { return };
+        if !matches!(*stage, Stage::Asked { tries, .. } if tries == call.tries) {
+            return;
+        }
+        match outcome {
+            Outcome::Later => {
+                step(stage, Event::Later(now));
+            }
+            Outcome::Done { .. } | Outcome::Refused => {
+                self.servers.doomed.remove(&key);
+            }
+        }
+        self.journal.doomed.insert(key);
+    }
+
+    /// A message deleted for good while a change of its was asked is deleted under the name the
+    /// change gave it.
+    fn rename_doom(&mut self, account: AccountId, old: &RemoteRef, new: &RemoteRef) {
+        let old = (account, old.clone());
+        let Some(stage) = self.servers.doomed.remove(&old) else { return };
+        let new = (account, new.clone());
+        self.servers.doomed.insert(new.clone(), stage);
+        self.journal.doomed.extend([old, new]);
+    }
+
+    fn requests_of(&self, account: AccountId) -> impl Iterator<Item = (MessageId, &Request)> {
+        let of = move |id: &MessageId| self.messages.get(id).is_some_and(|m| m.account == account);
+        self.servers.requests.iter().filter(move |(id, _)| of(id)).map(|(id, request)| (*id, request))
+    }
+
+    /// `account`'s changes that wait, each since when, that no request or upload is ahead of.
+    fn releasable(&self, account: AccountId) -> impl Iterator<Item = (MessageId, Timestamp)> {
+        self.waiting_of(account).filter(|(id, _)| !self.servers.requests.contains_key(id) && !self.is_uploading(*id))
+    }
+
+    fn waiting_of(&self, account: AccountId) -> impl Iterator<Item = (MessageId, Timestamp)> {
+        let of = move |id: &MessageId| self.messages.get(id).is_some_and(|m| m.account == account);
+        self.servers.waiting.iter().filter(move |(id, _)| of(id)).map(|(id, since)| (*id, *since))
+    }
+
+    fn doomed_of(&self, account: AccountId) -> impl Iterator<Item = (&DoomKey, &Stage)> {
+        self.servers.doomed.iter().filter(move |(key, _)| key.0 == account)
+    }
+}
+
+/// Puts asking `work` of the message its server calls `reference`, at try `tries`, in the call
+/// that asks the same at the same try, or in a call of its own.
+fn gather(calls: &mut Vec<Call>, account: AccountId, work: Work, reference: RemoteRef, tries: u32) {
+    match calls.iter_mut().find(|call| call.work == work && call.tries == tries) {
+        Some(call) => call.references.push(reference),
+        None => calls.push(Call { account, work, references: vec![reference], tries }),
+    }
+}
+
+#[cfg(test)]
+mod tests;

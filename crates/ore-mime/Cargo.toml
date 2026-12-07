@@ -1,0 +1,18 @@
+[package]
+name = "ore-mime"
+description = "Internet mail format for Ore: reads and writes RFC 5322 / MIME messages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+encoding_rs.workspace = true
+jiff.workspace = true
+memchr.workspace = true
+ore-core.workspace = true
+unicode-segmentation.workspace = true
+
+[lints]
+workspace = true

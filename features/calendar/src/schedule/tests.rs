@@ -1,0 +1,100 @@
+use jiff::civil::date;
+use ore_calendar::calendar::CalendarId;
+use ore_calendar::event::EventId;
+use ore_calendar::store::EventPage;
+
+use super::*;
+use crate::tests::{OWN, TEAM, click, element, host, meeting, settle, shown, shows, texts, window};
+
+fn event(calendar: CalendarId, remote: &str) -> EventId {
+    EventId { calendar, event: remote.to_owned(), instance: None }
+}
+
+fn listed(id: &EventId, day: Date) -> String {
+    format!("schedule-{}", when::event_key_on(id, day))
+}
+
+#[test]
+fn only_the_days_with_events_are_listed_in_order() {
+    let rt = window(host(Kind::Schedule));
+    let days = [date(2026, 12, 9), date(2026, 12, 10), date(2026, 12, 11), date(2026, 12, 12), date(2027, 1, 1)];
+    let tops: Vec<f32> = days.iter().map(|day| element(&rt, &format!("schedule-day-{day}")).rect[1]).collect();
+    assert!(tops.is_sorted_by(|above, below| above < below), "{tops:?}");
+    assert!(!shown(&rt, "schedule-day-2026-12-13"));
+    assert!(shows(&rt, "Thu 10 Dec") && shows(&rt, "Fri 1 Jan"), "{:?}", texts(&rt));
+}
+
+#[test]
+fn an_event_over_two_days_is_listed_under_each() {
+    let rt = window(host(Kind::Schedule));
+    let late = event(OWN, "Late call");
+    assert!(shown(&rt, &listed(&late, date(2026, 12, 11))) && shown(&rt, &listed(&late, date(2026, 12, 12))));
+    assert!(shows(&rt, "From 23:00") && shows(&rt, "Until 01:00"), "{:?}", texts(&rt));
+    let offsite = element(&rt, &listed(&event(TEAM, "Offsite"), date(2026, 12, 11))).rect;
+    assert!(offsite[1] < element(&rt, &listed(&late, date(2026, 12, 11))).rect[1], "all day first");
+}
+
+#[test]
+fn today_is_headed_as_today_while_it_has_events() {
+    let mut rt = window(host(Kind::Schedule));
+    assert!(shows(&rt, "Today") && shows(&rt, "Declined"), "{:?}", texts(&rt));
+    rt.update(|host, _| host.choices.declined = false);
+    settle(&mut rt);
+    assert!(!shown(&rt, "schedule-day-2026-12-09"), "today's only event is declined, and hidden");
+    assert!(!shows(&rt, "Today"));
+}
+
+#[test]
+fn a_press_picks_an_event_and_a_heading_shows_its_day() {
+    let mut rt = window(host(Kind::Schedule));
+    let late = event(OWN, "Late call");
+    click(&mut rt, &listed(&late, date(2026, 12, 12)));
+    let browsing = rt.state.half.browsing();
+    assert_eq!((browsing.kind(), browsing.picked()), (Kind::Schedule, Some(&late)));
+
+    click(&mut rt, "schedule-day-2026-12-10-heading");
+    let browsing = rt.state.half.browsing();
+    assert_eq!((browsing.kind(), browsing.anchor()), (Kind::Day, date(2026, 12, 10)));
+    assert_eq!(rt.state.kept, [Kind::Day]);
+}
+
+#[test]
+fn a_page_without_events_says_so() {
+    let mut rt = window(host(Kind::Schedule));
+    rt.update(|host, _| host.half.browsing_mut().step(1));
+    settle(&mut rt);
+    assert!(shows(&rt, "Nothing Scheduled"));
+    assert!(shows(&rt, "No events until 2 February 2027."), "{:?}", texts(&rt));
+}
+
+#[test]
+fn each_page_opens_at_its_top() {
+    let mut busy = host(Kind::Schedule);
+    // A meeting every day of the page, more than the window shows at once.
+    let events = (13..=28)
+        .map(|day| {
+            meeting(
+                TEAM,
+                &format!("Meeting {day}"),
+                &format!("2026-12-{day}T09:00:00Z"),
+                &format!("2026-12-{day}T10:00:00Z"),
+            )
+        })
+        .collect();
+    busy.store.apply_events(EventPage { calendar: TEAM, events, removed: Vec::new(), listing: None });
+    busy.half.browsing_mut().go_to(date(2026, 12, 1));
+    let mut rt = window(busy);
+    let first = "schedule-day-2026-12-08";
+    let top = element(&rt, first).rect[1];
+    let list = element(&rt, "schedule-from-2026-12-01").rect;
+    let (x, y) = (list[0] + list[2] / 2.0, list[1] + list[3] / 2.0);
+    rt.wheel(x, y, -400.0);
+    settle(&mut rt);
+    assert!(element(&rt, first).rect[1] < top, "scrolled");
+
+    rt.update(|host, _| host.half.browsing_mut().step(1));
+    settle(&mut rt);
+    rt.update(|host, _| host.half.browsing_mut().step(-1));
+    settle(&mut rt);
+    assert_eq!(element(&rt, first).rect[1], top);
+}

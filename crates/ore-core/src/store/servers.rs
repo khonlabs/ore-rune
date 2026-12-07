@@ -1,0 +1,127 @@
+//! What the store keeps of each account's server: every synced message's copy there, found again
+//! by its name on the server, how far each scope has been read, and what each server is yet to be
+//! asked or sent.
+
+use std::collections::{BTreeMap, HashMap};
+
+use jiff::Timestamp;
+
+use crate::{AccountId, MessageId, Progress, RemoteRef, Request, ServerCopy, Stage, SyncScope, Upload};
+
+use super::journal::{DoomKey, ScopeKey};
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Servers {
+    copies: HashMap<MessageId, ServerCopy>,
+    /// Each account's synced messages, by their names on its server.
+    named: HashMap<AccountId, HashMap<RemoteRef, MessageId>>,
+    progress: BTreeMap<ScopeKey, Progress>,
+    /// The change each synced message's server is being asked to make.
+    pub(super) requests: BTreeMap<MessageId, Request>,
+    /// When each synced message was last changed here beyond what its server has been asked:
+    /// the change that waits, its server to be asked once the hold is over and any request
+    /// ahead of it answered.
+    pub(super) waiting: BTreeMap<MessageId, Timestamp>,
+    /// The messages deleted for good here, by their names on their servers, until each server
+    /// has deleted them too.
+    pub(super) doomed: BTreeMap<DoomKey, Stage>,
+    /// The drafts written here whose latest save their servers lack, by the message each is
+    /// filed as.
+    pub(super) uploads: BTreeMap<MessageId, Upload>,
+}
+
+impl Servers {
+    pub fn copy(&self, message: MessageId) -> Option<&ServerCopy> {
+        self.copies.get(&message)
+    }
+
+    /// The message `account`'s server calls `reference`.
+    pub fn named(&self, account: AccountId, reference: &RemoteRef) -> Option<MessageId> {
+        self.named.get(&account)?.get(reference).copied()
+    }
+
+    /// `account`'s synced messages, each with its copy on the server.
+    pub fn of(&self, account: AccountId) -> impl Iterator<Item = (MessageId, &ServerCopy)> {
+        let named = self.named.get(&account).into_iter().flatten();
+        named.filter_map(|(_, id)| Some((*id, self.copies.get(id)?)))
+    }
+
+    /// Keeps `copy` as `message`'s, in place of any it had. Whether anything changed.
+    ///
+    /// The name must be `message`'s alone in `account`: the store forgets a message before
+    /// another takes its name.
+    pub fn keep(&mut self, account: AccountId, message: MessageId, copy: ServerCopy) -> bool {
+        if self.copies.get(&message) == Some(&copy) {
+            return false;
+        }
+        let named = self.named.entry(account).or_default();
+        if let Some(old) = self.copies.insert(message, copy.clone()) {
+            named.remove(&old.reference);
+        }
+        named.insert(copy.reference, message);
+        true
+    }
+
+    /// Forgets `message`'s copy, if it had one, and all its server was to be asked or sent.
+    pub fn forget(&mut self, account: AccountId, message: MessageId) -> Option<ServerCopy> {
+        self.uploads.remove(&message);
+        self.forget_copy(account, message)
+    }
+
+    /// Forgets `message`'s copy, if it had one, and what its server was to be asked of it; an
+    /// upload of the draft it is filed as stays, to save it on the server anew.
+    pub fn forget_copy(&mut self, account: AccountId, message: MessageId) -> Option<ServerCopy> {
+        self.requests.remove(&message);
+        self.waiting.remove(&message);
+        let copy = self.copies.remove(&message)?;
+        if let Some(named) = self.named.get_mut(&account) {
+            named.remove(&copy.reference);
+        }
+        Some(copy)
+    }
+
+    /// Forgets all `account`'s server held and was to be asked or sent of its `messages`: the
+    /// account is gone. Gives the scopes it forgot and the messages it no longer has to delete.
+    pub fn forget_account(&mut self, account: AccountId, messages: &[MessageId]) -> (Vec<ScopeKey>, Vec<DoomKey>) {
+        self.named.remove(&account);
+        for id in messages {
+            self.copies.remove(id);
+            self.requests.remove(id);
+            self.waiting.remove(id);
+            self.uploads.remove(id);
+        }
+        let doomed: Vec<DoomKey> = self.doomed.keys().filter(|key| key.0 == account).cloned().collect();
+        for key in &doomed {
+            self.doomed.remove(key);
+        }
+        (self.forget_progress(|key| key.0 == account), doomed)
+    }
+
+    pub fn progress(&self, account: AccountId, scope: &SyncScope) -> Option<&Progress> {
+        self.progress.get(&(account, scope.clone()))
+    }
+
+    /// How far each scope read so far has been read, by account and scope.
+    pub fn every_progress(&self) -> impl Iterator<Item = (&ScopeKey, &Progress)> {
+        self.progress.iter()
+    }
+
+    /// Sets how far `scope` has been read. Whether anything changed.
+    pub fn set_progress(&mut self, account: AccountId, scope: SyncScope, progress: Progress) -> bool {
+        let key = (account, scope);
+        if self.progress.get(&key) == Some(&progress) {
+            return false;
+        }
+        self.progress.insert(key, progress);
+        true
+    }
+
+    /// Forgets how far each scope `forgotten` picks was read. Gives the scopes it forgot.
+    pub fn forget_progress(&mut self, mut forgotten: impl FnMut(&ScopeKey) -> bool) -> Vec<ScopeKey> {
+        let gone: Vec<ScopeKey> = self.progress.keys().filter(|key| forgotten(key)).cloned().collect();
+        for key in &gone {
+            self.progress.remove(key);
+        }
+        gone
+    }
+}

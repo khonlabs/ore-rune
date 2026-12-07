@@ -1,0 +1,122 @@
+use jiff::civil::{Weekday, date};
+use jiff::tz::TimeZone;
+
+use super::{CustomRepeat, MonthlyOn, Stop};
+use crate::repeat::Repeat;
+use crate::rule::{Ends, Frequency, Rule, Until};
+
+fn bangkok() -> TimeZone {
+    TimeZone::get("Asia/Bangkok").unwrap()
+}
+
+fn rule(text: &str) -> Rule {
+    text.parse().unwrap()
+}
+
+#[test]
+fn with_no_rule_it_opens_weekly_on_the_first_days_weekday_which_reads_as_weekly() {
+    let tuesday = date(2026, 12, 8);
+    let custom = CustomRepeat::of(None, tuesday, &bangkok());
+    assert_eq!((custom.frequency, custom.every(), custom.stop), (Frequency::Weekly, 1, Stop::Never));
+    assert!(custom.falls_on(Weekday::Tuesday));
+    assert_eq!(custom.rule(tuesday, false, &bangkok()), Repeat::Weekly.rule(tuesday), "the preset, by its rule");
+    assert_eq!((custom.until(), custom.times()), (date(2027, 3, 8), 10), "where stopping starts from");
+}
+
+#[test]
+fn a_rule_it_can_show_reads_into_the_sheet_and_writes_back_as_it_was() {
+    let tuesday = date(2026, 12, 8);
+    let zone = bangkok();
+    for text in [
+        "FREQ=WEEKLY;INTERVAL=2;COUNT=6;BYDAY=MO,WE",
+        "FREQ=DAILY;INTERVAL=3",
+        "FREQ=MONTHLY;BYMONTHDAY=8",
+        "FREQ=MONTHLY;INTERVAL=2;BYDAY=2TU",
+        "FREQ=YEARLY;UNTIL=20301207T165959Z",
+    ] {
+        let read = rule(text);
+        assert_eq!(CustomRepeat::of(Some(&read), tuesday, &zone).rule(tuesday, false, &zone), read, "{text}");
+    }
+    let monday_and_wednesday = CustomRepeat::of(Some(&rule("FREQ=WEEKLY;BYDAY=WE,MO,WE")), tuesday, &zone);
+    assert!(monday_and_wednesday.falls_on(Weekday::Monday) && !monday_and_wednesday.falls_on(Weekday::Tuesday));
+    assert_eq!(monday_and_wednesday.rule(tuesday, false, &zone).to_string(), "FREQ=WEEKLY;BYDAY=MO,WE", "once each");
+}
+
+#[test]
+fn a_monthly_repeat_keeps_the_first_days_date_or_its_weekday() {
+    let zone = bangkok();
+    let mut custom = CustomRepeat::of(Some(&rule("FREQ=MONTHLY;BYDAY=2TU")), date(2026, 12, 8), &zone);
+    assert_eq!(custom.monthly_on, MonthlyOn::Weekday);
+    // 29 December 2026 is the last Tuesday.
+    let last_tuesday = date(2026, 12, 29);
+    assert_eq!(custom.rule(last_tuesday, false, &zone).to_string(), "FREQ=MONTHLY;BYDAY=-1TU");
+    custom.monthly_on = MonthlyOn::Date;
+    assert_eq!(custom.rule(last_tuesday, false, &zone).to_string(), "FREQ=MONTHLY;BYMONTHDAY=29");
+}
+
+#[test]
+fn stopping_on_a_date_ends_a_timed_series_at_that_days_end_and_an_all_day_one_on_it() {
+    let zone = bangkok();
+    let start = date(2026, 12, 8);
+    let mut custom = CustomRepeat::of(None, start, &zone);
+    custom.stop = Stop::OnDate;
+    custom.set_until(date(2027, 3, 6));
+    let at = "2027-03-06T16:59:59Z".parse().unwrap();
+    assert_eq!(custom.rule(start, false, &zone).ends, Ends::On(Until::At(at)), "the last second in Bangkok");
+    assert_eq!(custom.rule(start, true, &zone).ends, Ends::On(Until::Date(date(2027, 3, 6))));
+    custom.set_until(date(2026, 11, 1));
+    assert_eq!(custom.rule(start, true, &zone).ends, Ends::On(Until::Date(start)), "never before it starts");
+
+    let read = CustomRepeat::of(Some(&rule("FREQ=DAILY;UNTIL=20270306T165959Z")), start, &zone);
+    assert_eq!((read.stop, read.until()), (Stop::OnDate, date(2027, 3, 6)), "read on the person's clock");
+}
+
+#[test]
+fn switching_how_it_stops_keeps_the_day_and_the_number_chosen() {
+    let start = date(2026, 12, 8);
+    let mut custom = CustomRepeat::of(None, start, &bangkok());
+    custom.stop = Stop::AfterTimes;
+    custom.set_times(4);
+    custom.stop = Stop::OnDate;
+    custom.set_until(date(2027, 1, 31));
+    custom.stop = Stop::AfterTimes;
+    assert_eq!(custom.rule(start, true, &bangkok()).ends, Ends::After(4));
+    custom.stop = Stop::OnDate;
+    assert_eq!(custom.rule(start, true, &bangkok()).ends, Ends::On(Until::Date(date(2027, 1, 31))));
+    custom.stop = Stop::Never;
+    assert_eq!(custom.rule(start, true, &bangkok()).ends, Ends::Never);
+}
+
+#[test]
+fn a_weekly_repeat_always_falls_on_a_day_and_numbers_stay_in_reach() {
+    let tuesday = date(2026, 12, 8);
+    let mut custom = CustomRepeat::of(None, tuesday, &bangkok());
+    custom.toggle(Weekday::Tuesday);
+    assert!(custom.falls_on(Weekday::Tuesday), "the last day stays");
+    custom.toggle(Weekday::Sunday);
+    custom.toggle(Weekday::Monday);
+    assert_eq!(custom.rule(tuesday, false, &bangkok()).to_string(), "FREQ=WEEKLY;BYDAY=MO,TU,SU", "Monday first");
+    custom.toggle(Weekday::Tuesday);
+    assert!(!custom.falls_on(Weekday::Tuesday));
+
+    custom.set_every(0);
+    assert_eq!(custom.every(), 1);
+    custom.set_every(500);
+    assert_eq!(custom.every(), CustomRepeat::MOST_EVERY);
+    custom.set_times(0);
+    assert_eq!(custom.times(), 1);
+    custom.set_times(5000);
+    assert_eq!(custom.times(), CustomRepeat::MOST_TIMES);
+}
+
+#[test]
+fn it_says_itself_in_words_and_names_its_monthly_choices_from_the_first_day() {
+    let start = date(2026, 12, 29);
+    let mut custom = CustomRepeat::of(Some(&rule("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=6")), start, &bangkok());
+    assert_eq!(custom.words(start), "Every 2 weeks on Monday and Wednesday, 6 times");
+    custom.stop = Stop::OnDate;
+    custom.set_until(date(2027, 3, 6));
+    assert!(custom.words(start).starts_with("Every 2 weeks on Monday and Wednesday, until"), "{}", custom.words(start));
+    assert_eq!(MonthlyOn::Date.label(start), "On day 29");
+    assert_eq!(MonthlyOn::Weekday.label(start), "On the last Tuesday");
+}

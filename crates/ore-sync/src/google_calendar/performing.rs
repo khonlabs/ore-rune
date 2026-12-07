@@ -1,0 +1,245 @@
+//! Changes made here, carried out on Google Calendar, one call at a time: what Google Calendar gave
+//! back takes the place of the copies here.
+//!
+//! An edit names only the fields it changes, so a field changed elsewhere meanwhile keeps that
+//! change; the guest list, which Google Calendar keeps whole, is changed over its latest version
+//! and written only if nobody changed the event since. An answer to an invitation is written as
+//! the calendar's own guest's alone. An instance of a series that has no id here yet is looked up
+//! by where its series puts it.
+//!
+//! A call whose answer was lost may have been done. Asked again, an edit, a deletion or an answer
+//! does no more than it did; making an event looks first for the one an earlier try made, under
+//! Ore's id for it, and moving one looks for it where it was going.
+
+use ore_calendar::change::EventChanges;
+use ore_calendar::request::{Answer, Work};
+use ore_calendar::store::Call;
+use ore_calendar::{CalendarId, Event, EventId, InstanceStart, Series};
+use ore_core::ServerError;
+
+use super::api::{Api, Reply};
+use super::body;
+use super::mapping::{self, Mapped};
+use super::resources;
+use crate::calendar::CallError;
+
+/// How many times a change to the guest list is made again over a newer version when someone
+/// changes the event meanwhile, before it waits for a later try.
+const MOST_RACES: usize = 3;
+
+/// Carries out `call` on Google Calendar: its copies of what the call changed.
+pub(super) fn perform(api: &Api, call: &Call) -> Result<Answer, CallError> {
+    let id = call.work.calendar();
+    let calendar = remote_calendar(call, id)?;
+    match &call.work {
+        Work::Create(event) => answer(id, vec![make(api, calendar, event, call)?], Vec::new()),
+        Work::Update { target, changes } => update(api, call, calendar, target, changes),
+        Work::Delete { target } => {
+            let event = remote_id(api, calendar, target, row(call, target))?;
+            match api.delete(calendar, &event, call.notify)? {
+                Reply::Done(()) => Ok(Answer::default()),
+                Reply::Gone => Err(CallError::Gone),
+                Reply::Conflict => Err(conflict()),
+            }
+        }
+        Work::Respond { target, response, comment } => {
+            let row = row(call, target);
+            let event = remote_id(api, calendar, target, row)?;
+            let guest = row.and_then(Event::self_attendee).ok_or_else(|| {
+                refused("Ore can’t tell which of the event’s guests this calendar is, so it can’t answer for it.")
+            })?;
+            let body = body::response(&guest.email, *response, comment.as_deref());
+            patched(id, api.patch(calendar, &event, &body, call.notify, None)?)
+        }
+        Work::Move { event, to } => {
+            let destination = remote_calendar(call, *to)?;
+            if call.reached
+                && let Some(moved) = made(api, destination, &event.event)?
+            {
+                return answer(*to, vec![moved], vec![event.whole()]);
+            }
+            match api.move_to(calendar, &event.event, destination, call.notify)? {
+                Reply::Done(moved) => answer(*to, vec![moved], vec![event.whole()]),
+                Reply::Gone => Err(CallError::Gone),
+                Reply::Conflict => Err(conflict()),
+            }
+        }
+        Work::Split { series, at, following } => split(api, call, calendar, series, *at, following.as_ref()),
+        Work::Restore(event) => {
+            let target = event.id();
+            let remote = remote_id(api, calendar, &target, Some(event))?;
+            match api.patch(calendar, &remote, &body::restored(), call.notify, None)? {
+                Reply::Done(restored) if restored.status == "cancelled" => {
+                    Err(refused("Google Calendar wouldn’t put the event back."))
+                }
+                reply => patched(id, reply),
+            }
+        }
+        Work::ChangeCalendar { change, .. } => match api.patch_calendar(calendar, &body::calendar_change(change))? {
+            Reply::Done(entry) => {
+                Ok(Answer { calendar: Some(Box::new(mapping::calendar(entry))), ..Answer::default() })
+            }
+            Reply::Gone => Err(CallError::Gone),
+            Reply::Conflict => Err(conflict()),
+        },
+        Work::Unsubscribe { .. } => match api.unsubscribe(calendar)? {
+            Reply::Done(()) => Ok(Answer::default()),
+            Reply::Gone => Err(CallError::Gone),
+            Reply::Conflict => Err(conflict()),
+        },
+    }
+}
+
+/// Google Calendar's id for calendar `id`, which the call names; a calendar gone from the list
+/// meanwhile is gone.
+fn remote_calendar(call: &Call, id: CalendarId) -> Result<&str, CallError> {
+    call.calendars.get(&id).map(String::as_str).ok_or(CallError::Gone)
+}
+
+/// The row `target` names, as the call makes it.
+fn row<'a>(call: &'a Call, target: &EventId) -> Option<&'a Event> {
+    call.rows.iter().map(AsRef::as_ref).find(|row| row.id() == *target)
+}
+
+/// Google Calendar's id for the event or instance `target`: `row`'s, when it has one; else, for an
+/// instance its series makes, the one Google Calendar has for it. Gone when it has none.
+fn remote_id(api: &Api, calendar: &str, target: &EventId, row: Option<&Event>) -> Result<String, CallError> {
+    if let Some(remote) = row.map(|row| row.remote.as_str()).filter(|remote| !remote.is_empty()) {
+        return Ok(remote.to_owned());
+    }
+    match target.instance {
+        None => Ok(target.event.clone()),
+        Some(start) => api.instance(calendar, &target.event, start)?.map(|instance| instance.id).ok_or(CallError::Gone),
+    }
+}
+
+/// Makes `event` on `calendar` under Ore's id for it, once: when an earlier try may have made it,
+/// the one it made.
+fn make(api: &Api, calendar: &str, event: &Event, call: &Call) -> Result<resources::Event, CallError> {
+    if call.reached
+        && let Some(made) = made(api, calendar, &event.remote)?
+    {
+        return Ok(made);
+    }
+    match api.insert(calendar, &body::event(event), call.notify)? {
+        Reply::Done(made) => Ok(made),
+        // Taken by the try whose answer was lost: Ore's ids are its own.
+        Reply::Conflict => made(api, calendar, &event.remote)?.ok_or(CallError::Gone),
+        Reply::Gone => Err(CallError::Gone),
+    }
+}
+
+/// The event made under `id` on `calendar`, when there is one. One made and since deleted
+/// elsewhere is gone.
+fn made(api: &Api, calendar: &str, id: &str) -> Result<Option<resources::Event>, CallError> {
+    match api.event(calendar, id)? {
+        Reply::Done(event) if event.status == "cancelled" => Err(CallError::Gone),
+        Reply::Done(event) => Ok(Some(event)),
+        Reply::Gone | Reply::Conflict => Ok(None),
+    }
+}
+
+/// Edits the event or instance `target` by `changes`. A change to the guest list is made over the
+/// latest list, and written only if the event stayed as it was read.
+fn update(
+    api: &Api,
+    call: &Call,
+    calendar: &str,
+    target: &EventId,
+    changes: &EventChanges,
+) -> Result<Answer, CallError> {
+    let event = remote_id(api, calendar, target, row(call, target))?;
+    let instance = target.instance.is_some();
+    let Some(guests) = &changes.guests else {
+        let body = body::changes(changes, None, instance);
+        return patched(target.calendar, api.patch(calendar, &event, &body, call.notify, None)?);
+    };
+    for _ in 0..MOST_RACES {
+        let Some(latest) = made(api, calendar, &event)? else { return Err(CallError::Gone) };
+        let Mapped::Event(latest) = mapping::event(target.calendar, latest)? else { return Err(CallError::Gone) };
+        if latest.attendees_omitted {
+            return Err(refused("Google Calendar didn’t give the event’s whole guest list, so Ore can’t change it."));
+        }
+        let body = body::changes(changes, Some(&guests.applied_to(&latest.attendees)), instance);
+        match api.patch(calendar, &event, &body, call.notify, latest.etag.as_deref())? {
+            Reply::Done(changed) => return answer(target.calendar, vec![changed], Vec::new()),
+            Reply::Gone => return Err(CallError::Gone),
+            Reply::Conflict => continue,
+        }
+    }
+    Err(CallError::Trouble(
+        "Someone kept changing the event on Google Calendar while Ore changed its guests.".to_owned(),
+    ))
+}
+
+/// Ends the series `series` before its instance at `at`, as the call's copy of it ends, deletes
+/// its instances changed on their own from there on, and makes `following` in their place.
+fn split(
+    api: &Api,
+    call: &Call,
+    calendar: &str,
+    series: &EventId,
+    at: InstanceStart,
+    following: Option<&Event>,
+) -> Result<Answer, CallError> {
+    let Some(Series::Recurring(ending)) = row(call, series).map(|master| &master.series) else {
+        return Err(refused("The event doesn’t repeat any more on Google Calendar."));
+    };
+    let ended = match api.patch(calendar, &series.event, &body::recurrence(&ending.lines), call.notify, None)? {
+        Reply::Done(ended) => ended,
+        Reply::Gone => return Err(CallError::Gone),
+        Reply::Conflict => return Err(conflict()),
+    };
+    let mut removed = Vec::new();
+    let later = call.rows.iter().filter(|row| {
+        row.series_remote() == Some(series.event.as_str())
+            && row.series.instance_start().is_some_and(|start| start >= at)
+            && !row.remote.is_empty()
+    });
+    for instance in later {
+        match api.delete(calendar, &instance.remote, call.notify)? {
+            Reply::Done(()) | Reply::Gone => removed.push(instance.id()),
+            Reply::Conflict => return Err(conflict()),
+        }
+    }
+    let mut events = vec![ended];
+    if let Some(following) = following {
+        events.push(make(api, calendar, following, call)?);
+    }
+    answer(series.calendar, events, removed)
+}
+
+/// What an edit gave back.
+fn patched(calendar: CalendarId, reply: Reply<resources::Event>) -> Result<Answer, CallError> {
+    match reply {
+        Reply::Done(event) => answer(calendar, vec![event], Vec::new()),
+        Reply::Gone => Err(CallError::Gone),
+        Reply::Conflict => Err(conflict()),
+    }
+}
+
+/// Google Calendar's copies of `events`, on the calendar `calendar` is here, and the rows it
+/// deleted.
+fn answer(calendar: CalendarId, events: Vec<resources::Event>, removed: Vec<EventId>) -> Result<Answer, CallError> {
+    let mut answer = Answer { removed, ..Answer::default() };
+    for event in events {
+        match mapping::event(calendar, event)? {
+            Mapped::Event(event) => answer.events.push(*event),
+            Mapped::Removed(id) => answer.removed.push(id),
+        }
+    }
+    Ok(answer)
+}
+
+fn refused(why: &str) -> CallError {
+    CallError::Server(ServerError::Refused(why.to_owned()))
+}
+
+/// A change Google Calendar turned down as made over a version it no longer has, which a later
+/// try makes over the version it has then.
+fn conflict() -> CallError {
+    CallError::Trouble("Google Calendar had a newer version of the event than the change was made on.".to_owned())
+}
+
+#[cfg(test)]
+mod tests;

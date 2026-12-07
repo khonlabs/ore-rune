@@ -1,0 +1,45 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Length 389 >>
+stream
+BT /F2 20 Tf 56 770 Td (Invoice: November 2026) Tj ET
+BT /F1 12 Tf 56 730 Td (Account 0812-345-678) Tj ET
+BT /F1 12 Tf 56 690 Td (Mobile plan, 1-30 November         599.00 THB) Tj ET
+BT /F1 12 Tf 56 670 Td (VAT 7%                              41.93 THB) Tj ET
+BT /F1 12 Tf 56 650 Td (Total                              640.93 THB) Tj ET
+BT /F1 12 Tf 56 610 Td (Due 15 December 2026.) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Title (Invoice: November 2026) /Producer (Ore demo) >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000000321 00000 n 
+0000000396 00000 n 
+0000000836 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R /Info 7 0 R >>
+startxref
+910
+%%EOF

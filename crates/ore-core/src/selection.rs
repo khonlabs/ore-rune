@@ -1,0 +1,284 @@
+//! The messages the person has chosen in the list: none, one (the reader opens it) or several,
+//! to act on together. Choosing follows the conventions of the system's lists: a click chooses a
+//! row on its own, ⌘-click adds a row or takes it out, ⇧-click and ⇧↑/⇧↓ run from the row last
+//! chosen to another, and ⌘A takes every row. When rows leave the list, what is chosen follows
+//! it ([`Event::Changed`], [`Event::Relisted`]).
+//!
+//! [`step`] reads each [`Event`] against the rows the list shows, in their order, and says what
+//! the reader does about the outcome ([`Effect`]).
+
+use std::collections::{BTreeSet, HashSet};
+
+use crate::MessageId;
+
+/// What is chosen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Selection {
+    #[default]
+    None,
+    /// One message, open in the reader.
+    One(MessageId),
+    /// Two or more, to act on together.
+    Several(Several),
+}
+
+/// Two or more chosen messages, and the run ⇧ draws among them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Several {
+    /// Two or more.
+    messages: BTreeSet<MessageId>,
+    /// Where a run starts: the row last chosen on its own or with ⌘, whether it is still chosen
+    /// or ⌘ took it out.
+    anchor: MessageId,
+    /// Where the run ends: the row ⇧ last reached, or the anchor until it reaches one.
+    focus: MessageId,
+}
+
+/// What the person did, or what happened to the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// `message` on its own: a click.
+    Choose(MessageId),
+    /// `message` in, or out if it was in, the rest kept: ⌘-click.
+    Toggle(MessageId),
+    /// The run from the anchor to `message`, in place of the run drawn from it before; what was
+    /// chosen apart from that run stays. With no anchor in the list, `message` on its own: ⇧-click.
+    ExtendTo(MessageId),
+    /// The row `by` rows down from what is chosen (up, when negative), on its own: ↓ and ↑. From
+    /// several, a step down goes below the lowest of them and a step up above the highest. With
+    /// nothing chosen in the list, the first row going down and the last going up.
+    Step(isize),
+    /// The run's end `by` rows on, as [`Event::ExtendTo`] that row: ⇧↓ and ⇧↑.
+    ExtendBy(isize),
+    /// Every row: ⌘A.
+    All,
+    /// These messages, the listed ones among them: what a change taken back brings back. Nothing
+    /// changes when none of them is listed.
+    These(Vec<MessageId>),
+    /// A change of the person's is done: what it took out of the list is no longer chosen, the
+    /// open message included, and when nothing chosen is left, `fallback` is, if it is listed.
+    Changed { fallback: Option<MessageId> },
+    /// The list shows other rows, as a search does: several keep only the rows still listed,
+    /// while one open message stays open, since the reader shows it whatever the list shows.
+    Relisted,
+    /// Nothing: another scope is open.
+    Clear,
+}
+
+/// What the reader does about a step.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// The same messages are chosen: nothing.
+    None,
+    /// Other messages are chosen, and not one alone: the reader leaves what it showed for no
+    /// message, or for several.
+    Left,
+    /// `message` alone is chosen, in place of what was: the reader opens it.
+    Opened(MessageId),
+}
+
+impl Selection {
+    /// The message open in the reader: the one chosen, when it is one.
+    pub fn open(&self) -> Option<MessageId> {
+        match self {
+            Self::One(message) => Some(*message),
+            Self::None | Self::Several(_) => None,
+        }
+    }
+
+    /// Every chosen message, in no particular order.
+    pub fn messages(&self) -> impl Iterator<Item = MessageId> + '_ {
+        let several = match self {
+            Self::Several(several) => Some(&several.messages),
+            Self::None | Self::One(_) => None,
+        };
+        self.open().into_iter().chain(several.into_iter().flatten().copied())
+    }
+
+    /// How many messages are chosen.
+    pub fn len(&self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::One(_) => 1,
+            Self::Several(several) => several.messages.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::None
+    }
+
+    pub fn contains(&self, message: MessageId) -> bool {
+        match self {
+            Self::None => false,
+            Self::One(open) => *open == message,
+            Self::Several(several) => several.messages.contains(&message),
+        }
+    }
+
+    /// The row the list keeps in view: the open message, or the end of the run ⇧ last drew.
+    pub fn focus(&self) -> Option<MessageId> {
+        match self {
+            Self::None => None,
+            Self::One(message) => Some(*message),
+            Self::Several(several) => Some(several.focus),
+        }
+    }
+
+    /// The row the list falls back on when the chosen rows leave it, to choose in their place:
+    /// the first row below the last of them that isn't chosen, or, with none below, the nearest
+    /// above. `None` when nothing chosen is listed, or every row is chosen.
+    pub fn fallback(&self, rows: &[MessageId]) -> Option<MessageId> {
+        let last = rows.iter().rposition(|m| self.contains(*m))?;
+        let below = rows[last + 1..].iter().find(|m| !self.contains(**m));
+        below.or_else(|| rows[..last].iter().rev().find(|m| !self.contains(**m))).copied()
+    }
+
+    /// What a context menu opened on `row` acts on, as the system's lists have it: every chosen
+    /// message when `row` is one of them, else `row` alone. Opening the menu chooses nothing.
+    pub fn menu_targets(&self, row: MessageId) -> Vec<MessageId> {
+        if self.contains(row) { self.messages().collect() } else { vec![row] }
+    }
+
+    /// Whether the same messages are chosen in both, wherever a run starts and ends.
+    fn chooses_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Several(a), Self::Several(b)) => a.messages == b.messages,
+            _ => self.open() == other.open() && self.len() == other.len(),
+        }
+    }
+}
+
+/// Moves `selection` on by `event`, read against `rows`, the rows the list shows in their order.
+pub fn step(selection: &mut Selection, event: Event, rows: &[MessageId]) -> Effect {
+    let next = next(selection, event, rows);
+    let effect = if next.chooses_as(selection) {
+        Effect::None
+    } else {
+        match next {
+            Selection::One(message) => Effect::Opened(message),
+            Selection::None | Selection::Several(_) => Effect::Left,
+        }
+    };
+    *selection = next;
+    effect
+}
+
+fn next(selection: &Selection, event: Event, rows: &[MessageId]) -> Selection {
+    match event {
+        Event::Choose(message) => Selection::One(message),
+        Event::Toggle(message) => toggled(selection, message),
+        Event::ExtendTo(message) => extended(selection, message, rows),
+        Event::Step(by) => stepped(selection, by, rows).map_or_else(|| selection.clone(), Selection::One),
+        Event::ExtendBy(by) => {
+            let Some(focus) = selection.focus().and_then(|focus| position(rows, focus)) else {
+                return next(selection, Event::Step(by), rows);
+            };
+            extended(selection, rows[on(focus, by, rows.len())], rows)
+        }
+        Event::All => match (rows.first(), rows.last()) {
+            (Some(&first), Some(&last)) => settle(rows.iter().copied().collect(), first, last),
+            _ => selection.clone(),
+        },
+        Event::These(messages) => {
+            let wanted: HashSet<MessageId> = messages.into_iter().collect();
+            let listed: Vec<MessageId> = rows.iter().copied().filter(|m| wanted.contains(m)).collect();
+            match (listed.first(), listed.last()) {
+                (Some(&first), Some(&last)) => settle(listed.into_iter().collect(), first, last),
+                _ => selection.clone(),
+            }
+        }
+        Event::Changed { fallback } => match listed(selection, rows) {
+            Some(kept) => kept,
+            None => fallback.filter(|m| rows.contains(m)).map_or(Selection::None, Selection::One),
+        },
+        Event::Relisted => match selection {
+            Selection::Several(_) => listed(selection, rows).unwrap_or_default(),
+            Selection::None | Selection::One(_) => selection.clone(),
+        },
+        Event::Clear => Selection::None,
+    }
+}
+
+/// `message` in, or out if it was in: the anchor of the next run either way.
+fn toggled(selection: &Selection, message: MessageId) -> Selection {
+    match selection {
+        Selection::None => Selection::One(message),
+        Selection::One(open) if *open == message => Selection::None,
+        Selection::One(open) => settle(BTreeSet::from([*open, message]), message, message),
+        Selection::Several(several) => {
+            let mut messages = several.messages.clone();
+            if !messages.remove(&message) {
+                messages.insert(message);
+            }
+            settle(messages, message, message)
+        }
+    }
+}
+
+/// The run from the anchor to `to` in place of the one drawn from it before.
+fn extended(selection: &Selection, to: MessageId, rows: &[MessageId]) -> Selection {
+    let (mut messages, anchor, focus) = match selection {
+        Selection::None => return Selection::One(to),
+        Selection::One(open) => (BTreeSet::from([*open]), *open, *open),
+        Selection::Several(several) => (several.messages.clone(), several.anchor, several.focus),
+    };
+    let Some(drawn) = run(rows, anchor, to) else { return Selection::One(to) };
+    for message in run(rows, anchor, focus).unwrap_or(&[anchor]) {
+        messages.remove(message);
+    }
+    messages.extend(drawn);
+    settle(messages, anchor, to)
+}
+
+/// The row a step of `by` reaches; see [`Event::Step`]. `None` for an empty list.
+fn stepped(selection: &Selection, by: isize, rows: &[MessageId]) -> Option<MessageId> {
+    let positions = selection.messages().filter_map(|m| position(rows, m));
+    let from = if by < 0 { positions.min() } else { positions.max() };
+    let last = rows.len().checked_sub(1)?;
+    let i = match from {
+        Some(i) => on(i, by, rows.len()),
+        None if by < 0 => last,
+        None => 0,
+    };
+    Some(rows[i])
+}
+
+/// What is chosen, of what `rows` lists; `None` when nothing is.
+fn listed(selection: &Selection, rows: &[MessageId]) -> Option<Selection> {
+    let kept: BTreeSet<MessageId> = rows.iter().copied().filter(|m| selection.contains(*m)).collect();
+    let first = *kept.first()?;
+    let (anchor, focus) = match selection {
+        Selection::Several(several) => (several.anchor, several.focus),
+        Selection::None | Selection::One(_) => (first, first),
+    };
+    Some(settle(kept, anchor, focus))
+}
+
+/// What `messages` come to: none, one, or several with a run from `anchor` to `focus`.
+fn settle(messages: BTreeSet<MessageId>, anchor: MessageId, focus: MessageId) -> Selection {
+    match messages.len() {
+        0 => Selection::None,
+        1 => messages.first().map_or(Selection::None, |only| Selection::One(*only)),
+        _ => Selection::Several(Several { messages, anchor, focus }),
+    }
+}
+
+/// The rows from `from` to `to`, both included, in either order; `None` unless both are listed.
+fn run(rows: &[MessageId], from: MessageId, to: MessageId) -> Option<&[MessageId]> {
+    let (a, b) = (position(rows, from)?, position(rows, to)?);
+    Some(&rows[a.min(b)..=a.max(b)])
+}
+
+fn position(rows: &[MessageId], message: MessageId) -> Option<usize> {
+    rows.iter().position(|m| *m == message)
+}
+
+/// Row `i` moved `by` rows, kept within a list of `len` rows.
+fn on(i: usize, by: isize, len: usize) -> usize {
+    i.saturating_add_signed(by).min(len.saturating_sub(1))
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,90 +1,427 @@
-//! The reader: the selected message's header and body, and the actions on it (archive, read
-//! state, flag). Actions are [`MailIntent`]s handed to [`ReaderHost::apply`]; the reader never
-//! changes mail itself.
+//! The reader: the open message's conversation, oldest first, or, with several messages chosen,
+//! how many there are. What can be done with the chosen messages, one or several: file them
+//! (Archive, Junk, Trash, Move to…, back to the Inbox), mark them, or delete them for good once
+//! they are thrown away. Each is a [`MailIntent`] handed to [`ReaderHost::apply`]; the reader
+//! never changes mail itself. The toolbar's buttons and the keys run the same [`Command`]s on the
+//! chosen messages, and a row's context menu runs them on its messages ([`open_menu`]); `;` and
+//! `:` open up and close the whole conversation ([`on_key`]). Settings lists every key
+//! ([`shortcuts`]), and the menu bar offers what the keys do ([`offers`]). A message is answered,
+//! or a draft gone on with, by a composer the app opens for it ([`ReaderHost::compose_answer`],
+//! [`ReaderHost::edit_draft`]).
+//!
+//! Each message's header leads with its sender's face: the logo of the company they write from
+//! where the host has one ([`ReaderHost::logo`], for the faces shown: [`faces`]), else their
+//! initials.
+//!
+//! Each message the reader opens comes in from the side the list holds it on, beside the one it
+//! showed before ([`Arrival`]): a step up from below for one further down, down from above for one
+//! further up, so stepping through mail reads as scrolling one long page of it. The toolbar's
+//! actions stay put. Under Reduce Motion it only fades in.
+//!
+//! A body shows as its [`Document`], which the app reads from it off the UI thread, its text as
+//! large as the person reads it ([`ReaderHost::text_scale`]). Pictures on the web wait for the
+//! person to load them, a message at a time, unless they chose in Settings to load them (never in
+//! Junk: [`RemoteContent`]), and a link that could mislead about where it goes is shown to them
+//! before it opens.
 
 #![forbid(unsafe_code)]
 
-use ore_core::{MailIntent, MailStore, Message, MessageId};
-use ore_ui::{Scheme, format, icons, space, widgets};
-use rune::{El, Icon, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{IconButton, IconButtonVariant, Kit};
+mod answer;
+mod body;
+mod card;
+mod conversation;
+mod files;
+mod invitation;
+mod links;
+mod menu;
+mod offers;
+mod several;
+mod triage;
+
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
+
+use jiff::tz::TimeZone;
+use ore_calendar::Invitation;
+use ore_calendar::event::{EventId, Response};
+use ore_calendar::invitation::Standing;
+use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
+use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
+use ore_ui::keys::{Press, ShortcutGroup};
+use ore_ui::prose::TextScale;
+use ore_ui::{Scheme, motion, space, widgets};
+use rune::{Edge, El, Image, PointerPress, Tx, col, row};
+
+use files::{FileCheck, FileMenu};
+use menu::MessagesMenu;
+
+pub use answer::answer;
+pub use conversation::expand_all;
+pub use files::ask_before_opening;
+pub use menu::open_menu;
+pub use offers::{Act, act, offers};
+pub use triage::{Command, ask, run};
 
 /// What the reader needs from the app that embeds it.
 pub trait ReaderHost: 'static {
     fn store(&self) -> &MailStore;
-    fn selected_message(&self) -> Option<MessageId>;
+    /// What the list beside the reader shows: a message moved out of the mailbox open there
+    /// leaves it, labels and all.
+    fn scope(&self) -> Scope;
+    /// The messages chosen in the list: the one open, or several.
+    fn selection(&self) -> &Selection;
+    /// Whether pictures on the web load before the person asks, as they chose in Settings.
+    fn remote_content(&self) -> RemoteContent;
+    /// Whether single keys act, as the person chose in Settings: tooltips name them only then.
+    fn single_keys(&self) -> bool;
+    /// How large the person reads what messages say.
+    fn text_scale(&self) -> TextScale;
     fn apply(&mut self, intent: MailIntent, tx: &mut Tx);
+    fn reader(&self) -> &Reader;
+    fn reader_mut(&mut self) -> &mut Reader;
+    /// How far `message`'s body has come, for the reader to show.
+    fn reading(&self, message: MessageId) -> Reading<'_>;
+    /// How far picture `source` of `message`'s document has come.
+    fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_>;
+    /// Opens `href`, a link the person chose to follow.
+    fn open_link(&mut self, href: &Href, tx: &mut Tx);
+    /// Opens `message`'s file `part` in the app the system opens its kind with: the person chose
+    /// to, and was asked first where it could harm them.
+    fn open_file(&mut self, message: MessageId, part: &str, tx: &mut Tx);
+    /// Asks the person where to save `message`'s file `part`, and saves it there.
+    fn save_file(&mut self, message: MessageId, part: &str, tx: &mut Tx);
+    /// Whether `message`'s file `part` is being saved.
+    fn is_saving(&self, message: MessageId, part: &str) -> bool;
+    /// Opens a composer answering `message` as `answer` says: to its sender, to everyone it went
+    /// to, or on to someone else.
+    fn compose_answer(&mut self, message: MessageId, answer: Answer);
+    /// Opens a composer going on with `message`, a draft.
+    fn edit_draft(&mut self, message: MessageId);
+    /// Tries again for `message`'s body, which its server couldn't give.
+    fn download_again(&mut self, message: MessageId);
+    /// The logo of the company `email` writes from, where one is to be had and the person shows
+    /// them: a message from it shows it in place of the sender's initials.
+    fn logo(&self, email: &str) -> Option<&Image>;
+    /// The invitation `message` carries, read, and where it stands on the person's calendars:
+    /// none while it is being read, or when the message carries none Ore can read.
+    fn invitation(&self, message: MessageId) -> Option<Invited<'_>>;
+    /// Answers an invitation with `response` on the person's calendar, on event `target`.
+    fn answer_invitation(&mut self, target: EventId, response: Response);
 }
 
+/// An invitation a message carries, as the card above what the message says shows it.
+#[derive(Clone, Copy, Debug)]
+pub struct Invited<'a> {
+    pub invitation: &'a Invitation,
+    /// Where it stands on the person's calendars.
+    pub standing: &'a Standing,
+    /// The person's zone, its times shown in.
+    pub zone: &'a TimeZone,
+}
+
+/// How far a message's body has come.
+#[derive(Clone, Copy, Debug)]
+pub enum Reading<'a> {
+    /// On its way from the disk or its server, or being read: nothing shows for the moment that
+    /// mostly takes, so the page doesn't jump from the preview to the body; a loader once it
+    /// takes longer.
+    Pending,
+    /// Read: its page shows.
+    Read(&'a Document),
+    /// Not to be had (on no server Ore reaches, or not readable): its preview stands in.
+    Unavailable,
+    /// Its server couldn't give it, for this reason: its preview stands in, under why and a way
+    /// to try again.
+    Failed(&'a str),
+}
+
+impl<'a> Reading<'a> {
+    /// The page, once read.
+    pub fn document(self) -> Option<&'a Document> {
+        match self {
+            Self::Read(document) => Some(document),
+            Self::Pending | Self::Unavailable | Self::Failed(_) => None,
+        }
+    }
+}
+
+/// How far one of a message's pictures has come.
+#[derive(Clone, Copy, Debug)]
+pub enum Picture<'a> {
+    /// Its bytes are on their way, or wait for the person to load pictures from the web.
+    Pending,
+    /// Its bytes are here: decoded, or decoding.
+    Loaded(&'a Image),
+    /// It can't be shown: the message lacks it, or it couldn't be fetched.
+    Unavailable,
+}
+
+/// The reader's own state.
+#[derive(Clone, Debug, Default)]
+pub struct Reader {
+    /// The messages of the open conversation the person opened up (true) or closed (false). The
+    /// rest show as they start (see `fold`), and all are forgotten when the reader leaves the
+    /// conversation.
+    opened: HashMap<MessageId, bool>,
+    /// The messages whose pictures on the web the person asked to load.
+    remote_images: HashSet<MessageId>,
+    /// What the reader is asking of the person, over the window.
+    asking: Option<Asking>,
+    /// Where the message it shows came in from.
+    arrival: Arrival,
+}
+
+/// Where a message the reader opens comes in from: the side of the one it showed before that the
+/// list holds it on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Arrival {
+    /// Where it rests, at once: the reader showed no message before, or the list doesn't hold both,
+    /// as when the one before was filed away.
+    #[default]
+    InPlace,
+    /// Up from below: it is further down the list than the one before.
+    FromBelow,
+    /// Down from above: it is further up the list.
+    FromAbove,
+}
+
+impl Arrival {
+    /// Where `next` comes in from after `shown`, the message the reader showed, as `rows`, the
+    /// list's, hold them.
+    pub fn between(shown: Option<MessageId>, next: MessageId, rows: &[MessageId]) -> Self {
+        let at = |message| rows.iter().position(|&row| row == message);
+        match (shown.and_then(at), at(next)) {
+            (Some(before), Some(after)) if after > before => Self::FromBelow,
+            (Some(before), Some(after)) if after < before => Self::FromAbove,
+            _ => Self::InPlace,
+        }
+    }
+
+    /// The edge it comes in from, none in place.
+    fn edge(self) -> Option<Edge> {
+        match self {
+            Self::InPlace => None,
+            Self::FromBelow => Some(Edge::Bottom),
+            Self::FromAbove => Some(Edge::Top),
+        }
+    }
+}
+
+/// What the reader asks of the person, one thing at a time.
+#[derive(Clone, Debug, PartialEq)]
+enum Asking {
+    /// Whether to open a link that could mislead them.
+    OpenLink(LinkCheck),
+    /// Whether to open a file that could harm them.
+    OpenFile(FileCheck),
+    /// What to do with a file: its context menu is open.
+    FileMenu(FileMenu),
+    /// Where to move these messages, the chosen ones: the Move to… menu is open.
+    MoveTo(Vec<MessageId>),
+    /// Whether to delete these messages for good.
+    DeleteForever(Vec<MessageId>),
+    /// What to do with messages in the list: their context menu is open.
+    Menu(MessagesMenu),
+}
+
+impl Reader {
+    /// The link waiting for the person's word, if one is.
+    pub fn link_check(&self) -> Option<&LinkCheck> {
+        match &self.asking {
+            Some(Asking::OpenLink(check)) => Some(check),
+            _ => None,
+        }
+    }
+
+    /// Where `message`'s file `part` has its context menu open, if it has.
+    fn file_menu(&self, message: MessageId, part: &str) -> Option<PointerPress> {
+        match &self.asking {
+            Some(Asking::FileMenu(menu)) => menu.at_if_of(message, part),
+            _ => None,
+        }
+    }
+
+    /// The messages a context menu is open on, none while none is: the list outlines their rows.
+    pub fn menu_messages(&self) -> &[MessageId] {
+        match &self.asking {
+            Some(Asking::Menu(menu)) => menu.messages(),
+            _ => &[],
+        }
+    }
+
+    /// Whether the reader is asking the person something over the window: whether to open a
+    /// link or a file, what to do with a file or with messages, where to move them, whether to
+    /// delete them.
+    pub fn is_asking(&self) -> bool {
+        self.asking.is_some()
+    }
+
+    /// Stops asking whatever it asks: the person answered, or turned it down.
+    pub fn stop_asking(&mut self) {
+        self.asking = None;
+    }
+
+    /// Leaves what it showed, for several messages, for none, or for one that shows in place. What
+    /// it asked about what it showed ends, and the next conversation shows as it starts: what the
+    /// person opened up or closed in this one is forgotten. Pictures they chose to load stay loaded.
+    pub fn leave(&mut self) {
+        self.open(Arrival::InPlace);
+    }
+
+    /// Leaves what it showed for another message, which comes in as `arrival` says.
+    pub fn open(&mut self, arrival: Arrival) {
+        self.asking = None;
+        self.opened.clear();
+        self.arrival = arrival;
+    }
+
+    /// Lets the message it shows rest where it came to: shown anew, as when the window turns back
+    /// to the mail, it shows in place rather than coming in again.
+    pub fn rest(&mut self) {
+        self.arrival = Arrival::InPlace;
+    }
+
+    fn load_remote_images(&mut self, message: MessageId) {
+        self.remote_images.insert(message);
+    }
+
+    /// How `message` shows in the conversation of `open`, the message open in the reader: that
+    /// one in full, always; the others in full while unread and as a line once read, until the
+    /// person opens one up or closes it.
+    fn fold(&self, message: &Message, open: MessageId) -> Fold {
+        if message.id == open {
+            return Fold::Open;
+        }
+        if self.opened.get(&message.id).copied().unwrap_or(!message.is_read()) { Fold::OpenedUp } else { Fold::Closed }
+    }
+
+    fn set_opened(&mut self, message: MessageId, opened: bool) {
+        self.opened.insert(message, opened);
+    }
+}
+
+/// How a message of the open conversation shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fold {
+    /// The message open in the reader: in full, always.
+    Open,
+    /// Another, in full, until the person closes it.
+    OpenedUp,
+    /// Another, as one line, until the person opens it up.
+    Closed,
+}
+
+/// Whether `message`'s pictures on the web load: once the person asks, or before that when they
+/// chose so in Settings and the message isn't in Junk. Loading them tells the sender when and where
+/// the message was read.
+pub fn loads_remote_images<H: ReaderHost>(host: &H, message: MessageId) -> bool {
+    let store = host.store();
+    host.reader().remote_images.contains(&message)
+        || store.message(message).is_some_and(|m| host.remote_content().loads_unasked(store.is_junk(m)))
+}
+
+/// The messages the reader shows in full, whose bodies the app reads into documents: the open
+/// conversation's messages that are opened up, oldest first.
+pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
+    let Some(open) = host.selection().open() else { return Vec::new() };
+    let store = host.store();
+    store
+        .conversation(open)
+        .iter()
+        .filter(|&&id| store.message(id).is_some_and(|message| host.reader().fold(message, open) != Fold::Closed))
+        .copied()
+        .collect()
+}
+
+/// The addresses of the senders whose faces the reader shows, for the host to have their logos
+/// ready ([`ReaderHost::logo`]): every message of the open conversation, open or closed, or the
+/// newest of several chosen, on top of their stack.
+pub fn faces<H: ReaderHost>(host: &H) -> Vec<&str> {
+    let store = host.store();
+    let messages = match host.selection() {
+        Selection::None => Vec::new(),
+        Selection::One(open) => store.conversation(*open).iter().filter_map(|&id| store.message(id)).collect(),
+        Selection::Several(_) => chosen(host).into_iter().take(1).collect(),
+    };
+    messages.into_iter().map(|message| message.from.email.as_str()).collect()
+}
+
+/// What the reader shows: the open message's conversation, coming in as it arrived
+/// ([`Arrival`]), how many messages are chosen, or that none is. What it showed before goes at
+/// once.
 pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let Some(m) = selected(host) else {
-        return widgets::empty_state(k, "No message selected", "Choose a message from the list to read it here.");
+    let shown = match host.selection() {
+        Selection::None => {
+            widgets::empty_state(k, "No message selected", "Choose a message from the list to read it here.")
+        }
+        Selection::One(open) => match host.store().message(*open) {
+            Some(message) => {
+                conversation::view(host, message, scheme).transition(motion::step_in(host.reader().arrival.edge()))
+            }
+            // Gone from the store while it was open: deleted from another device, say.
+            None => widgets::empty_state(k, "Message unavailable", "It has been deleted."),
+        },
+        Selection::Several(_) => several::view(host, scheme),
     };
-    let c = &k.c;
-    let subject = if m.subject.trim().is_empty() { "(No subject)" } else { m.subject.as_str() };
-    let sender = row()
-        .w_full()
-        .gap(space::SM)
-        .center_y()
-        .child(text(m.from.display_name().to_owned()).font(k.ty.ui_medium).color(c.text_base).truncate().shrink())
-        .child(text(format!("<{}>", m.from.email)).font(k.ty.small).color(c.text_muted).truncate().grow(1.0))
-        .child(text(format::long_date(m.received)).font(k.ty.small).color(c.text_muted));
-    let header = col()
-        .key("reader-header")
-        .w_full()
-        .gap(space::SM)
-        .child(text(subject.to_owned()).key("reader-subject").font(k.ty.body_medium).color(c.text_base).wrap())
-        .child(sender);
-    let body = text(m.body.clone()).key("reader-body").font(k.ty.body).color(c.text_base).wrap().selectable(true);
-
-    col().key("reader").w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).child(
-        col()
-            .w_full()
-            .padding(space::LG)
-            .gap(space::MD)
-            .child(header)
-            .child(el().w_full().h(1.0).fill(c.border_muted))
-            .child(body),
-    )
+    motion::stepping(col().key("reader").w_full().h_full()).child(shown)
 }
 
-/// The toolbar's buttons for the selected message; nothing when no message is selected.
+/// Does what `press` does in the reader, while nothing takes typing: `;` opens up every message
+/// of the conversation and `:` closes them, r, a and f (or ⌘R, ⇧⌘R and ⇧⌘F) answer the open
+/// message, and the rest run a [`Command`] on the chosen messages: e archives, ⌫ moves to Trash.
+/// False when it does nothing.
+pub fn on_key<H: ReaderHost>(host: &mut H, press: Press<'_>, tx: &mut Tx) -> bool {
+    offers::act_for(press, tx).is_some_and(|found| act(host, found, tx))
+}
+
+/// The reader's keys, as Settings lists them: filing and marking the chosen messages, answering
+/// the open one, and opening up and closing its conversation.
+pub fn shortcuts() -> [ShortcutGroup; 3] {
+    [
+        ShortcutGroup { title: "Messages", shortcuts: triage::shortcuts() },
+        ShortcutGroup { title: "Answering", shortcuts: answer::shortcuts() },
+        ShortcutGroup { title: "Conversation", shortcuts: conversation::shortcuts() },
+    ]
+}
+
+/// What the reader lays over the window: the question whether to open a link or a file that
+/// could harm the person, a file's or messages' context menu, the Move to… menu, the question
+/// whether to delete messages for good. The app mounts them above everything else.
+pub fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
+    links::dialog(host, scheme, layer);
+    files::overlays(host, scheme, layer);
+    menu::overlay(host, scheme, layer);
+    triage::overlays(host, scheme, layer);
+}
+
+/// The toolbar's buttons for the chosen messages, nothing while none is: where they can go, how
+/// to write from the one open (answer it, or go on with a draft), then how they are marked.
 pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let Some(m) = selected(host) else { return row() };
-    let id = m.id;
-    let (read, flagged) = (m.read, m.flagged);
-    row()
-        .key("reader-actions")
-        .gap(space::XS)
-        .center_y()
-        .child(action::<H>(k, "archive", &icons::ARCHIVE, "Archive", MailIntent::Archive { message: id }))
-        .child(action::<H>(
-            k,
-            "read",
-            &icons::UNREAD,
-            if read { "Mark as unread" } else { "Mark as read" },
-            MailIntent::SetRead { message: id, read: !read },
-        ))
-        .child(action::<H>(
-            k,
-            "flag",
-            if flagged { &icons::FLAG_FILLED } else { &icons::FLAG },
-            if flagged { "Unflag" } else { "Flag" },
-            MailIntent::SetFlagged { message: id, flagged: !flagged },
-        ))
+    let chosen = chosen(host);
+    if chosen.is_empty() {
+        return row();
+    }
+    let mut actions =
+        row().key("reader-actions").gap(space::MD).center_y().child(triage::filing_buttons::<H>(host, &chosen, k));
+    if let [open] = chosen.as_slice() {
+        actions = actions.child(answer::toolbar::<H>(host, open.id, k));
+    }
+    actions.child(triage::marking_buttons::<H>(host, &chosen, k))
 }
 
-fn action<H: ReaderHost>(k: &Kit, key: &str, glyph: &'static Icon, label: &str, intent: MailIntent) -> El {
-    IconButton::new(glyph)
-        .variant(IconButtonVariant::GhostMuted)
-        .label(label)
-        .on_press_tx(move |host: &mut H, tx: &mut Tx| host.apply(intent, tx))
-        .build(k)
-        .key(format!("reader-{key}"))
+/// The chosen messages still in the store, newest first, as the list shows them.
+pub(crate) fn chosen<H: ReaderHost>(host: &H) -> Vec<&Message> {
+    newest_first(host.store(), host.selection().messages())
 }
 
-fn selected<H: ReaderHost>(host: &H) -> Option<&Message> {
-    host.selected_message().and_then(|id| host.store().message(id))
+/// Those of `messages` still in `store`, newest first, as the list shows them.
+pub(crate) fn newest_first(store: &MailStore, messages: impl IntoIterator<Item = MessageId>) -> Vec<&Message> {
+    let mut found: Vec<&Message> = messages.into_iter().filter_map(|id| store.message(id)).collect();
+    found.sort_unstable_by_key(|m| Reverse((m.received, m.id)));
+    found
 }
+
+#[cfg(test)]
+mod tests;

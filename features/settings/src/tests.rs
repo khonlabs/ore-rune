@@ -1,0 +1,335 @@
+use std::time::Duration;
+
+use ore_core::document::RemoteContent;
+use ore_core::{AccountEdit, AccountId, MailStore, Platform, fixture};
+use ore_ui::keys::{Keys, Shortcut, ShortcutGroup};
+use ore_ui::{Contrast, Theme};
+use rune::{Cx, El, ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Tx, row, text};
+use rune_kit::Kit;
+
+use super::*;
+use crate::general::AppIcon;
+
+pub(crate) struct Host {
+    theme: Theme,
+    pub(crate) settings: Settings,
+    pub(crate) choices: Choices,
+    /// Every choice made, in order.
+    pub(crate) made: Vec<Choice>,
+    pub(crate) store: MailStore,
+    /// Which app opens email links, where the system would say; none to start with.
+    pub(crate) mail_app: Option<MailApp>,
+    /// How many times the system has been asked to make Ore that app.
+    pub(crate) claims: usize,
+    /// How many times the way to add an account was opened.
+    pub(crate) adding: usize,
+    /// The accounts whose password the person asked to give again, in turn.
+    pub(crate) passwords: Vec<AccountId>,
+    /// The accounts removed, in turn, and how far each removal reached.
+    pub(crate) removed: Vec<(AccountId, Removal)>,
+    /// The pages opened, in turn.
+    pub(crate) links: Vec<String>,
+    /// Whether the system would show Ore's notifications; unknown to start with.
+    pub(crate) notification_access: Option<NotificationAccess>,
+    /// How many times the system's settings for Ore's notifications were opened.
+    pub(crate) notification_settings: usize,
+}
+
+impl SettingsHost for Host {
+    fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    fn settings_mut(&mut self) -> &mut Settings {
+        &mut self.settings
+    }
+
+    fn choices(&self) -> &Choices {
+        &self.choices
+    }
+
+    fn make_choice(&mut self, choice: Choice) {
+        self.choices.apply(choice);
+        self.made.push(choice);
+    }
+
+    fn shortcuts(&self) -> Vec<ShortcutGroup> {
+        let reply = Shortcut { does: "Reply", keys: Keys::single('r').or(&[REPLY]) };
+        let read = Shortcut { does: "Mark as Read", keys: Keys::single('I') };
+        let undo = Shortcut { does: "Undo", keys: Keys::chords(&[UNDO]) };
+        vec![
+            ShortcutGroup { title: "Messages", shortcuts: vec![reply, read] },
+            ShortcutGroup { title: "Mail", shortcuts: vec![undo] },
+        ]
+    }
+
+    fn store(&self) -> &MailStore {
+        &self.store
+    }
+
+    fn edit_account(&mut self, id: AccountId, edit: AccountEdit) {
+        self.store.edit_account(id, edit).unwrap();
+    }
+
+    fn move_account(&mut self, id: AccountId, position: usize) {
+        self.store.move_account(id, position).unwrap();
+    }
+
+    fn remove_account(&mut self, id: AccountId, removal: Removal, _: &mut Tx) {
+        self.store.remove_account(id).unwrap();
+        self.removed.push((id, removal));
+    }
+
+    fn open_link(&mut self, href: &Href, _: &mut Tx) {
+        self.links.push(href.as_str().to_owned());
+    }
+
+    fn add_account(&mut self) {
+        self.adding += 1;
+    }
+
+    fn update_password(&mut self, id: AccountId) {
+        self.passwords.push(id);
+    }
+
+    fn mail_app(&self) -> Option<&MailApp> {
+        self.mail_app.as_ref()
+    }
+
+    fn make_default_mail_app(&mut self) {
+        let Some(mail_app) = &mut self.mail_app else { return };
+        if mail_app.step(MailAppEvent::Ask) == MailAppEffect::Claim {
+            self.claims += 1;
+        }
+    }
+
+    fn notification_access(&self) -> Option<NotificationAccess> {
+        self.notification_access
+    }
+
+    fn open_notification_settings(&mut self, _: &mut Tx) {
+        self.notification_settings += 1;
+    }
+
+    fn calendar_settings(&self, _: &Kit, layer: &mut Vec<El>) -> El {
+        layer.push(text("Over the page").key("calendar-settings-over"));
+        text("The calendar's choices").key("calendar-settings")
+    }
+}
+
+const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
+const UNDO: Chord = Chord::new(ChordKey::Char('z')).with(ChordMod::Primary);
+
+fn view(host: &Host, _: &mut Cx<Host>) -> El {
+    let scheme = host.theme.scheme(false, Contrast::Standard);
+    let mut layer = Vec::new();
+    overlay(host, scheme, &mut layer);
+    rune_kit::root(row().w_full().h_full().child(button::<Host>(scheme)), layer)
+}
+
+pub(crate) fn window() -> Runtime<Host> {
+    let host = Host {
+        theme: Theme::ore(),
+        settings: Settings::default(),
+        choices: Choices::DEFAULT,
+        made: Vec::new(),
+        store: fixture::demo(),
+        mail_app: None,
+        claims: 0,
+        adding: 0,
+        passwords: Vec::new(),
+        removed: Vec::new(),
+        links: Vec::new(),
+        notification_access: None,
+        notification_settings: 0,
+    };
+    let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
+    rt.frame(0.0);
+    rt
+}
+
+pub(crate) fn settle(rt: &mut Runtime<Host>) {
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0);
+}
+
+pub(crate) fn element(rt: &Runtime<Host>, found: impl Fn(&ElementInfo) -> bool) -> Option<ElementInfo> {
+    rt.elements().into_iter().find(|element| !element.exiting && found(element))
+}
+
+pub(crate) fn shown(rt: &Runtime<Host>, key: &str) -> bool {
+    element(rt, |element| element.key.as_deref() == Some(key)).is_some()
+}
+
+/// Presses the segment named `name` of a choice or of the tabs.
+pub(crate) fn pick(rt: &mut Runtime<Host>, name: &str) {
+    let segment = |rt: &Runtime<Host>| {
+        let found = element(rt, |e| matches!(e.role, "radio" | "tab") && e.label.as_deref() == Some(name));
+        found.unwrap_or_else(|| panic!("a segment named {name}")).rect
+    };
+    // Scrolled to, as the person would, when the page runs past the panel.
+    let page = element(rt, |e| e.key.as_deref().is_some_and(|key| key.starts_with("settings-page-")));
+    let [px, top, pw, ph] = page.expect("a page shows").rect;
+    for _ in 0..24 {
+        let [_, y, _, h] = segment(rt);
+        if y >= top && y + h <= top + ph {
+            break;
+        }
+        rt.wheel(px + pw / 2.0, top + ph / 2.0, if y < top { 60.0 } else { -60.0 });
+        settle(rt);
+    }
+    let [x, y, w, h] = segment(rt);
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+/// The gear opens Settings, on its first page.
+pub(crate) fn opened() -> Runtime<Host> {
+    let mut rt = window();
+    rt.click("settings-button");
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn the_gear_opens_settings_on_general_and_escape_closes_it() {
+    let mut rt = window();
+    assert!(!shown(&rt, "settings"));
+    rt.click("settings-button");
+    settle(&mut rt);
+    assert_eq!(rt.state.settings.page(), Some(Page::General));
+    assert!(shown(&rt, "settings-appearance"));
+
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(!rt.state.settings.is_open());
+    assert!(!shown(&rt, "settings-appearance"));
+}
+
+#[test]
+fn opening_settings_again_while_open_leaves_it_as_it_is() {
+    let mut settings = Settings::default();
+    assert_eq!(settings.page(), None);
+    settings.show(Page::General);
+    assert_eq!(settings.page(), None, "a page shows only while open");
+    settings.open();
+    settings.open();
+    assert_eq!(settings.page(), Some(Page::General));
+    settings.close();
+    settings.close();
+    assert!(!settings.is_open());
+}
+
+#[test]
+fn the_theme_is_chosen_from_system_light_and_dark() {
+    let mut rt = opened();
+    pick(&mut rt, "Dark");
+    assert_eq!(rt.state.made, [Choice::Appearance(Appearance::Dark)]);
+    assert_eq!(rt.state.choices.appearance, Appearance::Dark);
+    pick(&mut rt, "System");
+    assert_eq!(rt.state.choices.appearance, Appearance::System);
+}
+
+#[test]
+fn the_switch_loads_pictures_on_the_web_unasked_and_again_on_request() {
+    let mut rt = opened();
+    rt.click("settings-remote-content");
+    settle(&mut rt);
+    assert_eq!(rt.state.choices.remote_content, RemoteContent::Load);
+    rt.click("settings-remote-content");
+    settle(&mut rt);
+    assert_eq!(rt.state.made, [Choice::RemoteContent(RemoteContent::Load), Choice::RemoteContent(RemoteContent::Ask)],);
+}
+
+#[test]
+fn the_unread_count_on_the_icon_is_offered_where_the_platform_shows_one() {
+    assert_eq!(AppIcon::on(Platform::Mac).map(|icon| icon.place), Some("Dock"));
+    assert_eq!(AppIcon::on(Platform::Windows).map(|icon| icon.place), Some("Taskbar"));
+    assert_eq!(AppIcon::on(Platform::Linux), None, "nothing shows a count on an app's icon there");
+
+    let mut rt = opened();
+    match AppIcon::on(Platform::current()) {
+        Some(_) => {
+            rt.click("settings-unread-badge");
+            settle(&mut rt);
+            assert_eq!(rt.state.made, [Choice::UnreadBadge(false)]);
+            assert!(!rt.state.choices.unread_badge);
+        }
+        None => assert!(rt.find("settings-unread-badge").is_none()),
+    }
+}
+
+#[test]
+fn the_hold_to_take_a_message_back_is_off_or_up_to_thirty_seconds() {
+    let mut rt = opened();
+    pick(&mut rt, "Off");
+    assert_eq!(rt.state.choices.undo_send, Duration::ZERO);
+    pick(&mut rt, "30 s");
+    assert_eq!(rt.state.made, [Choice::UndoSend(Duration::ZERO), Choice::UndoSend(Duration::from_secs(30))]);
+}
+
+/// The label of the keycaps keyed `key`: their keys, as this platform names them.
+fn caps(rt: &Runtime<Host>, key: &str) -> Option<String> {
+    element(rt, |element| element.key.as_deref() == Some(key)).and_then(|element| element.label)
+}
+
+#[test]
+fn shortcuts_lists_each_key_beside_what_it_does_and_settings_opens_again_on_it() {
+    let mut rt = opened();
+    pick(&mut rt, "Shortcuts");
+    assert_eq!(rt.state.settings.page(), Some(Page::Shortcuts));
+    assert!(shown(&rt, "settings-page-shortcuts"), "a page of its own, which opens at its top");
+    assert!(!shown(&rt, "settings-appearance"));
+
+    let platform = KeyPlatform::current();
+    assert_eq!(caps(&rt, "settings-shortcut-Reply-single").as_deref(), Some("R"));
+    assert_eq!(caps(&rt, "settings-shortcut-Reply-chord"), Some(REPLY.keycaps_on(platform).join(" ")));
+    assert_eq!(
+        caps(&rt, "settings-shortcut-Mark as Read-single"),
+        Some(ore_ui::keys::single_chord('I').keycaps_on(platform).join(" "))
+    );
+    assert!(shown(&rt, "settings-shortcut-Undo-chord"));
+    assert!(!shown(&rt, "settings-shortcut-Undo-single"), "it has no single key");
+
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    settle(&mut rt);
+    rt.click("settings-button");
+    settle(&mut rt);
+    assert_eq!(rt.state.settings.page(), Some(Page::Shortcuts), "where the person left it");
+}
+
+#[test]
+fn the_calendar_page_is_the_hosts_with_what_it_lays_over_the_panel_on_top() {
+    let mut rt = opened();
+    pick(&mut rt, "Calendar");
+    assert_eq!(rt.state.settings.page(), Some(Page::Calendar));
+    assert!(shown(&rt, "settings-page-calendar"));
+    assert!(shown(&rt, "calendar-settings"), "the host's page, in the panel");
+
+    let elements = rt.elements();
+    let at = |key: &str| elements.iter().position(|e| !e.exiting && e.key.as_deref() == Some(key));
+    let (page, over) = (at("settings-page-calendar"), at("calendar-settings-over"));
+    assert!(over.is_some() && over > page, "its menus sit over the panel, not under it");
+
+    pick(&mut rt, "General");
+    assert!(!shown(&rt, "calendar-settings-over"), "only while its page is shown");
+}
+
+#[test]
+fn turning_single_keys_off_dims_them_and_leaves_the_chords() {
+    let mut rt = opened();
+    pick(&mut rt, "Shortcuts");
+    rt.click("settings-single-keys");
+    settle(&mut rt);
+    assert_eq!(rt.state.made, [Choice::SingleKeys(false)]);
+    assert_eq!(caps(&rt, "settings-shortcut-Reply-single").as_deref(), Some("R, turned off"));
+    assert_eq!(caps(&rt, "settings-shortcut-Reply-chord"), Some(REPLY.keycaps_on(KeyPlatform::current()).join(" ")));
+
+    rt.click("settings-single-keys");
+    settle(&mut rt);
+    assert!(rt.state.choices.single_keys);
+    assert_eq!(caps(&rt, "settings-shortcut-Reply-single").as_deref(), Some("R"));
+}

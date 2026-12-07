@@ -21,13 +21,55 @@ test = false
 hot = ["rune/hot"]
 
 [dependencies]
+ore-calendar.workspace = true
 ore-core.workspace = true
+ore-feature-accounts.workspace = true
+ore-feature-calendar.workspace = true
+ore-feature-composer.workspace = true
 ore-feature-message-list.workspace = true
+ore-feature-outbox.workspace = true
 ore-feature-reader.workspace = true
+ore-feature-settings.workspace = true
 ore-feature-sidebar.workspace = true
+ore-keychain.workspace = true
+ore-mime.workspace = true
+ore-net.workspace = true
+ore-store.workspace = true
+ore-oauth.workspace = true
+ore-sync.workspace = true
 ore-ui.workspace = true
-rune.workspace = true
+# The system's own Save dialog.
+rune = { workspace = true, features = ["native-file-dialog"] }
 rune-kit.workspace = true
+rune-notify.workspace = true
+# Draft ids no other device has.
+getrandom.workspace = true
+# Phone links, to the app that makes calls.
+open.workspace = true
+# The times the demo server's sample mail came.
+jiff.workspace = true
+# Where the window was, as the preferences file keeps it.
+serde.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+# Damaging a file the way a failing disk or another program would.
+rusqlite.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Marking files from mail for Gatekeeper.
+xattr.workspace = true
+# Which app opens email links, from Launch Services; whether the person chose an accent, from
+# the defaults.
+objc2-app-kit = { workspace = true, features = ["std", "NSWorkspace"] }
+objc2-foundation = { workspace = true, features = [
+  "std",
+  "NSBundle",
+  "NSFileManager",
+  "NSString",
+  "NSURL",
+  "NSUserDefaults",
+] }
 
 [lints]
 workspace = true

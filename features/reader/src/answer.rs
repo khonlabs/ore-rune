@@ -1,0 +1,157 @@
+//! Writing from a message: answering it (to its sender, to everyone it went to, or on to someone
+//! else) or, when it is a draft, going on with it. The toolbar offers it for the open message,
+//! each message of the conversation shown in full offers it for itself, the row menu for the one
+//! message it is opened on, and r, a and f, or Apple Mail's ⌘R, ⇧⌘R and ⇧⌘F, answer the open
+//! message ([`answer`]). The reader writes nothing itself: it asks the app to open a composer
+//! ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
+
+use ore_core::{Answer, MessageId};
+use ore_ui::keys::{Keys, Press, Shortcut};
+use ore_ui::{icons, space};
+use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, row};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
+
+use crate::ReaderHost;
+
+/// What the person can write from a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Write {
+    Answer(Answer),
+    /// Go on with it: it is a draft.
+    EditDraft,
+}
+
+/// A button for writing from a message: its key, icon, label and what it writes.
+pub(crate) type Writing = (&'static str, &'static Icon, &'static str, Write);
+
+static ANSWERS: [Writing; 3] = [
+    ("reply", &icons::REPLY, title(Answer::Reply), Write::Answer(Answer::Reply)),
+    ("reply-all", &icons::REPLY_ALL, title(Answer::ReplyAll), Write::Answer(Answer::ReplyAll)),
+    ("forward", &icons::FORWARD, title(Answer::Forward), Write::Answer(Answer::Forward)),
+];
+
+static DRAFT: [Writing; 1] = [("edit-draft", &icons::COMPOSE, "Edit Draft", Write::EditDraft)];
+
+/// The keys that answer the open message: Gmail's single keys, as the reader's others are, and
+/// Apple Mail's chords.
+pub(crate) const KEYS: [(Answer, Keys); 3] = [
+    (Answer::Reply, Keys::single('r').or(&[command(ChordKey::Char('r'))])),
+    (Answer::ReplyAll, Keys::single('a').or(&[command(ChordKey::Char('r')).with(ChordMod::Shift)])),
+    (Answer::Forward, Keys::single('f').or(&[command(ChordKey::Char('f')).with(ChordMod::Shift)])),
+];
+
+/// `key` with ⌘ on a Mac, Ctrl elsewhere.
+const fn command(key: ChordKey) -> Chord {
+    Chord::new(key).with(ChordMod::Primary)
+}
+
+/// How the person can write from `message`: a draft is gone on with, anything else answered.
+pub(crate) fn writing<H: ReaderHost>(host: &H, message: MessageId) -> &'static [Writing] {
+    if host.store().is_draft(message) { &DRAFT } else { &ANSWERS }
+}
+
+/// The answer `press` writes.
+pub(crate) fn answer_for(press: Press<'_>, tx: &Tx) -> Option<Answer> {
+    KEYS.iter().find(|(_, keys)| keys.matches(press, tx)).map(|&(answer, _)| answer)
+}
+
+/// The answers and their keys, as Settings lists them.
+pub(crate) fn shortcuts() -> Vec<Shortcut> {
+    KEYS.iter().map(|&(answer, keys)| Shortcut { does: title(answer), keys }).collect()
+}
+
+/// What answering does, as a button and a list of shortcuts name it.
+pub(crate) const fn title(answer: Answer) -> &'static str {
+    match answer {
+        Answer::Reply => "Reply",
+        Answer::ReplyAll => "Reply All",
+        Answer::Forward => "Forward",
+    }
+}
+
+/// The key a button's tooltip names for `write`: none for Edit Draft, which has no key.
+fn key_hint(write: Write, single_keys: bool) -> Option<String> {
+    let Write::Answer(answer) = write else { return None };
+    let (_, keys) = KEYS.iter().find(|(a, _)| *a == answer)?;
+    keys.hint(single_keys)
+}
+
+/// Answers the message open in the reader. False when none is open, or the open one is a draft,
+/// which is gone on with rather than answered.
+pub fn answer<H: ReaderHost>(host: &mut H, answer: Answer) -> bool {
+    let Some(open) = answerable(host) else { return false };
+    host.compose_answer(open, answer);
+    true
+}
+
+/// The message open in the reader, when it can be answered: it is in the store, and no draft.
+pub(crate) fn answerable<H: ReaderHost>(host: &H) -> Option<MessageId> {
+    let open = host.selection().open()?;
+    (host.store().message(open).is_some() && !host.store().is_draft(open)).then_some(open)
+}
+
+fn write<H: ReaderHost>(host: &mut H, message: MessageId, write: Write) {
+    match write {
+        Write::Answer(answer) => host.compose_answer(message, answer),
+        Write::EditDraft => host.edit_draft(message),
+    }
+}
+
+/// The toolbar's buttons for writing from `message`, the open one, with the keys that do the same.
+pub(crate) fn toolbar<H: ReaderHost>(host: &H, message: MessageId, k: &Kit) -> El {
+    let mut buttons = row().gap(space::XS).center_y();
+    for &(key, glyph, label, writes) in writing(host, message) {
+        let mut button = IconButton::new(glyph)
+            .variant(IconButtonVariant::GhostMuted)
+            .label(label)
+            .help(label)
+            .on_press(move |host: &mut H| write(host, message, writes));
+        if let Some(hint) = key_hint(writes, host.single_keys()) {
+            button = button.shortcut(hint);
+        }
+        buttons = buttons.child(button.build(k).key(format!("reader-{key}")));
+    }
+    buttons
+}
+
+/// The smaller buttons a message of the conversation shown in full carries for writing from it,
+/// keyed `reader-message-{id}-{key}`. `from` names its sender, so each button names the message
+/// it writes from to assistive technology.
+pub(crate) fn card<H: ReaderHost>(host: &H, message: MessageId, from: &str, k: &Kit) -> El {
+    let mut buttons = row().gap(space::XS).center_y();
+    for &(key, glyph, label, writes) in writing(host, message) {
+        let button = IconButton::new(glyph)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label(format!("{label}, message from {from}"))
+            .help(label)
+            .on_press(move |host: &mut H| write(host, message, writes))
+            .build(k)
+            .key(format!("reader-message-{}-{key}", message.0));
+        buttons = buttons.child(button);
+    }
+    buttons
+}
+
+/// The row menu's items for writing from `message`, the one message it is opened on, keyed
+/// `reader-menu-{key}`; `dismiss` closes the menu first.
+pub(crate) fn menu_items<H: ReaderHost>(
+    host: &H,
+    message: MessageId,
+    dismiss: fn(&mut H),
+) -> impl Iterator<Item = MenuItem> {
+    let single_keys = host.single_keys();
+    writing(host, message).iter().map(move |&(key, glyph, label, writes)| {
+        let item = MenuItem::new(label).key(format!("reader-menu-{key}")).icon(glyph).on_select(move |host: &mut H| {
+            dismiss(host);
+            write(host, message, writes);
+        });
+        match key_hint(writes, single_keys) {
+            Some(hint) => item.shortcut(hint),
+            None => item,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests;

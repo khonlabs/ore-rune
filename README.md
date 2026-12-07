@@ -11,7 +11,8 @@ Ore, a local-first desktop mail client, rebuilt in Rust on [Rune](https://github
 ## Develop
 
 ```sh
-cargo run                       # open Ore
+cargo run                       # open Ore on your mail
+cargo run -- --demo             # the demo accounts in memory, one syncing with a server in memory: your mail is left alone
 rune dev                        # live patching / watch-and-restart
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
@@ -32,17 +33,205 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 | --- | --- | --- |
 | `apps/desktop` | `ore-desktop` | Composition root: app state, host impls, window shell |
 | `features/sidebar` | `ore-feature-sidebar` | Mailboxes and unread counts |
-| `features/message-list` | `ore-feature-message-list` | Virtualised message rows, keyboard stepping |
-| `features/reader` | `ore-feature-reader` | Message header, body and actions |
+| `features/message-list` | `ore-feature-message-list` | Virtualised message rows, choosing them, search |
+| `features/reader` | `ore-feature-reader` | Conversation, body, files, filing and marking, one message or several |
+| `features/composer` | `ore-feature-composer` | Messages being written: the dock, their fields and files, drafts kept as you write |
+| `features/outbox` | `ore-feature-outbox` | Mail not yet gone: the Outbox under the sidebar, and what to do with each message |
+| `features/settings` | `ore-feature-settings` | Settings: the choices for the whole app, and every key |
 | `crates/ore-core` | `ore-core` | Headless domain: mailboxes, messages, intents, store |
-| `crates/ore-ui` | `ore-ui` | Design system: theme, 8 pt grid, icons, formatting |
+| `crates/ore-imap` | `ore-imap` | IMAP: a client for mail servers, over any connection |
+| `crates/ore-keychain` | `ore-keychain` | Account passwords, kept in the system's credential store |
+| `crates/ore-mime` | `ore-mime` | Mail format: parsing, building, HTML and text to documents |
+| `crates/ore-net` | `ore-net` | Requests to the web, HTTPS only and bounded in time and size; private connections to mail servers |
+| `crates/ore-smtp` | `ore-smtp` | SMTP: handing mail to a server to deliver, over any connection |
+| `crates/ore-store` | `ore-store` | Mail on disk: one SQLite database |
+| `crates/ore-ui` | `ore-ui` | Design system: theme, 8 pt grid, icons, formatting, keyboard shortcuts |
+
+Ore keeps your mail in `Mail.sqlite` in its data folder: `~/Library/Application Support/com.khonlabs.ore` on
+macOS, `%APPDATA%\com.khonlabs.ore` on Windows, `~/.local/share/com.khonlabs.ore` elsewhere. `RUNE_DIRS_ROOT`
+moves it, for an isolated run. When the file can't be opened, Ore says why and leaves it as it was; starting over
+moves it into `Backups` beside it, never deleting it.
+
+Your preferences, such as how the sidebar is arranged, how large you read messages and what you chose in Settings,
+are kept in `prefs.json` in Ore's config folder: the data folder on macOS and Windows, `~/.config/com.khonlabs.ore`
+elsewhere. A snapshot, a test or `--demo` keeps its own in memory.
+
+Your accounts' passwords are never in Ore's files: they are kept in your system's credential store, under
+`com.khonlabs.ore.accounts`: the login keychain on macOS, Credential Manager on Windows, and the Secret Service
+(GNOME Keyring, KWallet) elsewhere, which has to be running for Ore to keep one. Removing an account in Settings
+removes its password too.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
+
+## Sidebar
+
+The views across your accounts (All Inboxes, Flagged, All Sent, All Mail) sit at the top; drag them into the order you
+like. All Sent shows once you have two accounts. All Inboxes counts what is unread, and Flagged what is flagged. Press
+an account's name to close its mailboxes, and again to open them. Ore remembers both from one launch to the next.
+
+## Reading
+
+The reader shows the open message's whole conversation, oldest first. The open message shows in full, with everyone
+it went to; the others show in full while unread and as a line once read. Press a message's header to open it up or
+close it, or Expand All and Collapse All for every one at once. Each message you open starts at the top of its
+conversation.
+
+## Files
+
+Pressing a message's file opens it; its button, or its context menu, saves it where you choose. A file that can run
+code, isn't the kind of file its sender says, or opens as a web page waits until you say to open it. Files open from
+copies in Ore's cache folder, which Ore empties as it starts: Save… keeps a file. Every file Ore writes carries the
+system's mark for files from elsewhere (Gatekeeper's quarantine on macOS, the Mark of the Web on Windows).
+
+## Search
+
+The field above the list searches all your mail, or only the mailbox open beside it, as you type. It takes Gmail's
+operators: `"exact phrase"`, `-left out`, `a OR b`, `from:` `to:` `cc:` `subject:` `filename:`, `has:attachment`,
+`is:unread|read|flagged|unflagged`, `in:inbox|sent|trash|…|anywhere`, `after:`/`before:` (`2026/01/31`, or a Buddhist
+Era year such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`). Words are found in bodies too,
+Thai included, and each result shows where its body has them.
+
+## Choosing several
+
+Choose messages as in the system's lists: ⌘-click adds a message or takes it out, ⇧-click runs from the last one
+chosen, ⇧↓ and ⇧↑ grow or shrink the run, ⌘A chooses every message listed. The reader then shows them as a stack,
+with the commands run most on them; the toolbar and the single keys act on all of them at once, and one Undo takes it
+all back. Right-click a message (or ⌃-click it) for a menu of the same commands: on every chosen message when it is
+one of them, else on that message alone, leaving what is chosen as it was.
+
+## Writing
+
+New Message (⌘N) opens a composer in the window's bottom-trailing corner. Reply, Reply All and Forward open one answering
+a message: on the toolbar, on each message of the conversation shown in full, in a row's menu, or with ⌘R, ⇧⌘R and ⇧⌘F
+(r, a and f as single keys). One composer is expanded at a time, in the corner or filling the window; the rest wait
+minimized to their title bars beside it. A reply goes where the message asks replies to go, from the address it came
+to, quoting it; replying to all copies everyone else it went to, never you and never anyone twice; a forward carries the
+message and its files. The account's signature sits under your text, and follows a change of From until you change it.
+
+What you write is kept in the account's Drafts as you write (half a second after you pause, every five seconds while
+you type on) and when you close the composer; an empty one isn't kept. A draft in Drafts, written here or on another
+device, opens again with Edit Draft or a double-click on its row and goes on as the same message, never a copy. Files
+attach from the system's file dialog or by dropping them on the composer; sending waits for those still being read.
+
+A `mailto:` link, in a message or opened with Ore by the system, opens a composer filled in as the link asks. Only to,
+cc, bcc, subject and body are read: a link can't attach a file or add a header of its own. A link that launches Ore
+opens once your mail has.
+
+On a Mac, Settings › General names the app email links open in and, with Make Ore Default, asks macOS to make it Ore
+(macOS may ask you to confirm). What it shows is read from macOS each time General shows and each time Ore comes back
+to the front, so a choice made in another mail app since is never mistaken for Ore's. A copy of Ore that isn't
+running from its app bundle, or a macOS before 12, can't ask, and General says so. On Windows and Linux, the system's
+own settings choose the app.
+
+## Sending
+
+Send (⇧⌘D) takes a message out of Drafts and holds it for five seconds (or as long as you choose in Settings, from
+none to thirty), with Undo at the foot of the window (or ⌘Z) to take it back to its composer. Then it goes, one message at a time in the order they were sent, and its copy is
+filed in Sent. A try that fails for a reason that passes (no connection, a server busy or down) is made again 15
+seconds later, then twice as long after each try, up to an hour.
+
+A message the server refuses, or one lost on its way with no word of whether it arrived, waits in the Outbox at the
+foot of the sidebar until you send it again, change it or discard it. One that may have arrived says so, offers to
+show Sent, and asks before going again; so does one that was on its way when Ore quit.
+
+Each message goes through its own account's server, which keeps a copy in Sent; once it went, Ore asks that server
+what changed, and the server's copy takes the place of the one filed at once. While an account waits for you to sign
+in again, its mail isn't tried: the server would only turn it away. iCloud and other IMAP accounts send through their
+SMTP server, and Ore files the copy in Sent; Gmail and Outlook file their own. Outlook takes a message of a few
+megabytes in one request: a larger one goes up as a draft without its files, the files after it one at a time, and
+then that draft is sent. The demo server keeps what the demo accounts send in Sent, and what they send themselves
+arrives in their Inbox.
+
+## Keeping in step
+
+Each account Ore reaches keeps in step with its server: a full pass as Ore opens and every five minutes after, at once
+with Get All New Mail (⇧⌘N), and again as the computer wakes from sleep. What you do to a message holds here at once
+and reaches the server five seconds later, so Undo never has to ask it; a change the server refuses is undone, saying
+why. Beside an account's name, a mark shows while a check takes long enough to notice, and when the server can't be
+reached, asks Ore to wait, turns down your sign-in or fails; point at it for why, and when Ore tries again.
+
+A draft you write is kept in the account's Drafts on its server too, so you find it on your other devices: five
+seconds after you last saved it, each save in place of the one before. While a save is on its way, the draft here is
+the one that counts, whatever the server says of its copy. A server that won't keep a draft is said so; the draft
+stays on this computer, and goes again when you next save it. A draft discarded or sent here goes from the server, and
+one deleted on another device goes from here.
+
+A message you open whose body isn't on this computer downloads from its server, beside the account's syncing, so it
+never waits behind a long sync; one that takes a while shows a loader, and one the server can't give says why, with
+Try Again. Reply to or forward such a message and it downloads first: the composer quotes it whole, with its files when
+you forward it, or, should the server not give it, starts from its preview and says so. After each pass, new mail downloads ahead, up to fifteen messages, inboxes first and newest first, leaving
+out mail in Trash or Junk and messages whose files add up to more than 2 MB. Nothing is asked of a server while it
+waits for you to sign in again: each sign-in it turns down counts toward locking the account.
+
+Ore keeps iCloud and other IMAP accounts in step over IMAP, told at once of what changes in the Inbox by a server that
+can say (IDLE); Gmail and Outlook through their own APIs, asked every 45 seconds whether anything changed, since
+neither tells a desktop app. `--demo` opens a demo server in memory instead, beside the demo's other two accounts.
+
+Add Account, at the foot of the sidebar or in Settings › Accounts, adds iCloud (with an app-specific password), Gmail,
+Outlook or any other mail server. Ore signs in before it keeps anything: a password goes in your system's credential
+store once the server takes it. Gmail and Outlook ask nothing here: you sign in on Google's or Microsoft's page in
+your browser, and Ore keeps the token it is given in the same store. A copy of Ore offers Gmail and Outlook only when
+it is built or started with its client id at Google (`ORE_GOOGLE_CLIENT_ID`, with `ORE_GOOGLE_CLIENT_SECRET`) or at
+Microsoft (`ORE_MICROSOFT_CLIENT_ID`).
+
+## Settings
+
+The gear at the foot of the sidebar, or ⌘,, opens Settings. General sets the theme (the system's, light or dark),
+whether pictures on the web load without asking (never in Junk: they tell senders when and where you opened their
+message), how long a message you send can be taken back and, on a Mac or Windows, whether Ore's icon in the Dock or
+on the taskbar counts the mail unread in your inboxes, as All Inboxes does. Shortcuts turns the single keys off or on
+and lists every key Ore has, from the same tables the keys are read by. Each choice holds at once and from one launch
+to the next.
+
+Accounts lists your accounts in the order the sidebar shows them: drag one by its handle, or press ⌥↑ or ⌥↓, to
+move it. Open one to change what the sidebar calls it, the name people see on mail you send, the other addresses you
+send from (an entry that isn't an email address is pointed out, and nothing changes until it is fixed) and its
+signature; each change holds as you type. Remove… asks first, saying what would go that exists only on this
+computer (drafts, messages not yet sent), then deletes the account's mail from this computer: nothing is deleted on
+the server. Its composers close, and what showed its mail moves on.
 
 ## Keys
 
 | Key | Action |
 | --- | --- |
 | ↓ / j, ↑ / k | Next / previous message |
-| e | Archive the open message |
+| ⇧↓, ⇧↑ | Choose the next / previous message as well |
+| ⌘A | Choose every message listed |
+| e, ⌃⌘A | Archive |
+| !, ⇧⌘J | Move to Junk; in Junk, back to the Inbox |
+| #, ⌫ or ⌦ | Move to Trash; in Trash, delete forever, once you confirm |
+| i, ⌃⌘I | Move to the Inbox |
+| ⇧I, ⇧⌘U / ⇧U, ⌥⌘U | Mark as read / unread |
+| s, ⇧⌘L | Flag / unflag |
+| v | Move to… |
+| ; / :, ⌥⌘→ / ⌥⌘← | Open up / close every message of the conversation |
+| ⌘Z | Undo the last change, then the one before it; a message just sent comes back to its composer |
+| c, ⌘N | New message |
+| ⌘R / r, ⇧⌘R / a, ⇧⌘F / f | Reply, Reply All, Forward |
+| ⇧⌘D, in a composer | Send |
+| ⇧⌘A, in a composer | Attach files |
+| ⇧⌘⌫, in a composer | Discard the draft, once you confirm |
+| ⌥⌘1 to ⌥⌘4, in a composer | Go to To, Cc, Bcc, Subject |
+| /, ⌘F | Search |
+| Return, in the search field | Go to the results, opening the first |
+| Escape, in the search field | Empty the field, then leave it |
 | ⇧⌘B | Show / hide the sidebar |
+| ⌘+ or ⌘=, ⌘-, ⌘0 | Bigger / smaller message text, back to its actual size |
+| ⌘, | Settings |
+| Escape, in a menu, dialog or the Outbox | Close it |
+
+The single keys act on the chosen messages, as Gmail's do; turn them off in Settings › Shortcuts and only the other
+keys act. Filing a message says so at the foot of the window, with Undo. On a keyboard that types another script, Thai
+say, the single keys are the keys a US keyboard has in their place. On Windows and Linux, Ctrl stands in for ⌘;
+⌃⌘A, ⌃⌘I, ⌥⌘→ and ⌥⌘← are a Mac's alone, since there they would be Ctrl+A, which chooses everything, and the
+desktop's own keys for changing workspace.
+
+⌘+ and ⌘- set what messages say larger and smaller, a step at a time from 80% to 200%, and ⌘0 sets it back as written.
+Only the text grows: pictures and the room between paragraphs keep their size, so a newsletter laid out in columns still
+fits. Ore keeps the size for the next time it opens.
+
+On a Mac the menu bar has every command too, each with its key: Settings… in the Ore menu; New Message, Attach
+Files… and Discard Draft under File; Search and Go to Field under Edit; Show or Hide Sidebar, Bigger Text, Smaller
+Text and Actual Size under View; and under Message, Send, the answers, filing, marking and opening up the
+conversation, each named for what it would do (Unflag when every chosen message is flagged, Not Junk in Junk). An
+item is dimmed while it would do nothing; while a menu, dialog or Settings is open, all but the sidebar's are.

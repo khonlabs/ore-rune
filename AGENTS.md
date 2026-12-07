@@ -9,10 +9,15 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - `features/<id>` (`ore-feature-<id>`): one capability each; a `<Name>Host` trait plus `view`. No feature depends on another.
 - `crates/ore-core`: headless mail domain. No Rune, no UI, no I/O.
 - `crates/ore-ui`: design system on rune-kit (theme, 8 pt grid, icons, formatting, widgets). Knows nothing about mail.
+- `crates/ore-imap`, `crates/ore-smtp`, `crates/ore-keychain`, `crates/ore-mime`, `crates/ore-net`, `crates/ore-store`,
+  `crates/ore-sync`: talking to IMAP and SMTP servers, account passwords in the system's credential store, mail format,
+  web requests and connections, mail on disk, keeping accounts in step with their servers and sending through them.
+  The app's to use; features never depend on them.
 
 ## Commands
 
-- `cargo run` — opens Ore.
+- `cargo run` — opens Ore on your mail; `cargo run -- --demo` opens the demo accounts in memory instead, one of them
+  kept in step with a server in memory.
 - `cargo test --workspace` — domain, formatting and headless UI tests.
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `scripts/arch-check.sh` — layer, pin, naming, unsafe and file-size rules.
@@ -25,8 +30,12 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - Rune is pinned to one `dev` rev in the root `Cargo.toml`; every `anomalyco/rune` line and patch shares it. Members use `*.workspace = true`.
 - UI sends `MailIntent`s; only `MailStore` changes mail. Behaviour keys off `MailboxRole`, never mailbox names.
 - Behaviour with modes or phases is an explicit state machine: one `enum State` whose variants carry only valid data, and `step(&mut State, Event) -> Effects` returning effects for the caller to run. No clusters of `bool`/`Option`/timestamps encoding a mode.
-- Spacing comes from `ore_ui::space` (8 pt grid, 4 pt half step); colours from the `Scheme` (`kit.c.*`, `signal` for unread and flags only).
+- Spacing comes from `ore_ui::space` (8 pt grid, 4 pt half step); colours from the `Scheme` (`kit.c.*`; `signal` only for unread, flags and the
+  calendar's now and today).
 - No file I/O, network or blocking work on the UI thread. Start slow work in `on_ready`; `poll` returns true only when visible state changed.
+  The one read is the preferences, once, before the first frame (`app/prefs.rs`); their writes go to their worker.
+- Mail reaches the disk only through `MailStore::take_changes` → the disk thread (`app/disk.rs`); never write the
+  database from anywhere else.
 - Read the clock through `rune::time` (`ore_ui::format::now()`), never `SystemTime::now` / `Instant::now` (clippy denies them).
 - Virtual-row handlers find their item by id, never by row index.
 - Tests live in a sibling `tests.rs`. Core logic gets unit tests; UI gets headless `rune::Runtime` tests driven by element keys.

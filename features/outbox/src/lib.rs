@@ -1,0 +1,199 @@
+//! The Outbox: the messages sent whose tries failed, and the drafts their servers refused to keep.
+//! While any waits, a button at the sidebar's foot says how many: warning when one waits for the
+//! person ("1 Unsent Message", "1 Draft Not Saved"), quiet when they only wait for their next try
+//! ("1 Message Waiting to Send"). It opens their list, each saying why it hasn't gone and offering
+//! what can be done with it: send it again or try now, change or open it, throw it away, or look
+//! in Sent for one that may have arrived after all.
+//!
+//! What the Outbox shows is one state machine, [`Outbox`]; what its buttons do goes through
+//! [`OutboxHost`]. The app tells it when the outbox or the drafts changed with [`refresh`].
+
+#![forbid(unsafe_code)]
+
+mod list;
+mod question;
+mod state;
+
+use ore_core::{AccountId, MailStore, MessageId, OutboxId, Phase, Queued, RefusedDraft};
+use ore_ui::{Scheme, icons};
+use rune::{El, icon, text};
+use rune_kit::{Button, ButtonVariant, Placement, Popover};
+
+pub use state::{Effect, Event, Listed, Outbox, Question, step};
+
+/// The list's width, in points: room for a row's four buttons in one line.
+const LIST_WIDTH: f32 = 380.0;
+
+/// What the Outbox needs from the app that embeds it.
+pub trait OutboxHost: 'static {
+    fn store(&self) -> &MailStore;
+    fn outbox(&self) -> &Outbox;
+    fn outbox_mut(&mut self) -> &mut Outbox;
+    /// Sends message `id` again now: Send Again, Try Now.
+    fn send_now(&mut self, id: OutboxId);
+    /// Takes message `id` out of the outbox, back to Drafts, and opens it to be changed.
+    fn edit_unsent(&mut self, id: OutboxId);
+    /// Throws message `id` away.
+    fn discard_unsent(&mut self, id: OutboxId);
+    /// Shows `account`'s Sent, where a message that may have arrived would be.
+    fn show_sent(&mut self, account: AccountId);
+    /// Opens the draft filed as `message`, which its server refused to keep, to be changed.
+    fn open_unsaved(&mut self, message: MessageId);
+    /// Throws away the draft filed as `message`, which its server refused to keep.
+    fn discard_unsaved(&mut self, message: MessageId);
+}
+
+/// One thing the Outbox lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry<'a> {
+    /// A message whose tries failed.
+    Message(&'a Queued),
+    /// A draft its server refused to keep.
+    Draft(RefusedDraft<'a>),
+}
+
+impl Entry<'_> {
+    /// What it is known by.
+    pub fn listed(&self) -> Listed {
+        match self {
+            Self::Message(queued) => Listed::Message(queued.id),
+            Self::Draft(refused) => Listed::Draft(refused.message),
+        }
+    }
+
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Message(queued) if is_unsent(queued) => Kind::Unsent,
+            Self::Message(_) => Kind::Trying,
+            Self::Draft(_) => Kind::Unsaved,
+        }
+    }
+}
+
+/// The kinds of what the Outbox lists, most pressing first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// A message not sent, nothing trying it again until the person asks.
+    Unsent,
+    /// A draft its server refused, kept here until the person opens or discards it.
+    Unsaved,
+    /// A message Ore tries again on its own.
+    Trying,
+}
+
+impl Kind {
+    /// One of it, and the name of more than one, as the button counts them.
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Unsent => ("1 Unsent Message", "Unsent Messages"),
+            Self::Unsaved => ("1 Draft Not Saved", "Drafts Not Saved"),
+            Self::Trying => ("1 Message Waiting to Send", "Messages Waiting to Send"),
+        }
+    }
+}
+
+/// What the Outbox lists, most pressing first: the messages waiting for the person, the drafts
+/// their servers refused (newest first), then the messages still being tried; messages in the
+/// order they were sent.
+pub fn waiting(store: &MailStore) -> Vec<Entry<'_>> {
+    let (unsent, trying): (Vec<&Queued>, Vec<&Queued>) =
+        store.outbox().filter(|queued| queued.phase.has_failed()).partition(|queued| is_unsent(queued));
+    let drafts = store.refused_drafts().into_iter().map(Entry::Draft);
+    unsent.into_iter().map(Entry::Message).chain(drafts).chain(trying.into_iter().map(Entry::Message)).collect()
+}
+
+/// What waits, as the button's name: "2 Unsent Messages", "1 Draft Not Saved", "1 Message
+/// Waiting to Send", or those there are, together.
+pub fn title(waiting: &[Entry<'_>]) -> String {
+    counts(waiting).join(", ")
+}
+
+/// What waits, most pressing first.
+fn counts(waiting: &[Entry<'_>]) -> Vec<String> {
+    [Kind::Unsent, Kind::Unsaved, Kind::Trying]
+        .into_iter()
+        .map(|kind| (kind, waiting.iter().filter(|entry| entry.kind() == kind).count()))
+        .filter(|&(_, count)| count > 0)
+        .map(|(kind, count)| match kind.names() {
+            (one, _) if count == 1 => one.to_owned(),
+            (_, many) => format!("{count} {many}"),
+        })
+        .collect()
+}
+
+/// The button at the sidebar's foot while anything waits, and the list it opens laid in
+/// `layer`. None while nothing waits.
+pub fn view<H: OutboxHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
+    let k = &scheme.kit;
+    let waiting = waiting(host.store());
+    if waiting.is_empty() {
+        return None;
+    }
+    let open = host.outbox().is_open();
+    // The list goes most pressing first.
+    let (glyph, tint, help) = match waiting.first().map(Entry::kind) {
+        Some(Kind::Unsent) => (&icons::WARNING, k.c.warning.icon, "Messages that couldn’t be sent"),
+        Some(Kind::Unsaved) => (&icons::WARNING, k.c.warning.icon, "Drafts that couldn’t be saved on the server"),
+        Some(Kind::Trying) | None => (&icons::CLOCK, k.c.icon_muted, "Messages waiting to be sent"),
+    };
+    // The sidebar has room for the most pressing count; the button's name, and the list, say all.
+    let shown = counts(&waiting).swap_remove(0);
+    let button = Button::new(title(&waiting))
+        .variant(ButtonVariant::GhostMuted)
+        .leading(icon(glyph, 16.0).color(tint))
+        // The label takes the room left, so the button reads from its start as a sidebar row does.
+        .label_with(move |font, ink| text(shown).font(font).color(ink).truncate().grow(1.0).min_w(0.0))
+        .help(help)
+        .expanded(open)
+        .on_press(|host: &mut H| act(host, Event::Toggle))
+        .build(k)
+        .key("outbox-button")
+        .grow(1.0)
+        .min_w(0.0);
+    let popover = Popover::new("outbox")
+        .trigger(button)
+        .title("Outbox")
+        .open(open)
+        .placement(Placement::RightEnd)
+        .width(LIST_WIDTH)
+        .padding(0.0)
+        .child(list::view(host, &waiting, k))
+        .on_close(|host: &mut H| act(host, Event::Dismiss));
+    Some(popover.build(k, layer).w_full())
+}
+
+/// The question over the list, while one is asked.
+pub fn overlays<H: OutboxHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
+    if let Outbox::Asking(asked) = *host.outbox() {
+        question::view::<H>(host.store(), asked, &scheme.kit, layer);
+    }
+}
+
+/// Catches the Outbox up with what waits now, as the outbox or the drafts may have changed: its
+/// list closes once nothing waits, and a question about something gone meanwhile closes. Whether
+/// that changed what it shows.
+pub fn refresh<H: OutboxHost>(host: &mut H) -> bool {
+    let waiting: Vec<Listed> = waiting(host.store()).iter().map(Entry::listed).collect();
+    let before = *host.outbox();
+    step(host.outbox_mut(), Event::Waiting(&waiting));
+    *host.outbox() != before
+}
+
+/// Moves the Outbox on by `event`, does what that asks, and catches up with what it changed.
+pub(crate) fn act<H: OutboxHost>(host: &mut H, event: Event<'_>) {
+    match step(host.outbox_mut(), event) {
+        Effect::None => {}
+        Effect::SendAgain(id) => host.send_now(id),
+        Effect::Discard(Listed::Message(id)) => host.discard_unsent(id),
+        Effect::Discard(Listed::Draft(message)) => host.discard_unsaved(message),
+    }
+    refresh(host);
+}
+
+/// Whether `queued` waits for the person, nothing trying it again on its own.
+fn is_unsent(queued: &Queued) -> bool {
+    matches!(queued.phase, Phase::Unsent { .. })
+}
+
+#[cfg(test)]
+mod tests;

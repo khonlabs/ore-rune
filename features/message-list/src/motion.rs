@@ -1,0 +1,67 @@
+//! How the list moves from what it showed to what it shows next, whatever changed it. What the
+//! person does moves as they do it; what comes on its own, from the servers or the disk, moves
+//! the same way when the window asks ([`Shown::moves_to`]): rows that leave fade and the rest
+//! glide into place, rows in a new order slide, and another list crossfades in. An edited search
+//! swaps its rows at once, and rows that only look different (read, flagged) stay still. Rows that
+//! come land in place: Rune holds still the rows of a list the person reads.
+
+use std::rc::Rc;
+
+use ore_core::{MessageId, SearchQuery};
+
+use crate::{List, MessageListHost, rows};
+
+/// What the list shows: which list, the search it shows, and its rows, newest first.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    list: List,
+    query: Option<Rc<SearchQuery>>,
+    rows: Rc<Vec<MessageId>>,
+}
+
+/// How the list went from one [`Shown`] to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Change {
+    /// Another list: it crossfades in.
+    Replace,
+    /// The search edited: its rows swap at once.
+    Refine,
+    /// Rows came, went or changed order: they glide into place.
+    Rearrange,
+    /// The same rows, whatever changed in how they look: nothing moves.
+    Refresh,
+}
+
+impl Change {
+    fn between(before: &Shown, after: &Shown) -> Self {
+        if before.list != after.list {
+            Self::Replace
+        } else if before.query != after.query {
+            Self::Refine
+        } else if before.rows != after.rows {
+            Self::Rearrange
+        } else {
+            Self::Refresh
+        }
+    }
+}
+
+impl Shown {
+    /// Whether the list moves on its way to `next`: its rows glide, or `next` crossfades in.
+    pub fn moves_to(&self, next: &Self) -> bool {
+        matches!(Change::between(self, next), Change::Replace | Change::Rearrange)
+    }
+}
+
+/// What the list shows now.
+pub fn shown<H: MessageListHost>(host: &H) -> Shown {
+    let list = host.message_list();
+    Shown {
+        list: list.list(host.scope()),
+        query: list.search.shown().map(|found| Rc::clone(&found.query)),
+        rows: rows(host),
+    }
+}
+
+#[cfg(test)]
+mod tests;

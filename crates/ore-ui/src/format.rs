@@ -9,28 +9,97 @@ pub fn now() -> Timestamp {
     Timestamp::try_from(rune::time::system_now()).unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
-/// A received time as a list row shows it, in the person's time zone: the time for today
-/// (`09:41`), the day and month earlier this year (`3 Dec`), and the full date before that
-/// (`3 Dec 2025`).
+/// The person's time zone, which every date Ore shows or writes reads in. The system's answer is
+/// kept for minutes at a time; [`reread_zone`] asks it again.
+pub fn zone() -> TimeZone {
+    TimeZone::system()
+}
+
+/// Has [`zone`] ask the system again next time, not answer as it last did: for when the machine may
+/// have moved to another zone, as when the person comes back to Ore.
+pub fn reread_zone() {
+    jiff::tz::reset_system_time_zone_cache();
+}
+
+/// A received time as a list row shows it, in the person's time zone, counted in days on the
+/// calendar rather than spans of 24 hours: the time for today (`09:41`), `Yesterday`, the short
+/// weekday for the five days before (`Fri`), the day and month earlier this year (`3 Dec`), and
+/// the full date before that (`3 Dec 2025`). A time still to come, on a clock set wrong, shows its
+/// date.
 pub fn short_date(at: Timestamp, now: Timestamp) -> String {
-    short_date_in(at, now, &TimeZone::system())
+    short_date_in(at, now, &zone())
+}
+
+/// When the day `at` falls on ends in the person's time zone: when what `short_date` says of any
+/// time moves on.
+pub fn day_end(at: Timestamp) -> Timestamp {
+    day_end_in(at, &zone())
 }
 
 /// A received time in full, as the reader's header shows it: `Sat 5 Dec 2026, 09:41`.
 pub fn long_date(at: Timestamp) -> String {
-    long_date_in(at, &TimeZone::system())
+    long_date_in(at, &zone())
+}
+
+/// A time of day, in the person's time zone: `14:05`. For a moment within the day, as when a
+/// message is tried again.
+pub fn time_of_day(at: Timestamp) -> String {
+    time_of_day_in(at, &zone())
+}
+
+/// A moment as a file or folder name carries it, in the person's time zone:
+/// `2026-12-05 19.30.12`. Names sort in time order, and hold no character a file system refuses.
+pub fn file_stamp(at: Timestamp) -> String {
+    file_stamp_in(at, &zone())
+}
+
+/// A file's size as people read it, in decimal units: `512 bytes`, `88 KB`, `1.5 MB`, `12 MB`.
+/// Under ten of a unit above KB shows one decimal; everything else is whole.
+pub fn file_size(bytes: u64) -> String {
+    const UNITS: [&str; 3] = ["KB", "MB", "GB"];
+    if bytes < 1_000 {
+        return if bytes == 1 { "1 byte".to_owned() } else { format!("{bytes} bytes") };
+    }
+    let bytes = u128::from(bytes);
+    let (mut scale, mut unit) = (1_000u128, 0);
+    while unit + 1 < UNITS.len() && bytes >= scale * 1_000 {
+        scale *= 1_000;
+        unit += 1;
+    }
+    let tenths = (bytes * 10 + scale / 2) / scale;
+    if unit > 0 && tenths < 100 {
+        let (whole, tenth) = (tenths / 10, tenths % 10);
+        return if tenth == 0 {
+            format!("{whole} {}", UNITS[unit])
+        } else {
+            format!("{whole}.{tenth} {}", UNITS[unit])
+        };
+    }
+    let whole = (bytes + scale / 2) / scale;
+    // Rounding up to a thousand of one unit reads as one of the next: 999,999 bytes is `1 MB`.
+    match UNITS.get(unit + 1) {
+        Some(next) if whole >= 1_000 => format!("1 {next}"),
+        _ => format!("{whole} {}", UNITS[unit]),
+    }
 }
 
 fn short_date_in(at: Timestamp, now: Timestamp, tz: &TimeZone) -> String {
     let at = at.to_zoned(tz.clone());
     let today: Date = now.to_zoned(tz.clone()).date();
-    if at.date() == today {
-        at.strftime("%H:%M").to_string()
-    } else if at.year() == today.year() {
-        at.strftime("%-d %b").to_string()
-    } else {
-        at.strftime("%-d %b %Y").to_string()
+    let days_ago = today.duration_since(at.date()).as_hours() / 24;
+    match days_ago {
+        0 => at.strftime("%H:%M").to_string(),
+        1 => "Yesterday".to_owned(),
+        2..=6 => at.strftime("%a").to_string(),
+        _ if at.year() == today.year() => at.strftime("%-d %b").to_string(),
+        _ => at.strftime("%-d %b %Y").to_string(),
     }
+}
+
+fn day_end_in(at: Timestamp, tz: &TimeZone) -> Timestamp {
+    let tomorrow = at.to_zoned(tz.clone()).date().tomorrow().and_then(|day| day.to_zoned(tz.clone()));
+    // Only the last day jiff knows has no tomorrow; it never ends.
+    tomorrow.map_or(Timestamp::MAX, |start| start.timestamp())
 }
 
 fn long_date_in(at: Timestamp, tz: &TimeZone) -> String {
@@ -38,28 +107,13 @@ fn long_date_in(at: Timestamp, tz: &TimeZone) -> String {
     at.strftime("%a %-d %b %Y, %H:%M").to_string()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(s: &str) -> Timestamp {
-        s.parse().unwrap()
-    }
-
-    #[test]
-    fn rows_show_the_time_today_the_day_this_year_and_the_year_before_that() {
-        let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
-        let now = at("2026-12-05T05:00:00Z");
-        assert_eq!(short_date_in(at("2026-12-05T02:41:00Z"), now, &bangkok), "09:41");
-        // 23:30 UTC on the 4th is already the 5th in Bangkok.
-        assert_eq!(short_date_in(at("2026-12-04T23:30:00Z"), now, &bangkok), "06:30");
-        assert_eq!(short_date_in(at("2026-12-03T02:00:00Z"), now, &bangkok), "3 Dec");
-        assert_eq!(short_date_in(at("2025-12-03T02:00:00Z"), now, &bangkok), "3 Dec 2025");
-    }
-
-    #[test]
-    fn the_reader_shows_the_whole_date() {
-        let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
-        assert_eq!(long_date_in(at("2026-12-05T02:41:00Z"), &bangkok), "Sat 5 Dec 2026, 09:41");
-    }
+fn time_of_day_in(at: Timestamp, tz: &TimeZone) -> String {
+    at.to_zoned(tz.clone()).strftime("%H:%M").to_string()
 }
+
+fn file_stamp_in(at: Timestamp, tz: &TimeZone) -> String {
+    at.to_zoned(tz.clone()).strftime("%Y-%m-%d %H.%M.%S").to_string()
+}
+
+#[cfg(test)]
+mod tests;

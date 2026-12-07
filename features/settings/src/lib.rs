@@ -1,0 +1,111 @@
+//! Settings: a panel over the window, opened with the gear at the foot of the sidebar or with ⌘,
+//! ([`OPEN`]). Its pages are General, where the person makes the [`Choices`] that hold for the
+//! whole app (how Ore looks, whether pictures on the web load unasked, whether Ore tells of new
+//! mail, how long a message sent can be taken back) and, where the host's system tells, sees which
+//! app opens email links ([`MailApp`]) and whether the system shows Ore's notifications
+//! ([`NotificationAccess`]); Accounts, which adds an account, puts the accounts in the sidebar's
+//! order and opens each to name it, say how its mail goes out, give it a new password and remove
+//! it; Calendar, where the host's calendar lays out its own choices
+//! ([`SettingsHost::calendar_settings`]); and Shortcuts, which turns single keys off or on and
+//! lists every key, as the host's features read them ([`SettingsHost::shortcuts`]). The host keeps
+//! each choice and each change to an account, and carries it out where it applies.
+
+#![forbid(unsafe_code)]
+
+mod account;
+mod accounts;
+mod choices;
+mod general;
+mod mail_app;
+mod notifications;
+mod panel;
+mod shortcuts;
+
+use ore_core::document::Href;
+use ore_core::{AccountEdit, AccountId, MailStore};
+use ore_ui::keys::ShortcutGroup;
+use ore_ui::{Scheme, icons};
+use rune::{Chord, ChordKey, ChordMod, El, Tx};
+use rune_kit::{IconButton, IconButtonVariant, Kit};
+
+pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_title};
+pub use mail_app::{Asking, Effect as MailAppEffect, Event as MailAppEvent, Handler, MailApp};
+pub use notifications::NotificationAccess;
+pub use panel::{Page, Settings, overlay};
+
+/// ⌘, on a Mac, Ctrl+, elsewhere: opens Settings, as in every Mac app.
+pub const OPEN: Chord = Chord::new(ChordKey::Char(',')).with(ChordMod::Primary);
+
+/// What Settings needs from the app that embeds it.
+pub trait SettingsHost: 'static {
+    fn settings(&self) -> &Settings;
+    fn settings_mut(&mut self) -> &mut Settings;
+    /// What the person chose for the whole app.
+    fn choices(&self) -> &Choices;
+    /// Takes in `choice`, carries it out and keeps it for the next launch.
+    fn make_choice(&mut self, choice: Choice);
+    /// Every key that works, grouped as the Shortcuts page lists them, from the tables the keys
+    /// are read by.
+    fn shortcuts(&self) -> Vec<ShortcutGroup>;
+    /// The mail, whose accounts the Accounts page lists and edits.
+    fn store(&self) -> &MailStore;
+    /// Takes `edit` for account `id`, and keeps it.
+    fn edit_account(&mut self, id: AccountId, edit: AccountEdit);
+    /// Puts account `id` at `position` among the accounts, from the top of the sidebar.
+    fn move_account(&mut self, id: AccountId, position: usize);
+    /// Removes account `id`, and all Ore holds of it on this computer; ends Ore's access to it at
+    /// its provider too, where `removal` says. `tx` is the window's, for what closes with the
+    /// account.
+    fn remove_account(&mut self, id: AccountId, removal: Removal, tx: &mut Tx);
+    /// Opens `href` with the system: a page of the person's account, in their browser. `tx` is the
+    /// window's, to open it with.
+    fn open_link(&mut self, href: &Href, tx: &mut Tx);
+    /// Opens the way to add an account, over Settings.
+    fn add_account(&mut self);
+    /// Opens the way to give account `id` a new password, over Settings: one it signs in with, which
+    /// Ore keeps.
+    fn update_password(&mut self, id: AccountId);
+    /// Which app opens email links, where the system says and lets Ore become it; `None` where
+    /// it doesn't, and General leaves the row out.
+    fn mail_app(&self) -> Option<&MailApp>;
+    /// Asks the system to make Ore the app that opens email links ([`MailAppEvent::Ask`]).
+    fn make_default_mail_app(&mut self);
+    /// Whether the system shows Ore's notifications, as last heard; `None` until it says.
+    fn notification_access(&self) -> Option<NotificationAccess>;
+    /// Opens the system's settings at Ore's notifications, where the person turns them back on.
+    /// `tx` is the window's, to open them with.
+    fn open_notification_settings(&mut self, tx: &mut Tx);
+    /// The Calendar page, as the calendar lays out its own choices; what it lays over the page,
+    /// as an open menu, goes in `layer`.
+    fn calendar_settings(&self, k: &Kit, layer: &mut Vec<El>) -> El;
+}
+
+/// How far removing an account reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removal {
+    /// What Ore holds of it on this computer goes; Ore's access to the account stays.
+    Here,
+    /// Ore's access to the account ends too, at its provider and so on every computer: only for an
+    /// account whose provider ends it when Ore asks ([`ore_core::Revocation::OnRequest`]).
+    Revoking,
+}
+
+/// Asks whether to remove the account open in Settings, as its Remove… button does.
+pub fn ask_to_remove_account<H: SettingsHost>(host: &mut H) {
+    account::ask_removal(host);
+}
+
+/// The gear at the foot of the sidebar, which opens Settings.
+pub fn button<H: SettingsHost>(scheme: &Scheme) -> El {
+    IconButton::new(&icons::SETTINGS)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Settings")
+        .help("Settings")
+        .shortcut(OPEN.to_string())
+        .on_press(|host: &mut H| host.settings_mut().open())
+        .build(&scheme.kit)
+        .key("settings-button")
+}
+
+#[cfg(test)]
+mod tests;

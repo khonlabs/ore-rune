@@ -1,0 +1,222 @@
+//! Searching an IMAP server, a mailbox at a time, in the order they are read, each by the keys its
+//! query comes to. A page lists at most its limit of hits new to Ore in each mailbox, newest first
+//! by UID; the hits Ore holds come with them, costing nothing. A hit past what sync has read of
+//! its mailbox that Ore lacks is new mail, left for sync to bring, and a mailbox whose UIDs no
+//! longer hold what sync read is left until sync reads it anew. A mailbox the server won't search
+//! is passed over, unless it won't search any.
+//!
+//! Where the next page starts is written mailbox by mailbox: each with more to give, under its
+//! UIDVALIDITY, and the UID its next hits are below.
+
+use ore_core::search::Field;
+use ore_core::server_search::SearchArea;
+use ore_core::{
+    ChangeSet, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError, ServerSearch,
+    SyncScope, Timestamp,
+};
+use ore_imap::SearchKey;
+
+use super::link::{Choose, Dial, Link};
+use super::names::{Cursor, Name};
+use super::reading::list;
+use crate::session::mailbox_scopes;
+
+/// Where a mailbox's next page starts: its UIDVALIDITY then, and the UID its next hits are below.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Place {
+    mailbox: RemoteMailboxId,
+    validity: u32,
+    below: u32,
+}
+
+/// What a mailbox's page came to.
+struct Part {
+    hits: SearchHits,
+    /// Where its next page starts, and the oldest hit this one covers, when it has more.
+    more: Option<(Place, RemoteRef)>,
+}
+
+/// One page of what the server finds for `search`, each mailbox's hits to `found` as soon as they
+/// are read.
+pub(super) fn search<D: Dial>(
+    link: &mut Link<D>,
+    search: &ServerSearch,
+    found: &mut dyn FnMut(SearchHits),
+) -> Result<SearchPage, ServerError> {
+    let keys = keys(&search.query, search.now, &search.tz)?;
+    let places: Vec<(RemoteMailboxId, Option<Place>)> = match &search.after {
+        None => searched(search).into_iter().map(|mailbox| (mailbox, None)).collect(),
+        Some(token) => read_token(token)?.into_iter().map(|place| (place.mailbox.clone(), Some(place))).collect(),
+    };
+    let mut page = SearchPage::default();
+    let mut next = Vec::new();
+    let mut refusal = None;
+    let mut answered = false;
+    for (mailbox, place) in places {
+        let part = match search_mailbox(link, search, &keys, &mailbox, place.as_ref()) {
+            Ok(part) => part,
+            Err(ServerError::Refused(why)) => {
+                refusal = Some(ServerError::Refused(why));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        answered = true;
+        if !part.hits.hits.is_empty() {
+            found(part.hits);
+        }
+        if let Some((place, oldest)) = part.more {
+            next.push(place);
+            page.frontier.push(oldest);
+        }
+    }
+    if let (false, Some(refusal)) = (answered, refusal) {
+        return Err(refusal);
+    }
+    page.next = (!next.is_empty()).then(|| write_token(&next));
+    Ok(page)
+}
+
+/// The mailboxes `search` looks in, in the order they are read; those whose contents follow from
+/// the rest (All Mail, Flagged) never, as sync never reads them.
+fn searched(search: &ServerSearch) -> Vec<RemoteMailboxId> {
+    let role = |id: &RemoteMailboxId| search.mailboxes.iter().find(|m| m.id == *id).map(|m| m.role);
+    mailbox_scopes(&search.mailboxes)
+        .into_iter()
+        .filter_map(|scope| match scope {
+            SyncScope::Mailbox(mailbox) => Some(mailbox),
+            SyncScope::Account => None,
+        })
+        .filter(|mailbox| match &search.area {
+            SearchArea::AllMail => role(mailbox).is_some_and(|role| !role.is_discarded()),
+            SearchArea::Anywhere => true,
+            SearchArea::Mailboxes(ids) => ids.contains(mailbox),
+        })
+        .collect()
+}
+
+/// A page of `mailbox`, from `place` when an earlier page left one.
+fn search_mailbox<D: Dial>(
+    link: &mut Link<D>,
+    search: &ServerSearch,
+    keys: &[SearchKey],
+    mailbox: &RemoteMailboxId,
+    place: Option<&Place>,
+) -> Result<Part, ServerError> {
+    let none = || Part { hits: SearchHits::default(), more: None };
+    let selected = link.select(mailbox, Choose::Afresh)?;
+    let validity = selected.uid_validity;
+    let synced = search.cursors.get(&SyncScope::Mailbox(mailbox.clone())).map(Cursor::of);
+    let unread_from = match synced {
+        // Read under UIDs that no longer hold, or in words this session doesn't write: sync reads
+        // it anew before anything in it is named.
+        Some(Some(cursor)) if cursor.validity != validity => return Ok(none()),
+        Some(None) => return Ok(none()),
+        Some(Some(cursor)) => Some(cursor.next),
+        None => None,
+    };
+    if place.is_some_and(|place| place.validity != validity) {
+        return Ok(none());
+    }
+    let mut uids = link.run(|client| client.uid_search_keys(keys))?.uids;
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    uids.dedup();
+    let named = |uid: u32| Name::new(mailbox, validity, uid).reference();
+    let hits: Vec<(u32, bool)> = uids
+        .into_iter()
+        .filter(|&uid| place.is_none_or(|place| uid < place.below))
+        .map(|uid| (uid, search.known.contains(&named(uid))))
+        .filter(|&(uid, known)| known || unread_from.is_none_or(|next| uid < next))
+        .collect();
+
+    let mut covered = Vec::new();
+    let mut unknown = Vec::new();
+    for &(uid, known) in &hits {
+        if unknown.len() == search.limit {
+            break;
+        }
+        covered.push(uid);
+        if !known {
+            unknown.push(uid);
+        }
+    }
+    let headers = list(link, mailbox, validity, &unknown)?;
+    // Gone between the search and the listing: no hit any more.
+    let listed: Vec<RemoteRef> = headers.iter().map(|header| header.reference.clone()).collect();
+    let gone = |uid: &u32| unknown.contains(uid) && !listed.contains(&named(*uid));
+    let more = match (hits.len() > covered.len(), covered.last()) {
+        (true, Some(&last)) => {
+            let oldest = covered.iter().rev().find(|uid| !gone(uid)).map_or_else(|| named(last), |&uid| named(uid));
+            Some((Place { mailbox: mailbox.clone(), validity, below: last }, oldest))
+        }
+        _ => None,
+    };
+    let refs = covered.iter().filter(|uid| !gone(uid)).map(|&uid| named(uid)).collect();
+    let mut changes = Vec::new();
+    if !headers.is_empty() {
+        changes.push(ChangeSet { upserts: headers, ..ChangeSet::new(SyncScope::Mailbox(mailbox.clone())) });
+    }
+    Ok(Part { hits: SearchHits { hits: refs, changes }, more })
+}
+
+/// `query` as IMAP search keys: each group of terms one key, of ORs between them. Dates are the
+/// days they fall on in `tz`, the closest IMAP comes. Refused for what IMAP has no key for: files.
+fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<Vec<SearchKey>, ServerError> {
+    let no_files = || ServerError::Refused("IMAP servers can’t search for files.".to_owned());
+    if query.attachment.is_some() {
+        return Err(no_files());
+    }
+    let mut keys = Vec::new();
+    for group in &query.clauses {
+        let mut terms = group.iter().rev().map(|term| {
+            let value = term.value.clone();
+            let key = match term.field {
+                Field::Any => SearchKey::Text(value),
+                Field::From => SearchKey::From(value),
+                Field::To => SearchKey::To(value),
+                Field::Cc => SearchKey::Cc(value),
+                Field::Subject => SearchKey::Subject(value),
+                Field::Filename => return Err(no_files()),
+            };
+            Ok(if term.negated { SearchKey::Not(Box::new(key)) } else { key })
+        });
+        let Some(last) = terms.next() else { continue };
+        let key = terms.try_fold(last?, |later, term| Ok(SearchKey::Or(Box::new(term?), Box::new(later))))?;
+        keys.push(key);
+    }
+    let day = |bound: ore_core::search::DateBound| bound.resolve(now, tz).map(|at| at.to_zoned(tz.clone()).date());
+    keys.extend(query.after.and_then(day).map(SearchKey::Since));
+    keys.extend(query.before.and_then(day).map(SearchKey::Before));
+    keys.extend(query.unread.map(|unread| if unread { SearchKey::Unseen } else { SearchKey::Seen }));
+    keys.extend(query.flagged.map(|flagged| if flagged { SearchKey::Flagged } else { SearchKey::Unflagged }));
+    Ok(keys)
+}
+
+/// What every token starts with, so one written by an older session reads as garbled.
+const VERSION: &str = "imap-search1";
+
+/// `places`, one a line after the version: `<validity> <below> <mailbox>`.
+fn write_token(places: &[Place]) -> SearchToken {
+    let lines = places.iter().map(|place| format!("{} {} {}", place.validity, place.below, place.mailbox));
+    SearchToken::new(std::iter::once(VERSION.to_owned()).chain(lines).collect::<Vec<_>>().join("\n"))
+}
+
+fn read_token(token: &SearchToken) -> Result<Vec<Place>, ServerError> {
+    let garbled = || ServerError::Garbled("Ore couldn’t read where the search stopped.".to_owned());
+    let mut lines = token.as_str().split('\n');
+    if lines.next() != Some(VERSION) {
+        return Err(garbled());
+    }
+    lines
+        .map(|line| {
+            let mut fields = line.splitn(3, ' ');
+            let validity = fields.next().and_then(|v| v.parse().ok()).ok_or_else(garbled)?;
+            let below = fields.next().and_then(|b| b.parse().ok()).ok_or_else(garbled)?;
+            let mailbox = fields.next().filter(|m| !m.is_empty()).ok_or_else(garbled)?;
+            Ok(Place { mailbox: RemoteMailboxId::new(mailbox), validity, below })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

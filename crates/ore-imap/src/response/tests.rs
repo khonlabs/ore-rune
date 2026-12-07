@@ -1,0 +1,230 @@
+use jiff::Timestamp;
+
+use super::{Code, Condition, Data, Fetch, FetchItem, ListItem, Response, State, parse};
+use crate::{Error, UidSet};
+
+fn untagged(line: &str) -> Data {
+    match parse(line.as_bytes()) {
+        Ok(Response::Untagged(data)) => data,
+        other => panic!("“{line}” is untagged data, not {other:?}"),
+    }
+}
+
+fn tagged(line: &str) -> (String, State) {
+    match parse(line.as_bytes()) {
+        Ok(Response::Tagged { tag, state }) => (tag, state),
+        other => panic!("“{line}” is a command’s outcome, not {other:?}"),
+    }
+}
+
+fn fetched(line: &str) -> Fetch {
+    match untagged(line) {
+        Data::Fetch(fetch) => fetch,
+        other => panic!("“{line}” is a FETCH, not {other:?}"),
+    }
+}
+
+#[test]
+fn a_go_ahead_carries_its_text() {
+    assert_eq!(parse(b"+ Ready for literal data\r\n").unwrap(), Response::Continue("Ready for literal data".into()));
+    assert_eq!(parse(b"+\r\n").unwrap(), Response::Continue(String::new()));
+    assert_eq!(parse(b"+ \r\n").unwrap(), Response::Continue(String::new()));
+}
+
+#[test]
+fn outcomes_carry_their_tag_condition_code_and_text() {
+    let (tag, state) = tagged("a7 OK [READ-WRITE] SELECT completed\r\n");
+    assert_eq!(tag, "a7");
+    assert_eq!(state, State { condition: Condition::Ok, code: Some(Code::ReadWrite), text: "SELECT completed".into() });
+    let (_, state) = tagged("a8 no [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n");
+    assert_eq!(state.condition, Condition::No);
+    assert_eq!(state.code, Some(Code::SignInRefused));
+    assert_eq!(state.text, "Invalid credentials (Failure)");
+    let (_, state) = tagged("a9 BAD\r\n");
+    assert_eq!(state, State { condition: Condition::Bad, code: None, text: String::new() });
+}
+
+#[test]
+fn an_outcome_is_ok_no_or_bad() {
+    assert!(matches!(parse(b"a1 BYE now\r\n"), Err(Error::Garbled(_))));
+    assert!(matches!(parse(b"a1 MAYBE\r\n"), Err(Error::Garbled(_))));
+}
+
+#[test]
+fn untagged_states_include_bye_and_preauth() {
+    assert_eq!(
+        untagged("* BYE Autologout; idle for too long\r\n"),
+        Data::State(State { condition: Condition::Bye, code: None, text: "Autologout; idle for too long".into() })
+    );
+    assert!(matches!(untagged("* PREAUTH ready\r\n"), Data::State(State { condition: Condition::Preauth, .. })));
+}
+
+#[test]
+fn codes_say_what_ore_reads_of_them() {
+    let code = |line: &str| match untagged(line) {
+        Data::State(state) => state.code,
+        other => panic!("“{line}” is a state, not {other:?}"),
+    };
+    assert_eq!(code("* OK [UIDVALIDITY 3857529045] UIDs valid\r\n"), Some(Code::UidValidity(3_857_529_045)));
+    assert_eq!(code("* OK [UIDNEXT 4392] Predicted next UID\r\n"), Some(Code::UidNext(4392)));
+    assert_eq!(code("* OK [HIGHESTMODSEQ 715194045007]\r\n"), Some(Code::HighestModSeq(715_194_045_007)));
+    assert_eq!(code("* OK [NOMODSEQ] Sorry\r\n"), Some(Code::NoModSeq));
+    assert_eq!(
+        code("* OK [PERMANENTFLAGS (\\Deleted \\Seen \\*)] Limited\r\n"),
+        Some(Code::PermanentFlags(vec!["\\Deleted".into(), "\\Seen".into(), "\\*".into()]))
+    );
+    assert_eq!(
+        code("* OK [CAPABILITY IMAP4rev1 LITERAL+ AUTH=PLAIN] hi\r\n"),
+        Some(Code::Capability(vec!["IMAP4rev1".into(), "LITERAL+".into(), "AUTH=PLAIN".into()]))
+    );
+    assert_eq!(code("* NO [UNAVAILABLE] Try later\r\n"), Some(Code::Unavailable));
+    assert_eq!(code("* NO [INUSE] Mailbox busy\r\n"), Some(Code::Unavailable));
+    assert_eq!(code("* NO [TRYCREATE] No such mailbox\r\n"), Some(Code::NonExistent));
+    assert_eq!(code("* NO [OVERQUOTA] Full\r\n"), Some(Code::OverQuota));
+    assert_eq!(code("* NO [EXPIRED] Password expired\r\n"), Some(Code::SignInRefused));
+    assert_eq!(code("* OK [ALERT] Maintenance tonight\r\n"), Some(Code::Alert));
+}
+
+#[test]
+fn codes_ore_doesnt_read_are_named_and_passed_over() {
+    let Data::State(state) = untagged("* NO [BADCHARSET (UTF-8 US-ASCII)] Unknown charset\r\n") else {
+        panic!("a state")
+    };
+    assert_eq!(state.code, Some(Code::Other("BADCHARSET".into())));
+    assert_eq!(state.text, "Unknown charset");
+    let Data::State(state) = untagged("* OK [REFERRAL imap://other/] go there\r\n") else { panic!("a state") };
+    assert_eq!(state.code, Some(Code::Other("REFERRAL".into())));
+}
+
+#[test]
+fn uidplus_codes_say_where_mail_was_filed() {
+    let (_, state) = tagged("a3 OK [APPENDUID 38505 3955] APPEND completed\r\n");
+    assert_eq!(state.code, Some(Code::AppendUid { validity: 38505, uid: 3955 }));
+    let (_, state) = tagged("a4 OK [COPYUID 38505 304,319:320 3956:3958] Done\r\n");
+    assert_eq!(
+        state.code,
+        Some(Code::CopyUid { validity: 38505, from: UidSet::of([304, 319, 320]), to: UidSet::of(3956..=3958) })
+    );
+}
+
+#[test]
+fn a_bare_ok_has_no_text() {
+    assert_eq!(untagged("* OK\r\n"), Data::State(State { condition: Condition::Ok, code: None, text: String::new() }));
+}
+
+#[test]
+fn capabilities_and_enabled_extensions_are_listed() {
+    assert_eq!(
+        untagged("* CAPABILITY IMAP4rev1 STARTTLS AUTH=PLAIN\r\n"),
+        Data::Capability(vec!["IMAP4rev1".into(), "STARTTLS".into(), "AUTH=PLAIN".into()])
+    );
+    assert_eq!(untagged("* ENABLED CONDSTORE\r\n"), Data::Enabled(vec!["CONDSTORE".into()]));
+}
+
+#[test]
+fn list_keeps_the_name_as_the_server_wrote_it() {
+    assert_eq!(
+        untagged("* LIST (\\HasNoChildren \\Sent) \"/\" \"Sent Messages\"\r\n"),
+        Data::List(ListItem {
+            attributes: vec!["\\HasNoChildren".into(), "\\Sent".into()],
+            delimiter: Some('/'),
+            name: b"Sent Messages".to_vec(),
+        })
+    );
+    let Data::List(item) = untagged("* LIST () NIL Entw&APw-rfe\r\n") else { panic!("a list") };
+    assert_eq!((item.delimiter, item.name), (None, b"Entw&APw-rfe".to_vec()));
+    let Data::List(item) = untagged("* LIST (\\HasChildren) \".\" {7}\r\nA \"b\"\\c\r\n") else { panic!("a list") };
+    assert_eq!((item.delimiter, item.name), (Some('.'), b"A \"b\"\\c".to_vec()));
+    let Data::List(item) = untagged("* LIST (\\Noselect) \"/\" [Gmail]\r\n") else { panic!("a list") };
+    assert_eq!(item.name, b"[Gmail]");
+}
+
+#[test]
+fn list_extended_data_is_passed_over() {
+    let Data::List(item) = untagged("* LIST () \"/\" Foo (\"CHILDINFO\" (\"SUBSCRIBED\"))\r\n") else {
+        panic!("a list")
+    };
+    assert_eq!(item.name, b"Foo");
+}
+
+#[test]
+fn counts_and_flags_are_read() {
+    assert_eq!(untagged("* 172 EXISTS\r\n"), Data::Exists(172));
+    assert_eq!(untagged("* 44 EXPUNGE\r\n"), Data::Expunge(44));
+    assert_eq!(untagged("* 1 RECENT\r\n"), Data::Other("RECENT".into()));
+    assert_eq!(
+        untagged("* FLAGS (\\Answered \\Flagged $Forwarded)\r\n"),
+        Data::Flags(vec!["\\Answered".into(), "\\Flagged".into(), "$Forwarded".into()])
+    );
+}
+
+#[test]
+fn searches_give_their_numbers_and_modseq() {
+    assert_eq!(untagged("* SEARCH 2 84 882\r\n"), Data::Search { numbers: vec![2, 84, 882], modseq: None });
+    assert_eq!(untagged("* SEARCH\r\n"), Data::Search { numbers: vec![], modseq: None });
+    assert_eq!(untagged("* SEARCH \r\n"), Data::Search { numbers: vec![], modseq: None });
+    assert_eq!(
+        untagged("* SEARCH 2 5 6 7 11 12 18 19 20 23 (MODSEQ 917162500)\r\n"),
+        Data::Search { numbers: vec![2, 5, 6, 7, 11, 12, 18, 19, 20, 23], modseq: Some(917_162_500) }
+    );
+}
+
+#[test]
+fn data_ore_doesnt_read_is_named() {
+    assert_eq!(untagged("* STATUS blurdybloop (MESSAGES 231 UIDNEXT 44292)\r\n"), Data::Other("STATUS".into()));
+    assert_eq!(untagged("* NAMESPACE ((\"\" \"/\")) NIL NIL\r\n"), Data::Other("NAMESPACE".into()));
+}
+
+#[test]
+fn fetch_items_are_read() {
+    let fetch = fetched(
+        "* 12 FETCH (UID 4827 FLAGS (\\Seen) INTERNALDATE \"17-Jul-1996 02:44:25 -0700\" \
+         RFC822.SIZE 4286 MODSEQ (12121231000))\r\n",
+    );
+    assert_eq!(fetch.number, 12);
+    assert_eq!(fetch.uid(), Some(4827));
+    assert_eq!(fetch.flags(), Some(&["\\Seen".to_owned()][..]));
+    assert_eq!(fetch.internal_date(), Some("1996-07-17T09:44:25Z".parse::<Timestamp>().unwrap()));
+    assert_eq!(fetch.size(), Some(4286));
+    assert_eq!(fetch.modseq(), Some(12_121_231_000));
+}
+
+#[test]
+fn a_day_padded_with_a_space_is_read() {
+    let fetch = fetched("* 1 FETCH (INTERNALDATE \" 7-Feb-2026 10:00:00 +0700\")\r\n");
+    assert_eq!(fetch.internal_date(), Some("2026-02-07T03:00:00Z".parse::<Timestamp>().unwrap()));
+}
+
+#[test]
+fn bodies_are_kept_by_their_section() {
+    let fetch = fetched("* 3 FETCH (UID 9 BODY[HEADER] {15}\r\nSubject: Hi\r\n\r\n BODY[]<0> NIL)\r\n");
+    assert_eq!(fetch.body("header"), Some(&b"Subject: Hi\r\n\r\n"[..]));
+    assert_eq!(fetch.body(""), None, "NIL is no body");
+    assert_eq!(
+        fetch.items[1],
+        FetchItem::Body { section: "HEADER".into(), data: Some(b"Subject: Hi\r\n\r\n".to_vec()) }
+    );
+}
+
+#[test]
+fn fetch_items_ore_didnt_ask_for_are_passed_over() {
+    let fetch = fetched(
+        "* 5 FETCH (ENVELOPE (\"date\" \"subj\" ((NIL NIL \"a\" \"b.c\")) NIL NIL NIL NIL NIL NIL NIL) \
+         BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"utf-8\") NIL NIL \"7BIT\" 3 1) X-GM-MSGID 1278455344230334865 UID 2)\r\n",
+    );
+    assert_eq!(fetch.uid(), Some(2));
+    assert_eq!(fetch.items[0], FetchItem::Other("ENVELOPE".into()));
+    assert!(fetch.structure().is_some(), "the structure is read");
+    assert_eq!(fetch.items[2], FetchItem::Other("X-GM-MSGID".into()));
+}
+
+#[test]
+fn a_response_with_more_after_it_is_garbled() {
+    assert!(matches!(parse(b"* 3 EXISTS extra\r\n"), Err(Error::Garbled(_))));
+    assert!(matches!(parse(b"* 1 FETCH (UID 1) junk\r\n"), Err(Error::Garbled(_))));
+}
+
+#[test]
+fn a_garbled_date_is_garbled() {
+    assert!(matches!(parse(b"* 1 FETCH (INTERNALDATE \"yesterday\")\r\n"), Err(Error::Garbled(_))));
+}

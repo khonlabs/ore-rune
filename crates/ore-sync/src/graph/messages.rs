@@ -1,0 +1,211 @@
+//! A Graph message in the store's terms. Graph describes a message by fields of its own (who wrote
+//! it to whom, its subject, preview and flags), and keeps the header fields threading goes by among
+//! its MAPI properties, read alongside. It never says how the message is made up: whether it carries
+//! files, but not which, nor their parts. Its files are listed once it is read whole.
+
+use ore_core::{Address, Attachments, DraftId, Flags, Header, RemoteMailboxId, RemoteRef, ServerError, single_line};
+use ore_mime::address::{message_ids, trim_references};
+use ore_mime::text;
+use serde::{Deserialize, Deserializer};
+
+use super::api::{Api, found, query, read, segment};
+use super::batch::Item;
+
+/// Graph's fields a message is listed by.
+const FIELDS: &str = "parentFolderId,conversationId,receivedDateTime,subject,from,toRecipients,ccRecipients,\
+                      bccRecipients,replyTo,internetMessageId,bodyPreview,hasAttachments,isRead,isDraft,flag";
+
+/// The MAPI properties a message is listed by besides its fields.
+mod property {
+    /// The Message-ID it answers (PidTagInReplyToId).
+    pub const IN_REPLY_TO: &str = "String 0x1042";
+    /// The conversation it continues (PidTagInternetReferences).
+    pub const REFERENCES: &str = "String 0x1039";
+    /// `X-Ore-Draft-ID`, which Exchange keeps among the internet header fields it was sent with.
+    pub const DRAFT_ID: &str = "String {00020386-0000-0000-C000-000000000046} Name X-Ore-Draft-ID";
+
+    pub const ALL: [&str; 3] = [IN_REPLY_TO, REFERENCES, DRAFT_ID];
+}
+
+/// A message as Graph describes it: as much as the request asked for of it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Message {
+    pub id: String,
+    #[serde(default)]
+    pub parent_folder_id: Option<String>,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+    #[serde(default)]
+    pub received_date_time: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    pub from: Option<Recipient>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub to_recipients: Vec<Recipient>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub cc_recipients: Vec<Recipient>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub bcc_recipients: Vec<Recipient>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub reply_to: Vec<Recipient>,
+    #[serde(default)]
+    pub internet_message_id: Option<String>,
+    #[serde(default)]
+    pub body_preview: Option<String>,
+    #[serde(default)]
+    pub has_attachments: Option<bool>,
+    #[serde(default)]
+    pub is_read: Option<bool>,
+    #[serde(default)]
+    pub is_draft: Option<bool>,
+    #[serde(default)]
+    pub flag: Option<FollowUp>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub single_value_extended_properties: Vec<Property>,
+    /// Set on an entry of a delta round for a message gone from the folder: deleted, or moved out.
+    #[serde(rename = "@removed", default)]
+    pub removed: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Recipient {
+    #[serde(default)]
+    pub email_address: Option<EmailAddress>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(super) struct EmailAddress {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub address: Option<String>,
+}
+
+/// A message's follow-up flag.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct FollowUp {
+    #[serde(default)]
+    pub flag_status: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(super) struct Property {
+    pub id: String,
+    #[serde(default)]
+    pub value: Option<String>,
+}
+
+/// A list Graph may write as `null`, read as an empty one.
+fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(deserializer: D) -> Result<T, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
+impl Message {
+    fn property(&self, id: &str) -> Option<&str> {
+        self.single_value_extended_properties
+            .iter()
+            .find(|property| property.id.eq_ignore_ascii_case(id))
+            .and_then(|property| property.value.as_deref())
+    }
+
+    /// Its flags: read, flagged for follow-up (one marked complete is no longer flagged), and a
+    /// draft. Graph says nothing of whether it was answered or forwarded.
+    pub fn flags(&self) -> Flags {
+        let mut flags = Flags::empty();
+        if self.is_read == Some(true) {
+            flags = flags.union(Flags::SEEN);
+        }
+        let status = self.flag.as_ref().and_then(|flag| flag.flag_status.as_deref());
+        if status.is_some_and(|status| status.eq_ignore_ascii_case("flagged")) {
+            flags = flags.union(Flags::FLAGGED);
+        }
+        if self.is_draft == Some(true) {
+            flags = flags.union(Flags::DRAFT);
+        }
+        flags
+    }
+
+    /// The folder it is filed in.
+    pub fn folder(&self) -> Option<RemoteMailboxId> {
+        self.parent_folder_id.as_deref().map(RemoteMailboxId::new)
+    }
+}
+
+/// What a request for a message, or a listing of messages, asks Graph for to list each: its fields,
+/// and the properties beside them.
+pub(super) fn listed_fields() -> Vec<(&'static str, String)> {
+    let properties: Vec<String> = property::ALL.iter().map(|id| format!("id eq '{id}'")).collect();
+    vec![
+        ("$select", FIELDS.to_owned()),
+        ("$expand", format!("singleValueExtendedProperties($filter={})", properties.join(" or "))),
+    ]
+}
+
+/// The messages `ids` names that Graph has, described as far as Ore lists them, many at a time in
+/// batches; and the ids of those it hasn't.
+pub(super) fn fetch(api: &Api, ids: &[String]) -> Result<(Vec<Message>, Vec<String>), ServerError> {
+    let fields = listed_fields();
+    let pairs: Vec<(&str, &str)> = fields.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let items: Vec<Item> =
+        ids.iter().map(|id| Item::get(format!("/me/messages/{}{}", segment(id), query(&pairs)))).collect();
+    let (mut messages, mut missing) = (Vec::new(), Vec::new());
+    for (id, answer) in ids.iter().zip(api.batch(&items)?) {
+        match found(answer)? {
+            Some(body) => messages.push(read::<Message>(&body)?),
+            None => missing.push(id.clone()),
+        }
+    }
+    Ok((messages, missing))
+}
+
+/// The header Ore lists `message` by, filed in its folder.
+pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
+    let garbled = |what: &str| ServerError::Garbled(format!("Outlook said nothing of {what} message {}.", message.id));
+    let received = message
+        .received_date_time
+        .as_deref()
+        .and_then(|written| written.parse().ok())
+        .ok_or_else(|| garbled("when it took in"))?;
+    let folder = message.folder().ok_or_else(|| garbled("where it keeps"))?;
+    let preview = message.body_preview.as_deref().map(|preview| text::snippet(preview, text::PREVIEW_LEN));
+    let first_id = |raw: Option<&str>| raw.and_then(|raw| message_ids(raw).into_iter().next());
+    Ok(Header {
+        reference: RemoteRef::new(message.id.as_str()),
+        mailboxes: vec![folder],
+        from: message.from.as_ref().and_then(address).unwrap_or_default(),
+        to: addresses(&message.to_recipients),
+        cc: addresses(&message.cc_recipients),
+        bcc: addresses(&message.bcc_recipients),
+        reply_to: addresses(&message.reply_to),
+        subject: message.subject.as_deref().map(single_line).unwrap_or_default(),
+        preview: preview.unwrap_or_default(),
+        received,
+        flags: message.flags(),
+        message_id: first_id(message.internet_message_id.as_deref()),
+        in_reply_to: first_id(message.property(property::IN_REPLY_TO)),
+        references: message.property(property::REFERENCES).map(message_ids).map(trim_references).unwrap_or_default(),
+        thread_hint: message.conversation_id.clone(),
+        attachments: Attachments::Unlisted { files: message.has_attachments == Some(true) },
+        draft_id: message.property(property::DRAFT_ID).map(str::trim).filter(|id| !id.is_empty()).map(DraftId::new),
+    })
+}
+
+fn addresses(recipients: &[Recipient]) -> Vec<Address> {
+    recipients.iter().filter_map(address).collect()
+}
+
+/// `recipient` as an address: without its name when that is only the address again. None without
+/// an address.
+fn address(recipient: &Recipient) -> Option<Address> {
+    let written = recipient.email_address.as_ref()?;
+    let email = written.address.as_deref().map(str::trim).filter(|email| !email.is_empty())?;
+    let name = written.name.as_deref().map(single_line).map(|name| name.trim().to_owned()).unwrap_or_default();
+    Some(if name.eq_ignore_ascii_case(email) { Address::email(email) } else { Address::new(name, email) })
+}
+
+#[cfg(test)]
+mod tests;

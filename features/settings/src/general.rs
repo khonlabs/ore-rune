@@ -1,0 +1,134 @@
+//! General: the choices that hold for the whole app, each taking effect as it is made, under the
+//! app that opens email links where the system tells.
+
+use std::time::Duration;
+
+use ore_core::Platform;
+use ore_core::document::RemoteContent;
+use ore_ui::space;
+use rune::{El, col};
+use rune_kit::{Kit, SegmentedControl, Switch};
+
+use crate::{Appearance, Choice, SettingsHost, UNDO_SEND_CHOICES, undo_send_title};
+use crate::{mail_app, notifications};
+use ore_ui::settings::{section, setting};
+
+pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
+    let choices = host.choices();
+    let mut page = col().w_full().gap(space::LG);
+    if let Some(mail_app) = host.mail_app() {
+        page = page.child(section(k, "System", vec![mail_app::view::<H>(mail_app, k)]));
+    }
+    page = page
+        .child(section(k, "Appearance", vec![appearance::<H>(choices.appearance, k)]))
+        .child(section(
+            k,
+            "Reading",
+            vec![remote_content::<H>(choices.remote_content, k), sender_logos::<H>(choices.sender_logos, k)],
+        ))
+        .child(section(k, "Notifications", notifications::rows(host, k)));
+    if let Some(icon) = AppIcon::on(Platform::current()) {
+        page = page.child(section(k, icon.place, vec![unread_badge::<H>(icon, choices.unread_badge, k)]));
+    }
+    page.child(section(k, "Sending", vec![undo_send::<H>(choices.undo_send, k)]))
+}
+
+/// Where Ore's icon is, which can count the mail unread, in the platform's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AppIcon {
+    /// What the platform calls where the icon sits.
+    pub(crate) place: &'static str,
+    /// What the count does there.
+    pub(crate) detail: &'static str,
+}
+
+impl AppIcon {
+    /// Ore's icon on `platform`; none where nothing shows a count on it.
+    pub(crate) fn on(platform: Platform) -> Option<Self> {
+        match platform {
+            Platform::Mac => {
+                Some(Self { place: "Dock", detail: "Unread messages across all inboxes appear on Ore’s Dock icon." })
+            }
+            Platform::Windows => Some(Self {
+                place: "Taskbar",
+                detail: "Unread messages across all inboxes appear on Ore’s taskbar button.",
+            }),
+            Platform::Linux => None,
+        }
+    }
+}
+
+fn appearance<H: SettingsHost>(chosen: Appearance, k: &Kit) -> El {
+    let titles = Appearance::ALL.map(Appearance::title);
+    let picked = Appearance::ALL.iter().position(|&appearance| appearance == chosen);
+    let control = SegmentedControl::new(&titles, picked)
+        .label("Theme")
+        .fit()
+        .on_pick(|host: &mut H, picked, _| {
+            if let Some(&appearance) = Appearance::ALL.get(picked) {
+                host.make_choice(Choice::Appearance(appearance));
+            }
+        })
+        .build(k)
+        .key("settings-appearance");
+    setting(k, "Theme", "Match the system, or always use light or dark.", control)
+}
+
+fn remote_content<H: SettingsHost>(chosen: RemoteContent, k: &Kit) -> El {
+    let loads = chosen == RemoteContent::Load;
+    let control = Switch::new(loads)
+        .label("Load remote content")
+        .hide_label()
+        .on_toggle(move |host: &mut H| {
+            let flipped = if loads { RemoteContent::Ask } else { RemoteContent::Load };
+            host.make_choice(Choice::RemoteContent(flipped));
+        })
+        .build(k)
+        .key("settings-remote-content");
+    let detail = "Pictures on the web tell senders when and where you opened their message. Off, you load \
+                  them a message at a time. Mail in Junk never loads them.";
+    setting(k, "Load remote content", detail, control)
+}
+
+fn unread_badge<H: SettingsHost>(icon: AppIcon, on: bool, k: &Kit) -> El {
+    let control = Switch::new(on)
+        .label("Show unread count")
+        .hide_label()
+        .on_toggle(move |host: &mut H| host.make_choice(Choice::UnreadBadge(!on)))
+        .build(k)
+        .key("settings-unread-badge");
+    setting(k, "Show unread count", icon.detail, control)
+}
+
+fn sender_logos<H: SettingsHost>(on: bool, k: &Kit) -> El {
+    let control = Switch::new(on)
+        .label("Show sender logos")
+        .hide_label()
+        .on_toggle(move |host: &mut H| host.make_choice(Choice::SenderLogos(!on)))
+        .build(k)
+        .key("settings-sender-logos");
+    let detail = "Mail from a company shows its logo in place of the sender’s initials. Ore asks Google for \
+                  it by the company’s web address alone.";
+    setting(k, "Show sender logos", detail, control)
+}
+
+fn undo_send<H: SettingsHost>(chosen: Duration, k: &Kit) -> El {
+    let labels: Vec<String> = UNDO_SEND_CHOICES
+        .iter()
+        .map(|hold| if hold.is_zero() { "Off".to_owned() } else { format!("{} s", hold.as_secs()) })
+        .collect();
+    let picked = UNDO_SEND_CHOICES.iter().position(|&hold| hold == chosen);
+    let mut control = SegmentedControl::new(&labels, picked).label("Undo send delay").fit();
+    for (at, &hold) in UNDO_SEND_CHOICES.iter().enumerate() {
+        control = control.help(at, undo_send_title(hold));
+    }
+    let control = control
+        .on_pick(|host: &mut H, picked, _| {
+            if let Some(&hold) = UNDO_SEND_CHOICES.get(picked) {
+                host.make_choice(Choice::UndoSend(hold));
+            }
+        })
+        .build(k)
+        .key("settings-undo-send");
+    setting(k, "Undo send delay", "How long you have to take a message back after sending it.", control)
+}

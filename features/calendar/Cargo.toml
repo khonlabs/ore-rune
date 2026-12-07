@@ -1,0 +1,18 @@
+[package]
+name = "ore-feature-calendar"
+description = "Ore's calendar: its views, sidebar and settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff.workspace = true
+ore-calendar.workspace = true
+ore-core.workspace = true
+ore-ui.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+
+[lints]
+workspace = true

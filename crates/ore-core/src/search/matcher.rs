@@ -1,0 +1,213 @@
+//! A parsed query checked against messages in memory: what the store's own search runs, and what
+//! decides which words a result marks.
+
+use std::borrow::Cow;
+use std::cell::OnceCell;
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+
+use super::text::{Folded, Needle, Reach, words};
+use super::{BodyIndex, Field, SearchQuery, Term};
+use crate::{Address, Message};
+
+/// A query made ready to check messages against: its words folded and its dates placed, once for
+/// every message it is checked against.
+#[derive(Clone, Debug)]
+pub struct Matcher {
+    /// Every group must match; a group matches when any of its terms does.
+    groups: Vec<Vec<Compiled>>,
+    after: Option<Timestamp>,
+    before: Option<Timestamp>,
+    unread: Option<bool>,
+    flagged: Option<bool>,
+    attachment: Option<bool>,
+}
+
+/// A term as the words that must all be found in its field.
+#[derive(Clone, Debug)]
+struct Compiled {
+    field: Field,
+    needles: Vec<Needle>,
+    negated: bool,
+}
+
+impl Matcher {
+    pub(super) fn new(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Self {
+        Self {
+            groups: groups(query),
+            after: query.after.and_then(|b| b.resolve(now, tz)),
+            before: query.before.and_then(|b| b.resolve(now, tz)),
+            unread: query.unread,
+            flagged: query.flagged,
+            attachment: query.attachment,
+        }
+    }
+
+    /// Whether `message` is mail the query looks for, asking `bodies` for the words of its body.
+    /// Where it is filed is the caller's to decide.
+    pub fn matches(&self, message: &Message, bodies: &dyn BodyIndex) -> bool {
+        self.admits(message) && self.finds(&Document::new(message, bodies))
+    }
+
+    /// Whether the query's words are in `document`, whatever it is: every group has a term whose
+    /// words are all in its field, or, for a word left out, one whose words aren't. A query of no
+    /// words finds everything.
+    pub fn finds(&self, document: &impl Searchable) -> bool {
+        self.groups.iter().all(|group| {
+            group.iter().any(|term| term.needles.iter().all(|needle| document.has(term.field, needle)) != term.negated)
+        })
+    }
+
+    /// Whether the query looks for some word, rather than only leaving words out or only filtering.
+    pub fn looks_for_words(&self) -> bool {
+        self.groups.iter().flatten().any(|term| !term.negated)
+    }
+
+    /// Whether `message` meets all the query asks but its words: whether it is unread or flagged,
+    /// has files, and came within its dates. What a server found by its words, the store can still
+    /// judge this much of.
+    pub fn admits(&self, message: &Message) -> bool {
+        self.unread.is_none_or(|unread| unread != message.is_read())
+            && self.flagged.is_none_or(|flagged| flagged == message.is_flagged())
+            && self.attachment.is_none_or(|attachment| attachment == message.has_files())
+            && self.after.is_none_or(|after| message.received >= after)
+            && self.before.is_none_or(|before| message.received < before)
+    }
+}
+
+/// `query`'s terms as needles, group by group, leaving out what holds nothing to look for.
+fn groups(query: &SearchQuery) -> Vec<Vec<Compiled>> {
+    // A one-character word beside longer ones is most likely the next word being typed, and
+    // would match almost anything; a query of nothing else looks for them as whole words.
+    let short_words_count = !query
+        .terms()
+        .filter(|t| !t.negated && t.field != Field::Filename)
+        .any(|t| words(&t.value).any(|w| w.chars().count() >= 2));
+    query
+        .clauses
+        .iter()
+        .map(|group| group.iter().filter_map(|t| compile(t, short_words_count)).collect::<Vec<_>>())
+        .filter(|group| !group.is_empty())
+        .collect()
+}
+
+/// The words and phrases `query` looks for in bodies, each once.
+pub(super) fn body_needles(query: &SearchQuery) -> Vec<Needle> {
+    let mut needles: Vec<Needle> = Vec::new();
+    for term in groups(query).into_iter().flatten() {
+        if Part::of(term.field).iter().any(|part| matches!(part, Part::Body)) {
+            for needle in term.needles {
+                if !needles.contains(&needle) {
+                    needles.push(needle);
+                }
+            }
+        }
+    }
+    needles
+}
+
+/// `term` as needles, or `None` when it holds nothing to look for.
+fn compile(term: &Term, short_words_count: bool) -> Option<Compiled> {
+    let needles: Vec<Needle> = if term.field == Field::Filename {
+        Needle::new(&term.value, Reach::Inside).into_iter().collect()
+    } else if term.phrase || term.negated {
+        // A phrase, and a word left out, stand for themselves: "plan" leaves out "plans".
+        Needle::new(&term.value, Reach::Whole).into_iter().collect()
+    } else {
+        words(&term.value)
+            .filter_map(|w| match w.chars().count() {
+                1 if short_words_count => Needle::new(w, Reach::Whole),
+                1 => None,
+                _ => Needle::new(w, Reach::Prefix),
+            })
+            .collect()
+    };
+    (!needles.is_empty()).then_some(Compiled { field: term.field, needles, negated: term.negated })
+}
+
+/// What a query's words can be looked for in: anything that can say whether one of its fields holds
+/// a word. Folding each field once, with [`Folded`], spares folding it for every word.
+pub trait Searchable {
+    /// Whether `field` holds `needle`; [`Field::Any`] is everywhere a word can be.
+    fn has(&self, field: Field, needle: &Needle) -> bool;
+}
+
+/// The parts of a message a term can be looked for in.
+#[derive(Clone, Copy, Debug)]
+enum Part {
+    Held(Held),
+    /// Kept apart from the message: its [`BodyIndex`] answers for it.
+    Body,
+}
+
+/// The parts the message itself holds.
+#[derive(Clone, Copy, Debug)]
+enum Held {
+    Subject,
+    Sender,
+    /// To, Cc and Bcc.
+    Recipients,
+    Copied,
+    Files,
+}
+
+const HELD: usize = 5;
+
+impl Part {
+    fn of(field: Field) -> &'static [Part] {
+        use Held::*;
+        match field {
+            Field::Any => &[Part::Held(Subject), Part::Held(Sender), Part::Held(Recipients), Part::Body],
+            Field::From => &[Part::Held(Sender)],
+            Field::To => &[Part::Held(Recipients)],
+            Field::Cc => &[Part::Held(Copied)],
+            Field::Subject => &[Part::Held(Subject)],
+            Field::Filename => &[Part::Held(Files)],
+        }
+    }
+}
+
+/// One message, each part it holds folded the first time a term looks in it.
+struct Document<'a> {
+    message: &'a Message,
+    bodies: &'a dyn BodyIndex,
+    folded: [OnceCell<Folded>; HELD],
+}
+
+impl<'a> Document<'a> {
+    fn new(message: &'a Message, bodies: &'a dyn BodyIndex) -> Self {
+        Self { message, bodies, folded: Default::default() }
+    }
+
+    fn part_has(&self, part: Part, needle: &Needle) -> bool {
+        match part {
+            Part::Held(held) => {
+                self.folded[held as usize].get_or_init(|| Folded::new(&self.text(held))).contains(needle)
+            }
+            Part::Body => self.bodies.has(self.message.id, needle),
+        }
+    }
+
+    fn text(&self, part: Held) -> Cow<'a, str> {
+        let m = self.message;
+        match part {
+            Held::Subject => Cow::Borrowed(&m.subject),
+            Held::Sender => people(std::slice::from_ref(&m.from)),
+            Held::Recipients => people(&[m.to.as_slice(), &m.cc, &m.bcc].concat()),
+            Held::Copied => people(&m.cc),
+            Held::Files => Cow::Owned(m.files().map(|f| f.name.as_str()).collect::<Vec<_>>().join("\n")),
+        }
+    }
+}
+
+impl Searchable for Document<'_> {
+    fn has(&self, field: Field, needle: &Needle) -> bool {
+        Part::of(field).iter().any(|part| self.part_has(*part, needle))
+    }
+}
+
+/// Names and addresses, each its own word run.
+fn people(addresses: &[Address]) -> Cow<'static, str> {
+    Cow::Owned(addresses.iter().map(|a| format!("{} <{}>", a.name, a.email)).collect::<Vec<_>>().join(", "))
+}

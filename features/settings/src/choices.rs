@@ -1,0 +1,156 @@
+//! What the person chooses in Settings for the whole app: how it looks, whether pictures on the
+//! web load unasked, how long a message sent can be taken back, whether Ore's icon counts the
+//! mail unread, whether Ore tells of new mail and alerts before events in the system's
+//! notifications, and whether single keys act on mail. The host keeps them between launches, in
+//! the plain terms each names itself by, and hands them back as Ore starts; it carries each out
+//! where it applies.
+
+use std::time::Duration;
+
+use ore_core::document::RemoteContent;
+use rune::ColorScheme;
+
+/// The person's choices, each at its default until they change it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choices {
+    pub appearance: Appearance,
+    pub remote_content: RemoteContent,
+    /// Whether a person writing from a company's domain shows its logo in place of their initials.
+    pub sender_logos: bool,
+    /// How long a message sent is held for the person to take it back: one of
+    /// [`UNDO_SEND_CHOICES`].
+    pub undo_send: Duration,
+    /// Whether Ore's icon (in the Dock on a Mac, on the taskbar on Windows) shows how many
+    /// messages are unread in the inboxes, as All Inboxes counts them.
+    pub unread_badge: bool,
+    /// Whether Ore tells of new mail in the system's notifications, where the system lets it.
+    pub notify_new_mail: bool,
+    /// Whether Ore alerts before events in the system's notifications, as their reminders ask,
+    /// where the system lets it.
+    pub event_alerts: bool,
+    /// Whether single keys (e archives, r replies…) act on mail while nothing takes typing. The
+    /// chords with ⌘ always work.
+    pub single_keys: bool,
+}
+
+impl Choices {
+    /// The defaults: the system's appearance, pictures on the web on request, senders' logos,
+    /// five seconds to take a message back, the unread count on the icon, notifications of new
+    /// mail, alerts before events, single keys on.
+    pub const DEFAULT: Self = Self {
+        appearance: Appearance::System,
+        remote_content: RemoteContent::Ask,
+        sender_logos: true,
+        undo_send: UNDO_SEND_CHOICES[1],
+        unread_badge: true,
+        notify_new_mail: true,
+        event_alerts: true,
+        single_keys: true,
+    };
+}
+
+/// One choice the person made, which [`Choices::apply`] takes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Appearance(Appearance),
+    RemoteContent(RemoteContent),
+    SenderLogos(bool),
+    UndoSend(Duration),
+    UnreadBadge(bool),
+    NotifyNewMail(bool),
+    EventAlerts(bool),
+    SingleKeys(bool),
+}
+
+impl Choices {
+    pub fn apply(&mut self, choice: Choice) {
+        match choice {
+            Choice::Appearance(appearance) => self.appearance = appearance,
+            Choice::RemoteContent(remote_content) => self.remote_content = remote_content,
+            Choice::SenderLogos(on) => self.sender_logos = on,
+            Choice::UndoSend(undo_send) => self.undo_send = undo_send,
+            Choice::UnreadBadge(on) => self.unread_badge = on,
+            Choice::NotifyNewMail(on) => self.notify_new_mail = on,
+            Choice::EventAlerts(on) => self.event_alerts = on,
+            Choice::SingleKeys(on) => self.single_keys = on,
+        }
+    }
+}
+
+impl Default for Choices {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Whether Ore is light or dark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Appearance {
+    /// As the system is, following it as it changes.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    /// Every appearance, in the order Settings offers them.
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    /// Whether Ore is dark, the system being dark or not.
+    pub fn is_dark(self, system_dark: bool) -> bool {
+        match self {
+            Self::System => system_dark,
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+
+    /// The window's own scheme, for its frame and the system's menus to match.
+    pub fn color_scheme(self) -> ColorScheme {
+        match self {
+            Self::System => ColorScheme::System,
+            Self::Light => ColorScheme::Light,
+            Self::Dark => ColorScheme::Dark,
+        }
+    }
+
+    /// What Settings calls it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+
+    /// The name it is kept under. Never changed: a choice an earlier Ore kept reads by it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    /// The appearance kept as `name`, if it is one.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|appearance| appearance.name() == name)
+    }
+}
+
+/// How long Settings offers to hold a message sent, for the person to take it back, before it
+/// goes: not at all, or 5 to 30 seconds.
+pub const UNDO_SEND_CHOICES: [Duration; 5] =
+    [Duration::ZERO, Duration::from_secs(5), Duration::from_secs(10), Duration::from_secs(20), Duration::from_secs(30)];
+
+/// What Settings calls a hold: "Off", "5 seconds".
+pub fn undo_send_title(hold: Duration) -> String {
+    match hold.as_secs() {
+        0 => "Off".to_owned(),
+        seconds => format!("{seconds} seconds"),
+    }
+}
+
+#[cfg(test)]
+mod tests;
