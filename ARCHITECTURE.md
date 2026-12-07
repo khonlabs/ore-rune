@@ -60,6 +60,8 @@ ore-rune/
 │           ├── app/layout  หน้าต่างจัดไว้อย่างไรตอนปิด (กรอบบน desktop, sidebar, ส่วนของ list): เปิดครั้งหน้าแบบเดิม, กรอบที่
 │           │               ใหญ่กว่าหรือล้นจอถูกจัดให้พอดีจอของมัน
 │           ├── app/motion  สิ่งที่ขยับเมื่อไม่มี input ก่อ: list บนจอขยับตามที่มันแสดง (`Shown::moves_to` → `Tx::animated`)
+│           ├── app/choosing สิ่งที่เลือกใน list และ reader ที่ตามไป: รัน `selection::step` ที่เดียว แล้ว `Reader::leave` หรือ
+│           │               `Reader::open(Arrival)` (เมลมาจากด้านที่ list ถือมันไว้), mark read เมลที่เปิด
 │           ├── app/disk    thread เก็บเมลและปฏิทินลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน
 │           │               body, ตัด excerpt, เขียนไฟล์แนบออก, จำ logo ของ domain, ปิดตอน quit
 │           ├── app/serving worker ต่อ connection (`serve` / `stream`): ทำ job ทีละอัน, ส่งผลกลับ, ปลุกหน้าต่างตอนจบ
@@ -183,7 +185,7 @@ ore-rune/
 │   │                       `GraphTransport` + `GraphWatch` ผ่าน Microsoft Graph)
 │   └── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
 │                           keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
-│                           `mac_or`)
+│                           `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ)
 └── scripts/arch-check.sh   guardrails
 ```
 
@@ -287,8 +289,15 @@ reader แสดงทั้ง conversation ของเมลที่เป�
   อักษรแรกของคำแรกกับคำสุดท้ายของชื่อ หรือของ address ก่อน `@`/`+`, ข้ามสระหน้าของไทย/ลาว; `widgets::avatar` เป็นวงกลม
   สีกลาง ไม่ใช้สีต่อคน ตามหลัก ink + signal), ชื่อ, `<address>`, วันที่, แล้ว
   To / Cc / Bcc (รู้เฉพาะเมลที่ส่งจากที่นี่) / Reply-To (เมื่อไม่ใช่ผู้ส่ง) ครบทุก address และเลือก copy ได้
-- **เริ่มใหม่ทุกครั้ง** — `App::show` เรียก `Reader::leave` เมื่อเมลที่เปิดเปลี่ยน: จบคำถามที่ค้าง ลืมการเปิด/ยุบ (consent รูป
-  จากเว็บยังอยู่); scroll viewport ใช้ key ตามเมลที่เปิด (`reader-{id}`) เมลใหม่จึงเป็นหน้าใหม่ที่เริ่มบนสุดเสมอ
+- **เริ่มใหม่ทุกครั้ง** — เมื่อเมลที่เปิดเปลี่ยน app เรียก `Reader::open(arrival)` (หรือ `Reader::leave` เมื่อไม่เหลือเมลเปิด):
+  จบคำถามที่ค้าง ลืมการเปิด/ยุบ (consent รูปจากเว็บยังอยู่); scroll viewport ใช้ key ตามเมลที่เปิด (`reader-{id}`)
+  เมลใหม่จึงเป็นหน้าใหม่ที่เริ่มบนสุดเสมอ
+- **มาจากด้านที่ list ถือไว้** — `Arrival::between(shown, next, rows)`: เมลที่อยู่ต่ำกว่าเมลที่ reader แสดงก่อนใน list
+  (`FromBelow`) ขึ้นมาจากข้างล่างหนึ่งก้าว (`motion::STEP` = `space::XL`) พร้อมจางเข้า, ที่อยู่สูงกว่า (`FromAbove`) ลงมาจาก
+  ข้างบน, นอกนั้น (`InPlace`: ไม่มีเมลก่อน, เมลก่อนถูกย้ายออกไปแล้ว เช่น archive) แสดงที่ของมันทันที; หน้าเก่าหายทันทีไม่จาง
+  ทับ (`motion::stepping`: `child_exit(Transition::none())` + clip ให้หน้าขยับในกรอบของ reader ไม่ทับ toolbar); ปุ่มของ
+  reader อยู่บน toolbar จึงอยู่นิ่ง; Reduce Motion ให้ Rune เล่นแค่การจาง. `App::show_half` เรียก `Reader::rest` — หน้าที่
+  mount ใหม่เพราะหน้าต่างกลับมาที่เมล (Rune เล่น entrance ของลูกที่ mount พร้อมพ่อด้วย) ไม่ขึ้นมาจากข้างล่างซ้ำ
 - **เมลหาย** — เมลที่เปิดหายจาก store ระหว่างเปิด (เช่นถูกลบจากเครื่องอื่น) แสดง "Message unavailable" และ toolbar ว่าง
 
 ## Avatars (`ore_core::avatar`, `store/logos.rs`, `app/avatars`)
@@ -1228,8 +1237,10 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   (⇧↑/⇧↓ ขยับปลายช่วง) · `All` (⌘A) · `These` (undo เลือกสิ่งที่เอาคืนมา) · `Changed { fallback }` (หลังการเปลี่ยน: ทิ้งที่ออกจาก
   list ไม่เหลือก็ไป fallback) · `Relisted` (list แสดงชุดใหม่ เช่นค้นหา: หลายแถวเหลือเฉพาะที่แสดง แต่ข้อความที่เปิดคงเปิด) ·
   `Clear` (เปิด scope อื่น)
-- **Effect** — `None` (ข้อความชุดเดิม แม้ anchor หรือ focus ขยับ) | `Left` | `Opened(id)`; `App::choose` เป็นที่เดียวที่รัน
-  `step`: `Left`/`Opened` → `Reader::leave`, `Opened` → mark read — ⌘-คลิกข้อความที่สองหรือ undo จึงไม่ mark read
+- **Effect** — `None` (ข้อความชุดเดิม แม้ anchor หรือ focus ขยับ) | `Left` | `Opened(id)`; `App::choose_quietly`
+  (`app/choosing`) เป็นที่เดียวที่รัน `step`: `Left` → `Reader::leave`, `Opened` → `Reader::open(Arrival::between(…))`;
+  `App::choose` ใช้มันแล้ว mark read เมลที่เปิด — undo ใช้ `choose_quietly` จึงไม่ mark read, ⌘-คลิกข้อความที่สองไม่เปิด
+  อะไร (`Left`) จึงไม่ mark read
 - **fallback** — `Selection::fallback(rows)`: แถวแรกที่ไม่ได้เลือกใต้แถวที่เลือกตัวล่างสุด ไม่มีก็แถวใกล้สุดด้านบน;
   `perform` หาไว้ก่อน apply แล้วส่ง `Changed { fallback }` — archive หลายข้อความแล้วแถวใต้มันเปิดต่อ
 - **list** — listbox `multiselectable` แถวเป็น option ที่ `checked`; `virtual_selected_row` ตาม `Selection::focus` (ข้อความที่เปิด
@@ -2205,6 +2216,8 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
   แต่แถวล่างขยับขึ้นทีเดียว
   - ผลที่มาใน frame เดียวกับการพิมพ์ลงพร้อมการพิมพ์: commit ของการพิมพ์เป็น `instant` และ `instant` ชนะ `Tx::animated` ใน
     frame เดียวกัน
+  - reader ก้าวไปเมลข้าง ๆ ใน list (ดู Conversation: `Arrival`) ด้วย entrance ของหน้า จึงขยับเฉพาะเมื่อคนก่อ (คลิก, ↑/↓,
+    คีย์เดี่ยว); เมลที่เปิดเพราะสิ่งที่มาเอง (เช่น server เอาเมลที่เปิดออก) ลงที่ของมันทันที
   - test ของ app สร้างหน้าต่างผ่าน `rune::App::headless_runtime` จาก `spec()` เดียวกับ `run()` จึงใช้กฎ "การเคลื่อนไหวต้องมี
     เหตุ" แบบหน้าต่างจริง (`Runtime::new` ไม่ใช้). `Runtime::settle_all` ไม่ได้ลงทันที แต่ให้ commit ถัดไปลงทุกอย่าง: test ที่จะ
     ดูการเคลื่อนไหวต้องให้ frame หนึ่งรับไปก่อนการเปลี่ยนถัดไป (`rest` ใน `app/motion/tests.rs`)
@@ -2247,6 +2260,11 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   ทุก style รับ `TextScale` — ขั้นคงที่ 80, 90, 100, 110, 125, 150, 175, 200 % (`bigger`/`smaller` เป็น `None` ที่ปลาย)
   ขยายเฉพาะขนาดตัวอักษรและความสูงบรรทัด (ปัดเป็น point เต็ม); ระยะระหว่าง block ยังอยู่บน grid และรูปคงขนาด
 - **ไอคอน** — `ore_ui::icons` เป็น SVG 16pt `currentColor`
+- **motion** — `ore_ui::motion`: สิ่งที่ทำซ้ำวันละหลายร้อยครั้งอยู่นิ่ง (การเลือก, scroll, พิมพ์) ยกเว้นเนื้อหาที่ก้าวไปหาตัวข้าง ๆ:
+  `step_in(Some(edge))` เข้ามาจาก `edge` หนึ่งก้าว (`STEP` = `space::XL` ไม่ใช่ทั้งกรอบ จึงอ่านเป็นหน้าที่เลื่อนต่อ ไม่ใช่หน้าอื่น
+  ทับ) พร้อมจางเข้า, `step_in(None)` แสดงที่ของมันทันที; `stepping(frame)` ให้สิ่งที่ออกหายทันทีและสิ่งที่เข้าขยับในกรอบ
+  (`clip_soft(0.0)`); Reduce Motion ให้ Rune เล่นแค่การจาง. ใช้กับ reader (เมลถัดไปใน list); test ใน `motion/tests.rs`
+  ยึด offset, การหายทันที และการจางอย่างเดียวภายใต้ Reduce Motion
 - **contrast** — `Theme` สร้างทุก `Scheme` ครั้งเดียวตอน launch: สอง appearance × สอง `Contrast` (`Standard`, `Increased`);
   shell เลือกด้วย `Contrast::of(cx)` (Increase Contrast ของ Mac, contrast theme ของ Windows, portal `contrast` ของ Linux) —
   scheme แบบ `Increased` ใช้ `Kit::increased_contrast` (คำและไอคอนที่จางเข้าใกล้หมึก, เส้นขอบเข้มขึ้น; หมึก หน้า และ signal

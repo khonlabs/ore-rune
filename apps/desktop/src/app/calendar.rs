@@ -128,6 +128,8 @@ impl App {
             return;
         }
         self.half = half;
+        // The half that shows is drawn anew: the message the reader shows doesn't come in again.
+        self.reader.rest();
         match half {
             Half::Calendar => {
                 // The clock moved on while the mail showed, and the calendars may have.

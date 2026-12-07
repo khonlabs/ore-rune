@@ -522,3 +522,19 @@ fn a_picture_shown_twice_is_two_pictures() {
         .collect();
     assert_eq!(keys, [format!("reader-picture-{}-0", open.0), format!("reader-picture-{}-1", open.0)]);
 }
+
+#[test]
+fn a_message_comes_in_from_the_side_the_list_holds_it_on_beside_the_one_shown_before() {
+    let rows = [MessageId(4), MessageId(7), MessageId(2)];
+    assert_eq!(Arrival::between(Some(MessageId(4)), MessageId(2), &rows), Arrival::FromBelow);
+    assert_eq!(Arrival::between(Some(MessageId(2)), MessageId(7), &rows), Arrival::FromAbove);
+}
+
+#[test]
+fn a_message_shows_in_place_with_nothing_beside_it_in_the_list() {
+    let rows = [MessageId(4), MessageId(7)];
+    assert_eq!(Arrival::between(None, MessageId(7), &rows), Arrival::InPlace, "nothing shown before");
+    assert_eq!(Arrival::between(Some(MessageId(9)), MessageId(7), &rows), Arrival::InPlace, "that one filed away");
+    assert_eq!(Arrival::between(Some(MessageId(4)), MessageId(9), &rows), Arrival::InPlace, "this one not listed");
+    assert_eq!(Arrival::between(Some(MessageId(7)), MessageId(7), &rows), Arrival::InPlace, "the same one");
+}

@@ -3,6 +3,7 @@ mod alerts;
 mod avatars;
 mod bodies;
 mod calendar;
+mod choosing;
 mod compose;
 mod disk;
 #[cfg(test)]
@@ -35,10 +36,8 @@ use std::sync::Arc;
 use ore_calendar::store::CalendarStore;
 use ore_core::document::{Destination, Href};
 use ore_core::search::BodyHits;
-use ore_core::selection::{self, Effect, Event};
-use ore_core::{
-    Action, MailIntent, MailStore, MessageId, Scope, Selection, Stamp, StoreError, Timestamp, Undo, fixture,
-};
+use ore_core::selection::Event;
+use ore_core::{MailIntent, MailStore, MessageId, Scope, Selection, Stamp, StoreError, Timestamp, Undo, fixture};
 use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
@@ -640,44 +639,6 @@ impl App {
         self.tell(format!("Couldn’t open the link: {}.", unopened(err)));
     }
 
-    /// Shows `scope`, ending any search: choosing a scope is going to it.
-    pub(crate) fn open_scope(&mut self, scope: Scope) {
-        message_list::end_search(self);
-        if self.scope != scope {
-            self.scope = scope;
-            self.forget_failed_older();
-            self.choose(Event::Clear);
-        }
-    }
-
-    /// Opens `message` in the reader, as a click on its row does.
-    pub(crate) fn open_message(&mut self, message: MessageId) {
-        self.choose(Event::Choose(message));
-    }
-
-    /// Moves what is chosen on by `event`, read against the rows the list shows. The reader
-    /// follows: it leaves what it showed, and a message it opens is read by being opened. That
-    /// reading is not a change of the person's to undo: ⌘Z still takes back what they last did.
-    pub(crate) fn choose(&mut self, event: Event) {
-        let rows = message_list::rows(self);
-        match selection::step(&mut self.selection, event, &rows) {
-            Effect::None => {}
-            Effect::Left => self.reader.leave(),
-            Effect::Opened(message) => {
-                self.reader.leave();
-                self.mark_read(message);
-            }
-        }
-    }
-
-    fn mark_read(&mut self, message: MessageId) {
-        if self.store.message(message).is_some_and(|m| !m.is_read())
-            && let Err(err) = self.store.apply(&MailIntent::one(Action::MarkRead(true), message), format::now())
-        {
-            self.report(err);
-        }
-    }
-
     /// Carries out `intent`, keeping what takes it back, and says what it did when that is not
     /// plain where it happened: "Archived", with Undo. What it takes out of the list is no longer
     /// chosen, and when nothing chosen is left, the row that slides into their place opens, as in
@@ -728,10 +689,7 @@ impl App {
         self.notices.withdraw(change, now);
         // What the change took away is back, chosen again where it was, and as it was: being
         // shown again doesn't read it.
-        let rows = message_list::rows(self);
-        if selection::step(&mut self.selection, Event::These(undo.messages().collect()), &rows) != Effect::None {
-            self.reader.leave();
-        }
+        self.choose_quietly(Event::These(undo.messages().collect()));
     }
 
     /// Closes notice `id`: its close button. `now` is the clock.

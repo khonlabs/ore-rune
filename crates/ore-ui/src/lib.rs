@@ -6,6 +6,7 @@
 pub mod format;
 pub mod icons;
 pub mod keys;
+pub mod motion;
 pub mod prose;
 pub mod settings;
 pub mod space;

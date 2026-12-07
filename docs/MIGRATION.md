@@ -495,3 +495,13 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - ทั้งหน้าต่างตามด้วย: scheme ของ contrast ที่เพิ่มดึงคำ/ไอคอนที่จางเข้าหาหมึกและเส้นขอบเข้มขึ้น (`Kit::increased_contrast`)
     แทนที่ SwiftUI ทำให้สีระบบเอง — สร้างครั้งเดียวตอน launch ไม่ใช่ทุก frame
   - ใช้ได้ทุกระบบที่ Rune อ่านค่านี้ (Increase Contrast ของ Mac, contrast theme ของ Windows, `contrast` ของ Linux)
+- [x] reader เลื่อนตามทิศใน list ("Moving to a message further down the list slides the reader up from below; one
+  further up slides down from above. The action bar stays put. Reduce Motion only fades") — เมลที่ต่ำกว่าเมลก่อนใน list
+  ขึ้นมาจากข้างล่างหนึ่งก้าว (32 pt) พร้อมจางเข้า, ที่สูงกว่าลงมาจากข้างบน, ปุ่มบน toolbar อยู่นิ่ง, Reduce Motion แค่จาง
+  เหมือนเดิม (`reader::Arrival`, `ore_ui::motion`); ต่างจากเดิม:
+  - เมลที่เปิดแทนเมลที่ถูกย้ายออก (archive แล้วเมลถัดไปเปิด) แสดงที่ของมันทันที เหมือนเดิมที่หาเมลก่อนใน list ไม่เจอ — และ
+    undo ที่เอาเมลนั้นกลับมาลงมาจากข้างบน เพราะมันอยู่เหนือเมลที่แสดง
+  - หน้าที่ถูกแทนหายทันที ไม่จางทับหน้าใหม่ (เดิม SwiftUI สลับเนื้อหาในที่เดิม) และกลับจากปฏิทินมาที่เมล หน้าไม่ขึ้นมาซ้ำ
+    (`Reader::rest`)
+  - ปฏิทินเดิมเลื่อนช่วงเวลาไปข้าง ๆ ด้วย modifier เดียวกัน (`slideIn(from: HorizontalEdge)`) ซึ่งไม่อยู่ใน release notes;
+    `ore_ui::motion` รองรับทิศซ้าย/ขวาไว้แล้ว แต่หน้าของปฏิทินยังไม่ได้ key ตามช่วง จึงยังไม่ทำ

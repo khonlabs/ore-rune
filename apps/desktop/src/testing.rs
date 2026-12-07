@@ -48,6 +48,12 @@ pub(crate) fn settle(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) {
 /// Presses the tab labelled `label`, a segment of a switch or of a panel's tabs, and lets what
 /// that asked for come in.
 pub(crate) fn press_tab(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, label: &str) {
+    tap_tab(rt, label);
+    settle(rt, woken);
+}
+
+/// Presses the tab labelled `label` and draws the first frame of what that changed.
+pub(crate) fn tap_tab(rt: &mut Runtime<App>, label: &str) {
     // What moves in, as a half of the window does, rests before the press.
     rt.settle_all();
     rt.frame(1.0 / 60.0);
@@ -57,7 +63,7 @@ pub(crate) fn press_tab(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, label
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
-    settle(rt, woken);
+    rt.frame(1.0 / 60.0);
 }
 
 /// Clicks `key` and lets what that asked for come in.

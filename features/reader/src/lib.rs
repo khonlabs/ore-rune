@@ -13,6 +13,11 @@
 //! where the host has one ([`ReaderHost::logo`], for the faces shown: [`faces`]), else their
 //! initials.
 //!
+//! Each message the reader opens comes in from the side the list holds it on, beside the one it
+//! showed before ([`Arrival`]): a step up from below for one further down, down from above for one
+//! further up, so stepping through mail reads as scrolling one long page of it. The toolbar's
+//! actions stay put. Under Reduce Motion it only fades in.
+//!
 //! A body shows as its [`Document`], which the app reads from it off the UI thread, its text as
 //! large as the person reads it ([`ReaderHost::text_scale`]). Pictures on the web wait for the
 //! person to load them, a message at a time, unless they chose in Settings to load them (never in
@@ -44,8 +49,8 @@ use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
 use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
 use ore_ui::keys::{Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
-use ore_ui::{Scheme, space, widgets};
-use rune::{El, Image, PointerPress, Tx, row};
+use ore_ui::{Scheme, motion, space, widgets};
+use rune::{Edge, El, Image, PointerPress, Tx, col, row};
 
 use files::{FileCheck, FileMenu};
 use menu::MessagesMenu;
@@ -162,6 +167,44 @@ pub struct Reader {
     remote_images: HashSet<MessageId>,
     /// What the reader is asking of the person, over the window.
     asking: Option<Asking>,
+    /// Where the message it shows came in from.
+    arrival: Arrival,
+}
+
+/// Where a message the reader opens comes in from: the side of the one it showed before that the
+/// list holds it on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Arrival {
+    /// Where it rests, at once: the reader showed no message before, or the list doesn't hold both,
+    /// as when the one before was filed away.
+    #[default]
+    InPlace,
+    /// Up from below: it is further down the list than the one before.
+    FromBelow,
+    /// Down from above: it is further up the list.
+    FromAbove,
+}
+
+impl Arrival {
+    /// Where `next` comes in from after `shown`, the message the reader showed, as `rows`, the
+    /// list's, hold them.
+    pub fn between(shown: Option<MessageId>, next: MessageId, rows: &[MessageId]) -> Self {
+        let at = |message| rows.iter().position(|&row| row == message);
+        match (shown.and_then(at), at(next)) {
+            (Some(before), Some(after)) if after > before => Self::FromBelow,
+            (Some(before), Some(after)) if after < before => Self::FromAbove,
+            _ => Self::InPlace,
+        }
+    }
+
+    /// The edge it comes in from, none in place.
+    fn edge(self) -> Option<Edge> {
+        match self {
+            Self::InPlace => None,
+            Self::FromBelow => Some(Edge::Bottom),
+            Self::FromAbove => Some(Edge::Top),
+        }
+    }
 }
 
 /// What the reader asks of the person, one thing at a time.
@@ -218,12 +261,24 @@ impl Reader {
         self.asking = None;
     }
 
-    /// Leaves what it showed, for another message, for several or for none. What it asked about
-    /// what it showed ends, and the next conversation shows as it starts: what the person opened
-    /// up or closed in this one is forgotten. Pictures they chose to load stay loaded.
+    /// Leaves what it showed, for several messages, for none, or for one that shows in place. What
+    /// it asked about what it showed ends, and the next conversation shows as it starts: what the
+    /// person opened up or closed in this one is forgotten. Pictures they chose to load stay loaded.
     pub fn leave(&mut self) {
+        self.open(Arrival::InPlace);
+    }
+
+    /// Leaves what it showed for another message, which comes in as `arrival` says.
+    pub fn open(&mut self, arrival: Arrival) {
         self.asking = None;
         self.opened.clear();
+        self.arrival = arrival;
+    }
+
+    /// Lets the message it shows rest where it came to: shown anew, as when the window turns back
+    /// to the mail, it shows in place rather than coming in again.
+    pub fn rest(&mut self) {
+        self.arrival = Arrival::InPlace;
     }
 
     fn load_remote_images(&mut self, message: MessageId) {
@@ -291,19 +346,25 @@ pub fn faces<H: ReaderHost>(host: &H) -> Vec<&str> {
     messages.into_iter().map(|message| message.from.email.as_str()).collect()
 }
 
+/// What the reader shows: the open message's conversation, coming in as it arrived
+/// ([`Arrival`]), how many messages are chosen, or that none is. What it showed before goes at
+/// once.
 pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    match host.selection() {
+    let shown = match host.selection() {
         Selection::None => {
             widgets::empty_state(k, "No message selected", "Choose a message from the list to read it here.")
         }
         Selection::One(open) => match host.store().message(*open) {
-            Some(message) => conversation::view(host, message, scheme),
+            Some(message) => {
+                conversation::view(host, message, scheme).transition(motion::step_in(host.reader().arrival.edge()))
+            }
             // Gone from the store while it was open: deleted from another device, say.
             None => widgets::empty_state(k, "Message unavailable", "It has been deleted."),
         },
         Selection::Several(_) => several::view(host, scheme),
-    }
+    };
+    motion::stepping(col().key("reader").w_full().h_full()).child(shown)
 }
 
 /// Does what `press` does in the reader, while nothing takes typing: `;` opens up every message
