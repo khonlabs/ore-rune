@@ -20,7 +20,7 @@ use ore_core::people::{Met, People};
 use crate::calendar::{Calendar, CalendarId, Palette, Settings};
 use crate::event::{Event, EventId, Series, Status};
 use crate::occurrence::{self, Occurrence};
-use crate::request::{Request, RequestId};
+use crate::request::{Request, RequestId, Work};
 use crate::search::Index;
 use crate::time::Window;
 
@@ -172,14 +172,19 @@ impl CalendarStore {
     /// The row shown under `id`: a single event, a series, or an instance with a row of its own;
     /// none for an instance deleted on its own.
     pub fn event(&self, id: &EventId) -> Option<&Arc<Event>> {
-        self.rows.get(id).filter(|row| row.status != Status::Cancelled)
+        self.row(id).filter(|row| row.status != Status::Cancelled)
+    }
+
+    /// The row shown under `id`, cancelled or not, while its calendar shows in the list.
+    fn row(&self, id: &EventId) -> Option<&Arc<Event>> {
+        self.rows.get(id).filter(|row| self.calendars.contains_key(&row.calendar))
     }
 
     /// The occurrence `id` names: a single event, or an instance of a series, whether it has a row
     /// of its own or its series makes it; none for an instance deleted on its own, or one its
     /// series doesn't make, as one cut short before it.
     pub fn occurrence(&self, id: &EventId) -> Option<Occurrence> {
-        if let Some(row) = self.rows.get(id) {
+        if let Some(row) = self.row(id) {
             let shown = row.status != Status::Cancelled;
             return shown.then(|| Occurrence::new(row.clone(), row.time.clone(), id.instance));
         }
@@ -227,7 +232,8 @@ impl CalendarStore {
     /// Meets everyone the person's events are with, on any calendar: each event's organizer and
     /// guests, never the person themselves nor a room. An event cancelled is with no one.
     pub fn meet_guests(&self, people: &mut People) {
-        for event in self.rows.rows().filter(|row| row.status != Status::Cancelled) {
+        let listed = |row: &&Arc<Event>| self.calendars.contains_key(&row.calendar);
+        for event in self.rows.rows().filter(listed).filter(|row| row.status != Status::Cancelled) {
             if let Some(organizer) = event.organizer.as_ref().filter(|organizer| !organizer.is_self)
                 && let Some(email) = &organizer.email
             {
@@ -242,7 +248,7 @@ impl CalendarStore {
     /// Every copy shown of the event with this UID, on any calendar: how an invitation in mail
     /// finds the event it is about.
     pub fn copies(&self, uid: &str) -> Vec<Arc<Event>> {
-        self.uids.get(uid).into_iter().flatten().filter_map(|id| self.rows.get(id).cloned()).collect()
+        self.uids.get(uid).into_iter().flatten().filter_map(|id| self.row(id).cloned()).collect()
     }
 
     /// The zone a series counts its instances in: its own, else its calendar's, else UTC.
@@ -304,9 +310,10 @@ impl CalendarStore {
     }
 
     /// Shows calendar `id` again: its service's copy with every change on its way to it made over
-    /// it; none when its service no longer lists it.
+    /// it; none when its service no longer lists it, or it is on its way off the list.
     fn rebuild_calendar(&mut self, id: CalendarId) {
-        match self.listed.get(&id) {
+        let leaving = self.requests.values().any(|request| request.work == Work::Unsubscribe { calendar: id });
+        match self.listed.get(&id).filter(|_| !leaving) {
             Some(listed) => {
                 let mut calendar = listed.calendar.clone();
                 for request in self.requests.values() {

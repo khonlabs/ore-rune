@@ -15,6 +15,16 @@ fn the_choices_are_googles_usual_ones_with_those_set_elsewhere() {
 }
 
 #[test]
+fn a_notification_added_comes_when_none_does_yet() {
+    assert_eq!(added_minutes(false, &[]), 10);
+    assert_eq!(added_minutes(false, &[10, 15]), 30, "the next usual choice after ten minutes");
+    let after: Vec<u32> = USUAL.iter().copied().filter(|&minutes| minutes >= 10).collect();
+    assert_eq!(added_minutes(false, &after), 5, "then the nearest before");
+    assert_eq!(added_minutes(false, &USUAL), 10, "all taken, ten minutes still");
+    assert_eq!(added_minutes(true, &[900]), 2_340, "an all-day event's: two days before at nine");
+}
+
+#[test]
 fn turning_off_the_calendars_reminders_starts_from_its_alerts() {
     let store = store();
     let mut draft = Draft::new_at(&store, tuesday_ten(), &mut random()).unwrap();
@@ -49,7 +59,8 @@ fn reminders_are_added_up_to_five_changed_in_place_and_taken_off() {
         draft.add_reminder();
     }
     assert_eq!(draft.reminders().len(), Reminders::MOST);
-    assert_eq!(draft.reminders()[1], Reminder::popup(10));
+    let added: Vec<Reminder> = [10, 15, 30, 60].map(Reminder::popup).into();
+    assert_eq!(draft.reminders()[1..], added, "each at a time no other alert comes at, the email’s hour among them");
 
     draft.set_reminder_minutes(0, 120);
     assert_eq!(draft.reminders()[0], Reminder { method: ReminderMethod::Email, minutes: 120 }, "by email still");

@@ -26,7 +26,7 @@ mod when;
 
 pub use guests::{GuestError, choosing_guest, read_guests, typing_guest};
 pub use kinds::{KindChoice, work_place_title};
-pub use reminders::reminder_choices;
+pub use reminders::{added_minutes, reminder_choices};
 pub use when::{Repeating, new_event_start};
 
 /// An event being edited.

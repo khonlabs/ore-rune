@@ -127,6 +127,8 @@ pub struct CalendarHalf {
     all_lanes: bool,
     /// The context menu open on a calendar in the sidebar.
     calendar_menu: Option<sidebar::CalendarMenu>,
+    /// The sheet of a calendar's settings.
+    calendar_settings: sidebar::calendar_settings::CalendarSettings,
     /// The context menu open on an event.
     event_menu: Option<event_menu::EventMenu>,
     /// What Settings › Calendar has open over it.
@@ -164,6 +166,7 @@ impl CalendarHalf {
             seen: Rc::default(),
             all_lanes: false,
             calendar_menu: None,
+            calendar_settings: sidebar::calendar_settings::CalendarSettings::default(),
             event_menu: None,
             settings: settings::SettingsMenus::default(),
             search: search::Search::default(),
@@ -239,11 +242,12 @@ impl CalendarHalf {
     }
 
     /// Whether the calendar asks something over the window: a calendar's or an event's context
-    /// menu, Go to Date…'s month, whether to open a link from an event's details, what a change
+    /// menu, a calendar's settings, Go to Date…'s month, whether to open a link from an event's details, what a change
     /// to an event reaches, or whether to let go of the changes made in the editor. Nothing behind
     /// it moves by key or from the menu bar.
     pub fn is_asking(&self) -> bool {
         self.calendar_menu.is_some()
+            || self.calendar_settings.is_open()
             || self.event_menu.is_some()
             || self.go_to.is_open()
             || self.link_check.is_some()
@@ -266,6 +270,7 @@ impl CalendarHalf {
     /// event picked stays picked, and the editor stays open, its changes kept.
     pub fn dismiss(&mut self) {
         self.calendar_menu = None;
+        self.calendar_settings.close();
         self.event_menu = None;
         self.go_to.close();
         self.browsing.close_details();
@@ -309,7 +314,7 @@ fn to_the_minute(at: Timestamp) -> Timestamp {
 }
 
 /// What the calendar lays over the window: the context menu open on a calendar in its sidebar or on
-/// an event, the question whether to open a link from an event's details, and what it asks before
+/// an event, a calendar's settings, the question whether to open a link from an event's details, and what it asks before
 /// it changes an event.
 pub fn overlays<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     sidebar::overlay(host, scheme, layer);
@@ -384,6 +389,17 @@ fn hold<H: CalendarHost>(host: &mut H, grip: dragging::Grip, travel: dragging::T
 /// change.
 pub fn custom_repeat<H: CalendarHost>(host: &mut H) -> bool {
     editor::custom_repeat::open(host)
+}
+
+/// Opens the settings of calendar `id` in their sheet, as its row's Calendar Settings… does.
+pub fn calendar_settings<H: CalendarHost>(host: &mut H, id: CalendarId) {
+    sidebar::calendar_settings::open(host, id);
+}
+
+/// Asks whether to take the calendar whose settings are open off its account's list, as their
+/// Remove Calendar… does.
+pub fn ask_to_remove_calendar<H: CalendarHost>(host: &mut H) {
+    sidebar::calendar_settings::ask_to_remove(host);
 }
 
 /// The calendar's page, as the view the person chose draws it, with the details of the event whose

@@ -308,6 +308,10 @@ pub(crate) const SCENES: &[Scene] = &[
         s.calendar.half.browsing_mut().pick(Some(one_on_one.id()));
         ore_feature_calendar::ask_to_delete(s);
     }),
+    // The settings of the holidays the demo account follows, over the week: its name, its colour
+    // among its service's, its notifications and taking it off the list; then that asked first.
+    ("calendar-settings", |s: &mut App| scene_calendar_settings(s, false)),
+    ("calendar-settings-remove", |s: &mut App| scene_calendar_settings(s, true)),
     // The events a search finds in place of the page, and a search that finds none.
     ("calendar-search", |s: &mut App| {
         scene_calendar(s, CalendarView::Week);
@@ -603,6 +607,21 @@ fn scene_details_in(s: &mut App, view: CalendarView, event: &str) {
     let browsing = s.calendar.half.browsing_mut();
     browsing.go_to(day);
     browsing.open(id);
+}
+
+/// The week, the settings of the holidays the demo account follows open over it; with `removing`,
+/// whether to take them off its list asked.
+fn scene_calendar_settings(s: &mut App, removing: bool) {
+    scene_calendar(s, CalendarView::Week);
+    let Some(holidays) =
+        s.calendars.calendars().into_iter().find(|calendar| calendar.summary == "Holidays in Thailand")
+    else {
+        return;
+    };
+    ore_feature_calendar::calendar_settings(s, holidays.id);
+    if removing {
+        ore_feature_calendar::ask_to_remove_calendar(s);
+    }
 }
 
 /// The calendar half in `view` on today, the demo account added and its calendars read from its

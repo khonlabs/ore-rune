@@ -359,6 +359,11 @@ impl Service {
                 *listed = change.applied_to(listed);
                 return Ok(Answer { calendar: Some(Box::new(listed.clone())), ..Answer::default() });
             }
+            // Off the list, its events kept for whoever else follows it.
+            Work::Unsubscribe { .. } => {
+                self.calendars.retain(|listed| listed.remote != calendar);
+                return Ok(Answer::default());
+            }
         };
         if !still_here {
             return Err(CallError::Gone);

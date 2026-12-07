@@ -63,6 +63,14 @@ impl CalendarStore {
                 }
                 (None, vec![(Work::ChangeCalendar { calendar, change }, false, None)])
             }
+            CalendarIntent::RemoveCalendar { calendar } => {
+                let shown = self.calendars.get(&calendar).ok_or(IntentError::NotFound)?;
+                if !shown.is_removable() {
+                    return Err(IntentError::OwnCalendar);
+                }
+                // Taken back only while its service hasn't heard of it.
+                (Some(Notice::CalendarRemoved), vec![(Work::Unsubscribe { calendar }, false, None)])
+            }
         };
         let calendar = planned.first().map(|(work, ..)| work.calendar());
         let account = calendar.and_then(|calendar| self.calendars.get(&calendar)).ok_or(IntentError::NotFound)?.account;

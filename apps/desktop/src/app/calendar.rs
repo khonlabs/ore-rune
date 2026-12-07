@@ -98,6 +98,7 @@ fn said(calendars: &CalendarStore, notice: CalendarNotice) -> String {
             Some(calendar) => return format!("Event moved to {}", calendar.title()),
             None => "Event moved",
         },
+        CalendarNotice::CalendarRemoved => "Calendar removed",
     };
     what.to_owned()
 }

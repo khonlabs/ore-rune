@@ -270,12 +270,6 @@ pub enum CalendarListChange {
 }
 
 impl CalendarListChange {
-    /// Renaming it `name`, or going back to its own name when `name` is blank.
-    pub fn rename(name: &str) -> Self {
-        let name = name.trim();
-        Self::Name((!name.is_empty()).then(|| name.to_owned()))
-    }
-
     /// Whether this, made after `earlier`, leaves nothing of it: a later change of the same
     /// setting replaces an earlier one not sent yet.
     pub fn replaces(&self, earlier: &Self) -> bool {

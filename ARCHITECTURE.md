@@ -97,7 +97,8 @@ ore-rune/
 │   │                       วันของหน้า, ก้าว, ช่วงที่อ่าน = หน้า ±1, ชื่อหัว), `Browsing` (view, วันที่ไป, event ที่เลือก, วันที่
 │   │                       list ข้าง ๆ), ช่องค้นใน toolbar + ผลแทนหน้า (`Search`), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
 │   │                       วันหยุดสุดสัปดาห์, เลขสัปดาห์, ชั่วโมงทำงาน, zone ที่สอง, คำเชิญที่ปฏิเสธ, ความสูงของชั่วโมง),
-│   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน), รายละเอียดของ event
+│   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน, sheet Calendar Settings),
+│   │                       รายละเอียดของ event
 │   │                       (`details`), สิ่งที่ทำกับ event ได้ (`actions`), คำถามก่อนเปลี่ยน (`asking`), เมนูของ event
 │   │                       (`event_menu`), ตารางคีย์ (`keys`) และ Go to Date… (`go_to`) — ดูหัวข้อปฏิทินในหน้าต่าง
 │   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Gmail / Other Mail Server), Password
@@ -106,7 +107,8 @@ ore-rune/
 │   └── settings/           ore-feature-settings: `Choices` (theme, remote content, logo, undo send, คีย์เดี่ยว) + panel (state
 │                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account) และ Shortcuts
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
-│   ├── ore-calendar/       ปฏิทินแบบ domain ล้วน (ไม่มี UI/IO): Calendar, Event (+ `EventId` ของแถวและ occurrence),
+│   ├── ore-calendar/       ปฏิทินแบบ domain ล้วน (ไม่มี UI/IO): Calendar (+ `CalendarEdit`: ค่าที่ sheet Calendar
+│   │                       Settings แก้และการเปลี่ยนที่มันได้), Event (+ `EventId` ของแถวและ occurrence),
 │   │                       EventTime/InstanceStart (เวลา + zone IANA), Rule + Recurrence (RRULE/RDATE/EXDATE/EXRULE),
 │   │                       occurrence, search (ค้น event ด้วยคำค้นเดียวกับเมล: กำลังมา + ที่ผ่านไป), notes (notes ของ
 │   │                       event เป็น `Text`: HTML เล็ก ๆ ของ Google Calendar หรือข้อความล้วน → บรรทัด style ลิงก์ ผ่านครั้งเดียว),
@@ -1579,7 +1581,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     ที่ซ่อนและไม่เคยอ่านไม่ถูกอ่าน จนกว่าผู้ใช้จะเลือกแสดงมัน
   - `journal` + `take_changes` ให้ disk thread เขียนเฉพาะสิ่งที่คำนวณใหม่ไม่ได้ (account, ปฏิทินที่ list + ระยะที่อ่าน, สำเนา
     ของ service, คำขอ); `load` คืน store และคำขอที่ถามค้างตอนปิดกลับเป็น due
-- **คำขอ** (`request`) — `Work` ต่อ service (create, update, delete, respond, move, split, restore, เปลี่ยนรายชื่อปฏิทิน)
+- **คำขอ** (`request`) — `Work` ต่อ service (create, update, delete, respond, move, split, restore, เปลี่ยนรายชื่อปฏิทิน,
+  เอาปฏิทินออกจากรายชื่อ — `Unsubscribe`)
   พร้อม `Stage` (state machine `Due → Asked → Due/Failed`): รอ `HOLD` 5 วินาทีก่อนถาม (Undo ทันได้), ติดต่อไม่ได้ = ถามใหม่
   นานขึ้นทุกครั้ง (15 วินาทีคูณสองถึง 1 ชั่วโมง, ไม่มีที่สิ้นสุด), trouble นับ (ครั้งที่ 8 = ปฏิเสธ), `reached` (อาจทำไปแล้ว
   → ค้นก่อนส่งซ้ำ) ไม่หายเมื่อ Try Again. คำขอที่แตะ `Key` เดียวกันไปทีละอัน (`claim` ให้เฉพาะหัวคิว; คำขอที่ล้มเหลวกั้นคิว
@@ -1587,7 +1590,10 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   `answer`: ทำแล้ว = สำเนารับงานนั้น แล้วสำเนาที่ service ตอบกลับทับ; ไม่พบ = ลบเสร็จแล้ว (สำหรับ delete) หรือ "ถูกลบที่อื่น"
   (event หายพร้อมคำขอ); ปฏิเสธ = create/update/split เก็บไว้ (`Setback::NotSaved`, ยังแสดง) ส่วนอื่นทิ้ง (`Setback::Refused`);
   create ของ kind ที่ account ทำไม่ได้ จำ kind นั้นไว้ไม่เสนออีก (`Setback::UnsupportedKind`). คำตอบใหม่ของคำเชิญเดียวกัน
-  และการเปลี่ยนค่าเดียวกันของปฏิทิน แทนอันก่อนที่ยังไม่ถูกถาม
+  และการเปลี่ยนค่าเดียวกันของปฏิทิน แทนอันก่อนที่ยังไม่ถูกถาม. `Unsubscribe` ทำทับแบบเดียวกัน: ระหว่างที่มันรอ ปฏิทินไม่อยู่ใน
+  `calendars` และ event ของมันไม่ถูกอ่านออก (`event`, `occurrence`, `copies` และหน้าที่วาดกรองด้วยปฏิทินที่ list อยู่ —
+  ไม่ต้องคำนวณ family ใหม่); ทำแล้วหรือไม่พบ = `remove_calendar` ทิ้งปฏิทินพร้อม event และคำขออื่นที่ไปถึงมัน; ปฏิเสธ =
+  ปฏิทินกลับมา (`Setback::Refused`)
 - **Intent** (`CalendarIntent` → `CalendarStore::apply`) — การแก้ในภาษาของผู้ใช้ กับ `Scope` ของ series: *This event*
   (instance ได้แถวของตัวเองทันที; การเปลี่ยนการซ้ำทำกับ instance ไม่ได้), *All events* (เวลาเลื่อนตามที่ occurrence เลื่อน
   บนนาฬิกาของ series และ series รายสัปดาห์วันเดียวย้ายวันตาม), *This and following* (split: series เดิมจบก่อน instance นั้น
@@ -1597,7 +1603,10 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   reversal); `undo` ทิ้งคำขอที่ยังไม่ถูกถามทั้งชุด หรือถ้าส่งไปแล้วและทุก step มี reversal ก็ส่ง reversal (ไม่รอ hold) จาก step
   หลังสุด: create → delete, update → `reverting`, move → ย้ายกลับ, delete → restore (เฉพาะ event เดี่ยวของตัวเอง); การแก้ที่
   แจ้งแขกทางเมลแล้วไม่มี reversal (`UndoError::AlreadySaved` "That change has already been saved."); ปฏิทินที่ไปพร้อม account
-  ที่ถูกเอาออกไม่ได้รับ reversal (`UndoError::NotFound`) — ไม่มีคำขอค้างถึงปฏิทินที่ไม่อยู่แล้ว
+  ที่ถูกเอาออกไม่ได้รับ reversal (`UndoError::NotFound`) — ไม่มีคำขอค้างถึงปฏิทินที่ไม่อยู่แล้ว. `RemoveCalendar` เอาปฏิทินของ
+  คนอื่น (shared, public — `Calendar::is_removable`: ไม่ใช่ primary และ access ไม่ใช่ Owner) ออกจากรายชื่อของ account
+  (`Notice::CalendarRemoved`; ของ account เองได้ `IntentError::OwnCalendar` "An account’s own calendars stay in its list.");
+  Undo ได้ระหว่าง hold เท่านั้น — หลังจากนั้น service เอาออกไปแล้ว (`UndoError::AlreadySaved`)
 - **การซ้ำแบบของผู้ใช้** (`repeat::CustomRepeat`) — สิ่งที่ sheet Custom… สร้าง: ทุก `every` วัน/สัปดาห์/เดือน/ปี (1–99),
   วันในสัปดาห์ของรายสัปดาห์ (อย่างน้อยหนึ่งวัน: วันสุดท้าย toggle ออกไม่ได้), รายเดือนตามวันที่หรือวันในสัปดาห์ลำดับที่ของวัน
   แรก (`MonthlyOn`), และหยุดเมื่อไร (`Stop::{Never, OnDate, AfterTimes}`; วันสุดท้ายและจำนวนครั้ง 1–999 จำไว้ระหว่างสลับ).
@@ -1797,6 +1806,17 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ขณะครึ่งปฏิทินแสดง). `command_for(press, tx)`, `run(host, command, tx)`,
   `offers(host)` (ชื่อตามที่จะทำ: `stepping(kind, ±1)` = "Next Week", "Previous Four Weeks" ซึ่งลูกศรใน header ใช้เป็น
   tooltip ด้วย; เปิดเฉพาะเมื่อจะทำอะไร; คำตอบที่ตอบอยู่ติ๊ก), `shortcuts()` (กลุ่ม "Calendar")
+- **Calendar Settings…** (`sidebar::calendar_settings`) — เมนูของแถวปฏิทินใน sidebar (หลังเส้นคั่น ก่อน Hide from List)
+  เปิด sheet (rune-kit `Dialog`, key `calendar-settings`, ชื่อ = ชื่อของปฏิทินเอง, คำอธิบายของมันใต้ชื่อ) ที่แก้ค่าในรายชื่อ
+  ของ account — ค่าเดียวกันบนเว็บและทุกเครื่อง: Name (ว่าง = ชื่อของมันเอง; Return บันทึก), Color (สีของปฏิทินจาก palette
+  ของ service ตามลำดับเลข ขึ้นบรรทัดใหม่เมื่อเต็ม; สีของมันเองที่ palette ไม่มีนำหน้าพร้อมวงจนกว่าจะเลือกสีอื่น; palette ว่าง
+  = ไม่มีแถวนี้), Notifications (สำหรับ event ที่ใช้ notification ของปฏิทิน: เมนู `Select` ต่อหนึ่งอัน + ปุ่ม × และ Add
+  Notification จนครบ 5 — อันใหม่ได้เวลาที่ยังไม่มีอันไหนใช้ `added_minutes`, email ที่ตั้งบนเว็บอยู่ครบ; ไม่มีเมื่อเห็นแค่เวลาว่าง),
+  แล้ว Remove Calendar… (เฉพาะปฏิทินของคนอื่น), Cancel, Save. กฎทั้งหมดอยู่ใน `CalendarEdit` (domain, test ได้โดยไม่มี UI):
+  Save ส่ง `ChangeCalendar` หนึ่งอันต่อค่าที่เปลี่ยนจริง; Cancel, Escape และ × ไม่เปลี่ยนอะไร. สถานะของ sheet เป็น enum เดียว
+  (`Stage`: Editing / Choosing(เมนูที่เปิด) / ConfirmingRemoval); Remove Calendar… ถามก่อน ("Remove “…”?", Cancel เป็น
+  default) แล้วส่ง `RemoveCalendar`; ปฏิทินที่หายระหว่างเปิด sheet พา sheet ไปด้วย; ออกจากครึ่งปฏิทินปิด sheet.
+  scene `calendar-settings`, `calendar-settings-remove`
 - **Go to Date…** (`go_to`) — กดชื่อหน้าใน toolbar (key `calendar-heading`, role button) g, ⇧⌘T หรือเมนู Calendar เปิดเดือนของ
   rune-kit `DatePicker` ใน `Popover` ใต้ชื่อ เปิดที่วันที่หน้าสร้างรอบ ซึ่งรับคีย์บอร์ด (`focus_when_shown`) ลูกศรจึงเดินจากวันนั้น
   และ Return เลือก; เลือกวัน → ปิดแล้ว `move_page(go_to(day))` ใน view เดิม; Escape หรือกดนอก popover ปิด. `GoToDate` ถือ
@@ -1991,7 +2011,8 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 
 - **สองชนิด** — `Changed { what, change }` ("Archived", "Moved to Japan 2027" จาก `what_changed` เฉพาะ action ที่ย้ายเมล
   — read/flag เห็นอยู่แล้วที่แถว; ปฏิทิน: "Event added", "Event moved", "Event changed", "Events changed", "Event deleted",
-  "Events deleted", "Event moved to Team" จาก `Notice` ของ `ore_calendar::Change` — คำตอบคำเชิญเห็นอยู่แล้วที่ event) ปิดเองหลัง
+  "Events deleted", "Event moved to Team", "Calendar removed" จาก `Notice` ของ `ore_calendar::Change` — คำตอบคำเชิญ
+  และค่าของ Calendar Settings เห็นอยู่แล้วที่ event และในรายชื่อ) ปิดเองหลัง
   8 วินาที; `Problem(why)` อยู่จนปิด (role `alert`); ชนิดละอันเดียว อันใหม่แทนที่
 - **เวลา** — rune-kit `ToastStack` (key = ชนิด): หยุดเดินขณะ pointer อยู่บน notice หรือหน้าต่างถูกซ่อน
   (`tx.window_visible()`), เดินต่อจากที่เหลือ; `App::poll` ปลุกหน้าต่างด้วย `tx.wake_at_key` ตอน `next_due` (ไม่มีก็ยกเลิก)

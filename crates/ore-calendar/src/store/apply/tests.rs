@@ -362,3 +362,38 @@ fn events_of_a_calendar_the_person_only_reads_arent_changed() {
     let create = CalendarIntent::Create { event: Box::new(meeting(HOLIDAYS, "mine")), notify: false };
     assert_eq!(apply(&mut store, create), Err(IntentError::ReadOnly));
 }
+
+#[test]
+fn someone_elses_calendar_goes_at_once_and_comes_back_with_undo_until_its_service_has_it() {
+    let mut store = store();
+    let offsite = id(TEAM, "offsite");
+    let remove = CalendarIntent::RemoveCalendar { calendar: TEAM };
+    let change = apply(&mut store, remove.clone()).unwrap();
+    assert_eq!(change.notice, Some(Notice::CalendarRemoved));
+    assert!(store.calendar(TEAM).is_none() && store.event(&offsite).is_none());
+    assert_eq!(waiting(&store), [Work::Unsubscribe { calendar: TEAM }]);
+    assert_eq!(apply(&mut store, remove.clone()), Err(IntentError::NotFound), "already on its way");
+    store.undo(&change, now()).unwrap();
+    assert!(store.calendar(TEAM).is_some() && store.event(&offsite).is_some());
+    assert!(waiting(&store).is_empty());
+
+    let change = apply(&mut store, remove).unwrap();
+    send_all(&mut store);
+    assert!(store.listing(TEAM).is_none(), "gone with its events");
+    assert_eq!(store.undo(&change, now() + HOLD), Err(UndoError::AlreadySaved));
+}
+
+#[test]
+fn an_accounts_own_calendars_stay_in_its_list() {
+    let mut store = store();
+    let own = CalendarIntent::RemoveCalendar { calendar: WORK };
+    assert_eq!(apply(&mut store, own), Err(IntentError::OwnCalendar));
+    let primary = Calendar { primary: true, ..calendar("me@example.com", AccessRole::Writer) };
+    let mut list = store.calendars().into_iter().cloned().collect::<Vec<_>>();
+    list.push(primary);
+    store.apply_calendar_list(ACCOUNT, CalendarList { calendars: list, complete: true, ..CalendarList::default() });
+    let primary = store.calendar_named(ACCOUNT, "me@example.com").unwrap().id;
+    assert_eq!(apply(&mut store, CalendarIntent::RemoveCalendar { calendar: primary }), Err(IntentError::OwnCalendar));
+    let gone = CalendarIntent::RemoveCalendar { calendar: CalendarId(9) };
+    assert_eq!(apply(&mut store, gone), Err(IntentError::NotFound));
+}

@@ -1,5 +1,6 @@
 //! Changes the person asks for, in their terms: an event added, edited, deleted or moved to another
-//! calendar, an invitation answered, a calendar shown otherwise. The store turns each into
+//! calendar, an invitation answered, a calendar shown otherwise or taken off its account's list.
+//! The store turns each into
 //! requests to the calendars' services ([`CalendarStore::apply`](crate::CalendarStore::apply)); an
 //! edit to a repeating event reaches the instances the person chose: this one, this one and those
 //! after it, or all of them.
@@ -67,6 +68,10 @@ pub enum CalendarIntent {
         calendar: CalendarId,
         change: CalendarListChange,
     },
+    /// Take someone else's calendar off its account's list ([`Calendar::is_removable`]).
+    RemoveCalendar {
+        calendar: CalendarId,
+    },
 }
 
 /// What a change did, as the person is told of it.
@@ -82,6 +87,8 @@ pub enum Notice {
     /// This event and those after it deleted.
     EventsDeleted,
     MovedTo(CalendarId),
+    /// A calendar taken off its account's list.
+    CalendarRemoved,
 }
 
 /// What an intent did: what the person is told, and the requests it queued, to take back with
@@ -128,6 +135,8 @@ pub enum IntentError {
     NotInvited,
     /// It would change nothing.
     Unchanged,
+    /// The calendar is one of the account's own, which stay in its list.
+    OwnCalendar,
 }
 
 impl fmt::Display for IntentError {
@@ -140,6 +149,7 @@ impl fmt::Display for IntentError {
             Self::RepeatsWholeSeries => "Whether an event repeats is changed for its whole series.",
             Self::NotInvited => "That calendar isn’t invited to the event.",
             Self::Unchanged => "That would change nothing.",
+            Self::OwnCalendar => "An account’s own calendars stay in its list.",
         })
     }
 }

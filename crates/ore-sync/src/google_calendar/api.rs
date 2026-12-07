@@ -196,6 +196,12 @@ impl Api {
         self.reply(json(Request::new(Method::Patch, url), body))
     }
 
+    /// Takes `calendar` off the account's list.
+    pub fn unsubscribe(&self, calendar: &str) -> Result<Reply<()>, ServerError> {
+        let url = format!("{HOST}/users/me/calendarList/{}", segment(calendar));
+        self.status(&self.google.send(Request::new(Method::Delete, url))?)
+    }
+
     /// What Google Calendar answered `request`, read as `T`.
     fn reply<T: DeserializeOwned>(&self, request: Request) -> Result<Reply<T>, ServerError> {
         let response = self.google.send(request)?;

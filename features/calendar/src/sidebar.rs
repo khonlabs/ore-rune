@@ -4,6 +4,7 @@
 //! and hiding go to the calendars' services as any change does ([`CalendarHost::change_calendars`]),
 //! the same on the web and every device.
 
+pub mod calendar_settings;
 mod mini_month;
 mod status;
 
@@ -85,7 +86,8 @@ fn account_section<H: CalendarHost>(
 
 /// A calendar: a box in its colour, ticked while its events show, that shows or hides them; its
 /// name; a lock when the person can only read it, and a warning when it couldn't be read last time.
-/// Its context menu shows it alone, shows every calendar, or hides it from the list.
+/// Its context menu shows it alone, shows every calendar, opens its settings, or hides it from the
+/// list.
 fn calendar_row<H: CalendarHost>(host: &H, calendar: &Calendar, k: &Kit) -> El {
     let c = &k.c;
     let id = calendar.id;
@@ -122,8 +124,9 @@ fn calendar_row<H: CalendarHost>(host: &H, calendar: &Calendar, k: &Kit) -> El {
     menu::<H>(calendar, at, shown).build_trigger(k)
 }
 
-/// The context menu open on a calendar, over the window.
+/// The context menu open on a calendar, and the sheet of a calendar's settings, over the window.
 pub(crate) fn overlay<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
+    calendar_settings::overlay(host, &scheme.kit, layer);
     let Some(open) = host.calendar_half().calendar_menu else { return };
     let Some(calendar) = host.calendars().calendar(open.calendar) else { return };
     menu::<H>(calendar, Some(open.at), el()).build_overlay(&scheme.kit, layer);
@@ -154,15 +157,19 @@ fn menu<H: CalendarHost>(calendar: &Calendar, at: Option<PointerPress>, trigger:
             close_menu(host);
             show_all(host);
         }));
+    menu = menu.separator().item(MenuItem::new("Calendar Settings…").key("calendar-menu-settings").on_select(
+        move |host: &mut H| {
+            close_menu(host);
+            calendar_settings::open(host, id);
+        },
+    ));
     // An account's own calendar stays in its list.
     if !calendar.primary {
-        menu = menu.separator().item(MenuItem::new("Hide from List").key("calendar-menu-hide").on_select(
-            move |host: &mut H| {
-                close_menu(host);
-                let change = CalendarListChange::Hidden(true);
-                host.change_calendars(CalendarIntent::ChangeCalendar { calendar: id, change });
-            },
-        ));
+        menu = menu.item(MenuItem::new("Hide from List").key("calendar-menu-hide").on_select(move |host: &mut H| {
+            close_menu(host);
+            let change = CalendarListChange::Hidden(true);
+            host.change_calendars(CalendarIntent::ChangeCalendar { calendar: id, change });
+        }));
     }
     menu.on_close(close_menu::<H>)
 }

@@ -232,6 +232,7 @@ fn every_change_on_its_way_reads_back_as_written() {
         Work::Split { series: target(), at: InstanceStart::At(at("2026-12-14T02:00:00Z")), following: None },
         Work::Split { series: target(), at: InstanceStart::Day(date(2026, 12, 14)), following: Some(day_event()) },
         Work::Restore(day_event()),
+        Work::Unsubscribe { calendar: CalendarId(5) },
     ];
     works.extend(list_changes.into_iter().map(|change| Work::ChangeCalendar { calendar: CalendarId(3), change }));
     for written in works {

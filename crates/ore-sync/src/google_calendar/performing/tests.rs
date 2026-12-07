@@ -327,6 +327,20 @@ fn a_calendars_place_in_the_list_changes() {
 }
 
 #[test]
+fn a_calendar_comes_off_the_list_once_however_often_it_is_asked() {
+    let google = google();
+    let unsubscribe = call(Work::Unsubscribe { calendar: SHARED }, Vec::new(), false);
+    assert_eq!(perform(&google, &unsubscribe), Ok(Answer::default()));
+    let asked = google.asked();
+    assert_eq!(
+        (asked[0].method, asked[0].url.ends_with("/users/me/calendarList/team%40group.calendar.google.com")),
+        (Method::Delete, true)
+    );
+    assert_eq!(google.calendar(TEAM).unwrap()["deleted"], true);
+    assert_eq!(perform(&google, &unsubscribe), Err(CallError::Gone), "already off it");
+}
+
+#[test]
 fn a_call_to_a_calendar_gone_from_the_list_is_gone() {
     let google = google();
     let mut lost = call(Work::Create(review()), Vec::new(), false);

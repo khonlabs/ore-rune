@@ -325,3 +325,48 @@ fn the_people_a_guest_could_be_are_those_met_on_events_then_in_mail_never_the_pe
         assert!(!found(local).iter().any(|email| ore_core::same_email(email, &own.email)), "never {}", own.email);
     }
 }
+
+/// The demo account's calendar called `title`.
+fn demo_calendar(rt: &Runtime<App>, title: &str) -> Option<CalendarId> {
+    let calendars = rt.state.calendars.calendars();
+    calendars.into_iter().find(|calendar| calendar.account == demo::ACCOUNT && calendar.title() == title).map(|c| c.id)
+}
+
+#[test]
+fn a_calendars_settings_open_from_its_row_and_save_its_new_name() {
+    let (mut rt, woken, _) = with_calendars();
+    switch_to(&mut rt, &woken, Half::Calendar);
+    let team = demo_calendar(&rt, "Team").expect("the demo account's team calendar");
+    right_click(&mut rt, &woken, &calendar_key(team));
+    click(&mut rt, &woken, "calendar-menu-settings");
+    assert!(shown(&rt, "calendar-settings-dialog"));
+    assert!(
+        shown(&rt, "calendar-settings-remove"),
+        "the team's calendar, not the account's own, can come off its list"
+    );
+
+    click(&mut rt, &woken, "calendar-settings-name");
+    type_text(&mut rt, " (design)");
+    click(&mut rt, &woken, "calendar-settings-save");
+    assert!(!shown(&rt, "calendar-settings-dialog"));
+    assert_eq!(demo_calendar(&rt, "Team (design)"), Some(team));
+    assert!(told(&rt).is_empty(), "a sheet saved says nothing more");
+}
+
+#[test]
+fn a_calendar_removed_from_its_settings_comes_back_with_undo() {
+    let (mut rt, woken, _) = with_calendars();
+    switch_to(&mut rt, &woken, Half::Calendar);
+    let holidays = demo_calendar(&rt, "Holidays in Thailand").expect("the holidays the demo account follows");
+    right_click(&mut rt, &woken, &calendar_key(holidays));
+    click(&mut rt, &woken, "calendar-menu-settings");
+    click(&mut rt, &woken, "calendar-settings-remove");
+    click(&mut rt, &woken, "calendar-settings-remove-confirm");
+    assert!(!shown(&rt, &calendar_key(holidays)), "off the list at once");
+    let [(id, what)] = &told(&rt)[..] else { panic!("one notice: {:?}", told(&rt)) };
+    assert_eq!(what, "Calendar removed");
+
+    click(&mut rt, &woken, &format!("notice-{id}-undo"));
+    assert!(shown(&rt, &calendar_key(holidays)), "back before its service heard of it");
+    assert!(told(&rt).is_empty());
+}

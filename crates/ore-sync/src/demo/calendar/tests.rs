@@ -165,6 +165,21 @@ fn a_change_to_an_event_deleted_elsewhere_is_let_go() {
 }
 
 #[test]
+fn a_calendar_taken_off_the_list_here_stays_off_it() {
+    let service = service();
+    let (mut syncing, mut store) = synced(&service);
+    let team = id_of(&store, TEAM);
+    store.apply(CalendarIntent::RemoveCalendar { calendar: team }, now(), || 7).unwrap();
+    assert!(store.calendar(team).is_none(), "gone at once");
+
+    assert!(pass(&mut syncing, &mut store, &service, now() + HOLD).is_empty());
+    assert!(store.listing(team).is_none());
+    assert!(pass(&mut syncing, &mut store, &service, now() + FULL_PASS_EVERY).is_empty());
+    let remotes: Vec<String> = store.calendars().into_iter().map(|calendar| calendar.remote.clone()).collect();
+    assert_eq!(remotes, [MINE], "the service lists it no more");
+}
+
+#[test]
 fn an_event_moved_leaves_its_calendar_for_the_other() {
     let service = service();
     let (mut syncing, mut store) = synced(&service);

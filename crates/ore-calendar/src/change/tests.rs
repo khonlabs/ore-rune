@@ -161,11 +161,9 @@ fn an_edit_says_whether_it_only_moves_the_event_and_whether_guests_would_want_to
 #[test]
 fn a_calendar_list_change_changes_one_setting_and_replaces_one_of_its_kind() {
     let calendar = Calendar::new(CalendarId(1), AccountId(1), "team", "Team");
-    assert_eq!(CalendarListChange::rename("  Squad "), CalendarListChange::Name(Some("Squad".to_owned())));
-    assert_eq!(CalendarListChange::rename("   "), CalendarListChange::Name(None));
-    let renamed = CalendarListChange::rename("Squad").applied_to(&calendar);
+    let renamed = CalendarListChange::Name(Some("Squad".to_owned())).applied_to(&calendar);
     assert_eq!(renamed.title(), "Squad");
-    assert_eq!(CalendarListChange::rename("").applied_to(&renamed).title(), "Team");
+    assert_eq!(CalendarListChange::Name(None).applied_to(&renamed).title(), "Team");
     let hidden = CalendarListChange::Hidden(true).applied_to(&calendar);
     assert!(hidden.hidden && !hidden.selected);
     let shown = CalendarListChange::Hidden(false).applied_to(&hidden);

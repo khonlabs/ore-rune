@@ -320,3 +320,39 @@ fn only_the_accounts_own_requests_are_handed_out_and_answers_to_dropped_ones_are
     assert_eq!(store.answer(&call, Outcome::Refused("late".to_owned()), later(6)), None);
     assert!(store.request(RequestId(2)).is_none());
 }
+
+#[test]
+fn a_calendar_on_its_way_off_its_list_goes_with_its_events_and_comes_back_when_refused() {
+    let mut store = store();
+    store.queue(Work::Unsubscribe { calendar: WORK }, false, now() + HOLD);
+    assert!(store.calendar(WORK).is_none() && store.calendars().iter().all(|calendar| calendar.id != WORK));
+    assert!(store.event(&id(WORK, "review")).is_none() && store.occurrence(&id(WORK, "review")).is_none());
+    assert!(store.listing(WORK).is_some(), "still listed by its service");
+
+    let call = claim_one(&mut store, later(5));
+    assert_eq!(call.calendars.get(&WORK).map(String::as_str), Some("work@example.com"));
+    let refused = store.answer(&call, Outcome::Refused("Forbidden".to_owned()), later(6));
+    let work = Box::new(Work::Unsubscribe { calendar: WORK });
+    assert_eq!(refused, Some(Setback::Refused { work, reason: "Forbidden".to_owned() }));
+    assert_eq!(store.calendar(WORK).map(|calendar| calendar.title()), Some("Work"));
+    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("review"));
+}
+
+#[test]
+fn a_calendar_taken_off_its_list_goes_with_its_events_and_the_changes_on_their_way_to_it() {
+    for outcome in [Outcome::Done(Answer::default()), Outcome::Gone] {
+        let mut store = store();
+        let retitled = store.queue(retitle("review", "Design review"), false, now() + HOLD);
+        store.queue(Work::Unsubscribe { calendar: WORK }, false, now() + HOLD);
+        store.take_changes();
+        let calls = store.claim(ACCOUNT, later(5));
+        let call = calls.iter().find(|call| matches!(call.work, Work::Unsubscribe { .. })).unwrap();
+        assert_eq!(store.answer(call, outcome, later(6)), None, "already off the list is as good");
+        assert!(store.listing(WORK).is_none() && store.request(retitled).is_none());
+        let changes = store.take_changes();
+        assert_eq!(changes.calendars, [(WORK, None)]);
+        assert!(changes.events.iter().all(|(event, row)| event.calendar == WORK && row.is_none()));
+        assert_eq!(changes.events.len(), 2);
+        assert_eq!(store.calendar(TEAM).map(|calendar| calendar.title()), Some("Team"));
+    }
+}

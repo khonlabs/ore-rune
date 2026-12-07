@@ -215,6 +215,7 @@ impl State {
         match (request.method, segments.as_slice()) {
             (Method::Get, ["users", "me", "calendarList"]) => self.calendar_list(&query),
             (Method::Patch, ["users", "me", "calendarList", id]) => self.patch_calendar(id, body),
+            (Method::Delete, ["users", "me", "calendarList", id]) => self.unsubscribe(id),
             (Method::Get, ["colors"]) => answer(200, &self.colors.to_string()),
             (Method::Get, ["users", "me", "settings"]) => {
                 let items: Vec<Value> =
@@ -391,6 +392,19 @@ impl State {
             kept.changed = changed;
         }
         self.keep(destination, moved, Some(changed))
+    }
+
+    /// Takes calendar `id` off the list, as a later read of what changed in it says.
+    fn unsubscribe(&mut self, id: &str) -> Response {
+        let changed = self.next_change();
+        let Some(kept) =
+            self.calendars.iter_mut().find(|kept| kept.resource["id"] == id && kept.resource["deleted"] != true)
+        else {
+            return answer(404, "{}");
+        };
+        kept.resource["deleted"] = true.into();
+        kept.changed = changed;
+        answer(204, "")
     }
 
     fn patch_calendar(&mut self, id: &str, body: Value) -> Response {

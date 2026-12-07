@@ -69,7 +69,8 @@ pub(super) fn apply(work: &Work, rows: &mut Families, zone_of: &dyn Fn(&Event) -
         Work::Restore(event) => {
             rows.insert(Arc::new(Event { status: Status::Confirmed, ..event.clone() }));
         }
-        Work::ChangeCalendar { .. } => {}
+        // What shows of a calendar, and whether it does at all, is the store's to say.
+        Work::ChangeCalendar { .. } | Work::Unsubscribe { .. } => {}
     }
 }
 

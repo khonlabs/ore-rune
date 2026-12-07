@@ -9,6 +9,8 @@ use ore_core::AccountId;
 use crate::event::{Conference, Reminder};
 use crate::time::zone_named;
 
+pub mod edit;
+
 /// One calendar on this machine: a number the store hands out, stable for the calendar's life
 /// here. Its calendar service's own id lives beside it ([`Calendar::remote`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -86,6 +88,12 @@ impl Calendar {
         self.selected && !self.hidden
     }
 
+    /// Can be taken off its account's list: someone else's calendar, a shared or a public one.
+    /// The account's own calendars stay in it.
+    pub fn is_removable(&self) -> bool {
+        !self.primary && self.access != AccessRole::Owner
+    }
+
     pub fn can_add_google_meet(&self) -> bool {
         self.conference_types.iter().any(|kind| kind == Conference::GOOGLE_MEET)
     }
@@ -120,12 +128,22 @@ pub struct Swatch {
 }
 
 impl Palette {
-    /// Event colours in the service's order: its ids are numbers.
+    /// Event colours in the service's order.
     pub fn event_colors(&self) -> Vec<(&str, &Swatch)> {
-        let mut colors: Vec<(&str, &Swatch)> = self.events.iter().map(|(id, swatch)| (id.as_str(), swatch)).collect();
-        colors.sort_by_key(|(id, _)| (id.parse::<u64>().unwrap_or(u64::MAX), *id));
-        colors
+        in_order(&self.events)
     }
+
+    /// Calendar colours in the service's order.
+    pub fn calendar_colors(&self) -> Vec<(&str, &Swatch)> {
+        in_order(&self.calendars)
+    }
+}
+
+/// `colors` in the service's order: its ids are numbers.
+fn in_order(colors: &BTreeMap<String, Swatch>) -> Vec<(&str, &Swatch)> {
+    let mut colors: Vec<(&str, &Swatch)> = colors.iter().map(|(id, swatch)| (id.as_str(), swatch)).collect();
+    colors.sort_by_key(|(id, _)| (id.parse::<u64>().unwrap_or(u64::MAX), *id));
+    colors
 }
 
 /// An account's calendar settings that Ore follows. How the calendar looks (the first day of the

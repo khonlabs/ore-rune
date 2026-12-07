@@ -11,10 +11,21 @@ use crate::store::CalendarStore;
 const USUAL: [u32; 10] = [0, 5, 10, 15, 30, 60, 120, 1_440, 2_880, 10_080];
 const USUAL_ALL_DAY: [u32; 4] = [0, 900, 2_340, 9_540];
 
-/// The minutes before a reminder added comes: ten minutes before, or for an all-day event the day
+/// The minutes before a first reminder comes: ten minutes before, or for an all-day event the day
 /// before at 09:00.
 fn new_minutes(all_day: bool) -> u32 {
     if all_day { 900 } else { 10 }
+}
+
+/// The minutes before a notification added beside those coming `taken` minutes before comes: the
+/// first's time while it is free, else the next usual choice after it that is, else the nearest
+/// before it, so no two come at once.
+pub fn added_minutes(all_day: bool, taken: &[u32]) -> u32 {
+    let usual: &[u32] = if all_day { &USUAL_ALL_DAY } else { &USUAL };
+    let first = new_minutes(all_day);
+    let later = usual.iter().copied().filter(|&minutes| minutes > first);
+    let earlier = usual.iter().copied().filter(|&minutes| minutes < first).rev();
+    std::iter::once(first).chain(later).chain(earlier).find(|minutes| !taken.contains(minutes)).unwrap_or(first)
 }
 
 /// What a reminder can be set to, in minutes before: the usual choices with those of `set` among
@@ -66,7 +77,12 @@ impl Draft {
         if let Reminders::Own(own) = &mut self.event.reminders
             && own.len() < Reminders::MOST
         {
-            own.push(Reminder::popup(new_minutes(all_day)));
+            let taken: Vec<u32> = own
+                .iter()
+                .filter(|reminder| reminder.method == ReminderMethod::Popup)
+                .map(|reminder| reminder.minutes)
+                .collect();
+            own.push(Reminder::popup(added_minutes(all_day, &taken)));
         }
     }
 

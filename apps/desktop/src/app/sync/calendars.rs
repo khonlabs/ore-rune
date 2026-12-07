@@ -360,6 +360,7 @@ fn refusal(work: &Work) -> &'static str {
         Work::Move { .. } => "refused to move an event, so it’s back where it was",
         Work::Restore(_) => "refused to put back an event you deleted, so it stays deleted",
         Work::ChangeCalendar { .. } => "refused your change to a calendar, so it’s as it was",
+        Work::Unsubscribe { .. } => "refused to remove a calendar, so it’s back in your list",
         Work::Create(_) | Work::Update { .. } | Work::Split { .. } => "refused your change to an event, so it’s undone",
     }
 }

@@ -110,6 +110,7 @@ pub(in crate::calendar) fn work(work: &Work) -> Value {
         Work::ChangeCalendar { calendar, change } => {
             Object::of_type("change_calendar").number("calendar", calendar.0).put("change", list_change(change))
         }
+        Work::Unsubscribe { calendar } => Object::of_type("unsubscribe").number("calendar", calendar.0),
     }
     .done()
 }
@@ -145,6 +146,7 @@ pub(in crate::calendar) fn work_of(value: &Value) -> Result<Work, Error> {
             calendar: CalendarId(fields.number("calendar")?),
             change: fields.required("change", list_change_of)?,
         }),
+        "unsubscribe" => Ok(Work::Unsubscribe { calendar: CalendarId(fields.number("calendar")?) }),
         kind => Err(fields.unknown(kind)),
     }
 }

@@ -82,6 +82,11 @@ pub(super) fn perform(api: &Api, call: &Call) -> Result<Answer, CallError> {
             Reply::Gone => Err(CallError::Gone),
             Reply::Conflict => Err(conflict()),
         },
+        Work::Unsubscribe { .. } => match api.unsubscribe(calendar)? {
+            Reply::Done(()) => Ok(Answer::default()),
+            Reply::Gone => Err(CallError::Gone),
+            Reply::Conflict => Err(conflict()),
+        },
     }
 }
 

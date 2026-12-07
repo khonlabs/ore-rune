@@ -68,6 +68,8 @@ pub enum Work {
     Restore(Event),
     /// Change how a calendar shows in its account's list.
     ChangeCalendar { calendar: CalendarId, change: CalendarListChange },
+    /// Take a calendar off its account's list: it and its events go from every device.
+    Unsubscribe { calendar: CalendarId },
 }
 
 /// What requests wait on each other by: one event (a single event, or a series with its
@@ -86,7 +88,7 @@ impl Work {
             Self::Update { target, .. } | Self::Delete { target } | Self::Respond { target, .. } => target.calendar,
             Self::Move { event, .. } => event.calendar,
             Self::Split { series, .. } => series.calendar,
-            Self::ChangeCalendar { calendar, .. } => *calendar,
+            Self::ChangeCalendar { calendar, .. } | Self::Unsubscribe { calendar } => *calendar,
         }
     }
 
@@ -107,7 +109,7 @@ impl Work {
                 keys.extend(following.iter().map(|following| Key::Event(following.id().whole())));
                 keys
             }
-            Self::ChangeCalendar { calendar, .. } => vec![Key::Calendar(*calendar)],
+            Self::ChangeCalendar { calendar, .. } | Self::Unsubscribe { calendar } => vec![Key::Calendar(*calendar)],
         }
     }
 

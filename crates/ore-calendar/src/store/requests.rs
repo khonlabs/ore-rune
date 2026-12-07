@@ -96,13 +96,14 @@ impl CalendarStore {
     /// longer asked (its calendar gone meanwhile) is let be.
     pub fn answer(&mut self, call: &Call, outcome: Outcome, now: Timestamp) -> Option<Setback> {
         let request = self.requests.get(&call.request).filter(|r| matches!(r.stage, Stage::Asked { .. }))?;
-        let deletes = matches!(request.work, Work::Delete { .. });
+        let deletes = matches!(request.work, Work::Delete { .. } | Work::Unsubscribe { .. });
         let signal = match outcome {
             Outcome::Done(answer) => {
                 self.done(call.request, Some(answer));
                 return None;
             }
-            // Deleting what is already gone has done what it asked.
+            // Deleting what is already gone, or taking a calendar off a list it is already off, has
+            // done what it asked.
             Outcome::Gone if deletes => {
                 self.done(call.request, None);
                 return None;
@@ -251,10 +252,15 @@ impl CalendarStore {
     }
 
     /// Request `id` was done: the services' copies take its work in, then whatever copies the
-    /// service gave back, which are its own word.
+    /// service gave back, which are its own word. A calendar taken off its list goes with its
+    /// events.
     fn done(&mut self, id: RequestId, answer: Option<Answer>) {
         let Some(request) = self.requests.remove(&id) else { return };
         self.journal.requests.insert(id);
+        if let Work::Unsubscribe { calendar } = request.work {
+            self.remove_calendar(calendar);
+            return;
+        }
         let mut changed: BTreeSet<EventId> = request.work.events().collect();
         self.take_in(&request.work, &mut changed);
         let answer = answer.unwrap_or_default();
@@ -293,7 +299,7 @@ impl CalendarStore {
             Work::Update { target, .. } | Work::Respond { target, .. } | Work::Delete { target } => Some(target),
             Work::Move { event, .. } => Some(event),
             Work::Split { series, .. } => Some(series),
-            Work::Create(_) | Work::Restore(_) | Work::ChangeCalendar { .. } => None,
+            Work::Create(_) | Work::Restore(_) | Work::ChangeCalendar { .. } | Work::Unsubscribe { .. } => None,
         };
         if let Some(target) = target {
             self.take_in(&Work::Delete { target: target.clone() }, &mut changed);
@@ -363,7 +369,7 @@ impl CalendarStore {
 /// The calendar whose place in its account's list `work` changes.
 fn calendar_changed(work: &Work) -> Option<CalendarId> {
     match work {
-        Work::ChangeCalendar { calendar, .. } => Some(*calendar),
+        Work::ChangeCalendar { calendar, .. } | Work::Unsubscribe { calendar } => Some(*calendar),
         _ => None,
     }
 }
