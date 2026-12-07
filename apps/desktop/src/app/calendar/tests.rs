@@ -371,3 +371,19 @@ fn a_calendar_removed_from_its_settings_comes_back_with_undo() {
     assert!(shown(&rt, &calendar_key(holidays)), "back before its service heard of it");
     assert!(told(&rt).is_empty());
 }
+
+#[test]
+fn coming_back_to_the_window_catches_the_calendar_up_with_the_clock() {
+    let (mut rt, woken, _) = with_calendars();
+    switch_to(&mut rt, &woken, Half::Calendar);
+    let today = rt.state.calendar.half.browsing().today();
+    rt.window_focus(false);
+    // As if the window was left a day ago, and nothing has drawn since.
+    let left = format::now().checked_sub(jiff::SignedDuration::from_hours(24)).expect("a day ago");
+    let zone = rt.state.calendar.half.zone().clone();
+    rt.state.calendar.half.keep_time(left, zone);
+    assert_ne!(rt.state.calendar.half.browsing().today(), today);
+    rt.window_focus(true);
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.calendar.half.browsing().today(), today, "today again, whatever zone the system is in now");
+}

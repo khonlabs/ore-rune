@@ -132,7 +132,9 @@ impl App {
         self.reader.rest();
         match half {
             Half::Calendar => {
-                // The clock moved on while the mail showed, and the calendars may have.
+                // The clock moved on while the mail showed, the machine may have changed zone, and
+                // the calendars may have changed.
+                format::reread_zone();
                 self.calendar.keep_time();
                 self.look_at_calendars();
             }

@@ -325,6 +325,7 @@ impl CalendarStore {
                         kept.unsupported.insert(unsupported);
                     });
                 }
+                self.revision += 1;
                 Some(Setback::UnsupportedKind { request: id, kind, reason })
             }
             Work::Create(_) | Work::Update { .. } | Work::Split { .. } => {

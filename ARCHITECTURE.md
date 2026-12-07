@@ -679,7 +679,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     เมนู Calendar) → `refresh_all_calendars` ถามเฉพาะ service ของปฏิทิน; ตื่นจาก sleep → `Reconnect`, sign in ใหม่ของ account
     ที่มีอยู่ → `refresh_calendars(account)`
   - ผู้ใช้ดูปฏิทิน (สลับมาครึ่งปฏิทิน หรือหน้าต่างกลับมา focus ขณะครึ่งปฏิทินแสดง) → `Look` ทุก account
-    (`look_at_calendars`); ทุก poll ขณะครึ่งปฏิทินแสดง ถ้า `reading_window` ของหน้าเปลี่ยนจากที่ขอครั้งก่อน → `look_back` ทุก
+    (`look_at_calendars`) และ zone ถูกถามระบบใหม่ (`format::reread_zone`: jiff จำคำตอบไว้หลายนาที เครื่องที่ย้าย zone ระหว่าง
+    ที่ผู้ใช้ไม่อยู่จึงเห็น "วันนี้" ใหม่ทันทีที่กลับมา ไม่ใช่อีกหลายนาที); ทุก poll ขณะครึ่งปฏิทินแสดง ถ้า `reading_window` ของหน้าเปลี่ยนจากที่ขอครั้งก่อน → `look_back` ทุก
     account (`look_back_in_calendars`) — ขอเฉพาะเมื่อหน้าเลื่อน ไม่ใช่ทุก frame: ช่วงที่อ่านไม่ได้จึงไม่ถูกขอรัว; สลับไปเมล
     ลืมหน้าที่ขอแล้ว กลับมาจึงขอสิ่งที่อ่านไม่ได้อีกครั้ง
   - ค้นบน service — `search_calendar_services(words)` ให้ `Syncing::search` ของทุก account (ปัญหาเป็น notice),
@@ -1719,7 +1720,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   - `to_read(account)` — ปฏิทินที่ full pass อ่าน ตามลำดับ: ที่แสดงก่อน แล้วที่ซ่อนแต่เคยอ่าน (ให้ทันกับที่มีอยู่แล้ว);
     ที่ซ่อนและไม่เคยอ่านไม่ถูกอ่าน จนกว่าผู้ใช้จะเลือกแสดงมัน
   - `journal` + `take_changes` ให้ disk thread เขียนเฉพาะสิ่งที่คำนวณใหม่ไม่ได้ (account, ปฏิทินที่ list + ระยะที่อ่าน, สำเนา
-    ของ service, คำขอ); `load` คืน store และคำขอที่ถามค้างตอนปิดกลับเป็น due
+    ของ service, คำขอ); `load` คืน store และคำขอที่ถามค้างตอนปิดกลับเป็น due. สิ่งที่ store เก็บของ account (palette,
+    settings, token ของ list) เปลี่ยนผ่าน `change_account` เท่านั้น: ทุก pass อ่านมันซ้ำ ค่าเดิมจึงไม่ลง journal และไม่ขยับ
+    revision — ปฏิทินที่ sync อยู่ไม่ถูกวาดใหม่ หรือเขียนลง disk ทุก pass
 - **คำขอ** (`request`) — `Work` ต่อ service (create, update, delete, respond, move, split, restore, เปลี่ยนรายชื่อปฏิทิน,
   เอาปฏิทินออกจากรายชื่อ — `Unsubscribe`)
   พร้อม `Stage` (state machine `Due → Asked → Due/Failed`): รอ `HOLD` 5 วินาทีก่อนถาม (Undo ทันได้), ติดต่อไม่ได้ = ถามใหม่
@@ -2325,6 +2328,8 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   wash อยู่ใต้ content; sidebar และ panel ที่ลอย (Settings, sheet) ไม่มี wash. test ใน `wash/tests.rs` และ `shell/view/tests.rs`
 - **popover** — `Scheme::new` เปิด `kit.popover_escape`: Escape ปิด popover (เช่น Outbox) แบบเดียวกับ menu และ dialog
 - **format** — `ore_ui::format`: วันที่ในรายการ/header, `time_of_day` ("14:05"), ขนาดไฟล์; อ่านนาฬิกาด้วย `now()` และ zone ด้วย `zone()`
+  (ระบบตอบครั้งหนึ่งแล้วจำไว้หลายนาที; `reread_zone()` ให้ครั้งถัดไปถามใหม่ — `App::focus` เมื่อหน้าต่างกลับมา และการสลับมา
+  ครึ่งปฏิทิน เรียกมัน)
   - `short_date` (แถวใน list) นับเป็นวันบนปฏิทินใน zone ของผู้ใช้ ไม่ใช่ช่วง 24 ชั่วโมง: วันนี้ → เวลา ("09:41"), เมื่อวาน →
     "Yesterday", 2–6 วันก่อน → วันในสัปดาห์แบบสั้น ("Fri"), ก่อนนั้นในปีนี้ → "3 Dec", ปีก่อน → "3 Dec 2025"; เวลาในอนาคต
     (นาฬิกาตั้งผิด) แสดงวันที่

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -7,7 +7,7 @@ use jiff::tz::TimeZone;
 use ore_core::AccountId;
 
 use super::{CalendarChanges, CalendarList, CalendarStore, EventPage, Listing, SavedCalendars};
-use crate::calendar::{AccessRole, Calendar, CalendarId};
+use crate::calendar::{AccessRole, Calendar, CalendarId, Palette, Settings, Swatch};
 use crate::change::EventChanges;
 use crate::event::{Attendee, Event, EventId, Person, Response, Series, Status};
 use crate::recurrence::Recurrence;
@@ -38,6 +38,28 @@ fn store() -> CalendarStore {
 }
 
 const WORK: CalendarId = CalendarId(1);
+
+#[test]
+fn a_pass_that_reads_the_account_as_it_was_changes_nothing() {
+    let mut store = store();
+    let swatch = Swatch { background: "#ac725e".to_owned(), foreground: "#1d1d1d".to_owned() };
+    let palette = Palette { calendars: BTreeMap::from([("1".to_owned(), swatch)]), ..Palette::default() };
+    let settings = Settings { default_event_minutes: 30, reminds_answered_only: false, adds_calls: true };
+    store.set_palette(ACCOUNT, palette.clone());
+    store.set_settings(ACCOUNT, settings);
+    store.take_changes();
+    let revision = store.revision();
+    let work = Calendar { primary: true, ..listed("work", "Work", AccessRole::Owner) };
+    store.apply_calendar_list(ACCOUNT, whole_list(vec![work, listed("team", "Team", AccessRole::Writer)]));
+    store.set_palette(ACCOUNT, palette);
+    store.set_settings(ACCOUNT, settings);
+    assert_eq!(store.revision(), revision, "nothing to show anew");
+    assert!(store.take_changes().is_empty(), "nothing to keep");
+    let token = CalendarList { token: Some("list-2".to_owned()), ..CalendarList::default() };
+    store.apply_calendar_list(ACCOUNT, token);
+    assert!(store.revision() > revision);
+    assert_eq!(store.take_changes().accounts.len(), 1, "a new token is kept");
+}
 const TEAM: CalendarId = CalendarId(2);
 
 fn meeting(calendar: CalendarId, remote: &str, start: &str, end: &str) -> Event {

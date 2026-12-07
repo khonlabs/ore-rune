@@ -186,7 +186,7 @@ impl Host {
     /// What the store's own search finds for `input`, with the bodies in hand.
     fn expected(&self, input: &str, area: Scope) -> Vec<MessageId> {
         let query = SearchQuery::parse(input);
-        self.store.search(&query, area, format::now(), &TimeZone::system(), &self.bodies, ServerHits::default())
+        self.store.search(&query, area, format::now(), &format::zone(), &self.bodies, ServerHits::default())
     }
 }
 

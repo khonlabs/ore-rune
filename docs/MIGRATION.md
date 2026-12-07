@@ -561,6 +561,12 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   ขึ้นบรรทัดใหม่ตามความกว้าง; ต่างจากเดิม: Calendar Settings คงสีของปฏิทินเองที่ palette ไม่มีไว้หน้าแถว (เดิมไม่มีสีไหนถูกเลือก
   และกลับไปไม่ได้นอกจาก Cancel). แก้ไประหว่างทาง: แถวสีใน editor ใช้ `wrap()` (ตัดบรรทัดของข้อความ) แทน `flex_wrap()` จึงไม่ขึ้น
   บรรทัดใหม่เมื่อแคบ และไม่มี role `radiogroup`; จุดที่สิทธิ์ไม่ให้แก้ตอนนี้จางแบบปุ่มที่ใช้ไม่ได้
+- [x] กลับมาที่ปฏิทินแล้วทันวันนี้และ zone (0.0.27 "Calendar catches up on today and your time zone when you come back") —
+  หน้าต่างที่กลับมา focus หรือการสลับมาครึ่งปฏิทินให้ zone ถามระบบใหม่ (`format::reread_zone`: jiff จำคำตอบไว้หลายนาที) แล้ว
+  ปฏิทินอ่านนาฬิกาทันที; ปฏิทินวาดใหม่เมื่อ zone เปลี่ยนแม้นาทีเดิม (เดิมเทียบแค่เวลา) และรายการเมลอ่าน zone ทางเดียวกัน
+- [x] ปฏิทินไม่ถูกวาดใหม่ทุก pass ที่ sync (0.0.27 "Calendar views stay put while a calendar syncs") — pass ที่อ่าน palette,
+  settings หรือ token ของ list เดิมซ้ำเคยขยับ revision และลง journal ทุกครั้ง (วาดใหม่และเขียน disk ทั้งที่ไม่มีอะไรเปลี่ยน);
+  ตอนนี้ `change_account` จดเฉพาะเมื่อค่าต่างจากเดิม
 - [ ] ลิงก์โทรศัพท์ (`tel:`) ใน event เปิดได้ (0.0.28 "Links in an event open only web, mail, and phone addresses") —
   ยังทำไม่ได้: `Tx::open_url` ของ Rune เปิดแค่ `http:`, `https:` และ `mailto:` (ชุดเดียวกับ web build ของมัน) และปฏิเสธ
   `tel:` ก่อนจะทำอะไร การเปิดเองผ่าน `open`/`xdg-open`/`ShellExecute` คือการอ้อม framework; ต้องให้ Rune รับ `tel:` (ทุกระบบที่มัน

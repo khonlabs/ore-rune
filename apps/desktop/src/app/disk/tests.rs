@@ -1,8 +1,9 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
 use ore_calendar::store::{CalendarList, EventPage};
-use ore_calendar::{Calendar, CalendarId, Event, EventId, EventTime};
+use ore_calendar::{Calendar, CalendarId, Event, EventId, EventTime, Palette, Swatch};
 use ore_core::{
     Account, AccountId, Address, Body, Mailbox, MailboxId, MailboxRole, NewMessage, Provider, Scope, fixture,
 };
@@ -270,7 +271,10 @@ fn calendars_that_cant_be_read_are_let_go_and_the_mail_opens_as_ever() {
     let path = folder.path().join("Mail.sqlite");
     let (mut disk, _) = open(&path);
     let mut mail = fixture::demo();
-    disk.close(mail.take_changes(), calendars().take_changes());
+    let mut kept = calendars();
+    let swatch = Swatch { background: "#ac725e".to_owned(), foreground: "#1d1d1d".to_owned() };
+    kept.set_palette(HOME, Palette { calendars: BTreeMap::from([("1".to_owned(), swatch)]), ..Palette::default() });
+    disk.close(mail.take_changes(), kept.take_changes());
     // Colours no Ore writes.
     let file = rusqlite::Connection::open(&path).unwrap();
     file.execute_batch("UPDATE calendar_account SET palette = '[]'").unwrap();

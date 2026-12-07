@@ -404,11 +404,13 @@ impl App {
     }
 
     /// The window came to the front, `focused`, or left it. Ore's notifications stay quiet while
-    /// it is there; back, Ore looks again at what may have changed behind its back: what the
-    /// system lets it notify, which app opens email links, and the calendars while they show.
+    /// it is there; back, Ore looks again at what may have changed behind its back: the time zone
+    /// (the poll after this moves the dates and the calendar on with it), what the system lets it
+    /// notify, which app opens email links, and the calendars while they show.
     pub(crate) fn focus(&mut self, focused: bool, _: &mut Tx) {
         self.notifications.focus(focused);
         if focused {
+            format::reread_zone();
             self.returned_to_mail_app();
             if self.half == Half::Calendar {
                 self.look_at_calendars();

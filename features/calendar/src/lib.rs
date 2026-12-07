@@ -227,7 +227,7 @@ impl CalendarHalf {
     /// - Returns: whether the calendar is drawn differently: another minute, day or zone.
     pub fn keep_time(&mut self, now: Timestamp, zone: TimeZone) -> bool {
         let now = to_the_minute(now);
-        let changed = now != self.now || zone.iana_name() != self.zone.iana_name();
+        let changed = now != self.now || zone != self.zone;
         let today = now.to_zoned(zone.clone()).date();
         self.now = now;
         self.zone = zone;

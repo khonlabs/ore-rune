@@ -266,10 +266,16 @@ impl CalendarStore {
         event.time.zone().or_else(|| self.calendar_zone(event)).unwrap_or(TimeZone::UTC)
     }
 
+    /// Changes what the store keeps of `account`. Kept as it was (the same palette, settings or
+    /// list token a pass reads again), there is nothing to keep on disk or show anew.
     fn change_account(&mut self, account: AccountId, change: impl FnOnce(&mut CalendarAccount)) {
-        change(self.accounts.entry(account).or_default());
-        self.journal.accounts.insert(account);
-        self.revision += 1;
+        let kept = self.accounts.entry(account).or_default();
+        let before = kept.clone();
+        change(kept);
+        if *kept != before {
+            self.journal.accounts.insert(account);
+            self.revision += 1;
+        }
     }
 
     /// Shows the families `changed` again: their services' copies with every change on its way

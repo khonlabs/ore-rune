@@ -9,9 +9,16 @@ pub fn now() -> Timestamp {
     Timestamp::try_from(rune::time::system_now()).unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
-/// The person's time zone, which every date Ore shows or writes reads in.
+/// The person's time zone, which every date Ore shows or writes reads in. The system's answer is
+/// kept for minutes at a time; [`reread_zone`] asks it again.
 pub fn zone() -> TimeZone {
     TimeZone::system()
+}
+
+/// Has [`zone`] ask the system again next time, not answer as it last did: for when the machine may
+/// have moved to another zone, as when the person comes back to Ore.
+pub fn reread_zone() {
+    jiff::tz::reset_system_time_zone_cache();
 }
 
 /// A received time as a list row shows it, in the person's time zone, counted in days on the

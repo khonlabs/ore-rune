@@ -43,7 +43,7 @@ use std::rc::Rc;
 use ore_core::search::BodyHits;
 use ore_core::selection::Event as Choice;
 use ore_core::server_search;
-use ore_core::{MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, TimeZone, Timestamp};
+use ore_core::{MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, Timestamp};
 use ore_ui::{Scheme, format, space, widgets};
 use rune::{Derived, El, GrowthSpec, Image, PointerPress, ScrollSpec, TextEdit, col};
 
@@ -191,7 +191,7 @@ pub fn rows<H: MessageListHost>(host: &H) -> Rc<Vec<MessageId>> {
             let listing = Listing::Search { query: &found.query, found_at: found.found_at, area, servers: progress };
             list.rows.get_or_compute((listing, store.revision()), || {
                 let hits = servers.map(server_search::Search::server_hits).unwrap_or_default();
-                store.search(&found.query, area, format::now(), &TimeZone::system(), &*found.hits, hits)
+                store.search(&found.query, area, format::now(), &format::zone(), &*found.hits, hits)
             })
         }
     }
