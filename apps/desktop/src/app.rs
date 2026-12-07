@@ -64,7 +64,7 @@ use history::Change;
 pub(crate) use history::{ChangeId, History};
 use icon::Icon;
 use invitations::{Invitations, Wanted};
-use keys::Keys;
+use keys::{Keys, Said};
 use layout::Frame;
 use mail::MailEffect;
 pub(crate) use mail::{Mail, MailEvent, Unopened};
@@ -325,6 +325,7 @@ impl App {
         // Before syncing moves on, so an account just added starts at once, and what a click on a
         // notification asks of a server is asked in this pass.
         let signed = self.take_signed_in(tx);
+        self.take_keys();
         let clicked = self.hear_notifications(tx);
         let synced = self.poll_sync(now, tx);
         self.follow_notifications();
@@ -341,9 +342,6 @@ impl App {
             tx.wake_at_key(DATES_DUE, due);
         }
         if let Some(why) = self.preferences.failure() {
-            self.tell(why);
-        }
-        while let Some(why) = self.keys.failure() {
             self.tell(why);
         }
         self.follow_unread();
@@ -379,6 +377,17 @@ impl App {
 
     /// Sends what changed in the mail and the calendars since the last save to the disk.
     /// Whatever the disk is asked after it reads what it holds: a body, a search.
+    /// Takes in what the keychain's worker said: a secret forgotten is listed to forget no more,
+    /// and what went wrong is told.
+    fn take_keys(&mut self) {
+        while let Some(said) = self.keys.said() {
+            match said {
+                Said::Forgotten(account) => self.store.secret_forgotten(account),
+                Said::Failed(why) => self.tell(why),
+            }
+        }
+    }
+
     fn save_changes(&mut self) {
         self.disk.save(self.store.take_changes(), self.calendars.take_changes());
     }
@@ -400,10 +409,12 @@ impl App {
     /// the app quitting.
     pub(crate) fn close(&mut self, _: &mut Tx) {
         composer::leave_all(self);
+        // The last passwords forgotten first, so the file lists only those still kept.
+        self.keys.close();
+        self.take_keys();
         self.disk.close(self.store.take_changes(), self.calendars.take_changes());
         self.keep_layout();
         self.preferences.close();
-        self.keys.close();
     }
 
     /// The window came to the front, `focused`, or left it. Ore's notifications stay quiet while
@@ -513,6 +524,10 @@ impl App {
                 Done::Loaded(loaded) => {
                     let Loaded { mail, calendars, calendars_unread } = *loaded;
                     self.store.replace(mail);
+                    // What an earlier run couldn't forget, it forgets now.
+                    for account in self.store.secrets_to_forget() {
+                        self.keys.sweep(account);
+                    }
                     self.calendars = calendars;
                     self.history.clear();
                     if let Some(why) = calendars_unread {

@@ -25,6 +25,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V12)?),
     |c| Ok(c.execute_batch(V13)?),
     |c| Ok(c.execute_batch(V14)?),
+    |c| Ok(c.execute_batch(V15)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -443,6 +444,16 @@ CREATE TABLE refused_draft (
     -- Why, as the server said.
     why TEXT NOT NULL
 ) STRICT;
+";
+
+/// The accounts not here whose secret the system's credential store may still keep.
+const V15: &str = "
+-- Each account removed, or signed in to and never added, whose secret is still to forget
+-- (ore_core::MailStore::secrets_to_forget). It has no account row, so none to refer to.
+CREATE TABLE secret_to_forget (account INTEGER PRIMARY KEY) STRICT;
+-- A scrub is owed (ore_store::scrub): an account was removed, and what the file kept of its mail
+-- is yet to be cleared. One row or none, written with the removal and taken by the scrub.
+CREATE TABLE scrub_due (due INTEGER PRIMARY KEY CHECK (due = 1)) STRICT;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

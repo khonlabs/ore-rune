@@ -43,8 +43,10 @@ ore-rune/
 │           │               sync/demo: demo provider (server ใน memory ต่อ demo account + เมลตัวอย่าง,
 │           │               service ปฏิทินพร้อม event รอบสัปดาห์นี้)
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
+│           │               (เมลและปฏิทินของมันออกจากไฟล์ใน save เดียว แล้ว disk thread ขัดร่องรอยออก)
 │           ├── app/keys    รหัสผ่านของ account ในที่เก็บของระบบ: worker ลืมรหัสผ่านของ account ที่ถูกลบตามลำดับ
-│           │               (และขอ service เลิกให้สิทธิ์ Ore ด้วย secret ที่อ่านก่อนลืม เมื่อผู้ใช้ขอ)
+│           │               (และขอ service เลิกให้สิทธิ์ Ore ด้วย secret ที่อ่านก่อนลืม เมื่อผู้ใช้ขอ); id ที่ยังลืมไม่ได้
+│           │               อยู่ในรายการ secret ที่ต้องลืมของ store และถูกกวาดอีกครั้งทุกครั้งที่ Ore เปิด
 │           ├── app/signing_in sign in จาก sheet ของ account (Add Account, Password Required, Sign In Required) บน worker ต่อครั้ง:
 │           │               ด้วยรหัสกับ server หรือบนหน้าของ service ใน browser (`web`: `OnWeb`, `Browser`), เก็บรหัสหรือ
 │           │               refresh token เมื่อถูกรับ แล้วเพิ่ม account หรือให้ account ที่ sign in ใหม่ sync อีกครั้ง
@@ -170,7 +172,7 @@ ore-rune/
 │   │                       ส่งทีละข้อความ (MAIL/RCPT/DATA)
 │   ├── ore-store/          เมลและปฏิทินบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load /
 │   │                       body / write_file / search_bodies / search_text / logo ของ domain / save_calendars /
-│   │                       load_calendars / clear_calendars
+│   │                       load_calendars / clear_calendars / scrub (ร่องรอยของสิ่งที่ลบไม่เหลือในไฟล์)
 │   ├── ore-sync/           sync กับ server และส่งเมล: `Session` (สิ่งที่ขอ server ทุกชนิด), `Transport` (สิ่งที่ส่งเมล),
 │   │                       `run(Job)` บน worker ของ account, `Syncing` (ระหว่าง state machine กับ store),
 │   │                       `imap::ImapSession` (session ของ IMAP), `imap::ImapTransport` (ส่งผ่าน SMTP + file สำเนาใน
@@ -1014,8 +1016,16 @@ KWallet) ผ่าน keyring-core กับ store ของแต่ละ plat
   connection ถัดไปใช้อันใหม่, ไม่ถือไว้ใน memory ระหว่าง connection) และอ่าน **ก่อน** ต่อ server: ไม่มีรหัส → `NoCredentials`
   โดยไม่แตะ network → sync ของ account เป็น `SignedOut` (กุญแจข้างชื่อ) และไม่มีเมลถูกส่งจนผู้ใช้ sign in;
   `Credentials::given(secret)` = รหัสที่ผู้ใช้เพิ่งกรอก ใช้ลอง sign in ก่อนเก็บ (`ore_sync::sign_in`)
+- **secret ที่ต้องลืม** (`MailStore::secrets_to_forget`) — id ของ account ที่ที่เก็บของระบบอาจยังมี secret อยู่ทั้งที่ Ore
+  ไม่มี account นั้นแล้ว; `remove_account` ใส่ id ลงรายการใน journal เดียวกับการลบ จึงลงไฟล์ใน transaction เดียวกัน (ตาราง
+  `secret_to_forget`, V15) — ปิด Ore ก่อน worker ลืมทันก็ไม่มี secret ที่ไม่มีใครรู้ว่าต้องลืม; ออกจากรายการเมื่อ worker บอก
+  ว่าลืมแล้ว (`secret_forgotten`) หรือ account ที่ id นั้นถูกเพิ่ม (`add_account`); `fresh_account_id` ไม่ให้ id ที่อยู่ในรายการ
 - **app** — `Outside::own` ให้ `SystemKeychain` ตัวเดียวแก่ `Keys` และ `Providers` (`Outside::memory`: `MemoryKeychain`); ลบ account → `Keys::forget` บน
-  worker `ore-keychain` ตามลำดับ, ลืมไม่ได้ → บอกผู้ใช้ ("The password for “…” is still kept: …"); ลบและเลิกให้สิทธิ์ →
+  worker `ore-keychain` ตามลำดับ, worker บอกผลเป็น `Said`: `Forgotten(id)` → `MailStore::secret_forgotten(id)`, ลืมไม่ได้ →
+  `Failed` บอกผู้ใช้ ("The password for “…” is still kept: …. Ore tries again when it next opens."); เปิดไฟล์ (`Done::Loaded`) →
+  `Keys::sweep(id)` ทุก id ในรายการ (เงียบเมื่อลืมไม่ได้: ยังอยู่ในรายการ ลองใหม่ครั้งหน้า); sign in ของ account ใหม่ใส่ id สุ่ม
+  ลงรายการก่อนเก็บอะไร (ไม่ถูกรับ → sweep, ถูกรับ → `add_account` เอาออก) และรหัสที่ให้ใหม่กับ account ที่ถูกลบระหว่าง sign in
+  ถูกใส่รายการแล้ว sweep; ปิด Ore รับ `Said` ที่เหลือก่อน save สุดท้าย; ลบและเลิกให้สิทธิ์ →
   `Keys::forget_and_revoke(id, name, revoker)`: worker อ่าน secret, ลืมมัน แล้วจึงให้ `Revoker` ใช้ secret ที่อ่านไว้ — ไม่มี secret
   หรือ service ไม่รับ → บอกผู้ใช้ (`unrevoked`: "Ore couldn’t end its access to “…”. The account is removed from this computer;
   remove Ore from that account’s security settings to end its access.") แต่ account และ secret ก็ไปแล้ว; copy ที่ไม่มีวิธีเลิก
@@ -1127,7 +1137,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
 - **`MailStore` จด journal** — id ของ record ที่เปลี่ยน + body และไฟล์แนบที่เพิ่งมา (`set_body`, `set_file`);
   `take_changes()` อ่านแต่ละ record ตามที่เป็น *ตอนนี้* เป็น `Changes` (เมลที่ read, flag แล้ว archive ใน frame เดียว
   เขียนครั้งเดียว); store ไม่เก็บ body หรือ bytes ของไฟล์เอง
-- **`ore_store::Database`** — SQLite ไฟล์เดียว (WAL, `synchronous=normal`, foreign keys): `save(&Changes)` ใน
+- **`ore_store::Database`** — SQLite ไฟล์เดียว (WAL, `synchronous=normal`, foreign keys, `secure_delete`: แถวที่ลบและ page
+  ที่ว่างถูกเขียนทับด้วยศูนย์): `save(&Changes)` ใน
   transaction เดียว (record update ที่เดิม ไม่ลบแล้วสร้างใหม่ — body และการ file ไม่หาย), `load()` → `Saved` →
   `MailStore::restore`, `body(id)` อ่านทีละ body
   - ไฟล์แนบ: ตาราง `file` (message, part → BLOB) เป็นที่เดียวที่ bytes อยู่ ไม่ว่ามากับเมลทั้งฉบับ (ore-mime
@@ -1172,6 +1183,12 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
       เขียน และแถวที่อยู่ใต้ id ของแถวอื่น เป็น `Corrupt`
   - account ที่ถูกลบ: `Changes::removed_accounts()` → `DELETE FROM account` แถวเดียว ที่เหลือ (aliases, mailbox, เมล,
     outbox และทุกอย่างที่ห้อยกับมัน) ตามไปด้วย `ON DELETE CASCADE`; เมลของมันอยู่ในเมลที่ลบด้วย จึงออกจาก search ตามทางปกติ
+  - secret ที่ต้องลืม (V15): `secret_to_forget` (account id, ไม่มี foreign key: account ไปแล้ว) — `Changes::secrets_to_forget()`
+    / `secrets_forgotten()`, save ใน transaction เดียวกับการลบ account
+  - `scrub()` — ร่องรอยที่ `secure_delete` ไม่ถึง: FTS5 `optimize` ของ `search_words` และ `search_thai` (index เก็บคำของแถวที่ลบ
+    ไว้จนรวม segment) แล้ว `wal_checkpoint(TRUNCATE)` (WAL เก็บภาพของ page ก่อนลบ); มีโปรแกรมอื่นอ่านไฟล์อยู่ (checkpoint ไม่ครบ)
+    → `SQLITE_BUSY` ไม่ใช่สำเร็จแบบเงียบ ๆ. scrub ที่ค้างอยู่ในไฟล์ (V15 `scrub_due`, แถวเดียวหรือไม่มี): save ที่ลบ account เขียน
+    ใน transaction เดียวกัน, scrub ที่จบเอาออก — ล้มหรือถูกปิด Ore ตัดกลางทางก็ยังค้างเมื่อเปิดไฟล์ครั้งหน้า (`scrub_due()`)
 - **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Empty → Save → Body
   → WriteFile → Close): body และไฟล์ที่ขอหลัง save จึงเจอเสมอ; logo (`RecallLogo` / `KeepLogo` / `ClearLogos`) ใช้ queue
   เดียวกัน
@@ -1179,6 +1196,9 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     เดียว (`Save(Changes, CalendarChanges)`, ไม่ส่งถ้าว่างทั้งคู่; เขียนคนละ transaction) → ค่อยขอ body (หลัง save ใน queue)
   - save ที่ fail (disk เต็ม) ถูกเก็บไว้ใน thread แล้ว merge กับ save ถัดไป (record ที่ใหม่กว่าทับ: `Changes::merge`,
     `CalendarChanges::merge`); ระหว่างนั้น body อ่านจากที่ยังไม่ได้เขียน; บอกผู้ใช้ครั้งเดียวตอนเริ่ม fail (`notice`)
+  - save ที่ลบ account → `Database::scrub` หลัง save ทั้งสองสำเร็จ; ไฟล์บอกว่ายังค้าง (`scrub_due`) จึงลองอีกครั้งตอน `Close`
+    และหลังเปิดไฟล์ครั้งหน้า (หลังส่งเมลให้หน้าต่างแล้ว) — ไม่ได้ก็เงียบ: account และเมลของมันหายจากหน้าต่างแล้ว ที่เหลือคือร่องรอย
+    ที่ครั้งถัดไปล้าง
   - เปิดไฟล์โหลดปฏิทินต่อจากเมล (`Done::Loaded(Loaded { mail, calendars, calendars_unread })`): ปฏิทินที่อ่านไม่ได้ถูกล้าง
     (`clear_calendars`) ให้อ่านใหม่จาก service, เมลเปิดตามปกติ และผู้ใช้ได้ notice ว่าการแก้ event ที่ยังไม่ได้ส่งหายไป
   - `on_quit` / `on_close` → `App::close`: save ที่เหลือแล้วรอไฟล์ปิดไม่เกิน 5 s — ครั้งเดียวที่ UI thread รอ disk
@@ -1581,8 +1601,10 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   myapps.microsoft.com) → + Remove and Open App Permissions (ลบแบบ `Here` แล้ว `SettingsHost::open_link(page)`: "Ore keeps
   its access to … until you remove Ore from that account’s app permissions, …"); ปิด panel หรือเปลี่ยนหน้า → กลับไปที่รายการ, account ที่หายไป →
   แสดงรายการ
-- **app** — `App::remove_account(id, removal, now)`: ลืม secret (`Revoking` → `Keys::forget_and_revoke`, ดูรหัสผ่าน) → จำแถวที่จะเลือกแทน (นับเฉพาะแถวที่อยู่ต่อ + แถวที่เลือก) → `composer::account_removed`
-  (ที่เขียนจากมันย้ายไป account ที่เหลือ, ที่เตรียมตอบ/แก้เมลของมันปิด — ดูเขียนเมล) ก่อนลบจาก store → `History::forget`
+- **app** — `App::remove_account(id, removal, now)`: จำแถวที่จะเลือกแทน (นับเฉพาะแถวที่อยู่ต่อ + แถวที่เลือก) → `composer::account_removed`
+  (ที่เขียนจากมันย้ายไป account ที่เหลือ, ที่เตรียมตอบ/แก้เมลของมันปิด — ดูเขียนเมล) ก่อนลบจาก store → `CalendarStore::remove_account`
+  ทันที (ปฏิทินออกจากไฟล์ใน save เดียวกับเมล และ save นั้นทำให้ disk thread `scrub`) → ลืม secret (`Revoking` →
+  `Keys::forget_and_revoke`, ดูรหัสผ่าน; id อยู่ในรายการ secret ที่ต้องลืมแล้วตั้งแต่ store ลบ) → logo ทั้งหมด → `History::forget`
   การเปลี่ยนที่ไม่เหลืออะไรให้เอาคืน แล้วปิด notice ของมัน → `Arrangement::forget` (ว่า account เคยปิดไว้) → refresh Outbox →
   scope ที่เป็น mailbox ของมันไป All Inboxes ไม่งั้น `Event::Changed { fallback }`; body ที่ cache ไว้และผลของเมลที่กำลังส่ง
   ไม่ต้องทำอะไร: id ของเมลและ outbox ไม่เคยใช้ซ้ำ store จึงข้ามผลของ id ที่ไม่รู้จัก

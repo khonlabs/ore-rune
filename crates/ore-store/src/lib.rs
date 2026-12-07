@@ -12,6 +12,11 @@
 //! [`CalendarStore`](ore_calendar::CalendarStore)'s changes and [`Database::load_calendars`] reads
 //! back what it is loaded from.
 //!
+//! What is deleted is zeroed where it was in the file; after an account's removal,
+//! [`Database::scrub`] clears what the file still kept of its mail elsewhere. Beside the mail it
+//! lists the accounts whose secret the system's credential store may still keep, written with the
+//! rest of the store's changes.
+//!
 //! Every call does its work on the calling thread. A `Database` belongs to one thread at a time,
 //! the app's disk thread, never the UI thread.
 
@@ -26,7 +31,9 @@ mod outbox;
 mod requests;
 mod save;
 mod schema;
+mod scrub;
 mod search;
+mod secrets;
 
 use std::fmt;
 use std::io::Write;
@@ -69,6 +76,9 @@ impl Database {
 
     fn ready(mut connection: Connection) -> Result<Self, Error> {
         connection.pragma_update(None, "foreign_keys", true)?;
+        // What is deleted is zeroed where it was, not left readable in the file until written
+        // over: a removed account's mail is gone from this computer ([`Database::scrub`]).
+        connection.pragma_update(None, "secure_delete", true)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         schema::migrate(&mut connection)?;
         Ok(Self { connection })
@@ -80,6 +90,21 @@ impl Database {
         save::changes(&tx, changes)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Clears what the file still keeps of records deleted earlier: after an account's removal,
+    /// so nothing of its mail can be read back from the file. Every delete zeroes what it deletes;
+    /// this rebuilds search's indexes, which keep words of what was deleted from them, and empties
+    /// the log of recent writes, which keeps pages as they were. Takes as long as rewriting the
+    /// indexes does, so only for the rare removal: when [`Database::scrub_due`] says so.
+    pub fn scrub(&mut self) -> Result<(), Error> {
+        scrub::scrub(&self.connection)
+    }
+
+    /// Whether a scrub is owed: a save removed an account, and no scrub has finished since. The
+    /// file keeps this, so a scrub that failed, or that a quit cut off, is owed when it next opens.
+    pub fn scrub_due(&self) -> Result<bool, Error> {
+        scrub::due(&self.connection)
     }
 
     /// Sets the database at `path` aside, for Ore to start over on a new file while the old one

@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
@@ -148,6 +148,8 @@ pub struct MailStore {
     sent_copies: BTreeMap<OutboxId, SentCopy>,
     /// Each synced message's copy on its server, and how far each server has been read.
     servers: Servers,
+    /// The accounts not here whose secret the system's credential store may still keep.
+    secrets_to_forget: BTreeSet<AccountId>,
     index: Index,
     threads: Threads,
     journal: Journal,
@@ -185,6 +187,8 @@ pub struct Saved {
     pub doomed: Vec<(AccountId, RemoteRef, Stage)>,
     /// Where uploading each draft written here stood whose latest save its server lacked.
     pub uploads: Vec<(MessageId, Upload)>,
+    /// The accounts not here whose secret the system's credential store was yet to forget.
+    pub secrets_to_forget: Vec<AccountId>,
 }
 
 impl MailStore {
@@ -239,6 +243,9 @@ impl MailStore {
         }
         for (id, upload) in saved.uploads {
             store.restore_upload(id, upload)?;
+        }
+        for id in saved.secrets_to_forget {
+            store.list_secret_to_forget(id);
         }
         store.journal = Journal::default();
         Ok(store)
@@ -301,6 +308,9 @@ impl MailStore {
         for key in journal.doomed {
             let stage = self.servers.doomed.get(&key).copied();
             changes.record_doom(key, stage);
+        }
+        for id in journal.secrets_to_forget {
+            changes.record_secret(id, self.secrets_to_forget.contains(&id));
         }
         changes
     }

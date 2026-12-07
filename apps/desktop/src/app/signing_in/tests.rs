@@ -167,6 +167,7 @@ fn an_icloud_account_whose_servers_take_its_password_is_added_with_the_password_
     assert_eq!((account.email.as_str(), account.display_name.as_str()), ("pim@icloud.com", "pim"));
     assert!(matches!(account.provider, Provider::Icloud(_)));
     assert_eq!(keychain.read(account.id).unwrap(), Some(Secret::new(ICLOUD_PASSWORD)));
+    assert_eq!(rt.state.store.secrets_to_forget().count(), 0, "the password is the account's own");
     assert!(!rt.state.account_sheet.is_open());
     assert!(!shown(&rt, "welcome"), "its mailboxes take the welcome's place");
 }
@@ -190,6 +191,9 @@ fn a_password_the_servers_turn_down_is_said_on_the_sheet_and_nothing_is_kept() {
     assert_eq!(refuses.tried.load(Ordering::Relaxed), 2);
     assert!(said(&rt).is_some());
     assert!(keychain.written().is_empty());
+    rt.state.keys.close();
+    rt.state.take_keys();
+    assert_eq!(rt.state.store.secrets_to_forget().count(), 0, "nothing kept, nothing left to forget");
 }
 
 #[test]
@@ -210,6 +214,7 @@ fn a_sign_in_cancelled_adds_nothing_and_the_password_it_kept_is_forgotten() {
     let (mut rt, woken) = ore(MailStore::new(), Arc::new(held), keychain.clone());
     sign_in_to_icloud(&mut rt, "pim@icloud.com");
     assert!(shown(&rt, "account-sheet-signing-in"));
+    assert_eq!(rt.state.store.secrets_to_forget().count(), 1, "listed before anything is kept");
     click(&mut rt, "account-sheet-cancel");
     assert!(!rt.state.account_sheet.is_open(), "the sheet closes at once");
 
@@ -221,6 +226,8 @@ fn a_sign_in_cancelled_adds_nothing_and_the_password_it_kept_is_forgotten() {
     rt.state.keys.close();
     let [account] = keychain.written()[..] else { panic!("kept once: {:?}", keychain.written()) };
     assert_eq!(keychain.read(account).unwrap(), None);
+    rt.state.take_keys();
+    assert_eq!(rt.state.store.secrets_to_forget().count(), 0, "listed until forgotten");
 }
 
 #[test]
@@ -433,4 +440,25 @@ fn the_sheet_asking_for_an_account_removed_meanwhile_closes() {
     rt.update(|app, tx| app.remove_account(fixture::PERSONAL, Removal::Here, tx.clock()));
     settle(&mut rt, &woken);
     assert!(!rt.state.account_sheet.is_open());
+}
+
+#[test]
+fn a_password_given_again_for_an_account_removed_meanwhile_is_forgotten() {
+    let keychain = Arc::new(Watched::default());
+    let (held, go) = Held::new();
+    let (mut rt, woken) = signed_out(held, keychain.clone());
+    rt.update(|app, _| ore_feature_accounts::renew(app, fixture::PERSONAL));
+    rt.frame(1.0 / 60.0);
+    type_into(&mut rt, "account-sheet-password", ICLOUD_PASSWORD);
+    click(&mut rt, "account-sheet-submit");
+    rt.update(|app, tx| app.remove_account(fixture::PERSONAL, Removal::Here, tx.clock()));
+
+    // The servers take it once the account is gone, and the password is kept again.
+    go.send(()).unwrap();
+    settle(&mut rt, &woken);
+    rt.state.keys.close();
+    assert_eq!(keychain.written().last(), Some(&fixture::PERSONAL));
+    assert_eq!(keychain.read(fixture::PERSONAL).unwrap(), None, "forgotten after it was kept");
+    rt.state.take_keys();
+    assert_eq!(rt.state.store.secrets_to_forget().count(), 0);
 }

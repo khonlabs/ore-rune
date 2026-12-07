@@ -26,6 +26,8 @@ pub(super) struct Journal {
     pub progress: BTreeSet<ScopeKey>,
     /// The messages to delete for good whose deleting moved on, or is over.
     pub doomed: BTreeSet<DoomKey>,
+    /// The accounts whose secret was listed to forget, or is listed no more.
+    pub secrets_to_forget: BTreeSet<AccountId>,
 }
 
 /// One scope of one account's server.
@@ -76,9 +78,10 @@ pub(super) enum OutboxRecord {
 /// yet to be asked or sent of it, a message gone for good, a message in the outbox, its copy for
 /// Sent yet to be filed or nothing left of it, a body or a file that came, how far a scope of a
 /// server has been read or that it is read no more, a message to delete for good from a server or
-/// one deleted. An account gone has each of its messages, outbox messages, scopes and messages to
-/// delete gone among them too. Applying them in any order leaves a copy as the store is, but for
-/// one rule: a record's account comes before it.
+/// one deleted, and an account not here whose secret is still to forget or is forgotten. An
+/// account gone has each of its messages, outbox messages, scopes and messages to delete gone
+/// among them too, and its secret listed to forget. Applying them in any order leaves a copy as the
+/// store is, but for one rule: a record's account comes before it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     accounts: BTreeMap<AccountId, Option<AccountRecord>>,
@@ -88,6 +91,8 @@ pub struct Changes {
     files: BTreeMap<FileKey, Arc<[u8]>>,
     progress: BTreeMap<ScopeKey, Option<Progress>>,
     doomed: BTreeMap<DoomKey, Option<Stage>>,
+    /// Whether each account's secret is now listed to forget.
+    secrets_to_forget: BTreeMap<AccountId, bool>,
 }
 
 impl Changes {
@@ -99,6 +104,7 @@ impl Changes {
             && self.files.is_empty()
             && self.progress.is_empty()
             && self.doomed.is_empty()
+            && self.secrets_to_forget.is_empty()
     }
 
     /// Accounts added, edited or moved, as they now are.
@@ -218,6 +224,17 @@ impl Changes {
         self.doomed.iter().filter(|(_, stage)| stage.is_none()).map(|((account, reference), _)| (*account, reference))
     }
 
+    /// Accounts not here whose secret the system's credential store may still keep, newly listed
+    /// to forget.
+    pub fn secrets_to_forget(&self) -> impl Iterator<Item = AccountId> + '_ {
+        self.secrets_to_forget.iter().filter(|(_, listed)| **listed).map(|(id, _)| *id)
+    }
+
+    /// Accounts whose secret is listed to forget no more: forgotten, or theirs again.
+    pub fn secrets_forgotten(&self) -> impl Iterator<Item = AccountId> + '_ {
+        self.secrets_to_forget.iter().filter(|(_, listed)| !**listed).map(|(id, _)| *id)
+    }
+
     /// These changes followed by `later`: where both have a record, `later`'s stands, and a
     /// message gone for good takes its body and files with it. What a copy that missed some
     /// changes (a write that failed) needs to catch up.
@@ -235,6 +252,7 @@ impl Changes {
         self.files.extend(later.files);
         self.progress.extend(later.progress);
         self.doomed.extend(later.doomed);
+        self.secrets_to_forget.extend(later.secrets_to_forget);
     }
 
     fn record(&self, message: MessageId) -> Option<&MessageRecord> {
@@ -267,6 +285,10 @@ impl Changes {
 
     pub(super) fn record_doom(&mut self, doom: DoomKey, stage: Option<Stage>) {
         self.doomed.insert(doom, stage);
+    }
+
+    pub(super) fn record_secret(&mut self, account: AccountId, listed: bool) {
+        self.secrets_to_forget.insert(account, listed);
     }
 }
 

@@ -128,7 +128,51 @@ fn a_removed_account_takes_all_it_held_and_leaves_the_rest_as_it_was() {
     assert_eq!(changes.messages().count(), 0);
     assert_eq!(changes.unqueued().collect::<Vec<_>>(), [queued]);
     assert_eq!(changes.bodies().count(), 0);
+    assert_eq!(changes.secrets_to_forget().collect::<Vec<_>>(), [PERSONAL]);
+    assert_eq!(store.secrets_to_forget().collect::<Vec<_>>(), [PERSONAL], "its password is still to forget");
     assert_eq!(store.remove_account(PERSONAL), Err(StoreError::UnknownAccount(PERSONAL)));
+}
+
+#[test]
+fn a_secret_is_listed_to_forget_until_the_credential_store_keeps_none_or_its_account_comes() {
+    let mut store = store();
+    let signing_in = AccountId(77);
+
+    store.list_secret_to_forget(signing_in);
+    store.list_secret_to_forget(WORK);
+
+    assert_eq!(store.secrets_to_forget().collect::<Vec<_>>(), [signing_in], "an account here keeps its own");
+    let changes = store.take_changes();
+    assert_eq!(changes.secrets_to_forget().collect::<Vec<_>>(), [signing_in]);
+    assert_eq!(changes.accounts().count(), 0);
+
+    let added = Account::new(signing_in, crate::Provider::Demo, "new@ore.example", "New");
+    store.add_account(added, Vec::new()).unwrap();
+    assert_eq!(store.secrets_to_forget().count(), 0, "a secret kept for an account added is its own");
+    assert_eq!(store.take_changes().secrets_forgotten().collect::<Vec<_>>(), [signing_in]);
+
+    store.remove_account(signing_in).unwrap();
+    store.take_changes();
+    store.secret_forgotten(signing_in);
+    assert_eq!(store.secrets_to_forget().count(), 0);
+    assert_eq!(store.take_changes().secrets_forgotten().collect::<Vec<_>>(), [signing_in]);
+    store.secret_forgotten(signing_in);
+    assert!(store.take_changes().is_empty(), "forgetting what isn't listed changes nothing");
+}
+
+#[test]
+fn secrets_to_forget_are_restored_and_follow_merged_changes() {
+    let mut store = store();
+    store.remove_account(PERSONAL).unwrap();
+    let mut changes = store.take_changes();
+
+    let restored = MailStore::restore(crate::store::tests::saved(&changes)).unwrap();
+    assert_eq!(restored.secrets_to_forget().collect::<Vec<_>>(), [PERSONAL]);
+
+    store.secret_forgotten(PERSONAL);
+    changes.merge(store.take_changes());
+    assert_eq!(changes.secrets_to_forget().count(), 0, "the later record stands");
+    assert_eq!(changes.secrets_forgotten().collect::<Vec<_>>(), [PERSONAL]);
 }
 
 #[test]
@@ -150,12 +194,13 @@ fn changes_that_missed_a_removal_catch_up_with_it() {
 
 #[test]
 fn a_fresh_account_id_is_random_over_63_bits_and_never_one_an_account_here_has() {
-    let store = store();
-    let mut drawn = vec![u64::MAX, 0, 1, PERSONAL.0 << 1, 0x1234_5678_9abc_def0].into_iter();
+    let mut store = store();
+    store.list_secret_to_forget(AccountId(5));
+    let mut drawn = vec![u64::MAX, 0, 1, PERSONAL.0 << 1, 5 << 1, 0x1234_5678_9abc_def0].into_iter();
     let first = store.fresh_account_id(|| drawn.next().unwrap());
     assert_eq!(first, AccountId(u64::MAX >> 1), "kept to what a stored id holds");
     let next = store.fresh_account_id(|| drawn.next().unwrap());
-    assert_eq!(next, AccountId(0x1234_5678_9abc_def0 >> 1), "neither none nor an account's own");
+    assert_eq!(next, AccountId(0x1234_5678_9abc_def0 >> 1), "neither none, an account's own nor a secret's to forget");
 }
 
 #[test]

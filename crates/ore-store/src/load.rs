@@ -15,7 +15,7 @@ use ore_core::{
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
 use crate::codec::{Field, IMAP, SMTP, flags, id, items, key, provider, scope_of, tagged, timestamp};
-use crate::{Error, outbox, requests};
+use crate::{Error, outbox, requests, secrets};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
     let outbox::Loaded { outbox, sent_copies } = outbox::load(connection)?;
@@ -31,6 +31,7 @@ pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
         waiting: requests::waiting(connection)?,
         doomed: requests::doomed(connection)?,
         uploads: requests::uploads(connection)?,
+        secrets_to_forget: secrets::load(connection)?,
     })
 }
 

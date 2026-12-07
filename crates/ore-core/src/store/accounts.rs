@@ -28,20 +28,21 @@ impl PendingWork {
 }
 
 impl MailStore {
-    /// An id no account here has, drawn from `random`. Ids are random over the 63 bits a stored one
-    /// has, never handed out in turn: a password left behind under an id that was once another
-    /// account's is never taken for a new one's.
+    /// An id no account here has, nor one whose secret is listed to forget, drawn from `random`.
+    /// Ids are random over the 63 bits a stored one has, never handed out in turn: a password left
+    /// behind under an id that was once another account's is never taken for a new one's.
     pub fn fresh_account_id(&self, mut random: impl FnMut() -> u64) -> AccountId {
         loop {
             let id = AccountId(random() >> 1);
-            if id.0 != 0 && self.account(id).is_none() {
+            if id.0 != 0 && self.account(id).is_none() && !self.secrets_to_forget.contains(&id) {
                 return id;
             }
         }
     }
 
     /// Adds an account with its mailboxes, which must all be its own, each under a name of its own
-    /// on the server if it has one. It goes last in the sidebar.
+    /// on the server if it has one. It goes last in the sidebar. A secret kept for it is its own,
+    /// so is no longer listed to forget.
     pub fn add_account(&mut self, account: Account, mailboxes: Vec<Mailbox>) -> Result<(), StoreError> {
         if self.account(account.id).is_some() {
             return Err(StoreError::DuplicateAccount(account.id));
@@ -61,6 +62,9 @@ impl MailStore {
             }
         }
         self.journal.accounts.insert(account.id);
+        if self.secrets_to_forget.remove(&account.id) {
+            self.journal.secrets_to_forget.insert(account.id);
+        }
         self.accounts.push(account);
         self.next_mailbox = mailboxes.iter().map(|m| m.id.0).fold(self.next_mailbox, u64::max);
         self.mailboxes.extend(mailboxes);
@@ -108,7 +112,7 @@ impl MailStore {
     /// files, drafts and copies on the server, how far the server was read, what the server was
     /// yet to be asked, and what it has in the outbox or has yet to file in its server's Sent, of
     /// which [`pending_work`](Self::pending_work) says what is here alone. Its server keeps its
-    /// own copy.
+    /// own copy. Its secret is listed to forget.
     pub fn remove_account(&mut self, id: AccountId) -> Result<(), StoreError> {
         let position = self.position(id).ok_or(StoreError::UnknownAccount(id))?;
         let mailboxes: Vec<MailboxId> = self.mailboxes_of(id).map(|m| m.id).collect();
@@ -122,6 +126,7 @@ impl MailStore {
         self.threads.forget(id);
         self.mailboxes.retain(|m| m.account != id);
         self.accounts.remove(position);
+        self.secrets_to_forget.insert(id);
 
         // Each record goes: the account and every message, outbox message and scope it had. Each
         // account below it moves up one.
@@ -131,12 +136,38 @@ impl MailStore {
         self.journal.outbox.extend(queued);
         self.journal.progress.extend(scopes);
         self.journal.doomed.extend(doomed);
+        self.journal.secrets_to_forget.insert(id);
         let messages = &self.messages;
         self.journal.bodies.retain(|message, _| messages.contains_key(message));
         self.journal.files.retain(|(message, _), _| messages.contains_key(message));
         self.revision += 1;
         self.text_revision += 1;
         Ok(())
+    }
+
+    /// The accounts not here whose secret the system's credential store may still keep: each
+    /// removed, or signed in to and never added, until the credential store is found to keep none
+    /// ([`secret_forgotten`](Self::secret_forgotten)). Saved with the rest, so a secret that
+    /// couldn't be forgotten (a store locked, Ore quit first) is forgotten another time.
+    pub fn secrets_to_forget(&self) -> impl Iterator<Item = AccountId> + '_ {
+        self.secrets_to_forget.iter().copied()
+    }
+
+    /// Lists account `id`'s secret to forget: the credential store may keep one though Ore has no
+    /// account `id`, as a sign-in for an account not yet added is about to keep one, or kept one
+    /// for an account removed meanwhile. An account here keeps its secret: asking for one changes
+    /// nothing.
+    pub fn list_secret_to_forget(&mut self, id: AccountId) {
+        if self.account(id).is_none() && self.secrets_to_forget.insert(id) {
+            self.journal.secrets_to_forget.insert(id);
+        }
+    }
+
+    /// The credential store keeps no secret for account `id`: it is listed to forget no more.
+    pub fn secret_forgotten(&mut self, id: AccountId) {
+        if self.secrets_to_forget.remove(&id) {
+            self.journal.secrets_to_forget.insert(id);
+        }
     }
 
     /// What account `id` holds here alone, which removing it would lose.

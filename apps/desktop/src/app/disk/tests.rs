@@ -142,6 +142,59 @@ fn closing_writes_the_last_changes_before_it_returns() {
     assert_eq!(loaded.accounts(), store.accounts(), "written before closing returned");
 }
 
+/// Whether the files of the database at `path`, its log included, hold `bytes` anywhere.
+fn holds(path: &Path, bytes: &[u8]) -> bool {
+    let log = path.with_extension("sqlite-wal");
+    let files = [path, log.as_path()].into_iter().filter_map(|file| std::fs::read(file).ok());
+    files.into_iter().any(|read| read.windows(bytes.len()).any(|window| window == bytes))
+}
+
+#[test]
+fn a_save_that_removes_an_account_leaves_nothing_of_its_mail_in_the_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut disk, _) = reopen(&path);
+    let mut store = MailStore::new();
+    let inbox = Mailbox::new(INBOX, HOME, MailboxRole::Inbox, "INBOX");
+    store.add_account(Account::new(HOME, Provider::Demo, "me@home.example", "Me"), vec![inbox]).unwrap();
+    let message = store.ingest(arrival("Plans")).unwrap();
+    store.set_body(message, Body::text("The zebraquokka plan.")).unwrap();
+    save(&mut disk, store.take_changes());
+    // The disk does its jobs in order: once the body comes back, the save before it is written.
+    assert!(body(&mut disk, message).is_some());
+    assert!(holds(&path, b"zebraquokka"));
+
+    store.remove_account(HOME).unwrap();
+    save(&mut disk, store.take_changes());
+    assert_eq!(body(&mut disk, message), None);
+    assert!(!holds(&path, b"zebraquokka"), "not even in the log, with the file still open");
+    close(&mut disk);
+}
+
+#[test]
+fn a_scrub_a_quit_cut_off_is_done_when_the_file_next_opens() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = MailStore::new();
+    let inbox = Mailbox::new(INBOX, HOME, MailboxRole::Inbox, "INBOX");
+    store.add_account(Account::new(HOME, Provider::Demo, "me@home.example", "Me"), vec![inbox]).unwrap();
+    let message = store.ingest(arrival("Plans")).unwrap();
+    store.set_body(message, Body::text("The zebraquokka plan.")).unwrap();
+    // The removal is saved, and Ore quits before the scrub after it.
+    let mut database = Database::open(&path).unwrap();
+    database.save(&store.take_changes()).unwrap();
+    store.remove_account(HOME).unwrap();
+    database.save(&store.take_changes()).unwrap();
+    drop(database);
+    assert!(holds(&path, b"zebraquokka"), "search's index keeps its words");
+
+    let (mut disk, _) = reopen(&path);
+    // Done after the mail came to the window, and before any job asked for after.
+    assert_eq!(body(&mut disk, message), None);
+    assert!(!holds(&path, b"zebraquokka"));
+    close(&mut disk);
+}
+
 #[test]
 fn a_file_that_isnt_mail_is_refused_and_left_as_it_was() {
     let folder = tempfile::tempdir().unwrap();

@@ -434,7 +434,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - ยังไม่ส่งคำตอบทางเมล (iTIP REPLY มีใน domain แล้ว) ให้ account ที่ไม่มีปฏิทินใน Ore: การ์ดของ account นั้นบอก "Not on your
     calendar yet"
 
-## M8 — สิ่งที่ยังขาดเมื่อเทียบกับ release notes ของเดิม 🚧
+## M8 — สิ่งที่ยังขาดเมื่อเทียบกับ release notes ของเดิม ✅
 
 ไล่ release notes ทุกฉบับของ Ore เดิมเทียบกับโค้ด แล้วทำส่วนที่ยังไม่มี
 
@@ -594,6 +594,36 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     เดียวกับ connection ที่หลุดหรือเงียบ ("The server took too long to answer.")
   - start worker ส่งเมลไม่ได้เคยไม่ปลุกหน้าต่าง ผลจึงค้างจนมีอะไรอื่นปลุก; `Workers::ask` คืน job ที่ทำไม่ได้กลับมาให้คนเรียกทำต่อ
     เอง (ส่งเมล: ล้มเป็น `Later`, invitation: อ่านจาก job นั้นบน UI thread, logo: ตอบว่าไปไม่ถึงเว็บ)
+- [x] ลบ account แล้วเก็บกวาดต่อจนเสร็จ และลองใหม่ถ้ารอบแรกไม่จบ (0.0.13 "Removing an account keeps cleaning up, and tries
+  again if the first pass does not finish") — สองสิ่งที่อาจค้างหลังลบถูกจำไว้ในไฟล์เมลใน transaction เดียวกับการลบ แล้วลองจน
+  สำเร็จ เหมือนเดิม: secret ใน keychain (V15 `secret_to_forget`, เดิม `droppedAccount`: ลืมไม่ได้ → บอกว่า Ore จะลองอีกเมื่อเปิด
+  ครั้งหน้า และทุกครั้งที่เปิด Ore กวาดรายการเงียบ ๆ; sign in ของ account ใหม่ที่ไม่ถูกเพิ่มหลังเก็บ secret แล้วก็อยู่ในรายการ
+  เหมือน `markDropped`) และเมลที่ยังอ่านกลับได้จากไฟล์ (V15 `scrub_due`, เดิม `pendingScrub`: scrub หลัง save ที่ลบ แล้วลองอีก
+  ตอนปิดและหลังเปิดครั้งหน้า); ต่างจากเดิม:
+  - ไม่ VACUUM ทั้งไฟล์: ทุก connection เปิด `secure_delete` (แถวที่ลบและ page ที่ว่างถูกเขียนทับด้วยศูนย์ทันที — SQLite ที่ Ore
+    bundle มาทำได้ทุกระบบ ต่างจากของ macOS ที่เดิมใช้ ซึ่งได้แค่ `FAST`) scrub จึงเหลือแค่สร้าง index ค้นใหม่ (FTS5 `optimize`)
+    และล้าง WAL (`wal_checkpoint(TRUNCATE)`): ไม่ต้องมีที่ว่างเท่าไฟล์และไม่ถือ write ไว้นาน จึงไม่ต้องนับครั้งที่ลองแล้วลดเหลือ
+    วันละครั้งแบบเดิม; มีโปรแกรมอื่นอ่านไฟล์อยู่ → ยังค้าง ไม่นับว่าสำเร็จ (test ทุกทางอ่าน bytes ของไฟล์และ WAL ตรง ๆ)
+  - id ของ sign in ใหม่เข้ารายการก่อน sign in เริ่ม ไม่ใช่หลังล้ม: ไม่มีช่วงที่ secret ถูกเก็บแล้วแต่ยังไม่มีใครรู้ว่าต้องลืม
+  - ไฟล์จาก Ore ก่อน V15 (ยังไม่เคยออกให้ใช้) ไม่ถูก VACUUM ย้อนหลังครั้งเดียว: การลบก่อนหน้านั้นอาจเหลือร่องรอยใน page ที่ว่าง
+  - body และไฟล์แนบอยู่ใน database ไม่มีโฟลเดอร์ให้ลบตามทีหลัง (`finishDropping` ของเดิม)
+  - แก้ไประหว่างทาง: ปฏิทินของ account ที่ลบเคยรอ sync ของปฏิทินเอาออกใน poll ถัดไป (save คนละครั้งกับเมล) ตอนนี้ออกใน save
+    เดียวกัน; รหัสที่ให้ใหม่ใน Password Required กับ account ที่ถูกลบระหว่างรอ server เคยค้างใน keychain ตลอดไป ตอนนี้เข้ารายการ
+    แล้วถูกลืม
+- [x] ผลค้นแสดงส่วนของ body ที่เจอ (0.0.17 "A match in the body opens on that part of the message instead of the first lines")
+  — แถวของผลค้นแสดง excerpt รอบคำที่เจอแทนบรรทัดแรก และคำที่เจอเป็นตัวหนา เหมือน `MessageRow` ของเดิม: มีตั้งแต่ M4d/M5a
+  (`message-list/excerpts`, ตัดบน disk thread)
+- [x] จำนวนที่ยังไม่อ่านนับทั้ง mailbox (0.0.26 "Unread counts cover the whole mailbox") — นับเมลทุกฉบับใน mailbox ที่ Ore
+  เก็บ ไม่ใช่แค่แถวที่ list แสดง เหมือนเดิมที่นับจากเมลในเครื่อง (`message_unread`) ไม่ใช่ตัวเลขของ server: มีอยู่แล้ว
+  (`MailStore::unread_count`, index ต่อ mailbox)
+- [x] เส้นเหนือแถบล่างของ sidebar (0.0.3 / 0.0.18 "one line above the footer") — ถูกแทนในเดิมเองด้วยขอบที่จาง (0.0.23 "Rows that
+  scroll under the sidebar footer blur", `scrollEdgeEffectStyle(.soft)`, ไม่มี `Divider` ที่แถบล่างใน source ล่าสุด) ซึ่ง Ore นี้ทำ
+  แล้วข้างบน
+
+### รอ Rune
+
+สองข้อที่เหลือ Ore ทำเองไม่ได้โดยไม่อ้อม framework: ต้องให้ Rune เปิดทางก่อน แล้วจึงเป็นงานเล็กในที่เดียวที่เขียนไว้ในแต่ละข้อ
+
 - [ ] ลิงก์โทรศัพท์ (`tel:`) ใน event เปิดได้ (0.0.28 "Links in an event open only web, mail, and phone addresses") —
   ยังทำไม่ได้: `Tx::open_url` ของ Rune เปิดแค่ `http:`, `https:` และ `mailto:` (ชุดเดียวกับ web build ของมัน) และปฏิเสธ
   `tel:` ก่อนจะทำอะไร การเปิดเองผ่าน `open`/`xdg-open`/`ShellExecute` คือการอ้อม framework; ต้องให้ Rune รับ `tel:` (ทุกระบบที่มัน

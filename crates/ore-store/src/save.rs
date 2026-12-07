@@ -1,13 +1,14 @@
 //! Writing the store's changes, each record as it now stands. A record is updated where it is,
 //! never deleted and made again, so what hangs off it (a message's body, a mailbox's filings)
 //! stays; the lists inside a record (a message's addresses, an account's aliases) are written
-//! afresh. An account removed goes with all it held. What search reads of a message follows it:
+//! afresh. An account removed goes with all it held, and leaves a scrub owed. What search reads of a message follows it:
 //! its preview until its body comes, then its body. A file is written once it comes, and goes
 //! with its message or its part. A draft is written with the message it is filed as, and goes
 //! when that is no draft any more; a server's copy of a message likewise, when the message is
 //! known here alone. How far a scope was read is written with the messages that read brought,
 //! in the same transaction. The outbox is written as [`outbox`](crate::outbox) says, and what
-//! each server is yet to be asked as [`requests`](crate::requests) does.
+//! each server is yet to be asked as [`requests`](crate::requests) does, and the secrets to forget
+//! as [`secrets`](crate::secrets) does.
 
 use ore_core::{
     AccountId, AccountRecord, Address, Attachments, Body, Changes, Draft, Message, MessageId, Progress, ServerCopy,
@@ -16,7 +17,7 @@ use ore_core::{
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::codec::{Field, IMAP, SMTP, Tagged, key, list, micros, provider_tag, scope};
-use crate::{Error, outbox, requests, search};
+use crate::{Error, outbox, requests, scrub, search, secrets};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for record in changes.accounts() {
@@ -26,6 +27,7 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
         // Its aliases, mailboxes, messages and outbox go with it, and all that hangs off those. Its
         // messages are among those removed too, which takes their text out of search.
         tx.prepare_cached("DELETE FROM account WHERE id = ?1")?.execute([key(id.0)?])?;
+        scrub::owe(tx)?;
     }
     for record in changes.messages() {
         message(tx, record)?;
@@ -42,6 +44,7 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
     }
     outbox::save(tx, changes)?;
     requests::save(tx, changes)?;
+    secrets::save(tx, changes)?;
     for (account, read, progress) in changes.progress() {
         self::progress(tx, account, read, progress)?;
     }

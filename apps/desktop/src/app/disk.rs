@@ -28,7 +28,10 @@
 //! place ([`Disk::start_over`]).
 //!
 //! A save that fails (a disk full or failing) is kept, and tried again with the next save, the
-//! later records standing over its own; until then, a body it holds is read from it. Closing
+//! later records standing over its own; until then, a body it holds is read from it. A save that
+//! removes an account is followed by a scrub of the file ([`Database::scrub`]), so nothing of its
+//! mail can be read back from it. The file says while one is owed: one that fails, or that a quit
+//! cuts off, is tried again when the file closes and when it next opens. Closing
 //! ([`Disk::close`]) saves the last changes and waits for the file to close, the one time the
 //! window waits on the disk: the app is going, and what isn't written then is lost.
 
@@ -130,7 +133,7 @@ enum Job {
         path: PathBuf,
         stamp: String,
     },
-    Save(Changes, CalendarChanges),
+    Save(Box<Changes>, CalendarChanges),
     Body(MessageId),
     /// Say which of these messages have no body here.
     WithoutBodies(Vec<MessageId>),
@@ -220,7 +223,7 @@ impl Disk {
     /// Nothing goes when neither changed.
     pub(crate) fn save(&mut self, mail: Changes, calendars: CalendarChanges) {
         if !mail.is_empty() || !calendars.is_empty() {
-            self.send(Job::Save(mail, calendars));
+            self.send(Job::Save(Box::new(mail), calendars));
         }
     }
 
@@ -346,7 +349,7 @@ impl Keeper {
         match job {
             Job::Open(source) => self.open(source),
             Job::StartOver { path, stamp } => self.start_over(path, &stamp),
-            Job::Save(mail, calendars) => self.save(mail, calendars),
+            Job::Save(mail, calendars) => self.save(*mail, calendars),
             Job::Body(message) => {
                 let body = self.body(message);
                 self.answer(Done::Body(message, body));
@@ -385,6 +388,7 @@ impl Keeper {
             Job::KeepLogo { domain, kept } => self.keep_logo(&domain, &kept),
             Job::ClearLogos => self.clear_logos(),
             Job::Close => {
+                self.scrub();
                 // Closing the connection folds its write-ahead log back into the file.
                 self.database = None;
                 self.answer(Done::Closed);
@@ -404,6 +408,8 @@ impl Keeper {
                 Ok((database, loaded)) => {
                     self.database = Some(database);
                     self.answer(Done::Loaded(Box::new(loaded)));
+                    // One a quit cut off, after the window has its mail.
+                    self.scrub();
                 }
                 Err(why) => self.answer(Done::Unopened(Unopened { path, why })),
             },
@@ -425,13 +431,14 @@ impl Keeper {
     }
 
     /// Writes what changed with any a failed save left: the mail all in one, the calendars all in
-    /// another. Without a database (it couldn't be opened, which the window was told) there is
-    /// nowhere to write them.
+    /// another; then, when they removed an account and all is written, scrubs the file. Without a
+    /// database (it couldn't be opened, which the window was told) there is nowhere to write them.
     fn save(&mut self, mail: Changes, calendars: CalendarChanges) {
         let Some(database) = &mut self.database else { return };
         let failing = !self.unsaved.is_empty() || !self.unsaved_calendars.is_empty();
         self.unsaved.merge(mail);
         self.unsaved_calendars.merge(calendars);
+        let removing = self.unsaved.removed_accounts().next().is_some();
         let mut failed = None;
         if !self.unsaved.is_empty() {
             match database.save(&self.unsaved) {
@@ -445,10 +452,21 @@ impl Keeper {
                 Err(err) => failed = failed.or(Some(err)),
             }
         }
-        if let Some(err) = failed
-            && !failing
+        match failed {
+            None if removing => self.scrub(),
+            Some(err) if !failing => self.answer(Done::SaveFailed(err.to_string())),
+            _ => {}
+        }
+    }
+
+    /// Scrubs the file when it is owed a scrub ([`Database::scrub_due`]). One that fails stays
+    /// owed, and no one is told: the account and its mail are gone from the window, and what the
+    /// file still keeps of them is cleared on the next try.
+    fn scrub(&mut self) {
+        if let Some(database) = &mut self.database
+            && database.scrub_due().unwrap_or(false)
         {
-            self.answer(Done::SaveFailed(err.to_string()));
+            database.scrub().ok();
         }
     }
 

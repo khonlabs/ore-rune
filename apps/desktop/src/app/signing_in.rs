@@ -9,6 +9,11 @@
 //! finish, as a connection can't be taken back half made; one on a service's page stops waiting
 //! for the person. What either kept for an account never added is forgotten; what it kept for an
 //! account Ore has is what the person gave, and the account syncs with it.
+//!
+//! An account to add has its id listed among the secrets to forget before its sign-in can keep
+//! anything, and stays listed until the account is added or the credential store keeps nothing
+//! for it ([`super::keys`]): a sign-in Ore quit in the middle of leaves nothing behind for good.
+//! One that renewed an account removed meanwhile is listed then.
 
 mod web;
 
@@ -297,7 +302,11 @@ impl App {
         };
         let whose = match renewing {
             Some(account) => Whose::Known(account),
-            None => Whose::New(self.store.fresh_account_id(random_u64)),
+            None => {
+                let account = self.store.fresh_account_id(random_u64);
+                self.store.list_secret_to_forget(account);
+                Whose::New(account)
+            }
         };
         self.sign_ins.start(whose, job);
     }
@@ -352,12 +361,23 @@ impl App {
                 self.keys.forget(account, taken.email());
                 return;
             }
+            // Whatever it kept before it failed is for no account.
+            (Whose::New(account), Err(why)) => {
+                self.keys.sweep(account);
+                Err(why)
+            }
+            // Removed while it signed in again: what it kept is for no account either.
+            (Whose::Known(account), Ok(_)) if self.store.account(account).is_none() => {
+                self.store.list_secret_to_forget(account);
+                self.keys.sweep(account);
+                Ok(())
+            }
             (Whose::Known(account), Ok(_)) => {
                 self.refresh_account(account);
                 self.refresh_calendars(account);
                 Ok(())
             }
-            (_, Err(why)) => Err(why),
+            (Whose::Known(_), Err(why)) => Err(why),
         };
         if awaited {
             accounts::signed_in(self, told);
