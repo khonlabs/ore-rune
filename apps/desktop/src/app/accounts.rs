@@ -19,8 +19,10 @@ use super::keys::unrevoked;
 impl App {
     pub(crate) fn edit_account(&mut self, id: AccountId, edit: AccountEdit) {
         if let Err(err) = self.store.edit_account(id, edit) {
-            self.report(err);
+            return self.report(err);
         }
+        // An alias taken away may be what a composer writes from.
+        composer::follow_accounts(self);
     }
 
     pub(crate) fn move_account(&mut self, id: AccountId, position: usize) {
@@ -41,7 +43,7 @@ impl App {
             .filter(|&m| self.selection.contains(m) || self.store.message(m).is_some_and(|m| m.account != id))
             .collect();
         let fallback = self.selection.fallback(&staying);
-        composer::forget_account(self, id);
+        composer::account_removed(self, id);
         self.forget_closed_originals();
         let Some(account) = self.store.account(id).cloned() else {
             return self.report(StoreError::UnknownAccount(id));

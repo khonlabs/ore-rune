@@ -1,6 +1,7 @@
 //! What a composer asks of the person, one thing at a time, over the window while it is expanded:
 //! where the message goes from (the From menu, built with its field), whether to throw the draft
-//! away, and what they have to know. A minimized composer's question waits until it is expanded.
+//! away or close a message kept nowhere, and what they have to know. A minimized composer's
+//! question waits until it is expanded.
 
 use ore_ui::{Scheme, space, widgets};
 use rune::{El, row, text};
@@ -16,6 +17,8 @@ pub(crate) enum Asking {
     From,
     /// Whether to throw the draft away.
     Discard,
+    /// Whether to close a message kept nowhere: its account is gone, with no other left.
+    Close,
     /// Something to read under its title, why it can't be sent or what it started without; then the
     /// field to put right, if there is one.
     Alert { title: String, message: String, then: Option<Field> },
@@ -31,36 +34,60 @@ impl Asking {
 pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     let Some(id) = host.dock().expanded() else { return };
     match host.dock().composer(id).and_then(|composer| composer.asking.as_ref()) {
-        Some(Asking::Discard) => discard_dialog::<H>(id, scheme, layer),
+        Some(Asking::Discard) => confirm::<H>(id, &DISCARD, scheme, layer),
+        Some(Asking::Close) => confirm::<H>(id, &CLOSE, scheme, layer),
         Some(Asking::Alert { title, message, .. }) => alert::<H>(id, title, message, scheme, layer),
         Some(Asking::From) | None => {}
     }
 }
 
-/// Discarding deletes what was written, with no way back: keeping it is the default.
-fn discard_dialog<H: ComposerHost>(id: ComposerId, scheme: &Scheme, layer: &mut Vec<El>) {
+/// A question whose yes loses what was written, with no way back: keeping it is the default.
+struct Confirm {
+    /// The dialog's key, after its composer's.
+    key: &'static str,
+    title: &'static str,
+    said: &'static str,
+    /// What the button that goes ahead says.
+    act: &'static str,
+}
+
+const DISCARD: Confirm = Confirm {
+    key: "discard",
+    title: "Discard this draft?",
+    said: "The message is deleted here and from the server’s Drafts.",
+    act: "Discard Draft",
+};
+
+const CLOSE: Confirm = Confirm {
+    key: "close",
+    title: "Close this message?",
+    said: "There’s nowhere to keep it as a draft, so it can’t be recovered.",
+    act: "Close Message",
+};
+
+/// `asked` as a dialog over the window; going ahead throws composer `id`'s message away.
+fn confirm<H: ComposerHost>(id: ComposerId, asked: &Confirm, scheme: &Scheme, layer: &mut Vec<El>) {
     let k = &scheme.kit;
     let footer = row()
         .gap(space::SM)
         .child(
-            Button::new("Discard Draft")
+            Button::new(asked.act)
                 .variant(ButtonVariant::Danger)
                 .on_press(move |host: &mut H| discard(host, id))
                 .build(k)
-                .key(id.key("discard-confirm")),
+                .key(id.key(&format!("{}-confirm", asked.key))),
         )
         .child(
             Button::new("Cancel")
                 .variant(ButtonVariant::Submit)
                 .on_press(move |host: &mut H| stop_asking(host, id))
                 .build(k)
-                .key(id.key("discard-cancel"))
+                .key(id.key(&format!("{}-cancel", asked.key)))
                 .default_button()
                 .autofocus(),
         );
-    let said =
-        text("The message is deleted here and from the server’s Drafts.").font(k.ty.ui).color(k.c.text_base).wrap();
-    Dialog::new(id.key("discard"), "Discard this draft?")
+    let said = text(asked.said).font(k.ty.ui).color(k.c.text_base).wrap();
+    Dialog::new(id.key(asked.key), asked.title)
         .child(widgets::dialog_body(k, said))
         .footer(footer)
         .fit()

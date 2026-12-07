@@ -21,6 +21,7 @@ mod autosave;
 mod dock;
 mod fields;
 mod files;
+mod following;
 mod keys;
 mod leaving;
 mod panel;
@@ -119,10 +120,20 @@ pub fn leave_all<H: ComposerHost>(host: &mut H) {
     }
 }
 
-/// Closes every composer of `account`, keeping nothing written in them: the account is being
-/// removed, with its drafts.
-pub fn forget_account<H: ComposerHost>(host: &mut H, account: AccountId) {
-    leaving::forget_account(host, account);
+/// Moves the composers writing from `account`, which is being removed with its drafts, to the
+/// first account that stays, kept there at once, saying so; with none staying they stay open, kept
+/// nowhere. Those getting ready to answer or go on with one of its messages close. Ask it before
+/// the account leaves the store.
+pub fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId) {
+    following::account_removed(host, account);
+}
+
+/// Moves each composer on from what the accounts no longer offer: ask it once an account is added
+/// or edited, or its server lists the addresses it sends from. An address its account no longer
+/// sends from gives way to the account's own, saying so; a message kept nowhere goes to the first
+/// account there is. True when a composer changed.
+pub fn follow_accounts<H: ComposerHost>(host: &mut H) -> bool {
+    following::follow_accounts(host)
 }
 
 /// The dock's layers, for the window to lay over its content. The From menu goes into `layer`.
@@ -155,11 +166,11 @@ pub fn shortcuts() -> ShortcutGroup {
     ShortcutGroup { title: "Writing", shortcuts: keys::shortcuts() }
 }
 
-/// Keeps composer `id`'s draft as it stands, unless there is nothing in it: what was kept before
-/// stays until the composer closes.
+/// Keeps composer `id`'s draft as it stands, unless there is nothing in it or nowhere to keep it:
+/// what was kept before stays until the composer closes.
 fn save<H: ComposerHost>(host: &mut H, id: ComposerId) {
     let Some(writing) = host.dock().writing(id) else { return };
-    if writing.draft.has_content() {
+    if writing.draft.has_content() && following::is_kept_somewhere(host, id) {
         let (draft, taken_from) = (writing.draft.clone(), writing.taken_from);
         host.save_draft(draft, taken_from);
     }

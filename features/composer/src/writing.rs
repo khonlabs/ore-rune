@@ -166,11 +166,25 @@ impl Writing {
     /// Sends it from `email` of `account`. Another account's signature takes the place of the one
     /// Ore placed, and the caret stays where it was in the person's own text.
     pub(crate) fn send_from(&mut self, account: &Account, email: &str, now: f64) {
+        if self.go_from(account, email) {
+            self.edited(now);
+        }
+    }
+
+    /// Goes from `email` of `account` because the account or address it went from went: what
+    /// changes is kept at once ([`Event::Moved`]).
+    pub(crate) fn moved_to(&mut self, account: &Account, email: &str) -> Effect {
+        if self.go_from(account, email) { self.saving.step(Event::Moved) } else { Effect::None }
+    }
+
+    /// Has the draft go from `email` of `account`, its signature following and the body showing it.
+    /// True when that changed it.
+    fn go_from(&mut self, account: &Account, email: &str) -> bool {
         let (account_before, from_before) = (self.draft.account, self.draft.from.clone());
         let own_end = self.draft.own_text_end();
         self.draft.send_from(account, email);
         if self.draft.account == account_before && self.draft.from == from_before {
-            return;
+            return false;
         }
         if self.body.text != self.draft.text {
             let (caret, _) = self.body.range();
@@ -179,7 +193,7 @@ impl Writing {
             self.body.focused = focused;
             self.body.set_caret(if caret <= own_end { caret } else { self.draft.own_text_end() });
         }
-        self.edited(now);
+        true
     }
 
     /// Attaches `files` at `now`.

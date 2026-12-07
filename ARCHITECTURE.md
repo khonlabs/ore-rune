@@ -1369,8 +1369,18 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     account รอ sign in) → เริ่มจาก `read` ทันที (preview + บอกว่าไม่ครบ). เมลที่มาถึงขณะ disk ยังอ่านอยู่ (reader ขอไว้ก่อน)
     → `Overtaken`: อ่านซ้ำแทนการขอ server รอบสอง; composer ที่ปิดระหว่างรอ (รวมของ account ที่ลบ) ถูกลืม
     (`Dock::is_preparing`)
-  - `Asking` ทีละอย่างทับหน้าต่างขณะ composer ขยาย: เมนู From, ถามก่อนทิ้ง draft ที่มีเนื้อหา, สิ่งที่ต้องบอก (เช่นส่งไม่ได้เพราะ
-    ไม่มีผู้รับ แล้วพาไปที่ field นั้น); ระหว่างถาม คีย์ของหน้าต่างไม่ทำงาน (`Dock::is_asking`)
+  - `Asking` ทีละอย่างทับหน้าต่างขณะ composer ขยาย: เมนู From, ถามก่อนทิ้ง draft ที่มีเนื้อหา, ถามก่อนปิดข้อความที่ไม่มีที่เก็บ
+    (ขยาย composer ที่ย่ออยู่ให้เห็นคำถาม), สิ่งที่ต้องบอก (เช่นส่งไม่ได้เพราะไม่มีผู้รับ แล้วพาไปที่ field นั้น); ระหว่างถาม
+    คีย์ของหน้าต่างไม่ทำงาน (`Dock::is_asking`)
+  - **From ที่หายไป (`following.rs`)** — ที่เขียนไว้ไม่หาย: ข้อความย้ายไปที่ที่เหลือแล้วบอก (ข้อความเดียวกับ Ore เดิม)
+    - `composer::account_removed(host, id)` (ก่อน store ลบ account): composer ที่เขียนจากมันไป account แรกที่เหลือและมี Drafts
+      (`Writing::moved_to` → `Event::Moved` เก็บทันที — `save_draft` ของ store ย้าย draft ฉบับเดิมไป Drafts ของ account นั้น)
+      แล้วบอก "Account Removed"; ไม่มี → ข้อความไม่มีที่เก็บ: autosave ข้าม (`is_kept_somewhere`), ปิดแล้วถาม (`Asking::Close`);
+      composer ที่ยัง `Preparing` คำตอบหรือ draft ของเมลของมันปิด เพราะสิ่งที่จะเริ่มจากไปกับ account
+    - `composer::follow_accounts(host)` หลัง `edit_account` และ sync poll ที่เปลี่ยน store: address ที่ account ไม่ส่งจากแล้ว
+      (alias ที่เอาออก หรือรายชื่อ send-as ใหม่ของ Gmail) → address ของ account เอง + "From Address Unavailable"; ข้อความที่ไม่มีที่เก็บ
+      → account แรกที่มี Drafts (account ที่เพิ่งเพิ่มมีเมื่อ server list mailbox แล้ว) และคำถามก่อนปิดหายไป; เรียกซ้ำโดยไม่มีอะไร
+      หายไม่เปลี่ยนอะไร
   - คีย์ของ composer มาก่อน field (`keys.rs`): ⇧⌘D ส่ง, ⇧⌘A แนบไฟล์, ⇧⌘⌫ ทิ้ง, ⌥⌘1–4 ไป To/Cc/Bcc/Subject; ⌘N ของหน้าต่าง
     ทำงานจากใน composer ด้วย
 - **autosave (`autosave.rs`)** — state machine `Saving`: เก็บ `PAUSE` (0.5 s) หลังหยุดพิมพ์ และทุก `LONGEST` (5 s) ระหว่างพิมพ์ต่อ
@@ -1546,8 +1556,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   myapps.microsoft.com) → + Remove and Open App Permissions (ลบแบบ `Here` แล้ว `SettingsHost::open_link(page)`: "Ore keeps
   its access to … until you remove Ore from that account’s app permissions, …"); ปิด panel หรือเปลี่ยนหน้า → กลับไปที่รายการ, account ที่หายไป →
   แสดงรายการ
-- **app** — `App::remove_account(id, removal, now)`: ลืม secret (`Revoking` → `Keys::forget_and_revoke`, ดูรหัสผ่าน) → จำแถวที่จะเลือกแทน (นับเฉพาะแถวที่อยู่ต่อ + แถวที่เลือก) → ปิด composer ของ account
-  (`composer::forget_account`: ที่เขียนจากมัน หรือกำลังเตรียมตอบ/แก้เมลของมัน ไม่เก็บอะไร) ก่อนลบจาก store → `History::forget`
+- **app** — `App::remove_account(id, removal, now)`: ลืม secret (`Revoking` → `Keys::forget_and_revoke`, ดูรหัสผ่าน) → จำแถวที่จะเลือกแทน (นับเฉพาะแถวที่อยู่ต่อ + แถวที่เลือก) → `composer::account_removed`
+  (ที่เขียนจากมันย้ายไป account ที่เหลือ, ที่เตรียมตอบ/แก้เมลของมันปิด — ดูเขียนเมล) ก่อนลบจาก store → `History::forget`
   การเปลี่ยนที่ไม่เหลืออะไรให้เอาคืน แล้วปิด notice ของมัน → `Arrangement::forget` (ว่า account เคยปิดไว้) → refresh Outbox →
   scope ที่เป็น mailbox ของมันไป All Inboxes ไม่งั้น `Event::Changed { fallback }`; body ที่ cache ไว้และผลของเมลที่กำลังส่ง
   ไม่ต้องทำอะไร: id ของเมลและ outbox ไม่เคยใช้ซ้ำ store จึงข้ามผลของ id ที่ไม่รู้จัก

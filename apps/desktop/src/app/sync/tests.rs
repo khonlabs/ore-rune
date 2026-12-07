@@ -12,6 +12,7 @@ use ore_core::{
     MailIntent, MailboxId, MailboxRole, MessageId, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
     RemoteRef, Scope, Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
+use ore_feature_composer as composer;
 use ore_feature_settings::Removal;
 use ore_feature_sidebar::status_key;
 use ore_keychain::{Keychain, MemoryKeychain};
@@ -26,7 +27,7 @@ use super::watching::Watcher;
 use super::{Providers, Revoker, Servers, demo, unkept};
 use crate::app::outside::Clients;
 use crate::app::{App, stamp};
-use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, window};
+use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, type_text, window};
 
 /// The account the tests keep up to date, beside the demo's own.
 const SYNCED: AccountId = AccountId(3);
@@ -591,6 +592,34 @@ fn an_account_removed_is_no_longer_kept_up_to_date() {
     assert!(!rt.update_if(|app, _| app.get_mail()), "no server is left to ask");
     settle(&mut rt, &woken);
     assert_eq!(server.calls(), calls, "its server is asked nothing more");
+}
+
+#[test]
+fn a_message_kept_nowhere_goes_to_an_account_added_once_its_drafts_is_listed() {
+    let server = keeping_drafts();
+    let (mut rt, woken) = window(demo().syncing_with(Box::new(Providers::default().serving(SYNCED, &server))));
+    rt.update(|app, _| assert!(composer::open(app, composer::Request::New(Box::default()))));
+    settle(&mut rt, &woken);
+    type_text(&mut rt, "ploy@ore.example");
+    let accounts: Vec<AccountId> = rt.state.store.accounts().iter().map(|account| account.id).collect();
+    for account in accounts {
+        rt.update(|app, tx| app.remove_account(account, Removal::Here, tx.clock()));
+    }
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "there’s no other to send it from or keep it in"), "what was written stays open");
+    click(&mut rt, &woken, "composer-1-alert-ok");
+
+    let added = Account::new(SYNCED, Provider::Demo, "me@demo.example", "Me");
+    rt.update(|app, _| app.store.add_account(added, Vec::new()).unwrap());
+    let drafts = |app: &App| app.store.mailbox_with_role(SYNCED, MailboxRole::Drafts).map(|drafts| drafts.id);
+    let kept = |app: &App| drafts(app).map(|drafts| app.store.messages_in(Scope::Mailbox(drafts)).into_owned());
+    until(&mut rt, &woken, |app| kept(app).is_some_and(|kept| !kept.is_empty()));
+    let [draft] = kept(&rt.state).unwrap()[..] else { panic!("one draft kept") };
+    let draft = rt.state.store.message(draft).unwrap();
+    assert_eq!(
+        (draft.from.email.as_str(), draft.to.as_slice()),
+        ("me@demo.example", &Draft::addresses("ploy@ore.example")[..])
+    );
 }
 
 #[test]

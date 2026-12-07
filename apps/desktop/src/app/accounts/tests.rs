@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use ore_core::{AccountEdit, AccountId, Action, MailIntent, MessageId, Prefill, Scope, Selection, fixture};
+use ore_core::{
+    AccountEdit, AccountId, Action, MailIntent, MessageId, Prefill, Scope, Selection, SenderAlias, fixture,
+};
 use ore_feature_composer::{self as composer, Request};
 use ore_feature_settings::Removal;
 use ore_feature_sidebar::Arrangement;
@@ -9,7 +11,7 @@ use rune::{Key, Mods, Runtime};
 use crate::app::App;
 use crate::app::keys::unrevoked;
 use crate::testing::{
-    click, command, demo, press, press_tab, reading, rows, settle, shift_command, shows, told, window,
+    click, command, demo, press, press_tab, reading, rows, sent_from, settle, shift_command, shows, told, window,
 };
 
 fn account(app: &App, message: MessageId) -> AccountId {
@@ -60,11 +62,36 @@ fn removing_an_account_in_settings_takes_it_and_what_the_window_held_of_it() {
     let app = &rt.state;
     assert!(app.store.account(fixture::WORK).is_none());
     assert_eq!((app.scope, &app.selection), (Scope::AllInboxes, &Selection::None), "its inbox gave way");
-    assert!(rt.find("composer-1-panel").is_none(), "the reply from it is gone, kept nowhere");
-    assert!(rt.find("composer-2-panel").is_some(), "the other account's message is still being written");
     assert!(rt.find("account-2").is_none() && rt.find("account-1").is_some(), "the sidebar lists only the other");
     assert!(rt.find("settings-account-2").is_none(), "Settings is back on the accounts that are left");
     assert!(rt.find("settings-account-1").is_some());
+
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-2-panel").is_some(), "the other account's message is still being written");
+    click(&mut rt, &woken, "composer-1-title-bar");
+    assert!(shows(&rt, "It will be sent from nok@example.com instead."), "the reply from it says where it goes");
+    let kept = |app: &App| app.store.messages_in(Scope::Mailbox(fixture::PERSONAL_DRAFTS)).into_owned();
+    let reply = |app: &App, draft: MessageId| app.store.message(draft).unwrap().subject.starts_with("Re: ");
+    assert!(kept(&rt.state).into_iter().any(|draft| reply(&rt.state, draft)), "and is kept there");
+}
+
+#[test]
+fn an_address_taken_from_an_account_gives_way_to_its_own_in_the_composers_going_from_it() {
+    let (mut rt, woken) = window(demo());
+    let aliases = vec![SenderAlias::new("hello@example.com")];
+    rt.update(|app, _| app.edit_account(fixture::PERSONAL, AccountEdit::Aliases(aliases)));
+    let from = Some("hello@example.com".to_owned());
+    let prefill = Prefill { account: Some(fixture::PERSONAL), from, ..Prefill::default() };
+    rt.update(|app, _| assert!(composer::open(app, Request::New(Box::new(prefill)))));
+    settle(&mut rt, &woken);
+    assert_eq!(sent_from(&rt, 1), "Nok Chaiyo <hello@example.com>");
+
+    rt.update(|app, _| app.edit_account(fixture::PERSONAL, AccountEdit::Aliases(Vec::new())));
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "hello@example.com is no longer one of this account’s addresses."));
+    click(&mut rt, &woken, "composer-1-alert-ok");
+    assert_eq!(sent_from(&rt, 1), "Nok Chaiyo <nok@example.com>");
 }
 
 #[test]

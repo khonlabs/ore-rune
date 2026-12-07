@@ -527,6 +527,16 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   switch ที่ปักไว้เองจะถูก sidebar ที่ลอยบังและกดไม่ได้ หรือถ้า `raise` ไว้ตลอดก็จะลอยเหนือ dialog — รอ rune-kit มีที่ข้างปุ่ม
 - [x] ปฏิทินเปิดที่ view ที่เลือกล่าสุดหลังเปิด Ore ใหม่ ("Calendar opens in the view last chosen … after a relaunch") — เก็บใน
   preferences (`calendar.view`); Ore นี้มีหน้าต่างเดียว
+- [x] composer บอกเมื่อ From หายไป (0.0.9: "Account Removed", "From Address Unavailable") — ลบ account: composer ที่เขียน
+  จากมันไป account แรกที่เหลือ (signature ของ account นั้นแทน) แล้วบอก, ไม่เหลือ: บอกว่าไม่มีที่ส่งหรือเก็บ และปิดแล้วถามก่อน
+  (Close Message); alias ที่เอาออก (ใน Settings หรือรายชื่อ send-as ที่ Gmail ให้มาใหม่) → address ของ account เอง แล้วบอก —
+  ข้อความเดียวกับเดิม (`composer::account_removed`, `follow_accounts`); ต่างจากเดิม:
+  - ที่ย้ายถูกเก็บทันทีที่ account ใหม่ เป็น draft ฉบับเดิมที่ย้าย Drafts (ไม่รอพิมพ์ต่อหรือปิด) และไปเฉพาะ account ที่มี Drafts
+    ให้เก็บ — account ที่เพิ่งเพิ่มยังไม่มีจนกว่า server จะ list mailbox
+  - ข้อความที่ไม่มีที่เก็บไปอยู่กับ account แรกที่เพิ่มเข้ามาเองเมื่อ Drafts ของมันมาถึง (เดิมค้างไม่มี From จนเลือกเอง) และคำถาม
+    ก่อนปิดหายไป
+  - composer ที่ยังเตรียมตอบหรือแก้เมลของ account ที่ลบ (ยังไม่มีอะไรที่เขียน) ปิดไปกับเมลนั้น; ปิด composer ที่ย่ออยู่แล้วต้องถาม
+    → ขยายให้เห็นคำถาม
 - [ ] accent ที่เลือกใน System Settings แทน vermilion ("An accent you chose in System Settings still replaces vermilion") —
   ยังทำไม่ได้: Rune รายงานแค่ `controlAccentColor` ซึ่งเป็นสีน้ำเงินของระบบเมื่อผู้ใช้ไม่ได้เลือก (Multicolor) Ore จึงแยกไม่ออกว่า
   ผู้ใช้เลือกน้ำเงินเองหรือไม่ได้เลือก; ต้องให้ Rune บอกว่ามี accent ที่ผู้ใช้เลือกหรือไม่ (ค่าเดียวกับที่ AppKit ใช้ตัดสิน

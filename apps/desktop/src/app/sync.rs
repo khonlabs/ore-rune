@@ -34,6 +34,7 @@ use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 use ore_calendar::CalendarStore;
 use ore_core::sync::{Event, State, Status};
 use ore_core::{Account, AccountId, Call, DraftSave, MailStore, MessageId, ServerError, Timestamp, Work};
+use ore_feature_composer as composer;
 use ore_sync::{Done, Job, Session, Syncing, Transport};
 use ore_ui::format;
 use rune::{PowerEvent, Tx, WakeKey};
@@ -531,7 +532,9 @@ impl App {
             Some(due) => tx.wake_at_key(SYNC_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),
             None => tx.cancel_wake(SYNC_DUE),
         }
-        let mut changed = polled.changed | calendared;
+        // A server's list of the addresses an account sends from may have taken away a composer's.
+        let followed = polled.changed && composer::follow_accounts(self);
+        let mut changed = polled.changed | calendared | followed;
         for Downloaded { message, body } in polled.downloaded {
             changed |= self.original_downloaded(message, body.is_ok());
             changed |= self.bodies.downloaded(message, body);

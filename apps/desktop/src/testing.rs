@@ -126,6 +126,14 @@ pub(crate) fn shows(rt: &Runtime<App>, part: &str) -> bool {
     texts(rt).iter().any(|text| text.contains(part))
 }
 
+/// The address composer `id` writes from, as its From menu names it.
+pub(crate) fn sent_from(rt: &Runtime<App>, id: u32) -> String {
+    let tree = rt.accessibility_tree();
+    let key = format!("composer-{id}-from-trigger");
+    let (_, node) = tree.nodes.iter().find(|(_, node)| node.author_id() == Some(key.as_str())).expect("a From menu");
+    node.value().expect("the address chosen").to_owned()
+}
+
 /// What the notices showing say, oldest first, each with its id.
 pub(crate) fn told(rt: &Runtime<App>) -> Vec<(u64, String)> {
     rt.state.notices.showing().map(|(id, notice)| (id, notice.text().to_owned())).collect()

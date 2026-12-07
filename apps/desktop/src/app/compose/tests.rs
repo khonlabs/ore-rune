@@ -13,7 +13,8 @@ use rune::{Key, Runtime};
 use crate::app::App;
 use crate::app::sync::Providers;
 use crate::testing::{
-    click, command, demo, press, reading, rows, settle, shift_command, shows, texts, told, type_text, typing, window,
+    click, command, demo, press, reading, rows, sent_from, settle, shift_command, shows, texts, told, type_text,
+    typing, window,
 };
 
 fn drafts(app: &App, mailbox: ore_core::MailboxId) -> Vec<MessageId> {
@@ -179,24 +180,16 @@ fn a_mailto_link_in_a_message_opens_a_composer_filled_in_as_it_asks() {
     assert!(told(&rt).is_empty(), "nothing went to the system: {:?}", told(&rt));
 }
 
-/// The address composer `id` writes from, as its From menu names it.
-fn from(rt: &Runtime<App>, id: u32) -> String {
-    let tree = rt.accessibility_tree();
-    let key = format!("composer-{id}-from-trigger");
-    let (_, node) = tree.nodes.iter().find(|(_, node)| node.author_id() == Some(key.as_str())).expect("a From menu");
-    node.value().expect("the address chosen").to_owned()
-}
-
 #[test]
 fn a_new_message_goes_from_the_account_of_the_mailbox_shown_or_the_first() {
     let (mut rt, woken) = window(demo());
     rt.update(|app, _| app.open_scope(Scope::Mailbox(fixture::WORK_INBOX)));
     click(&mut rt, &woken, "new-message");
-    assert_eq!(from(&rt, 1), "Nok Chaiyo <nok@ore.example>", "Work's own Inbox shows");
+    assert_eq!(sent_from(&rt, 1), "Nok Chaiyo <nok@ore.example>", "Work's own Inbox shows");
 
     rt.update(|app, _| app.open_scope(Scope::AllInboxes));
     click(&mut rt, &woken, "new-message");
-    assert_eq!(from(&rt, 2), "Nok Chaiyo <nok@example.com>", "every account's mail shows");
+    assert_eq!(sent_from(&rt, 2), "Nok Chaiyo <nok@example.com>", "every account's mail shows");
 }
 
 #[test]
@@ -211,7 +204,7 @@ fn a_mailto_link_from_the_system_closes_settings_and_goes_from_the_account_of_th
 
     assert!(!rt.state.settings.is_open(), "the composer doesn't sit behind Settings");
     assert!(rt.find("composer-1-page").is_some() && shows(&rt, "Lunch plans"));
-    assert_eq!(from(&rt, 1), "Nok Chaiyo <nok@ore.example>");
+    assert_eq!(sent_from(&rt, 1), "Nok Chaiyo <nok@ore.example>");
 }
 
 /// The account whose server has the message answered, beside the demo's own.

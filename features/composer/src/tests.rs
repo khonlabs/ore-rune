@@ -382,14 +382,12 @@ fn a_reply_waits_for_what_it_quotes() {
 }
 
 #[test]
-fn an_account_removed_takes_its_composers_and_keeps_nothing_of_them() {
+fn an_account_removed_closes_the_replies_to_its_mail_and_moves_what_is_written_from_it() {
     let mut rt = window();
     let lunch = message(&rt.state.store, "lunch@example.org");
     let going = rt.state.store.message(lunch).unwrap().account;
-    let staying = rt.state.store.accounts().iter().map(|a| a.id).find(|&id| id != going).unwrap();
-    let from = |account| Request::New(Box::new(Prefill { account: Some(account), ..Prefill::default() }));
-    rt.update(|host, _| assert!(open(host, from(staying))));
-    rt.update(|host, _| assert!(open(host, from(going))));
+    let from = Request::New(Box::new(Prefill { account: Some(going), ..Prefill::default() }));
+    rt.update(|host, _| assert!(open(host, from)));
     settle(&mut rt);
     type_text(&mut rt, "ploy@ore.example");
     rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
@@ -397,14 +395,44 @@ fn an_account_removed_takes_its_composers_and_keeps_nothing_of_them() {
     let [(reply, _, _)] = rt.state.reads.as_slice() else { panic!("the reply waits for what it quotes") };
     let reply = *reply;
 
-    rt.update(|host, _| forget_account(host, going));
+    rt.update(|host, _| account_removed(host, going));
     settle(&mut rt);
-    assert!(rt.find("composer-1-panel").is_some(), "the other account's message stays");
-    assert!(rt.find("composer-2-panel").is_none() && rt.find("composer-3-panel").is_none());
-    assert_eq!(rt.state.saves, 0, "what was typed from the account going is not kept");
+    assert!(rt.find("composer-2-panel").is_none(), "the reply goes with what it answers");
+    assert_eq!(rt.state.saves, 1, "what was typed is kept where it went");
+    click(&mut rt, "composer-1-title-bar");
+    assert!(rt.find("composer-1-alert-dialog").is_some(), "and says so");
 
     rt.update(|host, _| read_original(host, reply, "Lunch?".to_owned()));
     assert_eq!(rt.state.dock.composers().len(), 1, "what comes for the reply after is passed over");
+}
+
+#[test]
+fn a_message_kept_nowhere_asks_before_it_closes() {
+    let mut rt = window();
+    rt.update(|host, _| host.store.remove_account(fixture::WORK).unwrap());
+    rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
+    settle(&mut rt);
+    type_text(&mut rt, "ploy@ore.example");
+    rt.update(|host, _| {
+        account_removed(host, fixture::PERSONAL);
+        host.store.remove_account(fixture::PERSONAL).unwrap();
+    });
+    settle(&mut rt);
+    click(&mut rt, "composer-1-alert-ok");
+
+    click(&mut rt, "composer-1-minimize");
+    click(&mut rt, "composer-1-close");
+    assert!(rt.find("composer-1-close-dialog").is_some(), "closing it, even minimized, asks first");
+    assert_eq!(rt.presented_focus_key(), Some("composer-1-close-cancel"));
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.find("composer-1-close-dialog").is_none());
+    assert!(!rt.state.dock.is_empty(), "Return keeps it");
+
+    click(&mut rt, "composer-1-close");
+    click(&mut rt, "composer-1-close-confirm");
+    assert!(rt.state.dock.is_empty());
+    assert_eq!(rt.state.saves, 0, "kept nowhere");
 }
 
 fn read_original(host: &mut Host, composer: ComposerId, text: String) {
