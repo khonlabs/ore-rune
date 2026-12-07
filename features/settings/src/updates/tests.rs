@@ -106,7 +106,9 @@ fn a_copy_that_cant_replace_itself_hears_of_the_newer_ore_and_downloads_nothing(
 fn answers_nothing_asked_for_change_nothing() {
     let mut updates = Updates::new("0.1.0");
     let before = updates.clone();
-    for event in [Event::Found(Ok(Some(newer("0.2.0")))), Event::Staged(Ok(())), Event::Installed(Ok(())), Event::Restart] {
+    for event in
+        [Event::Found(Ok(Some(newer("0.2.0")))), Event::Staged(Ok(())), Event::Installed(Ok(())), Event::Restart]
+    {
         assert_eq!(updates.step(event), Effect::None);
         assert_eq!(updates, before);
     }

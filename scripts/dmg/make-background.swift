@@ -1,6 +1,6 @@
 // Draws the DMG window background (an arrow from the app to the Applications link, and a hint) at 1x and 2x,
 // then combines them into background.tiff for create-dmg. Positions match the create-dmg call in
-// scripts/release.sh: a 660×400 window with icons centred at (170, 180) and (490, 180).
+// scripts/release/macos.sh: a 660×400 window with icons centred at (170, 180) and (490, 180).
 //
 // Usage: swift scripts/dmg/make-background.swift scripts/dmg
 import AppKit

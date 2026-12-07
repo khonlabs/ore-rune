@@ -24,8 +24,9 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - Headless look: `cargo build && target/debug/ore --snap out.png --scene reading --theme dark --settle`
   (`--list-scenes`, `--tree tree.json`). Check UI changes this way before calling them done.
 - `rune dev` — live patching / watch-and-restart (`rune.toml`).
-- `scripts/release.sh` — builds Ore.app for Apple silicon, signs, notarizes, and adds its DMG, updater zip and
-  `release.json` to the khonlabs/updates checkout (publishing that site is a separate push).
+- Release: a `v<version>` tag runs `.github/workflows/release.yml`: `scripts/release/macos.sh` (Ore.app for Apple
+  silicon: signed, notarized DMG and updater zip), `scripts/release/windows.sh` (per-user installer and updater zip,
+  unsigned) and `scripts/release/publish.sh` (the khonlabs/updates feed, which the workflow pushes).
 
 ## Rules
 

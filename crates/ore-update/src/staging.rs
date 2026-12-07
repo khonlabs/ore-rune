@@ -1,6 +1,8 @@
-//! Putting an app in another's place on disk: the one app an unpacked archive holds, and the swap
-//! that moves the running copy aside, moves the update in where it was and, should that fail,
-//! moves the running copy back, so there is always a whole app at its path.
+//! Putting an app in another's place on disk: the one app an unpacked archive holds (a Mac's
+//! `Ore.app` folder, Windows' `ore.exe`), and the swap that moves the running copy aside, moves the
+//! update in where it was and, should that fail, moves the running copy back, so there is always a
+//! whole app at its path. Windows keeps a running program's file until it exits, so what a swap
+//! moved aside there is cleared by the next launch's [`sweep`].
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -25,9 +27,26 @@ pub fn the_app(unpacked: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// The one program `unpacked` holds: a file named `name` (in any case), not a link to one.
+pub fn the_exe(unpacked: &Path, name: &str) -> Result<PathBuf, String> {
+    let entries = std::fs::read_dir(unpacked).map_err(|err| format!("couldn’t read the unpacked update: {err}"))?;
+    let mut found: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter(|entry| entry.file_name().to_string_lossy().eq_ignore_ascii_case(name))
+        .map(|entry| entry.path())
+        .collect();
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => Err(format!("the update holds no {name}")),
+        more => Err(format!("the update holds {more} copies of {name}")),
+    }
+}
+
 /// Puts `staged` where `dest` is: `dest` moves aside beside itself, `staged` moves in, and what
-/// was `dest` is deleted. Should `staged` not go in, `dest` goes back. `copy` moves `staged` when
-/// a rename can't, from another volume.
+/// was `dest` is deleted, or left for [`sweep`] where the system holds it. Should `staged` not go
+/// in, `dest` goes back. Each is an app's folder or a program's file. `copy` moves `staged` when a
+/// rename can't, from another volume.
 pub fn swap(staged: &Path, dest: &Path, copy: impl Fn(&Path, &Path) -> io::Result<()>) -> Result<(), String> {
     let parent = dest.parent().ok_or("the app has no folder")?;
     let name = dest.file_name().ok_or("the app has no name")?.to_string_lossy().into_owned();
@@ -40,15 +59,15 @@ pub fn swap(staged: &Path, dest: &Path, copy: impl Fn(&Path, &Path) -> io::Resul
         }
     }
     // Beside the app first, so the two renames that follow stay on its volume.
-    move_dir(staged, &incoming, &copy).map_err(|err| format!("couldn’t put the update beside Ore: {err}"))?;
+    move_item(staged, &incoming, &copy).map_err(|err| format!("couldn’t put the update beside Ore: {err}"))?;
     if let Err(err) = std::fs::rename(dest, &outgoing) {
-        std::fs::remove_dir_all(&incoming).ok();
+        remove(&incoming).ok();
         return Err(format!("couldn’t move this copy of Ore aside: {err}"));
     }
     if let Err(err) = std::fs::rename(&incoming, dest) {
         // Back where it was, or the app is gone from its folder.
         let back = std::fs::rename(&outgoing, dest);
-        std::fs::remove_dir_all(&incoming).ok();
+        remove(&incoming).ok();
         return Err(match back {
             Ok(()) => format!("couldn’t put the update in Ore’s place: {err}"),
             Err(lost) => format!(
@@ -57,25 +76,46 @@ pub fn swap(staged: &Path, dest: &Path, copy: impl Fn(&Path, &Path) -> io::Resul
             ),
         });
     }
-    // The running copy goes on from memory; its files are no longer needed.
-    std::fs::remove_dir_all(&outgoing).ok();
+    // The running copy goes on from memory; its files are no longer needed. Windows keeps a
+    // running program's file: the next launch's sweep clears it.
+    remove(&outgoing).ok();
     Ok(())
+}
+
+/// Clears what swaps left beside `dest`: a copy moved aside that the system still held, or an
+/// update moved in by a swap cut short. Errors are left: the next sweep tries again.
+pub fn sweep(dest: &Path) {
+    let (Some(parent), Some(name)) = (dest.parent(), dest.file_name()) else { return };
+    let name = name.to_string_lossy();
+    let (previous, update) = (format!(".{name}.previous-"), format!(".{name}.update-"));
+    let Ok(entries) = std::fs::read_dir(parent) else { return };
+    for entry in entries.flatten() {
+        let left = entry.file_name().to_string_lossy().into_owned();
+        if left.starts_with(&previous) || left.starts_with(&update) {
+            remove(&entry.path()).ok();
+        }
+    }
 }
 
 /// Renames `from` to `to`, or copies it with `copy` and removes it where they are on different
 /// volumes.
-fn move_dir(from: &Path, to: &Path, copy: &impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
+fn move_item(from: &Path, to: &Path, copy: &impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
     match std::fs::rename(from, to) {
         Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {
             if let Err(err) = copy(from, to) {
-                std::fs::remove_dir_all(to).ok();
+                remove(to).ok();
                 return Err(err);
             }
-            std::fs::remove_dir_all(from).ok();
+            remove(from).ok();
             Ok(())
         }
         moved => moved,
     }
+}
+
+/// Deletes the folder or file at `path`; a link goes, not what it points to.
+fn remove(path: &Path) -> io::Result<()> {
+    if std::fs::symlink_metadata(path)?.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }
 }
 
 #[cfg(test)]

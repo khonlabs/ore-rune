@@ -29,8 +29,20 @@ fn spec() -> AppSpec<App> {
     AppSpec { poll: Some(App::poll), on_key: Some(shell::on_key), ..AppSpec::new("Ore", SIZE, App::new, shell::view) }
 }
 
+/// The icon resource Ore's Windows program carries (`build.rs`), which its windows show.
+#[cfg(target_os = "windows")]
+const ICON_RESOURCE: u16 = 1;
+
 /// Opens Ore's main window and runs until it closes.
 pub fn run() {
+    // On Windows a second launch hands its links to the Ore already running and goes. Snapshots
+    // and scripts run beside it.
+    #[cfg(target_os = "windows")]
+    if !rune::is_headless() && !app::only_instance() {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    rune::set_app_icon_resource(ICON_RESOURCE);
     // Ore's name on its notifications, which the system takes before any window opens. Snapshots
     // and scripts leave the system alone.
     if !rune::is_headless() {
@@ -63,9 +75,10 @@ pub fn run() {
         let links = std::sync::Arc::new(app::LaunchServices::new(app.handle()));
         handle.update(move |app, _| app.offer_mail_app(links));
     }
-    // Keeping this copy current, in Settings, where it runs from Ore's app on a Mac. Snapshots and
-    // scripts leave the release feed alone: their scenes bring their own.
-    #[cfg(target_os = "macos")]
+    // Keeping this copy current, in Settings, where it runs from Ore's app on a Mac or from where
+    // Ore's installer put it on a PC. Snapshots and scripts leave the release feed alone: their
+    // scenes bring their own.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     if !rune::is_headless()
         && let Some(software) = app::khon_labs()
     {

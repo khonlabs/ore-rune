@@ -1,0 +1,228 @@
+# Ore's release, for Macs and for Windows, on GitHub's runners: scripts/release/macos.sh builds,
+# signs and notarizes the DMG and the Mac updater's zip; scripts/release/windows.sh builds the
+# installer and the Windows updater's zip; scripts/release/publish.sh adds both to the release feed
+# in khonlabs/updates, which this pushes, and Cloudflare Pages then serves at
+# https://updates.khonlabs.com/ore/release.json.
+#
+#   A v* tag            builds, signs and publishes. The tag must be the workspace's version (v0.1.0).
+#   Run workflow        builds and signs; ticking "publish" publishes as a tag does.
+#   A pull request      that changes the release tries it: release-quick, and nothing published.
+#                       Without the signing secrets, the Mac build is tried unsigned.
+#
+# Secrets (Settings › Secrets and variables › Actions; scripts/release/setup-secrets.sh sets them):
+#   ORE_GOOGLE_CLIENT_ID, ORE_GOOGLE_CLIENT_SECRET, ORE_MICROSOFT_CLIENT_ID   OAuth clients built in
+#   MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD   the Developer ID Application certificate and
+#                                                       its key, exported as .p12, in base64
+#   NOTARY_KEY_P8, NOTARY_KEY_ID, NOTARY_ISSUER         an App Store Connect API key for notarizing
+#   UPDATES_DEPLOY_KEY                                  a deploy key with write access to khonlabs/updates
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to updates.khonlabs.com
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release/**
+      - apps/desktop/bundle/**
+      - apps/desktop/build.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE: ${{ github.event_name == 'pull_request' && 'release-quick' || 'release' }}
+  PUBLISHING: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
+  ORE_GOOGLE_CLIENT_ID: ${{ secrets.ORE_GOOGLE_CLIENT_ID }}
+  ORE_GOOGLE_CLIENT_SECRET: ${{ secrets.ORE_GOOGLE_CLIENT_SECRET }}
+  ORE_MICROSOFT_CLIENT_ID: ${{ secrets.ORE_MICROSOFT_CLIENT_ID }}
+
+jobs:
+  macos:
+    name: macOS
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      UNSIGNED: ${{ secrets.MACOS_CERTIFICATE_P12 == '' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Signing is set up for a release
+        if: env.PUBLISHING == 'true' && env.UNSIGNED == '1'
+        run: |
+          echo "::error::A release needs MACOS_CERTIFICATE_P12 and the other signing secrets"
+          exit 1
+
+      - name: Toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ env.CARGO_PROFILE }}
+
+      - name: create-dmg
+        run: brew install create-dmg
+
+      - name: Developer ID certificate
+        if: env.UNSIGNED == '0'
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password="$(openssl rand -hex 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode >"$RUNNER_TEMP/developer-id.p12"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/developer-id.p12"
+          # Apple's Developer ID intermediates, for codesign to build the chain to Apple's root.
+          for ca in DeveloperIDCA DeveloperIDG2CA; do
+            curl -fsSL "https://www.apple.com/certificateauthority/$ca.cer" -o "$RUNNER_TEMP/$ca.cer"
+            security import "$RUNNER_TEMP/$ca.cer" -k "$keychain" || true
+          done
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          echo "KEYCHAIN=$keychain" >>"$GITHUB_ENV"
+
+      - name: Notary key
+        if: env.UNSIGNED == '0'
+        env:
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+        run: |
+          printf '%s\n' "$NOTARY_KEY_P8" >"$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8" >>"$GITHUB_ENV"
+
+      - name: Build, sign and notarize
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: scripts/release/macos.sh "$RUNNER_TEMP/dist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ore-macos
+          path: ${{ runner.temp }}/dist/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Clean up
+        if: always()
+        run: |
+          [[ -z "${KEYCHAIN:-}" ]] || security delete-keychain "$KEYCHAIN" || true
+          rm -f "$RUNNER_TEMP/notary.p8"
+
+  windows:
+    name: Windows
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      # aws-lc's own assembled objects, for want of NASM on the runner.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ env.CARGO_PROFILE }}
+
+      - name: Inno Setup
+        run: |
+          if ! command -v iscc >/dev/null && [[ ! -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ]]; then
+            choco install innosetup --no-progress -y
+          fi
+
+      - name: Build and package
+        run: scripts/release/windows.sh "$(cygpath -u "$RUNNER_TEMP")/dist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ore-windows
+          path: ${{ runner.temp }}/dist/
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [macos, windows]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ore-rune
+
+      - name: Version
+        working-directory: ore-rune
+        run: |
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME isn't the workspace's version, $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: khonlabs/updates
+          path: updates
+          ssh-key: ${{ secrets.UPDATES_DEPLOY_KEY }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ore-*
+          merge-multiple: true
+          path: dist
+
+      - name: Add to the feed
+        env:
+          UPDATES_DIR: ${{ github.workspace }}/updates
+        run: ore-rune/scripts/release/publish.sh "$GITHUB_WORKSPACE/dist"
+
+      - name: Push the feed
+        working-directory: updates
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/ore
+          git commit -m "Ore $VERSION (Rune)"
+          git push
+
+      - name: GitHub release
+        working-directory: ore-rune
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" \
+            --target "$GITHUB_SHA" \
+            --title "Ore $VERSION" \
+            --notes-file "ReleaseNotes/$VERSION.html" \
+            ../dist/Ore-"$VERSION".dmg \
+            ../dist/Ore-"$VERSION"-macos-arm64.zip \
+            ../dist/Ore-"$VERSION"-windows-x64-setup.exe \
+            ../dist/Ore-"$VERSION"-windows-x64.zip

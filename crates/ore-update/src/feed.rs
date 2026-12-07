@@ -5,21 +5,27 @@
 //! ```json
 //! {
 //!   "version": "0.2.0",
-//!   "page": "https://updates.khonlabs.com/ore/releases/Ore-0.2.0.dmg",
+//!   "page": "https://updates.khonlabs.com/ore/releases/Ore-0.2.0.html",
 //!   "notes": "https://updates.khonlabs.com/ore/releases/Ore-0.2.0.html",
 //!   "downloads": {
 //!     "macos-arm64": {
 //!       "url": "https://updates.khonlabs.com/ore/releases/Ore-0.2.0-macos-arm64.zip",
 //!       "size": 9448938,
 //!       "sha256": "…64 hex digits…"
+//!     },
+//!     "windows-x64": {
+//!       "url": "https://updates.khonlabs.com/ore/releases/Ore-0.2.0-windows-x64.zip",
+//!       "size": 8123456,
+//!       "sha256": "…64 hex digits…"
 //!     }
 //!   }
 //! }
 //! ```
 //!
-//! The feed is trusted only as far as HTTPS takes it: what it points to is put in place only once
-//! it is Khon Labs' notarized app (`crate::updater`), and its size and SHA-256 are what the feed
-//! says, so a download cut short or changed on the way is turned away before it is unpacked.
+//! The feed is trusted only as far as HTTPS takes it: its size and SHA-256 are what the feed says,
+//! so a download cut short or changed on the way is turned away before it is unpacked, and on a
+//! Mac what it points to is put in place only once it is Khon Labs' notarized app
+//! (`crate::updater`). Releases for Windows aren't signed yet, so there the feed is all.
 
 use std::collections::BTreeMap;
 
@@ -40,7 +46,7 @@ pub struct Feed {
     pub downloads: BTreeMap<String, Download>,
 }
 
-/// An archive of the latest Ore: a zip holding its app.
+/// An archive of the latest Ore: a zip holding its app (on Windows, its `ore.exe`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Download {
     pub url: String,
@@ -64,7 +70,8 @@ struct Written {
 impl Feed {
     /// The feed `bytes` hold; why not, when they hold no feed Ore can trust.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
-        let written: Written = serde_json::from_slice(bytes).map_err(|err| format!("the release feed is garbled: {err}"))?;
+        let written: Written =
+            serde_json::from_slice(bytes).map_err(|err| format!("the release feed is garbled: {err}"))?;
         let version = Version::parse(&written.version)
             .ok_or_else(|| format!("the release feed names no version Ore reads: “{}”", written.version))?;
         secure(&written.page)?;

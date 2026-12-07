@@ -1,7 +1,8 @@
 //! Keeping this copy of Ore current, for Settings › General › Updates. Asking the release feed,
 //! downloading the newer Ore and putting it in place each take a while, so they happen on a worker
 //! of their own ([`Software`]): Khon Labs' updater ([`ore_update::Updater`]) on a Mac running
-//! Ore's app; nowhere else, where the row is left out. Ore looks [`FIRST_LOOK`] seconds after its
+//! Ore's app or a PC running the Ore its installer put in place; nowhere else, where the row is
+//! left out. Ore looks [`FIRST_LOOK`] seconds after its
 //! window first polls and every [`INTERVAL`] seconds after, downloads a newer Ore unasked, and puts
 //! it in place as it quits, or at once with Restart to Update, after which Rune opens it
 //! ([`rune::Tx::relaunch`]).
@@ -69,7 +70,7 @@ fn next_minor(version: &str) -> String {
     format!("{major}.{}.0", minor + 1)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 impl Software for ore_update::Updater {
     fn latest(&self) -> Result<Option<Newer>, String> {
         let Some(newer) = ore_update::Updater::latest(self)? else { return Ok(None) };
@@ -86,16 +87,17 @@ impl Software for ore_update::Updater {
     }
 }
 
-/// Khon Labs' updater for this copy; `None` when it doesn't run from Ore's app, or has no folder
-/// to download into.
-#[cfg(target_os = "macos")]
+/// Khon Labs' updater for this copy; `None` when it doesn't run from Ore's app (on Windows, the
+/// program Ore's installer put in place), or has no folder to download into.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn khon_labs() -> Option<Arc<dyn Software>> {
     /// The release feed every copy of Ore reads.
     const FEED: &str = "https://updates.khonlabs.com/ore/release.json";
-    /// Khon Labs' Apple Developer team, whose Developer ID signs every release.
+    /// Khon Labs' Apple Developer team, whose Developer ID signs every release for a Mac.
     const TEAM: &str = "67MBMKNV87";
     let staging = rune::dirs::AppDirs::new(super::APP_ID)?.cache().join("Updates");
-    let source = ore_update::Source { feed: FEED.to_owned(), bundle_id: super::APP_ID.to_owned(), team: TEAM.to_owned() };
+    let source =
+        ore_update::Source { feed: FEED.to_owned(), bundle_id: super::APP_ID.to_owned(), team: TEAM.to_owned() };
     let updater = ore_update::Updater::for_this_copy(Arc::new(ore_net::Web::new()), source, VERSION, staging)?;
     Some(Arc::new(updater))
 }

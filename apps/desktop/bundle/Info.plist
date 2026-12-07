@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Ore.app's Info.plist. scripts/release.sh fills in @VERSION@ (the workspace version) and @BUILD@
+<!-- Ore.app's Info.plist. scripts/release/macos.sh fills in @VERSION@ (the workspace version) and @BUILD@
      (major * 10000 + minor * 100 + patch) as it puts the app together. -->
 <plist version="1.0">
 <dict>
