@@ -59,6 +59,7 @@ ore-rune/
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
 │           ├── app/layout  หน้าต่างจัดไว้อย่างไรตอนปิด (กรอบบน desktop, sidebar, ส่วนของ list): เปิดครั้งหน้าแบบเดิม, กรอบที่
 │           │               ใหญ่กว่าหรือล้นจอถูกจัดให้พอดีจอของมัน
+│           ├── app/motion  สิ่งที่ขยับเมื่อไม่มี input ก่อ: list บนจอขยับตามที่มันแสดง (`Shown::moves_to` → `Tx::animated`)
 │           ├── app/disk    thread เก็บเมลและปฏิทินลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน
 │           │               body, ตัด excerpt, เขียนไฟล์แนบออก, จำ logo ของ domain, ปิดตอน quit
 │           ├── app/serving worker ต่อ connection (`serve` / `stream`): ทำ job ทีละอัน, ส่งผลกลับ, ปลุกหน้าต่างตอนจบ
@@ -90,7 +91,8 @@ ore-rune/
 │   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
 │   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
 │   │                       excerpt และ face ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again),
-│   │                       ค้นบน server (`servers`: ถามเมื่อหยุดพิมพ์, หน้าถัดไปเมื่อใกล้ท้าย, แถวท้ายบอกสถานะ)
+│   │                       ค้นบน server (`servers`: ถามเมื่อหยุดพิมพ์, หน้าถัดไปเมื่อใกล้ท้าย, แถวท้ายบอกสถานะ),
+│   │                       list ขยับอย่างไรจากที่แสดงไปที่แสดงต่อ (`motion`: `Shown`)
 │   ├── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
 │   │                       ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
 │   │                       Read, Flag — ปุ่ม toolbar, คีย์เดี่ยว, context menu ของแถว), หลายข้อความ (กองการ์ด + ปุ่มหลัก),
@@ -2193,6 +2195,19 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 `App::poll` รับผลและเริ่มงานที่หน้าต่างต้องการตอนนี้ (เช่น body ของข้อความที่เพิ่งเปิด) → คืน `true` เฉพาะเมื่อสิ่งที่วาดเปลี่ยน
 - `--settle` snapshot รอจน `App::is_settled` (เมลเปิดแล้ว, body มาครบ, รูป decode ครบ, ผลค้นหาและ excerpt มาครบ,
   sign-in ที่เริ่มแล้วจบครบ)
+- **การเคลื่อนไหว** — หน้าต่างของ Rune ให้สิ่งที่ input ในหน้าต่างไม่ได้ก่อ (poll, `AppHandle::update`) ลงทันที; list
+  เป็นข้อยกเว้นที่ผู้ใช้คาดหวัง: `App::poll` จด `message_list::shown` ตอนเริ่ม แล้ว `move_list` (`app/motion`) ขอ
+  `Tx::animated` เมื่อ `Shown::moves_to` บอกว่า list บนจอขยับ — แถวที่ server เอาออกจางแล้วแถวล่างเลื่อนขึ้น, แถวที่สลับที่
+  เลื่อน, ผลค้นหาที่หาครบ crossfade เข้ามา; การค้นที่แก้ (`Refine`) สลับแถวทันที และแถวที่แค่ดูต่าง (อ่าน, flag) ไม่ขยับ.
+  แถวที่มาใหม่ลงที่ของมันทันทีไม่ว่าอะไรก่อ: growth stack ของ Rune ถือแถวของ list ที่คนกำลังอ่าน (ไม่ได้ปักท้าย) ไว้นิ่ง.
+  และ commit ที่ไม่มีเหตุ (หรือ `instant`) ที่ตามมาระหว่างแถวกำลังออก ปิดที่ว่างของแถวนั้นทันที (`apply/growth.rs` ของ Rune
+  ทิ้งแถวที่กำลังปิดเมื่อ `cut`) แม้ `Tx::instant` จะบอกว่าการเคลื่อนไหวที่ commit ก่อนเริ่มไว้ยังวิ่งต่อ: แถวจางที่เดิม
+  แต่แถวล่างขยับขึ้นทีเดียว
+  - ผลที่มาใน frame เดียวกับการพิมพ์ลงพร้อมการพิมพ์: commit ของการพิมพ์เป็น `instant` และ `instant` ชนะ `Tx::animated` ใน
+    frame เดียวกัน
+  - test ของ app สร้างหน้าต่างผ่าน `rune::App::headless_runtime` จาก `spec()` เดียวกับ `run()` จึงใช้กฎ "การเคลื่อนไหวต้องมี
+    เหตุ" แบบหน้าต่างจริง (`Runtime::new` ไม่ใช้). `Runtime::settle_all` ไม่ได้ลงทันที แต่ให้ commit ถัดไปลงทุกอย่าง: test ที่จะ
+    ดูการเคลื่อนไหวต้องให้ frame หนึ่งรับไปก่อนการเปลี่ยนถัดไป (`rest` ใน `app/motion/tests.rs`)
 
 **sync:** `App::poll_sync` → `Syncing::wake` / `finished` บน UI thread (store) → `Job` → worker ของ account
 (`ore_sync::run` ผ่าน `Session`) → `Done` + wake → `finished` (`apply_changes`, `answer`, `answer_save`) → `take_changes` (เมลกับ cursor ใน

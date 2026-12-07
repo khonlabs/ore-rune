@@ -23,6 +23,12 @@ const MIN_SIZE: (f32, f32) = (720.0, 480.0);
 /// The longest a `--settle` snapshot waits for bodies and pictures to come in.
 const SETTLE: Duration = Duration::from_secs(10);
 
+/// Ore's window as it and its tests build it: what it shows, how it takes keys and how it takes in
+/// what other threads finished.
+fn spec() -> AppSpec<App> {
+    AppSpec { poll: Some(App::poll), on_key: Some(shell::on_key), ..AppSpec::new("Ore", SIZE, App::new, shell::view) }
+}
+
 /// Opens Ore's main window and runs until it closes.
 pub fn run() {
     // Ore's name on its notifications, which the system takes before any window opens. Snapshots
@@ -37,15 +43,9 @@ pub fn run() {
     // Ore is made before its window, which then opens where the last one was left.
     let ore = App::new();
     let placement = ore.opening_placement();
-    let mut app = rune::App::new(AppSpec {
-        min_size: Some(MIN_SIZE),
-        scenes: app::SCENES,
-        setup: Some(App::setup),
-        poll: Some(App::poll),
-        on_key: Some(shell::on_key),
-        ..AppSpec::new("Ore", SIZE, App::new, shell::view)
-    })
-    .init(move || ore);
+    let mut app =
+        rune::App::new(AppSpec { min_size: Some(MIN_SIZE), scenes: app::SCENES, setup: Some(App::setup), ..spec() })
+            .init(move || ore);
     if let Some(placement) = placement {
         app = app.window_placement(placement);
     }

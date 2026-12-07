@@ -10,18 +10,17 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::app::App;
 use crate::app::fake_web::FakeWeb;
-use crate::shell;
 
 /// Ore on the demo, its pictures on the web coming from nowhere.
 pub(crate) fn demo() -> App {
     App::demo(Arc::new(FakeWeb::default()), None)
 }
 
-/// `app` in a window; woken through the channel it returns.
+/// `app` in a window built as Ore's own is, so that what no input caused lands at once there too;
+/// woken through the channel it returns.
 pub(crate) fn window(app: App) -> (Runtime<App>, mpsc::Receiver<()>) {
-    let mut rt = Runtime::new(app, shell::view, crate::SIZE, Env { system_dark: false, scale: 2.0 });
-    rt.poll = Some(App::poll);
-    rt.on_key = Some(shell::on_key);
+    let env = Env { system_dark: false, scale: 2.0 };
+    let mut rt = rune::App::new(crate::spec()).init(move || app).headless_runtime(crate::SIZE, env);
     let (wake, woken) = mpsc::channel();
     // Once a test is over, nobody listens.
     rt.state.setup(Arc::new(move || wake.send(()).unwrap_or(())));

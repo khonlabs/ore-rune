@@ -15,6 +15,7 @@ mod keys;
 mod layout;
 mod mail;
 mod mail_app;
+mod motion;
 mod notices;
 mod notify;
 mod outbox;
@@ -305,8 +306,10 @@ impl App {
     /// Takes in what work on other threads finished, keeps the drafts due, starts the mail due on
     /// its way, moves each account's syncing on, saves what changed, starts what the window now
     /// needs, has the icon, the default mail app's row and the menu bar follow, and shows and closes
-    /// notices and moves the calendar on by the clock, `now`. True when what it shows changed.
+    /// notices and moves the calendar on by the clock, `now`. The list moves on screen as what it
+    /// shows does. True when what it shows changed.
     pub(crate) fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let list = self.list_on_screen();
         self.follow_appearance(tx);
         let saving = self.files.transfers().saving();
         let changed = self.take_disk(tx);
@@ -357,6 +360,7 @@ impl App {
         let read = self.refresh_bodies();
         self.look_nearby();
         self.look_up_thread();
+        self.move_list(list, tx);
         read | self.refresh_invitations()
             | faces
             | changed

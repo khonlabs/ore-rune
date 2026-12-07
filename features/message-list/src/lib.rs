@@ -27,6 +27,7 @@
 
 mod excerpts;
 mod field;
+mod motion;
 mod older;
 mod row;
 mod search;
@@ -48,6 +49,7 @@ use rune::{Derived, El, GrowthSpec, Image, PointerPress, ScrollSpec, TextEdit, c
 
 pub use excerpts::ExcerptRequest;
 use excerpts::Excerpts;
+pub use motion::{Shown, shown};
 pub use older::OlderMail;
 pub use search::BodySearch;
 use search::{Effect, Event, Search};
@@ -116,7 +118,7 @@ pub struct MessageList {
     /// The rows on screen, by index, as they were last seen.
     visible: Range<usize>,
     /// What the list showed when its rows on screen were last seen.
-    seen_in: Option<Shown>,
+    seen_in: Option<List>,
     /// When the servers are asked for what the field holds, on the window's clock: once typing
     /// has paused on a query worth their time.
     servers_due: Option<f64>,
@@ -125,12 +127,13 @@ pub struct MessageList {
     dates_until: Option<Timestamp>,
 }
 
-/// What the list shows, to know whether its end was seen.
+/// Which list shows. Each scrolls on its own, and another crossfades in: the end seen of one is
+/// not the end of the next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shown {
+enum List {
     /// The open scope's mail.
     Scope(Scope),
-    /// A search's results.
+    /// A search's results, wherever it looks.
     Search,
 }
 
@@ -153,11 +156,11 @@ impl MessageList {
         }
     }
 
-    /// What the list shows, with `scope` open.
-    fn shown(&self, scope: Scope) -> Shown {
+    /// Which list shows, with `scope` open.
+    fn list(&self, scope: Scope) -> List {
         match self.search.shown() {
-            Some(_) => Shown::Search,
-            None => Shown::Scope(scope),
+            Some(_) => List::Search,
+            None => List::Scope(scope),
         }
     }
 }
@@ -382,7 +385,7 @@ fn typed<H: MessageListHost>(host: &mut H, now: f64) {
 
 /// The rows `visible` are on screen, in what the list shows now.
 fn seen<H: MessageListHost>(host: &mut H, visible: Range<usize>) {
-    let shown = host.message_list().shown(host.scope());
+    let shown = host.message_list().list(host.scope());
     let list = host.message_list_mut();
     list.visible = visible;
     list.seen_in = Some(shown);
@@ -394,7 +397,7 @@ fn seen<H: MessageListHost>(host: &mut H, visible: Range<usize>) {
 fn near_end<H: MessageListHost>(host: &H) -> bool {
     let list = host.message_list();
     let count = rows(host).len();
-    count == 0 || (list.seen_in == Some(list.shown(host.scope())) && list.visible.end + AHEAD >= count)
+    count == 0 || (list.seen_in == Some(list.list(host.scope())) && list.visible.end + AHEAD >= count)
 }
 
 /// Moves the search on by `event`, has the host find what that asks, keeps what is chosen to the
