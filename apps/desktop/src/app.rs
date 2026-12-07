@@ -105,6 +105,9 @@ const DRAFT_DUE: WakeKey = WakeKey::new(2);
 /// typing.
 const SEARCH_DUE: WakeKey = WakeKey::new(5);
 
+/// The wake as the day ends, when the list's dates count from the next.
+const DATES_DUE: WakeKey = WakeKey::new(8);
+
 /// The window's state. Features reach it only through their host traits (`hosts.rs`).
 pub struct App {
     pub(crate) theme: Theme,
@@ -329,6 +332,9 @@ impl App {
         match message_list::next_due(self) {
             Some(due) => tx.wake_at_key(SEARCH_DUE, due),
             None => tx.cancel_wake(SEARCH_DUE),
+        }
+        if let Some(due) = message_list::dates_due(self, now) {
+            tx.wake_at_key(DATES_DUE, due);
         }
         if let Some(why) = self.preferences.failure() {
             self.tell(why);

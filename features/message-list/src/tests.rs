@@ -648,3 +648,43 @@ fn an_empty_list_whose_servers_hold_older_mail_waits_on_it_instead_of_saying_it_
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.loads, [false, true]);
 }
+
+#[test]
+fn rows_from_the_last_few_days_say_yesterday_and_the_weekday() {
+    let mut rt = window(Scope::AllInboxes);
+    let tomorrow = format::day_end(format::now());
+    rt.update(|s, _| {
+        for (subject, hours_before) in [("Noon yesterday", 36), ("Three days back", 84)] {
+            let received = ore_core::Timestamp::from_second(tomorrow.as_second() - hours_before * 3_600).unwrap();
+            let new = NewMessage {
+                account: fixture::WORK,
+                mailboxes: vec![fixture::WORK_INBOX],
+                subject: subject.to_owned(),
+                received,
+                ..NewMessage::default()
+            };
+            s.store.ingest(new).unwrap();
+        }
+    });
+    rt.frame(1.0 / 60.0);
+    let shown = texts(&rt);
+    assert!(shown.iter().any(|text| text == "Yesterday"));
+    let weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    assert!(shown.iter().any(|text| weekdays.contains(&text.as_str())));
+}
+
+#[test]
+fn the_rows_dates_count_from_a_new_day_once_the_last_one_ends() {
+    let mut host = host(Scope::AllInboxes);
+    assert_eq!(dates_due(&host, 0.0), None, "nothing counted yet");
+    refresh(&mut host, 0.0);
+    let until = host.list.dates_until.expect("counted from today");
+    assert_eq!(until, format::day_end(format::now()));
+    assert!(dates_due(&host, 5.0).is_some_and(|due| due > 5.0), "woken as the day ends");
+    assert!(!refresh(&mut host, 1.0), "the same day shows the same");
+
+    // As though the day it counted from had ended.
+    host.list.dates_until = Some(ore_core::Timestamp::from_second(until.as_second() - 86_400).unwrap());
+    assert!(refresh(&mut host, 2.0), "the rows show differently");
+    assert_eq!(host.list.dates_until, Some(until));
+}

@@ -5,14 +5,47 @@ fn at(s: &str) -> Timestamp {
 }
 
 #[test]
-fn rows_show_the_time_today_the_day_this_year_and_the_year_before_that() {
+fn rows_show_the_time_today_yesterday_the_weekday_then_the_day_and_the_year_before_that() {
     let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    // Saturday 5 December 2026, noon in Bangkok.
     let now = at("2026-12-05T05:00:00Z");
     assert_eq!(short_date_in(at("2026-12-05T02:41:00Z"), now, &bangkok), "09:41");
     // 23:30 UTC on the 4th is already the 5th in Bangkok.
     assert_eq!(short_date_in(at("2026-12-04T23:30:00Z"), now, &bangkok), "06:30");
-    assert_eq!(short_date_in(at("2026-12-03T02:00:00Z"), now, &bangkok), "3 Dec");
+    assert_eq!(short_date_in(at("2026-12-04T02:00:00Z"), now, &bangkok), "Yesterday");
+    assert_eq!(short_date_in(at("2026-12-03T02:00:00Z"), now, &bangkok), "Thu");
+    assert_eq!(short_date_in(at("2026-11-29T02:00:00Z"), now, &bangkok), "Sun");
+    assert_eq!(short_date_in(at("2026-11-28T02:00:00Z"), now, &bangkok), "28 Nov", "a week ago is a date");
     assert_eq!(short_date_in(at("2025-12-03T02:00:00Z"), now, &bangkok), "3 Dec 2025");
+}
+
+#[test]
+fn days_are_counted_on_the_calendar_not_in_spans_of_a_day() {
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    // A minute past midnight: 23:59 a few minutes before was yesterday.
+    let now = at("2026-12-04T17:01:00Z");
+    assert_eq!(short_date_in(at("2026-12-04T16:59:00Z"), now, &bangkok), "Yesterday");
+    // Last Saturday at 13:00 is a week back on the calendar at noon, though not quite by the hour.
+    let now = at("2026-12-05T05:00:00Z");
+    assert_eq!(short_date_in(at("2026-11-28T06:00:00Z"), now, &bangkok), "28 Nov");
+}
+
+#[test]
+fn a_time_still_to_come_shows_its_date() {
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    let now = at("2026-12-05T05:00:00Z");
+    assert_eq!(short_date_in(at("2026-12-07T05:00:00Z"), now, &bangkok), "7 Dec");
+}
+
+#[test]
+fn a_day_ends_at_the_next_midnight_where_the_person_is() {
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    assert_eq!(day_end_in(at("2026-12-05T05:00:00Z"), &bangkok), at("2026-12-05T17:00:00Z"));
+    assert_eq!(day_end_in(at("2026-12-05T16:59:59Z"), &bangkok), at("2026-12-05T17:00:00Z"));
+    assert_eq!(day_end_in(at("2026-12-05T17:00:00Z"), &bangkok), at("2026-12-06T17:00:00Z"));
+    // A day the clocks go forward in is an hour short.
+    let new_york = TimeZone::get("America/New_York").unwrap();
+    assert_eq!(day_end_in(at("2026-03-08T12:00:00Z"), &new_york), at("2026-03-09T04:00:00Z"));
 }
 
 #[test]

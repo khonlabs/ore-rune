@@ -14,11 +14,19 @@ pub fn zone() -> TimeZone {
     TimeZone::system()
 }
 
-/// A received time as a list row shows it, in the person's time zone: the time for today
-/// (`09:41`), the day and month earlier this year (`3 Dec`), and the full date before that
-/// (`3 Dec 2025`).
+/// A received time as a list row shows it, in the person's time zone, counted in days on the
+/// calendar rather than spans of 24 hours: the time for today (`09:41`), `Yesterday`, the short
+/// weekday for the five days before (`Fri`), the day and month earlier this year (`3 Dec`), and
+/// the full date before that (`3 Dec 2025`). A time still to come, on a clock set wrong, shows its
+/// date.
 pub fn short_date(at: Timestamp, now: Timestamp) -> String {
     short_date_in(at, now, &zone())
+}
+
+/// When the day `at` falls on ends in the person's time zone: when what `short_date` says of any
+/// time moves on.
+pub fn day_end(at: Timestamp) -> Timestamp {
+    day_end_in(at, &zone())
 }
 
 /// A received time in full, as the reader's header shows it: `Sat 5 Dec 2026, 09:41`.
@@ -71,13 +79,20 @@ pub fn file_size(bytes: u64) -> String {
 fn short_date_in(at: Timestamp, now: Timestamp, tz: &TimeZone) -> String {
     let at = at.to_zoned(tz.clone());
     let today: Date = now.to_zoned(tz.clone()).date();
-    if at.date() == today {
-        at.strftime("%H:%M").to_string()
-    } else if at.year() == today.year() {
-        at.strftime("%-d %b").to_string()
-    } else {
-        at.strftime("%-d %b %Y").to_string()
+    let days_ago = today.duration_since(at.date()).as_hours() / 24;
+    match days_ago {
+        0 => at.strftime("%H:%M").to_string(),
+        1 => "Yesterday".to_owned(),
+        2..=6 => at.strftime("%a").to_string(),
+        _ if at.year() == today.year() => at.strftime("%-d %b").to_string(),
+        _ => at.strftime("%-d %b %Y").to_string(),
     }
+}
+
+fn day_end_in(at: Timestamp, tz: &TimeZone) -> Timestamp {
+    let tomorrow = at.to_zoned(tz.clone()).date().tomorrow().and_then(|day| day.to_zoned(tz.clone()));
+    // Only the last day jiff knows has no tomorrow; it never ends.
+    tomorrow.map_or(Timestamp::MAX, |start| start.timestamp())
 }
 
 fn long_date_in(at: Timestamp, tz: &TimeZone) -> String {

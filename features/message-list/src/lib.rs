@@ -120,6 +120,9 @@ pub struct MessageList {
     /// When the servers are asked for what the field holds, on the window's clock: once typing
     /// has paused on a query worth their time.
     servers_due: Option<f64>,
+    /// When the day the rows' dates count from ends, as last looked: "Yesterday" and the weekdays
+    /// move on past it, or as soon as the clock or the time zone moves to another day.
+    dates_until: Option<Timestamp>,
 }
 
 /// What the list shows, to know whether its end was seen.
@@ -338,13 +341,27 @@ pub fn refresh<H: MessageListHost>(host: &mut H, now: f64) -> bool {
     let text_revision = host.store().text_revision();
     run(host, Event::Changed { text_revision });
     let asked = servers::poll(host, now);
-    older::ask(host) | asked
+    let dated = date(host);
+    older::ask(host) | asked | dated
 }
 
 /// When the list next has something to do on its own, on the window's clock: ask the servers once
 /// typing has paused.
 pub fn next_due<H: MessageListHost>(host: &H) -> Option<f64> {
     host.message_list().servers_due
+}
+
+/// When the rows' dates next change on their own, on the window's clock `now`: as the day ends.
+pub fn dates_due<H: MessageListHost>(host: &H, now: f64) -> Option<f64> {
+    let until = host.message_list().dates_until?;
+    Some(now + format::now().duration_until(until).as_secs_f64().max(0.0))
+}
+
+/// Counts the rows' dates from the day it is now. True when that is another day than they last
+/// counted from, so they show differently.
+fn date<H: MessageListHost>(host: &mut H) -> bool {
+    let until = format::day_end(format::now());
+    host.message_list_mut().dates_until.replace(until).is_some_and(|was| was != until)
 }
 
 /// Whether everything the list asked of the host has come: a search's bodies, and the excerpts

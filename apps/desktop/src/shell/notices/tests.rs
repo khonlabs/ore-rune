@@ -71,7 +71,10 @@ fn a_notice_closes_on_its_own_but_not_while_the_pointer_rests_on_it() {
     assert_eq!(told(&rt).len(), 1, "the rest of its time runs from where it stopped");
     rt.frame(5.0);
     assert!(told(&rt).is_empty());
-    assert_eq!(rt.wake_deadline(), None, "nothing is left to wake for");
+    // Nothing is left to wake for until the day ends, when the list's dates move on: its wake is
+    // that far from the window's clock, which is past zero.
+    let day_end = ore_feature_message_list::dates_due(&rt.state, 0.0).expect("the list counts from today");
+    assert!(rt.wake_deadline().is_some_and(|due| due >= day_end), "nothing is left to wake for sooner");
 }
 
 #[test]
