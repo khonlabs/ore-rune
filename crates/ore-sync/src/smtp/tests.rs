@@ -1,12 +1,13 @@
 use ore_core::outbox::Failure;
 use ore_core::{Address, ServerError};
 use ore_mime::builder::Built;
+use ore_net::stream::ConnectError;
 
 use super::submit;
 use super::testing::{Taken, TestSmtp};
-use crate::SendError;
 use crate::demo::tests::note;
 use crate::imap::testing::keeping;
+use crate::{SendError, unreachable};
 
 const PASSWORD: &str = "app-specific password";
 
@@ -70,6 +71,13 @@ fn a_server_that_may_take_it_later_is_tried_again_later() {
         assert!(why.contains(&reply[..3]), "{command}: says why: {why}");
         assert!(server.taken().is_empty(), "{command}");
     }
+}
+
+#[test]
+fn a_server_that_never_finishes_making_the_connection_private_is_tried_again_later() {
+    let quiet = ConnectError::Unreachable("The server took too long to answer.".to_owned());
+    let why = "The server couldn’t be reached: The server took too long to answer.".to_owned();
+    assert_eq!(failure(Err(SendError::TurnedBack(unreachable(quiet)))), Failure::Later(why));
 }
 
 #[test]

@@ -62,6 +62,34 @@ fn a_connection_that_breaks_before_tls_is_unreachable_not_untrusted() {
 }
 
 #[test]
+fn a_server_that_stops_partway_through_tls_is_unreachable() {
+    let port = local(|mut stream| {
+        // Ore's TLS hello, whole: a record's header says how long it is.
+        let mut header = [0; 5];
+        stream.read_exact(&mut header).unwrap();
+        let mut hello = vec![0; usize::from(u16::from_be_bytes([header[3], header[4]]))];
+        stream.read_exact(&mut hello).unwrap();
+        // The start of the server's TLS hello, and then nothing: the connection closes.
+        stream.write_all(&[0x16, 0x03, 0x03, 0x00, 0x40, 0x02, 0x00]).unwrap();
+    });
+    let secured = connect("localhost", port).unwrap().secure();
+    let closed = ConnectError::Unreachable("The server closed the connection mid-answer.".to_owned());
+    assert_eq!(secured.map(drop), Err(closed));
+}
+
+#[test]
+fn a_server_that_never_finishes_tls_is_let_go_once_it_has_kept_quiet_too_long() {
+    // A server that takes Ore's TLS hello, says nothing, and listens until Ore goes.
+    let port = local(|mut stream| {
+        stream.read_to_end(&mut Vec::new()).unwrap_or_default();
+    });
+    let plain = connect("localhost", port).unwrap();
+    plain.wait_up_to(Some(Duration::from_millis(50))).unwrap();
+    let quiet = ConnectError::Unreachable("The server took too long to answer.".to_owned());
+    assert_eq!(plain.secure().map(drop), Err(quiet));
+}
+
+#[test]
 fn what_went_wrong_reads_as_a_sentence() {
     let untrusted = ConnectError::Untrusted("unknown issuer".to_owned());
     assert_eq!(untrusted.to_string(), "The connection to the server couldn’t be made private: unknown issuer");

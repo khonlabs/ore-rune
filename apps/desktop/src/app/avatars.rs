@@ -118,7 +118,7 @@ impl Avatars {
                 Effect::Recall(domain) => disk.recall_logo(domain),
                 Effect::Fetch(domain) => {
                     // No worker could start: the web can't be asked, for now.
-                    if !self.fetcher.ask(domain.clone()) {
+                    if let Err(domain) = self.fetcher.ask(domain) {
                         self.step(Event::Fetched { domain, answer: Answer::Unreached }, disk, now);
                     }
                 }

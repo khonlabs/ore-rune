@@ -28,7 +28,7 @@ ore-rune/
 │           │               choose(event), perform(intent), setup/poll/close
 │           ├── app/compose composer ในหน้าต่าง: อ่านเมลต้นทางของคำตอบบน disk thread (body ไม่อยู่ที่นี่ → ดาวน์โหลด
 │           │               จาก server ก่อน: `Originals`), อ่านไฟล์ที่แนบบน worker, เก็บ/ทิ้ง draft, `mailto:`
-│           ├── app/outbox  ส่งเมล: hold ไว้ให้ undo, `Mailer` (worker ส่งทีละฉบับตามลำดับ ผ่าน transport ของ account และ
+│           ├── app/outbox  ส่งเมล: hold ไว้ให้ undo, `Mailer` (worker ต่อ account ส่งทีละฉบับตามลำดับ ผ่าน transport และ
 │           │               file สำเนาใน Sent ของ server ที่ไม่เก็บเอง), Outbox
 │           ├── app/sync    ให้ทุก account ตรงกับ server: `Servers` (session ต่อ account), worker ต่อ account,
 │           │               `Syncing` บน UI thread, timer เดียว (`SYNC_DUE`), Get Mail, ตื่นจาก sleep → `Reconnect`;
@@ -73,7 +73,8 @@ ore-rune/
 │           │               fetch รูปจากเว็บ)
 │           ├── app/avatars logo ใน face ของผู้ส่ง: `Logos` ของ ore-core, ถามเว็บบน worker (sources: `WebLogos` /
 │           │               `DemoLogos`), decode ครั้งเดียว, จำไว้บน disk ผ่าน disk thread
-│           ├── app/workers `Workers<J, D>`: งานบน worker ไม่เกิน n อันพร้อมกัน ทิ้งงานที่ยังรอได้ (รูปจากเว็บ, logo)
+│           ├── app/workers `Workers<J, D>`: งานบน worker ไม่เกิน n อันพร้อมกัน ทิ้งงานที่ยังรอได้ (รูปจากเว็บ, logo,
+│           │               invitation, ส่งเมล)
 │           ├── app/history History: การเปลี่ยนที่ undo ได้ — เมล, ปฏิทิน, เมลที่ hold ไว้ (ใหม่สุดท้าย, เก็บ 100)
 │           │               ระบุด้วย `ChangeId`
 │           ├── app/notices Notices: บอกว่าการเปลี่ยนทำอะไร (+ Undo) และอะไรผิดพลาด จับเวลาด้วย rune-kit `ToastStack`
@@ -950,7 +951,8 @@ reminder แบบ pop-up ของปฏิทินที่แสดงอย
 ทุกอย่างในชั้นนี้ block และรันบน worker ของ account เท่านั้น; ไม่รู้เรื่องเมลของ Ore — session ใน `ore-sync` เป็นคนแปล
 
 - **`ore_net::stream`** — `connect(host, port)` ลองทุก address (connect ไม่เกิน 15 s, อ่าน/เขียนไม่เกิน 60 s ต่อครั้ง);
-  `Plain` (ก่อน STARTTLS) → `secure()` จับมือ TLS ทันที, `connect_secure` (TLS ตั้งแต่ byte แรก); TLS เป็น rustls (aws-lc-rs,
+  `Plain` (ก่อน STARTTLS) → `secure()` จับมือ TLS ทันที (ทุกขั้นรอเท่าการอ่าน: server ที่หยุดกลางทางหรือเงียบไปถูกปล่อยเป็น
+  Unreachable พร้อมประโยคจาก `broke`), `connect_secure` (TLS ตั้งแต่ byte แรก); TLS เป็น rustls (aws-lc-rs,
   TLS 1.2+) ตรวจ cert แบบเดียวกับ browser ของ OS (platform verifier); ไม่มี connection ที่ไม่เข้ารหัสไปถึงการ sign in
   เพราะ `Private` (marker trait) มีแค่ `Secure`; `ConnectError`: Unreachable (ไปไม่ถึง/หลุด) | Untrusted (ทำให้เป็นส่วนตัวไม่ได้:
   cert ผิด, server ไม่พูด TLS) — คนละเรื่องกันสำหรับผู้ใช้; `Wait` ให้ protocol รอนานกว่า 60 s โดยตั้งใจ (IDLE, คำตอบของ
@@ -1447,11 +1449,13 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     → `Refused`; Sent ไม่มีชื่อบน server แล้ว → `Refused` (สำเนา); `Syncs::transport` — account รอ sign-in ใหม่
     (`waits_for_sign_in`) → error นั้น (`Later`: ลองไปก็ถูกปฏิเสธ และ server นับไว้), ไม่มี transport → `Refused` ("Ore can’t
     send from … accounts yet.")
-  - `Mailer` — queue + worker เดียว (`rune::task::spawn`) ทำทีละ job ตามลำดับ ไม่มีฉบับไหนแซงฉบับก่อน; `Job` ถือ
-    `OutgoingMessage`, `Task` (`Send` | `File(ชื่อ Sent บน server)`) และ transport ของ account (ใหม่ทุก job: สร้างไม่ทำงาน);
-    worker `build` (`Purpose::Transmission`) แล้ว `Transport::send` หรือ `file_sent`; start worker ไม่ได้ → ทุก job เป็น
-    `Unavailable` (`Later`); `is_idle` นับ job ที่ให้ไปจนผลถูกรับเข้า (`out`) ไม่ใช่แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้
-    (`syncing_with`)
+  - `Mailer` — `Workers` ต่อ account (ทีละ job, "ore-send", สร้างเมื่อ account ส่งครั้งแรก) ทำตามลำดับ: ไม่มีฉบับไหนแซง
+    ฉบับก่อนจาก account เดียวกัน และ server ที่ตอบช้าหรือเงียบจน connection ยอมแพ้ (`ore_net::stream`: 60 s ต่อการอ่าน
+    รวมทุกขั้นของการจับมือ TLS) ถ่วงแค่เมลของ account ตัวเอง ไม่ถ่วง account อื่น; `Job` ถือ `OutgoingMessage`, `Task`
+    (`Send` | `File(ชื่อ Sent บน server)`) และ transport ของ account (ใหม่ทุก job: สร้างไม่ทำงาน); `run` บน worker: `build`
+    (`Purpose::Transmission`) แล้ว `Transport::send` หรือ `file_sent`; start worker ไม่ได้ (`Workers::ask` คืน job) → job นั้น
+    เป็น `Unavailable` (`Later`) ใน `handed` ครั้งถัดไป และปลุกหน้าต่าง; `is_idle` นับ job ที่ให้ไปจนผลถูกรับเข้า (`out`) ไม่ใช่
+    แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้ (`syncing_with`)
 - **Outbox (`features/outbox`)** — ปุ่มที่ footer ของ sidebar เฉพาะเมื่อมีสิ่งที่รอ (`waiting` → `Entry`): ฉบับที่ลองแล้วไม่ไป
   (`Phase::has_failed`) และ draft ที่ server ไม่ยอมเก็บ (`refused_drafts`), เรียงตามความเร่ง (`Kind`): ฉบับที่ไม่ได้ส่ง → draft
   ที่ไม่ได้ save (ใหม่สุดก่อน) → ฉบับที่ Ore ยังลองอยู่. ไอคอนเตือนเมื่อสิ่งแรกรอผู้ใช้ ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด,

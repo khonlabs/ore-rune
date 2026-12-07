@@ -123,7 +123,8 @@ pub fn connect_secure(host: &str, port: u16) -> Result<Secure, ConnectError> {
 
 impl Plain {
     /// Makes this connection private: the TLS handshake happens now, so a certificate the system
-    /// doesn't trust is turned away here, before a word more is said.
+    /// doesn't trust is turned away here, before a word more is said. Each step of it waits as
+    /// long as a read does: a server that stops partway is let go then, unreachable.
     pub fn secure(self) -> Result<Secure, ConnectError> {
         let name = ServerName::try_from(self.host.clone())
             .map_err(|_| ConnectError::Untrusted(format!("“{}” isn’t a server’s name.", self.host)))?;
@@ -223,10 +224,10 @@ impl fmt::Display for ConnectError {
 impl std::error::Error for ConnectError {}
 
 /// Why a TLS handshake failed: a certificate or protocol the system won't trust, or the
-/// connection breaking under it.
+/// connection breaking under it, or going quiet partway, as a server that never finishes it does.
 fn handshake(error: io::Error) -> ConnectError {
     let tls = error.get_ref().and_then(|inner| inner.downcast_ref::<rustls::Error>()).is_some();
-    if tls { ConnectError::Untrusted(error.to_string()) } else { ConnectError::Unreachable(error.to_string()) }
+    if tls { ConnectError::Untrusted(error.to_string()) } else { ConnectError::Unreachable(broke(&error)) }
 }
 
 /// The one TLS configuration every connection shares: the system's certificate checks, made the

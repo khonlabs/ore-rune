@@ -1,13 +1,13 @@
 use std::collections::VecDeque;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ore_core::request::HOLD;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, Draft, DraftId, MailboxId, MailboxRole, MessageId, Phase, Prefill, RemoteMailbox, RemoteMailboxId,
-    SaveOutcome, Scope, ServerError, Stage, fixture,
+    Account, AccountId, Draft, DraftId, MailboxId, MailboxRole, MessageId, Phase, Prefill, RemoteMailbox,
+    RemoteMailboxId, SaveOutcome, Scope, ServerError, Stage, fixture,
 };
 use ore_mime::builder::Built;
 use ore_sync::demo::DemoServer;
@@ -306,7 +306,12 @@ fn a_message_that_may_have_arrived_says_so_and_can_be_thrown_away() {
 
 /// A new message from the work account to Ploy, saying `words`.
 fn note(app: &mut App, words: &str) -> Draft {
-    let account = app.store.account(fixture::WORK).expect("the work account").clone();
+    note_from(app, fixture::WORK, words)
+}
+
+/// A new message from `account` to Ploy, saying `words`.
+fn note_from(app: &mut App, account: AccountId, words: &str) -> Draft {
+    let account = app.store.account(account).expect("the account").clone();
     let mut draft = Draft::start(app.new_draft_id(), &Prefill::default(), &account);
     draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
     draft.subject = words.to_owned();
@@ -331,6 +336,92 @@ fn messages_due_together_go_in_the_order_they_were_sent() {
     assert!(first.contains("The first note"));
     assert!(second.contains("The second note"));
     assert!(third.contains("The third note"));
+}
+
+/// A server that keeps quiet until let go, then takes the message as `server` does: one that
+/// never finishes answering, for as long as a test needs it to.
+#[derive(Clone)]
+struct Quiet {
+    let_go: Arc<Mutex<Receiver<()>>>,
+    server: Server,
+}
+
+impl Transport for Quiet {
+    fn send(&mut self, message: &Built) -> Result<(), SendError> {
+        // Let go, or the test is over.
+        self.let_go.lock().unwrap_or_else(PoisonError::into_inner).recv().unwrap_or_default();
+        self.server.send(message)
+    }
+
+    fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {
+        self.server.file_sent(message, sent)
+    }
+}
+
+/// Servers that send the work account's mail through `quiet`, and every other account's through
+/// `server`. They sync none.
+struct OneQuiet {
+    quiet: Quiet,
+    server: Server,
+}
+
+impl Servers for OneQuiet {
+    fn session(&mut self, _: &Account) -> Option<Box<dyn Session>> {
+        None
+    }
+
+    fn transport(&mut self, account: &Account) -> Option<Box<dyn Transport>> {
+        if account.id == fixture::WORK {
+            Some(Box::new(self.quiet.clone()))
+        } else {
+            Some(Box::new(self.server.clone()))
+        }
+    }
+
+    fn watch(&mut self, _: &Account) -> Option<Box<dyn Watch>> {
+        None
+    }
+
+    fn calendar(&mut self, _: &Account) -> Option<Box<dyn CalendarSession>> {
+        None
+    }
+
+    fn revoker(&self, _: &Account) -> Option<Revoker> {
+        None
+    }
+}
+
+#[test]
+fn a_server_that_keeps_quiet_holds_back_its_own_accounts_mail_alone() {
+    let server = Server::default();
+    let (let_go, waiting) = mpsc::channel();
+    let quiet = Quiet { let_go: Arc::new(Mutex::new(waiting)), server: server.clone() };
+    let (mut rt, woken, _) = sending_through(Box::new(OneQuiet { quiet, server: server.clone() }), Duration::ZERO);
+    rt.update(|app, _| {
+        let work = note_from(app, fixture::WORK, "From work, to a server that keeps quiet");
+        app.send(work);
+        let home = note_from(app, fixture::PERSONAL, "From home, sent after it");
+        app.send(home);
+    });
+
+    // The work account's server keeps quiet; the message from home goes all the same, and leaves
+    // the outbox.
+    rt.frame(1.0 / 60.0);
+    while rt.state.store.outbox().count() > 1 {
+        woken.recv_timeout(Duration::from_secs(10)).expect("the message from home goes meanwhile");
+        rt.frame(1.0 / 60.0);
+    }
+    let taken = server.taken();
+    let [home] = &taken[..] else { panic!("only the message from home went: {taken:#?}") };
+    assert!(home.contains("From home, sent after it"));
+
+    // Once its server answers, the message from work goes too.
+    let_go.send(()).unwrap();
+    settle(&mut rt, &woken);
+    let taken = server.taken();
+    let [_, work] = &taken[..] else { panic!("both went: {taken:#?}") };
+    assert!(work.contains("From work, to a server that keeps quiet"));
+    assert_eq!(rt.state.store.outbox().count(), 0);
 }
 
 #[test]

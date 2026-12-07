@@ -1,6 +1,6 @@
 //! Sending mail. A message sent waits in the store's outbox, held a moment for the person to take
 //! it back ([`App::send`]); once due, it is built and handed to its account's server through the
-//! account's transport on a worker, one message at a time, in the order they were sent
+//! account's transport on the account's worker, one message at a time, in the order they were sent
 //! ([`Mailer`]). What the server answered moves it on in the outbox: gone and filed in Sent, tried
 //! again later, or waiting for the person, who sends it again, changes it or throws it away from
 //! the Outbox. Once one went, its account's server is asked what changed: the copy it keeps in Sent
@@ -8,9 +8,7 @@
 //! keeps none, has the copy filed in its Sent by the same worker, tried again later while what
 //! stops it passes, and given up, with a word to the person, when the server won't take it.
 
-use std::collections::VecDeque;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::collections::HashMap;
 
 use ore_core::outbox::Failure;
 use ore_core::selection::Event;
@@ -28,6 +26,7 @@ use rune::{Tx, WakeKey};
 use super::history::{Change, ChangeId};
 use super::sync::Syncs;
 use super::wake::Wake;
+use super::workers::Workers;
 use super::{Notice, stamp};
 use crate::App;
 
@@ -77,57 +76,45 @@ enum Came {
     Filed(Result<(), ServerError>),
 }
 
-/// Hands messages to their servers on a worker, and files their copies, one at a time, in the order
-/// they came: a message never overtakes one sent before it.
+/// Hands messages to their servers, and files their copies, on a worker for each account: one at a
+/// time for the account, in the order they came, so a message never overtakes one sent before it
+/// from its account. A server slow to answer, or one that never finishes answering until the
+/// connection gives up, holds back its own account's mail alone.
 pub(crate) struct Mailer {
-    queue: Arc<Mutex<Queue>>,
-    done: Sender<Handed>,
-    handed: Receiver<Handed>,
+    /// Each account's worker, made when the account first sends.
+    accounts: HashMap<AccountId, Workers<Job, Handed>>,
+    /// What came of the jobs no worker could start for: tries that failed for now.
+    unstarted: Vec<Handed>,
     /// How many messages given to it have yet to come back, handed over or not.
     out: usize,
     wake: Wake,
 }
 
-/// The messages waiting for the worker, and whether it is at work.
-#[derive(Default)]
-struct Queue {
-    waiting: VecDeque<Job>,
-    working: bool,
-}
-
 impl Mailer {
     pub(crate) fn new(wake: Wake) -> Self {
-        let (done, handed) = mpsc::channel();
-        Self { queue: Arc::default(), done, handed, out: 0, wake }
+        Self { accounts: HashMap::new(), unstarted: Vec::new(), out: 0, wake }
     }
 
-    /// Hands `job` over once the messages before it have been, starting the worker if it isn't at
-    /// work. When no worker can start, what came of it comes at once: a try that failed for now.
+    /// Hands `job` over on its account's worker, once the messages before it from the account
+    /// have been. When no worker can start, what came of it comes with the next look, at once: a
+    /// try that failed for now.
     fn send(&mut self, job: Job) {
         self.out += 1;
-        let mut queue = lock(&self.queue);
-        queue.waiting.push_back(job);
-        if queue.working {
-            return;
-        }
-        let worker = Worker { queue: self.queue.clone(), done: self.done.clone(), wake: self.wake.clone() };
-        // The worker takes its first job once this lets go of the queue.
-        match rune::task::spawn("ore-send", move || worker.run()) {
-            Ok(()) => queue.working = true,
-            Err(err) => {
-                let why = ServerError::Unavailable(format!("Ore couldn’t start sending: {err}."));
-                for job in queue.waiting.drain(..) {
-                    let came = job.task.failed(why.clone());
-                    // The receiving end is this one's own, so it is there to take it.
-                    self.done.send(Handed { id: job.id, account: job.account, came }).ok();
-                }
-            }
+        let wake = &self.wake;
+        let worker = self.accounts.entry(job.account).or_insert_with(|| Workers::new("ore-send", 1, wake.clone(), run));
+        if let Err(job) = worker.ask(job) {
+            let why = ServerError::Unavailable("Ore couldn’t start sending.".to_owned());
+            self.unstarted.push(Handed { id: job.id, account: job.account, came: job.task.failed(why) });
+            self.wake.wake();
         }
     }
 
     /// What came of the messages handed over since the last look.
     fn handed(&mut self) -> Vec<Handed> {
-        let handed: Vec<Handed> = self.handed.try_iter().collect();
+        let mut handed = std::mem::take(&mut self.unstarted);
+        for worker in self.accounts.values() {
+            handed.extend(worker.finished());
+        }
         self.out -= handed.len();
         handed
     }
@@ -138,42 +125,15 @@ impl Mailer {
     }
 }
 
-/// Takes jobs off the queue, one at a time, until none are waiting.
-struct Worker {
-    queue: Arc<Mutex<Queue>>,
-    done: Sender<Handed>,
-    wake: Wake,
-}
-
-impl Worker {
-    fn run(self) {
-        while let Some(mut job) = self.next() {
-            // One stamp builds the same bytes each time: the copy filed is the message that went.
-            let built = builder::build(&job.message, Purpose::Transmission, job.stamp);
-            let came = match &job.task {
-                Task::Send => Came::Sent(job.transport.send(&built).map(|()| built.message_id)),
-                Task::File(sent) => Came::Filed(job.transport.file_sent(&built, sent)),
-            };
-            // Sending fails only once the app has gone, and with it anyone to tell.
-            if self.done.send(Handed { id: job.id, account: job.account, came }).is_err() {
-                return;
-            }
-            self.wake.wake();
-        }
-    }
-
-    /// The next job; `None` when none is waiting, this worker then no longer at work.
-    fn next(&self) -> Option<Job> {
-        let mut queue = lock(&self.queue);
-        let job = queue.waiting.pop_front();
-        queue.working = job.is_some();
-        job
-    }
-}
-
-/// The queue, also after the worker panicked holding it: each change to it is a single step.
-fn lock(queue: &Mutex<Queue>) -> MutexGuard<'_, Queue> {
-    queue.lock().unwrap_or_else(PoisonError::into_inner)
+/// Does `job` on its account's worker: builds its message, the same bytes each time from its one
+/// stamp, so the copy filed is the message that went, and hands it to the server.
+fn run(mut job: Job) -> Handed {
+    let built = builder::build(&job.message, Purpose::Transmission, job.stamp);
+    let came = match &job.task {
+        Task::Send => Came::Sent(job.transport.send(&built).map(|()| built.message_id)),
+        Task::File(sent) => Came::Filed(job.transport.file_sent(&built, sent)),
+    };
+    Handed { id: job.id, account: job.account, came }
 }
 
 impl App {

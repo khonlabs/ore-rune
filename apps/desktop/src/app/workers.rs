@@ -43,8 +43,8 @@ impl<J: Send + 'static, D: Send + 'static> Workers<J, D> {
     }
 
     /// Has `job` done after those asked before it, starting a worker when fewer than the most are
-    /// at work. False when none is at work and none could start, so it won't be done.
-    pub(crate) fn ask(&self, job: J) -> bool {
+    /// at work. The job back when none is at work and none could start, so it won't be done.
+    pub(crate) fn ask(&self, job: J) -> Result<(), J> {
         let mut queue = lock(&self.queue);
         if queue.workers < self.at_once {
             let worker = Worker {
@@ -56,12 +56,12 @@ impl<J: Send + 'static, D: Send + 'static> Workers<J, D> {
             // The worker takes its first job once this lets go of the queue, the job in it.
             match rune::task::spawn(self.name, move || worker.run()) {
                 Ok(()) => queue.workers += 1,
-                Err(_) if queue.workers == 0 => return false,
+                Err(_) if queue.workers == 0 => return Err(job),
                 Err(_) => {}
             }
         }
         queue.waiting.push_back(job);
-        true
+        Ok(())
     }
 
     /// Drops the jobs still waiting that `unwanted` picks: no longer needed. Those under way

@@ -142,12 +142,16 @@ impl Invitations {
             self.kept.insert(message, Kept::Unreadable);
             return false;
         };
-        if self.reader.ask(Unread { message, bytes: bytes.clone(), zone: self.zone.clone() }) {
-            self.kept.insert(message, Kept::Reading(account));
-            return false;
+        match self.reader.ask(Unread { message, bytes, zone: self.zone.clone() }) {
+            Ok(()) => {
+                self.kept.insert(message, Kept::Reading(account));
+                false
+            }
+            Err(unread) => {
+                let invitation = read(&unread.bytes, &unread.zone);
+                self.show(message, account, invitation, calendars)
+            }
         }
-        let invitation = read(&bytes, &self.zone);
-        self.show(message, account, invitation, calendars)
     }
 
     /// The accounts whose calendars don't show an invitation read since the last look, once each:

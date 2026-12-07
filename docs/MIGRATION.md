@@ -582,6 +582,18 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     เปลี่ยนหรือหายจึงลากสิ่งที่ save ไว้ในเครื่องไปด้วย ตอนนี้ save ที่ถูกปฏิเสธนับว่าอยู่ที่นี่เท่านั้นและ draft ที่นี่ชนะ; และการปฏิเสธ
     save ที่มี save ใหม่กว่าตามมาระหว่างทางเคยทิ้ง upload ทั้งหมด save ใหม่จึงไม่ไปจนกว่าจะพิมพ์อีก ตอนนี้ save ใหม่ไปต่อ (อาจถูก
     เก็บ) และไม่บอกผู้ใช้ว่าถูกปฏิเสธ
+- [x] ส่งไป server ที่ไม่จับมือ TLS ให้จบ ยอมแพ้แล้วลองใหม่ทีหลัง ไม่ถ่วงเมลของ account (0.0.33 "A mail server that stops
+  partway through setting up a secure connection no longer makes Ore quit, and a send to a server that never finishes it gives
+  up and tries again later instead of holding back that account's mail") — การจับมือทุกขั้นรอเท่าการอ่าน (60 s): server ที่หยุด
+  กลางทางหรือเงียบไปเป็น Unreachable → `Unavailable` → ลองใหม่ทีหลังเอง (`Failure::Later`) ไม่มีอะไรทำให้ Ore ปิด (rustls คืน
+  error ไม่ panic); test ทั้งสองแบบที่ `ore_net::stream` และการแปลงเป็น `Later` ที่ smtp. ต่างจากเดิม/แก้ไประหว่างทาง:
+  - `Mailer` เคยเป็น worker เดียวของทุก account: server ของ account หนึ่งที่เงียบถ่วงเมลของทุก account ได้ถึงนาทีละครั้งทุกครั้งที่
+    ลองใหม่ ตอนนี้ worker ต่อ account (ใช้ `Workers` ตัวเดียวกับรูปและ logo) — ลำดับในแต่ละ account เหมือนเดิม แต่ account อื่น
+    ไม่ต้องรอ
+  - error ของการจับมือที่ไม่ใช่ TLS เคยเป็นข้อความของ OS ("Resource temporarily unavailable (os error 11)") ตอนนี้เป็นประโยค
+    เดียวกับ connection ที่หลุดหรือเงียบ ("The server took too long to answer.")
+  - start worker ส่งเมลไม่ได้เคยไม่ปลุกหน้าต่าง ผลจึงค้างจนมีอะไรอื่นปลุก; `Workers::ask` คืน job ที่ทำไม่ได้กลับมาให้คนเรียกทำต่อ
+    เอง (ส่งเมล: ล้มเป็น `Later`, invitation: อ่านจาก job นั้นบน UI thread, logo: ตอบว่าไปไม่ถึงเว็บ)
 - [ ] ลิงก์โทรศัพท์ (`tel:`) ใน event เปิดได้ (0.0.28 "Links in an event open only web, mail, and phone addresses") —
   ยังทำไม่ได้: `Tx::open_url` ของ Rune เปิดแค่ `http:`, `https:` และ `mailto:` (ชุดเดียวกับ web build ของมัน) และปฏิเสธ
   `tel:` ก่อนจะทำอะไร การเปิดเองผ่าน `open`/`xdg-open`/`ShellExecute` คือการอ้อม framework; ต้องให้ Rune รับ `tel:` (ทุกระบบที่มัน

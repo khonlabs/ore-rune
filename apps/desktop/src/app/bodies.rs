@@ -375,7 +375,7 @@ impl Loader {
             },
             ImageSource::Embedded { data, .. } => self.decode(data.clone()),
             ImageSource::Remote(href) if allows_web => {
-                if self.fetcher.ask(WebPicture { message, source: id, href: href.clone() }) {
+                if self.fetcher.ask(WebPicture { message, source: id, href: href.clone() }).is_ok() {
                     Slot::Fetching
                 } else {
                     Slot::Missing

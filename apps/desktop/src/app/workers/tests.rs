@@ -66,7 +66,7 @@ fn a_few_jobs_are_done_at_once_and_dropped_ones_never() {
     let gate = Arc::new(Gate::default());
     let (workers, woken) = doubling(gate.clone());
     for n in 0..10 {
-        assert!(workers.ask(n));
+        assert!(workers.ask(n).is_ok());
     }
     gate.wait_holding(AT_ONCE);
     assert_eq!(lock(&workers.queue).waiting.len(), 10 - AT_ONCE, "the rest wait their turn");
@@ -77,6 +77,6 @@ fn a_few_jobs_are_done_at_once_and_dropped_ones_never() {
     assert_eq!(finished(&workers, &woken, AT_ONCE), [0, 2, 4, 6], "the first asked, first done");
 
     // The workers stop once nothing waits; the next job asked for starts one again.
-    assert!(workers.ask(21));
+    assert!(workers.ask(21).is_ok());
     assert_eq!(finished(&workers, &woken, 1), [42]);
 }
