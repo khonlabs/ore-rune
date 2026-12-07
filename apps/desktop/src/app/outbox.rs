@@ -248,9 +248,6 @@ impl App {
         for id in self.store.file_due(at) {
             self.file_copy(id, at);
         }
-        if came || started {
-            ore_feature_outbox::refresh(self);
-        }
         match self.store.outbox_due() {
             Some(due) => tx.wake_at_key(OUTBOX_DUE, now + at.duration_until(due).as_secs_f64().max(0.0)),
             None => tx.cancel_wake(OUTBOX_DUE),

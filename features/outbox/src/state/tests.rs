@@ -2,6 +2,9 @@ use super::*;
 
 const ONE: OutboxId = OutboxId(1);
 const TWO: OutboxId = OutboxId(2);
+const PLAN: Listed = Listed::Message(ONE);
+const NOTES: Listed = Listed::Message(TWO);
+const DRAFT: Listed = Listed::Draft(MessageId(7));
 
 fn after(mut outbox: Outbox, event: Event<'_>) -> (Outbox, Effect) {
     let effect = step(&mut outbox, event);
@@ -17,25 +20,28 @@ fn the_button_opens_and_closes_the_list() {
 
 #[test]
 fn a_question_asks_first_and_does_only_once_answered_yes() {
-    let asking = Outbox::Asking(Question::Discard(ONE));
-    assert_eq!(after(Outbox::Open, Event::Ask(Question::Discard(ONE))), (asking, Effect::None));
-    assert_eq!(after(asking, Event::Confirm), (Outbox::Open, Effect::Discard(ONE)));
+    let asking = Outbox::Asking(Question::Discard(PLAN));
+    assert_eq!(after(Outbox::Open, Event::Ask(Question::Discard(PLAN))), (asking, Effect::None));
+    assert_eq!(after(asking, Event::Confirm), (Outbox::Open, Effect::Discard(PLAN)));
     assert_eq!(after(asking, Event::Cancel), (Outbox::Open, Effect::None));
     assert_eq!(after(asking, Event::Dismiss), (Outbox::Open, Effect::None), "Escape closes the question alone");
 
     let again = Outbox::Asking(Question::SendAgain(TWO));
     assert_eq!(after(again, Event::Confirm), (Outbox::Open, Effect::SendAgain(TWO)));
+
+    let draft = Outbox::Asking(Question::Discard(DRAFT));
+    assert_eq!(after(draft, Event::Confirm), (Outbox::Open, Effect::Discard(DRAFT)));
 }
 
 #[test]
 fn going_elsewhere_closes_the_list() {
     assert_eq!(after(Outbox::Open, Event::Leave), (Outbox::Closed, Effect::None));
-    assert_eq!(after(Outbox::Asking(Question::Discard(ONE)), Event::Leave), (Outbox::Closed, Effect::None));
+    assert_eq!(after(Outbox::Asking(Question::Discard(PLAN)), Event::Leave), (Outbox::Closed, Effect::None));
 }
 
 #[test]
 fn the_list_closes_once_nothing_waits() {
-    for outbox in [Outbox::Closed, Outbox::Open, Outbox::Asking(Question::Discard(ONE))] {
+    for outbox in [Outbox::Closed, Outbox::Open, Outbox::Asking(Question::Discard(PLAN))] {
         assert_eq!(after(outbox, Event::Waiting(&[])), (Outbox::Closed, Effect::None), "{outbox:?}");
     }
 }
@@ -43,17 +49,25 @@ fn the_list_closes_once_nothing_waits() {
 #[test]
 fn a_question_about_a_message_gone_meanwhile_closes() {
     let asking = Outbox::Asking(Question::SendAgain(ONE));
-    assert_eq!(after(asking, Event::Waiting(&[ONE, TWO])), (asking, Effect::None));
-    assert_eq!(after(asking, Event::Waiting(&[TWO])), (Outbox::Open, Effect::None));
-    assert_eq!(after(Outbox::Open, Event::Waiting(&[TWO])), (Outbox::Open, Effect::None));
+    assert_eq!(after(asking, Event::Waiting(&[PLAN, NOTES])), (asking, Effect::None));
+    assert_eq!(after(asking, Event::Waiting(&[NOTES])), (Outbox::Open, Effect::None));
+    assert_eq!(after(Outbox::Open, Event::Waiting(&[NOTES])), (Outbox::Open, Effect::None));
+}
+
+#[test]
+fn a_question_about_a_draft_gone_meanwhile_closes() {
+    let asking = Outbox::Asking(Question::Discard(DRAFT));
+    assert_eq!(after(asking, Event::Waiting(&[PLAN, DRAFT])), (asking, Effect::None));
+    // A message and a draft are told apart, whatever their numbers.
+    assert_eq!(after(asking, Event::Waiting(&[Listed::Message(OutboxId(7))])), (Outbox::Open, Effect::None));
 }
 
 #[test]
 fn events_that_mean_nothing_where_they_come_change_nothing() {
     assert_eq!(after(Outbox::Closed, Event::Confirm), (Outbox::Closed, Effect::None));
-    assert_eq!(after(Outbox::Closed, Event::Ask(Question::Discard(ONE))), (Outbox::Closed, Effect::None));
+    assert_eq!(after(Outbox::Closed, Event::Ask(Question::Discard(PLAN))), (Outbox::Closed, Effect::None));
     assert_eq!(after(Outbox::Open, Event::Confirm), (Outbox::Open, Effect::None));
-    let asking = Outbox::Asking(Question::Discard(ONE));
+    let asking = Outbox::Asking(Question::Discard(PLAN));
     assert_eq!(after(asking, Event::Toggle), (asking, Effect::None), "the question is answered first");
-    assert_eq!(after(asking, Event::Ask(Question::Discard(TWO))), (asking, Effect::None));
+    assert_eq!(after(asking, Event::Ask(Question::Discard(NOTES))), (asking, Effect::None));
 }

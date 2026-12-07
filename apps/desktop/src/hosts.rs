@@ -473,4 +473,14 @@ impl OutboxHost for App {
     fn show_sent(&mut self, account: AccountId) {
         App::show_sent(self, account);
     }
+
+    fn open_unsaved(&mut self, message: MessageId) {
+        composer::open(self, Request::Edit(message));
+    }
+
+    fn discard_unsaved(&mut self, message: MessageId) {
+        if let Some(id) = self.store.draft(message).map(|draft| draft.id.clone()) {
+            composer::discard_draft(self, &id);
+        }
+    }
 }

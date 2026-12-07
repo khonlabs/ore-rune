@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use ore_core::sync::{Effect, Event, State, step};
 use ore_core::{
     AccountId, Call, DraftSave, MailStore, MessageId, Outcome, Reading, RemoteMailbox, SaveOutcome, SenderAlias,
-    ServerError, StoreError, SyncScope, Timestamp,
+    ServerError, StoreError, SyncScope, Timestamp, Upload,
 };
 
 use crate::{Answer, Done, Job, Performed, ReadBack, Reply, SaveAnswer, SaveReply};
@@ -45,7 +45,8 @@ pub struct Turn {
     pub arrived: Vec<MessageId>,
     /// What the server refused, each call with why: what it changed here is undone.
     pub refused: Vec<(Call, ServerError)>,
-    /// The drafts the server refused to keep, each with why: they stay here as saved.
+    /// The drafts the server refused to keep, each with why: they wait in the Outbox, here as
+    /// saved, until the person opens or discards them.
     pub unsaved: Vec<(DraftSave, ServerError)>,
 }
 
@@ -234,8 +235,11 @@ impl Syncing {
                 SaveReply::Saved(reference) => store.answer_save(&save, SaveOutcome::Saved(reference), now),
                 SaveReply::Later => store.answer_save(&save, SaveOutcome::Later, now),
                 SaveReply::Refused(why) => {
-                    store.answer_save(&save, SaveOutcome::Refused, now);
-                    turn.unsaved.push((save, why));
+                    store.answer_save(&save, SaveOutcome::Refused(why.to_string()), now);
+                    // Saved again since it went up, that save goes next: nothing to tell yet.
+                    if matches!(store.upload(save.message), Some(Upload::Refused { .. })) {
+                        turn.unsaved.push((save, why));
+                    }
                 }
             }
         }

@@ -67,7 +67,7 @@ fn uploaded(store: &mut MailStore) -> MessageId {
 fn a_draft_saved_in_an_account_that_keeps_drafts_on_a_server_is_uploaded_once_the_hold_is_over() {
     let mut store = store();
     let id = save(&mut store, "Friday?", 0);
-    assert_eq!(store.upload(id), Some(&Upload { stamp: stamp(0), stage: Stage::first(at(5)) }));
+    assert_eq!(store.upload(id), Some(&Upload::Going { stamp: stamp(0), stage: Stage::first(at(5)) }));
     assert_eq!(store.requests_due(HOME), Some(at(5)));
     assert_eq!(store.claim_saves(HOME, at(4)), [], "a run of saves goes as one");
 
@@ -138,7 +138,7 @@ fn a_draft_saved_again_while_its_upload_is_on_its_way_is_uploaded_again_once_ans
     assert_eq!(store.claim_saves(HOME, at(20)), [], "one upload of a draft at a time");
 
     saved_as(&mut store, &first, "D1", 8);
-    assert_eq!(store.upload(id), Some(&Upload { stamp: stamp(7), stage: Stage::first(at(12)) }));
+    assert_eq!(store.upload(id), Some(&Upload::Going { stamp: stamp(7), stage: Stage::first(at(12)) }));
     let second = claim(&mut store, 12);
     assert_eq!(second.copy.text, "Friday at noon?");
     assert_eq!(second.replacing, Some(reference("D1")));
@@ -150,24 +150,92 @@ fn an_upload_that_fails_for_a_reason_that_passes_is_made_again_later() {
     let id = save(&mut store, "Friday?", 0);
     let first = claim(&mut store, 5);
     store.answer_save(&first, SaveOutcome::Later, at(6));
-    assert_eq!(store.upload(id).map(|upload| upload.stage), Some(Stage::Due { at: at(21), tries: 1 }));
+    assert_eq!(store.upload(id).and_then(Upload::stage), Some(Stage::Due { at: at(21), tries: 1 }));
 
     store.hurry(HOME, at(10));
     assert_eq!(claim(&mut store, 10).tries, 2, "past the first, it may have been saved already");
 }
 
+/// The server's answer to `save` at `seconds`: it won't keep it, as it is too large.
+fn refused(store: &mut MailStore, save: &DraftSave, seconds: i64) {
+    store.answer_save(save, SaveOutcome::Refused("Too large.".to_owned()), at(seconds));
+}
+
 #[test]
-fn an_upload_refused_leaves_the_draft_here_until_it_is_saved_again() {
+fn an_upload_refused_leaves_the_draft_here_for_the_person_until_it_is_saved_again() {
     let mut store = store();
     let id = save(&mut store, "Friday?", 0);
     let first = claim(&mut store, 5);
-    store.answer_save(&first, SaveOutcome::Refused, at(6));
-    assert_eq!(store.upload(id), None);
-    assert_eq!(store.requests_due(HOME), None);
-    assert!(store.draft(id).is_some());
+    refused(&mut store, &first, 6);
+    assert_eq!(store.upload(id), Some(&Upload::Refused { why: "Too large.".to_owned() }));
+    store.hurry(HOME, at(7));
+    assert_eq!(store.requests_due(HOME), None, "not tried again on its own");
+    assert_eq!(store.claim_saves(HOME, at(60)), []);
+    let listed: Vec<(MessageId, &str, &str)> = store
+        .refused_drafts()
+        .iter()
+        .map(|refused| (refused.message, refused.draft.text.as_str(), refused.why))
+        .collect();
+    assert_eq!(listed, [(id, "Friday?", "Too large.")]);
+    assert_eq!(store.pending_work(HOME).drafts, 1, "here alone");
 
     save(&mut store, "Friday at noon?", 30);
+    assert_eq!(store.refused_drafts(), []);
     assert_eq!(claim(&mut store, 35).copy.text, "Friday at noon?");
+}
+
+#[test]
+fn a_draft_saved_again_while_the_upload_refused_was_on_its_way_goes_up_next() {
+    let mut store = store();
+    let id = save(&mut store, "Friday, with the video", 0);
+    let first = claim(&mut store, 5);
+    save(&mut store, "Friday, without it", 7);
+    refused(&mut store, &first, 8);
+    assert_eq!(store.refused_drafts(), [], "the save refused is not the one to keep");
+    assert_eq!(store.upload(id), Some(&Upload::Going { stamp: stamp(7), stage: Stage::first(at(12)) }));
+    assert_eq!(claim(&mut store, 12).copy.text, "Friday, without it");
+}
+
+#[test]
+fn a_refused_draft_stays_as_it_is_whatever_its_server_says_of_its_earlier_copy() {
+    let mut store = store();
+    let id = uploaded(&mut store);
+    save(&mut store, "Friday at noon?", 20);
+    let second = claim(&mut store, 25);
+    refused(&mut store, &second, 26);
+
+    let applied = store.apply_changes(HOME, account_changes(vec![copy_in_drafts("D1", None, 27)], vec![]));
+    assert_eq!(applied.unwrap().inserted, []);
+    assert_eq!(store.message(id).unwrap().subject, "Lunch", "the draft is the one to keep");
+
+    store.apply_changes(HOME, account_changes(vec![], vec!["D1"])).unwrap();
+    assert_eq!(store.draft(id).map(|draft| draft.text.as_str()), Some("Friday at noon?"));
+    assert_eq!(store.refused_drafts().len(), 1, "still for the person to open or let go");
+}
+
+#[test]
+fn refused_drafts_are_listed_newest_first_until_let_go() {
+    let mut store = store();
+    let older = save(&mut store, "Friday?", 0);
+    let mut other = draft(&store, "Saturday?");
+    other.id = DraftId::new("D-2");
+    let newer = store.save_draft(other, None, stamp(1)).unwrap();
+    for save in store.claim_saves(HOME, at(6)) {
+        refused(&mut store, &save, 7);
+    }
+    let listed: Vec<MessageId> = store.refused_drafts().iter().map(|refused| refused.message).collect();
+    assert_eq!(listed, [newer, older]);
+
+    store.discard_draft(&DraftId::new("D-2"), None, at(8));
+    let listed: Vec<MessageId> = store.refused_drafts().iter().map(|refused| refused.message).collect();
+    assert_eq!(listed, [older]);
+
+    // Moved out of Drafts, it is let go too; back in, it waits again.
+    let undo = store.apply(&MailIntent::new(Action::Trash, [older]), at(9)).unwrap();
+    assert_eq!(store.refused_drafts(), []);
+    store.undo(&undo, at(10));
+    let listed: Vec<MessageId> = store.refused_drafts().iter().map(|refused| refused.message).collect();
+    assert_eq!(listed, [older]);
 }
 
 #[test]
@@ -328,8 +396,19 @@ fn where_an_upload_stood_is_kept_and_a_try_on_its_way_is_made_again() {
     let mut saved = saved(&store.take_changes());
     let restored = MailStore::restore(saved.clone()).unwrap();
     let stage = Stage::Due { at: at(5), tries: 1 };
-    assert_eq!(restored.upload(id), Some(&Upload { stamp: stamp(0), stage }), "in doubt, made again at once");
+    assert_eq!(restored.upload(id), Some(&Upload::Going { stamp: stamp(0), stage }), "in doubt, made again at once");
 
-    saved.uploads.push((MessageId(4040), Upload { stamp: stamp(0), stage }));
+    saved.uploads.push((MessageId(4040), Upload::Going { stamp: stamp(0), stage }));
     assert!(MailStore::restore(saved).is_err(), "an upload of no draft written here");
+}
+
+#[test]
+fn a_draft_refused_is_still_refused_once_ore_opens_again() {
+    let mut store = listed();
+    let id = save(&mut store, "Friday?", 0);
+    let first = claim(&mut store, 5);
+    refused(&mut store, &first, 6);
+    let restored = MailStore::restore(saved(&store.take_changes())).unwrap();
+    assert_eq!(restored.upload(id), Some(&Upload::Refused { why: "Too large.".to_owned() }));
+    assert_eq!(restored.requests_due(HOME), None);
 }

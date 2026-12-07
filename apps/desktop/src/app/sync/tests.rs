@@ -526,8 +526,7 @@ fn a_draft_the_server_wont_keep_stays_here_and_is_told() {
 
     assert_eq!(rt.state.store.server_copy(draft), None);
     assert!(rt.state.store.draft(draft).is_some(), "still here as saved");
-    let refused = "me@demo.example refused to keep your draft “Plans”, so it’s saved on this computer only. The \
-                   server has no mailbox “Drafts”.";
+    let refused = "me@demo.example refused to keep your draft “Plans”, so it waits in the Outbox. The server has no mailbox “Drafts”.";
     assert_eq!(told_texts(&rt), vec![refused]);
 }
 
@@ -549,11 +548,10 @@ fn drafts_a_server_wont_keep_are_told_by_subject_or_by_count() {
     };
     assert_eq!(unkept("Home", &[]), None);
     let told = |subjects: &[&str]| unkept("Home", &unkept_titled(subjects)).unwrap();
-    assert_eq!(told(&[" "]), "Home refused to keep your draft, so it’s saved on this computer only. It’s full.");
+    assert_eq!(told(&[" "]), "Home refused to keep your draft, so it waits in the Outbox. It’s full.");
     assert_eq!(
         told(&["Plans", "Lunch"]),
-        "Home refused to keep 2 of your drafts, so they’re saved on this computer \
-                                           only. It’s full."
+        "Home refused to keep 2 of your drafts, so they wait in the Outbox. It’s full."
     );
 }
 

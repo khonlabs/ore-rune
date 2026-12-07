@@ -1,37 +1,25 @@
-//! The question before a message is sent again, when it may already have arrived, or thrown away.
-//! Doing nothing is the default: Cancel is the emphasised button, and Return, Space and Escape all
-//! keep things as they are.
+//! The question before a message is sent again, when it may already have arrived, or before a
+//! message or a draft is thrown away. Doing nothing is the default: Cancel is the emphasised
+//! button, and Return, Space and Escape all keep things as they are.
 
 use ore_core::{MailStore, Phase, display_subject};
 use ore_ui::{space, widgets};
 use rune::{El, el, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
-use crate::{Event, OutboxHost, Question, act};
+use crate::{Event, Listed, OutboxHost, Question, act};
 
-/// The dialog asking `asked`, laid in `layer`. Nothing, should its message be gone.
+/// What the dialog says and offers: its title, what it says under it, and the button that does it.
+struct Asked {
+    title: String,
+    detail: &'static str,
+    yes: &'static str,
+    variant: ButtonVariant,
+}
+
+/// The dialog asking `asked`, laid in `layer`. Nothing, should what it is about be gone.
 pub(crate) fn view<H: OutboxHost>(store: &MailStore, asked: Question, k: &Kit, layer: &mut Vec<El>) {
-    let Some(queued) = store.queued(asked.message()) else { return };
-    let subject = display_subject(&queued.draft.subject);
-    let maybe_sent = matches!(queued.phase, Phase::Unsent { maybe_sent: true, .. });
-    let (title, detail, yes, variant) = match asked {
-        Question::SendAgain(_) => (
-            format!("Send “{subject}” again?"),
-            "It may already have been sent. Check Sent first: sending it again could deliver it twice.",
-            "Send Again",
-            ButtonVariant::Neutral,
-        ),
-        Question::Discard(_) => (
-            format!("Discard “{subject}”?"),
-            if maybe_sent {
-                "If it wasn’t sent after all, it’s gone for good."
-            } else {
-                "It hasn’t been sent, and it can’t be recovered."
-            },
-            "Discard",
-            ButtonVariant::Danger,
-        ),
-    };
+    let Some(Asked { title, detail, yes, variant }) = said(store, asked) else { return };
     let footer = row()
         .gap(space::SM)
         .child(
@@ -57,4 +45,35 @@ pub(crate) fn view<H: OutboxHost>(store: &MailStore, asked: Question, k: &Kit, l
         .open(true)
         .on_close(|host: &mut H| act(host, Event::Cancel))
         .build(k, layer);
+}
+
+/// What asking `asked` says, from what the store holds of what it is about.
+fn said(store: &MailStore, asked: Question) -> Option<Asked> {
+    let discard = |title: String, detail| Asked { title, detail, yes: "Discard", variant: ButtonVariant::Danger };
+    Some(match asked {
+        Question::SendAgain(id) => Asked {
+            title: format!("Send “{}” again?", display_subject(&store.queued(id)?.draft.subject)),
+            detail: "It may already have been sent. Check Sent first: sending it again could deliver it twice.",
+            yes: "Send Again",
+            variant: ButtonVariant::Neutral,
+        },
+        Question::Discard(Listed::Message(id)) => {
+            let queued = store.queued(id)?;
+            let detail = if matches!(queued.phase, Phase::Unsent { maybe_sent: true, .. }) {
+                "If it wasn’t sent after all, it’s gone for good."
+            } else {
+                "It hasn’t been sent, and it can’t be recovered."
+            };
+            discard(format!("Discard “{}”?", display_subject(&queued.draft.subject)), detail)
+        }
+        Question::Discard(Listed::Draft(message)) => {
+            let draft = store.draft(message)?;
+            let detail = if store.server_copy(message).is_some() {
+                "It’s deleted from this computer and from the server’s Drafts, and it can’t be recovered."
+            } else {
+                "It isn’t on the server, and it can’t be recovered."
+            };
+            discard(format!("Discard “{}”?", display_subject(&draft.subject)), detail)
+        }
+    })
 }

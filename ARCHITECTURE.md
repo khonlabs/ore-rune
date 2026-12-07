@@ -103,8 +103,8 @@ ore-rune/
 │   │                       เขียนตอบ (Reply / Reply All / Forward, Edit Draft)
 │   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง), field, ไฟล์ที่แนบ,
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง
-│   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไป (state machine `Outbox`),
-│   │                       Send Again / Try Now / Edit / Discard…
+│   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไปและ draft ที่ server
+│   │                       ไม่ยอมเก็บ (state machine `Outbox`), Send Again / Try Now / Edit / Open / Discard…
 │   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
 │   │                       วันของหน้า, ก้าว, ช่วงที่อ่าน = หน้า ±1, ชื่อหัว), `Browsing` (view, วันที่ไป, event ที่เลือก, วันที่
 │   │                       list ข้าง ๆ), ช่องค้นใน toolbar + ผลแทนหน้า (`Search`), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
@@ -141,7 +141,7 @@ ore-rune/
 │   │                       outbox (`Phase` + `step`), OutgoingMessage, remote (ชื่อบน server, scope, cursor,
 │   │                       ChangeSet ที่ store apply), change (`Change`: สิ่งที่การเปลี่ยนทำกับ flag และที่ file),
 │   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), upload (draft ที่กำลังไป
-│   │                       server: `Upload`, `DraftSave`, `SaveOutcome`), sync (state machine ของ
+│   │                       server หรือที่ server ไม่ยอมเก็บ: `Upload`, `RefusedDraft`, `DraftSave`, `SaveOutcome`), sync (state machine ของ
 │   │                       การ sync ต่อ account: pass, หยุดพัก, `ServerError`), server_search (ค้นบน server:
 │   │                       หน้า, hit, frontier, state machine `Search`), thread_search (สิ่งที่ถาม server
 │   │                       ถึง conversation ที่เปิด: `ThreadSearch`, `related`), filename (ชื่อไฟล์ที่ปลอดภัย
@@ -521,7 +521,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `replace_mailboxes` + `list_senders` เมื่อ listing มี senders (`take_listing`), `apply_changes` — `UnknownRemoteMailbox` คือ `Unlisted`, `answer`, `answer_save`; สิ่งที่ store ไม่รับเป็น
   `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป) → job ถัดไป + `inserted` (เมลใหม่สำหรับ Ore) + `arrived`
   (ที่มาถึง: อาจเป็น new mail) + `refused` (call ที่
-  server ปฏิเสธพร้อมเหตุผล) + `unsaved` (draft ที่ server ไม่ยอมเก็บพร้อมเหตุผล);
+  server ปฏิเสธพร้อมเหตุผล) + `unsaved` (draft ที่ server ไม่ยอมเก็บพร้อมเหตุผล — เฉพาะเมื่อ store รับการปฏิเสธนั้น: save
+  ใหม่ระหว่างทางไปต่อแทน ไม่มีอะไรต้องบอก);
   `next_wake(store)` เวลาที่ต้องปลุก (request ที่ถึงเวลานับเฉพาะเมื่อ state สนใจ: `heeds_due`); เมลที่อ่านย้อนไม่อยู่ใน
   `inserted` (ไม่ดึงล่วงหน้า)
   - เมลเก่า — `Syncing` จำว่าที่ผู้ใช้ขอแต่ละ scope เป็นอย่างไร (`older(scope)` → `Older::Loading` | `Older::Failed(why)`):
@@ -655,7 +656,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   เข้า `finished` ส่ง job ถัดไป และ `wake` ตามนาฬิกา; ปลุกหน้าต่างครั้งเดียวที่ `next_wake` ที่เร็วสุด
   - Get Mail (⇧⌘N, เมนู Mailbox) → `Refresh` ทุก account; เครื่องตื่นจาก sleep (`on_power`) → `Reconnect`
   - สิ่งที่ server ปฏิเสธ → notice ต่อ account (`Refused::told`): call ("… refused your change to a message, so it’s undone. …")
-    และ draft ("… refused to keep your draft “…”, so it’s saved on this computer only. …"); หยุดพักเงียบ ๆ (สถานะของ account
+    และ draft ("… refused to keep your draft “…”, so it waits in the Outbox. …"); หยุดพักเงียบ ๆ (สถานะของ account
     บอกเอง)
   - worker ที่หยุดเอง (panic = bug ของ Ore) ปลุกหน้าต่างตอนจบ (`Waking` drop หลัง channel) → บอกผู้ใช้, account อยู่ใน
     `stopped` จน Get Mail เริ่มใหม่; job ที่ส่งไม่ถึง worker → `Job::failed` (call ที่ claim ไว้กลับเป็น `Later`)
@@ -1145,6 +1146,9 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     `waiting(id)` มากับเมลนั้น, `doomed()` / `undoomed()`
   - draft ที่กำลังไป server (V8): `upload` (save ล่าสุด: `stamp` + ที่ upload อยู่) ห้อยกับ `draft` จึงหายตามกัน;
     `Changes::upload(id)` มากับเมลนั้น; โหลดกลับ `Asked` → `Due` ทันที (ไม่รู้ว่า server เก็บไว้หรือยัง: sync หาด้วย draft id)
+  - draft ที่ server ไม่ยอมเก็บ (V14): `refused_draft` (เหตุผลที่ server ให้) ห้อยกับ `draft` เหมือน `upload` และไม่อยู่พร้อมกัน
+    ในเมลเดียว (`Upload::Going` เขียน `upload` ลบ `refused_draft`, `Refused` กลับกัน, ไม่มีทั้งสองลบทั้งสอง): ปิด Ore แล้วเปิด
+    draft ก็ยังรอใน Outbox
   - server ของ account (V9): `account_server` (account + protocol `imap`/`smtp` → host, port, security, username);
     `account.provider` เก็บแค่ชนิด (`codec::provider_tag`: Outlook ส่วนตัวเป็น `microsoft-personal`, ของที่ทำงานหรือโรงเรียน
     เป็น `microsoft` ซึ่งเป็น tag ที่ Ore ก่อนนี้เขียนให้ทุก Outlook จึงอ่านเป็นของที่ทำงาน) — iCloud/IMAP ต้องมีครบสองแถว ชนิดอื่นไม่มีเลย, ขาด/เกิน/port
@@ -1357,7 +1361,12 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     รอ `HOLD` หลัง save ล่าสุด (`Again`) แล้ว `claim_saves(account, now)` แจก `DraftSave { copy: Draft::filed(account), stamp,
     mailbox, flags, replacing: สำเนาเดิม, tries }` ทีละ draft ครั้งเดียวจน `answer_save`: `Saved(ชื่อ)` → สำเนาใหม่เป็นของ draft
     (save ใหม่ระหว่างทาง → upload อีกครั้ง; draft ที่ไปแล้วระหว่างทาง → สำเนาใหม่ถูก doom), `Later` → ลองใหม่ทีหลัง, `Refused`
-    → draft อยู่ที่นี่ตามเดิม upload ใหม่เมื่อ save ครั้งถัดไป. draft ที่ take up จาก server แล้ว save ที่นี่แทนสำเนานั้นบน server
+    ของ save ล่าสุด → `Upload::Refused { why }`: draft อยู่ที่นี่ตามที่ save ไว้ ไม่มีใครแจกหรือเร่งมัน (`stage()` เป็น `None`)
+    จน save ครั้งถัดไปซึ่ง upload ใหม่; `Refused` ของ save ที่มี save ใหม่กว่าตามมาแล้ว → save ใหม่นั้นไปต่อ (อาจถูกเก็บ).
+    `Upload` = `Going { stamp, stage }` | `Refused { why }` — draft ที่ถูกปฏิเสธนับเป็น "กำลัง upload" (`is_uploading`) เพราะ
+    save ล่าสุดของมันอยู่ที่นี่เท่านั้น: สำเนาเก่าบน server (ถ้ามี) จึงไม่ทับมัน. `refused_drafts()` = draft ที่ถูกปฏิเสธและยัง file
+    ใน Drafts ของ account ใหม่สุดก่อน (`RefusedDraft { message, draft, why }`) — ย้ายออกจาก Drafts (เช่นลง Trash) คือปล่อยมันแล้ว
+    draft ที่ take up จาก server แล้ว save ที่นี่แทนสำเนานั้นบน server
   - ระหว่าง upload: flag ที่เปลี่ยนรอไปพร้อม upload (`releasable` ไม่ปล่อย), `requests_due` / `hurry` นับ upload ด้วย,
     `pending_work.drafts` นับ draft ที่ server ยังไม่มี save ล่าสุด (หรือ account ไม่เก็บบน server)
 - **`Dock`** — composer ทั้งหมดของหน้าต่าง เกาะมุมล่างด้านท้าย: `Shown` = `Minimized` | `Corner(id)` | `FullSize(id)` (ขยายได้
@@ -1443,14 +1452,21 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     worker `build` (`Purpose::Transmission`) แล้ว `Transport::send` หรือ `file_sent`; start worker ไม่ได้ → ทุก job เป็น
     `Unavailable` (`Later`); `is_idle` นับ job ที่ให้ไปจนผลถูกรับเข้า (`out`) ไม่ใช่แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้
     (`syncing_with`)
-- **Outbox (`features/outbox`)** — ปุ่มที่ footer ของ sidebar เฉพาะเมื่อมีฉบับที่ลองแล้วไม่ไป (`Phase::has_failed`): ไอคอนเตือนเมื่อมีฉบับ
-  ที่ไม่ได้ส่ง ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด, accessible name คือทั้งหมด ("1 Unsent Message, 2 Messages Waiting to
-  Send") → popover ของ rune-kit (Escape ปิด) รายการ unsent ก่อน: หัวเรื่อง ผู้รับ เหตุผล (เวลาที่จะลองใหม่ด้วย
-  `format::time_of_day`) และปุ่ม Send Again / Try Now · Edit · Discard… · Show Sent (เฉพาะ `maybe_sent`)
-  - state machine ของ feature: `Outbox` = `Closed` | `Open` | `Asking(Question)` (`SendAgain(id)` เมื่ออาจส่งไปแล้ว, `Discard(id)`)
-    — Dialog ที่ Cancel เป็น default; `Event::Waiting(ids)` จาก `outbox::refresh` ทุกครั้งที่ผลมา: คำถามของฉบับที่ไปแล้วจบเอง,
-    ไม่เหลืออะไรก็ปิด
-  - เปิดอยู่ = คีย์ของหน้าต่างไม่ทำงาน (`Outbox::is_open`); Edit และ Show Sent ปิด popover ก่อน (`Event::Leave`)
+- **Outbox (`features/outbox`)** — ปุ่มที่ footer ของ sidebar เฉพาะเมื่อมีสิ่งที่รอ (`waiting` → `Entry`): ฉบับที่ลองแล้วไม่ไป
+  (`Phase::has_failed`) และ draft ที่ server ไม่ยอมเก็บ (`refused_drafts`), เรียงตามความเร่ง (`Kind`): ฉบับที่ไม่ได้ส่ง → draft
+  ที่ไม่ได้ save (ใหม่สุดก่อน) → ฉบับที่ Ore ยังลองอยู่. ไอคอนเตือนเมื่อสิ่งแรกรอผู้ใช้ ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด,
+  accessible name คือทั้งหมด ("1 Unsent Message, 1 Draft Not Saved, 2 Messages Waiting to Send") → popover ของ rune-kit
+  (Escape ปิด): ประโยคเดียวที่บอกสิ่งที่ทุกแถวมีร่วมกัน แล้วแต่ละแถว: หัวเรื่อง ผู้รับ เหตุผล (เวลาที่จะลองใหม่ด้วย
+  `format::time_of_day`) และปุ่ม — เมล: Send Again / Try Now · Edit · Discard… · Show Sent (เฉพาะ `maybe_sent`); draft:
+  Discard… · Open. draft ที่รอเพราะต่อ server ไม่ได้ชั่วคราวไม่อยู่ในรายการ: สถานะของ account ใน sidebar บอกอยู่แล้ว และมันไป
+  เองเมื่อ server กลับมา
+  - state machine ของ feature: `Outbox` = `Closed` | `Open` | `Asking(Question)` (`SendAgain(id)` เมื่ออาจส่งไปแล้ว,
+    `Discard(Listed)` โดย `Listed` = `Message(OutboxId)` | `Draft(MessageId)`) — Dialog ที่ Cancel เป็น default, คำถามทิ้ง draft
+    บอกว่าลบจาก Drafts ของ server ด้วยหรือไม่ (มีสำเนาเก่าบน server หรือไม่); `Event::Waiting(listed)` จาก `outbox::refresh`
+    ซึ่ง app เรียกทุก poll (คืนว่าเปลี่ยนสิ่งที่เห็นไหม): คำถามของสิ่งที่ไปแล้วจบเอง, ไม่เหลืออะไรก็ปิด
+  - เปิดอยู่ = คีย์ของหน้าต่างไม่ทำงาน (`Outbox::is_open`); Edit, Open และ Show Sent ปิด popover ก่อน (`Event::Leave`)
+  - `OutboxHost::open_unsaved` → `composer::open(Request::Edit)` (draft ยังรอจน save ใหม่); `discard_unsaved` →
+    `composer::discard_draft` ซึ่งปิด composer ที่เขียน draft นั้นอยู่โดยไม่ save ก่อนทิ้ง: ไม่มีใคร save มันกลับมา
 - **บน disk** — ตาราง `outbox` (V5) เก็บสำเนาของสิ่งที่เขียนและไฟล์ของมันเอง (ออกจาก Drafts แล้ว) เขียนครั้งเดียว ต่อจากนั้นเปลี่ยน
   แค่ phase; ไป / ถูกเอาคืน / ถูกทิ้ง → ลบพร้อมไฟล์ — ยกเว้นฉบับที่สำเนายังต้อง file: แถวเดิมอยู่ต่อเป็นสำเนา (`stage`
   `copy-due` / `copy-asked`, `due` = ถึงเวลา / ขอเมื่อ, `tries`) จน file แล้วหรือทิ้ง (ไม่ต้อง migration)
@@ -2247,7 +2263,7 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 - error จาก store และจาก disk/ลิงก์ไม่ panic: กลายเป็น notice ปัญหา (`Notice::Problem`) อยู่จนผู้ใช้ปิด
 
 **ส่ง:** composer → `ComposerHost::save_draft` + `send` → `MailStore::queue` (Held) → `App::poll_outbox` → `send_due` →
-`Mailer` (worker) → `Handed` + wake → `delivered` (file ใน Sent) | `not_delivered` (Retrying/Unsent) → `outbox::refresh`
+`Mailer` (worker) → `Handed` + wake → `delivered` (file ใน Sent) | `not_delivered` (Retrying/Unsent) → `outbox::refresh` (ทุก poll)
 
 **บันทึก:** `MailStore` จด journal → `App::poll` ส่ง `take_changes()` ให้ disk thread ทุก frame ที่มีการเปลี่ยน
 (write-behind) → `App::close` ตอน quit/close เขียนที่เหลือ

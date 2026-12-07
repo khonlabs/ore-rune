@@ -1,13 +1,22 @@
 //! What the Outbox shows, as one state machine: closed to its button, its list open, or a
-//! question over the list before a message is sent again or thrown away. [`step`] moves it on and
-//! returns what the host is to do.
+//! question over the list before a message is sent again or something is thrown away. [`step`]
+//! moves it on and returns what the host is to do.
 
-use ore_core::OutboxId;
+use ore_core::{MessageId, OutboxId};
+
+/// Something the Outbox lists, by what it is known by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listed {
+    /// A message whose tries failed.
+    Message(OutboxId),
+    /// A draft its server refused to keep, by the message it is filed as.
+    Draft(MessageId),
+}
 
 /// Where the Outbox stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Outbox {
-    /// Only its button shows, while any message waits.
+    /// Only its button shows, while anything waits.
     #[default]
     Closed,
     /// Its list is open beside the button.
@@ -28,15 +37,16 @@ impl Outbox {
 pub enum Question {
     /// Whether to send again a message that may already have arrived: it could arrive twice.
     SendAgain(OutboxId),
-    /// Whether to throw a message away.
-    Discard(OutboxId),
+    /// Whether to throw a message or a draft away.
+    Discard(Listed),
 }
 
 impl Question {
-    /// The message it is about.
-    pub fn message(self) -> OutboxId {
+    /// What it is about.
+    pub fn about(self) -> Listed {
         match self {
-            Self::SendAgain(id) | Self::Discard(id) => id,
+            Self::SendAgain(id) => Listed::Message(id),
+            Self::Discard(listed) => listed,
         }
     }
 }
@@ -54,10 +64,10 @@ pub enum Event<'a> {
     Confirm,
     /// The question was turned down: Cancel, Escape.
     Cancel,
-    /// A row's button that takes the person elsewhere: Edit, Show Sent.
+    /// A row's button that takes the person elsewhere: Edit, Open, Show Sent.
     Leave,
-    /// The messages waiting now, as the outbox changed.
-    Waiting(&'a [OutboxId]),
+    /// What waits now, as the outbox or the drafts changed.
+    Waiting(&'a [Listed]),
 }
 
 /// What a step asks of the host.
@@ -67,15 +77,15 @@ pub enum Effect {
     None,
     /// Send message `id` again now.
     SendAgain(OutboxId),
-    /// Throw message `id` away.
-    Discard(OutboxId),
+    /// Throw away what is listed.
+    Discard(Listed),
 }
 
 /// Moves the Outbox on by `event`.
 pub fn step(outbox: &mut Outbox, event: Event<'_>) -> Effect {
     let (next, effect) = match (*outbox, event) {
         (_, Event::Waiting([])) => (Outbox::Closed, Effect::None),
-        (Outbox::Asking(question), Event::Waiting(waiting)) if !waiting.contains(&question.message()) => {
+        (Outbox::Asking(question), Event::Waiting(waiting)) if !waiting.contains(&question.about()) => {
             (Outbox::Open, Effect::None)
         }
         (Outbox::Closed, Event::Toggle) => (Outbox::Open, Effect::None),
@@ -85,7 +95,7 @@ pub fn step(outbox: &mut Outbox, event: Event<'_>) -> Effect {
             Outbox::Open,
             match question {
                 Question::SendAgain(id) => Effect::SendAgain(id),
-                Question::Discard(id) => Effect::Discard(id),
+                Question::Discard(listed) => Effect::Discard(listed),
             },
         ),
         (Outbox::Asking(_), Event::Cancel | Event::Dismiss) => (Outbox::Open, Effect::None),

@@ -31,6 +31,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE logo;",
     "ALTER TABLE message DROP COLUMN unlisted_files;",
     "DROP TABLE calendar_request; DROP TABLE calendar_event; DROP TABLE calendar; DROP TABLE calendar_account;",
+    "DROP TABLE refused_draft;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -61,7 +62,7 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
         requests: changes.messages().filter_map(|m| Some((m.id, changes.request(m.id)?.clone()))).collect(),
         waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
         doomed: changes.doomed().map(|(account, reference, stage)| (account, reference.clone(), *stage)).collect(),
-        uploads: changes.messages().filter_map(|m| Some((m.id, *changes.upload(m.id)?))).collect(),
+        uploads: changes.messages().filter_map(|m| Some((m.id, changes.upload(m.id)?.clone()))).collect(),
     }
 }
 

@@ -10,15 +10,37 @@
 //! any other: one an upload left on the server without Ore hearing so (a try in doubt) is
 //! deleted from the server, and one that comes from no draft here is a draft written elsewhere.
 
-use crate::{AccountId, Flags, MessageId, OutgoingMessage, RemoteMailboxId, RemoteRef, Stage, Stamp};
+use crate::{AccountId, Draft, Flags, MessageId, OutgoingMessage, RemoteMailboxId, RemoteRef, Stage, Stamp};
 
-/// A draft written here whose latest save its server lacks: that save, and where uploading it
-/// stands.
+/// A draft written here whose latest save its server lacks, and why it lacks it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Upload {
+    /// The save is on its way: `stamp` makes its copy its own (when it was saved, and its
+    /// Message-ID), and `stage` says where uploading it stands.
+    Going { stamp: Stamp, stage: Stage },
+    /// The server won't keep it, for `why` (too large, say). It stays here as saved, waiting in
+    /// the Outbox for the person to open or let go, and goes up again when it is next saved.
+    Refused { why: String },
+}
+
+impl Upload {
+    /// Where uploading the save stands while it is on its way; none once the server refused it.
+    pub fn stage(&self) -> Option<Stage> {
+        match self {
+            Self::Going { stage, .. } => Some(*stage),
+            Self::Refused { .. } => None,
+        }
+    }
+}
+
+/// A draft written here that its server refused to keep, as the Outbox lists it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Upload {
-    /// What makes the latest save's copy its own: when it was saved, and its Message-ID.
-    pub stamp: Stamp,
-    pub stage: Stage,
+pub struct RefusedDraft<'a> {
+    /// The message the draft is filed as here.
+    pub message: MessageId,
+    pub draft: &'a Draft,
+    /// Why the server refused it, as it said.
+    pub why: &'a str,
 }
 
 /// One save of a draft to upload to its account's server, in place of the copy there.
@@ -49,6 +71,7 @@ pub enum SaveOutcome {
     Saved(RemoteRef),
     /// It didn't, for a reason that passes: uploaded again, later each time.
     Later,
-    /// It won't, ever. The draft stays here as it is, and is uploaded again when it is next saved.
-    Refused,
+    /// It won't, ever, for this reason. The draft stays here as it is, and is uploaded again
+    /// when it is next saved.
+    Refused(String),
 }

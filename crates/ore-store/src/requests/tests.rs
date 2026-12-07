@@ -150,13 +150,36 @@ fn where_uploading_each_draft_stands_reads_back_as_it_was_saved() {
     db.save(&changes).unwrap();
     let loaded = db.load().unwrap();
     assert_eq!(loaded.uploads, saved(&changes).uploads);
-    let asked = Upload { stamp: fixture::stamp(at(0)), stage: Stage::Asked { since: at(5), tries: 1 } };
-    let due = Upload { stamp: fixture::stamp(at(10)), stage: Stage::first(at(15)) };
-    assert_eq!(loaded.uploads, [(one, asked), (two, due)]);
+    let asked = Upload::Going { stamp: fixture::stamp(at(0)), stage: Stage::Asked { since: at(5), tries: 1 } };
+    let due = Upload::Going { stamp: fixture::stamp(at(10)), stage: Stage::first(at(15)) };
+    assert_eq!(loaded.uploads, [(one, asked), (two, due.clone())]);
 
     let restored = MailStore::restore(loaded).unwrap();
-    let reopened = Upload { stage: Stage::Due { at: at(5), tries: 1 }, ..asked };
+    let reopened = Upload::Going { stamp: fixture::stamp(at(0)), stage: Stage::Due { at: at(5), tries: 1 } };
     assert_eq!((restored.upload(one), restored.upload(two)), (Some(&reopened), Some(&due)));
+}
+
+#[test]
+fn a_draft_its_server_refused_reads_back_refused_until_it_is_saved_again_or_let_go() {
+    let (mut store, one, two) = uploading();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    let save = store.claim_saves(HOME, at(15)).remove(0);
+    assert_eq!(save.message, two);
+    store.answer_save(&save, SaveOutcome::Refused("Too large.".to_owned()), at(16));
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!((rows(&db, "upload"), rows(&db, "refused_draft")), (1, 1), "one on its way, one refused");
+    let refused = Upload::Refused { why: "Too large.".to_owned() };
+    assert_eq!(db.load().unwrap().uploads, [(one, store.upload(one).unwrap().clone()), (two, refused)]);
+
+    let draft = store.draft(two).unwrap().clone();
+    store.save_draft(draft, None, fixture::stamp(at(20))).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!((rows(&db, "upload"), rows(&db, "refused_draft")), (2, 0), "on its way again");
+
+    store.discard_draft(&DraftId::new("D-2"), None, at(22));
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!((rows(&db, "upload"), rows(&db, "refused_draft")), (1, 0));
 }
 
 #[test]

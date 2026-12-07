@@ -24,6 +24,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V11)?),
     |c| Ok(c.execute_batch(V12)?),
     |c| Ok(c.execute_batch(V13)?),
+    |c| Ok(c.execute_batch(V14)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -429,6 +430,19 @@ CREATE TABLE calendar_request (
     reason TEXT
 ) STRICT;
 CREATE INDEX calendar_request_calendar ON calendar_request (calendar);
+";
+
+/// The drafts written here that their servers refused to keep. Before, a refusal was let go of and
+/// the draft only told of, so no file holds one.
+const V14: &str = "
+-- Each draft written here whose latest save its server refused to keep (ore_core::Upload::Refused):
+-- kept here as saved, waiting in the Outbox, until it is saved again or let go. A draft has an
+-- upload row or a refused_draft row, never both.
+CREATE TABLE refused_draft (
+    message INTEGER PRIMARY KEY REFERENCES draft (message) ON DELETE CASCADE,
+    -- Why, as the server said.
+    why TEXT NOT NULL
+) STRICT;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

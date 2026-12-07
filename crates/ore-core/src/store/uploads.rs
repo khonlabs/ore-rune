@@ -4,12 +4,14 @@
 //! what the server says of its copy changes neither what it says nor that it is here, and a change
 //! of its flags waits to go with the upload.
 
+use std::cmp::Reverse;
+
 use jiff::Timestamp;
 
 use crate::request::{Effect, Event, step};
 use crate::{
-    AccountId, DraftSave, MailStore, MailboxRole, MessageId, RemoteMailboxId, RemoteRef, SaveOutcome, ServerCopy,
-    Stage, Stamp, StoreError, Upload,
+    AccountId, DraftSave, MailStore, MailboxRole, MessageId, RefusedDraft, RemoteMailboxId, RemoteRef, SaveOutcome,
+    ServerCopy, Stage, Stamp, StoreError, Upload,
 };
 
 impl MailStore {
@@ -24,7 +26,7 @@ impl MailStore {
     pub fn claim_saves(&mut self, account: AccountId, now: Timestamp) -> Vec<DraftSave> {
         let due: Vec<MessageId> = self
             .uploads_of(account)
-            .filter(|(_, upload)| upload.stage.due().is_some_and(|at| at <= now))
+            .filter(|(_, upload)| upload.stage().and_then(|stage| stage.due()).is_some_and(|at| at <= now))
             .map(|(id, _)| id)
             .collect();
         let mailbox = self.drafts_on_server(account);
@@ -42,29 +44,61 @@ impl MailStore {
     /// Takes the server's answer to `save`, which [`claim_saves`](Self::claim_saves) handed out,
     /// at `now`. A copy saved for a draft gone meanwhile goes from the server too.
     pub fn answer_save(&mut self, save: &DraftSave, outcome: SaveOutcome, now: Timestamp) {
-        let asked = (self.servers.uploads.get(&save.message).copied())
-            .filter(|upload| matches!(upload.stage, Stage::Asked { tries, .. } if tries == save.tries));
-        match (asked, outcome) {
-            (Some(upload), SaveOutcome::Saved(reference)) => self.saved(save, upload, reference, now),
-            (None, SaveOutcome::Saved(reference)) => self.doom_named(save.account, reference, now),
-            (Some(mut upload), SaveOutcome::Later) => {
-                step(&mut upload.stage, Event::Later(now));
-                self.set_upload(save.message, upload);
+        let asked = match self.servers.uploads.get(&save.message) {
+            Some(&Upload::Going { stamp, stage: stage @ Stage::Asked { tries, .. } }) if tries == save.tries => {
+                Some((stamp, stage))
             }
-            (Some(_), SaveOutcome::Refused) => self.drop_upload(save.message),
-            (None, SaveOutcome::Later | SaveOutcome::Refused) => {}
+            _ => None,
+        };
+        match (asked, outcome) {
+            (Some((stamp, _)), SaveOutcome::Saved(reference)) => self.saved(save, stamp, reference, now),
+            (None, SaveOutcome::Saved(reference)) => self.doom_named(save.account, reference, now),
+            (Some((stamp, mut stage)), SaveOutcome::Later) => {
+                step(&mut stage, Event::Later(now));
+                self.set_upload(save.message, Upload::Going { stamp, stage });
+            }
+            (Some((stamp, _)), SaveOutcome::Refused(why)) if stamp == save.stamp => {
+                self.set_upload(save.message, Upload::Refused { why });
+            }
+            // Saved again since it was handed out: that save goes next, and may be kept.
+            (Some((stamp, _)), SaveOutcome::Refused(_)) => self.set_upload(save.message, next_save(stamp, now)),
+            (None, SaveOutcome::Later | SaveOutcome::Refused(_)) => {}
         }
+    }
+
+    /// The drafts written here that their servers refused to keep, still in their accounts'
+    /// Drafts, newest first: kept here as saved, for the person to open or let go. One the person
+    /// moved out of Drafts, to Trash say, they have let go already.
+    pub fn refused_drafts(&self) -> Vec<RefusedDraft<'_>> {
+        let in_drafts = |message: MessageId| {
+            let message = self.messages.get(&message);
+            let drafts = message.and_then(|message| self.mailbox_with_role(message.account, MailboxRole::Drafts));
+            message.zip(drafts).is_some_and(|(message, drafts)| message.is_filed_in(drafts.id))
+        };
+        let mut refused: Vec<RefusedDraft<'_>> = (self.servers.uploads.iter())
+            .filter(|&(&message, _)| in_drafts(message))
+            .filter_map(|(&message, upload)| match upload {
+                Upload::Refused { why } => Some(RefusedDraft { message, draft: self.drafts.get(&message)?, why }),
+                Upload::Going { .. } => None,
+            })
+            .collect();
+        refused.sort_by_key(|refused| {
+            let saved = self.messages.get(&refused.message).map(|message| message.received);
+            (Reverse(saved), refused.message)
+        });
+        refused
     }
 
     /// Notes that the draft filed as message `id` was saved as `stamp` says, for its server to have
     /// that save: uploaded a moment later, once the server has any save before it.
     pub(super) fn queue_upload(&mut self, id: MessageId, stamp: Stamp) {
-        let mut stage = self.servers.uploads.get(&id).map_or(Stage::first(stamp.date), |upload| upload.stage);
+        let mut stage = self.servers.uploads.get(&id).and_then(Upload::stage).unwrap_or(Stage::first(stamp.date));
         step(&mut stage, Event::Again(stamp.date));
-        self.set_upload(id, Upload { stamp, stage });
+        self.set_upload(id, Upload::Going { stamp, stage });
     }
 
-    /// Whether the draft filed as message `id` waits to be uploaded, or is on its way.
+    /// Whether the draft filed as message `id` waits to be uploaded, is on its way, or was
+    /// refused: whether its latest save is here alone.
     pub(super) fn is_uploading(&self, id: MessageId) -> bool {
         self.servers.uploads.contains_key(&id)
     }
@@ -94,7 +128,10 @@ impl MailStore {
         if !self.drafts.contains_key(&id) {
             return Err(StoreError::UnknownMessage(id));
         }
-        let upload = Upload { stage: upload.stage.reopened(), ..upload };
+        let upload = match upload {
+            Upload::Going { stamp, stage } => Upload::Going { stamp, stage: stage.reopened() },
+            refused @ Upload::Refused { .. } => refused,
+        };
         self.servers.uploads.insert(id, upload);
         Ok(())
     }
@@ -108,8 +145,7 @@ impl MailStore {
         mailbox: RemoteMailboxId,
         now: Timestamp,
     ) -> Option<DraftSave> {
-        let upload = *self.servers.uploads.get(&id)?;
-        let mut stage = upload.stage;
+        let &Upload::Going { stamp, mut stage } = self.servers.uploads.get(&id)? else { return None };
         if step(&mut stage, Event::Tick(now)) != Effect::Ask {
             return None;
         }
@@ -118,19 +154,19 @@ impl MailStore {
             account,
             message: id,
             copy: draft.filed(owner),
-            stamp: upload.stamp,
+            stamp,
             mailbox,
             flags: message.flags,
             replacing: self.servers.copy(id).map(|copy| copy.reference.clone()),
             tries: stage.tries(),
         };
-        self.set_upload(id, Upload { stage, ..upload });
+        self.set_upload(id, Upload::Going { stamp, stage });
         Some(save)
     }
 
     /// The draft `save` uploaded was saved on its server as `reference`, its latest save being
-    /// `upload`'s, at `now`: that is its copy on the server from now on, and any other goes.
-    fn saved(&mut self, save: &DraftSave, upload: Upload, reference: RemoteRef, now: Timestamp) {
+    /// `stamp`'s, at `now`: that is its copy on the server from now on, and any other goes.
+    fn saved(&mut self, save: &DraftSave, stamp: Stamp, reference: RemoteRef, now: Timestamp) {
         let (account, id) = (save.account, save.message);
         let Some(mailbox) = self.mailbox_named(account, &save.mailbox).map(|mailbox| mailbox.id) else {
             // Drafts is gone from the server's list: the copy is in no mailbox known here.
@@ -144,13 +180,11 @@ impl MailStore {
             self.doom_named(account, had, now);
         }
         self.keep_copy(account, id, ServerCopy { reference, mailboxes: vec![mailbox], flags: save.flags });
-        if upload.stamp == save.stamp {
+        if stamp == save.stamp {
             self.drop_upload(id);
         } else {
             // Saved again since it was handed out: that save goes next.
-            let mut stage = Stage::first(now);
-            step(&mut stage, Event::Again(upload.stamp.date));
-            self.set_upload(id, Upload { stage, ..upload });
+            self.set_upload(id, next_save(stamp, now));
         }
         // What changed here while the upload was on its way goes to the server as it would for
         // any message.
@@ -172,6 +206,14 @@ impl MailStore {
         let of = move |id: &MessageId| self.messages.get(id).is_some_and(|m| m.account == account);
         self.servers.uploads.iter().filter(move |(id, _)| of(id)).map(|(id, upload)| (*id, upload))
     }
+}
+
+/// The upload of a draft saved again, as `stamp` says, while its upload before was on its way,
+/// answered at `now`: it goes once the hold after that save is over.
+fn next_save(stamp: Stamp, now: Timestamp) -> Upload {
+    let mut stage = Stage::first(now);
+    step(&mut stage, Event::Again(stamp.date));
+    Upload::Going { stamp, stage }
 }
 
 #[cfg(test)]

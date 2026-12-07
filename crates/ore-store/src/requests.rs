@@ -1,9 +1,9 @@
 //! What each server is yet to be asked or sent, on disk: each synced message's request (a
 //! `request` row and the mailboxes it names), when each was last changed beyond it (`waiting`),
 //! the messages deleted for good that their servers are yet to delete (`doomed`), and where
-//! uploading each draft written here stands (`upload`). A message's are written with it, as they
-//! now stand; a request and a change that waits go with its copy on its server, an upload with
-//! its draft.
+//! uploading each draft written here stands (`upload`, or `refused_draft` once its server refused
+//! it). A message's are written with it, as they now stand; a request and a change that waits go
+//! with its copy on its server, an upload with its draft.
 
 use ore_core::{
     AccountId, Change, Changes, Flags, MailboxId, MessageId, Refile, RemoteRef, Request, Stage, Stamp, Timestamp,
@@ -80,23 +80,41 @@ fn request(tx: &Transaction<'_>, message: MessageId, request: Option<&Request>) 
 }
 
 /// Where uploading the draft `message` is filed as now stands, or none when its server has the
-/// draft's latest save.
+/// draft's latest save: an `upload` row while it is on its way, a `refused_draft` row once its
+/// server refused it.
 fn upload(tx: &Transaction<'_>, message: MessageId, upload: Option<&Upload>) -> Result<(), Error> {
     let id = key(message.0)?;
-    let Some(Upload { stamp, stage }) = upload else {
-        tx.prepare_cached("DELETE FROM upload WHERE message = ?1")?.execute([id])?;
-        return Ok(());
+    let forget = |table: &str| -> Result<(), Error> {
+        tx.prepare_cached(&format!("DELETE FROM {table} WHERE message = ?1"))?.execute([id])?;
+        Ok(())
     };
-    let (tag, at, tries) = columns(stage);
-    tx.prepare_cached(
-        "INSERT INTO upload (message, saved, stamp, stage, at, tries) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT (message) DO UPDATE SET saved = ?2, stamp = ?3, stage = ?4, at = ?5, tries = ?6",
-    )?
-    .execute(params![id, micros(stamp.date), unique_hex(stamp.unique), tag, at, tries])?;
+    match upload {
+        Some(Upload::Going { stamp, stage }) => {
+            forget("refused_draft")?;
+            let (tag, at, tries) = columns(stage);
+            tx.prepare_cached(
+                "INSERT INTO upload (message, saved, stamp, stage, at, tries) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT (message) DO UPDATE SET saved = ?2, stamp = ?3, stage = ?4, at = ?5, tries = ?6",
+            )?
+            .execute(params![id, micros(stamp.date), unique_hex(stamp.unique), tag, at, tries])?;
+        }
+        Some(Upload::Refused { why }) => {
+            forget("upload")?;
+            tx.prepare_cached(
+                "INSERT INTO refused_draft (message, why) VALUES (?1, ?2) ON CONFLICT (message) DO UPDATE SET why = ?2",
+            )?
+            .execute(params![id, why])?;
+        }
+        None => {
+            forget("upload")?;
+            forget("refused_draft")?;
+        }
+    }
     Ok(())
 }
 
-/// Where uploading each draft written here stood, by the message it is filed as.
+/// Where uploading each draft written here stood, by the message it is filed as: those on their
+/// way, then those refused.
 pub(crate) fn uploads(connection: &Connection) -> Result<Vec<(MessageId, Upload)>, Error> {
     let mut uploads = Vec::new();
     let mut statement =
@@ -105,7 +123,12 @@ pub(crate) fn uploads(connection: &Connection) -> Result<Vec<(MessageId, Upload)
     while let Some(row) = rows.next()? {
         let stamp = Stamp { date: timestamp(row.get(1)?)?, unique: unique(&row.get::<_, String>(2)?)? };
         let stage = stage(&row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)?;
-        uploads.push((MessageId(id(row.get(0)?)?), Upload { stamp, stage }));
+        uploads.push((MessageId(id(row.get(0)?)?), Upload::Going { stamp, stage }));
+    }
+    let mut statement = connection.prepare("SELECT message, why FROM refused_draft ORDER BY message")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        uploads.push((MessageId(id(row.get(0)?)?), Upload::Refused { why: row.get(1)? }));
     }
     Ok(uploads)
 }

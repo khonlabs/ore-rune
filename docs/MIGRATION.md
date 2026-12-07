@@ -567,6 +567,21 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] ปฏิทินไม่ถูกวาดใหม่ทุก pass ที่ sync (0.0.27 "Calendar views stay put while a calendar syncs") — pass ที่อ่าน palette,
   settings หรือ token ของ list เดิมซ้ำเคยขยับ revision และลง journal ทุกครั้ง (วาดใหม่และเขียน disk ทั้งที่ไม่มีอะไรเปลี่ยน);
   ตอนนี้ `change_account` จดเฉพาะเมื่อค่าต่างจากเดิม
+- [x] draft ที่ server ไม่ยอมเก็บรอใน Outbox (0.0.13 "A draft the server refused to keep appears in the Outbox") — แถวไอคอน
+  เตือนพร้อมเหตุผลของ server และปุ่ม Discard… / Open, ปุ่มของ Outbox นับ "1 Draft Not Saved" เหมือนเดิม; รอจนเปิดแล้ว save ใหม่
+  (upload อีกครั้ง) หรือทิ้ง และยังรอหลังเปิด Ore ใหม่ (V14 `refused_draft`); ต่างจากเดิม:
+  - เรียงตามความเร่ง: เมลที่ไม่ได้ส่ง → draft ที่ไม่ได้ save (ใหม่สุดก่อน) → เมลที่ Ore ยังลองอยู่ (เดิมเรียงเมลทั้งหมดก่อน draft);
+    ไอคอนและ help ของปุ่มตามแถวแรก, ประโยคหัวรายการบอกสิ่งที่ draft มีร่วมกันครั้งเดียว
+  - draft ที่รอเพราะต่อ server ไม่ได้ชั่วคราว (เดิมอยู่ในรายการด้วย) ไม่อยู่: สถานะของ account ใน sidebar บอกอยู่แล้ว และมันไป
+    เองเมื่อ server กลับมา ไม่มีอะไรให้ผู้ใช้ทำ
+  - ย้าย draft ออกจาก Drafts (เช่นลง Trash) คือปล่อยมันแล้ว จึงออกจาก Outbox; ย้ายกลับก็กลับมารอ
+  - Discard… ถามก่อน (Cancel เป็น default) และบอกว่าลบจาก Drafts ของ server ด้วยหรือไม่; ทิ้งขณะ composer ของมันเปิดอยู่ →
+    composer ปิดโดยไม่ save จึงไม่มีใคร save มันกลับมา
+  - notice ของ account บอกว่า draft "waits in the Outbox" แทน "saved on this computer only"
+  - แก้ไประหว่างทาง: draft ที่ server ปฏิเสธหลังเคยมีสำเนาบน server เคยถูกนับว่า server มี save ล่าสุดแล้ว — สำเนาเก่าที่ server
+    เปลี่ยนหรือหายจึงลากสิ่งที่ save ไว้ในเครื่องไปด้วย ตอนนี้ save ที่ถูกปฏิเสธนับว่าอยู่ที่นี่เท่านั้นและ draft ที่นี่ชนะ; และการปฏิเสธ
+    save ที่มี save ใหม่กว่าตามมาระหว่างทางเคยทิ้ง upload ทั้งหมด save ใหม่จึงไม่ไปจนกว่าจะพิมพ์อีก ตอนนี้ save ใหม่ไปต่อ (อาจถูก
+    เก็บ) และไม่บอกผู้ใช้ว่าถูกปฏิเสธ
 - [ ] ลิงก์โทรศัพท์ (`tel:`) ใน event เปิดได้ (0.0.28 "Links in an event open only web, mail, and phone addresses") —
   ยังทำไม่ได้: `Tx::open_url` ของ Rune เปิดแค่ `http:`, `https:` และ `mailto:` (ชุดเดียวกับ web build ของมัน) และปฏิเสธ
   `tel:` ก่อนจะทำอะไร การเปิดเองผ่าน `open`/`xdg-open`/`ShellExecute` คือการอ้อม framework; ต้องให้ Rune รับ `tel:` (ทุกระบบที่มัน

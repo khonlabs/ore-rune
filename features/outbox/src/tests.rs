@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use ore_core::outbox::Failure;
-use ore_core::{Draft, DraftId, Prefill, Stamp, fixture};
+use ore_core::{
+    Draft, DraftId, MailboxRole, Prefill, RemoteMailbox, RemoteMailboxId, SaveOutcome, Stamp, Upload, fixture,
+};
 use ore_ui::{Contrast, Theme, format};
 use rune::{Cx, Env, Runtime, col};
 
@@ -15,6 +17,8 @@ struct Host {
     edited: Vec<OutboxId>,
     /// The accounts whose Sent was asked for.
     shown_sent: Vec<AccountId>,
+    /// The drafts opened.
+    opened: Vec<MessageId>,
 }
 
 impl OutboxHost for Host {
@@ -46,6 +50,15 @@ impl OutboxHost for Host {
     fn show_sent(&mut self, account: AccountId) {
         self.shown_sent.push(account);
     }
+
+    fn open_unsaved(&mut self, message: MessageId) {
+        self.opened.push(message);
+    }
+
+    fn discard_unsaved(&mut self, message: MessageId) {
+        let id = self.store.draft(message).expect("a draft").id.clone();
+        self.store.discard_draft(&id, None, fixture::DAY0 + Duration::from_secs(60));
+    }
 }
 
 /// The sidebar's foot, as the window lays it, with the Outbox's layers over it.
@@ -59,7 +72,14 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
 }
 
 fn window(store: MailStore) -> Runtime<Host> {
-    let host = Host { theme: Theme::ore(), store, outbox: Outbox::Closed, edited: Vec::new(), shown_sent: Vec::new() };
+    let host = Host {
+        theme: Theme::ore(),
+        store,
+        outbox: Outbox::Closed,
+        edited: Vec::new(),
+        shown_sent: Vec::new(),
+        opened: Vec::new(),
+    };
     let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
@@ -111,6 +131,30 @@ fn sent(store: &mut MailStore, subject: &str, to: &str, failure: Option<Failure>
     id
 }
 
+/// Writes a draft about `subject` in the work account, `seconds` in, which its server refuses to
+/// keep. The account keeps its drafts on its server from then on.
+fn unsaved(store: &mut MailStore, subject: &str, seconds: u64) -> MessageId {
+    let listing = [
+        ("INBOX", MailboxRole::Inbox),
+        ("[Gmail]/Drafts", MailboxRole::Drafts),
+        ("[Gmail]/Sent Mail", MailboxRole::Sent),
+    ]
+    .map(|(name, role)| RemoteMailbox::new(RemoteMailboxId::new(name), role, name));
+    store.replace_mailboxes(fixture::WORK, listing.into()).unwrap();
+    let account = store.account(fixture::WORK).expect("the work account").clone();
+    let mut draft = Draft::start(DraftId::new(subject), &Prefill::default(), &account);
+    draft.to = "ploy@ore.example".to_owned();
+    draft.subject = subject.to_owned();
+    let at = fixture::DAY0 + Duration::from_secs(seconds);
+    let message = store.save_draft(draft, None, fixture::stamp(at)).unwrap();
+    let save =
+        store.claim_saves(fixture::WORK, at + Duration::from_secs(10)).into_iter().find(|save| save.message == message);
+    let refusal = SaveOutcome::Refused("552 The message is too large to keep.".to_owned());
+    store.answer_save(&save.expect("its upload is due"), refusal, at + Duration::from_secs(11));
+    assert!(matches!(store.upload(message), Some(Upload::Refused { .. })));
+    message
+}
+
 fn refused() -> Option<Failure> {
     Some(Failure::Refused("550 No such user: pim@ore.example".to_owned()))
 }
@@ -150,8 +194,13 @@ fn the_button_counts_each_kind() {
         sent(&mut store, subject, "ploy@ore.example", later());
     }
     assert_eq!(title(&waiting(&store)), "2 Unsent Messages, 3 Messages Waiting to Send");
-    let only_trying: Vec<&Queued> = waiting(&store).into_iter().filter(|queued| !is_unsent(queued)).collect();
+    let only_trying: Vec<Entry> = waiting(&store).into_iter().filter(|entry| entry.kind() == Kind::Trying).collect();
     assert_eq!(title(&only_trying), "3 Messages Waiting to Send");
+
+    unsaved(&mut store, "Budget", 0);
+    assert_eq!(title(&waiting(&store)), "2 Unsent Messages, 1 Draft Not Saved, 3 Messages Waiting to Send");
+    unsaved(&mut store, "Agenda", 1);
+    assert_eq!(title(&waiting(&store)), "2 Unsent Messages, 2 Drafts Not Saved, 3 Messages Waiting to Send");
 }
 
 #[test]
@@ -159,13 +208,18 @@ fn the_list_says_once_what_its_messages_have_in_common() {
     let mut store = store();
     sent(&mut store, "Notes", "ploy@ore.example", later());
     sent(&mut store, "Plan", "pim@ore.example", refused());
+    unsaved(&mut store, "Budget", 0);
     let all = waiting(&store);
-    let (unsent, trying): (Vec<&Queued>, Vec<&Queued>) = all.iter().partition(|queued| is_unsent(queued));
+    let of = |kind: Kind| all.iter().copied().filter(|entry| entry.kind() == kind).collect::<Vec<Entry>>();
 
-    assert!(list::summary(&unsent).starts_with("These messages weren’t sent."));
-    assert!(list::summary(&trying).starts_with("These messages haven’t gone yet."));
-    let both = list::summary(&all);
+    assert!(list::summary(&of(Kind::Unsent)).starts_with("These messages weren’t sent."));
+    assert!(list::summary(&of(Kind::Trying)).starts_with("These messages haven’t gone yet."));
+    assert!(list::summary(&of(Kind::Unsaved)).starts_with("These drafts couldn’t be saved on the server."));
+    let messages: Vec<Entry> = all.iter().copied().filter(|entry| entry.kind() != Kind::Unsaved).collect();
+    let both = list::summary(&messages);
     assert!(both.starts_with("Messages that weren’t sent wait here") && both.ends_with("trying to send the others."));
+    let every = list::summary(&all);
+    assert!(every.starts_with(&both) && every.ends_with("kept on this computer until you open or discard them."));
 }
 
 #[test]
@@ -177,7 +231,8 @@ fn the_list_shows_why_each_message_hasnt_gone_unsent_first() {
     click(&mut rt, "outbox-button");
 
     assert_eq!(rt.state.outbox, Outbox::Open);
-    assert_eq!(waiting(&rt.state.store).iter().map(|queued| queued.id).collect::<Vec<_>>(), [plan, notes]);
+    let listed: Vec<Listed> = waiting(&rt.state.store).iter().map(Entry::listed).collect();
+    assert_eq!(listed, [Listed::Message(plan), Listed::Message(notes)]);
     assert!(shows(&rt, "Messages that weren’t sent wait here"));
     assert!(shows(&rt, "Ore keeps trying to send the others."));
     assert!(shows(&rt, "550 No such user: pim@ore.example"));
@@ -271,7 +326,7 @@ fn a_question_about_a_message_that_went_meanwhile_closes() {
     let mut rt = window(store);
     click(&mut rt, "outbox-button");
     click(&mut rt, &format!("outbox-{}-discard", notes.0));
-    assert_eq!(rt.state.outbox, Outbox::Asking(Question::Discard(notes)));
+    assert_eq!(rt.state.outbox, Outbox::Asking(Question::Discard(Listed::Message(notes))));
 
     // Its next try goes through while the person reads the question.
     let next = match rt.state.store.queued(notes).unwrap().phase {
@@ -306,4 +361,63 @@ fn escape_closes_the_question_first_then_the_list() {
     rt.key(escape());
     settle(&mut rt);
     assert_eq!(rt.state.outbox, Outbox::Closed);
+}
+
+#[test]
+fn a_draft_its_server_refused_waits_with_why_after_the_unsent_and_before_the_trying() {
+    let mut store = store();
+    let notes = sent(&mut store, "Notes", "ploy@ore.example", later());
+    let budget = unsaved(&mut store, "Budget", 0);
+    let agenda = unsaved(&mut store, "Agenda", 60);
+    let plan = sent(&mut store, "Plan", "pim@ore.example", refused());
+    let listed: Vec<Listed> = waiting(&store).iter().map(Entry::listed).collect();
+    let drafts = [Listed::Draft(agenda), Listed::Draft(budget)];
+    assert_eq!(listed, [&[Listed::Message(plan)][..], &drafts, &[Listed::Message(notes)]].concat(), "newest first");
+
+    let mut rt = window(store);
+    click(&mut rt, "outbox-button");
+    assert!(shows(&rt, "552 The message is too large to keep."));
+    assert!(shows(&rt, "Drafts that couldn’t be saved on the server are kept on this computer"));
+    assert!(shown(&rt, &format!("outbox-draft-{}-open", budget.0)));
+    assert!(shown(&rt, &format!("outbox-draft-{}-discard", budget.0)));
+}
+
+#[test]
+fn a_draft_alone_warns_from_the_button() {
+    let mut store = store();
+    unsaved(&mut store, "Budget", 0);
+    let rt = window(store);
+    let button = rt.elements().into_iter().find(|element| element.key.as_deref() == Some("outbox-button"));
+    assert_eq!(button.expect("the Outbox's button shows").label.as_deref(), Some("1 Draft Not Saved"));
+    assert!(shows(&rt, "1 Draft Not Saved"));
+}
+
+#[test]
+fn opening_a_draft_refused_closes_the_list_and_leaves_it_waiting_until_it_is_saved_again() {
+    let mut store = store();
+    let budget = unsaved(&mut store, "Budget", 0);
+    let mut rt = window(store);
+    click(&mut rt, "outbox-button");
+    click(&mut rt, &format!("outbox-draft-{}-open", budget.0));
+
+    assert_eq!(rt.state.opened, [budget]);
+    assert_eq!(rt.state.outbox, Outbox::Closed);
+    assert!(shown(&rt, "outbox-button"), "it waits until it is saved again");
+}
+
+#[test]
+fn discarding_a_draft_refused_says_what_goes_and_lets_it_go() {
+    let mut store = store();
+    let budget = unsaved(&mut store, "Budget", 0);
+    let mut rt = window(store);
+    click(&mut rt, "outbox-button");
+    click(&mut rt, &format!("outbox-draft-{}-discard", budget.0));
+    assert_eq!(rt.state.outbox, Outbox::Asking(Question::Discard(Listed::Draft(budget))));
+    assert!(shows(&rt, "Discard “Budget”?"));
+    assert!(shows(&rt, "It isn’t on the server, and it can’t be recovered."));
+
+    click(&mut rt, "outbox-question-confirm");
+    assert_eq!(rt.state.store.draft(budget), None);
+    assert_eq!(rt.state.outbox, Outbox::Closed);
+    assert!(!shown(&rt, "outbox-button"));
 }

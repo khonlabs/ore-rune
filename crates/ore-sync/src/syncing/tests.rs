@@ -5,7 +5,7 @@ use ore_core::request::HOLD;
 use ore_core::sync::{FULL_PASS_EVERY, Last, State};
 use ore_core::{
     Account, AccountId, Action, Change, Draft, DraftId, Flags, MailIntent, MailStore, MailboxRole, MessageId, Prefill,
-    Provider, RemoteMailbox, Scope, SenderAlias, ServerError, Stage, SyncScope, Timestamp, fixture,
+    Provider, RemoteMailbox, Scope, SenderAlias, ServerError, Stage, SyncScope, Timestamp, Upload, fixture,
 };
 
 use super::{Older, Syncing, Turn};
@@ -304,7 +304,8 @@ fn a_draft_waits_out_a_server_out_of_reach_and_goes_once_it_answers() {
     server.fail_with(Some(offline()));
     let job = syncing.wake(&mut store, at(15));
     work(&mut syncing, &mut store, &server, job, at(15));
-    assert!(matches!(store.upload(id).unwrap().stage, Stage::Due { tries: 1, .. }), "{:?}", store.upload(id));
+    let stage = store.upload(id).and_then(Upload::stage);
+    assert!(matches!(stage, Some(Stage::Due { tries: 1, .. })), "{:?}", store.upload(id));
 
     server.fail_with(None);
     let job = syncing.wake(&mut store, at(45));
@@ -322,11 +323,33 @@ fn a_draft_the_server_wont_keep_stays_here_and_is_told() {
     let id = save_draft(&mut store, "Half", 10);
     let job = syncing.wake(&mut store, at(15));
     let turn = work(&mut syncing, &mut store, &server, job, at(15));
-    let [(save, ServerError::Refused(_))] = turn.unsaved.as_slice() else { panic!("{:?}", turn.unsaved) };
+    let [(save, ServerError::Refused(why))] = turn.unsaved.as_slice() else { panic!("{:?}", turn.unsaved) };
     assert_eq!((save.message, save.copy.subject.as_str()), (id, "Plans"));
-    assert_eq!((store.upload(id), store.server_copy(id)), (None, None));
+    assert_eq!(store.upload(id), Some(&Upload::Refused { why: why.clone() }), "it waits in the Outbox");
+    assert_eq!(store.server_copy(id), None);
     assert_eq!(store.draft(id).map(|draft| draft.text.as_str()), Some("Half"), "still here as saved");
     assert_eq!(syncing.next_wake(&store), Some(at(0) + FULL_PASS_EVERY), "not tried again until saved again");
+}
+
+#[test]
+fn a_refusal_of_a_draft_saved_again_meanwhile_isnt_told_and_the_newer_save_goes_up() {
+    let server = keeping_drafts();
+    let (mut store, mut syncing) = synced(&server);
+    server.list(listing());
+    let id = save_draft(&mut store, "Half", 10);
+    let job = syncing.wake(&mut store, at(15));
+    assert_eq!(save_draft(&mut store, "Whole", 16), id, "saved again while the first save is on its way");
+    let turn = syncing.finished(&mut store, run(&mut server.session(), job.expect("the upload")), at(17));
+    assert_eq!(turn.unsaved, [], "the newer save may yet be kept");
+    assert!(matches!(store.upload(id), Some(Upload::Going { .. })), "{:?}", store.upload(id));
+
+    server.list(
+        listing().into_iter().chain([RemoteMailbox::new(name("Drafts"), MailboxRole::Drafts, "Drafts")]).collect(),
+    );
+    let job = syncing.wake(&mut store, at(17) + HOLD);
+    work(&mut syncing, &mut store, &server, job, at(17) + HOLD);
+    assert_eq!(store.upload(id), None, "kept");
+    assert_eq!(server.message(&copy_of(&store, id)).map(|copy| copy.subject), Some("Plans".to_owned()));
 }
 
 /// A server holding m1 to m5 in INBOX whose first read lists the newest two, and whose reads back

@@ -3,18 +3,20 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use ore_core::request::HOLD;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, Draft, MailboxId, MailboxRole, MessageId, Phase, Prefill, RemoteMailbox, RemoteMailboxId, Scope,
-    ServerError, Stage, fixture,
+    Account, Draft, DraftId, MailboxId, MailboxRole, MessageId, Phase, Prefill, RemoteMailbox, RemoteMailboxId,
+    SaveOutcome, Scope, ServerError, Stage, fixture,
 };
 use ore_mime::builder::Built;
 use ore_sync::demo::DemoServer;
 use ore_sync::{CalendarSession, SendError, Session, Transport, Watch};
+use ore_ui::format;
 use rune::{Key, Mods, Runtime};
 
-use crate::app::App;
 use crate::app::sync::{Providers, Revoker, Servers, demo};
+use crate::app::{App, stamp};
 use crate::testing::{self, click, command, press, reading, settle, shift_command, shows, told, window};
 
 /// A server that takes every message, or gives the answers it was told to give, one per message.
@@ -508,4 +510,43 @@ fn a_copy_the_server_wont_take_is_given_up_with_a_word() {
     assert!(server.filed().is_empty());
     assert!(copies(&rt.state).is_empty(), "not tried again");
     assert!(shows(&rt, "“Given up” was sent, but its copy couldn’t be kept in Sent on the server. Sent is full."));
+}
+
+/// Has the work account keep its drafts on its server, which refuses to keep the draft "Budget"
+/// saved a hold ago: the message it is filed as, waiting in the Outbox.
+fn refused_budget(app: &mut App) -> MessageId {
+    let listing = [("INBOX", MailboxRole::Inbox), ("[Gmail]/Drafts", MailboxRole::Drafts)]
+        .map(|(name, role)| RemoteMailbox::new(RemoteMailboxId::new(name), role, name));
+    app.store.replace_mailboxes(fixture::WORK, listing.into()).unwrap();
+    let mut draft =
+        Draft::start(DraftId::new("budget"), &Prefill::default(), app.store.account(fixture::WORK).unwrap());
+    draft.subject = "Budget".to_owned();
+    let now = format::now();
+    let message = app.store.save_draft(draft, None, stamp(now - HOLD)).unwrap();
+    let saves = app.store.claim_saves(fixture::WORK, now);
+    let [save] = &saves[..] else { panic!("its upload is due: {saves:?}") };
+    app.store.answer_save(save, SaveOutcome::Refused("552 The message is too large to keep.".to_owned()), now);
+    message
+}
+
+#[test]
+fn a_draft_its_server_refused_waits_in_the_outbox_to_be_opened_or_discarded() {
+    let mut app = testing::demo().syncing_with(Box::new(Unsupported));
+    let budget = refused_budget(&mut app);
+    let (mut rt, woken) = window(app);
+    assert!(shows(&rt, "1 Draft Not Saved"));
+
+    click(&mut rt, &woken, "outbox-button");
+    assert!(shows(&rt, "552 The message is too large to keep."));
+    click(&mut rt, &woken, &format!("outbox-draft-{}-open", budget.0));
+    assert!(writing(&rt, "Budget"), "open to be changed");
+    assert!(rt.find("outbox-button").is_some(), "it waits until it is saved again");
+
+    click(&mut rt, &woken, "outbox-button");
+    click(&mut rt, &woken, &format!("outbox-draft-{}-discard", budget.0));
+    assert!(shows(&rt, "It isn’t on the server, and it can’t be recovered."));
+    click(&mut rt, &woken, "outbox-question-confirm");
+    assert!(rt.state.dock.is_empty(), "its composer closed, so it can't keep it again");
+    assert_eq!(rt.state.store.draft(budget), None);
+    assert!(rt.find("outbox-button").is_none());
 }

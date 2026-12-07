@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use crate::request::{Effect, Event, HOLD, step};
 use crate::{
     AccountId, Call, Change, MailStore, MessageId, Outcome, Placement, RemoteRef, Request, ServerCopy, Stage,
-    StoreError, Work,
+    StoreError, Upload, Work,
 };
 
 use super::journal::DoomKey;
@@ -35,7 +35,7 @@ impl MailStore {
         let requests = self.requests_of(account).filter_map(|(_, request)| request.stage.due());
         let doomed = self.doomed_of(account).filter_map(|(_, stage)| stage.due());
         let waiting = self.releasable(account).map(|(_, since)| since + HOLD);
-        let uploads = self.uploads_of(account).filter_map(|(_, upload)| upload.stage.due());
+        let uploads = self.uploads_of(account).filter_map(|(_, upload)| upload.stage()?.due());
         requests.chain(doomed).chain(waiting).chain(uploads).min()
     }
 
@@ -113,8 +113,8 @@ impl MailStore {
         }
         let uploads: Vec<MessageId> = self.uploads_of(account).map(|(id, _)| id).collect();
         for id in uploads {
-            let Some(upload) = self.servers.uploads.get_mut(&id) else { continue };
-            if step(&mut upload.stage, Event::Hurry(now)) != Effect::None {
+            let Some(Upload::Going { stage, .. }) = self.servers.uploads.get_mut(&id) else { continue };
+            if step(stage, Event::Hurry(now)) != Effect::None {
                 self.journal.messages.insert(id);
             }
         }

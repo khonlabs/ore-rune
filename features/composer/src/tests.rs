@@ -242,6 +242,27 @@ fn discarding_asks_first_and_keeping_is_the_default() {
 }
 
 #[test]
+fn a_draft_discarded_from_elsewhere_closes_its_composer_unsaved() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    rt.update(|host, _| leave_all(host));
+    type_text(&mut rt, ", pim@ore.example");
+    rt.update(|host, _| discard_draft(host, &DraftId::new("D-1")));
+    settle(&mut rt);
+    assert!(rt.state.dock.is_empty(), "closed, so it can't keep the draft again");
+    assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_none());
+    assert_eq!(rt.state.saves, 1, "what changed since isn't kept");
+
+    // One no composer is writing goes all the same.
+    rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
+    settle(&mut rt);
+    type_text(&mut rt, "ploy@ore.example");
+    click(&mut rt, "composer-2-close");
+    rt.update(|host, _| discard_draft(host, &DraftId::new("D-2")));
+    assert!(rt.state.store.draft_message(&DraftId::new("D-2")).is_none());
+}
+
+#[test]
 fn an_empty_draft_is_discarded_without_asking() {
     let mut rt = writing_new();
     command(&mut rt, Key::Backspace, true, false);

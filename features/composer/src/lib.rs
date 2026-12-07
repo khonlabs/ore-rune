@@ -89,6 +89,15 @@ pub fn attach<H: ComposerHost>(
     files::arrived(host, batch, files, unreadable, now);
 }
 
+/// Throws draft `id` away, here and wherever it was kept, as the person asked from outside its
+/// composer: the composer writing it, if one is, closes unsaved, so it can't keep it again.
+pub fn discard_draft<H: ComposerHost>(host: &mut H, id: &DraftId) {
+    match host.dock().writing_draft(id) {
+        Some(composer) => discard(host, composer),
+        None => host.discard_draft(id, None),
+    }
+}
+
 /// Keeps each draft due to be kept at `now`. True when one was: the store changed.
 pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
     let due: Vec<ComposerId> = host

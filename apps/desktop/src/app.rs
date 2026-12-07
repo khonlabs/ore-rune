@@ -330,6 +330,8 @@ impl App {
         self.follow_notifications();
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
         self.save_changes();
+        // After all that changed the outbox and the drafts: a question about one gone closes.
+        let outboxed = ore_feature_outbox::refresh(self);
         let asked = message_list::refresh(self, now);
         match message_list::next_due(self) {
             Some(due) => tx.wake_at_key(SEARCH_DUE, due),
@@ -368,6 +370,7 @@ impl App {
             | signed
             | clicked
             | synced
+            | outboxed
             | asked
             | told
             | linked

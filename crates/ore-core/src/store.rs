@@ -275,7 +275,7 @@ impl MailStore {
                 server: self.servers.copy(id).cloned(),
                 request: self.servers.requests.get(&id).cloned(),
                 waiting: self.servers.waiting.get(&id).copied(),
-                upload: self.servers.uploads.get(&id).copied(),
+                upload: self.servers.uploads.get(&id).cloned(),
             });
             changes.record_message(id, record);
         }

@@ -74,4 +74,4 @@ pub use store::{
 };
 pub use sync::ServerError;
 pub use thread_search::ThreadSearch;
-pub use upload::{DraftSave, SaveOutcome, Upload};
+pub use upload::{DraftSave, RefusedDraft, SaveOutcome, Upload};

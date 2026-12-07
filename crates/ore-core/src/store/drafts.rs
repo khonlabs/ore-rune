@@ -71,7 +71,7 @@ impl MailStore {
         let goes_on =
             on_server && earlier.and_then(|id| self.messages.get(&id)).is_some_and(|m| m.account == account.id);
         let copy = earlier.filter(|_| goes_on).and_then(|id| self.servers.copy(id).cloned());
-        let upload = earlier.filter(|_| goes_on).and_then(|id| self.servers.uploads.get(&id).copied());
+        let upload = earlier.filter(|_| goes_on).and_then(|id| self.servers.uploads.get(&id).cloned());
         let id = earlier.unwrap_or(MessageId(self.next_message + 1));
         if let Some(earlier) = earlier {
             if !goes_on {

@@ -472,7 +472,7 @@ fn title(store: &MailStore, account: AccountId) -> &str {
 struct Refused {
     /// The calls, each with why: what they did is undone here.
     calls: Vec<(Call, ServerError)>,
-    /// The drafts it wouldn't keep, each with why: they stay here as saved.
+    /// The drafts it wouldn't keep, each with why: they wait in the Outbox.
     drafts: Vec<(DraftSave, ServerError)>,
 }
 
@@ -499,14 +499,13 @@ fn refusal(account: &str, refused: &[(Call, ServerError)]) -> Option<String> {
 }
 
 /// What to tell the person when `account`'s server refused to keep the drafts in `unkept`, each
-/// with why: they stay here as saved. None when it kept every one.
+/// with why: they wait in the Outbox, kept on this computer. None when it kept every one.
 fn unkept(account: &str, unkept: &[(DraftSave, ServerError)]) -> Option<String> {
     let (save, why) = unkept.first()?;
-    let kept_here = "saved on this computer only";
     Some(match (unkept.len(), save.copy.subject.trim()) {
-        (1, "") => format!("{account} refused to keep your draft, so it’s {kept_here}. {why}"),
-        (1, subject) => format!("{account} refused to keep your draft “{subject}”, so it’s {kept_here}. {why}"),
-        (count, _) => format!("{account} refused to keep {count} of your drafts, so they’re {kept_here}. {why}"),
+        (1, "") => format!("{account} refused to keep your draft, so it waits in the Outbox. {why}"),
+        (1, subject) => format!("{account} refused to keep your draft “{subject}”, so it waits in the Outbox. {why}"),
+        (count, _) => format!("{account} refused to keep {count} of your drafts, so they wait in the Outbox. {why}"),
     })
 }
 

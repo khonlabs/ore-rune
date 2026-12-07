@@ -6,10 +6,11 @@ use std::sync::Arc;
 use ore_calendar::EventId;
 use ore_core::adding::{Field, Kind, NotSignedIn, Offer, Service};
 use ore_core::outbox::Failure;
+use ore_core::request::HOLD;
 use ore_core::selection::Event;
 use ore_core::{
     Account, AccountId, Action, Answer, Directory, Draft, MailIntent, MailStore, MailboxId, MailboxRole, MessageId,
-    Organization, OutboxId, Phase, Prefill, Protocol, Provider, Scope, SenderAlias, ServerError, fixture,
+    Organization, OutboxId, Phase, Prefill, Protocol, Provider, SaveOutcome, Scope, SenderAlias, ServerError, fixture,
 };
 use ore_feature_accounts as accounts;
 use ore_feature_calendar::Kind as CalendarView;
@@ -230,11 +231,14 @@ pub(crate) const SCENES: &[Scene] = &[
             s.send(draft);
         }
     }),
-    // The Outbox open at the sidebar's foot: a message refused, one that may have arrived and one
-    // waiting for its next try.
+    // The Outbox open at the sidebar's foot: a message refused, one that may have arrived, a draft
+    // the demo account's server refused to keep, and a message waiting for its next try.
     ("outbox", |s: &mut App| {
+        scene_demo_account(s, None, Here::Newest);
+        s.arrangement = Arrangement::restore(&[], []);
         scene_reading(s, fixture::WORK_INBOX);
         scene_outbox(s);
+        scene_unsaved(s);
         s.outbox = Outbox::Open;
     }),
     // The question before a message that may have arrived is sent again.
@@ -626,6 +630,23 @@ fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
         }
     }
     sent
+}
+
+/// A draft of the demo account's that its server refused to keep, as one too large to keep.
+fn scene_unsaved(s: &mut App) {
+    let now = format::now();
+    let id = s.new_draft_id();
+    let Some(account) = s.store.account(demo::ACCOUNT) else { return };
+    let mut draft = Draft::start(id, &Prefill::default(), account);
+    draft.to = "Ploy Srisuk <ploy@ore.example>".to_owned();
+    draft.subject = "Site photos, all 214".to_owned();
+    if let Err(err) = s.store.save_draft(draft, None, stamp(now - HOLD)) {
+        return s.report(err);
+    }
+    let why = "552 5.3.4 The message is larger than the server keeps in Drafts.";
+    for save in s.store.claim_saves(demo::ACCOUNT, now) {
+        s.store.answer_save(&save, SaveOutcome::Refused(why.to_owned()), now);
+    }
 }
 
 /// The week of the demo account's own event `event`, its details open.
