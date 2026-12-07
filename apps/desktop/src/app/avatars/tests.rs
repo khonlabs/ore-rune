@@ -2,6 +2,7 @@ use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
+use ore_feature_settings::Removal;
 use ore_net::{Fetch, FetchError};
 
 use super::*;
@@ -235,7 +236,7 @@ fn removing_an_account_forgets_the_logos_of_those_who_wrote_to_it() {
     assert!(!heard, "only the account removed heard from the company");
     assert!(rt.state.avatars.logo("rust-weekly.example").is_some());
 
-    rt.update(|app, tx| app.remove_account(account, tx.clock()));
+    rt.update(|app, tx| app.remove_account(account, Removal::Here, tx.clock()));
     settle(&mut rt, &woken);
     assert!(rt.state.avatars.logo("rust-weekly.example").is_none(), "its logo went with it");
 }

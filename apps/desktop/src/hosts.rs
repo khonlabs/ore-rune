@@ -22,7 +22,7 @@ use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, Fil
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail};
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_reader::{self as reader, Invited, Picture, Reader, ReaderHost, Reading};
-use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Settings, SettingsHost};
+use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost};
 use ore_feature_sidebar::{Arrangement, SidebarHost};
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::prose::TextScale;
@@ -210,8 +210,12 @@ impl SettingsHost for App {
         App::move_account(self, id, position);
     }
 
-    fn remove_account(&mut self, id: AccountId, tx: &mut Tx) {
-        App::remove_account(self, id, tx.clock());
+    fn remove_account(&mut self, id: AccountId, removal: Removal, tx: &mut Tx) {
+        App::remove_account(self, id, removal, tx.clock());
+    }
+
+    fn open_link(&mut self, href: &Href, tx: &mut Tx) {
+        App::open_link(self, href, tx);
     }
 
     fn add_account(&mut self) {

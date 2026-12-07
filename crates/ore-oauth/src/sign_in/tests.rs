@@ -55,7 +55,12 @@ fn a_sign_in_comes_back_with_who_signed_in_and_their_refresh_token() {
     let signed_in = granted.clone().signed_in(granted.identity).unwrap();
     assert_eq!(
         signed_in,
-        SignedIn { email: "nok@ore.example".to_owned(), name: Some("Nok".to_owned()), refresh: Secret::new("1//0g") }
+        SignedIn {
+            email: "nok@ore.example".to_owned(),
+            name: Some("Nok".to_owned()),
+            tenant: None,
+            refresh: Secret::new("1//0g"),
+        }
     );
     let traded = String::from_utf8(server.asked()[0].body.clone()).unwrap();
     assert!(traded.starts_with("grant_type=authorization_code&code=4%2F0Ab&code_verifier="), "{traded}");

@@ -8,8 +8,8 @@ use ore_core::adding::{Field, Kind, NotSignedIn, Offer, Service};
 use ore_core::outbox::Failure;
 use ore_core::selection::Event;
 use ore_core::{
-    Action, Answer, Draft, MailIntent, MailStore, MailboxId, MailboxRole, MessageId, OutboxId, Phase, Prefill,
-    Protocol, Scope, SenderAlias, ServerError, fixture,
+    Account, AccountId, Action, Answer, Directory, Draft, MailIntent, MailStore, MailboxId, MailboxRole, MessageId,
+    Organization, OutboxId, Phase, Prefill, Protocol, Provider, Scope, SenderAlias, ServerError, fixture,
 };
 use ore_feature_accounts as accounts;
 use ore_feature_calendar::Kind as CalendarView;
@@ -117,6 +117,19 @@ pub(crate) const SCENES: &[Scene] = &[
             s.report(err);
         }
         scene_account(s);
+        settings::ask_to_remove_account(s);
+    }),
+    // The question before a personal Outlook account is removed, offering the page where the person
+    // ends Ore's access to it, which Ore can't end itself.
+    ("remove-outlook-account", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        let outlook = Account::new(AccountId(7), Provider::Microsoft(Directory::Personal), "nok@outlook.com", "Nok")
+            .with_organization(Organization::Folders);
+        if let Err(err) = s.store.add_account(outlook.clone(), Vec::new()) {
+            return s.report(err);
+        }
+        s.settings.open();
+        s.settings.open_account(&outlook);
         settings::ask_to_remove_account(s);
     }),
     // A search, its words found in bodies too, each row showing where.

@@ -25,6 +25,9 @@ pub struct Tokens {
     pub refresh: Option<Secret>,
     /// Who signed in, where the server says (OpenID Connect).
     pub identity: Identity,
+    /// The directory the account is kept in, where the service keeps several and its ID token
+    /// names it: a Microsoft tenant.
+    pub tenant: Option<String>,
 }
 
 /// Who signed in, as the server's ID token says. Read for what it says about the account, and only
@@ -106,11 +109,13 @@ pub(crate) fn read(response: &Response) -> Result<Tokens, ServerError> {
     let Some(access) = answer.access_token else {
         return Err(ServerError::Garbled("The sign-in server handed out no access token.".to_owned()));
     };
+    let claims = answer.id_token.as_deref().map(Claims::of).unwrap_or_default();
     Ok(Tokens {
         access: Secret::new(access),
         lasts: answer.expires_in.map_or(DEFAULT_LIFETIME, |seconds| SignedDuration::from_secs(seconds.max(0))),
         refresh: answer.refresh_token.map(Secret::new),
-        identity: answer.id_token.as_deref().map(identity).unwrap_or_default(),
+        identity: claims.identity(),
+        tenant: claims.tid,
     })
 }
 
@@ -133,24 +138,36 @@ fn refusal(status: u16, answer: Option<&Answer>) -> ServerError {
     }
 }
 
-/// Who an OpenID Connect ID token says signed in. Its signature isn't checked: it comes straight
-/// from the token server, over TLS (OpenID Connect Core §3.1.3.7).
-fn identity(token: &str) -> Identity {
-    #[derive(Deserialize)]
-    struct Claims {
-        email: Option<String>,
-        preferred_username: Option<String>,
-        name: Option<String>,
+/// What an OpenID Connect ID token says about who signed in.
+#[derive(Default, Deserialize)]
+struct Claims {
+    email: Option<String>,
+    preferred_username: Option<String>,
+    name: Option<String>,
+    /// Microsoft's: the tenant the account is kept in.
+    tid: Option<String>,
+}
+
+impl Claims {
+    /// What `token` claims; nothing, where it doesn't read. Its signature isn't checked: it comes
+    /// straight from the token server, over TLS (OpenID Connect Core §3.1.3.7).
+    fn of(token: &str) -> Self {
+        token
+            .split('.')
+            .nth(1)
+            .and_then(|payload| URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok())
+            .and_then(|json| serde_json::from_slice(&json).ok())
+            .unwrap_or_default()
     }
-    let claims = token
-        .split('.')
-        .nth(1)
-        .and_then(|payload| URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok())
-        .and_then(|json| serde_json::from_slice::<Claims>(&json).ok());
-    claims.map_or_else(Identity::default, |claims| Identity {
-        email: claims.email.or(claims.preferred_username).filter(|email| email.contains('@')),
-        name: claims.name.filter(|name| !name.trim().is_empty()),
-    })
+
+    /// Who the claims say signed in: an address only where one is.
+    fn identity(&self) -> Identity {
+        let email = self.email.as_ref().or(self.preferred_username.as_ref());
+        Identity {
+            email: email.filter(|email| email.contains('@')).cloned(),
+            name: self.name.clone().filter(|name| !name.trim().is_empty()),
+        }
+    }
 }
 
 /// No answer from a token server is no answer from the service.

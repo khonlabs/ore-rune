@@ -14,9 +14,50 @@ pub enum Provider {
     Imap(Servers),
     /// Gmail and Google Workspace, over the Gmail API.
     Gmail,
-    /// Outlook.com and Microsoft 365, over Microsoft Graph.
-    Microsoft,
+    /// Outlook.com and Microsoft 365, over Microsoft Graph: an account kept in `Directory`.
+    Microsoft(Directory),
 }
+
+/// Who keeps a Microsoft account: Microsoft itself (Outlook.com, Hotmail), or a work or school.
+/// Where the person ends Ore's access to it differs between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Directory {
+    Personal,
+    Organization,
+}
+
+/// How Ore's access to an account can end beyond this computer, once the person no longer wants
+/// it: removing the account ends only what Ore keeps here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Revocation {
+    /// Nothing for Ore to end or point to: the demo's, or a password, which the person ends with
+    /// their provider, where they made it.
+    None,
+    /// Ore ends it itself when asked (OAuth revocation, RFC 7009), which signs Ore out of the
+    /// account on every computer.
+    OnRequest,
+    /// Only the person can, by removing Ore on this page of their account's.
+    ByPerson(&'static str),
+}
+
+/// The tenant Microsoft keeps every personal account in.
+const PERSONAL_TENANT: &str = "9188040d-6c67-4c5b-b112-36a304b66dad";
+
+impl Directory {
+    /// The directory a Microsoft sign-in's `tenant` names: any tenant but the one personal accounts
+    /// share is a work or school's, and so is none, where Ore can't tell.
+    pub fn of_tenant(tenant: Option<&str>) -> Self {
+        match tenant {
+            Some(tenant) if tenant.eq_ignore_ascii_case(PERSONAL_TENANT) => Self::Personal,
+            _ => Self::Organization,
+        }
+    }
+}
+
+/// Where the person behind a personal Microsoft account removes the apps they let in.
+const PERSONAL_APP_PERMISSIONS: &str = "https://account.live.com/consent/Manage";
+/// Where the person behind a work or school account does: My Apps.
+const ORGANIZATION_APP_PERMISSIONS: &str = "https://myapps.microsoft.com";
 
 impl Provider {
     pub fn name(&self) -> &'static str {
@@ -25,7 +66,18 @@ impl Provider {
             Self::Icloud(_) => "iCloud",
             Self::Imap(_) => "IMAP",
             Self::Gmail => "Gmail",
-            Self::Microsoft => "Outlook",
+            Self::Microsoft(_) => "Outlook",
+        }
+    }
+
+    /// How Ore's access to the account can end beyond this computer: Google ends a grant when Ore
+    /// asks; Microsoft gives apps no way to end their own, so the person removes Ore on their page.
+    pub fn revocation(&self) -> Revocation {
+        match self {
+            Self::Demo | Self::Icloud(_) | Self::Imap(_) => Revocation::None,
+            Self::Gmail => Revocation::OnRequest,
+            Self::Microsoft(Directory::Personal) => Revocation::ByPerson(PERSONAL_APP_PERMISSIONS),
+            Self::Microsoft(Directory::Organization) => Revocation::ByPerson(ORGANIZATION_APP_PERMISSIONS),
         }
     }
 
@@ -33,7 +85,7 @@ impl Provider {
     pub fn servers(&self) -> Option<&Servers> {
         match self {
             Self::Icloud(servers) | Self::Imap(servers) => Some(servers),
-            Self::Demo | Self::Gmail | Self::Microsoft => None,
+            Self::Demo | Self::Gmail | Self::Microsoft(_) => None,
         }
     }
 

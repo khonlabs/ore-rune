@@ -25,6 +25,10 @@ pub(crate) struct Host {
     pub(crate) adding: usize,
     /// The accounts whose password the person asked to give again, in turn.
     pub(crate) passwords: Vec<AccountId>,
+    /// The accounts removed, in turn, and how far each removal reached.
+    pub(crate) removed: Vec<(AccountId, Removal)>,
+    /// The pages opened, in turn.
+    pub(crate) links: Vec<String>,
     /// Whether the system would show Ore's notifications; unknown to start with.
     pub(crate) notification_access: Option<NotificationAccess>,
     /// How many times the system's settings for Ore's notifications were opened.
@@ -71,8 +75,13 @@ impl SettingsHost for Host {
         self.store.move_account(id, position).unwrap();
     }
 
-    fn remove_account(&mut self, id: AccountId, _: &mut Tx) {
+    fn remove_account(&mut self, id: AccountId, removal: Removal, _: &mut Tx) {
         self.store.remove_account(id).unwrap();
+        self.removed.push((id, removal));
+    }
+
+    fn open_link(&mut self, href: &Href, _: &mut Tx) {
+        self.links.push(href.as_str().to_owned());
     }
 
     fn add_account(&mut self) {
@@ -129,6 +138,8 @@ pub(crate) fn window() -> Runtime<Host> {
         claims: 0,
         adding: 0,
         passwords: Vec::new(),
+        removed: Vec::new(),
+        links: Vec::new(),
         notification_access: None,
         notification_settings: 0,
     };

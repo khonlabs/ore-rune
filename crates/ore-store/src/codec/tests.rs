@@ -1,4 +1,4 @@
-use ore_core::{Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, SyncScope};
+use ore_core::{Directory, Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, SyncScope};
 
 use super::*;
 
@@ -97,7 +97,8 @@ fn a_provider_reads_back_with_the_servers_kept_for_it() {
         Provider::Icloud(servers.clone()),
         Provider::Imap(servers.clone()),
         Provider::Gmail,
-        Provider::Microsoft,
+        Provider::Microsoft(Directory::Personal),
+        Provider::Microsoft(Directory::Organization),
     ];
     for written in providers {
         let read = provider(provider_tag(&written), written.servers().cloned()).unwrap();
@@ -111,6 +112,7 @@ fn a_provider_without_the_servers_it_needs_or_with_some_it_doesnt_is_corrupt() {
     assert!(matches!(provider("imap", None), Err(Error::Corrupt(_))));
     assert!(matches!(provider("icloud", None), Err(Error::Corrupt(_))));
     assert!(matches!(provider("gmail", Some(servers.clone())), Err(Error::Corrupt(_))));
+    assert!(matches!(provider("microsoft-personal", Some(servers.clone())), Err(Error::Corrupt(_))));
     assert!(matches!(provider("pager", Some(servers)), Err(Error::Corrupt(_))));
     assert!(matches!(provider("pager", None), Err(Error::Corrupt(_))));
 }

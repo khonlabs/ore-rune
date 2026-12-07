@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use ore_calendar::calendar::CalendarId;
 use ore_core::sync::Status;
-use ore_core::{Account, AccountId, Provider, ServerError};
+use ore_core::{Account, AccountId, Directory, Provider, ServerError};
 use rune::{Key, KeyEvent, Mods, Runtime};
 
 use super::*;
@@ -49,7 +49,7 @@ fn sheet(rt: &Runtime<Host>) -> &AddCalendar {
 fn three_accounts() -> Runtime<Host> {
     let mut host = host(Kind::Week);
     host.accounts.push(Account::new(PLOY, Provider::Gmail, "ploy@ore.example", "Ploy"));
-    host.accounts.push(Account::new(MAIL_ONLY, Provider::Microsoft, "pim@ore.example", "Pim"));
+    host.accounts.push(Account::new(MAIL_ONLY, Provider::Microsoft(Directory::Organization), "pim@ore.example", "Pim"));
     host.statuses.insert(PLOY, Status::Updated(Some(now())));
     window(host)
 }

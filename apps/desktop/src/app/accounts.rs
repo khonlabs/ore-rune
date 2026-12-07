@@ -2,16 +2,19 @@
 //! one takes with it what the window held of it: its composers, the list and the reader on its
 //! mail, the changes to its mail kept to take back, its place in the sidebar's arrangement, its
 //! password, and the logos of those who wrote to it: logos aren't kept by account, so every one
-//! goes, and those still shown are asked for afresh.
+//! goes, and those still shown are asked for afresh. Where the person asked, Ore's access to the
+//! account ends at its provider too ([`super::keys`]).
 
 use ore_core::selection::Event;
-use ore_core::{AccountEdit, AccountId, Scope, StoreError};
+use ore_core::{Account, AccountEdit, AccountId, Scope, StoreError};
 use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
+use ore_feature_settings::Removal;
 use ore_ui::format;
 
 use super::App;
 use super::history::Change;
+use super::keys::unrevoked;
 
 impl App {
     pub(crate) fn edit_account(&mut self, id: AccountId, edit: AccountEdit) {
@@ -26,11 +29,11 @@ impl App {
         }
     }
 
-    /// Removes account `id` and its mail from this computer. What the window showed of it goes:
-    /// a mailbox of its shown gives way to All Inboxes, and its messages chosen to the nearest
-    /// row that stays. `now` is the window's clock, for the notices of changes to its mail to
-    /// close.
-    pub(crate) fn remove_account(&mut self, id: AccountId, now: f64) {
+    /// Removes account `id` and its mail from this computer, ending Ore's access to it at its
+    /// provider too where `removal` says. What the window showed of it goes: a mailbox of its shown
+    /// gives way to All Inboxes, and its messages chosen to the nearest row that stays. `now` is
+    /// the window's clock, for the notices of changes to its mail to close.
+    pub(crate) fn remove_account(&mut self, id: AccountId, removal: Removal, now: f64) {
         // The row to fall back on is one that stays: of the rows going, only those chosen count.
         let staying: Vec<_> = message_list::rows(self)
             .iter()
@@ -47,7 +50,7 @@ impl App {
             return self.report(err);
         }
         ore_feature_calendar::follow(self);
-        self.keys.forget(id, account.title());
+        self.forget_secret(&account, removal);
         self.avatars.forget(&mut self.disk, format::now());
         ore_feature_accounts::refresh(self);
         let store = &self.store;
@@ -66,6 +69,22 @@ impl App {
         match self.scope {
             Scope::Mailbox(mailbox) if self.store.mailbox(mailbox).is_none() => self.open_scope(Scope::AllInboxes),
             _ => self.choose(Event::Changed { fallback }),
+        }
+    }
+
+    /// Forgets what signs `account`, just removed, in; and ends Ore's access to it at its provider
+    /// first where `removal` says, or tells the person that it stays where this copy of Ore can't.
+    fn forget_secret(&mut self, account: &Account, removal: Removal) {
+        let (id, name) = (account.id, account.title());
+        match removal {
+            Removal::Here => self.keys.forget(id, name),
+            Removal::Revoking => match self.syncs.revoker(account) {
+                Some(revoker) => self.keys.forget_and_revoke(id, name, revoker),
+                None => {
+                    self.keys.forget(id, name);
+                    self.tell(unrevoked(name));
+                }
+            },
         }
     }
 }

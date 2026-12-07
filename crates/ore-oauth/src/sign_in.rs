@@ -16,12 +16,14 @@ pub struct SignIn {
 }
 
 /// What the service granted the person who signed in: what keeps the account signed in, an access
-/// token to ask its API with now, and who its ID token says signed in, where it says.
+/// token to ask its API with now, and who its ID token says signed in and in which directory, where
+/// it says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Granted {
     pub refresh: Secret,
     pub access: Secret,
     pub identity: Identity,
+    pub tenant: Option<String>,
 }
 
 impl Granted {
@@ -31,15 +33,17 @@ impl Granted {
         let Some(email) = identity.email else {
             return Err(SignInError::Refused("The service didn’t say which account signed in.".to_owned()));
         };
-        Ok(SignedIn { email, name: identity.name, refresh: self.refresh })
+        Ok(SignedIn { email, name: identity.name, tenant: self.tenant, refresh: self.refresh })
     }
 }
 
-/// What a sign-in came to: who signed in, and what keeps the account signed in.
+/// What a sign-in came to: who signed in, the directory the account is kept in where the ID token
+/// names one, and what keeps the account signed in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedIn {
     pub email: String,
     pub name: Option<String>,
+    pub tenant: Option<String>,
     pub refresh: Secret,
 }
 
@@ -69,7 +73,7 @@ impl SignIn {
         let code = self.authorization.code(&answer)?;
         let tokens = exchange(http, &self.client, &self.authorization, &code)?;
         let refresh = tokens.refresh.ok_or(SignInError::NoRefreshToken)?;
-        Ok(Granted { refresh, access: tokens.access, identity: tokens.identity })
+        Ok(Granted { refresh, access: tokens.access, identity: tokens.identity, tenant: tokens.tenant })
     }
 }
 

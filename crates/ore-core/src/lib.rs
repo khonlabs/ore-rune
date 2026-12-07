@@ -38,7 +38,7 @@ mod store;
 pub mod sync;
 mod upload;
 
-pub use account::{Account, AccountEdit, Organization, Provider, SenderAlias};
+pub use account::{Account, AccountEdit, Directory, Organization, Provider, Revocation, SenderAlias};
 pub use address::{
     Address, Typed, addr_spec, breaks_line, is_envelope_path, parse_typed, phrase, same_email, single_line,
     unescape_quoted_pairs,

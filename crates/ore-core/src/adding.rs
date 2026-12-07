@@ -12,7 +12,7 @@
 
 mod web;
 
-pub use web::{Offer, Renewal, Service, WebSignIn, already_in};
+pub use web::{Offer, Renewal, Service, WebSignIn, already_in, signed_in};
 
 use crate::account::names_a_mailbox;
 use crate::address::same_email;
@@ -227,7 +227,7 @@ impl Trial {
         let (kind, servers) = match &account.provider {
             Provider::Icloud(servers) => (Kind::Icloud, servers),
             Provider::Imap(servers) => (Kind::Imap, servers),
-            Provider::Demo | Provider::Gmail | Provider::Microsoft => return None,
+            Provider::Demo | Provider::Gmail | Provider::Microsoft(_) => return None,
         };
         Some(Self {
             kind,

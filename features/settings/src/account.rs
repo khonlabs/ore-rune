@@ -5,18 +5,21 @@
 //! the field. An account whose server lists the other addresses it sends from shows them as the
 //! server lists them, for the person to change there.
 
-use ore_core::{Account, AccountEdit, AccountId, PendingWork};
+use ore_core::document::Href;
+use ore_core::{Account, AccountEdit, AccountId, PendingWork, Revocation};
 use ore_ui::{icons, space, widgets};
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
 
-use crate::SettingsHost;
+use crate::{Removal, SettingsHost};
 use ore_ui::settings::{section, setting, setting_with_detail};
 
 /// How wide a field at the end of a setting's row is.
 const FIELD_WIDTH: f32 = 30.0 * space::GRID;
 /// How many lines the signature's field shows before it scrolls.
 const SIGNATURE_ROWS: usize = 4;
+/// How wide the question before removing an account is: room for its three answers in a row.
+const REMOVAL_WIDTH: f32 = 70.0 * space::GRID;
 
 /// One of the fields an account's page edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,37 +134,68 @@ fn account_rows<H: SettingsHost>(account: &Account, k: &Kit) -> Vec<El> {
 /// The question before the account is removed, while it is asked.
 pub(crate) fn overlay<H: SettingsHost>(account: &Account, editor: &Editor, k: &Kit, layer: &mut Vec<El>) {
     let Some(pending) = editor.removing else { return };
-    let mut said = String::from(
-        "Messages downloaded for this account will be deleted from this computer. Nothing is deleted on the server.",
+    let revocation = account.provider.revocation();
+    let said = [
+        Some(
+            "Messages downloaded for this account will be deleted from this computer. Nothing is deleted on the server."
+                .to_owned(),
+        ),
+        lost(pending),
+        access(&account.email, revocation),
+    ];
+    let said = said.into_iter().flatten().collect::<Vec<_>>().join(" ");
+    let danger = |label: &str, key: &str, press: fn(&mut H, &mut Tx)| {
+        Button::new(label).variant(ButtonVariant::Danger).on_press_tx(press).build(k).key(key)
+    };
+    let mut footer =
+        row().gap(space::SM).child(danger("Remove Account", "settings-remove-account-confirm", |host, tx| {
+            remove(host, Removal::Here, tx)
+        }));
+    footer = match revocation {
+        Revocation::None => footer,
+        Revocation::OnRequest => {
+            footer.child(danger("Remove and Revoke Access", "settings-remove-account-revoke", |host, tx| {
+                remove(host, Removal::Revoking, tx)
+            }))
+        }
+        Revocation::ByPerson(_) => footer.child(danger(
+            "Remove and Open App Permissions",
+            "settings-remove-account-open-permissions",
+            remove_and_open_permissions::<H>,
+        )),
+    };
+    let footer = footer.child(
+        Button::new("Cancel")
+            .variant(ButtonVariant::Submit)
+            .on_press(stop_asking::<H>)
+            .build(k)
+            .key("settings-remove-account-cancel")
+            .default_button()
+            .autofocus(),
     );
-    if let Some(lost) = lost(pending) {
-        said = format!("{said} {lost}");
-    }
-    let footer = row()
-        .gap(space::SM)
-        .child(
-            Button::new("Remove Account")
-                .variant(ButtonVariant::Danger)
-                .on_press_tx(remove::<H>)
-                .build(k)
-                .key("settings-remove-account-confirm"),
-        )
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Submit)
-                .on_press(stop_asking::<H>)
-                .build(k)
-                .key("settings-remove-account-cancel")
-                .default_button()
-                .autofocus(),
-        );
     Dialog::new("settings-remove-account", format!("Remove {}?", account.email))
         .child(widgets::dialog_body(k, text(said).font(k.ty.ui).color(k.c.text_base).wrap()))
         .footer(footer)
+        .width(REMOVAL_WIDTH)
         .fit()
         .open(true)
         .on_close(stop_asking::<H>)
         .build(k, layer);
+}
+
+/// What becomes of Ore's access to the account at `email` once it is removed, as a sentence; none
+/// when only what Ore keeps here signs it in.
+pub(crate) fn access(email: &str, revocation: Revocation) -> Option<String> {
+    match revocation {
+        Revocation::None => None,
+        Revocation::OnRequest => {
+            Some(format!("Revoking access also signs Ore out of {email} on your other computers."))
+        }
+        Revocation::ByPerson(_) => Some(format!(
+            "Ore keeps its access to {email} until you remove Ore from that account’s app permissions, which also \
+             signs it out on your other computers."
+        )),
+    }
 }
 
 /// What removing an account would lose that is here alone, as a sentence; none when nothing.
@@ -348,10 +382,24 @@ pub(crate) fn ask_removal<H: SettingsHost>(host: &mut H) {
     }
 }
 
-fn remove<H: SettingsHost>(host: &mut H, tx: &mut Tx) {
+fn remove<H: SettingsHost>(host: &mut H, removal: Removal, tx: &mut Tx) {
     let Some(id) = host.settings().accounts().opened().map(Editor::id) else { return };
     host.settings_mut().accounts_mut().back();
-    host.remove_account(id, tx);
+    host.remove_account(id, removal, tx);
+}
+
+/// Removes the account, then opens the page of it where the person ends Ore's access, which Ore
+/// can't end itself.
+fn remove_and_open_permissions<H: SettingsHost>(host: &mut H, tx: &mut Tx) {
+    let Some(id) = host.settings().accounts().opened().map(Editor::id) else { return };
+    let page = host.store().account(id).and_then(|account| match account.provider.revocation() {
+        Revocation::ByPerson(page) => Href::parse(page),
+        Revocation::None | Revocation::OnRequest => None,
+    });
+    remove(host, Removal::Here, tx);
+    if let Some(page) = page {
+        host.open_link(&page, tx);
+    }
 }
 
 fn stop_asking<H: SettingsHost>(host: &mut H) {

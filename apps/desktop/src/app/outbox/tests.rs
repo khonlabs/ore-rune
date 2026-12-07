@@ -14,7 +14,7 @@ use ore_sync::{CalendarSession, SendError, Session, Transport, Watch};
 use rune::{Key, Mods, Runtime};
 
 use crate::app::App;
-use crate::app::sync::{Providers, Servers, demo};
+use crate::app::sync::{Providers, Revoker, Servers, demo};
 use crate::testing::{self, click, command, press, reading, settle, shift_command, shows, told, window};
 
 /// A server that takes every message, or gives the answers it was told to give, one per message.
@@ -74,6 +74,10 @@ impl Servers for Server {
     fn calendar(&mut self, _: &Account) -> Option<Box<dyn CalendarSession>> {
         None
     }
+
+    fn revoker(&self, _: &Account) -> Option<Revoker> {
+        None
+    }
 }
 
 impl Transport for Server {
@@ -113,6 +117,10 @@ impl Servers for Unsupported {
     }
 
     fn calendar(&mut self, _: &Account) -> Option<Box<dyn CalendarSession>> {
+        None
+    }
+
+    fn revoker(&self, _: &Account) -> Option<Revoker> {
         None
     }
 }

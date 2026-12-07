@@ -438,3 +438,13 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   แถว ใกล้ก่อน (+1, −1, +2, −2) เหมือนเดิม; ต่างจากเดิม:
   - ถาม disk ครั้งเดียวทุกครั้งที่ฉบับที่เปิดเปลี่ยน แล้วเข้าคิวเดียวกับเมลใหม่ที่ดึงล่วงหน้า (หลังฉบับที่ reader หรือ composer รอ)
     แทน task แยกต่อฉบับ; เกณฑ์ขนาดไฟล์ใช้กับทุก provider (ทุก provider ของ Ore ดาวน์โหลดทั้งฉบับ ไม่ใช่แค่ Graph)
+- [x] ลบ account พร้อมเลิกให้สิทธิ์ Ore ("Remove and Revoke Access" ของ Google, "Remove and Open App Permissions" ของ Microsoft)
+  — dialog ของ Remove… มีปุ่มตามที่ provider ทำได้ เหมือนเดิม: Gmail ขอ Google เลิกให้สิทธิ์ (RFC 7009), Outlook เปิดหน้า
+  app permissions ของ account (ส่วนตัวหรือของที่ทำงาน) ให้ผู้ใช้เอา Ore ออกเอง, iCloud/IMAP ลบอย่างเดียว; ต่างจากเดิม:
+  - การขอเลิกให้สิทธิ์ทำบน worker ของ keychain ตามลำดับเดียวกับการลืม secret (อ่าน → ลืม → ขอ service) แทน task ลอย ๆ:
+    ลบ account ทันที, เลิกไม่ได้หรือไม่มี secret → notice บอกให้เอา Ore ออกจาก security settings ของ account เอง
+  - Outlook ส่วนตัวกับของที่ทำงานแยกด้วย `tid` ใน ID token ตอน sign in เหมือนเดิม แต่เป็นชนิดของ provider
+    (`Provider::Microsoft(Directory)`, tag `microsoft-personal` บน disk) แทน tenant id ที่ถือไว้กับ account; account ที่ Ore
+    ก่อนนี้เพิ่มอ่านเป็นของที่ทำงาน
+  - ข้อความพูดถึง "your other computers" แทน "your other Macs" เพราะ Ore รันได้หลายระบบ
+- [ ] เปิด conversation แล้วโหลดเมลที่เหลือของ thread จาก server

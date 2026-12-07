@@ -1,13 +1,13 @@
 use super::*;
-use crate::fixture;
+use crate::{Directory, fixture};
 
 #[test]
 fn a_google_account_files_with_labels_and_is_named_as_google_says() {
-    let account = Service::Google.account(AccountId(9), "nok@gmail.com", Some("Nok\nChaiyo"));
+    let account = signed_in(AccountId(9), Provider::Gmail, "nok@gmail.com", Some("Nok\nChaiyo"));
     assert_eq!(account.provider, Provider::Gmail);
     assert_eq!(account.organization, Organization::Labels);
     assert_eq!((account.email.as_str(), account.display_name.as_str()), ("nok@gmail.com", "Nok Chaiyo"));
-    let unnamed = Service::Google.account(AccountId(9), "nok@gmail.com", Some("  "));
+    let unnamed = signed_in(AccountId(9), Provider::Gmail, "nok@gmail.com", Some("  "));
     assert_eq!(unnamed.display_name, "nok");
     assert_eq!(Service::of(&account.provider), Some(Service::Google));
     assert_eq!(Service::of(&Provider::Demo), None);
@@ -15,8 +15,9 @@ fn a_google_account_files_with_labels_and_is_named_as_google_says() {
 
 #[test]
 fn a_microsoft_account_files_in_folders_and_signs_in_again_on_microsofts_page() {
-    let account = Service::Microsoft.account(AccountId(9), "nok@outlook.com", Some("Nok Chaiyo"));
-    assert_eq!((account.provider.clone(), account.organization), (Provider::Microsoft, Organization::Folders));
+    let outlook = Provider::Microsoft(Directory::Personal);
+    let account = signed_in(AccountId(9), outlook.clone(), "nok@outlook.com", Some("Nok Chaiyo"));
+    assert_eq!((account.provider.clone(), account.organization), (outlook, Organization::Folders));
     assert_eq!(account.display_name, "Nok Chaiyo");
     assert_eq!(Service::of(&account.provider), Some(Service::Microsoft));
     let renewal = Renewal::of(&account).unwrap();
@@ -36,7 +37,7 @@ fn an_account_ore_has_already_isnt_added_twice() {
 
 #[test]
 fn only_the_accounts_own_sign_in_renews_it() {
-    let account = Service::Google.account(AccountId(9), "nok@gmail.com", None);
+    let account = signed_in(AccountId(9), Provider::Gmail, "nok@gmail.com", None);
     let renewal = Renewal::of(&account).unwrap();
     assert_eq!(renewal, Renewal { service: Service::Google, account: AccountId(9), email: "nok@gmail.com".to_owned() });
     assert_eq!(renewal.mismatch("Nok@Gmail.com"), None);
@@ -50,7 +51,7 @@ fn only_the_accounts_own_sign_in_renews_it() {
 
 #[test]
 fn a_sign_in_that_renews_offers_the_accounts_address_and_takes_no_other() {
-    let account = Service::Google.account(AccountId(9), "nok@gmail.com", None);
+    let account = signed_in(AccountId(9), Provider::Gmail, "nok@gmail.com", None);
     let renew = WebSignIn::Renew(Renewal::of(&account).unwrap());
     assert_eq!((renew.service(), renew.hint()), (Service::Google, Some("nok@gmail.com")));
     assert_eq!(renew.mismatch("nok@gmail.com"), None);

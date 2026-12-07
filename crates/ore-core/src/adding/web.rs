@@ -28,21 +28,20 @@ impl Service {
     pub fn of(provider: &Provider) -> Option<Self> {
         match provider {
             Provider::Gmail => Some(Self::Google),
-            Provider::Microsoft => Some(Self::Microsoft),
+            Provider::Microsoft(_) => Some(Self::Microsoft),
             Provider::Demo | Provider::Icloud(_) | Provider::Imap(_) => None,
         }
     }
+}
 
-    /// The account a sign-in on its page adds under `id`: who signed in, as the service says, named
-    /// by the part of their address before the `@` where it gives no name.
-    pub fn account(self, id: AccountId, email: &str, name: Option<&str>) -> Account {
-        let name = name.map(|name| single_line(name.trim())).filter(|name| !name.is_empty());
-        let name = name.unwrap_or_else(|| local_part(email).to_owned());
-        match self {
-            Self::Google => Account::new(id, Provider::Gmail, email, name).with_organization(Organization::Labels),
-            Self::Microsoft => Account::new(id, Provider::Microsoft, email, name),
-        }
-    }
+/// The account a sign-in on its service's page adds under `id`, of `provider`: who signed in, as
+/// the service says, named by the part of their address before the `@` where it gives no name.
+/// Gmail files mail in labels.
+pub fn signed_in(id: AccountId, provider: Provider, email: &str, name: Option<&str>) -> Account {
+    let name = name.map(|name| single_line(name.trim())).filter(|name| !name.is_empty());
+    let name = name.unwrap_or_else(|| local_part(email).to_owned());
+    let organization = if provider == Provider::Gmail { Organization::Labels } else { Organization::Folders };
+    Account::new(id, provider, email, name).with_organization(organization)
 }
 
 /// Why the account someone signed in to on a service's page can't be added: Ore has it already,

@@ -1,8 +1,9 @@
 use ore_core::fixture::{PERSONAL, WORK};
-use ore_core::{AccountId, PendingWork, SenderAlias};
+use ore_core::{Account, AccountId, Directory, PendingWork, Provider, Revocation, SenderAlias};
 use rune::{Key, KeyEvent, Mods, Runtime};
 
-use crate::account::lost;
+use crate::Removal;
+use crate::account::{access, lost};
 use crate::tests::{Host, element, opened, pick, settle, shown};
 
 /// Settings open on Accounts.
@@ -189,10 +190,68 @@ fn removing_asks_first_and_goes_back_to_the_list() {
     assert_eq!(order(&rt), [PERSONAL, WORK]);
 
     click(&mut rt, "settings-remove-account");
+    let ends_access = ["settings-remove-account-revoke", "settings-remove-account-open-permissions"];
+    assert!(!ends_access.iter().any(|key| shown(&rt, key)), "iCloud's password is ended where it was made");
     click(&mut rt, "settings-remove-account-confirm");
     assert_eq!(order(&rt), [WORK]);
+    assert_eq!(rt.state.removed, [(PERSONAL, Removal::Here)]);
     assert_eq!(rt.state.settings.opened_account(), None);
     assert!(shown(&rt, "settings-account-2") && !shown(&rt, "settings-account-1"));
+}
+
+#[test]
+fn a_gmail_account_can_be_removed_with_its_access_ended_or_kept() {
+    let mut rt = account(WORK);
+    tab_to(&mut rt, "settings-remove-account");
+    click(&mut rt, "settings-remove-account");
+    assert!(!shown(&rt, "settings-remove-account-open-permissions"));
+    click(&mut rt, "settings-remove-account-revoke");
+    assert_eq!(rt.state.removed, [(WORK, Removal::Revoking)]);
+    assert!(rt.state.links.is_empty());
+
+    let mut rt = account(WORK);
+    tab_to(&mut rt, "settings-remove-account");
+    click(&mut rt, "settings-remove-account");
+    click(&mut rt, "settings-remove-account-confirm");
+    assert_eq!(rt.state.removed, [(WORK, Removal::Here)], "its access stays unless asked");
+}
+
+#[test]
+fn an_outlook_account_is_removed_and_its_app_permissions_page_opened_for_the_person_to_end_ores_access() {
+    const OUTLOOK: AccountId = AccountId(7);
+    for (directory, page) in [
+        (Directory::Personal, "https://account.live.com/consent/Manage"),
+        (Directory::Organization, "https://myapps.microsoft.com"),
+    ] {
+        let mut rt = accounts();
+        let outlook = Account::new(OUTLOOK, Provider::Microsoft(directory), "nok@outlook.com", "Nok");
+        rt.update(|host, _| host.store.add_account(outlook, Vec::new()).unwrap());
+        settle(&mut rt);
+        click(&mut rt, "settings-account-7");
+        tab_to(&mut rt, "settings-remove-account");
+        click(&mut rt, "settings-remove-account");
+        assert!(!shown(&rt, "settings-remove-account-revoke"), "Ore can't end it itself");
+        click(&mut rt, "settings-remove-account-open-permissions");
+        assert_eq!(rt.state.removed, [(OUTLOOK, Removal::Here)]);
+        assert_eq!(rt.state.links, [page]);
+    }
+}
+
+#[test]
+fn the_question_says_what_becomes_of_ores_access() {
+    let email = "nok@ore.example";
+    assert_eq!(access(email, Revocation::None), None);
+    assert_eq!(
+        access(email, Revocation::OnRequest).as_deref(),
+        Some("Revoking access also signs Ore out of nok@ore.example on your other computers.")
+    );
+    assert_eq!(
+        access(email, Revocation::ByPerson("https://myapps.microsoft.com")).as_deref(),
+        Some(
+            "Ore keeps its access to nok@ore.example until you remove Ore from that account’s app permissions, \
+             which also signs it out on your other computers."
+        )
+    );
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! doesn't know is [`Error::Corrupt`], never a guess.
 
 use jiff::Timestamp;
-use ore_core::{Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, Servers, SyncScope};
+use ore_core::{Directory, Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, Servers, SyncScope};
 
 use crate::Error;
 
@@ -150,14 +150,17 @@ pub(crate) fn tagged<T: Tagged>(tag: &str) -> Result<T, Error> {
 }
 
 /// What an account's `provider` column holds: the kind of provider. What reaching it takes, an
-/// IMAP account's servers, is kept in `account_server`.
+/// IMAP account's servers, is kept in `account_server`. Microsoft accounts kept before Ore told
+/// a personal one from a work or school one are all `microsoft`: the directory it then can't know
+/// is read as an organization's, as a tenant it doesn't recognise is at sign-in.
 pub(crate) fn provider_tag(provider: &Provider) -> &'static str {
     match provider {
         Provider::Demo => "demo",
         Provider::Icloud(_) => "icloud",
         Provider::Imap(_) => "imap",
         Provider::Gmail => "gmail",
-        Provider::Microsoft => "microsoft",
+        Provider::Microsoft(Directory::Organization) => "microsoft",
+        Provider::Microsoft(Directory::Personal) => "microsoft-personal",
     }
 }
 
@@ -169,9 +172,12 @@ pub(crate) fn provider(tag: &str, servers: Option<Servers>) -> Result<Provider, 
         ("icloud", Some(servers)) => Ok(Provider::Icloud(servers)),
         ("imap", Some(servers)) => Ok(Provider::Imap(servers)),
         ("gmail", None) => Ok(Provider::Gmail),
-        ("microsoft", None) => Ok(Provider::Microsoft),
+        ("microsoft", None) => Ok(Provider::Microsoft(Directory::Organization)),
+        ("microsoft-personal", None) => Ok(Provider::Microsoft(Directory::Personal)),
         ("icloud" | "imap", None) => Err(Error::Corrupt(format!("an {tag} account without its servers"))),
-        ("demo" | "gmail" | "microsoft", Some(_)) => Err(Error::Corrupt(format!("servers kept for a {tag} account"))),
+        ("demo" | "gmail" | "microsoft" | "microsoft-personal", Some(_)) => {
+            Err(Error::Corrupt(format!("servers kept for a {tag} account")))
+        }
         _ => Err(Error::Corrupt(format!("an unknown provider “{tag}”"))),
     }
 }

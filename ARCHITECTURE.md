@@ -32,6 +32,7 @@ ore-rune/
 │           │               file สำเนาใน Sent ของ server ที่ไม่เก็บเอง), Outbox
 │           ├── app/sync    ให้ทุก account ตรงกับ server: `Servers` (session ต่อ account), worker ต่อ account,
 │           │               `Syncing` บน UI thread, timer เดียว (`SYNC_DUE`), Get Mail, ตื่นจาก sleep → `Reconnect`;
+│           │               sync/providers: `Providers` (session, transport, watch และการเลิกให้สิทธิ์ตามชนิดของ account);
 │           │               sync/calendars: ปฏิทินของ account Google และ demo กับ service ของมัน (worker แยกจากเมล);
 │           │               sync/downloads: ดาวน์โหลดเมลทั้งฉบับ (body ที่ reader แสดง, เมลที่ composer ตอบ + เมลใหม่ล่วงหน้า);
 │           │               sync/nearby: ดึงแถวข้าง ๆ ฉบับที่เปิดล่วงหน้า (เดินไปฉบับถัดไปเปิดทันที);
@@ -42,6 +43,7 @@ ore-rune/
 │           │               service ปฏิทินพร้อม event รอบสัปดาห์นี้)
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
 │           ├── app/keys    รหัสผ่านของ account ในที่เก็บของระบบ: worker ลืมรหัสผ่านของ account ที่ถูกลบตามลำดับ
+│           │               (และขอ service เลิกให้สิทธิ์ Ore ด้วย secret ที่อ่านก่อนลืม เมื่อผู้ใช้ขอ)
 │           ├── app/signing_in sign in จาก sheet ของ account (Add Account, Password Required, Sign In Required) บน worker ต่อครั้ง:
 │           │               ด้วยรหัสกับ server หรือบนหน้าของ service ใน browser (`web`: `OnWeb`, `Browser`), เก็บรหัสหรือ
 │           │               refresh token เมื่อถูกรับ แล้วเพิ่ม account หรือให้ account ที่ sign in ใหม่ sync อีกครั้ง
@@ -626,7 +628,9 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   transport และ watch ใช้ `AccessTokens` ชุดเดียว ที่แลกด้วย `RefreshToken` ใน keychain และนาฬิกา `format::now`) เมื่อ copy นี้
   เป็น client ของ Google, Outlook → `GraphAccount` ต่อ account แบบเดียวกันเมื่อเป็น client ของ Microsoft (ไม่มี client → `None`);
   `Outside::memory` (demo, scene, test) ไปถึงแค่ demo
-  (`Providers::default()`); ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
+  (`Providers::default()`); `Servers::revoker(account)` = วิธีขอ service เลิกให้สิทธิ์ Ore (`Revoker`: รับ secret ของ
+  account แล้วเรียก service) เฉพาะ account ที่ `Provider::revocation()` เป็น `OnRequest` (Gmail) และ copy นี้เป็น client ของ
+  service นั้น (`ore_oauth::revoke` ที่ endpoint `revoke` ของ `Client`), อย่างอื่น `None`; ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
   `Syncing` + worker ของมันเอง บน `rune::task::serve`, account ที่ถูกลบปล่อย channel → worker จบหลัง job ที่ทำอยู่) แล้วรับ `Done`
   เข้า `finished` ส่ง job ถัดไป และ `wake` ตามนาฬิกา; ปลุกหน้าต่างครั้งเดียวที่ `next_wake` ที่เร็วสุด
   - Get Mail (⇧⌘N, เมนู Mailbox) → `Refresh` ทุก account; เครื่องตื่นจาก sleep (`on_power`) → `Reconnect`
@@ -949,8 +953,11 @@ KWallet) ผ่าน keyring-core กับ store ของแต่ละ plat
   โดยไม่แตะ network → sync ของ account เป็น `SignedOut` (กุญแจข้างชื่อ) และไม่มีเมลถูกส่งจนผู้ใช้ sign in;
   `Credentials::given(secret)` = รหัสที่ผู้ใช้เพิ่งกรอก ใช้ลอง sign in ก่อนเก็บ (`ore_sync::sign_in`)
 - **app** — `Outside::own` ให้ `SystemKeychain` ตัวเดียวแก่ `Keys` และ `Providers` (`Outside::memory`: `MemoryKeychain`); ลบ account → `Keys::forget` บน
-  worker `ore-keychain` ตามลำดับ, ลืมไม่ได้ → บอกผู้ใช้ ("The password for “…” is still kept: …"); ปิด Ore รอ (≤ 2 s) ให้ลืมที่
-  ค้างอยู่. account ใหม่ได้ id สุ่มที่ไม่ซ้ำกับที่เคยมี รหัสผ่านที่ห้อยกับ id จึงไม่มีทางกลายเป็นของ account อื่น
+  worker `ore-keychain` ตามลำดับ, ลืมไม่ได้ → บอกผู้ใช้ ("The password for “…” is still kept: …"); ลบและเลิกให้สิทธิ์ →
+  `Keys::forget_and_revoke(id, name, revoker)`: worker อ่าน secret, ลืมมัน แล้วจึงให้ `Revoker` ใช้ secret ที่อ่านไว้ — ไม่มี secret
+  หรือ service ไม่รับ → บอกผู้ใช้ (`unrevoked`: "Ore couldn’t end its access to “…”. The account is removed from this computer;
+  remove Ore from that account’s security settings to end its access.") แต่ account และ secret ก็ไปแล้ว; copy ที่ไม่มีวิธีเลิก
+  (`Servers::revoker` = `None`) ลืมและบอกทันที; ปิด Ore รอ (≤ 2 s) ให้ลืมที่ค้างอยู่. account ใหม่ได้ id สุ่มที่ไม่ซ้ำกับที่เคยมี รหัสผ่านที่ห้อยกับ id จึงไม่มีทางกลายเป็นของ account อื่น
 
 ## Sign in ผ่านเว็บ (`ore-oauth`)
 
@@ -971,15 +978,16 @@ account ของ Google และ Microsoft sign in บนหน้าของ
   connection ที่ browser เปิดไว้ก่อนแต่ไม่ถามอะไรถูกปิดหลัง 1 s;
   `Stopper::stop` จาก thread อื่น (ปุ่ม Cancel) → `Stopped`
 - **`exchange` / `refresh` / `revoke`** — form POST ไป token server (escape ทุกอย่างนอก unreserved ของ RFC 3986 ให้ `+ / =`
-  ใน token รอด); `Tokens { access, lasts (expires_in หรือ 1 ชม.), refresh, identity }`; `Identity` (email, name) อ่านจาก
-  ID token ที่มาจาก token server ตรง ๆ บน TLS (OpenID Connect Core §3.1.3.7) ไม่ตรวจ signature และไม่ใช้ให้สิทธิ์อะไร;
+  ใน token รอด); `Tokens { access, lasts (expires_in หรือ 1 ชม.), refresh, identity, tenant }`; `Identity` (email, name) และ `tenant`
+  (claim `tid`: directory ที่ Microsoft เก็บ account) อ่านจาก ID token ที่มาจาก token server ตรง ๆ บน TLS
+  (OpenID Connect Core §3.1.3.7) ไม่ตรวจ signature และไม่ใช้ให้สิทธิ์อะไร;
   ปฏิเสธ → `ServerError`: `invalid_grant` / `interaction_required` / `consent_required` / `login_required` / 401 →
   `SignInRefused` (ต้อง sign in ใหม่), 429 → `RateLimited`, 5xx / `temporarily_unavailable` / ไม่มีคำตอบ → `Unavailable`,
   อื่น ๆ (`invalid_client`) → `Refused`; `revoke` ส่ง token ใน body (ไม่อยู่ใน address/log), 400 = จบไปแล้ว
 - **`SignIn`** — หนึ่งการ sign in: `begin(client, hint)` เปิด `Loopback` และสร้าง `Authorization`, `page()` = หน้าที่ให้ browser
-  เปิด, `stopper()`, `finish(http)` รอผู้ใช้กลับมา แลก code แล้วคืน `Granted { refresh, access, identity }`; ไม่มี refresh
+  เปิด, `stopper()`, `finish(http)` รอผู้ใช้กลับมา แลก code แล้วคืน `Granted { refresh, access, identity, tenant }`; ไม่มี refresh
   token → `NoRefreshToken`; คำตอบที่ถูกปฏิเสธหรือปลอม (state ไม่ตรง) ไม่แลกอะไร. `Granted::signed_in(identity)` =
-  `SignedIn { email, name, refresh }` ตามคนที่ app ยืนยันว่า sign in (ไม่มี address → `Refused`): ID token ของ Google หรือ
+  `SignedIn { email, name, tenant, refresh }` ตามคนที่ app ยืนยันว่า sign in (ไม่มี address → `Refused`): ID token ของ Google หรือ
   `/me` ของ Graph ด้วย access token ที่ได้ — `preferred_username` ใน ID token ของ Microsoft อาจไม่ใช่ address ของ mailbox
 - **`AccessTokens`** — ถือ access token ไว้จนเหลือ 1 นาที แล้วแลกใหม่ด้วย refresh token ที่อ่านจาก `Keep` (keychain) ตอนนั้น;
   `Mutex`: ทุก thread ของ account (worker, การส่ง) รอการแลกครั้งเดียวกัน; `rejected(token)` (service ตอบ 401) → ไม่แจก
@@ -1079,7 +1087,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - draft ที่กำลังไป server (V8): `upload` (save ล่าสุด: `stamp` + ที่ upload อยู่) ห้อยกับ `draft` จึงหายตามกัน;
     `Changes::upload(id)` มากับเมลนั้น; โหลดกลับ `Asked` → `Due` ทันที (ไม่รู้ว่า server เก็บไว้หรือยัง: sync หาด้วย draft id)
   - server ของ account (V9): `account_server` (account + protocol `imap`/`smtp` → host, port, security, username);
-    `account.provider` เก็บแค่ชนิด (`codec::provider_tag`) — iCloud/IMAP ต้องมีครบสองแถว ชนิดอื่นไม่มีเลย, ขาด/เกิน/port
+    `account.provider` เก็บแค่ชนิด (`codec::provider_tag`: Outlook ส่วนตัวเป็น `microsoft-personal`, ของที่ทำงานหรือโรงเรียน
+    เป็น `microsoft` ซึ่งเป็น tag ที่ Ore ก่อนนี้เขียนให้ทุก Outlook จึงอ่านเป็นของที่ทำงาน) — iCloud/IMAP ต้องมีครบสองแถว ชนิดอื่นไม่มีเลย, ขาด/เกิน/port
     เกิน u16 → `Corrupt`; save account อีกครั้งเขียนแถวของมันใหม่ทั้งหมด. รหัสผ่านไม่เคยลงไฟล์นี้. Ore ก่อน V9 เพิ่ม account
     แบบนี้ไม่ได้ V9 จึงแค่สร้างตาราง
   - logo ของ domain (V11): ตาราง `logo` — ไม่ใช่เมล ไม่ผ่าน `Changes` (ดู Avatars)
@@ -1454,9 +1463,13 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   หน้า account มี `TextEdit` ของแต่ละช่องที่ส่ง `edit_account` ทุกครั้งที่พิมพ์ (ชื่อ trim, signature ตามที่พิมพ์), aliases ส่งเมื่อ
   ทุกรายการเป็น address เท่านั้น ส่วนคำเตือนแสดงเมื่อออกจากช่องหรือกด Return (account ที่ server list address เอง
   — `Provider::lists_senders` — แสดง Also Send As แบบอ่านอย่างเดียว พร้อมบอกให้เพิ่มหรือ verify ที่ settings ของ provider); Remove… นับ `pending_work` ตอนถาม
-  (`Editor::removing`) แล้ว `Dialog` ที่ Cancel เป็น default; ปิด panel หรือเปลี่ยนหน้า → กลับไปที่รายการ, account ที่หายไป →
+  (`Editor::removing`) แล้ว `Dialog` ที่ Cancel เป็น default ตามที่ `Provider::revocation()` บอก: `None` → Remove Account
+  (`Removal::Here`), `OnRequest` (Gmail) → + Remove and Revoke Access (`Removal::Revoking`: "Revoking access also signs Ore
+  out of … on your other computers."), `ByPerson(page)` (Outlook: ส่วนตัว → account.live.com/consent/Manage, ที่ทำงาน →
+  myapps.microsoft.com) → + Remove and Open App Permissions (ลบแบบ `Here` แล้ว `SettingsHost::open_link(page)`: "Ore keeps
+  its access to … until you remove Ore from that account’s app permissions, …"); ปิด panel หรือเปลี่ยนหน้า → กลับไปที่รายการ, account ที่หายไป →
   แสดงรายการ
-- **app** — `App::remove_account(id, now)`: จำแถวที่จะเลือกแทน (นับเฉพาะแถวที่อยู่ต่อ + แถวที่เลือก) → ปิด composer ของ account
+- **app** — `App::remove_account(id, removal, now)`: ลืม secret (`Revoking` → `Keys::forget_and_revoke`, ดูรหัสผ่าน) → จำแถวที่จะเลือกแทน (นับเฉพาะแถวที่อยู่ต่อ + แถวที่เลือก) → ปิด composer ของ account
   (`composer::forget_account`: ที่เขียนจากมัน หรือกำลังเตรียมตอบ/แก้เมลของมัน ไม่เก็บอะไร) ก่อนลบจาก store → `History::forget`
   การเปลี่ยนที่ไม่เหลืออะไรให้เอาคืน แล้วปิด notice ของมัน → `Arrangement::forget` (ว่า account เคยปิดไว้) → refresh Outbox →
   scope ที่เป็น mailbox ของมันไป All Inboxes ไม่งั้น `Event::Changed { fallback }`; body ที่ cache ไว้และผลของเมลที่กำลังส่ง
@@ -1474,8 +1487,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   `Trial::account(id, servers)` = account ใหม่พร้อม username ที่ server รับ; `why_not(NotSignedIn)` = ประโยคที่บอกว่า server
   ไหนไม่รับเพราะอะไร (iCloud: เตือนเรื่อง app-specific password); `MailStore::fresh_account_id(random)` = id สุ่ม 63 bit ที่ไม่ซ้ำ
 - **domain ของเว็บ (`adding::web`)** — `Service::Google | Microsoft` (`Service::of(provider)`: Gmail, Microsoft),
-  `Service::account(id, email, name)` = account ใหม่ (Gmail + `Organization::Labels` หรือ Microsoft + `Folders`, ชื่อจาก
-  service ไม่มีก็ใช้ชื่อหน้า `@`); `already_in(store, email)` = account
+  `signed_in(id, provider, email, name)` = account ใหม่ (Gmail + `Organization::Labels` หรือ `Microsoft(Directory)` +
+  `Folders`, ชื่อจาก service ไม่มีก็ใช้ชื่อหน้า `@`); `Directory::of_tenant(tenant)` = `Personal` เฉพาะ tenant ที่ account
+  ส่วนตัวของ Microsoft ใช้ร่วมกัน, tenant อื่นหรือไม่รู้ → `Organization`; `already_in(store, email)` = account
   ที่มีอยู่แล้ว (รู้ได้หลัง sign in เท่านั้น เพราะ service เป็นคนบอกว่าใคร); `Renewal { service, account, email }` + `mismatch`
   (sign in เป็น account อื่น → ประโยคบอกให้ใช้ account ของมันเอง); `WebSignIn::Add(Service) | Renew(Renewal)` (`service`,
   `hint` = address ของ account ที่ sign in ใหม่, `mismatch`); `Offer::Password(Kind) | Web(Service)`, `Offer::ALL` = iCloud

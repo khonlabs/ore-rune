@@ -10,6 +10,7 @@ use ore_calendar::{CalendarId, CalendarIntent, EventId, Response, Scope};
 use ore_core::Scope as MailScope;
 use ore_feature_calendar::sidebar::calendar_key;
 use ore_feature_calendar::{CalendarChoice, WeekStart};
+use ore_feature_settings::Removal;
 use rune::prefs::Prefs;
 use rune::{Key, Mods, Runtime};
 
@@ -171,7 +172,7 @@ fn removing_an_account_lets_go_of_its_calendars_changes() {
     settle(&mut rt, &woken);
     assert_eq!(said(&rt), ["Event deleted"]);
 
-    rt.update(|app, tx| app.remove_account(demo::ACCOUNT, tx.clock()));
+    rt.update(|app, tx| app.remove_account(demo::ACCOUNT, Removal::Here, tx.clock()));
     settle(&mut rt, &woken);
     assert!(told(&rt).is_empty(), "nothing is left to take back");
     assert_eq!(rt.state.history.latest(), None);

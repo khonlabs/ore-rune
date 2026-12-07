@@ -53,7 +53,7 @@ fn ore_files_what_it_sends_in_sent_only_where_the_sending_server_doesnt() {
     let servers = crate::fixture::servers;
     assert!(!Provider::Imap(servers()).keeps_sent(), "an SMTP server keeps no copy");
     assert!(!Provider::Icloud(servers()).keeps_sent());
-    for keeps in [Provider::Demo, Provider::Gmail, Provider::Microsoft] {
+    for keeps in [Provider::Demo, Provider::Gmail, Provider::Microsoft(Directory::Personal)] {
         assert!(keeps.keeps_sent(), "{} files it", keeps.name());
     }
 }
@@ -79,7 +79,34 @@ fn listed_aliases_count_each_address_once_and_none_that_names_no_mailbox() {
 fn only_gmail_lists_the_addresses_an_account_sends_from() {
     let servers = crate::fixture::servers;
     assert!(Provider::Gmail.lists_senders());
-    for typed in [Provider::Demo, Provider::Icloud(servers()), Provider::Imap(servers()), Provider::Microsoft] {
+    let outlook = Provider::Microsoft(Directory::Organization);
+    for typed in [Provider::Demo, Provider::Icloud(servers()), Provider::Imap(servers()), outlook] {
         assert!(!typed.lists_senders(), "{} accounts' are written by the person", typed.name());
     }
+}
+
+#[test]
+fn google_ends_its_grant_when_asked_and_microsoft_leaves_it_to_the_person_on_their_accounts_page() {
+    let servers = crate::fixture::servers;
+    for kept in [Provider::Demo, Provider::Icloud(servers()), Provider::Imap(servers())] {
+        assert_eq!(kept.revocation(), Revocation::None, "{}", kept.name());
+    }
+    assert_eq!(Provider::Gmail.revocation(), Revocation::OnRequest);
+    assert_eq!(
+        Provider::Microsoft(Directory::Personal).revocation(),
+        Revocation::ByPerson("https://account.live.com/consent/Manage")
+    );
+    assert_eq!(
+        Provider::Microsoft(Directory::Organization).revocation(),
+        Revocation::ByPerson("https://myapps.microsoft.com"),
+        "work and school accounts' My Apps"
+    );
+}
+
+#[test]
+fn a_microsoft_sign_in_is_personal_only_in_the_tenant_personal_accounts_share() {
+    assert_eq!(Directory::of_tenant(Some("9188040d-6c67-4c5b-b112-36a304b66dad")), Directory::Personal);
+    assert_eq!(Directory::of_tenant(Some("9188040D-6C67-4C5B-B112-36A304B66DAD")), Directory::Personal);
+    assert_eq!(Directory::of_tenant(Some("72f988bf-86f1-41af-91ab-2d7cd011db47")), Directory::Organization);
+    assert_eq!(Directory::of_tenant(None), Directory::Organization);
 }

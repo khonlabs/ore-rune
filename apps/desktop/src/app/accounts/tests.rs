@@ -2,11 +2,15 @@ use std::time::Duration;
 
 use ore_core::{AccountEdit, AccountId, Action, MailIntent, MessageId, Prefill, Scope, Selection, fixture};
 use ore_feature_composer::{self as composer, Request};
+use ore_feature_settings::Removal;
 use ore_feature_sidebar::Arrangement;
 use rune::{Key, Mods, Runtime};
 
 use crate::app::App;
-use crate::testing::{click, command, demo, press, press_tab, reading, rows, settle, shift_command, shows, window};
+use crate::app::keys::unrevoked;
+use crate::testing::{
+    click, command, demo, press, press_tab, reading, rows, settle, shift_command, shows, told, window,
+};
 
 fn account(app: &App, message: MessageId) -> AccountId {
     app.store.message(message).expect("listed messages are in the store").account
@@ -75,7 +79,7 @@ fn the_open_message_of_a_removed_account_gives_way_to_the_nearest_row_that_stays
     let expected = stays.clone().find(|&m| account(&app, m) == fixture::PERSONAL).expect("personal mail is listed");
     app.open_message(listed[at]);
 
-    app.remove_account(fixture::WORK, 0.0);
+    app.remove_account(fixture::WORK, Removal::Here, 0.0);
     assert_eq!(app.selection, Selection::One(expected));
     assert!(app.store.message(expected).unwrap().is_read(), "it was opened, so read");
 }
@@ -85,7 +89,7 @@ fn another_accounts_open_message_stays_open() {
     let mut app = demo();
     let personal = first_row(&app, fixture::PERSONAL);
     app.open_message(personal);
-    app.remove_account(fixture::WORK, 0.0);
+    app.remove_account(fixture::WORK, Removal::Here, 0.0);
     assert_eq!((app.scope, &app.selection), (Scope::AllInboxes, &Selection::One(personal)));
 }
 
@@ -100,7 +104,7 @@ fn changes_to_a_removed_accounts_mail_are_no_longer_offered_to_take_back() {
     settle(&mut rt, &woken);
     assert_eq!(rt.state.notices.showing().count(), 1, "the work message's archiving is offered to take back");
 
-    rt.update(|app, tx| app.remove_account(fixture::WORK, tx.clock()));
+    rt.update(|app, tx| app.remove_account(fixture::WORK, Removal::Here, tx.clock()));
     settle(&mut rt, &woken);
     assert_eq!(rt.state.notices.showing().count(), 0, "its notice closed with it");
     assert!(rt.state.undo(0.0), "⌘Z takes back the other account's archiving");
@@ -119,7 +123,7 @@ fn a_message_held_to_send_from_a_removed_account_goes_with_it() {
     assert_eq!(rt.state.store.outbox().count(), 1);
     assert_eq!(rt.state.notices.showing().count(), 1, "Sending, with Undo");
 
-    rt.update(|app, tx| app.remove_account(fixture::WORK, tx.clock()));
+    rt.update(|app, tx| app.remove_account(fixture::WORK, Removal::Here, tx.clock()));
     settle(&mut rt, &woken);
     assert_eq!(rt.state.store.outbox().count(), 0);
     assert_eq!(rt.state.notices.showing().count(), 0);
@@ -127,10 +131,20 @@ fn a_message_held_to_send_from_a_removed_account_goes_with_it() {
 }
 
 #[test]
+fn a_copy_that_cant_end_an_accounts_access_says_so_as_it_removes_the_account() {
+    let (mut rt, woken) = window(demo());
+    rt.update(|app, tx| app.remove_account(fixture::WORK, Removal::Revoking, tx.clock()));
+    settle(&mut rt, &woken);
+    assert!(rt.state.store.account(fixture::WORK).is_none(), "removed all the same");
+    let name = demo().store.account(fixture::WORK).unwrap().title().to_owned();
+    assert_eq!(told(&rt).into_iter().map(|(_, said)| said).collect::<Vec<_>>(), [unrevoked(&name)]);
+}
+
+#[test]
 fn the_sidebar_forgets_that_a_removed_accounts_mailboxes_were_closed() {
     let mut app = demo();
     app.arrangement = Arrangement::restore(&[], [fixture::PERSONAL, fixture::WORK]);
-    app.remove_account(fixture::WORK, 0.0);
+    app.remove_account(fixture::WORK, Removal::Here, 0.0);
     assert_eq!(app.arrangement.closed().collect::<Vec<_>>(), [fixture::PERSONAL]);
 }
 

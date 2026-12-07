@@ -8,10 +8,11 @@ use std::time::Duration;
 use ore_core::request::HOLD;
 use ore_core::sync::State;
 use ore_core::{
-    Account, AccountId, Action, Address, Attachments, ChangeSet, Draft, DraftId, DraftSave, Flags, Header, MailIntent,
-    MailboxId, MailboxRole, MessageId, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef,
-    Scope, Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
+    Account, AccountId, Action, Address, Attachments, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header,
+    MailIntent, MailboxId, MailboxRole, MessageId, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
+    RemoteRef, Scope, Secret, ServerError, SyncCursor, SyncScope, SyncState, Timestamp, fixture,
 };
+use ore_feature_settings::Removal;
 use ore_feature_sidebar::status_key;
 use ore_keychain::{Keychain, MemoryKeychain};
 use ore_net::{FetchError, Http, Request, Response};
@@ -22,7 +23,7 @@ use ore_ui::format;
 use rune::{Key, PowerEvent, Runtime};
 
 use super::watching::Watcher;
-use super::{Providers, Servers, demo, unkept};
+use super::{Providers, Revoker, Servers, demo, unkept};
 use crate::app::outside::Clients;
 use crate::app::{App, stamp};
 use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, window};
@@ -47,6 +48,10 @@ impl Servers for Broken {
     }
 
     fn calendar(&mut self, _: &Account) -> Option<Box<dyn CalendarSession>> {
+        None
+    }
+
+    fn revoker(&self, _: &Account) -> Option<Revoker> {
         None
     }
 }
@@ -261,8 +266,8 @@ fn accounts_ore_cant_reach_are_kept_here_alone() {
     assert_eq!(syncs.unreached, BTreeSet::from([fixture::PERSONAL, fixture::WORK]));
 }
 
-/// Google's and Microsoft's APIs as tests see them: an access token for every refresh token, and
-/// the APIs out of service.
+/// Google's and Microsoft's APIs as tests see them: an access token for every refresh token, a grant
+/// ended whenever asked, and the APIs out of service.
 #[derive(Default)]
 struct Services {
     /// Every address asked, in order.
@@ -285,6 +290,8 @@ impl Http for Services {
         self.asked.lock().unwrap_or_else(PoisonError::into_inner).push(request.url.clone());
         let (status, body) = if request.url == google().token || request.url == microsoft().token {
             (200, r#"{"access_token":"access","expires_in":3600,"token_type":"Bearer"}"#)
+        } else if Some(&request.url) == google().revoke.as_ref() {
+            (200, "")
         } else {
             (503, r#"{"error":{"code":"ServiceUnavailable","message":"Back soon."}}"#)
         };
@@ -344,7 +351,12 @@ fn a_gmail_or_outlook_accounts_sessions_transport_and_watch_carry_one_access_tok
     let services = Arc::new(Services::default());
     let keychain = Arc::new(MemoryKeychain::new());
     let work = fixture::demo().account(fixture::WORK).unwrap().clone();
-    let outlook = Account::new(AccountId(9), Provider::Microsoft, "nok@outlook.com".to_owned(), "Nok".to_owned());
+    let outlook = Account::new(
+        AccountId(9),
+        Provider::Microsoft(Directory::Personal),
+        "nok@outlook.com".to_owned(),
+        "Nok".to_owned(),
+    );
     for account in [&work, &outlook] {
         keychain.write(account.id, &Secret::new("refresh")).unwrap();
     }
@@ -363,7 +375,12 @@ fn a_gmail_or_outlook_accounts_sessions_transport_and_watch_carry_one_access_tok
 
 #[test]
 fn an_outlook_account_is_reached_only_by_a_copy_that_is_microsofts_client() {
-    let outlook = Account::new(AccountId(9), Provider::Microsoft, "nok@outlook.com".to_owned(), "Nok".to_owned());
+    let outlook = Account::new(
+        AccountId(9),
+        Provider::Microsoft(Directory::Personal),
+        "nok@outlook.com".to_owned(),
+        "Nok".to_owned(),
+    );
     let keychain: Arc<dyn Keychain> = Arc::new(MemoryKeychain::new());
     let google_only = Clients { google: Some(google()), microsoft: None };
     let mut providers = Providers::reaching(keychain, google_only, Arc::new(Services::default()));
@@ -371,6 +388,28 @@ fn an_outlook_account_is_reached_only_by_a_copy_that_is_microsofts_client() {
     assert!(providers.session(&outlook).is_none());
     assert!(providers.transport(&outlook).is_none());
     assert!(providers.watch(&outlook).is_none());
+}
+
+#[test]
+fn ore_ends_only_a_gmail_accounts_access_itself_at_google() {
+    let services = Arc::new(Services::default());
+    let keychain: Arc<dyn Keychain> = Arc::new(MemoryKeychain::new());
+    let providers = reaching(keychain.clone(), &services);
+    let store = fixture::demo();
+    let gmail = store.account(fixture::WORK).unwrap();
+
+    let revoke = providers.revoker(gmail).expect("Google ends a grant when asked");
+    assert!(services.asked().is_empty(), "making it asks nothing");
+    assert_eq!(revoke(&Secret::new("1//refresh")), Ok(()));
+    assert_eq!(services.asked(), [google().revoke.unwrap()]);
+
+    let outlook = Account::new(AccountId(9), Provider::Microsoft(Directory::Organization), "nok@ore.example", "Nok");
+    for kept in [store.account(fixture::PERSONAL).unwrap(), &outlook, &demo::account()] {
+        assert!(providers.revoker(kept).is_none(), "{}: the person ends it, or there's none", kept.provider.name());
+    }
+    let microsoft_only = Clients { google: None, microsoft: Some(microsoft()) };
+    let providers = Providers::reaching(keychain, microsoft_only, services);
+    assert!(providers.revoker(gmail).is_none(), "no client at Google to ask as");
 }
 
 #[test]
@@ -541,7 +580,7 @@ fn an_account_removed_is_no_longer_kept_up_to_date() {
     let server = server();
     let (mut rt, woken) = synced(&server);
     let calls = server.calls();
-    rt.update(|app, tx| app.remove_account(SYNCED, tx.clock()));
+    rt.update(|app, tx| app.remove_account(SYNCED, Removal::Here, tx.clock()));
     settle(&mut rt, &woken);
     assert!(rt.state.syncs.lines.is_empty());
 

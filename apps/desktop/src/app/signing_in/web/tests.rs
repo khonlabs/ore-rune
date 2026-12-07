@@ -2,7 +2,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ore_core::{MailStore, Organization, Provider, Secret, fixture};
+use ore_core::{Directory, MailStore, Organization, Provider, Secret, fixture};
 use ore_keychain::Keychain;
 use ore_net::{FetchError, Request, Response};
 use ore_oauth::SignedIn;
@@ -73,10 +73,10 @@ impl Http for Offline {
     }
 }
 
-/// Signed in on Google's page as `email`, named `name` there.
+/// Signed in on a service's page as `email`, named `name` there.
 fn as_person(email: &str, name: Option<&str>) -> Back {
     let refresh = Secret::new(format!("refresh-for-{email}"));
-    Some(Ok(SignedIn { email: email.to_owned(), name: name.map(str::to_owned), refresh }))
+    Some(Ok(SignedIn { email: email.to_owned(), name: name.map(str::to_owned), tenant: None, refresh }))
 }
 
 /// Ore on `store` in a window, signing in on pages through `on_web` and keeping what signs its
@@ -125,6 +125,30 @@ fn a_gmail_account_signed_in_on_googles_page_is_added_with_what_signs_it_in_kept
     assert_eq!((&account.provider, account.organization), (&Provider::Gmail, Organization::Labels));
     assert_eq!(keychain.read(account.id).unwrap(), Some(Secret::new("refresh-for-ploy@gmail.com")));
     assert!(!rt.state.account_sheet.is_open() && !shown(&rt, "welcome"));
+}
+
+#[test]
+fn an_outlook_account_is_kept_in_the_directory_its_sign_in_named() {
+    for (tenant, directory) in [
+        (Some("9188040d-6c67-4c5b-b112-36a304b66dad"), Directory::Personal),
+        (Some("72f988bf-86f1-41af-91ab-2d7cd011db47"), Directory::Organization),
+    ] {
+        let (microsoft, back) = Google::new();
+        let (mut rt, woken) = ore(MailStore::new(), microsoft, Arc::new(Watched::default()));
+        click(&mut rt, "welcome-add-outlook");
+        click(&mut rt, "account-sheet-submit");
+        until_page(&mut rt, &woken);
+        let signed = SignedIn {
+            email: "nok@chaiyo.example".to_owned(),
+            name: None,
+            tenant: tenant.map(str::to_owned),
+            refresh: Secret::new("refresh"),
+        };
+        back.send(Some(Ok(signed))).unwrap();
+        settle(&mut rt, &woken);
+        let [account] = rt.state.store.accounts() else { panic!("one account: {:?}", rt.state.store.accounts()) };
+        assert_eq!((&account.provider, account.organization), (&Provider::Microsoft(directory), Organization::Folders));
+    }
 }
 
 #[test]
@@ -246,10 +270,12 @@ fn who_signed_in_is_googles_id_token_or_graphs_word_on_a_microsoft_account() {
         refresh: Secret::new("refresh"),
         access: Secret::new("access"),
         identity: named("nok@chaiyo.onmicrosoft.com"),
+        tenant: Some("72f988bf-86f1-41af-91ab-2d7cd011db47".to_owned()),
     };
     let google = signed_in(Service::Google, &Offline, granted.clone()).unwrap();
     assert_eq!(google.email, "nok@chaiyo.onmicrosoft.com", "Google isn't asked again");
     let microsoft = signed_in(Service::Microsoft, &Graph, granted).unwrap();
     assert_eq!((microsoft.email.as_str(), microsoft.name.as_deref()), ("nok@chaiyo.example", Some("Nok")));
     assert_eq!(microsoft.refresh, Secret::new("refresh"));
+    assert_eq!(microsoft.tenant.as_deref(), Some("72f988bf-86f1-41af-91ab-2d7cd011db47"), "Graph doesn't say it");
 }

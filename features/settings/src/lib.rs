@@ -21,6 +21,7 @@ mod notifications;
 mod panel;
 mod shortcuts;
 
+use ore_core::document::Href;
 use ore_core::{AccountEdit, AccountId, MailStore};
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::{Scheme, icons};
@@ -52,9 +53,13 @@ pub trait SettingsHost: 'static {
     fn edit_account(&mut self, id: AccountId, edit: AccountEdit);
     /// Puts account `id` at `position` among the accounts, from the top of the sidebar.
     fn move_account(&mut self, id: AccountId, position: usize);
-    /// Removes account `id`, and all Ore holds of it on this computer. `tx` is the window's, for
-    /// what closes with the account.
-    fn remove_account(&mut self, id: AccountId, tx: &mut Tx);
+    /// Removes account `id`, and all Ore holds of it on this computer; ends Ore's access to it at
+    /// its provider too, where `removal` says. `tx` is the window's, for what closes with the
+    /// account.
+    fn remove_account(&mut self, id: AccountId, removal: Removal, tx: &mut Tx);
+    /// Opens `href` with the system: a page of the person's account, in their browser. `tx` is the
+    /// window's, to open it with.
+    fn open_link(&mut self, href: &Href, tx: &mut Tx);
     /// Opens the way to add an account, over Settings.
     fn add_account(&mut self);
     /// Opens the way to give account `id` a new password, over Settings: one it signs in with, which
@@ -73,6 +78,16 @@ pub trait SettingsHost: 'static {
     /// The Calendar page, as the calendar lays out its own choices; what it lays over the page,
     /// as an open menu, goes in `layer`.
     fn calendar_settings(&self, k: &Kit, layer: &mut Vec<El>) -> El;
+}
+
+/// How far removing an account reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removal {
+    /// What Ore holds of it on this computer goes; Ore's access to the account stays.
+    Here,
+    /// Ore's access to the account ends too, at its provider and so on every computer: only for an
+    /// account whose provider ends it when Ore asks ([`ore_core::Revocation::OnRequest`]).
+    Revoking,
 }
 
 /// Asks whether to remove the account open in Settings, as its Remove… button does.

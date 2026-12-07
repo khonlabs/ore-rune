@@ -15,6 +15,7 @@ use ore_calendar::{
     Window,
 };
 use ore_core::{Account, AccountId, ServerError, Timestamp};
+use ore_feature_settings::Removal;
 use ore_sync::calendar::NOT_FOUND;
 use ore_sync::demo::{DemoCalendar, DemoCalendarSession};
 use ore_sync::{CalendarSession, CallError, EventsRead, Session, Transport, Watch};
@@ -22,7 +23,7 @@ use ore_ui::format;
 use rune::{Key, Mods, Runtime};
 
 use super::{CalendarSyncs, Found, not_kept, told};
-use crate::app::sync::{Servers, demo};
+use crate::app::sync::{Revoker, Servers, demo};
 use crate::app::{App, sync};
 use crate::testing::{
     click, command, press, press_tab, settle, shift_command, shows, told as notices, type_text, window,
@@ -85,6 +86,10 @@ impl Servers for Calendars {
             }
             at => Some(Box::new(Breaking { session: self.service.session(), at })),
         }
+    }
+
+    fn revoker(&self, _: &Account) -> Option<Revoker> {
+        None
     }
 }
 
@@ -424,7 +429,7 @@ fn removing_the_account_puts_its_sheet_away() {
     press_tab(&mut rt, &woken, "Calendar");
     click(&mut rt, &woken, "add-calendar-button");
     assert!(rt.state.calendar.half.is_asking());
-    rt.update(|app, _| app.remove_account(SYNCED, 0.0));
+    rt.update(|app, _| app.remove_account(SYNCED, Removal::Here, 0.0));
     settle(&mut rt, &woken);
     assert!(!rt.state.calendar.half.is_asking() && rt.find("add-calendar-dialog").is_none());
 }

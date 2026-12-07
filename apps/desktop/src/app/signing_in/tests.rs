@@ -10,6 +10,7 @@ use ore_core::{
 };
 use ore_feature_accounts::Purpose;
 use ore_feature_settings::Page;
+use ore_feature_settings::Removal;
 use ore_feature_sidebar::status_key;
 use ore_keychain::{Error, Keychain, MemoryKeychain};
 use ore_sync::{CalendarSession, Session, Transport, Watch};
@@ -17,7 +18,7 @@ use rune::{Key, Mods, Runtime};
 
 use super::SignIn;
 use crate::app::fake_web::FakeWeb;
-use crate::app::sync::{self, Servers as AccountServers};
+use crate::app::sync::{self, Revoker, Servers as AccountServers};
 use crate::app::{App, Mail, Outside, Source};
 use crate::testing::{command, press, settle, shows, type_text, window};
 
@@ -281,6 +282,10 @@ impl AccountServers for Guarded {
     fn calendar(&mut self, _: &Account) -> Option<Box<dyn CalendarSession>> {
         None
     }
+
+    fn revoker(&self, _: &Account) -> Option<Revoker> {
+        None
+    }
 }
 
 /// A session that asks for the account's password before each job, as each connection signs in.
@@ -420,7 +425,7 @@ fn the_sheet_asking_for_an_account_removed_meanwhile_closes() {
     settle(&mut rt, &woken);
     assert!(rt.state.account_sheet.is_open());
 
-    rt.update(|app, tx| app.remove_account(fixture::PERSONAL, tx.clock()));
+    rt.update(|app, tx| app.remove_account(fixture::PERSONAL, Removal::Here, tx.clock()));
     settle(&mut rt, &woken);
     assert!(!rt.state.account_sheet.is_open());
 }

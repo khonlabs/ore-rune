@@ -70,12 +70,25 @@ fn a_refusal_says_whether_signing_in_again_would_help() {
 
 #[test]
 fn an_id_token_says_who_only_where_it_reads() {
+    let identity = |token: &str| Claims::of(token).identity();
     let microsoft = id_token(r#"{"preferred_username":"nok@ore.example","name":"  "}"#);
     assert_eq!(identity(&microsoft), Identity { email: Some("nok@ore.example".to_owned()), name: None });
     let no_address = id_token(r#"{"preferred_username":"+66812345678"}"#);
     assert_eq!(identity(&no_address), Identity::default());
     assert_eq!(identity("garbage"), Identity::default());
     assert_eq!(identity("a.!!!.c"), Identity::default());
+}
+
+#[test]
+fn an_id_token_names_the_directory_the_account_is_kept_in_where_it_says() {
+    let tokens = |claims: &str| {
+        let json = format!(r#"{{"access_token":"a","id_token":"{}"}}"#, id_token(claims));
+        super::read(&answer(200, &json)).unwrap()
+    };
+    let outlook = tokens(r#"{"preferred_username":"nok@outlook.com","tid":"9188040d-6c67-4c5b-b112-36a304b66dad"}"#);
+    assert_eq!(outlook.tenant.as_deref(), Some("9188040d-6c67-4c5b-b112-36a304b66dad"));
+    assert_eq!(outlook.identity.email.as_deref(), Some("nok@outlook.com"));
+    assert_eq!(tokens(r#"{"email":"nok@gmail.com"}"#).tenant, None);
 }
 
 #[test]

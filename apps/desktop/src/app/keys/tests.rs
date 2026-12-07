@@ -1,6 +1,7 @@
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
-use ore_core::{AccountId, Secret, fixture};
+use ore_core::{AccountId, Secret, ServerError, fixture};
+use ore_feature_settings::Removal;
 use ore_keychain::{Error, Keychain, MemoryKeychain, STORE};
 
 use super::*;
@@ -33,7 +34,7 @@ fn removing_an_account_forgets_its_password_and_no_other() {
     let outside = Outside { keychain: keychain.clone(), ..Outside::memory(Arc::new(FakeWeb::default()), None) };
     let mut app = App::start(Source::Memory, fixture::demo(), Mail::Open, outside);
 
-    app.remove_account(fixture::PERSONAL, 0.0);
+    app.remove_account(fixture::PERSONAL, Removal::Here, 0.0);
     // Closing waits for what the worker was asked before.
     app.keys.close();
 
@@ -55,6 +56,56 @@ fn a_password_the_keychain_wont_forget_is_told() {
     let name = account.title();
     assert_eq!(told, format!("The password for “{name}” is still kept: Ore wasn’t let into {STORE}: it is locked."));
     assert_eq!(keys.failure(), None, "told once");
+}
+
+/// A revoker that answers `answer`, and the secrets it was handed, in turn.
+fn revoker(answer: Result<(), ServerError>) -> (Revoker, mpsc::Receiver<Secret>) {
+    let (handed, secrets) = mpsc::channel();
+    let revoker: Revoker = Box::new(move |secret: &Secret| {
+        handed.send(secret.clone()).unwrap();
+        answer
+    });
+    (revoker, secrets)
+}
+
+#[test]
+fn ending_an_accounts_access_hands_its_provider_the_secret_kept_for_it_which_goes() {
+    let keychain = Arc::new(MemoryKeychain::new());
+    keychain.write(fixture::WORK, &Secret::new("1//refresh")).unwrap();
+    let mut keys = Keys::start(keychain.clone(), Wake::default());
+    let (revoker, handed) = revoker(Ok(()));
+
+    keys.forget_and_revoke(fixture::WORK, "Work", revoker);
+    keys.close();
+
+    assert_eq!(handed.try_iter().collect::<Vec<_>>(), [Secret::new("1//refresh")]);
+    assert_eq!(keychain.read(fixture::WORK).unwrap(), None);
+    assert_eq!(keys.failure(), None);
+}
+
+#[test]
+fn access_that_couldnt_be_ended_is_told_and_the_secret_goes_all_the_same() {
+    let unrevoked = unrevoked("Work");
+    assert_eq!(
+        unrevoked,
+        "Ore couldn’t end its access to “Work”. The account is removed from this computer; remove Ore from that \
+         account’s security settings to end its access."
+    );
+
+    let keychain = Arc::new(MemoryKeychain::new());
+    keychain.write(fixture::WORK, &Secret::new("1//refresh")).unwrap();
+    let mut keys = Keys::start(keychain.clone(), Wake::default());
+    let (refused, asked) = revoker(Err(ServerError::Unavailable("Google is down.".to_owned())));
+    keys.forget_and_revoke(fixture::WORK, "Work", refused);
+    // Nothing kept to hand over: the provider isn't asked.
+    let (unasked, unhanded) = revoker(Ok(()));
+    keys.forget_and_revoke(fixture::WORK, "Work", unasked);
+    keys.close();
+
+    assert_eq!(keychain.read(fixture::WORK).unwrap(), None);
+    assert_eq!((asked.try_iter().count(), unhanded.try_iter().count()), (1, 0));
+    assert_eq!((keys.failure(), keys.failure()), (Some(unrevoked.clone()), Some(unrevoked)));
+    assert_eq!(keys.failure(), None);
 }
 
 #[test]

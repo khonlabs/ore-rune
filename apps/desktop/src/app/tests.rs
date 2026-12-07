@@ -8,6 +8,7 @@ use ore_core::{
     Provider, Scope, fixture,
 };
 use ore_feature_message_list as message_list;
+use ore_feature_settings::Removal;
 use rune::prefs::Prefs;
 use rune::{Env, Key, Mods, Runtime};
 
@@ -518,7 +519,7 @@ fn an_account_removed_is_gone_when_ore_opens_again() {
     let (mut rt, woken) = on_file(&path);
     let message = add_mail(&mut rt.state);
     settle(&mut rt, &woken);
-    rt.update(|app, tx| app.remove_account(HOME, tx.clock()));
+    rt.update(|app, tx| app.remove_account(HOME, Removal::Here, tx.clock()));
     rt.update(|app, tx| app.close(tx));
 
     let (next, _) = on_file(&path);

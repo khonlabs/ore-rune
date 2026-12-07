@@ -16,9 +16,10 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::adding::{self, NotSignedIn, Service, Trial, WebSignIn};
-use ore_core::{AccountId, Protocol, Secret, ServerError, Servers};
+use ore_core::{AccountId, Directory, Protocol, Provider, Secret, ServerError, Servers};
 use ore_feature_accounts::{self as accounts, Attempt};
 use ore_keychain::Keychain;
+use ore_oauth::SignedIn;
 use ore_sync::Credentials;
 use rune::Tx;
 
@@ -98,8 +99,9 @@ struct Signed {
 enum Taken {
     /// The servers `trial` tried took the password, as they took it.
     Servers { trial: Box<Trial>, servers: Servers },
-    /// Someone signed in on `service`'s page as `email`, by `name` there when it gave one.
-    Web { service: Service, email: String, name: Option<String> },
+    /// Someone signed in on a service's page to an account of `provider`'s as `email`, by `name`
+    /// there when it gave one.
+    Web { provider: Provider, email: String, name: Option<String> },
 }
 
 impl Taken {
@@ -265,8 +267,17 @@ fn run(
             keychain
                 .write(whose.account(), &signed.refresh)
                 .map_err(|err| format!("Ore signed in, but couldn’t keep the sign-in: {err}."))?;
-            Ok(Taken::Web { service, email: signed.email, name: signed.name })
+            Ok(Taken::Web { provider: provider(service, &signed), email: signed.email, name: signed.name })
         }
+    }
+}
+
+/// The provider of the account `signed` in to on `service`'s page: a Microsoft account's directory
+/// is the one its sign-in named.
+fn provider(service: Service, signed: &SignedIn) -> Provider {
+    match service {
+        Service::Google => Provider::Gmail,
+        Service::Microsoft => Provider::Microsoft(Directory::of_tenant(signed.tenant.as_deref())),
     }
 }
 
@@ -360,9 +371,9 @@ impl App {
         let new = match taken {
             Taken::Servers { trial, servers } => Ok(trial.account(account, servers)),
             // Only the service said who signed in, so only now is it known whether Ore has them.
-            Taken::Web { service, email, name } => match adding::already_in(&self.store, &email) {
+            Taken::Web { provider, email, name } => match adding::already_in(&self.store, &email) {
                 Some(why) => Err(why),
-                None => Ok(service.account(account, &email, name.as_deref())),
+                None => Ok(adding::signed_in(account, provider, &email, name.as_deref())),
             },
         };
         let added = new.and_then(|new| {
