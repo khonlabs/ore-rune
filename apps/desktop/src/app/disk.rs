@@ -84,6 +84,9 @@ pub(crate) enum Done {
     Excerpts(ExcerptRequest, Result<Vec<Option<String>>, String>),
     /// A file written out for a transfer: false when its bytes aren't on this computer.
     Written(TransferId, Result<bool, String>),
+    /// A message's calendar file, for its invitation: `None` where its bytes aren't on this
+    /// computer.
+    Invitation(MessageId, Result<Option<Arc<[u8]>>, String>),
     /// What a composer starts from: the text and files of the message it answers or goes on with.
     Original(ComposerId, Original),
     /// What an earlier run kept of a domain's logo: `None` where nothing was, or it couldn't be
@@ -126,6 +129,11 @@ enum Job {
     },
     Save(Changes, CalendarChanges),
     Body(MessageId),
+    /// Read `message`'s calendar file `part`, for its invitation.
+    Invitation {
+        message: MessageId,
+        part: String,
+    },
     /// The find asked for `nth`.
     Find {
         nth: u64,
@@ -214,6 +222,12 @@ impl Disk {
     /// Reads `message`'s body; it comes as [`Done::Body`].
     pub(crate) fn body(&mut self, message: MessageId) {
         self.send(Job::Body(message));
+    }
+
+    /// Reads `message`'s calendar file `part`, from what was saved before it; it comes as
+    /// [`Done::Invitation`].
+    pub(crate) fn invitation(&mut self, message: MessageId, part: String) {
+        self.send(Job::Invitation { message, part });
     }
 
     /// Finds the bodies holding what `search` looks for, in what was saved before it; they come
@@ -326,6 +340,10 @@ impl Keeper {
             Job::Body(message) => {
                 let body = self.body(message);
                 self.answer(Done::Body(message, body));
+            }
+            Job::Invitation { message, part } => {
+                let bytes = self.file(message, &part).map_err(|err| err.to_string());
+                self.answer(Done::Invitation(message, bytes));
             }
             // A later find stands in for this one.
             Job::Find { nth, search } if nth == self.finds.load(Ordering::Relaxed) => {

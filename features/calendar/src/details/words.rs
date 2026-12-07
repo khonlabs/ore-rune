@@ -2,32 +2,10 @@
 //! when its reminders come.
 
 use jiff::Timestamp;
-use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::event::{Attendee, Conference, EntryPoint, Response};
-use ore_calendar::layout::days_of;
 use ore_calendar::time::EventTime;
 use ore_core::document::Href;
-
-use crate::when;
-
-/// When an event happens, in `zone`: `Tuesday 8 December · 09:00 – 09:15` within a day,
-/// `Tuesday 8 December` for a whole day, and the run of days or times for one across days. A day
-/// in another year than `today` says its year.
-pub(crate) fn when(time: &EventTime, zone: &TimeZone, today: Date) -> String {
-    let (first, last) = days_of(time, zone);
-    match time {
-        EventTime::AllDay { .. } if first == last => long_day(first, today),
-        EventTime::Timed { .. } if first == last => format!("{} · {}", long_day(first, today), when::range(time, zone)),
-        EventTime::AllDay { .. } | EventTime::Timed { .. } => when::range(time, zone),
-    }
-}
-
-/// A day in full: `Tuesday 8 December`, and `Friday 8 January 2027` in another year than `today`.
-fn long_day(day: Date, today: Date) -> String {
-    let format = if day.year() == today.year() { "%A %-d %B" } else { "%A %-d %B %Y" };
-    day.strftime(format).to_string()
-}
 
 /// The event's own zone, when its clock reads differently from `zone`'s at `start`: its city, as
 /// the zones are named in Settings. Both offsets are taken then, as either may be on daylight

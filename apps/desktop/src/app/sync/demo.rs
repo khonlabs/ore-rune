@@ -8,7 +8,7 @@
 //! Each demo account's calendars are kept beside its mail, by a calendar service of its own in Ore's
 //! memory ([`calendar`]).
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use ore_core::fixture::DAY0;
 use ore_core::{
     Account, AccountId, Address, Flags, Header, MailboxRole, OutgoingAttachment, OutgoingMessage, Provider,
@@ -31,6 +31,15 @@ pub(crate) fn account() -> Account {
     account.nickname = "Demo".to_owned();
     account
 }
+
+/// The sprint review Ploy invites the account to by mail ("Invitation: Sprint review"), by the UID
+/// its calendar file gives: the account's own calendar holds a copy, not answered yet, for the
+/// invitation's card to answer.
+pub(crate) const SPRINT_REVIEW: &str = "sprint-review@ore.example";
+
+/// When the sprint review starts, as its calendar file says: 14:00 in Bangkok on Thursday 10
+/// December 2026. It takes an hour.
+pub(crate) const SPRINT_REVIEW_AT: Timestamp = Timestamp::constant(1_796_886_000, 0);
 
 /// How many of the newest samples the server's first read lists: the older ones wait to be read
 /// back, as a real server's older mail does.

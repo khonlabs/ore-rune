@@ -39,6 +39,12 @@ pub(crate) struct Host {
     pub(crate) asked_again: Vec<MessageId>,
     /// The logos the host has, by the address of who writes from their company.
     pub(crate) logos: HashMap<String, Image>,
+    /// The invitations messages carry, read, with where each stands on the person's calendars.
+    pub(crate) invitations: HashMap<MessageId, (Invitation, Standing)>,
+    /// The person's zone.
+    pub(crate) zone: TimeZone,
+    /// The invitations answered, each as the event answered and the answer.
+    pub(crate) answered: Vec<(EventId, Response)>,
 }
 
 impl ReaderHost for Host {
@@ -129,6 +135,15 @@ impl ReaderHost for Host {
     fn logo(&self, email: &str) -> Option<&Image> {
         self.logos.get(email)
     }
+
+    fn invitation(&self, message: MessageId) -> Option<Invited<'_>> {
+        let (invitation, standing) = self.invitations.get(&message)?;
+        Some(Invited { invitation, standing, zone: &self.zone })
+    }
+
+    fn answer_invitation(&mut self, target: EventId, response: Response) {
+        self.answered.push((target, response));
+    }
 }
 
 /// The reader under its toolbar, and what it lays over them.
@@ -190,6 +205,9 @@ pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document:
         failed: HashMap::new(),
         asked_again: Vec::new(),
         logos: HashMap::new(),
+        invitations: HashMap::new(),
+        zone: TimeZone::get("Asia/Bangkok").unwrap(),
+        answered: Vec::new(),
     };
     let mut rt = Runtime::new(host, view_with_overlays, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

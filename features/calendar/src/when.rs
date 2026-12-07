@@ -6,6 +6,7 @@ use jiff::tz::TimeZone;
 use ore_calendar::event::EventId;
 use ore_calendar::layout::days_of;
 use ore_calendar::time::EventTime;
+use ore_calendar::words::range;
 
 /// `09:41`, in `zone`.
 pub(crate) fn time(at: Timestamp, zone: &TimeZone) -> String {
@@ -15,26 +16,6 @@ pub(crate) fn time(at: Timestamp, zone: &TimeZone) -> String {
 /// An hour on the grid's ruler: `09:00`.
 pub(crate) fn hour(hour: u8) -> String {
     format!("{hour:02}:00")
-}
-
-/// When an event happens, in `zone`: `09:00 – 10:30` within a day, `Mon 9 Dec 22:00 – Tue 10 Dec
-/// 01:00` across days, `All day` or `9 – 11 Dec` for whole days.
-pub fn range(time: &EventTime, zone: &TimeZone) -> String {
-    match time {
-        EventTime::AllDay { .. } => {
-            let (first, last) = days_of(time, zone);
-            if first == last { "All day".to_owned() } else { days(first, last) }
-        }
-        EventTime::Timed { start, end, .. } => {
-            let (from, to) = (start.to_zoned(zone.clone()), end.to_zoned(zone.clone()));
-            let (first, last) = days_of(time, zone);
-            if first == last {
-                format!("{} – {}", from.strftime("%H:%M"), to.strftime("%H:%M"))
-            } else {
-                format!("{} – {}", from.strftime("%a %-d %b %H:%M"), to.strftime("%a %-d %b %H:%M"))
-            }
-        }
-    }
 }
 
 /// When an event happens on `day`, as a list under each of its days says it, in `zone`:
@@ -48,17 +29,6 @@ pub(crate) fn on_day(time: &EventTime, day: Date, zone: &TimeZone) -> String {
         EventTime::Timed { start, .. } if day == first => format!("From {}", self::time(*start, zone)),
         EventTime::Timed { end, .. } if day == last => format!("Until {}", self::time(*end, zone)),
         EventTime::Timed { .. } => "All day".to_owned(),
-    }
-}
-
-/// A run of days: `9 – 11 Dec`, `30 Nov – 2 Dec`, `30 Dec 2026 – 2 Jan 2027`.
-pub(crate) fn days(first: Date, last: Date) -> String {
-    if first.year() != last.year() {
-        format!("{} – {}", first.strftime("%-d %b %Y"), last.strftime("%-d %b %Y"))
-    } else if first.month() != last.month() {
-        format!("{} – {}", first.strftime("%-d %b"), last.strftime("%-d %b"))
-    } else {
-        format!("{} – {}", first.day(), last.strftime("%-d %b"))
     }
 }
 

@@ -499,6 +499,10 @@ pub enum Event {
     Refresh,
     /// The way to services may have opened again: the network changed, the computer woke.
     Reconnect,
+    /// Mail brought an invitation the account's calendars don't show yet: a full pass now, as
+    /// when the person asks, but a paused account waits out its pause and a signed-out one asks
+    /// nothing, as the person didn't ask.
+    Invited,
     /// The person looks at their calendars: a full pass, when the last ended over
     /// [`LOOKED_AFTER`] ago. Nothing is asked of the service while paused or signed out.
     Look,
@@ -576,7 +580,7 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
         State::Resting { next, last } => match event {
             Event::Tick if *next <= now => enter(state, State::Working(Pass::full(None))),
             Event::Look if last.older_than(LOOKED_AFTER, now) => enter(state, State::Working(Pass::full(None))),
-            Event::Refresh | Event::Reconnect => enter(state, State::Working(Pass::full(None))),
+            Event::Refresh | Event::Reconnect | Event::Invited => enter(state, State::Working(Pass::full(None))),
             Event::Due => {
                 let pass = Pass::between(*next, last.clone());
                 enter(state, State::Working(pass))
@@ -629,7 +633,7 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
                 pass.find_busy_next(query);
                 Effect::None
             }
-            Event::Refresh | Event::Reconnect => {
+            Event::Refresh | Event::Reconnect | Event::Invited => {
                 pass.again |= !pass.covers_full_pass();
                 Effect::None
             }

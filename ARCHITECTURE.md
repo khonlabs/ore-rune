@@ -1583,6 +1583,16 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   offset คงที่; `Invitation::read` ได้ method, uid, instance, sequence, เวลา (DURATION นับวันบนนาฬิกาแล้วเวลาจริง, จำกัด
   3,660 วัน; เวลาที่ไม่มี zone อ่านใน zone ของผู้ใช้), organizer, แขก และบรรทัดการซ้ำ; `Invitation::reply` เขียน iTIP REPLY
   สำหรับส่งคำตอบทางเมลให้ปฏิทินที่รับคำตอบแบบนั้น
+  - `Invitation::standing(store, account, display)` → `Standing { event, clashes }` คือคำเชิญอยู่ตรงไหนบนปฏิทินของผู้ใช้.
+    `event: OnCalendar::{Missing, Answerable { answer, target }, Held(id)}`: สำเนาหาด้วย UID **เฉพาะบนปฏิทิน primary** (ของ
+    ผู้ใช้เอง: ปฏิทินของเพื่อนร่วมงานที่แชร์มาไม่ใช่ที่ตอบได้) เลือกของ account ที่เมลมาถึงก่อน แล้วที่ผู้ใช้เป็นแขก; instance หาผ่าน
+    `occurrence` (instance ที่ series ไม่สร้างจริง = `Missing`); `target` คือทั้ง series เมื่อคำเชิญเป็นของ series
+    (`is_series`); ตอบได้เมื่อ `Permissions::of(..).respond` ไม่งั้น `Held` (ผู้ใช้จัดเอง, ปฏิทินอ่านได้อย่างเดียว).
+    `clashes` = event ของผู้ใช้เอง (`own_occurrences`) ที่มีเวลา ไม่ว่าง (`takes_time`) UID อื่น และทับเวลาจริง ๆ; คำเชิญทั้งวัน
+    หรือที่ยกเลิกไม่มี
+- **คำของ event** (`words`, `describe`) — `words::when` ("Tuesday 8 December · 09:00 – 09:15"), `range`, `days` และ
+  `ANSWERS` (Yes / Maybe / No) ที่รายละเอียดของปฏิทินและการ์ดในเมลใช้ร่วม; `describe::repeats(event)` และ
+  `describe::invitation_repeats(invitation)` บอกการซ้ำด้วยกฎเดียวกัน (zone ของ event เองก่อน)
 - **Store** (`CalendarStore`) — ที่เดียวที่ UI อ่านปฏิทินและ event และที่เดียวที่เปลี่ยนมัน. เก็บ**สำเนาของ service แยกจาก
   คำขอที่กำลังไป**: สิ่งที่แสดง = สำเนาของ service + คำขอที่ยังไม่จบทำทับตามลำดับที่ทำ คำนวณใหม่ทีละ *family* (event เดี่ยว
   หรือ series กับ instance ที่แก้แยก ภายใต้ `EventId::whole`) ที่ถูกแตะ พร้อม family อื่นที่คำขอเดียวกันแตะ (ย้ายปฏิทิน:
@@ -1698,7 +1708,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     อ่านแค่สิ่งที่เปลี่ยน (`Changes(token)`). หน้าต่อไปถามด้วย read เดิม (`Page { read, token }`; token `None` = หน้าแรก)
     แม้เวลาผ่านไประหว่างหน้า
   - เริ่มเมื่อ — ครบ `FULL_PASS_EVERY` (5 นาที) หลังรอบก่อน, ผู้ใช้สั่ง (`Refresh`), ทางไป service อาจเปิดแล้ว (`Reconnect`),
-    และผู้ใช้ดูปฏิทินขณะที่รอบก่อนเก่ากว่า `LOOKED_AFTER` (1 นาที, `Look`); ระหว่างรอบ สิ่งเหล่านี้จดไว้ให้รอบสั้นตามมา
+    ผู้ใช้ดูปฏิทินขณะที่รอบก่อนเก่ากว่า `LOOKED_AFTER` (1 นาที, `Look`) และเมลนำคำเชิญที่ปฏิทินของ account ยังไม่มีมา
+    (`Invited`: เหมือน `Refresh` แต่ account ที่หยุดพักรอให้ครบ และที่ signed out ไม่ถามอะไร); ระหว่างรอบ สิ่งเหล่านี้จดไว้ให้
+    รอบสั้นตามมา
   - คำขอที่ถึงเวลา (`Due`) — ไปก่อน job ถัดไปของรอบ หรือเป็นรอบสั้นของตัวเองระหว่าง full pass (status คงที่รอบก่อนบอก)
   - ล้ม — ปฏิทินที่อ่านไม่ได้ (refused, garbled …) ถูกข้าม (`Last::Synced { skipped }` + `unread()` บอกเหตุผล) ให้ที่เหลือ
     ไปต่อ; สิ่งที่หยุดทุกอย่าง (ติดต่อไม่ได้, ขอถี่ไป, sign in ถูกปฏิเสธ) หยุดพักนานขึ้นทุกครั้งที่ซ้ำ; ไม่มี credential =
@@ -2023,6 +2035,29 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ในนั้น), ปิดรายละเอียด, แล้วปล่อย event ที่เลือก (Deselect Event ในตารางคีย์)
 - **key** — event ทุกที่ใช้ `when::event_key`; view ที่วาด event เดียวหลายครั้ง (เดือน: ทุกสัปดาห์ที่แถบไปถึง, Schedule: ทุกวัน,
   Day/Week: ทุกวันที่ event ข้ามเที่ยงคืนไปถึง) ใช้ `when::event_key_on(id, day)`; บรรทัดแรกของ block = `chips::title_key(key)`
+
+## คำเชิญในเมล (`reader/invitation`, `app/invitations`)
+
+เมลที่มีไฟล์ปฏิทิน (`Attachments::invitation`: `text/calendar` ก่อน แล้ว `application/ics` หรือชื่อ `.ics`, เล็กกว่า
+`LARGEST_INVITATION` 1 MiB) แสดงการ์ดเหนือเนื้อหา: หัวเรื่อง (ชื่อ event; "Cancelled: …" ขีดฆ่าชื่อ; คำตอบของแขก "Nok
+accepted: …" / "might come" / "declined"; "… proposes another time" ของ COUNTER), เมื่อไร (`words::when` ใน zone ของผู้ใช้
+· การซ้ำแบบ `describe`), สถานที่, "Organized by …" (ไม่ใช่ใน REPLY/COUNTER ที่ส่งถึงผู้จัดเอง), "Clashes with A, B and 3
+more" (event ของผู้ใช้เองที่ทับ, สี warning ของ Scheme; ไม่ใช่ใน REPLY) แล้วแถวท้าย: คำเชิญให้มา (REQUEST ที่ไม่ยกเลิก) ที่
+ปฏิทินมีและตอบได้ = "Going?" + Yes / Maybe / No (SegmentedControl แบบเดียวกับรายละเอียดของปฏิทิน, คำตอบเดิมถูกเลือก) →
+`ReaderHost::answer_invitation(target, response)` → `CalendarIntent::Respond` (ไม่มี notice: คำตอบแสดงเองบนการ์ดและปฏิทิน);
+ปฏิทินยังไม่มี = "Not on your calendar yet"; มีแต่ตอบไม่ได้ = ไม่มีแถว. key `reader-invitation-{id}` (+ `-headline`, `-when`,
+`-location`, `-organizer`, `-clashes`, `-going`, `-missing`)
+
+- **อ่าน** (`app/invitations`, `Invitations`) — เริ่มเมื่อ body ของเมลที่แสดงอ่านแล้วเท่านั้น (ไฟล์ของเมลที่อ่านทั้งฉบับมาพร้อม body
+  จึงอยู่บน disk หรือใน journal แล้ว): `Kept::{Fetching, Reading, Shown, Unreadable}` ต่อเมล; ไฟล์ขอจาก disk thread
+  (`Job::Invitation` → `Done::Invitation`), อ่านเป็น `Invitation` บน worker (`Workers`, "ore-read-invitation"; UTF-8 ไม่งั้น
+  Latin-1) หรือทันทีเมื่อ worker เริ่มไม่ได้; disk อ่านไม่ได้ = บอกเหตุผลใน notice
+- **ตรงกับปฏิทิน** — `standing` คำนวณตอนแสดงและใหม่ทุกครั้งที่ `calendars.revision()` เปลี่ยน (ไม่มีการรอแล้วดูซ้ำ: ตอบไปแล้ว,
+  sync เอาสำเนามา หรือ event ที่ทับเปลี่ยน การ์ดก็ตามเอง); คำเชิญให้มาที่ปฏิทินยังไม่มี ทำให้ account ของมันถูก "รอ" ครั้งเดียว
+  (`take_awaited` → `App::await_invitation` → `Event::Invited` ของ worker ปฏิทิน: full pass ทันที)
+- **ปล่อย** — เมลที่ reader ไม่แสดงและ `Bodies` ไม่เก็บ body แล้วถูกลืม; zone ของครึ่งปฏิทินเปลี่ยน = อ่านใหม่ทั้งหมดใน zone ใหม่
+- demo: เมล "Invitation: Sprint review" ของ account demo (`demo::SPRINT_REVIEW`, `SPRINT_REVIEW_AT`) มีสำเนาที่ยังไม่ตอบบน
+  ปฏิทินของ account; scene `reading-invitation`
 
 ## Feature pattern
 

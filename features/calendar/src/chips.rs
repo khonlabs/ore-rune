@@ -6,6 +6,7 @@
 use jiff::tz::TimeZone;
 use ore_calendar::event::EventId;
 use ore_calendar::occurrence::Occurrence;
+use ore_calendar::words;
 use ore_ui::{Scheme, icons, space};
 use rune::{Color, El, PointerPress, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::Kit;
@@ -117,7 +118,7 @@ fn block_text(
     let mut lines = col()
         .w_full()
         .child(title_text(look, title, ink, title_lines).key(first_key))
-        .child(text(when::range(&occurrence.time, zone)).font(detail).color(muted).truncate());
+        .child(text(words::range(&occurrence.time, zone)).font(detail).color(muted).truncate());
     if !location.is_empty() {
         lines = lines.child(text(location.to_owned()).font(detail).color(muted).wrap().max_lines(2));
     }
@@ -258,7 +259,7 @@ pub(crate) fn across(key: String, [first, span, days]: [usize; 3], top: f32, chi
 
 /// What a screen reader says of an event: its title, when, the person's answer and its calendar.
 pub(crate) fn label(occurrence: &Occurrence, look: &Look, zone: &TimeZone) -> String {
-    let mut parts = vec![look.title.clone(), when::range(&occurrence.time, zone)];
+    let mut parts = vec![look.title.clone(), words::range(&occurrence.time, zone)];
     match look.answer {
         Answer::Awaiting => parts.push("awaiting your answer".to_owned()),
         Answer::Maybe => parts.push("maybe".to_owned()),

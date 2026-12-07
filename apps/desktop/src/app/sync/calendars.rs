@@ -193,17 +193,19 @@ impl CalendarSyncs {
         self.tell_all(mail, store, &Event::Refresh, now)
     }
 
-    /// Asks `account`'s calendar service what changed, now: the person gave the account
-    /// credentials.
-    fn refresh_account(
+    /// Moves `account`'s calendar syncing on by `event` at `now`: [`Event::Refresh`] once the
+    /// person gave the account credentials, [`Event::Invited`] once mail brought an invitation its
+    /// calendars don't show yet. Nothing happens to an account whose calendars aren't kept.
+    fn tell(
         &mut self,
         mail: &MailStore,
         store: &mut CalendarStore,
         account: AccountId,
+        event: Event,
         now: Timestamp,
     ) -> Vec<String> {
         let Some(line) = self.lines.get_mut(&account) else { return Vec::new() };
-        match line.handle(store, Event::Refresh, now) {
+        match line.handle(store, event, now) {
             Ok(()) => Vec::new(),
             Err(Stopped) => self.stop(mail, vec![account]),
         }
@@ -609,7 +611,17 @@ impl App {
     /// Asks `account`'s calendar service what changed, now: the person gave the account
     /// credentials.
     pub(crate) fn refresh_calendars(&mut self, account: AccountId) {
-        let problems = self.syncs.calendars.refresh_account(&self.store, &mut self.calendars, account, format::now());
+        let problems =
+            self.syncs.calendars.tell(&self.store, &mut self.calendars, account, Event::Refresh, format::now());
+        for problem in problems {
+            self.tell(problem);
+        }
+    }
+
+    /// Has `account`'s calendars read again: mail brought an invitation they don't show yet.
+    pub(crate) fn await_invitation(&mut self, account: AccountId) {
+        let problems =
+            self.syncs.calendars.tell(&self.store, &mut self.calendars, account, Event::Invited, format::now());
         for problem in problems {
             self.tell(problem);
         }

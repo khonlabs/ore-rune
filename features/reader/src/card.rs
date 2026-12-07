@@ -10,7 +10,7 @@ use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Span, Transition, col, el, icon, row, text};
 use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
-use crate::{Fold, ReaderHost, Reading, answer, body, conversation, files};
+use crate::{Fold, ReaderHost, Reading, answer, body, conversation, files, invitation};
 
 /// Seconds a body takes to come before a loader says it is coming: one from the disk never does,
 /// one from its server mostly does.
@@ -166,10 +166,14 @@ fn address_row(label: &str, people: &[Address], k: &Kit) -> El {
     )
 }
 
-/// What `message` says and the files it came with, under its header.
+/// What `message` says and the files it came with, under its header, the invitation it carries
+/// above them.
 fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
     let id = message.id;
     let mut content = col().w_full().px(space::SM).pt(space::SM).pb(space::SM).gap(space::MD);
+    if let Some(invited) = host.invitation(id) {
+        content = content.child(invitation::card::<H>(id, invited, scheme));
+    }
     match host.reading(id) {
         Reading::Read(document) => {
             if document.has_remote_images() && !crate::loads_remote_images(host, id) {

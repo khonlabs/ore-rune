@@ -211,6 +211,23 @@ fn asking_during_a_pass_that_listed_already_makes_another_after_it() {
 }
 
 #[test]
+fn an_invitation_not_on_the_calendars_yet_reads_them_now_unless_the_account_waits() {
+    let mut state = synced(at(1));
+    assert_eq!(step(&mut state, Event::Invited, at(2)), Effect::List { hurry: true }, "however lately it read them");
+
+    let mut state = reading_work();
+    assert_eq!(step(&mut state, Event::Invited, at(2)), Effect::None);
+    step(&mut state, DONE, at(3));
+    assert_eq!(step(&mut state, DONE, at(4)), Effect::List { hurry: true }, "after the pass that listed already");
+
+    let mut paused = State::Paused { until: at(32), error: offline(), failures: 1 };
+    assert_eq!(step(&mut paused, Event::Invited, at(10)), Effect::None, "waits out its pause");
+    let mut signed_out = State::SignedOut;
+    assert_eq!(step(&mut signed_out, Event::Invited, at(10)), Effect::None);
+    assert_eq!(signed_out, State::SignedOut);
+}
+
+#[test]
 fn a_failure_that_stops_everything_pauses_longer_each_time_in_a_row() {
     let mut state = reading_work();
     assert_eq!(step(&mut state, Event::Failed(offline()), at(2)), Effect::Changed);

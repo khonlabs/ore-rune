@@ -26,6 +26,7 @@ mod body;
 mod card;
 mod conversation;
 mod files;
+mod invitation;
 mod links;
 mod menu;
 mod offers;
@@ -35,6 +36,10 @@ mod triage;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
+use jiff::tz::TimeZone;
+use ore_calendar::Invitation;
+use ore_calendar::event::{EventId, Response};
+use ore_calendar::invitation::Standing;
 use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
 use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
 use ore_ui::keys::{Press, ShortcutGroup};
@@ -92,6 +97,21 @@ pub trait ReaderHost: 'static {
     /// The logo of the company `email` writes from, where one is to be had and the person shows
     /// them: a message from it shows it in place of the sender's initials.
     fn logo(&self, email: &str) -> Option<&Image>;
+    /// The invitation `message` carries, read, and where it stands on the person's calendars:
+    /// none while it is being read, or when the message carries none Ore can read.
+    fn invitation(&self, message: MessageId) -> Option<Invited<'_>>;
+    /// Answers an invitation with `response` on the person's calendar, on event `target`.
+    fn answer_invitation(&mut self, target: EventId, response: Response);
+}
+
+/// An invitation a message carries, as the card above what the message says shows it.
+#[derive(Clone, Copy, Debug)]
+pub struct Invited<'a> {
+    pub invitation: &'a Invitation,
+    /// Where it stands on the person's calendars.
+    pub standing: &'a Standing,
+    /// The person's zone, its times shown in.
+    pub zone: &'a TimeZone,
 }
 
 /// How far a message's body has come.

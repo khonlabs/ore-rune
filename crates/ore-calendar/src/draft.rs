@@ -344,4 +344,4 @@ fn add_organizer(attendees: &mut Vec<Attendee>, calendar: &Calendar) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

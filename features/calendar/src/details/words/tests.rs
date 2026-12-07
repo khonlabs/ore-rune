@@ -1,4 +1,3 @@
-use jiff::civil::date;
 use ore_calendar::event::EntryKind;
 use ore_calendar::time::zone_named;
 
@@ -7,19 +6,6 @@ use crate::tests::at;
 
 fn bangkok() -> TimeZone {
     zone_named("Asia/Bangkok").unwrap()
-}
-
-#[test]
-fn an_event_says_its_day_in_full_with_its_times_and_its_year_only_in_another() {
-    let today = date(2026, 12, 6);
-    let standup = EventTime::timed(at("2026-12-08T02:00:00Z"), at("2026-12-08T02:15:00Z"), None);
-    assert_eq!(when(&standup, &bangkok(), today), "Tuesday 8 December · 09:00 – 09:15");
-
-    let holiday = EventTime::AllDay { start: date(2027, 1, 8), end: date(2027, 1, 9) };
-    assert_eq!(when(&holiday, &bangkok(), today), "Friday 8 January 2027");
-
-    let trip = EventTime::AllDay { start: date(2026, 12, 9), end: date(2026, 12, 12) };
-    assert_eq!(when(&trip, &bangkok(), today), "9 – 11 Dec", "days run as the views write them");
 }
 
 #[test]

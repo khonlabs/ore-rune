@@ -2,12 +2,14 @@
 
 use std::collections::HashSet;
 
+use jiff::tz::TimeZone;
+use ore_calendar::{Invitation, Method};
 use ore_core::{Account, AccountId, Address, Header, MailboxRole, Progress, Provider, SyncScope, SyncState};
 use ore_mime::message::ParsedMessage;
 use ore_sync::Session;
 use ore_sync::demo::DemoServer;
 
-use super::{FIRST_READ, SAMPLES, account, server};
+use super::{FIRST_READ, SAMPLES, SPRINT_REVIEW, SPRINT_REVIEW_AT, account, server};
 
 /// A server for `owner`, and all it holds: its newest mail as a first sync reads it, then the rest
 /// as it is read back to the first.
@@ -102,4 +104,13 @@ fn the_mail_is_to_and_from_the_accounts_owner() {
     assert_eq!(mine.from, me);
     let [coffee] = titled(&headers, "Coffee next week?")[..] else { panic!("one asked") };
     assert_eq!(coffee.to, [me]);
+}
+
+#[test]
+fn the_invitation_to_the_sprint_review_is_to_the_event_on_the_accounts_calendar() {
+    let review = SAMPLES.iter().find(|sample| sample.key == "review").expect("the sample");
+    let [file] = review.files else { panic!("one calendar file") };
+    let invitation = Invitation::read(file.data, &TimeZone::UTC).expect("it reads");
+    assert_eq!((invitation.method, invitation.uid.as_str()), (Method::Request, SPRINT_REVIEW));
+    assert_eq!(invitation.time.window(&TimeZone::UTC).start, SPRINT_REVIEW_AT, "the time its copy is at");
 }

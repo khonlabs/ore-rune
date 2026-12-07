@@ -148,6 +148,11 @@ impl Bodies {
         }
     }
 
+    /// Whether `message`'s body is kept: shown, or shown lately.
+    pub(crate) fn keeps(&self, message: MessageId) -> bool {
+        self.kept.contains_key(&message)
+    }
+
     /// Whether everything asked for has come: every body read, every picture fetched and decoded.
     pub(crate) fn is_settled(&self) -> bool {
         self.kept.values().all(|kept| {

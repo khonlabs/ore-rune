@@ -5,8 +5,8 @@
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ore_calendar::alert::{self, Lead};
+use ore_calendar::words;
 use ore_calendar::{CalendarId, EventId, InstanceStart, Occurrence};
-use ore_feature_calendar::when;
 use rune_notify::Notification;
 
 /// What the person can do from an alert besides opening its event, which brings Ore forward.
@@ -68,7 +68,7 @@ pub(crate) fn alert_of(name: &str) -> Option<EventId> {
 pub(crate) fn notification(occurrence: &Occurrence, now: Timestamp, zone: &TimeZone) -> Notification {
     let event = &occurrence.event;
     let title = if event.title.trim().is_empty() { "(No title)" } else { event.title.trim() };
-    let when = format!("{} · {}", when::range(&occurrence.time, zone), lead(alert::lead(occurrence, now, zone)));
+    let when = format!("{} · {}", words::range(&occurrence.time, zone), lead(alert::lead(occurrence, now, zone)));
     let location = event.location.trim();
     let body = if location.is_empty() { when } else { format!("{when}\n{location}") };
     let calls = event.conference.as_ref().and_then(|conference| conference.video_link()).is_some();

@@ -13,6 +13,10 @@ use crate::ical::{self, BadCalendar, Component, Moment, Property, defined_zone};
 use crate::recurrence::Recurrence;
 use crate::time::{EventTime, InstanceStart, add_days, instant, zone_named};
 
+mod standing;
+
+pub use standing::{OnCalendar, Standing};
+
 /// The event an invitation is about, and what it asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invitation {

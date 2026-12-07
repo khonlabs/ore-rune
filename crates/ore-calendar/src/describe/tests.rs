@@ -1,10 +1,11 @@
 use jiff::civil::{Date, Weekday, date};
 use jiff::tz::TimeZone;
 
-use super::{CUSTOM, describe, list, ordinal, repeats, weekday_list};
+use super::{CUSTOM, describe, invitation_repeats, list, ordinal, repeats, weekday_list};
 use crate::Rule;
 use crate::calendar::CalendarId;
 use crate::event::{Event, Series};
+use crate::invitation::{Invitation, Method};
 use crate::recurrence::Recurrence;
 use crate::time::{EventTime, InstanceStart};
 
@@ -82,4 +83,31 @@ fn an_event_says_how_it_repeats_or_that_it_is_part_of_a_series() {
     assert_eq!(repeats(&event, &zone).as_deref(), Some("Repeats"), "dates alone");
     event.series = Series::Instance { series: "standup".to_owned(), start: InstanceStart::At(start) };
     assert_eq!(repeats(&event, &zone).as_deref(), Some("Part of a series"));
+}
+
+#[test]
+fn an_invitation_says_how_its_event_repeats_counting_in_the_zone_it_was_written_in() {
+    // 23:30 in New York on Sunday 6 December 2026: already Monday in Bangkok.
+    let start: jiff::Timestamp = "2026-12-07T04:30:00Z".parse().unwrap();
+    let time = EventTime::timed(start, start + jiff::SignedDuration::from_hours(1), Some("America/New_York"));
+    let mut invitation = Invitation {
+        method: Method::Request,
+        uid: "call".to_owned(),
+        instance: None,
+        sequence: 0,
+        title: "Late call".to_owned(),
+        location: String::new(),
+        details: String::new(),
+        time,
+        organizer: None,
+        attendees: Vec::new(),
+        recurrence: None,
+        cancelled: false,
+    };
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    assert_eq!(invitation_repeats(&invitation, &bangkok), None, "it happens once");
+    invitation.recurrence = Some(Recurrence { lines: vec!["RRULE:FREQ=WEEKLY".to_owned()] });
+    assert_eq!(invitation_repeats(&invitation, &bangkok).as_deref(), Some("Weekly on Sunday"), "New York's day");
+    invitation.instance = Some(InstanceStart::At(start));
+    assert_eq!(invitation_repeats(&invitation, &bangkok).as_deref(), Some("Part of a series"));
 }

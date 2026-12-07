@@ -27,6 +27,7 @@ pub mod search;
 pub mod store;
 pub mod sync;
 pub mod time;
+pub mod words;
 pub mod zones;
 
 pub use calendar::{AccessRole, Calendar, CalendarId, Palette, Settings, Swatch};

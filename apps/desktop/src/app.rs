@@ -10,6 +10,7 @@ pub(crate) mod fake_web;
 mod files;
 mod history;
 mod icon;
+mod invitations;
 mod keys;
 mod mail;
 mod mail_app;
@@ -61,6 +62,7 @@ pub(crate) use files::Folders;
 use history::Change;
 pub(crate) use history::{ChangeId, History};
 use icon::Icon;
+use invitations::{Invitations, Wanted};
 use keys::Keys;
 use mail::MailEffect;
 pub(crate) use mail::{Mail, MailEvent, Unopened};
@@ -125,6 +127,8 @@ pub struct App {
     pub(crate) reader: Reader,
     /// The bodies the reader shows, read and with their pictures.
     pub(crate) bodies: Bodies,
+    /// The invitations the messages the reader shows carry, read and matched to the calendars.
+    pub(crate) invitations: Invitations,
     /// The logos of the companies people write from, for their faces.
     avatars: Avatars,
     /// The files the person opens and saves, on their way.
@@ -245,6 +249,7 @@ impl App {
             calendar: Calendar::new(kept.calendar_view, kept.calendar_choices),
             disk,
             bodies: Bodies::new(web, wake.clone()),
+            invitations: Invitations::new(format::zone(), wake.clone()),
             avatars: Avatars::new(logos, wake.clone()),
             files: Files::new(folders, wake.clone()),
             dock: Dock::default(),
@@ -333,7 +338,8 @@ impl App {
         let faces = self.refresh_faces();
         let ticked = self.poll_calendar(now, tx);
         self.poll_alerts(now, tx);
-        self.refresh_bodies()
+        let read = self.refresh_bodies();
+        read | self.refresh_invitations()
             | faces
             | changed
             | kept
@@ -451,6 +457,7 @@ impl App {
     pub(crate) fn is_settled(&self) -> bool {
         !matches!(self.mail, Mail::Opening(_))
             && self.bodies.is_settled()
+            && self.invitations.is_settled()
             && self.avatars.is_settled()
             && message_list::is_settled(self)
             && self.files.transfers().is_idle()
@@ -497,6 +504,11 @@ impl App {
                     self.tell(format!("Couldn’t read the message: {why}."));
                     self.bodies.arrived(message, None);
                     true
+                }
+                Done::Invitation(message, Ok(bytes)) => self.invitations.arrived(message, bytes, &self.calendars),
+                Done::Invitation(message, Err(why)) => {
+                    self.tell(format!("Couldn’t read the invitation the message carries: {why}."));
+                    self.invitations.arrived(message, None, &self.calendars)
                 }
                 Done::Found(search, Ok(hits)) => message_list::found(self, search, hits),
                 // The search shows what it finds without the bodies.
@@ -553,6 +565,29 @@ impl App {
         let from_web: HashSet<MessageId> =
             shown.iter().copied().filter(|&message| reader::loads_remote_images(self, message)).collect();
         self.bodies.refresh(&mut self.disk, &shown, |message| from_web.contains(&message))
+    }
+
+    /// Reads the invitations of the messages the reader shows, once their bodies are read, and
+    /// keeps where each stands on the calendars; has the calendars that don't show one yet read
+    /// again.
+    fn refresh_invitations(&mut self) -> bool {
+        let wanted: Vec<Wanted> = reader::shown(self)
+            .into_iter()
+            .filter(|&message| self.bodies.reading(message).document().is_some())
+            .filter_map(|message| self.store.message(message))
+            .filter_map(|message| {
+                let file = message.attachments.invitation()?;
+                Some(Wanted { message: message.id, account: message.account, part: file.part.clone() })
+            })
+            .collect();
+        let zone = self.calendar.half.zone();
+        let bodies = &self.bodies;
+        let changed =
+            self.invitations.refresh(&mut self.disk, &wanted, &self.calendars, zone, |message| bodies.keeps(message));
+        for account in self.invitations.take_awaited() {
+            self.await_invitation(account);
+        }
+        changed
     }
 
     /// Opens `href`: a mail address in a composer of Ore's own, anything else with the system, a

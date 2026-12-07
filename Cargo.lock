@@ -2920,6 +2920,8 @@ dependencies = [
 name = "ore-feature-reader"
 version = "0.1.0"
 dependencies = [
+ "jiff",
+ "ore-calendar",
  "ore-core",
  "ore-ui",
  "rune",

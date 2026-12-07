@@ -6,11 +6,15 @@ use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
 
 use crate::event::{Event, Series};
+use crate::invitation::Invitation;
+use crate::recurrence::Recurrence;
 use crate::rule::{Ends, Frequency, NthWeekday, Rule, Until};
 use crate::time::EventTime;
 
 /// What a rule that no sentence below says is called.
 pub const CUSTOM: &str = "Custom";
+/// What an instance of a series changed on its own says in place of its series' rule.
+const PART_OF_A_SERIES: &str = "Part of a series";
 
 pub(crate) const WORKWEEK: [Weekday; 5] =
     [Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday, Weekday::Thursday, Weekday::Friday];
@@ -38,18 +42,34 @@ pub fn describe(rule: &Rule, start: Date, zone: &TimeZone) -> String {
 /// `zone` (its own, else its calendar's), "Repeats" for one whose rules no sentence says, and "Part
 /// of a series" for an instance changed on its own; None for a single event.
 pub fn repeats(event: &Event, zone: &TimeZone) -> Option<String> {
-    let recurrence = match &event.series {
-        Series::Single => return None,
-        Series::Instance { .. } => return Some("Part of a series".to_owned()),
-        Series::Recurring(recurrence) => recurrence,
-    };
-    let parsed = recurrence.parsed(event.time.is_all_day(), zone);
-    let Some(rule) = parsed.rules.first() else { return Some("Repeats".to_owned()) };
-    let start = match event.time {
+    match &event.series {
+        Series::Single => None,
+        Series::Instance { .. } => Some(PART_OF_A_SERIES.to_owned()),
+        Series::Recurring(recurrence) => Some(series(recurrence, &event.time, zone)),
+    }
+}
+
+/// How an invitation's event repeats, in words, as [`repeats`] says it of an event on a calendar:
+/// its own zone counts, else `zone`, the person's.
+pub fn invitation_repeats(invitation: &Invitation, zone: &TimeZone) -> Option<String> {
+    let zone = invitation.time.zone().unwrap_or_else(|| zone.clone());
+    match (&invitation.recurrence, invitation.instance) {
+        (_, Some(_)) => Some(PART_OF_A_SERIES.to_owned()),
+        (Some(recurrence), None) => Some(series(recurrence, &invitation.time, &zone)),
+        (None, None) => None,
+    }
+}
+
+/// How a series first at `time` repeats by `recurrence`, counting in `zone`: its first rule's
+/// sentence, or "Repeats" where it repeats on dates alone.
+fn series(recurrence: &Recurrence, time: &EventTime, zone: &TimeZone) -> String {
+    let parsed = recurrence.parsed(time.is_all_day(), zone);
+    let Some(rule) = parsed.rules.first() else { return "Repeats".to_owned() };
+    let start = match *time {
         EventTime::AllDay { start, .. } => start,
         EventTime::Timed { start, .. } => zone.to_datetime(start).date(),
     };
-    Some(describe(rule, start, zone))
+    describe(rule, start, zone)
 }
 
 /// The sentence for how a rule repeats; None for one that takes more than one.

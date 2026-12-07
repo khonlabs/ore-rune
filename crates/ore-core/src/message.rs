@@ -78,11 +78,22 @@ pub struct Attachment {
     pub inline: bool,
 }
 
+/// The largest invitation read, in bytes: a calendar file bigger than this is no invitation.
+pub const LARGEST_INVITATION: u64 = 1 << 20;
+
 impl Attachment {
     /// The name Ore writes the file under on `platform`, and judges what opening it does by
     /// ([`filename::on_disk`](crate::filename::on_disk)).
     pub fn file_name(&self, platform: Platform) -> String {
         crate::filename::on_disk(&self.name, platform)
+    }
+
+    /// Whether it is a calendar file the reader reads as an invitation: `text/calendar`,
+    /// `application/ics` or named `.ics`, under [`LARGEST_INVITATION`].
+    pub fn is_invitation(&self) -> bool {
+        let calendar = matches!(self.mime_type.as_str(), "text/calendar" | "application/ics")
+            || self.name.to_lowercase().ends_with(".ics");
+        calendar && self.size < LARGEST_INVITATION
     }
 }
 
@@ -112,6 +123,14 @@ impl Attachments {
             Self::Listed(listed) => listed.iter().any(|attachment| !attachment.inline),
             Self::Unlisted { files } => *files,
         }
+    }
+
+    /// The invitation it carries, for the reader to show: the first `text/calendar` part, which
+    /// says what the invitation asks, else the first other calendar file. Calendars often send one
+    /// invitation twice, as a version of the text and as an `invite.ics` beside it.
+    pub fn invitation(&self) -> Option<&Attachment> {
+        let invitations = || self.listed().iter().filter(|attachment| attachment.is_invitation());
+        invitations().find(|attachment| attachment.mime_type == "text/calendar").or_else(|| invitations().next())
     }
 
     /// Whether `self`, what is known here, agrees with `new`, what its server says now: the same,

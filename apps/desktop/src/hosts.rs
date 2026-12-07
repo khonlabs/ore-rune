@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use ore_calendar::busy::BusyQuery;
+use ore_calendar::event::{EventId, Response};
 use ore_calendar::sync::Searched;
 use ore_calendar::{CalendarId, CalendarIntent, CalendarStore};
 use ore_core::adding::{Offer, Service};
@@ -20,7 +21,7 @@ use ore_feature_calendar::{self as calendar, CalendarChoice, CalendarChoices, Ca
 use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail};
 use ore_feature_outbox::{Outbox, OutboxHost};
-use ore_feature_reader::{self as reader, Picture, Reader, ReaderHost, Reading};
+use ore_feature_reader::{self as reader, Invited, Picture, Reader, ReaderHost, Reading};
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Settings, SettingsHost};
 use ore_feature_sidebar::{Arrangement, SidebarHost};
 use ore_ui::keys::ShortcutGroup;
@@ -391,6 +392,14 @@ impl ReaderHost for App {
 
     fn logo(&self, email: &str) -> Option<&Image> {
         App::logo(self, email)
+    }
+
+    fn invitation(&self, message: MessageId) -> Option<Invited<'_>> {
+        self.invitations.invited(message)
+    }
+
+    fn answer_invitation(&mut self, target: EventId, response: Response) {
+        self.change_calendars(CalendarIntent::Respond { target, response, comment: None });
     }
 }
 

@@ -8,6 +8,7 @@ use ore_calendar::event::{Attendee, ReminderMethod, Response};
 use ore_calendar::notes;
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::zone_named;
+use ore_calendar::words::ANSWERS;
 use ore_core::document::{Destination, Href, Text};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::widgets::avatar;
@@ -20,9 +21,6 @@ use crate::CalendarHost;
 use crate::actions::{self, Actions, address};
 use crate::look::{Answer, Look, calendar_tint};
 
-/// The answers to an invitation, as the details offer them.
-const ANSWERS: [(&str, Response); 3] =
-    [("Yes", Response::Accepted), ("Maybe", Response::Tentative), ("No", Response::Declined)];
 /// The guests listed by name; the rest are counted.
 const GUESTS_SHOWN: usize = 8;
 /// How long before an event starts its call's button stands out.
@@ -199,7 +197,7 @@ impl<H: CalendarHost> Details<'_, H> {
             title = title.strike(0, look.title.len(), None);
         }
         let today = self.host.calendar_half().browsing().today();
-        let when = words::when(&self.occurrence.time, self.zone, today);
+        let when = ore_calendar::words::when(&self.occurrence.time, self.zone, today);
         let mut lines = col()
             .grow(1.0)
             .min_w(0.0)

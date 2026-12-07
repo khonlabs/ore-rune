@@ -349,6 +349,13 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_demo_account(s, None, Here::All);
         scene_demo_reading(s, MailboxRole::Inbox, "Welcome to your demo account");
     }),
+    // The sprint review the demo account's mail invites it to: its card above the message, the copy
+    // on the account's calendar not answered yet.
+    ("reading-invitation", |s: &mut App| {
+        scene_demo_account(s, None, Here::Newest);
+        scene_read_calendars(s);
+        scene_demo_reading(s, MailboxRole::Inbox, "Invitation: Sprint review, Thu 14:00");
+    }),
     // Its server out of reach: the mark beside its name, and a message that couldn't download.
     ("offline", |s: &mut App| {
         scene_demo_account(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())), Here::All);
@@ -663,6 +670,13 @@ fn scene_follow_calendars(s: &mut App) {
 /// calendar service.
 fn scene_calendar(s: &mut App, view: CalendarView) {
     s.add_demo_account();
+    scene_read_calendars(s);
+    s.show_half(Half::Calendar);
+    s.calendar.half.browsing_mut().show(view);
+}
+
+/// The demo account's calendars, read from its calendar service.
+fn scene_read_calendars(s: &mut App) {
     let now = format::now();
     let service = demo::calendar(&demo::account());
     let mut session = service.session();
@@ -671,6 +685,4 @@ fn scene_calendar(s: &mut App, view: CalendarView) {
     while let Some(next) = job {
         job = syncing.finished(&mut s.calendars, calendar_sync::run(&mut session, next), now).job;
     }
-    s.show_half(Half::Calendar);
-    s.calendar.half.browsing_mut().show(view);
 }

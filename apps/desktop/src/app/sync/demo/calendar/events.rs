@@ -21,6 +21,7 @@ use ore_calendar::{
 use ore_core::Account;
 
 use super::{HOLIDAYS, LUNCH_CLUB, MIKA_CALENDAR, PLOY_CALENDAR, TEAM};
+use crate::app::sync::demo::{SPRINT_REVIEW, SPRINT_REVIEW_AT};
 
 /// The people the demo account works with, as its mail knows them.
 const PLOY: Someone = Someone { email: PLOY_CALENDAR, name: "Ploy Srisuk" };
@@ -131,8 +132,8 @@ impl Week {
     }
 
     /// The account's own events: a review it called, invitations it answered each way and one it
-    /// hasn't, a weekly 1:1, a meeting at the same time as the review, focus time, an absence,
-    /// where it works each day, and a birthday.
+    /// hasn't, the sprint review its mail invites it to, a weekly 1:1, a meeting at the same time
+    /// as the review, focus time, an absence, where it works each day, and a birthday.
     fn own(&self) -> Vec<Event> {
         let review = Event {
             uid: Some("review@ore.example".to_owned()),
@@ -164,6 +165,18 @@ impl Week {
         };
         let coffee = invited("coffee", self.timed(3, (16, 0), 30), "Coffee with Ploy", Response::Tentative);
         let demo = invited("vendor-demo", self.timed(2, (13, 0), 60), "Vendor demo", Response::Declined);
+        // When its invitation in the mail says, whichever week it is.
+        let review_ends = SPRINT_REVIEW_AT.saturating_add(1.hour()).unwrap_or(SPRINT_REVIEW_AT);
+        let sprint_review = Event {
+            uid: Some(SPRINT_REVIEW.to_owned()),
+            location: "Room 4B".to_owned(),
+            ..invited(
+                "sprint-review",
+                EventTime::timed(SPRINT_REVIEW_AT, review_ends, Some("Asia/Bangkok")),
+                "Sprint review",
+                Response::NeedsAction,
+            )
+        };
         let one_on_one = Event {
             uid: Some("one-on-one@ore.example".to_owned()),
             series: repeating("RRULE:FREQ=WEEKLY;BYDAY=TU"),
@@ -199,7 +212,8 @@ impl Week {
             organizer: Some(self.me.clone()),
             ..Event::new(CalendarId::default(), "away", self.days(8, 2))
         };
-        let mut own = vec![review, planning, coffee, demo, one_on_one, hiring, focus, away, self.birthday()];
+        let mut own =
+            vec![review, planning, coffee, demo, sprint_review, one_on_one, hiring, focus, away, self.birthday()];
         own.extend(self.working_locations());
         own
     }
