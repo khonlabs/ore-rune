@@ -148,18 +148,23 @@ pub(super) fn worth_fetching(store: &MailStore, arrived: &[MessageId]) -> Vec<Me
     let in_inbox = |message: &Message| {
         message.mailboxes.iter().any(|&id| store.mailbox(id).is_some_and(|mailbox| mailbox.role == MailboxRole::Inbox))
     };
-    let small_files = |message: &Message| match &message.attachments {
-        Attachments::Listed(listed) => listed.iter().map(|file| file.size).sum::<u64>() <= AHEAD_FILES,
-        Attachments::Unlisted { files } => !files,
-    };
     let mut worth: Vec<(bool, &Message)> = arrived
         .iter()
         .filter_map(|&id| store.message(id))
-        .filter(|message| !store.is_discarded(message) && small_files(message))
+        .filter(|message| !store.is_discarded(message) && fetches_ahead(message))
         .map(|message| (in_inbox(message), message))
         .collect();
     worth.sort_by(|(a_in, a), (b_in, b)| b_in.cmp(a_in).then(b.received.cmp(&a.received)));
     worth.into_iter().take(AHEAD).map(|(_, message)| message.id).collect()
+}
+
+/// Whether `message` may be fetched ahead of being shown: its files, of a size its server said, come
+/// to [`AHEAD_FILES`] at most. A larger one downloads when shown.
+pub(super) fn fetches_ahead(message: &Message) -> bool {
+    match &message.attachments {
+        Attachments::Listed(listed) => listed.iter().map(|file| file.size).sum::<u64>() <= AHEAD_FILES,
+        Attachments::Unlisted { files } => !files,
+    }
 }
 
 /// Downloads a message whole through `session`, and reads it.

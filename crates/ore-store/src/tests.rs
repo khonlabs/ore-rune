@@ -178,6 +178,20 @@ fn a_body_reads_back_with_its_pictures() {
     assert_eq!(db.body(MessageId(m.0 + 1)).unwrap(), None, "none was saved");
 }
 
+#[test]
+fn it_says_which_messages_have_no_body_saved_in_the_order_asked() {
+    let mut store = store();
+    let read = add(&mut store, &[INBOX], "Read");
+    let unread = add(&mut store, &[INBOX], "Not yet");
+    store.set_body(read, Body::text("Here.")).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+
+    let unknown = MessageId(unread.0 + 1);
+    assert_eq!(db.without_bodies(&[unknown, read, unread]).unwrap(), [unknown, unread]);
+    assert_eq!(db.without_bodies(&[]).unwrap(), []);
+}
+
 /// The bytes of `message`'s file `part`, as the database writes them out.
 fn written(db: &Database, message: MessageId, part: &str) -> Option<Vec<u8>> {
     let mut out = Vec::new();

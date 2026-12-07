@@ -311,6 +311,17 @@ pub(crate) fn file(
     Ok(true)
 }
 
+pub(crate) fn without_bodies(connection: &Connection, messages: &[MessageId]) -> Result<Vec<MessageId>, Error> {
+    let mut saved = connection.prepare_cached("SELECT EXISTS (SELECT 1 FROM body WHERE message = ?1)")?;
+    let mut without = Vec::new();
+    for &message in messages {
+        if !saved.query_row([key(message.0)?], |row| row.get::<_, bool>(0))? {
+            without.push(message);
+        }
+    }
+    Ok(without)
+}
+
 pub(crate) fn body(connection: &Connection, message: MessageId) -> Result<Option<Body>, Error> {
     let message = key(message.0)?;
     let body = connection

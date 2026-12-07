@@ -34,6 +34,7 @@ ore-rune/
 │           │               `Syncing` บน UI thread, timer เดียว (`SYNC_DUE`), Get Mail, ตื่นจาก sleep → `Reconnect`;
 │           │               sync/calendars: ปฏิทินของ account Google และ demo กับ service ของมัน (worker แยกจากเมล);
 │           │               sync/downloads: ดาวน์โหลดเมลทั้งฉบับ (body ที่ reader แสดง, เมลที่ composer ตอบ + เมลใหม่ล่วงหน้า);
+│           │               sync/nearby: ดึงแถวข้าง ๆ ฉบับที่เปิดล่วงหน้า (เดินไปฉบับถัดไปเปิดทันที);
 │           │               sync/watching: watch ต่อ account (server บอกเองว่าอะไรเปลี่ยน → อ่าน scope นั้นทันที);
 │           │               sync/older: เมลเก่ากว่าที่นี่จาก server ที่มี ตามที่ list ขอ (Load Older);
 │           │               sync/searching: ค้นบน server ของทุก account (worker ค้นต่อ account, ทีละ part ที่ได้);
@@ -710,6 +711,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - ดึงล่วงหน้า: pass ที่จบดี (`Resting`) ส่งเมลใหม่ของ pass (`Turn::inserted`) ผ่าน `worth_fetching`: ไม่เกิน 15 ฉบับ,
     ใน Inbox ก่อน ใหม่สุดก่อน แล้วที่เหลือ, ไม่เอาที่ทิ้งแล้ว (Trash/Junk) หรือไฟล์รวมเกิน 2 MB; pass ที่จบสั้นไม่ดึง
     (เมลที่มาถึงยังถูกบอกเมื่อ pass จบแบบไหนก็ได้: ดู เมลใหม่)
+  - ข้าง ๆ ฉบับที่เปิด (`sync/nearby`): ทุกครั้งที่ฉบับที่ reader เปิดเปลี่ยน (`Nearby::moved`) ถาม disk (`Job::WithoutBodies`)
+    ว่าแถวข้าง ๆ ข้างละไม่เกิน 2 แถว (ใกล้ก่อน ถัดลงก่อนถัดขึ้น: +1, −1, +2, −2 ตามแถวที่ list แสดงอยู่ รวมผลค้น) ฉบับไหนยังไม่มี
+    body แล้วดึงล่วงหน้า (`Wanted::Ahead`) เฉพาะที่ไฟล์ไม่ใหญ่ (`fetches_ahead`: เกณฑ์เดียวกับเมลใหม่) — เดินไปฉบับถัดไปจึงเปิดทันที
+    และเปิดได้แม้ offline; ใน Trash/Junk ก็ดึง (คนกำลังอ่านอยู่ตรงนั้น); disk ตอบไม่ได้ก็เงียบ เพราะ reader ยังดาวน์โหลดเองเมื่อแสดง
   - worker ที่หยุดเอง → เมลที่ reader รออยู่ขึ้น Failed ("Ore stopped downloading …"), ขอครั้งหน้าเริ่ม worker ใหม่
 - **watch (`app/sync/watching`)** — `Servers::watch(account)` ให้ watch ที่ยังไม่ต่อจนเริ่ม (demo → `DemoWatch`, iCloud/IMAP →
   `ImapWatch` ด้วย `Credentials` เดียวกัน, Gmail → `GmailWatch` ของ `GmailAccount` เดียวกัน, ที่ Ore ยัง watch ไม่ได้ →

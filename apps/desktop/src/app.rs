@@ -77,6 +77,7 @@ use prefs::{Preference, Preferences};
 pub(crate) use scenes::SCENES;
 use signing_in::SignIns;
 use sync::Syncs;
+use sync::nearby::Nearby;
 use wake::Wake;
 
 use crate::shell::{self, MenuBar};
@@ -129,6 +130,8 @@ pub struct App {
     pub(crate) bodies: Bodies,
     /// The invitations the messages the reader shows carry, read and matched to the calendars.
     pub(crate) invitations: Invitations,
+    /// The message the rows beside it were last fetched around.
+    pub(crate) nearby: Nearby,
     /// The logos of the companies people write from, for their faces.
     avatars: Avatars,
     /// The files the person opens and saves, on their way.
@@ -250,6 +253,7 @@ impl App {
             disk,
             bodies: Bodies::new(web, wake.clone()),
             invitations: Invitations::new(format::zone(), wake.clone()),
+            nearby: Nearby::default(),
             avatars: Avatars::new(logos, wake.clone()),
             files: Files::new(folders, wake.clone()),
             dock: Dock::default(),
@@ -339,6 +343,7 @@ impl App {
         let ticked = self.poll_calendar(now, tx);
         self.poll_alerts(now, tx);
         let read = self.refresh_bodies();
+        self.look_nearby();
         read | self.refresh_invitations()
             | faces
             | changed
@@ -505,6 +510,12 @@ impl App {
                     self.bodies.arrived(message, None);
                     true
                 }
+                Done::WithoutBodies(Ok(messages)) => {
+                    self.fetch_nearby(messages);
+                    false
+                }
+                // Fetching ahead only spares a wait: the reader still downloads what it shows.
+                Done::WithoutBodies(Err(_)) => false,
                 Done::Invitation(message, Ok(bytes)) => self.invitations.arrived(message, bytes, &self.calendars),
                 Done::Invitation(message, Err(why)) => {
                     self.tell(format!("Couldn’t read the invitation the message carries: {why}."));

@@ -60,6 +60,7 @@ use watching::Watcher;
 mod calendars;
 pub(crate) mod demo;
 mod downloads;
+pub(crate) mod nearby;
 mod older;
 mod searching;
 mod watching;

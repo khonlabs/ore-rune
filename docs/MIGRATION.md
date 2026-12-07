@@ -231,7 +231,7 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   ของ Ore (Mac/Windows) หรือเหตุผลเมื่อระบบแสดงไม่ได้ — ต่างจากเดิม: ไม่ reconcile กับ notification ที่ค้างจาก launch ก่อน
   (rune-notify ไม่ list สิ่งที่ส่งไปแล้ว)
 
-## M7 — Calendar 🚧
+## M7 — Calendar ✅
 
 - [x] Domain (`crates/ore-calendar`): ปฏิทินและ event (Google Calendar v3 เป็นแม่แบบ: kind, conference, แขก, สิทธิ์แขก,
   reminder), เวลา + zone IANA, RRULE ทุก BY* + RDATE/EXDATE/EXRULE, occurrences + รวมสำเนาข้ามปฏิทิน, layout ของตาราง
@@ -429,3 +429,12 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - อ่านไฟล์บน disk thread และ worker ไม่ใช่บน main; ไฟล์ที่ไม่ใช่ UTF-8 อ่านเป็น Latin-1 เหมือนเดิม
   - ยังไม่ส่งคำตอบทางเมล (iTIP REPLY มีใน domain แล้ว) ให้ account ที่ไม่มีปฏิทินใน Ore: การ์ดของ account นั้นบอก "Not on your
     calendar yet"
+
+## M8 — สิ่งที่ยังขาดเมื่อเทียบกับ release notes ของเดิม 🚧
+
+ไล่ release notes ทุกฉบับของ Ore เดิมเทียบกับโค้ด แล้วทำส่วนที่ยังไม่มี
+
+- [x] ดึงแถวข้าง ๆ ฉบับที่เปิดล่วงหน้า ("the messages next to the one you are reading load ahead of opening them") — ข้างละ 2
+  แถว ใกล้ก่อน (+1, −1, +2, −2) เหมือนเดิม; ต่างจากเดิม:
+  - ถาม disk ครั้งเดียวทุกครั้งที่ฉบับที่เปิดเปลี่ยน แล้วเข้าคิวเดียวกับเมลใหม่ที่ดึงล่วงหน้า (หลังฉบับที่ reader หรือ composer รอ)
+    แทน task แยกต่อฉบับ; เกณฑ์ขนาดไฟล์ใช้กับทุก provider (ทุก provider ของ Ore ดาวน์โหลดทั้งฉบับ ไม่ใช่แค่ Graph)

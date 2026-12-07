@@ -585,6 +585,27 @@ fn a_message_opened_without_its_body_here_downloads_it_from_its_server_once() {
 }
 
 #[test]
+fn the_messages_beside_the_one_opened_download_ahead_so_that_stepping_to_them_needs_no_server() {
+    let server = DemoServer::new(folders());
+    for (remote, minutes) in [("m3", 3), ("m4", 4), ("m5", 5)] {
+        let trashed = Header { mailboxes: vec![name("Trash")], ..header(remote, minutes) };
+        server.put_whole(trashed, saying(&format!("This is {remote}.")));
+    }
+    let (mut rt, woken) = synced(&server);
+    let before = server.calls();
+
+    open(&mut rt, &woken, MailboxRole::Trash, "m4");
+    assert!(shows(&rt, "This is m4."));
+    assert_eq!(server.calls(), before + 3, "the one opened, then the one after it and the one before");
+
+    open(&mut rt, &woken, MailboxRole::Trash, "m3");
+    assert!(shows(&rt, "This is m3."));
+    open(&mut rt, &woken, MailboxRole::Trash, "m5");
+    assert!(shows(&rt, "This is m5."));
+    assert_eq!(server.calls(), before + 3, "each came from the disk");
+}
+
+#[test]
 fn new_mail_is_downloaded_ahead_so_that_it_opens_without_its_server() {
     let server = DemoServer::new(vec![
         RemoteMailbox::new(name("INBOX"), MailboxRole::Inbox, "INBOX"),
@@ -651,5 +672,9 @@ fn the_demo_account_brings_its_sample_mail_and_downloads_older_mail_once_opened(
     let older = titled(&rt.state, "Welcome aboard!");
     open_in(&mut rt, &woken, (demo::ACCOUNT, MailboxRole::Archive), older);
     assert!(shows(&rt, "Your desk is the one by the window"));
-    assert_eq!(server.calls(), after_the_pass + 1, "downloaded once opened");
+    let archived = rows(&rt.state);
+    let at = archived.iter().position(|&row| row == older).unwrap();
+    let beside = archived.len().min(at + 3) - at.saturating_sub(2) - 1;
+    assert!(beside > 0, "the Archive has older mail beside it");
+    assert_eq!(server.calls(), after_the_pass + 1 + beside, "downloaded once opened, the rows beside it ahead");
 }

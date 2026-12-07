@@ -77,6 +77,8 @@ pub(crate) enum Done {
     SaveFailed(String),
     /// A message's body: `None` where none was saved.
     Body(MessageId, Result<Option<Body>, String>),
+    /// Of the messages asked about, those with no body here, in the order asked.
+    WithoutBodies(Result<Vec<MessageId>, String>),
     /// The bodies holding what a search looks for.
     Found(BodySearch, Result<BodyHits, String>),
     /// The excerpts a request asked for, one for each of its messages: `None` where the body
@@ -129,6 +131,8 @@ enum Job {
     },
     Save(Changes, CalendarChanges),
     Body(MessageId),
+    /// Say which of these messages have no body here.
+    WithoutBodies(Vec<MessageId>),
     /// Read `message`'s calendar file `part`, for its invitation.
     Invitation {
         message: MessageId,
@@ -222,6 +226,11 @@ impl Disk {
     /// Reads `message`'s body; it comes as [`Done::Body`].
     pub(crate) fn body(&mut self, message: MessageId) {
         self.send(Job::Body(message));
+    }
+
+    /// Finds which of `messages` have no body here; they come as [`Done::WithoutBodies`].
+    pub(crate) fn without_bodies(&mut self, messages: Vec<MessageId>) {
+        self.send(Job::WithoutBodies(messages));
     }
 
     /// Reads `message`'s calendar file `part`, from what was saved before it; it comes as
@@ -341,6 +350,10 @@ impl Keeper {
                 let body = self.body(message);
                 self.answer(Done::Body(message, body));
             }
+            Job::WithoutBodies(messages) => {
+                let without = self.without_bodies(messages);
+                self.answer(Done::WithoutBodies(without));
+            }
             Job::Invitation { message, part } => {
                 let bytes = self.file(message, &part).map_err(|err| err.to_string());
                 self.answer(Done::Invitation(message, bytes));
@@ -445,6 +458,14 @@ impl Keeper {
         }
         let Some(database) = &self.database else { return Ok(None) };
         database.body(message).map_err(|err| err.to_string())
+    }
+
+    /// Of `messages`, those with a body neither in a save still to be written nor in the file.
+    fn without_bodies(&self, messages: Vec<MessageId>) -> Result<Vec<MessageId>, String> {
+        let unsaved: Vec<MessageId> =
+            messages.into_iter().filter(|&message| self.unsaved.body(message).is_none()).collect();
+        let Some(database) = &self.database else { return Ok(unsaved) };
+        database.without_bodies(&unsaved).map_err(|err| err.to_string())
     }
 
     /// Writes `file` out to `to`: from a save still to be written, else from the file. False

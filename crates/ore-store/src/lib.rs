@@ -100,6 +100,11 @@ impl Database {
         load::body(&self.connection, message)
     }
 
+    /// Of `messages`, those with no body saved, in the order given.
+    pub fn without_bodies(&self, messages: &[MessageId]) -> Result<Vec<MessageId>, Error> {
+        load::without_bodies(&self.connection, messages)
+    }
+
     /// Copies the bytes of `message`'s file `part` to `to`, a little at a time, so a large file
     /// is never held whole; `false` when none were saved.
     pub fn write_file(&self, message: MessageId, part: &str, to: &mut impl Write) -> Result<bool, Error> {
