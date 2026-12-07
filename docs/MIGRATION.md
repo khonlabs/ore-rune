@@ -551,6 +551,11 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
 - [x] ช่องค้นของปฏิทินอยู่หัว sidebar เหนือเดือนแบบเดิม (`CalendarSidebar`: "Search Events") — เคยอยู่ท้าย toolbar กว้าง 192 pt
   ซึ่งในหน้าต่างแคบ (720 pt พร้อม sidebar) ทำให้ ‹ Today › กับ view ล้นทับชื่อหน้า; ต่างจากเดิม: ⌘F ขณะ sidebar ซ่อนเปิด sidebar
   แล้วเข้าช่อง (เดิม Find ใช้ไม่ได้จนกว่าจะเปิด sidebar เอง)
+- [x] การแจ้งเตือนหรือผลค้นแสดง event ทันที (0.0.32 "A notification or a search result for this week selects that event at
+  once") — คลิกการแจ้งเตือนไปทางเดียวกับกดผลค้น (`reveal_event` → `header::reveal`) จึงจบการค้นที่ค้างอยู่และเก็บ view ที่เปลี่ยนไป
+  (เดิมของ Rune ข้ามไปเปลี่ยนหน้าตรง ๆ ผลค้นจึงยังบังหน้า); grid ชั่วโมงที่เปิดมาพร้อมรายละเอียดจัด event ไว้กลาง และรายละเอียดที่
+  เปิดกับ event ใหม่เลื่อนให้มันเข้ามาในจอ — แก้ไประหว่างทาง: รายละเอียดเคยมี key เดียวสำหรับทุก event ที่เปิดต่อกันจึงค้างที่ตำแหน่ง
+  เลื่อนของ event ก่อน
 - [ ] accent ที่เลือกใน System Settings แทน vermilion ("An accent you chose in System Settings still replaces vermilion") —
   ยังทำไม่ได้: Rune รายงานแค่ `controlAccentColor` ซึ่งเป็นสีน้ำเงินของระบบเมื่อผู้ใช้ไม่ได้เลือก (Multicolor) Ore จึงแยกไม่ออกว่า
   ผู้ใช้เลือกน้ำเงินเองหรือไม่ได้เลือก; ต้องให้ Rune บอกว่ามี accent ที่ผู้ใช้เลือกหรือไม่ (ค่าเดียวกับที่ AppKit ใช้ตัดสิน

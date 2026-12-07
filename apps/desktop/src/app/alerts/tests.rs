@@ -220,6 +220,20 @@ fn clicking_an_alert_brings_ore_forward_on_its_event_with_its_details_open() {
 }
 
 #[test]
+fn clicking_an_alert_ends_a_search_under_way_in_the_calendar() {
+    let (mut rt, woken, notifier, standup) = alerting();
+    rt.update(|app, _| {
+        app.show_half(Half::Calendar);
+        app.calendar.half.search_for("nothing like it");
+    });
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, &notifier, &standup, None);
+    let half = &rt.state.calendar.half;
+    assert!(!half.is_searching(), "the page again, the event on it");
+    assert_eq!(half.browsing().details(), Some(&standup));
+}
+
+#[test]
 fn join_opens_the_events_call_and_snooze_puts_its_alert_off_ore_staying_where_it_is() {
     let (mut rt, woken, notifier, standup) = alerting();
     click(&mut rt, &woken, &notifier, &standup, Some("join"));

@@ -1,6 +1,7 @@
 //! The scrolling part of the day and week grids: the ruler of hours, their lines, each day's timed
 //! events, and a line at the time it is now. The hours open at the start of the working day, or an
-//! hour before now on today, and where the person left them after that.
+//! hour before now on today, and where the person left them after that; centred on the event whose
+//! details show, when a notification or a search opens them on one.
 //!
 //! An event the person may change moves by dragging it, across the week's days and down the hours,
 //! and its bottom edge, on the day it ends, makes it longer or shorter. A drag across empty hours
@@ -50,6 +51,7 @@ pub(super) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, second: Option<&Tim
         ruled = ruled.child(ruler(hour, scheme, |h| there(h, half.browsing().page().first(), half.zone(), second)));
     }
     let ruled = ruled.child(ruler(hour, scheme, when::hour)).child(days(host, drawn, hour, scheme));
+    let revealed = details_block(host, drawn);
     col()
         .key(HOURS)
         .w_full()
@@ -57,9 +59,11 @@ pub(super) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, second: Option<&Tim
         .min_h(0.0)
         .py(space::SM)
         .scroll(ScrollSpec::default())
-        .on_mount(|host: &mut H, tx: &mut Tx| {
-            let hour = host.calendar_choices().hour_height.points();
-            tx.scroll_to_y(HOURS, opening_hour(host) * hour);
+        .on_mount(move |host: &mut H, tx: &mut Tx| {
+            match &revealed {
+                Some(block) => tx.scroll_center_in_instant(HOURS, block.clone()),
+                None => tx.scroll_to_y(HOURS, opening_hour(host) * hour),
+            }
             tx.live_only();
         })
         .on_scroll_offset(move |at: ScrollPos| {
@@ -71,8 +75,8 @@ pub(super) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, second: Option<&Tim
         .child(ruled)
 }
 
-/// The hour the grid opens at: where the person left it; else an hour before now, on today; else
-/// the start of the working day.
+/// The hour the grid opens at, unless on the event whose details show: where the person left it;
+/// else an hour before now, on today; else the start of the working day.
 fn opening_hour<H: CalendarHost>(host: &H) -> f32 {
     let half = host.calendar_half();
     if let Some(top) = half.seen.top_hour.get() {
@@ -84,6 +88,17 @@ fn opening_hour<H: CalendarHost>(host: &H) -> f32 {
     } else {
         f32::from(host.calendar_choices().working_hours.start())
     }
+}
+
+/// The key of the block of the event whose details show, on the first of the page's days the hours
+/// draw it; None while no details show, or the hours don't draw their event: a bar across days.
+fn details_block<H: CalendarHost>(host: &H, drawn: &Drawn) -> Option<String> {
+    let half = host.calendar_half();
+    let id = half.browsing().details()?;
+    let occurrence = drawn.find(id)?;
+    let mut days = half.browsing().page().days().iter();
+    let day = days.find(|&&day| grid_minutes(&occurrence.time, day, half.zone()).is_some())?;
+    Some(when::event_key_on(id, *day))
 }
 
 /// An hour of the grid as the clock in `zone` reads it on `day`: on the hour there, or at the

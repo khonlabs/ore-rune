@@ -415,3 +415,24 @@ fn the_window_shows_the_week_beside_its_sidebar() {
         assert!(shows(&rt, title), "{title}: {:?}", texts(&rt));
     }
 }
+
+#[test]
+fn revealing_an_event_ends_the_search_and_keeps_the_view_it_turns_to() {
+    let mut rt = window(host(Kind::Month));
+    rt.update(|host, _| host.half.search_for("late"));
+    settle(&mut rt);
+    let late = EventId { calendar: OWN, event: "Late call".to_owned(), instance: None };
+    rt.update(|host, _| reveal_event(host, late.clone()));
+    settle(&mut rt);
+    let half = &rt.state.half;
+    assert!(!half.is_searching());
+    assert_eq!(half.browsing().kind(), Kind::Day, "the month gives way to the day");
+    assert_eq!(half.browsing().page().first(), date(2026, 12, 11));
+    assert_eq!(half.browsing().details(), Some(&late));
+    assert_eq!(rt.state.kept, [Kind::Day], "kept for the next time the calendar opens");
+
+    let gone = EventId { calendar: OWN, event: "Nothing".to_owned(), instance: None };
+    rt.update(|host, _| reveal_event(host, gone));
+    settle(&mut rt);
+    assert_eq!(rt.state.half.browsing().details(), Some(&late), "an event gone changes nothing");
+}

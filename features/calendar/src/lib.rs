@@ -43,7 +43,9 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::calendar::CalendarId;
+use ore_calendar::event::EventId;
 use ore_calendar::intent::CalendarIntent;
+use ore_calendar::layout::days_of;
 use ore_calendar::store::CalendarStore;
 use ore_calendar::sync::Searched;
 use ore_calendar::time::Window;
@@ -337,6 +339,15 @@ pub fn overlays<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>)
     event_menu::overlay(host, scheme, layer);
     details::link_dialog(host, scheme, layer);
     asking::dialog(host, scheme, layer);
+}
+
+/// Shows occurrence `id` picked, its details open, on its day in the view that draws it, as a press
+/// on it among what a search finds does: a search under way ends, and another view shown is kept.
+/// Nothing changes once the occurrence is gone.
+pub fn reveal_event<H: CalendarHost>(host: &mut H, id: EventId) {
+    let Some(occurrence) = host.calendars().occurrence(&id) else { return };
+    let (day, _) = days_of(&occurrence.time, host.calendar_half().zone());
+    header::reveal(host, id, day);
 }
 
 /// Asks about deleting the picked event, as its Delete Event item does: which of a series' events,

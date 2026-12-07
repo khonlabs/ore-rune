@@ -20,6 +20,7 @@ use crate::CalendarHost;
 use crate::actions::Actions;
 use crate::drawn::Drawn;
 use crate::look::Look;
+use crate::when;
 
 use sections::Details;
 
@@ -51,8 +52,12 @@ pub(crate) fn popover<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme,
     let look = Look::new(occurrence, store, half.zone(), half.now(), true, scheme);
     let actions = Actions::new(occurrence, store);
     let details = Details { host, occurrence, calendar, look, actions, zone: half.zone(), scheme };
+    let anchor = place.key.clone();
     let body = col()
-        .key(format!("{KEY}-body"))
+        // Keyed by their event, they start at their top for each event they show, and bring it into
+        // view as they open on it: a notification or a search shows it wherever the page is scrolled.
+        .key(format!("{KEY}-body-{}", when::event_key(id)))
+        .on_mount(move |_: &mut H, tx: &mut Tx| tx.scroll_into_view(anchor.clone()))
         .w_full()
         .shrink()
         .min_h(0.0)

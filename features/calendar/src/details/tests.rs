@@ -332,3 +332,46 @@ fn edit_and_duplicate_open_the_editor_in_place_of_the_details() {
     assert!(copy.draft().is_new());
     assert_eq!(copy.draft().event().title, "Planning");
 }
+
+/// Whether the element keyed `key` lies wholly within the hours the grid shows.
+fn in_the_hours(rt: &Runtime<Host>, key: &str) -> bool {
+    let (hours, block) = (element(rt, "hours").rect, element(rt, key).rect);
+    block[1] >= hours[1] - 0.5 && block[1] + block[3] <= hours[1] + hours[3] + 0.5
+}
+
+#[test]
+fn details_opened_from_elsewhere_bring_their_event_into_view() {
+    let mut rt = with_planning(Kind::Week);
+    let late = id(OWN, "Late call");
+    let block = when::event_key_on(&late, date(2026, 12, 11));
+    assert!(!in_the_hours(&rt, &block), "the morning shows, the late call far below it");
+
+    rt.update(|host, _| crate::reveal_event(host, late.clone()));
+    settle(&mut rt);
+    assert_eq!(rt.state.half.browsing().details(), Some(&late));
+    assert!(in_the_hours(&rt, &block), "scrolled down to it, its details beside it");
+    assert!(shown(&rt, KEY));
+}
+
+#[test]
+fn a_press_among_what_a_search_finds_brings_the_event_into_view_on_the_page() {
+    let mut rt = with_planning(Kind::Week);
+    rt.update(|host, _| host.half.search_for("late"));
+    settle(&mut rt);
+    let late = id(OWN, "Late call");
+    click(&mut rt, &format!("calendar-found-{}", when::event_key(&late)));
+    assert!(!rt.state.half.is_searching());
+    assert!(in_the_hours(&rt, &when::event_key_on(&late, date(2026, 12, 11))), "the page scrolled to it");
+}
+
+#[test]
+fn each_events_details_start_at_their_top() {
+    let mut rt = with_planning(Kind::Week);
+    click(&mut rt, &planning_block());
+    let body = format!("{KEY}-body-{}", when::event_key(&id(OWN, "Planning")));
+    assert!(shown(&rt, &body), "keyed by their event");
+    let standup = id(OWN, "Standup");
+    click(&mut rt, &when::event_key_on(&standup, date(2026, 12, 8)));
+    assert!(!shown(&rt, &body));
+    assert!(shown(&rt, &format!("{KEY}-body-{}", when::event_key(&standup))), "afresh for the next event");
+}

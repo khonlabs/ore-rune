@@ -12,7 +12,6 @@ mod content;
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use ore_calendar::layout::days_of;
 use ore_calendar::{CalendarStore, EventId, Occurrence, Window, alert};
 use ore_ui::format;
 use rune::{Tx, WakeKey};
@@ -207,10 +206,7 @@ impl App {
     fn show_event(&mut self, id: EventId) {
         self.close_settings();
         self.show_half(Half::Calendar);
-        if let Some(occurrence) = self.calendars.occurrence(&id) {
-            let (day, _) = days_of(&occurrence.time, self.calendar.half.zone());
-            self.calendar.half.browsing_mut().reveal(id, day);
-        }
+        ore_feature_calendar::reveal_event(self, id);
         self.notifications.bring_to_front();
     }
 

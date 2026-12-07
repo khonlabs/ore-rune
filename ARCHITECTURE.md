@@ -935,8 +935,9 @@ reminder แบบ pop-up ของปฏิทินที่แสดงอย
     และ Snooze 5 Minutes
   - ใน `poll`: `poll_alerts` หลัง `poll_calendar` → `Notifications::alert` (post เมื่อระบบอนุญาต แม้หน้าต่าง focus อยู่ — event
     เริ่มอยู่ดี), `remove`, `wake_at_key(ALERT_DUE)` ที่ `next`; ขออนุญาต (`want`) เมื่อเปิดแจ้งเตือนและมีปฏิทินที่แสดง
-  - click (`answer_click` ส่ง `event.*` ให้ `answer_alert`): ตัว alert → ปิด Settings, ไปครึ่ง Calendar, `reveal` event ในวัน
-    ของมัน รายละเอียดเปิด, `bring_to_front`; Join → เปิด video link ที่ Ore อยู่ (`open_url_then`, พังบอกใน notice); Snooze → `snooze`
+  - click (`answer_click` ส่ง `event.*` ให้ `answer_alert`): ตัว alert → ปิด Settings, ไปครึ่ง Calendar,
+    `ore_feature_calendar::reveal_event` (ทางเดียวกับกดผลค้น: จบการค้น, เก็บ view ที่เปลี่ยนไป, event ที่หายแล้วไม่เปลี่ยนอะไร)
+    event ในวันของมันพร้อมรายละเอียดและอยู่ในจอ, `bring_to_front`; Join → เปิด video link ที่ Ore อยู่ (`open_url_then`, พังบอกใน notice); Snooze → `snooze`
 - **Settings › General › Notifications** — สวิตช์ Alert before events (`Choice::EventAlerts`, เก็บเป็น
   `notifications.event-alerts`, ค่าเริ่มเปิด) ใต้ Notify about new mail; แถวเตือนเมื่อระบบปิดของ Ore แสดงเมื่อเปิดอันใดอันหนึ่ง
   และบอกว่าเปิดเพื่ออะไร ("to be told of new mail and alerted before events")
@@ -1938,8 +1939,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   event มีเวลาของแต่ละวัน (`timed`: ข้ามเที่ยงคืนอยู่ทั้งสองวัน), ที่ทำงานของแต่ละวัน (`places`: Day/Week เขียนใต้วันที่ ไม่วาดเป็น
   event) และนาทีที่ไม่ว่างต่อวัน (`busy`); `of_day` คือ event ของวันหนึ่งตามลำดับที่ list: ทั้งวันก่อน แล้วตามเวลาเริ่ม ยาวก่อนสั้น;
   `step_from` เดินลำดับเดียวกันวันต่อวันให้คีย์บอร์ด (แต่ละ event ครั้งเดียว, กรองด้วยสิ่งที่หน้าวาดจริง)
-- **Day/Week** (`time_grid`) — คอลัมน์ต่อวัน, แถบทั้งวันด้านบน, ไม้บรรทัด 24 ชั่วโมงที่เลื่อนได้ (เปิดที่ต้นชั่วโมงทำงาน หรือก่อน
-  ตอนนี้หนึ่งชั่วโมงในวันนี้) วาง event ซ้อนกันตาม layout ของ `ore-calendar` และเส้นเวลาตอนนี้
+- **Day/Week** (`time_grid`) — คอลัมน์ต่อวัน, แถบทั้งวันด้านบน, ไม้บรรทัด 24 ชั่วโมงที่เลื่อนได้ (เปิดที่ที่ผู้ใช้เลื่อนทิ้งไว้, ไม่งั้น
+  ก่อนตอนนี้หนึ่งชั่วโมงในวันนี้ หรือต้นชั่วโมงทำงาน; เมื่อเปิดมาพร้อมรายละเอียดของ event ที่มันวาดในชั่วโมง — การแจ้งเตือนหรือผลค้น
+  — จัด block นั้นไว้กลาง (`scroll_center_in_instant`) แทน) วาง event ซ้อนกันตาม layout ของ `ore-calendar` และเส้นเวลาตอนนี้
 - **Month** (`month`) — สัปดาห์เต็มของเดือนแบ่งความสูงเท่ากัน ความสูงของสัปดาห์แรก (`Seen::week_height`) บอกว่ามีที่กี่แถว
   (`place_month_row`): event หลายวันเป็นแถบข้ามวัน วันเดียวเป็นเส้นในวัน แถวสุดท้ายของวันที่ล้นเป็น "N more"; กดวันหรือ
   "N more" list วันนั้นข้างเดือน กดสองทีเปิดวันใน Day
@@ -1965,7 +1967,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **ค้น** (`search`) — ช่องค้น ("Search Events") อยู่หัว sidebar ของปฏิทิน เหนือ mini month กว้างเต็ม sidebar แบบเดิม (key
   `calendar-search`) toolbar จึงเหลือที่ให้ชื่อหน้ากับ view ในหน้าต่างแคบ; ค้นขณะพิมพ์; ระหว่างค้นผลแทนหน้า (และ
   aside): หัว "Coming Up" / "Past" ค้างบนสุด, แต่ละช่วงของวันมีบรรทัดวันจาง ๆ (เติมปีเมื่อไม่ใช่ปีนี้), แถวเป็น
-  `listing::event` (key `calendar-found-{event_key}`); กดแถวเปิดวันนั้นใน Day พร้อมรายละเอียดของ event และจบการค้น; ไม่เจอ →
+  `listing::event` (key `calendar-found-{event_key}`); กดแถวเปิด event นั้นใน view ที่วาดมัน (`header::reveal`: เดือนกับปี →
+  Day) พร้อมรายละเอียด จบการค้น และเก็บ view ที่เปลี่ยนไว้ — ทางเดียวกับคลิกการแจ้งเตือน (`reveal_event`); ไม่เจอ →
   "No Events Match “คำ”" พร้อมบอกว่าค้นแค่ปฏิทินที่แสดง. Escape ล้างช่อง ถ้าว่างแล้วก็ออกจากช่อง, Return ออกจากช่อง (ผล
   ยังอยู่), ปุ่ม × ล้าง. เดินหน้า (ก่อน/วันนี้/ถัดไป, เปลี่ยน view, mini month, `reveal`) ผ่าน `header::move_page` ซึ่ง
   จบการค้นก่อนเสมอ ผู้ใช้จึงเห็นหน้าที่ไปทันที. `Search` จำ `Index` ต่อ revision ของ store และ `Found` ต่อ (revision, คำ,
@@ -2050,6 +2053,10 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     ตัวเดียวกับในเมล — ไม่มีอะไรน่าสงสัยเปิดทันทีด้วย `CalendarHost::open_link` (mailto → composer ของ Ore), ไม่งั้น
     `CalendarHalf::link_check` ถือไว้และ `overlays` วาง `LinkCheckDialog` (`calendar-link-check-dialog`, `-open`, `-cancel`)
     ระหว่างนั้น `is_asking`; ไปเมล (`dismiss`) ปิดทั้งรายละเอียดและคำถาม
+  - **เข้ามาในจอ** — ตัวรายละเอียดมี key ตาม event (`calendar-details-body-{event_key}`) จึง mount ใหม่ทุกครั้งที่เปิดกับ event
+    อื่น: เริ่มที่บนสุดเสมอ และ `on_mount` ขอ `scroll_into_view(place.key)` ให้ event ที่มันห้อยอยู่เข้ามาในจอแค่พอ (การแจ้งเตือน
+    ของ event ในสัปดาห์ที่แสดงอยู่แต่เลื่อนไปที่อื่น); ถ้า grid ชั่วโมง mount ใน frame เดียวกัน (มาจากผลค้น เดือน หรือปี) grid จัดกลาง
+    เอง — rune ทำคำขอ reveal ตามลำดับ tree ก่อนคำขอ offset ทั้งหมด `scroll_to_y` ของ grid จึงจะทับ reveal ของรายละเอียด
   - scene `calendar-details` (design review ของ demo ห้อยข้าง block ในสัปดาห์ของมัน), `calendar-details-invitation` (planning ที่
     ยังไม่ตอบ: Going? ท้ายรายละเอียด)
 - **สิ่งที่ทำกับ event ได้** (`actions`) — `Actions::new(occurrence, calendar)` / `Actions::of(store, id)` ตัดสินครั้งเดียวจาก
