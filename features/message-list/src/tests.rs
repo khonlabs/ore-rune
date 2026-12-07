@@ -688,3 +688,48 @@ fn the_rows_dates_count_from_a_new_day_once_the_last_one_ends() {
     assert!(refresh(&mut host, 2.0), "the rows show differently");
     assert_eq!(host.list.dates_until, Some(until));
 }
+
+// How the list moves.
+
+/// The element keyed `key` as drawn, leaving or not.
+fn drawn(rt: &Runtime<Host>, key: &str) -> Option<rune::ElementInfo> {
+    rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key))
+}
+
+#[test]
+fn a_row_that_leaves_fades_out_and_the_rows_below_glide_up_into_its_place() {
+    let mut rt = window(Scope::AllInboxes);
+    let ids = rows(&rt.state);
+    let (leaving, below) = (row::key(ids[0]), row::key(ids[1]));
+    let (top, was) = (rect(&rt, &leaving)[1], rect(&rt, &below)[1]);
+
+    rt.update(|host, _| {
+        host.store.apply(&MailIntent::one(Action::Archive, ids[0]), fixture::DAY0).unwrap();
+    });
+    rt.frame(1.0 / 60.0);
+    let fading = drawn(&rt, &leaving).expect("drawn while it leaves");
+    assert!(fading.exiting && fading.opacity < 1.0, "it fades where it stood");
+    rt.frame(0.15);
+    let gliding = rect(&rt, &below)[1];
+    assert!(top < gliding && gliding < was, "the row below is on its way up: {top} < {gliding} < {was}");
+    rt.frame(1.0);
+    assert_eq!(rect(&rt, &below)[1], top);
+    assert!(drawn(&rt, &leaving).is_none());
+}
+
+#[test]
+fn another_mailbox_crossfades_the_list() {
+    let mut rt = window(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let scroll = |scope| format!("message-scroll-{}", scope_key(scope));
+    let (from, to) = (scroll(Scope::Mailbox(fixture::PERSONAL_INBOX)), scroll(Scope::Mailbox(fixture::WORK_INBOX)));
+
+    rt.update(|host, _| host.scope = Scope::Mailbox(fixture::WORK_INBOX));
+    rt.frame(0.1);
+    let (old, new) = (drawn(&rt, &from).expect("the old list, leaving"), drawn(&rt, &to).expect("the new one"));
+    assert!(old.exiting && (0.0..1.0).contains(&old.opacity), "the old list fades out");
+    assert!(!new.exiting && (0.0..1.0).contains(&new.opacity), "as the new one fades in");
+    assert_eq!(old.rect, new.rect, "in the same place");
+    rt.frame(1.0);
+    assert!(drawn(&rt, &from).is_none());
+    assert_eq!(drawn(&rt, &to).map(|list| list.opacity), Some(1.0));
+}
