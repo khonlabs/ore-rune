@@ -1,6 +1,7 @@
 //! (Tests only.) The lists of messages the Outlook in memory answers: a folder's messages, or the
-//! account's, by `$filter` and `$orderby` or by a `$search` in KQL, a page of `$top` at a time; and
-//! the rounds of a folder's delta, a page of the size asked for at a time.
+//! account's, by `$filter` (dates, flags, Message-IDs, conversations) and `$orderby` or by a
+//! `$search` in KQL, a page of `$top` at a time; and the rounds of a folder's delta, a page of the
+//! size asked for at a time.
 //!
 //! A delta link holds the change its round goes on from; a page's link within a round also holds
 //! the change the round reads up to, and how far into it the page is. A first round names every
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::finding::finds;
 use super::routes::{Query, Reply, not_found, ok, refused};
-use super::{Kept, State};
+use super::{Kept, State, conversation};
 use crate::graph::api::ROOT;
 
 /// How many messages a page holds when the request doesn't say.
@@ -73,6 +74,7 @@ fn meets_condition(condition: &str, kept: &Kept) -> Option<bool> {
         ("isRead", "eq") => Some(kept.read == value.parse::<bool>().ok()?),
         ("flag/flagStatus", "eq") => Some(kept.flagged == (literal()? == "flagged")),
         ("flag/flagStatus", "ne") => Some(kept.flagged != (literal()? == "flagged")),
+        ("conversationId", "eq") => Some(conversation(&kept.source) == Some(literal()?)),
         ("internetMessageId", "eq") => {
             let id = ore_mime::message::HeaderSummary::of_message(&kept.source).message_id;
             Some(id.map(|id| format!("<{id}>")) == Some(literal()?))

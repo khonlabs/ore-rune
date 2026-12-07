@@ -39,6 +39,7 @@ ore-rune/
 │           │               sync/watching: watch ต่อ account (server บอกเองว่าอะไรเปลี่ยน → อ่าน scope นั้นทันที);
 │           │               sync/older: เมลเก่ากว่าที่นี่จาก server ที่มี ตามที่ list ขอ (Load Older);
 │           │               sync/searching: ค้นบน server ของทุก account (worker ค้นต่อ account, ทีละ part ที่ได้);
+│           │               sync/threads: conversation ที่เปิด ถาม server ของมันครั้งเดียวว่ามีอะไรอีก (บน worker ค้น);
 │           │               sync/demo: demo provider (server ใน memory ต่อ demo account + เมลตัวอย่าง,
 │           │               service ปฏิทินพร้อม event รอบสัปดาห์นี้)
 │           ├── app/accounts แก้ เรียง ลบ account จาก Settings: การลบเก็บกวาดสิ่งที่หน้าต่างถือของ account นั้น
@@ -134,7 +135,8 @@ ore-rune/
 │   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), upload (draft ที่กำลังไป
 │   │                       server: `Upload`, `DraftSave`, `SaveOutcome`), sync (state machine ของ
 │   │                       การ sync ต่อ account: pass, หยุดพัก, `ServerError`), server_search (ค้นบน server:
-│   │                       หน้า, hit, frontier, state machine `Search`), filename (ชื่อไฟล์ที่ปลอดภัย
+│   │                       หน้า, hit, frontier, state machine `Search`), thread_search (สิ่งที่ถาม server
+│   │                       ถึง conversation ที่เปิด: `ThreadSearch`, `related`), filename (ชื่อไฟล์ที่ปลอดภัย
 │   │                       และชื่อบน disk ตาม platform), file_risk (ไฟล์แนบที่ควรถามก่อนเปิด), adding (สิ่งที่กรอก
 │   │                       เพื่อเพิ่ม account → `Trial` ที่ลอง sign in หรือ `Problem` ที่ต้องแก้), `Secret` (รหัสผ่านที่
 │   │                       ลบจาก memory เมื่อ drop), avatar (domain ของ logo ผู้ส่ง, state machine `Logos`),
@@ -481,7 +483,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `perform(call)` → ชื่อใหม่, `refetch(refs)`, `source(ref)` → เมลทั้งฉบับ
   (RFC 5322: เนื้อหาและไฟล์; IMAP `BODY.PEEK[]`, Gmail `format=raw`, Graph `$value`), `save_draft(save, source)` → เก็บ draft
   ใน Drafts ด้วย flag ของมัน แล้วลบสำเนาที่มันแทน (ที่หายไปแล้วข้ามไป) คืนชื่อใหม่ (IMAP APPEND + ลบ, Gmail drafts),
-  `search(search, found)` → หน้าหนึ่งของการค้นบน server ทีละ part (ดู ค้นบน server), `senders` → address ที่ account ส่งในนามได้
+  `search(search, found)` → หน้าหนึ่งของการค้นบน server ทีละ part (ดู ค้นบน server), `search_thread(thread)` → สิ่งที่ server
+  มีของ conversation หนึ่งซึ่ง Ore ไม่มี (ดู conversation ที่เหลือจาก server), `senders` → address ที่ account ส่งในนามได้
   ตามที่ server จด (`None` = server แบบนี้ไม่ list: ค่า default; `Provider::lists_senders`: Gmail)
 - **`Transport`** — สิ่งที่ส่งเมลของ account ผ่าน server (SMTP ข้าง IMAP, API ของ Gmail/Microsoft), blocking บน worker ส่งเมล:
   `send(&Built)`; server ที่เก็บสำเนาของสิ่งที่ส่งเอง (`Provider::keeps_sent`: Gmail, Microsoft, demo) มีสำเนาใน Sent (มี Bcc)
@@ -745,7 +748,9 @@ server ให้แค่เมลใหม่สุดตอนอ่านค�
   `MessageListHost::older_mail`; ขอเอง (`load_older(false)`) เมื่อ list ของ scope ที่เปิดใกล้ท้าย — แถวบนจอเลยแถวที่
   `len − 25` (`AHEAD` ใน `lib.rs` ร่วมกับหน้าถัดไปของการค้นบน server, ประมาณสองหน้าจอ ให้มาก่อนผู้ใช้ถึงท้าย) หรือ list ว่าง — และเมลเก่ารออยู่ (`Waiting`): ตรวจทั้งตอนแถวบนจอ
   เปลี่ยน (`on_visible_rows`) และทุก poll (`refresh` คืน true เมื่อขอ: ล้มทันทีได้) จึงอ่านต่อเองจนเลยท้ายจอพอ หรือถึงฉบับแรก;
-  `near_end` จำ scope ที่แถวบนจอถูกเห็นว่าใกล้ท้าย — scope อื่น (ก่อน layout แรกของ list ใหม่) และผลการค้นหาไม่ขอ
+  list จำแถวที่เห็นบนจอล่าสุด (`visible`) กับสิ่งที่มันแสดงตอนนั้น (`seen_in`) แล้ว `near_end` เทียบกับจำนวนแถว*ตอนนี้* — แถวที่มา
+  ทีหลัง (pass แรกของ account ที่เติม list ที่เคยมีไม่กี่แถว) ทำให้ท้ายไกลออกไปทันทีโดยไม่ต้องรอ layout ถัดไป; scope อื่น
+  (ก่อน layout แรกของ list ใหม่) และผลการค้นหาไม่ขอ
 - **แถวท้าย** — virtual row ถัดจากแถวสุดท้าย (key `message-older`; growth stack ต้องเป็นลูกสุดท้ายของ scroll จึงไม่ใช่ sibling)
   ตราบที่มีเมลเก่า: `Loader` จาง ๆ ระหว่างรอ/อ่าน, ล้ม → "Couldn’t load older messages. {why}" + ปุ่ม Try Again
   (`load_older(true)`); list ว่าง: `Loader` กลางพื้นที่ หรือ empty state "Couldn’t Load Messages" + เหตุผล + Try Again แทนคำว่า
@@ -808,6 +813,41 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
     again in a minute."; sign in → "Sign in to {name} again to search its server."; ปฏิเสธ → "{name} can’t search for this on its
     server. {why}"; อ่านไม่ออก → "Couldn’t search {name}: {why}"
 - scene: `server-search` (ค้น "ledger" ใน demo account: hit เก่าที่มีแค่บน server), `server-search-failed` (server ไปไม่ถึง)
+
+## conversation ที่เหลือจาก server (`ore_core::thread_search`, `app/sync/threads`)
+
+sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วงหนึ่ง conversation ที่เปิดจึงอาจขาดฉบับเก่า หรือคำตอบที่ file ไว้ในที่ที่ sync ยังอ่านไม่ถึง
+(Sent, Archive): เปิดเมื่อไร ถาม server ของ account ครั้งเดียวว่ามีอะไรของ conversation นั้นอีก แล้วเก็บแบบ hit ของการค้น
+
+- **domain (`ore_core::thread_search`)** — `ThreadSearch { hint, message_ids, mailboxes, cursors, known }`: id ที่ server ให้กับ
+  conversation (`threadId` ของ Gmail, `conversationId` ของ Outlook) ถ้ามี, Message-ID ทุกอันที่ conversation เอ่ยถึง (References,
+  In-Reply-To, Message-ID; ฉบับเก่าก่อน ไม่ซ้ำ), mailbox ของ account, cursor ของ sync ทุก scope, ชื่อเมลที่ Ore มี;
+  `related(headers, ids)` = เฉพาะ header ที่ Message-ID, In-Reply-To หรือ References ตรงกับ id ของ conversation ทั้งตัว (server ที่ค้น
+  header field หา text ข้างใน จึงเจอเมลที่แค่อ้าง id ในข้อความได้)
+- **store** — `thread_search(message)` → `(account, thread, ThreadSearch)` หรือ None เมื่อไม่มีอะไรให้ถาม: เมลไม่อยู่, server ของ
+  account ไม่มีเมลเก่ากว่าที่ sync อ่านนอก Trash/Junk (`older_mail(AllMail)`), หรือ conversation ไม่มีอะไรให้หา; `take_thread(account,
+  found)` เก็บแต่ละ change set แบบของ sync (ชื่อ mailbox ที่ server ไม่ list → ปฏิเสธทั้งชุด) คืนเมลที่ใหม่ต่อ Ore
+- **`Session::search_thread(thread)`** — change set ที่ไม่มี cursor (ไม่ขยับ scope ไหน และไม่มีเมลไหน "มาถึง"), ไม่ดูใน Trash/Junk,
+  ไม่เปลี่ยนอะไรบน server; เมลที่ sync ยังไม่อ่าน (เมลใหม่) ปล่อยให้ sync; IMAP ให้ชุดละ mailbox ที่เหลือให้ทั้ง account ชุดเดียว
+  - IMAP (`threads`): ไม่มี id ของ conversation จึงหาด้วย Message-ID ของฉบับแรกกับสามฉบับท้าย (`SEARCHED_IDS` = 4) ใน
+    Message-ID / In-Reply-To / References (`UID SEARCH` ด้วย `HEADER` ซ้อน OR ทางขวา); ทีละ mailbox ที่ sync อ่าน (เลือกใหม่,
+    UIDVALIDITY ต้องตรงกับ cursor) เอาเฉพาะ UID ต่ำกว่าที่ sync อ่านถึงซึ่ง Ore ไม่มี ใหม่สุดไม่เกิน 50 (`MOST`) แล้ว list และกรองด้วย
+    `related`; mailbox ที่ server ไม่ยอมค้นข้ามไป เว้นแต่ไม่ยอมเลยสักที่
+  - Gmail (`threads`): `GET /threads/{hint}` (`format=full`, เฉพาะ field ของ header) — thread ไม่มีแล้ว (404) → ว่าง; ข้าม
+    Spam/Trash, ที่ Ore มี และที่ `historyId` เลย history ที่ sync อ่านถึง; ไม่มี hint หรือ cursor ที่ session นี้ไม่ได้เขียน → ไม่ถาม
+  - Graph (`threads`): `/me/messages?$filter=conversationId eq '<hint>'` (`$top=100`, ไม่มี `$orderby`: Graph ไม่ยอมเรียงคู่กับ
+    filter นี้) ตามหน้า `@odata.nextLink`; ข้าม folder ที่ไม่แสดง, Junk/Deleted Items, ที่ Ore มี และเมลใหม่ (`reading::is_new`,
+    กฎเดียวกับการค้น)
+  - demo: เมลที่ Ore ไม่มี, ไม่ใช่เมลใหม่, อยู่นอก Trash/Junk ซึ่ง `related` กับ conversation, เก่าก่อน
+- **app (`app/sync/threads`)** — `Threads { around, asked }`: ทุก poll (`App::look_up_thread`) เมื่อฉบับที่เปิดเปลี่ยน (`moved`)
+  → `thread_search` → ส่ง `Job::Thread` ให้ worker ค้นของ account (`Searching::hand`, worker เดียวกับหน้าของการค้นบน server:
+  `Job` = `Page` | `Thread`, `Answer` = `Page` | `Thread`, `working` นับทั้งสองแบบ); ไม่ถาม account ที่ Ore ไม่ sync หรือที่รอ
+  sign in ใหม่ (server จะปฏิเสธรหัสเดิมอีก) และไม่ถาม conversation ที่ถามแล้ว/กำลังถาม
+  - `asked: HashMap<ThreadId, Lookup>` — `Asking(account)` | `Answered`; ตอบสำเร็จ → `take_thread` แล้ว `Answered` ทั้ง
+    conversation ที่ถามและ conversation ที่ฉบับนั้นอยู่ตอนนี้ (เมลที่มาอาจรวมมันเข้ากับ conversation อื่น); ล้ม (หรือเก็บไม่ได้) →
+    ลืม: เปิดครั้งหน้าถามใหม่ ระหว่างนั้น reader แสดงสิ่งที่ Ore มีเงียบ ๆ (ไม่มีใครรอ); worker หยุด → ลืมที่ account นั้นกำลังถาม;
+    account ถูกลบ → `follow` ลืมเช่นกัน
+  - change set ของคำตอบเข้า store บน UI thread ตามลำดับเดียวกับของ sync จึงไม่ชนกับ pass ที่กำลังอ่าน
 
 ## เมลใหม่ (`ore_core::new_mail`, `app/notify`, `settings/notifications`)
 

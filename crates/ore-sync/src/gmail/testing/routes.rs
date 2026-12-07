@@ -99,6 +99,7 @@ fn mailbox(state: &mut State, method: Method, path: &str, query: &Query, body: &
         (Method::Get, ["messages", id]) => {
             state.describe(id, query.get("format").unwrap_or("full")).map_or_else(not_found, ok)
         }
+        (Method::Get, ["threads", id]) => thread(state, id, query.get("format").unwrap_or("full")),
         (Method::Post, ["messages", id, "modify"]) => modify(state, id, body),
         (Method::Post, ["messages", id, "trash"]) => relabel(state, id, &[TRASH.to_owned()], &[]),
         (Method::Post, ["messages", id, "untrash"]) => relabel(state, id, &[], &[TRASH.to_owned()]),
@@ -113,6 +114,18 @@ fn mailbox(state: &mut State, method: Method, path: &str, query: &Query, body: &
         },
         _ => refused(404, "No such method."),
     }
+}
+
+/// Conversation `id`, each of its messages described in `format`, oldest first: those in Spam and
+/// Trash too.
+fn thread(state: &State, id: &str, format: &str) -> Reply {
+    let mut kept: Vec<(&String, &Kept)> = state.messages.iter().filter(|(_, kept)| kept.thread == id).collect();
+    if kept.is_empty() {
+        return not_found();
+    }
+    kept.sort_by(|a, b| a.1.received.cmp(&b.1.received).then_with(|| a.0.cmp(b.0)));
+    let messages: Vec<Value> = kept.iter().filter_map(|(message, _)| state.describe(message, format)).collect();
+    ok(json!({ "id": id, "messages": messages }))
 }
 
 /// The messages `query` finds, newest first, a page at a time: under a label when it names one, and

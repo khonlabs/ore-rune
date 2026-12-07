@@ -447,4 +447,20 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     (`Provider::Microsoft(Directory)`, tag `microsoft-personal` บน disk) แทน tenant id ที่ถือไว้กับ account; account ที่ Ore
     ก่อนนี้เพิ่มอ่านเป็นของที่ทำงาน
   - ข้อความพูดถึง "your other computers" แทน "your other Macs" เพราะ Ore รันได้หลายระบบ
-- [ ] เปิด conversation แล้วโหลดเมลที่เหลือของ thread จาก server
+- [x] เปิด conversation แล้วโหลดเมลที่เหลือของ thread จาก server ("opening a conversation loads the rest of its thread") —
+  ถาม server ของ account ครั้งเดียวต่อ conversation ตลอดที่ Ore เปิด เฉพาะเมื่อ server ยังมีเมลเก่ากว่าที่ sync อ่านนอก Trash/Junk;
+  Gmail ถามด้วย `threadId`, Outlook ด้วย `conversationId`, IMAP ด้วย Message-ID ของฉบับแรกกับสามฉบับท้ายใน header ทั้งสามตัว
+  ทีละ mailbox (ไม่เกิน 50 ฉบับต่อ mailbox) เหมือนเดิม; ล้ม → ถามใหม่เมื่อเปิดครั้งหน้า; ต่างจากเดิม:
+  - ทำบน worker ค้นของ account (ร่วมกับหน้าของการค้นบน server) ไม่ใช่ connection ของ sync: เปิด conversation ไม่ต้องรอ pass ที่
+    กำลังอ่าน และ pass ก็ไม่ต้องรอมัน; change set ของคำตอบเข้า store บน UI thread ตามลำดับเดียวกับของ sync จึงไม่ต้องตรวจซ้ำ
+    ว่าชนกับ pass (`recheck` ของเดิม)
+  - เมลที่ sync ยังไม่อ่าน (เมลใหม่บน server) ปล่อยให้ sync นำมาเอง แทนเก็บเป็นเมลใหม่จากคำตอบ: แจ้งเตือนและการดึงล่วงหน้าจึง
+    มาจากที่เดียว
+  - ล้มแล้วเงียบ (ไม่มีใครรอ: reader แสดงสิ่งที่ Ore มี) ไม่บอก sync; account ที่รอ sign in ใหม่ไม่ถูกถาม (ไม่ส่งรหัสที่ server
+    ปฏิเสธซ้ำ)
+  - Outlook เชื่อ `conversationId` ไม่กรองด้วย Message-ID อีกชั้นแบบเดิม: store ของ Ore รวมเมลที่ id ของ conversation ตรงกัน
+    อยู่แล้ว (sync อ่านถึงเมื่อไรก็รวม) การกรองจึงแค่เลื่อนเมลพวกนั้นออกไป; IMAP ยังกรอง (`related`) เหมือนเดิม เพราะ SEARCH
+    HEADER เจอเมลที่แค่มี id อยู่ใน text ได้
+  - ไม่นำเมลใน Spam/Junk และ Trash มา (เดิม Gmail นำมาทั้ง thread): ดูที่เดียวกับการค้น All Mail ทุก provider
+  - แก้ไประหว่างทาง: list ที่เห็นท้ายตอนมีไม่กี่แถวเคยขอเมลเก่าต่อเมื่อ pass แรกเติมแถวเข้ามา แม้ท้ายจะไกลออกไปแล้ว — ตอนนี้วัด
+    ระยะถึงท้ายกับแถวที่มีตอนนี้

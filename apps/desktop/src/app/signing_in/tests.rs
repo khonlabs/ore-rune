@@ -352,6 +352,11 @@ impl Session for Signed {
         self.signed_in()?;
         self.session.search(search, found)
     }
+
+    fn search_thread(&mut self, thread: &ore_core::ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
+        self.signed_in()?;
+        self.session.search_thread(thread)
+    }
 }
 
 /// The demo's iCloud account with no password kept, waiting for the person to give it, in a

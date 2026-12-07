@@ -7,7 +7,8 @@
 //! call where the server says it, and otherwise the next syncs see it leave one mailbox and arrive
 //! in the other. The session holds one connection, made when first needed, signed in by its
 //! [`Dial`], and made again once when the server dropped the one it kept. A search reads a
-//! mailbox at a time too, and lists only the hits Ore lacks.
+//! mailbox at a time too, and lists only the hits Ore lacks; so does a search for the rest of a
+//! conversation, by the Message-IDs it names.
 //!
 //! An IMAP account sends through its SMTP server ([`ImapTransport`]), which keeps no copy of what
 //! it sends: the transport files each copy in Sent over a connection of its own. The server says
@@ -23,11 +24,12 @@ mod reading;
 mod searching;
 #[cfg(test)]
 pub(crate) mod testing;
+mod threads;
 mod watch;
 
 use ore_core::{
     Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, ServerError,
-    ServerSearch, SyncScope, SyncState,
+    ServerSearch, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::{Built, adding_bcc};
 
@@ -94,6 +96,10 @@ impl<D: Dial> Session for ImapSession<D> {
 
     fn search(&mut self, search: &ServerSearch, found: &mut dyn FnMut(SearchHits)) -> Result<SearchPage, ServerError> {
         self.link.call(|link, _| searching::search(link, search, found))
+    }
+
+    fn search_thread(&mut self, thread: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
+        self.link.call(|link, _| threads::search_thread(link, thread))
     }
 }
 

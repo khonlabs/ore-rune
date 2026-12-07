@@ -16,25 +16,24 @@ use ore_core::{
 };
 use ore_mime::message::ParsedMessage;
 
-use super::reading::{Age, Place};
+use super::reading::{Age, Synced};
 use super::{Kept, Server};
 
 impl Server {
     /// One page of what the server finds for `search`: its one part, and where the page ended.
     pub(super) fn search(&self, search: &ServerSearch) -> Result<(SearchHits, SearchPage), ServerError> {
         let below = search.after.as_ref().map(after).transpose()?;
-        let synced = match search.cursors.get(&SyncScope::Account).map(Place::of).transpose()? {
-            Some(place) if place.version <= self.version => Some(place.version),
-            // A place this server never gave: sync reads it anew before anything in it is named.
-            Some(_) => return Ok((SearchHits::default(), SearchPage::default())),
-            None => None,
+        let synced = match self.synced(&search.cursors)? {
+            // Sync reads it anew before anything in it is named.
+            Synced::Elsewhere => return Ok((SearchHits::default(), SearchPage::default())),
+            synced => synced,
         };
         let mut hits: Vec<(&Kept, bool)> = self
             .messages
             .values()
             .filter(|kept| below.as_ref().is_none_or(|below| Age::of(kept) < *below))
             .map(|kept| (kept, search.known.contains(&kept.header.reference)))
-            .filter(|(kept, known)| *known || synced.is_none_or(|version| kept.version <= version))
+            .filter(|(kept, known)| *known || !synced.is_new(kept))
             .filter(|(kept, _)| self.lies_in(kept, &search.area) && finds(&search.query, search, kept))
             .collect();
         hits.sort_unstable_by_key(|(kept, _)| Reverse(Age::of(kept)));
@@ -67,7 +66,7 @@ impl Server {
     }
 
     /// Whether `kept` is filed where `area` looks.
-    fn lies_in(&self, kept: &Kept, area: &SearchArea) -> bool {
+    pub(super) fn lies_in(&self, kept: &Kept, area: &SearchArea) -> bool {
         let filed = &kept.header.mailboxes;
         match area {
             SearchArea::Anywhere => true,

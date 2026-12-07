@@ -7,10 +7,11 @@
 //! it read in rounds of Graph's delta after ([`reading`]). A change sets a message's flags and moves
 //! it ([`changing`]). Graph keeps drafts and sends mail from its RFC 5322 source, filing what it
 //! sends in Sent; a message larger than a request carries goes as a draft, its files added one at
-//! a time ([`attaching`]). A search is in KQL ([`searching`]). Every request carries the account's
-//! access token ([`api`]), and those for many messages go in batches ([`batch`]). Graph says what
-//! changes only by calling a web address, which a desktop app has none of: the account's watch asks
-//! how many messages each folder holds instead, every so often ([`watching`]).
+//! a time ([`attaching`]). A search is in KQL ([`searching`]); the rest of a conversation is listed
+//! by the id Graph files it under ([`threads`]). Every request carries the account's access token
+//! ([`api`]), and those for many messages go in batches ([`batch`]). Graph says what changes only
+//! by calling a web address, which a desktop app has none of: the account's watch asks how many
+//! messages each folder holds instead, every so often ([`watching`]).
 
 mod api;
 mod attaching;
@@ -22,13 +23,14 @@ mod reading;
 mod searching;
 #[cfg(test)]
 pub(crate) mod testing;
+mod threads;
 mod watching;
 
 use std::sync::Arc;
 
 use ore_core::{
     Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, Secret, ServerError,
-    ServerSearch, SyncScope, SyncState,
+    ServerSearch, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
 use ore_net::Http;
@@ -167,6 +169,11 @@ impl Session for GraphSession {
     fn search(&mut self, search: &ServerSearch, found: &mut dyn FnMut(SearchHits)) -> Result<SearchPage, ServerError> {
         let api = self.api.clone();
         searching::search(&api, self.folders()?, search, found)
+    }
+
+    fn search_thread(&mut self, thread: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
+        let api = self.api.clone();
+        threads::search_thread(&api, self.folders()?, thread)
     }
 }
 

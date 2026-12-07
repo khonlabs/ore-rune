@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use ore_core::search::{BodyIndex, BodyTexts, excerpt};
 use ore_core::server_search::{self, ServerHits};
-use ore_core::{Action, MailIntent, MailStore, MessageId, Scope, Selection, ServerError, fixture, selection};
+use ore_core::{
+    Action, MailIntent, MailStore, MessageId, NewMessage, Scope, Selection, ServerError, fixture, selection,
+};
 use ore_ui::Theme;
 use rune::{Cx, Env, Image, ImageCache, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 
@@ -577,6 +579,29 @@ fn older_mail_is_asked_for_once_the_end_of_the_list_shows_and_loads_under_the_la
 
     older(&mut rt, OlderMail::None);
     assert!(!has(&rt, "message-older"), "each server gave all it holds");
+}
+
+/// Its end seen while the list held a few rows, then many older ones came below them, as an
+/// account's first pass brings them: the end is far from the rows on screen, and older mail waits
+/// until it comes near.
+#[test]
+fn rows_that_came_since_the_end_was_seen_put_it_out_of_reach() {
+    let mut rt = window(Scope::AllInboxes);
+    rt.update(|s, _| {
+        for n in 0..2 * AHEAD {
+            let new = NewMessage {
+                account: fixture::WORK,
+                mailboxes: vec![fixture::WORK_INBOX],
+                subject: format!("Older {n}"),
+                received: ore_core::Timestamp::from_second(i64::try_from(n).unwrap()).unwrap(),
+                ..NewMessage::default()
+            };
+            s.store.ingest(new).unwrap();
+        }
+    });
+    older(&mut rt, OlderMail::Waiting);
+    assert!(rt.state.loads.is_empty(), "the end is two screens away and more");
+    assert_eq!(rt.state.list.visible.start, 0, "the rows on screen are the newest, at the top");
 }
 
 #[test]

@@ -11,15 +11,15 @@
 use ore_core::search::{DateBound, Field, Term};
 use ore_core::server_search::SearchArea;
 use ore_core::{
-    ChangeSet, Flags, MailboxRole, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken,
-    ServerError, ServerSearch, SyncScope, TimeZone, Timestamp,
+    ChangeSet, Flags, MailboxRole, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
+    ServerSearch, SyncScope, TimeZone, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
 use super::api::{Api, Got, Page, query, segment};
 use super::folders::Folders;
 use super::messages::{self, Message};
-use super::reading::Cursor;
+use super::reading::is_new;
 
 /// How many hits one page of a listing holds: room to pass over those Ore holds.
 const LISTING: &str = "100";
@@ -187,17 +187,7 @@ fn is_hit(entry: &Message, wanted: &Wanted, folders: &Folders, search: &ServerSe
         && fits(wanted.unread, !flags.contains(Flags::SEEN))
         && fits(wanted.flagged, flags.contains(Flags::FLAGGED))
         && fits(wanted.attachment, entry.has_attachments == Some(true));
-    as_asked && (search.known.contains(&RemoteRef::new(entry.id.as_str())) || !is_new(entry, &folder, search))
-}
-
-/// Whether `entry`, filed in `folder`, came within the mail sync has read of the folder, or reads
-/// in words this session doesn't write: new mail since, Ore lacking it.
-fn is_new(entry: &Message, folder: &RemoteMailboxId, search: &ServerSearch) -> bool {
-    match search.cursors.get(&SyncScope::Mailbox(folder.clone())).map(Cursor::of) {
-        None => false,
-        Some(None) => true,
-        Some(Some(cursor)) => cursor.holds(entry.received_date_time.as_deref(), false),
-    }
+    as_asked && (search.known.contains(&RemoteRef::new(entry.id.as_str())) || !is_new(entry, &folder, &search.cursors))
 }
 
 /// What `query` asks of Outlook, its dates the moments they stand for in `tz`; none for a query

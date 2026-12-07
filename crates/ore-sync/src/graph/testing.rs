@@ -343,7 +343,6 @@ impl State {
         let recipient =
             |address: &Address| json!({ "emailAddress": { "name": address.name, "address": address.email } });
         let recipients = |addresses: &[Address]| addresses.iter().map(recipient).collect::<Vec<_>>();
-        let conversation = summary.references.first().or(summary.in_reply_to.as_ref()).or(summary.message_id.as_ref());
         let mut properties = Vec::new();
         let mut property = |id: &str, value: Option<String>| {
             if let Some(value) = value {
@@ -359,7 +358,7 @@ impl State {
         Some(json!({
             "id": id,
             "parentFolderId": kept.folder,
-            "conversationId": conversation.map(|root| format!("conv:{root}")),
+            "conversationId": conversation(&kept.source),
             "receivedDateTime": kept.received.to_string(),
             "subject": summary.subject,
             "from": summary.from.first().map(recipient),
@@ -394,6 +393,14 @@ impl State {
 
 fn refusal(status: u16, json: &str) -> Response {
     Response { status, content_type: Some(JSON.to_owned()), body: json.as_bytes().to_vec() }
+}
+
+/// The conversation Outlook files the message `source` is in under: one of its own, named by the
+/// first message the conversation started from.
+pub(super) fn conversation(source: &[u8]) -> Option<String> {
+    let summary = HeaderSummary::of_message(source);
+    let root = summary.references.into_iter().next().or(summary.in_reply_to).or(summary.message_id);
+    root.map(|root| format!("conv:{root}"))
 }
 
 impl Http for Graph {

@@ -23,6 +23,8 @@ pub enum SearchKey {
     To(String),
     Cc(String),
     Subject(String),
+    /// Text in the header field named first: a field Ore names itself, never one typed.
+    Header(&'static str, String),
     /// Arrived on or after this day.
     Since(Date),
     /// Arrived before this day.
@@ -41,9 +43,12 @@ impl SearchKey {
     /// Whether any word it holds needs more than ASCII.
     fn needs_utf8(&self) -> bool {
         match self {
-            Self::Text(text) | Self::From(text) | Self::To(text) | Self::Cc(text) | Self::Subject(text) => {
-                !text.is_ascii()
-            }
+            Self::Text(text)
+            | Self::From(text)
+            | Self::To(text)
+            | Self::Cc(text)
+            | Self::Subject(text)
+            | Self::Header(_, text) => !text.is_ascii(),
             Self::Not(key) => key.needs_utf8(),
             Self::Or(one, other) => one.needs_utf8() || other.needs_utf8(),
             Self::All
@@ -65,6 +70,7 @@ impl SearchKey {
             Self::To(text) => command.arg("TO").string(text.as_bytes()),
             Self::Cc(text) => command.arg("CC").string(text.as_bytes()),
             Self::Subject(text) => command.arg("SUBJECT").string(text.as_bytes()),
+            Self::Header(field, text) => command.arg("HEADER").arg(field).string(text.as_bytes()),
             Self::Since(day) => command.arg("SINCE").arg(&imap_date(*day)),
             Self::Before(day) => command.arg("BEFORE").arg(&imap_date(*day)),
             Self::Seen => command.arg("SEEN"),

@@ -6,6 +6,9 @@
 //!
 //! An answer to an earlier search moves no search on, but the mail it lists is kept all the same:
 //! it is the account's mail, whatever search found it.
+//!
+//! The same worker asks the account's server for the rest of a conversation the reader opens
+//! ([`threads`](super::threads)), so that a server is searched over one connection of Ore's.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -14,7 +17,8 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use ore_core::server_search::{self, Ask, Event, Search};
 use ore_core::{
-    AccountId, MailStore, Scope, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError, ServerSearch, Timestamp,
+    AccountId, ChangeSet, MailStore, MessageId, Scope, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
+    ServerSearch, ThreadId, ThreadSearch, Timestamp,
 };
 use ore_sync::Session;
 use ore_ui::format;
@@ -34,40 +38,49 @@ pub(super) struct Searching {
     search: Option<Search>,
     /// The number the last search took: each takes the next, which tells its answers apart.
     numbered: u64,
-    /// Each account's worker, from its first search.
+    /// Each account's worker, from its first job.
     workers: BTreeMap<AccountId, Searcher>,
 }
 
-/// One account's worker for its searches.
+/// One account's worker for searching its server.
 struct Searcher {
-    jobs: Sender<Asked>,
+    jobs: Sender<Job>,
     answers: Receiver<Answer>,
-    /// How many pages it was asked for that haven't ended.
-    reading: usize,
+    /// How many jobs it was handed that haven't ended.
+    working: usize,
 }
 
-/// A page of a search for a worker to read: the search's number, and the page as its session
-/// takes it.
-struct Asked {
-    number: u64,
-    page: ServerSearch,
+/// What a worker is to ask its server.
+pub(super) enum Job {
+    /// A page of search `number`, as its session takes it.
+    Page { number: u64, page: ServerSearch },
+    /// The rest of conversation `thread`, opened at `message`, as its session takes it.
+    Thread { thread: ThreadId, message: MessageId, search: ThreadSearch },
 }
 
-/// What a worker hands back of a page, as its server gives it.
-enum Answer {
-    /// A part of the page of search `number`.
-    Found { number: u64, hits: SearchHits },
-    /// The page of search `number` ended, or couldn't be read.
-    Ended { number: u64, page: Result<SearchPage, ServerError> },
+/// What a worker hands back of a job, as its server gives it.
+pub(super) enum Answer {
+    /// What came of a page of search `number`.
+    Page { number: u64, part: Part },
+    /// What the server has of conversation `thread`, opened at `message`, or why it couldn't say.
+    Thread { thread: ThreadId, message: MessageId, found: Result<Vec<ChangeSet>, ServerError> },
+}
+
+/// What came of a page, a piece at a time.
+pub(super) enum Part {
+    /// A part of it.
+    Found(SearchHits),
+    /// It ended, or couldn't be read.
+    Ended(Result<SearchPage, ServerError>),
 }
 
 impl Searching {
-    /// Whether no worker is reading a page.
+    /// Whether no worker is at a job.
     pub(super) fn is_idle(&self) -> bool {
-        self.workers.values().all(|searcher| searcher.reading == 0)
+        self.workers.values().all(|searcher| searcher.working == 0)
     }
 
-    /// Forgets the accounts that aren't `kept`: their workers end once done with their page, and
+    /// Forgets the accounts that aren't `kept`: their workers end once done with their job, and
     /// their parts of the search go.
     pub(super) fn follow(&mut self, kept: impl Fn(&AccountId) -> bool) {
         self.workers.retain(|account, _| kept(account));
@@ -97,27 +110,32 @@ impl Searching {
 
 impl Searcher {
     /// Searches through `session`, held by a worker of its own, which wakes the window through
-    /// `wake` with each part of a page, and as it ends.
+    /// `wake` with each piece of what comes of a job.
     fn start(session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
-        let (jobs, answers) =
-            stream("ore-search", session, wake, |session, asked, tell| read_page(session, asked, tell))?;
-        Ok(Self { jobs, answers, reading: 0 })
+        let (jobs, answers) = stream("ore-search", session, wake, |session, job, tell| work(session, job, tell))?;
+        Ok(Self { jobs, answers, working: 0 })
     }
 
-    /// Hands the worker `asked`. False once the worker has stopped.
-    fn ask(&mut self, asked: Asked) -> bool {
-        let sent = self.jobs.send(asked).is_ok();
-        self.reading += usize::from(sent);
+    /// Hands the worker `job`. False once the worker has stopped.
+    fn ask(&mut self, job: Job) -> bool {
+        let sent = self.jobs.send(job).is_ok();
+        self.working += usize::from(sent);
         sent
     }
 }
 
-/// Reads a page of a search through `session`, telling each part as its server gives it, then how
-/// the page ended.
-fn read_page(session: &mut dyn Session, asked: Asked, tell: &mut dyn FnMut(Answer)) {
-    let Asked { number, page } = asked;
-    let ended = session.search(&page, &mut |hits| tell(Answer::Found { number, hits }));
-    tell(Answer::Ended { number, page: ended });
+/// Does `job` through `session`, telling what comes of it as its server gives it: each part of a
+/// page then how the page ended, or what the server has of a conversation.
+fn work(session: &mut dyn Session, job: Job, tell: &mut dyn FnMut(Answer)) {
+    match job {
+        Job::Page { number, page } => {
+            let ended = session.search(&page, &mut |hits| tell(Answer::Page { number, part: Part::Found(hits) }));
+            tell(Answer::Page { number, part: Part::Ended(ended) });
+        }
+        Job::Thread { thread, message, search } => {
+            tell(Answer::Thread { thread, message, found: session.search_thread(&search) });
+        }
+    }
 }
 
 impl Syncs {
@@ -176,30 +194,46 @@ impl Syncs {
         else {
             return Some(Event::Gone(account));
         };
-        let asked = Asked { number: search.number(), page };
+        let job = Job::Page { number: search.number(), page };
+        match self.hand(store, account, job) {
+            Ok(()) => None,
+            Err(why) => failed(why),
+        }
+    }
+
+    /// Hands `job` to `account`'s search worker, started with its first: or why it couldn't be.
+    pub(super) fn hand(&mut self, store: &MailStore, account: AccountId, job: Job) -> Result<(), ServerError> {
         let searcher = match self.searching.workers.entry(account) {
             Entry::Occupied(started) => started.into_mut(),
             Entry::Vacant(unstarted) => {
-                let Some(session) = store.account(account).and_then(|account| self.servers.session(account)) else {
-                    return failed(ServerError::Unavailable("Ore can’t reach its server.".to_owned()));
-                };
-                match Searcher::start(session, &self.wake) {
-                    Ok(searcher) => unstarted.insert(searcher),
-                    Err(err) => {
-                        return failed(ServerError::Unavailable(format!("Ore couldn’t start searching it: {err}.")));
-                    }
-                }
+                let session = store
+                    .account(account)
+                    .and_then(|account| self.servers.session(account))
+                    .ok_or_else(|| ServerError::Unavailable("Ore can’t reach its server.".to_owned()))?;
+                let searcher = Searcher::start(session, &self.wake)
+                    .map_err(|err| ServerError::Unavailable(format!("Ore couldn’t start searching it: {err}.")))?;
+                unstarted.insert(searcher)
             }
         };
-        if searcher.ask(asked) {
-            return None;
+        if searcher.ask(job) {
+            return Ok(());
         }
-        self.searching.workers.remove(&account);
-        failed(ServerError::Unavailable(SEARCH_STOPPED.to_owned()))
+        self.searcher_stopped(account);
+        Err(ServerError::Unavailable(SEARCH_STOPPED.to_owned()))
     }
 
-    /// Takes in what each account's search worker handed back: keeps the mail each part lists in
-    /// `store`, and moves the search on by what is its own. Whether anything came.
+    /// `account`'s search worker stopped on its own: what it was at fails, and the next job starts
+    /// another.
+    fn searcher_stopped(&mut self, account: AccountId) {
+        self.searching.workers.remove(&account);
+        self.threads.stopped(account);
+        let why = ServerError::Unavailable(SEARCH_STOPPED.to_owned());
+        self.searching.step(Event::Failed { account, why });
+    }
+
+    /// Takes in what each account's search worker handed back: keeps the mail each part of a page
+    /// lists in `store`, and moves the search on by what is its own; keeps what each server has of
+    /// a conversation. Whether anything came.
     pub(super) fn take_search_answers(&mut self, store: &mut MailStore) -> bool {
         let mut answers = Vec::new();
         let mut stopped = Vec::new();
@@ -207,8 +241,8 @@ impl Syncs {
             loop {
                 match searcher.answers.try_recv() {
                     Ok(answer) => {
-                        if matches!(answer, Answer::Ended { .. }) {
-                            searcher.reading = searcher.reading.saturating_sub(1);
+                        if matches!(answer, Answer::Page { part: Part::Ended(_), .. } | Answer::Thread { .. }) {
+                            searcher.working = searcher.working.saturating_sub(1);
                         }
                         answers.push((account, answer));
                     }
@@ -222,31 +256,30 @@ impl Syncs {
         }
         let came = !answers.is_empty() || !stopped.is_empty();
         for (account, answer) in answers {
-            let (number, event) = taken(store, account, answer);
-            self.searching.hear(number, event);
+            match answer {
+                Answer::Page { number, part } => self.searching.hear(number, taken(store, account, part)),
+                Answer::Thread { thread, message, found } => self.threads.take(store, account, thread, message, found),
+            }
         }
         for account in stopped {
-            self.searching.workers.remove(&account);
-            let why = ServerError::Unavailable(SEARCH_STOPPED.to_owned());
-            self.searching.step(Event::Failed { account, why });
+            self.searcher_stopped(account);
         }
         came
     }
 }
 
-/// Keeps in `store` the mail `account`'s `answer` lists: the search it answers, and what that
-/// moves it on by.
-fn taken(store: &mut MailStore, account: AccountId, answer: Answer) -> (u64, Event) {
-    match answer {
-        Answer::Found { number, hits } => match store.take_hits(account, hits) {
-            Ok(hits) => (number, Event::Found { account, hits }),
-            Err(err) => (number, Event::Failed { account, why: ServerError::Garbled(err.to_string()) }),
+/// Keeps in `store` the mail `account`'s `part` of a page lists: what that moves its search on by.
+fn taken(store: &mut MailStore, account: AccountId, part: Part) -> Event {
+    match part {
+        Part::Found(hits) => match store.take_hits(account, hits) {
+            Ok(hits) => Event::Found { account, hits },
+            Err(err) => Event::Failed { account, why: ServerError::Garbled(err.to_string()) },
         },
-        Answer::Ended { number, page: Ok(page) } => {
+        Part::Ended(Ok(page)) => {
             let frontier = store.search_frontier(account, &page.frontier);
-            (number, Event::Ended { account, next: page.next, frontier })
+            Event::Ended { account, next: page.next, frontier }
         }
-        Answer::Ended { number, page: Err(why) } => (number, Event::Failed { account, why }),
+        Part::Ended(Err(why)) => Event::Failed { account, why },
     }
 }
 

@@ -4,9 +4,11 @@ use jiff::tz::TimeZone;
 
 use crate::search::BodyTexts;
 use crate::server_search::{PAGE, SearchArea, SearchHits, ServerHits};
-use crate::store::sync::tests::{HOME, WORK, at, header, inbox, mailbox, name, named, reference, store, upserts};
+use crate::store::sync::tests::{
+    HOME, WORK, at, header, home_listing, inbox, mailbox, name, named, reference, store, upserts,
+};
 use crate::{
-    ChangeSet, Flags, MailStore, MailboxRole, MessageId, Reading, Scope, SearchQuery, SearchToken, SyncCursor,
+    ChangeSet, Flags, Header, MailStore, MailboxRole, MessageId, Reading, Scope, SearchQuery, SearchToken, SyncCursor,
     SyncScope,
 };
 
@@ -165,4 +167,103 @@ fn mail_older_than_the_frontier_is_held_back_whatever_found_it() {
     assert_eq!(search(&store, "ploy", Scope::AllMail, servers), vec![ar_1, in_2], "in-1 waits for the next page");
     let everything = ServerHits { hits: &[in_1], frontier: None };
     assert_eq!(search(&store, "ploy", Scope::AllMail, everything), vec![ar_1, in_2, in_1]);
+}
+
+/// `remote` filed in `mailbox` at `seconds`, in the conversation about the budget: answering the
+/// last of `earlier`, the messages before it, by their names.
+fn about_budget(remote: &str, mailbox: &str, seconds: i64, earlier: &[&str]) -> Header {
+    let references: Vec<String> = earlier.iter().map(|name| format!("<{name}@example.com>")).collect();
+    Header {
+        subject: "Re: Budget".to_owned(),
+        in_reply_to: references.last().cloned(),
+        references,
+        ..header(remote, &[mailbox], seconds)
+    }
+}
+
+/// HOME with two answers about the budget in its Inbox, read on to "A", whose first message is on
+/// its server alone, and a message about something else.
+fn answered() -> MailStore {
+    let mut store = store();
+    let headers = vec![
+        about_budget("2", "INBOX", 20, &["1"]),
+        about_budget("3", "INBOX", 30, &["1", "2"]),
+        header("other", &["INBOX"], 40),
+    ];
+    store.apply_changes(HOME, ChangeSet { cursor: Some(SyncCursor::new("A")), ..upserts(inbox(), headers) }).unwrap();
+    store
+}
+
+#[test]
+fn the_rest_of_a_conversation_is_asked_for_by_the_ids_it_names_oldest_first_each_once() {
+    let store = answered();
+    let three = named(&store, HOME, "3");
+    let (account, thread, search) = store.thread_search(three).unwrap();
+    assert_eq!(account, HOME);
+    assert_eq!(thread, store.message(three).unwrap().thread);
+    assert_eq!(store.thread_search(named(&store, HOME, "2")).map(|(_, thread, _)| thread), Some(thread));
+    assert_eq!(search.hint, None, "IMAP has no id of its own for it");
+    assert_eq!(search.message_ids, ["1@example.com", "2@example.com", "3@example.com"]);
+    assert_eq!(search.known, HashSet::from([reference("2"), reference("3"), reference("other")]));
+    assert_eq!(search.cursors, HashMap::from([(inbox(), SyncCursor::new("A"))]));
+    let listed: HashSet<_> = home_listing().into_iter().map(|mailbox| mailbox.id).collect();
+    assert_eq!(search.mailboxes.into_iter().map(|mailbox| mailbox.id).collect::<HashSet<_>>(), listed);
+}
+
+#[test]
+fn a_conversation_is_asked_for_by_its_servers_own_id_where_one_of_its_messages_carries_it() {
+    let mut store = store();
+    let unnamed =
+        Header { message_id: None, thread_hint: Some("thread-7".to_owned()), ..header("w-1", &["INBOX"], 10) };
+    let changes = ChangeSet { cursor: Some(SyncCursor::new("W")), ..upserts(SyncScope::Account, vec![unnamed]) };
+    store.apply_changes(WORK, changes).unwrap();
+
+    let (_, _, search) = store.thread_search(named(&store, WORK, "w-1")).unwrap();
+    assert_eq!(search.hint.as_deref(), Some("thread-7"));
+    assert!(search.message_ids.is_empty());
+}
+
+#[test]
+fn nothing_is_asked_for_a_conversation_that_carries_nothing_to_find_it_by() {
+    let mut store = store();
+    let unnamed = Header { message_id: None, ..header("1", &["INBOX"], 10) };
+    store
+        .apply_changes(HOME, ChangeSet { cursor: Some(SyncCursor::new("A")), ..upserts(inbox(), vec![unnamed]) })
+        .unwrap();
+    assert_eq!(store.thread_search(named(&store, HOME, "1")), None);
+    assert_eq!(store.thread_search(MessageId(999)), None, "a message not here");
+}
+
+#[test]
+fn nothing_is_asked_once_sync_has_read_every_mailbox_but_trash_and_junk_back_to_its_oldest_message() {
+    let mut store = answered();
+    let three = named(&store, HOME, "3");
+    let oldest =
+        ChangeSet { cursor: Some(SyncCursor::new("A-oldest")), reached_end: true, ..ChangeSet::older(inbox()) };
+    store.apply_changes(HOME, oldest).unwrap();
+    assert_eq!(store.thread_search(three), None, "the server keeps nothing older than Ore holds");
+
+    let trash = ChangeSet { cursor: Some(SyncCursor::new("T")), ..ChangeSet::new(SyncScope::Mailbox(name("Trash"))) };
+    store.apply_changes(HOME, trash).unwrap();
+    assert_eq!(store.thread_search(three), None, "older mail in Trash is no part of a conversation shown");
+
+    let archive =
+        ChangeSet { cursor: Some(SyncCursor::new("R")), ..ChangeSet::new(SyncScope::Mailbox(name("Archive"))) };
+    store.apply_changes(HOME, archive).unwrap();
+    assert!(store.thread_search(three).is_some(), "the Archive may keep older mail");
+}
+
+#[test]
+fn what_a_server_has_of_a_conversation_joins_it_here() {
+    let mut store = answered();
+    let three = named(&store, HOME, "3");
+    let found = vec![upserts(SyncScope::Mailbox(name("Archive")), vec![about_budget("1", "Archive", 10, &[])])];
+    let inserted = store.take_thread(HOME, found).unwrap();
+    let one = named(&store, HOME, "1");
+    assert_eq!(inserted, [one]);
+    assert_eq!(store.conversation(three), [one, named(&store, HOME, "2"), three]);
+    assert_eq!(store.take_thread(HOME, Vec::new()).unwrap(), [], "nothing found, nothing new");
+
+    let unlisted = vec![upserts(SyncScope::Mailbox(name("Elsewhere")), vec![header("4", &["Elsewhere"], 40)])];
+    assert!(store.take_thread(HOME, unlisted).is_err(), "a mailbox the server hasn't listed is refused");
 }

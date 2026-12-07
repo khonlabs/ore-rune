@@ -98,6 +98,10 @@ impl Session for Panics {
     ) -> Result<ore_core::SearchPage, ServerError> {
         panic!("a bug in the session")
     }
+
+    fn search_thread(&mut self, _: &ore_core::ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
+        panic!("a bug in the session")
+    }
 }
 
 fn name(remote: &str) -> RemoteMailboxId {

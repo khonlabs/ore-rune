@@ -9,7 +9,8 @@
 //! server's last version, one a server started afresh has never given, resets the scope. A server
 //! with a [`window`](DemoServer::window) lists only its newest messages at first, and the rest
 //! when read back ([`reading`]). It searches with its own simple search, as a real server does
-//! ([`searching`]).
+//! ([`searching`]), and finds the rest of a conversation by the Message-IDs it names
+//! ([`threads`]).
 //!
 //! Mail sent through it ([`DemoServer::transport`]) is filed in its Sent, as Gmail's is, and what
 //! the account sends itself arrives in its Inbox; it goes nowhere else. A draft saved to it is
@@ -28,7 +29,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use ore_core::{
     Call, Change, ChangeSet, DraftSave, Flags, Header, MailboxRole, Placement, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, SearchHits, SearchPage, ServerError, ServerSearch, SyncScope, SyncState, Timestamp, Work,
+    RemoteRef, SearchHits, SearchPage, ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch, Timestamp, Work,
 };
 use ore_mime::builder::{Built, adding_bcc};
 use ore_mime::message::ParsedMessage;
@@ -38,6 +39,7 @@ use crate::{SendError, Session, Transport};
 mod calendar;
 mod reading;
 mod searching;
+mod threads;
 mod watch;
 
 pub use calendar::{DemoCalendar, DemoCalendarSession};
@@ -416,6 +418,10 @@ impl Session for DemoSession {
             found(hits);
         }
         Ok(page)
+    }
+
+    fn search_thread(&mut self, thread: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
+        self.call()?.search_thread(thread)
     }
 }
 

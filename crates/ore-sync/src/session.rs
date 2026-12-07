@@ -4,7 +4,7 @@
 
 use ore_core::{
     Call, ChangeSet, DraftSave, MailboxRole, RemoteMailbox, RemoteRef, SearchHits, SearchPage, SenderAlias,
-    ServerError, ServerSearch, SyncScope, SyncState,
+    ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch,
 };
 
 /// The order a server's mailboxes are read in, where each is read by itself: what the person looks
@@ -82,6 +82,12 @@ pub trait Session: Send {
     /// sync has yet to read that Ore lacks is left to it. A query the server can't search for is
     /// refused.
     fn search(&mut self, search: &ServerSearch, found: &mut dyn FnMut(SearchHits)) -> Result<SearchPage, ServerError>;
+
+    /// What the server has of the conversation `thread` describes that Ore lacks, as change sets
+    /// with no cursor: they move no scope on, and none of the mail they bring arrived. It looks in
+    /// every mailbox but Trash and Junk, by the server's own id for the conversation where it has
+    /// one, else by the Message-IDs it names; mail sync has yet to read is left to sync.
+    fn search_thread(&mut self, thread: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError>;
 }
 
 /// The scopes of a server whose `mailboxes` are each read by itself, in [`READ_ORDER`]: one each,

@@ -12,19 +12,6 @@ fn search_gathers_what_it_found() {
     assert_eq!(found, Searched { uids: vec![4, 9, 12], highest_modseq: Some(50) });
 }
 
-/// What a header holds comes from anyone's mail: it goes as a string, never as Ore's own words.
-#[test]
-fn a_header_search_sends_what_it_looks_for_as_a_string() {
-    let mut quoted = client("", "* SEARCH 7\r\na1 OK\r\n");
-    let found = quoted.uid_search_header("Message-ID", "<m1@x>").unwrap();
-    assert_eq!(sent(&quoted), "a1 UID SEARCH HEADER \"Message-ID\" \"<m1@x>\"\r\n");
-    assert_eq!(found.uids, [7]);
-
-    let mut literal = client("LITERAL+", "a1 OK\r\n");
-    literal.uid_search_header("Message-ID", "<a\r\n\" ALL>").unwrap();
-    assert_eq!(sent(&literal), "a1 UID SEARCH HEADER \"Message-ID\" {10+}\r\n<a\r\n\" ALL>\r\n");
-}
-
 #[test]
 fn fetch_keeps_only_what_was_asked() {
     let mut client = client(

@@ -344,6 +344,7 @@ impl App {
         self.poll_alerts(now, tx);
         let read = self.refresh_bodies();
         self.look_nearby();
+        self.look_up_thread();
         read | self.refresh_invitations()
             | faces
             | changed

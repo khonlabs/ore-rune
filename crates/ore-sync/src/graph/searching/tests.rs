@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ore_core::{SyncCursor, SyncState};
+use ore_core::{RemoteMailboxId, SyncCursor, SyncState};
 
 use super::*;
 use crate::Session;

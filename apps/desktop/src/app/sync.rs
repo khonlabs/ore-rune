@@ -10,7 +10,7 @@
 //!
 //! Older mail than the store holds is read back from the servers that hold it as the person asks
 //! ([`older`]), and a search asks the servers for what they find, each account's beside its
-//! syncing ([`searching`]).
+//! syncing ([`searching`]); so is the rest of a conversation the reader opens ([`threads`]).
 //!
 //! Each account's mail is sent through its server's own transport ([`Servers::transport`]), handed
 //! out here so that no message is tried while its account waits for the person to sign in again.
@@ -44,6 +44,7 @@ use crate::App;
 use calendars::CalendarSyncs;
 use downloads::{Downloaded, Downloads, Wanted, worth_fetching};
 use searching::Searching;
+use threads::Threads;
 use watching::Watcher;
 
 mod calendars;
@@ -53,6 +54,7 @@ pub(crate) mod nearby;
 mod older;
 mod providers;
 mod searching;
+mod threads;
 mod watching;
 
 pub(crate) use providers::{Providers, Revoker, Servers};
@@ -79,6 +81,8 @@ pub(crate) struct Syncs {
     downloads: BTreeMap<AccountId, Downloads>,
     /// The search on the servers, and each account's worker asking them.
     searching: Searching,
+    /// The conversations whose servers were asked for the rest of them.
+    threads: Threads,
     /// Each account's calendars kept up to date with its calendar service.
     calendars: CalendarSyncs,
     wake: Wake,
@@ -116,6 +120,7 @@ impl Syncs {
             stopped: BTreeSet::new(),
             downloads: BTreeMap::new(),
             searching: Searching::default(),
+            threads: Threads::default(),
             calendars: CalendarSyncs::default(),
             wake,
         }
@@ -260,6 +265,7 @@ impl Syncs {
         self.lines.retain(|account, _| kept(account));
         self.downloads.retain(|account, _| kept(account));
         self.searching.follow(kept);
+        self.threads.follow(kept);
         self.unreached.retain(kept);
         self.stopped.retain(kept);
         for account in store.accounts() {

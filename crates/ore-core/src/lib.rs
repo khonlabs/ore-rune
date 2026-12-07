@@ -36,6 +36,7 @@ mod server;
 pub mod server_search;
 mod store;
 pub mod sync;
+pub mod thread_search;
 mod upload;
 
 pub use account::{Account, AccountEdit, Directory, Organization, Provider, Revocation, SenderAlias};
@@ -72,4 +73,5 @@ pub use store::{
     AccountRecord, Changes, MailStore, PendingWork, Saved, StoreError, Undo, base_subject, normalize_message_id,
 };
 pub use sync::ServerError;
+pub use thread_search::ThreadSearch;
 pub use upload::{DraftSave, SaveOutcome, Upload};

@@ -4,7 +4,7 @@
 //! mailbox does; the older ones wait to be read back. Without one, a first read reads everything.
 
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ore_core::{ChangeSet, Reading, RemoteRef, ServerError, SyncCursor, SyncScope, SyncState};
 
@@ -28,6 +28,29 @@ pub(super) struct Age {
 impl Age {
     pub(super) fn of(kept: &Kept) -> Self {
         Self { second: kept.header.received.as_second(), reference: kept.header.reference.clone() }
+    }
+}
+
+/// How far sync has read the server, by the cursor Ore keeps of it: what of the mail Ore lacks is
+/// new mail, sync's to bring, and none of what else the server is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Synced {
+    /// Not yet: none of it is new mail.
+    Never,
+    /// Up to this version: what changed since is new mail.
+    To(u64),
+    /// From a place this server never gave: sync reads it anew, and all of it is new mail till then.
+    Elsewhere,
+}
+
+impl Synced {
+    /// Whether `kept`, which Ore lacks, is new mail.
+    pub(super) fn is_new(self, kept: &Kept) -> bool {
+        match self {
+            Self::Never => false,
+            Self::To(version) => kept.version > version,
+            Self::Elsewhere => true,
+        }
     }
 }
 
@@ -61,6 +84,15 @@ impl Place {
 }
 
 impl Server {
+    /// How far sync has read the server by `cursors`, the account's.
+    pub(super) fn synced(&self, cursors: &HashMap<SyncScope, SyncCursor>) -> Result<Synced, ServerError> {
+        Ok(match cursors.get(&SyncScope::Account).map(Place::of).transpose()? {
+            None => Synced::Never,
+            Some(place) if place.version <= self.version => Synced::To(place.version),
+            Some(_) => Synced::Elsewhere,
+        })
+    }
+
     /// What changed since `state` says Ore read the server. A place past its last version, one a
     /// server started afresh has never given, resets the scope and reads it anew.
     pub(super) fn sync(&self, state: &SyncState) -> Result<ChangeSet, ServerError> {

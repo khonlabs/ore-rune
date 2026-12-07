@@ -113,10 +113,10 @@ pub struct MessageList {
     /// Where a search looks; back to All Mail when the search ends.
     within: Within,
     excerpts: Excerpts,
-    /// The rows on screen, by index.
+    /// The rows on screen, by index, as they were last seen.
     visible: Range<usize>,
-    /// What the list showed when its rows on screen were last seen near its end.
-    near_end: Option<Shown>,
+    /// What the list showed when its rows on screen were last seen.
+    seen_in: Option<Shown>,
     /// When the servers are asked for what the field holds, on the window's clock: once typing
     /// has paused on a query worth their time.
     servers_due: Option<f64>,
@@ -256,8 +256,7 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
         .reveal_selected(true)
         .virtual_selected_row(focus.as_deref())
         .on_visible_rows(|host: &mut H, visible| {
-            seen(host, &visible);
-            host.message_list_mut().visible = visible;
+            seen(host, visible);
             ask_excerpts(host);
             older::ask(host) | servers::ask_more(host)
         });
@@ -364,18 +363,21 @@ fn typed<H: MessageListHost>(host: &mut H, now: f64) {
     servers::typed(host, now);
 }
 
-/// The rows `visible` are on screen: notes whether they come near the end of what the list shows.
-fn seen<H: MessageListHost>(host: &mut H, visible: &Range<usize>) {
-    let near = visible.end + AHEAD >= rows(host).len();
+/// The rows `visible` are on screen, in what the list shows now.
+fn seen<H: MessageListHost>(host: &mut H, visible: Range<usize>) {
     let shown = host.message_list().shown(host.scope());
-    host.message_list_mut().near_end = near.then_some(shown);
+    let list = host.message_list_mut();
+    list.visible = visible;
+    list.seen_in = Some(shown);
 }
 
-/// Whether the list shows its end or comes near it: it is empty, or its rows on screen were last
-/// seen near the end of what it shows.
+/// Whether the list shows its end or comes near it: it is empty, or the rows last seen on screen,
+/// in what it shows now, are near the end of the rows it holds now. Rows that came since count:
+/// what was near the end of a few rows isn't near the end of the many a pass then brought.
 fn near_end<H: MessageListHost>(host: &H) -> bool {
     let list = host.message_list();
-    rows(host).is_empty() || list.near_end == Some(list.shown(host.scope()))
+    let count = rows(host).len();
+    count == 0 || (list.seen_in == Some(list.shown(host.scope())) && list.visible.end + AHEAD >= count)
 }
 
 /// Moves the search on by `event`, has the host find what that asks, keeps what is chosen to the

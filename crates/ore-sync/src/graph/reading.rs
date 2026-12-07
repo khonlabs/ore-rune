@@ -20,7 +20,7 @@
 //! round Graph no longer knows (it forgets them after a while) starts the first round again:
 //! Graph's ids never go stale, so nothing here is forgotten.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ore_core::{
     ChangeSet, Header, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncCursor, SyncScope, SyncState, Timestamp,
@@ -152,6 +152,17 @@ pub(super) fn refetch(api: &Api, folders: &Folders, references: &[RemoteRef]) ->
     changes.upserts = headers;
     changes.vanished = gone;
     Ok(changes)
+}
+
+/// Whether `message`, filed in `folder`, came within the mail sync has read of the folder by
+/// `cursors`, or the folder reads in words this session doesn't write: new mail since, when Ore
+/// lacks it, which sync is to bring.
+pub(super) fn is_new(message: &Message, folder: &RemoteMailboxId, cursors: &HashMap<SyncScope, SyncCursor>) -> bool {
+    match cursors.get(&SyncScope::Mailbox(folder.clone())).map(Cursor::of) {
+        None => false,
+        Some(None) => true,
+        Some(Some(cursor)) => cursor.holds(message.received_date_time.as_deref(), false),
+    }
 }
 
 /// The whole of message `reference`, as its RFC 5322 source.

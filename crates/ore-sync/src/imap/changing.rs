@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use ore_core::{Call, Change, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
-use ore_imap::{Fetch, Store, UidSet};
+use ore_imap::{Fetch, SearchKey, Store, UidSet};
 use ore_mime::headers::Headers;
 use ore_mime::message::HeaderSummary;
 
@@ -145,7 +145,7 @@ fn message_ids<D: Dial>(link: &mut Link<D>, set: &UidSet) -> Result<Vec<(u32, St
 /// server finds a header field by any text in it, so each one it finds is checked for the id
 /// whole: one whose id only holds this one is another message.
 fn with_message_id<D: Dial>(link: &mut Link<D>, message_id: &str) -> Result<Vec<u32>, ServerError> {
-    let found = link.run(|client| client.uid_search_header("Message-ID", message_id))?;
+    let found = link.run(|client| client.uid_search_keys(&[SearchKey::Header("Message-ID", message_id.to_owned())]))?;
     if found.uids.is_empty() {
         return Ok(Vec::new());
     }

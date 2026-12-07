@@ -42,3 +42,21 @@ fn no_keys_find_every_message() {
     assert_eq!(sent(&client), "a1 UID SEARCH ALL\r\n");
     assert!(found.uids.is_empty());
 }
+
+#[test]
+fn a_header_field_is_named_as_it_is_and_searched_for_text_within_it() {
+    let mut quoted = client("", "* SEARCH 4\r\na1 OK\r\n");
+    let id = || "root@example.com".to_owned();
+    let keys = [Or(Box::new(Header("Message-ID", id())), Box::new(Header("References", id())))];
+    let found = quoted.uid_search_keys(&keys).unwrap();
+    assert_eq!(
+        sent(&quoted),
+        "a1 UID SEARCH OR HEADER Message-ID \"root@example.com\" HEADER References \"root@example.com\"\r\n"
+    );
+    assert_eq!(found.uids, [4]);
+
+    // What a header holds comes from anyone's mail: it goes as a string, never as Ore's own words.
+    let mut literal = client("LITERAL+", "a1 OK\r\n");
+    literal.uid_search_keys(&[Header("Message-ID", "<a\r\n\" ALL>".to_owned())]).unwrap();
+    assert_eq!(sent(&literal), "a1 UID SEARCH HEADER Message-ID {10+}\r\n<a\r\n\" ALL>\r\n");
+}
