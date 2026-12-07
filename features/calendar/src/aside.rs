@@ -53,7 +53,7 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
         let id = occurrence.id();
         let look = Look::new(occurrence, host.calendars(), zone, half.now(), browsing.picked() == Some(&id), k.dark);
         let key = format!("aside-{}", when::event_key(&id));
-        half.hang_details(&id, &key, Hang::Beside);
+        half.drew(&id, &key, Hang::Beside);
         let listed = listing::event(occurrence, &look, day, zone, scheme)
             .key(key)
             .on_press(move |host: &mut H| reveal(host, id.clone(), day));

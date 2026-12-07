@@ -26,6 +26,7 @@ mod page;
 mod schedule;
 mod search;
 mod settings;
+mod shown;
 pub mod sidebar;
 mod time_grid;
 mod values;
@@ -134,9 +135,9 @@ pub struct CalendarHalf {
     search: search::Search,
     /// Go to Date…'s month, under the page's title.
     go_to: go_to::GoToDate,
-    /// Where the details of the event whose details show hang from, as the page last drew it: the
-    /// first place it drew the event ([`CalendarHalf::hang_details`]).
-    details_anchor: RefCell<Option<details::Anchor>>,
+    /// Where the page drew each event when it was last drawn ([`CalendarHalf::drew`]): the
+    /// details hang from there, and the keyboard picks among those events.
+    shown: RefCell<shown::Shown>,
     /// The notes of the event whose details show, read, kept until they change.
     notes: Derived<Text>,
     /// The link in an event's details waiting for the person's word, as something about it could
@@ -167,7 +168,7 @@ impl CalendarHalf {
             settings: settings::SettingsMenus::default(),
             search: search::Search::default(),
             go_to: go_to::GoToDate::default(),
-            details_anchor: RefCell::default(),
+            shown: RefCell::default(),
             notes: Derived::new(),
             link_check: None,
             asking: asking::Asking::Nothing,
@@ -391,8 +392,9 @@ pub fn custom_repeat<H: CalendarHost>(host: &mut H) -> bool {
 /// the year.
 pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let half = host.calendar_half();
-    half.details_anchor.take();
-    let (page, aside) = if half.is_searching() {
+    let searching = half.is_searching();
+    half.shown.borrow_mut().redraw((!searching).then(|| half.browsing.page()));
+    let (page, aside) = if searching {
         (search::view(host, scheme), None)
     } else {
         let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
@@ -402,7 +404,8 @@ pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> 
             Kind::Year => year::view(host, &drawn.busy, scheme),
             Kind::Schedule => schedule::view(host, &drawn, scheme),
         };
-        let aside = aside::view(host, &drawn, scheme);
+        // The editor takes the place of the day listed beside the month or the year.
+        let aside = if half.editor.is_open() { None } else { aside::view(host, &drawn, scheme) };
         details::popover(host, &drawn, scheme, layer);
         (page, aside)
     };

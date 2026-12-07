@@ -1,9 +1,10 @@
 //! A page's events sorted out once, as its views draw them: bars across the days for all-day
 //! events and long ones, each day's timed events, where the person works each day, which the day
 //! and week views write under the date rather than draw as an event, and how much of each day
-//! events take, which the year shades its days by.
+//! events take, which the year shades its days by. The keyboard goes through the events in the
+//! order the days list them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -66,6 +67,41 @@ impl Drawn {
         // Stable: of two starting together, the spanning one, the longer, stays first.
         events.sort_by_key(|occurrence| (!occurrence.time.is_all_day(), occurrence.time.window(zone).start));
         events
+    }
+
+    /// The event `steps` on (back, when negative) from `picked` among the page's that `shown` says
+    /// were drawn, in the order the keyboard goes through them ([`Drawn::in_order`]): with none of
+    /// them picked, the first, or the last going back. None past either end.
+    pub(crate) fn step_from(
+        &self,
+        picked: Option<&EventId>,
+        steps: isize,
+        days: &[Date],
+        zone: &TimeZone,
+        shown: impl Fn(&EventId) -> bool,
+    ) -> Option<EventId> {
+        let order: Vec<EventId> = self.in_order(days, zone).into_iter().filter(|id| shown(id)).collect();
+        let next = match picked.and_then(|picked| order.iter().position(|id| id == picked)) {
+            Some(at) => at.checked_add_signed(steps)?,
+            None if steps < 0 => order.len().checked_sub(1)?,
+            None => 0,
+        };
+        order.into_iter().nth(next)
+    }
+
+    /// The page's events, each once, day by day of `days` as each day lists them ([`Drawn::of_day`]).
+    fn in_order(&self, days: &[Date], zone: &TimeZone) -> Vec<EventId> {
+        let mut seen = HashSet::new();
+        let mut order = Vec::new();
+        for (place, &day) in days.iter().enumerate() {
+            for occurrence in self.of_day(place, day, zone) {
+                let id = occurrence.id();
+                if seen.insert(id.clone()) {
+                    order.push(id);
+                }
+            }
+        }
+        order
     }
 }
 

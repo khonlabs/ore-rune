@@ -150,7 +150,7 @@ fn week_row<H: CalendarHost>(host: &H, drawn: &Drawn, week: &[Date], shape: Week
         let chip = movable(chips::bar::<H>(occurrence, &look(occurrence, picked), continues, zone, scheme), occurrence);
         let columns = [bar.first, bar.last + 1 - bar.first, week.len()];
         let key = when::event_key_on(&bar.id, week[bar.first]);
-        half.hang_details(&bar.id, &key, Hang::Under);
+        half.drew(&bar.id, &key, Hang::Under);
         area = area.child(across(key, columns, top(bar.row), chip));
     }
     for line in &layout.chips {
@@ -158,7 +158,7 @@ fn week_row<H: CalendarHost>(host: &H, drawn: &Drawn, week: &[Date], shape: Week
         let picked = browsing.picked() == Some(&line.id);
         let chip = movable(chips::line::<H>(occurrence, &look(occurrence, picked), zone, scheme), occurrence);
         let key = when::event_key_on(&line.id, week[line.column]);
-        half.hang_details(&line.id, &key, Hang::Beside);
+        half.drew(&line.id, &key, Hang::Beside);
         area = area.child(across(key, [line.column, 1, week.len()], top(line.row), chip));
     }
     for (&column, &hidden) in &layout.hidden {

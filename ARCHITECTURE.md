@@ -1712,7 +1712,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   (ไปวันนั้นแล้วเปิดรายละเอียด)
 - **จัด event ครั้งเดียวต่อ frame** — `Drawn::new` แยก event ของหน้าเป็นแถบหลายวัน (`spanning`: ทั้งวัน หรือยาวตั้งแต่หนึ่งวัน),
   event มีเวลาของแต่ละวัน (`timed`: ข้ามเที่ยงคืนอยู่ทั้งสองวัน), ที่ทำงานของแต่ละวัน (`places`: Day/Week เขียนใต้วันที่ ไม่วาดเป็น
-  event) และนาทีที่ไม่ว่างต่อวัน (`busy`); `of_day` คือ event ของวันหนึ่งตามลำดับที่ list: ทั้งวันก่อน แล้วตามเวลาเริ่ม ยาวก่อนสั้น
+  event) และนาทีที่ไม่ว่างต่อวัน (`busy`); `of_day` คือ event ของวันหนึ่งตามลำดับที่ list: ทั้งวันก่อน แล้วตามเวลาเริ่ม ยาวก่อนสั้น;
+  `step_from` เดินลำดับเดียวกันวันต่อวันให้คีย์บอร์ด (แต่ละ event ครั้งเดียว, กรองด้วยสิ่งที่หน้าวาดจริง)
 - **Day/Week** (`time_grid`) — คอลัมน์ต่อวัน, แถบทั้งวันด้านบน, ไม้บรรทัด 24 ชั่วโมงที่เลื่อนได้ (เปิดที่ต้นชั่วโมงทำงาน หรือก่อน
   ตอนนี้หนึ่งชั่วโมงในวันนี้) วาง event ซ้อนกันตาม layout ของ `ore-calendar` และเส้นเวลาตอนนี้
 - **Month** (`month`) — สัปดาห์เต็มของเดือนแบ่งความสูงเท่ากัน ความสูงของสัปดาห์แรก (`Seen::week_height`) บอกว่ามีที่กี่แถว
@@ -1744,16 +1745,20 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     `services_searched(words)` ทุก frame (คำใหม่ = ยังไม่ถาม). scene `calendar-search-older` (kickoff ของ demo)
 - **คีย์และเมนู** (`keys`) — ตารางเดียว `[(Command, Keys)]` ที่หน้าต่างอ่านขณะครึ่งปฏิทินแสดง Settings แสดง และ menu bar
   เสนอ: view (d w m y a ของ Google Calendar หรือ ⌘1–⌘5 ของ Apple Calendar), Today (t, ⌘T), Go to Date… (g, ⇧⌘T), หน้าก่อน/
-  ถัดไป (k / j, ⌥⌘← / ⌥⌘→ บน Mac, Ctrl+PgUp / Ctrl+PgDn ที่อื่น), Refresh Calendars (⇧⌘N), ความสูงของชั่วโมง (⌘+ หรือ ⌘=,
-  ⌘-, ⌘0; ทำเฉพาะ Day/Week), New Event (c, ⌘N; เปิดเมื่อมีปฏิทินให้ใส่), Save Event (⌘S; ชื่อ "Add Event" สำหรับ event ใหม่,
-  เปิดเมื่อ `Panel::can_save`), Open Event (e, ⌘O; เปิดเมื่อเลือก event ไว้และรายละเอียดยังไม่เปิด), Edit Event (⌘E),
+  ถัดไป (k / j, ⌥⌘← / ⌥⌘→ บน Mac, Ctrl+PgUp / Ctrl+PgDn ที่อื่น, ← / →), Refresh Calendars (⇧⌘N), ความสูงของชั่วโมง (⌘+
+  หรือ ⌘=, ⌘-, ⌘0; ทำเฉพาะ Day/Week), New Event (c, ⌘N; เปิดเมื่อมีปฏิทินให้ใส่), Save Event (⌘S; ชื่อ "Add Event" สำหรับ
+  event ใหม่, เปิดเมื่อ `Panel::can_save`), Next / Previous Event (↓ หรือ Tab / ↑ หรือ ⇧Tab; ไม่อยู่ในเมนู — เลือก event ถัดไป/
+  ก่อนหน้าในบรรดาที่หน้าวาดไว้ (`Shown`) ตามลำดับ `Drawn::step_from`: วันต่อวัน ทั้งวันก่อน แล้วตามเวลาเริ่มและชื่อ แต่ละ event
+  ครั้งเดียวในวันแรกที่มันอยู่, ยังไม่เลือก → ตัวแรก/ตัวสุดท้าย; `scroll_into_view` ที่ที่มันถูกวาดก่อน และรายละเอียดที่เปิดอยู่ตามไป
+  (`Browsing::pick_in_turn`); เลยปลาย → false แล้ว rune ส่ง Tab ต่อให้ focus เดินผ่าน control ของหน้าต่าง), Open Event (e, ⌘O,
+  Return; เปิดเมื่อเลือก event ไว้และรายละเอียดยังไม่เปิด, เลื่อน event เข้ามาให้รายละเอียดห้อย), Edit Event (⌘E),
   Duplicate Event (⌘D), Join Video Call (⇧⌘J), Email Guests…, Accept / Maybe / Decline (ไม่มีคีย์ของตัวเอง: อยู่ในเมนู Event,
   `NONE` ไม่ขึ้นใน Settings), ย้าย (`Nudge`: ⌥↑ / ⌥↓ เร็ว/ช้าลง 15 นาที, ⌥← / ⌥→ วันก่อน/วันถัดไป ผ่าน `actions::nudge`
   — เปิดเมื่อ `actions::nudged` ให้เวลาใหม่: event ทั้งวันไม่ย้ายด้วยนาที), Delete Event (Backspace, Delete, ⌘⌫), Deselect
   Event (Escape; ไม่อยู่ในเมนู) — คำสั่งของ event ทำกับ event ที่เลือกผ่าน `Actions::of` ตัวเดียวกับรายละเอียดและเมนูของ event
   จึงเปิด/ปิดตรงกันทุกที่. ระหว่าง editor เปิด สิ่งที่จะเปลี่ยน event ที่เลือกไว้ข้างหลัง (Open, คำตอบ, ย้าย, Delete) รอ — ⌫ บน
-  switch ที่ focus อยู่จึงไม่ลบ event; chord (⌘S) ทำงานแม้กำลังพิมพ์ คีย์เดี่ยวไม่ ส่วน ⌥ + ลูกศรช่องที่กำลังพิมพ์เก็บไว้เลื่อน
-  caret. `takes(keys)` บอกหน้าต่างว่าคีย์ไหนเป็นของปฏิทิน (⌘N ของ New Message เป็นของ New Event
+  switch ที่ focus อยู่จึงไม่ลบ event; chord (⌘S) ทำงานแม้กำลังพิมพ์ คีย์เดี่ยวไม่ ส่วนคีย์ที่ไม่ได้กด ⌘ ⌃ หรือ ⌥ (ลูกศร, Tab,
+  Return, ⌫) เป็นของช่องที่กำลังพิมพ์ (`command_for` ไม่ตอบ) และ ⌥ + ลูกศรช่องก็เก็บไว้เลื่อน caret. `takes(keys)` บอกหน้าต่างว่าคีย์ไหนเป็นของปฏิทิน (⌘N ของ New Message เป็นของ New Event
   ขณะครึ่งปฏิทินแสดง). `command_for(press, tx)`, `run(host, command, tx)`,
   `offers(host)` (ชื่อตามที่จะทำ: `stepping(kind, ±1)` = "Next Week", "Previous Four Weeks" ซึ่งลูกศรใน header ใช้เป็น
   tooltip ด้วย; เปิดเฉพาะเมื่อจะทำอะไร; คำตอบที่ตอบอยู่ติ๊ก), `shortcuts()` (กลุ่ม "Calendar")
@@ -1765,8 +1770,10 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **รายละเอียดของ event** (`details`, key `calendar-details`) — กด event ที่ไหนก็ได้ (block, แถบ, เส้นในเดือน, แถวของ Schedule)
   เลือกมันและเปิดรายละเอียดใน popover ที่ห้อยจาก chip นั้น ไม่มี scrim: หน้ายังรับการกด — กด event อื่นเปิดของอันนั้นแทน กดชั่วโมง
   หรือวันว่างปล่อย event, Escape (`El::on_escape` ของ popover) ปิดรายละเอียดโดย event ยังเลือกอยู่ Escape อีกทีปล่อย
-  - **ห้อยจากไหน** — ระหว่างวาด chip ของ event นั้นแต่ละตัวบอก `CalendarHalf::hang_details(id, key, Hang)` ตัวแรกที่วาดชนะ
-    (`RefCell<Option<Anchor>>` ล้างต้น `view` และ `details::popover` เอาไปท้าย `view`); `Hang::Beside` (block ใน Week, เส้นในเดือน,
+  - **ห้อยจากไหน** (`shown`) — ระหว่างวาด ทุก chip บอก `CalendarHalf::drew(id, key, Hang)` และ `Shown` จำที่แรกที่วาดแต่ละ
+    event (`HashMap<EventId, Place>` ของหน้าที่วาด: `redraw(page)` ล้างต้น `view`, ระหว่างค้นหาเป็น None; `place(page, id)`
+    ไม่ตอบเมื่อหน้าเปลี่ยนแล้วแต่ยังไม่ได้วาด) — รายละเอียดห้อยจากที่นั้น และคีย์บอร์ดเลือกได้เฉพาะ event เหล่านี้ (เดือนพับวันที่แน่นไว้,
+    ปีวาดเฉพาะวันที่แสดงข้าง ๆ, editor ที่เปิดแทนที่วันข้างเดือน); `Hang::Beside` (block ใน Week, เส้นในเดือน,
     แถวของ aside) = `Placement::RightStart` กลับซ้ายเมื่อขวาไม่พอ, `Hang::Under` (แถบทั้งวัน/หลายวัน, แถวของ Schedule, block ใน
     Day ซึ่งห้อยใต้บรรทัดชื่อ `chips::title_key(key)` เพราะ block กว้างเต็มหน้า) = `Placement::BottomStart` กลับขึ้นเมื่อล่างไม่พอ;
     `popover::anchored` ของ rune-kit ดันให้อยู่ในหน้าต่าง. event ที่หน้าไม่ได้วาด (อยู่สัปดาห์อื่น, เดือนพับไว้ใน "N more") ไม่มี

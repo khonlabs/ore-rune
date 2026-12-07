@@ -118,3 +118,53 @@ fn each_day_counts_the_minutes_its_events_take() {
     assert_eq!(drawn.busy.get(&date(2026, 12, 10)), Some(&480), "the offsite: a working day");
     assert_eq!(drawn.busy.get(&date(2026, 12, 9)), None, "declined takes no time");
 }
+
+/// The id of the event the page draws titled `title`.
+fn id_of(drawn: &Drawn, title: &str) -> EventId {
+    let mut occurrences = drawn.spanning.iter().chain(drawn.timed.iter().flatten());
+    occurrences.find(|occurrence| occurrence.event.title == title).map(Occurrence::id).expect(title)
+}
+
+/// Where stepping `steps` from the event titled `from` (none, when None) lands, among the events
+/// the page drew but `folded`: its title.
+fn step(drawn: &Drawn, from: Option<&str>, steps: isize, folded: &[&str]) -> Option<String> {
+    let picked = from.map(|title| id_of(drawn, title));
+    let folded: Vec<EventId> = folded.iter().map(|title| id_of(drawn, title)).collect();
+    let shown = |id: &EventId| !folded.contains(id);
+    let id = drawn.step_from(picked.as_ref(), steps, &week(), &TimeZone::UTC, shown)?;
+    Some(drawn.find(&id)?.event.title.clone())
+}
+
+#[test]
+fn the_keyboard_goes_through_the_page_day_by_day_each_event_once_on_its_first_day() {
+    let drawn = drawn(&store(), &week(), true);
+    let order = ["Standup", "Design review", "Offsite", "Late call"];
+    for pair in order.windows(2) {
+        assert_eq!(step(&drawn, Some(pair[0]), 1, &[]).as_deref(), Some(pair[1]));
+        assert_eq!(step(&drawn, Some(pair[1]), -1, &[]).as_deref(), Some(pair[0]));
+    }
+    assert_eq!(step(&drawn, Some("Late call"), 1, &[]), None, "past the end");
+    assert_eq!(step(&drawn, Some("Standup"), -1, &[]), None, "before the start");
+    assert_eq!(step(&drawn, Some("Standup"), 2, &[]).as_deref(), Some("Offsite"));
+}
+
+#[test]
+fn with_none_of_the_page_picked_the_keyboard_starts_at_the_first_or_going_back_the_last() {
+    let drawn = drawn(&store(), &week(), true);
+    assert_eq!(step(&drawn, None, 1, &[]).as_deref(), Some("Standup"));
+    assert_eq!(step(&drawn, None, -1, &[]).as_deref(), Some("Late call"));
+    let elsewhere = EventId { calendar: TEAM, event: "on-another-page".to_owned(), instance: None };
+    let first = drawn.step_from(Some(&elsewhere), 1, &week(), &TimeZone::UTC, |_| true);
+    assert_eq!(first, Some(id_of(&drawn, "Standup")), "picked off the page");
+    let empty = Drawn::new(&[], &week(), &TimeZone::UTC, true);
+    assert_eq!(empty.step_from(None, 1, &week(), &TimeZone::UTC, |_| true), None);
+    assert_eq!(empty.step_from(None, -1, &week(), &TimeZone::UTC, |_| true), None);
+}
+
+#[test]
+fn the_keyboard_passes_over_what_the_page_did_not_draw() {
+    let drawn = drawn(&store(), &week(), false);
+    assert_eq!(step(&drawn, Some("Standup"), 1, &[]).as_deref(), Some("Offsite"), "declined, hidden");
+    assert_eq!(step(&drawn, Some("Standup"), 1, &["Offsite"]).as_deref(), Some("Late call"), "folded away");
+    assert_eq!(step(&drawn, None, -1, &["Late call"]).as_deref(), Some("Offsite"));
+}

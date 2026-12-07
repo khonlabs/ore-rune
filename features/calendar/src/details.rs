@@ -10,17 +10,16 @@
 mod sections;
 pub(crate) mod words;
 
-use ore_calendar::event::EventId;
 use ore_core::document::{Href, LinkCheck};
 use ore_ui::widgets::LinkCheckDialog;
 use ore_ui::{Scheme, space};
 use rune::{El, ScrollSpec, Tx, col};
 use rune_kit::{Placement, popover};
 
+use crate::CalendarHost;
 use crate::actions::Actions;
 use crate::drawn::Drawn;
 use crate::look::Look;
-use crate::{CalendarHalf, CalendarHost};
 
 use sections::Details;
 
@@ -39,33 +38,12 @@ pub(crate) enum Hang {
     Under,
 }
 
-/// Where the details hang as the page is drawn: from the element keyed `key`, `hang` from it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Anchor {
-    key: String,
-    hang: Hang,
-}
-
-impl CalendarHalf {
-    /// Notes that the page drew event `id` as the element keyed `key`: its details, when they show,
-    /// hang from the first place the page draws it, `hang` from there.
-    pub(crate) fn hang_details(&self, id: &EventId, key: &str, hang: Hang) {
-        if self.browsing.details() != Some(id) {
-            return;
-        }
-        let mut anchor = self.details_anchor.borrow_mut();
-        if anchor.is_none() {
-            *anchor = Some(Anchor { key: key.to_owned(), hang });
-        }
-    }
-}
-
 /// The details of the event whose details show, hanging from where the page drew it: none while
 /// it drew none of it, as a month that folds a crowded day away.
 pub(crate) fn popover<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme, layer: &mut Vec<El>) {
     let half = host.calendar_half();
     let Some(id) = half.browsing.details() else { return };
-    let Some(anchor) = half.details_anchor.take() else { return };
+    let Some(place) = half.shown.borrow().place(half.browsing.page(), id).cloned() else { return };
     let Some(occurrence) = drawn.find(id) else { return };
     let k = &scheme.kit;
     let store = host.calendars();
@@ -95,12 +73,12 @@ pub(crate) fn popover<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme,
     if let Some(footer) = details.footer() {
         surface = surface.child(footer);
     }
-    let placement = match anchor.hang {
+    let placement = match place.hang {
         Hang::Beside => Placement::RightStart,
         Hang::Under => Placement::BottomStart,
     };
     let surface = popover::raised(k, surface.clip_rounded(k.radius.lg), k.radius.lg);
-    layer.push(popover::anchored(k, surface, &anchor.key, placement, space::XS));
+    layer.push(popover::anchored(k, surface, &place.key, placement, space::XS));
 }
 
 /// The person pressed a link in the details to `href`, where each link to it reads as one of

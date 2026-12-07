@@ -183,7 +183,7 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         }
         let columns = [bar.first, bar.last + 1 - bar.first, days];
         let key = when::event_key(&bar.id);
-        half.hang_details(&bar.id, &key, Hang::Under);
+        half.drew(&bar.id, &key, Hang::Under);
         area = area.child(across(key, columns, top(bar.lane), chip));
     }
     let ghost = half.dragging.ghost(drawn, store, zone);

@@ -160,6 +160,15 @@ impl Browsing {
         self.picked = id.map_or(Picked::Nothing, Picked::Event);
     }
 
+    /// Picks `id` in place of the event picked, as the keyboard goes through the page: its details
+    /// show if the other's did, as a press on another event shows its.
+    pub fn pick_in_turn(&mut self, id: EventId) {
+        self.picked = match self.picked {
+            Picked::Details(_) => Picked::Details(id),
+            Picked::Nothing | Picked::Event(_) => Picked::Event(id),
+        };
+    }
+
     /// Picks `id` and opens its details.
     pub fn open(&mut self, id: EventId) {
         self.picked = Picked::Details(id);

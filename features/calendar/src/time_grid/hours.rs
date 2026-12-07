@@ -204,8 +204,8 @@ fn day_column<H: CalendarHost>(host: &H, day: Date, occurrences: &[Occurrence], 
         // A day's block is about as wide as the page: the details hang under its first line.
         let key = when::event_key_on(&slot.id, day);
         match half.browsing().kind() {
-            Kind::Day => half.hang_details(&slot.id, &chips::title_key(&key), Hang::Under),
-            _ => half.hang_details(&slot.id, &key, Hang::Beside),
+            Kind::Day => half.drew(&slot.id, &chips::title_key(&key), Hang::Under),
+            _ => half.drew(&slot.id, &key, Hang::Beside),
         }
         let mut block = chips::block::<H>(occurrence, &look, size, zone, scheme, &key);
         if actions::may_move(occurrence, store) {

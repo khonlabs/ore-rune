@@ -371,6 +371,25 @@ fn while_the_calendar_shows_its_keys_come_first_and_the_mails_do_nothing() {
     press(&mut rt, Key::Command('f'), command());
     assert!(typing(&mut rt));
     assert_eq!(rt.state.half, Half::Calendar);
+
+    // The field keeps the keys held without ⌘, ⌃ or ⌥: the arrows move its caret.
+    let before = anchor(&rt);
+    for key in [Key::Left, Key::Right, Key::Down, Key::Enter] {
+        press(&mut rt, key, Mods::default());
+    }
+    assert_eq!(anchor(&rt), before, "← and → step no page while typing");
+}
+
+#[test]
+fn with_no_event_for_it_to_pick_in_the_calendar_tab_moves_through_the_window() {
+    let (mut rt, woken, _) = reading_inbox();
+    rt.update(|app, _| app.show_half(Half::Calendar));
+    settle(&mut rt, &woken);
+    let focused = |rt: &Runtime<App>| rt.elements().into_iter().any(|element| element.focused);
+    assert!(!focused(&rt));
+    press(&mut rt, Key::Tab, Mods::default());
+    assert_eq!(rt.state.calendar.half.browsing().picked(), None, "no calendar, no event");
+    assert!(focused(&rt), "the first of the window's controls");
 }
 
 #[test]

@@ -6,7 +6,8 @@ use ore_ui::keys::Press;
 use rune::{Key, KeyEvent, KeyPlatform, Mods, Runtime};
 
 use super::*;
-use crate::tests::{Host, OWN, TEAM, at, host, settle, time_of, today, window};
+use crate::tests::{Host, OWN, TEAM, at, element, host, meeting, settle, shown, time_of, today, window};
+use crate::when;
 
 /// Presses `key` with `mods` as the window hands it to the calendar while it shows, with no single
 /// key: a chord. True when the calendar did something with it.
@@ -132,7 +133,9 @@ fn the_menu_offers_what_would_do_something_now() {
             "Next Week",
             "Refresh Calendars",
             "Zoom In",
-            "Zoom Out"
+            "Zoom Out",
+            "Next Event",
+            "Previous Event"
         ],
         "not the week, which shows, nor today, which the page is on, nor the actual size, which it is"
     );
@@ -192,6 +195,8 @@ fn settings_lists_every_key_under_calendar() {
             "Zoom In",
             "Zoom Out",
             "Actual Size",
+            "Next Event",
+            "Previous Event",
             "Open Event",
             "Edit Event",
             "Duplicate Event",
@@ -372,4 +377,133 @@ fn a_nudge_waits_while_the_editor_is_open() {
     assert!(!offered(&rt, Command::Nudge(Nudge::Later)).1);
     assert!(!press(&mut rt, Key::Down, option()));
     assert_eq!(time_of(&rt, &standup), utc("2026-12-08T09:00:00Z", "2026-12-08T09:15:00Z"));
+}
+
+fn picked(rt: &Runtime<Host>) -> Option<String> {
+    rt.state.half.browsing().picked().map(|id| id.event.clone())
+}
+
+fn shift_tab() -> (Key, Mods) {
+    (Key::Tab, Mods { shift: true, ..Mods::default() })
+}
+
+#[test]
+fn the_arrows_and_tab_pick_the_events_the_page_draws_in_turn_and_return_opens_one() {
+    let mut rt = window(host(Kind::Week));
+    assert_eq!(offered(&rt, Command::PreviousEvent), ("Previous Event", true), "the last, going back");
+    assert!(press(&mut rt, Key::Down, Mods::default()), "none picked: the first");
+    assert_eq!(picked(&rt).as_deref(), Some("Standup"));
+    assert!(press(&mut rt, Key::Down, Mods::default()));
+    assert_eq!(picked(&rt).as_deref(), Some("Design review"));
+    assert!(press(&mut rt, Key::Tab, Mods::default()));
+    assert_eq!(picked(&rt).as_deref(), Some("Offsite"), "on Thursday and Friday, once");
+    assert!(press(&mut rt, Key::Tab, Mods::default()));
+    assert_eq!(picked(&rt).as_deref(), Some("Late call"));
+    assert_eq!(offered(&rt, Command::NextEvent), ("Next Event", false));
+    assert!(!press(&mut rt, Key::Tab, Mods::default()), "past the end: Tab moves on through the window");
+    assert_eq!(picked(&rt).as_deref(), Some("Late call"));
+
+    let (key, mods) = shift_tab();
+    assert!(press(&mut rt, key, mods));
+    assert_eq!(picked(&rt).as_deref(), Some("Offsite"));
+    assert!(press(&mut rt, Key::Enter, Mods::default()), "Return opens it");
+    assert_eq!(rt.state.half.browsing().details().map(|id| id.event.as_str()), Some("Offsite"));
+    assert!(press(&mut rt, Key::Up, Mods::default()));
+    let details = rt.state.half.browsing().details().map(|id| id.event.clone());
+    assert_eq!(details.as_deref(), Some("Design review"), "the details go along, as a press on another shows its");
+    assert!(shown(&rt, "calendar-details"));
+    assert!(press(&mut rt, Key::Up, Mods::default()));
+    assert!(!press(&mut rt, Key::Up, Mods::default()), "before the first");
+    assert_eq!(picked(&rt).as_deref(), Some("Standup"));
+}
+
+#[test]
+fn picking_from_the_keyboard_scrolls_the_event_into_view() {
+    let mut host = host(Kind::Week);
+    host.choices.hour_height = host.choices.hour_height.taller().and_then(HourHeight::taller).unwrap();
+    let mut rt = window(host);
+    let late = EventId { calendar: OWN, event: "Late call".to_owned(), instance: None };
+    let hours = element(&rt, "hours").rect;
+    let seen = |rt: &Runtime<Host>| {
+        let [_, top, _, height] = element(rt, &when::event_key_on(&late, date(2026, 12, 11))).rect;
+        top >= hours[1] && top + height <= hours[1] + hours[3]
+    };
+    assert!(!seen(&rt), "at 11 at night, below the working day");
+    let (key, mods) = shift_tab();
+    assert!(press(&mut rt, key, mods), "the last");
+    assert_eq!(picked(&rt).as_deref(), Some("Late call"));
+    settle(&mut rt);
+    assert!(seen(&rt), "scrolled to");
+
+    rt.update(|_, tx| tx.scroll_to_y("hours", 0.0));
+    settle(&mut rt);
+    assert!(!seen(&rt), "scrolled away");
+    assert!(press(&mut rt, Key::Enter, Mods::default()));
+    settle(&mut rt);
+    assert!(seen(&rt), "back for its details to hang from");
+}
+
+#[test]
+fn the_left_and_right_arrows_step_the_pages_either_side() {
+    let mut rt = window(host(Kind::Week));
+    assert!(press(&mut rt, Key::Right, Mods::default()));
+    assert_eq!(anchor(&rt), today() + 1.week());
+    assert!(press(&mut rt, Key::Left, Mods::default()));
+    assert!(press(&mut rt, Key::Left, Mods::default()));
+    assert_eq!(anchor(&rt), today() - 1.week());
+    let previous = offers(&rt.state).into_iter().find(|offer| offer.command == Command::Previous).unwrap();
+    assert_ne!(previous.keys.menu_key(), "left".parse().ok(), "the menu shows the chord, not the arrow");
+}
+
+#[test]
+fn the_keyboard_passes_over_what_a_month_folds_away_until_its_day_is_listed() {
+    let mut host = host(Kind::Month);
+    let crowd: Vec<_> = (0..8)
+        .map(|hour| {
+            let (start, end) = (format!("2026-12-08T1{hour}:00:00Z"), format!("2026-12-08T1{hour}:30:00Z"));
+            meeting(OWN, &format!("Crowd {hour}"), &start, &end)
+        })
+        .collect();
+    let page = ore_calendar::store::EventPage { calendar: OWN, events: crowd, removed: Vec::new(), listing: None };
+    host.store.apply_events(page);
+    let mut rt = window(host);
+    let tabbed = |rt: &mut Runtime<Host>| {
+        rt.update(|host, _| host.half.browsing_mut().pick(None));
+        let mut order = Vec::new();
+        while press(rt, Key::Tab, Mods::default()) {
+            order.push(picked(rt).unwrap());
+        }
+        order
+    };
+    let folded = |rt: &Runtime<Host>, remote: &str| {
+        let id = EventId { calendar: OWN, event: remote.to_owned(), instance: None };
+        !shown(rt, &when::event_key_on(&id, date(2026, 12, 8)))
+    };
+    let order = tabbed(&mut rt);
+    let tuesday: Vec<String> = (0..8).map(|hour| format!("Crowd {hour}")).collect();
+    let showing: Vec<&String> = tuesday.iter().filter(|remote| !folded(&rt, remote)).collect();
+    assert!(showing.len() < tuesday.len(), "Tuesday is crowded: {showing:?}");
+    let crowd: Vec<&String> = order.iter().filter(|remote| remote.starts_with("Crowd")).collect();
+    assert_eq!(crowd, showing, "only what shows");
+
+    rt.update(|host, _| host.half.browsing_mut().list_day(date(2026, 12, 8)));
+    settle(&mut rt);
+    let order = tabbed(&mut rt);
+    assert_eq!(order[..9], [&["Standup".to_owned()], &tuesday[..]].concat(), "listed beside the month");
+}
+
+#[test]
+fn the_year_and_a_search_draw_no_event_to_pick_but_a_day_listed_beside_the_year() {
+    let mut rt = window(host(Kind::Year));
+    assert!(!press(&mut rt, Key::Down, Mods::default()));
+    rt.update(|host, _| host.half.browsing_mut().list_day(date(2026, 12, 8)));
+    settle(&mut rt);
+    assert!(press(&mut rt, Key::Down, Mods::default()));
+    assert_eq!(picked(&rt).as_deref(), Some("Standup"));
+    assert!(!press(&mut rt, Key::Down, Mods::default()), "the day's only event");
+
+    let mut rt = window(host(Kind::Week));
+    rt.update(|host, _| host.half.search_for("standup"));
+    settle(&mut rt);
+    assert!(!press(&mut rt, Key::Down, Mods::default()), "what the search finds shows in the page's place");
 }
