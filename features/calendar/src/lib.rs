@@ -146,6 +146,8 @@ pub struct CalendarHalf {
     search: search::Search,
     /// Go to Date…'s month, under the page's title.
     go_to: go_to::GoToDate,
+    /// Whether the View menu is open, the views folded into it while the header is narrow.
+    view_menu: bool,
     /// Where the page drew each event when it was last drawn ([`CalendarHalf::drew`]): the
     /// details hang from there, and the keyboard picks among those events.
     shown: RefCell<shown::Shown>,
@@ -181,6 +183,7 @@ impl CalendarHalf {
             settings: settings::SettingsMenus::default(),
             search: search::Search::default(),
             go_to: go_to::GoToDate::default(),
+            view_menu: false,
             shown: RefCell::default(),
             notes: Derived::new(),
             link_check: None,
@@ -252,15 +255,16 @@ impl CalendarHalf {
     }
 
     /// Whether the calendar asks something over the window: a calendar's or an event's context
-    /// menu, a calendar's settings, Add Calendar, Go to Date…'s month, whether to open a link from
-    /// an event's details, what a change to an event reaches, or whether to let go of the changes
-    /// made in the editor. Nothing behind it moves by key or from the menu bar.
+    /// menu, a calendar's settings, Add Calendar, Go to Date…'s month, the View menu, whether to
+    /// open a link from an event's details, what a change to an event reaches, or whether to let
+    /// go of the changes made in the editor. Nothing behind it moves by key or from the menu bar.
     pub fn is_asking(&self) -> bool {
         self.calendar_menu.is_some()
             || self.calendar_settings.is_open()
             || self.add_calendar.is_open()
             || self.event_menu.is_some()
             || self.go_to.is_open()
+            || self.view_menu
             || self.link_check.is_some()
             || self.asking != asking::Asking::Nothing
             || self.editor.is_asking()
@@ -285,6 +289,7 @@ impl CalendarHalf {
         self.add_calendar.close();
         self.event_menu = None;
         self.go_to.close();
+        self.view_menu = false;
         self.browsing.close_details();
         self.link_check = None;
         self.asking = asking::Asking::Nothing;

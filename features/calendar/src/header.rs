@@ -1,12 +1,15 @@
 //! The calendar's part of the toolbar: the button that adds an event, what the page shows, which
-//! opens Go to Date…, the arrows and Today to move through the pages, and the views to choose from.
+//! opens Go to Date…, the arrows and Today to move through the pages, and the views to choose from:
+//! tabs while the title has room beside them to read whole, else one menu.
 
 use jiff::civil::Date;
 use ore_calendar::describe::long_date;
 use ore_calendar::event::EventId;
-use ore_ui::{Scheme, icons, space};
-use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl};
+use ore_ui::{Scheme, icons, space, widgets};
+use rune::{El, TextStyle, Tx, col, icon, row, text};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem, SegmentedControl,
+};
 
 use crate::keys::{NEW_EVENT, stepping};
 use crate::{Browsing, CalendarHost, Kind, actions, go_to};
@@ -14,6 +17,17 @@ use crate::{Browsing, CalendarHost, Kind, actions, go_to};
 /// The key of the button that opens a new event: the editor hands the keyboard back to it as it
 /// closes.
 pub(crate) const NEW_EVENT_BUTTON: &str = "calendar-new-event";
+/// The key of the heading: how wide it stands says how much of the title shows.
+const HEADING: &str = "calendar-heading";
+/// The key of the views, as tabs or as the menu they fold into.
+const VIEWS: &str = "calendar-views";
+/// Between the heading's lines and its edges.
+const HEADING_INSET: f32 = space::SM;
+/// How far short of what the title needs the room for it may fall, as layout rounds, and still
+/// read whole.
+const ROUNDING: f32 = 0.5;
+/// How large the chevron of the View menu's button is drawn.
+const CHEVRON: f32 = 12.0;
 
 /// The button that opens a new event in the editor, where the mail's toolbar has the one that
 /// writes a new message; its tooltip names its key, the single one while `single_keys` are on. Off
@@ -35,76 +49,174 @@ pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, single_keys:
 
 /// What the page shows, as its title says ("December 2026", "Nov – Dec 2026"), and what more there
 /// is to say of it under that ("Week 50", "Wednesday · Today"). Pressing it opens Go to Date…, the
-/// month hanging under it laid in `layer`.
+/// month hanging under it laid in `layer`. It is what gives way when the toolbar is short of room,
+/// the title cut short, once the views have folded into their menu ([`navigation`]).
 pub fn heading<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     let browsing = host.calendar_half().browsing();
-    let page = browsing.page();
+    let (title, subtitle) = heading_lines(browsing);
     let mut lines = col()
-        .key("calendar-heading")
+        .key(HEADING)
         .min_w(0.0)
         .shrink()
-        .px(space::SM)
+        .px(HEADING_INSET)
         .radius(k.radius.sm)
         .role("button")
-        .label(format!("{}, Go to Date", page.title()))
+        .label(format!("{title}, Go to Date"))
         .help(long_date(browsing.anchor()))
         .focusable(true)
         .on_press_tx(|host: &mut H, tx: &mut Tx| {
             go_to::open(host, tx);
         })
-        .child(text(page.title()).key("calendar-title").font(k.ty.ui_medium).color(k.c.text_base).truncate());
-    if let Some(subtitle) = page.subtitle(browsing.today()) {
+        .child(text(title).key("calendar-title").font(title_font(k)).color(k.c.text_base).truncate());
+    if let Some(subtitle) = subtitle {
         lines = lines.child(text(subtitle).key("calendar-subtitle").font(k.ty.small).color(k.c.text_muted).truncate());
     }
-    go_to::popover(host, k.interactive(lines), scheme, layer)
+    // The month's anchor stands in the toolbar for the heading, so it gives way as the heading does.
+    go_to::popover(host, k.interactive(lines), scheme, layer).shrink().min_w(0.0)
 }
 
-/// ‹ Today › to move through the pages, and the views side by side.
-pub fn navigation<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
+/// The heading's lines: the page's title, and what more there is to say of it.
+fn heading_lines(browsing: &Browsing) -> (String, Option<String>) {
+    let page = browsing.page();
+    (page.title(), page.subtitle(browsing.today()))
+}
+
+/// How the heading sets the page's title.
+fn title_font(k: &Kit) -> TextStyle {
+    k.ty.ui_medium
+}
+
+/// How wide the heading stands with its lines whole.
+fn heading_width(k: &Kit, browsing: &Browsing) -> f32 {
+    let measured = |line: &str, font: TextStyle| rune::text::measure(line, &[], font, None).0;
+    let (title, subtitle) = heading_lines(browsing);
+    let title = measured(&title, title_font(k));
+    let widest = subtitle.map_or(title, |subtitle| title.max(measured(&subtitle, k.ty.small)));
+    widest + 2.0 * HEADING_INSET
+}
+
+/// ‹ Today › to move through the pages, on the quiet track the views beside it stand on so the two
+/// read as one row, and the views: tabs, each as wide as its name, while the title has room
+/// beside them to read whole; else one menu naming the view that shows, as in a narrow window.
+/// `spare` is what the toolbar the header stands in has to spare, beyond what it holds; the open
+/// menu is laid in `layer`.
+pub fn navigation<H: CalendarHost>(host: &H, scheme: &Scheme, spare: f32, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     let browsing = host.calendar_half().browsing();
-    let previous = IconButton::new(&icons::PREVIOUS)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Previous")
-        .help(stepping(browsing.kind(), -1))
-        .on_press(|host: &mut H| move_page(host, |browsing| browsing.step(-1)))
-        .build(k)
-        .key("calendar-previous");
+    let titles = Kind::ALL.map(Kind::title);
+    let tabs = widgets::segments_width(k, &titles);
+    let views = match Views::fitting(shared_room(spare), heading_width(k, browsing), tabs) {
+        Views::Tabs => view_tabs::<H>(browsing, &titles, tabs, k),
+        Views::Menu => view_menu(host, k, layer),
+    };
+    row().key("calendar-navigation").gap(space::SM).center_y().child(moving::<H>(browsing, k)).child(views)
+}
+
+/// How the views stand in the header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Views {
+    /// Side by side, each as wide as its name.
+    Tabs,
+    /// Folded into one menu.
+    Menu,
+}
+
+impl Views {
+    /// Tabs while the title reads whole beside them: `room` is what the title and the views share
+    /// ([`shared_room`]), `title` what the title needs to read whole and `tabs` how wide the tabs
+    /// stand. Tabs until the header is first laid out.
+    fn fitting(room: Option<f32>, title: f32, tabs: f32) -> Views {
+        match room {
+            Some(room) if room - tabs < title - ROUNDING => Views::Menu,
+            _ => Views::Tabs,
+        }
+    }
+}
+
+/// What the title and the views had together as the header was last laid out, what the toolbar
+/// had to spare (`spare`) included: theirs to share however the views stand, as the title gives
+/// way where the views don't. None before the header is first laid out.
+fn shared_room(spare: f32) -> Option<f32> {
+    let (heading, views) = (rune::memo::layout_with(HEADING, width), rune::memo::layout_with(VIEWS, width));
+    Some(heading? + spare + views?)
+}
+
+/// How wide a laid-out rect is.
+fn width(rect: [f32; 4]) -> f32 {
+    rect[2]
+}
+
+/// ‹ Today › on its track, each as tall as the track.
+fn moving<H: CalendarHost>(browsing: &Browsing, k: &Kit) -> El {
+    let arrow = |glyph, label, step: i32| {
+        IconButton::new(glyph)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Large)
+            .label(label)
+            .help(stepping(browsing.kind(), step))
+            .on_press(move |host: &mut H| move_page(host, |browsing| browsing.step(step)))
+            .build(k)
+    };
     let today = Button::new("Today")
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Regular)
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Large)
         .help("Go to Today")
         .disabled(browsing.is_on_today())
         .on_press(|host: &mut H| move_page(host, Browsing::go_to_today))
         .build(k)
         .key("calendar-today");
-    let next = IconButton::new(&icons::NEXT)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Next")
-        .help(stepping(browsing.kind(), 1))
-        .on_press(|host: &mut H| move_page(host, |browsing| browsing.step(1)))
-        .build(k)
-        .key("calendar-next");
-    let titles: Vec<&str> = Kind::ALL.iter().map(|kind| kind.title()).collect();
+    widgets::track(
+        k,
+        [
+            arrow(&icons::PREVIOUS, "Previous", -1).key("calendar-previous"),
+            today,
+            arrow(&icons::NEXT, "Next", 1).key("calendar-next"),
+        ],
+    )
+}
+
+/// The views as tabs named `titles`, each as wide as its name: `width` together.
+fn view_tabs<H: CalendarHost>(browsing: &Browsing, titles: &[&str], width: f32, k: &Kit) -> El {
     let shown = Kind::ALL.iter().position(|kind| *kind == browsing.kind());
-    let views = SegmentedControl::new(&titles, shown)
+    SegmentedControl::new(titles, shown)
         .label("View")
         .as_tabs()
-        .fit()
+        .width(Some(width))
         .on_pick(|host: &mut H, i, _: &mut Tx| {
             if let Some(&kind) = Kind::ALL.get(i) {
                 show(host, kind);
             }
         })
         .build(k)
-        .key("calendar-views");
-    row()
-        .key("calendar-navigation")
-        .gap(space::SM)
-        .center_y()
-        .child(row().gap(space::XS).center_y().child(previous).child(today).child(next))
-        .child(views)
+        .key(VIEWS)
+}
+
+/// The views folded into one menu on the tabs' track, its button naming the view that shows.
+fn view_menu<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
+    let half = host.calendar_half();
+    let shown = half.browsing().kind();
+    let button = Button::new(shown.title())
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Large)
+        .trailing(icon(&icons::DROP_DOWN, CHEVRON).color(k.c.icon_muted))
+        .help("View")
+        .on_press(|host: &mut H| host.calendar_half_mut().view_menu = true)
+        .build(k)
+        .key("calendar-view-button");
+    let menu = Menu::new("calendar-view")
+        .label("View")
+        .trigger(button)
+        .open(half.view_menu)
+        .on_close(|host: &mut H| host.calendar_half_mut().view_menu = false);
+    let menu = Kind::ALL.into_iter().fold(menu, |menu, kind| {
+        let item = MenuItem::new(kind.title()).key(format!("calendar-view-{}", kind.name())).checked(kind == shown);
+        menu.item(item.on_select(move |host: &mut H| {
+            host.calendar_half_mut().view_menu = false;
+            show(host, kind);
+        }))
+    });
+    widgets::track(k, [menu.build(k, layer)]).key(VIEWS)
 }
 
 /// Moves the page as `go` says, ending a search: the page it moves to is what the person
@@ -138,3 +250,6 @@ pub(crate) fn reveal<H: CalendarHost>(host: &mut H, id: EventId, day: Date) {
         host.keep_view(after);
     }
 }
+
+#[cfg(test)]
+mod tests;

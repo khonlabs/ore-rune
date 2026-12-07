@@ -250,6 +250,7 @@ pub static SETTINGS: Icon = Icon {
 
 const CHEVRON_LEFT: &str = r#"<path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#;
 const CHEVRON_RIGHT: &str = r#"<path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#;
+const CHEVRON_DOWN: &str = r#"<path d="M3.5 6L8 10.5L12.5 6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#;
 
 /// A chevron pointing back: to the page this one was opened from.
 pub static BACK: Icon = Icon { name: "ore-back", view: 16.0, body: CHEVRON_LEFT };
@@ -262,6 +263,10 @@ pub static PREVIOUS: Icon = Icon { name: "ore-previous", view: 16.0, body: CHEVR
 
 /// A chevron pointing right: the period after this one, as next week.
 pub static NEXT: Icon = Icon { name: "ore-next", view: 16.0, body: CHEVRON_RIGHT };
+
+/// A chevron pointing down: a button that opens a menu to choose from, as the calendar's views
+/// fold into when the header is narrow.
+pub static DROP_DOWN: Icon = Icon { name: "ore-drop-down", view: 16.0, body: CHEVRON_DOWN };
 
 /// Two columns of dots: a handle that drags its row to a new place.
 pub static GRIP: Icon = Icon {

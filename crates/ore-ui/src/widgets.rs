@@ -2,8 +2,8 @@
 
 use std::ops::Range;
 
-use rune::{Align, Color, El, Image, Span, SurfaceFit, Tx, col, el, rich, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, DialogMetrics, Kit};
+use rune::{Align, Color, El, Image, Shadow, Span, SurfaceFit, Tx, col, el, rich, row, text};
+use rune_kit::{Button, ButtonVariant, Dialog, DialogMetrics, Kit, SegmentedMetrics};
 
 use crate::{Scheme, space};
 
@@ -87,6 +87,38 @@ pub fn face(scheme: &Scheme, initials: &str, logo: Option<&Image>) -> El {
     }
 }
 
+/// `controls` side by side on the quiet track a rune-kit `SegmentedControl` stands on, at its
+/// height, ringed as it is: buttons that read as one row with tabs beside them, the calendar's
+/// ‹ Today › with its views. Each control is as tall as the track: `ControlSize::Large`.
+pub fn track(k: &Kit, controls: impl IntoIterator<Item = El>) -> El {
+    let m = segmented(k);
+    row()
+        .h(m.height)
+        .center_y()
+        .radius(m.radius)
+        .fill(k.c.layer_01)
+        .padding(m.inset)
+        .gap(m.gap)
+        .box_shadow(Shadow { spread: 0.5, color: k.c.border_base, ..Shadow::default() })
+        .children(controls)
+}
+
+/// How wide a rune-kit `SegmentedControl` of `labels` stands with each segment as wide as its
+/// label: give it to `SegmentedControl::width` for tabs sized to their names rather than each as
+/// wide as the widest, as the kit sizes them once an equal share would cut one
+/// (`Kit::segments_fit_labels`, on in Ore's theme).
+pub fn segments_width(k: &Kit, labels: &[&str]) -> f32 {
+    let m = segmented(k);
+    let segments: f32 =
+        labels.iter().map(|label| rune::text::measure(label, &[], k.ty.ui, None).0 + 2.0 * m.padding_x).sum();
+    segments + 2.0 * m.inset + m.gap * labels.len().saturating_sub(1) as f32
+}
+
+/// How the kit draws a `SegmentedControl`.
+fn segmented(k: &Kit) -> SegmentedMetrics {
+    k.metrics.segmented.unwrap_or_else(|| SegmentedMetrics::kit(k))
+}
+
 /// A dialog's content, inset to line up with its title and its buttons. A rune-kit `Dialog`
 /// pads its header and footer by its metrics but leaves its body to what goes in it.
 pub fn dialog_body(k: &Kit, content: El) -> El {
@@ -155,3 +187,6 @@ impl LinkCheckDialog<'_> {
             .build(k, layer);
     }
 }
+
+#[cfg(test)]
+mod tests;

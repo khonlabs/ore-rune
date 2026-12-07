@@ -139,8 +139,14 @@ fn calendar_toolbar(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> Toolbar {
         .leading(halves(s, scheme))
         .leading(calendar::new_event_button(s, scheme, s.choices.single_keys))
         .leading(calendar::heading(s, scheme, layer))
-        .trailing(calendar::navigation(s, scheme))
+        .trailing(calendar::navigation(s, scheme, toolbar_spare(), layer))
         .trailing(calendar::search_field(s, scheme))
+}
+
+/// What the toolbar had to spare beyond what it holds as it was last laid out: how wide the
+/// rune-kit `Toolbar`'s spacer between its sides stood. None to spare before its first layout.
+fn toolbar_spare() -> f32 {
+    rune::memo::layout_in_with("toolbar", "spacer", |rect| rect[2]).unwrap_or(0.0)
 }
 
 /// Mail | Calendar as symbols, the switch between the window's halves: first in the toolbar, so

@@ -20,8 +20,8 @@ fn found(id: &EventId) -> String {
 /// The toolbar's search field and arrows over the calendar's page.
 pub(super) fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(host.dark, Contrast::Standard);
-    let toolbar = row().child(navigation(host, scheme)).child(field(host, scheme));
     let mut layer = Vec::new();
+    let toolbar = row().child(navigation(host, scheme, 0.0, &mut layer)).child(field(host, scheme));
     let page = crate::view(host, scheme, &mut layer);
     rune_kit::root(col().w_full().h_full().child(toolbar).child(page), layer)
 }

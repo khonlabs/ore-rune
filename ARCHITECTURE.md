@@ -1951,6 +1951,15 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   Day, กด event เปิดวันนั้นใน Day พร้อมรายละเอียดของมัน (`Browsing::reveal`), ปุ่ม × ปิด
 - **แถว event** (`listing::event`) — ที่เดียวที่ Schedule กับ aside ใช้: เวลาในวันนั้น (`when::on_day`), จุดสี (วงเมื่อยังไม่ตอบ),
   ชื่อ, ที่, เครื่องหมาย video call, คำตอบ; event ที่จบแล้วจางลง
+- **header** (`header::navigation`, key `calendar-navigation`) — ท้าย toolbar ของปฏิทิน: ‹ Today › บนราง (`widgets::track`:
+  พื้นเงียบ `layer_01`, สูงและโค้งเท่า segmented control) ข้าง view ทั้งห้าเป็น tab ที่กว้างเท่าชื่อของแต่ละอัน
+  (`SegmentedControl::width(segments_width(…))` กับ `Kit::segments_fit_labels`) — ทั้งสองกลุ่มสูงเท่ากัน. หน้าต่างแคบจน tab
+  จะบังชื่อหน้า → view พับเป็นปุ่ม "Week ⌄" บนรางเดียวกัน ที่เปิด rune-kit `Menu` ("View", ติ๊กที่แสดง; key `calendar-view-button`,
+  `calendar-view-{name}`; `CalendarHalf::view_menu` นับใน `is_asking`) ก่อนชื่อจะถูกตัด เหมือน `ViewThatFits` ของเดิม. กฎ
+  (`Views::fitting`) เป็น pure: ที่ที่ชื่อกับ view ใช้ร่วมกัน = ความกว้างของชื่อ + ที่ว่างของ toolbar (spacer ของ rune-kit
+  `Toolbar` ที่ app อ่านด้วย `memo::layout_in_with` แล้วส่งมา) + ความกว้างของ view — คงที่ไม่ว่า view จะยืนแบบไหน เพราะชื่อหด
+  ให้; tab เมื่อที่ที่เหลือหลังหัก tab ≥ ที่ชื่อต้องการทั้งบรรทัด (ก่อน layout ครั้งแรกเป็น tab). anchor ของ Go to Date… ที่ห่อชื่อ
+  หดตามชื่อ (`shrink().min_w(0)`) ด้านซ้ายของ toolbar จึงไม่ล้นทับด้านขวา
 - **ค้น** (`search`) — ช่องค้นอยู่ท้าย toolbar ของปฏิทิน (key `calendar-search`) ค้นขณะพิมพ์; ระหว่างค้นผลแทนหน้า (และ
   aside): หัว "Coming Up" / "Past" ค้างบนสุด, แต่ละช่วงของวันมีบรรทัดวันจาง ๆ (เติมปีเมื่อไม่ใช่ปีนี้), แถวเป็น
   `listing::event` (key `calendar-found-{event_key}`); กดแถวเปิดวันนั้นใน Day พร้อมรายละเอียดของ event และจบการค้น; ไม่เจอ →

@@ -537,6 +537,13 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
     ก่อนปิดหายไป
   - composer ที่ยังเตรียมตอบหรือแก้เมลของ account ที่ลบ (ยังไม่มีอะไรที่เขียน) ปิดไปกับเมลนั้น; ปิด composer ที่ย่ออยู่แล้วต้องถาม
     → ขยายให้เห็นคำถาม
+- [x] header ของปฏิทิน (0.0.21 "The calendar header keeps the title and Today in place in a narrow window", 0.0.22 "The
+  arrows and Today sit on the same quiet track as the view tabs") — ‹ Today › บนรางพื้นเงียบสูงเท่า tab ของ view, tab กว้างเท่า
+  ชื่อของมัน, และหน้าต่างแคบพับ view เป็นเมนู View ก่อนชื่อหน้าจะถูกตัด เหมือน `ViewThatFits` ของเดิม (ชื่อหน้าได้ที่ก่อน);
+  ต่างจากเดิม:
+  - เลือกจากความกว้างที่ layout ครั้งก่อนวัดได้ (ชื่อ, ที่ว่างของ toolbar, view) ด้วยกฎ pure (`Views::fitting`) แทนให้ layout
+    ลองทุกแบบ — Rune ไม่มี `ViewThatFits`; ผลจึงตามขนาดหน้าต่างใน frame ถัดไป
+  - แก้ไประหว่างทาง: anchor ของ Go to Date… ที่ห่อชื่อหน้าไม่หด ชื่อจึงล้นทับปุ่มด้านขวาเมื่อหน้าต่างแคบ แทนที่จะถูกตัดในที่ของมัน
 - [ ] accent ที่เลือกใน System Settings แทน vermilion ("An accent you chose in System Settings still replaces vermilion") —
   ยังทำไม่ได้: Rune รายงานแค่ `controlAccentColor` ซึ่งเป็นสีน้ำเงินของระบบเมื่อผู้ใช้ไม่ได้เลือก (Multicolor) Ore จึงแยกไม่ออกว่า
   ผู้ใช้เลือกน้ำเงินเองหรือไม่ได้เลือก; ต้องให้ Rune บอกว่ามี accent ที่ผู้ใช้เลือกหรือไม่ (ค่าเดียวกับที่ AppKit ใช้ตัดสิน

@@ -1,3 +1,4 @@
+use ore_feature_calendar::Kind;
 use rune::{Pick, Runtime};
 
 use crate::App;
@@ -56,4 +57,38 @@ fn the_sidebars_toggle_stays_past_the_traffic_lights_whether_the_sidebar_is_open
     rt.frame(1.0 / 60.0);
     assert!(rt.state.sidebar.is_open());
     assert_eq!(rect(&rt, "sidebar-toggle"), open);
+}
+
+/// The window made `width` points wide, its height kept, and drawn so.
+fn resize(rt: &mut Runtime<App>, width: f32) {
+    rt.set_viewport((width, crate::SIZE.1), 2.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn the_calendar_header_folds_its_views_into_a_menu_before_it_cuts_the_title_short() {
+    let (mut rt, woken) = window(demo());
+    settle(&mut rt, &woken);
+    tap_tab(&mut rt, "Calendar");
+    settle(&mut rt, &woken);
+    assert!(rt.presented("calendar-views/segment0").is_some(), "the views as tabs, the window as wide as it opens");
+    let whole = rect(&rt, "calendar-title")[2];
+
+    resize(&mut rt, 1000.0);
+    assert!(rt.presented("calendar-views/segment0").is_none());
+    assert!(rt.presented("calendar-view-button").is_some(), "the views folded into one menu");
+    assert_eq!(rect(&rt, "calendar-title")[2], whole, "the title whole still");
+    let [x, _, w, _] = rect(&rt, "calendar-heading");
+    assert!(x + w <= rect(&rt, "calendar-navigation")[0], "the heading clear of the arrows");
+
+    click(&mut rt, &woken, "calendar-view-button");
+    assert!(rt.state.calendar.half.is_asking(), "the menu open");
+    click(&mut rt, &woken, "calendar-view-month");
+    assert_eq!(rt.state.calendar.half.browsing().kind(), Kind::Month);
+    assert!(!rt.state.calendar.half.is_asking(), "the menu closed");
+
+    resize(&mut rt, crate::SIZE.0);
+    assert!(rt.presented("calendar-views/segment2").is_some(), "the tabs again, Month among them");
+    assert!(rt.presented("calendar-view-button").is_none());
 }
