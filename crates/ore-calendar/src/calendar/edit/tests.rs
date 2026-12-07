@@ -60,16 +60,21 @@ fn a_name_of_the_persons_own_shows_in_place_of_the_calendars_until_cleared() {
 fn a_colour_picked_from_the_palette_is_saved_as_its_service_gives_it() {
     let calendar = ploys();
     let mut edit = CalendarEdit::of(&calendar);
-    edit.pick_color("10");
+    edit.pick_color(Some("10"));
     assert_eq!(edit.color(&calendar, &palette()), Some("10"));
     let background = "#16a765".to_owned();
     let foreground = "#1d1d1d".to_owned();
     assert_eq!(edit.changes(&calendar, &palette()), [CalendarListChange::Color { background, foreground }]);
-    edit.pick_color("2");
+    edit.pick_color(Some("2"));
     assert!(edit.changes(&calendar, &palette()).is_empty(), "the colour it has");
 
     let own = Calendar { background: Some("#123456".to_owned()), ..ploys() };
-    assert_eq!(CalendarEdit::of(&own).color(&own, &palette()), None, "a colour the palette hasn’t");
+    let mut edit = CalendarEdit::of(&own);
+    assert_eq!(edit.color(&own, &palette()), None, "a colour the palette hasn’t");
+    edit.pick_color(Some("10"));
+    edit.pick_color(None);
+    assert_eq!(edit.color(&own, &palette()), None, "back to its own");
+    assert!(edit.changes(&own, &palette()).is_empty(), "which it keeps");
 }
 
 #[test]

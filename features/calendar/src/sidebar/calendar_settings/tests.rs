@@ -164,7 +164,7 @@ fn notifications_come_and_go_up_to_as_many_as_a_calendar_keeps() {
 }
 
 #[test]
-fn a_colour_of_its_own_leads_the_palettes_until_another_is_picked() {
+fn a_colour_of_its_own_leads_the_palettes_to_go_back_to() {
     let mut host = host(Kind::Week);
     let swatch = Swatch { background: "#ac725e".to_owned(), foreground: "#1d1d1d".to_owned() };
     host.store
@@ -175,7 +175,42 @@ fn a_colour_of_its_own_leads_the_palettes_until_another_is_picked() {
     assert!(shown(&rt, &key("color-own")));
     click(&mut rt, &key("color-1"));
     assert_eq!(picked(&rt).as_deref(), Some("1"));
-    assert!(!shown(&rt, &key("color-own")), "picked from the palette, its own goes");
+    assert!(shown(&rt, &key("color-own")), "its own stays, to go back to");
+    click(&mut rt, &key("color-own"));
+    assert_eq!(picked(&rt), None);
+    click(&mut rt, &key("save"));
+    assert_eq!(calendar(&rt, TEAM).background.as_deref(), Some("#7bd148"), "it keeps its own");
+}
+
+#[test]
+fn picking_a_colour_moves_none_and_each_says_its_name() {
+    let mut rt = colorful();
+    open_settings(&mut rt, TEAM);
+    let dots = ["color-1", "color-2", "color-10"].map(key);
+    let before = dots.clone().map(|dot| element(&rt, &dot).rect);
+    click(&mut rt, &key("color-10"));
+    assert_eq!(picked(&rt).as_deref(), Some("10"));
+    assert_eq!(dots.map(|dot| element(&rt, &dot).rect), before, "the ring fills room every dot keeps");
+    let target = element(&rt, &key("color-10"));
+    assert!(target.rect[2] >= 24.0 && target.rect[3] >= 24.0, "as big a target as a small control");
+    assert_eq!(target.help.as_deref(), Some("Color 10"), "its name on hover");
+}
+
+#[test]
+fn a_palette_of_many_colours_wraps_within_the_sheet() {
+    let mut host = host(Kind::Week);
+    let swatch = Swatch { background: "#ac725e".to_owned(), foreground: "#1d1d1d".to_owned() };
+    let calendars = (1..=24).map(|id| (id.to_string(), swatch.clone())).collect();
+    host.store.set_palette(ACCOUNT, Palette { calendars, ..Palette::default() });
+    let mut rt = window(host);
+    open_settings(&mut rt, TEAM);
+    let row = element(&rt, &key("colors")).rect;
+    let (first, last) = (element(&rt, &key("color-1")).rect, element(&rt, &key("color-24")).rect);
+    assert!(last[1] > first[1], "onto another line");
+    for id in 1..=24 {
+        let dot = element(&rt, &key(&format!("color-{id}"))).rect;
+        assert!(dot[0] + dot[2] <= row[0] + row[2] + 0.5, "color {id} within the sheet");
+    }
 }
 
 #[test]

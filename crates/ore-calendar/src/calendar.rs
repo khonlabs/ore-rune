@@ -137,6 +137,14 @@ impl Palette {
     pub fn calendar_colors(&self) -> Vec<(&str, &Swatch)> {
         in_order(&self.calendars)
     }
+
+    /// The calendar colour `calendar` has, by its id, whatever its letters' case; none while it
+    /// has one of its own this palette hasn't, or none at all.
+    pub fn calendar_color(&self, calendar: &Calendar) -> Option<&str> {
+        let background = calendar.background.as_deref()?;
+        let mut colors = self.calendars.iter();
+        colors.find(|(_, swatch)| swatch.background.eq_ignore_ascii_case(background)).map(|(id, _)| id.as_str())
+    }
 }
 
 /// `colors` in the service's order: its ids are numbers.

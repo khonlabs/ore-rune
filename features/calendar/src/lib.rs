@@ -10,6 +10,7 @@ mod asking;
 mod browsing;
 mod chips;
 mod choices;
+mod color_picker;
 mod day;
 mod details;
 mod dragging;

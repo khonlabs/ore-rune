@@ -13,7 +13,8 @@ use rune_kit::{Kit, Select, SelectOption, Switch, TextArea, TextInput};
 
 use super::{Editor, Field, KEY, Menu, Over, change, close_menu, edit, guests, reminders, toggle_menu, when};
 use crate::CalendarHost;
-use crate::look::{calendar_tint, swatch_tint};
+use crate::color_picker::ColorPicker;
+use crate::look::calendar_tint;
 
 /// How wide the names in front of a row's control are: room for "Visibility".
 pub(super) const LABEL_WIDTH: f32 = 10.0 * space::GRID;
@@ -21,8 +22,7 @@ pub(super) const LABEL_WIDTH: f32 = 10.0 * space::GRID;
 const CHOICE_LINE: f32 = 20.0;
 /// The lines of the notes field before it scrolls.
 const NOTE_ROWS: usize = 4;
-/// The size of a colour's swatch, and of the dot by a calendar's name.
-const SWATCH: f32 = 2.5 * space::GRID;
+/// The size of the dot by a calendar's name.
 const DOT: f32 = space::SM;
 /// The mark beside a note.
 const MARK: f32 = 14.0;
@@ -194,14 +194,13 @@ impl<H: CalendarHost> Sections<'_, H> {
         let store = self.host.calendars();
         let Some(calendar) = self.editor.draft.calendar(store) else { return el() };
         let palette = store.account(calendar.account).map(|account| account.palette.event_colors()).unwrap_or_default();
-        let own = self.event().color.as_deref();
-        let may = self.permissions().change_own_settings;
-        let mut swatches = vec![swatch::<H>(k, calendar_tint(calendar, k.dark), None, own.is_none(), may)];
-        for (id, colors) in palette {
-            let Some(tint) = swatch_tint(colors, k.dark) else { continue };
-            swatches.push(swatch::<H>(k, tint, Some(id), own == Some(id), may));
+        let picker = ColorPicker::new(KEY, palette, self.event().color.as_deref())
+            .lead(calendar_tint(calendar, k.dark), "Calendar color");
+        if !self.permissions().change_own_settings {
+            return picker.build(k);
         }
-        row().key(format!("{KEY}-colors")).w_full().gap(space::XS).wrap().children(swatches)
+        let pick = |host: &mut H, id: Option<&str>| change(host, |draft, _| draft.set_color(id.map(str::to_owned)));
+        picker.on_pick(pick).build(k)
     }
 
     /// Where it is, its video call and its notes.
@@ -448,23 +447,4 @@ pub(super) fn note(k: &Kit, mark: &'static rune::Icon, words: &str) -> El {
         .items_start()
         .child(icon(mark, MARK).color(k.c.text_muted).mt((k.ty.ui.line_height - MARK) / 2.0))
         .child(text(words).font(k.ty.ui).color(k.c.text_muted).wrap().grow(1.0).min_w(0.0))
-}
-
-/// One of the colours the event can take, `tint`, by its id in the palette (None for the
-/// calendar's own); ringed when it is the event's. The person may choose it when `may`.
-fn swatch<H: CalendarHost>(k: &Kit, tint: rune::Color, id: Option<&str>, chosen: bool, may: bool) -> El {
-    let name = id.map_or_else(|| "Calendar color".to_owned(), |id| format!("Color {id}"));
-    let key = format!("{KEY}-color-{}", id.unwrap_or("calendar"));
-    let mut dot = el().size(SWATCH, SWATCH).radius(SWATCH / 2.0).fill(tint).role("radio").label(name).checked(chosen);
-    if chosen {
-        dot = dot.outline(2.0, 2.0, k.c.border_focus);
-    }
-    if !may {
-        return dot.key(key);
-    }
-    let color = id.map(str::to_owned);
-    k.interactive(dot).key(key).on_press(move |host: &mut H| {
-        let color = color.clone();
-        change(host, |draft, _| draft.set_color(color));
-    })
 }

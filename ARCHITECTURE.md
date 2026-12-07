@@ -2000,11 +2000,14 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ขณะครึ่งปฏิทินแสดง). `command_for(press, tx)`, `run(host, command, tx)`,
   `offers(host)` (ชื่อตามที่จะทำ: `stepping(kind, ±1)` = "Next Week", "Previous Four Weeks" ซึ่งลูกศรใน header ใช้เป็น
   tooltip ด้วย; เปิดเฉพาะเมื่อจะทำอะไร; คำตอบที่ตอบอยู่ติ๊ก), `shortcuts()` (กลุ่ม "Calendar")
+- **ตัวเลือกสี** (`color_picker::ColorPicker`) — ที่เดียวที่ editor ของ event และ Calendar Settings เลือกสี: จุดสี 16 pt ในเป้า
+  24 pt (เท่าปุ่มเล็ก) ที่ขึ้นบรรทัดใหม่ตามความกว้าง (`flex_wrap`), วงสีหมึก 2 pt รอบจุดที่เลือกวาดในที่ที่เป้าเว้นไว้ทุกจุด การเลือก
+  จึงไม่ขยับจุดไหน, ทุกจุดบอกชื่อ ("Color 7") ทั้ง tooltip และ screen reader (`radio` ใน `radiogroup`), และนำหน้าได้ด้วยสีของปฏิทิน
+  เอง (`lead`, key `…-color-own`: ไม่มี id ใน palette). ไม่มี `on_pick` = จุดจางและกดไม่ได้ (สิทธิ์ไม่ให้แก้สี)
 - **Calendar Settings…** (`sidebar::calendar_settings`) — เมนูของแถวปฏิทินใน sidebar (หลังเส้นคั่น ก่อน Hide from List)
   เปิด sheet (rune-kit `Dialog`, key `calendar-settings`, ชื่อ = ชื่อของปฏิทินเอง, คำอธิบายของมันใต้ชื่อ) ที่แก้ค่าในรายชื่อ
-  ของ account — ค่าเดียวกันบนเว็บและทุกเครื่อง: Name (ว่าง = ชื่อของมันเอง; Return บันทึก), Color (สีของปฏิทินจาก palette
-  ของ service ตามลำดับเลข ขึ้นบรรทัดใหม่เมื่อเต็ม; สีของมันเองที่ palette ไม่มีนำหน้าพร้อมวงจนกว่าจะเลือกสีอื่น; palette ว่าง
-  = ไม่มีแถวนี้), Notifications (สำหรับ event ที่ใช้ notification ของปฏิทิน: เมนู `Select` ต่อหนึ่งอัน + ปุ่ม × และ Add
+  ของ account — ค่าเดียวกันบนเว็บและทุกเครื่อง: Name (ว่าง = ชื่อของมันเอง; Return บันทึก), Color (`ColorPicker` ด้วยสีของปฏิทินจาก
+  palette ของ service; สีของมันเองที่ palette ไม่มีนำหน้า ให้กลับไปเลือกได้หลังเลือกสีอื่น; palette ว่าง = ไม่มีแถวนี้), Notifications (สำหรับ event ที่ใช้ notification ของปฏิทิน: เมนู `Select` ต่อหนึ่งอัน + ปุ่ม × และ Add
   Notification จนครบ 5 — อันใหม่ได้เวลาที่ยังไม่มีอันไหนใช้ `added_minutes`, email ที่ตั้งบนเว็บอยู่ครบ; ไม่มีเมื่อเห็นแค่เวลาว่าง),
   แล้ว Remove Calendar… (เฉพาะปฏิทินของคนอื่น), Cancel, Save. กฎทั้งหมดอยู่ใน `CalendarEdit` (domain, test ได้โดยไม่มี UI):
   Save ส่ง `ChangeCalendar` หนึ่งอันต่อค่าที่เปลี่ยนจริง; Cancel, Escape และ × ไม่เปลี่ยนอะไร. สถานะของ sheet เป็น enum เดียว
@@ -2094,7 +2097,7 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     `Open(next)`); `Done` (intent ที่ทำแล้วบันทึกหรือลบ event ของมัน: `Panel::settle`) ปิด; ไปเมล (`dismiss`) คงการแก้ไว้
   - **ส่วนต่าง ๆ** (`editor/sections.rs`, `when.rs`, `guests.rs`, `reminders.rs`) จากบนลงล่าง: ชนิด (เฉพาะ event ใหม่บนปฏิทิน
     ที่รองรับ), ชื่อ (Return บันทึก), When (All day, Starts / Ends เป็น `DateField` ที่ยืดตามที่เหลือข้าง `TimeField` กว้างคงที่,
-    Repeat, "Part of a repeating event", zone ที่เขียนเมื่อต่างจากของผู้ใช้), Calendar (ปฏิทิน + สี 12 สีของ Google), Details
+    Repeat, "Part of a repeating event", zone ที่เขียนเมื่อต่างจากของผู้ใช้), Calendar (ปฏิทิน + `ColorPicker`: สีของปฏิทินนำหน้าสี event 12 สีของ Google), Details
     (ที่, Google Meet, notes), Guests (ช่องพิมพ์ที่อยู่ — คำแนะนำและ error ใต้ช่อง, ลบ/optional ต่อคน), Notifications, ว่าง/ไม่ว่างและใครเห็น;
     ป้ายหน้าแถวกว้าง `LABEL_WIDTH` ทุกแถวเท่ากัน. สิ่งที่สิทธิ์ไม่ให้แก้ปิดอยู่พร้อมบรรทัด `read_only_reason`
   - **ท้าย** — Delete (event ที่มีอยู่และลบได้), Cancel, Add / Save (`editor::save`: เวลาที่พิมพ์ค้างและแขกที่พิมพ์ไว้เข้า draft

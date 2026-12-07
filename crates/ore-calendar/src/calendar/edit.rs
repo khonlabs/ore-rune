@@ -45,22 +45,14 @@ impl CalendarEdit {
     }
 
     /// The palette colour that shows as picked, by its id: the one picked, else the one `calendar`
-    /// has; none while it has a colour of its own the palette hasn't.
+    /// has; none while it keeps a colour of its own the palette hasn't.
     pub fn color<'a>(&'a self, calendar: &Calendar, palette: &'a Palette) -> Option<&'a str> {
-        if let Some(picked) = &self.color {
-            return Some(picked);
-        }
-        let background = calendar.background.as_deref()?;
-        palette
-            .calendar_colors()
-            .into_iter()
-            .find(|(_, swatch)| swatch.background.eq_ignore_ascii_case(background))
-            .map(|(id, _)| id)
+        self.color.as_deref().or_else(|| palette.calendar_color(calendar))
     }
 
-    /// Picks the palette colour `id`.
-    pub fn pick_color(&mut self, id: &str) {
-        self.color = Some(id.to_owned());
+    /// Picks the palette colour `id`; none keeps the colour the calendar has.
+    pub fn pick_color(&mut self, id: Option<&str>) {
+        self.color = id.map(str::to_owned);
     }
 
     pub fn alerts(&self) -> &[u32] {

@@ -17,15 +17,14 @@ use rune_kit::{
 };
 
 use crate::CalendarHost;
+use crate::color_picker::ColorPicker;
 use crate::details::words::reminder as reminder_words;
-use crate::look::{calendar_tint, swatch_tint};
+use crate::look::calendar_tint;
 
 /// The sheet's key; its parts are keyed under it (`calendar-settings-name`).
 const KEY: &str = "calendar-settings";
 /// How wide the sheet is: room for the palette's colours in two rows.
 const WIDTH: f32 = 46.0 * space::GRID;
-/// The size of a colour's swatch.
-const SWATCH: f32 = 2.5 * space::GRID;
 
 /// The sheet of a calendar's settings, while it is open.
 #[derive(Debug, Default)]
@@ -190,42 +189,15 @@ fn name<H: CalendarHost>(calendar: &Calendar, typed: &TextEdit, k: &Kit) -> El {
     Field::new().label("Name").control(input).build(k)
 }
 
-/// The palette's colours, the one the calendar takes ringed; a colour of its own the palette
-/// hasn't leads them, ringed, until another is picked.
+/// The palette's colours, the one the calendar takes ringed. A colour of its own the palette
+/// hasn't leads them, to go back to once another is picked.
 fn colors<H: CalendarHost>(open: &Open, calendar: &Calendar, palette: &Palette, k: &Kit) -> El {
-    let picked = open.edit.color(calendar, palette);
-    let mut swatches = Vec::new();
-    if picked.is_none() {
-        swatches.push(swatch::<H>(k, calendar_tint(calendar, k.dark), None, true));
+    let mut picker = ColorPicker::new(KEY, palette.calendar_colors(), open.edit.color(calendar, palette))
+        .on_pick(|host: &mut H, id| change(host, |open| open.edit.pick_color(id)));
+    if palette.calendar_color(calendar).is_none() {
+        picker = picker.lead(calendar_tint(calendar, k.dark), "Its own color");
     }
-    for (id, colors) in palette.calendar_colors() {
-        let Some(tint) = swatch_tint(colors, k.dark) else { continue };
-        swatches.push(swatch::<H>(k, tint, Some(id), picked == Some(id)));
-    }
-    row()
-        .key(format!("{KEY}-colors"))
-        .role("radiogroup")
-        .label("Color")
-        .w_full()
-        .gap(space::XS)
-        .flex_wrap()
-        .children(swatches)
-}
-
-/// One colour, `tint`, by its id in the palette (None for the calendar's own); ringed when
-/// `chosen`.
-fn swatch<H: CalendarHost>(k: &Kit, tint: rune::Color, id: Option<&str>, chosen: bool) -> El {
-    let name = id.map_or_else(|| "Its own color".to_owned(), |id| format!("Color {id}"));
-    let key = format!("{KEY}-color-{}", id.unwrap_or("own"));
-    let mut dot = el().size(SWATCH, SWATCH).radius(SWATCH / 2.0).fill(tint).role("radio").label(name).checked(chosen);
-    if chosen {
-        dot = dot.outline(2.0, 2.0, k.c.border_focus);
-    }
-    let Some(id) = id.map(str::to_owned) else { return dot.key(key) };
-    k.interactive(dot).key(key).on_press(move |host: &mut H| {
-        let id = id.clone();
-        change(host, |open| open.edit.pick_color(&id));
-    })
+    picker.build(k)
 }
 
 /// The notifications its events get, each some time before them, up to as many as a calendar

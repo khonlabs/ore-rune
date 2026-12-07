@@ -238,6 +238,8 @@ fn an_invitation_opens_with_only_the_persons_own_settings_to_change() {
     assert_eq!(draft(&rt).unwrap().event().title, "Design review", "its title is the organizer's");
     click(&mut rt, &key("color-11"));
     assert_eq!(draft(&rt).unwrap().event().color.as_deref(), Some("11"), "its colour is the person's own");
+    click(&mut rt, &key("color-own"));
+    assert_eq!(draft(&rt).unwrap().event().color, None, "back to its calendar's");
 }
 
 #[test]
