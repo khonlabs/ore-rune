@@ -57,6 +57,8 @@ ore-rune/
 │           │               เก็บคืนเมื่อ event หาย, click เปิด event / Join
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
+│           ├── app/layout  หน้าต่างจัดไว้อย่างไรตอนปิด (กรอบบน desktop, sidebar, ส่วนของ list): เปิดครั้งหน้าแบบเดิม, กรอบที่
+│           │               ใหญ่กว่าหรือล้นจอถูกจัดให้พอดีจอของมัน
 │           ├── app/disk    thread เก็บเมลและปฏิทินลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน
 │           │               body, ตัด excerpt, เขียนไฟล์แนบออก, จำ logo ของ domain, ปิดตอน quit
 │           ├── app/serving worker ต่อ connection (`serve` / `stream`): ทำ job ทีละอัน, ส่งผลกลับ, ปลุกหน้าต่างตอนจบ
@@ -1292,6 +1294,18 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   - ขนาดตัวอักษรของเนื้อหาเมล (`Preference::TextScale`, `App::scale_text`) ไม่ใช่ `Choice` ของ Settings แต่มาจาก View
     menu และคีย์ ⌘+ ⌘- ⌘0; เก็บเป็น percent, ค่าที่อยู่ระหว่างขั้นหรือนอกช่วงลงที่ขั้นใกล้สุด (`TextScale::nearest`)
   - demo, snapshot และ test ใช้ `Prefs::memory()` จึงไม่แตะ preferences ของผู้ใช้; test ที่ต้องการไฟล์ใช้ `Prefs::at`
+- **หน้าต่างจัดไว้อย่างไร (`app/layout.rs`)** — `Layout`: กรอบบน desktop (`Frame`), ความกว้างของ sidebar และว่าแสดงอยู่ไหม,
+  ส่วนของ list ข้าง reader (`list_ratio` ของ `SplitPane`); key `window.frame`, `sidebar.width`, `sidebar.shown`,
+  `mail.list-ratio`
+  - เก็บตอนปิด (`App::close` → `keep_layout`) ไม่ใช่ทุกครั้งที่เปลี่ยน เพราะการลากเปลี่ยนมันหลายครั้งต่อวินาที; กรอบล่าสุดมาจาก
+    `on_placement` (`App::placed`) ซึ่งไม่ทำให้หน้าต่างวาดใหม่
+  - `Frame` คือ `rune::WindowPlacement` ในรูปที่ serde เขียนได้ (pixel ของระบบ, จอและพื้นที่ที่ระบบให้หน้าต่าง); เปิดครั้งหน้า
+    `Frame::placement` จัดกรอบให้อยู่ในพื้นที่นั้น: ใหญ่กว่า → เล็กลงพอดี (title bar และขอบคงอยู่), ล้นขอบ → เลื่อนเข้ามา;
+    หน้าต่างที่ maximize หรือเต็มจอปล่อยให้ระบบจัด; ถูกเก็บไว้ใน Dock ก็เปิดแบบแสดง; จอที่ไม่อยู่แล้ว Rune ทิ้งตำแหน่งเอง
+  - `lib.rs` สร้าง `App` ก่อนหน้าต่าง (`rune::App::init`) เพื่อให้ `window_placement` รู้กรอบก่อนหน้าต่างเปิด — ไม่มีการกระโดด
+    หลังเปิด และ preferences ยังอ่านครั้งเดียว
+  - ค่าที่อ่านไม่ได้ (ไม่ใช่ตัวเลข, ส่วนนอก 0–1) เป็นค่าเริ่มต้น; ความกว้างของ sidebar ถูกจำกัดในช่วงที่ลากได้ (184–360)
+    และดับเบิลคลิกขอบยังกลับไปที่ 240
 
 ## เขียนเมล (`ore_core::{compose, draft}`, `features/composer`, `app/compose`)
 

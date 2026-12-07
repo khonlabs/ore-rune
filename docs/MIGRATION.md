@@ -464,3 +464,9 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - ไม่นำเมลใน Spam/Junk และ Trash มา (เดิม Gmail นำมาทั้ง thread): ดูที่เดียวกับการค้น All Mail ทุก provider
   - แก้ไประหว่างทาง: list ที่เห็นท้ายตอนมีไม่กี่แถวเคยขอเมลเก่าต่อเมื่อ pass แรกเติมแถวเข้ามา แม้ท้ายจะไกลออกไปแล้ว — ตอนนี้วัด
     ระยะถึงท้ายกับแถวที่มีตอนนี้
+- [x] หน้าต่างอยู่บนจอและ list คงความกว้างที่ลากไว้ ("The window stays on the screen. One left wider than the screen fits it
+  again the next time Ore opens", "The list beside a message keeps the width you drag it to") — เปิดครั้งหน้าที่เดิม ขนาดเดิม
+  และ maximize/เต็มจอเหมือนเดิม; กรอบที่ใหญ่กว่าหรือล้นจอที่มันอยู่ถูกจัดให้พอดี; ต่างจากเดิม:
+  - เก็บส่วนของ list (ratio ของ split) ไม่ใช่ความกว้างเป็น point: ขยายหน้าต่างแล้ว list กับ reader โตตามกัน
+  - เก็บความกว้างของ sidebar และว่าซ่อนอยู่ไหมด้วย
+  - เก็บตอนปิดครั้งเดียว ไม่ใช่ทุกครั้งที่ลาก

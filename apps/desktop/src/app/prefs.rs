@@ -16,6 +16,7 @@ use ore_ui::prose::TextScale;
 use rune::prefs::{Prefs, PrefsError};
 
 use super::calendar::Half;
+use super::layout::Layout;
 use super::wake::Wake;
 
 /// The longest quitting waits for the preferences still to be written.
@@ -45,6 +46,12 @@ const DAY_END_HOUR: &str = "calendar.day-end-hour";
 const SECOND_ZONE: &str = "calendar.second-zone";
 const SHOW_DECLINED: &str = "calendar.show-declined";
 const HOUR_HEIGHT: &str = "calendar.hour-height";
+/// Where the window was on the desktop, as `layout::Frame` writes it.
+const WINDOW_FRAME: &str = "window.frame";
+const SIDEBAR_WIDTH: &str = "sidebar.width";
+const SIDEBAR_SHOWN: &str = "sidebar.shown";
+/// The message list's share of the space beside the sidebar, from 0 to 1.
+const LIST_RATIO: &str = "mail.list-ratio";
 
 /// A preference the person changed.
 pub(crate) enum Preference {
@@ -60,6 +67,8 @@ pub(crate) enum Preference {
     CalendarView(Kind),
     /// One of their choices of how the calendar looks.
     Calendar(CalendarChoice),
+    /// How the window was laid out as it closed.
+    Layout(Layout),
 }
 
 impl Preference {
@@ -76,6 +85,7 @@ pub(crate) struct Kept {
     pub(crate) half: Half,
     pub(crate) calendar_view: Kind,
     pub(crate) calendar_choices: CalendarChoices,
+    pub(crate) layout: Layout,
 }
 
 impl Kept {
@@ -108,6 +118,12 @@ impl Kept {
             half: prefs.get::<String>(HALF).and_then(|name| Half::named(&name)).unwrap_or_default(),
             calendar_view: prefs.get::<String>(CALENDAR_VIEW).and_then(|name| Kind::named(&name)).unwrap_or_default(),
             calendar_choices: calendar_choices(prefs),
+            layout: Layout::kept(
+                prefs.get(WINDOW_FRAME),
+                prefs.get(SIDEBAR_WIDTH),
+                prefs.get(SIDEBAR_SHOWN),
+                prefs.get(LIST_RATIO),
+            ),
         }
     }
 }
@@ -252,6 +268,12 @@ impl Writer {
             }
             Preference::Calendar(CalendarChoice::Declined(on)) => prefs.set(SHOW_DECLINED, &on),
             Preference::Calendar(CalendarChoice::HourHeight(height)) => prefs.set(HOUR_HEIGHT, &height.whole()),
+            Preference::Layout(layout) => layout
+                .frame
+                .map_or(Ok(()), |frame| prefs.set(WINDOW_FRAME, &frame))
+                .and_then(|()| prefs.set(SIDEBAR_WIDTH, &layout.sidebar_width))
+                .and_then(|()| prefs.set(SIDEBAR_SHOWN, &layout.sidebar_shown))
+                .and_then(|()| prefs.set(LIST_RATIO, &layout.list_ratio)),
         }
     }
 }

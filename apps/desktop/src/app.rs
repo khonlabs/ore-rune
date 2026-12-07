@@ -12,6 +12,7 @@ mod history;
 mod icon;
 mod invitations;
 mod keys;
+mod layout;
 mod mail;
 mod mail_app;
 mod notices;
@@ -64,6 +65,7 @@ pub(crate) use history::{ChangeId, History};
 use icon::Icon;
 use invitations::{Invitations, Wanted};
 use keys::Keys;
+use layout::Frame;
 use mail::MailEffect;
 pub(crate) use mail::{Mail, MailEvent, Unopened};
 #[cfg(target_os = "macos")]
@@ -176,6 +178,7 @@ pub struct App {
     pub(crate) history: History,
     /// What a change did and what went wrong, over the foot of the window.
     pub(crate) notices: Notices,
+    /// The sidebar's width, and whether it shows.
     pub(crate) sidebar: PaneState,
     /// How the person arranged the sidebar.
     pub(crate) arrangement: Arrangement,
@@ -183,6 +186,8 @@ pub struct App {
     preferences: Preferences,
     /// The message list's share of the space beside the sidebar; the reader takes the rest.
     pub(crate) list_ratio: f32,
+    /// Where the window is on the desktop, since it first showed, or was last left.
+    frame: Option<Frame>,
 }
 
 impl App {
@@ -281,10 +286,11 @@ impl App {
             reader: Reader::default(),
             history: History::default(),
             notices: Notices::default(),
-            sidebar: PaneState::new(240.0).range(184.0, 360.0),
+            sidebar: kept.layout.sidebar(),
             arrangement: kept.arrangement,
             preferences,
-            list_ratio: 0.4,
+            list_ratio: kept.layout.list_ratio,
+            frame: kept.layout.frame,
         }
     }
 
@@ -378,10 +384,12 @@ impl App {
     }
 
     /// Keeps every draft being written as it stands, saves what is left to save and closes the
-    /// mail file, waiting for that: the window is going, or the app quitting.
+    /// mail file, and keeps how the window is laid out, waiting for that: the window is going, or
+    /// the app quitting.
     pub(crate) fn close(&mut self, _: &mut Tx) {
         composer::leave_all(self);
         self.disk.close(self.store.take_changes(), self.calendars.take_changes());
+        self.keep_layout();
         self.preferences.close();
         self.keys.close();
     }

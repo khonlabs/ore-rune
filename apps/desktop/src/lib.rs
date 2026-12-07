@@ -34,14 +34,21 @@ pub fn run() {
     rune::prewarm_gpu();
     // Content runs under the title bar; the traffic lights sit centred on the in-panel toolbar.
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
-    let app = rune::App::new(AppSpec {
+    // Ore is made before its window, which then opens where the last one was left.
+    let ore = App::new();
+    let placement = ore.opening_placement();
+    let mut app = rune::App::new(AppSpec {
         min_size: Some(MIN_SIZE),
         scenes: app::SCENES,
         setup: Some(App::setup),
         poll: Some(App::poll),
         on_key: Some(shell::on_key),
         ..AppSpec::new("Ore", SIZE, App::new, shell::view)
-    });
+    })
+    .init(move || ore);
+    if let Some(placement) = placement {
+        app = app.window_placement(placement);
+    }
     let handle = app.handle();
     // The menu bar, where the system has one. Not on Windows, where it would be a classic menu bar
     // hung under the title bar, which Ore's own toolbar does without.
@@ -67,6 +74,8 @@ pub fn run() {
         .on_open_url(App::open_url)
         // Back at the front, Ore looks again at what may have changed behind its back.
         .on_focus(App::focus)
+        // Where the window is, for it to open there next time.
+        .on_placement(App::placed)
         // Woken from sleep, Ore tries each server again at once.
         .on_power(App::power)
         // Whichever comes first writes what is left to save; the other finds the mail closed.

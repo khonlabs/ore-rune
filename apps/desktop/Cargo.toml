@@ -46,6 +46,8 @@ rune-notify.workspace = true
 getrandom.workspace = true
 # The times the demo server's sample mail came.
 jiff.workspace = true
+# Where the window was, as the preferences file keeps it.
+serde.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]

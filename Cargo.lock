@@ -2860,6 +2860,7 @@ dependencies = [
  "rune-kit",
  "rune-notify",
  "rusqlite",
+ "serde",
  "tempfile",
  "xattr",
 ]
