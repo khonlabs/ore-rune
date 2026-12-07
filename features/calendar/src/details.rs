@@ -48,7 +48,7 @@ pub(crate) fn popover<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme,
     let k = &scheme.kit;
     let store = host.calendars();
     let calendar = store.calendar(occurrence.event.calendar);
-    let look = Look::new(occurrence, store, half.zone(), half.now(), true, k.dark);
+    let look = Look::new(occurrence, store, half.zone(), half.now(), true, scheme);
     let actions = Actions::new(occurrence, store);
     let details = Details { host, occurrence, calendar, look, actions, zone: half.zone(), scheme };
     let body = col()

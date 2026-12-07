@@ -1,4 +1,5 @@
 use ore_core::{Document, MailStore, NewMessage, Scope, fixture};
+use ore_ui::Contrast;
 use rune::Runtime;
 
 use super::*;
@@ -103,7 +104,7 @@ fn each_message_shows_its_senders_logo_where_the_host_has_one() {
         host.logos.insert(sender, logo());
     });
     settle(&mut rt);
-    assert_eq!(fill(&rt, &face(first)), rt.state.theme.scheme(false).logo_ground);
+    assert_eq!(fill(&rt, &face(first)), rt.state.theme.scheme(false, Contrast::Standard).logo_ground);
     if senders.last() != senders.first() {
         assert_eq!(fill(&rt, &face(open)), initials, "another sender keeps their initials");
     }

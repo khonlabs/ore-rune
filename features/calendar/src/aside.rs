@@ -51,7 +51,7 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
     }
     for occurrence in events {
         let id = occurrence.id();
-        let look = Look::new(occurrence, host.calendars(), zone, half.now(), browsing.picked() == Some(&id), k.dark);
+        let look = Look::new(occurrence, host.calendars(), zone, half.now(), browsing.picked() == Some(&id), scheme);
         let key = format!("aside-{}", when::event_key(&id));
         half.drew(&id, &key, Hang::Beside);
         let listed = listing::event(occurrence, &look, day, zone, scheme)

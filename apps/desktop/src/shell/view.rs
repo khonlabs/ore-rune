@@ -8,7 +8,7 @@ use ore_feature_outbox as outbox;
 use ore_feature_reader as reader;
 use ore_feature_settings as settings;
 use ore_feature_sidebar as sidebar;
-use ore_ui::{Scheme, icons, space, widgets};
+use ore_ui::{Contrast, Scheme, icons, space, widgets};
 use rune::{Cx, El, Icon, Spring, col, el, row};
 use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitPane, SplitView, Toolbar};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, SegmentedControl};
@@ -31,7 +31,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // (e, j, ⌘Z…) keep working after it, and a button that goes with what it did leaves no
     // focus behind to fall into the search field. Fields and lists still take it.
     cx.keyboard_focus_only();
-    let scheme = s.theme.scheme(s.choices.appearance.is_dark(cx.system_dark()));
+    let scheme = s.theme.scheme(s.choices.appearance.is_dark(cx.system_dark()), Contrast::of(cx));
     let k = &scheme.kit;
 
     // Dialogs and other layers over the window.

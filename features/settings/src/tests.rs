@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use ore_core::document::RemoteContent;
 use ore_core::{AccountEdit, AccountId, MailStore, Platform, fixture};
-use ore_ui::Theme;
 use ore_ui::keys::{Keys, Shortcut, ShortcutGroup};
+use ore_ui::{Contrast, Theme};
 use rune::{Cx, El, ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Tx, row, text};
 use rune_kit::Kit;
 
@@ -121,7 +121,7 @@ const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
 const UNDO: Chord = Chord::new(ChordKey::Char('z')).with(ChordMod::Primary);
 
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(false);
+    let scheme = host.theme.scheme(false, Contrast::Standard);
     let mut layer = Vec::new();
     overlay(host, scheme, &mut layer);
     rune_kit::root(row().w_full().h_full().child(button::<Host>(scheme)), layer)

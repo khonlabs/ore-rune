@@ -1,4 +1,5 @@
 use jiff::civil::Weekday;
+use ore_ui::Contrast;
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
 
 use super::*;
@@ -7,7 +8,7 @@ use crate::tests::{Host, click, host, settle, shown, shows};
 
 /// The page alone, as Settings shows it.
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
-    let k = &host.theme.scheme(host.dark).kit;
+    let k = &host.theme.scheme(host.dark, Contrast::Standard).kit;
     let mut layer = Vec::new();
     let page = settings_page(host, k, &mut layer);
     rune_kit::root(col().w_full().h_full().padding(space::LG).child(page), layer)

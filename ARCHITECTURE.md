@@ -2232,6 +2232,11 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   ทุก style รับ `TextScale` — ขั้นคงที่ 80, 90, 100, 110, 125, 150, 175, 200 % (`bigger`/`smaller` เป็น `None` ที่ปลาย)
   ขยายเฉพาะขนาดตัวอักษรและความสูงบรรทัด (ปัดเป็น point เต็ม); ระยะระหว่าง block ยังอยู่บน grid และรูปคงขนาด
 - **ไอคอน** — `ore_ui::icons` เป็น SVG 16pt `currentColor`
+- **contrast** — `Theme` สร้างทุก `Scheme` ครั้งเดียวตอน launch: สอง appearance × สอง `Contrast` (`Standard`, `Increased`);
+  shell เลือกด้วย `Contrast::of(cx)` (Increase Contrast ของ Mac, contrast theme ของ Windows, portal `contrast` ของ Linux) —
+  scheme แบบ `Increased` ใช้ `Kit::increased_contrast` (คำและไอคอนที่จางเข้าใกล้หมึก, เส้นขอบเข้มขึ้น; หมึก หน้า และ signal
+  คงเดิม) และบอก `contrast` ไว้ให้ view ที่จางหรือตีเส้นตามกฎของตัวเอง: event ในปฏิทินไม่จาง (จบแล้ว, ปฏิเสธ) และมีเส้นรอบทุกอัน
+  (`Look::opacity`, `Look::paint`)
 - **popover** — `Scheme::new` เปิด `kit.popover_escape`: Escape ปิด popover (เช่น Outbox) แบบเดียวกับ menu และ dialog
 - **format** — `ore_ui::format`: วันที่ในรายการ/header, `time_of_day` ("14:05"), ขนาดไฟล์; อ่านนาฬิกาด้วย `now()` และ zone ด้วย `zone()`
   - `short_date` (แถวใน list) นับเป็นวันบนปฏิทินใน zone ของผู้ใช้ ไม่ใช่ช่วง 24 ชั่วโมง: วันนี้ → เวลา ("09:41"), เมื่อวาน →

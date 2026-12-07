@@ -3,7 +3,7 @@ use ore_calendar::calendar::{AccessRole, CalendarId};
 use ore_calendar::event::KindDetails;
 use ore_calendar::store::{CalendarList, EventPage};
 use ore_calendar::time::Window;
-use ore_ui::Theme;
+use ore_ui::{Contrast, Theme};
 
 use super::*;
 use crate::tests::{ACCOUNT, OWN, invited, meeting, now, store};
@@ -16,7 +16,12 @@ fn occurrence(store: &CalendarStore, title: &str) -> Occurrence {
 }
 
 fn look(store: &CalendarStore, title: &str, picked: bool) -> Look {
-    Look::new(&occurrence(store, title), store, &TimeZone::UTC, now(), picked, true)
+    look_at(store, title, picked, Contrast::Standard)
+}
+
+/// The event titled `title` as it looks on a dark window drawn at `contrast`.
+fn look_at(store: &CalendarStore, title: &str, picked: bool, contrast: Contrast) -> Look {
+    Look::new(&occurrence(store, title), store, &TimeZone::UTC, now(), picked, Theme::ore().scheme(true, contrast))
 }
 
 /// `store` with `event` on the calendar it names.
@@ -56,8 +61,7 @@ fn an_event_without_a_title_says_so_and_one_whose_details_are_hidden_is_busy() {
         store(),
         Event { title: "  ".to_owned(), ..meeting(OWN, "blank", "2026-12-10T08:00:00Z", "2026-12-10T09:00:00Z") },
     );
-    let blank = Look::new(&occurrence(&store, "  "), &store, &TimeZone::UTC, now(), false, true);
-    assert_eq!(blank.title, "(No title)");
+    assert_eq!(look(&store, "  ", false).title, "(No title)");
 
     let mut store = store;
     let busy = Calendar { access: AccessRole::FreeBusyReader, ..Calendar::new(CalendarId(0), ACCOUNT, "ploy", "Ploy") };
@@ -89,9 +93,17 @@ fn past_and_declined_events_step_back_unless_picked() {
 }
 
 #[test]
+fn where_the_system_asks_for_more_contrast_nothing_steps_back() {
+    let store = store();
+    for title in ["Standup", "Design review"] {
+        assert_eq!(look_at(&store, title, false, Contrast::Increased).opacity(), 1.0, "{title}");
+    }
+}
+
+#[test]
 fn an_event_has_an_edge_once_it_is_on_the_calendar_and_unanswered_ones_are_written_in_their_tint() {
     let theme = Theme::ore();
-    let kit = &theme.scheme(false).kit;
+    let kit = &theme.scheme(false, Contrast::Standard).kit;
     let answered = |answer| Look { answer, ..look(&store(), "Late call", false) };
     for (answer, edge) in
         [(Answer::Confirmed, true), (Answer::Maybe, true), (Answer::Awaiting, false), (Answer::Declined, false)]

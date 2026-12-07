@@ -171,7 +171,7 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         let Some(occurrence) = by_id.get(&bar.id) else { continue };
         let continues = continues(occurrence, page.days(), [bar.first, bar.last], zone);
         let picked = half.browsing().picked() == Some(&bar.id);
-        let look = Look::new(occurrence, store, zone, half.now(), picked, scheme.kit.dark);
+        let look = Look::new(occurrence, store, zone, half.now(), picked, scheme);
         let mut chip = chips::bar::<H>(occurrence, &look, continues, zone, scheme);
         if let Some(drag) = drag.filter(|_| actions::may_move(occurrence, store)) {
             let id = bar.id.clone();
@@ -191,7 +191,7 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         && let Some(span) = span_items(std::slice::from_ref(ghost), page.days(), zone).first()
     {
         let continues = continues(ghost, page.days(), [span.first, span.last], zone);
-        let look = Look::new(ghost, store, zone, half.now(), true, scheme.kit.dark);
+        let look = Look::new(ghost, store, zone, half.now(), true, scheme);
         let chip = chips::lifted(chips::bar_shape(ghost, &look, continues, zone, scheme), &scheme.kit);
         let columns = [span.first, span.last + 1 - span.first, days];
         area = area.child(across("lifted-all-day".to_owned(), columns, top(held_lane), chip));

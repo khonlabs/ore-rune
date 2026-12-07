@@ -41,6 +41,21 @@ fn timed_events_sit_in_the_hours_and_all_day_ones_in_the_lane_above() {
 }
 
 #[test]
+fn where_the_system_asks_for_more_contrast_events_keep_their_strength_and_are_outlined() {
+    let mut rt = window(host(Kind::Week));
+    let key = when::event_key_on(&event(OWN, "Standup"), date(2026, 12, 8));
+    let past = element(&rt, &key);
+    assert!(past.opacity < 1.0, "Tuesday's standup is over, and steps back");
+    assert!(past.border_color.is_none(), "on the calendar, it has its edge but no outline");
+
+    rt.set_system_increased_contrast(true);
+    settle(&mut rt);
+    let past = element(&rt, &key);
+    assert_eq!(past.opacity, 1.0, "fading would cost the contrast asked for");
+    assert!(past.border_color.is_some(), "its shape stands out from the grid");
+}
+
+#[test]
 fn now_runs_across_today_while_today_is_on_the_page() {
     let mut rt = window(host(Kind::Week));
     assert!(shown(&rt, "now"));

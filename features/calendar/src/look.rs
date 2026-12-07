@@ -1,6 +1,8 @@
 //! How an event looks wherever it is drawn, by Google Calendar's conventions: a tinted fill with a
 //! solid edge once it is on the person's calendar, an outline while an invitation waits for an
-//! answer, stripes for "maybe", struck through when declined, faded once it is over.
+//! answer, stripes for "maybe", struck through when declined, faded once it is over. Where the
+//! system asks for more contrast, nothing fades and every event is outlined, so its shape stands
+//! out from the grid whatever its fill.
 
 use std::sync::LazyLock;
 
@@ -11,7 +13,7 @@ use ore_calendar::event::{Event, Kind, Response, Status};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::permissions::Permissions;
 use ore_calendar::store::CalendarStore;
-use ore_ui::{icons, srgb};
+use ore_ui::{Contrast, Scheme, icons, srgb};
 use rune::color::{srgb_decode, srgb_encode};
 use rune::{Color, El, Icon, Pixels};
 use rune_kit::Kit;
@@ -59,17 +61,19 @@ pub(crate) struct Look {
     pub title: String,
     /// What kind of time it is, for the few kinds with a mark of their own.
     pub symbol: Option<&'static Icon>,
+    /// The contrast the window is drawn at.
+    pub contrast: Contrast,
 }
 
 impl Look {
-    /// How `occurrence` looks at `now`, read in `zone`, on a dark window or a light one.
+    /// How `occurrence` looks at `now`, read in `zone`, in a window drawn with `scheme`.
     pub(crate) fn new(
         occurrence: &Occurrence,
         store: &CalendarStore,
         zone: &TimeZone,
         now: Timestamp,
         picked: bool,
-        dark: bool,
+        scheme: &Scheme,
     ) -> Self {
         let event = &occurrence.event;
         let calendar = store.calendar(event.calendar);
@@ -82,13 +86,14 @@ impl Look {
             event.title.clone()
         };
         Self {
-            tint: tint(event, store, dark),
+            tint: tint(event, store, scheme.kit.dark),
             answer: Answer::of(event),
             past: occurrence.time.window(zone).end <= now,
             picked,
             readable,
             title,
             symbol: symbol(&event.kind),
+            contrast: scheme.contrast,
         }
     }
 
@@ -101,9 +106,12 @@ impl Look {
         }
     }
 
-    /// Past events and declined ones step back, unless picked.
+    /// Past events and declined ones step back, unless picked, or where the system asks for more
+    /// contrast: fading would cost what was asked for, and a declined event is still struck
+    /// through.
     pub(crate) fn opacity(&self) -> f32 {
-        match (self.picked, self.answer) {
+        let full = self.picked || self.contrast == Contrast::Increased;
+        match (full, self.answer) {
             (true, _) => 1.0,
             (false, Answer::Declined) => 0.5,
             (false, _) if self.past => 0.6,
@@ -119,7 +127,7 @@ impl Look {
     /// Paints `shape` as the event's ground on `page`: the tint, faint, for a confirmed event;
     /// the page for an invitation not answered yet or declined, which has only its outline; the
     /// page striped with the tint for "maybe". A picked event is filled more strongly, and
-    /// outlined.
+    /// outlined; so is every event, more thinly, where the system asks for more contrast.
     pub(crate) fn paint(&self, shape: El, page: Color) -> El {
         let tinted = match (self.answer, self.picked) {
             (Answer::Confirmed, false) => FILL,
@@ -133,7 +141,7 @@ impl Look {
         }
         if self.picked {
             shape = shape.border(2.0, self.tint);
-        } else if matches!(self.answer, Answer::Awaiting | Answer::Declined) {
+        } else if matches!(self.answer, Answer::Awaiting | Answer::Declined) || self.contrast == Contrast::Increased {
             shape = shape.border(1.0, self.tint);
         }
         shape.opacity(self.opacity())

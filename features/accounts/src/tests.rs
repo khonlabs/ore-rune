@@ -1,7 +1,7 @@
 use ore_core::adding::{Field, Kind, Renewal, Trial, WebSignIn};
 use ore_core::fixture::{self, PERSONAL, WORK};
 use ore_core::{Protocol, Secret, Security};
-use ore_ui::Theme;
+use ore_ui::{Contrast, Theme};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
@@ -47,7 +47,7 @@ impl AccountsHost for Host {
 
 /// The welcome filling the window, with the sheet over it.
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(false);
+    let scheme = host.theme.scheme(false, Contrast::Standard);
     let mut layer = Vec::new();
     overlay(host, scheme, &mut layer);
     rune_kit::root(welcome(host, scheme), layer)

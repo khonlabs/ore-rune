@@ -186,7 +186,7 @@ fn section<H: CalendarHost>(
             list = list.child(day_line(day, half.browsing().today(), scheme));
         }
         let id = occurrence.id();
-        let look = Look::new(occurrence, host.calendars(), zone, half.now(), false, k.dark);
+        let look = Look::new(occurrence, host.calendars(), zone, half.now(), false, scheme);
         let listed = listing::event(occurrence, &look, day, zone, scheme)
             .key(format!("calendar-found-{}", when::event_key(&id)))
             .on_press(move |host: &mut H| reveal(host, id.clone(), day));

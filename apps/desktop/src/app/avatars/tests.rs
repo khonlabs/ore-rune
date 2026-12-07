@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use ore_feature_settings::Removal;
 use ore_net::{Fetch, FetchError};
+use ore_ui::Contrast;
 
 use super::*;
 use crate::app::disk::{Done, Source};
@@ -203,7 +204,7 @@ fn the_list_shows_a_companys_logo_and_initials_for_the_persons_own_until_logos_a
         inboxes.iter().copied().find(|&id| store.message(id).is_some_and(|m| m.from.is(email))).unwrap()
     };
     let (company, colleague) = (from("news@rust-weekly.example"), from("ploy@ore.example"));
-    let ground = rt.state.theme.scheme(false).logo_ground;
+    let ground = rt.state.theme.scheme(false, Contrast::Standard).logo_ground;
     assert_eq!(face_fill(&mut rt, company), ground, "the company's logo");
     assert_ne!(face_fill(&mut rt, colleague), ground, "the person's own organisation: initials");
 

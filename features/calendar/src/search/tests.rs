@@ -2,6 +2,7 @@ use jiff::civil::date;
 use ore_calendar::calendar::CalendarId;
 use ore_calendar::event::EventId;
 use ore_calendar::store::EventPage;
+use ore_ui::Contrast;
 use rune::{Cx, Env, Mods, Runtime};
 
 use super::*;
@@ -18,7 +19,7 @@ fn found(id: &EventId) -> String {
 
 /// The toolbar's search field and arrows over the calendar's page.
 pub(super) fn view(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(host.dark);
+    let scheme = host.theme.scheme(host.dark, Contrast::Standard);
     let toolbar = row().child(navigation(host, scheme)).child(field(host, scheme));
     let mut layer = Vec::new();
     let page = crate::view(host, scheme, &mut layer);

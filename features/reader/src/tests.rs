@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use ore_core::document::{Block, Image as Placed, ImageSource, LinkSpan, List, ListKind, RemoteContent, Text};
 use ore_core::{MailStore, Scope, Selection, fixture};
-use ore_ui::{Theme, prose};
+use ore_ui::{Contrast, Theme, prose};
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
@@ -148,7 +148,7 @@ impl ReaderHost for Host {
 
 /// The reader under its toolbar, and what it lays over them.
 fn view_with_overlays(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(false);
+    let scheme = host.theme.scheme(false, Contrast::Standard);
     let mut layer = Vec::new();
     overlays(host, scheme, &mut layer);
     rune_kit::root(rune::col().w_full().h_full().child(actions(host, scheme)).child(view(host, scheme)), layer)

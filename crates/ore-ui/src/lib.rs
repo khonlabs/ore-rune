@@ -12,4 +12,4 @@ pub mod space;
 mod theme;
 pub mod widgets;
 
-pub use theme::{Scheme, Theme, srgb};
+pub use theme::{Contrast, Scheme, Theme, srgb};

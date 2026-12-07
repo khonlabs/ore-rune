@@ -199,7 +199,7 @@ fn day_column<H: CalendarHost>(host: &H, day: Date, occurrences: &[Occurrence], 
     for slot in place_in_grid(grid_items(occurrences, day, zone), MINIMUM_MINUTES) {
         let Some(occurrence) = by_id.get(&slot.id) else { continue };
         let picked = half.browsing().picked() == Some(&slot.id);
-        let look = Look::new(occurrence, store, zone, half.now(), picked, scheme.kit.dark);
+        let look = Look::new(occurrence, store, zone, half.now(), picked, scheme);
         let size = block_size(&slot, grid.hour, grid.day_width);
         // A day's block is about as wide as the page: the details hang under its first line.
         let key = when::event_key_on(&slot.id, day);
@@ -222,7 +222,7 @@ fn day_column<H: CalendarHost>(host: &H, day: Date, occurrences: &[Occurrence], 
         && let Some(minutes) = grid_minutes(&ghost.time, day, zone)
     {
         let slot = ghost_slot(ghost.id(), minutes, held);
-        let look = Look::new(ghost, store, zone, half.now(), true, scheme.kit.dark);
+        let look = Look::new(ghost, store, zone, half.now(), true, scheme);
         let size = block_size(&slot, grid.hour, grid.day_width);
         let shape = chips::block_shape(ghost, &look, size, zone, scheme, &format!("lifted-{day}"));
         column = column.child(placed(&slot, grid.hour, chips::lifted(shape, &scheme.kit)));

@@ -131,7 +131,7 @@ fn week_row<H: CalendarHost>(host: &H, drawn: &Drawn, week: &[Date], shape: Week
     let (zone, store) = (half.zone(), host.calendars());
     let (layout, by_id) = lay_out(drawn, week, shape, month.rows, zone);
     let top = |row: usize| NUMBERED + row as f32 * LANE;
-    let look = |occurrence: &Occurrence, picked: bool| Look::new(occurrence, store, zone, half.now(), picked, k.dark);
+    let look = |occurrence: &Occurrence, picked: bool| Look::new(occurrence, store, zone, half.now(), picked, scheme);
     // Moved by dragging, while the person may; faint while dragged.
     let movable = |mut chip: El, occurrence: &Occurrence| {
         let id = occurrence.id();

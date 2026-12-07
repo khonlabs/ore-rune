@@ -5,7 +5,7 @@ use ore_core::server_search::{self, ServerHits};
 use ore_core::{
     Action, MailIntent, MailStore, MessageId, NewMessage, Scope, Selection, ServerError, fixture, selection,
 };
-use ore_ui::Theme;
+use ore_ui::{Contrast, Theme};
 use rune::{Cx, Env, Image, ImageCache, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 
 use super::*;
@@ -337,7 +337,7 @@ fn rows_on_screen_show_where_their_bodies_have_the_words() {
 // The field, in a window.
 
 fn view_in_window(host: &Host, cx: &mut Cx<Host>) -> El {
-    view(host, host.theme.scheme(cx.system_dark()))
+    view(host, host.theme.scheme(cx.system_dark(), Contrast::Standard))
 }
 
 pub(crate) fn window(scope: Scope) -> Runtime<Host> {
@@ -537,7 +537,7 @@ fn a_row_shows_its_senders_logo_where_the_host_has_one_and_initials_elsewhere() 
     });
     // Long enough for the disc's fill to turn.
     rt.frame(1.0);
-    assert_eq!(face_fill(&rt, ids[0]), rt.state.theme.scheme(false).logo_ground);
+    assert_eq!(face_fill(&rt, ids[0]), rt.state.theme.scheme(false, Contrast::Standard).logo_ground);
     assert_eq!(face_fill(&rt, other), initials, "another sender's row keeps their initials");
 }
 

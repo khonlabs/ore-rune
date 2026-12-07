@@ -14,7 +14,7 @@ use ore_calendar::store::{CalendarList, EventPage};
 use ore_calendar::time::{EventTime, zone_named};
 use ore_core::Provider;
 use ore_core::people::{Met, People};
-use ore_ui::Theme;
+use ore_ui::{Contrast, Theme};
 use rune::{Cx, Env, Runtime, col, row};
 
 use super::*;
@@ -313,8 +313,8 @@ pub(crate) fn correspondents() -> Vec<Address> {
 }
 
 /// The sidebar beside the page, and what the calendar lays over them.
-fn view(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(host.dark);
+fn view(host: &Host, cx: &mut Cx<Host>) -> El {
+    let scheme = host.theme.scheme(host.dark, Contrast::of(cx));
     let mut layer = Vec::new();
     let footer = sidebar::add_calendar::button(host, scheme);
     let side = col().w(SIDEBAR).h_full().child(sidebar::view(host, scheme, footer));

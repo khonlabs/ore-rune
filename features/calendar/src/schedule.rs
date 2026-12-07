@@ -73,7 +73,7 @@ fn day_events<H: CalendarHost>(host: &H, day: Date, events: &[&Occurrence], sche
     let mut section = col().key(key).w_full().child(heading);
     for occurrence in events {
         let id = occurrence.id();
-        let look = Look::new(occurrence, host.calendars(), zone, half.now(), browsing.picked() == Some(&id), k.dark);
+        let look = Look::new(occurrence, host.calendars(), zone, half.now(), browsing.picked() == Some(&id), scheme);
         let key = format!("schedule-{}", when::event_key_on(&id, day));
         half.drew(&id, &key, Hang::Under);
         let listed = listing::event(occurrence, &look, day, zone, scheme)

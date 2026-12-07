@@ -1,6 +1,7 @@
 use jiff::civil::date;
 use jiff::tz::TimeZone;
 use ore_calendar::store::EventPage;
+use ore_ui::Contrast;
 use rune::{Color, ElementInfo, Runtime};
 
 use super::*;
@@ -48,7 +49,7 @@ fn the_month_shows_its_own_days_in_weeks_from_the_persons_first_day() {
 #[test]
 fn today_is_in_the_signal_colour_and_the_weeks_days_are_banded() {
     let rt = window(host(Kind::Week));
-    let scheme = rt.state.theme.scheme(false);
+    let scheme = rt.state.theme.scheme(false, Contrast::Standard);
     assert_eq!(fill(&rt, date(2026, 12, 9)), scheme.signal);
     for day in [7, 8, 10, 13] {
         assert_eq!(fill(&rt, date(2026, 12, day)), scheme.kit.c.hover, "{day} is on the page");
@@ -123,5 +124,9 @@ fn a_press_on_a_day_goes_to_it_and_the_month_comes_along() {
     let browsing = rt.state.half.browsing();
     assert_eq!((browsing.kind(), browsing.anchor()), (Kind::Week, date(2027, 1, 20)));
     assert_eq!(title(&rt), "January 2027");
-    assert_eq!(fill(&rt, date(2027, 1, 18)), rt.state.theme.scheme(false).kit.c.hover, "its week is banded");
+    assert_eq!(
+        fill(&rt, date(2027, 1, 18)),
+        rt.state.theme.scheme(false, Contrast::Standard).kit.c.hover,
+        "its week is banded"
+    );
 }

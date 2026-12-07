@@ -477,3 +477,9 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   message") — ใน Rune เป็นอยู่แล้ว: conversation เป็นหน้าเลื่อนแนวตั้งหน้าเดียว และบรรทัด preformatted ที่ยาวเกินหน้า
   (`scroll_x`) รับแค่การเลื่อนแนวนอน การเลื่อนขึ้นลงจึงถึงหน้าเสมอ; มี test ยึดไว้
   (`the_wheel_over_a_message_scrolls_the_whole_conversation`)
+- [x] Increase Contrast ให้ event คงความเข้มและมีเส้นรอบ ("Increase Contrast keeps them at full strength and outlined") —
+  event ที่จบแล้วหรือปฏิเสธไม่จางทุกที่ที่แสดง และทุก block ใน grid กับแถบ (ทั้งวัน/หลายวัน) มีเส้นสีของมันรอบ 1 pt (ที่เลือก
+  อยู่ 2 pt) เหมือนเดิม; ต่างจากเดิม:
+  - ทั้งหน้าต่างตามด้วย: scheme ของ contrast ที่เพิ่มดึงคำ/ไอคอนที่จางเข้าหาหมึกและเส้นขอบเข้มขึ้น (`Kit::increased_contrast`)
+    แทนที่ SwiftUI ทำให้สีระบบเอง — สร้างครั้งเดียวตอน launch ไม่ใช่ทุก frame
+  - ใช้ได้ทุกระบบที่ Rune อ่านค่านี้ (Increase Contrast ของ Mac, contrast theme ของ Windows, `contrast` ของ Linux)

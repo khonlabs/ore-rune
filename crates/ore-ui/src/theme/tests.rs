@@ -10,5 +10,22 @@ fn hex_values_decode_as_runes_parser_does() {
 #[test]
 fn popovers_close_on_escape_in_either_appearance() {
     let theme = Theme::ore();
-    assert!(theme.scheme(false).kit.popover_escape && theme.scheme(true).kit.popover_escape);
+    for contrast in [Contrast::Standard, Contrast::Increased] {
+        assert!(theme.scheme(false, contrast).kit.popover_escape && theme.scheme(true, contrast).kit.popover_escape);
+    }
+}
+
+#[test]
+fn more_contrast_brings_muted_words_and_edges_closer_to_the_ink() {
+    let theme = Theme::ore();
+    for dark in [false, true] {
+        let (standard, increased) = (theme.scheme(dark, Contrast::Standard), theme.scheme(dark, Contrast::Increased));
+        assert_eq!((standard.contrast, increased.contrast), (Contrast::Standard, Contrast::Increased));
+        let (c, more) = (&standard.kit.c, &increased.kit.c);
+        assert_eq!(more.text_base, c.text_base, "the ink stays");
+        assert_eq!(more.bg_base, c.bg_base, "and the page");
+        assert_eq!(increased.signal, standard.signal, "and the signal");
+        assert_ne!(more.text_muted, c.text_muted);
+        assert_ne!(more.border_base, c.border_base);
+    }
 }

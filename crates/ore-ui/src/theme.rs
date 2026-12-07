@@ -1,14 +1,31 @@
-use rune::Color;
+use rune::{Color, Cx};
 use rune_kit::{Kit, PaletteSeed};
 
 /// Ore's look: a white or black page, *ink* for the one primary action in a context, and one warm
 /// *signal* colour used sparingly, for state worth noticing (the unread dot, a flag).
 ///
-/// Both schemes are derived once, at launch; views borrow the one matching the appearance.
+/// Every scheme is derived once, at launch; views borrow the one matching the appearance and the
+/// contrast the system asks for.
 #[derive(Clone)]
 pub struct Theme {
-    light: Scheme,
-    dark: Scheme,
+    light: Contrasts,
+    dark: Contrasts,
+}
+
+/// How strongly the window sets things apart: as Ore is designed, or more, where the system asks
+/// for it (Increase Contrast on a Mac, a contrast theme on Windows, `prefers-contrast: more` on the
+/// web).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Contrast {
+    Standard,
+    Increased,
+}
+
+impl Contrast {
+    /// The contrast the system asks of the window `cx` draws.
+    pub fn of<S>(cx: &Cx<S>) -> Self {
+        if cx.system_increased_contrast() { Self::Increased } else { Self::Standard }
+    }
 }
 
 /// One appearance's tokens: rune-kit's semantic [`Kit`] plus Ore's own signal colour, and what a
@@ -21,6 +38,10 @@ pub struct Scheme {
     /// What a logo stands on: white in either appearance, as logos are made for. Many are dark on
     /// nothing, and would vanish on a dark page.
     pub logo_ground: Color,
+    /// The contrast it is made for. With [`Contrast::Increased`] muted words and icons come closer
+    /// to the page's ink and edges are stronger ([`Kit::increased_contrast`]); a view that fades
+    /// or outlines things by its own rules keeps them at full strength and outlined.
+    pub contrast: Contrast,
 }
 
 impl Scheme {
@@ -32,17 +53,43 @@ impl Scheme {
         // A segmented control with room for all its labels shows them whole, giving a long one
         // more of the width than its neighbours, rather than cutting it to an equal share.
         kit.segments_fit_labels = true;
-        Self { kit, signal, logo_ground: srgb(0xFFFFFF) }
+        Self { kit, signal, logo_ground: srgb(0xFFFFFF), contrast: Contrast::Standard }
+    }
+
+    /// The scheme with more contrast, for a system that asks for it.
+    fn increased(&self) -> Self {
+        Self { kit: self.kit.increased_contrast(), contrast: Contrast::Increased, ..self.clone() }
+    }
+}
+
+/// One appearance's scheme at each contrast.
+#[derive(Clone)]
+struct Contrasts {
+    standard: Scheme,
+    increased: Scheme,
+}
+
+impl Contrasts {
+    fn new(standard: Scheme) -> Self {
+        Self { increased: standard.increased(), standard }
     }
 }
 
 impl Theme {
     pub fn ore() -> Self {
-        Self { light: Scheme::new(0xFFFFFF, 0x161616, 0xD2460F), dark: Scheme::new(0x161616, 0xF2F2F2, 0xE85A28) }
+        Self {
+            light: Contrasts::new(Scheme::new(0xFFFFFF, 0x161616, 0xD2460F)),
+            dark: Contrasts::new(Scheme::new(0x161616, 0xF2F2F2, 0xE85A28)),
+        }
     }
 
-    pub fn scheme(&self, dark: bool) -> &Scheme {
-        if dark { &self.dark } else { &self.light }
+    /// The scheme of a dark window or a light one, at `contrast`.
+    pub fn scheme(&self, dark: bool, contrast: Contrast) -> &Scheme {
+        let appearance = if dark { &self.dark } else { &self.light };
+        match contrast {
+            Contrast::Standard => &appearance.standard,
+            Contrast::Increased => &appearance.increased,
+        }
     }
 }
 

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ore_core::{Answer, MessageId, Prefill, Scope, fixture};
-use ore_ui::Theme;
+use ore_ui::{Contrast, Theme};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
 
 use super::*;
@@ -91,7 +91,7 @@ pub(crate) fn message(store: &MailStore, message_id: &str) -> MessageId {
 fn view_all(host: &Host, cx: &mut Cx<Host>) -> El {
     // As the app's window: a click presses a button without taking the keyboard.
     cx.keyboard_focus_only();
-    let scheme = host.theme.scheme(false);
+    let scheme = host.theme.scheme(false, Contrast::Standard);
     let mut layer = Vec::new();
     let dock = view(host, scheme, &mut layer);
     overlays(host, scheme, &mut layer);
