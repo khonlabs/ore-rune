@@ -32,6 +32,7 @@ const SENDER_LOGOS: &str = "reading.sender-logos";
 const UNDO_SEND_SECONDS: &str = "sending.undo-send-seconds";
 const UNREAD_BADGE: &str = "app-icon.unread-count";
 const NOTIFY_NEW_MAIL: &str = "notifications.new-mail";
+const EVENT_ALERTS: &str = "notifications.event-alerts";
 const SINGLE_KEYS: &str = "shortcuts.single-keys";
 const HALF: &str = "window.half";
 const CALENDAR_VIEW: &str = "calendar.view";
@@ -100,6 +101,7 @@ impl Kept {
                 undo_send: undo_send.unwrap_or(defaults.undo_send),
                 unread_badge: prefs.get(UNREAD_BADGE).unwrap_or(defaults.unread_badge),
                 notify_new_mail: prefs.get(NOTIFY_NEW_MAIL).unwrap_or(defaults.notify_new_mail),
+                event_alerts: prefs.get(EVENT_ALERTS).unwrap_or(defaults.event_alerts),
                 single_keys: prefs.get(SINGLE_KEYS).unwrap_or(defaults.single_keys),
             },
             text_scale: prefs.get(TEXT_SCALE).map(TextScale::nearest).unwrap_or_default(),
@@ -234,6 +236,7 @@ impl Writer {
             Preference::Choice(Choice::UndoSend(hold)) => prefs.set(UNDO_SEND_SECONDS, &hold.as_secs()),
             Preference::Choice(Choice::UnreadBadge(on)) => prefs.set(UNREAD_BADGE, &on),
             Preference::Choice(Choice::NotifyNewMail(on)) => prefs.set(NOTIFY_NEW_MAIL, &on),
+            Preference::Choice(Choice::EventAlerts(on)) => prefs.set(EVENT_ALERTS, &on),
             Preference::Choice(Choice::SingleKeys(on)) => prefs.set(SINGLE_KEYS, &on),
             Preference::TextScale(scale) => prefs.set(TEXT_SCALE, &scale.percent()),
             Preference::Half(half) => prefs.set(HALF, half.name()),

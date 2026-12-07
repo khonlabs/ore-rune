@@ -49,6 +49,8 @@ ore-rune/
 │           │               `ORE_GOOGLE_CLIENT_ID` / `_SECRET` และ `ORE_MICROSOFT_CLIENT_ID`
 │           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
 │           ├── app/notify  เมลใหม่ใน notifications ของระบบ (rune-notify) บน worker: post, ปุ่ม, เก็บคืน, ขออนุญาต (`consent`)
+│           ├── app/alerts  แจ้งเตือนก่อน event (reminder แบบ pop-up ที่ถึงเวลา) ผ่าน notifications: ดูปฏิทินตามนาฬิกา, Snooze,
+│           │               เก็บคืนเมื่อ event หาย, click เปิด event / Join
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
 │           ├── app/disk    thread เก็บเมลและปฏิทินลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน
@@ -823,6 +825,39 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
   Settings (Mac: `x-apple.systempreferences:…Notifications-Settings.extension?id=<APP_ID>`) / Open Settings (Windows:
   `ms-settings:notifications`), Linux ไม่มีหน้าให้เปิด; ระบบแสดงของ Ore ไม่ได้ (`Unavailable`) → เหตุผลของ platform (Mac นอก
   .app, Windows ไม่รับ registration, Linux ไม่มี notification service); `NotDetermined` นับเป็น Allowed (Ore ถามเมื่อมีเมลให้บอก)
+
+## แจ้งเตือนก่อน event (`ore_calendar::alert`, `app/alerts`)
+
+reminder แบบ pop-up ของปฏิทินที่แสดงอยู่ ถูกบอกใน notifications ของระบบตอนนาฬิกาเดินผ่าน ขณะ Ore เปิดอยู่ (ไม่ตั้งเวลาล่วงหน้า
+กับระบบ — rune-notify post ได้อย่างเดียว); reminder ที่ถึงเวลาตอน Ore ปิดไม่ถูกบอกทีหลัง (อุปกรณ์อื่นของปฏิทินบอกไปแล้ว)
+
+- **กฎ (`ore_calendar::alert`)**
+  - `CalendarStore::reminders(window, zone)` = reminder ที่ถึงเวลาใน `window` (อ่าน occurrence เลยปลาย window ไป
+    `LONGEST_LEAD` = 4 สัปดาห์), เร็วสุดก่อน; ของ event เองหรือ default ของปฏิทิน, แบบ pop-up เท่านั้น, lead ซ้ำนับครั้งเดียว
+  - ไม่เตือน: ปฏิทินที่ไม่แสดง, event ที่ยกเลิกหรือ decline, คำเชิญที่ยังไม่ตอบเมื่อ account ตั้งให้เตือนเฉพาะที่ตอบแล้ว;
+    `alerting(id)` = occurrence ที่ยังเตือนอยู่ (ใช้กับ Snooze และการเก็บคืน)
+  - `look(reminders, now, zone) -> Look { due, next }`: `due` = ที่ถึงเวลาก่อน `now` (นับตั้งแต่ look ก่อน), occurrence ละอัน
+    (อันที่ถึงเวลาล่าสุด ใกล้เวลาเริ่มที่สุด) และไม่เอา occurrence ที่จบแล้ว — look ที่มาช้าหลังเครื่องหลับจึงไม่ท่วม; `next` =
+    reminder ถัดไป
+  - `lead(occurrence, now, zone) -> Lead`: `Minutes(n)` (ปัดเป็นนาทีใกล้สุด, ติดลบเมื่อเริ่มแล้ว) | `Days(n)` (all-day: วันถึงวันแรก)
+    — คำนวณตอนที่แสดง ไม่ใช่จาก lead ของ reminder: alert ที่มาช้าหรือ Snooze จึงบอกถูก
+- **app (`app/alerts`)** — `Alerts { following, snoozed, posted }`
+  - `Following`: `Off` | `On { since, due, revision }` — `follow(store, on, now, zone) -> Followed { post, take_back, next }`
+    ดูปฏิทินเมื่อถึง `due` หรือ `store.revision()` เปลี่ยน: บอก reminder ใน `[since, now)`, หา `next` ภายใน `AHEAD` (1 ชม. —
+    ดูซ้ำทุกชั่วโมงอยู่ดีเผื่อนาฬิกาหรือ zone ถูกตั้ง); เปิดครั้งแรกบอกตั้งแต่ตอนนั้น; ปิด → ลืมทุกอย่าง (`Off`)
+  - Snooze: `snooze(id, now)` → แสดงอีกครั้งใน `SNOOZE` (5 นาที) ถ้า occurrence ยังเตือนอยู่และยังไม่จบ; ชื่อเดิมจึงแทนอันแรก
+  - เก็บคืน: alert ที่แสดงอยู่ของ occurrence ที่ยังไม่เริ่ม แต่หาย/decline/ปฏิทินถูกซ่อน หรือย้ายเวลา → `Remove`; ที่เริ่มแล้วอยู่ต่อ
+  - เนื้อหา (`alerts/content`): ชื่อ `event.<calendar>.<instance key | ->.<event id>` (`alert_of` อ่านกลับ); title = ชื่อ event
+    ("(No title)" ถ้าว่าง), body = `when::range` ของปฏิทิน + " · " + "Starting now" / "In 10 minutes" / "In 1 hour 30 minutes" /
+    "Started 5 minutes ago" / "Today" / "Tomorrow" / "In 3 days" แล้วสถานที่บรรทัดถัดไป; เสียง; ปุ่ม Join (เมื่อมี video link)
+    และ Snooze 5 Minutes
+  - ใน `poll`: `poll_alerts` หลัง `poll_calendar` → `Notifications::alert` (post เมื่อระบบอนุญาต แม้หน้าต่าง focus อยู่ — event
+    เริ่มอยู่ดี), `remove`, `wake_at_key(ALERT_DUE)` ที่ `next`; ขออนุญาต (`want`) เมื่อเปิดแจ้งเตือนและมีปฏิทินที่แสดง
+  - click (`answer_click` ส่ง `event.*` ให้ `answer_alert`): ตัว alert → ปิด Settings, ไปครึ่ง Calendar, `reveal` event ในวัน
+    ของมัน รายละเอียดเปิด, `bring_to_front`; Join → เปิด video link ที่ Ore อยู่ (`open_url_then`, พังบอกใน notice); Snooze → `snooze`
+- **Settings › General › Notifications** — สวิตช์ Alert before events (`Choice::EventAlerts`, เก็บเป็น
+  `notifications.event-alerts`, ค่าเริ่มเปิด) ใต้ Notify about new mail; แถวเตือนเมื่อระบบปิดของ Ore แสดงเมื่อเปิดอันใดอันหนึ่ง
+  และบอกว่าเปิดเพื่ออะไร ("to be told of new mail and alerted before events")
 
 ## คุยกับ mail server (`ore_net::stream`, `ore-imap`, `ore-smtp`)
 

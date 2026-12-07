@@ -152,8 +152,22 @@ pub(crate) fn shown(rt: &Runtime<Host>, key: &str) -> bool {
 
 /// Presses the segment named `name` of a choice or of the tabs.
 pub(crate) fn pick(rt: &mut Runtime<Host>, name: &str) {
-    let segment = element(rt, |e| matches!(e.role, "radio" | "tab") && e.label.as_deref() == Some(name));
-    let [x, y, w, h] = segment.unwrap_or_else(|| panic!("a segment named {name}")).rect;
+    let segment = |rt: &Runtime<Host>| {
+        let found = element(rt, |e| matches!(e.role, "radio" | "tab") && e.label.as_deref() == Some(name));
+        found.unwrap_or_else(|| panic!("a segment named {name}")).rect
+    };
+    // Scrolled to, as the person would, when the page runs past the panel.
+    let page = element(rt, |e| e.key.as_deref().is_some_and(|key| key.starts_with("settings-page-")));
+    let [px, top, pw, ph] = page.expect("a page shows").rect;
+    for _ in 0..24 {
+        let [_, y, _, h] = segment(rt);
+        if y >= top && y + h <= top + ph {
+            break;
+        }
+        rt.wheel(px + pw / 2.0, top + ph / 2.0, if y < top { 60.0 } else { -60.0 });
+        settle(rt);
+    }
+    let [x, y, w, h] = segment(rt);
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);

@@ -1,7 +1,7 @@
-//! Settings › General › Notifications: whether Ore tells of new mail in the system's
-//! notifications, and, while it does, what stands in its way: the person turned Ore's
-//! notifications off in the system's settings, which Ore opens for them, or the system shows
-//! none of Ore's at all.
+//! Settings › General › Notifications: whether Ore tells of new mail, and alerts before events,
+//! in the system's notifications, and, while it does either, what stands in its way: the person
+//! turned Ore's notifications off in the system's settings, which Ore opens for them, or the
+//! system shows none of Ore's at all.
 
 use ore_core::Platform;
 use rune::{El, text};
@@ -13,7 +13,8 @@ use ore_ui::settings::{setting, setting_with_detail};
 /// Whether the system shows Ore's notifications, as the host last heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotificationAccess {
-    /// It does, or will once the person, asked, lets it: Ore asks once it has mail to tell of.
+    /// It does, or will once the person, asked, lets it: Ore asks once it has mail to tell of or
+    /// events to alert of.
     Allowed,
     /// The person turned Ore's notifications off, in the system's settings.
     Denied,
@@ -21,17 +22,27 @@ pub enum NotificationAccess {
     Unavailable,
 }
 
-/// The section's rows: the switch, and while it is on, what stands in its way.
+/// The section's rows: the switches, and while either is on, what stands in its way.
 pub(crate) fn rows<H: SettingsHost>(host: &H, k: &Kit) -> Vec<El> {
-    let on = host.choices().notify_new_mail;
-    let mut rows = vec![new_mail::<H>(on, k)];
+    let choices = host.choices();
+    let (new_mail, alerts) = (choices.notify_new_mail, choices.event_alerts);
+    let mut rows = vec![new_mail_switch::<H>(new_mail, k), alerts_switch::<H>(alerts, k)];
     let platform = Platform::current();
-    match host.notification_access().filter(|_| on) {
-        Some(NotificationAccess::Denied) => rows.push(denied::<H>(platform, k)),
+    match host.notification_access().filter(|_| new_mail || alerts) {
+        Some(NotificationAccess::Denied) => rows.push(denied::<H>(platform, purpose(new_mail, alerts), k)),
         Some(NotificationAccess::Unavailable) => rows.push(unavailable(platform, k)),
         Some(NotificationAccess::Allowed) | None => {}
     }
     rows
+}
+
+/// What the person turns notifications back on for: what of new mail and events is on.
+pub(crate) fn purpose(new_mail: bool, alerts: bool) -> &'static str {
+    match (new_mail, alerts) {
+        (true, true) => "to be told of new mail and alerted before events",
+        (false, true) => "to be alerted before events",
+        (true, false) | (false, false) => "to be told of new mail",
+    }
 }
 
 /// What the system calls the settings Ore's notifications are turned back on in, where Ore can
@@ -53,7 +64,7 @@ pub(crate) fn why_unavailable(platform: Platform) -> &'static str {
     }
 }
 
-fn new_mail<H: SettingsHost>(on: bool, k: &Kit) -> El {
+fn new_mail_switch<H: SettingsHost>(on: bool, k: &Kit) -> El {
     let control = Switch::new(on)
         .label("Notify about new mail")
         .hide_label()
@@ -65,12 +76,24 @@ fn new_mail<H: SettingsHost>(on: bool, k: &Kit) -> El {
     setting(k, "Notify about new mail", detail, control)
 }
 
-fn denied<H: SettingsHost>(platform: Platform, k: &Kit) -> El {
+fn alerts_switch<H: SettingsHost>(on: bool, k: &Kit) -> El {
+    let control = Switch::new(on)
+        .label("Alert before events")
+        .hide_label()
+        .on_toggle(move |host: &mut H| host.make_choice(Choice::EventAlerts(!on)))
+        .build(k)
+        .key("settings-event-alerts");
+    let detail = "A notification before each event, as its reminders ask, with Join for a video call and \
+                  Snooze.";
+    setting(k, "Alert before events", detail, control)
+}
+
+fn denied<H: SettingsHost>(platform: Platform, purpose: &str, k: &Kit) -> El {
     let Some(settings) = system_settings(platform) else {
-        let detail = "Allow them in your desktop’s settings to be told of new mail.";
-        return warning(k, "Notifications are off for Ore", detail, None);
+        let detail = format!("Allow them in your desktop’s settings {purpose}.");
+        return warning(k, "Notifications are off for Ore", &detail, None);
     };
-    let detail = format!("Allow them in {settings} to be told of new mail.");
+    let detail = format!("Allow them in {settings} {purpose}.");
     let open = Button::new(format!("Open {settings}"))
         .on_press_tx(|host: &mut H, tx| host.open_notification_settings(tx))
         .build(k)

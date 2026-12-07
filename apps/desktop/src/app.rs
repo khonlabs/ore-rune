@@ -1,4 +1,5 @@
 mod accounts;
+mod alerts;
 mod avatars;
 mod bodies;
 mod calendar;
@@ -33,7 +34,7 @@ use ore_core::document::{Destination, Href};
 use ore_core::search::BodyHits;
 use ore_core::selection::{self, Effect, Event};
 use ore_core::{
-    Action, MailIntent, MailStore, MessageId, Platform, Scope, Selection, Stamp, StoreError, Timestamp, Undo, fixture,
+    Action, MailIntent, MailStore, MessageId, Scope, Selection, Stamp, StoreError, Timestamp, Undo, fixture,
 };
 use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
@@ -46,16 +47,17 @@ use ore_net::{Fetch, Web};
 use ore_ui::prose::TextScale;
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
-use rune::{FileDialogOptions, Image, OpenPathError, OpenUrlError, Tx, WakeKey, Waker};
+use rune::{Image, OpenUrlError, Tx, WakeKey, Waker};
 use rune_kit::shell::PaneState;
 
+pub(crate) use alerts::Alerts;
 use avatars::Avatars;
 pub(crate) use bodies::Bodies;
 pub(crate) use calendar::{Calendar, Half};
 use compose::{Attaching, Originals};
 use disk::{Disk, Done, Loaded, Source};
+use files::Files;
 pub(crate) use files::Folders;
-use files::{FileRef, Files};
 use history::Change;
 pub(crate) use history::{ChangeId, History};
 use icon::Icon;
@@ -139,8 +141,10 @@ pub struct App {
     syncs: Syncs,
     /// What forgets the passwords of the accounts removed, and of those never added.
     keys: Keys,
-    /// What tells the person of new mail in the system's notifications.
+    /// What tells the person of new mail, and alerts before events, in the system's notifications.
     pub(crate) notifications: Notifications,
+    /// The alerts before events: what went off, what the person put off, what shows.
+    pub(crate) alerts: Alerts,
     /// The sheet that adds an account, or renews an account's password.
     pub(crate) account_sheet: Sheet,
     /// What signs in with what the person entered on the sheet.
@@ -251,6 +255,7 @@ impl App {
             sign_ins: SignIns::new(sign_in, on_web, keychain.clone(), wake.clone()),
             keys: Keys::start(keychain, wake.clone()),
             notifications: Notifications::start(notifier, wake.clone()),
+            alerts: Alerts::default(),
             account_sheet: Sheet::default(),
             settings: Settings::default(),
             choices: kept.choices,
@@ -300,7 +305,7 @@ impl App {
         // Before syncing moves on, so an account just added starts at once, and what a click on a
         // notification asks of a server is asked in this pass.
         let signed = self.take_signed_in(tx);
-        let clicked = self.hear_notifications();
+        let clicked = self.hear_notifications(tx);
         let synced = self.poll_sync(now, tx);
         self.follow_notifications();
         // Saved before any body is asked for, so the disk, doing its jobs in order, finds it.
@@ -327,6 +332,7 @@ impl App {
         }
         let faces = self.refresh_faces();
         let ticked = self.poll_calendar(now, tx);
+        self.poll_alerts(now, tx);
         self.refresh_bodies()
             | faces
             | changed
@@ -530,82 +536,6 @@ impl App {
             // Named for the moment the person confirmed.
             MailEffect::StartOver(path) => self.disk.start_over(path, format::file_stamp(format::now())),
             MailEffect::Write(messages) => messages.into_iter().for_each(|prefill| self.write(prefill)),
-        }
-    }
-
-    /// Takes in the saved files moved where the person chose, or that couldn't be.
-    fn take_moved(&mut self, tx: &mut Tx) {
-        let moved: Vec<files::Event> = self.files.moved().collect();
-        for event in moved {
-            self.step_files(event, tx);
-        }
-    }
-
-    /// Opens file `part` of `message` in the app the system opens its kind with. The reader has
-    /// asked the person first where opening it could harm them.
-    pub(crate) fn open_file(&mut self, message: MessageId, part: &str, tx: &mut Tx) {
-        let Some(name) = self.file_name(message, part) else { return };
-        self.step_files(files::Event::Open { file: FileRef::new(message, part), name }, tx);
-    }
-
-    /// Asks where to save file `part` of `message`, in the system's Save dialog, which starts in
-    /// the person's downloads and asks before replacing a file, and saves it there.
-    pub(crate) fn save_file(&mut self, message: MessageId, part: &str, tx: &mut Tx) {
-        let Some(name) = self.file_name(message, part) else { return };
-        let file = FileRef::new(message, part);
-        let options = FileDialogOptions {
-            title: "Save Attachment".to_owned(),
-            directory: self.files.transfers().downloads(),
-            file_name: Some(name.clone()),
-            ..FileDialogOptions::default()
-        };
-        tx.save_file(options, move |app: &mut App, chosen, tx| match chosen {
-            Ok(Some(to)) => app.step_files(files::Event::Save { file, name, to }, tx),
-            // The person changed their mind.
-            Ok(None) => {}
-            Err(err) => app.tell(format!("Couldn’t save “{name}”: {err}.")),
-        });
-    }
-
-    /// Whether file `part` of `message` is being saved.
-    pub(crate) fn is_saving(&self, message: MessageId, part: &str) -> bool {
-        self.files.transfers().is_saving(message, part)
-    }
-
-    /// The name file `part` of `message` is written under. `None`, said, when it has no such file.
-    fn file_name(&mut self, message: MessageId, part: &str) -> Option<String> {
-        match self.store.attachment(message, part) {
-            Ok(attachment) => Some(attachment.file_name(Platform::current())),
-            Err(err) => {
-                self.report(err);
-                None
-            }
-        }
-    }
-
-    /// Moves the transfers of files on by `event`, and does what that asks.
-    fn step_files(&mut self, event: files::Event, tx: &mut Tx) {
-        match self.files.step(event) {
-            files::Effect::None => {}
-            files::Effect::Write { id, file, to } => {
-                // Saved first, so the disk, doing its jobs in order, finds a file that just came.
-                self.save_changes();
-                if !self.disk.write_file(id, file, to) {
-                    let why = "Ore’s thread that keeps your mail stopped".to_owned();
-                    self.step_files(files::Event::Written(id, Err(why)), tx);
-                }
-            }
-            files::Effect::Open { path, name } => {
-                if let Err(err) = tx.open_path(&path) {
-                    let why = match err {
-                        OpenPathError::Failed(why) => why,
-                        other => other.to_string(),
-                    };
-                    self.tell(format!("Couldn’t open “{name}”: {why}."));
-                }
-            }
-            files::Effect::Move { id, from, to } => self.files.start_move(id, from, to),
-            files::Effect::Tell(problem) => self.tell(problem),
         }
     }
 

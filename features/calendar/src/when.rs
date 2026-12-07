@@ -19,7 +19,7 @@ pub(crate) fn hour(hour: u8) -> String {
 
 /// When an event happens, in `zone`: `09:00 – 10:30` within a day, `Mon 9 Dec 22:00 – Tue 10 Dec
 /// 01:00` across days, `All day` or `9 – 11 Dec` for whole days.
-pub(crate) fn range(time: &EventTime, zone: &TimeZone) -> String {
+pub fn range(time: &EventTime, zone: &TimeZone) -> String {
     match time {
         EventTime::AllDay { .. } => {
             let (first, last) = days_of(time, zone);

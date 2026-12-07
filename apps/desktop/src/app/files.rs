@@ -15,7 +15,8 @@
 //! Every file written carries the system's mark for files that came from elsewhere
 //! ([`quarantine`]), so the system checks what opening it does.
 //!
-//! Each open and save is a transfer, moved on by [`Transfers::step`]; [`Files`] runs the moves.
+//! Each open and save is a transfer, moved on by [`Transfers::step`]; [`Files`] runs the moves, and
+//! the window starts them with `App::open_file` and `App::save_file`.
 
 mod quarantine;
 mod write;
@@ -26,9 +27,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::{MessageId, Platform, filename};
 use rune::dirs::AppDirs;
+use rune::{FileDialogOptions, OpenPathError, Tx};
 
 pub(crate) use write::{empty, write_whole};
 
+use super::App;
 use super::wake::Wake;
 
 /// One of a message's files.
@@ -308,3 +311,82 @@ impl Files {
 
 #[cfg(test)]
 mod tests;
+
+/// The files of mail, opened and saved from the window.
+impl App {
+    /// Takes in the saved files moved where the person chose, or that couldn't be.
+    pub(super) fn take_moved(&mut self, tx: &mut Tx) {
+        let moved: Vec<Event> = self.files.moved().collect();
+        for event in moved {
+            self.step_files(event, tx);
+        }
+    }
+
+    /// Opens file `part` of `message` in the app the system opens its kind with. The reader has
+    /// asked the person first where opening it could harm them.
+    pub(crate) fn open_file(&mut self, message: MessageId, part: &str, tx: &mut Tx) {
+        let Some(name) = self.file_name(message, part) else { return };
+        self.step_files(Event::Open { file: FileRef::new(message, part), name }, tx);
+    }
+
+    /// Asks where to save file `part` of `message`, in the system's Save dialog, which starts in
+    /// the person's downloads and asks before replacing a file, and saves it there.
+    pub(crate) fn save_file(&mut self, message: MessageId, part: &str, tx: &mut Tx) {
+        let Some(name) = self.file_name(message, part) else { return };
+        let file = FileRef::new(message, part);
+        let options = FileDialogOptions {
+            title: "Save Attachment".to_owned(),
+            directory: self.files.transfers().downloads(),
+            file_name: Some(name.clone()),
+            ..FileDialogOptions::default()
+        };
+        tx.save_file(options, move |app: &mut App, chosen, tx| match chosen {
+            Ok(Some(to)) => app.step_files(Event::Save { file, name, to }, tx),
+            // The person changed their mind.
+            Ok(None) => {}
+            Err(err) => app.tell(format!("Couldn’t save “{name}”: {err}.")),
+        });
+    }
+
+    /// Whether file `part` of `message` is being saved.
+    pub(crate) fn is_saving(&self, message: MessageId, part: &str) -> bool {
+        self.files.transfers().is_saving(message, part)
+    }
+
+    /// The name file `part` of `message` is written under. `None`, said, when it has no such file.
+    fn file_name(&mut self, message: MessageId, part: &str) -> Option<String> {
+        match self.store.attachment(message, part) {
+            Ok(attachment) => Some(attachment.file_name(Platform::current())),
+            Err(err) => {
+                self.report(err);
+                None
+            }
+        }
+    }
+
+    /// Moves the transfers of files on by `event`, and does what that asks.
+    pub(super) fn step_files(&mut self, event: Event, tx: &mut Tx) {
+        match self.files.step(event) {
+            Effect::None => {}
+            Effect::Write { id, file, to } => {
+                // Saved first, so the disk, doing its jobs in order, finds a file that just came.
+                self.save_changes();
+                if !self.disk.write_file(id, file, to) {
+                    let why = "Ore’s thread that keeps your mail stopped".to_owned();
+                    self.step_files(Event::Written(id, Err(why)), tx);
+                }
+            }
+            Effect::Open { path, name } => {
+                if let Err(err) = tx.open_path(&path) {
+                    let why = match err {
+                        OpenPathError::Failed(why) => why,
+                        other => other.to_string(),
+                    };
+                    self.tell(format!("Couldn’t open “{name}”: {why}."));
+                }
+            }
+            Effect::Move { id, from, to } => self.files.start_move(id, from, to),
+            Effect::Tell(problem) => self.tell(problem),
+        }
+    }
+}

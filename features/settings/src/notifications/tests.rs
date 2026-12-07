@@ -1,7 +1,7 @@
 use ore_core::Platform;
 use rune::Runtime;
 
-use super::{NotificationAccess, system_settings, why_unavailable};
+use super::{NotificationAccess, purpose, system_settings, why_unavailable};
 use crate::Choice;
 use crate::tests::{Host, element, opened, settle, shown};
 
@@ -32,10 +32,21 @@ fn new_mail_is_told_of_until_the_person_turns_it_off() {
 }
 
 #[test]
+fn events_alert_until_the_person_turns_it_off() {
+    let mut rt = general(None);
+    assert!(rt.state.choices.event_alerts);
+    rt.click("settings-event-alerts");
+    settle(&mut rt);
+    assert_eq!(rt.state.made, [Choice::EventAlerts(false)]);
+    assert!(!rt.state.choices.event_alerts);
+}
+
+#[test]
 fn nothing_stands_in_the_way_while_the_system_shows_them_or_hasnt_said() {
     for access in [None, Some(NotificationAccess::Allowed)] {
         let rt = general(access);
         assert!(shown(&rt, "settings-notify-new-mail"));
+        assert!(shown(&rt, "settings-event-alerts"));
         assert_eq!(words(&rt), None, "{access:?}");
     }
 }
@@ -43,22 +54,33 @@ fn nothing_stands_in_the_way_while_the_system_shows_them_or_hasnt_said() {
 #[test]
 fn notifications_the_person_turned_off_for_ore_are_turned_back_on_in_the_systems_settings() {
     let mut rt = general(Some(NotificationAccess::Denied));
+    let both = "to be told of new mail and alerted before events";
     match system_settings(Platform::current()) {
         Some(settings) => {
-            assert_eq!(words(&rt), Some(format!("Allow them in {settings} to be told of new mail.")));
+            assert_eq!(words(&rt), Some(format!("Allow them in {settings} {both}.")));
             rt.click("settings-notifications-open");
             settle(&mut rt);
             assert_eq!(rt.state.notification_settings, 1);
         }
         None => {
-            assert_eq!(words(&rt).as_deref(), Some("Allow them in your desktop’s settings to be told of new mail."));
+            assert_eq!(words(&rt), Some(format!("Allow them in your desktop’s settings {both}.")));
             assert!(!shown(&rt, "settings-notifications-open"), "nowhere for Ore to open");
         }
     }
 
     rt.click("settings-notify-new-mail");
     settle(&mut rt);
-    assert_eq!(words(&rt), None, "off in Ore, nothing stands in its way");
+    assert!(words(&rt).is_some_and(|words| words.ends_with("to be alerted before events.")), "events still alert");
+    rt.click("settings-event-alerts");
+    settle(&mut rt);
+    assert_eq!(words(&rt), None, "both off in Ore, nothing stands in their way");
+}
+
+#[test]
+fn the_way_back_says_what_notifications_are_turned_on_for() {
+    assert_eq!(purpose(true, false), "to be told of new mail");
+    assert_eq!(purpose(false, true), "to be alerted before events");
+    assert_eq!(purpose(true, true), "to be told of new mail and alerted before events");
 }
 
 #[test]

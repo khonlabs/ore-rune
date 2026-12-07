@@ -30,7 +30,7 @@ mod shown;
 pub mod sidebar;
 mod time_grid;
 mod values;
-mod when;
+pub mod when;
 mod year;
 
 use std::cell::{Cell, RefCell};

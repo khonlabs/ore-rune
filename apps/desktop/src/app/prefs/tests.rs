@@ -45,6 +45,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         undo_send: UNDO_SEND_CHOICES[4],
         unread_badge: false,
         notify_new_mail: false,
+        event_alerts: false,
         single_keys: false,
     };
     for choice in [
@@ -54,6 +55,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         Choice::UndoSend(chosen.undo_send),
         Choice::UnreadBadge(chosen.unread_badge),
         Choice::NotifyNewMail(chosen.notify_new_mail),
+        Choice::EventAlerts(chosen.event_alerts),
         Choice::SingleKeys(chosen.single_keys),
     ] {
         preferences.keep(Preference::Choice(choice));
@@ -70,6 +72,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         r#""sending.undo-send-seconds": 30"#,
         r#""app-icon.unread-count": false"#,
         r#""notifications.new-mail": false"#,
+        r#""notifications.event-alerts": false"#,
         r#""shortcuts.single-keys": false"#,
     ];
     for kept in written {

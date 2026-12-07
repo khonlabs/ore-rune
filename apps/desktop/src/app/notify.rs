@@ -1,12 +1,14 @@
 //! New mail, told of in the system's notifications. What counts as new mail, and when a burst
 //! becomes one summary, is decided in the domain ([`ore_core::new_mail`]); this posts it, offers
 //! what can be done from each notification, and takes a notification back once its mail has been
-//! dealt with: read, filed, trashed or deleted, here or on another device.
+//! dealt with: read, filed, trashed or deleted, here or on another device. The alerts before
+//! events go through it too ([`super::alerts`]), and their clicks are handed back to them.
 //!
 //! The system is reached on a worker of its own: on Linux the first call connects, for up to a few
 //! seconds. New mail stays quiet while Ore's window has focus (the list shows it, and the icon
 //! counts it), and while the person has turned notifications off; it is told of once either way,
-//! never later. The person is asked to let Ore notify only once it has mail to tell of
+//! never later. An alert shows whether or not Ore has focus: its event starts either way. The
+//! person is asked to let Ore notify only once it has mail to tell of or events to alert of
 //! ([`consent`]).
 
 mod consent;
@@ -27,6 +29,7 @@ use ore_feature_settings::NotificationAccess;
 use rune::Tx;
 use rune_notify::{Click, Notification, Permission};
 
+use super::alerts::{self, Act as AlertAct};
 use super::wake::Wake;
 use super::{APP_ID, App, Half};
 use consent::{Consent, Effect, Event};
@@ -122,7 +125,8 @@ impl Notifications {
         }
     }
 
-    /// Ore has mail to tell of: the moment to ask the person, if they never were.
+    /// Ore has mail to tell of, or events to alert of: the moment to ask the person, if they never
+    /// were.
     fn want(&mut self) {
         self.step(Event::Wanted);
     }
@@ -148,6 +152,24 @@ impl Notifications {
         self.posted.post(&announcement);
     }
 
+    /// Shows the alert `notification` where the system lets Ore, whether or not its window has
+    /// focus.
+    pub(super) fn alert(&mut self, notification: Notification) {
+        if self.consent.allows() {
+            self.send(Job::Post(notification));
+        }
+    }
+
+    /// Takes the notifications posted under `names` back.
+    pub(super) fn remove(&self, names: Vec<String>) {
+        self.send(Job::Remove(names));
+    }
+
+    /// Brings Ore's window forward, as what a notification opens shows there.
+    pub(super) fn bring_to_front(&self) {
+        self.notifier.bring_to_front();
+    }
+
     /// Takes back the notifications none of whose mail still waits in an Inbox of `store`.
     fn take_back(&mut self, store: &MailStore) {
         if self.posted.is_empty() || store.revision() == self.checked {
@@ -156,7 +178,7 @@ impl Notifications {
         self.checked = store.revision();
         let names: Vec<String> = self.posted.out_of_date(store).into_iter().map(content::name).collect();
         if !names.is_empty() {
-            self.send(Job::Remove(names));
+            self.remove(names);
         }
     }
 
@@ -204,24 +226,24 @@ impl App {
     /// Takes in what the system said, and does what each click on a notification asks. True when
     /// what the window shows changed: Settings shows whether the system shows Ore's
     /// notifications.
-    pub(crate) fn hear_notifications(&mut self) -> bool {
+    pub(crate) fn hear_notifications(&mut self, tx: &mut Tx) -> bool {
         let access = self.notifications.access();
         let clicks = self.notifications.take_clicks();
         let changed = !clicks.is_empty() || self.notifications.access() != access;
         for click in clicks {
-            self.answer_click(&click);
+            self.answer_click(&click, tx);
         }
         changed
     }
 
-    /// Has the notifications follow the mail as it now stands: asks the person to let Ore notify
-    /// once it has mail to tell of, and takes back the notifications whose mail has been dealt
-    /// with.
+    /// Has the notifications follow the mail and the calendars as they now stand: asks the person
+    /// to let Ore notify once it has mail to tell of or events to alert of, and takes back the
+    /// notifications whose mail has been dealt with.
     pub(crate) fn follow_notifications(&mut self) {
         if let Some(why) = self.notifications.failure() {
             self.tell(why);
         }
-        if self.choices.notify_new_mail && self.syncs.has_synced() {
+        if (self.choices.notify_new_mail && self.syncs.has_synced()) || self.alerts_wanted() {
             self.notifications.want();
         }
         self.notifications.take_back(&self.store);
@@ -242,8 +264,12 @@ impl App {
     }
 
     /// Does what `click` asks: a notification brings Ore forward on what it tells of; a button
-    /// does what it says to its message, where Ore is, as the window would.
-    fn answer_click(&mut self, click: &Click) {
+    /// does what it says to its message, where Ore is, as the window would. An alert's click is
+    /// the alerts' to answer.
+    fn answer_click(&mut self, click: &Click, tx: &mut Tx) {
+        if let Some(occurrence) = alerts::alert_of(&click.id) {
+            return self.answer_alert(occurrence, click.action().and_then(AlertAct::of), tx);
+        }
         let Some(notice) = content::notice(&click.id) else { return };
         match (notice, click.action().and_then(Act::of)) {
             (Notice::Summary(account), _) => self.show_inbox(account),
@@ -268,7 +294,7 @@ impl App {
         self.show_mail();
         let inbox = self.store.mailbox_with_role(account, MailboxRole::Inbox).map(|inbox| inbox.id);
         self.open_scope(inbox.map_or(Scope::AllInboxes, Scope::Mailbox));
-        self.notifications.notifier.bring_to_front();
+        self.notifications.bring_to_front();
     }
 
     /// Brings Ore forward on `message`, opened where the list shows it, and `answer`ing it. Gone
@@ -282,7 +308,7 @@ impl App {
                 composer::open(self, Request::Answer(message, answer));
             }
         }
-        self.notifications.notifier.bring_to_front();
+        self.notifications.bring_to_front();
     }
 
     /// The scope to open `message` in: the one the list shows when it is among its rows, else every

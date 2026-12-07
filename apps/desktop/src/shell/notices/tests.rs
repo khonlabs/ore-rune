@@ -1,6 +1,7 @@
 use std::sync::mpsc;
 
 use ore_core::{MailboxId, MessageId, Scope, fixture};
+use ore_feature_settings::Choice;
 use rune::{Key, Runtime};
 
 use crate::app::App;
@@ -51,6 +52,8 @@ fn moving_says_where_and_the_next_change_takes_the_notices_place() {
 #[test]
 fn a_notice_closes_on_its_own_but_not_while_the_pointer_rests_on_it() {
     let (mut rt, _woken, _) = reading_inbox();
+    // Alerts before events would wake the window too.
+    rt.update(|app, _| app.make_choice(Choice::EventAlerts(false)));
     type_key(&mut rt, 'e');
     let (id, _) = the_notice(&rt);
     // A window at rest draws nothing: it wakes when the notice is due.

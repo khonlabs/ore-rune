@@ -257,6 +257,8 @@ fn mail_that_comes_while_notifications_are_off_is_never_told_of() {
     );
     rt.update(|app, _| {
         app.make_choice(Choice::NotifyNewMail(false));
+        // Alerts before events would want them too.
+        app.make_choice(Choice::EventAlerts(false));
         let me = Account::new(SYNCED, Provider::Demo, "me@demo.example", "Me");
         app.store.add_account(me, Vec::new()).unwrap();
     });
