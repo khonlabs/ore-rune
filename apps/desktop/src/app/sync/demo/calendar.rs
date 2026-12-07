@@ -1,9 +1,9 @@
 //! The demo's calendar service: each demo account's calendars in Ore's memory, kept as a calendar
 //! service keeps them, so the whole calendar runs on them as on a Google account's. The account
 //! has its own calendar, its team's and the holidays it follows, in the service's colours, with
-//! the weeks around the day Ore opened on them ([`events`]). A colleague's calendar and a lunch
-//! club's are shared with it, to add by their ids. What changes on them is forgotten when Ore
-//! quits.
+//! the weeks around the day Ore opened on them ([`events`]). Two colleagues' calendars and a lunch
+//! club's are shared with it, to add by their ids, and the colleagues' tell Find a Time when they
+//! are busy. What changes on them is forgotten when Ore quits.
 
 mod events;
 
@@ -21,8 +21,11 @@ const TEAM: &str = "team@group.calendar.demo.example";
 /// The holidays the demo account follows.
 const HOLIDAYS: &str = "th.holiday@group.v.calendar.demo.example";
 
-/// A colleague's own calendar, shared with the demo account: added by the colleague's address.
-const COLLEAGUE: &str = "ploy@ore.example";
+/// Ploy's own calendar, shared with the demo account: added by their address.
+const PLOY_CALENDAR: &str = "ploy@ore.example";
+
+/// Mika's own calendar, shared with the demo account the same way.
+const MIKA_CALENDAR: &str = "mika@ore.example";
 
 /// The lunch club's calendar, shared with the demo account: added by its ID.
 const LUNCH_CLUB: &str = "lunch.club@group.calendar.demo.example";
@@ -65,7 +68,7 @@ fn calendars(owner: &Account) -> Vec<Calendar> {
     vec![own, team, holidays]
 }
 
-/// The calendars shared with `owner`, which it may add to its list: a colleague's, and the lunch
+/// The calendars shared with `owner`, which it may add to its list: two colleagues', and the lunch
 /// club's.
 fn shared(owner: &Account) -> Vec<Calendar> {
     let shared = |remote: &str, summary: &str, background: &str| Calendar {
@@ -79,7 +82,7 @@ fn shared(owner: &Account) -> Vec<Calendar> {
         details: Some("Where the lunch club eats each week".to_owned()),
         ..shared(LUNCH_CLUB, "Lunch Club", "#fad165")
     };
-    vec![shared(COLLEAGUE, COLLEAGUE, "#f691b2"), lunch]
+    vec![shared(PLOY_CALENDAR, PLOY_CALENDAR, "#f691b2"), shared(MIKA_CALENDAR, MIKA_CALENDAR, "#9fc6e7"), lunch]
 }
 
 /// The service's colours, as Google Calendar gives them.

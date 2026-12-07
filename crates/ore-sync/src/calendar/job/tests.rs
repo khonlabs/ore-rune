@@ -2,10 +2,11 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use jiff::Timestamp;
+use ore_calendar::busy::{BusyQuery, BusyTimes, FreeBusy};
 use ore_calendar::request::{Answer, Outcome, RequestId, Work};
 use ore_calendar::store::{CalendarList, Call};
 use ore_calendar::sync::EventRead;
-use ore_calendar::{Calendar, CalendarId, Event, EventTime, Palette, Settings};
+use ore_calendar::{Calendar, CalendarId, Event, EventTime, Palette, Settings, Window};
 use ore_core::{AccountId, ServerError};
 
 use super::{AccountRead, Done, Job, Performed, run};
@@ -51,6 +52,11 @@ impl CalendarSession for Scripted {
     fn subscribe(&mut self, remote: &str) -> Result<Calendar, ServerError> {
         self.asked.push(format!("subscribe {remote}"));
         Ok(Calendar::new(CalendarId::default(), AccountId::default(), remote, "Team"))
+    }
+
+    fn busy(&mut self, query: &BusyQuery) -> Result<BusyTimes, ServerError> {
+        self.asked.push(format!("busy {}", query.people.join(" ")));
+        Ok(query.people.iter().map(|person| (person.clone(), FreeBusy::Unknown)).collect())
     }
 }
 
@@ -172,6 +178,14 @@ fn a_job_no_worker_could_do_fails_with_its_calls_asked_again_later() {
         Job::Subscribe { remote: "team@example.com".to_owned() }.failed(offline()),
         Done::Subscribed { remote: "team@example.com".to_owned(), result: Err(offline()) }
     );
+    let query = ploy_busy();
+    assert_eq!(Job::Busy { query: query.clone() }.failed(offline()), Done::Busy { query, result: Err(offline()) });
+}
+
+/// Asking when Ploy is busy over the first hour.
+fn ploy_busy() -> BusyQuery {
+    let window = Window::new(Timestamp::UNIX_EPOCH, Timestamp::from_second(3_600).unwrap());
+    BusyQuery { people: vec!["ploy@example.com".to_owned()], window }
 }
 
 #[test]
@@ -181,4 +195,14 @@ fn a_calendar_is_added_by_the_id_asked_and_handed_back_with_it() {
     let team = Calendar::new(CalendarId::default(), AccountId::default(), "team@example.com", "Team");
     assert_eq!(added, Done::Subscribed { remote: "team@example.com".to_owned(), result: Ok(Box::new(team)) });
     assert_eq!(session.asked, ["subscribe team@example.com"]);
+}
+
+#[test]
+fn when_people_are_busy_is_asked_and_handed_back_with_the_question() {
+    let mut session = Scripted::default();
+    let query = ploy_busy();
+    let found = run(&mut session, Job::Busy { query: query.clone() });
+    let unknown = BusyTimes::from([("ploy@example.com".to_owned(), FreeBusy::Unknown)]);
+    assert_eq!(found, Done::Busy { query, result: Ok(unknown) });
+    assert_eq!(session.asked, ["busy ploy@example.com"]);
 }

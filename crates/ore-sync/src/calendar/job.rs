@@ -1,6 +1,7 @@
 //! The work an account's worker does for its calendars: one [`Job`] at a time through the account's
 //! calendar session ([`run`]), what came of it handed back as [`Done`] for the store.
 
+use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::request::{Answer, Outcome};
 use ore_calendar::store::{CalendarList, Call};
 use ore_calendar::sync::EventRead;
@@ -21,6 +22,8 @@ pub enum Job {
     Read { calendar: Box<Calendar>, read: EventRead, page: Option<String> },
     /// Put the calendar the service knows by `remote` on the account's list.
     Subscribe { remote: String },
+    /// Ask when the people of `query` are busy.
+    Busy { query: BusyQuery },
 }
 
 /// What came of a job.
@@ -42,6 +45,11 @@ pub enum Done {
     Subscribed {
         remote: String,
         result: Result<Box<Calendar>, ServerError>,
+    },
+    /// When the people `query` asked about are busy.
+    Busy {
+        query: BusyQuery,
+        result: Result<BusyTimes, ServerError>,
     },
 }
 
@@ -77,6 +85,7 @@ impl Job {
             }),
             Self::Read { calendar, read, .. } => Done::Read { calendar: calendar.id, read, result: Err(error) },
             Self::Subscribe { remote } => Done::Subscribed { remote, result: Err(error) },
+            Self::Busy { query } => Done::Busy { query, result: Err(error) },
         }
     }
 }
@@ -93,6 +102,10 @@ pub fn run(session: &mut dyn CalendarSession, job: Job) -> Done {
         Job::Subscribe { remote } => {
             let result = session.subscribe(&remote).map(Box::new);
             Done::Subscribed { remote, result }
+        }
+        Job::Busy { query } => {
+            let result = session.busy(&query);
+            Done::Busy { query, result }
         }
     }
 }

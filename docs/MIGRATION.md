@@ -385,7 +385,17 @@ remote content (โหลดเสมอ / ไม่โหลดใน Junk) →
   - ข้อความ "In 10 minutes" คิดตอนที่แสดง: look ที่มาช้า (เครื่องหลับ) บอก event ละครั้งเดียว ไม่บอก event ที่จบแล้ว
   - สวิตช์อยู่กับ Notify about new mail ใน Settings › General › Notifications (ของเดิมอยู่ใน Settings › Calendar) แถวเตือน
     เมื่อระบบปิด notifications ของ Ore จึงอยู่ที่เดียว
-- [ ] find a time
+- [x] Find a Time — ปุ่มท้ายส่วน Guests ของ editor เปิด sheet ที่วางวันของแขกเทียบกัน พร้อมเวลาแรก ๆ ที่ทุกคนว่าง กดแล้ว event
+  ย้ายไปที่นั่น; ต่างจากเดิม:
+  - แถว You มาจากปฏิทินในเครื่อง (ปฏิทินหลักของทุก account ทั้งที่แสดงและซ่อน) ไม่ได้ถาม service: เห็นทันทีแม้ offline และนับ
+    account อื่นของผู้ใช้ด้วย (ของเดิมถามเวลาของปฏิทินที่ event อยู่ ซึ่งอาจไม่ใช่ของผู้ใช้)
+  - event ที่แก้อยู่ไม่นับในแถว You ตามตัวมันเอง (id หรือ UID + ตำแหน่งใน series) แทนการลบทุกอย่างในเวลาที่บันทึก: ประชุมอื่นที่
+    ทับเวลาเดียวกันยังเห็น
+  - ถามเป็น job ของ worker ปฏิทินของ account (ต่อจาก job ที่ทำอยู่ แทนคำถามของวันก่อนที่ยังไม่ได้ถาม); worker ที่หยุด account
+    ที่หยุดพัก signed out หรือไม่ได้ sync ตอบ sheet เสมอ ไม่ค้าง loader
+  - Google: scope แคบ `calendar.events.freebusy` และถามทีละ 50 คนตามที่ Google รับ; account ที่ sign in ก่อนมี scope เห็นเหตุผลใน
+    sheet ("sign in again, and allow it.") โดยปฏิทินทำงานต่อ
+  - แถบของแต่ละคนมีคำบอก assistive technology ("busy 09:00 – 10:00", "not shared", …) และช่องที่ event อยู่เป็นปุ่ม pressed
 - [x] Calendar Settings — เมนูของแถวปฏิทินเปิด sheet ที่ตั้งชื่อ สี (palette ของ Google) และ notification ของปฏิทิน และเอา
   ปฏิทินของคนอื่นออกจากรายชื่อ (ถามก่อน); ต่างจากเดิม:
   - เอาออกทันทีแบบ local-first พร้อม Undo ใน notice ระหว่าง 5 วินาทีแรก ทำได้แม้ offline (ของเดิมรอคำตอบของ Google ใน sheet

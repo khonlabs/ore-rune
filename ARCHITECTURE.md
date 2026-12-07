@@ -100,7 +100,8 @@ ore-rune/
 │   │                       view ทั้งห้า + list ข้างหน้า + sidebar (mini month, รายชื่อปฏิทิน, sheet Calendar Settings, sheet Add Calendar),
 │   │                       รายละเอียดของ event
 │   │                       (`details`), สิ่งที่ทำกับ event ได้ (`actions`), คำถามก่อนเปลี่ยน (`asking`), เมนูของ event
-│   │                       (`event_menu`), ตารางคีย์ (`keys`) และ Go to Date… (`go_to`) — ดูหัวข้อปฏิทินในหน้าต่าง
+│   │                       (`event_menu`), editor ของ event (`editor`: Custom…, คำแนะนำแขก, Find a Time),
+│   │                       ตารางคีย์ (`keys`) และ Go to Date… (`go_to`) — ดูหัวข้อปฏิทินในหน้าต่าง
 │   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Gmail / Other Mail Server), Password
 │   │                       Required และ Sign In Required (state machine `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน
 │   │                       browser), หน้า welcome ก่อนมี account, ปุ่ม Add Account
@@ -665,6 +666,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     `given_up` ของ line ที่หยุดเองหรือถูกปล่อย ซึ่ง `give_up(worker_stopped())` ก่อน) ให้ `calendar_added` ของ feature: ทุกการขอ
     ได้คำตอบเสมอ sheet จึงไม่ค้างรอ. poll ที่เปลี่ยนอะไรและ `remove_account` เรียก `ore_feature_calendar::follow`: sheet ที่สิ่ง
     ของมันหายไป (ปฏิทินของ Calendar Settings, account ของ Add Calendar) ปิดตาม
+  - หาเวลา — `App::find_busy(account, query)` (`CalendarHost::find_busy`) ให้ `Syncing::find_busy` ของ account นั้น; ไม่มี line =
+    ตอบทันทีด้วย `Unavailable` คำเดียวกับการเพิ่มปฏิทิน (`not_kept`). ทุก poll (และหลังขอ) `answer_found` ส่งคำตอบที่จบ
+    (`CalendarSyncs::take_found` → `Found { account, query, result }`: ของแต่ละ line + `unasked` ของ line ที่หยุด ซึ่ง
+    `give_up` ก่อน) ให้ `busy_found` ของ feature: Find a Time ได้คำตอบเสมอ ไม่ค้างรอ
   - `Setback` → notice ต่อ account หนึ่งประโยคต่อชนิด (`told`): ถูกลบที่อื่น ("… was deleted elsewhere, so your change is let
     go."), ไม่ถูกบันทึก (เก็บไว้ลองใหม่), kind ที่ account เก็บไม่ได้ (ไม่เสนออีก), ถูกปฏิเสธ (คำตาม `Work`: "refused to delete an
     event, so it’s back." …; หลายอันรวมเป็นจำนวน)
@@ -683,8 +688,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     out of office สัปดาห์หน้า, working location ทุกวันธรรมดา, offsite ทั้งวันหลายวัน, วันเกิดรายปี, วันหยุดวันที่ตายตัวของไทยปีนี้กับ
     ปีหน้า (สงกรานต์สามวัน), ประชุมประจำของห้าสัปดาห์ และ project kickoff เมื่อสองปีก่อน (ก่อน horizon: พบได้ด้วยการค้นบน
     service เท่านั้น); คนเดียวกับเมลตัวอย่าง (Ploy, Mika, Anan), call ของ Meet ที่ service ทำ. ปฏิทินที่ account เพิ่มได้ด้วย
-    ID (`with_shared`): ของ Ploy (`ploy@ore.example`: ทริปเชียงใหม่, หมอฟันวันอังคาร) และ Lunch Club
-    (`lunch.club@group.calendar.demo.example`: กินข้าวทุกวันพุธ) — ID อื่นถูกปฏิเสธด้วยคำของ `NOT_FOUND`
+    ID (`with_shared`): ของ Ploy (`ploy@ore.example`: ทริปเชียงใหม่, หมอฟันวันอังคาร), ของ Mika (`mika@ore.example`: ลูกค้ามา
+    ก่อนเที่ยงและ talk ตอนบ่ายวันอังคาร — วันของ design review ที่ Find a Time หลบให้) และ Lunch Club
+    (`lunch.club@group.calendar.demo.example`: กินข้าวทุกวันพุธ) — ID อื่นถูกปฏิเสธด้วยคำของ `NOT_FOUND`; ปฏิทินของสองคนแรกบอก
+    เวลาไม่ว่างของเขา ส่วน Anan (`example.org`) ไม่ได้แชร์
 - **ดาวน์โหลด (`app/sync/downloads`)** — เมลทั้งฉบับจาก server ข้าง ๆ sync: `Downloads` ต่อ account มี worker และ session
   ของมันเอง (session ที่สองจาก `Servers`, เริ่มเมื่อเมลแรกถูกขอ) เมลที่เปิดจึงไม่ต้องรอหลัง sync ยาว ๆ; ทีละฉบับ, ที่ reader
   แสดงหรือ composer ตอบก่อน (`Wanted::Now`, ขอล่าสุดก่อน) แล้วที่ดึงล่วงหน้า (`Wanted::Ahead`, ตามลำดับ); worker อ่านด้วย
@@ -1557,8 +1564,12 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   `lengthened` (ยืด/หดจากปลาย ไม่สั้นกว่า 15 นาทีและไม่เลยวันที่มันจบ), `drawn(day, from, to, zone)` (event ใหม่ที่ลากบน
   ชั่วโมงของวันหนึ่ง ลากขึ้นหรือลงก็ได้ อย่างน้อย 15 นาที), `quarter_start(day, minute, zone)` (ต้น 15 นาทีที่นาทีนั้นอยู่) —
   ทุกอันลงที่ 15 นาที (`QUARTER_HOUR`)
-- **เวลาว่าง** — `busy_minutes` (นาทีที่ไม่ว่างต่อวัน, วันทำงาน 480 นาที), `FreeBusy` + `free_slots` (ช่องที่ทุกคนว่างทีละ
-  15 นาทีในเวลาทำงาน)
+- **เวลาว่าง** — `busy_minutes` (นาทีที่ไม่ว่างต่อวัน, วันทำงาน 480 นาที), `FreeBusy::{Busy(times), Unknown}` + `free_slots`
+  (ช่องที่ทุกคนว่างทีละ 15 นาทีในเวลาทำงาน; คนที่มองไม่เห็นไม่ขวาง); `takes_time(event)` (ไม่ได้ตั้งว่าง ไม่ได้ปฏิเสธ ไม่ใช่
+  working location) ใช้ทั้งสองอย่างและ `busy_times(occurrences, window, zone)` — เวลาไม่ว่างแบบที่ service บอกคนอื่น: ตัดให้อยู่
+  ใน window ช่วงที่ทับกันรวมกัน เรียงตามเวลา. `BusyQuery { people, window }` (ถามด้วย address หรือ ID ของปฏิทิน) →
+  `BusyTimes` (map ตาม id ที่ถาม); `FreeBusy::excluding(window)` เอาเวลาที่บันทึกของ event ที่กำลังย้ายออกจากเวลาของแขก
+  (service รวมเวลาที่ทับกันแล้ว event อื่นที่ทับช่วงนั้นจึงหายไปด้วย)
 - **Reminder** — `due_reminders` ให้ popup ที่ถึงเวลาใน window (ของ event เองหรือค่า default ของปฏิทิน; all-day ไม่มี
   default) ข้ามปฏิทินที่ซ่อน, event ที่ยกเลิก, ที่ปฏิเสธ และที่ยังไม่ตอบเมื่อตั้ง `reminds_answered_only`
 - **สิทธิ์** — `Permissions::of(event, calendar)` ตามกฎของ Google: แก้รายละเอียด, เชิญ/จัดการแขก, เปลี่ยนสิทธิ์แขก, ลบ, ตอบ,
@@ -1640,6 +1651,14 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   และการเตือนเป็นของผู้ใช้). `has_changes` เทียบกับตอนเปิด, `can_save` = ใหม่ หรือมีการเปลี่ยน, `changes_a_series` (instance
   ของ series), `concerns_guests` (แขกจะได้ยินไหม); `save()` → `Save::Create(event)` / `Update { occurrence, changes }` /
   `Move { occurrence, to, changes }` ให้ผู้เรียกถามก่อนแล้วส่งเป็น intent
+- **หาเวลาของ draft** (`draft/finding.rs`) — สิ่งที่ Find a Time ต้องรู้จาก event ที่กำลังแก้: `guests_to_ask()` (แขกที่ไม่ใช่
+  ห้อง), `busy_query(day, zone)` (address ของพวกเขาตลอดวันนั้น), `saved_window` (เวลาที่บันทึกไว้, event ใหม่ไม่มี),
+  `my_busy(store, window, zone)` — แถวของผู้ใช้เองจากปฏิทินในเครื่อง (`CalendarStore::own_occurrences`: ปฏิทินหลักของทุก
+  account ไม่ว่าแสดงหรือซ่อน) ไม่นับ event ที่แก้อยู่และสำเนาของมัน (`is_edited`: id เดียวกัน หรือ UID เดียวกันที่ตำแหน่งเดียว
+  กันใน series) — ไม่ต้องถาม service และ offline ก็เห็น; `length_to_find(store)` (ความยาวของ event, all-day ใช้
+  `default_event_minutes` ของ account, อย่างน้อย 15 นาที), `hours_on(day, working, zone)` (เวลาทำงานที่ขยายให้คลุมส่วนของ
+  event ในวันนั้น ถึง 0 หรือ 24 เมื่อข้ามเที่ยงคืน), `move_to(slot, zone)` (มีเวลา = คง zone เดิม, all-day = มีเวลาใน zone ของ
+  ผู้ใช้; ผ่าน `set_time` ตัวเดียวกับ editor), `is_at(slot)`
 - **คนที่แขกอาจเป็น** (`ore_core::people`, `MailStore::meet_correspondents`, `CalendarStore::meet_guests`,
   `draft::{typing_guest, choosing_guest}`) — `People` จำคนตาม address (ไม่สนตัวพิมพ์, เขียนตามที่พบครั้งแรก): พบบน event
   กี่ครั้ง ในเมลกี่ครั้ง และชื่อที่ถูกเรียก (`Met::{OnEvent, InMail}`; ชื่อหลายบรรทัดหรือเว้นวรรคหลายตัวเป็นชื่อเดียว, ชื่อที่เป็น
@@ -1665,7 +1684,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   (token หมดอายุ: อ่านใหม่), และ `perform(call)` ทำ `Call` ของ store หนึ่งคำขอ → `Answer` หรือ `CallError` (`Gone` = ไม่มี
   แล้ว, `Trouble` = ลองใหม่ทีหลัง, `Server(ServerError)`), และ `subscribe(id)` ใส่ปฏิทินที่ service รู้จักด้วย ID นั้นลงรายชื่อ
   ของ account แสดงพร้อม event → ปฏิทินตามที่รายชื่อมีตอนนี้; ไม่มี หรือ account เห็นไม่ได้ = `Refused(NOT_FOUND)` คำเดียวกัน
-  ทุก service ("There’s no calendar with that ID, or it isn’t shared with you."), อยู่ในรายชื่อแล้ว = แสดงอีกครั้ง
+  ทุก service ("There’s no calendar with that ID, or it isn’t shared with you."), อยู่ในรายชื่อแล้ว = แสดงอีกครั้ง; `busy(query)`
+  ให้เวลาไม่ว่างของแต่ละคนใน window ตาม id ที่ถาม (คนที่ service ไม่ให้ account เห็น = `Unknown`; ผู้ใช้ไม่ได้อนุญาต =
+  `Refused` ที่ไม่หยุดปฏิทิน)
 - **State machine** (`ore_calendar::sync`) — หนึ่งตัวต่อ account แยกจากของเมล (`ore_core::sync`): service ของปฏิทินที่ล้มหยุด
   แค่ปฏิทิน. `State::{Resting { next, last }, Working(Pass), Paused { until, error, failures }, SignedOut}`, `Last::{Never,
   Synced { at, skipped }, Failed { at, why }}`; `step(&mut State, Event, now) -> Effect` (`List { hurry }`, `Perform`,
@@ -1694,8 +1715,14 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     (`Subscribed(Some(calendar))`) → อ่านปฏิทินนั้นต่อทันที (ช่วงรอบวันนี้ก่อน); ปฏิเสธไม่ทำให้รอบล้ม (ผู้ใช้รู้เหตุผลใน sheet).
     สิ่งที่ผู้ใช้ขอ (เพิ่ม, read ข้าง ๆ) ที่รอบไม่ได้ทำเพราะจบก่อน ไปต่อหลังรอบนั้น: ใน full pass ถัดไปหรือรอบของตัวเอง.
     `State::subscribing()` บอก ID ที่กำลังเพิ่มหรือรออยู่, `stopped_for()` บอกเหตุที่ account ไม่ขออะไร (หยุดพัก, signed out)
+  - หาเวลาว่าง (`FindBusy(query)`) — job `Busy` ต่อจาก job ที่ทำอยู่ แทนคำถามก่อนหน้าที่ยังไม่ได้ถาม (ผู้ใช้ไปวันอื่นแล้ว) หรือรอบ
+    ของตัวเองระหว่าง full pass; หยุดพักหรือ signed out = ไม่ถาม. ตอบ (`FoundBusy`) หรือล้มก็ไม่ทำให้รอบล้ม (ผู้ใช้เห็นเหตุผลใน
+    sheet). `State::finding_busy()` บอกคำถามที่กำลังถามหรือรออยู่
   - `Adding` — ตามการเพิ่มหนึ่งครั้ง (ID, `Stage::{Asking, Ended(result)}`): `answered(result)` เมื่อ service ตอบ,
     `settle(state)` จบด้วย `stopped_for()` เมื่อ account หยุดโดยไม่มี job ของมันเหลือ
+  - `Finding` (`sync/finding.rs`) — ตามคำถามหนึ่งครั้ง (`BusyQuery`, `Stage::{Asking, Ended(result)}`): `answered(result)`
+    เมื่อ service ตอบ, `settle(state)` จบด้วย `stopped_for()` เมื่อ account หยุดโดยไม่มี job ของมันเหลือ. `EventRead` / `Page`
+    แยกไปอยู่ใน `sync/read.rs`
   - `Search` — ตามการค้นหนึ่งครั้ง (คำของมัน, `Stage::{Reading { missed }, Ended(result)}`): `failed(read, why)` จดเหตุผล
     แรกที่ read ของมันเองล้ม, `settle(state)` จบเมื่อ `searching()` ไม่มี read ของมันเหลือ — ล้มด้วยเหตุผลที่จดไว้, ด้วย error
     ของการหยุดพัก หรือ `NoCredentials` เมื่อ account หยุด ไม่อย่างนั้นสำเร็จ; `searched()` → `Searched::{Searching, Done,
@@ -1706,7 +1733,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **`Job` + `run`** (`ore_sync::calendar::job`) — งานหนึ่งชิ้นบน worker ของ account: `List { token, extras }` (รายชื่อ + สีและ
   ค่าตั้งเมื่อ `extras`; service ที่ไม่ให้สีหรือค่าตั้งแต่ยังตอบอยู่ = คงของเดิม ไม่ทำให้รายชื่อล้ม), `Perform(calls)` (ทีละคำขอ:
   `Gone`/`Trouble`/`Refused` เป็น `Outcome` ของคำขอนั้น, สิ่งที่หยุดทุกอย่างหยุด job และคำขอนั้นกับที่เหลือเป็น `Unreachable`),
-  `Read { calendar, read, page }`, `Subscribe { remote }` → `Done` (`Subscribed { remote, result }`); `Job::failed(error)` =
+  `Read { calendar, read, page }`, `Subscribe { remote }` → `Done` (`Subscribed { remote, result }`), `Busy { query }` → `Done::Busy
+  { query, result }`; `Job::failed(error)` =
   ผลเมื่อไม่มี worker ทำได้
 - **`Syncing`** (`ore_sync::calendar::syncing`) — ระหว่าง state machine กับ `CalendarStore` เหมือน `Syncing` ของเมล: `wake(now)`
   (คำขอถึงเวลา, full pass ถึงเวลา, หยุดพักจบ), `handle(event)` ทำสิ่งที่ step ขอกับ store (`hurry` คำขอที่รอ, token ของรายชื่อ,
@@ -1720,7 +1748,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   read อื่น ๆ (ไม่เปลี่ยน listing) การค้นในเครื่องจึงเจอมันทันที. `add(store, id, now)` = ผู้ใช้ขอปฏิทินนั้น (`Adding` ใหม่ +
   `Subscribe`); ปฏิทินที่ service ให้ลง store ด้วย `CalendarStore::take_added` (จับคู่กับแถวในรายชื่อแบบ `apply_calendar_list`
   และทิ้งคำขอเอาออกจากรายชื่อที่ยังรออยู่ของมัน: ผู้ใช้อยากได้มันแล้ว และ service มีมันแล้ว); `take_added()` ให้การเพิ่มที่จบ
-  (ID, `Ok(calendar)` หรือเหตุผล), `give_up(why)` จบที่ยังรออยู่เมื่อ line ของ account หยุด
+  (ID, `Ok(calendar)` หรือเหตุผล). `find_busy(store, query, now)` = ผู้ใช้ถามเวลาว่าง (`Finding` ใหม่แทนอันก่อน + `FindBusy`),
+  `take_busy()` ให้คำตอบเมื่อจบ ครั้งเดียว; `give_up(why)` จบทุกอย่างที่ยังรออยู่ (การเพิ่มและคำถาม) เมื่อ line ของ account หยุด
 - **`demo::DemoCalendar`** — service ของปฏิทินใน memory ของ account demo และของ test (`DemoCalendarSession` เป็น
   `CalendarSession` ตัวจริง: ทุกอย่างเหนือ session ทำงานเหมือนกับ Google). การเปลี่ยนทุกครั้งได้ version ถัดไป token = version
   (`Changes` ให้ event ที่เปลี่ยนตามที่เป็นตอนนี้ + id ที่ถูกลบ; token ก่อน `expire_tokens` หรือที่ไม่เคยให้ = `Expired`); อ่าน
@@ -1730,12 +1759,14 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   instance ที่ยกเลิกอยู่เป็นแถวยกเลิกตราบที่ series ยังอยู่, ย้าย = ลบจากต้นทาง + แถวที่ปลายทาง, call ที่ขอ (Pending) = Google
   Meet ทันที (call เดิมทุกครั้งต่อ request id). `Matching` ให้ event ที่ไม่ยกเลิกซึ่งมีทุกคำ (fold แบบเดียวกับ `ore-core`) ในชื่อ ที่
   รายละเอียด organizer หรือแขก. `with_shared(calendars)` = ปฏิทินที่ account เพิ่มลงรายชื่อได้ด้วย ID (ไม่สนตัวพิมพ์): ที่แชร์ให้
-  และที่ account เอาออกไป (เพิ่มกลับได้, event ยังอยู่). `put` / `delete` / `list` = การเปลี่ยนจากเครื่องอื่น, `fail_with`
+  และที่ account เอาออกไป (เพิ่มกลับได้, event ยังอยู่). `busy(query)` อ่านจาก event ของปฏิทินของคนนั้นเมื่ออยู่ในรายชื่อหรือ
+  แชร์ให้ (`busy_times`, วันอ่านใน zone ของปฏิทิน) ไม่งั้น `Unknown`. `put` / `delete` / `list` = การเปลี่ยนจากเครื่องอื่น, `fail_with`
 - **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
   ข้อความเป็นคำของ "Google Calendar"); 404/410 = `Gone`, 409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
   - scope (`google::SCOPES`, ขอพร้อมของ Gmail ตอน sign in) — `calendar.events` (event ทุกปฏิทิน: อ่าน แก้ ย้าย ตอบ),
     `calendar.calendarlist` (รายชื่อ สี การซ่อน การแจ้งเตือนของปฏิทิน), `calendar.settings.readonly` (ความยาว event ตั้งต้น
-    ฯลฯ) — แคบกว่า `calendar` ที่แชร์และลบปฏิทินได้. account ที่ sign in ก่อนมี scope เหล่านี้ (หรือผู้ใช้ไม่ติ๊ก) ได้ 403 ที่ไม่
+    ฯลฯ), `calendar.events.freebusy` (เวลาไม่ว่างของคนที่เชิญ บนปฏิทินที่ account เห็นได้) — แคบกว่า `calendar` ที่แชร์และลบ
+    ปฏิทินได้. account ที่ sign in ก่อนมี scope เหล่านี้ (หรือผู้ใช้ไม่ติ๊ก) ได้ 403 ที่ไม่
     อนุญาต: รายชื่อหรือ event → `SignInRefused` ("Google didn’t let Ore see and change this account’s calendars: sign in
     again, and allow it.") ปฏิทินของ account นั้นหยุดรอ sign in ขณะเมลทำงานต่อ (`calendar::Syncing` แยกจากของเมล);
     settings แค่เสริม → `Refused` ที่ไม่หยุดอะไร (`unless_refused`: ปฏิทินใช้ค่าเดิม). sign in ใหม่ → access token ที่ถืออยู่
@@ -1768,6 +1799,10 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   - เพิ่มปฏิทิน (`subscribe`) — `POST users/me/calendarList` ด้วย `{ id, selected: true, hidden: false }` (Google เพิ่มแบบไม่แสดง
     event ถ้าไม่บอก); 409 = อยู่ในรายชื่อแล้ว (อาจซ่อนอยู่) → patch ให้แสดงอีกครั้ง; 404 = `Refused(NOT_FOUND)`. อยู่ใน scope
     `calendar.calendarlist` ที่ขออยู่แล้ว
+  - เวลาว่าง (`busy`) — `POST freeBusy` ด้วย `timeMin`/`timeMax` + `items` ทีละ 50 คน (`BUSY_PER_QUERY`, ที่ Google ตอบได้ต่อ
+    ครั้ง); `mapping::busy` อ่านคำตอบตาม id ที่ถาม (ไม่สนตัวพิมพ์): มี `errors` หรือไม่มีในคำตอบ = `Unknown`, เวลาที่อ่านไม่ได้ =
+    `Garbled`. 403 ที่ไม่อนุญาต (sign in ก่อนมี scope) = `Refused("Google didn’t let Ore see when people are busy: sign in
+    again, and allow it.")`: หยุดแค่คำถามนี้ ปฏิทินทำงานต่อ
   - `testing::GoogleCalendar` (test เท่านั้น) — Google Calendar ใน memory หลัง `Http`: รายชื่อ, event ต่อปฏิทิน, เลขการ
     เปลี่ยนเป็น sync token (`forget_tokens`), instance ที่ series สร้าง (`<series>_<start>`), patch แบบ merge + etag, move,
     `page_by`, `fail_next(method, …)`, `lose_next_answer`
@@ -1929,8 +1964,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   - **คีย์บอร์ด** — Escape (`El::on_escape` ของ panel) ปิด (ถามก่อนเมื่อมีการแก้); ปิดแล้ว focus กลับไปที่ปุ่ม + (`focus_return`)
     ไม่ใช่ช่องค้นข้าง ๆ คีย์ของปฏิทินจึงใช้ได้ทันที (⌘Z เอาการเพิ่มคืน). handler ของช่องอ่านข้อความ**ก่อน** `change` เพราะ
     `edit` ยก editor ออกจาก host ระหว่างแก้ (`mem::take`)
-  - **สิ่งที่วางเหนือหน้าต่าง** — `Over::{Nothing, Menu(menu), CustomRepeat(repeat)}`: เมนูที่เปิดหรือ sheet ที่สร้างการซ้ำ
-    อย่างใดอย่างหนึ่ง (ไม่ใช่ `Option` สองตัว); ระหว่างนั้น `is_asking` และไปเมล (`dismiss`) ปิดเหมือน Cancel
+  - **สิ่งที่วางเหนือหน้าต่าง** — `Over::{Nothing, Menu(menu), CustomRepeat(repeat), FindingTime(finding)}`: เมนูที่เปิด, sheet
+    ที่สร้างการซ้ำ หรือ Find a Time อย่างใดอย่างหนึ่ง (ไม่ใช่ `Option` หลายตัว); ระหว่างนั้น `is_asking` และไปเมล (`dismiss`)
+    ปิดเหมือน Cancel
   - **Custom Repeat** (`editor/custom_repeat.rs`, key `calendar-editor-custom-*`) — "Custom…" ท้ายเมนู Repeat (หรือ
     `ore_feature_calendar::custom_repeat`) เปิด dialog กว้าง 54 grid บน `CustomRepeat` ของ event: Repeats (segmented Daily /
     Weekly / Monthly / Yearly), Every (`NumberField` + stepper + หน่วยตามจำนวน), On (รายสัปดาห์: ปุ่ม toggle 7 วันเริ่มจากวันแรก
@@ -1947,8 +1983,26 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     ปิดรายการโดยกินคีย์ (editor ยังอยู่จนกด Escape อีกครั้ง), Tab ปิดแล้วปล่อยให้ focus ไปต่อ; ระหว่าง IME composing หรือกด
     ⌘/⌃/⌥ ไม่ยุ่ง. ช่องบอก assistive technology ด้วย `auto_complete(List)` + `active_descendant` ของแถวที่เลือก; แถวหาคนด้วย
     address ที่จับไว้ตอนวาด ไม่ใช่ลำดับ. ปิดเมื่อเลือก, ไปเมล (`dismiss`) หรือข้อความไม่มีส่วนที่กำลังพิมพ์
+  - **Find a Time** (`editor/find_time.rs`, key `calendar-editor-find-*`) — ปุ่ม "Find a Time" (`icons::GUESTS`, key
+    `calendar-editor-find-button`) ท้ายส่วน Guests เมื่อ event มีแขกและผู้ใช้แก้เวลาได้ (`account_to_ask`: account ของปฏิทิน
+    ของ event) หรือ `ore_feature_calendar::find_time` เปิด dialog กว้าง 80 grid ที่วันของ event: ตัวเลื่อนวัน (Previous / Next
+    Day, key `previous` / `next` / `day`), ชั่วโมงตามเวลาทำงานของผู้ใช้ (`CalendarChoices::working_hours` ขยายด้วย
+    `hours_on`; เกิน 12 ชั่วโมงเขียนป้ายเป็นระยะ), แถวละคน — You (`my_busy`) แล้วแขกแต่ละคน (key `you`, `guest-{email}`) เป็น
+    แถบของวัน (`{row}-day`): เวลาไม่ว่างเป็นสีเน้นจาง, ไม่ได้แชร์เป็นลายทาง (`look::striped`, tooltip "Their calendar isn’t
+    shared with you"), ยังไม่รู้เป็นแถบว่าง, เวลาของ event ตีกรอบทับ; ป้ายของแถบบอก assistive technology เป็นคำ ("Ploy Srisuk:
+    busy 09:00 – 10:00", "not shared", "free all day", "not known yet"). ใต้แถว (`suggestions`, สูงคงที่): loader ระหว่างถาม,
+    เหตุผลเมื่อถามไม่ได้ (`role alert`), ไม่งั้น "Everyone is free" กับช่องแรกที่ทุกคนว่าง 4 ช่อง (`free_slots`; วันนี้ไม่ก่อน
+    ตอนนี้) เป็นปุ่ม pill (key `slot-{วินาที}`, ช่องที่ event อยู่เป็นปุ่มหลักและ pressed) หรือ "No time everyone is free in these
+    hours."; กดแล้ว event ย้ายไปที่นั่น (`move_to`) โดย sheet อยู่ต่อให้ลองวันอื่นจน Done / Escape / ×. ท้าย: "Times show as
+    busy only for calendars shared with you."
+    - state machine `FindingTime { account, day, guests: Guests::{Asking(query), Known(times), Failed(why)} }` กับ
+      `step(&mut FindingTime, Event::{Show { day, query }, Answered { query, result }}) -> Effect::{None, Ask { account, query }}`:
+      ทุกวันที่แสดงถาม service ของ account ใหม่ (`CalendarHost::find_busy`); คำตอบรับเฉพาะของคำถามที่กำลังถามและของ account
+      ของ sheet (`busy_found`) — คำตอบของวันที่ผู้ใช้ไปแล้วถูกทิ้ง; ไม่มีใครให้ถาม = `Known` ว่างทันทีโดยไม่ถาม. เวลาที่บันทึก
+      ของ event ถูกเอาออกจากเวลาของแขก (`FreeBusy::excluding`): ปฏิทินของเขานับมันเป็นไม่ว่างอยู่แล้ว
   - scene `calendar-editor-new` (event ใหม่วันนี้), `calendar-editor-edit` (design review ของ demo), `calendar-editor-custom-repeat`
-    (sheet บน event ใหม่), `calendar-editor-guests` ("ore" ในช่องแขกของ event ใหม่)
+    (sheet บน event ใหม่), `calendar-editor-guests` ("ore" ในช่องแขกของ event ใหม่), `calendar-find-a-time` (Find a Time บน design
+    review: Ploy และ Mika จากปฏิทินที่แชร์, Anan ไม่ได้แชร์)
 - **ลาก** (`dragging`) — event ที่ย้ายได้ (`may_move`) ลากใน Day/Week ข้ามวันและลงชั่วโมงทีละ 15 นาที ขอบล่างของ block ในวันที่
   มันจบ (`{key}-end`, cursor ResizeNs, กดเฉย ๆ ยังเปิดรายละเอียด) ยืด/หด, แถบทั้งวันข้ามวันอย่างเดียว, ใน Month ข้ามวันและลง
   สัปดาห์โดยคงเวลาของวัน; ลากบนชั่วโมงที่ว่างวาด event ใหม่ที่เปิดใน editor และดับเบิลคลิกวาง event ยาว `default_event_minutes`

@@ -10,7 +10,7 @@ use ore_calendar::occurrence::{Occurrence, occurrences};
 use ore_calendar::{Response, Window};
 
 use super::events::around;
-use super::{COLLEAGUE, HOLIDAYS, LUNCH_CLUB, TEAM, calendars, shared};
+use super::{HOLIDAYS, LUNCH_CLUB, MIKA_CALENDAR, PLOY_CALENDAR, TEAM, calendars, shared};
 use crate::app::sync::demo::account;
 
 /// 10:00 on Wednesday 9 December 2026 in Bangkok.
@@ -130,17 +130,29 @@ fn every_event_is_on_one_of_the_accounts_calendars_or_one_shared_with_it() {
         calendars(&owner).into_iter().chain(shared(&owner)).map(|calendar| calendar.remote).collect();
     let held = around(&owner, NOW.parse().unwrap(), &bangkok());
     assert!(held.iter().all(|(calendar, _)| listed.contains(calendar)));
-    for calendar in [TEAM, owner.email.as_str(), COLLEAGUE, LUNCH_CLUB] {
+    for calendar in [TEAM, owner.email.as_str(), PLOY_CALENDAR, MIKA_CALENDAR, LUNCH_CLUB] {
         assert!(held.iter().any(|(on, _)| on == calendar), "{calendar} has events");
     }
 }
 
 #[test]
-fn the_lunch_club_eats_on_wednesday_and_the_colleague_sees_the_dentist_on_tuesday() {
+fn the_lunch_club_eats_on_wednesday_and_the_colleagues_are_out_on_the_day_of_the_review() {
     let week = week();
     let lunches: Vec<String> =
         titled(&week, "Lunch club").iter().map(|(calendar, lunch)| format!("{} {calendar}", when(lunch))).collect();
     assert_eq!(lunches, [format!("Wed 12:00 {LUNCH_CLUB}")]);
-    let dentist: Vec<String> = titled(&week, "Dentist").iter().map(|(_, visit)| when(visit)).collect();
-    assert_eq!(dentist, ["Tue 08:30"]);
+    let theirs: Vec<String> = week
+        .iter()
+        .filter(|(calendar, _)| calendar == PLOY_CALENDAR || calendar == MIKA_CALENDAR)
+        .filter(|(_, occurrence)| when(occurrence).starts_with("Tue"))
+        .map(|(calendar, occurrence)| format!("{} {calendar} {}", when(occurrence), occurrence.event.title))
+        .collect();
+    assert_eq!(
+        theirs,
+        [
+            format!("Tue 08:30 {PLOY_CALENDAR} Dentist"),
+            format!("Tue 10:30 {MIKA_CALENDAR} Customer visit"),
+            format!("Tue 16:00 {MIKA_CALENDAR} Meetup talk"),
+        ]
+    );
 }

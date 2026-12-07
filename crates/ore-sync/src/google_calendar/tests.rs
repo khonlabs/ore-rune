@@ -1,4 +1,5 @@
 use jiff::Timestamp;
+use ore_calendar::busy::FreeBusy;
 use ore_calendar::{AccessRole, CalendarId, Event, EventId, EventTime, Status, Window};
 use ore_core::AccountId;
 use ore_net::Method;
@@ -194,4 +195,52 @@ fn a_calendar_google_has_none_of_by_that_id_is_refused_for_the_person() {
     assert_eq!(refused, ServerError::Refused(crate::calendar::NOT_FOUND.to_owned()));
     google.fail_next(Method::Post, 503, r#"{"error":{"code":503,"message":"Backend Error"}}"#);
     assert!(session(&google).subscribe("nobody@example.com").unwrap_err().stops_all());
+}
+
+#[test]
+fn when_people_are_busy_is_asked_of_google_and_those_it_wont_say_are_unknown() {
+    let google = GoogleCalendar::new();
+    let ploy = "ploy@example.com";
+    google.share(json!({ "id": ploy, "summary": "Ploy", "accessRole": "freeBusyReader" }));
+    google.put(ploy, timed("dentist", "2026-12-07T01:30:00Z", "2026-12-07T02:30:00Z"));
+    let mut reminder = timed("reminder", "2026-12-07T04:00:00Z", "2026-12-07T05:00:00Z");
+    reminder["transparency"] = "transparent".into();
+    google.put(ploy, reminder);
+    google.put(PRIMARY, timed("review", "2026-12-07T08:00:00Z", "2026-12-07T10:00:00Z"));
+    let window = Window::new(at("2026-12-07T02:00:00Z"), at("2026-12-07T09:00:00Z"));
+    let people = [PRIMARY, ploy, "stranger@example.org"].map(str::to_owned).to_vec();
+    let busy = session(&google).busy(&BusyQuery { people, window }).unwrap();
+    let window_of = |start, end| Window::new(at(start), at(end));
+    assert_eq!(busy[PRIMARY], FreeBusy::Busy(vec![window_of("2026-12-07T08:00:00Z", "2026-12-07T09:00:00Z")]));
+    assert_eq!(busy[ploy], FreeBusy::Busy(vec![window_of("2026-12-07T02:00:00Z", "2026-12-07T02:30:00Z")]));
+    assert_eq!(busy["stranger@example.org"], FreeBusy::Unknown);
+    let asked = google.asked().pop().unwrap();
+    assert_eq!((asked.method, asked.url.as_str()), (Method::Post, "https://www.googleapis.com/calendar/v3/freeBusy"));
+    let body: serde_json::Value = serde_json::from_slice(&asked.body).unwrap();
+    assert_eq!(body["timeMin"], "2026-12-07T02:00:00Z");
+    assert_eq!(body["items"][1]["id"], ploy);
+}
+
+#[test]
+fn more_people_than_google_answers_for_at_once_are_asked_in_turn() {
+    let google = GoogleCalendar::new();
+    let people: Vec<String> = (0..51).map(|n| format!("guest{n}@example.org")).collect();
+    let window = Window::new(at("2026-12-07T02:00:00Z"), at("2026-12-07T09:00:00Z"));
+    let busy = session(&google).busy(&BusyQuery { people, window }).unwrap();
+    assert_eq!(busy.len(), 51);
+    assert_eq!(google.asked().iter().filter(|asked| asked.url.ends_with("/freeBusy")).count(), 2);
+}
+
+#[test]
+fn busy_times_not_allowed_are_refused_without_stopping_the_calendars() {
+    let denied = r#"{"error":{"code":403,"message":"Request had insufficient authentication scopes.",
+        "details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#;
+    let google = GoogleCalendar::new();
+    google.fail_next(Method::Post, 403, denied);
+    let window = Window::new(at("2026-12-07T02:00:00Z"), at("2026-12-07T09:00:00Z"));
+    let query = BusyQuery { people: vec![PRIMARY.to_owned()], window };
+    let refused = session(&google).busy(&query).unwrap_err();
+    let allow = "Google didn’t let Ore see when people are busy: sign in again, and allow it.";
+    assert_eq!(refused, ServerError::Refused(allow.to_owned()));
+    assert!(!refused.stops_all());
 }

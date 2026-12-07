@@ -275,6 +275,15 @@ pub(crate) const SCENES: &[Scene] = &[
         ore_feature_calendar::new_event(s);
         ore_feature_calendar::type_guests(s, "ore");
     }),
+    // Find a Time over the design review being changed: the person's day and each guest's, Ploy's
+    // and Mika's as their calendars shared with the account tell its service, Anan's not shared;
+    // the first times everyone is free, under them.
+    ("calendar-find-a-time", |s: &mut App| {
+        scene_details(s, "review");
+        scene_follow_calendars(s);
+        ore_feature_calendar::edit_picked(s);
+        ore_feature_calendar::find_time(s);
+    }),
     // Dragging in the week: the design review carried to the next day, half an hour later, faint
     // where it was and its ghost where letting go would land it; its end carried 45 minutes on; a
     // new event drawn across the afternoon two days after it.
@@ -632,15 +641,21 @@ fn scene_calendar_settings(s: &mut App, removing: bool) {
 /// calendar service, kept in step from now.
 fn scene_add_calendar(s: &mut App, id: &str, asked: bool) {
     scene_calendar(s, CalendarView::Week);
-    for problem in s.syncs.follow_calendars_now(&s.store, &mut s.calendars, format::now()) {
-        s.tell(problem);
-    }
+    scene_follow_calendars(s);
     if !ore_feature_calendar::add_calendar(s) {
         return;
     }
     ore_feature_calendar::type_calendar_id(s, id);
     if asked {
         ore_feature_calendar::add_typed_calendar(s);
+    }
+}
+
+/// Keeps the accounts' calendars in step from now, for a scene that asks their calendar services
+/// something, which the settled snap shows answered.
+fn scene_follow_calendars(s: &mut App) {
+    for problem in s.syncs.follow_calendars_now(&s.store, &mut s.calendars, format::now()) {
+        s.tell(problem);
     }
 }
 

@@ -9,6 +9,7 @@
 //! open should the person let it go.
 
 pub(crate) mod custom_repeat;
+pub(crate) mod find_time;
 mod guests;
 mod reminders;
 mod sections;
@@ -115,6 +116,8 @@ enum Over {
     Menu(Menu),
     /// The sheet building a repeat of the person's own, as it is so far.
     CustomRepeat(CustomRepeat),
+    /// Find a Time, on the day it shows.
+    FindingTime(find_time::FindingTime),
 }
 
 impl Editor {
@@ -197,8 +200,8 @@ impl Panel {
         !matches!(self.editing, Editing::Closed)
     }
 
-    /// Whether it asks something over the window: whether to let changes go, one of its menus, or
-    /// how the event repeats.
+    /// Whether it asks something over the window: whether to let changes go, one of its menus, how
+    /// the event repeats, or when its guests are free.
     pub(crate) fn is_asking(&self) -> bool {
         match &self.editing {
             Editing::Closed => false,
@@ -499,6 +502,7 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
         .scroll(ScrollSpec::default())
         .children(sections.all(layer));
     custom_repeat::view(host, editor, k, layer);
+    find_time::view(host, editor, scheme, layer);
     discard_dialog::<H>(&host.calendar_half().editor.editing, scheme, layer);
     Some(
         col()

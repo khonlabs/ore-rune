@@ -19,6 +19,7 @@ use crate::permissions::Permissions;
 use crate::store::CalendarStore;
 use crate::time::EventTime;
 
+mod finding;
 mod guests;
 mod kinds;
 mod reminders;

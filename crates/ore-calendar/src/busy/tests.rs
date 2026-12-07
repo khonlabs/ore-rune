@@ -4,7 +4,7 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use super::{FreeBusy, WORKING_DAY_MINUTES, busy_minutes, free_slots};
+use super::{FreeBusy, WORKING_DAY_MINUTES, busy_minutes, busy_times, free_slots};
 use crate::calendar::CalendarId;
 use crate::event::{Attendee, Availability, Event, Kind, Person, Response, WorkPlace};
 use crate::occurrence::Occurrence;
@@ -82,4 +82,34 @@ fn free_slots_fall_on_quarter_hours_around_everyones_busy_time() {
     assert_eq!(late, [Window::new(at("2026-12-07T15:15:00Z"), at("2026-12-07T16:15:00Z"))]);
     let night = free_slots(&[], date(2026, 12, 7), 23..24, hour, &TimeZone::UTC, 4, None);
     assert_eq!(night, [Window::new(at("2026-12-07T23:00:00Z"), at("2026-12-08T00:00:00Z"))], "24 is midnight");
+}
+
+#[test]
+fn busy_times_join_what_takes_time_within_the_window() {
+    let free = Event { availability: Availability::Free, ..timed("2026-12-07T08:00:00Z", "2026-12-07T18:00:00Z") };
+    let occurrences: Vec<Occurrence> = vec![
+        occurrence(timed("2026-12-07T10:30:00Z", "2026-12-07T11:30:00Z")),
+        occurrence(timed("2026-12-07T06:00:00Z", "2026-12-07T09:30:00Z")),
+        occurrence(timed("2026-12-07T11:00:00Z", "2026-12-07T12:00:00Z")),
+        occurrence(timed("2026-12-07T12:00:00Z", "2026-12-07T12:30:00Z")),
+        occurrence(timed("2026-12-07T20:00:00Z", "2026-12-07T21:00:00Z")),
+        occurrence(free),
+    ];
+    let day = Window::new(at("2026-12-07T09:00:00Z"), at("2026-12-07T17:00:00Z"));
+    assert_eq!(
+        busy_times(&occurrences, day, &TimeZone::UTC),
+        vec![
+            Window::new(at("2026-12-07T09:00:00Z"), at("2026-12-07T09:30:00Z")),
+            Window::new(at("2026-12-07T10:30:00Z"), at("2026-12-07T12:30:00Z")),
+        ],
+        "cut to the window, touching times joined, free and outside ones left out"
+    );
+    let trip = Event::new(CalendarId(1), "trip", EventTime::day(date(2026, 12, 7)));
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    let whole = Window::new(at("2026-12-06T12:00:00Z"), at("2026-12-07T12:00:00Z"));
+    assert_eq!(
+        busy_times(&[occurrence(trip)], whole, &bangkok),
+        vec![Window::new(at("2026-12-06T17:00:00Z"), at("2026-12-07T12:00:00Z"))],
+        "an all-day event's day in the zone given"
+    );
 }

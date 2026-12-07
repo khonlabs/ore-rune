@@ -148,6 +148,22 @@ fn only_the_calendars_shown_show_their_events() {
 }
 
 #[test]
+fn the_persons_own_events_are_on_their_primary_calendar_whether_it_shows_or_not() {
+    let mut store = store();
+    store.apply_events(page(WORK, vec![meeting(WORK, "review", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z")]));
+    store.apply_events(page(TEAM, vec![meeting(TEAM, "standup", "2026-12-08T02:00:00Z", "2026-12-08T02:15:00Z")]));
+    let own = |store: &CalendarStore| -> Vec<String> {
+        let found = store.own_occurrences(weeks(7, 13), &TimeZone::UTC);
+        found.iter().map(|occurrence| occurrence.event.title.clone()).collect()
+    };
+    assert_eq!(own(&store), ["review"], "a calendar shared with the person isn't theirs");
+    let unpicked = Calendar { primary: true, selected: false, ..listed("work", "Work", AccessRole::Owner) };
+    store.apply_calendar_list(ACCOUNT, CalendarList { calendars: vec![unpicked], ..CalendarList::default() });
+    assert!(shown(&store, weeks(7, 13)).iter().all(|(title, _)| title != "review"), "the calendar shows no more");
+    assert_eq!(own(&store), ["review"], "and still takes the person's time");
+}
+
+#[test]
 fn an_older_copy_never_takes_the_place_of_a_newer_one_and_the_same_copy_changes_nothing() {
     let mut store = store();
     let newer = Event {

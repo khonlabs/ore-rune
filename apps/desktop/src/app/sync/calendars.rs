@@ -8,13 +8,15 @@
 //! An account gone takes its calendars with it, from the store too. A change its service didn't take
 //! is told to the person ([`told`]). A worker that stops on its own has met a problem of Ore's: the
 //! person is told, and Get Mail starts another. A calendar the person asked to add waits for its
-//! service's answer, which [`CalendarSyncs::take_added`] gives; one an account's worker stopped
-//! before asking for is answered with that.
+//! service's answer, which [`CalendarSyncs::take_added`] gives, and so does asking when people are
+//! busy ([`CalendarSyncs::take_found`]); what an account's worker stopped before asking for is
+//! answered with that.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 
+use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::request::Work;
 use ore_calendar::sync::{Event, Searched, State};
 use ore_calendar::{CalendarId, CalendarStore, Setback, Window};
@@ -41,6 +43,9 @@ pub(super) struct CalendarSyncs {
     /// The calendars asked to be added that no service will be asked for, as their accounts'
     /// calendars aren't kept up to date, until taken.
     given_up: Vec<Added>,
+    /// The questions of when people are busy that no service will be asked, for the same reason,
+    /// until taken.
+    unasked: Vec<Found>,
 }
 
 /// How adding a calendar the person asked for went: whether the calendar `account`'s service knows
@@ -56,6 +61,22 @@ impl Added {
     /// How adding each of `ended`, by its account's service's id, went for `account`.
     fn all(account: AccountId, ended: Vec<(String, Result<CalendarId, ServerError>)>) -> impl Iterator<Item = Self> {
         ended.into_iter().map(move |(remote, result)| Self { account, remote, result })
+    }
+}
+
+/// What asking `account`'s calendar service when the people of `query` are busy came to: when each
+/// is, or why that isn't known.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Found {
+    pub(super) account: AccountId,
+    pub(super) query: BusyQuery,
+    pub(super) result: Result<BusyTimes, ServerError>,
+}
+
+impl Found {
+    /// What `account`'s question `ended` with, once it has.
+    fn ended(account: AccountId, ended: Option<(BusyQuery, Result<BusyTimes, ServerError>)>) -> Option<Self> {
+        ended.map(|(query, result)| Self { account, query, result })
     }
 }
 
@@ -229,10 +250,7 @@ impl CalendarSyncs {
         now: Timestamp,
     ) -> Vec<String> {
         let Some(line) = self.lines.get_mut(&account) else {
-            let why = ServerError::Unavailable(
-                "Ore isn’t keeping this account’s calendars up to date right now. Get Mail tries again.".to_owned(),
-            );
-            self.given_up.push(Added { account, remote, result: Err(why) });
+            self.given_up.push(Added { account, remote, result: Err(not_kept()) });
             return Vec::new();
         };
         let job = line.syncing.add(store, remote, now);
@@ -250,6 +268,38 @@ impl CalendarSyncs {
             added.extend(Added::all(account, line.syncing.take_added()));
         }
         added
+    }
+
+    /// The person asked at `now` when the people of `query` are busy, of `account`'s calendar
+    /// service: what to tell them of a worker that stopped. What it said comes from
+    /// [`take_found`](Self::take_found).
+    fn find_busy(
+        &mut self,
+        mail: &MailStore,
+        store: &mut CalendarStore,
+        account: AccountId,
+        query: BusyQuery,
+        now: Timestamp,
+    ) -> Vec<String> {
+        let Some(line) = self.lines.get_mut(&account) else {
+            self.unasked.push(Found { account, query, result: Err(not_kept()) });
+            return Vec::new();
+        };
+        let job = line.syncing.find_busy(store, query, now);
+        match line.hand_over(store, job, now) {
+            Ok(()) => Vec::new(),
+            Err(Stopped) => self.stop(mail, vec![account]),
+        }
+    }
+
+    /// What asking when people are busy came to at each account, since this was last asked: what
+    /// is still being asked is followed on.
+    fn take_found(&mut self) -> Vec<Found> {
+        let mut found = std::mem::take(&mut self.unasked);
+        for (&account, line) in &mut self.lines {
+            found.extend(Found::ended(account, line.syncing.take_busy()));
+        }
+        found
     }
 
     /// How asking for `words` stands at each account of `mail` whose calendars are kept up to date,
@@ -279,13 +329,14 @@ impl CalendarSyncs {
     }
 
     /// Keeps `accounts`, whose calendar workers stopped, here alone until Get Mail, giving up on the
-    /// calendars they were adding: what to tell the person.
+    /// calendars they were adding and what they were asking: what to tell the person.
     fn stop(&mut self, mail: &MailStore, accounts: Vec<AccountId>) -> Vec<String> {
         let mut problems = Vec::with_capacity(accounts.len());
         for account in accounts {
             if let Some(mut line) = self.lines.remove(&account) {
                 line.syncing.give_up(&worker_stopped());
                 self.given_up.extend(Added::all(account, line.syncing.take_added()));
+                self.unasked.extend(Found::ended(account, line.syncing.take_busy()));
             }
             self.stopped.insert(account);
             let title = title(mail, account);
@@ -356,6 +407,14 @@ impl Line {
         self.syncing.finished(store, job.failed(worker_stopped()), now);
         Err(Stopped)
     }
+}
+
+/// Why what the person asked of an account's calendar service won't be asked: Ore isn't keeping its
+/// calendars up to date.
+fn not_kept() -> ServerError {
+    ServerError::Unavailable(
+        "Ore isn’t keeping this account’s calendars up to date right now. Get Mail tries again.".to_owned(),
+    )
 }
 
 /// Why what an account's calendar worker was to do won't be done: it stopped.
@@ -448,7 +507,7 @@ impl App {
         for problem in polled.problems {
             self.tell(problem);
         }
-        let changed = self.answer_added() | polled.changed;
+        let changed = self.answer_added() | self.answer_found() | polled.changed;
         if changed {
             ore_feature_calendar::follow(self);
         }
@@ -472,6 +531,27 @@ impl App {
         let any = !added.is_empty();
         for Added { account, remote, result } in added {
             ore_feature_calendar::calendar_added(self, account, remote, result);
+        }
+        any
+    }
+
+    /// Asks `account`'s calendar service when the people of `query` are busy: Find a Time hears what
+    /// it said, now or once it answers.
+    pub(crate) fn find_busy(&mut self, account: AccountId, query: BusyQuery) {
+        let problems = self.syncs.calendars.find_busy(&self.store, &mut self.calendars, account, query, format::now());
+        for problem in problems {
+            self.tell(problem);
+        }
+        self.answer_found();
+    }
+
+    /// Tells Find a Time what each account's calendar service said of when people are busy, or why
+    /// it couldn't. True when any did.
+    fn answer_found(&mut self) -> bool {
+        let found = self.syncs.calendars.take_found();
+        let any = !found.is_empty();
+        for Found { account, query, result } in found {
+            ore_feature_calendar::busy_found(self, account, query, result);
         }
         any
     }

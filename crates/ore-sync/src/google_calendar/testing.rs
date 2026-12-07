@@ -5,8 +5,10 @@
 //! change a read saw, an instance a series makes has the id `<series>_<start>`, a patch merges into
 //! what is there, and a search (`q`) finds the events that hold each word, without regard to case,
 //! in their title, place, details or people. A calendar shared with the account may be put on its
-//! list by its id; one on the list already is a conflict (409). What tests do to it stands for
-//! other devices and other people.
+//! list by its id; one on the list already is a conflict (409). When a calendar on the list or
+//! shared with the account is busy comes from its events that take time, a series by its first time
+//! only; any other calendar asked about is `notFound`. What tests do to it stands for other devices
+//! and other people.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -225,6 +227,7 @@ impl State {
             (Method::Post, ["users", "me", "calendarList"]) => self.subscribe(body),
             (Method::Patch, ["users", "me", "calendarList", id]) => self.patch_calendar(id, body),
             (Method::Delete, ["users", "me", "calendarList", id]) => self.unsubscribe(id),
+            (Method::Post, ["freeBusy"]) => self.free_busy(&body),
             (Method::Get, ["colors"]) => answer(200, &self.colors.to_string()),
             (Method::Get, ["users", "me", "settings"]) => {
                 let items: Vec<Value> =
@@ -250,6 +253,40 @@ impl State {
             }
             _ => answer(404, "{}"),
         }
+    }
+
+    /// When each calendar `body` asks about is busy over its times.
+    fn free_busy(&self, body: &Value) -> Response {
+        let moment = |name: &str| body[name].as_str().and_then(|at| at.parse::<Timestamp>().ok());
+        let (Some(from), Some(until)) = (moment("timeMin"), moment("timeMax")) else { return answer(400, "{}") };
+        let known = |id: &str| {
+            self.calendars.iter().any(|kept| kept.resource["id"] == id && kept.resource["deleted"] != true)
+                || self.shared.iter().any(|entry| entry["id"] == id)
+        };
+        let busy = |id: &str| -> Vec<Value> {
+            let events = self.events.get(id).map(Vec::as_slice).unwrap_or_default();
+            events
+                .iter()
+                .map(|kept| &kept.resource)
+                .filter(|event| event["status"] != "cancelled" && event["transparency"] != "transparent")
+                .filter_map(|event| match bounds(event) {
+                    (Some(start), Some(end)) if start < until && end > from => {
+                        Some(json!({ "start": start.max(from).to_string(), "end": end.min(until).to_string() }))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut calendars = Map::new();
+        for id in body["items"].as_array().into_iter().flatten().filter_map(|item| item["id"].as_str()) {
+            let said = if known(id) {
+                json!({ "busy": busy(id) })
+            } else {
+                json!({ "errors": [{ "domain": "global", "reason": "notFound" }], "busy": [] })
+            };
+            calendars.insert(id.to_owned(), said);
+        }
+        answer(200, &json!({ "kind": "calendar#freeBusy", "calendars": calendars }).to_string())
     }
 
     fn calendar_list(&self, query: &BTreeMap<String, String>) -> Response {

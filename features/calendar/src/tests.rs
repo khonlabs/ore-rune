@@ -60,6 +60,8 @@ pub(crate) struct Host {
     pub correspondents: Vec<Address>,
     /// The calendars each account's service was asked to add, by their IDs, in order.
     pub added: Vec<(AccountId, String)>,
+    /// When people are busy, as each account's service was asked, in order.
+    pub asked_busy: Vec<(AccountId, BusyQuery)>,
 }
 
 impl CalendarHost for Host {
@@ -169,6 +171,11 @@ impl CalendarHost for Host {
     /// As the app does: the service is asked, and answers once a test says how it went.
     fn add_calendar(&mut self, account: AccountId, remote: String) {
         self.added.push((account, remote));
+    }
+
+    /// As the app does: the service is asked, and answers once a test says what it said.
+    fn find_busy(&mut self, account: AccountId, query: BusyQuery) {
+        self.asked_busy.push((account, query));
     }
 }
 
@@ -289,6 +296,7 @@ pub(crate) fn host(kind: Kind) -> Host {
         drawn: Cell::new(0),
         correspondents: correspondents(),
         added: Vec::new(),
+        asked_busy: Vec::new(),
     }
 }
 

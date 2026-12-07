@@ -1,5 +1,5 @@
 //! How taken people's time is: how much of each day the person's events fill (the year view's
-//! shading), and when guests are free (finding a time).
+//! shading), when someone's events have them busy, and when guests are free (finding a time).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -8,7 +8,7 @@ use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use crate::event::{Availability, Kind, Response};
+use crate::event::{Availability, Event, Kind, Response};
 use crate::layout::{MINUTES_PER_DAY, days_of, is_spanning};
 use crate::occurrence::Occurrence;
 use crate::time::{EventTime, Window, add_days, instant, start_of};
@@ -23,14 +23,7 @@ pub fn busy_minutes(occurrences: &[Occurrence], first: Date, last: Date, zone: &
     let shown = |day: &Date| (first..=last).contains(day);
     let mut parts: BTreeMap<Date, Vec<(i32, i32)>> = BTreeMap::new();
     let mut whole: BTreeMap<Date, u32> = BTreeMap::new();
-    for occurrence in occurrences {
-        let event = &occurrence.event;
-        let takes_time = event.availability != Availability::Free
-            && event.my_response() != Some(Response::Declined)
-            && !matches!(event.kind, Kind::WorkingLocation(_));
-        if !takes_time {
-            continue;
-        }
+    for occurrence in occurrences.iter().filter(|occurrence| takes_time(&occurrence.event)) {
         if is_spanning(&occurrence.time, zone) {
             let (from, to) = days_of(&occurrence.time, zone);
             let mut day = from.max(first);
@@ -74,6 +67,47 @@ pub fn busy_minutes(occurrences: &[Occurrence], first: Date, last: Date, zone: &
     }
     minutes
 }
+
+/// Whether `event` takes the time of whoever's calendar it is on: not marked free, not declined,
+/// not where they work from.
+pub fn takes_time(event: &Event) -> bool {
+    event.availability != Availability::Free
+        && event.my_response() != Some(Response::Declined)
+        && !matches!(event.kind, Kind::WorkingLocation(_))
+}
+
+/// When `occurrences` have whoever's calendar they are on busy within `window`, as a calendar
+/// service tells others: those that take time, cut to the window, overlaps joined, in order. An
+/// all-day one's days are read in `zone`.
+pub fn busy_times(occurrences: &[Occurrence], window: Window, zone: &TimeZone) -> Vec<Window> {
+    let mut times: Vec<Window> = occurrences
+        .iter()
+        .filter(|occurrence| takes_time(&occurrence.event))
+        .map(|occurrence| occurrence.time.window(zone))
+        .filter(|time| time.start < window.end && time.end > window.start)
+        .map(|time| Window::new(time.start.max(window.start), time.end.min(window.end)))
+        .collect();
+    times.sort_by_key(|time| time.start);
+    let mut joined: Vec<Window> = Vec::with_capacity(times.len());
+    for time in times {
+        match joined.last_mut() {
+            Some(last) if time.start <= last.end => last.end = last.end.max(time.end),
+            _ => joined.push(time),
+        }
+    }
+    joined
+}
+
+/// Asking when people are busy over `window`: each by the id their calendar's service knows them
+/// by, an address or a calendar's id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BusyQuery {
+    pub people: Vec<String>,
+    pub window: Window,
+}
+
+/// When each person asked about is busy, by the id they were asked by.
+pub type BusyTimes = BTreeMap<String, FreeBusy>;
 
 /// Someone's time as their calendar shows it to others.
 #[derive(Clone, Debug, PartialEq, Eq)]

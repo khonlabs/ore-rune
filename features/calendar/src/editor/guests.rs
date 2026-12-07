@@ -2,7 +2,7 @@
 //! the person may, and a field to invite more by address, which suggests people as a name is
 //! typed ([`suggestions`](super::suggestions)). Addresses typed join the event when the person
 //! presses Return in the field, or saves; one that isn't an address says so under the field, and
-//! the event waits.
+//! the event waits. Under them, Find a Time ([`find_time`]) lays their days side by side.
 
 use ore_calendar::event::Attendee;
 use ore_ui::widgets::avatar;
@@ -11,7 +11,7 @@ use rune::{AutoComplete, El, Tx, col, row, text};
 use rune_kit::{Checkbox, IconButton, IconButtonVariant, TextInput};
 
 use super::sections::{Sections, section as titled};
-use super::{Editor, Field, KEY, edit, suggestions};
+use super::{Editor, Field, KEY, edit, find_time, suggestions};
 use crate::CalendarHost;
 use crate::actions::address;
 
@@ -57,6 +57,9 @@ pub(super) fn section<H: CalendarHost>(sections: &Sections<H>, layer: &mut Vec<E
             let says = text(error.to_string()).font(k.ty.caption()).color(k.c.warning.fg).wrap();
             parts.push(says.key(format!("{KEY}-guests-error")));
         }
+    }
+    if find_time::account_to_ask(editor, sections.host).is_some() {
+        parts.push(find_time::button::<H>(k));
     }
     Some(titled(k, "Guests", "guests", parts))
 }

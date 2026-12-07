@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 /// A page of the account's calendar list (`calendarList.list`).
 #[derive(Debug, Default, Deserialize)]
@@ -266,4 +267,28 @@ pub(super) struct WorkingLocation {
 #[serde(default)]
 pub(super) struct Labelled {
     pub label: Option<String>,
+}
+
+/// When the calendars asked about are busy (`freebusy.query`), by the ids they were asked by.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct FreeBusy {
+    pub calendars: BTreeMap<String, CalendarBusy>,
+}
+
+/// One calendar's busy times, or why Google Calendar won't give them: `notFound` for one it has
+/// none of by that id, or none the account may see.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct CalendarBusy {
+    pub busy: Vec<TimePeriod>,
+    pub errors: Vec<IgnoredAny>,
+}
+
+/// From `start` up to `end`, as RFC 3339 moments.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct TimePeriod {
+    pub start: String,
+    pub end: String,
 }

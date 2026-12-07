@@ -11,7 +11,8 @@
 //! search finds the events that hold each of its words, without regard to case, in their title,
 //! place, details or people, as Google Calendar's does. Beside the list, it keeps the calendars the
 //! account may add to it by their ids, without regard to case: those shared with it, and those it
-//! took off.
+//! took off. When someone is busy it tells from the events of their calendar, when the account lists
+//! it or may add it; anyone else's time it doesn't show.
 //!
 //! A change Ore hands over comes with the rows it makes ([`Call::rows`]): the service checks that
 //! what the change names is still there, as Google Calendar does, then keeps those rows as its own,
@@ -26,11 +27,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use ore_calendar::busy::{BusyQuery, BusyTimes, FreeBusy, busy_times};
 use ore_calendar::event::{Conference, ConferenceStatus, EntryKind, EntryPoint};
+use ore_calendar::occurrence::occurrences;
 use ore_calendar::request::{Answer, Work};
 use ore_calendar::store::CalendarList;
 use ore_calendar::sync::EventRead;
-use ore_calendar::{Calendar, CalendarId, Call, Event, EventId, InstanceStart, Palette, Series, Settings, Status};
+use ore_calendar::{
+    Calendar, CalendarId, Call, Event, EventId, InstanceStart, Palette, Series, Settings, Status, Window,
+};
 use ore_core::ServerError;
 use ore_core::search::fold;
 
@@ -199,6 +204,12 @@ impl CalendarSession for DemoCalendarSession {
         service.check()?;
         service.subscribe(remote)
     }
+
+    fn busy(&mut self, query: &BusyQuery) -> Result<BusyTimes, ServerError> {
+        let service = lock(&self.service);
+        service.check()?;
+        Ok(service.busy(query))
+    }
 }
 
 impl Service {
@@ -231,6 +242,33 @@ impl Service {
         listed.selected = true;
         listed.hidden = false;
         Ok(listed.clone())
+    }
+
+    /// When each person `query` asks about is busy: from the events of their calendar, when the
+    /// account lists it or may add it, else unknown.
+    fn busy(&self, query: &BusyQuery) -> BusyTimes {
+        let calendar_of = |person: &str| {
+            self.calendars.iter().chain(&self.shared).find(|calendar| calendar.remote.eq_ignore_ascii_case(person))
+        };
+        let busy = |person: &String| match calendar_of(person) {
+            Some(calendar) => FreeBusy::Busy(self.busy_on(calendar, query.window)),
+            None => FreeBusy::Unknown,
+        };
+        query.people.iter().map(|person| (person.clone(), busy(person))).collect()
+    }
+
+    /// When the events of `calendar` have its owner busy in `window`, its days read in its zone.
+    fn busy_on(&self, calendar: &Calendar, window: Window) -> Vec<Window> {
+        let zone = calendar.time_zone().unwrap_or(TimeZone::UTC);
+        let events: Vec<Arc<Event>> = self
+            .rows(&calendar.remote)
+            .filter_map(|kept| match &kept.row {
+                Row::Live(event) => Some(Arc::new(event.clone())),
+                Row::Deleted(_) => None,
+            })
+            .collect();
+        let occurrences = occurrences(&events, window, &zone, |_| Some(zone.clone()));
+        busy_times(&occurrences, window, &zone)
     }
 
     /// The event `id` on `calendar`, when it is there and not cancelled.

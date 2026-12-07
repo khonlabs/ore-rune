@@ -284,7 +284,7 @@ fn open_custom(rt: &mut Runtime<Host>) {
 fn building(rt: &Runtime<Host>) -> Option<&ore_calendar::repeat::CustomRepeat> {
     match &rt.state.half.editor.editor()?.over {
         Over::CustomRepeat(custom) => Some(custom),
-        Over::Nothing | Over::Menu(_) => None,
+        Over::Nothing | Over::Menu(_) | Over::FindingTime(_) => None,
     }
 }
 

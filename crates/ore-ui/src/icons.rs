@@ -227,6 +227,13 @@ pub static ADD_ACCOUNT: Icon = Icon {
     body: r#"<circle cx="6.5" cy="5.25" r="2.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M2.25 13.25C2.25 10.9 4.15 9.25 6.5 9.25C7.4 9.25 8.25 9.5 8.95 9.95M12 9.5V14M9.75 11.75H14.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// Two people side by side: an event's guests, as Find a Time lays their days out.
+pub static GUESTS: Icon = Icon {
+    name: "ore-guests",
+    view: 16.0,
+    body: r#"<circle cx="6" cy="5.5" r="2.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M2 13C2 10.79 3.79 9.25 6 9.25C8.21 9.25 10 10.79 10 13M10.25 3.4C10.49 3.3 10.74 3.25 11 3.25C12.1 3.25 13 4.15 13 5.25C13 6.35 12.1 7.25 11 7.25M11.75 9.4C13.2 9.75 14.25 11.05 14.25 12.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 /// A page of a calendar with a plus beside it: Add Calendar.
 pub static ADD_CALENDAR: Icon = Icon {
     name: "ore-add-calendar",

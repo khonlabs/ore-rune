@@ -129,7 +129,7 @@ impl Look {
         };
         let mut shape = shape.fill(over(page, self.tint, tinted));
         if self.answer == Answer::Maybe {
-            shape = shape.pixels_tile(&STRIPES, [STRIPE_PERIOD; 2]).pixels_tint(self.tint.alpha(FILL));
+            shape = striped(shape, self.tint.alpha(FILL));
         }
         if self.picked {
             shape = shape.border(2.0, self.tint);
@@ -138,6 +138,11 @@ impl Look {
         }
         shape.opacity(self.opacity())
     }
+}
+
+/// `shape` striped in `tint`: a "maybe", or a day Find a Time can't see.
+pub(crate) fn striped(shape: El, tint: Color) -> El {
+    shape.pixels_tile(&STRIPES, [STRIPE_PERIOD; 2]).pixels_tint(tint)
 }
 
 /// `tint` laid over `page` at `alpha`, as one opaque colour, blended as a person sees colours (in

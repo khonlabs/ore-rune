@@ -357,3 +357,23 @@ impl Merged for Value {
         self
     }
 }
+
+#[test]
+fn busy_times_are_matched_to_who_was_asked_and_those_google_wont_give_are_unknown() {
+    let answer: resources::FreeBusy = serde_json::from_value(json!({ "calendars": {
+        "ploy@example.com": { "busy": [{ "start": "2026-12-07T02:00:00Z", "end": "2026-12-07T03:00:00Z" }] },
+        "anan@example.org": { "errors": [{ "domain": "global", "reason": "notFound" }], "busy": [] },
+    } }))
+    .unwrap();
+    let asked = ["Ploy@Example.com", "anan@example.org", "mika@example.com"].map(str::to_owned);
+    let busy = super::busy(&asked, &answer).unwrap();
+    let dentist = Window::new(at("2026-12-07T02:00:00Z"), at("2026-12-07T03:00:00Z"));
+    assert_eq!(busy["Ploy@Example.com"], FreeBusy::Busy(vec![dentist]), "an address by any case");
+    assert_eq!(busy["anan@example.org"], FreeBusy::Unknown);
+    assert_eq!(busy["mika@example.com"], FreeBusy::Unknown, "not answered for");
+
+    let garbled: resources::FreeBusy =
+        serde_json::from_value(json!({ "calendars": { "ploy@example.com": { "busy": [{ "start": "soon" }] } } }))
+            .unwrap();
+    assert!(matches!(super::busy(&asked, &garbled), Err(ServerError::Garbled(_))));
+}

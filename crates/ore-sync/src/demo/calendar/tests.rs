@@ -1,7 +1,8 @@
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use ore_calendar::busy::{BusyQuery, FreeBusy};
 use ore_calendar::change::EventChanges;
-use ore_calendar::event::{Conference, ConferenceStatus};
+use ore_calendar::event::{Availability, Conference, ConferenceStatus};
 use ore_calendar::intent::new_event;
 use ore_calendar::request::{HOLD, Setback};
 use ore_calendar::store::Listing;
@@ -13,7 +14,7 @@ use ore_calendar::{
 use ore_core::{AccountId, ServerError};
 
 use super::{DemoCalendar, meet};
-use crate::calendar::{Job, Syncing, Turn, run};
+use crate::calendar::{CalendarSession, Job, Syncing, Turn, run};
 
 const ACCOUNT: AccountId = AccountId(1);
 const MINE: &str = "nok@demo.example";
@@ -290,4 +291,28 @@ fn a_search_finds_what_holds_each_word_whenever_it_is_and_without_regard_to_case
     assert_eq!(syncing.searched(&words), Some(ore_calendar::sync::Searched::Done));
     assert_eq!(shown(&store, TEAM).first().map(String::as_str), Some("Kickoff: Ledger"));
     assert_eq!(shown(&store, MINE), ["review"], "the kickoff there has no room");
+}
+
+#[test]
+fn when_someone_is_busy_comes_from_their_calendars_events_and_a_stranger_is_unknown() {
+    let service = service();
+    let mut free = timed("focus", "2026-12-07T05:00:00Z", "2026-12-07T06:00:00Z");
+    free.availability = Availability::Free;
+    service.put(MINE, free);
+    service.put(MINE, timed("lunch", "2026-12-07T05:30:00Z", "2026-12-07T07:00:00Z"));
+    let week = Window::new(at("2026-12-07T00:00:00Z"), at("2026-12-08T00:00:00Z"));
+    let people = [MINE, "Team@Demo.Example", "stranger@example.org"].map(str::to_owned).to_vec();
+    let busy = service.session().busy(&BusyQuery { people, window: week }).unwrap();
+    let window = |start, end| Window::new(at(start), at(end));
+    assert_eq!(busy[MINE], FreeBusy::Busy(vec![window("2026-12-07T05:30:00Z", "2026-12-07T07:00:00Z")]));
+    assert_eq!(
+        busy["Team@Demo.Example"],
+        FreeBusy::Busy(vec![window("2026-12-07T02:30:00Z", "2026-12-07T02:45:00Z")]),
+        "the weekly standup's instance that day, its calendar named without regard to case"
+    );
+    assert_eq!(busy["stranger@example.org"], FreeBusy::Unknown);
+
+    service.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+    let query = BusyQuery { people: vec![MINE.to_owned()], window: week };
+    assert!(service.session().busy(&query).unwrap_err().stops_all());
 }

@@ -35,8 +35,9 @@ const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
 /// What Ore asks Google to let it do: say who signed in, and by what name; read, send and file
 /// their mail (mail deleted from Gmail goes to its Trash, which Gmail empties itself); see and
 /// change the events on their calendars, and which calendars are in their list and how they show;
-/// and see their calendar settings.
-const SCOPES: [&str; 7] = [
+/// see their calendar settings; and see when the people they invite are busy, on the calendars they
+/// may see.
+const SCOPES: [&str; 8] = [
     "openid",
     "email",
     "profile",
@@ -44,6 +45,7 @@ const SCOPES: [&str; 7] = [
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/calendar.calendarlist",
     "https://www.googleapis.com/auth/calendar.settings.readonly",
+    "https://www.googleapis.com/auth/calendar.events.freebusy",
 ];
 
 /// What a query's values keep as they are: what an address never needs escaped (RFC 3986 §2.3).

@@ -41,6 +41,7 @@ use std::collections::BTreeSet;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::calendar::CalendarId;
 use ore_calendar::intent::CalendarIntent;
 use ore_calendar::store::CalendarStore;
@@ -110,6 +111,9 @@ pub trait CalendarHost: 'static {
     /// Asks `account`'s calendar service to put the calendar it knows by `remote` on the account's
     /// list, and answers with [`calendar_added`] once it did or didn't.
     fn add_calendar(&mut self, account: AccountId, remote: String);
+    /// Asks `account`'s calendar service when the people `query` names are busy, and answers with
+    /// [`busy_found`] once it said or couldn't.
+    fn find_busy(&mut self, account: AccountId, query: BusyQuery);
 }
 
 /// The calendar's own state: where the person is in it, and the clock it is drawn by.
@@ -397,6 +401,24 @@ fn hold<H: CalendarHost>(host: &mut H, grip: dragging::Grip, travel: dragging::T
 /// change.
 pub fn custom_repeat<H: CalendarHost>(host: &mut H) -> bool {
     editor::custom_repeat::open(host)
+}
+
+/// Opens Find a Time over the editor on the event's first day, as the button under its guests
+/// does. False when the editor is closed, or its event has no guests, or the person may not change
+/// its time.
+pub fn find_time<H: CalendarHost>(host: &mut H) -> bool {
+    editor::find_time::open(host)
+}
+
+/// Takes in what `account`'s calendar service came to on asking when the people `query` names are
+/// busy ([`CalendarHost::find_busy`]): Find a Time shows their day, unless it moved on to another.
+pub fn busy_found<H: CalendarHost>(
+    host: &mut H,
+    account: AccountId,
+    query: BusyQuery,
+    result: Result<BusyTimes, ServerError>,
+) {
+    editor::find_time::answer(host, account, query, result);
 }
 
 /// Opens the settings of calendar `id` in their sheet, as its row's Calendar Settings… does.

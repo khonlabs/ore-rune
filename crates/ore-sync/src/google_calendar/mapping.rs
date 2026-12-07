@@ -8,13 +8,14 @@
 //! Calendar doesn't say it in a way Ore reads. A value of a field Ore doesn't know is that field's
 //! default: Google Calendar may add kinds of values Ore has no word for yet.
 
+use ore_calendar::busy::{BusyTimes, FreeBusy};
 use ore_calendar::event::{
     Attachment, AutoDecline, Availability, ChatStatus, Conference, ConferenceStatus, EntryKind, EntryPoint,
     GuestPermissions, Kind, KindDetails, Reminder, ReminderMethod, Reminders, Visibility, WorkPlace,
 };
 use ore_calendar::{
     AccessRole, Attendee, Calendar, CalendarId, Event, EventId, EventTime, InstanceStart, Palette, Person, Recurrence,
-    Response, Series, Settings, Status, Swatch,
+    Response, Series, Settings, Status, Swatch, Window,
 };
 use ore_core::{AccountId, ServerError};
 
@@ -180,6 +181,26 @@ fn instance_start(when: &When) -> Result<InstanceStart, ServerError> {
 
 fn date(text: &str) -> Result<jiff::civil::Date, ServerError> {
     text.parse().map_err(|_| garbled("a date"))
+}
+
+/// When each of the people `asked` about is busy, as Google Calendar answered, by the id they were
+/// asked by. One it gave no times for, or said why it won't, is unknown.
+pub(super) fn busy(asked: &[String], answer: &resources::FreeBusy) -> Result<BusyTimes, ServerError> {
+    let said =
+        |person: &str| answer.calendars.iter().find(|(id, _)| id.eq_ignore_ascii_case(person)).map(|(_, said)| said);
+    let times = |said: &resources::CalendarBusy| -> Result<Vec<Window>, ServerError> {
+        said.busy.iter().map(|period| Ok(Window::new(moment(&period.start)?, moment(&period.end)?))).collect()
+    };
+    asked
+        .iter()
+        .map(|person| {
+            let busy = match said(person) {
+                Some(said) if said.errors.is_empty() => FreeBusy::Busy(times(said)?),
+                _ => FreeBusy::Unknown,
+            };
+            Ok((person.clone(), busy))
+        })
+        .collect()
 }
 
 fn moment(text: &str) -> Result<jiff::Timestamp, ServerError> {

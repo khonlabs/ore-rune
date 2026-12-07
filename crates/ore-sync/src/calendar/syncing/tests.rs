@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use jiff::Timestamp;
+use ore_calendar::busy::{BusyQuery, FreeBusy};
 use ore_calendar::intent::new_event;
 use ore_calendar::request::{HOLD, Setback};
 use ore_calendar::store::Listing;
@@ -490,4 +491,61 @@ fn giving_up_ends_what_is_still_being_added_and_leaves_what_ended() {
     syncing.give_up(&ServerError::NoCredentials);
     assert_eq!(syncing.take_added(), [(LUNCH.to_owned(), Err(stopped))], "ended once, by the first");
     assert_eq!(syncing.take_added(), []);
+}
+
+/// Asking when the account itself and a stranger are busy on the day `now` falls on.
+fn busy_query() -> BusyQuery {
+    let people = vec![PRIMARY.to_owned(), "stranger@example.org".to_owned()];
+    BusyQuery { people, window: Window::new(at("2026-12-06T17:00:00Z"), at("2026-12-07T17:00:00Z")) }
+}
+
+#[test]
+fn when_people_are_busy_is_asked_between_passes_and_the_app_hears_once() {
+    let google = google();
+    google.put(PRIMARY, timed("review", "2026-12-07T02:00:00Z", "2026-12-07T03:00:00Z"));
+    let (mut syncing, mut store) = synced(&google);
+    let query = busy_query();
+    let job = syncing.find_busy(&mut store, query.clone(), now());
+    assert!(matches!(&job, Some(Job::Busy { query: asked }) if *asked == query));
+    assert_eq!(syncing.take_busy(), None, "still asked");
+    drive(&mut syncing, &mut store, &mut session(&google), job, now());
+
+    let (asked, found) = syncing.take_busy().unwrap();
+    assert_eq!(asked, query);
+    let found = found.unwrap();
+    let review = Window::new(at("2026-12-07T02:00:00Z"), at("2026-12-07T03:00:00Z"));
+    assert_eq!(found[PRIMARY], FreeBusy::Busy(vec![review]));
+    assert_eq!(found["stranger@example.org"], FreeBusy::Unknown);
+    assert_eq!(syncing.take_busy(), None, "taken once");
+    assert_eq!(syncing.state().status(), Status::Updated(Some(now())), "resting as before");
+}
+
+#[test]
+fn an_answer_to_what_the_person_moved_on_from_is_let_go() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    let earlier = busy_query();
+    let job = syncing.find_busy(&mut store, earlier.clone(), now());
+    let later = BusyQuery { people: vec![PRIMARY.to_owned()], ..earlier };
+    assert_eq!(syncing.find_busy(&mut store, later.clone(), now()), None, "asked after the question under way");
+    let turn = syncing.finished(&mut store, run(&mut session(&google), job.unwrap()), now());
+    assert_eq!(syncing.take_busy(), None, "the first answer is for a question no longer asked");
+    drive(&mut syncing, &mut store, &mut session(&google), turn.job, now());
+    assert_eq!(syncing.take_busy().map(|(asked, _)| asked), Some(later));
+}
+
+#[test]
+fn nobody_is_asked_about_signed_out_and_giving_up_ends_what_is_asked() {
+    let google = google();
+    let (mut syncing, mut store) = synced(&google);
+    let job = syncing.find_busy(&mut store, busy_query(), now());
+    assert!(job.is_some());
+    let stopped = ServerError::Unavailable("The worker stopped.".to_owned());
+    syncing.give_up(&stopped);
+    assert_eq!(syncing.take_busy(), Some((busy_query(), Err(stopped))));
+
+    syncing.finished(&mut store, job.unwrap().failed(ServerError::NoCredentials), now());
+    assert_eq!(syncing.state(), &State::SignedOut);
+    assert_eq!(syncing.find_busy(&mut store, busy_query(), now()), None);
+    assert_eq!(syncing.take_busy(), Some((busy_query(), Err(ServerError::NoCredentials))));
 }

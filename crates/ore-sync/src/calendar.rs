@@ -3,12 +3,14 @@
 //! a calendar's events a page at a time, by an [`EventRead`]: the weeks around today first, then
 //! everything from a year back on, then only what changed since. Changes made here reach the
 //! service one call at a time ([`CalendarSession::perform`]). A calendar the person adds by its id
-//! is put on the list at once, the person waiting on the answer ([`CalendarSession::subscribe`]).
+//! is put on the list at once, the person waiting on the answer ([`CalendarSession::subscribe`]),
+//! as they wait on when the people an event invites are busy ([`CalendarSession::busy`]).
 //!
 //! The account's worker holds its calendar session and does one [`Job`] at a time ([`run`]);
 //! [`Syncing`] stands between the account's calendar state machine ([`ore_calendar::sync`]) and
 //! the store: what each job takes from the store, and what its result does to it.
 
+use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::request::Answer;
 use ore_calendar::store::{CalendarList, Call};
 use ore_calendar::sync::EventRead;
@@ -45,6 +47,12 @@ pub trait CalendarSession: Send {
     /// the calendar as listed, with no ids of the store's. One the service has none by, or none the
     /// account may see, is refused ([`NOT_FOUND`]); one on the list already is shown again.
     fn subscribe(&mut self, remote: &str) -> Result<Calendar, ServerError>;
+
+    /// When each of the people `query` asks about is busy over its window, by the id they were asked
+    /// by: someone whose time the service doesn't show the account is
+    /// [`Unknown`](ore_calendar::busy::FreeBusy::Unknown). Refused, rather than stopping the
+    /// calendars, when the person didn't let Ore see it.
+    fn busy(&mut self, query: &BusyQuery) -> Result<BusyTimes, ServerError>;
 }
 
 /// Why a calendar asked for by its id isn't added, when the service has none the account may see by

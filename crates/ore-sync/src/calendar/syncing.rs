@@ -1,14 +1,16 @@
 //! One account's calendar syncing, between its state machine ([`ore_calendar::sync`]) and the
 //! store: what each step asks of the store before the account's worker can start its job, and what
 //! the worker's result does to the store before the state machine hears how it went. It follows the
-//! last search of the account's calendar service that the person asked for, too, and each calendar
-//! they asked to add to the account's list until the app takes how that went.
+//! last search of the account's calendar service that the person asked for, too, each calendar
+//! they asked to add to the account's list, and the last time they asked when people are busy, until
+//! the app takes how that went.
 
 use jiff::{SignedDuration, Timestamp};
+use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::request::Setback;
 use ore_calendar::store::{EventPage, Listing};
 use ore_calendar::sync::{
-    Adding, Effect, Event, EventRead, HORIZON, Page, Past, Progress, Search, Searched, State, step,
+    Adding, Effect, Event, EventRead, Finding, HORIZON, Page, Past, Progress, Search, Searched, State, step,
 };
 use ore_calendar::{Calendar, CalendarId, CalendarStore, Window};
 use ore_core::{AccountId, ServerError};
@@ -34,6 +36,8 @@ pub struct Syncing {
     /// The calendars the person asked to add to the account's list, in the order asked, until the
     /// app takes how adding each went.
     adding: Vec<Adding>,
+    /// The last time the person asked when people are busy, until the app takes how that went.
+    finding: Option<Finding>,
 }
 
 /// What moving an account's calendar syncing on came to.
@@ -55,6 +59,7 @@ impl Syncing {
             past: Past::default(),
             search: None,
             adding: Vec::new(),
+            finding: None,
         }
     }
 
@@ -96,6 +101,9 @@ impl Syncing {
         for adding in &mut self.adding {
             adding.settle(&self.state);
         }
+        if let Some(finding) = &mut self.finding {
+            finding.settle(&self.state);
+        }
         job
     }
 
@@ -126,6 +134,7 @@ impl Syncing {
                     None => event = Event::Read(Progress::Done),
                 },
                 Effect::Subscribe { remote } => return Some(Job::Subscribe { remote }),
+                Effect::FindBusy { query } => return Some(Job::Busy { query }),
             }
         }
     }
@@ -176,12 +185,29 @@ impl Syncing {
         ended.filter_map(|adding| Some((adding.remote().to_owned(), adding.ended()?.clone()))).collect()
     }
 
-    /// Ends the adding of each calendar still being added with `why`, as the account's calendars
-    /// stop being kept in step: its service won't be asked. [`take_added`](Self::take_added) gives
-    /// them.
+    /// The person asked at `now` when the people of `query` are busy, in place of what they asked
+    /// before. The job for the worker, when one starts.
+    pub fn find_busy(&mut self, store: &mut CalendarStore, query: BusyQuery, now: Timestamp) -> Option<Job> {
+        self.finding = Some(Finding::new(query.clone()));
+        self.handle(store, Event::FindBusy(query), now)
+    }
+
+    /// How the last time the person asked when people are busy ended, once it has: what they asked,
+    /// and when each is busy or why that isn't known. Given once.
+    pub fn take_busy(&mut self) -> Option<(BusyQuery, Result<BusyTimes, ServerError>)> {
+        let finding = self.finding.take_if(|finding| finding.ended().is_some())?;
+        Some((finding.query().clone(), finding.ended()?.clone()))
+    }
+
+    /// Ends what the person is still waiting on with `why` (each calendar being added, and when
+    /// people are busy), as the account's calendars stop being kept in step: its service won't be
+    /// asked. [`take_added`](Self::take_added) and [`take_busy`](Self::take_busy) give them.
     pub fn give_up(&mut self, why: &ServerError) {
         for adding in &mut self.adding {
             adding.answered(Err(why.clone()));
+        }
+        if let Some(finding) = &mut self.finding {
+            finding.answered(Err(why.clone()));
         }
     }
 
@@ -207,6 +233,7 @@ impl Syncing {
             Done::Read { calendar, read, result: Ok(events) } => self.take_events(store, calendar, read, events, now),
             Done::Performed(performed) => take_answers(store, performed, &mut turn, now),
             Done::Subscribed { remote, result } => self.take_subscribed(store, &remote, result),
+            Done::Busy { query, result } => self.take_found(&query, result),
         };
         // Requests that came due during the job go before the pass's next one: noted, they start
         // nothing yet.
@@ -250,6 +277,19 @@ impl Syncing {
         };
         for adding in self.adding.iter_mut().filter(|adding| adding.remote() == remote) {
             adding.answered(answer.clone());
+        }
+        event
+    }
+
+    /// Takes when the people `query` asked about are busy, or why that isn't known: how the job went.
+    /// What the person moved on from is let go.
+    fn take_found(&mut self, query: &BusyQuery, result: Result<BusyTimes, ServerError>) -> Event {
+        let event = match &result {
+            Ok(_) => Event::FoundBusy,
+            Err(error) => Event::Failed(error.clone()),
+        };
+        if let Some(finding) = self.finding.as_mut().filter(|finding| finding.is_for(query)) {
+            finding.answered(result);
         }
         event
     }

@@ -8,7 +8,7 @@
 //! whose token has run out says so, for the calendar to be read whole again. Changes made here are
 //! carried out one call at a time ([`performing`]), each written as only what it changes
 //! ([`body`]). A calendar added by its id is put on the list shown; one already there is shown
-//! again.
+//! again. When people are busy is asked of as many at a time as Google Calendar answers for.
 
 mod api;
 mod body;
@@ -20,6 +20,7 @@ pub(crate) mod testing;
 
 use std::sync::Arc;
 
+use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::request::Answer;
 use ore_calendar::store::{CalendarList, Call};
 use ore_calendar::sync::EventRead;
@@ -29,7 +30,7 @@ use ore_net::Http;
 use ore_oauth::AccessTokens;
 
 use crate::calendar::{CalendarSession, CallError, EventsRead, Next};
-use api::{Api, Events, Reply};
+use api::{Api, BUSY_PER_QUERY, Events, Reply};
 use mapping::Mapped;
 
 /// A session with a Google account's calendars. Making one does no work: it asks Google Calendar
@@ -152,6 +153,15 @@ impl CalendarSession for GoogleCalendarSession {
 
     fn perform(&mut self, call: &Call) -> Result<Answer, CallError> {
         performing::perform(&self.api, call)
+    }
+
+    fn busy(&mut self, query: &BusyQuery) -> Result<BusyTimes, ServerError> {
+        let mut times = BusyTimes::new();
+        for people in query.people.chunks(BUSY_PER_QUERY) {
+            let answer = self.api.free_busy(&body::free_busy(people, query.window))?;
+            times.extend(mapping::busy(people, &answer)?);
+        }
+        Ok(times)
     }
 }
 

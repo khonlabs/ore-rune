@@ -213,7 +213,7 @@ impl Draft {
     /// Changes the time, and a repeat chosen in this editor with it when the first day moves: weekly
     /// on the new weekday, monthly on the new date ([`repeat::following`]). A repeat the series already had stays as it is:
     /// moving one of its events keeps it, and the store moves a weekly series' day with its time.
-    fn set_time(&mut self, time: EventTime, zone: &TimeZone) {
+    pub(super) fn set_time(&mut self, time: EventTime, zone: &TimeZone) {
         let old = self.first_day(zone);
         self.event.time = time;
         let chosen_here = self.is_new() || self.event.series != self.original.series;

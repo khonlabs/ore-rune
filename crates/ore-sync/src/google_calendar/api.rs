@@ -6,7 +6,8 @@
 //! nothing there (404, or 410 for an event deleted or a sync token run out), an id already taken
 //! by an event made or a calendar already on the list (409), and an event changed since the
 //! version a change was made on (412). A read of a calendar's events tells the two kinds of nothing
-//! apart: a calendar gone (404) is not a sync token run out (410).
+//! apart: a calendar gone (404) is not a sync token run out (410). Asking when people are busy, a
+//! refusal for what the person didn't allow Ore when they signed in stops only that question.
 
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use ore_oauth::AccessTokens;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::resources::{CalendarListEntry, CalendarListPage, Colors, Event, EventsPage, SettingsPage};
+use super::resources::{CalendarListEntry, CalendarListPage, Colors, Event, EventsPage, FreeBusy, SettingsPage};
 use crate::google::{self, Google, Service, query, segment};
 
 /// Google Calendar, as what goes wrong asking it is told.
@@ -34,6 +35,14 @@ const EVENTS_PER_PAGE: &str = "500";
 
 /// The most calendars a page of the account's list holds: as many as Google Calendar gives.
 const CALENDARS_PER_PAGE: &str = "250";
+
+/// The most calendars one question of when people are busy asks about: as many as Google Calendar
+/// answers for.
+pub(super) const BUSY_PER_QUERY: usize = 50;
+
+/// Why nobody's busy time shows when the person didn't let Ore see it as they signed in: the
+/// calendars go on, only this waits for them to sign in again.
+const BUSY_NOT_ALLOWED: &str = "Google didn’t let Ore see when people are busy: sign in again, and allow it.";
 
 /// How Google Calendar answered a request about something it may not have.
 #[derive(Debug)]
@@ -206,6 +215,16 @@ impl Api {
     pub fn unsubscribe(&self, calendar: &str) -> Result<Reply<()>, ServerError> {
         let url = format!("{HOST}/users/me/calendarList/{}", segment(calendar));
         self.status(&self.google.send(Request::new(Method::Delete, url))?)
+    }
+
+    /// When the calendars `body` names are busy.
+    pub fn free_busy(&self, body: &Value) -> Result<FreeBusy, ServerError> {
+        let response = self.google.send(json(Request::post(format!("{HOST}/freeBusy")), body))?;
+        match response.status {
+            200..=299 => google::read(&CALENDAR, &response.body),
+            403 if google::is_not_allowed(&response.body) => Err(ServerError::Refused(BUSY_NOT_ALLOWED.to_owned())),
+            status => Err(self.google.refusal(status, &response.body)),
+        }
     }
 
     /// What Google Calendar answered `request`, read as `T`.

@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use ore_calendar::busy::BusyQuery;
 use ore_calendar::sync::Searched;
 use ore_calendar::{CalendarId, CalendarIntent, CalendarStore};
 use ore_core::adding::{Offer, Service};
@@ -134,6 +135,10 @@ impl CalendarHost for App {
 
     fn add_calendar(&mut self, account: AccountId, remote: String) {
         App::add_calendar(self, account, remote);
+    }
+
+    fn find_busy(&mut self, account: AccountId, query: BusyQuery) {
+        App::find_busy(self, account, query);
     }
 }
 

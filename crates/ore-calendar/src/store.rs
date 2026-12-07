@@ -205,6 +205,16 @@ impl CalendarStore {
         occurrence::merging_copies(found, &self.order())
     }
 
+    /// The occurrences in `window` on the person's own calendars, each account's primary one,
+    /// whether it shows or not: what takes the person's time, as [`occurrences`](Self::occurrences)
+    /// places them, a copy on each calendar holding one.
+    pub fn own_occurrences(&self, window: Window, display: &TimeZone) -> Vec<Occurrence> {
+        let own: HashSet<CalendarId> =
+            self.calendars.values().filter(|calendar| calendar.primary).map(|calendar| calendar.id).collect();
+        let rows: Vec<Arc<Event>> = self.rows.rows().filter(|row| own.contains(&row.calendar)).cloned().collect();
+        occurrence::occurrences(&rows, window, display, |event| self.calendar_zone(event))
+    }
+
     /// The events of the shown calendars made ready to search, as the store holds them now.
     pub fn search_index(&self) -> Index {
         let zones = self.calendars.values().filter_map(|calendar| Some((calendar.id, calendar.time_zone()?))).collect();

@@ -3,7 +3,8 @@
 //! and one not yet; the kinds of events Google Calendar has besides the usual; events at the same
 //! time, whole days and several, a yearly birthday, and the holidays of this year and the next. The
 //! team's kickoff two years back is older than sync keeps: a search of the service finds it. The
-//! calendars shared with the account have a few events of their own, for when it adds them.
+//! calendars shared with the account have a few events of their own, for when it adds them; the
+//! colleagues' fill the day of the review, for Find a Time to work around.
 //! Everything is placed by the days of the week around today, read in the person's zone.
 
 use jiff::civil::{Date, Weekday};
@@ -19,11 +20,11 @@ use ore_calendar::{
 };
 use ore_core::Account;
 
-use super::{COLLEAGUE, HOLIDAYS, LUNCH_CLUB, TEAM};
+use super::{HOLIDAYS, LUNCH_CLUB, MIKA_CALENDAR, PLOY_CALENDAR, TEAM};
 
 /// The people the demo account works with, as its mail knows them.
-const PLOY: Someone = Someone { email: COLLEAGUE, name: "Ploy Srisuk" };
-const MIKA: Someone = Someone { email: "mika@ore.example", name: "Mika Lindqvist" };
+const PLOY: Someone = Someone { email: PLOY_CALENDAR, name: "Ploy Srisuk" };
+const MIKA: Someone = Someone { email: MIKA_CALENDAR, name: "Mika Lindqvist" };
 const ANAN: Someone = Someone { email: "anan@example.org", name: "Anan Thongdee" };
 
 /// Thailand's holidays on the same day each year, by month, day, how many days and name.
@@ -74,7 +75,8 @@ pub(super) fn around(owner: &Account, now: Timestamp, zone: &TimeZone) -> Vec<(S
     on(HOLIDAYS, week.holidays());
     on(&owner.email, week.routine(|index| index % 3 != 0));
     on(TEAM, week.routine(|index| index % 3 == 0));
-    on(COLLEAGUE, week.colleagues());
+    on(PLOY_CALENDAR, week.ploys());
+    on(MIKA_CALENDAR, week.mikas());
     on(LUNCH_CLUB, week.lunch_club());
     events
 }
@@ -312,8 +314,8 @@ impl Week {
             .collect()
     }
 
-    /// The colleague's own events: a trip, and a morning out.
-    fn colleagues(&self) -> Vec<Event> {
+    /// Ploy's own events: a trip, and a morning out on the day of the review.
+    fn ploys(&self) -> Vec<Event> {
         let trip = Event {
             title: "Chiang Mai trip".to_owned(),
             location: "Chiang Mai".to_owned(),
@@ -324,6 +326,21 @@ impl Week {
             ..Event::new(CalendarId::default(), "dentist", self.timed(1, (8, 30), 60))
         };
         vec![trip, dentist]
+    }
+
+    /// Mika's own events: on the day of the review, a customer's visit before lunch and a talk
+    /// late in the afternoon.
+    fn mikas(&self) -> Vec<Event> {
+        let visit = Event {
+            title: "Customer visit".to_owned(),
+            location: "Sathorn".to_owned(),
+            ..Event::new(CalendarId::default(), "visit", self.timed(1, (10, 30), 90))
+        };
+        let talk = Event {
+            title: "Meetup talk".to_owned(),
+            ..Event::new(CalendarId::default(), "talk", self.timed(1, (16, 0), 60))
+        };
+        vec![visit, talk]
     }
 
     /// The lunch club's weekly lunch, each Wednesday.

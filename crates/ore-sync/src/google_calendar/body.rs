@@ -1,15 +1,16 @@
 //! What Ore writes to Google Calendar: a whole event to make, the fields an edit changes, an answer
-//! to an invitation, a calendar's settings in the account's list, a calendar to add to it. An edit
-//! is a patch: it names only what it changes, and `null` takes a field back to its default (an
-//! event's colour back to its calendar's, a call off it). Times are written as moments with the
-//! zone they were written in, and a time that changes kind clears the other kind's field.
+//! to an invitation, a calendar's settings in the account's list, a calendar to add to it, a
+//! question of when people are busy. An edit is a patch: it names only what it changes, and `null`
+//! takes a field back to its default (an event's colour back to its calendar's, a call off it).
+//! Times are written as moments with the zone they were written in, and a time that changes kind
+//! clears the other kind's field.
 
 use ore_calendar::change::{CalendarListChange, ColorChange, ConferenceChange, EventChanges, RecurrenceChange};
 use ore_calendar::event::{
     Attachment, AutoDecline, Availability, ChatStatus, Conference, ConferenceStatus, GuestPermissions, Kind,
     KindDetails, Reminder, ReminderMethod, Reminders, Visibility, WorkPlace,
 };
-use ore_calendar::{Attendee, Event, EventTime, Response, Series, Status};
+use ore_calendar::{Attendee, Event, EventTime, Response, Series, Status, Window};
 use serde_json::{Map, Value, json};
 
 /// The whole of `event`, for Google Calendar to make it under Ore's id for it. Who organizes it
@@ -145,6 +146,12 @@ pub(super) fn subscription(id: &str) -> Value {
     let mut body = shown();
     body["id"] = id.into();
     body
+}
+
+/// Asking when the calendars of `people` are busy over `window`.
+pub(super) fn free_busy(people: &[String], window: Window) -> Value {
+    let items: Vec<Value> = people.iter().map(|id| json!({ "id": id })).collect();
+    json!({ "timeMin": window.start.to_string(), "timeMax": window.end.to_string(), "items": items })
 }
 
 /// A calendar shown in the account's list, with its events.

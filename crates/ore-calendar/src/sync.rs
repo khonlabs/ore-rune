@@ -23,8 +23,11 @@
 //! service, whenever the events are ([`Event::Search`]), read the same way; how that went is
 //! followed by a [`Search`]. A calendar the person adds to the account's list by its service's id
 //! ([`Event::Subscribe`]) is added before the rest of the pass under way, or in a pass of its own,
-//! then read first; how that went is followed by an [`Adding`]. What the person asked for that a
-//! pass didn't get to, it ending short, goes on after it.
+//! then read first; how that went is followed by an [`Adding`]. When the people an event invites
+//! are busy ([`Event::FindBusy`]) is asked next in the pass under way, in place of an earlier
+//! question it had yet to ask, or in a pass of its own; how that went is followed by a
+//! [`Finding`]. What the person asked for that a pass didn't get to, it ending short, goes on after
+//! it.
 
 use std::collections::VecDeque;
 use std::mem;
@@ -33,16 +36,20 @@ use jiff::{SignedDuration, Timestamp};
 use ore_core::ServerError;
 use ore_core::sync::Status;
 
+use crate::busy::BusyQuery;
 use crate::calendar::CalendarId;
-use crate::store::Listing;
 use crate::time::Window;
 
 mod adding;
+mod finding;
 mod past;
+mod read;
 mod search;
 
 pub use adding::Adding;
+pub use finding::Finding;
 pub use past::Past;
+pub use read::{EventRead, Page};
 pub use search::{Search, Searched};
 
 /// How long after a full pass ends the next one starts, unless something brings it sooner.
@@ -59,67 +66,6 @@ pub const HORIZON: SignedDuration = SignedDuration::from_hours(365 * 24);
 /// A calendar's first look: the weeks before and after now, read before the rest of it.
 pub const GLIMPSE: (SignedDuration, SignedDuration) =
     (SignedDuration::from_hours(6 * 7 * 24), SignedDuration::from_hours(10 * 7 * 24));
-
-/// Which of a calendar's events a read asks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EventRead {
-    /// Those that touch the window: a first look at the weeks the person sees, before the rest.
-    Between(Window),
-    /// Every one that ends after the moment, ending with a token for what changes next.
-    Since(Timestamp),
-    /// What changed since the token was given.
-    Changes(String),
-    /// Those that touch the window, a stretch before the [`HORIZON`] the person went to. It leaves
-    /// how far the calendar is read as it was.
-    Past(Window),
-    /// Those the service's search finds for the words, whenever they are: older ones than the
-    /// [`HORIZON`] among them. It leaves how far the calendar is read as it was.
-    Matching(String),
-}
-
-impl EventRead {
-    /// The read a calendar's `listing` calls for at `now`: a first look at the weeks around now,
-    /// then every event from [`HORIZON`] back on, then what changed since its token. A calendar
-    /// being read again whole is read from where that began.
-    pub fn of(listing: &Listing, now: Timestamp) -> Self {
-        match listing {
-            Listing::Unread => Self::Between(Window::new(now - GLIMPSE.0, now + GLIMPSE.1)),
-            Listing::Glimpsed => Self::Since(now - HORIZON),
-            Listing::Read { token } => Self::Changes(token.clone()),
-            Listing::Rereading { since } => Self::Since(*since),
-        }
-    }
-
-    /// How far the calendar is read once this read ends with `token`, None when the read leaves it
-    /// as it was. A read that has to end with a token and didn't is the service's failure.
-    pub fn listing_after(&self, token: Option<String>) -> Result<Option<Listing>, ServerError> {
-        match (self, token) {
-            (Self::Between(_), _) => Ok(Some(Listing::Glimpsed)),
-            (Self::Since(_) | Self::Changes(_), Some(token)) => Ok(Some(Listing::Read { token })),
-            (Self::Since(_) | Self::Changes(_), None) => Err(ServerError::Garbled(
-                "The calendar’s service didn’t say where to read its changes from next.".to_owned(),
-            )),
-            (Self::Past(_) | Self::Matching(_), _) => Ok(None),
-        }
-    }
-
-    /// Where reading the calendar stands once this read ends: a first look leaves the rest for
-    /// later in the pass.
-    pub fn ended(&self) -> Progress {
-        match self {
-            Self::Between(_) => Progress::Later,
-            Self::Since(_) | Self::Changes(_) | Self::Past(_) | Self::Matching(_) => Progress::Done,
-        }
-    }
-}
-
-/// A page of a calendar's events to read: one of `read`'s, the one its service's `token` names,
-/// or its first when none. The pages of one read are asked by the same read.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Page {
-    pub read: EventRead,
-    pub token: Option<String>,
-}
 
 /// Where keeping one account's calendars in step stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,7 +164,15 @@ impl State {
     pub fn subscribing(&self) -> impl Iterator<Item = &str> + '_ {
         self.jobs().filter_map(|job| match job {
             Job::Subscribe(remote) => Some(remote.as_str()),
-            Job::List | Job::Perform | Job::Read { .. } => None,
+            Job::List | Job::Perform | Job::Read { .. } | Job::Busy(_) => None,
+        })
+    }
+
+    /// What is asked of when people are busy, or to be in the pass under way.
+    pub fn finding_busy(&self) -> impl Iterator<Item = &BusyQuery> + '_ {
+        self.jobs().filter_map(|job| match job {
+            Job::Busy(query) => Some(query),
+            Job::List | Job::Perform | Job::Read { .. } | Job::Subscribe(_) => None,
         })
     }
 
@@ -351,6 +305,8 @@ enum Job {
     Read { calendar: CalendarId, page: Option<Page> },
     /// Adding the calendar its service knows by this id to the account's list.
     Subscribe(String),
+    /// Asking when people are busy.
+    Busy(BusyQuery),
 }
 
 impl Job {
@@ -361,6 +317,7 @@ impl Job {
             Self::Perform => Effect::Perform,
             Self::Read { calendar, page } => Effect::Read { calendar: *calendar, page: page.clone() },
             Self::Subscribe(remote) => Effect::Subscribe { remote: remote.clone() },
+            Self::Busy(query) => Effect::FindBusy { query: query.clone() },
         }
     }
 
@@ -381,7 +338,7 @@ impl Job {
                 calendar,
                 page: Some(Page { read: read @ (EventRead::Past(_) | EventRead::Matching(_)), .. }),
             } => Some((*calendar, read)),
-            Self::List | Self::Perform | Self::Read { .. } | Self::Subscribe(_) => None,
+            Self::List | Self::Perform | Self::Read { .. } | Self::Subscribe(_) | Self::Busy(_) => None,
         }
     }
 
@@ -391,9 +348,9 @@ impl Job {
     }
 
     /// Whether the person asked for it, apart from keeping the calendars in step: a calendar to
-    /// add, or a read aside.
+    /// add, when people are busy, or a read aside.
     fn is_asked(&self) -> bool {
-        matches!(self, Self::Subscribe(_)) || self.aside().is_some()
+        matches!(self, Self::Subscribe(_) | Self::Busy(_)) || self.aside().is_some()
     }
 }
 
@@ -434,6 +391,13 @@ impl Pass {
         self.plan.insert(at, Job::Subscribe(remote));
     }
 
+    /// Asks `query` right after the job under way, in place of what was to be asked of when people
+    /// are busy: the person moved on from it.
+    fn find_busy_next(&mut self, query: BusyQuery) {
+        self.plan.retain(|job| !matches!(job, Job::Busy(_)));
+        self.plan.push_front(Job::Busy(query));
+    }
+
     /// Takes how its job went, short of a failure that stops everything.
     fn took(&mut self, result: Event) -> Took {
         let failure = match (&self.job, result) {
@@ -464,8 +428,9 @@ impl Pass {
                 }
                 None
             }
-            // The person is told why it isn't on the list: the calendars are no less in step.
-            (Job::Subscribe(_), Event::Failed(_)) => None,
+            // The person is told why it isn't on the list, or why nobody's time shows: the calendars
+            // are no less in step.
+            (Job::Subscribe(_), Event::Failed(_)) | (Job::Busy(_), Event::FoundBusy | Event::Failed(_)) => None,
             (Job::List | Job::Perform, Event::Failed(error)) => Some(error),
             _ => return Took::Ignored,
         };
@@ -553,6 +518,12 @@ pub enum Event {
     /// The calendar asked for is on the account's list, and the store took it: it is read next
     /// when some, the weeks around today first.
     Subscribed(Option<CalendarId>),
+    /// The person asked when people are busy: it is asked after the job under way, in place of what
+    /// was yet to be asked of it, or in a pass of its own between full passes. Paused or signed
+    /// out, it isn't.
+    FindBusy(BusyQuery),
+    /// The service said when the people asked about are busy.
+    FoundBusy,
     /// The worker read the calendar list and the store took it: these calendars are read, in this
     /// order.
     Listed(Vec<CalendarId>),
@@ -595,6 +566,8 @@ pub enum Effect {
     Read { calendar: CalendarId, page: Option<Page> },
     /// Add the calendar its service knows by `remote` to the account's list.
     Subscribe { remote: String },
+    /// Ask the service when the people of `query` are busy.
+    FindBusy { query: BusyQuery },
 }
 
 /// Moves an account's calendar syncing in `state` on by `event`, which came at `now`.
@@ -610,16 +583,14 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             }
             Event::LookBack(stretches) => {
                 let reads = stretches.into_iter().map(|(calendar, window)| (calendar, EventRead::Past(window)));
-                read_aside(state, reads.collect())
+                ask(state, reads.map(Job::read_aside))
             }
             Event::Search(searches) => {
                 let reads = searches.into_iter().map(|(calendar, words)| (calendar, EventRead::Matching(words)));
-                read_aside(state, reads.collect())
+                ask(state, reads.map(Job::read_aside))
             }
-            Event::Subscribe(remote) => {
-                let pass = Pass::new(Job::Subscribe(remote), Kind::Between { next: *next, last: last.clone() }, None);
-                enter(state, State::Working(pass))
-            }
+            Event::Subscribe(remote) => ask(state, [Job::Subscribe(remote)]),
+            Event::FindBusy(query) => ask(state, [Job::Busy(query)]),
             _ => Effect::None,
         },
         State::Working(pass) => match event {
@@ -652,6 +623,10 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
             }
             Event::Subscribe(remote) => {
                 pass.subscribe_next(remote);
+                Effect::None
+            }
+            Event::FindBusy(query) => {
+                pass.find_busy_next(query);
                 Effect::None
             }
             Event::Refresh | Event::Reconnect => {
@@ -694,11 +669,11 @@ pub fn step(state: &mut State, event: Event, now: Timestamp) -> Effect {
     }
 }
 
-/// Starts a pass between full passes from `state`, resting, that makes `reads` apart from keeping
-/// the calendars in step, each of its calendar; none when there are none.
-fn read_aside(state: &mut State, reads: Vec<(CalendarId, EventRead)>) -> Effect {
+/// Starts a pass between full passes from `state`, resting, that does `jobs`, the person's; none
+/// when there are none.
+fn ask(state: &mut State, jobs: impl IntoIterator<Item = Job>) -> Effect {
     let State::Resting { next, last } = state else { return Effect::None };
-    match Pass::asked(*next, last, reads.into_iter().map(Job::read_aside)) {
+    match Pass::asked(*next, last, jobs) {
         Some(pass) => enter(state, State::Working(pass)),
         None => Effect::None,
     }
