@@ -1,7 +1,8 @@
-//! Plain text as a [`Document`]: paragraphs between its blank lines, its lines kept as written,
-//! its `>` lines as quotes inside one another, and its web addresses as links.
+//! Plain text as a [`Document`]: paragraphs between its blank lines, a paragraph's room apart, its
+//! lines kept as written, its `>` lines as quotes inside one another, and its web addresses as
+//! links.
 
-use ore_core::document::{Block, Document, Href, LinkSpan, Text, web_addresses};
+use ore_core::document::{Block, Document, Href, LinkSpan, Space, Text, web_addresses};
 
 use super::MAX_NESTING;
 
@@ -56,7 +57,7 @@ fn add_paragraph(levels: &mut [Vec<Block>], lines: &mut Vec<&str>) {
         .filter_map(|range| Some(LinkSpan { href: Href::parse(&content[range.clone()])?, range }))
         .collect();
     if let Some(level) = levels.last_mut() {
-        level.push(Block::Paragraph(Text::new(content, Vec::new(), links)));
+        add(level, Block::Paragraph(Text::new(content, Vec::new(), links)));
     }
 }
 
@@ -66,8 +67,16 @@ fn close_quote(levels: &mut Vec<Vec<Block>>) {
     if let Some(outer) = levels.last_mut()
         && !blocks.is_empty()
     {
-        outer.push(Block::Quote(blocks));
+        add(outer, Block::Quote(blocks));
     }
+}
+
+/// Adds `block` to `level`, a paragraph's room after the one before it.
+fn add(level: &mut Vec<Block>, block: Block) {
+    if !level.is_empty() {
+        level.push(Block::Space(Space::PARAGRAPH));
+    }
+    level.push(block);
 }
 
 #[cfg(test)]

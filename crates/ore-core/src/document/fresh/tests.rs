@@ -1,4 +1,4 @@
-use super::super::{Heading, Image, LinkSpan, SourceId, Style, Styled};
+use super::super::{Heading, Image, LinkSpan, SourceId, Space, Style, Styled};
 use super::*;
 use crate::document::Href;
 
@@ -19,6 +19,7 @@ fn said(blocks: Vec<Block>) -> (Vec<String>, bool) {
         .map(|block| match block {
             Block::Paragraph(text) => text.content().to_owned(),
             Block::Quote(_) => "(quote)".to_owned(),
+            Block::Space(_) => "¶".to_owned(),
             other => format!("{other:?}"),
         })
         .collect();
@@ -33,6 +34,23 @@ fn a_reply_says_what_comes_before_the_history_it_quotes() {
         quote("Lunch tomorrow?"),
     ]);
     assert_eq!(shown, ["Noon works for me."]);
+    assert!(trimmed);
+}
+
+#[test]
+fn the_room_between_blocks_is_blank_and_a_sign_off_keeps_the_room_above_it() {
+    const APART: Block = Block::Space(Space::PARAGRAPH);
+    let (shown, trimmed) = said(vec![
+        paragraph("Noon works for me."),
+        APART,
+        paragraph("On Mon, 7 Dec 2026 at 09:41, Ploy Srisuk <ploy@ore.example> wrote:"),
+        APART,
+        quote("Lunch tomorrow?"),
+        APART,
+        paragraph("Nok"),
+        APART,
+    ]);
+    assert_eq!(shown, ["Noon works for me.", "¶", "Nok"]);
     assert!(trimmed);
 }
 
@@ -177,13 +195,7 @@ fn an_empty_or_picture_only_message_says_what_it_has() {
     let document = Document::default();
     assert!(fresh(&document).is_empty());
 
-    let picture = Block::Images(vec![Image {
-        source: SourceId(0),
-        alt: "Chart".to_owned(),
-        width: None,
-        height: None,
-        link: None,
-    }]);
+    let picture = Block::Image(Image { source: SourceId(0), alt: "Chart".to_owned(), ..Image::default() });
     let document = Document::new(vec![picture.clone()], Vec::new());
     assert_eq!(fresh(&document).blocks().collect::<Vec<_>>(), [&picture]);
 }

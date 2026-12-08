@@ -54,9 +54,10 @@ fn skips_comments_doctypes_and_declarations() {
 
 #[test]
 fn skips_elements_whose_content_is_not_markup() {
+    // A style sheet's rules are kept, for the page's look; a script's and a title's are not.
     assert_eq!(
         tokens("a<script>if (a < b) document.write('</p>')</script>b<STYLE>p{}</Style >c<title>T</title>d"),
-        [Token::Text("a"), Token::Text("b"), Token::Text("c"), Token::Text("d")]
+        [Token::Text("a"), Token::Text("b"), Token::Style("p{}"), Token::Text("c"), Token::Text("d")]
     );
     // `</scripts>` does not end a script.
     assert_eq!(tokens("<script></scripts>x</script>y"), [Token::Text("y")]);

@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use super::{Block, ListKind, Style, Table, Text};
+use super::{Atom, Block, Image, ListKind, Style, Table, Text};
 
 /// `blocks` as Markdown: paragraphs a blank line apart, headings, lists, quotes, code, tables and
 /// links as Markdown writes them, and bold, italic, strikethrough and code within the text. A line
@@ -70,12 +70,20 @@ impl Writer {
                 items.collect::<Vec<_>>().join("\n")
             }
             Block::Table(table) => self.table(table),
-            Block::Images(images) => {
-                let words = images.iter().filter(|image| !image.alt.trim().is_empty());
-                words.map(|image| format!("[Image: {}]", image.alt.trim())).collect::<Vec<_>>().join(" ")
+            Block::Image(image) => words(image),
+            // Pictures in a line, side by side in the text; boxes in it, one after another.
+            Block::Inline(atoms) => {
+                let apart = if atoms.iter().any(|atom| matches!(atom, Atom::Frame(_))) { "\n\n" } else { " " };
+                let written = atoms.iter().map(|atom| match atom {
+                    Atom::Image(image) => words(image),
+                    Atom::Frame(frame) => self.blocks(&frame.blocks),
+                });
+                written.filter(|w| !w.is_empty()).collect::<Vec<_>>().join(apart)
             }
+            Block::Frame(frame) => self.blocks(&frame.blocks),
+            Block::Row(row) => self.blocks(row.items.iter().flat_map(|item| &item.blocks)),
             Block::Rule if markdown => "---".to_owned(),
-            Block::Rule => String::new(),
+            Block::Rule | Block::Space(_) => String::new(),
         }
     }
 
@@ -147,6 +155,12 @@ impl Writer {
     }
 }
 
+/// A picture as its words, never its address; nothing when it has none.
+fn words(image: &Image) -> String {
+    let alt = image.alt.trim();
+    if alt.is_empty() { String::new() } else { format!("[Image: {alt}]") }
+}
+
 /// A stretch of text in one style, in one link or none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Run {
@@ -156,8 +170,8 @@ struct Run {
     link: Option<usize>,
 }
 
-/// `text` cut where a style or a link starts or ends, each stretch with every style over it,
-/// neighbours alike joined.
+/// `text` cut where a style or a link starts or ends, each stretch with every mark Markdown writes
+/// over it (its colours and sizes are the page's look, not its words), neighbours alike joined.
 fn runs(text: &Text) -> Vec<Run> {
     let content = text.content();
     let mut edges: Vec<usize> = vec![0, content.len()];
@@ -175,6 +189,7 @@ fn runs(text: &Text) -> Vec<Run> {
             underline: all.underline || s.style.underline,
             strike: all.strike || s.style.strike,
             code: all.code || s.style.code,
+            ..Style::default()
         });
         let link = text.links().iter().position(|l| covers(&l.range));
         match runs.last_mut() {

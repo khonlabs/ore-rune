@@ -1,0 +1,234 @@
+//! The boxes a page drew: their room, frame lines, corners, fill and the picture behind them, how
+//! wide they are, where they sit across, and boxes side by side in a row or in a line of text.
+
+use ore_core::document::{Atom, Backdrop, BackdropFit, Cross, Frame, Justify, Length, Look, Margin, Row, Side};
+use ore_ui::space;
+use rune::{Color, El, SurfaceFit, col, el, row};
+
+use super::pictures::Shown;
+use super::{Page, Setting, corners, paint, placed};
+use crate::ReaderHost;
+
+impl<H: ReaderHost> Page<'_, H> {
+    /// A box the page drew round blocks, placed across the column by its margins; pressing it
+    /// goes where its link does when the whole box is one.
+    pub(super) fn frame(&self, frame: &Frame, setting: Setting) -> El {
+        let narrow = narrow(&frame.look);
+        placed(self.framed(frame, setting, true), &frame.look, setting, narrow)
+    }
+
+    /// `frame` drawn: its blocks inside the box it looks like, `stretched` across a column or as
+    /// wide as its content.
+    fn framed(&self, frame: &Frame, setting: Setting, stretched: bool) -> El {
+        let element = self.dressed(col(), &frame.look, setting);
+        let element = self.stacked(element, &frame.blocks, setting.within(&frame.look));
+        let element = sized(element, &frame.look, stretched);
+        match &frame.link {
+            Some(href) => self.pressable(element, href.to_string(), href),
+            None => element,
+        }
+    }
+
+    /// Boxes side by side, as the page's flexible row lays them out.
+    pub(super) fn row(&self, boxes: &Row, setting: Setting) -> El {
+        let inner = setting.within(&boxes.look);
+        let mut line = self.dressed(row(), &boxes.look, setting);
+        line = match boxes.justify {
+            Justify::Start => line.justify_start(),
+            Justify::Center => line.justify_center(),
+            Justify::End => line.justify_end(),
+            Justify::Between => line.justify_between(),
+            Justify::Around => line.justify_around(),
+            Justify::Evenly => line.justify_evenly(),
+        };
+        line = match boxes.cross {
+            Cross::Stretch => line.items_stretch(),
+            Cross::Start => line.items_start(),
+            Cross::Center => line.items_center(),
+            Cross::End => line.items_end(),
+        };
+        if boxes.wrap {
+            line = line.flex_wrap();
+        }
+        // Auto margins share the room the boxes leave, which boxes that grow leave none of. Rune
+        // has no auto margin, so each is a spacer that grows; the row's gap then goes between
+        // the boxes themselves, so that a spacer doesn't double it.
+        let spaced = boxes.items.iter().all(|item| item.look.grow == 0)
+            && boxes
+                .items
+                .iter()
+                .any(|item| item.look.margin_left == Margin::Auto || item.look.margin_right == Margin::Auto);
+        let gap = boxes.gap.get();
+        line = if spaced { line.gaps(gap, 0.0) } else { line.gap(gap) };
+        for (n, item) in boxes.items.iter().enumerate() {
+            if spaced && item.look.margin_left == Margin::Auto {
+                line = line.child(spacer());
+            }
+            let mut element = self.item(item, inner);
+            if spaced && n > 0 {
+                element = element.ml(gap + margin(item.look.margin_left));
+            }
+            line = line.child(element);
+            if spaced && item.look.margin_right == Margin::Auto {
+                line = line.child(spacer());
+            }
+        }
+        placed(sized(line, &boxes.look, true), &boxes.look, setting, narrow(&boxes.look))
+    }
+
+    /// One of a row's boxes: as wide as its content or as the page set it, growing by its share
+    /// of the room left, giving way when the row is too narrow, and placed across the row as it
+    /// says.
+    fn item(&self, item: &Frame, setting: Setting) -> El {
+        let look = &item.look;
+        let mut element = self.framed(item, setting, false).ml(margin(look.margin_left)).mr(margin(look.margin_right));
+        if look.grow > 0 {
+            element = element.grow(f32::from(look.grow) / 100.0);
+        }
+        element = element.shrink();
+        match look.cross {
+            Some(Cross::Stretch) => element.self_stretch(),
+            Some(Cross::Start) => element.self_start(),
+            Some(Cross::Center) => element.self_center(),
+            Some(Cross::End) => element.self_end(),
+            None => element,
+        }
+    }
+
+    /// Pictures and small boxes in a line of text, side by side and wrapping as words do, where
+    /// the text's alignment puts its lines.
+    pub(super) fn inline(&self, atoms: &[Atom], setting: Setting) -> El {
+        let line = row().w_full().flex_wrap().items_end().gap(space::XS);
+        let line = match setting.alignment.side {
+            Side::Left => line.justify_start(),
+            Side::Center => line.justify_center(),
+            Side::Right => line.justify_end(),
+        };
+        line.children(atoms.iter().filter_map(|atom| match atom {
+            Atom::Image(image) => self.picture(image, setting),
+            Atom::Frame(frame) => {
+                let look = &frame.look;
+                Some(
+                    self.framed(frame, setting, false)
+                        .ml(margin(look.margin_left))
+                        .mr(margin(look.margin_right))
+                        .shrink(),
+                )
+            }
+        }))
+    }
+
+    /// `element`, an empty box for blocks, dressed as `look` draws it: its room inside, frame
+    /// lines, corners, fill and the picture behind.
+    pub(super) fn dressed(&self, element: El, look: &Look, setting: Setting) -> El {
+        let [top, right, bottom, left] = look.padding.to_array().map(|side| side.get());
+        let mut element = element.pt(top).pr(right).pb(bottom).pl(left);
+        let rounded = corners(look, known_side(look));
+        if rounded != [0.0; 4] {
+            element = element.corners(rounded);
+        }
+        if let Some((widths, color)) = frame_lines(look, setting.ink) {
+            element = element.border_sides(widths, color).border_layout();
+        }
+        if let Some(fill) = look.fill {
+            element = element.fill(paint(fill));
+        }
+        match look.backdrop.and_then(|backdrop| self.backdrop(backdrop, rounded)) {
+            Some(backdrop) => element.child(backdrop),
+            None => element,
+        }
+    }
+
+    /// The picture behind a box once it is here: under the box's blocks, across its whole room
+    /// whatever the picture's own shape, so the box stays as tall as its blocks make it.
+    fn backdrop(&self, backdrop: Backdrop, rounded: [f32; 4]) -> Option<El> {
+        let Shown::Ready(picture) = self.shown(backdrop.source) else { return None };
+        let layer = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).corners(rounded);
+        Some(match backdrop.fit {
+            BackdropFit::Cover => layer.pixels_fit(picture.pixels(), SurfaceFit::Fill),
+            BackdropFit::Contain => layer.pixels_fit(picture.pixels(), SurfaceFit::Fit),
+            BackdropFit::Tiled => layer.pixels_tile(picture.pixels(), picture.intrinsic_size()?),
+        })
+    }
+}
+
+/// `element` as wide and tall as `look` sets it, never wider than the room it is in. A box
+/// `stretched` across a column fills it, as far as the width or share it is kept to.
+fn sized(element: El, look: &Look, stretched: bool) -> El {
+    let mut element = element;
+    let most = match look.max_width {
+        Some(Length::Px(px)) => Some(px.get()),
+        _ => None,
+    };
+    match look.width {
+        Some(Length::Px(px)) => element = element.w_full().max_w(most.map_or(px.get(), |most| most.min(px.get()))),
+        Some(width) => {
+            element = element.w_frac(width.fraction().unwrap_or(1.0));
+            if let Some(most) = most {
+                element = element.max_w(most);
+            }
+        }
+        None => {
+            // A block of no width of its own fills its column, as far as its largest width; one
+            // in a line or a row is as wide as what it holds.
+            if stretched {
+                element = match look.max_width.and_then(Length::fraction) {
+                    Some(share) => element.w_frac(share),
+                    None => element.w_full(),
+                };
+            }
+            if let Some(most) = most {
+                element = element.max_w(most);
+            }
+        }
+    }
+    if let Some(least) = look.min_width {
+        element = element.min_w(least.get());
+    }
+    if let Some(height) = look.height {
+        element = element.min_h(height.get());
+    }
+    element
+}
+
+/// Whether `look` keeps its box narrower than the column can be, so its margins have room to
+/// place it.
+fn narrow(look: &Look) -> bool {
+    look.width.is_some() || look.max_width.is_some()
+}
+
+/// The shorter of a box's sides when the page set them in points: what a corner's percentage is
+/// a share of.
+fn known_side(look: &Look) -> Option<f32> {
+    let width = match look.width {
+        Some(Length::Px(px)) => Some(px.get()),
+        _ => None,
+    };
+    let height = look.height.map(|height| height.get());
+    match (width, height) {
+        (Some(width), Some(height)) => Some(width.min(height)),
+        (side, None) | (None, side) => side,
+    }
+}
+
+/// The widths of `look`'s frame lines, top first, and the one colour Rune draws them in: the
+/// widest side's, the text's `ink` where the page gave it none. `None` when it draws none.
+fn frame_lines(look: &Look, ink: Color) -> Option<([f32; 4], Color)> {
+    let sides = look.border.to_array();
+    let widths = sides.map(|side| if side.shows() { side.width.get() } else { 0.0 });
+    let widest = sides.iter().zip(widths).filter(|(_, width)| *width > 0.0).max_by(|a, b| a.1.total_cmp(&b.1))?;
+    Some((widths, widest.0.color.map_or(ink, paint)))
+}
+
+/// The room a margin in points keeps; an automatic one keeps none of its own.
+fn margin(margin: Margin) -> f32 {
+    match margin {
+        Margin::Px(px) => px.get(),
+        Margin::None | Margin::Auto => 0.0,
+    }
+}
+
+/// Room that grows to take its share of what a row leaves over, as an automatic margin does.
+fn spacer() -> El {
+    el().grow(1.0)
+}

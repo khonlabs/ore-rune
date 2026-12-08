@@ -13,7 +13,7 @@ fn link(range: Range<usize>, to: &str) -> LinkSpan {
 }
 
 fn image(source: u32) -> Image {
-    Image { source: SourceId(source), alt: String::new(), width: None, height: None, link: None }
+    Image { source: SourceId(source), ..Image::default() }
 }
 
 #[test]
@@ -41,15 +41,12 @@ fn finds_every_picture_and_whether_one_is_on_the_web() {
     let sources = vec![ImageSource::Attached("logo@x".into()), ImageSource::Remote(href("https://x.example/a.png"))];
     let document = Document::new(
         vec![
-            Block::Images(vec![attached.clone()]),
+            Block::Image(attached.clone()),
             Block::Quote(vec![Block::List(List {
                 kind: ListKind::Bullets,
                 items: vec![vec![Block::Table(Table {
-                    rows: vec![vec![Cell {
-                        blocks: vec![Block::Images(vec![remote.clone()])],
-                        header: false,
-                        span: 1,
-                    }]],
+                    rows: vec![vec![Cell::new(vec![Block::Inline(vec![Atom::Image(remote.clone())])])]],
+                    ..Table::default()
                 })]],
             })]),
         ],
@@ -61,8 +58,38 @@ fn finds_every_picture_and_whether_one_is_on_the_web() {
     let ids: Vec<_> = document.sources_with_ids().collect();
     assert_eq!(ids, [(SourceId(0), &sources[0]), (SourceId(1), &sources[1])]);
     assert!(document.has_remote_images());
-    let local = Document::new(vec![Block::Images(vec![attached])], sources[..1].to_vec());
+    let local = Document::new(vec![Block::Image(attached)], sources[..1].to_vec());
     assert!(!local.has_remote_images());
+}
+
+#[test]
+fn pictures_are_listed_in_the_order_they_stand_in_a_line() {
+    let in_box = Frame { blocks: vec![Block::Image(image(1))], ..Frame::default() };
+    let line = Block::Inline(vec![Atom::Image(image(0)), Atom::Frame(in_box), Atom::Image(image(2))]);
+    let row = Block::Row(Row {
+        items: vec![Frame { blocks: vec![Block::Image(image(3))], ..Frame::default() }],
+        ..Row::default()
+    });
+    let document = Document::new(vec![line, row], Vec::new());
+    let order: Vec<u32> = document.images().iter().map(|image| image.source.0).collect();
+    assert_eq!(order, [0, 1, 2, 3]);
+}
+
+#[test]
+fn a_page_that_sets_colours_anywhere_is_coloured() {
+    let plain = Document::new(vec![Block::Paragraph(Text::plain("Hi"))], Vec::new());
+    assert!(!plain.is_coloured(), "the reader's colours");
+    let framed = |look: Look| {
+        Document::new(vec![Block::Quote(vec![Block::Frame(Frame { look, ..Frame::default() })])], Vec::new())
+    };
+    assert!(framed(Look { fill: Some(Color::WHITE), ..Look::default() }).is_coloured());
+    let line = Border { width: Px::new(1.0), color: Some(Color::rgb(218, 220, 224)) };
+    assert!(framed(Look { border: Sides::all(line), ..Look::default() }).is_coloured());
+    let roomy = Look { padding: Sides::all(Px::new(16.0)), ..Look::default() };
+    assert!(!framed(roomy).is_coloured(), "room alone sets no colour");
+    let ink = Style { color: Some(Color::rgb(60, 64, 67)), ..Style::default() };
+    let text = Text::new("Hi".to_owned(), vec![Styled { range: 0..2, style: ink }], Vec::new());
+    assert!(Document::new(vec![Block::Paragraph(text)], Vec::new()).is_coloured());
 }
 
 #[test]
@@ -80,14 +107,6 @@ fn reads_how_each_link_to_an_address_shows() {
     assert_eq!(document.link_texts(&href("https://evil.example")), ["Sign in", "paypal.com"]);
     assert_eq!(document.link_texts(&href("https://other.example")), ["Other"]);
     assert!(document.link_texts(&href("https://none.example")).is_empty());
-}
-
-#[test]
-fn a_table_is_as_wide_as_its_widest_row() {
-    let cell = |span| Cell { blocks: Vec::new(), header: false, span };
-    let table = Table { rows: vec![vec![cell(1), cell(1)], vec![cell(3)], vec![cell(1)]] };
-    assert_eq!(table.columns(), 3);
-    assert_eq!(Table::default().columns(), 0);
 }
 
 #[test]

@@ -469,6 +469,7 @@ const SEEDS: &[Seed] = &[
         reply_to: &[("Rust Weekly editors", "editors@rust-weekly.example")],
         subject: "This week in Rust: faster incremental builds",
         body: "Highlights: incremental builds got faster again, and two new crates for e-mail parsing landed.",
+        html: Some(RUST_WEEKLY_HTML),
         at: -7 * HOUR,
         flags: UNREAD,
         message_id: "rw-49@rust-weekly.example",
@@ -553,6 +554,54 @@ const PRIZE_HTML: &str = r#"<h2>Congratulations!</h2>
 <p>You have won a <b>7-night holiday</b>. Claim your prize today at
 <a href="https://prize-claims.example/win?id=48213">www.holidays.example</a> by sending your bank details.</p>
 <p><img src="http://track.prize-claims.example/open.gif?id=48213" width="600" height="240" alt="A beach resort"></p>"#;
+
+/// The newsletter's HTML, designed as newsletters are: a sheet of classes, tables laying out a
+/// centred card, figures side by side, circles drawn by their corners, a row set out by flex, a
+/// table of data and a button that is a link.
+const RUST_WEEKLY_HTML: &str = r##"<!DOCTYPE html>
+<html><head><style>
+.card { background: #ffffff; border: 1px solid #dadce0; border-radius: 8px; }
+.label { color: #5f6368; font-size: 13px; line-height: 20px; }
+.figure { color: #202124; font-size: 28px; line-height: 36px; font-weight: bold; }
+.up { color: #188038; font-size: 13px; line-height: 20px; }
+h1 { margin: 0; color: #202124; font-size: 22px; line-height: 28px; }
+</style></head>
+<body style="margin:0">
+<table width="100%" cellpadding="0" cellspacing="0" bgcolor="#f1f3f4"><tr><td align="center" style="padding:24px 12px">
+<table width="560" cellpadding="0" cellspacing="0" style="max-width:560px">
+<tr><td align="center" style="padding-bottom:16px">
+<div style="width:40px; height:40px; border-radius:50%; background:#b7410e; color:#ffffff; font-size:18px; line-height:40px; font-weight:bold; text-align:center">R</div>
+<p class="label" style="margin:8px 0 0">Rust Weekly &middot; Issue 49</p>
+</td></tr>
+<tr><td class="card" style="padding:24px">
+<h1>Your month in crates</h1>
+<p class="label" style="margin:8px 0 20px">What changed for the crates you follow, 1 to 30 November.</p>
+<table width="100%" cellpadding="0" cellspacing="0"><tr>
+<td width="33%" valign="top"><div class="label">Releases</div><div class="figure">14</div><div class="up">4 more than October</div></td>
+<td width="33%" valign="top"><div class="label">Downloads</div><div class="figure">2.3M</div><div class="up">12% up</div></td>
+<td width="34%" valign="top"><div class="label">Open issues</div><div class="figure">87</div><div class="label">9 closed</div></td>
+</tr></table>
+</td></tr>
+<tr><td style="height:16px"></td></tr>
+<tr><td class="card" style="padding:24px">
+<div style="display:flex; align-items:center; gap:16px">
+<div style="width:48px; height:48px; border-radius:50%; background:#fef7e0; color:#b06000; font-size:22px; line-height:48px; font-weight:bold; text-align:center">1</div>
+<div style="flex:1"><div class="label">Most downloaded this month</div><div style="color:#202124; font-size:18px; line-height:24px; font-weight:bold">mail-parser 0.11</div></div>
+</div>
+<table width="100%" cellpadding="8" cellspacing="0" style="margin-top:20px; border-top:1px solid #dadce0">
+<tr><th align="left" class="label">Crate</th><th align="right" class="label">Downloads</th><th align="right" class="label">Change</th></tr>
+<tr><td>mail-parser</td><td align="right">912K</td><td align="right" class="up">+18%</td></tr>
+<tr><td>lettre</td><td align="right">640K</td><td align="right" class="up">+6%</td></tr>
+<tr><td>imap-proto</td><td align="right">205K</td><td align="right" class="label">-2%</td></tr>
+</table>
+</td></tr>
+<tr><td align="center" style="padding:24px 0">
+<a href="https://rust-weekly.example/49" style="display:inline-block; padding:10px 24px; border-radius:20px; background:#b7410e; color:#ffffff; font-weight:bold; text-decoration:none">Read issue 49</a>
+<p class="label" style="margin:16px 0 0">You get this because you follow crates on Rust Weekly. <a href="https://rust-weekly.example/settings" style="color:#5f6368">Settings</a></p>
+</td></tr>
+</table>
+</td></tr></table>
+</body></html>"##;
 
 /// A sketch of the two states, empty and loading, side by side.
 const READER_STATES_SKETCH: &[u8] =

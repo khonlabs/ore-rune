@@ -1,17 +1,20 @@
 //! A message body as the reader shows it: blocks of styled text with links, lists, quotes,
-//! tables and pictures.
+//! tables and pictures, in the boxes the sender designed their page with.
 //!
 //! Mail is written by anyone who can send it, so a document can only say what is safe to show:
 //! a link is a web, mail or phone address ([`Href`]), a picture is a part of the message, bytes
 //! written into it, or a picture on the web that loads only once the person allows it
-//! ([`ImageSource`]).
-//! Nothing in a document runs, loads by itself or restyles the app: it has no scripts, no
-//! colours, no fonts and no sizes beyond a picture's.
+//! ([`ImageSource`]). The page's design is values ([`look`]): the colours, room, frames, widths and
+//! alignment of its boxes and the colour and size of its text, drawn inside the body's own area.
+//! Nothing in a document runs, loads by itself or restyles the app, and what the page leaves
+//! unset is Ore's to decide: the reader's type, size and ink.
 
 mod fresh;
 mod link;
+pub mod look;
 mod markdown;
 mod phone;
+mod table;
 mod web;
 
 use std::ops::Range;
@@ -19,8 +22,13 @@ use std::sync::Arc;
 
 pub use fresh::{Fresh, fresh};
 pub use link::{Destination, Href, LinkCheck, LinkRisk};
+pub use look::{
+    Alignment, Backdrop, BackdropFit, Border, Color, Length, LineHeight, Look, Margin, Px, Side, Sides, Space,
+    TextSize, VerticalAlign,
+};
 pub use markdown::{markdown, plain};
 pub use phone::phone_numbers;
+pub use table::{Cell, MAX_SPAN, Placed, Table};
 pub use web::web_addresses;
 
 /// A body's blocks, top to bottom, and where its pictures come from.
@@ -30,12 +38,23 @@ pub struct Document {
     /// Each picture's source once, however often the body shows it: a picture shown twice is
     /// loaded once.
     sources: Vec<ImageSource>,
+    coloured: bool,
 }
 
 impl Document {
-    /// `blocks`, whose pictures are in `sources` at their [`Image::source`].
+    /// `blocks`, whose pictures are in `sources` at their [`Image::source`] and boxes'
+    /// [`Backdrop::source`].
     pub fn new(blocks: Vec<Block>, sources: Vec<ImageSource>) -> Self {
-        Self { blocks, sources }
+        let mut coloured = false;
+        visit(&blocks, &mut |block| coloured |= block.colours());
+        Self { blocks, sources, coloured }
+    }
+
+    /// Whether the page sets colours of its own: a box's fill or frame, a picture behind one, or
+    /// its text's colour. Such a page was designed on the light page mail is written on, and reads
+    /// as designed only there; a page that sets none takes the reader's colours.
+    pub fn is_coloured(&self) -> bool {
+        self.coloured
     }
 
     pub fn is_empty(&self) -> bool {
@@ -58,14 +77,23 @@ impl Document {
         self.sources.get(id.index())
     }
 
-    /// Every picture, in reading order.
+    /// Every picture, in reading order; pictures behind boxes are their boxes' [`Look::backdrop`].
     pub fn images(&self) -> Vec<&Image> {
-        let mut images = Vec::new();
-        visit(&self.blocks, &mut |block| {
-            if let Block::Images(row) = block {
-                images.extend(row);
+        fn collect<'a>(blocks: &'a [Block], images: &mut Vec<&'a Image>) {
+            for block in blocks {
+                match block {
+                    Block::Image(image) => images.push(image),
+                    // A line's pictures and boxes in the order they stand in it.
+                    Block::Inline(atoms) => atoms.iter().for_each(|atom| match atom {
+                        Atom::Image(image) => images.push(image),
+                        Atom::Frame(frame) => collect(&frame.blocks, images),
+                    }),
+                    block => each_inner(block, &mut |inner| collect(inner, images)),
+                }
             }
-        });
+        }
+        let mut images = Vec::new();
+        collect(&self.blocks, &mut images);
         images
     }
 
@@ -92,16 +120,33 @@ impl Document {
     }
 }
 
-/// Calls `f` with every block in reading order, those inside quotes, lists and tables included.
+/// Calls `f` with every block in reading order, those inside quotes, lists, tables and boxes
+/// included.
 fn visit<'a>(blocks: &'a [Block], f: &mut impl FnMut(&'a Block)) {
     for block in blocks {
         f(block);
-        match block {
-            Block::Quote(inner) => visit(inner, f),
-            Block::List(list) => list.items.iter().for_each(|item| visit(item, f)),
-            Block::Table(table) => table.rows.iter().flatten().for_each(|cell| visit(&cell.blocks, f)),
-            Block::Paragraph(_) | Block::Heading(_) | Block::Preformatted(_) | Block::Images(_) | Block::Rule => {}
-        }
+        each_inner(block, &mut |inner| visit(inner, f));
+    }
+}
+
+/// Calls `f` with each run of blocks right inside `block`, in reading order.
+fn each_inner<'a>(block: &'a Block, f: &mut impl FnMut(&'a [Block])) {
+    match block {
+        Block::Quote(inner) => f(inner),
+        Block::List(list) => list.items.iter().for_each(|item| f(item)),
+        Block::Table(table) => table.rows.iter().flatten().for_each(|cell| f(&cell.blocks)),
+        Block::Frame(frame) => f(&frame.blocks),
+        Block::Row(row) => row.items.iter().for_each(|item| f(&item.blocks)),
+        Block::Inline(atoms) => atoms.iter().for_each(|atom| match atom {
+            Atom::Frame(frame) => f(&frame.blocks),
+            Atom::Image(_) => {}
+        }),
+        Block::Paragraph(_)
+        | Block::Heading(_)
+        | Block::Preformatted(_)
+        | Block::Image(_)
+        | Block::Rule
+        | Block::Space(_) => {}
     }
 }
 
@@ -117,10 +162,96 @@ pub enum Block {
     Quote(Vec<Block>),
     List(List),
     Table(Table),
-    /// Pictures side by side, wrapping onto more rows when they don't fit across.
-    Images(Vec<Image>),
+    /// Pictures and small boxes set in a line of text, side by side, wrapping onto more rows when
+    /// they don't fit across.
+    Inline(Vec<Atom>),
+    /// A picture on lines of its own.
+    Image(Image),
     /// A line across the page.
     Rule,
+    /// A box the page drew around blocks.
+    Frame(Frame),
+    /// Boxes side by side.
+    Row(Row),
+    /// Room between the blocks around it.
+    Space(Space),
+}
+
+impl Block {
+    /// Whether this block itself sets a colour: not counting the blocks inside it.
+    fn colours(&self) -> bool {
+        let text = |text: &Text| text.styles.iter().any(|styled| styled.style.colours());
+        match self {
+            Self::Paragraph(content) | Self::Preformatted(content) | Self::Heading(Heading { text: content, .. }) => {
+                text(content)
+            }
+            Self::Table(table) => table.look.colours() || table.rows.iter().flatten().any(|cell| cell.look.colours()),
+            Self::Frame(frame) => frame.look.colours(),
+            Self::Row(row) => row.look.colours() || row.items.iter().any(|item| item.look.colours()),
+            Self::Inline(atoms) => atoms.iter().any(|atom| match atom {
+                Atom::Image(image) => image.look.colours(),
+                Atom::Frame(frame) => frame.look.colours(),
+            }),
+            Self::Image(image) => image.look.colours(),
+            Self::Quote(_) | Self::List(_) | Self::Rule | Self::Space(_) => false,
+        }
+    }
+}
+
+/// A box the page drew around its blocks: how it looks, and where pressing it goes when the whole
+/// box is a link (a button).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Frame {
+    pub look: Look,
+    pub blocks: Vec<Block>,
+    pub link: Option<Href>,
+}
+
+/// Boxes side by side, as a page lays them out in a flexible row.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Row {
+    pub look: Look,
+    pub items: Vec<Frame>,
+    /// Onto more rows when they don't fit across.
+    pub wrap: bool,
+    pub justify: Justify,
+    pub cross: Cross,
+    /// The room between items.
+    pub gap: Px,
+}
+
+/// Where a row's items sit along it, with the room they leave.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Justify {
+    #[default]
+    Start,
+    Center,
+    End,
+    /// The room between the items, none at the ends.
+    Between,
+    /// The room around each item.
+    Around,
+    /// The same room between every item and at the ends.
+    Evenly,
+}
+
+/// Where a row's items sit across it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Cross {
+    /// As tall as the row.
+    #[default]
+    Stretch,
+    Start,
+    Center,
+    End,
+}
+
+/// What sits in a line of text that is not text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Atom {
+    Image(Image),
+    /// A box as wide as its content, such as a button.
+    Frame(Frame),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,28 +275,6 @@ pub enum ListKind {
     Numbers {
         start: u32,
     },
-}
-
-/// A table of data: rows of cells, a cell spanning one column or more.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Table {
-    pub rows: Vec<Vec<Cell>>,
-}
-
-impl Table {
-    /// The columns its widest row takes up.
-    pub fn columns(&self) -> usize {
-        self.rows.iter().map(|row| row.iter().map(|cell| usize::from(cell.span)).sum()).max().unwrap_or(0)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Cell {
-    pub blocks: Vec<Block>,
-    /// A heading for its row or column.
-    pub header: bool,
-    /// How many columns it takes up, at least 1.
-    pub span: u16,
 }
 
 /// Text with its styled runs and its links. Every range is a non-empty run of whole characters
@@ -226,7 +335,8 @@ impl Text {
     }
 }
 
-/// How a run of text is set. Each is its own choice: a run can be bold and italic at once.
+/// How a run of text is set. Each is its own choice: a run can be bold and italic at once. What
+/// it leaves unset, the reader sets: its ink, its size, its lines.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Style {
     pub bold: bool,
@@ -235,11 +345,24 @@ pub struct Style {
     pub strike: bool,
     /// In a fixed-width font, as code is.
     pub code: bool,
+    pub color: Option<Color>,
+    /// Painted behind the run, as a highlighter marks text.
+    pub background: Option<Color>,
+    pub size: Option<TextSize>,
+    /// How tall its lines are.
+    pub line: Option<LineHeight>,
+    /// The page took the line from under it: a link it set without one, as a button's label is.
+    pub unlined: bool,
 }
 
 impl Style {
     pub fn is_plain(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether it sets a colour of its own.
+    pub fn colours(&self) -> bool {
+        self.color.is_some() || self.background.is_some()
     }
 }
 
@@ -258,21 +381,24 @@ pub struct LinkSpan {
 }
 
 /// A picture the body shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Image {
     /// Where its bytes are: one of the document's [`sources`](Document::sources).
     pub source: SourceId,
     /// What it shows, in words: read out by screen readers and shown while it can't be.
     pub alt: String,
-    /// The width and height the page gave it, in points.
-    pub width: Option<u32>,
-    pub height: Option<u32>,
+    /// The width and height the page gave it.
+    pub width: Option<Length>,
+    pub height: Option<Px>,
     /// Where pressing it goes.
     pub link: Option<Href>,
+    /// The box around the picture: its room, fill, frame and corners, and the room beside it. Its
+    /// size is [`Self::width`] and [`Self::height`].
+    pub look: Look,
 }
 
 /// A picture's place in its document's [`sources`](Document::sources).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SourceId(pub u32);
 
 impl SourceId {

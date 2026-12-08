@@ -114,6 +114,7 @@ impl Open {
             underline: self.underline > 0,
             strike: self.strike > 0,
             code: self.code > 0,
+            ..Style::default()
         }
     }
 

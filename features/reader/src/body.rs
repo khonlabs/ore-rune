@@ -1,20 +1,32 @@
-//! A message's [`Document`] as the reader shows it, in Ore's type at the size the person reads at:
-//! one selection from top to bottom, as a web page's text is, that copies as plain text with its
-//! paragraphs apart.
+//! A message's [`Document`] as the reader shows it: one selection from top to bottom, as a web
+//! page's text is, that copies as plain text with its paragraphs apart.
+//!
+//! What the page designed is drawn as designed: its boxes in their colours, frames, room, widths
+//! and alignment, side by side where it put them side by side, its tables on their grid, and its
+//! text in the colours and sizes it chose. What it leaves unset is Ore's reading look: Ore's type
+//! at the size the person reads at ([`TextScale`]), the theme's ink, a paragraph's room between
+//! blocks, and lists and quotes as Ore sets them. A page that sets colours of its own was made for
+//! a white page, so it is drawn on one in either appearance ([`Scheme::paper`]).
 //!
 //! The body is keyed `reader-body-<message>`; each picture `reader-picture-<message>-<n>`, the
 //! n-th in reading order, as [`Document::images`] lists them.
 
+mod boxes;
+mod lists;
+mod pictures;
+mod tables;
+mod text;
+
 use std::cell::Cell;
 
 use ore_core::MessageId;
-use ore_core::document::{Block, Document, Href, Image, ImageSource, List, ListKind, Table, Text};
+use ore_core::document::{self, Alignment, Block, Document, Length, Look, Side, Space};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, space};
-use rune::{Align, Cursor, El, Link, LinkPaint, Span, TextStyle, Tx, col, el, hairline, rich, row, text};
+use rune::{Align, Color, El, col, el, hairline, row};
 use rune_kit::Kit;
 
-use crate::{Picture, ReaderHost, links};
+use crate::ReaderHost;
 
 /// `message`'s `document`, keyed `reader-body-<id>`.
 pub(crate) fn view<H: ReaderHost>(host: &H, message: MessageId, document: &Document, scheme: &Scheme) -> El {
@@ -22,7 +34,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, message: MessageId, document: &Docum
 }
 
 /// `blocks` of `message`'s `document`, as [`view`] shows the whole of it: what a chat's bubble
-/// shows of it.
+/// shows of it. Room at either end of them is left out: they start and end at the body's edges.
 pub(crate) fn view_blocks<'b, H: ReaderHost>(
     host: &H,
     message: MessageId,
@@ -30,6 +42,8 @@ pub(crate) fn view_blocks<'b, H: ReaderHost>(
     blocks: impl IntoIterator<Item = &'b Block>,
     scheme: &Scheme,
 ) -> El {
+    let on_paper = document.is_coloured();
+    let k = if on_paper { &*scheme.paper } else { &scheme.kit };
     let page = Page {
         host,
         message,
@@ -37,18 +51,45 @@ pub(crate) fn view_blocks<'b, H: ReaderHost>(
         loads_remote_images: crate::loads_remote_images(host, message),
         pictures: Cell::new(0),
         scale: host.text_scale(),
-        k: &scheme.kit,
+        k,
     };
-    page.blocks(blocks, Setting::default()).key(format!("reader-body-{}", message.0)).w_full().selection_group(true)
+    let mut blocks: Vec<&Block> = blocks.into_iter().collect();
+    let room = |block: &&Block| matches!(block, Block::Space(_));
+    while blocks.last().is_some_and(room) {
+        blocks.pop();
+    }
+    let first = blocks.iter().position(|block| !room(block)).unwrap_or(blocks.len());
+    let body = page.blocks(blocks.drain(first..), Setting::of(k)).key(format!("reader-body-{}", message.0)).w_full();
+    let body = if on_paper {
+        // The page inside its paper, as far from the edge as a browser keeps a page's body.
+        body.padding(space::SM).radius(k.radius.md).fill(k.c.page)
+    } else {
+        body
+    };
+    body.selection_group(true)
 }
 
-/// How the text of a block is set by what it sits in.
-#[derive(Clone, Copy, Debug, Default)]
+/// What a block takes from the boxes it sits in.
+#[derive(Clone, Copy, Debug)]
 struct Setting {
-    /// In a quote: muted, as what someone else wrote.
-    quoted: bool,
+    /// The ink of text the page gives no colour: the theme's, or muted in a quote.
+    ink: Color,
     /// In a table's header cell: bold.
     strong: bool,
+    /// Where lines of text sit across, and with [`Alignment::boxes`] the boxes among them.
+    alignment: Alignment,
+}
+
+impl Setting {
+    /// The setting of a document's own blocks, drawn with `k`.
+    fn of(k: &Kit) -> Self {
+        Self { ink: k.c.text_base, strong: false, alignment: Alignment::default() }
+    }
+
+    /// The setting inside a box that looks like `look`: its own alignment, once it sets one.
+    fn within(self, look: &Look) -> Self {
+        Self { alignment: look.alignment.unwrap_or(self.alignment), ..self }
+    }
 }
 
 /// One message's document being drawn; its links and pictures call back into `H`.
@@ -64,23 +105,37 @@ struct Page<'a, H> {
     k: &'a Kit,
 }
 
-/// How far a picture has come, as drawn.
-enum Shown<'a> {
-    Ready(&'a rune::Image),
-    /// On its way: its room is kept when its size is known.
-    Waiting,
-    /// Not to be shown: withheld from the web, missing, or broken. Its words stand in.
-    Absent,
-}
-
 impl<H: ReaderHost> Page<'_, H> {
+    /// `blocks` one under another, as far apart as the room between them says.
     fn blocks<'b>(&self, blocks: impl IntoIterator<Item = &'b Block>, setting: Setting) -> El {
-        col().gap(prose::BLOCK_GAP).children(blocks.into_iter().map(|block| self.block(block, setting)))
+        self.stacked(col(), blocks, setting)
     }
 
-    fn block(&self, block: &Block, setting: Setting) -> El {
+    /// `element`, a column, with `blocks` one under another in it. Text that touches the text
+    /// beside it copies as its next line, as a page's lines do; room between copies as a
+    /// paragraph's blank line.
+    fn stacked<'b>(&self, element: El, blocks: impl IntoIterator<Item = &'b Block>, setting: Setting) -> El {
+        let blocks: Vec<&Block> = blocks.into_iter().collect();
+        let breaks = |beside: Option<&&Block>| match beside {
+            Some(Block::Paragraph(_) | Block::Heading(_)) => 1,
+            _ => 2,
+        };
+        element.children(blocks.iter().enumerate().filter_map(|(n, block)| {
+            let element = self.block(block, setting)?;
+            Some(match block {
+                Block::Paragraph(_) | Block::Heading(_) => {
+                    let before = n.checked_sub(1).and_then(|before| blocks.get(before));
+                    element.copy_breaks(breaks(before), breaks(blocks.get(n + 1)))
+                }
+                _ => element,
+            })
+        }))
+    }
+
+    /// `block`, or `None` when it shows nothing: a picture that can't be shown and has no words.
+    fn block(&self, block: &Block, setting: Setting) -> Option<El> {
         let (k, scale) = (self.k, self.scale);
-        match block {
+        Some(match block {
             Block::Paragraph(text) => self.text(text, prose::body(k, scale), setting),
             Block::Heading(heading) => self.text(&heading.text, prose::heading(k, heading.level, scale), setting),
             // Set as written: a line too long for the pane scrolls rather than breaks.
@@ -90,192 +145,85 @@ impl<H: ReaderHost> Page<'_, H> {
             Block::Quote(inner) => self.quote(inner, setting),
             Block::List(list) => self.list(list, setting),
             Block::Table(table) => self.table(table, setting),
-            Block::Images(images) => row()
-                .w_full()
-                .flex_wrap()
-                .gap(space::SM)
-                .children(images.iter().filter_map(|image| self.picture(image))),
+            Block::Inline(atoms) => self.inline(atoms, setting),
+            Block::Image(image) => placed(self.picture(image, setting)?, &image.look, setting, true),
             Block::Rule => hairline(k.c.border_base).w_full(),
-        }
-    }
-
-    /// Styled text with its links. A link reads as the text around it, underlined; pressing it
-    /// goes through [`links::press`].
-    fn text(&self, text: &Text, style: TextStyle, setting: Setting) -> El {
-        let c = &self.k.c;
-        let ink = if setting.quoted { c.text_muted } else { c.text_base };
-        let style = if setting.strong { TextStyle { weight: prose::BOLD, ..style } } else { style };
-        let mut spans = Vec::with_capacity(text.styles().len() + text.links().len());
-        let mut strikes = Vec::new();
-        for styled in text.styles() {
-            let (range, style) = (&styled.range, styled.style);
-            let mut span = Span::new(range.start, range.end);
-            if style.bold {
-                span = span.bold();
-            }
-            if style.italic {
-                span = span.italic();
-            }
-            if style.underline {
-                span = span.underline(ink);
-            }
-            if style.code {
-                span = span.mono().bg(c.surface_weak, space::XS / 2.0);
-            }
-            if style.strike {
-                strikes.push((range.start, range.end, None));
-            }
-            spans.push(span);
-        }
-        spans.extend(
-            text.links().iter().map(|link| Span::new(link.range.start, link.range.end).underline(c.border_strong)),
-        );
-
-        let mut element = rich(text.content().to_owned(), spans)
-            .font(style)
-            .color(ink)
-            .selectable(true)
-            .copy_breaks(2, 2)
-            .strikes(strikes);
-        if text.links().is_empty() {
-            return element;
-        }
-        for link in text.links() {
-            let href = link.href.as_str();
-            element = element
-                .link(Link::new(link.range.clone(), href).href(href).help(href).hover(LinkPaint::new().underline(ink)));
-        }
-        let message = self.message;
-        // Each link's id is its address, which reads back as the same link.
-        element.on_link(move |host: &mut H, id: &str, tx: &mut Tx| {
-            if let Some(href) = Href::parse(id) {
-                links::press(host, message, &href, tx);
-            }
+            Block::Frame(frame) => self.frame(frame, setting),
+            Block::Row(boxes) => self.row(boxes, setting),
+            Block::Space(space) => el().h(room(*space)),
         })
-    }
-
-    /// What someone else wrote, muted, beside a line.
-    fn quote(&self, inner: &[Block], setting: Setting) -> El {
-        row()
-            .w_full()
-            .gap(space::MD - prose::QUOTE_LINE)
-            .child(el().w(prose::QUOTE_LINE).radius(prose::QUOTE_LINE / 2.0).fill(self.k.c.border_base))
-            .child(self.blocks(inner, Setting { quoted: true, ..setting }).grow(1.0).shrink())
-    }
-
-    /// Items beside their bullets or numbers, which line up on their right edge. A marker isn't
-    /// part of the selection, but an item copies with its own in front.
-    fn list(&self, list: &List, setting: Setting) -> El {
-        let (k, scale) = (self.k, self.scale);
-        let markers: Vec<String> = match list.kind {
-            ListKind::Bullets => vec!["•".to_owned(); list.items.len()],
-            ListKind::Numbers { start } => {
-                (0..list.items.len()).map(|n| format!("{}.", u64::from(start) + n as u64)).collect()
-            }
-        };
-        let widest = markers.iter().map(|marker| marker.chars().count()).max().unwrap_or(1);
-        let marker_width = scale.length(space::MD.max(widest as f32 * space::SM));
-        let items = list.items.iter().zip(markers).map(|(item, marker)| {
-            let blocks = col().gap(prose::BLOCK_GAP).children(item.iter().enumerate().map(|(n, block)| match block {
-                Block::Paragraph(text) if n == 0 => {
-                    self.text(text, prose::body(k, scale), setting).copy_prefix(format!("{marker} "))
-                }
-                _ => self.block(block, setting),
-            }));
-            row()
-                .w_full()
-                .items_start()
-                .gap(space::SM)
-                .child(text(marker).font(prose::body(k, scale)).color(k.c.text_muted).w(marker_width).align(Align::End))
-                .child(blocks.grow(1.0).shrink())
-        });
-        col().gap(prose::ITEM_GAP).children(items)
-    }
-
-    /// A table of data: its cells as wide as the columns they span, its rows apart by a line.
-    /// Each column's text starts at the column's edge, so the first lines up with the text
-    /// around the table; room after each cell keeps the columns apart.
-    fn table(&self, table: &Table, setting: Setting) -> El {
-        let c = &self.k.c;
-        let columns = table.columns().max(1) as f32;
-        let mut rows = col().w_full();
-        for (n, cells) in table.rows.iter().enumerate() {
-            if n > 0 {
-                rows = rows.child(hairline(c.border_muted).w_full());
-            }
-            let cells = cells.iter().map(|cell| {
-                self.blocks(&cell.blocks, Setting { strong: cell.header, ..setting })
-                    .w_frac(f32::from(cell.span) / columns)
-                    .pr(space::SM)
-                    .py(space::XS)
-            });
-            rows = rows.child(row().w_full().children(cells));
-        }
-        rows
-    }
-
-    /// A picture at the width its page gave it, or its own, never wider than the pane; `None`
-    /// when there is nothing to show for it yet.
-    fn picture(&self, image: &Image) -> Option<El> {
-        let place = self.pictures.replace(self.pictures.get() + 1);
-        let k = self.k;
-        let c = &k.c;
-        let shown = match self.document.source(image.source) {
-            None => Shown::Absent,
-            Some(ImageSource::Remote(_)) if !self.loads_remote_images => Shown::Absent,
-            Some(_) => match self.host.picture(self.message, image.source) {
-                Picture::Loaded(picture) if picture.error().is_some() => Shown::Absent,
-                Picture::Loaded(picture) if picture.is_ready() => Shown::Ready(picture),
-                Picture::Loaded(_) | Picture::Pending => Shown::Waiting,
-                Picture::Unavailable => Shown::Absent,
-            },
-        };
-        let declared = image.width.map(|width| width as f32);
-        let element = match shown {
-            Shown::Ready(picture) => {
-                let width = declared.or_else(|| picture.intrinsic_size().map(|[width, _]| width));
-                let element = el().pixels(picture.pixels()).w_full().role("img").label(image.alt.clone());
-                match width {
-                    Some(width) => element.max_w(width),
-                    None => element,
-                }
-            }
-            Shown::Waiting => {
-                let (width, height) = (declared?, image.height? as f32);
-                el().w_full().max_w(width).aspect_ratio(width / height).radius(k.radius.sm).fill(c.surface_weak)
-            }
-            Shown::Absent if image.alt.is_empty() => return None,
-            Shown::Absent => {
-                let words = row()
-                    .px(space::SM)
-                    .py(space::XS)
-                    .radius(k.radius.sm)
-                    .border(1.0, c.border_muted)
-                    .child(text(image.alt.clone()).font(k.ty.small).color(c.text_muted).wrap().shrink());
-                match declared {
-                    Some(width) => words.max_w(width),
-                    None => words,
-                }
-            }
-        };
-        let element = element.key(format!("reader-picture-{}-{place}", self.message.0));
-        Some(match &image.link {
-            Some(href) => self.pressable(element, image, href),
-            None => element,
-        })
-    }
-
-    /// A picture that is a link: pressing it goes where the link does, through
-    /// [`links::press`], as a link in the text does.
-    fn pressable(&self, element: El, image: &Image, href: &Href) -> El {
-        let message = self.message;
-        let target = href.clone();
-        let name = if image.alt.is_empty() { href.to_string() } else { image.alt.clone() };
-        element
-            .role("link")
-            .label(name)
-            .help(href.as_str())
-            .cursor(Cursor::Pointer)
-            .on_press_tx(move |host: &mut H, tx: &mut Tx| links::press(host, message, &target, tx))
     }
 }
+
+/// How tall the room `space` keeps is: what the page set, and a paragraph's room at least where
+/// it fell back on the reader's.
+fn room(space: Space) -> f32 {
+    let paragraph = if space.paragraph { prose::BLOCK_GAP } else { 0.0 };
+    space.px.get().max(paragraph)
+}
+
+/// `element` placed across the column it is in by `look`: as its margins place it when it is
+/// `narrow`, narrower than the column can be (`auto` on both sides centres it, on the left alone
+/// puts it at the right), else where the boxes around it are aligned; a box as wide as the
+/// column fills it, its margins aside.
+fn placed(element: El, look: &Look, setting: Setting, narrow: bool) -> El {
+    use document::Margin::{Auto, Px};
+    let mut element = element;
+    if let Px(left) = look.margin_left {
+        element = element.ml(left.get());
+    }
+    if let Px(right) = look.margin_right {
+        element = element.mr(right.get());
+    }
+    if !narrow {
+        return element;
+    }
+    match (look.margin_left, look.margin_right) {
+        (Auto, Auto) => element.self_center(),
+        (Auto, _) => element.self_end(),
+        (_, Auto) => element.self_start(),
+        _ if setting.alignment.boxes => match setting.alignment.side {
+            Side::Left => element.self_start(),
+            Side::Center => element.self_center(),
+            Side::Right => element.self_end(),
+        },
+        _ => element,
+    }
+}
+
+/// Where lines sit across their box, as Rune aligns text.
+fn align(side: Side) -> Align {
+    match side {
+        Side::Left => Align::Start,
+        Side::Center => Align::Center,
+        Side::Right => Align::End,
+    }
+}
+
+/// A page's colour as Rune paints it: its sRGB channels in linear light.
+fn paint(color: document::Color) -> Color {
+    let channel = |value: u8| rune::color::srgb_decode(f32::from(value) / 255.0);
+    Color { r: channel(color.r), g: channel(color.g), b: channel(color.b), a: f32::from(color.a) / 255.0 }
+}
+
+/// How round a box's corners are drawn, top left first: as the page set them, a share of its
+/// shorter `side` for a percentage. With that side unknown, half or more draws the box's ends
+/// fully round and less draws square, there being nothing to take the share of.
+fn corners(look: &Look, side: Option<f32>) -> [f32; 4] {
+    /// Rounder than any box is tall: Rune draws the most a corner can be, a semicircle.
+    const ROUND: f32 = 100_000.0;
+    look.radius.map(|corner| match corner {
+        Length::Px(px) => px.get(),
+        Length::Percent(_) => {
+            let share = corner.fraction().unwrap_or(0.0);
+            match side {
+                Some(side) => share * side,
+                None if share >= 0.5 => ROUND,
+                None => 0.0,
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests;

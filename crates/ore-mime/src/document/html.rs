@@ -1,27 +1,27 @@
-//! HTML as a [`Document`]: the page's structure and emphasis kept, its design left out.
+//! HTML as a [`Document`]: the page's structure, emphasis and design kept, what would run left out.
 //!
 //! The page is read as a browser builds it where that changes what shows: a start tag implies the
 //! end of the paragraph, list item, cell or row it can't sit in, an end tag closes every element
-//! opened inside its own, and an element hidden from view hides everything in it. A `div` sits on
-//! lines of its own and a `p` is set apart from what is around it, so mail written either way
-//! keeps its spacing. Tables that lay a page out are read cell by cell; only a table of data
-//! stays a table.
+//! opened inside its own, and an element hidden from view hides everything in it. Each element's
+//! styles come from the cascade a browser applies ([`style`]): its own defaults, the HTML
+//! attributes that style, the page's style sheets and its `style` attribute. An element whose box
+//! draws or takes room becomes a [`Frame`]; a flexible row, a [`Row`]; a table, a [`Table`] on its
+//! grid; a picture or box set in a line of text, an [`Atom`]. Margins become the room between
+//! blocks, meeting as CSS margins do. An element with no box of its own sits on lines of its own
+//! (a `div`) or apart from what is around it (a `p`), so mail written either way keeps its spacing.
+
+mod containers;
+mod pictures;
+mod style;
 
 use std::collections::HashMap;
 
-use ore_core::document::{
-    Block, Cell, Document, Heading, Href, Image, ImageSource, List, ListKind, SourceId, Style, Table,
-};
-use ore_core::single_line;
+use ore_core::document::{Alignment, Block, Document, Href, ImageSource, Look, SourceId, Space, Style, Text, TextSize};
 
-use super::css::{self, Declared};
+use super::css::{self, Display, Element, Sheet};
 use super::flow::Flow;
 use super::tokens::{Tag, Token, Tokens};
-use super::{MAX_COLUMNS, MAX_IMAGES, MAX_NESTING};
-use crate::content_id;
-use crate::entities;
-use crate::headers::percent_decoded;
-use crate::transfer;
+use containers::{Container, Entry, FrameRole};
 
 /// The most open elements a start tag looks through for the one it implies the end of: enough for
 /// any page, and a bound on the work however deep a crafted one nests.
@@ -35,45 +35,6 @@ const INERT: &[&str] =
 const VOID: &[&str] = &[
     "area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "image", "img", "input", "keygen",
     "link", "meta", "param", "source", "track", "wbr",
-];
-
-/// Elements that sit on lines of their own, and those of quotes, lists and tables when they can't
-/// be one (nested too deep, or out of place).
-const LINES: &[&str] = &[
-    "address",
-    "article",
-    "aside",
-    "blockquote",
-    "caption",
-    "center",
-    "dd",
-    "details",
-    "dialog",
-    "dir",
-    "div",
-    "dl",
-    "dt",
-    "fieldset",
-    "figcaption",
-    "figure",
-    "footer",
-    "form",
-    "header",
-    "hgroup",
-    "legend",
-    "li",
-    "main",
-    "menu",
-    "nav",
-    "ol",
-    "search",
-    "section",
-    "summary",
-    "table",
-    "td",
-    "th",
-    "tr",
-    "ul",
 ];
 
 /// Start tags that end an open paragraph.
@@ -121,12 +82,20 @@ const ENDS_PARAGRAPH: &[&str] = &[
 
 /// `html` as a document.
 pub(crate) fn document(html: &str) -> Document {
-    let mut builder = Builder::default();
+    // Every sheet applies to the whole page, wherever in it the `<style>` is.
+    let mut sheet = Sheet::default();
+    for token in Tokens::new(html) {
+        if let Token::Style(text) = token {
+            sheet.add(text);
+        }
+    }
+    let mut builder = Builder::new(&sheet);
     for token in Tokens::new(html) {
         match token {
             Token::Start(tag) => builder.start(&tag),
             Token::End(name) => builder.end(&name),
             Token::Text(text) => builder.text(text),
+            Token::Style(_) => {}
         }
     }
     builder.finish()
@@ -139,7 +108,7 @@ enum Kind {
     Inline,
     /// Sits on lines of its own (`div`).
     Line,
-    /// Set apart from what is around it (`p`).
+    /// Set apart from what is around it (`p`, or a box with margins).
     Paragraph,
     Heading,
     Preformatted,
@@ -150,6 +119,8 @@ enum Kind {
     Row,
     Cell,
     Caption,
+    /// Lays its children out side by side.
+    Flex,
     Link,
     /// Shows nowhere, with everything inside it.
     Hidden,
@@ -159,53 +130,17 @@ enum Kind {
 struct Open {
     name: String,
     kind: Kind,
+    /// Whether it opened a box of its own around what it holds, closed after its kind.
+    frame: bool,
     /// The style of the text inside it.
     style: Style,
     keeps_whitespace: bool,
-}
-
-/// What blocks go into while an element that gathers them is open.
-#[derive(Debug)]
-enum Container {
-    /// A quote's blocks, or a caption's.
-    Blocks(Vec<Block>),
-    List {
-        kind: ListKind,
-        items: Vec<Vec<Block>>,
-    },
-    Table {
-        table: Table,
-        caption: Vec<Block>,
-        nested: bool,
-    },
-}
-
-impl Container {
-    /// Where the next block goes: the last item or cell, made when there is none yet.
-    fn blocks(&mut self) -> &mut Vec<Block> {
-        match self {
-            Self::Blocks(blocks) => blocks,
-            Self::List { items, .. } => {
-                if items.is_empty() {
-                    items.push(Vec::new());
-                }
-                let last = items.len() - 1;
-                &mut items[last]
-            }
-            Self::Table { table, .. } => {
-                if table.rows.is_empty() {
-                    table.rows.push(Vec::new());
-                }
-                let row = table.rows.len() - 1;
-                let cells = &mut table.rows[row];
-                if cells.is_empty() {
-                    cells.push(Cell { blocks: Vec::new(), header: false, span: 1 });
-                }
-                let cell = cells.len() - 1;
-                &mut cells[cell].blocks
-            }
-        }
-    }
+    /// Where content sits across it.
+    alignment: Alignment,
+    /// The room after it, once it closes.
+    after: Space,
+    /// It as selectors see it.
+    element: Element,
 }
 
 /// How the paragraph being written becomes a block.
@@ -215,18 +150,24 @@ enum TextKind {
     Preformatted,
 }
 
-#[derive(Debug, Default)]
-struct Builder {
+#[derive(Debug)]
+struct Builder<'s> {
+    /// The page's sheets, until matching them has spent its budget; `None` too when it has none.
+    sheet: Option<&'s Sheet>,
+    budget: css::Budget,
     flow: Flow,
     open: Vec<Open>,
     /// How many elements of each name are open, so an end tag with nothing to close costs nothing.
     open_names: HashMap<String, usize>,
     root: Vec<Block>,
-    containers: Vec<Container>,
+    /// The room waiting to go before the next block at the top of the page.
+    root_space: Space,
+    containers: Vec<Entry>,
     text_kinds: Vec<TextKind>,
     /// How many open elements hide what is in them.
     hidden: usize,
-    /// The last block is a row of pictures with nothing written after it: the next picture joins it.
+    /// The last block is a row of pictures and boxes with nothing written after it: the next joins
+    /// it.
     image_row: bool,
     /// Just after `<pre>`, whose first line break is not part of its text.
     pre_started: bool,
@@ -235,53 +176,172 @@ struct Builder {
     source_ids: HashMap<ImageSource, SourceId>,
 }
 
-impl Builder {
+impl<'s> Builder<'s> {
+    fn new(sheet: &'s Sheet) -> Self {
+        Self {
+            sheet: (!sheet.is_empty()).then_some(sheet),
+            budget: css::Budget::default(),
+            flow: Flow::default(),
+            open: Vec::new(),
+            open_names: HashMap::new(),
+            root: Vec::new(),
+            root_space: Space::default(),
+            containers: Vec::new(),
+            text_kinds: Vec::new(),
+            hidden: 0,
+            image_row: false,
+            pre_started: false,
+            sources: Vec::new(),
+            source_ids: HashMap::new(),
+        }
+    }
+
+    /// The declarations of the rules in the page's sheets that `element` matches, inside the
+    /// elements open; none once matching has spent its budget, from when on the sheets don't apply.
+    fn matching(&mut self, element: &Element) -> Vec<&'s [css::Declaration]> {
+        let Some(sheet) = self.sheet else { return Vec::new() };
+        let nearest = self.open.len().saturating_sub(css::MAX_ANCESTORS);
+        let ancestors: Vec<&Element> = self.open[nearest..].iter().map(|open| &open.element).collect();
+        let matched = sheet.matching(element, &ancestors, &mut self.budget);
+        drop(ancestors);
+        matched.unwrap_or_else(|| {
+            self.sheet = None;
+            Vec::new()
+        })
+    }
+
     fn start(&mut self, tag: &Tag) {
         let name = tag.name.as_ref();
         self.pre_started = false;
         self.end_implied_by(name);
         let void = VOID.contains(&name);
+        let element = element_of(tag);
         if self.hidden > 0 {
             if !void {
-                self.push(name, Kind::Inline);
+                self.push_inert(name, Kind::Inline, element);
             }
             return;
         }
-        let declared = tag.attribute("style").map(Declared::read).unwrap_or_default();
-        if declared.hidden || tag.attribute("hidden").is_some() || INERT.contains(&name) {
+        let styled = style::styled(tag, &self.matching(&element));
+        if styled.declared.hidden() || tag.attribute("hidden").is_some() || INERT.contains(&name) {
             if !void {
                 self.hidden += 1;
-                self.push(name, Kind::Hidden);
+                self.push_inert(name, Kind::Hidden, element);
             }
             return;
         }
+        let parent = self.open.last();
+        let inherited = parent.map_or_else(Style::default, |open| open.style);
+        let text = style::text_style(name, styled.display, &styled.declared, inherited);
+        let alignment = style::alignment(&styled, parent.map_or_else(Alignment::default, |open| open.alignment));
         match name {
             "br" => return self.line_break(),
-            "hr" => {
-                self.flush();
-                return self.target().push(Block::Rule);
-            }
-            "img" | "image" => return self.image(tag, &declared),
+            "hr" => return self.rule(&styled, text),
+            "img" | "image" => return self.image(tag, &styled, text),
             _ if void => return,
             _ => {}
         }
 
-        let kind = self.open_structure(name, tag, &declared);
-        let style = self.style_inside(name, &declared);
-        let keeps_whitespace = declared.keeps_whitespace.unwrap_or_else(|| {
+        let font = style::font_px(text);
+        let (before, after) = style::spaces(name, &styled.declared, font, self.within_list());
+        let mut look = style::look(&styled.declared, font, text.color);
+        look.backdrop = self.backdrop(&styled.declared);
+        let link = (name == "a").then(|| tag.attribute("href").and_then(Href::parse)).flatten();
+        let room = self.containers.len() < super::MAX_NESTING;
+        let opens_item = room && self.in_flex_row();
+        let mut frame = false;
+        let mut after = after;
+
+        let in_table = self.in_table();
+        let kind = if opens_item {
+            // Every child of a flexible row is one of its boxes, whatever it is inside.
+            self.open_frame(look, alignment, FrameRole::Item, link.clone());
+            frame = true;
+            after = Space::default();
+            if styled.display == Display::Flex {
+                self.open_row(Look::default(), alignment, &styled.declared, font);
+                Kind::Flex
+            } else {
+                self.inner_kind(name, tag, &styled, link, room)
+            }
+        } else {
+            match (name, styled.display) {
+                ("tr", _) if in_table => {
+                    self.open_table_row(&styled);
+                    Kind::Row
+                }
+                ("td" | "th", _) if in_table => {
+                    self.open_cell(name, tag, look, alignment, &styled);
+                    Kind::Cell
+                }
+                ("table", _) if room => {
+                    self.add_space(before);
+                    self.open_table(tag, look, alignment, &styled.declared, font);
+                    Kind::Table
+                }
+                (_, Display::Inline) => self.inline_kind(name, link),
+                (_, Display::InlineBlock) if room => {
+                    self.open_frame(look, alignment, FrameRole::Atom, link.clone());
+                    frame = true;
+                    after = Space::default();
+                    self.inner_kind(name, tag, &styled, link, room)
+                }
+                (_, Display::Flex) if room => {
+                    self.add_space(before);
+                    self.open_row(look, alignment, &styled.declared, font);
+                    Kind::Flex
+                }
+                _ => {
+                    let boxed = room && (look.shows() || alignment != self.alignment());
+                    if boxed {
+                        self.add_space(before);
+                        self.open_frame(look, alignment, FrameRole::Block, link.clone());
+                        frame = true;
+                    } else if !before.is_none() || !after.is_none() {
+                        self.flush();
+                        self.add_space(before);
+                    }
+                    let kind = self.inner_kind(name, tag, &styled, link, room);
+                    if !frame && kind == Kind::Line && !(before.is_none() && after.is_none()) {
+                        Kind::Paragraph
+                    } else {
+                        kind
+                    }
+                }
+            }
+        };
+        let keeps_whitespace = styled.declared.keeps_whitespace.unwrap_or_else(|| {
             name == "pre" || name == "listing" || self.open.last().is_some_and(|o| o.keeps_whitespace)
         });
-        self.open.push(Open { name: name.to_owned(), kind, style, keeps_whitespace });
+        self.open.push(Open {
+            name: name.to_owned(),
+            kind,
+            frame,
+            style: text,
+            keeps_whitespace,
+            alignment,
+            after,
+            element,
+        });
         self.count_open(name);
         self.pre_started = kind == Kind::Preformatted;
     }
 
-    /// Starts what `name` opens in the document, and says what closing it will undo.
-    fn open_structure(&mut self, name: &str, tag: &Tag, declared: &Declared) -> Kind {
-        let room = self.containers.len() < MAX_NESTING;
-        let in_table = matches!(self.containers.last(), Some(Container::Table { .. }));
+    /// What an element shown inline does: a link opens one; anything else styles its text.
+    fn inline_kind(&mut self, name: &str, link: Option<Href>) -> Kind {
+        match (name, link) {
+            ("a", Some(href)) => {
+                self.flow.open_link(href);
+                Kind::Link
+            }
+            _ => Kind::Inline,
+        }
+    }
+
+    /// What a block-level element does inside its own box (or none): what it is in the
+    /// document's structure.
+    fn inner_kind(&mut self, name: &str, tag: &Tag, styled: &style::Styled, link: Option<Href>, room: bool) -> Kind {
         match name {
-            "p" if declared.no_vertical_margin || is_outlook_paragraph(tag) => self.open_line(),
             "p" => {
                 self.flush();
                 Kind::Paragraph
@@ -298,93 +358,40 @@ impl Builder {
             }
             "blockquote" if room => {
                 self.flush();
-                self.containers.push(Container::Blocks(Vec::new()));
+                self.push_container(Container::Blocks(Vec::new()), self.alignment());
                 Kind::Quote
             }
             "ul" | "ol" | "menu" | "dir" if room => {
                 self.flush();
-                let kind = match name {
-                    "ol" => ListKind::Numbers { start: number(tag.attribute("start")).unwrap_or(1) },
-                    _ => ListKind::Bullets,
-                };
-                self.containers.push(Container::List { kind, items: Vec::new() });
+                self.open_list(name, tag);
                 Kind::List
             }
-            "li" if matches!(self.containers.last(), Some(Container::List { .. })) => {
+            "li" if self.in_list() => {
                 self.flush();
-                if let Some(Container::List { items, .. }) = self.containers.last_mut() {
-                    items.push(Vec::new());
-                }
+                self.open_item();
                 Kind::Item
             }
-            "table" if room => {
+            "caption" if self.in_table() => {
                 self.flush();
-                if let Some(Container::Table { nested, .. }) =
-                    self.containers.iter_mut().rev().find(|c| matches!(c, Container::Table { .. }))
-                {
-                    *nested = true;
-                }
-                self.containers.push(Container::Table { table: Table::default(), caption: Vec::new(), nested: false });
-                Kind::Table
-            }
-            "tr" if in_table => {
-                self.flush();
-                if let Some(Container::Table { table, .. }) = self.containers.last_mut() {
-                    table.rows.push(Vec::new());
-                }
-                Kind::Row
-            }
-            "td" | "th" if in_table => {
-                self.flush();
-                let span = number(tag.attribute("colspan")).filter(|&n| n >= 1).unwrap_or(1).min(MAX_COLUMNS as u32);
-                if let Some(Container::Table { table, .. }) = self.containers.last_mut() {
-                    if table.rows.is_empty() {
-                        table.rows.push(Vec::new());
-                    }
-                    let row = table.rows.len() - 1;
-                    table.rows[row].push(Cell { blocks: Vec::new(), header: name == "th", span: span as u16 });
-                }
-                Kind::Cell
-            }
-            "caption" if in_table => {
-                self.flush();
-                self.containers.push(Container::Blocks(Vec::new()));
+                self.push_container(Container::Blocks(Vec::new()), self.alignment());
                 Kind::Caption
             }
-            "a" => match tag.attribute("href").and_then(Href::parse) {
+            "a" => match link {
                 Some(href) => {
+                    self.end_line();
                     self.flow.open_link(href);
                     Kind::Link
                 }
-                None => Kind::Inline,
+                None => self.open_line(),
             },
-            _ if LINES.contains(&name) => self.open_line(),
-            _ => Kind::Inline,
+            _ if styled.display == Display::Inline => Kind::Inline,
+            _ => self.open_line(),
         }
     }
 
     fn open_line(&mut self) -> Kind {
         self.end_line();
         Kind::Line
-    }
-
-    /// The style of the text inside an element: its parent's, changed by what it is and what its
-    /// `style` attribute says.
-    fn style_inside(&self, name: &str, declared: &Declared) -> Style {
-        let mut style = self.open.last().map_or_else(Style::default, |open| open.style);
-        match name {
-            "b" | "strong" => style.bold = true,
-            "i" | "em" | "cite" | "var" | "dfn" => style.italic = true,
-            "u" | "ins" => style.underline = true,
-            "s" | "strike" | "del" => style.strike = true,
-            "code" | "kbd" | "samp" | "tt" => style.code = true,
-            _ => {}
-        }
-        style.bold = declared.bold.unwrap_or(style.bold);
-        style.italic = declared.italic.unwrap_or(style.italic);
-        style.underline = declared.underline.unwrap_or(style.underline);
-        style.strike = declared.strike.unwrap_or(style.strike);
-        style
     }
 
     fn end(&mut self, name: &str) {
@@ -404,64 +411,24 @@ impl Builder {
         if self.hidden > 0 {
             return;
         }
-        let decoded = entities::decode(raw);
+        let decoded = super::super::entities::decode(raw);
         let mut text = decoded.as_ref();
         if std::mem::take(&mut self.pre_started) {
             text = text.strip_prefix("\r\n").or_else(|| text.strip_prefix(['\n', '\r'])).unwrap_or(text);
         }
         let (style, keeps_whitespace) =
             self.open.last().map_or((Style::default(), false), |o| (o.style, o.keeps_whitespace));
+        // Text set at no size takes no room: whitespace between boxes a page lays side by side.
+        if style.size.is_some_and(TextSize::is_zero) {
+            return;
+        }
+        if self.flow.changes_metrics(text, style) {
+            self.add_paragraph(Flow::take_before_line);
+        }
         self.flow.push(text, style, keeps_whitespace);
         if self.flow.has_text() {
             self.image_row = false;
         }
-    }
-
-    /// A picture, unless it is a tracking pixel or spacer, or shows nothing this reader can load.
-    fn image(&mut self, tag: &Tag, declared: &Declared) {
-        let size = |declared: Option<f32>, attribute: &str| {
-            declared.or_else(|| tag.attribute(attribute).and_then(css::length))
-        };
-        let (width, height) = (size(declared.width, "width"), size(declared.height, "height"));
-        if width.is_some_and(|w| w <= 2.0) || height.is_some_and(|h| h <= 2.0) {
-            return;
-        }
-        let Some(source) = tag.attribute("src").and_then(image_source).and_then(|source| self.source_id(source)) else {
-            return;
-        };
-        let alt = tag.attribute("alt").map(|alt| single_line(alt).split_whitespace().collect::<Vec<_>>().join(" "));
-        let image = Image {
-            source,
-            alt: alt.unwrap_or_default(),
-            width: width.map(|w| w.round() as u32),
-            height: height.map(|h| h.round() as u32),
-            link: self.flow.link().cloned(),
-        };
-        if self.flow.has_text() {
-            self.flush();
-        }
-        let joins_row = self.image_row;
-        let target = self.target();
-        match target.last_mut() {
-            Some(Block::Images(row)) if joins_row => row.push(image),
-            _ => target.push(Block::Images(vec![image])),
-        }
-        self.image_row = true;
-    }
-
-    /// The place of `source` among the document's sources, added there the first time it shows;
-    /// `None` once [`MAX_IMAGES`] others have.
-    fn source_id(&mut self, source: ImageSource) -> Option<SourceId> {
-        if let Some(&id) = self.source_ids.get(&source) {
-            return Some(id);
-        }
-        if self.sources.len() >= MAX_IMAGES {
-            return None;
-        }
-        let id = SourceId(self.sources.len() as u32);
-        self.sources.push(source.clone());
-        self.source_ids.insert(source, id);
-        Some(id)
     }
 
     /// Ends what the start tag `name` can't sit inside: an open paragraph, list item, cell or row,
@@ -470,7 +437,7 @@ impl Builder {
         let implied = match name {
             "a" if self.open_names.get("a").copied().unwrap_or(0) > 0 => return self.close_through("a"),
             "li" => self.implied(&["li"], |kind| {
-                !matches!(kind, Kind::List | Kind::Table | Kind::Row | Kind::Cell | Kind::Quote)
+                !matches!(kind, Kind::List | Kind::Table | Kind::Row | Kind::Cell | Kind::Quote | Kind::Flex)
             }),
             "dd" | "dt" => self.implied(&["dd", "dt"], |kind| {
                 matches!(kind, Kind::Inline | Kind::Link | Kind::Hidden | Kind::Paragraph)
@@ -525,63 +492,41 @@ impl Builder {
             Kind::Inline => {}
             Kind::Hidden => self.hidden -= 1,
             Kind::Line => self.end_line(),
-            Kind::Paragraph | Kind::Item | Kind::Row | Kind::Cell => self.flush(),
+            Kind::Paragraph | Kind::Row => self.flush(),
             Kind::Heading | Kind::Preformatted => {
                 self.flush();
                 self.text_kinds.pop();
             }
             Kind::Link => self.flow.close_link(),
-            Kind::Quote => {
-                self.flush();
-                if let Some(Container::Blocks(blocks)) = self.containers.pop()
-                    && !blocks.is_empty()
-                {
-                    self.target().push(Block::Quote(blocks));
-                }
-            }
-            Kind::Caption => {
-                self.flush();
-                if let Some(Container::Blocks(blocks)) = self.containers.pop() {
-                    match self.containers.last_mut() {
-                        Some(Container::Table { caption, .. }) => caption.extend(blocks),
-                        _ => self.target().extend(blocks),
-                    }
-                }
-            }
-            Kind::List => {
-                self.flush();
-                if let Some(Container::List { kind, mut items }) = self.containers.pop() {
-                    items.retain(|item| !item.is_empty());
-                    if !items.is_empty() {
-                        self.target().push(Block::List(List { kind, items }));
-                    }
-                }
-            }
-            Kind::Table => {
-                self.flush();
-                if let Some(Container::Table { table, caption, nested }) = self.containers.pop() {
-                    self.place_table(table, caption, nested);
-                }
-            }
+            Kind::Item => self.close_item(),
+            Kind::Cell => self.close_cell(),
+            Kind::Quote => self.close_quote(),
+            Kind::Caption => self.close_caption(),
+            Kind::List => self.close_list(),
+            Kind::Table => self.close_table(),
+            Kind::Flex => self.close_row(),
         }
+        if open.frame {
+            self.close_frame();
+        }
+        self.add_space(open.after);
     }
 
-    /// A table of data stays a table; one that lays the page out gives up its cells' blocks in
-    /// reading order. A caption shows above it either way.
-    fn place_table(&mut self, mut table: Table, caption: Vec<Block>, nested: bool) {
-        table.rows.retain(|row| !row.is_empty());
-        let target = self.target();
-        target.extend(caption);
-        if holds_data(&table, nested) {
-            target.push(Block::Table(table));
-        } else {
-            target.extend(table.rows.into_iter().flatten().flat_map(|cell| cell.blocks));
-        }
-    }
-
-    fn push(&mut self, name: &str, kind: Kind) {
-        let style = self.open.last().map_or_else(Style::default, |open| open.style);
-        self.open.push(Open { name: name.to_owned(), kind, style, keeps_whitespace: false });
+    /// An element pushed while what it is in doesn't show, or an element hiding what it holds.
+    fn push_inert(&mut self, name: &str, kind: Kind, element: Element) {
+        let parent = self.open.last();
+        let style = parent.map_or_else(Style::default, |open| open.style);
+        let alignment = parent.map_or_else(Alignment::default, |open| open.alignment);
+        self.open.push(Open {
+            name: name.to_owned(),
+            kind,
+            frame: false,
+            style,
+            keeps_whitespace: false,
+            alignment,
+            after: Space::default(),
+            element,
+        });
         self.count_open(name);
     }
 
@@ -599,28 +544,40 @@ impl Builder {
         self.image_row = false;
     }
 
+    /// Ends what is written before a picture or box that sits in a line: the paragraph, when
+    /// anything in it shows; else the spaces before it, which share its line.
+    fn before_atom(&mut self) {
+        if self.flow.has_text() {
+            self.flush();
+        } else {
+            self.flow.take();
+        }
+    }
+
     fn end_line(&mut self) {
         self.flow.end_line();
         self.image_row = false;
     }
 
-    /// Ends the paragraph being written, adding it as the block the open elements make it.
+    /// Ends the paragraph being written, adding it as the block the open elements make it. What
+    /// follows a row of pictures and boxes on its line without showing is part of that line.
     fn flush(&mut self) {
-        self.image_row = false;
-        let Some(text) = self.flow.take() else { return };
+        self.add_paragraph(Flow::take);
+    }
+
+    /// Adds the paragraph `take` ends the flow with: see [`Builder::flush`].
+    fn add_paragraph(&mut self, take: fn(&mut Flow) -> Option<Text>) {
+        let beside_atoms = std::mem::take(&mut self.image_row) && !self.flow.has_text();
+        let Some(text) = take(&mut self.flow) else { return };
+        if beside_atoms {
+            return;
+        }
         let block = match self.text_kinds.last() {
-            Some(TextKind::Heading(level)) => Block::Heading(Heading { level: *level, text }),
+            Some(TextKind::Heading(level)) => Block::Heading(ore_core::document::Heading { level: *level, text }),
             Some(TextKind::Preformatted) => Block::Preformatted(text),
             None => Block::Paragraph(text),
         };
-        self.target().push(block);
-    }
-
-    fn target(&mut self) -> &mut Vec<Block> {
-        match self.containers.last_mut() {
-            Some(container) => container.blocks(),
-            None => &mut self.root,
-        }
+        self.push_block(block);
     }
 
     fn finish(mut self) -> Document {
@@ -628,62 +585,20 @@ impl Builder {
             self.close_last();
         }
         self.flush();
+        while !self.containers.is_empty() {
+            self.close_container();
+        }
+        containers::trim(&mut self.root);
         Document::new(self.root, self.sources)
     }
 }
 
-/// Outlook writes each line as a `p` of its own class, with no margins in its style sheet.
-fn is_outlook_paragraph(tag: &Tag) -> bool {
-    tag.attribute("class")
-        .is_some_and(|class| class.split_whitespace().any(|c| c.len() >= 3 && c[..3].eq_ignore_ascii_case("mso")))
-}
-
-/// Whether a table holds data rather than laying out the page: two to [`MAX_COLUMNS`] columns, no
-/// table or picture inside it, and either header cells or a cell or two of text in every place.
-fn holds_data(table: &Table, nested: bool) -> bool {
-    let cells = || table.rows.iter().flatten();
-    if nested || !(2..=MAX_COLUMNS).contains(&table.columns()) || cells().all(|cell| cell.blocks.is_empty()) {
-        return false;
+/// `tag` as selectors see it.
+fn element_of(tag: &Tag) -> Element {
+    Element {
+        name: tag.name.as_ref().to_owned(),
+        id: tag.attribute("id").map(str::to_owned),
+        classes: tag.attribute("class").map(|c| c.split_whitespace().map(str::to_owned).collect()).unwrap_or_default(),
+        link: tag.name == "a" && tag.attribute("href").is_some(),
     }
-    if cells().any(|cell| cell.blocks.iter().any(|block| matches!(block, Block::Images(_) | Block::Table(_)))) {
-        return false;
-    }
-    cells().any(|cell| cell.header) || cells().all(|cell| matches!(cell.blocks.as_slice(), [] | [Block::Paragraph(_)]))
-}
-
-/// A whole number written in an attribute.
-fn number(value: Option<&str>) -> Option<u32> {
-    value?.trim().parse().ok()
-}
-
-/// Where a picture's bytes are: a part of the message (`cid:`), the page itself (`data:`) or the
-/// web. Any other source, a relative one included, shows nothing.
-fn image_source(src: &str) -> Option<ImageSource> {
-    let src = src.trim();
-    let (scheme, rest) = src.split_once(':')?;
-    match scheme.to_ascii_lowercase().as_str() {
-        "cid" => {
-            let id = content_id::normalized(&String::from_utf8_lossy(&percent_decoded(rest)));
-            (!id.is_empty()).then_some(ImageSource::Attached(id))
-        }
-        "data" => embedded(rest),
-        "http" | "https" => Href::image(src).map(ImageSource::Remote),
-        _ => None,
-    }
-}
-
-/// The picture in a `data:` URL: `image/png;base64,iVBOR…`, or escaped bytes without `base64`.
-fn embedded(url: &str) -> Option<ImageSource> {
-    let (meta, payload) = url.split_once(',')?;
-    let mut parameters = meta.split(';');
-    let mime_type = parameters.next()?.trim().to_ascii_lowercase();
-    if !mime_type.starts_with("image/") {
-        return None;
-    }
-    let data = if parameters.any(|p| p.trim().eq_ignore_ascii_case("base64")) {
-        transfer::decode_base64(payload.as_bytes())
-    } else {
-        percent_decoded(payload)
-    };
-    (!data.is_empty()).then(|| ImageSource::Embedded { mime_type, data: data.into() })
 }

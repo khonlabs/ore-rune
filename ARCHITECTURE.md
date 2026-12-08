@@ -270,8 +270,18 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
 
 HTML ในเมลมาจากใครก็ได้ จึง **อ่าน ไม่ run**: `Document` บอกได้แค่สิ่งที่แสดงได้อย่างปลอดภัย
 
-- **`ore_core::Document`** — block (ย่อหน้า, หัวข้อ, pre, quote, list, ตารางข้อมูล, แถวรูป, เส้นคั่น) ของ `Text`
-  ที่มี style (หนา, เอียง, ขีดเส้นใต้, ขีดฆ่า, code) และลิงก์; ไม่มีสี ฟอนต์ script หรือขนาดใด ๆ นอกจากขนาดรูป
+- **`ore_core::Document`** — block ของ `Text` ที่มี style และลิงก์: ย่อหน้า, หัวข้อ, pre, quote, list, เส้นคั่น, รูป และสิ่งที่
+  หน้าเมลจัดไว้ (เมลจาก service ส่วนใหญ่ออกแบบเป็นหน้า: การ์ดกลางจอ, ตัวเลขเรียงข้างกัน, ตาราง — อ่านเป็นคอลัมน์ข้อความเดียว
+  จึงผิดรูป):
+  - `Frame` — กล่องที่มี `Look` (`document/look.rs`): พื้น, เส้นขอบ, มุมโค้ง, padding, margin (`Margin::Auto` จัดกลาง), กว้าง/
+    max-width (`Length`: px หรือ %), จัดข้อความ, grow; กล่องที่ไม่กำหนดกว้างเต็ม column ของมันจนถึง max-width
+  - `Row` — กล่องเรียงข้างกันแบบ flex (grow, justify, cross); `Table` (`document/table.rs`) — grid: span, ความกว้าง column,
+    padding/spacing ของ cell, แถวที่ตารางจัดหน้าใช้ก็เป็น grid เดียวกัน; `Inline` — รูปและกล่อง inline-block ในบรรทัดเดียว
+  - `Space` — ระยะที่หน้ากำหนดระหว่าง block: block ติดกันเว้นแต่มี `Space` คั่น (`Space::PARAGRAPH` = ระยะย่อหน้าของ Ore)
+  - `Style` ของข้อความ: หนา, เอียง, ขีดเส้นใต้, ขีดฆ่า, code, สี, พื้น, ขนาด (`TextSize`), line height (`LineHeight`), ลิงก์ที่ไม่
+    ขีดเส้น (`unlined`); ไม่มีฟอนต์ script หรือตำแหน่งอิสระ (position, float) — ทุกอย่างไหลจากบนลงล่างแบบที่ client เมลทำ
+  - ย่อหน้าหนึ่งมีบรรทัดขนาดเดียว (ขนาด + line height): Rune ให้ทุกบรรทัดของ text หนึ่งสูงเท่าบรรทัดสูงสุด บรรทัดที่ขนาดต่างจึง
+    เป็นย่อหน้าของมันเองที่ติดกัน (ไม่มี `Space`) และ copy ห่างหนึ่งบรรทัด
   - ลิงก์เป็น `Href` (web, mail หรือ phone เท่านั้น — กฎเดียวของสิ่งที่ Ore เปิดได้ ทั้งในเมลและใน event: ที่อยู่ของ video call ก็คือ
     `Conference::video_link` → `Href` ที่เป็น web); `Href::risks` บอกว่าลิงก์หลอกตาไหม (user name หน้า host, IDN,
     IP ตรง ๆ, ข้อความลิงก์เป็น address อื่น) โดยเทียบกับ `Document::link_texts`; `LinkCheck::of(href, shown)` คือลิงก์ที่กดแล้ว
@@ -294,11 +304,24 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
     "Couldn’t call … : no app on this computer makes calls."; web ไปทาง Rune (`open_url_then`) เหมือนเดิม
   - รูปอ้าง `SourceId` ในตาราง `sources` ของ document (source เดียวโหลดครั้งเดียวแม้แสดงหลายที่):
     `Attached` (cid: ของเมลเอง), `Embedded` (data:), `Remote` (https: เสมอ — http ถูกเปลี่ยนเป็น https)
-- **`ore_mime::document`** — tokenizer + CSS เท่าที่จำเป็น (ซ่อน, pre, หนา/เอียง) + flow → `Document`;
-  linear ในขนาด input, nest ไม่เกิน `MAX_NESTING` 16, ตารางไม่เกิน `MAX_COLUMNS` 12 (กว้างกว่านั้นถือเป็นตารางจัดหน้า),
-  รูปไม่เกิน `MAX_IMAGES` 256 source; web address ที่เขียนเป็นข้อความกลายเป็นลิงก์
+- **`ore_mime::document`** — tokenizer + CSS cascade + flow → `Document`:
+  - CSS (`css.rs`, `css/values.rs`): `style` attribute, sheet ใน `<style>` (`css/sheet.rs`) และ presentational attribute (`bgcolor`,
+    `align`, `width`, `cellpadding` …) เรียงตามที่ browser ใช้ (specificity, `!important`); ค่าที่สืบทอด (สี, ขนาด, line height,
+    จัดข้อความ) ไหลลงลูก; ค่า default ของ browser สำหรับ `th`, `small`, `big`, heading, list และตาราง (`html/style.rs`)
+  - sheet อ่าน selector แบบ type, class, id, `*` ต่อด้วย descendant/child; selector อื่น (sibling, attribute, pseudo-class นอกจาก
+    `:link`) ไม่ match อะไร และ at-rule ข้ามทั้งก้อน (media query คือ layout ของมือถือหรือ dark theme ที่หน้าวาดเอง). matching มี
+    ขอบเขต: rule ถูกจัดตามสิ่งที่ element ต้องเป็น, ไล่ ancestor ไม่เกิน `MAX_ANCESTORS` 128, ทั้งหน้าไม่เกิน `MATCHING_BUDGET`
+    4,000,000 การทดสอบ (เกินแล้ว sheet หยุดใช้ — หน้ายังอ่านได้ด้วย inline style)
+  - กล่อง (`html/containers.rs`): element ที่เป็นกล่อง, flex หรือตาราง เป็น `Frame`/`Row`/`Table`; margin ยุบผ่านกล่องที่ไม่มี
+    padding หรือขอบด้านนั้นแบบ CSS, กล่องว่างที่ไม่วาดอะไรไม่เกิดเป็น block; รูปใน `html/pictures.rs`; `flow.rs` ต่อข้อความเป็นย่อหน้า: ย่อหน้าที่มีแต่ nbsp หรือ zero-width (ที่ Outlook ใช้เว้นบรรทัด)
+    เป็นบรรทัดว่างสูงเท่าข้อความของมัน, whitespace ล้วนไม่เป็นอะไร, ข้อความขนาด 0 ไม่กินที่
+  - linear ในขนาด input, nest ไม่เกิน `MAX_NESTING` 32, รูปไม่เกิน `MAX_IMAGES` 256 source; web address ที่เขียนเป็นข้อความ
+    กลายเป็นลิงก์
 - **reader (`features/reader`)** — `body.rs` วาด `Document` เป็น selection เดียวทั้งหน้า (copy เป็น plain text
-  ย่อหน้าห่างกัน, list copy พร้อม marker); ระยะและตัวอักษรจาก `ore_ui::prose` ที่ขนาดซึ่งผู้ใช้อ่าน
+  ย่อหน้าห่างกัน, list copy พร้อม marker): `body/boxes.rs` (กล่องและแถว), `body/tables.rs` (grid; `shares` แบ่งความกว้าง
+  column), `body/text.rs`, `body/lists.rs`, `body/pictures.rs`. สิ่งที่หน้ากำหนดวาดตามนั้น (สี ขนาดตัวอักษร ระยะ ความกว้าง)
+  — ขนาดตัวอักษรของหน้าโตตาม `TextScale` ด้วย; สิ่งที่หน้าไม่กำหนดเป็นรูปของ Ore. หน้าที่กำหนดสีเองออกแบบมาบนพื้นขาว จึงวาดบน
+  `Scheme::paper` (Kit สว่าง) ทั้งสองโหมด; หน้าที่ไม่มีสีใช้ Kit ของ theme. ระยะและตัวอักษรจาก `ore_ui::prose` ที่ขนาดซึ่งผู้ใช้อ่าน
   (`ReaderHost::text_scale` — preview ที่แสดงแทน body ก็ใหญ่ตาม, ความกว้างของ marker โตตามตัวอักษร); ลิงก์สี ink ขีดเส้นใต้จาง ๆ
   (ไม่ใช้ signal); ลิงก์ที่เสี่ยงขึ้น dialog บอกเหตุผล และแสดง address โดยเน้น host แบบ address bar ก่อนเปิด
   (`links.rs`; Cancel เป็นปุ่ม default ที่ Return/Space/Escape ไปถึง, เปิดลิงก์ได้ต้องกด Open Link เท่านั้น); รูปจากเว็บซ่อนไว้จนผู้ใช้กด
