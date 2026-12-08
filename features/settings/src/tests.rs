@@ -290,8 +290,7 @@ fn the_unread_count_on_the_icon_is_offered_where_the_platform_shows_one() {
     let mut rt = opened();
     match AppIcon::on(Platform::current()) {
         Some(_) => {
-            rt.click("settings-unread-badge");
-            settle(&mut rt);
+            press(&mut rt, "settings-unread-badge");
             assert_eq!(rt.state.made, [Choice::UnreadBadge(false)]);
             assert!(!rt.state.choices.unread_badge);
         }
