@@ -382,6 +382,12 @@ fn events_of_a_calendar_the_person_only_reads_arent_changed() {
     assert_eq!(apply(&mut store, intent), Err(IntentError::ReadOnly));
     let create = CalendarIntent::Create { event: Box::new(meeting(HOLIDAYS, "mine")), notify: false };
     assert_eq!(apply(&mut store, create), Err(IntentError::ReadOnly));
+    let invited = Event { calendar: HOLIDAYS, ..invitation() };
+    store.apply_events(EventPage { calendar: HOLIDAYS, events: vec![invited], removed: Vec::new(), listing: None });
+    let respond =
+        CalendarIntent::Respond { target: id(HOLIDAYS, "offsite"), response: Response::Accepted, comment: None };
+    assert_eq!(apply(&mut store, respond), Err(IntentError::ReadOnly), "answered on a calendar of its own");
+    assert!(waiting(&store).is_empty());
 }
 
 #[test]

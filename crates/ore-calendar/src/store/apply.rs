@@ -208,13 +208,15 @@ impl CalendarStore {
         Ok((Some(Notice::MovedTo(to)), planned))
     }
 
-    /// Checks there is an invitation under `target` to answer so.
+    /// Checks there is an invitation under `target` to answer so, on a calendar the person may
+    /// change: an answer goes through a calendar of their own, as its service takes no other.
     fn invitation(&self, target: &EventId, response: Response, comment: Option<&str>) -> Result<(), IntentError> {
         let row = match target.instance {
             None => self.event(target).map(|row| (**row).clone()),
             Some(_) => self.occurrence(target).map(|shown| self.as_row(&shown)),
         };
         let row = row.ok_or(IntentError::NotFound)?;
+        self.writable(row.calendar)?;
         let me = row.self_attendee().filter(|_| !row.is_organizer()).ok_or(IntentError::NotInvited)?;
         if me.response == response && me.comment.as_deref() == comment {
             return Err(IntentError::Unchanged);
