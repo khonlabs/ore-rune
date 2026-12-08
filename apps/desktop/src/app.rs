@@ -541,12 +541,14 @@ impl App {
     }
 
     /// Whether everything the window asked for has come, for a snapshot to wait on: the mail,
-    /// the bodies it shows, a search's results, files opening and saving, what composers start
-    /// from and the files they attach, the messages on their way, each account's server, the
-    /// sign-ins under way, and what the system's notifications let Ore do.
+    /// the bodies it shows, which of the messages beside the one open to download ahead, a
+    /// search's results, files opening and saving, what composers start from and the files they
+    /// attach, the messages on their way, each account's server, the sign-ins under way, and what
+    /// the system's notifications let Ore do.
     pub(crate) fn is_settled(&self) -> bool {
         !matches!(self.mail, Mail::Opening(_))
             && self.bodies.is_settled()
+            && self.nearby.is_settled()
             && self.invitations.is_settled()
             && self.avatars.is_settled()
             && message_list::is_settled(self)
@@ -602,12 +604,10 @@ impl App {
                     self.bodies.arrived(message, None);
                     true
                 }
-                Done::WithoutBodies(Ok(messages)) => {
-                    self.fetch_nearby(messages);
+                Done::WithoutBodies(without) => {
+                    self.fetch_nearby(without);
                     false
                 }
-                // Fetching ahead only spares a wait: the reader still downloads what it shows.
-                Done::WithoutBodies(Err(_)) => false,
                 Done::Invitation(message, Ok(bytes)) => self.invitations.arrived(message, bytes, &self.calendars),
                 Done::Invitation(message, Err(why)) => {
                     self.tell(format!("Couldn’t read the invitation the message carries: {why}."));

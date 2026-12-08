@@ -26,7 +26,8 @@ impl LaunchServices {
 
 impl EmailLinks for LaunchServices {
     fn opened_by(&self) -> Handler {
-        let probe = NSURL::URLWithString(&NSString::from_str(PROBE)).expect("the probe is a link");
+        // The probe is always a link; were it none, no app could be said to open it.
+        let Some(probe) = NSURL::URLWithString(&NSString::from_str(PROBE)) else { return Handler::Nothing };
         let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&probe);
         // An app with no file to it is none the system could open.
         let Some(app) = app.as_deref().and_then(file) else { return Handler::Nothing };

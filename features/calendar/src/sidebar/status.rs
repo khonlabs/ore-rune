@@ -1,12 +1,13 @@
 //! What an account's address shows of where keeping its calendars in step stands.
 
+use jiff::tz::TimeZone;
 use ore_core::sync::Status;
 use ore_core::{AccountId, ServerError, Timestamp};
-use ore_ui::{format, icons};
+use ore_ui::icons;
 use rune::{El, Icon, Transition, el, icon};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
-use crate::CalendarHost;
+use crate::{CalendarHost, when};
 
 /// The mark's side, as the disclosure triangle's beside it.
 const SIDE: f32 = 12.0;
@@ -17,8 +18,9 @@ const LOADER_AFTER: f32 = 1.0;
 
 /// The mark beside `account`'s address: a loader while its calendars are read long enough to
 /// notice, and a glyph saying why when something holds them back; when that is the person signing
-/// in again, the glyph is the way to. None while they are in step.
-pub(super) fn mark<H: CalendarHost>(account: AccountId, status: &Status, k: &Kit) -> Option<El> {
+/// in again, the glyph is the way to. None while they are in step. When Ore tries again is said in
+/// `zone`, the calendar's.
+pub(super) fn mark<H: CalendarHost>(account: AccountId, status: &Status, zone: &TimeZone, k: &Kit) -> Option<El> {
     let c = &k.c;
     let key = format!("calendar-account-{}-status", account.0);
     let (glyph, ink, why): (&Icon, _, String) = match status {
@@ -29,12 +31,12 @@ pub(super) fn mark<H: CalendarHost>(account: AccountId, status: &Status, k: &Kit
             return Some(shown.transition(Transition::opacity()).enter_delay(LOADER_AFTER));
         }
         Status::Paused { why: why @ ServerError::SignInRefused(_), until } => {
-            (&icons::KEY, c.warning.icon, tried_again(why, *until))
+            (&icons::KEY, c.warning.icon, tried_again(why, *until, zone))
         }
         Status::Paused { why: why @ ServerError::Unavailable(_), until } => {
-            (&icons::OFFLINE, c.icon_faint, tried_again(why, *until))
+            (&icons::OFFLINE, c.icon_faint, tried_again(why, *until, zone))
         }
-        Status::Paused { why, until } => (&icons::CLOCK, c.icon_faint, tried_again(why, *until)),
+        Status::Paused { why, until } => (&icons::CLOCK, c.icon_faint, tried_again(why, *until, zone)),
         Status::SignedOut => (&icons::KEY, c.warning.icon, ServerError::NoCredentials.to_string()),
         Status::Failed(why) => (&icons::WARNING, c.warning.icon, why.to_string()),
     };
@@ -58,7 +60,7 @@ pub(crate) fn waits_for_sign_in(status: &Status) -> bool {
     matches!(status, Status::SignedOut | Status::Paused { why: ServerError::SignInRefused(_), .. })
 }
 
-/// Why the calendars are paused, and when Ore tries again on its own.
-fn tried_again(why: &ServerError, until: Timestamp) -> String {
-    format!("{why} Ore tries again at {}.", format::time_of_day(until))
+/// Why the calendars are paused, and when Ore tries again on its own, in `zone`.
+fn tried_again(why: &ServerError, until: Timestamp, zone: &TimeZone) -> String {
+    format!("{why} Ore tries again at {}.", when::time(until, zone))
 }
