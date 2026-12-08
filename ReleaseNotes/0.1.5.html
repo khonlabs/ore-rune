@@ -1,0 +1,15 @@
+<p>Mail goes to everyone you address, and nothing held for Undo Send is left behind when you quit.</p>
+<ul>
+  <li>Closing Ore while a message is held for Undo Send now sends it at once, instead of leaving it in the Outbox until Ore next opens. Ore waits up to ten seconds to hear that it went, so it’s in Sent when you open Ore again.</li>
+  <li>An entry in To, Cc or Bcc that names more than one address, such as two addresses with no comma between them, is no longer sent to the first one alone. Ore says which entry it can’t read and puts you in its field.</li>
+  <li>Mail to an address whose domain is written in another script, such as <code>ploy@ตัวอย่าง.ไทย</code>, now goes through on every server; some used to turn it away. A domain that can’t be a real one is named before sending, like any other address Ore can’t read.</li>
+</ul>
+<p>The composer takes what you paste, drop and attach as you meant it.</p>
+<ul>
+  <li>Lines pasted into Subject are joined with spaces, and lines pasted into To, Cc or Bcc become one recipient each, so a column of addresses copied from a spreadsheet works.</li>
+  <li>Text dragged from another app onto a field goes in where you let it go.</li>
+  <li>Files attach one at a time, so a slow one, on a network share or a cloud drive, no longer holds up the rest. A file still coming has a stop button, and Send stops waiting for it once you stop it.</li>
+  <li>A folder, or a file larger than 150 MB, isn’t attached, and Ore says which were left out and why.</li>
+  <li>With more messages open than fit the corner, the rest wait in a More menu instead of slipping out of reach.</li>
+  <li>The field you’re typing in scrolls into view, and a word longer than a line, such as a long link, wraps instead of running past the edge.</li>
+</ul>
