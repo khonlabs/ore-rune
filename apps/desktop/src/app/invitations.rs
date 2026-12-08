@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use jiff::tz::TimeZone;
 use ore_calendar::invitation::{OnCalendar, Standing};
-use ore_calendar::{CalendarStore, Invitation, Method};
+use ore_calendar::{CalendarStore, Invitation, Method, ical};
 use ore_core::{AccountId, MessageId};
 use ore_feature_reader::Invited;
 
@@ -218,15 +218,10 @@ impl Invitations {
     }
 }
 
-/// The invitation in a calendar file's `bytes`, its times without a zone read in `zone`: none
-/// when they hold none Ore can read. Calendar files are UTF-8; one that isn't is read as Latin-1,
-/// as older calendars wrote them.
+/// The invitation in a calendar file's `bytes` ([`ical::text_of`]), its times without a zone read
+/// in `zone`: none when they hold none Ore can read.
 fn read(bytes: &[u8], zone: &TimeZone) -> Option<Invitation> {
-    let text = match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_owned(),
-        Err(_) => bytes.iter().map(|&byte| char::from(byte)).collect(),
-    };
-    Invitation::read(&text, zone).ok()
+    Invitation::read(&ical::text_of(bytes), zone).ok()
 }
 
 #[cfg(test)]
