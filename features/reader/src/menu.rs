@@ -4,8 +4,12 @@
 //! chooses nothing, so the message open in the reader stays open, unread mail stays unread. On
 //! one message it starts with the ways to answer it, or to go on with it when it is a draft.
 //!
+//! A chat's bubble has the same menu for its message ([`open_on_bubble`]), and it ends with Copy:
+//! what the message says itself, as plain text.
+//!
 //! [`Selection::menu_targets`]: ore_core::Selection::menu_targets
 
+use ore_core::document::{fresh, plain};
 use ore_core::{Message, MessageId};
 use ore_ui::{Scheme, icons};
 use rune::{El, PointerPress, Tx, el};
@@ -21,6 +25,17 @@ pub(crate) struct MessagesMenu {
     at: PointerPress,
     /// Whether its Move to submenu is open.
     moving: bool,
+    /// What it was opened on.
+    on: Opened,
+}
+
+/// What a menu was opened on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opened {
+    /// Rows of the list.
+    Rows,
+    /// A chat's bubble: the menu ends with Copy.
+    Bubble,
 }
 
 impl MessagesMenu {
@@ -33,7 +48,13 @@ impl MessagesMenu {
 /// chosen message when `row` is one of them, else on `row` alone.
 pub fn open_menu<H: ReaderHost>(host: &mut H, row: MessageId, at: PointerPress) {
     let messages = host.selection().menu_targets(row);
-    host.reader_mut().asking = Some(Asking::Menu(MessagesMenu { messages, at, moving: false }));
+    host.reader_mut().asking = Some(Asking::Menu(MessagesMenu { messages, at, moving: false, on: Opened::Rows }));
+}
+
+/// Opens the context menu of `message`'s bubble in the chat, where the person pressed it, `at`.
+pub(crate) fn open_on_bubble<H: ReaderHost>(host: &mut H, message: MessageId, at: PointerPress) {
+    let menu = MessagesMenu { messages: vec![message], at, moving: false, on: Opened::Bubble };
+    host.reader_mut().asking = Some(Asking::Menu(menu));
 }
 
 /// The open menu, over the window; nothing once its messages are gone from the store.
@@ -81,7 +102,25 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
     for filing in triage::marking(messages) {
         menu = menu.item(item::<H>(filing, &ids, single_keys));
     }
+    if let (Opened::Bubble, [only]) = (open.on, ids.as_slice()) {
+        menu = menu.separator().item(copy::<H>(*only));
+    }
     menu
+}
+
+/// The item that copies what `message` says itself as plain text: without the history it quotes
+/// or its signature, its preview while its body can't be had.
+fn copy<H: ReaderHost>(message: MessageId) -> MenuItem {
+    MenuItem::new("Copy").key("reader-menu-copy").icon(&icons::DUPLICATE).on_select_tx(
+        move |host: &mut H, tx: &mut Tx| {
+            triage::dismiss(host);
+            let said = match host.reading(message).document() {
+                Some(document) => plain(fresh(document).blocks()),
+                None => host.store().message(message).map(|m| m.preview.clone()).unwrap_or_default(),
+            };
+            tx.copy(said);
+        },
+    )
 }
 
 /// The item that runs `command` on `messages`, with the key that runs it on the chosen ones.

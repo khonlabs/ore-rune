@@ -117,14 +117,14 @@ fn chevron<H: ReaderHost>(id: MessageId, fold: Fold, name: &str, k: &Kit) -> El 
 
 /// The address beside a name, in angle brackets as mail writes it; none when the name is the
 /// address, as it is for a sender who gave no name.
-fn shown_email(person: &Address) -> Option<String> {
+pub(crate) fn shown_email(person: &Address) -> Option<String> {
     (!person.is(person.display_name())).then(|| format!("<{}>", person.email))
 }
 
 /// Who `message` went to, a row each for To, Cc, Bcc (known for mail sent from here) and
 /// Reply-To where replies go elsewhere than the sender; none when it names no one, as mail sent
 /// to Bcc alone does. Every address shows: whether to reply to all turns on who they are.
-fn addresses(message: &Message, k: &Kit) -> Vec<El> {
+pub(crate) fn addresses(message: &Message, k: &Kit) -> Vec<El> {
     let replies_elsewhere = match message.reply_to.as_slice() {
         [] => false,
         [only] => !only.is(&message.from.email),
@@ -197,7 +197,7 @@ fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
 }
 
 /// The start of what `message` says, where its body can't be had, as large as the body would be.
-fn preview(message: &Message, scale: TextScale, scheme: &Scheme) -> El {
+pub(crate) fn preview(message: &Message, scale: TextScale, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     text(message.preview.clone())
         .key(format!("reader-preview-{}", message.id.0))
@@ -208,7 +208,7 @@ fn preview(message: &Message, scale: TextScale, scheme: &Scheme) -> El {
 }
 
 /// That `message`'s body is coming, once it takes long enough to notice.
-fn loading(message: MessageId, scheme: &Scheme) -> El {
+pub(crate) fn loading(message: MessageId, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let loader = Loader::new().size(space::MD).color(k.c.icon_faint).build(k);
     el().key(format!("reader-loading-{}", message.0))
@@ -218,7 +218,7 @@ fn loading(message: MessageId, scheme: &Scheme) -> El {
 }
 
 /// Why `message`'s server couldn't give its body, and the button that tries again.
-fn download_failed<H: ReaderHost>(message: MessageId, why: &str, scheme: &Scheme) -> El {
+pub(crate) fn download_failed<H: ReaderHost>(message: MessageId, why: &str, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let again = Button::new("Try Again")
         .control_size(ControlSize::Small)
@@ -233,7 +233,7 @@ fn download_failed<H: ReaderHost>(message: MessageId, why: &str, scheme: &Scheme
 }
 
 /// Why `message`'s pictures from the web don't show, and the button that loads them.
-fn remote_images_withheld<H: ReaderHost>(message: MessageId, scheme: &Scheme) -> El {
+pub(crate) fn remote_images_withheld<H: ReaderHost>(message: MessageId, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let load = Button::new("Load Images")
         .control_size(ControlSize::Small)

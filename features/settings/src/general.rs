@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use ore_core::Platform;
+use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
 use ore_ui::space;
 use rune::{El, col};
@@ -25,7 +26,12 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
         .child(section(
             k,
             "Reading",
-            vec![remote_content::<H>(choices.remote_content, k), sender_logos::<H>(choices.sender_logos, k)],
+            vec![
+                remote_content::<H>(choices.remote_content, k),
+                sender_logos::<H>(choices.sender_logos, k),
+                conversation_view::<H>(choices.conversation_view, k),
+                chat_order::<H>(choices.chat_order, k),
+            ],
         ))
         .child(section(k, "Notifications", notifications::rows(host, k)));
     if let Some(icon) = AppIcon::on(Platform::current()) {
@@ -115,6 +121,36 @@ fn sender_logos<H: SettingsHost>(on: bool, k: &Kit) -> El {
     let detail = "Mail from a company shows its logo in place of the sender’s initials. Ore asks Google for \
                   it by the company’s web address alone.";
     setting(k, "Show sender logos", detail, control)
+}
+
+fn conversation_view<H: SettingsHost>(chosen: ConversationView, k: &Kit) -> El {
+    let titles = ConversationView::ALL.map(ConversationView::title);
+    let picked = ConversationView::ALL.iter().position(|&view| view == chosen);
+    let control = SegmentedControl::new(&titles, picked)
+        .label("Default conversation view")
+        .fit()
+        .on_pick(|host: &mut H, picked, _| {
+            if let Some(&view) = ConversationView::ALL.get(picked) {
+                host.make_choice(Choice::ConversationView(view));
+            }
+        })
+        .build(k)
+        .key("settings-conversation-view");
+    let detail = "A thread shows each message in full. A chat shows what each says, without the history it \
+                  quotes, yours on the right. Switch over any conversation too.";
+    setting(k, "Default conversation view", detail, control)
+}
+
+fn chat_order<H: SettingsHost>(chosen: ChatOrder, k: &Kit) -> El {
+    let newest_first = chosen.is_newest_first();
+    let control = Switch::new(newest_first)
+        .label("Chat: newest first")
+        .hide_label()
+        .on_toggle(move |host: &mut H| host.make_choice(Choice::ChatOrder(ChatOrder::newest_first(!newest_first))))
+        .build(k)
+        .key("settings-chat-newest-first");
+    let detail = "The latest message at the top of a chat, as the message list has it. Off, at the bottom.";
+    setting(k, "Chat: newest first", detail, control)
 }
 
 fn undo_send<H: SettingsHost>(chosen: Duration, k: &Kit) -> El {

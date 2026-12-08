@@ -3,7 +3,7 @@ use rune::Runtime;
 
 use super::{NotificationAccess, purpose, system_settings, why_unavailable};
 use crate::Choice;
-use crate::tests::{Host, element, opened, settle, shown};
+use crate::tests::{Host, element, opened, press, settle, shown};
 
 /// What stands in the way, as the row under the switch says it.
 fn words(rt: &Runtime<Host>) -> Option<String> {
@@ -23,11 +23,9 @@ fn general(access: Option<NotificationAccess>) -> Runtime<Host> {
 fn new_mail_is_told_of_until_the_person_turns_it_off() {
     let mut rt = general(None);
     assert!(rt.state.choices.notify_new_mail);
-    rt.click("settings-notify-new-mail");
-    settle(&mut rt);
+    press(&mut rt, "settings-notify-new-mail");
     assert_eq!(rt.state.made, [Choice::NotifyNewMail(false)]);
-    rt.click("settings-notify-new-mail");
-    settle(&mut rt);
+    press(&mut rt, "settings-notify-new-mail");
     assert!(rt.state.choices.notify_new_mail);
 }
 
@@ -35,8 +33,7 @@ fn new_mail_is_told_of_until_the_person_turns_it_off() {
 fn events_alert_until_the_person_turns_it_off() {
     let mut rt = general(None);
     assert!(rt.state.choices.event_alerts);
-    rt.click("settings-event-alerts");
-    settle(&mut rt);
+    press(&mut rt, "settings-event-alerts");
     assert_eq!(rt.state.made, [Choice::EventAlerts(false)]);
     assert!(!rt.state.choices.event_alerts);
 }
@@ -58,8 +55,7 @@ fn notifications_the_person_turned_off_for_ore_are_turned_back_on_in_the_systems
     match system_settings(Platform::current()) {
         Some(settings) => {
             assert_eq!(words(&rt), Some(format!("Allow them in {settings} {both}.")));
-            rt.click("settings-notifications-open");
-            settle(&mut rt);
+            press(&mut rt, "settings-notifications-open");
             assert_eq!(rt.state.notification_settings, 1);
         }
         None => {
@@ -68,11 +64,9 @@ fn notifications_the_person_turned_off_for_ore_are_turned_back_on_in_the_systems
         }
     }
 
-    rt.click("settings-notify-new-mail");
-    settle(&mut rt);
+    press(&mut rt, "settings-notify-new-mail");
     assert!(words(&rt).is_some_and(|words| words.ends_with("to be alerted before events.")), "events still alert");
-    rt.click("settings-event-alerts");
-    settle(&mut rt);
+    press(&mut rt, "settings-event-alerts");
     assert_eq!(words(&rt), None, "both off in Ore, nothing stands in their way");
 }
 

@@ -9,6 +9,13 @@
 //! or a draft gone on with, by a composer the app opens for it ([`ReaderHost::compose_answer`],
 //! [`ReaderHost::edit_draft`]).
 //!
+//! The person reads a conversation as a thread, each message in full, or as a chat
+//! ([`ConversationView::Chat`]): a bubble of what each message says itself, under the day it was
+//! sent, theirs on one side and everyone else's on the other. They switch between the two over
+//! the conversation, and the choice holds for every conversation after
+//! ([`ReaderHost::choose_conversation_view`]). Either copies as a Markdown transcript
+//! ([`copy_as_markdown`]).
+//!
 //! Each message's header leads with its sender's face: the logo of the company they write from
 //! where the host has one ([`ReaderHost::logo`], for the faces shown: [`faces`]), else their
 //! initials.
@@ -28,7 +35,9 @@
 
 mod answer;
 mod body;
+mod bubble;
 mod card;
+mod chat;
 mod conversation;
 mod files;
 mod invitation;
@@ -36,6 +45,7 @@ mod links;
 mod menu;
 mod offers;
 mod several;
+mod transcript;
 mod triage;
 
 use std::cmp::Reverse;
@@ -45,6 +55,7 @@ use jiff::tz::TimeZone;
 use ore_calendar::Invitation;
 use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::Standing;
+use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
 use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
 use ore_ui::keys::{Press, ShortcutGroup};
@@ -52,14 +63,17 @@ use ore_ui::prose::TextScale;
 use ore_ui::{Scheme, motion, space, widgets};
 use rune::{Edge, El, Image, PointerPress, Tx, col, row};
 
+use chat::Chat;
 use files::{FileCheck, FileMenu};
 use menu::MessagesMenu;
+use transcript::Transcript;
 
 pub use answer::answer;
 pub use conversation::expand_all;
 pub use files::ask_before_opening;
 pub use menu::open_menu;
 pub use offers::{Act, act, offers};
+pub use transcript::{copy_as_markdown, poll as poll_transcript};
 pub use triage::{Command, ask, run};
 
 /// What the reader needs from the app that embeds it.
@@ -76,6 +90,13 @@ pub trait ReaderHost: 'static {
     fn single_keys(&self) -> bool;
     /// How large the person reads what messages say.
     fn text_scale(&self) -> TextScale;
+    /// How the person reads a conversation: as a thread, or as a chat.
+    fn conversation_view(&self) -> ConversationView;
+    /// Which end of a chat the newest message is at, as the person chose in Settings.
+    fn chat_order(&self) -> ChatOrder;
+    /// Reads every conversation as `view` from now on, the person having switched to it: the host
+    /// keeps the choice between launches.
+    fn choose_conversation_view(&mut self, view: ConversationView);
     fn apply(&mut self, intent: MailIntent, tx: &mut Tx);
     fn reader(&self) -> &Reader;
     fn reader_mut(&mut self) -> &mut Reader;
@@ -169,6 +190,11 @@ pub struct Reader {
     asking: Option<Asking>,
     /// Where the message it shows came in from.
     arrival: Arrival,
+    /// The open conversation as a chat: how far the person unfolded its bubbles, and which are
+    /// on screen.
+    chat: Chat,
+    /// Where copying the open conversation as Markdown stands.
+    transcript: Transcript,
 }
 
 /// Where a message the reader opens comes in from: the side of the one it showed before that the
@@ -272,6 +298,8 @@ impl Reader {
     pub fn open(&mut self, arrival: Arrival) {
         self.asking = None;
         self.opened.clear();
+        self.chat.leave();
+        self.transcript = Transcript::Idle;
         self.arrival = arrival;
     }
 
@@ -321,10 +349,17 @@ pub fn loads_remote_images<H: ReaderHost>(host: &H, message: MessageId) -> bool 
 }
 
 /// The messages the reader shows in full, whose bodies the app reads into documents: the open
-/// conversation's messages that are opened up, oldest first.
+/// conversation's messages that are opened up, oldest first; as a chat, the bubbles on screen and
+/// near it; the whole conversation while it is being copied as Markdown.
 pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
     let Some(open) = host.selection().open() else { return Vec::new() };
+    if host.conversation_view() == ConversationView::Chat {
+        return chat::shown(host, open);
+    }
     let store = host.store();
+    if transcript::gathering(host, open) {
+        return store.conversation(open);
+    }
     store
         .conversation(open)
         .iter()

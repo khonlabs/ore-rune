@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use ore_core::AccountId;
+use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, HourHeight, Kind, WeekStart, WorkingHours};
 use ore_feature_settings::{Appearance, Choice, Choices, UNDO_SEND_CHOICES};
@@ -30,6 +31,9 @@ const APPEARANCE: &str = "appearance";
 const LOAD_REMOTE_CONTENT: &str = "reading.load-remote-content";
 const TEXT_SCALE: &str = "reading.text-scale-percent";
 const SENDER_LOGOS: &str = "reading.sender-logos";
+/// "thread" or "chat".
+const CONVERSATION_VIEW: &str = "reading.conversation-view";
+const CHAT_NEWEST_FIRST: &str = "reading.chat-newest-first";
 const UNDO_SEND_SECONDS: &str = "sending.undo-send-seconds";
 const UNREAD_BADGE: &str = "app-icon.unread-count";
 const NOTIFY_NEW_MAIL: &str = "notifications.new-mail";
@@ -98,6 +102,8 @@ impl Kept {
         let remote_content = prefs
             .get::<bool>(LOAD_REMOTE_CONTENT)
             .map(|load| if load { RemoteContent::Load } else { RemoteContent::Ask });
+        let conversation_view = prefs.get::<String>(CONVERSATION_VIEW).and_then(|name| ConversationView::named(&name));
+        let chat_order = prefs.get::<bool>(CHAT_NEWEST_FIRST).map(ChatOrder::newest_first);
         let undo_send = prefs
             .get::<u64>(UNDO_SEND_SECONDS)
             .map(Duration::from_secs)
@@ -108,6 +114,8 @@ impl Kept {
                 appearance: appearance.unwrap_or(defaults.appearance),
                 remote_content: remote_content.unwrap_or(defaults.remote_content),
                 sender_logos: prefs.get(SENDER_LOGOS).unwrap_or(defaults.sender_logos),
+                conversation_view: conversation_view.unwrap_or(defaults.conversation_view),
+                chat_order: chat_order.unwrap_or(defaults.chat_order),
                 undo_send: undo_send.unwrap_or(defaults.undo_send),
                 unread_badge: prefs.get(UNREAD_BADGE).unwrap_or(defaults.unread_badge),
                 notify_new_mail: prefs.get(NOTIFY_NEW_MAIL).unwrap_or(defaults.notify_new_mail),
@@ -249,6 +257,8 @@ impl Writer {
                 prefs.set(LOAD_REMOTE_CONTENT, &(remote_content == RemoteContent::Load))
             }
             Preference::Choice(Choice::SenderLogos(on)) => prefs.set(SENDER_LOGOS, &on),
+            Preference::Choice(Choice::ConversationView(view)) => prefs.set(CONVERSATION_VIEW, view.name()),
+            Preference::Choice(Choice::ChatOrder(order)) => prefs.set(CHAT_NEWEST_FIRST, &order.is_newest_first()),
             Preference::Choice(Choice::UndoSend(hold)) => prefs.set(UNDO_SEND_SECONDS, &hold.as_secs()),
             Preference::Choice(Choice::UnreadBadge(on)) => prefs.set(UNREAD_BADGE, &on),
             Preference::Choice(Choice::NotifyNewMail(on)) => prefs.set(NOTIFY_NEW_MAIL, &on),
