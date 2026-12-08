@@ -4,7 +4,7 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use super::{FreeBusy, WORKING_DAY_MINUTES, busy_minutes, busy_times, free_slots};
+use super::{FreeBusy, busy_times, free_slots, takes_time};
 use crate::calendar::CalendarId;
 use crate::event::{Attendee, Availability, Event, Kind, Person, Response, WorkPlace};
 use crate::occurrence::Occurrence;
@@ -24,30 +24,21 @@ fn timed(start: &str, end: &str) -> Event {
 }
 
 #[test]
-fn a_days_busy_time_counts_overlaps_once_and_a_whole_day_as_a_working_day() {
+fn events_marked_free_declined_ones_and_where_the_person_works_take_no_time() {
+    let meeting = timed("2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z");
+    let free = Event { availability: Availability::Free, ..meeting.clone() };
     let declined = Event {
         organizer: Some(Person { email: Some("ploy@example.com".to_owned()), ..Person::default() }),
         attendees: vec![Attendee { is_self: true, response: Response::Declined, ..Attendee::new("me@example.com") }],
-        ..timed("2026-12-07T13:00:00Z", "2026-12-07T17:00:00Z")
+        ..meeting.clone()
     };
-    let events = [
-        timed("2026-12-07T09:00:00Z", "2026-12-07T11:00:00Z"),
-        timed("2026-12-07T10:00:00Z", "2026-12-07T12:00:00Z"),
-        Event { availability: Availability::Free, ..timed("2026-12-07T12:00:00Z", "2026-12-07T13:00:00Z") },
-        declined,
-        Event {
-            kind: Kind::WorkingLocation(WorkPlace::Home),
-            time: EventTime::day(date(2026, 12, 8)),
-            ..timed("2026-12-08T00:00:00Z", "2026-12-08T00:00:00Z")
-        },
-        timed("2026-12-08T23:00:00Z", "2026-12-09T01:30:00Z"),
-        Event { time: EventTime::day(date(2026, 12, 9)), ..timed("2026-12-09T00:00:00Z", "2026-12-09T00:00:00Z") },
-        timed("2026-12-20T09:00:00Z", "2026-12-20T10:00:00Z"),
-    ];
-    let occurrences: Vec<Occurrence> = events.into_iter().map(occurrence).collect();
-    let minutes = busy_minutes(&occurrences, date(2026, 12, 7), date(2026, 12, 10), &TimeZone::UTC);
-    let days: Vec<(i8, u32)> = minutes.iter().map(|(day, minutes)| (day.day(), *minutes)).collect();
-    assert_eq!(days, [(7, 180), (8, 60), (9, WORKING_DAY_MINUTES)], "the 20th is past the days asked for");
+    let home = Event {
+        kind: Kind::WorkingLocation(WorkPlace::Home),
+        time: EventTime::day(date(2026, 12, 7)),
+        ..meeting.clone()
+    };
+    assert!(takes_time(&meeting));
+    assert!(!takes_time(&free) && !takes_time(&declined) && !takes_time(&home));
 }
 
 #[test]

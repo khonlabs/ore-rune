@@ -7,6 +7,9 @@ use rune::{El, row, text};
 
 /// The height of a day's number, and the side of today's circle.
 pub(crate) const DAY_NUMBER: f32 = 24.0;
+/// How strongly the number of a day of the months either side steps back, where a month's weeks
+/// show it: the opacity of its ink.
+pub(crate) const OTHER_MONTH: f32 = 0.4;
 
 /// `day`'s number, today's in a filled circle.
 pub(crate) fn day_number(day: Date, today: bool, scheme: &Scheme) -> El {

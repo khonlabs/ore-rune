@@ -1,6 +1,6 @@
 use jiff::civil::{Weekday, date};
 
-use super::{is_weekend, month_start, month_weeks, week, week_number, week_start};
+use super::{is_weekend, month_start, month_weeks, six_weeks, week, week_number, week_start};
 
 #[test]
 fn a_week_starts_on_the_persons_first_weekday_and_can_leave_out_the_weekend() {
@@ -25,6 +25,18 @@ fn a_month_view_shows_every_week_holding_one_of_its_days() {
     // February 2027 starts on a Monday and has four weeks exactly.
     assert_eq!(month_weeks(date(2027, 2, 1), Weekday::Monday).len(), 4);
     assert_eq!(month_weeks(date(2026, 8, 1), Weekday::Monday).len(), 6);
+}
+
+#[test]
+fn a_years_month_always_has_six_weeks_from_the_one_holding_its_first_day() {
+    // 1 February 2026 is a Sunday: a Sunday-first month starts on it, a Monday-first one the
+    // Monday before.
+    let sunday_first = six_weeks(date(2026, 2, 14), Weekday::Sunday);
+    assert_eq!((sunday_first[0][0], sunday_first[5][6]), (date(2026, 2, 1), date(2026, 3, 14)));
+    let monday_first = six_weeks(date(2026, 2, 14), Weekday::Monday);
+    assert_eq!((monday_first[0][0], monday_first[5][6]), (date(2026, 1, 26), date(2026, 3, 8)));
+    let days: Vec<_> = monday_first.iter().flatten().collect();
+    assert!(days.windows(2).all(|pair| pair[0].tomorrow().ok() == Some(*pair[1])), "one day after another");
 }
 
 #[test]

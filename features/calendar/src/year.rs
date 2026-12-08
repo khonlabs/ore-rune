@@ -1,158 +1,169 @@
-//! The year view: its twelve months filling the page, each day shaded by how much of it events
-//! take, so the busy stretches of a year stand out, and a key under them to the shades. A press on
+//! The year view: its twelve months filling the page, each as a wall calendar sets it out, six
+//! weeks under its name with nothing on the days but their numbers: working days in ink, weekends
+//! quieter, the days of the months either side faint, and today in the signal colour. A press on
 //! a day lists its events beside the year, a double press shows the day, and a month's name shows
 //! the month.
 
-use std::collections::BTreeMap;
-
 use jiff::civil::Date;
-use ore_calendar::grid::month_weeks;
+use ore_calendar::grid::{is_weekend, six_weeks};
 use ore_ui::{Scheme, space};
-use rune::{Color, El, TextStyle, Tx, col, el, row, text};
-use rune_kit::Kit;
+use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 
+use crate::day::{DAY_NUMBER, OTHER_MONTH};
 use crate::header::show;
 use crate::page::month_and_year;
 use crate::{Aside, CalendarHost, Kind, when};
 
 /// Months across, four first as calendars lay a year out: whole divisors of twelve, so each year
-/// fills its rows.
-const COLUMN_CHOICES: [usize; 4] = [4, 6, 3, 2];
+/// fills its rows, down to one under the other on a page too narrow for two.
+const COLUMN_CHOICES: [usize; 5] = [4, 6, 3, 2, 1];
 /// Around each month: the room between it and the months beside it, across and down.
-const MONTH_ROOM: [f32; 2] = [space::MD, space::SM];
-/// A month's name and its weekdays' initials, above its weeks.
-const MONTH_HEADING: f32 = 5.0 * space::GRID;
-/// The weeks each month is drawn with, whatever its own, so the months of a row line up.
-const WEEKS: usize = 6;
+const MONTH_ROOM: [f32; 2] = [space::MD, space::MD];
+/// A month's name, large enough to head its weeks from across the page: size and line height.
+const MONTH_NAME: (f32, f32) = (20.0, 24.0);
+/// The row of a month's weekdays' initials.
+const INITIALS: f32 = space::MD;
+/// Above a month's weeks: its name's line and its initials, with the room under each.
+const MONTH_HEADING: f32 = MONTH_NAME.1 + INITIALS + 2.0 * space::SM;
+/// The weeks each month is drawn with ([`six_weeks`]), whatever its own, so the months of a row
+/// line up.
+const WEEKS: f32 = 6.0;
 /// The year as large as a page usually is, before it is first laid out.
 const USUAL_PAGE: [f32; 2] = [1000.0, 700.0];
-/// How strongly each step of busyness shades a day with ink, free first: no darker than leaves its
-/// number, in ink too, easy to read in either appearance. Ink, not the signal colour, which marks
-/// today.
-const SHADES: [f32; 5] = [0.0, 0.08, 0.16, 0.26, 0.4];
-/// Today's ring, and the ring of the day listed beside the year.
-const RING: f32 = 2.0;
-/// Between a day's circle and the next.
+/// The room a day's number wants for each point of its size: its two digits and the gap to the
+/// next day across, its line down.
+const NUMBER_ROOM: [f32; 2] = [2.0, 1.5];
+/// Between a day's circle and the next, where the days are packed close.
 const DAY_GAP: f32 = 2.0;
+/// The smallest a day's number gets in a small page, still easy to read.
+const SMALLEST_NUMBER: f32 = 10.0;
+/// The least a week is tall: a line of the smallest number. A page too short for the year at
+/// that scrolls, rather than crowd its weeks.
+const SMALLEST_WEEK: f32 = SMALLEST_NUMBER * NUMBER_ROOM[1];
 
 /// The year page.
-pub(crate) fn view<H: CalendarHost>(host: &H, busy: &BTreeMap<Date, u32>, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
+pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let half = host.calendar_half();
-    let browsing = half.browsing();
     let layout = YearLayout::new(half.seen.year_size.get().unwrap_or(USUAL_PAGE));
-    let year = browsing.anchor().year();
+    let year = half.browsing().anchor().year();
     let seen = half.seen.clone();
+    // The months fill the page while they fit, and scroll once the page is too short for them.
     let mut months = col()
-        .key("year-months")
+        .key("year")
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+        .h_full()
+        .scroll(ScrollSpec::default())
         .on_layout_any(move |[_, _, width, height], _: &mut Tx| seen.year_size.set(Some([width, height])));
     for first in (1..=12).step_by(layout.columns) {
-        let mut months_row = row().key(format!("year-row-{first}")).w_full().grow(1.0).min_h(0.0);
+        let mut months_row = row().key(format!("year-row-{first}")).w_full().grow(1.0);
         for month in first..first + layout.columns as i8 {
             let Ok(month) = Date::new(year, month, 1) else { continue };
-            months_row = months_row.child(month_view(host, month, busy, layout, scheme));
+            months_row = months_row.child(month_view(host, month, layout, scheme));
         }
         months = months.child(months_row);
     }
-    let legend = row()
-        .w_full()
-        .justify_end()
-        .px(space::MD)
-        .py(space::SM)
-        .border_sides([0.5, 0.0, 0.0, 0.0], k.c.border_muted)
-        .child(legend(scheme));
-    col().key("year").w_full().h_full().min_h(0.0).child(months).child(legend)
+    months
 }
 
-/// How the twelve months fit the page: as many across as make their days largest.
+/// How the twelve months fit the page: as many across as make their days' numbers largest.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct YearLayout {
     /// Months to a row.
     columns: usize,
-    /// The side of a day, which its circle and number are sized by.
-    day: f32,
-    /// The size of a day's number: two fifths of its side, within what reads well.
-    number: f32,
+    /// How wide and how tall a day is.
+    cell: [f32; 2],
 }
 
 impl YearLayout {
     /// The layout of a page `[width, height]` points large.
     fn new([width, height]: [f32; 2]) -> Self {
-        let side = |columns: usize| {
+        let layout = |columns: usize| {
             let across = width / columns as f32 - 2.0 * MONTH_ROOM[0];
             let down = height / (12 / columns) as f32 - 2.0 * MONTH_ROOM[1] - MONTH_HEADING;
-            (across / 7.0).min(down / WEEKS as f32).max(0.0)
+            Self { columns, cell: [(across / 7.0).max(0.0), (down / WEEKS).max(SMALLEST_WEEK)] }
         };
         // The first of those as large as any, so a tie keeps the usual four across.
-        let columns = COLUMN_CHOICES
-            .into_iter()
-            .fold(COLUMN_CHOICES[0], |best, columns| if side(columns) > side(best) { columns } else { best });
-        let day = side(columns);
-        Self { columns, day, number: (day * 0.4).round().clamp(10.0, 20.0) }
+        COLUMN_CHOICES.into_iter().map(layout).fold(layout(COLUMN_CHOICES[0]), |best, layout| {
+            if layout.fitting() > best.fitting() { layout } else { best }
+        })
+    }
+
+    /// The size of the largest number a day has room for. A short page scrolls rather than squeeze
+    /// its weeks, so only a narrow one takes this below the smallest number.
+    fn fitting(self) -> f32 {
+        (self.cell[0] / NUMBER_ROOM[0]).min(self.cell[1] / NUMBER_ROOM[1])
+    }
+
+    /// The side of a day's circle: as large as the other views circle today, smaller where the
+    /// days are packed closer.
+    fn circle(self) -> f32 {
+        (self.cell[0].min(self.cell[1]) - DAY_GAP).clamp(0.0, DAY_NUMBER)
+    }
+
+    /// How far a day's circle stands in from the edge of its column: where a month's name starts,
+    /// so the name lines up with the days under it.
+    fn inset(self) -> f32 {
+        (self.cell[0] - self.circle()) / 2.0
+    }
+
+    /// `style` set for a day's number: as it is while a day has room for it, smaller with the day
+    /// in a small page, never past what still reads.
+    fn number(self, style: TextStyle) -> TextStyle {
+        TextStyle { size: self.fitting().min(style.size).max(SMALLEST_NUMBER).round(), line_height: 0.0, ..style }
     }
 }
 
-/// One month: its name over its weeks, under the initials of their weekdays. This month's name is
+/// One month: its name over six weeks, under the initials of their weekdays. This month's name is
 /// in the signal colour, the calendar's "now".
-fn month_view<H: CalendarHost>(
-    host: &H,
-    month: Date,
-    busy: &BTreeMap<Date, u32>,
-    layout: YearLayout,
-    scheme: &Scheme,
-) -> El {
+fn month_view<H: CalendarHost>(host: &H, month: Date, layout: YearLayout, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let browsing = host.calendar_half().browsing();
     let today = browsing.today();
     let this_month = (month.year(), month.month()) == (today.year(), today.month());
     let key = format!("year-month-{}", month.strftime("%Y-%m"));
+    let name_font = TextStyle { size: MONTH_NAME.0, line_height: MONTH_NAME.1, ..k.ty.ui };
+    let ink = if this_month { scheme.signal } else { k.c.text_base };
+    // As wide as the name, so its hover hugs it; cut short rather than run into the next month.
     let name = row()
         .key(format!("{key}-name"))
+        .shrink()
         .px(space::XS)
         .radius(k.radius.sm)
         .role("button")
         .help(format!("Show {}", month_and_year(month)))
-        .child(text(ore_calendar::describe::month_name(month.month())).font(k.ty.ui_medium).color(if this_month {
-            scheme.signal
-        } else {
-            k.c.text_base
-        }));
+        .child(text(ore_calendar::describe::month_name(month.month())).font(name_font).color(ink).truncate());
     let name = k.interactive(name).on_press(move |host: &mut H| {
         show(host, Kind::Month);
         host.calendar_half_mut().browsing_mut().go_to(month);
     });
-    let weeks = month_weeks(month, browsing.weeks().first);
-    let mut initials = row().w_full().a11y_hidden();
-    for day in weeks.first().into_iter().flatten() {
-        initials = initials.child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .center()
-                .child(text(when::narrow_weekday(*day)).font(k.ty.small).color(k.c.text_muted)),
-        );
-    }
+    let heading = row().w_full().pl((layout.inset() - space::XS).max(0.0)).child(name);
+    let weeks = six_weeks(month, browsing.weeks().first);
+    let initials = weeks[0].iter().map(|day| {
+        row()
+            .grow(1.0)
+            .min_w(0.0)
+            .center()
+            .child(text(when::narrow_weekday(*day)).font(k.ty.small).color(k.c.text_muted))
+    });
     let listed = match browsing.aside() {
         Aside::Day(day) => Some(*day),
         Aside::Nothing => None,
     };
-    let mut days = col().w_full().grow(1.0).min_h(0.0);
-    for index in 0..WEEKS {
-        let mut week = row().w_full().grow(1.0).min_h(0.0);
-        for column in 0..7 {
-            week = match weeks.get(index).map(|days| days[column]).filter(|day| day.month() == month.month()) {
-                Some(day) => {
-                    let marks = DayMarks { today: day == today, listed: listed == Some(day) };
-                    let minutes = busy.get(&day).copied().unwrap_or(0);
-                    week.child(day_view::<H>(day, minutes, marks, layout, scheme))
-                }
-                None => week.child(el().grow(1.0)),
+    let mut days = col().w_full().grow(1.0);
+    for week in &weeks {
+        let week_days = week.iter().map(|&day| {
+            let stands = if day.month() != month.month() {
+                Stands::Outside
+            } else if day == today {
+                Stands::Today
+            } else if Some(day) == listed {
+                Stands::Listed
+            } else {
+                Stands::Plain
             };
-        }
-        days = days.child(week);
+            day_view::<H>(day, stands, layout, scheme)
+        });
+        days = days.child(row().w_full().grow(1.0).min_h(SMALLEST_WEEK).children(week_days));
     }
     col()
         .key(key)
@@ -161,92 +172,57 @@ fn month_view<H: CalendarHost>(
         .h_full()
         .px(MONTH_ROOM[0])
         .py(MONTH_ROOM[1])
-        .gap(space::XS)
-        .child(name)
-        .child(initials)
+        .gap(space::SM)
+        .child(heading)
+        .child(row().w_full().h(INITIALS).a11y_hidden().children(initials))
         .child(days)
 }
 
-/// What a day of the year stands out by: being today, being the day listed beside the year.
-#[derive(Clone, Copy)]
-struct DayMarks {
-    today: bool,
-    listed: bool,
+/// How a day of a month's six weeks stands out: by being today before being listed beside the
+/// year, and not at all as a day of a month either side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stands {
+    /// A day of the month before or after, faint: it only fills out the weeks.
+    Outside,
+    /// One of the month's own days, nothing more.
+    Plain,
+    /// The day listed beside the year, on the ground the kit marks a chosen row with.
+    Listed,
+    /// Today, in a circle of the signal colour.
+    Today,
 }
 
-/// A day, shaded by the `minutes` its events take, today ringed in the signal colour, the day
-/// listed beside the year in the text's.
-fn day_view<H: CalendarHost>(day: Date, minutes: u32, marks: DayMarks, layout: YearLayout, scheme: &Scheme) -> El {
+/// A day of a month's weeks: a button with its number when it is one of the month's own days, a
+/// faint number alone when it belongs to the month before or after.
+fn day_view<H: CalendarHost>(day: Date, stands: Stands, layout: YearLayout, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let side = (layout.day - DAY_GAP).max(0.0);
-    let number = TextStyle { size: layout.number, line_height: 0.0, ..k.ty.ui };
-    let mut circle = el()
-        .size(side, side)
-        .radius(side / 2.0)
-        .center()
-        .fill(shade(k, level(minutes)))
-        .child(text(day.day().to_string()).font(number).color(k.c.text_base));
-    if marks.today {
-        circle = circle.border(RING, scheme.signal);
-    } else if marks.listed {
-        circle = circle.border(RING, k.c.text_base);
+    let number = text(day.day().to_string());
+    let cell = el().grow(1.0).min_w(0.0).h_full().center();
+    if stands == Stands::Outside {
+        return cell.a11y_hidden().child(number.font(layout.number(k.ty.ui)).color(k.c.text_base.alpha(OTHER_MONTH)));
     }
-    el().key(format!("year-{day}"))
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .center()
+    let (font, ink) = match stands {
+        Stands::Today => (k.ty.ui_medium, k.c.white),
+        _ if is_weekend(day) => (k.ty.ui, k.c.text_muted),
+        _ => (k.ty.ui_medium, k.c.text_base),
+    };
+    let side = layout.circle();
+    let circle = el().size(side, side).radius(side / 2.0).center().child(number.font(layout.number(font)).color(ink));
+    let circle = match stands {
+        Stands::Today => circle.fill(scheme.signal),
+        Stands::Listed => circle.fill(k.c.pressed),
+        _ => circle.group_fill(k.c.hover),
+    };
+    cell.key(format!("year-{day}"))
+        .hover_group()
         .role("button")
-        .label(format!("{}, {}", when::weekday_and_date(day), taken(minutes)))
-        .help(taken(minutes))
+        .label(when::weekday_and_date(day))
         .child(circle)
         .on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().list_day(day))
         .on_double_press(move |host: &mut H| {
             show(host, Kind::Day);
             host.calendar_half_mut().browsing_mut().go_to(day);
         })
-}
-
-/// How busy a day is, by the `minutes` its events take: 0 when free, then 1 to 4 for up to two,
-/// four and six hours, and more.
-fn level(minutes: u32) -> usize {
-    match minutes {
-        0 => 0,
-        1..120 => 1,
-        120..240 => 2,
-        240..360 => 3,
-        _ => 4,
-    }
-}
-
-/// What a day's shade says, in words: "Free", "About an hour taken", "About 3 hours taken".
-fn taken(minutes: u32) -> String {
-    match (minutes + 30) / 60 {
-        _ if minutes == 0 => "Free".to_owned(),
-        0 | 1 => "About an hour taken".to_owned(),
-        hours => format!("About {hours} hours taken"),
-    }
-}
-
-/// The shade of busyness `level`.
-fn shade(k: &Kit, level: usize) -> Color {
-    k.c.text_base.alpha(SHADES[level.min(SHADES.len() - 1)])
-}
-
-/// What the shades mean: "Free", a dot of each, "Busy".
-fn legend(scheme: &Scheme) -> El {
-    let k = &scheme.kit;
-    let words = |words: &str| text(words.to_owned()).font(k.ty.small).color(k.c.text_muted);
-    let mut legend =
-        row().key("year-legend").gap(space::XS).center_y().label("Darker days are busier").child(words("Free"));
-    for level in 0..SHADES.len() {
-        let mut dot = el().size(space::MD, space::MD).radius(space::SM).fill(shade(k, level));
-        if level == 0 {
-            dot = dot.border(1.0, k.c.border_muted);
-        }
-        legend = legend.child(dot);
-    }
-    legend.child(words("Busy"))
 }
 
 #[cfg(test)]

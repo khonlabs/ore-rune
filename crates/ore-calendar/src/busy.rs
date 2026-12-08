@@ -1,5 +1,5 @@
-//! How taken people's time is: how much of each day the person's events fill (the year view's
-//! shading), when someone's events have them busy, and when guests are free (finding a time).
+//! How taken people's time is: when someone's events have them busy, and when guests are free
+//! (finding a time).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -9,64 +9,8 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::event::{Availability, Event, Kind, Response};
-use crate::layout::{MINUTES_PER_DAY, days_of, is_spanning};
 use crate::occurrence::Occurrence;
-use crate::time::{EventTime, Window, add_days, instant, start_of};
-
-/// The minutes an all-day event fills: a working day.
-pub const WORKING_DAY_MINUTES: u32 = 8 * 60;
-
-/// Minutes taken on each day from `first` to `last`: the time timed events cover, overlaps counted
-/// once, and a working day for one a day or longer. Events marked free, declined and working
-/// locations take none.
-pub fn busy_minutes(occurrences: &[Occurrence], first: Date, last: Date, zone: &TimeZone) -> BTreeMap<Date, u32> {
-    let shown = |day: &Date| (first..=last).contains(day);
-    let mut parts: BTreeMap<Date, Vec<(i32, i32)>> = BTreeMap::new();
-    let mut whole: BTreeMap<Date, u32> = BTreeMap::new();
-    for occurrence in occurrences.iter().filter(|occurrence| takes_time(&occurrence.event)) {
-        if is_spanning(&occurrence.time, zone) {
-            let (from, to) = days_of(&occurrence.time, zone);
-            let mut day = from.max(first);
-            while day <= to.min(last) {
-                whole.insert(day, WORKING_DAY_MINUTES);
-                day = add_days(day, 1);
-            }
-            continue;
-        }
-        let EventTime::Timed { start, end, .. } = occurrence.time else { continue };
-        // Minutes of the clock, as the time grid places them: the rest of the first day and the
-        // start of the next for one over midnight.
-        let (start, end) = (zone.to_datetime(start), zone.to_datetime(end.max(start)));
-        let minute = |at: jiff::civil::DateTime| i32::from(at.hour()) * 60 + i32::from(at.minute());
-        if start.date() == end.date() {
-            parts.entry(start.date()).or_default().push((minute(start), minute(end)));
-        } else {
-            parts.entry(start.date()).or_default().push((minute(start), MINUTES_PER_DAY));
-            if minute(end) > 0 {
-                parts.entry(end.date()).or_default().push((0, minute(end)));
-            }
-        }
-    }
-    let mut minutes: BTreeMap<Date, u32> = parts
-        .into_iter()
-        .filter(|(day, _)| shown(day))
-        .map(|(day, mut spans)| {
-            spans.sort_unstable();
-            let (mut total, mut reach) = (0, 0);
-            for (start, end) in spans {
-                let from = start.max(reach);
-                total += (end - from).max(0);
-                reach = reach.max(end);
-            }
-            (day, u32::try_from(total).unwrap_or(0))
-        })
-        .collect();
-    for (day, filled) in whole {
-        let taken = minutes.entry(day).or_default();
-        *taken = (*taken).max(filled);
-    }
-    minutes
-}
+use crate::time::{Window, add_days, instant, start_of};
 
 /// Whether `event` takes the time of whoever's calendar it is on: not marked free, not declined,
 /// not where they work from.
