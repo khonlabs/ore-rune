@@ -10,20 +10,31 @@ fn quote(content: &str) -> Block {
     Block::Quote(vec![paragraph(content)])
 }
 
-/// What `blocks` say themselves, each block's text.
-fn said(blocks: Vec<Block>) -> (Vec<String>, bool) {
-    let document = Document::new(blocks, Vec::new());
-    let fresh = fresh(&document);
-    let texts = fresh
-        .blocks()
+/// Each of `blocks`' text.
+fn texts<'a>(blocks: impl Iterator<Item = &'a Block>) -> Vec<String> {
+    blocks
         .map(|block| match block {
             Block::Paragraph(text) => text.content().to_owned(),
             Block::Quote(_) => "(quote)".to_owned(),
             Block::Space(_) => "¶".to_owned(),
+            Block::Rule => "(rule)".to_owned(),
             other => format!("{other:?}"),
         })
-        .collect();
-    (texts, fresh.is_trimmed())
+        .collect()
+}
+
+/// What `blocks` say themselves, each block's text.
+fn said(blocks: Vec<Block>) -> (Vec<String>, bool) {
+    let document = Document::new(blocks, Vec::new());
+    let fresh = fresh(&document);
+    (texts(fresh.blocks()), fresh.is_trimmed())
+}
+
+/// What `blocks` say above what is left out, what is left out, and what they say under it.
+fn parts(blocks: Vec<Block>) -> [Vec<String>; 3] {
+    let document = Document::new(blocks, Vec::new());
+    let fresh = fresh(&document);
+    [texts(fresh.before()), texts(fresh.left_out()), texts(fresh.after())]
 }
 
 #[test]
@@ -213,6 +224,85 @@ fn a_long_message_is_brief_by_its_first_blocks_and_always_one() {
     let after = paragraph("A sentence said after it.");
     let document = Document::new(vec![heading, Block::Quote(vec![block(600)]), after], Vec::new());
     assert_eq!(super::fresh(&document).brief(1_000), Some(2), "text in a quote counts");
+}
+
+#[test]
+fn what_is_left_out_is_kept_where_the_document_has_it() {
+    let [before, left_out, after] = parts(vec![
+        paragraph("Noon works for me."),
+        paragraph("On Mon, 7 Dec 2026 at 09:41, Ploy Srisuk <ploy@ore.example> wrote:"),
+        quote("Lunch tomorrow?"),
+    ]);
+    assert_eq!(before, ["Noon works for me."]);
+    assert_eq!(left_out, ["On Mon, 7 Dec 2026 at 09:41, Ploy Srisuk <ploy@ore.example> wrote:", "(quote)"]);
+    assert!(after.is_empty());
+
+    // Cut within a paragraph, the line that introduces the quote starts what is left out.
+    let [before, left_out, _] = parts(vec![paragraph("Noon works.\nOn Mon, 7 Dec 2026, Ploy wrote:"), quote("Lunch?")]);
+    assert_eq!(before, ["Noon works."]);
+    assert_eq!(left_out, ["On Mon, 7 Dec 2026, Ploy wrote:", "(quote)"]);
+
+    // The signature and the history under it, one after the other.
+    let [before, left_out, _] =
+        parts(vec![paragraph("Shipped.\n-- \nMika"), paragraph("On Mon, Ploy wrote:"), quote("Is it out?")]);
+    assert_eq!(before, ["Shipped."]);
+    assert_eq!(left_out, ["-- \nMika", "On Mon, Ploy wrote:", "(quote)"]);
+}
+
+#[test]
+fn a_sign_off_comes_after_what_is_left_out_and_the_room_between_stays_with_it() {
+    const APART: Block = Block::Space(Space::PARAGRAPH);
+    let [before, left_out, after] = parts(vec![
+        paragraph("Noon works for me."),
+        APART,
+        paragraph("On Mon, 7 Dec 2026 at 09:41, Ploy Srisuk <ploy@ore.example> wrote:"),
+        APART,
+        quote("Lunch tomorrow?"),
+        APART,
+        paragraph("Nok"),
+        APART,
+    ]);
+    assert_eq!(before, ["Noon works for me."]);
+    assert_eq!(left_out, ["On Mon, 7 Dec 2026 at 09:41, Ploy Srisuk <ploy@ore.example> wrote:", "¶", "(quote)"]);
+    assert_eq!(after, ["¶", "Nok"]);
+}
+
+#[test]
+fn what_is_left_out_starts_with_what_it_says_and_keeps_a_line_drawn_over_it() {
+    let [before, left_out, _] =
+        parts(vec![paragraph("Done."), paragraph("  "), Block::Rule, paragraph(""), quote("Is it?"), paragraph("")]);
+    assert_eq!(before, ["Done."]);
+    assert_eq!(left_out, ["(rule)", "", "(quote)"], "no blank line above it, nor under it");
+}
+
+#[test]
+fn nothing_is_left_out_of_a_message_with_no_history_or_of_one_that_is_all_history() {
+    for blocks in [
+        vec![paragraph("From: the team, with thanks."), paragraph("See you all.")],
+        vec![paragraph("On Mon, Ploy wrote:"), quote("Lunch?")],
+        vec![quote("Can you make noon?"), paragraph("Yes."), quote("And bring the slides?"), paragraph("Will do.")],
+    ] {
+        let [_, left_out, after] = parts(blocks);
+        assert!(left_out.is_empty());
+        assert!(after.is_empty());
+    }
+}
+
+#[test]
+fn a_cut_carries_the_styles_and_links_after_it_to_what_is_left_out() {
+    let content = "Thanks.\nOn Mon, Mika wrote:".to_owned();
+    let bold = Styled { range: 0..10, style: Style { bold: true, ..Style::default() } };
+    let at = content.find("Mika").unwrap();
+    let link = LinkSpan { range: at..at + 4, href: Href::parse("mailto:mika@ore.example").unwrap() };
+    let text = Text::new(content, vec![bold], vec![link.clone()]);
+    let document = Document::new(vec![Block::Paragraph(text), quote("Plan?")], Vec::new());
+    let fresh = fresh(&document);
+    let Some(Block::Paragraph(rest)) = fresh.left_out().next() else { panic!("the rest of the paragraph") };
+    assert_eq!(rest.content(), "On Mon, Mika wrote:");
+    let start = "Thanks.\n".len();
+    let [bold] = rest.styles() else { panic!("one style carries on") };
+    assert_eq!(bold.range, 0..10 - start, "from where the cut is");
+    assert_eq!(rest.links(), [LinkSpan { range: link.range.start - start..link.range.end - start, ..link }]);
 }
 
 #[test]

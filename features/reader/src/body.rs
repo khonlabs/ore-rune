@@ -12,6 +12,10 @@
 //! is drawn on that scheme's page in either appearance ([`Scheme::pages`]): a page that sets
 //! colours without saying was made for a white one. A page that sets no colour takes the window's.
 //!
+//! What a reply quotes of the conversation and the signature its sender closes with are trimmed,
+//! as Gmail trims them ([`ore_core::document::fresh`]): three dots on a quiet pill stand where they
+//! were, and show them there, and hide them again ([`trimmed`]).
+//!
 //! The body is keyed `reader-body-<message>`; each picture `reader-picture-<message>-<n>`, the
 //! n-th in reading order, as [`Document::images`] lists them.
 
@@ -20,11 +24,12 @@ mod lists;
 mod pictures;
 mod tables;
 mod text;
+mod trimmed;
 
 use std::cell::Cell;
 
 use ore_core::MessageId;
-use ore_core::document::{self, Alignment, Block, ColorScheme, Document, Length, Look, Side, Space};
+use ore_core::document::{self, Alignment, Block, ColorScheme, Document, Fresh, Length, Look, Side, Space, fresh};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, space};
 use rune::{Align, Color, El, col, el, hairline, row};
@@ -32,10 +37,16 @@ use rune_kit::Kit;
 
 use crate::ReaderHost;
 
-/// `message`'s `document` as the window drawn with `scheme` reads it, keyed `reader-body-<id>`.
+/// `message`'s `document` as the window drawn with `scheme` reads it, keyed `reader-body-<id>`:
+/// whole, but for what it trims, which shows under its toggle while the person asks.
 pub(crate) fn view<H: ReaderHost>(host: &H, message: MessageId, document: &Document, scheme: &Scheme) -> El {
     let shown = shown(document, &scheme.kit);
-    view_blocks(host, message, shown, &shown.blocks, scheme)
+    let said = fresh(shown);
+    if said.is_trimmed() {
+        view_fresh(host, message, shown, &said, scheme)
+    } else {
+        view_blocks(host, message, shown, &shown.blocks, scheme)
+    }
 }
 
 /// `document` as the window drawn with `k` reads it: in the window's colour scheme, where the page
@@ -50,8 +61,8 @@ pub(crate) fn window(k: &Kit) -> ColorScheme {
 }
 
 /// `blocks` of `document`, `message`'s page as [`shown`] reads it, as [`view`] shows the whole of
-/// it: what a chat's bubble shows of it. Room at either end of them is left out: they start and
-/// end at the body's edges.
+/// it: what a chat's bubble shows of it while brief. Room at either end of them is left out: they
+/// start and end at the body's edges.
 pub(crate) fn view_blocks<'b, H: ReaderHost>(
     host: &H,
     message: MessageId,
@@ -59,35 +70,21 @@ pub(crate) fn view_blocks<'b, H: ReaderHost>(
     blocks: impl IntoIterator<Item = &'b Block>,
     scheme: &Scheme,
 ) -> El {
-    let k = match document.color_scheme() {
-        Some(ColorScheme::Light) => &*scheme.pages.light,
-        Some(ColorScheme::Dark) => &*scheme.pages.dark,
-        None => &scheme.kit,
-    };
-    let page = Page {
-        host,
-        message,
-        document,
-        window: window(&scheme.kit),
-        loads_remote_images: crate::loads_remote_images(host, message),
-        pictures: Cell::new(0),
-        scale: host.text_scale(),
-        k,
-    };
-    let mut blocks: Vec<&Block> = blocks.into_iter().collect();
-    let room = |block: &&Block| matches!(block, Block::Space(_));
-    while blocks.last().is_some_and(room) {
-        blocks.pop();
-    }
-    let first = blocks.iter().position(|block| !room(block)).unwrap_or(blocks.len());
-    let body = page.blocks(blocks.drain(first..), Setting::of(k)).key(format!("reader-body-{}", message.0)).w_full();
-    let body = if document.color_scheme().is_some() {
-        // The page on its own, as far from the edge as a browser keeps a page's body.
-        body.padding(space::SM).radius(k.radius.md).fill(k.c.page)
-    } else {
-        body
-    };
-    body.selection_group(true)
+    let page = Page::of(host, message, document, scheme);
+    page.body(page.part(blocks).unwrap_or_else(col))
+}
+
+/// `said`, what `message`'s page `document` says itself as [`shown`] reads it, and where it trims
+/// what it quotes and its signature, the toggle that shows them there.
+pub(crate) fn view_fresh<H: ReaderHost>(
+    host: &H,
+    message: MessageId,
+    document: &Document,
+    said: &Fresh<'_>,
+    scheme: &Scheme,
+) -> El {
+    let page = Page::of(host, message, document, scheme);
+    page.body(page.fresh(said))
 }
 
 /// What a block takes from the boxes it sits in.
@@ -127,6 +124,52 @@ struct Page<'a, H> {
     pictures: Cell<usize>,
     scale: TextScale,
     k: &'a Kit,
+}
+
+impl<'a, H: ReaderHost> Page<'a, H> {
+    /// `message`'s page `document`, as the window drawn with `scheme` reads it: on the page of
+    /// the colour scheme it was designed for, else in the window's.
+    fn of(host: &'a H, message: MessageId, document: &'a Document, scheme: &'a Scheme) -> Self {
+        let k = match document.color_scheme() {
+            Some(ColorScheme::Light) => &*scheme.pages.light,
+            Some(ColorScheme::Dark) => &*scheme.pages.dark,
+            None => &scheme.kit,
+        };
+        Self {
+            host,
+            message,
+            document,
+            window: window(&scheme.kit),
+            loads_remote_images: crate::loads_remote_images(host, message),
+            pictures: Cell::new(0),
+            scale: host.text_scale(),
+            k,
+        }
+    }
+
+    /// `content`, what the page shows, as the reader shows a body: keyed, as far from its edge
+    /// as a browser keeps a page's body when the page is designed, and one selection.
+    fn body(&self, content: El) -> El {
+        let body = content.key(format!("reader-body-{}", self.message.0)).w_full();
+        let body = if self.document.color_scheme().is_some() {
+            body.padding(space::SM).radius(self.k.radius.md).fill(self.k.c.page)
+        } else {
+            body
+        };
+        body.selection_group(true)
+    }
+
+    /// `blocks` one under another without the room at either end of them: they start and end at
+    /// the edges of what holds them. `None` when that leaves nothing.
+    fn part<'b>(&self, blocks: impl IntoIterator<Item = &'b Block>) -> Option<El> {
+        let mut blocks: Vec<&Block> = blocks.into_iter().collect();
+        let room = |block: &&Block| matches!(block, Block::Space(_));
+        while blocks.last().is_some_and(room) {
+            blocks.pop();
+        }
+        let first = blocks.iter().position(|block| !room(block))?;
+        Some(self.blocks(blocks.drain(first..), Setting::of(self.k)).w_full())
+    }
 }
 
 impl<H: ReaderHost> Page<'_, H> {

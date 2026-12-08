@@ -26,7 +26,9 @@
 //! actions stay put. Under Reduce Motion it only fades in.
 //!
 //! A body shows as its [`Document`], which the app reads from it off the UI thread, its text as
-//! large as the person reads it ([`ReaderHost::text_scale`]). Pictures on the web wait for the
+//! large as the person reads it ([`ReaderHost::text_scale`]). In either view, what a reply quotes
+//! of the conversation and its sender's signature are trimmed, as Gmail trims them: three dots
+//! stand in their place, and show them there. Pictures on the web wait for the
 //! person to load them, a message at a time, unless they chose in Settings to load them (never in
 //! Junk: [`RemoteContent`]), and a link that could mislead about where it goes is shown to them
 //! before it opens.
@@ -184,6 +186,10 @@ pub struct Reader {
     /// rest show as they start (see `fold`), and all are forgotten when the reader leaves the
     /// conversation.
     opened: HashMap<MessageId, bool>,
+    /// The messages of the open conversation whose trimmed content the person shows: the history
+    /// they quote and their signatures, under the pill that trims them. Forgotten, as `opened`
+    /// is, when the reader leaves the conversation.
+    untrimmed: HashSet<MessageId>,
     /// The messages whose pictures on the web the person asked to load.
     remote_images: HashSet<MessageId>,
     /// What the reader is asking of the person, over the window.
@@ -289,7 +295,8 @@ impl Reader {
 
     /// Leaves what it showed, for several messages, for none, or for one that shows in place. What
     /// it asked about what it showed ends, and the next conversation shows as it starts: what the
-    /// person opened up or closed in this one is forgotten. Pictures they chose to load stay loaded.
+    /// person opened up or closed in this one, and the trimmed content they showed, is forgotten.
+    /// Pictures they chose to load stay loaded.
     pub fn leave(&mut self) {
         self.open(Arrival::InPlace);
     }
@@ -298,6 +305,7 @@ impl Reader {
     pub fn open(&mut self, arrival: Arrival) {
         self.asking = None;
         self.opened.clear();
+        self.untrimmed.clear();
         self.chat.leave();
         self.transcript = Transcript::Idle;
         self.arrival = arrival;
@@ -307,6 +315,19 @@ impl Reader {
     /// to the mail, it shows in place rather than coming in again.
     pub fn rest(&mut self) {
         self.arrival = Arrival::InPlace;
+    }
+
+    /// Whether `message` shows what its body trims: the history it quotes and its signature.
+    fn shows_trimmed(&self, message: MessageId) -> bool {
+        self.untrimmed.contains(&message)
+    }
+
+    /// Shows what `message`'s body trims, under the three dots that stand in its place, or trims
+    /// it again: the dots' press.
+    pub fn turn_trimmed(&mut self, message: MessageId) {
+        if !self.untrimmed.remove(&message) {
+            self.untrimmed.insert(message);
+        }
     }
 
     fn load_remote_images(&mut self, message: MessageId) {
