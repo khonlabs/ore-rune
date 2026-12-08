@@ -309,6 +309,23 @@ fn keys_go_to_each_field_and_bcc_shows_for_it() {
 }
 
 #[test]
+fn lines_pasted_into_a_header_field_keep_their_words_apart() {
+    let mut rt = writing_new();
+    rt.paste("ploy@x.com\r\nanan@y.com\n");
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.to, "ploy@x.com, anan@y.com", "a line each, as a column of addresses has them");
+    command(&mut rt, Key::Command('4'), false, true);
+    rt.paste("Hello\nBcc: spy@evil.com");
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.subject, "Hello Bcc: spy@evil.com");
+    rt.paste(" again");
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.subject, "Hello Bcc: spy@evil.com again", "a paste on one line is the field's own");
+    command(&mut rt, Key::Command('z'), false, false);
+    assert_eq!(only(&rt).edit(Field::Subject).text, "Hello Bcc: spy@evil.com", "each paste undoes as one");
+}
+
+#[test]
 fn settings_lists_the_composers_keys_in_the_order_it_reads_them() {
     let writing = shortcuts();
     assert_eq!(writing.title, "Writing");

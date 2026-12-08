@@ -96,6 +96,38 @@ pub fn single_line(text: &str) -> String {
     text.chars().map(|c| if breaks_line(c) { ' ' } else { c }).collect()
 }
 
+/// Text pasted into a one-line field, such as a subject, as one line: its lines joined by single
+/// spaces and blank ones left out, so the words either side of a break stay apart ("Q3 report\r\nfor
+/// review" reads "Q3 report for review").
+pub fn joined_lines(text: &str) -> String {
+    lines(text).collect::<Vec<_>>().join(" ")
+}
+
+/// Text pasted into an address field, as its entries: a line each, as a list of addresses or a
+/// column copied from a spreadsheet has them, separated by commas where the line didn't end one
+/// already.
+pub fn pasted_entries(text: &str) -> String {
+    let mut entries = String::new();
+    for line in lines(text) {
+        if !entries.is_empty() {
+            entries.push_str(if entries.ends_with([',', ';', ':']) { " " } else { ", " });
+        }
+        entries.push_str(&line);
+    }
+    entries
+}
+
+/// Whether `c` ends a line of text, as Unicode's mandatory breaks do: LF, CR, NEL, a vertical tab,
+/// a form feed, or a line or paragraph separator.
+pub fn ends_line(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}')
+}
+
+/// The lines of `text` that hold anything, each on one line ([`single_line`]) and trimmed.
+fn lines(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(ends_line).map(|line| single_line(line).trim().to_owned()).filter(|line| !line.is_empty())
+}
+
 /// Whether `c` could end a header line or a command: a control character (CR, LF, NUL, NEL…), DEL,
 /// or a Unicode line or paragraph separator.
 pub fn breaks_line(c: char) -> bool {

@@ -1547,6 +1547,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     ทำงานจากใน composer ด้วย
   - field ที่ได้ keyboard (⌥⌘1–4, alert, Tab) เลื่อนกลับมาให้เห็นแม้ข้อความยาวเลื่อนมันออกไป; คำที่ยาวกว่าบรรทัดใน body
     (เช่นลิงก์) ตัดขึ้นบรรทัดใหม่ (`wrap_anywhere`) ไม่ล้นขอบ composer
+  - วางข้อความหลายบรรทัดลง field บรรทัดเดียว (`on_input_paste` ของ To/Cc/Bcc/Subject): field ของ Rune ตัด line break ทิ้ง
+    คำสองฝั่งจึงติดกัน ("HelloBcc:", "a@x.comb@y.com") — Subject ต่อบรรทัดด้วยช่องว่าง (`ore_core::joined_lines`), field address
+    ให้บรรทัดละ entry คั่นด้วย comma (`pasted_entries`, เช่นคอลัมน์ที่ copy จาก spreadsheet); ไม่มี line break ปล่อยให้ field วางเอง
 - **autosave (`autosave.rs`)** — state machine `Saving`: เก็บ `PAUSE` (0.5 s) หลังหยุดพิมพ์ และทุก `LONGEST` (5 s) ระหว่างพิมพ์ต่อ
   งานเขียนยาว ๆ จึงไม่เสี่ยงทั้งก้อน; ปิด composer เก็บที่ยังไม่เก็บทันที และ draft ที่ไม่เหลืออะไรถูกทิ้ง ไม่ค้างใน Drafts
 - **ไฟล์ที่แนบ** — จาก file dialog ของระบบ (⇧⌘A, ปุ่ม) หรือลากมาวาง → `ComposerHost::read_files` → app อ่านทีละไฟล์บน worker

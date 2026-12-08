@@ -73,3 +73,27 @@ fn an_address_reads_as_a_person_writes_it() {
     let injected = Address::new("x\r\nBcc: spy@evil.com", "a@b.com\r\n").to_string();
     assert!(!injected.contains('\n') && !injected.contains('\r'), "{injected:?}");
 }
+
+#[test]
+fn lines_pasted_into_a_one_line_field_keep_their_words_apart() {
+    assert_eq!(joined_lines("Q3 report\r\nfor review"), "Q3 report for review");
+    assert_eq!(joined_lines("Hello\nBcc: spy@evil.com"), "Hello Bcc: spy@evil.com");
+    assert_eq!(joined_lines("\n  Lunch\t on Friday \n\n\u{2028}  at noon\r"), "Lunch  on Friday at noon");
+    assert_eq!(joined_lines("\r\n\n"), "");
+}
+
+#[test]
+fn lines_pasted_into_an_address_field_are_an_entry_each() {
+    assert_eq!(pasted_entries("ploy@x.com\nanan@y.com\r\n"), "ploy@x.com, anan@y.com");
+    assert_eq!(
+        pasted_entries("Ploy Srisuk <ploy@x.com>,\nanan@y.com;\n\nnok@z.com"),
+        "Ploy Srisuk <ploy@x.com>, anan@y.com; nok@z.com"
+    );
+    assert_eq!(pasted_entries("Team:\na@b.com;"), "Team: a@b.com;", "a group goes on");
+    assert_eq!(
+        pasted_entries("Ploy Srisuk\tploy@x.com\nanan@y.com"),
+        "Ploy Srisuk ploy@x.com, anan@y.com",
+        "a tab is no line"
+    );
+    assert_eq!(parse_typed(&pasted_entries("ploy@x.com\nanan@y.com")).len(), 2);
+}

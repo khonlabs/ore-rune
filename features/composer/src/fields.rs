@@ -1,9 +1,9 @@
 //! A composer's fields: From while there is a choice, To with the Bcc button, Cc, Bcc while it
 //! shows, and Subject, each a quiet label beside its field over a hairline; then the message.
 
-use ore_core::{Account, AccountId};
+use ore_core::{Account, AccountId, ends_line, joined_lines, pasted_entries};
 use ore_ui::{Scheme, space};
-use rune::{El, Tx, col, el, row, text};
+use rune::{ClipboardContent, El, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextArea, TextInput};
 
 use crate::ComposerHost;
@@ -92,8 +92,27 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
         .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, field))
         .on_change(move |host: &mut H, tx: &mut Tx| typed(host, id, field, tx.clock()))
         .on_focus_change(move |host: &mut H, focused, _: &mut Tx| entered(host, id, field, focused))
+        .on_input_paste(move |host: &mut H, content: &ClipboardContent, _: &mut Tx| {
+            pasted(host, id, field, content.text())
+        })
         .build(k)
         .key(id.key(key(field)))
+}
+
+/// Pastes `text` across lines into header `field`, which holds one line: in Subject each break is a
+/// space, in an address field it starts the next entry, where the field alone would drop the
+/// breaks and run the words either side together. `false`, for the field's own paste, when there
+/// is no break.
+fn pasted<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, text: &str) -> bool {
+    if !text.contains(ends_line) {
+        return false;
+    }
+    let one_line = match field {
+        Field::To | Field::Cc | Field::Bcc => pasted_entries(text),
+        Field::Subject | Field::Body => joined_lines(text),
+    };
+    host.dock_mut().edit_mut(id, field).paste(&one_line);
+    true
 }
 
 /// Shows or hides the Bcc row. It can't hide while anyone is in it: they would get the message
