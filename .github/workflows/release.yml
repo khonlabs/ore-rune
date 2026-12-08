@@ -1,20 +1,23 @@
-# Ore's release, for Macs and for Windows, on GitHub's runners: scripts/release/macos.sh builds,
-# signs and notarizes the DMG and the Mac updater's zip; scripts/release/windows.sh builds the
+# Ore's release, for Macs and for Windows, on GitHub's runners: scripts/release/macos.sh builds the
+# DMG and the Mac updater's zip (signed and notarized once the signing secrets are set, ad hoc until
+# then); scripts/release/windows.sh builds the
 # installer and the Windows updater's zip; scripts/release/publish.sh adds both to the release feed
 # in khonlabs/updates, which this pushes, and Cloudflare Pages then serves at
 # https://updates.khonlabs.com/ore/release.json.
 #
-#   A v* tag            builds, signs and publishes. The tag must be the workspace's version (v0.1.0).
-#   Run workflow        builds and signs; ticking "publish" publishes as a tag does.
+#   A v* tag            builds and publishes. The tag must be the workspace's version (v0.1.0).
+#   Run workflow        builds; ticking "publish" publishes as a tag does.
 #   A pull request      that changes the release tries it: release-quick, and nothing published.
-#                       Without the signing secrets, the Mac build is tried unsigned.
+# Each run installs what it built on the runner before anything is published.
 #
 # Secrets (Settings › Secrets and variables › Actions; scripts/release/setup-secrets.sh sets them):
-#   ORE_GOOGLE_CLIENT_ID, ORE_GOOGLE_CLIENT_SECRET, ORE_MICROSOFT_CLIENT_ID   OAuth clients built in
+#   ORE_GOOGLE_CLIENT_ID, ORE_GOOGLE_CLIENT_SECRET      Ore's Google client, built in
+#   ORE_MICROSOFT_CLIENT_ID                             optional: Ore's public Microsoft client is the default
+#   UPDATES_DEPLOY_KEY                                  a deploy key with write access to khonlabs/updates
+# and, to sign Mac releases (without them they go out signed ad hoc; once they're signed, keep them so):
 #   MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD   the Developer ID Application certificate and
 #                                                       its key, exported as .p12, in base64
 #   NOTARY_KEY_P8, NOTARY_KEY_ID, NOTARY_ISSUER         an App Store Connect API key for notarizing
-#   UPDATES_DEPLOY_KEY                                  a deploy key with write access to khonlabs/updates
 name: Release
 
 on:
@@ -43,10 +46,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE: ${{ github.event_name == 'pull_request' && 'release-quick' || 'release' }}
-  PUBLISHING: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
   ORE_GOOGLE_CLIENT_ID: ${{ secrets.ORE_GOOGLE_CLIENT_ID }}
   ORE_GOOGLE_CLIENT_SECRET: ${{ secrets.ORE_GOOGLE_CLIENT_SECRET }}
-  ORE_MICROSOFT_CLIENT_ID: ${{ secrets.ORE_MICROSOFT_CLIENT_ID }}
+  # Ore's Microsoft Entra client is public: it is in every copy of the app.
+  ORE_MICROSOFT_CLIENT_ID: ${{ secrets.ORE_MICROSOFT_CLIENT_ID || 'b0c806e4-5c3e-4717-abbf-9bc9ed6e35ed' }}
 
 jobs:
   macos:
@@ -54,15 +57,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 120
     env:
+      # Signed and notarized once the signing secrets are set; ad hoc until then.
       UNSIGNED: ${{ secrets.MACOS_CERTIFICATE_P12 == '' && '1' || '0' }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Signing is set up for a release
-        if: env.PUBLISHING == 'true' && env.UNSIGNED == '1'
-        run: |
-          echo "::error::A release needs MACOS_CERTIFICATE_P12 and the other signing secrets"
-          exit 1
+      - uses: actions/checkout@v7
 
       - name: Toolchain
         run: |
@@ -144,7 +142,7 @@ jobs:
             || fail "the updater's Ore.app isn't $version"
           echo "Ore $version installs from the DMG and the updater's zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ore-macos
           path: ${{ runner.temp }}/dist/
@@ -168,7 +166,7 @@ jobs:
       # aws-lc's own assembled objects, for want of NASM on the runner.
       AWS_LC_SYS_PREBUILT_NASM: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Toolchain
         run: |
@@ -233,7 +231,7 @@ jobs:
           fi
           echo "Ore $version installs, opens and uninstalls"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ore-windows
           path: ${{ runner.temp }}/dist/
@@ -249,7 +247,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: ore-rune
 
@@ -263,13 +261,13 @@ jobs:
           fi
           echo "VERSION=$version" >>"$GITHUB_ENV"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: khonlabs/updates
           path: updates
           ssh-key: ${{ secrets.UPDATES_DEPLOY_KEY }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: ore-*
           merge-multiple: true

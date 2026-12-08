@@ -32,8 +32,9 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 GitHub Actions releases Ore for Macs and Windows (`.github/workflows/release.yml`). Raise the version in the root
 `Cargo.toml`, write `ReleaseNotes/<version>.html`, and push a tag `v<version>`:
 
-- `scripts/release/macos.sh` builds Ore.app for Apple silicon Macs (macOS 13 and later), signs it with Khon Labs'
-  Developer ID and notarizes it: a DMG, and a zip for copies of Ore to update from.
+- `scripts/release/macos.sh` builds Ore.app for Apple silicon Macs (macOS 13 and later): a DMG, and a zip for copies
+  of Ore to update from. For now it is signed ad hoc; once the signing secrets are set, it is signed with Khon Labs'
+  Developer ID and notarized, and from then on it should stay so.
 - `scripts/release/windows.sh` builds Ore for 64-bit Windows: an installer that puts it in the person's own
   `%LOCALAPPDATA%\Programs\Ore` without an administrator (`apps/desktop/bundle/ore.iss`, Inno Setup), and a zip for
   copies of Ore to update from. Neither is signed yet.
@@ -201,11 +202,12 @@ on the taskbar counts the mail unread in your inboxes, as All Inboxes does. Shor
 and lists every key Ore has, from the same tables the keys are read by. Each choice holds at once and from one launch
 to the next.
 
-On a Mac, General ends with Updates: which Ore this is, and whether a newer one is out. Ore looks a little after it
-opens and every six hours, downloads a newer Ore on its own, and puts it in place as you quit, or at once with Restart
-to Update. A download goes in only when it is Khon Labs' notarized app and is exactly what the release feed
-(`https://updates.khonlabs.com/ore/release.json`) says. A copy that can't replace itself (still on its disk image,
-or in a folder it can't write to) says why and links to the download instead.
+On a Mac and on Windows, General ends with Updates: which Ore this is, and whether a newer one is out. Ore looks a
+little after it opens and every six hours, downloads a newer Ore on its own, and puts it in place as you quit, or at
+once with Restart to Update. A download goes in only when it is exactly what the release feed
+(`https://updates.khonlabs.com/ore/release.json`) says and, on a Mac, Ore whole; a Mac copy that is Khon Labs'
+notarized app takes only another. A copy that can't replace itself (still on its disk image, not installed with
+Ore's installer, or in a folder it can't write to) says why and links to the download instead.
 
 Accounts lists your accounts in the order the sidebar shows them: drag one by its handle, or press ⌥↑ or ⌥↓, to
 move it. Open one to change what the sidebar calls it, the name people see on mail you send, the other addresses you

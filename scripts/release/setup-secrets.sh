@@ -199,6 +199,8 @@ GOOGLE_CLIENT_JSON="${GOOGLE_CLIENT_JSON:-$HOME/.config/ore/google-client.json}"
 MICROSOFT_CLIENT_ID="b0c806e4-5c3e-4717-abbf-9bc9ed6e35ed"
 SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
+# Whether Mac releases are signed: without it they go out signed ad hoc, as Ore is released for now.
+SIGNING=0
 
 banner "Ore release: GitHub Actions secrets"
 
@@ -235,6 +237,11 @@ pause
 
 # ── 3 ────────────────────────────────────────────────────────────────────
 stage "Developer ID certificate, exported as .p12"
+say "Signed and notarized, Ore opens on a Mac without a warning and keeps its keychain access"
+say "across updates. Without it, Mac releases go out signed ad hoc."
+warn "Once Mac releases are signed, keep them signed: a signed copy never takes an unsigned update."
+if confirm "Sign Mac releases from now on?"; then SIGNING=1; fi
+if (( SIGNING )); then
 say "CI signs Ore.app with Khon Labs' Developer ID Application certificate and its private key."
 open -a "Keychain Access" >/dev/null 2>&1 || warn "open Keychain Access yourself"
 step "In Keychain Access: the login keychain → My Certificates."
@@ -266,9 +273,14 @@ note "Keep the .p12 and its password in the password manager (updates/README.md)
 if confirm "Move $P12_PATH to the Trash now?"; then
   mv "$P12_PATH" "$HOME/.Trash/" && say "${GREEN}✓${RESET} moved to the Trash"
 fi
+else
+  note "Mac releases stay unsigned; run this again to sign them later."
+  pause
+fi
 
 # ── 4 ────────────────────────────────────────────────────────────────────
 stage "App Store Connect API key, for notarizing"
+if (( SIGNING )); then
 say "CI notarizes with an API key rather than your Apple ID."
 open_url "https://appstoreconnect.apple.com/access/integrations/api"
 step "Users and Access → Integrations → App Store Connect API → Team Keys."
@@ -296,6 +308,9 @@ set_secret NOTARY_KEY_P8 "$(cat "$P8_PATH")"$'\n'
 set_secret NOTARY_KEY_ID "$NOTARY_KEY_ID"
 set_secret NOTARY_ISSUER "$NOTARY_ISSUER"
 note "Keep the .p8 in the password manager: App Store Connect won't give it again."
+else
+  note "Skipped: Mac releases stay unsigned."
+fi
 pause
 
 # ── 5 ────────────────────────────────────────────────────────────────────
@@ -329,13 +344,15 @@ pause
 stage "Check"
 say "The secrets $GH_REPO now has (names only):"
 gh secret list | awk '{ print "    " $1 }'
-for name in ORE_GOOGLE_CLIENT_ID ORE_GOOGLE_CLIENT_SECRET ORE_MICROSOFT_CLIENT_ID MACOS_CERTIFICATE_P12 \
-  MACOS_CERTIFICATE_PASSWORD NOTARY_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER UPDATES_DEPLOY_KEY; do
+needed=(ORE_GOOGLE_CLIENT_ID ORE_GOOGLE_CLIENT_SECRET UPDATES_DEPLOY_KEY)
+(( SIGNING )) && needed+=(MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD NOTARY_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER)
+for name in "${needed[@]}"; do
   gh secret list | awk '{ print $1 }' | grep -qx "$name" || warn "$name is missing"
 done
+(( SIGNING )) || note "Mac releases go out signed ad hoc until the signing secrets are set."
 say ""
-say "Next: Actions › Release › Run workflow builds and signs without publishing;"
-say "a tag v<version> (the workspace's version) builds, signs and publishes."
+say "Next: Actions › Release › Run workflow builds without publishing;"
+say "a tag v<version> (the workspace's version) builds and publishes."
 pause "Press Enter to finish"
 
 finish

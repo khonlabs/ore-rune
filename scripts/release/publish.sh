@@ -31,7 +31,6 @@ NOTES="$ROOT/ReleaseNotes/$VERSION.html"
 [[ -d "$FEED_DIR" ]] || fail "feed folder $FEED_DIR not found (set UPDATES_DIR to the khonlabs/updates checkout)"
 [[ -f "$NOTES" ]] || fail "release notes ReleaseNotes/$VERSION.html not found"
 for platform in macos windows; do
-  [[ ! -e "$DIST/UNSIGNED-$platform" ]] || fail "the $platform build in $DIST was made to try the build, unsigned; build it signed"
   [[ ! -e "$DIST/QUICK-$platform" ]] || fail "the $platform build in $DIST was made to try the build, with release-quick; build it with release"
 done
 
