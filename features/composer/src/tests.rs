@@ -591,6 +591,35 @@ fn file_of(rt: &Runtime<Host>) -> OutgoingAttachment {
 }
 
 #[test]
+fn composers_that_dont_fit_wait_in_a_menu_and_open_from_it() {
+    let mut rt = Runtime::new(Host::new(), view_all, (900.0, 640.0), Env { system_dark: false, scale: 1.0 });
+    rt.frame(0.0);
+    for _ in 0..8 {
+        rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
+        settle(&mut rt);
+    }
+    assert_eq!(shown_panels(&rt), ["composer-7-panel", "composer-8-panel"], "the newest, beside the one expanded");
+    for key in shown_panels(&rt) {
+        let (x, _) = rt.find(&key).unwrap();
+        assert!((0.0..900.0).contains(&x), "{key} is in the window, at {x}");
+    }
+    assert!(texts(&rt).contains(&"6 More".to_owned()), "{:?}", texts(&rt));
+
+    click(&mut rt, "composer-more");
+    click(&mut rt, "composer-2-more");
+    assert_eq!(rt.state.dock.expanded().map(|id| id.key("panel")), Some("composer-2-panel".to_owned()));
+    assert_eq!(shown_panels(&rt), ["composer-2-panel", "composer-8-panel"], "the newest minimized beside it");
+    assert!(rt.find("composer-2-more").is_none(), "the menu closed");
+}
+
+/// The keys of the composers' panels that show, in the order they lie.
+fn shown_panels(rt: &Runtime<Host>) -> Vec<String> {
+    let is_panel = |key: &str| key.starts_with("composer-") && key.ends_with("-panel");
+    let shown = rt.elements().into_iter().filter(|element| !element.exiting);
+    shown.filter_map(|element| element.key).filter(|key| is_panel(key)).collect()
+}
+
+#[test]
 fn a_draft_written_elsewhere_is_saved_in_its_place() {
     let mut rt = window();
     let elsewhere = message(&rt.state.store, "lunch-re@example.com");
