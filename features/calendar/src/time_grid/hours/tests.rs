@@ -105,6 +105,20 @@ fn an_event_dragged_across_a_day_and_down_the_hours_moves_there_once_let_go() {
 }
 
 #[test]
+fn an_event_carried_past_the_pages_edge_holds_at_its_last_day() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    let (tuesday, sunday) = (date(2026, 12, 8), date(2026, 12, 13));
+    let at_standup = grab(&rt, &standup, tuesday);
+    let day = element(&rt, &format!("hours-{tuesday}")).rect[2];
+    let by = [10.0 * day, 0.0];
+    carry(&mut rt, at_standup, by);
+    assert!(shown(&rt, &format!("lifted-{sunday}")), "its ghost on Sunday, the page's last day: not out of sight");
+    let_go(&mut rt, at_standup, by);
+    assert_eq!(time_of(&rt, &standup), utc("2026-12-13T09:00:00Z", "2026-12-13T09:15:00Z"), "where its ghost was");
+}
+
+#[test]
 fn a_ghost_keeps_the_place_of_the_event_held_where_it_starts_and_else_spans_the_day() {
     let held = GridPlaced { column: 1, columns: 3, ..slot(540, 600) };
     let ghost = |start, end, held: Option<&GridPlaced>| ghost_slot(slot(0, 0).id, [start, end], held.cloned());
