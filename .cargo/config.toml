@@ -1,0 +1,7 @@
+# Ore's Windows program carries the C runtime in itself (static CRT), so a PC without the Visual C++
+# Redistributable still runs it: the installer has nothing else to install.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

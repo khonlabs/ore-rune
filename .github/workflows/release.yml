@@ -113,6 +113,37 @@ jobs:
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: scripts/release/macos.sh "$RUNNER_TEMP/dist"
 
+      # What a person does with the DMG, and what the updater does with the zip.
+      - name: Install check
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          version="$(scripts/release/version.sh)"
+          dmg="$RUNNER_TEMP/dist/Ore-$version.dmg"
+          zip="$RUNNER_TEMP/dist/Ore-$version-macos-arm64.zip"
+          mount="$(hdiutil attach -nobrowse -readonly "$dmg" | awk -F'\t' '/\/Volumes\// { print $NF }')"
+          [[ -d "$mount/Ore.app" ]] || fail "the DMG holds no Ore.app"
+          [[ -L "$mount/Applications" ]] || fail "the DMG has no link to Applications"
+          apps="$RUNNER_TEMP/Applications"
+          mkdir -p "$apps"
+          ditto "$mount/Ore.app" "$apps/Ore.app"
+          hdiutil detach "$mount"
+          app="$apps/Ore.app"
+          codesign --verify --deep --strict "$app" || fail "Ore.app's signature doesn't hold"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$version" ]] || fail "Ore.app isn't $version"
+          [[ "$(lipo -archs "$app/Contents/MacOS/ore")" == arm64 ]] || fail "ore isn't built for Apple silicon"
+          if otool -L "$app/Contents/MacOS/ore" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
+            fail "ore links libraries a Mac doesn't have"
+          fi
+          if [[ "$UNSIGNED" == 0 ]]; then
+            spctl --assess --type execute -vv "$app" || fail "Gatekeeper turns Ore.app away"
+          fi
+          unzipped="$RUNNER_TEMP/unzipped"
+          ditto -x -k "$zip" "$unzipped"
+          [[ "$(ls "$unzipped")" == Ore.app ]] || fail "the updater's zip should hold Ore.app alone"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$unzipped/Ore.app/Contents/Info.plist")" == "$version" ]] \
+            || fail "the updater's Ore.app isn't $version"
+          echo "Ore $version installs from the DMG and the updater's zip"
+
       - uses: actions/upload-artifact@v4
         with:
           name: ore-macos
@@ -156,6 +187,51 @@ jobs:
 
       - name: Build and package
         run: scripts/release/windows.sh "$(cygpath -u "$RUNNER_TEMP")/dist"
+
+      # What a person does with the installer, then what the uninstaller undoes.
+      - name: Install, open and uninstall
+        run: |
+          fail() { echo "::error::$*"; [[ ! -f "$log" ]] || cat "$log"; exit 1; }
+          version="$(scripts/release/version.sh)"
+          dist="$(cygpath -u "$RUNNER_TEMP")/dist"
+          log="$(cygpath -u "$RUNNER_TEMP")/install.log"
+          app="$(cygpath -u "$LOCALAPPDATA")/Programs/Ore"
+          start="$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/Ore.lnk"
+          7z l -ba "$dist/Ore-$version-windows-x64.zip" | awk '{ print $NF }' | grep -qx ore.exe \
+            || fail "the updater's zip should hold ore.exe"
+
+          MSYS_NO_PATHCONV=1 "$dist/Ore-$version-windows-x64-setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/LOG=$(cygpath -w "$log")" \
+            || fail "the installer failed"
+          [[ -f "$app/ore.exe" ]] || fail "no ore.exe in $app"
+          [[ -f "$app/unins000.exe" ]] || fail "no uninstaller beside ore.exe, where the updater looks for it"
+          [[ -f "$start" ]] || fail "no Ore in the Start menu"
+          MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\Classes\Ore.mailto\shell\open\command' /ve || fail "mailto: isn't registered"
+          MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore || fail "Ore isn't among Default apps"
+          if grep -aqi 'vcruntime140' "$app/ore.exe"; then
+            fail "ore.exe needs VCRUNTIME140.dll, which a fresh Windows may not have"
+          fi
+
+          # Opening it on a runner (no GPU of its own) only warns: Ore may not get a window here.
+          "$app/ore.exe" &
+          pid=$!
+          sleep 15
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "Ore was still open after 15 s"
+          else
+            wait "$pid" && code=0 || code=$?
+            echo "::warning::Ore closed within 15 s of opening on the runner (exit $code)"
+          fi
+          taskkill //F //IM ore.exe >/dev/null 2>&1 || true
+          sleep 2
+
+          MSYS_NO_PATHCONV=1 "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART || fail "the uninstaller failed"
+          for _ in $(seq 60); do [[ -e "$app/ore.exe" ]] || break; sleep 1; done
+          [[ ! -e "$app/ore.exe" ]] || fail "the uninstaller left ore.exe"
+          [[ ! -e "$start" ]] || fail "the uninstaller left Ore in the Start menu"
+          if MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore >/dev/null 2>&1; then
+            fail "the uninstaller left Ore among Default apps"
+          fi
+          echo "Ore $version installs, opens and uninstalls"
 
       - uses: actions/upload-artifact@v4
         with:

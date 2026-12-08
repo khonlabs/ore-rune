@@ -2308,7 +2308,10 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
     เช็กกับ requirement เดียวกับ updater, notarize (API key, Apple ID หรือ keychain profile) + staple app, zip ให้ updater,
     DMG (create-dmg, `scripts/dmg/`), notarize + staple DMG
   - `scripts/release/windows.sh` (runner `windows-2022`, Git Bash) — build `x86_64-pc-windows-msvc`, zip ของ `ore.exe` ให้
-    updater, installer ของ Inno Setup (`ore.iss`); ยังไม่ sign
+    updater, installer ของ Inno Setup (`ore.iss`); ยังไม่ sign; C runtime อยู่ใน `ore.exe` เอง (`+crt-static` ใน
+    `.cargo/config.toml`) จึงไม่ต้องมี Visual C++ Redistributable
+  - ทุก run ลองติดตั้งจริงบน runner: Mac เปิด DMG, copy Ore.app ออกมาเช็ก signature, arm64, library, zip ของ updater;
+    Windows ติดตั้งแบบ silent, เช็ก folder, Start menu, `mailto:`, ไม่พึ่ง VCRUNTIME140, ลองเปิด, แล้วถอนการติดตั้ง
   - `scripts/release/publish.sh` — ไม่รับ build ที่ unsigned หรือ quick, ไฟล์ที่มีแล้ว, หรือ version ที่ไม่ใหม่กว่า feed; ลง
     `updates/public/ore/releases/` พร้อมหน้า notes ที่มีลิงก์ดาวน์โหลด แล้วเขียน `release.json` เป็นอย่างสุดท้าย — ไม่วางข้าง
     `appcast.xml` ของ Ore (Swift) เพราะ `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; workflow
