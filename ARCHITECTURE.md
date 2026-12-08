@@ -282,6 +282,11 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
     ขีดเส้น (`unlined`); ไม่มีฟอนต์ script หรือตำแหน่งอิสระ (position, float) — ทุกอย่างไหลจากบนลงล่างแบบที่ client เมลทำ
   - ย่อหน้าหนึ่งมีบรรทัดขนาดเดียว (ขนาด + line height): Rune ให้ทุกบรรทัดของ text หนึ่งสูงเท่าบรรทัดสูงสุด บรรทัดที่ขนาดต่างจึง
     เป็นย่อหน้าของมันเองที่ติดกัน (ไม่มี `Space`) และ copy ห่างหนึ่งบรรทัด
+  - **color scheme** (CSS `color-scheme`) — `Document` คือที่หน้าต่างสว่างอ่าน; `color_scheme()` บอกสีที่หน้าออกแบบไว้
+    (`ColorScheme::Light`/`Dark`, `None` = ไม่กำหนดสี จึงวาดด้วยสีของ Ore) และหน้าที่อ่านได้ทั้งสองแบบมีที่หน้าต่างมืดอ่าน
+    (`with_dark`) — `in_window(window)` คืนที่หน้าต่างนั้นอ่าน; ทั้งสองแบบใช้ตาราง `sources` เดียวกัน (`SourceId` เดียวกัน รูปจึงโหลด
+    ครั้งเดียว) และ `Bodies` เก็บ `Document` ทั้งก้อน. Ore ไม่กลับสีหน้าที่ไม่ได้บอกว่าอ่านในที่มืดได้ (การเดาแบบ Gmail/Outlook ทำให้
+    logo ปุ่ม และสีของแบรนด์ผิด) — หน้านั้นวาดบนหน้าสว่างตามที่ออกแบบ เหมือน Apple Mail
   - ลิงก์เป็น `Href` (web, mail หรือ phone เท่านั้น — กฎเดียวของสิ่งที่ Ore เปิดได้ ทั้งในเมลและใน event: ที่อยู่ของ video call ก็คือ
     `Conference::video_link` → `Href` ที่เป็น web); `Href::risks` บอกว่าลิงก์หลอกตาไหม (user name หน้า host, IDN,
     IP ตรง ๆ, ข้อความลิงก์เป็น address อื่น) โดยเทียบกับ `Document::link_texts`; `LinkCheck::of(href, shown)` คือลิงก์ที่กดแล้ว
@@ -308,10 +313,19 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   - CSS (`css.rs`, `css/values.rs`): `style` attribute, sheet ใน `<style>` (`css/sheet.rs`) และ presentational attribute (`bgcolor`,
     `align`, `width`, `cellpadding` …) เรียงตามที่ browser ใช้ (specificity, `!important`); ค่าที่สืบทอด (สี, ขนาด, line height,
     จัดข้อความ) ไหลลงลูก; ค่า default ของ browser สำหรับ `th`, `small`, `big`, heading, list และตาราง (`html/style.rs`)
-  - sheet อ่าน selector แบบ type, class, id, `*` ต่อด้วย descendant/child; selector อื่น (sibling, attribute, pseudo-class นอกจาก
-    `:link`) ไม่ match อะไร และ at-rule ข้ามทั้งก้อน (media query คือ layout ของมือถือหรือ dark theme ที่หน้าวาดเอง). matching มี
+  - sheet อ่าน selector แบบ type, class, id, `*`, `:root` ต่อด้วย descendant/child; selector อื่น (sibling, attribute,
+    pseudo-class นอกจาก `:link` และ `:root`) ไม่ match อะไร. `@media` (`css/media.rs`) ประเมินแบบ Media Queries 4 (ไม่รู้ = ไม่ใช้)
+    ต่อ scheme ที่อ่าน: `prefers-color-scheme` ตอบตาม scheme นั้น, `all`/`screen` จริง, `print` และ media อื่นไม่จริง, feature
+    อื่น (ความกว้าง ความละเอียด …) ไม่รู้ — layout ของมือถือจึงไม่ถูกใช้; `@media` ซ้อนได้ `MAX_MEDIA_NESTING` 4 ชั้น
+    (ใช้เมื่อทุกชั้นจริง) at-rule อื่นข้ามทั้งก้อน. matching มี
     ขอบเขต: rule ถูกจัดตามสิ่งที่ element ต้องเป็น, ไล่ ancestor ไม่เกิน `MAX_ANCESTORS` 128, ทั้งหน้าไม่เกิน `MATCHING_BUDGET`
     4,000,000 การทดสอบ (เกินแล้ว sheet หยุดใช้ — หน้ายังอ่านได้ด้วย inline style)
+  - **readings** (`html.rs`) — scheme ที่หน้าใช้มาจาก `color-scheme` ของ root (`html`/`:root`, ชื่อเก่า `supported-color-schemes`
+    ของ WebKit ก็นับ) หรือถ้า root เป็น `normal` ก็ `<meta name="color-scheme">` ตัวแรกที่อ่านได้ (meta ชื่อเก่าเป็นที่สุดท้าย)
+    (`css/schemes.rs`): ทั้งสองแบบ → ตามหน้าต่าง, แบบเดียว (`only dark`, `light`) → แบบนั้นเสมอ, ไม่บอก → สว่าง. root อ่าน sheet ที่
+    `prefers-color-scheme` ของหน้าต่าง (แบบ browser) แล้วหน้าอ่านด้วย scheme ที่ใช้; หน้าที่สองแบบอ่านเหมือนกันมีแบบเดียว
+  - ซ่อน (`Declared::hidden`): `display: none`, `visibility: hidden`, `opacity: 0`, `mso-hide: all` และกล่องสูง 0 ที่ตัดส่วนเกิน (`max-height`/`height` 0 กับ
+    `overflow: hidden` — แบบที่เมลใช้สลับรูปของ dark mode) โดยค่าหลังสุดของ cascade ชนะ (rule ใน `@media` เปิดกล่องคืนได้)
   - กล่อง (`html/containers.rs`): element ที่เป็นกล่อง, flex หรือตาราง เป็น `Frame`/`Row`/`Table`; margin ยุบผ่านกล่องที่ไม่มี
     padding หรือขอบด้านนั้นแบบ CSS, กล่องว่างที่ไม่วาดอะไรไม่เกิดเป็น block; รูปใน `html/pictures.rs`; `flow.rs` ต่อข้อความเป็นย่อหน้า: ย่อหน้าที่มีแต่ nbsp หรือ zero-width (ที่ Outlook ใช้เว้นบรรทัด)
     เป็นบรรทัดว่างสูงเท่าข้อความของมัน, whitespace ล้วนไม่เป็นอะไร, ข้อความขนาด 0 ไม่กินที่
@@ -320,8 +334,10 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
 - **reader (`features/reader`)** — `body.rs` วาด `Document` เป็น selection เดียวทั้งหน้า (copy เป็น plain text
   ย่อหน้าห่างกัน, list copy พร้อม marker): `body/boxes.rs` (กล่องและแถว), `body/tables.rs` (grid; `shares` แบ่งความกว้าง
   column), `body/text.rs`, `body/lists.rs`, `body/pictures.rs`. สิ่งที่หน้ากำหนดวาดตามนั้น (สี ขนาดตัวอักษร ระยะ ความกว้าง)
-  — ขนาดตัวอักษรของหน้าโตตาม `TextScale` ด้วย; สิ่งที่หน้าไม่กำหนดเป็นรูปของ Ore. หน้าที่กำหนดสีเองออกแบบมาบนพื้นขาว จึงวาดบน
-  `Scheme::paper` (Kit สว่าง) ทั้งสองโหมด; หน้าที่ไม่มีสีใช้ Kit ของ theme. ระยะและตัวอักษรจาก `ore_ui::prose` ที่ขนาดซึ่งผู้ใช้อ่าน
+  — ขนาดตัวอักษรของหน้าโตตาม `TextScale` ด้วย; สิ่งที่หน้าไม่กำหนดเป็นรูปของ Ore. หน้าวาดตามที่หน้าต่างอ่าน (`body::shown` =
+  `Document::in_window` ของ appearance ปัจจุบัน — เปลี่ยน appearance ก็เปลี่ยนทันที ไม่อ่านใหม่) บนหน้าของ scheme ที่มันออกแบบไว้
+  (`Scheme::pages`: หน้าสว่างหรือหน้ามืด); หน้าที่ไม่มีสีใช้ Kit ของ theme. ลิงก์ (`links::press`) และ Copy ใช้ที่หน้าต่างนั้นอ่าน
+  ส่วน transcript ใช้ที่หน้าต่างสว่างอ่าน (คำเดียวกัน). ระยะและตัวอักษรจาก `ore_ui::prose` ที่ขนาดซึ่งผู้ใช้อ่าน
   (`ReaderHost::text_scale` — preview ที่แสดงแทน body ก็ใหญ่ตาม, ความกว้างของ marker โตตามตัวอักษร); ลิงก์สี ink ขีดเส้นใต้จาง ๆ
   (ไม่ใช้ signal); ลิงก์ที่เสี่ยงขึ้น dialog บอกเหตุผล และแสดง address โดยเน้น host แบบ address bar ก่อนเปิด
   (`links.rs`; Cancel เป็นปุ่ม default ที่ Return/Space/Escape ไปถึง, เปิดลิงก์ได้ต้องกด Open Link เท่านั้น); รูปจากเว็บซ่อนไว้จนผู้ใช้กด
@@ -2520,6 +2536,8 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 - **8pt grid** — ระยะทุกค่ามาจาก `ore_ui::space` (`XS`=4 half-step, `SM`=8, `MD`=16, `LG`=24, `XL`=32); test ตรวจว่าทุก token อยู่บน grid
 - **สี (ink + signal)** — `Theme::new(accent)` สร้าง `Kit` จาก `PaletteSeed` ของทุก scheme ครั้งเดียว (light: page #FFFFFF,
   ink #161616 · dark: page #161616, ink #F2F2F2); `Theme::ore()` = `Theme::new(Accent::Ore)`
+  - **`Pages`** — `Scheme::pages` คือ Kit สว่างและ Kit มืดที่เมลวาดบนตามสีที่หน้าออกแบบไว้ ไม่ว่า appearance ไหน (ทั้งสองแบบมีใน
+    ทุก `Scheme` และตาม contrast ของมัน)
   - **signal** ใช้เฉพาะ unread dot, flag และ "ตอนนี้" ของปฏิทิน (เส้นเวลาปัจจุบัน, วงกลมของวันนี้ในหัววัน mini month และ Year,
     ชื่อเดือนนี้ใน Year) — accent ของ kit มาจาก signal จึงไม่ใช้ `bg_accent`/`text_accent` แทนสีอื่นในปฏิทิน; ตัวอักษรบน signal
     เป็นสีขาว (`alternateSelectedControlTextColor` ของต้นฉบับ) จึงอ่านได้บน accent ทุกสี

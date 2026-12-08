@@ -6,13 +6,26 @@ fn element(name: &str, classes: &[&str], id: Option<&str>) -> Element {
         id: id.map(str::to_owned),
         classes: classes.iter().map(|class| (*class).to_owned()).collect(),
         link: false,
+        root: false,
     }
 }
 
-/// The values `property` takes from the rules `element` matches, in the order they apply.
+/// The values `property` takes from the rules `element` matches, in the order they apply, in a
+/// light reading.
 fn values(sheet: &Sheet, property: &str, element: &Element, ancestors: &[&Element]) -> Vec<String> {
+    values_in(ColorScheme::Light, sheet, property, element, ancestors)
+}
+
+/// The values `property` takes from the rules `element` matches in `scheme`.
+fn values_in(
+    scheme: ColorScheme,
+    sheet: &Sheet,
+    property: &str,
+    element: &Element,
+    ancestors: &[&Element],
+) -> Vec<String> {
     sheet
-        .matching(element, ancestors, &mut Budget::default())
+        .matching(element, ancestors, scheme, &mut Budget::default())
         .expect("within the budget")
         .into_iter()
         .flatten()
@@ -76,9 +89,10 @@ fn a_page_that_spends_its_matching_budget_matches_no_more() {
     sheet.add(".a .b { color: red }");
     let (a, b) = (element("div", &["a"], None), element("p", &["b"], None));
     let mut budget = Budget::default();
-    assert!(sheet.matching(&b, &[&a], &mut budget).is_some_and(|matched| matched.len() == 1));
+    let light = ColorScheme::Light;
+    assert!(sheet.matching(&b, &[&a], light, &mut budget).is_some_and(|matched| matched.len() == 1));
     let mut spent = Budget(1);
-    assert_eq!(sheet.matching(&b, &[&a], &mut spent), None, "out of budget, the sheet is given up");
+    assert_eq!(sheet.matching(&b, &[&a], light, &mut spent), None, "out of budget, the sheet is given up");
 }
 
 #[test]
@@ -90,4 +104,58 @@ fn only_the_nearest_ancestors_are_looked_through() {
     ancestors.extend(std::iter::repeat_n(&div, MAX_ANCESTORS));
     ancestors.push(&near);
     assert_eq!(values(&sheet, "color", &element("p", &[], None), &ancestors), ["blue"]);
+}
+
+#[test]
+fn a_dark_theme_the_page_gives_itself_applies_to_its_dark_reading() {
+    let mut sheet = Sheet::default();
+    sheet.add(
+        ".card { color: #202124 } \
+         @media (prefers-color-scheme: dark) { .card { color: #e8eaed !important } } \
+         @media screen and (prefers-color-scheme: light) { .card { color: #3c4043 } }",
+    );
+    let card = element("div", &["card"], None);
+    assert_eq!(values_in(ColorScheme::Light, &sheet, "color", &card, &[]), ["#202124", "#3c4043"]);
+    assert_eq!(values_in(ColorScheme::Dark, &sheet, "color", &card, &[]), ["#202124", "#e8eaed"]);
+}
+
+#[test]
+fn media_inside_media_apply_where_both_hold() {
+    let mut sheet = Sheet::default();
+    sheet.add(
+        "@media screen { @media (prefers-color-scheme: dark) { p { color: white } } p { margin: 0 } } \
+         @media (prefers-color-scheme: dark) { @media (max-width: 600px) { p { color: red } } } \
+         @MEDIA(prefers-color-scheme:dark){p{padding:4px}} @media print { p { color: black } } @media; \
+         @supports (display: grid) { p { color: red } } p { border: 0 }",
+    );
+    let p = element("p", &[], None);
+    assert_eq!(values_in(ColorScheme::Dark, &sheet, "color", &p, &[]), ["white"]);
+    assert!(values_in(ColorScheme::Light, &sheet, "color", &p, &[]).is_empty());
+    assert_eq!(values_in(ColorScheme::Light, &sheet, "margin", &p, &[]), ["0"]);
+    assert_eq!(values_in(ColorScheme::Dark, &sheet, "padding", &p, &[]), ["4px"]);
+    assert_eq!(values(&sheet, "border", &p, &[]), ["0"], "the rules after every at-rule are read");
+}
+
+#[test]
+fn media_nested_past_any_pages_need_are_left_out() {
+    let open = "@media screen { ".repeat(MAX_MEDIA_NESTING + 1);
+    let close = "} ".repeat(MAX_MEDIA_NESTING + 1);
+    let mut sheet = Sheet::default();
+    sheet.add(&format!("{open} p {{ color: red }} {close} p {{ margin: 0 }}"));
+    let p = element("p", &[], None);
+    assert!(values(&sheet, "color", &p, &[]).is_empty());
+    assert_eq!(values(&sheet, "margin", &p, &[]), ["0"]);
+    let mut crafted = Sheet::default();
+    crafted.add(&"@media screen{".repeat(100_000));
+    assert!(crafted.is_empty());
+}
+
+#[test]
+fn root_matches_the_pages_root_element() {
+    let mut sheet = Sheet::default();
+    sheet.add(":root { color-scheme: light dark } html { color-scheme: light } p:root { color: red }");
+    let root = Element { root: true, ..element("html", &[], None) };
+    assert_eq!(values(&sheet, "color-scheme", &root, &[]), ["light", "light dark"], ":root is a class's weight");
+    assert!(values(&sheet, "color", &element("p", &[], None), &[]).is_empty());
+    assert_eq!(values(&sheet, "color-scheme", &element("html", &[], None), &[]), ["light"], "a stray <html>");
 }

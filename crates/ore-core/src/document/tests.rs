@@ -76,20 +76,53 @@ fn pictures_are_listed_in_the_order_they_stand_in_a_line() {
 }
 
 #[test]
-fn a_page_that_sets_colours_anywhere_is_coloured() {
+fn a_page_that_sets_colours_anywhere_is_drawn_on_the_light_page_it_was_designed_on() {
+    let light = Some(ColorScheme::Light);
     let plain = Document::new(vec![Block::Paragraph(Text::plain("Hi"))], Vec::new());
-    assert!(!plain.is_coloured(), "the reader's colours");
+    assert_eq!(plain.color_scheme(), None, "the reader's colours");
     let framed = |look: Look| {
         Document::new(vec![Block::Quote(vec![Block::Frame(Frame { look, ..Frame::default() })])], Vec::new())
     };
-    assert!(framed(Look { fill: Some(Color::WHITE), ..Look::default() }).is_coloured());
+    assert_eq!(framed(Look { fill: Some(Color::WHITE), ..Look::default() }).color_scheme(), light);
     let line = Border { width: Px::new(1.0), color: Some(Color::rgb(218, 220, 224)) };
-    assert!(framed(Look { border: Sides::all(line), ..Look::default() }).is_coloured());
+    assert_eq!(framed(Look { border: Sides::all(line), ..Look::default() }).color_scheme(), light);
     let roomy = Look { padding: Sides::all(Px::new(16.0)), ..Look::default() };
-    assert!(!framed(roomy).is_coloured(), "room alone sets no colour");
+    assert_eq!(framed(roomy).color_scheme(), None, "room alone sets no colour");
     let ink = Style { color: Some(Color::rgb(60, 64, 67)), ..Style::default() };
     let text = Text::new("Hi".to_owned(), vec![Styled { range: 0..2, style: ink }], Vec::new());
-    assert!(Document::new(vec![Block::Paragraph(text)], Vec::new()).is_coloured());
+    assert_eq!(Document::new(vec![Block::Paragraph(text)], Vec::new()).color_scheme(), light);
+}
+
+#[test]
+fn a_page_is_drawn_in_the_scheme_it_says_it_reads_in_else_light_where_it_sets_colours() {
+    let words = || vec![Block::Paragraph(Text::plain("Hi"))];
+    let filled = || {
+        let look = Look { fill: Some(Color::WHITE), ..Look::default() };
+        vec![Block::Frame(Frame { look, blocks: words(), link: None })]
+    };
+    assert_eq!(Document::new(words(), Vec::new()).color_scheme(), None, "the reader's own");
+    assert_eq!(Document::new(filled(), Vec::new()).color_scheme(), Some(ColorScheme::Light), "designed on white");
+    let said = Document::new(words(), Vec::new()).drawn_in(ColorScheme::Dark);
+    assert_eq!(said.color_scheme(), Some(ColorScheme::Dark), "on its canvas, colours or not");
+}
+
+#[test]
+fn a_dark_window_reads_a_page_that_reads_in_both_schemes_its_own_way() {
+    let logo = ImageSource::Remote(href("https://x.example/logo.png"));
+    let dark_logo = ImageSource::Remote(href("https://x.example/logo-dark.png"));
+    let light = Document::new(vec![Block::Image(image(0))], vec![logo.clone()]).drawn_in(ColorScheme::Light);
+    let night =
+        Document::new(vec![Block::Image(image(1))], vec![logo.clone(), dark_logo.clone()]).drawn_in(ColorScheme::Dark);
+    let page = light.with_dark(night.clone());
+    assert_eq!(page.in_window(ColorScheme::Light).blocks, [Block::Image(image(0))]);
+    assert_eq!(page.in_window(ColorScheme::Light).color_scheme(), Some(ColorScheme::Light));
+    assert_eq!(page.in_window(ColorScheme::Dark), &night);
+    // Every reading names pictures from the one list, so each loads once whichever shows.
+    assert_eq!(page.sources(), [logo, dark_logo]);
+    assert_eq!(page.in_window(ColorScheme::Dark).sources(), page.sources());
+
+    let alike = Document::new(vec![Block::Image(image(0))], Vec::new());
+    assert_eq!(alike.in_window(ColorScheme::Dark), &alike, "a page that reads alike has one reading");
 }
 
 #[test]

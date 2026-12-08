@@ -32,6 +32,16 @@ impl Color {
     }
 }
 
+/// The colours a page is drawn in (CSS `color-scheme`): dark ink on a light canvas, or light ink
+/// on a dark one. A page's colours were chosen for one of them, and read as designed only on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ColorScheme {
+    /// What mail is written on unless it says otherwise.
+    #[default]
+    Light,
+    Dark,
+}
+
 /// A length in CSS pixels, at least zero, to a quarter of a pixel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Px(u32);

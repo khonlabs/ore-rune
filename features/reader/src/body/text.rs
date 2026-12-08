@@ -96,11 +96,11 @@ impl<H: ReaderHost> Page<'_, H> {
             element = element
                 .link(Link::new(link.range.clone(), href).href(href).help(href).hover(LinkPaint::new().underline(ink)));
         }
-        let message = self.message;
+        let (message, window) = (self.message, self.window);
         // Each link's id is its address, which reads back as the same link.
         element.on_link(move |host: &mut H, id: &str, tx: &mut Tx| {
             if let Some(href) = Href::parse(id) {
-                links::press(host, message, &href, tx);
+                links::press(host, message, window, &href, tx);
             }
         })
     }

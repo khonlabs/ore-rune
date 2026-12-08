@@ -69,14 +69,20 @@ fn an_accent_the_person_chose_takes_vermilions_place_in_either_appearance() {
 }
 
 #[test]
-fn designed_messages_are_drawn_on_the_light_page_in_either_appearance() {
+fn messages_are_drawn_on_the_page_their_colours_were_chosen_for_in_either_appearance() {
     let theme = Theme::ore();
     for contrast in [Contrast::Standard, Contrast::Increased] {
         let light = theme.scheme(false, contrast);
         let dark = theme.scheme(true, contrast);
-        assert_eq!(dark.paper.c.page, srgb(0xFFFFFF), "{contrast:?}");
-        assert_eq!(dark.paper.c.text_base, light.kit.c.text_base);
-        assert_eq!(dark.paper.c.text_muted, light.kit.c.text_muted, "at the same contrast");
-        assert_eq!(light.paper.c.border_base, light.kit.c.border_base);
+        for scheme in [light, dark] {
+            assert_eq!(scheme.pages.light.c.page, srgb(0xFFFFFF), "{contrast:?}");
+            assert_eq!(scheme.pages.light.c.text_base, light.kit.c.text_base);
+            assert_eq!(scheme.pages.light.c.text_muted, light.kit.c.text_muted, "at the same contrast");
+            assert_eq!(scheme.pages.light.c.border_base, light.kit.c.border_base);
+            assert_eq!(scheme.pages.dark.c.page, srgb(0x161616), "{contrast:?}");
+            assert_eq!(scheme.pages.dark.c.text_base, dark.kit.c.text_base);
+            assert_eq!(scheme.pages.dark.c.text_muted, dark.kit.c.text_muted, "at the same contrast");
+            assert!(!scheme.pages.light.dark && scheme.pages.dark.dark);
+        }
     }
 }

@@ -15,4 +15,4 @@ mod theme;
 pub mod wash;
 pub mod widgets;
 
-pub use theme::{Accent, Contrast, Scheme, Theme, srgb};
+pub use theme::{Accent, Contrast, Pages, Scheme, Theme, srgb};
