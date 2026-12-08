@@ -222,6 +222,30 @@ fn the_chosen_address_sends_the_message() {
     assert!(!text(&sent(&OutgoingMessage { reply_to: Vec::new(), ..alias })).contains("Reply-To"));
 }
 
+/// A domain beyond ASCII goes out as A-labels, in the headers and the envelope alike, so the message
+/// needs no server that takes SMTPUTF8; a mailbox's own name beyond ASCII stays itself.
+#[test]
+fn internationalized_domains_go_out_as_a_labels() {
+    let thai = OutgoingMessage {
+        from: Address::new("พลอย", "ploy@ตัวอย่าง.ไทย"),
+        cc: vec![Address::email("Mika@Bücher.example")],
+        bcc: vec![Address::email("นก@ตัวอย่าง.ไทย")],
+        ..outgoing("anan@ตัวอย่าง.ไทย")
+    };
+    let built = sent(&thai);
+    let summary = HeaderSummary::of_message(&built.bytes);
+    assert_eq!(summary.from, [Address::new("พลอย", "ploy@xn--72c1a1bt4awk9o.xn--o3cw4h")]);
+    assert_eq!(summary.to, [Address::email("anan@xn--72c1a1bt4awk9o.xn--o3cw4h")]);
+    assert_eq!(summary.cc, [Address::email("Mika@xn--bcher-kva.example")]);
+    assert_eq!(built.envelope.from, "ploy@xn--72c1a1bt4awk9o.xn--o3cw4h");
+    assert_eq!(
+        built.envelope.recipients,
+        ["anan@xn--72c1a1bt4awk9o.xn--o3cw4h", "Mika@xn--bcher-kva.example", "นก@xn--72c1a1bt4awk9o.xn--o3cw4h"]
+    );
+    assert!(built.message_id.ends_with("@xn--72c1a1bt4awk9o.xn--o3cw4h"), "{}", built.message_id);
+    assert!(header_lines(&built.bytes).iter().all(|line| line.is_ascii()), "{}", text(&built));
+}
+
 /// The sender's own copy names the Bcc recipients, folded so no header line passes 998 octets.
 #[test]
 fn bcc_is_added_folded_for_the_senders_copy() {

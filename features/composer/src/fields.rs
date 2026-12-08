@@ -1,9 +1,9 @@
 //! A composer's fields: From while there is a choice, To with the Bcc button, Cc, Bcc while it
 //! shows, and Subject, each a quiet label beside its field over a hairline; then the message.
 
-use ore_core::{Account, AccountId};
+use ore_core::{Account, AccountId, ends_line, joined_lines, pasted_entries, with_entries};
 use ore_ui::{Scheme, space};
-use rune::{El, Tx, col, el, row, text};
+use rune::{ClipboardContent, El, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextArea, TextInput};
 
 use crate::ComposerHost;
@@ -45,11 +45,13 @@ pub(crate) fn header<H: ComposerHost>(
     rows.child(labelled(k, "Subject", field::<H>(id, writing, Field::Subject, k)))
 }
 
-/// The message itself, plain text, growing with what is written in it.
+/// The message itself, plain text, growing with what is written in it. A word longer than a line,
+/// a link pasted in say, breaks to fit rather than running out of sight past the composer's edge.
 pub(crate) fn body<H: ComposerHost>(id: ComposerId, writing: &Writing, scheme: &Scheme) -> El {
     TextArea::new(writing.edit(Field::Body))
         .plain()
         .width(None)
+        .wrap_anywhere()
         .rows(BODY_ROWS)
         .label(Field::Body.name())
         .reveal_caret_on_focus(true)
@@ -58,6 +60,7 @@ pub(crate) fn body<H: ComposerHost>(id: ComposerId, writing: &Writing, scheme: &
         .on_focus_change(move |host: &mut H, focused, _: &mut Tx| entered(host, id, Field::Body, focused))
         .build(&scheme.kit)
         .key(id.key(key(Field::Body)))
+        .on_drop_text(move |host: &mut H, text: &str, tx: &mut Tx| drop_text(host, id, Field::Body, text, tx))
         // In line with the header's labels.
         .px(space::MD)
         .py(space::SM)
@@ -75,8 +78,11 @@ fn labelled(k: &Kit, label: &str, control: El) -> El {
     col().w_full().child(line).child(el().w_full().h(1.0).fill(k.c.border_muted))
 }
 
+/// A header field. Given the keyboard by a key, an alert or Tab while a long message has scrolled
+/// it out of view, it scrolls back into view, so nothing is typed where it can't be seen.
 fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &Kit) -> El {
-    let mut input = TextInput::new(writing.edit(field)).plain().width(None).label(field.name());
+    let mut input =
+        TextInput::new(writing.edit(field)).plain().width(None).label(field.name()).reveal_caret_on_focus(true);
     input = match field {
         Field::To => input.placeholder("name@example.com").spellcheck(false),
         Field::Cc | Field::Bcc => input.spellcheck(false),
@@ -87,8 +93,78 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
         .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, field))
         .on_change(move |host: &mut H, tx: &mut Tx| typed(host, id, field, tx.clock()))
         .on_focus_change(move |host: &mut H, focused, _: &mut Tx| entered(host, id, field, focused))
+        .on_input_paste(move |host: &mut H, content: &ClipboardContent, _: &mut Tx| {
+            pasted(host, id, field, content.text())
+        })
         .build(k)
         .key(id.key(key(field)))
+        .on_drop_text(move |host: &mut H, text: &str, tx: &mut Tx| drop_text(host, id, field, text, tx))
+}
+
+/// Text dragged from another app and let go over composer `id`'s `field`: once the place in the
+/// field's text under the pointer is read, it goes in there.
+fn drop_text<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, text: &str, tx: &mut Tx) {
+    let text = text.to_owned();
+    let place = move |host: &mut H, at: Option<usize>, tx: &mut Tx| dropped(host, id, field, &text, at, tx.clock());
+    match tx.drop_point() {
+        Some(point) => tx.text_offset_at(editor_key(id, field), point.window_x, point.window_y, place),
+        None => place(host, None, tx),
+    }
+}
+
+/// Puts `text`, dropped on `field`, in at byte `at` of its text, or after it when the pointer was
+/// past its words: in the message as it is, in Subject on one line ([`joined_lines`]). In an
+/// address field its lines are entries that join the field's after them ([`with_entries`]), as
+/// one placed inside another entry would break both. The field then has the keyboard, the caret
+/// after what went in, as a field that takes a drop does.
+fn dropped<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, text: &str, at: Option<usize>, now: f64) {
+    if joined_lines(text).is_empty() {
+        return;
+    }
+    let Some(writing) = host.dock_mut().writing_mut(id) else { return };
+    let edit = writing.edit_mut(field);
+    let end = edit.text.len();
+    let added = match field {
+        Field::To | Field::Cc | Field::Bcc => {
+            let entries = with_entries(&edit.text, text);
+            edit.set_selection(0, end);
+            entries
+        }
+        Field::Subject => {
+            edit.set_caret(at.unwrap_or(end));
+            joined_lines(text)
+        }
+        Field::Body => {
+            edit.set_caret(at.unwrap_or(end));
+            text.to_owned()
+        }
+    };
+    edit.paste(&added);
+    writing.focus(field);
+    writing.typed(field, now);
+}
+
+/// The key path of `field`'s editor, the element a point is read against for a place in its
+/// text: rune-kit keeps it under the field's own key, in its value row in a one-line field.
+fn editor_key(id: ComposerId, field: Field) -> String {
+    let editor = if field == Field::Body { "input" } else { "value/input" };
+    format!("{}/{editor}", id.key(key(field)))
+}
+
+/// Pastes `text` across lines into header `field`, which holds one line: in Subject each break is a
+/// space, in an address field it starts the next entry, where the field alone would drop the
+/// breaks and run the words either side together. `false`, for the field's own paste, when there
+/// is no break.
+fn pasted<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, text: &str) -> bool {
+    if !text.contains(ends_line) {
+        return false;
+    }
+    let one_line = match field {
+        Field::To | Field::Cc | Field::Bcc => pasted_entries(text),
+        Field::Subject | Field::Body => joined_lines(text),
+    };
+    host.dock_mut().edit_mut(id, field).paste(&one_line);
+    true
 }
 
 /// Shows or hides the Bcc row. It can't hide while anyone is in it: they would get the message

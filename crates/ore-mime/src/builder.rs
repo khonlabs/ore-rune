@@ -56,7 +56,7 @@ const MAX_LINE_LEN: usize = 998;
 /// `message` as RFC 5322 bytes for `purpose`. One `stamp` always builds the same bytes: the builder
 /// reads no clock and draws no random number.
 pub fn build(message: &OutgoingMessage, purpose: Purpose, stamp: Stamp) -> Built {
-    let from = addr_spec(&message.from.email);
+    let from = address::mailbox(&message.from.email);
     let message_id = format!("{:032x}@{}", stamp.unique, id_domain(&from));
     let is_draft = purpose == Purpose::Draft;
 
@@ -100,7 +100,7 @@ pub fn build(message: &OutgoingMessage, purpose: Purpose, stamp: Stamp) -> Built
     let mut seen = HashSet::new();
     let recipients = message
         .recipients()
-        .map(|recipient| addr_spec(&recipient.email))
+        .map(|recipient| address::mailbox(&recipient.email))
         .filter(|recipient| !recipient.is_empty() && seen.insert(recipient.to_lowercase()))
         .collect();
     Built { bytes, message_id, envelope: Envelope { from, recipients } }

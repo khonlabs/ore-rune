@@ -1,8 +1,10 @@
 use std::borrow::Cow;
 use std::fmt;
 
+mod idna;
 mod list;
 
+pub use idna::ascii_domain;
 pub use list::{Typed, parse_typed, unescape_quoted_pairs};
 
 /// A person or mailbox as a header names them: `Ploy Srisuk <ploy@example.com>`.
@@ -94,6 +96,43 @@ pub fn single_line(text: &str) -> String {
     text.chars().map(|c| if breaks_line(c) { ' ' } else { c }).collect()
 }
 
+/// Text pasted into a one-line field, such as a subject, as one line: its lines joined by single
+/// spaces and blank ones left out, so the words either side of a break stay apart ("Q3 report\r\nfor
+/// review" reads "Q3 report for review").
+pub fn joined_lines(text: &str) -> String {
+    lines(text).collect::<Vec<_>>().join(" ")
+}
+
+/// Text pasted into an address field, as its entries: a line each, as a list of addresses or a
+/// column copied from a spreadsheet has them, separated by commas where the line didn't end one
+/// already.
+pub fn pasted_entries(text: &str) -> String {
+    with_entries("", text)
+}
+
+/// Address field `field` with the lines of `text` joining its entries, after them, as
+/// [`pasted_entries`] separates them.
+pub fn with_entries(field: &str, text: &str) -> String {
+    lines(text).fold(field.trim_end().to_owned(), |mut entries, line| {
+        if !entries.is_empty() {
+            entries.push_str(if entries.ends_with([',', ';', ':']) { " " } else { ", " });
+        }
+        entries.push_str(&line);
+        entries
+    })
+}
+
+/// Whether `c` ends a line of text, as Unicode's mandatory breaks do: LF, CR, NEL, a vertical tab,
+/// a form feed, or a line or paragraph separator.
+pub fn ends_line(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}')
+}
+
+/// The lines of `text` that hold anything, each on one line ([`single_line`]) and trimmed.
+fn lines(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(ends_line).map(|line| single_line(line).trim().to_owned()).filter(|line| !line.is_empty())
+}
+
 /// Whether `c` could end a header line or a command: a control character (CR, LF, NUL, NEL…), DEL,
 /// or a Unicode line or paragraph separator.
 pub fn breaks_line(c: char) -> bool {
@@ -123,22 +162,26 @@ fn first_letter(word: &str) -> Option<char> {
 }
 
 /// Whether two addresses name the same mailbox. Domains are case-insensitive, and in practice so is
-/// every local part a person types, so the whole address is compared without case.
+/// every local part a person types, so the whole address is compared without case; a domain beyond
+/// ASCII is the same as its A-labels, as it goes out ([`ascii_domain`]).
 pub fn same_email(a: &str, b: &str) -> bool {
-    a.trim().eq_ignore_ascii_case(b.trim())
+    ascii_domain(a.trim()).eq_ignore_ascii_case(&ascii_domain(b.trim()))
 }
 
 /// Whether `email` can go verbatim into an SMTP forward- or reverse-path (`<email>`) and a header:
 /// a local part, one last `@` and a domain, at most 254 bytes, and none of what would end the
 /// command or the brackets early — whitespace, controls, `<` or `>` (the rest of the line would
-/// turn into ESMTP parameters such as `NOTIFY=`). Not a full RFC 5322 grammar: anything else odd is
+/// turn into ESMTP parameters such as `NOTIFY=`). A domain beyond ASCII must be one IDNA can write
+/// in ASCII ([`ascii_domain`]), as it goes out. Not a full RFC 5322 grammar: anything else odd is
 /// left for the server to refuse visibly.
 pub fn is_envelope_path(email: &str) -> bool {
     let Some(at) = email.rfind('@') else { return false };
+    let domain = &email[at + 1..];
     email.len() <= 254
         && at > 0
-        && at + 1 < email.len()
+        && !domain.is_empty()
         && !email.chars().any(|c| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
+        && (domain.is_ascii() || idna::to_ascii(domain).is_some())
 }
 
 #[cfg(test)]

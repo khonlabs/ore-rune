@@ -218,6 +218,22 @@ fn it_is_not_sent_to_what_names_no_address_or_to_no_one() {
         Ok(vec![Address::email("anan@example.org")]),
         "Bcc alone will do"
     );
+    draft.bcc = "ploy@ตัวอย่าง.ไทย, nok@ตัว_อย่าง.ไทย".to_owned();
+    assert_eq!(
+        draft.outgoing(&home()),
+        Err(Unsendable::Unreadable(vec!["nok@ตัว_อย่าง.ไทย".to_owned()])),
+        "a domain beyond ASCII that is no domain name"
+    );
+}
+
+#[test]
+fn it_is_not_sent_while_an_entry_names_more_than_one_address() {
+    let mut draft = Draft::start(id(), &Prefill::default(), &home());
+    // A comma left out: Bob would otherwise never get it, with nothing said.
+    draft.to = "Jane <jane@example.com> bob@example.com".to_owned();
+    draft.cc = "<carol@example.com> <dave@example.com>".to_owned();
+    let unreadable = [draft.to.clone(), draft.cc.clone()].to_vec();
+    assert_eq!(draft.outgoing(&home()), Err(Unsendable::Unreadable(unreadable)));
 }
 
 #[test]

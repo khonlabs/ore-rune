@@ -40,7 +40,7 @@ use std::sync::Arc;
 use ore_calendar::store::CalendarStore;
 use ore_core::search::BodyHits;
 use ore_core::selection::Event;
-use ore_core::{MailIntent, MailStore, MessageId, Scope, Selection, Stamp, StoreError, Timestamp, Undo, fixture};
+use ore_core::{MailIntent, MailStore, MessageId, Scope, Selection, Stamp, StoreError, Timestamp, fixture};
 use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
@@ -65,7 +65,7 @@ use disk::{Disk, Done, Loaded, Source};
 use files::Files;
 pub(crate) use files::Folders;
 use history::Change;
-pub(crate) use history::{ChangeId, History};
+pub(crate) use history::History;
 use icon::Icon;
 use invitations::{Invitations, Wanted};
 use keys::{Keys, Said};
@@ -445,11 +445,14 @@ impl App {
         self.disk.excerpts(request);
     }
 
-    /// Keeps every draft being written as it stands, saves what is left to save and closes the
-    /// mail file, keeps how the window is laid out and puts in place an update downloaded, waiting
-    /// for that: the window is going, or the app quitting.
+    /// Keeps every draft being written as it stands, sends what is held for the person to take
+    /// back, saves what is left to save and closes the mail file, keeps how the window is laid out
+    /// and puts in place an update downloaded, waiting for that: the window is going, or the app
+    /// quitting.
     pub(crate) fn close(&mut self, _: &mut Tx) {
         composer::leave_all(self);
+        // Before the mail is saved, for what came of it to be kept.
+        self.finish_sending();
         // The last passwords forgotten first, so the file lists only those still kept.
         self.keys.close();
         self.take_keys();
@@ -713,39 +716,6 @@ impl App {
             }
         }
         self.choose(Event::Changed { fallback });
-    }
-
-    /// Takes back the newest change, if one is left to take back: ⌘Z. `now` is the clock, for
-    /// the notice that reported the change to close.
-    pub(crate) fn undo(&mut self, now: f64) -> bool {
-        let Some((change, undo)) = self.history.take_latest() else { return false };
-        self.take_back(change, undo, now);
-        true
-    }
-
-    /// Takes back `change`, which a notice reports, whatever came after it: the notice's Undo.
-    pub(crate) fn undo_change(&mut self, change: ChangeId, now: f64) {
-        match self.history.take(change) {
-            Some(undo) => self.take_back(change, undo, now),
-            // Let go of long since: there is nothing left to take back.
-            None => self.notices.withdraw(change, now),
-        }
-    }
-
-    fn take_back(&mut self, change: ChangeId, undo: Change, now: f64) {
-        match undo {
-            Change::Mail(undo) => self.take_back_mail(change, &undo, now),
-            Change::Send(message) => self.unsend(message, change, now),
-            Change::Calendar(calendars) => self.take_back_calendars(change, &calendars, now),
-        }
-    }
-
-    fn take_back_mail(&mut self, change: ChangeId, undo: &Undo, now: f64) {
-        self.store.undo(undo, format::now());
-        self.notices.withdraw(change, now);
-        // What the change took away is back, chosen again where it was, and as it was: being
-        // shown again doesn't read it.
-        self.choose_quietly(Event::These(undo.messages().collect()));
     }
 
     /// Closes notice `id`: its close button. `now` is the clock.

@@ -263,6 +263,15 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
 - **เขียน:** `builder::build(&OutgoingMessage, Purpose, Stamp)` — `Stamp { date, unique }` มาจากผู้เรียก builder
   จึงไม่อ่านนาฬิกาหรือสุ่มเอง (bytes เดิมทุกครั้งสำหรับ stamp เดิม); ทุกค่าที่มาจากเมลขาเข้า (ชื่อ, id, ชื่อไฟล์)
   ผ่าน `single_line`/`addr_spec` ก่อนลง header และทุกบรรทัดไม่เกิน 998 octets
+  - address ใน header และ envelope ผ่าน `address::mailbox` = `addr_spec` + `ore_core::ascii_domain`: โดเมนนอก ASCII
+    เป็น A-label (`ploy@ตัวอย่าง.ไทย` → `ploy@xn--72c1a1bt4awk9o.xn--o3cw4h`) จึงส่งได้แม้ server ไม่มี SMTPUTF8 —
+    เหลือแค่ local part นอก ASCII ที่ต้องใช้ SMTPUTF8. `ore-core/src/address/idna.rs` ทำ UTS #46 ToASCII แบบที่ browser ทำ
+    (non-transitional, `CheckHyphens` `CheckBidi` `CheckJoiners` `UseSTD3ASCIIRules` `VerifyDnsLength`): map + NFC และ
+    status ของ IDNA mapping table จาก `icu_normalizer::uts46`, mark/bidi/joining type จาก `icu_properties`, กฎ joiner
+    RFC 5892 Appendix A, bidi rule RFC 5893 §2, A-label ที่พิมพ์มาถูก decode แล้วตรวจแบบเดียวกัน, Punycode RFC 3492
+    (`idna/punycode.rs`). โดเมนนอก ASCII ที่ไม่ผ่าน = `is_envelope_path` false → draft ไม่ส่ง (`Unsendable::Unreadable`),
+    ไม่เป็นคนใน people; ฝั่งอ่านไม่แปลง `xn--` กลับ (กัน homograph) และ `same_email` ถือว่ารูป U-label กับ A-label
+    เป็นที่อยู่เดียวกัน
 - **`mailto:`** อ่านได้แค่ to/cc/bcc/subject/body: link มาจากเว็บไหนก็ได้ จึงทำได้แค่เติม composer
 - **Document:** `document::of_body(&Body)` อ่าน HTML (หรือ text เมื่อไม่มี HTML) เป็น `ore_core::Document` — ดูหัวข้อถัดไป
 
@@ -1117,7 +1126,7 @@ reminder แบบ pop-up ของปฏิทินที่แสดงอย
   EHLO ด้วย `[127.0.0.1]` (ไม่ใช่ `localhost` ที่บาง server นับเป็น spam); STARTTLS แบบเดียวกับ IMAP (ต้องมี, ไม่มี byte ค้าง,
   EHLO ใหม่หลัง TLS); `sign_in` เฉพาะ `S: Private` (AUTH PLAIN ไม่งั้น AUTH LOGIN)
   - **`send(from, recipients, message)`** — สิ่งที่รู้ว่าจะไม่ผ่านตรวจก่อนพูดอะไร: ไม่มีผู้รับ, address ที่จะทำให้ command ขาด
-    (ช่องว่าง, control, `<` `>`), address นอก ASCII บน server ที่ไม่มี SMTPUTF8, ใหญ่กว่า SIZE ของ server (`TooLarge`);
+    (ช่องว่าง, control, `<` `>`), address นอก ASCII บน server ที่ไม่มี SMTPUTF8 (builder ทำโดเมนเป็น A-label แล้ว จึงเหลือแค่ local part), ใหญ่กว่า SIZE ของ server (`TooLarge`);
     ผู้รับคนหนึ่งถูกปฏิเสธ = ไม่ส่งถึงใครเลย (`RecipientRefused` บอกว่าใคร) แล้ว RSET ให้ connection พร้อมข้อความถัดไป;
     dot-stuffing + CRLF ทุกบรรทัด, SIZE นับตาม RFC 1870 (ไม่นับจุดที่เติม)
   - **คำตอบหลังข้อความทั้งฉบับ** — รอได้ 10 นาที (`Wait`); ไม่มาหรืออ่านไม่ออก = `Uncertain` (server อาจรับไปแล้ว: outbox
@@ -1505,6 +1514,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - หัวเรื่อง "Re:" / "Fwd:" ไม่ซ้อน (`reply_subject`, `forward_subject`)
 - **`Draft`** — field address เก็บ string ตามที่พิมพ์ address ที่ยังพิมพ์ไม่จบก็อยู่ครบ อ่านเป็น `Address` ตอนส่งเท่านั้น:
   `Draft::outgoing` → `OutgoingMessage` หรือ `Unsendable` (ไม่มีผู้รับ | entry ที่ไม่ใช่ address ทีละอัน)
+  - entry ที่มี address มากกว่าหนึ่ง (`Jane <jane@x.com> bob@y.com`, `<a@x.com> <b@x.com>`, `<` ที่ไม่ปิด) อ่านไม่ออก
+    ทั้ง entry ไม่เลือกอันหนึ่งแล้วทิ้งที่เหลือเงียบ ๆ; `<` `>` ใน quote หรือ comment เป็นส่วนของชื่อ (`address/list.rs`: `Brackets`)
   - signature ของ account วางใต้ข้อความของผู้ใช้ เหนือ quote (`Signature { block, after }` จำว่าวางที่ไหน): เปลี่ยน From
     ข้าม account แล้ว signature ตามไป จนกว่าผู้ใช้จะแก้มัน; signature อย่างเดียวไม่นับเป็นเนื้อหา (`has_content`)
   - `Draft::take_up` — draft ที่เขียนที่อื่น (เมลใน Drafts ที่ไม่มี draft ของ Ore อยู่ข้าง ๆ) เป็น draft ของ Ore ที่ไม่มี signature
@@ -1529,7 +1540,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - ระหว่าง upload: flag ที่เปลี่ยนรอไปพร้อม upload (`releasable` ไม่ปล่อย), `requests_due` / `hurry` นับ upload ด้วย,
     `pending_work.drafts` นับ draft ที่ server ยังไม่มี save ล่าสุด (หรือ account ไม่เก็บบน server)
 - **`Dock`** — composer ทั้งหมดของหน้าต่าง เกาะมุมล่างด้านท้าย: `Shown` = `Minimized` | `Corner(id)` | `FullSize(id)` (ขยายได้
-  ทีละอัน ที่เหลือย่อเหลือ title bar เรียงเก่าไปใหม่); `Opened` = `New` | `Answer(message, Answer)` | `Edit(message)` — ขอคำตอบ
+  ทีละอัน ที่เหลือย่อเหลือ title bar เรียงเก่าไปใหม่); ที่มุมกว้างเท่าที่ layout ล่าสุดบอก (`room`, จาก `on_layout` ของแถว):
+  อันที่ขยายคงความกว้างของมันเท่าที่ที่พอ ข้างมันอันที่ย่อบีบได้ถึง `MINIMIZED_MIN_WIDTH` ที่เหลือที่เก่าสุดหลบไปอยู่ในปุ่ม
+  "N More" ที่ต้นแถว (`panel::fit`, `giving_way`) ซึ่งเปิดเมนูของพวกมัน เลือกแล้วอันนั้นขยาย — ไม่มีอันไหนตกขอบหน้าต่างจนกดไม่ถึง; `Opened` = `New` | `Answer(message, Answer)` | `Edit(message)` — ขอคำตอบ
   หรือ draft เดิมซ้ำคือดึง composer เดิมขึ้นมา; `Stage` = `Preparing` | `Writing`
   - `composer::open(host, Request)`: ข้อความใหม่และ draft ที่เขียนที่นี่เริ่มทันที; คำตอบและ draft จากที่อื่นขอ
     `read_message` → app อ่าน body (+ ไฟล์เมื่อ forward หรือ take up) บน disk thread หลัง save → `composer::read`; ได้ไม่ครบที่ขอ
@@ -1554,10 +1567,24 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
       หายไม่เปลี่ยนอะไร
   - คีย์ของ composer มาก่อน field (`keys.rs`): ⇧⌘D ส่ง, ⇧⌘A แนบไฟล์, ⇧⌘⌫ ทิ้ง, ⌥⌘1–4 ไป To/Cc/Bcc/Subject; ⌘N ของหน้าต่าง
     ทำงานจากใน composer ด้วย
+  - field ที่ได้ keyboard (⌥⌘1–4, alert, Tab) เลื่อนกลับมาให้เห็นแม้ข้อความยาวเลื่อนมันออกไป; คำที่ยาวกว่าบรรทัดใน body
+    (เช่นลิงก์) ตัดขึ้นบรรทัดใหม่ (`wrap_anywhere`) ไม่ล้นขอบ composer
+  - วางข้อความหลายบรรทัดลง field บรรทัดเดียว (`on_input_paste` ของ To/Cc/Bcc/Subject): field ของ Rune ตัด line break ทิ้ง
+    คำสองฝั่งจึงติดกัน ("HelloBcc:", "a@x.comb@y.com") — Subject ต่อบรรทัดด้วยช่องว่าง (`ore_core::joined_lines`), field address
+    ให้บรรทัดละ entry คั่นด้วย comma (`pasted_entries`, เช่นคอลัมน์ที่ copy จาก spreadsheet); ไม่มี line break ปล่อยให้ field วางเอง
+  - ข้อความที่ลากจากแอปอื่นมาวางบน field (`on_drop_text` ของ To/Cc/Bcc/Subject/body — field ของ Rune ไม่รับ text drop เอง):
+    อ่านตำแหน่งในข้อความใต้จุดที่ปล่อย (`Tx::drop_point` → `Tx::text_offset_at` บน editor ของ rune-kit,
+    `<field>/value/input` หรือ `<body>/input`) แล้วใส่ตรงนั้น — Subject บรรทัดเดียว (`joined_lines`), body ตามที่เป็น;
+    field address ต่อท้าย entry ที่มีอยู่ (`with_entries`) เพราะวางกลาง entry อื่นจะทำให้ทั้งคู่เสีย; field นั้นได้ keyboard,
+    undo ได้ทีละครั้ง; ลากไฟล์ (พร้อมข้อความ) ยังไปที่การแนบไฟล์ของ composer
 - **autosave (`autosave.rs`)** — state machine `Saving`: เก็บ `PAUSE` (0.5 s) หลังหยุดพิมพ์ และทุก `LONGEST` (5 s) ระหว่างพิมพ์ต่อ
   งานเขียนยาว ๆ จึงไม่เสี่ยงทั้งก้อน; ปิด composer เก็บที่ยังไม่เก็บทันที และ draft ที่ไม่เหลืออะไรถูกทิ้ง ไม่ค้างใน Drafts
-- **ไฟล์ที่แนบ** — จาก file dialog ของระบบ (⇧⌘A, ปุ่ม) หรือลากมาวาง → `ComposerHost::read_files` → app อ่านทั้งไฟล์บน worker ของ
-  batch นั้น (`Attaching`) แล้ว `composer::attach`; ระหว่างนั้น chip แสดงชื่อไว้ก่อน และส่งรอจนไฟล์มาครบ; อ่านไม่ได้ → บอกชื่อ
+- **ไฟล์ที่แนบ** — จาก file dialog ของระบบ (⇧⌘A, ปุ่ม) หรือลากมาวาง → `ComposerHost::read_files` → app อ่านทีละไฟล์บน worker
+  ของ batch นั้น (`Attaching`) แล้ว `composer::attach(batch, index, read)` ทันทีที่แต่ละไฟล์อ่านเสร็จ; ระหว่างนั้น chip แสดงชื่อ
+  และ × (`coming-{attempt}-{index}-stop`) ให้หยุดไฟล์ที่ช้า (`Writing::stop`: ไม่รอแล้ว มาทีหลังก็ทิ้ง) และส่งรอจนไฟล์ที่ยังรออยู่
+  มาครบ (`Coming { files, unattached }`); ที่แนบไม่ได้ (`Unattached`) เก็บไว้บอกรวมในประโยคเดียวเมื่อไฟล์สุดท้ายของ batch มาหรือ
+  ถูกหยุด: อ่านไม่ได้ (รวม folder, pipe, device — ดู metadata ก่อนเปิด เพราะ pipe
+  ไม่มีวันจบและจะค้างทั้ง batch) | ใหญ่เกิน `OutgoingAttachment::LARGEST` (150 MB, อ่านไม่เกินนั้นแม้ไฟล์โตระหว่างอ่าน)
 - **`mailto:`** — `ore_mime::mailto::parse` อ่านแค่ to/cc/bcc/subject/body (ไม่รับ attach: ลิงก์ส่งไฟล์ออกจากเครื่องไม่ได้;
   control character ใน field ผู้รับทิ้งทั้ง field จึงเริ่ม header เองไม่ได้) → `App::write_to`:
   - ลิงก์ในเมล: `open_link` ส่ง `Destination::Mail` มาที่นี่แทนการเปิดด้วย app อื่น
@@ -1583,11 +1610,12 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     `Refused` (ผู้รับที่ server ไม่รับ, เมลใหญ่เกิน) → `Unsent`; `Uncertain` (คำตอบของ server ไม่มา อาจถึงแล้ว) →
     `Unsent { maybe_sent: true }` — สองอย่างหลังไม่ลองเองจนกว่าผู้ใช้สั่ง
   - event: `Tick(now)` · `Sent` · `Failed(failure, now)` · `TakeBack` (เฉพาะ Held) · `SendNow` (Retrying/Unsent) · `Withdraw`
-    (Retrying/Unsent: เอาไปแก้หรือทิ้ง); event ที่ไม่มีความหมายใน phase นั้นเป็น `Effect::None`
+    (Retrying/Unsent: เอาไปแก้หรือทิ้ง) · `Closing` (เฉพาะ Held: Ore กำลังปิด ไม่มีใคร undo ได้แล้ว จึงไปเลย ไม่รอเปิดครั้งหน้า);
+    event ที่ไม่มีความหมายใน phase นั้นเป็น `Effect::None`
   - `Phase::reopened` — เปิด Ore ใหม่ ฉบับที่กำลังส่งตอนปิดอาจถึง server แล้ว จึงเป็น `Unsent { maybe_sent: true }` รอผู้ใช้
     ไม่ส่งซ้ำเอง
 - **store** — `queue(draft, stamp, hold_until)` ตรวจว่าส่งได้ (`Draft::outgoing`) แล้วเอาออกจาก Drafts; `send_due(now)` เริ่มทุกฉบับ
-  ที่ถึงเวลา เก่าก่อน; `delivered` / `not_delivered` / `take_back` / `send_now` / `withdraw` เป็น step ละหนึ่ง event;
+  ที่ถึงเวลา เก่าก่อน; `send_held()` (ตอนปิด) เริ่มทุกฉบับที่ยัง Held; `delivered` / `not_delivered` / `take_back` / `send_now` / `withdraw` เป็น step ละหนึ่ง event;
   `outbox_due()` บอกเวลาที่ต้องปลุกครั้งถัดไป (รวมสำเนาที่ต้อง file); `Stamp { date, unique }` ทำ Date และ Message-ID ครั้งเดียว
   ตอนส่ง ทุก try จึงเป็น bytes เดิม และสำเนาที่ file คือเมลที่ไปจริง
   - สำเนา: `delivered` เก็บ `SentCopy` (ถึงเวลาทันที); `file_due(now)` เริ่มทุกสำเนาที่ถึงเวลา; `copy_filed` จบ; `copy_not_filed(id,
@@ -1611,8 +1639,12 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     รวมทุกขั้นของการจับมือ TLS) ถ่วงแค่เมลของ account ตัวเอง ไม่ถ่วง account อื่น; `Job` ถือ `OutgoingMessage`, `Task`
     (`Send` | `File(ชื่อ Sent บน server)`) และ transport ของ account (ใหม่ทุก job: สร้างไม่ทำงาน); `run` บน worker: `build`
     (`Purpose::Transmission`) แล้ว `Transport::send` หรือ `file_sent`; start worker ไม่ได้ (`Workers::ask` คืน job) → job นั้น
-    เป็น `Unavailable` (`Later`) ใน `handed` ครั้งถัดไป และปลุกหน้าต่าง; `is_idle` นับ job ที่ให้ไปจนผลถูกรับเข้า (`out`) ไม่ใช่
-    แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้ (`syncing_with`)
+    เป็น `Unavailable` (`Later`) ใน `handed` ครั้งถัดไป และปลุกหน้าต่าง; `is_idle` นับ job ที่ให้ไปจนผลถูกรับเข้า (`out` ต่อ
+    account) ไม่ใช่แค่ worker ว่าง; test ใส่ `Servers` ของตัวเองได้ (`syncing_with`)
+  - ปิด Ore (`App::close` → `finish_sending`, ก่อน save สุดท้าย) — ฉบับที่ยัง Held ไปเลย (`send_held` → `hand_over`): ไม่มีใคร
+    undo ได้แล้ว และถ้ารอเปิดครั้งหน้ามันอาจออกช้าไปหลายวัน. ปิดรอผลของทุก job ที่ยังไม่กลับ (`Mailer::finish`, `Workers::wait`)
+    ไม่เกิน `CLOSE_WAIT` (10 s) แล้วเก็บผล (`take_in` ตัวเดียวกับ `poll_outbox` แต่ไม่ `Refresh`: เปิดครั้งหน้า sync เอง) — ฉบับที่
+    server รับแล้วจึงอยู่ใน Sent ไม่ใช่ "may not have been sent"; ที่ยังไม่กลับเมื่อหมดเวลาค้าง `Sending` → `reopened` รอผู้ใช้
 - **Outbox (`features/outbox`)** — ปุ่มที่ footer ของ sidebar เฉพาะเมื่อมีสิ่งที่รอ (`waiting` → `Entry`): ฉบับที่ลองแล้วไม่ไป
   (`Phase::has_failed`) และ draft ที่ server ไม่ยอมเก็บ (`refused_drafts`), เรียงตามความเร่ง (`Kind`): ฉบับที่ไม่ได้ส่ง → draft
   ที่ไม่ได้ save (ใหม่สุดก่อน) → ฉบับที่ Ore ยังลองอยู่. ไอคอนเตือนเมื่อสิ่งแรกรอผู้ใช้ ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด,

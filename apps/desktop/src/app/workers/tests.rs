@@ -80,3 +80,16 @@ fn a_few_jobs_are_done_at_once_and_dropped_ones_never() {
     assert!(workers.ask(21).is_ok());
     assert_eq!(finished(&workers, &woken, 1), [42]);
 }
+
+#[test]
+fn closing_waits_for_a_job_until_its_deadline_and_no_longer() {
+    let gate = Arc::new(Gate::default());
+    let (workers, _woken) = doubling(gate.clone());
+    assert!(workers.ask(4).is_ok());
+    gate.wait_holding(1);
+    assert_eq!(workers.wait(rune::time::now() + Duration::from_millis(20)), None, "still under way");
+    assert_eq!(workers.wait(rune::time::now()), None, "a deadline passed waits for nothing");
+
+    gate.open();
+    assert_eq!(workers.wait(rune::time::now() + Duration::from_secs(10)), Some(8));
+}

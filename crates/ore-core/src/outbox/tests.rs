@@ -32,6 +32,14 @@ fn a_message_is_held_then_goes_once_its_hold_ends() {
 }
 
 #[test]
+fn closing_sends_what_is_held_and_leaves_the_rest_as_they_are() {
+    assert_eq!(stepped(held(), Event::Closing), (Phase::Sending { tries: 1 }, Effect::Send), "past taking back");
+    for phase in [Phase::Sending { tries: 1 }, retrying(), unsent(true)] {
+        assert_eq!(stepped(phase.clone(), Event::Closing), (phase, Effect::None), "not the person's hold");
+    }
+}
+
+#[test]
 fn a_message_is_taken_back_only_while_it_is_held() {
     assert_eq!(stepped(held(), Event::TakeBack).1, Effect::Removed);
     let sending = Phase::Sending { tries: 1 };

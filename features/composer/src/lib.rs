@@ -37,7 +37,7 @@ use autosave::{Effect, Event};
 use leaving::discard;
 
 pub use dock::{ComposerId, Dock};
-pub use files::FileBatch;
+pub use files::{FileBatch, Unattached};
 pub use keys::{Command, offers, run};
 pub use start::{Original, Request};
 pub use writing::Field;
@@ -52,8 +52,8 @@ pub trait ComposerHost: 'static {
     /// Reads `message`'s text, and its files when `files`, off the UI thread, for composer
     /// `composer` to start from; hands them back with [`read`].
     fn read_message(&mut self, composer: ComposerId, message: MessageId, files: bool);
-    /// Reads the files at `paths` off the UI thread, for a composer to attach; hands them back with
-    /// [`attach`].
+    /// Reads the files at `paths` off the UI thread, one after the other, for a composer to
+    /// attach; hands each back with [`attach`] as it is read.
     fn read_files(&mut self, batch: FileBatch, paths: Vec<std::path::PathBuf>);
     /// Keeps `draft` in Drafts as it stands: in place of `taken_from`, the draft written elsewhere
     /// it was taken up from, while that is there.
@@ -77,16 +77,16 @@ pub fn read<H: ComposerHost>(host: &mut H, composer: ComposerId, original: Origi
     start::read(host, composer, original);
 }
 
-/// Attaches `files`, which the host read for `batch` ([`ComposerHost::read_files`]), at `now`;
-/// `unreadable` names the files it couldn't read.
+/// Attaches file `index` of `batch`, by its place among the paths the host was given
+/// ([`ComposerHost::read_files`]), at `now`: `read` is the file, or why it couldn't be attached.
 pub fn attach<H: ComposerHost>(
     host: &mut H,
     batch: FileBatch,
-    files: Vec<OutgoingAttachment>,
-    unreadable: &[String],
+    index: usize,
+    read: Result<OutgoingAttachment, Unattached>,
     now: f64,
 ) {
-    files::arrived(host, batch, files, unreadable, now);
+    files::came(host, batch, index, read, now);
 }
 
 /// Throws draft `id` away, here and wherever it was kept, as the person asked from outside its

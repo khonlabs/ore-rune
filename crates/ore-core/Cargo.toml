@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 icu_normalizer.workspace = true
+icu_properties.workspace = true
 jiff.workspace = true
 unicode-segmentation.workspace = true
 zeroize.workspace = true

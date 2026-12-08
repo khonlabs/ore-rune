@@ -9,6 +9,7 @@ use rune::TextEdit;
 use rune::machine::{Attempt, Seq};
 
 use crate::autosave::{Effect, Event, Saving};
+use crate::files::Unattached;
 
 /// One of a composer's fields the person types in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,12 +36,17 @@ impl Field {
     }
 }
 
-/// Files picked or dropped on a composer, being read: their names show in their place until they
-/// come, and sending waits for them.
+/// Files picked or dropped on a composer together, being read one after the other: their names
+/// show in their place until each comes, and sending waits for them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Coming {
     pub(crate) attempt: Attempt,
-    pub(crate) names: Vec<String>,
+    /// The files still to come, by their place among those picked, with their names: one comes, or
+    /// the person stops it, and it leaves.
+    pub(crate) files: Vec<(usize, String)>,
+    /// Those that came but couldn't be attached: said together once the last has come, rather than
+    /// one alert after another.
+    unattached: Vec<Unattached>,
 }
 
 #[derive(Debug)]
@@ -215,16 +221,50 @@ impl Writing {
     /// Files named `names` are on their way in: the attempt that brings them.
     pub(crate) fn expect(&mut self, names: Vec<String>) -> Attempt {
         let attempt = self.attempts.next();
-        self.coming.push(Coming { attempt, names });
+        let files = names.into_iter().enumerate().collect();
+        self.coming.push(Coming { attempt, files, unattached: Vec::new() });
         attempt
     }
 
-    /// The files `attempt` brought have come, or not: their names give way. False when the
-    /// composer expects nothing from it.
-    pub(crate) fn arrived(&mut self, attempt: Attempt) -> bool {
-        let before = self.coming.len();
-        self.coming.retain(|coming| coming.attempt != attempt);
-        self.coming.len() != before
+    /// File `index` of those `attempt` brings came at `now`: attached when it was read, kept to be
+    /// said when it couldn't be. Nothing happens for a file the person stopped, nor one the
+    /// composer doesn't expect. Gives the files that couldn't be attached once the last has come.
+    pub(crate) fn came(
+        &mut self,
+        attempt: Attempt,
+        index: usize,
+        read: Result<OutgoingAttachment, Unattached>,
+        now: f64,
+    ) -> Vec<Unattached> {
+        let Some(at) = self.awaited(attempt, index) else { return Vec::new() };
+        self.coming[at].files.retain(|(file, _)| *file != index);
+        match read {
+            Ok(file) => self.attach(vec![file], now),
+            Err(unattached) => self.coming[at].unattached.push(unattached),
+        }
+        self.left_out(at)
+    }
+
+    /// The person stopped file `index` of those `attempt` brings: it is waited for no longer, and
+    /// let go when it comes. Gives the files that couldn't be attached when it was the last to come.
+    pub(crate) fn stop(&mut self, attempt: Attempt, index: usize) -> Vec<Unattached> {
+        let Some(at) = self.awaited(attempt, index) else { return Vec::new() };
+        self.coming[at].files.retain(|(file, _)| *file != index);
+        self.left_out(at)
+    }
+
+    /// Where among the batches on their way is the one `attempt` brings, while it still brings file
+    /// `index`.
+    fn awaited(&self, attempt: Attempt, index: usize) -> Option<usize> {
+        self.coming
+            .iter()
+            .position(|coming| coming.attempt == attempt && coming.files.iter().any(|(file, _)| *file == index))
+    }
+
+    /// The files of batch `at` that couldn't be attached, once none is left to come: the batch is
+    /// done with. Nothing while some are.
+    fn left_out(&mut self, at: usize) -> Vec<Unattached> {
+        if self.coming[at].files.is_empty() { self.coming.remove(at).unattached } else { Vec::new() }
     }
 
     /// The title bar's words: the subject, once there is one.

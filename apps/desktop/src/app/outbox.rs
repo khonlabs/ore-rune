@@ -9,6 +9,7 @@
 //! stops it passes, and given up, with a word to the person, when the server won't take it.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use ore_core::outbox::Failure;
 use ore_core::selection::Event;
@@ -21,6 +22,7 @@ use ore_feature_message_list as message_list;
 use ore_mime::builder::{self, Purpose};
 use ore_sync::{SendError, Transport};
 use ore_ui::format;
+use rune::time::Instant;
 use rune::{Tx, WakeKey};
 
 use super::history::{Change, ChangeId};
@@ -32,6 +34,9 @@ use crate::App;
 
 /// The wake that starts a message on its way once its hold ends or its next try is due.
 const OUTBOX_DUE: WakeKey = WakeKey::new(3);
+
+/// The longest closing waits for the messages on their way to be handed to their servers.
+const CLOSE_WAIT: Duration = Duration::from_secs(10);
 
 /// What to do with message `id` of the outbox, from `account`, going as `message` says, stamped
 /// `stamp`, through `transport`, its account's.
@@ -85,21 +90,22 @@ pub(crate) struct Mailer {
     accounts: HashMap<AccountId, Workers<Job, Handed>>,
     /// What came of the jobs no worker could start for: tries that failed for now.
     unstarted: Vec<Handed>,
-    /// How many messages given to it have yet to come back, handed over or not.
-    out: usize,
+    /// How many of the messages given to it from each account have yet to come back, handed over
+    /// or not.
+    out: HashMap<AccountId, usize>,
     wake: Wake,
 }
 
 impl Mailer {
     pub(crate) fn new(wake: Wake) -> Self {
-        Self { accounts: HashMap::new(), unstarted: Vec::new(), out: 0, wake }
+        Self { accounts: HashMap::new(), unstarted: Vec::new(), out: HashMap::new(), wake }
     }
 
     /// Hands `job` over on its account's worker, once the messages before it from the account
     /// have been. When no worker can start, what came of it comes with the next look, at once: a
     /// try that failed for now.
     fn send(&mut self, job: Job) {
-        self.out += 1;
+        *self.out.entry(job.account).or_default() += 1;
         let wake = &self.wake;
         let worker = self.accounts.entry(job.account).or_insert_with(|| Workers::new("ore-send", 1, wake.clone(), run));
         if let Err(job) = worker.ask(job) {
@@ -115,13 +121,37 @@ impl Mailer {
         for worker in self.accounts.values() {
             handed.extend(worker.finished());
         }
-        self.out -= handed.len();
+        self.came_back(&handed);
         handed
+    }
+
+    /// What came of every message given to it, waiting until `deadline` for those still out: the
+    /// window is closing, with no later look. Those that haven't come back by then are left on
+    /// their way.
+    fn finish(&mut self, deadline: Instant) -> Vec<Handed> {
+        let mut handed = self.handed();
+        let mut waited = Vec::new();
+        for (account, worker) in &self.accounts {
+            let out = self.out.get(account).copied().unwrap_or_default();
+            waited.extend((0..out).map_while(|_| worker.wait(deadline)));
+        }
+        self.came_back(&waited);
+        handed.append(&mut waited);
+        handed
+    }
+
+    /// Counts `handed` back in.
+    fn came_back(&mut self, handed: &[Handed]) {
+        for Handed { account, .. } in handed {
+            if let Some(out) = self.out.get_mut(account) {
+                *out -= 1;
+            }
+        }
     }
 
     /// Whether every message given to it has come back, what came of it taken in.
     pub(crate) fn is_idle(&self) -> bool {
-        self.out == 0
+        self.out.values().all(|&out| out == 0)
     }
 }
 
@@ -165,6 +195,27 @@ impl App {
         }
     }
 
+    /// Ore is closing, and no one is left to take back what is held: it goes now, rather than when
+    /// Ore opens again, maybe days later. Closing waits up to [`CLOSE_WAIT`] for what is on its
+    /// way, so what came of it is kept: a message the server took is in Sent when Ore opens again,
+    /// not said to have maybe been sent. One that hasn't come back by then waits for the person,
+    /// as one Ore closed in the middle of always does.
+    pub(crate) fn finish_sending(&mut self) {
+        self.finish_sending_by(rune::time::now() + CLOSE_WAIT);
+    }
+
+    /// [`App::finish_sending`], waiting until `deadline`.
+    fn finish_sending_by(&mut self, deadline: Instant) {
+        let at = format::now();
+        for id in self.store.send_held() {
+            self.hand_over(id, at);
+        }
+        for handed in self.mailer.finish(deadline) {
+            // Its server is asked what changed when Ore opens again.
+            self.take_in(handed, format::now());
+        }
+    }
+
     /// Takes in what came of the jobs handed over, then starts the messages due on their way and
     /// the copies due to be filed, and wakes the window when the next is due. `now` is the window's
     /// clock. True when the outbox changed, or what came of a job did.
@@ -172,28 +223,9 @@ impl App {
         let at = format::now();
         let handed = self.mailer.handed();
         let came = !handed.is_empty();
-        for Handed { id, account, came } in handed {
-            match came {
-                Came::Sent(Ok(message_id)) => {
-                    self.store.delivered(id, &message_id, at);
-                    self.refresh_account(account);
-                }
-                Came::Sent(Err(error)) => {
-                    if error.wants_sign_in() {
-                        self.refresh_account(account);
-                    }
-                    self.not_delivered(id, error.failure(), at);
-                }
-                Came::Filed(Ok(())) => {
-                    self.store.copy_filed(id);
-                    self.refresh_account(account);
-                }
-                Came::Filed(Err(error)) => {
-                    if error.wants_sign_in() {
-                        self.refresh_account(account);
-                    }
-                    self.copy_not_filed(id, &error, at);
-                }
+        for handed in handed {
+            if let Some(account) = self.take_in(handed, at) {
+                self.refresh_account(account);
             }
         }
         let due = self.store.send_due(at);
@@ -213,6 +245,32 @@ impl App {
             None => tx.cancel_wake(OUTBOX_DUE),
         }
         came || started
+    }
+
+    /// Keeps what came of `handed` at `at` in the outbox. Gives its account when the account's
+    /// server is to be asked what changed: it took the message or its copy, or wants the person to
+    /// sign in again.
+    fn take_in(&mut self, Handed { id, account, came }: Handed, at: Timestamp) -> Option<AccountId> {
+        let changed = match came {
+            Came::Sent(Ok(message_id)) => {
+                self.store.delivered(id, &message_id, at);
+                true
+            }
+            Came::Sent(Err(error)) => {
+                let sign_in = error.wants_sign_in();
+                self.not_delivered(id, error.failure(), at);
+                sign_in
+            }
+            Came::Filed(Ok(())) => {
+                self.store.copy_filed(id);
+                true
+            }
+            Came::Filed(Err(error)) => {
+                self.copy_not_filed(id, &error, at);
+                error.wants_sign_in()
+            }
+        };
+        changed.then_some(account)
     }
 
     /// Sends message `id` again now, its tries having failed: the Outbox's Send Again or Try Now.

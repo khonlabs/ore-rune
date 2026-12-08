@@ -89,6 +89,10 @@ pub struct Dock {
     /// Oldest first: a new one opens at the trailing end.
     composers: Vec<Composer>,
     shown: Shown,
+    /// How wide the corner is, in points, as it was last laid out: none before it first was.
+    room: Option<f32>,
+    /// Whether the menu of the minimized composers that don't fit in the corner is open.
+    listing_more: bool,
     next: u64,
     /// Typing that reaches a field of a composer that has just closed lands here, and goes no
     /// further.
@@ -158,6 +162,26 @@ impl Dock {
         self.composers.iter().find(|c| c.writing().is_some_and(|w| w.draft.id == *id)).map(|c| c.id)
     }
 
+    /// How wide the corner is, in points, as it was last laid out: none before it first was.
+    pub(crate) fn room(&self) -> Option<f32> {
+        self.room
+    }
+
+    /// The corner was laid out `room` points wide.
+    pub(crate) fn laid_out(&mut self, room: f32) {
+        self.room = Some(room);
+    }
+
+    /// Whether the menu of the minimized composers that don't fit in the corner is open.
+    pub(crate) fn is_listing_more(&self) -> bool {
+        self.listing_more
+    }
+
+    /// Opens or closes the menu of the minimized composers that don't fit in the corner.
+    pub(crate) fn list_more(&mut self, open: bool) {
+        self.listing_more = open;
+    }
+
     /// Opens a composer for `opened_for` at `stage`, expanded.
     pub(crate) fn add(&mut self, opened_for: Opened, stage: Stage) -> ComposerId {
         self.next += 1;
@@ -195,6 +219,8 @@ impl Dock {
         if self.composer(id).is_none() {
             return;
         }
+        // What shows in the corner changes: the menu of those that don't fit lists others now.
+        self.listing_more = false;
         if let Some(was) = self.expanded().filter(|&was| was != id)
             && let Some(writing) = self.writing_mut(was)
         {

@@ -2,8 +2,8 @@ use std::sync::mpsc::Receiver;
 
 use ore_core::document::Href;
 use ore_core::{
-    Account, AccountId, Address, Answer, Attachments, Body, Flags, Header, MailboxRole, MessageId, Provider,
-    RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerError, Timestamp, fixture,
+    Account, AccountId, Address, Answer, Attachments, Body, Flags, Header, MailboxRole, MessageId, OutgoingAttachment,
+    Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerError, Timestamp, fixture,
 };
 use ore_feature_composer::{self as composer, Request};
 use ore_mime::text::plain_text;
@@ -153,6 +153,39 @@ fn files_dropped_on_a_composer_are_read_off_the_window_thread_and_attached() {
     settle(&mut rt, &woken);
     assert!(shows(&rt, "agenda.txt"));
     assert!(shows(&rt, "Couldn’t read “missing.pdf”, so it isn’t attached."), "{:?}", texts(&rt));
+}
+
+#[test]
+fn what_is_no_file_or_too_large_to_send_is_said_and_holds_nothing_up() {
+    let folder = tempfile::tempdir().unwrap();
+    let photos = folder.path().join("Photos");
+    std::fs::create_dir(&photos).unwrap();
+    // As large as it says, without taking the room.
+    let film = folder.path().join("film.mov");
+    std::fs::File::create(&film).unwrap().set_len(OutgoingAttachment::LARGEST + 1).unwrap();
+    let agenda = folder.path().join("agenda.txt");
+    std::fs::write(&agenda, "10:00 design review").unwrap();
+    let mut dropped = vec![photos, film, agenda];
+    // A pipe never ends: reading it would hold the whole batch up for good.
+    #[cfg(unix)]
+    {
+        let pipe = folder.path().join("pipe");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        dropped.insert(0, pipe);
+    }
+    let (mut rt, woken) = window(demo());
+    click(&mut rt, &woken, "new-message");
+    let (x, y) = rt.find("composer-1-panel").unwrap();
+    rt.drop_files(dropped, Some((x, y)));
+    settle(&mut rt, &woken);
+
+    assert!(shows(&rt, "agenda.txt"), "{:?}", texts(&rt));
+    #[cfg(unix)]
+    let unreadable = "Couldn’t read “pipe” and “Photos”, so they aren’t attached.";
+    #[cfg(not(unix))]
+    let unreadable = "Couldn’t read “Photos”, so it isn’t attached.";
+    let said = format!("{unreadable} “film.mov” is too large to send by email, so it isn’t attached.");
+    assert!(shows(&rt, &said), "{:?}", texts(&rt));
 }
 
 #[test]

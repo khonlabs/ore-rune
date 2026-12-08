@@ -7,12 +7,14 @@
 //! opens a composer filled in as it asks.
 
 use std::collections::VecDeque;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::selection::Event;
 use ore_core::{AccountId, Draft, DraftId, MessageId, OutgoingAttachment, Platform, Prefill, Scope, file_risk};
-use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request};
+use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request, Unattached};
 use ore_feature_message_list as message_list;
 use ore_mime::mailto;
 use ore_ui::format;
@@ -28,19 +30,20 @@ mod originals;
 use originals::Effect;
 pub(crate) use originals::Originals;
 
-/// Files read for a composer: those that could be, and the names of those that couldn't.
-pub(crate) struct Attached {
+/// A file read for a composer: its place among the batch's paths, and the file, or why it can't be
+/// attached.
+pub(crate) struct FileRead {
     batch: FileBatch,
-    files: Vec<OutgoingAttachment>,
-    unreadable: Vec<String>,
+    index: usize,
+    read: Result<OutgoingAttachment, Unattached>,
 }
 
 /// Reads the files the person attaches, each batch on a worker of its own, so a large file holds
-/// up no frame.
+/// up no frame, and one after the other, each handed to the window as it is read.
 pub(crate) struct Attaching {
     /// Where the workers hand what they read, and the window takes it from.
-    read: Sender<Attached>,
-    attached: Receiver<Attached>,
+    read: Sender<FileRead>,
+    attached: Receiver<FileRead>,
     wake: Wake,
 }
 
@@ -50,44 +53,65 @@ impl Attaching {
         Self { read, attached, wake }
     }
 
-    /// Reads the files at `paths` for `batch`; they come in [`Attaching::attached`].
+    /// Reads the files at `paths` for `batch`; each comes in [`Attaching::attached`].
     fn start(&self, batch: FileBatch, paths: Vec<PathBuf>) {
         // Named now, for when no worker starts to read them.
         let names: Vec<String> = paths.iter().map(|path| name(path)).collect();
         let (read, wake) = (self.read.clone(), self.wake.clone());
         let started = rune::task::spawn("ore-attach", move || {
-            // Sending fails only once the window has gone, and with it anyone to wake.
-            if read.send(read_files(batch, &paths)).is_ok() {
+            for (index, path) in paths.iter().enumerate() {
+                // Sending fails only once the window has gone, and with it anyone to read for.
+                if read.send(FileRead { batch, index, read: read_file(path) }).is_err() {
+                    return;
+                }
                 wake.wake();
             }
         });
         if started.is_err() {
-            // The receiving end is this one's own, so it is there to take it.
-            self.read.send(Attached { batch, files: Vec::new(), unreadable: names }).ok();
+            for (index, name) in names.into_iter().enumerate() {
+                // The receiving end is this one's own, so it is there to take it.
+                self.read.send(FileRead { batch, index, read: Err(Unattached::Unreadable(name)) }).ok();
+            }
         }
     }
 
-    /// The batches read since the last look.
-    fn attached(&self) -> impl Iterator<Item = Attached> + '_ {
+    /// The files read since the last look.
+    fn attached(&self) -> impl Iterator<Item = FileRead> + '_ {
         self.attached.try_iter()
     }
 }
 
-/// The files at `paths`, read whole, each going out under its name and the type its extension
-/// gives it.
-fn read_files(batch: FileBatch, paths: &[PathBuf]) -> Attached {
-    let mut attached = Attached { batch, files: Vec::new(), unreadable: Vec::new() };
-    for path in paths {
-        let name = name(path);
-        match std::fs::read(path) {
-            Ok(data) => {
-                let mime_type = file_risk::mime_type(&name).to_owned();
-                attached.files.push(OutgoingAttachment { name, mime_type, data: data.into() });
-            }
-            Err(_) => attached.unreadable.push(name),
-        }
+/// The file at `path`, read whole, going out under its name and the type its extension gives it;
+/// or why it can't be attached.
+fn read_file(path: &Path) -> Result<OutgoingAttachment, Unattached> {
+    let name = name(path);
+    let data = read_bytes(path, &name)?;
+    let mime_type = file_risk::mime_type(&name).to_owned();
+    Ok(OutgoingAttachment { name, mime_type, data: data.into() })
+}
+
+/// The bytes of the file at `path`, called `name`, or why it can't be attached: it is no file to
+/// read to its end (a folder, or a pipe or device, which would hold its whole batch up for good),
+/// or it is larger than a message can carry.
+fn read_bytes(path: &Path, name: &str) -> Result<Vec<u8>, Unattached> {
+    let largest = OutgoingAttachment::LARGEST;
+    let unreadable = || Unattached::Unreadable(name.to_owned());
+    let too_large = || Unattached::TooLarge(name.to_owned());
+    // Looked at before it is opened: opening a pipe waits for whoever writes to it.
+    let found = std::fs::metadata(path).map_err(|_| unreadable())?;
+    if !found.is_file() {
+        return Err(unreadable());
     }
-    attached
+    if found.len() > largest {
+        return Err(too_large());
+    }
+    let mut data = Vec::new();
+    // A file that grew since is read no further than a byte past the largest.
+    File::open(path).and_then(|file| file.take(largest + 1).read_to_end(&mut data)).map_err(|_| unreadable())?;
+    if data.len() as u64 > largest {
+        return Err(too_large());
+    }
+    Ok(data)
 }
 
 /// The name a file goes out under: its own, as the composer showed it while it came.
@@ -238,10 +262,10 @@ impl App {
     /// Hands the composers the files read for them since the last look, at `now`. True when any
     /// came.
     pub(crate) fn take_attached(&mut self, now: f64) -> bool {
-        let attached: Vec<Attached> = self.attaching.attached().collect();
+        let attached: Vec<FileRead> = self.attaching.attached().collect();
         let came = !attached.is_empty();
-        for Attached { batch, files, unreadable } in attached {
-            composer::attach(self, batch, files, &unreadable, now);
+        for FileRead { batch, index, read } in attached {
+            composer::attach(self, batch, index, read, now);
         }
         came
     }

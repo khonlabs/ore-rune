@@ -68,3 +68,10 @@ fn references_keep_the_root_and_the_newest() {
     let short = vec!["a".to_owned(), "b".to_owned()];
     assert_eq!(trim_references(short.clone()), short);
 }
+
+#[test]
+fn a_mailbox_goes_out_with_its_domain_in_ascii() {
+    assert_eq!(mailbox(" ploy@ตัวอย่าง.ไทย\r\n"), "ploy@xn--72c1a1bt4awk9o.xn--o3cw4h");
+    assert_eq!(mailbox("พลอย@example.com"), "พลอย@example.com", "a mailbox's own name is its own");
+    assert_eq!(format(&Address::new("Ploy", "ploy@ไทย")), "Ploy <ploy@xn--o3cw4h>");
+}
