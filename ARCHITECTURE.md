@@ -264,11 +264,14 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
   จึงไม่อ่านนาฬิกาหรือสุ่มเอง (bytes เดิมทุกครั้งสำหรับ stamp เดิม); ทุกค่าที่มาจากเมลขาเข้า (ชื่อ, id, ชื่อไฟล์)
   ผ่าน `single_line`/`addr_spec` ก่อนลง header และทุกบรรทัดไม่เกิน 998 octets
   - address ใน header และ envelope ผ่าน `address::mailbox` = `addr_spec` + `ore_core::ascii_domain`: โดเมนนอก ASCII
-    เป็น A-label (`ploy@ตัวอย่าง.ไทย` → `ploy@xn--72c1a1bt4awk9o.xn--o3cw4h`, IDNA2008 / Punycode RFC 3492 ที่
-    `ore-core/src/address/idna.rs`; map แบบ UTS #46: NFKC, ตัวเล็ก, `。` เป็นจุด) จึงส่งได้แม้ server ไม่มี SMTPUTF8 —
-    เหลือแค่ local part นอก ASCII ที่ต้องใช้ SMTPUTF8; โดเมนที่เขียนเป็น A-label ไม่ได้ (label ว่าง, ยาวเกิน 63/253,
-    ผิด RFC 5891 §4.2.3) คงไว้ตามที่พิมพ์ให้ server ปฏิเสธเห็น ๆ; ฝั่งอ่านไม่แปลง `xn--` กลับ (กัน homograph) และ
-    `same_email` ถือว่ารูป U-label กับ A-label เป็นที่อยู่เดียวกัน
+    เป็น A-label (`ploy@ตัวอย่าง.ไทย` → `ploy@xn--72c1a1bt4awk9o.xn--o3cw4h`) จึงส่งได้แม้ server ไม่มี SMTPUTF8 —
+    เหลือแค่ local part นอก ASCII ที่ต้องใช้ SMTPUTF8. `ore-core/src/address/idna.rs` ทำ UTS #46 ToASCII แบบที่ browser ทำ
+    (non-transitional, `CheckHyphens` `CheckBidi` `CheckJoiners` `UseSTD3ASCIIRules` `VerifyDnsLength`): map + NFC และ
+    status ของ IDNA mapping table จาก `icu_normalizer::uts46`, mark/bidi/joining type จาก `icu_properties`, กฎ joiner
+    RFC 5892 Appendix A, bidi rule RFC 5893 §2, A-label ที่พิมพ์มาถูก decode แล้วตรวจแบบเดียวกัน, Punycode RFC 3492
+    (`idna/punycode.rs`). โดเมนนอก ASCII ที่ไม่ผ่าน = `is_envelope_path` false → draft ไม่ส่ง (`Unsendable::Unreadable`),
+    ไม่เป็นคนใน people; ฝั่งอ่านไม่แปลง `xn--` กลับ (กัน homograph) และ `same_email` ถือว่ารูป U-label กับ A-label
+    เป็นที่อยู่เดียวกัน
 - **`mailto:`** อ่านได้แค่ to/cc/bcc/subject/body: link มาจากเว็บไหนก็ได้ จึงทำได้แค่เติม composer
 - **Document:** `document::of_body(&Body)` อ่าน HTML (หรือ text เมื่อไม่มี HTML) เป็น `ore_core::Document` — ดูหัวข้อถัดไป
 

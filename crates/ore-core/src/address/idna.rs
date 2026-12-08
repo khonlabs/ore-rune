@@ -1,16 +1,21 @@
-//! Internationalized domain names in the ASCII form every mail server takes (IDNA2008, RFC 5890 and
-//! RFC 5891 §5): each label that holds more than ASCII written as an A-label, `xn--` and its
-//! Punycode (RFC 3492).
+//! Internationalized domain names in the ASCII form every mail server takes: each label that holds
+//! more than ASCII as an A-label, `xn--` and its Punycode (RFC 3492).
 //!
-//! A typed name is mapped as browsers map one (UTS #46): compatibility forms such as full-width
-//! letters folded (NFKC), every letter in lower case, ideographic full stops read as dots. The
-//! structural rules of RFC 5891 §4.2.3 hold. Whether each remaining code point is one IDNA2008
-//! permits is for the name's registry and DNS to say: a name holding one that isn't is refused where
-//! it is looked up, visibly, like any other name that doesn't exist.
+//! A name goes through Unicode's IDNA compatibility processing (UTS #46) as browsers and URL
+//! parsers do, non-transitional, with every check on: mapped (case folded, compatibility forms
+//! such as full-width letters and ideographic full stops read as theirs) and normalized, then each
+//! label held to the validity criteria — every code point's status in the IDNA mapping table, the
+//! STD3 rules for host names, hyphens, no leading combining mark, the joiner rules of RFC 5892
+//! Appendix A and the bidi rule of RFC 5893 — and, in ASCII, to DNS's lengths. An A-label typed as
+//! one is decoded and held to the same criteria. A name that fails any is no domain mail can go to.
 
 use std::borrow::Cow;
 
-use icu_normalizer::ComposingNormalizerBorrowed;
+use icu_normalizer::uts46::Uts46MapperBorrowed;
+use icu_properties::CodePointMapData;
+use icu_properties::props::{BidiClass, GeneralCategory, GeneralCategoryGroup, JoiningType};
+
+mod punycode;
 
 /// What starts every A-label (RFC 5890 §2.3.2.1).
 const ACE_PREFIX: &str = "xn--";
@@ -22,8 +27,9 @@ const MAX_LABEL_LEN: usize = 63;
 const MAX_DOMAIN_LEN: usize = 253;
 
 /// `email` with its domain in ASCII, so it needs no SMTPUTF8 unless its local part does. The local
-/// part is the mailbox's own and stays as it is; so does a domain already ASCII, or one that can't
-/// be written as A-labels, for the server to refuse as it would have.
+/// part is the mailbox's own and stays as it is; so does a domain already ASCII, which is the
+/// server's to judge, or one that is no domain ([`to_ascii`]), which
+/// [`is_envelope_path`](super::is_envelope_path) keeps from being sent.
 pub fn ascii_domain(email: &str) -> Cow<'_, str> {
     let Some((local, domain)) = email.rsplit_once('@') else { return Cow::Borrowed(email) };
     if domain.is_ascii() {
@@ -35,121 +41,159 @@ pub fn ascii_domain(email: &str) -> Cow<'_, str> {
     }
 }
 
-/// `domain` as A-labels, or `None` when it can't be written as a domain name: an empty label, a
-/// label that breaks RFC 5891 §4.2.3, or a label or name too long once in ASCII.
+/// `domain` processed and written in ASCII (UTS #46 §4 and §4.2, with `CheckHyphens`, `CheckBidi`,
+/// `CheckJoiners`, `UseSTD3ASCIIRules` and `VerifyDnsLength`), or `None` when it is no domain name.
+/// A trailing dot, the root's, is one too: an address names no root (RFC 5321 §4.1.2).
 pub fn to_ascii(domain: &str) -> Option<String> {
-    let mapped = mapped(domain);
-    let labels = mapped.split('.').map(ascii_label).collect::<Option<Vec<_>>>()?;
-    let written = labels.join(".");
+    let mapper = Uts46MapperBorrowed::new();
+    let mapped: String = mapper.map_normalize(domain.chars()).collect();
+    let labels = mapped.split('.').map(|label| Label::read(label, &mapper)).collect::<Option<Vec<_>>>()?;
+    // A bidi domain name holds a right-to-left character anywhere (RFC 5893 §1.4); each of its
+    // labels must then keep the bidi rule.
+    let bidi = labels.iter().any(|label| label.unicode.chars().any(is_right_to_left));
+    if !labels.iter().all(|label| label.is_valid(&mapper, bidi)) {
+        return None;
+    }
+    let written = labels.into_iter().map(Label::into_ascii).collect::<Option<Vec<_>>>()?.join(".");
     (written.len() <= MAX_DOMAIN_LEN).then_some(written)
 }
 
-/// `domain` as UTS #46 maps it: compatibility forms folded, lower case, in NFC, its dots ASCII.
-fn mapped(domain: &str) -> String {
-    let folded = ComposingNormalizerBorrowed::new_nfkc().normalize(domain);
-    // Letter by letter: a final capital sigma is σ, as case folding has it, never the final form ς.
-    let lower: String = folded.chars().flat_map(char::to_lowercase).collect();
-    let composed = ComposingNormalizerBorrowed::new_nfc().normalize(&lower).into_owned();
-    // NFKC has already turned the full-width and half-width full stops into these two.
-    composed.replace('\u{3002}', ".")
+/// One label of a mapped domain name: its code points, and the A-label it was typed as, if it was.
+struct Label<'a> {
+    unicode: Cow<'a, str>,
+    typed_ascii: Option<&'a str>,
 }
 
-/// One mapped label in ASCII: as it is when it already is, else as an A-label.
-fn ascii_label(label: &str) -> Option<String> {
-    if label.is_empty() || label.starts_with('-') || label.ends_with('-') {
-        return None;
-    }
-    let written = if label.is_ascii() {
-        label.to_owned()
-    } else if is_u_label(label) {
-        format!("{ACE_PREFIX}{}", punycode(label)?)
-    } else {
-        return None;
-    };
-    (written.len() <= MAX_LABEL_LEN).then_some(written)
-}
-
-/// Whether a label holding more than ASCII may be a U-label: its ASCII is letters, digits and
-/// hyphens alone, and it has no hyphens in its third and fourth places, which mark a label already
-/// encoded in some way (RFC 5891 §4.2.3.1, RFC 5892 §2.6).
-fn is_u_label(label: &str) -> bool {
-    let ldh = label.chars().filter(char::is_ascii).all(|c| c.is_ascii_alphanumeric() || c == '-');
-    ldh && label.chars().skip(2).take(2).ne(['-', '-'])
-}
-
-/// RFC 3492's parameters for Punycode.
-const BASE: u32 = 36;
-const T_MIN: u32 = 1;
-const T_MAX: u32 = 26;
-const SKEW: u32 = 38;
-const DAMP: u32 = 700;
-const INITIAL_BIAS: u32 = 72;
-const INITIAL_N: u32 = 0x80;
-
-/// `label` in Punycode (RFC 3492 §6.3): its ASCII as it is, then the rest as the deltas between
-/// insertions. `None` when the label is too long to fit in a domain name once encoded, which also
-/// bounds the work.
-fn punycode(label: &str) -> Option<String> {
-    let code_points: Vec<u32> = label.chars().map(u32::from).collect();
-    // Every code point takes at least one character, and "xn--" four more.
-    if code_points.len() > MAX_LABEL_LEN - ACE_PREFIX.len() {
-        return None;
-    }
-    let mut output: String = label.chars().filter(char::is_ascii).collect();
-    let basic = u32::try_from(output.len()).ok()?;
-    if basic > 0 {
-        output.push('-');
-    }
-    let total = u32::try_from(code_points.len()).ok()?;
-    let (mut n, mut delta, mut bias, mut handled) = (INITIAL_N, 0u32, INITIAL_BIAS, basic);
-    while handled < total {
-        let next = code_points.iter().copied().filter(|&c| c >= n).min()?;
-        delta = delta.checked_add((next - n).checked_mul(handled + 1)?)?;
-        n = next;
-        for &c in &code_points {
-            if c < n {
-                delta = delta.checked_add(1)?;
-            }
-            if c == n {
-                let mut q = delta;
-                let mut k = BASE;
-                loop {
-                    let t = k.saturating_sub(bias).clamp(T_MIN, T_MAX);
-                    if q < t {
-                        break;
-                    }
-                    output.push(digit(t + (q - t) % (BASE - t)));
-                    q = (q - t) / (BASE - t);
-                    k += BASE;
-                }
-                output.push(digit(q));
-                bias = adapt(delta, handled + 1, handled == basic);
-                delta = 0;
-                handled += 1;
-            }
+impl<'a> Label<'a> {
+    /// `label` as UTS #46 §4 step 4 reads it: an A-label decoded, else as it is. `None` for an
+    /// A-label that is none: beyond ASCII, no Punycode, empty or ASCII alone once decoded, or not
+    /// what processing its code points gives (a code point mapped, ignored or disallowed, or not
+    /// in NFC).
+    fn read(label: &'a str, mapper: &Uts46MapperBorrowed<'_>) -> Option<Self> {
+        let Some(encoded) = label.strip_prefix(ACE_PREFIX) else {
+            return Some(Self { unicode: Cow::Borrowed(label), typed_ascii: None });
+        };
+        if !label.is_ascii() || label.len() > MAX_LABEL_LEN {
+            return None;
         }
-        delta = delta.checked_add(1)?;
-        n += 1;
+        let unicode = punycode::decode(encoded)?;
+        let processed = !unicode.is_ascii() && mapper.normalize_validate(unicode.chars()).eq(unicode.chars());
+        processed.then_some(Self { unicode: Cow::Owned(unicode), typed_ascii: Some(label) })
     }
-    Some(output)
+
+    /// Whether the label keeps UTS #46's validity criteria (§4.1) for a non-transitional lookup.
+    /// Processing has put it in NFC, and turned a disallowed code point into U+FFFD, itself one.
+    fn is_valid(&self, mapper: &Uts46MapperBorrowed<'_>, bidi: bool) -> bool {
+        let label = self.unicode.as_ref();
+        let Some(first) = label.chars().next() else { return false };
+        !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.chars().skip(2).take(2).ne(['-', '-'])
+            && !GeneralCategoryGroup::Mark.contains(CodePointMapData::<GeneralCategory>::new().get(first))
+            && label.chars().all(|c| c != '\u{FFFD}' && (!c.is_ascii() || is_ldh(c)))
+            && keeps_joiner_rules(label, mapper)
+            && (!bidi || keeps_bidi_rule(label))
+    }
+
+    /// The label in ASCII, within DNS's length: as typed when it was an A-label, as it is when it
+    /// is ASCII, else as an A-label of its own.
+    fn into_ascii(self) -> Option<String> {
+        let ascii = match self.typed_ascii {
+            Some(typed) => typed.to_owned(),
+            None if self.unicode.is_ascii() => self.unicode.into_owned(),
+            None => {
+                let encoded = punycode::encode(&self.unicode, MAX_LABEL_LEN - ACE_PREFIX.len())?;
+                format!("{ACE_PREFIX}{encoded}")
+            }
+        };
+        (ascii.len() <= MAX_LABEL_LEN).then_some(ascii)
+    }
 }
 
-/// The bias for the next delta (RFC 3492 §6.1).
-fn adapt(delta: u32, points: u32, first: bool) -> u32 {
-    let mut delta = if first { delta / DAMP } else { delta / 2 };
-    delta += delta / points;
-    let mut k = 0;
-    while delta > ((BASE - T_MIN) * T_MAX) / 2 {
-        delta /= BASE - T_MIN;
-        k += BASE;
-    }
-    k + (BASE - T_MIN + 1) * delta / (delta + SKEW)
+/// The ASCII a host name's labels may hold under STD3: lower-case letters, digits and hyphens.
+fn is_ldh(c: char) -> bool {
+    c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'
 }
 
-/// The Punycode digit for `value`, below [`BASE`]: `a` to `z`, then `0` to `9`.
-fn digit(value: u32) -> char {
-    const DIGITS: &[u8; BASE as usize] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-    char::from(DIGITS[value as usize])
+const ZERO_WIDTH_NON_JOINER: char = '\u{200C}';
+const ZERO_WIDTH_JOINER: char = '\u{200D}';
+
+/// Whether each joiner in `label` stands where RFC 5892 Appendix A lets it: either after a virama,
+/// or, for a non-joiner, between letters that would otherwise join, past any transparent ones.
+fn keeps_joiner_rules(label: &str, mapper: &Uts46MapperBorrowed<'_>) -> bool {
+    let chars: Vec<char> = label.chars().collect();
+    chars.iter().enumerate().all(|(at, &c)| {
+        let after_virama = at > 0 && mapper.is_virama(chars[at - 1]);
+        match c {
+            ZERO_WIDTH_JOINER => after_virama,
+            ZERO_WIDTH_NON_JOINER => after_virama || joins_across(&chars[..at], &chars[at + 1..]),
+            _ => true,
+        }
+    })
+}
+
+/// Whether a non-joining point between `before` and `after` keeps two letters from joining: the
+/// nearest that isn't transparent before it joins to the left or both ways, and after it, to the
+/// right or both ways.
+fn joins_across(before: &[char], after: &[char]) -> bool {
+    let joining = CodePointMapData::<JoiningType>::new();
+    let nearest = |side: &mut dyn Iterator<Item = &char>| {
+        side.map(|&c| joining.get(c)).find(|&kind| kind != JoiningType::Transparent)
+    };
+    let left = nearest(&mut before.iter().rev());
+    let right = nearest(&mut after.iter());
+    matches!(left, Some(JoiningType::LeftJoining | JoiningType::DualJoining))
+        && matches!(right, Some(JoiningType::RightJoining | JoiningType::DualJoining))
+}
+
+/// Whether `c` reads right to left, or is an Arabic digit, which makes a name a bidi domain name.
+fn is_right_to_left(c: char) -> bool {
+    matches!(
+        CodePointMapData::<BidiClass>::new().get(c),
+        BidiClass::RightToLeft | BidiClass::ArabicLetter | BidiClass::ArabicNumber
+    )
+}
+
+/// Whether `label` keeps the six conditions of the bidi rule (RFC 5893 §2): it starts with a
+/// strong character, which makes it left to right or right to left; holds only what that
+/// direction allows; ends, past any non-spacing marks, on what reads in that direction or a
+/// digit; and, right to left, doesn't mix European and Arabic digits.
+fn keeps_bidi_rule(label: &str) -> bool {
+    use BidiClass as B;
+    let bidi = CodePointMapData::<BidiClass>::new();
+    let classes: Vec<BidiClass> = label.chars().map(|c| bidi.get(c)).collect();
+    let last = classes.iter().rev().copied().find(|&class| class != B::NonspacingMark);
+    let only = |allowed: &[BidiClass]| classes.iter().all(|class| allowed.contains(class));
+    match classes.first() {
+        Some(&B::LeftToRight) => {
+            only(&[
+                B::LeftToRight,
+                B::EuropeanNumber,
+                B::EuropeanSeparator,
+                B::CommonSeparator,
+                B::EuropeanTerminator,
+                B::OtherNeutral,
+                B::BoundaryNeutral,
+                B::NonspacingMark,
+            ]) && matches!(last, Some(B::LeftToRight | B::EuropeanNumber))
+        }
+        Some(&(B::RightToLeft | B::ArabicLetter)) => {
+            only(&[
+                B::RightToLeft,
+                B::ArabicLetter,
+                B::ArabicNumber,
+                B::EuropeanNumber,
+                B::EuropeanSeparator,
+                B::CommonSeparator,
+                B::EuropeanTerminator,
+                B::OtherNeutral,
+                B::BoundaryNeutral,
+                B::NonspacingMark,
+            ]) && matches!(last, Some(B::RightToLeft | B::ArabicLetter | B::EuropeanNumber | B::ArabicNumber))
+                && !(classes.contains(&B::EuropeanNumber) && classes.contains(&B::ArabicNumber))
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

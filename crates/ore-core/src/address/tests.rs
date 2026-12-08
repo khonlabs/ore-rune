@@ -23,6 +23,16 @@ fn envelope_paths_that_could_change_a_command_are_refused() {
 }
 
 #[test]
+fn a_domain_beyond_ascii_must_be_one_idna_can_write() {
+    assert!(is_envelope_path("พลอย@ตัวอย่าง.ไทย"));
+    assert!(is_envelope_path("ploy@xn--zz.com"), "ASCII is the server's to judge");
+    for path in ["ploy@ตัว_อย่าง.ไทย", "ploy@ตัวอย่าง..ไทย", "ploy@-ไทย.com", "ploy@a\u{200C}ไทย.com", "ploy@1\u{5D0}.com"]
+    {
+        assert!(!is_envelope_path(path), "{path:?}");
+    }
+}
+
+#[test]
 fn initials_are_the_first_letters_of_the_first_and_last_names() {
     let named = |name: &str| Address::new(name, "x@y.com").initials();
     assert_eq!(named("Ploy Srisuk"), "PS");

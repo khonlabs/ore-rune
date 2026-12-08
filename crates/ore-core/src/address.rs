@@ -166,14 +166,17 @@ pub fn same_email(a: &str, b: &str) -> bool {
 /// Whether `email` can go verbatim into an SMTP forward- or reverse-path (`<email>`) and a header:
 /// a local part, one last `@` and a domain, at most 254 bytes, and none of what would end the
 /// command or the brackets early — whitespace, controls, `<` or `>` (the rest of the line would
-/// turn into ESMTP parameters such as `NOTIFY=`). Not a full RFC 5322 grammar: anything else odd is
+/// turn into ESMTP parameters such as `NOTIFY=`). A domain beyond ASCII must be one IDNA can write
+/// in ASCII ([`ascii_domain`]), as it goes out. Not a full RFC 5322 grammar: anything else odd is
 /// left for the server to refuse visibly.
 pub fn is_envelope_path(email: &str) -> bool {
     let Some(at) = email.rfind('@') else { return false };
+    let domain = &email[at + 1..];
     email.len() <= 254
         && at > 0
-        && at + 1 < email.len()
+        && !domain.is_empty()
         && !email.chars().any(|c| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
+        && (domain.is_ascii() || idna::to_ascii(domain).is_some())
 }
 
 #[cfg(test)]
