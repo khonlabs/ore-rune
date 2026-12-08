@@ -18,6 +18,9 @@ const LINE: f32 = 1.0;
 const GRIP: f32 = 6.0;
 /// How far an assistive technology's step moves the divider, as a share of the width.
 const STEP: f32 = 0.02;
+/// The last of a leaving detail's way out, in which it fades: by then the edge has carried it
+/// past all but a sliver of the split.
+const LEAVING: f32 = 0.01;
 
 /// Binds the divider's grip to the host's state, given how the width is shared and the ratio
 /// drawn.
@@ -118,18 +121,19 @@ impl DetailSplit {
     /// The split: the pane, then the line and the detail's slot, there whether or not the detail
     /// is, so that its coming and going is only their widths changing. They change on the
     /// window's layout spring like the pane's own, so the edge between the two moves as one: the
-    /// detail comes in on it, whole and as wide as it will rest, as the pane narrows, and goes at
-    /// once as the pane widens over its slot. Each slot cuts off what it holds at its edges, so
-    /// neither draws over the other, or past the split.
+    /// detail rides it in, whole and as wide as it will rest, as the pane narrows, and rides it
+    /// out as the pane widens. Each slot cuts off what it holds at its edges, so neither draws
+    /// over the other, or past the split.
     pub fn build(self, k: &Kit) -> El {
         let share = Share { room: memo::layout_with(&self.key, |rect| (rect[2] - LINE).max(0.0)), min: self.min };
         let open = self.detail.is_some();
         let ratio = if open { share.clamp(self.ratio) } else { 1.0 };
         let line =
             el().key("split-line").w(if open { LINE } else { 0.0 }).h_full().fill(k.c.border_muted).a11y_hidden();
-        // The moving edge carries the detail's coming and going; a fade of its own would lie over
-        // the pane.
-        let detail = self.detail.map(|detail| detail.transition(Transition::none()));
+        // The moving edge carries the detail's coming and going, so it looks the same throughout:
+        // a fade of its own would lie over the pane. Leaving, it is held whole until the edge has
+        // carried it out, and goes in the last of it.
+        let detail = self.detail.map(|detail| detail.transition(Transition::identity().fade_last(LEAVING)));
         let split = row()
             .key(self.key.as_str())
             .w_full()

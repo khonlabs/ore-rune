@@ -39,7 +39,7 @@ fn a_click_chooses_one_and_command_click_adds_and_takes_out() {
 
     let back_to_one = after([Event::Choose(m(2)), Event::Toggle(m(4)), Event::Toggle(m(2))]);
     assert_eq!(back_to_one, Selection::One(m(4)), "the one left opens");
-    assert_eq!(after([Event::Choose(m(2)), Event::Toggle(m(2))]), Selection::None);
+    assert_eq!(after([Event::Choose(m(2)), Event::Toggle(m(2))]), Selection::Closed(m(2)), "closed, its place kept");
     assert_eq!(after([Event::Toggle(m(3))]), Selection::One(m(3)));
 }
 
@@ -81,6 +81,45 @@ fn arrows_choose_the_next_row_and_stop_at_either_end() {
     let mut bottom = Selection::One(m(6));
     assert_eq!(step(&mut bottom, Event::Step(1), &rows()), Effect::None);
     assert_eq!(bottom, Selection::One(m(6)));
+}
+
+#[test]
+fn escape_closes_the_open_message_and_the_arrows_go_on_from_it() {
+    let mut selection = Selection::One(m(3));
+    assert_eq!(step(&mut selection, Event::Close, &rows()), Effect::Left, "the reader leaves");
+    assert_eq!(selection, Selection::Closed(m(3)));
+    assert_eq!(step(&mut selection, Event::Close, &rows()), Effect::None, "closed already");
+
+    assert_eq!(on(selection.clone(), Event::Step(1), &rows()), Selection::One(m(4)), "the next one, not the first");
+    assert_eq!(on(selection.clone(), Event::Step(-1), &rows()), Selection::One(m(2)));
+    assert_eq!(on(selection.clone(), Event::ExtendBy(1), &rows()), Selection::One(m(4)), "a run starts there");
+    assert_eq!(on(selection.clone(), Event::Choose(m(6)), &rows()), Selection::One(m(6)));
+    assert_eq!(on(selection, Event::Clear, &rows()), Selection::None, "another scope's list has no place in it");
+
+    let mut nothing = Selection::None;
+    assert_eq!(step(&mut nothing, Event::Close, &rows()), Effect::None, "nothing to close");
+    assert_eq!(nothing, Selection::None);
+}
+
+#[test]
+fn escape_lets_go_of_several_and_keeps_the_end_of_the_run() {
+    let run = after([Event::Choose(m(2)), Event::ExtendBy(1), Event::ExtendBy(1)]);
+    assert_eq!(chosen(&run), [2, 3, 4]);
+    let closed = on(run, Event::Close, &rows());
+    assert_eq!(closed, Selection::Closed(m(4)));
+    assert_eq!(on(closed, Event::Step(1), &rows()), Selection::One(m(5)));
+}
+
+#[test]
+fn a_closed_message_keeps_its_place_through_changes_and_hands_it_on_when_it_leaves() {
+    let closed = Selection::Closed(m(3));
+    let without = |gone: u64| -> Vec<MessageId> { rows().into_iter().filter(|row| row.0 != gone).collect() };
+
+    let fallback = closed.fallback(&rows());
+    assert_eq!(fallback, Some(m(4)), "the row below takes its place");
+    assert_eq!(on(closed.clone(), Event::Changed { fallback }, &without(5)), closed, "another row left");
+    assert_eq!(on(closed.clone(), Event::Changed { fallback }, &without(3)), Selection::Closed(m(4)), "it left");
+    assert_eq!(on(closed.clone(), Event::Relisted, &without(3)), closed, "a search shows other rows");
 }
 
 #[test]
@@ -210,4 +249,9 @@ fn what_is_chosen_answers_for_itself() {
     assert!(Selection::None.is_empty());
     assert_eq!(Selection::None.len(), 0);
     assert_eq!(Selection::One(m(1)).len(), 1);
+
+    let closed = Selection::Closed(m(1));
+    assert!(closed.is_empty() && !closed.contains(m(1)), "nothing is chosen");
+    assert_eq!((closed.open(), closed.focus(), closed.closed()), (None, None, Some(m(1))));
+    assert_eq!(Selection::One(m(1)).closed(), None);
 }

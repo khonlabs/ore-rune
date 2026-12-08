@@ -1,11 +1,11 @@
-use ore_core::Scope;
 use ore_core::selection::Event;
+use ore_core::{Scope, fixture};
 use ore_feature_calendar::Kind;
-use rune::{Pick, Runtime};
+use rune::{Key, Mods, Pick, Runtime};
 
 use crate::App;
 use crate::app::Half;
-use crate::testing::{click, demo, rows, settle, tap_tab, window};
+use crate::testing::{click, demo, press, reading, rows, settle, tap_tab, window};
 
 fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
     rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0
@@ -134,4 +134,31 @@ fn with_nothing_chosen_the_list_takes_the_whole_width_and_a_row_chosen_stays_whe
     assert!(rt.presented("reader").is_none());
     assert_eq!(rect(&rt, "message-list")[2], rect(&rt, "list-reader")[2], "the whole width again");
     assert_eq!(rect(&rt, &row)[1], before[1], "the list where it was");
+}
+
+#[test]
+fn escape_slides_the_open_message_out_whole_and_leaves_the_list_where_it_was() {
+    let (app, open) = reading(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    let reader = rect(&rt, "reader");
+    let row = format!("message-{}", open.0);
+    let before = rect(&rt, &row);
+
+    press(&mut rt, Key::Escape, Mods::default());
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let (leaving, opacity) = rt.presented("reader").expect("still drawn, on its way out");
+    assert!(leaving[0] > reader[0] + 1.0, "carried out on the edge: {leaving:?} {reader:?}");
+    assert_eq!(leaving[2], reader[2], "as wide as it was");
+    assert_eq!(opacity, 1.0, "whole, never fading over the list");
+
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert!(rt.presented("reader").is_none(), "gone once the edge has carried it out");
+    assert_eq!(rect(&rt, "message-list")[2], rect(&rt, "list-reader")[2], "the list as wide as the mail's half");
+    assert_eq!(rect(&rt, &row)[1], before[1], "the row it was where it was");
 }

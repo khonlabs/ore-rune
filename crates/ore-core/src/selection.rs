@@ -1,8 +1,9 @@
 //! The messages the person has chosen in the list: none, one (the reader opens it) or several,
 //! to act on together. Choosing follows the conventions of the system's lists: a click chooses a
 //! row on its own, ⌘-click adds a row or takes it out, ⇧-click and ⇧↑/⇧↓ run from the row last
-//! chosen to another, and ⌘A takes every row. When rows leave the list, what is chosen follows
-//! it ([`Event::Changed`], [`Event::Relisted`]).
+//! chosen to another, and ⌘A takes every row. Escape lets go of what is chosen, and the list
+//! keeps its place: ↓ and ↑ go on from where the person was ([`Selection::Closed`]). When rows
+//! leave the list, what is chosen follows it ([`Event::Changed`], [`Event::Relisted`]).
 //!
 //! [`step`] reads each [`Event`] against the rows the list shows, in their order, and says what
 //! the reader does about the outcome ([`Effect`]).
@@ -16,6 +17,9 @@ use crate::MessageId;
 pub enum Selection {
     #[default]
     None,
+    /// Nothing, since the person closed this message, or let go of the run ⇧ last drew to it: ↓
+    /// and ↑ go on from it, as they would were it still open.
+    Closed(MessageId),
     /// One message, open in the reader.
     One(MessageId),
     /// Two or more, to act on together.
@@ -45,8 +49,9 @@ pub enum Event {
     /// chosen apart from that run stays. With no anchor in the list, `message` on its own: ⇧-click.
     ExtendTo(MessageId),
     /// The row `by` rows down from what is chosen (up, when negative), on its own: ↓ and ↑. From
-    /// several, a step down goes below the lowest of them and a step up above the highest. With
-    /// nothing chosen in the list, the first row going down and the last going up.
+    /// several, a step down goes below the lowest of them and a step up above the highest; from a
+    /// closed message, as from it open. With nothing chosen or closed in the list, the first row
+    /// going down and the last going up.
     Step(isize),
     /// The run's end `by` rows on, as [`Event::ExtendTo`] that row: ⇧↓ and ⇧↑.
     ExtendBy(isize),
@@ -61,6 +66,9 @@ pub enum Event {
     /// The list shows other rows, as a search does: several keep only the rows still listed,
     /// while one open message stays open, since the reader shows it whatever the list shows.
     Relisted,
+    /// Nothing, the place kept ([`Selection::Closed`]): the open message, or the end of the run
+    /// ⇧ last drew, is where ↓ and ↑ go on from. Escape.
+    Close,
     /// Nothing: another scope is open.
     Clear,
 }
@@ -83,7 +91,7 @@ impl Selection {
     pub fn open(&self) -> Option<MessageId> {
         match self {
             Self::One(message) => Some(*message),
-            Self::None | Self::Several(_) => None,
+            Self::None | Self::Closed(_) | Self::Several(_) => None,
         }
     }
 
@@ -91,7 +99,7 @@ impl Selection {
     pub fn messages(&self) -> impl Iterator<Item = MessageId> + '_ {
         let several = match self {
             Self::Several(several) => Some(&several.messages),
-            Self::None | Self::One(_) => None,
+            Self::None | Self::Closed(_) | Self::One(_) => None,
         };
         self.open().into_iter().chain(several.into_iter().flatten().copied())
     }
@@ -99,19 +107,19 @@ impl Selection {
     /// How many messages are chosen.
     pub fn len(&self) -> usize {
         match self {
-            Self::None => 0,
+            Self::None | Self::Closed(_) => 0,
             Self::One(_) => 1,
             Self::Several(several) => several.messages.len(),
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        *self == Self::None
+        self.len() == 0
     }
 
     pub fn contains(&self, message: MessageId) -> bool {
         match self {
-            Self::None => false,
+            Self::None | Self::Closed(_) => false,
             Self::One(open) => *open == message,
             Self::Several(several) => several.messages.contains(&message),
         }
@@ -120,7 +128,7 @@ impl Selection {
     /// The row the list keeps in view: the open message, or the end of the run ⇧ last drew.
     pub fn focus(&self) -> Option<MessageId> {
         match self {
-            Self::None => None,
+            Self::None | Self::Closed(_) => None,
             Self::One(message) => Some(*message),
             Self::Several(several) => Some(several.focus),
         }
@@ -128,11 +136,20 @@ impl Selection {
 
     /// The row the list falls back on when the chosen rows leave it, to choose in their place:
     /// the first row below the last of them that isn't chosen, or, with none below, the nearest
-    /// above. `None` when nothing chosen is listed, or every row is chosen.
+    /// above. A closed message's place falls back the same way, to keep it. `None` when nothing
+    /// chosen or closed is listed, or every row is chosen.
     pub fn fallback(&self, rows: &[MessageId]) -> Option<MessageId> {
-        let last = rows.iter().rposition(|m| self.contains(*m))?;
+        let last = rows.iter().rposition(|m| self.contains(*m) || self.closed() == Some(*m))?;
         let below = rows[last + 1..].iter().find(|m| !self.contains(**m));
         below.or_else(|| rows[..last].iter().rev().find(|m| !self.contains(**m))).copied()
+    }
+
+    /// The message closed, while nothing is chosen since: see [`Selection::Closed`].
+    pub fn closed(&self) -> Option<MessageId> {
+        match self {
+            Self::Closed(message) => Some(*message),
+            Self::None | Self::One(_) | Self::Several(_) => None,
+        }
     }
 
     /// What a context menu opened on `row` acts on, as the system's lists have it: every chosen
@@ -158,7 +175,7 @@ pub fn step(selection: &mut Selection, event: Event, rows: &[MessageId]) -> Effe
     } else {
         match next {
             Selection::One(message) => Effect::Opened(message),
-            Selection::None | Selection::Several(_) => Effect::Left,
+            Selection::None | Selection::Closed(_) | Selection::Several(_) => Effect::Left,
         }
     };
     *selection = next;
@@ -189,23 +206,34 @@ fn next(selection: &Selection, event: Event, rows: &[MessageId]) -> Selection {
                 _ => selection.clone(),
             }
         }
-        Event::Changed { fallback } => match listed(selection, rows) {
-            Some(kept) => kept,
-            None => fallback.filter(|m| rows.contains(m)).map_or(Selection::None, Selection::One),
+        Event::Changed { fallback } => match selection {
+            // Nothing is chosen to follow: the place stays, or goes to the row that took it.
+            Selection::Closed(closed) if rows.contains(closed) => selection.clone(),
+            Selection::Closed(_) => fallback.filter(|m| rows.contains(m)).map_or(Selection::None, Selection::Closed),
+            Selection::None | Selection::One(_) | Selection::Several(_) => match listed(selection, rows) {
+                Some(kept) => kept,
+                None => fallback.filter(|m| rows.contains(m)).map_or(Selection::None, Selection::One),
+            },
         },
         Event::Relisted => match selection {
             Selection::Several(_) => listed(selection, rows).unwrap_or_default(),
-            Selection::None | Selection::One(_) => selection.clone(),
+            Selection::None | Selection::Closed(_) | Selection::One(_) => selection.clone(),
+        },
+        Event::Close => match selection {
+            Selection::None | Selection::Closed(_) => selection.clone(),
+            Selection::One(open) => Selection::Closed(*open),
+            Selection::Several(several) => Selection::Closed(several.focus),
         },
         Event::Clear => Selection::None,
     }
 }
 
-/// `message` in, or out if it was in: the anchor of the next run either way.
+/// `message` in, or out if it was in: the anchor of the next run either way. Taking out the one
+/// open closes it.
 fn toggled(selection: &Selection, message: MessageId) -> Selection {
     match selection {
-        Selection::None => Selection::One(message),
-        Selection::One(open) if *open == message => Selection::None,
+        Selection::None | Selection::Closed(_) => Selection::One(message),
+        Selection::One(open) if *open == message => Selection::Closed(message),
         Selection::One(open) => settle(BTreeSet::from([*open, message]), message, message),
         Selection::Several(several) => {
             let mut messages = several.messages.clone();
@@ -220,7 +248,7 @@ fn toggled(selection: &Selection, message: MessageId) -> Selection {
 /// The run from the anchor to `to` in place of the one drawn from it before.
 fn extended(selection: &Selection, to: MessageId, rows: &[MessageId]) -> Selection {
     let (mut messages, anchor, focus) = match selection {
-        Selection::None => return Selection::One(to),
+        Selection::None | Selection::Closed(_) => return Selection::One(to),
         Selection::One(open) => (BTreeSet::from([*open]), *open, *open),
         Selection::Several(several) => (several.messages.clone(), several.anchor, several.focus),
     };
@@ -234,7 +262,7 @@ fn extended(selection: &Selection, to: MessageId, rows: &[MessageId]) -> Selecti
 
 /// The row a step of `by` reaches; see [`Event::Step`]. `None` for an empty list.
 fn stepped(selection: &Selection, by: isize, rows: &[MessageId]) -> Option<MessageId> {
-    let positions = selection.messages().filter_map(|m| position(rows, m));
+    let positions = selection.messages().chain(selection.closed()).filter_map(|m| position(rows, m));
     let from = if by < 0 { positions.min() } else { positions.max() };
     let last = rows.len().checked_sub(1)?;
     let i = match from {
@@ -251,7 +279,7 @@ fn listed(selection: &Selection, rows: &[MessageId]) -> Option<Selection> {
     let first = *kept.first()?;
     let (anchor, focus) = match selection {
         Selection::Several(several) => (several.anchor, several.focus),
-        Selection::None | Selection::One(_) => (first, first),
+        Selection::None | Selection::Closed(_) | Selection::One(_) => (first, first),
     };
     Some(settle(kept, anchor, focus))
 }
