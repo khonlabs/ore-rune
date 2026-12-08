@@ -132,6 +132,22 @@ fn the_menu_hides_a_calendar_from_the_list_but_never_the_accounts_own() {
 }
 
 #[test]
+fn a_calendars_menu_goes_once_the_calendar_leaves_the_list() {
+    let mut rt = window(host(Kind::Week));
+    right_click(&mut rt, TEAM);
+    assert!(rt.state.half.is_asking());
+    rt.update(|host, _| {
+        let removed = vec!["team".to_owned()];
+        let list = ore_calendar::store::CalendarList { calendars: Vec::new(), removed, complete: false, token: None };
+        host.store.apply_calendar_list(ACCOUNT, list);
+        crate::follow(host);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.half.calendar_menu, None);
+    assert!(!rt.state.half.is_asking(), "nothing waits on a menu that can't show");
+}
+
+#[test]
 fn an_account_in_step_shows_no_mark_and_one_held_back_says_why() {
     assert_eq!(status_label(Status::Updated(Some(now()))), None);
     assert_eq!(status_label(Status::Checking), Some("Reading calendars…".to_owned()));

@@ -1,6 +1,7 @@
 use jiff::civil::date;
 use ore_calendar::calendar::CalendarId;
 use ore_calendar::event::{EventId, Response};
+use ore_calendar::store::EventPage;
 use rune::Runtime;
 
 use crate::tests::{HOLIDAYS, Host, OWN, click, host, settle, shown, window};
@@ -80,4 +81,21 @@ fn edit_opens_the_event_in_the_editor() {
     assert_eq!(rt.state.half.event_menu, None, "the menu closes");
     assert!(rt.state.half.editor.edits(&standup));
     assert!(shown(&rt, "calendar-editor"));
+}
+
+#[test]
+fn the_menu_and_the_pick_go_once_the_event_is_deleted_elsewhere_and_the_keys_work_again() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    right_click(&mut rt, &standup, 8);
+    assert!(rt.state.half.is_asking());
+    rt.update(|host, _| {
+        let page = EventPage { calendar: OWN, events: Vec::new(), removed: vec![standup.clone()], listing: None };
+        host.store.apply_events(page);
+        crate::follow(host);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.half.event_menu, None);
+    assert!(!rt.state.half.is_asking(), "nothing waits on a menu that can't show");
+    assert_eq!(rt.state.half.browsing().picked(), None);
 }

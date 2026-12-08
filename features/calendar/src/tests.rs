@@ -110,9 +110,11 @@ impl CalendarHost for Host {
         self.drawn.get()
     }
 
+    /// As the app does: what the calendar holds of what has gone is put away after the change.
     fn change_calendars(&mut self, intent: CalendarIntent) {
         match self.store.apply(intent, now(), || 1) {
-            Ok(_) | Err(IntentError::Unchanged) => {}
+            Ok(_) => crate::follow(self),
+            Err(IntentError::Unchanged) => {}
             Err(err) => panic!("the change was refused: {err}"),
         }
     }
