@@ -119,13 +119,16 @@ impl Browsing {
         true
     }
 
-    /// Goes to `day`, in the same view. A day on the page keeps the event picked on it.
+    /// Goes to `day`, in the same view. A page of the same days keeps the event picked on it;
+    /// another lets it go, as it may not draw it: a day of the month after, on the month's page,
+    /// is on the page of that month.
     pub fn go_to(&mut self, day: Date) {
-        if !self.page.contains(day) {
+        let page = Page::new(self.kind(), day, self.weeks());
+        if page.days() != self.page.days() {
             self.picked = Picked::Nothing;
         }
         self.aside = Aside::Nothing;
-        self.set_page(Page::new(self.kind(), day, self.weeks()));
+        self.set_page(page);
     }
 
     pub fn go_to_today(&mut self) {
