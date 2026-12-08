@@ -53,6 +53,10 @@ jiff.workspace = true
 serde.workspace = true
 tempfile.workspace = true
 
+# Ore's icon and version in its Windows program, built on Windows.
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
+
 [dev-dependencies]
 # Damaging a file the way a failing disk or another program would.
 rusqlite.workspace = true

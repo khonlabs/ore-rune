@@ -1,0 +1,304 @@
+# Ore's release, for Macs and for Windows, on GitHub's runners: scripts/release/macos.sh builds,
+# signs and notarizes the DMG and the Mac updater's zip; scripts/release/windows.sh builds the
+# installer and the Windows updater's zip; scripts/release/publish.sh adds both to the release feed
+# in khonlabs/updates, which this pushes, and Cloudflare Pages then serves at
+# https://updates.khonlabs.com/ore/release.json.
+#
+#   A v* tag            builds, signs and publishes. The tag must be the workspace's version (v0.1.0).
+#   Run workflow        builds and signs; ticking "publish" publishes as a tag does.
+#   A pull request      that changes the release tries it: release-quick, and nothing published.
+#                       Without the signing secrets, the Mac build is tried unsigned.
+#
+# Secrets (Settings › Secrets and variables › Actions; scripts/release/setup-secrets.sh sets them):
+#   ORE_GOOGLE_CLIENT_ID, ORE_GOOGLE_CLIENT_SECRET, ORE_MICROSOFT_CLIENT_ID   OAuth clients built in
+#   MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD   the Developer ID Application certificate and
+#                                                       its key, exported as .p12, in base64
+#   NOTARY_KEY_P8, NOTARY_KEY_ID, NOTARY_ISSUER         an App Store Connect API key for notarizing
+#   UPDATES_DEPLOY_KEY                                  a deploy key with write access to khonlabs/updates
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to updates.khonlabs.com
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release/**
+      - apps/desktop/bundle/**
+      - apps/desktop/build.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE: ${{ github.event_name == 'pull_request' && 'release-quick' || 'release' }}
+  PUBLISHING: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
+  ORE_GOOGLE_CLIENT_ID: ${{ secrets.ORE_GOOGLE_CLIENT_ID }}
+  ORE_GOOGLE_CLIENT_SECRET: ${{ secrets.ORE_GOOGLE_CLIENT_SECRET }}
+  ORE_MICROSOFT_CLIENT_ID: ${{ secrets.ORE_MICROSOFT_CLIENT_ID }}
+
+jobs:
+  macos:
+    name: macOS
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      UNSIGNED: ${{ secrets.MACOS_CERTIFICATE_P12 == '' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Signing is set up for a release
+        if: env.PUBLISHING == 'true' && env.UNSIGNED == '1'
+        run: |
+          echo "::error::A release needs MACOS_CERTIFICATE_P12 and the other signing secrets"
+          exit 1
+
+      - name: Toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ env.CARGO_PROFILE }}
+
+      - name: create-dmg
+        run: brew install create-dmg
+
+      - name: Developer ID certificate
+        if: env.UNSIGNED == '0'
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password="$(openssl rand -hex 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode >"$RUNNER_TEMP/developer-id.p12"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/developer-id.p12"
+          # Apple's Developer ID intermediates, for codesign to build the chain to Apple's root.
+          for ca in DeveloperIDCA DeveloperIDG2CA; do
+            curl -fsSL "https://www.apple.com/certificateauthority/$ca.cer" -o "$RUNNER_TEMP/$ca.cer"
+            security import "$RUNNER_TEMP/$ca.cer" -k "$keychain" || true
+          done
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          echo "KEYCHAIN=$keychain" >>"$GITHUB_ENV"
+
+      - name: Notary key
+        if: env.UNSIGNED == '0'
+        env:
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+        run: |
+          printf '%s\n' "$NOTARY_KEY_P8" >"$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8" >>"$GITHUB_ENV"
+
+      - name: Build, sign and notarize
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: scripts/release/macos.sh "$RUNNER_TEMP/dist"
+
+      # What a person does with the DMG, and what the updater does with the zip.
+      - name: Install check
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          version="$(scripts/release/version.sh)"
+          dmg="$RUNNER_TEMP/dist/Ore-$version.dmg"
+          zip="$RUNNER_TEMP/dist/Ore-$version-macos-arm64.zip"
+          mount="$(hdiutil attach -nobrowse -readonly "$dmg" | awk -F'\t' '/\/Volumes\// { print $NF }')"
+          [[ -d "$mount/Ore.app" ]] || fail "the DMG holds no Ore.app"
+          [[ -L "$mount/Applications" ]] || fail "the DMG has no link to Applications"
+          apps="$RUNNER_TEMP/Applications"
+          mkdir -p "$apps"
+          ditto "$mount/Ore.app" "$apps/Ore.app"
+          hdiutil detach "$mount"
+          app="$apps/Ore.app"
+          codesign --verify --deep --strict "$app" || fail "Ore.app's signature doesn't hold"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$version" ]] || fail "Ore.app isn't $version"
+          [[ "$(lipo -archs "$app/Contents/MacOS/ore")" == arm64 ]] || fail "ore isn't built for Apple silicon"
+          if otool -L "$app/Contents/MacOS/ore" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
+            fail "ore links libraries a Mac doesn't have"
+          fi
+          if [[ "$UNSIGNED" == 0 ]]; then
+            spctl --assess --type execute -vv "$app" || fail "Gatekeeper turns Ore.app away"
+          fi
+          unzipped="$RUNNER_TEMP/unzipped"
+          ditto -x -k "$zip" "$unzipped"
+          [[ "$(ls "$unzipped")" == Ore.app ]] || fail "the updater's zip should hold Ore.app alone"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$unzipped/Ore.app/Contents/Info.plist")" == "$version" ]] \
+            || fail "the updater's Ore.app isn't $version"
+          echo "Ore $version installs from the DMG and the updater's zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ore-macos
+          path: ${{ runner.temp }}/dist/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Clean up
+        if: always()
+        run: |
+          [[ -z "${KEYCHAIN:-}" ]] || security delete-keychain "$KEYCHAIN" || true
+          rm -f "$RUNNER_TEMP/notary.p8"
+
+  windows:
+    name: Windows
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      # aws-lc's own assembled objects, for want of NASM on the runner.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ env.CARGO_PROFILE }}
+
+      - name: Inno Setup
+        run: |
+          if ! command -v iscc >/dev/null && [[ ! -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ]]; then
+            choco install innosetup --no-progress -y
+          fi
+
+      - name: Build and package
+        run: scripts/release/windows.sh "$(cygpath -u "$RUNNER_TEMP")/dist"
+
+      # What a person does with the installer, then what the uninstaller undoes.
+      - name: Install, open and uninstall
+        run: |
+          fail() { echo "::error::$*"; [[ ! -f "$log" ]] || cat "$log"; exit 1; }
+          version="$(scripts/release/version.sh)"
+          dist="$(cygpath -u "$RUNNER_TEMP")/dist"
+          log="$(cygpath -u "$RUNNER_TEMP")/install.log"
+          app="$(cygpath -u "$LOCALAPPDATA")/Programs/Ore"
+          start="$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/Ore.lnk"
+          7z l -ba "$dist/Ore-$version-windows-x64.zip" | awk '{ print $NF }' | grep -qx ore.exe \
+            || fail "the updater's zip should hold ore.exe"
+
+          MSYS_NO_PATHCONV=1 "$dist/Ore-$version-windows-x64-setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/LOG=$(cygpath -w "$log")" \
+            || fail "the installer failed"
+          [[ -f "$app/ore.exe" ]] || fail "no ore.exe in $app"
+          [[ -f "$app/unins000.exe" ]] || fail "no uninstaller beside ore.exe, where the updater looks for it"
+          [[ -f "$start" ]] || fail "no Ore in the Start menu"
+          MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\Classes\Ore.mailto\shell\open\command' /ve || fail "mailto: isn't registered"
+          MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore || fail "Ore isn't among Default apps"
+          if grep -aqi 'vcruntime140' "$app/ore.exe"; then
+            fail "ore.exe needs VCRUNTIME140.dll, which a fresh Windows may not have"
+          fi
+
+          # Opening it on a runner (no GPU of its own) only warns: Ore may not get a window here.
+          "$app/ore.exe" &
+          pid=$!
+          sleep 15
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "Ore was still open after 15 s"
+          else
+            wait "$pid" && code=0 || code=$?
+            echo "::warning::Ore closed within 15 s of opening on the runner (exit $code)"
+          fi
+          taskkill //F //IM ore.exe >/dev/null 2>&1 || true
+          sleep 2
+
+          MSYS_NO_PATHCONV=1 "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART || fail "the uninstaller failed"
+          for _ in $(seq 60); do [[ -e "$app/ore.exe" ]] || break; sleep 1; done
+          [[ ! -e "$app/ore.exe" ]] || fail "the uninstaller left ore.exe"
+          [[ ! -e "$start" ]] || fail "the uninstaller left Ore in the Start menu"
+          if MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore >/dev/null 2>&1; then
+            fail "the uninstaller left Ore among Default apps"
+          fi
+          echo "Ore $version installs, opens and uninstalls"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ore-windows
+          path: ${{ runner.temp }}/dist/
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [macos, windows]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ore-rune
+
+      - name: Version
+        working-directory: ore-rune
+        run: |
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME isn't the workspace's version, $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: khonlabs/updates
+          path: updates
+          ssh-key: ${{ secrets.UPDATES_DEPLOY_KEY }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ore-*
+          merge-multiple: true
+          path: dist
+
+      - name: Add to the feed
+        env:
+          UPDATES_DIR: ${{ github.workspace }}/updates
+        run: ore-rune/scripts/release/publish.sh "$GITHUB_WORKSPACE/dist"
+
+      - name: Push the feed
+        working-directory: updates
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/ore
+          git commit -m "Ore $VERSION (Rune)"
+          git push
+
+      - name: GitHub release
+        working-directory: ore-rune
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" \
+            --target "$GITHUB_SHA" \
+            --title "Ore $VERSION" \
+            --notes-file "ReleaseNotes/$VERSION.html" \
+            ../dist/Ore-"$VERSION".dmg \
+            ../dist/Ore-"$VERSION"-macos-arm64.zip \
+            ../dist/Ore-"$VERSION"-windows-x64-setup.exe \
+            ../dist/Ore-"$VERSION"-windows-x64.zip

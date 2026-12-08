@@ -29,11 +29,20 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 
 ## Release
 
-`scripts/release.sh` builds Ore.app for Apple silicon Macs (macOS 13 and later), signs it with Khon Labs' Developer
-ID, notarizes it, and adds a DMG, a zip for copies of Ore to update from, release notes and a new `release.json` to
-the khonlabs/updates checkout's `public/ore/`. Raise the version in the root `Cargo.toml` and write
-`ReleaseNotes/<version>.html` first; its header lists the one-time setup (certificate, notary profile, OAuth
-clients). Publishing is pushing that repo.
+GitHub Actions releases Ore for Macs and Windows (`.github/workflows/release.yml`). Raise the version in the root
+`Cargo.toml`, write `ReleaseNotes/<version>.html`, and push a tag `v<version>`:
+
+- `scripts/release/macos.sh` builds Ore.app for Apple silicon Macs (macOS 13 and later), signs it with Khon Labs'
+  Developer ID and notarizes it: a DMG, and a zip for copies of Ore to update from.
+- `scripts/release/windows.sh` builds Ore for 64-bit Windows: an installer that puts it in the person's own
+  `%LOCALAPPDATA%\Programs\Ore` without an administrator (`apps/desktop/bundle/ore.iss`, Inno Setup), and a zip for
+  copies of Ore to update from. Neither is signed yet.
+- `scripts/release/publish.sh` adds both, a page with the notes and the downloads, and a new `release.json` to the
+  khonlabs/updates checkout's `public/ore/`; the workflow pushes it, and Cloudflare Pages serves it.
+
+A pull request that changes the release tries it without publishing. `scripts/release/setup-secrets.sh` walks you
+through the secrets the workflow needs (certificate, notary key, OAuth clients, a deploy key for khonlabs/updates);
+each script also runs on a computer of your own.
 
 ## Layout
 
@@ -54,7 +63,7 @@ clients). Publishing is pushing that repo.
 | `crates/ore-smtp` | `ore-smtp` | SMTP: handing mail to a server to deliver, over any connection |
 | `crates/ore-store` | `ore-store` | Mail on disk: one SQLite database |
 | `crates/ore-ui` | `ore-ui` | Design system: theme, 8 pt grid, icons, formatting, keyboard shortcuts |
-| `crates/ore-update` | `ore-update` | Keeping Ore current: the release feed, checking a download, putting it in place |
+| `crates/ore-update` | `ore-update` | Keeping Ore current on a Mac or a PC: the release feed, checking a download, putting it in place |
 
 Ore keeps your mail in `Mail.sqlite` in its data folder: `~/Library/Application Support/com.khonlabs.ore` on
 macOS, `%APPDATA%\com.khonlabs.ore` on Windows, `~/.local/share/com.khonlabs.ore` elsewhere. `RUNE_DIRS_ROOT`

@@ -85,10 +85,10 @@ pub(crate) use scenes::SCENES;
 use signing_in::SignIns;
 use sync::Syncs;
 use sync::nearby::Nearby;
-#[cfg(target_os = "macos")]
-pub(crate) use updates::khon_labs;
 use updates::DemoSoftware;
 use updates::Updating;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) use updates::khon_labs;
 use wake::Wake;
 
 use crate::shell::{self, MenuBar};
@@ -102,6 +102,17 @@ const MAIL_FILE: &str = "Mail.sqlite";
 /// Registers Ore with the system's notifications, under its id: before any window opens.
 pub(crate) fn register_notifications() {
     notify::register(APP_ID, "Ore");
+}
+
+/// Makes this the only Ore running, before any window opens (Windows, where each link the system
+/// opens with Ore starts a process of its own): false when another already runs, which has then
+/// taken this launch's links, so this one goes. The demo runs beside the person's own Ore.
+#[cfg(target_os = "windows")]
+pub(crate) fn only_instance() -> bool {
+    if asks_for_demo() {
+        return rune::single_instance(&format!("{APP_ID}.demo"));
+    }
+    rune::single_instance(APP_ID)
 }
 
 /// The wake that closes a notice once its time is up.

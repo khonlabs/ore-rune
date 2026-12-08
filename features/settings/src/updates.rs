@@ -89,7 +89,9 @@ pub enum Effect {
     /// Download and check this version off the UI thread, and answer [`Event::Staged`].
     Download(String),
     /// Put the update in place and answer [`Event::Installed`]; then, when `relaunch`, open it.
-    Install { relaunch: bool },
+    Install {
+        relaunch: bool,
+    },
     /// It is in place: quit and open it.
     Relaunch,
 }
@@ -172,7 +174,9 @@ impl Updates {
 /// The row: this copy's version, where keeping it current stands, and what the person can do.
 pub(crate) fn view<H: SettingsHost>(updates: &Updates, k: &Kit) -> El {
     let (words, warns) = match &updates.phase {
-        Phase::Idle(Last::Unknown) => ("Ore checks for updates on its own and installs them when you quit.".to_owned(), false),
+        Phase::Idle(Last::Unknown) => {
+            ("Ore checks for updates on its own and installs them when you quit.".to_owned(), false)
+        }
         Phase::Idle(Last::Latest) => ("Ore is up to date.".to_owned(), false),
         Phase::Idle(Last::Failed(why)) => (format!("Couldn’t update Ore: {why}."), true),
         Phase::Checking { .. } => ("Checking for updates…".to_owned(), false),

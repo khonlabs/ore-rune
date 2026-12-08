@@ -21,7 +21,9 @@ Rust 2024 · [Rune](https://github.com/anomalyco/rune) (GPU UI, pin `dev` rev) �
 ore-rune/
 ├── apps/
 │   └── desktop/            ore-desktop: composition root (lib `ore_desktop` + binary `ore`)
-│       ├── bundle/         `Info.plist` (template ของ release.sh) + `AppIcon.icns` ของ Ore.app
+│       ├── build.rs        Windows: icon (`Ore.ico`, resource 1) + version ใส่ใน `ore.exe` (winresource)
+│       ├── bundle/         `Info.plist` (template ของ release/macos.sh) + `AppIcon.icns` ของ Ore.app; `Ore.ico` +
+│       │                   `ore.iss` (Inno Setup: ติดตั้งให้ผู้ใช้คนเดียวใน `%LOCALAPPDATA%\Programs\Ore`, `mailto:`)
 │       └── src/
 │           ├── main.rs     binary บาง ๆ: เรียก ore_desktop::run()
 │           ├── lib.rs      AppSpec (+ `on_open_url` รับ `mailto:` จากระบบ), window chrome, run()
@@ -64,6 +66,7 @@ ore-rune/
 │           │               เก็บคืนเมื่อ event หาย, click เปิด event / Join
 │           ├── app/updates ทำให้ copy นี้เป็นตัวล่าสุด: `Updating` (worker `ore-updates` + `Updates` ของ settings), ดูตามนาฬิกา,
 │           │               ใส่ของที่ดาวน์โหลดแล้วตอน quit หรือ Restart to Update; `khon_labs()` = `ore_update::Updater` บน Mac
+│           │               และ Windows
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
 │           ├── app/layout  หน้าต่างจัดไว้อย่างไรตอนปิด (กรอบบน desktop, sidebar, ส่วนของ list): เปิดครั้งหน้าแบบเดิม, กรอบที่
@@ -200,11 +203,15 @@ ore-rune/
 │   │                       `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ),
 │   │                       wash (สีอ่อนตามขอบบนของผิวหน้าต่าง)
 │   └── ore-update/         ทำให้ Ore เป็นตัวล่าสุด: feed ของ Khon Labs (`Feed`, `Offer`, `Download`: size + SHA-256),
-│                           `Version`, `staging` (app เดียวใน zip ที่แตก, สลับ app ด้วย rename สองครั้งที่ย้อนได้),
-│                           macOS: `Updater` (`latest` / `stage` / `install`), `mac` (codesign, spctl, ditto, plutil)
+│                           `Version`, `staging` (app หรือ exe เดียวใน zip ที่แตก, สลับด้วย rename สองครั้งที่ย้อนได้,
+│                           `sweep` ของที่เหลือ), `Updater` (`latest` / `stage` / `install`) ผ่าน `os`: `mac` (codesign,
+│                           spctl, ditto, plutil) หรือ `windows` (`tar.exe`, ไม่มี signature)
 └── scripts/
     ├── arch-check.sh       guardrails
-    ├── release.sh          release ของ Ore.app: build, sign, notarize, DMG + zip, `release.json` ใน repo updates
+    ├── release/            release (GitHub Actions `.github/workflows/release.yml` รัน): `macos.sh` (build, sign,
+    │                       notarize, DMG + zip), `windows.sh` (installer + zip), `publish.sh` (หน้า notes + `release.json`
+    │                       ใน repo updates), `version.sh`, `setup-secrets.sh` (wizard ตั้ง secret ของ workflow)
+    ├── windows/            `make-icon.py`: `Ore.ico` จาก `AppIcon.icns`
     └── dmg/                พื้นหลังของหน้าต่าง DMG (`make-background.swift` → `background.tiff`)
 ```
 
@@ -221,7 +228,8 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       ├─▶ crates/ore-imap, ore-smtp ──▶ crates/ore-net
       ├─▶ crates/ore-oauth ──▶ crates/ore-net, ore-core, serde_json, sha2
       ├─▶ crates/ore-keychain ──▶ keyring-core + store ของแต่ละ platform
-      ├─▶ crates/ore-update ──▶ crates/ore-net, serde_json, sha2 (+ codesign, spctl, ditto, plutil ของ macOS)
+      ├─▶ crates/ore-update ──▶ crates/ore-net, serde_json, sha2 (+ codesign, spctl, ditto, plutil ของ macOS;
+      │                          tar.exe ของ Windows)
       ├─▶ rune-notify (notifications ของระบบ; rev เดียวกับ rune)
       └─▶ crates/ore-net ──▶ ureq, rustls (platform verifier)
 ```
@@ -2268,12 +2276,18 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
 ## อัปเดต Ore (`ore-update`, `settings/updates`, `app/updates`)
 
 - **feed** — `https://updates.khonlabs.com/ore/release.json` (repo `khonlabs/updates`, Cloudflare Pages): version ล่าสุด,
-  `page` (DMG ที่โหลดเอง), `notes`, และ zip ของ app ต่อชนิดเครื่อง (`downloads["macos-arm64"]`: url, size, sha256);
+  `page` (หน้า notes ที่มีลิงก์ DMG และ installer), `notes`, และ zip ต่อชนิดเครื่อง (`downloads["macos-arm64"]`,
+  `downloads["windows-x64"]`: url, size, sha256);
   `Feed::parse` รับเฉพาะ `https://` และ digest ที่เป็น SHA-256 ตัวเล็ก; `Feed::offer(this, target)` ไม่มีอะไรเมื่อไม่ใหม่กว่า
 - **เชื่อ feed แค่ไหน** — แค่เท่าที่ HTTPS ให้ (feed ไม่มี signature ของตัวเองแบบ Sparkle): zip ต้องยาวและมี SHA-256 ตามที่ feed
   บอกก่อนแตก, app ข้างในต้องผ่าน `codesign --verify --deep --strict` กับ requirement ของ Developer ID ทีม `67MBMKNV87` สำหรับ
-  `com.khonlabs.ore` + `notarized` และ `spctl --assess` (Gatekeeper), และ version ใน Info.plist ต้องตรงกับที่ feed บอก
-- **`Updater` (macOS)** — `for_this_copy` ไม่มีเมื่อไม่ได้รันจาก `.app` (`cargo run`, test); `latest` อ่าน feed และบอก `held` เมื่อ
+  `com.khonlabs.ore` + `notarized` และ `spctl --assess` (Gatekeeper), และ version ใน Info.plist ต้องตรงกับที่ feed บอก;
+  บน Windows release ยังไม่ sign จึงเชื่อแค่ HTTPS + size + SHA-256 ของ feed
+- **`Updater` (macOS, Windows)** — ส่วนที่ต่างกันอยู่ใน `os` (`mac` / `windows`): `running_app`, `why_held`, `unpack`, `the_app`,
+  `check`, `recheck`, `copy`. Windows: copy นี้คือ `ore.exe` ใน folder ชื่อ `Ore` ที่มี `unins000.exe` ของ installer อยู่ข้าง ๆ
+  และ folder เขียนได้; `the_app` = `ore.exe` ตัวเดียวใน zip; `install` เปลี่ยนชื่อ `ore.exe` ที่รันอยู่ไปเป็น `.ore.exe.previous-…`
+  (Windows ลบ exe ที่รันอยู่ไม่ได้แต่เปลี่ยนชื่อได้) แล้ว `latest` ครั้งหน้า `sweep` ทิ้ง. macOS: `for_this_copy` ไม่มีเมื่อ
+  ไม่ได้รันจาก `.app` (`cargo run`, test); `latest` อ่าน feed และบอก `held` เมื่อ
   copy นี้แทนตัวเองไม่ได้ (ไม่มี zip สำหรับเครื่องนี้, รันจาก App Translocation หรือ DMG, folder เขียนไม่ได้, copy นี้ไม่ผ่าน
   requirement): แถวลิงก์ไป DMG แทน; `stage` ดาวน์โหลด เช็ก แตกด้วย `ditto` ลง cache (`Updates/`) แล้วเช็ก app; `install`
   เช็กอีกครั้ง (ไม่ถาม Gatekeeper) แล้วสลับ: ของใหม่ไปข้าง ๆ (`.Ore.app.update-…`, copy เมื่อข้าม volume), ของเดิมเป็น
@@ -2285,12 +2299,24 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
 - **`Updating` (app/updates)** — worker `ore-updates` ทำงานของ `Software` (`latest` / `stage` / `install` ที่ block); ดูครั้งแรก
   10 s หลัง poll แรก แล้วทุก 6 ชม. (`UPDATE_DUE`); Restart to Update → install → `tx.relaunch()`; ตอนปิด (`App::close`) ของที่
   Ready เข้าที่ก่อน Ore จบ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene `settings-updates` ใช้
-  `DemoSoftware`; Windows/Linux ยังไม่มีแถว
-- **release (`scripts/release.sh`)** — build `aarch64-apple-darwin` (macOS 13+), ประกอบ `Ore.app` จาก `apps/desktop/bundle/`,
-  sign ด้วย Developer ID ที่หมดอายุช้าสุด (hardened runtime) และเช็กกับ requirement เดียวกับ updater, notarize + staple app,
-  zip ให้ updater, DMG (create-dmg, `scripts/dmg/`), notarize + staple DMG, ไฟล์เกิน 25 MiB (ขีดของ Pages) ไม่ปล่อย; ลง
-  `updates/public/ore/releases/` และเขียน `release.json` เป็นอย่างสุดท้าย — ไม่วางข้าง `appcast.xml` ของ Ore (Swift) เพราะ
-  `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; publish = push repo updates
+  `DemoSoftware`; Linux ยังไม่มีแถว. Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง (ลิงก์ `mailto:` ที่เปิด
+  process ใหม่ไปถึง Ore ที่เปิดอยู่, demo ใช้ id ของมันเอง) และ `set_app_icon_resource(1)`; release ไม่มี console window
+- **release (`.github/workflows/release.yml`)** — tag `v<version>` (ต้องตรงกับ version ของ workspace) หรือ Run workflow + publish;
+  pull request ที่แก้ release ลองด้วย profile `release-quick` และไม่ publish (ไม่มี secret ของการ sign ก็ลองแบบ unsigned)
+  - `scripts/release/macos.sh` (runner `macos-15`) — build `aarch64-apple-darwin` (macOS 13+), ประกอบ `Ore.app` จาก
+    `apps/desktop/bundle/`, sign ด้วย Developer ID ที่หมดอายุช้าสุด (hardened runtime; CI import .p12 ลง keychain ชั่วคราว) และ
+    เช็กกับ requirement เดียวกับ updater, notarize (API key, Apple ID หรือ keychain profile) + staple app, zip ให้ updater,
+    DMG (create-dmg, `scripts/dmg/`), notarize + staple DMG
+  - `scripts/release/windows.sh` (runner `windows-2022`, Git Bash) — build `x86_64-pc-windows-msvc`, zip ของ `ore.exe` ให้
+    updater, installer ของ Inno Setup (`ore.iss`); ยังไม่ sign; C runtime อยู่ใน `ore.exe` เอง (`+crt-static` ใน
+    `.cargo/config.toml`) จึงไม่ต้องมี Visual C++ Redistributable
+  - ทุก run ลองติดตั้งจริงบน runner: Mac เปิด DMG, copy Ore.app ออกมาเช็ก signature, arm64, library, zip ของ updater;
+    Windows ติดตั้งแบบ silent, เช็ก folder, Start menu, `mailto:`, ไม่พึ่ง VCRUNTIME140, ลองเปิด, แล้วถอนการติดตั้ง
+  - `scripts/release/publish.sh` — ไม่รับ build ที่ unsigned หรือ quick, ไฟล์ที่มีแล้ว, หรือ version ที่ไม่ใหม่กว่า feed; ลง
+    `updates/public/ore/releases/` พร้อมหน้า notes ที่มีลิงก์ดาวน์โหลด แล้วเขียน `release.json` เป็นอย่างสุดท้าย — ไม่วางข้าง
+    `appcast.xml` ของ Ore (Swift) เพราะ `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; workflow
+    commit + push repo updates (deploy key) และสร้าง GitHub release
+  - ไฟล์เกิน 25 MiB (ขีดของ Pages) ไม่ปล่อย
 
 ## Feature pattern
 

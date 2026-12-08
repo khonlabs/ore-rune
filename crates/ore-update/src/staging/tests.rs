@@ -102,3 +102,45 @@ fn an_app_that_cant_move_aside_stays_and_the_update_is_cleared_away() {
     assert!(err.contains("move this copy of Ore aside"), "{err}");
     assert!(names(&applications).is_empty(), "the update brought beside it is gone again");
 }
+
+#[test]
+fn an_unpacked_windows_update_holds_one_program() {
+    let unpacked = folder("exe");
+    fs::write(unpacked.join("Ore.EXE"), "new").unwrap();
+    fs::write(unpacked.join("readme.txt"), "not a program").unwrap();
+    assert_eq!(the_exe(&unpacked, "ore.exe"), Ok(unpacked.join("Ore.EXE")), "Windows names are any case");
+
+    let empty = folder("no-exe");
+    fs::create_dir_all(empty.join("ore.exe")).unwrap();
+    assert_eq!(the_exe(&empty, "ore.exe"), Err("the update holds no ore.exe".to_owned()), "a folder is no program");
+}
+
+#[test]
+fn a_program_takes_the_programs_place() {
+    let programs = folder("programs");
+    let staging = folder("exe-staging");
+    let dest = programs.join("ore.exe");
+    fs::write(&dest, "old").unwrap();
+    fs::write(staging.join("ore.exe"), "new").unwrap();
+
+    swap(&staging.join("ore.exe"), &dest, never_copies).unwrap();
+
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "new");
+    assert_eq!(names(&programs), ["ore.exe"]);
+    assert!(names(&staging).is_empty());
+}
+
+#[test]
+fn a_sweep_clears_what_swaps_left_beside_the_app_and_nothing_else() {
+    let programs = folder("sweep");
+    let dest = programs.join("ore.exe");
+    fs::write(&dest, "running").unwrap();
+    fs::write(programs.join(".ore.exe.previous-41-0"), "held by Windows until it exited").unwrap();
+    app(&programs.join(".ore.exe.update-41-1"), "a swap cut short");
+    fs::write(programs.join("unins000.exe"), "the uninstaller").unwrap();
+    fs::write(programs.join(".other.previous-1-0"), "another app's").unwrap();
+
+    sweep(&dest);
+
+    assert_eq!(names(&programs), [".other.previous-1-0", "ore.exe", "unins000.exe"]);
+}

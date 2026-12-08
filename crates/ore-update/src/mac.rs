@@ -1,9 +1,14 @@
 //! What a Mac does for an update, through its own tools: `codesign` and `spctl` say whose app it
 //! is and whether Apple notarized it, `ditto` unpacks an archive and copies an app with its
-//! signature whole, and `plutil` reads an app's version.
+//! signature whole, and `plutil` reads an app's version. The app replaced is the `Ore.app` folder.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::{Source, staging};
+
+/// What the feed's downloads and Ore's words call this kind of computer.
+pub const COMPUTER: &str = "Mac";
 
 /// The app this process runs from, when it runs from one: `…/Ore.app` for
 /// `…/Ore.app/Contents/MacOS/ore`. A program run by `cargo` has none.
@@ -16,6 +21,37 @@ pub fn running_app() -> Option<PathBuf> {
         && contents.file_name()? == "Contents"
         && app.extension().is_some_and(|extension| extension == "app");
     bundled.then(|| app.to_path_buf())
+}
+
+/// Why the running copy at `app` can't put an update in its own place, if it can't: it isn't
+/// Khon Labs' signed Ore, or it can't change where it is ([`why_fixed`]).
+pub fn why_held(app: &Path, source: &Source) -> Option<String> {
+    if let Err(why) = verify(app, &source.bundle_id, &source.team, false) {
+        return Some(why);
+    }
+    why_fixed(app)
+}
+
+/// The app an unpacked update holds.
+pub fn the_app(unpacked: &Path) -> Result<PathBuf, String> {
+    staging::the_app(unpacked)
+}
+
+/// Why the update just downloaded at `app` won't go in, if it won't: it must be Khon Labs'
+/// notarized Ore, which Gatekeeper accepts, at `version`.
+pub fn check(app: &Path, source: &Source, version: &str) -> Result<(), String> {
+    verify(app, &source.bundle_id, &source.team, true).map_err(|why| format!("the update was turned away: {why}"))?;
+    let says = version_of(app)?;
+    if says != version {
+        return Err(format!("the update says it is Ore {says}, not {version}"));
+    }
+    Ok(())
+}
+
+/// Why the update checked at `app` won't go in now, if it won't: it changed since.
+pub fn recheck(app: &Path, source: &Source) -> Result<(), String> {
+    verify(app, &source.bundle_id, &source.team, false)
+        .map_err(|why| format!("the downloaded update changed since it was checked: {why}"))
 }
 
 /// Why this person can't put another app in `app`'s place, if they can't: an app macOS runs from
@@ -51,13 +87,11 @@ fn requirement(bundle_id: &str, team: &str, notarized: bool) -> String {
 /// Why `app` isn't `bundle_id` signed by `team`'s Developer ID, whole, if it isn't. `gatekeeper`
 /// also asks for Apple's notarization and has Gatekeeper assess it, which may go online: for an
 /// update just downloaded, not for one checked already.
-pub fn verify(app: &Path, bundle_id: &str, team: &str, gatekeeper: bool) -> Result<(), String> {
-    let signed = run(
-        Command::new("/usr/bin/codesign")
-            .args(["--verify", "--deep", "--strict"])
-            .arg(format!("-R={}", requirement(bundle_id, team, gatekeeper)))
-            .arg(app),
-    );
+fn verify(app: &Path, bundle_id: &str, team: &str, gatekeeper: bool) -> Result<(), String> {
+    let signed = run(Command::new("/usr/bin/codesign")
+        .args(["--verify", "--deep", "--strict"])
+        .arg(format!("-R={}", requirement(bundle_id, team, gatekeeper)))
+        .arg(app));
     signed.map_err(|why| format!("it isn’t Khon Labs’ signed Ore ({why})"))?;
     if gatekeeper {
         run(Command::new("/usr/sbin/spctl").args(["--assess", "--type", "execute"]).arg(app))
@@ -67,7 +101,7 @@ pub fn verify(app: &Path, bundle_id: &str, team: &str, gatekeeper: bool) -> Resu
 }
 
 /// The version `app` says it is.
-pub fn version_of(app: &Path) -> Result<String, String> {
+fn version_of(app: &Path) -> Result<String, String> {
     let plist = app.join("Contents/Info.plist");
     let said = Command::new("/usr/bin/plutil")
         .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
