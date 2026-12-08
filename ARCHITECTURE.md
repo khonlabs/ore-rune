@@ -1928,7 +1928,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     หรือที่ยกเลิกไม่มี
 - **คำของ event** (`words`, `describe`) — `words::when` ("Tuesday 8 December · 09:00 – 09:15"), `range`, `days` และ
   `ANSWERS` (Yes / Maybe / No) ที่รายละเอียดของปฏิทินและการ์ดในเมลใช้ร่วม; `describe::repeats(event)` และ
-  `describe::invitation_repeats(invitation)` บอกการซ้ำด้วยกฎเดียวกัน (zone ของ event เองก่อน)
+  `describe::invitation_repeats(invitation)` บอกการซ้ำด้วยกฎเดียวกัน (zone ของ event เองก่อน); กฎรายปีที่มีวันแต่ไม่มีเดือน
+  (`BYMONTHDAY=7` = ทุกวันที่ 7 ของทุกเดือน, `BYDAY=2MO` = จันทร์ที่สองของปี ตาม RFC 5545) ไม่ใช่วันเดียวต่อปี จึงเป็น "Custom"
 - **Store** (`CalendarStore`) — ที่เดียวที่ UI อ่านปฏิทินและ event และที่เดียวที่เปลี่ยนมัน. เก็บ**สำเนาของ service แยกจาก
   คำขอที่กำลังไป**: สิ่งที่แสดง = สำเนาของ service + คำขอที่ยังไม่จบทำทับตามลำดับที่ทำ คำนวณใหม่ทีละ *family* (event เดี่ยว
   หรือ series กับ instance ที่แก้แยก ภายใต้ `EventId::whole`) ที่ถูกแตะ พร้อม family อื่นที่คำขอเดียวกันแตะ (ย้ายปฏิทิน:

@@ -45,6 +45,10 @@ fn monthly_and_yearly_rules_name_their_day() {
     assert_eq!(words("FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=25"), "Annually on 25 October");
     assert_eq!(words("FREQ=YEARLY;INTERVAL=4;BYMONTH=11;BYDAY=1TU"), "Every 4 years on the first Tuesday of November");
     assert_eq!(words("FREQ=YEARLY;BYMONTH=1,7"), CUSTOM);
+    assert_eq!(words("FREQ=YEARLY;BYMONTH=10"), "Annually on 7 October");
+    // With no month, a day of the month comes in every month, and a weekday counts through the year.
+    assert_eq!(words("FREQ=YEARLY;BYMONTHDAY=7"), CUSTOM);
+    assert_eq!(words("FREQ=YEARLY;BYDAY=2MO"), CUSTOM);
     assert_eq!(words("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1"), CUSTOM);
 }
 
