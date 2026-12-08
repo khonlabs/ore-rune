@@ -28,3 +28,26 @@ fn tabs_as_wide_as_their_labels_need_show_each_label_whole_each_tab_as_wide_as_i
     let (tabs, _) = rt.presented("tabs").expect("the tabs are drawn");
     assert!((tabs[2] - segments_width(k, &LABELS)).abs() < 0.5);
 }
+
+/// An [`ellipsis_toggle`] keyed "more", shown or not as the state says; pressing it turns it.
+fn more(shown: &bool, cx: &mut Cx<bool>) -> El {
+    let theme = Theme::ore();
+    let k = &theme.scheme(cx.system_dark(), Contrast::Standard).kit;
+    row().child(ellipsis_toggle(k, "more", "Trimmed Content", *shown, |shown: &mut bool| *shown = !*shown))
+}
+
+#[test]
+fn an_ellipsis_toggle_shows_and_hides_what_was_left_out_and_says_which_it_does() {
+    let mut rt = Runtime::new(false, more, (200.0, 100.0), Env::default());
+    rt.frame(0.0);
+    let found = |rt: &Runtime<bool>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("more")).unwrap();
+    assert_eq!(found(&rt).role, "button");
+    assert_eq!(found(&rt).label.as_deref(), Some("Show Trimmed Content"));
+    assert_eq!(found(&rt).expanded, Some(false));
+
+    rt.click("more");
+    rt.frame(1.0);
+    assert!(rt.state);
+    assert_eq!(found(&rt).label.as_deref(), Some("Hide Trimmed Content"));
+    assert_eq!(found(&rt).expanded, Some(true));
+}

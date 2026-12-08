@@ -54,6 +54,22 @@ pub(crate) const SCENES: &[Scene] = &[
         s.make_choice(settings::Choice::ChatOrder(ChatOrder::OldestFirst));
         scene_reading(s, fixture::WORK_INBOX);
     }),
+    // The design answer with what it trims shown: the message it quotes under the three dots
+    // that stood in its place, Ploy's sign-off under that.
+    ("reading-trimmed", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        if let Some(open) = s.selection.open() {
+            s.reader.turn_trimmed(open);
+        }
+    }),
+    // …and as a chat, in the open message's bubble.
+    ("reading-chat-trimmed", |s: &mut App| {
+        s.make_choice(settings::Choice::ConversationView(ConversationView::Chat));
+        scene_reading(s, fixture::WORK_INBOX);
+        if let Some(open) = s.selection.open() {
+            s.reader.turn_trimmed(open);
+        }
+    }),
     // All Inboxes as Ore opens on it: nothing chosen, the list across the whole width.
     ("browsing", |_: &mut App| {}),
     // A newsletter designed as a page: cards, figures side by side, a table, a button; in its own

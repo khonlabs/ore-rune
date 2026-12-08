@@ -317,6 +317,13 @@ pub static PLACE: Icon = Icon {
     body: r#"<path d="M8 14C8 14 12.5 9.75 12.5 6.5C12.5 4.01 10.49 2 8 2C5.51 2 3.5 4.01 3.5 6.5C3.5 9.75 8 14 8 14Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><circle cx="8" cy="6.5" r="1.75" stroke="currentColor" stroke-width="1.2" fill="none"/>"#,
 };
 
+/// Three dots in a row: something left out here, to be shown.
+pub static ELLIPSIS: Icon = Icon {
+    name: "ore-ellipsis",
+    view: 16.0,
+    body: r#"<circle cx="3.5" cy="8" r="1.25" fill="currentColor"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><circle cx="12.5" cy="8" r="1.25" fill="currentColor"/>"#,
+};
+
 /// A chevron pointing up: fold what was opened away again.
 pub static FOLD: Icon = Icon {
     name: "ore-fold",

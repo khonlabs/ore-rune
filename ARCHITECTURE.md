@@ -110,7 +110,8 @@ ore-rune/
 │   │                       excerpt และ face ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again),
 │   │                       ค้นบน server (`servers`: ถามเมื่อหยุดพิมพ์, หน้าถัดไปเมื่อใกล้ท้าย, แถวท้ายบอกสถานะ),
 │   │                       list ขยับอย่างไรจากที่แสดงไปที่แสดงต่อ (`motion`: `Shown`)
-│   ├── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
+│   ├── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El; ประวัติที่
+│   │                       quote และ signature ตัดไว้หลังจุดสามจุดแบบ Gmail), ขออนุญาตโหลดรูปจากเว็บ,
 │   │                       ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
 │   │                       Read, Flag — ปุ่ม toolbar, คีย์เดี่ยว, context menu ของแถว), หลายข้อความ (กองการ์ด + ปุ่มหลัก),
 │   │                       เขียนตอบ (Reply / Reply All / Forward, Edit Draft), อ่านแบบ Thread หรือ Chat (bubble ต่อข้อความ,
@@ -395,6 +396,11 @@ reader แสดงทั้ง conversation ของเมลที่เป�
   ทับ (`motion::stepping`: `child_exit(Transition::none())` + clip ให้หน้าขยับในกรอบของ reader ไม่ทับ toolbar); ปุ่มของ
   reader อยู่บน toolbar จึงอยู่นิ่ง; Reduce Motion ให้ Rune เล่นแค่การจาง. `App::show_half` เรียก `Reader::rest` — หน้าที่
   mount ใหม่เพราะหน้าต่างกลับมาที่เมล (Rune เล่น entrance ของลูกที่ mount พร้อมพ่อด้วย) ไม่ขึ้นมาจากข้างล่างซ้ำ
+- **เนื้อหาที่ตัด (trimmed content)** — แบบ Gmail: body ของแต่ละข้อความ (`body::view`) แสดงสิ่งที่ผู้ส่งเขียนเอง (`fresh`, ดู Chat)
+  แล้ว `widgets::ellipsis_toggle` (key `reader-trimmed-{id}`) อยู่ตรงที่ตัดประวัติที่ quote และ signature ออก; กดแล้วสิ่งที่ตัดขึ้นใต้ pill
+  (`reader-trimmed-{id}-content`, `body/trimmed.rs`) ตามลำดับในเอกสาร กดอีกครั้งซ่อน. คำลงท้ายใต้ quote อยู่ใต้ทั้งสองตามที่ผู้ส่งเขียน
+  ของเหนือ pill จึงไม่ขยับ; เมลที่ไม่มีอะไรตัดแสดงทั้งฉบับไม่มี pill. `Reader::untrimmed` จำต่อข้อความ ใช้ร่วม Thread กับ Chat
+  ลืมเมื่อออกจาก conversation (`Reader::open`); Expand All ไม่แตะ. scene `reading-trimmed` / `reading-chat-trimmed`
 - **เมลหาย** — เมลที่เปิดหายจาก store ระหว่างเปิด (เช่นถูกลบจากเครื่องอื่น) แสดง "Message unavailable" และ toolbar ว่าง
 
 ## Chat (`ore_core::chat`, `ore_core::document::fresh`, `reader/chat`, `reader/bubble`, `reader/transcript`)
@@ -410,7 +416,9 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   ตามมา, "-----Original Message-----", "Forwarded message") พร้อมเส้นเหนือมัน; คำลงท้ายสั้น ๆ ใต้ quote ("พลอย",
   "Thanks,\nNok": ≤ 2 บรรทัด, บรรทัดละ ≤ 40 ตัว ≤ 4 คำ, ไม่จบด้วยประโยคหรือคำถาม) อยู่ต่อ ถ้า quote ที่ปิดท้ายเป็น quote
   เดียวของเมล; quote ที่อยู่ระหว่างคำตอบอยู่ครบ (คือสิ่งที่แต่ละคำตอบตอบ); signature = หลังบรรทัด `--` สุดท้าย หรือย่อหน้า
-  "Sent from my …"/"Get Outlook for …". ไม่มีวันเหลือว่าง: เมลที่เป็นประวัติล้วน (forward เปล่า) แสดงทั้งฉบับ; linear เสมอ
+  "Sent from my …"/"Get Outlook for …". ไม่มีวันเหลือว่าง: เมลที่เป็นประวัติล้วน (forward เปล่า) แสดงทั้งฉบับ; linear เสมอ.
+  สิ่งที่ตัดไม่หาย: `before()` (ที่พูดเหนือส่วนที่ตัด) → `left_out()` (ประวัติและ signature ตามลำดับในเอกสาร เริ่มที่บรรทัดแรกที่มีอะไร;
+  ย่อหน้าที่ถูกตัดกลางแบ่งด้วย `Text::before`/`Text::after` พร้อม style และลิงก์) → `after()` (คำลงท้าย); `blocks()` = before + after
 - **`rows(store, conversation, zone, order)`** (core) — เรียงตาม `(received, id)` (คงที่เมื่อเวลาเท่ากัน), `NewestFirst`
   (ค่าเริ่มต้น เหมือน list) กลับทั้งแชท; `Row::Day` ทุกครั้งที่วันใน zone ของคนเปลี่ยน (วันตามปฏิทิน ข้าม DST ถูก);
   `Side::of`: `Outgoing` เมื่อ address ใด ๆ ของ account ใดก็ได้ของคน `owns` ผู้ส่ง (draft ด้วย); `leads` = ต้นวัน, คนส่ง
@@ -422,7 +430,8 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   ร้อยกว่าฉบับจึงอ่าน body แค่ที่ใกล้จอ
 - **bubble** (`bubble.rs`) — ขาเข้าซ้าย (กรอบ `border_muted`), ของคนเองขวา (พื้น `layer_01`), ฝั่งตรงข้ามเว้น
   `GUTTER`; สถานะ `Unfold`: brief (ไม่มีค่าใน map) → `fresh` และเมื่อยาวเกิน `BRIEF` (1,200 ตัว) แสดง block แรก ๆ + Show
-  More (`More`) | `Whole` (To/Cc, ทั้ง body รวมประวัติและ signature, ปุ่มตอบ) — กดชื่อผู้ส่ง, chevron หรือ Return; ↑/↓ ย้าย
+  More (`More`) | `Whole` (To/Cc, ปุ่มตอบ) — กดชื่อผู้ส่ง, chevron (Show Details) หรือ Return; เมื่อที่พูดแสดงครบ (`More`/`Whole`
+  หรือสั้นพอ) จุดสามจุดอยู่ตรงที่ตัดแบบเดียวกับ Thread (ดู Conversation); ↑/↓ ย้าย
   focus ไป bubble ข้าง ๆ (`tx.focus` + `scroll_into_view`); footer: เวลา, จุด unread, ธง; ไฟล์เป็น chip; ไม่มีข้อความและไม่มี
   ไฟล์ → "No text"; body ยังมา/อ่านไม่ได้/ล้ม ใช้ loader/preview/callout เดียวกับ thread. secondary press เปิดเมนูเดียวกับแถว
   ของ list บนข้อความนั้น (`MessagesMenu { on: Opened::Bubble }`: Reply/Reply All/Forward, Archive/Junk/Trash/Move to,
@@ -2633,7 +2642,9 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
     นาฬิกา, ย้าย zone) และ `dates_due` บอก app ให้ปลุกหน้าต่างตอนนั้น (`DATES_DUE`) แถวจึงไม่ค้าง "09:41" ของเมื่อวาน
 - **widgets** — `ore_ui::widgets`: empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ),
   `face` (logo ที่ decode แล้วบน `Scheme::logo_ground` หรือ avatar), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
-  ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer; `dialog_inset` คือระยะนั้น)
+  ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer; `dialog_inset` คือระยะนั้น) และ `ellipsis_toggle`
+  (จุดสามจุด `icons::ELLIPSIS` บน pill เงียบ ๆ แบบ "Show trimmed content" ของ Gmail: rune-kit `Button` GhostMuted ขนาด Mini บนพื้น
+  `layer_02` รัศมีเดียวกับปุ่ม — hover/press ของปุ่มทาทับพื้นนั้น, `expanded` ค้างพื้นตอนกดตอนแสดงอยู่; ชื่อ "Show {name}"/"Hide {name}")
 - **keys** — `ore_ui::keys`: `Keys` (คีย์เดี่ยว + chord ของ action หนึ่ง), `Press` (คีย์ที่กด + ตัวที่พิมพ์เมื่อคีย์เดี่ยวใช้ได้),
   `Shortcut`/`ShortcutGroup` (สิ่งที่ Settings แสดง) — ไม่รู้เรื่องเมล ชื่อ action มาจาก feature
 
