@@ -107,14 +107,19 @@ pub fn joined_lines(text: &str) -> String {
 /// column copied from a spreadsheet has them, separated by commas where the line didn't end one
 /// already.
 pub fn pasted_entries(text: &str) -> String {
-    let mut entries = String::new();
-    for line in lines(text) {
+    with_entries("", text)
+}
+
+/// Address field `field` with the lines of `text` joining its entries, after them, as
+/// [`pasted_entries`] separates them.
+pub fn with_entries(field: &str, text: &str) -> String {
+    lines(text).fold(field.trim_end().to_owned(), |mut entries, line| {
         if !entries.is_empty() {
             entries.push_str(if entries.ends_with([',', ';', ':']) { " " } else { ", " });
         }
         entries.push_str(&line);
-    }
-    entries
+        entries
+    })
 }
 
 /// Whether `c` ends a line of text, as Unicode's mandatory breaks do: LF, CR, NEL, a vertical tab,

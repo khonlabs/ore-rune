@@ -43,7 +43,7 @@ mod upload;
 pub use account::{Account, AccountEdit, Directory, Organization, Provider, Revocation, SenderAlias};
 pub use address::{
     Address, Typed, addr_spec, ascii_domain, breaks_line, ends_line, is_envelope_path, joined_lines, parse_typed,
-    pasted_entries, phrase, same_email, single_line, unescape_quoted_pairs,
+    pasted_entries, phrase, same_email, single_line, unescape_quoted_pairs, with_entries,
 };
 pub use body::{Body, Content, InlineImage};
 pub use change::{Change, Placement, Refile};

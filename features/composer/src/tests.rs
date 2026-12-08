@@ -326,6 +326,39 @@ fn lines_pasted_into_a_header_field_keep_their_words_apart() {
 }
 
 #[test]
+fn text_dropped_on_a_field_goes_in_where_it_was_let_go() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@x.com");
+    command(&mut rt, Key::Command('4'), false, true);
+    type_text(&mut rt, " news");
+    command(&mut rt, Key::Command('1'), false, true);
+
+    rt.drop_text("Big\r\nweek", Some(start_of(&rt, "composer-1-subject/value/input")));
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.subject, "Big week news", "at the place let go, on one line");
+    assert_eq!(focused(only(&rt)), Some(Field::Subject), "the field that took it has the keyboard");
+
+    rt.drop_text("anan@y.com\nnok@z.com\n", Some(start_of(&rt, "composer-1-to/value/input")));
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.to, "ploy@x.com, anan@y.com, nok@z.com", "entries join after those there");
+    command(&mut rt, Key::Command('z'), false, false);
+    assert_eq!(only(&rt).edit(Field::To).text, "ploy@x.com", "a drop undoes as one");
+
+    rt.drop_text("Line two\n", Some(start_of(&rt, "composer-1-body/input")));
+    settle(&mut rt);
+    rt.drop_text("Line one\n", Some(start_of(&rt, "composer-1-body/input")));
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.text, "Line one\nLine two\n", "the message keeps its lines");
+}
+
+/// A point on the first character of the text field at `path`.
+fn start_of(rt: &Runtime<Host>, path: &str) -> (f32, f32) {
+    let element = rt.elements().into_iter().find(|element| !element.exiting && element.path.ends_with(path));
+    let [x, y, _, h] = element.unwrap_or_else(|| panic!("no {path}")).rect;
+    (x + 1.0, y + h.min(16.0) / 2.0)
+}
+
+#[test]
 fn settings_lists_the_composers_keys_in_the_order_it_reads_them() {
     let writing = shortcuts();
     assert_eq!(writing.title, "Writing");

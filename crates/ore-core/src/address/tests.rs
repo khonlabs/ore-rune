@@ -107,3 +107,11 @@ fn lines_pasted_into_an_address_field_are_an_entry_each() {
     );
     assert_eq!(parse_typed(&pasted_entries("ploy@x.com\nanan@y.com")).len(), 2);
 }
+
+#[test]
+fn lines_join_the_entries_an_address_field_holds() {
+    assert_eq!(with_entries("ploy@x.com", "anan@y.com\nnok@z.com"), "ploy@x.com, anan@y.com, nok@z.com");
+    assert_eq!(with_entries("ploy@x.com,  ", "anan@y.com"), "ploy@x.com, anan@y.com");
+    assert_eq!(with_entries("  ", "anan@y.com"), "anan@y.com");
+    assert_eq!(with_entries("ploy@x.com", "\n \n"), "ploy@x.com");
+}
