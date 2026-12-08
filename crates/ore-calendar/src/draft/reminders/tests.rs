@@ -72,3 +72,20 @@ fn reminders_are_added_up_to_five_changed_in_place_and_taken_off() {
     default.add_reminder();
     assert!(default.uses_calendar_reminders(), "the calendar's are added to only once turned off");
 }
+
+#[test]
+fn a_reminder_set_to_come_when_another_does_is_saved_once() {
+    let email = Reminder { method: ReminderMethod::Email, minutes: 30 };
+    let own = Reminders::Own(vec![Reminder::popup(10), email]);
+    let mut draft = Draft::of(&occurrence(&Event { reminders: own.clone(), ..review() }));
+    draft.add_reminder();
+    assert_eq!(draft.reminders()[2], Reminder::popup(15));
+    draft.set_reminder_minutes(2, 10);
+    assert_eq!(draft.reminders().len(), 3, "shown as set, until saved");
+    assert_eq!(draft.edited().reminders, own, "the same alert twice comes once");
+    assert!(!draft.has_changes(), "nothing new");
+
+    draft.set_reminder_minutes(2, 30);
+    let both = Reminders::Own(vec![Reminder::popup(10), email, Reminder::popup(30)]);
+    assert_eq!(draft.edited().reminders, both, "an email and an alert at once are two ways to be told");
+}
