@@ -1,4 +1,4 @@
-use super::super::{Cell, Heading, Href, Image, LinkSpan, List, SourceId, Styled};
+use super::super::{Cell, Frame, Heading, Href, Image, LinkSpan, List, Look, Row, SourceId, Space, Styled};
 use super::*;
 
 fn paragraph(content: &str) -> Block {
@@ -9,9 +9,21 @@ fn styled(range: Range<usize>, style: Style) -> Styled {
     Styled { range, style }
 }
 
-const BOLD: Style = Style { bold: true, italic: false, underline: false, strike: false, code: false };
-const ITALIC: Style = Style { bold: false, italic: true, underline: false, strike: false, code: false };
-const CODE: Style = Style { bold: false, italic: false, underline: false, strike: false, code: true };
+const PLAIN: Style = Style {
+    bold: false,
+    italic: false,
+    underline: false,
+    strike: false,
+    code: false,
+    color: None,
+    background: None,
+    size: None,
+    line: None,
+    unlined: false,
+};
+const BOLD: Style = Style { bold: true, ..PLAIN };
+const ITALIC: Style = Style { italic: true, ..PLAIN };
+const CODE: Style = Style { code: true, ..PLAIN };
 
 fn link(range: Range<usize>, to: &str) -> LinkSpan {
     LinkSpan { range, href: Href::parse(to).unwrap() }
@@ -84,8 +96,11 @@ fn headings_lists_quotes_and_code_blocks() {
 
 #[test]
 fn a_table_has_its_first_row_as_its_head() {
-    let cell = |words: &str, span| Cell { blocks: vec![paragraph(words)], header: false, span };
-    let table = Table { rows: vec![vec![cell("Page", 1), cell("Due", 1)], vec![cell("Reader | today", 2)]] };
+    let cell = |words: &str, span| Cell { span, ..Cell::new(vec![paragraph(words)]) };
+    let table = Table {
+        rows: vec![vec![cell("Page", 1), cell("Due", 1)], vec![cell("Reader | today", 2)]],
+        ..Table::default()
+    };
     let blocks = [Block::Table(table)];
     assert_eq!(markdown(&blocks), "| Page | Due |\n| --- | --- |\n| Reader \\| today |  |");
     assert_eq!(plain(&blocks), "Page\tDue\nReader | today\t");
@@ -93,7 +108,29 @@ fn a_table_has_its_first_row_as_its_head() {
 
 #[test]
 fn pictures_are_their_words_never_their_addresses() {
-    let image = |alt: &str| Image { source: SourceId(0), alt: alt.to_owned(), width: None, height: None, link: None };
-    let blocks = [Block::Images(vec![image("Chart"), image("")]), Block::Images(vec![image(" ")]), paragraph("Hi")];
-    assert_eq!(markdown(&blocks), "[Image: Chart]\n\nHi");
+    let image = |alt: &str| Image { source: SourceId(0), alt: alt.to_owned(), ..Image::default() };
+    let line = |images: Vec<Image>| Block::Inline(images.into_iter().map(Atom::Image).collect());
+    let blocks = [
+        line(vec![image("Chart"), image(""), image("Key")]),
+        line(vec![image(" ")]),
+        Block::Image(image("Logo")),
+        paragraph("Hi"),
+    ];
+    assert_eq!(markdown(&blocks), "[Image: Chart] [Image: Key]\n\n[Image: Logo]\n\nHi");
+}
+
+#[test]
+fn a_designed_page_is_its_words_in_reading_order() {
+    let frame = |words: &str| Frame { blocks: vec![paragraph(words)], ..Frame::default() };
+    let blocks = [
+        Block::Frame(Frame { look: Look::default(), blocks: vec![paragraph("Your month")], link: None }),
+        Block::Space(Space::PARAGRAPH),
+        Block::Row(Row { items: vec![frame("Clicks 12"), frame("Views 30")], ..Row::default() }),
+        Block::Space(Space::px(super::super::Px::new(24.0))),
+        Block::Inline(vec![
+            Atom::Frame(frame("Top page")),
+            Atom::Image(Image { alt: "Trophy".to_owned(), ..Image::default() }),
+        ]),
+    ];
+    assert_eq!(plain(&blocks), "Your month\n\nClicks 12\n\nViews 30\n\nTop page\n\n[Image: Trophy]");
 }

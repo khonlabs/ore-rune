@@ -67,3 +67,16 @@ fn an_accent_the_person_chose_takes_vermilions_place_in_either_appearance() {
         "the page and wash stay"
     );
 }
+
+#[test]
+fn designed_messages_are_drawn_on_the_light_page_in_either_appearance() {
+    let theme = Theme::ore();
+    for contrast in [Contrast::Standard, Contrast::Increased] {
+        let light = theme.scheme(false, contrast);
+        let dark = theme.scheme(true, contrast);
+        assert_eq!(dark.paper.c.page, srgb(0xFFFFFF), "{contrast:?}");
+        assert_eq!(dark.paper.c.text_base, light.kit.c.text_base);
+        assert_eq!(dark.paper.c.text_muted, light.kit.c.text_muted, "at the same contrast");
+        assert_eq!(light.paper.c.border_base, light.kit.c.border_base);
+    }
+}

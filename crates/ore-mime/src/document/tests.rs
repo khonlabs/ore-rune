@@ -1,9 +1,13 @@
 //! Mail HTML as the reader shows it. Each test writes the document as an outline: a block a line,
 //! nested blocks indented, emphasis as `**bold**`, `_italic_`, `__underline__`, `~~strike~~` and
-//! `` `code` ``, and links as `[text](href)`.
+//! `` `code` ``, and links as `[text](href)`. A box's look follows its name in braces, a
+//! paragraph's room is `¶` and room the page set `space <px>`.
 
 use ore_core::Document;
-use ore_core::document::{Block, Image, ImageSource, ListKind, SourceId, Style, Text};
+use ore_core::document::{
+    Atom, Block, Color, Cross, Frame, Href, Image, ImageSource, Justify, Length, LineHeight, ListKind, Look, Margin,
+    Px, Side, SourceId, Space, Style, Text, TextSize,
+};
 use ore_core::{Body, InlineImage};
 
 use super::*;
@@ -23,6 +27,7 @@ fn write_blocks(document: &Document, blocks: &[Block], depth: usize, lines: &mut
             Block::Heading(heading) => lines.push(format!("{indent}h{}: {}", heading.level, inline(&heading.text))),
             Block::Preformatted(text) => lines.push(format!("{indent}pre: {}", inline(text))),
             Block::Rule => lines.push(format!("{indent}rule")),
+            Block::Space(space) => lines.push(format!("{indent}{}", room(*space))),
             Block::Quote(inner) => {
                 lines.push(format!("{indent}quote"));
                 write_blocks(document, inner, depth + 1, lines);
@@ -38,7 +43,7 @@ fn write_blocks(document: &Document, blocks: &[Block], depth: usize, lines: &mut
                 }
             }
             Block::Table(table) => {
-                lines.push(format!("{indent}table of {}", table.columns()));
+                lines.push(format!("{indent}table of {}{}", table.columns(), look(&table.look)));
                 for row in &table.rows {
                     let cells: Vec<String> = row
                         .iter()
@@ -47,18 +52,140 @@ fn write_blocks(document: &Document, blocks: &[Block], depth: usize, lines: &mut
                             write_blocks(document, &cell.blocks, 0, &mut inner);
                             let mark = if cell.header { "th" } else { "td" };
                             let span = if cell.span > 1 { format!("*{}", cell.span) } else { String::new() };
-                            format!("{mark}{span}({})", inner.join("; "))
+                            let rows = if cell.rows > 1 { format!("^{}", cell.rows) } else { String::new() };
+                            format!("{mark}{span}{rows}{}({})", look(&cell.look), inner.join("; "))
                         })
                         .collect();
                     lines.push(format!("{indent}  {}", cells.join(" | ")));
                 }
             }
-            Block::Images(images) => {
-                let images: Vec<String> = images.iter().map(|image| describe(document, image)).collect();
-                lines.push(format!("{indent}images: {}", images.join(", ")));
+            Block::Image(image) => lines.push(format!("{indent}image: {}", describe(document, image))),
+            Block::Inline(atoms) => {
+                let atoms: Vec<String> = atoms
+                    .iter()
+                    .map(|atom| match atom {
+                        Atom::Image(image) => describe(document, image),
+                        Atom::Frame(frame) => {
+                            let mut inner = Vec::new();
+                            write_blocks(document, &frame.blocks, 0, &mut inner);
+                            format!("box{}({})", look(&frame.look), inner.join("; "))
+                        }
+                    })
+                    .collect();
+                lines.push(format!("{indent}line: {}", atoms.join(", ")));
+            }
+            Block::Frame(frame) => {
+                let link = frame.link.as_ref().map(|link| format!(" -> {link}")).unwrap_or_default();
+                lines.push(format!("{indent}box{}{link}", look(&frame.look)));
+                write_blocks(document, &frame.blocks, depth + 1, lines);
+            }
+            Block::Row(row) => {
+                let mut setting = Vec::new();
+                if row.justify != Justify::default() {
+                    setting.push(format!("{:?}", row.justify).to_lowercase());
+                }
+                if row.cross != Cross::default() {
+                    setting.push(format!("cross {:?}", row.cross).to_lowercase());
+                }
+                if !row.gap.is_zero() {
+                    setting.push(format!("gap {}", row.gap.get()));
+                }
+                if row.wrap {
+                    setting.push("wrap".to_owned());
+                }
+                let setting = if setting.is_empty() { String::new() } else { format!(" [{}]", setting.join(", ")) };
+                lines.push(format!("{indent}row{}{setting}", look(&row.look)));
+                for item in &row.items {
+                    write_item(document, item, depth + 1, lines);
+                }
             }
         }
     }
+}
+
+fn write_item(document: &Document, item: &Frame, depth: usize, lines: &mut Vec<String>) {
+    lines.push(format!("{}item{}", "  ".repeat(depth), look(&item.look)));
+    write_blocks(document, &item.blocks, depth + 1, lines);
+}
+
+fn room(space: Space) -> String {
+    match (space.px.get(), space.paragraph) {
+        (0.0, _) => "¶".to_owned(),
+        (px, false) => format!("space {px}"),
+        (px, true) => format!("space {px} ¶"),
+    }
+}
+
+/// A look in braces, what it sets in a few words; nothing when it sets nothing.
+fn look(look: &Look) -> String {
+    let mut words = Vec::new();
+    if let Some(alignment) = look.alignment {
+        let side = match alignment.side {
+            Side::Left => "left",
+            Side::Center => "center",
+            Side::Right => "right",
+        };
+        words.push(format!("align {side}{}", if alignment.boxes { "+boxes" } else { "" }));
+    }
+    if let Some(fill) = look.fill {
+        words.push(format!("fill {}", hex(fill)));
+    }
+    if let Some(backdrop) = look.backdrop {
+        words.push(format!("backdrop {:?}", backdrop.fit).to_lowercase());
+    }
+    let border = look.border.to_array();
+    if border.iter().any(|side| side.shows()) {
+        let widths: Vec<String> = border.iter().map(|side| side.width.get().to_string()).collect();
+        let color = border.iter().find_map(|side| side.color).map_or("text".to_owned(), hex);
+        words.push(format!("border {} {color}", widths.join(" ")));
+    }
+    if look.radius.iter().any(|corner| !corner.is_zero()) {
+        words.push(format!("radius {}", length(look.radius[0])));
+    }
+    let padding = look.padding.to_array();
+    if padding.iter().any(|side| !side.is_zero()) {
+        let sides: Vec<String> = padding.iter().map(|side| side.get().to_string()).collect();
+        words.push(format!("pad {}", sides.join(" ")));
+    }
+    if (look.margin_left, look.margin_right) != (Margin::None, Margin::None) {
+        let margin = |margin: Margin| match margin {
+            Margin::None => "0".to_owned(),
+            Margin::Px(px) => px.get().to_string(),
+            Margin::Auto => "auto".to_owned(),
+        };
+        words.push(format!("margin {} {}", margin(look.margin_left), margin(look.margin_right)));
+    }
+    if let Some(width) = look.width {
+        words.push(format!("w {}", length(width)));
+    }
+    if let Some(width) = look.min_width {
+        words.push(format!("min {}", width.get()));
+    }
+    if let Some(width) = look.max_width {
+        words.push(format!("max {}", length(width)));
+    }
+    if let Some(height) = look.height {
+        words.push(format!("h {}", height.get()));
+    }
+    if look.grow > 0 {
+        words.push(format!("grow {}", f32::from(look.grow) / 100.0));
+    }
+    if let Some(cross) = look.cross {
+        words.push(format!("self {cross:?}").to_lowercase());
+    }
+    if words.is_empty() { String::new() } else { format!("{{{}}}", words.join(", ")) }
+}
+
+fn length(length: Length) -> String {
+    match length {
+        Length::Px(px) => px.get().to_string(),
+        Length::Percent(_) => format!("{}%", length.fraction().unwrap_or(0.0) * 100.0),
+    }
+}
+
+fn hex(color: Color) -> String {
+    let alpha = if color.a == 255 { String::new() } else { format!("{:02x}", color.a) };
+    format!("#{:02x}{:02x}{:02x}{alpha}", color.r, color.g, color.b)
 }
 
 fn describe(document: &Document, image: &Image) -> String {
@@ -71,9 +198,13 @@ fn describe(document: &Document, image: &Image) -> String {
     if !image.alt.is_empty() {
         description.push_str(&format!(" \"{}\"", image.alt));
     }
-    if let (Some(w), Some(h)) = (image.width, image.height) {
-        description.push_str(&format!(" {w}x{h}"));
+    match (image.width, image.height) {
+        (Some(width), Some(height)) => description.push_str(&format!(" {}x{}", length(width), height.get())),
+        (Some(width), None) => description.push_str(&format!(" {} wide", length(width))),
+        (None, Some(height)) => description.push_str(&format!(" {} high", height.get())),
+        (None, None) => {}
     }
+    description.push_str(&look(&image.look));
     if let Some(link) = &image.link {
         description.push_str(&format!(" -> {link}"));
     }
@@ -116,22 +247,28 @@ fn markers(style: Style) -> String {
 
 #[test]
 fn paragraphs_stand_apart_and_divs_sit_on_lines() {
-    assert_eq!(outline("<p>One</p><p>Two</p>"), "p: One\np: Two");
+    assert_eq!(outline("<p>One</p><p>Two</p>"), "p: One\n¶\np: Two");
     assert_eq!(outline("<div>Line 1</div><div>Line 2</div>"), "p: Line 1⏎Line 2");
     // An empty line written as a `div` holding a `br` (Gmail, Apple Mail) stays an empty line.
     assert_eq!(outline("<div>a</div><div><br></div><div>b</div>"), "p: a⏎⏎b");
     // A `br` at the end of a block adds no line of its own.
     assert_eq!(outline("<div>a<br></div><div>b</div>"), "p: a⏎b");
     assert_eq!(outline("one<br>two<br><br>three"), "p: one⏎two⏎⏎three");
-    assert_eq!(outline("Before<p>Inside</p>After"), "p: Before\np: Inside\np: After");
+    assert_eq!(outline("Before<p>Inside</p>After"), "p: Before\n¶\np: Inside\n¶\np: After");
 }
 
 #[test]
 fn whitespace_reads_as_one_space() {
     assert_eq!(outline("  Hello \n\t  world  "), "p: Hello world");
     assert_eq!(outline("<p>\n  Hello\n</p>"), "p: Hello");
-    // A no-break space is kept; a paragraph of nothing but spaces and invisible padding is dropped.
-    assert_eq!(outline("a&nbsp;&nbsp;b<p>&nbsp;&zwnj;&#847;&#8203;</p>"), "p: a\u{a0}\u{a0}b");
+    // A no-break space is kept. A paragraph of nothing but no-break spaces and padding that takes
+    // no room is a blank line, as a browser draws it; one of collapsed whitespace is nothing.
+    assert_eq!(outline("a&nbsp;&nbsp;b<p>&nbsp;&zwnj;&#847;&#8203;</p>"), "p: a\u{a0}\u{a0}b\n¶\np: \u{a0}");
+    assert_eq!(outline("a<p> \n </p>b"), "p: a\n¶\np: b");
+    // Text at no size takes no room.
+    assert_eq!(outline("a<p style=\"font-size:0\">hidden&nbsp;</p>b"), "p: a\n¶\np: b");
+    // Spaces beside pictures share their line.
+    assert_eq!(outline("<p>&nbsp;<img src=\"cid:a\">&nbsp;<img src=\"cid:b\">&nbsp;</p>"), "line: cid:a, cid:b");
     assert_eq!(outline("<b>Hello</b> world, <i>again</i>!"), "p: **Hello** world, _again_!");
 }
 
@@ -172,7 +309,7 @@ fn links_go_to_web_mail_and_phone_addresses_only() {
 fn a_link_around_blocks_links_each_of_them() {
     assert_eq!(
         outline("<a href=\"https://x.example\"><p>Title</p><p>Summary</p></a>"),
-        "p: [Title](https://x.example)\np: [Summary](https://x.example)"
+        "p: [Title](https://x.example)\n¶\np: [Summary](https://x.example)"
     );
 }
 
@@ -188,7 +325,7 @@ fn web_addresses_written_as_text_become_links() {
 
 #[test]
 fn headings_and_preformatted_text() {
-    assert_eq!(outline("<h1>Big</h1><h3>Small <b>bold</b></h3>text"), "h1: Big\nh3: Small **bold**\np: text");
+    assert_eq!(outline("<h1>Big</h1><h3>Small <b>bold</b></h3>text"), "h1: Big\n¶\nh3: Small **bold**\n¶\np: text");
     // The line break right after `<pre>` is not part of its text; the rest is kept as written.
     assert_eq!(outline("<pre>\n  a  b\r\n\tc\n</pre>"), "pre:   a  b⏎\tc");
     assert_eq!(outline("<div style=\"white-space: pre-wrap\">one  two\r\nthree</div>"), "p: one  two⏎three");
@@ -210,7 +347,7 @@ fn lists_number_and_nest() {
 fn quotes_nest() {
     assert_eq!(
         outline("<p>Reply</p><blockquote>Earlier<blockquote>First</blockquote>again</blockquote>"),
-        "p: Reply\nquote\n  p: Earlier\n  quote\n    p: First\n  p: again"
+        "p: Reply\n¶\nquote\n  p: Earlier\n  ¶\n  quote\n    p: First\n  ¶\n  p: again"
     );
     let deep = "<blockquote>".repeat(40) + "deep";
     let document = from_html(&deep);
@@ -257,40 +394,71 @@ fn what_never_shows_is_dropped() {
 }
 
 #[test]
-fn layout_tables_read_cell_by_cell() {
-    assert_eq!(outline("<table><tr><td><p>One</p><p>Two</p></td></tr></table>"), "p: One\np: Two");
+fn layout_tables_keep_their_grid() {
+    // A cell keeps a browser's room inside it, and its paragraphs their margins, which don't
+    // pass through a cell.
     assert_eq!(
-        outline("<table><tr><td><img src=\"cid:a\"></td><td><h2>News</h2><p>Story</p></td></tr></table>"),
-        "images: cid:a\nh2: News\np: Story"
+        outline("<table><tr><td><p>One</p><p>Two</p></td></tr></table>"),
+        "table of 1\n  td{pad 1 1 1 1}(¶; p: One; ¶; p: Two; ¶)"
     );
-    // A table holding a table lays the page out.
-    assert_eq!(outline("<table><tr><td>a</td><td><table><tr><td>b</td></tr></table></td></tr></table>"), "p: a\np: b");
+    assert_eq!(
+        outline(
+            "<table cellpadding=0 width=600><tr><td width=200><img src=\"cid:a\"></td>\
+             <td valign=top><h2 style=\"margin:0\">News</h2></td></tr></table>"
+        ),
+        "table of 2{w 600}\n  td{w 200}(line: cid:a) | td(h2: News)"
+    );
+    // A table inside a cell is a table of its own.
+    assert_eq!(
+        outline(
+            "<table cellpadding=0><tr><td>a</td><td><table cellpadding=0><tr><td>b</td></tr></table></td></tr></table>"
+        ),
+        "table of 2\n  td(p: a) | td(table of 1;   td(p: b))"
+    );
+}
+
+#[test]
+fn a_heading_cell_sits_as_its_page_aligns_it() {
+    assert_eq!(
+        outline(
+            "<table cellpadding=0><tr><th align=left>Crate</th><th style=\"text-align:right\">Change</th></tr></table>"
+        ),
+        "table of 2\n  th{align left+boxes}(p: **Crate**) | th{align right}(p: **Change**)"
+    );
+}
+
+#[test]
+fn lines_in_other_sizes_are_paragraphs_of_their_own_touching() {
+    // Each line as tall as its own text, as a browser sets the lines of a figure under its label.
+    assert_eq!(
+        outline(
+            "<div style=\"font-size:13px\">Releases</div><div style=\"font-size:28px\">14</div>\
+             <div style=\"font-size:13px\">4 more<br>than October</div>"
+        ),
+        "p: Releases\np: 14\np: 4 more⏎than October"
+    );
+    // A blank line before the change stays with the lines before it.
+    assert_eq!(outline("Hi Nok,<br><br><big>Your month</big>"), "p: Hi Nok,⏎\u{a0}\np: Your month");
 }
 
 #[test]
 fn tables_of_data_stay_tables() {
     assert_eq!(
         outline("<table><tr><th>Item</th><th>Price</th></tr><tr><td>Tea</td><td><b>50</b></td></tr></table>"),
-        "table of 2\n  th(p: Item) | th(p: Price)\n  td(p: Tea) | td(p: **50**)"
+        "table of 2\n  th{align center+boxes, pad 1 1 1 1}(p: **Item**) | th{align center+boxes, pad 1 1 1 1}(p: **Price**)\n  \
+         td{pad 1 1 1 1}(p: Tea) | td{pad 1 1 1 1}(p: **50**)"
     );
     // Without headers, a cell of text in every place.
     assert_eq!(
         outline("<table><tr><td>a</td><td>b</td></tr><tr><td colspan=2>wide</td></tr></table>"),
-        "table of 2\n  td(p: a) | td(p: b)\n  td*2(p: wide)"
+        "table of 2\n  td{pad 1 1 1 1}(p: a) | td{pad 1 1 1 1}(p: b)\n  td*2{pad 1 1 1 1}(p: wide)"
     );
     // Cells and rows end where the next starts; a caption shows above.
     assert_eq!(
         outline("<table><caption>Totals</caption><tr><th>A<th>B<tr><td>1<td>2</table>"),
-        "p: Totals\ntable of 2\n  th(p: A) | th(p: B)\n  td(p: 1) | td(p: 2)"
+        "p: Totals\ntable of 2\n  th{align center+boxes, pad 1 1 1 1}(p: **A**) | th{align center+boxes, pad 1 1 1 1}(p: **B**)\n  \
+         td{pad 1 1 1 1}(p: 1) | td{pad 1 1 1 1}(p: 2)"
     );
-    // A data table inside a layout table is kept.
-    assert_eq!(
-        outline("<table><tr><td><table><tr><th>k</th><th>v</th></tr></table></td></tr></table>"),
-        "table of 2\n  th(p: k) | th(p: v)"
-    );
-    // Too wide to read as a table.
-    let wide = format!("<table><tr>{}</tr></table>", "<th>x</th>".repeat(MAX_COLUMNS + 1));
-    assert!(!outline(&wide).starts_with("table"));
 }
 
 #[test]
@@ -300,7 +468,7 @@ fn pictures_come_from_the_message_its_page_or_the_web() {
             "<img src=\"cid:Logo%40Example.COM\" alt=\" The\nlogo \"><img src=\"data:image/png;base64,iVBORw0KGgo=\">\
              <img src=\"http://x.example/a.png\" width=\"600\" height=\"200\">"
         ),
-        "images: cid:logo@example.com \"The logo\", image/png of 8 bytes, https://x.example/a.png 600x200"
+        "line: cid:logo@example.com \"The logo\", image/png of 8 bytes, https://x.example/a.png 600x200"
     );
     for dropped in [
         "<img src=\"/relative.png\">",
@@ -320,11 +488,11 @@ fn pictures_come_from_the_message_its_page_or_the_web() {
 
 #[test]
 fn pictures_side_by_side_share_a_row() {
-    assert_eq!(outline("<img src=\"cid:a\"> <img src=\"cid:b\">"), "images: cid:a, cid:b");
-    assert_eq!(outline("<img src=\"cid:a\"><br><img src=\"cid:b\">"), "images: cid:a\nimages: cid:b");
-    assert_eq!(outline("<div><img src=\"cid:a\"></div><div><img src=\"cid:b\"></div>"), "images: cid:a\nimages: cid:b");
-    assert_eq!(outline("Text <img src=\"cid:a\"> more"), "p: Text\nimages: cid:a\np: more");
-    assert_eq!(outline("<a href=\"https://x.example\"><img src=\"cid:a\"></a>"), "images: cid:a -> https://x.example");
+    assert_eq!(outline("<img src=\"cid:a\"> <img src=\"cid:b\">"), "line: cid:a, cid:b");
+    assert_eq!(outline("<img src=\"cid:a\"><br><img src=\"cid:b\">"), "line: cid:a\nline: cid:b");
+    assert_eq!(outline("<div><img src=\"cid:a\"></div><div><img src=\"cid:b\"></div>"), "line: cid:a\nline: cid:b");
+    assert_eq!(outline("Text <img src=\"cid:a\"> more"), "p: Text\nline: cid:a\np: more");
+    assert_eq!(outline("<a href=\"https://x.example\"><img src=\"cid:a\"></a>"), "line: cid:a -> https://x.example");
 }
 
 #[test]
@@ -345,14 +513,16 @@ fn pictures_from_too_many_sources_are_left_out() {
 
 #[test]
 fn outlook_paragraphs_sit_on_lines() {
+    // Outlook's own sheet takes its paragraphs' margins away.
     assert_eq!(
         outline(
-            "<p class=MsoNormal>Hi Ploy,<o:p></o:p></p><p class=MsoNormal><o:p>&nbsp;</o:p></p>\
+            "<style>p.MsoNormal, li.MsoNormal { margin: 0cm; font-size: 11.0pt }</style>\
+             <p class=MsoNormal>Hi Ploy,<o:p></o:p></p><p class=MsoNormal><o:p>&nbsp;</o:p></p>\
              <p class=MsoNormal>Thanks<o:p></o:p></p>"
         ),
-        "p: Hi Ploy,⏎\u{a0}⏎Thanks"
+        "p: Hi Ploy,\np: \u{a0}\np: Thanks"
     );
-    assert_eq!(outline("<p style=\"margin:0\">a</p><p style=\"margin: 0 0 0 0\">b</p>"), "p: a⏎b");
+    assert_eq!(outline("<p style=\"margin:0\">a</p><p style=\"margin: 0 0 0 0\">b</p>"), "p: a\np: b");
 }
 
 #[test]
@@ -360,7 +530,7 @@ fn a_page_of_several_parts_reads_as_one() {
     let joined = "<html><head><style>p{}</style></head><body><p>First part</p></body></html>\
                   <div style=\"white-space: pre-wrap\">Plain part</div>\
                   <!DOCTYPE html><html><body><p>Second page</p></body></html>";
-    assert_eq!(outline(joined), "p: First part\np: Plain part\np: Second page");
+    assert_eq!(outline(joined), "p: First part\n¶\np: Plain part\n¶\np: Second page");
 }
 
 #[test]
@@ -385,6 +555,101 @@ fn a_body_shows_its_html_else_its_text() {
     assert_eq!(Body { images: vec![image.clone()], ..Body::default() }.image("a"), Some(&image));
 }
 
+#[test]
+fn a_card_keeps_its_frame_and_sits_centred_at_its_width() {
+    assert_eq!(
+        outline(
+            "<div style=\"max-width:458px; margin:0 auto; padding:24px; border:1px solid #dadce0; \
+             border-radius:8px; background:#fff\"><p style=\"margin:0\">Clicks</p></div>"
+        ),
+        "box{fill #ffffff, border 1 1 1 1 #dadce0, radius 8, pad 24 24 24 24, margin auto auto, max 508}\n  p: Clicks"
+    );
+    // Sizes that take in the padding and frame lines are the whole box's as written.
+    assert_eq!(
+        outline("<div style=\"width:100px; padding:10px; box-sizing:border-box\">a</div>"),
+        "box{pad 10 10 10 10, w 100}\n  p: a"
+    );
+    assert_eq!(outline("<div style=\"width:100px; padding:10px\">a</div>"), "box{pad 10 10 10 10, w 120}\n  p: a");
+    // A circle: a share of a corner that rounds it whole.
+    assert_eq!(
+        outline("<div style=\"width:40px; height:40px; border-radius:50%; background:#e8f0fe\">G</div>"),
+        "box{fill #e8f0fe, radius 50%, w 40, h 40}\n  p: G"
+    );
+}
+
+#[test]
+fn margins_meet_as_the_larger_and_stay_inside_a_box_that_closes_them() {
+    // Margins between blocks meet as the larger of the two.
+    assert_eq!(outline("<p style=\"margin:0 0 30px\">a</p><p style=\"margin:10px 0 0\">b</p>"), "p: a\nspace 30\np: b");
+    // A box without padding or frame lines passes its children's margins out; one with keeps them.
+    assert_eq!(outline("<div><p>a</p></div>"), "p: a");
+    assert_eq!(outline("<div style=\"padding:8px\"><p>a</p></div>"), "box{pad 8 8 8 8}\n  ¶\n  p: a\n  ¶");
+}
+
+#[test]
+fn flexible_rows_set_their_boxes_side_by_side() {
+    assert_eq!(
+        outline(
+            "<div style=\"display:flex; justify-content:space-between; align-items:center; gap:8px\">\
+             <div style=\"flex:1\">Clicks</div><div style=\"margin-top:auto\">12</div><img src=\"cid:a\"></div>"
+        ),
+        "row [between, cross center, gap 8]\n  item{grow 1}\n    p: Clicks\n  item{self end}\n    p: 12\n  item\n    image: cid:a"
+    );
+    assert_eq!(
+        outline("<div style=\"display:flex; flex-wrap:wrap\"><span style=\"align-self:flex-start\">a</span>b</div>"),
+        "row [wrap]\n  item{self start}\n    p: a\n  item\n    p: b"
+    );
+}
+
+#[test]
+fn boxes_in_a_line_sit_side_by_side() {
+    assert_eq!(
+        outline(
+            "<div style=\"text-align:center\"><div style=\"display:inline-block; width:150px\">Clicks</div> \
+             <div style=\"display:inline-block; width:150px\">Views</div></div>"
+        ),
+        "box{align center}\n  line: box{w 150}(p: Clicks), box{w 150}(p: Views)"
+    );
+}
+
+#[test]
+fn a_picture_behind_a_box_is_one_of_the_documents_sources() {
+    let document = from_html(
+        "<div style=\"background: #000 url('https://x.example/hero.png') center / cover no-repeat; height:200px\">\
+         <h1 style=\"color:#fff\">Hello</h1></div>",
+    );
+    let Some(Block::Frame(frame)) = document.blocks.first() else { panic!("a box: {:?}", document.blocks) };
+    let backdrop = frame.look.backdrop.expect("a picture behind it");
+    assert_eq!(
+        document.source(backdrop.source),
+        Some(&ImageSource::Remote(Href::parse("https://x.example/hero.png").unwrap()))
+    );
+    assert_eq!(
+        outline("<div style=\"background-image:url(cid:a); background-size:contain\">x</div>"),
+        "box{backdrop contain}\n  p: x"
+    );
+}
+
+#[test]
+fn the_pages_sheets_style_it_as_its_attributes_do() {
+    let document = from_html(
+        "<style>.stat { font-size: 32px; line-height: 40px; color: #1a73e8 } td.label { color: #5f6368 } \
+         #total { font-weight: bold }</style>\
+         <div class=\"stat\" id=\"total\">1.2K</div><table><tr><td class=\"label\">Clicks</td></tr></table>",
+    );
+    let Some(Block::Paragraph(stat)) = document.blocks.first() else { panic!("a paragraph: {:?}", document.blocks) };
+    let style = stat.styles()[0].style;
+    assert_eq!(style.size, Some(TextSize::Px(Px::new(32.0))));
+    assert_eq!(style.line, Some(LineHeight::Px(Px::new(40.0))));
+    assert_eq!((style.color, style.bold), (Some(Color::rgb(26, 115, 232)), true));
+    assert!(document.is_coloured(), "a page that sets its colours is drawn as it set them");
+    // Relative sizes stay relative to the size the person reads at.
+    let Some(Block::Paragraph(small)) = from_html("<small>fine print</small>").blocks.first().cloned() else {
+        panic!("a paragraph")
+    };
+    assert!(matches!(small.styles()[0].style.size, Some(TextSize::Relative(share)) if share < 100));
+}
+
 /// Crafted pages that would take quadratic time in a careless reader: each must finish at once.
 #[test]
 fn hostile_pages_are_read_in_linear_time() {
@@ -403,6 +668,14 @@ fn hostile_pages_are_read_in_linear_time() {
         "<a title=\"".to_owned() + &"x".repeat(1_000_000),
         "https://x.example/".to_owned() + &")".repeat(500_000),
         "<img src=\"cid:a\">".repeat(60_000),
+        "<ul>".repeat(200_000),
+        "<style>.a .b .c .d { color: red } div div div div div div div x { color: blue } * { margin: 0 }</style>"
+            .to_owned()
+            + &"<div class=\"a b c\">".repeat(100_000),
+        format!("<style>{}</style>", ".a .a .a .a .a .a .a .z { color: red } ".repeat(5_000))
+            + &"<div class=\"a\">x".repeat(20_000),
+        "<div style=\"display:flex\">".repeat(100_000),
+        "<span style=\"display:inline-block\">".repeat(100_000),
     ];
     for page in pages {
         let document = from_html(&page);

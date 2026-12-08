@@ -2,10 +2,11 @@
 //! plain text when it has none.
 //!
 //! The HTML comes from whoever sent the message, so it is read, not run: the document keeps the
-//! page's structure (paragraphs, headings, lists, quotes, tables of data, pictures) and its
-//! emphasis, and leaves out its scripts, styles and anything hidden. Every reader here is linear in
-//! the length of what it reads, however that is crafted, and nests quotes, lists and tables at
-//! most [`MAX_NESTING`] deep.
+//! page's structure (paragraphs, headings, lists, quotes, tables, pictures), its emphasis and its
+//! design (the boxes its styles draw, their colours, room and widths, and how its text is set),
+//! and leaves out its scripts and anything hidden. Every reader here is linear in the length of
+//! what it reads, however that is crafted, and nests boxes, quotes, lists and tables at most
+//! [`MAX_NESTING`] deep.
 
 mod css;
 mod flow;
@@ -15,11 +16,9 @@ mod tokens;
 
 use ore_core::{Body, Content, Document};
 
-/// The deepest quotes, lists and tables nest; deeper ones are read as lines of their parent.
-pub const MAX_NESTING: usize = 16;
-
-/// The most columns a table of data has; a wider one is read as laying out its page.
-pub const MAX_COLUMNS: usize = 12;
+/// The deepest boxes, rows, quotes, lists and tables nest; deeper ones are read as lines of their
+/// parent. Mail laid out in tables nests a dozen deep.
+pub const MAX_NESTING: usize = 32;
 
 /// The most pictures a document loads, each source counted once; pictures from more sources than
 /// that are left out, so a page can't make the reader fetch and decode without end.

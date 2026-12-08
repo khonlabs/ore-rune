@@ -1,10 +1,24 @@
+use ore_core::document::{LineHeight, Px};
+
 use super::*;
 
 fn href(raw: &str) -> Href {
     Href::parse(raw).unwrap_or_else(|| panic!("{raw} is a link"))
 }
 
-const BOLD: Style = Style { bold: true, italic: false, underline: false, strike: false, code: false };
+const PLAIN: Style = Style {
+    bold: false,
+    italic: false,
+    underline: false,
+    strike: false,
+    code: false,
+    color: None,
+    background: None,
+    size: None,
+    line: None,
+    unlined: false,
+};
+const BOLD: Style = Style { bold: true, ..PLAIN };
 
 #[test]
 fn the_space_before_a_link_or_a_run_is_outside_it() {
@@ -45,12 +59,45 @@ fn trims_blank_lines_but_not_an_indent() {
 }
 
 #[test]
-fn nothing_that_shows_is_no_paragraph() {
+fn collapsed_whitespace_is_no_paragraph() {
     let mut flow = Flow::default();
-    flow.push(" \u{a0}\u{200B}\u{34F} ", Style::default(), false);
+    flow.push(" \n\t ", PLAIN, false);
+    flow.line_break();
+    assert_eq!(flow.take(), None);
+}
+
+#[test]
+fn a_line_in_other_metrics_starts_a_paragraph_keeping_the_blank_lines_before_it() {
+    let mut flow = Flow::default();
+    let large = Style { size: Some(TextSize::Px(Px::new(28.0))), line: Some(LineHeight::Px(Px::new(36.0))), ..PLAIN };
+    flow.push("Releases", PLAIN, false);
+    flow.push(" and more", large, false);
+    assert!(!flow.changes_metrics("14", large), "a line keeps what it holds together");
+    flow.line_break();
+    assert!(flow.changes_metrics("14", large));
+    assert!(!flow.changes_metrics("same", PLAIN));
+    assert!(!flow.changes_metrics(" ", large), "whitespace starts no line");
+    flow.line_break();
+    let before = flow.take_before_line().expect("the lines before");
+    assert_eq!(before.content(), "Releases and more\n\u{a0}");
+    flow.push("14", large, false);
+    assert!(!flow.changes_metrics("x", large));
+}
+
+#[test]
+fn what_holds_a_line_without_showing_is_a_blank_line_as_tall_as_its_text() {
+    let mut flow = Flow::default();
+    let large = Style { size: Some(TextSize::Px(Px::new(20.0))), bold: true, ..PLAIN };
+    flow.push(" ", PLAIN, false);
+    flow.push("\u{a0}\u{200B}\u{34F} ", large, false);
     flow.line_break();
     assert!(!flow.has_text());
-    assert_eq!(flow.take(), None);
+    let line = flow.take().expect("a blank line");
+    assert_eq!(line.content(), "\u{a0}");
+    assert_eq!(
+        line.styles().iter().map(|styled| styled.style).collect::<Vec<_>>(),
+        [Style { size: large.size, ..PLAIN }]
+    );
 }
 
 #[test]

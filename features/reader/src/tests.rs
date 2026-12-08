@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ore_core::document::{Block, Image as Placed, ImageSource, LinkSpan, List, ListKind, RemoteContent, Text};
+use ore_core::document::{
+    Atom, Block, Image as Placed, ImageSource, Length, LinkSpan, List, ListKind, Px, RemoteContent, Space, Text,
+};
 use ore_core::{MailStore, Scope, Selection, fixture};
 use ore_ui::{Contrast, Theme, prose};
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
@@ -10,6 +12,8 @@ use super::*;
 
 pub(crate) struct Host {
     pub(crate) theme: Theme,
+    /// Drawn in the dark appearance.
+    pub(crate) dark: bool,
     pub(crate) store: MailStore,
     pub(crate) scope: Scope,
     pub(crate) selection: Selection,
@@ -162,7 +166,7 @@ impl ReaderHost for Host {
 
 /// The reader under its toolbar, and what it lays over them.
 fn view_with_overlays(host: &Host, _: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(false, Contrast::Standard);
+    let scheme = host.theme.scheme(host.dark, Contrast::Standard);
     let mut layer = Vec::new();
     overlays(host, scheme, &mut layer);
     rune_kit::root(rune::col().w_full().h_full().child(actions(host, scheme)).children(view(host, scheme)), layer)
@@ -183,14 +187,19 @@ fn picture(source: u32, alt: &str, size: Option<(u32, u32)>) -> Placed {
     Placed {
         source: SourceId(source),
         alt: alt.to_owned(),
-        width: size.map(|(w, _)| w),
-        height: size.map(|(_, h)| h),
-        link: None,
+        width: size.map(|(w, _)| Length::px(w as f32)),
+        height: size.map(|(_, h)| Px::new(h as f32)),
+        ..Placed::default()
     }
 }
 
+/// Pictures side by side in a line.
+fn line(pictures: Vec<Placed>) -> Block {
+    Block::Inline(pictures.into_iter().map(Atom::Image).collect())
+}
+
 /// The newest inbox message open in the reader, its body `document`.
-fn runtime(document: Document) -> (Runtime<Host>, MessageId) {
+pub(crate) fn runtime(document: Document) -> (Runtime<Host>, MessageId) {
     let store = fixture::demo();
     let open = store.messages_in(Scope::AllInboxes)[0];
     (reading(store, Scope::AllInboxes, open, document), open)
@@ -200,6 +209,7 @@ fn runtime(document: Document) -> (Runtime<Host>, MessageId) {
 pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document: Document) -> Runtime<Host> {
     let host = Host {
         theme: Theme::ore(),
+        dark: false,
         store,
         scope,
         selection: Selection::One(open),
@@ -356,7 +366,8 @@ fn a_body_its_server_couldnt_give_says_why_over_its_preview_and_tries_again() {
 fn a_body_and_the_preview_standing_in_for_it_are_as_large_as_the_person_reads() {
     let paragraph = Block::Paragraph(Text::plain("Lunch at noon?"));
     let list = Block::List(List { kind: ListKind::Numbers { start: 9 }, items: vec![vec![paragraph.clone()]; 2] });
-    let (mut rt, open) = runtime(Document::new(vec![paragraph, list], Vec::new()));
+    let apart = Block::Space(Space::PARAGRAPH);
+    let (mut rt, open) = runtime(Document::new(vec![paragraph, apart, list], Vec::new()));
     let height = |rt: &Runtime<Host>, key: &str| {
         let element = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key) && !element.exiting);
         element.unwrap_or_else(|| panic!("{key} shows")).rect[3]
@@ -450,7 +461,7 @@ fn staying_is_the_default_answer_to_a_misleading_link() {
 #[test]
 fn pictures_from_the_web_wait_for_the_person() {
     let document = Document::new(
-        vec![Block::Images(vec![picture(0, "Our logo", Some((120, 40))), picture(1, "", Some((600, 300)))])],
+        vec![line(vec![picture(0, "Our logo", Some((120, 40))), picture(1, "", Some((600, 300)))])],
         vec![
             ImageSource::Remote(href("https://x.example/logo.png")),
             ImageSource::Remote(href("https://x.example/hero.png")),
@@ -474,7 +485,7 @@ fn pictures_from_the_web_wait_for_the_person() {
 fn pictures_from_the_web_load_unasked_when_chosen_but_never_in_junk() {
     let document = || {
         Document::new(
-            vec![Block::Images(vec![picture(0, "Our logo", Some((120, 40)))])],
+            vec![line(vec![picture(0, "Our logo", Some((120, 40)))])],
             vec![ImageSource::Remote(href("https://x.example/logo.png"))],
         )
     };
@@ -494,7 +505,7 @@ fn pictures_from_the_web_load_unasked_when_chosen_but_never_in_junk() {
 #[test]
 fn a_picture_shows_once_it_has_loaded_at_the_width_its_page_gave_it() {
     let document = Document::new(
-        vec![Block::Images(vec![picture(0, "Chart", Some((200, 100)))])],
+        vec![line(vec![picture(0, "Chart", Some((200, 100)))])],
         vec![ImageSource::Attached("chart@x".into())],
     );
     let (mut rt, open) = runtime(document);
@@ -522,7 +533,7 @@ fn a_picture_shows_once_it_has_loaded_at_the_width_its_page_gave_it() {
 fn a_picture_that_is_a_link_goes_where_it_does() {
     let mut placed = picture(0, "Open the report", None);
     placed.link = Some(href("https://x.example/report"));
-    let document = Document::new(vec![Block::Images(vec![placed])], vec![ImageSource::Attached("missing@x".into())]);
+    let document = Document::new(vec![line(vec![placed])], vec![ImageSource::Attached("missing@x".into())]);
     let (mut rt, open) = runtime(document);
     rt.update(|host, _| host.settled = true);
     settle(&mut rt);
@@ -534,8 +545,7 @@ fn a_picture_that_is_a_link_goes_where_it_does() {
 #[test]
 fn a_picture_shown_twice_is_two_pictures() {
     let spacer = picture(0, "Spacer", Some((8, 8)));
-    let document =
-        Document::new(vec![Block::Images(vec![spacer.clone(), spacer])], vec![ImageSource::Attached("dot@x".into())]);
+    let document = Document::new(vec![line(vec![spacer.clone(), spacer])], vec![ImageSource::Attached("dot@x".into())]);
     let (mut rt, open) = runtime(document);
     rt.update(|host, _| host.settled = true);
     settle(&mut rt);

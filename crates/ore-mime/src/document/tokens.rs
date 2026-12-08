@@ -1,7 +1,8 @@
 //! HTML read into tags and text, in one forward pass over its bytes, as a browser's tokenizer reads
 //! it where that matters for showing a message: comments, doctypes and processing instructions are
-//! skipped, attribute values may be quoted either way or not at all, and the elements whose content
-//! is not markup (`script`, `style`, `title`, `textarea`…) are skipped whole.
+//! skipped, attribute values may be quoted either way or not at all, the elements whose content is
+//! not markup (`script`, `title`, `textarea`…) are skipped whole, and a style sheet's text is one
+//! token of its own.
 //!
 //! Every search ahead runs from where the last one stopped, and one that fails ends the input (an
 //! unclosed comment or attribute value runs to the end, as in a browser), so the work is linear in
@@ -15,7 +16,7 @@ use memchr::{memchr, memmem};
 use crate::entities;
 
 /// Elements whose content is text a page never shows here, skipped together with their tags.
-const SKIPPED: [&str; 9] = ["script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript"];
+const SKIPPED: [&str; 8] = ["script", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript"];
 
 /// One piece of HTML.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +26,8 @@ pub(crate) enum Token<'a> {
     End(Cow<'a, str>),
     /// Text as written, its character references not yet decoded.
     Text(&'a str),
+    /// The text of a `<style>` element: a style sheet.
+    Style(&'a str),
 }
 
 /// A start tag.
@@ -129,11 +132,13 @@ impl<'a> Tokens<'a> {
         }
     }
 
-    /// Past the end tag of `name` that first follows: `</name` and then whitespace, `/` or `>`,
-    /// through the next `>`; or to the end when it never comes.
-    fn skip_element(&mut self, name: &str) {
-        let bytes = self.bytes();
-        let mut from = self.index;
+    /// The text up to the end tag of `name` that first follows (`</name` and then whitespace, `/`
+    /// or `>`), moving past that tag; or the rest, when it never comes.
+    fn raw_text(&mut self, name: &str) -> &'a str {
+        let html = self.html;
+        let bytes = html.as_bytes();
+        let start = self.index;
+        let mut from = start;
         while let Some(offset) = memchr(b'<', &bytes[from..]) {
             let open = from + offset;
             from = open + 1;
@@ -142,10 +147,12 @@ impl<'a> Tokens<'a> {
                 && bytes.get(open + 2..name_end).is_some_and(|written| written.eq_ignore_ascii_case(name.as_bytes()))
                 && bytes.get(name_end).is_some_and(|&b| is_space(b) || b == b'/' || b == b'>');
             if closes {
-                return self.skip_past_gt(name_end);
+                self.skip_past_gt(name_end);
+                return &html[start..open];
             }
         }
-        self.index = self.html.len();
+        self.index = html.len();
+        &html[start..]
     }
 }
 
@@ -191,8 +198,11 @@ impl<'a> Iterator for Tokens<'a> {
                 Some(b) if b.is_ascii_alphabetic() => {
                     let Some(tag) = self.start_tag(after) else { return self.finish() };
                     if SKIPPED.contains(&tag.name.as_ref()) {
-                        self.skip_element(&tag.name);
+                        self.raw_text(&tag.name);
                         continue;
+                    }
+                    if tag.name == "style" {
+                        return Some(Token::Style(self.raw_text("style")));
                     }
                     if tag.name == "plaintext" {
                         let rest = &self.html[self.index..];

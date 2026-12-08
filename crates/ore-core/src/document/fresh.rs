@@ -32,8 +32,8 @@ pub struct Fresh<'a> {
     whole: &'a [Block],
     /// The block after them, cut short.
     cut: Option<Block>,
-    /// The sign-off that closes the message under the history it quotes.
-    close: Option<&'a Block>,
+    /// The sign-off that closes the message under the history it quotes, after the room above it.
+    close: &'a [Block],
     /// Whether anything was left out.
     trimmed: bool,
 }
@@ -41,7 +41,7 @@ pub struct Fresh<'a> {
 impl<'a> Fresh<'a> {
     /// Everything `document` says: nothing left out.
     fn whole(document: &'a Document) -> Self {
-        Self { whole: &document.blocks, cut: None, close: None, trimmed: false }
+        Self { whole: &document.blocks, cut: None, close: &[], trimmed: false }
     }
 
     /// Its blocks, top to bottom.
@@ -51,7 +51,7 @@ impl<'a> Fresh<'a> {
 
     /// How many blocks it has.
     pub fn len(&self) -> usize {
-        self.whole.len() + usize::from(self.cut.is_some()) + usize::from(self.close.is_some())
+        self.whole.len() + usize::from(self.cut.is_some()) + self.close.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -85,7 +85,11 @@ pub fn fresh(document: &Document) -> Fresh<'_> {
         end = signature;
     }
     let (whole, cut) = end.apply(blocks);
-    let close = close.map(|n| &blocks[n]);
+    // The sign-off keeps the room above it, which sets it apart from what is kept.
+    let close = close.map_or(&[][..], |n| {
+        let room = n.checked_sub(1).filter(|&above| matches!(blocks[above], Block::Space(_)));
+        &blocks[room.unwrap_or(n)..=n]
+    });
     let trimmed = end != Cut::whole(blocks.len());
     let fresh = Fresh { whole: trimmed_end(whole, cut.is_none()), cut, close, trimmed };
     if fresh.blocks().all(is_blank) { Fresh::whole(document) } else { fresh }
@@ -279,9 +283,13 @@ fn lines(content: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
-/// Whether `block` says nothing: a paragraph of whitespace.
+/// Whether `block` says nothing: room between blocks, or a paragraph of whitespace.
 fn is_blank(block: &Block) -> bool {
-    matches!(block, Block::Paragraph(text) if text.content().trim().is_empty())
+    match block {
+        Block::Space(_) => true,
+        Block::Paragraph(text) => text.content().trim().is_empty(),
+        _ => false,
+    }
 }
 
 /// How many characters of text `block` holds, inside it included.

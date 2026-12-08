@@ -56,6 +56,11 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     // All Inboxes as Ore opens on it: nothing chosen, the list across the whole width.
     ("browsing", |_: &mut App| {}),
+    // A newsletter designed as a page: cards, figures side by side, a table, a button.
+    ("reading-designed", |s: &mut App| {
+        s.open_scope(Scope::Mailbox(fixture::PERSONAL_INBOX));
+        scene_open_titled(s, "This week in Rust: faster incremental builds");
+    }),
     ("empty", |s: &mut App| s.open_scope(Scope::Mailbox(fixture::WORK_TRASH))),
     // The mail file couldn't be opened.
     ("failed", |s: &mut App| {
@@ -550,6 +555,14 @@ fn scene_open_first(s: &mut App) {
     }
 }
 
+/// The message the list shows about `subject`, open.
+fn scene_open_titled(s: &mut App, subject: &str) {
+    let titled = |id: &&MessageId| s.store.message(**id).is_some_and(|message| message.subject == subject);
+    if let Some(&message) = message_list::rows(s).iter().find(titled) {
+        s.open_message(message);
+    }
+}
+
 /// How much of the demo server's mail an earlier run read, for a scene.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Here {
@@ -598,10 +611,7 @@ fn scene_server_search(s: &mut App, failure: Option<ServerError>) {
 /// Opens the demo account's mailbox with `role`, and its message about `subject`.
 fn scene_demo_reading(s: &mut App, role: MailboxRole, subject: &str) {
     scene_demo_mailbox(s, role);
-    let titled = |id: &&MessageId| s.store.message(**id).is_some_and(|message| message.subject == subject);
-    if let Some(&message) = message_list::rows(s).iter().find(titled) {
-        s.open_message(message);
-    }
+    scene_open_titled(s, subject);
 }
 
 /// Opens the demo account's mailbox with `role`.

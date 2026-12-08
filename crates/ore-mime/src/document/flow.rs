@@ -1,7 +1,14 @@
 //! The paragraph being written: text appended a piece at a time as a page lays it out, with the
 //! style each piece is set in and the link it is part of.
 
-use ore_core::document::{Href, LinkSpan, Style, Styled, Text, web_addresses};
+use ore_core::document::{Href, LineHeight, LinkSpan, Style, Styled, Text, TextSize, web_addresses};
+
+/// What sets how tall a line of text is: its size and line height.
+type Metrics = (Option<TextSize>, Option<LineHeight>);
+
+fn metrics(style: Style) -> Metrics {
+    (style.size, style.line)
+}
 
 /// A paragraph in progress.
 #[derive(Debug, Default)]
@@ -18,6 +25,11 @@ pub(crate) struct Flow {
     space_before: bool,
     /// Whether anything written shows: see [`Flow::has_text`].
     shows: bool,
+    /// Whether anything written holds a line open, showing or not: a no-break space or padding
+    /// that takes no room does, as collapsed whitespace doesn't.
+    holds_line: bool,
+    /// The metrics of the text that starts the last line that shows anything.
+    line_metrics: Option<Metrics>,
 }
 
 impl Flow {
@@ -26,7 +38,12 @@ impl Flow {
     /// way.
     pub fn push(&mut self, text: &str, style: Style, keeps_whitespace: bool) {
         self.restyle(style);
-        self.shows |= text.chars().any(shows);
+        let visible = text.chars().any(shows);
+        if visible && (self.at_line_start() || self.line_metrics.is_none()) {
+            self.line_metrics = Some(metrics(style));
+        }
+        self.shows |= visible;
+        self.holds_line |= text.chars().any(|c| !is_collapsible(c) || keeps_whitespace && matches!(c, ' ' | '\t'));
         if keeps_whitespace {
             let mut chars = text.chars().peekable();
             while let Some(c) = chars.next() {
@@ -105,9 +122,31 @@ impl Flow {
         self.shows
     }
 
+    /// Whether `text` in `style` would start the line now in other metrics than the line before
+    /// it. Each line of a page is as tall as its own text, which the lines of one paragraph can't
+    /// be, so such a line starts a paragraph of its own: see [`Flow::take_before_line`].
+    pub fn changes_metrics(&self, text: &str, style: Style) -> bool {
+        self.shows
+            && self.at_line_start()
+            && text.chars().any(shows)
+            && self.line_metrics.is_some_and(|line| line != metrics(style))
+    }
+
+    /// The paragraph before a line in other metrics, as [`Flow::take`] gives it, but with the
+    /// blank lines that end it kept, as lines of a no-break space in the style before them.
+    pub fn take_before_line(&mut self) -> Option<Text> {
+        let breaks = self.content.len() - self.content.trim_end_matches('\n').len();
+        if breaks > 1 {
+            self.content.truncate(self.content.len() - breaks);
+            (1..breaks).for_each(|_| self.content.push_str("\n\u{a0}"));
+        }
+        self.take()
+    }
+
     /// The paragraph written so far, without blank lines at either end or whitespace after it, its
-    /// web addresses made links; `None` when nothing in it shows. A link or style open now carries
-    /// on into the next paragraph.
+    /// web addresses made links. When nothing in it shows but something holds a line open, as a
+    /// paragraph of a no-break space does, it is that blank line, as tall as its text; `None` when
+    /// it holds nothing. A link or style open now carries on into the next paragraph.
     pub fn take(&mut self) -> Option<Text> {
         let style = self.style;
         self.restyle(Style::default());
@@ -120,14 +159,17 @@ impl Flow {
         self.space_before = false;
         self.style = style;
         self.link = link.map(|href| (0, href));
+        let holds_line = std::mem::take(&mut self.holds_line);
+        self.line_metrics = None;
         if !std::mem::take(&mut self.shows) {
-            return None;
+            return holds_line.then(|| blank_line(&content, &styles));
         }
 
-        // Blank lines go from the start, the first line's indent stays; whitespace goes from the end.
+        // Blank lines go from the start, the first line's indent stays; whitespace that shows as
+        // nothing goes from the end, as a line of a no-break space stays.
         let leading = content.len() - content.trim_start().len();
         let start = content[..leading].rfind('\n').map_or(0, |line_break| line_break + 1);
-        let end = content.trim_end().len();
+        let end = content.trim_end_matches(is_collapsible).len();
         let shift =
             |range: std::ops::Range<usize>| range.start.clamp(start, end) - start..range.end.clamp(start, end) - start;
         let trimmed = content[start..end].to_owned();
@@ -156,6 +198,16 @@ impl Flow {
         self.run_start = self.content.len();
         self.style = style;
     }
+}
+
+/// A line that shows nothing, as tall as the text of `styles` that holds it open in `content`.
+fn blank_line(content: &str, styles: &[Styled]) -> Text {
+    let holder = content.find(|c| !is_collapsible(c)).unwrap_or(0);
+    let held =
+        styles.iter().find(|styled| styled.range.contains(&holder)).map_or_else(Style::default, |styled| styled.style);
+    let style = Style { size: held.size, line: held.line, ..Style::default() };
+    let line = "\u{a0}";
+    Text::new(line.to_owned(), vec![Styled { range: 0..line.len(), style }], Vec::new())
 }
 
 /// The web addresses written as text in `content`, outside its `links`, as links to themselves.

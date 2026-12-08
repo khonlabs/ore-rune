@@ -10,10 +10,21 @@ fn linked(text: &Text) -> Vec<(&str, &str)> {
     text.links().iter().map(|link| (&text.content()[link.range.clone()], link.href.as_str())).collect()
 }
 
-const BOLD: Style = Style { bold: true, italic: false, underline: false, strike: false, code: false };
-const ITALIC: Style = Style { italic: true, ..BOLD_OFF };
-const UNDERLINE: Style = Style { underline: true, ..BOLD_OFF };
-const BOLD_OFF: Style = Style { bold: false, italic: false, underline: false, strike: false, code: false };
+const PLAIN: Style = Style {
+    bold: false,
+    italic: false,
+    underline: false,
+    strike: false,
+    code: false,
+    color: None,
+    background: None,
+    size: None,
+    line: None,
+    unlined: false,
+};
+const BOLD: Style = Style { bold: true, ..PLAIN };
+const ITALIC: Style = Style { italic: true, ..PLAIN };
+const UNDERLINE: Style = Style { underline: true, ..PLAIN };
 
 #[test]
 fn plain_notes_stay_as_written_but_for_their_references() {
@@ -66,7 +77,7 @@ fn styles_are_kept_and_run_on_across_spaces() {
         styled(&text),
         [
             ("Bold ", BOLD),
-            ("both", Style { bold: true, italic: true, ..BOLD_OFF }),
+            ("both", Style { bold: true, italic: true, ..PLAIN }),
             ("under line", UNDERLINE),
             ("strong", BOLD),
         ]

@@ -6,11 +6,14 @@ fn paragraph(text: &str) -> Block {
     Block::Paragraph(Text::plain(text))
 }
 
+/// A paragraph's room between blocks.
+const APART: Block = Block::Space(Space::PARAGRAPH);
+
 #[test]
 fn blank_lines_part_paragraphs_and_lines_stay() {
     assert_eq!(
         document("Hi Ploy,\r\n\r\nLine one\r\nLine two\r\n  \r\n\r\nBye").blocks,
-        [paragraph("Hi Ploy,"), paragraph("Line one\nLine two"), paragraph("Bye")]
+        [paragraph("Hi Ploy,"), APART, paragraph("Line one\nLine two"), APART, paragraph("Bye")]
     );
     assert!(document("").is_empty());
     assert!(document("\n \n\t\n").is_empty());
@@ -23,10 +26,17 @@ fn quoted_lines_are_quotes_inside_one_another() {
         document(text).blocks,
         [
             paragraph("Sounds good."),
+            APART,
             paragraph("On Monday, Ploy wrote:"),
-            Block::Quote(
-                vec![paragraph("Lunch?"), Block::Quote(vec![paragraph("Where?\nHere.")]), paragraph("Noon."),]
-            ),
+            APART,
+            Block::Quote(vec![
+                paragraph("Lunch?"),
+                APART,
+                Block::Quote(vec![paragraph("Where?\nHere.")]),
+                APART,
+                paragraph("Noon."),
+            ]),
+            APART,
             paragraph("Thanks"),
         ]
     );
