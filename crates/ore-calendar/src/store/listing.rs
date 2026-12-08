@@ -240,7 +240,8 @@ impl CalendarStore {
         match &row.series {
             Series::Recurring(recurrence) => recurrence
                 .last_start(row.time.instance_start(), &zone)
-                .is_some_and(|last| last + window.duration() < since),
+                .and_then(|last| last.saturating_add(window.duration()).ok())
+                .is_some_and(|end| end < since),
             Series::Single | Series::Instance { .. } => window.end < since,
         }
     }
