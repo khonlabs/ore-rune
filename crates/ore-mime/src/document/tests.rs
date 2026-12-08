@@ -361,6 +361,31 @@ fn quotes_nest() {
 }
 
 #[test]
+fn the_history_a_reply_quotes_is_found_however_its_mail_program_draws_it() {
+    // Gmail draws the line beside its quote with the quote's own styles.
+    let gmail = r#"<div dir="ltr"><div>Thank you so much.</div><div><br></div><div>Best regards,</div><div>Nok</div></div><br>
+<div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">ในวันที่ อังคาร 8 ธ.ค. 2026 เวลา 17:16 น. Ploy &lt;<a href="mailto:ploy@ore.example">ploy@ore.example</a>&gt; เขียนว่า:<br></div>
+<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><div dir="ltr">Welcome aboard!</div></blockquote></div>"#;
+    // Outlook draws the line over its header with a box's top edge.
+    let outlook = r#"<div class="WordSection1"><p class="MsoNormal">Thanks, see you then.</p><p class="MsoNormal">&nbsp;</p>
+<div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in"><p class="MsoNormal"><b>From:</b> Ploy &lt;ploy@ore.example&gt;<br><b>Sent:</b> Monday, December 7, 2026 9:00 AM<br><b>To:</b> Nok<br><b>Subject:</b> Lunch</p></div>
+<p class="MsoNormal">&nbsp;</p><p class="MsoNormal">Shall we meet?</p></div>"#;
+    for (html, says) in [(gmail, "Thank you so much.⏎⏎Best regards,⏎Nok"), (outlook, "Thanks, see you then.")] {
+        let document = from_html(html);
+        let fresh = ore_core::document::fresh(&document);
+        let said: Vec<String> = fresh
+            .blocks()
+            .filter_map(|block| match block {
+                Block::Paragraph(text) => Some(inline(text)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, [says]);
+        assert!(fresh.is_trimmed());
+    }
+}
+
+#[test]
 fn hidden_text_stays_hidden() {
     let preheader = "<div style=\"display:none;max-height:0;overflow:hidden\">Preview line&zwnj;&nbsp;</div>";
     assert_eq!(outline(&format!("{preheader}<p>Body</p>")), "p: Body");

@@ -10,6 +10,10 @@
 //! sender wrote stay: they are what each answer answers. The signature is what follows its delimiter, a line
 //! of "-- ", or a last line such as "Sent from my iPhone".
 //!
+//! A box the page draws around them doesn't hide them: a box of nothing but quotes is a quote, as
+//! Gmail draws the line beside its quote, and a box that opens with a header starts the history,
+//! as Outlook draws the line over its header.
+//!
 //! Nothing is ever all left out: a message that is nothing but history (a forward with no word of
 //! its own) shows whole.
 //!
@@ -177,8 +181,7 @@ impl Cut {
 /// that end the document with the line before them.
 fn history(blocks: &[Block]) -> Option<(Cut, Option<usize>)> {
     let header = blocks.iter().enumerate().find_map(|(n, block)| {
-        let Block::Paragraph(text) = block else { return None };
-        let at = header_start(text.content())?;
+        let at = header_in(block)?;
         // A line drawn over the header goes with it.
         let block = if at == 0 { before_rules(blocks, n) } else { n };
         Some(Cut { block, at: if block == n { at } else { 0 } })
@@ -198,6 +201,18 @@ fn before_rules(blocks: &[Block], n: usize) -> usize {
         start -= 1;
     }
     start
+}
+
+/// Where a header over another message starts in `block`: in a paragraph's text, or before a box
+/// that opens with one.
+fn header_in(block: &Block) -> Option<usize> {
+    match block {
+        Block::Paragraph(text) => header_start(text.content()),
+        Block::Frame(frame) => {
+            frame.blocks.iter().find(|block| !is_blank(block)).and_then(header_in).filter(|&at| at == 0)
+        }
+        _ => None,
+    }
 }
 
 /// Where a header over another message starts in `content`, at a line's start: a marker line
@@ -234,10 +249,10 @@ fn quotes_at_end(blocks: &[Block]) -> Option<(Cut, Option<usize>)> {
         }
     }
     let last = start;
-    while start > 0 && (matches!(blocks[start - 1], Block::Quote(_)) || is_blank(&blocks[start - 1])) {
+    while start > 0 && (is_quote(&blocks[start - 1]) || is_blank(&blocks[start - 1])) {
         start -= 1;
     }
-    if !blocks[start..last].iter().any(|block| matches!(block, Block::Quote(_))) {
+    if !blocks[start..last].iter().any(is_quote) {
         return None;
     }
     let Some(Block::Paragraph(text)) = start.checked_sub(1).map(|n| &blocks[n]) else {
@@ -252,9 +267,20 @@ fn quotes_at_end(blocks: &[Block]) -> Option<(Cut, Option<usize>)> {
 
 /// Whether `blocks` end in quotes, and quote nothing before them.
 fn only_quotes_end(blocks: &[Block]) -> bool {
-    let is_quote = |block: &Block| matches!(block, Block::Quote(_));
     let run = blocks.iter().rposition(|block| !is_quote(block) && !is_blank(block)).map_or(0, |n| n + 1);
     blocks[run..].iter().any(is_quote) && !blocks[..run].iter().any(is_quote)
+}
+
+/// Whether `block` quotes: a quote, or a box the page drew around nothing but quotes.
+fn is_quote(block: &Block) -> bool {
+    match block {
+        Block::Quote(_) => true,
+        Block::Frame(frame) => {
+            let mut says = frame.blocks.iter().filter(|block| !is_blank(block)).peekable();
+            says.peek().is_some() && says.all(is_quote)
+        }
+        _ => false,
+    }
 }
 
 /// Whether `block` reads as a sign-off: a paragraph of a line or two of a few words, the last
