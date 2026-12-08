@@ -2,9 +2,11 @@
 //!
 //! Selectors of type, class, id and `*`, compounded and joined by descendant and child
 //! combinators, are read; a selector using anything else (sibling combinators, attribute tests,
-//! pseudo-classes but `:link`) matches nothing, as it targets a particular mail program or a state
-//! a message never has. At-rules are skipped whole: their media queries are a phone's layout or a
-//! dark theme the page drew for itself, and their fonts and animations are not shown.
+//! pseudo-classes but `:link` and `:root`) matches nothing, as it targets a particular mail program
+//! or a state a message never has. The rules of an `@media` apply in the colour schemes its queries
+//! hold in ([`Media`]): a dark theme the page gives itself applies to its dark reading, and a
+//! phone's layout to none. Other at-rules are skipped whole: their fonts and animations are not
+//! shown.
 //!
 //! Reading is linear in the sheet's length. Rules are filed by what the element itself must be
 //! (its id, a class, its name), so an element is tried only against rules that can match it; a
@@ -14,7 +16,10 @@
 
 use std::collections::HashMap;
 
+use ore_core::document::ColorScheme;
+
 use super::Declaration;
+use super::media::Media;
 
 /// The most ancestors a selector looks among: deeper than any page's own nesting of boxes.
 pub(crate) const MAX_ANCESTORS: usize = 128;
@@ -30,6 +35,9 @@ const MAX_RULES: usize = 4096;
 /// The most compounds in a selector kept: `.a .b > td.c` is three.
 const MAX_COMPOUNDS: usize = 8;
 
+/// The deepest `@media` rules nest whose rules are read: more than any page needs.
+const MAX_MEDIA_NESTING: usize = 4;
+
 /// An element as selectors see it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Element {
@@ -39,6 +47,8 @@ pub(crate) struct Element {
     pub classes: Vec<String>,
     /// A link: an `a` with an `href`.
     pub link: bool,
+    /// The page's root element, `<html>`.
+    pub root: bool,
 }
 
 /// The rules of a page's style sheets, in order, filed by what the element they style must be.
@@ -76,6 +86,8 @@ struct Rule {
     selector: Selector,
     /// Where it comes in the sheets: a later rule of the same specificity wins.
     order: usize,
+    /// The colour schemes it applies in: where the `@media` rules it is in hold.
+    media: Media,
     declarations: std::rc::Rc<[Declaration]>,
 }
 
@@ -105,6 +117,7 @@ struct Compound {
     id: Option<String>,
     classes: Vec<String>,
     link: bool,
+    root: bool,
 }
 
 impl Compound {
@@ -113,21 +126,26 @@ impl Compound {
             && self.id.as_ref().is_none_or(|id| element.id.as_ref() == Some(id))
             && self.classes.iter().all(|class| element.classes.contains(class))
             && (!self.link || element.link)
+            && (!self.root || element.root)
     }
 }
 
 impl Sheet {
     /// Adds the rules of one `<style>` element's text.
     pub fn add(&mut self, text: &str) {
-        let text = without_comments(text);
-        let mut rest = text.as_str();
+        self.add_rules(&without_comments(text), Media::ALL, 0);
+    }
+
+    /// Adds the rules of `text`, which apply where `media` holds, inside `nesting` `@media` rules.
+    fn add_rules(&mut self, text: &str, media: Media, nesting: usize) {
+        let mut rest = text;
         while self.rules.len() < MAX_RULES {
             rest = rest.trim_start();
             if rest.is_empty() {
                 break;
             }
             if rest.starts_with('@') {
-                rest = skip_at_rule(rest);
+                rest = self.at_rule(rest, media, nesting);
                 continue;
             }
             let Some(open) = rest.find('{') else { break };
@@ -143,9 +161,28 @@ impl Sheet {
                 if self.rules.len() >= MAX_RULES {
                     break;
                 }
-                self.file(Rule { selector, order: self.rules.len(), declarations: declarations.clone() });
+                self.file(Rule { selector, order: self.rules.len(), media, declarations: declarations.clone() });
             }
         }
+    }
+
+    /// Reads the at-rule `text` starts with, among rules that apply where `media` holds: an
+    /// `@media`'s rules apply where its queries hold as well; any other is skipped. What follows it.
+    fn at_rule<'t>(&mut self, text: &'t str, media: Media, nesting: usize) -> &'t str {
+        let name_end = text[1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).map_or(text.len(), |n| n + 1);
+        if !text[1..name_end].eq_ignore_ascii_case("media") {
+            return skip_at_rule(text);
+        }
+        let after = &text[name_end..];
+        let Some(open) = after.find(['{', ';']).filter(|&open| after[open..].starts_with('{')) else {
+            return skip_at_rule(text);
+        };
+        let Some(close) = block_end(&after[open..]) else { return "" };
+        let inner = Media::of(&after[..open]).within(media);
+        if nesting < MAX_MEDIA_NESTING && !inner.never() {
+            self.add_rules(&after[open + 1..open + close], inner, nesting + 1);
+        }
+        &after[open + close + 1..]
     }
 
     /// Adds `rule`, filed by what its last compound asks the element to be.
@@ -166,13 +203,14 @@ impl Sheet {
         self.rules.is_empty()
     }
 
-    /// The declarations of every rule `element` matches, `ancestors` holding it nearest last (the
-    /// nearest [`MAX_ANCESTORS`] are looked among), in the order they apply: by specificity, then
-    /// by where they come in the sheets. `None` once `budget` runs out.
+    /// The declarations of every rule that applies in `scheme` and `element` matches, `ancestors`
+    /// holding it nearest last (the nearest [`MAX_ANCESTORS`] are looked among), in the order they
+    /// apply: by specificity, then by where they come in the sheets. `None` once `budget` runs out.
     pub fn matching(
         &self,
         element: &Element,
         ancestors: &[&Element],
+        scheme: ColorScheme,
         budget: &mut Budget,
     ) -> Option<Vec<&[Declaration]>> {
         let ancestors = &ancestors[ancestors.len().saturating_sub(MAX_ANCESTORS)..];
@@ -185,7 +223,8 @@ impl Sheet {
         candidates.sort_unstable();
         candidates.dedup();
         let mut matched: Vec<&Rule> = Vec::new();
-        for rule in candidates.into_iter().map(|place| &self.rules[place]) {
+        let applying = candidates.into_iter().map(|place| &self.rules[place]).filter(|rule| rule.media.holds(scheme));
+        for rule in applying {
             if rule.selector.matches(element, ancestors, budget)? {
                 matched.push(rule);
             }
@@ -222,7 +261,7 @@ impl Selector {
         let specificity = compounds.iter().fold((0, 0, 0), |(ids, classes, types), (compound, _)| {
             (
                 ids + u16::from(compound.id.is_some()),
-                classes + compound.classes.len() as u16 + u16::from(compound.link),
+                classes + compound.classes.len() as u16 + u16::from(compound.link) + u16::from(compound.root),
                 types + u16::from(compound.name.is_some()),
             )
         });
@@ -313,6 +352,7 @@ impl Compound {
                 ':' if word.eq_ignore_ascii_case("link") || word.eq_ignore_ascii_case("any-link") => {
                     compound.link = true;
                 }
+                ':' if word.eq_ignore_ascii_case("root") => compound.root = true,
                 _ => return None,
             }
             rest = &body[end..];

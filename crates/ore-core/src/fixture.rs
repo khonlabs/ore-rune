@@ -557,17 +557,30 @@ const PRIZE_HTML: &str = r#"<h2>Congratulations!</h2>
 
 /// The newsletter's HTML, designed as newsletters are: a sheet of classes, tables laying out a
 /// centred card, figures side by side, circles drawn by their corners, a row set out by flex, a
-/// table of data and a button that is a link.
+/// table of data and a button that is a link. It reads in light and dark, as it says, with a dark
+/// theme of its own whose classes outweigh the colours set inline.
 const RUST_WEEKLY_HTML: &str = r##"<!DOCTYPE html>
-<html><head><style>
+<html><head>
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<style>
 .card { background: #ffffff; border: 1px solid #dadce0; border-radius: 8px; }
 .label { color: #5f6368; font-size: 13px; line-height: 20px; }
 .figure { color: #202124; font-size: 28px; line-height: 36px; font-weight: bold; }
 .up { color: #188038; font-size: 13px; line-height: 20px; }
 h1 { margin: 0; color: #202124; font-size: 22px; line-height: 28px; }
+@media (prefers-color-scheme: dark) {
+  .canvas { background: #202124; }
+  .card { background: #292a2d; border-color: #3c4043; }
+  .label, .quiet { color: #9aa0a6 !important; }
+  .figure, .ink, h1 { color: #e8eaed !important; }
+  .up { color: #81c995; }
+  .badge { background: #3d3424 !important; color: #fdd663 !important; }
+  .rule { border-top-color: #3c4043 !important; }
+}
 </style></head>
 <body style="margin:0">
-<table width="100%" cellpadding="0" cellspacing="0" bgcolor="#f1f3f4"><tr><td align="center" style="padding:24px 12px">
+<table class="canvas" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f1f3f4"><tr><td align="center" style="padding:24px 12px">
 <table width="560" cellpadding="0" cellspacing="0" style="max-width:560px">
 <tr><td align="center" style="padding-bottom:16px">
 <div style="width:40px; height:40px; border-radius:50%; background:#b7410e; color:#ffffff; font-size:18px; line-height:40px; font-weight:bold; text-align:center">R</div>
@@ -585,10 +598,10 @@ h1 { margin: 0; color: #202124; font-size: 22px; line-height: 28px; }
 <tr><td style="height:16px"></td></tr>
 <tr><td class="card" style="padding:24px">
 <div style="display:flex; align-items:center; gap:16px">
-<div style="width:48px; height:48px; border-radius:50%; background:#fef7e0; color:#b06000; font-size:22px; line-height:48px; font-weight:bold; text-align:center">1</div>
-<div style="flex:1"><div class="label">Most downloaded this month</div><div style="color:#202124; font-size:18px; line-height:24px; font-weight:bold">mail-parser 0.11</div></div>
+<div class="badge" style="width:48px; height:48px; border-radius:50%; background:#fef7e0; color:#b06000; font-size:22px; line-height:48px; font-weight:bold; text-align:center">1</div>
+<div style="flex:1"><div class="label">Most downloaded this month</div><div class="ink" style="color:#202124; font-size:18px; line-height:24px; font-weight:bold">mail-parser 0.11</div></div>
 </div>
-<table width="100%" cellpadding="8" cellspacing="0" style="margin-top:20px; border-top:1px solid #dadce0">
+<table class="rule" width="100%" cellpadding="8" cellspacing="0" style="margin-top:20px; border-top:1px solid #dadce0">
 <tr><th align="left" class="label">Crate</th><th align="right" class="label">Downloads</th><th align="right" class="label">Change</th></tr>
 <tr><td>mail-parser</td><td align="right">912K</td><td align="right" class="up">+18%</td></tr>
 <tr><td>lettre</td><td align="right">640K</td><td align="right" class="up">+6%</td></tr>
@@ -597,7 +610,7 @@ h1 { margin: 0; color: #202124; font-size: 22px; line-height: 28px; }
 </td></tr>
 <tr><td align="center" style="padding:24px 0">
 <a href="https://rust-weekly.example/49" style="display:inline-block; padding:10px 24px; border-radius:20px; background:#b7410e; color:#ffffff; font-weight:bold; text-decoration:none">Read issue 49</a>
-<p class="label" style="margin:16px 0 0">You get this because you follow crates on Rust Weekly. <a href="https://rust-weekly.example/settings" style="color:#5f6368">Settings</a></p>
+<p class="label" style="margin:16px 0 0">You get this because you follow crates on Rust Weekly. <a class="quiet" href="https://rust-weekly.example/settings" style="color:#5f6368">Settings</a></p>
 </td></tr>
 </table>
 </td></tr></table>

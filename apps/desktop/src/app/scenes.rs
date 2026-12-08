@@ -56,7 +56,8 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     // All Inboxes as Ore opens on it: nothing chosen, the list across the whole width.
     ("browsing", |_: &mut App| {}),
-    // A newsletter designed as a page: cards, figures side by side, a table, a button.
+    // A newsletter designed as a page: cards, figures side by side, a table, a button; in its own
+    // dark theme when Ore is dark.
     ("reading-designed", |s: &mut App| {
         s.open_scope(Scope::Mailbox(fixture::PERSONAL_INBOX));
         scene_open_titled(s, "This week in Rust: faster incremental builds");

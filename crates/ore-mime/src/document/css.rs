@@ -1,13 +1,17 @@
 //! What an element's styles declare: from its `style` attribute and the page's style sheets, in
 //! the order CSS applies them. What is kept is what lays a message's page out and shows it: what
-//! hides, how boxes take room, frame and fill, and how text is set. What would run, load fonts,
-//! animate or reach outside the message's own area (scripts, positions, transforms) is not read.
+//! hides, how boxes take room, frame and fill, how text is set, and the colour schemes the page
+//! reads in. What would run, load fonts, animate or reach outside the message's own area (scripts,
+//! positions, transforms) is not read.
 
+mod media;
+mod schemes;
 mod sheet;
 mod values;
 
 use ore_core::document::{BackdropFit, Color, Cross, Justify, Side, VerticalAlign};
 
+pub(crate) use schemes::ColorSchemes;
 pub(crate) use sheet::{Budget, Element, MAX_ANCESTORS, Sheet};
 pub(crate) use values::{Dimension, color, dimension, legacy_color, length};
 
@@ -127,7 +131,8 @@ pub(crate) struct Declared {
     visibility_hidden: bool,
     transparent: bool,
     mso_hidden: bool,
-    zero_height: bool,
+    /// Its `max-height` is zero.
+    zero_max_height: bool,
     overflow_hidden: bool,
     pub color: Option<Color>,
     pub background: Option<Color>,
@@ -171,6 +176,9 @@ pub(crate) struct Declared {
     pub grow: Option<f32>,
     pub spacing: Option<Dimension>,
     pub collapse: Option<bool>,
+    /// The colour schemes it reads in (`color-scheme`, or WebKit's first name for it,
+    /// `supported-color-schemes`): the page's, on its root element.
+    pub color_scheme: Option<ColorSchemes>,
 }
 
 impl Declared {
@@ -198,7 +206,7 @@ impl Declared {
             || self.visibility_hidden
             || self.transparent
             || self.mso_hidden
-            || (self.zero_height && self.overflow_hidden)
+            || ((self.zero_max_height || self.height.is_some_and(is_zero_length)) && self.overflow_hidden)
     }
 
     /// Applies one declaration.
@@ -210,11 +218,8 @@ impl Declared {
             "visibility" => self.visibility_hidden = matches!(keyword, "hidden" | "collapse"),
             "opacity" => self.transparent = values::number(keyword) == Some(0.0),
             "mso-hide" => self.mso_hidden = keyword == "all",
-            "max-height" => self.zero_height |= is_zero(keyword),
-            "height" => {
-                self.height = dimension(keyword);
-                self.zero_height |= is_zero(keyword);
-            }
+            "max-height" => self.zero_max_height = dimension(keyword).is_some_and(is_zero_length),
+            "height" => self.height = dimension(keyword),
             "overflow" | "overflow-y" => self.overflow_hidden = matches!(keyword, "hidden" | "clip"),
             "color" => self.color = color(keyword).or(self.color),
             "background-color" => self.background = color(keyword).or(self.background),
@@ -281,6 +286,9 @@ impl Declared {
             "gap" | "column-gap" | "grid-gap" => self.gap = words(keyword).last().and_then(|word| dimension(word)),
             "flex-grow" => self.grow = values::number(keyword),
             "flex" => self.grow = flex_grow(keyword).or(self.grow),
+            "color-scheme" | "supported-color-schemes" => {
+                self.color_scheme = ColorSchemes::parse(keyword).or(self.color_scheme);
+            }
             property => self.apply_side(property, keyword),
         }
     }
@@ -379,8 +387,8 @@ fn display(keyword: &str) -> Option<Display> {
     })
 }
 
-fn is_zero(keyword: &str) -> bool {
-    dimension(keyword).and_then(|d| d.px(16.0)) == Some(0.0)
+fn is_zero_length(length: Dimension) -> bool {
+    length.px(16.0) == Some(0.0)
 }
 
 /// The address in `url(…)`, its quotes taken off.

@@ -5,7 +5,8 @@
 //! message, ⇧⌘N gets new mail, / or ⌘F searches the half that shows, ⌘Z takes back the last change,
 //! ⌘, opens Settings, ⌃⌘1 and ⌃⌘2 (Alt+1 and Alt+2 off a Mac) show the mail and the calendar, ⌘+
 //! (or ⌘=) and ⌘- set what messages say larger and smaller and ⌘0 back as written, j and k (or ↓
-//! and ↑) move through the list, ⇧↓ and ⇧↑ choose the rows they pass over and ⌘A every row. Then,
+//! and ↑) move through the list, ⇧↓ and ⇧↑ choose the rows they pass over, ⌘A every row, and
+//! Escape closes the open message, or lets go of the chosen ones, for the list alone. Then,
 //! while the mail shows, the reader's, on the chosen messages: e archives, ⌫ moves to Trash, r or
 //! ⌘R replies, ; opens up the whole conversation (see [`reader::on_key`]). ⇧⌘B shows and hides the
 //! sidebar whatever else is going on.
@@ -48,6 +49,7 @@ pub(crate) enum Action {
     ChooseNext,
     ChoosePrevious,
     ChooseAll,
+    CloseMessage,
 }
 
 /// c or ⌘N: a new message. The chord works from wherever the keyboard is, a composer included.
@@ -81,12 +83,13 @@ const VIEW: [(Action, Keys); 6] = [
 ];
 
 /// The window's keys for the list, in the order Settings lists them.
-const LIST: [(Action, Keys); 5] = [
+const LIST: [(Action, Keys); 6] = [
     (Action::Next, Keys::single('j').or(&[Chord::new(ChordKey::Down)])),
     (Action::Previous, Keys::single('k').or(&[Chord::new(ChordKey::Up)])),
     (Action::ChooseNext, Keys::chords(&[Chord::new(ChordKey::Down).with(ChordMod::Shift)])),
     (Action::ChoosePrevious, Keys::chords(&[Chord::new(ChordKey::Up).with(ChordMod::Shift)])),
     (Action::ChooseAll, Keys::chords(&[command(ChordKey::Char('a'))])),
+    (Action::CloseMessage, Keys::chords(&[Chord::new(ChordKey::Escape)])),
 ];
 
 impl Action {
@@ -109,6 +112,7 @@ impl Action {
             Self::ChooseNext => "Choose Next Too",
             Self::ChoosePrevious => "Choose Previous Too",
             Self::ChooseAll => "Choose All",
+            Self::CloseMessage => "Close Message",
         }
     }
 
@@ -144,7 +148,8 @@ impl Action {
             | Self::Previous
             | Self::ChooseNext
             | Self::ChoosePrevious
-            | Self::ChooseAll => half == Half::Mail,
+            | Self::ChooseAll
+            | Self::CloseMessage => half == Half::Mail,
             Self::NewMessage
             | Self::Search
             | Self::Undo
@@ -215,6 +220,7 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
         Action::ShowCalendar => (action.title(), s.half != Half::Calendar),
         Action::Search if s.half == Half::Calendar => (action.title(), true),
         Action::Search | Action::ChooseAll => (action.title(), s.mail == Mail::Open),
+        Action::CloseMessage => (action.title(), !s.selection.is_empty()),
         Action::BiggerText => (action.title(), s.text_scale.bigger().is_some()),
         Action::SmallerText => (action.title(), s.text_scale.smaller().is_some()),
         Action::ActualSize => (action.title(), !s.text_scale.is_actual()),
@@ -279,6 +285,7 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
             message_list::choose_all(s);
             true
         }
+        Action::CloseMessage => message_list::close(s),
         Action::Search | Action::ChooseAll => false,
     }
 }

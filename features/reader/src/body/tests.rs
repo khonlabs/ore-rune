@@ -1,5 +1,6 @@
 use ore_core::document::{
-    Block, Cell, Color, Frame, Length, LineHeight, Look, Margin, Px, Row, Style, Styled, Table, Text, TextSize,
+    Block, Cell, Color, ColorScheme, Frame, Length, LineHeight, Look, Margin, Px, Row, Style, Styled, Table, Text,
+    TextSize,
 };
 use ore_core::{Document, MessageId};
 use ore_ui::Contrast;
@@ -37,15 +38,15 @@ fn near(a: f32, b: f32) -> bool {
 }
 
 #[test]
-fn a_page_that_sets_colours_is_drawn_on_paper_in_either_appearance() {
+fn a_page_that_sets_colours_is_drawn_on_the_light_page_in_either_appearance() {
     let card = frame(Look { fill: Some(Color::rgb(232, 240, 254)), ..Look::default() }, vec![paragraph("Clicks")]);
     let designed = Document::new(vec![Block::Frame(card), paragraph("Thanks")], Vec::new());
     let (mut rt, open) = runtime(designed);
     rt.update(|host, _| host.dark = true);
     settle(&mut rt);
-    let paper = rt.state.theme.scheme(true, Contrast::Standard).paper.clone();
-    assert_eq!(body(&rt, open).fill, paper.c.page, "a white page, even in the dark");
-    assert_eq!(words(&rt, "Thanks").text_color, Some(paper.c.text_base), "in the paper's ink");
+    let light = rt.state.theme.scheme(true, Contrast::Standard).pages.light.clone();
+    assert_eq!(body(&rt, open).fill, light.c.page, "a white page, even in the dark");
+    assert_eq!(words(&rt, "Thanks").text_color, Some(light.c.text_base), "in the light page's ink");
 
     let (mut rt, open) = runtime(Document::new(vec![paragraph("Thanks")], Vec::new()));
     rt.update(|host, _| host.dark = true);
@@ -53,6 +54,28 @@ fn a_page_that_sets_colours_is_drawn_on_paper_in_either_appearance() {
     let dark = rt.state.theme.scheme(true, Contrast::Standard).kit.c.text_base;
     assert_eq!(body(&rt, open).fill.a, 0.0, "Ore's own page shows through words alone");
     assert_eq!(words(&rt, "Thanks").text_color, Some(dark));
+}
+
+#[test]
+fn a_page_that_reads_in_both_schemes_is_read_the_windows_way_on_its_page() {
+    let reading = |fill: Color, words: &str| {
+        let card = frame(Look { fill: Some(fill), ..Look::default() }, vec![paragraph(words)]);
+        Document::new(vec![Block::Frame(card)], Vec::new())
+    };
+    let both = reading(Color::rgb(255, 255, 255), "By day")
+        .drawn_in(ColorScheme::Light)
+        .with_dark(reading(Color::rgb(32, 33, 36), "By night").drawn_in(ColorScheme::Dark));
+    let (mut rt, open) = runtime(both);
+    settle(&mut rt);
+    let pages = rt.state.theme.scheme(false, Contrast::Standard).pages.clone();
+    assert_eq!(body(&rt, open).fill, pages.light.c.page, "the light reading on the light page");
+    assert_eq!(words(&rt, "By day").text_color, Some(pages.light.c.text_base));
+
+    rt.update(|host, _| host.dark = true);
+    settle(&mut rt);
+    assert_eq!(body(&rt, open).fill, pages.dark.c.page, "its own dark reading on the dark page");
+    assert_eq!(words(&rt, "By night").text_color, Some(pages.dark.c.text_base), "in the dark page's ink");
+    assert!(rt.elements().iter().all(|element| element.text.as_deref() != Some("By day") || element.exiting));
 }
 
 #[test]

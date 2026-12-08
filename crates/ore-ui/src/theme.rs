@@ -60,10 +60,8 @@ impl Contrast {
 #[derive(Clone)]
 pub struct Scheme {
     pub kit: Kit,
-    /// What a message with a design of its own is drawn with: the light appearance's tokens at
-    /// the same contrast, in either appearance. Its sender made it for a white page, and its
-    /// colours read only on one.
-    pub paper: Arc<Kit>,
+    /// What a message with a colour scheme of its own is drawn on, in either appearance.
+    pub pages: Pages,
     /// Unread dots and flags, nothing else.
     pub signal: Color,
     /// What a logo stands on: white in either appearance, as logos are made for. Many are dark on
@@ -79,28 +77,48 @@ pub struct Scheme {
 }
 
 impl Scheme {
-    /// The scheme of a `page` with `ink` on it, its designed messages on `paper`'s page, or on its
-    /// own without one.
-    fn new(page: u32, ink: u32, signal: Color, wash: [Color; 2], paper: Option<&Scheme>) -> Self {
-        let mut kit = Kit::from_palette(PaletteSeed { bg: srgb(page), fg: srgb(ink), accent: signal });
-        // A popover closes on Escape wherever focus is, as a Mac's does.
-        kit.popover_escape = true;
-        // A segmented control with room for all its labels shows them whole, giving a long one
-        // more of the width than its neighbours, rather than cutting it to an equal share.
-        kit.segments_fit_labels = true;
-        let paper = paper.map_or_else(|| Arc::new(kit.clone()), |paper| Arc::clone(&paper.paper));
-        Self { kit, paper, signal, logo_ground: srgb(0xFFFFFF), wash, contrast: Contrast::Standard }
+    /// The scheme drawn with `kit`, its signal in `signal`, its messages on `pages`.
+    fn new(kit: Kit, signal: Color, wash: [Color; 2], pages: Pages) -> Self {
+        Self { kit, pages, signal, logo_ground: srgb(0xFFFFFF), wash, contrast: Contrast::Standard }
     }
 
     /// The scheme with more contrast, for a system that asks for it.
     fn increased(&self) -> Self {
         Self {
             kit: self.kit.increased_contrast(),
-            paper: Arc::new(self.paper.increased_contrast()),
+            pages: self.pages.increased(),
             contrast: Contrast::Increased,
             ..self.clone()
         }
     }
+}
+
+/// The pages a message is drawn on, whichever the window's appearance: the light appearance's
+/// tokens for one whose colours were chosen for a light page, as most mail's are, and the dark
+/// appearance's for one whose colours were chosen for a dark page. A message's colours read as its
+/// sender meant only on the page they were chosen for.
+#[derive(Clone)]
+pub struct Pages {
+    pub light: Arc<Kit>,
+    pub dark: Arc<Kit>,
+}
+
+impl Pages {
+    /// The pages with more contrast, at the contrast of the scheme they belong to.
+    fn increased(&self) -> Self {
+        Self { light: Arc::new(self.light.increased_contrast()), dark: Arc::new(self.dark.increased_contrast()) }
+    }
+}
+
+/// The tokens of a `page` with `ink` on it, and rune-kit's accent in `signal`.
+fn kit(page: u32, ink: u32, signal: Color) -> Kit {
+    let mut kit = Kit::from_palette(PaletteSeed { bg: srgb(page), fg: srgb(ink), accent: signal });
+    // A popover closes on Escape wherever focus is, as a Mac's does.
+    kit.popover_escape = true;
+    // A segmented control with room for all its labels shows them whole, giving a long one
+    // more of the width than its neighbours, rather than cutting it to an equal share.
+    kit.segments_fit_labels = true;
+    kit
 }
 
 /// One appearance's scheme at each contrast.
@@ -125,8 +143,10 @@ impl Theme {
     /// Ore's look with its signal in `accent`.
     pub fn new(accent: Accent) -> Self {
         let [light, dark] = accent.colors();
-        let light = Scheme::new(0xFFFFFF, 0x161616, light, [tint(0xFFB38A, 0.55), tint(0xCDBBFF, 0.55)], None);
-        let dark = Scheme::new(0x161616, 0xF2F2F2, dark, [tint(0x6B3420, 0.45), tint(0x3E3466, 0.45)], Some(&light));
+        let (light_kit, dark_kit) = (kit(0xFFFFFF, 0x161616, light), kit(0x161616, 0xF2F2F2, dark));
+        let pages = Pages { light: Arc::new(light_kit.clone()), dark: Arc::new(dark_kit.clone()) };
+        let light = Scheme::new(light_kit, light, [tint(0xFFB38A, 0.55), tint(0xCDBBFF, 0.55)], pages.clone());
+        let dark = Scheme::new(dark_kit, dark, [tint(0x6B3420, 0.45), tint(0x3E3466, 0.45)], pages);
         Self { accent, light: Contrasts::new(light), dark: Contrasts::new(dark) }
     }
 

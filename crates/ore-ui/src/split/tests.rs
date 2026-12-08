@@ -146,16 +146,21 @@ fn the_detail_comes_in_whole_on_the_edge_as_the_pane_narrows() {
 }
 
 #[test]
-fn the_detail_goes_at_once_as_the_pane_widens_over_it() {
+fn the_detail_rides_the_edge_out_whole_as_the_pane_widens() {
     let mut rt = window(true);
 
     click_row(&mut rt);
-    assert!(rt.presented("detail").is_none(), "gone, never fading out over the list");
     let edge = rect(&rt, "split-line")[0];
     assert!(edge > ROOM * 0.4 + 1.0 && edge < WIDTH - 1.0, "on its way: {edge}");
     moves_as_one(&rt);
+    let slot = rect(&rt, "split-detail");
+    let (detail, opacity) = rt.presented("detail").expect("still drawn, on its way out");
+    assert!(near(detail[0], slot[0]), "carried out on the edge: {detail:?} {slot:?}");
+    assert!(near(detail[2], ROOM * 0.6), "as wide as it was: {detail:?}");
+    assert_eq!(opacity, 1.0, "whole, never fading over the list");
 
     rest(&mut rt);
+    assert!(rt.presented("detail").is_none(), "gone once the edge has carried it out");
     assert_eq!(rect(&rt, "list")[2], WIDTH);
     assert_eq!(rect(&rt, "split-detail")[2], 0.0);
 }

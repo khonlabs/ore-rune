@@ -5,8 +5,8 @@
 
 use ore_core::Document;
 use ore_core::document::{
-    Atom, Block, Color, Cross, Frame, Href, Image, ImageSource, Justify, Length, LineHeight, ListKind, Look, Margin,
-    Px, Side, SourceId, Space, Style, Text, TextSize,
+    Atom, Block, Color, ColorScheme, Cross, Frame, Href, Image, ImageSource, Justify, Length, LineHeight, ListKind,
+    Look, Margin, Px, Side, SourceId, Space, Style, Text, TextSize,
 };
 use ore_core::{Body, InlineImage};
 
@@ -642,7 +642,7 @@ fn the_pages_sheets_style_it_as_its_attributes_do() {
     assert_eq!(style.size, Some(TextSize::Px(Px::new(32.0))));
     assert_eq!(style.line, Some(LineHeight::Px(Px::new(40.0))));
     assert_eq!((style.color, style.bold), (Some(Color::rgb(26, 115, 232)), true));
-    assert!(document.is_coloured(), "a page that sets its colours is drawn as it set them");
+    assert_eq!(document.color_scheme(), Some(ColorScheme::Light), "drawn on the light page it set its colours for");
     // Relative sizes stay relative to the size the person reads at.
     let Some(Block::Paragraph(small)) = from_html("<small>fine print</small>").blocks.first().cloned() else {
         panic!("a paragraph")

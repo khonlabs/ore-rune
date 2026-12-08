@@ -240,6 +240,73 @@ fn shift_arrows_choose_several_and_single_keys_act_on_them_all() {
 }
 
 #[test]
+fn escape_closes_the_open_message_and_the_arrows_go_on_from_where_it_was() {
+    let (mut rt, _woken, open) = reading_inbox();
+    let ids = rows(&rt.state);
+    assert!(ids.len() > 2 && ids[0] == open);
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.selection.is_empty(), "nothing open");
+    assert_eq!(rt.state.selection.closed(), Some(open), "its place kept");
+    assert!(rt.find("reader-trash").is_none(), "the reader went with it");
+    type_key(&mut rt, 'e');
+    assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX), "nothing chosen for the reader's keys to file");
+
+    press(&mut rt, Key::Down, Mods::default());
+    assert_eq!(rt.state.selection.open(), Some(ids[1]), "the row below it opens");
+
+    // Several chosen: Escape lets go of them all, keeping the end ⇧ drew to.
+    press(&mut rt, Key::Down, Mods { shift: true, ..Mods::default() });
+    assert_eq!(rt.state.selection.len(), 2);
+    press(&mut rt, Key::Escape, Mods::default());
+    assert_eq!(rt.state.selection.closed(), Some(ids[2]));
+    press(&mut rt, Key::Up, Mods::default());
+    assert_eq!(rt.state.selection.open(), Some(ids[1]), "the row above the end of the run");
+}
+
+#[test]
+fn escape_is_the_search_fields_until_it_has_left_it() {
+    let (mut rt, woken, open) = reading_inbox();
+    type_key(&mut rt, '/');
+    press(&mut rt, Key::Text("lunch".to_owned()), Mods::default());
+    settle(&mut rt, &woken);
+    press(&mut rt, Key::Escape, Mods::default());
+    settle(&mut rt, &woken);
+    assert!(typing(&mut rt), "emptied, the field keeps the keyboard");
+    assert!(!texts(&rt).iter().any(|text| text == "lunch"));
+    assert_eq!(rt.state.selection.open(), Some(open), "the list as it was before the search");
+
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(!typing(&mut rt), "empty, the field lets go of the keyboard");
+    assert_eq!(rt.state.selection.open(), Some(open), "and the message stays open");
+    press(&mut rt, Key::Escape, Mods::default());
+    assert_eq!(rt.state.selection.closed(), Some(open), "then the window's: it closes");
+}
+
+#[test]
+fn escape_during_a_drag_of_the_divider_puts_it_back_and_the_message_stays_open() {
+    let (mut rt, _woken, open) = reading_inbox();
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    let ratio = rt.state.list_ratio;
+    let [x, y, w, h] = rt.presented("list-reader-divider").expect("the divider beside the open message").0;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    for step in 1..=4 {
+        rt.pointer_move(x + 30.0 * step as f32, y);
+        rt.frame(1.0 / 60.0);
+    }
+    assert_ne!(rt.state.list_ratio, ratio, "it follows the pointer");
+
+    press(&mut rt, Key::Escape, Mods::default());
+    rt.pointer_up(x + 120.0, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.list_ratio, ratio, "put back");
+    assert_eq!(rt.state.selection.open(), Some(open), "the drag took the Escape");
+}
+
+#[test]
 fn command_a_chooses_every_row_unless_typing_takes_it() {
     let (mut rt, woken, _) = reading_inbox();
     press(&mut rt, Key::Command('a'), command());
