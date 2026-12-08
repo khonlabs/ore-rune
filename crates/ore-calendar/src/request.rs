@@ -92,6 +92,16 @@ impl Work {
         }
     }
 
+    /// Every calendar it reaches: the one whose service is asked and, for a move, the one the
+    /// event goes to.
+    pub fn calendars(&self) -> impl Iterator<Item = CalendarId> {
+        let to = match self {
+            Self::Move { to, .. } => Some(*to),
+            _ => None,
+        };
+        std::iter::once(self.calendar()).chain(to)
+    }
+
     /// What it waits on, and what waits on it.
     pub fn keys(&self) -> Vec<Key> {
         match self {

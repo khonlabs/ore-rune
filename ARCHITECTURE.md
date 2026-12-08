@@ -1967,8 +1967,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ได้ `Change` (`Notice` ให้ app เขียนข้อความ, `account` ที่มันแตะ — การเปลี่ยนหนึ่งถึง account เดียวเสมอ — + step พร้อม
   reversal); `undo` ทิ้งคำขอที่ยังไม่ถูกถามทั้งชุด หรือถ้าส่งไปแล้วและทุก step มี reversal ก็ส่ง reversal (ไม่รอ hold) จาก step
   หลังสุด: create → delete, update → `reverting`, move → ย้ายกลับ, delete → restore (เฉพาะ event เดี่ยวของตัวเอง); การแก้ที่
-  แจ้งแขกทางเมลแล้วไม่มี reversal (`UndoError::AlreadySaved` "That change has already been saved."); ปฏิทินที่ไปพร้อม account
-  ที่ถูกเอาออกไม่ได้รับ reversal (`UndoError::NotFound`) — ไม่มีคำขอค้างถึงปฏิทินที่ไม่อยู่แล้ว. `RemoveCalendar` เอาปฏิทินของ
+  แจ้งแขกทางเมลแล้วไม่มี reversal (`UndoError::AlreadySaved` "That change has already been saved."); ปฏิทินที่หายไป (พร้อม
+  account หรือออกจากรายชื่อ) ไม่ได้รับ reversal และการย้ายจากปฏิทินนั้นก็ไม่ย้ายกลับ (`Work::calendars`: move นับทั้งต้นทางและ
+  ปลายทาง; `UndoError::NotFound`) — ไม่มีคำขอค้างถึงปฏิทินที่ไม่อยู่แล้ว และ event ไม่หายระหว่างทางกลับ. `RemoveCalendar` เอาปฏิทินของ
   คนอื่น (shared, public — `Calendar::is_removable`: ไม่ใช่ primary และ access ไม่ใช่ Owner) ออกจากรายชื่อของ account
   (`Notice::CalendarRemoved`; ของ account เองได้ `IntentError::OwnCalendar` "An account’s own calendars stay in its list.");
   Undo ได้ระหว่าง hold เท่านั้น — หลังจากนั้น service เอาออกไปแล้ว (`UndoError::AlreadySaved`)

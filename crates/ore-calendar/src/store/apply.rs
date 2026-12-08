@@ -87,7 +87,8 @@ impl CalendarStore {
 
     /// Takes `change` back at `now`: drops its requests when their services haven't heard of
     /// them, else queues what reverses each one sent, latest first. Nothing is taken back of a
-    /// change to a calendar that has gone with its account.
+    /// change to a calendar that has gone, with its account or from its list, nor of a move from
+    /// one: the event would go back to a calendar no longer here.
     pub fn undo(&mut self, change: &Change, now: Timestamp) -> Result<(), UndoError> {
         let requests: Vec<_> = change.requests().collect();
         if self.cancel(&requests) {
@@ -96,7 +97,8 @@ impl CalendarStore {
         let reversals: Option<Vec<(_, Work)>> =
             change.steps.iter().map(|step| Some((step.request, step.reversal.clone()?))).collect();
         let reversals = reversals.ok_or(UndoError::AlreadySaved)?;
-        if reversals.iter().any(|(_, reversal)| !self.calendars.contains_key(&reversal.calendar())) {
+        let gone = |calendar: CalendarId| !self.calendars.contains_key(&calendar);
+        if reversals.iter().flat_map(|(_, reversal)| reversal.calendars()).any(gone) {
             return Err(UndoError::NotFound);
         }
         for (request, reversal) in reversals.into_iter().rev() {
