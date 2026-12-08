@@ -237,11 +237,15 @@ impl Panel {
         }
     }
 
-    /// Closes the editor once `intent`, a change made, saves or deletes its event.
-    pub(crate) fn settle(&mut self, intent: &CalendarIntent) {
-        if self.editor().is_some_and(|editor| editor.is_done_by(intent)) {
-            step(&mut self.editing, Event::Done);
-        }
+    /// Whether `intent`, a change about to be made, saves or deletes the event the editor is open
+    /// on: it closes once the change is made ([`Panel::done`]).
+    pub(crate) fn is_done_by(&self, intent: &CalendarIntent) -> bool {
+        self.editor().is_some_and(|editor| editor.is_done_by(intent))
+    }
+
+    /// Closes the editor, its event saved or deleted.
+    pub(crate) fn done(&mut self) {
+        step(&mut self.editing, Event::Done);
     }
 
     /// The open editor's fields, for a field to edit.

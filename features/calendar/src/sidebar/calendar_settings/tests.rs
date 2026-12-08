@@ -252,7 +252,7 @@ fn removing_a_calendar_asks_first_and_cancel_keeps_it() {
 fn a_calendar_gone_while_its_settings_are_open_takes_them_with_it() {
     let mut rt = colorful();
     open_settings(&mut rt, HOLIDAYS);
-    rt.update(|host, _| host.change_calendars(CalendarIntent::RemoveCalendar { calendar: HOLIDAYS }));
+    rt.update(|host, _| assert!(host.change_calendars(CalendarIntent::RemoveCalendar { calendar: HOLIDAYS })));
     settle(&mut rt);
     assert!(!shown(&rt, &key("dialog")), "nothing left to set");
     rt.update(|host, _| crate::follow(host));

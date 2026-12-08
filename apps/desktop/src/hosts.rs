@@ -95,8 +95,8 @@ impl CalendarHost for App {
         App::unread_calendar(self, id)
     }
 
-    fn change_calendars(&mut self, intent: CalendarIntent) {
-        App::change_calendars(self, intent);
+    fn change_calendars(&mut self, intent: CalendarIntent) -> bool {
+        App::change_calendars(self, intent)
     }
 
     fn random(&self) -> u128 {

@@ -83,8 +83,9 @@ pub trait CalendarHost: 'static {
     /// Why calendar `id`'s events couldn't be read the last time its account's were read whole,
     /// when they couldn't.
     fn unread_calendar(&self, id: CalendarId) -> Option<ServerError>;
-    /// Makes the change the person asked for.
-    fn change_calendars(&mut self, intent: CalendarIntent);
+    /// Makes the change the person asked for. False when it is refused, the person told why: the
+    /// event it changes is gone, or they may no longer change it.
+    fn change_calendars(&mut self, intent: CalendarIntent) -> bool;
     /// Asks the person to sign in to `account` again, whose calendar service waits for it.
     fn sign_in_again(&mut self, account: AccountId);
     /// Whether there is a calendar service to ask what changed: an account Ore keeps the calendars

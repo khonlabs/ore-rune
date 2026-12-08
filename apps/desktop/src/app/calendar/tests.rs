@@ -123,7 +123,9 @@ fn a_change_to_the_calendars_is_said_and_taken_back_by_its_undo_or_command_z() {
     let (mut rt, woken, own) = with_calendars();
     let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
     let delete = || CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::AllEvents, notify: false };
-    rt.update(|app, _| app.change_calendars(delete()));
+    rt.update(|app, _| {
+        app.change_calendars(delete());
+    });
     settle(&mut rt, &woken);
     assert!(rt.state.calendars.event(&review).is_none());
     let [(id, what)] = &told(&rt)[..] else { panic!("one notice: {:?}", told(&rt)) };
@@ -133,7 +135,9 @@ fn a_change_to_the_calendars_is_said_and_taken_back_by_its_undo_or_command_z() {
     assert!(rt.state.calendars.event(&review).is_some(), "back before its service heard of it");
     assert!(told(&rt).is_empty());
 
-    rt.update(|app, _| app.change_calendars(delete()));
+    rt.update(|app, _| {
+        app.change_calendars(delete());
+    });
     settle(&mut rt, &woken);
     press(&mut rt, Key::Command('z'), command());
     settle(&mut rt, &woken);

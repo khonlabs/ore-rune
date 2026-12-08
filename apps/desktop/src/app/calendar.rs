@@ -168,12 +168,15 @@ impl App {
     /// Makes the change to the calendars the person asked for; the store hands it to their services
     /// in turn, and the calendar lets go of what went out of sight with it: an event deleted, a
     /// calendar's events hidden. A change that doesn't show for itself is kept to take back and
-    /// said, with Undo: "Event deleted". Tells them when it can't be made.
-    pub(crate) fn change_calendars(&mut self, intent: CalendarIntent) {
+    /// said, with Undo: "Event deleted". Tells them when it can't be made, and is false then.
+    pub(crate) fn change_calendars(&mut self, intent: CalendarIntent) -> bool {
         let change = match self.calendars.apply(intent, format::now(), random_number) {
             Ok(change) => change,
-            Err(IntentError::Unchanged) => return,
-            Err(err) => return self.tell(format!("The calendar couldn’t be changed. {err}")),
+            Err(IntentError::Unchanged) => return true,
+            Err(err) => {
+                self.tell(format!("The calendar couldn’t be changed. {err}"));
+                return false;
+            }
         };
         ore_feature_calendar::follow(self);
         if let Some(notice) = change.notice {
@@ -181,6 +184,7 @@ impl App {
             let change = self.history.record(Change::Calendar(change));
             self.notices.say(Notice::Changed { what, change });
         }
+        true
     }
 
     /// Takes back `calendars`, the change to them that history keeps as `change`; `now` is the

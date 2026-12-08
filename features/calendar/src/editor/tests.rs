@@ -3,6 +3,8 @@ use jiff::tz::TimeZone;
 use ore_calendar::calendar::CalendarId;
 use ore_calendar::draft::Draft;
 use ore_calendar::event::{Event as CalendarEvent, EventId};
+use ore_calendar::intent::IntentError;
+use ore_calendar::store::EventPage;
 use ore_calendar::time::{EventTime, Window};
 use rune::{Key, KeyEvent, Mods, Runtime};
 
@@ -167,6 +169,24 @@ fn a_guest_typed_alone_is_a_change_that_saves() {
     click(&mut rt, "calendar-asking-send");
     assert!(!shown(&rt, KEY));
     assert!(event(&rt, &standup).attendees.iter().any(|guest| guest.email == "mika@ore.example"));
+}
+
+#[test]
+fn an_event_deleted_elsewhere_while_edited_keeps_what_was_written_as_saving_is_refused() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    act(&mut rt, |host| actions::edit(host, &standup));
+    type_into(&mut rt, "location", "Room 5");
+    rt.update(|host, _| {
+        let page = EventPage { calendar: OWN, events: Vec::new(), removed: vec![standup.clone()], listing: None };
+        host.store.apply_events(page);
+        crate::follow(host);
+    });
+    settle(&mut rt);
+    click(&mut rt, &key("save"));
+    assert_eq!(std::mem::take(&mut rt.state.refused), [IntentError::NotFound]);
+    assert!(shown(&rt, KEY), "the editor stays open");
+    assert_eq!(draft(&rt).unwrap().event().location, "Room 5", "with what was written in it");
 }
 
 #[test]
