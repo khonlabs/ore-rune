@@ -58,3 +58,27 @@ fn what_an_address_is_written_as_reads_back_the_same() {
         assert_eq!(addresses(&address.to_string()), [address]);
     }
 }
+
+#[test]
+fn an_entry_naming_more_than_one_mailbox_is_unreadable() {
+    // Reading one address out of it would leave whoever else it names out, unseen.
+    for typed in [
+        "Jane <jane@x.com> bob@y.com",
+        "Jane <jane@x.com> \"bob@y.com\"",
+        "<a@x.com> <b@x.com>",
+        "Ploy <a@x.com> Nok <b@x.com>",
+        "\"Jane <jane@x.com>, Bob <bob@y.com>",
+        "<a@x.com>>",
+        "Jane <jane@x.com",
+    ] {
+        assert_eq!(parse_typed(typed), [Typed::Unreadable(typed.to_owned())], "{typed}");
+    }
+}
+
+#[test]
+fn brackets_in_a_quoted_name_or_a_comment_are_no_second_address() {
+    assert_eq!(addresses(r#""Ploy <Work>" <ploy@x.com>"#), [Address::new("Ploy <Work>", "ploy@x.com")]);
+    assert_eq!(addresses("Ploy (at <work>) <ploy@x.com> (Work)"), [Address::new("Ploy (at <work>)", "ploy@x.com")]);
+    // A quote that never closes quotes nothing, as mail in the wild leaves it.
+    assert_eq!(addresses(r#""Ploy <ploy@x.com>"#), [Address::new("\"Ploy", "ploy@x.com")]);
+}
