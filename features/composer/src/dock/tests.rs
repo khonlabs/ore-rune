@@ -147,7 +147,8 @@ fn the_dock_settles_once_nothing_it_waits_for_is_on_its_way() {
 
     let attempt = dock.writing_mut(answer).unwrap().expect(vec!["notes.pdf".to_owned()]);
     assert!(!dock.is_settled(), "a file is on its way");
-    assert!(dock.writing_mut(answer).unwrap().arrived(attempt));
+    let unreadable = Err(crate::Unattached::Unreadable("notes.pdf".to_owned()));
+    assert_eq!(dock.writing_mut(answer).unwrap().came(attempt, 0, unreadable, 1.0).len(), 1);
     assert!(dock.is_settled());
 }
 

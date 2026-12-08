@@ -1541,9 +1541,11 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     (เช่นลิงก์) ตัดขึ้นบรรทัดใหม่ (`wrap_anywhere`) ไม่ล้นขอบ composer
 - **autosave (`autosave.rs`)** — state machine `Saving`: เก็บ `PAUSE` (0.5 s) หลังหยุดพิมพ์ และทุก `LONGEST` (5 s) ระหว่างพิมพ์ต่อ
   งานเขียนยาว ๆ จึงไม่เสี่ยงทั้งก้อน; ปิด composer เก็บที่ยังไม่เก็บทันที และ draft ที่ไม่เหลืออะไรถูกทิ้ง ไม่ค้างใน Drafts
-- **ไฟล์ที่แนบ** — จาก file dialog ของระบบ (⇧⌘A, ปุ่ม) หรือลากมาวาง → `ComposerHost::read_files` → app อ่านทั้งไฟล์บน worker ของ
-  batch นั้น (`Attaching`) แล้ว `composer::attach`; ระหว่างนั้น chip แสดงชื่อไว้ก่อน และส่งรอจนไฟล์มาครบ; ที่แนบไม่ได้
-  (`Unattached`) บอกชื่อพร้อมเหตุผลในประโยคเดียว: อ่านไม่ได้ (รวม folder, pipe, device — ดู metadata ก่อนเปิด เพราะ pipe
+- **ไฟล์ที่แนบ** — จาก file dialog ของระบบ (⇧⌘A, ปุ่ม) หรือลากมาวาง → `ComposerHost::read_files` → app อ่านทีละไฟล์บน worker
+  ของ batch นั้น (`Attaching`) แล้ว `composer::attach(batch, index, read)` ทันทีที่แต่ละไฟล์อ่านเสร็จ; ระหว่างนั้น chip แสดงชื่อ
+  และ × (`coming-{attempt}-{index}-stop`) ให้หยุดไฟล์ที่ช้า (`Writing::stop`: ไม่รอแล้ว มาทีหลังก็ทิ้ง) และส่งรอจนไฟล์ที่ยังรออยู่
+  มาครบ (`Coming { files, unattached }`); ที่แนบไม่ได้ (`Unattached`) เก็บไว้บอกรวมในประโยคเดียวเมื่อไฟล์สุดท้ายของ batch มาหรือ
+  ถูกหยุด: อ่านไม่ได้ (รวม folder, pipe, device — ดู metadata ก่อนเปิด เพราะ pipe
   ไม่มีวันจบและจะค้างทั้ง batch) | ใหญ่เกิน `OutgoingAttachment::LARGEST` (150 MB, อ่านไม่เกินนั้นแม้ไฟล์โตระหว่างอ่าน)
 - **`mailto:`** — `ore_mime::mailto::parse` อ่านแค่ to/cc/bcc/subject/body (ไม่รับ attach: ลิงก์ส่งไฟล์ออกจากเครื่องไม่ได้;
   control character ใน field ผู้รับทิ้งทั้ง field จึงเริ่ม header เองไม่ได้) → `App::write_to`:

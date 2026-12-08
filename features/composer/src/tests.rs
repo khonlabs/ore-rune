@@ -476,7 +476,7 @@ fn files_dropped_on_a_composer_attach_once_read() {
         mime_type: "application/pdf".to_owned(),
         data: Arc::from(&b"%PDF"[..]),
     };
-    rt.update(|host, tx| attach(host, batch, vec![file], &[], tx.clock()));
+    rt.update(|host, tx| attach(host, batch, 0, Ok(file), tx.clock()));
     settle(&mut rt);
     assert_eq!(only(&rt).draft.files.len(), 1);
     assert!(rt.find("composer-1-file-0").is_some());
@@ -493,9 +493,7 @@ fn a_file_that_cant_be_read_is_said() {
     rt.drop_files(vec![PathBuf::from("/tmp/locked.pdf")], Some((x, y)));
     settle(&mut rt);
     let batch = rt.state.file_reads[0].0;
-    rt.update(|host, tx| {
-        attach(host, batch, Vec::new(), &[Unattached::Unreadable("locked.pdf".to_owned())], tx.clock())
-    });
+    rt.update(|host, tx| attach(host, batch, 0, Err(Unattached::Unreadable("locked.pdf".to_owned())), tx.clock()));
     settle(&mut rt);
     assert!(texts(&rt).iter().any(|text| text == "Couldn’t read “locked.pdf”, so it isn’t attached."));
     assert!(only(&rt).coming.is_empty());
@@ -515,12 +513,81 @@ fn files_left_out_for_either_reason_are_said_together() {
         Unattached::Unreadable("pipe".to_owned()),
         Unattached::TooLarge("backup.zip".to_owned()),
     ];
-    rt.update(|host, tx| attach(host, batch, Vec::new(), &unattached, tx.clock()));
-    settle(&mut rt);
+    for (index, unattached) in unattached.into_iter().enumerate() {
+        rt.update(|host, tx| attach(host, batch, index, Err(unattached), tx.clock()));
+        settle(&mut rt);
+        assert_eq!(asked(&rt), index == 3, "said once the last has come, not one alert after another");
+    }
     let said = "Couldn’t read “Photos” and “pipe”, so they aren’t attached. “film.mov” and “backup.zip” are too \
                 large to send by email, so they aren’t attached.";
     assert!(texts(&rt).iter().any(|text| text == said), "{:?}", texts(&rt));
     assert!(only(&rt).coming.is_empty());
+}
+
+#[test]
+fn a_file_slow_to_come_can_be_stopped_and_sending_waits_for_it_no_longer() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    let (x, y) = rt.find("composer-1-panel").unwrap();
+    rt.drop_files(vec![PathBuf::from("/tmp/notes.txt"), PathBuf::from("/Volumes/Far/film.mov")], Some((x, y)));
+    settle(&mut rt);
+    let batch = rt.state.file_reads[0].0;
+    let file = OutgoingAttachment {
+        name: "notes.txt".to_owned(),
+        mime_type: "text/plain".to_owned(),
+        data: Arc::from(&b"step one"[..]),
+    };
+    rt.update(|host, tx| attach(host, batch, 0, Ok(file), tx.clock()));
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.files.len(), 1, "each comes as it is read");
+    assert!(!only(&rt).can_send(), "the other is still on its way");
+
+    let [coming] = coming_keys(&rt).try_into().expect("one file on its way");
+    click(&mut rt, &format!("{coming}-stop"));
+    assert!(only(&rt).can_send(), "stopped, it holds sending up no longer");
+    assert!(rt.find(&coming).is_none());
+    assert!(!asked(&rt), "the person stopped it: nothing to say");
+
+    // Read at last, it is let go.
+    let late =
+        OutgoingAttachment { name: "film.mov".to_owned(), mime_type: "video/quicktime".to_owned(), ..file_of(&rt) };
+    rt.update(|host, tx| attach(host, batch, 1, Ok(late), tx.clock()));
+    settle(&mut rt);
+    assert_eq!(only(&rt).draft.files.len(), 1);
+}
+
+#[test]
+fn stopping_the_last_file_to_come_says_those_that_couldnt_be_attached() {
+    let mut rt = writing_new();
+    let (x, y) = rt.find("composer-1-panel").unwrap();
+    rt.drop_files(vec![PathBuf::from("/tmp/locked.pdf"), PathBuf::from("/Volumes/Far/film.mov")], Some((x, y)));
+    settle(&mut rt);
+    let batch = rt.state.file_reads[0].0;
+    rt.update(|host, tx| attach(host, batch, 0, Err(Unattached::Unreadable("locked.pdf".to_owned())), tx.clock()));
+    settle(&mut rt);
+    assert!(!asked(&rt), "one is still on its way");
+
+    let [coming] = coming_keys(&rt).try_into().expect("one file on its way");
+    click(&mut rt, &format!("{coming}-stop"));
+    assert!(texts(&rt).iter().any(|text| text == "Couldn’t read “locked.pdf”, so it isn’t attached."));
+    assert!(only(&rt).coming.is_empty());
+}
+
+/// The keys of the chips of the files on their way.
+fn coming_keys(rt: &Runtime<Host>) -> Vec<String> {
+    let is_chip = |key: &str| key.starts_with("composer-1-coming-") && !key.ends_with("-stop");
+    let shown = rt.elements().into_iter().filter(|element| !element.exiting);
+    shown.filter_map(|element| element.key).filter(|key| is_chip(key)).collect()
+}
+
+/// Whether the composer asks the person something.
+fn asked(rt: &Runtime<Host>) -> bool {
+    rt.state.dock.is_asking()
+}
+
+/// The first file attached, to make another like it.
+fn file_of(rt: &Runtime<Host>) -> OutgoingAttachment {
+    only(rt).draft.files[0].clone()
 }
 
 #[test]
