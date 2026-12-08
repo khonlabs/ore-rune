@@ -106,7 +106,7 @@ ore-rune/
 │   ├── sidebar/            ore-feature-sidebar: unified scopes (ลากเรียงได้) + mailbox ต่อ account (ปิด/เปิดได้) + badge,
 │   │                       เครื่องหมายสถานะ sync ข้างชื่อ account, `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา
 │   ├── message-list/       ore-feature-message-list: virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
-│   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
+│   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A, Escape), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
 │   │                       excerpt และ face ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again),
 │   │                       ค้นบน server (`servers`: ถามเมื่อหยุดพิมพ์, หน้าถัดไปเมื่อใกล้ท้าย, แถวท้ายบอกสถานะ),
 │   │                       list ขยับอย่างไรจากที่แสดงไปที่แสดงต่อ (`motion`: `Shown`)
@@ -1374,15 +1374,18 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 
 ## เลือกเมล (`ore_core::selection`, `message-list`, `reader/several`, `reader/menu`)
 
-แถวที่เลือกเป็น state machine ใน `ore-core` (ไม่รู้จัก UI): `Selection` = `None` | `One(id)` (เปิดใน reader) |
-`Several { messages, anchor, focus }`; `step(&mut Selection, Event, rows) -> Effect` อ่าน event เทียบกับแถวที่ list แสดง
+แถวที่เลือกเป็น state machine ใน `ore-core` (ไม่รู้จัก UI): `Selection` = `None` | `Closed(id)` (ไม่มีอะไรเลือก แต่จำที่ของ
+ข้อความที่เพิ่งปิด) | `One(id)` (เปิดใน reader) | `Several { messages, anchor, focus }`; `step(&mut Selection, Event, rows) -> Effect` อ่าน event เทียบกับแถวที่ list แสดง
 (`message_list::rows`) แบบ list ของระบบ
 
 - **Event** — `Choose` (คลิก) · `Toggle` (⌘-คลิก: เพิ่มหรือเอาออก แล้วเป็น anchor) · `ExtendTo` (⇧-คลิก: วาดช่วงจาก anchor
   ใหม่แทนช่วงเดิม แต่คงแถวที่ ⌘ เลือกไว้) · `Step(±1)` (↑/↓; จากหลายแถวไปใต้แถวล่างสุดหรือเหนือแถวบนสุด) · `ExtendBy(±1)`
   (⇧↑/⇧↓ ขยับปลายช่วง) · `All` (⌘A) · `These` (undo เลือกสิ่งที่เอาคืนมา) · `Changed { fallback }` (หลังการเปลี่ยน: ทิ้งที่ออกจาก
   list ไม่เหลือก็ไป fallback) · `Relisted` (list แสดงชุดใหม่ เช่นค้นหา: หลายแถวเหลือเฉพาะที่แสดง แต่ข้อความที่เปิดคงเปิด) ·
-  `Clear` (เปิด scope อื่น)
+  `Close` (Escape: ปิดข้อความที่เปิด หรือปล่อยหลายแถวโดยจำปลายช่วงที่ ⇧ วาดล่าสุด) · `Clear` (เปิด scope อื่น)
+- **ที่ที่ปิดไว้** — `Closed(id)` เป็นสถานะของตัวเอง ไม่ใช่ `None` + `Option`: ไม่มีอะไรเลือก (`is_empty`, `open`, `contains`
+  ตอบแบบ `None`, reader ไม่แสดง) แต่ ↑/↓ ไปต่อจากที่นั้นเหมือนข้อความยังเปิด (⇧↑/⇧↓ เริ่มช่วงใหม่ที่แถวถัดไป), ⌘-คลิกข้อความที่เปิด
+  ก็ปิดแบบเดียวกัน; `Changed` คงที่ไว้ถ้าแถวยังอยู่ ไม่งั้นย้ายไป fallback (ยังปิดอยู่ ไม่เปิดให้เอง), `Clear` ลืมมัน
 - **Effect** — `None` (ข้อความชุดเดิม แม้ anchor หรือ focus ขยับ) | `Left` | `Opened(id)`; `App::choose_quietly`
   (`app/choosing`) เป็นที่เดียวที่รัน `step`: `Left` → `Reader::leave`, `Opened` → `Reader::open(Arrival::between(…))`;
   `App::choose` ใช้มันแล้ว mark read เมลที่เปิด — undo ใช้ `choose_quietly` จึงไม่ mark read, ⌘-คลิกข้อความที่สองไม่เปิด
@@ -1390,8 +1393,8 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 - **fallback** — `Selection::fallback(rows)`: แถวแรกที่ไม่ได้เลือกใต้แถวที่เลือกตัวล่างสุด ไม่มีก็แถวใกล้สุดด้านบน;
   `perform` หาไว้ก่อน apply แล้วส่ง `Changed { fallback }` — archive หลายข้อความแล้วแถวใต้มันเปิดต่อ
 - **ไม่มีอะไรเลือก** — `reader::view` คืน `None` (ไม่มีหน้า "No message selected") และ shell ให้ list กว้างเต็ม; เลือกแถวแล้ว
-  reader เข้ามาข้าง list ที่ `list_ratio` (`ore_ui::split::DetailSplit`) และหายเมื่อไม่มีอะไรเลือกอีก (⌘-คลิกข้อความที่เปิด,
-  เปิด scope อื่น, ข้อความสุดท้ายออกจาก list) — list อยู่ที่เดิมใน tree จึงคง scroll และ focus ของช่องค้นหา. scene: `browsing`
+  reader เข้ามาข้าง list ที่ `list_ratio` (`ore_ui::split::DetailSplit`) และออกไปกับขอบเมื่อไม่มีอะไรเลือกอีก (Escape,
+  ⌘-คลิกข้อความที่เปิด, เปิด scope อื่น, ข้อความสุดท้ายออกจาก list) — list อยู่ที่เดิมใน tree จึงคง scroll และ focus ของช่องค้นหา. scene: `browsing`
   (All Inboxes ตอนเปิด Ore), test ใน `shell/view/tests.rs`
 - **list** — listbox `multiselectable` แถวเป็น option ที่ `checked`; `virtual_selected_row` ตาม `Selection::focus` (ข้อความที่เปิด
   หรือปลายช่วงที่ ⇧ วาดล่าสุด) จึงเลื่อนมาให้เห็นเสมอ; ⌘A ของหน้าต่างเลือกทุกแถว เว้นแต่ช่องพิมพ์หรือข้อความที่ลากเลือกใช้มันอยู่
@@ -1660,6 +1663,10 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   เฉพาะ action ที่ทำงานในครึ่งนั้น (`Action::works_in`: Get Mail, ขนาดตัวอักษร และคีย์ของ list เป็นของครึ่งเมล; New Message,
   Search, Undo, Settings, สลับครึ่ง, sidebar ทำงานทั้งสองครึ่ง; New Message, Search, Settings และ `VIEW` ทำงานแม้มีที่พิมพ์;
   ที่เหลือไม่) → ระหว่างพิมพ์: ของ field → ขณะครึ่งเมลแสดง `reader::on_key`
+- **Escape ของ list** — Close Message (`LIST`, `message_list::close` → `Choice::Close`) ได้ Escape หลังทุกอย่างที่อยู่หน้ามัน:
+  การลากที่กำลังลาก (Rune กิน Escape ที่ยกเลิกการลาก divider ก็คืนที่เดิมโดยข้อความยังเปิด), popover/dialog/Settings
+  (`keys::asking`), ช่องค้นหา (ล้างก่อน ว่างแล้วออกจากช่อง Escape ถัดไปจึงถึงหน้าต่าง), แล้วจึงปิดข้อความ; ครึ่งปฏิทินมี
+  Deselect Event ของตัวเอง. ไม่อยู่ใน menu bar (แบบ Deselect Event) แต่อยู่ในหน้า Shortcuts
 - **สลับครึ่ง** — ⌃⌘1 / ⌃⌘2 (Show Mail / Show Calendar) บน Mac แบบ Swift; ที่อื่นเป็น Alt+1 / Alt+2 เพราะ ⌃⌘ เหลือ Ctrl
   ซึ่ง Ctrl+1–5 คือ view ของปฏิทิน (`mac_or`); Search (/ ⌘F) ไปที่ช่องค้นของครึ่งที่แสดง (ของปฏิทินอยู่หัว sidebar: sidebar ที่ซ่อนอยู่เปิดก่อน)
 - **ขนาดตัวอักษร** — ⌘+ (และ ⌘= ซึ่งคือ ⌘+ ที่ไม่ได้กด Shift บนคีย์บอร์ด US; chord บนตัวอักษรที่ต้องกด Shift ตรงกันทั้งกดและ
@@ -2547,11 +2554,13 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   (ส่วนของ pane) คั่นด้วยเส้น `border_muted` 1pt; `detail` เป็น `None` → pane กว้างเต็ม ไม่มีเส้นหรือ divider. pane อยู่ที่เดิม
   ใน tree ทั้งสองแบบ (Rune จำ scroll และ focus ตามตำแหน่ง) ส่วนเส้นและช่องของ detail อยู่เสมอ ความกว้างเท่านั้นที่เปลี่ยน — มันเปลี่ยน
   ตาม layout spring ของหน้าต่างเหมือนของ pane ขอบระหว่างสองฝั่งจึงเคลื่อนไปด้วยกัน: detail เข้ามากับขอบ เต็มตัวและกว้างเท่าที่
-  มันจะอยู่ (ไม่จางทับ pane) และหายทันทีเมื่อ pane ขยายทับช่องของมัน; แต่ละช่องตัดสิ่งที่อยู่ในมันที่ขอบ (`clip_soft(0.0)`).
+  มันจะอยู่ (ไม่จางทับ pane) และออกไปกับขอบแบบเดียวกันเมื่อ pane ขยาย: `Transition::identity()` คงมันเต็มตัวจนขอบพาออกไปเกือบหมด
+  แล้วจางใน 1 % สุดท้าย (`fade_last(LEAVING)`) — node ที่กำลังออกเลื่อนตาม origin ที่เคลื่อนของ parent เหมือนตอนเข้า;
+  แต่ละช่องตัดสิ่งที่อยู่ในมันที่ขอบ (`clip_soft(0.0)`).
   divider (`{key}-divider`, role `separator`) ลากได้ (`tx.instant()`, Escape คืนที่เดิม), assistive technology step ได้ทีละ 2 %,
   Tab ข้าม (แบบ divider ของ AppKit); `min_widths` คือความแคบสุดของแต่ละฝั่ง — ที่กว้างไม่พอทั้งคู่ แบ่งตามสัดส่วนของมัน;
-  `on_change` ส่ง ratio ใหม่ให้ host เก็บ. ไม่รู้เรื่องเมล; test ใน `split/tests.rs` ยึด scroll ที่คงอยู่, การเคลื่อนเป็นขอบเดียว,
-  การตัดที่ขอบ และการลาก
+  `on_change` ส่ง ratio ใหม่ให้ host เก็บ. ไม่รู้เรื่องเมล; test ใน `split/tests.rs` ยึด scroll ที่คงอยู่, การเคลื่อนเป็นขอบเดียว
+  ทั้งเข้าและออก, การตัดที่ขอบ และการลาก
 - **contrast** — `Theme` สร้างทุก `Scheme` ครั้งเดียวตอน launch: สอง appearance × สอง `Contrast` (`Standard`, `Increased`);
   shell เลือกด้วย `Contrast::of(cx)` (Increase Contrast ของ Mac, contrast theme ของ Windows, portal `contrast` ของ Linux) —
   scheme แบบ `Increased` ใช้ `Kit::increased_contrast` (คำและไอคอนที่จางเข้าใกล้หมึก, เส้นขอบเข้มขึ้น; หมึก หน้า และ signal

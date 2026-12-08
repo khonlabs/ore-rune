@@ -374,7 +374,7 @@ pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
 pub fn faces<H: ReaderHost>(host: &H) -> Vec<&str> {
     let store = host.store();
     let messages = match host.selection() {
-        Selection::None => Vec::new(),
+        Selection::None | Selection::Closed(_) => Vec::new(),
         Selection::One(open) => store.conversation(*open).iter().filter_map(|&id| store.message(id)).collect(),
         Selection::Several(_) => chosen(host).into_iter().take(1).collect(),
     };
@@ -386,7 +386,7 @@ pub fn faces<H: ReaderHost>(host: &H) -> Vec<&str> {
 /// while no message is chosen: the host gives the list the room.
 pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> Option<El> {
     let shown = match host.selection() {
-        Selection::None => return None,
+        Selection::None | Selection::Closed(_) => return None,
         Selection::One(open) => match host.store().message(*open) {
             Some(message) => {
                 conversation::view(host, message, scheme).transition(motion::step_in(host.reader().arrival.edge()))
