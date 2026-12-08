@@ -2,11 +2,13 @@
 //! every weekday, weekly on its weekday, monthly on its date or its weekday, annually; and one of
 //! the person's own ([`CustomRepeat`]).
 
-use jiff::civil::Date;
+use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::describe::describe;
-use crate::rule::{Frequency, NthWeekday, Rule};
+use crate::rule::{Ends, Frequency, NthWeekday, Rule, Until};
+use crate::time::{add_days, instant};
 
 mod custom;
 
@@ -80,6 +82,29 @@ pub fn following(rule: &Rule, old: Date, new: Date) -> Rule {
         }
     };
     on(old).into_iter().zip(on(new)).find(|(was, _)| was == rule).map_or_else(|| rule.clone(), |(_, moved)| moved)
+}
+
+/// `rule` for a series whose first day is `first`, stopping no sooner than that day: a series
+/// moved past the last day it was to happen on still happens on its first, as a repeat of the
+/// person's own made with a last day before its first does. A timed series stops at the end of the
+/// day in `zone`, the one it counts in.
+pub fn ending_no_sooner_than(rule: Rule, first: Date, zone: &TimeZone) -> Rule {
+    let until = match rule.ends {
+        Ends::On(Until::Date(day)) if day < first => Until::Date(first),
+        Ends::On(Until::At(at)) if zone.to_datetime(at).date() < first => Until::At(last_moment(first, zone)),
+        Ends::On(Until::Local(at)) if at.date() < first => Until::Local(first.to_datetime(LAST_SECOND)),
+        _ => return rule,
+    };
+    Rule { ends: Ends::On(until), ..rule }
+}
+
+/// The last second of a day on the clock.
+const LAST_SECOND: Time = Time::constant(23, 59, 59, 0);
+
+/// The last second of `day` in `zone`.
+fn last_moment(day: Date, zone: &TimeZone) -> Timestamp {
+    let next = instant(add_days(day, 1).to_datetime(Time::midnight()), zone);
+    next.checked_sub(SignedDuration::from_secs(1)).unwrap_or(next)
 }
 
 /// Which of its weekday in its month `day` is: 1 to 4, or -1 when it is the last, as the last

@@ -215,7 +215,8 @@ impl Draft {
     }
 
     /// Changes the time, and a repeat chosen in this editor with it when the first day moves: weekly
-    /// on the new weekday, monthly on the new date ([`repeat::following`]). A repeat the series already had stays as it is:
+    /// on the new weekday, monthly on the new date ([`repeat::following`]), and a last day before
+    /// the new first day moved to it ([`repeat::ending_no_sooner_than`]). A repeat the series already had stays as it is:
     /// moving one of its events keeps it, and the store moves the day it repeats on with its time.
     pub(super) fn set_time(&mut self, time: EventTime, zone: &TimeZone) {
         let old = self.first_day(zone);
@@ -226,7 +227,9 @@ impl Draft {
             return;
         }
         if let Some(rule) = self.editable_rule(recurrence, zone) {
-            let following = repeat::following(&rule, old, self.first_day(zone));
+            let first = self.first_day(zone);
+            let following = repeat::following(&rule, old, first);
+            let following = repeat::ending_no_sooner_than(following, first, &self.series_zone(zone));
             self.event.series = Series::Recurring(recurrence.replacing_rule(&following));
         }
     }

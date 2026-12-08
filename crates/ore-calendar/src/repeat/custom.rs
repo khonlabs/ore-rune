@@ -3,14 +3,13 @@
 //! weekday; and when it stops. Read from the rule a series has, it writes a rule back for the
 //! event's first day.
 
-use jiff::civil::{Date, Time, Weekday};
+use jiff::Span;
+use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Span};
 
-use super::place_in_month;
+use super::{last_moment, place_in_month};
 use crate::describe::{describe, ordinal, weekday_name};
 use crate::rule::{Ends, Frequency, NthWeekday, Rule, Until};
-use crate::time::{add_days, instant};
 
 /// Which of its first day's days a monthly repeat keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,12 +187,6 @@ impl CustomRepeat {
         };
         rule
     }
-}
-
-/// The last second of `day` in `zone`.
-fn last_moment(day: Date, zone: &TimeZone) -> jiff::Timestamp {
-    let next = instant(add_days(day, 1).to_datetime(Time::midnight()), zone);
-    next.checked_sub(SignedDuration::from_secs(1)).unwrap_or(next)
 }
 
 #[cfg(test)]

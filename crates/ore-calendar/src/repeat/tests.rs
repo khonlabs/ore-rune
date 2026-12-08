@@ -1,7 +1,9 @@
-use jiff::civil::date;
+use jiff::civil::{date, datetime};
+use jiff::tz::TimeZone;
 
-use super::{Repeat, following, place_in_month};
+use super::{Repeat, ending_no_sooner_than, following, place_in_month};
 use crate::Rule;
+use crate::rule::{Ends, Until};
 
 #[test]
 fn each_repeat_is_a_plain_rule_for_the_first_day_named_as_its_calendar_would() {
@@ -57,4 +59,18 @@ fn a_repeat_on_its_first_days_day_follows_it_and_any_other_rule_stays() {
     }
     assert_eq!(Repeat::of(&"FREQ=DAILY".parse().unwrap(), monday), Some(Repeat::Daily));
     assert_eq!(Repeat::of(&"FREQ=MONTHLY;BYMONTHDAY=8".parse().unwrap(), monday), None);
+}
+
+#[test]
+fn a_rule_ending_before_its_first_day_ends_on_it_and_any_other_is_kept() {
+    let zone = TimeZone::get("Asia/Bangkok").unwrap();
+    let first = date(2026, 12, 29);
+    let ends = |rule: &str| ending_no_sooner_than(rule.parse().unwrap(), first, &zone).ends;
+    assert_eq!(ends("FREQ=DAILY;UNTIL=20261220"), Ends::On(Until::Date(first)));
+    assert_eq!(ends("FREQ=DAILY;UNTIL=20261220T165959Z"), Ends::On(Until::At("2026-12-29T16:59:59Z".parse().unwrap())));
+    assert_eq!(ends("FREQ=DAILY;UNTIL=20261220T100000"), Ends::On(Until::Local(datetime(2026, 12, 29, 23, 59, 59, 0))));
+    assert_eq!(ends("FREQ=DAILY;UNTIL=20261229"), Ends::On(Until::Date(first)), "its first day already");
+    assert_eq!(ends("FREQ=DAILY;UNTIL=20261231"), Ends::On(Until::Date(date(2026, 12, 31))));
+    assert_eq!(ends("FREQ=DAILY;COUNT=3"), Ends::After(3));
+    assert_eq!(ends("FREQ=DAILY"), Ends::Never);
 }
