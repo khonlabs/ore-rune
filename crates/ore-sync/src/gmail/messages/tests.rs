@@ -96,7 +96,7 @@ fn a_message_lists_the_same_as_it_does_read_whole() {
     let gmail = Gmail::new();
     let id = gmail.put(source, &["INBOX"], Timestamp::from_second(1_796_630_400).unwrap());
     let api = testing::account(&gmail).api;
-    let message: Message = api.get(&format!("/messages/{id}?format=full")).unwrap().unwrap();
+    let message: Message = api.get(&format!("/messages/{id}?format=full"), cost::MESSAGE).unwrap().unwrap();
     let listed = header(&message, &Places::default()).unwrap();
     let whole = ParsedMessage::parse(source).listed(RemoteRef::new(id.as_str()), listed.received);
     assert_eq!(listed.attachments, whole.attachments);

@@ -3,10 +3,10 @@ use super::*;
 #[test]
 fn a_batch_writes_each_request_as_http_named_by_its_place() {
     let items = [
-        Item::get("/gmail/v1/users/me/messages/a?format=full".to_owned()),
-        Item::post("/gmail/v1/users/me/messages/b/modify".to_owned(), br#"{"addLabelIds":["STARRED"]}"#.to_vec()),
+        Item::get("/gmail/v1/users/me/messages/a?format=full".to_owned(), 60),
+        Item::post("/gmail/v1/users/me/messages/b/modify".to_owned(), br#"{"addLabelIds":["STARRED"]}"#.to_vec(), 5),
     ];
-    let written = String::from_utf8(write(&items, "B")).unwrap();
+    let written = String::from_utf8(write(&[&items[0], &items[1]], "B")).unwrap();
     assert_eq!(
         written,
         "--B\r\n\

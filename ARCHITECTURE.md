@@ -194,11 +194,13 @@ ore-rune/
 │   │                       `Watch` + `Stop` (รอ server บอกเองว่าอะไรเปลี่ยน; `imap::ImapWatch`: IDLE บน Inbox),
 │   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `demo::DemoCalendar` (service
 │   │                       ของปฏิทินใน memory), `google` (client ของ Ore ที่
-│   │                       Google: endpoint + scope; `Google` = การขอ API ใดของ Google ก็ได้: bearer token, คำปฏิเสธ),
+│   │                       Google: endpoint + scope; `Google` = การขอ API ใดของ Google ก็ได้: bearer token, คำปฏิเสธ,
+│   │                       quota), `quota` (`Quota`: ส่วนที่ account ใช้ได้ของ quota ของ API ต่อนาที ใช้ร่วมทุก worker
+│   │                       ของ account, รอเมื่อเต็ม, ถูกจำกัดอัตรา → ทุก request ของ account รอ; `Timer` = นาฬิกาที่ app ให้),
 │   │                       `gmail` (`GmailAccount` → `GmailSession` + `GmailTransport` + `GmailWatch` ผ่าน Gmail
 │   │                       API), `calendar` (`CalendarSession`: สิ่งที่ขอ service ของปฏิทินทุกชนิด, `run(Job)` +
 │   │                       `Syncing` ของปฏิทิน),
-│   │                       `google_calendar` (`GoogleCalendarSession` ผ่าน Google Calendar API),
+│   │                       `google_calendar` (`GoogleCalendarAccount` → `GoogleCalendarSession` ผ่าน Google Calendar API),
 │   │                       `graph` (client ของ Ore ที่ Microsoft: endpoint + scope,
 │   │                       `who` = ใครที่ sign in ตาม Microsoft Graph; `GraphAccount` → `GraphSession` +
 │   │                       `GraphTransport` + `GraphWatch` ผ่าน Microsoft Graph)
@@ -629,16 +631,27 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   ขอเองมันรู้อยู่แล้ว) เป็นข่าวของ `SyncScope::Account`; รอบน `Condvar` ของ server, hang-up ถือ lock ของ server ก่อน notify จึงไม่
   หลุดระหว่างดูกับรอ; สิ่งที่เปลี่ยนก่อน server ล้มยังบอกก่อน แล้ว `fail_with` จบ watch ด้วยความล้มเหลวนั้น; `silent()` = server
   ที่ไม่บอกอะไร (ไม่มี IDLE): ทุก watch จบ `Unsupported` ทันที
-- **`gmail::GmailSession`** — account บน Gmail ผ่าน Gmail API (`GmailAccount::new(http, tokens, address)` → `session()` +
-  `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน) ขอผ่าน `google::Google` ที่ Gmail กับ Google Calendar ใช้ร่วมกัน:
+- **`gmail::GmailSession`** — account บน Gmail ผ่าน Gmail API (`GmailAccount::new(http, tokens, timer, address)` → `session()` +
+  `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกันและ quota ชุดเดียวกัน) ขอผ่าน `google::Google` ที่ Gmail กับ Google
+  Calendar ใช้ร่วมกัน:
   ทุก request มี bearer token, 401 → `AccessTokens::rejected` แล้วขออีกครั้ง; 403 ที่ไม่อนุญาต (ด้านล่าง) ขออีกครั้งด้วย token ใหม่
   เฉพาะเมื่อผู้ใช้ sign in ใหม่หลังได้ token นั้นมา (`AccessTokens::renewed_since`: refresh token ที่เก็บตอนนี้ไม่ใช่ตัวที่แลก
   token นั้นมา — token เดิมของการ sign in ก่อนหน้าไม่มีสิ่งที่เพิ่งอนุญาต); คำขอที่ถูกปฏิเสธไม่ได้ทำ ขออีกครั้งจึงทำอย่างมาก
   ครั้งเดียว; 404 = ไม่มี (ให้ผู้เรียกตีความ), 401 และ 403
   `insufficientPermissions` / `ACCESS_TOKEN_SCOPE_INSUFFICIENT` (ใน `errors` หรือ `details`) → `SignInRefused`, 429/403
   จำกัดอัตรา → `RateLimited`, 5xx → `Unavailable`, ที่เหลือ → `Refused` ด้วยข้อความของ Google — ทุกข้อความเป็นคำของ API
-  ที่ขอ (`Service`: ชื่อ, สิ่งที่เข้าถึง, สิ่งที่ผู้ใช้อนุญาต); request หลายฉบับเป็น `multipart/mixed` batch ทีละ 20 จับคู่คำตอบ
-  ด้วย Content-ID, ฉบับที่ได้ 401 / ถูกจำกัดอัตรา / 5xx ขอเดี่ยวอีกครั้ง (`gmail::batch`)
+  ที่ขอ (`Service`: ชื่อ, สิ่งที่เข้าถึง, สิ่งที่ผู้ใช้อนุญาต, `Budget`); request หลายฉบับเป็น `multipart/mixed` batch ทีละ 20
+  จับคู่คำตอบด้วย Content-ID, ฉบับที่ได้ 401 ขอเดี่ยวอีกครั้ง (แลก token), ถูกจำกัดอัตรา / 5xx ขออีกครั้งเป็น batch ของมันเอง
+  หลัง account รอ (รวมไม่เกิน `TRIES` รอบ; `gmail::api`, `gmail::batch`)
+  - quota (`quota`) — Google ให้แต่ละ account ใช้ได้กี่ unit ต่อนาที นับในนาทีที่เพิ่งผ่านไป (sliding window): Gmail 6,000
+    unit (`messages.get` แบบ `full`/`raw` = 60, `metadata` = 20, `messages.list` = 5, `history.list` = 2, batch = ผลรวมของ
+    request ข้างใน; ตาราง `gmail::api::cost`), Google Calendar 600 request; Ore ใช้ 9/10 (`Budget::under`). ทุก request ของ
+    account จากทุก worker หักจาก `Quota` เดียว (`Arc` ใน `Google` ที่ clone ไปทุก session/transport/watch): ไม่มีที่ว่าง → รอบน
+    worker ที่ขอ (`Timer::wait`, app ให้ `WorkerClock`: `format::now` + `thread::sleep`) จนส่วนเก่าพ้นนาที. ถูกปฏิเสธเพราะขอเร็วเกิน
+    (429, 403 `rateLimitExceeded`/`userRateLimitExceeded`…) ทั้งที่คุมแล้ว (copy อื่นของ Ore ใช้ quota เดียวกัน) → ทุก request ของ
+    account รอ 1 วินาที เท่าตัวทุกครั้งที่ติดกัน (สูงสุด 64 วิ + เศษวินาทีตามเวลาที่ถูกปฏิเสธ), request ที่ส่งไปก่อนช่วงรอไม่เพิ่ม
+    มัน, request ที่ส่งหลังจากนั้นแล้วผ่าน → เลิกรอ (state machine `quota::step`: `Standing::Clear` / `Held`); request ที่ถูก
+    ปฏิเสธขออีกครั้งหลังรอ รวมไม่เกิน `TRIES` (6) ครั้ง แล้วจึงเป็น `RateLimited` ให้ account หยุดพัก
   - label (`labels`) — place ของ Gmail (Inbox, Important, Sent, Drafts, Spam, Trash) + label ของผู้ใช้ (ซ้อนด้วย `/`) เป็น mailbox
     ตาม id, Starred เป็น Flagged (ไม่อยู่ใน mailbox ของเมล: เป็น flag), All Mail ได้ id ของ Ore เอง (`ore:all-mail`, Gmail ไม่มี
     label นี้); Unread/Starred/Drafts → flag; category, chat และ mark อื่นของ Gmail ไม่นับ (`Places` จาก label ที่ list ล่าสุด:
@@ -751,8 +764,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     `serve` (ผลเดียวต่องาน) บน `stream`, ค้นบน server ส่งทีละ part
 - **ปฏิทิน (`app/sync/calendars`)** — `Servers::calendar(account)` ให้ `CalendarSession` ที่ยังไม่ทำงานจน worker ส่ง job
   (`None` = Ore ยังไม่เก็บปฏิทินของ account แบบนั้น: Outlook, iCloud, IMAP); `Providers`: demo → `DemoCalendar` ต่อ account
-  (`demo::calendar`, อันเดียวกันตั้งแต่ครั้งแรก), Gmail → `GoogleCalendarSession` บน `GoogleAccount` ตัวเดียวกับ Gmail
-  (`AccessTokens` ชุดเดียว). `CalendarSyncs` อยู่ใน `Syncs` (ใช้ `Servers` และ wake ร่วม): ทุก poll ตาม account ใน `MailStore`
+  (`demo::calendar`, อันเดียวกันตั้งแต่ครั้งแรก), Gmail → `GoogleCalendarAccount::session()` บน `GoogleAccount` ตัวเดียวกับ Gmail
+  (`AccessTokens` ชุดเดียว, quota ของ Google Calendar ชุดเดียวต่อ account). `CalendarSyncs` อยู่ใน `Syncs` (ใช้ `Servers` และ wake ร่วม): ทุก poll ตาม account ใน `MailStore`
   (account ใหม่ได้ `calendar::Syncing` + worker `ore-calendar` ของมันบน `serving::serve`, account ที่หาย = ปล่อย worker และ
   `CalendarStore::remove_account` ทุก account ที่ store ปฏิทินมีแต่เมลไม่มี) แล้วรับ `Done`, ส่ง job ถัดไป; `next_wake` ของปฏิทิน
   รวมกับของเมลใน `SYNC_DUE` เดียว
@@ -2006,7 +2019,7 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   และที่ account เอาออกไป (เพิ่มกลับได้, event ยังอยู่). `busy(query)` อ่านจาก event ของปฏิทินของคนนั้นเมื่ออยู่ในรายชื่อหรือ
   แชร์ให้ (`busy_times`, วันอ่านใน zone ของปฏิทิน) ไม่งั้น `Unknown`. `put` / `delete` / `list` = การเปลี่ยนจากเครื่องอื่น, `fail_with`
 - **`google_calendar::GoogleCalendarSession`** — Google Calendar API v3 ผ่าน `google::Google` ชุดเดียวกับ Gmail (token เดียว,
-  ข้อความเป็นคำของ "Google Calendar"); 404/410 = `Gone`, 409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
+  ข้อความเป็นคำของ "Google Calendar", quota 600 request ต่อนาทีต่อ account ทุก request เท่ากัน); 404/410 = `Gone`, 409/412 = `Conflict` (`api::Reply`) ให้ผู้เรียกตีความ
   - scope (`google::SCOPES`, ขอพร้อมของ Gmail ตอน sign in) — `calendar.events` (event ทุกปฏิทิน: อ่าน แก้ ย้าย ตอบ),
     `calendar.calendarlist` (รายชื่อ สี การซ่อน การแจ้งเตือนของปฏิทิน), `calendar.settings.readonly` (ความยาว event ตั้งต้น
     ฯลฯ), `calendar.events.freebusy` (เวลาไม่ว่างของคนที่เชิญ บนปฏิทินที่ account เห็นได้) — แคบกว่า `calendar` ที่แชร์และลบ

@@ -10,30 +10,33 @@ use ore_core::ServerError;
 use ore_mime::part;
 use ore_net::Method;
 
+use crate::quota::Units;
+
 /// The most requests one batch holds.
 pub(super) const MOST: usize = 20;
 
 /// One request of a batch: what it asks of `path`, under the API's host and with its query,
-/// sending `json` when it has one.
+/// sending `json` when it has one, and what its method costs of the account's quota.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Item {
     pub method: Method,
     pub path: String,
     pub json: Option<Vec<u8>>,
+    pub units: Units,
 }
 
 impl Item {
-    pub fn get(path: String) -> Self {
-        Self { method: Method::Get, path, json: None }
+    pub fn get(path: String, units: Units) -> Self {
+        Self { method: Method::Get, path, json: None, units }
     }
 
-    pub fn post(path: String, json: Vec<u8>) -> Self {
-        Self { method: Method::Post, path, json: Some(json) }
+    pub fn post(path: String, json: Vec<u8>, units: Units) -> Self {
+        Self { method: Method::Post, path, json: Some(json), units }
     }
 
     /// A request to do what `path` names, sending nothing with it.
-    pub fn post_empty(path: String) -> Self {
-        Self { method: Method::Post, path, json: None }
+    pub fn post_empty(path: String, units: Units) -> Self {
+        Self { method: Method::Post, path, json: None, units }
     }
 }
 
@@ -52,8 +55,8 @@ pub(super) struct Part<'c> {
 
 /// The body of the batch asking for `items`, between `boundary`s, each named by where it is in the
 /// batch.
-pub(super) fn write(items: &[Item], boundary: &str) -> Vec<u8> {
-    let requests: Vec<Vec<u8>> = items.iter().map(request).collect();
+pub(super) fn write(items: &[&Item], boundary: &str) -> Vec<u8> {
+    let requests: Vec<Vec<u8>> = items.iter().map(|&item| request(item)).collect();
     let parts: Vec<Part<'_>> = requests
         .iter()
         .enumerate()

@@ -6,7 +6,7 @@
 use ore_core::{ChangeSet, RemoteRef, ServerError, SyncScope, ThreadSearch};
 use serde::Deserialize;
 
-use super::api::{Api, query};
+use super::api::{Api, cost, query};
 use super::labels::{Places, SPAM, TRASH};
 use super::messages::{self, Message};
 use super::reading::{Cursor, number};
@@ -32,8 +32,8 @@ pub(super) fn search_thread(api: &Api, places: &Places, thread: &ThreadSearch) -
     };
     let fields = format!("messages({})", messages::header_fields());
     // Gone since it was read: there is no more of it to find.
-    let Some(found) =
-        api.get::<Thread>(&format!("/threads/{id}{}", query(&[("format", "full"), ("fields", &fields)])))?
+    let Some(found) = api
+        .get::<Thread>(&format!("/threads/{id}{}", query(&[("format", "full"), ("fields", &fields)])), cost::THREAD)?
     else {
         return Ok(Vec::new());
     };

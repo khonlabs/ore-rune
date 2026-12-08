@@ -178,7 +178,7 @@ fn the_history_brings_mail_that_came_labels_changed_and_messages_deleted() {
 
 /// The history's number at Gmail now.
 fn gmail_history(gmail: &Arc<Gmail>) -> u64 {
-    let profile: serde_json::Value = testing::account(gmail).api.get("/profile").unwrap().unwrap();
+    let profile: serde_json::Value = testing::account(gmail).api.get("/profile", cost::PROFILE).unwrap().unwrap();
     profile["historyId"].as_str().unwrap().parse().unwrap()
 }
 
