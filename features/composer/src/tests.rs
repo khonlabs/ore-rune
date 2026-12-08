@@ -493,9 +493,33 @@ fn a_file_that_cant_be_read_is_said() {
     rt.drop_files(vec![PathBuf::from("/tmp/locked.pdf")], Some((x, y)));
     settle(&mut rt);
     let batch = rt.state.file_reads[0].0;
-    rt.update(|host, tx| attach(host, batch, Vec::new(), &["locked.pdf".to_owned()], tx.clock()));
+    rt.update(|host, tx| {
+        attach(host, batch, Vec::new(), &[Unattached::Unreadable("locked.pdf".to_owned())], tx.clock())
+    });
     settle(&mut rt);
     assert!(texts(&rt).iter().any(|text| text == "Couldn’t read “locked.pdf”, so it isn’t attached."));
+    assert!(only(&rt).coming.is_empty());
+}
+
+#[test]
+fn files_left_out_for_either_reason_are_said_together() {
+    let mut rt = writing_new();
+    let (x, y) = rt.find("composer-1-panel").unwrap();
+    let dropped = ["Photos", "pipe", "film.mov", "backup.zip"].map(|name| PathBuf::from("/tmp").join(name));
+    rt.drop_files(dropped.to_vec(), Some((x, y)));
+    settle(&mut rt);
+    let batch = rt.state.file_reads[0].0;
+    let unattached = [
+        Unattached::Unreadable("Photos".to_owned()),
+        Unattached::TooLarge("film.mov".to_owned()),
+        Unattached::Unreadable("pipe".to_owned()),
+        Unattached::TooLarge("backup.zip".to_owned()),
+    ];
+    rt.update(|host, tx| attach(host, batch, Vec::new(), &unattached, tx.clock()));
+    settle(&mut rt);
+    let said = "Couldn’t read “Photos” and “pipe”, so they aren’t attached. “film.mov” and “backup.zip” are too \
+                large to send by email, so they aren’t attached.";
+    assert!(texts(&rt).iter().any(|text| text == said), "{:?}", texts(&rt));
     assert!(only(&rt).coming.is_empty());
 }
 

@@ -24,6 +24,15 @@ pub struct FileBatch {
     attempt: Attempt,
 }
 
+/// A file the host couldn't attach, by its name, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unattached {
+    /// It couldn't be read: gone, locked, or no file at all, such as a folder.
+    Unreadable(String),
+    /// It is larger than any message can carry ([`OutgoingAttachment::LARGEST`]).
+    TooLarge(String),
+}
+
 /// The widest a chip grows: a long name is cut short within it, whole in its tooltip.
 const CHIP_MAX_WIDTH: f32 = 30.0 * space::SM;
 
@@ -55,7 +64,7 @@ pub(crate) fn arrived<H: ComposerHost>(
     host: &mut H,
     batch: FileBatch,
     files: Vec<OutgoingAttachment>,
-    unreadable: &[String],
+    unattached: &[Unattached],
     now: f64,
 ) {
     let Some(writing) = host.dock_mut().writing_mut(batch.composer) else { return };
@@ -63,10 +72,30 @@ pub(crate) fn arrived<H: ComposerHost>(
         return;
     }
     writing.attach(files, now);
-    if !unreadable.is_empty() {
-        let message = format!("Couldn’t read {}, so it isn’t attached.", listed(unreadable));
-        ask(host, batch.composer, Asking::alert("Couldn’t Attach", message));
+    if !unattached.is_empty() {
+        ask(host, batch.composer, Asking::alert("Couldn’t Attach", said(unattached)));
     }
+}
+
+/// Why each of `unattached` isn't attached, a sentence for each reason.
+fn said(unattached: &[Unattached]) -> String {
+    let (mut unreadable, mut too_large) = (Vec::new(), Vec::new());
+    for file in unattached {
+        match file {
+            Unattached::Unreadable(name) => unreadable.push(name.clone()),
+            Unattached::TooLarge(name) => too_large.push(name.clone()),
+        }
+    }
+    let left_out = |names: &[String]| if names.len() == 1 { "it isn’t attached" } else { "they aren’t attached" };
+    let mut sentences = Vec::new();
+    if !unreadable.is_empty() {
+        sentences.push(format!("Couldn’t read {}, so {}.", listed(&unreadable), left_out(&unreadable)));
+    }
+    if !too_large.is_empty() {
+        let is = if too_large.len() == 1 { "is" } else { "are" };
+        sentences.push(format!("{} {is} too large to send by email, so {}.", listed(&too_large), left_out(&too_large)));
+    }
+    sentences.join(" ")
 }
 
 /// The file's name, as its chip shows it until it comes.

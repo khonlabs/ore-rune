@@ -7,12 +7,14 @@
 //! opens a composer filled in as it asks.
 
 use std::collections::VecDeque;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::selection::Event;
 use ore_core::{AccountId, Draft, DraftId, MessageId, OutgoingAttachment, Platform, Prefill, Scope, file_risk};
-use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request};
+use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request, Unattached};
 use ore_feature_message_list as message_list;
 use ore_mime::mailto;
 use ore_ui::format;
@@ -28,11 +30,11 @@ mod originals;
 use originals::Effect;
 pub(crate) use originals::Originals;
 
-/// Files read for a composer: those that could be, and the names of those that couldn't.
+/// Files read for a composer: those that could be, and those that couldn't, with why.
 pub(crate) struct Attached {
     batch: FileBatch,
     files: Vec<OutgoingAttachment>,
-    unreadable: Vec<String>,
+    unattached: Vec<Unattached>,
 }
 
 /// Reads the files the person attaches, each batch on a worker of its own, so a large file holds
@@ -53,7 +55,7 @@ impl Attaching {
     /// Reads the files at `paths` for `batch`; they come in [`Attaching::attached`].
     fn start(&self, batch: FileBatch, paths: Vec<PathBuf>) {
         // Named now, for when no worker starts to read them.
-        let names: Vec<String> = paths.iter().map(|path| name(path)).collect();
+        let names: Vec<Unattached> = paths.iter().map(|path| Unattached::Unreadable(name(path))).collect();
         let (read, wake) = (self.read.clone(), self.wake.clone());
         let started = rune::task::spawn("ore-attach", move || {
             // Sending fails only once the window has gone, and with it anyone to wake.
@@ -63,7 +65,7 @@ impl Attaching {
         });
         if started.is_err() {
             // The receiving end is this one's own, so it is there to take it.
-            self.read.send(Attached { batch, files: Vec::new(), unreadable: names }).ok();
+            self.read.send(Attached { batch, files: Vec::new(), unattached: names }).ok();
         }
     }
 
@@ -76,18 +78,42 @@ impl Attaching {
 /// The files at `paths`, read whole, each going out under its name and the type its extension
 /// gives it.
 fn read_files(batch: FileBatch, paths: &[PathBuf]) -> Attached {
-    let mut attached = Attached { batch, files: Vec::new(), unreadable: Vec::new() };
+    let mut attached = Attached { batch, files: Vec::new(), unattached: Vec::new() };
     for path in paths {
         let name = name(path);
-        match std::fs::read(path) {
+        match read_file(path, &name) {
             Ok(data) => {
                 let mime_type = file_risk::mime_type(&name).to_owned();
                 attached.files.push(OutgoingAttachment { name, mime_type, data: data.into() });
             }
-            Err(_) => attached.unreadable.push(name),
+            Err(unattached) => attached.unattached.push(unattached),
         }
     }
     attached
+}
+
+/// The bytes of the file at `path`, called `name`, or why it can't be attached: it is no file to
+/// read to its end (a folder, or a pipe or device, which would hold its whole batch up for good),
+/// or it is larger than a message can carry.
+fn read_file(path: &Path, name: &str) -> Result<Vec<u8>, Unattached> {
+    let largest = OutgoingAttachment::LARGEST;
+    let unreadable = || Unattached::Unreadable(name.to_owned());
+    let too_large = || Unattached::TooLarge(name.to_owned());
+    // Looked at before it is opened: opening a pipe waits for whoever writes to it.
+    let found = std::fs::metadata(path).map_err(|_| unreadable())?;
+    if !found.is_file() {
+        return Err(unreadable());
+    }
+    if found.len() > largest {
+        return Err(too_large());
+    }
+    let mut data = Vec::new();
+    // A file that grew since is read no further than a byte past the largest.
+    File::open(path).and_then(|file| file.take(largest + 1).read_to_end(&mut data)).map_err(|_| unreadable())?;
+    if data.len() as u64 > largest {
+        return Err(too_large());
+    }
+    Ok(data)
 }
 
 /// The name a file goes out under: its own, as the composer showed it while it came.
@@ -240,8 +266,8 @@ impl App {
     pub(crate) fn take_attached(&mut self, now: f64) -> bool {
         let attached: Vec<Attached> = self.attaching.attached().collect();
         let came = !attached.is_empty();
-        for Attached { batch, files, unreadable } in attached {
-            composer::attach(self, batch, files, &unreadable, now);
+        for Attached { batch, files, unattached } in attached {
+            composer::attach(self, batch, files, &unattached, now);
         }
         came
     }

@@ -37,7 +37,7 @@ use autosave::{Effect, Event};
 use leaving::discard;
 
 pub use dock::{ComposerId, Dock};
-pub use files::FileBatch;
+pub use files::{FileBatch, Unattached};
 pub use keys::{Command, offers, run};
 pub use start::{Original, Request};
 pub use writing::Field;
@@ -78,15 +78,15 @@ pub fn read<H: ComposerHost>(host: &mut H, composer: ComposerId, original: Origi
 }
 
 /// Attaches `files`, which the host read for `batch` ([`ComposerHost::read_files`]), at `now`;
-/// `unreadable` names the files it couldn't read.
+/// `unattached` are the files it couldn't attach, and why.
 pub fn attach<H: ComposerHost>(
     host: &mut H,
     batch: FileBatch,
     files: Vec<OutgoingAttachment>,
-    unreadable: &[String],
+    unattached: &[Unattached],
     now: f64,
 ) {
-    files::arrived(host, batch, files, unreadable, now);
+    files::arrived(host, batch, files, unattached, now);
 }
 
 /// Throws draft `id` away, here and wherever it was kept, as the person asked from outside its

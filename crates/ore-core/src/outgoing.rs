@@ -97,6 +97,13 @@ pub struct OutgoingAttachment {
     pub data: Arc<[u8]>,
 }
 
+impl OutgoingAttachment {
+    /// The largest file a message can carry, in bytes: Outlook's 150 MB, the most any service Ore
+    /// sends through takes in one message. A larger file could never be sent, so it isn't
+    /// attached, nor read into memory to be.
+    pub const LARGEST: u64 = 150_000_000;
+}
+
 /// What makes one build of a message its own, kept with it from the moment it is sent so every try
 /// sends the same bytes: when it was sent, which its Date header says, and a random number its
 /// Message-ID and MIME boundaries are made from.
