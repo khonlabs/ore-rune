@@ -45,11 +45,13 @@ pub(crate) fn header<H: ComposerHost>(
     rows.child(labelled(k, "Subject", field::<H>(id, writing, Field::Subject, k)))
 }
 
-/// The message itself, plain text, growing with what is written in it.
+/// The message itself, plain text, growing with what is written in it. A word longer than a line,
+/// a link pasted in say, breaks to fit rather than running out of sight past the composer's edge.
 pub(crate) fn body<H: ComposerHost>(id: ComposerId, writing: &Writing, scheme: &Scheme) -> El {
     TextArea::new(writing.edit(Field::Body))
         .plain()
         .width(None)
+        .wrap_anywhere()
         .rows(BODY_ROWS)
         .label(Field::Body.name())
         .reveal_caret_on_focus(true)
@@ -75,8 +77,11 @@ fn labelled(k: &Kit, label: &str, control: El) -> El {
     col().w_full().child(line).child(el().w_full().h(1.0).fill(k.c.border_muted))
 }
 
+/// A header field. Given the keyboard by a key, an alert or Tab while a long message has scrolled
+/// it out of view, it scrolls back into view, so nothing is typed where it can't be seen.
 fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &Kit) -> El {
-    let mut input = TextInput::new(writing.edit(field)).plain().width(None).label(field.name());
+    let mut input =
+        TextInput::new(writing.edit(field)).plain().width(None).label(field.name()).reveal_caret_on_focus(true);
     input = match field {
         Field::To => input.placeholder("name@example.com").spellcheck(false),
         Field::Cc | Field::Bcc => input.spellcheck(false),
