@@ -20,11 +20,23 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::resources::{CalendarListEntry, CalendarListPage, Colors, Event, EventsPage, FreeBusy, SettingsPage};
+use crate::Timer;
 use crate::google::{self, Google, Service, query, segment};
+use crate::quota::{Budget, Units};
 
 /// Google Calendar, as what goes wrong asking it is told.
-static CALENDAR: Service =
-    Service { name: "Google Calendar", reaches: "calendars", allows: "see and change this account’s calendars" };
+/// Google Calendar, as what goes wrong asking it is told, and what Ore spends of the quota it gives
+/// each account: 600 requests a minute, each costing the same
+/// (developers.google.com/workspace/calendar/api/guides/quota).
+static CALENDAR: Service = Service {
+    name: "Google Calendar",
+    reaches: "calendars",
+    allows: "see and change this account’s calendars",
+    budget: Budget::under(600),
+};
+
+/// What every request costs of the quota.
+const REQUEST: Units = 1;
 
 /// Where Google Calendar's API answers.
 const HOST: &str = "https://www.googleapis.com/calendar/v3";
@@ -65,15 +77,20 @@ pub(super) enum Events {
 }
 
 /// The way to an account's calendars on Google Calendar. Each clone asks with the same access
-/// token.
+/// token, and spends from the same allowance of the account's quota.
 #[derive(Clone)]
 pub(crate) struct Api {
     google: Google,
 }
 
 impl Api {
-    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>) -> Self {
-        Self { google: Google::new(http, tokens, &CALENDAR) }
+    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>, timer: Arc<dyn Timer>) -> Self {
+        Self { google: Google::new(http, tokens, &CALENDAR, timer) }
+    }
+
+    /// `request` sent, once the account's quota has room for it.
+    fn send(&self, request: Request) -> Result<Response, ServerError> {
+        self.google.send(request, REQUEST)
     }
 
     /// A page of the account's calendar list: what changed since `token`, or all of it for none.
@@ -101,7 +118,7 @@ impl Api {
     pub fn settings(&self, page: Option<&str>) -> Result<SettingsPage, ServerError> {
         let mut pairs = vec![("maxResults", CALENDARS_PER_PAGE)];
         pairs.extend(page.map(|page| ("pageToken", page)));
-        let response = self.google.send(Request::get(format!("{HOST}/users/me/settings{}", query(&pairs))))?;
+        let response = self.send(Request::get(format!("{HOST}/users/me/settings{}", query(&pairs))))?;
         if response.status == 403 && google::is_not_allowed(&response.body) {
             return Err(ServerError::Refused("Google didn’t let Ore see this account’s calendar settings.".to_owned()));
         }
@@ -126,7 +143,7 @@ impl Api {
         let mut pairs = vec![("maxResults", EVENTS_PER_PAGE)];
         pairs.extend(bounds.iter().map(|(name, value)| (*name, value.as_str())));
         pairs.extend(page.map(|page| ("pageToken", page)));
-        let response = self.google.send(Request::get(format!("{}{}", events(calendar), query(&pairs))))?;
+        let response = self.send(Request::get(format!("{}{}", events(calendar), query(&pairs))))?;
         if response.status == 410 && matches!(read, EventRead::Changes(_)) {
             return Ok(Events::Expired);
         }
@@ -183,7 +200,7 @@ impl Api {
     /// Deletes the event `id` on `calendar`, telling its guests when `notify`.
     pub fn delete(&self, calendar: &str, id: &str, notify: bool) -> Result<Reply<()>, ServerError> {
         let url = format!("{}/{}{}", events(calendar), segment(id), query(&[("sendUpdates", send_updates(notify))]));
-        self.status(&self.google.send(Request::new(Method::Delete, url))?)
+        self.status(&self.send(Request::new(Method::Delete, url))?)
     }
 
     /// Moves the event `id` from `calendar` to `destination`, which then organizes it.
@@ -214,12 +231,12 @@ impl Api {
     /// Takes `calendar` off the account's list.
     pub fn unsubscribe(&self, calendar: &str) -> Result<Reply<()>, ServerError> {
         let url = format!("{HOST}/users/me/calendarList/{}", segment(calendar));
-        self.status(&self.google.send(Request::new(Method::Delete, url))?)
+        self.status(&self.send(Request::new(Method::Delete, url))?)
     }
 
     /// When the calendars `body` names are busy.
     pub fn free_busy(&self, body: &Value) -> Result<FreeBusy, ServerError> {
-        let response = self.google.send(json(Request::post(format!("{HOST}/freeBusy")), body))?;
+        let response = self.send(json(Request::post(format!("{HOST}/freeBusy")), body))?;
         match response.status {
             200..=299 => google::read(&CALENDAR, &response.body),
             403 if google::is_not_allowed(&response.body) => Err(ServerError::Refused(BUSY_NOT_ALLOWED.to_owned())),
@@ -229,7 +246,7 @@ impl Api {
 
     /// What Google Calendar answered `request`, read as `T`.
     fn reply<T: DeserializeOwned>(&self, request: Request) -> Result<Reply<T>, ServerError> {
-        let response = self.google.send(request)?;
+        let response = self.send(request)?;
         Ok(match self.status(&response)? {
             Reply::Done(()) => Reply::Done(google::read(&CALENDAR, &response.body)?),
             Reply::Gone => Reply::Gone,

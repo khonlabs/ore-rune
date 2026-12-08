@@ -19,7 +19,7 @@ use ore_mime::message::HeaderSummary;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::api::{Api, MAILBOX, asked_again, query, read};
+use super::api::{Api, MAILBOX, asked_again, cost, query, read};
 use super::batch::Item;
 use super::labels::{self, Label, TRASH};
 use super::messages::{self, Message};
@@ -34,14 +34,16 @@ pub(super) fn perform(api: &Api, labels: &[Label], call: &Call) -> Result<(), Se
     let steps = Steps::of(&call.work, labels);
     let each = |item: &dyn Fn(&RemoteRef) -> Item| call.references.iter().map(item).collect::<Vec<Item>>();
     if steps.untrash {
-        api.batch(&each(&|message| Item::post_empty(format!("{MAILBOX}/messages/{message}/untrash"))))?;
+        api.batch(&each(&|message| Item::post_empty(format!("{MAILBOX}/messages/{message}/untrash"), cost::UNTRASH)))?;
     }
     if !steps.add.is_empty() || !steps.remove.is_empty() {
         let json = json!({ "addLabelIds": steps.add, "removeLabelIds": steps.remove }).to_string().into_bytes();
-        api.batch(&each(&|message| Item::post(format!("{MAILBOX}/messages/{message}/modify"), json.clone())))?;
+        api.batch(&each(&|message| {
+            Item::post(format!("{MAILBOX}/messages/{message}/modify"), json.clone(), cost::MODIFY)
+        }))?;
     }
     if steps.trash {
-        api.batch(&each(&|message| Item::post_empty(format!("{MAILBOX}/messages/{message}/trash"))))?;
+        api.batch(&each(&|message| Item::post_empty(format!("{MAILBOX}/messages/{message}/trash"), cost::TRASH)))?;
     }
     Ok(())
 }
@@ -104,7 +106,7 @@ pub(super) fn save_draft(api: &Api, save: &DraftSave, source: &[u8]) -> Result<R
         message: Message,
     }
     let message = thread_of(api, source)?.map_or_else(|| json!({}), |thread| json!({ "threadId": thread }));
-    let answer = api.upload("/drafts", &json!({ "message": message }), source).map_err(asked_again)?;
+    let answer = api.upload("/drafts", &json!({ "message": message }), source, cost::NEW_DRAFT).map_err(asked_again)?;
     let draft: Draft = read(&answer)?;
     if let Some(replaced) = &save.replacing {
         delete_draft(api, replaced)?;
@@ -133,10 +135,10 @@ fn delete_draft(api: &Api, message: &RemoteRef) -> Result<(), ServerError> {
         let mut pairs = vec![("maxResults", DRAFTS_PAGE)];
         pairs.extend(page_token.as_deref().map(|token| ("pageToken", token)));
         let page: Drafts = api
-            .get(&format!("/drafts{}", query(&pairs)))?
+            .get(&format!("/drafts{}", query(&pairs)), cost::DRAFTS)?
             .ok_or_else(|| ServerError::Garbled("Gmail has no list of drafts.".to_owned()))?;
         if let Some(draft) = page.drafts.iter().find(|draft| draft.message.id == message.as_str()) {
-            api.delete(&format!("/drafts/{}", draft.id))?;
+            api.delete(&format!("/drafts/{}", draft.id), cost::DELETE_DRAFT)?;
             return Ok(());
         }
         match page.next_page_token {
@@ -152,7 +154,7 @@ pub(super) fn send(api: &Api, message: &Built) -> Result<(), SendError> {
     let source = adding_bcc(&message.bytes, &message.envelope);
     let thread = thread_of(api, &source).map_err(SendError::TurnedBack)?;
     let metadata = thread.map_or_else(|| json!({}), |thread| json!({ "threadId": thread }));
-    api.upload("/messages/send", &metadata, &source)?;
+    api.upload("/messages/send", &metadata, &source, cost::SEND)?;
     Ok(())
 }
 

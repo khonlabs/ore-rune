@@ -20,7 +20,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ore_core::{ChangeSet, Header, Reading, RemoteRef, ServerError, SyncCursor, SyncScope, SyncState};
 use serde::Deserialize;
 
-use super::api::{Api, query};
+use super::api::{Api, cost, query};
 use super::labels::{self, Places, SPAM, TRASH};
 use super::messages::{self, Message};
 
@@ -117,8 +117,9 @@ pub(super) fn source(api: &Api, reference: &RemoteRef) -> Result<Vec<u8>, Server
         raw: String,
     }
     let path = format!("/messages/{}{}", reference, query(&[("format", "raw"), ("fields", "raw")]));
-    let raw: Raw =
-        api.get(&path)?.ok_or_else(|| ServerError::Refused("Gmail no longer has that message.".to_owned()))?;
+    let raw: Raw = api
+        .get(&path, cost::MESSAGE)?
+        .ok_or_else(|| ServerError::Refused("Gmail no longer has that message.".to_owned()))?;
     // Base64 for addresses, padded or not.
     URL_SAFE_NO_PAD
         .decode(raw.raw.trim_end_matches('='))
@@ -157,7 +158,8 @@ pub(super) fn history_now(api: &Api) -> Result<u64, ServerError> {
         history_id: String,
     }
     let path = format!("/profile{}", query(&[("fields", "historyId")]));
-    let profile: Profile = api.get(&path)?.ok_or_else(|| ServerError::Garbled("Gmail has no profile.".to_owned()))?;
+    let profile: Profile =
+        api.get(&path, cost::PROFILE)?.ok_or_else(|| ServerError::Garbled("Gmail has no profile.".to_owned()))?;
     number(&profile.history_id)
 }
 
@@ -240,7 +242,7 @@ fn history(
     let start = cursor.history.to_string();
     let size = HISTORY_PAGE.to_string();
     let path = format!("/history{}", query(&[("startHistoryId", &start), ("maxResults", &size)]));
-    let Some(page) = api.get::<History>(&path)? else {
+    let Some(page) = api.get::<History>(&path, cost::HISTORY)? else {
         // Gmail no longer keeps the history from there.
         return reset(api, places, changes);
     };

@@ -29,23 +29,38 @@ use ore_core::ServerError;
 use ore_net::Http;
 use ore_oauth::AccessTokens;
 
+use crate::Timer;
 use crate::calendar::{CalendarSession, CallError, EventsRead, Next};
 use api::{Api, BUSY_PER_QUERY, Events, Reply};
 use mapping::Mapped;
 
-/// A session with a Google account's calendars. Making one does no work: it asks Google Calendar
-/// with its first call.
+/// A Google account's calendars: what its calendar sessions ask Google Calendar's API through,
+/// carrying one access token and spending from one allowance of the account's quota between them.
+#[derive(Clone)]
+pub struct GoogleCalendarAccount {
+    api: Api,
+}
+
+impl GoogleCalendarAccount {
+    /// The account whose requests go through `http` with the access tokens `tokens` hands out (the
+    /// same as its Gmail sessions'), keeping to its quota at Google Calendar by `timer`.
+    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>, timer: Arc<dyn Timer>) -> Self {
+        Self { api: Api::new(http, tokens, timer) }
+    }
+
+    /// A session with the account's calendars. Making one does no work: it asks Google Calendar
+    /// with its first call.
+    pub fn session(&self) -> GoogleCalendarSession {
+        GoogleCalendarSession { api: self.api.clone() }
+    }
+}
+
+/// A session with a Google account's calendars.
 pub struct GoogleCalendarSession {
     api: Api,
 }
 
 impl GoogleCalendarSession {
-    /// The session whose requests go through `http` with the access tokens `tokens` hands out: the
-    /// same as the account's Gmail sessions.
-    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>) -> Self {
-        Self { api: Api::new(http, tokens) }
-    }
-
     /// The account's calendar list since `token`, or all of it for none; none when Google Calendar
     /// no longer takes `token`.
     fn list(&self, token: Option<&str>) -> Result<Option<CalendarList>, ServerError> {

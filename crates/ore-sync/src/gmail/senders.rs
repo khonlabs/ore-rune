@@ -6,7 +6,7 @@
 use ore_core::{SenderAlias, ServerError, same_email};
 use serde::Deserialize;
 
-use super::api::Api;
+use super::api::{Api, cost};
 
 /// What Gmail says of an address the account sends as.
 #[derive(Deserialize)]
@@ -77,7 +77,7 @@ fn send_as(api: &Api) -> Result<Vec<SendAs>, ServerError> {
         send_as: Option<Vec<SendAs>>,
     }
     let garbled = || ServerError::Garbled("Gmail sent no list of the addresses this account sends from.".to_owned());
-    let listed: Listed = api.get("/settings/sendAs")?.ok_or_else(garbled)?;
+    let listed: Listed = api.get("/settings/sendAs", cost::SEND_AS)?.ok_or_else(garbled)?;
     let listed = listed.send_as.unwrap_or_default();
     if listed.iter().any(SendAs::is_primary) { Ok(listed) } else { Err(garbled()) }
 }

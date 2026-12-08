@@ -11,6 +11,12 @@
 //! without it waits for the person to sign in again, and allow it ([`ServerError::SignInRefused`]);
 //! what only adds to it, like the calendar's settings, goes without.
 //!
+//! Each API gives each person's account a quota, so many units a minute: every request of the
+//! account's spends its cost from the one allowance all of them share, waiting for room when there
+//! is none ([`quota`](crate::quota)). One the API turns down for asking too much all the same is
+//! asked again once the account may, a few times, before the account stops for a while
+//! ([`ServerError::RateLimited`]).
+//!
 //! A request whose answer never came may have been done: asked again, most requests do nothing
 //! more, and their failure is the API unavailable for now ([`Google::send`]). A request that does
 //! more each time it goes says so instead ([`Google::ask`]).
@@ -25,6 +31,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::SendError;
+use crate::quota::{Budget, Quota, Sent, TRIES, Timer, Units};
 
 /// Google's page people sign in on.
 const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -79,38 +86,110 @@ pub(crate) struct Service {
     /// What the person allows Ore to do with it when they sign in: “read and organize this
     /// account’s mail”.
     pub allows: &'static str,
+    /// What Ore spends of the quota it gives each account.
+    pub budget: Budget,
 }
 
-/// The way to one of Google's APIs for an account. Each clone asks with the same access token.
+/// The way to one of Google's APIs for an account. Each clone asks with the same access token, and
+/// spends from the same allowance of the API's quota.
 #[derive(Clone)]
 pub(crate) struct Google {
     http: Arc<dyn Http>,
     tokens: Arc<AccessTokens>,
     service: &'static Service,
+    quota: Quota,
 }
 
 impl Google {
-    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>, service: &'static Service) -> Self {
-        Self { http, tokens, service }
+    /// The way to `service` for the account whose access tokens `tokens` hands out, keeping to its
+    /// quota by `timer`.
+    pub fn new(
+        http: Arc<dyn Http>,
+        tokens: Arc<AccessTokens>,
+        service: &'static Service,
+        timer: Arc<dyn Timer>,
+    ) -> Self {
+        Self { http, tokens, service, quota: Quota::new(service.budget, timer) }
     }
 
-    /// `request` sent with the account's access token, for a request asked again as safely as once.
-    pub fn send(&self, request: Request) -> Result<Response, ServerError> {
-        self.ask(request).map_err(asked_again)
+    /// `request`, costing `units` of the quota, sent with the account's access token, for a request
+    /// asked again as safely as once.
+    pub fn send(&self, request: Request, units: Units) -> Result<Response, ServerError> {
+        self.ask(request, units).map_err(asked_again)
     }
 
-    /// `request` sent with the account's access token. One the API turns down in a way a new one
-    /// may not be is traded for a new one, and the request sent once more ([`Self::outgrown`]).
-    pub fn ask(&self, mut request: Request) -> Result<Response, SendError> {
-        let token = self.tokens.token().map_err(SendError::TurnedBack)?;
+    /// `request`, costing `units` of the quota, sent with the account's access token once the
+    /// quota has room for it. One the API turns down in a way a new token may not be is sent once
+    /// more with a new one ([`Self::outgrown`]); one it turns down for asking too much, again once
+    /// the account may, up to [`TRIES`] times in all. Either was turned down, so wasn't done: sent
+    /// again, it is done at most once.
+    pub fn ask(&self, request: Request, units: Units) -> Result<Response, SendError> {
+        let (response, sent) = self.ask_when(request, units)?;
+        if !is_throttled(response.status, &response.body) {
+            self.quota.taken(sent);
+        }
+        Ok(response)
+    }
+
+    /// As [`Self::send`], with when the request went, for one that asks for many: it is left to
+    /// the caller to tell the quota how the API took what was asked in it ([`Self::taken`],
+    /// [`Self::throttled`]).
+    pub fn send_when(&self, request: Request, units: Units) -> Result<(Response, Sent), ServerError> {
+        self.ask_when(request, units).map_err(asked_again)
+    }
+
+    /// The API took what was asked in a request that went at `sent`.
+    pub fn taken(&self, sent: Sent) {
+        self.quota.taken(sent);
+    }
+
+    /// The API turned down for asking too much what was asked in a request that went at `sent`,
+    /// though it took the request: every request of the account waits a while.
+    pub fn throttled(&self, sent: Sent) {
+        self.quota.throttled(sent);
+    }
+
+    /// As [`Self::ask`], with when the request went, the quota told of the API turning it down for
+    /// asking too much, and of nothing else.
+    fn ask_when(&self, mut request: Request, units: Units) -> Result<(Response, Sent), SendError> {
         let authorization = request.headers.len();
-        request.headers.push(("Authorization", bearer(&token)));
-        let response = self.http.send(&request).map_err(|error| self.unanswered(error))?;
+        request.headers.push(("Authorization", String::new()));
+        for _ in 1..TRIES {
+            let (response, sent) = self.exchange(&mut request, authorization, units)?;
+            if !is_throttled(response.status, &response.body) {
+                return Ok((response, sent));
+            }
+        }
+        self.exchange(&mut request, authorization, units)
+    }
+
+    /// `request` sent once with the account's access token in its header at `authorization`; once
+    /// more with a new one when the API turned the token down in a way a new one may not be.
+    fn exchange(
+        &self,
+        request: &mut Request,
+        authorization: usize,
+        units: Units,
+    ) -> Result<(Response, Sent), SendError> {
+        let token = self.tokens.token().map_err(SendError::TurnedBack)?;
+        request.headers[authorization].1 = bearer(&token);
+        let (response, sent) = self.spend(request, units)?;
         if !self.outgrown(&token, &response) {
-            return Ok(response);
+            return Ok((response, sent));
         }
         request.headers[authorization].1 = bearer(&self.tokens.token().map_err(SendError::TurnedBack)?);
-        self.http.send(&request).map_err(|error| self.unanswered(error))
+        self.spend(request, units)
+    }
+
+    /// `request` sent once the quota has room for `units`, the quota told if the API turned it
+    /// down for asking too much.
+    fn spend(&self, request: &Request, units: Units) -> Result<(Response, Sent), SendError> {
+        let sent = self.quota.spend(units);
+        let response = self.http.send(request).map_err(|error| self.unanswered(error))?;
+        if is_throttled(response.status, &response.body) {
+            self.quota.throttled(sent);
+        }
+        Ok((response, sent))
     }
 
     /// Whether `response` turned `token` down in a way a new one may not be, which is let go: as

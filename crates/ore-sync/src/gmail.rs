@@ -35,7 +35,7 @@ use ore_mime::builder::Built;
 use ore_net::Http;
 use ore_oauth::AccessTokens;
 
-use crate::{SendError, Session, Transport};
+use crate::{SendError, Session, Timer, Transport};
 use api::Api;
 use labels::{Label, Places};
 use reading::Cursor;
@@ -43,8 +43,8 @@ pub use watching::GmailWatch;
 use watching::Heard;
 
 /// An account kept on Gmail: what its sessions, transport and watch ask Gmail's API through,
-/// carrying one access token between them, how far its history has been heard of, and the
-/// account's own address.
+/// carrying one access token and spending from one allowance of the account's quota between them,
+/// how far its history has been heard of, and the account's own address.
 #[derive(Clone)]
 pub struct GmailAccount {
     api: Api,
@@ -54,9 +54,9 @@ pub struct GmailAccount {
 
 impl GmailAccount {
     /// The account at `address`, whose requests go through `http` with the access tokens
-    /// `tokens` hands out.
-    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>, address: String) -> Self {
-        Self { api: Api::new(http, tokens), heard: Heard::default(), address }
+    /// `tokens` hands out, keeping to the account's quota at Gmail by `timer`.
+    pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>, timer: Arc<dyn Timer>, address: String) -> Self {
+        Self { api: Api::new(http, tokens, timer), heard: Heard::default(), address }
     }
 
     /// A session with the account. Making one does no work: it asks Gmail with its first call.

@@ -10,7 +10,8 @@
 //! account's state machine ([`ore_core::sync`]) and the store: what each job takes from the store,
 //! and what its result does to it.
 //!
-//! Nothing here touches the disk, the screen or the clock: the app runs the workers and the timers.
+//! Nothing here touches the disk, the screen or the clock: the app runs the workers and the timers,
+//! and gives the requests that keep to an API's quota the time ([`Timer`], [`quota`]).
 
 #![forbid(unsafe_code)]
 
@@ -23,6 +24,7 @@ pub mod google_calendar;
 pub mod graph;
 pub mod imap;
 mod job;
+pub mod quota;
 mod session;
 mod sign_in;
 pub mod smtp;
@@ -33,6 +35,7 @@ mod watch;
 pub use calendar::{CalendarSession, CallError, EventsRead, Next};
 pub use credentials::{Credentials, RefreshToken};
 pub use job::{Answer, Done, Job, Listing, Performed, ReadBack, Reply, SaveAnswer, SaveReply, run};
+pub use quota::Timer;
 pub use session::Session;
 pub use sign_in::sign_in;
 pub use syncing::{Older, Syncing, Turn};
