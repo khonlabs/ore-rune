@@ -394,7 +394,8 @@ impl App {
         let faces = self.refresh_faces();
         let ticked = self.poll_calendar(now, tx);
         self.poll_alerts(now, tx);
-        let read = self.refresh_bodies();
+        // A conversation asked for as Markdown is copied once every body it needs has come.
+        let read = self.refresh_bodies() | reader::poll_transcript(self, tx);
         self.look_nearby();
         self.look_up_thread();
         self.move_list(list, tx);

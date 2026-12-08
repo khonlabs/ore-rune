@@ -1,5 +1,6 @@
 use std::fs;
 
+use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::fixture;
 use ore_feature_settings::UNDO_SEND_CHOICES;
 
@@ -42,6 +43,8 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         appearance: Appearance::Dark,
         remote_content: RemoteContent::Load,
         sender_logos: false,
+        conversation_view: ConversationView::Chat,
+        chat_order: ChatOrder::OldestFirst,
         undo_send: UNDO_SEND_CHOICES[4],
         unread_badge: false,
         notify_new_mail: false,
@@ -52,6 +55,8 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         Choice::Appearance(chosen.appearance),
         Choice::RemoteContent(chosen.remote_content),
         Choice::SenderLogos(chosen.sender_logos),
+        Choice::ConversationView(chosen.conversation_view),
+        Choice::ChatOrder(chosen.chat_order),
         Choice::UndoSend(chosen.undo_send),
         Choice::UnreadBadge(chosen.unread_badge),
         Choice::NotifyNewMail(chosen.notify_new_mail),
@@ -69,6 +74,8 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     let written = [
         r#""appearance": "dark""#,
         r#""reading.sender-logos": false"#,
+        r#""reading.conversation-view": "chat""#,
+        r#""reading.chat-newest-first": false"#,
         r#""sending.undo-send-seconds": 30"#,
         r#""app-icon.unread-count": false"#,
         r#""notifications.new-mail": false"#,
@@ -102,6 +109,8 @@ fn a_preference_kept_in_a_shape_ore_cant_read_starts_at_its_default() {
         "sidebar.order": 7,
         "sidebar.closed-accounts": [2, "three"],
         "appearance": "sepia",
+        "reading.conversation-view": "bubbles",
+        "reading.chat-newest-first": "yes",
         "reading.load-remote-content": "yes",
         "sending.undo-send-seconds": 7,
         "app-icon.unread-count": "on",

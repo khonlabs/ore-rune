@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
 use ore_core::{AccountEdit, AccountId, MailStore, Platform, fixture};
 use ore_ui::keys::{Keys, Shortcut, ShortcutGroup};
@@ -190,27 +191,36 @@ pub(crate) fn shown(rt: &Runtime<Host>, key: &str) -> bool {
 
 /// Presses the segment named `name` of a choice or of the tabs.
 pub(crate) fn pick(rt: &mut Runtime<Host>, name: &str) {
-    let segment = |rt: &Runtime<Host>| {
-        let found = element(rt, |e| matches!(e.role, "radio" | "tab") && e.label.as_deref() == Some(name));
-        found.unwrap_or_else(|| panic!("a segment named {name}")).rect
-    };
-    // Scrolled to, as the person would, when the page runs past the panel.
+    let [x, y, w, h] = reach(rt, name, |e| matches!(e.role, "radio" | "tab") && e.label.as_deref() == Some(name));
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+/// Clicks the control keyed `key`, scrolled to first.
+pub(crate) fn press(rt: &mut Runtime<Host>, key: &str) {
+    reach(rt, key, |e| e.key.as_deref() == Some(key));
+    rt.click(key);
+    settle(rt);
+}
+
+/// Where the element `found` picks out, `what`, is, scrolled to, as the person would, when the
+/// page runs past the panel.
+fn reach(rt: &mut Runtime<Host>, what: &str, found: impl Fn(&ElementInfo) -> bool) -> [f32; 4] {
+    let at = |rt: &Runtime<Host>| element(rt, &found).unwrap_or_else(|| panic!("{what} is shown")).rect;
     let page = element(rt, |e| e.key.as_deref().is_some_and(|key| key.starts_with("settings-page-")));
     let [px, top, pw, ph] = page.expect("a page shows").rect;
     for _ in 0..24 {
-        let [_, y, _, h] = segment(rt);
+        let [_, y, _, h] = at(rt);
         if y >= top && y + h <= top + ph {
             break;
         }
         rt.wheel(px + pw / 2.0, top + ph / 2.0, if y < top { 60.0 } else { -60.0 });
         settle(rt);
     }
-    let [x, y, w, h] = segment(rt);
-    let (x, y) = (x + w / 2.0, y + h / 2.0);
-    rt.pointer_move(x, y);
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    settle(rt);
+    at(rt)
 }
 
 /// The gear opens Settings, on its first page.
@@ -287,6 +297,24 @@ fn the_unread_count_on_the_icon_is_offered_where_the_platform_shows_one() {
         }
         None => assert!(rt.find("settings-unread-badge").is_none()),
     }
+}
+
+#[test]
+fn conversations_read_as_threads_or_as_chats_newest_first_or_last() {
+    let mut rt = opened();
+    pick(&mut rt, "Chat");
+    assert_eq!(rt.state.choices.conversation_view, ConversationView::Chat);
+    press(&mut rt, "settings-chat-newest-first");
+    assert_eq!(rt.state.choices.chat_order, ChatOrder::OldestFirst);
+    pick(&mut rt, "Thread");
+    assert_eq!(
+        rt.state.made,
+        [
+            Choice::ConversationView(ConversationView::Chat),
+            Choice::ChatOrder(ChatOrder::OldestFirst),
+            Choice::ConversationView(ConversationView::Thread),
+        ]
+    );
 }
 
 #[test]

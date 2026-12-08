@@ -1,0 +1,229 @@
+//! One message of a chat: a bubble of what it says itself, the person's own on the right and
+//! everyone else's on the left beside their sender's face. The first of a run of one sender's
+//! carries their name; each carries when it was sent, and marks one unread or flagged.
+//!
+//! Brief, it shows what its sender wrote ([`ore_core::document::fresh`]), its first blocks only
+//! when long, under Show More. Whole, it shows who it went to and everything it carries, the
+//! history and the signature included. Its sender's name, its chevron and Return open it whole and
+//! brief again; a secondary press opens its menu: answer it, file it, mark it, copy it.
+
+use std::f32::consts::PI;
+
+use ore_core::chat::{Bubble, Side};
+use ore_core::document::fresh;
+use ore_core::{Attachment, Message, MessageId};
+use ore_ui::{Scheme, format, icons, space, widgets};
+use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
+
+use crate::chat::{self, Unfold};
+use crate::{ReaderHost, Reading, answer, body, card, files, invitation, menu};
+
+/// How many characters a brief bubble shows before Show More, in whole blocks.
+const BRIEF: usize = 1_200;
+
+/// How much room is kept beside a bubble, on the side away from its sender: it never spans the
+/// reader.
+const GUTTER: f32 = 12.0 * space::GRID;
+
+/// The key of `message`'s bubble, as the chat's rows know it.
+pub(crate) fn key(message: MessageId) -> String {
+    format!("reader-bubble-{}", message.0)
+}
+
+/// `bubble`'s row in the chat of `open`.
+pub(crate) fn view<H: ReaderHost>(host: &H, bubble: Bubble, open: MessageId, scheme: &Scheme) -> El {
+    let Some(message) = host.store().message(bubble.message) else { return el().key(key(bubble.message)) };
+    let k = &scheme.kit;
+    let id = message.id;
+    let unfold = host.reader().chat.unfold(id);
+    let outgoing = bubble.side == Side::Outgoing;
+
+    let mut inside = col().w_full().gap(space::SM);
+    if bubble.leads || unfold == Some(Unfold::Whole) {
+        inside = inside.child(sender::<H>(host, message, outgoing, unfold, k));
+    }
+    if unfold == Some(Unfold::Whole) {
+        inside = inside.children(card::addresses(message, k));
+    }
+    inside = inside.child(content(host, message, unfold, scheme)).child(footer::<H>(message, outgoing, unfold, scheme));
+
+    let balloon = col()
+        .key(format!("reader-bubble-{}-balloon", id.0))
+        .shrink()
+        .min_w(0.0)
+        .px(space::MD)
+        .py(space::SM)
+        .radius(k.radius.lg)
+        .child(inside);
+    let balloon = if outgoing { balloon.fill(k.c.layer_01) } else { balloon.border(1.0, k.c.border_muted) };
+    let gutter = el().grow(1.0).min_w(GUTTER);
+    let mut line =
+        row().key(key(id)).w_full().items_start().gap(space::SM).pt(if bubble.leads { space::SM } else { 0.0 });
+    line = if outgoing {
+        line.child(gutter).child(balloon)
+    } else {
+        let face = if bubble.leads {
+            widgets::face(scheme, &message.from.initials(), host.logo(&message.from.email))
+        } else {
+            el().size(widgets::AVATAR, widgets::AVATAR)
+        };
+        line.child(face).child(balloon).child(gutter)
+    };
+    let name = if outgoing { "you" } else { message.from.display_name() };
+    line.role("article")
+        .label(format!("Message from {name}, {}", format::long_date(message.received)))
+        .focusable(true)
+        .keyboard_focus_only()
+        .on_key(move |host: &mut H, key: &KeyEvent, tx: &mut Tx| on_key(host, open, id, key, tx))
+        .on_secondary_press(move |host: &mut H, at, _: &mut Tx| menu::open_on_bubble(host, id, at))
+}
+
+/// Who sent `message`: "You", or their name and, whole, their address; pressing it opens the
+/// bubble whole or brief again. Whole, the buttons that answer it follow.
+fn sender<H: ReaderHost>(host: &H, message: &Message, outgoing: bool, unfold: Option<Unfold>, k: &Kit) -> El {
+    let id = message.id;
+    let whole = unfold == Some(Unfold::Whole);
+    let mut line = row().w_full().gap(space::SM).center_y();
+    let name = if outgoing { "You" } else { message.from.display_name() };
+    let mut who = row()
+        .key(format!("reader-bubble-{}-sender", id.0))
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(space::SM)
+        .center_y()
+        .child(text(name.to_owned()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink());
+    if whole && let Some(email) = card::shown_email(&message.from) {
+        who = who.child(text(email).font(k.ty.small).color(k.c.text_muted).truncate().shrink().selectable(true));
+    }
+    line = line.child(k.interactive(who.on_press(move |host: &mut H| turn(host, id))));
+    if whole {
+        line = line.child(answer::card::<H>(host, id, message.from.display_name(), k));
+    }
+    line
+}
+
+/// What `message` says, as far as `unfold` goes, and the files it came with.
+fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let id = message.id;
+    let mut content = col().w_full().gap(space::SM);
+    if let Some(invited) = host.invitation(id) {
+        content = content.child(invitation::card::<H>(id, invited, scheme));
+    }
+    let files: Vec<&Attachment> = message.files().collect();
+    match host.reading(id) {
+        Reading::Read(document) => {
+            if document.has_remote_images() && !crate::loads_remote_images(host, id) {
+                content = content.child(card::remote_images_withheld::<H>(id, scheme));
+            }
+            let said = fresh(document);
+            if unfold == Some(Unfold::Whole) {
+                content = content.child(body::view(host, id, document, scheme));
+            } else if said.is_empty() && files.is_empty() {
+                content = content.child(
+                    text("No text").key(format!("reader-bubble-{}-empty", id.0)).font(k.ty.small).color(k.c.text_faint),
+                );
+            } else if !said.is_empty() {
+                let brief = if unfold == Some(Unfold::More) { None } else { said.brief(BRIEF) };
+                let shown = said.blocks().take(brief.unwrap_or(usize::MAX));
+                content = content.child(body::view_blocks(host, id, document, shown, scheme));
+                if brief.is_some() {
+                    content = content.child(show_more::<H>(id, k));
+                }
+            }
+        }
+        Reading::Pending => content = content.child(card::loading(id, scheme)),
+        Reading::Unavailable => content = content.child(card::preview(message, host.text_scale(), scheme)),
+        Reading::Failed(why) => {
+            content = content.child(card::download_failed::<H>(id, why, scheme));
+            content = content.child(card::preview(message, host.text_scale(), scheme));
+        }
+    }
+    if !files.is_empty() {
+        content = content.child(files::chips(host, id, &files, scheme));
+    }
+    content
+}
+
+/// The button under a long message's first blocks that shows the rest.
+fn show_more<H: ReaderHost>(message: MessageId, k: &Kit) -> El {
+    Button::new("Show More")
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .on_press(move |host: &mut H| host.reader_mut().chat.set_unfold(message, Some(Unfold::More)))
+        .build(k)
+        .key(format!("reader-bubble-{}-more", message.0))
+}
+
+/// When `message` was sent, whether it is unread or flagged (its files show above), and the chevron that opens it whole
+/// or brief again.
+fn footer<H: ReaderHost>(message: &Message, outgoing: bool, unfold: Option<Unfold>, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let id = message.id;
+    let mut line = row().w_full().gap(space::SM).center_y();
+    if outgoing {
+        line = line.child(el().grow(1.0));
+    }
+    if !message.is_read() {
+        line = line
+            .child(widgets::unread_dot(scheme.signal).key(format!("reader-bubble-{}-unread", id.0)).label("Unread"));
+    }
+    if message.is_flagged() {
+        line = line.child(icon(&icons::FLAG_FILLED, 12.0).color(scheme.signal).label("Flagged"));
+    }
+    line = line
+        .child(
+            text(format::time_of_day(message.received))
+                .key(format!("reader-bubble-{}-time", id.0))
+                .font(k.ty.small)
+                .color(k.c.text_muted),
+        )
+        .child(chevron::<H>(id, unfold == Some(Unfold::Whole), k));
+    if !outgoing {
+        line = line.child(el().grow(1.0));
+    }
+    line
+}
+
+/// The button that opens message `id` whole, or brief again: a chevron turning over between the
+/// two, as a message of a thread has.
+fn chevron<H: ReaderHost>(id: MessageId, whole: bool, k: &Kit) -> El {
+    let glyph = k.glyph.chevron_down;
+    let turned = if whole { PI } else { 0.0 };
+    IconButton::from_el_with(move |ink| icon(glyph, 14.0).color(ink).rotate(turned))
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label(if whole { "Show Less" } else { "Show Full Message" })
+        .help(if whole { "Show what it says alone" } else { "Show who it went to and everything it quotes" })
+        .on_press(move |host: &mut H| turn(host, id))
+        .build(k)
+        .key(format!("reader-bubble-{}-turn", id.0))
+        .expanded(whole)
+}
+
+/// Opens `message`'s bubble whole, or brief again.
+pub(crate) fn turn<H: ReaderHost>(host: &mut H, message: MessageId) {
+    let chat = &mut host.reader_mut().chat;
+    let next = if chat.unfold(message) == Some(Unfold::Whole) { None } else { Some(Unfold::Whole) };
+    chat.set_unfold(message, next);
+}
+
+/// Return opens the focused bubble whole or brief again; ↑ and ↓ go to the bubble above and below.
+fn on_key<H: ReaderHost>(host: &mut H, open: MessageId, message: MessageId, key: &KeyEvent, tx: &mut Tx) -> bool {
+    let by: isize = match key.key {
+        Key::Enter => {
+            turn(host, message);
+            return true;
+        }
+        Key::Up => -1,
+        Key::Down => 1,
+        _ => return false,
+    };
+    let messages: Vec<MessageId> = chat::rows(host, open).iter().filter_map(|row| row.message()).collect();
+    let Some(at) = messages.iter().position(|&m| m == message) else { return false };
+    let Some(&next) = at.checked_add_signed(by).and_then(|n| messages.get(n)) else { return true };
+    tx.scroll_into_view(self::key(next));
+    tx.focus(self::key(next), true);
+    true
+}

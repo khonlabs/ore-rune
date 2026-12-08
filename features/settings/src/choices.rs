@@ -1,5 +1,6 @@
 //! What the person chooses in Settings for the whole app: how it looks, whether pictures on the
-//! web load unasked, how long a message sent can be taken back, whether Ore's icon counts the
+//! web load unasked, whether conversations read as threads or as chats and which end of a chat
+//! is newest, how long a message sent can be taken back, whether Ore's icon counts the
 //! mail unread, whether Ore tells of new mail and alerts before events in the system's
 //! notifications, and whether single keys act on mail. The host keeps them between launches, in
 //! the plain terms each names itself by, and hands them back as Ore starts; it carries each out
@@ -7,6 +8,7 @@
 
 use std::time::Duration;
 
+use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
 use rune::ColorScheme;
 
@@ -17,6 +19,10 @@ pub struct Choices {
     pub remote_content: RemoteContent,
     /// Whether a person writing from a company's domain shows its logo in place of their initials.
     pub sender_logos: bool,
+    /// How conversations read: as a thread or as a chat. The reader's switch changes it too.
+    pub conversation_view: ConversationView,
+    /// Which end of a chat the newest message is at.
+    pub chat_order: ChatOrder,
     /// How long a message sent is held for the person to take it back: one of
     /// [`UNDO_SEND_CHOICES`].
     pub undo_send: Duration,
@@ -35,12 +41,14 @@ pub struct Choices {
 
 impl Choices {
     /// The defaults: the system's appearance, pictures on the web on request, senders' logos,
-    /// five seconds to take a message back, the unread count on the icon, notifications of new
+    /// conversations as threads, the newest message at the top of a chat, five seconds to take a message back, the unread count on the icon, notifications of new
     /// mail, alerts before events, single keys on.
     pub const DEFAULT: Self = Self {
         appearance: Appearance::System,
         remote_content: RemoteContent::Ask,
         sender_logos: true,
+        conversation_view: ConversationView::Thread,
+        chat_order: ChatOrder::NewestFirst,
         undo_send: UNDO_SEND_CHOICES[1],
         unread_badge: true,
         notify_new_mail: true,
@@ -55,6 +63,8 @@ pub enum Choice {
     Appearance(Appearance),
     RemoteContent(RemoteContent),
     SenderLogos(bool),
+    ConversationView(ConversationView),
+    ChatOrder(ChatOrder),
     UndoSend(Duration),
     UnreadBadge(bool),
     NotifyNewMail(bool),
@@ -68,6 +78,8 @@ impl Choices {
             Choice::Appearance(appearance) => self.appearance = appearance,
             Choice::RemoteContent(remote_content) => self.remote_content = remote_content,
             Choice::SenderLogos(on) => self.sender_logos = on,
+            Choice::ConversationView(view) => self.conversation_view = view,
+            Choice::ChatOrder(order) => self.chat_order = order,
             Choice::UndoSend(undo_send) => self.undo_send = undo_send,
             Choice::UnreadBadge(on) => self.unread_badge = on,
             Choice::NotifyNewMail(on) => self.notify_new_mail = on,

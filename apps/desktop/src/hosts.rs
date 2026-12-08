@@ -8,6 +8,7 @@ use ore_calendar::event::{EventId, Response};
 use ore_calendar::sync::Searched;
 use ore_calendar::{CalendarId, CalendarIntent, CalendarStore};
 use ore_core::adding::{Offer, Service};
+use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Href, RemoteContent, SourceId};
 use ore_core::selection::Event;
 use ore_core::server_search;
@@ -356,6 +357,18 @@ impl ReaderHost for App {
 
     fn text_scale(&self) -> TextScale {
         self.text_scale
+    }
+
+    fn conversation_view(&self) -> ConversationView {
+        self.choices.conversation_view
+    }
+
+    fn chat_order(&self) -> ChatOrder {
+        self.choices.chat_order
+    }
+
+    fn choose_conversation_view(&mut self, view: ConversationView) {
+        self.make_choice(Choice::ConversationView(view));
     }
 
     fn apply(&mut self, intent: MailIntent, _: &mut Tx) {

@@ -31,6 +31,19 @@ fn days_are_counted_on_the_calendar_not_in_spans_of_a_day() {
 }
 
 #[test]
+fn a_chats_days_read_today_yesterday_then_their_date() {
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    // Saturday 5 December 2026, a minute past midnight in Bangkok.
+    let now = at("2026-12-04T17:01:00Z");
+    let day = |s: &str| s.parse::<Date>().unwrap();
+    assert_eq!(day_in(day("2026-12-05"), now, &bangkok), "Today");
+    assert_eq!(day_in(day("2026-12-04"), now, &bangkok), "Yesterday");
+    assert_eq!(day_in(day("2026-12-03"), now, &bangkok), "3 Dec");
+    assert_eq!(day_in(day("2025-12-03"), now, &bangkok), "3 Dec 2025");
+    assert_eq!(day_in(day("2026-12-07"), now, &bangkok), "7 Dec", "still to come");
+}
+
+#[test]
 fn a_time_still_to_come_shows_its_date() {
     let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
     let now = at("2026-12-05T05:00:00Z");

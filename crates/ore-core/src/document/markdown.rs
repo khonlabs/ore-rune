@@ -1,0 +1,225 @@
+//! A document's blocks written out as text: as Markdown ([`markdown`]), for a transcript of a
+//! conversation, or as plain text ([`plain`]), as a message's words copy. Pictures are their words
+//! alone, never their addresses: a picture on the web loaded from a pasted transcript would tell
+//! its sender the message was read.
+
+use std::ops::Range;
+
+use super::{Block, ListKind, Style, Table, Text};
+
+/// `blocks` as Markdown: paragraphs a blank line apart, headings, lists, quotes, code, tables and
+/// links as Markdown writes them, and bold, italic, strikethrough and code within the text. A line
+/// break within a paragraph stays one.
+pub fn markdown<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> String {
+    Writer { flavor: Flavor::Markdown }.blocks(blocks)
+}
+
+/// `blocks` as plain text, as the reader copies them: paragraphs a blank line apart, list items
+/// behind their bullets or numbers, quotes behind "> ", a table's cells a tab apart.
+pub fn plain<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> String {
+    Writer { flavor: Flavor::Plain }.blocks(blocks)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flavor {
+    Markdown,
+    Plain,
+}
+
+struct Writer {
+    flavor: Flavor,
+}
+
+impl Writer {
+    fn blocks<'a>(&self, blocks: impl IntoIterator<Item = &'a Block>) -> String {
+        let written: Vec<String> =
+            blocks.into_iter().map(|block| self.block(block)).filter(|w| !w.is_empty()).collect();
+        written.join("\n\n")
+    }
+
+    fn block(&self, block: &Block) -> String {
+        let markdown = self.flavor == Flavor::Markdown;
+        match block {
+            Block::Paragraph(text) => self.text(text).trim().to_owned(),
+            Block::Heading(heading) if markdown => {
+                let level = usize::from(heading.level.clamp(1, 6));
+                format!("{} {}", "#".repeat(level), self.text(&heading.text).trim())
+            }
+            Block::Heading(heading) => heading.text.content().trim().to_owned(),
+            Block::Preformatted(text) if markdown => {
+                let fence = "`".repeat(longest_run(text.content(), '`').max(2) + 1);
+                format!("{fence}\n{}\n{fence}", text.content().trim_end_matches('\n'))
+            }
+            Block::Preformatted(text) => text.content().trim_end_matches('\n').to_owned(),
+            Block::Quote(inner) => prefixed(&self.blocks(inner), "> ", ">"),
+            Block::List(list) => {
+                let items = list.items.iter().enumerate().map(|(n, item)| {
+                    let marker = match (list.kind, self.flavor) {
+                        (ListKind::Bullets, Flavor::Markdown) => "-".to_owned(),
+                        (ListKind::Bullets, Flavor::Plain) => "•".to_owned(),
+                        (ListKind::Numbers { start }, _) => format!("{}.", u64::from(start) + n as u64),
+                    };
+                    let indent = " ".repeat(marker.chars().count() + 1);
+                    let item = self.blocks(item);
+                    let mut lines = item.lines();
+                    let first = format!("{marker} {}", lines.next().unwrap_or_default());
+                    let rest =
+                        lines.map(|line| if line.is_empty() { String::new() } else { format!("{indent}{line}") });
+                    std::iter::once(first).chain(rest).collect::<Vec<_>>().join("\n")
+                });
+                items.collect::<Vec<_>>().join("\n")
+            }
+            Block::Table(table) => self.table(table),
+            Block::Images(images) => {
+                let words = images.iter().filter(|image| !image.alt.trim().is_empty());
+                words.map(|image| format!("[Image: {}]", image.alt.trim())).collect::<Vec<_>>().join(" ")
+            }
+            Block::Rule if markdown => "---".to_owned(),
+            Block::Rule => String::new(),
+        }
+    }
+
+    /// A table as Markdown writes one, its first row its head; plain, its cells a tab apart.
+    fn table(&self, table: &Table) -> String {
+        let markdown = self.flavor == Flavor::Markdown;
+        let cell = |blocks: &[Block]| {
+            let words = self.blocks(blocks).replace('\n', " ");
+            if markdown { words.replace('|', "\\|") } else { words }
+        };
+        let rows: Vec<Vec<String>> = table
+            .rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .flat_map(|c| std::iter::once(cell(&c.blocks)).chain((1..c.span).map(|_| String::new())))
+                    .collect()
+            })
+            .collect();
+        if !markdown {
+            return rows.iter().map(|row| row.join("\t")).collect::<Vec<_>>().join("\n");
+        }
+        let columns = table.columns().max(1);
+        let line = |row: &[String]| {
+            let cells = (0..columns).map(|n| row.get(n).map_or("", String::as_str));
+            format!("| {} |", cells.collect::<Vec<_>>().join(" | "))
+        };
+        let mut lines = Vec::with_capacity(rows.len() + 1);
+        for (n, row) in rows.iter().enumerate() {
+            lines.push(line(row));
+            if n == 0 {
+                lines.push(format!("|{}", " --- |".repeat(columns)));
+            }
+        }
+        lines.join("\n")
+    }
+
+    /// `text` with its styles and links, as the flavor writes them.
+    fn text(&self, text: &Text) -> String {
+        if self.flavor == Flavor::Plain {
+            return text.content().to_owned();
+        }
+        let content = text.content();
+        let mut out = String::with_capacity(content.len());
+        let runs = runs(text);
+        for (n, run) in runs.iter().enumerate() {
+            let opens_link = run.link.is_some() && (n == 0 || runs[n - 1].link != run.link);
+            let closes_link = run.link.is_some() && runs.get(n + 1).is_none_or(|next| next.link != run.link);
+            let link = run.link.map(|l| &text.links()[l]);
+            let autolink = link.is_some_and(|l| content[l.range.clone()] == *l.href.as_str() && l.range == run.range);
+            if autolink {
+                out.push_str(&format!("<{}>", content[run.range.clone()].trim()));
+                continue;
+            }
+            if opens_link {
+                out.push('[');
+            }
+            out.push_str(&styled(&content[run.range.clone()], run.style));
+            if closes_link && let Some(link) = link {
+                let href = link.href.as_str();
+                if href.contains([' ', '(', ')']) {
+                    out.push_str(&format!("](<{href}>)"));
+                } else {
+                    out.push_str(&format!("]({href})"));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A stretch of text in one style, in one link or none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Run {
+    range: Range<usize>,
+    style: Style,
+    /// Which of the text's links it is in.
+    link: Option<usize>,
+}
+
+/// `text` cut where a style or a link starts or ends, each stretch with every style over it,
+/// neighbours alike joined.
+fn runs(text: &Text) -> Vec<Run> {
+    let content = text.content();
+    let mut edges: Vec<usize> = vec![0, content.len()];
+    edges.extend(text.styles().iter().flat_map(|s| [s.range.start, s.range.end]));
+    edges.extend(text.links().iter().flat_map(|l| [l.range.start, l.range.end]));
+    edges.sort_unstable();
+    edges.dedup();
+    let mut runs: Vec<Run> = Vec::new();
+    for pair in edges.windows(2) {
+        let range = pair[0]..pair[1];
+        let covers = |over: &Range<usize>| over.start <= range.start && range.end <= over.end;
+        let style = text.styles().iter().filter(|s| covers(&s.range)).fold(Style::default(), |all, s| Style {
+            bold: all.bold || s.style.bold,
+            italic: all.italic || s.style.italic,
+            underline: all.underline || s.style.underline,
+            strike: all.strike || s.style.strike,
+            code: all.code || s.style.code,
+        });
+        let link = text.links().iter().position(|l| covers(&l.range));
+        match runs.last_mut() {
+            Some(last) if last.style == style && last.link == link => last.range.end = range.end,
+            _ => runs.push(Run { range, style, link }),
+        }
+    }
+    runs
+}
+
+/// `words` behind the marks of `style`, the whitespace at either end outside them, where Markdown
+/// reads marks.
+fn styled(words: &str, style: Style) -> String {
+    let inner = words.trim();
+    if inner.is_empty() || style == (Style { underline: style.underline, ..Style::default() }) {
+        return words.to_owned();
+    }
+    let lead = &words[..words.len() - words.trim_start().len()];
+    let trail = &words[words.trim_end().len()..];
+    if style.code {
+        let ticks = "`".repeat(longest_run(inner, '`') + 1);
+        let pad = if inner.starts_with('`') || inner.ends_with('`') { " " } else { "" };
+        return format!("{lead}{ticks}{pad}{inner}{pad}{ticks}{trail}");
+    }
+    let marks = [(style.strike, "~~"), (style.bold, "**"), (style.italic, "*")];
+    let open: String = marks.iter().filter(|(on, _)| *on).map(|(_, mark)| *mark).collect();
+    let close: String = marks.iter().rev().filter(|(on, _)| *on).map(|(_, mark)| *mark).collect();
+    format!("{lead}{open}{inner}{close}{trail}")
+}
+
+/// `text` with every line behind `prefix`, an empty line behind `bare`.
+fn prefixed(text: &str, prefix: &str, bare: &str) -> String {
+    let lines = text.lines().map(|line| if line.is_empty() { bare.to_owned() } else { format!("{prefix}{line}") });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// The longest run of `c` in `text`.
+fn longest_run(text: &str, c: char) -> usize {
+    let (mut longest, mut run) = (0, 0);
+    for found in text.chars() {
+        run = if found == c { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    longest
+}
+
+#[cfg(test)]
+mod tests;
