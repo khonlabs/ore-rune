@@ -5,14 +5,18 @@
 //!
 //! Each message opens at the top of its conversation, wherever the last one was scrolled to: the
 //! page is keyed by the open message, so another is a page of its own.
+//!
+//! Over either view, the header switches between the thread and the chat ([`crate::chat`]), and
+//! copies the conversation as Markdown ([`crate::transcript`]).
 
+use ore_core::chat::ConversationView;
 use ore_core::{Message, MessageId};
 use ore_ui::keys::{Keys, Shortcut, on_mac};
 use ore_ui::{Scheme, icons, space};
-use rune::{Chord, ChordKey, ChordMod, El, ScrollSpec, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
+use rune::{Chord, ChordKey, ChordMod, El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, SegmentedControl};
 
-use crate::{Fold, ReaderHost, card};
+use crate::{Fold, ReaderHost, card, chat, transcript};
 
 /// The keys that open up every message of the conversation, and close them: Gmail's single keys,
 /// and on a Mac Apple Mail's ⌥⌘→ and ⌥⌘← ([`on_mac`]).
@@ -40,8 +44,11 @@ pub(crate) fn shortcuts() -> Vec<Shortcut> {
         .to_vec()
 }
 
-/// The conversation of `open`, the message open in the reader.
+/// The conversation of `open`, the message open in the reader, as a thread or as a chat.
 pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> El {
+    if host.conversation_view() == ConversationView::Chat {
+        return chat::view(host, open, scheme);
+    }
     let store = host.store();
     let messages: Vec<(&Message, Fold)> = store
         .conversation(open.id)
@@ -65,7 +72,13 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> 
             .px(space::MD)
             .py(space::LG)
             .gap(space::SM)
-            .child(header::<H>(open, &messages, host.single_keys(), scheme))
+            .child(header(
+                host,
+                open,
+                messages.len(),
+                Some(messages.iter().any(|&(_, fold)| fold == Fold::Closed)),
+                scheme,
+            ))
             .child(list),
     )
 }
@@ -75,9 +88,17 @@ fn page_key(open: MessageId) -> String {
     format!("reader-{}", open.0)
 }
 
-/// The conversation's subject, flagged when the open message is, and, when there is more than
-/// one message, how many there are and the button that opens up or closes them all.
-fn header<H: ReaderHost>(open: &Message, messages: &[(&Message, Fold)], single_keys: bool, scheme: &Scheme) -> El {
+/// The conversation's subject, flagged when the open message is; then how many messages it has
+/// when more than one, the button that opens up or closes them all in a thread (`any_closed`
+/// says whether one is closed, none in a chat), Copy as Markdown, and the switch between the
+/// thread and the chat.
+pub(crate) fn header<H: ReaderHost>(
+    host: &H,
+    open: &Message,
+    count: usize,
+    any_closed: Option<bool>,
+    scheme: &Scheme,
+) -> El {
     let k = &scheme.kit;
     let mut subject = row().w_full().gap(space::SM).child(
         text(open.display_subject().to_owned())
@@ -93,25 +114,57 @@ fn header<H: ReaderHost>(open: &Message, messages: &[(&Message, Fold)], single_k
         subject =
             subject.child(icon(&icons::FLAG_FILLED, 16.0).key("reader-flagged").color(scheme.signal).label("Flagged"));
     }
-    let mut header = col().key("reader-header").w_full().px(space::SM).gap(space::XS).child(subject);
-    if messages.len() > 1 {
-        let any_closed = messages.iter().any(|&(_, fold)| fold == Fold::Closed);
-        header = header.child(
-            row()
-                .w_full()
-                .gap(space::SM)
-                .center_y()
-                .child(
-                    text(format!("{} messages", messages.len()))
-                        .key("reader-count")
-                        .font(k.ty.small)
-                        .color(k.c.text_muted)
-                        .grow(1.0),
-                )
-                .child(fold_all_button::<H>(any_closed, single_keys, k)),
-        );
+    let mut tools = row().w_full().gap(space::SM).center_y();
+    if count > 1 {
+        tools =
+            tools.child(text(format!("{count} messages")).key("reader-count").font(k.ty.small).color(k.c.text_muted));
     }
-    header
+    tools = tools.child(el().grow(1.0));
+    if count > 1
+        && let Some(any_closed) = any_closed
+    {
+        tools = tools.child(fold_all_button::<H>(any_closed, host.single_keys(), k));
+    }
+    tools = tools.child(copy_button::<H>(transcript::gathering(host, open.id), k)).child(view_switch::<H>(host, k));
+    col().key("reader-header").w_full().px(space::SM).gap(space::XS).child(subject).child(tools)
+}
+
+/// The button that copies the conversation as Markdown; a loader in its place while the bodies it
+/// needs are on their way.
+fn copy_button<H: ReaderHost>(gathering: bool, k: &Kit) -> El {
+    let button = if gathering {
+        IconButton::from_el(Loader::new().size(space::MD).color(k.c.icon_muted).build(k))
+    } else {
+        IconButton::new(&icons::DUPLICATE)
+    };
+    button
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label("Copy as Markdown")
+        .help("Copy the conversation as Markdown")
+        .on_press_tx(|host: &mut H, tx: &mut Tx| {
+            transcript::copy_as_markdown(host, tx);
+        })
+        .build(k)
+        .key("reader-copy-markdown")
+}
+
+/// The switch between reading the conversation as a thread and as a chat.
+fn view_switch<H: ReaderHost>(host: &H, k: &Kit) -> El {
+    let titles = ConversationView::ALL.map(ConversationView::title);
+    let picked = ConversationView::ALL.iter().position(|&view| view == host.conversation_view());
+    SegmentedControl::new(&titles, picked)
+        .label("Conversation view")
+        .fit()
+        .help(0, "Each message in full, one after another")
+        .help(1, "What each message says, as a chat")
+        .on_pick(|host: &mut H, picked: usize, _: &mut Tx| {
+            if let Some(&view) = ConversationView::ALL.get(picked) {
+                host.choose_conversation_view(view);
+            }
+        })
+        .build(k)
+        .key("reader-view")
 }
 
 /// Expand All while a message is closed, Collapse All once none is.
@@ -142,9 +195,12 @@ pub fn expand_all<H: ReaderHost>(host: &mut H, opened: bool) -> bool {
 }
 
 /// The messages of the open conversation that opening up every one (`opened`), or closing them,
-/// would turn: none while no message is open.
+/// would turn: none while no message is open, or while it reads as a chat.
 pub(crate) fn turning<H: ReaderHost>(host: &H, opened: bool) -> Vec<MessageId> {
     let Some(open) = host.selection().open() else { return Vec::new() };
+    if host.conversation_view() == ConversationView::Chat {
+        return Vec::new();
+    }
     let store = host.store();
     store
         .conversation(open)

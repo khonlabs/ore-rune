@@ -10,6 +10,7 @@ mod address;
 pub mod avatar;
 mod body;
 mod change;
+pub mod chat;
 pub mod compose;
 pub mod document;
 mod draft;

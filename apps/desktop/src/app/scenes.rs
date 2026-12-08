@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use ore_calendar::EventId;
 use ore_core::adding::{Field, Kind, NotSignedIn, Offer, Service};
+use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::outbox::Failure;
 use ore_core::request::HOLD;
 use ore_core::selection::Event;
@@ -41,6 +42,17 @@ pub(crate) const SCENES: &[Scene] = &[
     ("reading-accent", |s: &mut App| {
         s.follow_accent(Arc::new(AlwaysChosen));
         scene_open_first(s);
+    }),
+    // The design conversation as a chat: Ploy's bubbles on the left, the person's on the right.
+    ("reading-chat", |s: &mut App| {
+        s.make_choice(settings::Choice::ConversationView(ConversationView::Chat));
+        scene_reading(s, fixture::WORK_INBOX);
+    }),
+    // …oldest first, as a chat app has it: the newest at the foot, the person's answer over it.
+    ("reading-chat-oldest-first", |s: &mut App| {
+        s.make_choice(settings::Choice::ConversationView(ConversationView::Chat));
+        s.make_choice(settings::Choice::ChatOrder(ChatOrder::OldestFirst));
+        scene_reading(s, fixture::WORK_INBOX);
     }),
     ("empty", |s: &mut App| s.open_scope(Scope::Mailbox(fixture::WORK_TRASH))),
     // The mail file couldn't be opened.

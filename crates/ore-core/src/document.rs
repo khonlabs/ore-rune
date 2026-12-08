@@ -8,14 +8,18 @@
 //! Nothing in a document runs, loads by itself or restyles the app: it has no scripts, no
 //! colours, no fonts and no sizes beyond a picture's.
 
+mod fresh;
 mod link;
+mod markdown;
 mod phone;
 mod web;
 
 use std::ops::Range;
 use std::sync::Arc;
 
+pub use fresh::{Fresh, fresh};
 pub use link::{Destination, Href, LinkCheck, LinkRisk};
+pub use markdown::{markdown, plain};
 pub use phone::phone_numbers;
 pub use web::web_addresses;
 

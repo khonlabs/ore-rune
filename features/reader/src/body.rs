@@ -18,6 +18,18 @@ use crate::{Picture, ReaderHost, links};
 
 /// `message`'s `document`, keyed `reader-body-<id>`.
 pub(crate) fn view<H: ReaderHost>(host: &H, message: MessageId, document: &Document, scheme: &Scheme) -> El {
+    view_blocks(host, message, document, &document.blocks, scheme)
+}
+
+/// `blocks` of `message`'s `document`, as [`view`] shows the whole of it: what a chat's bubble
+/// shows of it.
+pub(crate) fn view_blocks<'b, H: ReaderHost>(
+    host: &H,
+    message: MessageId,
+    document: &Document,
+    blocks: impl IntoIterator<Item = &'b Block>,
+    scheme: &Scheme,
+) -> El {
     let page = Page {
         host,
         message,
@@ -27,10 +39,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, message: MessageId, document: &Docum
         scale: host.text_scale(),
         k: &scheme.kit,
     };
-    page.blocks(&document.blocks, Setting::default())
-        .key(format!("reader-body-{}", message.0))
-        .w_full()
-        .selection_group(true)
+    page.blocks(blocks, Setting::default()).key(format!("reader-body-{}", message.0)).w_full().selection_group(true)
 }
 
 /// How the text of a block is set by what it sits in.
@@ -65,8 +74,8 @@ enum Shown<'a> {
 }
 
 impl<H: ReaderHost> Page<'_, H> {
-    fn blocks(&self, blocks: &[Block], setting: Setting) -> El {
-        col().gap(prose::BLOCK_GAP).children(blocks.iter().map(|block| self.block(block, setting)))
+    fn blocks<'b>(&self, blocks: impl IntoIterator<Item = &'b Block>, setting: Setting) -> El {
+        col().gap(prose::BLOCK_GAP).children(blocks.into_iter().map(|block| self.block(block, setting)))
     }
 
     fn block(&self, block: &Block, setting: Setting) -> El {
