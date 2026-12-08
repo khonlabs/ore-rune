@@ -24,8 +24,8 @@ pub enum Listing {
     Glimpsed,
     /// Every event from a year back on; what changed since is read from `token`.
     Read { token: String },
-    /// Being read again whole from `since` on, its token having run out: an event of that stretch
-    /// its service doesn't list again by the end is gone.
+    /// Being read whole from `since` on, after a first look at its weeks or its token having run
+    /// out: an event of that stretch its service doesn't list again by the end is gone.
     Rereading { since: Timestamp },
 }
 
@@ -127,9 +127,9 @@ impl CalendarStore {
         shown.into_iter().chain(read_before).map(|calendar| calendar.id).collect()
     }
 
-    /// Starts reading calendar `id` again whole from `since` on: its token ran out, or the try
-    /// before was cut off. The rows this try lists are noted afresh, for the end of it to take out
-    /// those it didn't.
+    /// Starts reading calendar `id` whole from `since` on: after a first look at its weeks, once
+    /// its token ran out, or as the try before was cut off. The rows this try lists are noted
+    /// afresh, for the end of it to take out those it didn't.
     pub fn begin_rereading(&mut self, id: CalendarId, since: Timestamp) {
         let Some(listed) = self.listed.get_mut(&id) else { return };
         listed.listing = Listing::Rereading { since };

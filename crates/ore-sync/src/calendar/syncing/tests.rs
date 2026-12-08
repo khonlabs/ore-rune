@@ -549,3 +549,21 @@ fn nobody_is_asked_about_signed_out_and_giving_up_ends_what_is_asked() {
     assert_eq!(syncing.find_busy(&mut store, busy_query(), now()), None);
     assert_eq!(syncing.take_busy(), Some((busy_query(), Err(ServerError::NoCredentials))));
 }
+
+#[test]
+fn an_event_deleted_after_the_first_look_and_before_the_whole_read_goes() {
+    let google = google();
+    let mut syncing = Syncing::new(ACCOUNT, now());
+    let mut store = CalendarStore::new();
+    let mut session = session(&google);
+    let mut job = syncing.wake(&mut store, now());
+    while let Some(next) = job {
+        if matches!(&next, Job::Read { calendar, read: EventRead::Since(_), page: None } if calendar.id == MINE) {
+            assert_eq!(titles(&store, MINE), ["review"], "the weeks around today, looked at first");
+            google.put(PRIMARY, json!({ "id": "review", "status": "cancelled" }));
+        }
+        job = syncing.finished(&mut store, run(&mut session, next), now()).job;
+    }
+    assert_eq!(titles(&store, MINE), ["offsite"], "the whole read didn't list it: it went meanwhile");
+    assert!(matches!(store.listing(MINE), Some(Listing::Read { .. })));
+}

@@ -2088,7 +2088,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ผลเมื่อไม่มี worker ทำได้
 - **`Syncing`** (`ore_sync::calendar::syncing`) — ระหว่าง state machine กับ `CalendarStore` เหมือน `Syncing` ของเมล: `wake(now)`
   (คำขอถึงเวลา, full pass ถึงเวลา, หยุดพักจบ), `handle(event)` ทำสิ่งที่ step ขอกับ store (`hurry` คำขอที่รอ, token ของรายชื่อ,
-  `claim`, read ของ listing — ครั้งแรกของการอ่านใหม่ทั้งหมดเรียก `begin_rereading`) แล้วคืน `Job`, `finished(done)` เอาผลลง
+  `claim`, read ของ listing — ครั้งแรกของการอ่านทั้งหมด ทั้งหลังมองสัปดาห์รอบวันนี้ (`Glimpsed` → `Rereading` จาก `HORIZON`:
+  event ที่ถูกลบระหว่างนั้นไม่มี token ไหนบอก) และหลัง token หมด เรียก `begin_rereading`) แล้วคืน `Job`, `finished(done)` เอาผลลง
   store (`apply_calendar_list` + สี + ค่าตั้ง, `apply_events` + listing ถัดไป, `answer` → `Setback` ใน `Turn` ให้ app เขียน
   notice) แล้วคืน job ถัดไป; token หมดอายุ (`Expired`) = อ่านใหม่ทั้งหมดจาก `HORIZON`; `next_wake` บอกเวลาที่ต้องปลุก.
   สีและค่าตั้งอ่านกับรายชื่อในรอบแรกแล้วทุก `EXTRAS_EVERY` (1 ชั่วโมง). `look_back(store, window, now)` = ผู้ใช้ไปที่
