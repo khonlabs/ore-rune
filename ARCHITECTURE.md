@@ -93,8 +93,8 @@ ore-rune/
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost / ComposerHost / OutboxHost / SettingsHost /
 │           │               AccountsHost for App
-│           ├── shell/      view.rs (SplitView: sidebar + Outbox + ปุ่ม Add Account และ Settings | list | reader, dock ของ
-│           │               composer; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings; wash
+│           ├── shell/      view.rs (SplitView: sidebar + Outbox + ปุ่ม Add Account และ Settings | list | reader เมื่อมีเมลที่
+│           │               เลือก (`DetailSplit`; ไม่มีก็ list เต็มความกว้าง), dock ของ composer; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings; wash
 │           │               ตามขอบบนของผิวที่ toolbar กับ content อยู่; ปุ่มซ่อน/แสดง sidebar อยู่ถัดไฟจราจรที่เดิม
 │           │               ทั้งตอน sidebar เปิดและปิด switch Mail | Calendar นำหน้า toolbar)
 │           │               · keys.rs (ตารางคีย์ของหน้าต่าง `WINDOW`/`VIEW`/`LIST` แล้วส่งต่อ reader; รวมทุกตารางให้ Settings)
@@ -203,6 +203,7 @@ ore-rune/
 │   ├── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal), 8pt grid, prose, icons, format, widgets,
 │   │                       keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
 │   │                       `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ),
+│   │                       split (`DetailSplit`: pane กับ detail ข้าง ๆ เมื่อมี, ไม่มีก็ pane เต็มความกว้าง),
 │   │                       wash (สีอ่อนตามขอบบนของผิวหน้าต่าง)
 │   └── ore-update/         ทำให้ Ore เป็นตัวล่าสุด: feed ของ Khon Labs (`Feed`, `Offer`, `Download`: size + SHA-256),
 │                           `Version`, `staging` (app หรือ exe เดียวใน zip ที่แตก, สลับด้วย rename สองครั้งที่ย้อนได้,
@@ -1323,6 +1324,10 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   อะไร (`Left`) จึงไม่ mark read
 - **fallback** — `Selection::fallback(rows)`: แถวแรกที่ไม่ได้เลือกใต้แถวที่เลือกตัวล่างสุด ไม่มีก็แถวใกล้สุดด้านบน;
   `perform` หาไว้ก่อน apply แล้วส่ง `Changed { fallback }` — archive หลายข้อความแล้วแถวใต้มันเปิดต่อ
+- **ไม่มีอะไรเลือก** — `reader::view` คืน `None` (ไม่มีหน้า "No message selected") และ shell ให้ list กว้างเต็ม; เลือกแถวแล้ว
+  reader เข้ามาข้าง list ที่ `list_ratio` (`ore_ui::split::DetailSplit`) และหายเมื่อไม่มีอะไรเลือกอีก (⌘-คลิกข้อความที่เปิด,
+  เปิด scope อื่น, ข้อความสุดท้ายออกจาก list) — list อยู่ที่เดิมใน tree จึงคง scroll และ focus ของช่องค้นหา. scene: `browsing`
+  (All Inboxes ตอนเปิด Ore), test ใน `shell/view/tests.rs`
 - **list** — listbox `multiselectable` แถวเป็น option ที่ `checked`; `virtual_selected_row` ตาม `Selection::focus` (ข้อความที่เปิด
   หรือปลายช่วงที่ ⇧ วาดล่าสุด) จึงเลื่อนมาให้เห็นเสมอ; ⌘A ของหน้าต่างเลือกทุกแถว เว้นแต่ช่องพิมพ์หรือข้อความที่ลากเลือกใช้มันอยู่
 - **หลายข้อความ (`reader/several`)** — reader แสดงกองการ์ด (ใหม่สุดบน อีกไม่เกินสองแผ่นข้างใต้), "N messages selected"
@@ -1388,7 +1393,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
     menu และคีย์ ⌘+ ⌘- ⌘0; เก็บเป็น percent, ค่าที่อยู่ระหว่างขั้นหรือนอกช่วงลงที่ขั้นใกล้สุด (`TextScale::nearest`)
   - demo, snapshot และ test ใช้ `Prefs::memory()` จึงไม่แตะ preferences ของผู้ใช้; test ที่ต้องการไฟล์ใช้ `Prefs::at`
 - **หน้าต่างจัดไว้อย่างไร (`app/layout.rs`)** — `Layout`: กรอบบน desktop (`Frame`), ความกว้างของ sidebar และว่าแสดงอยู่ไหม,
-  ส่วนของ list ข้าง reader (`list_ratio` ของ `SplitPane`); key `window.frame`, `sidebar.width`, `sidebar.shown`,
+  ส่วนของ list ข้าง reader (`list_ratio` ของ `DetailSplit`); key `window.frame`, `sidebar.width`, `sidebar.shown`,
   `mail.list-ratio`
   - เก็บตอนปิด (`App::close` → `keep_layout`) ไม่ใช่ทุกครั้งที่เปลี่ยน เพราะการลากเปลี่ยนมันหลายครั้งต่อวินาที; กรอบล่าสุดมาจาก
     `on_placement` (`App::placed`) ซึ่งไม่ทำให้หน้าต่างวาดใหม่
@@ -2466,6 +2471,15 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   ทับ) พร้อมจางเข้า, `step_in(None)` แสดงที่ของมันทันที; `stepping(frame)` ให้สิ่งที่ออกหายทันทีและสิ่งที่เข้าขยับในกรอบ
   (`clip_soft(0.0)`); Reduce Motion ให้ Rune เล่นแค่การจาง. ใช้กับ reader (เมลถัดไปใน list); test ใน `motion/tests.rs`
   ยึด offset, การหายทันที และการจางอย่างเดียวภายใต้ Reduce Motion
+- **split** — `ore_ui::split::DetailSplit::new(key, ratio, pane, detail)`: `pane` กับ `detail` ข้าง ๆ แบ่งความกว้างที่ `ratio`
+  (ส่วนของ pane) คั่นด้วยเส้น `border_muted` 1pt; `detail` เป็น `None` → pane กว้างเต็ม ไม่มีเส้นหรือ divider. pane อยู่ที่เดิม
+  ใน tree ทั้งสองแบบ (Rune จำ scroll และ focus ตามตำแหน่ง) ส่วนเส้นและช่องของ detail อยู่เสมอ ความกว้างเท่านั้นที่เปลี่ยน — มันเปลี่ยน
+  ตาม layout spring ของหน้าต่างเหมือนของ pane ขอบระหว่างสองฝั่งจึงเคลื่อนไปด้วยกัน: detail เข้ามากับขอบ เต็มตัวและกว้างเท่าที่
+  มันจะอยู่ (ไม่จางทับ pane) และหายทันทีเมื่อ pane ขยายทับช่องของมัน; แต่ละช่องตัดสิ่งที่อยู่ในมันที่ขอบ (`clip_soft(0.0)`).
+  divider (`{key}-divider`, role `separator`) ลากได้ (`tx.instant()`, Escape คืนที่เดิม), assistive technology step ได้ทีละ 2 %,
+  Tab ข้าม (แบบ divider ของ AppKit); `min_widths` คือความแคบสุดของแต่ละฝั่ง — ที่กว้างไม่พอทั้งคู่ แบ่งตามสัดส่วนของมัน;
+  `on_change` ส่ง ratio ใหม่ให้ host เก็บ. ไม่รู้เรื่องเมล; test ใน `split/tests.rs` ยึด scroll ที่คงอยู่, การเคลื่อนเป็นขอบเดียว,
+  การตัดที่ขอบ และการลาก
 - **contrast** — `Theme` สร้างทุก `Scheme` ครั้งเดียวตอน launch: สอง appearance × สอง `Contrast` (`Standard`, `Increased`);
   shell เลือกด้วย `Contrast::of(cx)` (Increase Contrast ของ Mac, contrast theme ของ Windows, portal `contrast` ของ Linux) —
   scheme แบบ `Increased` ใช้ `Kit::increased_contrast` (คำและไอคอนที่จางเข้าใกล้หมึก, เส้นขอบเข้มขึ้น; หมึก หน้า และ signal

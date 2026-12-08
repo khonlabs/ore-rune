@@ -1,5 +1,5 @@
 //! The reader: the open message's conversation, oldest first, or, with several messages chosen,
-//! how many there are. What can be done with the chosen messages, one or several: file them
+//! how many there are; nothing, while none is, for the list to take the room. What can be done with the chosen messages, one or several: file them
 //! (Archive, Junk, Trash, Move to…, back to the Inbox), mark them, or delete them for good once
 //! they are thrown away. Each is a [`MailIntent`] handed to [`ReaderHost::apply`]; the reader
 //! never changes mail itself. The toolbar's buttons and the keys run the same [`Command`]s on the
@@ -347,24 +347,21 @@ pub fn faces<H: ReaderHost>(host: &H) -> Vec<&str> {
 }
 
 /// What the reader shows: the open message's conversation, coming in as it arrived
-/// ([`Arrival`]), how many messages are chosen, or that none is. What it showed before goes at
-/// once.
-pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
+/// ([`Arrival`]), or how many messages are chosen. What it showed before goes at once. Nothing
+/// while no message is chosen: the host gives the list the room.
+pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> Option<El> {
     let shown = match host.selection() {
-        Selection::None => {
-            widgets::empty_state(k, "No message selected", "Choose a message from the list to read it here.")
-        }
+        Selection::None => return None,
         Selection::One(open) => match host.store().message(*open) {
             Some(message) => {
                 conversation::view(host, message, scheme).transition(motion::step_in(host.reader().arrival.edge()))
             }
             // Gone from the store while it was open: deleted from another device, say.
-            None => widgets::empty_state(k, "Message unavailable", "It has been deleted."),
+            None => widgets::empty_state(&scheme.kit, "Message unavailable", "It has been deleted."),
         },
         Selection::Several(_) => several::view(host, scheme),
     };
-    motion::stepping(col().key("reader").w_full().h_full()).child(shown)
+    Some(motion::stepping(col().key("reader").w_full().h_full()).child(shown))
 }
 
 /// Does what `press` does in the reader, while nothing takes typing: `;` opens up every message
