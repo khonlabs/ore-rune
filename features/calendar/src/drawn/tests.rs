@@ -111,14 +111,6 @@ fn a_day_lists_its_all_day_events_first_then_the_rest_by_start() {
     assert!(drawn.of_day(6, date(2026, 12, 13), &TimeZone::UTC).is_empty());
 }
 
-#[test]
-fn each_day_counts_the_minutes_its_events_take() {
-    let drawn = drawn(&store(), &week(), true);
-    assert_eq!(drawn.busy.get(&date(2026, 12, 8)), Some(&15), "the standup");
-    assert_eq!(drawn.busy.get(&date(2026, 12, 10)), Some(&480), "the offsite: a working day");
-    assert_eq!(drawn.busy.get(&date(2026, 12, 9)), None, "declined takes no time");
-}
-
 /// The id of the event the page draws titled `title`.
 fn id_of(drawn: &Drawn, title: &str) -> EventId {
     let mut occurrences = drawn.spanning.iter().chain(drawn.timed.iter().flatten());

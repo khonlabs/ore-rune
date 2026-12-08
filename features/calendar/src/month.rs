@@ -16,7 +16,7 @@ use ore_ui::{Scheme, space};
 use rune::{El, Tx, col, el, row, text};
 
 use crate::chips::{self, BAR, Continues, LANE, across};
-use crate::day::{DAY_NUMBER, month_day_number};
+use crate::day::{DAY_NUMBER, OTHER_MONTH, month_day_number};
 use crate::details::Hang;
 use crate::dragging::{self, Grip, Scale};
 use crate::drawn::Drawn;
@@ -30,8 +30,8 @@ const WEEKDAYS: f32 = space::XL;
 const NUMBERED: f32 = DAY_NUMBER + 2.0 * space::XS;
 /// A week as large as one usually is, before the month is first laid out.
 const USUAL_WEEK: [f32; 2] = [140.0 * space::GRID, 15.0 * space::GRID];
-/// How strongly the days of the months either side step back: their numbers, and their ground.
-const OTHER_MONTH: f32 = 0.4;
+/// How strongly the ground of a day of the months either side steps back, as its number does
+/// ([`OTHER_MONTH`]).
 const OTHER_MONTH_GROUND: f32 = 0.02;
 
 /// The month page.

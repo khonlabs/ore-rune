@@ -1,7 +1,23 @@
 use jiff::civil::date;
+use ore_ui::{Contrast, Theme};
+use rune::Runtime;
 
 use super::*;
-use crate::tests::{click, element, host, settle, shown, shows, texts, window};
+use crate::tests::{Host, click, element, host, settle, shown, shows, texts, window};
+
+/// The numbers drawn inside the element keyed `key`, in the order they read.
+fn numbers_in(rt: &Runtime<Host>, key: &str) -> Vec<String> {
+    let [x, y, width, height] = element(rt, key).rect;
+    let inside = |[left, top, w, h]: [f32; 4]| {
+        left >= x && top >= y && left + w <= x + width + 0.5 && top + h <= y + height + 0.5
+    };
+    rt.elements()
+        .into_iter()
+        .filter(|element| !element.exiting && inside(element.rect))
+        .filter_map(|element| element.text)
+        .filter(|text| text.parse::<u8>().is_ok())
+        .collect()
+}
 
 #[test]
 fn the_year_lays_out_its_twelve_months_and_every_day_of_them() {
@@ -9,7 +25,7 @@ fn the_year_lays_out_its_twelve_months_and_every_day_of_them() {
     for month in 1..=12 {
         assert!(shown(&rt, &format!("year-month-2026-{month:02}")), "{month}");
     }
-    for name in ["January", "December", "Free", "Busy"] {
+    for name in ["January", "December"] {
         assert!(shows(&rt, name), "{name}: {:?}", texts(&rt));
     }
     assert!(shown(&rt, "year-2026-02-28") && !shown(&rt, "year-2026-02-29"), "February's own days alone");
@@ -17,11 +33,22 @@ fn the_year_lays_out_its_twelve_months_and_every_day_of_them() {
 }
 
 #[test]
-fn each_day_says_how_much_of_it_is_taken() {
+fn each_month_fills_out_six_weeks_with_the_days_either_side_which_stay_its_neighbours() {
     let rt = window(host(Kind::Year));
-    assert_eq!(element(&rt, "year-2026-12-08").label.as_deref(), Some("Tue 8 Dec, About an hour taken"));
-    assert_eq!(element(&rt, "year-2026-12-10").label.as_deref(), Some("Thu 10 Dec, About 8 hours taken"));
-    assert_eq!(element(&rt, "year-2026-12-09").label.as_deref(), Some("Wed 9 Dec, Free"), "declined takes none");
+    // February 2026 starts on a Sunday: its Monday-first weeks run from 26 January to 8 March.
+    let february = numbers_in(&rt, "year-month-2026-02");
+    assert_eq!(february.len(), 6 * 7, "{february:?}");
+    assert_eq!((february[0].as_str(), february[41].as_str()), ("26", "8"));
+    let keyed = |key: &str| rt.elements().into_iter().filter(|element| element.key.as_deref() == Some(key)).count();
+    assert_eq!(keyed("year-2026-01-26"), 1, "a day is a button in its own month alone");
+}
+
+#[test]
+fn each_day_is_a_button_named_by_its_date() {
+    let rt = window(host(Kind::Year));
+    let today = element(&rt, "year-2026-12-08");
+    assert_eq!((today.role, today.label.as_deref()), ("button", Some("Tue 8 Dec")));
+    assert_eq!(element(&rt, "year-2026-12-12").label.as_deref(), Some("Sat 12 Dec"));
 }
 
 #[test]
@@ -49,21 +76,42 @@ fn a_months_name_shows_the_month() {
 }
 
 #[test]
-fn the_months_go_as_many_across_as_make_their_days_largest() {
+fn the_months_go_as_many_across_as_make_their_days_numbers_largest() {
     assert_eq!(YearLayout::new([1000.0, 700.0]).columns, 4, "a window as usual");
     assert_eq!(YearLayout::new([1800.0, 500.0]).columns, 6, "wide and low");
     assert_eq!(YearLayout::new([700.0, 1000.0]).columns, 3, "narrow and tall");
     assert_eq!(YearLayout::new([400.0, 1400.0]).columns, 2);
-    let layout = YearLayout::new([1000.0, 700.0]);
-    assert!(layout.day > 20.0 && (10.0..=20.0).contains(&layout.number), "{layout:?}");
-    assert_eq!(YearLayout::new([0.0, 0.0]).day, 0.0, "nothing to lay out yet");
+    // Four across would leave two digits no room beside each other.
+    assert_eq!(YearLayout::new([630.0, 690.0]).columns, 3, "beside the day's list");
+    assert_eq!(YearLayout::new([150.0, 420.0]).columns, 1, "beside the list in the smallest window");
 }
 
 #[test]
-fn a_day_is_shaded_in_steps_of_two_hours_and_its_shade_said_in_words() {
-    assert_eq!([0, 1, 119, 120, 239, 240, 359, 360, 900].map(level), [0, 1, 1, 2, 2, 3, 3, 4, 4]);
-    assert_eq!(taken(0), "Free");
-    assert_eq!(taken(15), "About an hour taken");
-    assert_eq!(taken(89), "About an hour taken");
-    assert_eq!(taken(150), "About 3 hours taken");
+fn a_page_too_short_for_the_year_scrolls_rather_than_crowd_its_weeks() {
+    // The smallest window: the page scrolls, so its height doesn't take the months down to
+    // three or four across.
+    let short = YearLayout::new([472.0, 416.0]);
+    assert_eq!((short.columns, short.cell[1]), (2, SMALLEST_WEEK), "{short:?}");
+
+    let mut rt = window(host(Kind::Year));
+    rt.set_viewport((720.0, 480.0), 1.0);
+    settle(&mut rt);
+    let page = element(&rt, "year").rect;
+    let december = element(&rt, "year-month-2026-12").rect;
+    assert!(december[1] + december[3] > page[1] + page[3], "December is further down: {page:?} {december:?}");
+    assert!(element(&rt, "year-2026-01-05").rect[3] >= SMALLEST_WEEK, "a week no shorter than a line");
+}
+
+#[test]
+fn a_days_number_keeps_its_size_while_it_fits_and_shrinks_no_further_than_reads() {
+    let ui = Theme::ore().scheme(false, Contrast::Standard).kit.ty.ui;
+    let roomy = YearLayout::new([1200.0, 900.0]);
+    assert_eq!((roomy.number(ui).size, roomy.circle()), (ui.size, DAY_NUMBER), "{roomy:?}");
+    assert!(roomy.inset() > 0.0, "the names stand in to the days under them");
+    assert_eq!(YearLayout::new([1000.0, 700.0]).number(ui).size, ui.size, "a window as usual");
+    let tight = YearLayout::new([630.0, 690.0]);
+    assert!((SMALLEST_NUMBER..ui.size).contains(&tight.number(ui).size), "{tight:?}");
+    assert!(tight.circle() < DAY_NUMBER);
+    let nothing = YearLayout::new([0.0, 0.0]);
+    assert_eq!((nothing.number(ui).size, nothing.circle()), (SMALLEST_NUMBER, 0.0), "nothing to lay out yet");
 }
