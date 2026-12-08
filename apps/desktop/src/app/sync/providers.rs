@@ -1,24 +1,28 @@
 //! What reaches each account's server, by its provider: a demo account's in Ore's memory
 //! ([`super::demo`]), an iCloud or other IMAP account's over the network, signed in to with the
 //! password kept for it in the system's credential store, and a Gmail or Outlook account's through
-//! Google's or Microsoft's API, with the refresh token kept for it there. And what ends Ore's access
+//! Google's or Microsoft's API, with the refresh token kept for it there. A Google account's
+//! requests keep to the quota each of Google's APIs gives it by the app's clock, waited out on the
+//! worker that asks ([`WorkerClock`]). And what ends Ore's access
 //! to an account at its provider, where Ore can end it itself, once the person removes the account
 //! and asks for that too ([`Servers::revoker`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::thread;
 
-use ore_core::{Account, AccountId, Provider, Revocation, Secret, ServerError};
+use jiff::SignedDuration;
+use ore_core::{Account, AccountId, Provider, Revocation, Secret, ServerError, Timestamp};
 use ore_keychain::Keychain;
 use ore_net::Http;
 use ore_oauth::{AccessTokens, Client};
 use ore_sync::demo::{DemoCalendar, DemoServer};
 use ore_sync::gmail::GmailAccount;
-use ore_sync::google_calendar::GoogleCalendarSession;
+use ore_sync::google_calendar::GoogleCalendarAccount;
 use ore_sync::graph::GraphAccount;
 use ore_sync::imap::{ImapServer, ImapSession, ImapTransport, ImapWatch};
 use ore_sync::smtp::SmtpServer;
-use ore_sync::{CalendarSession, Credentials, RefreshToken, Session, Transport, Watch};
+use ore_sync::{CalendarSession, Credentials, RefreshToken, Session, Timer, Transport, Watch};
 use ore_ui::format;
 
 use super::demo;
@@ -93,17 +97,24 @@ impl WebService {
 }
 
 /// A Google account, as Ore reaches it: its mail through Gmail, its calendars through Google
-/// Calendar. Every session, transport and watch of it carries one access token.
+/// Calendar. Every session, transport and watch of it carries one access token, and spends from one
+/// allowance of each API's quota.
 struct GoogleAccount {
     gmail: GmailAccount,
-    /// What its calendar sessions' requests go through, and the tokens they carry.
-    http: Arc<dyn Http>,
-    tokens: Arc<AccessTokens>,
+    calendar: GoogleCalendarAccount,
 }
 
-impl GoogleAccount {
-    fn calendar(&self) -> GoogleCalendarSession {
-        GoogleCalendarSession::new(self.http.clone(), self.tokens.clone())
+/// The app's clock, as the requests of an account that keep to an API's quota read it, waited out
+/// on the worker that asks.
+struct WorkerClock;
+
+impl Timer for WorkerClock {
+    fn now(&self) -> Timestamp {
+        format::now()
+    }
+
+    fn wait(&self, how_long: SignedDuration) {
+        thread::sleep(how_long.unsigned_abs());
     }
 }
 
@@ -165,8 +176,10 @@ impl Providers {
         let (keychain, google) = (self.keychain.clone()?, self.google.as_ref()?);
         let reached = self.google_accounts.entry(account.id).or_insert_with(|| {
             let tokens = google.tokens(keychain, account.id);
-            let gmail = GmailAccount::new(google.http.clone(), tokens.clone(), account.email.clone());
-            GoogleAccount { gmail, http: google.http.clone(), tokens }
+            let clock: Arc<dyn Timer> = Arc::new(WorkerClock);
+            let gmail = GmailAccount::new(google.http.clone(), tokens.clone(), clock.clone(), account.email.clone());
+            let calendar = GoogleCalendarAccount::new(google.http.clone(), tokens, clock);
+            GoogleAccount { gmail, calendar }
         });
         Some(reached)
     }
@@ -228,7 +241,7 @@ impl Servers for Providers {
             Provider::Demo => {
                 Box::new(self.demo_calendars.entry(account.id).or_insert_with(|| demo::calendar(account)).session())
             }
-            Provider::Gmail => Box::new(self.google(account)?.calendar()),
+            Provider::Gmail => Box::new(self.google(account)?.calendar.session()),
             // Outlook's calendars, iCloud's and other servers' aren't kept yet.
             Provider::Microsoft(_) | Provider::Icloud(_) | Provider::Imap(_) => return None,
         };

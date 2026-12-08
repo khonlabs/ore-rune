@@ -11,7 +11,7 @@ use ore_mime::layout::{Leaf, Outline};
 use ore_mime::{listing, text};
 use serde::Deserialize;
 
-use super::api::{Api, MAILBOX, query, read};
+use super::api::{Api, MAILBOX, cost, query, read};
 use super::batch::Item;
 use super::labels::{self, Places};
 
@@ -53,7 +53,7 @@ pub(super) struct Listing {
 
 /// The page of messages Gmail lists for the query `pairs`.
 pub(super) fn list(api: &Api, pairs: &[(&str, &str)]) -> Result<Listing, ServerError> {
-    api.get(&format!("/messages{}", query(pairs)))?
+    api.get(&format!("/messages{}", query(pairs)), cost::LIST)?
         .ok_or_else(|| ServerError::Garbled("Gmail has no list of messages.".to_owned()))
 }
 
@@ -63,7 +63,10 @@ pub(super) fn fetch(api: &Api, ids: &[String]) -> Result<(Vec<Message>, Vec<Stri
     let fields = header_fields();
     let items: Vec<Item> = ids
         .iter()
-        .map(|id| Item::get(format!("{MAILBOX}/messages/{id}{}", query(&[("format", "full"), ("fields", &fields)]))))
+        .map(|id| {
+            let path = format!("{MAILBOX}/messages/{id}{}", query(&[("format", "full"), ("fields", &fields)]));
+            Item::get(path, cost::MESSAGE)
+        })
         .collect();
     let (mut found, mut missing) = (Vec::new(), Vec::new());
     for (id, answer) in ids.iter().zip(api.batch(&items)?) {

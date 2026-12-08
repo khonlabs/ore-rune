@@ -3,12 +3,19 @@ use serde::Deserialize;
 
 use super::testing::{Kept, Scripted, answer, authorization, kept_tokens, tokens};
 use super::*;
+use crate::quota::TRIES;
+use crate::quota::testing::Stopwatch;
 
-/// An API of Google's as these tests know it.
-static TASKS: Service = Service { name: "Tasks", reaches: "tasks", allows: "keep this account’s tasks" };
+/// An API of Google's as these tests know it: 100 units a minute, as Ore spends them.
+static TASKS: Service = Service {
+    name: "Tasks",
+    reaches: "tasks",
+    allows: "keep this account’s tasks",
+    budget: Budget { units: 100, window: jiff::SignedDuration::from_mins(1) },
+};
 
 fn google(api: &Arc<Scripted>) -> Google {
-    Google::new(api.clone(), tokens(api.clone()), &TASKS)
+    Google::new(api.clone(), tokens(api.clone()), &TASKS, Stopwatch::new())
 }
 
 fn get() -> Request {
@@ -18,21 +25,21 @@ fn get() -> Request {
 #[test]
 fn a_request_carries_the_accounts_access_token() {
     let api = Scripted::answering(vec![answer(200, "{}")]);
-    google(&api).send(get()).unwrap();
+    google(&api).send(get(), 1).unwrap();
     assert_eq!(authorization(&api.asked()[0]), Some("Bearer token-1"));
 }
 
 #[test]
 fn a_token_the_api_turns_down_is_traded_for_another_once() {
     let api = Scripted::answering(vec![answer(401, "{}"), answer(200, "{}")]);
-    assert_eq!(google(&api).send(get()).unwrap().status, 200);
+    assert_eq!(google(&api).send(get(), 1).unwrap().status, 200);
     let asked = api.asked();
     assert_eq!(asked.iter().map(authorization).collect::<Vec<_>>(), [Some("Bearer token-1"), Some("Bearer token-2")]);
     assert_eq!(api.trades(), 2);
 
     let api = Scripted::answering(vec![answer(401, "{}"), answer(401, "{}")]);
     let google = google(&api);
-    let response = google.send(get()).unwrap();
+    let response = google.send(get(), 1).unwrap();
     assert_eq!(
         google.found(response),
         Err(ServerError::SignInRefused("Google no longer lets Ore reach this account’s tasks.".to_owned()))
@@ -46,21 +53,69 @@ fn a_request_not_allowed_is_asked_again_only_once_the_person_signed_in_again() {
         r#"{"error":{"code":403,"message":"Insufficient Permission","errors":[{"reason":"insufficientPermissions"}]}}"#;
     let api = Scripted::answering(vec![answer(403, denied), answer(403, denied), answer(200, "{}")]);
     let kept = Kept::default();
-    let google = Google::new(api.clone(), kept_tokens(api.clone(), &kept), &TASKS);
-    assert_eq!(google.send(get()).unwrap().status, 403, "nothing changed: the refusal stands");
+    let google = Google::new(api.clone(), kept_tokens(api.clone(), &kept), &TASKS, Stopwatch::new());
+    assert_eq!(google.send(get(), 1).unwrap().status, 403, "nothing changed: the refusal stands");
     assert_eq!((api.asked().len(), api.trades()), (1, 1));
 
     kept.sign_in_again();
-    assert_eq!(google.send(get()).unwrap().status, 200, "the new sign-in may allow it");
+    assert_eq!(google.send(get(), 1).unwrap().status, 200, "the new sign-in may allow it");
     let carried: Vec<_> = api.asked().iter().map(authorization).map(Option::unwrap).map(str::to_owned).collect();
     assert_eq!(carried, ["Bearer token-1", "Bearer token-1", "Bearer token-2"]);
+}
+
+/// The way to the API, with the stopwatch it keeps its quota by.
+fn timed(api: &Arc<Scripted>) -> (Google, Arc<Stopwatch>) {
+    let stopwatch = Stopwatch::new();
+    (Google::new(api.clone(), tokens(api.clone()), &TASKS, stopwatch.clone()), stopwatch)
+}
+
+#[test]
+fn a_request_turned_down_for_asking_too_much_is_asked_again_once_the_account_may() {
+    let throttled =
+        r#"{"error":{"code":403,"message":"User-rate limit exceeded.","errors":[{"reason":"userRateLimitExceeded"}]}}"#;
+    let api = Scripted::answering(vec![answer(429, "{}"), answer(403, throttled), answer(200, "{}")]);
+    let (google, stopwatch) = timed(&api);
+    assert_eq!(google.send(get(), 1).unwrap().status, 200);
+    assert_eq!(api.asked().len(), 3);
+    assert_eq!(stopwatch.waits(), [1, 2].map(jiff::SignedDuration::from_secs), "twice as long the second time");
+
+    // Taken since: the next refusal holds the account back as briefly as the first.
+    let api = Scripted::answering(vec![answer(200, "{}"), answer(429, "{}"), answer(200, "{}")]);
+    let (google, stopwatch) = timed(&api);
+    google.send(get(), 1).unwrap();
+    google.send(get(), 1).unwrap();
+    assert_eq!(stopwatch.waits(), [jiff::SignedDuration::from_secs(1)]);
+}
+
+#[test]
+fn a_request_turned_down_for_asking_too_much_every_time_fails_after_the_last_try() {
+    let api = Scripted::answering(vec![answer(429, "{}"); TRIES as usize + 1]);
+    let (google, stopwatch) = timed(&api);
+    let response = google.send(get(), 1).unwrap();
+    assert_eq!(
+        google.found(response),
+        Err(ServerError::RateLimited("Tasks asked Ore to slow down for a while.".to_owned()))
+    );
+    assert_eq!(api.asked().len(), TRIES as usize);
+    assert_eq!(stopwatch.waits().len(), TRIES as usize - 1);
+}
+
+#[test]
+fn every_way_to_the_api_for_an_account_spends_from_one_allowance_of_its_quota() {
+    let api = Scripted::answering(vec![answer(200, "{}"); 3]);
+    let (google, stopwatch) = timed(&api);
+    google.send(get(), 60).unwrap();
+    google.clone().send(get(), 30).unwrap();
+    assert!(stopwatch.waits().is_empty(), "90 of the 100 units a minute");
+    google.clone().send(get(), 30).unwrap();
+    assert_eq!(stopwatch.waits(), [jiff::SignedDuration::from_mins(1)], "room once the first 60 left the minute");
 }
 
 #[test]
 fn what_the_api_did_is_found_and_what_it_has_nothing_of_is_nothing() {
     let api = Scripted::answering(vec![answer(200, r#"{"id":"a"}"#), answer(204, ""), answer(404, "{}")]);
     let google = google(&api);
-    let mut found = (0..3).map(|_| google.found(google.send(get()).unwrap()).unwrap());
+    let mut found = (0..3).map(|_| google.found(google.send(get(), 1).unwrap()).unwrap());
     assert_eq!(found.next(), Some(Some(br#"{"id":"a"}"#.to_vec())));
     assert_eq!(found.next(), Some(Some(Vec::new())));
     assert_eq!(found.next(), Some(None));
@@ -108,15 +163,15 @@ fn an_answer_that_never_came_may_have_been_done() {
     let google = google(&api);
     let lost = "Tasks’s answer never came: reset".to_owned();
     assert_eq!(
-        google.ask(Request::new(Method::Post, "https://tasks.googleapis.com/x")).unwrap_err(),
+        google.ask(Request::new(Method::Post, "https://tasks.googleapis.com/x"), 1).unwrap_err(),
         SendError::Uncertain(lost.clone())
     );
-    assert_eq!(google.send(get()).unwrap_err(), ServerError::Unavailable(lost));
+    assert_eq!(google.send(get(), 1).unwrap_err(), ServerError::Unavailable(lost));
     assert_eq!(
-        google.send(get()).unwrap_err(),
+        google.send(get(), 1).unwrap_err(),
         ServerError::Refused("Tasks’s answer is larger than Ore reads.".to_owned())
     );
-    assert!(matches!(google.send(get()), Err(ServerError::Unavailable(_))), "not asked: unreachable");
+    assert!(matches!(google.send(get(), 1), Err(ServerError::Unavailable(_))), "not asked: unreachable");
 }
 
 #[test]

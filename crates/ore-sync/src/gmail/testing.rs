@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use super::GmailAccount;
 use crate::google::testing::{token_server, tokens};
+use crate::quota::testing::Stopwatch;
 
 /// Gmail's own labels, as it lists them for every account.
 const SYSTEM: [&str; 14] = [
@@ -361,7 +362,7 @@ const JSON: &str = "application/json; charset=UTF-8";
 
 /// The account on `gmail`, signed in with a refresh token kept in memory.
 pub(crate) fn account(gmail: &Arc<Gmail>) -> GmailAccount {
-    GmailAccount::new(gmail.clone(), tokens(gmail.clone()), "me@gmail.com".to_owned())
+    GmailAccount::new(gmail.clone(), tokens(gmail.clone()), Stopwatch::new(), "me@gmail.com".to_owned())
 }
 
 /// A message the account sends from `from` to Ploy, blind copied to Anan, as built to go.

@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use ore_core::{Flags, MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
 use serde::Deserialize;
 
-use super::api::Api;
+use super::api::{Api, cost};
 
 pub(super) const INBOX: &str = "INBOX";
 pub(super) const SENT: &str = "SENT";
@@ -60,7 +60,8 @@ impl Label {
 
 /// The labels Gmail lists for the account now.
 pub(super) fn list(api: &Api) -> Result<Vec<Label>, ServerError> {
-    let listed: Labels = api.get("/labels")?.ok_or_else(|| ServerError::Garbled("Gmail has no labels.".to_owned()))?;
+    let listed: Labels =
+        api.get("/labels", cost::LABELS)?.ok_or_else(|| ServerError::Garbled("Gmail has no labels.".to_owned()))?;
     Ok(listed.labels)
 }
 

@@ -19,8 +19,9 @@ use ore_net::{FetchError, Http, Method, Request, Response};
 use percent_encoding::percent_decode_str;
 use serde_json::{Map, Value, json};
 
-use super::GoogleCalendarSession;
+use super::{GoogleCalendarAccount, GoogleCalendarSession};
 use crate::google::testing::{answer, token_server, tokens};
+use crate::quota::testing::Stopwatch;
 
 const HOST: &str = "https://www.googleapis.com/calendar/v3";
 
@@ -170,7 +171,7 @@ impl GoogleCalendar {
 
 /// A session with the account on `calendar`.
 pub(crate) fn session(calendar: &Arc<GoogleCalendar>) -> GoogleCalendarSession {
-    GoogleCalendarSession::new(calendar.clone(), tokens(calendar.clone()))
+    GoogleCalendarAccount::new(calendar.clone(), tokens(calendar.clone()), Stopwatch::new()).session()
 }
 
 impl Http for GoogleCalendar {

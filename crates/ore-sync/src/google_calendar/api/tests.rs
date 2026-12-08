@@ -5,12 +5,13 @@ use serde_json::json;
 
 use super::*;
 use crate::google::testing::{Scripted, answer, authorization, tokens};
+use crate::quota::testing::Stopwatch;
 
 const CALENDAR_URL: &str =
     "https://www.googleapis.com/calendar/v3/calendars/en.th%23holiday%40group.v.calendar.google.com";
 
 fn api(google: &Arc<Scripted>) -> Api {
-    Api::new(google.clone(), tokens(google.clone()))
+    Api::new(google.clone(), tokens(google.clone()), Stopwatch::new())
 }
 
 fn at(text: &str) -> Timestamp {
@@ -106,15 +107,18 @@ fn changes_say_who_is_told_and_keep_calls_and_files() {
 
 #[test]
 fn what_is_gone_or_conflicts_is_told_apart_from_a_refusal() {
-    let google = Scripted::answering(vec![
+    let throttled = answer(403, r#"{"error":{"code":403,"errors":[{"reason":"rateLimitExceeded"}]}}"#);
+    let mut answers = vec![
         answer(404, "{}"),
         answer(410, r#"{"error":{"code":410,"message":"Resource has been deleted"}}"#),
         answer(409, "{}"),
         answer(412, "{}"),
         answer(403, r#"{"error":{"code":403,"message":"You need to have writer access to this calendar."}}"#),
-        answer(403, r#"{"error":{"code":403,"errors":[{"reason":"rateLimitExceeded"}]}}"#),
-        answer(200, r#"{"id":7}"#),
-    ]);
+    ];
+    // Asked again while Google Calendar turns it down for asking too much, up to the last try.
+    answers.extend(std::iter::repeat_n(throttled, crate::quota::TRIES as usize));
+    answers.push(answer(200, r#"{"id":7}"#));
+    let google = Scripted::answering(answers);
     let api = api(&google);
     assert!(matches!(api.event("c", "a").unwrap(), Reply::Gone));
     assert!(matches!(api.event("c", "a").unwrap(), Reply::Gone));
