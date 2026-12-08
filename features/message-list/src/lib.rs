@@ -290,6 +290,12 @@ pub fn choose_all<H: MessageListHost>(host: &mut H) -> bool {
     choose(host, Choice::All)
 }
 
+/// Closes the open message, or lets go of the chosen ones, keeping the list's place: Escape. See
+/// [`Choice::Close`]. Returns whether what is chosen changed.
+pub fn close<H: MessageListHost>(host: &mut H) -> bool {
+    choose(host, Choice::Close)
+}
+
 /// Has the host choose by `event`, and says whether that changed what is chosen.
 fn choose<H: MessageListHost>(host: &mut H, event: Choice) -> bool {
     let before = host.selection().clone();
