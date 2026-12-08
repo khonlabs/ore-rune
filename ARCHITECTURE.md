@@ -1860,7 +1860,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **การซ้ำ** — `Rule` คือ RRULE หนึ่งบรรทัด (Daily–Yearly + BY* ทุกตัว + BYSETPOS + WKST; ซ้ำในวันถูกปฏิเสธ), `Rule::dates`
   ไล่วันที่ตาม RFC 5545 เอง (`skip_to` ข้ามช่วงเวลาที่ไม่ต้องอ่านของกฎที่ไม่จบด้วย COUNT); `Recurrence` เก็บบรรทัดตามที่
   เขียนมา (บรรทัดที่อ่านไม่ออกเก็บไว้ ส่งกลับไปเหมือนเดิม) และให้ `starts` ในหน้าต่างเวลา, `last_start`, `split` (this and
-  following: series เดิมจบก่อน instance นั้น, series ใหม่เริ่มที่มันพร้อม COUNT ที่เหลือ), `replacing_rule`, `moving_weekday`
+  following: series เดิมจบก่อน instance นั้น, series ใหม่เริ่มที่มันพร้อม COUNT ที่เหลือ), `replacing_rule`, `moving_first_day`
+  (series ที่ย้ายวันแรก: กฎที่เอาวันจากวันแรก — weekly วันเดียว, monthly ตามวันที่หรือลำดับของวันในสัปดาห์ — ย้ายตาม
+  ผ่าน `repeat::following` ทางเดียวกับ editor)
 - **Occurrence** — `occurrences` ขยาย series ใน window (instance ที่ถูกแก้แทนของ series, ที่ถูกยกเลิกหายไป), เรียงแบบปฏิทิน
   (all-day ก่อน, เริ่มก่อน, ยาวกว่าก่อน, ชื่อ); `merging_copies` รวมสำเนาเดียวกันข้ามปฏิทิน (uid + instance) เลือกสำเนาของ
   organizer ก่อน (`also_on` บอกปฏิทินอื่นที่มีมัน)
