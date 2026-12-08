@@ -79,3 +79,9 @@ fn rules_that_repeat_within_a_day_or_dont_make_sense_are_refused_saying_why() {
     assert_eq!(refused("EXDATE:20260101"), "not a recurrence rule");
     assert_eq!(refused("FREQ=DAILY;COLOR=red"), "“COLOR” isn’t a part of a recurrence rule");
 }
+
+#[test]
+fn a_part_named_in_other_letters_is_refused_not_cut_inside_a_letter() {
+    assert_eq!(refused("FREQ=DAILY;€X=1"), "“€X” isn’t a part of a recurrence rule");
+    assert_eq!(refused("FREQ=DAILY;xé=1"), "“xé” isn’t a part of a recurrence rule");
+}
