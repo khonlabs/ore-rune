@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Ore.app for Apple silicon Macs, signs it with Developer ID and notarizes it, into
+# Builds Ore.app for Apple silicon Macs, signs it with Developer ID and notarizes it (or, for now, signs it ad hoc), into
 # target/dist/<version>/ (or the folder given): a stapled DMG for first installs and a zip of the app
 # for copies of Ore to replace themselves with (crates/ore-update). scripts/release/publish.sh then adds
 # them to the feed. GitHub Actions runs it (.github/workflows/release.yml); it runs on a Mac of your own
@@ -12,8 +12,10 @@
 #   NOTARY_APPLE_ID, NOTARY_PASSWORD                an Apple ID and an app-specific password
 #   NOTARY_PROFILE (default "notary")               a keychain profile from
 #       xcrun notarytool store-credentials notary --apple-id <apple-id> --team-id 67MBMKNV87
-# UNSIGNED=1 builds without any of them, signed ad hoc and not notarized, to try the build:
-# publish.sh turns it away.
+# UNSIGNED=1 builds without any of them: signed ad hoc and not notarized, as Ore is released for now. macOS
+# then asks before a first open (System Settings › Privacy & Security › Open Anyway), and a copy that is Khon
+# Labs' signed Ore never takes it as an update (crates/ore-update/src/mac.rs): once Mac releases are signed,
+# keep them signed.
 #
 # The OAuth clients built into Ore (apps/desktop/src/app/outside.rs): ORE_MICROSOFT_CLIENT_ID, and
 # ORE_GOOGLE_CLIENT_ID with ORE_GOOGLE_CLIENT_SECRET, or Google's download of its Desktop client at
@@ -81,7 +83,7 @@ size_of() { stat -f %z "$1"; }
 
 step "Checking prerequisites"
 if [[ "$UNSIGNED" == 1 ]]; then
-  echo "warning: UNSIGNED=1: signing ad hoc and not notarizing; this build can't be published" >&2
+  echo "warning: UNSIGNED=1: signing ad hoc and not notarizing" >&2
 else
   IDENTITY="" IDENTITY_END=0
   while read -r hash; do
@@ -104,9 +106,9 @@ if [[ -z "${ORE_GOOGLE_CLIENT_ID:-}" && -f "$GOOGLE_CLIENT_JSON" ]]; then
   ORE_GOOGLE_CLIENT_ID="$(plutil -extract installed.client_id raw -o - "$GOOGLE_CLIENT_JSON")"
   ORE_GOOGLE_CLIENT_SECRET="$(plutil -extract installed.client_secret raw -o - "$GOOGLE_CLIENT_JSON")"
 fi
-# A trial build (unsigned, or release-quick) goes on without them, with no Gmail or Outlook sign-in.
+# A trial build (release-quick) goes on without them, with no Gmail or Outlook sign-in.
 lacking() {
-  if [[ "$UNSIGNED" == 1 || "$PROFILE" != release ]]; then echo "warning: $*; this trial build has no sign-in for it" >&2
+  if [[ "$PROFILE" != release ]]; then echo "warning: $*; this trial build has no sign-in for it" >&2
   else fail "$*"; fi
 }
 [[ -n "${ORE_GOOGLE_CLIENT_ID:-}" && -n "${ORE_GOOGLE_CLIENT_SECRET:-}" ]] \
@@ -128,7 +130,7 @@ WORK="$OUT/macos-work"
 APP="$WORK/$APP_NAME.app"
 DMG="$OUT/$APP_NAME-$VERSION.dmg"
 ZIP="$OUT/$APP_NAME-$VERSION-$FEED_TARGET.zip"
-rm -rf "$WORK" "$DMG" "$ZIP" "$OUT/UNSIGNED-macos" "$OUT/QUICK-macos"
+rm -rf "$WORK" "$DMG" "$ZIP" "$OUT/QUICK-macos"
 mkdir -p "$WORK"
 
 step "Building for $TARGET ($PROFILE)"
@@ -148,7 +150,8 @@ printf 'APPL????' >"$APP/Contents/PkgInfo"
 if [[ "$UNSIGNED" == 1 ]]; then
   step "Signing ad hoc"
   codesign --force --sign - "$APP"
-  touch "$OUT/UNSIGNED-macos"
+  # What every copy released unsigned checks before it puts this one in its place.
+  codesign --verify --deep --strict -R="identifier \"$BUNDLE_ID\"" "$APP" || fail "the app fails the updater's check"
 else
   step "Signing with Developer ID"
   codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"

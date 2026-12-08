@@ -1,6 +1,11 @@
 //! What a Mac does for an update, through its own tools: `codesign` and `spctl` say whose app it
 //! is and whether Apple notarized it, `ditto` unpacks an archive and copies an app with its
 //! signature whole, and `plutil` reads an app's version. The app replaced is the `Ore.app` folder.
+//!
+//! How far an update is trusted follows the copy it replaces. A copy that is Khon Labs' signed Ore
+//! takes only Khon Labs' notarized Ore, so it never goes back to an unsigned one. A copy released
+//! unsigned, as Ore is for now, takes one trusted as far as the feed (HTTPS, and the feed's length
+//! and SHA-256) whose signature, ad hoc or not, holds over every file, and that is Ore.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,12 +28,9 @@ pub fn running_app() -> Option<PathBuf> {
     bundled.then(|| app.to_path_buf())
 }
 
-/// Why the running copy at `app` can't put an update in its own place, if it can't: it isn't
-/// Khon Labs' signed Ore, or it can't change where it is ([`why_fixed`]).
-pub fn why_held(app: &Path, source: &Source) -> Option<String> {
-    if let Err(why) = verify(app, &source.bundle_id, &source.team, false) {
-        return Some(why);
-    }
+/// Why the running copy at `app` can't put an update in its own place, if it can't: it can't
+/// change where it is ([`why_fixed`]).
+pub fn why_held(app: &Path, _: &Source) -> Option<String> {
     why_fixed(app)
 }
 
@@ -37,10 +39,16 @@ pub fn the_app(unpacked: &Path) -> Result<PathBuf, String> {
     staging::the_app(unpacked)
 }
 
-/// Why the update just downloaded at `app` won't go in, if it won't: it must be Khon Labs'
-/// notarized Ore, which Gatekeeper accepts, at `version`.
-pub fn check(app: &Path, source: &Source, version: &str) -> Result<(), String> {
-    verify(app, &source.bundle_id, &source.team, true).map_err(|why| format!("the update was turned away: {why}"))?;
+/// Why the update just downloaded at `app` won't go in place of the copy `running`, if it won't:
+/// it must be Ore at `version` and, where `running` is Khon Labs' signed Ore, Khon Labs' notarized
+/// Ore, which Gatekeeper accepts.
+pub fn check(app: &Path, running: &Path, source: &Source, version: &str) -> Result<(), String> {
+    let trusted = if signed(running, source) {
+        verify(app, &source.bundle_id, &source.team, true)
+    } else {
+        intact(app, &source.bundle_id)
+    };
+    trusted.map_err(|why| format!("the update was turned away: {why}"))?;
     let says = version_of(app)?;
     if says != version {
         return Err(format!("the update says it is Ore {says}, not {version}"));
@@ -48,10 +56,30 @@ pub fn check(app: &Path, source: &Source, version: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Why the update checked at `app` won't go in now, if it won't: it changed since.
-pub fn recheck(app: &Path, source: &Source) -> Result<(), String> {
-    verify(app, &source.bundle_id, &source.team, false)
-        .map_err(|why| format!("the downloaded update changed since it was checked: {why}"))
+/// Why the update checked at `app` won't go in place of the copy `running` now, if it won't: it
+/// changed since.
+pub fn recheck(app: &Path, running: &Path, source: &Source) -> Result<(), String> {
+    let trusted = if signed(running, source) {
+        verify(app, &source.bundle_id, &source.team, false)
+    } else {
+        intact(app, &source.bundle_id)
+    };
+    trusted.map_err(|why| format!("the downloaded update changed since it was checked: {why}"))
+}
+
+/// Whether the copy at `app` is Khon Labs' signed Ore, which takes only signed updates.
+fn signed(app: &Path, source: &Source) -> bool {
+    verify(app, &source.bundle_id, &source.team, false).is_ok()
+}
+
+/// Why `app` isn't Ore, whole, if it isn't: its signature, ad hoc or not, holds over every file,
+/// and it is `bundle_id`.
+fn intact(app: &Path, bundle_id: &str) -> Result<(), String> {
+    run(Command::new("/usr/bin/codesign")
+        .args(["--verify", "--deep", "--strict"])
+        .arg(format!("-R=identifier \"{bundle_id}\""))
+        .arg(app))
+    .map_err(|why| format!("it isn’t Ore, whole ({why})"))
 }
 
 /// Why this person can't put another app in `app`'s place, if they can't: an app macOS runs from

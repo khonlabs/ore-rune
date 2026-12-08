@@ -1,8 +1,9 @@
 //! A copy of Ore keeping itself current: it asks the release feed for the latest Ore, downloads
 //! the archive the feed offers for this kind of computer, unpacks it into a folder of its own and
-//! checks it as far as this computer can ([`os`]): on a Mac, that it is Khon Labs' notarized app at
-//! the version offered. On the person's word, or as Ore quits, it checks it again and swaps it
-//! into its own place. Each step blocks: run them off the UI thread.
+//! checks it as far as this computer can ([`os`]): on a Mac, that it is Ore whole at the version
+//! offered and, for a copy that is Khon Labs' signed app, Khon Labs' notarized app. On the person's
+//! word, or as Ore quits, it checks it again and swaps it into its own place. Each step blocks: run
+//! them off the UI thread.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,9 +34,8 @@ pub struct Newer {
     /// Where it is downloaded by hand.
     pub page: String,
     /// Why this copy can't put it in its own place, if it can't: no archive for this computer, a
-    /// copy that isn't Khon Labs' signed Ore or wasn't installed with Ore's installer, one run from
-    /// where it was downloaded or from a folder the person can't change. The page is then the way
-    /// to it.
+    /// copy that wasn't installed with Ore's installer (Windows), one run from where it was
+    /// downloaded or from a folder the person can't change. The page is then the way to it.
     pub held: Option<String>,
 }
 
@@ -84,8 +84,8 @@ impl Updater {
     }
 
     /// Downloads Ore `version`, as the feed last offered it, and checks it: the feed's length and
-    /// SHA-256, then on a Mac Khon Labs' notarized app at the version offered. Ready to
-    /// [`install`](Self::install).
+    /// SHA-256, then on a Mac Ore whole at the version offered (Khon Labs' notarized app, for a
+    /// signed copy). Ready to [`install`](Self::install).
     pub fn stage(&self, version: &str) -> Result<(), String> {
         let offered = self.offered.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let offer = offered
@@ -107,7 +107,7 @@ impl Updater {
         std::fs::remove_file(&archive).ok();
 
         let app = os::the_app(&unpacked)?;
-        os::check(&app, &self.source, version)?;
+        os::check(&app, &self.app, &self.source, version)?;
         *self.staged.lock().unwrap_or_else(PoisonError::into_inner) = Some(app);
         Ok(())
     }
@@ -117,7 +117,7 @@ impl Updater {
     pub fn install(&self) -> Result<(), String> {
         let staged =
             self.staged.lock().unwrap_or_else(PoisonError::into_inner).take().ok_or("no update is downloaded")?;
-        os::recheck(&staged, &self.source)?;
+        os::recheck(&staged, &self.app, &self.source)?;
         if let Some(why) = os::why_fixed(&self.app) {
             return Err(format!("Ore can’t replace itself: {why}"));
         }

@@ -1,12 +1,13 @@
 //! Keeping a copy of Ore current from Khon Labs' release feed, as Ore's own updater rather than a
 //! framework's: [`Feed`] reads the feed and says what it offers a copy at a [`Version`]; on a Mac
-//! or a PC, [`Updater`] downloads that, checks it (on a Mac, that it is Khon Labs' notarized app),
-//! and puts it in the running copy's place ([`staging`]).
+//! or a PC, [`Updater`] downloads that, checks it as far as the copy it replaces is trusted (a Mac
+//! copy that is Khon Labs' signed app takes only Khon Labs' notarized app), and puts it in the
+//! running copy's place ([`staging`]).
 //!
-//! Only a copy running from Khon Labs' signed app, or on Windows one Ore's installer put in a
-//! folder of the person's own, replaces itself. One built from source, run from where it was
-//! downloaded or kept in a folder the person can't change, learns of the newer Ore and points to
-//! its download page instead.
+//! Only a copy running from Ore's app, or on Windows one Ore's installer put in a folder of the
+//! person's own, replaces itself. One built and run by `cargo`, run from where it was downloaded or
+//! kept in a folder the person can't change, learns of the newer Ore and points to its download
+//! page instead.
 
 #![forbid(unsafe_code)]
 

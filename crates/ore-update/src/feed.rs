@@ -23,9 +23,9 @@
 //! ```
 //!
 //! The feed is trusted only as far as HTTPS takes it: its size and SHA-256 are what the feed says,
-//! so a download cut short or changed on the way is turned away before it is unpacked, and on a
-//! Mac what it points to is put in place only once it is Khon Labs' notarized app
-//! (`crate::updater`). Releases for Windows aren't signed yet, so there the feed is all.
+//! so a download cut short or changed on the way is turned away before it is unpacked. Beyond
+//! that, a Mac copy that is Khon Labs' signed app puts in place only Khon Labs' notarized app
+//! (`crate::mac`); while Ore is released unsigned, on Macs and on Windows, the feed is all.
 
 use std::collections::BTreeMap;
 

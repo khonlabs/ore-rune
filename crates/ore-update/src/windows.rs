@@ -59,12 +59,12 @@ pub fn the_app(unpacked: &Path) -> Result<PathBuf, String> {
 
 /// Why the update just downloaded won't go in, if it won't. Unsigned, it has nothing to show
 /// beyond the feed's length and digest, which it already matched.
-pub fn check(_: &Path, _: &Source, _: &str) -> Result<(), String> {
+pub fn check(_: &Path, _: &Path, _: &Source, _: &str) -> Result<(), String> {
     Ok(())
 }
 
 /// Why the update checked won't go in now, if it won't: nothing more to ask of it than at first.
-pub fn recheck(_: &Path, _: &Source) -> Result<(), String> {
+pub fn recheck(_: &Path, _: &Path, _: &Source) -> Result<(), String> {
     Ok(())
 }
 
