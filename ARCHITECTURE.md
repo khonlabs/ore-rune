@@ -843,6 +843,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     go."), ไม่ถูกบันทึก (เก็บไว้ลองใหม่), kind ที่ account เก็บไม่ได้ (ไม่เสนออีก), ถูกปฏิเสธ (คำตาม `Work`: "refused to delete an
     event, so it’s back." …; หลายอันรวมเป็นจำนวน)
   - worker ที่หยุดเอง → บอกผู้ใช้ ("Ore stopped keeping …’s calendars up to date …"), account อยู่ใน `stopped` จน Get Mail;
+    คำขอที่ถามไปแล้วแต่คำตอบไม่มีวันมา (worker หยุดกลาง `Perform`) กลับไปรอ (`store.lose_answers` = `Unreachable`; call
+    ครั้งหน้าบอก `reached` ให้ดูก่อนว่าทำไปแล้วหรือยัง) และ Get Mail ถามมันใหม่ — ไม่งั้นมันค้าง `Asked` จนปิด Ore;
     `is_settled` รอจนไม่มีปฏิทินไหนอยู่ระหว่าง pass
 - **demo provider (`app/sync/demo`)** — demo account แต่ละ account (`Provider::Demo`) ได้ `DemoServer` ของมันเองตั้งแต่ session
   แรก (sync และดาวน์โหลดใช้ server เดียวกัน); เมลตัวอย่างเป็นข้อมูลล้วน (`Sample`: ใคร, ถึงใคร, หัวเรื่อง, text/HTML, ไฟล์,

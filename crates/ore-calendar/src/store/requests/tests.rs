@@ -376,3 +376,21 @@ fn an_event_made_while_its_calendar_is_read_again_stays_when_the_reading_ends() 
         assert!(store.event(&id(WORK, "review")).is_some() && store.event(&id(WORK, "lunch")).is_some());
     }
 }
+
+#[test]
+fn what_was_asked_of_a_service_whose_answer_is_lost_is_asked_again_later() {
+    let mut store = store();
+    let request = store.queue(retitle("review", "Design review"), false, now() + HOLD);
+    let held = store.queue(retitle("lunch", "Team lunch"), false, later(60));
+    claim_one(&mut store, later(5));
+    store.take_changes();
+
+    store.lose_answers(ACCOUNT, later(6));
+    assert_eq!(store.take_changes().requests.len(), 1, "the one asked alone: {held:?} waits as it was");
+    let due = store.requests_due(ACCOUNT).expect("to be asked again");
+    assert!(due > later(6) && due < later(60), "{due}");
+    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("Design review"), "still shown");
+
+    let call = claim_one(&mut store, due);
+    assert_eq!((call.request, call.reached), (request, true), "its service looks first for what it did");
+}

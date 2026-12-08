@@ -59,6 +59,8 @@ enum Breaks {
     Adding,
     /// Asking when people are busy, in every session.
     Finding,
+    /// Asking for a change, in its first session alone.
+    Performing,
 }
 
 impl Servers for Calendars {
@@ -83,6 +85,10 @@ impl Servers for Calendars {
             Breaks::FirstSession => {
                 self.breaks = Breaks::Nowhere;
                 Some(Box::new(Panics))
+            }
+            Breaks::Performing => {
+                self.breaks = Breaks::Nowhere;
+                Some(Box::new(Breaking { session: self.service.session(), at: Breaks::Performing }))
             }
             at => Some(Box::new(Breaking { session: self.service.session(), at })),
         }
@@ -117,6 +123,7 @@ impl CalendarSession for Breaking {
     }
 
     fn perform(&mut self, call: &ore_calendar::Call) -> Result<ore_calendar::request::Answer, CallError> {
+        assert!(self.at != Breaks::Performing, "a bug in asking for a change");
         self.session.perform(call)
     }
 
@@ -319,6 +326,29 @@ fn a_calendar_worker_that_stops_is_told_and_get_mail_starts_another() {
     press(&mut rt, Key::Text("n".to_owned()), shift_command());
     settle(&mut rt, &woken);
     assert_eq!(titles(&rt), [MINE, "Team"]);
+}
+
+#[test]
+fn a_change_asked_of_a_worker_that_stopped_is_asked_again_once_get_mail_starts_another() {
+    let service = service();
+    let (mut rt, woken) = window_on(Calendars { service: service.clone(), breaks: Breaks::Performing });
+    settle(&mut rt, &woken);
+    let review = event_id(&rt, MINE, "review");
+    let delete = CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::ThisEvent, notify: false };
+    rt.state.calendars.apply(delete, format::now() - HOLD, || 1).unwrap();
+    settle(&mut rt, &woken);
+    let told: Vec<String> = notices(&rt).into_iter().map(|(_, text)| text).collect();
+    assert_eq!(
+        told,
+        ["Ore stopped keeping Demo’s calendars up to date after a problem of its own. Get Mail tries again."]
+    );
+    assert!(service.event(MINE, "review").is_some(), "never asked");
+    assert!(rt.state.calendars.event(&review).is_none(), "still gone here, waiting to be asked");
+
+    press(&mut rt, Key::Text("n".to_owned()), shift_command());
+    settle(&mut rt, &woken);
+    assert!(service.event(MINE, "review").is_none(), "asked again by the worker Get Mail started");
+    assert!(rt.state.calendars.event(&review).is_none());
 }
 
 #[test]

@@ -134,6 +134,19 @@ impl CalendarStore {
         }
     }
 
+    /// What `account`'s services were asked and haven't answered will never be answered: whoever
+    /// asked them stopped, at `now`. Each is asked again later, as one that didn't reach its
+    /// service, its call saying it may have.
+    pub fn lose_answers(&mut self, account: AccountId, now: Timestamp) {
+        let asked: Vec<RequestId> = self.requests_of(account).map(|request| request.id).collect();
+        for id in asked {
+            let Some(request) = self.requests.get_mut(&id) else { continue };
+            if step(&mut request.stage, Signal::Unreachable(now)) != Effect::None {
+                self.journal.requests.insert(id);
+            }
+        }
+    }
+
     /// Asks again, from `now`, for a change its service refused; false when `id` names none.
     pub fn retry(&mut self, id: RequestId, now: Timestamp) -> bool {
         let Some(request) = self.requests.get_mut(&id) else { return false };
