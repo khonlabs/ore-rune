@@ -23,38 +23,73 @@ use std::sync::Arc;
 pub use fresh::{Fresh, fresh};
 pub use link::{Destination, Href, LinkCheck, LinkRisk};
 pub use look::{
-    Alignment, Backdrop, BackdropFit, Border, Color, Length, LineHeight, Look, Margin, Px, Side, Sides, Space,
-    TextSize, VerticalAlign,
+    Alignment, Backdrop, BackdropFit, Border, Color, ColorScheme, Length, LineHeight, Look, Margin, Px, Side, Sides,
+    Space, TextSize, VerticalAlign,
 };
 pub use markdown::{markdown, plain};
 pub use phone::phone_numbers;
 pub use table::{Cell, MAX_SPAN, Placed, Table};
 pub use web::web_addresses;
 
-/// A body's blocks, top to bottom, and where its pictures come from.
+/// A body's blocks, top to bottom, and where its pictures come from, as a window reads them.
+///
+/// A page that says it reads in both colour schemes (CSS `color-scheme: light dark`) styles itself
+/// for each, so a light window and a dark one read it apart: a document is the page as a light
+/// window reads it, and [`Document::in_window`] gives the reading of either. A picture has the same
+/// [`SourceId`] in every reading of its page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Document {
     pub blocks: Vec<Block>,
     /// Each picture's source once, however often the body shows it: a picture shown twice is
     /// loaded once.
     sources: Vec<ImageSource>,
-    coloured: bool,
+    /// See [`Document::color_scheme`].
+    scheme: Option<ColorScheme>,
+    /// How a dark window reads the page, where that is not as this reading is.
+    dark: Option<Box<Document>>,
 }
 
 impl Document {
     /// `blocks`, whose pictures are in `sources` at their [`Image::source`] and boxes'
-    /// [`Backdrop::source`].
+    /// [`Backdrop::source`]: a page that says nothing of the colour schemes it reads in.
     pub fn new(blocks: Vec<Block>, sources: Vec<ImageSource>) -> Self {
         let mut coloured = false;
         visit(&blocks, &mut |block| coloured |= block.colours());
-        Self { blocks, sources, coloured }
+        let scheme = coloured.then_some(ColorScheme::Light);
+        Self { blocks, sources, scheme, dark: None }
     }
 
-    /// Whether the page sets colours of its own: a box's fill or frame, a picture behind one, or
-    /// its text's colour. Such a page was designed on the light page mail is written on, and reads
-    /// as designed only there; a page that sets none takes the reader's colours.
-    pub fn is_coloured(&self) -> bool {
-        self.coloured
+    /// The page read in `scheme`, a colour scheme it says it reads in: drawn on that scheme's
+    /// canvas, whether it sets colours of its own or leaves them to it.
+    pub fn drawn_in(self, scheme: ColorScheme) -> Self {
+        Self { scheme: Some(scheme), ..self }
+    }
+
+    /// The page as a light window reads it, and as `dark`, a dark window does, where that
+    /// differs. `dark` was read on from this reading's sources, its own list starting with them,
+    /// so a picture has one id in both; each keeps the whole list.
+    pub fn with_dark(mut self, dark: Document) -> Self {
+        debug_assert!(dark.sources.starts_with(&self.sources), "a dark reading names pictures as the light one does");
+        self.sources.clone_from(&dark.sources);
+        self.dark = Some(Box::new(dark));
+        self
+    }
+
+    /// The page as a window in the `window` colour scheme reads it.
+    pub fn in_window(&self, window: ColorScheme) -> &Document {
+        match (window, &self.dark) {
+            (ColorScheme::Dark, Some(dark)) => dark,
+            _ => self,
+        }
+    }
+
+    /// The colour scheme the page is drawn in: the one it says it reads in that suits the window
+    /// reading it, else light where it sets colours of its own without saying (a box's fill or
+    /// frame, a picture behind one, or its text's colour), as mail designed on the white page it
+    /// is written on does. `None` for a page that sets no colour and says nothing: it reads alike
+    /// on any canvas, and takes the reader's.
+    pub fn color_scheme(&self) -> Option<ColorScheme> {
+        self.scheme
     }
 
     pub fn is_empty(&self) -> bool {

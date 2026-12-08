@@ -9,14 +9,14 @@
 //!
 //! [`Selection::menu_targets`]: ore_core::Selection::menu_targets
 
-use ore_core::document::{fresh, plain};
+use ore_core::document::{ColorScheme, fresh, plain};
 use ore_core::{Message, MessageId};
 use ore_ui::{Scheme, icons};
 use rune::{El, PointerPress, Tx, el};
 use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
 
 use crate::triage::{self, Command, Filing};
-use crate::{Asking, ReaderHost, answer, newest_first};
+use crate::{Asking, ReaderHost, answer, body, newest_first};
 
 /// The menu, open where the person pressed, on the messages it acts on.
 #[derive(Clone, Debug, PartialEq)]
@@ -103,19 +103,20 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
         menu = menu.item(item::<H>(filing, &ids, single_keys));
     }
     if let (Opened::Bubble, [only]) = (open.on, ids.as_slice()) {
-        menu = menu.separator().item(copy::<H>(*only));
+        menu = menu.separator().item(copy::<H>(*only, body::window(k)));
     }
     menu
 }
 
-/// The item that copies what `message` says itself as plain text: without the history it quotes
-/// or its signature, its preview while its body can't be had.
-fn copy<H: ReaderHost>(message: MessageId) -> MenuItem {
+/// The item that copies what `message` says itself as plain text, as a `window` of that colour
+/// scheme reads it: without the history it quotes or its signature, its preview while its body
+/// can't be had.
+fn copy<H: ReaderHost>(message: MessageId, window: ColorScheme) -> MenuItem {
     MenuItem::new("Copy").key("reader-menu-copy").icon(&icons::DUPLICATE).on_select_tx(
         move |host: &mut H, tx: &mut Tx| {
             triage::dismiss(host);
             let said = match host.reading(message).document() {
-                Some(document) => plain(fresh(document).blocks()),
+                Some(document) => plain(fresh(document.in_window(window)).blocks()),
                 None => host.store().message(message).map(|m| m.preview.clone()).unwrap_or_default(),
             };
             tx.copy(said);

@@ -9,16 +9,23 @@
 //! grid; a picture or box set in a line of text, an [`Atom`]. Margins become the room between
 //! blocks, meeting as CSS margins do. An element with no box of its own sits on lines of its own
 //! (a `div`) or apart from what is around it (a `p`), so mail written either way keeps its spacing.
+//!
+//! A page is read in the colour scheme it says it reads in ([`Head::read_in`]), its styles for
+//! that scheme applying; one that says it reads in both is read once for a light window and once
+//! for a dark one, each naming its pictures from one list.
 
 mod containers;
 mod pictures;
 mod style;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
-use ore_core::document::{Alignment, Block, Document, Href, ImageSource, Look, SourceId, Space, Style, Text, TextSize};
+use ore_core::document::{
+    Alignment, Block, ColorScheme, Document, Href, ImageSource, Look, SourceId, Space, Style, Text, TextSize,
+};
 
-use super::css::{self, Display, Element, Sheet};
+use super::css::{self, ColorSchemes, Display, Element, Sheet};
 use super::flow::Flow;
 use super::tokens::{Tag, Token, Tokens};
 use containers::{Container, Entry, FrameRole};
@@ -80,25 +87,88 @@ const ENDS_PARAGRAPH: &[&str] = &[
     "ul",
 ];
 
-/// `html` as a document.
+/// `html` as a document: as a light window reads it, and as a dark one does where that differs.
 pub(crate) fn document(html: &str) -> Document {
-    // Every sheet applies to the whole page, wherever in it the `<style>` is.
-    let mut sheet = Sheet::default();
-    for token in Tokens::new(html) {
-        if let Token::Style(text) = token {
-            sheet.add(text);
+    let head = Head::of(html);
+    let light = head.read_in(ColorScheme::Light);
+    let dark = head.read_in(ColorScheme::Dark);
+    let document = head.reading(html, light, Vec::new());
+    if dark == light {
+        return document;
+    }
+    // Read on from the light reading's pictures, so a picture has one id in both.
+    let sources = document.sources().to_vec();
+    let in_dark = head.reading(html, dark, sources);
+    document.with_dark(in_dark)
+}
+
+/// What a page says of itself, whatever part of it says it: its style sheets, which apply to the
+/// whole page wherever its `<style>` elements are, and the colour schemes it reads in.
+struct Head<'h> {
+    sheet: Sheet,
+    /// What its first `<meta name="color-scheme">` that reads says, or failing one its
+    /// `<meta name="supported-color-schemes">`, WebKit's first name for it.
+    meta: ColorSchemes,
+    /// Its root element, `<html>`, as written; `None` when it isn't.
+    root: Option<Tag<'h>>,
+}
+
+impl<'h> Head<'h> {
+    fn of(html: &'h str) -> Self {
+        let mut sheet = Sheet::default();
+        let (mut meta, mut legacy) = (None, None);
+        let mut root = None;
+        for token in Tokens::new(html) {
+            match token {
+                Token::Style(text) => sheet.add(text),
+                Token::Start(tag) if tag.name == "meta" => {
+                    let said = tag.attribute("content").and_then(ColorSchemes::parse);
+                    match tag.attribute("name") {
+                        Some(name) if name.eq_ignore_ascii_case("color-scheme") => meta = meta.or(said),
+                        Some(name) if name.eq_ignore_ascii_case("supported-color-schemes") => legacy = legacy.or(said),
+                        _ => {}
+                    }
+                }
+                Token::Start(tag) if tag.name == "html" && root.is_none() => root = Some(tag),
+                _ => {}
+            }
+        }
+        Self { sheet, meta: meta.or(legacy).unwrap_or(ColorSchemes::NORMAL), root }
+    }
+
+    /// The colour scheme a window in `window` reads the page in: one the page says it reads in,
+    /// its root element's `color-scheme` saying so before its `<meta>`; `None` when it says none.
+    /// The root's styles are those of a page in `window`, as a browser has `prefers-color-scheme`
+    /// be what its reader prefers.
+    fn read_in(&self, window: ColorScheme) -> Option<ColorScheme> {
+        let bare = Tag { name: Cow::Borrowed("html"), attributes: Vec::new() };
+        let tag = self.root.as_ref().unwrap_or(&bare);
+        let element = Element { root: true, ..element_of(tag) };
+        let matched = self.sheet.matching(&element, &[], window, &mut css::Budget::default()).unwrap_or_default();
+        let root = style::styled(tag, &matched).declared.color_scheme.unwrap_or(ColorSchemes::NORMAL);
+        let said = if root.is_normal() { self.meta } else { root };
+        said.used(window)
+    }
+
+    /// `html` read in `scheme`, its styles for it applying, where it says it reads in one; else
+    /// with the styles of the light page it was written on, and drawn as its colours ask. Its
+    /// pictures are named on from `sources`.
+    fn reading(&self, html: &str, scheme: Option<ColorScheme>, sources: Vec<ImageSource>) -> Document {
+        let mut builder = Builder::new(&self.sheet, scheme.unwrap_or_default(), sources);
+        for token in Tokens::new(html) {
+            match token {
+                Token::Start(tag) => builder.start(&tag),
+                Token::End(name) => builder.end(&name),
+                Token::Text(text) => builder.text(text),
+                Token::Style(_) => {}
+            }
+        }
+        let document = builder.finish();
+        match scheme {
+            Some(scheme) => document.drawn_in(scheme),
+            None => document,
         }
     }
-    let mut builder = Builder::new(&sheet);
-    for token in Tokens::new(html) {
-        match token {
-            Token::Start(tag) => builder.start(&tag),
-            Token::End(name) => builder.end(&name),
-            Token::Text(text) => builder.text(text),
-            Token::Style(_) => {}
-        }
-    }
-    builder.finish()
 }
 
 /// What an open element does to the document, undone when it closes.
@@ -154,6 +224,8 @@ enum TextKind {
 struct Builder<'s> {
     /// The page's sheets, until matching them has spent its budget; `None` too when it has none.
     sheet: Option<&'s Sheet>,
+    /// The colour scheme the page is read in: the rules of its sheets for it apply.
+    scheme: ColorScheme,
     budget: css::Budget,
     flow: Flow,
     open: Vec<Open>,
@@ -177,9 +249,12 @@ struct Builder<'s> {
 }
 
 impl<'s> Builder<'s> {
-    fn new(sheet: &'s Sheet) -> Self {
+    /// A builder reading a page with `sheet` in `scheme`, naming its pictures on from `sources`.
+    fn new(sheet: &'s Sheet, scheme: ColorScheme, sources: Vec<ImageSource>) -> Self {
+        let source_ids = sources.iter().cloned().zip((0..).map(SourceId)).collect();
         Self {
             sheet: (!sheet.is_empty()).then_some(sheet),
+            scheme,
             budget: css::Budget::default(),
             flow: Flow::default(),
             open: Vec::new(),
@@ -191,8 +266,8 @@ impl<'s> Builder<'s> {
             hidden: 0,
             image_row: false,
             pre_started: false,
-            sources: Vec::new(),
-            source_ids: HashMap::new(),
+            sources,
+            source_ids,
         }
     }
 
@@ -202,7 +277,7 @@ impl<'s> Builder<'s> {
         let Some(sheet) = self.sheet else { return Vec::new() };
         let nearest = self.open.len().saturating_sub(css::MAX_ANCESTORS);
         let ancestors: Vec<&Element> = self.open[nearest..].iter().map(|open| &open.element).collect();
-        let matched = sheet.matching(element, &ancestors, &mut self.budget);
+        let matched = sheet.matching(element, &ancestors, self.scheme, &mut self.budget);
         drop(ancestors);
         matched.unwrap_or_else(|| {
             self.sheet = None;
@@ -215,7 +290,7 @@ impl<'s> Builder<'s> {
         self.pre_started = false;
         self.end_implied_by(name);
         let void = VOID.contains(&name);
-        let element = element_of(tag);
+        let element = Element { root: name == "html" && self.open.is_empty(), ..element_of(tag) };
         if self.hidden > 0 {
             if !void {
                 self.push_inert(name, Kind::Inline, element);
@@ -600,5 +675,9 @@ fn element_of(tag: &Tag) -> Element {
         id: tag.attribute("id").map(str::to_owned),
         classes: tag.attribute("class").map(|c| c.split_whitespace().map(str::to_owned).collect()).unwrap_or_default(),
         link: tag.name == "a" && tag.attribute("href").is_some(),
+        root: false,
     }
 }
+
+#[cfg(test)]
+mod tests;

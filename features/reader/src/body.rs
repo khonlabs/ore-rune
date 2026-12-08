@@ -4,9 +4,13 @@
 //! What the page designed is drawn as designed: its boxes in their colours, frames, room, widths
 //! and alignment, side by side where it put them side by side, its tables on their grid, and its
 //! text in the colours and sizes it chose. What it leaves unset is Ore's reading look: Ore's type
-//! at the size the person reads at ([`TextScale`]), the theme's ink, a paragraph's room between
-//! blocks, and lists and quotes as Ore sets them. A page that sets colours of its own was made for
-//! a white page, so it is drawn on one in either appearance ([`Scheme::paper`]).
+//! at the size the person reads at ([`TextScale`]), the ink of the page it is on, a paragraph's
+//! room between blocks, and lists and quotes as Ore sets them.
+//!
+//! A page is drawn as the window reads it ([`shown`]): one that reads in both colour schemes, in
+//! the window's, with its own styles for it. Its colours were chosen for its colour scheme, so it
+//! is drawn on that scheme's page in either appearance ([`Scheme::pages`]): a page that sets
+//! colours without saying was made for a white one. A page that sets no colour takes the window's.
 //!
 //! The body is keyed `reader-body-<message>`; each picture `reader-picture-<message>-<n>`, the
 //! n-th in reading order, as [`Document::images`] lists them.
@@ -20,7 +24,7 @@ mod text;
 use std::cell::Cell;
 
 use ore_core::MessageId;
-use ore_core::document::{self, Alignment, Block, Document, Length, Look, Side, Space};
+use ore_core::document::{self, Alignment, Block, ColorScheme, Document, Length, Look, Side, Space};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, space};
 use rune::{Align, Color, El, col, el, hairline, row};
@@ -28,13 +32,26 @@ use rune_kit::Kit;
 
 use crate::ReaderHost;
 
-/// `message`'s `document`, keyed `reader-body-<id>`.
+/// `message`'s `document` as the window drawn with `scheme` reads it, keyed `reader-body-<id>`.
 pub(crate) fn view<H: ReaderHost>(host: &H, message: MessageId, document: &Document, scheme: &Scheme) -> El {
-    view_blocks(host, message, document, &document.blocks, scheme)
+    let shown = shown(document, &scheme.kit);
+    view_blocks(host, message, shown, &shown.blocks, scheme)
 }
 
-/// `blocks` of `message`'s `document`, as [`view`] shows the whole of it: what a chat's bubble
-/// shows of it. Room at either end of them is left out: they start and end at the body's edges.
+/// `document` as the window drawn with `k` reads it: in the window's colour scheme, where the page
+/// reads in both.
+pub(crate) fn shown<'d>(document: &'d Document, k: &Kit) -> &'d Document {
+    document.in_window(window(k))
+}
+
+/// The colour scheme of the window drawn with `k`.
+pub(crate) fn window(k: &Kit) -> ColorScheme {
+    if k.dark { ColorScheme::Dark } else { ColorScheme::Light }
+}
+
+/// `blocks` of `document`, `message`'s page as [`shown`] reads it, as [`view`] shows the whole of
+/// it: what a chat's bubble shows of it. Room at either end of them is left out: they start and
+/// end at the body's edges.
 pub(crate) fn view_blocks<'b, H: ReaderHost>(
     host: &H,
     message: MessageId,
@@ -42,12 +59,16 @@ pub(crate) fn view_blocks<'b, H: ReaderHost>(
     blocks: impl IntoIterator<Item = &'b Block>,
     scheme: &Scheme,
 ) -> El {
-    let on_paper = document.is_coloured();
-    let k = if on_paper { &*scheme.paper } else { &scheme.kit };
+    let k = match document.color_scheme() {
+        Some(ColorScheme::Light) => &*scheme.pages.light,
+        Some(ColorScheme::Dark) => &*scheme.pages.dark,
+        None => &scheme.kit,
+    };
     let page = Page {
         host,
         message,
         document,
+        window: window(&scheme.kit),
         loads_remote_images: crate::loads_remote_images(host, message),
         pictures: Cell::new(0),
         scale: host.text_scale(),
@@ -60,8 +81,8 @@ pub(crate) fn view_blocks<'b, H: ReaderHost>(
     }
     let first = blocks.iter().position(|block| !room(block)).unwrap_or(blocks.len());
     let body = page.blocks(blocks.drain(first..), Setting::of(k)).key(format!("reader-body-{}", message.0)).w_full();
-    let body = if on_paper {
-        // The page inside its paper, as far from the edge as a browser keeps a page's body.
+    let body = if document.color_scheme().is_some() {
+        // The page on its own, as far from the edge as a browser keeps a page's body.
         body.padding(space::SM).radius(k.radius.md).fill(k.c.page)
     } else {
         body
@@ -96,7 +117,10 @@ impl Setting {
 struct Page<'a, H> {
     host: &'a H,
     message: MessageId,
+    /// The page as the window reads it.
     document: &'a Document,
+    /// The colour scheme of the window it is drawn in, which read it so.
+    window: ColorScheme,
     loads_remote_images: bool,
     /// How many pictures came before, in reading order: a picture's place keys it, as one
     /// source can show more than once.

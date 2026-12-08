@@ -117,7 +117,7 @@ fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, s
             if document.has_remote_images() && !crate::loads_remote_images(host, id) {
                 content = content.child(card::remote_images_withheld::<H>(id, scheme));
             }
-            let said = fresh(document);
+            let said = fresh(body::shown(document, k));
             if unfold == Some(Unfold::Whole) {
                 content = content.child(body::view(host, id, document, scheme));
             } else if said.is_empty() && files.is_empty() {
@@ -127,7 +127,7 @@ fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, s
             } else if !said.is_empty() {
                 let brief = if unfold == Some(Unfold::More) { None } else { said.brief(BRIEF) };
                 let shown = said.blocks().take(brief.unwrap_or(usize::MAX));
-                content = content.child(body::view_blocks(host, id, document, shown, scheme));
+                content = content.child(body::view_blocks(host, id, body::shown(document, k), shown, scheme));
                 if brief.is_some() {
                     content = content.child(show_more::<H>(id, k));
                 }

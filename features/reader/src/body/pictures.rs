@@ -102,14 +102,14 @@ impl<H: ReaderHost> Page<'_, H> {
     /// `element`, named `name`, as a link: pressing it goes where `href` does, through
     /// [`links::press`], as a link in the text does.
     pub(super) fn pressable(&self, element: El, name: String, href: &Href) -> El {
-        let message = self.message;
+        let (message, window) = (self.message, self.window);
         let target = href.clone();
         element
             .role("link")
             .label(name)
             .help(href.as_str())
             .cursor(Cursor::Pointer)
-            .on_press_tx(move |host: &mut H, tx: &mut Tx| links::press(host, message, &target, tx))
+            .on_press_tx(move |host: &mut H, tx: &mut Tx| links::press(host, message, window, &target, tx))
     }
 }
 
