@@ -130,6 +130,9 @@ pub enum Event {
     TakeBack,
     /// The person asked for it to go now: Send Again, Try Now.
     SendNow,
+    /// Ore is closing: no one is left to take back what is held, so it goes now rather than wait
+    /// for Ore to open again.
+    Closing,
     /// The person took it out of the outbox, to change it or to throw it away.
     Withdraw,
 }
@@ -153,6 +156,7 @@ pub enum Effect {
 pub fn step(phase: &mut Phase, event: Event) -> Effect {
     let next = match (&*phase, event) {
         (Phase::Held { until }, Event::Tick(now)) if *until <= now => Phase::Sending { tries: 1 },
+        (Phase::Held { .. }, Event::Closing) => Phase::Sending { tries: 1 },
         (Phase::Retrying { at, tries, .. }, Event::Tick(now)) if *at <= now => Phase::Sending { tries: tries + 1 },
         (Phase::Retrying { tries, .. } | Phase::Unsent { tries, .. }, Event::SendNow) => {
             Phase::Sending { tries: tries + 1 }

@@ -7,6 +7,8 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use rune::time::Instant;
+
 use super::wake::Wake;
 
 /// Workers doing `J`obs, each finished as a `D`.
@@ -73,6 +75,13 @@ impl<J: Send + 'static, D: Send + 'static> Workers<J, D> {
     /// What the workers finished since the last look.
     pub(crate) fn finished(&self) -> impl Iterator<Item = D> + '_ {
         self.finished.try_iter()
+    }
+
+    /// The next job a worker finishes, waiting for it until `deadline`: `None` when none has by
+    /// then. For the window closing, which has no later look to wait for.
+    pub(crate) fn wait(&self, deadline: Instant) -> Option<D> {
+        let left = deadline.checked_duration_since(rune::time::now())?;
+        self.finished.recv_timeout(left).ok()
     }
 }
 

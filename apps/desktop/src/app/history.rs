@@ -11,7 +11,11 @@
 
 use std::collections::VecDeque;
 
+use ore_core::selection::Event;
 use ore_core::{OutboxId, Undo};
+use ore_ui::format;
+
+use crate::App;
 
 /// One change in the [`History`], for a notice to take back the change it reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +89,41 @@ impl History {
     /// Lets every change go: the mail they changed is no longer the mail open.
     pub(crate) fn clear(&mut self) {
         self.changes.clear();
+    }
+}
+
+impl App {
+    /// Takes back the newest change, if one is left to take back: ⌘Z. `now` is the clock, for
+    /// the notice that reported the change to close.
+    pub(crate) fn undo(&mut self, now: f64) -> bool {
+        let Some((change, undo)) = self.history.take_latest() else { return false };
+        self.take_back(change, undo, now);
+        true
+    }
+
+    /// Takes back `change`, which a notice reports, whatever came after it: the notice's Undo.
+    pub(crate) fn undo_change(&mut self, change: ChangeId, now: f64) {
+        match self.history.take(change) {
+            Some(undo) => self.take_back(change, undo, now),
+            // Let go of long since: there is nothing left to take back.
+            None => self.notices.withdraw(change, now),
+        }
+    }
+
+    fn take_back(&mut self, change: ChangeId, undo: Change, now: f64) {
+        match undo {
+            Change::Mail(undo) => self.take_back_mail(change, &undo, now),
+            Change::Send(message) => self.unsend(message, change, now),
+            Change::Calendar(calendars) => self.take_back_calendars(change, &calendars, now),
+        }
+    }
+
+    fn take_back_mail(&mut self, change: ChangeId, undo: &Undo, now: f64) {
+        self.store.undo(undo, format::now());
+        self.notices.withdraw(change, now);
+        // What the change took away is back, chosen again where it was, and as it was: being
+        // shown again doesn't read it.
+        self.choose_quietly(Event::These(undo.messages().collect()));
     }
 }
 

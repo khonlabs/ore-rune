@@ -117,6 +117,22 @@ fn messages_go_once_their_hold_ends_oldest_first() {
 }
 
 #[test]
+fn closing_starts_every_held_message_on_its_way_and_no_other() {
+    let (mut store, sending_id, _) = sending();
+    let draft = store.queued(sending_id).unwrap().draft.clone();
+    let first = store.queue(Draft { id: DraftId::new("D-2"), ..draft.clone() }, stamp(), at(50)).unwrap();
+    let second = store.queue(Draft { id: DraftId::new("D-3"), ..draft }, stamp(), at(40)).unwrap();
+    store.take_changes();
+
+    assert_eq!(store.send_held(), [first, second], "in the order they were sent");
+    assert_eq!(phase(&store, first), Phase::Sending { tries: 1 });
+    assert_eq!(phase(&store, sending_id), Phase::Sending { tries: 1 }, "already on its way, not handed over again");
+    let kept: Vec<OutboxId> = store.take_changes().queued().map(|queued| queued.id).collect();
+    assert_eq!(kept, [first, second], "kept as they now are");
+    assert!(store.send_held().is_empty(), "each handed over once");
+}
+
+#[test]
 fn a_message_delivered_is_filed_in_sent_in_its_conversation() {
     let (mut store, id, answered) = sending();
     let copy = store.delivered(id, "abc@ore.example", at(6)).unwrap();

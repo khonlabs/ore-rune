@@ -425,6 +425,42 @@ fn a_server_that_keeps_quiet_holds_back_its_own_accounts_mail_alone() {
 }
 
 #[test]
+fn closing_sends_what_is_held_and_keeps_what_came_of_it() {
+    let server = Server::default();
+    let (mut rt, woken, open) = sending(&server, Duration::from_secs(60));
+    reply_and_send(&mut rt, &woken);
+    assert!(server.taken().is_empty(), "held");
+
+    // No one is left to take it back once Ore goes: it goes now, not when Ore opens again.
+    rt.update(|app, tx| app.close(tx));
+    let taken = server.taken();
+    assert_eq!(taken.len(), 1, "it went before Ore closed");
+    assert!(taken[0].contains("To: Ploy Srisuk <ploy@ore.example>"), "{}", taken[0]);
+    assert_eq!(rt.state.store.outbox().count(), 0, "kept as gone");
+    let copy = in_mailbox(&rt.state, fixture::WORK_SENT)[0];
+    assert!(rt.state.store.conversation(open).contains(&copy), "filed in Sent");
+}
+
+#[test]
+fn closing_waits_for_a_server_that_keeps_quiet_no_longer_than_it_can() {
+    let server = Server::default();
+    let (let_go, waiting) = mpsc::channel();
+    let quiet = Quiet { let_go: Arc::new(Mutex::new(waiting)), server: server.clone() };
+    let (mut rt, _woken, _) =
+        sending_through(Box::new(OneQuiet { quiet, server: server.clone() }), Duration::from_secs(60));
+    rt.update(|app, _| {
+        let work = note_from(app, fixture::WORK, "To a server that keeps quiet");
+        app.send(work);
+        app.finish_sending_by(rune::time::now() + Duration::from_millis(50));
+    });
+
+    // Left on its way: when Ore opens again it waits for the person, as it may have arrived.
+    assert_eq!(only_queued(&rt.state).1, Phase::Sending { tries: 1 });
+    assert!(server.taken().is_empty());
+    let_go.send(()).unwrap();
+}
+
+#[test]
 fn while_the_outbox_is_open_the_windows_keys_wait_and_escape_closes_it() {
     let server = Server::default();
     server.refuse_next(SendError::TurnedBack(ServerError::Refused("Recipient unknown.".to_owned())));

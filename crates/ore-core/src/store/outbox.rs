@@ -61,6 +61,13 @@ impl MailStore {
         due.into_iter().filter(|&id| self.step_outbox(id, Event::Tick(now)).0 == Effect::Send).collect()
     }
 
+    /// Ore is closing: each message held for the person to take back is past that, and starts on
+    /// its way now, oldest first. Gives them, for each to be handed to its account's server.
+    pub fn send_held(&mut self) -> Vec<OutboxId> {
+        let queued: Vec<OutboxId> = self.outbox.keys().copied().collect();
+        queued.into_iter().filter(|&id| self.step_outbox(id, Event::Closing).0 == Effect::Send).collect()
+    }
+
     /// The server took message `id` at `at`, sent as `message_id`: it leaves the outbox, and the
     /// copy Sent keeps is filed in its account's Sent, joining its conversation. Where the server
     /// keeps no copy of what it sends, the copy is to be filed there too, from `at` on
