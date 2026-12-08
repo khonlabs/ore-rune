@@ -1,9 +1,11 @@
+use ore_core::Scope;
+use ore_core::selection::Event;
 use ore_feature_calendar::Kind;
 use rune::{Pick, Runtime};
 
 use crate::App;
 use crate::app::Half;
-use crate::testing::{click, demo, settle, tap_tab, window};
+use crate::testing::{click, demo, rows, settle, tap_tab, window};
 
 fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
     rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0
@@ -91,4 +93,45 @@ fn the_calendar_header_folds_its_views_into_a_menu_before_it_cuts_the_title_shor
     resize(&mut rt, crate::SIZE.0);
     assert!(rt.presented("calendar-views/segment2").is_some(), "the tabs again, Month among them");
     assert!(rt.presented("calendar-view-button").is_none());
+}
+
+#[test]
+fn with_nothing_chosen_the_list_takes_the_whole_width_and_a_row_chosen_stays_where_it_was() {
+    let mut app = demo();
+    app.open_scope(Scope::AllMail);
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    assert!(rt.state.selection.is_empty());
+    assert!(rt.presented("reader").is_none(), "no reader while nothing is chosen");
+    assert_eq!(rect(&rt, "message-list")[2], rect(&rt, "list-reader")[2], "the list as wide as the mail's half");
+
+    // Scrolled down, as the person reads further down the list.
+    let [x, y, w, h] = rect(&rt, "message-list");
+    rt.wheel(x + w / 2.0, y + h / 2.0, -h / 2.0);
+    rt.settle_all();
+    rt.frame(1.0);
+    let row = rows(&rt.state)
+        .into_iter()
+        .map(|id| format!("message-{}", id.0))
+        .find(|key| rt.presented(key).is_some_and(|(row, _)| row[1] > y + h / 3.0 && row[1] + row[3] < y + h));
+    let row = row.expect("a row down the list, whole on screen");
+    let before = rect(&rt, &row);
+
+    click(&mut rt, &woken, &row);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert!(rt.presented("reader").is_some(), "the reader beside the list");
+    let list = rect(&rt, "message-list")[2];
+    assert!(list < rect(&rt, "list-reader")[2] / 2.0, "the list at its share beside the reader: {list}");
+    assert_eq!(rect(&rt, &row)[1], before[1], "the row chosen where it was, under the pointer");
+
+    // ⌘-click on it takes it out of what is chosen, leaving nothing.
+    let open = rt.state.selection.open().expect("the row clicked is open");
+    rt.update(|app, _| app.choose(Event::Toggle(open)));
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.selection.is_empty());
+    assert!(rt.presented("reader").is_none());
+    assert_eq!(rect(&rt, "message-list")[2], rect(&rt, "list-reader")[2], "the whole width again");
+    assert_eq!(rect(&rt, &row)[1], before[1], "the list where it was");
 }

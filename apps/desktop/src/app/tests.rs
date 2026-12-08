@@ -197,7 +197,10 @@ fn a_link_in_a_message_opens_in_the_browser() {
     let newest = rows(&rt.state)[0];
     click(&mut rt, &woken, &format!("message-{}", newest.0));
     let link = "https://design.ore.example/reader/round-2";
-    // At the end of the message, below the fold: scrolled to first, as the person would.
+    // At the end of the message, below the fold: scrolled to first, as the person would, once the
+    // reader has come in beside the list.
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
     let ([x, y, w, h], _) = rt.presented(&format!("reader-{}", newest.0)).unwrap();
     rt.wheel(x + w / 2.0, y + h / 2.0, -h);
     rt.frame(1.0);

@@ -8,24 +8,25 @@ use ore_feature_outbox as outbox;
 use ore_feature_reader as reader;
 use ore_feature_settings as settings;
 use ore_feature_sidebar as sidebar;
+use ore_ui::split::DetailSplit;
 use ore_ui::{Contrast, Scheme, icons, space, wash, widgets};
 use rune::{Cx, El, Icon, Spring, col, el, row};
-use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitPane, SplitView, TOOLBAR_HEIGHT, Toolbar};
+use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitView, TOOLBAR_HEIGHT, Toolbar};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, SegmentedControl};
 
 use super::{keys, notices, unopened};
 use crate::App;
 use crate::app::{Half, Mail};
 
-/// The list and the reader never get narrower than this, in points.
+/// The list and the reader never get narrower than this, in points, while both show.
 const LIST_MIN: f32 = 280.0;
 const READER_MIN: f32 = 360.0;
 
 /// The half of the window that shows, in rune-kit's window shell, the composers docked over the
-/// foot of the content: sidebar | message list | reader for the mail, sidebar | page for the
-/// calendar. The toolbar starts with the switch between the halves, then carries the half's own:
-/// the button that writes a new message, the open mailbox's name and the reader's actions; or the
-/// calendar's page, and the way to the pages around it.
+/// foot of the content: sidebar | message list | reader, while a message is chosen, for the mail,
+/// sidebar | page for the calendar. The toolbar starts with the switch between the halves, then
+/// carries the half's own: the button that writes a new message, the open mailbox's name and the
+/// reader's actions; or the calendar's page, and the way to the pages around it.
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // A click presses a button without taking the keyboard, as AppKit's do: the window's keys
     // (e, j, ⌘Z…) keep working after it, and a button that goes with what it did leaves no
@@ -99,18 +100,22 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     rune_kit::root(window, layer)
 }
 
-/// The mail's half: the list beside the reader, or what stands in their place.
+/// The mail's half: the list, with the reader beside it while a message is chosen, or what stands
+/// in their place.
 fn mail(s: &App, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     match &s.mail {
         // Before any account, the window says how to add one.
         Mail::Open if s.store.accounts().is_empty() => accounts::welcome(s, scheme),
-        Mail::Open => SplitPane::horizontal(s.list_ratio, message_list::view(s, scheme), reader::view(s, scheme))
-            .key("list-reader")
-            .min_sizes(LIST_MIN, READER_MIN)
-            .label("Resize message list")
-            .on_change(|s: &mut App, ratio| s.list_ratio = ratio)
-            .build(k),
+        // The list takes the whole width until a message is chosen, and keeps its place, so its
+        // scroll and its search field's focus, as the reader comes in beside it.
+        Mail::Open => {
+            DetailSplit::new("list-reader", s.list_ratio, message_list::view(s, scheme), reader::view(s, scheme))
+                .min_widths(LIST_MIN, READER_MIN)
+                .label("Resize message list")
+                .on_change(|s: &mut App, ratio| s.list_ratio = ratio)
+                .build(k)
+        }
         // Mail opens in a moment: the window holds its place rather than say the mailboxes are empty.
         Mail::Opening(_) => el().key("mail-opening").w_full().h_full(),
         Mail::Failed(why) => {

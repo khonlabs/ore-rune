@@ -10,6 +10,7 @@ pub mod motion;
 pub mod prose;
 pub mod settings;
 pub mod space;
+pub mod split;
 mod theme;
 pub mod wash;
 pub mod widgets;

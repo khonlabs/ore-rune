@@ -165,7 +165,7 @@ fn view_with_overlays(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(false, Contrast::Standard);
     let mut layer = Vec::new();
     overlays(host, scheme, &mut layer);
-    rune_kit::root(rune::col().w_full().h_full().child(actions(host, scheme)).child(view(host, scheme)), layer)
+    rune_kit::root(rune::col().w_full().h_full().child(actions(host, scheme)).children(view(host, scheme)), layer)
 }
 
 fn href(raw: &str) -> Href {

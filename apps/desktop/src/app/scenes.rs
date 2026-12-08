@@ -54,6 +54,8 @@ pub(crate) const SCENES: &[Scene] = &[
         s.make_choice(settings::Choice::ChatOrder(ChatOrder::OldestFirst));
         scene_reading(s, fixture::WORK_INBOX);
     }),
+    // All Inboxes as Ore opens on it: nothing chosen, the list across the whole width.
+    ("browsing", |_: &mut App| {}),
     ("empty", |s: &mut App| s.open_scope(Scope::Mailbox(fixture::WORK_TRASH))),
     // The mail file couldn't be opened.
     ("failed", |s: &mut App| {
