@@ -98,7 +98,8 @@ fn heading_width(k: &Kit, browsing: &Browsing) -> f32 {
 
 /// ‹ Today › to move through the pages, on the quiet track the views beside it stand on so the two
 /// read as one row, and the views: tabs, each as wide as its name, while the title has room
-/// beside them to read whole; else one menu naming the view that shows, as in a narrow window.
+/// beside them to read whole; else, and while it is open, one menu naming the view that shows, as
+/// in a narrow window.
 /// `spare` is what the toolbar the header stands in has to spare, beyond what it holds; the open
 /// menu is laid in `layer`.
 pub fn navigation<H: CalendarHost>(host: &H, scheme: &Scheme, spare: f32, layer: &mut Vec<El>) -> El {
@@ -106,7 +107,11 @@ pub fn navigation<H: CalendarHost>(host: &H, scheme: &Scheme, spare: f32, layer:
     let browsing = host.calendar_half().browsing();
     let titles = Kind::ALL.map(Kind::title);
     let tabs = widgets::segments_width(k, &titles);
+    // The menu stays while it is open, however the window grows: never gone from under the
+    // person, and always there to close.
+    let folded = host.calendar_half().view_menu;
     let views = match Views::fitting(shared_room(spare), heading_width(k, browsing), tabs) {
+        _ if folded => view_menu(host, k, layer),
         Views::Tabs => view_tabs::<H>(browsing, &titles, tabs, k),
         Views::Menu => view_menu(host, k, layer),
     };

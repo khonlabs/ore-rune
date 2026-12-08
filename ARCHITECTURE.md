@@ -2199,7 +2199,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   `calendar-view-{name}`; `CalendarHalf::view_menu` นับใน `is_asking`) ก่อนชื่อจะถูกตัด เหมือน `ViewThatFits` ของเดิม. กฎ
   (`Views::fitting`) เป็น pure: ที่ที่ชื่อกับ view ใช้ร่วมกัน = ความกว้างของชื่อ + ที่ว่างของ toolbar (spacer ของ rune-kit
   `Toolbar` ที่ app อ่านด้วย `memo::layout_in_with` แล้วส่งมา) + ความกว้างของ view — คงที่ไม่ว่า view จะยืนแบบไหน เพราะชื่อหด
-  ให้; tab เมื่อที่ที่เหลือหลังหัก tab ≥ ที่ชื่อต้องการทั้งบรรทัด (ก่อน layout ครั้งแรกเป็น tab). anchor ของ Go to Date… ที่ห่อชื่อ
+  ให้; tab เมื่อที่ที่เหลือหลังหัก tab ≥ ที่ชื่อต้องการทั้งบรรทัด (ก่อน layout ครั้งแรกเป็น tab); เมนูที่เปิดอยู่คงไว้แม้หน้าต่าง
+  กว้างขึ้น — ไม่หายไปจากใต้มือจน `view_menu` ค้าง `is_asking` — แล้วเป็น tab เมื่อปิด. anchor ของ Go to Date… ที่ห่อชื่อ
   หดตามชื่อ (`shrink().min_w(0)`) ด้านซ้ายของ toolbar จึงไม่ล้นทับด้านขวา
 - **ค้น** (`search`) — ช่องค้น ("Search Events") อยู่หัว sidebar ของปฏิทิน เหนือ mini month กว้างเต็ม sidebar แบบเดิม (key
   `calendar-search`) toolbar จึงเหลือที่ให้ชื่อหน้ากับ view ในหน้าต่างแคบ; ค้นขณะพิมพ์; ระหว่างค้นผลแทนหน้า (และ
