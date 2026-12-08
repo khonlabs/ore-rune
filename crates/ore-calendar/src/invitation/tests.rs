@@ -157,6 +157,16 @@ fn a_length_counts_days_on_the_clock_of_the_start_and_a_harmful_one_is_passed_ov
 }
 
 #[test]
+fn an_end_further_on_than_the_longest_length_is_passed_over_as_such_a_length_is() {
+    let far = time_of("DTSTART:20261207T020000Z\r\nDTEND:99991231T235959Z\r\n");
+    assert_eq!(far, EventTime::timed(at("2026-12-07T02:00:00Z"), at("2026-12-07T02:00:00Z"), None));
+    let ten_years = time_of("DTSTART:20261207T020000Z\r\nDTEND:20361207T020000Z\r\n");
+    assert_eq!(ten_years, EventTime::timed(at("2026-12-07T02:00:00Z"), at("2036-12-07T02:00:00Z"), None));
+    let days = time_of("DTSTART;VALUE=DATE:20261207\r\nDTEND;VALUE=DATE:99991231\r\n");
+    assert_eq!(days, EventTime::day(date(2026, 12, 7)));
+}
+
+#[test]
 fn times_written_without_a_known_zone_are_read_where_the_person_is() {
     let floating = EventTime::timed(at("2026-12-07T02:00:00Z"), at("2026-12-07T03:00:00Z"), None);
     assert_eq!(time_of("DTSTART:20261207T090000\r\nDTEND:20261207T100000\r\n"), floating);

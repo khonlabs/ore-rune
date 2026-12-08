@@ -284,7 +284,8 @@ impl<'a> Zones<'a> {
     }
 
     /// When `event` happens. An end before the start is read as the start; an end of another
-    /// kind than the start (a day against a time) is passed over; a length wins over an end.
+    /// kind than the start (a day against a time), or one further on than the longest length, is
+    /// passed over; a length wins over an end.
     fn time_of(&self, event: &Component) -> Option<EventTime> {
         let moment = |name: &str| event.property(name).and_then(Property::moment).map(|moment| self.place(moment));
         let length = event.property("DURATION").and_then(|duration| Length::read(&duration.value));
@@ -292,7 +293,10 @@ impl<'a> Zones<'a> {
             Placed::Day(start) => {
                 let days = match (length, moment("DTEND")) {
                     (Some(length), _) => length.whole_days(),
-                    (None, Some(Placed::Day(end))) => start.until(end).map_or(1, |span| span.get_days()),
+                    (None, Some(Placed::Day(end))) => {
+                        let days = start.until(end).map_or(1, |span| span.get_days());
+                        if i64::from(days) > Length::LONGEST_DAYS { 1 } else { days }
+                    }
                     (None, _) => 1,
                 };
                 EventTime::AllDay { start, end: add_days(start, days.max(1)) }
@@ -301,7 +305,9 @@ impl<'a> Zones<'a> {
                 let (end, end_zone) = match (length.and_then(|length| length.after(at, &zone)), moment("DTEND")) {
                     (Some(end), _) => (end, name.clone()),
                     // A flight lands in another zone than it leaves.
-                    (None, Some(Placed::At { at: end, name: end_zone, .. })) => (end.max(at), end_zone),
+                    (None, Some(Placed::At { at: end, name: end_zone, .. })) if Length::reaches(at, end) => {
+                        (end.max(at), end_zone)
+                    }
                     (None, _) => (at, name.clone()),
                 };
                 EventTime::Timed { start: at, end, zone: name, end_zone }
@@ -319,8 +325,14 @@ struct Length {
 }
 
 impl Length {
-    /// The longest length read, about ten years: one longer is a mistake, or written to harm.
+    /// The longest length read, about ten years: one longer is a mistake, or written to harm. An
+    /// end further on is too.
     const LONGEST_DAYS: i64 = 3_660;
+
+    /// Whether `end` is no further from `start` than the longest length.
+    fn reaches(start: Timestamp, end: Timestamp) -> bool {
+        end.duration_since(start) <= SignedDuration::from_hours(24 * Self::LONGEST_DAYS)
+    }
 
     fn read(text: &str) -> Option<Self> {
         let text = text.trim();
