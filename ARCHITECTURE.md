@@ -1906,14 +1906,18 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   `GuestChanges` (เพิ่ม/เอาออก/optional ตาม email ไม่สนตัวพิมพ์) ที่ทำกับรายชื่อล่าสุดของ server; `between` หาการแก้จากสอง
   สำเนา, `reverting` ให้การแก้ที่ undo ได้หลังส่งแล้ว (None เมื่อย้อนไม่ครบ: แขกที่เชิญใหม่เสียคำตอบ, call ที่เอาออก, series ที่
   เลิกซ้ำ); `CalendarListChange` (เลือก, สี, ชื่อ, ซ่อน, reminder default) — ตัวหลังแทนตัวก่อนชนิดเดียวกันได้
-- **คำเชิญในเมล** — `ical` อ่าน/เขียน RFC 5545 (unfold, escape, fold ที่ 75 octet; บรรทัดพังใน component ถูกข้าม) และ
+- **คำเชิญในเมล** — `ical` อ่าน/เขียน RFC 5545 (unfold, escape, fold ที่ 75 octet; บรรทัดพังใน component ถูกข้าม;
+  BOM หน้าไฟล์ถูกข้าม; parameter หลายค่า `MEMBER="a","b"` อ่านได้ — ค่าต่อกันด้วย `,`; `text_of(bytes)` unfold เป็น octet ก่อน
+  decode ตัวอักษรที่ fold ตัดกลางจึงกลับมาครบ แล้ว UTF-8 ไม่งั้น Latin-1) และ
   `defined_zone` แปลง VTIMEZONE ที่ระบบไม่รู้จัก (ชื่อ zone ของ Outlook) เป็น zone ของ jiff จริงผ่านกฎ POSIX (DST ทุกปี) หรือ
   offset คงที่; `Invitation::read` ได้ method, uid, instance, sequence, เวลา (DURATION นับวันบนนาฬิกาแล้วเวลาจริง, จำกัด
-  3,660 วัน; เวลาที่ไม่มี zone อ่านใน zone ของผู้ใช้), organizer, แขก และบรรทัดการซ้ำ; `Invitation::reply` เขียน iTIP REPLY
+  3,660 วัน และ DTEND ที่ไกลกว่านั้นถูกข้ามแบบเดียวกัน; เวลาที่ไม่มี zone อ่านใน zone ของผู้ใช้), organizer, แขก และบรรทัดการซ้ำ; `Invitation::reply` เขียน iTIP REPLY
   สำหรับส่งคำตอบทางเมลให้ปฏิทินที่รับคำตอบแบบนั้น
   - `Invitation::standing(store, account, display)` → `Standing { event, clashes }` คือคำเชิญอยู่ตรงไหนบนปฏิทินของผู้ใช้.
     `event: OnCalendar::{Missing, Answerable { answer, target }, Held(id)}`: สำเนาหาด้วย UID **เฉพาะบนปฏิทิน primary** (ของ
-    ผู้ใช้เอง: ปฏิทินของเพื่อนร่วมงานที่แชร์มาไม่ใช่ที่ตอบได้) เลือกของ account ที่เมลมาถึงก่อน แล้วที่ผู้ใช้เป็นแขก; instance หาผ่าน
+    ผู้ใช้เอง: ปฏิทินของเพื่อนร่วมงานที่แชร์มาไม่ใช่ที่ตอบได้) และ**organizer ต้องตรงกัน** (`same_email`; สำเนาที่ไม่มี organizer
+    คือของผู้ใช้เอง) — เมลจากใครก็ใส่ UID ของประชุมจริงได้ คำตอบจากการ์ดจึงไม่ไปถึง event ของคนอื่น; เลือกของ account ที่เมลมาถึง
+    ก่อน แล้วที่ผู้ใช้เป็นแขก; instance หาผ่าน
     `occurrence` (instance ที่ series ไม่สร้างจริง = `Missing`); `target` คือทั้ง series เมื่อคำเชิญเป็นของ series
     (`is_series`); ตอบได้เมื่อ `Permissions::of(..).respond` ไม่งั้น `Held` (ผู้ใช้จัดเอง, ปฏิทินอ่านได้อย่างเดียว).
     `clashes` = event ของผู้ใช้เอง (`own_occurrences`) ที่มีเวลา ไม่ว่าง (`takes_time`) UID อื่น และทับเวลาจริง ๆ; คำเชิญทั้งวัน
@@ -2411,8 +2415,7 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
 
 - **อ่าน** (`app/invitations`, `Invitations`) — เริ่มเมื่อ body ของเมลที่แสดงอ่านแล้วเท่านั้น (ไฟล์ของเมลที่อ่านทั้งฉบับมาพร้อม body
   จึงอยู่บน disk หรือใน journal แล้ว): `Kept::{Fetching, Reading, Shown, Unreadable}` ต่อเมล; ไฟล์ขอจาก disk thread
-  (`Job::Invitation` → `Done::Invitation`), อ่านเป็น `Invitation` บน worker (`Workers`, "ore-read-invitation"; UTF-8 ไม่งั้น
-  Latin-1) หรือทันทีเมื่อ worker เริ่มไม่ได้; disk อ่านไม่ได้ = บอกเหตุผลใน notice
+  (`Job::Invitation` → `Done::Invitation`), อ่านเป็น `Invitation` บน worker (`Workers`, "ore-read-invitation"; `ical::text_of`) หรือทันทีเมื่อ worker เริ่มไม่ได้; disk อ่านไม่ได้ = บอกเหตุผลใน notice
 - **ตรงกับปฏิทิน** — `standing` คำนวณตอนแสดงและใหม่ทุกครั้งที่ `calendars.revision()` เปลี่ยน (ไม่มีการรอแล้วดูซ้ำ: ตอบไปแล้ว,
   sync เอาสำเนามา หรือ event ที่ทับเปลี่ยน การ์ดก็ตามเอง); คำเชิญให้มาที่ปฏิทินยังไม่มี ทำให้ account ของมันถูก "รอ" ครั้งเดียว
   (`take_awaited` → `App::await_invitation` → `Event::Invited` ของ worker ปฏิทิน: full pass ทันที)
