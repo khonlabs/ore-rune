@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use ore_core::chat::ConversationView;
 use ore_core::document::RemoteContent;
 use ore_core::{
     Account, AccountId, Action, Address, Body, MailIntent, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
@@ -495,6 +496,50 @@ fn the_choices_made_in_settings_and_the_text_size_are_there_when_ore_opens_again
     let expected = Choices { appearance: Appearance::Dark, undo_send: Duration::ZERO, ..Choices::DEFAULT };
     assert_eq!(next.state.choices, expected);
     assert_eq!(next.state.text_scale.percent(), 175);
+}
+
+#[test]
+fn the_chat_chosen_over_a_conversation_is_how_ore_reads_after_it_opens_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mail, prefs) = (folder.path().join("Mail.sqlite"), folder.path().join("prefs.json"));
+    let open = || {
+        App::on_file(
+            mail.clone(),
+            Outside { prefs: Prefs::at(&prefs), ..Outside::memory(Arc::new(FakeWeb::default()), None) },
+        )
+    };
+    let (mut rt, woken) = window(open());
+    settle(&mut rt, &woken);
+    rt.update(|app, _| ore_feature_reader::ReaderHost::choose_conversation_view(app, ConversationView::Chat));
+    assert_eq!(rt.state.choices.conversation_view, ConversationView::Chat);
+    rt.update(|app, tx| app.close(tx));
+
+    let (mut next, woken) = window(open());
+    settle(&mut next, &woken);
+    assert_eq!(next.state.choices.conversation_view, ConversationView::Chat);
+}
+
+#[test]
+fn copy_as_markdown_puts_the_whole_conversation_on_the_clipboard_once_its_bodies_are_read() {
+    let (mut rt, woken) = demo_window(Arc::default());
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let first = rows(&rt.state)[0];
+    click(&mut rt, &woken, &format!("message-{}", first.0));
+    click(&mut rt, &woken, "reader-copy-markdown");
+    for _ in 0..20 {
+        if clipboard.text().is_some() {
+            break;
+        }
+        settle(&mut rt, &woken);
+    }
+    let copied = clipboard.text().expect("the transcript is copied").to_string();
+    let conversation = rt.state.store.conversation(first);
+    assert!(conversation.len() > 1);
+    for id in conversation {
+        let name = rt.state.store.message(id).unwrap().from.display_name().to_owned();
+        assert!(copied.contains(&format!("**{name}**")), "{name} in {copied}");
+    }
 }
 
 #[test]

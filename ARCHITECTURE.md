@@ -113,7 +113,8 @@ ore-rune/
 │   ├── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El), ขออนุญาตโหลดรูปจากเว็บ,
 │   │                       ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
 │   │                       Read, Flag — ปุ่ม toolbar, คีย์เดี่ยว, context menu ของแถว), หลายข้อความ (กองการ์ด + ปุ่มหลัก),
-│   │                       เขียนตอบ (Reply / Reply All / Forward, Edit Draft)
+│   │                       เขียนตอบ (Reply / Reply All / Forward, Edit Draft), อ่านแบบ Thread หรือ Chat (bubble ต่อข้อความ,
+│   │                       virtual list, `Unfold`), Copy as Markdown (state machine `Transcript`)
 │   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง), field, ไฟล์ที่แนบ,
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง
 │   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไปและ draft ที่ server
@@ -138,7 +139,7 @@ ore-rune/
 │   │                       EventTime/InstanceStart (เวลา + zone IANA), Rule + Recurrence (RRULE/RDATE/EXDATE/EXRULE),
 │   │                       occurrence, search (ค้น event ด้วยคำค้นเดียวกับเมล: กำลังมา + ที่ผ่านไป), notes (notes ของ
 │   │                       event เป็น `Text`: HTML เล็ก ๆ ของ Google Calendar หรือข้อความล้วน → บรรทัด style ลิงก์ ผ่านครั้งเดียว),
-│   │                       layout (ตารางเวลา, แถบหลายวัน, แถวของเดือน), grid (สัปดาห์/เดือน/เลขสัปดาห์),
+│   │                       layout (ตารางเวลา, แถบหลายวัน, แถวของเดือน), grid (สัปดาห์/เดือน/หกสัปดาห์/เลขสัปดาห์),
 │   │                       busy (เวลาไม่ว่าง, ช่องที่ทุกคนว่าง), alert (reminder ที่ถึงเวลา), permissions, change
 │   │                       (`EventChanges`, `CalendarListChange`), describe + repeat (คำบอกกฎแบบ Google), ical
 │   │                       (RFC 5545 + VTIMEZONE → zone), invitation (คำเชิญในเมล + REPLY ทางเมล), request (คำขอ
@@ -148,7 +149,10 @@ ore-rune/
 │   ├── ore-core/           domain ล้วน (ไม่มี UI/GPU/IO): Account (provider + `Servers` ของ account ที่เก็บเมลบน
 │   │                       IMAP), Mailbox, Message, Scope, MailIntent,
 │   │                       MailStore (index, threads, apply/undo, search), Selection (state machine ของแถวที่เลือก),
-│   │                       Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย),
+│   │                       Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย; `fresh`: สิ่งที่ผู้ส่งเขียนเองไม่รวมประวัติที่ quote
+│   │                       และ signature; `markdown`/`plain`: blocks → Markdown หรือ plain text),
+│   │                       chat (conversation เป็นแชท: `ConversationView`, `ChatOrder`, `Side`, `rows` แบ่งวันตาม zone
+│   │                       และช่วงของผู้ส่งเดียวกัน, `transcript` เป็น Markdown),
 │   │                       SearchQuery (+ `Matcher` ที่ใช้กับอะไรก็ได้ที่ `Searchable`, excerpt รอบคำที่ค้นเจอ),
 │   │                       compose (Reply/Reply All/Forward → Prefill), Draft,
 │   │                       outbox (`Phase` + `step`), OutgoingMessage, remote (ชื่อบน server, scope, cursor,
@@ -344,6 +348,44 @@ reader แสดงทั้ง conversation ของเมลที่เป�
   reader อยู่บน toolbar จึงอยู่นิ่ง; Reduce Motion ให้ Rune เล่นแค่การจาง. `App::show_half` เรียก `Reader::rest` — หน้าที่
   mount ใหม่เพราะหน้าต่างกลับมาที่เมล (Rune เล่น entrance ของลูกที่ mount พร้อมพ่อด้วย) ไม่ขึ้นมาจากข้างล่างซ้ำ
 - **เมลหาย** — เมลที่เปิดหายจาก store ระหว่างเปิด (เช่นถูกลบจากเครื่องอื่น) แสดง "Message unavailable" และ toolbar ว่าง
+
+## Chat (`ore_core::chat`, `ore_core::document::fresh`, `reader/chat`, `reader/bubble`, `reader/transcript`)
+
+อ่าน conversation ได้สองแบบ (`ConversationView`): **Thread** (ทุกข้อความเต็ม ตามหัวข้อด้านบน — ค่าเริ่มต้น) หรือ **Chat**
+(bubble ของสิ่งที่แต่ละข้อความพูดเอง) สลับได้ด้วย `SegmentedControl` บนหัวของ conversation (`reader-view`) ข้างจำนวนข้อความ
+และปุ่ม Copy as Markdown; ที่เลือกคือ `Choices::conversation_view` (Settings → General → Reading → Default conversation
+view ก็ตัวเดียวกัน) host เก็บผ่าน `make_choice` ใน prefs (`reading.conversation-view` = `"thread"`/`"chat"`) จึงเป็นของทุก
+conversation ต่อจากนั้นและหลังเปิด Ore ใหม่
+
+- **`fresh(document)`** (core) — สิ่งที่ผู้ส่งเขียนเอง: ตัดประวัติ = quote ที่ปิดท้ายพร้อมบรรทัดนำ ("On … wrote:", บรรทัด
+  สั้นที่ลงท้าย `:`/`：` ภาษาใดก็ได้, "On …" ที่ Gmail หักสองบรรทัด) หรือ header ของ Outlook ("From:" ที่มี "Sent:"/"Date:"
+  ตามมา, "-----Original Message-----", "Forwarded message") พร้อมเส้นเหนือมัน; คำลงท้ายสั้น ๆ ใต้ quote ("พลอย",
+  "Thanks,\nNok": ≤ 2 บรรทัด, บรรทัดละ ≤ 40 ตัว ≤ 4 คำ, ไม่จบด้วยประโยคหรือคำถาม) อยู่ต่อ ถ้า quote ที่ปิดท้ายเป็น quote
+  เดียวของเมล; quote ที่อยู่ระหว่างคำตอบอยู่ครบ (คือสิ่งที่แต่ละคำตอบตอบ); signature = หลังบรรทัด `--` สุดท้าย หรือย่อหน้า
+  "Sent from my …"/"Get Outlook for …". ไม่มีวันเหลือว่าง: เมลที่เป็นประวัติล้วน (forward เปล่า) แสดงทั้งฉบับ; linear เสมอ
+- **`rows(store, conversation, zone, order)`** (core) — เรียงตาม `(received, id)` (คงที่เมื่อเวลาเท่ากัน), `NewestFirst`
+  (ค่าเริ่มต้น เหมือน list) กลับทั้งแชท; `Row::Day` ทุกครั้งที่วันใน zone ของคนเปลี่ยน (วันตามปฏิทิน ข้าม DST ถูก);
+  `Side::of`: `Outgoing` เมื่อ address ใด ๆ ของ account ใดก็ได้ของคน `owns` ผู้ส่ง (draft ด้วย); `leads` = ต้นวัน, คนส่ง
+  เปลี่ยน, หรือห่างเกิน `RUN_GAP` (10 นาที) — bubble ที่ leads มีชื่อ (และ face ฝั่งขาเข้า)
+- **reader** — `chat::view`: scroll ที่ key ตามเมลที่เปิด (`reader-chat-{id}`) ถือหัว + `virtual_rows` (`reader-chat`, role
+  feed) ที่สร้างเฉพาะแถวบนจอ; แถว `Day` เป็น pill กลางจอที่ติดบนสุดขณะ scroll (`virtual_sticky_headers`); bubble ของเมลที่
+  เปิดถูก select และ reveal; `rows` cache ใน `Derived` ตาม (เมลที่เปิด, `store.revision`, order, zone).
+  `reader::shown` ใน Chat = แถวบนจอ ±`NEAR` (12) จาก `on_visible_rows` (ก่อน layout แรก: รอบเมลที่เปิด) — conversation
+  ร้อยกว่าฉบับจึงอ่าน body แค่ที่ใกล้จอ
+- **bubble** (`bubble.rs`) — ขาเข้าซ้าย (กรอบ `border_muted`), ของคนเองขวา (พื้น `layer_01`), ฝั่งตรงข้ามเว้น
+  `GUTTER`; สถานะ `Unfold`: brief (ไม่มีค่าใน map) → `fresh` และเมื่อยาวเกิน `BRIEF` (1,200 ตัว) แสดง block แรก ๆ + Show
+  More (`More`) | `Whole` (To/Cc, ทั้ง body รวมประวัติและ signature, ปุ่มตอบ) — กดชื่อผู้ส่ง, chevron หรือ Return; ↑/↓ ย้าย
+  focus ไป bubble ข้าง ๆ (`tx.focus` + `scroll_into_view`); footer: เวลา, จุด unread, ธง; ไฟล์เป็น chip; ไม่มีข้อความและไม่มี
+  ไฟล์ → "No text"; body ยังมา/อ่านไม่ได้/ล้ม ใช้ loader/preview/callout เดียวกับ thread. secondary press เปิดเมนูเดียวกับแถว
+  ของ list บนข้อความนั้น (`MessagesMenu { on: Opened::Bubble }`: Reply/Reply All/Forward, Archive/Junk/Trash/Move to,
+  Read/Flag) ปิดท้ายด้วย Copy (`plain(fresh)`); "Star" ของ spec คือ Flag
+- **Copy as Markdown** (`transcript.rs`) — state machine `Transcript { Idle, Gathering(open) }` + `step(Event) -> Effect`:
+  กดแล้ว `reader::shown` คืนทั้ง conversation ให้ app อ่านทุก body; `reader::poll_transcript` (ใน `App::poll` หลัง
+  `refresh_bodies`) copy เมื่อไม่มี body ไหน `Pending` (อ่านไม่ได้ → ใช้ preview), ทิ้งเมื่อเมลที่เปิดเปลี่ยน; ปุ่มเป็น loader
+  ระหว่างรอ. `transcript()` (core): `# หัวเรื่องของฉบับแรก`, แต่ละฉบับเก่าสุดก่อน `**ชื่อ** · วันเวลา`, `markdown(fresh)`,
+  `*Attached: …*`, คั่นด้วย `---`; `markdown` เขียน inline style/link ให้ถูก (marker ไม่ครอบช่องว่าง, fence ยาวกว่า backtick
+  ใน code, `<href>`), ตาราง pipe, รูปเป็น `[Image: alt]` ไม่ใส่ URL
+- **ยังไม่มี** — แปลภาษา (Translate / Show Original / auto): ต้องเลือก backend, ความเป็นส่วนตัว และค่าใช้จ่ายก่อน
 
 ## Avatars (`ore_core::avatar`, `store/logos.rs`, `app/avatars`)
 
@@ -1770,12 +1812,12 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   `lengthened` (ยืด/หดจากปลาย ไม่สั้นกว่า 15 นาทีและไม่เลยวันที่มันจบ), `drawn(day, from, to, zone)` (event ใหม่ที่ลากบน
   ชั่วโมงของวันหนึ่ง ลากขึ้นหรือลงก็ได้ อย่างน้อย 15 นาที), `quarter_start(day, minute, zone)` (ต้น 15 นาทีที่นาทีนั้นอยู่) —
   ทุกอันลงที่ 15 นาที (`QUARTER_HOUR`)
-- **เวลาว่าง** — `busy_minutes` (นาทีที่ไม่ว่างต่อวัน, วันทำงาน 480 นาที), `FreeBusy::{Busy(times), Unknown}` + `free_slots`
-  (ช่องที่ทุกคนว่างทีละ 15 นาทีในเวลาทำงาน; คนที่มองไม่เห็นไม่ขวาง); `takes_time(event)` (ไม่ได้ตั้งว่าง ไม่ได้ปฏิเสธ ไม่ใช่
-  working location) ใช้ทั้งสองอย่างและ `busy_times(occurrences, window, zone)` — เวลาไม่ว่างแบบที่ service บอกคนอื่น: ตัดให้อยู่
-  ใน window ช่วงที่ทับกันรวมกัน เรียงตามเวลา. `BusyQuery { people, window }` (ถามด้วย address หรือ ID ของปฏิทิน) →
-  `BusyTimes` (map ตาม id ที่ถาม); `FreeBusy::excluding(window)` เอาเวลาที่บันทึกของ event ที่กำลังย้ายออกจากเวลาของแขก
-  (service รวมเวลาที่ทับกันแล้ว event อื่นที่ทับช่วงนั้นจึงหายไปด้วย)
+- **เวลาว่าง** — `FreeBusy::{Busy(times), Unknown}` + `free_slots` (ช่องที่ทุกคนว่างทีละ 15 นาทีในเวลาทำงาน; คนที่มองไม่เห็น
+  ไม่ขวาง); `busy_times(occurrences, window, zone)` — เวลาไม่ว่างแบบที่ service บอกคนอื่น นับเฉพาะ event ที่ `takes_time`
+  (ไม่ได้ตั้งว่าง ไม่ได้ปฏิเสธ ไม่ใช่ working location; คำเชิญที่ชนก็ใช้): ตัดให้อยู่ใน window ช่วงที่ทับกันรวมกัน เรียงตามเวลา.
+  `BusyQuery { people, window }` (ถามด้วย address หรือ ID ของปฏิทิน) → `BusyTimes` (map ตาม id ที่ถาม);
+  `FreeBusy::excluding(window)` เอาเวลาที่บันทึกของ event ที่กำลังย้ายออกจากเวลาของแขก (service รวมเวลาที่ทับกันแล้ว event อื่น
+  ที่ทับช่วงนั้นจึงหายไปด้วย)
 - **Reminder** — `due_reminders` ให้ popup ที่ถึงเวลาใน window (ของ event เองหรือค่า default ของปฏิทิน; all-day ไม่มี
   default) ข้ามปฏิทินที่ซ่อน, event ที่ยกเลิก, ที่ปฏิเสธ และที่ยังไม่ตอบเมื่อตั้ง `reminds_answered_only`
 - **สิทธิ์** — `Permissions::of(event, calendar)` ตามกฎของ Google: แก้รายละเอียด, เชิญ/จัดการแขก, เปลี่ยนสิทธิ์แขก, ลบ, ตอบ,
@@ -2035,8 +2077,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   — เปลี่ยนหน้าแล้ว aside ปิด; `pick(Some/None)`, `open(id)`, `close_details()` (event ยังเลือกอยู่), `reveal(id, day)`
   (ไปวันนั้นแล้วเปิดรายละเอียด)
 - **จัด event ครั้งเดียวต่อ frame** — `Drawn::new` แยก event ของหน้าเป็นแถบหลายวัน (`spanning`: ทั้งวัน หรือยาวตั้งแต่หนึ่งวัน),
-  event มีเวลาของแต่ละวัน (`timed`: ข้ามเที่ยงคืนอยู่ทั้งสองวัน), ที่ทำงานของแต่ละวัน (`places`: Day/Week เขียนใต้วันที่ ไม่วาดเป็น
-  event) และนาทีที่ไม่ว่างต่อวัน (`busy`); `of_day` คือ event ของวันหนึ่งตามลำดับที่ list: ทั้งวันก่อน แล้วตามเวลาเริ่ม ยาวก่อนสั้น;
+  event มีเวลาของแต่ละวัน (`timed`: ข้ามเที่ยงคืนอยู่ทั้งสองวัน) และที่ทำงานของแต่ละวัน (`places`: Day/Week เขียนใต้วันที่
+  ไม่วาดเป็น event); `of_day` คือ event ของวันหนึ่งตามลำดับที่ list: ทั้งวันก่อน แล้วตามเวลาเริ่ม ยาวก่อนสั้น;
   `step_from` เดินลำดับเดียวกันวันต่อวันให้คีย์บอร์ด (แต่ละ event ครั้งเดียว, กรองด้วยสิ่งที่หน้าวาดจริง)
 - **Day/Week** (`time_grid`) — คอลัมน์ต่อวัน, แถบทั้งวันด้านบน, ไม้บรรทัด 24 ชั่วโมงที่เลื่อนได้ (เปิดที่ที่ผู้ใช้เลื่อนทิ้งไว้, ไม่งั้น
   ก่อนตอนนี้หนึ่งชั่วโมงในวันนี้ หรือต้นชั่วโมงทำงาน; เมื่อเปิดมาพร้อมรายละเอียดของ event ที่มันวาดในชั่วโมง — การแจ้งเตือนหรือผลค้น
@@ -2044,9 +2086,16 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **Month** (`month`) — สัปดาห์เต็มของเดือนแบ่งความสูงเท่ากัน ความสูงของสัปดาห์แรก (`Seen::week_height`) บอกว่ามีที่กี่แถว
   (`place_month_row`): event หลายวันเป็นแถบข้ามวัน วันเดียวเป็นเส้นในวัน แถวสุดท้ายของวันที่ล้นเป็น "N more"; กดวันหรือ
   "N more" list วันนั้นข้างเดือน กดสองทีเปิดวันใน Day
-- **Year** (`year`) — 12 เดือนเต็มหน้า จำนวนเดือนต่อแถวเลือกจากขนาดหน้า (`Seen::year_size`) ให้วันใหญ่ที่สุด (มี aside ก็เหลือ
-  สามต่อแถว); แต่ละวันแรเงาด้วยหมึก (`text_base` โปร่ง) ตามนาทีที่ไม่ว่าง 5 ขั้นพร้อม legend — ไม่ใช่ signal ซึ่งเป็นของวันนี้;
-  กดวัน list วันนั้น กดสองทีเปิด Day กดชื่อเดือนเปิด Month
+- **Year** (`year`) — 12 เดือนเต็มหน้าแบบปฏิทินแขวน เรียบ ๆ ไม่มีอะไรบนวันนอกจากเลข: แต่ละเดือนคือชื่อ (ตัวใหญ่ 20 pt
+  ตรงกับขอบวงของวันในคอลัมน์แรก; เดือนนี้เป็น signal) อักษรย่อของวัน แล้วหกสัปดาห์เสมอ (`grid::six_weeks`) เดือนในแถวเดียวกัน
+  จึงสูงเท่ากัน — วันทำงานหมึกตัวหนา (`ui_medium`), เสาร์–อาทิตย์ `text_muted`, วันของเดือนก่อน/หลังจางเท่าที่ Month ทำ
+  (`day::OTHER_MONTH`) และไม่ใช่ปุ่ม (key `year-{day}` จึงมีที่เดียว), วันนี้ในวง signal ตัวขาว, วันที่ list ข้างหน้าบนพื้น
+  `pressed` (พื้นของแถวที่เลือกของ kit), hover เป็นวง `hover`; ชื่อเดือนกว้างเท่าตัวมัน (hover จึงพอดีชื่อ) และถูกตัดแทนล้นไปเดือนข้าง ๆ.
+  จำนวนเดือนต่อแถว (4, 6, 3, 2 หรือ 1) เลือกจากขนาดหน้า (`Seen::year_size`) ให้เลขของวันใหญ่ที่สุดที่ยังมีที่
+  (`YearLayout::fitting`: ตัวเลขสองหลักกับช่องถึงวันถัดไปทางขวาง บรรทัดหนึ่งทางตั้ง — มี aside ก็เหลือสามต่อแถว, หน้าต่างเล็กสุดกับ
+  aside เหลือหนึ่ง); เลขเท่า `ui` ตราบที่มีที่ เล็กลงตามวันในหน้าเล็กแต่ไม่ต่ำกว่า 10 pt, วงไม่เกิน `DAY_NUMBER`. เดือนเต็มหน้า
+  ตราบที่พอ หน้าที่เตี้ยเกินเลื่อนขึ้นลงแทนบีบสัปดาห์ให้เตี้ยกว่าบรรทัดของเลขเล็กสุด (`SMALLEST_WEEK`) — ความสูงจึงไม่ทำให้เดือน
+  ต่อแถวมากจนตัวเลขชนกันทางขวาง; กดวัน list วันนั้น กดสองทีเปิด Day กดชื่อเดือนเปิด Month
 - **Schedule** (`schedule`) — วันของหน้าที่มี event เรียงกัน หัววันค้างบนสุด (`sticky_top`) จนหัววันถัดไปดันออก; event หลายวัน
   อยู่ใต้ทุกวันของมัน เวลาบอกว่าเริ่มหรือจบในวันนั้น ("From 23:00" / "Until 01:00"); หน้าไม่มี event บอก "Nothing Scheduled";
   scroller มี key ตามวันแรกของหน้า หน้าใหม่จึงเริ่มบนสุด; แถวกว้างไม่เกิน `MEASURE` เวลา ชื่อ และคำตอบจึงไม่ห่างกันบนจอกว้าง

@@ -1,5 +1,6 @@
-//! The days the views lay out: weeks from the person's first weekday, and the weeks a month view
-//! shows. Always Gregorian: calendars' events are, and a Buddhist-era year has the same months.
+//! The days the views lay out: weeks from the person's first weekday, the weeks a month view
+//! shows, and the six a year's month shows. Always Gregorian: calendars' events are, and a
+//! Buddhist-era year has the same months.
 
 use jiff::civil::{Date, Weekday};
 
@@ -28,6 +29,14 @@ pub fn month_weeks(month: Date, first: Weekday) -> Vec<[Date; 7]> {
     weeks
 }
 
+/// The six weeks a year's month is drawn with, from the week holding its first day: every month
+/// as tall as the longest can be, the days of the months either side filling it out.
+pub fn six_weeks(month: Date, first: Weekday) -> [[Date; 7]; 6] {
+    let start = week_start(month.first_of_month(), first);
+    std::array::from_fn(|week| std::array::from_fn(|day| add_days(start, (week * 7 + day) as i32)))
+}
+
+/// Saturday and Sunday.
 pub fn is_weekend(day: Date) -> bool {
     matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday)
 }

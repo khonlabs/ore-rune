@@ -16,6 +16,8 @@ pub(crate) struct Host {
     pub(crate) remote_content: RemoteContent,
     pub(crate) single_keys: bool,
     pub(crate) text_scale: TextScale,
+    pub(crate) conversation_view: ConversationView,
+    pub(crate) chat_order: ChatOrder,
     pub(crate) reader: Reader,
     /// Each body that came, read or found unreadable; the rest are on their way.
     pub(crate) bodies: HashMap<MessageId, Option<Document>>,
@@ -70,6 +72,18 @@ impl ReaderHost for Host {
 
     fn text_scale(&self) -> TextScale {
         self.text_scale
+    }
+
+    fn conversation_view(&self) -> ConversationView {
+        self.conversation_view
+    }
+
+    fn chat_order(&self) -> ChatOrder {
+        self.chat_order
+    }
+
+    fn choose_conversation_view(&mut self, view: ConversationView) {
+        self.conversation_view = view;
     }
 
     fn apply(&mut self, intent: MailIntent, _: &mut Tx) {
@@ -192,6 +206,8 @@ pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document:
         remote_content: RemoteContent::Ask,
         single_keys: true,
         text_scale: TextScale::ACTUAL,
+        conversation_view: ConversationView::Thread,
+        chat_order: ChatOrder::NewestFirst,
         reader: Reader::default(),
         bodies: HashMap::from([(open, Some(document))]),
         pictures: HashMap::new(),

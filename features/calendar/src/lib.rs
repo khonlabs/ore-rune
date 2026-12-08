@@ -497,7 +497,7 @@ pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> 
         let page = match half.browsing.kind() {
             Kind::Day | Kind::Week => time_grid::view(host, &drawn, scheme),
             Kind::Month => month::view(host, &drawn, scheme),
-            Kind::Year => year::view(host, &drawn.busy, scheme),
+            Kind::Year => year::view(host, scheme),
             Kind::Schedule => schedule::view(host, &drawn, scheme),
         };
         // The editor takes the place of the day listed beside the month or the year.

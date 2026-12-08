@@ -1,3 +1,5 @@
+use ore_core::chat::{ChatOrder, ConversationView};
+
 use super::*;
 
 #[test]
@@ -7,6 +9,8 @@ fn the_defaults_follow_the_system_ask_before_loading_and_hold_five_seconds() {
     assert_eq!(choices.appearance, Appearance::System);
     assert_eq!(choices.remote_content, RemoteContent::Ask);
     assert!(choices.sender_logos);
+    assert_eq!(choices.conversation_view, ConversationView::Thread, "as Ore always read");
+    assert_eq!(choices.chat_order, ChatOrder::NewestFirst);
     assert_eq!(choices.undo_send, Duration::from_secs(5));
     assert!(choices.unread_badge);
     assert!(choices.notify_new_mail);

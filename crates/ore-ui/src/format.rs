@@ -30,6 +30,13 @@ pub fn short_date(at: Timestamp, now: Timestamp) -> String {
     short_date_in(at, now, &zone())
 }
 
+/// A day as a chat's separator names it, counted on the calendar where the person is: `Today`,
+/// `Yesterday`, the day and month earlier this year (`3 Dec`), and the full date before that
+/// (`3 Dec 2025`). A day still to come, on a clock set wrong, shows its date.
+pub fn day(day: Date, now: Timestamp) -> String {
+    day_in(day, now, &zone())
+}
+
 /// When the day `at` falls on ends in the person's time zone: when what `short_date` says of any
 /// time moves on.
 pub fn day_end(at: Timestamp) -> Timestamp {
@@ -93,6 +100,16 @@ fn short_date_in(at: Timestamp, now: Timestamp, tz: &TimeZone) -> String {
         2..=6 => at.strftime("%a").to_string(),
         _ if at.year() == today.year() => at.strftime("%-d %b").to_string(),
         _ => at.strftime("%-d %b %Y").to_string(),
+    }
+}
+
+fn day_in(day: Date, now: Timestamp, tz: &TimeZone) -> String {
+    let today: Date = now.to_zoned(tz.clone()).date();
+    match today.duration_since(day).as_hours() / 24 {
+        0 => "Today".to_owned(),
+        1 => "Yesterday".to_owned(),
+        _ if day.year() == today.year() => day.strftime("%-d %b").to_string(),
+        _ => day.strftime("%-d %b %Y").to_string(),
     }
 }
 
