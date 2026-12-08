@@ -26,6 +26,22 @@ fn an_event_says_its_day_in_full_with_its_times_and_its_year_only_in_another() {
 }
 
 #[test]
+fn an_event_across_days_in_another_year_says_its_year_too() {
+    let today = date(2026, 12, 6);
+    let conference = EventTime::AllDay { start: date(2027, 3, 3), end: date(2027, 3, 6) };
+    assert_eq!(when(&conference, &bangkok(), today), "3 – 5 Mar 2027");
+    let new_year = EventTime::AllDay { start: date(2026, 12, 31), end: date(2027, 1, 2) };
+    assert_eq!(when(&new_year, &bangkok(), today), "31 Dec 2026 – 1 Jan 2027");
+
+    let overnight = EventTime::timed(at("2027-03-03T22:00:00Z"), at("2027-03-04T01:00:00Z"), None);
+    assert_eq!(when(&overnight, &TimeZone::UTC, today), "Wed 3 Mar 2027 22:00 – Thu 4 Mar 2027 01:00");
+    let last_night = EventTime::timed(at("2026-12-31T22:00:00Z"), at("2027-01-01T01:00:00Z"), None);
+    assert_eq!(when(&last_night, &TimeZone::UTC, today), "Thu 31 Dec 2026 22:00 – Fri 1 Jan 2027 01:00");
+    let this_year = EventTime::timed(at("2026-12-11T23:00:00Z"), at("2026-12-12T01:00:00Z"), None);
+    assert_eq!(when(&this_year, &TimeZone::UTC, today), "Fri 11 Dec 23:00 – Sat 12 Dec 01:00");
+}
+
+#[test]
 fn an_event_within_a_day_shows_its_times_and_one_across_days_its_days_too() {
     let within = EventTime::timed(at("2026-12-09T09:00:00Z"), at("2026-12-09T10:30:00Z"), None);
     assert_eq!(range(&within, &TimeZone::UTC), "09:00 – 10:30");

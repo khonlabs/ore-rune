@@ -2,6 +2,7 @@
 //! the answers an invitation takes; how the calendar's views, its details and an invitation in
 //! mail all say them.
 
+use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
@@ -15,13 +16,17 @@ pub const ANSWERS: [(&str, Response); 3] =
 
 /// When an event happens, in `zone`: `Tuesday 8 December · 09:00 – 09:15` within a day,
 /// `Tuesday 8 December` for a whole day, and the run of days or times for one across days. A day
-/// in another year than `today` says its year.
+/// in another year than `today` says its year: `3 – 5 Mar 2027`.
 pub fn when(time: &EventTime, zone: &TimeZone, today: Date) -> String {
     let (first, last) = days_of(time, zone);
+    let this_year = first.year() == today.year() && last.year() == today.year();
     match time {
         EventTime::AllDay { .. } if first == last => long_day(first, today),
         EventTime::Timed { .. } if first == last => format!("{} · {}", long_day(first, today), range(time, zone)),
-        EventTime::AllDay { .. } | EventTime::Timed { .. } => range(time, zone),
+        _ if this_year => range(time, zone),
+        EventTime::AllDay { .. } if first.year() == last.year() => format!("{} {}", days(first, last), last.year()),
+        EventTime::AllDay { .. } => days(first, last),
+        EventTime::Timed { start, end, .. } => between(*start, *end, zone, "%a %-d %b %Y %H:%M"),
     }
 }
 
@@ -34,15 +39,17 @@ pub fn range(time: &EventTime, zone: &TimeZone) -> String {
             if first == last { "All day".to_owned() } else { days(first, last) }
         }
         EventTime::Timed { start, end, .. } => {
-            let (from, to) = (start.to_zoned(zone.clone()), end.to_zoned(zone.clone()));
             let (first, last) = days_of(time, zone);
-            if first == last {
-                format!("{} – {}", from.strftime("%H:%M"), to.strftime("%H:%M"))
-            } else {
-                format!("{} – {}", from.strftime("%a %-d %b %H:%M"), to.strftime("%a %-d %b %H:%M"))
-            }
+            let format = if first == last { "%H:%M" } else { "%a %-d %b %H:%M" };
+            between(*start, *end, zone, format)
         }
     }
+}
+
+/// From `start` to `end` in `zone`, each written in `format`.
+fn between(start: Timestamp, end: Timestamp, zone: &TimeZone, format: &str) -> String {
+    let [from, to] = [start, end].map(|at| at.to_zoned(zone.clone()));
+    format!("{} – {}", from.strftime(format), to.strftime(format))
 }
 
 /// A run of days: `9 – 11 Dec`, `30 Nov – 2 Dec`, `30 Dec 2026 – 2 Jan 2027`.
