@@ -232,9 +232,10 @@ impl Disk {
         self.send(Job::Body(message));
     }
 
-    /// Finds which of `messages` have no body here; they come as [`Done::WithoutBodies`].
-    pub(crate) fn without_bodies(&mut self, messages: Vec<MessageId>) {
-        self.send(Job::WithoutBodies(messages));
+    /// Finds which of `messages` have no body here; they come as [`Done::WithoutBodies`]. False
+    /// when the thread is gone, and no answer will come.
+    pub(crate) fn without_bodies(&mut self, messages: Vec<MessageId>) -> bool {
+        self.send(Job::WithoutBodies(messages))
     }
 
     /// Reads `message`'s calendar file `part`, from what was saved before it; it comes as

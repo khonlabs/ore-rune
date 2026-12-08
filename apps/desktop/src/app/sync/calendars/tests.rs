@@ -250,7 +250,13 @@ fn an_accounts_calendars_come_in_and_follow_what_changes_on_their_service() {
 #[test]
 fn going_back_past_the_year_kept_in_step_reads_the_events_there() {
     let service = service();
-    service.put(TEAM, meeting("kickoff", -2 * 365 * 24 * 60));
+    // Midsummer the year before last: past what is kept in step, and months from the start of last
+    // year, whose page reads back to it by whole months in UTC. Two years ago to the day falls in
+    // the month before last year in December, which the page reads in a zone east of UTC.
+    let zone = format::zone();
+    let year = format::now().to_zoned(zone.clone()).year();
+    let midsummer = instant(jiff::civil::date(year - 2, 6, 15).at(12, 0, 0, 0), &zone);
+    service.put(TEAM, meeting("kickoff", format::now().duration_until(midsummer).as_mins()));
     let (mut rt, woken) = calendars_of(&service);
     settle(&mut rt, &woken);
     let kickoff = event_id(&rt, TEAM, "kickoff");

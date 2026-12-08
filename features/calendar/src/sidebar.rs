@@ -80,7 +80,8 @@ fn account_section<H: CalendarHost>(
     let rows = calendars.iter().map(|calendar| calendar_row(host, calendar, k));
     let mut section =
         SidebarSection::new(account.email.clone()).key(format!("calendar-account-{}", account.id.0)).rows(rows);
-    if let Some(mark) = status.and_then(|status| status::mark::<H>(account.id, status, k)) {
+    let zone = host.calendar_half().zone();
+    if let Some(mark) = status.and_then(|status| status::mark::<H>(account.id, status, zone, k)) {
         section = section.action(mark);
     }
     section
