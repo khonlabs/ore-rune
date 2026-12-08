@@ -72,6 +72,20 @@ fn an_event_made_all_day_and_timed_again_keeps_its_time_of_day() {
     let back = EventTime::timed(at("2026-12-12T03:00:00Z"), at("2026-12-12T04:00:00Z"), Some("Asia/Bangkok"));
     assert_eq!(draft.event().time, back, "10:00 for an hour, on the day it now starts");
 
+    // 22:00 on 7 December in New York is 10:00 on the 8th in Bangkok, where its day is read.
+    let new_york = |start: &str, end: &str| EventTime::timed(at(start), at(end), Some("America/New_York"));
+    let late = new_york("2026-12-08T03:00:00Z", "2026-12-08T04:00:00Z");
+    let mut elsewhere = new_draft(late.clone());
+    elsewhere.set_all_day(true, &zone);
+    assert_eq!(elsewhere.event().time, EventTime::day(date(2026, 12, 8)));
+    elsewhere.set_all_day(false, &zone);
+    assert_eq!(elsewhere.event().time, late, "back where it was, not a day later");
+    elsewhere.set_all_day(true, &zone);
+    elsewhere.set_start(datetime(2026, 12, 10, 0, 0, 0, 0), &zone);
+    elsewhere.set_all_day(false, &zone);
+    let moved = new_york("2026-12-10T03:00:00Z", "2026-12-10T04:00:00Z");
+    assert_eq!(elsewhere.event().time, moved, "two days later, at 22:00 on its own clock");
+
     let mut days = new_draft(EventTime::day(date(2026, 12, 8)));
     days.set_all_day(false, &zone);
     let nine = EventTime::timed(at("2026-12-08T02:00:00Z"), at("2026-12-08T03:00:00Z"), Some("Asia/Bangkok"));

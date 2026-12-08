@@ -76,9 +76,13 @@ impl Draft {
             }
             (EventTime::AllDay { start: day, .. }, false) => match &self.timed {
                 Some(EventTime::Timed { start, end, zone: start_zone, end_zone }) => {
-                    // Its time of day and length before, on its own clock, on the day it now starts.
+                    // Its time of day and length before, moved as many days as its first day moved
+                    // on the clocks of `zone`, where its days were read: on its own clock, which
+                    // may be a day ahead or behind.
                     let clock = start_zone.as_deref().and_then(zone_named).unwrap_or_else(|| zone.clone());
-                    let moved = instant(day.to_datetime(clock.to_datetime(*start).time()), &clock);
+                    let days = zone.to_datetime(*start).date().until(*day).map_or(0, |span| span.get_days());
+                    let local = clock.to_datetime(*start);
+                    let moved = instant(add_days(local.date(), days).to_datetime(local.time()), &clock);
                     let length = end.duration_since(*start);
                     EventTime::Timed {
                         start: moved,
