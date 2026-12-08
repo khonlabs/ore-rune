@@ -147,9 +147,6 @@ impl CalendarStore {
         };
         let mut changed = BTreeSet::new();
         for event in page.events.into_iter().filter(|event| event.calendar == page.calendar) {
-            if let Some(relisted) = self.relisted.get_mut(&page.calendar) {
-                relisted.insert(event.id());
-            }
             self.take_copy(event, &mut changed);
         }
         for id in &page.removed {
@@ -173,6 +170,7 @@ impl CalendarStore {
     /// series from making it.
     pub(super) fn take_copy(&mut self, event: Event, changed: &mut BTreeSet<EventId>) {
         let id = event.id();
+        self.note_listed(&id);
         let gone = event.status == Status::Cancelled && !matches!(event.series, Series::Instance { .. });
         if gone {
             self.remove_server_family(&id, changed);
@@ -204,6 +202,14 @@ impl CalendarStore {
         let same = kept.etag.is_some() && kept.etag == event.etag && **kept == *event;
         let older = matches!((event.updated, kept.updated), (Some(incoming), Some(kept)) if incoming < kept);
         !same && !older
+    }
+
+    /// Notes `id` as a row its service holds now, for a reading of its calendar under way: its end
+    /// keeps the row, whether a page listed it or it was made or changed here meanwhile.
+    pub(super) fn note_listed(&mut self, id: &EventId) {
+        if let Some(relisted) = self.relisted.get_mut(&id.calendar) {
+            relisted.insert(id.clone());
+        }
     }
 
     fn remove_server_family(&mut self, id: &EventId, changed: &mut BTreeSet<EventId>) {

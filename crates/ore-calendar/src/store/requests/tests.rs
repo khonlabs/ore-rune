@@ -5,7 +5,7 @@ use crate::calendar::{AccessRole, Calendar, CalendarId};
 use crate::change::{CalendarListChange, EventChanges};
 use crate::event::{Attendee, Event, EventId, Kind, KindDetails, Person, Response, Status};
 use crate::request::{Answer, HOLD, MOST_TROUBLES, Outcome, RequestId, Setback, Work};
-use crate::store::{CalendarList, CalendarStore, Call, EventPage};
+use crate::store::{CalendarList, CalendarStore, Call, EventPage, Listing};
 use crate::time::EventTime;
 
 const ACCOUNT: AccountId = AccountId(1);
@@ -354,5 +354,25 @@ fn a_calendar_taken_off_its_list_goes_with_its_events_and_the_changes_on_their_w
         assert!(changes.events.iter().all(|(event, row)| event.calendar == WORK && row.is_none()));
         assert_eq!(changes.events.len(), 2);
         assert_eq!(store.calendar(TEAM).map(|calendar| calendar.title()), Some("Team"));
+    }
+}
+
+#[test]
+fn an_event_made_while_its_calendar_is_read_again_stays_when_the_reading_ends() {
+    let copy = Event { etag: Some("2".to_owned()), ..meeting(WORK, "standup") };
+    for answer in [done_with(vec![copy]), done_with(Vec::new())] {
+        let mut store = store();
+        store.begin_rereading(WORK, now() - SignedDuration::from_hours(24 * 365));
+        let listed = vec![meeting(WORK, "review")];
+        store.apply_events(EventPage { calendar: WORK, events: listed, removed: Vec::new(), listing: None });
+        store.queue(Work::Create(meeting(WORK, "standup")), false, now() + HOLD);
+        let call = claim_one(&mut store, later(5));
+        assert_eq!(store.answer(&call, answer, later(6)), None);
+
+        let rest = vec![meeting(WORK, "lunch")];
+        let listing = Some(Listing::Read { token: "t".to_owned() });
+        store.apply_events(EventPage { calendar: WORK, events: rest, removed: Vec::new(), listing });
+        assert_eq!(title(&store, &id(WORK, "standup")).as_deref(), Some("standup"), "listed before it was made");
+        assert!(store.event(&id(WORK, "review")).is_some() && store.event(&id(WORK, "lunch")).is_some());
     }
 }
