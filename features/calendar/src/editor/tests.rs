@@ -156,6 +156,20 @@ fn guests_typed_and_not_yet_added_join_as_it_saves() {
 }
 
 #[test]
+fn a_guest_typed_alone_is_a_change_that_saves() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    act(&mut rt, |host| actions::edit(host, &standup));
+    assert!(!rt.state.half.editor.can_save(), "nothing changed yet");
+    type_into(&mut rt, "guests-field", "mika@ore.example");
+    assert!(rt.state.half.editor.can_save(), "Save, and the menu's Save Event, wait on nothing");
+    click(&mut rt, &key("save"));
+    click(&mut rt, "calendar-asking-send");
+    assert!(!shown(&rt, KEY));
+    assert!(event(&rt, &standup).attendees.iter().any(|guest| guest.email == "mika@ore.example"));
+}
+
+#[test]
 fn an_event_edited_is_changed_where_it_is() {
     let mut rt = window(host(Kind::Week));
     let standup = id(OWN, "Standup");
