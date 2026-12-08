@@ -5,6 +5,8 @@ fn display_name_falls_back_to_the_address() {
     assert_eq!(Address::new("  Ploy ", "ploy@x.com").display_name(), "Ploy");
     assert_eq!(Address::email("ploy@x.com").display_name(), "ploy@x.com");
     assert!(Address::email("Ploy@X.com").is(" ploy@x.com "));
+    assert!(Address::email("ploy@ตัวอย่าง.ไทย").is("Ploy@xn--72c1a1bt4awk9o.xn--o3cw4h"), "a domain as it went out");
+    assert!(!Address::email("ploy@ตัวอย่าง.ไทย").is("ploy@ไทย"));
 }
 
 #[test]

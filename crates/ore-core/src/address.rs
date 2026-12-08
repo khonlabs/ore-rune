@@ -1,8 +1,10 @@
 use std::borrow::Cow;
 use std::fmt;
 
+mod idna;
 mod list;
 
+pub use idna::ascii_domain;
 pub use list::{Typed, parse_typed, unescape_quoted_pairs};
 
 /// A person or mailbox as a header names them: `Ploy Srisuk <ploy@example.com>`.
@@ -123,9 +125,10 @@ fn first_letter(word: &str) -> Option<char> {
 }
 
 /// Whether two addresses name the same mailbox. Domains are case-insensitive, and in practice so is
-/// every local part a person types, so the whole address is compared without case.
+/// every local part a person types, so the whole address is compared without case; a domain beyond
+/// ASCII is the same as its A-labels, as it goes out ([`ascii_domain`]).
 pub fn same_email(a: &str, b: &str) -> bool {
-    a.trim().eq_ignore_ascii_case(b.trim())
+    ascii_domain(a.trim()).eq_ignore_ascii_case(&ascii_domain(b.trim()))
 }
 
 /// Whether `email` can go verbatim into an SMTP forward- or reverse-path (`<email>`) and a header:

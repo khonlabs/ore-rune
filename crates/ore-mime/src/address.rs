@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use ore_core::{Address, Typed, addr_spec, parse_typed, phrase, single_line};
+use ore_core::{Address, Typed, addr_spec, ascii_domain, parse_typed, phrase, single_line};
 
 use crate::encoded_word::{self, MAX_UNENCODED_LEN};
 
@@ -28,9 +28,10 @@ pub fn parse_list(raw: &str) -> Vec<Address> {
 }
 
 /// `address` for a header: a non-ASCII or overlong name as encoded-words, one with specials as a
-/// quoted-string. Never holds a line break, whatever received mail put in the name or address.
+/// quoted-string, the address as [`mailbox`] writes it. Never holds a line break, whatever received
+/// mail put in the name or address.
 pub fn format(address: &Address) -> String {
-    let mailbox = addr_spec(&address.email);
+    let mailbox = mailbox(&address.email);
     let name = single_line(&address.name);
     let name = name.trim();
     if name.is_empty() {
@@ -45,6 +46,13 @@ pub fn format(address: &Address) -> String {
         encoded_word::encode(name)
     };
     format!("{written} <{mailbox}>")
+}
+
+/// `email` as it goes into a header or the envelope: an [`addr_spec`], its domain as A-labels
+/// ([`ascii_domain`]), so only a mailbox whose own name is more than ASCII needs a server that takes
+/// SMTPUTF8.
+pub fn mailbox(email: &str) -> String {
+    ascii_domain(&addr_spec(email)).into_owned()
 }
 
 /// The ids of a Message-ID, In-Reply-To or References value: its `<id>` tokens, or the value

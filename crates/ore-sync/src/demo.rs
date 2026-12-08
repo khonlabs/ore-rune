@@ -30,6 +30,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use ore_core::{
     Call, Change, ChangeSet, DraftSave, Flags, Header, MailboxRole, Placement, RemoteMailbox, RemoteMailboxId,
     RemoteRef, SearchHits, SearchPage, ServerError, ServerSearch, SyncScope, SyncState, ThreadSearch, Timestamp, Work,
+    same_email,
 };
 use ore_mime::builder::{Built, adding_bcc};
 use ore_mime::message::ParsedMessage;
@@ -252,9 +253,10 @@ impl Server {
     fn send(&mut self, message: &Built) -> Result<(), ServerError> {
         let refused = |why: &str| ServerError::Refused(why.to_owned());
         let sent = self.role(MailboxRole::Sent).ok_or_else(|| refused("The server has no Sent mailbox."))?;
-        let to_itself = self.address.as_ref().is_some_and(|address| {
-            message.envelope.recipients.iter().any(|recipient| recipient.eq_ignore_ascii_case(address))
-        });
+        let to_itself = self
+            .address
+            .as_ref()
+            .is_some_and(|address| message.envelope.recipients.iter().any(|recipient| same_email(recipient, address)));
         let inbox = to_itself.then(|| self.role(MailboxRole::Inbox).ok_or_else(|| refused("The server has no Inbox.")));
         let inbox = inbox.transpose()?;
         let (copy, received) = senders_copy(message)?;
