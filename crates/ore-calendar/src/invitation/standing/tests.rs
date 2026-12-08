@@ -25,7 +25,11 @@ fn mailed() -> Invitation {
         location: String::new(),
         details: String::new(),
         time: tuesday(10, 11),
-        organizer: Some(crate::event::Person { email: Some("Mika@Ore.Example".to_owned()), name: None, is_self: false }),
+        organizer: Some(crate::event::Person {
+            email: Some("Mika@Ore.Example".to_owned()),
+            name: None,
+            is_self: false,
+        }),
         attendees: Vec::new(),
         recurrence: None,
         cancelled: false,
@@ -84,7 +88,11 @@ fn an_invitation_from_another_organizer_under_the_same_uid_is_not_answered_throu
     let unsigned = Invitation { organizer: None, ..mailed() };
     assert_eq!(standing(vec![copy.clone()], &unsigned, HOME).event, OnCalendar::Missing, "naming no one");
     let own = Event { organizer: None, ..copy };
-    assert_eq!(standing(vec![own], &forged, HOME).event, OnCalendar::Held(id(PLOY, "offsite", None)), "the person's own");
+    assert_eq!(
+        standing(vec![own], &forged, HOME).event,
+        OnCalendar::Held(id(PLOY, "offsite", None)),
+        "the person's own"
+    );
 }
 
 #[test]

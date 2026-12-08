@@ -213,8 +213,7 @@ pub fn text_of(bytes: &[u8]) -> String {
         unfolded.push(byte);
         rest = after;
     }
-    String::from_utf8(unfolded)
-        .unwrap_or_else(|not_utf8| not_utf8.into_bytes().into_iter().map(char::from).collect())
+    String::from_utf8(unfolded).unwrap_or_else(|not_utf8| not_utf8.into_bytes().into_iter().map(char::from).collect())
 }
 
 /// Reads `text`, one iCalendar object: the outermost component, usually `VCALENDAR`. A byte order
