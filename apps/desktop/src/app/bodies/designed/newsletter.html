@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>The Allotment Letter</title>
+<style>
+  body { margin: 0; }
+  .wrap { background: #f4f1ea; padding: 24px 0; }
+  .sheet { max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 12px; }
+  .masthead { padding: 24px; font-size: 24px; line-height: 32px; font-weight: bold; color: #1d3b2a; text-align: center; }
+  .col { width: 50%; vertical-align: top; padding: 0 16px 16px; }
+  .col h2 { font-size: 18px; line-height: 24px; color: #1d3b2a; margin: 0 0 8px; }
+  .col p { font-size: 14px; line-height: 20px; color: #333333; margin: 0; }
+  .cta { text-align: center; padding: 8px 24px 32px; }
+  .button { display: inline-block; background: #2f7d4f; color: #ffffff; padding: 12px 24px; border-radius: 6px; text-decoration: none; font-weight: bold; }
+  @media (prefers-color-scheme: dark) {
+    .wrap { background: #101512 !important; }
+    .sheet { background: #1b221d !important; }
+    .masthead, .col h2 { color: #cfe8d6 !important; }
+    .col p { color: #d0d0d0 !important; }
+  }
+  @media only screen and (max-width: 480px) {
+    .col { display: block !important; width: 100% !important; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="sheet">
+    <div class="masthead">The Allotment Letter</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+      <tr>
+        <td class="col">
+          <h2>Winter beds</h2>
+          <p>Mulch the empty beds before the first frost, and leave the leaves where the worms can find them.</p>
+        </td>
+        <td class="col">
+          <h2>Seed swap</h2>
+          <p>Bring the seeds you saved this year in labelled envelopes; tea and biscuits from ten.</p>
+        </td>
+      </tr>
+    </table>
+    <div class="cta"><a class="button" href="https://allotment.example/swap">Save a seat</a></div>
+  </div>
+</div>
+</body>
+</html>
