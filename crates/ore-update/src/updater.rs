@@ -122,6 +122,12 @@ impl Updater {
             return Err(format!("Ore can’t replace itself: {why}"));
         }
         staging::swap(&staged, &self.app, os::copy)?;
+        // The program is in: what goes beside it follows, or the next update brings it again.
+        if let Some(unpacked) = staged.parent() {
+            for name in os::BESIDE {
+                staging::put_beside(unpacked, name, &self.app).ok();
+            }
+        }
         std::fs::remove_dir_all(&self.staging).ok();
         Ok(())
     }

@@ -1,0 +1,138 @@
+# What scripts/release/notices.sh (cargo-about) may put in Ore's third-party notices, and where it
+# finds the licence texts crates don't carry themselves.
+#
+# The licences Ore may ship, first preferred where a crate offers a choice. A crate under any other
+# fails the release and the licence check (.github/workflows/licenses.yml): add one here only once
+# it is known to suit an app Khon Labs ships closed. MPL-2.0 does, file by file: the notices name
+# where each component's source is.
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MPL-2.0",
+    "OFL-1.1",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# What ships in Ore, not what builds or tests it.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Ore's own crates (publish = false) are Khon Labs', not third parties'. cargo-about knows them by
+# that alone, so Rune's unpublished rune-justify, rune-motion and rune-staging are left out with
+# them; Rune's licence reaches the notices through its other crates below.
+private = { ignore = true }
+
+# Each clarification names the files a crate's licence is read from, by their SHA-256: should a file
+# change, cargo-about warns, notices.sh fails, and the licence is read again before it ships.
+# `git` files come from the crate's repository at the commit it was published from, or, for a Git
+# dependency such as Rune, from its checkout; `files` from the crate as packaged.
+
+# Rune: its licence is at the top of its repository, not in each crate.
+[rune-core]
+clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
+[rune-edit]
+clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
+[rune-gpu]
+clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
+[rune-headless]
+clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
+[rune-image]
+clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
+[rune-kit]
+clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
+[rune-media]
+clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
+[rune-notify]
+clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
+[rune-spell]
+clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
+[rune-taffy]
+clarify = { license = "MIT", git = [{ path = "LICENSE", checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021" }] }
+
+# rune also draws Chromium's Windows cursors (Rune's THIRD_PARTY_NOTICES.md).
+[rune.clarify]
+license = "MIT AND BSD-3-Clause"
+[[rune.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+[[rune.clarify.git]]
+path = "THIRD_PARTY_NOTICES.md"
+license = "BSD-3-Clause"
+start = "Copyright 2015 The Chromium Authors"
+end = "SUCH DAMAGE."
+checksum = "525a85b210be6085ab248148d214d4a94b692d37a140c0a13d2f5bb939471be4"
+
+# rune-text builds in the Inter typeface, which Ore draws its text with.
+[rune-text.clarify]
+license = "MIT AND OFL-1.1"
+[[rune-text.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+[[rune-text.clarify.git]]
+path = "crates/rune/assets/Inter-LICENSE.txt"
+license = "OFL-1.1"
+checksum = "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a"
+
+# AccessKit is partly derived from Chromium, under a licence its packages leave out.
+[accesskit.clarify]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+[[accesskit.clarify.git]]
+path = "LICENSE.chromium"
+license = "BSD-3-Clause"
+checksum = "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+
+[accesskit_consumer.clarify]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+[[accesskit_consumer.clarify.git]]
+path = "LICENSE.chromium"
+license = "BSD-3-Clause"
+checksum = "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+
+# Crates whose licence files hold more than one licence, which cargo-about can't read on its own.
+[aws-lc-rs.clarify]
+license = "ISC AND (Apache-2.0 OR ISC)"
+[[aws-lc-rs.clarify.files]]
+path = "LICENSE"
+license = "ISC"
+start = "ISC license"
+checksum = "545bfe039977ebc637009eb455e17a65d5be6c2a5bfa342fd5ea3032024a48e1"
+
+# AWS-LC's file names each project it draws from, with its copyright and licence.
+[aws-lc-sys.clarify]
+license = "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)"
+[[aws-lc-sys.clarify.files]]
+path = "LICENSE"
+license = "ISC"
+checksum = "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e"
+
+[dpi.clarify]
+license = "Apache-2.0 AND MIT"
+[[dpi.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+checksum = "6dc0e068dcf3a5bc8e054205b85b7720e1d49265bbc64bf515d2cf79197df69a"
+[[dpi.clarify.files]]
+path = "LICENSE-LIBM-MIT"
+license = "MIT"
+checksum = "9eff396a99bafd208e7126602420d6864f6066c08b84485a5b032320a9c01997"
+
+[libm.clarify]
+license = "MIT"
+[[libm.clarify.files]]
+path = "LICENSE.txt"
+checksum = "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+
+# Taffy's package leaves out its licence, and with it the copyright.
+[taffy.clarify]
+license = "MIT"
+[[taffy.clarify.git]]
+path = "LICENSE"
+checksum = "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a"

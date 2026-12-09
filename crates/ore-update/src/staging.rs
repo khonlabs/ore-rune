@@ -2,7 +2,8 @@
 //! `Ore.app` folder, Windows' `ore.exe`), and the swap that moves the running copy aside, moves the
 //! update in where it was and, should that fail, moves the running copy back, so there is always a
 //! whole app at its path. Windows keeps a running program's file until it exits, so what a swap
-//! moved aside there is cleared by the next launch's [`sweep`].
+//! moved aside there is cleared by the next launch's [`sweep`]. What goes beside a program follows
+//! it ([`put_beside`]).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -79,6 +80,20 @@ pub fn swap(staged: &Path, dest: &Path, copy: impl Fn(&Path, &Path) -> io::Resul
     // The running copy goes on from memory; its files are no longer needed. Windows keeps a
     // running program's file: the next launch's sweep clears it.
     remove(&outgoing).ok();
+    Ok(())
+}
+
+/// Puts the file `name` the update unpacked in `unpacked` holds beside the app at `dest`, in place
+/// of the one there: what goes with a program, such as its third-party notices. An update without
+/// it leaves the one there.
+pub fn put_beside(unpacked: &Path, name: &str, dest: &Path) -> Result<(), String> {
+    let brought = unpacked.join(name);
+    // `symlink_metadata` doesn't follow links: a link to a file elsewhere is no file here.
+    if !std::fs::symlink_metadata(&brought).is_ok_and(|kind| kind.is_file()) {
+        return Ok(());
+    }
+    let folder = dest.parent().ok_or("the app has no folder")?;
+    std::fs::copy(&brought, folder.join(name)).map_err(|err| format!("couldn’t put {name} beside Ore: {err}"))?;
     Ok(())
 }
 

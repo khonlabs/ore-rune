@@ -23,7 +23,8 @@ ore-rune/
 │   └── desktop/            ore-desktop: composition root (lib `ore_desktop` + binary `ore`)
 │       ├── build.rs        Windows: icon (`Ore.ico`, resource 1) + version ใส่ใน `ore.exe` (winresource)
 │       ├── bundle/         `Info.plist` (template ของ release/macos.sh) + `AppIcon.icns` ของ Ore.app; `Ore.ico` +
-│       │                   `ore.iss` (Inno Setup: ติดตั้งให้ผู้ใช้คนเดียวใน `%LOCALAPPDATA%\Programs\Ore`, `mailto:`)
+│       │                   `ore.iss` (Inno Setup: ติดตั้งให้ผู้ใช้คนเดียวใน `%LOCALAPPDATA%\Programs\Ore`, `mailto:`,
+│       │                   `ThirdPartyNotices.txt` ข้าง `ore.exe`)
 │       └── src/
 │           ├── main.rs     binary บาง ๆ: เรียก ore_desktop::run()
 │           ├── lib.rs      AppSpec (+ `on_open_url` รับ `mailto:` จากระบบ), window chrome, run()
@@ -216,13 +217,17 @@ ore-rune/
 │   │                       wash (สีอ่อนตามขอบบนของผิวหน้าต่าง)
 │   └── ore-update/         ทำให้ Ore เป็นตัวล่าสุด: feed ของ Khon Labs (`Feed`, `Offer`, `Download`: size + SHA-256),
 │                           `Version`, `staging` (app หรือ exe เดียวใน zip ที่แตก, สลับด้วย rename สองครั้งที่ย้อนได้,
-│                           `sweep` ของที่เหลือ), `Updater` (`latest` / `stage` / `install`) ผ่าน `os`: `mac` (codesign,
-│                           spctl, ditto, plutil) หรือ `windows` (`tar.exe`, ไม่มี signature)
+│                           `sweep` ของที่เหลือ, `put_beside` ของที่ไปกับ program), `Updater` (`latest` / `stage` /
+│                           `install`, แล้ววาง `os::BESIDE` ตาม: notices บน Windows, ไม่มีบน Mac) ผ่าน `os`:
+│                           `mac` (codesign, spctl, ditto, plutil) หรือ `windows` (`tar.exe`, ไม่มี signature)
 └── scripts/
     ├── arch-check.sh       guardrails
     ├── release/            release (GitHub Actions `.github/workflows/release.yml` รัน): `macos.sh` (build, sign,
     │                       notarize, DMG + zip), `windows.sh` (installer + zip), `publish.sh` (หน้า notes + `release.json`
-    │                       ใน repo updates), `version.sh`, `setup-secrets.sh` (wizard ตั้ง secret ของ workflow)
+    │                       ใน repo updates), `version.sh`, `setup-secrets.sh` (wizard ตั้ง secret ของ workflow),
+    │                       `notices.sh` (third-party notices จาก `Cargo.lock` ด้วย cargo-about: `about.toml` = licence ที่รับ
+    │                       + clarification ที่ pin ด้วย SHA-256, `notices.hbs` = template; ไม่ผ่านถ้า licence ไม่อยู่ในรายการ
+    │                       หรือ cargo-about เตือน; `.github/workflows/licenses.yml` รันทุกครั้งที่ dependency เปลี่ยน)
     ├── windows/            `make-icon.py`: `Ore.ico` จาก `AppIcon.icns`
     └── dmg/                พื้นหลังของหน้าต่าง DMG (`make-background.swift` → `background.tiff`)
 ```
