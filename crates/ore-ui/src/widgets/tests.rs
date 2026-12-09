@@ -51,3 +51,57 @@ fn an_ellipsis_toggle_shows_and_hides_what_was_left_out_and_says_which_it_does()
     assert_eq!(found(&rt).label.as_deref(), Some("Hide Trimmed Content"));
     assert_eq!(found(&rt).expanded, Some(true));
 }
+
+/// A [`working_button`] keyed "refresh", working while the state says so.
+fn refresh(working: &bool, cx: &mut Cx<bool>) -> El {
+    let theme = Theme::ore();
+    let k = &theme.scheme(cx.system_dark(), Contrast::Standard).kit;
+    row().child(working_button(k, &icons::REFRESH, *working).label("Refresh").build(k).key("refresh"))
+}
+
+/// How opaque the part of the button keyed `part` is drawn: 0 while it isn't.
+fn opacity(rt: &Runtime<bool>, part: &str) -> f32 {
+    rt.presented(&format!("refresh/{part}")).map_or(0.0, |(_, opacity)| opacity)
+}
+
+/// Runs the clock `seconds` on, a frame at a time, `each` frame looked at as it is drawn.
+fn run(rt: &mut Runtime<bool>, seconds: f32, mut each: impl FnMut(&Runtime<bool>)) {
+    for _ in 0..(seconds * 60.0).round() as usize {
+        rt.frame(1.0 / 60.0);
+        each(rt);
+    }
+}
+
+#[test]
+fn a_working_buttons_loader_takes_its_glyphs_place_once_the_work_has_gone_on_a_while() {
+    let mut rt = Runtime::new(false, refresh, (200.0, 100.0), Env::default());
+    rt.frame(0.0);
+    assert_eq!((opacity(&rt, "glyph"), opacity(&rt, "loader")), (1.0, 0.0), "at rest, the glyph");
+
+    rt.update(|working, _| *working = true);
+    run(&mut rt, CHECK_SHOWS_AFTER - 0.1, |rt| {
+        assert_eq!((opacity(rt, "glyph"), opacity(rt, "loader")), (1.0, 0.0), "the glyph holds its place a while");
+    });
+    run(&mut rt, 1.0, |_| {});
+    assert!(opacity(&rt, "loader") > 0.99, "then the loader takes it: {}", opacity(&rt, "loader"));
+    assert_eq!(opacity(&rt, "glyph"), 0.0);
+
+    rt.update(|working, _| *working = false);
+    run(&mut rt, 1.0, |_| {});
+    assert!(opacity(&rt, "glyph") > 0.99, "the glyph is back as the work ends: {}", opacity(&rt, "glyph"));
+    assert_eq!(opacity(&rt, "loader"), 0.0);
+}
+
+#[test]
+fn work_that_ends_soon_never_takes_a_working_buttons_glyph_away() {
+    let mut rt = Runtime::new(false, refresh, (200.0, 100.0), Env::default());
+    rt.frame(0.0);
+    let as_at_rest = |rt: &Runtime<bool>| {
+        assert_eq!((opacity(rt, "glyph"), opacity(rt, "loader")), (1.0, 0.0), "no flash");
+    };
+
+    rt.update(|working, _| *working = true);
+    run(&mut rt, CHECK_SHOWS_AFTER / 2.0, as_at_rest);
+    rt.update(|working, _| *working = false);
+    run(&mut rt, 2.0 * CHECK_SHOWS_AFTER, as_at_rest);
+}

@@ -146,8 +146,11 @@ const PAGES: [(Command, Keys); 4] = [
     ),
 ];
 
+/// ⇧⌘N: asks every calendar service what changed, now, as the mail's Get All New Mail does.
+pub(crate) const REFRESH: Keys = Keys::chords(&[command('n').with(ChordMod::Shift)]);
+
 /// Asking the calendar services.
-const SERVICES: [(Command, Keys); 1] = [(Command::Refresh, Keys::chords(&[command('n').with(ChordMod::Shift)]))];
+const SERVICES: [(Command, Keys); 1] = [(Command::Refresh, REFRESH)];
 
 /// How tall an hour is, in the order the View menu offers it. ⌘+ is ⌘⇧= on a US keyboard, so ⌘=
 /// zooms in too.
@@ -196,8 +199,8 @@ const EVENTS: [(Command, Keys); 14] = [
 ];
 
 impl Command {
-    /// What it does, as Settings lists it.
-    fn title(self) -> &'static str {
+    /// What it does, as Settings, the menu bar and the toolbar name it.
+    pub(crate) fn title(self) -> &'static str {
         match self {
             Self::NewEvent => "New Event",
             Self::Save => "Save Event",

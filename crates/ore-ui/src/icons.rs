@@ -366,6 +366,13 @@ pub static VIDEO: Icon = Icon {
     body: r#"<rect x="2" y="4.5" width="8.5" height="7" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.5 7L13.75 5.25V10.75L10.5 9" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// An arrow turning once round: ask again what changed, as Get Mail and Refresh Calendars.
+pub static REFRESH: Icon = Icon {
+    name: "ore-refresh",
+    view: 16.0,
+    body: r#"<path d="M13.5 8A5.5 5.5 0 1 1 8 2.5C9.54 2.5 11.01 3.11 12.12 4.17L13.5 5.5M13.5 2.5V5.5H10.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 /// Two arrows chasing each other round: an event that repeats.
 pub static REPEAT: Icon = Icon {
     name: "ore-repeat",
