@@ -38,4 +38,11 @@ impl Keychain for MemoryKeychain {
         self.secrets().remove(&account);
         Ok(())
     }
+
+    fn replace(&self, account: AccountId, secret: &Secret) -> Result<bool, Error> {
+        let mut secrets = self.secrets();
+        let Some(kept) = secrets.get_mut(&account) else { return Ok(false) };
+        *kept = secret.clone();
+        Ok(true)
+    }
 }

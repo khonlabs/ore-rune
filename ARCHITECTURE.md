@@ -1166,12 +1166,15 @@ service) อยู่ในที่เก็บของระบบเท่�
 KWallet) ผ่าน keyring-core กับ store ของแต่ละ platform
 
 - **`Keychain`** — `read(account) -> Option<Secret>`, `write` (แทนของเดิม แล้วอ่านกลับให้แน่ว่าเก็บไว้จริง: store ที่รับแล้วทำหาย
-  fail ตอนนี้ ไม่ใช่ตอน sign in ครั้งถัดไป), `delete` (ไม่มีอยู่ = ลืมแล้ว). ทุก call อาจนาน (ระบบถามผู้ใช้ให้ปลดล็อก) → เรียกบน
-  worker เท่านั้น
+  fail ตอนนี้ ไม่ใช่ตอน sign in ครั้งถัดไป), `delete` (ไม่มีอยู่ = ลืมแล้ว), `replace` (แทนเฉพาะที่ยังมีอยู่ เป็นขั้นเดียวกับ
+  การเปลี่ยนอื่นที่ผ่าน keychain ตัวนั้น → `false` ถ้าถูกลืมไปแล้ว: ไม่เขียนคืน). ทุก call อาจนาน (ระบบถามผู้ใช้ให้ปลดล็อก) →
+  เรียกบน worker เท่านั้น
 - **`SystemKeychain::new(service)`** — generic password ชื่อ service ของ Ore (`com.khonlabs.ore.accounts`) ต่อ account (ชื่อ
   = id ของ account); ไม่แตะระบบจนถูกขอครั้งแรก, ไปไม่ถึง (Linux ที่ไม่มี Secret Service) → `Unavailable` แล้วลองใหม่ครั้งถัดไป
   (Secret Service อาจเริ่มหลัง Ore); หลายอันที่ชื่อเดียวกัน (โปรแกรมอื่นเขียนด้วย) ถูกลบให้อันใหม่. `Error` เป็นประโยค
-  (`Unavailable` / `Locked` / `Failed`) ที่ไม่เคยมีรหัสผ่านอยู่ข้างใน
+  (`Unavailable` / `Locked` / `Failed`) ที่ไม่เคยมีรหัสผ่านอยู่ข้างใน; `write` / `delete` / `replace` ถือ lock `changing` ตลอดการ
+  เปลี่ยน — refresh token ที่ Microsoft ให้ใหม่ระหว่างที่ account ถูกลบ (sync worker แลกค้างอยู่ตอน `Keys` ลืม) จึงไม่ถูกเขียน
+  กลับเป็น secret ที่ไม่มี account และไม่อยู่ในรายการให้ sweep
 - **`MemoryKeychain`** — demo, scene และ test ไม่เคยแตะ keychain ของผู้ใช้ (`Outside::memory`)
 - **`Secret`** (`ore-core`) — ข้อความที่ถูกเขียนทับเมื่อ drop (`zeroize`), debug print เป็น `Secret(…)`; อยู่ใน `ore-core`
   เพื่อให้รหัสที่พิมพ์ใน secure field เดินทางจาก form (feature) ถึง keychain เป็น `Secret` ตลอดทาง
@@ -1227,7 +1230,8 @@ account ของ Google และ Microsoft sign in บนหน้าของ
 - **`AccessTokens`** — ถือ access token ไว้จนเหลือ 1 นาที แล้วแลกใหม่ด้วย refresh token ที่อ่านจาก `Keep` (keychain) ตอนนั้น;
   `Mutex`: ทุก thread ของ account (worker, การส่ง) รอการแลกครั้งเดียวกัน; `rejected(token)` (service ตอบ 401) → ไม่แจก
   อีก; refresh token ที่ถูกปฏิเสธถาวรจำไว้คู่กับตัวมัน: ทุก request fail ทันทีโดยไม่ถามซ้ำจนมีตัวใหม่ใน keychain (sign in
-  ใหม่); service ที่ให้ refresh token ใหม่ (Microsoft) → `Keep::replace`; นาฬิกา inject (`Clock`) — ทุกการอ่านเวลาผ่าน Rune
+  ใหม่); service ที่ให้ refresh token ใหม่ (Microsoft) → `Keep::replace` (`RefreshToken` = `Keychain::replace`: account ถูกลบ
+  ระหว่างแลก → `NoCredentials`, ไม่เก็บ); นาฬิกา inject (`Clock`) — ทุกการอ่านเวลาผ่าน Rune
 
 ## Session IMAP (`ore_sync::imap`)
 

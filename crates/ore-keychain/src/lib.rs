@@ -29,6 +29,11 @@ pub trait Keychain: Send + Sync {
 
     /// Forgets `account`'s secret. One that isn't there is forgotten already.
     fn delete(&self, account: AccountId) -> Result<(), Error>;
+
+    /// Keeps `secret` for `account` in place of the one it has, as one step among the changes made
+    /// through this keychain: none is kept where none is (forgotten meanwhile, its account
+    /// removed), and false says so.
+    fn replace(&self, account: AccountId, secret: &Secret) -> Result<bool, Error>;
 }
 
 /// Why a secret couldn't be read, kept or forgotten. What the system said comes along, as a
