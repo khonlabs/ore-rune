@@ -15,6 +15,9 @@ use crate::{Source, staging};
 /// What the feed's downloads and Ore's words call this kind of computer.
 pub const COMPUTER: &str = "Mac";
 
+/// What goes beside the app: nothing, as all it needs is inside it, its third-party notices too.
+pub const BESIDE: &[&str] = &[];
+
 /// The app this process runs from, when it runs from one: `…/Ore.app` for
 /// `…/Ore.app/Contents/MacOS/ore`. A program run by `cargo` has none.
 pub fn running_app() -> Option<PathBuf> {

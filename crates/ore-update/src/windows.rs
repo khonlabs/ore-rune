@@ -1,8 +1,8 @@
 //! What Windows does for an update. Ore's installer puts `ore.exe` in a folder of the person's own
-//! (`%LOCALAPPDATA%\Programs\Ore`), with its uninstaller beside it; an update replaces that one
-//! file. Releases for Windows aren't signed yet, so an update is trusted as far as the feed is:
-//! fetched over HTTPS, and only with the feed's length and SHA-256 (`Download::check`). Windows'
-//! own `tar` unpacks the zip.
+//! (`%LOCALAPPDATA%\Programs\Ore`), with its uninstaller and third-party notices beside it; an
+//! update replaces that program, and the notices with it. Releases for Windows aren't signed yet,
+//! so an update is trusted as far as the feed is: fetched over HTTPS, and only with the feed's
+//! length and SHA-256 (`Download::check`). Windows' own `tar` unpacks the zip.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,6 +17,10 @@ const PROGRAM: &str = "ore.exe";
 
 /// What Ore's installer leaves beside the program it installs.
 const UNINSTALLER: &str = "unins000.exe";
+
+/// What goes beside the program, which the installer puts there and each update brings again: the
+/// third-party notices of the program it brings (scripts/release/notices.sh).
+pub const BESIDE: &[&str] = &["ThirdPartyNotices.txt"];
 
 /// The program this process runs from, when it runs as Ore's installer lays it out: `ore.exe` in
 /// a folder named `Ore`. A program run by `cargo` has none. Only the path is looked at: whether the

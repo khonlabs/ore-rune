@@ -21,7 +21,10 @@
 # ORE_GOOGLE_CLIENT_ID with ORE_GOOGLE_CLIENT_SECRET, or Google's download of its Desktop client at
 # ~/.config/ore/google-client.json (GOOGLE_CLIENT_JSON), read when those two aren't set.
 #
-# Tools: create-dmg (brew install create-dmg); rustup target add aarch64-apple-darwin.
+# Ore.app carries the third-party notices of what is built into it (scripts/release/notices.sh), in
+# Contents/Resources/ThirdPartyNotices.txt; a licence notices.sh doesn't accept stops the release before the build.
+#
+# Tools: create-dmg (brew install create-dmg); rustup target add aarch64-apple-darwin; cargo-about (notices.sh).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -133,6 +136,10 @@ ZIP="$OUT/$APP_NAME-$VERSION-$FEED_TARGET.zip"
 rm -rf "$WORK" "$DMG" "$ZIP" "$OUT/QUICK-macos"
 mkdir -p "$WORK"
 
+step "Writing the third-party notices"
+NOTICES="$WORK/ThirdPartyNotices.txt"
+"$ROOT/scripts/release/notices.sh" "$TARGET" "$NOTICES"
+
 step "Building for $TARGET ($PROFILE)"
 (cd "$ROOT" && MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --profile "$PROFILE" --locked -p ore-desktop --bin ore --target "$TARGET")
 
@@ -143,6 +150,7 @@ cp "$ROOT/target/$TARGET/$PROFILE/ore" "$APP/Contents/MacOS/ore"
 [[ "$PROFILE" == release ]] || touch "$OUT/QUICK-macos"
 strip -x "$APP/Contents/MacOS/ore"
 cp "$ROOT/apps/desktop/bundle/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp "$NOTICES" "$APP/Contents/Resources/ThirdPartyNotices.txt"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@BUILD@/$BUILD/g" "$ROOT/apps/desktop/bundle/Info.plist" >"$APP/Contents/Info.plist"
 plutil -lint -s "$APP/Contents/Info.plist" || fail "Info.plist doesn't parse"
 printf 'APPL????' >"$APP/Contents/PkgInfo"

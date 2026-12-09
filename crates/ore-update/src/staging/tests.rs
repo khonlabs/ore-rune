@@ -131,6 +131,42 @@ fn a_program_takes_the_programs_place() {
 }
 
 #[test]
+fn what_goes_beside_a_program_follows_it() {
+    let programs = folder("beside");
+    let unpacked = folder("beside-unpacked");
+    let dest = programs.join("ore.exe");
+    fs::write(&dest, "new").unwrap();
+    fs::write(programs.join("ThirdPartyNotices.txt"), "the old program's").unwrap();
+    fs::write(unpacked.join("ThirdPartyNotices.txt"), "the new program's").unwrap();
+
+    put_beside(&unpacked, "ThirdPartyNotices.txt", &dest).unwrap();
+
+    assert_eq!(fs::read_to_string(programs.join("ThirdPartyNotices.txt")).unwrap(), "the new program's");
+
+    let first = folder("beside-first");
+    let dest = first.join("ore.exe");
+    fs::write(&dest, "new").unwrap();
+    put_beside(&unpacked, "ThirdPartyNotices.txt", &dest).unwrap();
+    assert_eq!(names(&first), ["ThirdPartyNotices.txt", "ore.exe"], "a copy installed without them gets them");
+}
+
+#[test]
+fn an_update_without_what_goes_beside_leaves_what_is_there() {
+    let programs = folder("beside-kept");
+    let unpacked = folder("beside-kept-unpacked");
+    let dest = programs.join("ore.exe");
+    fs::write(&dest, "new").unwrap();
+    fs::write(programs.join("ThirdPartyNotices.txt"), "kept").unwrap();
+    fs::create_dir_all(unpacked.join("ThirdPartyNotices.txt")).unwrap();
+
+    put_beside(&unpacked, "ThirdPartyNotices.txt", &dest).unwrap();
+    put_beside(&unpacked, "Missing.txt", &dest).unwrap();
+
+    assert_eq!(fs::read_to_string(programs.join("ThirdPartyNotices.txt")).unwrap(), "kept", "a folder is no file");
+    assert_eq!(names(&programs), ["ThirdPartyNotices.txt", "ore.exe"]);
+}
+
+#[test]
 fn a_sweep_clears_what_swaps_left_beside_the_app_and_nothing_else() {
     let programs = folder("sweep");
     let dest = programs.join("ore.exe");

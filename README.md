@@ -41,6 +41,13 @@ GitHub Actions releases Ore for Macs and Windows (`.github/workflows/release.yml
 - `scripts/release/publish.sh` adds both, a page with the notes and the downloads, and a new `release.json` to the
   khonlabs/updates checkout's `public/ore/`; the workflow pushes it, and Cloudflare Pages serves it.
 
+Each build carries the third-party notices of what is built into it: `scripts/release/notices.sh` writes them from
+`Cargo.lock` with [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --version
+0.9.3 --locked --features cli`), into `Ore.app/Contents/Resources/ThirdPartyNotices.txt` on a Mac and beside `ore.exe`
+on Windows, where each update brings them again. `scripts/release/about.toml` lists the licences Ore may ship and
+where to read those crates don't carry; a crate under any other, or a licence file that changed since it was read,
+stops the release, and `.github/workflows/licenses.yml` checks the same on each change to the dependencies.
+
 A pull request that changes the release tries it without publishing. `scripts/release/setup-secrets.sh` walks you
 through the secrets the workflow needs (certificate, notary key, OAuth clients, a deploy key for khonlabs/updates);
 each script also runs on a computer of your own.

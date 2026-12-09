@@ -1,0 +1,26 @@
+{{!
+  Ore's third-party notices, as plain text: scripts/release/notices.sh renders it with cargo-about.
+  Triple braces throughout, as Handlebars would otherwise escape it for HTML.
+}}Third-party software in Ore
+===========================
+
+Ore is made by Khon Labs with the open-source software listed here. Each licence's text follows
+the components it covers, with the address of each component's source code.
+
+Licences:
+{{#each overview}}
+  {{{name}}}: {{count}}
+{{/each}}
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+================================================================================
+
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.authors}}, by {{#each crate.authors}}{{{this}}}{{#unless @last}}, {{/unless}}{{/each}}{{/if}}
+    {{#if crate.repository}}{{{crate.repository}}}{{else}}{{{crate.source}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

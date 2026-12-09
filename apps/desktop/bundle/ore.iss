@@ -1,14 +1,19 @@
 ; Ore's installer for Windows, built with Inno Setup 6 by scripts/release/windows.sh:
-;   ISCC /DVersion=0.1.0 /DProgram=path\to\ore.exe /DArch=x64 /O<folder> apps\desktop\bundle\ore.iss
+;   ISCC /DVersion=0.1.0 /DProgram=path\to\ore.exe /DNotices=path\to\ThirdPartyNotices.txt /DArch=x64
+;        /O<folder> apps\desktop\bundle\ore.iss
 ; It installs Ore for the person alone, without asking for an administrator: ore.exe in
-; %LOCALAPPDATA%\Programs\Ore, with its uninstaller beside it, where Ore's updater
-; (crates/ore-update/src/windows.rs) finds it and later puts each newer ore.exe in its place.
+; %LOCALAPPDATA%\Programs\Ore, with its uninstaller and third-party notices beside it, where Ore's
+; updater (crates/ore-update/src/windows.rs) finds it and later puts each newer ore.exe, and its
+; notices, in their place.
 
 #ifndef Version
   #error Pass the version: /DVersion=0.1.0
 #endif
 #ifndef Program
   #error Pass the program to install: /DProgram=target\x86_64-pc-windows-msvc\release\ore.exe
+#endif
+#ifndef Notices
+  #error Pass the program's third-party notices: /DNotices=path\to\ThirdPartyNotices.txt (scripts/release/notices.sh)
 #endif
 #ifndef Arch
   #define Arch "x64"
@@ -54,6 +59,7 @@ Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm
 
 [Files]
 Source: "{#Program}"; DestDir: "{app}"; DestName: "ore.exe"; Flags: ignoreversion
+Source: "{#Notices}"; DestDir: "{app}"; DestName: "ThirdPartyNotices.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Ore"; Filename: "{app}\ore.exe"
