@@ -56,6 +56,15 @@ fn a_ready_update_goes_in_as_ore_quits_without_opening_again() {
 }
 
 #[test]
+fn quitting_while_restart_puts_it_in_place_waits_for_it_and_opens_nothing() {
+    let mut updates = ready("0.2.0");
+    assert_eq!(updates.step(Event::Restart), Effect::Install { relaunch: true });
+    assert_eq!(updates.step(Event::Quit), Effect::AwaitInstall, "not cut off halfway");
+    assert_eq!(updates.step(Event::Installed(Ok(()))), Effect::None, "Ore is quitting: the next launch opens it");
+    assert_eq!(updates.step(Event::Quit), Effect::None, "in place: nothing more to wait for");
+}
+
+#[test]
 fn an_update_that_wont_go_in_says_why_and_is_looked_for_again() {
     let mut updates = ready("0.2.0");
     assert_eq!(updates.step(Event::Restart), Effect::Install { relaunch: true });

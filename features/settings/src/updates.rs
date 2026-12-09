@@ -52,6 +52,8 @@ enum Phase {
     Ready(String),
     /// Putting it in place; `relaunch` when Ore opens it right after.
     Installing { version: String, relaunch: bool },
+    /// It is in place, and Ore is going: what shows meanwhile is the install.
+    Installed(String),
 }
 
 /// This copy's version, and where keeping it current stands.
@@ -93,6 +95,9 @@ pub enum Effect {
     Install {
         relaunch: bool,
     },
+    /// Ore is quitting while the update is put in place: wait for [`Event::Installed`] before
+    /// going, so it isn't cut off halfway.
+    AwaitInstall,
     /// It is in place: quit and open it.
     Relaunch,
 }
@@ -130,16 +135,22 @@ impl Updates {
             }
             (Phase::Ready(version), Event::Restart) => self.install(version.clone(), true),
             (Phase::Ready(version), Event::Quit) => self.install(version.clone(), false),
-            (Phase::Installing { relaunch, .. }, Event::Installed(Ok(()))) => {
+            // Quitting while Restart to Update puts it in place: it goes in first, and the next
+            // launch, not Ore, opens it.
+            (Phase::Installing { version, .. }, Event::Quit) => {
+                self.phase = Phase::Installing { version: version.clone(), relaunch: false };
+                Effect::AwaitInstall
+            }
+            (Phase::Installing { version, relaunch }, Event::Installed(Ok(()))) => {
                 let relaunch = *relaunch;
-                // Ore is going: what it shows meanwhile is the install.
+                self.phase = Phase::Installed(version.clone());
                 if relaunch { Effect::Relaunch } else { Effect::None }
             }
             (Phase::Installing { .. }, Event::Installed(Err(why))) => {
                 self.phase = Phase::Idle(Last::Failed(why));
                 Effect::None
             }
-            // A look on its way, a download or one ready: nothing to do until it settles.
+            // A look on its way, a download, one ready or in place: nothing to do until it settles.
             _ => Effect::None,
         }
     }
@@ -185,7 +196,7 @@ pub(crate) fn view<H: SettingsHost>(updates: &Updates, k: &Kit) -> El {
         Phase::Checking { .. } => ("Checking for updates…".to_owned(), false),
         Phase::Downloading(version) => (format!("Downloading Ore {version}…"), false),
         Phase::Ready(version) => (format!("Ore {version} is ready. It goes in when you quit Ore, or now."), false),
-        Phase::Installing { version, .. } => (format!("Installing Ore {version}…"), false),
+        Phase::Installing { version, .. } | Phase::Installed(version) => (format!("Installing Ore {version}…"), false),
     };
     let detail = text(words)
         .font(k.ty.caption())

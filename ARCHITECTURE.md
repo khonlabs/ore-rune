@@ -2498,13 +2498,15 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
   `.previous-…`, ของใหม่เข้าที่, ล้มตรงไหนย้ายกลับ, แล้วลบของเดิม — ไม่มี unsafe ไม่มี helper process: `tx.relaunch()` ของ Rune
   เปิด bundle ที่ path เดิมหลัง process จบ
 - **`Updates` (features/settings)** — state machine ของแถว General › Updates: `Phase` = Idle(Last) / Checking / Downloading /
-  Ready / Installing; `Last` = Unknown / Latest / Held(Newer) / Failed; `step(Event) -> Effect` (Look, Download, Install
-  { relaunch }, Relaunch); เจอตัวใหม่ → ดาวน์โหลดเอง; ตัวใหม่ที่ copy นี้ใส่แทนตัวเองไม่ได้ (`Last::Held`) ยังดูต่อทุก `Due`
+  Ready / Installing / Installed; `Last` = Unknown / Latest / Held(Newer) / Failed; `step(Event) -> Effect` (Look, Download,
+  Install { relaunch }, AwaitInstall, Relaunch); เจอตัวใหม่ → ดาวน์โหลดเอง; ปิด Ore ระหว่าง Restart to Update กำลังใส่
+  (`Installing` + `Quit`) → `AwaitInstall` และไม่ relaunch — ไม่งั้น process จบกลางการสลับ (update หาย หรือ Ore.app หายถ้าโดน
+  ระหว่าง rename สองครั้ง); ใส่เสร็จแล้ว (`Installed`) ไม่มีอะไรให้รอ; ตัวใหม่ที่ copy นี้ใส่แทนตัวเองไม่ได้ (`Last::Held`) ยังดูต่อทุก `Due`
   (แถวมีแค่ Download ไม่มี Check Now — ไม่งั้นค้างที่ตัวที่เจอครั้งแรกทั้ง run แม้ตัวใหม่กว่าออก หรือ feed มีของที่ใส่ได้แล้ว);
   การดูที่ผู้ใช้ไม่ได้ขอ (`Due`) ล้มแล้วเงียบ แสดงสิ่งเดิมต่อ (Held ด้วย); ปุ่ม Check Now / Restart to Update / Download (Held)
 - **`Updating` (app/updates)** — worker `ore-updates` ทำงานของ `Software` (`latest` / `stage` / `install` ที่ block); ดูครั้งแรก
   10 s หลัง poll แรก แล้วทุก 6 ชม. (`UPDATE_DUE`); Restart to Update → install → `tx.relaunch()`; ตอนปิด (`App::close`) ของที่
-  Ready เข้าที่ก่อน Ore จบ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene `settings-updates` ใช้
+  Ready เข้าที่ก่อน Ore จบ หรือที่ Restart to Update กำลังใส่อยู่ใส่ให้เสร็จ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene `settings-updates` ใช้
   `DemoSoftware`; Linux ยังไม่มีแถว. Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง (ลิงก์ `mailto:` ที่เปิด
   process ใหม่ไปถึง Ore ที่เปิดอยู่, demo ใช้ id ของมันเอง) และ `set_app_icon_resource(1)`; release ไม่มี console window
 - **release (`.github/workflows/release.yml`)** — tag `v<version>` (ต้องตรงกับ version ของ workspace) หรือ Run workflow + publish;
