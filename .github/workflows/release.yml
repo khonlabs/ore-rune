@@ -8,7 +8,9 @@
 #   A v* tag            builds and publishes. The tag must be the workspace's version (v0.1.0).
 #   Run workflow        builds; ticking "publish" publishes as a tag does.
 #   A pull request      that changes the release tries it: release-quick, and nothing published.
-# Each run installs what it built on the runner before anything is published.
+# Each run installs what it built on the runner before anything is published. Both builds carry the
+# third-party notices of what is built into Ore (scripts/release/notices.sh); a licence it doesn't
+# accept stops the release.
 #
 # Secrets (Settings › Secrets and variables › Actions; scripts/release/setup-secrets.sh sets them):
 #   ORE_GOOGLE_CLIENT_ID, ORE_GOOGLE_CLIENT_SECRET      Ore's Google client, built in
@@ -71,6 +73,9 @@ jobs:
         with:
           key: ${{ env.CARGO_PROFILE }}
 
+      - name: cargo-about
+        run: cargo install cargo-about --version 0.9.3 --locked --features cli
+
       - name: create-dmg
         run: brew install create-dmg
 
@@ -129,6 +134,7 @@ jobs:
           codesign --verify --deep --strict "$app" || fail "Ore.app's signature doesn't hold"
           [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$version" ]] || fail "Ore.app isn't $version"
           [[ "$(lipo -archs "$app/Contents/MacOS/ore")" == arm64 ]] || fail "ore isn't built for Apple silicon"
+          [[ -s "$app/Contents/Resources/ThirdPartyNotices.txt" ]] || fail "Ore.app has no third-party notices"
           if otool -L "$app/Contents/MacOS/ore" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
             fail "ore links libraries a Mac doesn't have"
           fi
@@ -140,6 +146,7 @@ jobs:
           [[ "$(ls "$unzipped")" == Ore.app ]] || fail "the updater's zip should hold Ore.app alone"
           [[ "$(plutil -extract CFBundleShortVersionString raw "$unzipped/Ore.app/Contents/Info.plist")" == "$version" ]] \
             || fail "the updater's Ore.app isn't $version"
+          [[ -s "$unzipped/Ore.app/Contents/Resources/ThirdPartyNotices.txt" ]] || fail "the updater's Ore.app has no third-party notices"
           echo "Ore $version installs from the DMG and the updater's zip"
 
       - uses: actions/upload-artifact@v7
@@ -166,6 +173,11 @@ jobs:
       # aws-lc's own assembled objects, for want of NASM on the runner.
       AWS_LC_SYS_PREBUILT_NASM: "1"
     steps:
+      # Files as they are in Git, Rune's checkout by Cargo too: the notices check the licence files
+      # they read against checksums taken from them (scripts/release/about.toml).
+      - name: Line endings
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v7
 
       - name: Toolchain
@@ -175,7 +187,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ env.CARGO_PROFILE }}
+          # -lf: none of the caches from before Git kept line endings as they are.
+          key: ${{ env.CARGO_PROFILE }}-lf
+
+      - name: cargo-about
+        run: cargo install cargo-about --version 0.9.3 --locked --features cli
 
       - name: Inno Setup
         run: |
@@ -195,13 +211,15 @@ jobs:
           log="$(cygpath -u "$RUNNER_TEMP")/install.log"
           app="$(cygpath -u "$LOCALAPPDATA")/Programs/Ore"
           start="$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/Ore.lnk"
-          7z l -ba "$dist/Ore-$version-windows-x64.zip" | awk '{ print $NF }' | grep -qx ore.exe \
-            || fail "the updater's zip should hold ore.exe"
+          zipped="$(7z l -ba "$dist/Ore-$version-windows-x64.zip" | awk '{ print $NF }' | LC_ALL=C sort | paste -sd ' ')"
+          [[ "$zipped" == "ThirdPartyNotices.txt ore.exe" ]] \
+            || fail "the updater's zip should hold ore.exe and ThirdPartyNotices.txt, not: $zipped"
 
           MSYS_NO_PATHCONV=1 "$dist/Ore-$version-windows-x64-setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/LOG=$(cygpath -w "$log")" \
             || fail "the installer failed"
           [[ -f "$app/ore.exe" ]] || fail "no ore.exe in $app"
           [[ -f "$app/unins000.exe" ]] || fail "no uninstaller beside ore.exe, where the updater looks for it"
+          [[ -s "$app/ThirdPartyNotices.txt" ]] || fail "no third-party notices beside ore.exe"
           [[ -f "$start" ]] || fail "no Ore in the Start menu"
           MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\Classes\Ore.mailto\shell\open\command' /ve || fail "mailto: isn't registered"
           MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore || fail "Ore isn't among Default apps"
@@ -225,6 +243,7 @@ jobs:
           MSYS_NO_PATHCONV=1 "$app/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART || fail "the uninstaller failed"
           for _ in $(seq 60); do [[ -e "$app/ore.exe" ]] || break; sleep 1; done
           [[ ! -e "$app/ore.exe" ]] || fail "the uninstaller left ore.exe"
+          [[ ! -e "$app/ThirdPartyNotices.txt" ]] || fail "the uninstaller left the third-party notices"
           [[ ! -e "$start" ]] || fail "the uninstaller left Ore in the Start menu"
           if MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore >/dev/null 2>&1; then
             fail "the uninstaller left Ore among Default apps"

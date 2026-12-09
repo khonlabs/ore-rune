@@ -1,0 +1,66 @@
+# Ore's third-party licences, on each change to what it is built from: scripts/release/notices.sh
+# writes the notices for each kind of computer Ore is released for, as the release does
+# (.github/workflows/release.yml), and fails on a crate under a licence scripts/release/about.toml
+# doesn't accept, one whose licence can't be read, or a licence file that changed since it was read.
+# The notices are kept with the run, to read what a change brings.
+name: Licences
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - scripts/release/about.toml
+      - scripts/release/notices.*
+      - .github/workflows/licenses.yml
+  pull_request:
+    paths:
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - scripts/release/about.toml
+      - scripts/release/notices.*
+      - .github/workflows/licenses.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: licences-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  notices:
+    name: Third-party notices
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: licences
+
+      - name: cargo-about
+        run: cargo install cargo-about --version 0.9.3 --locked --features cli
+
+      # The targets of scripts/release/macos.sh and windows.sh.
+      - name: Notices
+        run: |
+          for target in aarch64-apple-darwin x86_64-pc-windows-msvc; do
+            scripts/release/notices.sh "$target" "$RUNNER_TEMP/notices/$target/ThirdPartyNotices.txt"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: third-party-notices
+          path: ${{ runner.temp }}/notices/
+          retention-days: 14
+          if-no-files-found: error

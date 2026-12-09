@@ -11,8 +11,12 @@
 # The OAuth clients built into Ore, as for macos.sh: ORE_MICROSOFT_CLIENT_ID, ORE_GOOGLE_CLIENT_ID and
 # ORE_GOOGLE_CLIENT_SECRET.
 #
-# Tools: Rust with the MSVC build tools; Inno Setup 6 (ISCC, or set ISCC to it); 7-Zip (7z). Without
-# NASM, set AWS_LC_SYS_PREBUILT_NASM=1 for aws-lc's own assembled objects.
+# Both carry the third-party notices of what is built into ore.exe (scripts/release/notices.sh), which
+# the installer puts beside it as ThirdPartyNotices.txt and each update brings again; a licence notices.sh
+# doesn't accept stops the release before the build.
+#
+# Tools: Rust with the MSVC build tools; Inno Setup 6 (ISCC, or set ISCC to it); 7-Zip (7z); cargo-about
+# (notices.sh). Without NASM, set AWS_LC_SYS_PREBUILT_NASM=1 for aws-lc's own assembled objects.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -57,9 +61,15 @@ echo "Version $VERSION"
 OUT="${1:-$ROOT/target/dist/$VERSION}"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
+WORK="$OUT/windows-work"
 ZIP="$OUT/$APP_NAME-$VERSION-$FEED_TARGET.zip"
 SETUP="$OUT/$APP_NAME-$VERSION-windows-$ARCH-setup.exe"
-rm -f "$ZIP" "$SETUP" "$OUT/QUICK-windows"
+rm -rf "$WORK" "$ZIP" "$SETUP" "$OUT/QUICK-windows"
+mkdir -p "$WORK"
+
+step "Writing the third-party notices"
+NOTICES="$WORK/ThirdPartyNotices.txt"
+"$ROOT/scripts/release/notices.sh" "$TARGET" "$NOTICES"
 
 step "Building for $TARGET ($PROFILE)"
 (cd "$ROOT" && cargo build --profile "$PROFILE" --locked -p ore-desktop --bin ore --target "$TARGET")
@@ -68,8 +78,9 @@ EXE="$ROOT/target/$TARGET/$PROFILE/ore.exe"
 [[ "$PROFILE" == release ]] || touch "$OUT/QUICK-windows"
 
 step "Zipping for the updater"
-# ore.exe alone, at the top of the zip: what the updater looks for (staging::the_exe).
+# ore.exe and its notices, at the top of the zip: what the updater takes (staging::the_exe, windows::BESIDE).
 (cd "$(dirname "$EXE")" && 7z a -tzip -mx=9 "$(cygpath -w "$ZIP")" ore.exe >/dev/null)
+(cd "$WORK" && 7z a -tzip -mx=9 "$(cygpath -w "$ZIP")" ThirdPartyNotices.txt >/dev/null)
 (( $(size_of "$ZIP") <= MAX_SIZE )) || fail "$(basename "$ZIP") is over 25 MiB, too big for Pages"
 
 step "Building the installer"
@@ -77,11 +88,13 @@ step "Building the installer"
 MSYS_NO_PATHCONV=1 "$ISCC" /Qp \
   "/DVersion=$VERSION" \
   "/DProgram=$(cygpath -w "$EXE")" \
+  "/DNotices=$(cygpath -w "$NOTICES")" \
   "/DArch=$ARCH" \
   "/O$(cygpath -w "$OUT")" \
   "$(cygpath -w "$ROOT/apps/desktop/bundle/ore.iss")"
 [[ -f "$SETUP" ]] || fail "Inno Setup didn't write $(basename "$SETUP")"
 (( $(size_of "$SETUP") <= MAX_SIZE )) || fail "$(basename "$SETUP") is over 25 MiB, too big for Pages"
 
+rm -rf "$WORK"
 step "Done: $OUT"
 ls -l "$ZIP" "$SETUP"
