@@ -476,25 +476,27 @@ pub fn calendar_added<H: CalendarHost>(
     sidebar::add_calendar::answer(host, account, remote, result);
 }
 
-/// Puts away what the calendar holds of what has gone, as the calendars, their events or the
-/// accounts change: a calendar's menu and settings once it is no longer listed, Add Calendar for an
-/// account no longer here, and the event picked, its details and its menu, once no page or search
-/// would draw it: it is gone, or its calendar's events are hidden. Nothing then waits on a menu
-/// that can't show, and no key reaches an event out of sight. The host calls it after every change
-/// to the calendars.
+/// Puts away what the calendar holds of what has gone, as the calendars, their events, the
+/// accounts or the person's choices change: a calendar's menu and settings once it is no longer
+/// listed, Add Calendar for an account no longer here, and the event picked, its details and its
+/// menu, once no page or search would draw it: it is gone, its calendar's events are hidden, or it
+/// is an invitation declined while the person hides those. Nothing then waits on a menu that can't
+/// show, and no key reaches an event out of sight. The host calls it after every change to the
+/// calendars, and to its choices.
 pub fn follow<H: CalendarHost>(host: &mut H) {
     sidebar::follow(host);
     event_menu::follow(host);
-    let store = host.calendars();
-    if host.calendar_half().browsing.picked().is_some_and(|id| !shows(store, id)) {
+    if host.calendar_half().browsing.picked().is_some_and(|id| !shows(host, id)) {
         host.calendar_half_mut().browsing.pick(None);
     }
 }
 
-/// Whether event `id` is in the calendar, on a calendar whose events show: one a page or a search
-/// may draw.
-fn shows(store: &CalendarStore, id: &EventId) -> bool {
-    store.calendar(id.calendar).is_some_and(Calendar::is_shown) && store.occurrence(id).is_some()
+/// Whether event `id` is in the calendar, on a calendar whose events show, and one the person
+/// shows: one a page or a search may draw.
+fn shows<H: CalendarHost>(host: &H, id: &EventId) -> bool {
+    let store = host.calendars();
+    store.calendar(id.calendar).is_some_and(Calendar::is_shown)
+        && store.occurrence(id).is_some_and(|occurrence| drawn::is_event(&occurrence, host.calendar_choices().declined))
 }
 
 /// The calendar's page, as the view the person chose draws it, with the details of the event whose

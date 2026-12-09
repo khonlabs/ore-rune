@@ -30,7 +30,7 @@ pub(crate) fn open<H: CalendarHost>(host: &mut H, id: EventId, at: PointerPress)
 /// ([`crate::follow`]).
 pub(crate) fn follow<H: CalendarHost>(host: &mut H) {
     let half = host.calendar_half();
-    if half.event_menu.as_ref().is_some_and(|open| !crate::shows(host.calendars(), &open.id)) {
+    if half.event_menu.as_ref().is_some_and(|open| !crate::shows(host, &open.id)) {
         host.calendar_half_mut().event_menu = None;
     }
 }

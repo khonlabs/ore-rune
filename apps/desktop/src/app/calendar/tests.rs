@@ -167,6 +167,24 @@ fn each_change_says_what_it_did_and_an_answer_shows_for_itself() {
 }
 
 #[test]
+fn an_invitation_declined_is_let_go_once_the_person_hides_those() {
+    let (mut rt, woken, own) = with_calendars();
+    let planning = EventId { calendar: own, event: "planning".to_owned(), instance: None };
+    rt.update(|app, _| {
+        let declined =
+            CalendarIntent::Respond { target: planning.clone(), response: Response::Declined, comment: None };
+        assert!(app.change_calendars(declined));
+        app.calendar.half.browsing_mut().pick(Some(planning.clone()));
+    });
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.calendar.half.browsing().picked(), Some(&planning), "shown, struck through");
+
+    rt.update(|app, _| app.make_calendar_choice(CalendarChoice::Declined(false)));
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.calendar.half.browsing().picked(), None, "out of sight, out of the keys' reach");
+}
+
+#[test]
 fn removing_an_account_lets_go_of_its_calendars_changes() {
     let (mut rt, woken, own) = with_calendars();
     let review = EventId { calendar: own, event: "review".to_owned(), instance: None };

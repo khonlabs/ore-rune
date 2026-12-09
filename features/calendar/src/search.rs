@@ -71,12 +71,13 @@ impl Search {
         self.service_words.get_or_compute(text, || service_searches(&SearchQuery::parse(text)))
     }
 
-    /// The events the field's words find in `store`, as of `now` in `zone`.
-    fn found(&self, store: &CalendarStore, now: Timestamp, zone: &TimeZone) -> Rc<Found> {
-        let key = (store.revision(), self.field.text.as_str(), now, zone.iana_name());
+    /// The events the field's words find in `store`, as of `now` in `zone`; invitations the
+    /// person declined only where `declined`, as the page shows them.
+    fn found(&self, store: &CalendarStore, now: Timestamp, zone: &TimeZone, declined: bool) -> Rc<Found> {
+        let key = (store.revision(), self.field.text.as_str(), now, zone.iana_name(), declined);
         self.found.get_or_compute(key, || {
             let index = self.index.get_or_compute(store.revision(), || store.search_index());
-            index.search(&SearchQuery::parse(&self.field.text), now, zone)
+            index.search(&SearchQuery::parse(&self.field.text), now, zone, declined)
         })
     }
 }
@@ -122,7 +123,7 @@ fn key<H: CalendarHost>(host: &mut H, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// The events the search finds, coming then past, or word that none were found.
 pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let half = host.calendar_half();
-    let found = half.search.found(host.calendars(), half.now(), half.zone());
+    let found = half.search.found(host.calendars(), half.now(), half.zone(), host.calendar_choices().declined);
     let foot = services::foot(host, &half.search.service_words(), scheme);
     if found.is_empty() {
         let title = format!("No Events Match “{}”", half.search.field.text.trim());

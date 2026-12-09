@@ -197,11 +197,13 @@ impl App {
         }
     }
 
-    /// Makes `choice` of how the calendar looks, its pages laid out again by it, and keeps it.
+    /// Makes `choice` of how the calendar looks, its pages laid out again by it, and keeps it. An
+    /// event it hides is no longer picked.
     pub(crate) fn make_calendar_choice(&mut self, choice: CalendarChoice) {
         self.calendar.choices.apply(choice.clone());
         let weeks = self.calendar.weeks();
         self.calendar.half.browsing_mut().set_weeks(weeks);
+        ore_feature_calendar::follow(self);
         self.preferences.keep(Preference::Calendar(choice));
     }
 

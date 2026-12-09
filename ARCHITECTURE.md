@@ -848,8 +848,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     account ที่ไม่มี line ปฏิทินได้คำตอบทันที (`Unavailable`: "Ore isn’t keeping this account’s calendars up to date right
     now. Get Mail tries again."). ทุก poll `answer_added` ส่งทุกการเพิ่มที่จบ (`CalendarSyncs::take_added`: ของแต่ละ line +
     `given_up` ของ line ที่หยุดเองหรือถูกปล่อย ซึ่ง `give_up(worker_stopped())` ก่อน) ให้ `calendar_added` ของ feature: ทุกการขอ
-    ได้คำตอบเสมอ sheet จึงไม่ค้างรอ. poll ที่เปลี่ยนอะไรและ `remove_account` เรียก `ore_feature_calendar::follow`: sheet ที่สิ่ง
-    ของมันหายไป (ปฏิทินของ Calendar Settings, account ของ Add Calendar) ปิดตาม
+    ได้คำตอบเสมอ sheet จึงไม่ค้างรอ. poll ที่เปลี่ยนอะไร, `remove_account` และ `make_calendar_choice` เรียก
+    `ore_feature_calendar::follow`: sheet ที่สิ่งของมันหายไป (ปฏิทินของ Calendar Settings, account ของ Add Calendar) ปิดตาม,
+    event ที่เลือกกับเมนูของมันถูกปล่อยเมื่อไม่มีหน้าหรือการค้นวาดมัน (หายไป, ปฏิทินซ่อน, หรือคำเชิญที่ปฏิเสธขณะ Show declined
+    events ปิด) — ปุ่มและเมนู Event จึงไม่ทำกับ event ที่มองไม่เห็น
   - หาเวลา — `App::find_busy(account, query)` (`CalendarHost::find_busy`) ให้ `Syncing::find_busy` ของ account นั้น; ไม่มี line =
     ตอบทันทีด้วย `Unavailable` คำเดียวกับการเพิ่มปฏิทิน (`not_kept`). ทุก poll (และหลังขอ) `answer_found` ส่งคำตอบที่จบ
     (`CalendarSyncs::take_found` → `Found { account, query, result }`: ของแต่ละ line + `unasked` ของ line ที่หยุด ซึ่ง
@@ -1898,7 +1900,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     store; แต่ละส่วนของ event fold ครั้งแรกที่การค้นมองมัน (`OnceCell`) แล้วเก็บไว้ให้คำค้นถัด ๆ ไประหว่างพิมพ์
   - แต่ละ event อยู่ครั้งเดียว: event เดี่ยวและ instance ที่แก้แยกตามเวลาของมัน, series ตามครั้งถัดไปภายใน `REACH`
     (สองปี) ไม่อย่างนั้นครั้งสุดท้ายที่ผ่านมา — ข้าม instance ที่มีแถวของตัวเอง (`occurrence::first_in` รับ `own_row`)
-    เพราะแถวนั้นถูก list เอง; event ที่ยกเลิกไม่อยู่; สำเนาข้ามปฏิทินรวมด้วย `merging_copies`
+    เพราะแถวนั้นถูก list เอง; event ที่ยกเลิกไม่อยู่; คำเชิญที่ผู้ใช้ปฏิเสธอยู่เฉพาะเมื่อ `search(…, declined)` บอก — Show
+    declined events ปิดอยู่ หน้าไม่วาดมัน การค้นจึงไม่ list (ไม่งั้นกดผลแล้วหน้ากระโดดไปวันนั้นโดยไม่เห็นอะไร แต่เมนู Event
+    และปุ่มยังทำกับ event ที่มองไม่เห็น); สำเนาข้ามปฏิทินรวมด้วย `merging_copies`
   - `Found { coming, past }`: กำลังมา (ยังไม่จบ) เร็วสุดก่อน; ที่ผ่านไปเก็บ `MOST` (100) อันล่าสุด แล้วเรียงวันล่าสุดก่อน
     ในวันเรียงตามเวลา (อ่านทีละวันได้เหมือนปฏิทิน)
   - `service_searches(query)` — สิ่งที่ถาม service ได้จากคำค้นเดียวกัน (สำหรับ event ก่อนที่ sync เก็บ): คำที่ต้องมี (ไม่ใช่ `-คำ`
@@ -2241,7 +2245,7 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   "No Events Match “คำ”" พร้อมบอกว่าค้นแค่ปฏิทินที่แสดง. Escape ล้างช่อง ถ้าว่างแล้วก็ออกจากช่อง, Return ออกจากช่อง (ผล
   ยังอยู่), ปุ่ม × ล้าง. เดินหน้า (ก่อน/วันนี้/ถัดไป, เปลี่ยน view, mini month, `reveal`) ผ่าน `header::move_page` ซึ่ง
   จบการค้นก่อนเสมอ ผู้ใช้จึงเห็นหน้าที่ไปทันที. `Search` จำ `Index` ต่อ revision ของ store และ `Found` ต่อ (revision, คำ,
-  นาที, zone) ด้วย `Derived` — frame ที่ไม่มีอะไรเปลี่ยนไม่ค้นใหม่; `CalendarHalf::search_for` / `focus_search` ให้ app
+  นาที, zone, declined) ด้วย `Derived` — frame ที่ไม่มีอะไรเปลี่ยนไม่ค้นใหม่; `CalendarHalf::search_for` / `focus_search` ให้ app
   (scene, ⌘F)
   - ท้ายผล (`search::services`, key `calendar-search-services`, ในระยะอ่านของแถว; ใต้ข้อความเมื่อไม่เจอ) — event ก่อนที่ sync
     เก็บ: ยังไม่ถาม → ปุ่ม "Search Server for Older Events" (`calendar-search-older`) ที่ส่ง `service_searches` ให้

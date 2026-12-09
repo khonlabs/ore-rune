@@ -23,7 +23,7 @@ use jiff::{SignedDuration, Timestamp};
 use ore_core::search::{Field, Folded, Needle, SearchQuery, Searchable, Term};
 
 use crate::calendar::CalendarId;
-use crate::event::{Event, Series, Status};
+use crate::event::{Event, Response, Series, Status};
 use crate::layout::days_of;
 use crate::notes;
 use crate::occurrence::{self, Occurrence};
@@ -87,9 +87,10 @@ impl Index {
         Self { events, own_rows, zones, order }
     }
 
-    /// The events `query` finds, as of `now`, their days read in `display`, the person's zone.
-    /// Copies of one event on several calendars are listed once.
-    pub fn search(&self, query: &SearchQuery, now: Timestamp, display: &TimeZone) -> Found {
+    /// The events `query` finds, as of `now`, their days read in `display`, the person's zone;
+    /// invitations the person declined only where `declined`, as they show those. Copies of one
+    /// event on several calendars are listed once.
+    pub fn search(&self, query: &SearchQuery, now: Timestamp, display: &TimeZone, declined: bool) -> Found {
         let matcher = query.matcher(now, display);
         if !matcher.looks_for_words() {
             return Found::default();
@@ -97,6 +98,7 @@ impl Index {
         let found: Vec<Occurrence> = self
             .events
             .iter()
+            .filter(|indexed| declined || indexed.event.my_response() != Some(Response::Declined))
             .filter(|indexed| matcher.finds(*indexed))
             .filter_map(|indexed| self.listed_by(&indexed.event, now, display))
             .collect();

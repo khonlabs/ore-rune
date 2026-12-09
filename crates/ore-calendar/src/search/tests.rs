@@ -38,7 +38,7 @@ fn weekly(remote: &str, title: &str, start: &str, count: u32) -> Event {
 fn find(events: &[Event], typed: &str) -> Found {
     let events: Vec<Arc<Event>> = events.iter().cloned().map(Arc::new).collect();
     let order = HashMap::from([(WORK, 0), (HOME, 1)]);
-    Index::new(&events, HashMap::new(), order).search(&SearchQuery::parse(typed), now(), &TimeZone::UTC)
+    Index::new(&events, HashMap::new(), order).search(&SearchQuery::parse(typed), now(), &TimeZone::UTC, true)
 }
 
 /// The titles found, coming then past.
