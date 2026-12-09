@@ -1,22 +1,26 @@
-//! The calendar's part of the toolbar: the button that adds an event, what the page shows, which
-//! opens Go to Date…, the arrows and Today to move through the pages, and the views to choose from:
-//! tabs while the title has room beside them to read whole, else one menu.
+//! The calendar's part of the toolbar: the buttons that add an event and refresh the calendars,
+//! what the page shows, which opens Go to Date…, the arrows and Today to move through the pages,
+//! and the views to choose from: tabs while the title has room beside them to read whole, else one
+//! menu.
 
 use jiff::civil::Date;
 use ore_calendar::describe::long_date;
 use ore_calendar::event::EventId;
+use ore_core::sync::Status;
 use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, TextStyle, Tx, col, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem, SegmentedControl,
 };
 
-use crate::keys::{NEW_EVENT, stepping};
+use crate::keys::{Command, NEW_EVENT, REFRESH, stepping};
 use crate::{Browsing, CalendarHost, Kind, actions, go_to};
 
 /// The key of the button that opens a new event: the editor hands the keyboard back to it as it
 /// closes.
 pub(crate) const NEW_EVENT_BUTTON: &str = "calendar-new-event";
+/// The key of the button that refreshes the calendars.
+pub(crate) const REFRESH_BUTTON: &str = "calendar-refresh";
 /// The key of the heading: how wide it stands says how much of the title shows.
 const HEADING: &str = "calendar-heading";
 /// The key of the views, as tabs or as the menu they fold into.
@@ -45,6 +49,32 @@ pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, single_keys:
         button = button.shortcut(hint);
     }
     button.build(&scheme.kit).key(NEW_EVENT_BUTTON)
+}
+
+/// The button that asks every account's calendar service what changed, now: Refresh Calendars,
+/// beside the one that adds an event, where the mail's toolbar has Get Mail. Its glyph turns into
+/// a loader while calendars are read long enough to notice, Ore's own reads every few minutes too.
+/// Off while there is no calendar service to ask.
+pub fn refresh_button<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let title = Command::Refresh.title();
+    let mut button = widgets::working_button(k, &icons::REFRESH, reading(host))
+        .label(title)
+        .help(title)
+        .disabled(!host.can_refresh_services())
+        .on_press(|host: &mut H| {
+            host.refresh_services();
+        });
+    // A chord alone: the hint is the same whether single keys are on or not.
+    if let Some(hint) = REFRESH.hint(false) {
+        button = button.shortcut(hint);
+    }
+    button.build(k).key(REFRESH_BUTTON)
+}
+
+/// Whether any account's calendars are being read whole now.
+fn reading<H: CalendarHost>(host: &H) -> bool {
+    host.accounts().iter().any(|account| matches!(host.calendar_status(account.id), Some(Status::Checking)))
 }
 
 /// What the page shows, as its title says ("December 2026", "Nov – Dec 2026"), and what more there
