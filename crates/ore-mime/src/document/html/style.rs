@@ -3,10 +3,11 @@
 //! attribute, and from that the look of its box and the style of its text.
 
 use ore_core::document::{
-    Alignment, Border, Color, Cross, Length, LineHeight, Look, Margin, Px, Side, Sides, Space, Style, TextSize,
+    Alignment, Border, Case, Color, Cross, Length, LineHeight, Look, Margin, Px, Side, Sides, Space, Style, TextSize,
+    Tracking,
 };
 
-use super::super::css::{self, Declared, Dimension, Display, FontSize, LineValue};
+use super::super::css::{self, CaseValue, Declared, Dimension, Display, FontSize, LetterValue, LineValue};
 use super::super::tokens::Tag;
 
 /// The size, in pixels, of text a page leaves at the reader's own: what `em` lengths of boxes are
@@ -305,6 +306,26 @@ pub(super) fn text_style(name: &str, display: Display, declared: &Declared, inhe
             }),
         };
     }
+    if let Some(case) = declared.case {
+        style.case = match case {
+            CaseValue::AsWritten => None,
+            CaseValue::Upper => Some(Case::Upper),
+            CaseValue::Lower => Some(Case::Lower),
+        };
+    }
+    // Room in `em` is the element's own size's, which the text inside it keeps, as CSS computes
+    // it to a length there.
+    if let Some(letters) = declared.letters {
+        style.tracking = match letters {
+            LetterValue::Normal => None,
+            LetterValue::Px(px) => Some(Tracking::px(px)),
+            LetterValue::Em(em) => Some(match style.size {
+                Some(TextSize::Px(px)) => Tracking::px(px.get() * em),
+                _ => Tracking::em(em),
+            }),
+        }
+        .filter(|tracking| !matches!(tracking, Tracking::Px(0) | Tracking::Em(0)));
+    }
     style
 }
 
@@ -405,3 +426,6 @@ pub(super) fn only_quote_line(look: &Look) -> bool {
 fn auto(margin: Option<Dimension>) -> bool {
     margin == Some(Dimension::Auto)
 }
+
+#[cfg(test)]
+mod tests;

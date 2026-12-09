@@ -253,17 +253,18 @@ fn blank_paragraphs_and_lines_left_at_the_end_go() {
 }
 
 #[test]
-fn a_cut_keeps_the_styles_and_links_before_it() {
+fn a_cut_keeps_the_styles_links_and_unbroken_runs_before_it() {
     let content = "See the plan, thanks.\nOn Mon, Mika wrote:".to_owned();
     let bold = Styled { range: 0..12, style: Style { bold: true, ..Style::default() } };
     let link = LinkSpan { range: 8..12, href: Href::parse("https://plan.example").unwrap() };
-    let text = Text::new(content, vec![bold.clone()], vec![link.clone()]);
+    let text = Text::new(content, vec![bold.clone()], vec![link.clone()]).with_unbroken(vec![4..12, 14..30]);
     let document = Document::new(vec![Block::Paragraph(text), quote("Plan?")], Vec::new());
     let fresh = fresh(&document);
     let Some(Block::Paragraph(cut)) = fresh.blocks().next() else { panic!("a paragraph is kept") };
     assert_eq!(cut.content(), "See the plan, thanks.");
     assert_eq!(cut.styles(), [bold]);
     assert_eq!(cut.links(), [link]);
+    assert_eq!(cut.unbroken(), [4..12, 14..21], "a run kept on one line is cut where the text is");
 }
 
 #[test]

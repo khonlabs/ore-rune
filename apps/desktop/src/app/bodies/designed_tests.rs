@@ -4,7 +4,8 @@
 //! designed mail people get: a service's monthly report of cards and figures, a letter from
 //! Outlook, a newsletter with dark styles of its own, a Thai bill, a banner over a picture, and a
 //! sign-in code laid out on tables with gutters in points, one of its rows left for the browser to
-//! start. The pages are made up for these tests.
+//! start, its legal links in spaced capitals with dots between them. The pages are made up for
+//! these tests.
 //!
 //! Every page, every way: nothing drawn past the body's sides, no words cut short, and a page that
 //! sets colours of its own on the page of the scheme it reads in. Where words sit and the colour
@@ -29,6 +30,9 @@ const NEWSLETTER: &str = include_str!("designed/newsletter.html");
 const THAI_INVOICE: &str = include_str!("designed/thai-invoice.html");
 const BANNER: &str = include_str!("designed/banner.html");
 const SIGN_IN: &str = include_str!("designed/sign-in-code.html");
+/// The links at the foot of the sign-in page as it writes them, with the dots between them
+/// standing among their words.
+const LEGAL: &str = "Privacy NoticeSupportTerms of Service";
 
 /// The window as Ore opens, and as narrow as Ore lets it be.
 const WIDE: (f32, f32) = crate::SIZE;
@@ -460,14 +464,15 @@ fn a_sign_in_codes_words_and_links_are_where_they_are_drawn() {
     let clipboard = rune::clipboard::memory();
     r.rt.use_clipboard(&clipboard);
 
-    // Dragged across from just before its figures to just after them, the code is what copies.
-    let [left, right] = r.spread(CODE);
+    // Dragged across from just before its figures to the end of their line, past the room the
+    // page leaves after each, the code is what copies.
+    let [left, _] = r.spread(CODE);
     let code = r.scroll_to(CODE);
-    let y = code[1] + code[3] / 2.0;
+    let (y, end) = (code[1] + code[3] / 2.0, right(code) - 1.0);
     r.rt.pointer_move(left - 2.0, y);
     r.rt.pointer_down(left - 2.0, y);
-    r.rt.pointer_move(right + 2.0, y);
-    r.rt.pointer_up(right + 2.0, y);
+    r.rt.pointer_move(end, y);
+    r.rt.pointer_up(end, y);
     r.rt.frame(1.0 / 60.0);
     assert_eq!(r.rt.selected_text().as_deref(), Some(CODE));
     r.rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } });
@@ -482,4 +487,68 @@ fn a_sign_in_codes_words_and_links_are_where_they_are_drawn() {
     r.rt.pointer_up(x, y);
     r.rt.frame(1.0 / 60.0);
     assert_eq!(r.rt.take_url_requests(), ["https://orchard.example/account/security"]);
+}
+
+#[test]
+fn a_sign_in_codes_legal_links_share_their_line_with_the_dots_between_them() {
+    for way in WAYS {
+        let r = read(SIGN_IN, way);
+        let name = named(way);
+        let line = r.text(LEGAL).text_style.as_ref().expect("set in a style").line_height;
+        let link = |to: &str| {
+            let key = format!("https://orchard.example/{to}");
+            let link = r.within().into_iter().find(|e| e.key.as_deref() == Some(key.as_str()));
+            link.unwrap_or_else(|| panic!("{name}: {key} shows")).rect
+        };
+        let [privacy, support, terms] = ["privacy", "support", "terms"].map(link);
+        let picture = |e: &&ElementInfo| e.key.as_deref().is_some_and(|key| key.starts_with("reader-picture-"));
+        let dots: Vec<[f32; 4]> =
+            r.within().into_iter().filter(picture).map(|e| e.rect).filter(|rect| rect[2] == 4.0).collect();
+        let [first, second] = dots[..] else { panic!("{name}: a dot between each two links: {dots:?}") };
+        for words in [privacy, support, terms] {
+            assert!(near(words[3], line), "{name}: {words:?}, each link whole on a line {line} tall");
+        }
+
+        // Each dot 16 points from the words either side of it, within their line.
+        let first_line = [privacy[0], privacy[1], right(support) + 20.0 - privacy[0], line];
+        assert!(near(right(privacy) + 16.0, first[0]) && near(right(first) + 16.0, support[0]), "{name}: {first:?}");
+        assert!(near(right(support) + 16.0, second[0]), "{name}: {second:?} after {support:?}");
+        assert!(holds(first_line, first) && holds(first_line, second), "{name}: {dots:?} in {first_line:?}");
+        assert!(near(support[1], privacy[1]), "{name}: {support:?} beside {privacy:?}");
+        if way.1 == WIDE {
+            assert!(near(terms[1], privacy[1]) && near(right(second) + 16.0, terms[0]), "{name}: {terms:?} too");
+        } else {
+            // Too narrow for all three, the line breaks after a dot, never inside a link the page
+            // keeps on one line.
+            assert!(near(terms[1], privacy[1] + line), "{name}: {terms:?} on the line under {privacy:?}");
+        }
+    }
+}
+
+#[test]
+fn a_sign_in_codes_legal_links_copy_as_written_and_open_between_their_dots() {
+    let mut r = read(SIGN_IN, (Appearance::Light, WIDE));
+    let clipboard = rune::clipboard::memory();
+    r.rt.use_clipboard(&clipboard);
+
+    // Drawn in capitals, the words copy as the page wrote them, and the dots as nothing.
+    let [left, right] = r.spread(LEGAL);
+    let legal = r.scroll_to(LEGAL);
+    let y = legal[1] + legal[3] / 2.0;
+    r.rt.pointer_move(left - 2.0, y);
+    r.rt.pointer_down(left - 2.0, y);
+    r.rt.pointer_move(right + 2.0, y);
+    r.rt.pointer_up(right + 2.0, y);
+    r.rt.frame(1.0 / 60.0);
+    r.rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } });
+    r.rt.frame(1.0 / 60.0);
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(LEGAL));
+
+    let support = r.scroll_to("Support");
+    let (x, y) = (middle(support), support[1] + support[3] / 2.0);
+    r.rt.pointer_move(x, y);
+    r.rt.pointer_down(x, y);
+    r.rt.pointer_up(x, y);
+    r.rt.frame(1.0 / 60.0);
+    assert_eq!(r.rt.take_url_requests(), ["https://orchard.example/support"]);
 }

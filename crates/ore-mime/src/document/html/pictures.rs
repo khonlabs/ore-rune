@@ -1,9 +1,7 @@
 //! Pictures: shown in a line of text or on lines of their own, in the box their styles draw
 //! round them; pictures behind boxes; and where each one's bytes are.
 
-use ore_core::document::{
-    Atom, Backdrop, BackdropFit, Block, Frame, Href, Image, ImageSource, Length, Px, SourceId, Style,
-};
+use ore_core::document::{Backdrop, BackdropFit, Block, Frame, Href, Image, ImageSource, Length, Px, SourceId, Style};
 use ore_core::single_line;
 
 use super::super::MAX_IMAGES;
@@ -53,6 +51,7 @@ impl Builder<'_> {
             height: height.and_then(|height| height.px(font)).map(|height| Px::new(height - down)),
             link: self.flow.link().cloned(),
             look,
+            vertical: declared.vertical,
         };
         if self.in_flex_row() {
             // A picture right inside a flexible row is one of its boxes.
@@ -71,14 +70,12 @@ impl Builder<'_> {
             self.flush();
             return self.push_block(Block::Image(image));
         }
-        self.before_atom();
-        let joins_row = self.image_row;
-        let target = self.target();
-        match target.last_mut() {
-            Some(Block::Inline(atoms)) if joins_row => atoms.push(Atom::Image(image)),
-            _ => self.push_block(Block::Inline(vec![Atom::Image(image)])),
+        // A picture that starts a line ends the paragraph before it, and waits for words to join
+        // it on its line; one after words on its line stands among them.
+        if self.flow.starts_line() {
+            self.before_atom();
         }
-        self.image_row = true;
+        self.flow.picture(image);
     }
 
     /// `<hr>`: a line across, apart from what is around it.
@@ -153,3 +150,6 @@ fn embedded(url: &str) -> Option<ImageSource> {
     };
     (!data.is_empty()).then(|| ImageSource::Embedded { mime_type, data: data.into() })
 }
+
+#[cfg(test)]
+mod tests;

@@ -210,7 +210,10 @@ impl Builder<'_> {
         if alignment != self.alignment() {
             look.alignment = Some(alignment);
         }
-        let joins = role == FrameRole::Atom && self.image_row && !self.flow.has_text();
+        // A box in a line joins the row of pictures and boxes before it on its line, those still
+        // waiting to see whether words join them included.
+        let joins =
+            role == FrameRole::Atom && !self.flow.has_text() && (self.image_row || self.flow.has_only_pictures());
         if role == FrameRole::Item {
             self.flush();
             self.close_loose();
@@ -268,14 +271,7 @@ impl Builder<'_> {
                 }
             }
             FrameRole::Atom if empty => {}
-            FrameRole::Atom => {
-                let target = self.target();
-                match target.last_mut() {
-                    Some(Block::Inline(atoms)) if joins => atoms.push(Atom::Frame(frame)),
-                    _ => self.push_block(Block::Inline(vec![Atom::Frame(frame)])),
-                }
-                self.image_row = true;
-            }
+            FrameRole::Atom => self.add_atoms(vec![Atom::Frame(frame)], joins),
         }
     }
 

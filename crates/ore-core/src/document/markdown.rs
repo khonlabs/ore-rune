@@ -121,13 +121,41 @@ impl Writer {
         lines.join("\n")
     }
 
-    /// `text` with its styles and links, as the flavor writes them.
+    /// `text` with its styles, links and the words of its pictures, as the flavor writes them.
     fn text(&self, text: &Text) -> String {
-        if self.flavor == Flavor::Plain {
-            return text.content().to_owned();
-        }
         let content = text.content();
         let mut out = String::with_capacity(content.len());
+        let pictures = text.pictures();
+        // Writes the pictures standing in `range` of the text, each before the character it
+        // stands at, and the text between them as `write` does.
+        let mut write_between = |out: &mut String, range: Range<usize>, write: &dyn Fn(&str) -> String| {
+            let mut from = range.start;
+            for picture in pictures.iter().filter(|picture| range.contains(&picture.at)) {
+                out.push_str(&write(&content[from..picture.at]));
+                stand(out, &words(&picture.image), content[picture.at..].chars().next());
+                from = picture.at;
+            }
+            out.push_str(&write(&content[from..range.end]));
+        };
+        if self.flavor == Flavor::Plain {
+            write_between(&mut out, 0..content.len(), &str::to_owned);
+        } else {
+            self.marked(text, &mut out, &mut write_between);
+        }
+        for picture in pictures.iter().filter(|picture| picture.at == content.len()) {
+            stand(&mut out, &words(&picture.image), None);
+        }
+        out
+    }
+
+    /// `text` with Markdown's marks for its styles and links, each run written by `write_between`.
+    fn marked(
+        &self,
+        text: &Text,
+        out: &mut String,
+        write_between: &mut impl FnMut(&mut String, Range<usize>, &dyn Fn(&str) -> String),
+    ) {
+        let content = text.content();
         let runs = runs(text);
         for (n, run) in runs.iter().enumerate() {
             let opens_link = run.link.is_some() && (n == 0 || runs[n - 1].link != run.link);
@@ -141,7 +169,8 @@ impl Writer {
             if opens_link {
                 out.push('[');
             }
-            out.push_str(&styled(&content[run.range.clone()], run.style));
+            let style = run.style;
+            write_between(out, run.range.clone(), &|words| styled(words, style));
             if closes_link && let Some(link) = link {
                 let href = link.href.as_str();
                 if href.contains([' ', '(', ')']) {
@@ -151,7 +180,21 @@ impl Writer {
                 }
             }
         }
-        out
+    }
+}
+
+/// Writes a picture's `words` into `out` where it stands, a space apart from the words before it
+/// and from `next`, the character after it; nothing for a picture without words.
+fn stand(out: &mut String, words: &str, next: Option<char>) {
+    if words.is_empty() {
+        return;
+    }
+    if out.chars().next_back().is_some_and(|before| !before.is_whitespace()) {
+        out.push(' ');
+    }
+    out.push_str(words);
+    if next.is_some_and(|after| !after.is_whitespace()) {
+        out.push(' ');
     }
 }
 

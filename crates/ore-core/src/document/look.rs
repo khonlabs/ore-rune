@@ -318,6 +318,51 @@ impl LineHeight {
     }
 }
 
+/// Which case a run of text is drawn in, whatever case it is written in (CSS `text-transform`).
+/// Its words stay as written: copying them gives what the page says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Case {
+    Upper,
+    Lower,
+}
+
+/// Room added after each letter (CSS `letter-spacing`), or taken away, drawing letters closer:
+/// so many pixels, or a share of the text's size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tracking {
+    /// In quarters of a pixel.
+    Px(i16),
+    /// In thousandths of the text's size: 80 is `0.08em`.
+    Em(i16),
+}
+
+impl Tracking {
+    /// The most room a page adds or takes between letters, in pixels or in its text's size: past
+    /// it, letters are only being spread across or piled on each other.
+    const MOST_PX: f32 = 64.0;
+    const MOST_EM: f32 = 2.0;
+
+    /// `pixels` between letters, to a quarter of a pixel.
+    pub fn px(pixels: f32) -> Self {
+        let pixels = if pixels.is_finite() { pixels.clamp(-Self::MOST_PX, Self::MOST_PX) } else { 0.0 };
+        Self::Px((pixels * 4.0).round() as i16)
+    }
+
+    /// `share` of the text's size between letters, as `0.08em` is.
+    pub fn em(share: f32) -> Self {
+        let share = if share.is_finite() { share.clamp(-Self::MOST_EM, Self::MOST_EM) } else { 0.0 };
+        Self::Em((share * 1000.0).round() as i16)
+    }
+
+    /// In points, between letters of text `size` points large.
+    pub fn resolve(self, size: f32) -> f32 {
+        match self {
+            Self::Px(quarters) => f32::from(quarters) / 4.0,
+            Self::Em(thousandths) => size * f32::from(thousandths) / 1000.0,
+        }
+    }
+}
+
 /// Room the page leaves between the blocks around it: so many pixels, and where it is the room
 /// between paragraphs that the page left to the reader (a paragraph's own margin), that room.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

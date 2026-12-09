@@ -1,10 +1,10 @@
 use ore_core::document::{
-    Block, Cell, Color, ColorScheme, Frame, Length, LineHeight, Look, Margin, Px, Row, Style, Styled, Table, Text,
-    TextSize,
+    Block, Case, Cell, Color, ColorScheme, Frame, Href, Image, ImageSource, Length, LineHeight, Look, Margin, Px, Row,
+    SourceId, Style, Styled, Table, Text, TextPicture, TextSize, Tracking, VerticalAlign,
 };
 use ore_core::{Document, MessageId};
 use ore_ui::Contrast;
-use ore_ui::prose::TextScale;
+use ore_ui::prose::{self, TextScale};
 use rune::{ElementInfo, Runtime};
 
 use super::tables::shares;
@@ -273,4 +273,110 @@ fn a_long_thai_paragraph_wraps_within_the_message() {
     let [left, _, drawn, tall] = thai.rect;
     assert!(left >= x && left + drawn <= x + width + 0.5, "{:?} within {x}..{}", thai.rect, x + width);
     assert!(tall >= 3.0 * line, "{tall} tall: on several lines of {line}");
+}
+
+/// A picture `width` by `height` points standing at `at` among a line's words, with 16 points of
+/// room either side, set in the middle of the line.
+fn standing(at: usize, [width, height]: [f32; 2]) -> TextPicture {
+    let room = Margin::Px(Px::new(16.0));
+    let image = Image {
+        source: SourceId(0),
+        width: Some(Length::px(width)),
+        height: Some(Px::new(height)),
+        look: Look { margin_left: room, margin_right: room, ..Look::default() },
+        vertical: Some(VerticalAlign::Middle),
+        ..Image::default()
+    };
+    TextPicture { at, image }
+}
+
+#[test]
+fn a_picture_among_words_stands_between_them_in_their_line() {
+    let footer = Text::plain("Privacy NoticeSupport").with_pictures(vec![standing(14, [4.0, 4.0])]);
+    let document = Document::new(vec![Block::Paragraph(footer)], vec![ImageSource::Attached("dot@x".into())]);
+    let (mut rt, open) = runtime(document);
+    settle(&mut rt);
+    let line = words(&rt, "Privacy NoticeSupport").rect;
+    let font = prose::body(&rt.state.theme.scheme(false, Contrast::Standard).kit, TextScale::ACTUAL);
+    assert!(near(line[3], font.line_height), "the words and their dot on one line: {line:?}");
+
+    let ([x, y, width, height], _) = rt.presented(&format!("reader-picture-{}-0", open.0)).expect("the dot shows");
+    let (before, _) = rune::text::measure("Privacy Notice", &[], font, None);
+    assert!(near(x, line[0] + before + 16.0), "16 points after the words before it: {x} after {line:?}");
+    assert_eq!((width, height), (4.0, 4.0));
+    let middle = y + height / 2.0;
+    assert!(middle > line[1] && middle < line[1] + line[3], "within the line: {y} in {line:?}");
+}
+
+#[test]
+fn a_picture_that_cant_show_keeps_the_room_its_page_set_between_the_words() {
+    // A dot from the web, its height left to its picture, while pictures from the web wait.
+    let TextPicture { image, .. } = standing(14, [4.0, 4.0]);
+    let dot = TextPicture { at: 14, image: Image { height: None, ..image } };
+    let footer = Text::plain("Privacy NoticeSupport").with_pictures(vec![dot]);
+    let web = Href::parse("https://cdn.x.example/dot.png").expect("an address");
+    let (mut rt, _) = runtime(Document::new(vec![Block::Paragraph(footer)], vec![ImageSource::Remote(web)]));
+    settle(&mut rt);
+    let font = prose::body(&rt.state.theme.scheme(false, Contrast::Standard).kit, TextScale::ACTUAL);
+    let [wide, _] = words(&rt, "Privacy NoticeSupport").text_size.expect("laid out");
+    let (written, _) = rune::text::measure("Privacy NoticeSupport", &[], font, None);
+    assert!(near(wide, written + 16.0 + 4.0 + 16.0), "16 points either side of its 4: {wide}, the words {written}");
+}
+
+#[test]
+fn a_picture_wider_than_any_line_has_a_line_of_its_own_between_its_words() {
+    let wide = Text::plain("BeforeAfter").with_pictures(vec![standing(6, [600.0, 300.0])]);
+    let document = Document::new(vec![Block::Paragraph(wide)], vec![ImageSource::Attached("chart@x".into())]);
+    let (mut rt, open) = runtime(document);
+    settle(&mut rt);
+    let (before, after) = (words(&rt, "Before").rect, words(&rt, "After").rect);
+    let ([left, y, width, height], _) = rt.presented(&format!("reader-picture-{}-0", open.0)).expect("it shows");
+    assert!(y >= before[1] + before[3] - 0.5, "under the words before it: {y} under {before:?}");
+    assert!(after[1] >= y + height - 0.5, "over the words after it: {after:?} under {y}+{height}");
+    let [x, _, room, _] = body(&rt, open).rect;
+    assert!(left >= x && left + width <= x + room + 0.5, "never wider than its room");
+}
+
+#[test]
+fn words_the_page_sets_in_capitals_spaced_apart_are_drawn_so_and_keep_their_letters() {
+    let drawn = |style: Style, scale: TextScale| {
+        let support = Text::new("Support".to_owned(), vec![Styled { range: 0..7, style }], Vec::new());
+        let (mut rt, _) = runtime(Document::new(vec![Block::Paragraph(support)], Vec::new()));
+        rt.update(|host, _| host.text_scale = scale);
+        settle(&mut rt);
+        let body = prose::body(&rt.state.theme.scheme(false, Contrast::Standard).kit, scale).size;
+        // The words as written are what reads out and copies.
+        (words(&rt, "Support").text_size.expect("laid out")[0], body)
+    };
+    let (written, _) = drawn(Style::default(), TextScale::ACTUAL);
+    let capitals = Style { case: Some(Case::Upper), ..Style::default() };
+    let (upper, size) = drawn(capitals, TextScale::ACTUAL);
+    assert!(upper > written + 4.0, "SUPPORT, {upper} wide, is wider than Support, {written}");
+
+    let spaced = |tracking: Tracking, scale: TextScale| drawn(Style { tracking: Some(tracking), ..capitals }, scale).0;
+    let letters = 7.0;
+    assert!(near(spaced(Tracking::px(2.0), TextScale::ACTUAL), upper + letters * 2.0), "2 points after each letter");
+    assert!(near(spaced(Tracking::em(0.1), TextScale::ACTUAL), upper + letters * size / 10.0), "a tenth of its size");
+    let larger = TextScale::nearest(150);
+    let (upper, _) = drawn(capitals, larger);
+    assert!(near(spaced(Tracking::px(2.0), larger), upper + letters * 3.0), "the room grows with the words");
+}
+
+#[test]
+fn runs_the_page_keeps_on_one_line_break_only_between_each_other() {
+    // Two runs, each narrower than the line, side by side too wide for it.
+    let run = "Terms of Service ".repeat(5);
+    let content = format!("{run}{}", run.trim_end());
+    let (first, second) = (0..run.len() - 1, run.len()..content.len());
+    let kept = Text::plain(content.clone()).with_unbroken(vec![first, second]);
+    let (mut rt, _) = runtime(Document::new(vec![Block::Paragraph(kept)], Vec::new()));
+    settle(&mut rt);
+    let font = prose::body(&rt.state.theme.scheme(false, Contrast::Standard).kit, TextScale::ACTUAL);
+    let (one, _) = rune::text::measure(run.trim_end(), &[], font, None);
+    let line = words(&rt, &content);
+    assert!(one < line.rect[2] && 2.0 * one > line.rect[2], "{one} each in a line {:?} wide", line.rect[2]);
+
+    let [wide, tall] = line.text_size.expect("laid out");
+    assert!(near(tall, 2.0 * font.line_height), "a line for each: {tall}");
+    assert!(near(wide, one), "the first line ends where its run does: {wide}, not {one}");
 }

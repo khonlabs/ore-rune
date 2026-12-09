@@ -1,7 +1,12 @@
 //! The paragraph being written: text appended a piece at a time as a page lays it out, with the
-//! style each piece is set in and the link it is part of.
+//! style each piece is set in, the link it is part of, the pictures standing among its words and
+//! the runs its page keeps on one line.
 
-use ore_core::document::{Href, LineHeight, LinkSpan, Style, Styled, Text, TextSize, web_addresses};
+use std::ops::Range;
+
+use ore_core::document::{
+    Href, Image, LineHeight, LinkSpan, Style, Styled, Text, TextPicture, TextSize, web_addresses,
+};
 
 /// What sets how tall a line of text is: its size and line height.
 type Metrics = (Option<TextSize>, Option<LineHeight>);
@@ -10,17 +15,35 @@ fn metrics(style: Style) -> Metrics {
     (style.size, style.line)
 }
 
+/// What a paragraph comes to once written: see [`Flow::take`].
+#[derive(Debug, PartialEq)]
+pub(crate) enum Written {
+    /// Words, and the pictures standing among them.
+    Text(Text),
+    /// A line that shows nothing but is held open, as a paragraph of a no-break space is: as tall
+    /// as its text.
+    Blank(Text),
+    /// Pictures on a line of their own, with no words beside them.
+    Pictures(Vec<Image>),
+}
+
 /// A paragraph in progress.
 #[derive(Debug, Default)]
 pub(crate) struct Flow {
     content: String,
     styles: Vec<Styled>,
     links: Vec<LinkSpan>,
+    /// The pictures set among the words, by where they stand.
+    pictures: Vec<TextPicture>,
     /// Where the run in `style` started.
     run_start: usize,
     style: Style,
     /// The link open now, and where in this paragraph it started.
     link: Option<(usize, Href)>,
+    /// The runs kept on one line, by where they start.
+    unbroken: Vec<Range<usize>>,
+    /// Where the run kept on one line open now started.
+    unbroken_from: Option<usize>,
     /// Whitespace met since the last text: one space before the next text on the line.
     space_before: bool,
     /// Whether anything written shows: see [`Flow::has_text`].
@@ -78,6 +101,10 @@ impl Flow {
         if self.run_start == at {
             self.run_start += 1;
         }
+        // Nor to a run kept on one line: the line may still break before it.
+        if self.unbroken_from == Some(at) {
+            self.unbroken_from = Some(at + 1);
+        }
         if let Some((start, _)) = &mut self.link
             && *start == at
         {
@@ -112,14 +139,47 @@ impl Flow {
         }
     }
 
+    /// Starts a run its lines may not break inside here (`white-space: nowrap`), ending any open
+    /// now.
+    pub fn open_unbroken(&mut self) {
+        self.close_unbroken();
+        self.unbroken_from = Some(self.content.len());
+    }
+
+    pub fn close_unbroken(&mut self) {
+        if let Some(start) = self.unbroken_from.take() {
+            self.unbroken.push(start..self.content.len());
+        }
+    }
+
     /// The link open now: where a picture inside it goes.
     pub fn link(&self) -> Option<&Href> {
         self.link.as_ref().map(|(_, href)| href)
     }
 
+    /// Sets `image` here, among the words of the line, as a page sets a picture in a line of text:
+    /// a space before it shows, and the line goes on after it.
+    pub fn picture(&mut self, image: Image) {
+        if self.space_before && !self.at_line_start() {
+            self.push_space();
+        }
+        self.space_before = false;
+        self.pictures.push(TextPicture { at: self.content.len(), image });
+    }
+
     /// Whether anything shows yet: text other than whitespace and characters that take no room.
     pub fn has_text(&self) -> bool {
         self.shows
+    }
+
+    /// Whether all that is written is pictures, with no words beside them: a line of pictures.
+    pub fn has_only_pictures(&self) -> bool {
+        !self.shows && !self.pictures.is_empty()
+    }
+
+    /// Whether nothing is on the line being written yet: no word and no picture.
+    pub fn starts_line(&self) -> bool {
+        self.at_line_start()
     }
 
     /// Whether `text` in `style` would start the line now in other metrics than the line before
@@ -134,7 +194,7 @@ impl Flow {
 
     /// The paragraph before a line in other metrics, as [`Flow::take`] gives it, but with the
     /// blank lines that end it kept, as lines of a no-break space in the style before them.
-    pub fn take_before_line(&mut self) -> Option<Text> {
+    pub fn take_before_line(&mut self) -> Option<Written> {
         let breaks = self.content.len() - self.content.trim_end_matches('\n').len();
         if breaks > 1 {
             self.content.truncate(self.content.len() - breaks);
@@ -144,34 +204,46 @@ impl Flow {
     }
 
     /// The paragraph written so far, without blank lines at either end or whitespace after it, its
-    /// web addresses made links. When nothing in it shows but something holds a line open, as a
-    /// paragraph of a no-break space does, it is that blank line, as tall as its text; `None` when
-    /// it holds nothing. A link or style open now carries on into the next paragraph.
-    pub fn take(&mut self) -> Option<Text> {
+    /// web addresses made links and its pictures where they stand. Pictures with no words beside
+    /// them are a line of pictures; else when nothing in it shows but something holds a line open,
+    /// as a paragraph of a no-break space does, it is that blank line, as tall as its text; `None`
+    /// when it holds nothing. A link, style or run kept on one line open now carries on into the
+    /// next paragraph.
+    pub fn take(&mut self) -> Option<Written> {
         let style = self.style;
         self.restyle(Style::default());
         let link = self.link.as_ref().map(|(_, href)| href.clone());
         self.close_link();
+        let unbroken_open = self.unbroken_from.is_some();
+        self.close_unbroken();
         let content = std::mem::take(&mut self.content);
         let styles = std::mem::take(&mut self.styles);
         let links = std::mem::take(&mut self.links);
+        let pictures = std::mem::take(&mut self.pictures);
+        let unbroken = std::mem::take(&mut self.unbroken);
         self.run_start = 0;
         self.space_before = false;
         self.style = style;
         self.link = link.map(|href| (0, href));
+        self.unbroken_from = unbroken_open.then_some(0);
         let holds_line = std::mem::take(&mut self.holds_line);
         self.line_metrics = None;
         if !std::mem::take(&mut self.shows) {
-            return holds_line.then(|| blank_line(&content, &styles));
+            if !pictures.is_empty() {
+                return Some(Written::Pictures(pictures.into_iter().map(|picture| picture.image).collect()));
+            }
+            return holds_line.then(|| Written::Blank(blank_line(&content, &styles)));
         }
 
         // Blank lines go from the start, the first line's indent stays; whitespace that shows as
-        // nothing goes from the end, as a line of a no-break space stays.
+        // nothing goes from the end, as a line of a no-break space stays. A picture keeps its
+        // place on its line.
         let leading = content.len() - content.trim_start().len();
         let start = content[..leading].rfind('\n').map_or(0, |line_break| line_break + 1);
+        let start = pictures.first().map_or(start, |picture| start.min(picture.at));
         let end = content.trim_end_matches(is_collapsible).len();
-        let shift =
-            |range: std::ops::Range<usize>| range.start.clamp(start, end) - start..range.end.clamp(start, end) - start;
+        let end = pictures.last().map_or(end, |picture| end.max(picture.at));
+        let shift = |range: Range<usize>| range.start.clamp(start, end) - start..range.end.clamp(start, end) - start;
         let trimmed = content[start..end].to_owned();
         let styles = styles.into_iter().map(|styled| Styled { range: shift(styled.range), ..styled }).collect();
         let mut links: Vec<LinkSpan> = links
@@ -180,11 +252,18 @@ impl Flow {
             .filter(|l| !l.range.is_empty())
             .collect();
         links.extend(text_links(&trimmed, &links));
-        Some(Text::new(trimmed, styles, links))
+        let pictures =
+            pictures.into_iter().map(|picture| TextPicture { at: picture.at.clamp(start, end) - start, ..picture });
+        let unbroken = unbroken.into_iter().map(shift).collect();
+        let text = Text::new(trimmed, styles, links).with_pictures(pictures.collect()).with_unbroken(unbroken);
+        Some(Written::Text(text))
     }
 
+    /// Whether nothing is on the line being written yet: it is the first, or follows a line break,
+    /// and no picture stands on it.
     fn at_line_start(&self) -> bool {
-        self.content.is_empty() || self.content.ends_with('\n')
+        let line_start = self.content.is_empty() || self.content.ends_with('\n');
+        line_start && self.pictures.last().is_none_or(|picture| picture.at < self.content.len())
     }
 
     /// Ends the run in the current style when `style` differs from it.

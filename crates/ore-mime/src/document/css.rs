@@ -114,6 +114,54 @@ pub(crate) enum LineValue {
     Em(f32),
 }
 
+/// The room between an element's letters, as declared (`letter-spacing`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LetterValue {
+    /// The font's own.
+    Normal,
+    Px(f32),
+    /// Times the element's font size.
+    Em(f32),
+}
+
+/// The case an element's text is drawn in, as declared (`text-transform`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CaseValue {
+    /// As written: `none`, and the transforms Ore can't draw (`capitalize`, `full-width`), which
+    /// leave the words as the page wrote them rather than in a case around them.
+    AsWritten,
+    Upper,
+    Lower,
+}
+
+/// What becomes of the spaces and line ends in an element's text, and where its lines may break
+/// (`white-space`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum WhiteSpace {
+    /// Spaces run together, and lines break where they must: `normal`.
+    #[default]
+    Normal,
+    /// Spaces run together, and lines break only where written: `nowrap`.
+    Unbroken,
+    /// Spaces and line ends kept, and lines break only where written: `pre`.
+    Kept,
+    /// Spaces and line ends kept, and lines break where they must too: `pre-wrap`, `pre-line`,
+    /// `break-spaces`.
+    KeptWrapping,
+}
+
+impl WhiteSpace {
+    /// Whether spaces and line ends are kept as written.
+    pub(crate) fn keeps(self) -> bool {
+        matches!(self, Self::Kept | Self::KeptWrapping)
+    }
+
+    /// Whether lines break where they must, as well as where written.
+    pub(crate) fn wraps(self) -> bool {
+        matches!(self, Self::Normal | Self::KeptWrapping)
+    }
+}
+
 /// One side's frame line, as declared.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct BorderSide {
@@ -146,10 +194,11 @@ pub(crate) struct Declared {
     pub mono: Option<bool>,
     pub underline: Option<bool>,
     pub strike: Option<bool>,
-    /// Whitespace kept as written (`white-space: pre`, `pre-wrap`, `pre-line`, `break-spaces`).
-    pub keeps_whitespace: Option<bool>,
+    pub white_space: Option<WhiteSpace>,
     pub align: Option<Side>,
     pub line: Option<LineValue>,
+    pub letters: Option<LetterValue>,
+    pub case: Option<CaseValue>,
     pub vertical: Option<VerticalAlign>,
     pub width: Option<Dimension>,
     pub min_width: Option<Dimension>,
@@ -238,11 +287,11 @@ impl Declared {
                 self.underline = Some(keyword.contains("underline"));
                 self.strike = Some(keyword.contains("line-through"));
             }
-            "white-space" => {
-                self.keeps_whitespace = Some(matches!(keyword, "pre" | "pre-wrap" | "pre-line" | "break-spaces"));
-            }
+            "white-space" => self.white_space = white_space(keyword).or(self.white_space),
             "text-align" => self.align = side(keyword).or(self.align),
             "line-height" => self.line = line_value(keyword).or(self.line),
+            "letter-spacing" => self.letters = letter_value(keyword).or(self.letters),
+            "text-transform" => self.case = case_value(keyword).or(self.case),
             "vertical-align" => self.vertical = vertical(keyword).or(self.vertical),
             "width" => self.width = dimension(keyword),
             "min-width" => self.min_width = dimension(keyword),
@@ -464,6 +513,36 @@ fn line_value(keyword: &str) -> Option<LineValue> {
         Dimension::Em(em) => Some(LineValue::Em(em.max(0.0))),
         Dimension::Percent(percent) => Some(LineValue::Em(percent.max(0.0) / 100.0)),
         Dimension::Auto => None,
+    }
+}
+
+fn letter_value(keyword: &str) -> Option<LetterValue> {
+    if keyword == "normal" {
+        return Some(LetterValue::Normal);
+    }
+    match dimension(keyword)? {
+        Dimension::Px(px) => Some(LetterValue::Px(px)),
+        Dimension::Em(em) => Some(LetterValue::Em(em)),
+        Dimension::Percent(_) | Dimension::Auto => None,
+    }
+}
+
+fn white_space(keyword: &str) -> Option<WhiteSpace> {
+    match keyword {
+        "normal" => Some(WhiteSpace::Normal),
+        "nowrap" => Some(WhiteSpace::Unbroken),
+        "pre" => Some(WhiteSpace::Kept),
+        "pre-wrap" | "pre-line" | "break-spaces" => Some(WhiteSpace::KeptWrapping),
+        _ => None,
+    }
+}
+
+fn case_value(keyword: &str) -> Option<CaseValue> {
+    match keyword {
+        "uppercase" => Some(CaseValue::Upper),
+        "lowercase" => Some(CaseValue::Lower),
+        "none" | "capitalize" | "full-width" | "full-size-kana" => Some(CaseValue::AsWritten),
+        _ => None,
     }
 }
 

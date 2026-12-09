@@ -36,6 +36,61 @@ fn text_keeps_only_ranges_it_can_show() {
 }
 
 #[test]
+fn pictures_stand_among_a_texts_words_only_where_a_character_starts() {
+    let picture = |at: usize, source: u32| TextPicture { at, image: image(source) };
+    let text = Text::plain("สวัสดี world").with_pictures(vec![
+        picture(18, 0), // between the words
+        picture(1, 1),  // inside a Thai character
+        picture(24, 2), // at the end
+        picture(40, 3), // past it
+        picture(0, 4),  // at the start
+    ]);
+    let stands: Vec<(usize, SourceId)> = text.pictures().iter().map(|p| (p.at, p.image.source)).collect();
+    assert_eq!(stands, [(0, SourceId(4)), (18, SourceId(0)), (24, SourceId(2))], "by where they stand");
+}
+
+#[test]
+fn runs_kept_on_one_line_are_whole_runs_of_the_text() {
+    let text = Text::plain("สวัสดี Privacy Notice").with_unbroken(vec![
+        19..33, // "Privacy Notice"
+        1..4,   // inside a Thai character
+        7..7,   // empty
+        19..40, // past the end
+        0..18,  // "สวัสดี"
+    ]);
+    assert_eq!(text.unbroken(), [0..18, 19..33], "by where they start");
+    let kept = |text: &Text| -> Vec<String> {
+        text.unbroken().iter().map(|run| text.content()[run.clone()].to_owned()).collect()
+    };
+    assert_eq!(kept(&text.slice(26..33)), [" Notice"], "a slice keeps the part of a run within it");
+    assert!(text.slice(18..19).unbroken().is_empty());
+}
+
+#[test]
+fn a_slice_of_text_keeps_what_stands_in_it() {
+    let picture = |at: usize, source: u32| TextPicture { at, image: image(source) };
+    let text = Text::new(
+        "Notice Support Terms".to_owned(),
+        vec![bold(4..10)],
+        vec![link(0..6, "https://a.example"), link(7..14, "https://b.example")],
+    )
+    .with_pictures(vec![picture(6, 0), picture(14, 1), picture(20, 2)]);
+
+    let first = text.slice(0..7);
+    assert_eq!(first.content(), "Notice ");
+    assert_eq!(first.styles(), [bold(4..7)], "a run that crosses the end is cut there");
+    assert_eq!(first.links(), [link(0..6, "https://a.example")]);
+    assert_eq!(first.pictures(), [picture(6, 0)]);
+
+    // A picture at the cut stands before the character there: the next slice's.
+    let middle = text.slice(7..14);
+    assert_eq!(middle.styles(), [bold(0..3)]);
+    assert_eq!(middle.links(), [link(0..7, "https://b.example")]);
+    assert!(middle.pictures().is_empty());
+    assert_eq!(text.slice(14..20).pictures(), [picture(0, 1), picture(6, 2)], "and at the end, the last slice's");
+}
+
+#[test]
 fn finds_every_picture_and_whether_one_is_on_the_web() {
     let (attached, remote) = (image(0), image(1));
     let sources = vec![ImageSource::Attached("logo@x".into()), ImageSource::Remote(href("https://x.example/a.png"))];
@@ -70,9 +125,13 @@ fn pictures_are_listed_in_the_order_they_stand_in_a_line() {
         items: vec![Frame { blocks: vec![Block::Image(image(3))], ..Frame::default() }],
         ..Row::default()
     });
-    let document = Document::new(vec![line, row], Vec::new());
+    let among_words = Block::Paragraph(
+        Text::plain("Notice Support")
+            .with_pictures(vec![TextPicture { at: 14, image: image(5) }, TextPicture { at: 7, image: image(4) }]),
+    );
+    let document = Document::new(vec![line, row, among_words], Vec::new());
     let order: Vec<u32> = document.images().iter().map(|image| image.source.0).collect();
-    assert_eq!(order, [0, 1, 2, 3]);
+    assert_eq!(order, [0, 1, 2, 3, 4, 5]);
 }
 
 #[test]

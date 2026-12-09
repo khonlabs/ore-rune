@@ -26,6 +26,7 @@ mod tables;
 mod text;
 mod trimmed;
 
+use std::borrow::Cow;
 use std::cell::Cell;
 
 use ore_core::MessageId;
@@ -195,18 +196,18 @@ impl<H: ReaderHost> Page<'_, H> {
         self.stacked(col(), blocks, setting)
     }
 
-    /// `element`, a column, with `blocks` one under another in it. Text that touches the text
-    /// beside it copies as its next line, as a page's lines do; room between copies as a
-    /// paragraph's blank line.
+    /// `element`, a column, with `blocks` one under another in it, a picture too wide for the line
+    /// it stands in on a line of its own. Text that touches the text beside it copies as its next
+    /// line, as a page's lines do; room between copies as a paragraph's blank line.
     fn stacked<'b>(&self, element: El, blocks: impl IntoIterator<Item = &'b Block>, setting: Setting) -> El {
-        let blocks: Vec<&Block> = blocks.into_iter().collect();
-        let breaks = |beside: Option<&&Block>| match beside {
+        let blocks: Vec<Cow<'b, Block>> = blocks.into_iter().flat_map(|block| self.apart(block, setting)).collect();
+        let breaks = |beside: Option<&Cow<'b, Block>>| match beside.map(AsRef::as_ref) {
             Some(Block::Paragraph(_) | Block::Heading(_)) => 1,
             _ => 2,
         };
         element.children(blocks.iter().enumerate().filter_map(|(n, block)| {
             let element = self.block(block, setting)?;
-            Some(match block {
+            Some(match block.as_ref() {
                 Block::Paragraph(_) | Block::Heading(_) => {
                     let before = n.checked_sub(1).and_then(|before| blocks.get(before));
                     element.copy_breaks(breaks(before), breaks(blocks.get(n + 1)))
