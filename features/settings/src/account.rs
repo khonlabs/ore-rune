@@ -1,12 +1,14 @@
 //! An account's own page: what Ore calls it and the name its mail goes out under, the other
 //! addresses it sends from, its signature, giving it a new password where Ore keeps one, and
-//! removing it. What the person writes is kept as they write it, but for addresses that aren't
-//! any: nothing of those is kept until they are fixed, and the page says so once the person leaves
-//! the field. An account whose server lists the other addresses it sends from shows them as the
-//! server lists them, for the person to change there.
+//! removing it. Names and the signature are kept as the person writes them. The other addresses
+//! are kept once the person leaves their field, or the page, or Settings: a field emptied to be
+//! written again, or an address half written, takes no address away from the messages being
+//! written from it. Nothing of them is kept while one isn't an address, and the page says which
+//! once the person leaves the field. An account whose server lists the other addresses it sends
+//! from shows them as the server lists them, for the person to change there.
 
 use ore_core::document::Href;
-use ore_core::{Account, AccountEdit, AccountId, PendingWork, Revocation};
+use ore_core::{Account, AccountEdit, AccountId, PendingWork, Revocation, SenderAlias};
 use ore_ui::{icons, space, widgets};
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
@@ -224,7 +226,7 @@ fn header<H: SettingsHost>(account: &Account, k: &Kit) -> El {
         .variant(IconButtonVariant::GhostMuted)
         .label("Back to Accounts")
         .help("Back to Accounts")
-        .on_press(|host: &mut H| host.settings_mut().accounts_mut().back())
+        .on_press(leave::<H>)
         .build(k)
         .key("settings-account-back");
     row().w_full().gap(space::SM).center_y().child(back).child(
@@ -276,11 +278,11 @@ fn aliases<H: SettingsHost>(editor: &Editor, k: &Kit) -> El {
         .spellcheck(false)
         .invalid(!editor.invalid.is_empty())
         .on_edit(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
-        .on_change(move |host: &mut H, _: &mut Tx| typed(host, field))
-        .on_submit(|host: &mut H, _: &mut Tx| check_aliases(host))
+        .on_change(|host: &mut H, _: &mut Tx| revised_aliases(host))
+        .on_submit(|host: &mut H, _: &mut Tx| keep_aliases(host))
         .on_focus_change(|host: &mut H, focused, _: &mut Tx| {
             if !focused {
-                check_aliases(host);
+                keep_aliases(host);
             }
         })
         .build(k)
@@ -341,8 +343,8 @@ fn removal<H: SettingsHost>(k: &Kit) -> El {
     setting(k, "Remove Account", detail, button)
 }
 
-/// Keeps what was just written in `field`, as it stands: names without the spaces around them,
-/// and addresses only once every one is an address.
+/// Keeps what was just written in `field`, a name or the signature, as it stands: a name without
+/// the spaces around it. Also Send As is kept as the person leaves it ([`keep_aliases`]).
 fn typed<H: SettingsHost>(host: &mut H, field: Field) {
     let Some(editor) = host.settings().accounts().opened() else { return };
     let (id, written) = (editor.id, editor.field(field).text.clone());
@@ -350,27 +352,53 @@ fn typed<H: SettingsHost>(host: &mut H, field: Field) {
         Field::Nickname => AccountEdit::Nickname(written.trim().to_owned()),
         Field::Sender => AccountEdit::DisplayName(written.trim().to_owned()),
         Field::Signature => AccountEdit::Signature(written),
-        Field::Aliases => {
-            let Some(Ok(aliases)) = host.store().account(id).map(|account| account.read_aliases(&written)) else {
-                return;
-            };
-            if let Some(editor) = host.settings_mut().accounts_mut().opened_mut() {
-                editor.invalid.clear();
-            }
-            AccountEdit::Aliases(aliases)
-        }
+        Field::Aliases => return,
     };
     host.edit_account(id, edit);
 }
 
-/// The person left Also Send As: say what in it names no address.
-fn check_aliases<H: SettingsHost>(host: &mut H) {
-    let Some(editor) = host.settings().accounts().opened() else { return };
-    let Some(account) = host.store().account(editor.id) else { return };
-    let invalid = account.read_aliases(&editor.aliases.text).err().unwrap_or_default();
+/// What Also Send As holds, read for the account open: the addresses written, or what names none.
+/// `None` with no account open, or with one whose server lists its addresses, which has no such
+/// field.
+fn read_aliases<H: SettingsHost>(host: &H) -> Option<Result<Vec<SenderAlias>, Vec<String>>> {
+    let editor = host.settings().accounts().opened()?;
+    let account = host.store().account(editor.id).filter(|account| !account.provider.lists_senders())?;
+    Some(account.read_aliases(&editor.aliases.text))
+}
+
+/// Also Send As written in: once all of it reads as addresses, the page stops saying what wasn't
+/// one. Nothing is kept until the person leaves the field.
+fn revised_aliases<H: SettingsHost>(host: &mut H) {
+    if let Some(Ok(_)) = read_aliases(host)
+        && let Some(editor) = host.settings_mut().accounts_mut().opened_mut()
+    {
+        editor.invalid.clear();
+    }
+}
+
+/// The person left Also Send As, or its page: keeps the addresses written, where each is one and
+/// they aren't the account's already, or says what in it names no address.
+pub(crate) fn keep_aliases<H: SettingsHost>(host: &mut H) {
+    let Some(read) = read_aliases(host) else { return };
+    let invalid = match read {
+        Ok(aliases) => {
+            let kept = host.settings().accounts().opened().and_then(|editor| host.store().account(editor.id));
+            if let Some(account) = kept.filter(|account| account.aliases != aliases) {
+                host.edit_account(account.id, AccountEdit::Aliases(aliases));
+            }
+            Vec::new()
+        }
+        Err(invalid) => invalid,
+    };
     if let Some(editor) = host.settings_mut().accounts_mut().opened_mut() {
         editor.invalid = invalid;
     }
+}
+
+/// Back to the list, once what is written on the account's page is kept.
+fn leave<H: SettingsHost>(host: &mut H) {
+    keep_aliases(host);
+    host.settings_mut().accounts_mut().back();
 }
 
 /// Asks before removing the account, saying what that would lose, counted as the question opens.

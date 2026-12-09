@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use jiff::SignedDuration;
 use ore_core::{
-    Account, AccountId, Address, Attachments, Flags, Header, MailboxRole, MessageId, Platform, Provider, RemoteMailbox,
-    RemoteMailboxId, RemoteRef, Scope, Selection,
+    Account, AccountId, Action, Address, Attachments, Flags, Header, MailIntent, MailboxRole, MessageId, Platform,
+    Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, Selection,
 };
 use ore_feature_settings::{Choice, NotificationAccess};
 use ore_sync::demo::DemoServer;
@@ -282,7 +282,47 @@ fn nothing_is_posted_where_the_system_wont_let_ore() {
     let (mut rt, woken) = opened(&server, &notifier);
     assert_eq!(notifier.take_asked(), [Asked::Read]);
     arrive(&mut rt, &woken, &server, &["m2"]);
+    assert_eq!(notifier.take_asked_once(|asked| !asked.is_empty()), [Asked::Read], "its no read again first");
     assert_eq!(quiet(&mut rt, &woken, &notifier), [], "never asked, nothing posted");
+}
+
+/// Lets the window take in what the system says until Settings says `access`.
+fn hear(rt: &mut Runtime<App>, woken: &Receiver<()>, access: NotificationAccess) {
+    while rt.state.notifications.access() != Some(access) {
+        woken.recv_timeout(Duration::from_secs(10)).expect("the system's answer wakes the window");
+        settle(rt, woken);
+    }
+}
+
+#[test]
+fn notifications_turned_back_on_while_ore_is_elsewhere_show_what_comes_next() {
+    let server = server();
+    let notifier = MemoryNotifier::allowing(Permission::Denied);
+    let (mut rt, woken) = opened(&server, &notifier);
+    assert_eq!(notifier.take_asked(), [Asked::Read]);
+
+    notifier.set_permission(Permission::Allowed);
+    let alert = Notification::new("alert.standup", "Standup").body("Starts in 5 minutes");
+    rt.update(|app, _| app.notifications.alert(alert.clone()));
+    hear(&mut rt, &woken, NotificationAccess::Allowed);
+    assert_eq!(notifier.take_asked_once(any_post), [Asked::Read, Asked::Post(alert)], "the no read again first");
+
+    notifier.set_permission(Permission::Denied);
+    rt.update(|app, tx| app.focus(true, tx));
+    hear(&mut rt, &woken, NotificationAccess::Denied);
+    rt.update(|app, tx| app.focus(false, tx));
+    notifier.set_permission(Permission::Allowed);
+    assert_eq!(notifier.take_asked(), [Asked::Read]);
+    arrive(&mut rt, &woken, &server, &["m2"]);
+    let m2 = named(&rt.state, "m2").unwrap();
+    hear(&mut rt, &woken, NotificationAccess::Allowed);
+    let asked = notifier.take_asked_once(any_post);
+    assert_eq!(asked, [Asked::Read, Asked::Post(telling_of(m2, "m2"))], "Ore never came back to the front");
+
+    rt.update(|app, _| app.perform(MailIntent::one(Action::MarkRead(true), m2)));
+    settle(&mut rt, &woken);
+    let removed = notifier.take_asked_once(|asked| !asked.is_empty());
+    assert_eq!(removed, [Asked::Remove(vec![format!("mail.{}", m2.0)])], "taken back once read, as any");
 }
 
 #[test]

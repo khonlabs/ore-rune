@@ -450,6 +450,8 @@ impl App {
     /// and puts in place an update downloaded, waiting for that: the window is going, or the app
     /// quitting.
     pub(crate) fn close(&mut self, _: &mut Tx) {
+        // What Settings has written, first: the composers then follow it as they are left.
+        self.close_settings();
         composer::leave_all(self);
         // Before the mail is saved, for what came of it to be kept.
         self.finish_sending();
@@ -495,10 +497,11 @@ impl App {
         }
     }
 
-    /// Closes Settings, and what its Calendar page has open: Settings covers the window, and what
-    /// comes forward (a composer, a notification's message, an alert's event) mustn't sit behind it.
+    /// Closes Settings, once what it has written is kept, and what its Calendar page has open:
+    /// Settings covers the window, and what comes forward (a composer, a notification's message, an
+    /// alert's event) mustn't sit behind it.
     pub(crate) fn close_settings(&mut self) {
-        self.settings.close();
+        ore_feature_settings::close(self);
         self.calendar.half.close_settings();
     }
 

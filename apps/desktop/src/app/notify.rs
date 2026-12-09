@@ -9,7 +9,9 @@
 //! counts it), and while the person has turned notifications off; it is told of once either way,
 //! never later. An alert shows whether or not Ore has focus: its event starts either way. The
 //! person is asked to let Ore notify only once it has mail to tell of or events to alert of
-//! ([`consent`]).
+//! ([`consent`]). A no heard a while ago is read again before it turns a notification away: the
+//! person may have turned them back on in the system's settings, Ore elsewhere; what waits on
+//! that read shows only if the system now says yes.
 
 mod consent;
 mod content;
@@ -19,7 +21,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use ore_core::new_mail::{self, Notice, Posted, Told};
+use ore_core::new_mail::{self, Announcement, Notice, Posted, Told};
 use ore_core::{
     AccountId, Action, Answer, MailIntent, MailStore, MailboxId, MailboxRole, MessageId, Platform, Scope, Timestamp,
 };
@@ -46,6 +48,12 @@ enum Job {
     Remove(Vec<String>),
 }
 
+/// Notifications to show at once, and the mail they tell of: none for an alert.
+struct Telling {
+    notifications: Vec<Notification>,
+    mail: Option<Announcement>,
+}
+
 /// What the system said, for the window to take in.
 enum Heard {
     Permission(Permission),
@@ -61,6 +69,8 @@ pub(crate) struct Notifications {
     /// Why no worker started, until it is told.
     unstarted: Option<String>,
     consent: Consent,
+    /// What came while the system last said no, waiting on its answer to the read that asks again.
+    held: Vec<Telling>,
     /// The messages told of, so none is told of twice.
     told: Told,
     /// The notifications showing, and the mail each tells of.
@@ -91,6 +101,7 @@ impl Notifications {
             heard,
             unstarted,
             consent: Consent::Reading,
+            held: Vec::new(),
             told: Told::new(),
             posted: Posted::new(),
             checked: 0,
@@ -131,32 +142,59 @@ impl Notifications {
         self.step(Event::Wanted);
     }
 
-    fn step(&mut self, event: Event) {
-        match consent::step(&mut self.consent, event) {
+    /// Steps the consent on `event`, asking of the system what that calls for, and says what it was.
+    fn step(&mut self, event: Event) -> Effect {
+        let effect = consent::step(&mut self.consent, event);
+        match effect {
             Effect::None => {}
             Effect::Read => self.send(Job::Read),
             Effect::Ask => self.send(Job::Ask),
         }
+        effect
     }
 
     /// Tells of the mail that `arrived` in `account` that is new mail as of `now`: `posting` it,
     /// or quietly, but never again either way.
     fn tell(&mut self, store: &MailStore, account: AccountId, arrived: &[MessageId], now: Timestamp, posting: bool) {
         let Some(announcement) = new_mail::announce(store, account, arrived, now, &mut self.told) else { return };
-        if !posting || self.focused || !self.consent.allows() {
+        if !posting || self.focused {
             return;
         }
-        for notification in content::notifications(store, &announcement) {
-            self.send(Job::Post(notification));
-        }
-        self.posted.post(&announcement);
+        self.show(Telling { notifications: content::notifications(store, &announcement), mail: Some(announcement) });
     }
 
     /// Shows the alert `notification` where the system lets Ore, whether or not its window has
     /// focus.
     pub(super) fn alert(&mut self, notification: Notification) {
+        self.show(Telling { notifications: vec![notification], mail: None });
+    }
+
+    /// Posts `telling` where the system lets Ore; where it last said no, holds it while that is
+    /// read again.
+    fn show(&mut self, telling: Telling) {
         if self.consent.allows() {
+            self.post(telling);
+        } else if self.step(Event::Refused) == Effect::Read {
+            self.held.push(telling);
+        }
+    }
+
+    fn post(&mut self, telling: Telling) {
+        for notification in telling.notifications {
             self.send(Job::Post(notification));
+        }
+        if let Some(mail) = &telling.mail {
+            self.posted.post(mail);
+        }
+    }
+
+    /// Posts what was held on a no, the system having said again: if it now says yes. Never later.
+    fn release(&mut self) {
+        let held = std::mem::take(&mut self.held);
+        if self.consent.allows() {
+            for telling in held {
+                self.post(telling);
+            }
         }
     }
 
@@ -187,7 +225,10 @@ impl Notifications {
         let mut clicks = Vec::new();
         while let Ok(heard) = self.heard.try_recv() {
             match heard {
-                Heard::Permission(permission) => self.step(Event::Heard(permission)),
+                Heard::Permission(permission) => {
+                    self.step(Event::Heard(permission));
+                    self.release();
+                }
                 Heard::Click(click) => clicks.push(click),
             }
         }

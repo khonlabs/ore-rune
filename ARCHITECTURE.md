@@ -866,8 +866,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     account ที่ไม่มี line ปฏิทินได้คำตอบทันที (`Unavailable`: "Ore isn’t keeping this account’s calendars up to date right
     now. Get Mail tries again."). ทุก poll `answer_added` ส่งทุกการเพิ่มที่จบ (`CalendarSyncs::take_added`: ของแต่ละ line +
     `given_up` ของ line ที่หยุดเองหรือถูกปล่อย ซึ่ง `give_up(worker_stopped())` ก่อน) ให้ `calendar_added` ของ feature: ทุกการขอ
-    ได้คำตอบเสมอ sheet จึงไม่ค้างรอ. poll ที่เปลี่ยนอะไรและ `remove_account` เรียก `ore_feature_calendar::follow`: sheet ที่สิ่ง
-    ของมันหายไป (ปฏิทินของ Calendar Settings, account ของ Add Calendar) ปิดตาม
+    ได้คำตอบเสมอ sheet จึงไม่ค้างรอ. poll ที่เปลี่ยนอะไร, `remove_account` และ `make_calendar_choice` เรียก
+    `ore_feature_calendar::follow`: sheet ที่สิ่งของมันหายไป (ปฏิทินของ Calendar Settings, account ของ Add Calendar) ปิดตาม,
+    event ที่เลือกกับเมนูของมันถูกปล่อยเมื่อไม่มีหน้าหรือการค้นวาดมัน (หายไป, ปฏิทินซ่อน, หรือคำเชิญที่ปฏิเสธขณะ Show declined
+    events ปิด) — ปุ่มและเมนู Event จึงไม่ทำกับ event ที่มองไม่เห็น
   - หาเวลา — `App::find_busy(account, query)` (`CalendarHost::find_busy`) ให้ `Syncing::find_busy` ของ account นั้น; ไม่มี line =
     ตอบทันทีด้วย `Unavailable` คำเดียวกับการเพิ่มปฏิทิน (`not_kept`). ทุก poll (และหลังขอ) `answer_found` ส่งคำตอบที่จบ
     (`CalendarSyncs::take_found` → `Found { account, query, result }`: ของแต่ละ line + `unasked` ของ line ที่หยุด ซึ่ง
@@ -1073,9 +1075,14 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
     Messages", ชื่อ account + "Ana, Ben and Cat" / "Ana, Ben, Cat and 2 more", ไม่มีปุ่ม (ปุ่มเป็นของเมลฉบับเดียว)
   - post เมื่อ `notify_new_mail` เปิด, ระบบอนุญาต (ตามที่ได้ยินล่าสุด) และหน้าต่างไม่ได้ focus (`on_focus`: list แสดงอยู่แล้ว
     และไอคอนนับ); ไม่งั้นแค่ admit ใน ledger
+  - เมลใหม่และ alert ผ่าน `show(Telling)` (notification ที่จะแสดงพร้อมกัน + `Announcement` ของเมล, alert ไม่มี): อนุญาต →
+    post (+ `Posted`); คำตอบล่าสุดคือ `Denied` → `Refused` อ่าน permission ใหม่แล้วพักไว้ใน `held` — คนอาจเปิดคืนใน settings
+    ของระบบตอน Ore อยู่ข้างหลัง ซึ่งไม่มี `Returned`; คำตอบถัดไป (`release`) post ที่พักไว้ถ้าตอนนี้อนุญาต ไม่งั้นทิ้ง (ไม่บอก
+    ทีหลัง); ขณะ `Asking`/ยังไม่รู้/`Unavailable` → ทิ้งเหมือนเดิม
   - consent (`notify/consent`): `Reading` → `Known(p)`; `Wanted` ขณะ `Known(NotDetermined)` → `Asking` → `Answered(p)` — ถาม
     คนเฉพาะเมื่อ notifications เปิดและมี account ที่ sync ถึง server แล้ว (`Syncs::has_synced`), ไม่เกินครั้งละ run แม้ระบบยัง
-    ตอบว่าไม่เคยถาม; กลับมาหน้าสุด (`Returned`) อ่านใหม่โดยถือคำตอบเดิมไว้ระหว่างรอ; `is_settled` รอคำตอบแรก
+    ตอบว่าไม่เคยถาม; กลับมาหน้าสุด (`Returned`) อ่านใหม่โดยถือคำตอบเดิมไว้ระหว่างรอ; `Refused` ขณะ `Known(Denied)` /
+    `Answered(Denied)` → `Read` (สถานะไม่เปลี่ยน), อย่างอื่นไม่ทำอะไร; `is_settled` รอคำตอบแรก
   - ใน `poll`: `hear_notifications` (คำตอบ + click; สิ่งที่ click ขอ server ไปใน pass นี้) → `poll_sync` บอกเมลที่มาถึง
     (`tell_new_mail`) → `follow_notifications` (ขออนุญาตเมื่อถึงเวลา, เก็บคืนเมื่อ `store.revision()` เปลี่ยน); permission ที่
     เปลี่ยนนับเป็นสิ่งที่หน้าต่างแสดงเปลี่ยน (Settings)
@@ -1177,12 +1184,15 @@ service) อยู่ในที่เก็บของระบบเท่�
 KWallet) ผ่าน keyring-core กับ store ของแต่ละ platform
 
 - **`Keychain`** — `read(account) -> Option<Secret>`, `write` (แทนของเดิม แล้วอ่านกลับให้แน่ว่าเก็บไว้จริง: store ที่รับแล้วทำหาย
-  fail ตอนนี้ ไม่ใช่ตอน sign in ครั้งถัดไป), `delete` (ไม่มีอยู่ = ลืมแล้ว). ทุก call อาจนาน (ระบบถามผู้ใช้ให้ปลดล็อก) → เรียกบน
-  worker เท่านั้น
+  fail ตอนนี้ ไม่ใช่ตอน sign in ครั้งถัดไป), `delete` (ไม่มีอยู่ = ลืมแล้ว), `replace` (แทนเฉพาะที่ยังมีอยู่ เป็นขั้นเดียวกับ
+  การเปลี่ยนอื่นที่ผ่าน keychain ตัวนั้น → `false` ถ้าถูกลืมไปแล้ว: ไม่เขียนคืน). ทุก call อาจนาน (ระบบถามผู้ใช้ให้ปลดล็อก) →
+  เรียกบน worker เท่านั้น
 - **`SystemKeychain::new(service)`** — generic password ชื่อ service ของ Ore (`com.khonlabs.ore.accounts`) ต่อ account (ชื่อ
   = id ของ account); ไม่แตะระบบจนถูกขอครั้งแรก, ไปไม่ถึง (Linux ที่ไม่มี Secret Service) → `Unavailable` แล้วลองใหม่ครั้งถัดไป
   (Secret Service อาจเริ่มหลัง Ore); หลายอันที่ชื่อเดียวกัน (โปรแกรมอื่นเขียนด้วย) ถูกลบให้อันใหม่. `Error` เป็นประโยค
-  (`Unavailable` / `Locked` / `Failed`) ที่ไม่เคยมีรหัสผ่านอยู่ข้างใน
+  (`Unavailable` / `Locked` / `Failed`) ที่ไม่เคยมีรหัสผ่านอยู่ข้างใน; `write` / `delete` / `replace` ถือ lock `changing` ตลอดการ
+  เปลี่ยน — refresh token ที่ Microsoft ให้ใหม่ระหว่างที่ account ถูกลบ (sync worker แลกค้างอยู่ตอน `Keys` ลืม) จึงไม่ถูกเขียน
+  กลับเป็น secret ที่ไม่มี account และไม่อยู่ในรายการให้ sweep
 - **`MemoryKeychain`** — demo, scene และ test ไม่เคยแตะ keychain ของผู้ใช้ (`Outside::memory`)
 - **`Secret`** (`ore-core`) — ข้อความที่ถูกเขียนทับเมื่อ drop (`zeroize`), debug print เป็น `Secret(…)`; อยู่ใน `ore-core`
   เพื่อให้รหัสที่พิมพ์ใน secure field เดินทางจาก form (feature) ถึง keychain เป็น `Secret` ตลอดทาง
@@ -1238,7 +1248,8 @@ account ของ Google และ Microsoft sign in บนหน้าของ
 - **`AccessTokens`** — ถือ access token ไว้จนเหลือ 1 นาที แล้วแลกใหม่ด้วย refresh token ที่อ่านจาก `Keep` (keychain) ตอนนั้น;
   `Mutex`: ทุก thread ของ account (worker, การส่ง) รอการแลกครั้งเดียวกัน; `rejected(token)` (service ตอบ 401) → ไม่แจก
   อีก; refresh token ที่ถูกปฏิเสธถาวรจำไว้คู่กับตัวมัน: ทุก request fail ทันทีโดยไม่ถามซ้ำจนมีตัวใหม่ใน keychain (sign in
-  ใหม่); service ที่ให้ refresh token ใหม่ (Microsoft) → `Keep::replace`; นาฬิกา inject (`Clock`) — ทุกการอ่านเวลาผ่าน Rune
+  ใหม่); service ที่ให้ refresh token ใหม่ (Microsoft) → `Keep::replace` (`RefreshToken` = `Keychain::replace`: account ถูกลบ
+  ระหว่างแลก → `NoCredentials`, ไม่เก็บ); นาฬิกา inject (`Clock`) — ทุกการอ่านเวลาผ่าน Rune
 
 ## Session IMAP (`ore_sync::imap`)
 
@@ -1715,7 +1726,10 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - `MailApp` = คำตอบล่าสุด (`Handler`: Ore / Other(ชื่อที่ Finder แสดง) / Nothing) + `Lookup` (Stale/Pending/Current) +
     `Asking` (Idle/Waiting/Failed(why)/Unable(why)); `step(Event) -> Effect`: `Seen(true)` ขณะ Stale → `LookUp`;
     ออกจากสายตา (`Seen(false)`) หรือกลับมาหน้าสุด (`Returned`, จาก `on_focus`) → Stale; `Ask` → `Claim`; คำตอบของการขอ
-    → Stale อีกครั้ง เพื่ออ่านจากระบบแทนการเดา (คนอาจปฏิเสธ dialog ของ macOS); `Unsupported` → Unable ไม่มีปุ่มอีก
+    → Stale อีกครั้ง เพื่ออ่านจากระบบแทนการเดา (คนอาจปฏิเสธ dialog ของ macOS); `Unsupported` → Unable ไม่มีปุ่มอีก;
+    Failed บอกจนกว่า `Found` จะได้ app อื่นจากที่รู้ตอนล้ม (คนหรือ settings ของ app อื่นเลือกใหม่แล้ว → Idle) — ไม่งั้นคำว่า
+    "Couldn’t make Ore the default…" ค้างข้างเครื่องหมายถูกตลอด run; เมื่อ Ore เป็น default แถวบอก "Email links open in Ore."
+    พร้อมเครื่องหมายถูกเสมอ ไม่ว่ามาทางไหน แม้ copy ที่ขอเองไม่ได้ (Unable)
   - ไม่เก็บข้าม launch: ระบบถือคำตอบ และ app อื่นเปลี่ยนได้ลับหลัง Ore
   - `DefaultMailApp` (app): lookup บน worker ของมันเอง (`rune::task::serve`; เริ่มไม่ได้ = ไม่มีแถว), future ของ
     `AppHandle::register_url_scheme("mailto")` ที่ `poll` ถามด้วย waker ของหน้าต่าง (`Wake::task_waker`), `is_settled`
@@ -1737,7 +1751,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     ⇧I บน Mac, Shift+I ที่อื่น) เพราะ `MenuItem::shortcut` ของ rune-kit แสดงข้อความตามที่ให้ ส่วนปุ่มรับได้ทั้งสองแบบ; ปุ่มที่ไม่มี
     คีย์เดี่ยวก็อ่านจากตารางคีย์ ไม่เขียนเอง (Save ของ editor ปฏิทิน = `keys::SAVE`)
   - หน้า Shortcuts: `reader::shortcuts()`, `composer::shortcuts()`, `shell::shortcuts()` รวมเป็น `SettingsHost::shortcuts`
-    แสดงด้วย rune-kit `Keybind` ตามชื่อคีย์ของ platform (`Chord::keycaps_on`); คีย์เดี่ยวจางลง (`KeybindVariant::Ghost`) เมื่อปิด
+    แสดงด้วย rune-kit `Keybind` ตามชื่อคีย์ของ platform (`Chord::keycaps_on`); คีย์เดี่ยวจางลง (`KeybindVariant::Ghost`) เมื่อปิด;
+    แต่ละบรรทัด key ด้วยชื่อกลุ่ม + ชื่อ (`settings-shortcut-{group}-{does}`) เพราะสองกลุ่มมีชื่อซ้ำได้ (Actual Size ของ
+    Calendar กับของ View) — key ซ้ำ rune ไม่เตือนเพราะไม่ใช่พี่น้องกัน และ test ที่หาด้วย key จะเจอแค่อันแรก
   - คีย์ ⇧⌘B ของ sidebar rune-kit อ่านเอง (`shell::is_sidebar_toggle`) ก่อนอย่างอื่น ตารางมีไว้ให้ Settings แสดง; test ตรวจว่าคีย์ที่แสดง
     คือคีย์ที่ rune-kit อ่าน และไม่มีคีย์ไหนทำสองอย่าง
 - **ลำดับใน `shell::on_key`** — sidebar → (มีอะไรถามหรือ Settings เปิดอยู่ `keys::asking`: จบ — รวมเมนูของปฏิทินและ
@@ -1800,8 +1816,13 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   server ยังไม่มีอย่างที่ save ล่าสุด, `changes`)
 - **Settings › Accounts** — `Accounts { view: List | Account(Editor), sorting }`: รายการเป็น rune-kit `SortableList`
   (ลากที่ grip — ส่วนที่เหลือของแถวกดเปิดหน้า account, ⌥↑/⌥↓ บนแถวที่ focus) → `SettingsHost::move_account`;
-  หน้า account มี `TextEdit` ของแต่ละช่องที่ส่ง `edit_account` ทุกครั้งที่พิมพ์ (ชื่อ trim, signature ตามที่พิมพ์), aliases ส่งเมื่อ
-  ทุกรายการเป็น address เท่านั้น ส่วนคำเตือนแสดงเมื่อออกจากช่องหรือกด Return (account ที่ server list address เอง
+  หน้า account มี `TextEdit` ของแต่ละช่อง ชื่อและ signature ส่ง `edit_account` ทุกครั้งที่พิมพ์ (ชื่อ trim, signature ตามที่พิมพ์);
+  aliases ไม่ส่งระหว่างพิมพ์ — `keep_aliases` ส่งเมื่อออกจากช่อง (blur, รวมถึงช่องถูกเอาออก), กด Return, กด Back (`leave`),
+  เปลี่ยนแท็บ (`panel::show`), ปิด panel (`settings::close` ซึ่ง `Dialog::on_close` และ `App::close_settings` ใช้) หรือ
+  ออกจาก Ore (`App::close` เรียก `close_settings` ก่อน `composer::leave_all`) และส่งเฉพาะเมื่อทุกรายการเป็น address และต่างจากที่
+  account มีอยู่ — ไม่งั้นช่องที่ลบหมดเพื่อพิมพ์ใหม่หรือ address ที่พิมพ์ไปครึ่งเดียวจะเป็น "alias ที่เอาออก" ให้ `follow_accounts`
+  ย้าย composer ที่เขียนจาก alias นั้นไป address ของ account ถาวร (save draft + "From Address Unavailable"); ที่ไม่ใช่
+  address ไม่เก็บเลย คำเตือนแสดงเมื่อออกจากช่องหรือกด Return และหายเมื่อพิมพ์จนทุกรายการเป็น address (account ที่ server list address เอง
   — `Provider::lists_senders` — แสดง Also Send As แบบอ่านอย่างเดียว พร้อมบอกให้เพิ่มหรือ verify ที่ settings ของ provider); Remove… นับ `pending_work` ตอนถาม
   (`Editor::removing`) แล้ว `Dialog` ที่ Cancel เป็น default ตามที่ `Provider::revocation()` บอก: `None` → Remove Account
   (`Removal::Here`), `OnRequest` (Gmail) → + Remove and Revoke Access (`Removal::Revoking`: "Revoking access also signs Ore
@@ -1911,7 +1932,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     store; แต่ละส่วนของ event fold ครั้งแรกที่การค้นมองมัน (`OnceCell`) แล้วเก็บไว้ให้คำค้นถัด ๆ ไประหว่างพิมพ์
   - แต่ละ event อยู่ครั้งเดียว: event เดี่ยวและ instance ที่แก้แยกตามเวลาของมัน, series ตามครั้งถัดไปภายใน `REACH`
     (สองปี) ไม่อย่างนั้นครั้งสุดท้ายที่ผ่านมา — ข้าม instance ที่มีแถวของตัวเอง (`occurrence::first_in` รับ `own_row`)
-    เพราะแถวนั้นถูก list เอง; event ที่ยกเลิกไม่อยู่; สำเนาข้ามปฏิทินรวมด้วย `merging_copies`
+    เพราะแถวนั้นถูก list เอง; event ที่ยกเลิกไม่อยู่; คำเชิญที่ผู้ใช้ปฏิเสธอยู่เฉพาะเมื่อ `search(…, declined)` บอก — Show
+    declined events ปิดอยู่ หน้าไม่วาดมัน การค้นจึงไม่ list (ไม่งั้นกดผลแล้วหน้ากระโดดไปวันนั้นโดยไม่เห็นอะไร แต่เมนู Event
+    และปุ่มยังทำกับ event ที่มองไม่เห็น); สำเนาข้ามปฏิทินรวมด้วย `merging_copies`
   - `Found { coming, past }`: กำลังมา (ยังไม่จบ) เร็วสุดก่อน; ที่ผ่านไปเก็บ `MOST` (100) อันล่าสุด แล้วเรียงวันล่าสุดก่อน
     ในวันเรียงตามเวลา (อ่านทีละวันได้เหมือนปฏิทิน)
   - `service_searches(query)` — สิ่งที่ถาม service ได้จากคำค้นเดียวกัน (สำหรับ event ก่อนที่ sync เก็บ): คำที่ต้องมี (ไม่ใช่ `-คำ`
@@ -2015,7 +2038,11 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **การซ้ำแบบของผู้ใช้** (`repeat::CustomRepeat`) — สิ่งที่ sheet Custom… สร้าง: ทุก `every` วัน/สัปดาห์/เดือน/ปี (1–99),
   วันในสัปดาห์ของรายสัปดาห์ (อย่างน้อยหนึ่งวัน: วันสุดท้าย toggle ออกไม่ได้), รายเดือนตามวันที่หรือวันในสัปดาห์ลำดับที่ของวัน
   แรก (`MonthlyOn`), และหยุดเมื่อไร (`Stop::{Never, OnDate, AfterTimes}`; วันสุดท้ายและจำนวนครั้ง 1–999 จำไว้ระหว่างสลับ).
-  `of(rule, start, zone)` อ่านจากกฎของ series (ไม่มีกฎ = รายสัปดาห์วันของวันแรก, จบสามเดือนหลัง, 10 ครั้ง), `rule(start, all_day,
+  `of(rule, start, week_start, zone)` อ่านจากกฎของ series (ไม่มีกฎ = รายสัปดาห์วันของวันแรก, จบสามเดือนหลัง, 10 ครั้ง),
+  วันเริ่มสัปดาห์ (`WKST`) เป็นของ series ตามเดิม ส่วนการซ้ำใหม่ใช้ `week_start` = Week starts on ของผู้ใช้
+  (`Draft::custom_repeat(week_start, zone)` ที่ sheet ส่ง `browsing().weeks().first`) — ทุก 2 สัปดาห์ขึ้นไปที่มีหลายวัน
+  นับสัปดาห์จากวันนี้ (อาทิตย์+จันทร์ เริ่มอาทิตย์ = 6, 7, 20, 21 ไม่ใช่ 6, 14, 20, 28 แบบที่ WKST=MO ให้), วันในสัปดาห์เรียงจาก
+  วันเริ่มสัปดาห์ให้กฎที่มีอยู่เขียนกลับเหมือนเดิม; `rule(start, all_day,
   zone)` เขียนกฎสำหรับวันแรก — วันสุดท้ายก่อนวันแรกเป็นวันแรก; event ทั้งวันจบด้วยวันที่ มีเวลาจบด้วยวินาทีสุดท้ายของวันนั้น
   เป็น instant แบบที่ Google เขียน; `words(start)` คือคำที่ sheet แสดง ("Every 2 weeks on Monday and Wednesday, 6 times")
 - **Draft** (`draft`) — event ระหว่างที่ผู้ใช้แก้ก่อนบันทึก กฎของ editor ทั้งหมดอยู่ที่นี่ไม่ใช่ใน view: `Draft::new_on(store, day,
@@ -2250,7 +2277,7 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   "No Events Match “คำ”" พร้อมบอกว่าค้นแค่ปฏิทินที่แสดง. Escape ล้างช่อง ถ้าว่างแล้วก็ออกจากช่อง, Return ออกจากช่อง (ผล
   ยังอยู่), ปุ่ม × ล้าง. เดินหน้า (ก่อน/วันนี้/ถัดไป, เปลี่ยน view, mini month, `reveal`) ผ่าน `header::move_page` ซึ่ง
   จบการค้นก่อนเสมอ ผู้ใช้จึงเห็นหน้าที่ไปทันที. `Search` จำ `Index` ต่อ revision ของ store และ `Found` ต่อ (revision, คำ,
-  นาที, zone) ด้วย `Derived` — frame ที่ไม่มีอะไรเปลี่ยนไม่ค้นใหม่; `CalendarHalf::search_for` / `focus_search` ให้ app
+  นาที, zone, declined) ด้วย `Derived` — frame ที่ไม่มีอะไรเปลี่ยนไม่ค้นใหม่; `CalendarHalf::search_for` / `focus_search` ให้ app
   (scene, ⌘F)
   - ท้ายผล (`search::services`, key `calendar-search-services`, ในระยะอ่านของแถว; ใต้ข้อความเมื่อไม่เจอ) — event ก่อนที่ sync
     เก็บ: ยังไม่ถาม → ปุ่ม "Search Server for Older Events" (`calendar-search-older`) ที่ส่ง `service_searches` ให้
@@ -2501,11 +2528,15 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
   `.previous-…`, ของใหม่เข้าที่, ล้มตรงไหนย้ายกลับ, แล้วลบของเดิม — ไม่มี unsafe ไม่มี helper process: `tx.relaunch()` ของ Rune
   เปิด bundle ที่ path เดิมหลัง process จบ
 - **`Updates` (features/settings)** — state machine ของแถว General › Updates: `Phase` = Idle(Last) / Checking / Downloading /
-  Ready / Installing / Held; `step(Event) -> Effect` (Look, Download, Install { relaunch }, Relaunch); เจอตัวใหม่ → ดาวน์โหลดเอง;
-  การดูที่ผู้ใช้ไม่ได้ขอ (`Due`) ล้มแล้วเงียบ แสดงสิ่งเดิมต่อ; ปุ่ม Check Now / Restart to Update / Download (Held)
+  Ready / Installing / Installed; `Last` = Unknown / Latest / Held(Newer) / Failed; `step(Event) -> Effect` (Look, Download,
+  Install { relaunch }, AwaitInstall, Relaunch); เจอตัวใหม่ → ดาวน์โหลดเอง; ปิด Ore ระหว่าง Restart to Update กำลังใส่
+  (`Installing` + `Quit`) → `AwaitInstall` และไม่ relaunch — ไม่งั้น process จบกลางการสลับ (update หาย หรือ Ore.app หายถ้าโดน
+  ระหว่าง rename สองครั้ง); ใส่เสร็จแล้ว (`Installed`) ไม่มีอะไรให้รอ; ตัวใหม่ที่ copy นี้ใส่แทนตัวเองไม่ได้ (`Last::Held`) ยังดูต่อทุก `Due`
+  (แถวมีแค่ Download ไม่มี Check Now — ไม่งั้นค้างที่ตัวที่เจอครั้งแรกทั้ง run แม้ตัวใหม่กว่าออก หรือ feed มีของที่ใส่ได้แล้ว);
+  การดูที่ผู้ใช้ไม่ได้ขอ (`Due`) ล้มแล้วเงียบ แสดงสิ่งเดิมต่อ (Held ด้วย); ปุ่ม Check Now / Restart to Update / Download (Held)
 - **`Updating` (app/updates)** — worker `ore-updates` ทำงานของ `Software` (`latest` / `stage` / `install` ที่ block); ดูครั้งแรก
   10 s หลัง poll แรก แล้วทุก 6 ชม. (`UPDATE_DUE`); Restart to Update → install → `tx.relaunch()`; ตอนปิด (`App::close`) ของที่
-  Ready เข้าที่ก่อน Ore จบ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene `settings-updates` ใช้
+  Ready เข้าที่ก่อน Ore จบ หรือที่ Restart to Update กำลังใส่อยู่ใส่ให้เสร็จ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene `settings-updates` ใช้
   `DemoSoftware`; Linux ยังไม่มีแถว. Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง (ลิงก์ `mailto:` ที่เปิด
   process ใหม่ไปถึง Ore ที่เปิดอยู่, demo ใช้ id ของมันเอง) และ `set_app_icon_resource(1)`; release ไม่มี console window
 - **release (`.github/workflows/release.yml`)** — tag `v<version>` (ต้องตรงกับ version ของ workspace) หรือ Run workflow + publish;

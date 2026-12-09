@@ -1,7 +1,8 @@
-//! Whether the system lets Ore notify, as far as Ore knows: read when Ore opens and each time it
-//! comes back to the front (the person may have changed it in the system's settings meanwhile),
-//! and asked of the person only once Ore has mail to tell of: notifications on, and an account kept
-//! up to date with its server. The person is asked at most once a run, whatever the system answers.
+//! Whether the system lets Ore notify, as far as Ore knows: read when Ore opens, each time it
+//! comes back to the front, and before a no it last said turns away something Ore has to show (the
+//! person may have changed it in the system's settings meanwhile, Ore at the front or not); and
+//! asked of the person only once Ore has mail to tell of: notifications on, and an account kept up
+//! to date with its server. The person is asked at most once a run, whatever the system answers.
 
 use rune_notify::Permission;
 
@@ -25,6 +26,8 @@ pub(crate) enum Event {
     Wanted,
     /// Ore came back to the front.
     Returned,
+    /// Ore has something to show, as the system last said it may not.
+    Refused,
 }
 
 /// What the system is to be asked.
@@ -61,7 +64,11 @@ pub(crate) fn step(consent: &mut Consent, event: Event) -> Effect {
         (Consent::Known(Permission::NotDetermined), Event::Wanted) => (Consent::Asking, Effect::Ask),
         // What it last said holds until it says again.
         (known @ (Consent::Known(_) | Consent::Answered(_)), Event::Returned) => (known, Effect::Read),
-        (unmoved, Event::Wanted | Event::Returned) => (unmoved, Effect::None),
+        // A no is read again before it turns anything away: the person may have said yes since.
+        (refused @ (Consent::Known(Permission::Denied) | Consent::Answered(Permission::Denied)), Event::Refused) => {
+            (refused, Effect::Read)
+        }
+        (unmoved, Event::Wanted | Event::Returned | Event::Refused) => (unmoved, Effect::None),
     };
     *consent = next;
     effect

@@ -137,3 +137,22 @@ fn spaces_alone_search_for_nothing() {
     assert!(!rt.state.half.is_searching());
     assert!(!shown(&rt, "calendar-search-empty") && !shown(&rt, "calendar-search-results"));
 }
+
+#[test]
+fn declined_invitations_are_found_only_while_the_person_shows_them_and_let_go_once_hidden() {
+    let review = event(OWN, "Design review");
+    let mut rt = window(host(Kind::Week));
+    type_in(&mut rt, "design");
+    click(&mut rt, &found(&review));
+    assert_eq!(rt.state.half.browsing().picked(), Some(&review));
+
+    // As the app does once the person makes a choice.
+    rt.update(|host, _| {
+        host.choices.declined = false;
+        crate::follow(host);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.half.browsing().picked(), None, "no key reaches an event out of sight");
+    type_in(&mut rt, "design");
+    assert!(!shown(&rt, &found(&review)), "hidden from the search as from the page");
+}

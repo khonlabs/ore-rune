@@ -97,6 +97,11 @@ impl Keychain for Watched {
     fn delete(&self, account: AccountId) -> Result<(), Error> {
         self.kept.delete(account)
     }
+
+    fn replace(&self, account: AccountId, password: &Secret) -> Result<bool, Error> {
+        self.written.lock().expect("never poisoned").push(account);
+        self.kept.replace(account, password)
+    }
 }
 
 /// A keychain Ore isn't let into.
@@ -112,6 +117,10 @@ impl Keychain for Locked {
     }
 
     fn delete(&self, _: AccountId) -> Result<(), Error> {
+        Err(Error::Locked("it is locked".to_owned()))
+    }
+
+    fn replace(&self, _: AccountId, _: &Secret) -> Result<bool, Error> {
         Err(Error::Locked("it is locked".to_owned()))
     }
 }

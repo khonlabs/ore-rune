@@ -63,7 +63,12 @@ impl Keep for RefreshToken {
     }
 
     fn replace(&self, refresh: &Secret) -> Result<(), ServerError> {
-        self.keychain.write(self.account, refresh).map_err(|error| ServerError::Unavailable(error.to_string()))
+        match self.keychain.replace(self.account, refresh) {
+            Ok(true) => Ok(()),
+            // Forgotten while the token was traded: its account was removed, and nothing of it stays.
+            Ok(false) => Err(ServerError::NoCredentials),
+            Err(error) => Err(ServerError::Unavailable(error.to_string())),
+        }
     }
 }
 

@@ -73,7 +73,7 @@ pub(crate) fn open<H: CalendarHost>(host: &mut H) -> bool {
         if !may || editor.draft.repeating(zone).is_none() {
             return;
         }
-        let custom = editor.draft.custom_repeat(zone);
+        let custom = editor.draft.custom_repeat(host.calendar_half().browsing().weeks().first, zone);
         editor.fields.repeat = Fields::of(&custom);
         editor.over = Over::CustomRepeat(custom);
         opened = true;

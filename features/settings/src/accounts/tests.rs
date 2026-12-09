@@ -1,10 +1,10 @@
 use ore_core::fixture::{PERSONAL, WORK};
-use ore_core::{Account, AccountId, Directory, PendingWork, Provider, Revocation, SenderAlias};
+use ore_core::{Account, AccountEdit, AccountId, Directory, PendingWork, Provider, Revocation, SenderAlias};
 use rune::{Key, KeyEvent, Mods, Runtime};
 
-use crate::Removal;
 use crate::account::{access, lost};
 use crate::tests::{Host, element, opened, pick, settle, shown};
+use crate::{Removal, SettingsHost};
 
 /// Settings open on Accounts.
 fn accounts() -> Runtime<Host> {
@@ -140,26 +140,79 @@ fn names_and_the_signature_are_kept_as_they_are_written() {
     assert_eq!((personal.display_name.as_str(), personal.signature.as_str()), ("Nok Chaiyo!", "Nok\n"));
 }
 
-#[test]
-fn addresses_are_kept_once_each_is_one_and_the_page_says_which_is_not_once_left() {
-    let mut rt = account(PERSONAL);
+/// Selects all of the field in focus, as ⌘A does.
+fn select_all(rt: &mut Runtime<Host>) {
+    press(rt, Key::Command('a'), Mods { cmd: true, ..Mods::default() });
+}
+
+fn aliases(rt: &Runtime<Host>) -> Vec<SenderAlias> {
+    rt.state.store.account(PERSONAL).unwrap().aliases.clone()
+}
+
+/// Gives the personal account `alias`, then opens its page with Also Send As in focus, the caret
+/// at its end.
+fn writing_aliases(alias: &str) -> Runtime<Host> {
+    let mut rt = accounts();
+    rt.update(|host, _| host.edit_account(PERSONAL, AccountEdit::Aliases(vec![SenderAlias::new(alias)])));
+    click(&mut rt, "settings-account-1");
     click(&mut rt, "settings-account-aliases");
-    type_text(&mut rt, "hello@nok.example, nobody");
-    assert!(rt.state.store.account(PERSONAL).unwrap().aliases.is_empty(), "not while one is no address");
+    press(&mut rt, Key::End, Mods::default());
+    rt
+}
+
+#[test]
+fn addresses_are_kept_once_the_person_leaves_the_field_and_the_page_says_which_is_not_one() {
+    let mut rt = writing_aliases("hello@nok.example");
+    let had = vec![SenderAlias::new("hello@nok.example")];
+    select_all(&mut rt);
+    press(&mut rt, Key::Backspace, Mods::default());
+    assert_eq!(aliases(&rt), had, "an empty field, on the way to new addresses, takes none away");
+    type_text(&mut rt, "hi@nok.example, nobody");
+    assert_eq!(aliases(&rt), had, "nor an address half written");
     let quiet = text_of(&rt, "settings-account-aliases-detail").unwrap();
     assert!(quiet.starts_with("Other addresses"), "nothing said while the person is typing: {quiet}");
 
     press(&mut rt, Key::Tab, Mods::default());
     assert_eq!(text_of(&rt, "settings-account-aliases-detail").as_deref(), Some("“nobody” isn’t an email address."));
+    assert_eq!(aliases(&rt), had, "nothing kept while one is no address");
 
     click(&mut rt, "settings-account-aliases");
     press(&mut rt, Key::End, Mods::default());
     for _ in 0.."nobody".len() + 2 {
         press(&mut rt, Key::Backspace, Mods::default());
     }
-    let aliases = &rt.state.store.account(PERSONAL).unwrap().aliases;
-    assert_eq!(aliases, &[SenderAlias::new("hello@nok.example")]);
-    assert!(text_of(&rt, "settings-account-aliases-detail").unwrap().starts_with("Other addresses"));
+    assert!(text_of(&rt, "settings-account-aliases-detail").unwrap().starts_with("Other addresses"), "fixed");
+    assert_eq!(aliases(&rt), had, "kept once left");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(aliases(&rt), [SenderAlias::new("hi@nok.example")], "or once Return is pressed");
+}
+
+#[test]
+fn addresses_written_are_kept_as_the_person_leaves_the_page_or_the_panel() {
+    /// A way out of the page.
+    type Leave = fn(&mut Runtime<Host>);
+    let leave: [(&str, Leave); 3] = [
+        ("Back", |rt| click(rt, "settings-account-back")),
+        ("another page", |rt| pick(rt, "General")),
+        ("Escape", |rt| press(rt, Key::Escape, Mods::default())),
+    ];
+    for (how, leave) in leave {
+        let mut rt = writing_aliases("hello@nok.example");
+        type_text(&mut rt, ", hi@nok.example");
+        leave(&mut rt);
+        assert_eq!(rt.state.settings.opened_account(), None, "{how} leaves the page");
+        let kept = [SenderAlias::new("hello@nok.example"), SenderAlias::new("hi@nok.example")];
+        assert_eq!(aliases(&rt), kept, "{how} keeps what was written");
+    }
+
+    let mut rt = writing_aliases("hello@nok.example");
+    type_text(&mut rt, ", nobody");
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.settings.is_open());
+    assert_eq!(aliases(&rt), [SenderAlias::new("hello@nok.example")], "what isn't an address is never kept");
+    click(&mut rt, "settings-button");
+    click(&mut rt, "settings-account-1");
+    assert!(element(&rt, |e| e.text.as_deref() == Some("hello@nok.example")).is_some(), "written as kept");
 }
 
 #[test]

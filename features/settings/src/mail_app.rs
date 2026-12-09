@@ -43,7 +43,8 @@ pub enum Asking {
     Idle,
     /// The system is asked and, on a Mac, may be asking the person to confirm.
     Waiting,
-    /// The system refused or failed, saying why in its own words.
+    /// The system refused or failed, saying why in its own words: told until the system's answer
+    /// changes, when it is old news.
     Failed(String),
     /// This copy of Ore can't ask, and why: on a Mac, one that isn't running from its app bundle,
     /// or a macOS before 12.
@@ -115,6 +116,10 @@ impl MailApp {
                 Effect::None
             }
             Event::Found(handler) => {
+                // Another app named since: the person, or another app's settings, picked meanwhile.
+                if matches!(self.asking, Asking::Failed(_)) && self.handler.as_ref() != Some(&handler) {
+                    self.asking = Asking::Idle;
+                }
                 self.handler = Some(handler);
                 if self.lookup == Lookup::Pending {
                     self.lookup = Lookup::Current;
@@ -154,13 +159,14 @@ impl MailApp {
     }
 }
 
-/// The row: which app opens email links, and the button that makes it Ore, or a check once it is.
+/// The row: which app opens email links, and the button that makes it Ore, or a check once it is,
+/// however it came to be: a copy that can't ask has nothing left to ask for then.
 pub(crate) fn view<H: SettingsHost>(mail_app: &MailApp, k: &Kit) -> El {
     let (words, warns) = match (&mail_app.asking, &mail_app.handler) {
+        (Asking::Waiting, _) => ("Waiting for the system to make Ore the default…".to_owned(), false),
+        (_, Some(Handler::Ore)) => ("Email links open in Ore.".to_owned(), false),
         (Asking::Unable(why), _) => (format!("Ore can’t make itself the default here: {why}."), true),
         (Asking::Failed(why), _) => (format!("Couldn’t make Ore the default mail app: {why}"), true),
-        (Asking::Waiting, _) => ("Waiting for the system to make Ore the default…".to_owned(), false),
-        (Asking::Idle, Some(Handler::Ore)) => ("Email links open in Ore.".to_owned(), false),
         (Asking::Idle, Some(Handler::Other(name))) => (format!("Email links open in {name}."), false),
         (Asking::Idle, Some(Handler::Nothing)) => ("No app is set to open email links.".to_owned(), false),
         (Asking::Idle, None) => ("Looking up which app opens email links…".to_owned(), false),
@@ -171,13 +177,14 @@ pub(crate) fn view<H: SettingsHost>(mail_app: &MailApp, k: &Kit) -> El {
         .wrap()
         .key("settings-mail-app-detail");
     let control = match (&mail_app.asking, &mail_app.handler) {
-        (Asking::Unable(_), _) | (_, None) => None,
+        (_, None) => None,
         (_, Some(Handler::Ore)) => Some(
             icon(&icons::DONE, 16.0)
                 .color(k.c.icon_accent)
                 .label("Ore is the default mail app")
                 .key("settings-mail-app-done"),
         ),
+        (Asking::Unable(_), _) => None,
         (asking, _) => {
             let mut button = Button::new("Make Ore Default").on_press(|host: &mut H| host.make_default_mail_app());
             if *asking == Asking::Waiting {

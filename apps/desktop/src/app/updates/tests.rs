@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::time::Duration;
 
 use ore_core::document::Href;
 use ore_feature_settings::{Newer, Page};
@@ -17,6 +18,10 @@ struct Feed {
     looks: AtomicUsize,
     stages: AtomicUsize,
     installs: AtomicUsize,
+    /// How long putting it in place takes.
+    install_takes: Duration,
+    /// How many installs have finished.
+    installed: AtomicUsize,
 }
 
 impl Software for Feed {
@@ -32,6 +37,8 @@ impl Software for Feed {
 
     fn install(&self) -> Result<(), String> {
         self.installs.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(self.install_takes);
+        self.installed.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 }
@@ -105,6 +112,21 @@ fn restart_to_update_puts_it_in_place_at_once() {
     settle(&mut rt, &woken);
     assert_eq!(count(&feed.installs), 1);
     assert_eq!(words(&mut rt, &woken).as_deref(), Some("Installing Ore 9.0.0…"), "until Ore has gone");
+}
+
+#[test]
+fn quitting_while_restart_to_update_puts_it_in_place_waits_for_it() {
+    let slow = Feed { install_takes: Duration::from_millis(300), ..Arc::into_inner(offering(None)).unwrap() };
+    let feed = Arc::new(slow);
+    let (mut rt, woken) = updating(feed.clone());
+    rt.update(|app, _| app.check_for_updates());
+    settle(&mut rt, &woken);
+
+    rt.update(|app, _| app.restart_to_update());
+    // Quit before it is in place.
+    rt.update(|app, tx| app.close(tx));
+    assert_eq!(count(&feed.installed), 1, "in place before Ore has gone, not cut off halfway");
+    assert_eq!(count(&feed.installs), 1, "put in once");
 }
 
 #[test]

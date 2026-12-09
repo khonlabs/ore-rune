@@ -33,7 +33,7 @@ use rune_kit::{IconButton, IconButtonVariant, Kit};
 pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_title};
 pub use mail_app::{Asking, Effect as MailAppEffect, Event as MailAppEvent, Handler, MailApp};
 pub use notifications::NotificationAccess;
-pub use panel::{Page, Settings, overlay};
+pub use panel::{Page, Settings, close, overlay};
 pub use updates::{Effect as UpdatesEffect, Event as UpdatesEvent, Last, Newer, Updates};
 
 /// ⌘, on a Mac, Ctrl+, elsewhere: opens Settings, as in every Mac app.

@@ -36,10 +36,15 @@ fn keeps_replaces_and_forgets(keychain: &dyn Keychain) {
     keychain.write(HOME, &Secret::new("second")).unwrap();
     assert_eq!(keychain.read(HOME).unwrap(), Some(Secret::new("second")));
 
+    assert!(keychain.replace(HOME, &Secret::new("third")).unwrap());
+    assert_eq!(keychain.read(HOME).unwrap(), Some(Secret::new("third")));
+
     keychain.delete(HOME).unwrap();
     assert_eq!(keychain.read(HOME).unwrap(), None);
     keychain.delete(HOME).unwrap();
     assert_eq!(keychain.read(WORK).unwrap(), Some(Secret::new("work")), "each account's own");
+    assert!(!keychain.replace(HOME, &Secret::new("fourth")).unwrap(), "forgotten, none to replace");
+    assert_eq!(keychain.read(HOME).unwrap(), None, "and none is brought back");
 }
 
 #[test]

@@ -473,7 +473,13 @@ fn a_search_finds_events_on_the_calendars_shown_alone() {
     let query = ore_core::search::SearchQuery::parse("kickoff");
     let now = at("2026-12-07T12:00:00Z");
     let found = |store: &CalendarStore| -> Vec<String> {
-        store.search_index().search(&query, now, &TimeZone::UTC).coming.iter().map(|o| o.event.title.clone()).collect()
+        store
+            .search_index()
+            .search(&query, now, &TimeZone::UTC, true)
+            .coming
+            .iter()
+            .map(|o| o.event.title.clone())
+            .collect()
     };
     assert_eq!(found(&store), ["kickoff", "kickoff-team"]);
 

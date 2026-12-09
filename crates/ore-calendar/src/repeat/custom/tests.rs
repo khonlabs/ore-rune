@@ -16,7 +16,7 @@ fn rule(text: &str) -> Rule {
 #[test]
 fn with_no_rule_it_opens_weekly_on_the_first_days_weekday_which_reads_as_weekly() {
     let tuesday = date(2026, 12, 8);
-    let custom = CustomRepeat::of(None, tuesday, &bangkok());
+    let custom = CustomRepeat::of(None, tuesday, Weekday::Monday, &bangkok());
     assert_eq!((custom.frequency, custom.every(), custom.stop), (Frequency::Weekly, 1, Stop::Never));
     assert!(custom.falls_on(Weekday::Tuesday));
     assert_eq!(custom.rule(tuesday, false, &bangkok()), Repeat::Weekly.rule(tuesday), "the preset, by its rule");
@@ -35,17 +35,42 @@ fn a_rule_it_can_show_reads_into_the_sheet_and_writes_back_as_it_was() {
         "FREQ=YEARLY;UNTIL=20301207T165959Z",
     ] {
         let read = rule(text);
-        assert_eq!(CustomRepeat::of(Some(&read), tuesday, &zone).rule(tuesday, false, &zone), read, "{text}");
+        assert_eq!(
+            CustomRepeat::of(Some(&read), tuesday, Weekday::Monday, &zone).rule(tuesday, false, &zone),
+            read,
+            "{text}"
+        );
     }
-    let monday_and_wednesday = CustomRepeat::of(Some(&rule("FREQ=WEEKLY;BYDAY=WE,MO,WE")), tuesday, &zone);
+    let monday_and_wednesday =
+        CustomRepeat::of(Some(&rule("FREQ=WEEKLY;BYDAY=WE,MO,WE")), tuesday, Weekday::Monday, &zone);
     assert!(monday_and_wednesday.falls_on(Weekday::Monday) && !monday_and_wednesday.falls_on(Weekday::Tuesday));
     assert_eq!(monday_and_wednesday.rule(tuesday, false, &zone).to_string(), "FREQ=WEEKLY;BYDAY=MO,WE", "once each");
 }
 
 #[test]
+fn every_other_week_counts_weeks_from_the_day_the_persons_start_or_the_one_the_series_has() {
+    let zone = bangkok();
+    // Sunday 6 December 2026.
+    let sunday = date(2026, 12, 6);
+    let dates = |rule: &Rule| rule.dates(sunday).take(4).collect::<Vec<_>>();
+    let sunday_and_monday = [sunday, date(2026, 12, 7), date(2026, 12, 20), date(2026, 12, 21)];
+    let mut custom = CustomRepeat::of(None, sunday, Weekday::Sunday, &zone);
+    custom.set_every(2);
+    custom.toggle(Weekday::Monday);
+    let written = custom.rule(sunday, false, &zone);
+    assert_eq!(written.to_string(), "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU");
+    assert_eq!(dates(&written), sunday_and_monday, "the Monday after each Sunday, in the person's week");
+
+    let read = rule("FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU");
+    let opened = CustomRepeat::of(Some(&read), sunday, Weekday::Monday, &zone);
+    assert_eq!(opened.rule(sunday, false, &zone), read, "the series' week start, whatever the person's");
+    assert_eq!(dates(&opened.rule(sunday, false, &zone)), sunday_and_monday);
+}
+
+#[test]
 fn a_monthly_repeat_keeps_the_first_days_date_or_its_weekday() {
     let zone = bangkok();
-    let mut custom = CustomRepeat::of(Some(&rule("FREQ=MONTHLY;BYDAY=2TU")), date(2026, 12, 8), &zone);
+    let mut custom = CustomRepeat::of(Some(&rule("FREQ=MONTHLY;BYDAY=2TU")), date(2026, 12, 8), Weekday::Monday, &zone);
     assert_eq!(custom.monthly_on, MonthlyOn::Weekday);
     // 29 December 2026 is the last Tuesday.
     let last_tuesday = date(2026, 12, 29);
@@ -58,7 +83,7 @@ fn a_monthly_repeat_keeps_the_first_days_date_or_its_weekday() {
 fn stopping_on_a_date_ends_a_timed_series_at_that_days_end_and_an_all_day_one_on_it() {
     let zone = bangkok();
     let start = date(2026, 12, 8);
-    let mut custom = CustomRepeat::of(None, start, &zone);
+    let mut custom = CustomRepeat::of(None, start, Weekday::Monday, &zone);
     custom.stop = Stop::OnDate;
     custom.set_until(date(2027, 3, 6));
     let at = "2027-03-06T16:59:59Z".parse().unwrap();
@@ -67,14 +92,14 @@ fn stopping_on_a_date_ends_a_timed_series_at_that_days_end_and_an_all_day_one_on
     custom.set_until(date(2026, 11, 1));
     assert_eq!(custom.rule(start, true, &zone).ends, Ends::On(Until::Date(start)), "never before it starts");
 
-    let read = CustomRepeat::of(Some(&rule("FREQ=DAILY;UNTIL=20270306T165959Z")), start, &zone);
+    let read = CustomRepeat::of(Some(&rule("FREQ=DAILY;UNTIL=20270306T165959Z")), start, Weekday::Monday, &zone);
     assert_eq!((read.stop, read.until()), (Stop::OnDate, date(2027, 3, 6)), "read on the person's clock");
 }
 
 #[test]
 fn switching_how_it_stops_keeps_the_day_and_the_number_chosen() {
     let start = date(2026, 12, 8);
-    let mut custom = CustomRepeat::of(None, start, &bangkok());
+    let mut custom = CustomRepeat::of(None, start, Weekday::Monday, &bangkok());
     custom.stop = Stop::AfterTimes;
     custom.set_times(4);
     custom.stop = Stop::OnDate;
@@ -90,7 +115,7 @@ fn switching_how_it_stops_keeps_the_day_and_the_number_chosen() {
 #[test]
 fn a_weekly_repeat_always_falls_on_a_day_and_numbers_stay_in_reach() {
     let tuesday = date(2026, 12, 8);
-    let mut custom = CustomRepeat::of(None, tuesday, &bangkok());
+    let mut custom = CustomRepeat::of(None, tuesday, Weekday::Monday, &bangkok());
     custom.toggle(Weekday::Tuesday);
     assert!(custom.falls_on(Weekday::Tuesday), "the last day stays");
     custom.toggle(Weekday::Sunday);
@@ -112,7 +137,8 @@ fn a_weekly_repeat_always_falls_on_a_day_and_numbers_stay_in_reach() {
 #[test]
 fn it_says_itself_in_words_and_names_its_monthly_choices_from_the_first_day() {
     let start = date(2026, 12, 29);
-    let mut custom = CustomRepeat::of(Some(&rule("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=6")), start, &bangkok());
+    let mut custom =
+        CustomRepeat::of(Some(&rule("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=6")), start, Weekday::Monday, &bangkok());
     assert_eq!(custom.words(start), "Every 2 weeks on Monday and Wednesday, 6 times");
     custom.stop = Stop::OnDate;
     custom.set_until(date(2027, 3, 6));

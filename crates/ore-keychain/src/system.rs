@@ -1,7 +1,7 @@
 //! The system's credential store, through keyring-core and the store native to each desktop.
 //! Each account's secret is a generic password under Ore's service, named by the account's id.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use keyring_core::{CredentialStore, Entry, Error as Refusal};
 use ore_core::{AccountId, Secret};
@@ -19,6 +19,9 @@ pub struct SystemKeychain {
     /// The store, once reached. Until then each call tries again: the Secret Service can start
     /// after Ore does.
     store: Mutex<Option<Arc<CredentialStore>>>,
+    /// Held while a secret is kept or forgotten, for a replacement never to bring back one
+    /// forgotten meanwhile.
+    changing: Mutex<()>,
 }
 
 impl SystemKeychain {
@@ -29,7 +32,43 @@ impl SystemKeychain {
     }
 
     pub(crate) fn with(service: impl Into<String>, open: Open) -> Self {
-        Self { service: service.into(), open, store: Mutex::new(None) }
+        Self { service: service.into(), open, store: Mutex::new(None), changing: Mutex::new(()) }
+    }
+
+    /// Keeps `secret` for `account`, the change held.
+    fn keep(&self, account: AccountId, secret: &Secret) -> Result<(), Error> {
+        let entry = self.entry(account)?;
+        match entry.set_password(secret.expose()) {
+            Ok(()) => {}
+            // More than one is kept (another program wrote one too): none can be told apart
+            // from the others, so they all give way to this one.
+            Err(Refusal::Ambiguous(_)) => {
+                self.forget(account)?;
+                entry.set_password(secret.expose()).map_err(failure)?;
+            }
+            Err(refusal) => return Err(failure(refusal)),
+        }
+        match entry.get_password().map(Zeroizing::new) {
+            Ok(text) if text.as_str() == secret.expose() => Ok(()),
+            Ok(_) | Err(Refusal::NoEntry) => Err(Error::Failed("the password didn’t stay saved".to_owned())),
+            Err(refusal) => Err(failure(refusal)),
+        }
+    }
+
+    /// Forgets `account`'s secret, the change held.
+    fn forget(&self, account: AccountId) -> Result<(), Error> {
+        let forget = |entry: &Entry| match entry.delete_credential() {
+            Ok(()) | Err(Refusal::NoEntry) => Ok(()),
+            Err(refusal) => Err(refusal),
+        };
+        match forget(&self.entry(account)?) {
+            Err(Refusal::Ambiguous(entries)) => entries.iter().try_for_each(forget).map_err(failure),
+            done => done.map_err(failure),
+        }
+    }
+
+    fn changing(&self) -> MutexGuard<'_, ()> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn entry(&self, account: AccountId) -> Result<Entry, Error> {
@@ -58,33 +97,22 @@ impl Keychain for SystemKeychain {
     }
 
     fn write(&self, account: AccountId, secret: &Secret) -> Result<(), Error> {
-        let entry = self.entry(account)?;
-        match entry.set_password(secret.expose()) {
-            Ok(()) => {}
-            // More than one is kept (another program wrote one too): none can be told apart
-            // from the others, so they all give way to this one.
-            Err(Refusal::Ambiguous(_)) => {
-                self.delete(account)?;
-                entry.set_password(secret.expose()).map_err(failure)?;
-            }
-            Err(refusal) => return Err(failure(refusal)),
-        }
-        match entry.get_password().map(Zeroizing::new) {
-            Ok(text) if text.as_str() == secret.expose() => Ok(()),
-            Ok(_) | Err(Refusal::NoEntry) => Err(Error::Failed("the password didn’t stay saved".to_owned())),
-            Err(refusal) => Err(failure(refusal)),
-        }
+        let _changing = self.changing();
+        self.keep(account, secret)
     }
 
     fn delete(&self, account: AccountId) -> Result<(), Error> {
-        let forget = |entry: &Entry| match entry.delete_credential() {
-            Ok(()) | Err(Refusal::NoEntry) => Ok(()),
-            Err(refusal) => Err(refusal),
-        };
-        match forget(&self.entry(account)?) {
-            Err(Refusal::Ambiguous(entries)) => entries.iter().try_for_each(forget).map_err(failure),
-            done => done.map_err(failure),
+        let _changing = self.changing();
+        self.forget(account)
+    }
+
+    fn replace(&self, account: AccountId, secret: &Secret) -> Result<bool, Error> {
+        let _changing = self.changing();
+        if self.read(account)?.is_none() {
+            return Ok(false);
         }
+        self.keep(account, secret)?;
+        Ok(true)
     }
 }
 

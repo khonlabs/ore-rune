@@ -175,7 +175,8 @@ impl Updating {
     /// Takes in `event` and does what it calls for; true when Ore is to quit and open the update.
     fn step(&mut self, event: UpdatesEvent) -> bool {
         let job = match self.record.step(event) {
-            UpdatesEffect::None => return false,
+            // Waiting is quitting's alone ([`quit`](Self::quit)).
+            UpdatesEffect::None | UpdatesEffect::AwaitInstall => return false,
             UpdatesEffect::Relaunch => return true,
             UpdatesEffect::Look => Job::Look,
             UpdatesEffect::Download(version) => Job::Stage(version),
@@ -212,17 +213,20 @@ impl Updating {
         changed
     }
 
-    /// Ore is quitting: an update downloaded goes in now, and Ore waits for it, up to
-    /// [`INSTALL_WAIT`], so the next launch opens it.
+    /// Ore is quitting: an update downloaded goes in now, or the one Restart to Update is putting
+    /// in place finishes, and Ore waits for it, up to [`INSTALL_WAIT`], so the next launch opens it.
     fn quit(&mut self) {
-        // Only one ready goes in; a look or a download on its way is left behind.
-        if self.record.step(UpdatesEvent::Quit) != (UpdatesEffect::Install { relaunch: false }) {
-            return;
+        match self.record.step(UpdatesEvent::Quit) {
+            UpdatesEffect::Install { relaunch: false } => {
+                if self.jobs.send(Job::Install).is_err() {
+                    return;
+                }
+                self.working += 1;
+            }
+            UpdatesEffect::AwaitInstall => {}
+            // Only one ready goes in; a look or a download on its way is left behind.
+            _ => return,
         }
-        if self.jobs.send(Job::Install).is_err() {
-            return;
-        }
-        self.working += 1;
         loop {
             match self.answers.recv_timeout(INSTALL_WAIT) {
                 Ok(Answer::Installed(installed)) => {

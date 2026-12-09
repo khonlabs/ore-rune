@@ -18,7 +18,8 @@ pub trait Keep: Send + Sync {
     /// next trade uses.
     fn read(&self) -> Result<Secret, ServerError>;
 
-    /// Keeps `refresh`, which the service handed out in place of the one kept.
+    /// Keeps `refresh`, which the service handed out in place of the one kept; never where none is
+    /// kept any more (the account removed while it was traded).
     fn replace(&self, refresh: &Secret) -> Result<(), ServerError>;
 }
 

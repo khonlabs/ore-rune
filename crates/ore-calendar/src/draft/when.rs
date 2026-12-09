@@ -1,7 +1,7 @@
 //! When the event happens, as the editor changes it: all day or at a time, its start and end as
 //! the person's clock shows them, and how it repeats.
 
-use jiff::civil::{Date, DateTime, Time};
+use jiff::civil::{Date, DateTime, Time, Weekday};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
@@ -183,13 +183,13 @@ impl Draft {
     }
 
     /// The repeat of the person's own a sheet opens on: the series' rule, or weekly on the first
-    /// day's weekday.
-    pub fn custom_repeat(&self, zone: &TimeZone) -> CustomRepeat {
+    /// day's weekday in weeks that start on `week_start`, the day the person's do.
+    pub fn custom_repeat(&self, week_start: Weekday, zone: &TimeZone) -> CustomRepeat {
         let rule = match &self.event.series {
             Series::Recurring(recurrence) => self.editable_rule(recurrence, zone),
             Series::Single | Series::Instance { .. } => None,
         };
-        CustomRepeat::of(rule.as_ref(), self.first_day(zone), &self.series_zone(zone))
+        CustomRepeat::of(rule.as_ref(), self.first_day(zone), week_start, &self.series_zone(zone))
     }
 
     /// Makes the event repeat as the person's own `custom` says from its first day.

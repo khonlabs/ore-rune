@@ -7,7 +7,7 @@ use rune_kit::{Dialog, SegmentedControl};
 use ore_core::{Account, AccountId};
 
 use crate::accounts::Accounts;
-use crate::{SettingsHost, accounts, general, shortcuts};
+use crate::{SettingsHost, account, accounts, general, shortcuts};
 
 /// The panel's size, in points: room for a setting's words beside its control. The window's
 /// margin caps its height.
@@ -83,7 +83,8 @@ impl Settings {
         }
     }
 
-    /// Closes the panel, remembering its page.
+    /// Closes the panel, remembering its page. What the account page open has written and not yet
+    /// kept goes with it: [`close`] keeps that first.
     pub fn close(&mut self) {
         if let State::Open { page } = self.state {
             self.state = State::Closed { last: page };
@@ -135,6 +136,21 @@ impl Settings {
     }
 }
 
+/// Closes the panel, remembering its page, once what the account page open has written is kept.
+pub fn close<H: SettingsHost>(host: &mut H) {
+    account::keep_aliases(host);
+    host.settings_mut().close();
+}
+
+/// Shows `page`, while the panel is open, keeping first what the account page open has written
+/// when it goes.
+fn show<H: SettingsHost>(host: &mut H, page: Page) {
+    if host.settings().page() != Some(page) {
+        account::keep_aliases(host);
+    }
+    host.settings_mut().show(page);
+}
+
 /// The panel, while open: its tabs above the page they show, which scrolls when it is taller than
 /// the window allows; each page opens at its top. Escape, the close button or a click outside
 /// close it.
@@ -149,7 +165,7 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
         .fit()
         .on_pick(|host: &mut H, picked, _| {
             if let Some(&page) = Page::ALL.get(picked) {
-                host.settings_mut().show(page);
+                show(host, page);
             }
         })
         .build(k)
@@ -183,7 +199,7 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
         .height(HEIGHT)
         .child(body)
         .open(true)
-        .on_close(|host: &mut H| host.settings_mut().close())
+        .on_close(close::<H>)
         .build(k, layer);
     layer.extend(over_page);
     if page == Page::Accounts {
