@@ -336,7 +336,10 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
     `prefers-color-scheme` ของหน้าต่าง (แบบ browser) แล้วหน้าอ่านด้วย scheme ที่ใช้; หน้าที่สองแบบอ่านเหมือนกันมีแบบเดียว
   - ซ่อน (`Declared::hidden`): `display: none`, `visibility: hidden`, `opacity: 0`, `mso-hide: all` และกล่องสูง 0 ที่ตัดส่วนเกิน (`max-height`/`height` 0 กับ
     `overflow: hidden` — แบบที่เมลใช้สลับรูปของ dark mode) โดยค่าหลังสุดของ cascade ชนะ (rule ใน `@media` เปิดกล่องคืนได้)
-  - กล่อง (`html/containers.rs`): element ที่เป็นกล่อง, flex หรือตาราง เป็น `Frame`/`Row`/`Table`; margin ยุบผ่านกล่องที่ไม่มี
+  - กล่อง (`html/containers.rs`): element ที่เป็นกล่อง, flex หรือตาราง เป็น `Frame`/`Row`/`Table` — ยกเว้น `blockquote` ที่ style
+    วาดแค่เส้นของ quote (ขอบซ้าย, padding ซ้าย, margin ซ้าย: `gmail_quote` ของ Gmail, ของ Yahoo) ซึ่งเป็น `Quote` เปล่า เพราะ Ore
+    วาดเส้นข้าง quote เอง (ไม่งั้นมีสองเส้น); quote ที่ออกแบบมากกว่านั้น (พื้น, ขอบด้านอื่น, มุมโค้ง, ความกว้าง) ยังเป็นกล่อง
+    (`style::only_quote_line`); margin ยุบผ่านกล่องที่ไม่มี
     padding หรือขอบด้านนั้นแบบ CSS, กล่องว่างที่ไม่วาดอะไรไม่เกิดเป็น block; รูปใน `html/pictures.rs`; `flow.rs` ต่อข้อความเป็นย่อหน้า: ย่อหน้าที่มีแต่ nbsp หรือ zero-width (ที่ Outlook ใช้เว้นบรรทัด)
     เป็นบรรทัดว่างสูงเท่าข้อความของมัน, whitespace ล้วนไม่เป็นอะไร, ข้อความขนาด 0 ไม่กินที่
   - linear ในขนาด input, nest ไม่เกิน `MAX_NESTING` 32, รูปไม่เกิน `MAX_IMAGES` 256 source; web address ที่เขียนเป็นข้อความ
@@ -416,7 +419,10 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   ตามมา, "-----Original Message-----", "Forwarded message") พร้อมเส้นเหนือมัน; คำลงท้ายสั้น ๆ ใต้ quote ("พลอย",
   "Thanks,\nNok": ≤ 2 บรรทัด, บรรทัดละ ≤ 40 ตัว ≤ 4 คำ, ไม่จบด้วยประโยคหรือคำถาม) อยู่ต่อ ถ้า quote ที่ปิดท้ายเป็น quote
   เดียวของเมล; quote ที่อยู่ระหว่างคำตอบอยู่ครบ (คือสิ่งที่แต่ละคำตอบตอบ); signature = หลังบรรทัด `--` สุดท้าย หรือย่อหน้า
-  "Sent from my …"/"Get Outlook for …". ไม่มีวันเหลือว่าง: เมลที่เป็นประวัติล้วน (forward เปล่า) แสดงทั้งฉบับ; linear เสมอ.
+  "Sent from my …"/"Get Outlook for …". กล่องที่หน้าเมลวาดครอบไม่บังประวัติ: กล่องที่มีแต่ quote นับเป็น quote (quote ที่หน้า
+  ออกแบบเอง เช่นมีพื้น อ่านได้เป็น `Frame` ครอบ `Quote`; เส้นข้าง quote ของ Gmail เป็น `Quote` เปล่าตั้งแต่ใน `ore-mime`) และ
+  กล่องที่ขึ้นต้นด้วย header เริ่มประวัติที่กล่องนั้น (Outlook วาดเส้นเหนือ header ด้วยขอบบนของกล่อง). ไม่มีวันเหลือว่าง:
+  เมลที่เป็นประวัติล้วน (forward เปล่า) แสดงทั้งฉบับ; linear เสมอ.
   สิ่งที่ตัดไม่หาย: `before()` (ที่พูดเหนือส่วนที่ตัด) → `left_out()` (ประวัติและ signature ตามลำดับในเอกสาร เริ่มที่บรรทัดแรกที่มีอะไร;
   ย่อหน้าที่ถูกตัดกลางแบ่งด้วย `Text::before`/`Text::after` พร้อม style และลิงก์) → `after()` (คำลงท้าย); `blocks()` = before + after
 - **`rows(store, conversation, zone, order)`** (core) — เรียงตาม `(received, id)` (คงที่เมื่อเวลาเท่ากัน), `NewestFirst`

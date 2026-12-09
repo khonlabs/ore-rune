@@ -385,6 +385,22 @@ pub(super) fn look(declared: &Declared, font: f32, text: Option<Color>) -> Look 
     }
 }
 
+/// Whether `look` draws nothing but a quote's line: a frame line down its left, set off from what
+/// it holds by its left padding and from what is beside it by its left margin. It is the line
+/// most mail programs draw beside the history a reply quotes (Gmail's `gmail_quote`), which Ore
+/// draws its own way. A quote that designs more (a fill, another frame line, round corners, a
+/// width) draws a box.
+pub(super) fn only_quote_line(look: &Look) -> bool {
+    let line = Look {
+        alignment: look.alignment,
+        border: Sides { left: look.border.left, ..Sides::default() },
+        padding: Sides { left: look.padding.left, ..Sides::default() },
+        margin_left: look.margin_left,
+        ..Look::default()
+    };
+    *look == line && look.margin_left != Margin::Auto
+}
+
 /// Whether a margin is `auto`, which in a row of boxes takes up the room left over.
 fn auto(margin: Option<Dimension>) -> bool {
     margin == Some(Dimension::Auto)

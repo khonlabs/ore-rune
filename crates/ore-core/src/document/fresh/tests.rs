@@ -1,4 +1,4 @@
-use super::super::{Heading, Image, LinkSpan, SourceId, Space, Style, Styled};
+use super::super::{Border, Frame, Heading, Image, LinkSpan, Look, Px, Sides, SourceId, Space, Style, Styled};
 use super::*;
 use crate::document::Href;
 
@@ -10,6 +10,13 @@ fn quote(content: &str) -> Block {
     Block::Quote(vec![paragraph(content)])
 }
 
+/// `blocks` in a box the page drew a line beside, as Gmail draws one beside its quote.
+fn boxed(blocks: Vec<Block>) -> Block {
+    let line = Border { width: Px::new(1.0), color: None };
+    let look = Look { border: Sides { left: line, ..Sides::default() }, ..Look::default() };
+    Block::Frame(Frame { look, blocks, link: None })
+}
+
 /// Each of `blocks`' text.
 fn texts<'a>(blocks: impl Iterator<Item = &'a Block>) -> Vec<String> {
     blocks
@@ -18,6 +25,7 @@ fn texts<'a>(blocks: impl Iterator<Item = &'a Block>) -> Vec<String> {
             Block::Quote(_) => "(quote)".to_owned(),
             Block::Space(_) => "¶".to_owned(),
             Block::Rule => "(rule)".to_owned(),
+            Block::Frame(_) => "(box)".to_owned(),
             other => format!("{other:?}"),
         })
         .collect()
@@ -133,6 +141,63 @@ fn an_outlook_header_starts_the_history_with_the_line_over_it() {
     let (shown, _) =
         said(vec![paragraph("See below.\n\n-----Original Message-----\nFrom: Mika"), paragraph("The old one.")]);
     assert_eq!(shown, ["See below."]);
+}
+
+#[test]
+fn a_quote_in_a_box_the_page_drew_is_history_as_gmail_draws_one() {
+    let reply = "Thank you so much.\n\nBest regards,\nThanathip";
+    let introduction = "ในวันที่ อังคาร 8 ธ.ค. 2026 เวลา 17:16 น. Pim <pim@ore.example> เขียนว่า:";
+    let earlier = boxed(vec![Block::Quote(vec![
+        paragraph("Dear N'Tak,\n\nWelcome aboard!\n\nOn Tue, 8 Dec 2026 at 08:46, Thanathip wrote:"),
+        boxed(vec![quote("May I send the letter later?")]),
+    ])]);
+    let [before, left_out, after] = parts(vec![paragraph(&format!("{reply}\n\n{introduction}")), earlier]);
+    assert_eq!(before, [reply]);
+    assert_eq!(left_out, [introduction, "(box)"]);
+    assert!(after.is_empty());
+
+    let (shown, _) = said(vec![paragraph("Noon works."), boxed(vec![boxed(vec![quote("Lunch?")])]), paragraph("Nok")]);
+    assert_eq!(shown, ["Noon works.", "Nok"], "however deep the boxes, and a sign-off under them stays");
+}
+
+#[test]
+fn a_box_that_says_more_than_quotes_is_what_the_sender_wrote() {
+    for blocks in [
+        vec![paragraph("Hi Ploy,"), boxed(vec![paragraph("Note:"), quote("Lunch?")])],
+        vec![paragraph("Hi Ploy,"), boxed(Vec::new())],
+        vec![
+            boxed(vec![quote("Can you make noon?")]),
+            paragraph("Yes."),
+            boxed(vec![quote("Slides?")]),
+            paragraph("Sure."),
+        ],
+    ] {
+        let (_, trimmed) = said(blocks);
+        assert!(!trimmed);
+    }
+}
+
+#[test]
+fn an_outlook_header_in_a_box_starts_the_history_with_the_box() {
+    // Outlook draws a line over its header with the box's top edge.
+    let header = boxed(vec![
+        Block::Space(Space::PARAGRAPH),
+        paragraph("From: Ploy <ploy@ore.example>\nSent: Monday, 7 December 2026 09:00\nTo: Nok\nSubject: Lunch"),
+    ]);
+    let [before, left_out, _] = parts(vec![
+        paragraph("Thanks, see you then."),
+        paragraph(" "),
+        header,
+        paragraph(" "),
+        paragraph("Shall we meet?"),
+    ]);
+    assert_eq!(before, ["Thanks, see you then."]);
+    assert_eq!(left_out, ["(box)", " ", "Shall we meet?"]);
+
+    // One that comes after the box's own words can't be cut from them.
+    let (_, trimmed) =
+        said(vec![paragraph("Hi."), boxed(vec![paragraph("Agenda"), paragraph("From: Ploy\nSent: Monday")])]);
+    assert!(!trimmed);
 }
 
 #[test]

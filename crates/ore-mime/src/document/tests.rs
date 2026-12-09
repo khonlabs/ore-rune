@@ -361,6 +361,75 @@ fn quotes_nest() {
 }
 
 #[test]
+fn the_history_a_reply_quotes_is_found_however_its_mail_program_draws_it() {
+    // Gmail draws the line beside its quote with the quote's own styles.
+    let gmail = r#"<div dir="ltr"><div>Thank you so much.</div><div><br></div><div>Best regards,</div><div>Nok</div></div><br>
+<div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">ในวันที่ อังคาร 8 ธ.ค. 2026 เวลา 17:16 น. Ploy &lt;<a href="mailto:ploy@ore.example">ploy@ore.example</a>&gt; เขียนว่า:<br></div>
+<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><div dir="ltr">Welcome aboard!</div></blockquote></div>"#;
+    // Outlook draws the line over its header with a box's top edge.
+    let outlook = r#"<div class="WordSection1"><p class="MsoNormal">Thanks, see you then.</p><p class="MsoNormal">&nbsp;</p>
+<div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in"><p class="MsoNormal"><b>From:</b> Ploy &lt;ploy@ore.example&gt;<br><b>Sent:</b> Monday, December 7, 2026 9:00 AM<br><b>To:</b> Nok<br><b>Subject:</b> Lunch</p></div>
+<p class="MsoNormal">&nbsp;</p><p class="MsoNormal">Shall we meet?</p></div>"#;
+    for (html, says) in [(gmail, "Thank you so much.⏎⏎Best regards,⏎Nok"), (outlook, "Thanks, see you then.")] {
+        let document = from_html(html);
+        let fresh = ore_core::document::fresh(&document);
+        let said: Vec<String> = fresh
+            .blocks()
+            .filter_map(|block| match block {
+                Block::Paragraph(text) => Some(inline(text)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, [says]);
+        assert!(fresh.is_trimmed());
+    }
+}
+
+#[test]
+fn a_quote_styled_with_only_its_line_is_a_quote_and_one_designed_is_a_box() {
+    // Gmail, and Yahoo after it, draw the line beside a quote with the quote's own styles: Ore
+    // draws its own line, so theirs isn't drawn beside it. The room the page sets above and below
+    // the quote stays: none in Gmail's, a browser's in Yahoo's.
+    let gmail = "margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex";
+    let yahoo = "border-left: 2px solid rgb(16, 16, 255); margin-left: 5px; padding-left: 5px;";
+    for (line, room) in [(gmail, ""), (yahoo, "\n  ¶")] {
+        let html = format!(
+            "<p>Reply</p><blockquote style=\"{line}\"><div>Earlier</div>\
+             <blockquote style=\"{line}\">First</blockquote></blockquote><p>Thanks</p>"
+        );
+        assert_eq!(
+            outline(&html),
+            format!("p: Reply\n¶\nquote\n  p: Earlier{room}\n  quote\n    p: First\n¶\np: Thanks"),
+            "{line}"
+        );
+        // Nor is the line's colour one the page sets: it reads on the window's own page.
+        assert_eq!(from_html(&html).color_scheme(), None, "{line}");
+    }
+    // One set in the middle keeps a box for that, and draws no line of its own either.
+    assert_eq!(
+        outline(&format!("<blockquote style=\"{gmail};text-align:center\">Earlier</blockquote>")),
+        "box{align center}\n  quote\n    p: Earlier"
+    );
+    // A quote that designs more than its line is a box the page designed.
+    for (style, look) in [
+        (
+            "background:#f4f4f4;border-left:4px solid #cccccc;padding:8px 12px;margin:0",
+            "box{fill #f4f4f4, border 0 0 0 4 #cccccc, pad 8 12 8 12}",
+        ),
+        ("border:1px solid #cccccc;padding-left:8px", "box{border 1 1 1 1 #cccccc, pad 0 0 0 8}"),
+        ("border-left:2px solid #cccccc;border-radius:4px", "box{border 0 0 0 2 #cccccc, radius 4}"),
+        ("border-left:2px solid #cccccc;max-width:400px", "box{border 0 0 0 2 #cccccc, max 402}"),
+        ("border-left:2px solid #cccccc;margin-left:auto", "box{border 0 0 0 2 #cccccc, margin auto 0}"),
+    ] {
+        assert_eq!(
+            outline(&format!("<blockquote style=\"{style}\">Earlier</blockquote>")),
+            format!("{look}\n  quote\n    p: Earlier"),
+            "{style}"
+        );
+    }
+}
+
+#[test]
 fn hidden_text_stays_hidden() {
     let preheader = "<div style=\"display:none;max-height:0;overflow:hidden\">Preview line&zwnj;&nbsp;</div>";
     assert_eq!(outline(&format!("{preheader}<p>Body</p>")), "p: Body");
