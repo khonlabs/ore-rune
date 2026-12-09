@@ -91,15 +91,24 @@ fn a_look_the_person_asked_for_answers_them_one_they_didnt_fails_quietly() {
 }
 
 #[test]
-fn a_copy_that_cant_replace_itself_hears_of_the_newer_ore_and_downloads_nothing() {
+fn a_copy_that_cant_replace_itself_hears_of_the_newer_ore_downloads_nothing_and_goes_on_looking() {
     let mut updates = Updates::new("0.1.0");
     assert_eq!(updates.step(Event::Due), Effect::Look);
     let found = held("0.2.0", "this copy of Ore can’t replace itself: move it to Applications");
     assert_eq!(updates.step(Event::Found(Ok(Some(found.clone())))), Effect::None);
-    assert_eq!(updates.phase, Phase::Held(found));
-    assert_eq!(updates.step(Event::Due), Effect::None, "it stays held until the person looks again");
+    assert_eq!(updates.phase, Phase::Idle(Last::Held(found.clone())));
     assert_eq!(updates.step(Event::Quit), Effect::None);
-    assert_eq!(updates.step(Event::Check), Effect::Look);
+
+    assert_eq!(updates.step(Event::Due), Effect::Look, "it goes on looking, as the row offers no Check Now");
+    assert_eq!(updates.step(Event::Found(Err("offline".into()))), Effect::None);
+    assert_eq!(updates.phase, Phase::Idle(Last::Held(found)), "what showed before stays");
+    assert_eq!(updates.step(Event::Due), Effect::Look);
+    let newest = held("0.3.0", "this copy of Ore can’t replace itself: move it to Applications");
+    assert_eq!(updates.step(Event::Found(Ok(Some(newest.clone())))), Effect::None);
+    assert_eq!(updates.phase, Phase::Idle(Last::Held(newest)), "the newest held, not the one before");
+    assert_eq!(updates.step(Event::Due), Effect::Look);
+    let takes = Effect::Download("0.3.0".into());
+    assert_eq!(updates.step(Event::Found(Ok(Some(newer("0.3.0"))))), takes, "once the feed offers one it can take");
 }
 
 #[test]

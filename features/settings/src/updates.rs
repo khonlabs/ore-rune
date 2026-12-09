@@ -31,6 +31,9 @@ pub enum Last {
     Unknown,
     /// This copy is the latest.
     Latest,
+    /// A newer Ore is out that this copy can't put in its own place. Ore goes on looking: a newer
+    /// one still, or one it can take, may come out.
+    Held(Newer),
     /// The look the person asked for, or the download, failed, saying why.
     Failed(String),
 }
@@ -49,8 +52,6 @@ enum Phase {
     Ready(String),
     /// Putting it in place; `relaunch` when Ore opens it right after.
     Installing { version: String, relaunch: bool },
-    /// A newer Ore is out that this copy can't put in its own place.
-    Held(Newer),
 }
 
 /// This copy's version, and where keeping it current stands.
@@ -116,8 +117,6 @@ impl Updates {
         match (&self.phase, event) {
             (Phase::Idle(last), Event::Due) => self.look(false, last.clone()),
             (Phase::Idle(last), Event::Check) => self.look(true, last.clone()),
-            // A newer Ore may have come out since the one held.
-            (Phase::Held(_), Event::Check) => self.look(true, Last::Unknown),
             (Phase::Checking { asked, last }, Event::Found(found)) => {
                 let (asked, last) = (*asked, last.clone());
                 self.found(found, asked, last)
@@ -140,7 +139,7 @@ impl Updates {
                 self.phase = Phase::Idle(Last::Failed(why));
                 Effect::None
             }
-            // A look on its way, a download, one ready or held: nothing to do until it settles.
+            // A look on its way, a download or one ready: nothing to do until it settles.
             _ => Effect::None,
         }
     }
@@ -156,7 +155,7 @@ impl Updates {
             Ok(Some(newer)) if newer.held.is_none() => {
                 (Phase::Downloading(newer.version.clone()), Effect::Download(newer.version))
             }
-            Ok(Some(newer)) => (Phase::Held(newer), Effect::None),
+            Ok(Some(newer)) => (Phase::Idle(Last::Held(newer)), Effect::None),
             Err(why) if asked => (Phase::Idle(Last::Failed(why)), Effect::None),
             // Offline, say: the person didn't ask, and the next look may well find it.
             Err(_) => (Phase::Idle(last), Effect::None),
@@ -178,15 +177,15 @@ pub(crate) fn view<H: SettingsHost>(updates: &Updates, k: &Kit) -> El {
             ("Ore checks for updates on its own and installs them when you quit.".to_owned(), false)
         }
         Phase::Idle(Last::Latest) => ("Ore is up to date.".to_owned(), false),
+        Phase::Idle(Last::Held(newer)) => {
+            let why = newer.held.as_deref().unwrap_or_default();
+            (format!("Ore {} is out, but {why}.", newer.version), false)
+        }
         Phase::Idle(Last::Failed(why)) => (format!("Couldn’t update Ore: {why}."), true),
         Phase::Checking { .. } => ("Checking for updates…".to_owned(), false),
         Phase::Downloading(version) => (format!("Downloading Ore {version}…"), false),
         Phase::Ready(version) => (format!("Ore {version} is ready. It goes in when you quit Ore, or now."), false),
         Phase::Installing { version, .. } => (format!("Installing Ore {version}…"), false),
-        Phase::Held(newer) => {
-            let why = newer.held.as_deref().unwrap_or_default();
-            (format!("Ore {} is out, but {why}.", newer.version), false)
-        }
     };
     let detail = text(words)
         .font(k.ty.caption())
@@ -199,7 +198,7 @@ pub(crate) fn view<H: SettingsHost>(updates: &Updates, k: &Kit) -> El {
             .on_press(|host: &mut H| host.restart_to_update())
             .build(k)
             .key("settings-updates-restart"),
-        Phase::Held(newer) => {
+        Phase::Idle(Last::Held(newer)) => {
             let page = newer.page.clone();
             Button::new("Download")
                 .on_press_tx(move |host: &mut H, tx| host.open_link(&page, tx))
