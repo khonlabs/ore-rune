@@ -3,7 +3,7 @@ use ore_ui::Contrast;
 use rune::Runtime;
 
 use super::*;
-use crate::tests::{Host, fill, logo, reading, settle, texts};
+use crate::tests::{Host, fill, logo, reading, reading_sized, settle, texts};
 
 /// The message of `mailbox` from `email` open in the reader.
 fn reading_from(store: MailStore, mailbox: ore_core::MailboxId, email: &str) -> (Runtime<Host>, MessageId) {
@@ -108,4 +108,82 @@ fn each_message_shows_its_senders_logo_where_the_host_has_one() {
     if senders.last() != senders.first() {
         assert_eq!(fill(&rt, &face(open)), initials, "another sender keeps their initials");
     }
+}
+
+/// The design conversation open in a reader `width` wide: Ploy's second answer in full, her first
+/// message and Nok's reply closed above it.
+fn design_at(width: f32) -> (Runtime<Host>, [MessageId; 3]) {
+    let store = fixture::demo();
+    let open = store.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[0];
+    let conversation = store.conversation(open);
+    let messages = [conversation[0], conversation[1], open];
+    (reading_sized(store, Scope::Mailbox(fixture::WORK_INBOX), open, Document::default(), (width, 700.0)), messages)
+}
+
+/// Everything drawn in `key`, but what is on its way out.
+fn inside(rt: &Runtime<Host>, key: &str) -> (rune::ElementInfo, Vec<rune::ElementInfo>) {
+    let elements = rt.elements();
+    let at = elements.iter().position(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} shows"));
+    let under = |mut i: usize| {
+        while let Some(parent) = elements[i].parent {
+            if parent == at {
+                return true;
+            }
+            i = parent;
+        }
+        false
+    };
+    let within = (0..elements.len()).filter(|&i| under(i) && !elements[i].exiting).map(|i| elements[i].clone());
+    (elements[at].clone(), within.collect())
+}
+
+#[test]
+fn a_narrow_header_keeps_everything_within_it_and_the_senders_name_whole() {
+    // As wide as the reader is in Ore's narrowest window, and wider.
+    for width in [265.0, 320.0, 420.0, 900.0] {
+        let (rt, messages) = design_at(width);
+        for message in messages {
+            let header = format!("reader-message-{}-header", message.0);
+            let (header, within) = inside(&rt, &header);
+            let [x, _, w, _] = header.rect;
+            for e in &within {
+                let what = e.key.clone().or(e.text.clone()).unwrap_or_else(|| e.path.clone());
+                let [left, _, wide, _] = e.rect;
+                assert!(
+                    left >= x - 0.5 && left + wide <= x + w + 0.5,
+                    "{width}: {what} at {:?} past {x}..{}",
+                    e.rect,
+                    x + w
+                );
+            }
+            let name = within.iter().find(|e| e.key == Some(format!("reader-message-{}-sender", message.0)));
+            let name = name.unwrap_or_else(|| panic!("{width}: the sender's name shows"));
+            assert!(!name.text_cut, "{width}: {:?} whole, its address giving way first", name.text);
+        }
+        let open = messages[2];
+        for key in ["reply", "reply-all", "forward"] {
+            assert!(rt.find(&format!("reader-message-{}-{key}", open.0)).is_some(), "{width}: {key} shows");
+        }
+    }
+}
+
+#[test]
+fn a_wide_header_keeps_its_name_when_and_buttons_on_one_line() {
+    let (rt, messages) = design_at(900.0);
+    let open = messages[2];
+    let top = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).expect("shows").rect;
+    let name = top(&format!("reader-message-{}-sender", open.0));
+    let reply = top(&format!("reader-message-{}-reply", open.0));
+    let middle = |[_, y, _, h]: [f32; 4]| y + h / 2.0;
+    assert!((middle(name) - middle(reply)).abs() < 2.0, "{name:?} and {reply:?} on one line");
+}
+
+#[test]
+fn a_narrow_header_moves_when_and_its_buttons_under_the_name() {
+    let (rt, messages) = design_at(265.0);
+    let open = messages[2];
+    let top = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).expect("shows").rect;
+    let name = top(&format!("reader-message-{}-sender", open.0));
+    let reply = top(&format!("reader-message-{}-reply", open.0));
+    assert!(reply[1] >= name[1] + name[3], "{reply:?} under {name:?}");
 }
