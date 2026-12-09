@@ -61,7 +61,7 @@ fn banner(s: &App, id: u64, notice: &Notice, k: &Kit) -> El {
         let mut undo = Button::new("Undo")
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)
-            .on_press_tx(move |s: &mut App, tx: &mut Tx| s.undo_change(change, tx.clock()));
+            .on_press(move |s: &mut App, tx: &mut Tx| s.undo_change(change, tx.clock()));
         // ⌘Z takes back the newest change: the key is this button's only while it reports that.
         if s.history.latest() == Some(change)
             && let Some(hint) = keys::UNDO.hint(s.choices.single_keys)
@@ -74,7 +74,7 @@ fn banner(s: &App, id: u64, notice: &Notice, k: &Kit) -> El {
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label("Close")
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| s.dismiss_notice(id, tx.clock()));
+        .on_press(move |s: &mut App, tx: &mut Tx| s.dismiss_notice(id, tx.clock()));
     line = line.child(close.build(k).key(format!("notice-{id}-close")));
 
     let surface = row()

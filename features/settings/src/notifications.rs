@@ -4,7 +4,7 @@
 //! system shows none of Ore's at all.
 
 use ore_core::Platform;
-use rune::{El, text};
+use rune::{El, Tx, text};
 use rune_kit::{Button, Kit, Switch};
 
 use crate::{Choice, SettingsHost};
@@ -95,7 +95,7 @@ fn denied<H: SettingsHost>(platform: Platform, purpose: &str, k: &Kit) -> El {
     };
     let detail = format!("Allow them in {settings} {purpose}.");
     let open = Button::new(format!("Open {settings}"))
-        .on_press_tx(|host: &mut H, tx| host.open_notification_settings(tx))
+        .on_press(|host: &mut H, tx: &mut Tx| host.open_notification_settings(tx))
         .build(k)
         .key("settings-notifications-open");
     warning(k, "Notifications are off for Ore", &detail, Some(open))

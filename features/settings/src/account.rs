@@ -147,7 +147,7 @@ pub(crate) fn overlay<H: SettingsHost>(account: &Account, editor: &Editor, k: &K
     ];
     let said = said.into_iter().flatten().collect::<Vec<_>>().join(" ");
     let danger = |label: &str, key: &str, press: fn(&mut H, &mut Tx)| {
-        Button::new(label).variant(ButtonVariant::Danger).on_press_tx(press).build(k).key(key)
+        Button::new(label).variant(ButtonVariant::Danger).on_press(press).build(k).key(key)
     };
     let mut footer =
         row().gap(space::SM).child(danger("Remove Account", "settings-remove-account-confirm", |host, tx| {

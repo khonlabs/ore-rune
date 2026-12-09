@@ -159,10 +159,13 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
     let k = &scheme.kit;
     let titles = Page::ALL.map(Page::title);
     let shown = Page::ALL.iter().position(|&each| each == page);
+    // Four pages in interface type always fit the panel, whose width is fixed and narrower than the
+    // window's least: they never scroll, and keep the groove's edge, which scrolling clips.
     let tabs = SegmentedControl::new(&titles, shown)
         .label("Settings pages")
         .as_tabs()
         .fit()
+        .scrolls(false)
         .on_pick(|host: &mut H, picked, _| {
             if let Some(&page) = Page::ALL.get(picked) {
                 show(host, page);

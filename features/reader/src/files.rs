@@ -73,7 +73,7 @@ fn chip<H: ReaderHost>(host: &H, message: MessageId, file: &Attachment, scheme: 
         .child(icon(&icons::FILE, 16.0).color(c.icon_muted))
         .child(text(name.clone()).font(k.ty.small).color(c.text_base).truncate().shrink())
         .child(text(size).font(k.ty.small).color(c.text_muted))
-        .on_press_tx(move |host: &mut H, tx: &mut Tx| open(host, message, &open_part, tx))
+        .on_press(move |host: &mut H, tx: &mut Tx| open(host, message, &open_part, tx))
         .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| {
             host.reader_mut().asking = Some(Asking::FileMenu(FileMenu { message, part: menu_part.clone(), at }));
         });
@@ -95,7 +95,7 @@ fn chip<H: ReaderHost>(host: &H, message: MessageId, file: &Attachment, scheme: 
             .control_size(ControlSize::Small)
             .label(format!("Save {name}…"))
             .help("Save…")
-            .on_press_tx(move |host: &mut H, tx: &mut Tx| host.save_file(message, &part, tx))
+            .on_press(move |host: &mut H, tx: &mut Tx| host.save_file(message, &part, tx))
             .build(k)
             .key(format!("{key}-save"))
     };
@@ -184,7 +184,7 @@ fn dialog<H: ReaderHost>(check: &FileCheck, file: &Attachment, k: &Kit, layer: &
         .child(
             Button::new("Open Anyway")
                 .variant(ButtonVariant::Danger)
-                .on_press_tx(open_anyway::<H>)
+                .on_press(open_anyway::<H>)
                 .build(k)
                 .key("reader-file-open-anyway"),
         )

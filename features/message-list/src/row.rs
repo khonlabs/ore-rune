@@ -105,7 +105,7 @@ fn content<H: MessageListHost>(
         .child(col().h(space::MD).center().child(marker))
         .child(face.key(format!("message-{}-face", id.0)))
         .child(lines)
-        .on_press_tx(move |host: &mut H, tx: &mut Tx| host.choose(choice(id, tx.mods())))
+        .on_press(move |host: &mut H, tx: &mut Tx| host.choose(choice(id, tx.mods())))
         .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| host.open_menu(id, at));
     r = k.interactive(r);
     if look.chosen {

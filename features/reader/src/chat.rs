@@ -22,7 +22,7 @@ use std::rc::Rc;
 use ore_core::chat::{Row, rows as chat_rows};
 use ore_core::{Message, MessageId};
 use ore_ui::{Scheme, format, space};
-use rune::{Derived, El, GrowthSpec, ScrollSpec, col, el, row, text};
+use rune::{El, GrowthSpec, ScrollSpec, Selector, col, el, row, text};
 
 use crate::{ReaderHost, bubble, conversation, transcript};
 
@@ -50,7 +50,7 @@ pub(crate) struct Chat {
     /// The messages on screen and near it, as the chat last laid out; none before it has.
     near: Vec<MessageId>,
     /// The chat's rows, kept until the conversation, the order or the zone changes.
-    rows: Derived<Vec<Row>>,
+    rows: Selector<Vec<Row>>,
 }
 
 impl Chat {
@@ -75,7 +75,7 @@ impl Chat {
 impl Clone for Chat {
     /// The same bubbles unfolded and on screen; its rows are worked out again.
     fn clone(&self) -> Self {
-        Self { unfolded: self.unfolded.clone(), near: self.near.clone(), rows: Derived::new() }
+        Self { unfolded: self.unfolded.clone(), near: self.near.clone(), rows: Selector::new() }
     }
 }
 

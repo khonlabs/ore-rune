@@ -25,7 +25,7 @@ pub(super) fn page(unopened: &Unopened, k: &Kit) -> El {
         .gap(space::SM)
         .child(
             Button::new(SHOW_FILE)
-                .on_press_tx(|s: &mut App, tx: &mut Tx| s.show_mail_file(tx))
+                .on_press(|s: &mut App, tx: &mut Tx| s.show_mail_file(tx))
                 .build(k)
                 .key("mail-show-file"),
         )

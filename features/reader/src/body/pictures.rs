@@ -109,7 +109,7 @@ impl<H: ReaderHost> Page<'_, H> {
             .label(name)
             .help(href.as_str())
             .cursor(Cursor::Pointer)
-            .on_press_tx(move |host: &mut H, tx: &mut Tx| links::press(host, message, window, &target, tx))
+            .on_press(move |host: &mut H, tx: &mut Tx| links::press(host, message, window, &target, tx))
     }
 }
 

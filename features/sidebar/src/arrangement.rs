@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use ore_core::{AccountId, MailStore, Scope};
 use ore_ui::icons;
-use rune::{Derived, Icon};
+use rune::{Icon, Selector};
 use rune_kit::shell::{Reorder, ReorderLanding};
 
 /// Points between a sidebar section's rows, as rune-kit lays them out: a dragged row's neighbours
@@ -67,7 +67,7 @@ pub struct Arrangement {
     /// A view being dragged.
     pub(crate) drag: Reorder,
     /// How many messages are flagged, worked out once for each revision of the store.
-    flagged: Derived<usize>,
+    flagged: Selector<usize>,
 }
 
 impl Default for Arrangement {
@@ -93,7 +93,7 @@ impl Arrangement {
             order: views.try_into().unwrap_or(View::STANDARD),
             closed: closed.into_iter().collect(),
             drag: Reorder::new().gap(ROW_GAP).landing(ReorderLanding::HalfRow),
-            flagged: Derived::new(),
+            flagged: Selector::new(),
         }
     }
 

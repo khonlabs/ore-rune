@@ -131,7 +131,7 @@ pub(crate) fn chips<H: ComposerHost>(id: ComposerId, writing: &Writing, scheme: 
             .control_size(ControlSize::Small)
             .label(format!("Remove {}", file.name))
             .help("Remove Attachment")
-            .on_press_tx(move |host: &mut H, tx: &mut Tx| remove(host, id, &data, tx.clock()))
+            .on_press(move |host: &mut H, tx: &mut Tx| remove(host, id, &data, tx.clock()))
             .build(k)
             .key(id.key(&format!("file-{index}-remove")));
         let leading = icon(&icons::FILE, 16.0).color(k.c.icon_muted);

@@ -101,7 +101,7 @@ fn button<H: ReaderHost>(k: &Kit, key: &str, glyph: &'static rune::Icon, label: 
     Button::new(label)
         .icon(glyph)
         .control_size(ControlSize::Small)
-        .on_press_tx(move |host: &mut H, tx: &mut Tx| {
+        .on_press(move |host: &mut H, tx: &mut Tx| {
             triage::run(host, command, tx);
         })
         .build(k)

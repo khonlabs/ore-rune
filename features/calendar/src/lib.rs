@@ -54,7 +54,7 @@ use ore_core::document::{Href, LinkCheck, Text};
 use ore_core::sync::Status;
 use ore_core::{Account, AccountId, Address, Prefill, ServerError};
 use ore_ui::Scheme;
-use rune::{Derived, El, Tx, col, row};
+use rune::{El, Selector, Tx, col, row};
 
 pub use browsing::{Aside, Browsing, Picked};
 pub use choices::{CalendarChoice, CalendarChoices, HourHeight, WeekStart, WorkingHours};
@@ -127,9 +127,9 @@ pub struct CalendarHalf {
     /// by minute.
     now: Timestamp,
     /// The page's events sorted out for drawing, kept until the calendars or the page change.
-    drawn: Derived<Drawn>,
+    drawn: Selector<Drawn>,
     /// The days of the sidebar's month with events, kept until the calendars or the month change.
-    busy: Derived<BTreeSet<Date>>,
+    busy: Selector<BTreeSet<Date>>,
     /// What the window last showed of the pages.
     seen: Rc<Seen>,
     /// Whether the all-day lane of the day and week grids shows every lane, rather than folding
@@ -155,7 +155,7 @@ pub struct CalendarHalf {
     /// details hang from there, and the keyboard picks among those events.
     shown: RefCell<shown::Shown>,
     /// The notes of the event whose details show, read, kept until they change.
-    notes: Derived<Text>,
+    notes: Selector<Text>,
     /// The link in an event's details waiting for the person's word, as something about it could
     /// mislead them.
     link_check: Option<LinkCheck>,
@@ -175,8 +175,8 @@ impl CalendarHalf {
             browsing: Browsing::new(kind, today, weeks),
             zone,
             now: to_the_minute(now),
-            drawn: Derived::new(),
-            busy: Derived::new(),
+            drawn: Selector::new(),
+            busy: Selector::new(),
             seen: Rc::default(),
             all_lanes: false,
             calendar_menu: None,
@@ -188,7 +188,7 @@ impl CalendarHalf {
             go_to: go_to::GoToDate::default(),
             view_menu: false,
             shown: RefCell::default(),
-            notes: Derived::new(),
+            notes: Selector::new(),
             link_check: None,
             asking: asking::Asking::Nothing,
             editor: editor::Panel::default(),

@@ -95,7 +95,7 @@ pub fn heading<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
         .label(format!("{title}, Go to Date"))
         .help(long_date(browsing.anchor()))
         .focusable(true)
-        .on_press_tx(|host: &mut H, tx: &mut Tx| {
+        .on_press(|host: &mut H, tx: &mut Tx| {
             go_to::open(host, tx);
         })
         .child(text(title).key("calendar-title").font(title_font(k)).color(k.c.text_base).truncate());
