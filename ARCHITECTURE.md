@@ -1057,9 +1057,14 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
     Messages", ชื่อ account + "Ana, Ben and Cat" / "Ana, Ben, Cat and 2 more", ไม่มีปุ่ม (ปุ่มเป็นของเมลฉบับเดียว)
   - post เมื่อ `notify_new_mail` เปิด, ระบบอนุญาต (ตามที่ได้ยินล่าสุด) และหน้าต่างไม่ได้ focus (`on_focus`: list แสดงอยู่แล้ว
     และไอคอนนับ); ไม่งั้นแค่ admit ใน ledger
+  - เมลใหม่และ alert ผ่าน `show(Telling)` (notification ที่จะแสดงพร้อมกัน + `Announcement` ของเมล, alert ไม่มี): อนุญาต →
+    post (+ `Posted`); คำตอบล่าสุดคือ `Denied` → `Refused` อ่าน permission ใหม่แล้วพักไว้ใน `held` — คนอาจเปิดคืนใน settings
+    ของระบบตอน Ore อยู่ข้างหลัง ซึ่งไม่มี `Returned`; คำตอบถัดไป (`release`) post ที่พักไว้ถ้าตอนนี้อนุญาต ไม่งั้นทิ้ง (ไม่บอก
+    ทีหลัง); ขณะ `Asking`/ยังไม่รู้/`Unavailable` → ทิ้งเหมือนเดิม
   - consent (`notify/consent`): `Reading` → `Known(p)`; `Wanted` ขณะ `Known(NotDetermined)` → `Asking` → `Answered(p)` — ถาม
     คนเฉพาะเมื่อ notifications เปิดและมี account ที่ sync ถึง server แล้ว (`Syncs::has_synced`), ไม่เกินครั้งละ run แม้ระบบยัง
-    ตอบว่าไม่เคยถาม; กลับมาหน้าสุด (`Returned`) อ่านใหม่โดยถือคำตอบเดิมไว้ระหว่างรอ; `is_settled` รอคำตอบแรก
+    ตอบว่าไม่เคยถาม; กลับมาหน้าสุด (`Returned`) อ่านใหม่โดยถือคำตอบเดิมไว้ระหว่างรอ; `Refused` ขณะ `Known(Denied)` /
+    `Answered(Denied)` → `Read` (สถานะไม่เปลี่ยน), อย่างอื่นไม่ทำอะไร; `is_settled` รอคำตอบแรก
   - ใน `poll`: `hear_notifications` (คำตอบ + click; สิ่งที่ click ขอ server ไปใน pass นี้) → `poll_sync` บอกเมลที่มาถึง
     (`tell_new_mail`) → `follow_notifications` (ขออนุญาตเมื่อถึงเวลา, เก็บคืนเมื่อ `store.revision()` เปลี่ยน); permission ที่
     เปลี่ยนนับเป็นสิ่งที่หน้าต่างแสดงเปลี่ยน (Settings)

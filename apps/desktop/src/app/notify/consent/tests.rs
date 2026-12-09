@@ -53,3 +53,26 @@ fn coming_back_to_the_front_reads_again_what_the_system_allows() {
         assert_eq!(step(&mut unknown, Event::Returned), Effect::None, "the answer on its way says");
     }
 }
+
+#[test]
+fn a_no_is_read_again_before_it_turns_anything_away() {
+    for refused in [Consent::Known(Permission::Denied), Consent::Answered(Permission::Denied)] {
+        let mut consent = refused;
+        assert_eq!(step(&mut consent, Event::Refused), Effect::Read, "{refused:?}");
+        assert_eq!(consent, refused, "what the system last said holds meanwhile");
+        assert_eq!(step(&mut consent, Event::Heard(Permission::Allowed)), Effect::None);
+        assert!(consent.allows());
+    }
+
+    let others = [
+        Consent::Reading,
+        Consent::Asking,
+        Consent::Known(Permission::NotDetermined),
+        Consent::Known(Permission::Unavailable),
+        Consent::Known(Permission::Allowed),
+        Consent::Answered(Permission::NotDetermined),
+    ];
+    for mut consent in others {
+        assert_eq!(step(&mut consent, Event::Refused), Effect::None, "{consent:?}: no one said no");
+    }
+}
