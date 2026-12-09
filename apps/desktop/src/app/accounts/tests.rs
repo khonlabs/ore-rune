@@ -95,6 +95,36 @@ fn an_address_taken_from_an_account_gives_way_to_its_own_in_the_composers_going_
 }
 
 #[test]
+fn an_address_written_again_in_settings_stays_the_one_its_composers_go_from() {
+    let (mut rt, woken) = window(demo());
+    let hello = SenderAlias::new("hello@example.com");
+    rt.update(|app, _| app.edit_account(fixture::PERSONAL, AccountEdit::Aliases(vec![hello.clone()])));
+    let from = Some(hello.email.clone());
+    let prefill = Prefill { account: Some(fixture::PERSONAL), from, ..Prefill::default() };
+    rt.update(|app, _| assert!(composer::open(app, Request::New(Box::new(prefill)))));
+    settle(&mut rt, &woken);
+
+    press(&mut rt, Key::Text(",".to_owned()), command());
+    settle(&mut rt, &woken);
+    press_tab(&mut rt, &woken, "Accounts");
+    click(&mut rt, &woken, "settings-account-1");
+    click(&mut rt, &woken, "settings-account-aliases");
+    // All of it written again, the field empty on the way.
+    press(&mut rt, Key::Command('a'), command());
+    press(&mut rt, Key::Backspace, Mods::default());
+    press(&mut rt, Key::Text("hello@example.com, hi@example.com".to_owned()), Mods::default());
+    settle(&mut rt, &woken);
+    // Quitting with the field still in focus.
+    rt.update(|app, tx| app.close(tx));
+    settle(&mut rt, &woken);
+
+    let aliases = &rt.state.store.account(fixture::PERSONAL).unwrap().aliases;
+    assert_eq!(aliases, &[hello, SenderAlias::new("hi@example.com")], "kept as Ore quits");
+    assert!(!shows(&rt, "hello@example.com is no longer one of this account’s addresses."));
+    assert_eq!(sent_from(&rt, 1), "Nok Chaiyo <hello@example.com>");
+}
+
+#[test]
 fn the_open_message_of_a_removed_account_gives_way_to_the_nearest_row_that_stays() {
     let mut app = demo();
     let listed = rows(&app);

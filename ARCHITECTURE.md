@@ -1782,8 +1782,13 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   server ยังไม่มีอย่างที่ save ล่าสุด, `changes`)
 - **Settings › Accounts** — `Accounts { view: List | Account(Editor), sorting }`: รายการเป็น rune-kit `SortableList`
   (ลากที่ grip — ส่วนที่เหลือของแถวกดเปิดหน้า account, ⌥↑/⌥↓ บนแถวที่ focus) → `SettingsHost::move_account`;
-  หน้า account มี `TextEdit` ของแต่ละช่องที่ส่ง `edit_account` ทุกครั้งที่พิมพ์ (ชื่อ trim, signature ตามที่พิมพ์), aliases ส่งเมื่อ
-  ทุกรายการเป็น address เท่านั้น ส่วนคำเตือนแสดงเมื่อออกจากช่องหรือกด Return (account ที่ server list address เอง
+  หน้า account มี `TextEdit` ของแต่ละช่อง ชื่อและ signature ส่ง `edit_account` ทุกครั้งที่พิมพ์ (ชื่อ trim, signature ตามที่พิมพ์);
+  aliases ไม่ส่งระหว่างพิมพ์ — `keep_aliases` ส่งเมื่อออกจากช่อง (blur, รวมถึงช่องถูกเอาออก), กด Return, กด Back (`leave`),
+  เปลี่ยนแท็บ (`panel::show`), ปิด panel (`settings::close` ซึ่ง `Dialog::on_close` และ `App::close_settings` ใช้) หรือ
+  ออกจาก Ore (`App::close` เรียก `close_settings` ก่อน `composer::leave_all`) และส่งเฉพาะเมื่อทุกรายการเป็น address และต่างจากที่
+  account มีอยู่ — ไม่งั้นช่องที่ลบหมดเพื่อพิมพ์ใหม่หรือ address ที่พิมพ์ไปครึ่งเดียวจะเป็น "alias ที่เอาออก" ให้ `follow_accounts`
+  ย้าย composer ที่เขียนจาก alias นั้นไป address ของ account ถาวร (save draft + "From Address Unavailable"); ที่ไม่ใช่
+  address ไม่เก็บเลย คำเตือนแสดงเมื่อออกจากช่องหรือกด Return และหายเมื่อพิมพ์จนทุกรายการเป็น address (account ที่ server list address เอง
   — `Provider::lists_senders` — แสดง Also Send As แบบอ่านอย่างเดียว พร้อมบอกให้เพิ่มหรือ verify ที่ settings ของ provider); Remove… นับ `pending_work` ตอนถาม
   (`Editor::removing`) แล้ว `Dialog` ที่ Cancel เป็น default ตามที่ `Provider::revocation()` บอก: `None` → Remove Account
   (`Removal::Here`), `OnRequest` (Gmail) → + Remove and Revoke Access (`Removal::Revoking`: "Revoking access also signs Ore
