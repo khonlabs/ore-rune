@@ -11,8 +11,8 @@
 //! of "-- ", or a last line such as "Sent from my iPhone".
 //!
 //! A box the page draws around them doesn't hide them: a box of nothing but quotes is a quote, as
-//! Gmail draws the line beside its quote, and a box that opens with a header starts the history,
-//! as Outlook draws the line over its header.
+//! a page that designs its quotes draws one around them, and a box that opens with a header starts
+//! the history, as Outlook draws the line over its header.
 //!
 //! Nothing is ever all left out: a message that is nothing but history (a forward with no word of
 //! its own) shows whole.
