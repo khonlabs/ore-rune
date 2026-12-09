@@ -94,6 +94,40 @@ fn a_card_sits_centred_at_the_width_its_page_gave_it() {
 }
 
 #[test]
+fn a_least_width_wider_than_the_room_keeps_the_card_within_it() {
+    // A card kept to 458 points and at least 2,000: wider at least than any message is.
+    let look = Look {
+        min_width: Some(Px::new(2000.0)),
+        max_width: Some(Length::px(458.0)),
+        margin_left: Margin::Auto,
+        margin_right: Margin::Auto,
+        padding: ore_core::document::Sides::all(Px::new(16.0)),
+        ..Look::default()
+    };
+    let (rt, open) = runtime(Document::new(vec![Block::Frame(frame(look, vec![paragraph("Clicks")]))], Vec::new()));
+    let [x, _, width, _] = body(&rt, open).rect;
+    let clicks = words(&rt, "Clicks").rect;
+    assert!(near(clicks[0], x + 16.0), "{clicks:?} where the message starts, {x}");
+    assert!(clicks[0] + clicks[2] <= x + width - 16.0 + 0.5, "{clicks:?} within {width} from {x}");
+}
+
+#[test]
+fn a_least_width_beyond_the_largest_wins_as_on_the_web() {
+    let look = Look {
+        min_width: Some(Px::new(400.0)),
+        max_width: Some(Length::px(300.0)),
+        margin_left: Margin::Auto,
+        margin_right: Margin::Auto,
+        padding: ore_core::document::Sides::all(Px::new(16.0)),
+        ..Look::default()
+    };
+    let (rt, open) = runtime(Document::new(vec![Block::Frame(frame(look, vec![paragraph("Clicks")]))], Vec::new()));
+    let [x, _, width, _] = body(&rt, open).rect;
+    let clicks = words(&rt, "Clicks").rect;
+    assert!(near(clicks[0], x + (width - 400.0) / 2.0 + 16.0), "{clicks:?} at 400 wide in {width} from {x}");
+}
+
+#[test]
 fn a_rows_boxes_sit_side_by_side_sharing_it_as_they_grow() {
     let grows = Look { grow: 100, ..Look::default() };
     let row = Row {

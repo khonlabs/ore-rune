@@ -1,0 +1,400 @@
+//! Mail designed as a page, end to end: each page in `designed/` is read as a body arrives
+//! (`ore_mime`), drawn by the reader in Ore's window and measured where it lands, in the light and
+//! the dark, in the window as Ore opens and as narrow as Ore lets it be. Each is a kind of
+//! designed mail people get: a service's monthly report of cards and figures, a letter from
+//! Outlook, a newsletter with dark styles of its own, a Thai bill, and a banner over a picture.
+//! The pages are made up for these tests.
+//!
+//! Every page, every way: nothing drawn past the body's sides, no words cut short, and a page that
+//! sets colours of its own on the page of the scheme it reads in. Where words sit and the colour
+//! they are in is read from the body as drawn: a text spans its box's width whatever side its
+//! lines keep to, and its runs are drawn in their own colours over the box's ink.
+
+use std::sync::Arc;
+
+use ore_core::{Body, MessageId};
+use ore_feature_settings::{Appearance, Choice};
+use ore_ui::Contrast;
+use rune::{ElementInfo, Runtime};
+use rune_kit::Kit;
+
+use crate::app::App;
+use crate::app::fake_web::FakeWeb;
+use crate::testing::{click, rows, window_sized};
+
+const REPORT: &str = include_str!("designed/report.html");
+const OUTLOOK: &str = include_str!("designed/outlook.html");
+const NEWSLETTER: &str = include_str!("designed/newsletter.html");
+const THAI_INVOICE: &str = include_str!("designed/thai-invoice.html");
+const BANNER: &str = include_str!("designed/banner.html");
+
+/// The window as Ore opens, and as narrow as Ore lets it be.
+const WIDE: (f32, f32) = crate::SIZE;
+const NARROW: (f32, f32) = (crate::MIN_SIZE.0, crate::SIZE.1);
+
+/// Each way a page is read: in the light and the dark, wide and narrow.
+const WAYS: [(Appearance, (f32, f32)); 4] =
+    [(Appearance::Light, WIDE), (Appearance::Dark, WIDE), (Appearance::Light, NARROW), (Appearance::Dark, NARROW)];
+
+/// A page open in the reader, as the newest message of the demo.
+struct Read {
+    rt: Runtime<App>,
+    open: MessageId,
+    dark: bool,
+    elements: Vec<ElementInfo>,
+    /// The body as drawn: its width and height in pixels, and their sRGB bytes.
+    drawn: (usize, usize, Vec<u8>),
+}
+
+/// `page` read as the newest message's body, in a window `size` wide in `appearance`.
+fn read(page: &str, (appearance, size): (Appearance, (f32, f32))) -> Read {
+    let (mut rt, woken) = window_sized(App::demo(Arc::new(FakeWeb::default()), None), size);
+    rt.update(|app, _| app.make_choice(Choice::Appearance(appearance)));
+    let open = rows(&rt.state)[0];
+    rt.state.store.set_body(open, Body { html: Some(page.to_owned()), ..Body::default() }).unwrap();
+    click(&mut rt, &woken, &format!("message-{}", open.0));
+    // The reader rests open, as it is read, before anything is measured.
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    let elements = rt.elements();
+    let pixels = rt.capture_subtree_pixels(&format!("reader-body-{}", open.0)).expect("the body draws");
+    let (width, height, bytes) = pixels.to_rgba().expect("its pixels");
+    Read { rt, open, dark: appearance == Appearance::Dark, elements, drawn: (width as usize, height as usize, bytes) }
+}
+
+impl Read {
+    /// Where the page is drawn.
+    fn body(&self) -> &ElementInfo {
+        let key = format!("reader-body-{}", self.open.0);
+        self.elements.iter().find(|e| e.key.as_deref() == Some(key.as_str())).expect("the body shows")
+    }
+
+    /// Everything drawn within the body, but what is on its way out.
+    fn within(&self) -> Vec<&ElementInfo> {
+        let body = self.elements.iter().position(|e| std::ptr::eq(e, self.body())).expect("the body");
+        let under = |mut at: usize| {
+            while let Some(parent) = self.elements[at].parent {
+                if parent == body {
+                    return true;
+                }
+                at = parent;
+            }
+            false
+        };
+        let shown = |at: &usize| under(*at) && !self.elements[*at].exiting;
+        (0..self.elements.len()).filter(shown).map(|at| &self.elements[at]).collect()
+    }
+
+    /// The text that reads `words`, as drawn in the body.
+    fn text(&self, words: &str) -> &ElementInfo {
+        let within = self.within();
+        within.into_iter().find(|e| e.text.as_deref() == Some(words)).unwrap_or_else(|| panic!("{words:?} shows"))
+    }
+
+    /// The boxes filled with `colour` (`#rrggbb`), in reading order.
+    fn filled(&self, colour: &str) -> Vec<&ElementInfo> {
+        let colour = format!("{colour}ff");
+        self.within().into_iter().filter(|e| e.text.is_none() && e.fill.hex() == colour).collect()
+    }
+
+    /// The first box filled with `colour`.
+    fn box_of(&self, colour: &str) -> [f32; 4] {
+        self.filled(colour).first().unwrap_or_else(|| panic!("a box is filled {colour}")).rect
+    }
+
+    /// The pixels of the body that `text`'s box covers, left, top, right and bottom, and the
+    /// pixels to a point.
+    fn area(&self, text: &str) -> ([usize; 4], f32) {
+        let (width, height, _) = self.drawn;
+        let [bx, by, bw, _] = self.body().rect;
+        let scale = width as f32 / bw;
+        let [x, y, w, h] = self.text(text).rect;
+        let to = |at: f32, most: usize| ((at * scale).round().max(0.0) as usize).min(most - 1);
+        ([to(x - bx, width), to(y - by, height), to(x + w - bx, width), to(y + h - by, height)], scale)
+    }
+
+    fn pixel(&self, x: usize, y: usize) -> [u8; 3] {
+        let (width, _, bytes) = &self.drawn;
+        let at = (y * width + x) * 4;
+        [bytes[at], bytes[at + 1], bytes[at + 2]]
+    }
+
+    /// The colour `words` are drawn in, as `#rrggbb`: of the pixels in their box, the one least
+    /// like the ground at its corner.
+    fn ink(&self, words: &str) -> String {
+        let ([left, top, right, bottom], _) = self.area(words);
+        let ground = self.pixel(left, top);
+        let points = (top..=bottom).flat_map(|y| (left..=right).map(move |x| (x, y)));
+        let [r, g, b] = points.map(|(x, y)| self.pixel(x, y)).max_by_key(|&p| apart(p, ground)).expect("pixels");
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+
+    /// Whether `words` are drawn in `colour` (`#rrggbb`), to within what smoothing their edges
+    /// leaves of it.
+    fn inked(&self, words: &str, colour: &str) -> bool {
+        let channels = |hex: &str| [1, 3, 5].map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0));
+        apart(channels(&self.ink(words)), channels(colour)) <= 24
+    }
+
+    /// Where `words` are drawn across the window: the left and right of their glyphs, in points.
+    fn spread(&self, words: &str) -> [f32; 2] {
+        let ([left, top, right, bottom], scale) = self.area(words);
+        let ground = self.pixel(left, top);
+        let inked = |x: &usize| (top..=bottom).any(|y| apart(self.pixel(*x, y), ground) > 96);
+        let first = (left..=right).find(inked).unwrap_or_else(|| panic!("{words:?} are drawn"));
+        let last = (left..=right).rev().find(inked).expect("drawn");
+        let x = self.body().rect[0];
+        [x + first as f32 / scale, x + (last + 1) as f32 / scale]
+    }
+
+    /// The pages a designed message is drawn on in this window.
+    fn page(&self, scheme: Scheme) -> Arc<Kit> {
+        let pages = self.rt.state.theme.scheme(self.dark, Contrast::Standard).pages.clone();
+        match scheme {
+            Scheme::Light => pages.light,
+            Scheme::Dark => pages.dark,
+        }
+    }
+
+    /// Nothing drawn past the body's sides, and no words cut short.
+    fn keeps_to_the_body(&self, way: &str) {
+        let [x, _, width, _] = self.body().rect;
+        for e in self.within() {
+            let [left, _, wide, _] = e.rect;
+            let what = e.text.clone().unwrap_or_else(|| e.path.clone());
+            assert!(
+                left >= x - 0.5 && left + wide <= x + width + 0.5,
+                "{way}: {what:?} at {:?} past {x}..{}",
+                e.rect,
+                x + width
+            );
+            assert!(!e.text_cut, "{way}: {what:?} is cut short");
+        }
+    }
+}
+
+/// How far apart two colours are: their channels' differences, summed.
+fn apart(a: [u8; 3], b: [u8; 3]) -> i32 {
+    a.iter().zip(b).map(|(&a, b)| (i32::from(a) - i32::from(b)).abs()).sum()
+}
+
+#[derive(Clone, Copy)]
+enum Scheme {
+    Light,
+    Dark,
+}
+
+/// How a way reads in a failure.
+fn named((appearance, size): (Appearance, (f32, f32))) -> String {
+    format!("{appearance:?} at {} wide", size.0)
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1.5
+}
+
+/// The middle of `rect` across.
+fn middle([x, _, width, _]: [f32; 4]) -> f32 {
+    x + width / 2.0
+}
+
+/// The middle of a spread of glyphs.
+fn centre([left, right]: [f32; 2]) -> f32 {
+    (left + right) / 2.0
+}
+
+/// The right edge of `rect`.
+fn right([x, _, width, _]: [f32; 4]) -> f32 {
+    x + width
+}
+
+/// Whether `inner` lies within `outer`.
+fn holds(outer: [f32; 4], inner: [f32; 4]) -> bool {
+    let [x, y, w, h] = outer;
+    let [ix, iy, iw, ih] = inner;
+    ix >= x - 0.5 && iy >= y - 0.5 && ix + iw <= x + w + 0.5 && iy + ih <= y + h + 0.5
+}
+
+#[test]
+fn a_report_sits_centred_with_its_figures_side_by_side_and_its_table_on_its_grid() {
+    for way in WAYS {
+        let r = read(REPORT, way);
+        let way = named(way);
+        r.keeps_to_the_body(&way);
+        assert_eq!(r.body().fill, r.page(Scheme::Light).c.page, "{way}: made for a white page");
+
+        // The first card, framed in grey, as wide as the page keeps it or the room lets it be,
+        // in the middle.
+        let card = r.within().into_iter().find(|e| e.border_color.is_some_and(|c| c.hex() == "#dadce0ff"));
+        let card = card.expect("a framed card").rect;
+        let (body, [inside, _, inside_right, _]) = (r.body().rect, r.body().inset);
+        let room = body[2] - inside - inside_right;
+        assert!(near(card[2], room.min(458.0)), "{way}: {card:?} 458 wide, or as wide as the room, {room}");
+        assert!(near(middle(card), middle(body)), "{way}: {card:?} in the middle of {body:?}");
+
+        // Two figures on one line, either side of the card's middle, each over its label.
+        let (visits, views) = (r.spread("2.4K"), r.spread("31K"));
+        assert!(near(r.text("2.4K").rect[1], r.text("31K").rect[1]), "{way}: the figures on one line");
+        assert!(visits[1] < middle(card) && views[0] > middle(card), "{way}: {visits:?} and {views:?} either side");
+        assert!(near(middle(card) - centre(visits), centre(views) - middle(card)), "{way}: as far either side");
+        let label = r.text("Visits (web)");
+        assert!(near(centre(r.spread("Visits (web)")), centre(visits)), "{way}: the label under its figure");
+        assert!(label.rect[1] > r.text("2.4K").rect[1], "{way}: under it");
+        let size = label.text_style.as_ref().map(|style| style.size);
+        assert_eq!(size, Some(12.0), "{way}: `font: 400 12px` is 12 points, 400 its weight");
+
+        // A circle over each figure.
+        for (colour, figure) in [("#4285f4", visits), ("#34a853", views)] {
+            let dot = r.filled(colour);
+            let dot = dot.first().unwrap_or_else(|| panic!("{way}: a {colour} circle"));
+            let [_, _, w, h] = dot.rect;
+            assert!(near(w, 40.0) && near(h, 40.0) && dot.radius >= 19.5, "{way}: {colour} round, 40 across");
+            assert!(near(middle(dot.rect), centre(figure)), "{way}: the {colour} circle over its figure");
+        }
+
+        // The table: pages down the left, their visits down the right, row by row.
+        let pages = ["/tomatoes", "/compost", "/seeds"];
+        let counts = ["912", "418", "87"];
+        for row in 0..3 {
+            let (page, count) = (r.text(pages[row]).rect, r.text(counts[row]).rect);
+            assert!(near(r.spread(pages[row])[0], r.spread(pages[0])[0]), "{way}: pages line up on the left");
+            assert!(near(r.spread(counts[row])[1], r.spread(counts[0])[1]), "{way}: visits line up on the right");
+            assert!(r.spread(counts[row])[0] > middle(card), "{way}: visits on the right of the card");
+            assert!(near(page[1], count[1]), "{way}: a page and its visits on one row");
+            assert!(row == 0 || page[1] > r.text(pages[row - 1]).rect[1], "{way}: each row under the last");
+        }
+    }
+}
+
+#[test]
+fn a_letter_from_outlook_keeps_its_blank_lines_and_its_framed_grid() {
+    for way in WAYS {
+        let r = read(OUTLOOK, way);
+        let way = named(way);
+        r.keeps_to_the_body(&way);
+
+        // Its empty paragraphs are blank lines; lines with none between them touch.
+        let hello = r.text("Hi all,");
+        let line = hello.text_style.as_ref().expect("a text").line_height;
+        let plan = r.text("The planting plan for spring is below. Shout if your bed is missing.").rect;
+        let gap = plan[1] - (hello.rect[1] + hello.rect[3]);
+        assert!(gap >= 0.75 * line && gap <= 1.5 * line, "{way}: one blank line: {gap} between lines of {line}");
+        let (thanks, name) = (r.text("Thanks,").rect, r.text("Malee").rect);
+        assert!(near(name[1], thanks[1] + thanks[3]), "{way}: {thanks:?} and {name:?} touch");
+
+        // Its table: a grid of framed cells, a column's cells lined up.
+        let [bed, crop, north, peas] = ["Bed", "Crop", "North", "Peas"].map(|words| r.text(words).rect);
+        assert!(near(bed[1], crop[1]) && crop[0] > bed[0], "{way}: a row across");
+        assert!(near(north[0], bed[0]) && near(peas[0], crop[0]), "{way}: columns line up");
+        assert!(north[1] > bed[1] && near(north[1], peas[1]), "{way}: the next row under it");
+        let framed = r.within().into_iter().filter(|e| e.border_color.is_some()).count();
+        assert!(framed >= 6, "{way}: every cell framed, {framed} are");
+    }
+}
+
+/// The newsletter's first column.
+const MULCH: &str = "Mulch the empty beds before the first frost, and leave the leaves where the worms can find them.";
+
+#[test]
+fn a_newsletter_reads_in_its_own_dark_styles_in_the_dark_and_keeps_its_columns() {
+    for way in WAYS {
+        let r = read(NEWSLETTER, way);
+        let (scheme, sheet, heading, words) = match way.0 {
+            Appearance::Dark => (Scheme::Dark, "#1b221d", "#cfe8d6", "#d0d0d0"),
+            _ => (Scheme::Light, "#ffffff", "#1d3b2a", "#333333"),
+        };
+        let wide = way.1 == WIDE;
+        let way = named(way);
+        r.keeps_to_the_body(&way);
+        assert_eq!(r.body().fill, r.page(scheme).c.page, "{way}: on the page of the scheme it reads in");
+
+        // Its sheet, in the scheme's colours, kept to its width in the middle.
+        let sheet = r.box_of(sheet);
+        assert!(sheet[2] <= 560.0 + 0.5, "{way}: {sheet:?} kept to 560 wide");
+        assert!(near(middle(sheet), middle(r.body().rect)), "{way}: in the middle");
+        assert!(r.inked("Winter beds", heading), "{way}: its headings in {heading}, not {}", r.ink("Winter beds"));
+        assert!(r.inked(MULCH, words), "{way}: its words in {words}, not {}", r.ink(MULCH));
+
+        // Two columns side by side, sharing the sheet.
+        let (winter, swap) = (r.text("Winter beds").rect, r.text("Seed swap").rect);
+        assert!(near(winter[1], swap[1]) && swap[0] > middle(sheet) - 1.0, "{way}: columns side by side");
+        if wide {
+            assert!(near(swap[0] - winter[0], sheet[2] / 2.0), "{way}: each half of the sheet");
+        }
+
+        // Its button: white words on a green box, in the middle.
+        let button = r.box_of("#2f7d4f");
+        let label = r.spread("Save a seat");
+        assert!(button[0] < label[0] && label[1] < right(button), "{way}: {label:?} on {button:?}");
+        assert!(near(centre(label), middle(button)) && near(middle(button), middle(sheet)), "{way}: in the middle");
+        assert!(r.inked("Save a seat", "#ffffff"), "{way}: white on green, not {}", r.ink("Save a seat"));
+    }
+}
+
+/// The bill's title.
+const TITLE: &str = "ใบแจ้งค่าบริการประจำเดือนพฤศจิกายน";
+
+#[test]
+fn a_thai_bill_wraps_between_its_words_within_its_card_and_lines_up_its_amounts() {
+    for way in WAYS {
+        let r = read(THAI_INVOICE, way);
+        let way = named(way);
+        r.keeps_to_the_body(&way);
+        assert_eq!(r.body().fill, r.page(Scheme::Light).c.page, "{way}: made for a white page");
+
+        // Its card, in the middle, its title on a green band across its top.
+        let card = r.box_of("#ffffff");
+        assert!(card[2] <= 520.0 + 0.5 && near(middle(card), middle(r.body().rect)), "{way}: {card:?} in the middle");
+        let band = r.box_of("#0b6e4f");
+        assert!(holds(band, r.text(TITLE).rect) && holds(card, band), "{way}: the title on the band, on the card");
+        assert!(r.inked(TITLE, "#ffffff"), "{way}: white on green, not {}", r.ink(TITLE));
+
+        // Its letter, written without spaces between words, wraps within the card.
+        let letter = r.within().into_iter().find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("เรียนลูกค้า")));
+        let letter = letter.expect("its letter");
+        let line = letter.text_style.as_ref().expect("a text").line_height;
+        assert!(holds(card, letter.rect), "{way}: {:?} within {card:?}", letter.rect);
+        assert!(letter.rect[3] >= 2.0 * line, "{way}: on several lines of {line}: {:?}", letter.rect);
+
+        // Its charges: what each is from the card's left, how much to its right.
+        let items = ["ค่าบริการรายเดือน", "ค่าเช่าอุปกรณ์", "ยอดชำระทั้งสิ้น"];
+        let amounts = ["599.00", "50.00", "649.00"];
+        for row in 0..3 {
+            let (item, amount) = (r.spread(items[row]), r.spread(amounts[row]));
+            assert!(near(item[0], r.spread(items[0])[0]), "{way}: what each is lines up on the left");
+            assert!(item[0] - card[0] < 32.0, "{way}: {item:?} from the card's left, {card:?}");
+            assert!(near(amount[1], r.spread(amounts[0])[1]), "{way}: amounts line up on the right");
+            assert!(right(card) - amount[1] < 32.0, "{way}: {amount:?} to the card's right, {card:?}");
+        }
+    }
+}
+
+/// The banner's heading.
+const OPENS: &str = "The garden opens in March";
+
+#[test]
+fn a_banner_holds_its_words_over_its_picture() {
+    for way in WAYS {
+        let r = read(BANNER, way);
+        let way = named(way);
+        r.keeps_to_the_body(&way);
+        assert_eq!(r.body().fill, r.page(Scheme::Light).c.page, "{way}: made for a white page");
+
+        // The banner, in its colour under its picture, kept to its width in the middle.
+        let banner = r.filled("#264653");
+        let banner = *banner.first().unwrap_or_else(|| panic!("{way}: its banner"));
+        let room = banner.rect;
+        assert!(room[2] <= 600.0 + 0.5 && near(middle(room), middle(r.body().rect)), "{way}: {room:?} in the middle");
+        let at = r.elements.iter().position(|e| std::ptr::eq(e, banner)).expect("the banner");
+        let picture = r.elements.iter().find(|e| e.parent == Some(at) && e.text.is_none() && e.rect == room);
+        assert!(picture.is_some(), "{way}: its picture across the whole banner");
+
+        // Its words on it, white and in the middle, under the room it set above them.
+        let heading = r.text(OPENS).rect;
+        assert!(holds(room, heading) && near(centre(r.spread(OPENS)), middle(room)), "{way}: {heading:?} on it");
+        assert!(near(heading[1] - room[1], 48.0), "{way}: 48 points above its words");
+        assert!(r.inked(OPENS, "#ffffff"), "{way}: white on it, not {}", r.ink(OPENS));
+        let under = r.text("Members come in free; guests pay at the gate.").rect;
+        assert!(under[1] >= room[1] + room[3], "{way}: what follows under it");
+    }
+}
