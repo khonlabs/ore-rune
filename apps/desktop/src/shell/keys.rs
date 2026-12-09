@@ -27,6 +27,7 @@ use ore_ui::prose::TextScale;
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, Tx};
 use rune_kit::shell;
 
+use super::room;
 use crate::App;
 use crate::app::{Half, Mail};
 
@@ -214,7 +215,7 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
     let keys = if s.half == Half::Calendar && calendar::keys::takes(&keys) { NONE } else { keys };
     let (title, enabled) = match action {
         Action::Settings => ("Settings…", true),
-        Action::Sidebar if s.sidebar.is_open() => ("Hide Sidebar", true),
+        Action::Sidebar if room::shows(s) => ("Hide Sidebar", true),
         Action::Sidebar => ("Show Sidebar", true),
         Action::NewMessage => (action.title(), !s.store.accounts().is_empty()),
         Action::GetMail => (action.title(), s.can_get_mail()),
@@ -256,7 +257,7 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         // From the search field too: it selects what was typed, to type over. The calendar's
         // heads its sidebar, which shows to hold it.
         Action::Search if s.half == Half::Calendar => {
-            s.sidebar.set_open(true);
+            room::show(s);
             s.calendar.half.focus_search();
             true
         }
@@ -266,7 +267,7 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         }
         Action::Undo => s.undo(tx.clock()),
         Action::Sidebar => {
-            s.sidebar.toggle();
+            room::toggle(s);
             true
         }
         Action::Settings => {

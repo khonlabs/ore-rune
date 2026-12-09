@@ -10,17 +10,21 @@ use ore_feature_settings as settings;
 use ore_feature_sidebar as sidebar;
 use ore_ui::split::DetailSplit;
 use ore_ui::{Contrast, Scheme, icons, space, wash, widgets};
-use rune::{Cx, El, Icon, Spring, col, el, row};
+use rune::{Cx, El, Icon, Spring, col, el, row, text};
 use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitView, TOOLBAR_HEIGHT, Toolbar};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, SegmentedControl};
 
+use super::room::{self, Room};
 use super::{keys, notices, unopened};
 use crate::App;
 use crate::app::{Half, Mail};
 
-/// The list and the reader never get narrower than this, in points, while both show.
-const LIST_MIN: f32 = 280.0;
-const READER_MIN: f32 = 360.0;
+/// The list and the reader never get narrower than this, in points, while both show: a window
+/// without room for the sidebar beside them folds it away ([`room`]).
+pub(super) const LIST_MIN: f32 = 280.0;
+pub(super) const READER_MIN: f32 = 360.0;
+/// The least a title over the toolbar shows in, cut short: where its buttons leave less, it goes.
+const TITLE_LEAST: f32 = 8.0 * space::GRID;
 
 /// The half of the window that shows, in rune-kit's window shell, the composers docked over the
 /// foot of the content: sidebar | message list | reader, while a message is chosen, for the mail,
@@ -64,8 +68,12 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         Half::Mail => sidebar::view(s, scheme, Some(sidebar_footer(s, scheme, &mut layer))),
         Half::Calendar => calendar::sidebar::view(s, scheme, calendar_footer(s, scheme)),
     };
-    let window = SplitView::new(main)
-        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, side)
+    let window = SplitView::new(main);
+    let window = match Room::of(cx.window_size().0, s.sidebar.min_width()) {
+        Room::Docked(most) => window.sidebar(&room::docked(&s.sidebar, most), |s: &mut App| &mut s.sidebar, side),
+        Room::Over => window.sidebar(&room::floating(s), |s: &mut App| &mut s.floating_sidebar, side),
+    };
+    let window = window
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(space::FRAME_INSET)
@@ -86,7 +94,8 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .spring(Spring::new(0.18, 0.0)),
         )
         .reduced_motion(cx.is_reduced_motion())
-        .build(k);
+        .build(k)
+        .on_layout(|s: &mut App, rect: [f32; 4]| s.window_width = rect[2]);
 
     reader::overlays(s, scheme, &mut layer);
     if s.half == Half::Calendar {
@@ -131,12 +140,38 @@ fn mail(s: &App, scheme: &Scheme) -> El {
 /// The mail's toolbar: the buttons that write a new message and get new mail, the open mailbox's
 /// name, the reader's actions.
 fn mail_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
-    Toolbar::new()
+    let toolbar = Toolbar::new()
         .leading(halves(s, scheme))
         .leading(new_message(s, scheme))
         .leading(get_mail(s, scheme))
-        .title(message_list::title(s))
-        .trailing(reader::actions(s, scheme))
+        .trailing(reader::actions(s, scheme));
+    match toolbar_title(message_list::title(s), scheme) {
+        Some(title) => toolbar.center(title),
+        None => toolbar,
+    }
+}
+
+/// `title` centred over the toolbar, as rune-kit's `Toolbar::title` sets it, and cut short where
+/// the toolbar's buttons leave it less room either side of the middle: none at all where that is
+/// under [`TITLE_LEAST`].
+fn toolbar_title(title: &str, scheme: &Scheme) -> Option<El> {
+    let k = &scheme.kit;
+    let title = text(title.to_owned()).key("title").font(k.ty.ui_medium).color(k.c.text_base).truncate();
+    match toolbar_title_room() {
+        Some(room) if room < TITLE_LEAST => None,
+        Some(room) => Some(title.max_w(room)),
+        None => Some(title),
+    }
+}
+
+/// How wide a title centred over the toolbar can be, as it was last laid out, without reaching the
+/// buttons either side: twice the lesser way from its middle to the spacer's ends, which lie a gap
+/// short of them. None before its first layout.
+fn toolbar_title_room() -> Option<f32> {
+    let band = rune::memo::layout_with("toolbar", |rect| rect)?;
+    let [x, _, w, _] = rune::memo::layout_in_with("toolbar", "spacer", |rect| rect)?;
+    let middle = band[0] + band[2] / 2.0;
+    Some((2.0 * (middle - x).min(x + w - middle)).max(0.0))
 }
 
 /// The calendar's toolbar: the buttons that add an event and refresh the calendars, the page it
