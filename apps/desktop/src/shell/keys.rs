@@ -54,6 +54,8 @@ pub(crate) enum Action {
 
 /// c or ⌘N: a new message. The chord works from wherever the keyboard is, a composer included.
 pub(crate) const NEW_MESSAGE: Keys = Keys::single('c').or(&[command(ChordKey::Char('n'))]);
+/// ⇧⌘N: asks every server what changed, now. The chord works from wherever the keyboard is.
+pub(crate) const GET_MAIL: Keys = Keys::chords(&[command(ChordKey::Char('n')).with(ChordMod::Shift)]);
 /// No keys.
 const NONE: Keys = Keys::chords(&[]);
 /// ⌘Z: takes back the last change.
@@ -62,7 +64,7 @@ pub(crate) const UNDO: Keys = Keys::chords(&[command(ChordKey::Char('z'))]);
 /// The window's keys for the mail, in the order Settings lists them.
 const WINDOW: [(Action, Keys); 5] = [
     (Action::NewMessage, NEW_MESSAGE),
-    (Action::GetMail, Keys::chords(&[command(ChordKey::Char('n')).with(ChordMod::Shift)])),
+    (Action::GetMail, GET_MAIL),
     (Action::Search, Keys::single('/').or(&[command(ChordKey::Char('f'))])),
     (Action::Undo, UNDO),
     (Action::Settings, Keys::chords(&[settings::OPEN])),
@@ -93,8 +95,8 @@ const LIST: [(Action, Keys); 6] = [
 ];
 
 impl Action {
-    /// What it does, as Settings names it.
-    fn title(self) -> &'static str {
+    /// What it does, as Settings, the menu bar and the toolbar name it.
+    pub(super) fn title(self) -> &'static str {
         match self {
             Self::NewMessage => "New Message",
             Self::GetMail => "Get All New Mail",

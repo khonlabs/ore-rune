@@ -25,8 +25,9 @@ const READER_MIN: f32 = 360.0;
 /// The half of the window that shows, in rune-kit's window shell, the composers docked over the
 /// foot of the content: sidebar | message list | reader, while a message is chosen, for the mail,
 /// sidebar | page for the calendar. The toolbar starts with the switch between the halves, then
-/// carries the half's own: the button that writes a new message, the open mailbox's name and the
-/// reader's actions; or the calendar's page, and the way to the pages around it.
+/// carries the half's own: the buttons that write a new message and get new mail, the open
+/// mailbox's name and the reader's actions; or the buttons that add an event and refresh the
+/// calendars, the calendar's page, and the way to the pages around it.
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // A click presses a button without taking the keyboard, as AppKit's do: the window's keys
     // (e, j, ⌘Z…) keep working after it, and a button that goes with what it did leaves no
@@ -127,23 +128,25 @@ fn mail(s: &App, scheme: &Scheme) -> El {
     }
 }
 
-/// The mail's toolbar: the button that writes a new message, the open mailbox's name, the
-/// reader's actions.
+/// The mail's toolbar: the buttons that write a new message and get new mail, the open mailbox's
+/// name, the reader's actions.
 fn mail_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
     Toolbar::new()
         .leading(halves(s, scheme))
         .leading(new_message(s, scheme))
+        .leading(get_mail(s, scheme))
         .title(message_list::title(s))
         .trailing(reader::actions(s, scheme))
 }
 
-/// The calendar's toolbar: the button that adds an event, the page it shows, which opens Go to
-/// Date…'s month in `layer`, then the way to the pages around it and the views. The search field
-/// heads the calendar's sidebar.
+/// The calendar's toolbar: the buttons that add an event and refresh the calendars, the page it
+/// shows, which opens Go to Date…'s month in `layer`, then the way to the pages around it and the
+/// views. The search field heads the calendar's sidebar.
 fn calendar_toolbar(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> Toolbar {
     Toolbar::new()
         .leading(halves(s, scheme))
         .leading(calendar::new_event_button(s, scheme, s.choices.single_keys))
+        .leading(calendar::refresh_button(s, scheme))
         .leading(calendar::heading(s, scheme, layer))
         .trailing(calendar::navigation(s, scheme, toolbar_spare(), layer))
 }
@@ -208,6 +211,26 @@ fn new_message(s: &App, scheme: &Scheme) -> El {
         button = button.shortcut(hint);
     }
     button.build(&scheme.kit).key("new-message")
+}
+
+/// The button that asks every account's server what changed, now: Get Mail, beside the one that
+/// writes a new message, as both act on the whole window. Its glyph turns into a loader while a
+/// check runs long enough to notice, Ore's own every few minutes too. Off while there is no server
+/// to ask.
+fn get_mail(s: &App, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let title = keys::Action::GetMail.title();
+    let mut button = widgets::working_button(k, &icons::REFRESH, s.is_checking_mail())
+        .label(title)
+        .help(title)
+        .disabled(!s.can_get_mail())
+        .on_press(|s: &mut App| {
+            s.get_mail();
+        });
+    if let Some(hint) = keys::GET_MAIL.hint(s.choices.single_keys) {
+        button = button.shortcut(hint);
+    }
+    button.build(k).key("get-mail")
 }
 
 #[cfg(test)]

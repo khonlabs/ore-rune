@@ -132,6 +132,11 @@ impl Syncs {
         !self.lines.is_empty() || !self.stopped.is_empty() || self.calendars.can_refresh()
     }
 
+    /// Whether any account's server is being checked whole: a full pass, the person's or Ore's own.
+    fn is_checking(&self) -> bool {
+        self.lines.values().any(|line| matches!(line.syncing.state().status(), Status::Checking))
+    }
+
     /// Where keeping `account` in step stands; None when Ore can't reach its server.
     fn status(&self, account: AccountId) -> Option<Status> {
         if let Some(line) = self.lines.get(&account) {
@@ -574,6 +579,11 @@ impl App {
     /// Whether Get Mail would ask any server or calendar service anything.
     pub(crate) fn can_get_mail(&self) -> bool {
         self.syncs.can_refresh()
+    }
+
+    /// Whether any account's server is being checked for mail now, as Get Mail does.
+    pub(crate) fn is_checking_mail(&self) -> bool {
+        self.syncs.is_checking()
     }
 
     /// Asks every account's server and calendar service what changed, now: Get Mail. False when

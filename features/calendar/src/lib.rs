@@ -58,7 +58,7 @@ use rune::{Derived, El, Tx, col, row};
 
 pub use browsing::{Aside, Browsing, Picked};
 pub use choices::{CalendarChoice, CalendarChoices, HourHeight, WeekStart, WorkingHours};
-pub use header::{heading, navigation, new_event_button};
+pub use header::{heading, navigation, new_event_button, refresh_button};
 pub use page::{Kind, Page, Weeks, month_and_year, stepped};
 pub use settings::settings_page;
 
