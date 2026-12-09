@@ -55,6 +55,15 @@ fn going_to_a_day_on_the_page_keeps_the_pick_and_one_off_it_lets_it_go() {
     assert_eq!(browsing.anchor(), date(2026, 12, 11));
     browsing.go_to(date(2026, 12, 25));
     assert_eq!(browsing.picked(), None);
+
+    // December's page ends on Saturday 2 January, the first days of the month after.
+    let mut month = self::browsing(Kind::Month);
+    month.pick(Some(standup()));
+    month.go_to(date(2026, 12, 20));
+    assert_eq!(month.picked(), Some(&standup()), "the same page");
+    month.go_to(date(2027, 1, 2));
+    assert_eq!(month.page(), &Page::new(Kind::Month, date(2027, 1, 2), SUNDAY_WEEKS), "January's page");
+    assert_eq!(month.picked(), None, "a day on December's page, but January's is another");
 }
 
 #[test]

@@ -25,7 +25,11 @@ fn mailed() -> Invitation {
         location: String::new(),
         details: String::new(),
         time: tuesday(10, 11),
-        organizer: None,
+        organizer: Some(crate::event::Person {
+            email: Some("Mika@Ore.Example".to_owned()),
+            name: None,
+            is_self: false,
+        }),
         attendees: Vec::new(),
         recurrence: None,
         cancelled: false,
@@ -76,6 +80,22 @@ fn the_copy_on_the_account_it_came_to_comes_first_then_another_of_the_persons_ow
 }
 
 #[test]
+fn an_invitation_from_another_organizer_under_the_same_uid_is_not_answered_through_the_copy() {
+    let copy = offsite_on(PLOY, "offsite", Response::NeedsAction);
+    let mallory = crate::event::Person { email: Some("mallory@evil.example".to_owned()), name: None, is_self: false };
+    let forged = Invitation { title: "Lunch?".to_owned(), organizer: Some(mallory), ..mailed() };
+    assert_eq!(standing(vec![copy.clone()], &forged, HOME).event, OnCalendar::Missing);
+    let unsigned = Invitation { organizer: None, ..mailed() };
+    assert_eq!(standing(vec![copy.clone()], &unsigned, HOME).event, OnCalendar::Missing, "naming no one");
+    let own = Event { organizer: None, ..copy };
+    assert_eq!(
+        standing(vec![own], &forged, HOME).event,
+        OnCalendar::Held(id(PLOY, "offsite", None)),
+        "the person's own"
+    );
+}
+
+#[test]
 fn a_copy_on_a_calendar_not_the_persons_own_is_no_copy_of_theirs() {
     let shared = offsite_on(TEAM, "offsite", Response::NeedsAction);
     assert_eq!(standing(vec![shared], &mailed(), HOME).event, OnCalendar::Missing);
@@ -99,7 +119,9 @@ fn among_the_persons_copies_one_they_are_a_guest_on_comes_before_one_they_are_no
 #[test]
 fn the_organizers_own_copy_holds_the_event_with_nothing_to_answer() {
     let mine = Event { uid: Some(OFFSITE.to_owned()), ..review() };
-    assert_eq!(standing(vec![mine], &mailed(), HOME).event, OnCalendar::Held(id(PLOY, "review", None)));
+    let me = crate::event::Person { email: Some(ME.to_owned()), name: None, is_self: false };
+    let sent = Invitation { organizer: Some(me), ..mailed() };
+    assert_eq!(standing(vec![mine], &sent, HOME).event, OnCalendar::Held(id(PLOY, "review", None)));
 }
 
 /// Ploy's weekly offsite from Tuesday 8 December, 10–11, answered `response`.

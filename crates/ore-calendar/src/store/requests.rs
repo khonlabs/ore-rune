@@ -134,6 +134,19 @@ impl CalendarStore {
         }
     }
 
+    /// What `account`'s services were asked and haven't answered will never be answered: whoever
+    /// asked them stopped, at `now`. Each is asked again later, as one that didn't reach its
+    /// service, its call saying it may have.
+    pub fn lose_answers(&mut self, account: AccountId, now: Timestamp) {
+        let asked: Vec<RequestId> = self.requests_of(account).map(|request| request.id).collect();
+        for id in asked {
+            let Some(request) = self.requests.get_mut(&id) else { continue };
+            if step(&mut request.stage, Signal::Unreachable(now)) != Effect::None {
+                self.journal.requests.insert(id);
+            }
+        }
+    }
+
     /// Asks again, from `now`, for a change its service refused; false when `id` names none.
     pub fn retry(&mut self, id: RequestId, now: Timestamp) -> bool {
         let Some(request) = self.requests.get_mut(&id) else { return false };
@@ -350,7 +363,8 @@ impl CalendarStore {
     }
 
     /// The services' copies take in `work`, done by their service, noting the families in
-    /// `changed`. A single event or a series it cancels is gone, with its instances.
+    /// `changed`. A single event or a series it cancels is gone, with its instances. The rows it
+    /// leaves are the service's now, so a reading of their calendar under way keeps them.
     fn take_in(&mut self, work: &Work, changed: &mut BTreeSet<EventId>) {
         let mut copies = self.made_over_copies(work);
         copies.drop_deleted();
@@ -360,8 +374,10 @@ impl CalendarStore {
             }
         }
         for row in copies.rows() {
-            self.journal.events.insert(row.id());
-            changed.insert(row.id().whole());
+            let id = row.id();
+            self.note_listed(&id);
+            self.journal.events.insert(id.clone());
+            changed.insert(id.whole());
             self.server.insert(row.clone());
         }
     }

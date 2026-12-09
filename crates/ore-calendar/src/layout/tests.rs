@@ -111,6 +111,12 @@ fn whole_days_and_events_a_day_long_are_bars_even_on_a_short_day() {
     let short_day = EventTime::timed(at("2026-03-08T05:00:00Z"), at("2026-03-09T04:00:00Z"), None);
     assert!(is_spanning(&short_day, &new_york));
     assert!(!is_spanning(&short_day, &utc));
+    // 1 November 2026 in New York is 25 hours: 00:00 to 23:00 is 24 hours, within the day.
+    let long_day = EventTime::timed(at("2026-11-01T04:00:00Z"), at("2026-11-02T05:00:00Z"), None);
+    assert!(is_spanning(&long_day, &new_york));
+    let most_of_it = EventTime::timed(at("2026-11-01T04:00:00Z"), at("2026-11-02T04:00:00Z"), None);
+    assert!(!is_spanning(&most_of_it, &new_york));
+    assert_eq!(grid_minutes(&most_of_it, date(2026, 11, 1), &new_york), Some([0, 23 * 60]));
 }
 
 #[test]

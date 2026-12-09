@@ -24,8 +24,8 @@ pub enum Listing {
     Glimpsed,
     /// Every event from a year back on; what changed since is read from `token`.
     Read { token: String },
-    /// Being read again whole from `since` on, its token having run out: an event of that stretch
-    /// its service doesn't list again by the end is gone.
+    /// Being read whole from `since` on, after a first look at its weeks or its token having run
+    /// out: an event of that stretch its service doesn't list again by the end is gone.
     Rereading { since: Timestamp },
 }
 
@@ -127,9 +127,9 @@ impl CalendarStore {
         shown.into_iter().chain(read_before).map(|calendar| calendar.id).collect()
     }
 
-    /// Starts reading calendar `id` again whole from `since` on: its token ran out, or the try
-    /// before was cut off. The rows this try lists are noted afresh, for the end of it to take out
-    /// those it didn't.
+    /// Starts reading calendar `id` whole from `since` on: after a first look at its weeks, once
+    /// its token ran out, or as the try before was cut off. The rows this try lists are noted
+    /// afresh, for the end of it to take out those it didn't.
     pub fn begin_rereading(&mut self, id: CalendarId, since: Timestamp) {
         let Some(listed) = self.listed.get_mut(&id) else { return };
         listed.listing = Listing::Rereading { since };
@@ -147,9 +147,6 @@ impl CalendarStore {
         };
         let mut changed = BTreeSet::new();
         for event in page.events.into_iter().filter(|event| event.calendar == page.calendar) {
-            if let Some(relisted) = self.relisted.get_mut(&page.calendar) {
-                relisted.insert(event.id());
-            }
             self.take_copy(event, &mut changed);
         }
         for id in &page.removed {
@@ -173,6 +170,7 @@ impl CalendarStore {
     /// series from making it.
     pub(super) fn take_copy(&mut self, event: Event, changed: &mut BTreeSet<EventId>) {
         let id = event.id();
+        self.note_listed(&id);
         let gone = event.status == Status::Cancelled && !matches!(event.series, Series::Instance { .. });
         if gone {
             self.remove_server_family(&id, changed);
@@ -204,6 +202,14 @@ impl CalendarStore {
         let same = kept.etag.is_some() && kept.etag == event.etag && **kept == *event;
         let older = matches!((event.updated, kept.updated), (Some(incoming), Some(kept)) if incoming < kept);
         !same && !older
+    }
+
+    /// Notes `id` as a row its service holds now, for a reading of its calendar under way: its end
+    /// keeps the row, whether a page listed it or it was made or changed here meanwhile.
+    pub(super) fn note_listed(&mut self, id: &EventId) {
+        if let Some(relisted) = self.relisted.get_mut(&id.calendar) {
+            relisted.insert(id.clone());
+        }
     }
 
     fn remove_server_family(&mut self, id: &EventId, changed: &mut BTreeSet<EventId>) {
@@ -240,7 +246,8 @@ impl CalendarStore {
         match &row.series {
             Series::Recurring(recurrence) => recurrence
                 .last_start(row.time.instance_start(), &zone)
-                .is_some_and(|last| last + window.duration() < since),
+                .and_then(|last| last.saturating_add(window.duration()).ok())
+                .is_some_and(|end| end < since),
             Series::Single | Series::Instance { .. } => window.end < since,
         }
     }

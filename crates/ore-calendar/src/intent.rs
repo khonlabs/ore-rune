@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use jiff::civil::Weekday;
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_core::AccountId;
 
@@ -222,15 +222,15 @@ pub fn copy_of(event: &Event, calendar: &Calendar, time: EventTime, random: &mut
 }
 
 /// `changes`, made to one occurrence of `series` (at `occurrence`), as a change to the series: its
-/// time moved as the occurrence's was, and a weekly series on one weekday moved to another day
-/// following it there, unless the change says itself how the series repeats. `zone` is the one
-/// the series counts in.
+/// time moved as the occurrence's was, and a rule that takes its day from the series' first day
+/// (weekly on one weekday, monthly on a date or a weekday's place) following it to its new day,
+/// unless the change says itself how the series repeats. `zone` is the one the series counts in.
 pub fn series_changes(series: &Event, occurrence: &EventTime, changes: EventChanges, zone: &TimeZone) -> EventChanges {
     let Some(moved) = &changes.time else { return changes };
     let time = series.time.moved_by(occurrence, moved, zone);
     let recurrence = match (&changes.recurrence, &series.series) {
         (None, Series::Recurring(recurrence)) => {
-            let following = recurrence.moving_weekday(weekday(&series.time, zone), weekday(&time, zone));
+            let following = recurrence.moving_first_day(first_day(&series.time, zone), first_day(&time, zone));
             (following != *recurrence).then_some(RecurrenceChange::Repeats(following))
         }
         (chosen, _) => chosen.clone(),
@@ -253,11 +253,11 @@ pub fn following_series(
     Event { series: Series::Recurring(recurrence), ..copy_of(series, calendar, time, random) }
 }
 
-/// The weekday `time` starts on: its own zone's, else `zone`'s.
-fn weekday(time: &EventTime, zone: &TimeZone) -> Weekday {
+/// The day `time` starts on: its own zone's, else `zone`'s.
+fn first_day(time: &EventTime, zone: &TimeZone) -> Date {
     match time {
-        EventTime::AllDay { start, .. } => start.weekday(),
-        EventTime::Timed { start, .. } => start.to_zoned(time.zone().unwrap_or_else(|| zone.clone())).weekday(),
+        EventTime::AllDay { start, .. } => *start,
+        EventTime::Timed { start, .. } => start.to_zoned(time.zone().unwrap_or_else(|| zone.clone())).date(),
     }
 }
 

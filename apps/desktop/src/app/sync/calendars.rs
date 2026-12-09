@@ -139,7 +139,7 @@ impl CalendarSyncs {
             polled.problems.extend(told(title(mail, account), &setbacks));
         }
         polled.changed |= !stopped.is_empty();
-        polled.problems.extend(self.stop(mail, stopped));
+        polled.problems.extend(self.stop(mail, store, stopped, now));
         polled
     }
 
@@ -207,7 +207,7 @@ impl CalendarSyncs {
         let Some(line) = self.lines.get_mut(&account) else { return Vec::new() };
         match line.handle(store, event, now) {
             Ok(()) => Vec::new(),
-            Err(Stopped) => self.stop(mail, vec![account]),
+            Err(Stopped) => self.stop(mail, store, vec![account], now),
         }
     }
 
@@ -258,7 +258,7 @@ impl CalendarSyncs {
         let job = line.syncing.add(store, remote, now);
         match line.hand_over(store, job, now) {
             Ok(()) => Vec::new(),
-            Err(Stopped) => self.stop(mail, vec![account]),
+            Err(Stopped) => self.stop(mail, store, vec![account], now),
         }
     }
 
@@ -290,7 +290,7 @@ impl CalendarSyncs {
         let job = line.syncing.find_busy(store, query, now);
         match line.hand_over(store, job, now) {
             Ok(()) => Vec::new(),
-            Err(Stopped) => self.stop(mail, vec![account]),
+            Err(Stopped) => self.stop(mail, store, vec![account], now),
         }
     }
 
@@ -327,14 +327,22 @@ impl CalendarSyncs {
                 stopped.push(account);
             }
         }
-        self.stop(mail, stopped)
+        self.stop(mail, store, stopped, now)
     }
 
-    /// Keeps `accounts`, whose calendar workers stopped, here alone until Get Mail, giving up on the
-    /// calendars they were adding and what they were asking: what to tell the person.
-    fn stop(&mut self, mail: &MailStore, accounts: Vec<AccountId>) -> Vec<String> {
+    /// Keeps `accounts`, whose calendar workers stopped at `now`, here alone until Get Mail, giving
+    /// up on the calendars they were adding and what they were asking; the changes they were asking
+    /// their services for wait to be asked again. What to tell the person.
+    fn stop(
+        &mut self,
+        mail: &MailStore,
+        store: &mut CalendarStore,
+        accounts: Vec<AccountId>,
+        now: Timestamp,
+    ) -> Vec<String> {
         let mut problems = Vec::with_capacity(accounts.len());
         for account in accounts {
+            store.lose_answers(account, now);
             if let Some(mut line) = self.lines.remove(&account) {
                 line.syncing.give_up(&worker_stopped());
                 self.given_up.extend(Added::all(account, line.syncing.take_added()));

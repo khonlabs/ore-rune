@@ -43,7 +43,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::busy::{BusyQuery, BusyTimes};
-use ore_calendar::calendar::CalendarId;
+use ore_calendar::calendar::{Calendar, CalendarId};
 use ore_calendar::event::EventId;
 use ore_calendar::intent::CalendarIntent;
 use ore_calendar::layout::days_of;
@@ -83,8 +83,9 @@ pub trait CalendarHost: 'static {
     /// Why calendar `id`'s events couldn't be read the last time its account's were read whole,
     /// when they couldn't.
     fn unread_calendar(&self, id: CalendarId) -> Option<ServerError>;
-    /// Makes the change the person asked for.
-    fn change_calendars(&mut self, intent: CalendarIntent);
+    /// Makes the change the person asked for. False when it is refused, the person told why: the
+    /// event it changes is gone, or they may no longer change it.
+    fn change_calendars(&mut self, intent: CalendarIntent) -> bool;
     /// Asks the person to sign in to `account` again, whose calendar service waits for it.
     fn sign_in_again(&mut self, account: AccountId);
     /// Whether there is a calendar service to ask what changed: an account Ore keeps the calendars
@@ -475,11 +476,25 @@ pub fn calendar_added<H: CalendarHost>(
     sidebar::add_calendar::answer(host, account, remote, result);
 }
 
-/// Puts away what the calendar asks about that has gone, as the calendars or the accounts change:
-/// the settings of a calendar no longer listed, and Add Calendar for an account no longer here.
+/// Puts away what the calendar holds of what has gone, as the calendars, their events or the
+/// accounts change: a calendar's menu and settings once it is no longer listed, Add Calendar for an
+/// account no longer here, and the event picked, its details and its menu, once no page or search
+/// would draw it: it is gone, or its calendar's events are hidden. Nothing then waits on a menu
+/// that can't show, and no key reaches an event out of sight. The host calls it after every change
+/// to the calendars.
 pub fn follow<H: CalendarHost>(host: &mut H) {
-    sidebar::calendar_settings::follow(host);
-    sidebar::add_calendar::follow(host);
+    sidebar::follow(host);
+    event_menu::follow(host);
+    let store = host.calendars();
+    if host.calendar_half().browsing.picked().is_some_and(|id| !shows(store, id)) {
+        host.calendar_half_mut().browsing.pick(None);
+    }
+}
+
+/// Whether event `id` is in the calendar, on a calendar whose events show: one a page or a search
+/// may draw.
+fn shows(store: &CalendarStore, id: &EventId) -> bool {
+    store.calendar(id.calendar).is_some_and(Calendar::is_shown) && store.occurrence(id).is_some()
 }
 
 /// The calendar's page, as the view the person chose draws it, with the details of the event whose

@@ -93,6 +93,15 @@ fn the_calendar_header_folds_its_views_into_a_menu_before_it_cuts_the_title_shor
     resize(&mut rt, crate::SIZE.0);
     assert!(rt.presented("calendar-views/segment2").is_some(), "the tabs again, Month among them");
     assert!(rt.presented("calendar-view-button").is_none());
+
+    resize(&mut rt, 900.0);
+    click(&mut rt, &woken, "calendar-view-button");
+    resize(&mut rt, crate::SIZE.0);
+    assert!(rt.presented("calendar-view-week").is_some(), "the menu open stays, the window grown wide");
+    click(&mut rt, &woken, "calendar-view-week");
+    assert!(!rt.state.calendar.half.is_asking(), "closed, the keys move the calendar again");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.presented("calendar-views/segment1").is_some(), "then the tabs");
 }
 
 #[test]

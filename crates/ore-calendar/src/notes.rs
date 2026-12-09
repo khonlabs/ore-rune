@@ -150,6 +150,9 @@ enum List {
 const PARAGRAPHS: &[&str] =
     &["p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "table", "hr", "dl", "figure"];
 
+/// How many lists in a list item is set in at most.
+const DEEPEST_LIST: usize = 8;
+
 /// Elements that start their words on a line of their own.
 const LINES: &[&str] = &[
     "div",
@@ -215,9 +218,10 @@ impl Reader {
         }
     }
 
-    /// Starts a list item with its bullet or number, set in from the items of the lists around it.
+    /// Starts a list item with its bullet or number, set in from the items of the lists around it,
+    /// as far as [`DEEPEST_LIST`] lists in: deeper is past reading, or written to harm.
     fn item(&mut self) {
-        let depth = self.lists.len().saturating_sub(1);
+        let depth = self.lists.len().saturating_sub(1).min(DEEPEST_LIST);
         let marker = match self.lists.last_mut() {
             Some(List::Numbers { next }) => {
                 let marker = format!("{next}. ");

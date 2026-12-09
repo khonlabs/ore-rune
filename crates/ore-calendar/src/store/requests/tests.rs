@@ -5,7 +5,7 @@ use crate::calendar::{AccessRole, Calendar, CalendarId};
 use crate::change::{CalendarListChange, EventChanges};
 use crate::event::{Attendee, Event, EventId, Kind, KindDetails, Person, Response, Status};
 use crate::request::{Answer, HOLD, MOST_TROUBLES, Outcome, RequestId, Setback, Work};
-use crate::store::{CalendarList, CalendarStore, Call, EventPage};
+use crate::store::{CalendarList, CalendarStore, Call, EventPage, Listing};
 use crate::time::EventTime;
 
 const ACCOUNT: AccountId = AccountId(1);
@@ -355,4 +355,42 @@ fn a_calendar_taken_off_its_list_goes_with_its_events_and_the_changes_on_their_w
         assert_eq!(changes.events.len(), 2);
         assert_eq!(store.calendar(TEAM).map(|calendar| calendar.title()), Some("Team"));
     }
+}
+
+#[test]
+fn an_event_made_while_its_calendar_is_read_again_stays_when_the_reading_ends() {
+    let copy = Event { etag: Some("2".to_owned()), ..meeting(WORK, "standup") };
+    for answer in [done_with(vec![copy]), done_with(Vec::new())] {
+        let mut store = store();
+        store.begin_rereading(WORK, now() - SignedDuration::from_hours(24 * 365));
+        let listed = vec![meeting(WORK, "review")];
+        store.apply_events(EventPage { calendar: WORK, events: listed, removed: Vec::new(), listing: None });
+        store.queue(Work::Create(meeting(WORK, "standup")), false, now() + HOLD);
+        let call = claim_one(&mut store, later(5));
+        assert_eq!(store.answer(&call, answer, later(6)), None);
+
+        let rest = vec![meeting(WORK, "lunch")];
+        let listing = Some(Listing::Read { token: "t".to_owned() });
+        store.apply_events(EventPage { calendar: WORK, events: rest, removed: Vec::new(), listing });
+        assert_eq!(title(&store, &id(WORK, "standup")).as_deref(), Some("standup"), "listed before it was made");
+        assert!(store.event(&id(WORK, "review")).is_some() && store.event(&id(WORK, "lunch")).is_some());
+    }
+}
+
+#[test]
+fn what_was_asked_of_a_service_whose_answer_is_lost_is_asked_again_later() {
+    let mut store = store();
+    let request = store.queue(retitle("review", "Design review"), false, now() + HOLD);
+    let held = store.queue(retitle("lunch", "Team lunch"), false, later(60));
+    claim_one(&mut store, later(5));
+    store.take_changes();
+
+    store.lose_answers(ACCOUNT, later(6));
+    assert_eq!(store.take_changes().requests.len(), 1, "the one asked alone: {held:?} waits as it was");
+    let due = store.requests_due(ACCOUNT).expect("to be asked again");
+    assert!(due > later(6) && due < later(60), "{due}");
+    assert_eq!(title(&store, &id(WORK, "review")).as_deref(), Some("Design review"), "still shown");
+
+    let call = claim_one(&mut store, due);
+    assert_eq!((call.request, call.reached), (request, true), "its service looks first for what it did");
 }

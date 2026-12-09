@@ -369,6 +369,24 @@ fn option_and_an_arrow_move_the_event_picked_a_quarter_hour_or_a_day() {
 }
 
 #[test]
+fn hiding_the_calendar_of_the_event_picked_lets_go_of_it_and_the_keys_leave_it_alone() {
+    let mut rt = window(host(Kind::Week));
+    let offsite = EventId { calendar: TEAM, event: "Offsite".to_owned(), instance: None };
+    rt.update(|host, _| host.half.browsing_mut().open(offsite.clone()));
+    settle(&mut rt);
+    crate::tests::click(&mut rt, &crate::sidebar::calendar_key(TEAM));
+    assert_eq!(rt.state.half.browsing().picked(), None, "out of sight, its details with it");
+    assert!(!press(&mut rt, Key::Right, option()), "nothing to move");
+    assert!(!press(&mut rt, Key::Backspace, Mods::default()), "nor to delete");
+    assert_eq!(time_of(&rt, &offsite), EventTime::AllDay { start: date(2026, 12, 10), end: date(2026, 12, 12) });
+
+    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    rt.update(|host, _| host.half.browsing_mut().pick(Some(standup.clone())));
+    crate::tests::click(&mut rt, &crate::sidebar::calendar_key(TEAM));
+    assert_eq!(rt.state.half.browsing().picked(), Some(&standup), "another calendar's showing leaves it be");
+}
+
+#[test]
 fn a_nudge_waits_while_the_editor_is_open() {
     let mut rt = window(host(Kind::Week));
     let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };

@@ -4,9 +4,11 @@
 //! the 10:00 line starts at 10:00 there, a daylight-saving change or not; and every one lands on a
 //! quarter hour of the grid it was made on.
 
+use std::cmp::Ordering;
+
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Span, Timestamp};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::layout::{MINUTES_PER_DAY, days_of};
 use crate::time::{EventTime, add_days, instant, start_of};
@@ -24,7 +26,7 @@ pub fn moved(time: &EventTime, days: i32, minutes: i32, zone: &TimeZone) -> Even
             EventTime::AllDay { start: add_days(*start, days), end: add_days(*end, days) }
         }
         EventTime::Timed { start, end, zone: start_zone, end_zone } => {
-            let to = on_the_clock(*start, Span::new().days(days).minutes(minutes), zone);
+            let to = on_the_clock(*start, days, minutes, zone);
             EventTime::Timed {
                 start: to,
                 end: to.saturating_add(end.duration_since(*start)).unwrap_or(to),
@@ -43,7 +45,7 @@ pub fn lengthened(time: &EventTime, minutes: i32, zone: &TimeZone) -> EventTime 
     let (_, last) = days_of(time, zone);
     let shortest = start.saturating_add(SignedDuration::from_mins(QUARTER_HOUR.into())).unwrap_or(*start);
     let latest = start_of(add_days(last, 1), zone).max(shortest);
-    let to = on_the_clock(*end, Span::new().minutes(minutes), zone).clamp(shortest, latest);
+    let to = on_the_clock(*end, 0, minutes, zone).clamp(shortest, latest);
     EventTime::Timed { start: *start, end: to, zone: start_zone.clone(), end_zone: end_zone.clone() }
 }
 
@@ -76,11 +78,22 @@ fn quarter_of(minute: i32) -> i32 {
     minute.clamp(0, MINUTES_PER_DAY - QUARTER_HOUR) / QUARTER_HOUR * QUARTER_HOUR
 }
 
-/// `at`, `by` later on the clocks of `zone`: read there, moved there, and read back, a time the
-/// clocks skip after the gap.
-fn on_the_clock(at: Timestamp, by: Span, zone: &TimeZone) -> Timestamp {
+/// `at` moved `days` days and `minutes` minutes on (back, when negative) on the clocks of `zone`:
+/// days move its date and minutes its clock, so a day on and a quarter hour back is both. Read back
+/// as calendars read a time ([`instant`]), but never against the move: a time the clocks skip or
+/// show twice is read on whichever side keeps an earlier move earlier and a later one later, so a
+/// quarter hour before 03:00 on the morning the clocks spring forward is 01:45, not 03:45.
+fn on_the_clock(at: Timestamp, days: i32, minutes: i32, zone: &TimeZone) -> Timestamp {
     let local = zone.to_datetime(at);
-    instant(local.checked_add(by).unwrap_or(local), zone)
+    let day = add_days(local.date(), days).to_datetime(local.time());
+    let to = day.checked_add(SignedDuration::from_mins(minutes.into())).unwrap_or(day);
+    let usual = instant(to, zone);
+    match to.cmp(&local) {
+        Ordering::Equal => at,
+        Ordering::Greater if usual <= at => zone.to_ambiguous_timestamp(to).later().unwrap_or(usual),
+        Ordering::Less if usual >= at => zone.to_ambiguous_timestamp(to).earlier().unwrap_or(usual),
+        Ordering::Greater | Ordering::Less => usual,
+    }
 }
 
 /// Minute `minute` of `day`, as its clock shows it.

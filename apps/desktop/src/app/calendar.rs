@@ -166,27 +166,34 @@ impl App {
     }
 
     /// Makes the change to the calendars the person asked for; the store hands it to their services
-    /// in turn. A change that doesn't show for itself is kept to take back and said, with Undo:
-    /// "Event deleted". Tells them when it can't be made.
-    pub(crate) fn change_calendars(&mut self, intent: CalendarIntent) {
+    /// in turn, and the calendar lets go of what went out of sight with it: an event deleted, a
+    /// calendar's events hidden. A change that doesn't show for itself is kept to take back and
+    /// said, with Undo: "Event deleted". Tells them when it can't be made, and is false then.
+    pub(crate) fn change_calendars(&mut self, intent: CalendarIntent) -> bool {
         let change = match self.calendars.apply(intent, format::now(), random_number) {
             Ok(change) => change,
-            Err(IntentError::Unchanged) => return,
-            Err(err) => return self.tell(format!("The calendar couldn’t be changed. {err}")),
+            Err(IntentError::Unchanged) => return true,
+            Err(err) => {
+                self.tell(format!("The calendar couldn’t be changed. {err}"));
+                return false;
+            }
         };
+        ore_feature_calendar::follow(self);
         if let Some(notice) = change.notice {
             let what = said(&self.calendars, notice);
             let change = self.history.record(Change::Calendar(change));
             self.notices.say(Notice::Changed { what, change });
         }
+        true
     }
 
     /// Takes back `calendars`, the change to them that history keeps as `change`; `now` is the
     /// window's clock, for its notice to close. Tells the person when it is past taking back.
     pub(super) fn take_back_calendars(&mut self, change: ChangeId, calendars: &ore_calendar::Change, now: f64) {
         self.notices.withdraw(change, now);
-        if let Err(err) = self.calendars.undo(calendars, format::now()) {
-            self.tell(err.to_string());
+        match self.calendars.undo(calendars, format::now()) {
+            Ok(()) => ore_feature_calendar::follow(self),
+            Err(err) => self.tell(err.to_string()),
         }
     }
 

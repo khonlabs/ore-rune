@@ -3,7 +3,7 @@ use jiff::civil::{date, datetime};
 use super::*;
 use crate::draft::tests::{at, bangkok, occurrence, random, review, store, tuesday_ten};
 use crate::event::Event;
-use crate::rule::Rule;
+use crate::rule::{Ends, Rule, Until};
 use crate::time::InstanceStart;
 
 fn new_draft(time: EventTime) -> Draft {
@@ -71,6 +71,20 @@ fn an_event_made_all_day_and_timed_again_keeps_its_time_of_day() {
     draft.set_all_day(false, &zone);
     let back = EventTime::timed(at("2026-12-12T03:00:00Z"), at("2026-12-12T04:00:00Z"), Some("Asia/Bangkok"));
     assert_eq!(draft.event().time, back, "10:00 for an hour, on the day it now starts");
+
+    // 22:00 on 7 December in New York is 10:00 on the 8th in Bangkok, where its day is read.
+    let new_york = |start: &str, end: &str| EventTime::timed(at(start), at(end), Some("America/New_York"));
+    let late = new_york("2026-12-08T03:00:00Z", "2026-12-08T04:00:00Z");
+    let mut elsewhere = new_draft(late.clone());
+    elsewhere.set_all_day(true, &zone);
+    assert_eq!(elsewhere.event().time, EventTime::day(date(2026, 12, 8)));
+    elsewhere.set_all_day(false, &zone);
+    assert_eq!(elsewhere.event().time, late, "back where it was, not a day later");
+    elsewhere.set_all_day(true, &zone);
+    elsewhere.set_start(datetime(2026, 12, 10, 0, 0, 0, 0), &zone);
+    elsewhere.set_all_day(false, &zone);
+    let moved = new_york("2026-12-10T03:00:00Z", "2026-12-10T04:00:00Z");
+    assert_eq!(elsewhere.event().time, moved, "two days later, at 22:00 on its own clock");
 
     let mut days = new_draft(EventTime::day(date(2026, 12, 8)));
     days.set_all_day(false, &zone);
@@ -197,4 +211,28 @@ fn a_repeat_of_the_persons_own_opens_on_the_series_rule_and_saves_for_the_first_
     existing.set_custom_repeat(&ten_times, &zone);
     let Series::Recurring(recurrence) = &existing.event().series else { panic!() };
     assert_eq!(recurrence.lines, ["RRULE:FREQ=WEEKLY;COUNT=10;BYDAY=TU".to_owned(), lines[1].clone()], "dates kept");
+}
+
+#[test]
+fn a_repeat_with_a_last_day_still_happens_when_its_start_moves_past_that_day() {
+    let zone = bangkok();
+    let mut draft = new_draft(tuesday_ten());
+    let mut custom = draft.custom_repeat(&zone);
+    custom.stop = crate::repeat::Stop::OnDate;
+    custom.set_until(date(2026, 12, 20));
+    draft.set_custom_repeat(&custom, &zone);
+    draft.set_start(datetime(2026, 12, 29, 10, 0, 0, 0), &zone);
+    let last = Ends::On(Until::At(at("2026-12-29T16:59:59Z")));
+    assert_eq!(rule_of(&draft).map(|rule| rule.ends), Some(last), "to the end of its new first day");
+
+    let mut days = new_draft(EventTime::day(date(2026, 12, 8)));
+    let mut custom = days.custom_repeat(&zone);
+    custom.stop = crate::repeat::Stop::OnDate;
+    custom.set_until(date(2026, 12, 20));
+    days.set_custom_repeat(&custom, &zone);
+    days.set_start(datetime(2026, 12, 12, 0, 0, 0, 0), &zone);
+    let until = |draft: &Draft| rule_of(draft).map(|rule| rule.ends);
+    assert_eq!(until(&days), Some(Ends::On(Until::Date(date(2026, 12, 20)))), "still before its last day");
+    days.set_start(datetime(2026, 12, 29, 0, 0, 0, 0), &zone);
+    assert_eq!(until(&days), Some(Ends::On(Until::Date(date(2026, 12, 29)))));
 }

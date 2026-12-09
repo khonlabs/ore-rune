@@ -179,6 +179,23 @@ fn menu<H: CalendarHost>(calendar: &Calendar, at: Option<PointerPress>, trigger:
     menu.on_close(close_menu::<H>)
 }
 
+/// Puts away what the sidebar asks about that has gone ([`crate::follow`]): a calendar's menu or
+/// settings once it is no longer listed, and Add Calendar for an account no longer here.
+pub(crate) fn follow<H: CalendarHost>(host: &mut H) {
+    calendar_settings::follow(host);
+    add_calendar::follow(host);
+    if host.calendar_half().calendar_menu.is_some_and(|menu| !is_listed(host, menu.calendar)) {
+        close_menu(host);
+    }
+}
+
+/// Whether calendar `id` is on one of the accounts' lists.
+pub(crate) fn is_listed<H: CalendarHost>(host: &H, id: CalendarId) -> bool {
+    host.calendars()
+        .calendar(id)
+        .is_some_and(|calendar| host.accounts().iter().any(|account| account.id == calendar.account))
+}
+
 fn close_menu<H: CalendarHost>(host: &mut H) {
     host.calendar_half_mut().calendar_menu = None;
 }

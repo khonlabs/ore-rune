@@ -858,6 +858,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     go."), ไม่ถูกบันทึก (เก็บไว้ลองใหม่), kind ที่ account เก็บไม่ได้ (ไม่เสนออีก), ถูกปฏิเสธ (คำตาม `Work`: "refused to delete an
     event, so it’s back." …; หลายอันรวมเป็นจำนวน)
   - worker ที่หยุดเอง → บอกผู้ใช้ ("Ore stopped keeping …’s calendars up to date …"), account อยู่ใน `stopped` จน Get Mail;
+    คำขอที่ถามไปแล้วแต่คำตอบไม่มีวันมา (worker หยุดกลาง `Perform`) กลับไปรอ (`store.lose_answers` = `Unreachable`; call
+    ครั้งหน้าบอก `reached` ให้ดูก่อนว่าทำไปแล้วหรือยัง) และ Get Mail ถามมันใหม่ — ไม่งั้นมันค้าง `Asked` จนปิด Ore;
     `is_settled` รอจนไม่มีปฏิทินไหนอยู่ระหว่าง pass
 - **demo provider (`app/sync/demo`)** — demo account แต่ละ account (`Provider::Demo`) ได้ `DemoServer` ของมันเองตั้งแต่ session
   แรก (sync และดาวน์โหลดใช้ server เดียวกัน); เมลตัวอย่างเป็นข้อมูลล้วน (`Sample`: ใคร, ถึงใคร, หัวเรื่อง, text/HTML, ไฟล์,
@@ -1875,7 +1877,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **การซ้ำ** — `Rule` คือ RRULE หนึ่งบรรทัด (Daily–Yearly + BY* ทุกตัว + BYSETPOS + WKST; ซ้ำในวันถูกปฏิเสธ), `Rule::dates`
   ไล่วันที่ตาม RFC 5545 เอง (`skip_to` ข้ามช่วงเวลาที่ไม่ต้องอ่านของกฎที่ไม่จบด้วย COUNT); `Recurrence` เก็บบรรทัดตามที่
   เขียนมา (บรรทัดที่อ่านไม่ออกเก็บไว้ ส่งกลับไปเหมือนเดิม) และให้ `starts` ในหน้าต่างเวลา, `last_start`, `split` (this and
-  following: series เดิมจบก่อน instance นั้น, series ใหม่เริ่มที่มันพร้อม COUNT ที่เหลือ), `replacing_rule`, `moving_weekday`
+  following: series เดิมจบก่อน instance นั้น, series ใหม่เริ่มที่มันพร้อม COUNT ที่เหลือ), `replacing_rule`, `moving_first_day`
+  (series ที่ย้ายวันแรก: กฎที่เอาวันจากวันแรก — weekly วันเดียว, monthly ตามวันที่หรือลำดับของวันในสัปดาห์ — ย้ายตาม
+  ผ่าน `repeat::following` ทางเดียวกับ editor)
 - **Occurrence** — `occurrences` ขยาย series ใน window (instance ที่ถูกแก้แทนของ series, ที่ถูกยกเลิกหายไป), เรียงแบบปฏิทิน
   (all-day ก่อน, เริ่มก่อน, ยาวกว่าก่อน, ชื่อ); `merging_copies` รวมสำเนาเดียวกันข้ามปฏิทิน (uid + instance) เลือกสำเนาของ
   organizer ก่อน (`also_on` บอกปฏิทินอื่นที่มีมัน)
@@ -1897,11 +1901,14 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     ไม่มีคำที่ถามได้ = ไม่ถาม. คำตอบของ service กว้างกว่า (ไม่สน field) แต่ผลที่แสดงยังผ่าน `Matcher` ในเครื่องเสมอ
 - **Layout** (กฎแบบ Google Calendar) — ตารางเวลาใช้นาทีบนนาฬิกาของวันนั้น สูงอย่างน้อย 15 นาที แบ่ง cluster และคอลัมน์
   แล้วขยายไปทางขวาเท่าที่ว่าง (`grid_minutes` ให้นาทีของเวลาหนึ่งบนวันหนึ่ง — ไม่มีเมื่อเป็นแถบหรือไม่อยู่บนวันนั้น);
-  แถบหลายวันใช้ lane (ยาวกว่าก่อน); แถวของเดือนวางแถบ + chip และวันที่ล้นแสดง rows−1 แถว + "N more" (`MonthRow::free_row`
+  เป็นแถบเมื่อยาวตั้งแต่หนึ่งวันบนนาฬิกา (`is_spanning`): เที่ยงคืนถึงเที่ยงคืนของวัน 23 ชั่วโมงเป็นแถบ, 00:00–23:00 ของวัน
+  25 ชั่วโมง (24 ชั่วโมงจริง) อยู่ในตาราง; แถบหลายวันใช้ lane (ยาวกว่าก่อน); แถวของเดือนวางแถบ + chip และวันที่ล้นแสดง rows−1 แถว + "N more" (`MonthRow::free_row`
   ให้แถวแรกที่ว่างทุกวันในช่วงหนึ่ง ไม่นับ event ที่กำลังย้าย); `grid` ให้สัปดาห์ตามวันเริ่มสัปดาห์ เดือนเป็นแถวละ 7 วัน และ
   เลขสัปดาห์ ISO จากวันกลางสัปดาห์
 - **ย้ายด้วยมือ** (`moving`) — เวลาที่ผู้ใช้ให้ event ด้วยการลากหรือ ⌥ + ลูกศร อ่านบนนาฬิกาของ zone ที่ปฏิทินแสดงเสมอ (วางที่
-  เส้น 10:00 ก็เริ่ม 10:00 แม้วันนั้นเลื่อนนาฬิกา): `moved(time, days, minutes, zone)` (ยาวเท่าเดิม, all-day ย้ายเป็นวัน),
+  เส้น 10:00 ก็เริ่ม 10:00 แม้วันนั้นเลื่อนนาฬิกา; วันย้ายวันที่ นาทีย้ายนาฬิกา แยกกัน — ไปวันถัดไปแต่เร็วขึ้น 15 นาทีได้ทั้งสองอย่าง;
+  เวลาที่นาฬิกาข้ามหรือแสดงซ้ำอ่านฝั่งที่ไม่สวนทางการย้าย: 15 นาทีก่อน 03:00 ในเช้าที่นาฬิกาเดินหน้าคือ 01:45 ไม่ใช่ 03:45):
+  `moved(time, days, minutes, zone)` (ยาวเท่าเดิม, all-day ย้ายเป็นวัน),
   `lengthened` (ยืด/หดจากปลาย ไม่สั้นกว่า 15 นาทีและไม่เลยวันที่มันจบ), `drawn(day, from, to, zone)` (event ใหม่ที่ลากบน
   ชั่วโมงของวันหนึ่ง ลากขึ้นหรือลงก็ได้ อย่างน้อย 15 นาที), `quarter_start(day, minute, zone)` (ต้น 15 นาทีที่นาทีนั้นอยู่) —
   ทุกอันลงที่ 15 นาที (`QUARTER_HOUR`)
@@ -1919,21 +1926,26 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   `GuestChanges` (เพิ่ม/เอาออก/optional ตาม email ไม่สนตัวพิมพ์) ที่ทำกับรายชื่อล่าสุดของ server; `between` หาการแก้จากสอง
   สำเนา, `reverting` ให้การแก้ที่ undo ได้หลังส่งแล้ว (None เมื่อย้อนไม่ครบ: แขกที่เชิญใหม่เสียคำตอบ, call ที่เอาออก, series ที่
   เลิกซ้ำ); `CalendarListChange` (เลือก, สี, ชื่อ, ซ่อน, reminder default) — ตัวหลังแทนตัวก่อนชนิดเดียวกันได้
-- **คำเชิญในเมล** — `ical` อ่าน/เขียน RFC 5545 (unfold, escape, fold ที่ 75 octet; บรรทัดพังใน component ถูกข้าม) และ
+- **คำเชิญในเมล** — `ical` อ่าน/เขียน RFC 5545 (unfold, escape, fold ที่ 75 octet; บรรทัดพังใน component ถูกข้าม;
+  BOM หน้าไฟล์ถูกข้าม; parameter หลายค่า `MEMBER="a","b"` อ่านได้ — ค่าต่อกันด้วย `,`; `text_of(bytes)` unfold เป็น octet ก่อน
+  decode ตัวอักษรที่ fold ตัดกลางจึงกลับมาครบ แล้ว UTF-8 ไม่งั้น Latin-1) และ
   `defined_zone` แปลง VTIMEZONE ที่ระบบไม่รู้จัก (ชื่อ zone ของ Outlook) เป็น zone ของ jiff จริงผ่านกฎ POSIX (DST ทุกปี) หรือ
   offset คงที่; `Invitation::read` ได้ method, uid, instance, sequence, เวลา (DURATION นับวันบนนาฬิกาแล้วเวลาจริง, จำกัด
-  3,660 วัน; เวลาที่ไม่มี zone อ่านใน zone ของผู้ใช้), organizer, แขก และบรรทัดการซ้ำ; `Invitation::reply` เขียน iTIP REPLY
+  3,660 วัน และ DTEND ที่ไกลกว่านั้นถูกข้ามแบบเดียวกัน; เวลาที่ไม่มี zone อ่านใน zone ของผู้ใช้), organizer, แขก และบรรทัดการซ้ำ; `Invitation::reply` เขียน iTIP REPLY
   สำหรับส่งคำตอบทางเมลให้ปฏิทินที่รับคำตอบแบบนั้น
   - `Invitation::standing(store, account, display)` → `Standing { event, clashes }` คือคำเชิญอยู่ตรงไหนบนปฏิทินของผู้ใช้.
     `event: OnCalendar::{Missing, Answerable { answer, target }, Held(id)}`: สำเนาหาด้วย UID **เฉพาะบนปฏิทิน primary** (ของ
-    ผู้ใช้เอง: ปฏิทินของเพื่อนร่วมงานที่แชร์มาไม่ใช่ที่ตอบได้) เลือกของ account ที่เมลมาถึงก่อน แล้วที่ผู้ใช้เป็นแขก; instance หาผ่าน
+    ผู้ใช้เอง: ปฏิทินของเพื่อนร่วมงานที่แชร์มาไม่ใช่ที่ตอบได้) และ**organizer ต้องตรงกัน** (`same_email`; สำเนาที่ไม่มี organizer
+    คือของผู้ใช้เอง) — เมลจากใครก็ใส่ UID ของประชุมจริงได้ คำตอบจากการ์ดจึงไม่ไปถึง event ของคนอื่น; เลือกของ account ที่เมลมาถึง
+    ก่อน แล้วที่ผู้ใช้เป็นแขก; instance หาผ่าน
     `occurrence` (instance ที่ series ไม่สร้างจริง = `Missing`); `target` คือทั้ง series เมื่อคำเชิญเป็นของ series
     (`is_series`); ตอบได้เมื่อ `Permissions::of(..).respond` ไม่งั้น `Held` (ผู้ใช้จัดเอง, ปฏิทินอ่านได้อย่างเดียว).
     `clashes` = event ของผู้ใช้เอง (`own_occurrences`) ที่มีเวลา ไม่ว่าง (`takes_time`) UID อื่น และทับเวลาจริง ๆ; คำเชิญทั้งวัน
     หรือที่ยกเลิกไม่มี
 - **คำของ event** (`words`, `describe`) — `words::when` ("Tuesday 8 December · 09:00 – 09:15"), `range`, `days` และ
   `ANSWERS` (Yes / Maybe / No) ที่รายละเอียดของปฏิทินและการ์ดในเมลใช้ร่วม; `describe::repeats(event)` และ
-  `describe::invitation_repeats(invitation)` บอกการซ้ำด้วยกฎเดียวกัน (zone ของ event เองก่อน)
+  `describe::invitation_repeats(invitation)` บอกการซ้ำด้วยกฎเดียวกัน (zone ของ event เองก่อน); กฎรายปีที่มีวันแต่ไม่มีเดือน
+  (`BYMONTHDAY=7` = ทุกวันที่ 7 ของทุกเดือน, `BYDAY=2MO` = จันทร์ที่สองของปี ตาม RFC 5545) ไม่ใช่วันเดียวต่อปี จึงเป็น "Custom"
 - **Store** (`CalendarStore`) — ที่เดียวที่ UI อ่านปฏิทินและ event และที่เดียวที่เปลี่ยนมัน. เก็บ**สำเนาของ service แยกจาก
   คำขอที่กำลังไป**: สิ่งที่แสดง = สำเนาของ service + คำขอที่ยังไม่จบทำทับตามลำดับที่ทำ คำนวณใหม่ทีละ *family* (event เดี่ยว
   หรือ series กับ instance ที่แก้แยก ภายใต้ `EventId::whole`) ที่ถูกแตะ พร้อม family อื่นที่คำขอเดียวกันแตะ (ย้ายปฏิทิน:
@@ -1944,7 +1956,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     ไม่ลง journal; event เดี่ยวหรือ series ที่ยกเลิก = ลบทั้ง family, instance ที่ยกเลิกเก็บเป็น tombstone ตราบที่ series ยังอยู่
     และ tombstone ที่ไม่มี series ถูกเก็บกวาดตอนจบ listing; อ่านใหม่ทั้งหมด (`Listing::Rereading { since }`) ลบแถวที่ไม่ถูก
     list ซ้ำ ยกเว้นที่จบก่อน `since`: แต่ละครั้งที่ลอง (`begin_rereading`) จดแถวที่ list ใหม่ตั้งแต่ต้น และการอ่านใหม่ที่ค้าง
-    ตอนปิด Ore ไม่มีอะไรจดไว้จึงไม่ลบอะไรจนกว่าครั้งใหม่จะจบ. แถวที่ยกเลิกไม่แสดง (`event`, `occurrence`, `copies` ไม่ให้มัน)
+    ตอนปิด Ore ไม่มีอะไรจดไว้จึงไม่ลบอะไรจนกว่าครั้งใหม่จะจบ. แถวที่ service รับไประหว่างอ่าน (คำขอที่เสร็จ: `take_in` และ
+    สำเนาในคำตอบ) ก็ถูกจด (`note_listed`) — หน้าที่ list ไปก่อนมันถูกสร้างหรือย้ายมาไม่มีมัน แต่มันอยู่ที่ service แล้ว. แถวที่ยกเลิกไม่แสดง (`event`, `occurrence`, `copies` ไม่ให้มัน)
   - `occurrence(id)` ของ instance ที่ยังไม่มีแถวของตัวเองให้เฉพาะเมื่อ series สร้างมันจริง (ตามกฎใน zone ของ series): id ที่ชี้
     เลยจุดจบของ series ที่ split แล้ว หรือวันที่ series ไม่ได้ลง เป็น `NotFound` ไม่ใช่ occurrence ที่ไม่มีอยู่
   - `to_read(account)` — ปฏิทินที่ full pass อ่าน ตามลำดับ: ที่แสดงก่อน แล้วที่ซ่อนแต่เคยอ่าน (ให้ทันกับที่มีอยู่แล้ว);
@@ -1974,11 +1987,13 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ได้ `Change` (`Notice` ให้ app เขียนข้อความ, `account` ที่มันแตะ — การเปลี่ยนหนึ่งถึง account เดียวเสมอ — + step พร้อม
   reversal); `undo` ทิ้งคำขอที่ยังไม่ถูกถามทั้งชุด หรือถ้าส่งไปแล้วและทุก step มี reversal ก็ส่ง reversal (ไม่รอ hold) จาก step
   หลังสุด: create → delete, update → `reverting`, move → ย้ายกลับ, delete → restore (เฉพาะ event เดี่ยวของตัวเอง); การแก้ที่
-  แจ้งแขกทางเมลแล้วไม่มี reversal (`UndoError::AlreadySaved` "That change has already been saved."); ปฏิทินที่ไปพร้อม account
-  ที่ถูกเอาออกไม่ได้รับ reversal (`UndoError::NotFound`) — ไม่มีคำขอค้างถึงปฏิทินที่ไม่อยู่แล้ว. `RemoveCalendar` เอาปฏิทินของ
+  แจ้งแขกทางเมลแล้วไม่มี reversal (`UndoError::AlreadySaved` "That change has already been saved."); ปฏิทินที่หายไป (พร้อม
+  account หรือออกจากรายชื่อ) ไม่ได้รับ reversal และการย้ายจากปฏิทินนั้นก็ไม่ย้ายกลับ (`Work::calendars`: move นับทั้งต้นทางและ
+  ปลายทาง; `UndoError::NotFound`) — ไม่มีคำขอค้างถึงปฏิทินที่ไม่อยู่แล้ว และ event ไม่หายระหว่างทางกลับ. `RemoveCalendar` เอาปฏิทินของ
   คนอื่น (shared, public — `Calendar::is_removable`: ไม่ใช่ primary และ access ไม่ใช่ Owner) ออกจากรายชื่อของ account
   (`Notice::CalendarRemoved`; ของ account เองได้ `IntentError::OwnCalendar` "An account’s own calendars stay in its list.");
-  Undo ได้ระหว่าง hold เท่านั้น — หลังจากนั้น service เอาออกไปแล้ว (`UndoError::AlreadySaved`)
+  Undo ได้ระหว่าง hold เท่านั้น — หลังจากนั้น service เอาออกไปแล้ว (`UndoError::AlreadySaved`). ปฏิทินที่อ่านได้อย่างเดียว
+  ไม่รับการแก้ใดเลย (`IntentError::ReadOnly`) รวมถึงคำตอบคำเชิญ — ตอบผ่านสำเนาบนปฏิทินของตัวเอง ตรงกับ `Permissions::respond`
 - **การซ้ำแบบของผู้ใช้** (`repeat::CustomRepeat`) — สิ่งที่ sheet Custom… สร้าง: ทุก `every` วัน/สัปดาห์/เดือน/ปี (1–99),
   วันในสัปดาห์ของรายสัปดาห์ (อย่างน้อยหนึ่งวัน: วันสุดท้าย toggle ออกไม่ได้), รายเดือนตามวันที่หรือวันในสัปดาห์ลำดับที่ของวัน
   แรก (`MonthlyOn`), และหยุดเมื่อไร (`Stop::{Never, OnDate, AfterTimes}`; วันสุดท้ายและจำนวนครั้ง 1–999 จำไว้ระหว่างสลับ).
@@ -1992,11 +2007,12 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   `Draft::of(&occurrence)` (event ที่มีอยู่ ณ เวลาของ occurrence นั้น), `Draft::duplicate(&occurrence, store, random)` (สำเนา
   บนปฏิทินเดิมเมื่อเพิ่มได้ ไม่งั้นบนปฏิทินที่ event ใหม่ไป: ผู้ใช้เป็นผู้จัด แขกถูกเชิญใหม่ call ใหม่ — `copy_of`). การแก้: ชื่อ ที่
   notes (notes ที่ไม่ได้แตะคง markup เดิม), สี, ปฏิทิน (`calendar_choices`: ใน account เดียวกันสำหรับ event ที่มีอยู่), ทั้งวัน
-  (กลับเป็นมีเวลาได้เวลาเดิมคืน), เริ่ม (จบเลื่อนตามโดยยาวเท่าเดิม และการซ้ำรายสัปดาห์ย้ายวันตาม) / จบ (ก่อนเริ่มไม่ได้),
+  (กลับเป็นมีเวลาได้เวลาเดิมคืน — บนนาฬิกาของมันเอง เลื่อนกี่วันตามวันของมันบนนาฬิกาผู้ใช้), เริ่ม (จบเลื่อนตามโดยยาวเท่าเดิม และการซ้ำรายสัปดาห์ย้ายวันตาม) / จบ (ก่อนเริ่มไม่ได้),
   การซ้ำ (`Repeating::{Never, Preset(Repeat), Custom(words)}`: แบบของ series เองคงไว้จนเลือกอื่น; `custom_repeat` /
   `set_custom_repeat` อ่านและเขียนแบบที่ผู้ใช้สร้างเอง — กฎเดิมได้ไม่เปลี่ยนอะไร วันที่ series เว้นไว้คงอยู่; เลื่อนวันแรกแล้ว
   การซ้ำที่เลือกใน editor ซึ่งเอาวันมาจากวันแรก — รายสัปดาห์วันเดียว, รายเดือนวันที่หรือวันในสัปดาห์ลำดับที่เท่านั้น — ย้ายตาม
-  ไม่ว่าจะเป็น preset หรือแบบของผู้ใช้: `repeat::following`), ชนิด (`KindChoice`: event / out of office
+  ไม่ว่าจะเป็น preset หรือแบบของผู้ใช้: `repeat::following`; วันสุดท้ายที่อยู่ก่อนวันแรกใหม่เลื่อนมาที่วันแรก:
+  `repeat::ending_no_sooner_than`), ชนิด (`KindChoice`: event / out of office
   / focus time / working location — แต่ละชนิดตั้งสิ่งที่มันต้องการ), แขก (`read_guests` อ่านที่อยู่ที่พิมพ์คั่นด้วย , ; หรือขึ้น
   บรรทัด, `GuestError` บอกอันที่ไม่ใช่ที่อยู่; แขกคนแรกพาผู้ใช้เข้ารายชื่อเป็นผู้จัด; `lists` = อยู่ในรายชื่อแล้ว ทั้งแขกและผู้จัด
   — ไม่ถูกเชิญซ้ำ), การเตือน (ของปฏิทิน หรือของ event เอง),
@@ -2093,7 +2109,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ผลเมื่อไม่มี worker ทำได้
 - **`Syncing`** (`ore_sync::calendar::syncing`) — ระหว่าง state machine กับ `CalendarStore` เหมือน `Syncing` ของเมล: `wake(now)`
   (คำขอถึงเวลา, full pass ถึงเวลา, หยุดพักจบ), `handle(event)` ทำสิ่งที่ step ขอกับ store (`hurry` คำขอที่รอ, token ของรายชื่อ,
-  `claim`, read ของ listing — ครั้งแรกของการอ่านใหม่ทั้งหมดเรียก `begin_rereading`) แล้วคืน `Job`, `finished(done)` เอาผลลง
+  `claim`, read ของ listing — ครั้งแรกของการอ่านทั้งหมด ทั้งหลังมองสัปดาห์รอบวันนี้ (`Glimpsed` → `Rereading` จาก `HORIZON`:
+  event ที่ถูกลบระหว่างนั้นไม่มี token ไหนบอก) และหลัง token หมด เรียก `begin_rereading`) แล้วคืน `Job`, `finished(done)` เอาผลลง
   store (`apply_calendar_list` + สี + ค่าตั้ง, `apply_events` + listing ถัดไป, `answer` → `Setback` ใน `Turn` ให้ app เขียน
   notice) แล้วคืน job ถัดไป; token หมดอายุ (`Expired`) = อ่านใหม่ทั้งหมดจาก `HORIZON`; `next_wake` บอกเวลาที่ต้องปลุก.
   สีและค่าตั้งอ่านกับรายชื่อในรอบแรกแล้วทุก `EXTRAS_EVERY` (1 ชั่วโมง). `look_back(store, window, now)` = ผู้ใช้ไปที่
@@ -2168,7 +2185,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   จากวันที่ไป ก้าวทีละ 28 วันจึงต่อกันพอดีไม่ว่าเดือนยาวเท่าไร); `Browsing` ถือ view, วันที่ไป, `Picked` (`Nothing` /
   `Event(id)` เลือกไว้ / `Details(id)` เลือกไว้และรายละเอียดเปิด — enum เดียวแทน id + bool) และ `Aside` (วันที่ list ข้างหน้า)
   — เปลี่ยนหน้าแล้ว aside ปิด; `pick(Some/None)`, `open(id)`, `close_details()` (event ยังเลือกอยู่), `reveal(id, day)`
-  (ไปวันนั้นแล้วเปิดรายละเอียด)
+  (ไปวันนั้นแล้วเปิดรายละเอียด), `go_to(day)` (event ที่เลือกอยู่ต่อเมื่อหน้าใหม่วางวันชุดเดิมเท่านั้น: วันของเดือนถัดไปบนหน้า
+  เดือนนี้พาไปหน้าของเดือนนั้น ที่อาจไม่วาด event ที่เลือก)
 - **จัด event ครั้งเดียวต่อ frame** — `Drawn::new` แยก event ของหน้าเป็นแถบหลายวัน (`spanning`: ทั้งวัน หรือยาวตั้งแต่หนึ่งวัน),
   event มีเวลาของแต่ละวัน (`timed`: ข้ามเที่ยงคืนอยู่ทั้งสองวัน) และที่ทำงานของแต่ละวัน (`places`: Day/Week เขียนใต้วันที่
   ไม่วาดเป็น event); `of_day` คือ event ของวันหนึ่งตามลำดับที่ list: ทั้งวันก่อน แล้วตามเวลาเริ่ม ยาวก่อนสั้น;
@@ -2203,7 +2221,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   `calendar-view-{name}`; `CalendarHalf::view_menu` นับใน `is_asking`) ก่อนชื่อจะถูกตัด เหมือน `ViewThatFits` ของเดิม. กฎ
   (`Views::fitting`) เป็น pure: ที่ที่ชื่อกับ view ใช้ร่วมกัน = ความกว้างของชื่อ + ที่ว่างของ toolbar (spacer ของ rune-kit
   `Toolbar` ที่ app อ่านด้วย `memo::layout_in_with` แล้วส่งมา) + ความกว้างของ view — คงที่ไม่ว่า view จะยืนแบบไหน เพราะชื่อหด
-  ให้; tab เมื่อที่ที่เหลือหลังหัก tab ≥ ที่ชื่อต้องการทั้งบรรทัด (ก่อน layout ครั้งแรกเป็น tab). anchor ของ Go to Date… ที่ห่อชื่อ
+  ให้; tab เมื่อที่ที่เหลือหลังหัก tab ≥ ที่ชื่อต้องการทั้งบรรทัด (ก่อน layout ครั้งแรกเป็น tab); เมนูที่เปิดอยู่คงไว้แม้หน้าต่าง
+  กว้างขึ้น — ไม่หายไปจากใต้มือจน `view_menu` ค้าง `is_asking` — แล้วเป็น tab เมื่อปิด. anchor ของ Go to Date… ที่ห่อชื่อ
   หดตามชื่อ (`shrink().min_w(0)`) ด้านซ้ายของ toolbar จึงไม่ล้นทับด้านขวา
 - **ค้น** (`search`) — ช่องค้น ("Search Events") อยู่หัว sidebar ของปฏิทิน เหนือ mini month กว้างเต็ม sidebar แบบเดิม (key
   `calendar-search`) toolbar จึงเหลือที่ให้ชื่อหน้ากับ view ในหน้าต่างแคบ; ค้นขณะพิมพ์; ระหว่างค้นผลแทนหน้า (และ
@@ -2248,7 +2267,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   เปิด sheet (rune-kit `Dialog`, key `calendar-settings`, ชื่อ = ชื่อของปฏิทินเอง, คำอธิบายของมันใต้ชื่อ) ที่แก้ค่าในรายชื่อ
   ของ account — ค่าเดียวกันบนเว็บและทุกเครื่อง: Name (ว่าง = ชื่อของมันเอง; Return บันทึก), Color (`ColorPicker` ด้วยสีของปฏิทินจาก
   palette ของ service; สีของมันเองที่ palette ไม่มีนำหน้า ให้กลับไปเลือกได้หลังเลือกสีอื่น; palette ว่าง = ไม่มีแถวนี้), Notifications (สำหรับ event ที่ใช้ notification ของปฏิทิน: เมนู `Select` ต่อหนึ่งอัน + ปุ่ม × และ Add
-  Notification จนครบ 5 — อันใหม่ได้เวลาที่ยังไม่มีอันไหนใช้ `added_minutes`, email ที่ตั้งบนเว็บอยู่ครบ; ไม่มีเมื่อเห็นแค่เวลาว่าง),
+  Notification จนครบ 5 — อันใหม่ได้เวลาที่ยังไม่มีอันไหนใช้ `added_minutes`, email ที่ตั้งบนเว็บอยู่ครบ, อันที่ถูกตั้งให้ซ้ำวิธีและเวลากับอีกอันถูกบันทึก
+  ครั้งเดียว (`Draft::edited` เหมือน alert ของปฏิทินใน `CalendarEdit::changes`); ไม่มีเมื่อเห็นแค่เวลาว่าง),
   แล้ว Remove Calendar… (เฉพาะปฏิทินของคนอื่น), Cancel, Save. กฎทั้งหมดอยู่ใน `CalendarEdit` (domain, test ได้โดยไม่มี UI):
   Save ส่ง `ChangeCalendar` หนึ่งอันต่อค่าที่เปลี่ยนจริง; Cancel, Escape และ × ไม่เปลี่ยนอะไร. สถานะของ sheet เป็น enum เดียว
   (`Stage`: Editing / Choosing(เมนูที่เปิด) / ConfirmingRemoval); Remove Calendar… ถามก่อน ("Remove “…”?", Cancel เป็น
@@ -2282,7 +2302,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     `popover::anchored` ของ rune-kit ดันให้อยู่ในหน้าต่าง. event ที่หน้าไม่ได้วาด (อยู่สัปดาห์อื่น, เดือนพับไว้ใน "N more") ไม่มี
     รายละเอียด — `Drawn::find(id)` หา occurrence จากที่หน้าจัดไว้ (`Occurrence::is(id)` เทียบโดยไม่สร้าง id ใหม่)
   - **ส่วนต่าง ๆ** (`details/sections.rs`) จากบนลงล่าง: สีและชื่อ (ขีดฆ่าเมื่อปฏิเสธ, เลือกข้อความได้), เมื่อไร (`words::when`:
-    "Tuesday 8 December · 09:00 – 09:15", เติมปีเมื่อไม่ใช่ปีนี้), ซ้ำอย่างไร (`describe::repeats` ใน zone ของ series), zone ของ
+    "Tuesday 8 December · 09:00 – 09:15", เติมปีเมื่อไม่ใช่ปีนี้ — หลายวันด้วย: "3 – 5 Mar 2027"; `words::range` ของ chip และ
+    การเตือนไม่เติม เพราะวันอยู่ในบริบทแล้ว), ซ้ำอย่างไร (`describe::repeats` ใน zone ของ series), zone ของ
     มันเองเมื่อ offset ต่างจากของผู้ใช้; แล้วเฉพาะเมื่ออ่านได้ (`Look::readable`: ปฏิทินให้มากกว่าว่าง/ไม่ว่าง — กฎเดียวกับที่
     block เขียน "Busy" และไม่เขียนที่): ปุ่ม Join (เป็นปุ่มหลักตั้งแต่ 10 นาทีก่อนเริ่มจนจบ) + ที่อยู่ของ call + เบอร์ dial-in
     เป็นลิงก์ที่โทร (PIN ต่อท้ายเป็นข้อความจาง ไม่ใช่ส่วนของลิงก์), ที่ (ลิงก์เมื่อเป็นที่อยู่ web, mail หรือ tel: web แสดง host,
@@ -2328,7 +2349,10 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   (`EventMenu { id, at }` ใน `CalendarHalf`, overlay เท่านั้น): Open, Edit, Duplicate, Join Video Call, Email Guests…, Accept /
   Maybe / Decline (ติ๊กคำตอบตอนนี้), Delete Event (danger) — เฉพาะที่ `Actions` บอกว่าทำได้ (วันหยุดที่อ่านอย่างเดียวมี Open
   กับ Duplicate ซึ่งสำเนาไปอยู่บนปฏิทินของผู้ใช้); key
-  `calendar-event-menu-{open,edit,duplicate,join,email,accept,maybe,decline,delete}`
+  `calendar-event-menu-{open,edit,duplicate,join,email,accept,maybe,decline,delete}`. `calendar::follow` (แอปเรียกหลังทุก
+  การเปลี่ยนปฏิทิน: ของผู้ใช้, Undo, sync, account ที่ลบ) ปล่อยสิ่งที่หายไปจากสายตา — event ที่เลือก พร้อมรายละเอียดและเมนูของมัน
+  เมื่อ event หายหรือปฏิทินของมันซ่อน event (`Calendar::is_shown`), เมนูของปฏิทินที่ไม่อยู่ในรายชื่อแล้ว — จึงไม่มีเมนูที่วาดไม่ได้
+  ค้าง `is_asking` และไม่มีคีย์ไปถึง event ที่มองไม่เห็น
 - **Editor** (`editor`, key `calendar-editor`) — panel กว้าง 43 grid ข้างหน้า (แทน list ข้างหน้า) ที่เพิ่มหรือแก้ event: แสดง
   `Draft` และส่งการแก้ของผู้ใช้ให้มัน กฎอยู่ใน domain ทั้งหมด. เปิดจากปุ่ม + ใน toolbar (`header::new_event_button`, key
   `calendar-new-event`, tooltip บอกคีย์), c / ⌘N, ปุ่ม Edit / Duplicate ในรายละเอียด, เมนูของ event และเมนู Event; เปิดแล้ว
@@ -2342,7 +2366,10 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     (ที่, Google Meet, notes), Guests (ช่องพิมพ์ที่อยู่ — คำแนะนำและ error ใต้ช่อง, ลบ/optional ต่อคน), Notifications, ว่าง/ไม่ว่างและใครเห็น;
     ป้ายหน้าแถวกว้าง `LABEL_WIDTH` ทุกแถวเท่ากัน. สิ่งที่สิทธิ์ไม่ให้แก้ปิดอยู่พร้อมบรรทัด `read_only_reason`
   - **ท้าย** — Delete (event ที่มีอยู่และลบได้), Cancel, Add / Save (`editor::save`: เวลาที่พิมพ์ค้างและแขกที่พิมพ์ไว้เข้า draft
-    ก่อน ที่อยู่ที่ผิดหยุดการบันทึก แล้ว `asking` ถาม; editor ปิดเมื่อ intent ทำแล้ว ยัง Cancel คำถามได้โดย editor ยังอยู่)
+    ก่อน ที่อยู่ที่ผิดหยุดการบันทึก แล้ว `asking` ถาม; editor ปิดเมื่อ intent ทำแล้วเท่านั้น — `CalendarHost::change_calendars`
+    คืน false เมื่อถูกปฏิเสธ (เช่น event ถูกลบที่อื่นระหว่างแก้) editor จึงยังเปิดพร้อมที่เขียนไว้ขณะผู้ใช้ได้ยินเหตุผล; ยัง Cancel
+    คำถามได้โดย editor ยังอยู่; เปิดเมื่อ
+    `Editor::can_save` = ใหม่ มีการแก้ หรือมีแขกที่พิมพ์ค้าง — ปุ่มและ Save Event ในเมนูอ่านจากที่เดียวกัน)
   - **คีย์บอร์ด** — Escape (`El::on_escape` ของ panel) ปิด (ถามก่อนเมื่อมีการแก้); ปิดแล้ว focus กลับไปที่ปุ่ม + (`focus_return`)
     ไม่ใช่ช่องค้นข้าง ๆ คีย์ของปฏิทินจึงใช้ได้ทันที (⌘Z เอาการเพิ่มคืน). handler ของช่องอ่านข้อความ**ก่อน** `change` เพราะ
     `edit` ยก editor ออกจาก host ระหว่างแก้ (`mem::take`)
@@ -2393,7 +2420,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   Hours})`, `Travel` (วัน สัปดาห์ และนาทีจากจุดกด ตาม `Scale` ของ view — ยังเป็นการกดจนไปครึ่ง 15 นาทีหรือครึ่งวัน), `Release {
   clicks }`, `Cancel` (Escape) → `Effect::Lifted` (ปิดรายละเอียดและเมนูของ event), `Drop` (`moving::{moved, lengthened,
   drawn}` แล้ว `actions::reschedule` ผ่านคำถามเดียวกับ editor หรือเปิด editor ของ event ที่วาด), `Place` (ดับเบิลคลิก →
-  `moving::quarter_start` → `actions::new_event_from`); ระหว่าง editor เปิดไม่มีอะไรถูกกด. Rune ส่ง drag ให้ element ลึกสุดที่มี
+  `moving::quarter_start` → `actions::new_event_from`); ระหว่าง editor เปิดไม่มีอะไรถูกกด; `Travel` ที่จะพา event ออกนอกหน้าทั้งตัว
+  ไม่ถูกรับ (`stays_on_page`) — ghost หยุดที่ที่สุดท้ายที่หน้าแสดง ไม่ใช่ไปวางที่มองไม่เห็น. Rune ส่ง drag ให้ element ลึกสุดที่มี
   handler เท่านั้น: block ที่ย้ายไม่ได้จึงไม่ส่งการลากต่อให้คอลัมน์. ระหว่างลาก ตัวเดิมจาง (`dragging::held`, cursor Grabbing)
   และ ghost (`Dragging::ghost`: สำเนาที่เวลาใหม่ หรือ event ไม่มีชื่อบนปฏิทินที่ event ใหม่ไป) ลอยขึ้น (`chips::lifted`: พื้น
   `bg_base` + เงา raised, key `lifted-{day}`, `lifted-all-day`, `lifted-{วันแรกของสัปดาห์}`): ในชั่วโมงอยู่ที่ช่องของตัวเดิม
@@ -2424,8 +2452,7 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
 
 - **อ่าน** (`app/invitations`, `Invitations`) — เริ่มเมื่อ body ของเมลที่แสดงอ่านแล้วเท่านั้น (ไฟล์ของเมลที่อ่านทั้งฉบับมาพร้อม body
   จึงอยู่บน disk หรือใน journal แล้ว): `Kept::{Fetching, Reading, Shown, Unreadable}` ต่อเมล; ไฟล์ขอจาก disk thread
-  (`Job::Invitation` → `Done::Invitation`), อ่านเป็น `Invitation` บน worker (`Workers`, "ore-read-invitation"; UTF-8 ไม่งั้น
-  Latin-1) หรือทันทีเมื่อ worker เริ่มไม่ได้; disk อ่านไม่ได้ = บอกเหตุผลใน notice
+  (`Job::Invitation` → `Done::Invitation`), อ่านเป็น `Invitation` บน worker (`Workers`, "ore-read-invitation"; `ical::text_of`) หรือทันทีเมื่อ worker เริ่มไม่ได้; disk อ่านไม่ได้ = บอกเหตุผลใน notice
 - **ตรงกับปฏิทิน** — `standing` คำนวณตอนแสดงและใหม่ทุกครั้งที่ `calendars.revision()` เปลี่ยน (ไม่มีการรอแล้วดูซ้ำ: ตอบไปแล้ว,
   sync เอาสำเนามา หรือ event ที่ทับเปลี่ยน การ์ดก็ตามเอง); คำเชิญให้มาที่ปฏิทินยังไม่มี ทำให้ account ของมันถูก "รอ" ครั้งเดียว
   (`take_awaited` → `App::await_invitation` → `Event::Invited` ของ worker ปฏิทิน: full pass ทันที)

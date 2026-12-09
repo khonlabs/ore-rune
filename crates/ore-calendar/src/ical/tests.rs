@@ -1,6 +1,6 @@
 use jiff::civil::{date, datetime};
 
-use super::{Component, Moment, Property, escape, parse, unescape};
+use super::{Component, Moment, Property, escape, parse, text_of, unescape};
 
 const INVITATION: &str = "BEGIN:VCALENDAR\r\n\
 PRODID:-//Google Inc//Google Calendar 70.9054//EN\r\n\
@@ -103,4 +103,26 @@ fn a_component_writes_with_crlf_and_lines_folded_at_75_octets_never_inside_a_cha
     assert!(written.ends_with("END:VEVENT\r\nEND:VCALENDAR\r\n"));
     assert!(written.split("\r\n").all(|line| line.len() <= 75), "{written}");
     assert_eq!(parse(&written).unwrap(), reply, "it reads back as it was");
+}
+
+#[test]
+fn a_byte_order_mark_before_the_calendar_is_passed_over() {
+    assert_eq!(parse(&format!("\u{feff}{INVITATION}")), parse(INVITATION));
+}
+
+#[test]
+fn a_file_unfolds_as_octets_so_a_character_a_fold_split_is_whole_again() {
+    assert_eq!(text_of(b"SUMMARY:Caf\xc3\r\n \xa9 au lait\r\n"), "SUMMARY:Caf\u{e9} au lait\r\n");
+    assert_eq!(text_of(b"SUMMARY:Caf\xe9\r\n"), "SUMMARY:Caf\u{e9}\r\n", "not UTF-8: Latin-1");
+    assert_eq!(text_of(b"A:b\n\tc\nD:e\r\n"), "A:bc\nD:e\r\n");
+}
+
+#[test]
+fn a_parameter_of_several_values_reads_them_all() {
+    let line = "ATTENDEE;MEMBER=\"mailto:a@example.com\",\"mailto:b@example.com\";CN=Jane:mailto:jane@example.com";
+    let attendee = Property::read(line).unwrap();
+    assert_eq!(attendee.value, "mailto:jane@example.com");
+    assert_eq!(attendee.param_value("MEMBER"), Some("mailto:a@example.com,mailto:b@example.com"));
+    assert_eq!(attendee.param_value("CN"), Some("Jane"));
+    assert_eq!(Property::read("X-A;B=c,\"d:e\":f").unwrap().param_value("B"), Some("c,d:e"));
 }

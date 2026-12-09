@@ -76,9 +76,13 @@ impl Draft {
             }
             (EventTime::AllDay { start: day, .. }, false) => match &self.timed {
                 Some(EventTime::Timed { start, end, zone: start_zone, end_zone }) => {
-                    // Its time of day and length before, on its own clock, on the day it now starts.
+                    // Its time of day and length before, moved as many days as its first day moved
+                    // on the clocks of `zone`, where its days were read: on its own clock, which
+                    // may be a day ahead or behind.
                     let clock = start_zone.as_deref().and_then(zone_named).unwrap_or_else(|| zone.clone());
-                    let moved = instant(day.to_datetime(clock.to_datetime(*start).time()), &clock);
+                    let days = zone.to_datetime(*start).date().until(*day).map_or(0, |span| span.get_days());
+                    let local = clock.to_datetime(*start);
+                    let moved = instant(add_days(local.date(), days).to_datetime(local.time()), &clock);
                     let length = end.duration_since(*start);
                     EventTime::Timed {
                         start: moved,
@@ -211,8 +215,9 @@ impl Draft {
     }
 
     /// Changes the time, and a repeat chosen in this editor with it when the first day moves: weekly
-    /// on the new weekday, monthly on the new date ([`repeat::following`]). A repeat the series already had stays as it is:
-    /// moving one of its events keeps it, and the store moves a weekly series' day with its time.
+    /// on the new weekday, monthly on the new date ([`repeat::following`]), and a last day before
+    /// the new first day moved to it ([`repeat::ending_no_sooner_than`]). A repeat the series already had stays as it is:
+    /// moving one of its events keeps it, and the store moves the day it repeats on with its time.
     pub(super) fn set_time(&mut self, time: EventTime, zone: &TimeZone) {
         let old = self.first_day(zone);
         self.event.time = time;
@@ -222,7 +227,9 @@ impl Draft {
             return;
         }
         if let Some(rule) = self.editable_rule(recurrence, zone) {
-            let following = repeat::following(&rule, old, self.first_day(zone));
+            let first = self.first_day(zone);
+            let following = repeat::following(&rule, old, first);
+            let following = repeat::ending_no_sooner_than(following, first, &self.series_zone(zone));
             self.event.series = Series::Recurring(recurrence.replacing_rule(&following));
         }
     }

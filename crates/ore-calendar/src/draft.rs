@@ -10,7 +10,8 @@ use jiff::{SignedDuration, Timestamp};
 use crate::calendar::{Calendar, CalendarId};
 use crate::change::EventChanges;
 use crate::event::{
-    Attendee, Availability, Conference, ConferenceStatus, Event, EventId, Kind, Response, Visibility, new_event_id,
+    Attendee, Availability, Conference, ConferenceStatus, Event, EventId, Kind, Reminders, Response, Visibility,
+    new_event_id,
 };
 use crate::intent::{copy_of, new_event, owner};
 use crate::notes;
@@ -274,11 +275,21 @@ impl Draft {
         })
     }
 
-    /// The event as saving would leave it: with the notes the person wrote, if they changed them.
+    /// The event as saving would leave it: with the notes the person wrote, if they changed them,
+    /// and each of its own reminders once, as one set to come the way and at the time another does
+    /// adds nothing.
     pub fn edited(&self) -> Event {
         let mut event = self.event.clone();
         if self.notes != self.original_notes {
             event.details.clone_from(&self.notes);
+        }
+        if let Reminders::Own(own) = &mut event.reminders {
+            let mut kept = Vec::with_capacity(own.len());
+            own.retain(|reminder| {
+                let first = !kept.contains(reminder);
+                kept.push(*reminder);
+                first
+            });
         }
         event
     }

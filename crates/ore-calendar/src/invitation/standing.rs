@@ -60,11 +60,14 @@ impl Invitation {
 
     /// The person's copy of its event, at the instance it's about: on `account`'s primary calendar
     /// before another account's, and among those one they are a guest on before one they aren't.
+    /// A copy organized by someone else than the invitation says is another event under the same
+    /// UID, which mail from anyone can name: an answer from the invitation must not reach it.
     fn copy(&self, store: &CalendarStore, account: AccountId) -> Option<Occurrence> {
         let mut copies: Vec<Arc<Event>> = store
             .copies(&self.uid)
             .into_iter()
             .filter(|copy| store.calendar(copy.calendar).is_some_and(|calendar| calendar.primary))
+            .filter(|copy| self.organizes(copy))
             .collect();
         let rank = |copy: &Arc<Event>| {
             let elsewhere = store.calendar(copy.calendar).is_none_or(|calendar| calendar.account != account);
@@ -72,6 +75,16 @@ impl Invitation {
         };
         copies.sort_by_key(rank);
         copies.iter().find_map(|copy| self.at_instance(store, copy))
+    }
+
+    /// Whether the invitation's organizer organizes `copy`: one of the person's own, which names
+    /// none, or one whose organizer has the address the invitation's has.
+    fn organizes(&self, copy: &Event) -> bool {
+        let Some(theirs) = copy.organizer.as_ref().and_then(|organizer| organizer.email.as_deref()) else {
+            return true;
+        };
+        let ours = self.organizer.as_ref().and_then(|organizer| organizer.email.as_deref());
+        ours.is_some_and(|ours| ore_core::same_email(ours, theirs))
     }
 
     /// The occurrence of `copy` the invitation is about: an instance of a series, or the single

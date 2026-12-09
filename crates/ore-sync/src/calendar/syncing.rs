@@ -330,20 +330,22 @@ impl Syncing {
 }
 
 /// The job that reads a page of `calendar`'s events at `now`: the one `page` names, or the first
-/// of the read its listing calls for. Each try at reading it whole again starts over. None for a
-/// calendar no longer listed.
+/// of the read its listing calls for. A read of it whole, after a first look at its weeks or once
+/// its token ran out, notes what it lists for its end to take out what it doesn't: what went
+/// meanwhile, which no token will tell of. Each try at it starts over. None for a calendar no
+/// longer listed.
 fn read(store: &mut CalendarStore, calendar: CalendarId, page: Option<Page>, now: Timestamp) -> Option<Job> {
-    let listing = store.listing(calendar)?.clone();
     let shown = Box::new(store.calendar(calendar)?.clone());
-    Some(match page {
-        Some(Page { read, token }) => Job::Read { calendar: shown, read, page: token },
-        None => {
-            if let Listing::Rereading { since } = listing {
-                store.begin_rereading(calendar, since);
-            }
-            Job::Read { calendar: shown, read: EventRead::of(&listing, now), page: None }
-        }
-    })
+    if let Some(Page { read, token }) = page {
+        return Some(Job::Read { calendar: shown, read, page: token });
+    }
+    match *store.listing(calendar)? {
+        Listing::Glimpsed => store.begin_rereading(calendar, now - HORIZON),
+        Listing::Rereading { since } => store.begin_rereading(calendar, since),
+        Listing::Unread | Listing::Read { .. } => {}
+    }
+    let read = EventRead::of(store.listing(calendar)?, now);
+    Some(Job::Read { calendar: shown, read, page: None })
 }
 
 /// Takes the service's answers to the calls handed over into `store` at `now`, noting in `turn`

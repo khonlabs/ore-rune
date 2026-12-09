@@ -193,7 +193,7 @@ impl CalendarStore {
         let Series::Recurring(recurrence) = &series.series else { return None };
         let zone = self.series_zone(series);
         let moment = start.first_moment(&zone);
-        let around = Window::new(moment, moment + SignedDuration::from_secs(1));
+        let around = Window::new(moment, moment.saturating_add(SignedDuration::from_secs(1)).unwrap_or(moment));
         let makes = recurrence.starts(series.time.instance_start(), &zone, SignedDuration::ZERO, around);
         makes.contains(&start).then(|| Occurrence::new(series.clone(), series.time.moved_to(start, &zone), Some(start)))
     }

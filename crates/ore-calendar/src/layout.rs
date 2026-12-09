@@ -4,9 +4,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use jiff::SignedDuration;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Span};
 
 use crate::event::EventId;
 use crate::occurrence::Occurrence;
@@ -119,21 +119,14 @@ pub fn place_in_grid(mut items: Vec<GridItem>, minimum: i32) -> Vec<GridPlaced> 
 }
 
 /// Whether an occurrence is drawn as a bar rather than in the time grid: all-day, or timed and a
-/// day or longer. A day is the clock's: midnight to midnight is a whole day even when the clocks
-/// make it 23 hours.
+/// day or longer. A day is the clock's, as the grid's is: midnight to midnight is a whole day even
+/// when the clocks make it 23 hours, and 00:00 to 23:00 isn't when they make it 25.
 pub fn is_spanning(time: &EventTime, zone: &TimeZone) -> bool {
     match time {
         EventTime::AllDay { .. } => true,
         EventTime::Timed { start, end, .. } => {
-            let length = end.duration_since(*start);
-            if length >= SignedDuration::from_hours(24) {
-                return true;
-            }
-            // Only a day the clocks go forward on is shorter, by an hour at most.
-            let first = zone.to_datetime(*start).date();
-            length >= SignedDuration::from_hours(23)
-                && *start == start_of(first, zone)
-                && *end >= start_of(add_days(first, 1), zone)
+            let from = zone.to_datetime(*start);
+            from.checked_add(Span::new().days(1)).is_ok_and(|a_day_on| zone.to_datetime(*end) >= a_day_on)
         }
     }
 }

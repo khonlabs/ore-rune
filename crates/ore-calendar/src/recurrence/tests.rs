@@ -1,4 +1,4 @@
-use jiff::civil::{Date, Weekday, date};
+use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
@@ -176,8 +176,13 @@ fn a_new_rule_keeps_the_dates_and_a_moved_weekly_series_moves_its_day() {
     let series = recurrence(&["RRULE:FREQ=WEEKLY;BYDAY=MO", "EXDATE;VALUE=DATE:20261214"]);
     let monthly = "FREQ=MONTHLY".parse().unwrap();
     assert_eq!(series.replacing_rule(&monthly).lines, ["RRULE:FREQ=MONTHLY", "EXDATE;VALUE=DATE:20261214"]);
-    let moved = series.moving_weekday(Weekday::Monday, Weekday::Tuesday);
+    // Monday 7 December 2026 to the Tuesday after.
+    let (monday, tuesday) = (date(2026, 12, 7), date(2026, 12, 8));
+    let moved = series.moving_first_day(monday, tuesday);
     assert_eq!(moved.lines, ["RRULE:FREQ=WEEKLY;BYDAY=TU", "EXDATE;VALUE=DATE:20261214"]);
     let two_days = recurrence(&["RRULE:FREQ=WEEKLY;BYDAY=MO,TH"]);
-    assert_eq!(two_days.moving_weekday(Weekday::Monday, Weekday::Tuesday), two_days, "two days stay");
+    assert_eq!(two_days.moving_first_day(monday, tuesday), two_days, "two days stay");
+    let first_monday = recurrence(&["RRULE:FREQ=MONTHLY;BYDAY=1MO;X-OWN=kept"]);
+    assert_eq!(first_monday.moving_first_day(monday, tuesday).lines, ["RRULE:FREQ=MONTHLY;BYDAY=2TU"]);
+    assert_eq!(first_monday.moving_first_day(monday, monday), first_monday, "a line not moved stays as written");
 }

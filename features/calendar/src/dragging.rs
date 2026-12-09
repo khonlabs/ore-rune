@@ -14,6 +14,7 @@ use std::sync::Arc;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::event::{Event as CalendarEvent, EventId};
+use ore_calendar::layout::days_of;
 use ore_calendar::moving::{self, QUARTER_HOUR};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::store::CalendarStore;
@@ -254,9 +255,15 @@ fn follow<H: CalendarHost>(host: &mut H, drag: &Drag, scale: Scale, grip: impl F
 }
 
 /// Steps what the person drags by `event`, and does what that says. Nothing is pressed while the
-/// editor is open: what it edits stays as it shows it.
+/// editor is open: what it edits stays as it shows it. An event carried past the page's edge holds
+/// at the last place the page shows ([`stays_on_page`]).
 pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
     if matches!(event, Event::Press(_)) && host.calendar_half().editor.is_open() {
+        return;
+    }
+    if let Event::Travel(travel) = event
+        && !stays_on_page(host, travel)
+    {
         return;
     }
     let half = host.calendar_half_mut();
@@ -272,6 +279,19 @@ pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
             actions::new_event_from(host, start);
         }
     }
+}
+
+/// Whether carrying what is held `travel` from where it was pressed leaves it on the page: an
+/// event moved wholly off it would land where nothing shows it, its ghost nowhere to be seen.
+fn stays_on_page<H: CalendarHost>(host: &H, travel: Travel) -> bool {
+    let half = host.calendar_half();
+    let Some(Drop::Move { id, days, minutes }) = carry(&half.dragging, travel).and_then(|carried| carried.drop())
+    else {
+        return true;
+    };
+    let Some(held) = host.calendars().occurrence(&id) else { return true };
+    let (first, last) = days_of(&moving::moved(&held.time, days, minutes, half.zone()), half.zone());
+    half.browsing().page().days().iter().any(|day| (first..=last).contains(day))
 }
 
 /// Makes the change `drop` lands: its event moved or lengthened, once the person has said which of

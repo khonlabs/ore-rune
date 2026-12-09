@@ -5,12 +5,13 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use jiff::civil::{Date, DateTime, Time, Weekday};
+use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::ical::{Moment, Property};
-use crate::rule::{Dates, Ends, Frequency, NthWeekday, Rule, Until};
+use crate::repeat;
+use crate::rule::{Dates, Ends, Rule, Until};
 use crate::time::{InstanceStart, Window, add_days, instant, zone_named};
 
 /// A series' recurrence lines.
@@ -353,16 +354,18 @@ impl Recurrence {
         Recurrence { lines: std::iter::once(rule_line(rule)).chain(others).collect() }
     }
 
-    /// A weekly series on one weekday, moved to `new`: what a series moved to another day of the
-    /// week keeps doing. Any other recurrence stays as it is.
-    pub fn moving_weekday(&self, old: Weekday, new: Weekday) -> Recurrence {
+    /// The recurrence of a series whose first day moved from `old` to `new`: a rule that takes its
+    /// day from the first day moves with it ([`repeat::following`]), weekly on that weekday alone
+    /// or monthly on its date or its weekday's place, so a series moved a day on still repeats
+    /// where it went. Any other line stays as written.
+    pub fn moving_first_day(&self, old: Date, new: Date) -> Recurrence {
         let lines = self.lines.iter().map(|line| {
             let moved = (old != new && kind_of(line) == LineKind::Rule)
                 .then(|| rule_of(line))
                 .flatten()
-                .filter(|rule| rule.frequency == Frequency::Weekly && rule.weekdays == [NthWeekday::every(old)]);
+                .and_then(|rule| Some(repeat::following(&rule, old, new)).filter(|moved| *moved != rule));
             match moved {
-                Some(rule) => rule_line(&Rule { weekdays: vec![NthWeekday::every(new)], ..rule }),
+                Some(rule) => rule_line(&rule),
                 None => line.clone(),
             }
         });

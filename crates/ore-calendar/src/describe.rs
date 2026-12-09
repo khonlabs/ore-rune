@@ -99,9 +99,12 @@ fn pattern(rule: &Rule, start: Date) -> Option<String> {
         }
         Frequency::Monthly => None,
         Frequency::Yearly => {
+            let on_its_first_day = rule.weekdays.is_empty() && rule.month_days.is_empty();
             let month = match rule.months.as_slice() {
-                [] => start.month(),
+                [] if on_its_first_day => start.month(),
                 [month] => *month,
+                // No month to a day of the month is that day in every month, and to an nth
+                // weekday the nth of the year: neither one date a year.
                 _ => return None,
             };
             let name = month_name(month);

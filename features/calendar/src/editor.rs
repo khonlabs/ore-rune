@@ -138,6 +138,12 @@ impl Editor {
         self.draft.has_changes() || !self.fields.guests.text.trim().is_empty()
     }
 
+    /// Whether Add or Save would save anything: a new event, a change to it, or guests typed and
+    /// not yet added, whom saving adds first.
+    fn can_save(&self) -> bool {
+        self.draft.is_new() || self.has_changes()
+    }
+
     /// Whether `other` edits the same event already there.
     fn edits_the_same(&self, other: &Editor) -> bool {
         self.draft.occurrence().is_some() && self.draft.occurrence() == other.draft.occurrence()
@@ -215,10 +221,10 @@ impl Panel {
         self.editor().is_some_and(|editor| editor.draft.occurrence() == Some(id))
     }
 
-    /// Whether Add or Save would save anything: the editor is open, not asking, on a draft that
-    /// can be saved.
+    /// Whether Add or Save would save anything: the editor is open, not asking, on something to
+    /// save ([`Editor::can_save`]).
     pub(crate) fn can_save(&self) -> bool {
-        matches!(&self.editing, Editing::Open(editor) if editor.draft.can_save())
+        matches!(&self.editing, Editing::Open(editor) if editor.can_save())
     }
 
     /// Answers what is asked over the window as the person leaves the calendar: the changes are
@@ -231,11 +237,15 @@ impl Panel {
         }
     }
 
-    /// Closes the editor once `intent`, a change made, saves or deletes its event.
-    pub(crate) fn settle(&mut self, intent: &CalendarIntent) {
-        if self.editor().is_some_and(|editor| editor.is_done_by(intent)) {
-            step(&mut self.editing, Event::Done);
-        }
+    /// Whether `intent`, a change about to be made, saves or deletes the event the editor is open
+    /// on: it closes once the change is made ([`Panel::done`]).
+    pub(crate) fn is_done_by(&self, intent: &CalendarIntent) -> bool {
+        self.editor().is_some_and(|editor| editor.is_done_by(intent))
+    }
+
+    /// Closes the editor, its event saved or deleted.
+    pub(crate) fn done(&mut self) {
+        step(&mut self.editing, Event::Done);
     }
 
     /// The open editor's fields, for a field to edit.
@@ -540,7 +550,7 @@ fn footer<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Scheme) -> El {
     let save_button = Button::new(if draft.is_new() { "Add" } else { "Save" })
         .variant(ButtonVariant::Submit)
         .shortcut(keys::SAVE.hint(false).unwrap_or_default())
-        .disabled(!draft.can_save())
+        .disabled(!editor.can_save())
         .on_press(|host: &mut H| {
             save(host);
         })

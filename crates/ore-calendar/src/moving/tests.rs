@@ -53,6 +53,44 @@ fn whole_days_move_by_days_alone() {
 }
 
 #[test]
+fn a_move_a_day_one_way_and_minutes_the_other_makes_both() {
+    let bangkok = zone("Asia/Bangkok");
+    let standup = timed("2026-12-07T02:00:00Z", "2026-12-07T02:30:00Z");
+    assert_eq!(
+        moved(&standup, 1, -15, &bangkok),
+        timed("2026-12-08T01:45:00Z", "2026-12-08T02:15:00Z"),
+        "the next day, a quarter hour earlier: not the day before"
+    );
+    assert_eq!(moved(&standup, -1, 30, &bangkok), timed("2026-12-06T02:30:00Z", "2026-12-06T03:00:00Z"));
+}
+
+#[test]
+fn a_move_across_an_hour_the_clocks_skip_or_show_twice_never_goes_the_other_way() {
+    let new_york = zone("America/New_York");
+    // 14 March 2027: at 02:00 the clocks go forward to 03:00.
+    let three = timed("2027-03-14T07:00:00Z", "2027-03-14T07:30:00Z");
+    let quarter_to_two = timed("2027-03-14T06:45:00Z", "2027-03-14T07:15:00Z");
+    assert_eq!(moved(&three, 0, -15, &new_york), quarter_to_two, "01:45, before the gap: not 03:45");
+    assert_eq!(moved(&quarter_to_two, 0, 15, &new_york), three, "02:00 is 03:00");
+    let long = timed("2027-03-14T06:00:00Z", "2027-03-14T07:30:00Z");
+    assert_eq!(
+        lengthened(&long, -45, &new_york),
+        timed("2027-03-14T06:00:00Z", "2027-03-14T06:45:00Z"),
+        "from 03:30, 45 minutes shorter ends at 01:45: not longer, at 03:45"
+    );
+
+    // 7 November 2027: at 02:00 the clocks go back to 01:00, and show the hour from 01:00 twice.
+    let second_one = timed("2027-11-07T06:00:00Z", "2027-11-07T06:30:00Z");
+    assert_eq!(
+        moved(&second_one, 0, 15, &new_york),
+        timed("2027-11-07T06:15:00Z", "2027-11-07T06:45:00Z"),
+        "01:15 the second time round: later, not 45 minutes earlier"
+    );
+    let first_quarter = timed("2027-11-07T05:15:00Z", "2027-11-07T05:45:00Z");
+    assert_eq!(moved(&first_quarter, 0, -15, &new_york), timed("2027-11-07T05:00:00Z", "2027-11-07T05:30:00Z"));
+}
+
+#[test]
 fn an_event_lengthened_ends_a_quarter_hour_after_its_start_at_least_and_by_the_end_of_its_day() {
     let bangkok = zone("Asia/Bangkok");
     let review = timed("2026-12-07T02:00:00Z", "2026-12-07T03:00:00Z");

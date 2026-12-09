@@ -164,6 +164,27 @@ fn a_change_to_a_calendar_gone_with_its_account_isnt_taken_back() {
 }
 
 #[test]
+fn a_move_from_a_calendar_since_gone_from_the_list_isnt_taken_back() {
+    let mut store = store();
+    let lunch = meeting(TEAM, "lunch");
+    store.apply_events(EventPage { calendar: TEAM, events: vec![lunch], removed: Vec::new(), listing: None });
+    let intent = CalendarIntent::Move {
+        occurrence: id(TEAM, "lunch"),
+        to: WORK,
+        changes: EventChanges::default(),
+        notify: false,
+    };
+    let change = apply(&mut store, intent).unwrap();
+    send_all(&mut store);
+    let removed = vec!["team".to_owned()];
+    store.apply_calendar_list(ACCOUNT, CalendarList { removed, ..CalendarList::default() });
+    assert!(store.calendar(TEAM).is_none());
+    assert_eq!(store.undo(&change, now()), Err(UndoError::NotFound));
+    assert!(store.requests.is_empty(), "nothing is asked of a calendar that isn't here");
+    assert!(store.event(&id(WORK, "lunch")).is_some(), "it stays where it went, not lost on the way back");
+}
+
+#[test]
 fn an_edit_shows_at_once_says_what_it_did_and_is_reversed_once_sent() {
     let mut store = store();
     let review = id(WORK, "review");
@@ -361,6 +382,12 @@ fn events_of_a_calendar_the_person_only_reads_arent_changed() {
     assert_eq!(apply(&mut store, intent), Err(IntentError::ReadOnly));
     let create = CalendarIntent::Create { event: Box::new(meeting(HOLIDAYS, "mine")), notify: false };
     assert_eq!(apply(&mut store, create), Err(IntentError::ReadOnly));
+    let invited = Event { calendar: HOLIDAYS, ..invitation() };
+    store.apply_events(EventPage { calendar: HOLIDAYS, events: vec![invited], removed: Vec::new(), listing: None });
+    let respond =
+        CalendarIntent::Respond { target: id(HOLIDAYS, "offsite"), response: Response::Accepted, comment: None };
+    assert_eq!(apply(&mut store, respond), Err(IntentError::ReadOnly), "answered on a calendar of its own");
+    assert!(waiting(&store).is_empty());
 }
 
 #[test]

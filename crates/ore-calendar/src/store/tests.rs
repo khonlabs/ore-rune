@@ -525,3 +525,24 @@ fn the_people_met_on_events_are_their_organizers_and_guests_never_the_person_nor
     assert_eq!(found("ploy"), ["Ploy <ploy@example.com>"]);
     assert!(found("me").is_empty());
 }
+
+#[test]
+fn a_series_lasting_to_the_end_of_time_is_kept_and_looked_up_without_running_off_the_clock() {
+    let mut store = store();
+    let rule: Rule = "FREQ=YEARLY;UNTIL=99991231".parse().unwrap();
+    let birthday = Event {
+        title: "birthday".to_owned(),
+        series: Series::Recurring(Recurrence::of(&rule)),
+        ..Event::new(WORK, "birthday", EventTime::day(date(2026, 12, 8)))
+    };
+    let kept = meeting(WORK, "kept", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z");
+    store.apply_events(page(WORK, vec![kept.clone(), birthday.clone()]));
+    let last_day = id(WORK, "birthday", Some(InstanceStart::Day(date(9999, 12, 31))));
+    assert!(store.occurrence(&last_day).is_none(), "past the last moment there is");
+
+    store.begin_rereading(WORK, at("2025-12-07T00:00:00Z"));
+    let ending = EventPage { listing: Some(Listing::Read { token: "e-2".to_owned() }), ..page(WORK, vec![kept]) };
+    store.apply_events(ending);
+    let left: Vec<&str> = store.rows.rows().map(|row| row.remote.as_str()).collect();
+    assert_eq!(left, ["kept"], "not listed again and not over: taken out");
+}

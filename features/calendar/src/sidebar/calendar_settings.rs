@@ -83,11 +83,7 @@ pub(crate) fn open<H: CalendarHost>(host: &mut H, id: CalendarId) {
 /// Closes the sheet when its calendar is gone, or its account.
 pub(crate) fn follow<H: CalendarHost>(host: &mut H) {
     let Some(id) = host.calendar_half().calendar_settings.calendar() else { return };
-    let listed = host
-        .calendars()
-        .calendar(id)
-        .is_some_and(|calendar| host.accounts().iter().any(|account| account.id == calendar.account));
-    if !listed {
+    if !super::is_listed(host, id) {
         host.calendar_half_mut().calendar_settings.close();
     }
 }

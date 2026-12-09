@@ -70,6 +70,14 @@ fn lists_take_bullets_and_numbers() {
 }
 
 #[test]
+fn lists_nested_without_end_are_set_in_no_further_than_eight_deep() {
+    let deep = format!("{}{}", "<ul>".repeat(2_000), "<li>x".repeat(2_000));
+    let laid_out = words(&deep);
+    assert!(laid_out.len() < deep.len() * 10, "{} bytes from {}", laid_out.len(), deep.len());
+    assert!(laid_out.ends_with(&format!("\n{}• x", "    ".repeat(8))));
+}
+
+#[test]
 fn styles_are_kept_and_run_on_across_spaces() {
     let text = read("<b>Bold <i>both</i></b> <u>under line</u> <strong>strong</strong>");
     assert_eq!(text.content(), "Bold both under line strong");

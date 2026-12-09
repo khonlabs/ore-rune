@@ -161,15 +161,24 @@ pub(crate) fn step(asking: &mut Asking, event: Event) -> Option<CalendarIntent> 
 }
 
 /// Moves the calendar's questions on by `event`, and makes the change once it is settled: a
-/// deleted event is no longer picked, and the editor closes on the event it saved or deleted.
+/// deleted event is no longer picked, and the editor closes on the event it saved or deleted. A
+/// change refused leaves both as they were: the editor keeps what was written in it, as the
+/// person is told why, say the event was deleted elsewhere meanwhile.
 pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
     let half = host.calendar_half_mut();
     let Some(intent) = step(&mut half.asking, event) else { return };
-    if matches!(intent, CalendarIntent::Delete { .. }) {
+    let deletes = matches!(intent, CalendarIntent::Delete { .. });
+    let closes_editor = half.editor.is_done_by(&intent);
+    if !host.change_calendars(intent) {
+        return;
+    }
+    let half = host.calendar_half_mut();
+    if deletes {
         half.browsing_mut().pick(None);
     }
-    half.editor.settle(&intent);
-    host.change_calendars(intent);
+    if closes_editor {
+        half.editor.done();
+    }
 }
 
 /// The question waiting, as a dialog over the window.

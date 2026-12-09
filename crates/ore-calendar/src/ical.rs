@@ -38,7 +38,8 @@ pub struct Component {
 pub struct Property {
     /// Its name, in capitals.
     pub name: String,
-    /// Its parameters, names in capitals, values without their quotes.
+    /// Its parameters, names in capitals, values without their quotes; several values of one
+    /// parameter joined by commas.
     pub params: Vec<(String, String)>,
     /// Its value as written: text still escaped.
     pub value: String,
@@ -193,8 +194,32 @@ impl Property {
     }
 }
 
-/// Reads `text`, one iCalendar object: the outermost component, usually `VCALENDAR`.
+/// A calendar file's `bytes` as text. Lines are unfolded as octets, as RFC 5545 folds them, so a
+/// character a fold split in two is whole again; the text is UTF-8, or Latin-1 when it isn't, as
+/// older calendars wrote it.
+pub fn text_of(bytes: &[u8]) -> String {
+    let mut unfolded = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let Some((&byte, after)) = rest.split_first() {
+        let fold = match (byte, after) {
+            (b'\r', [b'\n', b' ' | b'\t', ..]) => 3,
+            (b'\n', [b' ' | b'\t', ..]) => 2,
+            _ => 0,
+        };
+        if fold > 0 {
+            rest = &rest[fold..];
+            continue;
+        }
+        unfolded.push(byte);
+        rest = after;
+    }
+    String::from_utf8(unfolded).unwrap_or_else(|not_utf8| not_utf8.into_bytes().into_iter().map(char::from).collect())
+}
+
+/// Reads `text`, one iCalendar object: the outermost component, usually `VCALENDAR`. A byte order
+/// mark before it, as some calendars write, is passed over.
 pub fn parse(text: &str) -> Result<Component, BadCalendar> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut open: Vec<Component> = Vec::new();
     let mut lines = unfolded(text);
     let mut count = 0;
@@ -265,16 +290,27 @@ fn read_line(line: &str) -> Result<Property, BadCalendar> {
     while let Some(after) = rest.strip_prefix(';') {
         let equals = after.find('=').ok_or_else(unreadable)?;
         let param = after[..equals].to_ascii_uppercase();
-        let value_part = &after[equals + 1..];
-        let (value, remaining) = if let Some(quoted) = value_part.strip_prefix('"') {
-            let close = quoted.find('"').ok_or_else(unreadable)?;
-            (&quoted[..close], &quoted[close + 1..])
-        } else {
-            let end = value_part.find([';', ':']).ok_or_else(unreadable)?;
-            (&value_part[..end], &value_part[end..])
-        };
-        property.params.push((param, value.to_owned()));
-        rest = remaining;
+        // One value or several, each quoted or not, between commas.
+        let mut values = Vec::new();
+        let mut value_part = &after[equals + 1..];
+        loop {
+            let (value, remaining) = if let Some(quoted) = value_part.strip_prefix('"') {
+                let close = quoted.find('"').ok_or_else(unreadable)?;
+                (&quoted[..close], &quoted[close + 1..])
+            } else {
+                let end = value_part.find([',', ';', ':']).ok_or_else(unreadable)?;
+                (&value_part[..end], &value_part[end..])
+            };
+            values.push(value);
+            match remaining.strip_prefix(',') {
+                Some(next) => value_part = next,
+                None => {
+                    rest = remaining;
+                    break;
+                }
+            }
+        }
+        property.params.push((param, values.join(",")));
     }
     property.value = rest.strip_prefix(':').ok_or_else(unreadable)?.to_owned();
     Ok(property)

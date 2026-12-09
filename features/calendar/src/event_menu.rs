@@ -26,6 +26,15 @@ pub(crate) fn open<H: CalendarHost>(host: &mut H, id: EventId, at: PointerPress)
     half.event_menu = Some(EventMenu { id, at });
 }
 
+/// Closes the menu once its event is out of sight: gone, or its calendar's events hidden
+/// ([`crate::follow`]).
+pub(crate) fn follow<H: CalendarHost>(host: &mut H) {
+    let half = host.calendar_half();
+    if half.event_menu.as_ref().is_some_and(|open| !crate::shows(host.calendars(), &open.id)) {
+        host.calendar_half_mut().event_menu = None;
+    }
+}
+
 /// The menu open on an event, over the window: nothing once its event is gone.
 pub(crate) fn overlay<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     let Some(open) = &host.calendar_half().event_menu else { return };

@@ -169,7 +169,7 @@ impl FromStr for Rule {
                 "WKST" => rule.week_start = read_weekday(value)?,
                 "BYHOUR" | "BYMINUTE" | "BYSECOND" => return Err(bad("it repeats within a day")),
                 // RFC 5545 asks readers to keep to what they know; a calendar's own part changes nothing.
-                _ if name.len() > 2 && name[..2].eq_ignore_ascii_case("X-") => {}
+                _ if name.len() > 2 && name.as_bytes()[..2].eq_ignore_ascii_case(b"X-") => {}
                 _ => return Err(bad(format!("“{name}” isn’t a part of a recurrence rule"))),
             }
         }

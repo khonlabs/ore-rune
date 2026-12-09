@@ -62,6 +62,17 @@ pub(crate) struct Host {
     pub added: Vec<(AccountId, String)>,
     /// When people are busy, as each account's service was asked, in order.
     pub asked_busy: Vec<(AccountId, BusyQuery)>,
+    /// The changes refused, in order: a test that makes one takes them, or its window says so as
+    /// it closes.
+    pub refused: Vec<IntentError>,
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(self.refused.is_empty(), "changes were refused: {:?}", self.refused);
+        }
+    }
 }
 
 impl CalendarHost for Host {
@@ -110,10 +121,19 @@ impl CalendarHost for Host {
         self.drawn.get()
     }
 
-    fn change_calendars(&mut self, intent: CalendarIntent) {
+    /// As the app does: what the calendar holds of what has gone is put away after the change, and
+    /// a change refused is noted, for the person to be told.
+    fn change_calendars(&mut self, intent: CalendarIntent) -> bool {
         match self.store.apply(intent, now(), || 1) {
-            Ok(_) | Err(IntentError::Unchanged) => {}
-            Err(err) => panic!("the change was refused: {err}"),
+            Ok(_) => {
+                crate::follow(self);
+                true
+            }
+            Err(IntentError::Unchanged) => true,
+            Err(err) => {
+                self.refused.push(err);
+                false
+            }
         }
     }
 
@@ -297,6 +317,7 @@ pub(crate) fn host(kind: Kind) -> Host {
         correspondents: correspondents(),
         added: Vec::new(),
         asked_busy: Vec::new(),
+        refused: Vec::new(),
     }
 }
 
