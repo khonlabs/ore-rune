@@ -1,5 +1,6 @@
 use ore_core::selection::Event;
-use ore_core::{Scope, fixture};
+use ore_core::sync::Status;
+use ore_core::{Account, Scope, Timestamp, fixture};
 use ore_feature_calendar::Kind;
 use rune::{Key, Mods, Pick, Runtime};
 
@@ -187,10 +188,32 @@ fn get_mail_in_the_toolbar_checks_every_server_now() {
     assert!(on(&rt, "get-mail"));
     assert!(!rt.state.is_checking_mail(), "in step since the first check");
 
+    let first = updated(&rt);
+    assert_eq!(first.len(), 1, "the demo account alone has a server");
     rt.click("get-mail");
-    assert!(rt.state.is_checking_mail(), "the press checks the server at once");
     settle(&mut rt, &woken);
     assert!(!rt.state.is_checking_mail(), "in step again");
+    let again = updated(&rt);
+    assert!(again[0] > first[0], "the press checked the server, after the check Ore opened with");
+
+    // A server in memory can answer a whole check within the frame after the press: what the
+    // toolbar shows is read as the check is asked for, before any frame takes in its answers.
+    rt.update(|app, _| {
+        assert!(app.get_mail());
+        assert!(app.is_checking_mail(), "checking from the moment it is asked");
+    });
+    settle(&mut rt, &woken);
+    assert!(!rt.state.is_checking_mail());
+}
+
+/// When each account kept in step with a server was last in step with it.
+fn updated(rt: &Runtime<App>) -> Vec<Timestamp> {
+    let accounts = rt.state.store.accounts().iter();
+    let at = |account: &Account| match rt.state.account_status(account.id) {
+        Some(Status::Updated(at)) => at,
+        _ => None,
+    };
+    accounts.filter_map(at).collect()
 }
 
 #[test]

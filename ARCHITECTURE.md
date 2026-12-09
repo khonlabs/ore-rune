@@ -2634,6 +2634,10 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
   - test ของ app สร้างหน้าต่างผ่าน `rune::App::headless_runtime` จาก `spec()` เดียวกับ `run()` จึงใช้กฎ "การเคลื่อนไหวต้องมี
     เหตุ" แบบหน้าต่างจริง (`Runtime::new` ไม่ใช้). `Runtime::settle_all` ไม่ได้ลงทันที แต่ให้ commit ถัดไปลงทุกอย่าง: test ที่จะ
     ดูการเคลื่อนไหวต้องให้ frame หนึ่งรับไปก่อนการเปลี่ยนถัดไป (`rest` ใน `app/motion/tests.rs`)
+  - การกดรันใน frame ถัดไป (`Runtime::click` วาด frame นั้นให้) และ server ในหน่วยความจำตอบทันจน `poll` ของ account (วน
+    `try_recv` แล้วส่ง job ถัดไป) จบทั้ง pass ใน frame เดียวกัน — ยิ่งเครื่องยุ่งยิ่งทัน: test ไม่ดูสถานะ "กำลังทำ" หลัง click
+    แต่ดูผลของมัน (เวลา `Status::Updated` ที่ใหม่กว่า) หรืออ่านสถานะใน `rt.update` ทันทีที่ขอ ก่อน frame ไหนรับคำตอบ
+    (`get_mail_in_the_toolbar_checks_every_server_now`)
 
 **sync:** `App::poll_sync` → `Syncing::wake` / `finished` บน UI thread (store) → `Job` → worker ของ account
 (`ore_sync::run` ผ่าน `Session`) → `Done` + wake → `finished` (`apply_changes`, `answer`, `answer_save`) → `take_changes` (เมลกับ cursor ใน
