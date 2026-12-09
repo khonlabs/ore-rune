@@ -8,9 +8,10 @@
 //! have their bodies read ([`shown`]); the day over them stays at the top as they scroll. The open
 //! message's bubble is brought into view as the chat opens.
 //!
-//! A bubble starts brief: a long message shows its first blocks under Show More. Pressing its
-//! sender's name, its chevron or Return opens it whole: who it went to, and the history and
-//! signature it carries. ↑ and ↓ go from bubble to bubble.
+//! A bubble starts brief: a long message shows its first blocks under Show More. The history it
+//! quotes and its signature show where they were once the person presses the three dots standing in
+//! their place. Pressing its sender's name, its chevron or Return opens it whole: who it went to,
+//! and the buttons that answer it. ↑ and ↓ go from bubble to bubble.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -37,7 +38,7 @@ const ESTIMATE: f32 = 12.0 * space::GRID;
 pub(crate) enum Unfold {
     /// All it says itself, however long: Show More.
     More,
-    /// Everything: who it went to, and the history and signature it carries.
+    /// All it says, and who it went to and the buttons that answer it.
     Whole,
 }
 

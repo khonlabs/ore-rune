@@ -175,19 +175,61 @@ fn a_bubble_opens_whole_by_its_chevron_or_return_and_brief_again() {
         |rt: &Runtime<Host>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(turn.as_str()))?.expanded;
     assert_eq!(expanded(&rt), Some(false));
 
+    let reply = format!("reader-message-{}-reply", open.0);
+    assert!(rt.find(&reply).is_none());
     click(&mut rt, &turn);
     assert_eq!(expanded(&rt), Some(true));
-    assert!(texts(&rt).iter().any(|text| text == "Earlier, someone wrote this."), "whole, the history shows");
-    assert!(rt.find(&format!("reader-message-{}-reply", open.0)).is_some(), "and the buttons that answer it");
+    assert!(rt.find(&reply).is_some(), "whole, the buttons that answer it show");
+    assert!(texts(&rt).iter().any(|text| text == "Nok Chaiyo <nok@ore.example>"), "and who it went to");
+    assert!(!texts(&rt).iter().any(|text| text == "Earlier, someone wrote this."), "the history stays trimmed");
 
     rt.update(|_, tx| tx.focus(bubble::key(open), true));
     settle(&mut rt);
     key(&mut rt, Key::Enter);
     assert_eq!(expanded(&rt), Some(false), "Return turns it back");
-    assert!(!texts(&rt).iter().any(|text| text == "Earlier, someone wrote this."));
+    assert!(rt.find(&reply).is_none());
 
     click(&mut rt, &format!("{}-sender", bubble::key(open)));
     assert_eq!(expanded(&rt), Some(true), "so does its sender's name");
+}
+
+#[test]
+fn a_bubbles_three_dots_show_the_history_it_quotes_where_it_was_and_hide_it_again() {
+    let (mut rt, open, conversation) = design();
+    let trimmed = |message: MessageId| format!("reader-trimmed-{}", message.0);
+    for &message in &conversation {
+        assert!(rt.find(&trimmed(message)).is_some(), "each bubble trims the history it quotes");
+    }
+    let history = |rt: &Runtime<Host>| texts(rt).iter().filter(|text| *text == "Earlier, someone wrote this.").count();
+    assert_eq!(history(&rt), 0);
+
+    click(&mut rt, &trimmed(open));
+    assert_eq!(history(&rt), 1, "that bubble's alone");
+    assert!(texts(&rt).iter().any(|text| text == "On Fri, 4 Dec 2026 at 09:00, Ploy Srisuk wrote:"));
+    let dots = rect(&rt, &trimmed(open))[1];
+    let shown = rect(&rt, &format!("{}-content", trimmed(open)))[1];
+    assert!(dots < shown, "under its dots");
+
+    click(&mut rt, &trimmed(open));
+    assert_eq!(history(&rt), 0);
+}
+
+#[test]
+fn a_long_bubble_shows_its_three_dots_once_all_it_says_shows() {
+    let (mut rt, open, _) = design();
+    let paragraph =
+        |n: usize| Block::Paragraph(Text::plain(format!("Paragraph {n}: {}", "said at length. ".repeat(20))));
+    let mut blocks: Vec<Block> = (0..10).map(paragraph).collect();
+    blocks.extend(said("", "Earlier, someone wrote this.").blocks);
+    rt.update(|host, _| {
+        host.bodies.insert(open, Some(Document::new(blocks, Vec::new())));
+    });
+    settle(&mut rt);
+    let trimmed = format!("reader-trimmed-{}", open.0);
+    assert!(rt.find(&trimmed).is_none(), "brief, what it says goes on under Show More");
+
+    click(&mut rt, &format!("{}-more", bubble::key(open)));
+    assert!(rt.find(&trimmed).is_some());
 }
 
 #[test]

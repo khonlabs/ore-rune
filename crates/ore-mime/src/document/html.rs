@@ -5,10 +5,12 @@
 //! opened inside its own, and an element hidden from view hides everything in it. Each element's
 //! styles come from the cascade a browser applies ([`style`]): its own defaults, the HTML
 //! attributes that style, the page's style sheets and its `style` attribute. An element whose box
-//! draws or takes room becomes a [`Frame`]; a flexible row, a [`Row`]; a table, a [`Table`] on its
-//! grid; a picture or box set in a line of text, an [`Atom`]. Margins become the room between
-//! blocks, meeting as CSS margins do. An element with no box of its own sits on lines of its own
-//! (a `div`) or apart from what is around it (a `p`), so mail written either way keeps its spacing.
+//! draws or takes room becomes a [`Frame`], but for a quote that draws nothing but the line beside
+//! it, as mail programs draw the history a reply quotes: that is a quote, drawn as Ore draws one.
+//! A flexible row becomes a [`Row`]; a table, a [`Table`] on its grid; a picture or box set in a
+//! line of text, an [`Atom`]. Margins become the room between blocks, meeting as CSS margins do.
+//! An element with no box of its own sits on lines of its own (a `div`) or apart from what is
+//! around it (a `p`), so mail written either way keeps its spacing.
 //!
 //! A page is read in the colour scheme it says it reads in ([`Head::read_in`]), its styles for
 //! that scheme applying; one that says it reads in both is read once for a light window and once
@@ -367,6 +369,10 @@ impl<'s> Builder<'s> {
                     Kind::Flex
                 }
                 _ => {
+                    // A quote styled with nothing but its line is a quote, which Ore draws its own way.
+                    if name == "blockquote" && style::only_quote_line(&look) {
+                        look = Look::default();
+                    }
                     let boxed = room && (look.shows() || alignment != self.alignment());
                     if boxed {
                         self.add_space(before);

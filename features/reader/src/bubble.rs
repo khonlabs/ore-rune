@@ -3,9 +3,11 @@
 //! carries their name; each carries when it was sent, and marks one unread or flagged.
 //!
 //! Brief, it shows what its sender wrote ([`ore_core::document::fresh`]), its first blocks only
-//! when long, under Show More. Whole, it shows who it went to and everything it carries, the
-//! history and the signature included. Its sender's name, its chevron and Return open it whole and
-//! brief again; a secondary press opens its menu: answer it, file it, mark it, copy it.
+//! when long, under Show More. Once all of that shows, three dots stand where it trims the history
+//! it quotes and its signature, and show them there, as a thread's messages have ([`body`]).
+//! Whole, it shows who it went to and the buttons that answer it besides. Its sender's name, its
+//! chevron and Return open it whole and brief again; a secondary press opens its menu: answer it,
+//! file it, mark it, copy it.
 
 use std::f32::consts::PI;
 
@@ -117,19 +119,21 @@ fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, s
             if document.has_remote_images() && !crate::loads_remote_images(host, id) {
                 content = content.child(card::remote_images_withheld::<H>(id, scheme));
             }
-            let said = fresh(body::shown(document, k));
-            if unfold == Some(Unfold::Whole) {
-                content = content.child(body::view(host, id, document, scheme));
-            } else if said.is_empty() && files.is_empty() {
+            let page = body::shown(document, k);
+            let said = fresh(page);
+            if said.is_empty() && files.is_empty() {
                 content = content.child(
                     text("No text").key(format!("reader-bubble-{}-empty", id.0)).font(k.ty.small).color(k.c.text_faint),
                 );
             } else if !said.is_empty() {
-                let brief = if unfold == Some(Unfold::More) { None } else { said.brief(BRIEF) };
-                let shown = said.blocks().take(brief.unwrap_or(usize::MAX));
-                content = content.child(body::view_blocks(host, id, body::shown(document, k), shown, scheme));
-                if brief.is_some() {
-                    content = content.child(show_more::<H>(id, k));
+                // Unfolded either way, all it says shows.
+                match unfold.map_or_else(|| said.brief(BRIEF), |_| None) {
+                    Some(brief) => {
+                        content = content
+                            .child(body::view_blocks(host, id, page, said.blocks().take(brief), scheme))
+                            .child(show_more::<H>(id, k));
+                    }
+                    None => content = content.child(body::view_fresh(host, id, page, &said, scheme)),
                 }
             }
         }
@@ -194,8 +198,8 @@ fn chevron<H: ReaderHost>(id: MessageId, whole: bool, k: &Kit) -> El {
     IconButton::from_el_with(move |ink| icon(glyph, 14.0).color(ink).rotate(turned))
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
-        .label(if whole { "Show Less" } else { "Show Full Message" })
-        .help(if whole { "Show what it says alone" } else { "Show who it went to and everything it quotes" })
+        .label(if whole { "Hide Details" } else { "Show Details" })
+        .help(if whole { "Show what it says alone" } else { "Show who it went to, and the buttons that answer it" })
         .on_press(move |host: &mut H| turn(host, id))
         .build(k)
         .key(format!("reader-bubble-{}-turn", id.0))

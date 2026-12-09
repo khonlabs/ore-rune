@@ -2,10 +2,10 @@
 
 use std::ops::Range;
 
-use rune::{Align, Color, El, Image, Shadow, Span, SurfaceFit, Tx, col, el, rich, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, DialogMetrics, Kit, SegmentedMetrics};
+use rune::{Align, Color, El, Image, Shadow, Span, SurfaceFit, Tx, col, el, icon, rich, row, text};
+use rune_kit::{Button, ButtonMetrics, ButtonVariant, ControlSize, Dialog, DialogMetrics, Kit, SegmentedMetrics};
 
-use crate::{Scheme, space};
+use crate::{Scheme, icons, space};
 
 /// The widest an empty state's words run before they wrap: a comfortable line to read.
 const EMPTY_STATE_MEASURE: f32 = 52.0 * space::GRID;
@@ -86,6 +86,36 @@ pub fn face(scheme: &Scheme, initials: &str, logo: Option<&Image>) -> El {
         None => avatar(k, initials),
     }
 }
+
+/// Three dots on a quiet pill where something was left out, keyed `key`: pressed, it shows what
+/// was left out in its place and hides it again, as Gmail's "Show trimmed content" does. `shown`
+/// says whether it shows now: the pill then holds its pressed fill and reads to assistive
+/// technology as expanded. `name` names what it shows, as "Trimmed Content": the pill is "Show
+/// {name}" or "Hide {name}", to assistive technology and in its tooltip.
+pub fn ellipsis_toggle<S: 'static>(
+    k: &Kit,
+    key: impl Into<String>,
+    name: &str,
+    shown: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let size = ControlSize::Mini;
+    let radius = k.metrics.button.unwrap_or_else(|| ButtonMetrics::kit(k)).get(size).radius;
+    let button = Button::new(format!("{} {name}", if shown { "Hide" } else { "Show" }))
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(size)
+        .label_with(|_, ink| icon(&icons::ELLIPSIS, ELLIPSIS).color(ink))
+        .expanded(shown)
+        .on_press(on_press)
+        .build(k)
+        .key(key);
+    // The button's own washes on hover and press, and its held fill while shown, fall on the
+    // quiet fill under it: a pill at rest.
+    el().radius(radius).fill(k.c.layer_02).child(button)
+}
+
+/// How large the dots of an [`ellipsis_toggle`] are drawn: at an icon's size.
+const ELLIPSIS: f32 = space::MD;
 
 /// `controls` side by side on the quiet track a rune-kit `SegmentedControl` stands on, at its
 /// height, ringed as it is: buttons that read as one row with tabs beside them, the calendar's

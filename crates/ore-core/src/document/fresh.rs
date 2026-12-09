@@ -10,8 +10,15 @@
 //! sender wrote stay: they are what each answer answers. The signature is what follows its delimiter, a line
 //! of "-- ", or a last line such as "Sent from my iPhone".
 //!
+//! A box the page draws around them doesn't hide them: a box of nothing but quotes is a quote, as
+//! a page that designs its quotes draws one around them, and a box that opens with a header starts
+//! the history, as Outlook draws the line over its header.
+//!
 //! Nothing is ever all left out: a message that is nothing but history (a forward with no word of
 //! its own) shows whole.
+//!
+//! What is left out is kept, in the order the document has it ([`Fresh::left_out`]): a reader shows
+//! the history and the signature where they were, under a toggle, as Gmail shows trimmed content.
 
 use super::{Block, Document, Text};
 
@@ -25,28 +32,60 @@ const MARKERS: [&str; 3] = ["original message", "forwarded message", "begin forw
 const SIGN_OFF: (usize, usize, usize) = (2, 40, 4);
 
 /// What a message says itself: the blocks of its document from the top, the last of them cut
-/// short where history or a signature starts within it, and the sign-off under the history.
+/// short where history or a signature starts within it, and the sign-off under the history. What
+/// it leaves out between them is kept in [`Fresh::left_out`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fresh<'a> {
     /// The blocks kept whole.
     whole: &'a [Block],
     /// The block after them, cut short.
     cut: Option<Block>,
+    /// What is left out between what is kept and the sign-off.
+    left_out: LeftOut<'a>,
     /// The sign-off that closes the message under the history it quotes, after the room above it.
     close: &'a [Block],
-    /// Whether anything was left out.
-    trimmed: bool,
+}
+
+/// The part of a document [`fresh`] leaves out, in the document's order: the history a reply
+/// quotes and the signature.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct LeftOut<'a> {
+    /// The blank paragraphs and lines across the page between what is kept and the block cut.
+    before: &'a [Block],
+    /// The rest of the block cut short, from the line the cut starts.
+    rest: Option<Block>,
+    /// The blocks after it, up to the sign-off.
+    after: &'a [Block],
 }
 
 impl<'a> Fresh<'a> {
     /// Everything `document` says: nothing left out.
     fn whole(document: &'a Document) -> Self {
-        Self { whole: &document.blocks, cut: None, close: &[], trimmed: false }
+        Self { whole: &document.blocks, cut: None, left_out: LeftOut::default(), close: &[] }
     }
 
-    /// Its blocks, top to bottom.
+    /// Its blocks, top to bottom: what it says [`before`](Self::before) what is left out, and
+    /// [`after`](Self::after) it.
     pub fn blocks(&self) -> impl Iterator<Item = &Block> {
-        self.whole.iter().chain(&self.cut).chain(self.close)
+        self.before().chain(self.after())
+    }
+
+    /// What it says above what is left out: the blocks kept whole, and the start of the one cut.
+    pub fn before(&self) -> impl Iterator<Item = &Block> {
+        self.whole.iter().chain(&self.cut)
+    }
+
+    /// What is left out, where the document has it: the history it quotes and its signature,
+    /// from their first line that says anything. Nothing when nothing is.
+    pub fn left_out(&self) -> impl Iterator<Item = &Block> {
+        let LeftOut { before, rest, after } = &self.left_out;
+        before.iter().chain(rest).chain(*after).skip_while(|block| is_blank(block))
+    }
+
+    /// What it says under what is left out: the sign-off under the history, with the room above
+    /// it. Nothing when there is none.
+    pub fn after(&self) -> impl Iterator<Item = &Block> {
+        self.close.iter()
     }
 
     /// How many blocks it has.
@@ -60,7 +99,7 @@ impl<'a> Fresh<'a> {
 
     /// Whether anything of the document was left out: history, or a signature.
     pub fn is_trimmed(&self) -> bool {
-        self.trimmed
+        self.left_out().next().is_some()
     }
 
     /// How many of its blocks show while it is brief: those that start within `budget` characters
@@ -84,15 +123,30 @@ pub fn fresh(document: &Document) -> Fresh<'_> {
     if let Some(signature) = signature(blocks, end) {
         end = signature;
     }
-    let (whole, cut) = end.apply(blocks);
-    // The sign-off keeps the room above it, which sets it apart from what is kept.
-    let close = close.map_or(&[][..], |n| {
-        let room = n.checked_sub(1).filter(|&above| matches!(blocks[above], Block::Space(_)));
-        &blocks[room.unwrap_or(n)..=n]
-    });
-    let trimmed = end != Cut::whole(blocks.len());
-    let fresh = Fresh { whole: trimmed_end(whole, cut.is_none()), cut, close, trimmed };
+    let fresh = if end == Cut::whole(blocks.len()) {
+        Fresh { whole: trimmed_end(blocks, true), cut: None, left_out: LeftOut::default(), close: &[] }
+    } else {
+        trimmed(blocks, end, close)
+    };
     if fresh.blocks().all(is_blank) { Fresh::whole(document) } else { fresh }
+}
+
+/// `blocks` without what `end` leaves out, up to the sign-off at block `close` where there is one.
+fn trimmed(blocks: &[Block], end: Cut, close: Option<usize>) -> Fresh<'_> {
+    let (cut, rest) = end.split(blocks).map_or((None, None), |(kept, rest)| (kept, Some(rest)));
+    let whole = trimmed_end(&blocks[..end.block], cut.is_none());
+    // The sign-off keeps the room above it, which sets it apart from what is kept.
+    let (closes, close) = match close {
+        Some(n) => {
+            let room = n.checked_sub(1).filter(|&above| matches!(blocks[above], Block::Space(_))).unwrap_or(n);
+            (room, &blocks[room..=n])
+        }
+        None => (blocks.len(), &[][..]),
+    };
+    let resumes = end.block + usize::from(rest.is_some());
+    let left_out =
+        LeftOut { before: &blocks[whole.len()..end.block], rest, after: trimmed_end(&blocks[resumes..closes], true) };
+    Fresh { whole, cut, left_out, close }
 }
 
 /// Where what is left out starts: before block `block`, or `at` bytes into its text.
@@ -109,16 +163,16 @@ impl Cut {
         Self { block, at: 0 }
     }
 
-    /// The blocks before the cut, and the cut block's start, when the cut falls within one.
-    fn apply(self, blocks: &[Block]) -> (&[Block], Option<Block>) {
-        let whole = &blocks[..self.block.min(blocks.len())];
-        let cut = match blocks.get(self.block) {
+    /// The block the cut falls within, split there: its start, kept when it says anything, and
+    /// the rest. `None` when the cut falls between blocks.
+    fn split(self, blocks: &[Block]) -> Option<(Option<Block>, Block)> {
+        match blocks.get(self.block) {
             Some(Block::Paragraph(text)) if self.at > 0 => {
-                Some(Block::Paragraph(text.before(self.at))).filter(|block| !is_blank(block))
+                let kept = Some(Block::Paragraph(text.before(self.at))).filter(|block| !is_blank(block));
+                Some((kept, Block::Paragraph(text.after(self.at))))
             }
             _ => None,
-        };
-        (whole, cut)
+        }
     }
 }
 
@@ -127,8 +181,7 @@ impl Cut {
 /// that end the document with the line before them.
 fn history(blocks: &[Block]) -> Option<(Cut, Option<usize>)> {
     let header = blocks.iter().enumerate().find_map(|(n, block)| {
-        let Block::Paragraph(text) = block else { return None };
-        let at = header_start(text.content())?;
+        let at = header_in(block)?;
         // A line drawn over the header goes with it.
         let block = if at == 0 { before_rules(blocks, n) } else { n };
         Some(Cut { block, at: if block == n { at } else { 0 } })
@@ -148,6 +201,18 @@ fn before_rules(blocks: &[Block], n: usize) -> usize {
         start -= 1;
     }
     start
+}
+
+/// Where a header over another message starts in `block`: in a paragraph's text, or before a box
+/// that opens with one.
+fn header_in(block: &Block) -> Option<usize> {
+    match block {
+        Block::Paragraph(text) => header_start(text.content()),
+        Block::Frame(frame) => {
+            frame.blocks.iter().find(|block| !is_blank(block)).and_then(header_in).filter(|&at| at == 0)
+        }
+        _ => None,
+    }
 }
 
 /// Where a header over another message starts in `content`, at a line's start: a marker line
@@ -184,10 +249,10 @@ fn quotes_at_end(blocks: &[Block]) -> Option<(Cut, Option<usize>)> {
         }
     }
     let last = start;
-    while start > 0 && (matches!(blocks[start - 1], Block::Quote(_)) || is_blank(&blocks[start - 1])) {
+    while start > 0 && (is_quote(&blocks[start - 1]) || is_blank(&blocks[start - 1])) {
         start -= 1;
     }
-    if !blocks[start..last].iter().any(|block| matches!(block, Block::Quote(_))) {
+    if !blocks[start..last].iter().any(is_quote) {
         return None;
     }
     let Some(Block::Paragraph(text)) = start.checked_sub(1).map(|n| &blocks[n]) else {
@@ -202,9 +267,20 @@ fn quotes_at_end(blocks: &[Block]) -> Option<(Cut, Option<usize>)> {
 
 /// Whether `blocks` end in quotes, and quote nothing before them.
 fn only_quotes_end(blocks: &[Block]) -> bool {
-    let is_quote = |block: &Block| matches!(block, Block::Quote(_));
     let run = blocks.iter().rposition(|block| !is_quote(block) && !is_blank(block)).map_or(0, |n| n + 1);
     blocks[run..].iter().any(is_quote) && !blocks[..run].iter().any(is_quote)
+}
+
+/// Whether `block` quotes: a quote, or a box the page drew around nothing but quotes.
+fn is_quote(block: &Block) -> bool {
+    match block {
+        Block::Quote(_) => true,
+        Block::Frame(frame) => {
+            let mut says = frame.blocks.iter().filter(|block| !is_blank(block)).peekable();
+            says.peek().is_some() && says.all(is_quote)
+        }
+        _ => false,
+    }
 }
 
 /// Whether `block` reads as a sign-off: a paragraph of a line or two of a few words, the last
@@ -313,6 +389,20 @@ impl Text {
         let styles = self.styles.iter().map(|s| super::Styled { range: s.range.start..s.range.end.min(end), ..*s });
         let links = self.links.iter().filter(|link| link.range.end <= end).cloned();
         Text::new(self.content[..end].to_owned(), styles.collect(), links.collect())
+    }
+
+    /// The text from byte `at`, a character's start: its styles from there, and the links that
+    /// start there or after.
+    fn after(&self, at: usize) -> Text {
+        let at = at.min(self.content.len());
+        let moved = |range: &std::ops::Range<usize>| range.start.saturating_sub(at)..range.end.saturating_sub(at);
+        let styles = self.styles.iter().map(|s| super::Styled { range: moved(&s.range), ..*s });
+        let links = self
+            .links
+            .iter()
+            .filter(|link| link.range.start >= at)
+            .map(|link| super::LinkSpan { range: moved(&link.range), href: link.href.clone() });
+        Text::new(self.content[at..].to_owned(), styles.collect(), links.collect())
     }
 }
 
