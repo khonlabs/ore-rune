@@ -208,8 +208,13 @@ pub struct App {
     pub(crate) history: History,
     /// What a change did and what went wrong, over the foot of the window.
     pub(crate) notices: Notices,
-    /// The sidebar's width, and whether it shows.
+    /// The sidebar's width, and whether it shows, docked, as the person leaves it.
     pub(crate) sidebar: PaneState,
+    /// The sidebar while the window has no room to dock it: folded away, or over the content.
+    pub(crate) floating_sidebar: PaneState,
+    /// How wide the window was as last laid out, in points, for the keys and the menu bar to show
+    /// and hide the sidebar it has room for; unbounded before its first layout.
+    pub(crate) window_width: f32,
     /// How the person arranged the sidebar.
     pub(crate) arrangement: Arrangement,
     /// Where the preferences the person changes are written.
@@ -321,6 +326,8 @@ impl App {
             history: History::default(),
             notices: Notices::default(),
             sidebar: kept.layout.sidebar(),
+            floating_sidebar: kept.layout.sidebar().collapsed(),
+            window_width: f32::INFINITY,
             arrangement: kept.arrangement,
             preferences,
             list_ratio: kept.layout.list_ratio,
@@ -384,6 +391,7 @@ impl App {
         self.follow_unread();
         let linked = self.follow_mail_app();
         let updated = self.poll_updates(now, tx);
+        shell::settle_sidebar(self);
         let menus = shell::menu_bar(self);
         self.menu_bar.show(menus);
         let told = self.notices.poll(now, tx.window_visible());

@@ -12,9 +12,9 @@ use std::rc::Rc;
 use rune::{Color, Cursor, Direction, Drag, El, Orientation, Phase, Transition, Tx, el, memo, row};
 use rune_kit::Kit;
 
-/// The divider's line, and the grip centred on it that takes the pointer: wider than the line, so
-/// it is easy to catch.
-const LINE: f32 = 1.0;
+/// The divider's line, which takes its width of the split between the pane and the detail, and
+/// the grip centred on it that takes the pointer: wider than the line, so it is easy to catch.
+pub const LINE: f32 = 1.0;
 const GRIP: f32 = 6.0;
 /// How far an assistive technology's step moves the divider, as a share of the width.
 const STEP: f32 = 0.02;
