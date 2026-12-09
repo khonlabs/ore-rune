@@ -105,6 +105,13 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_reading(s, fixture::WORK_INBOX);
         s.sidebar.toggle();
     }),
+    // Reading in Ore's narrowest window, the sidebar folded away and called up over the list:
+    // snapshot it 720 points wide (`--size 720x760`). Wider, the sidebar docks.
+    ("sidebar-floating", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.window_width = crate::MIN_SIZE.0;
+        s.floating_sidebar.peek();
+    }),
     // Settings, open on General.
     ("settings", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
