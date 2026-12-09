@@ -58,9 +58,22 @@ fn header<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Schem
     }
 }
 
+/// The least room the sender's name and address keep beside when the message came and its
+/// buttons: in less, those go to a line of their own under the name.
+const NAME_ROOM: f32 = 15.0 * space::GRID;
+
+/// How much more readily the sender's address gives way than their name: the name goes short only
+/// once the address has gone.
+const ADDRESS_YIELDS: f32 = 100.0;
+
 /// The sender's name and address, then when it came, the buttons that answer it (or go on with
 /// it, a draft) while it shows in full, and the chevron. Closed, it also marks a message still
 /// unread, and one that has files.
+///
+/// Nothing goes past a header [`NAME_ROOM`] wide or wider, as every reader Ore draws is: the name
+/// and address take the room the rest leaves them, at least `NAME_ROOM`; with less, when it came
+/// and the buttons wrap under the name, and where even they don't fit across, the buttons wrap
+/// under when it came.
 fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let c = &k.c;
@@ -68,13 +81,16 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
     let from = &message.from;
     let date = format::long_date(message.received);
 
-    let mut line = row().w_full().gap(space::SM).center_y();
+    // At least NAME_ROOM, which is what it takes on a line beside the rest: Rune's `grow` starts
+    // it from nothing (CSS `flex: 1`), so a width of its own would not hold.
+    let mut who = row().grow(1.0).min_w(NAME_ROOM).gap(space::SM).center_y();
     if fold == Fold::Closed && !message.is_read() {
-        line = line
+        who = who
             .child(widgets::unread_dot(scheme.signal).key(format!("reader-message-{}-unread", id.0)).label("Unread"));
     }
-    line = line.child(
+    who = who.child(
         text(from.display_name().to_owned())
+            .key(format!("reader-message-{}-sender", id.0))
             .font(k.ty.ui_medium)
             .color(c.text_base)
             .truncate()
@@ -82,20 +98,22 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
             .selectable(true),
     );
     if let Some(email) = shown_email(from) {
-        line = line.child(text(email).font(k.ty.small).color(c.text_muted).truncate().shrink().selectable(true));
+        let email = text(email).font(k.ty.small).color(c.text_muted).truncate().shrink_by(ADDRESS_YIELDS);
+        who = who.child(email.selectable(true));
     }
-    line = line.child(el().grow(1.0));
+
+    let mut rest = row().shrink().flex_wrap().gaps(space::XS, space::SM).center_y();
     if fold == Fold::Closed && message.has_files() {
-        line = line.child(icon(&icons::PAPERCLIP, 14.0).color(c.icon_muted).label("Has files"));
+        rest = rest.child(icon(&icons::PAPERCLIP, 14.0).color(c.icon_muted).label("Has files"));
     }
-    line = line.child(text(date.clone()).font(k.ty.small).color(c.text_muted));
+    rest = rest.child(text(date.clone()).font(k.ty.small).color(c.text_muted));
     if fold != Fold::Closed {
-        line = line.child(answer::card::<H>(host, id, from.display_name(), k));
+        rest = rest.child(answer::card::<H>(host, id, from.display_name(), k));
     }
-    if fold == Fold::Open {
-        return line;
+    if fold != Fold::Open {
+        rest = rest.child(chevron::<H>(id, fold, &format!("Message from {}, {date}", from.display_name()), k));
     }
-    line.child(chevron::<H>(id, fold, &format!("Message from {}, {date}", from.display_name()), k))
+    row().w_full().flex_wrap().gaps(space::XS, space::SM).center_y().child(who).child(rest)
 }
 
 /// The button that opens up or closes message `id`: a chevron, turning over between the two so

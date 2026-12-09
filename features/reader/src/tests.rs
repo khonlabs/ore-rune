@@ -207,6 +207,17 @@ pub(crate) fn runtime(document: Document) -> (Runtime<Host>, MessageId) {
 
 /// `open` open in the reader beside `scope`, its body `document`.
 pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document: Document) -> Runtime<Host> {
+    reading_sized(store, scope, open, document, (900.0, 700.0))
+}
+
+/// [`reading`] in a window `size` points wide and tall.
+pub(crate) fn reading_sized(
+    store: MailStore,
+    scope: Scope,
+    open: MessageId,
+    document: Document,
+    size: (f32, f32),
+) -> Runtime<Host> {
     let host = Host {
         theme: Theme::ore(),
         dark: false,
@@ -235,7 +246,7 @@ pub(crate) fn reading(store: MailStore, scope: Scope, open: MessageId, document:
         zone: TimeZone::get("Asia/Bangkok").unwrap(),
         answered: Vec::new(),
     };
-    let mut rt = Runtime::new(host, view_with_overlays, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
+    let mut rt = Runtime::new(host, view_with_overlays, size, Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
 }
