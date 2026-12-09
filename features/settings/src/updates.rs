@@ -8,7 +8,7 @@
 //! [`Event`] with the [`Effect`] the host carries out.
 
 use ore_core::document::Href;
-use rune::{El, text};
+use rune::{El, Tx, text};
 use rune_kit::{Button, ButtonVariant, Kit, State as Enabled};
 
 use crate::SettingsHost;
@@ -212,7 +212,7 @@ pub(crate) fn view<H: SettingsHost>(updates: &Updates, k: &Kit) -> El {
         Phase::Idle(Last::Held(newer)) => {
             let page = newer.page.clone();
             Button::new("Download")
-                .on_press_tx(move |host: &mut H, tx| host.open_link(&page, tx))
+                .on_press(move |host: &mut H, tx: &mut Tx| host.open_link(&page, tx))
                 .build(k)
                 .key("settings-updates-download")
         }

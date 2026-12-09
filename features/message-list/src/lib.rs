@@ -45,7 +45,7 @@ use ore_core::selection::Event as Choice;
 use ore_core::server_search;
 use ore_core::{MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, Timestamp};
 use ore_ui::{Scheme, format, space, widgets};
-use rune::{Derived, El, GrowthSpec, Image, PointerPress, ScrollSpec, TextEdit, col};
+use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, col};
 
 pub use excerpts::ExcerptRequest;
 use excerpts::Excerpts;
@@ -108,7 +108,7 @@ pub trait MessageListHost: 'static {
 #[derive(Default)]
 pub struct MessageList {
     /// The rows shown, kept until what they come from changes.
-    rows: Derived<Vec<MessageId>>,
+    rows: Selector<Vec<MessageId>>,
     /// What the search field holds.
     field: TextEdit,
     search: Search,

@@ -261,12 +261,11 @@ pub(crate) fn marking_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &
 
 /// The button that runs `command`; its tooltip names the key that does too.
 fn button<H: ReaderHost>((key, glyph, label, command): Filing, single_keys: bool, k: &Kit) -> El {
-    let mut button =
-        IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label).help(label).on_press_tx(
-            move |host: &mut H, tx: &mut Tx| {
-                run(host, command, tx);
-            },
-        );
+    let mut button = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label).help(label).on_press(
+        move |host: &mut H, tx: &mut Tx| {
+            run(host, command, tx);
+        },
+    );
     if let Some(hint) = keys(command).hint(single_keys) {
         button = button.shortcut(hint);
     }
@@ -394,7 +393,7 @@ fn delete_dialog<H: ReaderHost>(messages: &[&Message], k: &Kit, layer: &mut Vec<
         .child(
             Button::new("Delete Forever")
                 .variant(ButtonVariant::Danger)
-                .on_press_tx(move |host: &mut H, tx: &mut Tx| delete_forever(host, &ids, tx))
+                .on_press(move |host: &mut H, tx: &mut Tx| delete_forever(host, &ids, tx))
                 .build(k)
                 .key("reader-delete-confirm"),
         )

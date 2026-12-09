@@ -450,7 +450,7 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   เปลี่ยน, หรือห่างเกิน `RUN_GAP` (10 นาที) — bubble ที่ leads มีชื่อ (และ face ฝั่งขาเข้า)
 - **reader** — `chat::view`: scroll ที่ key ตามเมลที่เปิด (`reader-chat-{id}`) ถือหัว + `virtual_rows` (`reader-chat`, role
   feed) ที่สร้างเฉพาะแถวบนจอ; แถว `Day` เป็น pill กลางจอที่ติดบนสุดขณะ scroll (`virtual_sticky_headers`); bubble ของเมลที่
-  เปิดถูก select และ reveal; `rows` cache ใน `Derived` ตาม (เมลที่เปิด, `store.revision`, order, zone).
+  เปิดถูก select และ reveal; `rows` cache ใน `Selector` ตาม (เมลที่เปิด, `store.revision`, order, zone).
   `reader::shown` ใน Chat = แถวบนจอ ±`NEAR` (12) จาก `on_visible_rows` (ก่อน layout แรก: รอบเมลที่เปิด) — conversation
   ร้อยกว่าฉบับจึงอ่าน body แค่ที่ใกล้จอ
 - **bubble** (`bubble.rs`) — ขาเข้าซ้าย (กรอบ `border_muted`), ของคนเองขวา (พื้น `layer_01`), ฝั่งตรงข้ามเว้น
@@ -1436,7 +1436,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   `replace`) แต่ไม่ขยับกับ read/flag/การ file; `App::poll` เรียก `message_list::refresh` → หาใหม่เฉพาะเมื่อจำเป็น
 - **disk** — `find_in_bodies` / `cut_excerpts` ส่ง `take_changes()` ไป save ก่อนเสมอ (disk ทำตามลำดับ จึงเห็นการเปลี่ยนล่าสุด);
   `Job::Find { nth }` ถูกข้ามถ้ามี find ใหม่กว่าถูกขอแล้วก่อนถึงคิว (`AtomicU64` ร่วมกับ thread) — พิมพ์เร็วไม่ทำให้คิวยาว
-- **แถว** — `rows` เป็น `Derived` ที่ key ด้วย `Listing` (`Scope` | `Search { query, found_at, area, servers }`) + `revision()`
+- **แถว** — `rows` เป็น `Selector` ที่ key ด้วย `Listing` (`Scope` | `Search { query, found_at, area, servers }`) + `revision()`
   (`servers` = เลขการค้นบน server, จำนวน hit, frontier); ผลค้นหา = `MailStore::search(query, area, now, tz, hits, servers)`
   เรียงใหม่สุดก่อน (รวม hit ของ server: ดู ค้นบน server); title ของ toolbar เป็น "Search"
 - **ค้นที่ไหน** — All Mail เป็นค่าเริ่ม; เปิด scope อื่นอยู่ก็เลือก "Search in" (SegmentedControl) เป็น scope นั้นได้; `in:` ใน
@@ -1521,7 +1521,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
     ตัวที่ซ่อน (All Sent เมื่อมี account เดียว) คงที่ของมัน; กดโดยไม่ลากยังเป็นการเลือก
   - กดชื่อ account ปิด mailbox ของมันออกจากสายตาและเปิดคืน (`SidebarSection::on_toggle`, header บอก expanded)
   - badge: All Inboxes นับที่ยังไม่อ่าน, Flagged นับที่ flag ไว้ (สิ่งที่รอผู้ใช้; คำนวณครั้งเดียวต่อ `revision` ด้วย
-    `rune::Derived`), All Sent / All Mail ไม่นับ; mailbox นับ unread เฉพาะที่เมลมาถึง (Inbox, Important, Custom)
+    `rune::Selector`), All Sent / All Mail ไม่นับ; mailbox นับ unread เฉพาะที่เมลมาถึง (Inbox, Important, Custom)
   - จัดใหม่ทุกครั้ง → `SidebarHost::keep_arrangement` → app เก็บ
 - **preferences (`app/prefs.rs`)** — `prefs.json` ใน config folder ของ Ore ผ่าน `rune::prefs::Prefs`:
   - อ่านครั้งเดียวตอนสร้าง `App` ก่อน frame แรก เพราะ frame แรกแสดงมัน (ไฟล์ไม่กี่บรรทัด) — ครั้งเดียวที่ UI thread อ่านไฟล์
@@ -1744,8 +1744,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 - **theme** — `App::poll` บอกหน้าต่างด้วย `tx.set_color_scheme` เฉพาะเมื่อเปลี่ยน (`window_appearance`), ส่วน view ตัดสินเองว่ามืดไหม
   (`Appearance::is_dark(cx.system_dark())`) เพราะบาง platform บังคับ scheme แล้ว `system_dark` ไม่ตาม
 - **panel** — `Settings { state: Closed { last } | Open { page } }`: เปิดคืนที่หน้าเดิม, `show` ได้เฉพาะตอนเปิด; rune-kit `Dialog`
-  640×560 มี tab (`SegmentedControl::as_tabs`) เหนือหน้าที่ scroll ได้ แต่ละหน้า key ของตัวเองจึงเปิดที่บนสุด; เปิดด้วยปุ่ม gear
-  ที่ footer ของ sidebar หรือ ⌘, (`settings::OPEN`); ระหว่างเปิด คีย์ของหน้าต่างไม่ทำงาน
+  640×560 มี tab (`SegmentedControl::as_tabs`, `scrolls(false)`: สี่หน้าพอดี panel เสมอ จึงไม่เลื่อนข้าง และขอบของร่องไม่ถูก
+  clip) เหนือหน้าที่ scroll ได้ แต่ละหน้า key ของตัวเองจึงเปิดที่บนสุด; เปิดด้วยปุ่ม gear ที่ footer ของ sidebar หรือ ⌘,
+  (`settings::OPEN`); ระหว่างเปิด คีย์ของหน้าต่างไม่ทำงาน
 - **คีย์: ตารางเดียวต่อเจ้าของ** — แต่ละ feature มีตาราง `[(Action, Keys)]` ของตัวเอง (`triage::KEYS`, `answer::KEYS`,
   `conversation::EXPAND_ALL`/`COLLAPSE_ALL`, `composer` `keys::KEYS`, หน้าต่าง `WINDOW`/`VIEW`/`LIST`) ที่ใช้ทั้ง
   - อ่านคีย์: `Keys::matches(Press, tx)` — คีย์เดี่ยวเทียบกับ `Press::single` (ตัวที่พิมพ์บน layout ใดก็ได้ เป็น `None` เมื่อคีย์เดี่ยว
@@ -2280,7 +2281,7 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   "No Events Match “คำ”" พร้อมบอกว่าค้นแค่ปฏิทินที่แสดง. Escape ล้างช่อง ถ้าว่างแล้วก็ออกจากช่อง, Return ออกจากช่อง (ผล
   ยังอยู่), ปุ่ม × ล้าง. เดินหน้า (ก่อน/วันนี้/ถัดไป, เปลี่ยน view, mini month, `reveal`) ผ่าน `header::move_page` ซึ่ง
   จบการค้นก่อนเสมอ ผู้ใช้จึงเห็นหน้าที่ไปทันที. `Search` จำ `Index` ต่อ revision ของ store และ `Found` ต่อ (revision, คำ,
-  นาที, zone, declined) ด้วย `Derived` — frame ที่ไม่มีอะไรเปลี่ยนไม่ค้นใหม่; `CalendarHalf::search_for` / `focus_search` ให้ app
+  นาที, zone, declined) ด้วย `Selector` — frame ที่ไม่มีอะไรเปลี่ยนไม่ค้นใหม่; `CalendarHalf::search_for` / `focus_search` ให้ app
   (scene, ⌘F)
   - ท้ายผล (`search::services`, key `calendar-search-services`, ในระยะอ่านของแถว; ใต้ข้อความเมื่อไม่เจอ) — event ก่อนที่ sync
     เก็บ: ยังไม่ถาม → ปุ่ม "Search Server for Older Events" (`calendar-search-older`) ที่ส่ง `service_searches` ให้
@@ -2356,7 +2357,7 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     block เขียน "Busy" และไม่เขียนที่): ปุ่ม Join (เป็นปุ่มหลักตั้งแต่ 10 นาทีก่อนเริ่มจนจบ) + ที่อยู่ของ call + เบอร์ dial-in
     เป็นลิงก์ที่โทร (PIN ต่อท้ายเป็นข้อความจาง ไม่ใช่ส่วนของลิงก์), ที่ (ลิงก์เมื่อเป็นที่อยู่ web, mail หรือ tel: web แสดง host,
     mail และ tel แสดงที่อยู่ — `words::address`; ไม่งั้นข้อความกับปุ่มแผนที่ Apple Maps บน Mac / Google Maps ที่อื่น), แขก (สรุปคำตอบ, 8 คนแรก + "and N more", ห้อง
-    ไม่นับเป็นแขก, ผู้จัดและ optional มีป้าย, เครื่องหมายคำตอบสีของ Scheme), notes (`notes::read` จำต่อข้อความด้วย `Derived`,
+    ไม่นับเป็นแขก, ผู้จัดและ optional มีป้าย, เครื่องหมายคำตอบสีของ Scheme), notes (`notes::read` จำต่อข้อความด้วย `Selector`,
     ลิงก์ใน rich text, web address และเบอร์โทรที่เขียนเป็นข้อความ), ไฟล์แนบ; แล้วปฏิทิน ("Also on …", "Organized by …") และการเตือนแบบ popup ไม่ซ้ำ
   - **ท้าย** (`{KEY}-footer`, มีเมื่อมีอะไรให้ทำ) — "Going?" + `SegmentedControl` Yes / Maybe / No (`{KEY}-going`, เฉพาะคำเชิญที่
     ปฏิทินนี้ตอบได้; ยังไม่ตอบ = ไม่มีอันไหนเลือก) แล้วแถวปุ่มไอคอน: Email Guests (`{KEY}-email`: ปิดรายละเอียดแล้ว
@@ -2597,7 +2598,7 @@ pub fn view<H: SidebarHost>(host: &H, scheme: &Scheme, footer: Option<El>) -> El
 ## Data flow
 
 **อ่าน:** `MailStore` → `*Host::store()` → `view` (ทุก frame ที่ state เปลี่ยน; idle window ไม่วาดอะไร)
-- สิ่งที่ต้องรวมจากหลาย list (All Inboxes, All Mail) คำนวณครั้งเดียวต่อ `MailStore::revision()` ผ่าน `rune::Derived`
+- สิ่งที่ต้องรวมจากหลาย list (All Inboxes, All Mail) คำนวณครั้งเดียวต่อ `MailStore::revision()` ผ่าน `rune::Selector`
   (`message_list::rows`) ไม่ใช่ทุกแถว
 
 **เขียน:** ปุ่ม/คีย์ → `MailIntent` → `ReaderHost::apply` → `App::perform` → `MailStore::apply` → `Undo` → `History`

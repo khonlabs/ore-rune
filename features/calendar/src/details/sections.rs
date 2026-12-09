@@ -172,7 +172,7 @@ impl<H: CalendarHost> Details<'_, H> {
                 .variant(IconButtonVariant::GhostMuted)
                 .label("Open in Google Calendar")
                 .help("Open in Google Calendar")
-                .on_press_tx(move |host: &mut H, tx: &mut Tx| host.open_link(&link, tx))
+                .on_press(move |host: &mut H, tx: &mut Tx| host.open_link(&link, tx))
                 .build(k)
                 .key(format!("{KEY}-open"));
             buttons.push(open);
@@ -232,7 +232,7 @@ impl<H: CalendarHost> Details<'_, H> {
             .icon(&icons::VIDEO)
             .variant(variant)
             .help(link.as_str())
-            .on_press_tx(move |host: &mut H, tx: &mut Tx| press(host, &pressed, [], tx))
+            .on_press(move |host: &mut H, tx: &mut Tx| press(host, &pressed, [], tx))
             .build(k)
             .key(format!("{KEY}-join"));
         let mut section = col()
@@ -283,7 +283,7 @@ impl<H: CalendarHost> Details<'_, H> {
                 .variant(IconButtonVariant::GhostMuted)
                 .label("Open in Maps")
                 .help("Open in Maps")
-                .on_press_tx(move |host: &mut H, tx: &mut Tx| host.open_link(&map, tx))
+                .on_press(move |host: &mut H, tx: &mut Tx| host.open_link(&map, tx))
                 .build(k)
                 .key(format!("{KEY}-map"));
             line = line.child(open);
@@ -526,7 +526,7 @@ impl<H: CalendarHost> Details<'_, H> {
             .href(link.as_str())
             .help(link.as_str())
             .truncate()
-            .on_press_tx(move |host: &mut H, tx: &mut Tx| press(host, &pressed.0, [pressed.1.as_str()], tx))
+            .on_press(move |host: &mut H, tx: &mut Tx| press(host, &pressed.0, [pressed.1.as_str()], tx))
             .build(k);
         row().w_full().gap(space::SM).center_y().child(icon(mark, MARK).color(k.c.text_muted)).child(
             row()

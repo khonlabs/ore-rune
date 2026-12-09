@@ -142,7 +142,7 @@ fn copy_button<H: ReaderHost>(gathering: bool, k: &Kit) -> El {
         .control_size(ControlSize::Small)
         .label("Copy as Markdown")
         .help("Copy the conversation as Markdown")
-        .on_press_tx(|host: &mut H, tx: &mut Tx| {
+        .on_press(|host: &mut H, tx: &mut Tx| {
             transcript::copy_as_markdown(host, tx);
         })
         .build(k)

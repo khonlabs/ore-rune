@@ -17,7 +17,7 @@ use ore_calendar::store::CalendarStore;
 use ore_core::search::SearchQuery;
 use ore_ui::widgets::{empty_state, empty_state_with_actions};
 use ore_ui::{Scheme, icons, space};
-use rune::{Derived, El, Key, KeyEvent, ScrollSpec, Shadow, TextEdit, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, ScrollSpec, Selector, Shadow, TextEdit, Tx, col, row, text};
 use rune_kit::TextInput;
 
 use crate::header::reveal;
@@ -36,11 +36,11 @@ pub(crate) struct Search {
     field: TextEdit,
     /// The events made ready to search, kept while they stay as they are: what it folds of them for
     /// one search the next finds folded.
-    index: Derived<Index>,
+    index: Selector<Index>,
     /// Kept until the words, the events, the minute or the zone change.
-    found: Derived<Found>,
+    found: Selector<Found>,
     /// What the calendar services' searches are asked for, for the field's words.
-    service_words: Derived<Vec<String>>,
+    service_words: Selector<Vec<String>>,
 }
 
 impl Search {

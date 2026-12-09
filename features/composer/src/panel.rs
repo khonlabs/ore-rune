@@ -302,7 +302,7 @@ fn actions<H: ComposerHost>(id: ComposerId, can_send: bool, k: &Kit) -> El {
         .variant(IconButtonVariant::GhostMuted)
         .label("Attach Files…")
         .shortcut(keys::ATTACH.to_string())
-        .on_press_tx(move |_: &mut H, tx: &mut Tx| files::choose::<H>(id, tx));
+        .on_press(move |_: &mut H, tx: &mut Tx| files::choose::<H>(id, tx));
     let discard = IconButton::new(&icons::TRASH)
         .variant(IconButtonVariant::GhostMuted)
         .label("Discard Draft")

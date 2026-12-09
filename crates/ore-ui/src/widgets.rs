@@ -229,7 +229,7 @@ impl LinkCheckDialog<'_> {
         let dismiss = cancel.clone();
         let footer = row()
             .gap(space::SM)
-            .child(Button::new("Open Link").on_press_tx(open).build(k).key(format!("{key}-open")))
+            .child(Button::new("Open Link").on_press(open).build(k).key(format!("{key}-open")))
             .child(
                 Button::new("Cancel")
                     .variant(ButtonVariant::Submit)
