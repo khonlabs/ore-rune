@@ -1,7 +1,9 @@
 //! The boxes a page drew: their room, frame lines, corners, fill and the picture behind them, how
 //! wide they are, where they sit across, and boxes side by side in a row or in a line of text.
 
-use ore_core::document::{Atom, Backdrop, BackdropFit, Cross, Frame, Justify, Length, Look, Margin, Px, Row, Side};
+use ore_core::document::{
+    Atom, Backdrop, BackdropFit, Border, Cross, Frame, Justify, Length, Look, Margin, Px, Row, Side,
+};
 use ore_ui::space;
 use rune::{Color, El, SurfaceFit, col, el, row};
 
@@ -20,9 +22,11 @@ impl<H: ReaderHost> Page<'_, H> {
     /// `frame` drawn: its blocks inside the box it looks like, `stretched` across a column or as
     /// wide as its content.
     fn framed(&self, frame: &Frame, setting: Setting, stretched: bool) -> El {
-        let element = self.dressed(col(), &frame.look, setting);
-        let element = self.stacked(element, &frame.blocks, setting.within(&frame.look));
-        let element = sized(element, &frame.look, stretched);
+        let look = &frame.look;
+        let sizing = Sizing::of(look, stretched);
+        let element = self.dressed(col(), look, setting);
+        let element = self.stacked(element, &frame.blocks, setting.within(look).inside(look, sizing));
+        let element = sized(element, look, sizing);
         match &frame.link {
             Some(href) => self.pressable(element, href.to_string(), href),
             None => element,
@@ -31,7 +35,8 @@ impl<H: ReaderHost> Page<'_, H> {
 
     /// Boxes side by side, as the page's flexible row lays them out.
     pub(super) fn row(&self, boxes: &Row, setting: Setting) -> El {
-        let inner = setting.within(&boxes.look);
+        let sizing = Sizing::of(&boxes.look, true);
+        let inner = setting.within(&boxes.look).inside(&boxes.look, sizing);
         let mut line = self.dressed(row(), &boxes.look, setting);
         line = match boxes.justify {
             Justify::Start => line.justify_start(),
@@ -73,7 +78,7 @@ impl<H: ReaderHost> Page<'_, H> {
                 line = line.child(spacer());
             }
         }
-        placed(sized(line, &boxes.look, true), &boxes.look, setting, narrow(&boxes.look))
+        placed(sized(line, &boxes.look, sizing), &boxes.look, setting, narrow(&boxes.look))
     }
 
     /// One of a row's boxes: as wide as its content or as the page set it, growing by its share
@@ -152,49 +157,98 @@ impl<H: ReaderHost> Page<'_, H> {
     }
 }
 
-/// `element` as wide and tall as `look` sets it, never wider than the room it is in. A box
-/// `stretched` across a column fills it, as far as the width or share it is kept to.
-///
-/// A box that fills the room as far as a width in points is kept to that width, or to its least
-/// width where that is wider, as on the web; the room still bounds it, so a least width wider
-/// than the room never pushes the box past it. A box as wide as what it holds, or a share of the
-/// room, keeps its least width as a floor.
-fn sized(element: El, look: &Look, stretched: bool) -> El {
-    let most = match look.max_width {
-        Some(Length::Px(px)) => Some(px.get()),
-        _ => None,
-    };
-    let least = look.min_width.map(Px::get);
-    // Filling the room as far as `most`, where a least width wider than it wins.
-    let fill = |element: El, most: Option<f32>| match (most, least) {
-        (Some(most), least) => element.w_full().max_w(least.map_or(most, |least| most.max(least))),
-        (None, _) => element.w_full(),
-    };
-    // As `element` is wide, kept to `most` and at least `least`.
-    let floored = |mut element: El| {
-        if let Some(most) = most {
-            element = element.max_w(most);
-        }
-        match least {
-            Some(least) => element.min_w(least),
-            None => element,
-        }
-    };
-    let element = match look.width {
-        Some(Length::Px(px)) => fill(element, Some(most.map_or(px.get(), |most| most.min(px.get())))),
-        Some(width) => floored(element.w_frac(width.fraction().unwrap_or(1.0))),
-        // A block of no width of its own fills its column, as far as its largest width; one in a
-        // line or a row is as wide as what it holds.
-        None if stretched => match look.max_width.and_then(Length::fraction) {
-            Some(share) => floored(element.w_frac(share)),
-            None => fill(element, most),
-        },
-        None => floored(element),
-    };
+/// `element` as wide as `sizing` keeps it and as tall as `look` sets it.
+fn sized(element: El, look: &Look, sizing: Sizing) -> El {
+    let element = sizing.apply(element);
     match look.height {
         Some(height) => element.min_h(height.get()),
         None => element,
     }
+}
+
+/// How wide a box is drawn, never wider than the room it is in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Sizing {
+    /// Across the room, as far as `most` points where it is kept to that.
+    Fill { most: Option<f32> },
+    /// A `share` of the room, kept to `most` points and at least `least`.
+    Share { share: f32, most: Option<f32>, least: Option<f32> },
+    /// As wide as what it holds, kept to `most` points and at least `least`.
+    Content { most: Option<f32>, least: Option<f32> },
+}
+
+impl Sizing {
+    /// How a box of `look` is sized, `stretched` across a column or as wide as its content.
+    ///
+    /// A box that fills the room as far as a width in points is kept to that width, or to its
+    /// least width where that is wider, as on the web; the room still bounds it, so a least width
+    /// wider than the room never pushes the box past it. A box as wide as what it holds, or a
+    /// share of the room, keeps its least width as a floor.
+    pub(super) fn of(look: &Look, stretched: bool) -> Self {
+        let most = match look.max_width {
+            Some(Length::Px(px)) => Some(px.get()),
+            _ => None,
+        };
+        let least = look.min_width.map(Px::get);
+        // Filling the room as far as `most`, where a least width wider than it wins.
+        let fill =
+            |most: Option<f32>| Self::Fill { most: most.map(|most| least.map_or(most, |least| most.max(least))) };
+        match look.width {
+            Some(Length::Px(px)) => fill(Some(most.map_or(px.get(), |most| most.min(px.get())))),
+            Some(width) => Self::Share { share: width.fraction().unwrap_or(1.0), most, least },
+            // A block of no width of its own fills its column, as far as its largest width; one in
+            // a line or a row is as wide as what it holds.
+            None if stretched => match look.max_width.and_then(Length::fraction) {
+                Some(share) => Self::Share { share, most, least },
+                None => fill(most),
+            },
+            None => Self::Content { most, least },
+        }
+    }
+
+    /// `element` sized so.
+    fn apply(self, element: El) -> El {
+        // Kept to `most` and at least `least`.
+        let kept = |mut element: El, most: Option<f32>, least: Option<f32>| {
+            if let Some(most) = most {
+                element = element.max_w(most);
+            }
+            match least {
+                Some(least) => element.min_w(least),
+                None => element,
+            }
+        };
+        match self {
+            Self::Fill { most: Some(most) } => element.w_full().max_w(most),
+            Self::Fill { most: None } => element.w_full(),
+            Self::Share { share, most, least } => kept(element.w_frac(share), most, least),
+            Self::Content { most, least } => kept(element, most, least),
+        }
+    }
+
+    /// How wide the box is in a column the page made `room` points wide, as its widths say:
+    /// `None` when they don't, the room being unknown or the box as wide as what it holds.
+    pub(super) fn width(self, room: Option<f32>) -> Option<f32> {
+        match self {
+            Self::Fill { most } => match (room, most) {
+                (Some(room), Some(most)) => Some(room.min(most)),
+                (room, None) => room,
+                (None, most) => most,
+            },
+            Self::Share { share, most, least } => room.map(|room| {
+                let width = most.map_or(room * share, |most| (room * share).min(most));
+                least.map_or(width, |least| width.max(least))
+            }),
+            Self::Content { .. } => None,
+        }
+    }
+}
+
+/// The room inside a box of `look` `width` points wide: what its padding and frame lines leave.
+pub(super) fn room_inside(look: &Look, width: f32) -> f32 {
+    let [_, right, _, left] = look.padding.to_array().map(Px::get);
+    let line = |border: Border| if border.shows() { border.width.get() } else { 0.0 };
+    (width - left - right - line(look.border.left) - line(look.border.right)).max(0.0)
 }
 
 /// Whether `look` keeps its box narrower than the column can be, so its margins have room to

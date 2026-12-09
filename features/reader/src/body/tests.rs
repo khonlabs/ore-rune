@@ -164,6 +164,31 @@ fn a_tables_cells_sit_on_its_grid_at_the_widths_its_columns_were_given() {
 }
 
 #[test]
+fn columns_set_in_points_keep_their_share_of_the_width_the_page_made_the_table() {
+    // Gutters 72 points wide either side of the words, on a table across a sheet kept to 600: the
+    // words have what the gutters leave of the 600, not a third of it.
+    let gutter = || Cell { look: Look { width: Some(Length::px(72.0)), ..Look::default() }, ..Cell::new(Vec::new()) };
+    let table = Table {
+        look: Look { width: Some(Length::percent(100.0)), ..Look::default() },
+        rows: vec![vec![gutter(), Cell::new(vec![paragraph("Sign-in Code")]), gutter()]],
+        ..Table::default()
+    };
+    let sheet = Look {
+        max_width: Some(Length::px(600.0)),
+        margin_left: Margin::Auto,
+        margin_right: Margin::Auto,
+        ..Look::default()
+    };
+    let page = Document::new(vec![Block::Frame(frame(sheet, vec![Block::Table(table)]))], Vec::new());
+    let (rt, open) = runtime(page);
+    let [x, _, width, _] = body(&rt, open).rect;
+    let sheet = width.min(600.0);
+    let words = words(&rt, "Sign-in Code").rect;
+    assert!(near(words[0], x + (width - sheet) / 2.0 + sheet * 72.0 / 600.0), "{words:?} past a gutter of {sheet}");
+    assert!(near(words[2], sheet * 456.0 / 600.0), "{words:?}: what the gutters leave of {sheet}");
+}
+
+#[test]
 fn the_pages_text_sizes_follow_the_size_the_person_reads_at() {
     let style = Style {
         size: Some(TextSize::Px(Px::new(32.0))),

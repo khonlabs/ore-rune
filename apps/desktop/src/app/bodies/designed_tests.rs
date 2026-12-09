@@ -2,8 +2,9 @@
 //! (`ore_mime`), drawn by the reader in Ore's window and measured where it lands, in the light and
 //! the dark, in the window as Ore opens and as narrow as Ore lets it be. Each is a kind of
 //! designed mail people get: a service's monthly report of cards and figures, a letter from
-//! Outlook, a newsletter with dark styles of its own, a Thai bill, and a banner over a picture.
-//! The pages are made up for these tests.
+//! Outlook, a newsletter with dark styles of its own, a Thai bill, a banner over a picture, and a
+//! sign-in code laid out on tables with gutters in points, one of its rows left for the browser to
+//! start. The pages are made up for these tests.
 //!
 //! Every page, every way: nothing drawn past the body's sides, no words cut short, and a page that
 //! sets colours of its own on the page of the scheme it reads in. Where words sit and the colour
@@ -15,7 +16,7 @@ use std::sync::Arc;
 use ore_core::{Body, MessageId};
 use ore_feature_settings::{Appearance, Choice};
 use ore_ui::Contrast;
-use rune::{ElementInfo, Runtime};
+use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 use rune_kit::Kit;
 
 use crate::app::App;
@@ -27,6 +28,7 @@ const OUTLOOK: &str = include_str!("designed/outlook.html");
 const NEWSLETTER: &str = include_str!("designed/newsletter.html");
 const THAI_INVOICE: &str = include_str!("designed/thai-invoice.html");
 const BANNER: &str = include_str!("designed/banner.html");
+const SIGN_IN: &str = include_str!("designed/sign-in-code.html");
 
 /// The window as Ore opens, and as narrow as Ore lets it be.
 const WIDE: (f32, f32) = crate::SIZE;
@@ -154,6 +156,20 @@ impl Read {
             Scheme::Light => pages.light,
             Scheme::Dark => pages.dark,
         }
+    }
+
+    /// Scrolls the reader until `words` are in the middle of it, and where they are then.
+    fn scroll_to(&mut self, words: &str) -> [f32; 4] {
+        let at = |rt: &Runtime<App>| {
+            let shown = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words));
+            shown.unwrap_or_else(|| panic!("{words:?} show")).rect
+        };
+        let ([x, y, width, height], _) = self.rt.presented(&format!("reader-{}", self.open.0)).expect("the reader");
+        let [_, top, _, tall] = at(&self.rt);
+        self.rt.wheel(x + width / 2.0, y + height / 2.0, y + height / 2.0 - (top + tall / 2.0));
+        self.rt.settle_all();
+        self.rt.frame(1.0 / 60.0);
+        at(&self.rt)
     }
 
     /// Nothing drawn past the body's sides, and no words cut short.
@@ -397,4 +413,73 @@ fn a_banner_holds_its_words_over_its_picture() {
         let under = r.text("Members come in free; guests pay at the gate.").rect;
         assert!(under[1] >= room[1] + room[3], "{way}: what follows under it");
     }
+}
+
+/// The code the sign-in page gives.
+const CODE: &str = "482915";
+/// What the sign-in page says under the card of its code: the row its page leaves for the browser
+/// to start.
+const VISIT: &str = "Visit Account Settings to remove any sign-in methods you no longer use.";
+
+#[test]
+fn a_sign_in_code_keeps_its_gutters_and_its_rows_one_under_another() {
+    for way in WAYS {
+        let r = read(SIGN_IN, way);
+        let way = named(way);
+        r.keeps_to_the_body(&way);
+        assert_eq!(r.body().fill, r.page(Scheme::Light).c.page, "{way}: made for a white page");
+
+        // Its sheet, kept to its width in the middle, and its heading on one line in the middle of
+        // the sheet, between gutters 72 points wide.
+        let sheet = r.box_of("#f0f0f0");
+        assert!(sheet[2] <= 600.0 + 0.5, "{way}: {sheet:?} kept to 600 wide");
+        assert!(near(middle(sheet), middle(r.body().rect)), "{way}: {sheet:?} in the middle");
+        let heading = r.text("Sign-in Code");
+        let line = heading.text_style.as_ref().expect("a text").line_height;
+        assert!(heading.rect[3] < 1.5 * line, "{way}: on one line of {line}: {:?}", heading.rect);
+        assert!(near(centre(r.spread("Sign-in Code")), middle(sheet)), "{way}: in the middle of the sheet");
+
+        // The card of the code under it, as wide as the gutters leave of the sheet's 600.
+        let card = r.box_of("#f9f9f9");
+        let between = sheet[2] * (600.0 - 2.0 * 72.0) / 600.0;
+        assert!(near(card[2], between), "{way}: {card:?} {between} wide, between the gutters of {sheet:?}");
+        assert!(near(middle(card), middle(sheet)), "{way}: in the middle");
+        assert!(card[1] >= heading.rect[1] + heading.rect[3], "{way}: {card:?} under the heading");
+        assert!(holds(card, r.text(CODE).rect), "{way}: the code on its card");
+
+        // What the page says after the card's row, in a row of its own: under the card, not beside it.
+        let visit = r.text(VISIT).rect;
+        assert!(visit[1] >= card[1] + card[3], "{way}: {visit:?} under {card:?}");
+        assert!(near(centre(r.spread(VISIT)), middle(sheet)), "{way}: in the middle of the sheet");
+    }
+}
+
+#[test]
+fn a_sign_in_codes_words_and_links_are_where_they_are_drawn() {
+    let mut r = read(SIGN_IN, (Appearance::Light, WIDE));
+    let clipboard = rune::clipboard::memory();
+    r.rt.use_clipboard(&clipboard);
+
+    // Dragged across from just before its figures to just after them, the code is what copies.
+    let [left, right] = r.spread(CODE);
+    let code = r.scroll_to(CODE);
+    let y = code[1] + code[3] / 2.0;
+    r.rt.pointer_move(left - 2.0, y);
+    r.rt.pointer_down(left - 2.0, y);
+    r.rt.pointer_move(right + 2.0, y);
+    r.rt.pointer_up(right + 2.0, y);
+    r.rt.frame(1.0 / 60.0);
+    assert_eq!(r.rt.selected_text().as_deref(), Some(CODE));
+    r.rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } });
+    r.rt.frame(1.0 / 60.0);
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(CODE));
+
+    // A link opens pressed at the end of its words.
+    let link = r.scroll_to("Account Settings");
+    let (x, y) = (link[0] + link[2] - 2.0, link[1] + link[3] / 2.0);
+    r.rt.pointer_move(x, y);
+    r.rt.pointer_down(x, y);
+    r.rt.pointer_up(x, y);
+    r.rt.frame(1.0 / 60.0);
+    assert_eq!(r.rt.take_url_requests(), ["https://orchard.example/account/security"]);
 }

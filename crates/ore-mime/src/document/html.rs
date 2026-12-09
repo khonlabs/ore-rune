@@ -1,8 +1,9 @@
 //! HTML as a [`Document`]: the page's structure, emphasis and design kept, what would run left out.
 //!
 //! The page is read as a browser builds it where that changes what shows: a start tag implies the
-//! end of the paragraph, list item, cell or row it can't sit in, an end tag closes every element
-//! opened inside its own, and an element hidden from view hides everything in it. Each element's
+//! end of the paragraph, list item, cell or row it can't sit in, a cell with no row open for it
+//! starts a row of its own, an end tag closes every element opened inside its own, and an element
+//! hidden from view hides everything in it. Each element's
 //! styles come from the cascade a browser applies ([`style`]): its own defaults, the HTML
 //! attributes that style, the page's style sheets and its `style` attribute. An element whose box
 //! draws or takes room becomes a [`Frame`], but for a quote that draws nothing but the line beside
@@ -291,6 +292,9 @@ impl<'s> Builder<'s> {
         let name = tag.name.as_ref();
         self.pre_started = false;
         self.end_implied_by(name);
+        if self.implies_row(name) {
+            self.start(&Tag { name: Cow::Borrowed("tr"), attributes: Vec::new() });
+        }
         let void = VOID.contains(&name);
         let element = Element { root: name == "html" && self.open.is_empty(), ..element_of(tag) };
         if self.hidden > 0 {
@@ -539,6 +543,13 @@ impl<'s> Builder<'s> {
         }
     }
 
+    /// Whether the start tag `name` is a cell's in a table with no row open for it: before its
+    /// first row, or after `</tr>`. A browser starts a row for it, as if `<tr>` were written there;
+    /// joining the row before would set it beside that row's cells.
+    fn implies_row(&self, name: &str) -> bool {
+        matches!(name, "td" | "th") && self.hidden == 0 && self.in_table() && !self.in_table_row()
+    }
+
     /// Where the open element named one of `names` is, when it is among the nearest
     /// [`IMPLIED_END_REACH`] and only elements of a kind `through` lets past are open inside it.
     fn implied(&self, names: &[&str], through: impl Fn(Kind) -> bool) -> Option<usize> {
@@ -573,7 +584,8 @@ impl<'s> Builder<'s> {
             Kind::Inline => {}
             Kind::Hidden => self.hidden -= 1,
             Kind::Line => self.end_line(),
-            Kind::Paragraph | Kind::Row => self.flush(),
+            Kind::Paragraph => self.flush(),
+            Kind::Row => self.close_table_row(),
             Kind::Heading | Kind::Preformatted => {
                 self.flush();
                 self.text_kinds.pop();

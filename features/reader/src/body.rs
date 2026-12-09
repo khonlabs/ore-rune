@@ -36,6 +36,7 @@ use rune::{Align, Color, El, col, el, hairline, row};
 use rune_kit::Kit;
 
 use crate::ReaderHost;
+use boxes::Sizing;
 
 /// `message`'s `document` as the window drawn with `scheme` reads it, keyed `reader-body-<id>`:
 /// whole, but for what it trims, which shows under its toggle while the person asks.
@@ -96,17 +97,33 @@ struct Setting {
     strong: bool,
     /// Where lines of text sit across, and with [`Alignment::boxes`] the boxes among them.
     alignment: Alignment,
+    /// How wide the page made the column the blocks are in, in its points, as the widths it set
+    /// around them say: what a share of the column is a share of, as on the web. `None` where no
+    /// width says, the column being as wide as the reader's.
+    room: Option<f32>,
 }
 
 impl Setting {
     /// The setting of a document's own blocks, drawn with `k`.
     fn of(k: &Kit) -> Self {
-        Self { ink: k.c.text_base, strong: false, alignment: Alignment::default() }
+        Self { ink: k.c.text_base, strong: false, alignment: Alignment::default(), room: None }
     }
 
     /// The setting inside a box that looks like `look`: its own alignment, once it sets one.
     fn within(self, look: &Look) -> Self {
         Self { alignment: look.alignment.unwrap_or(self.alignment), ..self }
+    }
+
+    /// The setting of the blocks in a box of `look` that `sizing` sizes: in the room it leaves
+    /// inside, where its width is known.
+    fn inside(self, look: &Look, sizing: Sizing) -> Self {
+        Self { room: sizing.width(self.room).map(|width| boxes::room_inside(look, width)), ..self }
+    }
+
+    /// The setting of blocks set `by` points in from the column's edge, as a list's items and a
+    /// quote are.
+    fn indented(self, by: f32) -> Self {
+        Self { room: self.room.map(|room| (room - by).max(0.0)), ..self }
     }
 }
 

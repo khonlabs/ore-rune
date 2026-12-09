@@ -17,7 +17,7 @@ impl<H: ReaderHost> Page<'_, H> {
             .w_full()
             .gap(space::MD - prose::QUOTE_LINE)
             .child(el().w(prose::QUOTE_LINE).radius(prose::QUOTE_LINE / 2.0).fill(c.border_base))
-            .child(self.blocks(inner, Setting { ink: c.text_muted, ..setting }).grow(1.0).shrink())
+            .child(self.blocks(inner, Setting { ink: c.text_muted, ..setting.indented(space::MD) }).grow(1.0).shrink())
     }
 
     /// Items beside their bullets or numbers, which line up on their right edge. A marker isn't
@@ -32,6 +32,7 @@ impl<H: ReaderHost> Page<'_, H> {
         };
         let widest = markers.iter().map(|marker| marker.chars().count()).max().unwrap_or(1);
         let marker_width = scale.length(space::MD.max(widest as f32 * space::SM));
+        let setting = setting.indented(marker_width + space::SM);
         let items = list.items.iter().zip(markers).map(|(item, marker)| {
             let blocks = col().children(item.iter().enumerate().filter_map(|(n, block)| match block {
                 Block::Paragraph(text) if n == 0 => {

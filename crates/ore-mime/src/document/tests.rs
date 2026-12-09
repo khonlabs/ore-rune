@@ -531,6 +531,27 @@ fn tables_of_data_stay_tables() {
 }
 
 #[test]
+fn a_cell_with_no_row_open_starts_a_row_of_its_own() {
+    // After `</tr>` a cell is under the row before, as a browser reads it, not beside its cells.
+    assert_eq!(
+        outline("<table cellpadding=0><tr><td>a</td></tr><td>b</td><tr><td>c</td></tr></table>"),
+        "table of 1\n  td(p: a)\n  td(p: b)\n  td(p: c)"
+    );
+    // Straight in its table too; the row it starts ends where the next starts.
+    assert_eq!(
+        outline("<table cellpadding=0><td>a<td>b<tr><td>c</table>"),
+        "table of 2\n  td(p: a) | td(p: b)\n  td(p: c)"
+    );
+    // In a table inside a cell, the row is the inner table's own.
+    assert_eq!(
+        outline(
+            "<table cellpadding=0><tr><td><table cellpadding=0><tr><td>a</td></tr><td>b</td></table></td></tr></table>"
+        ),
+        "table of 1\n  td(table of 1;   td(p: a);   td(p: b))"
+    );
+}
+
+#[test]
 fn pictures_come_from_the_message_its_page_or_the_web() {
     assert_eq!(
         outline(
