@@ -4,7 +4,7 @@
 
 use ore_core::document::{Href, Image, ImageSource, Length, Look, Margin, SourceId, VerticalAlign};
 use ore_ui::space;
-use rune::{Cursor, El, InlineAlign, InlineBox, Tx, col, el, row, text};
+use rune::{Align, Cursor, El, InlineAlign, InlineBox, Tx, col, el, row, text};
 
 use super::{Page, Setting, corners};
 use crate::{Picture, ReaderHost, links};
@@ -14,6 +14,11 @@ use crate::{Picture, ReaderHost, links};
 /// wider stands among words in any line; a wider one has a line of its own, never wider than its
 /// room, as a browser keeps a picture to its column.
 pub(super) const NARROWEST_LINE: f32 = 25.0 * space::GRID;
+
+/// The room inside the frame of the words standing in for a picture, either side and above and
+/// below: the half step, so the words have what they can of a slot the size of an icon.
+const WORDS_ACROSS: f32 = space::XS;
+const WORDS_DOWN: f32 = space::XS;
 
 /// How far a picture has come, as drawn.
 pub(super) enum Shown<'a> {
@@ -195,22 +200,39 @@ impl<H: ReaderHost> Page<'_, H> {
         }
     }
 
-    /// The words a picture that can't be shown stands in with, in a frame, on `lines`.
+    /// The words a picture that can't be shown stands in with, in the middle of a frame, on
+    /// `lines`. Wrapped, they keep within the frame as a browser keeps a picture's words to its
+    /// box: a word wider than its line, or a line past the height the page gave the picture, ends
+    /// in "…", and the whole of them shows on hover then.
     fn words(&self, image: &Image, lines: Lines) -> El {
         let k = self.k;
-        let words = text(image.alt.clone()).font(k.ty.small).color(k.c.text_muted);
+        let words = text(image.alt.clone()).font(k.ty.small).color(k.c.text_muted).align(Align::Center);
         let words = match lines {
-            Lines::Wrapped => words.wrap().shrink(),
+            Lines::Wrapped => {
+                words.wrap().max_lines(self.words_lines(image)).shrink().help_when_truncated(image.alt.clone())
+            }
             Lines::One => words.nowrap(),
         };
-        row().px(space::SM).py(space::XS).radius(k.radius.sm).border(1.0, k.c.border_muted).child(words)
+        let frame = row().px(WORDS_ACROSS).py(WORDS_DOWN).justify_center();
+        frame.radius(k.radius.sm).border(1.0, k.c.border_muted).child(words)
+    }
+
+    /// How many lines [`Self::words`] may take: as many as fit in the height the page gave the
+    /// picture, at least one; else no more than its characters, so none is lost for want of a
+    /// line while a word wider than its line is still cut short.
+    fn words_lines(&self, image: &Image) -> usize {
+        let most = image.alt.chars().count().max(1);
+        let Some(height) = image.height else { return most };
+        let fit = (height.get() - 2.0 * WORDS_DOWN) / self.k.ty.small.line_height;
+        // A cast to `usize` saturates: no room is no lines, and the least is one.
+        (fit.floor() as usize).clamp(1, most)
     }
 
     /// How wide and tall [`Self::words`] are, on one line.
     fn words_size(&self, alt: &str) -> [f32; 2] {
         let small = self.k.ty.small;
         let (width, _) = rune::text::measure(alt, &[], small, None);
-        [width + 2.0 * space::SM, small.line_height + 2.0 * space::XS]
+        [width + 2.0 * WORDS_ACROSS, small.line_height + 2.0 * WORDS_DOWN]
     }
 
     /// `element`, named `name`, as a link: pressing it goes where `href` does, through

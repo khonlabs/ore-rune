@@ -176,7 +176,8 @@ impl Read {
         at(&self.rt)
     }
 
-    /// Nothing drawn past the body's sides, and no words cut short.
+    /// Nothing drawn past the body's sides, and none of the page's words cut short: the words
+    /// standing in for a picture keep to its frame, cut short where they must.
     fn keeps_to_the_body(&self, way: &str) {
         let [x, _, width, _] = self.body().rect;
         for e in self.within() {
@@ -188,8 +189,14 @@ impl Read {
                 e.rect,
                 x + width
             );
-            assert!(!e.text_cut, "{way}: {what:?} is cut short");
+            assert!(!e.text_cut || self.stand_in(e).is_some(), "{way}: {what:?} is cut short");
         }
+    }
+
+    /// The frame of the picture `words` stand in for, when they stand in for one that can't show.
+    fn stand_in(&self, words: &ElementInfo) -> Option<&ElementInfo> {
+        let frame = &self.elements[words.parent?];
+        frame.key.as_deref().is_some_and(|key| key.starts_with("reader-picture-")).then_some(frame)
     }
 }
 
@@ -521,6 +528,26 @@ fn a_sign_in_codes_legal_links_share_their_line_with_the_dots_between_them() {
             // Too narrow for all three, the line breaks after a dot, never inside a link the page
             // keeps on one line.
             assert!(near(terms[1], privacy[1] + line), "{name}: {terms:?} on the line under {privacy:?}");
+        }
+    }
+}
+
+#[test]
+fn a_sign_in_codes_pictures_that_cant_show_keep_their_words_inside_their_frames() {
+    for way in WAYS {
+        let r = read(SIGN_IN, way);
+        let name = named(way);
+        let stand_ins: Vec<(&ElementInfo, &ElementInfo)> =
+            r.within().into_iter().filter_map(|words| Some((words, r.stand_in(words)?))).collect();
+        let alts: Vec<&str> = stand_ins.iter().filter_map(|(words, _)| words.text.as_deref()).collect();
+        assert_eq!(alts, ["One", "Two"], "{name}: the social links, while pictures from the web wait");
+        for (words, frame) in stand_ins {
+            let [wide, _] = words.text_size.expect("laid out");
+            assert!(wide <= words.rect[2] + 0.5, "{name}: {:?} {wide} wide in {:?}", words.text, words.rect);
+            assert!(holds(frame.rect, words.rect), "{name}: {:?} in {:?}", words.rect, frame.rect);
+            // Cut short, the whole of them shows on hover.
+            let help = words.text_cut.then(|| words.text.clone()).flatten();
+            assert_eq!(words.help, help, "{name}: {:?}", words.text);
         }
     }
 }

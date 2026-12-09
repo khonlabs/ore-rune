@@ -1,6 +1,6 @@
 use ore_core::document::{
-    Block, Case, Cell, Color, ColorScheme, Frame, Href, Image, ImageSource, Length, LineHeight, Look, Margin, Px, Row,
-    SourceId, Style, Styled, Table, Text, TextPicture, TextSize, Tracking, VerticalAlign,
+    Atom, Block, Case, Cell, Color, ColorScheme, Frame, Href, Image, ImageSource, Length, LineHeight, Look, Margin, Px,
+    Row, SourceId, Style, Styled, Table, Text, TextPicture, TextSize, Tracking, VerticalAlign,
 };
 use ore_core::{Document, MessageId};
 use ore_ui::Contrast;
@@ -379,4 +379,63 @@ fn runs_the_page_keeps_on_one_line_break_only_between_each_other() {
     let [wide, tall] = line.text_size.expect("laid out");
     assert!(near(tall, 2.0 * font.line_height), "a line for each: {tall}");
     assert!(near(wide, one), "the first line ends where its run does: {wide}, not {one}");
+}
+
+#[test]
+fn words_standing_in_for_a_picture_keep_within_its_frame_and_show_whole_when_cut() {
+    // Pictures from the web, waiting to be let in, each in a box as wide as `room`.
+    let boxed = |n: u32, alt: &str, [width, height]: [f32; 2], room: f32| {
+        let picture = Image {
+            source: SourceId(n),
+            alt: alt.to_owned(),
+            width: Some(Length::px(width)),
+            height: Some(Px::new(height)),
+            ..Image::default()
+        };
+        Block::Frame(frame(
+            Look { width: Some(Length::px(room)), ..Look::default() },
+            vec![Block::Inline(vec![Atom::Image(picture)])],
+        ))
+    };
+    let sentence = "Celebrate the season with forty percent off";
+    let blocks = vec![
+        boxed(0, "One", [44.0, 44.0], 26.0),
+        boxed(1, sentence, [120.0, 60.0], 120.0),
+        boxed(2, sentence, [200.0, 20.0], 200.0),
+    ];
+    let web = |n: u32| ImageSource::Remote(Href::parse(&format!("https://cdn.x.example/{n}.png")).expect("an address"));
+    let (mut rt, open) = runtime(Document::new(blocks, (0..3).map(web).collect()));
+    settle(&mut rt);
+    let font = rt.state.theme.scheme(false, Contrast::Standard).kit.ty.small;
+    let stand_in = |n: usize| {
+        let frame = rt.presented(&format!("reader-picture-{}-{n}", open.0)).expect("its frame shows").0;
+        let elements = rt.elements();
+        let words = elements.iter().find(|e| e.text.is_some() && starts_within(frame, e.rect));
+        let words = words.unwrap_or_else(|| panic!("words in {frame:?}")).clone();
+        let [wide, tall] = words.text_size.expect("laid out");
+        assert!(wide <= words.rect[2] + 0.5, "{:?}: {wide} wide in {:?}", words.text, words.rect);
+        assert!(words.rect[0] + words.rect[2] <= frame[0] + frame[2] + 0.5, "{:?} within {frame:?}", words.rect);
+        (words, tall)
+    };
+
+    // A word wider than its line ends in "…", the whole of it shown on hover.
+    let (one, _) = stand_in(0);
+    assert!(one.text_cut, "One is cut short in its 26 points");
+    assert_eq!(one.help.as_deref(), Some("One"));
+
+    // Words that fit show whole, with nothing more to show.
+    let (whole, tall) = stand_in(1);
+    assert!(!whole.text_cut && whole.help.is_none(), "{whole:?}");
+    assert!(tall > font.line_height, "wrapped over lines: {tall}");
+
+    // No more lines than fit in the height the page gave the picture.
+    let (slim, tall) = stand_in(2);
+    assert!(near(tall, font.line_height), "one line in 20 points: {tall}");
+    assert!(slim.text_cut);
+    assert_eq!(slim.help.as_deref(), Some(sentence));
+}
+
+/// Whether `inner` starts within `outer`, across and down.
+fn starts_within(outer: [f32; 4], inner: [f32; 4]) -> bool {
+    inner[0] >= outer[0] && inner[0] < outer[0] + outer[2] && inner[1] >= outer[1] && inner[1] < outer[1] + outer[3]
 }
