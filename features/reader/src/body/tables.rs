@@ -1,9 +1,10 @@
 //! Tables on their grid: each cell over the columns and rows it spans, the columns sharing the
 //! table's width as the page sized them, and cells as far apart as the page set.
 
-use ore_core::document::{Length, Table, VerticalAlign};
+use ore_core::document::{Length, Placed, Table, VerticalAlign};
 use rune::{El, GridTrack, col};
 
+use super::boxes::room_inside;
 use super::{Page, Setting, placed};
 use crate::ReaderHost;
 
@@ -15,17 +16,23 @@ impl<H: ReaderHost> Page<'_, H> {
             Some(Length::Px(px)) => Some(px.get()),
             _ => None,
         };
-        let tracks: Vec<GridTrack> =
-            shares(&table.column_widths(), width).into_iter().map(|share| GridTrack::new(0.0, share)).collect();
         // A table keeps its cells' spacing round its edges as well as between them.
         let spacing = table.spacing.get();
+        let columns = table.column_widths();
+        // What its columns share where the page says how wide the table is: inside its frame,
+        // but for the spacing round and between its cells.
+        let shared = designed(look.width, setting.room)
+            .map(|designed| (room_inside(look, designed) - spacing * (columns.len() + 1) as f32).max(0.0));
+        let shares = shares(&columns, shared);
+        let tracks: Vec<GridTrack> = shares.iter().map(|&share| GridTrack::new(0.0, share)).collect();
         let grid = self.dressed(col(), look, setting).grid_columns(&tracks).gap(spacing);
         let [top, right, bottom, left] = look.padding.to_array().map(|side| side.get() + spacing);
         let mut grid = grid.pt(top).pr(right).pb(bottom).pl(left);
         let inner = setting.within(look);
         for placed in table.placed() {
             let cell = placed.cell;
-            let setting = Setting { strong: cell.header, ..inner.within(&cell.look) };
+            let room = shared.map(|shared| room_inside(&cell.look, spanned(&placed, &shares, shared, spacing)));
+            let setting = Setting { strong: cell.header, room, ..inner.within(&cell.look) };
             let element = self.dressed(col(), &cell.look, inner);
             let element = match cell.vertical {
                 VerticalAlign::Top => element.justify_start(),
@@ -49,10 +56,29 @@ impl<H: ReaderHost> Page<'_, H> {
     }
 }
 
-/// Each column's share of a table `width` points wide, or as wide as its room: a column the page
-/// set in points takes that many, one set as a percentage that share of the table, and the
-/// columns it left unset share what is left equally. Without a width of its own the table is
-/// as wide as its points and percentages together make it.
+/// How wide the page made a table of `width` in a column `room` points wide, as Ore draws it:
+/// its width in points, kept to the column; a share of the column; or the column it fills. `None`
+/// where neither says.
+fn designed(width: Option<Length>, room: Option<f32>) -> Option<f32> {
+    match width {
+        Some(Length::Px(px)) => Some(room.map_or(px.get(), |room| room.min(px.get()))),
+        Some(share) => room.map(|room| room * share.fraction().unwrap_or(1.0)),
+        None => room,
+    }
+}
+
+/// How wide `placed`'s columns are, side by side, when their `shares` of the grid share `shared`
+/// points: the columns it spans and the `spacing` between them.
+fn spanned(placed: &Placed<'_>, shares: &[f32], shared: f32, spacing: f32) -> f32 {
+    let whole: f32 = shares.iter().sum();
+    let columns = shares.get(placed.column..placed.column + placed.columns).unwrap_or_default();
+    shared * columns.iter().sum::<f32>() / whole + spacing * placed.columns.saturating_sub(1) as f32
+}
+
+/// Each column's share of the `width` points a table's columns share, or of the room it is in:
+/// a column the page set in points takes that many, one set as a percentage that share of the
+/// table, and the columns it left unset share what is left equally. Without a width to share,
+/// the table is as wide as its points and percentages together make it.
 pub(super) fn shares(columns: &[Option<Length>], width: Option<f32>) -> Vec<f32> {
     let points: f32 = columns
         .iter()

@@ -383,16 +383,24 @@ fn characters(block: &Block) -> usize {
 
 impl Text {
     /// The text up to byte `at`, a character's start, without the whitespace that ends it: its
-    /// styles and links cut there too.
+    /// styles, links, pictures and unbroken runs cut there too.
     fn before(&self, at: usize) -> Text {
         let end = self.content[..at.min(self.content.len())].trim_end().len();
         let styles = self.styles.iter().map(|s| super::Styled { range: s.range.start..s.range.end.min(end), ..*s });
         let links = self.links.iter().filter(|link| link.range.end <= end).cloned();
+        let pictures = self
+            .pictures
+            .iter()
+            .filter(|picture| picture.at < at)
+            .map(|picture| super::TextPicture { at: picture.at.min(end), image: picture.image.clone() });
+        let unbroken = self.unbroken.iter().map(|run| run.start..run.end.min(end));
         Text::new(self.content[..end].to_owned(), styles.collect(), links.collect())
+            .with_pictures(pictures.collect())
+            .with_unbroken(unbroken.collect())
     }
 
-    /// The text from byte `at`, a character's start: its styles from there, and the links that
-    /// start there or after.
+    /// The text from byte `at`, a character's start: its styles and unbroken runs from there, and
+    /// the links that start and the pictures that stand there or after.
     fn after(&self, at: usize) -> Text {
         let at = at.min(self.content.len());
         let moved = |range: &std::ops::Range<usize>| range.start.saturating_sub(at)..range.end.saturating_sub(at);
@@ -402,7 +410,15 @@ impl Text {
             .iter()
             .filter(|link| link.range.start >= at)
             .map(|link| super::LinkSpan { range: moved(&link.range), href: link.href.clone() });
+        let pictures = self
+            .pictures
+            .iter()
+            .filter(|picture| picture.at >= at)
+            .map(|picture| super::TextPicture { at: picture.at - at, image: picture.image.clone() });
+        let unbroken = self.unbroken.iter().map(moved);
         Text::new(self.content[at..].to_owned(), styles.collect(), links.collect())
+            .with_pictures(pictures.collect())
+            .with_unbroken(unbroken.collect())
     }
 }
 

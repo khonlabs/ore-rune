@@ -36,11 +36,18 @@ fn reads_emphasis() {
 }
 
 #[test]
-fn reads_whitespace_kept_as_written() {
-    for value in ["pre", "pre-wrap", "pre-line", "break-spaces"] {
-        assert_eq!(Declared::read(&format!("white-space: {value}")).keeps_whitespace, Some(true), "{value}");
+fn reads_whitespace_kept_as_written_and_lines_kept_whole() {
+    let read = |value: &str| Declared::read(&format!("white-space: {value}")).white_space;
+    for value in ["pre-wrap", "pre-line", "break-spaces"] {
+        assert_eq!(read(value), Some(WhiteSpace::KeptWrapping), "{value}");
     }
-    assert_eq!(Declared::read("white-space: nowrap").keeps_whitespace, Some(false));
+    assert_eq!(read("pre"), Some(WhiteSpace::Kept));
+    assert_eq!(read("nowrap"), Some(WhiteSpace::Unbroken));
+    assert_eq!(read("normal"), Some(WhiteSpace::Normal));
+    assert_eq!(read("inherit"), None, "left as it is around it");
+    assert!(WhiteSpace::Kept.keeps() && !WhiteSpace::Kept.wraps());
+    assert!(!WhiteSpace::Unbroken.keeps() && !WhiteSpace::Unbroken.wraps());
+    assert!(WhiteSpace::KeptWrapping.keeps() && WhiteSpace::KeptWrapping.wraps());
 }
 
 #[test]

@@ -213,19 +213,28 @@ fn describe(document: &Document, image: &Image) -> String {
 
 /// The text with its styles and links marked.
 fn inline(text: &Text) -> String {
+    const CLOSES: u8 = 0;
+    const PICTURE: u8 = 1;
+    const OPENS: u8 = 2;
     let content = text.content();
-    // (position, closes, marker): at one position, closing marks come before opening ones.
-    let mut marks: Vec<(usize, bool, String)> = Vec::new();
+    // (position, rank, marker): at one position, closing marks come first, then pictures, then
+    // opening marks.
+    let mut marks: Vec<(usize, u8, String)> = Vec::new();
     for styled in text.styles() {
         let marker = markers(styled.style);
-        marks.push((styled.range.start, false, marker.clone()));
-        marks.push((styled.range.end, true, marker.chars().rev().collect()));
+        marks.push((styled.range.start, OPENS, marker.clone()));
+        marks.push((styled.range.end, CLOSES, marker.chars().rev().collect()));
     }
     for link in text.links() {
-        marks.push((link.range.start, false, "[".into()));
-        marks.push((link.range.end, true, format!("]({})", link.href)));
+        marks.push((link.range.start, OPENS, "[".into()));
+        marks.push((link.range.end, CLOSES, format!("]({})", link.href)));
     }
-    marks.sort_by_key(|(position, closes, _)| (*position, !*closes));
+    for picture in text.pictures() {
+        let alt = &picture.image.alt;
+        let marker = if alt.is_empty() { "{img}".to_owned() } else { format!("{{img {alt}}}") };
+        marks.push((picture.at, PICTURE, marker));
+    }
+    marks.sort_by_key(|(position, rank, _)| (*position, *rank));
     let mut out = String::new();
     let mut copied = 0;
     for (position, _, marker) in marks {
@@ -531,6 +540,27 @@ fn tables_of_data_stay_tables() {
 }
 
 #[test]
+fn a_cell_with_no_row_open_starts_a_row_of_its_own() {
+    // After `</tr>` a cell is under the row before, as a browser reads it, not beside its cells.
+    assert_eq!(
+        outline("<table cellpadding=0><tr><td>a</td></tr><td>b</td><tr><td>c</td></tr></table>"),
+        "table of 1\n  td(p: a)\n  td(p: b)\n  td(p: c)"
+    );
+    // Straight in its table too; the row it starts ends where the next starts.
+    assert_eq!(
+        outline("<table cellpadding=0><td>a<td>b<tr><td>c</table>"),
+        "table of 2\n  td(p: a) | td(p: b)\n  td(p: c)"
+    );
+    // In a table inside a cell, the row is the inner table's own.
+    assert_eq!(
+        outline(
+            "<table cellpadding=0><tr><td><table cellpadding=0><tr><td>a</td></tr><td>b</td></table></td></tr></table>"
+        ),
+        "table of 1\n  td(table of 1;   td(p: a);   td(p: b))"
+    );
+}
+
+#[test]
 fn pictures_come_from_the_message_its_page_or_the_web() {
     assert_eq!(
         outline(
@@ -560,7 +590,8 @@ fn pictures_side_by_side_share_a_row() {
     assert_eq!(outline("<img src=\"cid:a\"> <img src=\"cid:b\">"), "line: cid:a, cid:b");
     assert_eq!(outline("<img src=\"cid:a\"><br><img src=\"cid:b\">"), "line: cid:a\nline: cid:b");
     assert_eq!(outline("<div><img src=\"cid:a\"></div><div><img src=\"cid:b\"></div>"), "line: cid:a\nline: cid:b");
-    assert_eq!(outline("Text <img src=\"cid:a\"> more"), "p: Text\nline: cid:a\np: more");
+    // Among words, a picture stands where it is in their line.
+    assert_eq!(outline("Text <img src=\"cid:a\"> more"), "p: Text {img} more");
     assert_eq!(outline("<a href=\"https://x.example\"><img src=\"cid:a\"></a>"), "line: cid:a -> https://x.example");
 }
 

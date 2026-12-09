@@ -58,3 +58,13 @@ fn a_look_shows_when_it_draws_or_takes_room() {
     assert!(!Border { color: Some(Color::rgba(0, 0, 0, 0)), ..line }.shows());
     assert!(Look { border: Sides { top: line, ..Sides::default() }, ..Look::default() }.paints());
 }
+
+#[test]
+fn letters_are_spaced_in_pixels_or_in_the_texts_size_and_may_draw_closer() {
+    assert_eq!(Tracking::em(0.08).resolve(12.5), 1.0);
+    assert_eq!(Tracking::px(1.5).resolve(40.0), 1.5, "pixels whatever the size");
+    assert_eq!(Tracking::px(-0.5).resolve(16.0), -0.5, "closer than the font sets them");
+    assert_eq!(Tracking::px(900.0), Tracking::px(64.0), "never spread past a page's widest");
+    assert_eq!(Tracking::em(-9.0), Tracking::em(-2.0));
+    assert_eq!(Tracking::px(f32::NAN).resolve(16.0), 0.0);
+}

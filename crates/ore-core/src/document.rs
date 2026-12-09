@@ -23,8 +23,8 @@ use std::sync::Arc;
 pub use fresh::{Fresh, fresh};
 pub use link::{Destination, Href, LinkCheck, LinkRisk};
 pub use look::{
-    Alignment, Backdrop, BackdropFit, Border, Color, ColorScheme, Length, LineHeight, Look, Margin, Px, Side, Sides,
-    Space, TextSize, VerticalAlign,
+    Alignment, Backdrop, BackdropFit, Border, Case, Color, ColorScheme, Length, LineHeight, Look, Margin, Px, Side,
+    Sides, Space, TextSize, Tracking, VerticalAlign,
 };
 pub use markdown::{markdown, plain};
 pub use phone::phone_numbers;
@@ -118,6 +118,9 @@ impl Document {
             for block in blocks {
                 match block {
                     Block::Image(image) => images.push(image),
+                    Block::Paragraph(text) | Block::Preformatted(text) | Block::Heading(Heading { text, .. }) => {
+                        images.extend(text.pictures.iter().map(|picture| &picture.image));
+                    }
                     // A line's pictures and boxes in the order they stand in it.
                     Block::Inline(atoms) => atoms.iter().for_each(|atom| match atom {
                         Atom::Image(image) => images.push(image),
@@ -215,7 +218,10 @@ pub enum Block {
 impl Block {
     /// Whether this block itself sets a colour: not counting the blocks inside it.
     fn colours(&self) -> bool {
-        let text = |text: &Text| text.styles.iter().any(|styled| styled.style.colours());
+        let text = |text: &Text| {
+            text.styles.iter().any(|styled| styled.style.colours())
+                || text.pictures.iter().any(|picture| picture.image.look.colours())
+        };
         match self {
             Self::Paragraph(content) | Self::Preformatted(content) | Self::Heading(Heading { text: content, .. }) => {
                 text(content)
@@ -312,28 +318,30 @@ pub enum ListKind {
     },
 }
 
-/// Text with its styled runs and its links. Every range is a non-empty run of whole characters
-/// of the text; links don't overlap. [`Text::new`] keeps it so, whatever it is handed.
+/// Text with its styled runs, its links and the pictures standing among its words. Every range is
+/// a non-empty run of whole characters of the text; links don't overlap; a picture stands before a
+/// character's start or at the end. [`Text::new`] and [`Text::with_pictures`] keep it so, whatever
+/// they are handed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Text {
     content: String,
     styles: Vec<Styled>,
     links: Vec<LinkSpan>,
+    /// By where they stand, in the order the page set them.
+    pictures: Vec<TextPicture>,
+    /// The runs its lines may not break inside, each kept on one line as its page set it
+    /// (`white-space: nowrap`), by where they start. Its lines may still break between two that
+    /// meet.
+    unbroken: Vec<Range<usize>>,
 }
 
 impl Text {
     /// `content` with `styles` and `links`, dropping any range that is empty, runs past the text
     /// or cuts a character, and any link that overlaps the one before it.
     pub fn new(content: String, mut styles: Vec<Styled>, mut links: Vec<LinkSpan>) -> Self {
-        let fits = |range: &Range<usize>| {
-            range.start < range.end
-                && range.end <= content.len()
-                && content.is_char_boundary(range.start)
-                && content.is_char_boundary(range.end)
-        };
-        styles.retain(|styled| fits(&styled.range) && !styled.style.is_plain());
+        styles.retain(|styled| fits(&content, &styled.range) && !styled.style.is_plain());
         styles.sort_by_key(|styled| styled.range.start);
-        links.retain(|link| fits(&link.range));
+        links.retain(|link| fits(&content, &link.range));
         links.sort_by_key(|link| link.range.start);
         let mut end = 0;
         links.retain(|link| {
@@ -343,12 +351,56 @@ impl Text {
             }
             apart
         });
-        Self { content, styles, links }
+        Self { content, styles, links, pictures: Vec::new(), unbroken: Vec::new() }
     }
 
     /// Text in no style and with no links.
     pub fn plain(content: impl Into<String>) -> Self {
-        Self { content: content.into(), styles: Vec::new(), links: Vec::new() }
+        Self {
+            content: content.into(),
+            styles: Vec::new(),
+            links: Vec::new(),
+            pictures: Vec::new(),
+            unbroken: Vec::new(),
+        }
+    }
+
+    /// This text with `pictures` standing among its words, dropping any that stands past its end
+    /// or inside a character.
+    pub fn with_pictures(mut self, mut pictures: Vec<TextPicture>) -> Self {
+        pictures.retain(|picture| self.content.is_char_boundary(picture.at));
+        pictures.sort_by_key(|picture| picture.at);
+        self.pictures = pictures;
+        self
+    }
+
+    /// This text with its lines kept from breaking inside each of `runs`, dropping any that is
+    /// empty, runs past its end or cuts a character.
+    pub fn with_unbroken(mut self, mut runs: Vec<Range<usize>>) -> Self {
+        runs.retain(|run| fits(&self.content, run));
+        runs.sort_by_key(|run| run.start);
+        self.unbroken = runs;
+        self
+    }
+
+    /// The text of byte `range`, whole characters of it: its runs, links, pictures and unbroken
+    /// runs within it, any that crosses either end cut there. A picture at `range.end` stands before the
+    /// character there, so it is the next slice's, unless the text ends there.
+    pub fn slice(&self, range: Range<usize>) -> Text {
+        let end = range.end.min(self.content.len());
+        let start = range.start.min(end);
+        let within = |over: &Range<usize>| over.start.clamp(start, end) - start..over.end.clamp(start, end) - start;
+        let styles = self.styles.iter().map(|styled| Styled { range: within(&styled.range), style: styled.style });
+        let links = self.links.iter().map(|link| LinkSpan { range: within(&link.range), href: link.href.clone() });
+        let last = end == self.content.len();
+        let pictures = self
+            .pictures
+            .iter()
+            .filter(|picture| (start..end).contains(&picture.at) || last && picture.at == end)
+            .map(|picture| TextPicture { at: picture.at - start, image: picture.image.clone() });
+        Text::new(self.content[start..end].to_owned(), styles.collect(), links.collect())
+            .with_pictures(pictures.collect())
+            .with_unbroken(self.unbroken.iter().map(within).collect())
     }
 
     pub fn content(&self) -> &str {
@@ -365,9 +417,27 @@ impl Text {
         &self.links
     }
 
+    /// The pictures standing among its words, by where they stand.
+    pub fn pictures(&self) -> &[TextPicture] {
+        &self.pictures
+    }
+
+    /// The runs its lines may not break inside, by where they start.
+    pub fn unbroken(&self) -> &[Range<usize>] {
+        &self.unbroken
+    }
+
     pub fn is_empty(&self) -> bool {
         self.content.is_empty()
     }
+}
+
+/// Whether `range` is a run of `content`: not empty, within it, and of whole characters.
+fn fits(content: &str, range: &Range<usize>) -> bool {
+    range.start < range.end
+        && range.end <= content.len()
+        && content.is_char_boundary(range.start)
+        && content.is_char_boundary(range.end)
 }
 
 /// How a run of text is set. Each is its own choice: a run can be bold and italic at once. What
@@ -388,6 +458,10 @@ pub struct Style {
     pub line: Option<LineHeight>,
     /// The page took the line from under it: a link it set without one, as a button's label is.
     pub unlined: bool,
+    /// Drawn in capitals or in lower case, as written where `None`.
+    pub case: Option<Case>,
+    /// Room between its letters other than the font's own.
+    pub tracking: Option<Tracking>,
 }
 
 impl Style {
@@ -415,6 +489,14 @@ pub struct LinkSpan {
     pub href: Href,
 }
 
+/// A picture standing among a text's words, as a page sets an icon or a dot between links in a
+/// line: before byte `at` of the text, or at its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextPicture {
+    pub at: usize,
+    pub image: Image,
+}
+
 /// A picture the body shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Image {
@@ -430,6 +512,8 @@ pub struct Image {
     /// The box around the picture: its room, fill, frame and corners, and the room beside it. Its
     /// size is [`Self::width`] and [`Self::height`].
     pub look: Look,
+    /// Where it sits in a line of text when the page says: on the line's baseline where `None`.
+    pub vertical: Option<VerticalAlign>,
 }
 
 /// A picture's place in its document's [`sources`](Document::sources).

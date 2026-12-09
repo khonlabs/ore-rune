@@ -1,8 +1,9 @@
 //! HTML as a [`Document`]: the page's structure, emphasis and design kept, what would run left out.
 //!
 //! The page is read as a browser builds it where that changes what shows: a start tag implies the
-//! end of the paragraph, list item, cell or row it can't sit in, an end tag closes every element
-//! opened inside its own, and an element hidden from view hides everything in it. Each element's
+//! end of the paragraph, list item, cell or row it can't sit in, a cell with no row open for it
+//! starts a row of its own, an end tag closes every element opened inside its own, and an element
+//! hidden from view hides everything in it. Each element's
 //! styles come from the cascade a browser applies ([`style`]): its own defaults, the HTML
 //! attributes that style, the page's style sheets and its `style` attribute. An element whose box
 //! draws or takes room becomes a [`Frame`], but for a quote that draws nothing but the line beside
@@ -24,11 +25,11 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use ore_core::document::{
-    Alignment, Block, ColorScheme, Document, Href, ImageSource, Look, SourceId, Space, Style, Text, TextSize,
+    Alignment, Atom, Block, ColorScheme, Document, Href, ImageSource, Look, SourceId, Space, Style, TextSize,
 };
 
-use super::css::{self, ColorSchemes, Display, Element, Sheet};
-use super::flow::Flow;
+use super::css::{self, ColorSchemes, Display, Element, Sheet, WhiteSpace};
+use super::flow::{Flow, Written};
 use super::tokens::{Tag, Token, Tokens};
 use containers::{Container, Entry, FrameRole};
 
@@ -206,7 +207,8 @@ struct Open {
     frame: bool,
     /// The style of the text inside it.
     style: Style,
-    keeps_whitespace: bool,
+    /// What becomes of the spaces in its text, and where its lines may break.
+    white_space: WhiteSpace,
     /// Where content sits across it.
     alignment: Alignment,
     /// The room after it, once it closes.
@@ -291,6 +293,9 @@ impl<'s> Builder<'s> {
         let name = tag.name.as_ref();
         self.pre_started = false;
         self.end_implied_by(name);
+        if self.implies_row(name) {
+            self.start(&Tag { name: Cow::Borrowed("tr"), attributes: Vec::new() });
+        }
         let void = VOID.contains(&name);
         let element = Element { root: name == "html" && self.open.is_empty(), ..element_of(tag) };
         if self.hidden > 0 {
@@ -391,15 +396,22 @@ impl<'s> Builder<'s> {
                 }
             }
         };
-        let keeps_whitespace = styled.declared.keeps_whitespace.unwrap_or_else(|| {
-            name == "pre" || name == "listing" || self.open.last().is_some_and(|o| o.keeps_whitespace)
+        let around = self.white_space();
+        let white_space = styled.declared.white_space.unwrap_or(match name {
+            "pre" | "listing" => WhiteSpace::Kept,
+            _ => around,
         });
+        // Where lines stop breaking, a run kept on one line starts: one for the outermost such
+        // element, so lines still break between two side by side.
+        if around.wraps() && !white_space.wraps() {
+            self.flow.open_unbroken();
+        }
         self.open.push(Open {
             name: name.to_owned(),
             kind,
             frame,
             style: text,
-            keeps_whitespace,
+            white_space,
             alignment,
             after,
             element,
@@ -497,8 +509,7 @@ impl<'s> Builder<'s> {
         if std::mem::take(&mut self.pre_started) {
             text = text.strip_prefix("\r\n").or_else(|| text.strip_prefix(['\n', '\r'])).unwrap_or(text);
         }
-        let (style, keeps_whitespace) =
-            self.open.last().map_or((Style::default(), false), |o| (o.style, o.keeps_whitespace));
+        let style = self.open.last().map_or_else(Style::default, |open| open.style);
         // Text set at no size takes no room: whitespace between boxes a page lays side by side.
         if style.size.is_some_and(TextSize::is_zero) {
             return;
@@ -506,7 +517,7 @@ impl<'s> Builder<'s> {
         if self.flow.changes_metrics(text, style) {
             self.add_paragraph(Flow::take_before_line);
         }
-        self.flow.push(text, style, keeps_whitespace);
+        self.flow.push(text, style, self.white_space().keeps());
         if self.flow.has_text() {
             self.image_row = false;
         }
@@ -539,6 +550,13 @@ impl<'s> Builder<'s> {
         }
     }
 
+    /// Whether the start tag `name` is a cell's in a table with no row open for it: before its
+    /// first row, or after `</tr>`. A browser starts a row for it, as if `<tr>` were written there;
+    /// joining the row before would set it beside that row's cells.
+    fn implies_row(&self, name: &str) -> bool {
+        matches!(name, "td" | "th") && self.hidden == 0 && self.in_table() && !self.in_table_row()
+    }
+
     /// Where the open element named one of `names` is, when it is among the nearest
     /// [`IMPLIED_END_REACH`] and only elements of a kind `through` lets past are open inside it.
     fn implied(&self, names: &[&str], through: impl Fn(Kind) -> bool) -> Option<usize> {
@@ -569,11 +587,15 @@ impl<'s> Builder<'s> {
         if let Some(count) = self.open_names.get_mut(&open.name) {
             *count = count.saturating_sub(1);
         }
+        if !open.white_space.wraps() && self.white_space().wraps() {
+            self.flow.close_unbroken();
+        }
         match open.kind {
             Kind::Inline => {}
             Kind::Hidden => self.hidden -= 1,
             Kind::Line => self.end_line(),
-            Kind::Paragraph | Kind::Row => self.flush(),
+            Kind::Paragraph => self.flush(),
+            Kind::Row => self.close_table_row(),
             Kind::Heading | Kind::Preformatted => {
                 self.flush();
                 self.text_kinds.pop();
@@ -598,17 +620,23 @@ impl<'s> Builder<'s> {
         let parent = self.open.last();
         let style = parent.map_or_else(Style::default, |open| open.style);
         let alignment = parent.map_or_else(Alignment::default, |open| open.alignment);
+        let white_space = self.white_space();
         self.open.push(Open {
             name: name.to_owned(),
             kind,
             frame: false,
             style,
-            keeps_whitespace: false,
+            white_space,
             alignment,
             after: Space::default(),
             element,
         });
         self.count_open(name);
+    }
+
+    /// What becomes of the spaces in the text written now, and where its lines may break.
+    fn white_space(&self) -> WhiteSpace {
+        self.open.last().map_or_else(WhiteSpace::default, |open| open.white_space)
     }
 
     fn count_open(&mut self, name: &str) {
@@ -621,14 +649,16 @@ impl<'s> Builder<'s> {
     }
 
     fn line_break(&mut self) {
+        self.end_pictures_line();
         self.flow.line_break();
         self.image_row = false;
     }
 
-    /// Ends what is written before a picture or box that sits in a line: the paragraph, when
-    /// anything in it shows; else the spaces before it, which share its line.
+    /// Ends what is written before a box that sits in a line, which can't stand among words: the
+    /// paragraph, when anything in it shows, or the pictures before it, which share its row; else
+    /// the spaces before it, which share its line.
     fn before_atom(&mut self) {
-        if self.flow.has_text() {
+        if self.flow.has_text() || self.flow.has_only_pictures() {
             self.flush();
         } else {
             self.flow.take();
@@ -636,8 +666,17 @@ impl<'s> Builder<'s> {
     }
 
     fn end_line(&mut self) {
+        self.end_pictures_line();
         self.flow.end_line();
         self.image_row = false;
+    }
+
+    /// Ends a line of pictures with no words beside them, as a row of its own: words on the next
+    /// line are not on theirs.
+    fn end_pictures_line(&mut self) {
+        if self.flow.has_only_pictures() {
+            self.flush();
+        }
     }
 
     /// Ends the paragraph being written, adding it as the block the open elements make it. What
@@ -647,18 +686,32 @@ impl<'s> Builder<'s> {
     }
 
     /// Adds the paragraph `take` ends the flow with: see [`Builder::flush`].
-    fn add_paragraph(&mut self, take: fn(&mut Flow) -> Option<Text>) {
-        let beside_atoms = std::mem::take(&mut self.image_row) && !self.flow.has_text();
-        let Some(text) = take(&mut self.flow) else { return };
-        if beside_atoms {
-            return;
-        }
+    fn add_paragraph(&mut self, take: fn(&mut Flow) -> Option<Written>) {
+        let joins_row = std::mem::take(&mut self.image_row);
+        let text = match take(&mut self.flow) {
+            None => return,
+            Some(Written::Pictures(pictures)) => {
+                return self.add_atoms(pictures.into_iter().map(Atom::Image).collect(), joins_row);
+            }
+            Some(Written::Blank(_)) if joins_row => return,
+            Some(Written::Text(text) | Written::Blank(text)) => text,
+        };
         let block = match self.text_kinds.last() {
             Some(TextKind::Heading(level)) => Block::Heading(ore_core::document::Heading { level: *level, text }),
             Some(TextKind::Preformatted) => Block::Preformatted(text),
             None => Block::Paragraph(text),
         };
         self.push_block(block);
+    }
+
+    /// Adds `atoms`, pictures and boxes that sit in a line, to the row of them this line holds when
+    /// it `joins_row`, else as a row of their own.
+    fn add_atoms(&mut self, atoms: Vec<Atom>, joins_row: bool) {
+        match self.target().last_mut() {
+            Some(Block::Inline(row)) if joins_row => row.extend(atoms),
+            _ => self.push_block(Block::Inline(atoms)),
+        }
+        self.image_row = true;
     }
 
     fn finish(mut self) -> Document {

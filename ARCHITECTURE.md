@@ -298,9 +298,16 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
     padding/spacing ของ cell, แถวที่ตารางจัดหน้าใช้ก็เป็น grid เดียวกัน; `Inline` — รูปและกล่อง inline-block ในบรรทัดเดียว
   - `Space` — ระยะที่หน้ากำหนดระหว่าง block: block ติดกันเว้นแต่มี `Space` คั่น (`Space::PARAGRAPH` = ระยะย่อหน้าของ Ore)
   - `Style` ของข้อความ: หนา, เอียง, ขีดเส้นใต้, ขีดฆ่า, code, สี, พื้น, ขนาด (`TextSize`), line height (`LineHeight`), ลิงก์ที่ไม่
-    ขีดเส้น (`unlined`); ไม่มีฟอนต์ script หรือตำแหน่งอิสระ (position, float) — ทุกอย่างไหลจากบนลงล่างแบบที่ client เมลทำ
+    ขีดเส้น (`unlined`), ตัวพิมพ์ใหญ่หรือเล็ก (`Case`), ระยะระหว่างตัวอักษร (`Tracking`: px หรือส่วนของขนาดตัวอักษร, จำกัด ±64 px /
+    ±2 em); ไม่มีฟอนต์ script หรือตำแหน่งอิสระ (position, float) — ทุกอย่างไหลจากบนลงล่างแบบที่ client เมลทำ
   - ย่อหน้าหนึ่งมีบรรทัดขนาดเดียว (ขนาด + line height): Rune ให้ทุกบรรทัดของ text หนึ่งสูงเท่าบรรทัดสูงสุด บรรทัดที่ขนาดต่างจึง
     เป็นย่อหน้าของมันเองที่ติดกัน (ไม่มี `Space`) และ copy ห่างหนึ่งบรรทัด
+  - **รูปในบรรทัด** — `Text` มี `TextPicture` (`with_pictures`): รูปที่ยืนระหว่างคำที่ byte offset หนึ่ง (ไอคอนหน้าข้อความ, จุดคั่น
+    ระหว่างลิงก์ท้ายเมล); `Image::vertical` คือที่ที่มันอยู่ในบรรทัด (`vertical-align`), `None` = บน baseline. รูปที่ไม่มีคำข้าง ๆ ยังเป็น
+    แถว `Inline`. Markdown และ transcript เขียนคำของรูปตรงที่มันยืน
+  - **ช่วงที่ไม่ตัดบรรทัด** — `Text::unbroken` (`with_unbroken`): ช่วงที่หน้าให้อยู่บรรทัดเดียว (`white-space: nowrap`) ช่วงละ element
+    นอกสุด; สองช่วงที่ติดกันยังตัดบรรทัดตรงรอยต่อได้ แบบ browser ที่รอยต่อเป็นของ element ที่ครอบทั้งสอง. `Text::slice` และการตัด
+    ข้อความ (`fresh`) ตัด style, ลิงก์, รูป และช่วงเหล่านี้ไปด้วย
   - **color scheme** (CSS `color-scheme`) — `Document` คือที่หน้าต่างสว่างอ่าน; `color_scheme()` บอกสีที่หน้าออกแบบไว้
     (`ColorScheme::Light`/`Dark`, `None` = ไม่กำหนดสี จึงวาดด้วยสีของ Ore) และหน้าที่อ่านได้ทั้งสองแบบมีที่หน้าต่างมืดอ่าน
     (`with_dark`) — `in_window(window)` คืนที่หน้าต่างนั้นอ่าน; ทั้งสองแบบใช้ตาราง `sources` เดียวกัน (`SourceId` เดียวกัน รูปจึงโหลด
@@ -331,7 +338,11 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
 - **`ore_mime::document`** — tokenizer + CSS cascade + flow → `Document`:
   - CSS (`css.rs`, `css/values.rs`): `style` attribute, sheet ใน `<style>` (`css/sheet.rs`) และ presentational attribute (`bgcolor`,
     `align`, `width`, `cellpadding` …) เรียงตามที่ browser ใช้ (specificity, `!important`); ค่าที่สืบทอด (สี, ขนาด, line height,
-    จัดข้อความ) ไหลลงลูก; ค่า default ของ browser สำหรับ `th`, `small`, `big`, heading, list และตาราง (`html/style.rs`)
+    จัดข้อความ, ตัวพิมพ์, ระยะตัวอักษร, `white-space`) ไหลลงลูก; ค่า default ของ browser สำหรับ `th`, `small`, `big`, heading, list
+    และตาราง (`html/style.rs`). `letter-spacing` เป็น em คิดเป็น px ที่ขนาดของ element เอง ลูกที่ใหญ่กว่าจึงได้ระยะเท่าเดิมแบบ CSS
+    (ไม่รู้ขนาดเป็น px เก็บเป็นส่วนของขนาด); `text-transform` วาดได้แค่ `uppercase`/`lowercase` — `capitalize` และแบบอื่นอ่านเป็น
+    ตามที่เขียน ไม่ใช่ตัวพิมพ์ของ element ข้างนอก; `white-space` เป็นค่าเดียว `WhiteSpace` (`Normal` | `Unbroken` | `Kept` |
+    `KeptWrapping`) ที่บอกทั้งการเก็บช่องว่าง (`keeps`) และการตัดบรรทัด (`wraps`)
   - sheet อ่าน selector แบบ type, class, id, `*`, `:root` ต่อด้วย descendant/child; selector อื่น (sibling, attribute,
     pseudo-class นอกจาก `:link` และ `:root`) ไม่ match อะไร. `@media` (`css/media.rs`) ประเมินแบบ Media Queries 4 (ไม่รู้ = ไม่ใช้)
     ต่อ scheme ที่อ่าน: `prefers-color-scheme` ตอบตาม scheme นั้น, `all`/`screen` จริง, `print` และ media อื่นไม่จริง, feature
@@ -348,9 +359,16 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   - กล่อง (`html/containers.rs`): element ที่เป็นกล่อง, flex หรือตาราง เป็น `Frame`/`Row`/`Table` — ยกเว้น `blockquote` ที่ style
     วาดแค่เส้นของ quote (ขอบซ้าย, padding ซ้าย, margin ซ้าย: `gmail_quote` ของ Gmail, ของ Yahoo) ซึ่งเป็น `Quote` เปล่า เพราะ Ore
     วาดเส้นข้าง quote เอง (ไม่งั้นมีสองเส้น); quote ที่ออกแบบมากกว่านั้น (พื้น, ขอบด้านอื่น, มุมโค้ง, ความกว้าง) ยังเป็นกล่อง
-    (`style::only_quote_line`); margin ยุบผ่านกล่องที่ไม่มี
+    (`style::only_quote_line`); ตารางอ่านแถวแบบ browser (`RowState`: `Between` | `Open`) — cell ที่ไม่มีแถวเปิดรับ (ก่อนแถวแรก
+    หรือหลัง `</tr>`) เริ่มแถวของมันเองเหมือนมี `<tr>` เขียนไว้ตรงนั้น ไม่ไปต่อท้ายแถวก่อน (footer ที่เขียนเป็น `</tr><td>` อยู่ใต้
+    การ์ด ไม่ใช่เป็น column ข้างมัน); margin ยุบผ่านกล่องที่ไม่มี
     padding หรือขอบด้านนั้นแบบ CSS, กล่องว่างที่ไม่วาดอะไรไม่เกิดเป็น block; รูปใน `html/pictures.rs`; `flow.rs` ต่อข้อความเป็นย่อหน้า: ย่อหน้าที่มีแต่ nbsp หรือ zero-width (ที่ Outlook ใช้เว้นบรรทัด)
     เป็นบรรทัดว่างสูงเท่าข้อความของมัน, whitespace ล้วนไม่เป็นอะไร, ข้อความขนาด 0 ไม่กินที่
+  - รูป inline ยืนในบรรทัดของคำ (`Flow::picture`; ช่องว่างก่อนและหลังมันยังอยู่) และ `Flow::take` ให้ `Written`: `Text` (คำกับรูป
+    ที่ยืนระหว่างมัน), `Blank` (บรรทัดว่างที่ถูกถือไว้) หรือ `Pictures` (รูปที่ไม่มีคำข้าง ๆ → แถว `Inline` ที่กล่อง inline-block ข้าง ๆ
+    เข้าแถวเดียวกัน); รูปที่ขึ้นบรรทัดอยู่บรรทัดเดียวกับคำที่ตามมา. element ที่ `white-space` ไม่ตัดบรรทัดซึ่งอยู่ใน element ที่ตัด
+    เปิดช่วง `unbroken` (`Flow::open_unbroken`/`close_unbroken`, ช่องว่างหน้ามันไม่อยู่ในช่วง แบบลิงก์), ช่วงที่เปิดข้าม `take`
+    ไปต่อในย่อหน้าถัดไป
   - linear ในขนาด input, nest ไม่เกิน `MAX_NESTING` 32, รูปไม่เกิน `MAX_IMAGES` 256 source; web address ที่เขียนเป็นข้อความ
     กลายเป็นลิงก์
 - **reader (`features/reader`)** — `body.rs` วาด `Document` เป็น selection เดียวทั้งหน้า (copy เป็น plain text
@@ -360,15 +378,34 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   `Document::in_window` ของ appearance ปัจจุบัน — เปลี่ยน appearance ก็เปลี่ยนทันที ไม่อ่านใหม่) บนหน้าของ scheme ที่มันออกแบบไว้
   (`Scheme::pages`: หน้าสว่างหรือหน้ามืด); หน้าที่ไม่มีสีใช้ Kit ของ theme. ลิงก์ (`links::press`) และ Copy ใช้ที่หน้าต่างนั้นอ่าน
   ส่วน transcript ใช้ที่หน้าต่างสว่างอ่าน (คำเดียวกัน). ระยะและตัวอักษรจาก `ore_ui::prose` ที่ขนาดซึ่งผู้ใช้อ่าน
-  (`ReaderHost::text_scale` — preview ที่แสดงแทน body ก็ใหญ่ตาม, ความกว้างของ marker โตตามตัวอักษร); ลิงก์สี ink ขีดเส้นใต้จาง ๆ
+  (`ReaderHost::text_scale` — preview ที่แสดงแทน body ก็ใหญ่ตาม, ความกว้างของ marker โตตามตัวอักษร); `Case` วาดด้วย
+  `El::text_case_ranges` และ `Tracking` ด้วย `SpanStyle::letter_spacing` (px โตตาม `TextScale`, em ตามขนาดที่ run วาด) — สิ่งที่ copy
+  อ่านออกเสียง และค้นเจอยังเป็นคำที่หน้าเขียน; ช่วง `unbroken` → `El::no_wrap_ranges` (ไม่แก้ข้อความ ไม่แทนช่องว่างด้วย nbsp);
+  ลิงก์สี ink ขีดเส้นใต้จาง ๆ
   (ไม่ใช้ signal); ลิงก์ที่เสี่ยงขึ้น dialog บอกเหตุผล และแสดง address โดยเน้น host แบบ address bar ก่อนเปิด
   (`links.rs`; Cancel เป็นปุ่ม default ที่ Return/Space/Escape ไปถึง, เปิดลิงก์ได้ต้องกด Open Link เท่านั้น); รูปจากเว็บซ่อนไว้จนผู้ใช้กด
-  Load Images ทีละข้อความ (ระหว่างนั้นแสดง alt text) เว้นแต่เลือกใน Settings ให้โหลดเอง — `RemoteContent::loads_unasked(in_junk)`:
+  Load Images ทีละข้อความ (ระหว่างนั้นแสดง alt text ในกรอบ ตรงกลาง: ไม่เกินกรอบเหมือน browser ที่เก็บคำของรูปไว้ในกล่องของมัน —
+  คำที่กว้างกว่าบรรทัดหรือบรรทัดที่เกินความสูงที่หน้าให้รูปลงท้ายด้วย "…" และ hover เห็นคำทั้งหมด (`help_when_truncated`); ช่องใน
+  กรอบครึ่ง step ให้คำได้ที่มากที่สุดในช่องขนาด icon) เว้นแต่เลือกใน Settings ให้โหลดเอง — `RemoteContent::loads_unasked(in_junk)`:
   เมลใน Junk (`MailStore::is_junk`) ไม่โหลดเองเด็ดขาด; `reader::loads_remote_images` เป็นที่เดียวที่ตัดสิน ทั้ง reader และ app ใช้
-  - ความกว้าง (`body/boxes.rs::sized`): กล่องไม่กว้างเกินที่ที่มันอยู่ — ความกว้างเป็น point ของหน้าเป็นความกว้างสูงสุด ไม่ใช่ความกว้างตายตัว;
+  - ความกว้าง (`body/boxes.rs::Sizing`: `Fill` | `Share` | `Content`): กล่องไม่กว้างเกินที่ที่มันอยู่ — ความกว้างเป็น point ของหน้าเป็นความกว้างสูงสุด ไม่ใช่ความกว้างตายตัว;
     `min-width` ของกล่องที่เต็มคอลัมน์แค่ยกความกว้างสูงสุดเมื่อกว้างกว่า (min ชนะ max แบบ CSS) จึงไม่ดันกล่องเลยขอบตอนหน้าต่างแคบ
     (การ์ด `min-width:320px` ของ Google ในเนื้อเมลกว้าง 217 pt); กล่องที่กว้างตามเนื้อหาหรือเป็นสัดส่วนยังใช้ `min-width` เป็นพื้น
     เพราะ Rune ตั้งพื้นที่ "ไม่เกินที่" ไม่ได้
+  - ที่ที่หน้าออกแบบ (`Setting::room`): ความกว้างเป็น point ที่หน้าตั้งรอบ block (กล่อง `max-width:600px`, ตาราง `width=600`)
+    ไหลลงลูก หักด้วย padding และเส้นขอบ (`boxes::room_inside`) และระยะที่ quote กับ list เยื้อง — `None` ที่ไม่มีอะไรบอก. ตาราง
+    แบ่ง column (`tables.rs::shares`) จากที่นั้นแบบ browser: column ที่ตั้งเป็น point ได้เท่านั้นจากความกว้างที่ออกแบบ ที่เหลือเป็นของ
+    column ที่ไม่ตั้ง แล้ว grid เป็น `fr` ตามส่วนนั้น — ย่อขยายตาม reader แต่ส่วนเท่าที่หน้าออกแบบ (gutter 72 สองข้างในหน้า 600 เหลือ
+    456 ให้ข้อความ ไม่ใช่สามส่วนเท่ากัน); Rune ไม่มี track "เป็น point แต่ไม่เกินที่" ส่วนจึงคิดจากความกว้างที่รู้, ไม่รู้ก็คิดจาก point
+    และ % ของ column เอง. column ที่แคบกว่าเนื้อหาทำให้ข้อความวาดเลยกล่อง — กดลิงก์ตรงส่วนที่เลยไม่ถึง ลากเลือกก็เลยไปถึง cell ข้าง ๆ
+  - รูปในบรรทัด (`body/pictures.rs::Standing`: `In([w, h])` | `Apart` | `Nothing`): รูปที่ยืนในบรรทัดวาดเป็น `El::inline` —
+    `InlineBox` ขนาดตายตัวรวม margin ซ้ายขวาและกรอบที่หน้าวาด, `InlineAlign` ตาม `Image::vertical`, กดเป็นลิงก์ได้, select และ copy
+    ข้ามมัน; ยังไม่มา ช่องของมันถูกเก็บไว้ถ้ารู้ขนาด, มาไม่ได้ก็เป็นคำของมันบนบรรทัดเดียว, ไม่มีอะไรแสดง (รูปจากเว็บที่ยังไม่โหลด
+    ไม่มี alt ไม่รู้สูง) ก็ยังเก็บที่ที่หน้าตั้งไว้ขวางมัน (margin ซ้ายขวาและความกว้าง) ให้คำสองข้างห่างกันแบบ browser — จุดคั่นลิงก์
+    ท้ายเมลที่ยังไม่โหลดไม่ทำให้ลิงก์ติดกัน. `InlineBox` กว้างคงที่แต่ reader ไม่รู้
+    ความกว้างของตัวเองตอนสร้าง จึงเทียบกับ `Setting::room` หรือ `NARROWEST_LINE` (25 × grid = 200 pt: บรรทัดใน chat bubble ที่ reader
+    แคบสุด) — กว้างกว่านั้นหรือกว้างเป็น % เป็น `Apart`: `Page::apart` แยกย่อหน้าเป็นคำก่อน, แถวของรูป, คำหลัง (แบบ browser ที่รูปกว้าง
+    กว่าบรรทัดขึ้นบรรทัดของมัน ไม่เกินที่) ก่อน `stacked` วาง block; margin บนล่างของรูปในบรรทัดไม่นับ (`Look` มีแค่ซ้ายขวา)
 - **ภาษาที่ไม่เว้นวรรคระหว่างคำ (ไทย, ลาว, เขมร, พม่า)** ตัดบรรทัดระหว่างคำตามพจนานุกรม ไม่ใช่แค่ที่ช่องว่าง: Rune เอาขอบคำจาก ICU
   ของระบบบน macOS (`libicucore`), จากพจนานุกรมตัดบรรทัดของ ICU4X ที่ฝังไว้บน Windows และจากพจนานุกรม ICU4X บน Linux. ใน debug build
   บน macOS จะเห็น `ICU4X data error: No segmentation model for complex script: Thai` ทุกครั้งที่วาดข้อความไทย — มาจากรอบแรกของ ICU4X
@@ -390,10 +427,11 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
     4 request (`Workers`, `app/workers.rs`); job ที่ยังรอของข้อความที่ปิดไปแล้วถูกทิ้ง
   - เก็บ Document + รูปของข้อความที่แสดงอยู่ และ 8 ข้อความล่าสุด; ที่เหลือปล่อย
   - เมลดีไซน์ end to end (`app/bodies/designed_tests.rs`): หน้าตัวอย่างใน `app/bodies/designed/` (แต่งขึ้นเอง ไม่ใช่เมลของใคร —
-    รายงานแบบการ์ด, จดหมายจาก Outlook, newsletter ที่มี dark styles, ใบแจ้งค่าบริการภาษาไทย, แบนเนอร์บนรูปพื้นหลัง) อ่านผ่าน
+    รายงานแบบการ์ด, จดหมายจาก Outlook, newsletter ที่มี dark styles, ใบแจ้งค่าบริการภาษาไทย, แบนเนอร์บนรูปพื้นหลัง, รหัสเข้าระบบบนตารางที่มี
+    gutter เป็น point แถวที่ปล่อยให้ browser เริ่มเอง และลิงก์ท้ายเมลตัวพิมพ์ใหญ่เว้นระยะตัวอักษรที่มีจุดคั่นในบรรทัด) อ่านผ่าน
     `ore_mime` แล้ววาดโดย reader ในหน้าต่างของ Ore ทั้งสว่างและมืด ที่ขนาดเปิดและแคบสุด; วัดจากที่วาดจริง: ตำแหน่ง, ไม่มีอะไรเลยขอบ
     body, และตำแหน่งกับสีของตัวอักษรจากพิกเซล (`Runtime::capture_subtree_pixels` — กล่องของข้อความกว้างเท่ากล่องเสมอ ไม่ว่าบรรทัดชิดด้านไหน
-    และสีของ run ไม่อยู่ใน `ElementInfo`). เมลดีไซน์แบบใหม่ที่วาดผิดควรได้หน้าตัวอย่างที่นี่
+    และสีของ run ไม่อยู่ใน `ElementInfo`); ลากเลือก, Copy และกดลิงก์ด้วย pointer ตรงที่ตัวอักษรวาดอยู่. เมลดีไซน์แบบใหม่ที่วาดผิดควรได้หน้าตัวอย่างที่นี่
 - **`ore-net`** — `Web` (ureq agent ของรูปกับของ API): HTTPS เท่านั้นรวม redirect (ไม่เกิน 5), cert ตรวจแบบเดียวกับ browser
   ของ OS (platform verifier), ไม่ส่ง cookie หรือ referrer, user agent กลาง ๆ; รูป: timeout 30 s, ไม่เกิน 8 MB; API (`Http`):
   status ใดก็ได้เป็นคำตอบ (body ของ 4xx บอกเหตุผล), timeout 5 นาที (เมลใหญ่บน connection ช้า), ไม่เกิน 96 MB; ไม่มีคำตอบ

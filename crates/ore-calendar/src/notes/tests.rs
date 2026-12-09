@@ -21,6 +21,8 @@ const PLAIN: Style = Style {
     size: None,
     line: None,
     unlined: false,
+    case: None,
+    tracking: None,
 };
 const BOLD: Style = Style { bold: true, ..PLAIN };
 const ITALIC: Style = Style { italic: true, ..PLAIN };

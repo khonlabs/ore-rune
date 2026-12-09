@@ -35,8 +35,8 @@ pub(super) enum Container {
         table: Table,
         caption: Vec<Block>,
         cells: CellDefaults,
-        /// Where the cells of the row being read sit down it, as the row's `valign` says.
-        row_vertical: Option<VerticalAlign>,
+        /// Whether a row is open for the next cell to go in.
+        row: RowState,
     },
     Frame {
         frame: Frame,
@@ -49,6 +49,16 @@ pub(super) enum Container {
         /// What sits in the row outside any element of its own: one box of its own.
         loose: Option<Frame>,
     },
+}
+
+/// Where a table being read is among its rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowState {
+    /// Before its first row or after one has ended: a cell here starts a row of its own, as a
+    /// browser starts one, rather than joining the row before.
+    Between,
+    /// In a row, whose `valign` puts its cells down it where it says.
+    Open { vertical: Option<VerticalAlign> },
 }
 
 /// A container, the room waiting to go before the next block in it, and where content sits
@@ -141,6 +151,14 @@ impl Builder<'_> {
         matches!(self.containers.last(), Some(Entry { container: Container::Table { .. }, .. }))
     }
 
+    /// Whether the innermost container is a table with a row open for the next cell.
+    pub(super) fn in_table_row(&self) -> bool {
+        matches!(
+            self.containers.last(),
+            Some(Entry { container: Container::Table { row: RowState::Open { .. }, .. }, .. })
+        )
+    }
+
     pub(super) fn in_list(&self) -> bool {
         matches!(self.containers.last(), Some(Entry { container: Container::List { .. }, .. }))
     }
@@ -192,7 +210,10 @@ impl Builder<'_> {
         if alignment != self.alignment() {
             look.alignment = Some(alignment);
         }
-        let joins = role == FrameRole::Atom && self.image_row && !self.flow.has_text();
+        // A box in a line joins the row of pictures and boxes before it on its line, those still
+        // waiting to see whether words join them included.
+        let joins =
+            role == FrameRole::Atom && !self.flow.has_text() && (self.image_row || self.flow.has_only_pictures());
         if role == FrameRole::Item {
             self.flush();
             self.close_loose();
@@ -250,14 +271,7 @@ impl Builder<'_> {
                 }
             }
             FrameRole::Atom if empty => {}
-            FrameRole::Atom => {
-                let target = self.target();
-                match target.last_mut() {
-                    Some(Block::Inline(atoms)) if joins => atoms.push(Atom::Frame(frame)),
-                    _ => self.push_block(Block::Inline(vec![Atom::Frame(frame)])),
-                }
-                self.image_row = true;
-            }
+            FrameRole::Atom => self.add_atoms(vec![Atom::Frame(frame)], joins),
         }
     }
 
@@ -324,16 +338,22 @@ impl Builder<'_> {
             border: border.map(|_| Border { width: Px::new(1.0), color: Some(GRAY) }),
         };
         let table = Table { look, spacing: Px::new(spacing), rows: Vec::new() };
-        self.push_container(Container::Table { table, caption: Vec::new(), cells, row_vertical: None }, alignment);
+        self.push_container(Container::Table { table, caption: Vec::new(), cells, row: RowState::Between }, alignment);
     }
 
     pub(super) fn open_table_row(&mut self, styled: &style::Styled) {
         self.flush();
         self.take_space();
-        if let Some(Entry { container: Container::Table { table, row_vertical, .. }, .. }) = self.containers.last_mut()
-        {
+        if let Some(Entry { container: Container::Table { table, row, .. }, .. }) = self.containers.last_mut() {
             table.rows.push(Vec::new());
-            *row_vertical = styled.declared.vertical;
+            *row = RowState::Open { vertical: styled.declared.vertical };
+        }
+    }
+
+    pub(super) fn close_table_row(&mut self) {
+        self.flush();
+        if let Some(Entry { container: Container::Table { row, .. }, .. }) = self.containers.last_mut() {
+            *row = RowState::Between;
         }
     }
 
@@ -357,20 +377,18 @@ impl Builder<'_> {
         if alignment != table_alignment {
             look.alignment = Some(alignment);
         }
-        if let Some(Entry { container: Container::Table { table, cells, row_vertical, .. }, .. }) =
-            self.containers.last_mut()
+        if let Some(Entry {
+            container: Container::Table { table, cells, row: RowState::Open { vertical }, .. }, ..
+        }) = self.containers.last_mut()
+            && let Some(row) = table.rows.last_mut()
         {
-            if table.rows.is_empty() {
-                table.rows.push(Vec::new());
-            }
             let mut cell = cells.cell(look);
             cell.header = name == "th";
             cell.span = span("colspan");
             cell.rows =
                 if tag.attribute("rowspan").is_some_and(|n| n.trim() == "0") { MAX_SPAN } else { span("rowspan") };
-            cell.vertical = styled.declared.vertical.or(*row_vertical).unwrap_or_default();
-            let row = table.rows.len() - 1;
-            table.rows[row].push(cell);
+            cell.vertical = styled.declared.vertical.or(*vertical).unwrap_or_default();
+            row.push(cell);
         }
     }
 

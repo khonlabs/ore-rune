@@ -26,6 +26,7 @@ mod tables;
 mod text;
 mod trimmed;
 
+use std::borrow::Cow;
 use std::cell::Cell;
 
 use ore_core::MessageId;
@@ -36,6 +37,7 @@ use rune::{Align, Color, El, col, el, hairline, row};
 use rune_kit::Kit;
 
 use crate::ReaderHost;
+use boxes::Sizing;
 
 /// `message`'s `document` as the window drawn with `scheme` reads it, keyed `reader-body-<id>`:
 /// whole, but for what it trims, which shows under its toggle while the person asks.
@@ -96,17 +98,33 @@ struct Setting {
     strong: bool,
     /// Where lines of text sit across, and with [`Alignment::boxes`] the boxes among them.
     alignment: Alignment,
+    /// How wide the page made the column the blocks are in, in its points, as the widths it set
+    /// around them say: what a share of the column is a share of, as on the web. `None` where no
+    /// width says, the column being as wide as the reader's.
+    room: Option<f32>,
 }
 
 impl Setting {
     /// The setting of a document's own blocks, drawn with `k`.
     fn of(k: &Kit) -> Self {
-        Self { ink: k.c.text_base, strong: false, alignment: Alignment::default() }
+        Self { ink: k.c.text_base, strong: false, alignment: Alignment::default(), room: None }
     }
 
     /// The setting inside a box that looks like `look`: its own alignment, once it sets one.
     fn within(self, look: &Look) -> Self {
         Self { alignment: look.alignment.unwrap_or(self.alignment), ..self }
+    }
+
+    /// The setting of the blocks in a box of `look` that `sizing` sizes: in the room it leaves
+    /// inside, where its width is known.
+    fn inside(self, look: &Look, sizing: Sizing) -> Self {
+        Self { room: sizing.width(self.room).map(|width| boxes::room_inside(look, width)), ..self }
+    }
+
+    /// The setting of blocks set `by` points in from the column's edge, as a list's items and a
+    /// quote are.
+    fn indented(self, by: f32) -> Self {
+        Self { room: self.room.map(|room| (room - by).max(0.0)), ..self }
     }
 }
 
@@ -178,18 +196,18 @@ impl<H: ReaderHost> Page<'_, H> {
         self.stacked(col(), blocks, setting)
     }
 
-    /// `element`, a column, with `blocks` one under another in it. Text that touches the text
-    /// beside it copies as its next line, as a page's lines do; room between copies as a
-    /// paragraph's blank line.
+    /// `element`, a column, with `blocks` one under another in it, a picture too wide for the line
+    /// it stands in on a line of its own. Text that touches the text beside it copies as its next
+    /// line, as a page's lines do; room between copies as a paragraph's blank line.
     fn stacked<'b>(&self, element: El, blocks: impl IntoIterator<Item = &'b Block>, setting: Setting) -> El {
-        let blocks: Vec<&Block> = blocks.into_iter().collect();
-        let breaks = |beside: Option<&&Block>| match beside {
+        let blocks: Vec<Cow<'b, Block>> = blocks.into_iter().flat_map(|block| self.apart(block, setting)).collect();
+        let breaks = |beside: Option<&Cow<'b, Block>>| match beside.map(AsRef::as_ref) {
             Some(Block::Paragraph(_) | Block::Heading(_)) => 1,
             _ => 2,
         };
         element.children(blocks.iter().enumerate().filter_map(|(n, block)| {
             let element = self.block(block, setting)?;
-            Some(match block {
+            Some(match block.as_ref() {
                 Block::Paragraph(_) | Block::Heading(_) => {
                     let before = n.checked_sub(1).and_then(|before| blocks.get(before));
                     element.copy_breaks(breaks(before), breaks(blocks.get(n + 1)))

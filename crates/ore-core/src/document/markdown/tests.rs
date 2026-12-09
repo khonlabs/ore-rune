@@ -1,4 +1,6 @@
-use super::super::{Cell, Frame, Heading, Href, Image, LinkSpan, List, Look, Row, SourceId, Space, Styled};
+use super::super::{
+    Cell, Frame, Heading, Href, Image, LinkSpan, List, Look, Row, SourceId, Space, Styled, TextPicture,
+};
 use super::*;
 
 fn paragraph(content: &str) -> Block {
@@ -20,6 +22,8 @@ const PLAIN: Style = Style {
     size: None,
     line: None,
     unlined: false,
+    case: None,
+    tracking: None,
 };
 const BOLD: Style = Style { bold: true, ..PLAIN };
 const ITALIC: Style = Style { italic: true, ..PLAIN };
@@ -117,6 +121,22 @@ fn pictures_are_their_words_never_their_addresses() {
         paragraph("Hi"),
     ];
     assert_eq!(markdown(&blocks), "[Image: Chart] [Image: Key]\n\n[Image: Logo]\n\nHi");
+}
+
+#[test]
+fn pictures_among_words_are_their_words_where_they_stand() {
+    let image = |alt: &str| Image { source: SourceId(0), alt: alt.to_owned(), ..Image::default() };
+    let at = |at: usize, alt: &str| TextPicture { at, image: image(alt) };
+    let bold = Styled { range: 0..6, style: Style { bold: true, ..Style::default() } };
+    let text = Text::new("Notice Support".to_owned(), vec![bold], Vec::new()).with_pictures(vec![
+        at(0, "Shield"),
+        at(6, ""),
+        at(7, "Dot"),
+        at(14, "Arrow"),
+    ]);
+    let blocks = [Block::Paragraph(text)];
+    assert_eq!(plain(&blocks), "[Image: Shield] Notice [Image: Dot] Support [Image: Arrow]");
+    assert_eq!(markdown(&blocks), "[Image: Shield] **Notice** [Image: Dot] Support [Image: Arrow]");
 }
 
 #[test]
