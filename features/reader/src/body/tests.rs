@@ -157,3 +157,61 @@ fn columns_share_a_tables_width_as_their_page_sized_them() {
     // Columns that ask for more than there is: an unset one takes what a sized one does.
     assert_eq!(shares(&[px(300.0), px(300.0), None], Some(400.0)), [300.0, 300.0, 300.0]);
 }
+
+/// A Thai sentence, written as Thai is, without spaces between its words, and its words.
+/// หลีกเลี่ยง is two dictionary words, as a browser's ICU breaks it too.
+const THAI: [&str; 16] = [
+    "กรุณา",
+    "ชำระ",
+    "ค่า",
+    "บริการ",
+    "ภายใน",
+    "วัน",
+    "ที่",
+    "สิบ",
+    "ห้า",
+    "ธันวาคม",
+    "เพื่อ",
+    "หลีก",
+    "เลี่ยง",
+    "การ",
+    "ระงับ",
+    "บริการ",
+];
+
+#[test]
+fn thai_written_without_spaces_wraps_between_its_words() {
+    let (rt, _) = runtime(Document::new(Vec::new(), Vec::new()));
+    let kit = rt.state.theme.scheme(false, Contrast::Standard).kit.clone();
+    let style = ore_ui::prose::body(&kit, TextScale::default());
+    let sentence = THAI.concat();
+    let ends: Vec<usize> = THAI
+        .iter()
+        .scan(0, |end, word| {
+            *end += word.len();
+            Some(*end)
+        })
+        .collect();
+    for width in [120.0, 200.0, 333.0] {
+        let lines = rune::text::measure_lines(&sentence, style, Some(width));
+        assert!(lines.len() > 1, "{sentence} wraps at {width}");
+        for (range, _) in &lines {
+            let line = &sentence[range.clone()];
+            assert!(ends.contains(&range.end), "{line:?} ends within a word at {width}");
+            let (drawn, _) = rune::text::measure(line, &[], style, None);
+            assert!(drawn <= width, "{line:?} is {drawn} wide in {width}");
+        }
+    }
+}
+
+#[test]
+fn a_long_thai_paragraph_wraps_within_the_message() {
+    let long = THAI.concat().repeat(4);
+    let (rt, open) = runtime(Document::new(vec![paragraph(&long)], Vec::new()));
+    let [x, _, width, _] = body(&rt, open).rect;
+    let thai = words(&rt, &long);
+    let line = thai.text_style.expect("a text").line_height;
+    let [left, _, drawn, tall] = thai.rect;
+    assert!(left >= x && left + drawn <= x + width + 0.5, "{:?} within {x}..{}", thai.rect, x + width);
+    assert!(tall >= 3.0 * line, "{tall} tall: on several lines of {line}");
+}

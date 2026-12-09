@@ -78,6 +78,11 @@ pub(crate) const SCENES: &[Scene] = &[
         s.open_scope(Scope::Mailbox(fixture::PERSONAL_INBOX));
         scene_open_titled(s, "This week in Rust: faster incremental builds");
     }),
+    // Thai, written without spaces between its words: its lines break between them.
+    ("reading-thai", |s: &mut App| {
+        s.open_scope(Scope::Mailbox(fixture::PERSONAL_INBOX));
+        scene_open_titled(s, "ใบแจ้งค่าบริการประจำเดือนพฤศจิกายน");
+    }),
     ("empty", |s: &mut App| s.open_scope(Scope::Mailbox(fixture::WORK_TRASH))),
     // The mail file couldn't be opened.
     ("failed", |s: &mut App| {
