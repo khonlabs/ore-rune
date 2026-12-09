@@ -487,16 +487,35 @@ fn the_shortcuts_page_lists_the_keys_of_the_window_the_reader_the_calendar_and_t
     });
     settle(&mut rt, &woken);
     let listed = [
-        "New Message-single",
-        "Next Message-chord",
-        "Archive-single",
-        "Reply-chord",
-        "Expand All-single",
-        "Go to Today-single",
-        "Show Calendar-chord",
-        "Send-chord",
+        "Mail-New Message-single",
+        "Message List-Next Message-chord",
+        "Messages-Archive-single",
+        "Answering-Reply-chord",
+        "Conversation-Expand All-single",
+        "Calendar-Go to Today-single",
+        "View-Show Calendar-chord",
+        "Writing-Send-chord",
     ];
     for key in listed {
         assert!(rt.find(&format!("settings-shortcut-{key}")).is_some(), "{key} is listed");
     }
+}
+
+#[test]
+fn each_line_of_the_shortcuts_page_has_a_key_of_its_own() {
+    let (mut rt, woken, _) = reading_inbox();
+    rt.update(|app, _| {
+        app.settings.open();
+        app.settings.show(Page::Shortcuts);
+    });
+    settle(&mut rt, &woken);
+    let lines: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|element| element.key)
+        .filter(|key| key.starts_with("settings-shortcut-") && !key.ends_with("-single") && !key.ends_with("-chord"))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    let twice: Vec<&String> = lines.iter().filter(|key| !seen.insert(*key)).collect();
+    assert!(twice.is_empty(), "lines keyed alike: {twice:?}");
 }

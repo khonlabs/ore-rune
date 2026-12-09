@@ -1721,7 +1721,9 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     ⇧I บน Mac, Shift+I ที่อื่น) เพราะ `MenuItem::shortcut` ของ rune-kit แสดงข้อความตามที่ให้ ส่วนปุ่มรับได้ทั้งสองแบบ; ปุ่มที่ไม่มี
     คีย์เดี่ยวก็อ่านจากตารางคีย์ ไม่เขียนเอง (Save ของ editor ปฏิทิน = `keys::SAVE`)
   - หน้า Shortcuts: `reader::shortcuts()`, `composer::shortcuts()`, `shell::shortcuts()` รวมเป็น `SettingsHost::shortcuts`
-    แสดงด้วย rune-kit `Keybind` ตามชื่อคีย์ของ platform (`Chord::keycaps_on`); คีย์เดี่ยวจางลง (`KeybindVariant::Ghost`) เมื่อปิด
+    แสดงด้วย rune-kit `Keybind` ตามชื่อคีย์ของ platform (`Chord::keycaps_on`); คีย์เดี่ยวจางลง (`KeybindVariant::Ghost`) เมื่อปิด;
+    แต่ละบรรทัด key ด้วยชื่อกลุ่ม + ชื่อ (`settings-shortcut-{group}-{does}`) เพราะสองกลุ่มมีชื่อซ้ำได้ (Actual Size ของ
+    Calendar กับของ View) — key ซ้ำ rune ไม่เตือนเพราะไม่ใช่พี่น้องกัน และ test ที่หาด้วย key จะเจอแค่อันแรก
   - คีย์ ⇧⌘B ของ sidebar rune-kit อ่านเอง (`shell::is_sidebar_toggle`) ก่อนอย่างอื่น ตารางมีไว้ให้ Settings แสดง; test ตรวจว่าคีย์ที่แสดง
     คือคีย์ที่ rune-kit อ่าน และไม่มีคีย์ไหนทำสองอย่าง
 - **ลำดับใน `shell::on_key`** — sidebar → (มีอะไรถามหรือ Settings เปิดอยู่ `keys::asking`: จบ — รวมเมนูของปฏิทินและ

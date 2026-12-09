@@ -339,14 +339,14 @@ fn shortcuts_lists_each_key_beside_what_it_does_and_settings_opens_again_on_it()
     assert!(!shown(&rt, "settings-appearance"));
 
     let platform = KeyPlatform::current();
-    assert_eq!(caps(&rt, "settings-shortcut-Reply-single").as_deref(), Some("R"));
-    assert_eq!(caps(&rt, "settings-shortcut-Reply-chord"), Some(REPLY.keycaps_on(platform).join(" ")));
+    assert_eq!(caps(&rt, "settings-shortcut-Messages-Reply-single").as_deref(), Some("R"));
+    assert_eq!(caps(&rt, "settings-shortcut-Messages-Reply-chord"), Some(REPLY.keycaps_on(platform).join(" ")));
     assert_eq!(
-        caps(&rt, "settings-shortcut-Mark as Read-single"),
+        caps(&rt, "settings-shortcut-Messages-Mark as Read-single"),
         Some(ore_ui::keys::single_chord('I').keycaps_on(platform).join(" "))
     );
-    assert!(shown(&rt, "settings-shortcut-Undo-chord"));
-    assert!(!shown(&rt, "settings-shortcut-Undo-single"), "it has no single key");
+    assert!(shown(&rt, "settings-shortcut-Mail-Undo-chord"));
+    assert!(!shown(&rt, "settings-shortcut-Mail-Undo-single"), "it has no single key");
 
     rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     settle(&mut rt);
@@ -379,11 +379,14 @@ fn turning_single_keys_off_dims_them_and_leaves_the_chords() {
     rt.click("settings-single-keys");
     settle(&mut rt);
     assert_eq!(rt.state.made, [Choice::SingleKeys(false)]);
-    assert_eq!(caps(&rt, "settings-shortcut-Reply-single").as_deref(), Some("R, turned off"));
-    assert_eq!(caps(&rt, "settings-shortcut-Reply-chord"), Some(REPLY.keycaps_on(KeyPlatform::current()).join(" ")));
+    assert_eq!(caps(&rt, "settings-shortcut-Messages-Reply-single").as_deref(), Some("R, turned off"));
+    assert_eq!(
+        caps(&rt, "settings-shortcut-Messages-Reply-chord"),
+        Some(REPLY.keycaps_on(KeyPlatform::current()).join(" "))
+    );
 
     rt.click("settings-single-keys");
     settle(&mut rt);
     assert!(rt.state.choices.single_keys);
-    assert_eq!(caps(&rt, "settings-shortcut-Reply-single").as_deref(), Some("R"));
+    assert_eq!(caps(&rt, "settings-shortcut-Messages-Reply-single").as_deref(), Some("R"));
 }

@@ -13,7 +13,7 @@ use ore_ui::settings::{section, setting};
 pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     let single_keys = host.choices().single_keys;
     let groups = host.shortcuts().into_iter().map(|group| {
-        let lines = group.shortcuts.iter().map(|shortcut| line(shortcut, single_keys, k)).collect();
+        let lines = group.shortcuts.iter().map(|shortcut| line(group.title, shortcut, single_keys, k)).collect();
         section(k, group.title, lines)
     });
     col()
@@ -35,9 +35,10 @@ fn single_keys_switch<H: SettingsHost>(on: bool, k: &Kit) -> El {
     setting(k, "Single-key shortcuts", detail, control)
 }
 
-/// What `shortcut` does, beside its single key, dimmed while single keys are off, and its chord.
-fn line(shortcut: &Shortcut, single_keys: bool, k: &Kit) -> El {
-    let key = format!("settings-shortcut-{}", shortcut.does);
+/// What `shortcut` does, beside its single key, dimmed while single keys are off, and its chord;
+/// keyed by its group's title as well, as two groups may each name a key alike (Actual Size).
+fn line(group: &str, shortcut: &Shortcut, single_keys: bool, k: &Kit) -> El {
+    let key = format!("settings-shortcut-{group}-{}", shortcut.does);
     let mut keys = row().gap(space::SM).center_y();
     if let Some(single) = shortcut.keys.single {
         keys = keys.child(single_caps(single, single_keys, k).key(format!("{key}-single")));
