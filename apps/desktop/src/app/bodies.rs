@@ -405,4 +405,6 @@ impl Slot {
 }
 
 #[cfg(test)]
+mod designed_tests;
+#[cfg(test)]
 mod tests;

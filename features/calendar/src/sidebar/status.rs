@@ -4,6 +4,7 @@ use jiff::tz::TimeZone;
 use ore_core::sync::Status;
 use ore_core::{AccountId, ServerError, Timestamp};
 use ore_ui::icons;
+use ore_ui::widgets::CHECK_SHOWS_AFTER;
 use rune::{El, Icon, Transition, el, icon};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
@@ -11,10 +12,6 @@ use crate::{CalendarHost, when};
 
 /// The mark's side, as the disclosure triangle's beside it.
 const SIDE: f32 = 12.0;
-
-/// Seconds a read runs before its loader shows: the quick ones every few minutes mostly end
-/// sooner, and so never flash it.
-const LOADER_AFTER: f32 = 1.0;
 
 /// The mark beside `account`'s address: a loader while its calendars are read long enough to
 /// notice, and a glyph saying why when something holds them back; when that is the person signing
@@ -28,7 +25,7 @@ pub(super) fn mark<H: CalendarHost>(account: AccountId, status: &Status, zone: &
         Status::Checking => {
             let loader = Loader::new().size(SIDE).color(c.icon_faint).build(k);
             let shown = el().key(key).child(loader).help("Reading calendars…");
-            return Some(shown.transition(Transition::opacity()).enter_delay(LOADER_AFTER));
+            return Some(shown.transition(Transition::opacity()).enter_delay(CHECK_SHOWS_AFTER));
         }
         Status::Paused { why: why @ ServerError::SignInRefused(_), until } => {
             (&icons::KEY, c.warning.icon, tried_again(why, *until, zone))

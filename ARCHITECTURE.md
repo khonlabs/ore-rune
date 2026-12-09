@@ -96,7 +96,8 @@ ore-rune/
 │           ├── shell/      view.rs (SplitView: sidebar + Outbox + ปุ่ม Add Account และ Settings | list | reader เมื่อมีเมลที่
 │           │               เลือก (`DetailSplit`; ไม่มีก็ list เต็มความกว้าง), dock ของ composer; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings; wash
 │           │               ตามขอบบนของผิวที่ toolbar กับ content อยู่; ปุ่มซ่อน/แสดง sidebar อยู่ถัดไฟจราจรที่เดิม
-│           │               ทั้งตอน sidebar เปิดและปิด switch Mail | Calendar นำหน้า toolbar)
+│           │               ทั้งตอน sidebar เปิดและปิด switch Mail | Calendar นำหน้า toolbar ตามด้วย New Message
+│           │               และ Get Mail (key `get-mail`) — หรือ New Event และ Refresh Calendars ตรงที่เดียวกัน)
 │           │               · keys.rs (ตารางคีย์ของหน้าต่าง `WINDOW`/`VIEW`/`LIST` แล้วส่งต่อ reader; รวมทุกตารางให้ Settings)
 │           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · menus.rs (menu bar ของ Mac จากตารางคีย์เดียวกัน)
 │           │               · notices.rs (แถบ notice ใต้ content)
@@ -356,6 +357,16 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   (`links.rs`; Cancel เป็นปุ่ม default ที่ Return/Space/Escape ไปถึง, เปิดลิงก์ได้ต้องกด Open Link เท่านั้น); รูปจากเว็บซ่อนไว้จนผู้ใช้กด
   Load Images ทีละข้อความ (ระหว่างนั้นแสดง alt text) เว้นแต่เลือกใน Settings ให้โหลดเอง — `RemoteContent::loads_unasked(in_junk)`:
   เมลใน Junk (`MailStore::is_junk`) ไม่โหลดเองเด็ดขาด; `reader::loads_remote_images` เป็นที่เดียวที่ตัดสิน ทั้ง reader และ app ใช้
+  - ความกว้าง (`body/boxes.rs::sized`): กล่องไม่กว้างเกินที่ที่มันอยู่ — ความกว้างเป็น point ของหน้าเป็นความกว้างสูงสุด ไม่ใช่ความกว้างตายตัว;
+    `min-width` ของกล่องที่เต็มคอลัมน์แค่ยกความกว้างสูงสุดเมื่อกว้างกว่า (min ชนะ max แบบ CSS) จึงไม่ดันกล่องเลยขอบตอนหน้าต่างแคบ
+    (การ์ด `min-width:320px` ของ Google ในเนื้อเมลกว้าง 217 pt); กล่องที่กว้างตามเนื้อหาหรือเป็นสัดส่วนยังใช้ `min-width` เป็นพื้น
+    เพราะ Rune ตั้งพื้นที่ "ไม่เกินที่" ไม่ได้
+- **ภาษาที่ไม่เว้นวรรคระหว่างคำ (ไทย, ลาว, เขมร, พม่า)** ตัดบรรทัดระหว่างคำตามพจนานุกรม ไม่ใช่แค่ที่ช่องว่าง: Rune เอาขอบคำจาก ICU
+  ของระบบบน macOS (`libicucore`), จากพจนานุกรมตัดบรรทัดของ ICU4X ที่ฝังไว้บน Windows และจากพจนานุกรม ICU4X บน Linux. ใน debug build
+  บน macOS จะเห็น `ICU4X data error: No segmentation model for complex script: Thai` ทุกครั้งที่วาดข้อความไทย — มาจากรอบแรกของ ICU4X
+  ที่ตั้งใจไม่มีพจนานุกรมก่อน Rune เติมขอบคำจากระบบ, release build ไม่พิมพ์, การตัดบรรทัดถูกต้อง (test
+  `thai_written_without_spaces_wraps_between_its_words` ใน `reader/body`); ที่ควรแก้คือ Rune ไม่ส่ง run ของภาษาเหล่านี้ผ่านรอบนั้น
+  เมื่อมีพจนานุกรมของระบบ — ไม่ใช่ link พจนานุกรม ICU4X (~3.8 MB) เข้า Ore บน macOS
 - **app (`app/bodies`)** — ผ่าน `ReaderHost::{reading, picture}`:
   - body ขอจาก disk thread ตอนข้อความถูกแสดง; ไม่มีบน disk → `App::body_missing` ขอจาก server ของมัน (`app/sync`)
     (`Stage`: Fetching → [Downloading →] Parsing → Read | Unavailable | Failed(why)); reader เห็นเป็น `Reading`: Pending
@@ -370,6 +381,11 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   - รูปจากเว็บ fetch เฉพาะข้อความที่ผู้ใช้อนุญาต ผ่าน `ore_net::Fetch` ที่ inject ได้ (test ไม่ออกเน็ต) ทีละไม่เกิน
     4 request (`Workers`, `app/workers.rs`); job ที่ยังรอของข้อความที่ปิดไปแล้วถูกทิ้ง
   - เก็บ Document + รูปของข้อความที่แสดงอยู่ และ 8 ข้อความล่าสุด; ที่เหลือปล่อย
+  - เมลดีไซน์ end to end (`app/bodies/designed_tests.rs`): หน้าตัวอย่างใน `app/bodies/designed/` (แต่งขึ้นเอง ไม่ใช่เมลของใคร —
+    รายงานแบบการ์ด, จดหมายจาก Outlook, newsletter ที่มี dark styles, ใบแจ้งค่าบริการภาษาไทย, แบนเนอร์บนรูปพื้นหลัง) อ่านผ่าน
+    `ore_mime` แล้ววาดโดย reader ในหน้าต่างของ Ore ทั้งสว่างและมืด ที่ขนาดเปิดและแคบสุด; วัดจากที่วาดจริง: ตำแหน่ง, ไม่มีอะไรเลยขอบ
+    body, และตำแหน่งกับสีของตัวอักษรจากพิกเซล (`Runtime::capture_subtree_pixels` — กล่องของข้อความกว้างเท่ากล่องเสมอ ไม่ว่าบรรทัดชิดด้านไหน
+    และสีของ run ไม่อยู่ใน `ElementInfo`). เมลดีไซน์แบบใหม่ที่วาดผิดควรได้หน้าตัวอย่างที่นี่
 - **`ore-net`** — `Web` (ureq agent ของรูปกับของ API): HTTPS เท่านั้นรวม redirect (ไม่เกิน 5), cert ตรวจแบบเดียวกับ browser
   ของ OS (platform verifier), ไม่ส่ง cookie หรือ referrer, user agent กลาง ๆ; รูป: timeout 30 s, ไม่เกิน 8 MB; API (`Http`):
   status ใดก็ได้เป็นคำตอบ (body ของ 4xx บอกเหตุผล), timeout 5 นาที (เมลใหญ่บน connection ช้า), ไม่เกิน 96 MB; ไม่มีคำตอบ
@@ -811,7 +827,9 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   service นั้น (`ore_oauth::revoke` ที่ endpoint `revoke` ของ `Client`), อย่างอื่น `None`; ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
   `Syncing` + worker ของมันเอง บน `rune::task::serve`, account ที่ถูกลบปล่อย channel → worker จบหลัง job ที่ทำอยู่) แล้วรับ `Done`
   เข้า `finished` ส่ง job ถัดไป และ `wake` ตามนาฬิกา; ปลุกหน้าต่างครั้งเดียวที่ `next_wake` ที่เร็วสุด
-  - Get Mail (⇧⌘N, เมนู Mailbox) → `Refresh` ทุก account; เครื่องตื่นจาก sleep (`on_power`) → `Reconnect`
+  - Get Mail (⇧⌘N, เมนู Mailbox, ปุ่ม ⟳ บน toolbar ถัด New Message) → `Refresh` ทุก account; ปุ่มดับเมื่อไม่มี server ให้ถาม
+    (`can_get_mail`) และ glyph เป็น loader ระหว่าง full pass ของ account ไหนก็ได้ (`is_checking_mail`) ที่นานถึง 1 s
+    (`widgets::working_button`); เครื่องตื่นจาก sleep (`on_power`) → `Reconnect`
   - สิ่งที่ server ปฏิเสธ → notice ต่อ account (`Refused::told`): call ("… refused your change to a message, so it’s undone. …")
     และ draft ("… refused to keep your draft “…”, so it waits in the Outbox. …"); หยุดพักเงียบ ๆ (สถานะของ account
     บอกเอง)
@@ -834,7 +852,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   `CalendarStore::remove_account` ทุก account ที่ store ปฏิทินมีแต่เมลไม่มี) แล้วรับ `Done`, ส่ง job ถัดไป; `next_wake` ของปฏิทิน
   รวมกับของเมลใน `SYNC_DUE` เดียว
   - Get Mail → `Refresh` ปฏิทินด้วย (และนับ worker ปฏิทินใน `can_refresh`); Refresh Calendars (⇧⌘N ขณะครึ่งปฏิทินแสดง,
-    เมนู Calendar) → `refresh_all_calendars` ถามเฉพาะ service ของปฏิทิน; ตื่นจาก sleep → `Reconnect`, sign in ใหม่ของ account
+    เมนู Calendar, ปุ่ม ⟳ บน toolbar ถัด + `header::refresh_button`, key `calendar-refresh`) → `refresh_all_calendars` ถามเฉพาะ service ของปฏิทิน; ตื่นจาก sleep → `Reconnect`, sign in ใหม่ของ account
     ที่มีอยู่ → `refresh_calendars(account)`
   - ผู้ใช้ดูปฏิทิน (สลับมาครึ่งปฏิทิน หรือหน้าต่างกลับมา focus ขณะครึ่งปฏิทินแสดง) → `Look` ทุก account
     (`look_at_calendars`) และ zone ถูกถามระบบใหม่ (`format::reread_zone`: jiff จำคำตอบไว้หลายนาที เครื่องที่ย้าย zone ระหว่าง
@@ -917,7 +935,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     watch ไม่นับใน `is_settled` (มันรอเสมอ) — test ที่ต้องการข่าวรอด้วย `until(...)`, test ที่ต้องไม่มีข่าวใช้ `DemoServer::silent()`
 - **เครื่องหมายใน sidebar (`features/sidebar/src/status.rs`)** — ท้าย header ของ account (`SidebarSection::action`,
   key `status_key(account)`) เฉพาะเมื่อน่ามอง: `Updated` ไม่มีอะไร; `Checking` = `Loader` จาง ๆ ที่โผล่เมื่อ pass นานถึง 1 s
-  (`enter_delay` — pass เร็ว ๆ ทุก 5 นาทีจึงไม่กระพริบ); หยุดพักเพราะออฟไลน์ = เมฆขีดฆ่า, เพราะ server ให้รอ = นาฬิกา (จาง ๆ);
+  (`enter_delay(widgets::CHECK_SHOWS_AFTER)` — pass เร็ว ๆ ทุก 5 นาทีจึงไม่กระพริบ); หยุดพักเพราะออฟไลน์ = เมฆขีดฆ่า, เพราะ server ให้รอ = นาฬิกา (จาง ๆ);
   sign in ไม่ผ่าน / ไม่มี credential = กุญแจ (กดเพื่อให้รหัสใหม่ เมื่อ account มี server), ล้ม = เครื่องหมายเตือน (สี `warning`); เหตุผลและเวลาที่ลองใหม่อยู่ใน tooltip และ label
 
 ## เมลเก่า: Load Older (`message-list/older`, `app/sync/older`)
@@ -2709,6 +2727,10 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer; `dialog_inset` คือระยะนั้น) และ `ellipsis_toggle`
   (จุดสามจุด `icons::ELLIPSIS` บน pill เงียบ ๆ แบบ "Show trimmed content" ของ Gmail: rune-kit `Button` GhostMuted ขนาด Mini บนพื้น
   `layer_02` รัศมีเดียวกับปุ่ม — hover/press ของปุ่มทาทับพื้นนั้น, `expanded` ค้างพื้นตอนกดตอนแสดงอยู่; ชื่อ "Show {name}"/"Hide {name}")
+  และ `working_button` (`IconButton` GhostMuted ที่งานยังทำต่อหลังกด เช่น Get Mail: glyph ค้างที่เดิมจนงานนานถึง
+  `CHECK_SHOWS_AFTER` (1 s, กฎเดียวกับเครื่องหมายใน sidebar) แล้ว `Loader` เข้าแทน — loader `enter_delay` และ glyph ออกด้วย
+  `child_exit_motion` ที่หน่วงเท่ากัน; งานที่จบเร็วกว่านั้นไม่มีอะไรกระพริบ เพราะ glyph ที่กลับมาระหว่างออกกลับทันที และ loader
+  ที่ยังรอหายไปโดยไม่มีใครเห็น)
 - **keys** — `ore_ui::keys`: `Keys` (คีย์เดี่ยว + chord ของ action หนึ่ง), `Press` (คีย์ที่กด + ตัวที่พิมพ์เมื่อคีย์เดี่ยวใช้ได้),
   `Shortcut`/`ShortcutGroup` (สิ่งที่ Settings แสดง) — ไม่รู้เรื่องเมล ชื่อ action มาจาก feature
 

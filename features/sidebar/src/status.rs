@@ -2,6 +2,7 @@
 
 use ore_core::sync::Status;
 use ore_core::{Account, ServerError, Timestamp};
+use ore_ui::widgets::CHECK_SHOWS_AFTER;
 use ore_ui::{format, icons};
 use rune::{El, Icon, Transition, el, icon};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Loader};
@@ -10,10 +11,6 @@ use crate::SidebarHost;
 
 /// The mark's side, as the disclosure triangle's beside it.
 const SIDE: f32 = 12.0;
-
-/// Seconds a check runs before its loader shows: the checks every few minutes mostly end sooner,
-/// and so never flash it.
-const LOADER_AFTER: f32 = 1.0;
 
 /// The mark beside `account`'s name, keyed `key`: a loader while a check runs long enough to
 /// notice, and a glyph saying why when something holds the account back. When that is a password
@@ -26,7 +23,7 @@ pub(crate) fn mark<H: SidebarHost>(account: &Account, status: &Status, key: Stri
         Status::Checking => {
             let loader = Loader::new().size(SIDE).color(c.icon_faint).build(k);
             let shown = el().key(key).child(loader).help("Checking for mail…");
-            return Some(shown.transition(Transition::opacity()).enter_delay(LOADER_AFTER));
+            return Some(shown.transition(Transition::opacity()).enter_delay(CHECK_SHOWS_AFTER));
         }
         Status::Paused { why: why @ ServerError::SignInRefused(_), until } => {
             (&icons::KEY, c.warning.icon, tried_again(why, *until))

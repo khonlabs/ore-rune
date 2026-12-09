@@ -2,8 +2,13 @@
 
 use std::ops::Range;
 
-use rune::{Align, Color, El, Image, Shadow, Span, SurfaceFit, Tx, col, el, icon, rich, row, text};
-use rune_kit::{Button, ButtonMetrics, ButtonVariant, ControlSize, Dialog, DialogMetrics, Kit, SegmentedMetrics};
+use rune::{
+    Align, AnimExt, Color, El, Icon, Image, Shadow, Span, SurfaceFit, Transition, Tx, col, el, icon, rich, row, text,
+};
+use rune_kit::{
+    Button, ButtonMetrics, ButtonVariant, ControlSize, Dialog, DialogMetrics, IconButton, IconButtonMetrics,
+    IconButtonVariant, Kit, Loader, SegmentedMetrics,
+};
 
 use crate::{Scheme, icons, space};
 
@@ -116,6 +121,32 @@ pub fn ellipsis_toggle<S: 'static>(
 
 /// How large the dots of an [`ellipsis_toggle`] are drawn: at an icon's size.
 const ELLIPSIS: f32 = space::MD;
+
+/// Seconds a check of an account's server runs before a loader says so: the checks Ore makes
+/// every few minutes mostly end sooner, and so never flash one.
+pub const CHECK_SHOWS_AFTER: f32 = 1.0;
+
+/// A quiet button whose work goes on after the press, as Get Mail's: `glyph`, and a loader in its
+/// place while `working` has gone on for [`CHECK_SHOWS_AFTER`]. Work that ends sooner shows
+/// nothing: the glyph waits that long before it leaves, the loader before it comes, and work done
+/// first takes the glyph back at once and the loader away unseen. The caller names it and says
+/// what a press does.
+pub fn working_button(k: &Kit, glyph: &'static Icon, working: bool) -> IconButton {
+    let side = k.metrics.icon_button.unwrap_or_else(|| IconButtonMetrics::kit(k)).get(ControlSize::Regular).icon;
+    let ink = k.c.icon_muted;
+    let shown = if working {
+        Loader::new().size(side).color(ink).build(k).key("loader").enter_delay(CHECK_SHOWS_AFTER)
+    } else {
+        icon(glyph, side).color(ink).key("glyph")
+    };
+    let fade = Transition::opacity();
+    let mut slot = el().size(side, side).child(shown.absolute(0.0, 0.0).transition(fade));
+    if working {
+        // The glyph leaves as the loader comes, not before.
+        slot = slot.child_exit_motion(fade.springs.exit.delay(CHECK_SHOWS_AFTER));
+    }
+    IconButton::from_el(slot).variant(IconButtonVariant::GhostMuted)
+}
 
 /// `controls` side by side on the quiet track a rune-kit `SegmentedControl` stands on, at its
 /// height, ringed as it is: buttons that read as one row with tabs beside them, the calendar's

@@ -171,3 +171,49 @@ fn escape_slides_the_open_message_out_whole_and_leaves_the_list_where_it_was() {
     assert_eq!(rect(&rt, "message-list")[2], rect(&rt, "list-reader")[2], "the list as wide as the mail's half");
     assert_eq!(rect(&rt, &row)[1], before[1], "the row it was where it was");
 }
+
+/// Whether the toolbar's `key` can be pressed: a button that is off takes no focus.
+fn on(rt: &Runtime<App>, key: &str) -> bool {
+    let button = rt.elements().into_iter().find(|element| !element.exiting && element.key.as_deref() == Some(key));
+    button.unwrap_or_else(|| panic!("{key} is in the toolbar")).focusable
+}
+
+#[test]
+fn get_mail_in_the_toolbar_checks_every_server_now() {
+    let mut app = demo();
+    app.add_demo_account();
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    assert!(on(&rt, "get-mail"));
+    assert!(!rt.state.is_checking_mail(), "in step since the first check");
+
+    rt.click("get-mail");
+    assert!(rt.state.is_checking_mail(), "the press checks the server at once");
+    settle(&mut rt, &woken);
+    assert!(!rt.state.is_checking_mail(), "in step again");
+}
+
+#[test]
+fn get_mail_is_off_while_no_account_has_a_server_ore_reaches() {
+    let (mut rt, woken) = window(demo());
+    settle(&mut rt, &woken);
+    assert!(!rt.state.can_get_mail(), "the fixture's accounts are kept here alone");
+    assert!(!on(&rt, "get-mail"));
+}
+
+#[test]
+fn get_mail_and_refresh_calendars_stand_in_one_place_whichever_half_shows() {
+    let mut app = demo();
+    app.add_demo_account();
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    let get_mail = rect(&rt, "get-mail");
+
+    tap_tab(&mut rt, "Calendar");
+    settle(&mut rt, &woken);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert!(rt.presented("get-mail").is_none(), "the mail's button goes with the mail");
+    assert_eq!(rect(&rt, "calendar-refresh"), get_mail, "the calendar's own where it stood");
+    assert!(on(&rt, "calendar-refresh"));
+}

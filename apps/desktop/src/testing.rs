@@ -19,8 +19,13 @@ pub(crate) fn demo() -> App {
 /// `app` in a window built as Ore's own is, so that what no input caused lands at once there too;
 /// woken through the channel it returns.
 pub(crate) fn window(app: App) -> (Runtime<App>, mpsc::Receiver<()>) {
+    window_sized(app, crate::SIZE)
+}
+
+/// [`window`], `size` points wide and tall.
+pub(crate) fn window_sized(app: App, size: (f32, f32)) -> (Runtime<App>, mpsc::Receiver<()>) {
     let env = Env { system_dark: false, scale: 2.0 };
-    let mut rt = rune::App::new(crate::spec()).init(move || app).headless_runtime(crate::SIZE, env);
+    let mut rt = rune::App::new(crate::spec()).init(move || app).headless_runtime(size, env);
     let (wake, woken) = mpsc::channel();
     // Once a test is over, nobody listens.
     rt.state.setup(Arc::new(move || wake.send(()).unwrap_or(())));
