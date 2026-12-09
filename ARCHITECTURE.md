@@ -1699,7 +1699,10 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - `MailApp` = คำตอบล่าสุด (`Handler`: Ore / Other(ชื่อที่ Finder แสดง) / Nothing) + `Lookup` (Stale/Pending/Current) +
     `Asking` (Idle/Waiting/Failed(why)/Unable(why)); `step(Event) -> Effect`: `Seen(true)` ขณะ Stale → `LookUp`;
     ออกจากสายตา (`Seen(false)`) หรือกลับมาหน้าสุด (`Returned`, จาก `on_focus`) → Stale; `Ask` → `Claim`; คำตอบของการขอ
-    → Stale อีกครั้ง เพื่ออ่านจากระบบแทนการเดา (คนอาจปฏิเสธ dialog ของ macOS); `Unsupported` → Unable ไม่มีปุ่มอีก
+    → Stale อีกครั้ง เพื่ออ่านจากระบบแทนการเดา (คนอาจปฏิเสธ dialog ของ macOS); `Unsupported` → Unable ไม่มีปุ่มอีก;
+    Failed บอกจนกว่า `Found` จะได้ app อื่นจากที่รู้ตอนล้ม (คนหรือ settings ของ app อื่นเลือกใหม่แล้ว → Idle) — ไม่งั้นคำว่า
+    "Couldn’t make Ore the default…" ค้างข้างเครื่องหมายถูกตลอด run; เมื่อ Ore เป็น default แถวบอก "Email links open in Ore."
+    พร้อมเครื่องหมายถูกเสมอ ไม่ว่ามาทางไหน แม้ copy ที่ขอเองไม่ได้ (Unable)
   - ไม่เก็บข้าม launch: ระบบถือคำตอบ และ app อื่นเปลี่ยนได้ลับหลัง Ore
   - `DefaultMailApp` (app): lookup บน worker ของมันเอง (`rune::task::serve`; เริ่มไม่ได้ = ไม่มีแถว), future ของ
     `AppHandle::register_url_scheme("mailto")` ที่ `poll` ถามด้วย waker ของหน้าต่าง (`Wake::task_waker`), `is_settled`

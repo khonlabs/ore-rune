@@ -78,6 +78,23 @@ fn a_refusal_says_why_and_can_be_asked_again() {
 }
 
 #[test]
+fn a_refusal_is_told_until_the_system_names_another_app() {
+    let mut mail_app = found(mail("Mail"));
+    assert_eq!(mail_app.step(Event::Ask), Effect::Claim);
+    let why = "Declined.".to_owned();
+    assert_eq!(mail_app.step(Event::Answered(Err(UrlSchemeError::Failed(why.clone())))), Effect::None);
+    assert_eq!(mail_app.step(Event::Seen(true)), Effect::LookUp);
+    assert_eq!(mail_app.step(Event::Found(mail("Mail"))), Effect::None);
+    assert_eq!(mail_app.asking(), &Asking::Failed(why), "read back as it was: still told");
+
+    // The person makes Ore the default in Mail's settings, and comes back.
+    assert_eq!(mail_app.step(Event::Returned), Effect::None);
+    assert_eq!(mail_app.step(Event::Seen(true)), Effect::LookUp);
+    assert_eq!(mail_app.step(Event::Found(Handler::Ore)), Effect::None);
+    assert_eq!(mail_app.asking(), &Asking::Idle, "old news once the system's answer changed");
+}
+
+#[test]
 fn a_copy_that_cannot_ask_says_why_and_asks_no_more() {
     let mut mail_app = found(mail("Mail"));
     assert_eq!(mail_app.step(Event::Ask), Effect::Claim);
@@ -159,7 +176,15 @@ fn the_row_says_when_no_app_opens_them_and_why_ore_could_not_become_it() {
     assert_eq!(unable.step(Event::Ask), Effect::Claim);
     let why = "the app isn't running from an .app bundle with a bundle identifier";
     assert_eq!(unable.step(Event::Answered(Err(UrlSchemeError::Unsupported(why.into())))), Effect::None);
-    let rt = general(unable);
+    let rt = general(unable.clone());
     assert_eq!(words(&rt), Some(format!("Ore can’t make itself the default here: {why}.")));
     assert!(!shown(&rt, "settings-mail-app-make-default"));
+
+    // Made the default elsewhere: the copy still can't ask, but nothing is left to ask for.
+    assert_eq!(unable.step(Event::Returned), Effect::None);
+    assert_eq!(unable.step(Event::Seen(true)), Effect::LookUp);
+    assert_eq!(unable.step(Event::Found(Handler::Ore)), Effect::None);
+    let rt = general(unable);
+    assert_eq!(words(&rt).as_deref(), Some("Email links open in Ore."));
+    assert!(shown(&rt, "settings-mail-app-done"));
 }
