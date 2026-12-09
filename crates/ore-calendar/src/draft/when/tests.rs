@@ -184,7 +184,7 @@ fn an_event_written_on_another_clock_says_so() {
 fn a_repeat_of_the_persons_own_opens_on_the_series_rule_and_saves_for_the_first_day() {
     let zone = bangkok();
     let mut draft = new_draft(tuesday_ten());
-    let mut custom = draft.custom_repeat(&zone);
+    let mut custom = draft.custom_repeat(Weekday::Monday, &zone);
     assert_eq!(custom.rule(date(2026, 12, 8), false, &zone), Repeat::Weekly.rule(date(2026, 12, 8)), "weekly");
     custom.set_every(2);
     custom.toggle(jiff::civil::Weekday::Thursday);
@@ -192,7 +192,7 @@ fn a_repeat_of_the_persons_own_opens_on_the_series_rule_and_saves_for_the_first_
     let every_other: Rule = "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH".parse().unwrap();
     assert_eq!(rule_of(&draft), Some(every_other.clone()));
     assert_eq!(draft.repeating(&zone), Some(Repeating::Custom(describe(&every_other, date(2026, 12, 8), &zone))));
-    assert_eq!(draft.custom_repeat(&zone), custom, "it opens again as it was left");
+    assert_eq!(draft.custom_repeat(Weekday::Monday, &zone), custom, "it opens again as it was left");
     let mut monthly = custom.clone();
     monthly.frequency = crate::rule::Frequency::Monthly;
     draft.set_custom_repeat(&monthly, &zone);
@@ -203,7 +203,7 @@ fn a_repeat_of_the_persons_own_opens_on_the_series_rule_and_saves_for_the_first_
     let lines = vec!["RRULE:FREQ=WEEKLY;BYDAY=TU".to_owned(), "EXDATE;TZID=Asia/Bangkok:20261215T100000".to_owned()];
     let series = Event { series: Series::Recurring(Recurrence { lines: lines.clone() }), ..review() };
     let mut existing = Draft::of(&occurrence(&series));
-    let same = existing.custom_repeat(&zone);
+    let same = existing.custom_repeat(Weekday::Monday, &zone);
     existing.set_custom_repeat(&same, &zone);
     assert!(!existing.has_changes(), "the rule it has already");
     let mut ten_times = same;
@@ -217,7 +217,7 @@ fn a_repeat_of_the_persons_own_opens_on_the_series_rule_and_saves_for_the_first_
 fn a_repeat_with_a_last_day_still_happens_when_its_start_moves_past_that_day() {
     let zone = bangkok();
     let mut draft = new_draft(tuesday_ten());
-    let mut custom = draft.custom_repeat(&zone);
+    let mut custom = draft.custom_repeat(Weekday::Monday, &zone);
     custom.stop = crate::repeat::Stop::OnDate;
     custom.set_until(date(2026, 12, 20));
     draft.set_custom_repeat(&custom, &zone);
@@ -226,7 +226,7 @@ fn a_repeat_with_a_last_day_still_happens_when_its_start_moves_past_that_day() {
     assert_eq!(rule_of(&draft).map(|rule| rule.ends), Some(last), "to the end of its new first day");
 
     let mut days = new_draft(EventTime::day(date(2026, 12, 8)));
-    let mut custom = days.custom_repeat(&zone);
+    let mut custom = days.custom_repeat(Weekday::Monday, &zone);
     custom.stop = crate::repeat::Stop::OnDate;
     custom.set_until(date(2026, 12, 20));
     days.set_custom_repeat(&custom, &zone);

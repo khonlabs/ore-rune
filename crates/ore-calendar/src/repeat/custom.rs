@@ -49,8 +49,11 @@ pub struct CustomRepeat {
     pub monthly_on: MonthlyOn,
     pub stop: Stop,
     every: u32,
-    /// The weekdays a weekly repeat falls on, Monday first; never none.
+    /// The weekdays a weekly repeat falls on, from its week start on; never none.
     weekdays: Vec<Weekday>,
+    /// The day its weeks start on (`WKST`), which says which weeks one every other week or more
+    /// falls in: the series' own, kept as it was; a new repeat's, the day the person's weeks start.
+    week_start: Weekday,
     until: Date,
     times: u32,
 }
@@ -64,21 +67,23 @@ impl CustomRepeat {
     const FIRST_TIMES: u32 = 10;
 
     /// The repeat `rule` makes for a series whose first day is `start`, its last day read in
-    /// `zone`; with no rule, weekly on `start`'s weekday.
-    pub fn of(rule: Option<&Rule>, start: Date, zone: &TimeZone) -> Self {
+    /// `zone`; with no rule, weekly on `start`'s weekday, its weeks starting on `week_start`, the
+    /// day the person's do.
+    pub fn of(rule: Option<&Rule>, start: Date, week_start: Weekday, zone: &TimeZone) -> Self {
         let first = Self {
             frequency: Frequency::Weekly,
             monthly_on: MonthlyOn::Date,
             stop: Stop::Never,
             every: 1,
             weekdays: vec![start.weekday()],
+            week_start,
             until: start.checked_add(Span::new().months(3)).unwrap_or(start),
             times: Self::FIRST_TIMES,
         };
         let Some(rule) = rule else { return first };
         let mut weekdays: Vec<Weekday> =
             rule.weekdays.iter().filter(|day| day.nth.is_none()).map(|day| day.weekday).collect();
-        weekdays.sort_by_key(|day| day.to_monday_zero_offset());
+        weekdays.sort_by_key(|day| day.since(rule.week_start));
         weekdays.dedup();
         let mut custom = Self {
             frequency: rule.frequency,
@@ -88,6 +93,7 @@ impl CustomRepeat {
             },
             every: rule.interval.clamp(1, Self::MOST_EVERY),
             weekdays: if weekdays.is_empty() { first.weekdays.clone() } else { weekdays },
+            week_start: rule.week_start,
             ..first
         };
         match rule.ends {
@@ -131,7 +137,8 @@ impl CustomRepeat {
             }
             None => {
                 self.weekdays.push(weekday);
-                self.weekdays.sort_by_key(|day| day.to_monday_zero_offset());
+                let week_start = self.week_start;
+                self.weekdays.sort_by_key(|day| day.since(week_start));
             }
         }
     }
@@ -162,10 +169,11 @@ impl CustomRepeat {
     }
 
     /// The rule for a series whose first day is `start`: a monthly one on that day's date or
-    /// weekday, a weekly one on the weekdays chosen. A last day before `start` is `start`; a timed
-    /// series stops at the end of it in `zone`, written as an instant, as Google Calendar writes it.
+    /// weekday, a weekly one on the weekdays chosen, in weeks that start on its week start. A last
+    /// day before `start` is `start`; a timed series stops at the end of it in `zone`, written as an
+    /// instant, as Google Calendar writes it.
     pub fn rule(&self, start: Date, all_day: bool, zone: &TimeZone) -> Rule {
-        let mut rule = Rule::new(self.frequency, self.every);
+        let mut rule = Rule { week_start: self.week_start, ..Rule::new(self.frequency, self.every) };
         match (self.frequency, self.monthly_on) {
             (Frequency::Weekly, _) => rule.weekdays = self.weekdays.iter().copied().map(NthWeekday::every).collect(),
             (Frequency::Monthly, MonthlyOn::Date) => rule.month_days = vec![start.day()],
