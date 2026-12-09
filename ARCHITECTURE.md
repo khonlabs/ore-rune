@@ -356,6 +356,12 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   (`links.rs`; Cancel เป็นปุ่ม default ที่ Return/Space/Escape ไปถึง, เปิดลิงก์ได้ต้องกด Open Link เท่านั้น); รูปจากเว็บซ่อนไว้จนผู้ใช้กด
   Load Images ทีละข้อความ (ระหว่างนั้นแสดง alt text) เว้นแต่เลือกใน Settings ให้โหลดเอง — `RemoteContent::loads_unasked(in_junk)`:
   เมลใน Junk (`MailStore::is_junk`) ไม่โหลดเองเด็ดขาด; `reader::loads_remote_images` เป็นที่เดียวที่ตัดสิน ทั้ง reader และ app ใช้
+- **ภาษาที่ไม่เว้นวรรคระหว่างคำ (ไทย, ลาว, เขมร, พม่า)** ตัดบรรทัดระหว่างคำตามพจนานุกรม ไม่ใช่แค่ที่ช่องว่าง: Rune เอาขอบคำจาก ICU
+  ของระบบบน macOS (`libicucore`), จากพจนานุกรมตัดบรรทัดของ ICU4X ที่ฝังไว้บน Windows และจากพจนานุกรม ICU4X บน Linux. ใน debug build
+  บน macOS จะเห็น `ICU4X data error: No segmentation model for complex script: Thai` ทุกครั้งที่วาดข้อความไทย — มาจากรอบแรกของ ICU4X
+  ที่ตั้งใจไม่มีพจนานุกรมก่อน Rune เติมขอบคำจากระบบ, release build ไม่พิมพ์, การตัดบรรทัดถูกต้อง (test
+  `thai_written_without_spaces_wraps_between_its_words` ใน `reader/body`); ที่ควรแก้คือ Rune ไม่ส่ง run ของภาษาเหล่านี้ผ่านรอบนั้น
+  เมื่อมีพจนานุกรมของระบบ — ไม่ใช่ link พจนานุกรม ICU4X (~3.8 MB) เข้า Ore บน macOS
 - **app (`app/bodies`)** — ผ่าน `ReaderHost::{reading, picture}`:
   - body ขอจาก disk thread ตอนข้อความถูกแสดง; ไม่มีบน disk → `App::body_missing` ขอจาก server ของมัน (`app/sync`)
     (`Stage`: Fetching → [Downloading →] Parsing → Read | Unavailable | Failed(why)); reader เห็นเป็น `Reading`: Pending
