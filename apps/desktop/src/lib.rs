@@ -43,6 +43,8 @@ pub fn run() {
     }
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(ICON_RESOURCE);
+    #[cfg(target_os = "linux")]
+    app::name_windows();
     // Ore's name on its notifications, which the system takes before any window opens. Snapshots
     // and scripts leave the system alone.
     if !rune::is_headless() {
@@ -75,10 +77,10 @@ pub fn run() {
         let links = std::sync::Arc::new(app::LaunchServices::new(app.handle()));
         handle.update(move |app, _| app.offer_mail_app(links));
     }
-    // Keeping this copy current, in Settings, where it runs from Ore's app on a Mac or from where
-    // Ore's installer put it on a PC. Snapshots and scripts leave the release feed alone: their
-    // scenes bring their own.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    // Keeping this copy current, in Settings, where it runs from Ore's app on a Mac, from where
+    // Ore's installer put it on a PC, or from Ore's AppImage on Linux. Snapshots and scripts leave
+    // the release feed alone: their scenes bring their own.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     if !rune::is_headless()
         && let Some(software) = app::khon_labs()
     {

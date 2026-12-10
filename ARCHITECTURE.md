@@ -24,7 +24,8 @@ ore-rune/
 │       ├── build.rs        Windows: icon (`Ore.ico`, resource 1) + version ใส่ใน `ore.exe` (winresource)
 │       ├── bundle/         `Info.plist` (template ของ release/macos.sh) + `AppIcon.icns` ของ Ore.app; `Ore.ico` +
 │       │                   `ore.iss` (Inno Setup: ติดตั้งให้ผู้ใช้คนเดียวใน `%LOCALAPPDATA%\Programs\Ore`, `mailto:`,
-│       │                   `ThirdPartyNotices.txt` ข้าง `ore.exe`)
+│       │                   `ThirdPartyNotices.txt` ข้าง `ore.exe`); `com.khonlabs.ore.desktop` + `.png` ของ AppImage
+│       │                   (release/linux.sh; `StartupWMClass` = app id ที่ `rune::set_app_id` ให้หน้าต่างบน Linux)
 │       └── src/
 │           ├── main.rs     binary บาง ๆ: เรียก ore_desktop::run()
 │           ├── lib.rs      AppSpec (+ `on_open_url` รับ `mailto:` จากระบบ), window chrome, run()
@@ -258,12 +259,16 @@ ore-rune/
 │   └── ore-update/         ทำให้ Ore เป็นตัวล่าสุด: feed ของ Khon Labs (`Feed`, `Offer`, `Download`: size + SHA-256),
 │                           `Version`, `staging` (app หรือ exe เดียวใน zip ที่แตก, สลับด้วย rename สองครั้งที่ย้อนได้,
 │                           `sweep` ของที่เหลือ, `put_beside` ของที่ไปกับ program), `Updater` (`latest` / `stage` /
-│                           `install`, แล้ววาง `os::BESIDE` ตาม: notices บน Windows, ไม่มีบน Mac) ผ่าน `os`:
-│                           `mac` (codesign, spctl, ditto, plutil) หรือ `windows` (`tar.exe`, ไม่มี signature)
+│                           `install`, แล้ววาง `os::BESIDE` ตาม: notices บน Windows, ไม่มีบน Mac/Linux) ผ่าน `os`:
+│                           `mac` (codesign, spctl, ditto, plutil), `windows` (`tar.exe`, ไม่มี signature) หรือ
+│                           `linux` (AppImage: `$APPIMAGE` เมื่อ program อยู่ใน `$APPDIR`, download คือ AppImage เอง,
+│                           เช็ค magic `AI\x02`; `reopen` เปิด AppImage ใหม่ด้วย `/bin/sh` หลัง process เดิมจบ เพราะ
+│                           `Tx::relaunch` ของ Rune เปิด program ใน mount เดิม)
 └── scripts/
     ├── arch-check.sh       guardrails
     ├── release/            release (GitHub Actions `.github/workflows/release.yml` รัน): `macos.sh` (build, sign,
-    │                       notarize, DMG + zip), `windows.sh` (installer + zip), `publish.sh` (หน้า notes + `release.json`
+    │                       notarize, DMG + zip), `windows.sh` (installer + zip), `linux.sh` (AppImage x86_64 บน Ubuntu
+│                       22.04, appimagetool + runtime pin ด้วย SHA-256), `publish.sh` (หน้า notes + `release.json`
     │                       ใน repo updates), `version.sh`, `setup-secrets.sh` (wizard ตั้ง secret ของ workflow),
     │                       `notices.sh` (third-party notices จาก `Cargo.lock` ด้วย cargo-about: `about.toml` = licence ที่รับ
     │                       + clarification ที่ pin ด้วย SHA-256, `notices.hbs` = template; ไม่ผ่านถ้า licence ไม่อยู่ในรายการ
@@ -287,7 +292,7 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       ├─▶ crates/ore-oauth ──▶ crates/ore-net, ore-core, serde_json, sha2
       ├─▶ crates/ore-keychain ──▶ keyring-core + store ของแต่ละ platform
       ├─▶ crates/ore-update ──▶ crates/ore-net, serde_json, sha2 (+ codesign, spctl, ditto, plutil ของ macOS;
-      │                          tar.exe ของ Windows)
+      │                          tar.exe ของ Windows; /bin/sh ของ Linux)
       ├─▶ rune-notify (notifications ของระบบ; rev เดียวกับ rune)
       └─▶ crates/ore-net ──▶ ureq, rustls (platform verifier)
 ```
