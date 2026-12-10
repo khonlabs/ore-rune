@@ -8,7 +8,7 @@
 
 use ore_ai::{AskId, Block, Failure, Offer, Text};
 use ore_core::MessageId;
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
@@ -244,17 +244,15 @@ fn waiting(k: &Kit) -> El {
 
 /// What the model made of the conversation, block by block.
 fn blocks(summary: &Text, k: &Kit) -> El {
-    let line = |words: &str| text(words.to_owned()).font(k.ty.ui).color(k.c.text_base).wrap().selectable(true);
+    let line = |words: &str| widgets::selectable(k, text(words.to_owned()).font(k.ty.ui).color(k.c.text_base).wrap());
     let shown = summary.blocks().iter().map(|block| match block {
         Block::Paragraph(words) => line(words),
         // Set apart from what comes before it.
-        Block::Heading(words) => text(words.clone())
-            .font(k.ty.ui_medium)
-            .color(k.c.text_base)
-            .wrap()
-            .selectable(true)
-            .role("heading")
-            .pt(space::XS),
+        Block::Heading(words) => {
+            widgets::selectable(k, text(words.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap())
+                .role("heading")
+                .pt(space::XS)
+        }
         Block::Item { number, text: words } => {
             let mark = number.map_or_else(|| "•".to_owned(), |number| format!("{number}."));
             row()
