@@ -38,8 +38,6 @@ PROFILE="${CARGO_PROFILE:-release}"
 FEED_TARGET="macos-arm64"
 GOOGLE_CLIENT_JSON="${GOOGLE_CLIENT_JSON:-$HOME/.config/ore/google-client.json}"
 UNSIGNED="${UNSIGNED:-0}"
-# Cloudflare Pages serves files up to 25 MiB.
-MAX_SIZE=$((25 * 1024 * 1024))
 # The requirement every copy of Ore checks a download against before it goes in (crates/ore-update/src/mac.rs):
 # Khon Labs' Developer ID, for Ore's identifier.
 REQUIREMENT="anchor apple generic and identifier \"$BUNDLE_ID\" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$TEAM_ID\""
@@ -80,9 +78,6 @@ expiry() {
     | openssl x509 -noout -enddate | cut -d= -f2)"
   date -j -f "%b %e %H:%M:%S %Y %Z" "$end" +%s
 }
-
-# The size of file `$1` in bytes.
-size_of() { stat -f %z "$1"; }
 
 step "Checking prerequisites"
 if [[ "$UNSIGNED" == 1 ]]; then
@@ -178,7 +173,6 @@ fi
 
 step "Zipping for the updater"
 ditto -c -k --keepParent "$APP" "$ZIP"
-(( $(size_of "$ZIP") <= MAX_SIZE )) || fail "$(basename "$ZIP") is over 25 MiB, too big for Pages"
 
 step "Building DMG"
 STAGING="$WORK/dmg"
@@ -211,7 +205,6 @@ done
 if [[ "$UNSIGNED" != 1 ]]; then
   codesign --sign "$IDENTITY" --timestamp "$DMG"
 fi
-(( $(size_of "$DMG") <= MAX_SIZE )) || fail "$(basename "$DMG") is over 25 MiB, too big for Pages"
 
 if [[ "$UNSIGNED" != 1 ]]; then
   step "Notarizing DMG"

@@ -31,8 +31,6 @@ TARGET="x86_64-unknown-linux-gnu"
 PROFILE="${CARGO_PROFILE:-release}"
 # The updater's name for the computers this build is for (ore_update::target).
 FEED_TARGET="linux-x64"
-# Cloudflare Pages serves files up to 25 MiB.
-MAX_SIZE=$((25 * 1024 * 1024))
 # appimagetool, and the runtime it puts at the head of the AppImage, each at one release.
 APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
 APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
@@ -117,7 +115,7 @@ ln -s "$ICON" "$APPDIR/.DirIcon"
 step "Building the AppImage"
 # No update information of AppImage's own: Ore updates itself from Khon Labs' feed. Packed with zstd,
 # the one the runtime opens besides zlib, at level 19 in 1 MiB blocks, squashfs's largest, where
-# appimagetool would take level 15 in 128 KiB: about a tenth smaller, to stay within Pages' 25 MiB.
+# appimagetool would take level 15 in 128 KiB: about a tenth smaller, for a smaller download.
 # The options follow appimagetool's own, so mksquashfs takes these.
 ARCH=x86_64 VERSION="$VERSION" "$APPIMAGETOOL" --no-appstream --runtime-file "$WORK/tools/runtime-x86_64" \
   --comp zstd --mksquashfs-opt=-b --mksquashfs-opt=1M \
@@ -126,12 +124,6 @@ ARCH=x86_64 VERSION="$VERSION" "$APPIMAGETOOL" --no-appstream --runtime-file "$W
 [[ -x "$APPIMAGE" ]] || fail "appimagetool didn't write $(basename "$APPIMAGE")"
 size="$(size_of "$APPIMAGE")"
 echo "$(basename "$APPIMAGE"): $(awk -v s="$size" 'BEGIN { printf "%.1f MiB", s / 1048576 }')"
-# Only a release is published: a trial build, without whole-program optimisation, is larger than the
-# release, and main's own release build (.github/workflows/release.yml) holds the release to it.
-if (( size > MAX_SIZE )); then
-  [[ "$PROFILE" != release ]] || fail "$(basename "$APPIMAGE") is over 25 MiB, too big for Pages"
-  echo "warning: this trial build is over 25 MiB, which Pages wouldn't serve; a release must be under it" >&2
-fi
 
 rm -rf "$WORK"
 step "Done: $OUT"

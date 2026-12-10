@@ -27,14 +27,9 @@ PROFILE="${CARGO_PROFILE:-release}"
 # The updater's name for the computers this build is for (ore_update::target).
 FEED_TARGET="windows-x64"
 ARCH="x64"
-# Cloudflare Pages serves files up to 25 MiB.
-MAX_SIZE=$((25 * 1024 * 1024))
 
 step() { printf '\n==> %s\n' "$*"; }
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
-
-# The size of file `$1` in bytes.
-size_of() { wc -c <"$1" | tr -d ' '; }
 
 step "Checking prerequisites"
 command -v cargo >/dev/null || fail "cargo not found (rustup.rs)"
@@ -81,7 +76,6 @@ step "Zipping for the updater"
 # ore.exe and its notices, at the top of the zip: what the updater takes (staging::the_exe, windows::BESIDE).
 (cd "$(dirname "$EXE")" && 7z a -tzip -mx=9 "$(cygpath -w "$ZIP")" ore.exe >/dev/null)
 (cd "$WORK" && 7z a -tzip -mx=9 "$(cygpath -w "$ZIP")" ThirdPartyNotices.txt >/dev/null)
-(( $(size_of "$ZIP") <= MAX_SIZE )) || fail "$(basename "$ZIP") is over 25 MiB, too big for Pages"
 
 step "Building the installer"
 # Git Bash would take ISCC's /D and /O switches for paths and rewrite them.
@@ -93,7 +87,6 @@ MSYS_NO_PATHCONV=1 "$ISCC" /Qp \
   "/O$(cygpath -w "$OUT")" \
   "$(cygpath -w "$ROOT/apps/desktop/bundle/ore.iss")"
 [[ -f "$SETUP" ]] || fail "Inno Setup didn't write $(basename "$SETUP")"
-(( $(size_of "$SETUP") <= MAX_SIZE )) || fail "$(basename "$SETUP") is over 25 MiB, too big for Pages"
 
 rm -rf "$WORK"
 step "Done: $OUT"

@@ -2738,7 +2738,6 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
     `updates/public/ore/releases/` พร้อมหน้า notes ที่มีลิงก์ดาวน์โหลด แล้วเขียน `release.json` เป็นอย่างสุดท้าย — ไม่วางข้าง
     `appcast.xml` ของ Ore (Swift) เพราะ `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; workflow
     commit + push repo updates (deploy key) และสร้าง GitHub release
-  - ไฟล์เกิน 25 MiB (ขีดของ Pages) ไม่ปล่อย
 
 ## ผู้ช่วย AI (`ore-ai`, `reader/summary`, `reader/translation`, `composer/assist`, `features/assistant`, `settings/ai`, `settings/ai/style`, `app/assistant`)
 
