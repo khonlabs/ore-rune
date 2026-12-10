@@ -82,7 +82,7 @@ fn closing_the_expanded_composer_leaves_the_rest_minimized() {
 #[test]
 fn a_composer_that_starts_minimized_waits_for_the_keyboard() {
     let mut dock = Dock::default();
-    let reply = dock.add(Opened::New, Stage::Preparing);
+    let reply = dock.add(Opened::New, Stage::Preparing(String::new()));
     let other = dock.add(Opened::New, writing("D-2"));
     let Stage::Writing(started) = writing("D-1") else { unreachable!() };
     dock.start(reply, *started);
@@ -126,7 +126,7 @@ fn typing_that_reaches_a_closed_composer_stays_nowhere() {
 fn an_answer_or_a_draft_has_one_composer() {
     let mut dock = Dock::default();
     let message = ore_core::MessageId(7);
-    let reply = dock.add(Opened::Answer(message, ore_core::Answer::Reply), Stage::Preparing);
+    let reply = dock.add(Opened::Answer(message, ore_core::Answer::Reply), Stage::Preparing(String::new()));
     let _new = dock.add(Opened::New, writing("D-1"));
     assert_eq!(dock.opened_for(Opened::Answer(message, ore_core::Answer::Reply)), Some(reply));
     assert_eq!(dock.opened_for(Opened::Answer(message, ore_core::Answer::Forward)), None);
@@ -138,7 +138,8 @@ fn an_answer_or_a_draft_has_one_composer() {
 fn the_dock_settles_once_nothing_it_waits_for_is_on_its_way() {
     let mut dock = Dock::default();
     assert!(dock.is_settled(), "nothing open, nothing awaited");
-    let answer = dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply), Stage::Preparing);
+    let answer =
+        dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply), Stage::Preparing(String::new()));
     assert!(!dock.is_settled(), "the message it answers is being read");
 
     let Stage::Writing(started) = writing("D-1") else { unreachable!() };
@@ -155,8 +156,10 @@ fn the_dock_settles_once_nothing_it_waits_for_is_on_its_way() {
 #[test]
 fn a_composer_prepares_from_opening_until_it_starts_or_closes() {
     let mut dock = Dock::default();
-    let reply = dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply), Stage::Preparing);
-    let forward = dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Forward), Stage::Preparing);
+    let reply =
+        dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply), Stage::Preparing(String::new()));
+    let forward =
+        dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Forward), Stage::Preparing(String::new()));
     assert!(dock.is_preparing(reply) && dock.is_preparing(forward));
 
     let Stage::Writing(started) = writing("D-1") else { unreachable!() };

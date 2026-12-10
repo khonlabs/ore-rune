@@ -1,5 +1,5 @@
 use ore_core::{Attachment, Document, MailStore, fixture};
-use rune::Runtime;
+use rune::{Key, KeyEvent, Mods, Runtime};
 
 use super::*;
 use crate::tests::{Host, reading, settle, texts};
@@ -116,6 +116,33 @@ fn a_files_context_menu_opens_and_saves_it_too() {
     click(&mut rt, "reader-file-menu-open");
     assert_eq!(rt.state.opened_files, [(message, part)]);
     assert!(!rt.state.reader.is_asking());
+}
+
+#[test]
+fn a_files_context_menu_gives_it_to_the_assistant_once_there_is_one_to_read_it() {
+    let (mut rt, message, part) = reading_file(ore_core::Scope::Mailbox(fixture::RELEASE), "sync-notes.pdf");
+    let chip = chip_key(message, &part);
+    let secondary_press = |rt: &mut Runtime<Host>| {
+        let ([x, y, w, h], _) = rt.presented(&chip).unwrap();
+        rt.secondary_down(x + w / 2.0, y + h / 2.0);
+        rt.secondary_up(x + w / 2.0, y + h / 2.0);
+        settle(rt);
+    };
+    for offer in [ore_ai::Offer::Off, ore_ai::Offer::Unready] {
+        rt.update(|host, _| host.assistant = crate::tests::offering(offer));
+        secondary_press(&mut rt);
+        assert!(rt.find("reader-file-menu-open").is_some());
+        assert!(rt.find("reader-file-menu-assistant").is_none(), "{offer:?}");
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        settle(&mut rt);
+    }
+
+    rt.update(|host, _| host.assistant = crate::tests::offering(ore_ai::Offer::Ready));
+    secondary_press(&mut rt);
+    click(&mut rt, "reader-file-menu-assistant");
+    assert_eq!(rt.state.files_added_to_assistant, [(message, part)]);
+    assert!(rt.find("reader-file-menu-open").is_none(), "choosing closes the menu");
+    assert!(rt.state.opened_files.is_empty() && rt.state.saved_files.is_empty());
 }
 
 #[test]

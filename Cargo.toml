@@ -16,6 +16,7 @@ members = [
     "crates/ore-ui",
     "crates/ore-update",
     "features/accounts",
+    "features/assistant",
     "features/calendar",
     "features/composer",
     "features/message-list",
@@ -48,6 +49,7 @@ ore-sync = { path = "crates/ore-sync" }
 ore-ui = { path = "crates/ore-ui" }
 ore-update = { path = "crates/ore-update" }
 ore-feature-accounts = { path = "features/accounts" }
+ore-feature-assistant = { path = "features/assistant" }
 ore-feature-calendar = { path = "features/calendar" }
 ore-feature-composer = { path = "features/composer" }
 ore-feature-message-list = { path = "features/message-list" }

@@ -40,6 +40,8 @@ pub(crate) struct Host {
     pub(crate) mores: Vec<bool>,
     /// The logos the host has, by the address of who writes from their company.
     logos: HashMap<String, Image>,
+    /// What was let go on what takes mail beside the list ([`window_beside_taker`]), each time.
+    pub(crate) taken: Vec<Vec<MessageId>>,
 }
 
 impl MessageListHost for Host {
@@ -154,6 +156,7 @@ pub(crate) fn host(scope: Scope) -> Host {
         searched: Vec::new(),
         mores: Vec::new(),
         logos: HashMap::new(),
+        taken: Vec::new(),
     }
 }
 
@@ -346,6 +349,27 @@ pub(crate) fn window(scope: Scope) -> Runtime<Host> {
     rt
 }
 
+/// The key of what takes mail beside the list in [`window_beside_taker`].
+pub(crate) const TAKER: &str = "taker";
+
+/// The list, and beside it something that takes the mail let go on it, as another part of the
+/// app's window would.
+fn view_beside_taker(host: &Host, cx: &mut Cx<Host>) -> El {
+    let taker = rune::el().key(TAKER).w(160.0).h_full().on_payload_drop_as(
+        |host: &mut Host, carried: &ore_core::Carried, _: rune::PointerEvent, _: &mut rune::Tx| {
+            host.taken.push(carried.0.clone());
+        },
+    );
+    rune::row().w_full().h_full().child(col().w(420.0).h_full().child(view_in_window(host, cx))).child(taker)
+}
+
+pub(crate) fn window_beside_taker(scope: Scope) -> Runtime<Host> {
+    let env = Env { system_dark: false, scale: 1.0 };
+    let mut rt = Runtime::new(host(scope), view_beside_taker, (580.0, 700.0), env);
+    rt.frame(0.0);
+    rt
+}
+
 fn press(rt: &mut Runtime<Host>, key: Key) {
     rt.key(KeyEvent { key, mods: Mods::default() });
     rt.frame(1.0 / 60.0);
@@ -414,7 +438,7 @@ fn a_search_that_finds_nothing_says_so() {
 // Choosing rows with the pointer.
 
 /// Clicks `message`'s row holding `mods`.
-fn click_row(rt: &mut Runtime<Host>, message: MessageId, mods: Mods) {
+pub(crate) fn click_row(rt: &mut Runtime<Host>, message: MessageId, mods: Mods) {
     rt.physical_input(PhysicalInput::Modifiers(mods));
     rt.click(&row::key(message));
     rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
@@ -549,7 +573,7 @@ pub(crate) fn has(rt: &Runtime<Host>, key: &str) -> bool {
 }
 
 /// Where the window shows the element keyed `key`.
-fn rect(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
+pub(crate) fn rect(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
     let element = rt.elements().into_iter().find(|element| !element.exiting && element.key.as_deref() == Some(key));
     element.unwrap_or_else(|| panic!("{key} is on screen")).rect
 }

@@ -1,9 +1,13 @@
 //! The requests each provider takes, and its answers read back. Nothing here sends: the app sends
-//! each [`Call`] on a worker and hands back what came.
+//! each [`Call`] on a worker and hands back what came, a model's answer as it comes
+//! ([`Listening`]).
 
 mod chat;
 mod gemini;
 mod messages;
+mod stream;
+
+pub use stream::Listening;
 
 use std::fmt;
 
@@ -52,7 +56,7 @@ const NOT_WRITERS: [&str; 12] = [
 ];
 
 /// The request asking the model `ready` names for `prompt`, with `key` where the provider needs
-/// one.
+/// one. Its answer comes as the model writes it, for a [`Listening`] to read.
 pub fn ask(ready: &Ready, key: Option<&Secret>, prompt: &Prompt) -> Call {
     let (url, body) = match ready.provider.dialect() {
         Dialect::Chat => chat::ask(&ready.endpoint, &ready.model, prompt),
@@ -64,7 +68,8 @@ pub fn ask(ready: &Ready, key: Option<&Secret>, prompt: &Prompt) -> Call {
     Call { method: Method::Post, url, headers, body: body.to_string().into_bytes() }
 }
 
-/// The text `provider` answered with `status` and `body`, or why there is none to use.
+/// The text `provider` answered with `status` and `body`, an answer that came whole; or why there
+/// is none to use.
 pub fn answer(provider: Provider, status: u16, body: &[u8]) -> Result<String, Failure> {
     let value = read(status, body)?;
     let text = match provider.dialect() {
@@ -157,6 +162,28 @@ fn refusal(status: u16, value: Option<&Value>) -> Failure {
         400 | 422 if too_long => Failure::TooLong(said),
         500..=599 => Failure::Busy(said),
         _ => Failure::Refused(said),
+    }
+}
+
+/// Why an answer broke off as it came, from what the provider said in `value`: by then its status
+/// said all was well, so the kind of error it names tells them apart.
+fn interrupted(value: &Value) -> Failure {
+    let said = said(value);
+    let error = &value["error"];
+    let kind = [&error["type"], &error["status"], &error["code"]]
+        .into_iter()
+        .find_map(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let is = |hints: &[&str]| hints.iter().any(|hint| kind.contains(hint));
+    if is(&["overloaded", "unavailable", "server_error", "api_error", "internal", "timeout"]) {
+        Failure::Busy(said)
+    } else if is(&["rate_limit", "quota", "exhausted", "billing"]) {
+        Failure::Limited(said)
+    } else if is(&["authentication", "permission", "unauthenticated", "invalid_api_key"]) {
+        Failure::KeyRefused(said)
+    } else {
+        Failure::Refused(said)
     }
 }
 

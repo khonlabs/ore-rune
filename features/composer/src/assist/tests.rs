@@ -1,5 +1,5 @@
-use ore_ai::{AskId, Failure, Offer, Rewrite, Task};
-use ore_core::{Answer, Prefill, fixture};
+use ore_ai::{AskId, Change, Failure, Language, Offer, Rewrite, Task};
+use ore_core::{AccountEdit, Answer, Prefill, SenderAlias, fixture};
 use rune::{Key, Runtime};
 
 use super::*;
@@ -67,7 +67,7 @@ fn a_rewrite_leaves_out_the_space_around_what_it_rewrites() {
 /// A new message with the assistant as `offer` says.
 fn new_message(offer: Offer) -> Runtime<Host> {
     let mut rt = writing_new();
-    rt.state.assistant = offer;
+    rt.state.assistant = crate::tests::offering(offer);
     rt.invalidate();
     settle(&mut rt);
     rt
@@ -76,7 +76,7 @@ fn new_message(offer: Offer) -> Runtime<Host> {
 /// A new message from the work account, which signs its mail, the assistant ready.
 fn new_work_message() -> Runtime<Host> {
     let mut rt = window();
-    rt.state.assistant = Offer::Ready;
+    rt.state.assistant = crate::tests::offering(Offer::Ready);
     let from = Request::New(Box::new(Prefill { account: Some(fixture::WORK), ..Prefill::default() }));
     rt.update(|host, _| assert!(open(host, from)));
     rt.invalidate();
@@ -190,6 +190,97 @@ fn a_rewrite_writes_the_persons_own_text_over() {
 }
 
 #[test]
+fn a_rewrite_puts_the_persons_text_into_a_language_picked_from_those_the_assistant_knows() {
+    let mut rt = new_message(Offer::Ready);
+    write_own(&mut rt, "Could you send the deck by Friday?");
+    click(&mut rt, "composer-1-assist");
+    click(&mut rt, "composer-1-assist-rewrite");
+    assert!(rt.find("composer-1-assist-translate-ja").is_none(), "the languages wait for their row");
+    assert!(rt.find("composer-1-assist-rewrite-translate-ja").is_none(), "a new message answers none");
+    click(&mut rt, "composer-1-assist-translate");
+    assert_eq!(only(&rt).assist.rewrites, Rewrites::Languages);
+    assert!(texts(&rt).contains(&"日本語 · Japanese".to_owned()), "{:?}", texts(&rt));
+    click(&mut rt, "composer-1-assist-translate-ja");
+    let [Task::Rewrite { text, how, .. }] = rt.state.tasks.as_slice() else { panic!("{:?}", rt.state.tasks) };
+    assert_eq!((text.as_str(), *how), ("Could you send the deck by Friday?", Rewrite::Translate(Language::Japanese)));
+    assert_eq!(only(&rt).assist.rewrites, Rewrites::Closed, "asked, the menu closes");
+    assert!(texts(&rt).contains(&"Translating…".to_owned()));
+
+    assert!(answer(&mut rt, FIRST, Ok("金曜日までに資料を送っていただけますか？")));
+    assert!(only(&rt).draft.text.starts_with("金曜日までに資料を送っていただけますか？"), "{:?}", only(&rt).draft.text);
+}
+
+#[test]
+fn sound_like_me_is_offered_once_the_account_keeps_a_style_and_asks_by_it() {
+    let mut rt = new_work_message();
+    write_own(&mut rt, "hey can u send the deck by fri");
+    click(&mut rt, "composer-1-assist");
+    click(&mut rt, "composer-1-assist-rewrite");
+    assert!(rt.find("composer-1-assist-rewrite-mystyle").is_none(), "no style kept, none to write in");
+
+    let work = rt.state.store.account(fixture::WORK).unwrap().email.clone();
+    rt.state.assistant.apply(Change::Style { address: work, guide: "- Brief, warm, signs off Nok".to_owned() });
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(texts(&rt).contains(&"Sound Like Me".to_owned()), "{:?}", texts(&rt));
+    click(&mut rt, "composer-1-assist-rewrite-mystyle");
+    let [Task::Rewrite { text, how, context }] = rt.state.tasks.as_slice() else { panic!("{:?}", rt.state.tasks) };
+    assert_eq!((text.as_str(), *how), ("hey can u send the deck by fri", Rewrite::MyStyle));
+    assert_eq!(context.style, "- Brief, warm, signs off Nok");
+}
+
+#[test]
+fn a_style_is_the_accounts_whichever_of_its_addresses_the_message_goes_from() {
+    let mut rt = new_work_message();
+    let alias = SenderAlias::new("nok@alias.example");
+    rt.state.store.edit_account(fixture::WORK, AccountEdit::Aliases(vec![alias])).unwrap();
+    let work = rt.state.store.account(fixture::WORK).unwrap().clone();
+    rt.state.assistant.apply(Change::Style { address: work.email.clone(), guide: "- Brief".to_owned() });
+    writing_mut(&mut rt).send_from(&work, "nok@alias.example", 0.0);
+    write_own(&mut rt, "Notes: ship Friday.");
+    assert_eq!(only(&rt).draft.from, "nok@alias.example");
+    click(&mut rt, "composer-1-assist");
+    tell(&mut rt, "Say we ship on Friday");
+    click(&mut rt, "composer-1-assist-write");
+    let [Task::Write { context, .. }] = rt.state.tasks.as_slice() else { panic!("{:?}", rt.state.tasks) };
+    assert_eq!(context.style, "- Brief");
+    assert!(answer(&mut rt, FIRST, Ok("We ship on Friday.")));
+
+    // Another account's mail is written its own way: with no guide, in none.
+    let personal = rt.state.store.account(fixture::PERSONAL).unwrap().clone();
+    let from = personal.email.clone();
+    writing_mut(&mut rt).send_from(&personal, &from, 0.0);
+    rt.invalidate();
+    settle(&mut rt);
+    click(&mut rt, "composer-1-assist-rewrite");
+    assert!(rt.find("composer-1-assist-rewrite-mystyle").is_none());
+}
+
+#[test]
+fn a_reply_offers_the_language_of_the_mail_it_answers_ahead_of_the_rest() {
+    let mut rt = window();
+    rt.state.assistant = crate::tests::offering(Offer::Ready);
+    let lunch = message(&rt.state.store, "lunch@example.org");
+    rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
+    settle(&mut rt);
+    let id = composer(&rt);
+    rt.update(|host, _| read_original(host, id, "金曜日のお昼はご都合いかがでしょうか。".to_owned()));
+    settle(&mut rt);
+    write_own(&mut rt, "Friday works for me, the usual place at 12:30?");
+    assert_eq!(likely_language(only(&rt)), Some(Language::Japanese));
+    click(&mut rt, "composer-1-assist");
+    click(&mut rt, "composer-1-assist-rewrite");
+    assert!(texts(&rt).contains(&"Translate to Japanese".to_owned()), "{:?}", texts(&rt));
+    click(&mut rt, "composer-1-assist-rewrite-translate-ja");
+    let [Task::Rewrite { how, .. }] = rt.state.tasks.as_slice() else { panic!("{:?}", rt.state.tasks) };
+    assert_eq!(*how, Rewrite::Translate(Language::Japanese));
+
+    // Written in its language already, there is nothing to suggest.
+    assert!(answer(&mut rt, FIRST, Ok("金曜日で大丈夫です。いつもの場所で12時半はいかがですか。")));
+    assert_eq!(likely_language(only(&rt)), None);
+}
+
+#[test]
 fn an_answer_to_a_message_changed_meanwhile_is_not_put_in() {
     let mut rt = new_message(Offer::Ready);
     write_own(&mut rt, "notes");
@@ -230,7 +321,7 @@ fn stop_lets_the_message_take_typing_again() {
 #[test]
 fn a_reply_is_written_from_what_it_quotes_when_the_person_says_nothing() {
     let mut rt = window();
-    rt.state.assistant = Offer::Ready;
+    rt.state.assistant = crate::tests::offering(Offer::Ready);
     let lunch = message(&rt.state.store, "lunch@example.org");
     rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
     settle(&mut rt);

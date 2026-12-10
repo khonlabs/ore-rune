@@ -6,13 +6,66 @@
 //! the content, called up by the pointer at the window's edge or on its toggle, by a click on the
 //! toggle, from the menu bar or with its keys, and goes when the pointer leaves it. How the person
 //! left it docked stays as it was, for when the window is wide again and for the next launch.
+//!
+//! The assistant's panel, while open, docks on the far side of the reader and takes its width
+//! from that room first. The mail is read while it is asked about, so the sidebar folds away
+//! sooner beside the panel than without it: before the reader narrows below what reads well
+//! ([`READER_BESIDE`]). A window without room for the panel beside the list and the reader at
+//! their least shows it over the reader instead ([`Beside`]).
 
+use ore_feature_assistant as assistant;
 use ore_ui::space;
 use ore_ui::split::LINE;
 use rune_kit::shell::PaneState;
 
 use super::view::{LIST_MIN, READER_MIN};
 use crate::App;
+use crate::app::{Half, Mail};
+
+/// What the assistant's panel takes of the window's width, docked: itself, and the line between
+/// it and the reader.
+const PANEL: f32 = assistant::WIDTH + LINE;
+
+/// The width the reader keeps beside the docked panel before the sidebar docks too.
+const READER_BESIDE: f32 = 480.0;
+
+/// How the assistant's panel shows in a window of some width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Beside {
+    /// Not at all: closed, or the window shows no mail to ask about.
+    Hidden,
+    /// Docked on the far side of the reader.
+    Docked,
+    /// Over the reader: the window has no room for it beside the list and the reader.
+    Over,
+}
+
+impl Beside {
+    /// The panel's in a window `width` points wide.
+    pub(crate) fn of(s: &App, width: f32) -> Beside {
+        if s.half != Half::Mail || s.mail != Mail::Open || !s.assistant_panel.is_open() {
+            return Beside::Hidden;
+        }
+        // So narrow a window has folded the sidebar away, and the frame's inset is on its near
+        // side too.
+        if content_room(width) - space::FRAME_INSET >= PANEL { Beside::Docked } else { Beside::Over }
+    }
+
+    /// How much of the window's width it takes from the sidebar's room: docked, its own and what
+    /// the reader keeps over its least beside it.
+    fn takes(self) -> f32 {
+        match self {
+            Beside::Docked => PANEL + (READER_BESIDE - READER_MIN),
+            Beside::Hidden | Beside::Over => 0.0,
+        }
+    }
+}
+
+/// What a window `width` points wide has left once the list, the line between it and the reader,
+/// the reader and the frame's inset on the window's far side have their least.
+fn content_room(width: f32) -> f32 {
+    width - LIST_MIN - LINE - READER_MIN - space::FRAME_INSET
+}
 
 /// How the sidebar shows in a window of some width.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,17 +77,16 @@ pub(crate) enum Room {
 }
 
 impl Room {
-    /// The sidebar's in a window `width` points wide, for a sidebar `least` points wide at least.
-    pub(crate) fn of(width: f32, least: f32) -> Room {
-        // Beside it: the list, the line between it and the reader, the reader, and the frame's
-        // inset on the window's far side.
-        let room = width - LIST_MIN - LINE - READER_MIN - space::FRAME_INSET;
+    /// The sidebar's in a window `width` points wide, for a sidebar `least` points wide at least,
+    /// the assistant's panel showing as `beside` says.
+    pub(crate) fn of(width: f32, least: f32, beside: Beside) -> Room {
+        let room = content_room(width) - beside.takes();
         if room >= least { Room::Docked(room) } else { Room::Over }
     }
 
     /// The sidebar's in the window as it was last laid out.
     fn now(s: &App) -> Room {
-        Room::of(s.window_width, s.sidebar.min_width())
+        Room::of(s.window_width, s.sidebar.min_width(), Beside::of(s, s.window_width))
     }
 }
 

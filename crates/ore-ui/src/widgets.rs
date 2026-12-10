@@ -198,6 +198,33 @@ pub fn segments_width(k: &Kit, labels: &[&str]) -> f32 {
     segments + 2.0 * m.inset + m.gap * labels.len().saturating_sub(1) as f32
 }
 
+/// How much of what a [`drop_target`] covers it hides: enough for its words to read over anything.
+const DROP_VEIL: f32 = 0.85;
+
+/// What covers a surface while something it takes is held over it: the whole of it takes what is
+/// let go, and `says` what letting go there does, under `glyph`. What it covers shows through
+/// only faintly, so the words read over anything. The surface it lies on places its children by
+/// itself, as a column or a row does.
+pub fn drop_target(k: &Kit, glyph: &'static Icon, says: &str) -> El {
+    let c = &k.c;
+    let taking = col()
+        .w_full()
+        .h_full()
+        .center()
+        .gap(space::SM)
+        .radius(k.radius.lg)
+        .fill(k.alpha(c.bg_accent, 0.12))
+        .border(2.0, c.border_focus)
+        .child(icon(glyph, 24.0).color(c.icon_accent))
+        .child(text(says.to_owned()).font(k.ty.ui_medium).color(c.text_accent));
+    col()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .radius(k.radius.lg)
+        .fill(k.alpha(c.bg_base, DROP_VEIL))
+        .a11y_hidden()
+        .child(taking)
+}
+
 /// How the kit draws a `SegmentedControl`.
 fn segmented(k: &Kit) -> SegmentedMetrics {
     k.metrics.segmented.unwrap_or_else(|| SegmentedMetrics::kit(k))

@@ -34,6 +34,7 @@ use ore_ui::{Scheme, icons};
 use rune::{Chord, ChordKey, ChordMod, El, Tx};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
+pub use ai::style::{Unlearned, learn_style, style_learned};
 pub use ai::{AiPage, key_kept, models_listed, wants_models};
 pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_title};
 pub use mail_app::{Asking, Effect as MailAppEffect, Event as MailAppEvent, Handler, MailApp};
@@ -105,6 +106,13 @@ pub trait SettingsHost: 'static {
     fn keep_key(&mut self, provider: Provider, key: Secret) -> AskId;
     /// Forgets `provider`'s key, as [`SettingsHost::keep_key`] keeps one.
     fn forget_key(&mut self, provider: Provider) -> AskId;
+    /// Learns how the person writes from account `id`: reads the newest mail they sent from it,
+    /// off the UI thread, then has the provider describe it, as the request it gives back; the
+    /// page is told what came of it with [`style_learned`].
+    fn learn_style(&mut self, id: AccountId) -> AskId;
+    /// Stops request `ask`, a style being learned: mail not read yet stays unread, and nothing
+    /// more is sent.
+    fn stop_learning(&mut self, ask: AskId);
 }
 
 /// How far removing an account reaches.

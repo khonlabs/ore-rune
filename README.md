@@ -207,6 +207,36 @@ started with its client id at Google (`ORE_GOOGLE_CLIENT_ID`, with `ORE_GOOGLE_C
 needs 2-Step Verification), as iCloud is: Use an App Password Instead, or the only way where Ore can't sign in on
 Google's page.
 
+## Assistant
+
+Ore's assistant runs on your own key: choose OpenAI, Gemini, Claude or a server that speaks OpenAI's API in
+Settings › AI, with the model and the language you read in. The key is kept in your system's credential store, and
+mail goes to that provider only when you ask for something. Until you choose a provider, none of the assistant's
+buttons show.
+
+In the reader, Summarize sums up the open conversation in a card above it, or one message above what it says, and
+Translate puts mail into your language where it stands, with Show Original to take it back. In a composer, Write
+with AI… (⌘J) writes from a line saying what you want, and Rewrite improves what you wrote, fixes its spelling and
+grammar, makes it shorter, more formal or friendlier, translates it, or makes it sound like you: Settings › AI ›
+Writing Style learns how you write from the mail an account sent, as a guide you can read and change.
+
+The ✦ on the toolbar (or ⌘J) opens a chat beside the mail. It reads the whole of the open conversation, or the
+messages you chose; the chips above its field say everything it will read, and how much of it. Ask anything, or
+start from Summarize, What do I need to do?, Draft a reply or Translate. An answer points at the mail it rests on
+with numbers that open that message, and a draft comes as a card that Reply, Reply All, New Message or Insert hands
+to a composer: nothing is sent from the chat.
+
+Give a chat more to read in any of these ways: press a suggestion beside the chips (the mail you have with someone
+in the conversation, or a file that came with it); type `@` for a person, a conversation, everything a search
+finds, or a file by name; choose Add to Assistant in a message's menu or a file's; or drag messages from the list
+onto the chat. Each addition is a chip that takes it out again. Files are read only when you add them: PDFs,
+pictures (PNG, JPEG, GIF, WebP) and text files, up to 12 MB a question. Whether a PDF or a picture can be read is
+your provider's and model's to say, and the chat tells you when it can't.
+
+Chats are kept on this computer from one launch to the next (the hundred used last), each with the mail it is
+about: the clock at the head of the chat lists them, and deletes one or all. A chat goes when its mail is deleted
+for good or its account is removed.
+
 ## Settings
 
 The gear at the foot of the sidebar, or ⌘,, opens Settings. General sets the theme (the system's, light or dark),
@@ -256,6 +286,7 @@ the server. Its composers close, and what showed its mail moves on.
 | Return, in the search field | Go to the results, opening the first |
 | Escape, in the search field | Empty the field, then leave it |
 | ⇧⌘B | Show / hide the sidebar |
+| ⌘J | Show / hide the assistant beside the mail; in a composer, Write with AI… |
 | ⌘+ or ⌘=, ⌘-, ⌘0 | Bigger / smaller message text, back to its actual size |
 | ⌘, | Settings |
 | Escape, in a menu, dialog or the Outbox | Close it |
@@ -271,7 +302,7 @@ Only the text grows: pictures and the room between paragraphs keep their size, s
 fits. Ore keeps the size for the next time it opens.
 
 On a Mac the menu bar has every command too, each with its key: Settings… in the Ore menu; New Message, Attach
-Files… and Discard Draft under File; Search and Go to Field under Edit; Show or Hide Sidebar, Bigger Text, Smaller
-Text and Actual Size under View; and under Message, Send, the answers, filing, marking and opening up the
+Files… and Discard Draft under File; Search and Go to Field under Edit; Show or Hide Sidebar, Show or Hide
+Assistant, Bigger Text, Smaller Text and Actual Size under View; and under Message, Send, the answers, filing, marking and opening up the
 conversation, each named for what it would do (Unflag when every chosen message is flagged, Not Junk in Junk). An
 item is dimmed while it would do nothing; while a menu, dialog or Settings is open, all but the sidebar's are.

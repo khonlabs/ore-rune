@@ -50,13 +50,15 @@ mod offers;
 mod several;
 mod summary;
 mod transcript;
+mod translation;
 mod triage;
+mod words;
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use jiff::tz::TimeZone;
-use ore_ai::{AskId, Offer};
+use ore_ai::{AskId, Language, Setup};
 use ore_calendar::Invitation;
 use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::Standing;
@@ -73,14 +75,16 @@ use files::{FileCheck, FileMenu};
 use menu::MessagesMenu;
 use summary::Summary;
 use transcript::Transcript;
+use translation::Translations;
 
 pub use answer::answer;
 pub use conversation::expand_all;
 pub use files::ask_before_opening;
 pub use menu::open_menu;
 pub use offers::{Act, act, offers};
-pub use summary::{poll as poll_summary, summarize, summarized};
+pub use summary::{poll as poll_summary, summarize, summarize_message, summarized};
 pub use transcript::{copy_as_markdown, poll as poll_transcript};
+pub use translation::{poll as poll_translations, translate_conversation, translated};
 pub use triage::{Command, ask, run};
 
 /// What the reader needs from the app that embeds it.
@@ -135,11 +139,27 @@ pub trait ReaderHost: 'static {
     fn invitation(&self, message: MessageId) -> Option<Invited<'_>>;
     /// Answers an invitation with `response` on the person's calendar, on event `target`.
     fn answer_invitation(&mut self, target: EventId, response: Response);
-    /// What the reader offers of the assistant, as the person set it up.
-    fn assistant(&self) -> Offer;
-    /// Asks the assistant to sum up `conversation`, the open conversation written out, off the UI
-    /// thread, as the request it gives back; hands the answer back with [`summarized`].
-    fn summarize(&mut self, conversation: String) -> AskId;
+    /// The assistant as the person set it up: what the reader offers of it, and the language
+    /// they read in.
+    fn assistant(&self) -> &Setup;
+    /// Asks the assistant to sum up `mail`, the open conversation written out, off the UI thread,
+    /// as the request it gives back; hands the answer back with [`summarized`].
+    fn summarize(&mut self, mail: String) -> AskId;
+    /// The language the person reads in, which mail is translated into: the one they named in
+    /// Settings, else their system's.
+    fn reads_in(&self) -> Language;
+    /// Asks the assistant to say `text`, what a message says, in `to`, off the UI thread, as the
+    /// request it gives back; hands the answer back with [`translated`].
+    fn translate(&mut self, text: String, to: Language) -> AskId;
+    /// Goes on from `summary`, the open conversation summed up, in the assistant's chat beside the
+    /// mail: it is the first thing said there, for the person to ask further.
+    fn follow_up(&mut self, summary: String);
+    /// Has the assistant's chat beside the mail read `messages` too, opening it: the person
+    /// asked from the messages' menu.
+    fn add_to_assistant(&mut self, messages: &[MessageId]);
+    /// Has the assistant's chat beside the mail read `message`'s file `part` too, opening it: the
+    /// person asked from the file's menu.
+    fn add_file_to_assistant(&mut self, message: MessageId, part: &str);
     /// Opens Settings on AI, for the person to finish setting the assistant up.
     fn set_up_assistant(&mut self);
 }
@@ -215,6 +235,8 @@ pub struct Reader {
     transcript: Transcript,
     /// Where the open conversation's summary stands.
     summary: Summary,
+    /// The messages read in the person's language: kept from one conversation to the next.
+    translations: Translations,
 }
 
 /// Where a message the reader opens comes in from: the side of the one it showed before that the
@@ -310,7 +332,7 @@ impl Reader {
     /// Leaves what it showed, for several messages, for none, or for one that shows in place. What
     /// it asked about what it showed ends, and the next conversation shows as it starts: what the
     /// person opened up or closed in this one, and the trimmed content they showed, is forgotten.
-    /// Pictures they chose to load stay loaded.
+    /// Pictures they chose to load stay loaded, and messages translated stay translated.
     pub fn leave(&mut self) {
         self.open(Arrival::InPlace);
     }
@@ -323,6 +345,7 @@ impl Reader {
         self.chat.leave();
         self.transcript = Transcript::Idle;
         self.summary = Summary::Idle;
+        self.translations.leave();
         self.arrival = arrival;
     }
 
@@ -386,22 +409,29 @@ pub fn loads_remote_images<H: ReaderHost>(host: &H, message: MessageId) -> bool 
 
 /// The messages the reader shows in full, whose bodies the app reads into documents: the open
 /// conversation's messages that are opened up, oldest first; as a chat, the bubbles on screen and
-/// near it; the whole conversation while it is being copied as Markdown.
+/// near it; the whole conversation while it is being copied as Markdown or summed up; and those
+/// of it being summed up alone or translated.
 pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
     let Some(open) = host.selection().open() else { return Vec::new() };
-    if host.conversation_view() == ConversationView::Chat {
-        return chat::shown(host, open);
-    }
     let store = host.store();
-    if transcript::gathering(host, open) || summary::gathering(host, open) {
-        return store.conversation(open);
+    let conversation = store.conversation(open);
+    let summed = summary::gathering(host, open);
+    if transcript::gathering(host, open) || summed == conversation {
+        return conversation;
     }
-    store
-        .conversation(open)
-        .iter()
-        .filter(|&&id| store.message(id).is_some_and(|message| host.reader().fold(message, open) != Fold::Closed))
-        .copied()
-        .collect()
+    let mut shown: Vec<MessageId> = if host.conversation_view() == ConversationView::Chat {
+        chat::shown(host, open)
+    } else {
+        let folded = |id: &MessageId| store.message(*id).map(|message| host.reader().fold(message, open));
+        conversation.iter().copied().filter(|id| folded(id).is_some_and(|fold| fold != Fold::Closed)).collect()
+    };
+    // A summary and a translation read what their messages say, shown in full or not.
+    for message in summed.into_iter().chain(host.reader().translations.gathering()) {
+        if conversation.contains(&message) && !shown.contains(&message) {
+            shown.push(message);
+        }
+    }
+    shown
 }
 
 /// The addresses of the senders whose faces the reader shows, for the host to have their logos

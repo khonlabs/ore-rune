@@ -38,6 +38,11 @@ pub struct Several {
     focus: MessageId,
 }
 
+/// Messages the pointer carries out of the list, for whatever takes mail let go on it: what a
+/// drag begun on a row holds ([`Selection::carried`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Carried(pub Vec<MessageId>);
+
 /// What the person did, or what happened to the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -156,6 +161,13 @@ impl Selection {
     /// message when `row` is one of them, else `row` alone. Opening the menu chooses nothing.
     pub fn menu_targets(&self, row: MessageId) -> Vec<MessageId> {
         if self.contains(row) { self.messages().collect() } else { vec![row] }
+    }
+
+    /// What a drag begun on `row` carries, as a context menu opened on it acts
+    /// ([`Selection::menu_targets`]): every chosen message when `row` is one of them, else `row`
+    /// alone. Carrying chooses nothing.
+    pub fn carried(&self, row: MessageId) -> Carried {
+        Carried(self.menu_targets(row))
     }
 
     /// Whether the same messages are chosen in both, wherever a run starts and ends.

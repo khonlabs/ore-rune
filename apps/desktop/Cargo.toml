@@ -25,6 +25,7 @@ ore-ai.workspace = true
 ore-calendar.workspace = true
 ore-core.workspace = true
 ore-feature-accounts.workspace = true
+ore-feature-assistant.workspace = true
 ore-feature-calendar.workspace = true
 ore-feature-composer.workspace = true
 ore-feature-message-list.workspace = true

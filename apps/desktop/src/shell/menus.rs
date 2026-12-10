@@ -3,8 +3,8 @@
 //! or Restart to Update once a newer Ore is downloaded, where the copy keeps itself current, then
 //! Settings…; File: New Message, or New Event, New Message and Save Event while the calendar shows,
 //! then Attach Files… and Discard Draft; Edit: Search and Go to Field after the system's own items;
-//! View: the halves, the calendar's views while it shows, the sidebar, then the size of what
-//! messages say or how tall the calendar's hours are. While the mail shows, Mailbox: Get All New
+//! View: the halves, the calendar's views while it shows, the sidebar, the assistant beside the
+//! mail, then the size of what messages say or how tall the calendar's hours are. While the mail shows, Mailbox: Get All New
 //! Mail; Message: Send and Write with AI…, answering the open message, filing and marking the
 //! chosen messages, and opening up, closing or summing up the conversation. While the calendar
 //! shows, Calendar: Go to Today, Go to Date…, the pages either side and Refresh Calendars; Event:
@@ -69,7 +69,8 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
     let window = |action| entry(keys::offer(s, action), Does::Window, free);
     let composing = composer::offers(s);
     let composer = |command: composer::Command| {
-        composing.iter().find(|offer| offer.command == command).map(|&offer| entry(offer, Does::Composer, free))
+        let offer = composing.iter().find(|offer| offer.command == command);
+        offer.map(|&offer| entry(keys::composing(s, offer), Does::Composer, free))
     };
     let fields = composing
         .iter()
@@ -139,7 +140,11 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
         }
     };
     // The sidebar shows and hides whatever else is going on, as its key does.
-    view.extend([entry(keys::offer(s, Action::Sidebar), Does::Window, true), Entry::Separator]);
+    view.push(entry(keys::offer(s, Action::Sidebar), Does::Window, true));
+    if s.half == Half::Mail {
+        view.push(window(Action::Assistant));
+    }
+    view.push(Entry::Separator);
     view.extend(sizes);
     // Right after About Ore, where a Mac app keeps its updates.
     let mut ore = Vec::new();

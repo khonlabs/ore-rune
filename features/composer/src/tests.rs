@@ -22,7 +22,7 @@ pub(crate) struct Host {
     pub(crate) saves: usize,
     pub(crate) sent: Vec<Draft>,
     /// What the composer offers of the assistant.
-    pub(crate) assistant: ore_ai::Offer,
+    pub(crate) assistant: ore_ai::Setup,
     /// What the assistant was asked, in turn.
     pub(crate) tasks: Vec<ore_ai::Task>,
     /// How many times the person was sent to finish setting the assistant up.
@@ -40,7 +40,7 @@ impl Host {
             file_reads: Vec::new(),
             saves: 0,
             sent: Vec::new(),
-            assistant: ore_ai::Offer::Off,
+            assistant: ore_ai::Setup::default(),
             tasks: Vec::new(),
             set_up: 0,
         }
@@ -86,8 +86,8 @@ impl ComposerHost for Host {
         self.sent.push(draft);
     }
 
-    fn assistant(&self) -> ore_ai::Offer {
-        self.assistant
+    fn assistant(&self) -> &ore_ai::Setup {
+        &self.assistant
     }
 
     fn assist(&mut self, task: ore_ai::Task) -> ore_ai::AskId {
@@ -772,4 +772,18 @@ fn a_command_from_the_menu_bar_does_what_its_key_does() {
     rt.update(|host, tx| ran = run(host, Command::Discard, tx));
     settle(&mut rt);
     assert!(rt.state.dock.composers().is_empty(), "an empty draft goes without asking");
+}
+
+/// The assistant set up so far as to offer `offer`.
+pub(crate) fn offering(offer: ore_ai::Offer) -> ore_ai::Setup {
+    use ore_ai::{Change, Offer, Provider};
+    let mut setup = ore_ai::Setup::default();
+    if offer != Offer::Off {
+        setup.apply(Change::Provider(Some(Provider::Compatible)));
+        setup.apply(Change::Endpoint("http://localhost:11434/v1".to_owned()));
+    }
+    if offer == Offer::Ready {
+        setup.apply(Change::Model(Provider::Compatible, "llama".to_owned()));
+    }
+    setup
 }

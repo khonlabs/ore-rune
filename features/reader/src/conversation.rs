@@ -6,8 +6,9 @@
 //! Each message opens at the top of its conversation, wherever the last one was scrolled to: the
 //! page is keyed by the open message, so another is a page of its own.
 //!
-//! Over either view, the header switches between the thread and the chat ([`crate::chat`]), and
-//! copies the conversation as Markdown ([`crate::transcript`]).
+//! Over either view, the header switches between the thread and the chat ([`crate::chat`]),
+//! copies the conversation as Markdown ([`crate::transcript`]), and translates what of it isn't
+//! in the person's language ([`crate::translation`]).
 
 use ore_core::chat::ConversationView;
 use ore_core::{Message, MessageId};
@@ -16,7 +17,7 @@ use ore_ui::{Scheme, icons, space, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, SegmentedControl};
 
-use crate::{Fold, ReaderHost, card, chat, summary, transcript};
+use crate::{Fold, ReaderHost, card, chat, summary, transcript, translation};
 
 /// The keys that open up every message of the conversation, and close them: Gmail's single keys,
 /// and on a Mac Apple Mail's ⌥⌘→ and ⌥⌘← ([`on_mac`]).
@@ -91,8 +92,8 @@ fn page_key(open: MessageId) -> String {
 
 /// The conversation's subject, flagged when the open message is; then how many messages it has
 /// when more than one, the button that opens up or closes them all in a thread (`any_closed`
-/// says whether one is closed, none in a chat), Summarize, Copy as Markdown, and the switch
-/// between the thread and the chat.
+/// says whether one is closed, none in a chat), Translate where some of it isn't in the person's
+/// language, Summarize, Copy as Markdown, and the switch between the thread and the chat.
 pub(crate) fn header<H: ReaderHost>(
     host: &H,
     open: &Message,
@@ -115,8 +116,9 @@ pub(crate) fn header<H: ReaderHost>(
     }
     let mut tools = row().w_full().gap(space::SM).center_y();
     if count > 1 {
-        tools =
-            tools.child(text(format!("{count} messages")).key("reader-count").font(k.ty.small).color(k.c.text_muted));
+        // The count gives way first where the reader is too narrow for all of its tools.
+        let count = text(format!("{count} messages")).key("reader-count").font(k.ty.small).color(k.c.text_muted);
+        tools = tools.child(count.truncate().shrink());
     }
     tools = tools.child(el().grow(1.0));
     if count > 1
@@ -125,6 +127,7 @@ pub(crate) fn header<H: ReaderHost>(
         tools = tools.child(fold_all_button::<H>(any_closed, host.single_keys(), k));
     }
     tools = tools
+        .children(translation::conversation_button(host, open.id, k))
         .children(summary::button(host, k))
         .child(copy_button::<H>(transcript::gathering(host, open.id), k))
         .child(view_switch::<H>(host, k));

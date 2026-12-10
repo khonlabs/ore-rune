@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::selection::Event;
-use ore_core::{AccountId, Draft, DraftId, MessageId, OutgoingAttachment, Platform, Prefill, Scope, file_risk};
+use ore_core::{AccountId, Answer, Draft, DraftId, MessageId, OutgoingAttachment, Platform, Prefill, Scope, file_risk};
+use ore_feature_assistant::Drafted;
 use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request, Unattached};
 use ore_feature_message_list as message_list;
 use ore_mime::mailto;
@@ -174,6 +175,20 @@ impl App {
     /// Opens a composer for a new message filled in as `prefill` asks.
     pub(crate) fn write(&mut self, prefill: Prefill) {
         if !composer::open(self, Request::New(Box::new(prefill))) {
+            self.tell("Ore can’t write the message: there’s no account to send it from.".to_owned());
+        }
+    }
+
+    /// Has a composer take `text`, an email the assistant wrote in its chat, as `how` says, at
+    /// `now` on the window's clock: the person reads it over there, and sends it themselves.
+    pub(crate) fn write_drafted(&mut self, how: Drafted, text: String, now: f64) {
+        let written = match how {
+            Drafted::Insert => composer::insert(self, &text, now),
+            Drafted::Reply(message) => composer::open_drafted(self, Some((message, Answer::Reply)), text, now),
+            Drafted::ReplyAll(message) => composer::open_drafted(self, Some((message, Answer::ReplyAll)), text, now),
+            Drafted::New => composer::open_drafted(self, None, text, now),
+        };
+        if !written {
             self.tell("Ore can’t write the message: there’s no account to send it from.".to_owned());
         }
     }

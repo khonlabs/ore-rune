@@ -10,7 +10,7 @@ use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Span, Transition, col, el, icon, row, text};
 use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
-use crate::{Fold, ReaderHost, Reading, answer, body, conversation, files, invitation};
+use crate::{Fold, ReaderHost, Reading, answer, body, conversation, files, invitation, summary, translation};
 
 /// Seconds a body takes to come before a loader says it is coming: one from the disk never does,
 /// one from its server mostly does.
@@ -27,14 +27,16 @@ pub(crate) fn view<H: ReaderHost>(host: &H, message: &Message, fold: Fold, schem
 }
 
 /// Who sent `message` and when, beside their avatar, then who it went to; closed, the start of
-/// what it says in their place. For every message but the open one, pressing it opens it up or
+/// what it says in their place, translated where its translation shows. For every message but the open one, pressing it opens it up or
 /// closes it, and so does its chevron, the button assistive technology and the keyboard reach.
 fn header<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let mut lines = col().grow(1.0).min_w(0.0).gap(space::XS).child(sender_line(host, message, fold, scheme));
     if fold == Fold::Closed {
-        if !message.preview.is_empty() {
-            lines = lines.child(text(message.preview.clone()).font(k.ty.small).color(k.c.text_muted).truncate());
+        // In the person's language where its translation shows, as it reads opened up.
+        let starts = translation::first_words(host, message.id).unwrap_or_else(|| message.preview.clone());
+        if !starts.is_empty() {
+            lines = lines.child(text(starts).font(k.ty.small).color(k.c.text_muted).truncate());
         }
     } else {
         lines = lines.children(addresses(message, k));
@@ -106,7 +108,10 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
     }
     rest = rest.child(text(date.clone()).font(k.ty.small).color(c.text_muted));
     if fold != Fold::Closed {
-        rest = rest.child(answer::card::<H>(host, id, from.display_name(), k));
+        rest = rest
+            .children(summary::message_button::<H>(host, id, from.display_name(), k))
+            .children(translation::button::<H>(host, id, from.display_name(), k))
+            .child(answer::card::<H>(host, id, from.display_name(), k));
     }
     if fold != Fold::Open {
         rest = rest.child(chevron::<H>(id, fold, &format!("Message from {}, {date}", from.display_name()), k));
@@ -193,19 +198,26 @@ fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
     if let Some(invited) = host.invitation(id) {
         content = content.child(invitation::card::<H>(id, invited, scheme));
     }
+    content =
+        content.children(summary::of_message(host, id, &scheme.kit)).children(translation::line(host, id, &scheme.kit));
+    // In the person's language, once they asked: in place of its own words.
+    let translated =
+        translation::shown(host, id).map(|said| translation::view(id, said, host.text_scale(), &scheme.kit));
     match host.reading(id) {
         Reading::Read(document) => {
-            if document.has_remote_images() && !crate::loads_remote_images(host, id) {
+            if document.has_remote_images() && !crate::loads_remote_images(host, id) && translated.is_none() {
                 content = content.child(remote_images_withheld::<H>(id, scheme));
             }
-            content = content.child(body::view(host, id, document, scheme));
+            content = content.child(translated.unwrap_or_else(|| body::view(host, id, document, scheme)));
         }
         Reading::Pending => content = content.child(loading(id, scheme)),
         // Without a body to read, its first lines stand in for it.
-        Reading::Unavailable => content = content.child(preview(message, host.text_scale(), scheme)),
+        Reading::Unavailable => {
+            content = content.child(translated.unwrap_or_else(|| preview(message, host.text_scale(), scheme)));
+        }
         Reading::Failed(why) => {
             content = content.child(download_failed::<H>(id, why, scheme));
-            content = content.child(preview(message, host.text_scale(), scheme));
+            content = content.child(translated.unwrap_or_else(|| preview(message, host.text_scale(), scheme)));
         }
     }
     let files: Vec<&Attachment> = message.files().collect();

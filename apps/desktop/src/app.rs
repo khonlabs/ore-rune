@@ -34,14 +34,13 @@ mod updates;
 mod wake;
 mod workers;
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use ore_calendar::store::CalendarStore;
 use ore_core::search::BodyHits;
 use ore_core::selection::Event;
-use ore_core::{MailIntent, MailStore, MessageId, Scope, Selection, Stamp, StoreError, Timestamp, fixture};
+use ore_core::{MailIntent, MailStore, Scope, Selection, Stamp, StoreError, Timestamp, fixture};
 use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
@@ -202,6 +201,11 @@ pub struct App {
     pub(crate) choices: Choices,
     /// The AI provider the person reaches with their own key, as they set it up.
     pub(crate) assistant: Assistant,
+    /// The assistant's chat beside the mail.
+    pub(crate) assistant_panel: ore_feature_assistant::Panel,
+    /// The language the person's system reads in, of those the assistant knows: what mail is
+    /// translated into until they name another in Settings.
+    system_language: Option<ore_ai::Language>,
     /// How large the person reads what messages say.
     pub(crate) text_scale: TextScale,
     /// The appearance the window's frame was last told to take: `None` until it first is.
@@ -302,6 +306,7 @@ impl App {
             accent,
             ai,
             ai_keys,
+            system_language,
         } = outside;
         let wake = Wake::default();
         let (preferences, kept) = Preferences::start(prefs, wake.clone());
@@ -337,6 +342,8 @@ impl App {
             settings: Settings::default(),
             choices: kept.choices,
             assistant: Assistant::new(kept.ai, ai, ai_keys, wake.clone()),
+            assistant_panel: ore_feature_assistant::Panel::default(),
+            system_language,
             text_scale: kept.text_scale,
             window_appearance: None,
             icon: Icon::default(),
@@ -429,8 +436,12 @@ impl App {
         let faces = self.refresh_faces();
         let ticked = self.poll_calendar(now, tx);
         self.poll_alerts(now, tx);
-        // A conversation asked for as Markdown, or summed up, goes once every body it needs has come.
-        let read = self.refresh_bodies() | reader::poll_transcript(self, tx) | reader::poll_summary(self);
+        // A conversation asked for as Markdown, or summed up, goes once every body it needs has
+        // come, and a message to translate once its own has.
+        let read = self.refresh_bodies()
+            | reader::poll_transcript(self, tx)
+            | reader::poll_summary(self)
+            | reader::poll_translations(self);
         let assisted = self.poll_assistant(now);
         self.look_nearby();
         self.look_up_thread();
@@ -453,8 +464,6 @@ impl App {
             | assisted
     }
 
-    /// Sends what changed in the mail and the calendars since the last save to the disk.
-    /// Whatever the disk is asked after it reads what it holds: a body, a search.
     /// Takes in what the keychain's worker said: a secret forgotten is listed to forget no more,
     /// and what went wrong is told.
     fn take_keys(&mut self) {
@@ -466,6 +475,8 @@ impl App {
         }
     }
 
+    /// Sends what changed in the mail and the calendars since the last save to the disk.
+    /// Whatever the disk is asked after it reads what it holds: a body, a search.
     fn save_changes(&mut self) {
         self.disk.save(self.store.take_changes(), self.calendars.take_changes());
     }
@@ -495,6 +506,7 @@ impl App {
         // The last passwords forgotten first, so the file lists only those still kept.
         self.keys.close();
         self.take_keys();
+        self.keep_chats();
         self.disk.close(self.store.take_changes(), self.calendars.take_changes());
         self.keep_layout();
         self.preferences.close();
@@ -595,15 +607,17 @@ impl App {
         for done in finished {
             changed |= match done {
                 Done::Loaded(loaded) => {
-                    let Loaded { mail, calendars, calendars_unread } = *loaded;
+                    let Loaded { mail, calendars, calendars_unread, chats, chats_unread } = *loaded;
                     self.store.replace(mail);
+                    // The chats kept are about this mail.
+                    ore_feature_assistant::restore(self, chats);
                     // What an earlier run couldn't forget, it forgets now.
                     for account in self.store.secrets_to_forget() {
                         self.keys.sweep(account);
                     }
                     self.calendars = calendars;
                     self.history.clear();
-                    if let Some(why) = calendars_unread {
+                    for why in calendars_unread.into_iter().chain(chats_unread) {
                         self.tell(why);
                     }
                     self.step_mail(MailEvent::Loaded);
@@ -656,6 +670,10 @@ impl App {
                     self.step_files(files::Event::Written(id, written), tx);
                     false
                 }
+                Done::Files(ask, data) => {
+                    self.files_read_for_assistant(ask, data);
+                    false
+                }
                 Done::Original(composer, original) => {
                     self.original_read(composer, original);
                     true
@@ -685,14 +703,6 @@ impl App {
         if let Err(err) = tx.reveal_path(&unopened.path) {
             self.tell(format!("Couldn’t show the file: {err}."));
         }
-    }
-
-    /// Reads the bodies the reader shows and loads their pictures.
-    fn refresh_bodies(&mut self) -> bool {
-        let shown = reader::shown(self);
-        let from_web: HashSet<MessageId> =
-            shown.iter().copied().filter(|&message| reader::loads_remote_images(self, message)).collect();
-        self.bodies.refresh(&mut self.disk, &shown, |message| from_web.contains(&message))
     }
 
     /// Reads the invitations of the messages the reader shows, once their bodies are read, and

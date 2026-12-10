@@ -8,9 +8,10 @@
 //! it, the parts the store doesn't hold. [`Database::search_bodies`] finds words in bodies, for
 //! the store's search to ask, and [`Database::search_text`] reads back the text it found them in.
 //! Beside the mail it keeps what was learned of the logos of the domains people write from
-//! ([`Database::logo`]), and each account's calendars: [`Database::save_calendars`] writes a
-//! [`CalendarStore`](ore_calendar::CalendarStore)'s changes and [`Database::load_calendars`] reads
-//! back what it is loaded from.
+//! ([`Database::logo`]), the person's chats with the assistant ([`Database::chats`], forgotten
+//! with an account whose mail they read), and each account's calendars:
+//! [`Database::save_calendars`] writes a [`CalendarStore`](ore_calendar::CalendarStore)'s changes
+//! and [`Database::load_calendars`] reads back what it is loaded from.
 //!
 //! What is deleted is zeroed where it was in the file; after an account's removal,
 //! [`Database::scrub`] clears what the file still kept of its mail elsewhere. Beside the mail it
@@ -24,7 +25,9 @@
 
 mod aside;
 mod calendar;
+mod chats;
 mod codec;
+mod json;
 mod load;
 mod logos;
 mod outbox;
@@ -40,6 +43,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ore_ai::{ChatChange, KeptChat};
 use ore_calendar::store::{CalendarChanges, SavedCalendars};
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, Needle};
@@ -163,6 +167,26 @@ impl Database {
     /// Forgets every logo, as when the person turns them off or removes an account.
     pub fn clear_logos(&mut self) -> Result<(), Error> {
         logos::clear(&self.connection)
+    }
+
+    /// Every chat with the assistant kept, in the order of their numbers. Read apart from the
+    /// mail, so chats that can't be read keep no one from it.
+    pub fn chats(&self) -> Result<Vec<KeptChat>, Error> {
+        chats::load(&self.connection)
+    }
+
+    /// Writes what became of the chats with the assistant, all or none of it: each kept in place
+    /// of what was under its number, or forgotten.
+    pub fn save_chats(&mut self, changes: &[ChatChange]) -> Result<(), Error> {
+        let tx = self.connection.transaction()?;
+        chats::save(&tx, changes)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Forgets every chat with the assistant, as when what was kept of them can't be read.
+    pub fn clear_chats(&mut self) -> Result<(), Error> {
+        chats::clear(&self.connection)
     }
 
     /// Writes a calendar store's `changes`, all or none of them.

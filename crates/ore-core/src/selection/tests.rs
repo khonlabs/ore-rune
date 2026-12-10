@@ -241,6 +241,16 @@ fn a_menu_on_a_chosen_row_acts_on_all_chosen_and_on_another_row_on_it_alone() {
 }
 
 #[test]
+fn a_drag_begun_on_a_chosen_row_carries_all_chosen_and_on_another_row_it_alone() {
+    let several = after([Event::Choose(m(2)), Event::ExtendTo(m(4))]);
+    let Carried(mut from_chosen) = several.carried(m(3));
+    from_chosen.sort_unstable();
+    assert_eq!(from_chosen, [2, 3, 4].map(m));
+    assert_eq!(several.carried(m(6)), Carried(vec![m(6)]), "what is chosen stays chosen");
+    assert_eq!(Selection::None.carried(m(5)), Carried(vec![m(5)]));
+}
+
+#[test]
 fn what_is_chosen_answers_for_itself() {
     let several = after([Event::Choose(m(2)), Event::ExtendTo(m(4))]);
     assert_eq!(several.len(), 3);

@@ -2,19 +2,63 @@
 
 use serde_json::{Value, json};
 
-use super::Listed;
-use crate::{Endpoint, Failure, Prompt};
+use super::stream::Heard;
+use super::{Listed, interrupted};
+use crate::{Endpoint, Failure, Prompt, Speaker, Turn};
 
-/// Where to ask and what to send.
+/// Where to ask and what to send: the answer comes as it is written.
 pub(super) fn ask(endpoint: &Endpoint, model: &str, prompt: &Prompt) -> (String, Value) {
-    let body = json!({
-        "model": model,
-        "messages": [
-            { "role": "system", "content": prompt.system },
-            { "role": "user", "content": prompt.user },
-        ],
-    });
+    let mut messages = vec![json!({ "role": "system", "content": prompt.system })];
+    messages.extend(prompt.turns.iter().map(|turn| {
+        let role = match turn.speaker {
+            Speaker::Person => "user",
+            Speaker::Model => "assistant",
+        };
+        json!({ "role": role, "content": content(turn) })
+    }));
+    let body = json!({ "model": model, "messages": messages, "stream": true });
     (endpoint.join("chat/completions"), body)
+}
+
+/// What `turn` says: its words alone, as every server takes them, or, where it brings files,
+/// each of them ahead of its words, a picture as an image and a document as a file, both written
+/// out as `data:` addresses.
+fn content(turn: &Turn) -> Value {
+    if turn.files.is_empty() {
+        return Value::from(turn.text.as_str());
+    }
+    let mut parts: Vec<Value> = turn
+        .files
+        .iter()
+        .map(|file| {
+            let data = format!("data:{};base64,{}", file.format.media_type(), file.data.base64());
+            if file.format.is_picture() {
+                json!({ "type": "image_url", "image_url": { "url": data } })
+            } else {
+                json!({ "type": "file", "file": { "filename": file.name, "file_data": data } })
+            }
+        })
+        .collect();
+    parts.push(json!({ "type": "text", "text": turn.text }));
+    Value::Array(parts)
+}
+
+/// What one event of an answer coming says: the text the first choice adds.
+pub(super) fn heard(value: &Value) -> Heard {
+    if value["error"].is_object() || value["error"].is_string() {
+        return Heard::Failed(interrupted(value));
+    }
+    let choice = &value["choices"][0];
+    let delta = &choice["delta"];
+    if delta["refusal"].as_str().is_some_and(|refusal| !refusal.trim().is_empty())
+        || choice["finish_reason"] == "content_filter"
+    {
+        return Heard::Declined;
+    }
+    match delta["content"].as_str() {
+        Some(text) if !text.is_empty() => Heard::Text(text.to_owned()),
+        _ => Heard::Nothing,
+    }
 }
 
 /// The text of the first choice.

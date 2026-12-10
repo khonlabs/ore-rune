@@ -30,8 +30,13 @@ fn the_menu_bar_is_offered_answering_filing_marking_and_the_conversation() {
     assert_eq!(titles(&marking), ["Mark as Read", "Mark as Unread", "Flag"]);
     assert_eq!(
         conversation,
-        [("Expand All", true), ("Collapse All", false), ("Summarize Conversation", false)],
-        "the earlier two are read: closed; no provider is chosen to sum it up",
+        [
+            ("Expand All", true),
+            ("Collapse All", false),
+            ("Summarize Conversation", false),
+            ("Translate Conversation", false)
+        ],
+        "the earlier two are read: closed; no provider is chosen to sum it up or translate it",
     );
 }
 
@@ -85,15 +90,32 @@ fn with_several_chosen_answering_and_the_conversation_are_off_and_filing_on() {
 #[test]
 fn summarize_conversation_is_offered_once_a_provider_is_chosen() {
     let mut rt = design();
-    rt.state.assistant = ore_ai::Offer::Unready;
+    rt.state.assistant = crate::tests::offering(ore_ai::Offer::Unready);
     assert_eq!(offered(&rt)[3][2], ("Summarize Conversation", true));
     let mut acted = false;
     rt.update(|host, tx| acted = act(host, Act::Summarize, tx));
     assert!(acted);
     assert_eq!(rt.state.set_up, 1, "sent to finish setting it up");
 
-    rt.state.assistant = ore_ai::Offer::Ready;
+    rt.state.assistant = crate::tests::offering(ore_ai::Offer::Ready);
     rt.update(|host, tx| acted = act(host, Act::Summarize, tx));
     assert!(acted);
-    assert!(summary::gathering(&rt.state, rt.state.selection.open().unwrap()) || !rt.state.summaries.is_empty());
+    assert!(
+        !summary::gathering(&rt.state, rt.state.selection.open().unwrap()).is_empty() || !rt.state.summaries.is_empty()
+    );
+}
+
+#[test]
+fn translate_conversation_is_offered_while_some_of_it_isnt_in_the_persons_language() {
+    let mut rt = design();
+    rt.state.assistant = crate::tests::offering(ore_ai::Offer::Ready);
+    assert_eq!(offered(&rt)[3][3], ("Translate Conversation", true), "Ploy writes in Thai, the person reads English");
+    let mut acted = false;
+    rt.update(|host, tx| acted = act(host, Act::Translate, tx));
+    assert!(acted);
+    assert_eq!(offered(&rt)[3][3], ("Translate Conversation", false), "on its way");
+    assert!(!rt.state.translating.is_empty());
+
+    rt.state.assistant.apply(ore_ai::Change::Language(Some(ore_ai::Language::Thai)));
+    assert_eq!(offered(&rt)[3][3], ("Translate Conversation", false), "all of it in the language they read");
 }

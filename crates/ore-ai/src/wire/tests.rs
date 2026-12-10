@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::Turn;
 
 const KEY: &str = "sk-test-key";
 
@@ -10,7 +11,7 @@ fn ready(provider: Provider, model: &str) -> Ready {
 }
 
 fn prompt() -> Prompt {
-    Prompt { system: "Be brief.".to_owned(), user: "Hello".to_owned() }
+    Prompt::once("Be brief.", "Hello")
 }
 
 fn body(call: &Call) -> Value {
@@ -34,7 +35,7 @@ fn openai_is_asked_through_chat_completions_with_a_bearer_key() {
     assert_eq!(header(&call, "Content-Type"), Some("application/json"));
     assert_eq!(
         body(&call),
-        json!({ "model": "gpt-x", "messages": [
+        json!({ "model": "gpt-x", "stream": true, "messages": [
             { "role": "system", "content": "Be brief." },
             { "role": "user", "content": "Hello" },
         ]})
@@ -58,14 +59,18 @@ fn claude_is_asked_through_messages_with_its_version_and_key() {
     assert_eq!(header(&call, "anthropic-version"), Some("2023-06-01"));
     let sent = body(&call);
     assert_eq!(sent["system"], "Be brief.");
-    assert_eq!(sent["max_tokens"], 4096);
+    assert_eq!(sent["max_tokens"], 16_000);
+    assert_eq!(sent["stream"], true);
     assert_eq!(sent["messages"], json!([{ "role": "user", "content": "Hello" }]));
 }
 
 #[test]
 fn gemini_is_asked_for_the_model_in_its_address() {
     let call = ask(&ready(Provider::Gemini, "models/gemini-x"), Some(&Secret::new(KEY)), &prompt());
-    assert_eq!(call.url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:generateContent");
+    assert_eq!(
+        call.url,
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-x:streamGenerateContent?alt=sse"
+    );
     assert_eq!(header(&call, "x-goog-api-key"), Some(KEY));
     let sent = body(&call);
     assert_eq!(sent["systemInstruction"]["parts"][0]["text"], "Be brief.");
@@ -73,9 +78,48 @@ fn gemini_is_asked_for_the_model_in_its_address() {
 }
 
 #[test]
+fn what_was_said_before_goes_out_in_each_providers_own_roles() {
+    let prompt = Prompt {
+        system: "Be brief.".to_owned(),
+        turns: vec![Turn::person("Who wrote?"), Turn::model("Ada."), Turn::person("When?")],
+    };
+    let openai = body(&ask(&ready(Provider::OpenAi, "gpt-x"), None, &prompt));
+    assert_eq!(
+        openai["messages"],
+        json!([
+            { "role": "system", "content": "Be brief." },
+            { "role": "user", "content": "Who wrote?" },
+            { "role": "assistant", "content": "Ada." },
+            { "role": "user", "content": "When?" },
+        ])
+    );
+    let claude = body(&ask(&ready(Provider::Claude, "claude-x"), None, &prompt));
+    assert_eq!(
+        claude["messages"],
+        json!([
+            { "role": "user", "content": "Who wrote?" },
+            { "role": "assistant", "content": "Ada." },
+            { "role": "user", "content": "When?" },
+        ])
+    );
+    let gemini = body(&ask(&ready(Provider::Gemini, "gemini-x"), None, &prompt));
+    assert_eq!(
+        gemini["contents"],
+        json!([
+            { "role": "user", "parts": [{ "text": "Who wrote?" }] },
+            { "role": "model", "parts": [{ "text": "Ada." }] },
+            { "role": "user", "parts": [{ "text": "When?" }] },
+        ])
+    );
+}
+
+#[test]
 fn a_model_name_cannot_reach_out_of_its_address() {
     let call = ask(&ready(Provider::Gemini, "../files?x=1"), Some(&Secret::new(KEY)), &prompt());
-    assert_eq!(call.url, "https://generativelanguage.googleapis.com/v1beta/models/..%2Ffiles%3Fx%3D1:generateContent");
+    assert_eq!(
+        call.url,
+        "https://generativelanguage.googleapis.com/v1beta/models/..%2Ffiles%3Fx%3D1:streamGenerateContent?alt=sse"
+    );
 }
 
 #[test]
@@ -265,4 +309,65 @@ fn a_listing_refused_says_why() {
     let said = json!({ "error": { "message": "Invalid key" } });
     assert_eq!(models(Provider::OpenAi, 401, &bytes(said)), Err(Failure::KeyRefused("Invalid key".to_owned())));
     assert_eq!(models(Provider::Compatible, 200, &bytes(json!({ "models": [] }))), Err(Failure::Garbled));
+}
+
+/// A question that brings a PDF and a picture.
+fn with_files() -> Prompt {
+    use crate::Enclosure;
+    use crate::files::Format;
+    let files = vec![
+        Enclosure { name: "invoice.pdf".to_owned(), format: Format::Pdf, data: b"%PDF-1.7".to_vec().into() },
+        Enclosure { name: "stamp.png".to_owned(), format: Format::Png, data: b"\x89PNG".to_vec().into() },
+    ];
+    Prompt {
+        system: "Be brief.".to_owned(),
+        turns: vec![Turn { files, ..Turn::person("What is the total?") }, Turn::model("120."), Turn::person("Sure?")],
+    }
+}
+
+#[test]
+fn openai_takes_a_pdf_as_a_file_and_a_picture_as_an_image_ahead_of_the_words() {
+    let call = ask(&ready(Provider::OpenAi, "gpt-x"), Some(&Secret::new(KEY)), &with_files());
+    let messages = &body(&call)["messages"];
+    assert_eq!(
+        messages[1],
+        json!({ "role": "user", "content": [
+            { "type": "file", "file": { "filename": "invoice.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjc=" } },
+            { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw==" } },
+            { "type": "text", "text": "What is the total?" },
+        ] })
+    );
+    // A turn that brings none is its words alone, as every compatible server takes it.
+    assert_eq!(messages[2], json!({ "role": "assistant", "content": "120." }));
+    assert_eq!(messages[3], json!({ "role": "user", "content": "Sure?" }));
+}
+
+#[test]
+fn claude_takes_a_pdf_as_a_document_and_a_picture_as_an_image_ahead_of_the_words() {
+    let call = ask(&ready(Provider::Claude, "claude-x"), Some(&Secret::new(KEY)), &with_files());
+    let messages = &body(&call)["messages"];
+    assert_eq!(
+        messages[0],
+        json!({ "role": "user", "content": [
+            { "type": "document", "source": { "type": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjc=" } },
+            { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "iVBORw==" } },
+            { "type": "text", "text": "What is the total?" },
+        ] })
+    );
+    assert_eq!(messages[1], json!({ "role": "assistant", "content": "120." }));
+}
+
+#[test]
+fn gemini_takes_files_inline_ahead_of_the_words() {
+    let call = ask(&ready(Provider::Gemini, "gemini-x"), Some(&Secret::new(KEY)), &with_files());
+    let contents = &body(&call)["contents"];
+    assert_eq!(
+        contents[0],
+        json!({ "role": "user", "parts": [
+            { "inlineData": { "mimeType": "application/pdf", "data": "JVBERi0xLjc=" } },
+            { "inlineData": { "mimeType": "image/png", "data": "iVBORw==" } },
+            { "text": "What is the total?" },
+        ] })
+    );
+    assert_eq!(contents[1], json!({ "role": "model", "parts": [{ "text": "120." }] }));
 }

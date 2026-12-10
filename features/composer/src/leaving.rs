@@ -93,6 +93,6 @@ fn first_unreadable(draft: &Draft) -> Option<Field> {
 fn take<H: ComposerHost>(host: &mut H, id: ComposerId) -> Option<Box<Writing>> {
     match host.dock_mut().remove(id)?.stage {
         Stage::Writing(writing) => Some(writing),
-        Stage::Preparing => None,
+        Stage::Preparing(_) => None,
     }
 }

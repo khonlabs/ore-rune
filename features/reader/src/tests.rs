@@ -51,12 +51,20 @@ pub(crate) struct Host {
     pub(crate) zone: TimeZone,
     /// The invitations answered, each as the event answered and the answer.
     pub(crate) answered: Vec<(EventId, Response)>,
-    /// What the reader offers of the assistant.
-    pub(crate) assistant: Offer,
+    /// The assistant, as set up.
+    pub(crate) assistant: ore_ai::Setup,
     /// The conversations sent to be summed up, in turn, each as it went.
     pub(crate) summaries: Vec<String>,
     /// How many times the person was sent to finish setting the assistant up.
     pub(crate) set_up: usize,
+    /// The summaries taken to the assistant's chat to ask about further.
+    pub(crate) followed_up: Vec<String>,
+    /// The messages added to what the assistant's chat reads, each time they were.
+    pub(crate) added_to_assistant: Vec<Vec<MessageId>>,
+    pub(crate) files_added_to_assistant: Vec<(MessageId, String)>,
+    /// What was sent to be translated, each with the language it goes into; the request of the
+    /// one at `n` is `AskId(1001 + n)`.
+    pub(crate) translating: Vec<(String, ore_ai::Language)>,
 }
 
 impl ReaderHost for Host {
@@ -169,13 +177,34 @@ impl ReaderHost for Host {
         self.answered.push((target, response));
     }
 
-    fn assistant(&self) -> Offer {
-        self.assistant
+    fn assistant(&self) -> &ore_ai::Setup {
+        &self.assistant
     }
 
     fn summarize(&mut self, conversation: String) -> AskId {
         self.summaries.push(conversation);
         AskId(self.summaries.len() as u64)
+    }
+
+    fn follow_up(&mut self, summary: String) {
+        self.followed_up.push(summary);
+    }
+
+    fn reads_in(&self) -> ore_ai::Language {
+        self.assistant.language.unwrap_or(ore_ai::Language::English)
+    }
+
+    fn translate(&mut self, text: String, to: ore_ai::Language) -> AskId {
+        self.translating.push((text, to));
+        AskId(1000 + self.translating.len() as u64)
+    }
+
+    fn add_to_assistant(&mut self, messages: &[MessageId]) {
+        self.added_to_assistant.push(messages.to_vec());
+    }
+
+    fn add_file_to_assistant(&mut self, message: MessageId, part: &str) {
+        self.files_added_to_assistant.push((message, part.to_owned()));
     }
 
     fn set_up_assistant(&mut self) {
@@ -264,9 +293,13 @@ pub(crate) fn reading_sized(
         invitations: HashMap::new(),
         zone: TimeZone::get("Asia/Bangkok").unwrap(),
         answered: Vec::new(),
-        assistant: Offer::Off,
+        assistant: ore_ai::Setup::default(),
         summaries: Vec::new(),
         set_up: 0,
+        followed_up: Vec::new(),
+        added_to_assistant: Vec::new(),
+        files_added_to_assistant: Vec::new(),
+        translating: Vec::new(),
     };
     let mut rt = Runtime::new(host, view_with_overlays, size, Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
@@ -605,4 +638,18 @@ fn a_message_shows_in_place_with_nothing_beside_it_in_the_list() {
     assert_eq!(Arrival::between(Some(MessageId(9)), MessageId(7), &rows), Arrival::InPlace, "that one filed away");
     assert_eq!(Arrival::between(Some(MessageId(4)), MessageId(9), &rows), Arrival::InPlace, "this one not listed");
     assert_eq!(Arrival::between(Some(MessageId(7)), MessageId(7), &rows), Arrival::InPlace, "the same one");
+}
+
+/// The assistant set up so far as to offer `offer`.
+pub(crate) fn offering(offer: ore_ai::Offer) -> ore_ai::Setup {
+    use ore_ai::{Change, Offer, Provider};
+    let mut setup = ore_ai::Setup::default();
+    if offer != Offer::Off {
+        setup.apply(Change::Provider(Some(Provider::Compatible)));
+        setup.apply(Change::Endpoint("http://localhost:11434/v1".to_owned()));
+    }
+    if offer == Offer::Ready {
+        setup.apply(Change::Model(Provider::Compatible, "llama".to_owned()));
+    }
+    setup
 }

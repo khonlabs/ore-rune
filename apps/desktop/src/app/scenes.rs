@@ -76,12 +76,23 @@ pub(crate) const SCENES: &[Scene] = &[
             s.reader.turn_trimmed(open);
         }
     }),
-    // The design conversation summed up by the assistant, in a card above it.
-    ("reading-summary", |s: &mut App| {
-        assistant::claude(s);
-        scene_reading(s, fixture::WORK_INBOX);
-        reader::summarize(s);
-    }),
+    // The design conversation summed up by the assistant, in a card above it; then its newest
+    // message alone, in a card above what that says.
+    ("reading-summary", assistant::summed),
+    ("reading-summary-message", assistant::message_summed),
+    // …and read in English, each of Ploy's messages translated where it stands.
+    ("reading-translated", assistant::translated),
+    // The assistant's chat beside it, then asked to draft a reply.
+    ("assistant", assistant::beside),
+    ("assistant-chat", assistant::drafted),
+    // …and other mail added to what it reads, a mention finding more.
+    ("assistant-adding", assistant::adding),
+    // …and a file that came with the conversation, a mention offering its others.
+    ("assistant-files", assistant::files),
+    // …and the chats kept, listed to go back to one.
+    ("assistant-history", assistant::history),
+    // …and a message carried out of the list, held over the panel that takes it.
+    ("assistant-taking", assistant::taking),
     // All Inboxes as Ore opens on it: nothing chosen, the list across the whole width.
     ("browsing", |_: &mut App| {}),
     // A newsletter designed as a page: cards, figures side by side, a table, a button; in its own
@@ -161,19 +172,14 @@ pub(crate) const SCENES: &[Scene] = &[
         s.settings.open();
         s.settings.show(Page::Calendar);
     }),
-    // Settings on Shortcuts: every key, single keys on.
     // Settings on AI, before the person chooses a provider.
     ("settings-ai", |s: &mut App| s.set_up_assistant()),
-    // …Claude chosen, its key kept and its models listed.
-    ("settings-ai-claude", |s: &mut App| {
-        assistant::claude(s);
-        s.set_up_assistant();
-    }),
+    // …Claude chosen, its key kept and its models listed; then how the person writes learned.
+    ("settings-ai-claude", assistant::settings_claude),
+    ("settings-ai-style", assistant::styled),
     // …a server on this computer that speaks OpenAI's API, asked without a key.
-    ("settings-ai-compatible", |s: &mut App| {
-        assistant::compatible(s);
-        s.set_up_assistant();
-    }),
+    ("settings-ai-compatible", assistant::settings_compatible),
+    // Settings on Shortcuts: every key, single keys on.
     ("settings-shortcuts", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
         s.settings.open();
@@ -299,12 +305,7 @@ pub(crate) const SCENES: &[Scene] = &[
         s.new_message();
     }),
     // …its writing assistant open, the keyboard in it.
-    ("compose-assist", |s: &mut App| {
-        assistant::claude(s);
-        scene_reading(s, fixture::PERSONAL_INBOX);
-        s.new_message();
-        ore_feature_composer::assist(s);
-    }),
+    ("compose-assist", assistant::writing),
     // A reply to everyone the open message went to, quoting it, beside a new message minimized,
     // with a notice keeping clear of them.
     ("reply", |s: &mut App| {

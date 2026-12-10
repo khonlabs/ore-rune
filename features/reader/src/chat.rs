@@ -24,7 +24,7 @@ use ore_core::{Message, MessageId};
 use ore_ui::{Scheme, format, space};
 use rune::{El, GrowthSpec, ScrollSpec, Selector, col, el, row, text};
 
-use crate::{ReaderHost, bubble, conversation, summary, transcript};
+use crate::{ReaderHost, bubble, conversation, summary};
 
 /// How many rows beyond those on screen, either way, have their bodies read ahead: about what
 /// the list builds around them.
@@ -95,13 +95,9 @@ pub(crate) fn rows<H: ReaderHost>(host: &H, open: MessageId) -> Rc<Vec<Row>> {
 }
 
 /// The messages whose bodies the chat of `open` shows: those on screen and near it, or before the
-/// chat has laid out, those around the open one; the whole conversation while a transcript of it
-/// is being gathered.
+/// chat has laid out, those around the open one.
 pub(crate) fn shown<H: ReaderHost>(host: &H, open: MessageId) -> Vec<MessageId> {
     let store = host.store();
-    if transcript::gathering(host, open) || summary::gathering(host, open) {
-        return store.conversation(open);
-    }
     let near = &host.reader().chat.near;
     let mut shown: Vec<MessageId> = if near.is_empty() {
         let messages: Vec<MessageId> = rows(host, open).iter().filter_map(|row| row.message()).collect();

@@ -1,10 +1,12 @@
-//! AI: the provider the assistant asks, with the person's own API key, and the model it asks.
-//! Nothing is sent until the person chooses a provider; then only what they ask the assistant
-//! about, when they ask. The key goes from its field to the system's credential store and is never
-//! shown again ([`SettingsHost::keep_key`]); the models are listed by the provider once it can be
-//! reached ([`wants_models`]), and one is typed where it lists none.
+//! AI: the provider the assistant asks, with the person's own API key, the model it asks, the
+//! language it answers and translates in, and how the person writes from each account
+//! ([`style`]). Nothing is sent until the person chooses a provider;
+//! then only what they ask the assistant about, when they ask. The key goes from its field to the
+//! system's credential store and is never shown again ([`SettingsHost::keep_key`]); the models are
+//! listed by the provider once it can be reached ([`wants_models`]), and one is typed where it
+//! lists none.
 
-use ore_ai::{AskId, Asking, AskingEvent, Change, Failure, Provider, Setup, Unready};
+use ore_ai::{AskId, Asking, AskingEvent, Change, Failure, Language, Provider, Setup, Unready};
 use ore_core::Secret;
 use ore_core::document::Href;
 use ore_ui::settings::{section, setting, setting_with_detail};
@@ -17,8 +19,22 @@ use rune_kit::{
 
 use crate::{Page, SettingsHost};
 
+pub(crate) mod style;
+
+use style::Styles;
+
 /// The provider choice that is none: the assistant is off.
 const OFF: &str = "off";
+
+/// The language choice that is none: the assistant follows the mail, and the computer.
+const AUTOMATIC: &str = "auto";
+
+/// A menu of the page's own, one open at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Menu {
+    Provider,
+    Language,
+}
 
 /// How wide a field is beside its name.
 const FIELD_WIDTH: f32 = 30.0 * space::GRID;
@@ -34,14 +50,16 @@ pub struct AiPage {
     endpoint: TextEdit,
     /// The model, as written where the provider lists none.
     model: TextEdit,
-    /// Whether the provider menu is open.
-    menu: bool,
+    /// The menu that is open, of the provider's and the language's.
+    menu: Option<Menu>,
     /// The search over the models listed.
     models_menu: ComboboxState,
     /// A key on its way into the credential store, or out of it.
     keeping: Asking<()>,
     /// The models the chosen provider lists.
     models: Asking<Vec<String>>,
+    /// How the person writes from each account: one being learned, one open to change.
+    pub(crate) styles: Styles,
 }
 
 impl Default for AiPage {
@@ -50,10 +68,11 @@ impl Default for AiPage {
             key: TextEdit::default().secure(),
             endpoint: TextEdit::default(),
             model: TextEdit::default(),
-            menu: false,
+            menu: None,
             models_menu: ComboboxState::default(),
             keeping: Asking::Idle,
             models: Asking::Idle,
+            styles: Styles::default(),
         }
     }
 }
@@ -73,8 +92,14 @@ impl AiPage {
 
     /// Closes what is open over the page, as Settings closes.
     pub(crate) fn close(&mut self) {
-        self.menu = false;
+        self.menu = None;
         self.models_menu.close();
+        self.styles.close();
+    }
+
+    /// Opens `menu`, or closes it where it is the one open.
+    fn toggle(&mut self, menu: Menu) {
+        self.menu = (self.menu != Some(menu)).then_some(menu);
     }
 
     /// Lists the models again, the next time they are wanted: the key or the address changed.
@@ -134,11 +159,13 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> E
     }
     rows.push(key_row::<H>(setup, page, provider, k));
     rows.push(model_row(host, provider, k, layer));
-    col().w_full().gap(space::LG).child(section(k, "Assistant", rows)).child(section(
-        k,
-        "Privacy",
-        vec![privacy(provider, k)],
-    ))
+    rows.push(language_row(host, k, layer));
+    col()
+        .w_full()
+        .gap(space::LG)
+        .child(section(k, "Assistant", rows))
+        .child(style::view(host, provider, k))
+        .child(section(k, "Privacy", vec![privacy(provider, k)]))
 }
 
 fn provider_row<H: SettingsHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -149,15 +176,13 @@ fn provider_row<H: SettingsHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
     let control = Select::options("settings-ai-provider", &options)
         .current(Some(chosen))
         .label(label)
-        .open(host.settings().ai().menu)
-        .on_toggle(|host: &mut H| {
-            let page = host.settings_mut().ai_mut();
-            page.menu = !page.menu;
-        })
-        .on_close(|host: &mut H| host.settings_mut().ai_mut().menu = false)
+        .open(host.settings().ai().menu == Some(Menu::Provider))
+        .on_toggle(|host: &mut H| host.settings_mut().ai_mut().toggle(Menu::Provider))
+        .on_close(|host: &mut H| host.settings_mut().ai_mut().menu = None)
         .on_choose(|host: &mut H, id: &str, _| choose_provider(host, Provider::named(id)))
         .build(k, layer);
-    let detail = "Sum up conversations and write with a model you bring your own key to. Off, Ore sends nothing.";
+    let detail = "Ask about your mail, sum it up, translate it and write with a model you bring your own key to. \
+                  Off, Ore sends nothing.";
     setting(k, label, detail, control)
 }
 
@@ -313,10 +338,35 @@ fn model_row<H: SettingsHost>(host: &H, provider: Provider, k: &Kit, layer: &mut
     setting_with_detail(k, label, detail, control)
 }
 
+/// The language the assistant writes in and translates into: one of those it knows, each by the
+/// name its writers give it, or none, to follow the mail and the computer.
+fn language_row<H: SettingsHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
+    let label = "Language";
+    let titles = Language::ALL.map(Language::title);
+    let mut options = vec![SelectOption::new(AUTOMATIC, "Automatic")];
+    options
+        .extend(Language::ALL.iter().zip(&titles).map(|(language, title)| SelectOption::new(language.code(), title)));
+    let chosen = host.ai_setup().language.map_or(AUTOMATIC, Language::code);
+    let control = Select::options("settings-ai-language", &options)
+        .current(Some(chosen))
+        .label(label)
+        .open(host.settings().ai().menu == Some(Menu::Language))
+        .on_toggle(|host: &mut H| host.settings_mut().ai_mut().toggle(Menu::Language))
+        .on_close(|host: &mut H| host.settings_mut().ai_mut().menu = None)
+        .on_choose(|host: &mut H, id: &str, _| {
+            host.settings_mut().ai_mut().menu = None;
+            host.change_ai(Change::Language(Language::coded(id)));
+        })
+        .build(k, layer);
+    let detail = "What mail is translated into, and summaries and answers are written in. Automatic translates \
+                  into this computer’s language and answers in the mail’s.";
+    setting(k, label, detail, control)
+}
+
 /// What goes where, said plainly beside the provider it goes to.
 fn privacy(provider: Provider, k: &Kit) -> El {
     let words = format!(
-        "Only when you ask the assistant, Ore sends {} the conversation or the draft you’re working on, and \
+        "Only when you ask the assistant, Ore sends {} the mail you ask about or the draft you’re working on, and \
          nothing else. What it keeps of them, and for how long, is up to its terms.",
         provider.who()
     );
@@ -329,7 +379,7 @@ fn caption(k: &Kit, words: impl Into<String>, warns: bool) -> El {
 
 /// Asks `provider` from now on, or none: the page starts over on it, its model in the field.
 fn choose_provider<H: SettingsHost>(host: &mut H, provider: Option<Provider>) {
-    host.settings_mut().ai_mut().menu = false;
+    host.settings_mut().ai_mut().menu = None;
     if !host.change_ai(Change::Provider(provider)) {
         return;
     }

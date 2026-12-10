@@ -376,6 +376,17 @@ const SEEDS: &[Seed] = &[
         ..Seed::BASE
     },
     Seed {
+        mailboxes: &[WORK_SENT],
+        from: ME_WORK,
+        to: &[MIKA],
+        subject: "Sync notes",
+        body: "Hi Mika,\n\nQuick notes from today. The sync engine now resumes from the last UID it saw, so a dropped connection costs seconds. Could you look at the retry timings when you have a moment?\n\nThanks,\nNok",
+        at: -15 * DAY + 3 * HOUR,
+        message_id: "sync-notes@ore.example",
+        thread: Some("gm-sync-notes"),
+        ..Seed::BASE
+    },
+    Seed {
         mailboxes: &[DESIGN],
         from: PLOY,
         to: &[ME_WORK],

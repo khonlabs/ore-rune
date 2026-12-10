@@ -55,6 +55,37 @@ fn plain_text_marks_each_item() {
 }
 
 #[test]
+fn mail_keeps_its_lines_and_only_a_marked_line_heads_what_follows() {
+    let mail = Text::parse_mail(
+        "Dear Ms Smith:\n\nReader: done, today\nComposer: starts tomorrow\n\n- One\n- Two\n\n# Next\n\nPloy\nDesign",
+    );
+    assert_eq!(
+        mail.blocks(),
+        [
+            Block::Paragraph("Dear Ms Smith:".to_owned()),
+            Block::Paragraph("Reader: done, today\nComposer: starts tomorrow".to_owned()),
+            item("One"),
+            item("Two"),
+            Block::Heading("Next".to_owned()),
+            Block::Paragraph("Ploy\nDesign".to_owned()),
+        ]
+    );
+    assert_eq!(
+        mail.plain(),
+        "Dear Ms Smith:\nReader: done, today\nComposer: starts tomorrow\n• One\n• Two\nNext\nPloy\nDesign"
+    );
+    // The same words as an answer run together, the salutation heading them.
+    assert_eq!(Text::parse("Dear Ms Smith:\n\nPloy\nDesign").blocks()[0], Block::Heading("Dear Ms Smith:".to_owned()));
+    assert_eq!(Text::parse("Dear Ms Smith:\n\nPloy\nDesign").blocks()[1], Block::Paragraph("Ploy Design".to_owned()));
+}
+
+#[test]
+fn the_cells_of_a_table_in_mail_stand_apart() {
+    let row = Text::parse_mail("Reader\tdone\ttoday");
+    assert_eq!(row.blocks(), [Block::Paragraph("Reader · done · today".to_owned())]);
+}
+
+#[test]
 fn nothing_reads_as_no_blocks() {
     assert!(Text::parse("  \n\n ").is_empty());
 }
@@ -87,4 +118,18 @@ fn line_endings_are_unix() {
 fn inline_code_marks_go_but_a_lone_backtick_stays() {
     assert_eq!(inline("run `cargo test`"), "run cargo test");
     assert_eq!(inline("it`s"), "it`s");
+}
+
+#[test]
+fn an_answer_written_as_markdown_reads_into_the_same_blocks() {
+    let text = Text::parse(
+        "# Reader, round two\nPloy sent the mockups.\nThey are on the grid.\n\nAction items:\n- Answer Ploy\n- Start the composer\n\nThen:\n1. Ship",
+    );
+    let written = text.markdown();
+    assert_eq!(
+        written,
+        "## Reader, round two\n\nPloy sent the mockups. They are on the grid.\n\nAction items:\n\n- Answer Ploy\n- Start the composer\n\nThen:\n\n1. Ship"
+    );
+    assert_eq!(Text::parse(&written), text);
+    assert_eq!(Text::default().markdown(), "");
 }

@@ -2876,6 +2876,7 @@ dependencies = [
 name = "ore-ai"
 version = "0.1.13"
 dependencies = [
+ "base64 0.22.1",
  "ore-core",
  "percent-encoding",
  "serde_json",
@@ -2914,6 +2915,7 @@ dependencies = [
  "ore-calendar",
  "ore-core",
  "ore-feature-accounts",
+ "ore-feature-assistant",
  "ore-feature-calendar",
  "ore-feature-composer",
  "ore-feature-message-list",
@@ -2943,6 +2945,17 @@ dependencies = [
 name = "ore-feature-accounts"
 version = "0.1.13"
 dependencies = [
+ "ore-core",
+ "ore-ui",
+ "rune",
+ "rune-kit",
+]
+
+[[package]]
+name = "ore-feature-assistant"
+version = "0.1.12"
+dependencies = [
+ "ore-ai",
  "ore-core",
  "ore-ui",
  "rune",
@@ -3097,6 +3110,7 @@ name = "ore-store"
 version = "0.1.13"
 dependencies = [
  "jiff",
+ "ore-ai",
  "ore-calendar",
  "ore-core",
  "rusqlite",

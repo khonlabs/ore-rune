@@ -23,6 +23,10 @@
 //! shown at once the next time: read back with [`Disk::recall_logo`], written with
 //! [`Disk::keep_logo`], and all forgotten with [`Disk::clear_logos`].
 //!
+//! The person's chats with the assistant are kept there too, about the mail beside them: handed
+//! over with the mail as the file opens ([`Loaded::chats`]), and written as they change
+//! ([`Disk::keep_chats`]). Chats that can't be read are let go, as calendars are.
+//!
 //! A file that couldn't be opened is left as it was. The person can have it opened again
 //! ([`Disk::open`]), or set aside, its files moved into a backup, and a new one opened in its
 //! place ([`Disk::start_over`]).
@@ -43,6 +47,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+use ore_ai::{AskId, ChatChange, KeptChat};
 use ore_calendar::store::{CalendarChanges, CalendarStore};
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, excerpt};
@@ -93,6 +98,9 @@ pub(crate) enum Done {
     /// A message's calendar file, for its invitation: `None` where its bytes aren't on this
     /// computer.
     Invitation(MessageId, Result<Option<Arc<[u8]>>, String>),
+    /// The files a request of the assistant's reads, in the order asked: `None` for each whose
+    /// bytes aren't on this computer, or couldn't be read.
+    Files(AskId, Vec<Option<Arc<[u8]>>>),
     /// What a composer starts from: the text and files of the message it answers or goes on with.
     Original(ComposerId, Original),
     /// What an earlier run kept of a domain's logo: `None` where nothing was, or it couldn't be
@@ -111,6 +119,11 @@ pub(crate) struct Loaded {
     /// Why the calendars kept couldn't be read, when they couldn't, as a sentence: they were let
     /// go, and `calendars` is empty, for each to be read again from its service.
     pub(crate) calendars_unread: Option<String>,
+    /// The person's chats with the assistant, in no order of their own.
+    pub(crate) chats: Vec<KeptChat>,
+    /// Why the chats kept couldn't be read, when they couldn't, as a sentence: they were let go,
+    /// and `chats` is empty.
+    pub(crate) chats_unread: Option<String>,
 }
 
 /// The window's side of the disk thread.
@@ -154,6 +167,11 @@ enum Job {
         file: FileRef,
         to: PathBuf,
     },
+    /// Read `files` whole, for the assistant's request `ask`.
+    Files {
+        ask: AskId,
+        files: Vec<FileRef>,
+    },
     /// Read `message`'s text and `files` for composer `composer`.
     Original {
         composer: ComposerId,
@@ -171,6 +189,8 @@ enum Job {
     },
     /// Forget every logo kept.
     ClearLogos,
+    /// Keep the chats with the assistant that changed, and forget those that are gone.
+    Chats(Vec<ChatChange>),
     Close,
 }
 
@@ -264,6 +284,13 @@ impl Disk {
         self.send(Job::WriteFile { id, file, to })
     }
 
+    /// Reads `files` whole, from what was saved before, for the assistant's request `ask`; they
+    /// come as [`Done::Files`]. False when the disk can't take it: it is closed, or its thread
+    /// stopped.
+    pub(crate) fn read_files(&mut self, ask: AskId, files: Vec<FileRef>) -> bool {
+        self.send(Job::Files { ask, files })
+    }
+
     /// Reads `message`'s text and its `files`, from what was saved before, for composer
     /// `composer`; they come as [`Done::Original`]. What can't be read is left out of it, for the
     /// composer to say. False when the disk can't take it: it is closed, or its thread stopped.
@@ -289,6 +316,14 @@ impl Disk {
     /// Forgets every logo kept: they are fetched again as they are next shown.
     pub(crate) fn clear_logos(&mut self) {
         self.send(Job::ClearLogos);
+    }
+
+    /// Writes what became of the person's chats with the assistant: each kept as it now is, or
+    /// forgotten. Nothing goes when none changed.
+    pub(crate) fn keep_chats(&mut self, changes: Vec<ChatChange>) {
+        if !changes.is_empty() {
+            self.send(Job::Chats(changes));
+        }
     }
 
     /// What the disk finished since the last look.
@@ -377,6 +412,10 @@ impl Keeper {
                 let written = self.write_file(&file, &to).map_err(|err| err.to_string());
                 self.answer(Done::Written(id, written));
             }
+            Job::Files { ask, files } => {
+                let read = files.iter().map(|file| self.file(file.message, &file.part).ok().flatten()).collect();
+                self.answer(Done::Files(ask, read));
+            }
             Job::Original { composer, message, files } => {
                 let original = self.original(message, files);
                 self.answer(Done::Original(composer, original));
@@ -388,6 +427,7 @@ impl Keeper {
             }
             Job::KeepLogo { domain, kept } => self.keep_logo(&domain, &kept),
             Job::ClearLogos => self.clear_logos(),
+            Job::Chats(changes) => self.keep_chats(&changes),
             Job::Close => {
                 self.scrub();
                 // Closing the connection folds its write-ahead log back into the file.
@@ -569,6 +609,15 @@ impl Keeper {
         }
     }
 
+    /// Writes what became of the chats. Chats that can't be written are as the file last had
+    /// them the next time it opens; the person hears of a failing disk from the mail that
+    /// couldn't be saved.
+    fn keep_chats(&mut self, changes: &[ChatChange]) {
+        if let Some(database) = &mut self.database {
+            database.save_chats(changes).ok();
+        }
+    }
+
     fn answer(&self, done: Done) {
         // Sending fails only once the window has gone, and with it anyone to wake.
         if self.answers.send(done).is_ok() {
@@ -591,7 +640,21 @@ fn load(path: &Path) -> Result<(Database, Loaded), String> {
         Ok(saved) => (CalendarStore::load(saved), None),
         Err(err) => (CalendarStore::new(), Some(let_calendars_go(&mut database, &err))),
     };
-    Ok((database, Loaded { mail, calendars, calendars_unread }))
+    let (chats, chats_unread) = match database.chats() {
+        Ok(chats) => (chats, None),
+        Err(err) => (Vec::new(), Some(let_chats_go(&mut database, &err))),
+    };
+    Ok((database, Loaded { mail, calendars, calendars_unread, chats, chats_unread }))
+}
+
+/// Lets go of the chats with the assistant `database` keeps, which can't be read, `err` saying
+/// why. What to tell the person of it.
+fn let_chats_go(database: &mut Database, err: &ore_store::Error) -> String {
+    // Should they stay, the next run finds them as unreadable and lets them go then.
+    database.clear_chats().ok();
+    format!(
+        "Ore couldn’t read the chats with the assistant it kept ({err}), so it let them go. Your mail is as it was."
+    )
 }
 
 /// Lets go of the calendars `database` keeps, which can't be read, `err` saying why, for each to

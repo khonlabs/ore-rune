@@ -2,7 +2,7 @@
 //! and while it is expanded its fields, its files and its actions. Files dropped on a composer
 //! attach to it.
 
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, Menu, MenuItem, State};
 
@@ -209,7 +209,7 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
                         .child(fields::body::<H>(id, writing, scheme)),
                 )
                 .children(files::chips::<H>(id, writing, scheme))
-                .children(assist::bar::<H>(id, writing, k, layer))
+                .children(assist::bar(host, id, writing, k, layer))
                 .child(actions::<H>(host, id, writing, k)),
             // Until what it starts from is read, a reply or a draft written elsewhere takes no
             // typing, which that would write over.
@@ -237,7 +237,7 @@ fn takes_files<H: ComposerHost>(panel: El, id: ComposerId, dropping: bool, k: &K
                 composer.dropping = over;
             }
         });
-    if dropping { panel.child(drop_target(k)) } else { panel }
+    if dropping { panel.child(widgets::drop_target(k, &icons::PAPERCLIP, "Drop to Attach")) } else { panel }
 }
 
 /// Clicking the bar itself minimizes or expands the composer, as the title bars it imitates do.
@@ -323,21 +323,6 @@ fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit
         .children(assist::button(host, id, writing, k))
         .child(el().grow(1.0))
         .child(discard.build(k).key(id.key("discard")))
-}
-
-/// Covers the composer while files are dragged over it: the whole of it takes them.
-fn drop_target(k: &Kit) -> El {
-    let c = &k.c;
-    col()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .gap(space::SM)
-        .radius(k.radius.lg)
-        .fill(k.alpha(c.bg_accent, 0.12))
-        .border(2.0, c.border_focus)
-        .a11y_hidden()
-        .child(icon(&icons::PAPERCLIP, 24.0).color(c.icon_accent))
-        .child(text("Drop to Attach").font(k.ty.ui_medium).color(c.text_accent))
 }
 
 fn toggle<H: ComposerHost>(host: &mut H, id: ComposerId) {

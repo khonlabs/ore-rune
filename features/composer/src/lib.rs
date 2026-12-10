@@ -33,7 +33,7 @@ mod panel;
 mod start;
 mod writing;
 
-use ore_ai::{AskId, Offer, Task};
+use ore_ai::{AskId, Setup, Task};
 use ore_core::{AccountId, Draft, DraftId, MailStore, MessageId, OutgoingAttachment};
 use ore_ui::Scheme;
 use ore_ui::keys::ShortcutGroup;
@@ -71,8 +71,9 @@ pub trait ComposerHost: 'static {
     /// Sends `draft`, kept in Drafts just before: its composer has closed, and keeping it until it
     /// has gone is the host's.
     fn send(&mut self, draft: Draft);
-    /// What the composer offers of the assistant, as the person set it up.
-    fn assistant(&self) -> Offer;
+    /// The assistant as the person set it up: what the composer offers of it, and how the person
+    /// writes.
+    fn assistant(&self) -> &Setup;
     /// Asks the assistant for `task` off the UI thread, as the request it gives back; hands the
     /// answer back with [`assisted`].
     fn assist(&mut self, task: Task) -> AskId;
@@ -84,6 +85,32 @@ pub trait ComposerHost: 'static {
 /// there is nothing to write from: no account, or no message to answer.
 pub fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
     start::open(host, request)
+}
+
+/// Starts a message from `text`, an email the assistant wrote for the person to read over and
+/// send, at `now`: an answer to a message, as `answering` says, or a new one from the first
+/// account. An answer to that message already being written comes forward and takes the text
+/// where the person is in it. False when there is nothing to write from.
+pub fn open_drafted<H: ComposerHost>(
+    host: &mut H,
+    answering: Option<(MessageId, ore_core::Answer)>,
+    text: String,
+    now: f64,
+) -> bool {
+    let request = match answering {
+        Some((message, answer)) => Request::Answer(message, answer),
+        None => Request::New(Box::default()),
+    };
+    start::open_saying(host, request, text, now)
+}
+
+/// Puts `text` in the message the expanded composer writes, at `now`: over what is selected in
+/// it, or where the caret is, as one step ⌘Z takes back. False when no composer is expanded and
+/// written in ([`Dock::takes_text`]).
+pub fn insert<H: ComposerHost>(host: &mut H, text: &str, now: f64) -> bool {
+    let Some(writing) = host.dock().expanded().and_then(|id| host.dock_mut().writing_mut(id)) else { return false };
+    writing.insert(text, now);
+    true
 }
 
 /// Starts composer `composer` with `original`, what the host read for it ([`ComposerHost::read_message`]).

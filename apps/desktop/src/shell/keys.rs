@@ -9,7 +9,8 @@
 //! Escape closes the open message, or lets go of the chosen ones, for the list alone. Then,
 //! while the mail shows, the reader's, on the chosen messages: e archives, ⌫ moves to Trash, r or
 //! ⌘R replies, ; opens up the whole conversation (see [`reader::on_key`]). ⇧⌘B shows and hides the
-//! sidebar whatever else is going on.
+//! sidebar whatever else is going on. ⌘J shows and hides the assistant beside the mail; pressed in
+//! a composer it is the composer's, which writes with AI there.
 //!
 //! Single keys act only while the person keeps them on and nothing takes typing; Settings lists
 //! every key from the same tables ([`shortcuts`]), and the menu bar offers what they do
@@ -17,6 +18,7 @@
 
 mod latin;
 
+use ore_feature_assistant as assistant;
 use ore_feature_calendar as calendar;
 use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
@@ -45,6 +47,8 @@ pub(crate) enum Action {
     ShowMail,
     ShowCalendar,
     Sidebar,
+    /// Shows the assistant's panel beside the mail, or hides it.
+    Assistant,
     BiggerText,
     SmallerText,
     ActualSize,
@@ -60,6 +64,9 @@ pub(crate) enum Action {
 pub(crate) const NEW_MESSAGE: Keys = Keys::single('c').or(&[command(ChordKey::Char('n'))]);
 /// ⇧⌘N: asks every server what changed, now. The chord works from wherever the keyboard is.
 pub(crate) const GET_MAIL: Keys = Keys::chords(&[command(ChordKey::Char('n')).with(ChordMod::Shift)]);
+/// ⌘J: shows and hides the assistant beside the mail. A composer the keyboard is in takes the key
+/// first, to write with AI there.
+pub(crate) const ASSISTANT: Keys = Keys::chords(&[command(ChordKey::Char('j'))]);
 /// No keys.
 const NONE: Keys = Keys::chords(&[]);
 /// ⌘Z: takes back the last change.
@@ -79,10 +86,11 @@ const WINDOW: [(Action, Keys); 5] = [
 /// a calendar view. The sidebar's are read before anything else, by `rune_kit`
 /// ([`shell::is_sidebar_toggle`], ⌃⌘S on a Mac besides ⇧⌘B): the table names them for Settings.
 /// ⌘+ is ⌘⇧= on a US keyboard, so ⌘= grows the text too.
-const VIEW: [(Action, Keys); 6] = [
+const VIEW: [(Action, Keys); 7] = [
     (Action::ShowMail, Keys::chords(mac_or(&[command_control('1')], &[alt('1')]))),
     (Action::ShowCalendar, Keys::chords(mac_or(&[command_control('2')], &[alt('2')]))),
     (Action::Sidebar, Keys::chords(&[command(ChordKey::Char('b')).with(ChordMod::Shift)])),
+    (Action::Assistant, ASSISTANT),
     (Action::BiggerText, Keys::chords(&[command(ChordKey::Char('+')), command(ChordKey::Char('='))])),
     (Action::SmallerText, Keys::chords(&[command(ChordKey::Char('-'))])),
     (Action::ActualSize, Keys::chords(&[command(ChordKey::Char('0'))])),
@@ -111,6 +119,7 @@ impl Action {
             Self::ShowMail => "Show Mail",
             Self::ShowCalendar => "Show Calendar",
             Self::Sidebar => "Show or Hide Sidebar",
+            Self::Assistant => "Show or Hide Assistant",
             Self::BiggerText => "Bigger Text",
             Self::SmallerText => "Smaller Text",
             Self::ActualSize => "Actual Size",
@@ -135,6 +144,7 @@ impl Action {
                 | Self::ShowMail
                 | Self::ShowCalendar
                 | Self::Sidebar
+                | Self::Assistant
                 | Self::BiggerText
                 | Self::SmallerText
                 | Self::ActualSize
@@ -143,11 +153,12 @@ impl Action {
 }
 
 impl Action {
-    /// Whether it does anything while `half` shows: getting mail, the size of the mail's text and
-    /// the list's keys are the mail's.
+    /// Whether it does anything while `half` shows: getting mail, the assistant beside the mail,
+    /// the size of the mail's text and the list's keys are the mail's.
     fn works_in(self, half: Half) -> bool {
         match self {
             Self::GetMail
+            | Self::Assistant
             | Self::BiggerText
             | Self::SmallerText
             | Self::ActualSize
@@ -183,6 +194,11 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let typing = tx.text_focused();
     let press = Press { event: ev, single: single_key(s, ev, tx) };
+    // The assistant's key is the composer's while a message is being written, wherever the
+    // keyboard is: it helps with the writing then.
+    if writes_with_ai(s) && ASSISTANT.matches(press, tx) {
+        return tx.key_repeat() || composer::assist(s);
+    }
     // While typing only chords match, and none of the calendar's means anything to a field.
     if s.half == Half::Calendar
         && let Some(command) = calendar::keys::command_for(press, tx)
@@ -218,6 +234,9 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
     let keys = tables().find(|(each, _)| *each == action).map_or(NONE, |&(_, keys)| keys);
     // While the calendar shows, a key it has is its alone: New Message's are New Event's.
     let keys = if s.half == Half::Calendar && calendar::keys::takes(&keys) { NONE } else { keys };
+    // While a message is being written the assistant's key reads beside Write with AI…, the
+    // composer's ([`composing`]).
+    let keys = if action == Action::Assistant && writes_with_ai(s) { NONE } else { keys };
     let (title, enabled) = match action {
         Action::Settings => ("Settings…", true),
         Action::Updates => match s.updates_offer() {
@@ -227,6 +246,10 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
         },
         Action::Sidebar if room::shows(s) => ("Hide Sidebar", true),
         Action::Sidebar => ("Show Sidebar", true),
+        Action::Assistant => {
+            let title = if s.assistant_panel.is_open() { "Hide Assistant" } else { "Show Assistant" };
+            (title, s.half == Half::Mail && s.mail == Mail::Open && assistant::offered(s))
+        }
         Action::NewMessage => (action.title(), !s.store.accounts().is_empty()),
         Action::GetMail => (action.title(), s.can_get_mail()),
         Action::ShowMail => (action.title(), s.half != Half::Mail),
@@ -240,6 +263,20 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
         _ => (action.title(), true),
     };
     Offer { command: action, title, keys, enabled }
+}
+
+/// Whether the assistant's key is the composer's now, its Write with AI…: while a message is being
+/// written. It shows and hides the assistant beside the mail otherwise.
+fn writes_with_ai(s: &App) -> bool {
+    s.dock.takes_text()
+}
+
+/// The composer's `offer` as the menu bar shows it: Write with AI… has the assistant's key only
+/// while a message is being written, the assistant beside the mail having it otherwise
+/// ([`offer`]), so the key is one item's.
+pub(super) fn composing(s: &App, offer: Offer<composer::Command>) -> Offer<composer::Command> {
+    let elsewhere = offer.command == composer::Command::Assist && !writes_with_ai(s);
+    Offer { keys: if elsewhere { NONE } else { offer.keys }, ..offer }
 }
 
 /// Every key, as Settings lists them: the window's for the mail and the list, the reader's, the
@@ -280,6 +317,7 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
             room::toggle(s);
             true
         }
+        Action::Assistant => s.mail == Mail::Open && assistant::toggle(s),
         Action::Settings => {
             s.settings.open();
             true

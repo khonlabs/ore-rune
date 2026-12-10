@@ -8,7 +8,7 @@ use ore_ui::keys::{Keys, Shortcut};
 use rune::{Chord, Key, KeyEvent, KeyPlatform, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
 use rune_kit::shell;
 
-use super::{Action, calendar, shortcuts, tables};
+use super::{ASSISTANT, Action, calendar, shortcuts, tables};
 use crate::app::{App, Half};
 use crate::testing::{click, command, press, reading, rows, settle, shift_command, texts, type_key, typing, window};
 
@@ -379,8 +379,14 @@ fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
 
     // A key means one thing in each half: in the mail every key but the calendar's; in the
     // calendar its own, the window's that work there but those it takes (New Message's are New
-    // Event's) and the composer's.
-    one_thing_each(&keys_of(&mail), "the mail");
+    // Event's) and the composer's. The assistant has one key wherever it helps: Write with AI…'s
+    // while a message is being written, the assistant's beside the mail otherwise.
+    let key_of = |does: &str| listed.iter().find(|shortcut| shortcut.does == does).unwrap().keys;
+    assert_eq!(key_of("Show or Hide Assistant"), key_of("Write with AI…"));
+    one_thing_each(&keys_of(&mail[..mail.len() - 1]), "the mail");
+    let mut written = keys_of(&mail);
+    written.retain(|keys| *keys != ASSISTANT);
+    one_thing_each(&written, "the mail, while a message is being written");
     let mut calendar = keys_of(&["Calendar", "Writing"]);
     let works_there = || tables().filter(|(action, _)| action.works_in(Half::Calendar));
     let taken: Vec<Action> =

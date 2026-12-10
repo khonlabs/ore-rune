@@ -22,6 +22,8 @@ struct Setup {
     store: MailStore,
     web: Arc<FakeWeb>,
     woken: mpsc::Receiver<()>,
+    /// The messages read for their words alone, as the assistant's chat asks.
+    read: Vec<MessageId>,
 }
 
 fn setup(web: FakeWeb) -> Setup {
@@ -33,7 +35,7 @@ fn setup(web: FakeWeb) -> Setup {
     let mut disk = Disk::start(Source::Memory, wake.clone());
     let mut store = fixture::demo();
     disk.save(store.take_changes(), CalendarChanges::default());
-    Setup { bodies: Bodies::new(web.clone(), wake), disk, store, web, woken }
+    Setup { bodies: Bodies::new(web.clone(), wake), disk, store, web, woken, read: Vec::new() }
 }
 
 impl Setup {
@@ -54,7 +56,7 @@ impl Setup {
                 changed |= self.bodies.arrived(message, body.unwrap());
             }
         }
-        self.bodies.refresh(&mut self.disk, shown, |_| allows_web) | changed
+        self.bodies.refresh(&mut self.disk, shown, &self.read, |_| allows_web) | changed
     }
 
     /// Refreshes until everything asked for has come, as the window does each time it's woken.

@@ -7,7 +7,9 @@
 //! goes to [`MessageListHost::choose`] as a [`selection::Event`], and the list keeps several chosen
 //! rows to the ones it shows. A secondary press on a row (right-click, ⌃-click, the Menu key)
 //! asks the host for its context menu ([`MessageListHost::open_menu`]), and the rows the menu acts
-//! on show outlined while it is open.
+//! on show outlined while it is open. A press on a row that travels carries it out of the list,
+//! with every chosen row when it is one of them, for what in the window takes mail let go on it
+//! ([`carrying`]).
 //!
 //! Above the rows, a search field takes Gmail's operators ([`SearchQuery`]). Words a search looks
 //! for in bodies are found by the host off the UI thread ([`MessageListHost::find_in_bodies`],
@@ -25,6 +27,7 @@
 
 #![forbid(unsafe_code)]
 
+mod carrying;
 mod excerpts;
 mod field;
 mod motion;
@@ -125,6 +128,8 @@ pub struct MessageList {
     /// When the day the rows' dates count from ends, as last looked: "Yesterday" and the weekdays
     /// move on past it, or as soon as the clock or the time zone moves to another day.
     dates_until: Option<Timestamp>,
+    /// The rows the pointer carries out of the list: none while it carries nothing.
+    carried: Vec<MessageId>,
 }
 
 /// Which list shows. Each scrolls on its own, and another crossfades in: the end seen of one is
@@ -233,7 +238,7 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
 
     // The row in view: the open message, or the end of the run ⇧ last drew.
     let focus = host.selection().focus().filter(|id| ids.contains(id)).map(row::key);
-    let row_scheme = scheme.clone();
+    let row_scheme = Rc::new(scheme.clone());
     let now = format::now();
     // While the servers hold older mail, or have something to say of a search, a footer row
     // follows the last message's.
@@ -301,6 +306,12 @@ fn choose<H: MessageListHost>(host: &mut H, event: Choice) -> bool {
     let before = host.selection().clone();
     host.choose(event);
     *host.selection() != before
+}
+
+/// Carries `row` out of the list, with every chosen row when it is one of them, as a press on it
+/// that travels does, and holds it there: the rows show faint in their places.
+pub fn carry<H: MessageListHost>(host: &mut H, row: MessageId) {
+    host.message_list_mut().carried = host.selection().carried(row).0;
 }
 
 /// Puts typing in the search field, its text selected to type over, as ⌘F does.

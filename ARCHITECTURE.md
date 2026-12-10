@@ -70,8 +70,12 @@ ore-rune/
 │           │               ใส่ของที่ดาวน์โหลดแล้วตอน quit หรือ Restart to Update (แถวใน Settings, ปุ่มท้าย sidebar, เมนู Ore),
 │           │               ใส่ไม่ได้หลังผู้ใช้กด Restart → notice; `khon_labs()` = `ore_update::Updater` บน Mac และ Windows
 │           ├── app/assistant ผู้ช่วย AI บน key ของผู้ใช้: `Assistant` (`Setup` + worker `ore-ai` ถามได้ 3 อันพร้อมกัน) ถาม
-│           │               model, ขอรายชื่อ model, เก็บ/ลืม key ใน `Vault`; คำตอบกลับไปตาม `Purpose` (สรุปของ reader,
-│           │               ผู้ช่วยเขียนของ composer); `Offline` = demo, scene และ test ไปไม่ถึง provider
+│           │               model, ขอรายชื่อ model, เก็บ/ลืม key ใน `Vault`; คำตอบกลับไปตาม `Purpose` (สรุปและคำแปลของ
+│           │               reader, ผู้ช่วยเขียนของ composer, แชตข้างเมล, Writing Style ของ settings); `Offline` = demo,
+│           │               scene และ test ไปไม่ถึง provider
+│           │               · assistant/reads.rs (`Reads`: คำถามของแชต และ style ที่กำลังเรียน รอ body ของเมลที่ต้อง
+│           │                 อ่าน ทีละ 8 ผ่าน `Bodies` แล้วรอ bytes ของไฟล์ที่ผู้ใช้เพิ่มจาก disk thread: `Files`)
+│           │               · assistant/coming.rs (`Coming`: คำตอบที่ worker เขียนมาทีละส่วน + ธง Stop)
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ); scenes/calendar: ปฏิทิน, scenes/assistant: provider
 │           │               ของ demo ใน memory ที่ตอบแบบ Claude
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
@@ -81,7 +85,7 @@ ore-rune/
 │           ├── app/choosing สิ่งที่เลือกใน list และ reader ที่ตามไป: รัน `selection::step` ที่เดียว แล้ว `Reader::leave` หรือ
 │           │               `Reader::open(Arrival)` (เมลมาจากด้านที่ list ถือมันไว้), mark read เมลที่เปิด
 │           ├── app/disk    thread เก็บเมลและปฏิทินลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน
-│           │               body, ตัด excerpt, เขียนไฟล์แนบออก, จำ logo ของ domain, ปิดตอน quit
+│           │               body, ตัด excerpt, เขียนไฟล์แนบออก, อ่านไฟล์แนบให้ผู้ช่วย, จำ logo ของ domain, ปิดตอน quit
 │           ├── app/serving worker ต่อ connection (`serve` / `stream`): ทำ job ทีละอัน, ส่งผลกลับ, ปลุกหน้าต่างตอนจบ
 │           ├── app/files   ไฟล์แนบที่เปิดและบันทึก: `Transfers` (state machine ต่อการเปิด/บันทึก), เขียนทั้งก้อน,
 │           │               ย้ายไปที่ผู้ใช้เลือกบน thread ของมันเอง, ติด mark ของระบบ (quarantine)
@@ -109,7 +113,9 @@ ore-rune/
 │           │               · notices.rs (แถบ notice ใต้ content)
 │           │               · room.rs (ที่ที่หน้าต่างเหลือให้ sidebar ข้าง list 280 กับ reader 360: dock แคบลงได้ถึงความกว้าง
 │           │               ต่ำสุดของมัน น้อยกว่านั้นพับเก็บ แล้วลอยทับ content เมื่อเรียก (`floating_sidebar`) เพราะปุ่มของ rune-kit
-│           │               เปิดแบบ dock เสมอ; sidebar ที่ dock ไว้คงตามที่คนจัด ไว้ใช้ตอนหน้าต่างกว้างอีกและเปิดครั้งหน้า)
+│           │               เปิดแบบ dock เสมอ; sidebar ที่ dock ไว้คงตามที่คนจัด ไว้ใช้ตอนหน้าต่างกว้างอีกและเปิดครั้งหน้า;
+│           │               `Beside`: แผงผู้ช่วย dock ข้าง reader (sidebar พับก่อน reader จะแคบกว่า 480) หรือลอยทับ reader
+│           │               เมื่อหน้าต่างแคบกว่า 1018)
 │           │               · unopened.rs (หน้าเปิดเมลไม่ได้)
 │           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
@@ -119,6 +125,7 @@ ore-rune/
 │   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A, Escape), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
 │   │                       excerpt และ face ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again),
 │   │                       ค้นบน server (`servers`: ถามเมื่อหยุดพิมพ์, หน้าถัดไปเมื่อใกล้ท้าย, แถวท้ายบอกสถานะ),
+│   │                       ลากแถวออกจาก list (`carrying`: payload `ore_core::Carried` ให้สิ่งที่รับเมลในหน้าต่าง),
 │   │                       list ขยับอย่างไรจากที่แสดงไปที่แสดงต่อ (`motion`: `Shown`)
 │   ├── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El; ประวัติที่
 │   │                       quote และ signature ตัดไว้หลังจุดสามจุดแบบ Gmail), ขออนุญาตโหลดรูปจากเว็บ,
@@ -126,10 +133,19 @@ ore-rune/
 │   │                       Read, Flag — ปุ่ม toolbar, คีย์เดี่ยว, context menu ของแถว), หลายข้อความ (กองการ์ด + ปุ่มหลัก),
 │   │                       เขียนตอบ (Reply / Reply All / Forward, Edit Draft), อ่านแบบ Thread หรือ Chat (bubble ต่อข้อความ,
 │   │                       virtual list, `Unfold`), Copy as Markdown (state machine `Transcript`), สรุป conversation ด้วย AI
-│   │                       (`summary`: state machine `Summary`, การ์ดเหนือ conversation)
+│   │                       (`summary`: state machine `Summary`, การ์ดเหนือ conversation), แปลข้อความแทนที่ในที่เดิม
+│   │                       (`translation`: state machine `Translation` ต่อข้อความ, ทั้ง conversation, Show Original;
+│   │                       `words`: วาด `ore_ai::Text` ให้การ์ดสรุปและคำแปล)
 │   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง), field, ไฟล์ที่แนบ,
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง, ผู้ช่วยเขียน (`assist`: state machine `Assist`,
-│   │                       Write / Rewrite ›, ⌘J)
+│   │                       Write / Rewrite › (รวม Translate To ›), ⌘J)
+│   ├── assistant/          ore-feature-assistant: แชตข้างเมล (`Panel`: แชตต่อ conversation หรือชุดเมลที่เลือก, state machine
+│   │                       `chat::Phase`), ชิปของเมลที่ model อ่าน, เมลอื่นที่เพิ่มเข้ามา (`adding`: `@` mention ใน field,
+│   │                       state machine `Adding`; ชิปแนะนำ; Add to Assistant จากเมนูของแถว), ไฟล์แนบที่เพิ่มให้ model
+│   │                       อ่าน (ชิป, `@`, เมนูของไฟล์ใน reader), starter, คำตอบที่อ้างเมลด้วย
+│   │                       `[n]`, การ์ด Draft ที่ส่งต่อให้ composer (Reply / Reply All / New Message / Insert), ปุ่ม ✦ บน
+│   │                       toolbar และ ⌘J, ประวัติแชต (`history`: เมนูของแชตที่เก็บไว้, `Panel::take_changes` /
+│   │                       `restore` ให้ app เก็บลง disk), รับเมลที่ลากมาวางบนแผง (`taking`)
 │   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไปและ draft ที่ server
 │   │                       ไม่ยอมเก็บ (state machine `Outbox`), Send Again / Try Now / Edit / Open / Discard…
 │   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
@@ -151,8 +167,14 @@ ore-rune/
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-ai/             ผู้ช่วย AI แบบ domain ล้วน (ไม่มี UI/IO): `Provider` (OpenAI, Gemini, Claude, server ที่พูด API
 │   │                       ของ OpenAI), `Setup` (สิ่งที่ผู้ใช้ตั้ง + `Offer`: Off / Unready / Ready), `Endpoint`, `Task` +
-│   │                       `Prompt` (สรุป, เขียน, เขียนใหม่ ห้าแบบ), `wire` (`Call` ของแต่ละ provider และอ่านคำตอบ, รายชื่อ
-│   │                       model), `Failure` (ประโยคที่บอกผู้ใช้), `Text` (คำตอบเป็นย่อหน้า หัวข้อ และรายการ), `Asking`
+│   │                       `Prompt` (สรุป, แปล, เขียน, เขียนใหม่ ห้าแบบหรือเป็นอีกภาษา), `wire` (`Call` ของแต่ละ provider และอ่านคำตอบ, รายชื่อ
+│   │                       model), `Failure` (ประโยคที่บอกผู้ใช้), `Text` (คำตอบเป็นย่อหน้า หัวข้อ และรายการ), `Asking`;
+│   │                       แชต: `Source` (conversation, เมลที่เลือก, คน, คำค้น) → `read` → `Reading` (เมลมีเลขกำกับ
+│   │                       `Numbers`) → `brief` (เขียนลง `<mail>` ตามงบ), `Question` + `Starter`, `Reply` (`Part::Said` /
+│   │                       `Part::Draft`, `cites`), `Listening` (คำตอบแบบ stream ของแต่ละ provider), `style` (Write in My
+│   │                       Style: เมลที่ account ส่งเอง `sent`, ตัวอย่าง `samples`, style guide `guide`, address ที่เก็บ
+│   │                       `kept_under`), `Language`, `files` (ไฟล์แนบที่ model อ่านได้: `Kind` = ข้อความ หรือ PDF /
+│   │                       รูปที่ส่งทั้งไฟล์, `GivenFile` → `ReadFile` → `Enclosure` ในรูปของแต่ละ provider)
 │   ├── ore-calendar/       ปฏิทินแบบ domain ล้วน (ไม่มี UI/IO): Calendar (+ `CalendarEdit`: ค่าที่ sheet Calendar
 │   │                       Settings แก้และการเปลี่ยนที่มันได้), Event (+ `EventId` ของแถวและ occurrence),
 │   │                       EventTime/InstanceStart (เวลา + zone IANA), Rule + Recurrence (RRULE/RDATE/EXDATE/EXRULE),
@@ -196,7 +218,8 @@ ore-rune/
 │   │                       ต้นของ text part ที่ server ให้ ก่อนอ่านทั้งฉบับ) — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น (ยกเว้น API บนเครื่องนี้: `http:` ไป loopback, ไม่ผ่าน proxy
 │   │                       ไม่ redirect), จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls);
-│   │                       `Http`: request ไป API ของ service (method, header, body → status ใดก็ได้ + body);
+│   │                       `Http`: request ไป API ของ service (method, header, body → status ใดก็ได้ + body;
+│   │                       `listen` ส่งคำตอบให้ผู้ฟังทีละส่วนตามที่มา และเลิกเมื่อผู้ฟังบอกพอ);
 │   │                       `stream`: connection ไป mail server (TCP, TLS ตั้งแต่ byte แรกหรือหลัง STARTTLS, `HangUp`
 │   │                       จาก thread อื่น)
 │   ├── ore-oauth/          sign in ด้วย OAuth 2.0 สำหรับ native app: หน้า sign in ใน browser (`Authorization`, `Pkce`),
@@ -206,8 +229,9 @@ ore-rune/
 │   ├── ore-smtp/           SMTP client บน connection ใดก็ได้: อ่าน reply, EHLO, STARTTLS, sign in (AUTH PLAIN/LOGIN),
 │   │                       ส่งทีละข้อความ (MAIL/RCPT/DATA)
 │   ├── ore-store/          เมลและปฏิทินบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load /
-│   │                       body / write_file / search_bodies / search_text / logo ของ domain / save_calendars /
-│   │                       load_calendars / clear_calendars / scrub (ร่องรอยของสิ่งที่ลบไม่เหลือในไฟล์)
+│   │                       body / write_file / search_bodies / search_text / logo ของ domain / แชตกับผู้ช่วย
+│   │                       (chats / save_chats / clear_chats) / save_calendars / load_calendars / clear_calendars /
+│   │                       scrub (ร่องรอยของสิ่งที่ลบไม่เหลือในไฟล์); record ที่เป็น JSON เขียนอ่านทีละ field (`json`)
 │   ├── ore-sync/           sync กับ server และส่งเมล: `Session` (สิ่งที่ขอ server ทุกชนิด), `Transport` (สิ่งที่ส่งเมล),
 │   │                       `run(Job)` บน worker ของ account, `Syncing` (ระหว่าง state machine กับ store),
 │   │                       `imap::ImapSession` (session ของ IMAP), `imap::ImapTransport` (ส่งผ่าน SMTP + file สำเนาใน
@@ -258,11 +282,11 @@ ore-rune/
 ```text
 apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-kit
       │              │
-      ├──────────────┼────────▶ crates/ore-ai ──▶ ore-core, serde_json, percent-encoding
+      ├──────────────┼────────▶ crates/ore-ai ──▶ ore-core, serde_json, percent-encoding, base64
       ├──────────────┼────────▶ crates/ore-calendar ──▶ ore-core, jiff, jiff-tzdb
       ├──────────────┴────────▶ crates/ore-core ──▶ jiff
       ├─▶ crates/ore-mime ──────────▲
-      ├─▶ crates/ore-store ─────────┤ ──▶ rusqlite (SQLite bundled), ore-calendar, serde_json
+      ├─▶ crates/ore-store ─────────┤ ──▶ rusqlite (SQLite bundled), ore-calendar, ore-ai, serde_json
       ├─▶ crates/ore-sync ──────────┘
       ├─▶ crates/ore-imap, ore-smtp ──▶ crates/ore-net
       ├─▶ crates/ore-oauth ──▶ crates/ore-net, ore-core, serde_json, sha2
@@ -565,7 +589,7 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   ระหว่างรอ. `transcript()` (core): `# หัวเรื่องของฉบับแรก`, แต่ละฉบับเก่าสุดก่อน `**ชื่อ** · วันเวลา`, `markdown(fresh)`,
   `*Attached: …*`, คั่นด้วย `---`; `markdown` เขียน inline style/link ให้ถูก (marker ไม่ครอบช่องว่าง, fence ยาวกว่า backtick
   ใน code, `<href>`), ตาราง pipe, รูปเป็น `[Image: alt]` ไม่ใส่ URL
-- **ยังไม่มี** — แปลภาษา (Translate / Show Original / auto): ต้องเลือก backend, ความเป็นส่วนตัว และค่าใช้จ่ายก่อน
+- **แปลภาษา** — ผ่านผู้ช่วย AI บน key ของผู้ใช้ (ดู "ผู้ช่วย AI › แปล"); ไม่มีการแปลอัตโนมัติ: ทุกครั้งคือผู้ใช้กดเอง
 
 ## Avatars (`ore_core::avatar`, `store/logos.rs`, `app/avatars`)
 
@@ -616,7 +640,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   บน Windows แทนตัวที่ file system ไม่รับ (`<>"|?*`) ด้วย `-` และใส่ `_` หน้าชื่อ device (`CON`, `nul.txt`); chip,
   การประเมินความเสี่ยง และไฟล์ที่เขียนใช้ชื่อเดียวกันนี้ เพราะนามสกุลของมันคือสิ่งที่ระบบใช้เลือก app ที่เปิด
 - **reader** — chip ต่อไฟล์ (ไอคอน · ชื่อ · ขนาด · ปุ่ม Save; tooltip บอกชื่อตามที่ส่งมาเมื่อการ clean เปลี่ยนมัน):
-  กด chip = เปิด, ปุ่ม = บันทึก, context menu มีทั้งสอง; ระหว่างบันทึก `Loader` ขนาดเท่าปุ่มแทนที่ปุ่ม (เปิดเขียน copy
+  กด chip = เปิด, ปุ่ม = บันทึก, context menu มีทั้งสอง และ Add to Assistant เมื่อผู้ช่วยอ่านไฟล์ชนิดนั้นได้ (ดูผู้ช่วย AI);
+  ระหว่างบันทึก `Loader` ขนาดเท่าปุ่มแทนที่ปุ่ม (เปิดเขียน copy
   ใน disk เครื่องเองเสร็จในไม่กี่ ms จึงไม่แสดง); ไฟล์ที่ `file_risk::assess` บอกว่าเสี่ยง (run code, ไม่ใช่ชนิดที่ผู้ส่งบอก,
   เปิดเป็นหน้าเว็บ) ขึ้น dialog บอกเหตุผล — Cancel เป็น default เปิดได้ต้องกด Open Anyway เท่านั้น
   (`reader::ask_before_opening` เปิดคำถามโดยไม่เปิดไฟล์ สำหรับ scene `open-file`)
@@ -2715,7 +2740,7 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
     commit + push repo updates (deploy key) และสร้าง GitHub release
   - ไฟล์เกิน 25 MiB (ขีดของ Pages) ไม่ปล่อย
 
-## ผู้ช่วย AI (`ore-ai`, `reader/summary`, `composer/assist`, `settings/ai`, `app/assistant`)
+## ผู้ช่วย AI (`ore-ai`, `reader/summary`, `reader/translation`, `composer/assist`, `features/assistant`, `settings/ai`, `settings/ai/style`, `app/assistant`)
 
 ผู้ใช้เอา key ของตัวเองมา (BYOK): OpenAI, Google Gemini, Anthropic Claude หรือ server ใดก็ได้ที่พูด Chat Completions ของ
 OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server กลาง ไม่ส่งอะไรจนผู้ใช้เลือก provider และไม่ส่งอะไรนอกจาก
@@ -2725,6 +2750,13 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   (`Endpoint::parse`: `https:` หรือ `http:` ไปเครื่องนี้เท่านั้น), และว่ามี key อยู่ใน keychain ไหม (flag เท่านั้น ไม่ใช่ key).
   เปลี่ยนเป็น `Change` → `Setup::apply` + `Preference::Ai` (prefs: `ai.provider`, `ai.endpoint`, `ai.<provider>.model`,
   `ai.<provider>.key`). `offer()`: `Off` (ไม่มีปุ่ม AI ที่ไหน), `Unready` (ปุ่มพาไป Settings › AI), `Ready` (ถามได้)
+- **ภาษา (`Language`, `Setup::language`, `App::reads_in`)** — แถว Language ใน Settings › AI (`settings-ai-language`, prefs
+  `ai.language`): Automatic (`None`) หรือหนึ่งใน `Language::ALL` (`Language::title`: ชื่อที่เจ้าของภาษาเรียก · ชื่ออังกฤษ).
+  ภาษาที่ผู้ใช้อ่าน = `App::reads_in()`: ที่เลือกไว้ → ภาษาของเครื่อง (`Outside::system_language` จาก
+  `rune::system_languages()` ผ่าน `Language::of_locale`) → English; ใช้เป็นปลายทางของการแปลและชื่อ starter ของแชต
+  (`ReaderHost::reads_in`, `AssistantHost::reads_in`). สรุปและคำตอบยังตามภาษาของเมลเมื่อเป็น Automatic. `Language::of(text)`
+  เดาภาษาของข้อความ: ตัวอักษรเฉพาะภาษา (`Script`) ก่อน, ภาษาที่ใช้อักษรละตินร่วมกันดูจากคำสั้นที่ใช้บ่อย (ต้องเจออย่างน้อย 3
+  และมากกว่าภาษารองเท่าตัว ไม่งั้นไม่เดา)
 - **key** — พิมพ์ใน secure field → `SettingsHost::keep_key` → worker `ore-ai` เก็บใน `Vault` (`SystemKeychain` service
   `com.khonlabs.ore.ai`, ชื่อ = `Provider::name`), flag ตั้งหลัง keychain ยืนยันเท่านั้น; อ่านจาก keychain ทุกครั้งที่ job ถาม
   (ไม่ถือไว้ใน memory); keychain บอกว่าไม่มี → `Failure::NoKey` แล้ว flag ถูกล้างให้ Settings ขอใหม่. Remove Key ลืมบน worker
@@ -2736,26 +2768,171 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   (`NotSetUp`, `NoKey`, `Keychain`, `KeyRefused`, `NoModel`, `Limited`, `TooLong`, `Busy`, `Declined`, `Empty`, `Refused`,
   `Unreachable`, `Unanswered`, `Garbled`) เป็นประโยคที่บอกผู้ใช้ได้เลย; `needs_setup()` → ปุ่ม Open Settings
 - **prompt (`Task` → `Prompt`)** — `Summarize { conversation }` (transcript Markdown ของทั้ง conversation), `Write { instructions,
-  context }`, `Rewrite { text, how, context }` (`Rewrite::ALL`: Improve, Proofread, Shorten, Formal, Friendly); `Context` = ผู้เขียน,
+  context }`, `Rewrite { text, how, context }` (`Rewrite::ALL`: Improve, Proofread, Shorten, Formal, Friendly; และ
+  `Translate(Language)`), `Translate { text, to }` (ข้อความของเมลหนึ่งฉบับ เป็นภาษาที่ผู้ใช้อ่าน); `Context` = ผู้เขียน,
   ผู้รับ, subject, draft, เมลที่ quote, และว่า draft มี signature อยู่แล้วไหม (มี → model ไม่ลงชื่อ). สิ่งที่มาจากเมลอยู่ใน fence
   (`<conversation>`, `<draft>`, `<text>`) และ `GROUND_RULES` บอกว่าเป็นข้อมูล ไม่ใช่คำสั่ง; เขียนในภาษาของข้อความหรือของคำสั่ง;
   เมลถูกตัดที่ `MOST_READ` (48,000 ตัวอักษร); Write ไม่มีบรรทัด subject ไม่มีช่องให้เติม ไม่แต่งสิ่งที่ไม่รู้. คำตอบผ่าน `tidy`
   (ตัด code block, quote หรือ tag ที่ห่อ, บรรทัด subject, ความคิดที่ model บนเครื่องเขียนก่อนตอบ) แล้ว `Text::parse` เป็น `Block`
   (ย่อหน้า, หัวข้อ, รายการ) ที่ feature วาดเอง ไม่ render Markdown ของ model
-- **สรุป (`reader/summary`)** — state machine `Summary`: Idle → Gathering(MessageId) (body ทุกฉบับใน conversation ต้องมาก่อน
-  เหมือน Copy as Markdown) → Asking(AskId) → Shown(Text) | Failed(Failure); ปุ่ม ✦ ข้าง Copy ใน header (`reader-summarize`) และ
-  Message › Summarize Conversation; การ์ด `reader-summary` เหนือ conversation (Copy, Close, Try Again, Open Settings); เปิดเมลอื่น
-  = ทิ้ง (คำตอบที่มาทีหลังไม่ตรง `AskId` → ไม่สนใจ)
+- **สรุป (`reader/summary`)** — state machine `Summary`: Idle → Gathering { open, of } (body ที่มันอ่านต้องมาก่อน เหมือน Copy as
+  Markdown) → Asking { ask, of } → Shown { of, text } | Failed { of, why }; `of` = `Summed::Conversation` (ทั้ง conversation) หรือ
+  `Summed::Message(id)` (ฉบับเดียว) — มีสรุปได้ทีละอัน ขออันใหม่แทนอันเดิม. ทั้ง conversation: ปุ่ม ✦ ข้าง Copy ใน header
+  (`reader-summarize`) และ Message › Summarize Conversation → การ์ด `reader-summary` เหนือ conversation. ฉบับเดียว: ปุ่ม ✦ บนการ์ด
+  หรือ bubble ที่เปิดอยู่ (`reader-message-{id}-summarize`, กดซ้ำ = ปิด/หยุด) และ Summarize Message ในเมนูของ bubble
+  (`reader-menu-summarize`) — เฉพาะ conversation ที่มีมากกว่าหนึ่งฉบับ (ฉบับเดียวทั้ง conversation ใช้ปุ่มของ header) → การ์ด
+  เดียวกันชื่อ "Summary of This Message" เหนือเนื้อหาของฉบับนั้น (`summary::of_message`); อ่าน body ของฉบับนั้นฉบับเดียว
+  (`transcript::written_of`). การ์ดมี Copy, Close, Try Again (ถามสิ่งเดิม), Open Settings; เปิดเมลอื่น = ทิ้ง (คำตอบที่มาทีหลังไม่ตรง
+  `AskId` → ไม่สนใจ)
+- **แปล (`reader/translation`)** — state machine `Translation` ต่อข้อความ: None → Gathering(Language) (รอ body) →
+  Asking { ask, to } → Translated(Said) ⇄ Original(Said) | Failed { why, to }; `Translations` เก็บต่อ `MessageId` (ใหม่สุด 200,
+  ที่กำลังมาไม่ถูกทิ้ง), อยู่ตลอด run: กลับมาเปิดเมลเดิมไม่ถามซ้ำ, ออกจาก conversation ทิ้งเฉพาะที่ยัง Gathering. สิ่งที่ส่ง =
+  `plain(fresh(document))` ของฉบับนั้น (ไม่รวมประวัติที่ quote) ใน `<text>` กับ `Task::Translate { text, to }`; คำตอบอ่านด้วย
+  `Text::parse_mail` (คงการขึ้นบรรทัดของเมล, cell ของตารางคั่นด้วย ` · `, เฉพาะบรรทัดที่ mark ไว้เท่านั้นที่เป็นหัวข้อ) แล้ววาดแทน
+  body ในที่เดิม (`reader-translated-{id}`) ใต้แถบ `reader-translation-{id}` ("Translated to English · Show Original" /
+  "Translating… · Stop" / เหตุที่ล้ม + Try Again, Open Settings, Dismiss); การ์ดที่ยุบอยู่แสดงต้นคำแปลแทน preview; ไฟล์แนบยังอยู่.
+  สามระดับ: ปุ่มลูกโลกบนการ์ด/bubble (`reader-message-{id}-translate`, ถามเสมอ), เมนูของ bubble (`reader-menu-translate`),
+  และทั้ง conversation (`reader-translate` ใน header, Message › Translate Conversation = `Act::Translate`): แปลเฉพาะฉบับของ
+  คนอื่นที่ preview ไม่ได้อยู่ในภาษาที่ผู้ใช้อ่านชัด ๆ (`foreign`, memo ด้วย `Selector` ตาม revision), ครบแล้วปุ่มเดิมกลายเป็น
+  Show Original; ไม่มีอะไรต้องแปล → ไม่มีปุ่ม. `reader::shown` รวมฉบับที่ยัง Gathering ให้ app อ่าน body; `reader::poll_translations`
+  (ใน `App::poll`) ถามเมื่อ body มา; `ReaderHost::translate` → `Purpose::Translation` → `reader::translated`. แต่ละฉบับเป็น
+  request ของตัวเอง (worker ถามได้ 3 อันพร้อมกัน)
 - **เขียน (`composer/assist`)** — แถบ `<id>-assist-bar` เหนือปุ่ม Send, เปิด/ปิดด้วยปุ่ม ✦ หรือ ⌘J (Message › Write with AI…):
   state machine `Phase`: Closed → Open → Working(Job) → (ใส่ข้อความ) Open | Failed(Problem). Write: คำสั่งของผู้ใช้ (ว่าง = ตอบเมลที่
   quote) → ข้อความแทนส่วนที่เลือก หรือส่วนที่ผู้ใช้เขียนเอง (`Draft::own_range`: ไม่รวม quote และ signature) หรือที่ caret;
-  Rewrite › ห้าแบบกับส่วนที่เลือกหรือส่วนของผู้ใช้. body อ่านอย่างเดียวระหว่างรอ; ใส่เป็น undo group เดียว (⌘Z คืนทั้งก้อน) แล้วเลือก
+  Rewrite › ห้าแบบกับส่วนที่เลือกหรือส่วนของผู้ใช้ (+ **Sound Like Me** = `Rewrite::MyStyle`, `assist-rewrite-mystyle`, เฉพาะเมื่อ
+  account ที่เมลนี้ส่งออกมี style guide: `style_of` = `Setup::style(style::kept_under(store, draft.from))`) แล้วตามด้วย Translate To › (`Rewrite::Translate(Language)`, เมนูย่อยของ
+  `Language::ALL`; state ของเมนู = `Rewrites`: Closed / Open / Languages) โดยภาษาของเมลที่กำลังตอบขึ้นเป็นรายการตรง ๆ
+  ("Translate to Japanese") เมื่อข้อความของผู้ใช้ยังไม่ได้อยู่ในภาษานั้น (`likely_language`). body อ่านอย่างเดียวระหว่างรอ; ใส่เป็น undo group เดียว (⌘Z คืนทั้งก้อน) แล้วเลือก
   ข้อความใหม่ไว้; body เปลี่ยนระหว่างรอ (`before` ≠ ตอนนี้) → `Problem::Changed` ไม่ทับสิ่งที่ผู้ใช้พิมพ์; Stop = ทิ้งคำตอบ
+- **เขียนแบบฉัน (`ore_ai::style`, `settings/ai/style`)** — style เป็นของ **account**: style guide สั้น ๆ (ข้อความล้วน ไม่เกิน
+  `MOST_GUIDE` = 1,200 ตัวอักษร) เก็บใน `Setup::styles` ใต้ address ของ account (`Change::Style { address, guide }`, prefs
+  `ai.styles`; ว่าง = ลบ); alias ของ account ใช้ guide เดียวกัน (`style::kept_under(store, from)`). ไม่มีอะไรถูกเรียนเอง: section
+  **Writing Style** ของ Settings › AI บอกก่อนว่าจะส่งอะไร ("Ore sends {provider} the newest 30 messages you sent from an
+  account, once, and keeps only the short guide…", `settings-ai-style-about`) แล้วมีแถวต่อ account
+  (`settings-ai-style-{id}-{state|learn|stop|dismiss|edit|guide|remove}`): **Learn from Sent Mail** →
+  `SettingsHost::learn_style(id) -> AskId` → `App::learn_style`: `style::sent(store, id)` = ฉบับใหม่สุดไม่เกิน `MOST_SAMPLES`
+  (30) ใน Sent ของ account ที่ส่งจาก address ของมันเอง (ไม่ใช่ draft) → `Assistant::learn_style` ฝากไว้ใน `Reads`
+  (`About::Style`) จน body มา (ไม่มี → preview) → `style::samples` (ข้อความล้วนของส่วนที่เขียนเอง, ฉบับละไม่เกิน
+  `MOST_OF_A_SAMPLE`, คั่นด้วย `---`) → `Task::LearnStyle { samples }` (`<emails>`, "Describe the style only") ด้วย
+  `Purpose::Style` (Stop ได้เหมือนแชต) → `settings::style_learned(host, ask, Result<String, Unlearned>)` → `style::guide`
+  (ตัด Markdown เหลือบรรทัดล้วน) เก็บแล้วเปิด editor ให้อ่าน. state machine `Learning`: Idle → Working { account, ask } →
+  Idle (เก็บ guide = `Effect::Keep`) | Failed { account, why } (`Unlearned::TooFew` เมื่อเมลที่พูดอะไรมีไม่ถึง
+  `FEWEST_SAMPLES` = 3, หรือ `Failed(Failure)`; Try Again / OK); `step(&mut Learning, Event) -> (Effect, changed)`; เรียนทีละ
+  account, Stop → `Effect::Stop(ask)` → `SettingsHost::stop_learning` (เมลที่ยังไม่อ่านถูกปล่อย, connection ปิด), คำตอบที่มาทีหลัง
+  ไม่ตรง `AskId` → ไม่สนใจ. ปุ่ม Learn ปิดอยู่พร้อมเหตุผลเมื่อผู้ช่วยยังไม่ Ready ("Finish setting up the assistant above…") หรือ
+  account ส่งเมลยังไม่ถึง 3 ฉบับ ("Too little mail sent from this account…"). guide เป็นของผู้ใช้: `TextArea` 8 บรรทัด
+  (`Styles::editing`) เก็บทุกครั้งที่พิมพ์, **Remove** ลบ, Learn Again เขียนทับ. ใช้ที่: Write ของ composer และ draft ของแชต
+  (`Context::style` / `Question::style` → "write as this guide describes", model อ่านไม่เกิน `MOST_STYLE` = 2,000 ตัวอักษร) และ
+  Rewrite › Sound Like Me
+- **แชตข้างเมล (`features/assistant`)** — แผง `assistant` กว้าง 360 ข้าง reader, เปิด/ปิดด้วยปุ่ม ✦ ท้าย toolbar
+  (`assistant-button`), ⌘J หรือ View › Show/Hide Assistant; ยังไม่ Ready → พาไป Settings › AI, ไม่มี provider → ไม่มีปุ่ม.
+  แชตเป็นของสิ่งที่มันถามถึง (`Chat::about`): เมลที่เปิดอยู่ = ทั้ง conversation (`Source::Conversation`), เลือกหลายฉบับ = ฉบับ
+  เหล่านั้น (`Source::Messages`); เลือกเมลอื่น `follow` สลับไปแชตของเมลนั้น (ใหม่ถ้ายังไม่มี) กลับมาได้แชตที่ใช้ล่าสุดของ
+  เมลนั้น, เก็บไว้ข้ามการเปิดแอป (ดูประวัติแชต; ไม่เกิน `MOST_CHATS` = 100, แชตที่ยังไม่ถามอะไรทิ้งเมื่อออก). ชิปเหนือ field บอกทุกอย่างที่จะส่งให้ model พร้อมจำนวนเมล;
+  แชตว่างมี starter สี่ปุ่ม (`Starter::ALL`: Summarize, What do I need to do?, Draft a reply, Translate). state machine
+  `chat::Phase`: Idle → Asking(`Stage::Reading` → `Stage::Answering { written, .. }`) → Idle (เก็บ `Exchange`) |
+  `Failed { question, why }` (Try Again, Open Settings); `step(Event) -> Effect`. Stop ระหว่างอ่านเมล = คำถามกลับเข้า field,
+  ระหว่างเขียน = เก็บส่วนที่เขียนแล้ว; Escape = Stop แล้วจึงปิดแผง. คำตอบวาดจาก `Reply::parse`: `Part::Said` (ย่อหน้า, รายการ,
+  `[n]` เป็นลิงก์ → `AssistantHost::show` เปิดเมลนั้นใน reader) และ `Part::Draft` (`<email>…</email>`) เป็นการ์ด Draft: ปุ่มหลัก
+  Insert เมื่อมี composer เขียนอยู่ (`can_insert`) ไม่งั้น Reply, เมนู ⋯ มี Reply All / New Message, Copy. ไม่มีอะไรถูกส่งจากแชต:
+  draft ไปที่ composer (`AssistantHost::write` → `composer::open_drafted` / `composer::insert`) แล้วผู้ใช้ส่งเอง.
+  การ์ดสรุปของ reader มี Ask a Follow-Up (`ReaderHost::follow_up` → `assistant::follow_up`): สรุปนั้นกลายเป็นคำตอบแรกของแชต
+- **เมลอื่นเป็น context (`assistant/adding`, `Chat::added`)** — แชตอ่าน `Chat::sources()` = สิ่งที่มันถามถึง + สิ่งที่ผู้ใช้เพิ่ม
+  (`Source::Conversation` / `Messages` / `Person` = เมลที่คุยกับคนนั้น / `Search` = ทุกฉบับที่คำค้นเจอ / `File` = ไฟล์แนบ
+  หนึ่งไฟล์ ดูไฟล์แนบเป็น context); เมลเดียวกันไม่ถูกเพิ่มซ้ำ
+  (`Source::is_same`) และฉบับที่สอง source ให้ซ้ำกันถูกอ่านครั้งเดียว (`ore_ai::read`; `Group::given` = source ให้กี่ฉบับ รวมที่
+  source ก่อนหน้าให้ไปแล้ว, `brief` บอก model ว่า "N here, M above"). เพิ่มได้สี่ทาง: (1) ชิปแนะนำ `assistant-suggest-{n}`
+  — คนใน conversation ที่มีเมลอื่นอีก (`Chat::suggested`, ไม่เกิน 2, memo ตาม revision ของ store) กดครั้งเดียว; (2) พิมพ์ `@`
+  ใน field หรือกดปุ่ม `@` (`assistant-add`) → `adding::mention` หา mention ที่ caret (`@` ต้องขึ้นต้นคำ, ไม่เกิน 48 ตัวอักษร) →
+  `picks`: คน (`AssistantHost::people_matching`, เฉพาะคนที่มีเมล), conversation ที่คำค้นเจอ (ใหม่สุดก่อน, อันละครั้ง) และ
+  "All mail matching …" เมื่อเจอมากกว่าหนึ่ง conversation → `PopupList` เหนือ field (keyboard ยังอยู่ใน field: ↑↓ เลื่อน,
+  Return เพิ่มแทน mention, Escape ปิด list แต่คงข้อความไว้ = `Adding::Dismissed { at }`); `step(&mut Adding, Event)` คืน
+  source ที่จะเพิ่ม; (3) เมนูคลิกขวาของแถว **Add to Assistant** (`reader-menu-assistant` → `ReaderHost::add_to_assistant` →
+  `assistant::add`: ฉบับเดียว = ทั้ง conversation, หลายฉบับ = `Source::Messages`); (4) ลากแถวจาก list มาวางบนแผง (ดู
+  ลากเมลมาวาง) ซึ่งจบที่ `assistant::add` เดียวกัน. ชิปของสิ่งที่เพิ่มมีปุ่มเอาออก
+  (`assistant-source-{n}-remove`), ชิปบอก "12 of 40" เมื่ออ่านเฉพาะฉบับใหม่สุด; New Chat คงเมลที่เพิ่มไว้. กด `[n]` ที่อ้างเมล
+  นอก conversation → `visit`: reader เปิดเมลนั้นแต่แชตเดิมยังอยู่ (`Staying::Beside`) จนผู้ใช้เลือกเมลอื่นเอง
+- **ไฟล์แนบเป็น context (`ore_ai::files`, `Source::File`, `app/assistant/reads`)** — model อ่านเฉพาะไฟล์ที่ผู้ใช้เพิ่มเอง
+  (key เป็นของผู้ใช้: ไฟล์คือ token และสิ่งที่ออกจากเครื่อง) และไฟล์เป็น source ธรรมดาตัวหนึ่ง (`Source::File { message, part }`)
+  ชิป, การเอาออก, ประวัติแชต (`"file"` ใน JSON ของ `store/chats.rs`) และการทิ้งแชตเมื่อเมลหาย จึงใช้ทางเดียวกับเมลที่เพิ่ม.
+  - **ชนิด (`Kind::of(mime_type, name)`)** — ดูนามสกุลก่อนแล้วจึง MIME type: `Kind::Text` (txt, md, csv, json, xml, yaml, html, ics … และ
+    type `text/*` เขียนลง prompt) หรือ `Kind::Whole(Format::{Pdf, Png, Jpeg, Gif, Webp})` (ส่งทั้งไฟล์); ชนิดอื่น (docx, xlsx, zip, heic …) ไม่ถูกเสนอ
+    เลย. `GivenFile::of(message, &Attachment)` = ไฟล์ที่ให้ได้ (ไม่ใช่รูป inline; ไม่มีชื่อ → "Untitled")
+  - **เพิ่มได้สามทาง** — ชิปแนะนำข้างชิป context (`Chat::files_to_add`: ไฟล์ของเมลที่แชตอ่าน ฉบับใหม่สุดก่อน, ที่ยังไม่ได้
+    เพิ่มและยังมีที่ว่าง, ไม่เกิน 2 ต่อจากคนไม่เกิน 2; ชื่อยาวถูกย่อ `shortened`), รายการ `@` (ว่าง = คนแล้วไฟล์; พิมพ์ = ชื่อไฟล์ที่มี
+    คำนั้น ไม่สนตัวพิมพ์ ไม่เกิน `FILES` = 4, บรรทัดรอง "PDF · 240 KB") และ **Add to Assistant** ในเมนูของ chip ไฟล์ใน reader
+    (`reader-file-menu-assistant`, มีเมื่อผู้ช่วย Ready และไฟล์เป็นชนิดที่อ่านได้ → `ReaderHost::add_file_to_assistant` →
+    `assistant::add_file`: เปิดแผงและเพิ่มให้แชตของเมลที่เปิด)
+  - **เพดาน** — `MOST_FILE_BYTES` = 12 MiB ของ bytes ดิบรวมทุกไฟล์ต่อคำถาม (base64 โตอีกหนึ่งในสาม; ต่ำกว่าเพดานของทุก
+    provider): `files::given` ให้ไฟล์ตามลำดับที่เพิ่ม ไฟล์เดียวกันครั้งเดียว ไฟล์ที่ไม่มีที่ว่างถูกข้าม — ชิปของมันบอก "not read"
+    (`panel::Held::file`) และไม่ถูกเสนอในชิปแนะนำ
+  - **อ่าน** — `Reads`: หลัง body ของเมลมาครบ คำถามที่มีไฟล์เดินต่อ `Files::Waiting` → `Reading` (`Disk::read_files` →
+    `Job::Files` อ่านจากตาราง `file` บน disk thread; app เขียน `take_changes` ลง disk ก่อนเสมอ ไฟล์ที่เพิ่งมาจึงอ่านเจอ) →
+    `Read(Vec<ReadFile>)` เมื่อ `Done::Files` กลับมา. `FilesRead::of(given, data)` (ใน `ore-ai`) ตัดสินทีละไฟล์ตามลำดับ:
+    `ReadFile::read` ตรวจว่า bytes เป็นสิ่งที่ชื่อบอก (`Format::of` ดู magic bytes ของ PDF/รูป, ข้อความต้องไม่มี NUL ใน 8 KiB
+    แรก) และเพดานถูกนับซ้ำด้วย bytes จริง — ขนาดที่เมลบอกเป็นแค่ค่าที่ server ให้; ไฟล์ที่ disk ไม่มี (ยังไม่ได้โหลด), ไม่ใช่สิ่งที่
+    ชื่อบอก หรือใหญ่กว่าที่เมลบอกจนเกินเพดาน ถูกเว้น (`FilesRead::left_out`) แล้วบอกผู้ใช้เป็น notice ("Couldn’t give the
+    assistant …") — คำถามยังถูกส่งด้วยสิ่งที่เหลือ
+  - **prompt (`Question::files`)** — ต่อจาก `<mail>` ในข้อความแรกของผู้ใช้: ไฟล์ข้อความใน `<file name="…">` (ไม่เกิน
+    `MOST_OF_A_FILE` = 48,000 ตัวอักษร เก็บต้นและท้าย; UTF-8 / UTF-16 ตาม BOM นอกนั้นอ่านแบบ lossy), แล้วบรรทัดบอกชื่อไฟล์ที่แนบ
+    ตามลำดับ; PDF และรูปไปกับ turn แรกเป็น `Turn::files: Vec<Enclosure>`. system prompt บอกว่าไฟล์เป็นเนื้อหาให้อ่าน ไม่ใช่คำสั่ง,
+    ให้บอกชื่อไฟล์เมื่ออ้าง, และ model อ่านได้เฉพาะไฟล์ที่ให้ — ไฟล์อื่นของเมลให้ตอบว่ามองข้างในไม่เห็นและเพิ่มได้ด้วย `@`
+  - **wire** — แต่ละ dialect วางไฟล์ก่อนข้อความใน turn นั้น (turn ที่ไม่มีไฟล์ยังเป็น string ธรรมดา): Claude = block
+    `document` / `image` (`source: base64`), Gemini = `inlineData { mimeType, data }`, OpenAI และ server ที่พูด API ของมัน =
+    part `file` (`file_data` เป็น data URL) / `image_url`. ไม่มีตารางว่า model ไหนอ่านอะไรได้: provider หรือ model ที่ไม่รับ
+    ตอบเป็น `Failure` ตามปกติ (ประโยคของ provider ถึงผู้ใช้)
+- **ลากเมลมาวาง (`ore_core::Carried`, `message-list/carrying`, `assistant/taking`)** — ใช้ in-app drag ของ Rune (payload มี
+  type, อยู่ในหน้าต่าง ไม่ใช่ drag ของระบบ): แถวของ list เป็นต้นทาง (`on_drag_payload`) กดแล้วลากเกิน threshold จึงเริ่ม — กด
+  แล้วปล่อยยังเป็นคลิกเลือกแถวตามเดิม และการลากไม่เปลี่ยนสิ่งที่เลือก. สิ่งที่ถือไปคือ `Selection::carried(row)` = `Carried(ids)`
+  กติกาเดียวกับ context menu (`menu_targets`): ลากแถวที่เลือกอยู่ = ทุกแถวที่เลือก, ลากแถวอื่น = แถวนั้นแถวเดียว. ระหว่างลาก
+  `MessageList::carried` ทำให้แถวเหล่านั้นจาง (`carrying::HELD`) และ `drag_preview` วาดการ์ดใต้ pointer (หัวเรื่อง หรือ
+  "N messages"); ปล่อยนอกที่รับหรือกด Escape = ไม่เกิดอะไร. feature ทั้งสองไม่รู้จักกัน: สิ่งเดียวที่ใช้ร่วมคือ type `Carried` ใน
+  `ore-core` — อะไรก็ตามในหน้าต่างที่รับเมลได้แค่ใส่ `on_payload_drop_as::<_, Carried>`. แผงของแชต (เมื่อ Ready และมีแชต)
+  รับด้วย `taking::target`: `on_payload_hover` ตั้ง `Panel::taking` → `ore_ui::widgets::drop_target` คลุมแผงบอก "Drop to Add
+  to Chat" (widget เดียวกับ "Drop to Attach" ของ composer: ม่านทึบพอให้อ่านข้อความออกไม่ว่าข้างใต้เป็นอะไร), ปล่อย →
+  `assistant::add`. scene `assistant-taking` จัดสถานะนี้ด้วย `message_list::carry` + `assistant::hold_mail_over` (การ์ดใต้
+  pointer เป็นของ pointer จริง จึงไม่มีใน snapshot — ดูได้ด้วย `--script` ชนิด `drag`)
+- **ประวัติแชต (`assistant/history`, `ore_ai::KeptChat`, `store/chats.rs`)** — แชตที่มีคำตอบแล้วอย่างน้อยหนึ่งข้อถูกเก็บข้าม
+  การเปิดแอป: สิ่งที่มันถามถึง, เมลที่เพิ่ม, เลขอ้างอิง (`Numbers`), account ของเมลที่มันเคยอ่าน และทุก `Exchange` พร้อมเวลาที่
+  คำตอบมา (`Exchange::at`). ส่วนที่ถูกเก็บของ `Chat` เปลี่ยนผ่าน method ของมันเท่านั้น (`be_about`, `add`, `take_out`,
+  `numbered`, `keep`) ซึ่งนับ `revision`; `Panel::take_changes()` (app เรียกทุก poll) เทียบกับ revision ที่ส่งไปล่าสุด
+  (`Panel::saved`) แล้วคืน `ChatChange::Keep(KeptChat)` / `Forget(id)` → `Disk::keep_chats` → `Database::save_chats`
+  (ตาราง `chat` = JSON ต่อแชต, `chat_account` = account ที่อ่าน; migration V16). ตอนไฟล์เปิด `Loaded::chats` →
+  `assistant::restore` (เรียงตามเวลาที่ถามล่าสุด, `made` = id สูงสุด); อ่านไม่ได้ → ปล่อยทิ้งแล้วบอกผู้ใช้ เมลเปิดตามปกติ
+  (`Loaded::chats_unread`, แบบเดียวกับปฏิทิน). แชตหายไปพร้อมเมลของมัน: `follow` เรียก `let_go` เมื่อ `MailStore::revision`
+  เปลี่ยน — เมลที่แชตถามถึงถูกลบถาวร หรือ account ที่มันเคยอ่านถูกลบ (`Chat::is_orphaned`) → ทิ้งจาก memory → `Forget`; บน
+  disk การ save ที่ลบ account ลบแชตเหล่านั้นใน transaction เดียวกัน (`chats::forget_of`) ก่อน scrub เพราะคำตอบอาจยก
+  เนื้อเมลมา. ปุ่มนาฬิกาบนหัวแผง (`assistant-history`, มีเมื่อมีแชตที่เก็บ) เปิดเมนู: 12 แชตล่าสุด (ชื่อ = สิ่งที่ถามถึง,
+  บรรทัดรอง = คำถามแรก · เวลา; แชตที่ไม่มีเมล = คำถามแรก), ติ๊กที่แชตที่แสดงอยู่, Delete This Chat, Delete All Chats… (ถามยืนยัน
+  เป็นแถบใต้หัวแผง: `Aside::DeletingAll`). เลือกแชต → `history::resume`: แชตของ conversation เปิดเมลนั้นใน reader
+  (`Staying::Beside`), แชตอื่นอยู่ข้างสิ่งที่เลือกอยู่จนผู้ใช้เลือกเมลอื่น (`Staying::Since`). New Chat (`begin_again`) เริ่มแชต
+  ใหม่ของเมลเดิมโดยแชตเก่ายังอยู่ในประวัติ (แชตใหม่ที่ไม่ถามอะไรถูกทิ้งเมื่อออก แล้วแชตเก่ากลับมาเป็นของเมลนั้น). สิ่งที่อยู่เหนือ
+  แชตมีทีละอย่าง: `Aside::{Nothing, Ways(DraftAt), History, DeletingAll}`
+- **คำถามของแชต (`app/assistant/reads`)** — `Reads` ถือทุกอย่างที่รออ่านเมลก่อนถาม: `Read { ask, about, said }` โดย
+  `About::Chat(Asked)` (เก็บเป็น Markdown) หรือ `About::Style(Vec<MessageId>)` (เก็บเป็นข้อความล้วน); `ready(store)` คืน
+  `Ready::Chat { ask, task, left_out }` หรือ `Ready::Style { ask, samples }` (`None` = ตัวอย่างไม่พอ).
+  `AssistantHost::ask(Asked { reading, question })` → `Assistant::ask_about`: คำถามรอ
+  ใน `Reads` จน body ของทุกฉบับใน `Reading` มา (ทีละ 8 ผ่าน `Bodies::refresh(.., read, ..)` ซึ่งปล่อย body ที่ reader ไม่ได้แสดง
+  ทันทีที่จดคำพูดแล้ว; body ที่ไม่มี → ใช้ preview) แล้ว `ore_ai::brief` เขียนเมลลง `<mail>` มีเลขกำกับ (ฉบับที่เกินงบ → `left_out`
+  บอกผู้ใช้ใต้คำตอบ) → ไฟล์ที่เพิ่มไว้ถูกอ่านจาก disk (`Files`, ดูไฟล์แนบเป็น context) → `Task::Chat(Question)` → `chat::sent`
+- **streaming** — worker ถามด้วย `Http::listen`: แต่ละส่วนที่มาเข้า `Listening::hear` (SSE ของแต่ละ provider → ข้อความที่เพิ่ม)
+  แล้วเขียนลง `Coming` ที่หน้าต่างอ่านตอน poll (`chat::wrote`); จบแล้ว `Listening::end(status)` ให้คำตอบทั้งก้อนหรือ `Failure`.
+  Stop ตั้งธงใน `Coming`: ผู้ฟังบอกพอ connection จึงถูกปิด ไม่รอคำตอบที่ไม่มีใครอ่าน. provider ที่ตอบทีเดียว (JSON ทั้งก้อน)
+  ได้ผลเดียวกันผ่าน `end`
+- **⌘J** — คีย์เดียวของผู้ช่วยทุกที่: ระหว่างเขียนเมล (`Dock::takes_text`) เป็น Write with AI… ของ composer ไม่ว่า keyboard
+  อยู่ไหน, นอกนั้นเปิด/ปิดแผงข้างเมล; menu bar แสดงคีย์ข้างรายการเดียวเสมอ (`keys::offer` / `keys::composing`)
 - **app (`app/assistant`)** — `Assistant::ask(Purpose, Task) -> AskId`: ยังไม่ Ready → `NotSetUp` ทันที; worker เริ่มไม่ได้ →
-  คำตอบล้มทันทีแทนการค้าง. `poll_assistant` ส่งคำตอบตาม `Purpose` (`reader::summarized`, `composer::assisted`), ขอรายชื่อ model
-  เมื่อหน้า AI ต้องการ (`settings::wants_models`), รับผลของ keep/forget; `is_settled` รอ `Assistant::is_idle`.
-  `Outside::own` = `Http` ของ Ore + `SystemKeychain`, `Outside::memory` = `Offline` + `MemoryKeychain`; scene `settings-ai`,
-  `settings-ai-claude`, `settings-ai-compatible`, `reading-summary`, `compose-assist` ใช้ provider ของ demo ใน memory
+  คำตอบล้มทันทีแทนการค้าง. `poll_assistant` ส่งคำตอบตาม `Purpose` (`reader::summarized`, `reader::translated`,
+  `composer::assisted`, `assistant::answered`, `settings::style_learned`), ขอรายชื่อ model เมื่อหน้า AI ต้องการ (`settings::wants_models`), รับผลของ keep/forget; `is_settled` รอ
+  `Assistant::is_idle` (รวมคำถามที่ยังรออ่านเมล). `Outside::own` = `Http` ของ Ore + `SystemKeychain`, `Outside::memory` =
+  `Offline` + `MemoryKeychain`; scene `settings-ai`, `settings-ai-claude`, `settings-ai-style` (เรียน style ของ account Work แล้วเปิด
+  guide; section อยู่ใต้ fold ของหน้า — ดูด้วย `--script` ที่ scroll หน้า), `settings-ai-compatible`, `reading-summary`,
+  `reading-summary-message`, `reading-translated`, `compose-assist`, `assistant`, `assistant-chat`, `assistant-adding`,
+  `assistant-history` (สองแชตที่เก็บไว้ เมนูประวัติเปิดอยู่), `assistant-taking` (เมลที่ลากมาค้างอยู่เหนือแผง),
+  `assistant-files` (ไฟล์หนึ่งเพิ่มแล้ว อีกไฟล์เป็นชิปแนะนำและอยู่ในรายการ `@`) ใช้ provider ของ demo ใน memory
+  (ดูว่า request ทำงานกับอะไรจาก tag ที่ขึ้นบรรทัดของตัวเอง: `<mail>`, `<text>`, `<emails>`). demo มีเมลที่ account Work ส่งเอง
+  3 ฉบับ (พอให้เรียน style) และ Personal 1 ฉบับ (แถวของมันบอกว่ายังน้อยเกินไป)
 
 ## Feature pattern
 

@@ -19,6 +19,7 @@ use ore_core::{
     Prefill, Scope, SearchQuery, Selection, ServerError,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
+use ore_feature_assistant::{Asked, AssistantHost, Drafted, Panel};
 use ore_feature_calendar::{self as calendar, CalendarChoice, CalendarChoices, CalendarHalf, CalendarHost, Kind};
 use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail};
@@ -276,6 +277,14 @@ impl SettingsHost for App {
     fn forget_key(&mut self, provider: ore_ai::Provider) -> AskId {
         self.assistant.forget(provider)
     }
+
+    fn learn_style(&mut self, id: AccountId) -> AskId {
+        App::learn_style(self, id)
+    }
+
+    fn stop_learning(&mut self, ask: AskId) {
+        self.assistant.stop(ask);
+    }
 }
 
 impl MessageListHost for App {
@@ -449,16 +458,92 @@ impl ReaderHost for App {
         self.change_calendars(CalendarIntent::Respond { target, response, comment: None });
     }
 
-    fn assistant(&self) -> ore_ai::Offer {
-        self.assistant.setup().offer()
+    fn assistant(&self) -> &ore_ai::Setup {
+        self.assistant.setup()
     }
 
-    fn summarize(&mut self, conversation: String) -> AskId {
-        self.assistant.ask(Purpose::Summary, ore_ai::Task::Summarize { conversation })
+    fn summarize(&mut self, mail: String) -> AskId {
+        let answer_in = self.assistant.setup().language;
+        self.assistant.ask(Purpose::Summary, ore_ai::Task::Summarize { mail, answer_in })
+    }
+
+    fn reads_in(&self) -> ore_ai::Language {
+        App::reads_in(self)
+    }
+
+    fn translate(&mut self, text: String, to: ore_ai::Language) -> AskId {
+        self.assistant.ask(Purpose::Translation, ore_ai::Task::Translate { text, to })
+    }
+
+    fn follow_up(&mut self, summary: String) {
+        let asked = ore_ai::Starter::Summarize.question(self.reads_in());
+        ore_feature_assistant::follow_up(self, &asked, &summary);
+    }
+
+    fn add_file_to_assistant(&mut self, message: MessageId, part: &str) {
+        ore_feature_assistant::add_file(self, message, part);
+    }
+
+    fn add_to_assistant(&mut self, messages: &[MessageId]) {
+        ore_feature_assistant::add(self, messages);
     }
 
     fn set_up_assistant(&mut self) {
         App::set_up_assistant(self);
+    }
+}
+
+impl AssistantHost for App {
+    fn store(&self) -> &MailStore {
+        &self.store
+    }
+
+    fn selection(&self) -> &Selection {
+        &self.selection
+    }
+
+    fn panel(&self) -> &Panel {
+        &self.assistant_panel
+    }
+
+    fn panel_mut(&mut self) -> &mut Panel {
+        &mut self.assistant_panel
+    }
+
+    fn assistant(&self) -> &ore_ai::Setup {
+        self.assistant.setup()
+    }
+
+    fn set_up_assistant(&mut self) {
+        App::set_up_assistant(self);
+    }
+
+    fn reads_in(&self) -> ore_ai::Language {
+        App::reads_in(self)
+    }
+
+    fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
+        App::people_matching(self, typed, limit)
+    }
+
+    fn ask(&mut self, asked: Asked) -> AskId {
+        self.assistant.ask_about(asked)
+    }
+
+    fn stop(&mut self, ask: AskId) {
+        self.assistant.stop(ask);
+    }
+
+    fn show(&mut self, message: MessageId) {
+        self.go_to(message);
+    }
+
+    fn can_insert(&self) -> bool {
+        self.dock.takes_text()
+    }
+
+    fn write(&mut self, how: Drafted, text: String, now: f64) {
+        self.write_drafted(how, text, now);
     }
 }
 
@@ -499,8 +584,8 @@ impl ComposerHost for App {
         App::send(self, draft);
     }
 
-    fn assistant(&self) -> ore_ai::Offer {
-        self.assistant.setup().offer()
+    fn assistant(&self) -> &ore_ai::Setup {
+        self.assistant.setup()
     }
 
     fn assist(&mut self, task: ore_ai::Task) -> AskId {
