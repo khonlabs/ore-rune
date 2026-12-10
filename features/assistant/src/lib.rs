@@ -12,6 +12,10 @@
 //! panel's header lists them, to go back to one or delete it ([`history`]). A chat goes with the
 //! mail it is about, and with an account whose mail it read.
 //!
+//! Other mail joins what a chat reads from the messages' menu ([`add`]), by a mention typed in
+//! its field ([`mention`]), or let go on the panel where the pointer carried it out of the list
+//! ([`taking`]).
+//!
 //! A question goes to the host with the mail it is asked about ([`AssistantHost::ask`]). The
 //! host reads what the messages say, off the UI thread, asks the model, and hands back how that
 //! goes by the request it gave ([`sent`], [`wrote`], [`answered`]).
@@ -27,6 +31,7 @@ mod chat;
 mod draft;
 mod history;
 mod panel;
+mod taking;
 mod turns;
 
 use std::collections::HashMap;
@@ -122,6 +127,8 @@ pub struct Panel {
     /// How many times the mail had changed when the chats were last looked over for ones whose
     /// mail is gone.
     looked: Option<u64>,
+    /// Whether the pointer holds mail over the panel, for it to take ([`taking`]).
+    taking: bool,
 }
 
 /// Why the chat that shows stays beside mail it isn't about: the person went to see a message
@@ -447,6 +454,14 @@ pub fn show_history<H: AssistantHost>(host: &mut H) {
     if open(host) && host.panel().chats.iter().any(|chat| !chat.exchanges().is_empty()) {
         host.panel_mut().aside = Aside::History;
     }
+}
+
+/// Holds mail over the panel, as the pointer carrying it there does: the panel says it takes
+/// what is let go on it. False when the panel isn't open on a chat.
+pub fn hold_mail_over<H: AssistantHost>(host: &mut H) -> bool {
+    let chatting = host.panel().open && host.panel().shown_chat().is_some();
+    host.panel_mut().taking = chatting;
+    chatting
 }
 
 /// Has the chat that shows read `source` too, unless it reads that mail already.

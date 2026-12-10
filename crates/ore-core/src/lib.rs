@@ -67,7 +67,7 @@ pub use request::{Call, Outcome, Request, Stage, Work};
 pub use scope::Scope;
 pub use search::{Location, SearchQuery};
 pub use secret::Secret;
-pub use selection::Selection;
+pub use selection::{Carried, Selection};
 pub use server::{Protocol, Security, Server, Servers};
 pub use server_search::{SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
 pub use store::{

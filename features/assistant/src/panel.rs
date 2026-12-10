@@ -8,7 +8,7 @@ use rune::{El, Icon, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea};
 
 use crate::chat::Chat;
-use crate::{AssistantHost, add_source, adding, ask_typed, begin_again, close, history, stop, take_out, turns};
+use crate::{AssistantHost, add_source, adding, ask_typed, begin_again, close, history, stop, take_out, taking, turns};
 
 /// The key of the field the person asks in.
 pub(crate) const FIELD: &str = "assistant-field";
@@ -38,10 +38,12 @@ pub(crate) fn view<H: AssistantHost>(host: &H, scheme: &Scheme, layer: &mut Vec<
     let pane = match (host.assistant().offer(), chat) {
         (Offer::Ready, Some(chat)) => {
             adding::view::<H>(chat, k, layer);
-            pane.child(sources(host, chat, k))
+            let chatting = pane
+                .child(sources(host, chat, k))
                 .child(turns::view(host, chat, scheme, layer))
                 .child(field::<H>(chat, k))
-                .child(foot(host.assistant(), k))
+                .child(foot(host.assistant(), k));
+            taking::target(host, chatting, k)
         }
         _ => pane.child(unready::<H>(k)),
     };

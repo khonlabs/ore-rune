@@ -124,6 +124,7 @@ ore-rune/
 │   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A, Escape), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
 │   │                       excerpt และ face ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again),
 │   │                       ค้นบน server (`servers`: ถามเมื่อหยุดพิมพ์, หน้าถัดไปเมื่อใกล้ท้าย, แถวท้ายบอกสถานะ),
+│   │                       ลากแถวออกจาก list (`carrying`: payload `ore_core::Carried` ให้สิ่งที่รับเมลในหน้าต่าง),
 │   │                       list ขยับอย่างไรจากที่แสดงไปที่แสดงต่อ (`motion`: `Shown`)
 │   ├── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El; ประวัติที่
 │   │                       quote และ signature ตัดไว้หลังจุดสามจุดแบบ Gmail), ขออนุญาตโหลดรูปจากเว็บ,
@@ -142,7 +143,7 @@ ore-rune/
 │   │                       state machine `Adding`; ชิปแนะนำ; Add to Assistant จากเมนูของแถว), starter, คำตอบที่อ้างเมลด้วย
 │   │                       `[n]`, การ์ด Draft ที่ส่งต่อให้ composer (Reply / Reply All / New Message / Insert), ปุ่ม ✦ บน
 │   │                       toolbar และ ⌘J, ประวัติแชต (`history`: เมนูของแชตที่เก็บไว้, `Panel::take_changes` /
-│   │                       `restore` ให้ app เก็บลง disk)
+│   │                       `restore` ให้ app เก็บลง disk), รับเมลที่ลากมาวางบนแผง (`taking`)
 │   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไปและ draft ที่ server
 │   │                       ไม่ยอมเก็บ (state machine `Outbox`), Send Again / Try Now / Edit / Open / Discard…
 │   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
@@ -2832,16 +2833,28 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
 - **เมลอื่นเป็น context (`assistant/adding`, `Chat::added`)** — แชตอ่าน `Chat::sources()` = สิ่งที่มันถามถึง + สิ่งที่ผู้ใช้เพิ่ม
   (`Source::Conversation` / `Messages` / `Person` = เมลที่คุยกับคนนั้น / `Search` = ทุกฉบับที่คำค้นเจอ); เมลเดียวกันไม่ถูกเพิ่มซ้ำ
   (`Source::is_same`) และฉบับที่สอง source ให้ซ้ำกันถูกอ่านครั้งเดียว (`ore_ai::read`; `Group::given` = source ให้กี่ฉบับ รวมที่
-  source ก่อนหน้าให้ไปแล้ว, `brief` บอก model ว่า "N here, M above"). เพิ่มได้สามทาง: (1) ชิปแนะนำ `assistant-suggest-{n}`
+  source ก่อนหน้าให้ไปแล้ว, `brief` บอก model ว่า "N here, M above"). เพิ่มได้สี่ทาง: (1) ชิปแนะนำ `assistant-suggest-{n}`
   — คนใน conversation ที่มีเมลอื่นอีก (`Chat::suggested`, ไม่เกิน 2, memo ตาม revision ของ store) กดครั้งเดียว; (2) พิมพ์ `@`
   ใน field หรือกดปุ่ม `@` (`assistant-add`) → `adding::mention` หา mention ที่ caret (`@` ต้องขึ้นต้นคำ, ไม่เกิน 48 ตัวอักษร) →
   `picks`: คน (`AssistantHost::people_matching`, เฉพาะคนที่มีเมล), conversation ที่คำค้นเจอ (ใหม่สุดก่อน, อันละครั้ง) และ
   "All mail matching …" เมื่อเจอมากกว่าหนึ่ง conversation → `PopupList` เหนือ field (keyboard ยังอยู่ใน field: ↑↓ เลื่อน,
   Return เพิ่มแทน mention, Escape ปิด list แต่คงข้อความไว้ = `Adding::Dismissed { at }`); `step(&mut Adding, Event)` คืน
   source ที่จะเพิ่ม; (3) เมนูคลิกขวาของแถว **Add to Assistant** (`reader-menu-assistant` → `ReaderHost::add_to_assistant` →
-  `assistant::add`: ฉบับเดียว = ทั้ง conversation, หลายฉบับ = `Source::Messages`). ชิปของสิ่งที่เพิ่มมีปุ่มเอาออก
+  `assistant::add`: ฉบับเดียว = ทั้ง conversation, หลายฉบับ = `Source::Messages`); (4) ลากแถวจาก list มาวางบนแผง (ดู
+  ลากเมลมาวาง) ซึ่งจบที่ `assistant::add` เดียวกัน. ชิปของสิ่งที่เพิ่มมีปุ่มเอาออก
   (`assistant-source-{n}-remove`), ชิปบอก "12 of 40" เมื่ออ่านเฉพาะฉบับใหม่สุด; New Chat คงเมลที่เพิ่มไว้. กด `[n]` ที่อ้างเมล
   นอก conversation → `visit`: reader เปิดเมลนั้นแต่แชตเดิมยังอยู่ (`Staying::Beside`) จนผู้ใช้เลือกเมลอื่นเอง
+- **ลากเมลมาวาง (`ore_core::Carried`, `message-list/carrying`, `assistant/taking`)** — ใช้ in-app drag ของ Rune (payload มี
+  type, อยู่ในหน้าต่าง ไม่ใช่ drag ของระบบ): แถวของ list เป็นต้นทาง (`on_drag_payload`) กดแล้วลากเกิน threshold จึงเริ่ม — กด
+  แล้วปล่อยยังเป็นคลิกเลือกแถวตามเดิม และการลากไม่เปลี่ยนสิ่งที่เลือก. สิ่งที่ถือไปคือ `Selection::carried(row)` = `Carried(ids)`
+  กติกาเดียวกับ context menu (`menu_targets`): ลากแถวที่เลือกอยู่ = ทุกแถวที่เลือก, ลากแถวอื่น = แถวนั้นแถวเดียว. ระหว่างลาก
+  `MessageList::carried` ทำให้แถวเหล่านั้นจาง (`carrying::HELD`) และ `drag_preview` วาดการ์ดใต้ pointer (หัวเรื่อง หรือ
+  "N messages"); ปล่อยนอกที่รับหรือกด Escape = ไม่เกิดอะไร. feature ทั้งสองไม่รู้จักกัน: สิ่งเดียวที่ใช้ร่วมคือ type `Carried` ใน
+  `ore-core` — อะไรก็ตามในหน้าต่างที่รับเมลได้แค่ใส่ `on_payload_drop_as::<_, Carried>`. แผงของแชต (เมื่อ Ready และมีแชต)
+  รับด้วย `taking::target`: `on_payload_hover` ตั้ง `Panel::taking` → `ore_ui::widgets::drop_target` คลุมแผงบอก "Drop to Add
+  to Chat" (widget เดียวกับ "Drop to Attach" ของ composer: ม่านทึบพอให้อ่านข้อความออกไม่ว่าข้างใต้เป็นอะไร), ปล่อย →
+  `assistant::add`. scene `assistant-taking` จัดสถานะนี้ด้วย `message_list::carry` + `assistant::hold_mail_over` (การ์ดใต้
+  pointer เป็นของ pointer จริง จึงไม่มีใน snapshot — ดูได้ด้วย `--script` ชนิด `drag`)
 - **ประวัติแชต (`assistant/history`, `ore_ai::KeptChat`, `store/chats.rs`)** — แชตที่มีคำตอบแล้วอย่างน้อยหนึ่งข้อถูกเก็บข้าม
   การเปิดแอป: สิ่งที่มันถามถึง, เมลที่เพิ่ม, เลขอ้างอิง (`Numbers`), account ของเมลที่มันเคยอ่าน และทุก `Exchange` พร้อมเวลาที่
   คำตอบมา (`Exchange::at`). ส่วนที่ถูกเก็บของ `Chat` เปลี่ยนผ่าน method ของมันเท่านั้น (`be_about`, `add`, `take_out`,
@@ -2878,7 +2891,7 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   `Offline` + `MemoryKeychain`; scene `settings-ai`, `settings-ai-claude`, `settings-ai-style` (เรียน style ของ account Work แล้วเปิด
   guide; section อยู่ใต้ fold ของหน้า — ดูด้วย `--script` ที่ scroll หน้า), `settings-ai-compatible`, `reading-summary`,
   `reading-summary-message`, `reading-translated`, `compose-assist`, `assistant`, `assistant-chat`, `assistant-adding`,
-  `assistant-history` (สองแชตที่เก็บไว้ เมนูประวัติเปิดอยู่) ใช้ provider ของ demo ใน memory
+  `assistant-history` (สองแชตที่เก็บไว้ เมนูประวัติเปิดอยู่), `assistant-taking` (เมลที่ลากมาค้างอยู่เหนือแผง) ใช้ provider ของ demo ใน memory
   (ดูว่า request ทำงานกับอะไรจาก tag ที่ขึ้นบรรทัดของตัวเอง: `<mail>`, `<text>`, `<emails>`). demo มีเมลที่ account Work ส่งเอง
   3 ฉบับ (พอให้เรียน style) และ Personal 1 ฉบับ (แถวของมันบอกว่ายังน้อยเกินไป)
 

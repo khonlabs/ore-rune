@@ -508,6 +508,37 @@ fn mail_added_from_its_menu_and_by_a_mention_is_read_with_the_open_conversation(
 }
 
 #[test]
+fn a_row_carried_from_the_list_onto_the_panel_is_read_with_the_open_conversation() {
+    let (mut rt, woken) = reading_with(Scripted::answering(citing));
+    click(&mut rt, &woken, "assistant-button");
+    let open = rt.state.selection.open().unwrap();
+    let other = crate::testing::rows(&rt.state)
+        .into_iter()
+        .find(|id| !rt.state.store.conversation(open).contains(id))
+        .expect("the inboxes hold other mail");
+    let middle = |rt: &rune::Runtime<App>, key: &str| {
+        let ([x, y, width, height], _) = rt.presented(key).unwrap_or_else(|| panic!("{key} is on screen"));
+        (x + width / 2.0, y + height / 2.0)
+    };
+
+    let (x, y) = middle(&rt, &format!("message-{}", other.0));
+    let (over_x, over_y) = middle(&rt, "assistant");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 24.0, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(over_x, over_y);
+    settle(&mut rt, &woken);
+    assert!(on_screen(&rt, "assistant-taking"), "the panel says it takes the mail held over it");
+    rt.pointer_up(over_x, over_y);
+    settle(&mut rt, &woken);
+
+    assert!(!on_screen(&rt, "assistant-taking"));
+    assert!(on_screen(&rt, "assistant-source-1"), "the chat reads the conversation let go on it");
+    assert_eq!(rt.state.selection.open(), Some(open), "the open message stays open");
+}
+
+#[test]
 fn a_message_is_translated_where_it_stands_into_the_language_the_person_reads_in() {
     let provider = Scripted::answering(openai);
     let (mut app, _) = reading(Scope::Mailbox(ore_core::fixture::WORK_INBOX));

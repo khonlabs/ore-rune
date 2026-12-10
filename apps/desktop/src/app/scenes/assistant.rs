@@ -171,6 +171,16 @@ pub(super) fn adding(s: &mut App) {
     chat::mention(s, "build");
 }
 
+/// …and the next message down carried out of the list and held over the panel, which says it
+/// takes it: the card under the pointer that says what is carried is the pointer's own, so a
+/// snapshot has none.
+pub(super) fn taking(s: &mut App) {
+    drafted(s);
+    let other = ore_feature_message_list::rows(s)[1];
+    ore_feature_message_list::carry(s, other);
+    chat::hold_mail_over(s);
+}
+
 /// The chats kept, listed from the panel's header: one about the newest of the personal inbox,
 /// and the one that shows, gone on from the design conversation's summary.
 pub(super) fn history(s: &mut App) {

@@ -89,6 +89,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("assistant-adding", assistant::adding),
     // …and the chats kept, listed to go back to one.
     ("assistant-history", assistant::history),
+    // …and a message carried out of the list, held over the panel that takes it.
+    ("assistant-taking", assistant::taking),
     // All Inboxes as Ore opens on it: nothing chosen, the list across the whole width.
     ("browsing", |_: &mut App| {}),
     // A newsletter designed as a page: cards, figures side by side, a table, a button; in its own

@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use ore_core::search::word_ranges;
 use ore_core::selection::Event as Choice;
 use ore_core::{Message, MessageId, Timestamp};
@@ -5,7 +7,7 @@ use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Mods, PointerPress, Tx, col, el, icon, row, text};
 
 use crate::search::Marks;
-use crate::{MessageListHost, ROW_HEIGHT, rows};
+use crate::{MessageListHost, ROW_HEIGHT, carrying, rows};
 
 /// The row's key in the virtual list: stable for the message wherever it sits.
 pub(crate) fn key(id: MessageId) -> String {
@@ -21,8 +23,9 @@ struct Found<'a> {
 
 /// Row `i`. A virtual row is built lazily, so it looks its message up again rather than trusting
 /// what the list saw when it was laid out. A draft's row goes on with it on a double-click, as a
-/// file opens from a list of files.
-pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Scheme, now: Timestamp) -> El {
+/// file opens from a list of files, and any row is carried out of the list by a press that
+/// travels ([`carrying`]).
+pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>, now: Timestamp) -> El {
     let store = host.store();
     let Some(message) = rows(host).get(i).and_then(|id| store.message(*id)) else {
         return el().h(ROW_HEIGHT);
@@ -32,11 +35,14 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Scheme, now
         .search
         .shown()
         .map(|found| Found { marks: &found.marks, excerpt: list.excerpts.get(&found.marks.body, message.id) });
-    let look =
-        Look { chosen: host.selection().contains(message.id), in_menu: host.menu_messages().contains(&message.id) };
-    let face = widgets::face(scheme, &message.from.initials(), host.logo(&message.from.email));
-    let row = content::<H>(message, found, look, face, scheme, now);
     let id = message.id;
+    let look = Look {
+        chosen: host.selection().contains(id),
+        in_menu: host.menu_messages().contains(&id),
+        carried: list.carried.contains(&id),
+    };
+    let face = widgets::face(scheme, &message.from.initials(), host.logo(&message.from.email));
+    let row = carrying::source::<H>(content::<H>(message, found, look, face, scheme, now), id, scheme);
     if store.is_draft(id) { row.on_double_press(move |host: &mut H| host.edit_draft(id)) } else { row }
 }
 
@@ -47,6 +53,8 @@ struct Look {
     chosen: bool,
     /// A context menu acts on it: outlined.
     in_menu: bool,
+    /// The pointer carries it out of the list: faint where it stays.
+    carried: bool,
 }
 
 /// Row `m` as it looks, beside its sender's `face`.
@@ -114,6 +122,9 @@ fn content<H: MessageListHost>(
     if look.in_menu {
         // Just inside the row's edge, where the list's padding can't clip it.
         r = r.outline(MENU_OUTLINE, -MENU_OUTLINE, c.border_focus);
+    }
+    if look.carried {
+        r = r.opacity(carrying::HELD);
     }
     r
 }

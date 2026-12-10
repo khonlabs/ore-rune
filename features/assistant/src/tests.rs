@@ -108,8 +108,8 @@ fn offering(offer: Offer) -> Setup {
 }
 
 /// The demo with `selection` chosen and the assistant as `offer` says, the panel closed.
-pub(crate) fn window(selection: Selection, offer: Offer) -> Runtime<Host> {
-    let host = Host {
+fn host(selection: Selection, offer: Offer) -> Host {
+    Host {
         theme: Theme::ore(),
         store: fixture::demo(),
         selection,
@@ -121,8 +121,43 @@ pub(crate) fn window(selection: Selection, offer: Offer) -> Runtime<Host> {
         writing: false,
         written: Vec::new(),
         set_up: 0,
+    }
+}
+
+/// The demo with `selection` chosen and the assistant as `offer` says, the panel closed.
+pub(crate) fn window(selection: Selection, offer: Offer) -> Runtime<Host> {
+    let env = Env { system_dark: false, scale: 1.0 };
+    let mut rt = Runtime::new(host(selection, offer), view_with_button, (WIDTH, 720.0), env);
+    rt.frame(0.0);
+    rt
+}
+
+/// The keys of the mail beside the panel in [`window_beside_mail`]: the newest message of the
+/// personal inbox, and every message of that inbox.
+pub(crate) const ONE: &str = "mail-one";
+pub(crate) const SEVERAL: &str = "mail-several";
+
+/// How wide the mail beside the panel stands in [`window_beside_mail`].
+const MAIL_WIDTH: f32 = 160.0;
+
+/// Mail for the pointer to carry, as the app's list has it, and the panel beside it.
+fn view_beside_mail(host: &Host, _: &mut Cx<Host>) -> El {
+    let scheme = host.theme.scheme(false, Contrast::Standard);
+    let mut layer = Vec::new();
+    let inbox = host.store.messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let mail = |key: &str, messages: &[MessageId]| {
+        rune::el().key(key).w_full().h(40.0).drag_payload(ore_core::Carried(messages.to_vec()))
     };
-    let mut rt = Runtime::new(host, view_with_button, (WIDTH, 720.0), Env { system_dark: false, scale: 1.0 });
+    let list = rune::col().w(MAIL_WIDTH).h_full().child(mail(ONE, &inbox[..1])).child(mail(SEVERAL, &inbox));
+    let content = rune::row().w_full().h_full().child(list).children(view(host, scheme, &mut layer));
+    rune_kit::root(content, layer)
+}
+
+/// The demo with `selection` chosen and the assistant ready, the panel closed, and beside it
+/// mail for the pointer to carry.
+pub(crate) fn window_beside_mail(selection: Selection) -> Runtime<Host> {
+    let env = Env { system_dark: false, scale: 1.0 };
+    let mut rt = Runtime::new(host(selection, Offer::Ready), view_beside_mail, (MAIL_WIDTH + WIDTH, 720.0), env);
     rt.frame(0.0);
     rt
 }
