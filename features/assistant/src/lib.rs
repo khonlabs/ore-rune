@@ -14,11 +14,13 @@
 //!
 //! Other mail joins what a chat reads from the messages' menu ([`add`]), by a mention typed in
 //! its field ([`mention`]), or let go on the panel where the pointer carried it out of the list
-//! ([`taking`]).
+//! ([`taking`]). A file that came with the mail joins it too, a PDF, a picture or text: offered
+//! beside the chips with one press, found by a mention, or sent from its own menu in the reader
+//! ([`add_file`]). Only the files the person adds go to the model.
 //!
 //! A question goes to the host with the mail it is asked about ([`AssistantHost::ask`]). The
-//! host reads what the messages say, off the UI thread, asks the model, and hands back how that
-//! goes by the request it gave ([`sent`], [`wrote`], [`answered`]).
+//! host reads what the messages say and the files, off the UI thread, asks the model, and hands
+//! back how that goes by the request it gave ([`sent`], [`wrote`], [`answered`]).
 //!
 //! The panel opens and closes from its button in the toolbar and with ⌘J ([`toggle`]); an
 //! assistant not yet set up sends the person to Settings instead, and with no provider chosen
@@ -87,10 +89,10 @@ pub trait AssistantHost: 'static {
 /// A question for the model, and the mail it answers from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
-    /// The messages the model reads, numbered. The host writes them out once it has read what
-    /// each says.
+    /// The messages the model reads, numbered, and the files. The host writes the messages out
+    /// once it has read what each says, and reads the files.
     pub reading: Reading,
-    /// What is asked, all but the mail written out.
+    /// What is asked, all but the mail written out and the files read.
     pub question: Question,
 }
 
@@ -440,6 +442,21 @@ pub fn add<H: AssistantHost>(host: &mut H, messages: &[MessageId]) {
     }
 }
 
+/// Whether the file `part` of `message` is one a chat can read: the assistant is ready, and the
+/// file is of a kind a model is given.
+pub fn reads_file<H: AssistantHost>(host: &H, message: MessageId, part: &str) -> bool {
+    host.assistant().offer() == Offer::Ready
+        && Source::File { message, part: part.to_owned() }.file(host.store()).is_some()
+}
+
+/// Opens the panel on the chat about what is chosen and has it read the file `part` of `message`
+/// too. The person asked from the file's menu.
+pub fn add_file<H: AssistantHost>(host: &mut H, message: MessageId, part: &str) {
+    if reads_file(host, message, part) && open(host) {
+        add_source(host, Source::File { message, part: part.to_owned() });
+    }
+}
+
 /// Opens the panel with a mention saying `typed` begun in its field, the mail that could mean
 /// offered over it.
 pub fn mention<H: AssistantHost>(host: &mut H, typed: &str) {
@@ -498,12 +515,16 @@ pub(crate) fn ask<H: AssistantHost>(host: &mut H, question: &str) {
     let (id, mut numbers) = (chat.id, chat.numbers().clone());
     let (store, setup, now) = (host.store(), host.assistant(), format::now());
     let reading = ore_ai::read(store, &chat.sources(), &mut numbers, now, &format::zone());
-    let read: Vec<_> = reading.messages().filter_map(|id| store.message(id)).map(|message| message.account).collect();
+    let read: Vec<_> = (reading.messages().chain(reading.files.iter().map(|file| file.message)))
+        .filter_map(|id| store.message(id))
+        .map(|message| message.account)
+        .collect();
     let writer = writer(store, chat.about());
     let asked = Asked {
         reading,
         question: Question {
             mail: String::new(),
+            files: Vec::new(),
             said: chat.turns(question),
             style: writer
                 .as_ref()
@@ -579,7 +600,7 @@ fn writer(store: &MailStore, about: Option<&Source>) -> Option<Address> {
     let anchor = match about {
         Some(Source::Conversation(open)) => store.message(*open),
         Some(Source::Messages { messages, .. }) => messages.iter().rev().find_map(|&id| store.message(id)),
-        Some(Source::Person(_) | Source::Search(_)) | None => None,
+        Some(Source::Person(_) | Source::Search(_) | Source::File { .. }) | None => None,
     };
     match anchor.and_then(|message| Some((message, store.account(message.account)?))) {
         Some((message, account)) => {

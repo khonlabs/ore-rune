@@ -310,3 +310,64 @@ fn a_listing_refused_says_why() {
     assert_eq!(models(Provider::OpenAi, 401, &bytes(said)), Err(Failure::KeyRefused("Invalid key".to_owned())));
     assert_eq!(models(Provider::Compatible, 200, &bytes(json!({ "models": [] }))), Err(Failure::Garbled));
 }
+
+/// A question that brings a PDF and a picture.
+fn with_files() -> Prompt {
+    use crate::Enclosure;
+    use crate::files::Format;
+    let files = vec![
+        Enclosure { name: "invoice.pdf".to_owned(), format: Format::Pdf, data: b"%PDF-1.7".to_vec().into() },
+        Enclosure { name: "stamp.png".to_owned(), format: Format::Png, data: b"\x89PNG".to_vec().into() },
+    ];
+    Prompt {
+        system: "Be brief.".to_owned(),
+        turns: vec![Turn { files, ..Turn::person("What is the total?") }, Turn::model("120."), Turn::person("Sure?")],
+    }
+}
+
+#[test]
+fn openai_takes_a_pdf_as_a_file_and_a_picture_as_an_image_ahead_of_the_words() {
+    let call = ask(&ready(Provider::OpenAi, "gpt-x"), Some(&Secret::new(KEY)), &with_files());
+    let messages = &body(&call)["messages"];
+    assert_eq!(
+        messages[1],
+        json!({ "role": "user", "content": [
+            { "type": "file", "file": { "filename": "invoice.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjc=" } },
+            { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw==" } },
+            { "type": "text", "text": "What is the total?" },
+        ] })
+    );
+    // A turn that brings none is its words alone, as every compatible server takes it.
+    assert_eq!(messages[2], json!({ "role": "assistant", "content": "120." }));
+    assert_eq!(messages[3], json!({ "role": "user", "content": "Sure?" }));
+}
+
+#[test]
+fn claude_takes_a_pdf_as_a_document_and_a_picture_as_an_image_ahead_of_the_words() {
+    let call = ask(&ready(Provider::Claude, "claude-x"), Some(&Secret::new(KEY)), &with_files());
+    let messages = &body(&call)["messages"];
+    assert_eq!(
+        messages[0],
+        json!({ "role": "user", "content": [
+            { "type": "document", "source": { "type": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjc=" } },
+            { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "iVBORw==" } },
+            { "type": "text", "text": "What is the total?" },
+        ] })
+    );
+    assert_eq!(messages[1], json!({ "role": "assistant", "content": "120." }));
+}
+
+#[test]
+fn gemini_takes_files_inline_ahead_of_the_words() {
+    let call = ask(&ready(Provider::Gemini, "gemini-x"), Some(&Secret::new(KEY)), &with_files());
+    let contents = &body(&call)["contents"];
+    assert_eq!(
+        contents[0],
+        json!({ "role": "user", "parts": [
+            { "inlineData": { "mimeType": "application/pdf", "data": "JVBERi0xLjc=" } },
+            { "inlineData": { "mimeType": "image/png", "data": "iVBORw==" } },
+            { "text": "What is the total?" },
+        ] })
+    );
+    assert_eq!(contents[1], json!({ "role": "model", "parts": [{ "text": "120." }] }));
+}

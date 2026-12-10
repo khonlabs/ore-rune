@@ -13,14 +13,15 @@
 
 use std::rc::Rc;
 
-use ore_ai::{AskId, Failure, KeptChat, KeptExchange, Numbers, Reading, Reply, Source, Turn};
+use ore_ai::files::{MOST_FILE_BYTES, offered};
+use ore_ai::{AskId, Failure, GivenFile, KeptChat, KeptExchange, Numbers, Reading, Reply, Source, Turn};
 use ore_core::{AccountId, MailStore, MessageId, Timestamp};
 use ore_ui::format;
 use rune::{Selector, TextEdit};
 
 use crate::adding::{self, Adding};
 
-/// The most people of its mail a chat suggests adding the mail with.
+/// The most people of its mail a chat suggests adding the mail with, and the most files of it.
 const SUGGESTED: usize = 2;
 
 /// One chat in the panel, by a number of its own: its place among the chats changes as they
@@ -298,7 +299,7 @@ impl Chat {
         let about_gone = match &self.about {
             Some(Source::Conversation(open)) => gone(open),
             Some(Source::Messages { messages, .. }) => messages.iter().all(gone),
-            Some(Source::Person(_) | Source::Search(_)) | None => false,
+            Some(Source::Person(_) | Source::Search(_) | Source::File { .. }) | None => false,
         };
         about_gone || self.accounts.iter().any(|&account| store.account(account).is_none())
     }
@@ -355,8 +356,8 @@ impl Chat {
         }
     }
 
-    /// The mail the model reads, in the order it reads it: what the chat is about, then what
-    /// the person added.
+    /// What the model reads, in the order it reads it: the mail the chat is about, then the mail
+    /// and the files the person added.
     pub(crate) fn sources(&self) -> Vec<Source> {
         self.about.iter().chain(&self.added).cloned().collect()
     }
@@ -388,21 +389,36 @@ impl Chat {
         at >= self.about.iter().count()
     }
 
-    /// Mail worth adding with one press: the mail with the people the chat's own mail is
-    /// exchanged with, where they have mail it doesn't read yet.
+    /// What is worth adding with one press: the mail with the people the chat's own mail is
+    /// exchanged with, where they have mail it doesn't read yet, then the files that came with
+    /// the mail it reads, the newest message's first, while there is room for them.
     pub(crate) fn suggested(&self, store: &MailStore) -> Rc<Vec<Source>> {
         let sources = self.sources();
         self.suggested.get_or_compute((store.revision(), &sources), || {
             let reads: Vec<_> = self.reading(store).messages().collect();
             let (now, zone) = (format::now(), format::zone());
-            adding::people_of(store, self.about.as_ref())
+            let people = adding::people_of(store, self.about.as_ref())
                 .into_iter()
                 .map(Source::Person)
                 .filter(|person| !sources.iter().any(|read| read.is_same(person, store)))
                 .filter(|person| person.found(store, now, &zone).messages.iter().any(|id| !reads.contains(id)))
-                .take(SUGGESTED)
-                .collect()
+                .take(SUGGESTED);
+            let files = self.files_to_add(store).into_iter().map(|file| file.source()).take(SUGGESTED);
+            people.chain(files).collect()
         })
+    }
+
+    /// The files the chat could read too: those that came with the mail it reads, the newest
+    /// message's first, but for the ones it reads already and the ones there is no room for.
+    pub(crate) fn files_to_add(&self, store: &MailStore) -> Vec<GivenFile> {
+        let reading = self.reading(store);
+        let room = MOST_FILE_BYTES.saturating_sub(reading.files.iter().map(|file| file.size).sum());
+        let sources = self.sources();
+        let newest_first: Vec<MessageId> = reading.messages().collect::<Vec<_>>().into_iter().rev().collect();
+        offered(store, newest_first)
+            .into_iter()
+            .filter(|file| file.size <= room && !sources.iter().any(|read| read.is_same(&file.source(), store)))
+            .collect()
     }
 
     /// The mail a question asked now would be asked about, as `store` holds it: each source's

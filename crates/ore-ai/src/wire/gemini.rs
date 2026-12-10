@@ -23,7 +23,16 @@ pub(super) fn ask(endpoint: &Endpoint, model: &str, prompt: &Prompt) -> (String,
                 Speaker::Person => "user",
                 Speaker::Model => "model",
             };
-            json!({ "role": role, "parts": [{ "text": turn.text }] })
+            // The files a turn brings come ahead of its words.
+            let mut parts: Vec<Value> = turn
+                .files
+                .iter()
+                .map(|file| {
+                    json!({ "inlineData": { "mimeType": file.format.media_type(), "data": file.data.base64() } })
+                })
+                .collect();
+            parts.push(json!({ "text": turn.text }));
+            json!({ "role": role, "parts": parts })
         })
         .collect();
     let body = json!({

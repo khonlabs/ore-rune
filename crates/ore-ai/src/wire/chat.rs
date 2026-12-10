@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::stream::Heard;
 use super::{Listed, interrupted};
-use crate::{Endpoint, Failure, Prompt, Speaker};
+use crate::{Endpoint, Failure, Prompt, Speaker, Turn};
 
 /// Where to ask and what to send: the answer comes as it is written.
 pub(super) fn ask(endpoint: &Endpoint, model: &str, prompt: &Prompt) -> (String, Value) {
@@ -14,10 +14,33 @@ pub(super) fn ask(endpoint: &Endpoint, model: &str, prompt: &Prompt) -> (String,
             Speaker::Person => "user",
             Speaker::Model => "assistant",
         };
-        json!({ "role": role, "content": turn.text })
+        json!({ "role": role, "content": content(turn) })
     }));
     let body = json!({ "model": model, "messages": messages, "stream": true });
     (endpoint.join("chat/completions"), body)
+}
+
+/// What `turn` says: its words alone, as every server takes them, or, where it brings files,
+/// each of them ahead of its words, a picture as an image and a document as a file, both written
+/// out as `data:` addresses.
+fn content(turn: &Turn) -> Value {
+    if turn.files.is_empty() {
+        return Value::from(turn.text.as_str());
+    }
+    let mut parts: Vec<Value> = turn
+        .files
+        .iter()
+        .map(|file| {
+            let data = format!("data:{};base64,{}", file.format.media_type(), file.data.base64());
+            if file.format.is_picture() {
+                json!({ "type": "image_url", "image_url": { "url": data } })
+            } else {
+                json!({ "type": "file", "file": { "filename": file.name, "file_data": data } })
+            }
+        })
+        .collect();
+    parts.push(json!({ "type": "text", "text": turn.text }));
+    Value::Array(parts)
 }
 
 /// What one event of an answer coming says: the text the first choice adds.

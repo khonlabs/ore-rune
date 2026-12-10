@@ -480,6 +480,10 @@ impl ReaderHost for App {
         ore_feature_assistant::follow_up(self, &asked, &summary);
     }
 
+    fn add_file_to_assistant(&mut self, message: MessageId, part: &str) {
+        ore_feature_assistant::add_file(self, message, part);
+    }
+
     fn add_to_assistant(&mut self, messages: &[MessageId]) {
         ore_feature_assistant::add(self, messages);
     }

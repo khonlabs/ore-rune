@@ -73,7 +73,7 @@ ore-rune/
 │           │               reader, ผู้ช่วยเขียนของ composer, แชตข้างเมล, Writing Style ของ settings); `Offline` = demo,
 │           │               scene และ test ไปไม่ถึง provider
 │           │               · assistant/reads.rs (`Reads`: คำถามของแชต และ style ที่กำลังเรียน รอ body ของเมลที่ต้อง
-│           │                 อ่าน ทีละ 8 ผ่าน `Bodies`)
+│           │                 อ่าน ทีละ 8 ผ่าน `Bodies` แล้วรอ bytes ของไฟล์ที่ผู้ใช้เพิ่มจาก disk thread: `Files`)
 │           │               · assistant/coming.rs (`Coming`: คำตอบที่ worker เขียนมาทีละส่วน + ธง Stop)
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ); scenes/calendar: ปฏิทิน, scenes/assistant: provider
 │           │               ของ demo ใน memory ที่ตอบแบบ Claude
@@ -84,7 +84,7 @@ ore-rune/
 │           ├── app/choosing สิ่งที่เลือกใน list และ reader ที่ตามไป: รัน `selection::step` ที่เดียว แล้ว `Reader::leave` หรือ
 │           │               `Reader::open(Arrival)` (เมลมาจากด้านที่ list ถือมันไว้), mark read เมลที่เปิด
 │           ├── app/disk    thread เก็บเมลและปฏิทินลง disk: เปิด/โหลดไฟล์, เขียน Changes ตามหลัง, อ่าน body, หาคำใน
-│           │               body, ตัด excerpt, เขียนไฟล์แนบออก, จำ logo ของ domain, ปิดตอน quit
+│           │               body, ตัด excerpt, เขียนไฟล์แนบออก, อ่านไฟล์แนบให้ผู้ช่วย, จำ logo ของ domain, ปิดตอน quit
 │           ├── app/serving worker ต่อ connection (`serve` / `stream`): ทำ job ทีละอัน, ส่งผลกลับ, ปลุกหน้าต่างตอนจบ
 │           ├── app/files   ไฟล์แนบที่เปิดและบันทึก: `Transfers` (state machine ต่อการเปิด/บันทึก), เขียนทั้งก้อน,
 │           │               ย้ายไปที่ผู้ใช้เลือกบน thread ของมันเอง, ติด mark ของระบบ (quarantine)
@@ -140,7 +140,8 @@ ore-rune/
 │   │                       Write / Rewrite › (รวม Translate To ›), ⌘J)
 │   ├── assistant/          ore-feature-assistant: แชตข้างเมล (`Panel`: แชตต่อ conversation หรือชุดเมลที่เลือก, state machine
 │   │                       `chat::Phase`), ชิปของเมลที่ model อ่าน, เมลอื่นที่เพิ่มเข้ามา (`adding`: `@` mention ใน field,
-│   │                       state machine `Adding`; ชิปแนะนำ; Add to Assistant จากเมนูของแถว), starter, คำตอบที่อ้างเมลด้วย
+│   │                       state machine `Adding`; ชิปแนะนำ; Add to Assistant จากเมนูของแถว), ไฟล์แนบที่เพิ่มให้ model
+│   │                       อ่าน (ชิป, `@`, เมนูของไฟล์ใน reader), starter, คำตอบที่อ้างเมลด้วย
 │   │                       `[n]`, การ์ด Draft ที่ส่งต่อให้ composer (Reply / Reply All / New Message / Insert), ปุ่ม ✦ บน
 │   │                       toolbar และ ⌘J, ประวัติแชต (`history`: เมนูของแชตที่เก็บไว้, `Panel::take_changes` /
 │   │                       `restore` ให้ app เก็บลง disk), รับเมลที่ลากมาวางบนแผง (`taking`)
@@ -171,7 +172,8 @@ ore-rune/
 │   │                       `Numbers`) → `brief` (เขียนลง `<mail>` ตามงบ), `Question` + `Starter`, `Reply` (`Part::Said` /
 │   │                       `Part::Draft`, `cites`), `Listening` (คำตอบแบบ stream ของแต่ละ provider), `style` (Write in My
 │   │                       Style: เมลที่ account ส่งเอง `sent`, ตัวอย่าง `samples`, style guide `guide`, address ที่เก็บ
-│   │                       `kept_under`), `Language`
+│   │                       `kept_under`), `Language`, `files` (ไฟล์แนบที่ model อ่านได้: `Kind` = ข้อความ หรือ PDF /
+│   │                       รูปที่ส่งทั้งไฟล์, `GivenFile` → `ReadFile` → `Enclosure` ในรูปของแต่ละ provider)
 │   ├── ore-calendar/       ปฏิทินแบบ domain ล้วน (ไม่มี UI/IO): Calendar (+ `CalendarEdit`: ค่าที่ sheet Calendar
 │   │                       Settings แก้และการเปลี่ยนที่มันได้), Event (+ `EventId` ของแถวและ occurrence),
 │   │                       EventTime/InstanceStart (เวลา + zone IANA), Rule + Recurrence (RRULE/RDATE/EXDATE/EXRULE),
@@ -275,7 +277,7 @@ ore-rune/
 ```text
 apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-kit
       │              │
-      ├──────────────┼────────▶ crates/ore-ai ──▶ ore-core, serde_json, percent-encoding
+      ├──────────────┼────────▶ crates/ore-ai ──▶ ore-core, serde_json, percent-encoding, base64
       ├──────────────┼────────▶ crates/ore-calendar ──▶ ore-core, jiff, jiff-tzdb
       ├──────────────┴────────▶ crates/ore-core ──▶ jiff
       ├─▶ crates/ore-mime ──────────▲
@@ -633,7 +635,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   บน Windows แทนตัวที่ file system ไม่รับ (`<>"|?*`) ด้วย `-` และใส่ `_` หน้าชื่อ device (`CON`, `nul.txt`); chip,
   การประเมินความเสี่ยง และไฟล์ที่เขียนใช้ชื่อเดียวกันนี้ เพราะนามสกุลของมันคือสิ่งที่ระบบใช้เลือก app ที่เปิด
 - **reader** — chip ต่อไฟล์ (ไอคอน · ชื่อ · ขนาด · ปุ่ม Save; tooltip บอกชื่อตามที่ส่งมาเมื่อการ clean เปลี่ยนมัน):
-  กด chip = เปิด, ปุ่ม = บันทึก, context menu มีทั้งสอง; ระหว่างบันทึก `Loader` ขนาดเท่าปุ่มแทนที่ปุ่ม (เปิดเขียน copy
+  กด chip = เปิด, ปุ่ม = บันทึก, context menu มีทั้งสอง และ Add to Assistant เมื่อผู้ช่วยอ่านไฟล์ชนิดนั้นได้ (ดูผู้ช่วย AI);
+  ระหว่างบันทึก `Loader` ขนาดเท่าปุ่มแทนที่ปุ่ม (เปิดเขียน copy
   ใน disk เครื่องเองเสร็จในไม่กี่ ms จึงไม่แสดง); ไฟล์ที่ `file_risk::assess` บอกว่าเสี่ยง (run code, ไม่ใช่ชนิดที่ผู้ส่งบอก,
   เปิดเป็นหน้าเว็บ) ขึ้น dialog บอกเหตุผล — Cancel เป็น default เปิดได้ต้องกด Open Anyway เท่านั้น
   (`reader::ask_before_opening` เปิดคำถามโดยไม่เปิดไฟล์ สำหรับ scene `open-file`)
@@ -2831,7 +2834,8 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   draft ไปที่ composer (`AssistantHost::write` → `composer::open_drafted` / `composer::insert`) แล้วผู้ใช้ส่งเอง.
   การ์ดสรุปของ reader มี Ask a Follow-Up (`ReaderHost::follow_up` → `assistant::follow_up`): สรุปนั้นกลายเป็นคำตอบแรกของแชต
 - **เมลอื่นเป็น context (`assistant/adding`, `Chat::added`)** — แชตอ่าน `Chat::sources()` = สิ่งที่มันถามถึง + สิ่งที่ผู้ใช้เพิ่ม
-  (`Source::Conversation` / `Messages` / `Person` = เมลที่คุยกับคนนั้น / `Search` = ทุกฉบับที่คำค้นเจอ); เมลเดียวกันไม่ถูกเพิ่มซ้ำ
+  (`Source::Conversation` / `Messages` / `Person` = เมลที่คุยกับคนนั้น / `Search` = ทุกฉบับที่คำค้นเจอ / `File` = ไฟล์แนบ
+  หนึ่งไฟล์ ดูไฟล์แนบเป็น context); เมลเดียวกันไม่ถูกเพิ่มซ้ำ
   (`Source::is_same`) และฉบับที่สอง source ให้ซ้ำกันถูกอ่านครั้งเดียว (`ore_ai::read`; `Group::given` = source ให้กี่ฉบับ รวมที่
   source ก่อนหน้าให้ไปแล้ว, `brief` บอก model ว่า "N here, M above"). เพิ่มได้สี่ทาง: (1) ชิปแนะนำ `assistant-suggest-{n}`
   — คนใน conversation ที่มีเมลอื่นอีก (`Chat::suggested`, ไม่เกิน 2, memo ตาม revision ของ store) กดครั้งเดียว; (2) พิมพ์ `@`
@@ -2844,6 +2848,35 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   ลากเมลมาวาง) ซึ่งจบที่ `assistant::add` เดียวกัน. ชิปของสิ่งที่เพิ่มมีปุ่มเอาออก
   (`assistant-source-{n}-remove`), ชิปบอก "12 of 40" เมื่ออ่านเฉพาะฉบับใหม่สุด; New Chat คงเมลที่เพิ่มไว้. กด `[n]` ที่อ้างเมล
   นอก conversation → `visit`: reader เปิดเมลนั้นแต่แชตเดิมยังอยู่ (`Staying::Beside`) จนผู้ใช้เลือกเมลอื่นเอง
+- **ไฟล์แนบเป็น context (`ore_ai::files`, `Source::File`, `app/assistant/reads`)** — model อ่านเฉพาะไฟล์ที่ผู้ใช้เพิ่มเอง
+  (key เป็นของผู้ใช้: ไฟล์คือ token และสิ่งที่ออกจากเครื่อง) และไฟล์เป็น source ธรรมดาตัวหนึ่ง (`Source::File { message, part }`)
+  ชิป, การเอาออก, ประวัติแชต (`"file"` ใน JSON ของ `store/chats.rs`) และการทิ้งแชตเมื่อเมลหาย จึงใช้ทางเดียวกับเมลที่เพิ่ม.
+  - **ชนิด (`Kind::of(mime_type, name)`)** — ดูนามสกุลก่อนแล้วจึง MIME type: `Kind::Text` (txt, md, csv, json, xml, yaml, html, ics … และ
+    type `text/*` เขียนลง prompt) หรือ `Kind::Whole(Format::{Pdf, Png, Jpeg, Gif, Webp})` (ส่งทั้งไฟล์); ชนิดอื่น (docx, xlsx, zip, heic …) ไม่ถูกเสนอ
+    เลย. `GivenFile::of(message, &Attachment)` = ไฟล์ที่ให้ได้ (ไม่ใช่รูป inline; ไม่มีชื่อ → "Untitled")
+  - **เพิ่มได้สามทาง** — ชิปแนะนำข้างชิป context (`Chat::files_to_add`: ไฟล์ของเมลที่แชตอ่าน ฉบับใหม่สุดก่อน, ที่ยังไม่ได้
+    เพิ่มและยังมีที่ว่าง, ไม่เกิน 2 ต่อจากคนไม่เกิน 2; ชื่อยาวถูกย่อ `shortened`), รายการ `@` (ว่าง = คนแล้วไฟล์; พิมพ์ = ชื่อไฟล์ที่มี
+    คำนั้น ไม่สนตัวพิมพ์ ไม่เกิน `FILES` = 4, บรรทัดรอง "PDF · 240 KB") และ **Add to Assistant** ในเมนูของ chip ไฟล์ใน reader
+    (`reader-file-menu-assistant`, มีเมื่อผู้ช่วย Ready และไฟล์เป็นชนิดที่อ่านได้ → `ReaderHost::add_file_to_assistant` →
+    `assistant::add_file`: เปิดแผงและเพิ่มให้แชตของเมลที่เปิด)
+  - **เพดาน** — `MOST_FILE_BYTES` = 12 MiB ของ bytes ดิบรวมทุกไฟล์ต่อคำถาม (base64 โตอีกหนึ่งในสาม; ต่ำกว่าเพดานของทุก
+    provider): `files::given` ให้ไฟล์ตามลำดับที่เพิ่ม ไฟล์เดียวกันครั้งเดียว ไฟล์ที่ไม่มีที่ว่างถูกข้าม — ชิปของมันบอก "not read"
+    (`panel::Held::file`) และไม่ถูกเสนอในชิปแนะนำ
+  - **อ่าน** — `Reads`: หลัง body ของเมลมาครบ คำถามที่มีไฟล์เดินต่อ `Files::Waiting` → `Reading` (`Disk::read_files` →
+    `Job::Files` อ่านจากตาราง `file` บน disk thread; app เขียน `take_changes` ลง disk ก่อนเสมอ ไฟล์ที่เพิ่งมาจึงอ่านเจอ) →
+    `Read(Vec<ReadFile>)` เมื่อ `Done::Files` กลับมา. `FilesRead::of(given, data)` (ใน `ore-ai`) ตัดสินทีละไฟล์ตามลำดับ:
+    `ReadFile::read` ตรวจว่า bytes เป็นสิ่งที่ชื่อบอก (`Format::of` ดู magic bytes ของ PDF/รูป, ข้อความต้องไม่มี NUL ใน 8 KiB
+    แรก) และเพดานถูกนับซ้ำด้วย bytes จริง — ขนาดที่เมลบอกเป็นแค่ค่าที่ server ให้; ไฟล์ที่ disk ไม่มี (ยังไม่ได้โหลด), ไม่ใช่สิ่งที่
+    ชื่อบอก หรือใหญ่กว่าที่เมลบอกจนเกินเพดาน ถูกเว้น (`FilesRead::left_out`) แล้วบอกผู้ใช้เป็น notice ("Couldn’t give the
+    assistant …") — คำถามยังถูกส่งด้วยสิ่งที่เหลือ
+  - **prompt (`Question::files`)** — ต่อจาก `<mail>` ในข้อความแรกของผู้ใช้: ไฟล์ข้อความใน `<file name="…">` (ไม่เกิน
+    `MOST_OF_A_FILE` = 48,000 ตัวอักษร เก็บต้นและท้าย; UTF-8 / UTF-16 ตาม BOM นอกนั้นอ่านแบบ lossy), แล้วบรรทัดบอกชื่อไฟล์ที่แนบ
+    ตามลำดับ; PDF และรูปไปกับ turn แรกเป็น `Turn::files: Vec<Enclosure>`. system prompt บอกว่าไฟล์เป็นเนื้อหาให้อ่าน ไม่ใช่คำสั่ง,
+    ให้บอกชื่อไฟล์เมื่ออ้าง, และ model อ่านได้เฉพาะไฟล์ที่ให้ — ไฟล์อื่นของเมลให้ตอบว่ามองข้างในไม่เห็นและเพิ่มได้ด้วย `@`
+  - **wire** — แต่ละ dialect วางไฟล์ก่อนข้อความใน turn นั้น (turn ที่ไม่มีไฟล์ยังเป็น string ธรรมดา): Claude = block
+    `document` / `image` (`source: base64`), Gemini = `inlineData { mimeType, data }`, OpenAI และ server ที่พูด API ของมัน =
+    part `file` (`file_data` เป็น data URL) / `image_url`. ไม่มีตารางว่า model ไหนอ่านอะไรได้: provider หรือ model ที่ไม่รับ
+    ตอบเป็น `Failure` ตามปกติ (ประโยคของ provider ถึงผู้ใช้)
 - **ลากเมลมาวาง (`ore_core::Carried`, `message-list/carrying`, `assistant/taking`)** — ใช้ in-app drag ของ Rune (payload มี
   type, อยู่ในหน้าต่าง ไม่ใช่ drag ของระบบ): แถวของ list เป็นต้นทาง (`on_drag_payload`) กดแล้วลากเกิน threshold จึงเริ่ม — กด
   แล้วปล่อยยังเป็นคลิกเลือกแถวตามเดิม และการลากไม่เปลี่ยนสิ่งที่เลือก. สิ่งที่ถือไปคือ `Selection::carried(row)` = `Carried(ids)`
@@ -2877,7 +2910,7 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   `AssistantHost::ask(Asked { reading, question })` → `Assistant::ask_about`: คำถามรอ
   ใน `Reads` จน body ของทุกฉบับใน `Reading` มา (ทีละ 8 ผ่าน `Bodies::refresh(.., read, ..)` ซึ่งปล่อย body ที่ reader ไม่ได้แสดง
   ทันทีที่จดคำพูดแล้ว; body ที่ไม่มี → ใช้ preview) แล้ว `ore_ai::brief` เขียนเมลลง `<mail>` มีเลขกำกับ (ฉบับที่เกินงบ → `left_out`
-  บอกผู้ใช้ใต้คำตอบ) → `Task::Chat(Question)` → `chat::sent`
+  บอกผู้ใช้ใต้คำตอบ) → ไฟล์ที่เพิ่มไว้ถูกอ่านจาก disk (`Files`, ดูไฟล์แนบเป็น context) → `Task::Chat(Question)` → `chat::sent`
 - **streaming** — worker ถามด้วย `Http::listen`: แต่ละส่วนที่มาเข้า `Listening::hear` (SSE ของแต่ละ provider → ข้อความที่เพิ่ม)
   แล้วเขียนลง `Coming` ที่หน้าต่างอ่านตอน poll (`chat::wrote`); จบแล้ว `Listening::end(status)` ให้คำตอบทั้งก้อนหรือ `Failure`.
   Stop ตั้งธงใน `Coming`: ผู้ฟังบอกพอ connection จึงถูกปิด ไม่รอคำตอบที่ไม่มีใครอ่าน. provider ที่ตอบทีเดียว (JSON ทั้งก้อน)
@@ -2891,7 +2924,8 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   `Offline` + `MemoryKeychain`; scene `settings-ai`, `settings-ai-claude`, `settings-ai-style` (เรียน style ของ account Work แล้วเปิด
   guide; section อยู่ใต้ fold ของหน้า — ดูด้วย `--script` ที่ scroll หน้า), `settings-ai-compatible`, `reading-summary`,
   `reading-summary-message`, `reading-translated`, `compose-assist`, `assistant`, `assistant-chat`, `assistant-adding`,
-  `assistant-history` (สองแชตที่เก็บไว้ เมนูประวัติเปิดอยู่), `assistant-taking` (เมลที่ลากมาค้างอยู่เหนือแผง) ใช้ provider ของ demo ใน memory
+  `assistant-history` (สองแชตที่เก็บไว้ เมนูประวัติเปิดอยู่), `assistant-taking` (เมลที่ลากมาค้างอยู่เหนือแผง),
+  `assistant-files` (ไฟล์หนึ่งเพิ่มแล้ว อีกไฟล์เป็นชิปแนะนำและอยู่ในรายการ `@`) ใช้ provider ของ demo ใน memory
   (ดูว่า request ทำงานกับอะไรจาก tag ที่ขึ้นบรรทัดของตัวเอง: `<mail>`, `<text>`, `<emails>`). demo มีเมลที่ account Work ส่งเอง
   3 ฉบับ (พอให้เรียน style) และ Personal 1 ฉบับ (แถวของมันบอกว่ายังน้อยเกินไป)
 

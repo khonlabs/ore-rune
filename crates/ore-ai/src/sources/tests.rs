@@ -285,3 +285,40 @@ fn a_long_message_keeps_its_start_and_its_end() {
     assert!(brief.text.contains("left out"));
     assert!(brief.text.chars().count() < MOST_OF_ONE + 500);
 }
+
+/// A PDF the demo's mail carries, as a source.
+fn a_file(store: &MailStore) -> (Source, GivenFile) {
+    let file = files::offered(store, all(store)).into_iter().find(|file| file.name == "sync-notes.pdf").unwrap();
+    (file.source(), file)
+}
+
+#[test]
+fn a_file_is_called_by_its_name_and_gives_no_messages() {
+    let store = fixture::demo();
+    let (source, file) = a_file(&store);
+    assert_eq!(source.title(&store), "sync-notes.pdf");
+    assert_eq!(source.file(&store), Some(file));
+    assert_eq!(found(&store, &source), Found::default());
+    assert_eq!(Source::Conversation(in_a_conversation(&store)).file(&store), None);
+}
+
+#[test]
+fn a_file_is_the_same_as_itself_alone() {
+    let store = fixture::demo();
+    let (source, file) = a_file(&store);
+    assert!(source.is_same(&file.source(), &store));
+    assert!(!source.is_same(&Source::File { message: file.message, part: "9.9".to_owned() }, &store));
+    assert!(!source.is_same(&Source::Conversation(file.message), &store));
+}
+
+#[test]
+fn files_are_read_beside_the_mail_and_make_no_group() {
+    let store = fixture::demo();
+    let (source, file) = a_file(&store);
+    let sources = [Source::Conversation(file.message), source.clone()];
+    let reading = read(&store, &sources, &mut Numbers::default(), now(), &TimeZone::UTC);
+    assert_eq!(reading.groups.len(), 1);
+    assert_eq!(reading.files, vec![file]);
+    let files_alone = read(&store, &[source], &mut Numbers::default(), now(), &TimeZone::UTC);
+    assert!(files_alone.groups.is_empty() && !files_alone.is_empty());
+}

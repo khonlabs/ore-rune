@@ -1,9 +1,10 @@
 //! The panel beside the mail: its name, beside the chats kept and the button that begins a new
-//! one, over the mail the chat is about, what was said, and the field the person asks in, over
-//! which provider and model answer.
+//! one, over the mail and the files the chat reads, what was said, and the field the person asks
+//! in, over which provider and model answer.
 
-use ore_ai::{Group, Offer, Provider, Setup, Source};
-use ore_ui::{Scheme, icons, space};
+use ore_ai::{GivenFile, Group, Offer, Provider, Setup, Source};
+use ore_core::MailStore;
+use ore_ui::{Scheme, format, icons, space};
 use rune::{El, Icon, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea};
 
@@ -18,6 +19,19 @@ pub const WIDTH: f32 = 45.0 * space::GRID;
 
 /// The most lines the field grows to as the person types, before it scrolls.
 const MOST_LINES: usize = 8;
+
+/// The most characters of a file's name on the button that adds it: a longer one keeps its start
+/// and its end, which says what kind of file it is.
+const LONGEST_NAME: usize = 28;
+
+/// What a chip says of what the chat reads.
+struct Held {
+    title: String,
+    /// What follows the title: how much of it is read.
+    detail: String,
+    /// The same in full, for the chip's label and its help.
+    said: String,
+}
 
 pub(crate) fn view<H: AssistantHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
     let panel = host.panel();
@@ -86,14 +100,26 @@ fn header<H: AssistantHost>(host: &H, chat: Option<&Chat>, k: &Kit, layer: &mut 
     row().w_full().px(space::MD).pt(space::MD).pb(space::SM).gap(space::SM).center_y().child(title).child(tools)
 }
 
-/// The mail the chat reads, a chip to each source: all that a question takes along. After them,
-/// the mail worth adding with one press, and the button that begins a mention for any other.
+/// What the chat reads, a chip to each source, mail or file: all that a question takes along.
+/// After them, what is worth adding with one press, and the button that begins a mention for
+/// anything else.
 fn sources<H: AssistantHost>(host: &H, chat: &Chat, k: &Kit) -> El {
     let store = host.store();
     let reading = chat.reading(store);
     let read = chat.sources();
-    let chips = (read.iter().zip(&reading.groups).enumerate())
-        .map(|(at, (source, group))| chip::<H>(at, adding::glyph(source), group, chat.is_added(at), k));
+    // Each source of mail has its group, in their order; a file has none.
+    let mut groups = reading.groups.iter();
+    let chips: Vec<El> = (read.iter().enumerate())
+        .filter_map(|(at, source)| {
+            let held = match source {
+                Source::File { .. } => {
+                    Held::file(source.title(store), reading.files.iter().find(|file| file.source() == *source))
+                }
+                _ => Held::mail(groups.next()?),
+            };
+            Some(chip::<H>(at, adding::glyph(source), &held, chat.is_added(at), k))
+        })
+        .collect();
     let suggested = chat.suggested(store);
     let suggestions = suggested.iter().enumerate().map(|(at, source)| suggestion::<H>(at, source, store, k));
     // The sign that begins a mention in the field is the button's own: it types one.
@@ -101,8 +127,8 @@ fn sources<H: AssistantHost>(host: &H, chat: &Chat, k: &Kit) -> El {
     let add = IconButton::from_el_with(move |ink| text("@").font(sign).color(ink))
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Mini)
-        .label("Add Mail")
-        .help("Add mail to ask about: a person’s, a conversation, or what a search finds (@)")
+        .label("Add Mail or Files")
+        .help("Add to what you ask about: a person’s mail, a conversation, what a search finds, or a file (@)")
         .on_press(|host: &mut H| adding::begin(host, ""))
         .build(k)
         .key("assistant-add");
@@ -115,8 +141,8 @@ fn sources<H: AssistantHost>(host: &H, chat: &Chat, k: &Kit) -> El {
         .center_y()
         .flex_wrap()
         .role("list")
-        .label("Mail the assistant reads");
-    if reading.groups.is_empty() {
+        .label("What the assistant reads");
+    if read.is_empty() {
         held = held.child(
             text("No message is chosen: ask anything, or add mail to ask about.")
                 .key("assistant-no-mail")
@@ -130,14 +156,41 @@ fn sources<H: AssistantHost>(host: &H, chat: &Chat, k: &Kit) -> El {
     held.children(chips).children(suggestions).child(add)
 }
 
-/// One source: what it is, and how many of its messages are read, of how many where the newest
-/// alone are. One the person added has a button that takes it out.
-fn chip<H: AssistantHost>(at: usize, glyph: &'static Icon, group: &Group, added: bool, k: &Kit) -> El {
-    let (count, said) = match (group.given, group.of) {
-        (1, 1) => ("1".to_owned(), "1 message".to_owned()),
-        (given, of) if given == of => (of.to_string(), format!("{of} messages")),
-        (given, of) => (format!("{given} of {of}"), format!("the newest {given} of {of} messages")),
-    };
+impl Held {
+    /// A source of mail: how many of its messages are read, of how many where the newest alone
+    /// are.
+    fn mail(group: &Group) -> Self {
+        let (detail, said) = match (group.given, group.of) {
+            (1, 1) => ("1".to_owned(), "1 message".to_owned()),
+            (given, of) if given == of => (of.to_string(), format!("{of} messages")),
+            (given, of) => (format!("{given} of {of}"), format!("the newest {given} of {of} messages")),
+        };
+        Self { title: group.title.clone(), detail, said: format!("The assistant reads {said}") }
+    }
+
+    /// The file called `title`: how large it is where a question takes it along (`given`), else
+    /// that none does.
+    fn file(title: String, given: Option<&GivenFile>) -> Self {
+        match given {
+            Some(file) => {
+                let size = format::file_size(file.size);
+                Self { title, said: format!("The assistant reads this file, {size}"), detail: size }
+            }
+            None => Self {
+                title,
+                detail: "not read".to_owned(),
+                said: "The assistant can’t read this file: it is gone from your mail, or there is no room for it \
+                       beside the other files"
+                    .to_owned(),
+            },
+        }
+    }
+}
+
+/// One source: what it is, and how much of it is read. One the person added has a button that
+/// takes it out.
+fn chip<H: AssistantHost>(at: usize, glyph: &'static Icon, held: &Held, added: bool, k: &Kit) -> El {
+    let Held { title, detail, said } = held;
     let mut chip = row()
         .key(format!("assistant-source-{at}"))
         .min_w(0.0)
@@ -150,17 +203,17 @@ fn chip<H: AssistantHost>(at: usize, glyph: &'static Icon, group: &Group, added:
         .radius(k.radius.lg)
         .border(1.0, k.c.border_muted)
         .role("listitem")
-        .label(format!("{}, {said}", group.title))
-        .help(format!("The assistant reads {said}"))
+        .label(format!("{title}, {detail}"))
+        .help(said.clone())
         .child(icon(glyph, 12.0).color(k.c.icon_muted))
-        .child(text(group.title.clone()).font(k.ty.small).color(k.c.text_base).truncate().shrink().min_w(0.0))
-        .child(text(count).font(k.ty.small).color(k.c.text_muted));
+        .child(text(title.clone()).font(k.ty.small).color(k.c.text_base).truncate().shrink().min_w(0.0))
+        .child(text(detail.clone()).font(k.ty.small).color(k.c.text_muted));
     if added {
         chip = chip.child(
             IconButton::new(&icons::CLOSE)
                 .variant(IconButtonVariant::GhostMuted)
                 .control_size(ControlSize::Mini)
-                .label(format!("Remove {}", group.title))
+                .label(format!("Remove {title}"))
                 .help("Stop reading this")
                 .on_press(move |host: &mut H| take_out(host, at))
                 .build(k)
@@ -170,17 +223,36 @@ fn chip<H: AssistantHost>(at: usize, glyph: &'static Icon, group: &Group, added:
     chip
 }
 
-/// Mail the chat suggests adding: one press has it read that too.
-fn suggestion<H: AssistantHost>(at: usize, source: &Source, store: &ore_core::MailStore, k: &Kit) -> El {
+/// What the chat suggests adding, mail or a file: one press has it read that too.
+fn suggestion<H: AssistantHost>(at: usize, source: &Source, store: &MailStore, k: &Kit) -> El {
     let adds = source.clone();
-    Button::new(source.title(store))
+    let title = source.title(store);
+    // A file's name can run long; its help says it whole.
+    let (says, help) = match source {
+        Source::File { .. } => (shortened(&title), format!("Have the assistant read the file {title} too")),
+        _ => (title, "Have the assistant read this too".to_owned()),
+    };
+    Button::new(says)
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Mini)
         .icon(&icons::ADD)
-        .help("Have the assistant read this too")
+        .help(help)
         .on_press(move |host: &mut H| add_source(host, adds.clone()))
         .build(k)
         .key(format!("assistant-suggest-{at}"))
+}
+
+/// `name` within [`LONGEST_NAME`] characters: whole, or its start and its end around a mark.
+fn shortened(name: &str) -> String {
+    let count = name.chars().count();
+    if count <= LONGEST_NAME {
+        return name.to_owned();
+    }
+    let tail = LONGEST_NAME / 3;
+    let head = LONGEST_NAME - tail - 1;
+    let start: String = name.chars().take(head).collect();
+    let end: String = name.chars().skip(count - tail).collect();
+    format!("{start}…{end}")
 }
 
 /// Where the person asks: Return asks, ⇧Return starts a new line, and Escape stops an answer on
@@ -286,3 +358,6 @@ fn unready<H: AssistantHost>(k: &Kit) -> El {
         )
         .child(el().child(settings))
 }
+
+#[cfg(test)]
+mod tests;

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::interrupted;
 use super::stream::Heard;
-use crate::{Endpoint, Failure, Prompt, Speaker};
+use crate::{Endpoint, Failure, Prompt, Speaker, Turn};
 
 /// The version of the API Ore speaks, which every request names.
 pub(super) const VERSION: &str = "2023-06-01";
@@ -23,7 +23,7 @@ pub(super) fn ask(endpoint: &Endpoint, model: &str, prompt: &Prompt) -> (String,
                 Speaker::Person => "user",
                 Speaker::Model => "assistant",
             };
-            json!({ "role": role, "content": turn.text })
+            json!({ "role": role, "content": content(turn) })
         })
         .collect();
     let body = json!({
@@ -34,6 +34,26 @@ pub(super) fn ask(endpoint: &Endpoint, model: &str, prompt: &Prompt) -> (String,
         "stream": true,
     });
     (endpoint.join("messages"), body)
+}
+
+/// What `turn` says: its words alone, or, where it brings files, each of them in a block ahead
+/// of its words, a picture as an image and a PDF as a document.
+fn content(turn: &Turn) -> Value {
+    if turn.files.is_empty() {
+        return Value::from(turn.text.as_str());
+    }
+    let mut blocks: Vec<Value> = turn
+        .files
+        .iter()
+        .map(|file| {
+            let kind = if file.format.is_picture() { "image" } else { "document" };
+            let source =
+                json!({ "type": "base64", "media_type": file.format.media_type(), "data": file.data.base64() });
+            json!({ "type": kind, "source": source })
+        })
+        .collect();
+    blocks.push(json!({ "type": "text", "text": turn.text }));
+    Value::Array(blocks)
 }
 
 /// The text the answer's text blocks hold, run together.

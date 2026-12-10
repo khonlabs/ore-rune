@@ -526,6 +526,7 @@ fn a_mention_looks_through_the_mail_and_return_adds_what_is_highlighted() {
             Source::Conversation(_) => "conversation",
             Source::Search(_) => "search",
             Source::Messages { .. } => "messages",
+            Source::File { .. } => "file",
         })
         .collect();
     assert_eq!(kinds, ["person", "conversation", "conversation", "search"], "who, which, then all of it");

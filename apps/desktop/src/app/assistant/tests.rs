@@ -539,6 +539,33 @@ fn a_row_carried_from_the_list_onto_the_panel_is_read_with_the_open_conversation
 }
 
 #[test]
+fn a_file_added_from_its_menu_in_the_reader_goes_to_the_provider_with_what_is_asked() {
+    let provider = Scripted::answering(citing);
+    let (mut rt, woken) = reading_with(provider.clone());
+    settle(&mut rt, &woken);
+    let file = ore_ai::files::offered(&rt.state.store, crate::testing::rows(&rt.state))
+        .into_iter()
+        .find(|file| file.name == "sync-notes.pdf")
+        .expect("the inboxes hold the notes from the sync");
+    click(&mut rt, &woken, &format!("message-{}", file.message.0));
+
+    crate::testing::right_click(&mut rt, &woken, &format!("reader-file-{}-{}", file.message.0, file.part));
+    click(&mut rt, &woken, "reader-file-menu-assistant");
+    assert!(on_screen(&rt, "assistant-source-1"), "the panel opens, the file beside its conversation");
+    assert!(provider.sent().is_empty(), "nothing goes until something is asked");
+
+    click(&mut rt, &woken, "assistant-starter-summarize");
+    assert!(shows(&rt, "Round two is up"), "the answer shows in the chat");
+    let [sent] = provider.sent().try_into().unwrap();
+    let asked = String::from_utf8_lossy(&sent.body).into_owned();
+    // The file read off the disk goes whole, ahead of the words that name it.
+    assert!(asked.contains(r#"{"file":{"file_data":"data:application/pdf;base64,JVBERi0"#), "{asked:.400}");
+    assert!(asked.contains(r#""filename":"sync-notes.pdf"}"#));
+    assert!(asked.contains("Files attached to this message, in this order: sync-notes.pdf"));
+    assert!(crate::testing::told(&rt).is_empty(), "nothing was left out");
+}
+
+#[test]
 fn a_message_is_translated_where_it_stands_into_the_language_the_person_reads_in() {
     let provider = Scripted::answering(openai);
     let (mut app, _) = reading(Scope::Mailbox(ore_core::fixture::WORK_INBOX));

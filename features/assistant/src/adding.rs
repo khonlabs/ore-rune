@@ -1,7 +1,8 @@
 //! Mail the person adds to a chat as they type. An `@` that starts a word in the field begins a
 //! mention, and what follows it is looked for in their mail: the people they exchange mail with,
-//! conversations, and everything the words find. With nothing after the `@` yet, the people of
-//! the mail the chat is about are offered.
+//! the files that came with the mail the chat reads, conversations, and everything the words
+//! find. With nothing after the `@` yet, the people of the mail the chat is about are offered,
+//! and its files.
 //!
 //! The list hangs over the field, which keeps the keyboard: the arrows move its highlight and
 //! Return adds the one highlighted, in place of the mention, as a chip among the mail the chat
@@ -9,7 +10,7 @@
 
 use std::cmp::Reverse;
 
-use ore_ai::Source;
+use ore_ai::{GivenFile, Source};
 use ore_core::search::BodyHits;
 use ore_core::{Address, MailStore, Message, MessageId, Scope, SearchQuery, ServerHits, ThreadId, TimeZone, Timestamp};
 use ore_ui::{format, icons, space};
@@ -19,8 +20,9 @@ use rune_kit::{Kit, Placement, PopupItem, PopupList};
 use crate::chat::Chat;
 use crate::{AssistantHost, panel};
 
-/// The most people a mention offers, and the most conversations.
+/// The most people a mention offers, the most files and the most conversations.
 const PEOPLE: usize = 4;
+const FILES: usize = 4;
 const CONVERSATIONS: usize = 4;
 
 /// The longest a mention runs, in characters: past it, the `@` is the question's own.
@@ -125,7 +127,7 @@ pub(crate) fn people_of(store: &MailStore, about: Option<&Source>) -> Vec<Addres
     let messages: Vec<MessageId> = match about {
         Some(Source::Conversation(open)) => store.conversation(*open),
         Some(Source::Messages { messages, .. }) => messages.clone(),
-        Some(Source::Person(_) | Source::Search(_)) | None => Vec::new(),
+        Some(Source::Person(_) | Source::Search(_) | Source::File { .. }) | None => Vec::new(),
     };
     let own = |email: &str| store.accounts().iter().any(|account| account.owns(email));
     let mut met: Vec<(Address, usize)> = Vec::new();
@@ -171,6 +173,14 @@ fn picks<H: AssistantHost>(host: &H, chat: &Chat, typed: &str) -> Vec<Pick> {
         .filter_map(|person| Pick::person(store, person, now, &zone))
         .take(PEOPLE)
         .collect();
+    // A file is found by any part of its name.
+    let named = typed.to_lowercase();
+    picks.extend(
+        (chat.files_to_add(store).into_iter())
+            .filter(|file| file.name.to_lowercase().contains(&named))
+            .take(FILES)
+            .map(|file| Pick::file(&file)),
+    );
     let query = SearchQuery::parse(typed);
     if query.is_empty() {
         return picks;
@@ -216,18 +226,25 @@ impl Pick {
         (found > 0).then(|| Self { title: person.title(store), detail, source: person })
     }
 
+    /// A file that came with the mail the chat reads: what it is, and how large.
+    fn file(file: &GivenFile) -> Self {
+        let detail = format!("{} · {}", file.kind.name(), format::file_size(file.size));
+        Self { source: file.source(), title: file.name.clone(), detail }
+    }
+
     fn conversation(message: &Message, now: Timestamp) -> Self {
         let detail = format!("{} · {}", message.from.display_name(), format::short_date(message.received, now));
         Self { source: Source::Conversation(message.id), title: message.display_subject().to_owned(), detail }
     }
 }
 
-/// The sign of the kind of mail `source` is, on its row here and on its chip once added.
+/// The sign of what `source` is, on its row here and on its chip once added.
 pub(crate) fn glyph(source: &Source) -> &'static Icon {
     match source {
         Source::Person(_) => &icons::GUESTS,
         Source::Search(_) => &icons::SEARCH,
         Source::Conversation(_) | Source::Messages { .. } => &icons::MAIL,
+        Source::File { .. } => &icons::PAPERCLIP,
     }
 }
 
@@ -311,7 +328,7 @@ pub(crate) fn view<H: AssistantHost>(chat: &Chat, k: &Kit, layer: &mut Vec<El>) 
         .placement(Placement::TopStart)
         .gutter(space::XS)
         .width(panel::WIDTH - 2.0 * space::MD)
-        .label("Mail to add")
+        .label("Mail and files to add")
         .empty_message("Type a name, a subject or a few words")
         .items(rows)
         .active((!picks.is_empty()).then_some(*active))

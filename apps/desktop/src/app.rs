@@ -663,6 +663,10 @@ impl App {
                     self.step_files(files::Event::Written(id, written), tx);
                     false
                 }
+                Done::Files(ask, data) => {
+                    self.files_read_for_assistant(ask, data);
+                    false
+                }
                 Done::Original(composer, original) => {
                     self.original_read(composer, original);
                     true

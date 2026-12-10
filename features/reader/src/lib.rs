@@ -157,6 +157,9 @@ pub trait ReaderHost: 'static {
     /// Has the assistant's chat beside the mail read `messages` too, opening it: the person
     /// asked from the messages' menu.
     fn add_to_assistant(&mut self, messages: &[MessageId]);
+    /// Has the assistant's chat beside the mail read `message`'s file `part` too, opening it: the
+    /// person asked from the file's menu.
+    fn add_file_to_assistant(&mut self, message: MessageId, part: &str);
     /// Opens Settings on AI, for the person to finish setting the assistant up.
     fn set_up_assistant(&mut self);
 }

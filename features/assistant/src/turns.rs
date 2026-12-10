@@ -57,7 +57,9 @@ fn question(at: usize, asked: &str, k: &Kit) -> El {
 fn starters<H: AssistantHost>(host: &H, chat: &Chat, k: &Kit) -> Option<El> {
     let offered: &[Starter] = match chat.about() {
         Some(Source::Conversation(_)) => &Starter::ALL,
-        Some(Source::Messages { .. } | Source::Person(_) | Source::Search(_)) => &[Starter::Summarize, Starter::Todo],
+        Some(Source::Messages { .. } | Source::Person(_) | Source::Search(_) | Source::File { .. }) => {
+            &[Starter::Summarize, Starter::Todo]
+        }
         None => return None,
     };
     let language = host.reads_in();

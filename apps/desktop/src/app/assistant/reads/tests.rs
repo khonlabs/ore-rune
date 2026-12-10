@@ -83,3 +83,73 @@ fn too_little_sent_mail_is_nothing_to_learn_a_style_from() {
     reads.add_style(AskId(2), Vec::new());
     assert_eq!(reads.ready(&store), [Ready::Style { ask: AskId(2), samples: None }]);
 }
+
+/// A question about the conversation the demo's `sync-notes.pdf` came with, and about the file.
+fn about_a_file(store: &MailStore) -> (Asked, ore_ai::GivenFile) {
+    let all = store.messages_in(Scope::AllMail).to_vec();
+    let file = ore_ai::files::offered(store, all).into_iter().find(|file| file.name == "sync-notes.pdf").unwrap();
+    let sources = [Source::Conversation(file.message), file.source()];
+    let reading = ore_ai::read(store, &sources, &mut Numbers::default(), format::now(), &format::zone());
+    let question = Question { said: vec![Turn::person("What was agreed?")], ..Question::default() };
+    (Asked { reading, question }, file)
+}
+
+/// Writes down that every message `reads` waits for says nothing: their previews stand in.
+fn read_all(reads: &mut Reads) {
+    for read in &mut reads.waiting {
+        read.said = read.about.messages().map(|message| (message, String::new())).collect();
+    }
+}
+
+#[test]
+fn a_questions_files_are_read_once_its_mail_is_and_go_with_it() {
+    let store = fixture::demo();
+    let (asked, file) = about_a_file(&store);
+    let mut reads = Reads::default();
+    reads.add(AskId(1), asked);
+    assert!(reads.wanted().contains(&file.message), "the message the file came with is read first");
+    assert!(reads.files_wanted().is_empty(), "the disk holds a message's files once it holds its words");
+
+    read_all(&mut reads);
+    assert_eq!(reads.files_wanted(), [(AskId(1), vec![FileRef::new(file.message, &file.part)])]);
+    assert!(reads.files_wanted().is_empty(), "asked for once");
+    assert!(reads.ready(&store).is_empty(), "the question waits for its files");
+
+    let left_out = reads.files_read(AskId(1), vec![Some(b"%PDF-1.7 notes".as_slice().into())]);
+    assert!(left_out.is_empty());
+    let ready = reads.ready(&store);
+    let [Ready::Chat { task: Task::Chat(question), .. }] = ready.as_slice() else { panic!("the question: {ready:?}") };
+    let [read] = question.files.as_slice() else { panic!("the file read: {:?}", question.files) };
+    assert_eq!((read.name.as_str(), &*read.data), ("sync-notes.pdf", b"%PDF-1.7 notes".as_slice()));
+    assert!(question.mail.contains("Attached: sync-notes.pdf"), "the mail names it too");
+    assert!(reads.is_empty());
+}
+
+#[test]
+fn a_file_the_disk_doesnt_hold_or_that_isnt_what_it_was_sent_as_is_left_out_by_name() {
+    let store = fixture::demo();
+    for data in [None, Some(Arc::from(b"<html>Pay here</html>".as_slice()))] {
+        let (asked, _) = about_a_file(&store);
+        let mut reads = Reads::default();
+        reads.add(AskId(1), asked);
+        read_all(&mut reads);
+        reads.files_wanted();
+        assert_eq!(reads.files_read(AskId(1), vec![data]), ["sync-notes.pdf"]);
+        let ready = reads.ready(&store);
+        let [Ready::Chat { task: Task::Chat(question), .. }] = ready.as_slice() else { panic!("{ready:?}") };
+        assert!(question.files.is_empty(), "the question goes without it");
+    }
+}
+
+#[test]
+fn files_read_for_a_question_let_go_of_are_nobodys() {
+    let store = fixture::demo();
+    let (asked, _) = about_a_file(&store);
+    let mut reads = Reads::default();
+    reads.add(AskId(1), asked);
+    read_all(&mut reads);
+    reads.files_wanted();
+    reads.drop(AskId(1));
+    assert!(reads.files_read(AskId(1), vec![None]).is_empty());
+    assert!(reads.is_empty());
+}

@@ -13,7 +13,8 @@
 //! An answer is heard as the model writes it. The chat beside the mail shows it as it comes
 //! ([`Assistant::written`]) and can leave it off ([`Assistant::stop`]): the worker then lets the
 //! connection go, and the provider stops writing. A question the chat asks waits first for the
-//! mail it is about to be read, and a style to learn for the mail the person sent ([`reads`]).
+//! mail it is about to be read, and the files the person added from it, and a style to learn for
+//! the mail the person sent ([`reads`]).
 //!
 //! A run that must leave the person's own alone (the demo, the scenes, tests) keeps its keys in
 //! memory and reaches no provider ([`Offline`]).
@@ -392,6 +393,7 @@ impl App {
     /// when what shows changed.
     pub(crate) fn poll_assistant(&mut self, now: f64) -> bool {
         let mut changed = chat::follow(self);
+        self.read_files_for_assistant();
         for ready in self.assistant.reads.ready(&self.store) {
             changed |= match ready {
                 reads::Ready::Chat { ask, task, left_out } => {
@@ -449,6 +451,38 @@ impl App {
         }
         self.keep_chats();
         changed
+    }
+
+    /// Has the disk read the files of the chat's questions whose mail is now read. What changed
+    /// in the mail is saved first, so the disk, doing its jobs in order, finds the files of a
+    /// message that only just came.
+    fn read_files_for_assistant(&mut self) {
+        let wanted = self.assistant.reads.files_wanted();
+        if wanted.is_empty() {
+            return;
+        }
+        self.save_changes();
+        for (ask, files) in wanted {
+            if !self.disk.read_files(ask, files) {
+                self.files_read_for_assistant(ask, Vec::new());
+            }
+        }
+    }
+
+    /// Takes in what the disk read of the files of the chat's question `ask`, and says which it
+    /// couldn't: the question goes without them, with this look.
+    pub(crate) fn files_read_for_assistant(&mut self, ask: AskId, data: Vec<Option<Arc<[u8]>>>) {
+        let left_out = self.assistant.reads.files_read(ask, data);
+        match left_out.as_slice() {
+            [] => {}
+            [one] => self.tell(format!(
+                "Couldn’t give the assistant {one}: the file isn’t on this computer, or isn’t what its mail says it is."
+            )),
+            several => self.tell(format!(
+                "Couldn’t give the assistant {} files: they aren’t on this computer, or aren’t what their mail says they are.",
+                several.len()
+            )),
+        }
     }
 
     /// Has the disk keep the chats with the assistant that changed since this was last asked, and

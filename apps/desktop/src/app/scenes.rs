@@ -87,6 +87,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("assistant-chat", assistant::drafted),
     // …and other mail added to what it reads, a mention finding more.
     ("assistant-adding", assistant::adding),
+    // …and a file that came with the conversation, a mention offering its others.
+    ("assistant-files", assistant::files),
     // …and the chats kept, listed to go back to one.
     ("assistant-history", assistant::history),
     // …and a message carried out of the list, held over the panel that takes it.

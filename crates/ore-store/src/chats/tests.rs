@@ -38,6 +38,7 @@ fn a_chat_reads_back_as_it_was_kept() {
             Source::Person(Address::new("Mika Tanaka", "mika@ore.example")),
             Source::Search("from:ploy \"q3 budget\"".to_owned()),
             Source::Messages { title: "3 messages".to_owned(), messages: vec![MessageId(3), MessageId(4)] },
+            Source::File { message: MessageId(4), part: "2.1".to_owned() },
         ],
         exchanges: vec![
             asked("What is asked of me?", "To confirm Friday [1].\n\n```email\nFriday works.\n```", 0),

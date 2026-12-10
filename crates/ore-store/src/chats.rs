@@ -100,6 +100,9 @@ fn source(source: &Source) -> Value {
             Object::of_type("person").text("name", &person.name).text("email", &person.email).done()
         }
         Source::Search(query) => Object::of_type("search").text("query", query).done(),
+        Source::File { message: of, part } => {
+            Object::of_type("file").put("message", message(of)).text("part", part).done()
+        }
     }
 }
 
@@ -110,6 +113,7 @@ fn source_of(value: &Value) -> Result<Source, Error> {
         "messages" => Source::Messages { title: fields.text("title")?, messages: fields.list("messages", message_of)? },
         "person" => Source::Person(Address { name: fields.text("name")?, email: fields.text("email")? }),
         "search" => Source::Search(fields.text("query")?),
+        "file" => Source::File { message: fields.required("message", message_of)?, part: fields.text("part")? },
         kind => return Err(fields.unknown(kind)),
     })
 }

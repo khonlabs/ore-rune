@@ -171,6 +171,17 @@ pub(super) fn adding(s: &mut App) {
     chat::mention(s, "build");
 }
 
+/// …reading a file that came with the conversation too, the newest of them, with a mention
+/// offering the conversation's people and the files it doesn't read yet.
+pub(super) fn files(s: &mut App) {
+    beside(s);
+    let conversation = s.selection.open().map(|open| s.store.conversation(open)).unwrap_or_default();
+    if let Some(file) = ore_ai::files::offered(&s.store, conversation).pop() {
+        chat::add_file(s, file.message, &file.part);
+    }
+    chat::mention(s, "");
+}
+
 /// …and the next message down carried out of the list and held over the panel, which says it
 /// takes it: the card under the pointer that says what is carried is the pointer's own, so a
 /// snapshot has none.

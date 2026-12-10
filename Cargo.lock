@@ -2876,6 +2876,7 @@ dependencies = [
 name = "ore-ai"
 version = "0.1.11"
 dependencies = [
+ "base64 0.22.1",
  "ore-core",
  "percent-encoding",
  "serde_json",

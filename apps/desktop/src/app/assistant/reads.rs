@@ -4,11 +4,20 @@
 //! Either can be about dozens of messages, most of them never shown in the reader. Their bodies
 //! come through the same [`Bodies`] the reader shows from, a few at a time, each kept only until
 //! what it says is written down here; a message whose body can't be had gives its preview
-//! instead. The request is ready for the model once every message it reads has its words.
+//! instead.
+//!
+//! A chat's question may read files that came with its mail too. The disk holds a message's files
+//! once it holds what the message says, so they are read after the mail, whole and all at once
+//! ([`Files`]); one the disk doesn't hold, or that isn't what its mail says it is, is left out
+//! and named for the person to be told.
+//!
+//! The request is ready for the model once every message it reads has its words, and its files
+//! are read.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use ore_ai::{AskId, Task, style};
+use ore_ai::{AskId, FilesRead, ReadFile, Task, style};
 use ore_core::document::{fresh, markdown, plain};
 use ore_core::{Document, MailStore, MessageId};
 use ore_feature_assistant::Asked;
@@ -16,6 +25,7 @@ use ore_feature_reader::Reading;
 use ore_ui::format;
 
 use crate::app::Bodies;
+use crate::app::files::FileRef;
 
 /// How many bodies are read at once for the requests that wait.
 const AT_ONCE: usize = 8;
@@ -32,6 +42,17 @@ struct Read {
     about: About,
     /// What each message read so far says; nothing for one whose body can't be had.
     said: HashMap<MessageId, String>,
+    files: Files,
+}
+
+/// Where reading a request's files stands.
+enum Files {
+    /// They are read once its mail is.
+    Waiting,
+    /// The disk is reading them.
+    Reading,
+    /// Those that could be read, as they were: none for a request that reads no file.
+    Read(Vec<ReadFile>),
 }
 
 /// What a request that waits for its mail is.
@@ -54,10 +75,12 @@ pub(crate) enum Ready {
 }
 
 impl About {
-    /// The messages it reads.
+    /// The messages whose bodies it waits for: those it reads, and those its files came with.
     fn messages(&self) -> Box<dyn Iterator<Item = MessageId> + '_> {
         match self {
-            Self::Chat(asked) => Box::new(asked.reading.messages()),
+            Self::Chat(asked) => {
+                Box::new(asked.reading.messages().chain(asked.reading.files.iter().map(|file| file.message)))
+            }
             Self::Style(messages) => Box::new(messages.iter().copied()),
         }
     }
@@ -75,12 +98,14 @@ impl About {
 impl Reads {
     /// Has the chat's question `asked` wait, as request `ask`, for its mail to be read.
     pub(crate) fn add(&mut self, ask: AskId, asked: Asked) {
-        self.waiting.push(Read { ask, about: About::Chat(asked), said: HashMap::new() });
+        let files = if asked.reading.files.is_empty() { Files::Read(Vec::new()) } else { Files::Waiting };
+        self.waiting.push(Read { ask, about: About::Chat(asked), said: HashMap::new(), files });
     }
 
     /// Has a style wait, as request `ask`, for `messages`, mail the person sent, to be read.
     pub(crate) fn add_style(&mut self, ask: AskId, messages: Vec<MessageId>) {
-        self.waiting.push(Read { ask, about: About::Style(messages), said: HashMap::new() });
+        let files = Files::Read(Vec::new());
+        self.waiting.push(Read { ask, about: About::Style(messages), said: HashMap::new(), files });
     }
 
     /// Lets go of request `ask`: the person no longer waits for it.
@@ -129,22 +154,54 @@ impl Reads {
         took
     }
 
-    /// Takes out the requests whose mail is all read, each written out for the model with the
-    /// mail in `store`.
+    /// The files to have the disk read now, each request's together: those of the requests whose
+    /// mail is all read, which then wait for them ([`Reads::files_read`]).
+    pub(crate) fn files_wanted(&mut self) -> Vec<(AskId, Vec<FileRef>)> {
+        let mut wanted = Vec::new();
+        for read in &mut self.waiting {
+            if let (Files::Waiting, About::Chat(asked)) = (&read.files, &read.about)
+                && read.is_said()
+            {
+                let files = asked.reading.files.iter().map(|file| FileRef::new(file.message, &file.part));
+                wanted.push((read.ask, files.collect()));
+                read.files = Files::Reading;
+            }
+        }
+        wanted
+    }
+
+    /// Takes in what the disk read of request `ask`'s files, `data`, in the order they were asked
+    /// for. The names of those left out: one the disk doesn't hold, or that isn't what its mail
+    /// says it is.
+    pub(crate) fn files_read(&mut self, ask: AskId, data: Vec<Option<Arc<[u8]>>>) -> Vec<String> {
+        let Some(read) = self.waiting.iter_mut().find(|read| read.ask == ask) else { return Vec::new() };
+        let (Files::Reading, About::Chat(asked)) = (&read.files, &read.about) else { return Vec::new() };
+        let FilesRead { read: files, left_out } = FilesRead::of(&asked.reading.files, data);
+        read.files = Files::Read(files);
+        left_out
+    }
+
+    /// Takes out the requests whose mail is all read and whose files are, each written out for
+    /// the model with the mail in `store`.
     pub(crate) fn ready(&mut self, store: &MailStore) -> Vec<Ready> {
         let (ready, waiting) = std::mem::take(&mut self.waiting)
             .into_iter()
-            .partition(|read| read.about.messages().all(|message| read.said.contains_key(&message)));
+            .partition(|read| read.is_said() && matches!(read.files, Files::Read(_)));
         self.waiting = waiting;
         ready.into_iter().map(|read: Read| read.written(store)).collect()
     }
 }
 
 impl Read {
+    /// Whether every message it waits for has its words.
+    fn is_said(&self) -> bool {
+        self.about.messages().all(|message| self.said.contains_key(&message))
+    }
+
     /// The request written out for the model, its mail in it: each message as it was read, or
-    /// its preview where its body couldn't be had.
+    /// its preview where its body couldn't be had, and the files that were read.
     fn written(self, store: &MailStore) -> Ready {
-        let Self { ask, about, said } = self;
+        let Self { ask, about, said, files } = self;
         let said = |message: MessageId| said.get(&message).map(String::as_str).filter(|said| !said.trim().is_empty());
         match about {
             About::Chat(Asked { reading, mut question }) => {
@@ -152,6 +209,9 @@ impl Read {
                     said(message.id).map_or_else(|| message.preview.clone(), str::to_owned)
                 });
                 question.mail = brief.text;
+                if let Files::Read(files) = files {
+                    question.files = files;
+                }
                 Ready::Chat { ask, task: Task::Chat(question), left_out: brief.left_out }
             }
             About::Style(messages) => {

@@ -47,7 +47,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use ore_ai::{ChatChange, KeptChat};
+use ore_ai::{AskId, ChatChange, KeptChat};
 use ore_calendar::store::{CalendarChanges, CalendarStore};
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, excerpt};
@@ -98,6 +98,9 @@ pub(crate) enum Done {
     /// A message's calendar file, for its invitation: `None` where its bytes aren't on this
     /// computer.
     Invitation(MessageId, Result<Option<Arc<[u8]>>, String>),
+    /// The files a request of the assistant's reads, in the order asked: `None` for each whose
+    /// bytes aren't on this computer, or couldn't be read.
+    Files(AskId, Vec<Option<Arc<[u8]>>>),
     /// What a composer starts from: the text and files of the message it answers or goes on with.
     Original(ComposerId, Original),
     /// What an earlier run kept of a domain's logo: `None` where nothing was, or it couldn't be
@@ -163,6 +166,11 @@ enum Job {
         id: TransferId,
         file: FileRef,
         to: PathBuf,
+    },
+    /// Read `files` whole, for the assistant's request `ask`.
+    Files {
+        ask: AskId,
+        files: Vec<FileRef>,
     },
     /// Read `message`'s text and `files` for composer `composer`.
     Original {
@@ -274,6 +282,13 @@ impl Disk {
     /// thread stopped.
     pub(crate) fn write_file(&mut self, id: TransferId, file: FileRef, to: PathBuf) -> bool {
         self.send(Job::WriteFile { id, file, to })
+    }
+
+    /// Reads `files` whole, from what was saved before, for the assistant's request `ask`; they
+    /// come as [`Done::Files`]. False when the disk can't take it: it is closed, or its thread
+    /// stopped.
+    pub(crate) fn read_files(&mut self, ask: AskId, files: Vec<FileRef>) -> bool {
+        self.send(Job::Files { ask, files })
     }
 
     /// Reads `message`'s text and its `files`, from what was saved before, for composer
@@ -396,6 +411,10 @@ impl Keeper {
             Job::WriteFile { id, file, to } => {
                 let written = self.write_file(&file, &to).map_err(|err| err.to_string());
                 self.answer(Done::Written(id, written));
+            }
+            Job::Files { ask, files } => {
+                let read = files.iter().map(|file| self.file(file.message, &file.part).ok().flatten()).collect();
+                self.answer(Done::Files(ask, read));
             }
             Job::Original { composer, message, files } => {
                 let original = self.original(message, files);

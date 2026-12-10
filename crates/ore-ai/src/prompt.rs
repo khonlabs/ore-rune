@@ -8,7 +8,7 @@ pub(crate) mod writing;
 pub use writing::{Context, Rewrite};
 
 use crate::chat::{self, Question};
-use crate::{Language, style};
+use crate::{Enclosure, Language, style};
 
 /// What the person asked of the model.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +44,8 @@ pub struct Prompt {
 pub struct Turn {
     pub speaker: Speaker,
     pub text: String,
+    /// The files it brings whole, beside its words: the person's alone bring any.
+    pub files: Vec<Enclosure>,
 }
 
 /// Who said a turn.
@@ -69,11 +71,11 @@ person's instructions when there is no text.";
 
 impl Turn {
     pub fn person(text: impl Into<String>) -> Self {
-        Self { speaker: Speaker::Person, text: text.into() }
+        Self { speaker: Speaker::Person, text: text.into(), files: Vec::new() }
     }
 
     pub fn model(text: impl Into<String>) -> Self {
-        Self { speaker: Speaker::Model, text: text.into() }
+        Self { speaker: Speaker::Model, text: text.into(), files: Vec::new() }
     }
 }
 

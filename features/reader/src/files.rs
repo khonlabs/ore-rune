@@ -1,8 +1,10 @@
 //! A message's files: a chip for each that opens it when pressed, a button on it that saves it,
 //! and the same two in its context menu. A file that could harm the person (it runs code, isn't
 //! the kind of file its sender says, or opens as a web page) waits for their word before it
-//! opens, as a link that could mislead does.
+//! opens, as a link that could mislead does. The menu of a file a model can be given, a PDF, a
+//! picture or text, also has the assistant read it, once the person has set one up.
 
+use ore_ai::{GivenFile, Offer};
 use ore_core::file_risk::{self, FileRisk};
 use ore_core::{Attachment, MessageId, Platform};
 use ore_ui::{Scheme, format, icons, space, widgets};
@@ -77,8 +79,8 @@ fn chip<H: ReaderHost>(host: &H, message: MessageId, file: &Attachment, scheme: 
         .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| {
             host.reader_mut().asking = Some(Asking::FileMenu(FileMenu { message, part: menu_part.clone(), at }));
         });
-    let opens = menu::<H>(message, &file.part, host.reader().file_menu(message, &file.part), k.interactive(opens))
-        .build_trigger(k);
+    let at = host.reader().file_menu(message, &file.part);
+    let opens = menu(host, message, &file.part, at, k.interactive(opens)).build_trigger(k);
 
     let trailing = if host.is_saving(message, &file.part) {
         // The size of the button it stands in for, so nothing beside it moves.
@@ -118,10 +120,13 @@ fn chip_key(message: MessageId, part: &str) -> String {
 }
 
 /// The context menu of `message`'s file `part`, on `trigger`: open where the person pressed
-/// when `at` is some, closed otherwise.
-fn menu<H: ReaderHost>(message: MessageId, part: &str, at: Option<PointerPress>, trigger: El) -> Menu {
-    let (open_part, save_part) = (part.to_owned(), part.to_owned());
-    rune_kit::context_menu(format!("{}-menu", chip_key(message, part)), trigger, at)
+/// when `at` is some, closed otherwise. It has the assistant read the file too, where one is set
+/// up and the file is of a kind a model is given.
+fn menu<H: ReaderHost>(host: &H, message: MessageId, part: &str, at: Option<PointerPress>, trigger: El) -> Menu {
+    let asks = host.assistant().offer() == Offer::Ready
+        && host.store().attachment(message, part).is_ok_and(|file| GivenFile::of(message, file).is_some());
+    let (open_part, save_part, ask_part) = (part.to_owned(), part.to_owned(), part.to_owned());
+    let menu = rune_kit::context_menu(format!("{}-menu", chip_key(message, part)), trigger, at)
         .label("File")
         .item(MenuItem::new("Open").key("reader-file-menu-open").on_select_tx(move |host: &mut H, tx: &mut Tx| {
             dismiss(host);
@@ -131,7 +136,18 @@ fn menu<H: ReaderHost>(message: MessageId, part: &str, at: Option<PointerPress>,
             dismiss(host);
             host.save_file(message, &save_part, tx);
         }))
-        .on_close(dismiss::<H>)
+        .on_close(dismiss::<H>);
+    if !asks {
+        return menu;
+    }
+    menu.separator().item(
+        MenuItem::new("Add to Assistant").key("reader-file-menu-assistant").icon(&icons::SPARKLES).on_select(
+            move |host: &mut H| {
+                dismiss(host);
+                host.add_file_to_assistant(message, &ask_part);
+            },
+        ),
+    )
 }
 
 /// The person asked to open `message`'s file `part`: it opens, or waits for their word when
@@ -159,7 +175,7 @@ pub(crate) fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec
     let k = &scheme.kit;
     match &host.reader().asking {
         Some(Asking::FileMenu(open)) => {
-            menu::<H>(open.message, &open.part, Some(open.at), el()).build_overlay(k, layer);
+            menu(host, open.message, &open.part, Some(open.at), el()).build_overlay(k, layer);
         }
         Some(Asking::OpenFile(check)) => {
             if let Ok(file) = host.store().attachment(check.message, &check.part) {

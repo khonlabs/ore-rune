@@ -8,8 +8,8 @@
 //! what mail says, summed up or in their own language ([`Language`]); a message written from a
 //! few words of theirs, or their own words rewritten, as they themselves write once Ore has
 //! learned how ([`style`]); or a question about the mail they have open, and the mail they add to
-//! it ([`Source`]), in the chat beside it ([`Question`], [`Reply`]), whose chats are kept from one
-//! run to the next ([`KeptChat`]).
+//! it ([`Source`]), a file that came with it among that ([`files`]), in the chat beside it
+//! ([`Question`], [`Reply`]), whose chats are kept from one run to the next ([`KeptChat`]).
 //!
 //! This crate is the domain alone, with no I/O and no UI: it says what to ask ([`Prompt`]), makes
 //! the request each provider takes ([`Call`]) and reads its answer back as it comes
@@ -22,6 +22,7 @@ mod asking;
 mod chat;
 mod endpoint;
 mod failure;
+pub mod files;
 mod history;
 mod language;
 mod prompt;
@@ -37,6 +38,7 @@ pub use asking::{AskId, Asking, Event as AskingEvent};
 pub use chat::{Question, Starter};
 pub use endpoint::{Endpoint, EndpointProblem};
 pub use failure::Failure;
+pub use files::{Enclosure, FilesRead, GivenFile, ReadFile};
 pub use history::{ChatChange, KeptChat, KeptExchange};
 pub use language::{Language, Script};
 pub use prompt::{Context, Prompt, Rewrite, Speaker, Task, Turn};

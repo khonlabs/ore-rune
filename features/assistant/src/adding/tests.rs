@@ -112,3 +112,48 @@ fn the_people_of_a_conversation_are_those_the_person_exchanges_it_with() {
     assert!(people_of(&store, None).is_empty());
     assert!(people_of(&store, Some(&Source::Search("design".to_owned()))).is_empty());
 }
+
+#[test]
+fn a_mention_offers_the_files_of_the_mail_the_chat_reads_and_finds_them_by_name() {
+    use ore_ai::Offer;
+    use ore_ai::files::offered;
+    use ore_core::Selection;
+    use rune::Key;
+
+    use crate::tests::{click, press, type_text, window};
+
+    let store = fixture::demo();
+    let all = store.messages_in(Scope::AllMail).to_vec();
+    let file = offered(&store, all).into_iter().find(|file| file.name == "sync-notes.pdf").unwrap();
+    let mut rt = window(Selection::One(file.message), Offer::Ready);
+    click(&mut rt, "assistant-button");
+
+    type_text(&mut rt, "@");
+    let Adding::Offering { picks, .. } = &rt.state.panel.shown_chat().unwrap().adding else {
+        panic!("the mail's people and its files are offered before anything is typed");
+    };
+    let offered = picks.iter().find(|pick| pick.source == file.source()).expect("the conversation's file");
+    assert_eq!(offered.title, "sync-notes.pdf");
+    assert!(offered.detail.starts_with("PDF · "), "{}", offered.detail);
+
+    type_text(&mut rt, "NOTES.p");
+    let Adding::Offering { picks, .. } = &rt.state.panel.shown_chat().unwrap().adding else {
+        panic!("a part of its name finds it, whatever its case");
+    };
+    let at = picks.iter().position(|pick| pick.source == file.source()).expect("the file");
+    for _ in 0..at {
+        press(&mut rt, Key::Down);
+    }
+    press(&mut rt, Key::Enter);
+    let chat = rt.state.panel.shown_chat().unwrap();
+    assert_eq!(chat.reading(&rt.state.store).files, vec![file.clone()]);
+    assert_eq!(chat.field.text, "", "the mention is a chip now");
+
+    // What the chat reads already is offered no more.
+    type_text(&mut rt, "@sync-notes");
+    let picks = match &rt.state.panel.shown_chat().unwrap().adding {
+        Adding::Offering { picks, .. } => picks.clone(),
+        _ => Vec::new(),
+    };
+    assert!(!picks.iter().any(|pick| pick.source == file.source()));
+}

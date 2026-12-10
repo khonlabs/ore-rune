@@ -143,7 +143,7 @@ fn resume<H: AssistantHost>(host: &mut H, id: ChatId) {
             host.show(open);
             Staying::Beside(open)
         }
-        Some(Source::Messages { .. } | Source::Person(_) | Source::Search(_)) | None => {
+        Some(Source::Messages { .. } | Source::Person(_) | Source::Search(_) | Source::File { .. }) | None => {
             Staying::Since(host.selection().clone())
         }
     };

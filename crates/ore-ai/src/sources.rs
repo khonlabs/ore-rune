@@ -1,14 +1,16 @@
-//! The mail the assistant reads to answer the person: the conversation they have open, and what
-//! they add to it from the rest of their mail ([`Source`]).
+//! What the assistant reads to answer the person: the conversation they have open, and what
+//! they add to it from the rest of their mail, a file that came with it among that ([`Source`]).
 //!
-//! Sources are looked up in the store when the person asks ([`read`]): each gives its messages,
-//! the newest of them where there are too many, and each message a number it keeps for the whole
-//! chat ([`Numbers`]), which the model cites it by. Once what those messages say is in hand, they
-//! are written out for the model ([`brief`]), within what a model reads at once.
+//! Sources are looked up in the store when the person asks ([`read`]): each of mail gives its
+//! messages, the newest of them where there are too many, and each message a number it keeps for
+//! the whole chat ([`Numbers`]), which the model cites it by; each file gives itself, where a
+//! model can be given it ([`crate::files`]). Once what those messages say is in hand, they are
+//! written out for the model ([`brief`]), within what a model reads at once.
 
 use ore_core::search::BodyHits;
 use ore_core::{Address, MailStore, Message, MessageId, Scope, SearchQuery, ServerHits, TimeZone, Timestamp};
 
+use crate::files::{self, GivenFile};
 use crate::prompt::{fit, single_line};
 
 /// The most messages one source gives: the newest of the mail with someone, or of what a search
@@ -25,7 +27,7 @@ const MOST_OF_ONE: usize = 8_000;
 /// The most characters of mail a model reads for one question, all sources together.
 pub const MOST_MAIL: usize = 96_000;
 
-/// Mail the person has the assistant read.
+/// What the person has the assistant read: mail, or a file that came with it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     /// A whole conversation, by one of its messages.
@@ -38,9 +40,11 @@ pub enum Source {
     /// What a search of senders, recipients, subjects and previews finds, as the search field
     /// reads it.
     Search(String),
+    /// A file that came with `message`: the part of it the file is.
+    File { message: MessageId, part: String },
 }
 
-/// What a source gives when it is looked up.
+/// The mail a source gives when it is looked up.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Found {
     /// The messages it gives, oldest first.
@@ -54,10 +58,13 @@ pub struct Found {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Numbers(Vec<MessageId>);
 
-/// What the model reads for one question: each source's messages, numbered.
+/// What the model reads for one question: each source's messages, numbered, and the files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reading {
+    /// The messages of each source of mail, in the sources' order.
     pub groups: Vec<Group>,
+    /// The files the sources that are files give, in their order: those a model can be given.
+    pub files: Vec<GivenFile>,
 }
 
 /// One source's messages, as the model reads them.
@@ -93,14 +100,24 @@ impl Source {
             Self::Messages { title, .. } => title.clone(),
             Self::Person(person) => format!("Mail with {}", person.display_name()),
             Self::Search(query) => format!("“{}”", query.trim()),
+            Self::File { .. } => self.file(store).map_or_else(|| "File".to_owned(), |file| file.name),
         }
+    }
+
+    /// The file it is, as `store` lists it; none for mail, for a file whose message is gone, and
+    /// for one no model can be given.
+    pub fn file(&self, store: &MailStore) -> Option<GivenFile> {
+        let Self::File { message, part } = self else { return None };
+        let attachment = store.message(*message)?.files().find(|file| file.part == *part)?;
+        GivenFile::of(*message, attachment)
     }
 
     /// The messages the source gives at `now` in `tz`, the newest where it has more than a model
     /// is given, and how many it has. Mail in Trash and Junk, and drafts, are no part of the mail
-    /// with someone or of what a search finds.
+    /// with someone or of what a search finds. A file gives none.
     pub fn found(&self, store: &MailStore, now: Timestamp, tz: &TimeZone) -> Found {
         let (mut messages, most) = match self {
+            Self::File { .. } => return Found::default(),
             Self::Conversation(message) => (store.conversation(*message), MOST_OF_A_CONVERSATION),
             Self::Messages { messages, .. } => {
                 (messages.iter().copied().filter(|&id| store.message(id).is_some()).collect(), MOST_OF_A_SOURCE)
@@ -137,6 +154,7 @@ impl Source {
             (Self::Messages { messages: a, .. }, Self::Messages { messages: b, .. }) => a == b,
             (Self::Person(a), Self::Person(b)) => a.is(&b.email),
             (Self::Search(a), Self::Search(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
+            (Self::File { message: a, part: of_a }, Self::File { message: b, part: of_b }) => a == b && of_a == of_b,
             _ => false,
         }
     }
@@ -181,11 +199,13 @@ impl FromIterator<MessageId> for Numbers {
 }
 
 /// What the model reads for `sources`, in their order, at `now` in `tz`: each source's messages,
-/// numbered by `numbers`. A message two sources give is read once, with the first.
+/// numbered by `numbers`, and the files among them. A message two sources give is read once,
+/// with the first.
 pub fn read(store: &MailStore, sources: &[Source], numbers: &mut Numbers, now: Timestamp, tz: &TimeZone) -> Reading {
     let mut seen: Vec<MessageId> = Vec::new();
     let groups = sources
         .iter()
+        .filter(|source| !matches!(source, Source::File { .. }))
         .map(|source| {
             let Found { messages, of } = source.found(store, now, tz);
             let given = messages.len();
@@ -198,7 +218,7 @@ pub fn read(store: &MailStore, sources: &[Source], numbers: &mut Numbers, now: T
             Group { title: source.title(store), messages, given, of }
         })
         .collect();
-    Reading { groups }
+    Reading { groups, files: files::given(store, sources) }
 }
 
 impl Reading {
@@ -207,8 +227,9 @@ impl Reading {
         self.groups.iter().flat_map(|group| group.messages.iter().map(|&(_, message)| message))
     }
 
+    /// Whether there is nothing to read: no message, and no file.
     pub fn is_empty(&self) -> bool {
-        self.groups.iter().all(|group| group.messages.is_empty())
+        self.groups.iter().all(|group| group.messages.is_empty()) && self.files.is_empty()
     }
 }
 

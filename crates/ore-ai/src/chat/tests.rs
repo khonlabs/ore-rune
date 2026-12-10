@@ -92,3 +92,63 @@ fn each_starter_asks_something() {
     assert_eq!(Starter::Translate.title(Language::Thai), "Translate to Thai");
     assert!(Starter::Translate.question(Language::Thai).contains("into Thai"));
 }
+
+fn file(name: &str, kind: crate::files::Kind, data: &[u8]) -> ReadFile {
+    ReadFile { name: name.to_owned(), kind, data: data.to_vec().into() }
+}
+
+#[test]
+fn a_text_file_is_written_out_after_the_mail() {
+    use crate::files::Kind;
+    let asked = Question {
+        files: vec![file("terms.txt", Kind::Text, b"Net 30 days.")],
+        ..question("[1] From: Charles", vec![Turn::person("When is it due?")])
+    };
+    let prompt = prompt(&asked);
+    assert_eq!(
+        prompt.turns[0].text,
+        "<mail>\n[1] From: Charles\n</mail>\n\n<file name=\"terms.txt\">\nNet 30 days.\n</file>\n\nWhen is it due?"
+    );
+    assert!(prompt.turns[0].files.is_empty());
+    assert!(prompt.system.contains("After the mail come the files"));
+    assert!(prompt.system.contains("inside <file> tags"));
+}
+
+#[test]
+fn pdfs_and_pictures_go_whole_with_the_first_turn_named_in_their_order() {
+    use crate::files::{Format, Kind};
+    let files = vec![
+        file("invoice.pdf", Kind::Whole(Format::Pdf), b"%PDF-1.7"),
+        file("terms.txt", Kind::Text, b"Net 30 days."),
+        file("stamp.png", Kind::Whole(Format::Png), b"\x89PNG"),
+    ];
+    let said = vec![Turn::person("What is the total?"), Turn::model("120 [1]."), Turn::person("And the tax?")];
+    let prompt = prompt(&Question { files, ..question("[1] From: Charles", said) });
+    let first = &prompt.turns[0];
+    let names: Vec<&str> = first.files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(names, ["invoice.pdf", "stamp.png"]);
+    assert!(first.text.contains("Files attached to this message, in this order: invoice.pdf, stamp.png\n\nWhat is"));
+    assert!(first.text.contains("<file name=\"terms.txt\">"));
+    assert!(prompt.turns[1..].iter().all(|turn| turn.files.is_empty()));
+}
+
+#[test]
+fn files_without_mail_start_the_first_turn() {
+    use crate::files::{Format, Kind};
+    let files = vec![file("invoice.pdf", Kind::Whole(Format::Pdf), b"%PDF-1.7")];
+    let prompt = prompt(&Question { files, ..question("", vec![Turn::person("Sum it up")]) });
+    assert!(
+        prompt.turns[0].text.starts_with("Files attached to this message, in this order: invoice.pdf\n\nSum it up")
+    );
+    assert!(prompt.system.contains("starts with the files they added"));
+    assert!(!prompt.system.contains("no mail open"));
+}
+
+#[test]
+fn the_model_is_told_it_reads_only_the_files_it_is_given() {
+    let prompt =
+        prompt(&question("[1] From: Charles\nAttached: offer.docx", vec![Turn::person("What does it offer?")]));
+    assert!(prompt.system.contains("you can read only the files given to you here"));
+    assert!(prompt.system.contains("added to this chat with @"));
+    assert!(!prompt.system.contains("inside <file> tags"));
+}
