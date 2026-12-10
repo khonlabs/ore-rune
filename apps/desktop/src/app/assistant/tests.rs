@@ -241,6 +241,28 @@ fn a_key_saved_in_settings_lists_the_models_and_the_one_chosen_readies_the_assis
 }
 
 #[test]
+fn a_key_kept_has_its_models_asked_for_in_the_look_it_comes_in() {
+    let (mut app, _) = reading(Scope::AllInboxes);
+    let provider = Scripted::answering(openai);
+    app.assistant = Assistant::new(Setup::default(), provider, Arc::new(MemoryKeychain::new()), app.wake.clone());
+    let (mut rt, woken) = window(app);
+    rt.update(|app, _| {
+        assert!(app.change_ai(Change::Provider(Some(Provider::OpenAi))));
+        app.set_up_assistant();
+    });
+    settle(&mut rt, &woken);
+    while woken.try_recv().is_ok() {}
+
+    rt.update(|app, _| {
+        app.assistant.keep(Provider::OpenAi, Secret::new("sk-test"));
+    });
+    woken.recv_timeout(Duration::from_secs(10)).expect("the key kept wakes the window");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.assistant.setup().has_key(Provider::OpenAi));
+    assert!(!rt.state.is_settled(), "the models are asked for before the window can rest");
+}
+
+#[test]
 fn a_reply_is_written_with_the_assistant() {
     let provider = Scripted::answering(openai);
     let (mut rt, woken) = reading_with(provider.clone());

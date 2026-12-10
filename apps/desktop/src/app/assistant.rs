@@ -252,16 +252,11 @@ impl App {
         self.settings.show(Page::Ai);
     }
 
-    /// Lists the models Settings wants listed, and takes in what the assistant's workers did at
-    /// `now`: each answer goes to what asked it, and a key kept or forgotten into the setup. True
-    /// when what shows changed.
+    /// Takes in what the assistant's workers did at `now`: each answer goes to what asked it, and a
+    /// key kept or forgotten into the setup. Then lists the models Settings wants listed, those of
+    /// a key just kept among them, in the same look: the assistant is never idle while models are
+    /// wanted. True when what shows changed.
     pub(crate) fn poll_assistant(&mut self, now: f64) -> bool {
-        if let Some(provider) = ore_feature_settings::wants_models(self)
-            && let Ok(endpoint) = self.assistant.setup.reachable(provider)
-        {
-            let ask = self.assistant.list(provider, endpoint);
-            self.settings.ai_mut().models_sent(ask);
-        }
         let mut changed = false;
         for done in self.assistant.done() {
             changed |= match done {
@@ -282,6 +277,14 @@ impl App {
                     ore_feature_settings::key_kept(self, ask, done)
                 }
             };
+        }
+        if let Some(provider) = ore_feature_settings::wants_models(self)
+            && let Ok(endpoint) = self.assistant.setup.reachable(provider)
+        {
+            let ask = self.assistant.list(provider, endpoint);
+            self.settings.ai_mut().models_sent(ask);
+            // The page shows the models loading.
+            changed = true;
         }
         changed
     }
