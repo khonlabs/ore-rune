@@ -443,3 +443,10 @@ pub static SPARKLES: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M6.5 3.5C6.9 6.6 8.4 8.1 11.5 8.5C8.4 8.9 6.9 10.4 6.5 13.5C6.1 10.4 4.6 8.9 1.5 8.5C4.6 8.1 6.1 6.6 6.5 3.5Z M12 1.75C12.17 2.9 12.6 3.33 13.75 3.5C12.6 3.67 12.17 4.1 12 5.25C11.83 4.1 11.4 3.67 10.25 3.5C11.4 3.33 11.83 2.9 12 1.75Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// An arrow rising in a circle: a newer Ore, ready to go in or to be downloaded.
+pub static UPDATE: Icon = Icon {
+    name: "ore-update",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M8 10.75V5.25M5.75 7.5L8 5.25L10.25 7.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};

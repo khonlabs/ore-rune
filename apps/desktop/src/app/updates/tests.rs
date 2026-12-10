@@ -9,7 +9,8 @@ use rune::Runtime;
 
 use super::{Software, VERSION, next_minor};
 use crate::App;
-use crate::testing::{demo, settle, window};
+use crate::app::Half;
+use crate::testing::{click, demo, settle, told, window};
 
 /// A release feed offering `newer`, counting what is asked of it.
 #[derive(Default)]
@@ -22,6 +23,8 @@ struct Feed {
     install_takes: Duration,
     /// How many installs have finished.
     installed: AtomicUsize,
+    /// Why putting it in place fails, when it does.
+    refusal: Option<&'static str>,
 }
 
 impl Software for Feed {
@@ -39,7 +42,7 @@ impl Software for Feed {
         self.installs.fetch_add(1, Ordering::SeqCst);
         std::thread::sleep(self.install_takes);
         self.installed.fetch_add(1, Ordering::SeqCst);
-        Ok(())
+        self.refusal.map_or(Ok(()), |why| Err(why.to_owned()))
     }
 }
 
@@ -160,6 +163,86 @@ fn a_copy_that_doesnt_keep_itself_current_has_no_row() {
     settle(&mut rt, &woken);
     assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("settings-appearance")), "General shows");
     assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("settings-updates-detail")));
+}
+
+/// What the button at the foot of the sidebar is called, while it shows.
+fn sidebar_button(rt: &Runtime<App>) -> Option<String> {
+    let button = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("update-button"));
+    button.map(|e| e.label.unwrap_or_default())
+}
+
+#[test]
+fn a_newer_ore_downloaded_offers_restart_to_update_at_the_foot_of_either_sidebar() {
+    let feed = offering(None);
+    let (mut rt, woken) = updating(feed.clone());
+    settle(&mut rt, &woken);
+    assert_eq!(sidebar_button(&rt), None, "nothing known yet");
+
+    rt.update(|app, _| app.check_for_updates());
+    settle(&mut rt, &woken);
+    assert_eq!(sidebar_button(&rt).as_deref(), Some("Restart to Update"));
+    rt.update(|app, _| app.show_half(Half::Calendar));
+    settle(&mut rt, &woken);
+    assert_eq!(sidebar_button(&rt).as_deref(), Some("Restart to Update"), "the calendar's sidebar too");
+
+    click(&mut rt, &woken, "update-button");
+    assert_eq!(count(&feed.installs), 1);
+    assert_eq!(sidebar_button(&rt).as_deref(), Some("Installing Update…"), "until Ore has gone");
+}
+
+#[test]
+fn the_latest_ore_shows_nothing_at_the_foot_of_the_sidebar() {
+    let feed = Arc::new(Feed::default());
+    let (mut rt, woken) = updating(feed.clone());
+    rt.update(|app, _| app.check_for_updates());
+    settle(&mut rt, &woken);
+    assert_eq!(count(&feed.looks), 1);
+    assert_eq!(sidebar_button(&rt), None);
+}
+
+#[test]
+fn a_restart_whose_update_wont_go_in_is_told_over_the_window() {
+    let refusing = Feed { refusal: Some("the disk is full"), ..Arc::into_inner(offering(None)).unwrap() };
+    let feed = Arc::new(refusing);
+    let (mut rt, woken) = updating(feed.clone());
+    rt.update(|app, _| app.check_for_updates());
+    settle(&mut rt, &woken);
+
+    click(&mut rt, &woken, "update-button");
+    assert_eq!(count(&feed.installed), 1);
+    let problems: Vec<String> = told(&rt).into_iter().map(|(_, words)| words).collect();
+    assert_eq!(problems, ["Couldn’t update Ore: the disk is full."]);
+    assert_eq!(sidebar_button(&rt), None, "Ore stays as it was, and looks again in its time");
+}
+
+#[test]
+fn an_update_that_wont_go_in_as_ore_quits_tells_no_one() {
+    let refusing = Feed { refusal: Some("the disk is full"), ..Arc::into_inner(offering(None)).unwrap() };
+    let feed = Arc::new(refusing);
+    let (mut rt, woken) = updating(feed.clone());
+    rt.update(|app, _| app.check_for_updates());
+    settle(&mut rt, &woken);
+
+    rt.update(|app, tx| app.close(tx));
+    assert_eq!(count(&feed.installed), 1);
+    assert!(told(&rt).is_empty(), "Ore has gone");
+}
+
+#[test]
+fn a_copy_that_cant_replace_itself_offers_its_download_at_the_foot_of_the_sidebar() {
+    let feed = offering(Some("this copy of Ore can’t replace itself: move it to Applications"));
+    let (mut rt, woken) = updating(feed);
+    rt.update(|app, _| app.check_for_updates());
+    settle(&mut rt, &woken);
+    assert_eq!(sidebar_button(&rt).as_deref(), Some("Download Update"));
+}
+
+#[test]
+fn a_copy_that_doesnt_keep_itself_current_has_no_sidebar_button() {
+    let (mut rt, woken) = window(demo());
+    settle(&mut rt, &woken);
+    assert!(rt.find("settings-button").is_some());
+    assert_eq!(sidebar_button(&rt), None);
 }
 
 #[test]

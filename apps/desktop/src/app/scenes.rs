@@ -142,6 +142,13 @@ pub(crate) const SCENES: &[Scene] = &[
         s.check_for_updates();
         s.settings.open();
     }),
+    // The mail with a newer Ore downloaded, ready to go in: Restart to Update at the foot of the
+    // sidebar, over the way to add an account and the gear.
+    ("update-ready", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.offer_updates(Arc::new(DemoSoftware));
+        s.check_for_updates();
+    }),
     // General where the person turned Ore's notifications off in the system's settings.
     ("settings-notifications-off", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);

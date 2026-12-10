@@ -2,7 +2,7 @@ use ore_core::document::Href;
 use rune::Runtime;
 
 use super::*;
-use crate::tests::{Host, element, opened, settle, shown};
+use crate::tests::{Host, element, opened, settle, shown, window};
 
 fn newer(version: &str) -> Newer {
     Newer { version: version.to_owned(), page: Href::parse("https://updates.example/ore/Ore.dmg").unwrap(), held: None }
@@ -65,12 +65,48 @@ fn quitting_while_restart_puts_it_in_place_waits_for_it_and_opens_nothing() {
 }
 
 #[test]
-fn an_update_that_wont_go_in_says_why_and_is_looked_for_again() {
+fn an_update_that_wont_go_in_on_restart_tells_the_person_why_and_is_looked_for_again() {
     let mut updates = ready("0.2.0");
     assert_eq!(updates.step(Event::Restart), Effect::Install { relaunch: true });
-    assert_eq!(updates.step(Event::Installed(Err("the downloaded update changed".into()))), Effect::None);
+    let told = Effect::Tell("Couldn’t update Ore: the downloaded update changed.".into());
+    assert_eq!(updates.step(Event::Installed(Err("the downloaded update changed".into()))), told);
     assert_eq!(updates.phase, Phase::Idle(Last::Failed("the downloaded update changed".into())));
+    assert_eq!(updates.offer(), Offer::Check);
     assert_eq!(updates.step(Event::Due), Effect::Look);
+}
+
+#[test]
+fn an_update_that_wont_go_in_as_ore_quits_tells_no_one() {
+    let mut updates = ready("0.2.0");
+    assert_eq!(updates.step(Event::Quit), Effect::Install { relaunch: false });
+    assert_eq!(updates.step(Event::Installed(Err("the disk is full".into()))), Effect::None, "Ore has gone");
+
+    let mut restarting = ready("0.2.0");
+    assert_eq!(restarting.step(Event::Restart), Effect::Install { relaunch: true });
+    assert_eq!(restarting.step(Event::Quit), Effect::AwaitInstall);
+    assert_eq!(restarting.step(Event::Installed(Err("the disk is full".into()))), Effect::None, "quit meanwhile");
+}
+
+#[test]
+fn what_the_person_can_do_follows_where_updates_stand() {
+    let mut updates = Updates::new("0.1.0");
+    assert_eq!(updates.offer(), Offer::Check);
+    assert_eq!(updates.step(Event::Due), Effect::Look);
+    assert_eq!(updates.offer(), Offer::Wait);
+    assert_eq!(updates.step(Event::Found(Ok(Some(newer("0.2.0"))))), Effect::Download("0.2.0".into()));
+    assert_eq!(updates.offer(), Offer::Wait);
+    assert_eq!(updates.step(Event::Staged(Ok(()))), Effect::None);
+    assert_eq!(updates.offer(), Offer::Restart("0.2.0"));
+    assert_eq!(updates.step(Event::Restart), Effect::Install { relaunch: true });
+    assert_eq!(updates.offer(), Offer::Installing("0.2.0"));
+    assert_eq!(updates.step(Event::Installed(Ok(()))), Effect::Relaunch);
+    assert_eq!(updates.offer(), Offer::Installing("0.2.0"), "until Ore has gone");
+
+    let mut held_back = Updates::new("0.1.0");
+    assert_eq!(held_back.step(Event::Check), Effect::Look);
+    let found = held("0.2.0", "this copy of Ore can’t replace itself: move it to Applications");
+    assert_eq!(held_back.step(Event::Found(Ok(Some(found.clone())))), Effect::None);
+    assert_eq!(held_back.offer(), Offer::Download(&found));
 }
 
 #[test]
@@ -221,4 +257,74 @@ fn a_failure_reads_as_a_warning() {
     let rt = general(updates);
     assert_eq!(words(&rt).as_deref(), Some("Couldn’t update Ore: the release feed answered 503."));
     assert!(shown(&rt, "settings-updates-check"), "and can be tried again");
+}
+
+/// The window, its sidebar's foot holding the button for `updates`, Settings closed.
+fn foot(updates: Updates) -> Runtime<Host> {
+    let mut rt = window();
+    rt.state.updates = Some(updates);
+    rt.invalidate();
+    settle(&mut rt);
+    rt
+}
+
+/// The sidebar's button: what it is called, and what its tooltip says.
+fn sidebar_button(rt: &Runtime<Host>) -> Option<(String, String)> {
+    let button = element(rt, |e| e.key.as_deref() == Some("update-button"))?;
+    Some((button.label.unwrap_or_default(), button.help.unwrap_or_default()))
+}
+
+#[test]
+fn the_sidebar_shows_nothing_while_ore_looks_and_downloads_unseen() {
+    let mut updates = Updates::new("0.1.0");
+    let mut rt = foot(updates.clone());
+    assert_eq!(sidebar_button(&rt), None, "nothing known yet");
+
+    assert_eq!(updates.step(Event::Due), Effect::Look);
+    rt.state.updates = Some(updates.clone());
+    rt.invalidate();
+    settle(&mut rt);
+    assert_eq!(sidebar_button(&rt), None, "looking");
+
+    assert_eq!(updates.step(Event::Found(Ok(Some(newer("0.2.0"))))), Effect::Download("0.2.0".into()));
+    rt.state.updates = Some(updates);
+    rt.invalidate();
+    settle(&mut rt);
+    assert_eq!(sidebar_button(&rt), None, "downloading");
+}
+
+#[test]
+fn a_ready_update_restarts_from_the_sidebar_which_waits_while_it_goes_in() {
+    let mut rt = foot(ready("0.2.0"));
+    let words = "Ore 0.2.0 is ready. It goes in when you quit Ore, or now.";
+    assert_eq!(sidebar_button(&rt), Some(("Restart to Update".to_owned(), words.to_owned())));
+
+    rt.click("update-button");
+    settle(&mut rt);
+    assert_eq!(rt.state.update_effects, [Effect::Install { relaunch: true }]);
+    assert_eq!(sidebar_button(&rt), Some(("Installing Update…".to_owned(), "Installing Ore 0.2.0…".to_owned())));
+    rt.click("update-button");
+    settle(&mut rt);
+    assert_eq!(rt.state.update_effects, [Effect::Install { relaunch: true }], "off while it goes in");
+}
+
+#[test]
+fn a_held_update_links_to_its_download_from_the_sidebar() {
+    let mut updates = Updates::new("0.1.0");
+    assert_eq!(updates.step(Event::Due), Effect::Look);
+    let why = "this copy of Ore can’t replace itself: move it to Applications";
+    assert_eq!(updates.step(Event::Found(Ok(Some(held("0.2.0", why))))), Effect::None);
+    let mut rt = foot(updates);
+    assert_eq!(sidebar_button(&rt), Some(("Download Update".to_owned(), format!("Ore 0.2.0 is out, but {why}."))));
+
+    rt.click("update-button");
+    settle(&mut rt);
+    assert_eq!(rt.state.links, ["https://updates.example/ore/Ore.dmg"]);
+}
+
+#[test]
+fn a_copy_that_doesnt_keep_itself_current_has_no_sidebar_button() {
+    let rt = window();
+    assert!(shown(&rt, "settings-button"));
+    assert_eq!(sidebar_button(&rt), None);
 }

@@ -21,7 +21,7 @@ use ore_feature_calendar as calendar;
 use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
 use ore_feature_reader as reader;
-use ore_feature_settings as settings;
+use ore_feature_settings::{self as settings, UpdatesOffer};
 use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup, mac_or};
 use ore_ui::prose::TextScale;
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, Tx};
@@ -31,7 +31,8 @@ use super::room;
 use crate::App;
 use crate::app::{Half, Mail};
 
-/// What the window's own keys do.
+/// What the window's own keys do, and the items of the menu bar that have none: Check for
+/// Updates…
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     NewMessage,
@@ -39,6 +40,8 @@ pub(crate) enum Action {
     Search,
     Undo,
     Settings,
+    /// Restart to Update once a newer Ore is downloaded, Check for Updates… otherwise: no keys.
+    Updates,
     ShowMail,
     ShowCalendar,
     Sidebar,
@@ -104,6 +107,7 @@ impl Action {
             Self::Search => "Search",
             Self::Undo => "Undo",
             Self::Settings => "Settings",
+            Self::Updates => "Check for Updates",
             Self::ShowMail => "Show Mail",
             Self::ShowCalendar => "Show Calendar",
             Self::Sidebar => "Show or Hide Sidebar",
@@ -157,6 +161,7 @@ impl Action {
             | Self::Search
             | Self::Undo
             | Self::Settings
+            | Self::Updates
             | Self::ShowMail
             | Self::ShowCalendar
             | Self::Sidebar => true,
@@ -205,16 +210,21 @@ pub(super) fn asking(s: &App) -> bool {
 }
 
 /// `action` as the menu bar offers it now, with its keys: Settings… as a Mac names the item that
-/// opens it, the sidebar's as what it would do, and whether there is a message to write (an
-/// account to write from), a server to get mail from, mail or a calendar to search, a half to
-/// show, or a size left for the text to take. Whether anything asks over the window is the menu
-/// bar's to weigh ([`asking`]).
+/// opens it, the sidebar's and the updates' as what they would do, and whether there is a message
+/// to write (an account to write from), a server to get mail from, mail or a calendar to search, a
+/// half to show, a size left for the text to take, or a copy that keeps itself current. Whether
+/// anything asks over the window is the menu bar's to weigh ([`asking`]).
 pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
     let keys = tables().find(|(each, _)| *each == action).map_or(NONE, |&(_, keys)| keys);
     // While the calendar shows, a key it has is its alone: New Message's are New Event's.
     let keys = if s.half == Half::Calendar && calendar::keys::takes(&keys) { NONE } else { keys };
     let (title, enabled) = match action {
         Action::Settings => ("Settings…", true),
+        Action::Updates => match s.updates_offer() {
+            Some(UpdatesOffer::Restart(_)) => ("Restart to Update", true),
+            Some(UpdatesOffer::Installing(_)) => ("Restart to Update", false),
+            offer => ("Check for Updates…", offer.is_some()),
+        },
         Action::Sidebar if room::shows(s) => ("Hide Sidebar", true),
         Action::Sidebar => ("Show Sidebar", true),
         Action::NewMessage => (action.title(), !s.store.accounts().is_empty()),
@@ -274,6 +284,18 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
             s.settings.open();
             true
         }
+        // Checking opens Settings › General, whose row tells how the look goes.
+        Action::Updates => match s.updates_offer() {
+            Some(UpdatesOffer::Restart(_)) => {
+                s.restart_to_update();
+                true
+            }
+            Some(UpdatesOffer::Check | UpdatesOffer::Wait | UpdatesOffer::Download(_)) => {
+                s.check_for_updates_in_settings();
+                true
+            }
+            Some(UpdatesOffer::Installing(_)) | None => false,
+        },
         Action::ShowMail => show(s, Half::Mail),
         Action::ShowCalendar => show(s, Half::Calendar),
         Action::BiggerText => s.text_scale.bigger().is_some_and(|scale| s.scale_text(scale)),
