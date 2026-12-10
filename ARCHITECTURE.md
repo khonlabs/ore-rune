@@ -66,8 +66,8 @@ ore-rune/
 │           ├── app/alerts  แจ้งเตือนก่อน event (reminder แบบ pop-up ที่ถึงเวลา) ผ่าน notifications: ดูปฏิทินตามนาฬิกา, Snooze,
 │           │               เก็บคืนเมื่อ event หาย, click เปิด event / Join
 │           ├── app/updates ทำให้ copy นี้เป็นตัวล่าสุด: `Updating` (worker `ore-updates` + `Updates` ของ settings), ดูตามนาฬิกา,
-│           │               ใส่ของที่ดาวน์โหลดแล้วตอน quit หรือ Restart to Update; `khon_labs()` = `ore_update::Updater` บน Mac
-│           │               และ Windows
+│           │               ใส่ของที่ดาวน์โหลดแล้วตอน quit หรือ Restart to Update (แถวใน Settings, ปุ่มท้าย sidebar, เมนู Ore),
+│           │               ใส่ไม่ได้หลังผู้ใช้กด Restart → notice; `khon_labs()` = `ore_update::Updater` บน Mac และ Windows
 │           ├── app/assistant ผู้ช่วย AI บน key ของผู้ใช้: `Assistant` (`Setup` + worker `ore-ai` ถามได้ 3 อันพร้อมกัน) ถาม
 │           │               model, ขอรายชื่อ model, เก็บ/ลืม key ใน `Vault`; คำตอบกลับไปตาม `Purpose` (สรุปของ reader,
 │           │               ผู้ช่วยเขียนของ composer); `Offline` = demo, scene และ test ไปไม่ถึง provider
@@ -98,7 +98,7 @@ ore-rune/
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost / ComposerHost / OutboxHost / SettingsHost /
 │           │               AccountsHost for App (ผู้ช่วย AI ของ reader, composer และ settings ผ่าน `App::assistant`)
-│           ├── shell/      view.rs (SplitView: sidebar + Outbox + ปุ่ม Add Account และ Settings | list | reader เมื่อมีเมลที่
+│           ├── shell/      view.rs (SplitView: sidebar + Outbox + Restart to Update + ปุ่ม Add Account และ Settings | list | reader เมื่อมีเมลที่
 │           │               เลือก (`DetailSplit`; ไม่มีก็ list เต็มความกว้าง), dock ของ composer; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings; wash
 │           │               ตามขอบบนของผิวที่ toolbar กับ content อยู่; ปุ่มซ่อน/แสดง sidebar อยู่ถัดไฟจราจรที่เดิม
 │           │               ทั้งตอน sidebar เปิดและปิด switch Mail | Calendar นำหน้า toolbar ตามด้วย New Message
@@ -145,7 +145,8 @@ ore-rune/
 │   │                       browser), หน้า welcome ก่อนมี account, ปุ่ม Add Account
 │   └── settings/           ore-feature-settings: `Choices` (theme, remote content, logo, undo send, คีย์เดี่ยว), `Updates` + panel (state
 │                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account), AI (`ai`: provider,
-│                           key, model, address ของ server ที่พูด API ของ OpenAI) และ Shortcuts
+│                           key, model, address ของ server ที่พูด API ของ OpenAI) และ Shortcuts; ปุ่มอัปเดตท้าย sidebar
+│                           (`update_button`)
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-ai/             ผู้ช่วย AI แบบ domain ล้วน (ไม่มี UI/IO): `Provider` (OpenAI, Gemini, Claude, server ที่พูด API
 │   │                       ของ OpenAI), `Setup` (สิ่งที่ผู้ใช้ตั้ง + `Offer`: Off / Unready / Ready), `Endpoint`, `Task` +
@@ -1863,12 +1864,14 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 
 - **รายการมาจากตารางคีย์** — แต่ละเจ้าของบอกสิ่งที่ตัวเองทำได้ตอนนี้เป็น `Offer<C> { command, title, keys, enabled }`:
   `reader::offers(host)` (สี่กลุ่ม: ตอบ, ย้าย, mark, เปิด/ยุบ; สั่งด้วย `reader::act`), `composer::offers(host)` (Send, Attach,
-  Discard, ไปที่ field; `composer::run`), หน้าต่าง `keys::offer(s, action)` (Settings…, sidebar, New Message, Search,
+  Discard, ไปที่ field; `composer::run`), หน้าต่าง `keys::offer(s, action)` (Settings…, Check for Updates… / Restart to
+  Update (`Action::Updates` ไม่มีคีย์), sidebar, New Message, Search,
   Choose All, Bigger/Smaller Text เมื่อยังมีขั้นให้ไป, Actual Size เมื่อไม่ได้อยู่ที่ 100 %)
   — ชื่อตามสิ่งที่จะทำ (Unflag เมื่อทุกข้อความติดธงแล้ว, Not Junk ใน Junk, Delete Forever… ใน Trash, Show/Hide Sidebar) และเปิด
   เฉพาะเมื่อจะทำอะไรจริง (Mark as Read เมื่อมีข้อความที่ยังไม่อ่าน, Move to… เมื่อมีที่ให้ย้าย, Send เมื่อปุ่มส่งกดได้)
 - **`menus::bar(s) -> Vec<Menu>`** — จัดเป็นเมนูตามลำดับของ Mac และตามครึ่งที่แสดง (แบบ `WindowCommands` ของ Swift) คีย์ที่
-  มีความหมายต่างกันในสองครึ่ง (⌘+, ⇧⌘N, ⌘N) จึงมีรายการเดียวให้สั่ง: เมนู Ore (Settings… ต่อจาก About), File (ครึ่งปฏิทิน:
+  มีความหมายต่างกันในสองครึ่ง (⌘+, ⇧⌘N, ⌘N) จึงมีรายการเดียวให้สั่ง: เมนู Ore (ต่อจาก About: Check for Updates… หรือ
+  Restart to Update เมื่อมีตัวใหม่ที่ดาวน์โหลดแล้ว เฉพาะ copy ที่อัปเดตตัวเอง, ─, Settings…), File (ครึ่งปฏิทิน:
   New Event ⌘N, New Message ไม่มีคีย์ — `keys::offer` ทิ้งคีย์ที่ `calendar::keys::takes` บอกว่าเป็นของปฏิทิน — ─, Save Event;
   แล้ว Attach / Discard ของ composer), Edit (ต่อจาก
   "selectAll:"), View (Show Mail, Show Calendar, เส้นคั่น, [ครึ่งปฏิทิน: Day…Schedule, เส้นคั่น], sidebar, เส้นคั่น, แล้ว
@@ -2616,11 +2619,25 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
   (`Installing` + `Quit`) → `AwaitInstall` และไม่ relaunch — ไม่งั้น process จบกลางการสลับ (update หาย หรือ Ore.app หายถ้าโดน
   ระหว่าง rename สองครั้ง); ใส่เสร็จแล้ว (`Installed`) ไม่มีอะไรให้รอ; ตัวใหม่ที่ copy นี้ใส่แทนตัวเองไม่ได้ (`Last::Held`) ยังดูต่อทุก `Due`
   (แถวมีแค่ Download ไม่มี Check Now — ไม่งั้นค้างที่ตัวที่เจอครั้งแรกทั้ง run แม้ตัวใหม่กว่าออก หรือ feed มีของที่ใส่ได้แล้ว);
-  การดูที่ผู้ใช้ไม่ได้ขอ (`Due`) ล้มแล้วเงียบ แสดงสิ่งเดิมต่อ (Held ด้วย); ปุ่ม Check Now / Restart to Update / Download (Held)
+  การดูที่ผู้ใช้ไม่ได้ขอ (`Due`) ล้มแล้วเงียบ แสดงสิ่งเดิมต่อ (Held ด้วย); ปุ่ม Check Now / Restart to Update / Download (Held);
+  ใส่ไม่ได้หลัง Restart (`Installing { relaunch: true }` + `Installed(Err)`) → `Effect::Tell(ประโยค)` ให้ host บอกผู้ใช้ทุกที่ที่เขาอยู่
+  (ใส่ตอน quit ล้มไม่บอกใคร: Ore ไปแล้ว)
+- **สิ่งที่ผู้ใช้ทำได้ตอนนี้ (`Updates::offer` → `UpdatesOffer`)** — `Check` (Idle), `Wait` (Checking / Downloading),
+  `Restart(version)` (Ready), `Installing(version)` (Installing / Installed), `Download(&Newer)` (Held): ที่เดียวที่แถว, ปุ่มท้าย
+  sidebar และเมนู Ore อ่าน จึงไม่มีใครเดา phase เอง
+  - **ปุ่มท้าย sidebar (`settings::update_button`)** — ทั้ง sidebar ของเมลและของปฏิทิน ใต้ Outbox เหนือไอคอน Add Account และเฟือง
+    (`shell/view.rs` ประกอบแบบ Outbox); แสดงเฉพาะเมื่อมีตัวใหม่รอผู้ใช้: Restart to Update (glyph `icons::UPDATE` สี
+    `icon_accent`), Installing Update… (Loader, กดไม่ได้) ระหว่างใส่จนกว่า Ore จะไป, Download Update (Held) เปิดหน้าดาวน์โหลด;
+    ระหว่างดูหรือดาวน์โหลดไม่มีอะไร (ทำเงียบ ๆ แถวใน Settings บอกผล); tooltip คือประโยคเดียวกับแถว; GhostMuted แบบ Outbox (`signal`
+    สงวนไว้ให้ unread, flag, วันนี้)
+  - **เมนู Ore (`Action::Updates`, ไม่มีคีย์)** — เฉพาะ copy ที่อัปเดตตัวเอง ต่อจาก About: Restart to Update เมื่อ `Restart`
+    (กดไม่ได้ระหว่าง `Installing`) ไม่งั้น Check for Updates… ซึ่งเปิด Settings › General แล้วดูทันที
+    (`App::check_for_updates_in_settings`: แถวบอกว่าการดูเป็นอย่างไร)
 - **`Updating` (app/updates)** — worker `ore-updates` ทำงานของ `Software` (`latest` / `stage` / `install` ที่ block); ดูครั้งแรก
-  10 s หลัง poll แรก แล้วทุก 6 ชม. (`UPDATE_DUE`); Restart to Update → install → `tx.relaunch()`; ตอนปิด (`App::close`) ของที่
-  Ready เข้าที่ก่อน Ore จบ หรือที่ Restart to Update กำลังใส่อยู่ใส่ให้เสร็จ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene `settings-updates` ใช้
-  `DemoSoftware`; Linux ยังไม่มีแถว. Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง (ลิงก์ `mailto:` ที่เปิด
+  10 s หลัง poll แรก แล้วทุก 6 ชม. (`UPDATE_DUE`); Restart to Update → install → `tx.relaunch()`, ใส่ไม่ได้ → `Notice::Problem`
+  ("Couldn’t update Ore: …", อยู่จนผู้ใช้ปิด); ตอนปิด (`App::close`) ของที่
+  Ready เข้าที่ก่อน Ore จบ หรือที่ Restart to Update กำลังใส่อยู่ใส่ให้เสร็จ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene
+  `settings-updates` และ `update-ready` (ปุ่มท้าย sidebar) ใช้ `DemoSoftware`; Linux ยังไม่มีแถว ปุ่ม หรือรายการในเมนู. Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง (ลิงก์ `mailto:` ที่เปิด
   process ใหม่ไปถึง Ore ที่เปิดอยู่, demo ใช้ id ของมันเอง) และ `set_app_icon_resource(1)`; release ไม่มี console window
 - **release (`.github/workflows/release.yml`)** — tag `v<version>` (ต้องตรงกับ version ของ workspace) หรือ Run workflow + publish;
   pull request ที่แก้ release ลองด้วย profile `release-quick` และไม่ publish; ไม่มี secret ของการ sign → Mac sign แบบ ad hoc

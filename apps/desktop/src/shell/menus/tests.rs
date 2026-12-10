@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use jiff::ToSpan;
 use ore_calendar::EventId;
@@ -7,11 +7,13 @@ use ore_core::{MessageId, Scope, fixture};
 use ore_feature_calendar::Kind;
 use ore_feature_composer::{self as composer, Field};
 use ore_feature_reader::{self as reader, Act};
+use ore_feature_settings::Page;
 use ore_ui::format;
 use ore_ui::keys::Keys;
 use rune::{Key, Mods, Runtime};
 
 use super::*;
+use crate::app::DemoSoftware;
 use crate::shell::shortcuts;
 use crate::testing::{demo, press, reading, settle, told, window};
 
@@ -120,6 +122,27 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
             "Summarize Conversation",
         ]
     );
+}
+
+#[test]
+fn ores_menu_checks_for_updates_where_the_copy_keeps_itself_current_then_restarts_to_one() {
+    let mut app = demo();
+    app.offer_updates(Arc::new(DemoSoftware));
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    assert_eq!(lines(&bar(&rt.state)[0]), ["Check for Updates…", "—", "Settings…"], "after About Ore");
+
+    assert!(pick(&mut rt, &woken, Does::Window(Action::Updates)));
+    assert_eq!(rt.state.settings.page(), Some(Page::General), "whose row tells how the look goes");
+    assert_eq!(lines(&bar(&rt.state)[0]), ["Restart to Update", "—", "Settings…"], "the demo's newer Ore is ready");
+    assert!(!on(&rt, "Restart to Update"), "nothing behind Settings moves while it is open");
+
+    rt.update(|app, _| app.settings.close());
+    settle(&mut rt, &woken);
+    assert!(on(&rt, "Restart to Update"));
+    assert!(pick(&mut rt, &woken, Does::Window(Action::Updates)));
+    assert!(!on(&rt, "Restart to Update"), "it goes in once");
+    assert!(!rt.state.settings.is_open(), "restarting asks nothing more");
 }
 
 #[test]

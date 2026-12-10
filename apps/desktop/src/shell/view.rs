@@ -217,18 +217,26 @@ fn half_icon(half: Half) -> &'static Icon {
     }
 }
 
-/// The foot of the sidebar: the Outbox while anything waits in it, then quiet icons: the way to
-/// add an account, and the gear that opens Settings.
+/// The foot of the sidebar: the Outbox while anything waits in it, Restart to Update while a newer
+/// Ore waits for the person, then quiet icons: the way to add an account, and the gear that opens
+/// Settings.
 fn sidebar_footer(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let icons = row().gap(space::XS).child(accounts::button::<App>(scheme)).child(settings::button::<App>(scheme));
-    col().w_full().gap(space::XS).children(outbox::view(s, scheme, layer)).child(icons)
+    col()
+        .w_full()
+        .gap(space::XS)
+        .children(outbox::view(s, scheme, layer))
+        .children(settings::update_button(s, scheme))
+        .child(icons)
 }
 
-/// The foot of the calendar's sidebar: quiet icons, the way to add a calendar shared with an
-/// account, and the gear that opens Settings.
+/// The foot of the calendar's sidebar: Restart to Update while a newer Ore waits for the person,
+/// then quiet icons: the way to add a calendar shared with an account, and the gear that opens
+/// Settings.
 fn calendar_footer(s: &App, scheme: &Scheme) -> El {
     let add = calendar::sidebar::add_calendar::button(s, scheme);
-    row().gap(space::XS).child(add).child(settings::button::<App>(scheme))
+    let icons = row().gap(space::XS).child(add).child(settings::button::<App>(scheme));
+    col().w_full().gap(space::XS).children(settings::update_button(s, scheme)).child(icons)
 }
 
 /// The button that writes a new message, from the first account: off while there is none to write

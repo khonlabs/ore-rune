@@ -1,11 +1,12 @@
-//! Keeping this copy of Ore current, for Settings › General › Updates. Asking the release feed,
-//! downloading the newer Ore and putting it in place each take a while, so they happen on a worker
-//! of their own ([`Software`]): Khon Labs' updater ([`ore_update::Updater`]) on a Mac running
-//! Ore's app or a PC running the Ore its installer put in place; nowhere else, where the row is
-//! left out. Ore looks [`FIRST_LOOK`] seconds after its
-//! window first polls and every [`INTERVAL`] seconds after, downloads a newer Ore unasked, and puts
-//! it in place as it quits, or at once with Restart to Update, after which Rune opens it
-//! ([`rune::Tx::relaunch`]).
+//! Keeping this copy of Ore current, for Settings › General › Updates, the button at the foot of
+//! the sidebar and Ore's menu. Asking the release feed, downloading the newer Ore and putting it in
+//! place each take a while, so they happen on a worker of their own ([`Software`]): Khon Labs'
+//! updater ([`ore_update::Updater`]) on a Mac running Ore's app or a PC running the Ore its
+//! installer put in place; nowhere else, where the row, the button and the menu item are left out.
+//! Ore looks [`FIRST_LOOK`] seconds after its window first polls and every [`INTERVAL`] seconds
+//! after, downloads a newer Ore unasked, and puts it in place as it quits, or at once with Restart
+//! to Update, after which Rune opens it ([`rune::Tx::relaunch`]); one that won't go in then is told
+//! over the window.
 
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -13,11 +14,11 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use ore_core::document::Href;
-use ore_feature_settings::{Newer, Updates, UpdatesEffect, UpdatesEvent};
+use ore_feature_settings::{Newer, Page, Updates, UpdatesEffect, UpdatesEvent, UpdatesOffer};
 use rune::{Tx, WakeKey};
 
-use super::App;
 use super::wake::Wake;
+use super::{App, Notice, Notices};
 
 /// This copy's version, as its app says it: the workspace's.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -126,6 +127,15 @@ impl Answer {
     }
 }
 
+/// What a step leaves the window to do, once the worker has its job.
+enum Left {
+    Nothing,
+    /// Quit and open the update put in place.
+    Relaunch,
+    /// Tell the person this, over the window.
+    Tell(String),
+}
+
 /// This copy's updates, kept moving: the record Settings shows, the worker that does the work,
 /// and when to look next.
 pub(crate) struct Updating {
@@ -172,12 +182,14 @@ impl Updating {
         self.working == 0
     }
 
-    /// Takes in `event` and does what it calls for; true when Ore is to quit and open the update.
-    fn step(&mut self, event: UpdatesEvent) -> bool {
+    /// Takes in `event` and sets the worker to what it calls for, giving back what is left for the
+    /// window.
+    fn step(&mut self, event: UpdatesEvent) -> Left {
         let job = match self.record.step(event) {
             // Waiting is quitting's alone ([`quit`](Self::quit)).
-            UpdatesEffect::None | UpdatesEffect::AwaitInstall => return false,
-            UpdatesEffect::Relaunch => return true,
+            UpdatesEffect::None | UpdatesEffect::AwaitInstall => return Left::Nothing,
+            UpdatesEffect::Relaunch => return Left::Relaunch,
+            UpdatesEffect::Tell(words) => return Left::Tell(words),
             UpdatesEffect::Look => Job::Look,
             UpdatesEffect::Download(version) => Job::Stage(version),
             UpdatesEffect::Install { .. } => Job::Install,
@@ -186,17 +198,20 @@ impl Updating {
         if self.jobs.send(job).is_ok() {
             self.working += 1;
         }
-        false
+        Left::Nothing
     }
 
     /// Takes in what the worker answered and looks when it is time, by `now`; an update put in
-    /// place on Restart quits Ore and opens it. True when what the row shows changed.
-    fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+    /// place on Restart quits Ore and opens it, and one that wouldn't go in is told in `notices`.
+    /// True when where the updates stand changed.
+    fn poll(&mut self, now: f64, tx: &mut Tx, notices: &mut Notices) -> bool {
         let mut changed = false;
         while let Ok(answer) = self.answers.try_recv() {
             self.working -= 1;
-            if self.step(answer.event()) {
-                tx.relaunch();
+            match self.step(answer.event()) {
+                Left::Nothing => {}
+                Left::Relaunch => tx.relaunch(),
+                Left::Tell(words) => notices.say(Notice::Problem(words)),
             }
             changed = true;
         }
@@ -229,9 +244,10 @@ impl Updating {
         }
         loop {
             match self.answers.recv_timeout(INSTALL_WAIT) {
+                // Ore is going: there is no one left to tell, nor anything to open.
                 Ok(Answer::Installed(installed)) => {
                     self.working -= 1;
-                    let _ = self.step(UpdatesEvent::Installed(installed));
+                    self.step(UpdatesEvent::Installed(installed));
                     return;
                 }
                 // Only an install is on its way once one is ready; anything else is past.
@@ -255,18 +271,31 @@ impl App {
         }
     }
 
-    /// Puts the newer Ore downloaded in place, as the row's Restart to Update does; once it is,
-    /// Ore quits and opens it.
+    /// Opens Settings on General, where the row tells how the look goes, and looks for a newer Ore
+    /// now: Check for Updates… in Ore's menu.
+    pub(crate) fn check_for_updates_in_settings(&mut self) {
+        self.settings.open();
+        self.settings.show(Page::General);
+        self.check_for_updates();
+    }
+
+    /// Puts the newer Ore downloaded in place, as Restart to Update does in the row, at the foot of
+    /// the sidebar and in Ore's menu; once it is, Ore quits and opens it.
     pub(crate) fn restart_to_update(&mut self) {
         if let Some(updating) = &mut self.updating {
             updating.step(UpdatesEvent::Restart);
         }
     }
 
-    /// Takes in what the updates' worker answered and looks when it is time. True when what the
-    /// row shows changed.
+    /// What the person can do about updates now; none where this copy doesn't keep itself current.
+    pub(crate) fn updates_offer(&self) -> Option<UpdatesOffer<'_>> {
+        self.updating.as_ref().map(|updating| updating.record.offer())
+    }
+
+    /// Takes in what the updates' worker answered and looks when it is time. True when where they
+    /// stand changed: what the row, the sidebar's button and Ore's menu show.
     pub(crate) fn poll_updates(&mut self, now: f64, tx: &mut Tx) -> bool {
-        self.updating.as_mut().is_some_and(|updating| updating.poll(now, tx))
+        self.updating.as_mut().is_some_and(|updating| updating.poll(now, tx, &mut self.notices))
     }
 
     /// Puts an update downloaded in place as Ore quits.

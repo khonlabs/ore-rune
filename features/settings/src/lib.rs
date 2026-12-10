@@ -4,9 +4,10 @@
 //! mail, how long a message sent can be taken back) and, where the host's system tells, sees which
 //! app opens email links ([`MailApp`]) and whether the system shows Ore's notifications
 //! ([`NotificationAccess`]), and, where the copy keeps itself current, which Ore it is and its
-//! updates ([`Updates`]); Accounts, which adds an account, puts the accounts in the sidebar's
-//! order and opens each to name it, say how its mail goes out, give it a new password and remove
-//! it; Calendar, where the host's calendar lays out its own choices
+//! updates ([`Updates`]), which also put a button at the foot of the sidebar while a newer Ore
+//! waits for the person ([`update_button`]); Accounts, which adds an account, puts the accounts in
+//! the sidebar's order and opens each to name it, say how its mail goes out, give it a new
+//! password and remove it; Calendar, where the host's calendar lays out its own choices
 //! ([`SettingsHost::calendar_settings`]); AI, which sets the assistant up with a provider, the
 //! person's own key for it and its model ([`AiPage`]); and Shortcuts, which turns single keys off or on and
 //! lists every key, as the host's features read them ([`SettingsHost::shortcuts`]). The host keeps
@@ -38,7 +39,7 @@ pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_titl
 pub use mail_app::{Asking, Effect as MailAppEffect, Event as MailAppEvent, Handler, MailApp};
 pub use notifications::NotificationAccess;
 pub use panel::{Page, Settings, close, overlay};
-pub use updates::{Effect as UpdatesEffect, Event as UpdatesEvent, Last, Newer, Updates};
+pub use updates::{Effect as UpdatesEffect, Event as UpdatesEvent, Last, Newer, Offer as UpdatesOffer, Updates};
 
 /// ⌘, on a Mac, Ctrl+, elsewhere: opens Settings, as in every Mac app.
 pub const OPEN: Chord = Chord::new(ChordKey::Char(',')).with(ChordMod::Primary);
@@ -119,6 +120,13 @@ pub enum Removal {
 /// Asks whether to remove the account open in Settings, as its Remove… button does.
 pub fn ask_to_remove_account<H: SettingsHost>(host: &mut H) {
     account::ask_removal(host);
+}
+
+/// The button at the foot of the sidebar while a newer Ore waits for the person: Restart to Update
+/// once it is downloaded, Download Update where this copy can't put it in its own place. None
+/// otherwise, and where the copy doesn't keep itself current.
+pub fn update_button<H: SettingsHost>(host: &H, scheme: &Scheme) -> Option<El> {
+    updates::button::<H>(host.updates()?, &scheme.kit)
 }
 
 /// The gear at the foot of the sidebar, which opens Settings.

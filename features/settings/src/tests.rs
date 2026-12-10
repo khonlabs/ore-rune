@@ -179,7 +179,8 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(false, Contrast::Standard);
     let mut layer = Vec::new();
     overlay(host, scheme, &mut layer);
-    rune_kit::root(row().w_full().h_full().child(button::<Host>(scheme)), layer)
+    let foot = row().w_full().h_full().child(button::<Host>(scheme)).children(update_button(host, scheme));
+    rune_kit::root(foot, layer)
 }
 
 pub(crate) fn window() -> Runtime<Host> {

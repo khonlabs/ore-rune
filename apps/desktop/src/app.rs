@@ -88,7 +88,7 @@ pub(crate) use scenes::SCENES;
 use signing_in::SignIns;
 use sync::Syncs;
 use sync::nearby::Nearby;
-use updates::DemoSoftware;
+pub(crate) use updates::DemoSoftware;
 use updates::Updating;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) use updates::khon_labs;
