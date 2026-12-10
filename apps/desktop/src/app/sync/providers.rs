@@ -1,7 +1,7 @@
 //! What reaches each account's server, by its provider: a demo account's in Ore's memory
-//! ([`super::demo`]), an iCloud or other IMAP account's over the network, signed in to with the
-//! password kept for it in the system's credential store, and a Gmail or Outlook account's through
-//! Google's or Microsoft's API, with the refresh token kept for it there. A Google account's
+//! ([`super::demo`]), an iCloud, Gmail or other IMAP account's over the network, signed in to with
+//! the password kept for it in the system's credential store, and a Gmail or Outlook account's
+//! through Google's or Microsoft's API, with the refresh token kept for it there. A Google account's
 //! requests keep to the quota each of Google's APIs gives it by the app's clock, waited out on the
 //! worker that asks ([`WorkerClock`]). And what ends Ore's access
 //! to an account at its provider, where Ore can end it itself, once the person removes the account
@@ -20,7 +20,7 @@ use ore_sync::demo::{DemoCalendar, DemoServer};
 use ore_sync::gmail::GmailAccount;
 use ore_sync::google_calendar::GoogleCalendarAccount;
 use ore_sync::graph::GraphAccount;
-use ore_sync::imap::{ImapServer, ImapSession, ImapTransport, ImapWatch};
+use ore_sync::imap::{GmailImapSession, GmailImapTransport, ImapServer, ImapSession, ImapTransport, ImapWatch};
 use ore_sync::smtp::SmtpServer;
 use ore_sync::{CalendarSession, Credentials, RefreshToken, Session, Timer, Transport, Watch};
 use ore_ui::format;
@@ -149,6 +149,10 @@ impl Providers {
                 let keychain = self.keychain.clone()?;
                 Some(Reached::Imap(servers, Credentials::new(keychain, account.id)))
             }
+            Provider::GmailImap(servers) => {
+                let keychain = self.keychain.clone()?;
+                Some(Reached::GmailImap(servers, Credentials::new(keychain, account.id)))
+            }
             Provider::Gmail => Some(Reached::Gmail(&self.google(account)?.gmail)),
             Provider::Microsoft(_) => {
                 let (keychain, microsoft) = (self.keychain.clone()?, self.microsoft.as_ref()?);
@@ -166,7 +170,7 @@ impl Providers {
         match provider {
             Provider::Gmail => self.google.as_ref(),
             Provider::Microsoft(_) => self.microsoft.as_ref(),
-            Provider::Demo | Provider::Icloud(_) | Provider::Imap(_) => None,
+            Provider::Demo | Provider::Icloud(_) | Provider::Imap(_) | Provider::GmailImap(_) => None,
         }
     }
 
@@ -192,6 +196,9 @@ enum Reached<'a> {
     /// An IMAP account's, over the network: its mail kept on one server and sent through another,
     /// each signed in to with the password its credentials keep.
     Imap(&'a ore_core::Servers, Credentials),
+    /// A Gmail account over IMAP and SMTP, signed in to with an app password: its labels read and
+    /// changed through Gmail's own words for them.
+    GmailImap(&'a ore_core::Servers, Credentials),
     /// A Gmail account, through Google's API.
     Gmail(&'a GmailAccount),
     /// An Outlook account, through Microsoft Graph.
@@ -204,6 +211,9 @@ impl Servers for Providers {
             Reached::Demo(server) => Box::new(server.session()),
             Reached::Imap(servers, credentials) => {
                 Box::new(ImapSession::new(ImapServer::new(servers.imap.clone(), credentials)))
+            }
+            Reached::GmailImap(servers, credentials) => {
+                Box::new(GmailImapSession::new(ImapServer::new(servers.imap.clone(), credentials)))
             }
             Reached::Gmail(account) => Box::new(account.session()),
             Reached::Outlook(account) => Box::new(account.session()),
@@ -218,6 +228,9 @@ impl Servers for Providers {
                 let submission = SmtpServer::new(servers.smtp.clone(), credentials.clone());
                 Box::new(ImapTransport::new(submission, ImapServer::new(servers.imap.clone(), credentials)))
             }
+            Reached::GmailImap(servers, credentials) => {
+                Box::new(GmailImapTransport::new(SmtpServer::new(servers.smtp.clone(), credentials)))
+            }
             Reached::Gmail(account) => Box::new(account.transport()),
             Reached::Outlook(account) => Box::new(account.transport()),
         };
@@ -229,6 +242,9 @@ impl Servers for Providers {
             Reached::Demo(server) => Box::new(server.watch()),
             Reached::Imap(servers, credentials) => {
                 Box::new(ImapWatch::new(ImapServer::new(servers.imap.clone(), credentials)))
+            }
+            Reached::GmailImap(servers, credentials) => {
+                Box::new(ImapWatch::all_mail(ImapServer::new(servers.imap.clone(), credentials)))
             }
             Reached::Gmail(account) => Box::new(account.watch()),
             Reached::Outlook(account) => Box::new(account.watch()),
@@ -242,8 +258,9 @@ impl Servers for Providers {
                 Box::new(self.demo_calendars.entry(account.id).or_insert_with(|| demo::calendar(account)).session())
             }
             Provider::Gmail => Box::new(self.google(account)?.calendar.session()),
-            // Outlook's calendars, iCloud's and other servers' aren't kept yet.
-            Provider::Microsoft(_) | Provider::Icloud(_) | Provider::Imap(_) => return None,
+            // Outlook's calendars, iCloud's and other servers' aren't kept yet, nor Gmail's without
+            // a sign-in on Google's page: an app password reaches no calendar.
+            Provider::Microsoft(_) | Provider::Icloud(_) | Provider::Imap(_) | Provider::GmailImap(_) => return None,
         };
         Some(session)
     }

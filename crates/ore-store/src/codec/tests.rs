@@ -97,6 +97,7 @@ fn a_provider_reads_back_with_the_servers_kept_for_it() {
         Provider::Icloud(servers.clone()),
         Provider::Imap(servers.clone()),
         Provider::Gmail,
+        Provider::GmailImap(servers.clone()),
         Provider::Microsoft(Directory::Personal),
         Provider::Microsoft(Directory::Organization),
     ];
@@ -111,6 +112,7 @@ fn a_provider_without_the_servers_it_needs_or_with_some_it_doesnt_is_corrupt() {
     let servers = ore_core::fixture::servers();
     assert!(matches!(provider("imap", None), Err(Error::Corrupt(_))));
     assert!(matches!(provider("icloud", None), Err(Error::Corrupt(_))));
+    assert!(matches!(provider("gmail-imap", None), Err(Error::Corrupt(_))));
     assert!(matches!(provider("gmail", Some(servers.clone())), Err(Error::Corrupt(_))));
     assert!(matches!(provider("microsoft-personal", Some(servers.clone())), Err(Error::Corrupt(_))));
     assert!(matches!(provider("pager", Some(servers)), Err(Error::Corrupt(_))));

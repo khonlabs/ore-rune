@@ -54,9 +54,14 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
 }
 
 fn window(store: MailStore) -> Runtime<Host> {
+    window_of(store, (900.0, 700.0))
+}
+
+/// A window `size` points across and down, on `store`.
+fn window_of(store: MailStore, size: (f32, f32)) -> Runtime<Host> {
     let on_web = vec![Service::Google, Service::Microsoft];
     let host = Host { theme: Theme::ore(), store, sheet: Sheet::default(), on_web, attempts: Vec::new(), stopped: 0 };
-    let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
+    let mut rt = Runtime::new(host, view, size, Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
 }
@@ -195,6 +200,24 @@ fn return_in_a_field_tries_and_a_field_to_put_right_says_why_under_it() {
 }
 
 #[test]
+fn another_servers_form_scrolls_in_ores_smallest_window_its_buttons_in_view() {
+    let mut rt = window_of(MailStore::new(), (720.0, 480.0));
+    click(&mut rt, "welcome-add-imap");
+    let drawn = |rt: &Runtime<Host>, key: &str| rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0;
+    let buttons = drawn(&rt, "account-sheet-submit");
+    let last = sheet::key(Field::Username(Protocol::Smtp));
+    assert!(buttons[1] + buttons[3] <= 480.0, "Sign In is in the window");
+    assert!(drawn(&rt, &last)[1] > buttons[1], "the form runs on past the buttons");
+
+    let (x, y) = rt.find("account-sheet-guide").expect("the guide is drawn");
+    rt.wheel(x, y, -1000.0);
+    settle(&mut rt);
+    let field = drawn(&rt, &last);
+    assert!(field[1] + field[3] <= buttons[1], "scrolled to its end, the last field shows above the buttons");
+    assert_eq!(drawn(&rt, "account-sheet-submit"), buttons, "the buttons stay where they were");
+}
+
+#[test]
 fn what_the_servers_said_shows_and_cancel_stops_waiting() {
     let mut rt = window(MailStore::new());
     click(&mut rt, "welcome-add-imap");
@@ -228,7 +251,8 @@ fn password_required_asks_for_the_accounts_password_and_saves_it() {
     let mut rt = window(fixture::demo());
     rt.update(|host, _| renew(host, PERSONAL));
     settle(&mut rt);
-    assert!(shows(&rt, "Password Required") && shows(&rt, "Enter a new app-specific password for nok@example.com"));
+    assert!(shows(&rt, "Password Required") && shows(&rt, "nok@example.com"), "names the account");
+    assert!(shows(&rt, "Enter a new app-specific password.") && shown(&rt, "account-sheet-app-specific-passwords"));
     assert!(!shown(&rt, "account-sheet-kind") && !shown(&rt, "account-sheet-email"), "only the password");
     assert!(shows(&rt, "Save"));
 
@@ -243,7 +267,7 @@ fn password_required_asks_for_the_accounts_password_and_saves_it() {
 fn gmail_signs_in_on_googles_page_and_the_sheet_waits_for_the_person() {
     let mut rt = window(MailStore::new());
     click(&mut rt, "welcome-add-gmail");
-    assert!(shows(&rt, "Sign in on Google’s own page, in your browser") && shows(&rt, "Sign In with Google…"));
+    assert!(shows(&rt, "Sign in on Google’s own page") && shows(&rt, "Sign In with Google…"));
     assert!(!shown(&rt, "account-sheet-email") && !shown(&rt, "account-sheet-password"), "it asks for nothing");
 
     click(&mut rt, "account-sheet-submit");
@@ -280,17 +304,50 @@ fn a_page_the_browser_didnt_open_is_offered_to_the_person() {
 fn outlook_signs_in_on_microsofts_page() {
     let mut rt = window(MailStore::new());
     click(&mut rt, "welcome-add-outlook");
-    assert!(shows(&rt, "Sign in on Microsoft’s own page, in your browser") && shows(&rt, "Sign In with Microsoft…"));
+    assert!(shows(&rt, "Sign in on Microsoft’s own page") && shows(&rt, "Sign In with Microsoft…"));
     click(&mut rt, "account-sheet-submit");
     assert_eq!(rt.state.attempts, [Attempt::Web(WebSignIn::Add(Service::Microsoft))]);
 }
 
 #[test]
-fn a_service_is_offered_only_where_ore_can_sign_in_to_it() {
+fn gmail_is_added_with_an_app_password_instead_and_back() {
+    let mut rt = window(MailStore::new());
+    click(&mut rt, "welcome-add-gmail");
+    assert!(shows(&rt, "Use an App Password Instead"));
+    click(&mut rt, "account-sheet-instead");
+    assert_eq!(*form(&rt).purpose(), Purpose::Add(Offer::Password(Kind::Gmail)));
+    assert!(shows(&rt, "App Password") && shown(&rt, "account-sheet-app-passwords"));
+    assert!(
+        shows(&rt, "Sign In with Google Instead") && !shown(&rt, "account-sheet-imap-host"),
+        "its servers are known"
+    );
+    pick(&mut rt, "Gmail");
+    assert_eq!(form(&rt).kind(), Some(Kind::Gmail), "its segment keeps the way chosen");
+
+    type_into(&mut rt, Field::Email, "ploy@gmail.com");
+    click(&mut rt, "account-sheet-instead");
+    assert_eq!(form(&rt).service(), Some(Service::Google));
+    click(&mut rt, "account-sheet-instead");
+    assert_eq!(form(&rt).field(Field::Email).text, "ploy@gmail.com", "what was typed is kept");
+    type_into(&mut rt, Field::Password, "abcd efgh ijkl mnop");
+    click(&mut rt, "account-sheet-submit");
+    let (trial, password, renewing) = tried(&rt);
+    assert_eq!(
+        (trial.kind, trial.imap.host(), password.expose(), renewing),
+        (Kind::Gmail, "imap.gmail.com", "abcdefghijklmnop", None)
+    );
+    assert!(!shown(&rt, "account-sheet-instead"), "the other way waits with the sign-in");
+}
+
+#[test]
+fn a_service_is_offered_only_where_ore_can_sign_in_to_it_and_gmail_otherwise_with_an_app_password() {
     let mut rt = window(MailStore::new());
     rt.update(|host, _| host.on_web.retain(|&service| service == Service::Microsoft));
     settle(&mut rt);
-    assert!(!shown(&rt, "welcome-add-gmail") && !shows(&rt, "Gmail"));
+    click(&mut rt, "welcome-add-gmail");
+    assert_eq!(form(&rt).kind(), Some(Kind::Gmail));
+    assert!(!shown(&rt, "account-sheet-instead"), "no page to sign in on instead");
+    click(&mut rt, "account-sheet-cancel");
     assert!(shown(&rt, "welcome-add-outlook"));
     rt.update(|host, _| host.on_web.clear());
     settle(&mut rt);
@@ -307,7 +364,8 @@ fn sign_in_required_sends_the_person_back_to_their_services_page() {
     let mut rt = window(store);
     rt.update(|host, _| renew(host, WORK));
     settle(&mut rt);
-    assert!(shows(&rt, "Sign In Required") && shows(&rt, &format!("Google no longer lets Ore reach {}", work.email)));
+    assert!(shows(&rt, "Sign In Required") && shows(&rt, &work.email), "names the account");
+    assert!(shows(&rt, "Google no longer lets Ore reach it"));
     assert!(!shown(&rt, "account-sheet-kind") && !shown(&rt, "account-sheet-password"));
     click(&mut rt, "account-sheet-submit");
     assert_eq!(rt.state.attempts, [Attempt::Web(WebSignIn::Renew(Renewal::of(&work).unwrap()))]);

@@ -25,7 +25,7 @@ const SEARCHED_IDS: usize = 4;
 const FIELDS: [&str; 3] = ["Message-ID", "In-Reply-To", "References"];
 
 /// The most of a mailbox's finds listed, its newest.
-const MOST: usize = 50;
+pub(super) const MOST: usize = 50;
 
 /// What the server has of `thread` that Ore lacks: a change set for each mailbox it was found in.
 pub(super) fn search_thread<D: Dial>(link: &mut Link<D>, thread: &ThreadSearch) -> Result<Vec<ChangeSet>, ServerError> {
@@ -63,7 +63,7 @@ pub(super) fn search_thread<D: Dial>(link: &mut Link<D>, thread: &ThreadSearch) 
 
 /// The key that finds mail naming one of `message_ids` (its first and its latest few) in any of
 /// [`FIELDS`]; none when it names none.
-fn key(message_ids: &[String]) -> Option<SearchKey> {
+pub(super) fn key(message_ids: &[String]) -> Option<SearchKey> {
     let ids: Vec<&String> = message_ids.iter().filter(|id| !id.is_empty()).collect();
     let asked: Vec<&String> = if ids.len() <= SEARCHED_IDS {
         ids

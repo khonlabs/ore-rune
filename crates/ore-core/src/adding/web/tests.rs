@@ -65,3 +65,15 @@ fn gmail_and_outlook_are_offered_between_icloud_and_other_servers() {
     assert_eq!(Offer::ALL.map(Offer::name), ["iCloud Mail", "Gmail", "Outlook", "Other Mail Server"]);
     assert_eq!(Offer::default(), Offer::Password(Kind::Icloud));
 }
+
+#[test]
+fn gmail_is_added_on_googles_page_or_with_an_app_password_and_nothing_else_two_ways() {
+    let (page, password) = (Offer::Web(Service::Google), Offer::Password(Kind::Gmail));
+    assert_eq!((page.instead(), password.instead()), (Some(password), Some(page)));
+    assert_eq!(page.name(), password.name());
+    for one_way in [Offer::Password(Kind::Icloud), Offer::Web(Service::Microsoft), Offer::Password(Kind::Imap)] {
+        assert_eq!(one_way.instead(), None, "{}", one_way.name());
+    }
+    let servers = crate::fixture::servers();
+    assert_eq!(Service::of(&Provider::GmailImap(servers)), None, "signs in with a password, not on Google's page");
+}

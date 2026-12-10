@@ -56,6 +56,7 @@ fn nothing_is_asked_of_no_messages() {
     let none = UidSet::of([]);
     assert!(client.uid_fetch(&none, "(UID)", None).unwrap().is_empty());
     client.uid_store(&none, Store::Add, &["\\Seen"]).unwrap();
+    client.uid_store_labels(&none, Store::Add, &[b"\\Inbox"]).unwrap();
     assert_eq!(client.uid_move(&none, b"Archive").unwrap(), None);
     client.uid_expunge(&none).unwrap();
     assert_eq!(sent(&client), "");
@@ -130,4 +131,17 @@ fn append_without_flags_or_date() {
 fn internal_dates_pad_their_day_with_a_space() {
     assert_eq!(internal_date("2026-12-25T23:59:59Z".parse().unwrap()), "25-Dec-2026 23:59:59 +0000");
     assert_eq!(internal_date("2026-01-01T00:00:00Z".parse().unwrap()), " 1-Jan-2026 00:00:00 +0000");
+}
+
+#[test]
+fn gmails_own_labels_go_as_atoms_and_the_persons_as_strings() {
+    let mut client = client("", "a1 OK\r\na2 OK\r\n");
+    let labels: [&[u8]; 3] = [b"\\Inbox", b"Work \"2026\"", b"\\Important"];
+    client.uid_store_labels(&UidSet::of([3, 4]), Store::Add, &labels).unwrap();
+    client.uid_store_labels(&UidSet::of([9]), Store::Remove, &[b"Trip/\\Odd"]).unwrap();
+    assert_eq!(
+        sent(&client),
+        "a1 UID STORE 3:4 +X-GM-LABELS.SILENT (\\Inbox \"Work \\\"2026\\\"\" \\Important)\r\n\
+         a2 UID STORE 9 -X-GM-LABELS.SILENT (\"Trip/\\\\Odd\")\r\n"
+    );
 }

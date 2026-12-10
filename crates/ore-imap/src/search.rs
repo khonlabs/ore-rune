@@ -1,7 +1,8 @@
 //! Searching the chosen mailbox by keys (RFC 3501 §6.4.4) built from what a person typed: their
 //! words go as strings, never as Ore's own, and in UTF-8 when they need more than ASCII
 //! (`CHARSET UTF-8`), so Thai is searched for as written. A server's keys match substrings, and
-//! its days are those of its own time zone.
+//! its days are those of its own time zone. Gmail's server also searches as Gmail does, by its own
+//! query, conversation and message ids (X-GM-EXT-1).
 
 use std::io::{Read, Write};
 
@@ -35,6 +36,15 @@ pub enum SearchKey {
     Unflagged,
     Not(Box<SearchKey>),
     Or(Box<SearchKey>, Box<SearchKey>),
+    /// What Gmail's own search box finds for this query (X-GM-RAW).
+    GmailRaw(String),
+    /// The messages of the conversation Gmail gives this id (X-GM-THRID).
+    GmailThread(u64),
+    /// The message Gmail gives this id (X-GM-MSGID).
+    GmailMessage(u64),
+    /// The messages Gmail files under this label (X-GM-LABELS): one of its own (`\\Inbox`) as
+    /// Gmail writes it, the person's as their mailbox is named on the wire.
+    GmailLabel(Vec<u8>),
 }
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -48,7 +58,8 @@ impl SearchKey {
             | Self::To(text)
             | Self::Cc(text)
             | Self::Subject(text)
-            | Self::Header(_, text) => !text.is_ascii(),
+            | Self::Header(_, text)
+            | Self::GmailRaw(text) => !text.is_ascii(),
             Self::Not(key) => key.needs_utf8(),
             Self::Or(one, other) => one.needs_utf8() || other.needs_utf8(),
             Self::All
@@ -57,7 +68,10 @@ impl SearchKey {
             | Self::Seen
             | Self::Unseen
             | Self::Flagged
-            | Self::Unflagged => false,
+            | Self::Unflagged
+            | Self::GmailThread(_)
+            | Self::GmailMessage(_) => false,
+            Self::GmailLabel(label) => !label.is_ascii(),
         }
     }
 
@@ -79,6 +93,10 @@ impl SearchKey {
             Self::Unflagged => command.arg("UNFLAGGED"),
             Self::Not(key) => key.write(command.arg("NOT")),
             Self::Or(one, other) => other.write(one.write(command.arg("OR"))),
+            Self::GmailRaw(query) => command.arg("X-GM-RAW").string(query.as_bytes()),
+            Self::GmailThread(thread) => command.arg("X-GM-THRID").arg(&thread.to_string()),
+            Self::GmailMessage(message) => command.arg("X-GM-MSGID").arg(&message.to_string()),
+            Self::GmailLabel(label) => command.arg("X-GM-LABELS").label(label),
         }
     }
 }

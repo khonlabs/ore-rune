@@ -14,6 +14,9 @@ pub enum Provider {
     Imap(Servers),
     /// Gmail and Google Workspace, over the Gmail API.
     Gmail,
+    /// Gmail and Google Workspace, over IMAP and SMTP with an app password: its labels read and
+    /// changed through Gmail's own words for them.
+    GmailImap(Servers),
     /// Outlook.com and Microsoft 365, over Microsoft Graph: an account kept in `Directory`.
     Microsoft(Directory),
 }
@@ -65,7 +68,7 @@ impl Provider {
             Self::Demo => "Demo",
             Self::Icloud(_) => "iCloud",
             Self::Imap(_) => "IMAP",
-            Self::Gmail => "Gmail",
+            Self::Gmail | Self::GmailImap(_) => "Gmail",
             Self::Microsoft(_) => "Outlook",
         }
     }
@@ -74,7 +77,7 @@ impl Provider {
     /// asks; Microsoft gives apps no way to end their own, so the person removes Ore on their page.
     pub fn revocation(&self) -> Revocation {
         match self {
-            Self::Demo | Self::Icloud(_) | Self::Imap(_) => Revocation::None,
+            Self::Demo | Self::Icloud(_) | Self::Imap(_) | Self::GmailImap(_) => Revocation::None,
             Self::Gmail => Revocation::OnRequest,
             Self::Microsoft(Directory::Personal) => Revocation::ByPerson(PERSONAL_APP_PERMISSIONS),
             Self::Microsoft(Directory::Organization) => Revocation::ByPerson(ORGANIZATION_APP_PERMISSIONS),
@@ -84,19 +87,24 @@ impl Provider {
     /// The servers the account signs in to, when it keeps its mail on IMAP.
     pub fn servers(&self) -> Option<&Servers> {
         match self {
-            Self::Icloud(servers) | Self::Imap(servers) => Some(servers),
+            Self::Icloud(servers) | Self::Imap(servers) | Self::GmailImap(servers) => Some(servers),
             Self::Demo | Self::Gmail | Self::Microsoft(_) => None,
         }
     }
 
     /// Whether the server that sends the account's mail files a copy of each message in Sent
-    /// itself, as Gmail and Microsoft do. An SMTP server keeps none: Ore files it there.
+    /// itself, as Gmail's do, its SMTP server's too, and Microsoft's. Any other SMTP server keeps
+    /// none: Ore files it there.
     pub fn keeps_sent(&self) -> bool {
-        self.servers().is_none()
+        match self {
+            Self::Demo | Self::Gmail | Self::GmailImap(_) | Self::Microsoft(_) => true,
+            Self::Icloud(_) | Self::Imap(_) => false,
+        }
     }
 
-    /// Whether the account's server lists the other addresses it sends from, as Gmail does: they
-    /// are read from it ([`Account::listed_aliases`]), and the person adds them there, not in Ore.
+    /// Whether the account's server lists the other addresses it sends from, as the Gmail API
+    /// does: they are read from it ([`Account::listed_aliases`]), and the person adds them there,
+    /// not in Ore. Gmail's IMAP server lists none, so the person adds them in Ore.
     pub fn lists_senders(&self) -> bool {
         matches!(self, Self::Gmail)
     }

@@ -192,6 +192,27 @@ fn picking_another_kind_keeps_what_was_typed() {
 }
 
 #[test]
+fn gmail_is_added_one_way_or_the_other_and_picking_it_again_keeps_the_way_chosen() {
+    let mut sheet = adding_gmail();
+    typed(&mut sheet, Field::Email, "ploy@gmail.com");
+    step(&mut sheet, Event::Instead);
+    assert_eq!(form(&sheet).offer(), Some(Offer::Password(Kind::Gmail)));
+    step(&mut sheet, Event::Pick(Offer::Web(Service::Google)));
+    assert_eq!(form(&sheet).kind(), Some(Kind::Gmail), "Gmail's segment, picked again");
+    assert!(!form(&sheet).can_submit(), "no password yet");
+    typed(&mut sheet, Field::Password, "abcd efgh ijkl mnop");
+    let (trial, password, _) = tried(submit(&mut sheet, &MailStore::new()));
+    assert_eq!(
+        (trial.kind, trial.email.as_str(), password.expose()),
+        (Kind::Gmail, "ploy@gmail.com", "abcdefghijklmnop")
+    );
+
+    let mut icloud = adding(Kind::Icloud);
+    step(&mut icloud, Event::Instead);
+    assert_eq!(form(&icloud).kind(), Some(Kind::Icloud), "iCloud Mail is added one way");
+}
+
+#[test]
 fn update_password_asks_only_for_the_password_of_an_account_that_signs_in_with_one() {
     let store = fixture::demo();
     let personal = store.account(PERSONAL).unwrap();

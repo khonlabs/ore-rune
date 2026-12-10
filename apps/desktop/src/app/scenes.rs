@@ -555,6 +555,22 @@ pub(crate) const SCENES: &[Scene] = &[
         s.store.replace(MailStore::new());
         accounts::add(s, Offer::Web(Service::Google));
     }),
+    // Add Account on Gmail with an app password, over the welcome: the address and the password
+    // entered as Google shows it.
+    ("add-account-gmail-password", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        scene_gmail_password(s);
+    }),
+    // …and Google turning the password down.
+    ("gmail-password-refused", |s: &mut App| {
+        s.store.replace(MailStore::new());
+        scene_gmail_password(s);
+        if let Some(trial) = scene_signing_in(s) {
+            let refused = ServerError::SignInRefused("[AUTHENTICATIONFAILED] Invalid credentials".to_owned());
+            let why = trial.why_not(&NotSignedIn { protocol: Protocol::Imap, error: refused });
+            accounts::step(&mut s.account_sheet, accounts::Event::SignedIn(Err(why)));
+        }
+    }),
     // …Google's page open in the browser, Ore waiting for the person to sign in there.
     ("gmail-in-browser", |s: &mut App| {
         s.store.replace(MailStore::new());
@@ -579,6 +595,12 @@ pub(crate) const SCENES: &[Scene] = &[
 fn scene_icloud(s: &mut App) {
     accounts::add(s, Offer::Password(Kind::Icloud));
     scene_enter(s, &[(Field::Email, "nok@icloud.com"), (Field::Password, "abcd-efgh-ijkl-mnop")]);
+}
+
+/// Add Account open on Gmail with an app password, an address and the password entered.
+fn scene_gmail_password(s: &mut App) {
+    accounts::add(s, Offer::Password(Kind::Gmail));
+    scene_enter(s, &[(Field::Email, "nok.chaiyo@gmail.com"), (Field::Password, "abcd efgh ijkl mnop")]);
 }
 
 /// Enters each text in its field of the account sheet, as the person types it.

@@ -68,6 +68,8 @@ rune-notify = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757
 base64 = "0.22"
 encoding_rs = "0.8"
 getrandom = "0.4"
+# Mail's HTML built into elements as a browser builds it (the WHATWG parsing algorithm).
+html5ever = "0.40"
 icu_normalizer = "2"
 icu_properties = "2"
 jiff = "0.2"

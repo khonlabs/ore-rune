@@ -97,6 +97,21 @@ impl<S: Read + Write> Client<S> {
         self.run(&command).map(drop)
     }
 
+    /// Adds Gmail's `labels` to each message `uids` names, or takes them away (X-GM-EXT-1): its
+    /// own (`\\Inbox`, `\\Important`) as Gmail writes them, the person's as their mailboxes are
+    /// named on the wire.
+    pub fn uid_store_labels(&mut self, uids: &UidSet, store: Store, labels: &[&[u8]]) -> Result<(), Error> {
+        if uids.is_empty() || labels.is_empty() {
+            return Ok(());
+        }
+        let change = match store {
+            Store::Add => "+X-GM-LABELS.SILENT",
+            Store::Remove => "-X-GM-LABELS.SILENT",
+        };
+        let command = Command::new("UID STORE").arg(&uids.to_string()).arg(change).labels(labels);
+        self.run(&command).map(drop)
+    }
+
     /// Moves each message `uids` names to `mailbox`, named as the server lists it: in one
     /// command where the server moves (MOVE), else by copying, then deleting.
     pub fn uid_move(&mut self, uids: &UidSet, mailbox: &[u8]) -> Result<Option<Moved>, Error> {

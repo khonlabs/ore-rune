@@ -1,7 +1,7 @@
 //! The servers an account that keeps its mail on IMAP signs in to: the IMAP server its mail is
-//! kept on, and the SMTP server it is sent through. A preset (iCloud) gives them, or the person
-//! does. Every connection is made private, from its first byte or before anything else is said:
-//! there is no setting that sends a password in the clear.
+//! kept on, and the SMTP server it is sent through. A preset (iCloud, Gmail) gives them, or the
+//! person does. Every connection is made private, from its first byte or before anything else is
+//! said: there is no setting that sends a password in the clear.
 
 /// How a connection to a server is made private.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -85,6 +85,15 @@ impl Servers {
         Self {
             imap: Server::new("imap.mail.me.com", 993, Security::Tls, imap_username),
             smtp: Server::new("smtp.mail.me.com", 587, Security::StartTls, smtp_username),
+        }
+    }
+
+    /// Gmail's servers, signed in to as `email`, the whole address, on both.
+    pub fn gmail(email: impl Into<String>) -> Self {
+        let email = email.into();
+        Self {
+            imap: Server::new("imap.gmail.com", 993, Security::Tls, email.clone()),
+            smtp: Server::new("smtp.gmail.com", 465, Security::Tls, email),
         }
     }
 }

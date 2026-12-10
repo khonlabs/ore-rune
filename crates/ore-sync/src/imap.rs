@@ -13,10 +13,15 @@
 //! An IMAP account sends through its SMTP server ([`ImapTransport`]), which keeps no copy of what
 //! it sends: the transport files each copy in Sent over a connection of its own. The server says
 //! what changes in the Inbox over another ([`ImapWatch`]).
+//!
+//! Gmail's IMAP server shows labels as folders, the same message in each: a Gmail account signed
+//! in to with an app password has a session of its own, which reads it whole by Gmail's extension
+//! to IMAP ([`GmailImapSession`]).
 
 mod changing;
 mod dial;
 mod folders;
+mod gmail;
 mod link;
 mod names;
 mod outline;
@@ -34,6 +39,7 @@ use ore_core::{
 use ore_mime::builder::{Built, adding_bcc};
 
 pub use dial::ImapServer;
+pub use gmail::{GmailImapSession, GmailImapTransport};
 pub use link::Dial;
 use link::Link;
 pub use watch::ImapWatch;

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ore_core::{RemoteMailboxId, SyncCursor, SyncState, TimeZone, Timestamp};
+use ore_core::{RemoteMailboxId, SearchQuery, SyncCursor, SyncState, TimeZone, Timestamp};
 
 use super::*;
 use crate::Session;
@@ -67,39 +67,6 @@ fn references(ids: &[&String]) -> Vec<RemoteRef> {
 
 fn listed(part: &SearchHits) -> Vec<String> {
     part.changes.iter().flat_map(|changes| changes.upserts.iter().map(|header| header.subject.clone())).collect()
-}
-
-#[test]
-fn a_query_is_said_in_gmails_search_words() {
-    let query = SearchQuery {
-        clauses: vec![
-            vec![Term { negated: false, phrase: false, ..Term::new("ploy@example.com", Field::From) }],
-            vec![Term::new("invoice", Field::Any), Term::new("receipt", Field::Any)],
-            vec![Term { phrase: true, ..Term::new("lunch plans", Field::Subject) }],
-            vec![Term { negated: true, ..Term::new("spam", Field::Any) }],
-            vec![Term::new("report.pdf", Field::Filename)],
-        ],
-        after: Some(DateBound::Day(jiff::civil::date(2026, 12, 1))),
-        unread: Some(true),
-        flagged: Some(false),
-        attachment: Some(true),
-        ..SearchQuery::default()
-    };
-    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
-    assert_eq!(
-        words(&query, at(0), &bangkok),
-        "from:ploy@example.com {invoice receipt} subject:\"lunch plans\" -spam filename:report.pdf \
-         after:1796058000 is:unread -is:starred has:attachment"
-    );
-}
-
-#[test]
-fn a_value_gmail_would_read_otherwise_is_quoted() {
-    assert_eq!(quoted("o'brien", false), "o'brien");
-    assert_eq!(quoted("OR", false), "\"OR\"");
-    assert_eq!(quoted("{x}", false), "\"{x}\"");
-    assert_eq!(quoted("say \"hi\"", true), "\"say  hi\"");
-    assert_eq!(quoted("-minus", false), "\"-minus\"");
 }
 
 #[test]

@@ -2,9 +2,14 @@
 //! does, and speaks as much IMAP as the session asks of one, over a connection in memory, to the
 //! same client a real server's connection gets. What the session sent is kept, to look at. What
 //! happens on the server while a connection waits (IDLE) is scripted ([`Idle`]).
+//!
+//! It can be Gmail's ([`TestServer::gmail`]): every message in All Mail, Trash or Spam, with
+//! labels, and each label a folder that shows the messages of All Mail under it. Those folders
+//! aren't opened here; what is moved or filed in one goes to All Mail under its label.
 
 mod commands;
 mod connection;
+pub(crate) mod gmail;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -58,6 +63,8 @@ struct State {
     modseq: u64,
     /// What happens while connections wait, one each time one starts to.
     idle: VecDeque<Idle>,
+    /// Gmail's id for the last message it took in.
+    gmail_id: u64,
 }
 
 /// What happens on the server as a connection starts to wait (IDLE): what a server tells of
@@ -78,6 +85,8 @@ pub(crate) enum Idle {
 struct Mailbox {
     name: String,
     attributes: Vec<String>,
+    /// The label it shows the messages of All Mail under, when it is one of Gmail's label folders.
+    view: Option<String>,
     validity: u32,
     next_uid: u32,
     highest_modseq: u64,
@@ -90,24 +99,21 @@ struct Message {
     modseq: u64,
     date: Timestamp,
     source: Vec<u8>,
+    /// Gmail's labels on it, as Gmail writes them, its id for it and for its conversation.
+    labels: Vec<String>,
+    gmail_id: u64,
+    thread: u64,
 }
 
 impl TestServer {
     /// A server with the usual mailboxes, each marked for its use, and nothing in them.
     pub(crate) fn new() -> Self {
-        let mailbox = |name: &str, attribute: Option<&str>, validity: u32| Mailbox {
-            name: name.to_owned(),
-            attributes: attribute.into_iter().map(str::to_owned).collect(),
-            validity,
-            next_uid: 1,
-            highest_modseq: 1,
-            messages: BTreeMap::new(),
+        let mailbox = |name: &str, attribute: Option<&str>, validity: u32| {
+            Mailbox::new(name, attribute.into_iter().collect(), validity, None)
         };
-        let state = State {
-            capabilities: CAPABILITIES.to_vec(),
-            username: USERNAME.to_owned(),
-            password: PASSWORD.to_owned(),
-            mailboxes: vec![
+        Self::with(
+            CAPABILITIES.to_vec(),
+            vec![
                 mailbox("INBOX", None, 101),
                 mailbox("Sent", Some("\\Sent"), 102),
                 mailbox("Drafts", Some("\\Drafts"), 103),
@@ -115,11 +121,44 @@ impl TestServer {
                 mailbox("Junk", Some("\\Junk"), 105),
                 mailbox("Trash", Some("\\Trash"), 106),
             ],
+        )
+    }
+
+    /// Gmail's server, with its own folders, each marked for its use, and nothing in them: All
+    /// Mail, Trash and Spam hold mail, the rest show All Mail's under a label.
+    pub(crate) fn gmail() -> Self {
+        let held = |name: &str, attribute: &str, validity: u32| Mailbox::new(name, vec![attribute], validity, None);
+        let view = |name: &str, attributes: Vec<&str>, label: &str| Mailbox::new(name, attributes, 0, Some(label));
+        let mut capabilities = CAPABILITIES.to_vec();
+        capabilities.push("X-GM-EXT-1");
+        Self::with(
+            capabilities,
+            vec![
+                view("INBOX", vec![], "\\Inbox"),
+                Mailbox::new("[Gmail]", vec!["\\Noselect", "\\HasChildren"], 0, None),
+                held(gmail::ALL_MAIL, "\\All", gmail::ALL_MAIL_VALIDITY),
+                view("[Gmail]/Drafts", vec!["\\Drafts"], "\\Draft"),
+                view("[Gmail]/Important", vec!["\\Important"], "\\Important"),
+                view("[Gmail]/Sent Mail", vec!["\\Sent"], "\\Sent"),
+                held(gmail::SPAM, "\\Junk", gmail::SPAM_VALIDITY),
+                view("[Gmail]/Starred", vec!["\\Flagged"], "\\Starred"),
+                held(gmail::TRASH, "\\Trash", gmail::TRASH_VALIDITY),
+            ],
+        )
+    }
+
+    fn with(capabilities: Vec<&'static str>, mailboxes: Vec<Mailbox>) -> Self {
+        let state = State {
+            capabilities,
+            username: USERNAME.to_owned(),
+            password: PASSWORD.to_owned(),
+            mailboxes,
             commands: Vec::new(),
             connections: 0,
             hang_up: false,
             modseq: 1,
             idle: VecDeque::new(),
+            gmail_id: 1_000,
         };
         Self { state: Arc::new(Mutex::new(state)) }
     }
@@ -159,14 +198,7 @@ impl TestServer {
     pub(crate) fn add_mailbox(&self, name: &str, attributes: &[&str]) {
         let mut state = self.lock();
         let validity = 200 + state.mailboxes.len() as u32;
-        state.mailboxes.push(Mailbox {
-            name: name.to_owned(),
-            attributes: attributes.iter().map(|attribute| (*attribute).to_owned()).collect(),
-            validity,
-            next_uid: 1,
-            highest_modseq: 1,
-            messages: BTreeMap::new(),
-        });
+        state.mailboxes.push(Mailbox::new(name, attributes.to_vec(), validity, None));
     }
 
     /// Gives message `uid` of `mailbox` these flags, as another device does.
@@ -258,11 +290,21 @@ impl State {
     }
 
     fn deliver(&mut self, mailbox: &str, source: &str, flags: &[&str]) -> u32 {
-        let modseq = self.next_modseq();
-        let mailbox = self.mailbox_mut(mailbox).expect("a mailbox the server has");
-        let date = Timestamp::from_second(1_790_000_000 + i64::from(mailbox.next_uid)).expect("a date");
         let flags = flags.iter().map(|flag| (*flag).to_owned()).collect();
-        mailbox.add(Message { flags, modseq, date, source: source.as_bytes().to_vec() })
+        self.file(mailbox, flags, None, source.as_bytes().to_vec())
+    }
+
+    /// Files a message of `source` flagged `flags` in `mailbox`, dated `date` or by its UID, as
+    /// a new message of its own: its UID.
+    fn file(&mut self, mailbox: &str, flags: Vec<String>, date: Option<Timestamp>, source: Vec<u8>) -> u32 {
+        let modseq = self.next_modseq();
+        self.gmail_id += 1;
+        let gmail_id = self.gmail_id;
+        let mailbox = self.mailbox_mut(mailbox).expect("a mailbox the server has");
+        let date = date
+            .unwrap_or_else(|| Timestamp::from_second(1_790_000_000 + i64::from(mailbox.next_uid)).expect("a date"));
+        let message = Message { flags, modseq, date, source, labels: Vec::new(), gmail_id, thread: gmail_id };
+        mailbox.add(message)
     }
 
     fn set_flags(&mut self, mailbox: &str, uid: u32, flags: &[&str]) {
@@ -295,6 +337,18 @@ impl State {
 }
 
 impl Mailbox {
+    fn new(name: &str, attributes: Vec<&str>, validity: u32, view: Option<&str>) -> Self {
+        Self {
+            name: name.to_owned(),
+            attributes: attributes.into_iter().map(str::to_owned).collect(),
+            view: view.map(str::to_owned),
+            validity,
+            next_uid: 1,
+            highest_modseq: 1,
+            messages: BTreeMap::new(),
+        }
+    }
+
     fn is(&self, name: &str) -> bool {
         self.name == name || (self.name == "INBOX" && name.eq_ignore_ascii_case("INBOX"))
     }
@@ -368,7 +422,7 @@ pub(crate) fn named(mailbox: &str, validity: u32, uid: u32) -> RemoteRef {
     RemoteRef::new(format!("{mailbox}:{validity}:{uid}"))
 }
 
-/// What Ore keeps of one mailbox between syncs, as the store does: how far it was read, and each
+/// What Ore keeps of one scope between syncs, as the store does: how far it was read, and each
 /// message it holds, by name.
 #[derive(Default)]
 pub(crate) struct Held {
@@ -421,6 +475,11 @@ impl Held {
         for (reference, flags) in &changes.flags {
             if let Some(header) = self.messages.get_mut(reference) {
                 header.flags = *flags;
+            }
+        }
+        for (reference, mailboxes) in &changes.placements {
+            if let Some(header) = self.messages.get_mut(reference) {
+                header.mailboxes.clone_from(mailboxes);
             }
         }
         for reference in &changes.vanished {

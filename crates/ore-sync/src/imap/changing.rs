@@ -66,7 +66,7 @@ fn target(change: &Change<RemoteMailboxId>) -> Result<Option<&RemoteMailboxId>, 
 }
 
 /// Sets `flags` on the messages of `set`, or clears them.
-fn store<D: Dial>(link: &mut Link<D>, set: &UidSet, store: Store, flags: Flags) -> Result<(), ServerError> {
+pub(super) fn store<D: Dial>(link: &mut Link<D>, set: &UidSet, store: Store, flags: Flags) -> Result<(), ServerError> {
     let names = outline::flag_names(flags);
     if names.is_empty() {
         return Ok(());
@@ -77,7 +77,7 @@ fn store<D: Dial>(link: &mut Link<D>, set: &UidSet, store: Store, flags: Flags) 
 /// Moves the messages of `set` from `from`, chosen under `validity`, to `to`: each one moved with
 /// its new name, where the server says (UIDPLUS). Without MOVE a message is copied, then
 /// deleted: a try cut short between the two left a copy where it went, which isn't copied again.
-fn move_to<D: Dial>(
+pub(super) fn move_to<D: Dial>(
     link: &mut Link<D>,
     from: &RemoteMailboxId,
     validity: u32,
@@ -135,7 +135,7 @@ fn copied_before<D: Dial>(
 }
 
 /// The Message-ID of each message of `set` in the mailbox chosen that has one, by UID.
-fn message_ids<D: Dial>(link: &mut Link<D>, set: &UidSet) -> Result<Vec<(u32, String)>, ServerError> {
+pub(super) fn message_ids<D: Dial>(link: &mut Link<D>, set: &UidSet) -> Result<Vec<(u32, String)>, ServerError> {
     let fetched = link.run(|client| client.uid_fetch(set, "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])", None))?;
     let message_id = |fetch: &Fetch| HeaderSummary::new(&Headers::parse(header_block(fetch)?)).message_id;
     Ok(fetched.iter().filter_map(|fetch| Some((fetch.uid()?, message_id(fetch)?))).collect())

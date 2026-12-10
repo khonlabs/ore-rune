@@ -8,7 +8,7 @@ use ore_core::document::{
 };
 
 use super::super::css::{self, CaseValue, Declared, Dimension, Display, FontSize, LetterValue, LineValue};
-use super::super::tokens::Tag;
+use super::super::tree::Tag;
 
 /// The size, in pixels, of text a page leaves at the reader's own: what `em` lengths of boxes are
 /// measured by when the text's size is the reader's.
@@ -132,6 +132,8 @@ fn defaults(name: &str, declared: &mut Declared, legacy_align: &mut Option<Side>
             declared.bold = Some(true);
             *legacy_align = Some(Side::Center);
         }
+        // A heading is bold until the page sets its weight, as its words then say.
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => declared.bold = Some(true),
         "center" => *legacy_align = Some(Side::Center),
         "small" | "sub" | "sup" => declared.font_size = Some(FontSize::Times(5.0 / 6.0)),
         "big" => declared.font_size = Some(FontSize::Times(1.2)),

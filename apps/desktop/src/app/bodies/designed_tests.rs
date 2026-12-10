@@ -5,8 +5,9 @@
 //! Outlook, a newsletter with dark styles of its own, a Thai bill, a banner over a picture, a
 //! sign-in code laid out on tables with gutters in points, one of its rows left for the browser to
 //! start, its legal links in spaced capitals with dots between them, and an account's security
-//! alert on tables its page gave no widths, as wide as what they hold. The pages are made up for
-//! these tests.
+//! alert on tables its page gave no widths, as wide as what they hold, and a job alert of links set
+//! as boxes, round tables whose cells hold links of their own and round words between dots, and
+//! round a promo half of which is a picture's column. The pages are made up for these tests.
 //!
 //! Every page, every way: nothing drawn past the body's sides, no words cut short, and a page that
 //! sets colours of its own on the page of the scheme it reads in. Where words sit and the colour
@@ -33,6 +34,7 @@ const THAI_INVOICE: &str = include_str!("designed/thai-invoice.html");
 const BANNER: &str = include_str!("designed/banner.html");
 const SIGN_IN: &str = include_str!("designed/sign-in-code.html");
 const ALERT: &str = include_str!("designed/account-alert.html");
+const JOB_ALERT: &str = include_str!("designed/job-alert.html");
 /// The links at the foot of the sign-in page as it writes them, with the dots between them
 /// standing among their words.
 const LEGAL: &str = "Privacy NoticeSupportTerms of Service";
@@ -721,4 +723,71 @@ fn an_account_alerts_words_show_selected_where_they_are_dragged_across_and_copy(
         assert!(apart(under, selection) <= 6, "{appearance:?}: {under:?} under what is selected, not {selection:?}");
         assert!(apart(under, page) > 24, "{appearance:?}: {under:?} shows on {page:?}");
     }
+}
+
+/// The job alert's greeting: a link set as a box, in a heading its page sets in running weight.
+const GREETING: &str = "Hi Mira,\nSeed Ledger is hiring for a Platform Intern role.";
+/// The links at the foot of the job alert, each set as a box, with the dots between them.
+const FOOT: &str = "Manage job alerts \u{a0}·\u{a0} Unsubscribe \u{a0}·\u{a0} Help";
+
+#[test]
+fn a_job_alerts_links_set_as_boxes_keep_to_its_card_and_its_foot_to_one_line() {
+    for way in WAYS {
+        let r = read(JOB_ALERT, way);
+        let way = named(way);
+        r.keeps_to_the_body(&way);
+        let card = r.box_of("#ffffff");
+
+        // The greeting in the card, in running weight but for the names in it.
+        let greeting = r.text(GREETING);
+        let weight = greeting.text_style.as_ref().expect("a text").weight;
+        assert!(holds(card, greeting.rect), "{way}: {:?} in {card:?}", greeting.rect);
+        assert!(weight < ore_ui::prose::BOLD, "{way}: the greeting in the page's weight, not {weight}");
+
+        // The job's link, in a cell of a table a link is set round, in the card under the greeting.
+        let job = r.link("https://jobs.orchard.example/view/4102");
+        assert!(holds(card, job) && job[1] > greeting.rect[1], "{way}: {job:?} in {card:?}, after the greeting");
+
+        // Both buttons in the card, the words of the first on one line inside its round box.
+        let button = r.box_of("#0a66c2");
+        let label = r.text("View jobs");
+        let line = label.text_style.as_ref().expect("a text").line_height;
+        assert!(holds(card, button), "{way}: {button:?} in {card:?}");
+        assert!(holds(button, label.rect) && near(label.rect[3], line), "{way}: {:?} in {button:?}", label.rect);
+        let other = r.text("Manage alerts").rect;
+        assert!(holds(card, other), "{way}: {other:?} in {card:?}");
+
+        // The links at its foot, after the card, on one line with the dots between them.
+        let foot = r.text(FOOT);
+        let line = foot.text_style.as_ref().expect("a text").line_height;
+        assert!(foot.rect[1] >= bottom(card) && near(foot.rect[3], line), "{way}: {:?}", foot.rect);
+    }
+}
+
+#[test]
+fn a_job_alerts_promo_is_as_wide_as_its_card_with_its_words_set_left_beside_its_pictures_half() {
+    for way in WAYS {
+        let r = read(JOB_ALERT, way);
+        let way = named(way);
+        let (card, promo) = (r.box_of("#ffffff"), r.box_of("#eef3f8"));
+
+        // As wide as the card: its picture's half asks for more room than its words alone.
+        assert!(near(promo[0], card[0]) && near(promo[2], card[2]), "{way}: {promo:?} across {card:?}");
+
+        // Its words where their page set them, at the left of their half, though the cell they
+        // are in is aligned right.
+        let install = r.text("Install widgets").rect;
+        let [left, _] = r.spread("Install widgets");
+        assert!(near(install[0], promo[0] + 24.0), "{way}: {install:?} 24 points into {promo:?}");
+        assert!(left - install[0] < 2.0, "{way}: drawn from {left}, at the left of {install:?}");
+
+        // The picture's column, the right half of it.
+        let picture = r.text("Feed widget").rect;
+        assert!(picture[0] >= middle(promo) - 0.5 && holds(promo, picture), "{way}: {picture:?} in {promo:?}");
+    }
+}
+
+/// The bottom edge of `rect`.
+fn bottom([_, y, _, height]: [f32; 4]) -> f32 {
+    y + height
 }

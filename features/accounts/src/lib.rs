@@ -1,6 +1,7 @@
 //! Adding accounts and signing them in again. The Add Account sheet asks for an iCloud Mail
 //! address and an app-specific password, or for any other provider's IMAP and SMTP servers, or
-//! sends the person to Google's page to sign in to Gmail there. The Password Required sheet asks an
+//! sends the person to Google's page to sign in to Gmail there; or, where Ore can't sign in there
+//! or the person would rather not, asks for a Gmail address and an app password. The Password Required sheet asks an
 //! account whose servers turned its password down for a new one; Sign In Required sends the person
 //! back to their service's page. Each signs in before anything is kept, and says what went wrong
 //! when that fails. Before Ore has any account, the window welcomes the person with the way to add
@@ -43,15 +44,21 @@ pub trait AccountsHost: 'static {
 }
 
 /// What Add Account offers: every kind of account that signs in with a password, and each service
-/// whose page people can sign in on.
+/// whose page people can sign in on; where they can't, the other way to add its mail, if it has one.
 pub fn offers<H: AccountsHost>(host: &H) -> Vec<Offer> {
     Offer::ALL
         .into_iter()
-        .filter(|offer| match offer {
-            Offer::Password(_) => true,
-            Offer::Web(service) => host.signs_in_on(*service),
-        })
+        .filter_map(|offer| std::iter::once(offer).chain(offer.instead()).find(|&each| can_add(host, each)))
         .collect()
+}
+
+/// Whether accounts can be added as `offer` says: with a password always, on a service's page
+/// where this copy of Ore knows how to sign in on it.
+fn can_add<H: AccountsHost>(host: &H, offer: Offer) -> bool {
+    match offer {
+        Offer::Password(_) => true,
+        Offer::Web(service) => host.signs_in_on(service),
+    }
 }
 
 /// Opens Add Account on the form for `offer`, unless the sheet is open already.
@@ -101,7 +108,8 @@ pub fn button<H: AccountsHost>(scheme: &Scheme) -> El {
 /// The sheet, laid in `layer` while it is open.
 pub fn overlay<H: AccountsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     if let Some(form) = host.sheet().form() {
-        sheet::view::<H>(form, &offers(host), &scheme.kit, layer);
+        let instead = form.offer().and_then(Offer::instead).filter(|&other| can_add(host, other));
+        sheet::view::<H>(form, &offers(host), instead, &scheme.kit, layer);
     }
 }
 

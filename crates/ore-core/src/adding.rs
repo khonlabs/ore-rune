@@ -5,7 +5,8 @@
 //!
 //! Which servers a preset names and which usernames each may take are known here; reaching them
 //! is the app's. iCloud Mail's IMAP server usually takes the name before the `@` and its SMTP
-//! server the whole address, so each is tried both ways, its usual form first.
+//! server the whole address, so each is tried both ways, its usual form first. Gmail's take the
+//! whole address.
 //!
 //! An account of a service that signs people in on its own page asks for nothing: the service says
 //! who signed in ([`web`]). What Add Account offers is either ([`Offer`]).
@@ -17,7 +18,8 @@ pub use web::{Offer, Renewal, Service, WebSignIn, already_in, signed_in};
 use crate::account::names_a_mailbox;
 use crate::address::same_email;
 use crate::{
-    Account, AccountId, MailStore, Protocol, Provider, Secret, Security, Server, ServerError, Servers, single_line,
+    Account, AccountId, MailStore, Organization, Protocol, Provider, Secret, Security, Server, ServerError, Servers,
+    single_line,
 };
 
 /// The domains of the addresses iCloud Mail signs in with. An Apple Account's own address at
@@ -30,6 +32,9 @@ pub enum Kind {
     /// iCloud Mail: its servers are known, and Ore signs in with an app-specific password.
     #[default]
     Icloud,
+    /// Gmail and Google Workspace, where Ore can't sign in on Google's page or the person would
+    /// rather not: its servers are known, and Ore signs in with an app password.
+    Gmail,
     /// Any other server that keeps mail on IMAP and sends it through SMTP: the person says where
     /// they are.
     Imap,
@@ -37,21 +42,22 @@ pub enum Kind {
 
 impl Kind {
     /// The kinds, in the order the person is offered them.
-    pub const ALL: [Self; 2] = [Self::Icloud, Self::Imap];
+    pub const ALL: [Self; 3] = [Self::Icloud, Self::Gmail, Self::Imap];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Icloud => "iCloud Mail",
+            Self::Gmail => "Gmail",
             Self::Imap => "Other Mail Server",
         }
     }
 
-    /// The password as its servers take it, from what the person typed: an app-specific password,
-    /// pasted with the spaces or line break it was shown with, loses them. Any other password is
-    /// taken as typed, spaces and all.
+    /// The password as its servers take it, from what the person typed: an app password, pasted
+    /// with the spaces or line break it was shown with, loses them. Any other password is taken as
+    /// typed, spaces and all.
     pub fn password(self, typed: &str) -> Secret {
         match self {
-            Self::Icloud => {
+            Self::Icloud | Self::Gmail => {
                 // Room for all of it from the start: a buffer that grew would leave its old copy behind.
                 let mut kept = String::with_capacity(typed.len());
                 kept.extend(typed.chars().filter(|c| !c.is_whitespace()));
@@ -196,6 +202,10 @@ pub fn read(entered: &Entered, store: &MailStore) -> Result<Trial, Problem> {
     password(kind, entered.password.expose())?;
     let (imap, smtp) = match kind {
         Kind::Icloud => icloud(email),
+        Kind::Gmail => {
+            let Servers { imap, smtp } = Servers::gmail(email);
+            (Tries::new(imap, Vec::new()), Tries::new(smtp, Vec::new()))
+        }
         Kind::Imap => (
             Tries::new(server(&entered.imap, Protocol::Imap, email)?, Vec::new()),
             Tries::new(server(&entered.smtp, Protocol::Smtp, email)?, Vec::new()),
@@ -213,6 +223,7 @@ pub fn password(kind: Kind, typed: &str) -> Result<Secret, Problem> {
     if password.is_empty() {
         let why = match kind {
             Kind::Icloud => "Enter an app-specific password for Ore.",
+            Kind::Gmail => "Enter an app password for Ore.",
             Kind::Imap => "Enter the account’s password.",
         };
         return Err(Problem::new(Field::Password, why));
@@ -226,6 +237,7 @@ impl Trial {
     pub fn renewing(account: &Account) -> Option<Self> {
         let (kind, servers) = match &account.provider {
             Provider::Icloud(servers) => (Kind::Icloud, servers),
+            Provider::GmailImap(servers) => (Kind::Gmail, servers),
             Provider::Imap(servers) => (Kind::Imap, servers),
             Provider::Demo | Provider::Gmail | Provider::Microsoft(_) => return None,
         };
@@ -239,7 +251,8 @@ impl Trial {
     }
 
     /// What to tell the person when signing in didn't work, in a sentence or two. A password iCloud
-    /// Mail turns down is most often the Apple Account's own, which no mail app may sign in with.
+    /// Mail or Gmail turns down is most often the account's own, which no mail app may sign in
+    /// with; Gmail's is also turned down where a work or school has IMAP off.
     pub fn why_not(&self, not: &NotSignedIn) -> String {
         let host = match not.protocol {
             Protocol::Imap => self.imap.host(),
@@ -250,6 +263,10 @@ impl Trial {
                  signs in with an app-specific password made for it in your Apple Account, not with the Apple \
                  Account’s own password."
                 .to_owned(),
+            (ServerError::SignInRefused(_), Kind::Gmail) => "Google turned down the address or password. Ore signs \
+                 in with an app password made for it in your Google Account, not with the account’s own password. \
+                 A work or school account’s administrator may also have turned IMAP off."
+                .to_owned(),
             (ServerError::SignInRefused(said), Kind::Imap) => {
                 format!("{host} turned down the {} username or password. {said}", not.protocol.name())
             }
@@ -257,13 +274,15 @@ impl Trial {
         }
     }
 
-    /// The account, under `id`, its servers signed in to as `servers` say.
+    /// The account, under `id`, its servers signed in to as `servers` say. Gmail files mail in
+    /// labels.
     pub fn account(&self, id: AccountId, servers: Servers) -> Account {
-        let provider = match self.kind {
-            Kind::Icloud => Provider::Icloud(servers),
-            Kind::Imap => Provider::Imap(servers),
+        let (provider, organization) = match self.kind {
+            Kind::Icloud => (Provider::Icloud(servers), Organization::Folders),
+            Kind::Gmail => (Provider::GmailImap(servers), Organization::Labels),
+            Kind::Imap => (Provider::Imap(servers), Organization::Folders),
         };
-        Account::new(id, provider, self.email.clone(), self.name.clone())
+        Account::new(id, provider, self.email.clone(), self.name.clone()).with_organization(organization)
     }
 }
 

@@ -11,8 +11,8 @@
 use ore_core::search::Field;
 use ore_core::server_search::SearchArea;
 use ore_core::{
-    ChangeSet, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError, ServerSearch,
-    SyncScope, Timestamp,
+    ChangeSet, Header, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
+    ServerSearch, SyncScope, Timestamp,
 };
 use ore_imap::SearchKey;
 
@@ -23,11 +23,47 @@ use crate::session::mailbox_scopes;
 
 /// Where a mailbox's next page starts: its UIDVALIDITY then, and the UID its next hits are below.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Place {
-    mailbox: RemoteMailboxId,
+pub(super) struct Place {
+    pub mailbox: RemoteMailboxId,
     validity: u32,
     below: u32,
 }
+
+/// A mailbox a search looks in: the keys it is searched by, how far sync has read it, and the
+/// scope what it lists goes under.
+pub(super) struct Looked {
+    pub mailbox: RemoteMailboxId,
+    pub keys: Vec<SearchKey>,
+    pub synced: Synced,
+    pub scope: SyncScope,
+}
+
+/// How far sync has read a mailbox, as a search sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Synced {
+    /// Not yet: every hit is the search's to list.
+    Never,
+    /// Under this UIDVALIDITY, up to the UID new mail starts from.
+    To { validity: u32, next: u32 },
+    /// In words this session doesn't write: nothing in it is named until sync reads it anew.
+    Unreadable,
+}
+
+impl Synced {
+    /// How far `cursor`, a mailbox's, says sync read it.
+    pub(super) fn of(cursor: Option<Option<Cursor>>) -> Self {
+        match cursor {
+            None => Self::Never,
+            Some(None) => Self::Unreadable,
+            Some(Some(cursor)) => Self::To { validity: cursor.validity, next: cursor.next },
+        }
+    }
+}
+
+/// How a search lists the hits Ore lacks: the messages a mailbox, chosen under a UIDVALIDITY,
+/// holds under some UIDs.
+pub(super) type Lister<'l, D> =
+    dyn FnMut(&mut Link<D>, &RemoteMailboxId, u32, &[u32]) -> Result<Vec<Header>, ServerError> + 'l;
 
 /// What a mailbox's page came to.
 struct Part {
@@ -44,16 +80,36 @@ pub(super) fn search<D: Dial>(
     found: &mut dyn FnMut(SearchHits),
 ) -> Result<SearchPage, ServerError> {
     let keys = keys(&search.query, search.now, &search.tz)?;
-    let places: Vec<(RemoteMailboxId, Option<Place>)> = match &search.after {
-        None => searched(search).into_iter().map(|mailbox| (mailbox, None)).collect(),
-        Some(token) => read_token(token)?.into_iter().map(|place| (place.mailbox.clone(), Some(place))).collect(),
+    let looked = |mailbox: RemoteMailboxId| {
+        let scope = SyncScope::Mailbox(mailbox.clone());
+        let synced = Synced::of(search.cursors.get(&scope).map(Cursor::of));
+        Looked { mailbox, keys: keys.clone(), synced, scope }
     };
+    let looked: Vec<(Looked, Option<Place>)> = match &search.after {
+        None => searched(search).into_iter().map(|mailbox| (looked(mailbox), None)).collect(),
+        Some(token) => {
+            read_token(token)?.into_iter().map(|place| (looked(place.mailbox.clone()), Some(place))).collect()
+        }
+    };
+    search_in(link, search, looked, found, &mut |link, mailbox, validity, uids| list(link, mailbox, validity, uids))
+}
+
+/// One page of what the server finds in each of `looked`, from where an earlier page left it,
+/// each mailbox's hits to `found` as soon as they are read, the hits Ore lacks listed by `list`.
+/// A mailbox the server won't search is passed over, unless it won't search any.
+pub(super) fn search_in<D: Dial>(
+    link: &mut Link<D>,
+    search: &ServerSearch,
+    looked: Vec<(Looked, Option<Place>)>,
+    found: &mut dyn FnMut(SearchHits),
+    list: &mut Lister<'_, D>,
+) -> Result<SearchPage, ServerError> {
     let mut page = SearchPage::default();
     let mut next = Vec::new();
     let mut refusal = None;
     let mut answered = false;
-    for (mailbox, place) in places {
-        let part = match search_mailbox(link, search, &keys, &mailbox, place.as_ref()) {
+    for (looked, place) in looked {
+        let part = match search_mailbox(link, search, &looked, place.as_ref(), list) {
             Ok(part) => part,
             Err(ServerError::Refused(why)) => {
                 refusal = Some(ServerError::Refused(why));
@@ -95,30 +151,30 @@ fn searched(search: &ServerSearch) -> Vec<RemoteMailboxId> {
         .collect()
 }
 
-/// A page of `mailbox`, from `place` when an earlier page left one.
+/// A page of `looked`, from `place` when an earlier page left one.
 fn search_mailbox<D: Dial>(
     link: &mut Link<D>,
     search: &ServerSearch,
-    keys: &[SearchKey],
-    mailbox: &RemoteMailboxId,
+    looked: &Looked,
     place: Option<&Place>,
+    list: &mut Lister<'_, D>,
 ) -> Result<Part, ServerError> {
     let none = || Part { hits: SearchHits::default(), more: None };
+    let mailbox = &looked.mailbox;
     let selected = link.select(mailbox, Choose::Afresh)?;
     let validity = selected.uid_validity;
-    let synced = search.cursors.get(&SyncScope::Mailbox(mailbox.clone())).map(Cursor::of);
-    let unread_from = match synced {
+    let unread_from = match looked.synced {
         // Read under UIDs that no longer hold, or in words this session doesn't write: sync reads
         // it anew before anything in it is named.
-        Some(Some(cursor)) if cursor.validity != validity => return Ok(none()),
-        Some(None) => return Ok(none()),
-        Some(Some(cursor)) => Some(cursor.next),
-        None => None,
+        Synced::To { validity: read_under, .. } if read_under != validity => return Ok(none()),
+        Synced::Unreadable => return Ok(none()),
+        Synced::To { next, .. } => Some(next),
+        Synced::Never => None,
     };
     if place.is_some_and(|place| place.validity != validity) {
         return Ok(none());
     }
-    let mut uids = link.run(|client| client.uid_search_keys(keys))?.uids;
+    let mut uids = link.run(|client| client.uid_search_keys(&looked.keys))?.uids;
     uids.sort_unstable_by(|a, b| b.cmp(a));
     uids.dedup();
     let named = |uid: u32| Name::new(mailbox, validity, uid).reference();
@@ -154,7 +210,7 @@ fn search_mailbox<D: Dial>(
     let refs = covered.iter().filter(|uid| !gone(uid)).map(|&uid| named(uid)).collect();
     let mut changes = Vec::new();
     if !headers.is_empty() {
-        changes.push(ChangeSet { upserts: headers, ..ChangeSet::new(SyncScope::Mailbox(mailbox.clone())) });
+        changes.push(ChangeSet { upserts: headers, ..ChangeSet::new(looked.scope.clone()) });
     }
     Ok(Part { hits: SearchHits { hits: refs, changes }, more })
 }
@@ -201,7 +257,7 @@ fn write_token(places: &[Place]) -> SearchToken {
     SearchToken::new(std::iter::once(VERSION.to_owned()).chain(lines).collect::<Vec<_>>().join("\n"))
 }
 
-fn read_token(token: &SearchToken) -> Result<Vec<Place>, ServerError> {
+pub(super) fn read_token(token: &SearchToken) -> Result<Vec<Place>, ServerError> {
     let garbled = || ServerError::Garbled("Ore couldn’t read where the search stopped.".to_owned());
     let mut lines = token.as_str().split('\n');
     if lines.next() != Some(VERSION) {

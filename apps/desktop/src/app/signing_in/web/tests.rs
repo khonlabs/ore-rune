@@ -2,7 +2,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ore_core::adding::{Kind, Offer};
 use ore_core::{Directory, MailStore, Organization, Provider, Secret, fixture};
+use ore_feature_accounts::Purpose;
 use ore_keychain::Keychain;
 use ore_net::{FetchError, Request, Response};
 use ore_oauth::SignedIn;
@@ -239,7 +241,7 @@ fn a_run_that_reaches_no_service_offers_gmail_and_says_so_on_signing_in() {
 }
 
 #[test]
-fn a_copy_given_no_client_at_a_service_doesnt_offer_it() {
+fn a_copy_given_no_client_at_a_service_doesnt_offer_its_page_and_offers_gmail_with_an_app_password() {
     let browser = Browser::new(Clients::default(), Arc::new(Offline));
     assert!(!browser.offers(Service::Google) && !browser.offers(Service::Microsoft));
     let refused = browser.sign_in(Service::Microsoft, None, &mut |_| panic!("no page"));
@@ -247,8 +249,11 @@ fn a_copy_given_no_client_at_a_service_doesnt_offer_it() {
 
     let (mut rt, _) = ore(MailStore::new(), Arc::new(browser), Arc::new(Watched::default()));
     rt.frame(1.0 / 60.0);
-    assert!(!shown(&rt, "welcome-add-gmail") && !shown(&rt, "welcome-add-outlook"));
-    assert!(shown(&rt, "welcome-add-icloud"));
+    assert!(!shown(&rt, "welcome-add-outlook"));
+    assert!(shown(&rt, "welcome-add-icloud") && shown(&rt, "welcome-add-gmail"));
+    click(&mut rt, "welcome-add-gmail");
+    let adding = rt.state.account_sheet.form().map(|form| form.purpose().clone());
+    assert_eq!(adding, Some(Purpose::Add(Offer::Password(Kind::Gmail))), "Gmail, with an app password");
 }
 
 /// Graph saying who signed in to Microsoft, as `/me` answers.

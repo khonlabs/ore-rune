@@ -26,7 +26,6 @@ impl<H: ReaderHost> Page<'_, H> {
     pub(super) fn text(&self, text: &Text, style: TextStyle, setting: Setting) -> El {
         let c = &self.k.c;
         let ink = setting.ink;
-        let style = if setting.strong { TextStyle { weight: ore_ui::prose::BOLD, ..style } } else { style };
         let reading = ore_ui::prose::body(self.k, self.scale).size;
         let size_of = |size: TextSize| sized(size, reading, self.scale);
         let block = lines(text, style, reading, self.scale);

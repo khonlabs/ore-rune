@@ -7,7 +7,7 @@ use ore_core::document::{
 };
 
 use super::super::css::Declared;
-use super::super::tokens::Tag;
+use super::super::tree::Tag;
 use super::style::{self, GRAY};
 use super::{Builder, Kind};
 
@@ -54,8 +54,8 @@ pub(super) enum Container {
 /// Where a table being read is among its rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowState {
-    /// Before its first row or after one has ended: a cell here starts a row of its own, as a
-    /// browser starts one, rather than joining the row before.
+    /// Before its first row or after one has ended. The tree a page is read from has every cell
+    /// in a row, the rows a page leaves out made, so no cell comes here.
     Between,
     /// In a row, whose `valign` puts its cells down it where it says.
     Open { vertical: Option<VerticalAlign> },
@@ -107,6 +107,23 @@ impl Container {
     }
 }
 
+impl Entry {
+    /// Where content sits across where the next block goes ([`Container::blocks`]): across a
+    /// table's last cell, which keeps an alignment of its own where it has another than the
+    /// table's, else across the container.
+    fn alignment(&self) -> Alignment {
+        match &self.container {
+            Container::Table { table, .. } => table
+                .rows
+                .last()
+                .and_then(|row| row.last())
+                .and_then(|cell| cell.look.alignment)
+                .unwrap_or(self.alignment),
+            _ => self.alignment,
+        }
+    }
+}
+
 impl CellDefaults {
     /// A cell of `look`, given the table's padding and frame where its styles set none.
     fn cell(&self, mut look: Look) -> Cell {
@@ -136,9 +153,9 @@ impl Builder<'_> {
         self.containers.push(Entry { container, space: Space::default(), alignment });
     }
 
-    /// Where content sits across the innermost container.
+    /// Where content sits across where the next block goes, in the innermost container.
     pub(super) fn alignment(&self) -> Alignment {
-        self.containers.last().map_or_else(Alignment::default, |entry| entry.alignment)
+        self.containers.last().map_or_else(Alignment::default, Entry::alignment)
     }
 
     /// Whether what holds the next element is a flexible row, of which it is then a box.
@@ -149,14 +166,6 @@ impl Builder<'_> {
 
     pub(super) fn in_table(&self) -> bool {
         matches!(self.containers.last(), Some(Entry { container: Container::Table { .. }, .. }))
-    }
-
-    /// Whether the innermost container is a table with a row open for the next cell.
-    pub(super) fn in_table_row(&self) -> bool {
-        matches!(
-            self.containers.last(),
-            Some(Entry { container: Container::Table { row: RowState::Open { .. }, .. }, .. })
-        )
     }
 
     pub(super) fn in_list(&self) -> bool {
@@ -367,21 +376,23 @@ impl Builder<'_> {
     ) {
         self.flush();
         self.take_space();
-        let table_alignment = self.alignment();
         let span = |key: &str| {
             tag.attribute(key)
                 .and_then(|n| n.trim().parse::<u32>().ok())
                 .filter(|&n| n >= 1)
                 .map_or(1, |n| n.min(u32::from(MAX_SPAN)) as u16)
         };
-        if alignment != table_alignment {
-            look.alignment = Some(alignment);
-        }
         if let Some(Entry {
-            container: Container::Table { table, cells, row: RowState::Open { vertical }, .. }, ..
+            container: Container::Table { table, cells, row: RowState::Open { vertical }, .. },
+            alignment: table_alignment,
+            ..
         }) = self.containers.last_mut()
             && let Some(row) = table.rows.last_mut()
         {
+            // Against the table's own alignment, not the cell before it's.
+            if alignment != *table_alignment {
+                look.alignment = Some(alignment);
+            }
             let mut cell = cells.cell(look);
             cell.header = name == "th";
             cell.span = span("colspan");
@@ -459,6 +470,14 @@ impl Builder<'_> {
                 self.push_block(Block::Quote(blocks));
             }
         }
+    }
+
+    /// Opens a table's caption, which goes before it: across the table as the table is aligned,
+    /// whatever cell came before it.
+    pub(super) fn open_caption(&mut self) {
+        self.flush();
+        let alignment = self.containers.last().map_or_else(Alignment::default, |entry| entry.alignment);
+        self.push_container(Container::Blocks(Vec::new()), alignment);
     }
 
     pub(super) fn close_caption(&mut self) {

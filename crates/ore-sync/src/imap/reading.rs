@@ -26,7 +26,7 @@ use super::outline;
 /// over. Older ones are read back when asked for.
 const FIRST_READ: usize = 200;
 /// How many messages one change set lists at most.
-const BATCH: usize = 50;
+pub(super) const BATCH: usize = 50;
 /// How many UIDs one command names at most, so that no command's line grows past what a server
 /// reads.
 const UIDS_PER_COMMAND: usize = 1_000;
@@ -91,17 +91,7 @@ pub(super) fn older<D: Dial>(
         return Ok(changes);
     };
     if !cursor.reached_end() {
-        let range = format!("UID 1:{}", cursor.oldest - 1);
-        let mut below = link.run(|client| client.uid_search(&range))?.uids;
-        below.retain(|&uid| uid < cursor.oldest);
-        below.sort_unstable();
-        below.dedup();
-        let batch = below.split_off(below.len().saturating_sub(BATCH));
-        // Everything from the oldest listed up is read; from 1 once nothing is left below it.
-        cursor.oldest = match (below.is_empty(), batch.first()) {
-            (false, Some(&oldest)) => oldest,
-            _ => 1,
-        };
+        let batch = older_batch(link, &mut cursor)?;
         changes.upserts = list(link, mailbox, selected.uid_validity, &batch)?;
         changes.cursor = Some(cursor.write());
     }
@@ -109,9 +99,28 @@ pub(super) fn older<D: Dial>(
     Ok(changes)
 }
 
+/// The newest batch of the chosen mailbox's mail older than the oldest UID `cursor` read back to,
+/// with the cursor read back past it: to 1 once nothing is left below it.
+pub(super) fn older_batch<D: Dial>(link: &mut Link<D>, cursor: &mut Cursor) -> Result<Vec<u32>, ServerError> {
+    if cursor.reached_end() {
+        return Ok(Vec::new());
+    }
+    let range = format!("UID 1:{}", cursor.oldest - 1);
+    let mut below = link.run(|client| client.uid_search(&range))?.uids;
+    below.retain(|&uid| uid < cursor.oldest);
+    below.sort_unstable();
+    below.dedup();
+    let batch = below.split_off(below.len().saturating_sub(BATCH));
+    cursor.oldest = match (below.is_empty(), batch.first()) {
+        (false, Some(&oldest)) => oldest,
+        _ => 1,
+    };
+    Ok(batch)
+}
+
 /// The mailbox read for the first time: its newest messages, to be listed, and how far back that
 /// reads it. Its flags are read whole at the end of the pass.
-fn first_read<D: Dial>(link: &mut Link<D>, selected: &Selected) -> Result<Cursor, ServerError> {
+pub(super) fn first_read<D: Dial>(link: &mut Link<D>, selected: &Selected) -> Result<Cursor, ServerError> {
     let mut older = link.run(|client| client.uid_search("ALL"))?.uids;
     older.sort_unstable();
     older.dedup();
@@ -145,44 +154,67 @@ fn recheck<D: Dial>(
             _ => changes.vanished.push(reference.clone()),
         }
     }
-    held.sort_unstable();
-    let flags = match (cursor.modseq, selected.highest_modseq) {
-        (Some(since), Some(now)) if since >= now => FlagsToRead::None,
-        (Some(since), Some(_)) => FlagsToRead::ChangedSince(since),
-        _ => FlagsToRead::All,
-    };
-    for chunk in held.chunks(UIDS_PER_COMMAND) {
-        let set = UidSet::of(chunk.iter().copied());
-        let present: HashSet<u32> =
-            link.run(|client| client.uid_search(&format!("UID {set}")))?.uids.into_iter().collect();
-        let gone = chunk.iter().filter(|uid| !present.contains(uid));
-        changes.vanished.extend(gone.map(|&uid| Name::new(mailbox, validity, uid).reference()));
-        let since = match flags {
-            FlagsToRead::None => continue,
-            FlagsToRead::ChangedSince(since) => Some(since),
-            FlagsToRead::All => None,
-        };
-        for fetch in link.run(|client| client.uid_fetch(&set, "(UID FLAGS)", since))? {
-            if let (Some(uid), Some(flags)) = (fetch.uid(), fetch.flags())
-                && present.contains(&uid)
-            {
-                changes.flags.push((Name::new(mailbox, validity, uid).reference(), outline::flags(flags)));
-            }
+    let reread = Reread::of(cursor, selected);
+    let gone = recheck_held(link, &mut held, "(UID FLAGS)", reread, |fetch| {
+        if let (Some(uid), Some(flags)) = (fetch.uid(), fetch.flags()) {
+            changes.flags.push((Name::new(mailbox, validity, uid).reference(), outline::flags(flags)));
         }
-    }
+    })?;
+    changes.vanished.extend(gone.into_iter().map(|uid| Name::new(mailbox, validity, uid).reference()));
     changes.vanished.sort_unstable();
     Ok(())
 }
 
-/// Which flags the end of a pass reads.
-#[derive(Clone, Copy)]
-enum FlagsToRead {
-    /// None: nothing changed in the mailbox since the last pass (CONDSTORE).
-    None,
-    /// Those changed since this mod-sequence (CONDSTORE).
+/// Reads again the messages `held` names in the chosen mailbox: the UIDs of those gone from it,
+/// and `items` of each of the rest that changed as `reread` says, to `changed`.
+pub(super) fn recheck_held<D: Dial>(
+    link: &mut Link<D>,
+    held: &mut [u32],
+    items: &str,
+    reread: Reread,
+    mut changed: impl FnMut(&Fetch),
+) -> Result<Vec<u32>, ServerError> {
+    held.sort_unstable();
+    let mut gone = Vec::new();
+    for chunk in held.chunks(UIDS_PER_COMMAND) {
+        let set = UidSet::of(chunk.iter().copied());
+        let present: HashSet<u32> =
+            link.run(|client| client.uid_search(&format!("UID {set}")))?.uids.into_iter().collect();
+        gone.extend(chunk.iter().copied().filter(|uid| !present.contains(uid)));
+        let since = match reread {
+            Reread::Nothing => continue,
+            Reread::ChangedSince(since) => Some(since),
+            Reread::All => None,
+        };
+        for fetch in link.run(|client| client.uid_fetch(&set, items, since))? {
+            if fetch.uid().is_some_and(|uid| present.contains(&uid)) {
+                changed(&fetch);
+            }
+        }
+    }
+    Ok(gone)
+}
+
+/// What the end of a pass reads again of the messages a mailbox holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reread {
+    /// Nothing: nothing changed in the mailbox since the last pass (CONDSTORE).
+    Nothing,
+    /// What changed since this mod-sequence (CONDSTORE).
     ChangedSince(u64),
-    /// Every one: the server keeps no mod-sequences, or none were read yet.
+    /// All of it: the server keeps no mod-sequences, or none were read yet.
     All,
+}
+
+impl Reread {
+    /// What to read again of a mailbox `selected` now, last read as far as `cursor`.
+    pub(super) fn of(cursor: &Cursor, selected: &Selected) -> Self {
+        match (cursor.modseq, selected.highest_modseq) {
+            (Some(since), Some(now)) if since >= now => Self::Nothing,
+            (Some(since), Some(_)) => Self::ChangedSince(since),
+            _ => Self::All,
+        }
+    }
 }
 
 /// The messages `references` names, read again: for each mailbox, a change set with each one the
@@ -237,19 +269,34 @@ pub(super) fn source<D: Dial>(link: &mut Link<D>, reference: &RemoteRef) -> Resu
     fetched.iter().find_map(|fetch| fetch.body("")).map(<[u8]>::to_vec).ok_or_else(gone)
 }
 
-/// The messages `uids` names in `mailbox`, chosen under `validity`, as a list shows them: those
-/// the server still has.
+/// The messages `uids` names in `mailbox`, chosen under `validity`, as a list shows them, filed
+/// there: those the server still has.
 pub(super) fn list<D: Dial>(
     link: &mut Link<D>,
     mailbox: &RemoteMailboxId,
     validity: u32,
     uids: &[u32],
 ) -> Result<Vec<Header>, ServerError> {
+    let listed = list_with(link, mailbox, validity, uids, "", |_| ())?;
+    Ok(listed.into_iter().map(|(header, ())| Header { mailboxes: vec![mailbox.clone()], ..header }).collect())
+}
+
+/// The messages `uids` names in `mailbox`, chosen under `validity`, as a list shows them, filed
+/// nowhere yet, each with what `read` makes of the `extra` items fetched with it (` X-GM-LABELS`):
+/// those the server still has.
+pub(super) fn list_with<D: Dial, T>(
+    link: &mut Link<D>,
+    mailbox: &RemoteMailboxId,
+    validity: u32,
+    uids: &[u32],
+    extra: &str,
+    read: impl Fn(&Fetch) -> T,
+) -> Result<Vec<(Header, T)>, ServerError> {
     if uids.is_empty() {
         return Ok(Vec::new());
     }
     let set = UidSet::of(uids.iter().copied());
-    let items = format!("(UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ({HEADER_FIELDS})])");
+    let items = format!("(UID FLAGS INTERNALDATE BODYSTRUCTURE{extra} BODY.PEEK[HEADER.FIELDS ({HEADER_FIELDS})])");
     let fetched = link.run(|client| client.uid_fetch(&set, &items, None))?;
     let found: Vec<Found<'_>> = fetched.iter().filter_map(Found::of).collect();
     let mut previews = previews(link, &found)?;
@@ -257,7 +304,8 @@ pub(super) fn list<D: Dial>(
         let preview = previews.remove(&found.uid).unwrap_or_default();
         let reference = Name::new(mailbox, validity, found.uid).reference();
         let listed = listing::listed(found.header, &found.outline, preview, reference, found.received);
-        Header { mailboxes: vec![mailbox.clone()], flags: outline::flags(found.flags), ..listed }
+        let flags = outline::flags(found.fetch.flags().unwrap_or_default());
+        (Header { mailboxes: Vec::new(), flags, ..listed }, read(found.fetch))
     });
     Ok(headers.collect())
 }
@@ -274,8 +322,8 @@ pub(super) fn header_block(fetch: &Fetch) -> Option<&[u8]> {
 
 /// A message a FETCH listed, with what its list row is made from.
 struct Found<'f> {
+    fetch: &'f Fetch,
     uid: u32,
-    flags: &'f [String],
     header: &'f [u8],
     outline: Outline,
     received: Timestamp,
@@ -300,7 +348,7 @@ impl<'f> Found<'f> {
         let received = fetch.internal_date().or_else(|| HeaderSummary::new(&Headers::parse(header)).date)?;
         let outline = outline::outline(structure);
         let preview = Layout::new(&outline).preview_part().and_then(|leaf| preview_part(structure, &leaf.part_id));
-        Some(Self { uid, flags: fetch.flags().unwrap_or_default(), header, outline, received, preview })
+        Some(Self { fetch, uid, header, outline, received, preview })
     }
 }
 

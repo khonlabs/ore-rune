@@ -1,10 +1,11 @@
-//! Watching an IMAP account's Inbox: a connection of its own, the Inbox chosen to look at alone
+//! Watching an IMAP account: a connection of its own, one mailbox chosen to look at alone
 //! (EXAMINE), and the server told to say what changes in it (IDLE). Mail arriving or going and
-//! flags changed elsewhere are news of the Inbox's scope. The wait is renewed well before the
+//! flags changed elsewhere are news of the mailbox's scope. The wait is renewed well before the
 //! server or a router along the way lets go of a connection that has kept quiet.
 //!
-//! Only the Inbox is watched: an IMAP connection waits on one mailbox, and mail arrives there.
-//! What changes in the others waits for the next full pass.
+//! An IMAP connection waits on one mailbox. A server of folders is watched in its Inbox, where
+//! mail arrives: what changes in the others waits for the next full pass. Gmail's is watched in
+//! All Mail, which holds what arrives and what is sent, and is news of the whole account.
 
 use std::time::Duration;
 
@@ -19,15 +20,30 @@ use crate::{Stop, Unwatched, Watch};
 /// a client that says nothing, and short enough for the routers that forget a quiet connection.
 const RENEW: Duration = Duration::from_secs(9 * 60);
 
-/// A watch of an IMAP account's Inbox, reached through `D`.
+/// A watch of an IMAP account, reached through `D`.
 pub struct ImapWatch<D: Dial> {
     dial: D,
+    watched: Watched,
+}
+
+/// The mailbox a watch waits on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Watched {
+    /// The Inbox, news of its own scope.
+    Inbox,
+    /// All Mail, news of the whole account (Gmail's).
+    AllMail,
 }
 
 impl<D: Dial> ImapWatch<D> {
-    /// A watch that connects once it starts.
+    /// A watch of the Inbox, that connects once it starts.
     pub fn new(dial: D) -> Self {
-        Self { dial }
+        Self { dial, watched: Watched::Inbox }
+    }
+
+    /// A watch of All Mail, Gmail's, that connects once it starts.
+    pub fn all_mail(dial: D) -> Self {
+        Self { dial, watched: Watched::AllMail }
     }
 }
 
@@ -40,7 +56,7 @@ where
             return Unwatched::Stopped;
         }
         let ended = match self.dial.dial() {
-            Ok(client) => watch_inbox(client, stop, news),
+            Ok(client) => watch_on(client, self.watched, stop, news),
             Err(error) => Unwatched::Failed(error),
         };
         // A watch hung up on fails at what it waited on: it was stopped all the same.
@@ -48,9 +64,10 @@ where
     }
 }
 
-/// Watches the Inbox on `client`'s connection until `stop` hangs it up, or it fails.
-fn watch_inbox<S: Private + Wait + Hang>(
+/// Watches `watched` on `client`'s connection until `stop` hangs it up, or it fails.
+fn watch_on<S: Private + Wait + Hang>(
     mut client: Client<S>,
+    watched: Watched,
     stop: &Stop,
     news: &mut dyn FnMut(SyncScope),
 ) -> Unwatched {
@@ -65,14 +82,17 @@ fn watch_inbox<S: Private + Wait + Hang>(
     if !client.offers("IDLE") {
         return Unwatched::Unsupported;
     }
-    let inbox = match inbox(&mut client) {
-        Ok(inbox) => inbox,
+    let found = match watched {
+        Watched::Inbox => inbox(&mut client).map(|inbox| (inbox.clone(), SyncScope::Mailbox(inbox))),
+        Watched::AllMail => all_mail(&mut client).map(|all_mail| (all_mail, SyncScope::Account)),
+    };
+    let (mailbox, scope) = match found {
+        Ok(found) => found,
         Err(error) => return failed(error),
     };
-    if let Err(error) = client.examine(inbox.as_str().as_bytes()) {
+    if let Err(error) = client.examine(mailbox.as_str().as_bytes()) {
         return failed(error);
     }
-    let scope = SyncScope::Mailbox(inbox);
     while !stop.is_stopped() {
         match client.idle(RENEW) {
             Ok(heard) if heard.iter().any(is_news) => news(scope.clone()),
@@ -92,6 +112,17 @@ fn inbox<S: Private>(client: &mut Client<S>) -> Result<RemoteMailboxId, Error> {
         .find(|name| name.eq_ignore_ascii_case("INBOX"))
         .map(RemoteMailboxId::new)
         .ok_or_else(|| Error::Garbled("The server listed no Inbox.".to_owned()))
+}
+
+/// All Mail, as the server spells it in its list: the mailbox it marks for it (`\All`).
+fn all_mail<S: Private>(client: &mut Client<S>) -> Result<RemoteMailboxId, Error> {
+    let listed = client.list()?;
+    listed
+        .into_iter()
+        .filter(|item| item.attributes.iter().any(|attribute| attribute.eq_ignore_ascii_case("\\All")))
+        .find_map(|item| String::from_utf8(item.name).ok())
+        .map(RemoteMailboxId::new)
+        .ok_or_else(|| Error::Garbled("The server listed no All Mail.".to_owned()))
 }
 
 /// Whether the server said that something changed in the mailbox: mail came or went, or flags
