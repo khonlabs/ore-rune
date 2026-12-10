@@ -247,7 +247,7 @@ impl<H: AssistantHost> Shown<'_, H> {
                 chat.numbers.message(number).filter(|&message| host.store().message(message).is_some())
             });
             if let Some(message) = cited {
-                host.show(message);
+                crate::visit(host, message);
             }
         })
     }

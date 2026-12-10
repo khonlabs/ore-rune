@@ -464,6 +464,10 @@ impl ReaderHost for App {
         ore_feature_assistant::follow_up(self, &asked, &summary);
     }
 
+    fn add_to_assistant(&mut self, messages: &[MessageId]) {
+        ore_feature_assistant::add(self, messages);
+    }
+
     fn set_up_assistant(&mut self) {
         App::set_up_assistant(self);
     }
@@ -492,6 +496,10 @@ impl AssistantHost for App {
 
     fn set_up_assistant(&mut self) {
         App::set_up_assistant(self);
+    }
+
+    fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
+        App::people_matching(self, typed, limit)
     }
 
     fn ask(&mut self, asked: Asked) -> AskId {

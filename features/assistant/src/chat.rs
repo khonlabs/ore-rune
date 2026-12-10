@@ -13,6 +13,11 @@ use ore_core::MailStore;
 use ore_ui::format;
 use rune::{Selector, TextEdit};
 
+use crate::adding::{self, Adding};
+
+/// The most people of its mail a chat suggests adding the mail with.
+const SUGGESTED: usize = 2;
+
 /// One chat in the panel, by a number of its own: its place among the chats changes as they
 /// come and go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -25,6 +30,10 @@ pub(crate) struct Chat {
     /// The mail it is about: the conversation that was open when it began, or the messages
     /// chosen then. None for a chat begun with no message chosen.
     pub(crate) about: Option<Source>,
+    /// Mail the person had it read besides, in the order they added it.
+    pub(crate) added: Vec<Source>,
+    /// The mention the person is typing to add more.
+    pub(crate) adding: Adding,
     /// The numbers its messages are cited by, kept for as long as the chat is.
     pub(crate) numbers: Numbers,
     /// What was asked and answered, oldest first.
@@ -35,6 +44,8 @@ pub(crate) struct Chat {
     /// The mail a question would be asked about now, kept until the mail or the chat's sources
     /// change.
     reading: Selector<Reading>,
+    /// The mail it suggests adding, kept as long.
+    suggested: Selector<Vec<Source>>,
 }
 
 /// A question and the model's answer to it.
@@ -187,23 +198,30 @@ impl Chat {
         Self {
             id,
             about,
+            added: Vec::new(),
+            adding: Adding::Idle,
             numbers: Numbers::default(),
             exchanges: Vec::new(),
             phase: Phase::Idle,
             field: TextEdit::default(),
             reading: Selector::new(),
+            suggested: Selector::new(),
         }
     }
 
-    /// The chat about the same mail, begun again: nothing said in it, nothing typed.
+    /// The chat about the same mail, begun again: nothing said in it, nothing typed. The mail
+    /// the person added is theirs to take out.
     pub(crate) fn begun_again(&self) -> Self {
-        Self::new(self.id, self.about.clone())
+        Self { added: self.added.clone(), ..Self::new(self.id, self.about.clone()) }
     }
 
-    /// Whether nothing was asked in it, and nothing is typed to ask: a chat to let go of once
-    /// the person leaves it.
+    /// Whether nothing was asked in it, nothing is typed to ask and no mail was added: a chat
+    /// to let go of once the person leaves it.
     pub(crate) fn is_untouched(&self) -> bool {
-        self.exchanges.is_empty() && self.phase == Phase::Idle && self.field.text.trim().is_empty()
+        self.exchanges.is_empty()
+            && self.phase == Phase::Idle
+            && self.field.text.trim().is_empty()
+            && self.added.is_empty()
     }
 
     /// Whether it waits for the answer to `ask`.
@@ -215,9 +233,52 @@ impl Chat {
         matches!(self.phase, Phase::Asking(_))
     }
 
-    /// The mail the model reads, in the order it reads it: what the chat is about.
+    /// The mail the model reads, in the order it reads it: what the chat is about, then what
+    /// the person added.
     pub(crate) fn sources(&self) -> Vec<Source> {
-        self.about.iter().cloned().collect()
+        self.about.iter().chain(&self.added).cloned().collect()
+    }
+
+    /// Has the chat read `source` too. False when it reads that mail already.
+    pub(crate) fn add(&mut self, source: Source, store: &MailStore) -> bool {
+        if self.sources().iter().any(|read| read.is_same(&source, store)) {
+            return false;
+        }
+        self.added.push(source);
+        true
+    }
+
+    /// Takes out the source at `at` among [`sources`](Self::sources), where the person added
+    /// it: what the chat is about stays. The numbers its messages were cited by stay theirs.
+    pub(crate) fn take_out(&mut self, at: usize) {
+        if let Some(added) = at.checked_sub(self.about.iter().count())
+            && added < self.added.len()
+        {
+            self.added.remove(added);
+        }
+    }
+
+    /// Whether the person added the source at `at` among [`sources`](Self::sources), so can
+    /// take it out.
+    pub(crate) fn is_added(&self, at: usize) -> bool {
+        at >= self.about.iter().count()
+    }
+
+    /// Mail worth adding with one press: the mail with the people the chat's own mail is
+    /// exchanged with, where they have mail it doesn't read yet.
+    pub(crate) fn suggested(&self, store: &MailStore) -> Rc<Vec<Source>> {
+        let sources = self.sources();
+        self.suggested.get_or_compute((store.revision(), &sources), || {
+            let reads: Vec<_> = self.reading(store).messages().collect();
+            let (now, zone) = (format::now(), format::zone());
+            adding::people_of(store, self.about.as_ref())
+                .into_iter()
+                .map(Source::Person)
+                .filter(|person| !sources.iter().any(|read| read.is_same(person, store)))
+                .filter(|person| person.found(store, now, &zone).messages.iter().any(|id| !reads.contains(id)))
+                .take(SUGGESTED)
+                .collect()
+        })
     }
 
     /// The mail a question asked now would be asked about, as `store` holds it: each source's

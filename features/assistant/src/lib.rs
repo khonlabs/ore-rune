@@ -18,6 +18,7 @@
 
 #![forbid(unsafe_code)]
 
+mod adding;
 mod chat;
 mod draft;
 mod panel;
@@ -49,6 +50,9 @@ pub trait AssistantHost: 'static {
     fn assistant(&self) -> &Setup;
     /// Opens Settings on AI, for the person to finish setting the assistant up.
     fn set_up_assistant(&mut self);
+    /// Up to `limit` people `typed` could mean, of those the person exchanges mail with: whose
+    /// mail a mention adds to a chat.
+    fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address>;
     /// Asks the model `asked` off the UI thread, as the request it gives back: reads what the
     /// messages say, says the question has gone with [`sent`], hands over the answer as it is
     /// written with [`wrote`], and whole with [`answered`].
@@ -100,6 +104,9 @@ pub struct Panel {
     made: u64,
     /// The draft whose other ways to use it are listed, in a menu.
     menu: Option<DraftAt>,
+    /// The message an answer cited that the person went to see: while it is the one open, the
+    /// chat that cited it stays, though it is about other mail.
+    visiting: Option<MessageId>,
 }
 
 impl Panel {
@@ -144,6 +151,7 @@ impl Panel {
         chat.about = about;
         self.shown = Some(chat.id);
         self.menu = None;
+        self.visiting = None;
         self.chats.retain(|chat| !chat.is_untouched());
         for left in &mut self.chats {
             left.field.focused = false;
@@ -242,7 +250,9 @@ pub fn close<H: AssistantHost>(host: &mut H) {
 /// the panel shows changed.
 pub fn follow<H: AssistantHost>(host: &mut H) -> bool {
     let (panel, selection) = (host.panel(), host.selection());
-    if !panel.open || panel.shown_chat().is_some_and(|chat| is_about(chat, selection)) {
+    // A message an answer cited shows in the reader beside the chat that cited it.
+    let visiting = panel.visiting.is_some() && panel.visiting == selection.open();
+    if !panel.open || visiting || panel.shown_chat().is_some_and(|chat| is_about(chat, selection)) {
         return false;
     }
     let about = about(selection);
@@ -299,6 +309,52 @@ pub fn follow_up<H: AssistantHost>(host: &mut H, question: &str, answer: &str) {
     }
 }
 
+/// Opens the panel on the chat about what is chosen and has it read `messages` too: one message
+/// brings its whole conversation, several come as they are. The person asked from the messages'
+/// menu.
+pub fn add<H: AssistantHost>(host: &mut H, messages: &[MessageId]) {
+    let source = match messages {
+        [] => return,
+        [one] => Source::Conversation(*one),
+        several => Source::Messages { title: format!("{} messages", several.len()), messages: several.to_vec() },
+    };
+    if open(host) {
+        add_source(host, source);
+    }
+}
+
+/// Opens the panel with a mention saying `typed` begun in its field, the mail that could mean
+/// offered over it.
+pub fn mention<H: AssistantHost>(host: &mut H, typed: &str) {
+    if open(host) {
+        adding::begin(host, typed);
+    }
+}
+
+/// Has the chat that shows read `source` too, unless it reads that mail already.
+pub(crate) fn add_source<H: AssistantHost>(host: &mut H, source: Source) {
+    let Some(id) = host.panel().shown else { return };
+    // The chat is taken out to change it beside the store it reads.
+    let Some(at) = host.panel().chats.iter().position(|chat| chat.id == id) else { return };
+    let mut chat = host.panel_mut().chats.remove(at);
+    chat.add(source, host.store());
+    host.panel_mut().chats.insert(at, chat);
+}
+
+/// Takes the source at `at` out of what the chat that shows reads.
+pub(crate) fn take_out<H: AssistantHost>(host: &mut H, at: usize) {
+    if let Some(chat) = host.panel_mut().shown_chat_mut() {
+        chat.take_out(at);
+    }
+}
+
+/// Shows `message`, which an answer of the chat that shows cited, in the reader; the chat stays
+/// beside it.
+pub(crate) fn visit<H: AssistantHost>(host: &mut H, message: MessageId) {
+    host.show(message);
+    host.panel_mut().visiting = Some(message);
+}
+
 /// Asks `question` in the chat that shows, about the mail it is about.
 pub(crate) fn ask<H: AssistantHost>(host: &mut H, question: &str) {
     let question = question.trim();
@@ -325,6 +381,7 @@ pub(crate) fn ask<H: AssistantHost>(host: &mut H, question: &str) {
     if let Some(chat) = host.panel_mut().chat_mut(id) {
         chat.numbers = numbers;
         chat.field.replace_text(String::new());
+        chat.adding = adding::Adding::Idle;
         chat.step(Event::Asked { ask, question: question.to_owned() });
     }
 }

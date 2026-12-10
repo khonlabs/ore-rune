@@ -85,6 +85,8 @@ pub(crate) const SCENES: &[Scene] = &[
     // The assistant's chat beside it, then asked to draft a reply.
     ("assistant", assistant::beside),
     ("assistant-chat", assistant::drafted),
+    // …and other mail added to what it reads, a mention finding more.
+    ("assistant-adding", assistant::adding),
     // All Inboxes as Ore opens on it: nothing chosen, the list across the whole width.
     ("browsing", |_: &mut App| {}),
     // A newsletter designed as a page: cards, figures side by side, a table, a button; in its own

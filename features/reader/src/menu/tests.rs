@@ -93,6 +93,37 @@ fn a_menu_on_a_chosen_row_acts_on_every_chosen_message() {
 }
 
 #[test]
+fn the_menu_adds_its_messages_to_the_assistant_where_there_is_one() {
+    let (mut rt, rows) = inbox();
+    right_click(&mut rt, rows[1]);
+    assert!(rt.find("reader-menu-assistant").is_none(), "no assistant, nothing to add to");
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    settle(&mut rt);
+
+    // Set up or not yet: adding sends the person to finish, as its button does.
+    rt.update(|host, _| host.assistant = crate::tests::offering(ore_ai::Offer::Unready));
+    right_click(&mut rt, rows[1]);
+    pick(&mut rt, "reader-menu-assistant");
+    assert_eq!(rt.state.added_to_assistant, [vec![rows[1]]]);
+    assert!(!rt.state.reader.is_asking(), "the menu closed");
+    assert_eq!(rt.state.selection, Selection::One(rows[0]), "and the open message stays open");
+
+    // On a chosen row, every chosen message goes.
+    rt.update(|host, _| {
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows);
+        assert_eq!(effect, selection::Effect::Left);
+        host.reader.leave();
+    });
+    right_click(&mut rt, rows[0]);
+    pick(&mut rt, "reader-menu-assistant");
+    let mut added = rt.state.added_to_assistant[1].clone();
+    added.sort();
+    let mut chosen = rows[..2].to_vec();
+    chosen.sort();
+    assert_eq!(added, chosen);
+}
+
+#[test]
 fn move_to_opens_beside_the_menu_and_moves_its_messages() {
     let (mut rt, rows) = inbox();
     right_click(&mut rt, rows[1]);

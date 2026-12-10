@@ -178,6 +178,19 @@ fn a_message_two_sources_give_is_read_once() {
     assert_eq!(seen.len(), count);
     assert_eq!(reading.groups.len(), 2);
     assert!(!reading.is_empty());
+    // The person's group says how much of their mail it gives, what the conversation gave first
+    // among it, though each message is written out once.
+    let [conversation, person] = &reading.groups[..] else { unreachable!() };
+    assert_eq!(conversation.given, conversation.messages.len());
+    assert!(person.given > person.messages.len(), "their messages of the conversation are among it");
+    assert!(person.given <= person.of);
+
+    // And the model is told where the rest of it is.
+    let (here, above) = (person.messages.len(), person.given - person.messages.len());
+    let brief = brief(&store, &reading, |_| String::new(), |_| String::new());
+    let heading =
+        format!("## {} ({here} message{} here, {above} above)", person.title, if here == 1 { "" } else { "s" });
+    assert!(brief.text.contains(&heading), "{heading}: {}", brief.text);
 }
 
 #[test]

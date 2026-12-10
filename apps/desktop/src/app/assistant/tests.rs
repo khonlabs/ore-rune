@@ -468,3 +468,41 @@ fn a_cited_message_opens_in_the_reader_beside_the_same_chat() {
     assert_eq!(rt.state.scope, scope, "the list stays where it was");
     assert!(shows(&rt, "Round two is up"), "the chat about its conversation still shows");
 }
+
+#[test]
+fn mail_added_from_its_menu_and_by_a_mention_is_read_with_the_open_conversation() {
+    let provider = Scripted::answering(citing);
+    let (mut rt, woken) = reading_with(provider.clone());
+    settle(&mut rt, &woken);
+    let open = rt.state.selection.open().unwrap();
+    let subject = |rt: &rune::Runtime<App>, id| rt.state.store.message(id).unwrap().display_subject().to_owned();
+    let other = crate::testing::rows(&rt.state)
+        .into_iter()
+        .find(|id| !rt.state.store.conversation(open).contains(id))
+        .expect("the inboxes hold other mail");
+
+    crate::testing::right_click(&mut rt, &woken, &format!("message-{}", other.0));
+    click(&mut rt, &woken, "reader-menu-assistant");
+    assert!(on_screen(&rt, "assistant"), "the panel opens beside the mail");
+    assert!(on_screen(&rt, "assistant-source-1") && !on_screen(&rt, "assistant-source-2"));
+    assert_eq!(rt.state.selection.open(), Some(open), "the open message stays open");
+
+    // A mention finds mail by the people the person writes with, as the calendar's guests are.
+    crate::testing::type_text(&mut rt, "@ploy");
+    settle(&mut rt, &woken);
+    assert!(on_screen(&rt, "assistant-adding-content"));
+    assert!(shows(&rt, "Mail with Ploy Srisuk"));
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(&mut rt, &woken);
+    assert!(on_screen(&rt, "assistant-source-2"), "Return added the mail");
+    assert!(provider.sent().is_empty(), "and asked nothing");
+
+    click(&mut rt, &woken, "assistant-starter-summarize");
+    let [sent] = provider.sent().try_into().unwrap();
+    let asked = String::from_utf8_lossy(&sent.body).into_owned();
+    // Each under its heading; a subject is written into the request as JSON writes it.
+    for title in [subject(&rt, open), subject(&rt, other), "Mail with Ploy Srisuk".to_owned()] {
+        let heading = format!("## {} (", title.replace('"', "\\\""));
+        assert!(asked.contains(&heading), "{title}: {asked}");
+    }
+}

@@ -67,6 +67,9 @@ pub struct Group {
     pub title: String,
     /// Its messages and their numbers, oldest first; none that an earlier group gave already.
     pub messages: Vec<(u32, MessageId)>,
+    /// How many the source gives, those an earlier group gave already among them: fewer than
+    /// it has when the newest alone are read.
+    pub given: usize,
     /// How many the source has in all.
     pub of: usize,
 }
@@ -185,13 +188,14 @@ pub fn read(store: &MailStore, sources: &[Source], numbers: &mut Numbers, now: T
         .iter()
         .map(|source| {
             let Found { messages, of } = source.found(store, now, tz);
+            let given = messages.len();
             let messages: Vec<(u32, MessageId)> = messages
                 .into_iter()
                 .filter(|message| !seen.contains(message))
                 .map(|message| (numbers.of(message), message))
                 .collect();
             seen.extend(messages.iter().map(|&(_, message)| message));
-            Group { title: source.title(store), messages, of }
+            Group { title: source.title(store), messages, given, of }
         })
         .collect();
     Reading { groups }
@@ -214,7 +218,8 @@ impl Reading {
 ///
 /// Within [`MOST_MAIL`] characters, shared out among the sources in their order, what one leaves
 /// passing to the next: a long message keeps its start and its end, and a source that holds more
-/// than its share gives its newest, the older ones left out and counted.
+/// than its share gives its newest, the older ones left out and counted. A source whose mail an
+/// earlier one gave in part says how much of it is above.
 pub fn brief(
     store: &MailStore,
     reading: &Reading,
@@ -247,11 +252,14 @@ pub fn brief(
         }
         written.reverse();
         let count = written.len();
+        // What an earlier source gave of this one's mail is written under that one.
+        let above = group.given - group.messages.len();
+        let here = if above == 0 { counted(count) } else { format!("{} here, {above} above", counted(count)) };
         let title = single_line(&group.title);
-        parts.push(if count == group.of {
-            format!("## {title} ({})", counted(count))
-        } else {
-            format!("## {title} (the newest {count} of {} messages)", group.of)
+        parts.push(match (count + above == group.of, above) {
+            (true, _) => format!("## {title} ({here})"),
+            (false, 0) => format!("## {title} (the newest {count} of {} messages)", group.of),
+            (false, _) => format!("## {title} (the newest {} of {} messages: {here})", count + above, group.of),
         });
         parts.extend(written);
     }

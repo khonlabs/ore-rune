@@ -5,10 +5,12 @@
 //! one message it starts with the ways to answer it, or to go on with it when it is a draft.
 //!
 //! A chat's bubble has the same menu for its message ([`open_on_bubble`]), and it ends with Copy:
-//! what the message says itself, as plain text.
+//! what the message says itself, as plain text. While the person has an assistant, Add to
+//! Assistant has its chat beside the mail read the messages too.
 //!
 //! [`Selection::menu_targets`]: ore_core::Selection::menu_targets
 
+use ore_ai::Offer;
 use ore_core::document::{ColorScheme, fresh, plain};
 use ore_core::{Message, MessageId};
 use ore_ui::{Scheme, icons};
@@ -102,10 +104,24 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
     for filing in triage::marking(messages) {
         menu = menu.item(item::<H>(filing, &ids, single_keys));
     }
+    if host.assistant().offer() != Offer::Off {
+        menu = menu.separator().item(add_to_assistant::<H>(&ids));
+    }
     if let (Opened::Bubble, [only]) = (open.on, ids.as_slice()) {
         menu = menu.separator().item(copy::<H>(*only, body::window(k)));
     }
     menu
+}
+
+/// The item that has the assistant's chat read `messages` too: one brings its conversation.
+fn add_to_assistant<H: ReaderHost>(messages: &[MessageId]) -> MenuItem {
+    let messages = messages.to_vec();
+    MenuItem::new("Add to Assistant").key("reader-menu-assistant").icon(&icons::SPARKLES).on_select(
+        move |host: &mut H| {
+            triage::dismiss(host);
+            host.add_to_assistant(&messages);
+        },
+    )
 }
 
 /// The item that copies what `message` says itself as plain text, as a `window` of that colour

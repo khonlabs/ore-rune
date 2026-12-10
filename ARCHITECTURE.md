@@ -134,8 +134,10 @@ ore-rune/
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง, ผู้ช่วยเขียน (`assist`: state machine `Assist`,
 │   │                       Write / Rewrite ›, ⌘J)
 │   ├── assistant/          ore-feature-assistant: แชตข้างเมล (`Panel`: แชตต่อ conversation หรือชุดเมลที่เลือก, state machine
-│   │                       `chat::Phase`), ชิปของเมลที่ model อ่าน, starter, คำตอบที่อ้างเมลด้วย `[n]`, การ์ด Draft ที่ส่งต่อให้
-│   │                       composer (Reply / Reply All / New Message / Insert), ปุ่ม ✦ บน toolbar และ ⌘J
+│   │                       `chat::Phase`), ชิปของเมลที่ model อ่าน, เมลอื่นที่เพิ่มเข้ามา (`adding`: `@` mention ใน field,
+│   │                       state machine `Adding`; ชิปแนะนำ; Add to Assistant จากเมนูของแถว), starter, คำตอบที่อ้างเมลด้วย
+│   │                       `[n]`, การ์ด Draft ที่ส่งต่อให้ composer (Reply / Reply All / New Message / Insert), ปุ่ม ✦ บน
+│   │                       toolbar และ ⌘J
 │   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไปและ draft ที่ server
 │   │                       ไม่ยอมเก็บ (state machine `Outbox`), Send Again / Try Now / Edit / Open / Discard…
 │   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
@@ -2771,6 +2773,19 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   Insert เมื่อมี composer เขียนอยู่ (`can_insert`) ไม่งั้น Reply, เมนู ⋯ มี Reply All / New Message, Copy. ไม่มีอะไรถูกส่งจากแชต:
   draft ไปที่ composer (`AssistantHost::write` → `composer::open_drafted` / `composer::insert`) แล้วผู้ใช้ส่งเอง.
   การ์ดสรุปของ reader มี Ask a Follow-Up (`ReaderHost::follow_up` → `assistant::follow_up`): สรุปนั้นกลายเป็นคำตอบแรกของแชต
+- **เมลอื่นเป็น context (`assistant/adding`, `Chat::added`)** — แชตอ่าน `Chat::sources()` = สิ่งที่มันถามถึง + สิ่งที่ผู้ใช้เพิ่ม
+  (`Source::Conversation` / `Messages` / `Person` = เมลที่คุยกับคนนั้น / `Search` = ทุกฉบับที่คำค้นเจอ); เมลเดียวกันไม่ถูกเพิ่มซ้ำ
+  (`Source::is_same`) และฉบับที่สอง source ให้ซ้ำกันถูกอ่านครั้งเดียว (`ore_ai::read`; `Group::given` = source ให้กี่ฉบับ รวมที่
+  source ก่อนหน้าให้ไปแล้ว, `brief` บอก model ว่า "N here, M above"). เพิ่มได้สามทาง: (1) ชิปแนะนำ `assistant-suggest-{n}`
+  — คนใน conversation ที่มีเมลอื่นอีก (`Chat::suggested`, ไม่เกิน 2, memo ตาม revision ของ store) กดครั้งเดียว; (2) พิมพ์ `@`
+  ใน field หรือกดปุ่ม `@` (`assistant-add`) → `adding::mention` หา mention ที่ caret (`@` ต้องขึ้นต้นคำ, ไม่เกิน 48 ตัวอักษร) →
+  `picks`: คน (`AssistantHost::people_matching`, เฉพาะคนที่มีเมล), conversation ที่คำค้นเจอ (ใหม่สุดก่อน, อันละครั้ง) และ
+  "All mail matching …" เมื่อเจอมากกว่าหนึ่ง conversation → `PopupList` เหนือ field (keyboard ยังอยู่ใน field: ↑↓ เลื่อน,
+  Return เพิ่มแทน mention, Escape ปิด list แต่คงข้อความไว้ = `Adding::Dismissed { at }`); `step(&mut Adding, Event)` คืน
+  source ที่จะเพิ่ม; (3) เมนูคลิกขวาของแถว **Add to Assistant** (`reader-menu-assistant` → `ReaderHost::add_to_assistant` →
+  `assistant::add`: ฉบับเดียว = ทั้ง conversation, หลายฉบับ = `Source::Messages`). ชิปของสิ่งที่เพิ่มมีปุ่มเอาออก
+  (`assistant-source-{n}-remove`), ชิปบอก "12 of 40" เมื่ออ่านเฉพาะฉบับใหม่สุด; New Chat คงเมลที่เพิ่มไว้. กด `[n]` ที่อ้างเมล
+  นอก conversation → `visit`: reader เปิดเมลนั้นแต่แชตเดิมยังอยู่ (`Panel::visiting`) จนผู้ใช้เลือกเมลอื่นเอง
 - **คำถามของแชต (`app/assistant/reads`)** — `AssistantHost::ask(Asked { reading, question })` → `Assistant::ask_about`: คำถามรอ
   ใน `Reads` จน body ของทุกฉบับใน `Reading` มา (ทีละ 8 ผ่าน `Bodies::refresh(.., read, ..)` ซึ่งปล่อย body ที่ reader ไม่ได้แสดง
   ทันทีที่จดคำพูดแล้ว; body ที่ไม่มี → ใช้ preview) แล้ว `ore_ai::brief` เขียนเมลลง `<mail>` มีเลขกำกับ (ฉบับที่เกินงบ → `left_out`
@@ -2786,7 +2801,7 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   `assistant::answered`), ขอรายชื่อ model เมื่อหน้า AI ต้องการ (`settings::wants_models`), รับผลของ keep/forget; `is_settled` รอ
   `Assistant::is_idle` (รวมคำถามที่ยังรออ่านเมล). `Outside::own` = `Http` ของ Ore + `SystemKeychain`, `Outside::memory` =
   `Offline` + `MemoryKeychain`; scene `settings-ai`, `settings-ai-claude`, `settings-ai-compatible`, `reading-summary`,
-  `compose-assist`, `assistant`, `assistant-chat` ใช้ provider ของ demo ใน memory
+  `compose-assist`, `assistant`, `assistant-chat`, `assistant-adding` ใช้ provider ของ demo ใน memory
 
 ## Feature pattern
 

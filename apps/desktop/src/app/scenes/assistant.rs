@@ -1,5 +1,5 @@
 //! The assistant's scenes: Settings setting it up, a conversation summed up, a message written
-//! with it, the chat beside the mail. Their provider is the demo's own, in memory, answering as
+//! with it, the chat beside the mail and what it reads. Their provider is the demo's own, in memory, answering as
 //! Claude does: a snapshot reaches no provider.
 
 use std::sync::Arc;
@@ -85,6 +85,15 @@ pub(super) fn beside(s: &mut App) {
     claude(s);
     super::scene_reading(s, fixture::WORK_INBOX);
     chat::open(s);
+}
+
+/// …reading the newest of the personal inbox too, added from its menu, with a mention finding
+/// more mail to add.
+pub(super) fn adding(s: &mut App) {
+    beside(s);
+    let other = s.store.messages_in(ore_core::Scope::Mailbox(fixture::PERSONAL_INBOX))[0];
+    chat::add(s, &[other]);
+    chat::mention(s, "build");
 }
 
 /// …and asked to draft a reply: the answer cites the message it goes by, the reply a draft to use.

@@ -4,6 +4,7 @@ use ore_ui::{Contrast, Theme};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
+use crate::adding::Adding;
 
 pub(crate) struct Host {
     theme: Theme,
@@ -47,6 +48,15 @@ impl AssistantHost for Host {
 
     fn set_up_assistant(&mut self) {
         self.set_up += 1;
+    }
+
+    fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
+        let mut people = ore_core::people::People::default();
+        self.store.meet_correspondents(&mut people, 1000);
+        for sender in self.store.accounts().iter().flat_map(ore_core::Account::senders) {
+            people.forget(&sender.email);
+        }
+        people.matching(typed, limit)
     }
 
     fn ask(&mut self, asked: Asked) -> AskId {
@@ -414,4 +424,227 @@ fn a_new_chat_forgets_what_was_said() {
     assert!(!says(&rt, "About the design.") && shows(&rt, "assistant-starters"));
     click(&mut rt, "assistant-starter-summarize");
     assert_eq!(rt.state.asked[1].question.said.len(), 1, "nothing said before goes along");
+}
+
+/// The titles of the mail the chat that shows reads, a chip to each.
+fn chips(rt: &Runtime<Host>) -> Vec<String> {
+    let chat = rt.state.panel.shown_chat().expect("a chat shows");
+    chat.reading(&rt.state.store).groups.iter().map(|group| group.title.clone()).collect()
+}
+
+/// Whether a mention's list is over the field.
+fn offers(rt: &Runtime<Host>) -> bool {
+    shows(rt, &format!("{}-content", adding::LIST))
+}
+
+/// What the field of the chat that shows reads.
+fn typed(rt: &Runtime<Host>) -> String {
+    rt.state.panel.shown_chat().expect("a chat shows").field.text.clone()
+}
+
+#[test]
+fn the_mail_with_the_people_of_a_conversation_is_added_with_one_press_and_taken_out_again() {
+    let (mut rt, _) = chatting();
+    assert_eq!(chips(&rt).len(), 1);
+    assert!(shows(&rt, "assistant-suggest-0"), "someone of the conversation has other mail");
+    assert!(!shows(&rt, "assistant-source-0-remove"), "what the chat is about stays");
+
+    click(&mut rt, "assistant-suggest-0");
+    let read = chips(&rt);
+    assert_eq!(read.len(), 2);
+    assert!(read[1].starts_with("Mail with "), "{read:?}");
+    assert!(says(&rt, &read[1]), "a chip says so");
+    let suggested = rt.state.panel.shown_chat().unwrap().suggested(&rt.state.store);
+    assert!(!suggested.iter().any(|source| source.title(&rt.state.store) == read[1]), "suggested no more");
+
+    // A question takes it along, its messages numbered after the conversation's.
+    click(&mut rt, "assistant-starter-summarize");
+    let asked = rt.state.asked.last().unwrap().clone();
+    assert_eq!(asked.reading.groups.len(), 2);
+    let conversation = asked.reading.groups[0].messages.len();
+    assert!(asked.reading.groups[1].messages.iter().all(|&(number, _)| number as usize > conversation));
+    assert!(asked.reading.groups[1].given <= asked.reading.groups[1].of);
+    answer(&mut rt, "Done.");
+
+    click(&mut rt, "assistant-source-1-remove");
+    assert_eq!(chips(&rt).len(), 1);
+    assert!(shows(&rt, "assistant-suggest-0"), "and it is suggested again");
+}
+
+#[test]
+fn a_mention_looks_through_the_mail_and_return_adds_what_is_highlighted() {
+    let (mut rt, _) = chatting();
+    type_text(&mut rt, "@");
+    assert!(offers(&rt), "the people of the conversation, before anything is typed");
+    type_text(&mut rt, "build");
+    let Adding::Offering { picks, .. } = &rt.state.panel.shown_chat().unwrap().adding else {
+        panic!("the nightly builds are found");
+    };
+    let kinds: Vec<&str> = picks
+        .iter()
+        .map(|pick| match pick.source {
+            Source::Person(_) => "person",
+            Source::Conversation(_) => "conversation",
+            Source::Search(_) => "search",
+            Source::Messages { .. } => "messages",
+        })
+        .collect();
+    assert_eq!(kinds, ["person", "conversation", "conversation", "search"], "who, which, then all of it");
+    let first = picks[0].source.title(&rt.state.store);
+
+    press(&mut rt, Key::Enter);
+    assert!(rt.state.asked.is_empty(), "Return added the mail; nothing was asked");
+    assert_eq!(chips(&rt), [chips(&rt)[0].clone(), first]);
+    assert_eq!(typed(&rt), "", "the mention is a chip now");
+    assert!(!offers(&rt));
+
+    // Typed within a question, the rest of it stays. One conversation found is offered as itself:
+    // all the words find would say no more.
+    type_text(&mut rt, "compare with @rust");
+    let Adding::Offering { picks, .. } = &rt.state.panel.shown_chat().unwrap().adding else {
+        panic!("the newsletter is found");
+    };
+    assert!(matches!(picks.last().unwrap().source, Source::Conversation(_)), "{picks:?}");
+    let last = picks.len() - 1;
+    press(&mut rt, Key::Up);
+    assert!(shows(&rt, &format!("{}-option-{last}", adding::LIST)));
+    press(&mut rt, Key::Enter);
+    assert_eq!(typed(&rt), "compare with ");
+    assert_eq!(chips(&rt).len(), 3);
+    assert_eq!(chips(&rt)[2], "This week in Rust: faster incremental builds", "Up went round to the last");
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.asked.len(), 1, "with no mention open, Return asks");
+    assert_eq!(rt.state.asked[0].reading.groups.len(), 3);
+}
+
+#[test]
+fn escape_sends_a_mentions_list_away_and_leaves_the_words() {
+    let (mut rt, _) = chatting();
+    type_text(&mut rt, "ask @rust");
+    assert!(offers(&rt));
+    press(&mut rt, Key::Escape);
+    assert!(!offers(&rt));
+    assert!(rt.state.panel.is_open(), "Escape closed the list, not the panel");
+    assert_eq!(typed(&rt), "ask @rust");
+    type_text(&mut rt, "y");
+    assert!(!offers(&rt), "it stays away for this mention");
+    assert_eq!(chips(&rt).len(), 1);
+
+    // A mention that finds nothing offers nothing.
+    rt.update(|host, _| host.panel.shown_chat_mut().unwrap().field.replace_text(String::new()));
+    type_text(&mut rt, "@zzzzqqqq");
+    assert!(!offers(&rt));
+    assert_eq!(rt.state.panel.shown_chat().unwrap().adding, Adding::Idle);
+}
+
+#[test]
+fn the_add_button_begins_a_mention_and_someones_mail_is_found_by_name() {
+    let mut rt = window(Selection::None, Offer::Ready);
+    click(&mut rt, "assistant-button");
+    assert!(shows(&rt, "assistant-no-mail"));
+    click(&mut rt, "assistant-add");
+    assert_eq!(typed(&rt), "@");
+    assert!(offers(&rt), "it says what to type");
+    assert!(says(&rt, "Type a name, a subject or a few words"));
+
+    type_text(&mut rt, "ploy");
+    let Adding::Offering { picks, .. } = &rt.state.panel.shown_chat().unwrap().adding else {
+        panic!("Ploy is found");
+    };
+    let Source::Person(person) = &picks[0].source else { panic!("people come first: {picks:?}") };
+    assert!(person.display_name().contains("Ploy"));
+    click(&mut rt, &format!("{}-option-0", adding::LIST));
+    assert_eq!(chips(&rt), ["Mail with Ploy Srisuk"]);
+    assert!(!shows(&rt, "assistant-no-mail"));
+    assert!(shows(&rt, "assistant-source-0-remove"));
+
+    // The same mail is never read twice.
+    type_text(&mut rt, "@ploy");
+    let chat = rt.state.panel.shown_chat().unwrap();
+    if let Adding::Offering { picks, .. } = &chat.adding {
+        assert!(!picks.iter().any(|pick| matches!(pick.source, Source::Person(_))), "{picks:?}");
+    }
+}
+
+#[test]
+fn a_message_cited_from_other_mail_shows_beside_the_chat_that_cited_it() {
+    let (mut rt, open) = chatting();
+    click(&mut rt, "assistant-suggest-0");
+    click(&mut rt, "assistant-starter-summarize");
+    let asked = rt.state.asked.last().unwrap().clone();
+    let &(number, other) = asked.reading.groups[1].messages.last().expect("the person has other mail");
+    answer(&mut rt, &format!("They wrote before [{number}]."));
+    let shown = rt.state.panel.shown;
+
+    let link = rt.elements().into_iter().find(|element| element.role == "link").expect("the citation is a link");
+    let [x, y, w, h] = link.rect;
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    settle(&mut rt);
+    assert_eq!(rt.state.shown, [other]);
+
+    // The app opens it in the reader; the chat that cited it stays.
+    rt.update(|host, _| {
+        host.selection = Selection::One(other);
+        assert!(!follow(host));
+    });
+    assert_eq!(rt.state.panel.shown, shown);
+    assert!(says(&rt, "They wrote before"));
+
+    // Other mail chosen in the list has the panel follow again, and back.
+    let store = fixture::demo();
+    let third = store
+        .messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX))
+        .iter()
+        .copied()
+        .find(|id| *id != other && !store.conversation(open).contains(id) && !store.conversation(other).contains(id))
+        .unwrap();
+    rt.update(|host, _| {
+        host.selection = Selection::One(third);
+        assert!(follow(host));
+    });
+    assert_ne!(rt.state.panel.shown, shown);
+    rt.update(|host, _| {
+        host.selection = Selection::One(open);
+        assert!(follow(host));
+    });
+    assert_eq!(rt.state.panel.shown, shown, "the chat about the conversation, as it was left");
+    assert_eq!(chips(&rt).len(), 2);
+}
+
+#[test]
+fn messages_added_from_their_menu_open_the_panel_and_are_read_with_what_is_chosen() {
+    let store = fixture::demo();
+    let open = design(&store);
+    let others: Vec<MessageId> = store
+        .messages_in(Scope::Mailbox(fixture::PERSONAL_INBOX))
+        .iter()
+        .copied()
+        .filter(|id| !store.conversation(open).contains(id))
+        .take(3)
+        .collect();
+    let mut rt = window(Selection::One(open), Offer::Ready);
+    rt.update(|host, _| add(host, &others[..1]));
+    settle(&mut rt);
+    assert!(rt.state.panel.is_open());
+    assert_eq!(chips(&rt).len(), 2, "its conversation, beside the one open");
+
+    rt.update(|host, _| {
+        add(host, &others[..1]);
+        add(host, &[open]);
+        add(host, &[]);
+    });
+    assert_eq!(chips(&rt).len(), 2, "mail the chat reads already is added once");
+
+    rt.update(|host, _| add(host, &others[1..]));
+    settle(&mut rt);
+    assert_eq!(chips(&rt)[2], "2 messages");
+
+    // Starting the chat over keeps the mail the person added.
+    click(&mut rt, "assistant-starter-summarize");
+    answer(&mut rt, "Done.");
+    click(&mut rt, "assistant-new");
+    assert!(shows(&rt, "assistant-starters"));
+    assert_eq!(chips(&rt).len(), 3);
 }
