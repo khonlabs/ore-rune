@@ -17,6 +17,7 @@ mod batch;
 mod changing;
 mod labels;
 mod messages;
+pub(crate) mod query;
 mod reading;
 mod searching;
 mod senders;

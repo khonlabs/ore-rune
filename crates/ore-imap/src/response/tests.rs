@@ -210,12 +210,32 @@ fn bodies_are_kept_by_their_section() {
 fn fetch_items_ore_didnt_ask_for_are_passed_over() {
     let fetch = fetched(
         "* 5 FETCH (ENVELOPE (\"date\" \"subj\" ((NIL NIL \"a\" \"b.c\")) NIL NIL NIL NIL NIL NIL NIL) \
-         BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"utf-8\") NIL NIL \"7BIT\" 3 1) X-GM-MSGID 1278455344230334865 UID 2)\r\n",
+         BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"utf-8\") NIL NIL \"7BIT\" 3 1) X-GM-WHATEVER 12 UID 2)\r\n",
     );
     assert_eq!(fetch.uid(), Some(2));
     assert_eq!(fetch.items[0], FetchItem::Other("ENVELOPE".into()));
     assert!(fetch.structure().is_some(), "the structure is read");
-    assert_eq!(fetch.items[2], FetchItem::Other("X-GM-MSGID".into()));
+    assert_eq!(fetch.items[2], FetchItem::Other("X-GM-WHATEVER".into()));
+}
+
+#[test]
+fn gmails_labels_and_ids_are_read() {
+    let fetch = fetched(
+        "* 7 FETCH (X-GM-THRID 1278455344230334865 X-GM-MSGID 1278455344230334866 \
+         X-GM-LABELS (\\Inbox \"\\\\Important\" Work \"Muy Importante\" {9}\r\nTrip/2026) UID 31)\r\n",
+    );
+    assert_eq!(fetch.uid(), Some(31));
+    assert_eq!(fetch.gmail_thread(), Some(1_278_455_344_230_334_865));
+    assert_eq!(fetch.gmail_message(), Some(1_278_455_344_230_334_866));
+    let labels: Vec<&[u8]> = fetch.gmail_labels().unwrap().iter().map(Vec::as_slice).collect();
+    assert_eq!(labels, [&b"\\Inbox"[..], b"\\Important", b"Work", b"Muy Importante", b"Trip/2026"]);
+}
+
+#[test]
+fn a_message_with_no_labels_has_an_empty_list() {
+    let fetch = fetched("* 2 FETCH (UID 4 X-GM-LABELS ())\r\n");
+    assert_eq!(fetch.gmail_labels(), Some(&[][..]));
+    assert_eq!(fetched("* 2 FETCH (UID 4)\r\n").gmail_labels(), None, "none were sent");
 }
 
 #[test]

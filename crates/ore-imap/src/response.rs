@@ -1,7 +1,7 @@
 //! What a server says, read into what it means: a command's outcome, the server's go-ahead, and
 //! the untagged data that comes with or between them (RFC 3501 §7, with CONDSTORE, UIDPLUS,
-//! ENABLE and the response codes of RFC 5530). Data Ore never reads is recognised and passed
-//! over ([`Data::Other`]).
+//! ENABLE, the response codes of RFC 5530 and what Gmail says of its labels and conversations,
+//! X-GM-EXT-1). Data Ore never reads is recognised and passed over ([`Data::Other`]).
 
 use jiff::Timestamp;
 
@@ -163,6 +163,30 @@ impl Fetch {
         })
     }
 
+    /// Gmail's labels on the message (X-GM-LABELS), as Gmail writes them.
+    pub fn gmail_labels(&self) -> Option<&[Vec<u8>]> {
+        self.items.iter().rev().find_map(|item| match item {
+            FetchItem::GmailLabels(labels) => Some(labels.as_slice()),
+            _ => None,
+        })
+    }
+
+    /// Gmail's id for the conversation the message is in (X-GM-THRID).
+    pub fn gmail_thread(&self) -> Option<u64> {
+        self.items.iter().rev().find_map(|item| match item {
+            FetchItem::GmailThread(thread) => Some(*thread),
+            _ => None,
+        })
+    }
+
+    /// Gmail's id for the message (X-GM-MSGID).
+    pub fn gmail_message(&self) -> Option<u64> {
+        self.items.iter().rev().find_map(|item| match item {
+            FetchItem::GmailMessage(message) => Some(*message),
+            _ => None,
+        })
+    }
+
     /// The bytes of the body section asked as `section` (`HEADER`, `` for the whole message), any
     /// case; none when the server didn't send it or sent NIL.
     pub fn body(&self, section: &str) -> Option<&[u8]> {
@@ -191,6 +215,14 @@ pub enum FetchItem {
         section: String,
         data: Option<Vec<u8>>,
     },
+    /// The labels Gmail files the message under (X-GM-LABELS): its own places as it writes them
+    /// (`\Inbox`, `\Important`), the person's by name, as their mailboxes are named.
+    GmailLabels(Vec<Vec<u8>>),
+    /// Gmail's id for the conversation the message is in (X-GM-THRID).
+    GmailThread(u64),
+    /// Gmail's id for the message, the same in each of its mailboxes the message shows in
+    /// (X-GM-MSGID).
+    GmailMessage(u64),
     /// An item Ore didn't ask for, named.
     Other(String),
 }
@@ -420,6 +452,9 @@ fn fetch_item(cursor: &mut Cursor<'_>) -> Result<FetchItem, Error> {
             cursor.expect(b')')?;
             FetchItem::ModSeq(modseq)
         }
+        ("X-GM-LABELS", None) => FetchItem::GmailLabels(cursor.astring_list()?),
+        ("X-GM-THRID", None) => FetchItem::GmailThread(cursor.number()?),
+        ("X-GM-MSGID", None) => FetchItem::GmailMessage(cursor.number()?),
         _ => {
             cursor.skip_value()?;
             FetchItem::Other(name)

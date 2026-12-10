@@ -210,8 +210,10 @@ ore-rune/
 │   ├── ore-sync/           sync กับ server และส่งเมล: `Session` (สิ่งที่ขอ server ทุกชนิด), `Transport` (สิ่งที่ส่งเมล),
 │   │                       `run(Job)` บน worker ของ account, `Syncing` (ระหว่าง state machine กับ store),
 │   │                       `imap::ImapSession` (session ของ IMAP), `imap::ImapTransport` (ส่งผ่าน SMTP + file สำเนาใน
-│   │                       Sent), `smtp` (ต่อ SMTP + sign in + แปลคำตอบ), `sign_in` (ลอง `Trial` ก่อนเก็บอะไร),
-│   │                       `Watch` + `Stop` (รอ server บอกเองว่าอะไรเปลี่ยน; `imap::ImapWatch`: IDLE บน Inbox),
+│   │                       Sent), `imap::GmailImapSession` + `GmailImapTransport` (Gmail ผ่าน IMAP ด้วย app password:
+│   │                       label ด้วย X-GM-EXT-1), `smtp` (ต่อ SMTP + sign in + แปลคำตอบ), `sign_in` (ลอง `Trial` ก่อนเก็บอะไร),
+│   │                       `Watch` + `Stop` (รอ server บอกเองว่าอะไรเปลี่ยน; `imap::ImapWatch`: IDLE บน Inbox หรือ All
+│   │                       Mail ของ Gmail),
 │   │                       `demo::DemoServer` (mail server ใน memory + `DemoWatch`), `demo::DemoCalendar` (service
 │   │                       ของปฏิทินใน memory), `google` (client ของ Ore ที่
 │   │                       Google: endpoint + scope; `Google` = การขอ API ใดของ Google ก็ได้: bearer token, คำปฏิเสธ,
@@ -912,7 +914,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   ต่อจนเมลแรก (`None` = ยังส่งจาก account แบบนั้นไม่ได้); `Providers` ตาม `Account::provider`: demo → `DemoServer` ใน memory
   (อันเดียวกันตั้งแต่ครั้งแรกที่ขอ), iCloud/IMAP → `ImapSession` + `ImapTransport` (`SmtpServer` + `ImapServer`) ที่ sign in ด้วย
   `Credentials` ของ account จาก keychain ตัวเดียวกับ `Keys` (`Providers::reaching(keychain, clients, http)`, จาก
-  `Outside::own`), Gmail → `GmailAccount` ต่อ account (อันเดียวกันตั้งแต่ครั้งแรกที่ขอ: session ของ worker, ของ download,
+  `Outside::own`), Gmail ด้วย app password → `GmailImapSession` + `GmailImapTransport` ด้วย `Credentials` แบบเดียวกัน, Gmail → `GmailAccount` ต่อ account (อันเดียวกันตั้งแต่ครั้งแรกที่ขอ: session ของ worker, ของ download,
   transport และ watch ใช้ `AccessTokens` ชุดเดียว ที่แลกด้วย `RefreshToken` ใน keychain และนาฬิกา `format::now`) เมื่อ copy นี้
   เป็น client ของ Google, Outlook → `GraphAccount` ต่อ account แบบเดียวกันเมื่อเป็น client ของ Microsoft (ไม่มี client → `None`);
   `Outside::memory` (demo, scene, test) ไปถึงแค่ demo
@@ -939,7 +941,7 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     แต่ละชิ้นปลุกหน้าต่าง, `Waking` ตอนจบ) generic ตาม session ที่ถือ (server เมลหรือ service ปฏิทิน); sync และดาวน์โหลดใช้
     `serve` (ผลเดียวต่องาน) บน `stream`, ค้นบน server ส่งทีละ part
 - **ปฏิทิน (`app/sync/calendars`)** — `Servers::calendar(account)` ให้ `CalendarSession` ที่ยังไม่ทำงานจน worker ส่ง job
-  (`None` = Ore ยังไม่เก็บปฏิทินของ account แบบนั้น: Outlook, iCloud, IMAP); `Providers`: demo → `DemoCalendar` ต่อ account
+  (`None` = Ore ยังไม่เก็บปฏิทินของ account แบบนั้น: Outlook, iCloud, IMAP, Gmail ด้วย app password ซึ่งไปไม่ถึงปฏิทิน); `Providers`: demo → `DemoCalendar` ต่อ account
   (`demo::calendar`, อันเดียวกันตั้งแต่ครั้งแรก), Gmail → `GoogleCalendarAccount::session()` บน `GoogleAccount` ตัวเดียวกับ Gmail
   (`AccessTokens` ชุดเดียว, quota ของ Google Calendar ชุดเดียวต่อ account). `CalendarSyncs` อยู่ใน `Syncs` (ใช้ `Servers` และ wake ร่วม): ทุก poll ตาม account ใน `MailStore`
   (account ใหม่ได้ `calendar::Syncing` + worker `ore-calendar` ของมันบน `serving::serve`, account ที่หาย = ปล่อย worker และ
@@ -1016,7 +1018,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     และเปิดได้แม้ offline; ใน Trash/Junk ก็ดึง (คนกำลังอ่านอยู่ตรงนั้น); disk ตอบไม่ได้ก็เงียบ เพราะ reader ยังดาวน์โหลดเองเมื่อแสดง
   - worker ที่หยุดเอง → เมลที่ reader รออยู่ขึ้น Failed ("Ore stopped downloading …"), ขอครั้งหน้าเริ่ม worker ใหม่
 - **watch (`app/sync/watching`)** — `Servers::watch(account)` ให้ watch ที่ยังไม่ต่อจนเริ่ม (demo → `DemoWatch`, iCloud/IMAP →
-  `ImapWatch` ด้วย `Credentials` เดียวกัน, Gmail → `GmailWatch` ของ `GmailAccount` เดียวกัน, ที่ Ore ยัง watch ไม่ได้ →
+  `ImapWatch` ด้วย `Credentials` เดียวกัน, Gmail ด้วย app password → `ImapWatch::all_mail`, Gmail → `GmailWatch` ของ
+  `GmailAccount` เดียวกัน, ที่ Ore ยัง watch ไม่ได้ →
   `None`); `Watcher` ต่อ account ข้าง worker:
   `Off { after }` | `On(Watching)` | `Never`
   - เริ่มเมื่อ full pass ที่จบหลัง `after` ไปถึง server แล้ว (`State::synced_at() > after`) — ไม่เริ่มคู่กับ pass แรก (รหัสผิดจะได้
@@ -1257,6 +1260,11 @@ reminder แบบ pop-up ของปฏิทินที่แสดงอย
     ใด ๆ หรือความเงียบ `renew` (ดูด้วย `fill_buf` ใต้ read timeout ก่อนกิน byte ไหน จึงไม่ตัด response กลางทาง) → `DONE` → tagged
     OK; คืน data ที่ได้ยิน (capability ที่มาระหว่างทางเรียนรู้ด้วย); server จบ IDLE เองก็รับ; BYE ระหว่างรอ → Closed พร้อมเหตุผล
     ทันที (server ปล่อยแล้ว ไม่ส่ง DONE); `list_matching(pattern)`, `examine` (SELECT แบบดูอย่างเดียว)
+  - **Gmail (X-GM-EXT-1)** — FETCH `X-GM-LABELS` (list ของ astring: label ของ Gmail เองเป็น atom เช่น `\Inbox` `\Important`
+    `\Sent` `\Draft` `\Trash` `\Spam` `\Starred`, ของผู้ใช้เป็นชื่อ folder ตามที่ server เขียน), `X-GM-THRID`, `X-GM-MSGID` →
+    `Fetch::gmail_labels/gmail_thread/gmail_message`; `uid_store_labels(set, ±, labels)` = `UID STORE ±X-GM-LABELS.SILENT (…)`
+    (label ของ Gmail เองส่งเป็น atom, อื่นเป็น string; ชุดว่างหรือไม่มี label = ไม่ส่ง); `SearchKey::GmailRaw` (คำค้นของ Gmail:
+    `X-GM-RAW`, ต้อง UTF-8 เมื่อมีอักษรนอก ASCII), `GmailThread`, `GmailMessage`, `GmailLabel`
   - **`Error`** — Closed (หลุด/เงียบนาน/BYE พร้อมเหตุผล) | Refused (NO) | Rejected (BAD) | Unsupported | Garbled | TooLarge
 - **`ore-smtp`** — `Client<S>` ส่งทีละ command รอ reply (`250-…` จนถึง `250 …`, บรรทัดไม่เกิน 4 KiB, ไม่เกิน 256 บรรทัด);
   EHLO ด้วย `[127.0.0.1]` (ไม่ใช่ `localhost` ที่บาง server นับเป็น spam); STARTTLS แบบเดียวกับ IMAP (ต้องมี, ไม่มี byte ค้าง,
@@ -1401,8 +1409,33 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   EXAMINE → `idle(9 นาที)` วนจนถูกหยุด (ต่ออายุก่อน 30 นาทีที่ server รอ และก่อน router ลืม connection ที่เงียบ); EXISTS/EXPUNGE/
   FETCH = ข่าวของ `SyncScope::Mailbox(INBOX)`; error → `Failed(failure(error))`; ถูกหยุดระหว่างรอ → `Stopped` ไม่ใช่ error ของ
   connection ที่ถูกวางสาย. watch แค่ Inbox: connection หนึ่งรอได้ mailbox เดียว และเมลมาที่นั่น — ที่อื่นรอ full pass
+- **Gmail ผ่าน IMAP (`imap::gmail`, `GmailImapSession<D: Dial>`)** — account Gmail ที่ sign in ด้วย app password
+  (`Provider::GmailImap`) อ่านเหมือน Gmail API: scope เดียว `SyncScope::Account`, `Organization::Labels`, เมลฉบับเดียวต่อข้อความ
+  (ไม่ซ้ำใน Inbox/Important/label) และ Archive = เอา `\Inbox` ออก. server ที่ไม่มี X-GM-EXT-1 → `Refused` ("isn’t Gmail’s")
+  - ที่ (`places::Places`) — folder ตาม SPECIAL-USE เท่านั้น (ไม่เดาจากชื่อ: label ชื่อ "Archive" ของผู้ใช้เป็น Custom) +
+    `\Important`; folder ที่เก็บเมลจริงคือ All Mail, Trash, Spam (`Folder`) ไม่มี All Mail (ปิด Show in IMAP) → `Refused`
+    ที่บอกให้เปิด; label ของเมล → mailbox ที่ file (`filed`: `\Inbox` → INBOX, `\Important`, `\Sent`, `\Draft`, label
+    ของผู้ใช้ตามชื่อ folder; `\Starred` เป็น flag; Trash/Spam file ใน folder ของมันเอง); label ที่ไม่รู้จัก → LIST ใหม่ครั้งเดียว
+    ยังไม่รู้จักก็จำไว้ว่าซ่อนจาก IMAP (`hidden`) ไม่ถามอีก; mailbox → สิ่งที่พูดกับ Gmail (`said`: label, folder Trash/Spam,
+    หรือ `Fixed` ที่ Gmail file เองเช่น Sent/Drafts/All Mail/Starred)
+  - cursor (`cursor::AccountCursor`) — `gmail-imap1` แล้วบรรทัดละ folder `<all|trash|spam> <cursor ของ IMAP> <ชื่อ folder>`;
+    folder ที่ชื่อเปลี่ยนหรือ UIDVALIDITY เปลี่ยน → อ่าน folder นั้นใหม่ (ชื่อเก่า vanished) ที่เหลือคงไว้
+  - อ่าน (`reading`) — แต่ละ pass SELECT ทุก folder ใหม่ (UIDNEXT/HIGHESTMODSEQ ของตอนนี้) แล้ว list ครั้งละ folder ละ batch
+    (All Mail ก่อน) พร้อม `X-GM-LABELS X-GM-THRID`; `thread_hint` = X-GM-THRID เป็นเลขฐาน 16 (ตัวเดียวกับ `threadId` ของ
+    Gmail API); จบ pass ตรวจ label/flag ที่เปลี่ยน (CHANGEDSINCE) → `placements` + `flags`; `older` อ่านย้อน folder แรกที่ยังไม่ถึงต้น
+  - เปลี่ยน (`changing`) — `Steps::of(work)`: flag, label ที่ใส่/เอาออก, folder ที่ย้ายเข้า (Trash/Spam), ออกจาก Trash/Spam;
+    ทีละ folder: label → `uid_store_labels`; เข้า Trash/Spam → MOVE (COPYUID ให้ชื่อใหม่); ออก → MOVE ไป INBOX แล้วหาชื่อใหม่ใน
+    All Mail จาก UIDNEXT เดิมด้วย X-GM-MSGID (ไม่ค้น: index ของ Gmail ช้า) แล้วใส่ label ที่ขอ และเอา `\Inbox` ออกถ้าไม่ได้ขอ;
+    `DeleteForever` = MOVE ไป Trash แล้ว EXPUNGE ที่นั่น (ใน Trash/Spam EXPUNGE เลย); draft = APPEND ลง Drafts แล้วหาชื่อใน
+    All Mail จาก UIDNEXT ด้วย Message-ID, ลบสำเนาที่มันแทนถาวร
+  - ค้น (`searching`) — `X-GM-RAW` ด้วยคำค้นแบบ Gmail API (`gmail::query::words`) ใน All Mail (+ Trash/Spam เมื่อค้นทุกที่),
+    mailbox ที่เลือก = `X-GM-LABELS` ของมันใน All Mail; conversation = `X-GM-THRID` จาก hint (ไม่มี → Message-ID)
+  - `GmailImapTransport` — ส่งผ่าน `smtp.gmail.com` ซึ่ง file ใน Sent เอง (`keeps_sent`, `file_sent` ไม่ทำอะไร);
+    `ImapWatch::all_mail` — IDLE บน All Mail (`\All`) ซึ่งมีทั้งเมลที่เข้าและที่ส่ง → ข่าวของ `SyncScope::Account`
 - **test** — `testing::TestServer`: IMAP server ใน memory ที่เก็บ mailbox, UID, flag, mod-sequence จริง และพูดกับ `Client`
   ตัวเดียวกับของจริงผ่าน connection ใน memory (เอา capability ออกได้ทีละตัว, ตัด connection, เปลี่ยนรหัสผ่าน, ให้เลขใหม่,
+  `TestServer::gmail()` เป็นของ Gmail (All Mail/Trash/Spam เก็บเมลพร้อม label, folder ของ label แสดง All Mail ใต้ label
+  นั้น และสิ่งที่ย้ายหรือ APPEND เข้าไปลง All Mail พร้อม label; FETCH/STORE/SEARCH ของ X-GM-EXT-1);
   สิ่งที่เกิดระหว่าง IDLE ตาม script: `while_idle([Idle::Deliver/Flag/Expunge/Quiet/Bye])` ทีละ IDLE, หมด script = วางสาย);
   มี test รอบเต็มกับ `MailStore` จริง (archive ที่นี่ → call → ชื่อใหม่ → sync: เมลเดิมอยู่ใน Archive ฉบับเดียว);
   `smtp::testing::TestSmtp`: SMTP server ใน memory (AUTH PLAIN, MAIL/RCPT/DATA, เก็บสิ่งที่รับ, ตอบขั้นไหนก็ได้แทนครั้งเดียว,
@@ -1443,7 +1476,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     draft ก็ยังรอใน Outbox
   - server ของ account (V9): `account_server` (account + protocol `imap`/`smtp` → host, port, security, username);
     `account.provider` เก็บแค่ชนิด (`codec::provider_tag`: Outlook ส่วนตัวเป็น `microsoft-personal`, ของที่ทำงานหรือโรงเรียน
-    เป็น `microsoft` ซึ่งเป็น tag ที่ Ore ก่อนนี้เขียนให้ทุก Outlook จึงอ่านเป็นของที่ทำงาน) — iCloud/IMAP ต้องมีครบสองแถว ชนิดอื่นไม่มีเลย, ขาด/เกิน/port
+    เป็น `microsoft` ซึ่งเป็น tag ที่ Ore ก่อนนี้เขียนให้ทุก Outlook จึงอ่านเป็นของที่ทำงาน, Gmail ที่ sign in ด้วย app password เป็น `gmail-imap`) — iCloud/IMAP/`gmail-imap` ต้องมีครบสองแถว ชนิดอื่นไม่มีเลย, ขาด/เกิน/port
     เกิน u16 → `Corrupt`; save account อีกครั้งเขียนแถวของมันใหม่ทั้งหมด. รหัสผ่านไม่เคยลงไฟล์นี้. Ore ก่อน V9 เพิ่ม account
     แบบนี้ไม่ได้ V9 จึงแค่สร้างตาราง
   - logo ของ domain (V11): ตาราง `logo` — ไม่ใช่เมล ไม่ผ่าน `Changes` (ดู Avatars)
@@ -1940,12 +1973,14 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 ไม่มีอะไรถูกเก็บจนกว่าการ sign in จะถูกรับ: sign in ก่อน แล้วจึงเก็บรหัส (หรือ refresh token) และเพิ่ม account
 
 - **domain (`adding`)** — `read(&Entered, &MailStore) -> Result<Trial, Problem>`: iCloud Mail (`Kind::Icloud`, ชื่อและ
-  ที่อยู่ `@icloud.com`/`@me.com`/`@mac.com` + app-specific password) หรือ Other Mail Server (`Kind::Imap`: host, port,
+  ที่อยู่ `@icloud.com`/`@me.com`/`@mac.com` + app-specific password), Gmail (`Kind::Gmail`: ที่อยู่ใดก็ได้รวม Workspace + app
+  password ที่ตัดช่องว่างออก, `Servers::gmail` = imap.gmail.com 993 / smtp.gmail.com 465 TLS ด้วยที่อยู่เต็ม, account ใหม่เป็น
+  `Provider::GmailImap` + `Organization::Labels`) หรือ Other Mail Server (`Kind::Imap`: host, port,
   TLS/STARTTLS, username ของ IMAP และ SMTP); `Problem { field, why }` บอกช่องแรกที่ต้องแก้ (ที่อยู่เต็ม, ยังไม่มีใน Ore,
   host เป็นแค่ชื่อ server, port เป็นเลข port); `Trial` = server ที่จะลอง + username ที่ลองตามลำดับต่อ server (iCloud: IMAP ลองชื่อหน้า
   `@` ก่อน, SMTP ลองที่อยู่เต็มก่อน); `Trial::renewing(account)` ลอง server ที่ account ใช้อยู่ด้วย username ที่มันรับแล้ว;
   `Trial::account(id, servers)` = account ใหม่พร้อม username ที่ server รับ; `why_not(NotSignedIn)` = ประโยคที่บอกว่า server
-  ไหนไม่รับเพราะอะไร (iCloud: เตือนเรื่อง app-specific password); `MailStore::fresh_account_id(random)` = id สุ่ม 63 bit ที่ไม่ซ้ำ
+  ไหนไม่รับเพราะอะไร (iCloud: เตือนเรื่อง app-specific password; Gmail: app password และ IMAP ที่ผู้ดูแล Workspace ปิดได้); `MailStore::fresh_account_id(random)` = id สุ่ม 63 bit ที่ไม่ซ้ำ
 - **domain ของเว็บ (`adding::web`)** — `Service::Google | Microsoft` (`Service::of(provider)`: Gmail, Microsoft),
   `signed_in(id, provider, email, name)` = account ใหม่ (Gmail + `Organization::Labels` หรือ `Microsoft(Directory)` +
   `Folders`, ชื่อจาก service ไม่มีก็ใช้ชื่อหน้า `@`); `Directory::of_tenant(tenant)` = `Personal` เฉพาะ tenant ที่ account
@@ -1953,19 +1988,25 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   ที่มีอยู่แล้ว (รู้ได้หลัง sign in เท่านั้น เพราะ service เป็นคนบอกว่าใคร); `Renewal { service, account, email }` + `mismatch`
   (sign in เป็น account อื่น → ประโยคบอกให้ใช้ account ของมันเอง); `WebSignIn::Add(Service) | Renew(Renewal)` (`service`,
   `hint` = address ของ account ที่ sign in ใหม่, `mismatch`); `Offer::Password(Kind) | Web(Service)`, `Offer::ALL` = iCloud
-  Mail, Gmail, Outlook, Other Mail Server
+  Mail, Gmail, Outlook, Other Mail Server; `Offer::instead` = อีกทางเพิ่มเมลเดียวกัน (Gmail บนหน้า Google ↔ app password)
 - **sign in (`ore_sync::sign_in`)** — IMAP ก่อนแล้ว SMTP, แต่ละ server ลองทีละ username: ถูกปฏิเสธ → username ถัดไป,
   อย่างอื่น (ไปไม่ถึง, คำตอบที่ไม่เข้าใจ) → จบเลยเพราะ username อื่นไม่ช่วย; connection ที่ sign in แล้ว LOGOUT/QUIT อย่างสุภาพ
   — worker ของ account ต่อเอง
 - **sheet (`features/accounts`)** — `Sheet { state: Closed | Open(Box<Form>) }`; `Form` ถือ `purpose` (`Add(Offer)` |
   `Renew { account, trial }` | `SignInAgain(Renewal)`), ช่องที่กรอก และ `phase` (`Entering(Option<Said>)` | `SigningIn` |
   `InBrowser(Browser)`, `Browser` = `Opening` | `Opened(page)` | `Unopened { page, why }`); `step(&mut Sheet, Event) ->
-  Effect`: `Add`/`Renew`/`Pick`/`Secure`/`Edited`/`Submitted`/`PageOpened`/`Cancel`/`SignedIn` → `None` |
+  Effect`: `Add`/`Renew`/`Pick`/`Instead`/`Secure`/`Edited`/`Submitted`/`PageOpened`/`Cancel`/`SignedIn` → `None` |
   `SignIn(Attempt)` | `StopSigningIn`; `Attempt::Password { trial, password, renewing }` | `Web(WebSignIn)`. Gmail และ
   Outlook ไม่ถามอะไร: ปุ่ม Sign In with Google…/Microsoft… → `InBrowser(Opening)`, browser เปิดหน้าแล้ว → ลิงก์ Open
   Google’s/Microsoft’s Page Again, เปิดไม่ได้ →
   callout บอกเหตุผล + ลิงก์ให้เปิดเอง; ระหว่างรอ ตัวเลือกชนิดอื่นถูกปิด; `offers(host)` ตัด service ที่ host sign in ไม่ได้
-  (`AccountsHost::signs_in_on`) ออกจากทั้ง sheet และ welcome. Sign In/Save หรือ Return อ่าน form (`Form::read` ผ่าน `adding::read`) ก่อน step: ไม่ผ่าน →
+  (`AccountsHost::signs_in_on`) ออกจากทั้ง sheet และ welcome แต่ให้ทางอื่นของมันแทนถ้ามี (Gmail → app password); segment ของ
+  Gmail เป็นทางใดทางหนึ่ง (เลือก segment ซ้ำคงทางที่เลือกไว้), ลิงก์ Use an App Password Instead / Sign In with Google Instead
+  (`Event::Instead`) สลับโดยเก็บสิ่งที่พิมพ์ไว้. หน้าตา (`sheet.rs`): body ทุกแบบเปิดด้วย guide — mark บน tile
+  (`ore_ui::widgets::glyph_tile` ตัวเดียวกับของ welcome; `KEY` รหัส, `LOCK` หน้าของ service, `MAIL` server อื่น) ข้างหัวเรื่อง
+  (วิธี sign in หรือ address ของ account ที่ต่ออายุ) + คำอธิบาย + ลิงก์ที่ช่วย (Create an App(-Specific) Password…, Open …’s
+  Page Again); ต้นแถวปุ่มเป็นสิ่งที่รอระหว่างรอ ไม่งั้นลิงก์ Instead (ถ้ามี); body เลื่อนได้ (`body_scrollable`) ปุ่มอยู่กับที่
+  เพราะ form ของ server อื่นสูงกว่าหน้าต่างเล็กสุด. Sign In/Save หรือ Return อ่าน form (`Form::read` ผ่าน `adding::read`) ก่อน step: ไม่ผ่าน →
   `Said::Field(problem)` ใต้ช่องนั้น, ผ่าน → `SigningIn` (ช่องรอ, Cancel = เลิกรอ); server ไม่รับ → `Said::Servers(why)` เหนือปุ่ม;
   แก้ช่องใดก็ล้างสิ่งที่บอกไว้; account ที่ถูกลบระหว่าง sheet ถามรหัส → sheet ปิด (`refresh`). label อยู่คอลัมน์ข้างช่อง
   (`LABEL_WIDTH` พอสำหรับ "App-Specific Password"), รหัสใน secure field กลายเป็น `Secret` เมื่อส่ง
@@ -2882,6 +2923,8 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 - **widgets** — `ore_ui::widgets`: `selectable` (ข้อความที่ลากเลือกและ copy ได้ แถบคลุมเป็น `Kit::selection` ของ Kit ที่วาดมัน —
   แถบของ Rune เองเป็นขาว 20% ซึ่งมองไม่เห็นบนหน้าสว่าง; ทางเดียวที่ทำให้ข้อความเลือกได้ `El::selectable` ตรง ๆ clippy ไม่ให้),
   empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ),
+  `glyph_tile` (glyph สี accent บน tile `layer_02` มุมโค้ง 2/9 ของด้าน: mark ของ welcome และ guide ของ sheet account — ซ่อนจาก
+  assistive technology เพราะคำอยู่ข้าง ๆ),
   `face` (logo ที่ decode แล้วบน `Scheme::logo_ground` หรือ avatar), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
   ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer; `dialog_inset` คือระยะนั้น) และ `ellipsis_toggle`
   (จุดสามจุด `icons::ELLIPSIS` บน pill เงียบ ๆ แบบ "Show trimmed content" ของ Gmail: rune-kit `Button` GhostMuted ขนาด Mini บนพื้น

@@ -60,6 +60,16 @@ impl Cursor {
         if fields.next()? != VERSION {
             return None;
         }
+        let cursor = Self::read(&mut fields)?;
+        fields.next().is_none().then_some(cursor)
+    }
+
+    pub fn write(&self) -> SyncCursor {
+        SyncCursor::new(format!("{VERSION} {}", self.fields()))
+    }
+
+    /// The cursor the next of `fields` write, as [`fields`](Self::fields) writes them.
+    pub fn read<'w>(fields: &mut impl Iterator<Item = &'w str>) -> Option<Self> {
         let validity = fields.next()?.parse().ok()?;
         let next = fields.next()?.parse().ok()?;
         let modseq = match fields.next()? {
@@ -68,13 +78,15 @@ impl Cursor {
         };
         let oldest = fields.next()?.parse().ok()?;
         let unlisted = uids(fields.next()?)?;
-        fields.next().is_none().then_some(Self { validity, next, modseq, oldest, unlisted })
+        Some(Self { validity, next, modseq, oldest, unlisted })
     }
 
-    pub fn write(&self) -> SyncCursor {
+    /// The cursor as fields between spaces, none of them empty or holding a space:
+    /// `<uidvalidity> <next> <modseq|-> <oldest> <unlisted|->`.
+    pub fn fields(&self) -> String {
         let modseq = self.modseq.map_or_else(|| "-".to_owned(), |modseq| modseq.to_string());
         let unlisted = if self.unlisted.is_empty() { "-".to_owned() } else { ranges(&self.unlisted) };
-        SyncCursor::new(format!("{VERSION} {} {} {modseq} {} {unlisted}", self.validity, self.next, self.oldest))
+        format!("{} {} {modseq} {} {unlisted}", self.validity, self.next, self.oldest)
     }
 
     /// Takes `found`, the UIDs from `next` on, as new mail still to list, and moves `next` past

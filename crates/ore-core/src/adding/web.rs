@@ -29,7 +29,7 @@ impl Service {
         match provider {
             Provider::Gmail => Some(Self::Google),
             Provider::Microsoft(_) => Some(Self::Microsoft),
-            Provider::Demo | Provider::Icloud(_) | Provider::Imap(_) => None,
+            Provider::Demo | Provider::Icloud(_) | Provider::Imap(_) | Provider::GmailImap(_) => None,
         }
     }
 }
@@ -117,7 +117,8 @@ impl WebSignIn {
 }
 
 /// What Add Account offers to add: an account that signs in to its servers with a password, or one
-/// that signs in on its service's page.
+/// that signs in on its service's page. Gmail is offered either way: on Google's page, or with an
+/// app password where Ore can't sign in there or the person would rather not ([`Offer::instead`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Offer {
     Password(Kind),
@@ -139,6 +140,16 @@ impl Offer {
             Self::Password(kind) => kind.name(),
             Self::Web(Service::Google) => "Gmail",
             Self::Web(Service::Microsoft) => "Outlook",
+        }
+    }
+
+    /// The other way to add the same mail, when it has one: Gmail on Google's page, or with an
+    /// app password.
+    pub fn instead(self) -> Option<Self> {
+        match self {
+            Self::Web(Service::Google) => Some(Self::Password(Kind::Gmail)),
+            Self::Password(Kind::Gmail) => Some(Self::Web(Service::Google)),
+            Self::Web(Service::Microsoft) | Self::Password(Kind::Icloud | Kind::Imap) => None,
         }
     }
 }

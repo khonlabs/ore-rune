@@ -163,6 +163,14 @@ impl Form {
         &self.purpose
     }
 
+    /// What it adds, while it adds an account.
+    pub fn offer(&self) -> Option<Offer> {
+        match &self.purpose {
+            Purpose::Add(offer) => Some(*offer),
+            Purpose::Renew { .. } | Purpose::SignInAgain(_) => None,
+        }
+    }
+
     /// The kind of account it adds or renews, when that signs in with a password.
     pub fn kind(&self) -> Option<Kind> {
         match &self.purpose {
@@ -255,7 +263,7 @@ impl Form {
         }
         let filled = |edit: &TextEdit| !edit.text.trim().is_empty();
         match &self.purpose {
-            Purpose::Add(Offer::Password(Kind::Icloud)) => self.email.text.contains('@'),
+            Purpose::Add(Offer::Password(Kind::Icloud | Kind::Gmail)) => self.email.text.contains('@'),
             Purpose::Add(Offer::Password(Kind::Imap)) => {
                 self.email.text.contains('@') && filled(&self.imap.host) && filled(&self.smtp.host)
             }
@@ -316,8 +324,12 @@ pub enum Event<'a> {
     Add(Offer),
     /// Update Password or Sign In Again: the sheet opens on what `account` signs in with.
     Renew(&'a Account),
-    /// Another kind of account was picked, while one is added.
+    /// Another kind of account was picked, while one is added. Picking the mail added already,
+    /// the other way ([`Offer::instead`]), keeps the way the person chose.
     Pick(Offer),
+    /// The other way to add the same mail was chosen, while one is added: Gmail with an app
+    /// password rather than on Google's page, or the other way round.
+    Instead,
     /// Another way of making a server's connections private was picked.
     Secure(Protocol, Security),
     /// The person changed what a field holds.
@@ -396,9 +408,20 @@ fn open(state: &mut State, purpose: Purpose) -> Effect {
 /// Moves on a form the person is filling in.
 fn enter(form: &mut Form, event: Event<'_>) -> Effect {
     match event {
-        Event::Pick(offer) if matches!(form.purpose, Purpose::Add(_)) => {
-            form.purpose = Purpose::Add(offer);
-            form.phase = Phase::Entering(None);
+        Event::Pick(offer) => {
+            if let Purpose::Add(added) = form.purpose
+                && added != offer
+                && added.instead() != Some(offer)
+            {
+                form.purpose = Purpose::Add(offer);
+                form.phase = Phase::Entering(None);
+            }
+        }
+        Event::Instead => {
+            if let Some(other) = form.offer().and_then(Offer::instead) {
+                form.purpose = Purpose::Add(other);
+                form.phase = Phase::Entering(None);
+            }
         }
         Event::Secure(protocol, security) => {
             form.server_mut(protocol).security = security;

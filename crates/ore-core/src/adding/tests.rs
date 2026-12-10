@@ -5,6 +5,10 @@ fn icloud(email: &str, password: &str) -> Entered {
     Entered { email: email.to_owned(), password: Secret::new(password), ..Entered::new(Kind::Icloud) }
 }
 
+fn gmail(email: &str, password: &str) -> Entered {
+    Entered { email: email.to_owned(), password: Secret::new(password), ..Entered::new(Kind::Gmail) }
+}
+
 /// An account on `imap_host` and `smtp_host`, as `email`, with the rest as entered fresh.
 fn other(email: &str, imap_host: &str, smtp_host: &str) -> Entered {
     let mut entered = Entered::new(Kind::Imap);
@@ -49,8 +53,41 @@ fn icloud_mail_signs_in_only_with_an_icloud_address() {
 }
 
 #[test]
+fn gmail_is_signed_in_to_as_the_whole_address_whatever_its_domain() {
+    for email in ["ploy@gmail.com", "ploy@googlemail.com", "ploy@ploy.example"] {
+        let trial = read(&gmail(email, "abcd efgh ijkl mnop"), &MailStore::new()).unwrap();
+        let servers = Servers::gmail(email);
+        assert_eq!((tried(&trial.imap), tried(&trial.smtp)), (vec![servers.imap], vec![servers.smtp]), "{email}");
+    }
+    let servers = Servers::gmail("ploy@gmail.com");
+    let ends = |server: &Server| (server.host.clone(), server.port, server.security);
+    assert_eq!(ends(&servers.imap), ("imap.gmail.com".to_owned(), 993, Security::Tls));
+    assert_eq!(ends(&servers.smtp), ("smtp.gmail.com".to_owned(), 465, Security::Tls));
+}
+
+#[test]
+fn a_gmail_account_added_with_an_app_password_files_with_labels_and_renews_it() {
+    let trial = read(&gmail("ploy@gmail.com", "abcd"), &MailStore::new()).unwrap();
+    let servers = Servers::gmail("ploy@gmail.com");
+    let account = trial.account(AccountId(7), servers.clone());
+    assert_eq!(account.provider, Provider::GmailImap(servers.clone()));
+    assert_eq!(account.organization, Organization::Labels);
+
+    let renewing = Trial::renewing(&account).unwrap();
+    assert_eq!((renewing.kind, tried(&renewing.imap)), (Kind::Gmail, vec![servers.imap]));
+    let refused = NotSignedIn { protocol: Protocol::Imap, error: ServerError::SignInRefused(String::new()) };
+    let why = renewing.why_not(&refused);
+    assert!(why.contains("app password") && why.contains("IMAP off"), "{why}");
+}
+
+#[test]
 fn an_app_specific_password_loses_the_spaces_it_was_pasted_with_and_any_other_is_kept_whole() {
     assert_eq!(Kind::Icloud.password(" abcd efgh\nijkl-mnop ").expose(), "abcdefghijkl-mnop");
+    assert_eq!(Kind::Gmail.password("abcd efgh ijkl mnop").expose(), "abcdefghijklmnop");
+    assert_eq!(
+        problem(&gmail("ploy@gmail.com", "  ")),
+        Problem::new(Field::Password, "Enter an app password for Ore.")
+    );
     assert_eq!(Kind::Imap.password(" correct horse ").expose(), " correct horse ");
 
     let refused = problem(&icloud("ploy@icloud.com", " \n "));

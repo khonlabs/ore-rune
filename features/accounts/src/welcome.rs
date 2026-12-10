@@ -1,8 +1,8 @@
 //! The window before Ore has any account: a welcome, and a button to add each kind of account.
 
 use ore_core::adding::{Kind, Offer, Service};
-use ore_ui::{Scheme, icons, space};
-use rune::{Align, El, TextStyle, col, el, icon, text};
+use ore_ui::{Scheme, icons, space, widgets};
+use rune::{Align, El, TextStyle, col, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use crate::{AccountsHost, add, offers};
@@ -19,13 +19,7 @@ const BUTTON_WIDTH: f32 = 30.0 * space::GRID;
 /// The welcome, filling what it is laid in.
 pub fn view<H: AccountsHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let tile = el()
-        .size(TILE, TILE)
-        .radius(space::MD)
-        .fill(k.c.layer_02)
-        .center()
-        .a11y_hidden()
-        .child(icon(&icons::INBOX, MARK).color(k.c.icon_accent));
+    let tile = widgets::glyph_tile(k, &icons::INBOX, TILE, MARK);
     let title = TextStyle { size: TITLE.0, line_height: TITLE.1, ..k.ty.body_medium };
     let words = col()
         .gap(space::SM)
@@ -58,7 +52,7 @@ pub fn view<H: AccountsHost>(host: &H, scheme: &Scheme) -> El {
 pub(crate) fn key(offer: Offer) -> &'static str {
     match offer {
         Offer::Password(Kind::Icloud) => "welcome-add-icloud",
-        Offer::Web(Service::Google) => "welcome-add-gmail",
+        Offer::Web(Service::Google) | Offer::Password(Kind::Gmail) => "welcome-add-gmail",
         Offer::Web(Service::Microsoft) => "welcome-add-outlook",
         Offer::Password(Kind::Imap) => "welcome-add-imap",
     }

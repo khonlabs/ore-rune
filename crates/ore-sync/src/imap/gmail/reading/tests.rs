@@ -1,0 +1,167 @@
+use ore_core::{RemoteMailboxId, SyncScope};
+
+use crate::Session;
+use crate::imap::testing::gmail::{ALL_MAIL, SPAM, TRASH, in_all_mail, in_spam, in_trash};
+use crate::imap::testing::{Held, TestServer, note};
+
+fn mailboxes(names: &[&str]) -> Vec<RemoteMailboxId> {
+    names.iter().map(|name| RemoteMailboxId::new(*name)).collect()
+}
+
+/// Gmail with a note in each place a message can be: the Inbox, labelled Work and Important;
+/// archived; sent; trashed, labelled Work; and in Spam.
+fn gmail() -> TestServer {
+    let server = TestServer::gmail();
+    server.add_label("Work");
+    server.deliver_labelled(ALL_MAIL, &note(1), &["\\Seen"], &["\\Inbox", "\\Important", "Work"]);
+    server.deliver_labelled(ALL_MAIL, &note(2), &["\\Seen", "\\Flagged"], &["\\Starred"]);
+    server.deliver_labelled(ALL_MAIL, &note(3), &["\\Seen"], &["\\Sent"]);
+    server.deliver_labelled(TRASH, &note(4), &[], &["Work"]);
+    server.deliver_labelled(SPAM, &note(5), &[], &[]);
+    server
+}
+
+#[test]
+fn each_message_is_read_once_filed_in_each_mailbox_its_labels_name() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    let taken = held.sync_through(&mut session, &SyncScope::Account);
+    assert_eq!(taken.len(), 3, "a folder's batch at a time: All Mail, Trash, then Spam");
+    let filed = |reference| held.messages.get(&reference).map(|header| header.mailboxes.clone());
+    assert_eq!(filed(in_all_mail(1)), Some(mailboxes(&["INBOX", "[Gmail]/Important", "Work"])));
+    assert_eq!(filed(in_all_mail(2)), Some(Vec::new()), "archived, and Starred follows the flag");
+    assert_eq!(filed(in_all_mail(3)), Some(mailboxes(&["[Gmail]/Sent Mail"])));
+    assert_eq!(filed(in_trash(1)), Some(mailboxes(&["[Gmail]/Trash", "Work"])));
+    assert_eq!(filed(in_spam(1)), Some(mailboxes(&["[Gmail]/Spam"])));
+    assert_eq!(held.messages.len(), 5);
+    let hint = held.messages[&in_all_mail(1)].thread_hint.clone();
+    assert_eq!(hint, Some(format!("{:x}", server.thread(ALL_MAIL, 1))), "Gmail's conversation, as its API writes it");
+    assert!(taken.iter().all(|changes| changes.scope == SyncScope::Account));
+    assert!(taken[2].reached_end);
+}
+
+#[test]
+fn new_mail_in_any_folder_is_read_by_the_next_sync() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    server.deliver_labelled(ALL_MAIL, &note(6), &[], &["\\Inbox"]);
+    server.deliver_labelled(TRASH, &note(7), &[], &[]);
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    let mut new: Vec<_> = changes.upserts.iter().map(|header| header.subject.clone()).collect();
+    new.sort();
+    assert_eq!(new, ["Note 6"], "one folder's new mail at a time");
+    assert!(changes.more());
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    assert_eq!(changes.upserts.iter().map(|header| header.subject.as_str()).collect::<Vec<_>>(), ["Note 7"]);
+    assert!(!changes.more());
+}
+
+#[test]
+fn labels_and_flags_changed_elsewhere_are_read_at_the_end_of_a_pass() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    server.set_labels(ALL_MAIL, 1, &["Work"]);
+    server.set_flags(ALL_MAIL, 3, &[]);
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    assert!(changes.placements.contains(&(in_all_mail(1), mailboxes(&["Work"]))), "archived elsewhere");
+    assert!(
+        changes
+            .flags
+            .iter()
+            .any(|(reference, flags)| *reference == in_all_mail(3) && !flags.contains(ore_core::Flags::SEEN))
+    );
+    let unchanged = changes.flags.iter().filter(|(reference, _)| *reference == in_all_mail(2)).count();
+    assert_eq!(unchanged, 0, "only what changed since the last pass is read again");
+}
+
+#[test]
+fn messages_gone_from_their_folder_vanish() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    server.expunge(ALL_MAIL, 2);
+    server.expunge(TRASH, 1);
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    assert_eq!(changes.vanished, [in_all_mail(2), in_trash(1)]);
+}
+
+#[test]
+fn a_folder_numbered_afresh_is_read_anew_the_names_it_had_gone() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    server.renumber(TRASH);
+    let changes = held.sync(&mut session, &SyncScope::Account);
+    assert!(!changes.reset, "the rest of the account is kept");
+    assert_eq!(changes.vanished, [in_trash(1)]);
+    let renamed = crate::imap::testing::named(TRASH, server.validity(TRASH), 1);
+    assert_eq!(changes.upserts.iter().map(|header| header.reference.clone()).collect::<Vec<_>>(), [renamed]);
+    assert_eq!(held.messages.len(), 5);
+}
+
+#[test]
+fn a_label_gmail_hides_from_imap_is_passed_over_after_listing_the_folders_again_once() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    session.mailboxes().unwrap();
+    server.deliver_labelled(ALL_MAIL, &note(6), &[], &["\\Inbox", "Hidden"]);
+    server.add_label("Later");
+    server.deliver_labelled(ALL_MAIL, &note(7), &[], &["Later"]);
+    server.take_commands();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    let lists = server.take_commands().iter().filter(|command| command.starts_with("LIST")).count();
+    assert_eq!(lists, 1, "listed again once, for both");
+    assert_eq!(held.messages[&in_all_mail(4)].mailboxes, mailboxes(&["INBOX"]));
+    assert_eq!(held.messages[&in_all_mail(5)].mailboxes, mailboxes(&["Later"]), "a label new since is learnt");
+
+    server.deliver_labelled(ALL_MAIL, &note(8), &[], &["Hidden"]);
+    held.sync_through(&mut session, &SyncScope::Account);
+    let lists = server.take_commands().iter().filter(|command| command.starts_with("LIST")).count();
+    assert_eq!(lists, 0, "a label hidden from IMAP isn't asked about again");
+}
+
+#[test]
+fn older_mail_is_read_back_from_all_mail_first() {
+    let server = TestServer::gmail();
+    for n in 1..=203 {
+        server.deliver_labelled(ALL_MAIL, &note(n), &[], &[]);
+    }
+    server.deliver_labelled(TRASH, &note(300), &[], &[]);
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    let taken = held.sync_through(&mut session, &SyncScope::Account);
+    assert!(!taken.last().unwrap().reached_end, "the first read lists All Mail's newest");
+    assert_eq!(held.messages.len(), 201);
+    let older = held.older(&mut session, &SyncScope::Account);
+    let mut subjects: Vec<_> = older.upserts.iter().map(|header| header.subject.clone()).collect();
+    subjects.sort();
+    assert_eq!(subjects, ["Note 1", "Note 2", "Note 3"]);
+    assert!(older.reached_end);
+    assert_eq!(held.messages.len(), 204);
+}
+
+#[test]
+fn messages_read_again_are_listed_with_their_labels_or_vanish() {
+    let server = gmail();
+    let mut session = server.gmail_session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &SyncScope::Account);
+    server.set_labels(ALL_MAIL, 3, &["\\Sent", "Work"]);
+    server.expunge(SPAM, 1);
+    let sets = session.refetch(&[in_all_mail(3), in_spam(1), ore_core::RemoteRef::new("garbled")]).unwrap();
+    assert_eq!(sets.len(), 1);
+    assert_eq!(sets[0].scope, SyncScope::Account);
+    assert_eq!(sets[0].upserts.len(), 1);
+    assert_eq!(sets[0].upserts[0].mailboxes, mailboxes(&["[Gmail]/Sent Mail", "Work"]));
+    let mut vanished = sets[0].vanished.clone();
+    vanished.sort();
+    assert_eq!(vanished, [in_spam(1), ore_core::RemoteRef::new("garbled")]);
+}

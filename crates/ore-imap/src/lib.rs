@@ -1,7 +1,8 @@
 //! IMAP for Ore: a client that speaks IMAP4rev1 (RFC 3501) with the extensions Ore reads mail
-//! by (CONDSTORE, ENABLE, UIDPLUS, MOVE, LITERAL+, SASL-IR, SPECIAL-USE, IDLE) over any connection
-//! that reads and writes bytes. It knows nothing of Ore's mail: it says what the server said, and the
-//! IMAP session in `ore-sync` makes Ore's sense of it.
+//! by (CONDSTORE, ENABLE, UIDPLUS, MOVE, LITERAL+, SASL-IR, SPECIAL-USE, IDLE, and Gmail's labels
+//! and conversations, X-GM-EXT-1) over any connection that reads and writes bytes. It knows nothing
+//! of Ore's mail: it says what the server said, and the IMAP session in `ore-sync` makes Ore's
+//! sense of it.
 //!
 //! A [`Client`] sends one command at a time and reads until the command's outcome, gathering the
 //! untagged data that came on the way. Signing in asks for a [`Private`] connection, so a password

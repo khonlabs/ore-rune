@@ -79,6 +79,21 @@ pub fn avatar(k: &Kit, initials: &str) -> El {
         .child(text(initials.to_owned()).font(k.ty.small_medium).color(k.c.text_muted))
 }
 
+/// How round a [`glyph_tile`]'s corners are, for its side: 16 on the welcome's 72.
+const TILE_ROUNDING: f32 = 2.0 / 9.0;
+
+/// `glyph` in the accent colour, `mark` points across, on a quiet tile `side` points square: what
+/// a welcome or a sheet is about, at a glance. Words beside it say so to assistive technology,
+/// so the tile says nothing itself.
+pub fn glyph_tile(k: &Kit, glyph: &'static Icon, side: f32, mark: f32) -> El {
+    el().size(side, side)
+        .radius(side * TILE_ROUNDING)
+        .fill(k.c.layer_02)
+        .center()
+        .a11y_hidden()
+        .child(icon(glyph, mark).color(k.c.icon_accent))
+}
+
 /// How much of a logo's disc is left around it, each side: a logo's own edge is often its art.
 const LOGO_INSET: f32 = AVATAR * 0.18;
 

@@ -35,21 +35,27 @@ impl Command {
     /// A space and `bytes` as a string: quoted when they're 7-bit text, a literal otherwise.
     pub(crate) fn string(mut self, bytes: &[u8]) -> Self {
         self.text(b" ");
-        if bytes.iter().all(|&byte| matches!(byte, 0x01..=0x7f) && byte != b'\r' && byte != b'\n') {
-            let mut quoted = Vec::with_capacity(bytes.len() + 2);
-            quoted.push(b'"');
-            for &byte in bytes {
-                if byte == b'"' || byte == b'\\' {
-                    quoted.push(b'\\');
-                }
-                quoted.push(byte);
+        self.push_string(bytes)
+    }
+
+    /// A space and Gmail's `label` (X-GM-EXT-1): one of its own (`\Inbox`) as the atom Gmail
+    /// writes it, the person's as a string.
+    pub(crate) fn label(mut self, label: &[u8]) -> Self {
+        self.text(b" ");
+        self.push_label(label)
+    }
+
+    /// A space and Gmail's `labels` in parentheses, each as [`label`](Self::label) writes it.
+    pub(crate) fn labels(mut self, labels: &[&[u8]]) -> Self {
+        self.text(b" (");
+        for (index, label) in labels.iter().enumerate() {
+            if index > 0 {
+                self.text(b" ");
             }
-            quoted.push(b'"');
-            self.text(&quoted);
-            self
-        } else {
-            self.push_literal(bytes)
+            self = self.push_label(label);
         }
+        self.text(b")");
+        self
     }
 
     /// A space and `bytes` as a literal, whatever they hold: a message, as APPEND sends it.
@@ -69,6 +75,34 @@ impl Command {
         &self.pieces
     }
 
+    fn push_label(mut self, label: &[u8]) -> Self {
+        if is_gmails_own(label) {
+            self.text(label);
+            self
+        } else {
+            self.push_string(label)
+        }
+    }
+
+    /// `bytes` as a string: quoted when they're 7-bit text, a literal otherwise.
+    fn push_string(mut self, bytes: &[u8]) -> Self {
+        if bytes.iter().all(|&byte| matches!(byte, 0x01..=0x7f) && byte != b'\r' && byte != b'\n') {
+            let mut quoted = Vec::with_capacity(bytes.len() + 2);
+            quoted.push(b'"');
+            for &byte in bytes {
+                if byte == b'"' || byte == b'\\' {
+                    quoted.push(b'\\');
+                }
+                quoted.push(byte);
+            }
+            quoted.push(b'"');
+            self.text(&quoted);
+            self
+        } else {
+            self.push_literal(bytes)
+        }
+    }
+
     fn push_literal(mut self, bytes: &[u8]) -> Self {
         self.pieces.push(Piece::Literal(bytes.to_vec()));
         self
@@ -80,6 +114,11 @@ impl Command {
             _ => self.pieces.push(Piece::Text(bytes.to_vec())),
         }
     }
+}
+
+/// Whether `label` is one of Gmail's own (`\\Inbox`, `\\Important`): a backslash and letters.
+fn is_gmails_own(label: &[u8]) -> bool {
+    matches!(label, [b'\\', rest @ ..] if !rest.is_empty() && rest.iter().all(u8::is_ascii_alphabetic))
 }
 
 #[cfg(test)]

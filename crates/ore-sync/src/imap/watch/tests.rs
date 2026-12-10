@@ -125,3 +125,30 @@ fn a_server_that_lets_go_while_ore_waits_fails_the_watch_saying_why() {
     let Unwatched::Failed(ServerError::Unavailable(why)) = ended else { panic!("failed: {ended:?}") };
     assert!(why.contains("Autologout"), "{why}");
 }
+
+#[test]
+fn gmail_is_watched_in_all_mail_and_its_news_is_of_the_whole_account() {
+    let server = TestServer::gmail();
+    server.while_idle([
+        Idle::Deliver { mailbox: crate::imap::testing::gmail::ALL_MAIL, source: note(1) },
+        Idle::Deliver { mailbox: crate::imap::testing::gmail::TRASH, source: note(2) },
+    ]);
+    server.take_commands();
+    let mut heard = Vec::new();
+    let ended = ImapWatch::all_mail(server.dial(keeping(Some(PASSWORD)))).watch(&Stop::new(), &mut |scope| {
+        heard.push(scope);
+    });
+    assert_eq!(heard, [SyncScope::Account], "what reaches Trash alone waits for the next pass");
+    assert!(hung_up(&ended), "{ended:?}");
+    let commands = server.take_commands();
+    assert!(commands.iter().any(|command| command.starts_with("EXAMINE \"[Gmail]/All Mail\"")), "{commands:?}");
+}
+
+#[test]
+fn a_gmail_account_whose_all_mail_isn_t_shown_can_t_be_watched() {
+    let server = TestServer::gmail();
+    server.hide(crate::imap::testing::gmail::ALL_MAIL);
+    let ended = ImapWatch::all_mail(server.dial(keeping(Some(PASSWORD)))).watch(&Stop::new(), &mut |_| {});
+    assert!(matches!(ended, Unwatched::Failed(_)), "{ended:?}");
+    assert!(!asked(&server).contains(&"IDLE".to_owned()));
+}

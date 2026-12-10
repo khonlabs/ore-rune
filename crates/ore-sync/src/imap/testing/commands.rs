@@ -6,7 +6,7 @@ use ore_mime::part::{self, Part};
 use ore_mime::transfer::decode_base64;
 
 use super::connection::{Connection, Token};
-use super::{Idle, Message, State};
+use super::{Idle, Message, State, gmail};
 
 /// The answer to `tokens`, a whole command, tag first.
 pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[Token]) -> Vec<u8> {
@@ -94,6 +94,10 @@ fn sign_in(state: &State, username: &str, password: &str) -> Done {
 fn select(state: &State, connection: &mut Connection, name: &str, out: &mut Out) -> Result<(), String> {
     connection.selected = None;
     let mailbox = state.mailbox(name).ok_or("NO [NONEXISTENT] No such mailbox")?;
+    let unselectable = mailbox.attributes.iter().any(|attribute| attribute.eq_ignore_ascii_case("\\Noselect"));
+    if unselectable || mailbox.view.is_some() {
+        return Err("NO [CANNOT] Ore’s test server doesn’t open that folder".to_owned());
+    }
     out.line("* FLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft $Forwarded)");
     out.line(&format!("* {} EXISTS", mailbox.messages.len()));
     out.line(&format!("* OK [UIDVALIDITY {}] UIDs valid", mailbox.validity));
@@ -207,6 +211,13 @@ enum Key {
     Flag(&'static str, bool),
     Not(Box<Key>),
     Or(Box<Key>, Box<Key>),
+    /// Gmail's search words (X-GM-RAW).
+    GmailWords(String),
+    /// Under Gmail's label (X-GM-LABELS).
+    GmailLabel(String),
+    /// Gmail's id for the message (X-GM-MSGID), or for its conversation (X-GM-THRID).
+    GmailId(u64),
+    GmailThread(u64),
 }
 
 impl Key {
@@ -226,6 +237,10 @@ impl Key {
             Self::Flag(flag, set) => message.flags.iter().any(|f| f.eq_ignore_ascii_case(flag)) == *set,
             Self::Not(key) => !key.matches(uid, message),
             Self::Or(one, other) => one.matches(uid, message) || other.matches(uid, message),
+            Self::GmailWords(query) => gmail::holds_words(message, query),
+            Self::GmailLabel(label) => message.labels.iter().any(|on| on.eq_ignore_ascii_case(label)),
+            Self::GmailId(id) => message.gmail_id == *id,
+            Self::GmailThread(thread) => message.thread == *thread,
         }
     }
 }
@@ -253,6 +268,10 @@ fn search_key<'t>(tokens: &mut std::iter::Peekable<impl Iterator<Item = &'t Toke
         "UNSEEN" => Key::Flag("\\Seen", false),
         "FLAGGED" => Key::Flag("\\Flagged", true),
         "UNFLAGGED" => Key::Flag("\\Flagged", false),
+        "X-GM-RAW" => Key::GmailWords(text()?),
+        "X-GM-LABELS" => Key::GmailLabel(text()?),
+        "X-GM-MSGID" => Key::GmailId(text()?.parse().map_err(|_| "BAD An id".to_owned())?),
+        "X-GM-THRID" => Key::GmailThread(text()?.parse().map_err(|_| "BAD An id".to_owned())?),
         "NOT" => Key::Not(Box::new(search_key(tokens)?)),
         "OR" => {
             let one = search_key(tokens)?;
@@ -319,6 +338,9 @@ fn fetch_item(uid: u32, message: &Message, item: &str) -> Vec<u8> {
         }
         "RFC822.SIZE" => format!("RFC822.SIZE {}", message.source.len()).into_bytes(),
         "BODYSTRUCTURE" => format!("BODYSTRUCTURE {}", structure(&part::parse(&message.source))).into_bytes(),
+        "X-GM-LABELS" => gmail::labels_item(message).into_bytes(),
+        "X-GM-MSGID" => format!("X-GM-MSGID {}", message.gmail_id).into_bytes(),
+        "X-GM-THRID" => format!("X-GM-THRID {}", message.thread).into_bytes(),
         _ => {
             let Some(section) = upper.strip_prefix("BODY.PEEK[").or_else(|| upper.strip_prefix("BODY[")) else {
                 return format!("{item} NIL").into_bytes();
@@ -420,7 +442,7 @@ fn parameters(params: &[(&str, Option<&str>)]) -> String {
 }
 
 /// `text` as an IMAP string: quoted, or a literal when it isn't plain ASCII.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     if text.bytes().all(|byte| (0x20..0x7f).contains(&byte)) {
         format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
@@ -430,23 +452,31 @@ fn quoted(text: &str) -> String {
 
 fn store(state: &mut State, connection: &Connection, args: &[Token]) -> Done {
     let ranges = set(&args[0].text());
-    let adding = match args[1].text().to_ascii_uppercase().as_str() {
-        "+FLAGS.SILENT" | "+FLAGS" => true,
-        "-FLAGS.SILENT" | "-FLAGS" => false,
+    let change = args[1].text().to_ascii_uppercase();
+    let change = change.strip_suffix(".SILENT").unwrap_or(&change);
+    let (adding, labels) = match change {
+        "+FLAGS" => (true, false),
+        "-FLAGS" => (false, false),
+        "+X-GM-LABELS" if state.offers("X-GM-EXT-1") => (true, true),
+        "-X-GM-LABELS" if state.offers("X-GM-EXT-1") => (false, true),
         other => return Err(format!("BAD {other}")),
     };
-    let Token::List(flags) = &args[2] else { return Err("BAD Flags come in a list".to_owned()) };
-    let flags: Vec<String> = flags.iter().map(Token::text).collect();
+    let Token::List(names) = &args[2] else { return Err("BAD Flags come in a list".to_owned()) };
+    let names: Vec<String> = names.iter().map(Token::text).collect();
     let modseq = state.next_modseq();
     let mailbox = selected(state, connection)?;
     for (uid, message) in &mut mailbox.messages {
         if !in_set(&ranges, *uid) {
             continue;
         }
-        for flag in &flags {
-            message.flags.retain(|kept| !kept.eq_ignore_ascii_case(flag));
-            if adding {
-                message.flags.push(flag.clone());
+        if labels {
+            gmail::store_labels(message, &names, adding);
+        } else {
+            for flag in &names {
+                message.flags.retain(|kept| !kept.eq_ignore_ascii_case(flag));
+                if adding {
+                    message.flags.push(flag.clone());
+                }
             }
         }
         message.modseq = modseq;
@@ -478,13 +508,19 @@ fn copy(state: &mut State, connection: &mut Connection, args: &[Token], moving: 
             out.line(&format!("* {number} EXPUNGE"));
         }
     }
-    let to = state.mailbox_mut(&target).ok_or("NO [TRYCREATE] No such mailbox")?;
+    let (held, label) = state.filed_in(&target).ok_or("NO [TRYCREATE] No such mailbox")?;
+    let to = state.mailbox_mut(&held).ok_or("NO [TRYCREATE] No such mailbox")?;
     let mut copied = (Vec::new(), Vec::new());
     for (uid, message) in picked {
+        let mut message = Message { modseq, ..message };
+        if let Some(label) = label.as_ref().filter(|label| !message.labels.contains(label)) {
+            message.labels.push(label.clone());
+        }
         copied.0.push(uid.to_string());
-        copied.1.push(to.add(Message { modseq, ..message }).to_string());
+        copied.1.push(to.add(message).to_string());
     }
-    let code = if uidplus && !copied.0.is_empty() {
+    // Gmail names what went to a label's folder as that folder does, which isn't All Mail.
+    let code = if uidplus && label.is_none() && !copied.0.is_empty() {
         format!("[COPYUID {} {} {}] ", to.validity, copied.0.join(","), copied.1.join(","))
     } else {
         String::new()
@@ -517,10 +553,16 @@ fn append(state: &mut State, args: &[Token]) -> Done {
         Some(Token::Text(source)) => source.clone(),
         _ => return Err("BAD A message comes last".to_owned()),
     };
-    let modseq = state.next_modseq();
     let uidplus = state.offers("UIDPLUS");
-    let mailbox = state.mailbox_mut(&target).ok_or("NO [TRYCREATE] No such mailbox")?;
-    let date = ore_core::Timestamp::from_second(1_790_000_000 + i64::from(mailbox.next_uid)).unwrap_or_default();
-    let uid = mailbox.add(Message { flags, modseq, date, source });
+    let (held, label) = state.filed_in(&target).ok_or("NO [TRYCREATE] No such mailbox")?;
+    let uid = state.file(&held, flags, None, source);
+    let mailbox = state.mailbox_mut(&held).ok_or("NO [TRYCREATE] No such mailbox")?;
+    if let Some(label) = label {
+        if let Some(message) = mailbox.messages.get_mut(&uid) {
+            message.labels.push(label);
+        }
+        // Gmail names the message as its label's folder does, which isn't All Mail.
+        return Ok(String::new());
+    }
     Ok(if uidplus { format!("[APPENDUID {} {uid}] ", mailbox.validity) } else { String::new() })
 }

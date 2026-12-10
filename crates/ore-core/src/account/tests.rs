@@ -53,7 +53,8 @@ fn ore_files_what_it_sends_in_sent_only_where_the_sending_server_doesnt() {
     let servers = crate::fixture::servers;
     assert!(!Provider::Imap(servers()).keeps_sent(), "an SMTP server keeps no copy");
     assert!(!Provider::Icloud(servers()).keeps_sent());
-    for keeps in [Provider::Demo, Provider::Gmail, Provider::Microsoft(Directory::Personal)] {
+    let gmail = Provider::GmailImap(servers());
+    for keeps in [Provider::Demo, Provider::Gmail, gmail, Provider::Microsoft(Directory::Personal)] {
         assert!(keeps.keeps_sent(), "{} files it", keeps.name());
     }
 }
@@ -80,7 +81,8 @@ fn only_gmail_lists_the_addresses_an_account_sends_from() {
     let servers = crate::fixture::servers;
     assert!(Provider::Gmail.lists_senders());
     let outlook = Provider::Microsoft(Directory::Organization);
-    for typed in [Provider::Demo, Provider::Icloud(servers()), Provider::Imap(servers()), outlook] {
+    let gmail_imap = Provider::GmailImap(servers());
+    for typed in [Provider::Demo, Provider::Icloud(servers()), Provider::Imap(servers()), gmail_imap, outlook] {
         assert!(!typed.lists_senders(), "{} accounts' are written by the person", typed.name());
     }
 }
@@ -88,7 +90,8 @@ fn only_gmail_lists_the_addresses_an_account_sends_from() {
 #[test]
 fn google_ends_its_grant_when_asked_and_microsoft_leaves_it_to_the_person_on_their_accounts_page() {
     let servers = crate::fixture::servers;
-    for kept in [Provider::Demo, Provider::Icloud(servers()), Provider::Imap(servers())] {
+    for kept in [Provider::Demo, Provider::Icloud(servers()), Provider::Imap(servers()), Provider::GmailImap(servers())]
+    {
         assert_eq!(kept.revocation(), Revocation::None, "{}", kept.name());
     }
     assert_eq!(Provider::Gmail.revocation(), Revocation::OnRequest);

@@ -11,16 +11,13 @@
 
 use std::collections::HashSet;
 
-use ore_core::search::{DateBound, Field, Term};
 use ore_core::server_search::SearchArea;
-use ore_core::{
-    ChangeSet, RemoteRef, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError, ServerSearch, SyncScope,
-    TimeZone, Timestamp,
-};
+use ore_core::{ChangeSet, RemoteRef, SearchHits, SearchPage, SearchToken, ServerError, ServerSearch, SyncScope};
 
 use super::api::Api;
 use super::labels::Places;
 use super::messages;
+use super::query::words;
 use super::reading::{Cursor, number};
 
 /// How many hits one listing asks Gmail for: room to pass over those Ore holds without asking
@@ -154,53 +151,6 @@ fn search_part(
         changes.push(ChangeSet { upserts: headers, ..ChangeSet::new(SyncScope::Account) });
     }
     Ok(Part { hits: SearchHits { hits, changes }, more })
-}
-
-/// `query` in Gmail's search words: each group of terms one word, its terms in braces when there
-/// are several (any of them). Dates are the moments they stand for in `tz`, in seconds.
-fn words(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> String {
-    let mut words: Vec<String> = Vec::new();
-    for group in &query.clauses {
-        let terms: Vec<String> = group.iter().map(term).collect();
-        match terms.as_slice() {
-            [] => {}
-            [term] => words.push(term.clone()),
-            terms => words.push(format!("{{{}}}", terms.join(" "))),
-        }
-    }
-    let second = |bound: DateBound| bound.resolve(now, tz).map(|at| at.as_second());
-    words.extend(query.after.and_then(second).map(|at| format!("after:{at}")));
-    words.extend(query.before.and_then(second).map(|at| format!("before:{at}")));
-    let mark =
-        |wanted: Option<bool>, yes: &str, no: &str| wanted.map(|wanted| if wanted { yes } else { no }.to_owned());
-    words.extend(mark(query.unread, "is:unread", "is:read"));
-    words.extend(mark(query.flagged, "is:starred", "-is:starred"));
-    words.extend(mark(query.attachment, "has:attachment", "-has:attachment"));
-    words.join(" ")
-}
-
-/// `term` as one of Gmail's search words.
-fn term(term: &Term) -> String {
-    let field = match term.field {
-        Field::Any => "",
-        Field::From => "from:",
-        Field::To => "to:",
-        Field::Cc => "cc:",
-        Field::Subject => "subject:",
-        Field::Filename => "filename:",
-    };
-    let sign = if term.negated { "-" } else { "" };
-    format!("{sign}{field}{}", quoted(&term.value, term.phrase))
-}
-
-/// `value` as Gmail reads it as it is: in quotes when it is a phrase, or holds what Gmail would
-/// read otherwise (spaces, its operators and brackets). Gmail has no way to search for a quote mark.
-fn quoted(value: &str, phrase: bool) -> String {
-    let value = value.replace('"', " ");
-    let value = value.trim();
-    let plain = value.chars().all(|c| c.is_alphanumeric() || "@._+'&".contains(c));
-    let operator = matches!(value, "OR" | "AND" | "AROUND");
-    if phrase || !plain || operator || value.is_empty() { format!("\"{value}\"") } else { value.to_owned() }
 }
 
 /// `places`, one a line after the version: `<covered> <page|-> <label|->`.

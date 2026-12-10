@@ -60,3 +60,28 @@ fn a_header_field_is_named_as_it_is_and_searched_for_text_within_it() {
     literal.uid_search_keys(&[Header("Message-ID", "<a\r\n\" ALL>".to_owned())]).unwrap();
     assert_eq!(sent(&literal), "a1 UID SEARCH HEADER Message-ID {10+}\r\n<a\r\n\" ALL>\r\n");
 }
+
+#[test]
+fn gmail_is_searched_by_its_own_query_and_ids() {
+    let mut gmail =
+        client("LITERAL+", "* SEARCH 7\r\na1 OK\r\n* SEARCH 7 9\r\na2 OK\r\n* SEARCH 9\r\na3 OK\r\na4 OK\r\n");
+    gmail.uid_search_keys(&[GmailRaw("from:ploy has:attachment".to_owned())]).unwrap();
+    gmail.uid_search_keys(&[GmailThread(1_278_455_344_230_334_865)]).unwrap();
+    let found = gmail.uid_search_keys(&[GmailMessage(42), Unseen]).unwrap();
+    gmail
+        .uid_search_keys(&[Or(Box::new(GmailLabel(b"\\Inbox".to_vec())), Box::new(GmailLabel(b"Work".to_vec())))])
+        .unwrap();
+    assert_eq!(
+        sent(&gmail),
+        "a1 UID SEARCH X-GM-RAW \"from:ploy has:attachment\"\r\n\
+         a2 UID SEARCH X-GM-THRID 1278455344230334865\r\n\
+         a3 UID SEARCH X-GM-MSGID 42 UNSEEN\r\n\
+         a4 UID SEARCH OR X-GM-LABELS \\Inbox X-GM-LABELS \"Work\"\r\n"
+    );
+    assert_eq!(found.uids, [9]);
+
+    let mut thai = client("LITERAL+", "a1 OK\r\n");
+    thai.uid_search_keys(&[GmailRaw("ใบแจ้งหนี้".to_owned())]).unwrap();
+    let words = "ใบแจ้งหนี้";
+    assert_eq!(sent(&thai), format!("a1 UID SEARCH CHARSET UTF-8 X-GM-RAW {{{}+}}\r\n{words}\r\n", words.len()));
+}

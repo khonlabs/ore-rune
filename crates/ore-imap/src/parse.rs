@@ -137,6 +137,20 @@ impl<'a> Cursor<'a> {
         Ok(atoms)
     }
 
+    /// A parenthesized list of atoms (brackets allowed) and strings, as the bytes each stands for:
+    /// Gmail's labels.
+    pub(crate) fn astring_list(&mut self) -> Result<Vec<Vec<u8>>, Error> {
+        self.expect(b'(')?;
+        let mut strings = Vec::new();
+        while !self.eat(b')') {
+            if !strings.is_empty() {
+                self.space()?;
+            }
+            strings.push(self.astring()?);
+        }
+        Ok(strings)
+    }
+
     /// Atoms each after a space, to the line end or the end of a bracket.
     pub(crate) fn atoms_to_end(&mut self) -> Result<Vec<String>, Error> {
         let mut atoms = Vec::new();
