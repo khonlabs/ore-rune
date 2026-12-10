@@ -12,7 +12,7 @@ mod css;
 mod flow;
 mod html;
 mod plain;
-mod tokens;
+mod tree;
 
 use ore_core::{Body, Content, Document};
 

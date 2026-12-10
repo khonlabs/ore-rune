@@ -41,7 +41,7 @@ impl<H: ReaderHost> Page<'_, H> {
             let cell = placed.cell;
             let across = spanned(&placed, &rooms, spacing);
             let room = across.map(|across| room_inside(&cell.look, across));
-            let setting = Setting { strong: cell.header, room, ..inner.within(&cell.look) };
+            let setting = Setting { room, ..inner.within(&cell.look) };
             let element = self.dressed(col(), &cell.look, inner);
             let element = match cell.vertical {
                 VerticalAlign::Top => element.justify_start(),
@@ -88,10 +88,11 @@ impl Columns {
     /// A column the page left unset takes what the sized ones leave: the one that holds
     /// something, else those it left empty, between them. Of a width that is known, every column
     /// is a share, so they give way together in a narrower reader; of one that isn't, a column in
-    /// points is that many points. With every column sized, they share the table in proportion,
-    /// a percentage being that share of it. Several unset columns that hold something are as
-    /// wide as that ([`Columns::content`]), no width of the page's saying what each has of the
-    /// room.
+    /// points is that many points, and the table as wide as its shares must be to hold what they
+    /// do, as on the web: a column half of it makes it twice as wide as what the column holds.
+    /// With every column sized, they share the table in proportion, a percentage being that share
+    /// of it. Several unset columns that hold something are as wide as that
+    /// ([`Columns::content`]), no width of the page's saying what each has of the room.
     pub(super) fn of(widths: &[ColumnWidth], shared: Option<f32>) -> Self {
         let held = widths.iter().filter(|width| **width == ColumnWidth::Content).count();
         if held > 1 {
@@ -131,7 +132,13 @@ impl Columns {
                 let rest = if whole > taken { whole - taken } else { takers as f32 * taken / sized.max(1) as f32 };
                 widths.iter().map(|width| track(width, &share, whole, rest)).collect()
             }
-            None => widths.iter().map(|width| track(width, &GridTrack::fixed, 1.0, 1.0 - percent)).collect(),
+            // Shares in percent of the table, as its page wrote them. Nothing says how wide the
+            // table is, so the layout makes it as wide as each share must be to hold what it
+            // does, as the web does; a share under one, which a fraction of the table would be,
+            // holds only that fraction of it (CSS `fr`).
+            None => {
+                widths.iter().map(|width| track(width, &GridTrack::fixed, 100.0, 100.0 * (1.0 - percent))).collect()
+            }
         };
         Self::Tracks(tracks)
     }

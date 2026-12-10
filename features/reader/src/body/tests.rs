@@ -264,6 +264,32 @@ fn a_table_with_every_column_in_points_and_no_width_of_its_own_is_as_wide_as_the
 }
 
 #[test]
+fn a_box_in_a_line_round_a_table_is_as_wide_as_its_share_of_a_column_asks() {
+    // A promo set as a box in a line, round a table across it: words, then a picture's column that
+    // is half the table. As on the web, the table is as wide as its halves must be to hold the
+    // words, not as wide as the words alone.
+    let half = Cell {
+        look: Look { width: Some(Length::percent(50.0)), ..Look::default() },
+        ..Cell::new(vec![paragraph("Widget")])
+    };
+    let table = Table {
+        look: Look { width: Some(Length::percent(100.0)), ..Look::default() },
+        rows: vec![vec![Cell::new(vec![paragraph("Stay updated at a glance")]), half]],
+        ..Table::default()
+    };
+    let promo = Block::Inline(vec![Atom::Frame(frame(Look::default(), vec![Block::Table(table)]))]);
+    let (rt, open) = runtime(Document::new(vec![promo], Vec::new()));
+    let [x, _, width, _] = body(&rt, open).rect;
+    let font = prose::body(&rt.state.theme.scheme(false, Contrast::Standard).kit, TextScale::ACTUAL);
+    let (written, _) = rune::text::measure("Stay updated at a glance", &[], font, None);
+    assert!(2.0 * written < width, "the halves fit the message: {written} in {width}");
+    let (stay, widget) = (words(&rt, "Stay updated at a glance"), words(&rt, "Widget").rect);
+    let line = stay.text_style.expect("a text").line_height;
+    assert!(near(stay.rect[0], x) && near(stay.rect[3], line), "{:?} on one line of {line}", stay.rect);
+    assert!(near(widget[0], x + written) && near(widget[2], written), "{widget:?}: the other half, {written} wide");
+}
+
+#[test]
 fn the_pages_text_sizes_follow_the_size_the_person_reads_at() {
     let style = Style {
         size: Some(TextSize::Px(Px::new(32.0))),
@@ -299,17 +325,18 @@ fn columns_take_the_widths_their_page_gave_them() {
         Columns::of(&[px(300.0), px(300.0), held], Some(400.0)),
         tracks(&[share(300.0), share(300.0), share(300.0)])
     );
-    // Of a width the page's widths don't give in points, a column in points is that many.
-    assert_eq!(Columns::of(&[px(8.0), held, px(8.0)], None), tracks(&[fixed(8.0), share(1.0), fixed(8.0)]));
-    assert_eq!(Columns::of(&[percent(25.0), held], None), tracks(&[share(0.25), share(0.75)]));
-    assert_eq!(Columns::of(&[held], None), tracks(&[share(1.0)]));
+    // Of a width the page's widths don't give in points, a column in points is that many, and
+    // the others share the table in percent of it, as the page wrote them.
+    assert_eq!(Columns::of(&[px(8.0), held, px(8.0)], None), tracks(&[fixed(8.0), share(100.0), fixed(8.0)]));
+    assert_eq!(Columns::of(&[percent(25.0), held], None), tracks(&[share(25.0), share(75.0)]));
+    assert_eq!(Columns::of(&[held], None), tracks(&[share(100.0)]));
     // Columns left empty share what is left between them, and have none of it beside a column
     // that holds something.
     assert_eq!(
         Columns::of(&[empty, px(44.0), px(24.0), px(44.0), empty], Some(512.0)),
         tracks(&[share(200.0), share(44.0), share(24.0), share(44.0), share(200.0)])
     );
-    assert_eq!(Columns::of(&[empty, held, empty], None), tracks(&[fixed(0.0), share(1.0), fixed(0.0)]));
+    assert_eq!(Columns::of(&[empty, held, empty], None), tracks(&[fixed(0.0), share(100.0), fixed(0.0)]));
     // Several that hold something are as wide as that, as every column is in a table that is.
     assert_eq!(Columns::of(&[held, px(13.0), held], Some(400.0)), Columns::Content(vec![None, Some(13.0), None]));
     assert_eq!(Columns::content(&[px(8.0), held, empty]), Columns::Content(vec![Some(8.0), None, None]));

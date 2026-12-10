@@ -355,7 +355,15 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
     "Couldn’t call … : no app on this computer makes calls."; web ไปทาง Rune (`open_url_then`) เหมือนเดิม
   - รูปอ้าง `SourceId` ในตาราง `sources` ของ document (source เดียวโหลดครั้งเดียวแม้แสดงหลายที่):
     `Attached` (cid: ของเมลเอง), `Embedded` (data:), `Remote` (https: เสมอ — http ถูกเปลี่ยนเป็น https)
-- **`ore_mime::document`** — tokenizer + CSS cascade + flow → `Document`:
+- **`ore_mime::document`** — tree ของ browser + CSS cascade + flow → `Document`:
+  - **tree** (`document/tree.rs`) — HTML สร้างเป็น tree ด้วย parsing algorithm ของ HTML standard (html5ever ของ Servo ผ่าน
+    `TreeSink` บน arena `Tree`) จึงได้โครงสร้างเดียวกับที่ทุก browser และโปรแกรมเมลได้: element ที่หน้าไม่ปิดจบตรงที่ browser
+    จบ, `tbody`/`tr` ที่หน้าละไว้ถูกสร้าง, สิ่งที่เขียนในตารางนอก cell ไปอยู่ก่อนตาราง, emphasis ที่ซ้อนผิดถูกซ่อม, ลิงก์ใน cell
+    ของตารางที่ลิงก์ครอบอยู่เป็นลิงก์ของมันเอง ไม่ใช่จุดจบของลิงก์ข้างนอก. `Tree::read` บอก `Reader` (builder ใน `html.rs`)
+    ทีละ start / text / end ตามลำดับเอกสาร แบบ iterative; builder ตอบ `Enter::Into` หรือ `Past` (ข้ามทั้ง element: ที่ไม่แสดง,
+    ที่ซ่อน, void). แต่ละ element มาพร้อม `Content` (`Words` | `More`) ที่ tree คิดครั้งเดียวหลังสร้าง: มีแต่คำไหม (ข้อความ และ
+    element ระดับข้อความของ HTML ที่มีแต่คำ). html5ever ไล่ element ที่ถือเปิดอยู่ทุก tag → อ่านทีละ `READ_AT_ONCE` 1 KB (ตัดก่อน
+    `<`) และหยุดอ่านเมื่อถือเกิน `MAX_OPEN` 512 (ขอบความลึกของ Blink, สิบเท่าของเมลดีไซน์) งานจึงตามความยาวหน้าไม่ว่าเขียนมาอย่างไร
   - CSS (`css.rs`, `css/values.rs`): `style` attribute, sheet ใน `<style>` (`css/sheet.rs`) และ presentational attribute (`bgcolor`,
     `align`, `width`, `cellpadding` …) เรียงตามที่ browser ใช้ (specificity, `!important`); ค่าที่สืบทอด (สี, ขนาด, line height,
     จัดข้อความ, ตัวพิมพ์, ระยะตัวอักษร, `white-space`) ไหลลงลูก; ค่า default ของ browser สำหรับ `th`, `small`, `big`, heading, list
@@ -379,9 +387,10 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   - กล่อง (`html/containers.rs`): element ที่เป็นกล่อง, flex หรือตาราง เป็น `Frame`/`Row`/`Table` — ยกเว้น `blockquote` ที่ style
     วาดแค่เส้นของ quote (ขอบซ้าย, padding ซ้าย, margin ซ้าย: `gmail_quote` ของ Gmail, ของ Yahoo) ซึ่งเป็น `Quote` เปล่า เพราะ Ore
     วาดเส้นข้าง quote เอง (ไม่งั้นมีสองเส้น); quote ที่ออกแบบมากกว่านั้น (พื้น, ขอบด้านอื่น, มุมโค้ง, ความกว้าง) ยังเป็นกล่อง
-    (`style::only_quote_line`); ตารางอ่านแถวแบบ browser (`RowState`: `Between` | `Open`) — cell ที่ไม่มีแถวเปิดรับ (ก่อนแถวแรก
-    หรือหลัง `</tr>`) เริ่มแถวของมันเองเหมือนมี `<tr>` เขียนไว้ตรงนั้น ไม่ไปต่อท้ายแถวก่อน (footer ที่เขียนเป็น `</tr><td>` อยู่ใต้
-    การ์ด ไม่ใช่เป็น column ข้างมัน); margin ยุบผ่านกล่องที่ไม่มี
+    (`style::only_quote_line`); ตารางอ่านแถวตาม tree (`RowState`: `Between` | `Open` ที่ถือ `valign` ของแถว) — แถวที่หน้าละไว้
+    tree สร้างให้แล้ว (footer ที่เขียนเป็น `</tr><td>` อยู่ใต้การ์ดในแถวของมันเอง ไม่ใช่ column ข้างมัน). inline-block ที่ไม่วาดอะไร
+    (`Look::shows` เป็น false) และมีแต่คำ (`Content::Words`) อ่านเป็นคำในบรรทัด ไม่ใช่กล่อง: reader วางกล่องคนละบรรทัดกับคำ กล่อง
+    ที่มองไม่เห็นจึงมีแต่จะดึงคำออกจากบรรทัด (ลิงก์ท้ายเมลที่มีจุดคั่น, ชื่อที่หน้ากันไม่ให้ตัดกลางคำ); margin ยุบผ่านกล่องที่ไม่มี
     padding หรือขอบด้านนั้นแบบ CSS, กล่องว่างที่ไม่วาดอะไรไม่เกิดเป็น block; รูปใน `html/pictures.rs`; `flow.rs` ต่อข้อความเป็นย่อหน้า: ย่อหน้าที่มีแต่ nbsp หรือ zero-width (ที่ Outlook ใช้เว้นบรรทัด)
     เป็นบรรทัดว่างสูงเท่าข้อความของมัน, whitespace ล้วนไม่เป็นอะไร, ข้อความขนาด 0 ไม่กินที่
   - รูป inline ยืนในบรรทัดของคำ (`Flow::picture`; ช่องว่างก่อนและหลังมันยังอยู่) และ `Flow::take` ให้ `Written`: `Text` (คำกับรูป
@@ -394,7 +403,9 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
 - **reader (`features/reader`)** — `body.rs` วาด `Document` เป็น selection เดียวทั้งหน้า (copy เป็น plain text
   ย่อหน้าห่างกัน, list copy พร้อม marker; ข้อความทุกชิ้นเลือกได้ผ่าน `ore_ui::widgets::selectable` ด้วย Kit ของหน้าที่มันวาดอยู่ —
   แถบคลุมจึงเห็นบนหน้าขาวของเมลดีไซน์แม้หน้าต่างมืด): `body/boxes.rs` (กล่องและแถว), `body/tables.rs` (grid; `Columns`
-  บอกว่า column ได้ความกว้างจากไหน), `body/text.rs`, `body/lists.rs`, `body/pictures.rs`. สิ่งที่หน้ากำหนดวาดตามนั้น (สี ขนาดตัวอักษร ระยะ ความกว้าง)
+  บอกว่า column ได้ความกว้างจากไหน), `body/text.rs`, `body/lists.rs`, `body/pictures.rs`. สิ่งที่หน้ากำหนดวาดตามนั้น (สี ขนาดตัวอักษร ความหนา ระยะ ความกว้าง —
+  heading ได้ขนาดและระยะบรรทัดของ heading แต่ความหนาตามคำของมัน: heading และ `th` หนาตามค่า default ของ browser ใน cascade
+  ซึ่งหน้าเปลี่ยนได้)
   — ขนาดตัวอักษรของหน้าโตตาม `TextScale` ด้วย; สิ่งที่หน้าไม่กำหนดเป็นรูปของ Ore. หน้าวาดตามที่หน้าต่างอ่าน (`body::shown` =
   `Document::in_window` ของ appearance ปัจจุบัน — เปลี่ยน appearance ก็เปลี่ยนทันที ไม่อ่านใหม่) บนหน้าของ scheme ที่มันออกแบบไว้
   (`Scheme::pages`: หน้าสว่างหรือหน้ามืด); หน้าที่ไม่มีสีใช้ Kit ของ theme. ลิงก์ (`links::press`) และ Copy ใช้ที่หน้าต่างนั้นอ่าน

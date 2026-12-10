@@ -6,7 +6,7 @@ use ore_core::single_line;
 
 use super::super::MAX_IMAGES;
 use super::super::css::{self, Declared, Dimension, Display};
-use super::super::tokens::Tag;
+use super::super::tree::Tag;
 use super::Builder;
 use super::style::{self, Styled};
 use crate::content_id;

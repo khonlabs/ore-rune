@@ -334,10 +334,23 @@ fn web_addresses_written_as_text_become_links() {
 
 #[test]
 fn headings_and_preformatted_text() {
-    assert_eq!(outline("<h1>Big</h1><h3>Small <b>bold</b></h3>text"), "h1: Big\n¶\nh3: Small **bold**\n¶\np: text");
+    assert_eq!(outline("<h1>Big</h1><h3>Small <b>bold</b></h3>text"), "h1: **Big**\n¶\nh3: **Small bold**\n¶\np: text");
     // The line break right after `<pre>` is not part of its text; the rest is kept as written.
     assert_eq!(outline("<pre>\n  a  b\r\n\tc\n</pre>"), "pre:   a  b⏎\tc");
     assert_eq!(outline("<div style=\"white-space: pre-wrap\">one  two\r\nthree</div>"), "p: one  two⏎three");
+}
+
+#[test]
+fn a_page_sets_the_weight_of_its_headings_and_heading_cells() {
+    // Bold is a browser's default for them, which the page's own weight replaces.
+    assert_eq!(
+        outline("<h1 style=\"font-weight: 400\">Hi <strong>Ann</strong>, new jobs</h1>"),
+        "h1: Hi **Ann**, new jobs"
+    );
+    assert_eq!(
+        outline("<table><tr><th style=\"font-weight: normal\">Plain</th><th>Bold</th></tr></table>"),
+        "table of 2\n  th{align center+boxes, pad 1 1 1 1}(p: Plain) | th{align center+boxes, pad 1 1 1 1}(p: **Bold**)"
+    );
 }
 
 #[test]
@@ -484,7 +497,7 @@ fn layout_tables_keep_their_grid() {
             "<table cellpadding=0 width=600><tr><td width=200><img src=\"cid:a\"></td>\
              <td valign=top><h2 style=\"margin:0\">News</h2></td></tr></table>"
         ),
-        "table of 2{w 600}\n  td{w 200}(line: cid:a) | td(h2: News)"
+        "table of 2{w 600}\n  td{w 200}(line: cid:a) | td(h2: **News**)"
     );
     // A table inside a cell is a table of its own.
     assert_eq!(
@@ -502,6 +515,21 @@ fn a_heading_cell_sits_as_its_page_aligns_it() {
             "<table cellpadding=0><tr><th align=left>Crate</th><th style=\"text-align:right\">Change</th></tr></table>"
         ),
         "table of 2\n  th{align left+boxes}(p: **Crate**) | th{align right}(p: **Change**)"
+    );
+}
+
+#[test]
+fn what_a_cell_holds_keeps_the_alignment_it_sets_against_the_cells() {
+    // A promo's words set left in a cell its page aligned right, as LinkedIn sets them, and a
+    // cell beside it that the page left as its table is.
+    assert_eq!(
+        outline(
+            "<table cellpadding=0 cellspacing=0><tr><td style=\"text-align:right\">\
+             <table cellpadding=0 cellspacing=0 style=\"text-align:left\"><tr><td>Stay updated</td></tr></table>\
+             <p style=\"text-align:left;margin:0\">at a glance</p></td><td>Widget</td></tr></table>"
+        ),
+        "table of 2\n  td{align right}(table of 1{align left};   td(p: Stay updated); box{align left};   p: at a glance) \
+         | td(p: Widget)"
     );
 }
 
@@ -709,6 +737,27 @@ fn boxes_in_a_line_sit_side_by_side() {
              <div style=\"display:inline-block; width:150px\">Views</div></div>"
         ),
         "box{align center}\n  line: box{w 150}(p: Clicks), box{w 150}(p: Views)"
+    );
+}
+
+#[test]
+fn a_box_in_a_line_that_draws_nothing_round_words_alone_is_those_words() {
+    // Links set as boxes so their underline spans their words, with a dot between them: one line.
+    assert_eq!(
+        outline(
+            "<p><a href=\"https://a.example\" style=\"display:inline-block\">Manage alerts</a> · \
+             <a href=\"https://b.example\" style=\"display:inline-block; text-decoration:underline\">Help</a></p>"
+        ),
+        "p: [Manage alerts](https://a.example) · __[Help__](https://b.example)"
+    );
+    // One that draws a box, or holds more than words, is still a box in the line.
+    assert_eq!(
+        outline("<p><span style=\"display:inline-block; padding:4px\">Go</span> now</p>"),
+        "line: box{pad 4 4 4 4}(p: Go)\np: now"
+    );
+    assert_eq!(
+        outline("<p><span style=\"display:inline-block\"><table><tr><td>Go</td></tr></table></span></p>"),
+        "line: box(table of 1;   td{pad 1 1 1 1}(p: Go))"
     );
 }
 

@@ -33,7 +33,7 @@ use ore_core::MessageId;
 use ore_core::document::{self, Alignment, Block, ColorScheme, Document, Fresh, Length, Look, Side, Space, fresh};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, space};
-use rune::{Align, Color, El, col, el, hairline, row};
+use rune::{Align, Color, El, TextStyle, col, el, hairline, row};
 use rune_kit::Kit;
 
 use crate::ReaderHost;
@@ -94,8 +94,6 @@ pub(crate) fn view_fresh<H: ReaderHost>(
 struct Setting {
     /// The ink of text the page gives no colour: the theme's, or muted in a quote.
     ink: Color,
-    /// In a table's header cell: bold.
-    strong: bool,
     /// Where lines of text sit across, and with [`Alignment::boxes`] the boxes among them.
     alignment: Alignment,
     /// How wide the page made the column the blocks are in, in its points, as the widths it set
@@ -107,7 +105,7 @@ struct Setting {
 impl Setting {
     /// The setting of a document's own blocks, drawn with `k`.
     fn of(k: &Kit) -> Self {
-        Self { ink: k.c.text_base, strong: false, alignment: Alignment::default(), room: None }
+        Self { ink: k.c.text_base, alignment: Alignment::default(), room: None }
     }
 
     /// The setting inside a box that looks like `look`: its own alignment, once it sets one.
@@ -222,7 +220,12 @@ impl<H: ReaderHost> Page<'_, H> {
         let (k, scale) = (self.k, self.scale);
         Some(match block {
             Block::Paragraph(text) => self.text(text, prose::body(k, scale), setting),
-            Block::Heading(heading) => self.text(&heading.text, prose::heading(k, heading.level, scale), setting),
+            // A heading's size and leading, its words' weight: bold where the page left it so.
+            Block::Heading(heading) => {
+                let style =
+                    TextStyle { weight: prose::body(k, scale).weight, ..prose::heading(k, heading.level, scale) };
+                self.text(&heading.text, style, setting)
+            }
             // Set as written: a line too long for the pane scrolls rather than breaks.
             Block::Preformatted(text) => {
                 row().w_full().scroll_x().child(self.text(text, prose::preformatted(k, scale), setting).nowrap())
