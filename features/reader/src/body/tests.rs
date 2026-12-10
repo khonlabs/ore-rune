@@ -367,10 +367,17 @@ fn a_long_thai_paragraph_wraps_within_the_message() {
     let (rt, open) = runtime(Document::new(vec![paragraph(&long)], Vec::new()));
     let [x, _, width, _] = body(&rt, open).rect;
     let thai = words(&rt, &long);
-    let line = thai.text_style.expect("a text").line_height;
+    let set = thai.text_style.expect("a text");
     let [left, _, drawn, tall] = thai.rect;
     assert!(left >= x && left + drawn <= x + width + 0.5, "{:?} within {x}..{}", thai.rect, x + width);
-    assert!(tall >= 3.0 * line, "{tall} tall: on several lines of {line}");
+    // On as many lines as its words need at that width, however wide this system's Thai font is.
+    let kit = rt.state.theme.scheme(false, Contrast::Standard).kit.clone();
+    let style = ore_ui::prose::body(&kit, TextScale::default());
+    assert!(near(style.size, set.size), "measured at {} as drawn at {}", style.size, set.size);
+    let (natural, _) = rune::text::measure(&long, &[], style, None);
+    let lines = ((natural - 1.0) / drawn).ceil();
+    assert!(lines >= 2.0, "{natural} wide on one line: too short to wrap in {drawn}");
+    assert!(tall >= lines * set.line_height - 0.5, "{tall} tall: on {lines} lines of {}", set.line_height);
 }
 
 /// A picture `width` by `height` points standing at `at` among a line's words, with 16 points of

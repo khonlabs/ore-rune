@@ -8,6 +8,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=bundle/Ore.ico");
     #[cfg(windows)]
+    #[expect(clippy::disallowed_methods, reason = "a build script reads Cargo's own variables; Rune isn't there")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         windows();
     }
