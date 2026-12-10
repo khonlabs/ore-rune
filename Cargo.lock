@@ -2953,7 +2953,7 @@ dependencies = [
 
 [[package]]
 name = "ore-feature-assistant"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "ore-ai",
  "ore-core",
