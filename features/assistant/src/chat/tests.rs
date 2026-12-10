@@ -2,6 +2,14 @@ use super::*;
 
 const ASK: AskId = AskId(7);
 
+/// When everything here happens.
+const NOW: Timestamp = Timestamp::UNIX_EPOCH;
+
+/// The question's machine, moved on at [`NOW`].
+fn step(phase: &mut Phase, event: Event) -> (Effect, bool) {
+    super::step(phase, event, NOW)
+}
+
 fn asked(question: &str) -> Phase {
     let mut phase = Phase::Idle;
     assert_eq!(step(&mut phase, Event::Asked { ask: ASK, question: question.to_owned() }), (Effect::None, true));
@@ -44,7 +52,7 @@ fn an_answer_shows_as_it_is_written_and_is_kept_once_whole() {
     let whole = "On Friday at ten [2].".to_owned();
     let (effect, changed) = step(&mut phase, Event::Came { ask: ASK, answer: Ok(whole.clone()) });
     assert!(changed);
-    assert_eq!(effect, Effect::Keep(Exchange::new("When do we meet?".to_owned(), whole, 3)));
+    assert_eq!(effect, Effect::Keep(Exchange::new("When do we meet?".to_owned(), whole, 3, NOW)));
     assert_eq!(phase, Phase::Idle);
 }
 
@@ -85,7 +93,7 @@ fn stopping_keeps_what_was_written_or_puts_the_question_back() {
     assert!(changed);
     assert_eq!(
         effect,
-        Effect::StopAndKeep { ask: ASK, exchange: Exchange::new("When?".to_owned(), "On Friday".to_owned(), 1) }
+        Effect::StopAndKeep { ask: ASK, exchange: Exchange::new("When?".to_owned(), "On Friday".to_owned(), 1, NOW) }
     );
     assert_eq!(phase, Phase::Idle);
 
@@ -101,32 +109,32 @@ fn stopping_keeps_what_was_written_or_puts_the_question_back() {
 fn a_chat_keeps_its_exchanges_and_tells_the_model_what_was_said() {
     let mut chat = Chat::new(ChatId(1), None);
     assert!(chat.is_untouched());
-    chat.step(Event::Asked { ask: ASK, question: "When?".to_owned() });
+    chat.step(Event::Asked { ask: ASK, question: "When?".to_owned() }, NOW);
     assert!(chat.waits_for(ASK) && chat.is_asking() && !chat.is_untouched());
-    chat.step(Event::Sent { ask: ASK, left_out: 0 });
-    assert_eq!(chat.step(Event::Came { ask: ASK, answer: Ok("On Friday.".to_owned()) }), (None, true));
+    chat.step(Event::Sent { ask: ASK, left_out: 0 }, NOW);
+    assert_eq!(chat.step(Event::Came { ask: ASK, answer: Ok("On Friday.".to_owned()) }, NOW), (None, true));
     assert!(!chat.is_asking());
     assert_eq!(
         chat.turns("Where?"),
         [Turn::person("When?"), Turn::model("On Friday."), Turn::person("Where?")],
         "oldest first, the new question last"
     );
-    let again = chat.begun_again();
+    let again = chat.begun_again(ChatId(2));
     assert!(again.is_untouched());
-    assert_eq!(again.id, chat.id);
+    assert_eq!((again.id, again.about()), (ChatId(2), chat.about()));
 }
 
 #[test]
 fn a_question_stopped_unanswered_goes_back_into_an_empty_field() {
     let mut chat = Chat::new(ChatId(1), None);
-    chat.step(Event::Asked { ask: ASK, question: "When?".to_owned() });
-    assert_eq!(chat.step(Event::Stop), (Some(ASK), true));
+    chat.step(Event::Asked { ask: ASK, question: "When?".to_owned() }, NOW);
+    assert_eq!(chat.step(Event::Stop, NOW), (Some(ASK), true));
     assert_eq!(chat.field.text, "When?");
-    assert!(chat.exchanges.is_empty());
+    assert!(chat.exchanges().is_empty());
 
     // What the person typed meanwhile is the newer, and stays.
     chat.field.replace_text("Where?".to_owned());
-    chat.step(Event::Asked { ask: AskId(8), question: "When?".to_owned() });
-    assert_eq!(chat.step(Event::Stop), (Some(AskId(8)), true));
+    chat.step(Event::Asked { ask: AskId(8), question: "When?".to_owned() }, NOW);
+    assert_eq!(chat.step(Event::Stop, NOW), (Some(AskId(8)), true));
     assert_eq!(chat.field.text, "Where?");
 }

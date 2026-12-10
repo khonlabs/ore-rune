@@ -26,6 +26,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V13)?),
     |c| Ok(c.execute_batch(V14)?),
     |c| Ok(c.execute_batch(V15)?),
+    |c| Ok(c.execute_batch(V16)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -454,6 +455,26 @@ CREATE TABLE secret_to_forget (account INTEGER PRIMARY KEY) STRICT;
 -- A scrub is owed (ore_store::scrub): an account was removed, and what the file kept of its mail
 -- is yet to be cleared. One row or none, written with the removal and taken by the scrub.
 CREATE TABLE scrub_due (due INTEGER PRIMARY KEY CHECK (due = 1)) STRICT;
+";
+
+/// The person's chats with the assistant (ore_ai::KeptChat): not mail, but kept beside the mail
+/// they are about.
+const V16: &str = "
+-- Each chat something was answered in: the mail it reads, the numbers its answers cite messages
+-- by, and what was asked and answered, as JSON (chats.rs).
+CREATE TABLE chat (
+    id INTEGER PRIMARY KEY,
+    kept TEXT NOT NULL
+) STRICT;
+-- The accounts whose mail a chat read. Its answers may say what that mail says, so the chat is
+-- deleted in the save that removes any of them; the account's own row may be yet to be written,
+-- so it is no reference.
+CREATE TABLE chat_account (
+    chat INTEGER NOT NULL REFERENCES chat (id) ON DELETE CASCADE,
+    account INTEGER NOT NULL,
+    PRIMARY KEY (chat, account)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX chat_account_by_account ON chat_account (account);
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

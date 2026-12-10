@@ -1,18 +1,20 @@
 [package]
 name = "ore-store"
-description = "Ore's mail and calendars on disk: one SQLite database holding every account, mailbox, message, body, calendar and event"
+description = "Ore's mail and calendars on disk: one SQLite database holding every account, mailbox, message, body, calendar and event, and the chats with the assistant about them"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+ore-ai.workspace = true
 ore-calendar.workspace = true
 ore-core.workspace = true
 jiff.workspace = true
 # SQLite built in, so every machine has the same version and its full-text search.
 rusqlite = { workspace = true, features = ["blob", "bundled", "cache"] }
-# Calendar records, kept as JSON written and read field by field (calendar/json.rs).
+# Calendar records and chats with the assistant, kept as JSON written and read field by field
+# (json.rs).
 serde_json.workspace = true
 
 [dev-dependencies]

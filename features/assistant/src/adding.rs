@@ -158,7 +158,7 @@ fn picks<H: AssistantHost>(host: &H, chat: &Chat, typed: &str) -> Vec<Pick> {
     let is_new = |source: &Source| !reads.iter().any(|read| read.is_same(source, store));
     let typed = typed.trim();
     let people = match typed.is_empty() {
-        true => people_of(store, chat.about.as_ref()),
+        true => people_of(store, chat.about()),
         // Asked for more than shown, as the chat may read some already.
         false => host.people_matching(typed, PEOPLE + reads.len()),
     };

@@ -141,7 +141,8 @@ ore-rune/
 │   │                       `chat::Phase`), ชิปของเมลที่ model อ่าน, เมลอื่นที่เพิ่มเข้ามา (`adding`: `@` mention ใน field,
 │   │                       state machine `Adding`; ชิปแนะนำ; Add to Assistant จากเมนูของแถว), starter, คำตอบที่อ้างเมลด้วย
 │   │                       `[n]`, การ์ด Draft ที่ส่งต่อให้ composer (Reply / Reply All / New Message / Insert), ปุ่ม ✦ บน
-│   │                       toolbar และ ⌘J
+│   │                       toolbar และ ⌘J, ประวัติแชต (`history`: เมนูของแชตที่เก็บไว้, `Panel::take_changes` /
+│   │                       `restore` ให้ app เก็บลง disk)
 │   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไปและ draft ที่ server
 │   │                       ไม่ยอมเก็บ (state machine `Outbox`), Send Again / Try Now / Edit / Open / Discard…
 │   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
@@ -224,8 +225,9 @@ ore-rune/
 │   ├── ore-smtp/           SMTP client บน connection ใดก็ได้: อ่าน reply, EHLO, STARTTLS, sign in (AUTH PLAIN/LOGIN),
 │   │                       ส่งทีละข้อความ (MAIL/RCPT/DATA)
 │   ├── ore-store/          เมลและปฏิทินบน disk: SQLite ไฟล์เดียว (bundled), schema + migration, save(Changes) / load /
-│   │                       body / write_file / search_bodies / search_text / logo ของ domain / save_calendars /
-│   │                       load_calendars / clear_calendars / scrub (ร่องรอยของสิ่งที่ลบไม่เหลือในไฟล์)
+│   │                       body / write_file / search_bodies / search_text / logo ของ domain / แชตกับผู้ช่วย
+│   │                       (chats / save_chats / clear_chats) / save_calendars / load_calendars / clear_calendars /
+│   │                       scrub (ร่องรอยของสิ่งที่ลบไม่เหลือในไฟล์); record ที่เป็น JSON เขียนอ่านทีละ field (`json`)
 │   ├── ore-sync/           sync กับ server และส่งเมล: `Session` (สิ่งที่ขอ server ทุกชนิด), `Transport` (สิ่งที่ส่งเมล),
 │   │                       `run(Job)` บน worker ของ account, `Syncing` (ระหว่าง state machine กับ store),
 │   │                       `imap::ImapSession` (session ของ IMAP), `imap::ImapTransport` (ส่งผ่าน SMTP + file สำเนาใน
@@ -276,7 +278,7 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       ├──────────────┼────────▶ crates/ore-calendar ──▶ ore-core, jiff, jiff-tzdb
       ├──────────────┴────────▶ crates/ore-core ──▶ jiff
       ├─▶ crates/ore-mime ──────────▲
-      ├─▶ crates/ore-store ─────────┤ ──▶ rusqlite (SQLite bundled), ore-calendar, serde_json
+      ├─▶ crates/ore-store ─────────┤ ──▶ rusqlite (SQLite bundled), ore-calendar, ore-ai, serde_json
       ├─▶ crates/ore-sync ──────────┘
       ├─▶ crates/ore-imap, ore-smtp ──▶ crates/ore-net
       ├─▶ crates/ore-oauth ──▶ crates/ore-net, ore-core, serde_json, sha2
@@ -2817,8 +2819,8 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
 - **แชตข้างเมล (`features/assistant`)** — แผง `assistant` กว้าง 360 ข้าง reader, เปิด/ปิดด้วยปุ่ม ✦ ท้าย toolbar
   (`assistant-button`), ⌘J หรือ View › Show/Hide Assistant; ยังไม่ Ready → พาไป Settings › AI, ไม่มี provider → ไม่มีปุ่ม.
   แชตเป็นของสิ่งที่มันถามถึง (`Chat::about`): เมลที่เปิดอยู่ = ทั้ง conversation (`Source::Conversation`), เลือกหลายฉบับ = ฉบับ
-  เหล่านั้น (`Source::Messages`); เลือกเมลอื่น `follow` สลับไปแชตของเมลนั้น (ใหม่ถ้ายังไม่มี) กลับมาได้แชตเดิม, เก็บไว้ตลอด run
-  (ไม่เกิน `MOST_CHATS` = 24, แชตที่ยังไม่ถามอะไรทิ้งเมื่อออก). ชิปเหนือ field บอกทุกอย่างที่จะส่งให้ model พร้อมจำนวนเมล;
+  เหล่านั้น (`Source::Messages`); เลือกเมลอื่น `follow` สลับไปแชตของเมลนั้น (ใหม่ถ้ายังไม่มี) กลับมาได้แชตที่ใช้ล่าสุดของ
+  เมลนั้น, เก็บไว้ข้ามการเปิดแอป (ดูประวัติแชต; ไม่เกิน `MOST_CHATS` = 100, แชตที่ยังไม่ถามอะไรทิ้งเมื่อออก). ชิปเหนือ field บอกทุกอย่างที่จะส่งให้ model พร้อมจำนวนเมล;
   แชตว่างมี starter สี่ปุ่ม (`Starter::ALL`: Summarize, What do I need to do?, Draft a reply, Translate). state machine
   `chat::Phase`: Idle → Asking(`Stage::Reading` → `Stage::Answering { written, .. }`) → Idle (เก็บ `Exchange`) |
   `Failed { question, why }` (Try Again, Open Settings); `step(Event) -> Effect`. Stop ระหว่างอ่านเมล = คำถามกลับเข้า field,
@@ -2839,7 +2841,23 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   source ที่จะเพิ่ม; (3) เมนูคลิกขวาของแถว **Add to Assistant** (`reader-menu-assistant` → `ReaderHost::add_to_assistant` →
   `assistant::add`: ฉบับเดียว = ทั้ง conversation, หลายฉบับ = `Source::Messages`). ชิปของสิ่งที่เพิ่มมีปุ่มเอาออก
   (`assistant-source-{n}-remove`), ชิปบอก "12 of 40" เมื่ออ่านเฉพาะฉบับใหม่สุด; New Chat คงเมลที่เพิ่มไว้. กด `[n]` ที่อ้างเมล
-  นอก conversation → `visit`: reader เปิดเมลนั้นแต่แชตเดิมยังอยู่ (`Panel::visiting`) จนผู้ใช้เลือกเมลอื่นเอง
+  นอก conversation → `visit`: reader เปิดเมลนั้นแต่แชตเดิมยังอยู่ (`Staying::Beside`) จนผู้ใช้เลือกเมลอื่นเอง
+- **ประวัติแชต (`assistant/history`, `ore_ai::KeptChat`, `store/chats.rs`)** — แชตที่มีคำตอบแล้วอย่างน้อยหนึ่งข้อถูกเก็บข้าม
+  การเปิดแอป: สิ่งที่มันถามถึง, เมลที่เพิ่ม, เลขอ้างอิง (`Numbers`), account ของเมลที่มันเคยอ่าน และทุก `Exchange` พร้อมเวลาที่
+  คำตอบมา (`Exchange::at`). ส่วนที่ถูกเก็บของ `Chat` เปลี่ยนผ่าน method ของมันเท่านั้น (`be_about`, `add`, `take_out`,
+  `numbered`, `keep`) ซึ่งนับ `revision`; `Panel::take_changes()` (app เรียกทุก poll) เทียบกับ revision ที่ส่งไปล่าสุด
+  (`Panel::saved`) แล้วคืน `ChatChange::Keep(KeptChat)` / `Forget(id)` → `Disk::keep_chats` → `Database::save_chats`
+  (ตาราง `chat` = JSON ต่อแชต, `chat_account` = account ที่อ่าน; migration V16). ตอนไฟล์เปิด `Loaded::chats` →
+  `assistant::restore` (เรียงตามเวลาที่ถามล่าสุด, `made` = id สูงสุด); อ่านไม่ได้ → ปล่อยทิ้งแล้วบอกผู้ใช้ เมลเปิดตามปกติ
+  (`Loaded::chats_unread`, แบบเดียวกับปฏิทิน). แชตหายไปพร้อมเมลของมัน: `follow` เรียก `let_go` เมื่อ `MailStore::revision`
+  เปลี่ยน — เมลที่แชตถามถึงถูกลบถาวร หรือ account ที่มันเคยอ่านถูกลบ (`Chat::is_orphaned`) → ทิ้งจาก memory → `Forget`; บน
+  disk การ save ที่ลบ account ลบแชตเหล่านั้นใน transaction เดียวกัน (`chats::forget_of`) ก่อน scrub เพราะคำตอบอาจยก
+  เนื้อเมลมา. ปุ่มนาฬิกาบนหัวแผง (`assistant-history`, มีเมื่อมีแชตที่เก็บ) เปิดเมนู: 12 แชตล่าสุด (ชื่อ = สิ่งที่ถามถึง,
+  บรรทัดรอง = คำถามแรก · เวลา; แชตที่ไม่มีเมล = คำถามแรก), ติ๊กที่แชตที่แสดงอยู่, Delete This Chat, Delete All Chats… (ถามยืนยัน
+  เป็นแถบใต้หัวแผง: `Aside::DeletingAll`). เลือกแชต → `history::resume`: แชตของ conversation เปิดเมลนั้นใน reader
+  (`Staying::Beside`), แชตอื่นอยู่ข้างสิ่งที่เลือกอยู่จนผู้ใช้เลือกเมลอื่น (`Staying::Since`). New Chat (`begin_again`) เริ่มแชต
+  ใหม่ของเมลเดิมโดยแชตเก่ายังอยู่ในประวัติ (แชตใหม่ที่ไม่ถามอะไรถูกทิ้งเมื่อออก แล้วแชตเก่ากลับมาเป็นของเมลนั้น). สิ่งที่อยู่เหนือ
+  แชตมีทีละอย่าง: `Aside::{Nothing, Ways(DraftAt), History, DeletingAll}`
 - **คำถามของแชต (`app/assistant/reads`)** — `Reads` ถือทุกอย่างที่รออ่านเมลก่อนถาม: `Read { ask, about, said }` โดย
   `About::Chat(Asked)` (เก็บเป็น Markdown) หรือ `About::Style(Vec<MessageId>)` (เก็บเป็นข้อความล้วน); `ready(store)` คืน
   `Ready::Chat { ask, task, left_out }` หรือ `Ready::Style { ask, samples }` (`None` = ตัวอย่างไม่พอ).
@@ -2859,7 +2877,8 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   `Assistant::is_idle` (รวมคำถามที่ยังรออ่านเมล). `Outside::own` = `Http` ของ Ore + `SystemKeychain`, `Outside::memory` =
   `Offline` + `MemoryKeychain`; scene `settings-ai`, `settings-ai-claude`, `settings-ai-style` (เรียน style ของ account Work แล้วเปิด
   guide; section อยู่ใต้ fold ของหน้า — ดูด้วย `--script` ที่ scroll หน้า), `settings-ai-compatible`, `reading-summary`,
-  `reading-summary-message`, `reading-translated`, `compose-assist`, `assistant`, `assistant-chat`, `assistant-adding` ใช้ provider ของ demo ใน memory
+  `reading-summary-message`, `reading-translated`, `compose-assist`, `assistant`, `assistant-chat`, `assistant-adding`,
+  `assistant-history` (สองแชตที่เก็บไว้ เมนูประวัติเปิดอยู่) ใช้ provider ของ demo ใน memory
   (ดูว่า request ทำงานกับอะไรจาก tag ที่ขึ้นบรรทัดของตัวเอง: `<mail>`, `<text>`, `<emails>`). demo มีเมลที่ account Work ส่งเอง
   3 ฉบับ (พอให้เรียน style) และ Personal 1 ฉบับ (แถวของมันบอกว่ายังน้อยเกินไป)
 

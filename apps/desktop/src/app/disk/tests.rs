@@ -376,3 +376,75 @@ fn a_logo_kept_is_recalled_by_the_next_run_until_forgotten() {
     assert_eq!(recall(&mut disk, "studio.example"), None);
     assert_eq!(recall(&mut disk, "shop.example"), None);
 }
+
+/// A chat about `open` that read `account`'s mail, one question answered in it.
+fn chat(id: u64, open: MessageId, account: AccountId) -> KeptChat {
+    KeptChat {
+        id,
+        about: Some(ore_ai::Source::Conversation(open)),
+        added: Vec::new(),
+        numbers: [open].into_iter().collect(),
+        accounts: vec![account],
+        exchanges: vec![ore_ai::KeptExchange {
+            question: "What is asked of me?".to_owned(),
+            answer: "To confirm Friday [1].".to_owned(),
+            left_out: 0,
+            at: "2026-12-01T09:00:00Z".parse().unwrap(),
+        }],
+    }
+}
+
+#[test]
+fn chats_are_kept_beside_the_mail_and_go_with_an_account_whose_mail_they_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut disk, empty) = open(&path);
+    assert!(empty.chats.is_empty() && empty.chats_unread.is_none());
+
+    let mut mail = fixture::demo();
+    save(&mut disk, mail.take_changes());
+    let open_at = |scope| mail.messages_in(Scope::Mailbox(scope))[0];
+    let (work, personal) = (open_at(fixture::WORK_INBOX), open_at(fixture::PERSONAL_INBOX));
+    let mut kept = [chat(1, work, fixture::WORK), chat(2, personal, fixture::PERSONAL), chat(3, work, fixture::WORK)];
+    kept[1].exchanges[0].answer = "About the zebraquokka dinner [1].".to_owned();
+    disk.keep_chats(kept.iter().cloned().map(ChatChange::Keep).collect());
+    disk.keep_chats(vec![ChatChange::Forget(3)]);
+    disk.keep_chats(Vec::new());
+    close(&mut disk);
+
+    let (mut disk, loaded) = open(&path);
+    assert_eq!(loaded.chats, kept[..2]);
+    assert!(loaded.chats_unread.is_none());
+    assert!(holds(&path, b"zebraquokka"));
+
+    mail.remove_account(fixture::PERSONAL).unwrap();
+    disk.close(mail.take_changes(), CalendarChanges::default());
+    assert!(!holds(&path, b"zebraquokka"), "an answer may say what the account's mail says");
+    let (_, loaded) = open(&path);
+    assert_eq!(loaded.chats, kept[..1]);
+}
+
+#[test]
+fn chats_that_cant_be_read_are_let_go_and_the_mail_opens_as_ever() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut disk, _) = open(&path);
+    let mut mail = fixture::demo();
+    let open_in_work = mail.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[0];
+    disk.keep_chats(vec![ChatChange::Keep(chat(1, open_in_work, fixture::WORK))]);
+    disk.close(mail.take_changes(), CalendarChanges::default());
+    // A chat no Ore writes.
+    let file = rusqlite::Connection::open(&path).unwrap();
+    file.execute_batch("UPDATE chat SET kept = '[]'").unwrap();
+    drop(file);
+
+    let (mut disk, loaded) = open(&path);
+    assert_eq!(loaded.mail.accounts(), mail.accounts());
+    assert!(loaded.chats.is_empty());
+    let why = loaded.chats_unread.unwrap();
+    assert!(why.starts_with("Ore couldn’t read the chats with the assistant it kept"), "{why}");
+    close(&mut disk);
+
+    let (_, again) = open(&path);
+    assert!(again.chats_unread.is_none() && again.chats.is_empty(), "they were let go");
+}

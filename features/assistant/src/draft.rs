@@ -9,7 +9,7 @@ use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
 use crate::chat::Chat;
-use crate::{AssistantHost, Drafted};
+use crate::{Aside, AssistantHost, Drafted};
 
 /// Where a draft is in the chat that shows: the exchange whose answer holds it, and its place
 /// among that answer's parts.
@@ -63,7 +63,7 @@ pub(crate) fn ways<H: AssistantHost>(host: &H, chat: &Chat) -> Vec<Drafted> {
         ways.push(Drafted::Insert);
     }
     let store = host.store();
-    if let Some(Source::Conversation(open)) = chat.about
+    if let Some(&Source::Conversation(open)) = chat.about()
         && store.message(open).is_some()
         && !store.is_draft(open)
     {
@@ -76,10 +76,10 @@ pub(crate) fn ways<H: AssistantHost>(host: &H, chat: &Chat) -> Vec<Drafted> {
 /// Uses the draft at `at` in the chat that shows as `how` says, at `now` on the window's clock.
 fn use_draft<H: AssistantHost>(host: &mut H, at: DraftAt, how: Drafted, now: f64) {
     let panel = host.panel_mut();
-    panel.menu = None;
+    panel.aside = Aside::Nothing;
     let draft = panel
         .shown_chat()
-        .and_then(|chat| chat.exchanges.get(at.exchange))
+        .and_then(|chat| chat.exchanges().get(at.exchange))
         .and_then(|exchange| exchange.reply.parts().get(at.part));
     if let Some(Part::Draft(body)) = draft {
         let body = body.clone();
@@ -134,7 +134,7 @@ fn actions<H: AssistantHost>(host: &H, chat: &Chat, at: DraftAt, body: &str, k: 
                 .key(at.key("-use")),
         );
         if !rest.is_empty() {
-            actions = actions.child(more::<H>(host.panel().menu == Some(at), at, rest, k, layer));
+            actions = actions.child(more::<H>(host.panel().aside == Aside::Ways(at), at, rest, k, layer));
         }
     }
     let copied = body.to_owned();
@@ -158,14 +158,14 @@ fn more<H: AssistantHost>(open: bool, at: DraftAt, ways: &[Drafted], k: &Kit, la
         .label("More Ways to Use the Draft")
         .help("More ways to use this draft")
         .expanded(open)
-        .on_press(move |host: &mut H| host.panel_mut().menu = (!open).then_some(at))
+        .on_press(move |host: &mut H| host.panel_mut().aside = if open { Aside::Nothing } else { Aside::Ways(at) })
         .build(k)
         .key(at.key("-more"));
     let menu = Menu::new(at.key("-ways"))
         .label("Use the draft")
         .trigger(trigger)
         .open(open)
-        .on_close(|host: &mut H| host.panel_mut().menu = None);
+        .on_close(|host: &mut H| host.panel_mut().aside = Aside::Nothing);
     ways.iter()
         .map(|&how| {
             MenuItem::new(how.title())

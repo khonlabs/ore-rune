@@ -589,3 +589,77 @@ fn a_style_is_learned_from_the_mail_an_account_sent_and_kept_as_its_own() {
     assert!(on_screen(&rt, &format!("settings-ai-style-{}-guide", WORK.0)), "the guide opens to read");
     assert!(shows(&rt, "The assistant writes this way from this account."));
 }
+
+/// Ore on the mail file at `path`, once its mail is open, the assistant reaching `provider` with
+/// a key for OpenAI.
+fn on_file_with(
+    path: &std::path::Path,
+    provider: Arc<Scripted>,
+) -> (rune::Runtime<App>, std::sync::mpsc::Receiver<()>) {
+    let web = Arc::new(crate::app::fake_web::FakeWeb::default());
+    let mut app = App::on_file(path.to_owned(), crate::app::Outside::memory(web, None));
+    app.assistant =
+        Assistant::new(openai_setup(true), provider, vault_with(Provider::OpenAi, "sk-test"), app.wake.clone());
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    (rt, woken)
+}
+
+#[test]
+fn a_chat_is_kept_beside_the_mail_and_is_there_when_ore_next_opens() {
+    use ore_core::{Account, Address, Body, Mailbox, MailboxId, MailboxRole, NewMessage};
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let provider = Scripted::answering(openai);
+    let (mut rt, woken) = on_file_with(&path, provider.clone());
+    let (home, inbox) = (AccountId(1), MailboxId(1));
+    let app = &mut rt.state;
+    let account = Account::new(home, ore_core::Provider::Imap(ore_core::fixture::servers()), "me@home.example", "Me");
+    app.store.add_account(account, vec![Mailbox::new(inbox, home, MailboxRole::Inbox, "INBOX")]).unwrap();
+    let lunch = NewMessage {
+        account: home,
+        mailboxes: vec![inbox],
+        from: Address::new("Ploy", "ploy@example.com"),
+        subject: "Lunch".to_owned(),
+        ..NewMessage::default()
+    };
+    let message = app.store.ingest(lunch).unwrap();
+    app.store.set_body(message, Body::text("Noon on Friday?")).unwrap();
+    app.open_scope(Scope::AllInboxes);
+    app.open_message(message);
+    settle(&mut rt, &woken);
+
+    click(&mut rt, &woken, "assistant-button");
+    click(&mut rt, &woken, "assistant-starter-summarize");
+    assert!(shows(&rt, "They met on Friday."));
+    rt.update(|app, tx| app.close(tx));
+
+    // The next run: the chat is the conversation's, as it was left, and is gone on with.
+    let (mut rt, woken) = on_file_with(&path, provider.clone());
+    assert!(!rt.state.assistant_panel.is_open());
+    rt.state.open_scope(Scope::AllInboxes);
+    rt.state.open_message(message);
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "assistant-button");
+    assert!(shows(&rt, "They met on Friday."), "what was said shows again");
+    assert!(on_screen(&rt, "assistant-history"), "and is listed among the chats kept");
+    let asked = provider.sent().len();
+    click(&mut rt, &woken, "assistant-field");
+    rt.key(KeyEvent { key: Key::Text("Who sends the deck?".to_owned()), mods: Mods::default() });
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "assistant-ask");
+    let sent = provider.sent();
+    let body = String::from_utf8_lossy(&sent[asked].body).into_owned();
+    assert!(body.contains("Summarize this for me.") && body.contains("Who sends the deck?"), "{body}");
+
+    // Deleted, it is gone from the next run too.
+    click(&mut rt, &woken, "assistant-history");
+    click(&mut rt, &woken, "assistant-history-delete");
+    rt.update(|app, tx| app.close(tx));
+    let (mut rt, woken) = on_file_with(&path, provider);
+    rt.state.open_scope(Scope::AllInboxes);
+    rt.state.open_message(message);
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "assistant-button");
+    assert!(on_screen(&rt, "assistant-starters") && !on_screen(&rt, "assistant-history"));
+}

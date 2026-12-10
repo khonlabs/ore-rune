@@ -6,7 +6,11 @@
 //!
 //! A chat belongs to what it is about. Choosing other mail shows the chat about that, a new one
 //! where there is none yet, and coming back shows the first again, as it was left ([`follow`]).
-//! Chats last for the run; one nothing was asked in is let go of once the person leaves it.
+//! One nothing was asked in is let go of once the person leaves it. The others are kept from one
+//! run to the next: the panel says which to keep and which to forget as they change
+//! ([`Panel::take_changes`]), the app hands them back as the mail opens ([`restore`]), and the
+//! panel's header lists them, to go back to one or delete it ([`history`]). A chat goes with the
+//! mail it is about, and with an account whose mail it read.
 //!
 //! A question goes to the host with the mail it is asked about ([`AssistantHost::ask`]). The
 //! host reads what the messages say, off the UI thread, asks the model, and hands back how that
@@ -21,10 +25,13 @@
 mod adding;
 mod chat;
 mod draft;
+mod history;
 mod panel;
 mod turns;
 
-use ore_ai::{AskId, Failure, Language, Offer, Question, Reading, Setup, Source, Starter};
+use std::collections::HashMap;
+
+use ore_ai::{AskId, ChatChange, Failure, KeptChat, Language, Offer, Question, Reading, Setup, Source, Starter};
 use ore_core::{Account, Address, MailStore, MessageId, Selection};
 use ore_ui::{Scheme, format, icons};
 use rune::El;
@@ -35,8 +42,8 @@ use draft::DraftAt;
 
 pub use panel::WIDTH;
 
-/// The most chats kept for the run: the ones the person was in last.
-const MOST_CHATS: usize = 24;
+/// The most chats kept: the ones the person was in last.
+const MOST_CHATS: usize = 100;
 
 /// What the assistant needs from the app that embeds it.
 pub trait AssistantHost: 'static {
@@ -99,17 +106,46 @@ pub enum Drafted {
 #[derive(Debug, Default)]
 pub struct Panel {
     open: bool,
-    /// The chats of this run, the one the person was in last at the end.
+    /// The chats, the one the person was in last at the end.
     chats: Vec<Chat>,
     /// The chat that shows: none before the panel first opens.
     shown: Option<ChatId>,
     /// The last chat's number.
     made: u64,
-    /// The draft whose other ways to use it are listed, in a menu.
-    menu: Option<DraftAt>,
-    /// The message an answer cited that the person went to see: while it is the one open, the
-    /// chat that cited it stays, though it is about other mail.
-    visiting: Option<MessageId>,
+    /// What shows over the chat, or asks about it.
+    aside: Aside,
+    /// Why the chat that shows stays, though it isn't about what is chosen.
+    staying: Option<Staying>,
+    /// The chats the disk keeps, each by how many times it had changed when it was last handed
+    /// over ([`Panel::take_changes`]).
+    saved: HashMap<ChatId, u64>,
+    /// How many times the mail had changed when the chats were last looked over for ones whose
+    /// mail is gone.
+    looked: Option<u64>,
+}
+
+/// Why the chat that shows stays beside mail it isn't about: the person went to see a message
+/// one of its answers cited, or went back to it from the chats kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Staying {
+    /// Beside this message, which the person had opened from the chat: while it is the one open.
+    Beside(MessageId),
+    /// Beside what was chosen when the person went back to it, a chat about no one conversation:
+    /// while that is still what is chosen.
+    Since(Selection),
+}
+
+/// What shows over the chat, or asks about it: one thing at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Aside {
+    #[default]
+    Nothing,
+    /// The other ways to use this draft, in a menu.
+    Ways(DraftAt),
+    /// The chats kept, in a menu.
+    History,
+    /// The question whether to delete every chat kept.
+    DeletingAll,
 }
 
 impl Panel {
@@ -141,20 +177,44 @@ impl Panel {
         self.chats.iter_mut().find(|chat| chat.waits_for(ask))
     }
 
+    /// A number for a new chat.
+    fn next(&mut self) -> ChatId {
+        self.made += 1;
+        ChatId(self.made)
+    }
+
+    /// What the disk is to do for the chats to be kept as they now are: keep each that something
+    /// was answered in and that changed since this was last asked, and forget each that is gone,
+    /// or was begun again. The app asks each time it polls.
+    pub fn take_changes(&mut self) -> Vec<ChatChange> {
+        let mut changes = Vec::new();
+        for chat in self.chats.iter().filter(|chat| !chat.exchanges().is_empty()) {
+            if self.saved.insert(chat.id, chat.revision()) != Some(chat.revision()) {
+                changes.push(ChatChange::Keep(chat.kept()));
+            }
+        }
+        let chats = &self.chats;
+        self.saved.retain(|&id, _| {
+            let kept = chats.iter().any(|chat| chat.id == id && !chat.exchanges().is_empty());
+            if !kept {
+                changes.push(ChatChange::Forget(id.0));
+            }
+            kept
+        });
+        changes
+    }
+
     /// Shows the chat at `known` among the chats, or a new one, as the chat about `about` and the
     /// one the person was in last, and lets go of the chats nothing was asked in.
     fn show(&mut self, known: Option<usize>, about: Option<Source>) {
         let mut chat = match known {
             Some(at) => self.chats.remove(at),
-            None => {
-                self.made += 1;
-                Chat::new(ChatId(self.made), None)
-            }
+            None => Chat::new(self.next(), None),
         };
-        chat.about = about;
+        chat.be_about(about);
         self.shown = Some(chat.id);
-        self.menu = None;
-        self.visiting = None;
+        self.aside = Aside::Nothing;
+        self.staying = None;
         self.chats.retain(|chat| !chat.is_untouched());
         for left in &mut self.chats {
             left.field.focused = false;
@@ -193,7 +253,7 @@ fn about(selection: &Selection) -> Option<Source> {
 /// Whether `chat` is about just what `selection` chooses: the same message open, the same
 /// messages chosen, or none.
 fn is_about(chat: &Chat, selection: &Selection) -> bool {
-    match (&chat.about, selection) {
+    match (chat.about(), selection) {
         (None, Selection::None | Selection::Closed(_)) => true,
         (Some(Source::Conversation(open)), Selection::One(now)) => open == now,
         (Some(Source::Messages { messages, .. }), Selection::Several(_)) => {
@@ -242,25 +302,72 @@ pub fn open<H: AssistantHost>(host: &mut H) -> bool {
 pub fn close<H: AssistantHost>(host: &mut H) {
     let panel = host.panel_mut();
     panel.open = false;
-    panel.menu = None;
+    panel.aside = Aside::Nothing;
     for chat in &mut panel.chats {
         chat.field.focused = false;
     }
 }
 
-/// Has the panel show the chat about what is chosen now: the one there is, another message of
-/// its conversation open or not, or a new one. The app asks each time it polls. True when what
-/// the panel shows changed.
-pub fn follow<H: AssistantHost>(host: &mut H) -> bool {
-    let (panel, selection) = (host.panel(), host.selection());
-    // A message an answer cited shows in the reader beside the chat that cited it.
-    let visiting = panel.visiting.is_some() && panel.visiting == selection.open();
-    if !panel.open || visiting || panel.shown_chat().is_some_and(|chat| is_about(chat, selection)) {
+/// Puts the chats an earlier run kept in place of the panel's, the one last asked in at the end:
+/// the app hands them over as the mail they are about opens.
+pub fn restore<H: AssistantHost>(host: &mut H, mut kept: Vec<KeptChat>) {
+    kept.sort_by_key(|chat| (chat.used(), chat.id));
+    let panel = host.panel_mut();
+    // A question on its way was about the mail that was there before.
+    let asking: Vec<AskId> = panel.chats.iter().filter_map(Chat::waiting).collect();
+    panel.made = kept.iter().map(|chat| chat.id).max().unwrap_or(0);
+    panel.saved = kept.iter().map(|chat| (ChatId(chat.id), 0)).collect();
+    panel.chats = kept.into_iter().map(Chat::restored).collect();
+    panel.shown = None;
+    panel.aside = Aside::Nothing;
+    panel.staying = None;
+    panel.looked = None;
+    for ask in asking {
+        host.stop(ask);
+    }
+}
+
+/// Lets go of the chats whose mail is gone: the message one is about deleted for good, or an
+/// account whose mail one read removed. Looked for only once the mail has changed. True when
+/// any went.
+fn let_go<H: AssistantHost>(host: &mut H) -> bool {
+    let (panel, store) = (host.panel(), host.store());
+    let revision = store.revision();
+    if panel.looked == Some(revision) {
         return false;
+    }
+    let gone: Vec<(ChatId, Option<AskId>)> =
+        panel.chats.iter().filter(|chat| chat.is_orphaned(store)).map(|chat| (chat.id, chat.waiting())).collect();
+    let panel = host.panel_mut();
+    panel.looked = Some(revision);
+    panel.chats.retain(|chat| !gone.iter().any(|&(id, _)| id == chat.id));
+    for ask in gone.iter().filter_map(|&(_, ask)| ask) {
+        host.stop(ask);
+    }
+    !gone.is_empty()
+}
+
+/// Has the panel show the chat about what is chosen now: the one the person was last in, another
+/// message of its conversation open or not, or a new one; chats whose mail is gone are let go of
+/// first. The app asks each time it polls. True when what the panel shows changed.
+pub fn follow<H: AssistantHost>(host: &mut H) -> bool {
+    let let_go = let_go(host);
+    let (panel, selection) = (host.panel(), host.selection());
+    if !panel.open {
+        return false;
+    }
+    // A chat the person had stay is beside mail it isn't about until they choose other mail.
+    let staying = match &panel.staying {
+        Some(Staying::Beside(message)) => selection.open() == Some(*message),
+        Some(Staying::Since(chosen)) => chosen == selection,
+        None => false,
+    };
+    if panel.shown_chat().is_some_and(|chat| staying || is_about(chat, selection)) {
+        return let_go;
     }
     let about = about(selection);
     let store = host.store();
-    let known = panel.chats.iter().position(|chat| same(chat.about.as_ref(), about.as_ref(), store));
+    let known = panel.chats.iter().rposition(|chat| same(chat.about(), about.as_ref(), store));
     // The keyboard stays in the field as the chats change under it.
     let focused = panel.shown_chat().is_some_and(|chat| chat.field.focused);
     let panel = host.panel_mut();
@@ -293,7 +400,7 @@ fn step<H: AssistantHost>(host: &mut H, ask: AskId, event: Event) -> bool {
     let open = panel.open;
     let shown = panel.shown;
     let Some(chat) = panel.waiting_mut(ask) else { return false };
-    let (_, changed) = chat.step(event);
+    let (_, changed) = chat.step(event, format::now());
     changed && open && Some(chat.id) == shown
 }
 
@@ -305,10 +412,10 @@ pub fn follow_up<H: AssistantHost>(host: &mut H, question: &str, answer: &str) {
         return;
     }
     if let Some(chat) = host.panel_mut().shown_chat_mut()
-        && chat.exchanges.is_empty()
+        && chat.exchanges().is_empty()
         && !chat.is_asking()
     {
-        chat.exchanges.push(chat::Exchange::new(question.to_owned(), answer.to_owned(), 0));
+        chat.keep(chat::Exchange::new(question.to_owned(), answer.to_owned(), 0, format::now()));
     }
 }
 
@@ -334,6 +441,14 @@ pub fn mention<H: AssistantHost>(host: &mut H, typed: &str) {
     }
 }
 
+/// Opens the panel with the chats kept listed, to go back to one. Where none is kept, it opens
+/// as ever.
+pub fn show_history<H: AssistantHost>(host: &mut H) {
+    if open(host) && host.panel().chats.iter().any(|chat| !chat.exchanges().is_empty()) {
+        host.panel_mut().aside = Aside::History;
+    }
+}
+
 /// Has the chat that shows read `source` too, unless it reads that mail already.
 pub(crate) fn add_source<H: AssistantHost>(host: &mut H, source: Source) {
     let Some(id) = host.panel().shown else { return };
@@ -355,7 +470,7 @@ pub(crate) fn take_out<H: AssistantHost>(host: &mut H, at: usize) {
 /// beside it.
 pub(crate) fn visit<H: AssistantHost>(host: &mut H, message: MessageId) {
     host.show(message);
-    host.panel_mut().visiting = Some(message);
+    host.panel_mut().staying = Some(Staying::Beside(message));
 }
 
 /// Asks `question` in the chat that shows, about the mail it is about.
@@ -365,10 +480,11 @@ pub(crate) fn ask<H: AssistantHost>(host: &mut H, question: &str) {
         return;
     }
     let Some(chat) = host.panel().shown_chat().filter(|chat| !chat.is_asking()) else { return };
-    let (id, mut numbers) = (chat.id, chat.numbers.clone());
+    let (id, mut numbers) = (chat.id, chat.numbers().clone());
     let (store, setup, now) = (host.store(), host.assistant(), format::now());
     let reading = ore_ai::read(store, &chat.sources(), &mut numbers, now, &format::zone());
-    let writer = writer(store, chat.about.as_ref());
+    let read: Vec<_> = reading.messages().filter_map(|id| store.message(id)).map(|message| message.account).collect();
+    let writer = writer(store, chat.about());
     let asked = Asked {
         reading,
         question: Question {
@@ -385,10 +501,10 @@ pub(crate) fn ask<H: AssistantHost>(host: &mut H, question: &str) {
     };
     let ask = host.ask(asked);
     if let Some(chat) = host.panel_mut().chat_mut(id) {
-        chat.numbers = numbers;
+        chat.numbered(numbers, read);
         chat.field.replace_text(String::new());
         chat.adding = adding::Adding::Idle;
-        chat.step(Event::Asked { ask, question: question.to_owned() });
+        chat.step(Event::Asked { ask, question: question.to_owned() }, now);
     }
 }
 
@@ -408,7 +524,7 @@ pub fn start<H: AssistantHost>(host: &mut H, starter: Starter) {
 /// Stops waiting for the answer on its way in the chat that shows.
 pub(crate) fn stop<H: AssistantHost>(host: &mut H) {
     let Some(chat) = host.panel_mut().shown_chat_mut() else { return };
-    let (stop, _) = chat.step(Event::Stop);
+    let (stop, _) = chat.step(Event::Stop, format::now());
     chat.field.focused = true;
     if let Some(ask) = stop {
         host.stop(ask);
@@ -423,18 +539,23 @@ pub(crate) fn ask_again<H: AssistantHost>(host: &mut H) {
     ask(host, &question);
 }
 
-/// Starts the chat that shows over: what was said in it is forgotten, and a question on its way
-/// stopped.
-pub(crate) fn clear<H: AssistantHost>(host: &mut H) {
+/// Begins a new chat about the mail the one that shows is about, a question on its way stopped.
+/// The one that shows stays among the chats kept, where something was answered in it.
+pub(crate) fn begin_again<H: AssistantHost>(host: &mut H) {
+    stop(host);
     let panel = host.panel_mut();
-    panel.menu = None;
-    let Some(chat) = panel.shown_chat_mut() else { return };
-    let (stop, _) = chat.step(Event::Stop);
-    *chat = chat.begun_again();
+    let Some(at) = panel.chats.iter().position(|chat| Some(chat.id) == panel.shown) else { return };
+    let new = panel.next();
+    let mut chat = panel.chats[at].begun_again(new);
     chat.field.focused = true;
-    if let Some(ask) = stop {
-        host.stop(ask);
+    if panel.chats[at].exchanges().is_empty() {
+        panel.chats.remove(at);
+    } else {
+        panel.chats[at].field.focused = false;
     }
+    panel.chats.push(chat);
+    panel.shown = Some(new);
+    panel.aside = Aside::Nothing;
 }
 
 /// Who the person is in the chat about `about`: who they would answer its message as, or, with no

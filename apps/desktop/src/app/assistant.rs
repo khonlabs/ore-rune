@@ -388,7 +388,8 @@ impl App {
     /// after, so a key taken in lists the models with it in the same look: one look later, the
     /// window could rest in between, nothing at work, until something else woke it. The chat
     /// follows what is chosen, its questions and the styles to learn go once their mail is read,
-    /// and its answers show as they are written. True when what shows changed.
+    /// its answers show as they are written, and its chats that changed go to the disk. True
+    /// when what shows changed.
     pub(crate) fn poll_assistant(&mut self, now: f64) -> bool {
         let mut changed = chat::follow(self);
         for ready in self.assistant.reads.ready(&self.store) {
@@ -446,7 +447,15 @@ impl App {
             // The page, shown, says the models are loading.
             changed = true;
         }
+        self.keep_chats();
         changed
+    }
+
+    /// Has the disk keep the chats with the assistant that changed since this was last asked, and
+    /// forget those that are gone.
+    pub(crate) fn keep_chats(&mut self) {
+        let changes = self.assistant_panel.take_changes();
+        self.disk.keep_chats(changes);
     }
 }
 

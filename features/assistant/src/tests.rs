@@ -8,15 +8,15 @@ use crate::adding::Adding;
 
 pub(crate) struct Host {
     theme: Theme,
-    store: MailStore,
-    selection: Selection,
-    panel: Panel,
+    pub(crate) store: MailStore,
+    pub(crate) selection: Selection,
+    pub(crate) panel: Panel,
     setup: Setup,
     /// The questions asked, each as the request it was given.
-    asked: Vec<Asked>,
-    stopped: Vec<AskId>,
+    pub(crate) asked: Vec<Asked>,
+    pub(crate) stopped: Vec<AskId>,
     /// The messages the reader was sent to.
-    shown: Vec<MessageId>,
+    pub(crate) shown: Vec<MessageId>,
     /// Whether a message is being written.
     writing: bool,
     /// The drafts handed to a composer, each with how.
@@ -108,7 +108,7 @@ fn offering(offer: Offer) -> Setup {
 }
 
 /// The demo with `selection` chosen and the assistant as `offer` says, the panel closed.
-fn window(selection: Selection, offer: Offer) -> Runtime<Host> {
+pub(crate) fn window(selection: Selection, offer: Offer) -> Runtime<Host> {
     let host = Host {
         theme: Theme::ore(),
         store: fixture::demo(),
@@ -128,53 +128,53 @@ fn window(selection: Selection, offer: Offer) -> Runtime<Host> {
 }
 
 /// The newest message of the work inbox, whose conversation is the demo's longest.
-fn design(store: &MailStore) -> MessageId {
+pub(crate) fn design(store: &MailStore) -> MessageId {
     store.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[0]
 }
 
 /// The panel open on the work inbox's newest conversation, the assistant ready.
-fn chatting() -> (Runtime<Host>, MessageId) {
+pub(crate) fn chatting() -> (Runtime<Host>, MessageId) {
     let open = design(&fixture::demo());
     let mut rt = window(Selection::One(open), Offer::Ready);
     click(&mut rt, "assistant-button");
     (rt, open)
 }
 
-fn settle(rt: &mut Runtime<Host>) {
+pub(crate) fn settle(rt: &mut Runtime<Host>) {
     rt.frame(1.0 / 60.0);
     rt.frame(1.0);
 }
 
-fn click(rt: &mut Runtime<Host>, key: &str) {
+pub(crate) fn click(rt: &mut Runtime<Host>, key: &str) {
     rt.click(key);
     settle(rt);
 }
 
-fn shows(rt: &Runtime<Host>, key: &str) -> bool {
+pub(crate) fn shows(rt: &Runtime<Host>, key: &str) -> bool {
     rt.elements().into_iter().any(|element| !element.exiting && element.key.as_deref() == Some(key))
 }
 
-fn texts(rt: &Runtime<Host>) -> Vec<String> {
+pub(crate) fn texts(rt: &Runtime<Host>) -> Vec<String> {
     rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
 }
 
-fn says(rt: &Runtime<Host>, part: &str) -> bool {
+pub(crate) fn says(rt: &Runtime<Host>, part: &str) -> bool {
     texts(rt).iter().any(|text| text.contains(part))
 }
 
-fn type_text(rt: &mut Runtime<Host>, typed: &str) {
+pub(crate) fn type_text(rt: &mut Runtime<Host>, typed: &str) {
     rt.key(KeyEvent { key: Key::Text(typed.to_owned()), mods: Mods::default() });
     settle(rt);
 }
 
-fn press(rt: &mut Runtime<Host>, key: Key) {
+pub(crate) fn press(rt: &mut Runtime<Host>, key: Key) {
     rt.key(KeyEvent { key, mods: Mods::default() });
     settle(rt);
 }
 
 /// What the host does once it has read the mail and the model answered `answer` to the last
 /// question asked.
-fn answer(rt: &mut Runtime<Host>, answer: &str) {
+pub(crate) fn answer(rt: &mut Runtime<Host>, answer: &str) {
     rt.update(|host, _| {
         let ask = AskId(host.asked.len() as u64);
         assert!(sent(host, ask, 0));
@@ -419,9 +419,9 @@ fn a_summary_is_gone_on_with_in_the_chat() {
 }
 
 #[test]
-fn a_new_chat_forgets_what_was_said() {
+fn a_new_chat_begins_with_nothing_said_before() {
     let (mut rt, _) = chatting();
-    assert!(!shows(&rt, "assistant-new"), "nothing to start over yet");
+    assert!(!shows(&rt, "assistant-new"), "nothing to begin again yet");
     click(&mut rt, "assistant-starter-summarize");
     answer(&mut rt, "About the design.");
     click(&mut rt, "assistant-new");
@@ -431,7 +431,7 @@ fn a_new_chat_forgets_what_was_said() {
 }
 
 /// The titles of the mail the chat that shows reads, a chip to each.
-fn chips(rt: &Runtime<Host>) -> Vec<String> {
+pub(crate) fn chips(rt: &Runtime<Host>) -> Vec<String> {
     let chat = rt.state.panel.shown_chat().expect("a chat shows");
     chat.reading(&rt.state.store).groups.iter().map(|group| group.title.clone()).collect()
 }

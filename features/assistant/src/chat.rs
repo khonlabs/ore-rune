@@ -5,11 +5,16 @@
 //! written ([`Event::Wrote`]) and then whole ([`Event::Came`]). Only then is the exchange kept in
 //! the chat. Stopping keeps what the model had written, and puts the question back to be asked
 //! again when it had written nothing.
+//!
+//! A chat something was answered in is kept from one run to the next ([`Chat::kept`],
+//! [`Chat::restored`]): what it reads, the numbers its answers cite messages by, and what was said.
+//! Each of those changes through the chat alone, which counts them ([`Chat::revision`]), so the
+//! panel knows which chats to have kept again.
 
 use std::rc::Rc;
 
-use ore_ai::{AskId, Failure, Numbers, Reading, Reply, Source, Turn};
-use ore_core::MailStore;
+use ore_ai::{AskId, Failure, KeptChat, KeptExchange, Numbers, Reading, Reply, Source, Turn};
+use ore_core::{AccountId, MailStore, MessageId, Timestamp};
 use ore_ui::format;
 use rune::{Selector, TextEdit};
 
@@ -29,15 +34,19 @@ pub(crate) struct Chat {
     pub(crate) id: ChatId,
     /// The mail it is about: the conversation that was open when it began, or the messages
     /// chosen then. None for a chat begun with no message chosen.
-    pub(crate) about: Option<Source>,
+    about: Option<Source>,
     /// Mail the person had it read besides, in the order they added it.
-    pub(crate) added: Vec<Source>,
+    added: Vec<Source>,
     /// The mention the person is typing to add more.
     pub(crate) adding: Adding,
     /// The numbers its messages are cited by, kept for as long as the chat is.
-    pub(crate) numbers: Numbers,
+    numbers: Numbers,
+    /// The accounts whose mail its questions read: the chat is let go of with any of them.
+    accounts: Vec<AccountId>,
     /// What was asked and answered, oldest first.
-    pub(crate) exchanges: Vec<Exchange>,
+    exchanges: Vec<Exchange>,
+    /// How many times what is kept of the chat changed: all of the above.
+    revision: u64,
     pub(crate) phase: Phase,
     /// What the person is typing to ask.
     pub(crate) field: TextEdit,
@@ -58,12 +67,14 @@ pub(crate) struct Exchange {
     pub(crate) reply: Reply,
     /// How many messages the model wasn't given, the mail being more than it reads at once.
     pub(crate) left_out: usize,
+    /// When the answer came.
+    pub(crate) at: Timestamp,
 }
 
 impl Exchange {
-    pub(crate) fn new(question: String, answer: String, left_out: usize) -> Self {
+    pub(crate) fn new(question: String, answer: String, left_out: usize, at: Timestamp) -> Self {
         let reply = Reply::parse(&answer);
-        Self { question, answer, reply, left_out }
+        Self { question, answer, reply, left_out, at }
     }
 }
 
@@ -131,8 +142,9 @@ pub(crate) enum Effect {
     },
 }
 
-/// Moves `phase` on by `event`: the effect for the caller, and whether what shows changed.
-pub(crate) fn step(phase: &mut Phase, event: Event) -> (Effect, bool) {
+/// Moves `phase` on by `event`, at `now`: the effect for the caller, and whether what shows
+/// changed.
+pub(crate) fn step(phase: &mut Phase, event: Event, now: Timestamp) -> (Effect, bool) {
     match (&mut *phase, event) {
         (Phase::Idle | Phase::Failed { .. }, Event::Asked { ask, question }) => {
             *phase = Phase::Asking(Asking { ask, question, stage: Stage::Reading });
@@ -156,7 +168,7 @@ pub(crate) fn step(phase: &mut Phase, event: Event) -> (Effect, bool) {
             let question = std::mem::take(&mut asking.question);
             let left_out = asking.stage.left_out();
             let (next, effect) = match answer {
-                Ok(answer) => match Exchange::new(question.clone(), answer, left_out) {
+                Ok(answer) => match Exchange::new(question.clone(), answer, left_out, now) {
                     exchange if exchange.reply.is_empty() => {
                         (Phase::Failed { question, why: Failure::Empty }, Effect::None)
                     }
@@ -171,7 +183,7 @@ pub(crate) fn step(phase: &mut Phase, event: Event) -> (Effect, bool) {
             let (ask, question) = (asking.ask, std::mem::take(&mut asking.question));
             let effect = match &asking.stage {
                 Stage::Answering { written, reply, left_out } if !reply.is_empty() => {
-                    Effect::StopAndKeep { ask, exchange: Exchange::new(question, written.clone(), *left_out) }
+                    Effect::StopAndKeep { ask, exchange: Exchange::new(question, written.clone(), *left_out, now) }
                 }
                 Stage::Reading | Stage::Answering { .. } => Effect::StopAndRestore { ask, question },
             };
@@ -201,7 +213,9 @@ impl Chat {
             added: Vec::new(),
             adding: Adding::Idle,
             numbers: Numbers::default(),
+            accounts: Vec::new(),
             exchanges: Vec::new(),
+            revision: 0,
             phase: Phase::Idle,
             field: TextEdit::default(),
             reading: Selector::new(),
@@ -209,10 +223,110 @@ impl Chat {
         }
     }
 
-    /// The chat about the same mail, begun again: nothing said in it, nothing typed. The mail
-    /// the person added is theirs to take out.
-    pub(crate) fn begun_again(&self) -> Self {
-        Self { added: self.added.clone(), ..Self::new(self.id, self.about.clone()) }
+    /// A chat about the same mail, begun again as `id`: nothing said in it, nothing typed. The
+    /// mail the person added is theirs to take out.
+    pub(crate) fn begun_again(&self, id: ChatId) -> Self {
+        Self { added: self.added.clone(), ..Self::new(id, self.about.clone()) }
+    }
+
+    /// The chat as it is kept from one run to the next.
+    pub(crate) fn kept(&self) -> KeptChat {
+        KeptChat {
+            id: self.id.0,
+            about: self.about.clone(),
+            added: self.added.clone(),
+            numbers: self.numbers.clone(),
+            accounts: self.accounts.clone(),
+            exchanges: self
+                .exchanges
+                .iter()
+                .map(|exchange| KeptExchange {
+                    question: exchange.question.clone(),
+                    answer: exchange.answer.clone(),
+                    left_out: exchange.left_out,
+                    at: exchange.at,
+                })
+                .collect(),
+        }
+    }
+
+    /// The chat an earlier run kept, as it was left: nothing being asked, nothing typed.
+    pub(crate) fn restored(kept: KeptChat) -> Self {
+        let exchanges = kept
+            .exchanges
+            .into_iter()
+            .map(|exchange| Exchange::new(exchange.question, exchange.answer, exchange.left_out, exchange.at))
+            .collect();
+        Self {
+            added: kept.added,
+            numbers: kept.numbers,
+            accounts: kept.accounts,
+            exchanges,
+            ..Self::new(ChatId(kept.id), kept.about)
+        }
+    }
+
+    pub(crate) fn about(&self) -> Option<&Source> {
+        self.about.as_ref()
+    }
+
+    /// The numbers its messages are cited by.
+    pub(crate) fn numbers(&self) -> &Numbers {
+        &self.numbers
+    }
+
+    /// What was asked and answered, oldest first.
+    pub(crate) fn exchanges(&self) -> &[Exchange] {
+        &self.exchanges
+    }
+
+    /// When the last answer came: when the person was last asking in it. None in a chat nothing
+    /// was answered in.
+    pub(crate) fn used(&self) -> Option<Timestamp> {
+        self.exchanges.last().map(|exchange| exchange.at)
+    }
+
+    /// How many times what is kept of the chat changed.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether the mail it is about, or an account whose mail it read, is gone from `store`: a
+    /// chat to let go of.
+    pub(crate) fn is_orphaned(&self, store: &MailStore) -> bool {
+        let gone = |message: &MessageId| store.message(*message).is_none();
+        let about_gone = match &self.about {
+            Some(Source::Conversation(open)) => gone(open),
+            Some(Source::Messages { messages, .. }) => messages.iter().all(gone),
+            Some(Source::Person(_) | Source::Search(_)) | None => false,
+        };
+        about_gone || self.accounts.iter().any(|&account| store.account(account).is_none())
+    }
+
+    /// Has the chat be about `about`: the same mail as it was, by the message now open.
+    pub(crate) fn be_about(&mut self, about: Option<Source>) {
+        if self.about != about {
+            self.about = about;
+            self.revision += 1;
+        }
+    }
+
+    /// Takes in what a question read: the numbers its messages now go by, and the accounts
+    /// (`read`) they are of.
+    pub(crate) fn numbered(&mut self, numbers: Numbers, read: impl IntoIterator<Item = AccountId>) {
+        for account in read {
+            if !self.accounts.contains(&account) {
+                self.accounts.push(account);
+            }
+        }
+        self.numbers = numbers;
+        self.revision += 1;
+    }
+
+    /// Keeps `exchange` as the last thing said.
+    pub(crate) fn keep(&mut self, exchange: Exchange) {
+        self.exchanges.push(exchange);
+        self.revision += 1;
     }
 
     /// Whether nothing was asked in it, nothing is typed to ask and no mail was added: a chat
@@ -233,6 +347,14 @@ impl Chat {
         matches!(self.phase, Phase::Asking(_))
     }
 
+    /// The request its question on its way went to the host as.
+    pub(crate) fn waiting(&self) -> Option<AskId> {
+        match &self.phase {
+            Phase::Asking(asking) => Some(asking.ask),
+            Phase::Idle | Phase::Failed { .. } => None,
+        }
+    }
+
     /// The mail the model reads, in the order it reads it: what the chat is about, then what
     /// the person added.
     pub(crate) fn sources(&self) -> Vec<Source> {
@@ -245,6 +367,7 @@ impl Chat {
             return false;
         }
         self.added.push(source);
+        self.revision += 1;
         true
     }
 
@@ -255,6 +378,7 @@ impl Chat {
             && added < self.added.len()
         {
             self.added.remove(added);
+            self.revision += 1;
         }
     }
 
@@ -302,19 +426,19 @@ impl Chat {
         turns
     }
 
-    /// Moves the chat's question on by `event`, keeping an exchange that is done and putting back
-    /// a question stopped unanswered. The request for the host to stop, and whether what shows
-    /// changed.
-    pub(crate) fn step(&mut self, event: Event) -> (Option<AskId>, bool) {
-        let (effect, changed) = step(&mut self.phase, event);
+    /// Moves the chat's question on by `event`, at `now`, keeping an exchange that is done and
+    /// putting back a question stopped unanswered. The request for the host to stop, and whether
+    /// what shows changed.
+    pub(crate) fn step(&mut self, event: Event, now: Timestamp) -> (Option<AskId>, bool) {
+        let (effect, changed) = step(&mut self.phase, event, now);
         let stop = match effect {
             Effect::None => None,
             Effect::Keep(exchange) => {
-                self.exchanges.push(exchange);
+                self.keep(exchange);
                 None
             }
             Effect::StopAndKeep { ask, exchange } => {
-                self.exchanges.push(exchange);
+                self.keep(exchange);
                 Some(ask)
             }
             Effect::StopAndRestore { ask, question } => {

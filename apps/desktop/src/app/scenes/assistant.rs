@@ -171,6 +171,21 @@ pub(super) fn adding(s: &mut App) {
     chat::mention(s, "build");
 }
 
+/// The chats kept, listed from the panel's header: one about the newest of the personal inbox,
+/// and the one that shows, gone on from the design conversation's summary.
+pub(super) fn history(s: &mut App) {
+    claude(s);
+    super::scene_reading(s, fixture::PERSONAL_INBOX);
+    chat::follow_up(s, "What is new this week?", "Incremental builds got faster [1].");
+    super::scene_reading(s, fixture::WORK_INBOX);
+    chat::follow_up(
+        s,
+        "Summarize this for me.",
+        "- Round two of the design is up [3].\n- Mika asks for comments by Thursday [2].",
+    );
+    chat::show_history(s);
+}
+
 /// …and asked to draft a reply: the answer cites the message it goes by, the reply a draft to use.
 pub(super) fn drafted(s: &mut App) {
     beside(s);

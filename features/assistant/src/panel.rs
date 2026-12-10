@@ -1,5 +1,6 @@
-//! The panel beside the mail: its name over the mail the chat is about, what was said, and the
-//! field the person asks in, over which provider and model answer.
+//! The panel beside the mail: its name, beside the chats kept and the button that begins a new
+//! one, over the mail the chat is about, what was said, and the field the person asks in, over
+//! which provider and model answer.
 
 use ore_ai::{Group, Offer, Provider, Setup, Source};
 use ore_ui::{Scheme, icons, space};
@@ -7,7 +8,7 @@ use rune::{El, Icon, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea};
 
 use crate::chat::Chat;
-use crate::{AssistantHost, add_source, adding, ask_typed, clear, close, stop, take_out, turns};
+use crate::{AssistantHost, add_source, adding, ask_typed, begin_again, close, history, stop, take_out, turns};
 
 /// The key of the field the person asks in.
 pub(crate) const FIELD: &str = "assistant-field";
@@ -32,7 +33,8 @@ pub(crate) fn view<H: AssistantHost>(host: &H, scheme: &Scheme, layer: &mut Vec<
         .min_h(0.0)
         .role("complementary")
         .label("Assistant")
-        .child(header::<H>(chat, k));
+        .child(header(host, chat, k, layer))
+        .children(history::deleting_all(host, k));
     let pane = match (host.assistant().offer(), chat) {
         (Offer::Ready, Some(chat)) => {
             adding::view::<H>(chat, k, layer);
@@ -46,9 +48,9 @@ pub(crate) fn view<H: AssistantHost>(host: &H, scheme: &Scheme, layer: &mut Vec<
     Some(pane)
 }
 
-/// The panel's name, the button that starts the chat over once anything was asked in it, and the
-/// one that closes the panel.
-fn header<H: AssistantHost>(chat: Option<&Chat>, k: &Kit) -> El {
+/// The panel's name, the button that lists the chats kept, the one that begins a new chat once
+/// anything was asked in this one, and the one that closes the panel.
+fn header<H: AssistantHost>(host: &H, chat: Option<&Chat>, k: &Kit, layer: &mut Vec<El>) -> El {
     let title = row()
         .gap(space::SM)
         .center_y()
@@ -56,15 +58,15 @@ fn header<H: AssistantHost>(chat: Option<&Chat>, k: &Kit) -> El {
         .min_w(0.0)
         .child(icon(&icons::SPARKLES, 16.0).color(k.c.icon_muted))
         .child(text("Assistant").font(k.ty.ui_medium).color(k.c.text_base).role("heading"));
-    let mut tools = row().gap(space::XS).center_y();
-    if chat.is_some_and(|chat| !chat.exchanges.is_empty() || chat.phase != crate::chat::Phase::Idle) {
+    let mut tools = row().gap(space::XS).center_y().children(history::button(host, k, layer));
+    if chat.is_some_and(|chat| !chat.exchanges().is_empty() || chat.phase != crate::chat::Phase::Idle) {
         tools = tools.child(
             IconButton::new(&icons::COMPOSE)
                 .variant(IconButtonVariant::GhostMuted)
                 .control_size(ControlSize::Small)
                 .label("New Chat")
-                .help("Start this chat over")
-                .on_press(|host: &mut H| clear(host))
+                .help("Begin a new chat about this mail")
+                .on_press(|host: &mut H| begin_again(host))
                 .build(k)
                 .key("assistant-new"),
         );

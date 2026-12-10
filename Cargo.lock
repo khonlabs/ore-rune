@@ -3109,6 +3109,7 @@ name = "ore-store"
 version = "0.1.11"
 dependencies = [
  "jiff",
+ "ore-ai",
  "ore-calendar",
  "ore-core",
  "rusqlite",

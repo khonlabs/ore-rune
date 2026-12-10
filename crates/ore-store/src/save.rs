@@ -17,7 +17,7 @@ use ore_core::{
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::codec::{Field, IMAP, SMTP, Tagged, key, list, micros, provider_tag, scope};
-use crate::{Error, outbox, requests, scrub, search, secrets};
+use crate::{Error, chats, outbox, requests, scrub, search, secrets};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for record in changes.accounts() {
@@ -25,7 +25,9 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
     }
     for id in changes.removed_accounts() {
         // Its aliases, mailboxes, messages and outbox go with it, and all that hangs off those. Its
-        // messages are among those removed too, which takes their text out of search.
+        // messages are among those removed too, which takes their text out of search. So do the
+        // chats that read its mail.
+        chats::forget_of(tx, id)?;
         tx.prepare_cached("DELETE FROM account WHERE id = ?1")?.execute([key(id.0)?])?;
         scrub::owe(tx)?;
     }

@@ -1,15 +1,6 @@
-//! Calendar records as JSON, each in one column: the parts of a calendar, an event or a change on
-//! its way that the database never looks into. Written and read by hand, field by field, so the
-//! file's shape is fixed here rather than by how the domain's types are laid out: a field renamed
-//! in the code still reads what was written before.
-//!
-//! A field at its zero value (none, false, 0, an empty text or list) is left out, and a field left
-//! out reads as that zero value: a record stays small, and a field added later reads from what was
-//! written before it without a migration. A kind is a fixed tag ([`Tagged`]), always written; a
-//! kind carrying more is an object that names its kind in `type`. What no Ore writes, a tag or a
-//! shape, is [`Error::Corrupt`], never a guess.
+//! Calendar records as JSON ([`crate::json`]): the parts of a calendar, an event or a change on
+//! its way that the database never looks into, and the kinds they are tagged by.
 
-use jiff::Timestamp;
 use jiff::civil::Date;
 use ore_calendar::calendar::{AccessRole, CalendarId};
 use ore_calendar::event::{
@@ -17,10 +8,10 @@ use ore_calendar::event::{
     Visibility,
 };
 use ore_calendar::time::InstanceStart;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::Error;
-use crate::codec::{Tagged, tagged};
+use crate::codec::Tagged;
 
 mod event;
 mod work;
@@ -28,190 +19,9 @@ mod work;
 #[cfg(test)]
 mod tests;
 
+pub(super) use crate::json::{Fields, Object, moment, moment_of, parse, text};
 pub(super) use event::{event, event_of};
 pub(super) use work::{calendar, calendar_of, palette, palette_of, work, work_of};
-
-/// `value` as its column holds it.
-pub(super) fn text(value: &Value) -> String {
-    value.to_string()
-}
-
-/// A column's JSON read back, `what` naming what it holds for what [`Error::Corrupt`] says.
-pub(super) fn parse(column: &str, what: &str) -> Result<Value, Error> {
-    serde_json::from_str(column).map_err(|err| Error::Corrupt(format!("a {what} that can’t be read: {err}")))
-}
-
-/// A JSON object being written, leaving out each field at its zero value.
-#[derive(Default)]
-pub(super) struct Object(Map<String, Value>);
-
-impl Object {
-    pub(super) fn new() -> Self {
-        Self::default()
-    }
-
-    /// An object for a kind that carries more than its tag, naming the kind in `type`.
-    pub(super) fn of_type(kind: &str) -> Self {
-        Self::new().put("type", kind)
-    }
-
-    /// `value` as it is, at its zero value too: for a field whose zero value isn't what reads
-    /// back when it is left out.
-    pub(super) fn put(mut self, name: &str, value: impl Into<Value>) -> Self {
-        self.0.insert(name.to_owned(), value.into());
-        self
-    }
-
-    pub(super) fn text(self, name: &str, value: &str) -> Self {
-        if value.is_empty() { self } else { self.put(name, value) }
-    }
-
-    /// `value` when there is one, an empty text included.
-    pub(super) fn some_text(self, name: &str, value: Option<&str>) -> Self {
-        self.some(name, value.map(Value::from))
-    }
-
-    pub(super) fn flag(self, name: &str, value: bool) -> Self {
-        if value { self.put(name, true) } else { self }
-    }
-
-    pub(super) fn number(self, name: &str, value: impl Into<u64>) -> Self {
-        let value = value.into();
-        if value == 0 { self } else { self.put(name, value) }
-    }
-
-    pub(super) fn tag(self, name: &str, value: &impl Tagged) -> Self {
-        self.put(name, value.tag())
-    }
-
-    pub(super) fn some_tag(self, name: &str, value: Option<&impl Tagged>) -> Self {
-        self.some(name, value.map(|value| Value::from(value.tag())))
-    }
-
-    pub(super) fn some(self, name: &str, value: Option<Value>) -> Self {
-        match value {
-            Some(value) => self.put(name, value),
-            None => self,
-        }
-    }
-
-    pub(super) fn list<T>(self, name: &str, items: &[T], each: impl Fn(&T) -> Value) -> Self {
-        if items.is_empty() { self } else { self.put(name, Value::Array(items.iter().map(each).collect())) }
-    }
-
-    pub(super) fn texts<'a>(self, name: &str, items: impl IntoIterator<Item = &'a String>) -> Self {
-        let items: Vec<Value> = items.into_iter().map(|item| Value::from(item.as_str())).collect();
-        if items.is_empty() { self } else { self.put(name, Value::Array(items)) }
-    }
-
-    pub(super) fn done(self) -> Value {
-        Value::Object(self.0)
-    }
-}
-
-/// A JSON object being read: a field left out, or null, reads as its zero value. `what` names
-/// what the object is, for what [`Error::Corrupt`] says.
-pub(super) struct Fields<'a> {
-    what: &'static str,
-    map: &'a Map<String, Value>,
-}
-
-impl<'a> Fields<'a> {
-    pub(super) fn of(value: &'a Value, what: &'static str) -> Result<Self, Error> {
-        match value {
-            Value::Object(map) => Ok(Self { what, map }),
-            _ => Err(Error::Corrupt(format!("a {what} that isn’t an object"))),
-        }
-    }
-
-    fn get(&self, name: &str) -> Option<&'a Value> {
-        self.map.get(name).filter(|value| !value.is_null())
-    }
-
-    fn wrong(&self, name: &str) -> Error {
-        Error::Corrupt(format!("a {} whose {name} can’t be read", self.what))
-    }
-
-    fn missing(&self, name: &str) -> Error {
-        Error::Corrupt(format!("a {} without its {name}", self.what))
-    }
-
-    pub(super) fn text(&self, name: &str) -> Result<String, Error> {
-        Ok(self.some_text(name)?.unwrap_or_default())
-    }
-
-    pub(super) fn some_text(&self, name: &str) -> Result<Option<String>, Error> {
-        self.get(name).map(|value| value.as_str().map(str::to_owned).ok_or_else(|| self.wrong(name))).transpose()
-    }
-
-    pub(super) fn flag(&self, name: &str) -> Result<bool, Error> {
-        self.get(name).map_or(Ok(false), |value| value.as_bool().ok_or_else(|| self.wrong(name)))
-    }
-
-    pub(super) fn number<T: TryFrom<u64>>(&self, name: &str) -> Result<T, Error> {
-        let number = match self.get(name) {
-            None => 0,
-            Some(value) => value.as_u64().ok_or_else(|| self.wrong(name))?,
-        };
-        T::try_from(number).map_err(|_| self.wrong(name))
-    }
-
-    /// A kind, which is always written.
-    pub(super) fn tag<T: Tagged>(&self, name: &str) -> Result<T, Error> {
-        let tag = self.get(name).ok_or_else(|| self.missing(name))?;
-        tagged(tag.as_str().ok_or_else(|| self.wrong(name))?)
-    }
-
-    pub(super) fn some_tag<T: Tagged>(&self, name: &str) -> Result<Option<T>, Error> {
-        self.some_text(name)?.map(|tag| tagged(&tag)).transpose()
-    }
-
-    /// The kind an object [`of_type`](Object::of_type) names.
-    pub(super) fn kind(&self) -> Result<&'a str, Error> {
-        let kind = self.get("type").ok_or_else(|| self.missing("type"))?;
-        kind.as_str().ok_or_else(|| self.wrong("type"))
-    }
-
-    /// Why an object of a kind no Ore writes can't be read.
-    pub(super) fn unknown(&self, kind: &str) -> Error {
-        Error::Corrupt(format!("an unknown kind of {} “{kind}”", self.what))
-    }
-
-    /// A field without a zero value, which is always written.
-    pub(super) fn required<T>(&self, name: &str, read: impl FnOnce(&'a Value) -> Result<T, Error>) -> Result<T, Error> {
-        read(self.get(name).ok_or_else(|| self.missing(name))?)
-    }
-
-    pub(super) fn some<T>(
-        &self,
-        name: &str,
-        read: impl FnOnce(&'a Value) -> Result<T, Error>,
-    ) -> Result<Option<T>, Error> {
-        self.get(name).map(read).transpose()
-    }
-
-    pub(super) fn list<T>(&self, name: &str, read: impl FnMut(&'a Value) -> Result<T, Error>) -> Result<Vec<T>, Error> {
-        match self.get(name) {
-            None => Ok(Vec::new()),
-            Some(Value::Array(items)) => items.iter().map(read).collect(),
-            Some(_) => Err(self.wrong(name)),
-        }
-    }
-
-    pub(super) fn texts(&self, name: &str) -> Result<Vec<String>, Error> {
-        self.list(name, |item| item.as_str().map(str::to_owned).ok_or_else(|| self.wrong(name)))
-    }
-}
-
-/// A moment as RFC 3339 text, in UTC: whole, to the nanosecond.
-pub(super) fn moment(at: Timestamp) -> Value {
-    Value::from(at.to_string())
-}
-
-pub(super) fn moment_of(value: &Value) -> Result<Timestamp, Error> {
-    let read = value.as_str().and_then(|text| text.parse().ok());
-    read.ok_or_else(|| Error::Corrupt(format!("a moment {value}")))
-}
 
 /// A day as ISO 8601 text.
 pub(super) fn day(day: Date) -> Value {

@@ -457,8 +457,6 @@ impl App {
             | assisted
     }
 
-    /// Sends what changed in the mail and the calendars since the last save to the disk.
-    /// Whatever the disk is asked after it reads what it holds: a body, a search.
     /// Takes in what the keychain's worker said: a secret forgotten is listed to forget no more,
     /// and what went wrong is told.
     fn take_keys(&mut self) {
@@ -470,6 +468,8 @@ impl App {
         }
     }
 
+    /// Sends what changed in the mail and the calendars since the last save to the disk.
+    /// Whatever the disk is asked after it reads what it holds: a body, a search.
     fn save_changes(&mut self) {
         self.disk.save(self.store.take_changes(), self.calendars.take_changes());
     }
@@ -499,6 +499,7 @@ impl App {
         // The last passwords forgotten first, so the file lists only those still kept.
         self.keys.close();
         self.take_keys();
+        self.keep_chats();
         self.disk.close(self.store.take_changes(), self.calendars.take_changes());
         self.keep_layout();
         self.preferences.close();
@@ -599,15 +600,17 @@ impl App {
         for done in finished {
             changed |= match done {
                 Done::Loaded(loaded) => {
-                    let Loaded { mail, calendars, calendars_unread } = *loaded;
+                    let Loaded { mail, calendars, calendars_unread, chats, chats_unread } = *loaded;
                     self.store.replace(mail);
+                    // The chats kept are about this mail.
+                    ore_feature_assistant::restore(self, chats);
                     // What an earlier run couldn't forget, it forgets now.
                     for account in self.store.secrets_to_forget() {
                         self.keys.sweep(account);
                     }
                     self.calendars = calendars;
                     self.history.clear();
-                    if let Some(why) = calendars_unread {
+                    for why in calendars_unread.into_iter().chain(chats_unread) {
                         self.tell(why);
                     }
                     self.step_mail(MailEvent::Loaded);

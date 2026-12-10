@@ -17,12 +17,12 @@ pub(crate) fn view<H: AssistantHost>(host: &H, chat: &Chat, scheme: &Scheme, lay
     let k = &scheme.kit;
     let shown = Shown { host, chat, k };
     let mut said = col().w_full().px(space::MD).py(space::SM).gap(space::MD);
-    for (at, exchange) in chat.exchanges.iter().enumerate() {
+    for (at, exchange) in chat.exchanges().iter().enumerate() {
         said = said.child(question(at, &exchange.question, k)).child(shown.answer(at, exchange, layer));
     }
-    let next = chat.exchanges.len();
+    let next = chat.exchanges().len();
     said = match &chat.phase {
-        Phase::Idle if chat.exchanges.is_empty() => said.children(starters(host, chat, k)),
+        Phase::Idle if chat.exchanges().is_empty() => said.children(starters(host, chat, k)),
         Phase::Idle => said,
         Phase::Asking(asking) => said.child(question(next, &asking.question, k)).child(shown.coming(asking, layer)),
         Phase::Failed { question: asked, why } => said.child(question(next, asked, k)).child(failed::<H>(why, k)),
@@ -55,7 +55,7 @@ fn question(at: usize, asked: &str, k: &Kit) -> El {
 
 /// What an empty chat offers to ask, one press each: those that fit what it is about.
 fn starters<H: AssistantHost>(host: &H, chat: &Chat, k: &Kit) -> Option<El> {
-    let offered: &[Starter] = match chat.about {
+    let offered: &[Starter] = match chat.about() {
         Some(Source::Conversation(_)) => &Starter::ALL,
         Some(Source::Messages { .. } | Source::Person(_) | Source::Search(_)) => &[Starter::Summarize, Starter::Todo],
         None => return None,
@@ -244,7 +244,7 @@ impl<H: AssistantHost> Shown<'_, H> {
         shown.on_link(|host: &mut H, id: &str, _: &mut Tx| {
             let cited = id.parse().ok().and_then(|number| {
                 let chat = host.panel().shown_chat()?;
-                chat.numbers.message(number).filter(|&message| host.store().message(message).is_some())
+                chat.numbers().message(number).filter(|&message| host.store().message(message).is_some())
             });
             if let Some(message) = cited {
                 crate::visit(host, message);
@@ -254,6 +254,6 @@ impl<H: AssistantHost> Shown<'_, H> {
 
     /// The message the chat cites as `number`, while it is still in `store`.
     fn cited(&self, store: &MailStore, number: u32) -> Option<MessageId> {
-        self.chat.numbers.message(number).filter(|&message| store.message(message).is_some())
+        self.chat.numbers().message(number).filter(|&message| store.message(message).is_some())
     }
 }
