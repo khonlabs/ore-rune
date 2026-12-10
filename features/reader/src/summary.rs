@@ -242,7 +242,7 @@ fn waiting(k: &Kit) -> El {
         .child(text("Summarizing…").font(k.ty.ui).color(k.c.text_muted))
 }
 
-/// What the model made of the conversation, block by block, its words selectable to copy.
+/// What the model made of the conversation, block by block.
 fn blocks(summary: &Text, k: &Kit) -> El {
     let line = |words: &str| widgets::selectable(k, text(words.to_owned()).font(k.ty.ui).color(k.c.text_base).wrap());
     let shown = summary.blocks().iter().map(|block| match block {
