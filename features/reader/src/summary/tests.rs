@@ -148,6 +148,22 @@ fn closing_the_summary_puts_it_away() {
 }
 
 #[test]
+fn a_summary_is_asked_about_further_in_the_assistants_chat() {
+    let (mut rt, _, _) = design(Offer::Ready);
+    rt.update(|host, _| host.reader_mut().summary = Summary::Shown(Text::parse("All good.\n\n- Ship it")));
+    settle(&mut rt);
+    rt.click("reader-summary-follow-up");
+    settle(&mut rt);
+    assert_eq!(rt.state.followed_up, ["All good.\n\n- Ship it"], "the chat starts from the summary");
+    assert!(!shows(&rt, "reader-summary"), "which is in the chat now");
+
+    // One on its way, or none, has nothing to go on from.
+    rt.update(|host, _| host.reader_mut().summary = Summary::Asking(FIRST));
+    settle(&mut rt);
+    assert!(shows(&rt, "reader-summary-waiting") && !shows(&rt, "reader-summary-follow-up"));
+}
+
+#[test]
 fn leaving_the_conversation_forgets_its_summary() {
     let (mut rt, _, _) = design(Offer::Ready);
     rt.update(|host, _| host.reader_mut().summary = Summary::Shown(Text::parse("All good.")));

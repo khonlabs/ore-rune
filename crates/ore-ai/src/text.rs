@@ -58,6 +58,30 @@ impl Text {
         self.0.is_empty()
     }
 
+    /// The answer as Markdown, as it reads into the same blocks again: what a chat goes on from,
+    /// and what a model is told it said.
+    pub fn markdown(&self) -> String {
+        let mut written = String::new();
+        let mut after_item = false;
+        for block in &self.0 {
+            let is_item = matches!(block, Block::Item { .. });
+            if !written.is_empty() {
+                // The items of a list follow each other; a blank line parts everything else.
+                written.push_str(if is_item && after_item { "\n" } else { "\n\n" });
+            }
+            match block {
+                Block::Paragraph(text) => written.push_str(text),
+                // A line that heads what follows by its colon needs no mark to do so again.
+                Block::Heading(text) if heading(text).is_some() => written.push_str(text),
+                Block::Heading(text) => written.push_str(&format!("## {text}")),
+                Block::Item { number: Some(number), text } => written.push_str(&format!("{number}. {text}")),
+                Block::Item { number: None, text } => written.push_str(&format!("- {text}")),
+            }
+            after_item = is_item;
+        }
+        written
+    }
+
     /// The answer as plain text, for the clipboard: a block to a line, list items marked.
     pub fn plain(&self) -> String {
         let lines: Vec<String> = self

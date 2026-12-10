@@ -82,6 +82,9 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_reading(s, fixture::WORK_INBOX);
         reader::summarize(s);
     }),
+    // The assistant's chat beside it, then asked to draft a reply.
+    ("assistant", assistant::beside),
+    ("assistant-chat", assistant::drafted),
     // All Inboxes as Ore opens on it: nothing chosen, the list across the whole width.
     ("browsing", |_: &mut App| {}),
     // A newsletter designed as a page: cards, figures side by side, a table, a button; in its own

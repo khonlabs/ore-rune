@@ -34,8 +34,8 @@ pub(crate) enum Opened {
 #[derive(Debug)]
 pub(crate) enum Stage {
     /// Waiting for what it starts from to be read: the message it answers, or a draft written
-    /// elsewhere.
-    Preparing,
+    /// elsewhere. It will start out saying this, written for the person; nothing, mostly.
+    Preparing(String),
     Writing(Box<Writing>),
 }
 
@@ -54,14 +54,14 @@ impl Composer {
     pub(crate) fn writing(&self) -> Option<&Writing> {
         match &self.stage {
             Stage::Writing(writing) => Some(writing),
-            Stage::Preparing => None,
+            Stage::Preparing(_) => None,
         }
     }
 
     pub(crate) fn writing_mut(&mut self) -> Option<&mut Writing> {
         match &mut self.stage {
             Stage::Writing(writing) => Some(writing),
-            Stage::Preparing => None,
+            Stage::Preparing(_) => None,
         }
     }
 
@@ -125,7 +125,13 @@ impl Dock {
     /// Whether composer `id` is open and waits for what it starts from: the message it answers,
     /// or a draft written elsewhere.
     pub fn is_preparing(&self, id: ComposerId) -> bool {
-        self.composer(id).is_some_and(|composer| matches!(composer.stage, Stage::Preparing))
+        self.composer(id).is_some_and(|composer| matches!(composer.stage, Stage::Preparing(_)))
+    }
+
+    /// Whether a composer is expanded and written in: one that can take text put into its
+    /// message from outside ([`insert`](crate::insert)).
+    pub fn takes_text(&self) -> bool {
+        self.expanded().is_some_and(|id| self.writing(id).is_some())
     }
 
     pub(crate) fn composers(&self) -> &[Composer] {

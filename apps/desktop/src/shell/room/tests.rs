@@ -1,12 +1,13 @@
 use std::sync::mpsc;
 
 use ore_core::{Scope, fixture};
+use ore_ui::keys::Keys;
 use rune::{Key, Runtime};
 
-use super::Room;
+use super::{Beside, Room};
 use crate::App;
 use crate::shell::keys::{self, Action};
-use crate::testing::{click, press, reading, settle, shift_command, window_sized};
+use crate::testing::{click, command, press, reading, scene, settle, shift_command, window_sized};
 
 /// Ore's narrowest window, as tall as the reading scenes' snapshots.
 const NARROWEST: (f32, f32) = (720.0, 760.0);
@@ -19,6 +20,14 @@ fn reading_in(size: (f32, f32)) -> (Runtime<App>, mpsc::Receiver<()>) {
     settle(&mut rt, &woken);
     rt.settle_all();
     rt.frame(1.0 / 60.0);
+    (rt, woken)
+}
+
+/// The same, the assistant set up and its panel open on a chat about the conversation.
+fn asking_in(size: (f32, f32)) -> (Runtime<App>, mpsc::Receiver<()>) {
+    let (mut rt, woken) = window_sized(scene("assistant"), size);
+    settle(&mut rt, &woken);
+    rest(&mut rt);
     (rt, woken)
 }
 
@@ -48,9 +57,9 @@ fn resize(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, size: (f32, f32)) {
 #[test]
 fn the_sidebar_docks_where_the_list_and_the_reader_keep_their_least_widths_beside_it() {
     // 280 for the list, its line, 360 for the reader, the frame's inset: 649 beside the sidebar.
-    assert_eq!(Room::of(832.0, 184.0), Room::Over);
-    assert_eq!(Room::of(833.0, 184.0), Room::Docked(184.0));
-    assert_eq!(Room::of(1200.0, 184.0), Room::Docked(551.0));
+    assert_eq!(Room::of(832.0, 184.0, Beside::Hidden), Room::Over);
+    assert_eq!(Room::of(833.0, 184.0, Beside::Hidden), Room::Docked(184.0));
+    assert_eq!(Room::of(1200.0, 184.0, Beside::Hidden), Room::Docked(551.0));
 }
 
 #[test]
@@ -138,6 +147,105 @@ fn a_window_widened_again_docks_the_sidebar_as_the_person_left_it() {
     resize(&mut rt, &woken, WIDE);
     assert!(!rt.state.sidebar.is_open());
     assert_eq!(rect(&rt, "sidebar-pane")[2], 0.0);
+}
+
+#[test]
+fn the_sidebar_docks_beside_the_assistant_once_the_reader_keeps_what_reads_well() {
+    // 361 for the panel and its line, and 120 more for the reader than its least: 1130 beside
+    // the sidebar.
+    assert_eq!(Room::of(1313.0, 184.0, Beside::Docked), Room::Over);
+    assert_eq!(Room::of(1314.0, 184.0, Beside::Docked), Room::Docked(184.0));
+    // Over the reader, the panel takes no room from anything.
+    assert_eq!(Room::of(833.0, 184.0, Beside::Over), Room::Docked(184.0));
+}
+
+#[test]
+fn the_assistant_docks_beside_the_reader_and_the_sidebar_folds_away_for_it() {
+    let (mut rt, woken) = asking_in(WIDE);
+    assert_eq!(Beside::of(&rt.state, WIDE.0), Beside::Docked);
+    let [x, _, w, _] = rect(&rt, "assistant");
+    assert_eq!((x, w), (WIDE.0 - 8.0 - 360.0, 360.0), "against the window's far side");
+    assert_eq!(rect(&rt, "sidebar-pane")[2], 0.0, "the sidebar gives its room up");
+    let reader = rect(&rt, "reader");
+    assert!(reader[2] >= 480.0, "the reader reads well beside it: {reader:?}");
+    assert!(reader[0] + reader[2] <= x, "and none of it lies under the panel");
+    assert!(rt.state.sidebar.is_open(), "as the person left it, for when the panel closes");
+
+    // Closed, the panel gives the room back.
+    click(&mut rt, &woken, "assistant-close");
+    rest(&mut rt);
+    assert!(rt.presented("assistant").is_none());
+    assert_eq!(rect(&rt, "sidebar-pane")[2], 240.0);
+
+    // A window with room for them all docks the sidebar beside the panel.
+    resize(&mut rt, &woken, (1440.0, 760.0));
+    click(&mut rt, &woken, "assistant-button");
+    rest(&mut rt);
+    assert_eq!(rect(&rt, "assistant")[2], 360.0);
+    assert_eq!(rect(&rt, "sidebar-pane")[2], 240.0);
+    assert!(rect(&rt, "reader")[2] >= 480.0);
+}
+
+#[test]
+fn a_window_without_room_for_the_assistant_shows_it_over_the_reader() {
+    let (reading, _woken) = reading_in(NARROWEST);
+    let (list, reader) = (rect(&reading, "message-list"), rect(&reading, "reader"));
+
+    let (mut rt, woken) = asking_in(NARROWEST);
+    assert_eq!(Beside::of(&rt.state, NARROWEST.0), Beside::Over);
+    assert_eq!((rect(&rt, "message-list"), rect(&rt, "reader")), (list, reader), "it moves none of the mail");
+    let [x, _, w, _] = rect(&rt, "assistant");
+    assert_eq!(w, 360.0);
+    assert!(x >= reader[0] && x + w <= NARROWEST.0, "over the reader, inside the window: {x}");
+
+    // 1018 points have room for it beside the list and the reader at their least, the frame's
+    // inset on either side.
+    resize(&mut rt, &woken, (1017.0, 760.0));
+    assert_eq!(Beside::of(&rt.state, 1017.0), Beside::Over);
+    resize(&mut rt, &woken, (1018.0, 760.0));
+    assert_eq!(Beside::of(&rt.state, 1018.0), Beside::Docked);
+    assert!(rect(&rt, "message-list")[2] >= 280.0);
+    assert!(rect(&rt, "reader")[2] >= 360.0);
+    assert!(rect(&rt, "reader")[0] + rect(&rt, "reader")[2] <= rect(&rt, "assistant")[0]);
+}
+
+#[test]
+fn the_assistant_shows_only_beside_mail() {
+    let (mut rt, woken) = asking_in(WIDE);
+    rt.update(|s, tx| {
+        keys::run(s, Action::ShowCalendar, tx);
+    });
+    settle(&mut rt, &woken);
+    rest(&mut rt);
+    assert_eq!(Beside::of(&rt.state, WIDE.0), Beside::Hidden, "the calendar has no mail to ask about");
+    assert!(rt.presented("assistant").is_none());
+    assert!(rt.state.assistant_panel.is_open(), "it is there again with the mail");
+}
+
+#[test]
+fn the_assistants_key_opens_and_closes_it_and_is_the_composers_while_a_message_is_written() {
+    let (mut rt, woken) = asking_in(WIDE);
+    assert_eq!(keys::offer(&rt.state, Action::Assistant).title, "Hide Assistant");
+    press(&mut rt, Key::Command('j'), command());
+    settle(&mut rt, &woken);
+    assert!(!rt.state.assistant_panel.is_open());
+    let shown = keys::offer(&rt.state, Action::Assistant);
+    assert_eq!((shown.title, shown.keys), ("Show Assistant", keys::ASSISTANT));
+    press(&mut rt, Key::Command('j'), command());
+    settle(&mut rt, &woken);
+    assert!(rt.state.assistant_panel.is_open());
+
+    // While a message is being written the key is Write with AI…'s, wherever the keyboard is.
+    click(&mut rt, &woken, "assistant-close");
+    rt.update(|s, _| {
+        s.new_message();
+    });
+    settle(&mut rt, &woken);
+    assert_eq!(keys::offer(&rt.state, Action::Assistant).keys, Keys::chords(&[]), "the menu bar shows it there");
+    press(&mut rt, Key::Command('j'), command());
+    settle(&mut rt, &woken);
+    assert!(!rt.state.assistant_panel.is_open(), "the panel stays closed");
+    assert!(rt.find("composer-1-assist-bar").is_some(), "the composer's assistant opens");
 }
 
 #[test]

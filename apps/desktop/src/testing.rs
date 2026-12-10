@@ -16,6 +16,14 @@ pub(crate) fn demo() -> App {
     App::demo(Arc::new(FakeWeb::default()), None)
 }
 
+/// Ore on the demo as the scene `name` leaves it.
+pub(crate) fn scene(name: &str) -> App {
+    let mut app = demo();
+    let (_, scene) = crate::app::SCENES.iter().find(|(scene, _)| *scene == name).expect("a scene Ore has");
+    scene(&mut app);
+    app
+}
+
 /// `app` in a window built as Ore's own is, so that what no input caused lands at once there too;
 /// woken through the channel it returns.
 pub(crate) fn window(app: App) -> (Runtime<App>, mpsc::Receiver<()>) {

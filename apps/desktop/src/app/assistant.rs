@@ -9,13 +9,23 @@
 //! whether one is kept, as the preferences remember it. A provider that finds no key for it says
 //! so, and Settings asks for one again.
 //!
+//! An answer is heard as the model writes it. The chat beside the mail shows it as it comes
+//! ([`Assistant::written`]) and can leave it off ([`Assistant::stop`]): the worker then lets the
+//! connection go, and the provider stops writing. A question the chat asks waits first for the
+//! mail it is about to be read ([`reads`]).
+//!
 //! A run that must leave the person's own alone (the demo, the scenes, tests) keeps its keys in
 //! memory and reaches no provider ([`Offline`]).
 
+mod coming;
+mod reads;
+
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use ore_ai::{AskId, Call, Change, Endpoint, Failure, Listening, Method, Provider, Ready, Setup, Task};
 use ore_core::Secret;
+use ore_feature_assistant::{self as chat, Asked};
 use ore_feature_composer as composer;
 use ore_feature_reader as reader;
 use ore_feature_settings::Page;
@@ -26,6 +36,8 @@ use super::App;
 use super::prefs::Preference;
 use super::wake::Wake;
 use super::workers::Workers;
+use coming::Coming;
+use reads::Reads;
 
 /// The most requests at the providers and the credential store at once: a summary, a draft and
 /// the models listed, say.
@@ -38,10 +50,12 @@ pub(crate) enum Purpose {
     Summary,
     /// What a composer's assistant writes.
     Writing,
+    /// An answer in the chat beside the mail.
+    Chat,
 }
 
 enum Job {
-    Ask { ask: AskId, purpose: Purpose, ready: Ready, task: Box<Task> },
+    Ask { ask: AskId, purpose: Purpose, ready: Ready, task: Box<Task>, coming: Arc<Coming> },
     List { ask: AskId, provider: Provider, endpoint: Endpoint },
     Keep { ask: AskId, provider: Provider, key: Secret },
     Forget { ask: AskId, provider: Provider },
@@ -68,6 +82,10 @@ pub(crate) struct Assistant {
     working: usize,
     /// What came of requests no worker could start, for the next look.
     unstarted: Vec<Done>,
+    /// The chat's questions waiting for their mail to be read.
+    reads: Reads,
+    /// The chat's answers being written, by their requests.
+    coming: HashMap<AskId, Arc<Coming>>,
     wake: Wake,
 }
 
@@ -75,8 +93,18 @@ impl Assistant {
     /// The assistant as `setup` says, reaching its providers through `http` with the keys `vault`
     /// keeps, waking the window through `wake` with what its workers do.
     pub(crate) fn new(setup: Setup, http: Arc<dyn Http>, vault: Arc<dyn Vault>, wake: Wake) -> Self {
-        let workers = Workers::new("ore-ai", AT_ONCE, wake.clone(), move |job| run(&*http, &*vault, job));
-        Self { setup, workers, asked: 0, working: 0, unstarted: Vec::new(), wake }
+        let heard = wake.clone();
+        let workers = Workers::new("ore-ai", AT_ONCE, wake.clone(), move |job| run(&*http, &*vault, &heard, job));
+        Self {
+            setup,
+            workers,
+            asked: 0,
+            working: 0,
+            unstarted: Vec::new(),
+            reads: Reads::default(),
+            coming: HashMap::new(),
+            wake,
+        }
     }
 
     pub(crate) fn setup(&self) -> &Setup {
@@ -86,14 +114,50 @@ impl Assistant {
     /// Asks the provider chosen for `task`, for `purpose`; one not ready answers that at once.
     pub(crate) fn ask(&mut self, purpose: Purpose, task: Task) -> AskId {
         let ask = self.next();
+        self.send(ask, purpose, task);
+        ask
+    }
+
+    /// Asks the chat's question `asked` once the mail it is about is read
+    /// ([`App::read_for_chat`]).
+    pub(crate) fn ask_about(&mut self, asked: Asked) -> AskId {
+        let ask = self.next();
+        self.reads.add(ask, asked);
+        // A question about no mail, or mail read already, goes with the next look.
+        self.wake.wake();
+        ask
+    }
+
+    /// Stops working on `ask`, a question of the chat's: one waiting for its mail never goes, and
+    /// an answer being written is left off. Nothing more of it is handed to the chat.
+    pub(crate) fn stop(&mut self, ask: AskId) {
+        self.reads.drop(ask);
+        if let Some(coming) = self.coming.remove(&ask) {
+            coming.stop();
+        }
+    }
+
+    /// What the model wrote of each of the chat's answers since the last look.
+    pub(crate) fn written(&self) -> Vec<(AskId, String)> {
+        let written = self.coming.iter().map(|(&ask, coming)| (ask, coming.take()));
+        written.filter(|(_, more)| !more.is_empty()).collect()
+    }
+
+    /// Asks the provider chosen for `task`, as request `ask`.
+    fn send(&mut self, ask: AskId, purpose: Purpose, task: Task) {
         match self.setup.ready() {
-            Some(ready) => self.start(Job::Ask { ask, purpose, ready, task: Box::new(task) }),
+            Some(ready) => {
+                let coming = Arc::new(Coming::default());
+                if purpose == Purpose::Chat {
+                    self.coming.insert(ask, coming.clone());
+                }
+                self.start(Job::Ask { ask, purpose, ready, task: Box::new(task), coming });
+            }
             None => {
                 let provider = self.setup.provider.unwrap_or(Provider::OpenAi);
                 self.came(Done::Answered { ask, purpose, provider, answer: Err(Failure::NotSetUp) });
             }
         }
-        ask
     }
 
     /// Lists the models `provider`, at `endpoint`, offers.
@@ -126,9 +190,10 @@ impl Assistant {
         done
     }
 
-    /// Whether every request has come back and been looked at.
+    /// Whether every request has come back and been looked at, and no question waits for its
+    /// mail.
     pub(crate) fn is_idle(&self) -> bool {
-        self.working == 0 && self.unstarted.is_empty()
+        self.working == 0 && self.unstarted.is_empty() && self.reads.is_empty()
     }
 
     fn next(&mut self) -> AskId {
@@ -163,14 +228,23 @@ fn unstarted(job: Job) -> Done {
     }
 }
 
-/// Does `job` on a worker.
-fn run(http: &dyn Http, vault: &dyn Vault, job: Job) -> Done {
+/// Does `job` on a worker, waking the window through `wake` as an answer is written.
+fn run(http: &dyn Http, vault: &dyn Vault, wake: &Wake, job: Job) -> Done {
     match job {
-        Job::Ask { ask, purpose, ready, task } => {
+        Job::Ask { ask, purpose, ready, task, coming } => {
             let answer = key(vault, ready.provider).and_then(|key| {
-                let (status, body) = send(http, ore_ai::ask(&ready, key.as_ref(), &task.prompt()))?;
+                let call = ore_ai::ask(&ready, key.as_ref(), &task.prompt());
                 let mut listening = Listening::new(ready.provider);
-                listening.hear(&body);
+                let status = http
+                    .listen(&request(call), &mut |heard| {
+                        let more = listening.hear(heard);
+                        if !more.is_empty() {
+                            coming.wrote(&more);
+                            wake.wake();
+                        }
+                        !coming.is_stopped()
+                    })
+                    .map_err(unreached)?;
                 listening.end(status)
             });
             Done::Answered { ask, purpose, provider: ready.provider, answer }
@@ -203,13 +277,17 @@ fn key(vault: &dyn Vault, provider: Provider) -> Result<Option<Secret>, Failure>
 
 /// Makes `call` through `http`: the status it was answered with, and the answer.
 fn send(http: &dyn Http, call: Call) -> Result<(u16, Vec<u8>), Failure> {
+    let Response { status, body, .. } = http.send(&request(call)).map_err(unreached)?;
+    Ok((status, body))
+}
+
+/// `call` as the request the web is asked with.
+fn request(call: Call) -> Request {
     let method = match call.method {
         Method::Get => ore_net::Method::Get,
         Method::Post => ore_net::Method::Post,
     };
-    let request = Request { method, url: call.url, headers: call.headers, body: call.body };
-    let Response { status, body, .. } = http.send(&request).map_err(unreached)?;
-    Ok((status, body))
+    Request { method, url: call.url, headers: call.headers, body: call.body }
 }
 
 fn unreached(err: FetchError) -> Failure {
@@ -254,13 +332,33 @@ impl App {
         self.settings.show(Page::Ai);
     }
 
+    /// The bodies wanted for the chat's questions that wait for their mail, beside those the
+    /// reader shows.
+    pub(crate) fn read_for_chat(&self) -> Vec<ore_core::MessageId> {
+        self.assistant.reads.wanted()
+    }
+
+    /// Writes down what the bodies that came for the chat's questions say. True when any had
+    /// come, so others are wanted now.
+    pub(crate) fn take_read_for_chat(&mut self) -> bool {
+        self.assistant.reads.take(&self.bodies)
+    }
+
     /// Takes in what the assistant's workers did at `now`, each answer to what asked it and a key
     /// kept or forgotten into the setup, then lists the models Settings wants listed. Listed
     /// after, so a key taken in lists the models with it in the same look: one look later, the
-    /// window could rest in between, nothing at work, until something else woke it. True when
-    /// what shows changed.
+    /// window could rest in between, nothing at work, until something else woke it. The chat
+    /// follows what is chosen, its questions go once their mail is read, and its answers show as
+    /// they are written. True when what shows changed.
     pub(crate) fn poll_assistant(&mut self, now: f64) -> bool {
-        let mut changed = false;
+        let mut changed = chat::follow(self);
+        for reads::Ready { ask, task, left_out } in self.assistant.reads.ready(&self.store) {
+            self.assistant.send(ask, Purpose::Chat, task);
+            changed |= chat::sent(self, ask, left_out);
+        }
+        for (ask, more) in self.assistant.written() {
+            changed |= chat::wrote(self, ask, &more);
+        }
         for done in self.assistant.done() {
             changed |= match done {
                 Done::Answered { ask, purpose, provider, answer } => {
@@ -270,6 +368,10 @@ impl App {
                     match purpose {
                         Purpose::Summary => reader::summarized(self, ask, answer),
                         Purpose::Writing => composer::assisted(self, ask, answer, now),
+                        Purpose::Chat => {
+                            self.assistant.coming.remove(&ask);
+                            chat::answered(self, ask, answer)
+                        }
                     }
                 }
                 Done::Listed { ask, listed } => ore_feature_settings::models_listed(self, ask, listed),

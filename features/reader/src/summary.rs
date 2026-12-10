@@ -5,6 +5,9 @@
 //! conversation, written out, to the host to ask the model ([`ReaderHost::summarize`]). The answer
 //! comes back by the request it went as ([`summarized`]); one to a conversation the person has
 //! since left, or a summary they put away, is let go. Leaving the conversation forgets its summary.
+//!
+//! A summary is where questions start: Ask a Follow-Up takes it to the assistant's chat beside
+//! the mail, as the first thing said there ([`ReaderHost::follow_up`]), and the card goes.
 
 use ore_ai::{AskId, Block, Failure, Offer, Text};
 use ore_core::MessageId;
@@ -183,7 +186,10 @@ pub(crate) fn card<H: ReaderHost>(host: &H, scheme: &Scheme) -> Option<El> {
     let (body, copy) = match &host.reader().summary {
         Summary::Idle => return None,
         Summary::Gathering(_) | Summary::Asking(_) => (waiting(k), None),
-        Summary::Shown(summary) => (blocks(summary, k), Some(summary.plain())),
+        Summary::Shown(summary) => {
+            let shown = col().w_full().gap(space::SM).child(blocks(summary, k)).child(follow_up::<H>(k));
+            (shown, Some(summary.plain()))
+        }
         Summary::Failed(why) => (failed::<H>(why, k), None),
     };
     let mut tools = row().gap(space::XS).center_y();
@@ -231,6 +237,24 @@ pub(crate) fn card<H: ReaderHost>(host: &H, scheme: &Scheme) -> Option<El> {
         .child(header)
         .child(body);
     Some(col().w_full().px(space::SM).child(card))
+}
+
+/// The button that goes on from the summary in the assistant's chat, where the person asks about
+/// the conversation further; the card goes, the summary being there now.
+fn follow_up<H: ReaderHost>(k: &Kit) -> El {
+    let button = Button::new("Ask a Follow-Up")
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .help("Ask the assistant about this conversation")
+        .on_press(|host: &mut H| {
+            let Summary::Shown(summary) = &host.reader().summary else { return };
+            let summary = summary.markdown();
+            step(&mut host.reader_mut().summary, Event::Closed);
+            host.follow_up(summary);
+        })
+        .build(k)
+        .key("reader-summary-follow-up");
+    row().w_full().child(button)
 }
 
 fn waiting(k: &Kit) -> El {

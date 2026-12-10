@@ -253,6 +253,7 @@ the server. Its composers close, and what showed its mail moves on.
 | Return, in the search field | Go to the results, opening the first |
 | Escape, in the search field | Empty the field, then leave it |
 | ⇧⌘B | Show / hide the sidebar |
+| ⌘J | Show / hide the assistant beside the mail; in a composer, Write with AI… |
 | ⌘+ or ⌘=, ⌘-, ⌘0 | Bigger / smaller message text, back to its actual size |
 | ⌘, | Settings |
 | Escape, in a menu, dialog or the Outbox | Close it |
@@ -268,7 +269,7 @@ Only the text grows: pictures and the room between paragraphs keep their size, s
 fits. Ore keeps the size for the next time it opens.
 
 On a Mac the menu bar has every command too, each with its key: Settings… in the Ore menu; New Message, Attach
-Files… and Discard Draft under File; Search and Go to Field under Edit; Show or Hide Sidebar, Bigger Text, Smaller
-Text and Actual Size under View; and under Message, Send, the answers, filing, marking and opening up the
+Files… and Discard Draft under File; Search and Go to Field under Edit; Show or Hide Sidebar, Show or Hide
+Assistant, Bigger Text, Smaller Text and Actual Size under View; and under Message, Send, the answers, filing, marking and opening up the
 conversation, each named for what it would do (Unflag when every chosen message is flagged, Not Junk in Junk). An
 item is dimmed while it would do nothing; while a menu, dialog or Settings is open, all but the sidebar's are.

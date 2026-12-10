@@ -88,3 +88,17 @@ fn inline_code_marks_go_but_a_lone_backtick_stays() {
     assert_eq!(inline("run `cargo test`"), "run cargo test");
     assert_eq!(inline("it`s"), "it`s");
 }
+
+#[test]
+fn an_answer_written_as_markdown_reads_into_the_same_blocks() {
+    let text = Text::parse(
+        "# Reader, round two\nPloy sent the mockups.\nThey are on the grid.\n\nAction items:\n- Answer Ploy\n- Start the composer\n\nThen:\n1. Ship",
+    );
+    let written = text.markdown();
+    assert_eq!(
+        written,
+        "## Reader, round two\n\nPloy sent the mockups. They are on the grid.\n\nAction items:\n\n- Answer Ploy\n- Start the composer\n\nThen:\n\n1. Ship"
+    );
+    assert_eq!(Text::parse(&written), text);
+    assert_eq!(Text::default().markdown(), "");
+}

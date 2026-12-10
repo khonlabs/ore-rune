@@ -94,7 +94,17 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
     assert_eq!(menus[2].after, Some("selectAll:"), "after the system's Select All");
     assert_eq!(
         laid_out[3],
-        ["Show Mail", "Show Calendar", "—", "Hide Sidebar", "—", "Bigger Text", "Smaller Text", "Actual Size"]
+        [
+            "Show Mail",
+            "Show Calendar",
+            "—",
+            "Hide Sidebar",
+            "Show Assistant",
+            "—",
+            "Bigger Text",
+            "Smaller Text",
+            "Actual Size"
+        ]
     );
     assert_eq!(laid_out[4], ["Get All New Mail"]);
     assert_eq!(

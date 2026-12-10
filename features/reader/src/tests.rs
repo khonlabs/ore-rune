@@ -57,6 +57,8 @@ pub(crate) struct Host {
     pub(crate) summaries: Vec<String>,
     /// How many times the person was sent to finish setting the assistant up.
     pub(crate) set_up: usize,
+    /// The summaries taken to the assistant's chat to ask about further.
+    pub(crate) followed_up: Vec<String>,
 }
 
 impl ReaderHost for Host {
@@ -178,6 +180,10 @@ impl ReaderHost for Host {
         AskId(self.summaries.len() as u64)
     }
 
+    fn follow_up(&mut self, summary: String) {
+        self.followed_up.push(summary);
+    }
+
     fn set_up_assistant(&mut self) {
         self.set_up += 1;
     }
@@ -267,6 +273,7 @@ pub(crate) fn reading_sized(
         assistant: ore_ai::Setup::default(),
         summaries: Vec::new(),
         set_up: 0,
+        followed_up: Vec::new(),
     };
     let mut rt = Runtime::new(host, view_with_overlays, size, Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

@@ -70,7 +70,9 @@ ore-rune/
 │           │               ใส่ไม่ได้หลังผู้ใช้กด Restart → notice; `khon_labs()` = `ore_update::Updater` บน Mac และ Windows
 │           ├── app/assistant ผู้ช่วย AI บน key ของผู้ใช้: `Assistant` (`Setup` + worker `ore-ai` ถามได้ 3 อันพร้อมกัน) ถาม
 │           │               model, ขอรายชื่อ model, เก็บ/ลืม key ใน `Vault`; คำตอบกลับไปตาม `Purpose` (สรุปของ reader,
-│           │               ผู้ช่วยเขียนของ composer); `Offline` = demo, scene และ test ไปไม่ถึง provider
+│           │               ผู้ช่วยเขียนของ composer, แชตข้างเมล); `Offline` = demo, scene และ test ไปไม่ถึง provider
+│           │               · assistant/reads.rs (`Reads`: คำถามของแชตรอ body ของเมลที่ถามถึง ทีละ 8 ผ่าน `Bodies`)
+│           │               · assistant/coming.rs (`Coming`: คำตอบที่ worker เขียนมาทีละส่วน + ธง Stop)
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ); scenes/calendar: ปฏิทิน, scenes/assistant: provider
 │           │               ของ demo ใน memory ที่ตอบแบบ Claude
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
@@ -108,7 +110,9 @@ ore-rune/
 │           │               · notices.rs (แถบ notice ใต้ content)
 │           │               · room.rs (ที่ที่หน้าต่างเหลือให้ sidebar ข้าง list 280 กับ reader 360: dock แคบลงได้ถึงความกว้าง
 │           │               ต่ำสุดของมัน น้อยกว่านั้นพับเก็บ แล้วลอยทับ content เมื่อเรียก (`floating_sidebar`) เพราะปุ่มของ rune-kit
-│           │               เปิดแบบ dock เสมอ; sidebar ที่ dock ไว้คงตามที่คนจัด ไว้ใช้ตอนหน้าต่างกว้างอีกและเปิดครั้งหน้า)
+│           │               เปิดแบบ dock เสมอ; sidebar ที่ dock ไว้คงตามที่คนจัด ไว้ใช้ตอนหน้าต่างกว้างอีกและเปิดครั้งหน้า;
+│           │               `Beside`: แผงผู้ช่วย dock ข้าง reader (sidebar พับก่อน reader จะแคบกว่า 480) หรือลอยทับ reader
+│           │               เมื่อหน้าต่างแคบกว่า 1018)
 │           │               · unopened.rs (หน้าเปิดเมลไม่ได้)
 │           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
@@ -129,6 +133,9 @@ ore-rune/
 │   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง), field, ไฟล์ที่แนบ,
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง, ผู้ช่วยเขียน (`assist`: state machine `Assist`,
 │   │                       Write / Rewrite ›, ⌘J)
+│   ├── assistant/          ore-feature-assistant: แชตข้างเมล (`Panel`: แชตต่อ conversation หรือชุดเมลที่เลือก, state machine
+│   │                       `chat::Phase`), ชิปของเมลที่ model อ่าน, starter, คำตอบที่อ้างเมลด้วย `[n]`, การ์ด Draft ที่ส่งต่อให้
+│   │                       composer (Reply / Reply All / New Message / Insert), ปุ่ม ✦ บน toolbar และ ⌘J
 │   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไปและ draft ที่ server
 │   │                       ไม่ยอมเก็บ (state machine `Outbox`), Send Again / Try Now / Edit / Open / Discard…
 │   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
@@ -151,7 +158,11 @@ ore-rune/
 │   ├── ore-ai/             ผู้ช่วย AI แบบ domain ล้วน (ไม่มี UI/IO): `Provider` (OpenAI, Gemini, Claude, server ที่พูด API
 │   │                       ของ OpenAI), `Setup` (สิ่งที่ผู้ใช้ตั้ง + `Offer`: Off / Unready / Ready), `Endpoint`, `Task` +
 │   │                       `Prompt` (สรุป, เขียน, เขียนใหม่ ห้าแบบ), `wire` (`Call` ของแต่ละ provider และอ่านคำตอบ, รายชื่อ
-│   │                       model), `Failure` (ประโยคที่บอกผู้ใช้), `Text` (คำตอบเป็นย่อหน้า หัวข้อ และรายการ), `Asking`
+│   │                       model), `Failure` (ประโยคที่บอกผู้ใช้), `Text` (คำตอบเป็นย่อหน้า หัวข้อ และรายการ), `Asking`;
+│   │                       แชต: `Source` (conversation, เมลที่เลือก, คน, คำค้น) → `read` → `Reading` (เมลมีเลขกำกับ
+│   │                       `Numbers`) → `brief` (เขียนลง `<mail>` ตามงบ), `Question` + `Starter`, `Reply` (`Part::Said` /
+│   │                       `Part::Draft`, `cites`), `Listening` (คำตอบแบบ stream ของแต่ละ provider), `style` (ตัวอย่างและ
+│   │                       style guide ของ Write in My Style), `Language`
 │   ├── ore-calendar/       ปฏิทินแบบ domain ล้วน (ไม่มี UI/IO): Calendar (+ `CalendarEdit`: ค่าที่ sheet Calendar
 │   │                       Settings แก้และการเปลี่ยนที่มันได้), Event (+ `EventId` ของแถวและ occurrence),
 │   │                       EventTime/InstanceStart (เวลา + zone IANA), Rule + Recurrence (RRULE/RDATE/EXDATE/EXRULE),
@@ -195,7 +206,8 @@ ore-rune/
 │   │                       ต้นของ text part ที่ server ให้ ก่อนอ่านทั้งฉบับ) — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น (ยกเว้น API บนเครื่องนี้: `http:` ไป loopback, ไม่ผ่าน proxy
 │   │                       ไม่ redirect), จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls);
-│   │                       `Http`: request ไป API ของ service (method, header, body → status ใดก็ได้ + body);
+│   │                       `Http`: request ไป API ของ service (method, header, body → status ใดก็ได้ + body;
+│   │                       `listen` ส่งคำตอบให้ผู้ฟังทีละส่วนตามที่มา และเลิกเมื่อผู้ฟังบอกพอ);
 │   │                       `stream`: connection ไป mail server (TCP, TLS ตั้งแต่ byte แรกหรือหลัง STARTTLS, `HangUp`
 │   │                       จาก thread อื่น)
 │   ├── ore-oauth/          sign in ด้วย OAuth 2.0 สำหรับ native app: หน้า sign in ใน browser (`Authorization`, `Pkce`),
@@ -2710,7 +2722,7 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
     commit + push repo updates (deploy key) และสร้าง GitHub release
   - ไฟล์เกิน 25 MiB (ขีดของ Pages) ไม่ปล่อย
 
-## ผู้ช่วย AI (`ore-ai`, `reader/summary`, `composer/assist`, `settings/ai`, `app/assistant`)
+## ผู้ช่วย AI (`ore-ai`, `reader/summary`, `composer/assist`, `features/assistant`, `settings/ai`, `app/assistant`)
 
 ผู้ใช้เอา key ของตัวเองมา (BYOK): OpenAI, Google Gemini, Anthropic Claude หรือ server ใดก็ได้ที่พูด Chat Completions ของ
 OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server กลาง ไม่ส่งอะไรจนผู้ใช้เลือก provider และไม่ส่งอะไรนอกจาก
@@ -2746,11 +2758,35 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   quote) → ข้อความแทนส่วนที่เลือก หรือส่วนที่ผู้ใช้เขียนเอง (`Draft::own_range`: ไม่รวม quote และ signature) หรือที่ caret;
   Rewrite › ห้าแบบกับส่วนที่เลือกหรือส่วนของผู้ใช้. body อ่านอย่างเดียวระหว่างรอ; ใส่เป็น undo group เดียว (⌘Z คืนทั้งก้อน) แล้วเลือก
   ข้อความใหม่ไว้; body เปลี่ยนระหว่างรอ (`before` ≠ ตอนนี้) → `Problem::Changed` ไม่ทับสิ่งที่ผู้ใช้พิมพ์; Stop = ทิ้งคำตอบ
+- **แชตข้างเมล (`features/assistant`)** — แผง `assistant` กว้าง 360 ข้าง reader, เปิด/ปิดด้วยปุ่ม ✦ ท้าย toolbar
+  (`assistant-button`), ⌘J หรือ View › Show/Hide Assistant; ยังไม่ Ready → พาไป Settings › AI, ไม่มี provider → ไม่มีปุ่ม.
+  แชตเป็นของสิ่งที่มันถามถึง (`Chat::about`): เมลที่เปิดอยู่ = ทั้ง conversation (`Source::Conversation`), เลือกหลายฉบับ = ฉบับ
+  เหล่านั้น (`Source::Messages`); เลือกเมลอื่น `follow` สลับไปแชตของเมลนั้น (ใหม่ถ้ายังไม่มี) กลับมาได้แชตเดิม, เก็บไว้ตลอด run
+  (ไม่เกิน `MOST_CHATS` = 24, แชตที่ยังไม่ถามอะไรทิ้งเมื่อออก). ชิปเหนือ field บอกทุกอย่างที่จะส่งให้ model พร้อมจำนวนเมล;
+  แชตว่างมี starter สี่ปุ่ม (`Starter::ALL`: Summarize, What do I need to do?, Draft a reply, Translate). state machine
+  `chat::Phase`: Idle → Asking(`Stage::Reading` → `Stage::Answering { written, .. }`) → Idle (เก็บ `Exchange`) |
+  `Failed { question, why }` (Try Again, Open Settings); `step(Event) -> Effect`. Stop ระหว่างอ่านเมล = คำถามกลับเข้า field,
+  ระหว่างเขียน = เก็บส่วนที่เขียนแล้ว; Escape = Stop แล้วจึงปิดแผง. คำตอบวาดจาก `Reply::parse`: `Part::Said` (ย่อหน้า, รายการ,
+  `[n]` เป็นลิงก์ → `AssistantHost::show` เปิดเมลนั้นใน reader) และ `Part::Draft` (`<email>…</email>`) เป็นการ์ด Draft: ปุ่มหลัก
+  Insert เมื่อมี composer เขียนอยู่ (`can_insert`) ไม่งั้น Reply, เมนู ⋯ มี Reply All / New Message, Copy. ไม่มีอะไรถูกส่งจากแชต:
+  draft ไปที่ composer (`AssistantHost::write` → `composer::open_drafted` / `composer::insert`) แล้วผู้ใช้ส่งเอง.
+  การ์ดสรุปของ reader มี Ask a Follow-Up (`ReaderHost::follow_up` → `assistant::follow_up`): สรุปนั้นกลายเป็นคำตอบแรกของแชต
+- **คำถามของแชต (`app/assistant/reads`)** — `AssistantHost::ask(Asked { reading, question })` → `Assistant::ask_about`: คำถามรอ
+  ใน `Reads` จน body ของทุกฉบับใน `Reading` มา (ทีละ 8 ผ่าน `Bodies::refresh(.., read, ..)` ซึ่งปล่อย body ที่ reader ไม่ได้แสดง
+  ทันทีที่จดคำพูดแล้ว; body ที่ไม่มี → ใช้ preview) แล้ว `ore_ai::brief` เขียนเมลลง `<mail>` มีเลขกำกับ (ฉบับที่เกินงบ → `left_out`
+  บอกผู้ใช้ใต้คำตอบ) → `Task::Chat(Question)` → `chat::sent`
+- **streaming** — worker ถามด้วย `Http::listen`: แต่ละส่วนที่มาเข้า `Listening::hear` (SSE ของแต่ละ provider → ข้อความที่เพิ่ม)
+  แล้วเขียนลง `Coming` ที่หน้าต่างอ่านตอน poll (`chat::wrote`); จบแล้ว `Listening::end(status)` ให้คำตอบทั้งก้อนหรือ `Failure`.
+  Stop ตั้งธงใน `Coming`: ผู้ฟังบอกพอ connection จึงถูกปิด ไม่รอคำตอบที่ไม่มีใครอ่าน. provider ที่ตอบทีเดียว (JSON ทั้งก้อน)
+  ได้ผลเดียวกันผ่าน `end`
+- **⌘J** — คีย์เดียวของผู้ช่วยทุกที่: ระหว่างเขียนเมล (`Dock::takes_text`) เป็น Write with AI… ของ composer ไม่ว่า keyboard
+  อยู่ไหน, นอกนั้นเปิด/ปิดแผงข้างเมล; menu bar แสดงคีย์ข้างรายการเดียวเสมอ (`keys::offer` / `keys::composing`)
 - **app (`app/assistant`)** — `Assistant::ask(Purpose, Task) -> AskId`: ยังไม่ Ready → `NotSetUp` ทันที; worker เริ่มไม่ได้ →
-  คำตอบล้มทันทีแทนการค้าง. `poll_assistant` ส่งคำตอบตาม `Purpose` (`reader::summarized`, `composer::assisted`), ขอรายชื่อ model
-  เมื่อหน้า AI ต้องการ (`settings::wants_models`), รับผลของ keep/forget; `is_settled` รอ `Assistant::is_idle`.
-  `Outside::own` = `Http` ของ Ore + `SystemKeychain`, `Outside::memory` = `Offline` + `MemoryKeychain`; scene `settings-ai`,
-  `settings-ai-claude`, `settings-ai-compatible`, `reading-summary`, `compose-assist` ใช้ provider ของ demo ใน memory
+  คำตอบล้มทันทีแทนการค้าง. `poll_assistant` ส่งคำตอบตาม `Purpose` (`reader::summarized`, `composer::assisted`,
+  `assistant::answered`), ขอรายชื่อ model เมื่อหน้า AI ต้องการ (`settings::wants_models`), รับผลของ keep/forget; `is_settled` รอ
+  `Assistant::is_idle` (รวมคำถามที่ยังรออ่านเมล). `Outside::own` = `Http` ของ Ore + `SystemKeychain`, `Outside::memory` =
+  `Offline` + `MemoryKeychain`; scene `settings-ai`, `settings-ai-claude`, `settings-ai-compatible`, `reading-summary`,
+  `compose-assist`, `assistant`, `assistant-chat` ใช้ provider ของ demo ใน memory
 
 ## Feature pattern
 

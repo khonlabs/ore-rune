@@ -9,21 +9,25 @@
 //! them for their message, [`FETCHED_AT_ONCE`] at a time. What the reader stops showing is let go,
 //! except for the last [`KEPT`] messages shown, so going back to one of them is instant.
 //!
+//! The assistant's chat reads bodies the same way, for the mail a question is about: those are
+//! read for their words alone, no picture asked for, and let go once it has them.
+//!
 //! A message's body never changes once it is in the store (mail is sent once), so each one is
 //! read only once while it is kept.
 
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::document::{Document, Href, ImageSource, SourceId};
 use ore_core::{Body, InlineImage, MessageId};
-use ore_feature_reader::{Picture, Reading};
+use ore_feature_reader::{self as reader, Picture, Reading};
 use ore_mime::document::of_body;
 use ore_net::{Fetch, FetchError};
 use rune::{Image, ImageCache, ImageLimits};
 
+use super::App;
 use super::disk::Disk;
 use super::wake::Wake;
 use super::workers::Workers;
@@ -161,27 +165,37 @@ impl Bodies {
         })
     }
 
-    /// Brings the bodies of the `shown` messages up to date: takes in what workers finished, asks
-    /// the disk for each body not kept, loads the pictures of those read (from the web only where
-    /// `allows_web` says so), and lets go of what is no longer kept. True when anything the reader
-    /// draws changed.
+    /// Brings the bodies of the `shown` messages up to date, and those of the messages `read`
+    /// for their words alone: takes in what workers finished, asks the disk for each body not
+    /// kept, loads the pictures of those shown and read (from the web only where `allows_web`
+    /// says so), and lets go of what is no longer kept. True when anything the reader draws
+    /// changed.
     pub(crate) fn refresh(
         &mut self,
         disk: &mut Disk,
         shown: &[MessageId],
+        read: &[MessageId],
         allows_web: impl Fn(MessageId) -> bool,
     ) -> bool {
         let mut changed = self.take_finished();
         for &message in shown {
             self.remember(message);
-            if let Entry::Vacant(unasked) = self.kept.entry(message) {
-                disk.body(message);
-                unasked.insert(Kept { stage: Stage::Fetching, images: Vec::new(), pictures: HashMap::new() });
-            }
+            self.ask(disk, message);
             changed |= self.load_pictures(message, allows_web(message));
         }
-        self.let_go(shown);
+        for &message in read {
+            self.ask(disk, message);
+        }
+        self.let_go(|message| shown.contains(&message) || read.contains(&message));
         changed
+    }
+
+    /// Asks `disk` for `message`'s body, unless it is kept or on its way.
+    fn ask(&mut self, disk: &mut Disk, message: MessageId) {
+        if let Entry::Vacant(unasked) = self.kept.entry(message) {
+            disk.body(message);
+            unasked.insert(Kept { stage: Stage::Fetching, images: Vec::new(), pictures: HashMap::new() });
+        }
     }
 
     /// `message`'s body came from the disk: `None` when it has none. It is read here when short,
@@ -332,19 +346,37 @@ impl Bodies {
         self.recent.truncate(KEPT);
     }
 
-    /// Lets go of every body neither `shown` nor shown lately, with the fetches of its pictures
-    /// still waiting. One its server couldn't give is let go once not shown, so that showing it
+    /// Lets go of every body neither `wanted` nor shown lately, with the fetches of its pictures
+    /// still waiting. One its server couldn't give is let go once not wanted, so that showing it
     /// again tries again.
-    fn let_go(&mut self, shown: &[MessageId]) {
+    fn let_go(&mut self, wanted: impl Fn(MessageId) -> bool) {
         let (recent, fetcher) = (&self.recent, &self.loader.fetcher);
         self.kept.retain(|message, kept| {
             let failed = matches!(kept.stage, Stage::Failed(_));
-            let keep = shown.contains(message) || (recent.contains(message) && !failed);
+            let keep = wanted(*message) || (recent.contains(message) && !failed);
             if !keep {
                 fetcher.drop_waiting(|job| job.message == *message);
             }
             keep
         });
+    }
+}
+
+impl App {
+    /// Reads the bodies the reader shows and loads their pictures, and reads those the chat's
+    /// questions wait for, a few at a time until none that came is left unread.
+    pub(crate) fn refresh_bodies(&mut self) -> bool {
+        let shown = reader::shown(self);
+        let from_web: HashSet<MessageId> =
+            shown.iter().copied().filter(|&message| reader::loads_remote_images(self, message)).collect();
+        let mut changed = false;
+        loop {
+            let read = self.read_for_chat();
+            changed |= self.bodies.refresh(&mut self.disk, &shown, &read, |message| from_web.contains(&message));
+            if !self.take_read_for_chat() {
+                return changed;
+            }
+        }
     }
 }
 

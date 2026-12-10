@@ -41,12 +41,30 @@ pub struct Original {
 /// Opens a composer for `request`, or brings forward the one already open for it. False when
 /// there is nothing to write from: no account, or no message to answer.
 pub(crate) fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
+    open_saying(host, request, String::new(), 0.0)
+}
+
+/// Opens a composer for `request` whose message starts out saying `saying`, written for the
+/// person to read over. One already open for it comes forward and takes the text at `now`, where
+/// the person is in its message. False when there is nothing to write from.
+pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, saying: String, now: f64) -> bool {
     if let Some(open) = already_open(host, &request) {
         host.dock_mut().expand(open);
+        if !saying.is_empty()
+            && let Some(composer) = host.dock_mut().composer_mut(open)
+        {
+            match &mut composer.stage {
+                Stage::Preparing(starts) => *starts = saying,
+                Stage::Writing(writing) => writing.insert(&saying, now),
+            }
+        }
         return true;
     }
     match request {
-        Request::New(prefill) => {
+        Request::New(mut prefill) => {
+            if !saying.is_empty() {
+                prefill.body = saying;
+            }
             let id = host.new_draft_id();
             let store = host.store();
             let Some(account) = prefill.account.and_then(|a| store.account(a)).or_else(|| store.accounts().first())
@@ -59,7 +77,7 @@ pub(crate) fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
         Request::Edit(message) => match host.store().draft(message).cloned() {
             Some(draft) => add_writing(host, Opened::Edit(message), Writing::new(draft, None), None),
             None if host.store().message(message).is_some() => {
-                let id = host.dock_mut().add(Opened::Edit(message), Stage::Preparing);
+                let id = host.dock_mut().add(Opened::Edit(message), Stage::Preparing(String::new()));
                 host.read_message(id, message, true);
             }
             None => return false,
@@ -68,7 +86,7 @@ pub(crate) fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
             if host.store().message(message).is_none() {
                 return false;
             }
-            let id = host.dock_mut().add(Opened::Answer(message, answer), Stage::Preparing);
+            let id = host.dock_mut().add(Opened::Answer(message, answer), Stage::Preparing(saying));
             host.read_message(id, message, answer == Answer::Forward);
         }
     }
@@ -79,14 +97,12 @@ pub(crate) fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
 /// it. Nothing happens once it has started or closed.
 pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Original) {
     let Some(composer) = host.dock().composer(id) else { return };
-    if !matches!(composer.stage, Stage::Preparing) {
-        return;
-    }
-    let opened_for = composer.opened_for;
+    let Stage::Preparing(saying) = &composer.stage else { return };
+    let (opened_for, saying) = (composer.opened_for, saying.clone());
     let draft_id = host.new_draft_id();
     let store = host.store();
     let started = match opened_for {
-        Opened::Answer(message, answer) => answered(store, message, answer, draft_id, original),
+        Opened::Answer(message, answer) => answered(store, message, answer, draft_id, original, saying),
         Opened::Edit(message) => taken_up(store, message, draft_id, original),
         Opened::New => return,
     };
@@ -125,20 +141,22 @@ fn add_writing<H: ComposerHost>(host: &mut H, opened_for: Opened, writing: Writi
     }
 }
 
-/// An answer to `message`, quoting what `original` read of it, or its preview without that. A
-/// forward carries its files.
+/// An answer to `message`, quoting what `original` read of it, or its preview without that, and
+/// starting out saying `saying`. A forward carries its files.
 fn answered(
     store: &MailStore,
     message: MessageId,
     answer: Answer,
     id: DraftId,
     original: Original,
+    saying: String,
 ) -> Option<(Writing, Option<Asking>)> {
     let found = store.message(message);
     let text = original.text.as_deref().or(found.map(|found| found.preview.as_str())).unwrap_or_default();
-    let Some(prefill) = found.and_then(|found| compose::answer(store, found, text, answer, &format::zone())) else {
+    let Some(mut prefill) = found.and_then(|found| compose::answer(store, found, text, answer, &format::zone())) else {
         return blank(store, None, id, original_unavailable());
     };
+    prefill.body = saying;
     let account = store.account(prefill.account?)?;
     let mut draft = Draft::start(id, &prefill, account);
     let alert = match answer {

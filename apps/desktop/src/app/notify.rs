@@ -22,11 +22,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::new_mail::{self, Announcement, Notice, Posted, Told};
-use ore_core::{
-    AccountId, Action, Answer, MailIntent, MailStore, MailboxId, MailboxRole, MessageId, Platform, Scope, Timestamp,
-};
+use ore_core::{AccountId, Action, Answer, MailIntent, MailStore, MailboxRole, MessageId, Platform, Scope, Timestamp};
 use ore_feature_composer::{self as composer, Request};
-use ore_feature_message_list as message_list;
 use ore_feature_settings::NotificationAccess;
 use rune::Tx;
 use rune_notify::{Click, Notification, Permission};
@@ -349,20 +346,6 @@ impl App {
             }
         }
         self.notifications.bring_to_front();
-    }
-
-    /// The scope to open `message` in: the one the list shows when it is among its rows, else every
-    /// Inbox while it waits in one, else a mailbox it is filed in. None once it is gone.
-    fn scope_showing(&self, message: MessageId) -> Option<Scope> {
-        let filed = &self.store.message(message)?.mailboxes;
-        if message_list::rows(self).contains(&message) {
-            return Some(self.scope);
-        }
-        let role = |mailbox: &MailboxId| self.store.mailbox(*mailbox).map(|mailbox| mailbox.role);
-        if filed.iter().any(|mailbox| role(mailbox) == Some(MailboxRole::Inbox)) {
-            return Some(Scope::AllInboxes);
-        }
-        Some(filed.first().map_or(Scope::AllMail, |mailbox| Scope::Mailbox(*mailbox)))
     }
 
     /// Does `action` to `message`, as the window would, Undo and all; nothing once it is gone.

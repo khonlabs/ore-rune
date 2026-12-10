@@ -141,6 +141,9 @@ pub trait ReaderHost: 'static {
     /// Asks the assistant to sum up `mail`, the open conversation written out, off the UI thread,
     /// as the request it gives back; hands the answer back with [`summarized`].
     fn summarize(&mut self, mail: String) -> AskId;
+    /// Goes on from `summary`, the open conversation summed up, in the assistant's chat beside the
+    /// mail: it is the first thing said there, for the person to ask further.
+    fn follow_up(&mut self, summary: String);
     /// Opens Settings on AI, for the person to finish setting the assistant up.
     fn set_up_assistant(&mut self);
 }

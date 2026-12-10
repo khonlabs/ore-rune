@@ -26,7 +26,7 @@ const MOST_OF_ONE: usize = 8_000;
 pub const MOST_MAIL: usize = 96_000;
 
 /// Mail the person has the assistant read.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     /// A whole conversation, by one of its messages.
     Conversation(MessageId),

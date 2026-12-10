@@ -282,3 +282,189 @@ fn a_reply_is_written_with_the_assistant() {
     assert!(String::from_utf8_lossy(&sent.body).contains("<conversation>"), "written from what it quotes");
     assert!(shows(&rt, "They met on Friday."), "the reply holds what the assistant wrote");
 }
+
+/// A Chat Completions answer with an email in it.
+fn drafting(_: &Request) -> Result<Response, FetchError> {
+    ok(r#"{"choices":[{"message":{"content":"Sure.\n<email>\nHi Nok,\n\nFriday works for me.\n</email>"}}]}"#)
+}
+
+/// A Chat Completions answer citing the first message it read.
+fn citing(_: &Request) -> Result<Response, FetchError> {
+    ok(r#"{"choices":[{"message":{"content":"Round two is up [1]."}}]}"#)
+}
+
+/// Whether an element keyed `key` is on screen.
+fn on_screen(rt: &rune::Runtime<App>, key: &str) -> bool {
+    rt.elements().into_iter().any(|element| !element.exiting && element.key.as_deref() == Some(key))
+}
+
+#[test]
+fn the_chat_answers_from_the_whole_conversation_read_off_the_disk() {
+    let provider = Scripted::answering(openai);
+    let (mut app, _) = reading(Scope::Mailbox(ore_core::fixture::WORK_INBOX));
+    let open = app.selection.open().unwrap();
+    let conversation = app.store.conversation(open);
+    assert!(conversation.len() > 1, "a conversation of several messages");
+    app.assistant = Assistant::new(openai_setup(true), provider.clone(), vault_with(Provider::OpenAi, "sk-test"), {
+        app.wake.clone()
+    });
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "assistant-button");
+    assert!(on_screen(&rt, "assistant"), "the panel opens beside the mail");
+    click(&mut rt, &woken, "assistant-starter-summarize");
+    assert!(shows(&rt, "They met on Friday."), "the answer shows in the chat");
+    assert!(rt.state.assistant.is_idle() && rt.state.assistant_panel.is_settled());
+
+    let [sent] = provider.sent().try_into().unwrap();
+    let body = String::from_utf8_lossy(&sent.body).into_owned();
+    assert!(body.contains("<mail>"), "the mail went, fenced");
+    for number in 1..=conversation.len() {
+        assert!(body.contains(&format!("[{number}] From:")), "message {number} of the conversation went");
+    }
+    assert!(body.contains("Summarize this for me."));
+    // Bodies read for the chat alone are let go once it has their words.
+    let kept = conversation.iter().filter(|&&message| rt.state.bodies.keeps(message)).count();
+    assert!(kept < conversation.len() || conversation.len() <= 8, "none is kept for the chat's sake");
+}
+
+#[test]
+fn a_draft_from_the_chat_opens_a_reply_saying_it_and_goes_into_the_message_being_written() {
+    let (mut rt, woken) = reading_with(Scripted::answering(drafting));
+    let open = rt.state.selection.open().unwrap();
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "assistant-button");
+    click(&mut rt, &woken, "assistant-starter-reply");
+    assert!(on_screen(&rt, "assistant-draft-0-1"), "the email is a draft card");
+    assert!(!rt.state.dock.takes_text());
+
+    click(&mut rt, &woken, "assistant-draft-0-1-use");
+    assert!(rt.state.dock.takes_text(), "a reply opens, written in");
+    let body = rt
+        .elements()
+        .into_iter()
+        .filter(|element| element.role == "textbox")
+        .filter_map(|element| element.text)
+        .find(|text| text.contains("wrote:"))
+        .expect("the reply quotes the message it answers");
+    assert!(body.starts_with("Hi Nok,\n\nFriday works for me."), "the reply starts out saying the draft: {body}");
+    assert!(rt.state.store.message(open).is_some());
+
+    // With a message being written, the draft goes into it instead.
+    assert!(on_screen(&rt, "assistant-draft-0-1-use"));
+    assert!(shows(&rt, "Insert"));
+}
+
+#[test]
+fn a_summary_goes_on_in_the_chat_beside_the_mail() {
+    let provider = Scripted::answering(openai);
+    let (mut rt, woken) = reading_with(provider.clone());
+    click(&mut rt, &woken, "reader-summarize");
+    click(&mut rt, &woken, "reader-summary-follow-up");
+    assert!(on_screen(&rt, "assistant") && !on_screen(&rt, "reader-summary"), "the summary moves to the chat");
+    assert!(shows(&rt, "They met on Friday."), "as its first answer");
+
+    crate::testing::type_text(&mut rt, "Who sends the deck?");
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(&mut rt, &woken);
+    let sent = provider.sent();
+    let asked = String::from_utf8_lossy(&sent.last().unwrap().body).into_owned();
+    assert_eq!(sent.len(), 2, "the summary, then the question");
+    assert!(asked.contains("They met on Friday.") && asked.contains("Who sends the deck?"), "{asked}");
+    assert!(asked.contains("<mail>"), "and the conversation, read for the chat");
+}
+
+/// A provider whose answer comes as events, each piece once the test lets it through.
+struct Streaming {
+    pieces: Vec<&'static str>,
+    go: Mutex<std::sync::mpsc::Receiver<()>>,
+    left_off: std::sync::atomic::AtomicBool,
+}
+
+impl Http for Streaming {
+    fn send(&self, _: &Request) -> Result<Response, FetchError> {
+        Err(FetchError::Unreachable("this provider is listened to".to_owned()))
+    }
+
+    fn listen(&self, _: &Request, hear: &mut dyn FnMut(&[u8]) -> bool) -> Result<u16, FetchError> {
+        for piece in &self.pieces {
+            if self.go.lock().unwrap().recv().is_err() {
+                break;
+            }
+            let event = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{piece}\"}}}}]}}\n\n");
+            if !hear(event.as_bytes()) {
+                self.left_off.store(true, std::sync::atomic::Ordering::Relaxed);
+                break;
+            }
+        }
+        Ok(200)
+    }
+}
+
+/// Runs frames, each once the window is woken, until `met`.
+fn until(
+    rt: &mut rune::Runtime<App>,
+    woken: &std::sync::mpsc::Receiver<()>,
+    met: impl Fn(&rune::Runtime<App>) -> bool,
+) {
+    loop {
+        rt.frame(1.0 / 60.0);
+        if met(rt) {
+            return;
+        }
+        woken.recv_timeout(Duration::from_secs(10)).expect("finished work wakes the window");
+    }
+}
+
+#[test]
+fn an_answer_shows_as_the_model_writes_it_and_stop_leaves_it_off() {
+    let (go, pieces) = std::sync::mpsc::channel();
+    let provider = Arc::new(Streaming {
+        pieces: vec!["They agreed on ", "round two.", " Nok sends the deck."],
+        go: Mutex::new(pieces),
+        left_off: std::sync::atomic::AtomicBool::new(false),
+    });
+    let (mut app, _) = reading(Scope::AllInboxes);
+    app.assistant =
+        Assistant::new(openai_setup(true), provider.clone(), vault_with(Provider::OpenAi, "sk-test"), app.wake.clone());
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "assistant-button");
+    rt.click("assistant-starter-summarize");
+
+    go.send(()).unwrap();
+    until(&mut rt, &woken, |rt| shows(rt, "They agreed on"));
+    assert!(on_screen(&rt, "assistant-stop"), "still being written");
+    go.send(()).unwrap();
+    until(&mut rt, &woken, |rt| shows(rt, "They agreed on round two."));
+
+    rt.click("assistant-stop");
+    rt.frame(1.0 / 60.0);
+    go.send(()).unwrap();
+    settle(&mut rt, &woken);
+    assert!(provider.left_off.load(std::sync::atomic::Ordering::Relaxed), "the worker let the answer go");
+    assert!(shows(&rt, "They agreed on round two."), "what was written is kept");
+    assert!(!shows(&rt, "Nok sends the deck."), "and nothing after the stop");
+    assert!(on_screen(&rt, "assistant-answer-0") && !on_screen(&rt, "assistant-stop"));
+}
+
+#[test]
+fn a_cited_message_opens_in_the_reader_beside_the_same_chat() {
+    let provider = Scripted::answering(citing);
+    let (mut app, _) = reading(Scope::Mailbox(ore_core::fixture::WORK_INBOX));
+    let open = app.selection.open().unwrap();
+    let first = app.store.conversation(open)[0];
+    assert_ne!(first, open);
+    app.assistant =
+        Assistant::new(openai_setup(true), provider, vault_with(Provider::OpenAi, "sk-test"), app.wake.clone());
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "assistant-button");
+    click(&mut rt, &woken, "assistant-starter-summarize");
+    let scope = rt.state.scope;
+    rt.update(|app, _| ore_feature_assistant::AssistantHost::show(app, first));
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.selection.open(), Some(first), "the cited message is the one open");
+    assert_eq!(rt.state.scope, scope, "the list stays where it was");
+    assert!(shows(&rt, "Round two is up"), "the chat about its conversation still shows");
+}

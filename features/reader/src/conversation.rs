@@ -115,8 +115,9 @@ pub(crate) fn header<H: ReaderHost>(
     }
     let mut tools = row().w_full().gap(space::SM).center_y();
     if count > 1 {
-        tools =
-            tools.child(text(format!("{count} messages")).key("reader-count").font(k.ty.small).color(k.c.text_muted));
+        // The count gives way first where the reader is too narrow for all of its tools.
+        let count = text(format!("{count} messages")).key("reader-count").font(k.ty.small).color(k.c.text_muted);
+        tools = tools.child(count.truncate().shrink());
     }
     tools = tools.child(el().grow(1.0));
     if count > 1

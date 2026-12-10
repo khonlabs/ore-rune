@@ -2,7 +2,7 @@
 //! message it opens comes in from the side of the one before that the list holds it on.
 
 use ore_core::selection::{self, Effect, Event};
-use ore_core::{Action, MailIntent, MessageId, Scope};
+use ore_core::{Action, MailIntent, MailboxId, MailboxRole, MessageId, Scope};
 use ore_feature_message_list as message_list;
 use ore_feature_reader::Arrival;
 use ore_ui::format;
@@ -23,6 +23,32 @@ impl App {
     /// Opens `message` in the reader, as a click on its row does.
     pub(crate) fn open_message(&mut self, message: MessageId) {
         self.choose(Event::Choose(message));
+    }
+
+    /// Opens `message` in the reader wherever it is: one of the conversation open is opened up
+    /// in it, the list left as it is, and any other where the list shows it
+    /// ([`App::scope_showing`]). Nothing once it is gone.
+    pub(crate) fn go_to(&mut self, message: MessageId) {
+        let Some(scope) = self.scope_showing(message) else { return };
+        let beside = self.selection.open().is_some_and(|open| self.store.conversation(open).contains(&message));
+        if !beside {
+            self.open_scope(scope);
+        }
+        self.open_message(message);
+    }
+
+    /// The scope to open `message` in: the one the list shows when it is among its rows, else every
+    /// Inbox while it waits in one, else a mailbox it is filed in. None once it is gone.
+    pub(crate) fn scope_showing(&self, message: MessageId) -> Option<Scope> {
+        let filed = &self.store.message(message)?.mailboxes;
+        if message_list::rows(self).contains(&message) {
+            return Some(self.scope);
+        }
+        let role = |mailbox: &MailboxId| self.store.mailbox(*mailbox).map(|mailbox| mailbox.role);
+        if filed.iter().any(|mailbox| role(mailbox) == Some(MailboxRole::Inbox)) {
+            return Some(Scope::AllInboxes);
+        }
+        Some(filed.first().map_or(Scope::AllMail, |mailbox| Scope::Mailbox(*mailbox)))
     }
 
     /// Moves what is chosen on by `event`, read against the rows the list shows, and a message the

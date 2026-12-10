@@ -34,14 +34,13 @@ mod updates;
 mod wake;
 mod workers;
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use ore_calendar::store::CalendarStore;
 use ore_core::search::BodyHits;
 use ore_core::selection::Event;
-use ore_core::{MailIntent, MailStore, MessageId, Scope, Selection, Stamp, StoreError, Timestamp, fixture};
+use ore_core::{MailIntent, MailStore, Scope, Selection, Stamp, StoreError, Timestamp, fixture};
 use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
@@ -195,6 +194,8 @@ pub struct App {
     pub(crate) choices: Choices,
     /// The AI provider the person reaches with their own key, as they set it up.
     pub(crate) assistant: Assistant,
+    /// The assistant's chat beside the mail.
+    pub(crate) assistant_panel: ore_feature_assistant::Panel,
     /// How large the person reads what messages say.
     pub(crate) text_scale: TextScale,
     /// The appearance the window's frame was last told to take: `None` until it first is.
@@ -330,6 +331,7 @@ impl App {
             settings: Settings::default(),
             choices: kept.choices,
             assistant: Assistant::new(kept.ai, ai, ai_keys, wake.clone()),
+            assistant_panel: ore_feature_assistant::Panel::default(),
             text_scale: kept.text_scale,
             window_appearance: None,
             icon: Icon::default(),
@@ -678,14 +680,6 @@ impl App {
         if let Err(err) = tx.reveal_path(&unopened.path) {
             self.tell(format!("Couldn’t show the file: {err}."));
         }
-    }
-
-    /// Reads the bodies the reader shows and loads their pictures.
-    fn refresh_bodies(&mut self) -> bool {
-        let shown = reader::shown(self);
-        let from_web: HashSet<MessageId> =
-            shown.iter().copied().filter(|&message| reader::loads_remote_images(self, message)).collect();
-        self.bodies.refresh(&mut self.disk, &shown, |message| from_web.contains(&message))
     }
 
     /// Reads the invitations of the messages the reader shows, once their bodies are read, and

@@ -184,6 +184,14 @@ impl Writing {
         self.typed(Field::Body, now);
     }
 
+    /// Puts `text`, written for the person outside the composer, in the message at `now`: over
+    /// what is selected in it, or where the caret is, with the keyboard in the message after.
+    pub(crate) fn insert(&mut self, text: &str, now: f64) {
+        let (start, end) = self.body.range();
+        self.put(start..end, text, now);
+        self.focus(Field::Body);
+    }
+
     /// Sends it from `email` of `account`. Another account's signature takes the place of the one
     /// Ore placed, and the caret stays where it was in the person's own text.
     pub(crate) fn send_from(&mut self, account: &Account, email: &str, now: f64) {

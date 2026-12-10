@@ -1,11 +1,12 @@
 //! The assistant's scenes: Settings setting it up, a conversation summed up, a message written
-//! with it. Their provider is the demo's own, in memory, answering as Claude does: a snapshot
-//! reaches no provider.
+//! with it, the chat beside the mail. Their provider is the demo's own, in memory, answering as
+//! Claude does: a snapshot reaches no provider.
 
 use std::sync::Arc;
 
-use ore_ai::{Change, Provider, Setup};
-use ore_core::Secret;
+use ore_ai::{Change, Provider, Setup, Starter};
+use ore_core::{Secret, fixture};
+use ore_feature_assistant as chat;
 use ore_keychain::{MemoryKeychain, Vault};
 use ore_net::{FetchError, Http, Method, Request, Response};
 
@@ -16,19 +17,28 @@ use super::super::assistant::Assistant;
 /// language, as Claude answers.
 const SUMMARY: &str = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"พลอยส่งร่างหน้า Reader รอบสอง และเพิ่ม state ตอนว่างกับตอนโหลดตามที่ขอแล้ว\n\n- ระยะหัวข้อกับเนื้อหาอยู่บน grid 8 pt และปุ่ม Archive ย้ายขึ้นไปบน toolbar\n- Empty บอกจำนวนข้อความในกล่อง ส่วน Loading แสดง preview จนเนื้อหาพร้อม\n- หน้า Reader เสร็จแล้ว หน้า Composer จะเริ่มพรุ่งนี้ 12 ธ.ค.\n\nสิ่งที่ต้องทำ:\n- ตอบพลอยว่าโอเคไหม ก่อนเริ่มหน้า Composer"}]}"#;
 
+/// What the demo provider answers in the chat beside the mail: a reply to the demo's design
+/// conversation, drafted, with the message it goes by cited.
+const DRAFT: &str = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"พลอยเพิ่ม state ตอนว่างกับตอนโหลดตามที่ขอแล้ว และรอคำตอบว่าโอเคไหมก่อนเริ่มหน้า Composer พรุ่งนี้ [2] ร่างคำตอบไว้ให้แล้ว:\n\n<email>\nพลอยครับ\n\nstate ตอนว่างกับตอนโหลดโอเคแล้วครับ เริ่มหน้า Composer พรุ่งนี้ได้เลย\n\nขอบคุณครับ\n</email>"}]}"#;
+
 /// The models the demo provider offers, newest first.
 const MODELS: &str = r#"{"data":[
     {"id":"claude-fable-5-2"},{"id":"claude-opus-5-5"},{"id":"claude-sonnet-5-5"},{"id":"claude-haiku-5-5"}
 ]}"#;
 
-/// The demo's provider, in memory: it lists its models, and sums up any conversation as it does
-/// the design one.
+/// The demo's provider, in memory: it lists its models, sums up any conversation as it does the
+/// design one, and answers any question of the chat's with a reply to that one.
 struct DemoProvider;
 
 impl Http for DemoProvider {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
-        // Listing the models is the one thing asked with GET.
-        let body = if matches!(request.method, Method::Get) { MODELS } else { SUMMARY };
+        // Listing the models is the one thing asked with GET; the chat alone reads its mail
+        // numbered, as `<mail>`.
+        let body = match request.method {
+            Method::Get => MODELS,
+            _ if String::from_utf8_lossy(&request.body).contains("<mail>") => DRAFT,
+            _ => SUMMARY,
+        };
         Ok(Response { status: 200, content_type: Some("application/json".to_owned()), body: body.as_bytes().to_vec() })
     }
 }
@@ -68,4 +78,17 @@ pub(super) fn compatible(s: &mut App) {
             Change::Model(Provider::Compatible, "llama3.3".to_owned()),
         ],
     );
+}
+
+/// The assistant's chat beside the design conversation, nothing asked in it yet.
+pub(super) fn beside(s: &mut App) {
+    claude(s);
+    super::scene_reading(s, fixture::WORK_INBOX);
+    chat::open(s);
+}
+
+/// …and asked to draft a reply: the answer cites the message it goes by, the reply a draft to use.
+pub(super) fn drafted(s: &mut App) {
+    beside(s);
+    chat::start(s, Starter::Reply);
 }
