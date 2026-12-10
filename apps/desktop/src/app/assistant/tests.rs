@@ -56,6 +56,28 @@ fn openai_setup(keyed: bool) -> Setup {
     setup
 }
 
+/// A credential store that keeps a key only once it is unlocked: until the guard on `locked` goes,
+/// keeping waits, as it does for a person asked to unlock their keychain.
+struct Unlocking {
+    keys: MemoryKeychain,
+    locked: Mutex<()>,
+}
+
+impl Vault for Unlocking {
+    fn secret(&self, name: &str) -> Result<Option<Secret>, ore_keychain::Error> {
+        self.keys.secret(name)
+    }
+
+    fn keep(&self, name: &str, secret: &Secret) -> Result<(), ore_keychain::Error> {
+        let _unlocked = self.locked.lock().unwrap();
+        self.keys.keep(name, secret)
+    }
+
+    fn forget(&self, name: &str) -> Result<(), ore_keychain::Error> {
+        self.keys.forget(name)
+    }
+}
+
 fn vault_with(provider: Provider, key: &str) -> Arc<MemoryKeychain> {
     let vault = Arc::new(MemoryKeychain::new());
     vault.keep(provider.name(), &Secret::new(key)).unwrap();
@@ -218,7 +240,7 @@ fn a_key_the_store_no_longer_has_is_asked_for_again() {
 fn a_key_saved_in_settings_lists_the_models_and_the_one_chosen_readies_the_assistant() {
     let provider = Scripted::answering(openai);
     let (mut app, _) = reading(Scope::AllInboxes);
-    let vault = Arc::new(MemoryKeychain::new());
+    let vault = Arc::new(Unlocking { keys: MemoryKeychain::new(), locked: Mutex::new(()) });
     app.assistant = Assistant::new(Setup::default(), provider.clone(), vault.clone(), app.wake.clone());
     let (mut rt, woken) = window(app);
     rt.update(|app, _| {
@@ -230,36 +252,19 @@ fn a_key_saved_in_settings_lists_the_models_and_the_one_chosen_readies_the_assis
 
     click(&mut rt, &woken, "settings-ai-key");
     rt.key(KeyEvent { key: Key::Text("sk-test".to_owned()), mods: Mods::default() });
-    click(&mut rt, &woken, "settings-ai-key-save");
+    // The store keeps the key a while after the press, as a busy one does: the models are listed
+    // in the same look that takes the key in, with nothing left for a later one.
+    let locked = vault.locked.lock().unwrap();
+    rt.click("settings-ai-key-save");
+    drop(locked);
+    settle(&mut rt, &woken);
     assert!(rt.state.assistant.setup().has_key(Provider::OpenAi));
-    assert!(vault.secret("openai").unwrap().is_some(), "kept in the store, not the preferences");
+    assert!(vault.keys.secret("openai").unwrap().is_some(), "kept in the store, not the preferences");
     assert!(rt.find("settings-ai-model-trigger").is_some(), "the models listed with the key");
     assert!(provider.sent().iter().any(|sent| sent.url.ends_with("/models")));
 
     rt.update(|app, _| assert!(app.change_ai(Change::Model(Provider::OpenAi, "gpt-new".to_owned()))));
     assert_eq!(rt.state.assistant.setup().offer(), Offer::Ready);
-}
-
-#[test]
-fn a_key_kept_has_its_models_asked_for_in_the_look_it_comes_in() {
-    let (mut app, _) = reading(Scope::AllInboxes);
-    let provider = Scripted::answering(openai);
-    app.assistant = Assistant::new(Setup::default(), provider, Arc::new(MemoryKeychain::new()), app.wake.clone());
-    let (mut rt, woken) = window(app);
-    rt.update(|app, _| {
-        assert!(app.change_ai(Change::Provider(Some(Provider::OpenAi))));
-        app.set_up_assistant();
-    });
-    settle(&mut rt, &woken);
-    while woken.try_recv().is_ok() {}
-
-    rt.update(|app, _| {
-        app.assistant.keep(Provider::OpenAi, Secret::new("sk-test"));
-    });
-    woken.recv_timeout(Duration::from_secs(10)).expect("the key kept wakes the window");
-    rt.frame(1.0 / 60.0);
-    assert!(rt.state.assistant.setup().has_key(Provider::OpenAi));
-    assert!(!rt.state.is_settled(), "the models are asked for before the window can rest");
 }
 
 #[test]

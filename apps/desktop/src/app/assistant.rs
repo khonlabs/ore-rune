@@ -252,10 +252,11 @@ impl App {
         self.settings.show(Page::Ai);
     }
 
-    /// Takes in what the assistant's workers did at `now`: each answer goes to what asked it, and a
-    /// key kept or forgotten into the setup. Then lists the models Settings wants listed, those of
-    /// a key just kept among them, in the same look: the assistant is never idle while models are
-    /// wanted. True when what shows changed.
+    /// Takes in what the assistant's workers did at `now`, each answer to what asked it and a key
+    /// kept or forgotten into the setup, then lists the models Settings wants listed. Listed
+    /// after, so a key taken in lists the models with it in the same look: one look later, the
+    /// window could rest in between, nothing at work, until something else woke it. True when
+    /// what shows changed.
     pub(crate) fn poll_assistant(&mut self, now: f64) -> bool {
         let mut changed = false;
         for done in self.assistant.done() {
@@ -283,7 +284,7 @@ impl App {
         {
             let ask = self.assistant.list(provider, endpoint);
             self.settings.ai_mut().models_sent(ask);
-            // The page shows the models loading.
+            // The page, shown, says the models are loading.
             changed = true;
         }
         changed
