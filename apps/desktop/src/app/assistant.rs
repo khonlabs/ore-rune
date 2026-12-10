@@ -23,7 +23,7 @@ mod reads;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ore_ai::{AskId, Call, Change, Endpoint, Failure, Listening, Method, Provider, Ready, Setup, Task};
+use ore_ai::{AskId, Call, Change, Endpoint, Failure, Language, Listening, Method, Provider, Ready, Setup, Task};
 use ore_core::Secret;
 use ore_feature_assistant::{self as chat, Asked};
 use ore_feature_composer as composer;
@@ -48,6 +48,8 @@ const AT_ONCE: usize = 3;
 pub(crate) enum Purpose {
     /// The summary of the conversation open in the reader.
     Summary,
+    /// A message of it said in the person's language.
+    Translation,
     /// What a composer's assistant writes.
     Writing,
     /// An answer in the chat beside the mail.
@@ -326,6 +328,12 @@ impl App {
         changed
     }
 
+    /// The language the person reads in, which mail is translated into: the one they named in
+    /// Settings, else the first of their system's that the assistant knows, else English.
+    pub(crate) fn reads_in(&self) -> Language {
+        self.assistant.setup.language.or(self.system_language).unwrap_or(Language::English)
+    }
+
     /// Opens Settings on AI, for the person to finish setting the assistant up.
     pub(crate) fn set_up_assistant(&mut self) {
         self.settings.open();
@@ -367,6 +375,7 @@ impl App {
                     }
                     match purpose {
                         Purpose::Summary => reader::summarized(self, ask, answer),
+                        Purpose::Translation => reader::translated(self, ask, answer),
                         Purpose::Writing => composer::assisted(self, ask, answer, now),
                         Purpose::Chat => {
                             self.assistant.coming.remove(&ask);

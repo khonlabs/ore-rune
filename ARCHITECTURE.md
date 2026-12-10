@@ -129,10 +129,12 @@ ore-rune/
 │   │                       Read, Flag — ปุ่ม toolbar, คีย์เดี่ยว, context menu ของแถว), หลายข้อความ (กองการ์ด + ปุ่มหลัก),
 │   │                       เขียนตอบ (Reply / Reply All / Forward, Edit Draft), อ่านแบบ Thread หรือ Chat (bubble ต่อข้อความ,
 │   │                       virtual list, `Unfold`), Copy as Markdown (state machine `Transcript`), สรุป conversation ด้วย AI
-│   │                       (`summary`: state machine `Summary`, การ์ดเหนือ conversation)
+│   │                       (`summary`: state machine `Summary`, การ์ดเหนือ conversation), แปลข้อความแทนที่ในที่เดิม
+│   │                       (`translation`: state machine `Translation` ต่อข้อความ, ทั้ง conversation, Show Original;
+│   │                       `words`: วาด `ore_ai::Text` ให้การ์ดสรุปและคำแปล)
 │   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง), field, ไฟล์ที่แนบ,
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง, ผู้ช่วยเขียน (`assist`: state machine `Assist`,
-│   │                       Write / Rewrite ›, ⌘J)
+│   │                       Write / Rewrite › (รวม Translate To ›), ⌘J)
 │   ├── assistant/          ore-feature-assistant: แชตข้างเมล (`Panel`: แชตต่อ conversation หรือชุดเมลที่เลือก, state machine
 │   │                       `chat::Phase`), ชิปของเมลที่ model อ่าน, เมลอื่นที่เพิ่มเข้ามา (`adding`: `@` mention ใน field,
 │   │                       state machine `Adding`; ชิปแนะนำ; Add to Assistant จากเมนูของแถว), starter, คำตอบที่อ้างเมลด้วย
@@ -159,7 +161,7 @@ ore-rune/
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
 │   ├── ore-ai/             ผู้ช่วย AI แบบ domain ล้วน (ไม่มี UI/IO): `Provider` (OpenAI, Gemini, Claude, server ที่พูด API
 │   │                       ของ OpenAI), `Setup` (สิ่งที่ผู้ใช้ตั้ง + `Offer`: Off / Unready / Ready), `Endpoint`, `Task` +
-│   │                       `Prompt` (สรุป, เขียน, เขียนใหม่ ห้าแบบ), `wire` (`Call` ของแต่ละ provider และอ่านคำตอบ, รายชื่อ
+│   │                       `Prompt` (สรุป, แปล, เขียน, เขียนใหม่ ห้าแบบหรือเป็นอีกภาษา), `wire` (`Call` ของแต่ละ provider และอ่านคำตอบ, รายชื่อ
 │   │                       model), `Failure` (ประโยคที่บอกผู้ใช้), `Text` (คำตอบเป็นย่อหน้า หัวข้อ และรายการ), `Asking`;
 │   │                       แชต: `Source` (conversation, เมลที่เลือก, คน, คำค้น) → `read` → `Reading` (เมลมีเลขกำกับ
 │   │                       `Numbers`) → `brief` (เขียนลง `<mail>` ตามงบ), `Question` + `Starter`, `Reply` (`Part::Said` /
@@ -574,7 +576,7 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   ระหว่างรอ. `transcript()` (core): `# หัวเรื่องของฉบับแรก`, แต่ละฉบับเก่าสุดก่อน `**ชื่อ** · วันเวลา`, `markdown(fresh)`,
   `*Attached: …*`, คั่นด้วย `---`; `markdown` เขียน inline style/link ให้ถูก (marker ไม่ครอบช่องว่าง, fence ยาวกว่า backtick
   ใน code, `<href>`), ตาราง pipe, รูปเป็น `[Image: alt]` ไม่ใส่ URL
-- **ยังไม่มี** — แปลภาษา (Translate / Show Original / auto): ต้องเลือก backend, ความเป็นส่วนตัว และค่าใช้จ่ายก่อน
+- **แปลภาษา** — ผ่านผู้ช่วย AI บน key ของผู้ใช้ (ดู "ผู้ช่วย AI › แปล"); ไม่มีการแปลอัตโนมัติ: ทุกครั้งคือผู้ใช้กดเอง
 
 ## Avatars (`ore_core::avatar`, `store/logos.rs`, `app/avatars`)
 
@@ -2724,7 +2726,7 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
     commit + push repo updates (deploy key) และสร้าง GitHub release
   - ไฟล์เกิน 25 MiB (ขีดของ Pages) ไม่ปล่อย
 
-## ผู้ช่วย AI (`ore-ai`, `reader/summary`, `composer/assist`, `features/assistant`, `settings/ai`, `app/assistant`)
+## ผู้ช่วย AI (`ore-ai`, `reader/summary`, `reader/translation`, `composer/assist`, `features/assistant`, `settings/ai`, `app/assistant`)
 
 ผู้ใช้เอา key ของตัวเองมา (BYOK): OpenAI, Google Gemini, Anthropic Claude หรือ server ใดก็ได้ที่พูด Chat Completions ของ
 OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server กลาง ไม่ส่งอะไรจนผู้ใช้เลือก provider และไม่ส่งอะไรนอกจาก
@@ -2734,6 +2736,13 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   (`Endpoint::parse`: `https:` หรือ `http:` ไปเครื่องนี้เท่านั้น), และว่ามี key อยู่ใน keychain ไหม (flag เท่านั้น ไม่ใช่ key).
   เปลี่ยนเป็น `Change` → `Setup::apply` + `Preference::Ai` (prefs: `ai.provider`, `ai.endpoint`, `ai.<provider>.model`,
   `ai.<provider>.key`). `offer()`: `Off` (ไม่มีปุ่ม AI ที่ไหน), `Unready` (ปุ่มพาไป Settings › AI), `Ready` (ถามได้)
+- **ภาษา (`Language`, `Setup::language`, `App::reads_in`)** — แถว Language ใน Settings › AI (`settings-ai-language`, prefs
+  `ai.language`): Automatic (`None`) หรือหนึ่งใน `Language::ALL` (`Language::title`: ชื่อที่เจ้าของภาษาเรียก · ชื่ออังกฤษ).
+  ภาษาที่ผู้ใช้อ่าน = `App::reads_in()`: ที่เลือกไว้ → ภาษาของเครื่อง (`Outside::system_language` จาก
+  `rune::system_languages()` ผ่าน `Language::of_locale`) → English; ใช้เป็นปลายทางของการแปลและชื่อ starter ของแชต
+  (`ReaderHost::reads_in`, `AssistantHost::reads_in`). สรุปและคำตอบยังตามภาษาของเมลเมื่อเป็น Automatic. `Language::of(text)`
+  เดาภาษาของข้อความ: ตัวอักษรเฉพาะภาษา (`Script`) ก่อน, ภาษาที่ใช้อักษรละตินร่วมกันดูจากคำสั้นที่ใช้บ่อย (ต้องเจออย่างน้อย 3
+  และมากกว่าภาษารองเท่าตัว ไม่งั้นไม่เดา)
 - **key** — พิมพ์ใน secure field → `SettingsHost::keep_key` → worker `ore-ai` เก็บใน `Vault` (`SystemKeychain` service
   `com.khonlabs.ore.ai`, ชื่อ = `Provider::name`), flag ตั้งหลัง keychain ยืนยันเท่านั้น; อ่านจาก keychain ทุกครั้งที่ job ถาม
   (ไม่ถือไว้ใน memory); keychain บอกว่าไม่มี → `Failure::NoKey` แล้ว flag ถูกล้างให้ Settings ขอใหม่. Remove Key ลืมบน worker
@@ -2745,7 +2754,8 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   (`NotSetUp`, `NoKey`, `Keychain`, `KeyRefused`, `NoModel`, `Limited`, `TooLong`, `Busy`, `Declined`, `Empty`, `Refused`,
   `Unreachable`, `Unanswered`, `Garbled`) เป็นประโยคที่บอกผู้ใช้ได้เลย; `needs_setup()` → ปุ่ม Open Settings
 - **prompt (`Task` → `Prompt`)** — `Summarize { conversation }` (transcript Markdown ของทั้ง conversation), `Write { instructions,
-  context }`, `Rewrite { text, how, context }` (`Rewrite::ALL`: Improve, Proofread, Shorten, Formal, Friendly); `Context` = ผู้เขียน,
+  context }`, `Rewrite { text, how, context }` (`Rewrite::ALL`: Improve, Proofread, Shorten, Formal, Friendly; และ
+  `Translate(Language)`), `Translate { text, to }` (ข้อความของเมลหนึ่งฉบับ เป็นภาษาที่ผู้ใช้อ่าน); `Context` = ผู้เขียน,
   ผู้รับ, subject, draft, เมลที่ quote, และว่า draft มี signature อยู่แล้วไหม (มี → model ไม่ลงชื่อ). สิ่งที่มาจากเมลอยู่ใน fence
   (`<conversation>`, `<draft>`, `<text>`) และ `GROUND_RULES` บอกว่าเป็นข้อมูล ไม่ใช่คำสั่ง; เขียนในภาษาของข้อความหรือของคำสั่ง;
   เมลถูกตัดที่ `MOST_READ` (48,000 ตัวอักษร); Write ไม่มีบรรทัด subject ไม่มีช่องให้เติม ไม่แต่งสิ่งที่ไม่รู้. คำตอบผ่าน `tidy`
@@ -2755,10 +2765,25 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   เหมือน Copy as Markdown) → Asking(AskId) → Shown(Text) | Failed(Failure); ปุ่ม ✦ ข้าง Copy ใน header (`reader-summarize`) และ
   Message › Summarize Conversation; การ์ด `reader-summary` เหนือ conversation (Copy, Close, Try Again, Open Settings); เปิดเมลอื่น
   = ทิ้ง (คำตอบที่มาทีหลังไม่ตรง `AskId` → ไม่สนใจ)
+- **แปล (`reader/translation`)** — state machine `Translation` ต่อข้อความ: None → Gathering(Language) (รอ body) →
+  Asking { ask, to } → Translated(Said) ⇄ Original(Said) | Failed { why, to }; `Translations` เก็บต่อ `MessageId` (ใหม่สุด 200,
+  ที่กำลังมาไม่ถูกทิ้ง), อยู่ตลอด run: กลับมาเปิดเมลเดิมไม่ถามซ้ำ, ออกจาก conversation ทิ้งเฉพาะที่ยัง Gathering. สิ่งที่ส่ง =
+  `plain(fresh(document))` ของฉบับนั้น (ไม่รวมประวัติที่ quote) ใน `<text>` กับ `Task::Translate { text, to }`; คำตอบอ่านด้วย
+  `Text::parse_mail` (คงการขึ้นบรรทัดของเมล, cell ของตารางคั่นด้วย ` · `, เฉพาะบรรทัดที่ mark ไว้เท่านั้นที่เป็นหัวข้อ) แล้ววาดแทน
+  body ในที่เดิม (`reader-translated-{id}`) ใต้แถบ `reader-translation-{id}` ("Translated to English · Show Original" /
+  "Translating… · Stop" / เหตุที่ล้ม + Try Again, Open Settings, Dismiss); การ์ดที่ยุบอยู่แสดงต้นคำแปลแทน preview; ไฟล์แนบยังอยู่.
+  สามระดับ: ปุ่มลูกโลกบนการ์ด/bubble (`reader-message-{id}-translate`, ถามเสมอ), เมนูของ bubble (`reader-menu-translate`),
+  และทั้ง conversation (`reader-translate` ใน header, Message › Translate Conversation = `Act::Translate`): แปลเฉพาะฉบับของ
+  คนอื่นที่ preview ไม่ได้อยู่ในภาษาที่ผู้ใช้อ่านชัด ๆ (`foreign`, memo ด้วย `Selector` ตาม revision), ครบแล้วปุ่มเดิมกลายเป็น
+  Show Original; ไม่มีอะไรต้องแปล → ไม่มีปุ่ม. `reader::shown` รวมฉบับที่ยัง Gathering ให้ app อ่าน body; `reader::poll_translations`
+  (ใน `App::poll`) ถามเมื่อ body มา; `ReaderHost::translate` → `Purpose::Translation` → `reader::translated`. แต่ละฉบับเป็น
+  request ของตัวเอง (worker ถามได้ 3 อันพร้อมกัน)
 - **เขียน (`composer/assist`)** — แถบ `<id>-assist-bar` เหนือปุ่ม Send, เปิด/ปิดด้วยปุ่ม ✦ หรือ ⌘J (Message › Write with AI…):
   state machine `Phase`: Closed → Open → Working(Job) → (ใส่ข้อความ) Open | Failed(Problem). Write: คำสั่งของผู้ใช้ (ว่าง = ตอบเมลที่
   quote) → ข้อความแทนส่วนที่เลือก หรือส่วนที่ผู้ใช้เขียนเอง (`Draft::own_range`: ไม่รวม quote และ signature) หรือที่ caret;
-  Rewrite › ห้าแบบกับส่วนที่เลือกหรือส่วนของผู้ใช้. body อ่านอย่างเดียวระหว่างรอ; ใส่เป็น undo group เดียว (⌘Z คืนทั้งก้อน) แล้วเลือก
+  Rewrite › ห้าแบบกับส่วนที่เลือกหรือส่วนของผู้ใช้ แล้วตามด้วย Translate To › (`Rewrite::Translate(Language)`, เมนูย่อยของ
+  `Language::ALL`; state ของเมนู = `Rewrites`: Closed / Open / Languages) โดยภาษาของเมลที่กำลังตอบขึ้นเป็นรายการตรง ๆ
+  ("Translate to Japanese") เมื่อข้อความของผู้ใช้ยังไม่ได้อยู่ในภาษานั้น (`likely_language`). body อ่านอย่างเดียวระหว่างรอ; ใส่เป็น undo group เดียว (⌘Z คืนทั้งก้อน) แล้วเลือก
   ข้อความใหม่ไว้; body เปลี่ยนระหว่างรอ (`before` ≠ ตอนนี้) → `Problem::Changed` ไม่ทับสิ่งที่ผู้ใช้พิมพ์; Stop = ทิ้งคำตอบ
 - **แชตข้างเมล (`features/assistant`)** — แผง `assistant` กว้าง 360 ข้าง reader, เปิด/ปิดด้วยปุ่ม ✦ ท้าย toolbar
   (`assistant-button`), ⌘J หรือ View › Show/Hide Assistant; ยังไม่ Ready → พาไป Settings › AI, ไม่มี provider → ไม่มีปุ่ม.
@@ -2797,11 +2822,12 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
 - **⌘J** — คีย์เดียวของผู้ช่วยทุกที่: ระหว่างเขียนเมล (`Dock::takes_text`) เป็น Write with AI… ของ composer ไม่ว่า keyboard
   อยู่ไหน, นอกนั้นเปิด/ปิดแผงข้างเมล; menu bar แสดงคีย์ข้างรายการเดียวเสมอ (`keys::offer` / `keys::composing`)
 - **app (`app/assistant`)** — `Assistant::ask(Purpose, Task) -> AskId`: ยังไม่ Ready → `NotSetUp` ทันที; worker เริ่มไม่ได้ →
-  คำตอบล้มทันทีแทนการค้าง. `poll_assistant` ส่งคำตอบตาม `Purpose` (`reader::summarized`, `composer::assisted`,
-  `assistant::answered`), ขอรายชื่อ model เมื่อหน้า AI ต้องการ (`settings::wants_models`), รับผลของ keep/forget; `is_settled` รอ
+  คำตอบล้มทันทีแทนการค้าง. `poll_assistant` ส่งคำตอบตาม `Purpose` (`reader::summarized`, `reader::translated`,
+  `composer::assisted`, `assistant::answered`), ขอรายชื่อ model เมื่อหน้า AI ต้องการ (`settings::wants_models`), รับผลของ keep/forget; `is_settled` รอ
   `Assistant::is_idle` (รวมคำถามที่ยังรออ่านเมล). `Outside::own` = `Http` ของ Ore + `SystemKeychain`, `Outside::memory` =
   `Offline` + `MemoryKeychain`; scene `settings-ai`, `settings-ai-claude`, `settings-ai-compatible`, `reading-summary`,
-  `compose-assist`, `assistant`, `assistant-chat`, `assistant-adding` ใช้ provider ของ demo ใน memory
+  `reading-translated`, `compose-assist`, `assistant`, `assistant-chat`, `assistant-adding` ใช้ provider ของ demo ใน memory
+  (ดูว่า request ทำงานกับอะไรจาก tag ที่ขึ้นบรรทัดของตัวเอง: `<mail>`, `<text>`)
 
 ## Feature pattern
 

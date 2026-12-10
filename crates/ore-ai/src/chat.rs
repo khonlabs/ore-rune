@@ -46,26 +46,23 @@ impl Starter {
     /// Every starter, in the order an empty chat offers them.
     pub const ALL: [Self; 4] = [Self::Summarize, Self::Todo, Self::Reply, Self::Translate];
 
-    /// What its button says. A translation is into `language`, the person's own; English while
-    /// they named none.
-    pub fn title(self, language: Option<Language>) -> String {
+    /// What its button says. A translation is into `reads_in`, the language the person reads in.
+    pub fn title(self, reads_in: Language) -> String {
         match self {
             Self::Summarize => "Summarize".to_owned(),
             Self::Todo => "What do I need to do?".to_owned(),
             Self::Reply => "Draft a reply".to_owned(),
-            Self::Translate => format!("Translate to {}", language.unwrap_or(Language::English).name()),
+            Self::Translate => format!("Translate to {}", reads_in.name()),
         }
     }
 
     /// What it asks, as the person's own question.
-    pub fn question(self, language: Option<Language>) -> String {
+    pub fn question(self, reads_in: Language) -> String {
         match self {
             Self::Summarize => "Summarize this for me.".to_owned(),
             Self::Todo => "What do I need to do? List what is asked of me, with any deadlines.".to_owned(),
             Self::Reply => "Draft a reply.".to_owned(),
-            Self::Translate => {
-                format!("Translate the latest message into {}.", language.unwrap_or(Language::English).name())
-            }
+            Self::Translate => format!("Translate the latest message into {}.", reads_in.name()),
         }
     }
 }

@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 
+use ore_ai::Language;
 use ore_core::adding::Service;
 use ore_keychain::{Keychain, MemoryKeychain, SystemKeychain, Vault};
 use ore_net::{Fetch, Http, Web};
@@ -46,6 +47,8 @@ pub(crate) struct Outside {
     pub(crate) ai: Arc<dyn Http>,
     /// Where the keys to the AI providers are kept.
     pub(crate) ai_keys: Arc<dyn Vault>,
+    /// The language the system reads in, of those the assistant knows.
+    pub(crate) system_language: Option<Language>,
 }
 
 impl Outside {
@@ -72,12 +75,14 @@ impl Outside {
             accent: accent::system(),
             ai: web,
             ai_keys: Arc::new(SystemKeychain::new(format!("{APP_ID}.ai"))),
+            system_language: rune::system_languages().iter().find_map(|locale| Language::of_locale(locale)),
         }
     }
 
     /// Preferences, passwords, keys, notifications and calls that last as long as the run, the
     /// demo's servers alone, no server or service to sign in to and no AI provider, the demo
-    /// companies' logos and Ore's own accent.
+    /// companies' logos, Ore's own accent, and no language of the system's: the same on every
+    /// machine.
     pub(crate) fn memory(web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
         Self {
             prefs: Prefs::memory(),
@@ -93,6 +98,7 @@ impl Outside {
             accent: None,
             ai: Arc::new(Offline),
             ai_keys: Arc::new(MemoryKeychain::new()),
+            system_language: None,
         }
     }
 }

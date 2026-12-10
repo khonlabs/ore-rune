@@ -1,4 +1,4 @@
-use ore_ai::{AskId, Failure, Offer, Rewrite, Task};
+use ore_ai::{AskId, Failure, Language, Offer, Rewrite, Task};
 use ore_core::{Answer, Prefill, fixture};
 use rune::{Key, Runtime};
 
@@ -187,6 +187,51 @@ fn a_rewrite_writes_the_persons_own_text_over() {
 
     assert!(answer(&mut rt, FIRST, Ok("Could you send the deck by Friday?")));
     assert!(only(&rt).draft.text.starts_with("  Could you send the deck by Friday?  "), "{:?}", only(&rt).draft.text);
+}
+
+#[test]
+fn a_rewrite_puts_the_persons_text_into_a_language_picked_from_those_the_assistant_knows() {
+    let mut rt = new_message(Offer::Ready);
+    write_own(&mut rt, "Could you send the deck by Friday?");
+    click(&mut rt, "composer-1-assist");
+    click(&mut rt, "composer-1-assist-rewrite");
+    assert!(rt.find("composer-1-assist-translate-ja").is_none(), "the languages wait for their row");
+    assert!(rt.find("composer-1-assist-rewrite-translate-ja").is_none(), "a new message answers none");
+    click(&mut rt, "composer-1-assist-translate");
+    assert_eq!(only(&rt).assist.rewrites, Rewrites::Languages);
+    assert!(texts(&rt).contains(&"日本語 · Japanese".to_owned()), "{:?}", texts(&rt));
+    click(&mut rt, "composer-1-assist-translate-ja");
+    let [Task::Rewrite { text, how, .. }] = rt.state.tasks.as_slice() else { panic!("{:?}", rt.state.tasks) };
+    assert_eq!((text.as_str(), *how), ("Could you send the deck by Friday?", Rewrite::Translate(Language::Japanese)));
+    assert_eq!(only(&rt).assist.rewrites, Rewrites::Closed, "asked, the menu closes");
+    assert!(texts(&rt).contains(&"Translating…".to_owned()));
+
+    assert!(answer(&mut rt, FIRST, Ok("金曜日までに資料を送っていただけますか？")));
+    assert!(only(&rt).draft.text.starts_with("金曜日までに資料を送っていただけますか？"), "{:?}", only(&rt).draft.text);
+}
+
+#[test]
+fn a_reply_offers_the_language_of_the_mail_it_answers_ahead_of_the_rest() {
+    let mut rt = window();
+    rt.state.assistant = crate::tests::offering(Offer::Ready);
+    let lunch = message(&rt.state.store, "lunch@example.org");
+    rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
+    settle(&mut rt);
+    let id = composer(&rt);
+    rt.update(|host, _| read_original(host, id, "金曜日のお昼はご都合いかがでしょうか。".to_owned()));
+    settle(&mut rt);
+    write_own(&mut rt, "Friday works for me, the usual place at 12:30?");
+    assert_eq!(likely_language(only(&rt)), Some(Language::Japanese));
+    click(&mut rt, "composer-1-assist");
+    click(&mut rt, "composer-1-assist-rewrite");
+    assert!(texts(&rt).contains(&"Translate to Japanese".to_owned()), "{:?}", texts(&rt));
+    click(&mut rt, "composer-1-assist-rewrite-translate-ja");
+    let [Task::Rewrite { how, .. }] = rt.state.tasks.as_slice() else { panic!("{:?}", rt.state.tasks) };
+    assert_eq!(*how, Rewrite::Translate(Language::Japanese));
+
+    // Written in its language already, there is nothing to suggest.
+    assert!(answer(&mut rt, FIRST, Ok("金曜日で大丈夫です。いつもの場所で12時半はいかがですか。")));
+    assert_eq!(likely_language(only(&rt)), None);
 }
 
 #[test]

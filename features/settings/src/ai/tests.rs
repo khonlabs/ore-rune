@@ -1,4 +1,4 @@
-use ore_ai::{AskId, Change, Failure, Provider};
+use ore_ai::{AskId, Change, Failure, Language, Provider};
 use rune::{Key, KeyEvent, Mods, Runtime};
 
 use super::*;
@@ -208,4 +208,38 @@ fn what_was_kept_fills_the_fields() {
     page.load(&setup);
     assert_eq!(page.endpoint.text, "https://openrouter.ai/api/v1");
     assert_eq!(page.model.text, "some/model");
+}
+
+#[test]
+fn the_language_is_one_the_assistant_knows_or_left_to_follow_the_mail() {
+    let mut rt = with(Provider::Claude);
+    assert_eq!(rt.state.ai.language, None, "automatic until chosen");
+    rt.click("settings-ai-language-trigger");
+    settle(&mut rt);
+    for named in ["Automatic", "English", "ไทย · Thai", "日本語 · Japanese"] {
+        assert!(element(&rt, |e| e.text.as_deref() == Some(named)).is_some(), "{named}");
+    }
+    rt.click("settings-ai-language-option-th");
+    settle(&mut rt);
+    assert_eq!(rt.state.ai.language, Some(Language::Thai));
+    assert_eq!(rt.state.settings.ai().menu, None, "chosen, its menu closes");
+
+    rt.click("settings-ai-language-trigger");
+    settle(&mut rt);
+    rt.click("settings-ai-language-option-auto");
+    settle(&mut rt);
+    assert_eq!(rt.state.ai.language, None);
+}
+
+#[test]
+fn one_menu_of_the_page_is_open_at_a_time() {
+    let mut rt = with(Provider::Claude);
+    let page = rt.state.settings.ai_mut();
+    page.toggle(Menu::Provider);
+    page.toggle(Menu::Language);
+    assert_eq!(page.menu, Some(Menu::Language));
+    page.toggle(Menu::Language);
+    assert_eq!(page.menu, None);
+    redraw(&mut rt);
+    assert!(!shown(&rt, "settings-ai-language-option-th"));
 }

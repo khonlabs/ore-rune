@@ -61,6 +61,9 @@ pub(crate) struct Host {
     pub(crate) followed_up: Vec<String>,
     /// The messages added to what the assistant's chat reads, each time they were.
     pub(crate) added_to_assistant: Vec<Vec<MessageId>>,
+    /// What was sent to be translated, each with the language it goes into; the request of the
+    /// one at `n` is `AskId(1001 + n)`.
+    pub(crate) translating: Vec<(String, ore_ai::Language)>,
 }
 
 impl ReaderHost for Host {
@@ -186,6 +189,15 @@ impl ReaderHost for Host {
         self.followed_up.push(summary);
     }
 
+    fn reads_in(&self) -> ore_ai::Language {
+        self.assistant.language.unwrap_or(ore_ai::Language::English)
+    }
+
+    fn translate(&mut self, text: String, to: ore_ai::Language) -> AskId {
+        self.translating.push((text, to));
+        AskId(1000 + self.translating.len() as u64)
+    }
+
     fn add_to_assistant(&mut self, messages: &[MessageId]) {
         self.added_to_assistant.push(messages.to_vec());
     }
@@ -281,6 +293,7 @@ pub(crate) fn reading_sized(
         set_up: 0,
         followed_up: Vec::new(),
         added_to_assistant: Vec::new(),
+        translating: Vec::new(),
     };
     let mut rt = Runtime::new(host, view_with_overlays, size, Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

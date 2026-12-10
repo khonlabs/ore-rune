@@ -4,8 +4,9 @@
 //! chooses nothing, so the message open in the reader stays open, unread mail stays unread. On
 //! one message it starts with the ways to answer it, or to go on with it when it is a draft.
 //!
-//! A chat's bubble has the same menu for its message ([`open_on_bubble`]), and it ends with Copy:
-//! what the message says itself, as plain text. While the person has an assistant, Add to
+//! A chat's bubble has the same menu for its message ([`open_on_bubble`]), and it ends with
+//! Translate, while the person has an assistant, and Copy: what the message says itself, as plain
+//! text. While the person has an assistant, Add to
 //! Assistant has its chat beside the mail read the messages too.
 //!
 //! [`Selection::menu_targets`]: ore_core::Selection::menu_targets
@@ -18,7 +19,7 @@ use rune::{El, PointerPress, Tx, el};
 use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
 
 use crate::triage::{self, Command, Filing};
-use crate::{Asking, ReaderHost, answer, body, newest_first};
+use crate::{Asking, ReaderHost, answer, body, newest_first, translation};
 
 /// The menu, open where the person pressed, on the messages it acts on.
 #[derive(Clone, Debug, PartialEq)]
@@ -108,7 +109,11 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
         menu = menu.separator().item(add_to_assistant::<H>(&ids));
     }
     if let (Opened::Bubble, [only]) = (open.on, ids.as_slice()) {
-        menu = menu.separator().item(copy::<H>(*only, body::window(k)));
+        menu = menu.separator();
+        if let Some(translate) = translation::menu_item::<H>(host, *only, triage::dismiss::<H>) {
+            menu = menu.item(translate);
+        }
+        menu = menu.item(copy::<H>(*only, body::window(k)));
     }
     menu
 }

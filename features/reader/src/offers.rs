@@ -1,13 +1,14 @@
 //! What the reader does from a key or from the menu bar ([`Act`]): answer the open message, run a
-//! [`Command`] on the chosen messages, open up or close the whole conversation, or sum it up. A key finds its
-//! act in the same tables the menu bar offers ([`offers`]), so the two never differ.
+//! [`Command`] on the chosen messages, open up or close the whole conversation, sum it up or
+//! translate it. A key finds its act in the same tables the menu bar offers ([`offers`]), so the
+//! two never differ.
 
 use ore_core::{Answer, Message};
 use ore_ui::keys::{Keys, Offer, Press};
 use rune::Tx;
 
 use crate::triage::{self, Command};
-use crate::{ReaderHost, answer, conversation, summary};
+use crate::{ReaderHost, answer, conversation, summary, translation};
 
 /// What the reader does from a key or from the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +23,9 @@ pub enum Act {
     CollapseAll,
     /// Sums up the open conversation, or sends the person to finish setting the assistant up.
     Summarize,
+    /// Translates the open conversation into the language the person reads in, or shows its own
+    /// words again.
+    Translate,
 }
 
 /// Filing the chosen messages, as the menu bar lists it.
@@ -42,7 +46,8 @@ pub(crate) fn act_for(press: Press<'_>, tx: &Tx) -> Option<Act> {
 }
 
 /// Does `act`. False when it does nothing: no message is chosen, the open one can't be answered,
-/// the conversation is already as `act` would leave it, or no provider is chosen to sum it up.
+/// the conversation is already as `act` would leave it, no provider is chosen to sum it up or
+/// translate it, or nothing in it needs translating.
 pub fn act<H: ReaderHost>(host: &mut H, act: Act, tx: &mut Tx) -> bool {
     match act {
         Act::Answer(answer) => answer::answer(host, answer),
@@ -50,12 +55,13 @@ pub fn act<H: ReaderHost>(host: &mut H, act: Act, tx: &mut Tx) -> bool {
         Act::ExpandAll => conversation::expand_all(host, true),
         Act::CollapseAll => conversation::expand_all(host, false),
         Act::Summarize => summary::ask_or_set_up(host),
+        Act::Translate => translation::translate_conversation(host),
     }
 }
 
 /// The acts the menu bar offers, with what each reads and whether it would do anything now, in
 /// the menu's sections: answering the open message, filing the chosen messages, marking them, and
-/// the open conversation: opening it up or closing it, and summing it up.
+/// the open conversation: opening it up or closing it, summing it up and translating it.
 pub fn offers<H: ReaderHost>(host: &H) -> [Vec<Offer<Act>>; 4] {
     let store = host.store();
     let chosen: Vec<&Message> = host.selection().messages().filter_map(|id| store.message(id)).collect();
@@ -85,6 +91,8 @@ pub fn offers<H: ReaderHost>(host: &H) -> [Vec<Offer<Act>>; 4] {
         keys: Keys::chords(&[]),
         enabled: summary::offered(host),
     });
+    let (title, enabled) = translation::offer(host);
+    conversation.push(Offer { command: Act::Translate, title, keys: Keys::chords(&[]), enabled });
     [answering, FILING.map(run).to_vec(), MARKING.map(run).to_vec(), conversation]
 }
 

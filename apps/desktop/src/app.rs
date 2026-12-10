@@ -196,6 +196,9 @@ pub struct App {
     pub(crate) assistant: Assistant,
     /// The assistant's chat beside the mail.
     pub(crate) assistant_panel: ore_feature_assistant::Panel,
+    /// The language the person's system reads in, of those the assistant knows: what mail is
+    /// translated into until they name another in Settings.
+    system_language: Option<ore_ai::Language>,
     /// How large the person reads what messages say.
     pub(crate) text_scale: TextScale,
     /// The appearance the window's frame was last told to take: `None` until it first is.
@@ -296,6 +299,7 @@ impl App {
             accent,
             ai,
             ai_keys,
+            system_language,
         } = outside;
         let wake = Wake::default();
         let (preferences, kept) = Preferences::start(prefs, wake.clone());
@@ -332,6 +336,7 @@ impl App {
             choices: kept.choices,
             assistant: Assistant::new(kept.ai, ai, ai_keys, wake.clone()),
             assistant_panel: ore_feature_assistant::Panel::default(),
+            system_language,
             text_scale: kept.text_scale,
             window_appearance: None,
             icon: Icon::default(),
@@ -424,8 +429,12 @@ impl App {
         let faces = self.refresh_faces();
         let ticked = self.poll_calendar(now, tx);
         self.poll_alerts(now, tx);
-        // A conversation asked for as Markdown, or summed up, goes once every body it needs has come.
-        let read = self.refresh_bodies() | reader::poll_transcript(self, tx) | reader::poll_summary(self);
+        // A conversation asked for as Markdown, or summed up, goes once every body it needs has
+        // come, and a message to translate once its own has.
+        let read = self.refresh_bodies()
+            | reader::poll_transcript(self, tx)
+            | reader::poll_summary(self)
+            | reader::poll_translations(self);
         let assisted = self.poll_assistant(now);
         self.look_nearby();
         self.look_up_thread();

@@ -2,16 +2,18 @@
 //!
 //! Models answer in Markdown whether asked or not. A summary is shown as Ore's own text, so its
 //! few marks (headings, lists, emphasis) are read into blocks and the rest is left as written. A
-//! message body goes into the draft as plain text, so [`tidy`] takes off what wraps it.
+//! message translated is read the same way with its lines kept, as mail has them
+//! ([`Text::parse_mail`]). A message body goes into the draft as plain text, so [`tidy`] takes
+//! off what wraps it.
 
-/// A summary's answer, in the blocks Ore shows.
+/// An answer, in the blocks Ore shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Text(Vec<Block>);
 
 /// One block of an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Block {
-    /// Lines of prose, run together.
+    /// Lines of prose: run together in an answer, each a line of its own in mail.
     Paragraph(String),
     /// A line that heads what follows: "Action items:".
     Heading(String),
@@ -20,13 +22,28 @@ pub enum Block {
 }
 
 impl Text {
-    /// The blocks `answer` is written in.
+    /// The blocks `answer` is written in, the lines of a paragraph run together.
     pub fn parse(answer: &str) -> Self {
+        Self::read(answer, Lines::RunTogether)
+    }
+
+    /// The blocks a message's words are in as a model gave them back, translated: each line of a
+    /// paragraph stays a line, a table's cells stand apart, and only a line marked as a heading
+    /// is one. "Dear Ms Smith:" opens a letter; it heads nothing.
+    pub fn parse_mail(answer: &str) -> Self {
+        Self::read(answer, Lines::Kept)
+    }
+
+    fn read(answer: &str, lines: Lines) -> Self {
         let mut blocks = Vec::new();
         let mut paragraph: Vec<String> = Vec::new();
+        let between = match lines {
+            Lines::RunTogether => " ",
+            Lines::Kept => "\n",
+        };
         let flush = |paragraph: &mut Vec<String>, blocks: &mut Vec<Block>| {
             if !paragraph.is_empty() {
-                blocks.push(Block::Paragraph(paragraph.join(" ")));
+                blocks.push(Block::Paragraph(paragraph.join(between)));
                 paragraph.clear();
             }
         };
@@ -36,12 +53,19 @@ impl Text {
                 flush(&mut paragraph, &mut blocks);
                 continue;
             }
+            let heading = match lines {
+                Lines::RunTogether => heading(line),
+                Lines::Kept => marked_heading(line),
+            };
             if let Some((number, item)) = item(line) {
                 flush(&mut paragraph, &mut blocks);
                 blocks.push(Block::Item { number, text: inline(item) });
-            } else if let Some(heading) = heading(line) {
+            } else if let Some(heading) = heading {
                 flush(&mut paragraph, &mut blocks);
                 blocks.push(Block::Heading(heading));
+            } else if lines == Lines::Kept {
+                // A table's cells come a tab apart.
+                paragraph.push(inline(line).replace('\t', CELLS_APART));
             } else {
                 paragraph.push(inline(line));
             }
@@ -96,6 +120,18 @@ impl Text {
         lines.join("\n")
     }
 }
+
+/// How the lines of a paragraph are read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lines {
+    /// As prose a model wrapped: one paragraph, whatever its line breaks.
+    RunTogether,
+    /// As mail: each line where its writer put it.
+    Kept,
+}
+
+/// What stands between the cells of a table's row, read from mail.
+const CELLS_APART: &str = " · ";
 
 /// `answer` as text for a message: without a code block, quotes or tags wrapped around it, a
 /// subject line ahead of it, or the reasoning some local models write out before answering.
@@ -152,20 +188,21 @@ fn item(line: &str) -> Option<(Option<u32>, &str)> {
     Some((Some(number), text.trim()))
 }
 
-/// What a heading `line` says: `# Heading`, a line all in bold, or a short line ending in a colon.
+/// What a heading `line` says: one marked as a heading, or a short line ending in a colon.
 fn heading(line: &str) -> Option<String> {
+    let short = line.chars().count() <= 60;
+    marked_heading(line).or_else(|| (short && line.ends_with(':')).then(|| inline(line)))
+}
+
+/// What a `line` marked as a heading says: `# Heading`, or a line all in bold.
+fn marked_heading(line: &str) -> Option<String> {
     if line.starts_with('#') {
         let text = line.trim_start_matches('#').trim();
         return (!text.is_empty()).then(|| inline(text));
     }
     let bare = line.trim_end_matches(':');
-    if let Some(inner) = bare.strip_prefix("**").and_then(|text| text.strip_suffix("**"))
-        && !inner.contains("**")
-    {
-        return Some(inline(line));
-    }
-    let short = line.chars().count() <= 60;
-    (short && line.ends_with(':')).then(|| inline(line))
+    let inner = bare.strip_prefix("**").and_then(|text| text.strip_suffix("**"))?;
+    (!inner.contains("**")).then(|| inline(line))
 }
 
 /// `text` without the emphasis and code marks Markdown puts in a line.

@@ -46,6 +46,10 @@ impl AssistantHost for Host {
         &self.setup
     }
 
+    fn reads_in(&self) -> ore_ai::Language {
+        self.setup.language.unwrap_or(ore_ai::Language::English)
+    }
+
     fn set_up_assistant(&mut self) {
         self.set_up += 1;
     }
@@ -253,7 +257,7 @@ fn a_starter_asks_in_one_press() {
     let (mut rt, _) = chatting();
     click(&mut rt, "assistant-starter-summarize");
     let [asked] = rt.state.asked.clone().try_into().unwrap();
-    assert_eq!(asked.question.said, [Turn::person(Starter::Summarize.question(None))]);
+    assert_eq!(asked.question.said, [Turn::person(Starter::Summarize.question(ore_ai::Language::English))]);
 }
 
 #[test]

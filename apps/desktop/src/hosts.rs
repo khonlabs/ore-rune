@@ -459,8 +459,16 @@ impl ReaderHost for App {
         self.assistant.ask(Purpose::Summary, ore_ai::Task::Summarize { mail, answer_in })
     }
 
+    fn reads_in(&self) -> ore_ai::Language {
+        App::reads_in(self)
+    }
+
+    fn translate(&mut self, text: String, to: ore_ai::Language) -> AskId {
+        self.assistant.ask(Purpose::Translation, ore_ai::Task::Translate { text, to })
+    }
+
     fn follow_up(&mut self, summary: String) {
-        let asked = ore_ai::Starter::Summarize.question(self.assistant.setup().language);
+        let asked = ore_ai::Starter::Summarize.question(self.reads_in());
         ore_feature_assistant::follow_up(self, &asked, &summary);
     }
 
@@ -496,6 +504,10 @@ impl AssistantHost for App {
 
     fn set_up_assistant(&mut self) {
         App::set_up_assistant(self);
+    }
+
+    fn reads_in(&self) -> ore_ai::Language {
+        App::reads_in(self)
     }
 
     fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {

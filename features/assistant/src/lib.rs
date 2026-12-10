@@ -24,7 +24,7 @@ mod draft;
 mod panel;
 mod turns;
 
-use ore_ai::{AskId, Failure, Offer, Question, Reading, Setup, Source, Starter};
+use ore_ai::{AskId, Failure, Language, Offer, Question, Reading, Setup, Source, Starter};
 use ore_core::{Account, Address, MailStore, MessageId, Selection};
 use ore_ui::{Scheme, format, icons};
 use rune::El;
@@ -48,6 +48,9 @@ pub trait AssistantHost: 'static {
     /// The assistant as the person set it up: whether it is ready, the language they read in and
     /// how they write.
     fn assistant(&self) -> &Setup;
+    /// The language the person reads in, which mail is translated into: the one they named in
+    /// Settings, else their system's.
+    fn reads_in(&self) -> Language;
     /// Opens Settings on AI, for the person to finish setting the assistant up.
     fn set_up_assistant(&mut self);
     /// Up to `limit` people `typed` could mean, of those the person exchanges mail with: whose
@@ -395,7 +398,7 @@ pub(crate) fn ask_typed<H: AssistantHost>(host: &mut H) {
 /// Asks what `starter` asks in the chat that shows, in the language the person reads in: its
 /// button's press.
 pub fn start<H: AssistantHost>(host: &mut H, starter: Starter) {
-    let question = starter.question(host.assistant().language);
+    let question = starter.question(host.reads_in());
     ask(host, &question);
 }
 

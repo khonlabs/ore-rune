@@ -55,6 +55,37 @@ fn plain_text_marks_each_item() {
 }
 
 #[test]
+fn mail_keeps_its_lines_and_only_a_marked_line_heads_what_follows() {
+    let mail = Text::parse_mail(
+        "Dear Ms Smith:\n\nReader: done, today\nComposer: starts tomorrow\n\n- One\n- Two\n\n# Next\n\nPloy\nDesign",
+    );
+    assert_eq!(
+        mail.blocks(),
+        [
+            Block::Paragraph("Dear Ms Smith:".to_owned()),
+            Block::Paragraph("Reader: done, today\nComposer: starts tomorrow".to_owned()),
+            item("One"),
+            item("Two"),
+            Block::Heading("Next".to_owned()),
+            Block::Paragraph("Ploy\nDesign".to_owned()),
+        ]
+    );
+    assert_eq!(
+        mail.plain(),
+        "Dear Ms Smith:\nReader: done, today\nComposer: starts tomorrow\n• One\n• Two\nNext\nPloy\nDesign"
+    );
+    // The same words as an answer run together, the salutation heading them.
+    assert_eq!(Text::parse("Dear Ms Smith:\n\nPloy\nDesign").blocks()[0], Block::Heading("Dear Ms Smith:".to_owned()));
+    assert_eq!(Text::parse("Dear Ms Smith:\n\nPloy\nDesign").blocks()[1], Block::Paragraph("Ploy Design".to_owned()));
+}
+
+#[test]
+fn the_cells_of_a_table_in_mail_stand_apart() {
+    let row = Text::parse_mail("Reader\tdone\ttoday");
+    assert_eq!(row.blocks(), [Block::Paragraph("Reader · done · today".to_owned())]);
+}
+
+#[test]
 fn nothing_reads_as_no_blocks() {
     assert!(Text::parse("  \n\n ").is_empty());
 }

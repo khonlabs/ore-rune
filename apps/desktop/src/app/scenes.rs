@@ -82,6 +82,8 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_reading(s, fixture::WORK_INBOX);
         reader::summarize(s);
     }),
+    // …and read in English, each of Ploy's messages translated where it stands.
+    ("reading-translated", assistant::translated),
     // The assistant's chat beside it, then asked to draft a reply.
     ("assistant", assistant::beside),
     ("assistant-chat", assistant::drafted),

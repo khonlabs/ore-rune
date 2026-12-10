@@ -86,10 +86,9 @@ fn the_day_and_the_persons_style_go_with_the_question() {
 #[test]
 fn each_starter_asks_something() {
     for starter in Starter::ALL {
-        assert!(!starter.title(None).is_empty());
-        assert!(!starter.question(None).is_empty());
+        assert!(!starter.title(Language::English).is_empty());
+        assert!(!starter.question(Language::English).is_empty());
     }
-    assert_eq!(Starter::Translate.title(Some(Language::Thai)), "Translate to Thai");
-    assert!(Starter::Translate.question(Some(Language::Thai)).contains("into Thai"));
-    assert_eq!(Starter::Translate.title(None), "Translate to English");
+    assert_eq!(Starter::Translate.title(Language::Thai), "Translate to Thai");
+    assert!(Starter::Translate.question(Language::Thai).contains("into Thai"));
 }

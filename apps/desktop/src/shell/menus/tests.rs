@@ -130,6 +130,7 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
             "Expand All",
             "Collapse All",
             "Summarize Conversation",
+            "Translate Conversation",
         ]
     );
 }

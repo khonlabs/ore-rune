@@ -506,3 +506,36 @@ fn mail_added_from_its_menu_and_by_a_mention_is_read_with_the_open_conversation(
         assert!(asked.contains(&heading), "{title}: {asked}");
     }
 }
+
+#[test]
+fn a_message_is_translated_where_it_stands_into_the_language_the_person_reads_in() {
+    let provider = Scripted::answering(openai);
+    let (mut app, _) = reading(Scope::Mailbox(ore_core::fixture::WORK_INBOX));
+    let vault = vault_with(Provider::OpenAi, "sk-test");
+    app.assistant = Assistant::new(openai_setup(true), provider.clone(), vault, app.wake.clone());
+    let open = app.selection.open().expect("the design conversation's newest message is open");
+    let (mut rt, woken) = window(app);
+    assert!(on_screen(&rt, "reader-translate"), "written in Thai, read in English: the whole can be translated");
+
+    click(&mut rt, &woken, &format!("reader-message-{}-translate", open.0));
+    assert!(shows(&rt, "Translated to English"));
+    assert!(shows(&rt, "They met on Friday."), "in place of its own words");
+    let [sent] = provider.sent().try_into().unwrap();
+    let asked = String::from_utf8_lossy(&sent.body).into_owned();
+    assert!(asked.contains("Translate the text into English"), "{asked}");
+    assert!(asked.contains("<text>\\n") && asked.contains("Composer"), "what the message says itself went: {asked}");
+
+    click(&mut rt, &woken, &format!("reader-translation-{}-original", open.0));
+    assert!(!shows(&rt, "They met on Friday."));
+    assert_eq!(provider.sent().len(), 1, "its own words come back without asking");
+}
+
+#[test]
+fn the_person_reads_in_the_language_they_chose_else_their_computers_else_english() {
+    let (mut app, _) = reading(Scope::AllInboxes);
+    assert_eq!(app.reads_in(), Language::English);
+    app.system_language = Some(Language::Thai);
+    assert_eq!(app.reads_in(), Language::Thai);
+    assert!(app.change_ai(Change::Language(Some(Language::Japanese))));
+    assert_eq!(app.reads_in(), Language::Japanese);
+}

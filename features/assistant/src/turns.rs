@@ -3,7 +3,7 @@
 //! cites a press away. A chat nothing was asked in offers what to ask first; a question on its
 //! way says how far it has come, and one that came to nothing says why.
 
-use ore_ai::{Block, Failure, Language, Part, Reply, Source, Starter, Text, cites};
+use ore_ai::{Block, Failure, Part, Reply, Source, Starter, Text, cites};
 use ore_core::{MailStore, MessageId};
 use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, Link, LinkPaint, ScrollSpec, Span, TextStyle, Tx, col, rich, row, text};
@@ -60,7 +60,7 @@ fn starters<H: AssistantHost>(host: &H, chat: &Chat, k: &Kit) -> Option<El> {
         Some(Source::Messages { .. } | Source::Person(_) | Source::Search(_)) => &[Starter::Summarize, Starter::Todo],
         None => return None,
     };
-    let language: Option<Language> = host.assistant().language;
+    let language = host.reads_in();
     let buttons = offered.iter().map(|&starter| {
         Button::new(starter.title(language))
             .variant(ButtonVariant::Outline)

@@ -1,5 +1,5 @@
 //! The languages the assistant answers and translates in, and a look at which a text is written
-//! in, by its letters alone.
+//! in: by its letters, and among those that share theirs by its commonest small words.
 
 /// A language the person can have the assistant answer in, or translate into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -110,6 +110,15 @@ impl Language {
         }
     }
 
+    /// Its name as a menu of languages offers it: as its writers call it, then in English where
+    /// that differs.
+    pub fn title(self) -> String {
+        match (self.own_name(), self.name()) {
+            (own, english) if own == english => own.to_owned(),
+            (own, english) => format!("{own} · {english}"),
+        }
+    }
+
     /// The code it is kept under in the preferences. Never changed: what an earlier Ore kept
     /// reads by it.
     pub fn code(self) -> &'static str {
@@ -162,12 +171,88 @@ impl Language {
         }
     }
 
-    /// Whether `text` is plainly in another language than this one: written in other letters.
-    /// False where the letters can't tell (French for an English reader), and for a text too
-    /// short to say.
-    pub fn is_foreign(self, text: &str) -> bool {
-        Script::of(text).is_some_and(|script| script != self.script())
+    /// The language `text` is plainly written in: told by its letters where one language Ore
+    /// knows writes in them, else by its commonest small words. None for a text too short to
+    /// say, and for one that could be either of two.
+    pub fn of(text: &str) -> Option<Self> {
+        match Script::of(text)? {
+            Script::Latin => by_words(text),
+            script => Self::ALL.into_iter().find(|language| language.script() == script),
+        }
     }
+
+    /// The language a system set to `locale` reads in, a tag such as `th-TH` or `pt_BR`.
+    pub fn of_locale(locale: &str) -> Option<Self> {
+        let code = locale.split(['-', '_', '.']).next().unwrap_or_default().to_ascii_lowercase();
+        Self::coded(&code)
+    }
+
+    /// The commonest small words of a language written in Latin letters, which tell it from the
+    /// others: none for one written in letters of its own.
+    fn small_words(self) -> &'static [&'static str] {
+        match self {
+            Self::English => &[
+                "the", "and", "of", "to", "is", "in", "that", "for", "you", "with", "this", "have", "are", "we", "it",
+                "be", "on", "not", "will", "your",
+            ],
+            Self::French => &[
+                "le", "la", "les", "et", "des", "est", "une", "un", "que", "pour", "dans", "vous", "nous", "pas", "du",
+                "au", "je", "ce", "sur", "avec",
+            ],
+            Self::German => &[
+                "der", "die", "das", "und", "ist", "nicht", "mit", "für", "ich", "sie", "wir", "ein", "eine", "auf",
+                "den", "zu", "von", "es", "dass", "auch",
+            ],
+            Self::Spanish => &[
+                "el", "la", "los", "las", "y", "que", "es", "por", "para", "con", "una", "un", "del", "no", "se", "en",
+                "lo", "su", "al", "como",
+            ],
+            Self::Portuguese => &[
+                "o", "a", "os", "as", "e", "que", "não", "para", "com", "uma", "um", "do", "da", "em", "você", "no",
+                "na", "se", "por", "mais",
+            ],
+            Self::Italian => &[
+                "il", "la", "di", "che", "è", "per", "non", "una", "un", "con", "del", "sono", "gli", "della", "le",
+                "in", "ho", "si", "ci", "anche",
+            ],
+            Self::Dutch => &[
+                "de", "het", "een", "en", "van", "is", "dat", "niet", "met", "voor", "ik", "je", "op", "te", "zijn",
+                "we", "wij", "aan", "ook", "maar",
+            ],
+            Self::Vietnamese => &[
+                "và", "của", "là", "không", "có", "cho", "được", "những", "một", "tôi", "anh", "chị", "em", "với",
+                "này", "đã", "sẽ", "trong", "các", "để",
+            ],
+            Self::Indonesian => &[
+                "yang", "dan", "di", "ini", "itu", "untuk", "dengan", "tidak", "saya", "anda", "dari", "akan", "kami",
+                "bisa", "sudah", "karena", "ke", "pada", "atau", "juga",
+            ],
+            Self::Malay => &[
+                "yang", "dan", "di", "ini", "itu", "untuk", "dengan", "tidak", "saya", "anda", "dari", "akan", "kami",
+                "boleh", "sudah", "kerana", "ke", "pada", "atau", "juga",
+            ],
+            Self::Thai | Self::Japanese | Self::Chinese | Self::Korean | Self::Hindi | Self::Arabic | Self::Russian => {
+                &[]
+            }
+        }
+    }
+}
+
+/// How many of a language's small words a text needs before they say anything.
+const LEAST_SMALL_WORDS: usize = 3;
+
+/// The language written in Latin letters whose small words `text` uses most: none unless it uses
+/// a few, and twice as many as any other's, so two that share their words leave it unsaid.
+fn by_words(text: &str) -> Option<Language> {
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphabetic()).filter(|word| !word.is_empty()).collect();
+    let mut counted: Vec<(usize, Language)> = Language::ALL
+        .into_iter()
+        .map(|language| (words.iter().filter(|word| language.small_words().contains(word)).count(), language))
+        .collect();
+    counted.sort_by_key(|&(count, _)| std::cmp::Reverse(count));
+    let [(most, language), (next, _), ..] = counted[..] else { return None };
+    (most >= LEAST_SMALL_WORDS && most >= 2 * next).then_some(language)
 }
 
 impl Script {

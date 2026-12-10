@@ -1,12 +1,13 @@
-//! The assistant's scenes: Settings setting it up, a conversation summed up, a message written
-//! with it, the chat beside the mail and what it reads. Their provider is the demo's own, in memory, answering as
-//! Claude does: a snapshot reaches no provider.
+//! The assistant's scenes: Settings setting it up, a conversation summed up or translated, a
+//! message written with it, the chat beside the mail and what it reads. Their provider is the
+//! demo's own, in memory, answering as Claude does: a snapshot reaches no provider.
 
 use std::sync::Arc;
 
 use ore_ai::{Change, Provider, Setup, Starter};
 use ore_core::{Secret, fixture};
 use ore_feature_assistant as chat;
+use ore_feature_reader as reader;
 use ore_keychain::{MemoryKeychain, Vault};
 use ore_net::{FetchError, Http, Method, Request, Response};
 
@@ -21,22 +22,34 @@ const SUMMARY: &str = r#"{"stop_reason":"end_turn","content":[{"type":"text","te
 /// conversation, drafted, with the message it goes by cited.
 const DRAFT: &str = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"พลอยเพิ่ม state ตอนว่างกับตอนโหลดตามที่ขอแล้ว และรอคำตอบว่าโอเคไหมก่อนเริ่มหน้า Composer พรุ่งนี้ [2] ร่างคำตอบไว้ให้แล้ว:\n\n<email>\nพลอยครับ\n\nstate ตอนว่างกับตอนโหลดโอเคแล้วครับ เริ่มหน้า Composer พรุ่งนี้ได้เลย\n\nขอบคุณครับ\n</email>"}]}"#;
 
+/// What the demo provider makes of the design conversation's messages in English: the one that
+/// opened it, and Ploy's answer with the states she added.
+const OPENING_TRANSLATED: &str = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"Hello,\n\nAttached is round two of the Reader page draft. This round the spacing between headings and body is all on the 8 pt grid, and the Archive button has moved up to the toolbar, as we discussed.\n\nPloy"}]}"#;
+const ANSWER_TRANSLATED: &str = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"I've added the empty and loading states. If they look fine, I'll start on the Composer page tomorrow.\n\n• Empty: no message chosen yet, says how many messages the mailbox holds\n• Loading: shows the preview until the body is ready\n\nPage\tStatus\tDue\nReader\tDone\tToday\nComposer\tStarts tomorrow\t12 Dec\n\nAll the files are on the Reader round two page.\n\nPloy"}]}"#;
+
 /// The models the demo provider offers, newest first.
 const MODELS: &str = r#"{"data":[
     {"id":"claude-fable-5-2"},{"id":"claude-opus-5-5"},{"id":"claude-sonnet-5-5"},{"id":"claude-haiku-5-5"}
 ]}"#;
 
 /// The demo's provider, in memory: it lists its models, sums up any conversation as it does the
-/// design one, and answers any question of the chat's with a reply to that one.
+/// design one, translates any text as it does that one's messages, and answers any question of
+/// the chat's with a reply to it.
 struct DemoProvider;
 
 impl Http for DemoProvider {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
-        // Listing the models is the one thing asked with GET; the chat alone reads its mail
-        // numbered, as `<mail>`.
+        // Listing the models is the one thing asked with GET. Every other request names each tag
+        // in its ground rules, so what it works on is told by the tag that opens a line of its
+        // own: the chat's mail numbered as `<mail>`, a translation's `<text>`. Of Ploy's two
+        // messages, only her answer speaks of the Composer.
+        let asked = String::from_utf8_lossy(&request.body);
+        let works_on = |tag: &str| asked.contains(&format!("<{tag}>\\n"));
         let body = match request.method {
             Method::Get => MODELS,
-            _ if String::from_utf8_lossy(&request.body).contains("<mail>") => DRAFT,
+            _ if works_on("mail") => DRAFT,
+            _ if works_on("text") && asked.contains("Composer") => ANSWER_TRANSLATED,
+            _ if works_on("text") => OPENING_TRANSLATED,
             _ => SUMMARY,
         };
         Ok(Response { status: 200, content_type: Some("application/json".to_owned()), body: body.as_bytes().to_vec() })
@@ -78,6 +91,14 @@ pub(super) fn compatible(s: &mut App) {
             Change::Model(Provider::Compatible, "llama3.3".to_owned()),
         ],
     );
+}
+
+/// The design conversation read in English: Ploy's messages translated where they stand, the
+/// person's own left as written.
+pub(super) fn translated(s: &mut App) {
+    claude(s);
+    super::scene_reading(s, fixture::WORK_INBOX);
+    reader::translate_conversation(s);
 }
 
 /// The assistant's chat beside the design conversation, nothing asked in it yet.
