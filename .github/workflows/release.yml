@@ -273,8 +273,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # What Ore builds against, and a virtual display for the install check: Rune opens its event
+      # loop, X11's through libxkbcommon-x11, before it reads even --list-scenes.
       - name: Linux libraries
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxkbcommon-x11-0 xvfb
 
       - name: Toolchain
         run: |
@@ -322,10 +324,10 @@ jobs:
             || fail "ore needs $newest, newer than Ubuntu 22.04's glibc"
           ldd "$ore"
           if ldd "$ore" | grep 'not found'; then fail "ore links libraries this system doesn't have"; fi
-          # The program the AppImage holds runs here: it lists its scenes, which needs no display.
-          "$ore" --list-scenes | grep -qx reading || fail "ore didn't run from its AppImage"
-          # Drawing one opens a window, here on a virtual display without a GPU of its own: a failure
-          # only warns, as opening Ore on the Windows runner does.
+          # The program the AppImage holds runs here, on a virtual display: it lists its scenes.
+          xvfb-run -a "$ore" --list-scenes | grep -qx reading || fail "ore didn't run from its AppImage"
+          # Drawing one needs a GPU, which the runner hasn't: a failure only warns, as opening Ore on
+          # the Windows runner does.
           if timeout 180 xvfb-run -a "$ore" --snap "$RUNNER_TEMP/look.png" --scene reading --settle \
             && [[ -s "$RUNNER_TEMP/look.png" ]]; then
             echo "Ore drew its reading scene on the runner's virtual display"
