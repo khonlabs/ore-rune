@@ -96,7 +96,8 @@ fn sender<H: ReaderHost>(host: &H, message: &Message, outgoing: bool, unfold: Op
         .center_y()
         .child(text(name.to_owned()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink());
     if whole && let Some(email) = card::shown_email(&message.from) {
-        who = who.child(text(email).font(k.ty.small).color(k.c.text_muted).truncate().shrink().selectable(true));
+        let email = text(email).font(k.ty.small).color(k.c.text_muted).truncate().shrink();
+        who = who.child(widgets::selectable(k, email));
     }
     line = line.child(k.interactive(who.on_press(move |host: &mut H| turn(host, id))));
     if whole {

@@ -43,6 +43,8 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - Mail reaches the disk only through `MailStore::take_changes` → the disk thread (`app/disk.rs`); never write the
   database from anywhere else.
 - Read the clock through `rune::time` (`ore_ui::format::now()`), never `SystemTime::now` / `Instant::now` (clippy denies them).
+- Text the person can select is made so by `ore_ui::widgets::selectable`, which shows the selection in its kit's colour, never
+  `El::selectable` (clippy denies it: Rune's own highlight is white, unseen on a light page).
 - Virtual-row handlers find their item by id, never by row index.
 - Tests live in a sibling `tests.rs`. Core logic gets unit tests; UI gets headless `rune::Runtime` tests driven by element keys.
 - Keep `.rs` files under 800 lines; split by capability, not by size alone.

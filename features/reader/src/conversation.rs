@@ -12,7 +12,7 @@
 use ore_core::chat::ConversationView;
 use ore_core::{Message, MessageId};
 use ore_ui::keys::{Keys, Shortcut, on_mac};
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{Scheme, icons, space, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, SegmentedControl};
 
@@ -100,16 +100,14 @@ pub(crate) fn header<H: ReaderHost>(
     scheme: &Scheme,
 ) -> El {
     let k = &scheme.kit;
-    let mut subject = row().w_full().gap(space::SM).child(
-        text(open.display_subject().to_owned())
-            .key("reader-subject")
-            .font(k.ty.body_medium)
-            .color(k.c.text_base)
-            .wrap()
-            .selectable(true)
-            .grow(1.0)
-            .min_w(0.0),
-    );
+    let subject = text(open.display_subject().to_owned())
+        .key("reader-subject")
+        .font(k.ty.body_medium)
+        .color(k.c.text_base)
+        .wrap()
+        .grow(1.0)
+        .min_w(0.0);
+    let mut subject = row().w_full().gap(space::SM).child(widgets::selectable(k, subject));
     if open.is_flagged() {
         subject =
             subject.child(icon(&icons::FLAG_FILLED, 16.0).key("reader-flagged").color(scheme.signal).label("Flagged"));

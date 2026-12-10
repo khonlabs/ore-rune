@@ -8,7 +8,7 @@ use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::{Method, OnCalendar, Standing};
 use ore_calendar::words::{self, ANSWERS};
 use ore_core::MessageId;
-use ore_ui::{Scheme, format, icons, space};
+use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, SegmentedControl};
 
@@ -33,10 +33,13 @@ pub(crate) fn card<H: ReaderHost>(message: MessageId, invited: Invited<'_>, sche
     if let Some(repeats) = describe::invitation_repeats(invitation, zone) {
         when = format!("{when} · {repeats}");
     }
-    let mut lines =
-        col().grow(1.0).min_w(0.0).gap(space::XS).child(headline(invitation, k).key(format!("{key}-headline"))).child(
-            text(when).key(format!("{key}-when")).font(k.ty.small).color(k.c.text_muted).wrap().selectable(true),
-        );
+    let when = text(when).key(format!("{key}-when")).font(k.ty.small).color(k.c.text_muted).wrap();
+    let mut lines = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(space::XS)
+        .child(headline(invitation, k).key(format!("{key}-headline")))
+        .child(widgets::selectable(k, when));
     if !invitation.location.is_empty() {
         let location = invitation.location.clone();
         lines = lines.child(marked(&icons::PLACE, location, k.c.text_muted, k).key(format!("{key}-location")));
@@ -68,7 +71,7 @@ pub(crate) fn card<H: ReaderHost>(message: MessageId, invited: Invited<'_>, sche
 fn headline(invitation: &Invitation, k: &Kit) -> El {
     let line = headline_words(invitation);
     let title = titled(&invitation.title);
-    let words = text(line.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap().selectable(true);
+    let words = widgets::selectable(k, text(line.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap());
     if invitation.cancelled { words.strike(line.len() - title.len(), line.len(), None) } else { words }
 }
 
@@ -177,7 +180,7 @@ fn marked(mark: &'static Icon, words: String, ink: Color, k: &Kit) -> El {
         .items_start()
         .gap(space::SM)
         .child(icon(mark, LINE_MARK).color(ink).mt(beside(style.line_height, LINE_MARK)))
-        .child(text(words).font(style).color(ink).wrap().selectable(true).grow(1.0).min_w(0.0))
+        .child(widgets::selectable(k, text(words).font(style).color(ink).wrap().grow(1.0).min_w(0.0)))
 }
 
 /// `title`, or what an event without one is called.

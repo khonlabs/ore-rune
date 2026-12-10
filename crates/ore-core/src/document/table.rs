@@ -35,6 +35,27 @@ impl Cell {
     pub fn new(blocks: Vec<Block>) -> Self {
         Self { blocks, span: 1, rows: 1, ..Self::default() }
     }
+
+    /// Whether it holds anything that takes room across it: more than room between blocks and
+    /// lines of nothing but spaces, as a cell written to keep columns apart holds.
+    pub fn holds(&self) -> bool {
+        self.blocks.iter().any(|block| match block {
+            Block::Space(_) => false,
+            Block::Paragraph(text) => !text.pictures().is_empty() || !text.content().trim().is_empty(),
+            _ => true,
+        })
+    }
+}
+
+/// How wide a table's page says one of its columns is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ColumnWidth {
+    /// The width its cells ask for.
+    Set(Length),
+    /// No cell asks for one, and its cells hold something: as wide as what they hold.
+    Content,
+    /// No cell asks for one, and none holds anything: room the page left beside its columns.
+    Empty,
 }
 
 /// Where a cell sits on its table's grid.
@@ -81,21 +102,27 @@ impl Table {
         self.placed().iter().map(|placed| placed.column + placed.columns).max().unwrap_or(0)
     }
 
-    /// The width each column was given, by place: the widest a one-column cell in it asks for in
-    /// pixels, else the largest share; `None` where no cell says.
-    pub fn column_widths(&self) -> Vec<Option<Length>> {
+    /// How wide each column is, by place, as the cells over that column alone say: the widest
+    /// one asks for in pixels, else the largest share; where none asks, whether any holds
+    /// something.
+    pub fn column_widths(&self) -> Vec<ColumnWidth> {
         let placed = self.placed();
         let columns = placed.iter().map(|placed| placed.column + placed.columns).max().unwrap_or(0);
-        let mut widths: Vec<Option<Length>> = vec![None; columns];
+        let mut widths = vec![ColumnWidth::Empty; columns];
         for placed in placed.iter().filter(|placed| placed.columns == 1) {
-            let Some(asked) = placed.cell.look.width else { continue };
             let width = &mut widths[placed.column];
-            *width = Some(match (*width, asked) {
-                (Some(Length::Px(had)), Length::Px(new)) => Length::Px(had.max(new)),
-                (Some(Length::Px(had)), Length::Percent(_)) => Length::Px(had),
-                (Some(Length::Percent(had)), Length::Percent(new)) => Length::Percent(had.max(new)),
-                (_, asked) => asked,
-            });
+            *width = match (*width, placed.cell.look.width) {
+                (ColumnWidth::Set(Length::Px(had)), Some(Length::Px(new))) => {
+                    ColumnWidth::Set(Length::Px(had.max(new)))
+                }
+                (ColumnWidth::Set(Length::Percent(had)), Some(Length::Percent(new))) => {
+                    ColumnWidth::Set(Length::Percent(had.max(new)))
+                }
+                (ColumnWidth::Set(Length::Px(had)), _) => ColumnWidth::Set(Length::Px(had)),
+                (_, Some(asked)) => ColumnWidth::Set(asked),
+                (ColumnWidth::Empty, None) if placed.cell.holds() => ColumnWidth::Content,
+                (width, None) => width,
+            };
         }
         widths
     }

@@ -15,6 +15,14 @@ use crate::{Scheme, icons, space};
 /// The widest an empty state's words run before they wrap: a comfortable line to read.
 const EMPTY_STATE_MEASURE: f32 = 52.0 * space::GRID;
 
+/// `text` the person can drag across to select and copy, its selection in the kit's colour, as
+/// the kit's fields show theirs: on the page `k` draws, light or dark. Rune's own highlight is
+/// white, which a light page doesn't show.
+#[expect(clippy::disallowed_methods, reason = "the one place text is made selectable")]
+pub fn selectable(k: &Kit, text: El) -> El {
+    text.selectable(true).selection_color(k.selection())
+}
+
 /// What an empty pane says: a title and a line or two on why it is empty or what to do next,
 /// centred, wrapping at a width that reads easily however wide the pane.
 pub fn empty_state(k: &Kit, title: &str, detail: &str) -> El {
@@ -224,8 +232,8 @@ impl LinkCheckDialog<'_> {
             .key(format!("{key}-address"))
             .font(k.ty.mono)
             .color(k.c.text_muted)
-            .wrap_anywhere()
-            .selectable(true);
+            .wrap_anywhere();
+        let address = selectable(k, address);
         let dismiss = cancel.clone();
         let footer = row()
             .gap(space::SM)

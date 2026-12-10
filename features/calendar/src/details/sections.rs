@@ -11,7 +11,7 @@ use ore_calendar::time::zone_named;
 use ore_calendar::words::ANSWERS;
 use ore_core::document::{Destination, Href, Text};
 use ore_ui::prose::{self, TextScale};
-use ore_ui::widgets::avatar;
+use ore_ui::widgets::{avatar, selectable};
 use ore_ui::{Scheme, icons, space};
 use rune::{Color, El, Icon, Link, LinkPaint, Span, Tx, col, el, icon, rich, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Link as TextLink, SegmentedControl};
@@ -187,12 +187,8 @@ impl<H: CalendarHost> Details<'_, H> {
         let k = &self.scheme.kit;
         let event = &self.occurrence.event;
         let style = prose::heading(k, 3, TextScale::ACTUAL);
-        let mut title = text(look.title.clone())
-            .key(format!("{KEY}-title"))
-            .font(style)
-            .color(k.c.text_base)
-            .wrap()
-            .selectable(true);
+        let title = text(look.title.clone()).key(format!("{KEY}-title")).font(style).color(k.c.text_base).wrap();
+        let mut title = selectable(k, title);
         if look.answer == Answer::Declined {
             title = title.strike(0, look.title.len(), None);
         }
@@ -241,7 +237,7 @@ impl<H: CalendarHost> Details<'_, H> {
             .items_start()
             .gap(space::XS)
             .child(button)
-            .child(text(address).font(k.ty.small).color(k.c.text_muted).selectable(true).truncate());
+            .child(selectable(k, text(address).font(k.ty.small).color(k.c.text_muted).truncate()));
         for entry in conference.phone_entry_points() {
             section = section.child(match Href::parse(&entry.uri) {
                 Some(link) if link.destination() == Destination::Phone => {
@@ -391,11 +387,10 @@ impl<H: CalendarHost> Details<'_, H> {
         spans.extend(
             notes.links().iter().map(|link| Span::new(link.range.start, link.range.end).underline(k.c.border_strong)),
         );
-        let mut element = rich(notes.content().to_owned(), spans)
+        let mut element = selectable(k, rich(notes.content().to_owned(), spans))
             .key(format!("{KEY}-notes"))
             .font(k.ty.ui)
             .color(ink)
-            .selectable(true)
             .strikes(strikes);
         for link in notes.links() {
             let href = link.href.as_str();
@@ -495,7 +490,7 @@ impl<H: CalendarHost> Details<'_, H> {
             .items_start()
             .gap(space::SM)
             .child(icon(mark, MARK).color(k.c.text_muted).mt(beside(style.line_height, MARK)))
-            .child(text(words).font(style).color(ink).wrap().selectable(true).grow(1.0).min_w(0.0))
+            .child(selectable(k, text(words).font(style).color(ink).wrap().grow(1.0).min_w(0.0)))
     }
 
     /// A quiet line under the calendar's name.
@@ -533,7 +528,7 @@ impl<H: CalendarHost> Details<'_, H> {
                 .grow(1.0)
                 .min_w(0.0)
                 .child(words)
-                .children(after.map(|after| text(after).font(style).color(k.c.text_muted).selectable(true).nowrap())),
+                .children(after.map(|after| selectable(k, text(after).font(style).color(k.c.text_muted).nowrap()))),
         )
     }
 }

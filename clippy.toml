@@ -8,4 +8,5 @@ disallowed-methods = [
   { path = "std::time::Instant::now", reason = "use rune::time::now (wasm and headless clocks)" },
   { path = "jiff::Timestamp::now", reason = "convert rune::time::system_now() instead, so every clock read goes through Rune" },
   { path = "jiff::Zoned::now", reason = "convert rune::time::system_now() instead, so every clock read goes through Rune" },
+  { path = "rune::El::selectable", reason = "use ore_ui::widgets::selectable, which shows the selection in the kit's colour (Rune's own is white, unseen on a light page)" },
 ]

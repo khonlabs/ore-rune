@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use ore_core::document::{Atom, Block, Case, Heading, Href, Text, TextPicture, TextSize, Tracking};
 use ore_ui::prose::TextScale;
-use ore_ui::space;
+use ore_ui::{space, widgets};
 use rune::{El, Link, LinkPaint, Span, SpanStyle, TextCase, TextStyle, Tx, rich};
 
 use super::pictures::Standing;
@@ -101,11 +101,10 @@ impl<H: ReaderHost> Page<'_, H> {
                 .map(|link| Span::new(link.range.start, link.range.end).underline(c.border_strong)),
         );
 
-        let mut element = rich(text.content().to_owned(), spans)
+        let mut element = widgets::selectable(self.k, rich(text.content().to_owned(), spans))
             .font(block)
             .color(ink)
             .align(align(setting.alignment.side))
-            .selectable(true)
             .copy_breaks(2, 2)
             .strikes(strikes)
             .text_case_ranges(cases)

@@ -2,9 +2,10 @@
 //! (`ore_mime`), drawn by the reader in Ore's window and measured where it lands, in the light and
 //! the dark, in the window as Ore opens and as narrow as Ore lets it be. Each is a kind of
 //! designed mail people get: a service's monthly report of cards and figures, a letter from
-//! Outlook, a newsletter with dark styles of its own, a Thai bill, a banner over a picture, and a
+//! Outlook, a newsletter with dark styles of its own, a Thai bill, a banner over a picture, a
 //! sign-in code laid out on tables with gutters in points, one of its rows left for the browser to
-//! start, its legal links in spaced capitals with dots between them. The pages are made up for
+//! start, its legal links in spaced capitals with dots between them, and an account's security
+//! alert on tables its page gave no widths, as wide as what they hold. The pages are made up for
 //! these tests.
 //!
 //! Every page, every way: nothing drawn past the body's sides, no words cut short, and a page that
@@ -12,12 +13,13 @@
 //! they are in is read from the body as drawn: a text spans its box's width whatever side its
 //! lines keep to, and its runs are drawn in their own colours over the box's ink.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use ore_core::{Body, MessageId};
 use ore_feature_settings::{Appearance, Choice};
 use ore_ui::Contrast;
-use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
+use rune::{Color, ElementInfo, Key, KeyEvent, Mods, Runtime};
 use rune_kit::Kit;
 
 use crate::app::App;
@@ -30,6 +32,7 @@ const NEWSLETTER: &str = include_str!("designed/newsletter.html");
 const THAI_INVOICE: &str = include_str!("designed/thai-invoice.html");
 const BANNER: &str = include_str!("designed/banner.html");
 const SIGN_IN: &str = include_str!("designed/sign-in-code.html");
+const ALERT: &str = include_str!("designed/account-alert.html");
 /// The links at the foot of the sign-in page as it writes them, with the dots between them
 /// standing among their words.
 const LEGAL: &str = "Privacy NoticeSupportTerms of Service";
@@ -37,6 +40,9 @@ const LEGAL: &str = "Privacy NoticeSupportTerms of Service";
 /// The window as Ore opens, and as narrow as Ore lets it be.
 const WIDE: (f32, f32) = crate::SIZE;
 const NARROW: (f32, f32) = (crate::MIN_SIZE.0, crate::SIZE.1);
+
+/// A window with more room than the widest page here asks for.
+const ROOMY: (f32, f32) = (1800.0, crate::SIZE.1);
 
 /// Each way a page is read: in the light and the dark, wide and narrow.
 const WAYS: [(Appearance, (f32, f32)); 4] =
@@ -62,10 +68,15 @@ fn read(page: &str, (appearance, size): (Appearance, (f32, f32))) -> Read {
     // The reader rests open, as it is read, before anything is measured.
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    let elements = rt.elements();
+    let (elements, drawn) = (rt.elements(), drawn(&mut rt, open));
+    Read { rt, open, dark: appearance == Appearance::Dark, elements, drawn }
+}
+
+/// The body of `open` as drawn now: its width and height in pixels, and their sRGB bytes.
+fn drawn(rt: &mut Runtime<App>, open: MessageId) -> (usize, usize, Vec<u8>) {
     let pixels = rt.capture_subtree_pixels(&format!("reader-body-{}", open.0)).expect("the body draws");
     let (width, height, bytes) = pixels.to_rgba().expect("its pixels");
-    Read { rt, open, dark: appearance == Appearance::Dark, elements, drawn: (width as usize, height as usize, bytes) }
+    (width as usize, height as usize, bytes)
 }
 
 impl Read {
@@ -95,6 +106,12 @@ impl Read {
     fn text(&self, words: &str) -> &ElementInfo {
         let within = self.within();
         within.into_iter().find(|e| e.text.as_deref() == Some(words)).unwrap_or_else(|| panic!("{words:?} shows"))
+    }
+
+    /// Where the link to `address` is drawn.
+    fn link(&self, address: &str) -> [f32; 4] {
+        let link = self.within().into_iter().find(|e| e.key.as_deref() == Some(address));
+        link.unwrap_or_else(|| panic!("a link to {address} shows")).rect
     }
 
     /// The boxes filled with `colour` (`#rrggbb`), in reading order.
@@ -138,8 +155,17 @@ impl Read {
     /// Whether `words` are drawn in `colour` (`#rrggbb`), to within what smoothing their edges
     /// leaves of it.
     fn inked(&self, words: &str, colour: &str) -> bool {
-        let channels = |hex: &str| [1, 3, 5].map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0));
         apart(channels(&self.ink(words)), channels(colour)) <= 24
+    }
+
+    /// The colour most of `words`' box is drawn in: the ground their glyphs are on.
+    fn ground(&self, words: &str) -> [u8; 3] {
+        let ([left, top, right, bottom], _) = self.area(words);
+        let mut seen: HashMap<[u8; 3], usize> = HashMap::new();
+        for (x, y) in (top..=bottom).flat_map(|y| (left..=right).map(move |x| (x, y))) {
+            *seen.entry(self.pixel(x, y)).or_default() += 1;
+        }
+        seen.into_iter().max_by_key(|&(_, pixels)| pixels).map(|(colour, _)| colour).expect("pixels")
     }
 
     /// Where `words` are drawn across the window: the left and right of their glyphs, in points.
@@ -162,18 +188,41 @@ impl Read {
         }
     }
 
+    /// Where `words` are in the window now, wherever the reader has been scrolled to.
+    fn now(&self, words: &str) -> [f32; 4] {
+        let shown = self.rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words));
+        shown.unwrap_or_else(|| panic!("{words:?} show")).rect
+    }
+
     /// Scrolls the reader until `words` are in the middle of it, and where they are then.
     fn scroll_to(&mut self, words: &str) -> [f32; 4] {
-        let at = |rt: &Runtime<App>| {
-            let shown = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words));
-            shown.unwrap_or_else(|| panic!("{words:?} show")).rect
-        };
         let ([x, y, width, height], _) = self.rt.presented(&format!("reader-{}", self.open.0)).expect("the reader");
-        let [_, top, _, tall] = at(&self.rt);
+        let [_, top, _, tall] = self.now(words);
         self.rt.wheel(x + width / 2.0, y + height / 2.0, y + height / 2.0 - (top + tall / 2.0));
         self.rt.settle_all();
         self.rt.frame(1.0 / 60.0);
-        at(&self.rt)
+        self.now(words)
+    }
+
+    /// Presses at `from`, drags to `to` and lets go there.
+    fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        self.rt.pointer_move(from.0, from.1);
+        self.rt.pointer_down(from.0, from.1);
+        self.rt.pointer_move(to.0, to.1);
+        self.rt.pointer_up(to.0, to.1);
+        self.rt.frame(1.0 / 60.0);
+    }
+
+    /// Copies what is selected, as ⌘C does.
+    fn copy(&mut self) {
+        self.rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } });
+        self.rt.frame(1.0 / 60.0);
+    }
+
+    /// Looks at the page again, as it is drawn now.
+    fn look_again(&mut self) {
+        self.elements = self.rt.elements();
+        self.drawn = drawn(&mut self.rt, self.open);
     }
 
     /// Nothing drawn past the body's sides, and none of the page's words cut short: the words
@@ -198,6 +247,17 @@ impl Read {
         let frame = &self.elements[words.parent?];
         frame.key.as_deref().is_some_and(|key| key.starts_with("reader-picture-")).then_some(frame)
     }
+}
+
+/// The red, green and blue of a colour written `#rrggbb`, with or without how solid it is after.
+fn channels(hex: &str) -> [u8; 3] {
+    [1, 3, 5].map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0))
+}
+
+/// What shows of `colour` over `ground`, as solid as it is.
+fn over(colour: Color, ground: [u8; 3]) -> [u8; 3] {
+    let top = channels(&colour.hex());
+    [0, 1, 2].map(|at| (f32::from(top[at]) * colour.a + f32::from(ground[at]) * (1.0 - colour.a)).round() as u8)
 }
 
 /// How far apart two colours are: their channels' differences, summed.
@@ -475,15 +535,10 @@ fn a_sign_in_codes_words_and_links_are_where_they_are_drawn() {
     // page leaves after each, the code is what copies.
     let [left, _] = r.spread(CODE);
     let code = r.scroll_to(CODE);
-    let (y, end) = (code[1] + code[3] / 2.0, right(code) - 1.0);
-    r.rt.pointer_move(left - 2.0, y);
-    r.rt.pointer_down(left - 2.0, y);
-    r.rt.pointer_move(end, y);
-    r.rt.pointer_up(end, y);
-    r.rt.frame(1.0 / 60.0);
+    let y = code[1] + code[3] / 2.0;
+    r.drag((left - 2.0, y), (right(code) - 1.0, y));
     assert_eq!(r.rt.selected_text().as_deref(), Some(CODE));
-    r.rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } });
-    r.rt.frame(1.0 / 60.0);
+    r.copy();
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(CODE));
 
     // A link opens pressed at the end of its words.
@@ -502,12 +557,8 @@ fn a_sign_in_codes_legal_links_share_their_line_with_the_dots_between_them() {
         let r = read(SIGN_IN, way);
         let name = named(way);
         let line = r.text(LEGAL).text_style.as_ref().expect("set in a style").line_height;
-        let link = |to: &str| {
-            let key = format!("https://orchard.example/{to}");
-            let link = r.within().into_iter().find(|e| e.key.as_deref() == Some(key.as_str()));
-            link.unwrap_or_else(|| panic!("{name}: {key} shows")).rect
-        };
-        let [privacy, support, terms] = ["privacy", "support", "terms"].map(link);
+        let [privacy, support, terms] =
+            ["privacy", "support", "terms"].map(|to| r.link(&format!("https://orchard.example/{to}")));
         let picture = |e: &&ElementInfo| e.key.as_deref().is_some_and(|key| key.starts_with("reader-picture-"));
         let dots: Vec<[f32; 4]> =
             r.within().into_iter().filter(picture).map(|e| e.rect).filter(|rect| rect[2] == 4.0).collect();
@@ -541,6 +592,14 @@ fn a_sign_in_codes_pictures_that_cant_show_keep_their_words_inside_their_frames(
             r.within().into_iter().filter_map(|words| Some((words, r.stand_in(words)?))).collect();
         let alts: Vec<&str> = stand_ins.iter().filter_map(|(words, _)| words.text.as_deref()).collect();
         assert_eq!(alts, ["One", "Two"], "{name}: the social links, while pictures from the web wait");
+
+        // Side by side in the middle of the sheet, no further apart than the 24 points their page
+        // set between them: the columns it left empty either side share what they leave.
+        let [(_, one), (_, two)] = stand_ins[..] else { panic!("{name}: two of them") };
+        let between = two.rect[0] - right(one.rect);
+        assert!(between > 0.0 && between <= 24.0 + 0.5, "{name}: {between} between {:?} and {:?}", one.rect, two.rect);
+        let sheet = r.box_of("#f0f0f0");
+        assert!(near((one.rect[0] + right(two.rect)) / 2.0, middle(sheet)), "{name}: in the middle of {sheet:?}");
         for (words, frame) in stand_ins {
             let [wide, _] = words.text_size.expect("laid out");
             assert!(wide <= words.rect[2] + 0.5, "{name}: {:?} {wide} wide in {:?}", words.text, words.rect);
@@ -562,13 +621,8 @@ fn a_sign_in_codes_legal_links_copy_as_written_and_open_between_their_dots() {
     let [left, right] = r.spread(LEGAL);
     let legal = r.scroll_to(LEGAL);
     let y = legal[1] + legal[3] / 2.0;
-    r.rt.pointer_move(left - 2.0, y);
-    r.rt.pointer_down(left - 2.0, y);
-    r.rt.pointer_move(right + 2.0, y);
-    r.rt.pointer_up(right + 2.0, y);
-    r.rt.frame(1.0 / 60.0);
-    r.rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } });
-    r.rt.frame(1.0 / 60.0);
+    r.drag((left - 2.0, y), (right + 2.0, y));
+    r.copy();
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(LEGAL));
 
     let support = r.scroll_to("Support");
@@ -578,4 +632,93 @@ fn a_sign_in_codes_legal_links_copy_as_written_and_open_between_their_dots() {
     r.rt.pointer_up(x, y);
     r.rt.frame(1.0 / 60.0);
     assert_eq!(r.rt.take_url_requests(), ["https://orchard.example/support"]);
+}
+
+/// What the alert says happened, and the account it happened to, under that.
+const GIVEN: &str = "Seed Ledger was given access to your Orchard account";
+const ACCOUNT: &str = "malee@orchard.example";
+
+#[test]
+fn an_account_alert_is_as_wide_as_its_page_lets_it_be_with_what_it_says_inside_its_card() {
+    for way in WAYS.into_iter().chain([(Appearance::Light, ROOMY)]) {
+        let r = read(ALERT, way);
+        let way = named(way);
+        r.keeps_to_the_body(&way);
+        assert_eq!(r.body().fill, r.page(Scheme::Light).c.page, "{way}: made for a white page");
+
+        // Its card, framed, on a table its page gave no width and kept to 516 points: as wide as
+        // that or as the room lets it be, but for a gutter of 8 either side, in the middle.
+        let card = r.within().into_iter().find(|e| e.border_color.is_some_and(|c| c.hex() == "#d5dbd6ff"));
+        let card = card.expect("a framed card").rect;
+        let (body, [inside, _, inside_right, _]) = (r.body().rect, r.body().inset);
+        let room = body[2] - inside - inside_right;
+        assert!(near(card[2], room.min(516.0) - 2.0 * 8.0), "{way}: {card:?} between gutters, in a room of {room}");
+        assert!(near(middle(card), middle(body)), "{way}: {card:?} in the middle of {body:?}");
+
+        // What happened, across the inside of the card, on no more lines than it needs there.
+        let given = r.text(GIVEN);
+        let line = given.text_style.as_ref().expect("a text").line_height;
+        assert!(near(given.rect[2], card[2] - 2.0 * 21.0), "{way}: {:?} across the inside of {card:?}", given.rect);
+        assert!(given.rect[3] <= 3.0 * line + 0.5, "{way}: on three lines of {line} at most: {:?}", given.rect);
+
+        // The account under it, on a table as wide as what it holds: on one line no wider than
+        // its words, by the middle of the card.
+        let account = r.text(ACCOUNT);
+        let [written, tall] = account.text_size.expect("laid out");
+        let line = account.text_style.as_ref().expect("a text").line_height;
+        assert!(holds(card, account.rect) && near(tall, line), "{way}: {:?} on one line in {card:?}", account.rect);
+        assert!(near(account.rect[2], written), "{way}: {:?} as wide as its words, {written}", account.rect);
+        let off = centre(r.spread(ACCOUNT)) - middle(card);
+        assert!(off.abs() < 16.0, "{way}: by the middle of the card, the room of its picture beside it: {off}");
+
+        // Its button: white words on a round box as wide as they need, in the middle.
+        let button = r.filled("#1b6e4a");
+        let button = *button.first().unwrap_or_else(|| panic!("{way}: its button"));
+        let label = r.text("Check activity").rect;
+        assert!(near(button.rect[3], 40.0) && button.radius >= 19.5, "{way}: round: {:?}", button.rect);
+        assert!(near(button.rect[2], label[2] + 2.0 * 24.0), "{way}: {:?} round {label:?}", button.rect);
+        assert!(near(middle(button.rect), middle(card)), "{way}: {:?} in the middle of {card:?}", button.rect);
+        assert!(near(centre(r.spread("Check activity")), middle(button.rect)), "{way}: its words in its middle");
+        assert!(r.inked("Check activity", "#ffffff"), "{way}: white on it, not {}", r.ink("Check activity"));
+
+        // The address it gives for the same, whole inside the card.
+        let address = r.link("https://orchard.example/account/notifications");
+        assert!(holds(card, address), "{way}: {address:?} inside {card:?}");
+
+        // The note over the card, as wide as it: its words have all its picture and the 13 points
+        // after that leave of it.
+        let note = r.box_of("#eef3ef");
+        assert!(near(note[0], card[0]) && near(note[2], card[2]), "{way}: {note:?} over {card:?}");
+        let copy = r.within().into_iter().find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("This is a copy")));
+        let copy = copy.expect("its note").rect;
+        assert!(holds(note, copy) && near(right(copy), right(note) - 16.0), "{way}: {copy:?} to the end of {note:?}");
+        assert!(copy[2] >= note[2] - 2.0 * 16.0 - 13.0 - 20.0 - 0.5, "{way}: {copy:?} in what a picture leaves");
+    }
+}
+
+#[test]
+fn an_account_alerts_words_show_selected_where_they_are_dragged_across_and_copy() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let mut r = read(ALERT, (appearance, WIDE));
+        let clipboard = rune::clipboard::memory();
+        r.rt.use_clipboard(&clipboard);
+        let page = r.ground(ACCOUNT);
+
+        // Dragged from where it starts to the end of the account under it, both are selected and
+        // copy, a paragraph each.
+        let given = r.scroll_to(GIVEN);
+        let account = r.now(ACCOUNT);
+        r.drag((given[0] + 1.0, given[1] + 4.0), (right(account) - 1.0, account[1] + account[3] / 2.0));
+        let both = format!("{GIVEN}\n\n{ACCOUNT}");
+        assert_eq!(r.rt.selected_text().as_deref(), Some(both.as_str()), "{appearance:?}");
+        r.copy();
+        assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(both.as_str()), "{appearance:?}");
+
+        // What is selected shows on the page it is on, white in either window: under the account
+        // is the selection colour of the light page, over its white.
+        r.look_again();
+        let (under, selection) = (r.ground(ACCOUNT), over(r.page(Scheme::Light).selection(), page));
+        assert!(apart(under, selection) <= 6, "{appearance:?}: {under:?} under what is selected, not {selection:?}");
+        assert!(apart(under, page) > 24, "{appearance:?}: {under:?} shows on {page:?}");
+    }
 }
