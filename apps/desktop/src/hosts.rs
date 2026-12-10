@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use ore_ai::AskId;
 use ore_calendar::busy::BusyQuery;
 use ore_calendar::event::{EventId, Response};
 use ore_calendar::sync::Searched;
@@ -30,6 +31,7 @@ use ore_ui::prose::TextScale;
 use rune::{El, Image, PointerPress, Tx};
 use rune_kit::Kit;
 
+use crate::app::Purpose;
 use crate::{App, app, shell};
 
 impl AccountsHost for App {
@@ -258,6 +260,22 @@ impl SettingsHost for App {
     fn calendar_settings(&self, k: &Kit, layer: &mut Vec<El>) -> El {
         calendar::settings_page(self, k, layer)
     }
+
+    fn ai_setup(&self) -> &ore_ai::Setup {
+        self.assistant.setup()
+    }
+
+    fn change_ai(&mut self, change: ore_ai::Change) -> bool {
+        App::change_ai(self, change)
+    }
+
+    fn keep_key(&mut self, provider: ore_ai::Provider, key: ore_core::Secret) -> AskId {
+        self.assistant.keep(provider, key)
+    }
+
+    fn forget_key(&mut self, provider: ore_ai::Provider) -> AskId {
+        self.assistant.forget(provider)
+    }
 }
 
 impl MessageListHost for App {
@@ -430,6 +448,18 @@ impl ReaderHost for App {
     fn answer_invitation(&mut self, target: EventId, response: Response) {
         self.change_calendars(CalendarIntent::Respond { target, response, comment: None });
     }
+
+    fn assistant(&self) -> ore_ai::Offer {
+        self.assistant.setup().offer()
+    }
+
+    fn summarize(&mut self, conversation: String) -> AskId {
+        self.assistant.ask(Purpose::Summary, ore_ai::Task::Summarize { conversation })
+    }
+
+    fn set_up_assistant(&mut self) {
+        App::set_up_assistant(self);
+    }
 }
 
 impl ComposerHost for App {
@@ -467,6 +497,18 @@ impl ComposerHost for App {
 
     fn send(&mut self, draft: Draft) {
         App::send(self, draft);
+    }
+
+    fn assistant(&self) -> ore_ai::Offer {
+        self.assistant.setup().offer()
+    }
+
+    fn assist(&mut self, task: ore_ai::Task) -> AskId {
+        self.assistant.ask(Purpose::Writing, task)
+    }
+
+    fn set_up_assistant(&mut self) {
+        App::set_up_assistant(self);
     }
 }
 

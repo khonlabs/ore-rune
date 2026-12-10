@@ -1,6 +1,7 @@
 mod accent;
 mod accounts;
 mod alerts;
+mod assistant;
 mod avatars;
 mod bodies;
 mod calendar;
@@ -52,11 +53,13 @@ use ore_net::{Fetch, Web};
 use ore_ui::prose::TextScale;
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
-use rune::{Image, Tx, WakeKey, Waker};
+use rune::{Tx, WakeKey, Waker};
 use rune_kit::shell::PaneState;
 
 use accent::ChosenAccent;
 pub(crate) use alerts::Alerts;
+use assistant::Assistant;
+pub(crate) use assistant::Purpose;
 use avatars::Avatars;
 pub(crate) use bodies::Bodies;
 pub(crate) use calendar::{Calendar, Half};
@@ -190,6 +193,8 @@ pub struct App {
     pub(crate) settings: Settings,
     /// What the person chose in Settings.
     pub(crate) choices: Choices,
+    /// The AI provider the person reaches with their own key, as they set it up.
+    pub(crate) assistant: Assistant,
     /// How large the person reads what messages say.
     pub(crate) text_scale: TextScale,
     /// The appearance the window's frame was last told to take: `None` until it first is.
@@ -276,8 +281,21 @@ impl App {
     }
 
     fn start(source: Source, store: MailStore, mail: Mail, outside: Outside) -> Self {
-        let Outside { prefs, servers, keychain, sign_in, on_web, web, logos, folders, notifier, dialer, accent } =
-            outside;
+        let Outside {
+            prefs,
+            servers,
+            keychain,
+            sign_in,
+            on_web,
+            web,
+            logos,
+            folders,
+            notifier,
+            dialer,
+            accent,
+            ai,
+            ai_keys,
+        } = outside;
         let wake = Wake::default();
         let (preferences, kept) = Preferences::start(prefs, wake.clone());
         let mut disk = Disk::start(source, wake.clone());
@@ -311,6 +329,7 @@ impl App {
             account_sheet: Sheet::default(),
             settings: Settings::default(),
             choices: kept.choices,
+            assistant: Assistant::new(kept.ai, ai, ai_keys, wake.clone()),
             text_scale: kept.text_scale,
             window_appearance: None,
             icon: Icon::default(),
@@ -336,6 +355,7 @@ impl App {
         if let Some(setting) = accent {
             app.follow_accent(setting);
         }
+        app.settings.ai_mut().load(app.assistant.setup());
         app
     }
 
@@ -402,8 +422,9 @@ impl App {
         let faces = self.refresh_faces();
         let ticked = self.poll_calendar(now, tx);
         self.poll_alerts(now, tx);
-        // A conversation asked for as Markdown is copied once every body it needs has come.
-        let read = self.refresh_bodies() | reader::poll_transcript(self, tx);
+        // A conversation asked for as Markdown, or summed up, goes once every body it needs has come.
+        let read = self.refresh_bodies() | reader::poll_transcript(self, tx) | reader::poll_summary(self);
+        let assisted = self.poll_assistant(now);
         self.look_nearby();
         self.look_up_thread();
         self.move_list(list, tx);
@@ -422,6 +443,7 @@ impl App {
             | updated
             | ticked
             | accented
+            | assisted
     }
 
     /// Sends what changed in the mail and the calendars since the last save to the disk.
@@ -513,27 +535,6 @@ impl App {
         self.calendar.half.close_settings();
     }
 
-    /// The logo the face of the person writing from `email` shows, where the person shows logos
-    /// and one has come.
-    pub(crate) fn logo(&self, email: &str) -> Option<&Image> {
-        if !self.choices.sender_logos {
-            return None;
-        }
-        self.avatars.logo(&self.store.logo_domain(email)?)
-    }
-
-    /// Has the logos of the faces the list and the reader show come, while the person shows
-    /// logos. True when one the window draws came or changed.
-    fn refresh_faces(&mut self) -> bool {
-        let domains: Vec<String> = if self.choices.sender_logos {
-            let faces = message_list::faces(self).into_iter().chain(reader::faces(self));
-            faces.filter_map(|email| self.store.logo_domain(email)).collect()
-        } else {
-            Vec::new()
-        };
-        self.avatars.show(&domains, &mut self.disk, format::now())
-    }
-
     /// Sets how large the person reads what messages say, and keeps it for the next launch. False
     /// when the text was that size already.
     pub(crate) fn scale_text(&mut self, scale: TextScale) -> bool {
@@ -577,6 +578,7 @@ impl App {
             && self.accent_is_settled()
             && self.mail_app.as_ref().is_none_or(DefaultMailApp::is_settled)
             && self.updating.as_ref().is_none_or(Updating::is_settled)
+            && self.assistant.is_idle()
     }
 
     /// Takes in what the disk finished. True when what the window shows changed.

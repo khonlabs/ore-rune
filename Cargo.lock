@@ -2845,6 +2845,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ore-ai"
+version = "0.1.9"
+dependencies = [
+ "ore-core",
+ "percent-encoding",
+ "serde_json",
+]
+
+[[package]]
 name = "ore-calendar"
 version = "0.1.9"
 dependencies = [
@@ -2873,6 +2882,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "open",
+ "ore-ai",
  "ore-calendar",
  "ore-core",
  "ore-feature-accounts",
@@ -2927,6 +2937,7 @@ dependencies = [
 name = "ore-feature-composer"
 version = "0.1.9"
 dependencies = [
+ "ore-ai",
  "ore-core",
  "ore-ui",
  "rune",
@@ -2958,6 +2969,7 @@ name = "ore-feature-reader"
 version = "0.1.9"
 dependencies = [
  "jiff",
+ "ore-ai",
  "ore-calendar",
  "ore-core",
  "ore-ui",
@@ -2969,6 +2981,7 @@ dependencies = [
 name = "ore-feature-settings"
 version = "0.1.9"
 dependencies = [
+ "ore-ai",
  "ore-core",
  "ore-ui",
  "rune",

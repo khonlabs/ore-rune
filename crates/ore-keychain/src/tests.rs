@@ -47,6 +47,32 @@ fn keeps_replaces_and_forgets(keychain: &dyn Keychain) {
     assert_eq!(keychain.read(HOME).unwrap(), None, "and none is brought back");
 }
 
+/// Every vault keeps and forgets a secret by its name alike.
+fn keeps_and_forgets_by_name(vault: &dyn Vault) {
+    assert_eq!(vault.secret("openai").unwrap(), None);
+    vault.keep("openai", &Secret::new("sk-first")).unwrap();
+    vault.keep("claude", &Secret::new("sk-claude")).unwrap();
+    vault.keep("openai", &Secret::new("sk-second")).unwrap();
+    assert_eq!(vault.secret("openai").unwrap(), Some(Secret::new("sk-second")));
+    vault.forget("openai").unwrap();
+    vault.forget("openai").unwrap();
+    assert_eq!(vault.secret("openai").unwrap(), None);
+    assert_eq!(vault.secret("claude").unwrap(), Some(Secret::new("sk-claude")), "each name's own");
+}
+
+#[test]
+fn a_memory_vault_keeps_and_forgets_by_name() {
+    keeps_and_forgets_by_name(&MemoryKeychain::new());
+}
+
+#[test]
+fn the_system_vault_keeps_and_forgets_by_name() {
+    let store = mock::Store::new().unwrap();
+    keeps_and_forgets_by_name(&over(&store));
+    over(&store).keep("gemini", &Secret::new("key")).unwrap();
+    assert_eq!(store.build(SERVICE, "gemini", None).unwrap().get_password().unwrap(), "key");
+}
+
 #[test]
 fn a_memory_keychain_keeps_replaces_and_forgets() {
     keeps_replaces_and_forgets(&MemoryKeychain::new());

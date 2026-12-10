@@ -1,0 +1,76 @@
+//! Why a provider gave no answer to use.
+
+use std::fmt;
+
+/// Why there is no answer to use. Each says what the provider said, where it said something, and
+/// what the person can do; never the key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// The assistant isn't ready: no provider is chosen, or the one chosen lacks its key, address
+    /// or model.
+    NotSetUp,
+    /// The provider needs a key, and the credential store keeps none for it.
+    NoKey,
+    /// The credential store couldn't be read: locked, say.
+    Keychain(String),
+    /// The provider didn't take the key: wrong, revoked, or not allowed to do this.
+    KeyRefused(String),
+    /// The provider has no such model, or the server's address is wrong.
+    NoModel(String),
+    /// The provider is holding the person's requests back: too many at once, or no credit left.
+    Limited(String),
+    /// What was asked is longer than the model reads at once.
+    TooLong(String),
+    /// The provider is busy or down for the moment.
+    Busy(String),
+    /// The model wouldn't answer this.
+    Declined,
+    /// The model answered with nothing.
+    Empty,
+    /// The provider refused what was asked, for another reason it gives.
+    Refused(String),
+    /// The provider couldn't be reached: no connection, no such server, or one Ore doesn't trust.
+    Unreachable(String),
+    /// The provider was reached, and its answer never came.
+    Unanswered(String),
+    /// The provider answered in a way Ore can't read.
+    Garbled,
+}
+
+impl Failure {
+    /// Whether the person sets this right in Settings: the assistant to finish setting up, a key
+    /// or a model to change.
+    pub fn needs_setup(&self) -> bool {
+        matches!(self, Self::NotSetUp | Self::NoKey | Self::KeyRefused(_) | Self::NoModel(_))
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotSetUp => f.write_str("AI isn’t set up yet. Finish setting it up in Settings."),
+            Self::NoKey => f.write_str("There’s no API key for this provider. Add yours in Settings."),
+            Self::Keychain(why) => write!(f, "Ore couldn’t read your API key{}", said(why)),
+            Self::KeyRefused(why) => write!(f, "The provider didn’t accept your API key{}", said(why)),
+            Self::NoModel(why) => write!(f, "The provider doesn’t offer that model{}", said(why)),
+            Self::Limited(why) => write!(f, "The provider is holding your requests back{}", said(why)),
+            Self::TooLong(why) => write!(f, "This is more than the model reads at once{}", said(why)),
+            Self::Busy(why) => write!(f, "The provider is busy right now{}", said(why)),
+            Self::Declined => f.write_str("The model declined to answer this."),
+            Self::Empty => f.write_str("The model answered with nothing."),
+            Self::Refused(why) => write!(f, "The provider refused{}", said(why)),
+            Self::Unreachable(why) => write!(f, "Ore couldn’t reach the provider{}", said(why)),
+            Self::Unanswered(why) => write!(f, "The provider’s answer never came{}", said(why)),
+            Self::Garbled => f.write_str("Ore couldn’t read the provider’s answer."),
+        }
+    }
+}
+
+/// What the provider said, closing the sentence before it: ": it said this." or ".".
+fn said(why: &str) -> String {
+    let why = why.trim().trim_end_matches('.');
+    if why.is_empty() { ".".to_owned() } else { format!(": {why}.") }
+}
+
+#[cfg(test)]
+mod tests;

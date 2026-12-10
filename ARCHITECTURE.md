@@ -55,7 +55,7 @@ ore-rune/
 │           │               ด้วยรหัสกับ server หรือบนหน้าของ service ใน browser (`web`: `OnWeb`, `Browser`), เก็บรหัสหรือ
 │           │               refresh token เมื่อถูกรับ แล้วเพิ่ม account หรือให้ account ที่ sign in ใหม่ sync อีกครั้ง
 │           ├── app/outside สิ่งที่ Ore ใช้นอกหน้าต่าง (preferences, server, keychain, sign in, เว็บ, logo, folder, แอปโทร,
-│           │               accent ที่ผู้ใช้เลือก): ของผู้ใช้ หรือใน memory (ใช้ accent ของ Ore เอง); client ของ Ore ที่ Google และ Microsoft (`Clients`) จาก
+│           │               accent ที่ผู้ใช้เลือก, provider ของ AI และ key ของมัน): ของผู้ใช้ หรือใน memory (ใช้ accent ของ Ore เอง); client ของ Ore ที่ Google และ Microsoft (`Clients`) จาก
 │           │               `ORE_GOOGLE_CLIENT_ID` / `_SECRET` และ `ORE_MICROSOFT_CLIENT_ID`
 │           ├── app/mail_app app ที่เปิดลิงก์อีเมล: ถามระบบ (`EmailLinks`) บน worker, ขอเป็น Ore ผ่าน Rune; macos.rs = Launch Services
 │           ├── app/links   ลิงก์ที่ผู้ใช้เปิด: อีเมล → composer ของ Ore, โทรศัพท์ → app/phone, ที่เหลือ → Rune (`open_url_then`)
@@ -68,7 +68,11 @@ ore-rune/
 │           ├── app/updates ทำให้ copy นี้เป็นตัวล่าสุด: `Updating` (worker `ore-updates` + `Updates` ของ settings), ดูตามนาฬิกา,
 │           │               ใส่ของที่ดาวน์โหลดแล้วตอน quit หรือ Restart to Update; `khon_labs()` = `ore_update::Updater` บน Mac
 │           │               และ Windows
-│           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ)
+│           ├── app/assistant ผู้ช่วย AI บน key ของผู้ใช้: `Assistant` (`Setup` + worker `ore-ai` ถามได้ 3 อันพร้อมกัน) ถาม
+│           │               model, ขอรายชื่อ model, เก็บ/ลืม key ใน `Vault`; คำตอบกลับไปตาม `Purpose` (สรุปของ reader,
+│           │               ผู้ช่วยเขียนของ composer); `Offline` = demo, scene และ test ไปไม่ถึง provider
+│           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ); scenes/calendar: ปฏิทิน, scenes/assistant: provider
+│           │               ของ demo ใน memory ที่ตอบแบบ Claude
 │           ├── app/prefs   preferences ของผู้ใช้ (`rune::prefs`): อ่านครั้งเดียวก่อน frame แรก, เขียนบน worker ของมันเอง
 │           ├── app/layout  หน้าต่างจัดไว้อย่างไรตอนปิด (กรอบบน desktop, sidebar, ส่วนของ list): เปิดครั้งหน้าแบบเดิม, กรอบที่
 │           │               ใหญ่กว่าหรือล้นจอถูกจัดให้พอดีจอของมัน
@@ -93,7 +97,7 @@ ore-rune/
 │           ├── app/notices Notices: บอกว่าการเปลี่ยนทำอะไร (+ Undo) และอะไรผิดพลาด จับเวลาด้วย rune-kit `ToastStack`
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost / ComposerHost / OutboxHost / SettingsHost /
-│           │               AccountsHost for App
+│           │               AccountsHost for App (ผู้ช่วย AI ของ reader, composer และ settings ผ่าน `App::assistant`)
 │           ├── shell/      view.rs (SplitView: sidebar + Outbox + ปุ่ม Add Account และ Settings | list | reader เมื่อมีเมลที่
 │           │               เลือก (`DetailSplit`; ไม่มีก็ list เต็มความกว้าง), dock ของ composer; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings; wash
 │           │               ตามขอบบนของผิวที่ toolbar กับ content อยู่; ปุ่มซ่อน/แสดง sidebar อยู่ถัดไฟจราจรที่เดิม
@@ -120,9 +124,11 @@ ore-rune/
 │   │                       ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
 │   │                       Read, Flag — ปุ่ม toolbar, คีย์เดี่ยว, context menu ของแถว), หลายข้อความ (กองการ์ด + ปุ่มหลัก),
 │   │                       เขียนตอบ (Reply / Reply All / Forward, Edit Draft), อ่านแบบ Thread หรือ Chat (bubble ต่อข้อความ,
-│   │                       virtual list, `Unfold`), Copy as Markdown (state machine `Transcript`)
+│   │                       virtual list, `Unfold`), Copy as Markdown (state machine `Transcript`), สรุป conversation ด้วย AI
+│   │                       (`summary`: state machine `Summary`, การ์ดเหนือ conversation)
 │   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง), field, ไฟล์ที่แนบ,
-│   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง
+│   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง, ผู้ช่วยเขียน (`assist`: state machine `Assist`,
+│   │                       Write / Rewrite ›, ⌘J)
 │   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไปและ draft ที่ server
 │   │                       ไม่ยอมเก็บ (state machine `Outbox`), Send Again / Try Now / Edit / Open / Discard…
 │   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
@@ -138,8 +144,13 @@ ore-rune/
 │   │                       Required และ Sign In Required (state machine `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน
 │   │                       browser), หน้า welcome ก่อนมี account, ปุ่ม Add Account
 │   └── settings/           ore-feature-settings: `Choices` (theme, remote content, logo, undo send, คีย์เดี่ยว), `Updates` + panel (state
-│                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account) และ Shortcuts
+│                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account), AI (`ai`: provider,
+│                           key, model, address ของ server ที่พูด API ของ OpenAI) และ Shortcuts
 ├── crates/                 Tier 3: ชั้นล่างที่ทุก feature ใช้ร่วม
+│   ├── ore-ai/             ผู้ช่วย AI แบบ domain ล้วน (ไม่มี UI/IO): `Provider` (OpenAI, Gemini, Claude, server ที่พูด API
+│   │                       ของ OpenAI), `Setup` (สิ่งที่ผู้ใช้ตั้ง + `Offer`: Off / Unready / Ready), `Endpoint`, `Task` +
+│   │                       `Prompt` (สรุป, เขียน, เขียนใหม่ ห้าแบบ), `wire` (`Call` ของแต่ละ provider และอ่านคำตอบ, รายชื่อ
+│   │                       model), `Failure` (ประโยคที่บอกผู้ใช้), `Text` (คำตอบเป็นย่อหน้า หัวข้อ และรายการ), `Asking`
 │   ├── ore-calendar/       ปฏิทินแบบ domain ล้วน (ไม่มี UI/IO): Calendar (+ `CalendarEdit`: ค่าที่ sheet Calendar
 │   │                       Settings แก้และการเปลี่ยนที่มันได้), Event (+ `EventId` ของแถวและ occurrence),
 │   │                       EventTime/InstanceStart (เวลา + zone IANA), Rule + Recurrence (RRULE/RDATE/EXDATE/EXRULE),
@@ -176,11 +187,13 @@ ore-rune/
 │   │                       `Client` (ทีละ command), STARTTLS, sign in, LIST/SELECT/EXAMINE, UID SEARCH/FETCH/STORE/MOVE,
 │   │                       APPEND, IDLE, `SearchKey` (ค้นด้วยคำของผู้ใช้เป็น string, `CHARSET UTF-8` เมื่อเกิน ASCII)
 │   ├── ore-keychain/       รหัสผ่านของ account ในที่เก็บของระบบ (keychain ของ macOS, Credential Manager, Secret
-│   │                       Service) ผ่าน keyring-core: `Keychain` (read/write/delete ของ `Secret`)
+│   │                       Service) ผ่าน keyring-core: `Keychain` (read/write/delete ของ `Secret`), `Vault` (secret ตามชื่อ
+│   │                       ที่ไม่ใช่ของ account: API key ต่อ provider ของ AI)
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
 │   │                       HTML → text, builder, mailto:, listing (header ของ list จาก header block + `Outline` +
 │   │                       ต้นของ text part ที่ server ให้ ก่อนอ่านทั้งฉบับ) — ใช้โดย app, persistence และ providers ไม่ใช่ feature
-│   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น, จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls);
+│   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น (ยกเว้น API บนเครื่องนี้: `http:` ไป loopback, ไม่ผ่าน proxy
+│   │                       ไม่ redirect), จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls);
 │   │                       `Http`: request ไป API ของ service (method, header, body → status ใดก็ได้ + body);
 │   │                       `stream`: connection ไป mail server (TCP, TLS ตั้งแต่ byte แรกหรือหลัง STARTTLS, `HangUp`
 │   │                       จาก thread อื่น)
@@ -237,6 +250,7 @@ ore-rune/
 ```text
 apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-kit
       │              │
+      ├──────────────┼────────▶ crates/ore-ai ──▶ ore-core, serde_json, percent-encoding
       ├──────────────┼────────▶ crates/ore-calendar ──▶ ore-core, jiff, jiff-tzdb
       ├──────────────┴────────▶ crates/ore-core ──▶ jiff
       ├─▶ crates/ore-mime ──────────▲
@@ -256,6 +270,9 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
 feature ไม่ depend `ore-imap`, `ore-keychain`, `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store`, `ore-sync` หรือ `ore-update` (arch-check บังคับ): สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`,
 `Attachment`, `Document`) เป็น type ของ `ore-core` ส่วน `ore-mime` แปลง bytes ↔ type เหล่านั้นให้ชั้นที่คุยกับ disk
 และ network, และ app เป็นคนอ่าน `Body` เป็น `Document` ให้ reader
+
+feature depend `ore-ai` ได้ เพราะมันเป็น domain ล้วนแบบ `ore-core`: feature สร้าง `Task` และแสดง `Text` / `Failure` ส่วน
+การส่ง request, key ใน keychain และ worker เป็นของ app
 
 ## Mail format (`ore-mime`)
 
@@ -2605,6 +2622,48 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
     commit + push repo updates (deploy key) และสร้าง GitHub release
   - ไฟล์เกิน 25 MiB (ขีดของ Pages) ไม่ปล่อย
 
+## ผู้ช่วย AI (`ore-ai`, `reader/summary`, `composer/assist`, `settings/ai`, `app/assistant`)
+
+ผู้ใช้เอา key ของตัวเองมา (BYOK): OpenAI, Google Gemini, Anthropic Claude หรือ server ใดก็ได้ที่พูด Chat Completions ของ
+OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server กลาง ไม่ส่งอะไรจนผู้ใช้เลือก provider และไม่ส่งอะไรนอกจาก
+สิ่งที่ผู้ใช้ขอ ตอนที่ขอ
+
+- **ตั้งค่า (`Setup`, `settings/ai`)** — provider (`None` = Off), model ต่อ provider, address ของ server ที่พูด API ของ OpenAI
+  (`Endpoint::parse`: `https:` หรือ `http:` ไปเครื่องนี้เท่านั้น), และว่ามี key อยู่ใน keychain ไหม (flag เท่านั้น ไม่ใช่ key).
+  เปลี่ยนเป็น `Change` → `Setup::apply` + `Preference::Ai` (prefs: `ai.provider`, `ai.endpoint`, `ai.<provider>.model`,
+  `ai.<provider>.key`). `offer()`: `Off` (ไม่มีปุ่ม AI ที่ไหน), `Unready` (ปุ่มพาไป Settings › AI), `Ready` (ถามได้)
+- **key** — พิมพ์ใน secure field → `SettingsHost::keep_key` → worker `ore-ai` เก็บใน `Vault` (`SystemKeychain` service
+  `com.khonlabs.ore.ai`, ชื่อ = `Provider::name`), flag ตั้งหลัง keychain ยืนยันเท่านั้น; อ่านจาก keychain ทุกครั้งที่ job ถาม
+  (ไม่ถือไว้ใน memory); keychain บอกว่าไม่มี → `Failure::NoKey` แล้ว flag ถูกล้างให้ Settings ขอใหม่. Remove Key ลืมบน worker
+  เดียวกัน
+- **request (`wire`)** — `ask(ready, key, prompt) -> Call` / `answer(provider, status, body)`; dialect ต่อ provider: Chat
+  Completions (`Authorization: Bearer`), Gemini `generateContent` (`x-goog-api-key`), Claude Messages (`x-api-key` +
+  `anthropic-version`); `list_models` / `models` (เฉพาะ model ที่เขียน, ใหม่สุดก่อนเมื่อ provider บอก). app แปลง `Call` เป็น
+  `ore_net::Request` ผ่าน `Http` เดียวกับ API อื่น (5 นาที, คำตอบไม่เกิน 96 MiB); `FetchError` / status → `Failure`
+  (`NotSetUp`, `NoKey`, `Keychain`, `KeyRefused`, `NoModel`, `Limited`, `TooLong`, `Busy`, `Declined`, `Empty`, `Refused`,
+  `Unreachable`, `Unanswered`, `Garbled`) เป็นประโยคที่บอกผู้ใช้ได้เลย; `needs_setup()` → ปุ่ม Open Settings
+- **prompt (`Task` → `Prompt`)** — `Summarize { conversation }` (transcript Markdown ของทั้ง conversation), `Write { instructions,
+  context }`, `Rewrite { text, how, context }` (`Rewrite::ALL`: Improve, Proofread, Shorten, Formal, Friendly); `Context` = ผู้เขียน,
+  ผู้รับ, subject, draft, เมลที่ quote, และว่า draft มี signature อยู่แล้วไหม (มี → model ไม่ลงชื่อ). สิ่งที่มาจากเมลอยู่ใน fence
+  (`<conversation>`, `<draft>`, `<text>`) และ `GROUND_RULES` บอกว่าเป็นข้อมูล ไม่ใช่คำสั่ง; เขียนในภาษาของข้อความหรือของคำสั่ง;
+  เมลถูกตัดที่ `MOST_READ` (48,000 ตัวอักษร); Write ไม่มีบรรทัด subject ไม่มีช่องให้เติม ไม่แต่งสิ่งที่ไม่รู้. คำตอบผ่าน `tidy`
+  (ตัด code block, quote หรือ tag ที่ห่อ, บรรทัด subject, ความคิดที่ model บนเครื่องเขียนก่อนตอบ) แล้ว `Text::parse` เป็น `Block`
+  (ย่อหน้า, หัวข้อ, รายการ) ที่ feature วาดเอง ไม่ render Markdown ของ model
+- **สรุป (`reader/summary`)** — state machine `Summary`: Idle → Gathering(MessageId) (body ทุกฉบับใน conversation ต้องมาก่อน
+  เหมือน Copy as Markdown) → Asking(AskId) → Shown(Text) | Failed(Failure); ปุ่ม ✦ ข้าง Copy ใน header (`reader-summarize`) และ
+  Message › Summarize Conversation; การ์ด `reader-summary` เหนือ conversation (Copy, Close, Try Again, Open Settings); เปิดเมลอื่น
+  = ทิ้ง (คำตอบที่มาทีหลังไม่ตรง `AskId` → ไม่สนใจ)
+- **เขียน (`composer/assist`)** — แถบ `<id>-assist-bar` เหนือปุ่ม Send, เปิด/ปิดด้วยปุ่ม ✦ หรือ ⌘J (Message › Write with AI…):
+  state machine `Phase`: Closed → Open → Working(Job) → (ใส่ข้อความ) Open | Failed(Problem). Write: คำสั่งของผู้ใช้ (ว่าง = ตอบเมลที่
+  quote) → ข้อความแทนส่วนที่เลือก หรือส่วนที่ผู้ใช้เขียนเอง (`Draft::own_range`: ไม่รวม quote และ signature) หรือที่ caret;
+  Rewrite › ห้าแบบกับส่วนที่เลือกหรือส่วนของผู้ใช้. body อ่านอย่างเดียวระหว่างรอ; ใส่เป็น undo group เดียว (⌘Z คืนทั้งก้อน) แล้วเลือก
+  ข้อความใหม่ไว้; body เปลี่ยนระหว่างรอ (`before` ≠ ตอนนี้) → `Problem::Changed` ไม่ทับสิ่งที่ผู้ใช้พิมพ์; Stop = ทิ้งคำตอบ
+- **app (`app/assistant`)** — `Assistant::ask(Purpose, Task) -> AskId`: ยังไม่ Ready → `NotSetUp` ทันที; worker เริ่มไม่ได้ →
+  คำตอบล้มทันทีแทนการค้าง. `poll_assistant` ส่งคำตอบตาม `Purpose` (`reader::summarized`, `composer::assisted`), ขอรายชื่อ model
+  เมื่อหน้า AI ต้องการ (`settings::wants_models`), รับผลของ keep/forget; `is_settled` รอ `Assistant::is_idle`.
+  `Outside::own` = `Http` ของ Ore + `SystemKeychain`, `Outside::memory` = `Offline` + `MemoryKeychain`; scene `settings-ai`,
+  `settings-ai-claude`, `settings-ai-compatible`, `reading-summary`, `compose-assist` ใช้ provider ของ demo ใน memory
+
 ## Feature pattern
 
 feature ทุกตัวหน้าตาเดียวกัน:
@@ -2789,7 +2848,8 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 
 1. Rune pin แค่ใน root `Cargo.toml`, rev เดียวกันทุกบรรทัด (รวม `[patch.crates-io]`)
 2. `crates/` ห้าม depend `features/` หรือ `apps/`; feature ห้าม depend feature อื่น, `apps/`, `ore-imap`, `ore-keychain`,
-   `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store`, `ore-sync` หรือ `ore-update`
+   `ore-mime`, `ore-net`, `ore-oauth`, `ore-smtp`, `ore-store`, `ore-sync` หรือ `ore-update` (`ore-core`, `ore-calendar` และ
+   `ore-ai` เป็น domain ล้วน ใช้ได้)
 3. feature crate ชื่อ `ore-feature-<folder>`
 4. ทุก crate ของ Ore มี `#![forbid(unsafe_code)]` (FFI ในอนาคตแยกเป็น leaf module ที่ allow เฉพาะจุด)
 5. ไฟล์ `.rs` ไม่เกิน 800 บรรทัด (test อยู่ใน `tests.rs` ข้าง ๆ)

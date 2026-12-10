@@ -93,16 +93,17 @@ impl Http for Web {
             Method::Patch => http::Method::PATCH,
             Method::Delete => http::Method::DELETE,
         };
+        let agent = match route(&request.url)? {
+            Route::Secure => &self.api,
+            Route::Local => &self.local,
+        };
         let mut builder = http::Request::builder().method(method).uri(request.url.as_str());
         for (name, value) in &request.headers {
             builder = builder.header(*name, value.as_str());
         }
         let built = |body| builder.body(body).map_err(|err| FetchError::Unreachable(err.to_string()));
-        let mut response = if request.body.is_empty() {
-            self.api.run(built(&[][..])?)
-        } else {
-            self.api.run(built(&request.body[..])?)
-        }?;
+        let mut response =
+            if request.body.is_empty() { agent.run(built(&[][..])?) } else { agent.run(built(&request.body[..])?) }?;
         let status = response.status().as_u16();
         let content_type =
             response.headers().get(http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(str::to_owned);
@@ -112,6 +113,28 @@ impl Http for Web {
         }
         Ok(Response { status, content_type, body: body.with_config().limit(MAX_ANSWER).read_to_vec()? })
     }
+}
+
+/// Which agent a request goes through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    /// Any address but a plain `http:` one: the agent that asks only over `https:`.
+    Secure,
+    /// A plain `http:` address on this computer itself.
+    Local,
+}
+
+/// The agent `url` goes through: plain `http:` only to this computer, never to another.
+fn route(url: &str) -> Result<Route, FetchError> {
+    let uri: http::Uri = url.parse().map_err(|err: http::uri::InvalidUri| FetchError::Unreachable(err.to_string()))?;
+    if uri.scheme() != Some(&http::uri::Scheme::HTTP) {
+        return Ok(Route::Secure);
+    }
+    let host = uri.host().unwrap_or_default();
+    let host = host.strip_prefix('[').and_then(|host| host.strip_suffix(']')).unwrap_or(host);
+    let loopback = host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback());
+    if loopback { Ok(Route::Local) } else { Err(FetchError::NotSecure) }
 }
 
 #[cfg(test)]

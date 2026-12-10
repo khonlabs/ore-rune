@@ -1,5 +1,6 @@
 //! The system's credential store, through keyring-core and the store native to each desktop.
-//! Each account's secret is a generic password under Ore's service, named by the account's id.
+//! Each secret is a generic password under the keychain's service, named by its account's id, or
+//! by the name a [`Vault`] keeps it as.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -7,7 +8,7 @@ use keyring_core::{CredentialStore, Entry, Error as Refusal};
 use ore_core::{AccountId, Secret};
 use zeroize::Zeroizing;
 
-use crate::{Error, Keychain};
+use crate::{Error, Keychain, Vault};
 
 /// What reaches a credential store: this computer's, or one a test stands up.
 type Open = Box<dyn Fn() -> keyring_core::Result<Arc<CredentialStore>> + Send + Sync>;
@@ -35,15 +36,24 @@ impl SystemKeychain {
         Self { service: service.into(), open, store: Mutex::new(None), changing: Mutex::new(()) }
     }
 
-    /// Keeps `secret` for `account`, the change held.
-    fn keep(&self, account: AccountId, secret: &Secret) -> Result<(), Error> {
-        let entry = self.entry(account)?;
+    /// The secret kept as `name`.
+    fn get(&self, name: &str) -> Result<Option<Secret>, Error> {
+        match self.entry(name)?.get_password() {
+            Ok(text) => Ok(Some(Secret::new(text))),
+            Err(Refusal::NoEntry) => Ok(None),
+            Err(refusal) => Err(failure(refusal)),
+        }
+    }
+
+    /// Keeps `secret` as `name`, the change held.
+    fn set(&self, name: &str, secret: &Secret) -> Result<(), Error> {
+        let entry = self.entry(name)?;
         match entry.set_password(secret.expose()) {
             Ok(()) => {}
             // More than one is kept (another program wrote one too): none can be told apart
             // from the others, so they all give way to this one.
             Err(Refusal::Ambiguous(_)) => {
-                self.forget(account)?;
+                self.remove(name)?;
                 entry.set_password(secret.expose()).map_err(failure)?;
             }
             Err(refusal) => return Err(failure(refusal)),
@@ -55,13 +65,13 @@ impl SystemKeychain {
         }
     }
 
-    /// Forgets `account`'s secret, the change held.
-    fn forget(&self, account: AccountId) -> Result<(), Error> {
+    /// Forgets the secret kept as `name`, the change held.
+    fn remove(&self, name: &str) -> Result<(), Error> {
         let forget = |entry: &Entry| match entry.delete_credential() {
             Ok(()) | Err(Refusal::NoEntry) => Ok(()),
             Err(refusal) => Err(refusal),
         };
-        match forget(&self.entry(account)?) {
+        match forget(&self.entry(name)?) {
             Err(Refusal::Ambiguous(entries)) => entries.iter().try_for_each(forget).map_err(failure),
             done => done.map_err(failure),
         }
@@ -71,9 +81,9 @@ impl SystemKeychain {
         self.changing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn entry(&self, account: AccountId) -> Result<Entry, Error> {
+    fn entry(&self, name: &str) -> Result<Entry, Error> {
         let store = self.store()?;
-        Entry::new_in_store(&store, &self.service, &account.0.to_string()).map_err(failure)
+        Entry::new_in_store(&store, &self.service, name).map_err(failure)
     }
 
     fn store(&self) -> Result<Arc<CredentialStore>, Error> {
@@ -89,31 +99,49 @@ impl SystemKeychain {
 
 impl Keychain for SystemKeychain {
     fn read(&self, account: AccountId) -> Result<Option<Secret>, Error> {
-        match self.entry(account)?.get_password() {
-            Ok(text) => Ok(Some(Secret::new(text))),
-            Err(Refusal::NoEntry) => Ok(None),
-            Err(refusal) => Err(failure(refusal)),
-        }
+        self.get(&named(account))
     }
 
     fn write(&self, account: AccountId, secret: &Secret) -> Result<(), Error> {
         let _changing = self.changing();
-        self.keep(account, secret)
+        self.set(&named(account), secret)
     }
 
     fn delete(&self, account: AccountId) -> Result<(), Error> {
         let _changing = self.changing();
-        self.forget(account)
+        self.remove(&named(account))
     }
 
     fn replace(&self, account: AccountId, secret: &Secret) -> Result<bool, Error> {
         let _changing = self.changing();
-        if self.read(account)?.is_none() {
+        let name = named(account);
+        if self.get(&name)?.is_none() {
             return Ok(false);
         }
-        self.keep(account, secret)?;
+        self.set(&name, secret)?;
         Ok(true)
     }
+}
+
+impl Vault for SystemKeychain {
+    fn secret(&self, name: &str) -> Result<Option<Secret>, Error> {
+        self.get(name)
+    }
+
+    fn keep(&self, name: &str, secret: &Secret) -> Result<(), Error> {
+        let _changing = self.changing();
+        self.set(name, secret)
+    }
+
+    fn forget(&self, name: &str) -> Result<(), Error> {
+        let _changing = self.changing();
+        self.remove(name)
+    }
+}
+
+/// The name `account`'s secret is kept as: its id.
+pub(crate) fn named(account: AccountId) -> String {
+    account.0.to_string()
 }
 
 /// What keeps the secrets on this desktop.
@@ -144,9 +172,9 @@ fn failure(refusal: Refusal) -> Error {
         Refusal::NoStorageAccess(error) => Error::Locked(error.to_string()),
         Refusal::NoDefaultStore => Error::Unavailable("there is no credential store".to_owned()),
         Refusal::BadEncoding(_) | Refusal::BadDataFormat(..) => {
-            Error::Failed("what’s kept for the account isn’t a password Ore saved".to_owned())
+            Error::Failed("what’s kept there isn’t a password Ore saved".to_owned())
         }
-        Refusal::Ambiguous(_) => Error::Failed("more than one password is kept for the account".to_owned()),
+        Refusal::Ambiguous(_) => Error::Failed("more than one password is kept there".to_owned()),
         other => Error::Failed(detail(other)),
     }
 }

@@ -273,3 +273,33 @@ fn a_draft_taken_up_from_elsewhere_goes_on_as_it_was_filed() {
     assert_eq!(draft.text, "Friday works!\n12:00?", "Ore placed no signature, so none comes with an account");
     assert_eq!(draft.from, "me@home.example");
 }
+
+#[test]
+fn the_persons_own_text_is_told_from_the_signature_and_the_quote() {
+    let mut draft = Draft::start(id(), &reply(), &home());
+    type_text(&mut draft, "Friday works.");
+    let own = draft.own_range().unwrap();
+    assert_eq!(&draft.text[own], "Friday works.");
+    assert_eq!(draft.quoted(), "On Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?");
+    assert!(draft.signs());
+}
+
+#[test]
+fn without_a_signature_the_own_text_runs_to_the_quote() {
+    let mut draft = Draft::start(id(), &reply(), &unsigned());
+    type_text(&mut draft, "Sure.");
+    assert_eq!(&draft.text[draft.own_range().unwrap()], "Sure.");
+    assert!(draft.quoted().starts_with("On Fri 4 Dec 2026"));
+    assert!(!draft.signs());
+    let new = Draft::start(id(), &Prefill::default(), &unsigned());
+    assert_eq!(new.own_range(), Some(0..0));
+    assert_eq!(new.quoted(), "");
+}
+
+#[test]
+fn once_the_signature_is_changed_ore_cant_tell_the_own_text() {
+    let mut draft = Draft::start(id(), &reply(), &home());
+    draft.text = draft.text.replace("Bangkok", "Chiang Mai");
+    assert_eq!(draft.own_range(), None);
+    assert_eq!(draft.quoted(), "");
+}

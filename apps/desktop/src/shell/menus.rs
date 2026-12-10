@@ -4,11 +4,12 @@
 //! Files… and Discard Draft; Edit: Search and Go to Field after the system's own items; View: the
 //! halves, the calendar's views while it shows, the sidebar, then the size of what messages say or
 //! how tall the calendar's hours are. While the mail shows, Mailbox: Get All New Mail; Message:
-//! Send, answering the open message, filing and marking the chosen messages, and opening up or
-//! closing the conversation. While the calendar shows, Calendar: Go to Today, Go to Date…, the
-//! pages either side and Refresh Calendars; Event: Open Event, Edit Event, Duplicate Event, Join
-//! Video Call and Email Guests…, then Accept, Maybe and Decline, then moving it a quarter hour or a
-//! day, then Delete Event, for the event picked; Message: Send alone, for the composers docked over either half. The Window menu is the
+//! Send and Write with AI…, answering the open message, filing and marking the chosen messages,
+//! and opening up, closing or summing up the conversation. While the calendar shows, Calendar: Go
+//! to Today, Go to Date…, the pages either side and Refresh Calendars; Event: Open Event, Edit
+//! Event, Duplicate Event, Join Video Call and Email Guests…, then Accept, Maybe and Decline, then
+//! moving it a quarter hour or a day, then Delete Event, for the event picked; Message: Send and
+//! Write with AI… alone, for the composers docked over either half. The Window menu is the
 //! system's.
 //!
 //! Every item comes from the tables of keys (the window's [`keys`], the reader's, the calendar's and
@@ -92,7 +93,8 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
     file.push(Entry::Separator);
     file.extend([composer::Command::Attach, composer::Command::Discard].into_iter().filter_map(composer));
     let mut view = vec![window(Action::ShowMail), window(Action::ShowCalendar), Entry::Separator];
-    let mut message: Vec<Entry> = composer(composer::Command::Send).into_iter().collect();
+    let mut message: Vec<Entry> =
+        [composer::Command::Send, composer::Command::Assist].into_iter().filter_map(composer).collect();
     let (sizes, browsing) = match s.half {
         Half::Mail => {
             for section in reader::offers(s) {

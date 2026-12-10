@@ -2,16 +2,18 @@
 //! the person's own credential store, and for tests.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ore_core::{AccountId, Secret};
 
-use crate::{Error, Keychain};
+use crate::system::named;
+use crate::{Error, Keychain, Vault};
 
-/// A keychain that forgets everything when it is dropped.
+/// A keychain that forgets everything when it is dropped. It keeps secrets by name, as the system
+/// store does: an account's by its id.
 #[derive(Debug, Default)]
 pub struct MemoryKeychain {
-    secrets: Mutex<HashMap<AccountId, Secret>>,
+    secrets: Mutex<HashMap<String, Secret>>,
 }
 
 impl MemoryKeychain {
@@ -19,30 +21,44 @@ impl MemoryKeychain {
         Self::default()
     }
 
-    fn secrets(&self) -> std::sync::MutexGuard<'_, HashMap<AccountId, Secret>> {
+    fn secrets(&self) -> MutexGuard<'_, HashMap<String, Secret>> {
         self.secrets.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl Keychain for MemoryKeychain {
     fn read(&self, account: AccountId) -> Result<Option<Secret>, Error> {
-        Ok(self.secrets().get(&account).cloned())
+        self.secret(&named(account))
     }
 
     fn write(&self, account: AccountId, secret: &Secret) -> Result<(), Error> {
-        self.secrets().insert(account, secret.clone());
-        Ok(())
+        self.keep(&named(account), secret)
     }
 
     fn delete(&self, account: AccountId) -> Result<(), Error> {
-        self.secrets().remove(&account);
-        Ok(())
+        self.forget(&named(account))
     }
 
     fn replace(&self, account: AccountId, secret: &Secret) -> Result<bool, Error> {
         let mut secrets = self.secrets();
-        let Some(kept) = secrets.get_mut(&account) else { return Ok(false) };
+        let Some(kept) = secrets.get_mut(&named(account)) else { return Ok(false) };
         *kept = secret.clone();
         Ok(true)
+    }
+}
+
+impl Vault for MemoryKeychain {
+    fn secret(&self, name: &str) -> Result<Option<Secret>, Error> {
+        Ok(self.secrets().get(name).cloned())
+    }
+
+    fn keep(&self, name: &str, secret: &Secret) -> Result<(), Error> {
+        self.secrets().insert(name.to_owned(), secret.clone());
+        Ok(())
+    }
+
+    fn forget(&self, name: &str) -> Result<(), Error> {
+        self.secrets().remove(name);
+        Ok(())
     }
 }

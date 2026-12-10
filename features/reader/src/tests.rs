@@ -51,6 +51,12 @@ pub(crate) struct Host {
     pub(crate) zone: TimeZone,
     /// The invitations answered, each as the event answered and the answer.
     pub(crate) answered: Vec<(EventId, Response)>,
+    /// What the reader offers of the assistant.
+    pub(crate) assistant: Offer,
+    /// The conversations sent to be summed up, in turn, each as it went.
+    pub(crate) summaries: Vec<String>,
+    /// How many times the person was sent to finish setting the assistant up.
+    pub(crate) set_up: usize,
 }
 
 impl ReaderHost for Host {
@@ -162,6 +168,19 @@ impl ReaderHost for Host {
     fn answer_invitation(&mut self, target: EventId, response: Response) {
         self.answered.push((target, response));
     }
+
+    fn assistant(&self) -> Offer {
+        self.assistant
+    }
+
+    fn summarize(&mut self, conversation: String) -> AskId {
+        self.summaries.push(conversation);
+        AskId(self.summaries.len() as u64)
+    }
+
+    fn set_up_assistant(&mut self) {
+        self.set_up += 1;
+    }
 }
 
 /// The reader under its toolbar, and what it lays over them.
@@ -245,6 +264,9 @@ pub(crate) fn reading_sized(
         invitations: HashMap::new(),
         zone: TimeZone::get("Asia/Bangkok").unwrap(),
         answered: Vec::new(),
+        assistant: Offer::Off,
+        summaries: Vec::new(),
+        set_up: 0,
     };
     let mut rt = Runtime::new(host, view_with_overlays, size, Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

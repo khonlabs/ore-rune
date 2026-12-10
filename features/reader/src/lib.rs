@@ -14,7 +14,8 @@
 //! sent, theirs on one side and everyone else's on the other. They switch between the two over
 //! the conversation, and the choice holds for every conversation after
 //! ([`ReaderHost::choose_conversation_view`]). Either copies as a Markdown transcript
-//! ([`copy_as_markdown`]).
+//! ([`copy_as_markdown`]), and either is summed up by the assistant, once the person has set one
+//! up, in a card above it ([`summarize`]).
 //!
 //! Each message's header leads with its sender's face: the logo of the company they write from
 //! where the host has one ([`ReaderHost::logo`], for the faces shown: [`faces`]), else their
@@ -47,6 +48,7 @@ mod links;
 mod menu;
 mod offers;
 mod several;
+mod summary;
 mod transcript;
 mod triage;
 
@@ -54,6 +56,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use jiff::tz::TimeZone;
+use ore_ai::{AskId, Offer};
 use ore_calendar::Invitation;
 use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::Standing;
@@ -68,6 +71,7 @@ use rune::{Edge, El, Image, PointerPress, Tx, col, row};
 use chat::Chat;
 use files::{FileCheck, FileMenu};
 use menu::MessagesMenu;
+use summary::Summary;
 use transcript::Transcript;
 
 pub use answer::answer;
@@ -75,6 +79,7 @@ pub use conversation::expand_all;
 pub use files::ask_before_opening;
 pub use menu::open_menu;
 pub use offers::{Act, act, offers};
+pub use summary::{poll as poll_summary, summarize, summarized};
 pub use transcript::{copy_as_markdown, poll as poll_transcript};
 pub use triage::{Command, ask, run};
 
@@ -130,6 +135,13 @@ pub trait ReaderHost: 'static {
     fn invitation(&self, message: MessageId) -> Option<Invited<'_>>;
     /// Answers an invitation with `response` on the person's calendar, on event `target`.
     fn answer_invitation(&mut self, target: EventId, response: Response);
+    /// What the reader offers of the assistant, as the person set it up.
+    fn assistant(&self) -> Offer;
+    /// Asks the assistant to sum up `conversation`, the open conversation written out, off the UI
+    /// thread, as the request it gives back; hands the answer back with [`summarized`].
+    fn summarize(&mut self, conversation: String) -> AskId;
+    /// Opens Settings on AI, for the person to finish setting the assistant up.
+    fn set_up_assistant(&mut self);
 }
 
 /// An invitation a message carries, as the card above what the message says shows it.
@@ -201,6 +213,8 @@ pub struct Reader {
     chat: Chat,
     /// Where copying the open conversation as Markdown stands.
     transcript: Transcript,
+    /// Where the open conversation's summary stands.
+    summary: Summary,
 }
 
 /// Where a message the reader opens comes in from: the side of the one it showed before that the
@@ -308,6 +322,7 @@ impl Reader {
         self.untrimmed.clear();
         self.chat.leave();
         self.transcript = Transcript::Idle;
+        self.summary = Summary::Idle;
         self.arrival = arrival;
     }
 
@@ -378,7 +393,7 @@ pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
         return chat::shown(host, open);
     }
     let store = host.store();
-    if transcript::gathering(host, open) {
+    if transcript::gathering(host, open) || summary::gathering(host, open) {
         return store.conversation(open);
     }
     store

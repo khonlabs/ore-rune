@@ -16,7 +16,7 @@ use ore_ui::{Scheme, icons, space};
 use rune::{Chord, ChordKey, ChordMod, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, SegmentedControl};
 
-use crate::{Fold, ReaderHost, card, chat, transcript};
+use crate::{Fold, ReaderHost, card, chat, summary, transcript};
 
 /// The keys that open up every message of the conversation, and close them: Gmail's single keys,
 /// and on a Mac Apple Mail's ⌥⌘→ and ⌥⌘← ([`on_mac`]).
@@ -79,6 +79,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> 
                 Some(messages.iter().any(|&(_, fold)| fold == Fold::Closed)),
                 scheme,
             ))
+            .children(summary::card(host, scheme))
             .child(list),
     )
 }
@@ -90,8 +91,8 @@ fn page_key(open: MessageId) -> String {
 
 /// The conversation's subject, flagged when the open message is; then how many messages it has
 /// when more than one, the button that opens up or closes them all in a thread (`any_closed`
-/// says whether one is closed, none in a chat), Copy as Markdown, and the switch between the
-/// thread and the chat.
+/// says whether one is closed, none in a chat), Summarize, Copy as Markdown, and the switch
+/// between the thread and the chat.
 pub(crate) fn header<H: ReaderHost>(
     host: &H,
     open: &Message,
@@ -125,7 +126,10 @@ pub(crate) fn header<H: ReaderHost>(
     {
         tools = tools.child(fold_all_button::<H>(any_closed, host.single_keys(), k));
     }
-    tools = tools.child(copy_button::<H>(transcript::gathering(host, open.id), k)).child(view_switch::<H>(host, k));
+    tools = tools
+        .children(summary::button(host, k))
+        .child(copy_button::<H>(transcript::gathering(host, open.id), k))
+        .child(view_switch::<H>(host, k));
     col().key("reader-header").w_full().px(space::SM).gap(space::XS).child(subject).child(tools)
 }
 

@@ -1,13 +1,13 @@
 //! What the reader does from a key or from the menu bar ([`Act`]): answer the open message, run a
-//! [`Command`] on the chosen messages, or open up or close the whole conversation. A key finds its
+//! [`Command`] on the chosen messages, open up or close the whole conversation, or sum it up. A key finds its
 //! act in the same tables the menu bar offers ([`offers`]), so the two never differ.
 
 use ore_core::{Answer, Message};
-use ore_ui::keys::{Offer, Press};
+use ore_ui::keys::{Keys, Offer, Press};
 use rune::Tx;
 
 use crate::triage::{self, Command};
-use crate::{ReaderHost, answer, conversation};
+use crate::{ReaderHost, answer, conversation, summary};
 
 /// What the reader does from a key or from the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub enum Act {
     ExpandAll,
     /// Closes every message of the open conversation but the open one.
     CollapseAll,
+    /// Sums up the open conversation, or sends the person to finish setting the assistant up.
+    Summarize,
 }
 
 /// Filing the chosen messages, as the menu bar lists it.
@@ -40,19 +42,20 @@ pub(crate) fn act_for(press: Press<'_>, tx: &Tx) -> Option<Act> {
 }
 
 /// Does `act`. False when it does nothing: no message is chosen, the open one can't be answered,
-/// or the conversation is already as `act` would leave it.
+/// the conversation is already as `act` would leave it, or no provider is chosen to sum it up.
 pub fn act<H: ReaderHost>(host: &mut H, act: Act, tx: &mut Tx) -> bool {
     match act {
         Act::Answer(answer) => answer::answer(host, answer),
         Act::Run(command) => triage::run(host, command, tx),
         Act::ExpandAll => conversation::expand_all(host, true),
         Act::CollapseAll => conversation::expand_all(host, false),
+        Act::Summarize => summary::ask_or_set_up(host),
     }
 }
 
 /// The acts the menu bar offers, with what each reads and whether it would do anything now, in
 /// the menu's sections: answering the open message, filing the chosen messages, marking them, and
-/// opening up or closing the open conversation.
+/// the open conversation: opening it up or closing it, and summing it up.
 pub fn offers<H: ReaderHost>(host: &H) -> [Vec<Offer<Act>>; 4] {
     let store = host.store();
     let chosen: Vec<&Message> = host.selection().messages().filter_map(|id| store.message(id)).collect();
@@ -70,13 +73,19 @@ pub fn offers<H: ReaderHost>(host: &H) -> [Vec<Offer<Act>>; 4] {
             enabled: answerable,
         })
         .collect();
-    let folding = [(Act::ExpandAll, true), (Act::CollapseAll, false)]
+    let mut conversation = [(Act::ExpandAll, true), (Act::CollapseAll, false)]
         .map(|(act, opened)| {
             let (title, keys) = conversation::fold_all(opened);
             Offer { command: act, title, keys, enabled: !conversation::turning(host, opened).is_empty() }
         })
         .to_vec();
-    [answering, FILING.map(run).to_vec(), MARKING.map(run).to_vec(), folding]
+    conversation.push(Offer {
+        command: Act::Summarize,
+        title: "Summarize Conversation",
+        keys: Keys::chords(&[]),
+        enabled: summary::offered(host),
+    });
+    [answering, FILING.map(run).to_vec(), MARKING.map(run).to_vec(), conversation]
 }
 
 #[cfg(test)]

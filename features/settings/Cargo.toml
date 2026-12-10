@@ -1,12 +1,13 @@
 [package]
 name = "ore-feature-settings"
-description = "Ore's Settings: appearance, reading, sending, accounts and shortcuts"
+description = "Ore's Settings: appearance, reading, sending, accounts, the assistant and shortcuts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+ore-ai.workspace = true
 ore-core.workspace = true
 ore-ui.workspace = true
 rune.workspace = true

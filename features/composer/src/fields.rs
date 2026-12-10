@@ -48,7 +48,9 @@ pub(crate) fn header<H: ComposerHost>(
 /// The message itself, plain text, growing with what is written in it. A word longer than a line,
 /// a link pasted in say, breaks to fit rather than running out of sight past the composer's edge.
 pub(crate) fn body<H: ComposerHost>(id: ComposerId, writing: &Writing, scheme: &Scheme) -> El {
+    // It takes no typing while the assistant works on it.
     TextArea::new(writing.edit(Field::Body))
+        .read_only(writing.assist.is_working())
         .plain()
         .width(None)
         .wrap_anywhere()

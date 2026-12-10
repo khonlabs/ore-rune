@@ -436,3 +436,10 @@ pub static DUPLICATE: Icon = Icon {
     view: 16.0,
     body: r#"<rect x="5.5" y="5.5" width="8" height="8" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10.5 3.75V3.25C10.5 2.84 10.16 2.5 9.75 2.5H3.25C2.84 2.5 2.5 2.84 2.5 3.25V9.75C2.5 10.16 2.84 10.5 3.25 10.5H3.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
 };
+
+/// Two four-pointed stars, a large and a small: what the assistant writes or sums up.
+pub static SPARKLES: Icon = Icon {
+    name: "ore-sparkles",
+    view: 16.0,
+    body: r#"<path d="M6.5 3.5C6.9 6.6 8.4 8.1 11.5 8.5C8.4 8.9 6.9 10.4 6.5 13.5C6.1 10.4 4.6 8.9 1.5 8.5C4.6 8.1 6.1 6.6 6.5 3.5Z M12 1.75C12.17 2.9 12.6 3.33 13.75 3.5C12.6 3.67 12.17 4.1 12 5.25C11.83 4.1 11.4 3.67 10.25 3.5C11.4 3.33 11.83 2.9 12 1.75Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};

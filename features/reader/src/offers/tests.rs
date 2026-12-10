@@ -24,11 +24,15 @@ fn offered(rt: &Runtime<Host>) -> [Vec<(&'static str, bool)>; 4] {
 #[test]
 fn the_menu_bar_is_offered_answering_filing_marking_and_the_conversation() {
     let rt = design();
-    let [answering, filing, marking, folding] = offered(&rt);
+    let [answering, filing, marking, conversation] = offered(&rt);
     assert_eq!(answering, [("Reply", true), ("Reply All", true), ("Forward", true)]);
     assert_eq!(titles(&filing), ["Archive", "Move to Junk", "Move to Trash", "Move to Inbox", "Move to…"]);
     assert_eq!(titles(&marking), ["Mark as Read", "Mark as Unread", "Flag"]);
-    assert_eq!(folding, [("Expand All", true), ("Collapse All", false)], "the earlier two are read: closed");
+    assert_eq!(
+        conversation,
+        [("Expand All", true), ("Collapse All", false), ("Summarize Conversation", false)],
+        "the earlier two are read: closed; no provider is chosen to sum it up",
+    );
 }
 
 #[test]
@@ -38,9 +42,9 @@ fn each_offer_runs_what_its_key_does_and_follows_what_it_did() {
     rt.update(|host, tx| acted = act(host, Act::ExpandAll, tx));
     settle(&mut rt);
     assert!(acted);
-    assert_eq!(offered(&rt)[3], [("Expand All", false), ("Collapse All", true)]);
+    assert_eq!(offered(&rt)[3][..2], [("Expand All", false), ("Collapse All", true)]);
     assert!(type_key(&mut rt, ':'), "the key does the same");
-    assert_eq!(offered(&rt)[3], [("Expand All", true), ("Collapse All", false)]);
+    assert_eq!(offered(&rt)[3][..2], [("Expand All", true), ("Collapse All", false)]);
 
     rt.update(|host, tx| acted = act(host, Act::Answer(Answer::ReplyAll), tx));
     assert!(acted);
@@ -76,4 +80,20 @@ fn with_several_chosen_answering_and_the_conversation_are_off_and_filing_on() {
     let [answering, filing, _, folding] = offered(&rt);
     assert!(answering.iter().chain(&folding).all(|&(_, enabled)| !enabled));
     assert!(filing.iter().all(|&(_, enabled)| enabled));
+}
+
+#[test]
+fn summarize_conversation_is_offered_once_a_provider_is_chosen() {
+    let mut rt = design();
+    rt.state.assistant = ore_ai::Offer::Unready;
+    assert_eq!(offered(&rt)[3][2], ("Summarize Conversation", true));
+    let mut acted = false;
+    rt.update(|host, tx| acted = act(host, Act::Summarize, tx));
+    assert!(acted);
+    assert_eq!(rt.state.set_up, 1, "sent to finish setting it up");
+
+    rt.state.assistant = ore_ai::Offer::Ready;
+    rt.update(|host, tx| acted = act(host, Act::Summarize, tx));
+    assert!(acted);
+    assert!(summary::gathering(&rt.state, rt.state.selection.open().unwrap()) || !rt.state.summaries.is_empty());
 }

@@ -7,7 +7,8 @@ use rune_kit::{Dialog, SegmentedControl};
 use ore_core::{Account, AccountId};
 
 use crate::accounts::Accounts;
-use crate::{SettingsHost, account, accounts, general, shortcuts};
+use crate::ai::AiPage;
+use crate::{SettingsHost, account, accounts, ai, general, shortcuts};
 
 /// The panel's size, in points: room for a setting's words beside its control. The window's
 /// margin caps its height.
@@ -23,18 +24,21 @@ pub enum Page {
     /// The calendar's choices, as the host's calendar lays them out
     /// ([`SettingsHost::calendar_settings`]).
     Calendar,
+    /// The assistant: its provider, the person's key for it, and its model.
+    Ai,
     Shortcuts,
 }
 
 impl Page {
     /// Every page, in the order of the panel's tabs.
-    const ALL: [Self; 4] = [Self::General, Self::Accounts, Self::Calendar, Self::Shortcuts];
+    const ALL: [Self; 5] = [Self::General, Self::Accounts, Self::Calendar, Self::Ai, Self::Shortcuts];
 
     fn title(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Accounts => "Accounts",
             Self::Calendar => "Calendar",
+            Self::Ai => "AI",
             Self::Shortcuts => "Shortcuts",
         }
     }
@@ -45,6 +49,7 @@ impl Page {
             Self::General => "general",
             Self::Accounts => "accounts",
             Self::Calendar => "calendar",
+            Self::Ai => "ai",
             Self::Shortcuts => "shortcuts",
         }
     }
@@ -56,6 +61,7 @@ pub struct Settings {
     state: State,
     /// Back at its list each time the person leaves the page.
     accounts: Accounts,
+    ai: AiPage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +95,7 @@ impl Settings {
         if let State::Open { page } = self.state {
             self.state = State::Closed { last: page };
             self.accounts.back();
+            self.ai.close();
         }
     }
 
@@ -111,6 +118,7 @@ impl Settings {
         {
             *shown = page;
             self.accounts.back();
+            self.ai.close();
         }
     }
 
@@ -125,6 +133,16 @@ impl Settings {
     /// The account whose page is open.
     pub fn opened_account(&self) -> Option<AccountId> {
         self.accounts.opened().map(|editor| editor.id())
+    }
+
+    /// The AI page, which the host fills from what it kept ([`AiPage::load`]) and tells of the
+    /// models it lists ([`AiPage::models_sent`]).
+    pub fn ai(&self) -> &AiPage {
+        &self.ai
+    }
+
+    pub fn ai_mut(&mut self) -> &mut AiPage {
+        &mut self.ai
     }
 
     pub(crate) fn accounts(&self) -> &Accounts {
@@ -159,7 +177,7 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
     let k = &scheme.kit;
     let titles = Page::ALL.map(Page::title);
     let shown = Page::ALL.iter().position(|&each| each == page);
-    // Four pages in interface type always fit the panel, whose width is fixed and narrower than the
+    // Five pages in interface type always fit the panel, whose width is fixed and narrower than the
     // window's least: they never scroll, and keep the groove's edge, which scrolling clips.
     let tabs = SegmentedControl::new(&titles, shown)
         .label("Settings pages")
@@ -179,6 +197,7 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
         Page::General => general::view(host, k),
         Page::Accounts => accounts::view(host, k),
         Page::Calendar => host.calendar_settings(k, &mut over_page),
+        Page::Ai => ai::view(host, k, &mut over_page),
         Page::Shortcuts => shortcuts::view(host, k),
     };
     let body = col()

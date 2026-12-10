@@ -1,0 +1,71 @@
+//! The assistant's scenes: Settings setting it up, a conversation summed up, a message written
+//! with it. Their provider is the demo's own, in memory, answering as Claude does: a snapshot
+//! reaches no provider.
+
+use std::sync::Arc;
+
+use ore_ai::{Change, Provider, Setup};
+use ore_core::Secret;
+use ore_keychain::{MemoryKeychain, Vault};
+use ore_net::{FetchError, Http, Method, Request, Response};
+
+use super::super::App;
+use super::super::assistant::Assistant;
+
+/// What the demo provider makes of any conversation: the demo's design one summed up, in its
+/// language, as Claude answers.
+const SUMMARY: &str = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"พลอยส่งร่างหน้า Reader รอบสอง และเพิ่ม state ตอนว่างกับตอนโหลดตามที่ขอแล้ว\n\n- ระยะหัวข้อกับเนื้อหาอยู่บน grid 8 pt และปุ่ม Archive ย้ายขึ้นไปบน toolbar\n- Empty บอกจำนวนข้อความในกล่อง ส่วน Loading แสดง preview จนเนื้อหาพร้อม\n- หน้า Reader เสร็จแล้ว หน้า Composer จะเริ่มพรุ่งนี้ 12 ธ.ค.\n\nสิ่งที่ต้องทำ:\n- ตอบพลอยว่าโอเคไหม ก่อนเริ่มหน้า Composer"}]}"#;
+
+/// The models the demo provider offers, newest first.
+const MODELS: &str = r#"{"data":[
+    {"id":"claude-fable-5-2"},{"id":"claude-opus-5-5"},{"id":"claude-sonnet-5-5"},{"id":"claude-haiku-5-5"}
+]}"#;
+
+/// The demo's provider, in memory: it lists its models, and sums up any conversation as it does
+/// the design one.
+struct DemoProvider;
+
+impl Http for DemoProvider {
+    fn send(&self, request: &Request) -> Result<Response, FetchError> {
+        // Listing the models is the one thing asked with GET.
+        let body = if matches!(request.method, Method::Get) { MODELS } else { SUMMARY };
+        Ok(Response { status: 200, content_type: Some("application/json".to_owned()), body: body.as_bytes().to_vec() })
+    }
+}
+
+/// The assistant set up as `changes` say, on the demo provider, a key kept for each provider that
+/// needs one.
+fn set_up(s: &mut App, changes: &[Change]) {
+    let mut setup = Setup::default();
+    let vault = MemoryKeychain::new();
+    for provider in Provider::ALL.into_iter().filter(|provider| provider.needs_key()) {
+        if vault.keep(provider.name(), &Secret::new("demo-key")).is_ok() {
+            setup.apply(Change::Key(provider, true));
+        }
+    }
+    for change in changes {
+        setup.apply(change.clone());
+    }
+    s.assistant = Assistant::new(setup, Arc::new(DemoProvider), Arc::new(vault), s.wake.clone());
+    s.settings.ai_mut().load(s.assistant.setup());
+}
+
+/// Claude chosen, its model `claude-sonnet-5-5`.
+pub(super) fn claude(s: &mut App) {
+    set_up(
+        s,
+        &[Change::Provider(Some(Provider::Claude)), Change::Model(Provider::Claude, "claude-sonnet-5-5".to_owned())],
+    );
+}
+
+/// A server on this computer that speaks OpenAI's API chosen, with a model of its own and no key.
+pub(super) fn compatible(s: &mut App) {
+    set_up(
+        s,
+        &[
+            Change::Provider(Some(Provider::Compatible)),
+            Change::Endpoint("http://localhost:11434/v1".to_owned()),
+            Change::Model(Provider::Compatible, "llama3.3".to_owned()),
+        ],
+    );
+}

@@ -1,12 +1,13 @@
 //! The expanded composer's keys, while the keyboard is anywhere in it, before its fields see them:
-//! ⇧⌘D sends, ⇧⌘A attaches files, ⇧⌘⌫ discards the draft, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and
-//! Subject. Its fields keep every other key, ⌘⌫ deleting to the start of the line among them. The
-//! menu bar offers the same [`Command`]s, on the expanded composer wherever the keyboard is
-//! ([`offers`], [`run`]).
+//! ⇧⌘D sends, ⇧⌘A attaches files, ⇧⌘⌫ discards the draft, ⌘J opens or closes the writing
+//! assistant, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and Subject. Its fields keep every other key, ⌘⌫
+//! deleting to the start of the line among them. The menu bar offers the same [`Command`]s, on the
+//! expanded composer wherever the keyboard is ([`offers`], [`run`]).
 
 use ore_ui::keys::{Keys, Offer, Press, Shortcut};
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
+use crate::assist;
 use crate::dock::ComposerId;
 use crate::leaving::{ask_to_discard, send};
 use crate::writing::Field;
@@ -15,12 +16,14 @@ use crate::{ComposerHost, files};
 pub(crate) const SEND: Chord = command_shift(ChordKey::Char('d'));
 pub(crate) const ATTACH: Chord = command_shift(ChordKey::Char('a'));
 pub(crate) const DISCARD: Chord = command_shift(ChordKey::Backspace);
+pub(crate) const ASSIST: Chord = Chord::new(ChordKey::Char('j')).with(ChordMod::Primary);
 
 /// What the composer's keys do, and the keys, in the order Settings lists them.
-const KEYS: [(Command, Keys); 7] = [
+const KEYS: [(Command, Keys); 8] = [
     (Command::Send, Keys::chords(&[SEND])),
     (Command::Attach, Keys::chords(&[ATTACH])),
     (Command::Discard, Keys::chords(&[DISCARD])),
+    (Command::Assist, Keys::chords(&[ASSIST])),
     (Command::GoTo(Field::To), Keys::chords(&[command_option('1')])),
     (Command::GoTo(Field::Cc), Keys::chords(&[command_option('2')])),
     (Command::GoTo(Field::Bcc), Keys::chords(&[command_option('3')])),
@@ -35,6 +38,9 @@ pub enum Command {
     Attach,
     /// Throws the draft away, asking first when there is anything in it to lose.
     Discard,
+    /// Opens the writing assistant, or closes it; sends the person to Settings while it isn't set
+    /// up.
+    Assist,
     /// Gives the keyboard to a field, showing Bcc first if need be.
     GoTo(Field),
 }
@@ -46,6 +52,7 @@ impl Command {
             Self::Send => "Send",
             Self::Attach => "Attach Files…",
             Self::Discard => "Discard Draft",
+            Self::Assist => "Write with AI…",
             Self::GoTo(Field::To) => "Go to To",
             Self::GoTo(Field::Cc) => "Go to Cc",
             Self::GoTo(Field::Bcc) => "Go to Bcc",
@@ -60,17 +67,18 @@ pub(crate) fn shortcuts() -> Vec<Shortcut> {
     KEYS.iter().map(|&(command, keys)| Shortcut { does: command.title(), keys }).collect()
 }
 
-/// The commands the menu bar offers, with whether each would do anything now: Send, Attach Files…
-/// and Discard Draft, then going to each field, named as its label names it. All act on the
-/// expanded composer, once it is written in: none is while every composer is minimized, or the
-/// expanded one is still getting ready. Send waits, as its button does, for someone to send to
-/// and for the files on their way.
+/// The commands the menu bar offers, with whether each would do anything now: Send, Attach Files…,
+/// Discard Draft and Write with AI…, then going to each field, named as its label names it. All act
+/// on the expanded composer, once it is written in: none is while every composer is minimized, or
+/// the expanded one is still getting ready. Send waits, as its button does, for someone to send to
+/// and for the files on their way; Write with AI… for the person to choose a provider.
 pub fn offers<H: ComposerHost>(host: &H) -> Vec<Offer<Command>> {
     let writing = host.dock().expanded().and_then(|id| host.dock().writing(id));
     KEYS.iter()
         .map(|&(command, keys)| {
             let (title, enabled) = match command {
                 Command::Send => (command.title(), writing.is_some_and(|writing| writing.can_send())),
+                Command::Assist => (command.title(), writing.is_some() && host.assistant() != ore_ai::Offer::Off),
                 Command::GoTo(field) => (field.name(), writing.is_some()),
                 _ => (command.title(), writing.is_some()),
             };
@@ -102,6 +110,7 @@ fn run_on<H: ComposerHost>(host: &mut H, id: ComposerId, command: Command, tx: &
         Command::Send => send(host, id),
         Command::Attach => files::choose::<H>(id, tx),
         Command::Discard => ask_to_discard(host, id),
+        Command::Assist => assist::toggle(host, id),
         Command::GoTo(field) => {
             if let Some(writing) = host.dock_mut().writing_mut(id) {
                 writing.focus(field);

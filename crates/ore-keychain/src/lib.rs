@@ -1,7 +1,8 @@
-//! Each account's secret, the password it signs in with, kept in the system's credential store
-//! (the login keychain on macOS, Credential Manager on Windows, the Secret Service on Linux) and
-//! never in Ore's own files. A call can take as long as the system does, asking the person to
-//! unlock it included: make them on worker threads, never the UI thread.
+//! Each account's secret, the password it signs in with, and the assistant's API keys, kept in the
+//! system's credential store (the login keychain on macOS, Credential Manager on Windows, the
+//! Secret Service on Linux) and never in Ore's own files. A call can take as long as the system
+//! does, asking the person to unlock it included: make them on worker threads, never the UI
+//! thread.
 
 #![forbid(unsafe_code)]
 
@@ -34,6 +35,19 @@ pub trait Keychain: Send + Sync {
     /// through this keychain: none is kept where none is (forgotten meanwhile, its account
     /// removed), and false says so.
     fn replace(&self, account: AccountId, secret: &Secret) -> Result<bool, Error>;
+}
+
+/// Secrets kept by name, apart from any account: the API key for each provider the assistant
+/// asks. A keychain kept under its own service, so no name meets an account's.
+pub trait Vault: Send + Sync {
+    /// The secret kept as `name`; `None` when there is none.
+    fn secret(&self, name: &str) -> Result<Option<Secret>, Error>;
+
+    /// Keeps `secret` as `name`, in place of any it had, read back as [`Keychain::write`] is.
+    fn keep(&self, name: &str, secret: &Secret) -> Result<(), Error>;
+
+    /// Forgets the secret kept as `name`. One that isn't there is forgotten already.
+    fn forget(&self, name: &str) -> Result<(), Error>;
 }
 
 /// Why a secret couldn't be read, kept or forgotten. What the system said comes along, as a
