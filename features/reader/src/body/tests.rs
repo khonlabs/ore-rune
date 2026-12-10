@@ -1,13 +1,13 @@
 use ore_core::document::{
-    Atom, Block, Case, Cell, Color, ColorScheme, Frame, Href, Image, ImageSource, Length, LineHeight, Look, Margin, Px,
-    Row, SourceId, Style, Styled, Table, Text, TextPicture, TextSize, Tracking, VerticalAlign,
+    Atom, Block, Case, Cell, Color, ColorScheme, ColumnWidth, Frame, Href, Image, ImageSource, Length, LineHeight,
+    Look, Margin, Px, Row, SourceId, Style, Styled, Table, Text, TextPicture, TextSize, Tracking, VerticalAlign,
 };
 use ore_core::{Document, MessageId};
 use ore_ui::Contrast;
 use ore_ui::prose::{self, TextScale};
-use rune::{ElementInfo, Runtime};
+use rune::{ElementInfo, GridTrack, Runtime};
 
-use super::tables::shares;
+use super::tables::Columns;
 use crate::tests::{Host, runtime, settle};
 
 fn paragraph(content: &str) -> Block {
@@ -188,6 +188,81 @@ fn columns_set_in_points_keep_their_share_of_the_width_the_page_made_the_table()
     assert!(near(words[2], sheet * 456.0 / 600.0), "{words:?}: what the gutters leave of {sheet}");
 }
 
+/// A cell `width` points wide that holds nothing: room its page keeps beside a column.
+fn gutter(width: f32) -> Cell {
+    Cell { look: Look { width: Some(Length::px(width)), ..Look::default() }, ..Cell::new(Vec::new()) }
+}
+
+/// The middle of `rect` across.
+fn middle([x, _, width, _]: [f32; 4]) -> f32 {
+    x + width / 2.0
+}
+
+#[test]
+fn a_table_its_page_gave_no_width_is_as_wide_as_what_it_holds_where_its_margins_put_it() {
+    // Words between gutters 8 points wide, as a page keeps a card off the sides of a narrow window.
+    let centred = Look { margin_left: Margin::Auto, margin_right: Margin::Auto, ..Look::default() };
+    let drawn = |look: Look, content: &str| {
+        let row = vec![gutter(8.0), Cell::new(vec![paragraph(content)]), gutter(8.0)];
+        let table = Table { look, rows: vec![row], ..Table::default() };
+        let (rt, open) = runtime(Document::new(vec![Block::Table(table)], Vec::new()));
+        (words(&rt, content), body(&rt, open).rect)
+    };
+    let (clicks, body) = drawn(centred, "Clicks");
+    let [written, _] = clicks.text_size.expect("laid out");
+    assert!(near(clicks.rect[2], written), "{:?} as wide as its words, {written}", clicks.rect);
+    assert!(near(middle(clicks.rect), middle(body)), "{:?} in the middle of {body:?}", clicks.rect);
+
+    // Kept to 300 points, words longer than that wrap in what the gutters leave of them.
+    let long = ["Clicks"; 24].join(" ");
+    let (wrapped, body) = drawn(Look { max_width: Some(Length::px(300.0)), ..centred }, &long);
+    let line = wrapped.text_style.expect("a text").line_height;
+    assert!(near(wrapped.rect[2], 300.0 - 2.0 * 8.0), "{:?}: what the gutters leave of 300", wrapped.rect);
+    assert!(wrapped.rect[3] >= 2.0 * line, "on several lines of {line}: {:?}", wrapped.rect);
+    assert!(near(middle(wrapped.rect), middle(body)), "{:?} in the middle of {body:?}", wrapped.rect);
+}
+
+#[test]
+fn a_table_its_page_gave_a_least_width_is_that_wide_round_less_than_it() {
+    let look = Look { min_width: Some(Px::new(220.0)), ..Look::default() };
+    let table = Table { look, rows: vec![vec![Cell::new(vec![paragraph("Clicks")])]], ..Table::default() };
+    let (rt, open) = runtime(Document::new(vec![Block::Table(table)], Vec::new()));
+    let clicks = words(&rt, "Clicks").rect;
+    assert!(near(clicks[0], body(&rt, open).rect[0]) && near(clicks[2], 220.0), "{clicks:?}: 220 wide at least");
+}
+
+#[test]
+fn columns_their_page_gave_no_widths_are_as_wide_as_what_they_hold() {
+    // A label, 13 points, then a sentence, on a table across the message: the label's column is
+    // as wide as the label, and the sentence has the rest.
+    let sentence = ["This is a copy of an alert sent to another address"; 4].join(". ");
+    let table = Table {
+        look: Look { width: Some(Length::percent(100.0)), ..Look::default() },
+        rows: vec![vec![Cell::new(vec![paragraph("Note")]), gutter(13.0), Cell::new(vec![paragraph(&sentence)])]],
+        ..Table::default()
+    };
+    let (rt, open) = runtime(Document::new(vec![Block::Table(table)], Vec::new()));
+    let [x, _, width, _] = body(&rt, open).rect;
+    let (note, sentence) = (words(&rt, "Note"), words(&rt, &sentence));
+    let [written, _] = note.text_size.expect("laid out");
+    assert!(near(note.rect[0], x) && near(note.rect[2], written), "{:?} as wide as its word, {written}", note.rect);
+    assert!(near(sentence.rect[0], x + written + 13.0), "{:?}: 13 points after the label", sentence.rect);
+    assert!(near(sentence.rect[0] + sentence.rect[2], x + width), "{:?} to the end of {width}", sentence.rect);
+    let line = sentence.text_style.expect("a text").line_height;
+    assert!(sentence.rect[3] >= 2.0 * line, "on several lines of {line}: {:?}", sentence.rect);
+}
+
+#[test]
+fn a_table_with_every_column_in_points_and_no_width_of_its_own_is_as_wide_as_they_are_together() {
+    let sized = |content: &str, width: f32| Cell { blocks: vec![paragraph(content)], ..gutter(width) };
+    let table = Table { rows: vec![vec![sized("Bed", 100.0), sized("Crop", 60.0)]], ..Table::default() };
+    let (rt, open) = runtime(Document::new(vec![Block::Table(table)], Vec::new()));
+    let [x, ..] = body(&rt, open).rect;
+    let (bed, crop) = (words(&rt, "Bed").rect, words(&rt, "Crop").rect);
+    assert!(near(bed[0], x) && near(bed[2], 100.0), "{bed:?}: 100 points from {x}");
+    assert!(near(crop[0], x + 100.0) && near(crop[2], 60.0), "{crop:?}: 60 points after it, not what is left");
+}
+
 #[test]
 fn the_pages_text_sizes_follow_the_size_the_person_reads_at() {
     let style = Style {
@@ -205,16 +280,39 @@ fn the_pages_text_sizes_follow_the_size_the_person_reads_at() {
 }
 
 #[test]
-fn columns_share_a_tables_width_as_their_page_sized_them() {
-    let px = |px: f32| Some(Length::px(px));
-    let percent = |percent: f32| Some(Length::percent(percent));
-    assert_eq!(shares(&[px(100.0), None, percent(25.0)], Some(400.0)), [100.0, 200.0, 100.0]);
-    // Without a width of its own, the table is as wide as its columns make it.
-    assert_eq!(shares(&[px(100.0), px(300.0)], None), [100.0, 300.0]);
-    assert_eq!(shares(&[percent(40.0), None], None), [40.0, 60.0]);
-    assert_eq!(shares(&[None, None], None), [50.0, 50.0]);
-    // Columns that ask for more than there is: an unset one takes what a sized one does.
-    assert_eq!(shares(&[px(300.0), px(300.0), None], Some(400.0)), [300.0, 300.0, 300.0]);
+fn columns_take_the_widths_their_page_gave_them() {
+    let px = |px: f32| ColumnWidth::Set(Length::px(px));
+    let percent = |percent: f32| ColumnWidth::Set(Length::percent(percent));
+    let (held, empty) = (ColumnWidth::Content, ColumnWidth::Empty);
+    let tracks = |tracks: &[GridTrack]| Columns::Tracks(tracks.to_vec());
+    let (fixed, share) = (GridTrack::fixed, |share: f32| GridTrack::new(0.0, share));
+    // Every column sized: they share the table in proportion, a percentage that share of it.
+    assert_eq!(Columns::of(&[px(100.0), px(300.0)], None), tracks(&[share(100.0), share(300.0)]));
+    assert_eq!(Columns::of(&[px(200.0), percent(50.0)], Some(900.0)), tracks(&[share(200.0), share(200.0)]));
+    // The one left unset takes what the others leave of a table whose width the page set.
+    assert_eq!(
+        Columns::of(&[px(100.0), held, percent(25.0)], Some(400.0)),
+        tracks(&[share(100.0), share(200.0), share(100.0)])
+    );
+    // Columns that ask for more than there is: the unset one takes what a sized one does.
+    assert_eq!(
+        Columns::of(&[px(300.0), px(300.0), held], Some(400.0)),
+        tracks(&[share(300.0), share(300.0), share(300.0)])
+    );
+    // Of a width the page's widths don't give in points, a column in points is that many.
+    assert_eq!(Columns::of(&[px(8.0), held, px(8.0)], None), tracks(&[fixed(8.0), share(1.0), fixed(8.0)]));
+    assert_eq!(Columns::of(&[percent(25.0), held], None), tracks(&[share(0.25), share(0.75)]));
+    assert_eq!(Columns::of(&[held], None), tracks(&[share(1.0)]));
+    // Columns left empty share what is left between them, and have none of it beside a column
+    // that holds something.
+    assert_eq!(
+        Columns::of(&[empty, px(44.0), px(24.0), px(44.0), empty], Some(512.0)),
+        tracks(&[share(200.0), share(44.0), share(24.0), share(44.0), share(200.0)])
+    );
+    assert_eq!(Columns::of(&[empty, held, empty], None), tracks(&[fixed(0.0), share(1.0), fixed(0.0)]));
+    // Several that hold something are as wide as that, as every column is in a table that is.
+    assert_eq!(Columns::of(&[held, px(13.0), held], Some(400.0)), Columns::Content(vec![None, Some(13.0), None]));
+    assert_eq!(Columns::content(&[px(8.0), held, empty]), Columns::Content(vec![Some(8.0), None, None]));
 }
 
 /// A Thai sentence, written as Thai is, without spaces between its words, and its words.

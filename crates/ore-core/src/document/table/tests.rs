@@ -1,4 +1,5 @@
 use super::*;
+use crate::document::Text;
 
 fn cell(span: u16, rows: u16) -> Cell {
     Cell { span, rows, ..Cell::new(Vec::new()) }
@@ -47,5 +48,25 @@ fn a_column_is_as_wide_as_its_widest_cell_asks() {
         ],
         ..Table::default()
     };
-    assert_eq!(table.column_widths(), [Some(Length::px(200.0)), Some(Length::percent(50.0)), Some(Length::px(80.0))]);
+    let set = ColumnWidth::Set;
+    assert_eq!(table.column_widths(), [set(Length::px(200.0)), set(Length::percent(50.0)), set(Length::px(80.0))]);
+}
+
+#[test]
+fn a_column_no_cell_sizes_is_as_wide_as_what_it_holds_or_room_left_empty() {
+    let words = |words: &str| Cell::new(vec![Block::Paragraph(Text::plain(words))]);
+    // A cell over several columns says nothing of any one of them, and a line of nothing but
+    // spaces, written to keep columns apart, holds nothing.
+    let table = Table {
+        rows: vec![
+            vec![Cell { span: 4, ..words("Receipt") }],
+            vec![cell(1, 1), words("Seeds"), words("\u{a0}"), wide(Length::px(80.0))],
+            vec![cell(1, 1), cell(1, 1), cell(1, 1), words("12.00")],
+        ],
+        ..Table::default()
+    };
+    assert_eq!(
+        table.column_widths(),
+        [ColumnWidth::Empty, ColumnWidth::Content, ColumnWidth::Empty, ColumnWidth::Set(Length::px(80.0))]
+    );
 }

@@ -207,7 +207,7 @@ impl Sizing {
     }
 
     /// `element` sized so.
-    fn apply(self, element: El) -> El {
+    pub(super) fn apply(self, element: El) -> El {
         // Kept to `most` and at least `least`.
         let kept = |mut element: El, most: Option<f32>, least: Option<f32>| {
             if let Some(most) = most {
@@ -246,9 +246,15 @@ impl Sizing {
 
 /// The room inside a box of `look` `width` points wide: what its padding and frame lines leave.
 pub(super) fn room_inside(look: &Look, width: f32) -> f32 {
+    (width - taken_across(look)).max(0.0)
+}
+
+/// What a box of `look` takes of its width before what it holds: its padding and frame lines,
+/// left and right.
+pub(super) fn taken_across(look: &Look) -> f32 {
     let [_, right, _, left] = look.padding.to_array().map(Px::get);
     let line = |border: Border| if border.shows() { border.width.get() } else { 0.0 };
-    (width - left - right - line(look.border.left) - line(look.border.right)).max(0.0)
+    left + right + line(look.border.left) + line(look.border.right)
 }
 
 /// Whether `look` keeps its box narrower than the column can be, so its margins have room to

@@ -1,37 +1,46 @@
-//! Tables on their grid: each cell over the columns and rows it spans, the columns sharing the
-//! table's width as the page sized them, and cells as far apart as the page set.
+//! Tables on their grid: each cell over the columns and rows it spans, cells as far apart as the
+//! page set, and the table and its columns as wide as the page's widths make them, as on the
+//! web: a width the page set is kept, and one it left unset is as wide as what it holds.
+//!
+//! Nothing here works out how wide content is. A width the page left unset is left to the layout
+//! engine, which is what sets the content: a table without a width fits what it holds, and
+//! columns without widths are tracks the grid adds as wide as their cells need.
 
-use ore_core::document::{Length, Placed, Table, VerticalAlign};
+use ore_core::document::{ColumnWidth, Length, Look, Placed, Table, VerticalAlign};
 use rune::{El, GridTrack, col};
 
-use super::boxes::room_inside;
+use super::boxes::{Sizing, room_inside, taken_across};
 use super::{Page, Setting, placed};
 use crate::ReaderHost;
 
 impl<H: ReaderHost> Page<'_, H> {
-    /// `table` on its grid, placed across the column as its margins say.
+    /// `table` on its grid, placed across the column as its margins say, else where the boxes
+    /// around it are aligned.
     pub(super) fn table(&self, table: &Table, setting: Setting) -> El {
         let look = &table.look;
-        let width = match look.width {
-            Some(Length::Px(px)) => Some(px.get()),
-            _ => None,
-        };
         // A table keeps its cells' spacing round its edges as well as between them.
         let spacing = table.spacing.get();
-        let columns = table.column_widths();
-        // What its columns share where the page says how wide the table is: inside its frame,
-        // but for the spacing round and between its cells.
-        let shared = designed(look.width, setting.room)
-            .map(|designed| (room_inside(look, designed) - spacing * (columns.len() + 1) as f32).max(0.0));
-        let shares = shares(&columns, shared);
-        let tracks: Vec<GridTrack> = shares.iter().map(|&share| GridTrack::new(0.0, share)).collect();
-        let grid = self.dressed(col(), look, setting).grid_columns(&tracks).gap(spacing);
+        let widths = table.column_widths();
+        let width = look.width.or_else(|| set_by_columns(&widths, look, spacing));
+        let sizing = Sizing::of(&Look { width, ..*look }, false);
+        // What the columns share of the table, where the page's widths say how wide it is: what
+        // is inside its frame, but for the spacing round and between its cells.
+        let shared = sizing
+            .width(setting.room)
+            .map(|width| (room_inside(look, width) - spacing * (widths.len() + 1) as f32).max(0.0));
+        let columns = match sizing {
+            Sizing::Content { .. } => Columns::content(&widths),
+            Sizing::Fill { .. } | Sizing::Share { .. } => Columns::of(&widths, shared),
+        };
+        let rooms = columns.rooms(shared);
+        let grid = self.dressed(col(), look, setting).grid_columns(columns.tracks()).gap(spacing);
         let [top, right, bottom, left] = look.padding.to_array().map(|side| side.get() + spacing);
         let mut grid = grid.pt(top).pr(right).pb(bottom).pl(left);
         let inner = setting.within(look);
         for placed in table.placed() {
             let cell = placed.cell;
-            let room = shared.map(|shared| room_inside(&cell.look, spanned(&placed, &shares, shared, spacing)));
+            let across = spanned(&placed, &rooms, spacing);
+            let room = across.map(|across| room_inside(&cell.look, across));
             let setting = Setting { strong: cell.header, room, ..inner.within(&cell.look) };
             let element = self.dressed(col(), &cell.look, inner);
             let element = match cell.vertical {
@@ -44,74 +53,160 @@ impl<H: ReaderHost> Page<'_, H> {
                 None => element,
             };
             let element = self.stacked(element, &cell.blocks, setting).min_w(0.0);
+            let element = match (&columns, across) {
+                // No track keeps these columns to their points: their cells do.
+                (Columns::Content(_), Some(across)) => element.w(across),
+                _ => element,
+            };
             grid = grid.child(element.grid_place(placed.column, placed.columns, placed.row, placed.rows));
         }
-        let grid = match (look.width, width) {
-            (_, Some(width)) => grid.w_full().max_w(width),
-            (Some(share), None) => grid.w_frac(share.fraction().unwrap_or(1.0)),
-            (None, None) => grid.w_full(),
+        let grid = match sizing {
+            // A column stretches what is in it across: a table as wide as what it holds isn't.
+            Sizing::Content { .. } => grid.w_fit(),
+            Sizing::Fill { .. } | Sizing::Share { .. } => grid,
         };
-        let narrow = look.width.is_some();
-        placed(grid, look, setting, narrow)
+        placed(sizing.apply(grid), look, setting, true)
     }
 }
 
-/// How wide the page made a table of `width` in a column `room` points wide, as Ore draws it:
-/// its width in points, kept to the column; a share of the column; or the column it fills. `None`
-/// where neither says.
-fn designed(width: Option<Length>, room: Option<f32>) -> Option<f32> {
+/// How a table's columns come by their widths.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Columns {
+    /// From the page's widths: each column's track on the grid, a width in points or a share of
+    /// what those leave of the table.
+    Tracks(Vec<GridTrack>),
+    /// From what they hold: each column as wide as its cells need, the columns sharing the table
+    /// equally where they need more than it has, and what is left over where they need less.
+    /// Per column, the points the page set it in, which its cells keep.
+    Content(Vec<Option<f32>>),
+}
+
+impl Columns {
+    /// The columns of a table as wide as its page set it, which sized them as `widths` say; they
+    /// share `shared` points where the page's widths say how many that is.
+    ///
+    /// A column the page left unset takes what the sized ones leave: the one that holds
+    /// something, else those it left empty, between them. Of a width that is known, every column
+    /// is a share, so they give way together in a narrower reader; of one that isn't, a column in
+    /// points is that many points. With every column sized, they share the table in proportion,
+    /// a percentage being that share of it. Several unset columns that hold something are as
+    /// wide as that ([`Columns::content`]), no width of the page's saying what each has of the
+    /// room.
+    pub(super) fn of(widths: &[ColumnWidth], shared: Option<f32>) -> Self {
+        let held = widths.iter().filter(|width| **width == ColumnWidth::Content).count();
+        if held > 1 {
+            return Self::content(widths);
+        }
+        let takes_rest = |width: &ColumnWidth| match width {
+            ColumnWidth::Set(_) => false,
+            ColumnWidth::Content => true,
+            ColumnWidth::Empty => held == 0,
+        };
+        let takers = widths.iter().filter(|width| takes_rest(width)).count();
+        let sized = widths.iter().filter(|width| matches!(width, ColumnWidth::Set(_))).count();
+        let set: f32 = widths.iter().filter_map(points).sum();
+        let percent: f32 = widths.iter().filter_map(fraction).sum();
+        // What the shares are in: with every column sized, the width their points and
+        // percentages make together; else the table's own, where the page's widths say.
+        let whole = match takers {
+            0 if set > 0.0 && percent < 1.0 => Some(set / (1.0 - percent)),
+            0 => Some(100.0),
+            _ => shared,
+        };
+        let share = |share: f32| GridTrack::new(0.0, share.max(f32::EPSILON));
+        // A column's track when one in points is `points` wide, a percentage is of `whole`, and
+        // the columns that take the rest have `rest` between them.
+        let track = |width: &ColumnWidth, points: &dyn Fn(f32) -> GridTrack, whole: f32, rest: f32| match width {
+            ColumnWidth::Set(Length::Px(px)) => points(px.get()),
+            ColumnWidth::Set(width) => share(width.fraction().unwrap_or(0.0) * whole),
+            width if takes_rest(width) => share(rest / takers as f32),
+            // Nothing in it, beside a column that holds something: no room is its own.
+            _ => GridTrack::fixed(0.0),
+        };
+        let tracks = match whole {
+            Some(whole) => {
+                let taken = set + percent * whole;
+                // Columns that ask for all there is or more: an unset one takes what a sized one
+                // does on average.
+                let rest = if whole > taken { whole - taken } else { takers as f32 * taken / sized.max(1) as f32 };
+                widths.iter().map(|width| track(width, &share, whole, rest)).collect()
+            }
+            None => widths.iter().map(|width| track(width, &GridTrack::fixed, 1.0, 1.0 - percent)).collect(),
+        };
+        Self::Tracks(tracks)
+    }
+
+    /// The columns of a table as wide as what it holds, or of one where several columns the page
+    /// left unset hold something: each as wide as what it holds, but one the page set in points,
+    /// which is that wide.
+    pub(super) fn content(widths: &[ColumnWidth]) -> Self {
+        Self::Content(widths.iter().map(points).collect())
+    }
+
+    /// The tracks the page's widths set; none where its columns are as wide as what they hold,
+    /// which the grid adds for the cells placed on it.
+    fn tracks(&self) -> &[GridTrack] {
+        match self {
+            Self::Tracks(tracks) => tracks,
+            Self::Content(_) => &[],
+        }
+    }
+
+    /// How wide the page made each column, in its points, when the columns share `shared` of
+    /// them: `None` where its widths don't say, the column being as wide as what it holds or a
+    /// share of a width unknown.
+    fn rooms(&self, shared: Option<f32>) -> Vec<Option<f32>> {
+        match self {
+            Self::Content(points) => points.clone(),
+            Self::Tracks(tracks) => {
+                let fixed: f32 = tracks.iter().filter(|track| track.share == 0.0).map(|track| track.min).sum();
+                let shares: f32 = tracks.iter().map(|track| track.share).sum();
+                let left = shared.map(|shared| (shared - fixed).max(0.0));
+                tracks
+                    .iter()
+                    .map(|track| match track.share > 0.0 {
+                        true => left.map(|left| left * track.share / shares),
+                        false => Some(track.min),
+                    })
+                    .collect()
+            }
+        }
+    }
+}
+
+/// A column's width in points, where the page set it so.
+fn points(width: &ColumnWidth) -> Option<f32> {
     match width {
-        Some(Length::Px(px)) => Some(room.map_or(px.get(), |room| room.min(px.get()))),
-        Some(share) => room.map(|room| room * share.fraction().unwrap_or(1.0)),
-        None => room,
+        ColumnWidth::Set(Length::Px(px)) => Some(px.get()),
+        _ => None,
     }
 }
 
-/// How wide `placed`'s columns are, side by side, when their `shares` of the grid share `shared`
-/// points: the columns it spans and the `spacing` between them.
-fn spanned(placed: &Placed<'_>, shares: &[f32], shared: f32, spacing: f32) -> f32 {
-    let whole: f32 = shares.iter().sum();
-    let columns = shares.get(placed.column..placed.column + placed.columns).unwrap_or_default();
-    shared * columns.iter().sum::<f32>() / whole + spacing * placed.columns.saturating_sub(1) as f32
+/// A column's share of its table, where the page set it so.
+fn fraction(width: &ColumnWidth) -> Option<f32> {
+    match width {
+        ColumnWidth::Set(width) => width.fraction(),
+        _ => None,
+    }
 }
 
-/// Each column's share of the `width` points a table's columns share, or of the room it is in:
-/// a column the page set in points takes that many, one set as a percentage that share of the
-/// table, and the columns it left unset share what is left equally. Without a width to share,
-/// the table is as wide as its points and percentages together make it.
-pub(super) fn shares(columns: &[Option<Length>], width: Option<f32>) -> Vec<f32> {
-    let points: f32 = columns
-        .iter()
-        .flatten()
-        .filter_map(|column| match column {
-            Length::Px(px) => Some(px.get()),
-            Length::Percent(_) => None,
-        })
-        .sum();
-    let percent: f32 = columns.iter().flatten().filter_map(|column| column.fraction()).sum();
-    let unset = columns.iter().filter(|column| column.is_none()).count();
-    // What the shares are in: the table's own width, else what its sized columns imply.
-    let whole = match width {
-        Some(width) => width,
-        None if points > 0.0 && percent < 1.0 => points / (1.0 - percent),
-        None => 100.0,
-    };
-    let left = (whole - points - percent * whole).max(0.0);
-    let sized = columns.len() - unset;
-    let rest = match (unset, left > 0.0) {
-        (0, _) => 0.0,
-        (n, true) => left / n as f32,
-        // Nothing left over: an unset column takes what a sized one does on average.
-        (_, false) if sized > 0 => (points + percent * whole) / sized as f32,
-        (n, false) => whole / n as f32,
-    };
-    columns
-        .iter()
-        .map(|column| match column {
-            Some(Length::Px(px)) => px.get(),
-            Some(share @ Length::Percent(_)) => share.fraction().unwrap_or(0.0) * whole,
-            None => rest,
-        })
-        .map(|share| share.max(f32::EPSILON))
-        .collect()
+/// The width a table of `look` has from its columns, `spacing` apart, when its page set none on
+/// the table itself, as on the web: with each column in points, as wide as they are together;
+/// with one a share of the table, all of the column the table is in, a share wanting the table
+/// wide enough to hold what the column does. `None` where they don't say, the table being as
+/// wide as what it holds.
+fn set_by_columns(widths: &[ColumnWidth], look: &Look, spacing: f32) -> Option<Length> {
+    if widths.iter().any(|width| fraction(width).is_some()) {
+        return Some(Length::percent(100.0));
+    }
+    let columns: f32 = widths.iter().map(points).sum::<Option<f32>>().filter(|_| !widths.is_empty())?;
+    Some(Length::px(columns + spacing * (widths.len() + 1) as f32 + taken_across(look)))
+}
+
+/// How wide the columns `placed` is over are together, the `spacing` between them with them,
+/// when each is as wide as `rooms` says: `None` where one of them doesn't say.
+fn spanned(placed: &Placed<'_>, rooms: &[Option<f32>], spacing: f32) -> Option<f32> {
+    let columns = rooms.get(placed.column..placed.column + placed.columns)?;
+    let across: f32 = columns.iter().copied().sum::<Option<f32>>()?;
+    Some(across + spacing * placed.columns.saturating_sub(1) as f32)
 }

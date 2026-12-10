@@ -538,7 +538,7 @@ const READER_STATES_HTML: &str = r#"<html><body>
 <li><b>Loading</b>: แสดง preview ไว้ก่อนจนเนื้อหาพร้อม</li>
 </ul>
 <p><img src="cid:reader-states@ore.example" width="480" height="200" alt="ร่าง state ว่างและกำลังโหลดของหน้า Reader"></p>
-<table>
+<table width="100%">
 <tr><th>หน้า</th><th>สถานะ</th><th>กำหนด</th></tr>
 <tr><td>Reader</td><td>เสร็จแล้ว</td><td>วันนี้</td></tr>
 <tr><td>Composer</td><td>เริ่มพรุ่งนี้</td><td>12 ธ.ค.</td></tr>

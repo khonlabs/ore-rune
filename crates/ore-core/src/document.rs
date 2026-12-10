@@ -28,7 +28,7 @@ pub use look::{
 };
 pub use markdown::{markdown, plain};
 pub use phone::phone_numbers;
-pub use table::{Cell, MAX_SPAN, Placed, Table};
+pub use table::{Cell, ColumnWidth, MAX_SPAN, Placed, Table};
 pub use web::web_addresses;
 
 /// A body's blocks, top to bottom, and where its pictures come from, as a window reads them.
