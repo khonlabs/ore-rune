@@ -100,7 +100,9 @@ fn summarize_conversation_is_offered_once_a_provider_is_chosen() {
     rt.state.assistant = crate::tests::offering(ore_ai::Offer::Ready);
     rt.update(|host, tx| acted = act(host, Act::Summarize, tx));
     assert!(acted);
-    assert!(summary::gathering(&rt.state, rt.state.selection.open().unwrap()) || !rt.state.summaries.is_empty());
+    assert!(
+        !summary::gathering(&rt.state, rt.state.selection.open().unwrap()).is_empty() || !rt.state.summaries.is_empty()
+    );
 }
 
 #[test]

@@ -2764,10 +2764,15 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   เมลถูกตัดที่ `MOST_READ` (48,000 ตัวอักษร); Write ไม่มีบรรทัด subject ไม่มีช่องให้เติม ไม่แต่งสิ่งที่ไม่รู้. คำตอบผ่าน `tidy`
   (ตัด code block, quote หรือ tag ที่ห่อ, บรรทัด subject, ความคิดที่ model บนเครื่องเขียนก่อนตอบ) แล้ว `Text::parse` เป็น `Block`
   (ย่อหน้า, หัวข้อ, รายการ) ที่ feature วาดเอง ไม่ render Markdown ของ model
-- **สรุป (`reader/summary`)** — state machine `Summary`: Idle → Gathering(MessageId) (body ทุกฉบับใน conversation ต้องมาก่อน
-  เหมือน Copy as Markdown) → Asking(AskId) → Shown(Text) | Failed(Failure); ปุ่ม ✦ ข้าง Copy ใน header (`reader-summarize`) และ
-  Message › Summarize Conversation; การ์ด `reader-summary` เหนือ conversation (Copy, Close, Try Again, Open Settings); เปิดเมลอื่น
-  = ทิ้ง (คำตอบที่มาทีหลังไม่ตรง `AskId` → ไม่สนใจ)
+- **สรุป (`reader/summary`)** — state machine `Summary`: Idle → Gathering { open, of } (body ที่มันอ่านต้องมาก่อน เหมือน Copy as
+  Markdown) → Asking { ask, of } → Shown { of, text } | Failed { of, why }; `of` = `Summed::Conversation` (ทั้ง conversation) หรือ
+  `Summed::Message(id)` (ฉบับเดียว) — มีสรุปได้ทีละอัน ขออันใหม่แทนอันเดิม. ทั้ง conversation: ปุ่ม ✦ ข้าง Copy ใน header
+  (`reader-summarize`) และ Message › Summarize Conversation → การ์ด `reader-summary` เหนือ conversation. ฉบับเดียว: ปุ่ม ✦ บนการ์ด
+  หรือ bubble ที่เปิดอยู่ (`reader-message-{id}-summarize`, กดซ้ำ = ปิด/หยุด) และ Summarize Message ในเมนูของ bubble
+  (`reader-menu-summarize`) — เฉพาะ conversation ที่มีมากกว่าหนึ่งฉบับ (ฉบับเดียวทั้ง conversation ใช้ปุ่มของ header) → การ์ด
+  เดียวกันชื่อ "Summary of This Message" เหนือเนื้อหาของฉบับนั้น (`summary::of_message`); อ่าน body ของฉบับนั้นฉบับเดียว
+  (`transcript::written_of`). การ์ดมี Copy, Close, Try Again (ถามสิ่งเดิม), Open Settings; เปิดเมลอื่น = ทิ้ง (คำตอบที่มาทีหลังไม่ตรง
+  `AskId` → ไม่สนใจ)
 - **แปล (`reader/translation`)** — state machine `Translation` ต่อข้อความ: None → Gathering(Language) (รอ body) →
   Asking { ask, to } → Translated(Said) ⇄ Original(Said) | Failed { why, to }; `Translations` เก็บต่อ `MessageId` (ใหม่สุด 200,
   ที่กำลังมาไม่ถูกทิ้ง), อยู่ตลอด run: กลับมาเปิดเมลเดิมไม่ถามซ้ำ, ออกจาก conversation ทิ้งเฉพาะที่ยัง Gathering. สิ่งที่ส่ง =
@@ -2854,7 +2859,7 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   `Assistant::is_idle` (รวมคำถามที่ยังรออ่านเมล). `Outside::own` = `Http` ของ Ore + `SystemKeychain`, `Outside::memory` =
   `Offline` + `MemoryKeychain`; scene `settings-ai`, `settings-ai-claude`, `settings-ai-style` (เรียน style ของ account Work แล้วเปิด
   guide; section อยู่ใต้ fold ของหน้า — ดูด้วย `--script` ที่ scroll หน้า), `settings-ai-compatible`, `reading-summary`,
-  `reading-translated`, `compose-assist`, `assistant`, `assistant-chat`, `assistant-adding` ใช้ provider ของ demo ใน memory
+  `reading-summary-message`, `reading-translated`, `compose-assist`, `assistant`, `assistant-chat`, `assistant-adding` ใช้ provider ของ demo ใน memory
   (ดูว่า request ทำงานกับอะไรจาก tag ที่ขึ้นบรรทัดของตัวเอง: `<mail>`, `<text>`, `<emails>`). demo มีเมลที่ account Work ส่งเอง
   3 ฉบับ (พอให้เรียน style) และ Personal 1 ฉบับ (แถวของมันบอกว่ายังน้อยเกินไป)
 

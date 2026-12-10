@@ -10,7 +10,7 @@ use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Span, Transition, col, el, icon, row, text};
 use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
-use crate::{Fold, ReaderHost, Reading, answer, body, conversation, files, invitation, translation};
+use crate::{Fold, ReaderHost, Reading, answer, body, conversation, files, invitation, summary, translation};
 
 /// Seconds a body takes to come before a loader says it is coming: one from the disk never does,
 /// one from its server mostly does.
@@ -108,12 +108,10 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
     }
     rest = rest.child(text(date.clone()).font(k.ty.small).color(c.text_muted));
     if fold != Fold::Closed {
-        rest = rest.children(translation::button::<H>(host, id, from.display_name(), k)).child(answer::card::<H>(
-            host,
-            id,
-            from.display_name(),
-            k,
-        ));
+        rest = rest
+            .children(summary::message_button::<H>(host, id, from.display_name(), k))
+            .children(translation::button::<H>(host, id, from.display_name(), k))
+            .child(answer::card::<H>(host, id, from.display_name(), k));
     }
     if fold != Fold::Open {
         rest = rest.child(chevron::<H>(id, fold, &format!("Message from {}, {date}", from.display_name()), k));
@@ -200,7 +198,8 @@ fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
     if let Some(invited) = host.invitation(id) {
         content = content.child(invitation::card::<H>(id, invited, scheme));
     }
-    content = content.children(translation::line(host, id, &scheme.kit));
+    content =
+        content.children(summary::of_message(host, id, &scheme.kit)).children(translation::line(host, id, &scheme.kit));
     // In the person's language, once they asked: in place of its own words.
     let translated =
         translation::shown(host, id).map(|said| translation::view(id, said, host.text_scale(), &scheme.kit));

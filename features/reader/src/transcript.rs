@@ -99,8 +99,12 @@ pub(crate) fn gathering<H: ReaderHost>(host: &H, open: MessageId) -> bool {
 
 /// The transcript of the conversation of `open`, as it stands.
 pub(crate) fn written<H: ReaderHost>(host: &H, open: MessageId) -> String {
-    let store = host.store();
-    transcript(store, &store.conversation(open), format::long_date, |message| said(host, message))
+    written_of(host, &host.store().conversation(open))
+}
+
+/// The transcript of `messages` alone, as they stand.
+pub(crate) fn written_of<H: ReaderHost>(host: &H, messages: &[MessageId]) -> String {
+    transcript(host.store(), messages, format::long_date, |message| said(host, message))
 }
 
 /// What `message` says itself, as Markdown: its preview while its body can't be had.

@@ -82,7 +82,7 @@ pub use conversation::expand_all;
 pub use files::ask_before_opening;
 pub use menu::open_menu;
 pub use offers::{Act, act, offers};
-pub use summary::{poll as poll_summary, summarize, summarized};
+pub use summary::{poll as poll_summary, summarize, summarize_message, summarized};
 pub use transcript::{copy_as_markdown, poll as poll_transcript};
 pub use translation::{poll as poll_translations, translate_conversation, translated};
 pub use triage::{Command, ask, run};
@@ -407,12 +407,13 @@ pub fn loads_remote_images<H: ReaderHost>(host: &H, message: MessageId) -> bool 
 /// The messages the reader shows in full, whose bodies the app reads into documents: the open
 /// conversation's messages that are opened up, oldest first; as a chat, the bubbles on screen and
 /// near it; the whole conversation while it is being copied as Markdown or summed up; and those
-/// of it being translated.
+/// of it being summed up alone or translated.
 pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
     let Some(open) = host.selection().open() else { return Vec::new() };
     let store = host.store();
     let conversation = store.conversation(open);
-    if transcript::gathering(host, open) || summary::gathering(host, open) {
+    let summed = summary::gathering(host, open);
+    if transcript::gathering(host, open) || summed == conversation {
         return conversation;
     }
     let mut shown: Vec<MessageId> = if host.conversation_view() == ConversationView::Chat {
@@ -421,8 +422,8 @@ pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
         let folded = |id: &MessageId| store.message(*id).map(|message| host.reader().fold(message, open));
         conversation.iter().copied().filter(|id| folded(id).is_some_and(|fold| fold != Fold::Closed)).collect()
     };
-    // A translation reads what its message says, shown in full or not.
-    for message in host.reader().translations.gathering() {
+    // A summary and a translation read what their messages say, shown in full or not.
+    for message in summed.into_iter().chain(host.reader().translations.gathering()) {
         if conversation.contains(&message) && !shown.contains(&message) {
             shown.push(message);
         }

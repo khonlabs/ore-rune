@@ -20,7 +20,7 @@ use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::chat::{self, Unfold};
-use crate::{ReaderHost, Reading, answer, body, card, files, invitation, menu, translation};
+use crate::{ReaderHost, Reading, answer, body, card, files, invitation, menu, summary, translation};
 
 /// How many characters a brief bubble shows before Show More, in whole blocks.
 const BRIEF: usize = 1_200;
@@ -103,6 +103,7 @@ fn sender<H: ReaderHost>(host: &H, message: &Message, outgoing: bool, unfold: Op
     line = line.child(k.interactive(who.on_press(move |host: &mut H| turn(host, id))));
     if whole {
         line = line
+            .children(summary::message_button::<H>(host, id, message.from.display_name(), k))
             .children(translation::button::<H>(host, id, message.from.display_name(), k))
             .child(answer::card::<H>(host, id, message.from.display_name(), k));
     }
@@ -118,7 +119,7 @@ fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, s
         content = content.child(invitation::card::<H>(id, invited, scheme));
     }
     let files: Vec<&Attachment> = message.files().collect();
-    content = content.children(translation::line(host, id, k));
+    content = content.children(summary::of_message(host, id, k)).children(translation::line(host, id, k));
     match (translation::shown(host, id), host.reading(id)) {
         // In the person's language, once they asked: all of it, in place of its own words.
         (Some(said), Reading::Read(_) | Reading::Unavailable | Reading::Failed(_)) => {
