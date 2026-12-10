@@ -322,10 +322,17 @@ jobs:
             || fail "ore needs $newest, newer than Ubuntu 22.04's glibc"
           ldd "$ore"
           if ldd "$ore" | grep 'not found'; then fail "ore links libraries this system doesn't have"; fi
-          # Its reading scene drawn headless: the program the AppImage holds runs here.
-          "$ore" --snap "$RUNNER_TEMP/look.png" --scene reading --settle || fail "ore couldn't draw its reading scene"
-          [[ -s "$RUNNER_TEMP/look.png" ]] || fail "ore drew nothing"
-          echo "Ore $version opens from its AppImage, which the updater takes as it is"
+          # The program the AppImage holds runs here: it lists its scenes, which needs no display.
+          "$ore" --list-scenes | grep -qx reading || fail "ore didn't run from its AppImage"
+          # Drawing one opens a window, here on a virtual display without a GPU of its own: a failure
+          # only warns, as opening Ore on the Windows runner does.
+          if timeout 180 xvfb-run -a "$ore" --snap "$RUNNER_TEMP/look.png" --scene reading --settle \
+            && [[ -s "$RUNNER_TEMP/look.png" ]]; then
+            echo "Ore drew its reading scene on the runner's virtual display"
+          else
+            echo "::warning::Ore couldn't draw its reading scene on the runner's virtual display"
+          fi
+          echo "Ore $version runs from its AppImage, which the updater takes as it is"
 
       - uses: actions/upload-artifact@v7
         with:
