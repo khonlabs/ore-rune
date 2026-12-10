@@ -51,10 +51,10 @@ jobs:
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
 
-      # The targets of scripts/release/macos.sh and windows.sh.
+      # The targets of scripts/release/macos.sh, windows.sh and linux.sh.
       - name: Notices
         run: |
-          for target in aarch64-apple-darwin x86_64-pc-windows-msvc; do
+          for target in aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
             scripts/release/notices.sh "$target" "$RUNNER_TEMP/notices/$target/ThirdPartyNotices.txt"
           done
 

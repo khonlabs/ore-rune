@@ -29,7 +29,7 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 
 ## Release
 
-GitHub Actions releases Ore for Macs and Windows (`.github/workflows/release.yml`). Raise the version in the root
+GitHub Actions releases Ore for Macs, Windows and Linux (`.github/workflows/release.yml`). Raise the version in the root
 `Cargo.toml`, write `ReleaseNotes/<version>.html`, and push a tag `v<version>`:
 
 - `scripts/release/macos.sh` builds Ore.app for Apple silicon Macs (macOS 13 and later): a DMG, and a zip for copies
@@ -38,13 +38,16 @@ GitHub Actions releases Ore for Macs and Windows (`.github/workflows/release.yml
 - `scripts/release/windows.sh` builds Ore for 64-bit Windows: an installer that puts it in the person's own
   `%LOCALAPPDATA%\Programs\Ore` without an administrator (`apps/desktop/bundle/ore.iss`, Inno Setup), and a zip for
   copies of Ore to update from. Neither is signed yet.
-- `scripts/release/publish.sh` adds both, a page with the notes and the downloads, and a new `release.json` to the
+- `scripts/release/linux.sh` builds Ore for 64-bit Linux PCs (x86_64) on Ubuntu 22.04, so it needs no newer glibc
+  than 2.35: an AppImage, one file a person marks as a program and opens, which copies of Ore also update from, in
+  place, wherever the person keeps it. It isn't signed.
+- `scripts/release/publish.sh` adds them all, a page with the notes and the downloads, and a new `release.json` to the
   khonlabs/updates checkout's `public/ore/`; the workflow pushes it, and Cloudflare Pages serves it.
 
 Each build carries the third-party notices of what is built into it: `scripts/release/notices.sh` writes them from
 `Cargo.lock` with [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --version
-0.9.3 --locked --features cli`), into `Ore.app/Contents/Resources/ThirdPartyNotices.txt` on a Mac and beside `ore.exe`
-on Windows, where each update brings them again. `scripts/release/about.toml` lists the licences Ore may ship and
+0.9.3 --locked --features cli`), into `Ore.app/Contents/Resources/ThirdPartyNotices.txt` on a Mac, beside `ore.exe`
+on Windows and into the AppImage's `usr/share/doc/ore/` on Linux, where each update brings them again. `scripts/release/about.toml` lists the licences Ore may ship and
 where to read those crates don't carry; a crate under any other, or a licence file that changed since it was read,
 stops the release, and `.github/workflows/licenses.yml` checks the same on each change to the dependencies.
 
@@ -71,7 +74,7 @@ each script also runs on a computer of your own.
 | `crates/ore-smtp` | `ore-smtp` | SMTP: handing mail to a server to deliver, over any connection |
 | `crates/ore-store` | `ore-store` | Mail on disk: one SQLite database |
 | `crates/ore-ui` | `ore-ui` | Design system: theme, 8 pt grid, icons, formatting, keyboard shortcuts |
-| `crates/ore-update` | `ore-update` | Keeping Ore current on a Mac or a PC: the release feed, checking a download, putting it in place |
+| `crates/ore-update` | `ore-update` | Keeping Ore current on a Mac, a PC or Linux: the release feed, checking a download, putting it in place |
 
 Ore keeps your mail in `Mail.sqlite` in its data folder: `~/Library/Application Support/com.khonlabs.ore` on
 macOS, `%APPDATA%\com.khonlabs.ore` on Windows, `~/.local/share/com.khonlabs.ore` elsewhere. `RUNE_DIRS_ROOT`

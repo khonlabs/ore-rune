@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Ore
+GenericName=Mail
+Comment=Mail and calendar, kept on your computer
+Exec=ore %u
+Icon=com.khonlabs.ore
+Terminal=false
+Categories=Network;Email;Office;
+Keywords=mail;email;calendar;imap;
+MimeType=x-scheme-handler/mailto;
+StartupWMClass=com.khonlabs.ore
+StartupNotify=true

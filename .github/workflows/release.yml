@@ -1,9 +1,9 @@
-# Ore's release, for Macs and for Windows, on GitHub's runners: scripts/release/macos.sh builds the
+# Ore's release, for Macs, Windows and Linux, on GitHub's runners: scripts/release/macos.sh builds the
 # DMG and the Mac updater's zip (signed and notarized once the signing secrets are set, ad hoc until
-# then); scripts/release/windows.sh builds the
-# installer and the Windows updater's zip; scripts/release/publish.sh adds both to the release feed
-# in khonlabs/updates, which this pushes, and Cloudflare Pages then serves at
-# https://updates.khonlabs.com/ore/release.json.
+# then); scripts/release/windows.sh builds the installer and the Windows updater's zip;
+# scripts/release/linux.sh builds the AppImage, which is Linux's updater download as well;
+# scripts/release/publish.sh adds them all to the release feed in khonlabs/updates, which this pushes,
+# and Cloudflare Pages then serves at https://updates.khonlabs.com/ore/release.json.
 #
 #   A v* tag            builds and publishes. The tag must be the workspace's version (v0.1.0).
 #   Run workflow        builds; ticking "publish" publishes as a tag does.
@@ -265,9 +265,76 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  linux:
+    name: Linux
+    # The oldest Ubuntu GitHub runs: Ore then asks for no newer glibc than 22.04's, 2.35.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev
+
+      - name: Toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add x86_64-unknown-linux-gnu
+
+      # Kept from main and pull requests; a tag's own would only fill the cache, as no other run can read it.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ env.CARGO_PROFILE }}
+          save-if: ${{ github.ref_type != 'tag' }}
+
+      - name: cargo-about
+        run: cargo install cargo-about --version 0.9.3 --locked --features cli
+
+      - name: Build and package
+        run: scripts/release/linux.sh "$RUNNER_TEMP/dist"
+
+      # What a person does with the AppImage, and what the updater takes from it (ore_update's linux).
+      - name: Install check
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          version="$(scripts/release/version.sh)"
+          appimage="$RUNNER_TEMP/dist/Ore-$version-linux-x64.AppImage"
+          [[ "$(ls "$RUNNER_TEMP/dist")" == "$(basename "$appimage")" ]] || fail "the Linux build should be its AppImage alone"
+          [[ -x "$appimage" ]] || fail "the AppImage isn't marked as a program"
+          python3 - "$appimage" <<'PY'
+          import sys
+          head = open(sys.argv[1], "rb").read(11)
+          sys.exit(None if head[:4] == b"\x7fELF" and head[8:11] == b"AI\x02" else "it isn't an AppImage of the second type")
+          PY
+          (cd "$RUNNER_TEMP" && "$appimage" --appimage-extract >/dev/null) || fail "the AppImage doesn't unpack"
+          root="$RUNNER_TEMP/squashfs-root"
+          ore="$root/usr/bin/ore"
+          [[ -x "$ore" ]] || fail "the AppImage holds no usr/bin/ore"
+          [[ "$(readlink "$root/AppRun")" == usr/bin/ore ]] || fail "the AppImage doesn't open usr/bin/ore"
+          [[ -s "$root/usr/share/doc/ore/ThirdPartyNotices.txt" ]] || fail "the AppImage has no third-party notices"
+          [[ -s "$root/com.khonlabs.ore.png" ]] || fail "the AppImage has no icon"
+          grep -qx 'StartupWMClass=com.khonlabs.ore' "$root/com.khonlabs.ore.desktop" \
+            || fail "the desktop entry doesn't name Ore's windows"
+          newest="$(objdump -T "$ore" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+          [[ "$(printf '%s\n' "$newest" GLIBC_2.35 | sort -V | tail -1)" == GLIBC_2.35 ]] \
+            || fail "ore needs $newest, newer than Ubuntu 22.04's glibc"
+          ldd "$ore"
+          if ldd "$ore" | grep 'not found'; then fail "ore links libraries this system doesn't have"; fi
+          # Its reading scene drawn headless: the program the AppImage holds runs here.
+          "$ore" --snap "$RUNNER_TEMP/look.png" --scene reading --settle || fail "ore couldn't draw its reading scene"
+          [[ -s "$RUNNER_TEMP/look.png" ]] || fail "ore drew nothing"
+          echo "Ore $version opens from its AppImage, which the updater takes as it is"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ore-linux
+          path: ${{ runner.temp }}/dist/
+          retention-days: 14
+          if-no-files-found: error
+
   publish:
     name: Publish
-    needs: [macos, windows]
+    needs: [macos, windows, linux]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -326,4 +393,5 @@ jobs:
             ../dist/Ore-"$VERSION".dmg \
             ../dist/Ore-"$VERSION"-macos-arm64.zip \
             ../dist/Ore-"$VERSION"-windows-x64-setup.exe \
-            ../dist/Ore-"$VERSION"-windows-x64.zip
+            ../dist/Ore-"$VERSION"-windows-x64.zip \
+            ../dist/Ore-"$VERSION"-linux-x64.AppImage

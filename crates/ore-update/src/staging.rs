@@ -97,7 +97,19 @@ pub fn put_beside(unpacked: &Path, name: &str, dest: &Path) -> Result<(), String
     Ok(())
 }
 
-/// Clears what swaps left beside `dest`: a copy moved aside that the system still held, or an
+/// Whether this person can change `folder`: put a file in it and take it away, as a swap does.
+pub fn can_change(folder: &Path) -> bool {
+    let probe = folder.join(format!(".ore-update-probe-{}", std::process::id()));
+    match std::fs::write(&probe, b"") {
+        Ok(()) => {
+            std::fs::remove_file(&probe).ok();
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Clears what swaps left beside `dest`:a copy moved aside that the system still held, or an
 /// update moved in by a swap cut short. Errors are left: the next sweep tries again.
 pub fn sweep(dest: &Path) {
     let (Some(parent), Some(name)) = (dest.parent(), dest.file_name()) else { return };

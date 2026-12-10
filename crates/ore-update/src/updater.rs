@@ -1,15 +1,17 @@
 //! A copy of Ore keeping itself current: it asks the release feed for the latest Ore, downloads
 //! the archive the feed offers for this kind of computer, unpacks it into a folder of its own and
 //! checks it as far as this computer can ([`os`]): on a Mac, that it is Ore whole at the version
-//! offered and, for a copy that is Khon Labs' signed app, Khon Labs' notarized app. On the person's
-//! word, or as Ore quits, it checks it again and swaps it into its own place. Each step blocks: run
-//! them off the UI thread.
+//! offered and, for a copy that is Khon Labs' signed app, Khon Labs' notarized app; on Linux, that
+//! it is an AppImage. On the person's word, or as Ore quits, it checks it again and swaps it into
+//! its own place. Each step blocks: run them off the UI thread.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ore_net::{Http, Request};
 
+#[cfg(target_os = "linux")]
+use crate::linux as os;
 #[cfg(target_os = "macos")]
 use crate::mac as os;
 #[cfg(target_os = "windows")]
@@ -130,6 +132,13 @@ impl Updater {
         }
         std::fs::remove_dir_all(&self.staging).ok();
         Ok(())
+    }
+
+    /// Opens the AppImage just put in place once this process has gone. Rune's relaunch would open
+    /// this copy's own program again, inside the mount of the AppImage it came from.
+    #[cfg(target_os = "linux")]
+    pub fn reopen(&self) -> Result<(), String> {
+        os::reopen(&self.app).map_err(|err| format!("Ore couldn’t open the update: {err}"))
     }
 
     /// Why this copy can't put an update in its own place, if it can't.

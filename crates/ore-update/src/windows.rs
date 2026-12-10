@@ -46,14 +46,8 @@ pub fn why_held(app: &Path, _: &Source) -> Option<String> {
 /// they can't change, as one installed for everyone is.
 pub fn why_fixed(app: &Path) -> Option<String> {
     let Some(folder) = app.parent() else { return Some("it has no folder".to_owned()) };
-    let probe = folder.join(format!(".ore-update-probe-{}", std::process::id()));
-    match std::fs::write(&probe, b"") {
-        Ok(()) => {
-            std::fs::remove_file(&probe).ok();
-            None
-        }
-        Err(_) => Some(format!("you can’t change {}; install Ore again, for you alone", folder.display())),
-    }
+    (!staging::can_change(folder))
+        .then(|| format!("you can’t change {}; install Ore again, for you alone", folder.display()))
 }
 
 /// The program an unpacked update holds.

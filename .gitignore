@@ -3,3 +3,4 @@
 *.png
 !docs/**/*.png
 !crates/ore-core/src/fixture/files/*.png
+!apps/desktop/bundle/*.png

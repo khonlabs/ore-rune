@@ -1,12 +1,13 @@
 //! Keeping this copy of Ore current, for Settings › General › Updates, the button at the foot of
 //! the sidebar and Ore's menu. Asking the release feed, downloading the newer Ore and putting it in
 //! place each take a while, so they happen on a worker of their own ([`Software`]): Khon Labs'
-//! updater ([`ore_update::Updater`]) on a Mac running Ore's app or a PC running the Ore its
-//! installer put in place; nowhere else, where the row, the button and the menu item are left out.
+//! updater ([`ore_update::Updater`]) on a Mac running Ore's app, a PC running the Ore its installer
+//! put in place or Linux running Ore's AppImage; nowhere else, where the row, the button and the
+//! menu item are left out.
 //! Ore looks [`FIRST_LOOK`] seconds after its window first polls and every [`INTERVAL`] seconds
 //! after, downloads a newer Ore unasked, and puts it in place as it quits, or at once with Restart
-//! to Update, after which Rune opens it ([`rune::Tx::relaunch`]); one that won't go in then is told
-//! over the window.
+//! to Update, after which it opens ([`Software::reopen`]); one that won't go in then is told over
+//! the window.
 
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -43,6 +44,12 @@ pub(crate) trait Software: Send + Sync + 'static {
     fn stage(&self, version: &str) -> Result<(), String>;
     /// Puts the update downloaded in this copy's place.
     fn install(&self) -> Result<(), String>;
+    /// Opens the update put in place once Ore has quit, as `tx` is told to: Rune starts Ore again
+    /// ([`rune::Tx::relaunch`]), unless Ore runs from where Rune can't start it again itself.
+    fn reopen(&self, tx: &mut Tx) -> Result<(), String> {
+        tx.relaunch();
+        Ok(())
+    }
 }
 
 /// A release feed for the scenes and tests: a newer Ore is out, downloads and goes in.
@@ -71,7 +78,7 @@ fn next_minor(version: &str) -> String {
     format!("{major}.{}.0", minor + 1)
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 impl Software for ore_update::Updater {
     fn latest(&self) -> Result<Option<Newer>, String> {
         let Some(newer) = ore_update::Updater::latest(self)? else { return Ok(None) };
@@ -86,11 +93,21 @@ impl Software for ore_update::Updater {
     fn install(&self) -> Result<(), String> {
         ore_update::Updater::install(self)
     }
+
+    /// An AppImage runs Ore from a mount of its own, which goes with this Ore: Rune would start
+    /// the old Ore's program again from there. The AppImage opens once Ore has gone instead.
+    #[cfg(target_os = "linux")]
+    fn reopen(&self, tx: &mut Tx) -> Result<(), String> {
+        ore_update::Updater::reopen(self)?;
+        tx.quit();
+        Ok(())
+    }
 }
 
 /// Khon Labs' updater for this copy; `None` when it doesn't run from Ore's app (on Windows, the
-/// program Ore's installer put in place), or has no folder to download into.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+/// program Ore's installer put in place; on Linux, Ore's AppImage), or has no folder to download
+/// into.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) fn khon_labs() -> Option<Arc<dyn Software>> {
     /// The release feed every copy of Ore reads.
     const FEED: &str = "https://updates.khonlabs.com/ore/release.json";
@@ -140,6 +157,8 @@ enum Left {
 /// and when to look next.
 pub(crate) struct Updating {
     record: Updates,
+    /// What does the work, for what is left to the window: opening the update put in place.
+    software: Arc<dyn Software>,
     jobs: Sender<Job>,
     answers: Receiver<Answer>,
     /// How many jobs the worker has yet to answer.
@@ -154,11 +173,12 @@ impl Updating {
     pub(crate) fn start(software: Arc<dyn Software>, wake: Wake) -> Option<Self> {
         let (jobs, inbox) = mpsc::channel();
         let (answering, answers) = mpsc::channel();
+        let worker = Arc::clone(&software);
         rune::task::serve("ore-updates", inbox, move |job| {
             let answer = match job {
-                Job::Look => Answer::Found(software.latest()),
-                Job::Stage(version) => Answer::Staged(software.stage(&version)),
-                Job::Install => Answer::Installed(software.install()),
+                Job::Look => Answer::Found(worker.latest()),
+                Job::Stage(version) => Answer::Staged(worker.stage(&version)),
+                Job::Install => Answer::Installed(worker.install()),
             };
             // Sending fails only once the window has gone, and with it anyone to tell.
             match answering.send(answer) {
@@ -170,7 +190,7 @@ impl Updating {
             }
         })
         .ok()?;
-        Some(Self { record: Updates::new(VERSION), jobs, answers, working: 0, due: None })
+        Some(Self { record: Updates::new(VERSION), software, jobs, answers, working: 0, due: None })
     }
 
     pub(crate) fn record(&self) -> &Updates {
@@ -210,7 +230,11 @@ impl Updating {
             self.working -= 1;
             match self.step(answer.event()) {
                 Left::Nothing => {}
-                Left::Relaunch => tx.relaunch(),
+                Left::Relaunch => {
+                    if let Err(why) = self.software.reopen(tx) {
+                        notices.say(Notice::Problem(why));
+                    }
+                }
                 Left::Tell(words) => notices.say(Notice::Problem(words)),
             }
             changed = true;
