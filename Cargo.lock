@@ -2874,7 +2874,7 @@ dependencies = [
 
 [[package]]
 name = "ore-ai"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "ore-core",
  "percent-encoding",
@@ -2883,7 +2883,7 @@ dependencies = [
 
 [[package]]
 name = "ore-calendar"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "jiff",
  "jiff-tzdb",
@@ -2892,7 +2892,7 @@ dependencies = [
 
 [[package]]
 name = "ore-core"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
@@ -2903,7 +2903,7 @@ dependencies = [
 
 [[package]]
 name = "ore-desktop"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "getrandom 0.4.3",
  "jiff",
@@ -2941,7 +2941,7 @@ dependencies = [
 
 [[package]]
 name = "ore-feature-accounts"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "ore-core",
  "ore-ui",
@@ -2951,7 +2951,7 @@ dependencies = [
 
 [[package]]
 name = "ore-feature-calendar"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "jiff",
  "ore-calendar",
@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "ore-feature-composer"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "ore-ai",
  "ore-core",
@@ -2974,7 +2974,7 @@ dependencies = [
 
 [[package]]
 name = "ore-feature-message-list"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "ore-core",
  "ore-ui",
@@ -2984,7 +2984,7 @@ dependencies = [
 
 [[package]]
 name = "ore-feature-outbox"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "ore-core",
  "ore-ui",
@@ -2994,7 +2994,7 @@ dependencies = [
 
 [[package]]
 name = "ore-feature-reader"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "jiff",
  "ore-ai",
@@ -3007,7 +3007,7 @@ dependencies = [
 
 [[package]]
 name = "ore-feature-settings"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "ore-ai",
  "ore-core",
@@ -3018,7 +3018,7 @@ dependencies = [
 
 [[package]]
 name = "ore-feature-sidebar"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "ore-core",
  "ore-ui",
@@ -3028,7 +3028,7 @@ dependencies = [
 
 [[package]]
 name = "ore-imap"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "base64 0.22.1",
  "jiff",
@@ -3037,7 +3037,7 @@ dependencies = [
 
 [[package]]
 name = "ore-keychain"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "apple-native-keyring-store",
  "keyring-core",
@@ -3049,7 +3049,7 @@ dependencies = [
 
 [[package]]
 name = "ore-mime"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
@@ -3062,7 +3062,7 @@ dependencies = [
 
 [[package]]
 name = "ore-net"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "rustls",
  "rustls-platform-verifier",
@@ -3071,7 +3071,7 @@ dependencies = [
 
 [[package]]
 name = "ore-oauth"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
@@ -3086,7 +3086,7 @@ dependencies = [
 
 [[package]]
 name = "ore-smtp"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "base64 0.22.1",
  "ore-net",
@@ -3094,7 +3094,7 @@ dependencies = [
 
 [[package]]
 name = "ore-store"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "jiff",
  "ore-calendar",
@@ -3106,7 +3106,7 @@ dependencies = [
 
 [[package]]
 name = "ore-sync"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "base64 0.22.1",
  "jiff",
@@ -3126,7 +3126,7 @@ dependencies = [
 
 [[package]]
 name = "ore-ui"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "jiff",
  "rune",
@@ -3135,7 +3135,7 @@ dependencies = [
 
 [[package]]
 name = "ore-update"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "ore-net",
  "serde",
