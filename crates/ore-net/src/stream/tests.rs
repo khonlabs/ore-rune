@@ -45,10 +45,16 @@ fn a_server_no_one_answers_for_is_unreachable() {
 #[test]
 fn a_server_that_doesnt_speak_tls_isnt_trusted() {
     let port = local(|mut stream| {
-        let mut hello = [0; 5];
+        // Ore's TLS hello, whole: a server that hangs up with some of it unheard resets the
+        // connection, and on Windows the reset can reach Ore before the greeting does.
+        let mut header = [0; 5];
+        stream.read_exact(&mut header).unwrap();
+        let mut hello = vec![0; usize::from(u16::from_be_bytes([header[3], header[4]]))];
         stream.read_exact(&mut hello).unwrap();
-        // An IMAP greeting where the server's TLS hello should be.
+        // An IMAP greeting where the server's TLS hello should be, and the connection kept until
+        // Ore lets it go.
         stream.write_all(b"* OK IMAP4rev1 ready, in the clear\r\n").unwrap_or_default();
+        stream.read_to_end(&mut Vec::new()).unwrap_or_default();
     });
     let secured = connect("localhost", port).unwrap().secure();
     assert!(matches!(secured, Err(ConnectError::Untrusted(_))), "{secured:?}");
