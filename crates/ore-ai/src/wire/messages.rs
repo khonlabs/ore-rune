@@ -2,22 +2,36 @@
 
 use serde_json::{Value, json};
 
-use crate::{Endpoint, Failure, Prompt};
+use super::interrupted;
+use super::stream::Heard;
+use crate::{Endpoint, Failure, Prompt, Speaker};
 
 /// The version of the API Ore speaks, which every request names.
 pub(super) const VERSION: &str = "2023-06-01";
 
-/// The most tokens an answer may run to, which the API needs said: a long message's worth, and
-/// more than a summary takes.
-const MOST_TOKENS: u32 = 4096;
+/// The most tokens an answer may run to, which the API needs said: room for a long message and
+/// for the thinking a model does before it, well inside what every current model writes at once.
+const MOST_TOKENS: u32 = 16_000;
 
-/// Where to ask and what to send.
+/// Where to ask and what to send: the answer comes as it is written.
 pub(super) fn ask(endpoint: &Endpoint, model: &str, prompt: &Prompt) -> (String, Value) {
+    let messages: Vec<Value> = prompt
+        .turns
+        .iter()
+        .map(|turn| {
+            let role = match turn.speaker {
+                Speaker::Person => "user",
+                Speaker::Model => "assistant",
+            };
+            json!({ "role": role, "content": turn.text })
+        })
+        .collect();
     let body = json!({
         "model": model,
         "max_tokens": MOST_TOKENS,
         "system": prompt.system,
-        "messages": [{ "role": "user", "content": prompt.user }],
+        "messages": messages,
+        "stream": true,
     });
     (endpoint.join("messages"), body)
 }
@@ -29,4 +43,19 @@ pub(super) fn answer(value: &Value) -> Result<String, Failure> {
     }
     let blocks = value["content"].as_array().ok_or(Failure::Garbled)?;
     Ok(blocks.iter().filter(|block| block["type"] == "text").filter_map(|block| block["text"].as_str()).collect())
+}
+
+/// What one event of an answer coming says: the text a text block adds, its thinking left out.
+pub(super) fn heard(value: &Value) -> Heard {
+    match value["type"].as_str() {
+        Some("content_block_delta") if value["delta"]["type"] == "text_delta" => {
+            match value["delta"]["text"].as_str() {
+                Some(text) if !text.is_empty() => Heard::Text(text.to_owned()),
+                _ => Heard::Nothing,
+            }
+        }
+        Some("message_delta") if value["delta"]["stop_reason"] == "refusal" => Heard::Declined,
+        Some("error") => Heard::Failed(interrupted(value)),
+        _ => Heard::Nothing,
+    }
 }

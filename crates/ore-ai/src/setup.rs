@@ -1,11 +1,14 @@
 //! What the person set up for the assistant, kept between launches.
 
-use crate::{Endpoint, EndpointProblem, Provider};
+use std::collections::BTreeMap;
+
+use crate::{Endpoint, EndpointProblem, Language, Provider};
 
 /// What the person set up: the provider Ore asks, and for each provider the model they chose and
 /// whether Ore keeps a key for it, and the address of the compatible server. Each provider keeps
 /// its own, so switching back finds it as it was. The keys themselves are in the system's
-/// credential store, never here.
+/// credential store, never here. With them, what the assistant knows of the person whichever
+/// provider it asks: the language they read in, and how they write from each of their addresses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Setup {
     /// The provider Ore asks; none while the person hasn't chosen one, and Ore offers no assistant.
@@ -16,6 +19,12 @@ pub struct Setup {
     keys: [bool; 4],
     /// The compatible server's address, as written.
     pub endpoint: String,
+    /// The person's own language: mail is translated into it, and summaries and answers are
+    /// written in it. None until they name one, and those follow the mail.
+    pub language: Option<Language>,
+    /// How the person writes from each of their addresses, by the address in lower case: the
+    /// style guide Ore learned from their sent mail, as they left it.
+    styles: BTreeMap<String, String>,
 }
 
 /// One change to the setup, which [`Setup::apply`] takes in.
@@ -30,6 +39,10 @@ pub enum Change {
     Key(Provider, bool),
     /// The compatible server's address, as written.
     Endpoint(String),
+    /// The person's own language; none to follow the mail.
+    Language(Option<Language>),
+    /// How the person writes from `address`: their style guide, empty to keep none.
+    Style { address: String, guide: String },
 }
 
 /// What asking a provider takes, but its key: it, the model, and where its API is.
@@ -70,7 +83,27 @@ impl Setup {
             Change::Model(provider, model) => replace(&mut self.models[provider.index()], model.trim().to_owned()),
             Change::Key(provider, kept) => replace(&mut self.keys[provider.index()], kept),
             Change::Endpoint(endpoint) => replace(&mut self.endpoint, endpoint.trim().to_owned()),
+            Change::Language(language) => replace(&mut self.language, language),
+            Change::Style { address, guide } => {
+                let (address, guide) = (styled(&address), guide.trim().to_owned());
+                if guide.is_empty() {
+                    self.styles.remove(&address).is_some()
+                } else {
+                    self.styles.insert(address, guide.clone()).as_ref() != Some(&guide)
+                }
+            }
         }
+    }
+
+    /// How the person writes from `address`, as their style guide says; empty while they keep
+    /// none for it.
+    pub fn style(&self, address: &str) -> &str {
+        self.styles.get(&styled(address)).map_or("", String::as_str)
+    }
+
+    /// Every style guide kept, by its address in lower case.
+    pub fn styles(&self) -> &BTreeMap<String, String> {
+        &self.styles
     }
 
     /// The model chosen for `provider`; empty while none is.
@@ -123,6 +156,11 @@ impl Setup {
     pub fn ready(&self) -> Option<Ready> {
         self.readiness(self.provider?).ok()
     }
+}
+
+/// The name `address`'s style is kept under: the address itself, whatever its case.
+fn styled(address: &str) -> String {
+    address.trim().to_lowercase()
 }
 
 /// Puts `value` in `slot`. True when it differed.

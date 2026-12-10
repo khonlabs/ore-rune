@@ -167,7 +167,7 @@ pub fn assisted<H: ComposerHost>(host: &mut H, ask: AskId, answer: Result<String
 /// back where it was; an assistant not yet set up sends the person to Settings instead, and one
 /// the person chose no provider for does nothing.
 pub(crate) fn toggle<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    match host.assistant() {
+    match host.assistant().offer() {
         Offer::Off => return,
         Offer::Unready => return host.set_up_assistant(),
         Offer::Ready => {}
@@ -243,13 +243,14 @@ fn context<H: ComposerHost>(host: &H, writing: &Writing, notes: &str) -> Context
         draft: notes.to_owned(),
         quoted: draft.quoted().to_owned(),
         signs: draft.signs(),
+        style: host.assistant().style(&draft.from).to_owned(),
     }
 }
 
 /// The button among the composer's actions that opens its assistant; none while the person chose
 /// no provider.
 pub(crate) fn button<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit) -> Option<El> {
-    let help = match host.assistant() {
+    let help = match host.assistant().offer() {
         Offer::Off => return None,
         Offer::Unready => "Finish setting up AI in Settings to write with it",
         Offer::Ready => "Write with AI",

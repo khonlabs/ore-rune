@@ -449,12 +449,13 @@ impl ReaderHost for App {
         self.change_calendars(CalendarIntent::Respond { target, response, comment: None });
     }
 
-    fn assistant(&self) -> ore_ai::Offer {
-        self.assistant.setup().offer()
+    fn assistant(&self) -> &ore_ai::Setup {
+        self.assistant.setup()
     }
 
-    fn summarize(&mut self, conversation: String) -> AskId {
-        self.assistant.ask(Purpose::Summary, ore_ai::Task::Summarize { conversation })
+    fn summarize(&mut self, mail: String) -> AskId {
+        let answer_in = self.assistant.setup().language;
+        self.assistant.ask(Purpose::Summary, ore_ai::Task::Summarize { mail, answer_in })
     }
 
     fn set_up_assistant(&mut self) {
@@ -499,8 +500,8 @@ impl ComposerHost for App {
         App::send(self, draft);
     }
 
-    fn assistant(&self) -> ore_ai::Offer {
-        self.assistant.setup().offer()
+    fn assistant(&self) -> &ore_ai::Setup {
+        self.assistant.setup()
     }
 
     fn assist(&mut self, task: ore_ai::Task) -> AskId {

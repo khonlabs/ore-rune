@@ -67,7 +67,7 @@ fn a_rewrite_leaves_out_the_space_around_what_it_rewrites() {
 /// A new message with the assistant as `offer` says.
 fn new_message(offer: Offer) -> Runtime<Host> {
     let mut rt = writing_new();
-    rt.state.assistant = offer;
+    rt.state.assistant = crate::tests::offering(offer);
     rt.invalidate();
     settle(&mut rt);
     rt
@@ -76,7 +76,7 @@ fn new_message(offer: Offer) -> Runtime<Host> {
 /// A new message from the work account, which signs its mail, the assistant ready.
 fn new_work_message() -> Runtime<Host> {
     let mut rt = window();
-    rt.state.assistant = Offer::Ready;
+    rt.state.assistant = crate::tests::offering(Offer::Ready);
     let from = Request::New(Box::new(Prefill { account: Some(fixture::WORK), ..Prefill::default() }));
     rt.update(|host, _| assert!(open(host, from)));
     rt.invalidate();
@@ -230,7 +230,7 @@ fn stop_lets_the_message_take_typing_again() {
 #[test]
 fn a_reply_is_written_from_what_it_quotes_when_the_person_says_nothing() {
     let mut rt = window();
-    rt.state.assistant = Offer::Ready;
+    rt.state.assistant = crate::tests::offering(Offer::Ready);
     let lunch = message(&rt.state.store, "lunch@example.org");
     rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
     settle(&mut rt);

@@ -33,7 +33,7 @@ mod panel;
 mod start;
 mod writing;
 
-use ore_ai::{AskId, Offer, Task};
+use ore_ai::{AskId, Setup, Task};
 use ore_core::{AccountId, Draft, DraftId, MailStore, MessageId, OutgoingAttachment};
 use ore_ui::Scheme;
 use ore_ui::keys::ShortcutGroup;
@@ -71,8 +71,9 @@ pub trait ComposerHost: 'static {
     /// Sends `draft`, kept in Drafts just before: its composer has closed, and keeping it until it
     /// has gone is the host's.
     fn send(&mut self, draft: Draft);
-    /// What the composer offers of the assistant, as the person set it up.
-    fn assistant(&self) -> Offer;
+    /// The assistant as the person set it up: what the composer offers of it, and how the person
+    /// writes.
+    fn assistant(&self) -> &Setup;
     /// Asks the assistant for `task` off the UI thread, as the request it gives back; hands the
     /// answer back with [`assisted`].
     fn assist(&mut self, task: Task) -> AskId;

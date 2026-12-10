@@ -54,7 +54,7 @@ fn design(offer: Offer) -> (Runtime<Host>, MessageId, Vec<MessageId>) {
     let open = store.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[0];
     let conversation = store.conversation(open);
     let mut rt = reading(store, Scope::Mailbox(fixture::WORK_INBOX), open, said("Round two is up."));
-    rt.state.assistant = offer;
+    rt.state.assistant = crate::tests::offering(offer);
     rt.invalidate();
     settle(&mut rt);
     (rt, open, conversation)

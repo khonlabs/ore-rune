@@ -287,3 +287,40 @@ fn how_the_assistant_is_set_up_is_there_the_next_time_ore_starts_and_never_its_k
     assert_eq!(kept.ai.provider, None, "turned off");
     assert_eq!(kept.ai.model(Provider::Claude), "claude", "each provider's model stays for another time");
 }
+
+#[test]
+fn the_persons_language_and_how_they_write_are_there_the_next_time_ore_starts() {
+    use ore_ai::{Change, Language, Setup};
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    let (mut preferences, _) = Preferences::start(Prefs::at(&path), wake());
+    let style = |address: &str, guide: &str| Change::Style { address: address.to_owned(), guide: guide.to_owned() };
+    let changes = [
+        Change::Language(Some(Language::Thai)),
+        style("Nok@example.com", "- Brief and warm"),
+        style("nok@ore.example", "- Formal"),
+        style("nok@ore.example", "- Formal, signs as Nok"),
+    ];
+    let mut expected = Setup::default();
+    for change in changes {
+        expected.apply(change.clone());
+        preferences.keep(Preference::Ai(change));
+    }
+    preferences.close();
+    assert_eq!(preferences.failure(), None);
+
+    let (mut preferences, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.ai, expected);
+    assert_eq!(kept.ai.language, Some(Language::Thai));
+    assert_eq!(kept.ai.style("nok@example.com"), "- Brief and warm");
+    assert_eq!(kept.ai.style("NOK@ore.example"), "- Formal, signs as Nok");
+
+    preferences.keep(Preference::Ai(Change::Language(None)));
+    preferences.keep(Preference::Ai(style("nok@example.com", "")));
+    preferences.close();
+    let (_, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.ai.language, None, "follows the mail again");
+    assert_eq!(kept.ai.style("nok@example.com"), "", "a guide emptied is kept no longer");
+    assert_eq!(kept.ai.style("nok@ore.example"), "- Formal, signs as Nok");
+}

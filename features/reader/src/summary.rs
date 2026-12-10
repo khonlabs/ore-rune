@@ -101,7 +101,7 @@ pub(crate) fn step(state: &mut Summary, event: Event) -> (Effect, bool) {
 /// have come ([`poll`]). False when no message is open, or the assistant isn't ready.
 pub fn summarize<H: ReaderHost>(host: &mut H) -> bool {
     let Some(open) = host.selection().open() else { return false };
-    if host.store().message(open).is_none() || host.assistant() != Offer::Ready {
+    if host.store().message(open).is_none() || host.assistant().offer() != Offer::Ready {
         return false;
     }
     step(&mut host.reader_mut().summary, Event::Asked(open));
@@ -112,7 +112,7 @@ pub fn summarize<H: ReaderHost>(host: &mut H) -> bool {
 /// Sums up the open conversation, or, while the assistant isn't set up, sends the person to finish
 /// setting it up. False when it does nothing: no message open, or no provider chosen.
 pub(crate) fn ask_or_set_up<H: ReaderHost>(host: &mut H) -> bool {
-    match host.assistant() {
+    match host.assistant().offer() {
         Offer::Off => false,
         Offer::Unready => {
             host.set_up_assistant();
@@ -124,7 +124,7 @@ pub(crate) fn ask_or_set_up<H: ReaderHost>(host: &mut H) -> bool {
 
 /// Whether Summarize is offered: a message is open, and the person chose a provider.
 pub(crate) fn offered<H: ReaderHost>(host: &H) -> bool {
-    host.assistant() != Offer::Off && host.selection().open().is_some()
+    host.assistant().offer() != Offer::Off && host.selection().open().is_some()
 }
 
 /// Asks the model once the bodies the summary needs have all come; drops it when another message
@@ -156,7 +156,7 @@ pub(crate) fn gathering<H: ReaderHost>(host: &H, open: MessageId) -> bool {
 /// The button that sums the conversation up, or that finishes setting the assistant up; none while
 /// the person chose no provider.
 pub(crate) fn button<H: ReaderHost>(host: &H, k: &Kit) -> Option<El> {
-    let ready = match host.assistant() {
+    let ready = match host.assistant().offer() {
         Offer::Off => return None,
         Offer::Unready => false,
         Offer::Ready => true,

@@ -51,8 +51,8 @@ pub(crate) struct Host {
     pub(crate) zone: TimeZone,
     /// The invitations answered, each as the event answered and the answer.
     pub(crate) answered: Vec<(EventId, Response)>,
-    /// What the reader offers of the assistant.
-    pub(crate) assistant: Offer,
+    /// The assistant, as set up.
+    pub(crate) assistant: ore_ai::Setup,
     /// The conversations sent to be summed up, in turn, each as it went.
     pub(crate) summaries: Vec<String>,
     /// How many times the person was sent to finish setting the assistant up.
@@ -169,8 +169,8 @@ impl ReaderHost for Host {
         self.answered.push((target, response));
     }
 
-    fn assistant(&self) -> Offer {
-        self.assistant
+    fn assistant(&self) -> &ore_ai::Setup {
+        &self.assistant
     }
 
     fn summarize(&mut self, conversation: String) -> AskId {
@@ -264,7 +264,7 @@ pub(crate) fn reading_sized(
         invitations: HashMap::new(),
         zone: TimeZone::get("Asia/Bangkok").unwrap(),
         answered: Vec::new(),
-        assistant: Offer::Off,
+        assistant: ore_ai::Setup::default(),
         summaries: Vec::new(),
         set_up: 0,
     };
@@ -605,4 +605,18 @@ fn a_message_shows_in_place_with_nothing_beside_it_in_the_list() {
     assert_eq!(Arrival::between(Some(MessageId(9)), MessageId(7), &rows), Arrival::InPlace, "that one filed away");
     assert_eq!(Arrival::between(Some(MessageId(4)), MessageId(9), &rows), Arrival::InPlace, "this one not listed");
     assert_eq!(Arrival::between(Some(MessageId(7)), MessageId(7), &rows), Arrival::InPlace, "the same one");
+}
+
+/// The assistant set up so far as to offer `offer`.
+pub(crate) fn offering(offer: ore_ai::Offer) -> ore_ai::Setup {
+    use ore_ai::{Change, Offer, Provider};
+    let mut setup = ore_ai::Setup::default();
+    if offer != Offer::Off {
+        setup.apply(Change::Provider(Some(Provider::Compatible)));
+        setup.apply(Change::Endpoint("http://localhost:11434/v1".to_owned()));
+    }
+    if offer == Offer::Ready {
+        setup.apply(Change::Model(Provider::Compatible, "llama".to_owned()));
+    }
+    setup
 }

@@ -56,7 +56,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use jiff::tz::TimeZone;
-use ore_ai::{AskId, Offer};
+use ore_ai::{AskId, Setup};
 use ore_calendar::Invitation;
 use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::Standing;
@@ -135,11 +135,12 @@ pub trait ReaderHost: 'static {
     fn invitation(&self, message: MessageId) -> Option<Invited<'_>>;
     /// Answers an invitation with `response` on the person's calendar, on event `target`.
     fn answer_invitation(&mut self, target: EventId, response: Response);
-    /// What the reader offers of the assistant, as the person set it up.
-    fn assistant(&self) -> Offer;
-    /// Asks the assistant to sum up `conversation`, the open conversation written out, off the UI
-    /// thread, as the request it gives back; hands the answer back with [`summarized`].
-    fn summarize(&mut self, conversation: String) -> AskId;
+    /// The assistant as the person set it up: what the reader offers of it, and the language
+    /// they read in.
+    fn assistant(&self) -> &Setup;
+    /// Asks the assistant to sum up `mail`, the open conversation written out, off the UI thread,
+    /// as the request it gives back; hands the answer back with [`summarized`].
+    fn summarize(&mut self, mail: String) -> AskId;
     /// Opens Settings on AI, for the person to finish setting the assistant up.
     fn set_up_assistant(&mut self);
 }

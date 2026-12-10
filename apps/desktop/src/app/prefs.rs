@@ -3,11 +3,12 @@
 //! file holds a few lines. Each change is written on a worker of its own, in the order made, so a
 //! slow disk never holds up a frame, and quitting waits for the last of them, as for the mail.
 
+use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use ore_ai::{Change, Provider, Setup};
+use ore_ai::{Change, Language, Provider, Setup};
 use ore_core::AccountId;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
@@ -61,6 +62,10 @@ const LIST_RATIO: &str = "mail.list-ratio";
 const AI_PROVIDER: &str = "ai.provider";
 /// The address of the OpenAI-compatible server.
 const AI_ENDPOINT: &str = "ai.endpoint";
+/// The person's own language, by its code; empty for none.
+const AI_LANGUAGE: &str = "ai.language";
+/// How the person writes from each of their addresses: their style guides, by the address.
+const AI_STYLES: &str = "ai.styles";
 
 /// Where the model chosen at `provider` is kept.
 fn ai_model(provider: Provider) -> String {
@@ -167,6 +172,10 @@ fn ai_setup(prefs: &Prefs) -> Setup {
     }
     if let Some(endpoint) = prefs.get::<String>(AI_ENDPOINT) {
         setup.apply(Change::Endpoint(endpoint));
+    }
+    setup.apply(Change::Language(prefs.get::<String>(AI_LANGUAGE).and_then(|code| Language::coded(&code))));
+    for (address, guide) in prefs.get::<BTreeMap<String, String>>(AI_STYLES).unwrap_or_default() {
+        setup.apply(Change::Style { address, guide });
     }
     setup
 }
@@ -323,6 +332,17 @@ impl Writer {
             Preference::Ai(Change::Model(provider, model)) => prefs.set(&ai_model(provider), &model),
             Preference::Ai(Change::Key(provider, kept)) => prefs.set(&ai_key(provider), &kept),
             Preference::Ai(Change::Endpoint(endpoint)) => prefs.set(AI_ENDPOINT, &endpoint),
+            Preference::Ai(Change::Language(language)) => prefs.set(AI_LANGUAGE, language.map_or("", Language::code)),
+            Preference::Ai(style @ Change::Style { .. }) => {
+                // The guides are kept together, so those kept so far take the change in as the
+                // setup itself does.
+                let mut kept = Setup::default();
+                for (address, guide) in prefs.get::<BTreeMap<String, String>>(AI_STYLES).unwrap_or_default() {
+                    kept.apply(Change::Style { address, guide });
+                }
+                kept.apply(style);
+                prefs.set(AI_STYLES, kept.styles())
+            }
         }
     }
 }

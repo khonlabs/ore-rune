@@ -103,3 +103,29 @@ fn the_assistant_is_offered_as_far_as_it_is_set_up() {
     setup.apply(Change::Model(Provider::Gemini, "gemini".to_owned()));
     assert_eq!(setup.offer(), Offer::Ready);
 }
+
+#[test]
+fn the_persons_language_is_theirs_to_name_and_to_take_back() {
+    let mut setup = Setup::default();
+    assert_eq!(setup.language, None);
+    assert!(setup.apply(Change::Language(Some(Language::Thai))));
+    assert!(!setup.apply(Change::Language(Some(Language::Thai))));
+    assert_eq!(setup.language, Some(Language::Thai));
+    assert!(setup.apply(Change::Language(None)));
+}
+
+#[test]
+fn a_style_is_kept_for_its_address_whatever_its_case() {
+    let mut setup = Setup::default();
+    let style = |guide: &str| Change::Style { address: " Nok@Example.com".to_owned(), guide: guide.to_owned() };
+    assert_eq!(setup.style("nok@example.com"), "");
+    assert!(setup.apply(style("- Brief and warm\n")));
+    assert!(!setup.apply(style("- Brief and warm")));
+    assert_eq!(setup.style("NOK@example.com"), "- Brief and warm");
+    assert_eq!(setup.style("other@example.com"), "");
+    assert!(setup.apply(style("- Formal")));
+    assert_eq!(setup.styles().len(), 1);
+    assert!(setup.apply(style("  ")));
+    assert!(!setup.apply(style("")));
+    assert!(setup.styles().is_empty());
+}

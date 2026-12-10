@@ -78,7 +78,9 @@ pub fn offers<H: ComposerHost>(host: &H) -> Vec<Offer<Command>> {
         .map(|&(command, keys)| {
             let (title, enabled) = match command {
                 Command::Send => (command.title(), writing.is_some_and(|writing| writing.can_send())),
-                Command::Assist => (command.title(), writing.is_some() && host.assistant() != ore_ai::Offer::Off),
+                Command::Assist => {
+                    (command.title(), writing.is_some() && host.assistant().offer() != ore_ai::Offer::Off)
+                }
                 Command::GoTo(field) => (field.name(), writing.is_some()),
                 _ => (command.title(), writing.is_some()),
             };

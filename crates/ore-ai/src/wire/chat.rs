@@ -2,19 +2,40 @@
 
 use serde_json::{Value, json};
 
-use super::Listed;
-use crate::{Endpoint, Failure, Prompt};
+use super::stream::Heard;
+use super::{Listed, interrupted};
+use crate::{Endpoint, Failure, Prompt, Speaker};
 
-/// Where to ask and what to send.
+/// Where to ask and what to send: the answer comes as it is written.
 pub(super) fn ask(endpoint: &Endpoint, model: &str, prompt: &Prompt) -> (String, Value) {
-    let body = json!({
-        "model": model,
-        "messages": [
-            { "role": "system", "content": prompt.system },
-            { "role": "user", "content": prompt.user },
-        ],
-    });
+    let mut messages = vec![json!({ "role": "system", "content": prompt.system })];
+    messages.extend(prompt.turns.iter().map(|turn| {
+        let role = match turn.speaker {
+            Speaker::Person => "user",
+            Speaker::Model => "assistant",
+        };
+        json!({ "role": role, "content": turn.text })
+    }));
+    let body = json!({ "model": model, "messages": messages, "stream": true });
     (endpoint.join("chat/completions"), body)
+}
+
+/// What one event of an answer coming says: the text the first choice adds.
+pub(super) fn heard(value: &Value) -> Heard {
+    if value["error"].is_object() || value["error"].is_string() {
+        return Heard::Failed(interrupted(value));
+    }
+    let choice = &value["choices"][0];
+    let delta = &choice["delta"];
+    if delta["refusal"].as_str().is_some_and(|refusal| !refusal.trim().is_empty())
+        || choice["finish_reason"] == "content_filter"
+    {
+        return Heard::Declined;
+    }
+    match delta["content"].as_str() {
+        Some(text) if !text.is_empty() => Heard::Text(text.to_owned()),
+        _ => Heard::Nothing,
+    }
 }
 
 /// The text of the first choice.

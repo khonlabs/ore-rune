@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use ore_ai::{AskId, Call, Change, Endpoint, Failure, Method, Provider, Ready, Setup, Task};
+use ore_ai::{AskId, Call, Change, Endpoint, Failure, Listening, Method, Provider, Ready, Setup, Task};
 use ore_core::Secret;
 use ore_feature_composer as composer;
 use ore_feature_reader as reader;
@@ -41,7 +41,7 @@ pub(crate) enum Purpose {
 }
 
 enum Job {
-    Ask { ask: AskId, purpose: Purpose, ready: Ready, task: Task },
+    Ask { ask: AskId, purpose: Purpose, ready: Ready, task: Box<Task> },
     List { ask: AskId, provider: Provider, endpoint: Endpoint },
     Keep { ask: AskId, provider: Provider, key: Secret },
     Forget { ask: AskId, provider: Provider },
@@ -87,7 +87,7 @@ impl Assistant {
     pub(crate) fn ask(&mut self, purpose: Purpose, task: Task) -> AskId {
         let ask = self.next();
         match self.setup.ready() {
-            Some(ready) => self.start(Job::Ask { ask, purpose, ready, task }),
+            Some(ready) => self.start(Job::Ask { ask, purpose, ready, task: Box::new(task) }),
             None => {
                 let provider = self.setup.provider.unwrap_or(Provider::OpenAi);
                 self.came(Done::Answered { ask, purpose, provider, answer: Err(Failure::NotSetUp) });
@@ -169,7 +169,9 @@ fn run(http: &dyn Http, vault: &dyn Vault, job: Job) -> Done {
         Job::Ask { ask, purpose, ready, task } => {
             let answer = key(vault, ready.provider).and_then(|key| {
                 let (status, body) = send(http, ore_ai::ask(&ready, key.as_ref(), &task.prompt()))?;
-                ore_ai::answer(ready.provider, status, &body)
+                let mut listening = Listening::new(ready.provider);
+                listening.hear(&body);
+                listening.end(status)
             });
             Done::Answered { ask, purpose, provider: ready.provider, answer }
         }

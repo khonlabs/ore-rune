@@ -113,7 +113,7 @@ fn one(assistant: &mut Assistant) -> Done {
 }
 
 fn task() -> Task {
-    Task::Summarize { conversation: "Nok: Friday works.".to_owned() }
+    Task::Summarize { mail: "Nok: Friday works.".to_owned(), answer_in: None }
 }
 
 #[test]
