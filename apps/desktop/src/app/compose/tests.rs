@@ -165,14 +165,14 @@ fn what_is_no_file_or_too_large_to_send_is_said_and_holds_nothing_up() {
     std::fs::File::create(&film).unwrap().set_len(OutgoingAttachment::LARGEST + 1).unwrap();
     let agenda = folder.path().join("agenda.txt");
     std::fs::write(&agenda, "10:00 design review").unwrap();
-    let mut dropped = vec![photos, film, agenda];
+    let dropped = vec![photos, film, agenda];
     // A pipe never ends: reading it would hold the whole batch up for good.
     #[cfg(unix)]
-    {
+    let dropped: Vec<_> = {
         let pipe = folder.path().join("pipe");
         assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
-        dropped.insert(0, pipe);
-    }
+        std::iter::once(pipe).chain(dropped).collect()
+    };
     let (mut rt, woken) = window(demo());
     click(&mut rt, &woken, "new-message");
     let (x, y) = rt.find("composer-1-panel").unwrap();
