@@ -93,14 +93,7 @@ pub fn why_fixed(app: &Path) -> Option<String> {
         return Some("it runs from where it was downloaded; move it to Applications".to_owned());
     }
     let Some(folder) = app.parent() else { return Some("it has no folder".to_owned()) };
-    let probe = folder.join(format!(".ore-update-probe-{}", std::process::id()));
-    match std::fs::write(&probe, b"") {
-        Ok(()) => {
-            std::fs::remove_file(&probe).ok();
-            None
-        }
-        Err(_) => Some(format!("you can’t change {}", folder.display())),
-    }
+    (!staging::can_change(folder)).then(|| format!("you can’t change {}", folder.display()))
 }
 
 /// The code requirement an update meets: Apple's anchor, `bundle_id`, a Developer ID certificate

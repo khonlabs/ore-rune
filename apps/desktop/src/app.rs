@@ -90,7 +90,7 @@ use sync::Syncs;
 use sync::nearby::Nearby;
 pub(crate) use updates::DemoSoftware;
 use updates::Updating;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) use updates::khon_labs;
 use wake::Wake;
 
@@ -105,6 +105,13 @@ const MAIL_FILE: &str = "Mail.sqlite";
 /// Registers Ore with the system's notifications, under its id: before any window opens.
 pub(crate) fn register_notifications() {
     notify::register(APP_ID, "Ore");
+}
+
+/// Gives Ore's windows its id as the desktop knows apps (Wayland's `app_id`, X11's `WM_CLASS`), so
+/// it finds them Ore's entry, `com.khonlabs.ore.desktop`, and its icon: before any window opens.
+#[cfg(target_os = "linux")]
+pub(crate) fn name_windows() {
+    rune::set_app_id(APP_ID);
 }
 
 /// Makes this the only Ore running, before any window opens (Windows, where each link the system

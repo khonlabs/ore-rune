@@ -28,8 +28,10 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - `rune dev` — live patching / watch-and-restart (`rune.toml`).
 - Release: a `v<version>` tag runs `.github/workflows/release.yml`: `scripts/release/macos.sh` (Ore.app for Apple
   silicon: DMG and updater zip, signed ad hoc for now), `scripts/release/windows.sh` (per-user installer and updater
-  zip, unsigned) and `scripts/release/publish.sh` (the khonlabs/updates feed, which the workflow pushes). Both builds
-  carry the third-party notices `scripts/release/notices.sh <target> <file>` writes from the lockfile (cargo-about).
+  zip, unsigned), `scripts/release/linux.sh` (x86_64 AppImage, built on Ubuntu 22.04, which is also the updater's
+  download; unsigned) and `scripts/release/publish.sh` (the khonlabs/updates feed, which the workflow pushes). Each
+  build carries the third-party notices `scripts/release/notices.sh <target> <file>` writes from the lockfile
+  (cargo-about).
 
 ## Rules
 
