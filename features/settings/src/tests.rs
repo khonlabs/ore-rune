@@ -38,6 +38,11 @@ pub(crate) struct Host {
     pub(crate) updates: Option<Updates>,
     /// What the row asked of the updates, in turn.
     pub(crate) update_effects: Vec<UpdatesEffect>,
+    pub(crate) ai: ore_ai::Setup,
+    /// The keys sent to the credential store, in turn, by provider: none for one forgotten.
+    pub(crate) keys: Vec<(ore_ai::Provider, Option<String>)>,
+    /// The last request made of the credential store or of a provider.
+    pub(crate) asked: u64,
 }
 
 impl SettingsHost for Host {
@@ -132,9 +137,33 @@ impl SettingsHost for Host {
         layer.push(text("Over the page").key("calendar-settings-over"));
         text("The calendar's choices").key("calendar-settings")
     }
+
+    fn ai_setup(&self) -> &ore_ai::Setup {
+        &self.ai
+    }
+
+    fn change_ai(&mut self, change: ore_ai::Change) -> bool {
+        self.ai.apply(change)
+    }
+
+    fn keep_key(&mut self, provider: ore_ai::Provider, key: ore_core::Secret) -> ore_ai::AskId {
+        self.keys.push((provider, Some(key.expose().to_owned())));
+        self.ask()
+    }
+
+    fn forget_key(&mut self, provider: ore_ai::Provider) -> ore_ai::AskId {
+        self.keys.push((provider, None));
+        self.ask()
+    }
 }
 
 impl Host {
+    /// A request none has been before.
+    pub(crate) fn ask(&mut self) -> ore_ai::AskId {
+        self.asked += 1;
+        ore_ai::AskId(self.asked)
+    }
+
     /// Takes `event` into the updates, keeping what it asks.
     pub(crate) fn step_updates(&mut self, event: UpdatesEvent) {
         let Some(updates) = &mut self.updates else { return };
@@ -170,6 +199,9 @@ pub(crate) fn window() -> Runtime<Host> {
         notification_settings: 0,
         updates: None,
         update_effects: Vec::new(),
+        ai: ore_ai::Setup::default(),
+        keys: Vec::new(),
+        asked: 0,
     };
     let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

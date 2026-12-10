@@ -1,0 +1,15 @@
+[package]
+name = "ore-ai"
+description = "Ore's assistant on a model the person brings their own key to (OpenAI, Gemini, Claude, or a server compatible with OpenAI's API): what is asked of it, the request each provider takes and its answer read back, with no I/O of its own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ore-core.workspace = true
+percent-encoding.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

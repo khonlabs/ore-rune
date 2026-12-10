@@ -251,3 +251,39 @@ fn closing_twice_waits_once() {
     preferences.keep(Preference::Sidebar(vec!["flagged"], Vec::new()));
     assert_eq!(preferences.failure(), None);
 }
+
+#[test]
+fn how_the_assistant_is_set_up_is_there_the_next_time_ore_starts_and_never_its_key() {
+    use ore_ai::{Change, Provider, Setup};
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    let (mut preferences, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.ai, Setup::default(), "off until the person chooses a provider");
+    let changes = [
+        Change::Provider(Some(Provider::Compatible)),
+        Change::Endpoint("http://localhost:11434/v1".to_owned()),
+        Change::Model(Provider::Compatible, "llama".to_owned()),
+        Change::Model(Provider::Claude, "claude".to_owned()),
+        Change::Key(Provider::Claude, true),
+    ];
+    let mut expected = Setup::default();
+    for change in changes {
+        expected.apply(change.clone());
+        preferences.keep(Preference::Ai(change));
+    }
+    preferences.close();
+    assert_eq!(preferences.failure(), None);
+
+    let (_, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.ai, expected);
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(written.contains("\"ai.claude.key\": true") || written.contains("\"ai.claude.key\":true"), "{written}");
+
+    let (mut preferences, _) = Preferences::start(Prefs::at(&path), wake());
+    preferences.keep(Preference::Ai(Change::Provider(None)));
+    preferences.close();
+    let (_, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.ai.provider, None, "turned off");
+    assert_eq!(kept.ai.model(Provider::Claude), "claude", "each provider's model stays for another time");
+}

@@ -99,6 +99,7 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
         laid_out[5],
         [
             "Send",
+            "Write with AI…",
             "—",
             "Reply",
             "Reply All",
@@ -116,6 +117,7 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
             "—",
             "Expand All",
             "Collapse All",
+            "Summarize Conversation",
         ]
     );
 }
@@ -225,7 +227,11 @@ fn while_the_calendar_shows_the_bar_offers_its_views_pages_events_and_hours() {
             "Delete Event"
         ]
     );
-    assert_eq!(laid_out[6], ["Send"], "for a composer docked over the calendar, and nothing of the reader's");
+    assert_eq!(
+        laid_out[6],
+        ["Send", "Write with AI…"],
+        "for a composer docked over the calendar, and nothing of the reader's"
+    );
 
     assert!(on(&rt, "Show Mail") && on(&rt, "Day") && on(&rt, "Go to Date…") && on(&rt, "Zoom In"));
     for title in ["Show Calendar", "Week", "Go to Today", "Actual Size", "Refresh Calendars"] {

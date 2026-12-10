@@ -21,6 +21,7 @@ test = false
 hot = ["rune/hot"]
 
 [dependencies]
+ore-ai.workspace = true
 ore-calendar.workspace = true
 ore-core.workspace = true
 ore-feature-accounts.workspace = true

@@ -1,10 +1,11 @@
 //! What Ore reaches outside its window, handed to it as it starts: where the person's preferences
 //! are kept, the accounts' servers and passwords, what signs in to an account being added, with a
 //! password or on its service's page, the web, where senders' logos come from, the folders files
-//! are saved in, the system's notifications, the app that makes calls and the accent the person
-//! chose. A run that must leave the person's own alone (the demo, the scenes, tests) keeps its
-//! preferences, passwords, notifications and calls in memory, for the run alone, reaches no server
-//! but the demo's, draws its logos itself and keeps Ore's own accent.
+//! are saved in, the system's notifications, the app that makes calls, the accent the person
+//! chose, and the AI providers and their keys. A run that must leave the person's own alone (the
+//! demo, the scenes, tests) keeps its preferences, passwords, keys, notifications and calls in
+//! memory, for the run alone, reaches no server but the demo's and no AI provider, draws its logos
+//! itself and keeps Ore's own accent.
 //!
 //! The clients Ore is at Google and Microsoft are configuration, not code: `ORE_GOOGLE_CLIENT_ID`
 //! and, for a client Google gave a secret, `ORE_GOOGLE_CLIENT_SECRET`; `ORE_MICROSOFT_CLIENT_ID`;
@@ -14,12 +15,13 @@
 use std::sync::Arc;
 
 use ore_core::adding::Service;
-use ore_keychain::{Keychain, MemoryKeychain, SystemKeychain};
-use ore_net::{Fetch, Web};
+use ore_keychain::{Keychain, MemoryKeychain, SystemKeychain, Vault};
+use ore_net::{Fetch, Http, Web};
 use ore_oauth::Client;
 use rune::prefs::Prefs;
 
 use super::accent::{self, AccentSetting};
+use super::assistant::Offline;
 use super::avatars::{DemoLogos, LogoSource, WebLogos};
 use super::notify::{MemoryNotifier, Notifier, SystemNotifier};
 use super::phone::{Dialer, MemoryDialer, SystemDialer};
@@ -40,6 +42,10 @@ pub(crate) struct Outside {
     pub(crate) dialer: Arc<dyn Dialer>,
     /// Where the accent the person chose is asked; none where the system isn't.
     pub(crate) accent: Option<Arc<dyn AccentSetting>>,
+    /// What reaches the AI providers.
+    pub(crate) ai: Arc<dyn Http>,
+    /// Where the keys to the AI providers are kept.
+    pub(crate) ai_keys: Arc<dyn Vault>,
 }
 
 impl Outside {
@@ -47,7 +53,8 @@ impl Outside {
     /// them, through `web`, their system's credential store, where Ore keeps what signs its
     /// accounts in under its app id, the servers of accounts being added, over the network, and the
     /// services' pages in the person's browser, logos from `web`, the system's notifications, its
-    /// app for calls and its accent. None is reached before it is needed.
+    /// app for calls and its accent, and the AI providers through `web`, their keys in the
+    /// credential store under an id of their own. None is reached before it is needed.
     pub(crate) fn own(web: Arc<Web>, folders: Option<Folders>) -> Self {
         let keychain: Arc<dyn Keychain> = Arc::new(SystemKeychain::new(format!("{APP_ID}.accounts")));
         let clients = Clients::configured();
@@ -58,17 +65,19 @@ impl Outside {
             sign_in: Arc::new(Network),
             on_web: Arc::new(Browser::new(clients, web.clone())),
             logos: Arc::new(WebLogos::new(web.clone())),
-            web,
+            web: web.clone(),
             folders,
             notifier: Arc::new(SystemNotifier),
             dialer: Arc::new(SystemDialer),
             accent: accent::system(),
+            ai: web,
+            ai_keys: Arc::new(SystemKeychain::new(format!("{APP_ID}.ai"))),
         }
     }
 
-    /// Preferences, passwords, notifications and calls that last as long as the run, the demo's
-    /// servers alone, no server or service to sign in to, the demo companies' logos and Ore's own
-    /// accent.
+    /// Preferences, passwords, keys, notifications and calls that last as long as the run, the
+    /// demo's servers alone, no server or service to sign in to and no AI provider, the demo
+    /// companies' logos and Ore's own accent.
     pub(crate) fn memory(web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
         Self {
             prefs: Prefs::memory(),
@@ -82,6 +91,8 @@ impl Outside {
             notifier: Arc::new(MemoryNotifier::new()),
             dialer: Arc::new(MemoryDialer::default()),
             accent: None,
+            ai: Arc::new(Offline),
+            ai_keys: Arc::new(MemoryKeychain::new()),
         }
     }
 }

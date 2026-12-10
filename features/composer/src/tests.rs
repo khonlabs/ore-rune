@@ -21,6 +21,12 @@ pub(crate) struct Host {
     /// How many times a draft was kept.
     pub(crate) saves: usize,
     pub(crate) sent: Vec<Draft>,
+    /// What the composer offers of the assistant.
+    pub(crate) assistant: ore_ai::Offer,
+    /// What the assistant was asked, in turn.
+    pub(crate) tasks: Vec<ore_ai::Task>,
+    /// How many times the person was sent to finish setting the assistant up.
+    pub(crate) set_up: usize,
 }
 
 impl Host {
@@ -34,6 +40,9 @@ impl Host {
             file_reads: Vec::new(),
             saves: 0,
             sent: Vec::new(),
+            assistant: ore_ai::Offer::Off,
+            tasks: Vec::new(),
+            set_up: 0,
         }
     }
 }
@@ -76,6 +85,19 @@ impl ComposerHost for Host {
     fn send(&mut self, draft: Draft) {
         self.sent.push(draft);
     }
+
+    fn assistant(&self) -> ore_ai::Offer {
+        self.assistant
+    }
+
+    fn assist(&mut self, task: ore_ai::Task) -> ore_ai::AskId {
+        self.tasks.push(task);
+        ore_ai::AskId(self.tasks.len() as u64)
+    }
+
+    fn set_up_assistant(&mut self) {
+        self.set_up += 1;
+    }
 }
 
 /// The message filed under `message_id`.
@@ -98,53 +120,53 @@ fn view_all(host: &Host, cx: &mut Cx<Host>) -> El {
     rune_kit::root(col().w_full().h_full().children(dock.corner).children(dock.full_size), layer)
 }
 
-fn window() -> Runtime<Host> {
+pub(crate) fn window() -> Runtime<Host> {
     let mut rt = Runtime::new(Host::new(), view_all, (1200.0, 800.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
 }
 
 /// A window with a new message open in it.
-fn writing_new() -> Runtime<Host> {
+pub(crate) fn writing_new() -> Runtime<Host> {
     let mut rt = window();
     rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
     settle(&mut rt);
     rt
 }
 
-fn settle(rt: &mut Runtime<Host>) {
+pub(crate) fn settle(rt: &mut Runtime<Host>) {
     rt.frame(1.0 / 60.0);
     rt.frame(1.0 / 60.0);
 }
 
-fn texts(rt: &Runtime<Host>) -> Vec<String> {
+pub(crate) fn texts(rt: &Runtime<Host>) -> Vec<String> {
     rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
 }
 
-fn type_text(rt: &mut Runtime<Host>, text: &str) {
+pub(crate) fn type_text(rt: &mut Runtime<Host>, text: &str) {
     rt.key(KeyEvent { key: Key::Text(text.to_owned()), mods: Mods::default() });
     settle(rt);
 }
 
 /// ⌘ and `key` on a Mac, Ctrl and `key` elsewhere, with Shift and Option as asked.
-fn command(rt: &mut Runtime<Host>, key: Key, shift: bool, alt: bool) {
+pub(crate) fn command(rt: &mut Runtime<Host>, key: Key, shift: bool, alt: bool) {
     rt.key(KeyEvent { key, mods: Mods { cmd: true, shift, alt, ..Mods::default() } });
     settle(rt);
 }
 
-fn click(rt: &mut Runtime<Host>, key: &str) {
+pub(crate) fn click(rt: &mut Runtime<Host>, key: &str) {
     assert!(rt.find(key).is_some(), "no {key} to click");
     rt.click(key);
     settle(rt);
 }
 
 /// The composer in the dock, when there is one.
-fn only(rt: &Runtime<Host>) -> &Writing {
+pub(crate) fn only(rt: &Runtime<Host>) -> &Writing {
     let [composer] = rt.state.dock.composers() else { panic!("one composer, not {}", rt.state.dock.composers().len()) };
     composer.writing().expect("writing")
 }
 
-fn focused(writing: &Writing) -> Option<Field> {
+pub(crate) fn focused(writing: &Writing) -> Option<Field> {
     Field::ALL.into_iter().find(|&field| writing.edit(field).focused)
 }
 
@@ -363,7 +385,17 @@ fn settings_lists_the_composers_keys_in_the_order_it_reads_them() {
     let writing = shortcuts();
     assert_eq!(writing.title, "Writing");
     let does: Vec<&str> = writing.shortcuts.iter().map(|shortcut| shortcut.does).collect();
-    assert_eq!(does, ["Send", "Attach Files…", "Discard Draft", "Go to To", "Go to Cc", "Go to Bcc", "Go to Subject"]);
+    let listed = [
+        "Send",
+        "Attach Files…",
+        "Discard Draft",
+        "Write with AI…",
+        "Go to To",
+        "Go to Cc",
+        "Go to Bcc",
+        "Go to Subject",
+    ];
+    assert_eq!(does, listed);
     assert_eq!(writing.shortcuts[0].keys.chords, [keys::SEND]);
     assert!(writing.shortcuts.iter().all(|shortcut| shortcut.keys.single.is_none()), "keys go into the fields");
 }
@@ -506,7 +538,7 @@ fn a_message_kept_nowhere_asks_before_it_closes() {
     assert_eq!(rt.state.saves, 0, "kept nowhere");
 }
 
-fn read_original(host: &mut Host, composer: ComposerId, text: String) {
+pub(crate) fn read_original(host: &mut Host, composer: ComposerId, text: String) {
     read(host, composer, Original { text: Some(text), ..Original::default() });
 }
 
@@ -713,12 +745,13 @@ fn the_menu_bar_is_offered_the_composers_commands_on_the_expanded_one() {
             ("Send", false),
             ("Attach Files…", true),
             ("Discard Draft", true),
+            ("Write with AI…", false),
             ("To", true),
             ("Cc", true),
             ("Bcc", true),
             ("Subject", true),
         ],
-        "Send waits for someone to send to; the fields go as their labels name them",
+        "Send waits for someone to send to, Write with AI… for a provider; the fields go as their labels name them",
     );
     type_text(&mut rt, "ploy@ore.example");
     assert_eq!(offered(&rt)[0], ("Send", true));

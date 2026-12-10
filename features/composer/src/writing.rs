@@ -1,13 +1,15 @@
 //! A message being written in a composer: its draft, the fields the person edits it in, whether
-//! it is kept, and the files on their way into it. The draft is what the composer saves and
-//! sends; each field's text goes into it as the person types.
+//! it is kept, the files on their way into it, and its writing assistant. The draft is what the
+//! composer saves and sends; each field's text goes into it as the person types.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use ore_core::{Account, Draft, MessageId, OutgoingAttachment};
 use rune::TextEdit;
 use rune::machine::{Attempt, Seq};
 
+use crate::assist::Assist;
 use crate::autosave::{Effect, Event, Saving};
 use crate::files::Unattached;
 
@@ -67,6 +69,7 @@ pub(crate) struct Writing {
     pub(crate) saving: Saving,
     pub(crate) coming: Vec<Coming>,
     attempts: Seq,
+    pub(crate) assist: Assist,
 }
 
 impl Writing {
@@ -89,6 +92,7 @@ impl Writing {
             saving: Saving::Saved,
             coming: Vec::new(),
             attempts: Seq::default(),
+            assist: Assist::default(),
         }
     }
 
@@ -167,6 +171,17 @@ impl Writing {
             *into = typed;
             self.edited(now);
         }
+    }
+
+    /// Puts `text` in the message over `target` at `now`, as one step ⌘Z takes back, and selects
+    /// it, for the person to see what came and work on it again.
+    pub(crate) fn put(&mut self, target: Range<usize>, text: &str, now: f64) {
+        self.body.undo_group(|body| {
+            body.set_selection(target.start, target.end);
+            body.insert(text);
+        });
+        self.body.set_selection(target.start, target.start + text.len());
+        self.typed(Field::Body, now);
     }
 
     /// Sends it from `email` of `account`. Another account's signature takes the place of the one

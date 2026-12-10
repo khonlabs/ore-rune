@@ -119,6 +119,28 @@ impl Draft {
         self.signature_at().unwrap_or(self.text.len())
     }
 
+    /// Where the person's own text is, while Ore can tell: ahead of the signature it placed, as it
+    /// placed it. `None` in a draft taken up from elsewhere, or once the person changed the
+    /// signature, where their text and what follows run together.
+    pub fn own_range(&self) -> Option<std::ops::Range<usize>> {
+        self.signature_at().map(|at| 0..at)
+    }
+
+    /// What follows the person's text and the signature Ore placed: the conversation a reply
+    /// quotes, or the message a forward carries. Empty in a new message, and where Ore can't tell
+    /// it from the person's text ([`Draft::own_range`]).
+    pub fn quoted(&self) -> &str {
+        match self.placed_signature() {
+            Some((at, signature)) => self.text[at + signature.block.len()..].trim_start(),
+            None => "",
+        }
+    }
+
+    /// Whether Ore placed a signature to follow the person's text.
+    pub fn signs(&self) -> bool {
+        self.signature.as_ref().is_some_and(|signature| !signature.block.is_empty())
+    }
+
     /// Whether there is anything to keep: a recipient, a subject, a file, or text besides the
     /// signature as Ore placed it. A signature alone is no message.
     pub fn has_content(&self) -> bool {

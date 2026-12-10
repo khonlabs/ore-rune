@@ -272,8 +272,18 @@ impl Dock {
     /// Composer `id`'s field `field`, for the field to edit; a field of no composer left edits
     /// nothing that stays.
     pub(crate) fn edit_mut(&mut self, id: ComposerId, field: Field) -> &mut TextEdit {
+        self.editing(id, |writing| writing.edit_mut(field))
+    }
+
+    /// What composer `id`'s assistant is told to write, for its field to edit; one of no composer
+    /// left edits nothing that stays.
+    pub(crate) fn instructions_mut(&mut self, id: ComposerId) -> &mut TextEdit {
+        self.editing(id, |writing| &mut writing.assist.instructions)
+    }
+
+    fn editing(&mut self, id: ComposerId, pick: impl FnOnce(&mut Writing) -> &mut TextEdit) -> &mut TextEdit {
         match self.composers.iter_mut().find(|composer| composer.id == id).and_then(Composer::writing_mut) {
-            Some(writing) => writing.edit_mut(field),
+            Some(writing) => pick(writing),
             None => {
                 self.nowhere = TextEdit::default();
                 &mut self.nowhere

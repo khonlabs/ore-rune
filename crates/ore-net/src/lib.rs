@@ -5,7 +5,10 @@
 //! servers ([`Http`]).
 //!
 //! A request goes only to an `https:` address, its redirects included, and the server's
-//! certificate is checked the way the system checks a browser's. A picture is given up after
+//! certificate is checked the way the system checks a browser's. The one exception is an API on
+//! this computer itself (a model the person runs here), which may be plain `http:`: nothing
+//! between Ore and it can read what goes, and it is never redirected elsewhere or sent through a
+//! proxy. A picture is given up after
 //! [`TIMEOUT`] and read up to [`MAX_PICTURE`] bytes; an API's answer, which can carry a whole
 //! message, after [`API_TIMEOUT`] and up to [`MAX_ANSWER`]. A request tells the server as little as
 //! it can: no cookies, no referrer, and the most common user agent rather than Ore and its version.
@@ -48,11 +51,13 @@ pub trait Fetch: Send + Sync {
     fn picture(&self, url: &str) -> Result<Vec<u8>, FetchError>;
 }
 
-/// The web, through agents that keep and reuse their connections: one for pictures, one for APIs.
-/// Making one does no work: it reads the system's certificates when it first makes a request.
+/// The web, through agents that keep and reuse their connections: one for pictures, one for APIs,
+/// and one for APIs on this computer. Making one does no work: it reads the system's certificates
+/// when it first makes a request.
 pub struct Web {
     agent: Agent,
     api: Agent,
+    local: Agent,
 }
 
 impl Web {
@@ -69,7 +74,16 @@ impl Web {
         let pictures = base().timeout_global(Some(TIMEOUT)).build();
         // An API's refusal is an answer to read, not a failure: its body says why.
         let api = base().timeout_global(Some(API_TIMEOUT)).http_status_as_error(false).build();
-        Self { agent: pictures.new_agent(), api: api.new_agent() }
+        // Plain http, so only to this computer: no redirect may take it elsewhere, and no proxy
+        // may carry it.
+        let local = base()
+            .https_only(false)
+            .proxy(None)
+            .max_redirects(0)
+            .timeout_global(Some(API_TIMEOUT))
+            .http_status_as_error(false)
+            .build();
+        Self { agent: pictures.new_agent(), api: api.new_agent(), local: local.new_agent() }
     }
 }
 
@@ -98,8 +112,8 @@ fn read_picture(body: &mut Body) -> Result<Vec<u8>, FetchError> {
 /// Why a request brought nothing back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchError {
-    /// Not at an `https:` address, or redirected away from one: Ore doesn't ask over a connection
-    /// anyone along the way can read.
+    /// Not at an `https:` address (or a plain `http:` one on this computer, for an API), or
+    /// redirected away from one: Ore doesn't ask over a connection anyone along the way can read.
     NotSecure,
     /// The server answered with this status instead.
     Status(u16),

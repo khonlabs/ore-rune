@@ -10,13 +10,18 @@
 //! to the host, which keeps it in its outbox until it has gone. The composer never changes mail
 //! itself: the host does each of these ([`ComposerHost`]).
 //!
+//! Once the person has set up an assistant, a composer writes with it: the message as they tell
+//! it, or what they wrote over ([`ComposerHost::assist`], [`assisted`]).
+//!
 //! Its keys work while the keyboard is in it, before its fields see them: ⇧⌘D sends, ⇧⌘A attaches
-//! files, ⇧⌘⌫ discards, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and Subject. The menu bar offers the same
-//! commands on the expanded composer ([`offers`], [`run`]).
+//! files, ⇧⌘⌫ discards, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc
+//! and Subject. The menu bar offers the same commands on the expanded composer ([`offers`],
+//! [`run`]).
 
 #![forbid(unsafe_code)]
 
 mod asking;
+mod assist;
 mod autosave;
 mod dock;
 mod fields;
@@ -28,6 +33,7 @@ mod panel;
 mod start;
 mod writing;
 
+use ore_ai::{AskId, Offer, Task};
 use ore_core::{AccountId, Draft, DraftId, MailStore, MessageId, OutgoingAttachment};
 use ore_ui::Scheme;
 use ore_ui::keys::ShortcutGroup;
@@ -36,6 +42,7 @@ use rune::El;
 use autosave::{Effect, Event};
 use leaving::discard;
 
+pub use assist::assisted;
 pub use dock::{ComposerId, Dock};
 pub use files::{FileBatch, Unattached};
 pub use keys::{Command, offers, run};
@@ -64,6 +71,13 @@ pub trait ComposerHost: 'static {
     /// Sends `draft`, kept in Drafts just before: its composer has closed, and keeping it until it
     /// has gone is the host's.
     fn send(&mut self, draft: Draft);
+    /// What the composer offers of the assistant, as the person set it up.
+    fn assistant(&self) -> Offer;
+    /// Asks the assistant for `task` off the UI thread, as the request it gives back; hands the
+    /// answer back with [`assisted`].
+    fn assist(&mut self, task: Task) -> AskId;
+    /// Opens Settings on AI, for the person to finish setting the assistant up.
+    fn set_up_assistant(&mut self);
 }
 
 /// Opens a composer for `request`, or brings forward the one already open for it. False when
@@ -96,6 +110,14 @@ pub fn discard_draft<H: ComposerHost>(host: &mut H, id: &DraftId) {
         Some(composer) => discard(host, composer),
         None => host.discard_draft(id, None),
     }
+}
+
+/// Opens the expanded composer's writing assistant, or closes it, as ⌘J does. False when no
+/// composer is expanded and written in.
+pub fn assist<H: ComposerHost>(host: &mut H) -> bool {
+    let Some(id) = host.dock().expanded().filter(|&id| host.dock().writing(id).is_some()) else { return false };
+    assist::toggle(host, id);
+    true
 }
 
 /// Keeps each draft due to be kept at `now`. True when one was: the store changed.

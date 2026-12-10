@@ -7,6 +7,7 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+use ore_ai::{Change, Provider, Setup};
 use ore_core::AccountId;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
@@ -56,6 +57,20 @@ const SIDEBAR_WIDTH: &str = "sidebar.width";
 const SIDEBAR_SHOWN: &str = "sidebar.shown";
 /// The message list's share of the space beside the sidebar, from 0 to 1.
 const LIST_RATIO: &str = "mail.list-ratio";
+/// The AI provider chosen, by its name; empty for none.
+const AI_PROVIDER: &str = "ai.provider";
+/// The address of the OpenAI-compatible server.
+const AI_ENDPOINT: &str = "ai.endpoint";
+
+/// Where the model chosen at `provider` is kept.
+fn ai_model(provider: Provider) -> String {
+    format!("ai.{}.model", provider.name())
+}
+
+/// Where whether the credential store keeps a key for `provider` is kept: never the key.
+fn ai_key(provider: Provider) -> String {
+    format!("ai.{}.key", provider.name())
+}
 
 /// A preference the person changed.
 pub(crate) enum Preference {
@@ -73,6 +88,8 @@ pub(crate) enum Preference {
     Calendar(CalendarChoice),
     /// How the window was laid out as it closed.
     Layout(Layout),
+    /// How they set up the assistant.
+    Ai(Change),
 }
 
 impl Preference {
@@ -90,6 +107,7 @@ pub(crate) struct Kept {
     pub(crate) calendar_view: Kind,
     pub(crate) calendar_choices: CalendarChoices,
     pub(crate) layout: Layout,
+    pub(crate) ai: Setup,
 }
 
 impl Kept {
@@ -132,8 +150,25 @@ impl Kept {
                 prefs.get(SIDEBAR_SHOWN),
                 prefs.get(LIST_RATIO),
             ),
+            ai: ai_setup(prefs),
         }
     }
+}
+
+/// The assistant as `prefs` holds it set up, each part it lacks or can't read unset.
+fn ai_setup(prefs: &Prefs) -> Setup {
+    let mut setup = Setup::default();
+    setup.apply(Change::Provider(prefs.get::<String>(AI_PROVIDER).and_then(|name| Provider::named(&name))));
+    for provider in Provider::ALL {
+        if let Some(model) = prefs.get::<String>(&ai_model(provider)) {
+            setup.apply(Change::Model(provider, model));
+        }
+        setup.apply(Change::Key(provider, prefs.get(&ai_key(provider)).unwrap_or(false)));
+    }
+    if let Some(endpoint) = prefs.get::<String>(AI_ENDPOINT) {
+        setup.apply(Change::Endpoint(endpoint));
+    }
+    setup
 }
 
 /// The calendar's choices `prefs` holds, each it lacks or can't read at its default.
@@ -284,6 +319,10 @@ impl Writer {
                 .and_then(|()| prefs.set(SIDEBAR_WIDTH, &layout.sidebar_width))
                 .and_then(|()| prefs.set(SIDEBAR_SHOWN, &layout.sidebar_shown))
                 .and_then(|()| prefs.set(LIST_RATIO, &layout.list_ratio)),
+            Preference::Ai(Change::Provider(provider)) => prefs.set(AI_PROVIDER, provider.map_or("", Provider::name)),
+            Preference::Ai(Change::Model(provider, model)) => prefs.set(&ai_model(provider), &model),
+            Preference::Ai(Change::Key(provider, kept)) => prefs.set(&ai_key(provider), &kept),
+            Preference::Ai(Change::Endpoint(endpoint)) => prefs.set(AI_ENDPOINT, &endpoint),
         }
     }
 }

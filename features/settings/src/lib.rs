@@ -7,7 +7,8 @@
 //! updates ([`Updates`]); Accounts, which adds an account, puts the accounts in the sidebar's
 //! order and opens each to name it, say how its mail goes out, give it a new password and remove
 //! it; Calendar, where the host's calendar lays out its own choices
-//! ([`SettingsHost::calendar_settings`]); and Shortcuts, which turns single keys off or on and
+//! ([`SettingsHost::calendar_settings`]); AI, which sets the assistant up with a provider, the
+//! person's own key for it and its model ([`AiPage`]); and Shortcuts, which turns single keys off or on and
 //! lists every key, as the host's features read them ([`SettingsHost::shortcuts`]). The host keeps
 //! each choice and each change to an account, and carries it out where it applies.
 
@@ -15,6 +16,7 @@
 
 mod account;
 mod accounts;
+mod ai;
 mod choices;
 mod general;
 mod mail_app;
@@ -23,13 +25,15 @@ mod panel;
 mod shortcuts;
 mod updates;
 
+use ore_ai::{AskId, Provider};
 use ore_core::document::Href;
-use ore_core::{AccountEdit, AccountId, MailStore};
+use ore_core::{AccountEdit, AccountId, MailStore, Secret};
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::{Scheme, icons};
 use rune::{Chord, ChordKey, ChordMod, El, Tx};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
+pub use ai::{AiPage, key_kept, models_listed, wants_models};
 pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_title};
 pub use mail_app::{Asking, Effect as MailAppEffect, Event as MailAppEvent, Handler, MailApp};
 pub use notifications::NotificationAccess;
@@ -89,6 +93,17 @@ pub trait SettingsHost: 'static {
     /// The Calendar page, as the calendar lays out its own choices; what it lays over the page,
     /// as an open menu, goes in `layer`.
     fn calendar_settings(&self, k: &Kit, layer: &mut Vec<El>) -> El;
+    /// What the person set up for the assistant.
+    fn ai_setup(&self) -> &ore_ai::Setup;
+    /// Takes in `change` to the assistant's setup, and keeps it for the next launch. True when it
+    /// changed anything.
+    fn change_ai(&mut self, change: ore_ai::Change) -> bool;
+    /// Keeps `key` as `provider`'s in the credential store, off the UI thread, as the request it
+    /// gives back; once kept it changes the setup to say so ([`ore_ai::Change::Key`]) and tells the
+    /// page with [`key_kept`].
+    fn keep_key(&mut self, provider: Provider, key: Secret) -> AskId;
+    /// Forgets `provider`'s key, as [`SettingsHost::keep_key`] keeps one.
+    fn forget_key(&mut self, provider: Provider) -> AskId;
 }
 
 /// How far removing an account reaches.

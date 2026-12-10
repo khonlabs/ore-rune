@@ -24,7 +24,7 @@ use ore_core::{Message, MessageId};
 use ore_ui::{Scheme, format, space};
 use rune::{El, GrowthSpec, ScrollSpec, Selector, col, el, row, text};
 
-use crate::{ReaderHost, bubble, conversation, transcript};
+use crate::{ReaderHost, bubble, conversation, summary, transcript};
 
 /// How many rows beyond those on screen, either way, have their bodies read ahead: about what
 /// the list builds around them.
@@ -99,7 +99,7 @@ pub(crate) fn rows<H: ReaderHost>(host: &H, open: MessageId) -> Rc<Vec<Row>> {
 /// is being gathered.
 pub(crate) fn shown<H: ReaderHost>(host: &H, open: MessageId) -> Vec<MessageId> {
     let store = host.store();
-    if transcript::gathering(host, open) {
+    if transcript::gathering(host, open) || summary::gathering(host, open) {
         return store.conversation(open);
     }
     let near = &host.reader().chat.near;
@@ -172,6 +172,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> 
             .py(space::LG)
             .gap(space::SM)
             .child(conversation::header(host, open, count, None, scheme))
+            .children(summary::card(host, scheme))
             .child(list),
     )
 }

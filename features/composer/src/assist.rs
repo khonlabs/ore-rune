@@ -1,0 +1,426 @@
+//! The writing assistant, in a bar above a composer's actions: it writes the message as the person
+//! tells it, a reply answering what it quotes when they tell it nothing, or writes what they wrote
+//! over: improved, proofread, shorter, more formal or friendlier.
+//!
+//! It works on what is selected in the message, or else on the person's own text, above their
+//! signature and what the message quotes. The message takes no typing while it works, and its
+//! answer goes in as one step ⌘Z takes back. An answer to a message that changed meanwhile (moved
+//! to another account, its signature swapped) is not put in, and says so.
+
+use std::ops::Range;
+
+use ore_ai::{AskId, Context, Failure, Offer, Rewrite, Task, tidy};
+use ore_ui::{icons, space};
+use rune::{El, TextEdit, Tx, col, icon, row, text};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, Menu, MenuItem, State, TextInput,
+};
+
+use crate::dock::ComposerId;
+use crate::writing::{Field, Writing};
+use crate::{ComposerHost, keys};
+
+/// The assistant of one composer.
+#[derive(Debug, Default)]
+pub(crate) struct Assist {
+    /// What the person tells it to write.
+    pub(crate) instructions: TextEdit,
+    pub(crate) phase: Phase,
+    /// Whether the menu of rewrites is open.
+    rewrites: bool,
+}
+
+/// Where the assistant stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// Its bar is closed.
+    #[default]
+    Closed,
+    /// Its bar is open, for the person to ask.
+    Open,
+    /// It is working on what was asked.
+    Working(Job),
+    /// What was asked came to nothing, for this reason.
+    Failed(Problem),
+}
+
+/// What the assistant is working on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Job {
+    /// The request it went as.
+    pub(crate) ask: AskId,
+    pub(crate) kind: Kind,
+    /// Where its answer goes in the message.
+    pub(crate) target: Range<usize>,
+    /// The message as it was asked about: the answer goes in only while it still is.
+    pub(crate) before: String,
+}
+
+/// What the person asked of the assistant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Write,
+    Rewrite(Rewrite),
+}
+
+/// Why what was asked came to nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Problem {
+    /// The provider gave no answer to use.
+    Failed(Failure),
+    /// The message changed while the assistant worked, so its answer wasn't put in.
+    Changed,
+}
+
+/// What happens to the assistant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Event {
+    /// The person opened its bar, or closed it, stopping any work.
+    Toggle,
+    /// What was asked went to the provider.
+    Sent(Job),
+    /// The provider's answer to `ask` came, the message reading `body` now.
+    Came { ask: AskId, answer: Result<String, Failure>, body: String },
+    /// The person stopped waiting.
+    Stop,
+    /// The person put what went wrong aside.
+    Dismiss,
+}
+
+/// What the caller does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Effect {
+    None,
+    /// Put `text` in the message over `target`, as one step to take back.
+    Put {
+        target: Range<usize>,
+        text: String,
+    },
+}
+
+/// Moves `phase` on by `event`: the effect for the caller, and whether what shows changed.
+pub(crate) fn step(phase: &mut Phase, event: Event) -> (Effect, bool) {
+    match (&*phase, event) {
+        (Phase::Closed, Event::Toggle) => {
+            *phase = Phase::Open;
+            (Effect::None, true)
+        }
+        (_, Event::Toggle) => {
+            *phase = Phase::Closed;
+            (Effect::None, true)
+        }
+        (Phase::Closed, Event::Sent(_)) => (Effect::None, false),
+        (_, Event::Sent(job)) => {
+            *phase = Phase::Working(job);
+            (Effect::None, true)
+        }
+        (Phase::Working(job), Event::Came { ask, answer, body }) if job.ask == ask => {
+            let (effect, next) = match answer.map(|answer| tidy(&answer)) {
+                Ok(text) if text.is_empty() => (Effect::None, Phase::Failed(Problem::Failed(Failure::Empty))),
+                Ok(text) if body == job.before => (Effect::Put { target: job.target.clone(), text }, Phase::Open),
+                Ok(_) => (Effect::None, Phase::Failed(Problem::Changed)),
+                Err(why) => (Effect::None, Phase::Failed(Problem::Failed(why))),
+            };
+            *phase = next;
+            (effect, true)
+        }
+        (Phase::Working(_), Event::Stop) | (Phase::Failed(_), Event::Dismiss) => {
+            *phase = Phase::Open;
+            (Effect::None, true)
+        }
+        (_, Event::Came { .. } | Event::Stop | Event::Dismiss) => (Effect::None, false),
+    }
+}
+
+impl Assist {
+    pub(crate) fn is_working(&self) -> bool {
+        matches!(self.phase, Phase::Working(_))
+    }
+
+    /// Whether it waits for the answer to `ask`.
+    fn waits_for(&self, ask: AskId) -> bool {
+        matches!(&self.phase, Phase::Working(job) if job.ask == ask)
+    }
+}
+
+/// The provider's answer to `ask`, something a composer's assistant asked, at `now`. True when a
+/// composer changed: an answer none waits for, its composer closed or the person having stopped,
+/// changes nothing.
+pub fn assisted<H: ComposerHost>(host: &mut H, ask: AskId, answer: Result<String, Failure>, now: f64) -> bool {
+    let Some(writing) = host
+        .dock_mut()
+        .composers_mut()
+        .filter_map(|composer| composer.writing_mut())
+        .find(|writing| writing.assist.waits_for(ask))
+    else {
+        return false;
+    };
+    let body = writing.edit(Field::Body).text.clone();
+    let (effect, changed) = step(&mut writing.assist.phase, Event::Came { ask, answer, body });
+    if let Effect::Put { target, text } = effect {
+        writing.put(target, &text, now);
+    }
+    changed
+}
+
+/// Opens composer `id`'s assistant, the keyboard in what to tell it, or closes it, the keyboard
+/// back where it was; an assistant not yet set up sends the person to Settings instead, and one
+/// the person chose no provider for does nothing.
+pub(crate) fn toggle<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    match host.assistant() {
+        Offer::Off => return,
+        Offer::Unready => return host.set_up_assistant(),
+        Offer::Ready => {}
+    }
+    let Some(writing) = host.dock_mut().writing_mut(id) else { return };
+    step(&mut writing.assist.phase, Event::Toggle);
+    writing.assist.rewrites = false;
+    if writing.assist.phase == Phase::Closed {
+        writing.assist.instructions.focused = false;
+        writing.refocus();
+    } else {
+        writing.blur();
+        writing.assist.instructions.focused = true;
+    }
+}
+
+/// Asks the assistant of composer `id` for `kind`: on what is selected in the message, or on the
+/// person's own text.
+fn ask<H: ComposerHost>(host: &mut H, id: ComposerId, kind: Kind) {
+    let Some(writing) = host.dock().writing(id) else { return };
+    if writing.assist.is_working() {
+        return;
+    }
+    let Some(target) = target(writing, kind) else { return };
+    let body = &writing.edit(Field::Body).text;
+    let picked = body[target.clone()].to_owned();
+    let context = context(host, writing, &picked);
+    let task = match kind {
+        Kind::Write => Task::Write { instructions: writing.assist.instructions.text.trim().to_owned(), context },
+        Kind::Rewrite(how) => Task::Rewrite { text: picked, how, context },
+    };
+    let before = body.clone();
+    let ask = host.assist(task);
+    if let Some(writing) = host.dock_mut().writing_mut(id) {
+        writing.assist.rewrites = false;
+        if kind == Kind::Write {
+            writing.assist.instructions.replace_text(String::new());
+        }
+        step(&mut writing.assist.phase, Event::Sent(Job { ask, kind, target, before }));
+    }
+}
+
+/// Where in `writing`'s message the answer to `kind` goes: what is selected; else, to write, the
+/// person's own text (or the caret where Ore can't tell it), and to rewrite, their own text once
+/// there is some. A rewrite's place leaves out the space around what it rewrites.
+pub(crate) fn target(writing: &Writing, kind: Kind) -> Option<Range<usize>> {
+    let body = writing.edit(Field::Body);
+    let (start, end) = body.range();
+    let picked = if start < end { Some(start..end) } else { writing.draft.own_range() };
+    match kind {
+        Kind::Write => Some(picked.unwrap_or(start..start)),
+        Kind::Rewrite(_) => picked.and_then(|range| trimmed(&body.text, range)),
+    }
+}
+
+/// `range` of `text` without the space around what it holds; none when it holds only space.
+fn trimmed(text: &str, range: Range<usize>) -> Option<Range<usize>> {
+    let held = &text[range.clone()];
+    let start = range.start + (held.len() - held.trim_start().len());
+    let end = range.end - (held.len() - held.trim_end().len());
+    (start < end).then_some(start..end)
+}
+
+/// What the model knows of the message `writing` writes, `notes` the text it works from.
+fn context<H: ComposerHost>(host: &H, writing: &Writing, notes: &str) -> Context {
+    let draft = &writing.draft;
+    let writer =
+        host.store().account(draft.account).map(|account| account.sender(&draft.from).name).unwrap_or_default();
+    Context {
+        writer,
+        to: draft.to.clone(),
+        subject: draft.subject.clone(),
+        draft: notes.to_owned(),
+        quoted: draft.quoted().to_owned(),
+        signs: draft.signs(),
+    }
+}
+
+/// The button among the composer's actions that opens its assistant; none while the person chose
+/// no provider.
+pub(crate) fn button<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit) -> Option<El> {
+    let help = match host.assistant() {
+        Offer::Off => return None,
+        Offer::Unready => "Finish setting up AI in Settings to write with it",
+        Offer::Ready => "Write with AI",
+    };
+    let open = writing.assist.phase != Phase::Closed;
+    let button = IconButton::new(&icons::SPARKLES)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Write with AI")
+        .help(help)
+        .shortcut(keys::ASSIST.to_string())
+        .pressed(open)
+        .on_press(move |host: &mut H| toggle(host, id))
+        .build(k)
+        .key(id.key("assist"));
+    Some(button)
+}
+
+/// The assistant's bar, above the composer's actions, while it is open.
+pub(crate) fn bar<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    let assist = &writing.assist;
+    let content = match &assist.phase {
+        Phase::Closed => return None,
+        Phase::Open => asking::<H>(id, writing, k, layer),
+        Phase::Working(job) => working::<H>(id, job.kind, k),
+        Phase::Failed(problem) => failed::<H>(id, problem, k),
+    };
+    let bar = col()
+        .key(id.key("assist-bar"))
+        .w_full()
+        .px(space::MD)
+        .py(space::SM)
+        .gap(space::SM)
+        .fill(k.c.bg_base)
+        .child(content);
+    Some(col().w_full().child(rune::el().w_full().h(1.0).fill(k.c.border_muted)).child(bar))
+}
+
+/// What to write, and what to write over.
+fn asking<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
+    let replying = !writing.draft.quoted().is_empty();
+    let placeholder = if replying { "Say what to reply, or leave empty to answer" } else { "Say what to write" };
+    let field = TextInput::new(&writing.assist.instructions)
+        .width(None)
+        .label("What to write")
+        .placeholder(placeholder)
+        .leading_icon(&icons::SPARKLES)
+        .on_edit(move |host: &mut H| host.dock_mut().instructions_mut(id))
+        .on_submit(move |host: &mut H, _: &mut Tx| ask(host, id, Kind::Write))
+        .build(k)
+        .key(id.key("assist-instructions"))
+        .grow(1.0)
+        .min_w(0.0);
+    let can_write = replying || !writing.assist.instructions.text.trim().is_empty() || has_own_text(writing);
+    let mut write = Button::new("Write").variant(ButtonVariant::Submit).control_size(ControlSize::Small);
+    if can_write {
+        write = write.on_press(move |host: &mut H| ask(host, id, Kind::Write));
+    } else {
+        write = write.state(State::Disabled);
+    }
+    let rewrite = rewrites::<H>(id, writing, k, layer);
+    row()
+        .w_full()
+        .gap(space::SM)
+        .center_y()
+        .child(field)
+        .child(write.build(k).key(id.key("assist-write")))
+        .child(rewrite)
+}
+
+/// The menu of ways to write what the person wrote over: off while there is nothing to.
+fn rewrites<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
+    let open = writing.assist.rewrites;
+    let mut trigger = Button::new("Rewrite")
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .trailing(icon(k.glyph.chevron_down, 12.0).color(k.c.icon_muted))
+        .help("Write the selection, or your text, over");
+    if target(writing, Kind::Rewrite(Rewrite::Improve)).is_some() {
+        trigger = trigger.on_press(move |host: &mut H| {
+            if let Some(assist) = assist_mut(host, id) {
+                assist.rewrites = !open;
+            }
+        });
+    } else {
+        trigger = trigger.state(State::Disabled);
+    }
+    let menu = Menu::new(id.key("assist-rewrites"))
+        .label("Rewrite")
+        .trigger(trigger.build(k).key(id.key("assist-rewrite")))
+        .open(open)
+        .on_close(move |host: &mut H| {
+            if let Some(assist) = assist_mut(host, id) {
+                assist.rewrites = false;
+            }
+        });
+    let items = Rewrite::ALL.map(|how| {
+        MenuItem::new(how.title())
+            .key(id.key(&format!("assist-rewrite-{how:?}").to_lowercase()))
+            .on_select(move |host: &mut H| ask(host, id, Kind::Rewrite(how)))
+    });
+    items.into_iter().fold(menu, Menu::item).build(k, layer)
+}
+
+fn working<H: ComposerHost>(id: ComposerId, kind: Kind, k: &Kit) -> El {
+    let words = match kind {
+        Kind::Write => "Writing…",
+        Kind::Rewrite(_) => "Rewriting…",
+    };
+    let stop = Button::new("Stop")
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .on_press(move |host: &mut H| {
+            if let Some(assist) = assist_mut(host, id) {
+                step(&mut assist.phase, Event::Stop);
+            }
+        })
+        .build(k)
+        .key(id.key("assist-stop"));
+    row()
+        .key(id.key("assist-working"))
+        .w_full()
+        .gap(space::SM)
+        .center_y()
+        .child(Loader::new().size(space::MD).color(k.c.icon_faint).build(k))
+        .child(text(words).font(k.ty.ui).color(k.c.text_muted).grow(1.0))
+        .child(stop)
+}
+
+fn failed<H: ComposerHost>(id: ComposerId, problem: &Problem, k: &Kit) -> El {
+    let words = match problem {
+        Problem::Failed(why) => why.to_string(),
+        Problem::Changed => "The message changed while the assistant was writing, so it left it as it was.".to_owned(),
+    };
+    let mut actions = row().gap(space::SM).center_y();
+    if matches!(problem, Problem::Failed(why) if why.needs_setup()) {
+        actions = actions.child(
+            Button::new("Open Settings")
+                .control_size(ControlSize::Small)
+                .on_press(|host: &mut H| host.set_up_assistant())
+                .build(k)
+                .key(id.key("assist-settings")),
+        );
+    }
+    actions = actions.child(
+        Button::new("OK")
+            .variant(ButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .on_press(move |host: &mut H| {
+                if let Some(assist) = assist_mut(host, id) {
+                    step(&mut assist.phase, Event::Dismiss);
+                }
+            })
+            .build(k)
+            .key(id.key("assist-dismiss")),
+    );
+    row()
+        .w_full()
+        .gap(space::SM)
+        .center_y()
+        .child(text(words).key(id.key("assist-failed")).font(k.ty.ui).color(k.c.warning.fg).wrap().grow(1.0).min_w(0.0))
+        .child(actions)
+}
+
+/// Whether the person has written anything of their own to write from.
+fn has_own_text(writing: &Writing) -> bool {
+    writing.draft.own_range().is_some_and(|own| !writing.draft.text[own].trim().is_empty())
+}
+
+fn assist_mut<H: ComposerHost>(host: &mut H, id: ComposerId) -> Option<&mut Assist> {
+    host.dock_mut().writing_mut(id).map(|writing| &mut writing.assist)
+}
+
+#[cfg(test)]
+mod tests;
