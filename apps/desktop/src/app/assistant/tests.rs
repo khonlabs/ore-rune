@@ -539,3 +539,53 @@ fn the_person_reads_in_the_language_they_chose_else_their_computers_else_english
     assert!(app.change_ai(Change::Language(Some(Language::Japanese))));
     assert_eq!(app.reads_in(), Language::Japanese);
 }
+
+/// Scrolls Settings' page until `key` shows whole, as the person would, then clicks it.
+fn click_in_settings(rt: &mut rune::Runtime<App>, woken: &std::sync::mpsc::Receiver<()>, key: &str) {
+    let rect = |rt: &rune::Runtime<App>, found: &dyn Fn(&str) -> bool| {
+        let element = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref().is_some_and(found));
+        element.unwrap_or_else(|| panic!("{key} shows in Settings")).rect
+    };
+    for _ in 0..24 {
+        let [px, top, pw, ph] = rect(rt, &|found| found.starts_with("settings-page-"));
+        let [_, y, _, h] = rect(rt, &|found| found == key);
+        if y >= top && y + h <= top + ph {
+            break;
+        }
+        rt.wheel(px + pw / 2.0, top + ph / 2.0, if y < top { 60.0 } else { -60.0 });
+        settle(rt, woken);
+    }
+    click(rt, woken, key);
+}
+
+#[test]
+fn a_style_is_learned_from_the_mail_an_account_sent_and_kept_as_its_own() {
+    use ore_core::fixture::{PERSONAL, WORK};
+    let provider = Scripted::answering(openai);
+    let (mut rt, woken) = reading_with(provider.clone());
+    rt.update(|app, _| app.set_up_assistant());
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Too little mail sent from this account"), "the personal account sent one message");
+    click_in_settings(&mut rt, &woken, &format!("settings-ai-style-{}-learn", PERSONAL.0));
+    // The page lists the provider's models as it opens: no mail goes with that.
+    let asked = |provider: &Scripted| -> Vec<Request> {
+        provider.sent().into_iter().filter(|sent| !sent.url.ends_with("/models")).collect()
+    };
+    assert!(asked(&provider).is_empty(), "nothing goes for it");
+
+    click_in_settings(&mut rt, &woken, &format!("settings-ai-style-{}-learn", WORK.0));
+    let [sent] = asked(&provider).try_into().unwrap();
+    let asked = String::from_utf8_lossy(&sent.body).into_owned();
+    assert!(asked.contains("<emails>\\n"), "the mail sent went, fenced: {asked}");
+    assert!(asked.contains("The sync engine now resumes"), "read off the disk, whole: {asked}");
+    assert!(asked.contains("Rune migration plan") || asked.contains("moving Ore to Rune"), "{asked}");
+    assert!(!asked.contains("Chiang Mai"), "another account's mail stays out: {asked}");
+
+    let work = rt.state.store.account(WORK).unwrap().email.clone();
+    let personal = rt.state.store.account(PERSONAL).unwrap().email.clone();
+    let setup = rt.state.assistant.setup();
+    assert_eq!(setup.style(&work), "- They met on Friday.\n- Nok sends the deck.");
+    assert_eq!(setup.style(&personal), "");
+    assert!(on_screen(&rt, &format!("settings-ai-style-{}-guide", WORK.0)), "the guide opens to read");
+    assert!(shows(&rt, "The assistant writes this way from this account."));
+}

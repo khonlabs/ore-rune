@@ -21,19 +21,19 @@ fn with(provider: Provider) -> Runtime<Host> {
 }
 
 /// Draws the window again once its state was changed from outside, as the host's answers do.
-fn redraw(rt: &mut Runtime<Host>) {
+pub(crate) fn redraw(rt: &mut Runtime<Host>) {
     rt.invalidate();
     settle(rt);
 }
 
-fn type_into(rt: &mut Runtime<Host>, key: &str, typed: &str) {
+pub(crate) fn type_into(rt: &mut Runtime<Host>, key: &str, typed: &str) {
     rt.click(key);
     settle(rt);
     rt.key(KeyEvent { key: Key::Text(typed.to_owned()), mods: Mods::default() });
     settle(rt);
 }
 
-fn text_of(rt: &Runtime<Host>, key: &str) -> Option<String> {
+pub(crate) fn text_of(rt: &Runtime<Host>, key: &str) -> Option<String> {
     element(rt, |e| e.key.as_deref() == Some(key)).and_then(|e| e.text)
 }
 

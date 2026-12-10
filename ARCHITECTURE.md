@@ -69,9 +69,11 @@ ore-rune/
 │           │               ใส่ของที่ดาวน์โหลดแล้วตอน quit หรือ Restart to Update (แถวใน Settings, ปุ่มท้าย sidebar, เมนู Ore),
 │           │               ใส่ไม่ได้หลังผู้ใช้กด Restart → notice; `khon_labs()` = `ore_update::Updater` บน Mac และ Windows
 │           ├── app/assistant ผู้ช่วย AI บน key ของผู้ใช้: `Assistant` (`Setup` + worker `ore-ai` ถามได้ 3 อันพร้อมกัน) ถาม
-│           │               model, ขอรายชื่อ model, เก็บ/ลืม key ใน `Vault`; คำตอบกลับไปตาม `Purpose` (สรุปของ reader,
-│           │               ผู้ช่วยเขียนของ composer, แชตข้างเมล); `Offline` = demo, scene และ test ไปไม่ถึง provider
-│           │               · assistant/reads.rs (`Reads`: คำถามของแชตรอ body ของเมลที่ถามถึง ทีละ 8 ผ่าน `Bodies`)
+│           │               model, ขอรายชื่อ model, เก็บ/ลืม key ใน `Vault`; คำตอบกลับไปตาม `Purpose` (สรุปและคำแปลของ
+│           │               reader, ผู้ช่วยเขียนของ composer, แชตข้างเมล, Writing Style ของ settings); `Offline` = demo,
+│           │               scene และ test ไปไม่ถึง provider
+│           │               · assistant/reads.rs (`Reads`: คำถามของแชต และ style ที่กำลังเรียน รอ body ของเมลที่ต้อง
+│           │                 อ่าน ทีละ 8 ผ่าน `Bodies`)
 │           │               · assistant/coming.rs (`Coming`: คำตอบที่ worker เขียนมาทีละส่วน + ธง Stop)
 │           ├── app/scenes  scene ของ `--snap` (จัด demo ให้แต่ละภาพ); scenes/calendar: ปฏิทิน, scenes/assistant: provider
 │           │               ของ demo ใน memory ที่ตอบแบบ Claude
@@ -165,8 +167,9 @@ ore-rune/
 │   │                       model), `Failure` (ประโยคที่บอกผู้ใช้), `Text` (คำตอบเป็นย่อหน้า หัวข้อ และรายการ), `Asking`;
 │   │                       แชต: `Source` (conversation, เมลที่เลือก, คน, คำค้น) → `read` → `Reading` (เมลมีเลขกำกับ
 │   │                       `Numbers`) → `brief` (เขียนลง `<mail>` ตามงบ), `Question` + `Starter`, `Reply` (`Part::Said` /
-│   │                       `Part::Draft`, `cites`), `Listening` (คำตอบแบบ stream ของแต่ละ provider), `style` (ตัวอย่างและ
-│   │                       style guide ของ Write in My Style), `Language`
+│   │                       `Part::Draft`, `cites`), `Listening` (คำตอบแบบ stream ของแต่ละ provider), `style` (Write in My
+│   │                       Style: เมลที่ account ส่งเอง `sent`, ตัวอย่าง `samples`, style guide `guide`, address ที่เก็บ
+│   │                       `kept_under`), `Language`
 │   ├── ore-calendar/       ปฏิทินแบบ domain ล้วน (ไม่มี UI/IO): Calendar (+ `CalendarEdit`: ค่าที่ sheet Calendar
 │   │                       Settings แก้และการเปลี่ยนที่มันได้), Event (+ `EventId` ของแถวและ occurrence),
 │   │                       EventTime/InstanceStart (เวลา + zone IANA), Rule + Recurrence (RRULE/RDATE/EXDATE/EXRULE),
@@ -2726,7 +2729,7 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
     commit + push repo updates (deploy key) และสร้าง GitHub release
   - ไฟล์เกิน 25 MiB (ขีดของ Pages) ไม่ปล่อย
 
-## ผู้ช่วย AI (`ore-ai`, `reader/summary`, `reader/translation`, `composer/assist`, `features/assistant`, `settings/ai`, `app/assistant`)
+## ผู้ช่วย AI (`ore-ai`, `reader/summary`, `reader/translation`, `composer/assist`, `features/assistant`, `settings/ai`, `settings/ai/style`, `app/assistant`)
 
 ผู้ใช้เอา key ของตัวเองมา (BYOK): OpenAI, Google Gemini, Anthropic Claude หรือ server ใดก็ได้ที่พูด Chat Completions ของ
 OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server กลาง ไม่ส่งอะไรจนผู้ใช้เลือก provider และไม่ส่งอะไรนอกจาก
@@ -2781,10 +2784,31 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
 - **เขียน (`composer/assist`)** — แถบ `<id>-assist-bar` เหนือปุ่ม Send, เปิด/ปิดด้วยปุ่ม ✦ หรือ ⌘J (Message › Write with AI…):
   state machine `Phase`: Closed → Open → Working(Job) → (ใส่ข้อความ) Open | Failed(Problem). Write: คำสั่งของผู้ใช้ (ว่าง = ตอบเมลที่
   quote) → ข้อความแทนส่วนที่เลือก หรือส่วนที่ผู้ใช้เขียนเอง (`Draft::own_range`: ไม่รวม quote และ signature) หรือที่ caret;
-  Rewrite › ห้าแบบกับส่วนที่เลือกหรือส่วนของผู้ใช้ แล้วตามด้วย Translate To › (`Rewrite::Translate(Language)`, เมนูย่อยของ
+  Rewrite › ห้าแบบกับส่วนที่เลือกหรือส่วนของผู้ใช้ (+ **Sound Like Me** = `Rewrite::MyStyle`, `assist-rewrite-mystyle`, เฉพาะเมื่อ
+  account ที่เมลนี้ส่งออกมี style guide: `style_of` = `Setup::style(style::kept_under(store, draft.from))`) แล้วตามด้วย Translate To › (`Rewrite::Translate(Language)`, เมนูย่อยของ
   `Language::ALL`; state ของเมนู = `Rewrites`: Closed / Open / Languages) โดยภาษาของเมลที่กำลังตอบขึ้นเป็นรายการตรง ๆ
   ("Translate to Japanese") เมื่อข้อความของผู้ใช้ยังไม่ได้อยู่ในภาษานั้น (`likely_language`). body อ่านอย่างเดียวระหว่างรอ; ใส่เป็น undo group เดียว (⌘Z คืนทั้งก้อน) แล้วเลือก
   ข้อความใหม่ไว้; body เปลี่ยนระหว่างรอ (`before` ≠ ตอนนี้) → `Problem::Changed` ไม่ทับสิ่งที่ผู้ใช้พิมพ์; Stop = ทิ้งคำตอบ
+- **เขียนแบบฉัน (`ore_ai::style`, `settings/ai/style`)** — style เป็นของ **account**: style guide สั้น ๆ (ข้อความล้วน ไม่เกิน
+  `MOST_GUIDE` = 1,200 ตัวอักษร) เก็บใน `Setup::styles` ใต้ address ของ account (`Change::Style { address, guide }`, prefs
+  `ai.styles`; ว่าง = ลบ); alias ของ account ใช้ guide เดียวกัน (`style::kept_under(store, from)`). ไม่มีอะไรถูกเรียนเอง: section
+  **Writing Style** ของ Settings › AI บอกก่อนว่าจะส่งอะไร ("Ore sends {provider} the newest 30 messages you sent from an
+  account, once, and keeps only the short guide…", `settings-ai-style-about`) แล้วมีแถวต่อ account
+  (`settings-ai-style-{id}-{state|learn|stop|dismiss|edit|guide|remove}`): **Learn from Sent Mail** →
+  `SettingsHost::learn_style(id) -> AskId` → `App::learn_style`: `style::sent(store, id)` = ฉบับใหม่สุดไม่เกิน `MOST_SAMPLES`
+  (30) ใน Sent ของ account ที่ส่งจาก address ของมันเอง (ไม่ใช่ draft) → `Assistant::learn_style` ฝากไว้ใน `Reads`
+  (`About::Style`) จน body มา (ไม่มี → preview) → `style::samples` (ข้อความล้วนของส่วนที่เขียนเอง, ฉบับละไม่เกิน
+  `MOST_OF_A_SAMPLE`, คั่นด้วย `---`) → `Task::LearnStyle { samples }` (`<emails>`, "Describe the style only") ด้วย
+  `Purpose::Style` (Stop ได้เหมือนแชต) → `settings::style_learned(host, ask, Result<String, Unlearned>)` → `style::guide`
+  (ตัด Markdown เหลือบรรทัดล้วน) เก็บแล้วเปิด editor ให้อ่าน. state machine `Learning`: Idle → Working { account, ask } →
+  Idle (เก็บ guide = `Effect::Keep`) | Failed { account, why } (`Unlearned::TooFew` เมื่อเมลที่พูดอะไรมีไม่ถึง
+  `FEWEST_SAMPLES` = 3, หรือ `Failed(Failure)`; Try Again / OK); `step(&mut Learning, Event) -> (Effect, changed)`; เรียนทีละ
+  account, Stop → `Effect::Stop(ask)` → `SettingsHost::stop_learning` (เมลที่ยังไม่อ่านถูกปล่อย, connection ปิด), คำตอบที่มาทีหลัง
+  ไม่ตรง `AskId` → ไม่สนใจ. ปุ่ม Learn ปิดอยู่พร้อมเหตุผลเมื่อผู้ช่วยยังไม่ Ready ("Finish setting up the assistant above…") หรือ
+  account ส่งเมลยังไม่ถึง 3 ฉบับ ("Too little mail sent from this account…"). guide เป็นของผู้ใช้: `TextArea` 8 บรรทัด
+  (`Styles::editing`) เก็บทุกครั้งที่พิมพ์, **Remove** ลบ, Learn Again เขียนทับ. ใช้ที่: Write ของ composer และ draft ของแชต
+  (`Context::style` / `Question::style` → "write as this guide describes", model อ่านไม่เกิน `MOST_STYLE` = 2,000 ตัวอักษร) และ
+  Rewrite › Sound Like Me
 - **แชตข้างเมล (`features/assistant`)** — แผง `assistant` กว้าง 360 ข้าง reader, เปิด/ปิดด้วยปุ่ม ✦ ท้าย toolbar
   (`assistant-button`), ⌘J หรือ View › Show/Hide Assistant; ยังไม่ Ready → พาไป Settings › AI, ไม่มี provider → ไม่มีปุ่ม.
   แชตเป็นของสิ่งที่มันถามถึง (`Chat::about`): เมลที่เปิดอยู่ = ทั้ง conversation (`Source::Conversation`), เลือกหลายฉบับ = ฉบับ
@@ -2811,7 +2835,10 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   `assistant::add`: ฉบับเดียว = ทั้ง conversation, หลายฉบับ = `Source::Messages`). ชิปของสิ่งที่เพิ่มมีปุ่มเอาออก
   (`assistant-source-{n}-remove`), ชิปบอก "12 of 40" เมื่ออ่านเฉพาะฉบับใหม่สุด; New Chat คงเมลที่เพิ่มไว้. กด `[n]` ที่อ้างเมล
   นอก conversation → `visit`: reader เปิดเมลนั้นแต่แชตเดิมยังอยู่ (`Panel::visiting`) จนผู้ใช้เลือกเมลอื่นเอง
-- **คำถามของแชต (`app/assistant/reads`)** — `AssistantHost::ask(Asked { reading, question })` → `Assistant::ask_about`: คำถามรอ
+- **คำถามของแชต (`app/assistant/reads`)** — `Reads` ถือทุกอย่างที่รออ่านเมลก่อนถาม: `Read { ask, about, said }` โดย
+  `About::Chat(Asked)` (เก็บเป็น Markdown) หรือ `About::Style(Vec<MessageId>)` (เก็บเป็นข้อความล้วน); `ready(store)` คืน
+  `Ready::Chat { ask, task, left_out }` หรือ `Ready::Style { ask, samples }` (`None` = ตัวอย่างไม่พอ).
+  `AssistantHost::ask(Asked { reading, question })` → `Assistant::ask_about`: คำถามรอ
   ใน `Reads` จน body ของทุกฉบับใน `Reading` มา (ทีละ 8 ผ่าน `Bodies::refresh(.., read, ..)` ซึ่งปล่อย body ที่ reader ไม่ได้แสดง
   ทันทีที่จดคำพูดแล้ว; body ที่ไม่มี → ใช้ preview) แล้ว `ore_ai::brief` เขียนเมลลง `<mail>` มีเลขกำกับ (ฉบับที่เกินงบ → `left_out`
   บอกผู้ใช้ใต้คำตอบ) → `Task::Chat(Question)` → `chat::sent`
@@ -2823,11 +2850,13 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   อยู่ไหน, นอกนั้นเปิด/ปิดแผงข้างเมล; menu bar แสดงคีย์ข้างรายการเดียวเสมอ (`keys::offer` / `keys::composing`)
 - **app (`app/assistant`)** — `Assistant::ask(Purpose, Task) -> AskId`: ยังไม่ Ready → `NotSetUp` ทันที; worker เริ่มไม่ได้ →
   คำตอบล้มทันทีแทนการค้าง. `poll_assistant` ส่งคำตอบตาม `Purpose` (`reader::summarized`, `reader::translated`,
-  `composer::assisted`, `assistant::answered`), ขอรายชื่อ model เมื่อหน้า AI ต้องการ (`settings::wants_models`), รับผลของ keep/forget; `is_settled` รอ
+  `composer::assisted`, `assistant::answered`, `settings::style_learned`), ขอรายชื่อ model เมื่อหน้า AI ต้องการ (`settings::wants_models`), รับผลของ keep/forget; `is_settled` รอ
   `Assistant::is_idle` (รวมคำถามที่ยังรออ่านเมล). `Outside::own` = `Http` ของ Ore + `SystemKeychain`, `Outside::memory` =
-  `Offline` + `MemoryKeychain`; scene `settings-ai`, `settings-ai-claude`, `settings-ai-compatible`, `reading-summary`,
+  `Offline` + `MemoryKeychain`; scene `settings-ai`, `settings-ai-claude`, `settings-ai-style` (เรียน style ของ account Work แล้วเปิด
+  guide; section อยู่ใต้ fold ของหน้า — ดูด้วย `--script` ที่ scroll หน้า), `settings-ai-compatible`, `reading-summary`,
   `reading-translated`, `compose-assist`, `assistant`, `assistant-chat`, `assistant-adding` ใช้ provider ของ demo ใน memory
-  (ดูว่า request ทำงานกับอะไรจาก tag ที่ขึ้นบรรทัดของตัวเอง: `<mail>`, `<text>`)
+  (ดูว่า request ทำงานกับอะไรจาก tag ที่ขึ้นบรรทัดของตัวเอง: `<mail>`, `<text>`, `<emails>`). demo มีเมลที่ account Work ส่งเอง
+  3 ฉบับ (พอให้เรียน style) และ Personal 1 ฉบับ (แถวของมันบอกว่ายังน้อยเกินไป)
 
 ## Feature pattern
 

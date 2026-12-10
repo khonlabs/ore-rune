@@ -1,5 +1,6 @@
-//! AI: the provider the assistant asks, with the person's own API key, the model it asks, and
-//! the language it answers and translates in. Nothing is sent until the person chooses a provider;
+//! AI: the provider the assistant asks, with the person's own API key, the model it asks, the
+//! language it answers and translates in, and how the person writes from each account
+//! ([`style`]). Nothing is sent until the person chooses a provider;
 //! then only what they ask the assistant about, when they ask. The key goes from its field to the
 //! system's credential store and is never shown again ([`SettingsHost::keep_key`]); the models are
 //! listed by the provider once it can be reached ([`wants_models`]), and one is typed where it
@@ -17,6 +18,10 @@ use rune_kit::{
 };
 
 use crate::{Page, SettingsHost};
+
+pub(crate) mod style;
+
+use style::Styles;
 
 /// The provider choice that is none: the assistant is off.
 const OFF: &str = "off";
@@ -53,6 +58,8 @@ pub struct AiPage {
     keeping: Asking<()>,
     /// The models the chosen provider lists.
     models: Asking<Vec<String>>,
+    /// How the person writes from each account: one being learned, one open to change.
+    pub(crate) styles: Styles,
 }
 
 impl Default for AiPage {
@@ -65,6 +72,7 @@ impl Default for AiPage {
             models_menu: ComboboxState::default(),
             keeping: Asking::Idle,
             models: Asking::Idle,
+            styles: Styles::default(),
         }
     }
 }
@@ -86,6 +94,7 @@ impl AiPage {
     pub(crate) fn close(&mut self) {
         self.menu = None;
         self.models_menu.close();
+        self.styles.close();
     }
 
     /// Opens `menu`, or closes it where it is the one open.
@@ -151,11 +160,12 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> E
     rows.push(key_row::<H>(setup, page, provider, k));
     rows.push(model_row(host, provider, k, layer));
     rows.push(language_row(host, k, layer));
-    col().w_full().gap(space::LG).child(section(k, "Assistant", rows)).child(section(
-        k,
-        "Privacy",
-        vec![privacy(provider, k)],
-    ))
+    col()
+        .w_full()
+        .gap(space::LG)
+        .child(section(k, "Assistant", rows))
+        .child(style::view(host, provider, k))
+        .child(section(k, "Privacy", vec![privacy(provider, k)]))
 }
 
 fn provider_row<H: SettingsHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {

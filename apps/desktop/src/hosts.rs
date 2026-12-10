@@ -277,6 +277,14 @@ impl SettingsHost for App {
     fn forget_key(&mut self, provider: ore_ai::Provider) -> AskId {
         self.assistant.forget(provider)
     }
+
+    fn learn_style(&mut self, id: AccountId) -> AskId {
+        App::learn_style(self, id)
+    }
+
+    fn stop_learning(&mut self, ask: AskId) {
+        self.assistant.stop(ask);
+    }
 }
 
 impl MessageListHost for App {

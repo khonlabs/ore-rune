@@ -176,6 +176,7 @@ pub(crate) const SCENES: &[Scene] = &[
         assistant::claude(s);
         s.set_up_assistant();
     }),
+    ("settings-ai-style", assistant::styled),
     // …a server on this computer that speaks OpenAI's API, asked without a key.
     ("settings-ai-compatible", |s: &mut App| {
         assistant::compatible(s);

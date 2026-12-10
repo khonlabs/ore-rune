@@ -1,5 +1,32 @@
+use ore_core::{AccountEdit, SenderAlias, fixture};
+
 use super::*;
 use crate::Task;
+
+#[test]
+fn a_style_is_learned_from_the_newest_mail_an_account_sent_itself() {
+    let store = fixture::demo();
+    let work = store.mailbox(fixture::WORK_SENT).unwrap().account;
+    let learned = sent(&store, work);
+    assert!(!learned.is_empty());
+    let owner = store.account(work).unwrap();
+    assert!(learned.iter().all(|&id| owner.can_send_from(&store.message(id).unwrap().from.email)));
+    let dates: Vec<_> = learned.iter().map(|&id| store.message(id).unwrap().received).collect();
+    assert!(dates.windows(2).all(|pair| pair[0] >= pair[1]), "newest first");
+    assert!(learned.len() <= MOST_SAMPLES);
+    assert_eq!(sent(&store, AccountId(9_999)), [], "no such account, nothing to learn from");
+}
+
+#[test]
+fn a_style_is_kept_under_its_accounts_address_whichever_of_its_addresses_writes() {
+    let mut store = fixture::demo();
+    let alias = SenderAlias::new("nok@alias.example");
+    store.edit_account(fixture::WORK, AccountEdit::Aliases(vec![alias])).unwrap();
+    let account = store.account(fixture::WORK).unwrap();
+    assert_eq!(kept_under(&store, &account.email.to_uppercase()), account.email);
+    assert_eq!(kept_under(&store, "Nok@Alias.example"), account.email);
+    assert_eq!(kept_under(&store, "someone@elsewhere.example"), "someone@elsewhere.example");
+}
 
 #[test]
 fn samples_are_written_out_apart_the_empty_ones_left_out() {

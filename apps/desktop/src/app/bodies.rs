@@ -363,17 +363,17 @@ impl Bodies {
 }
 
 impl App {
-    /// Reads the bodies the reader shows and loads their pictures, and reads those the chat's
-    /// questions wait for, a few at a time until none that came is left unread.
+    /// Reads the bodies the reader shows and loads their pictures, and reads those the
+    /// assistant's requests wait for, a few at a time until none that came is left unread.
     pub(crate) fn refresh_bodies(&mut self) -> bool {
         let shown = reader::shown(self);
         let from_web: HashSet<MessageId> =
             shown.iter().copied().filter(|&message| reader::loads_remote_images(self, message)).collect();
         let mut changed = false;
         loop {
-            let read = self.read_for_chat();
+            let read = self.read_for_assistant();
             changed |= self.bodies.refresh(&mut self.disk, &shown, &read, |message| from_web.contains(&message));
-            if !self.take_read_for_chat() {
+            if !self.take_read_for_assistant() {
                 return changed;
             }
         }

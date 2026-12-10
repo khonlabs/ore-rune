@@ -374,7 +374,10 @@ pub(crate) fn ask<H: AssistantHost>(host: &mut H, question: &str) {
         question: Question {
             mail: String::new(),
             said: chat.turns(question),
-            style: writer.as_ref().map(|writer| setup.style(&writer.email).to_owned()).unwrap_or_default(),
+            style: writer
+                .as_ref()
+                .map(|writer| setup.style(ore_ai::style::kept_under(store, &writer.email)).to_owned())
+                .unwrap_or_default(),
             writer: writer.map(|writer| writer.name).unwrap_or_default(),
             answer_in: setup.language,
             today: format::long_date(now),

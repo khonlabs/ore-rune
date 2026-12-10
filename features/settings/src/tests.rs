@@ -43,6 +43,9 @@ pub(crate) struct Host {
     pub(crate) keys: Vec<(ore_ai::Provider, Option<String>)>,
     /// The last request made of the credential store or of a provider.
     pub(crate) asked: u64,
+    /// The accounts whose style was asked for, in turn, and the requests stopped.
+    pub(crate) styles_asked: Vec<AccountId>,
+    pub(crate) stopped: Vec<ore_ai::AskId>,
 }
 
 impl SettingsHost for Host {
@@ -155,6 +158,15 @@ impl SettingsHost for Host {
         self.keys.push((provider, None));
         self.ask()
     }
+
+    fn learn_style(&mut self, id: AccountId) -> ore_ai::AskId {
+        self.styles_asked.push(id);
+        self.ask()
+    }
+
+    fn stop_learning(&mut self, ask: ore_ai::AskId) {
+        self.stopped.push(ask);
+    }
 }
 
 impl Host {
@@ -203,6 +215,8 @@ pub(crate) fn window() -> Runtime<Host> {
         ai: ore_ai::Setup::default(),
         keys: Vec::new(),
         asked: 0,
+        styles_asked: Vec::new(),
+        stopped: Vec::new(),
     };
     let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

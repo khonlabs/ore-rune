@@ -8,6 +8,7 @@ use ore_ai::{Change, Provider, Setup, Starter};
 use ore_core::{Secret, fixture};
 use ore_feature_assistant as chat;
 use ore_feature_reader as reader;
+use ore_feature_settings as settings;
 use ore_keychain::{MemoryKeychain, Vault};
 use ore_net::{FetchError, Http, Method, Request, Response};
 
@@ -27,27 +28,31 @@ const DRAFT: &str = r#"{"stop_reason":"end_turn","content":[{"type":"text","text
 const OPENING_TRANSLATED: &str = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"Hello,\n\nAttached is round two of the Reader page draft. This round the spacing between headings and body is all on the 8 pt grid, and the Archive button has moved up to the toolbar, as we discussed.\n\nPloy"}]}"#;
 const ANSWER_TRANSLATED: &str = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"I've added the empty and loading states. If they look fine, I'll start on the Composer page tomorrow.\n\n• Empty: no message chosen yet, says how many messages the mailbox holds\n• Loading: shows the preview until the body is ready\n\nPage\tStatus\tDue\nReader\tDone\tToday\nComposer\tStarts tomorrow\t12 Dec\n\nAll the files are on the Reader round two page.\n\nPloy"}]}"#;
 
+/// How the demo provider says the work account writes, from the mail it sent.
+const STYLE: &str = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"- Opens with \"Hi\" and the first name in English, with no greeting in Thai\n- Gets to the point in the first sentence; two or three short sentences a message\n- Asks for one thing at a time, politely: \"Could you…\", \"ขอให้ลอง…นะครับ\"\n- Thai mail ends its sentences with ครับ and stays warm, never stiff\n- Signs off \"Thanks,\" then \"Nok\" on its own line\n- No exclamation marks, no emoji"}]}"#;
+
 /// The models the demo provider offers, newest first.
 const MODELS: &str = r#"{"data":[
     {"id":"claude-fable-5-2"},{"id":"claude-opus-5-5"},{"id":"claude-sonnet-5-5"},{"id":"claude-haiku-5-5"}
 ]}"#;
 
 /// The demo's provider, in memory: it lists its models, sums up any conversation as it does the
-/// design one, translates any text as it does that one's messages, and answers any question of
-/// the chat's with a reply to it.
+/// design one, translates any text as it does that one's messages, answers any question of the
+/// chat's with a reply to it, and describes any mail sent as the work account's style.
 struct DemoProvider;
 
 impl Http for DemoProvider {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
         // Listing the models is the one thing asked with GET. Every other request names each tag
         // in its ground rules, so what it works on is told by the tag that opens a line of its
-        // own: the chat's mail numbered as `<mail>`, a translation's `<text>`. Of Ploy's two
-        // messages, only her answer speaks of the Composer.
+        // own: the chat's mail numbered as `<mail>`, a translation's `<text>`, the `<emails>` a
+        // style is learned from. Of Ploy's two messages, only her answer speaks of the Composer.
         let asked = String::from_utf8_lossy(&request.body);
         let works_on = |tag: &str| asked.contains(&format!("<{tag}>\\n"));
         let body = match request.method {
             Method::Get => MODELS,
             _ if works_on("mail") => DRAFT,
+            _ if works_on("emails") => STYLE,
             _ if works_on("text") && asked.contains("Composer") => ANSWER_TRANSLATED,
             _ if works_on("text") => OPENING_TRANSLATED,
             _ => SUMMARY,
@@ -91,6 +96,14 @@ pub(super) fn compatible(s: &mut App) {
             Change::Model(Provider::Compatible, "llama3.3".to_owned()),
         ],
     );
+}
+
+/// Settings on AI, how the person writes from the work account learned from the mail it sent,
+/// its guide open to read and change.
+pub(super) fn styled(s: &mut App) {
+    claude(s);
+    s.set_up_assistant();
+    settings::learn_style(s, fixture::WORK);
 }
 
 /// The design conversation read in English: Ploy's messages translated where they stand, the

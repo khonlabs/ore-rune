@@ -209,7 +209,7 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
                         .child(fields::body::<H>(id, writing, scheme)),
                 )
                 .children(files::chips::<H>(id, writing, scheme))
-                .children(assist::bar::<H>(id, writing, k, layer))
+                .children(assist::bar(host, id, writing, k, layer))
                 .child(actions::<H>(host, id, writing, k)),
             // Until what it starts from is read, a reply or a draft written elsewhere takes no
             // typing, which that would write over.

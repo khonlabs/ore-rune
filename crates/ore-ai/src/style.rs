@@ -1,10 +1,14 @@
 //! How the person writes, for a model to write as they do.
 //!
-//! Ore learns it when the person asks: a model reads messages they sent and describes how they
-//! sound, never what they said ([`Task::LearnStyle`]). The description is theirs to read and to
-//! change, and goes with what the assistant writes for them from then on.
+//! Ore learns it when the person asks, an account at a time: a model reads the newest messages
+//! they sent from it ([`sent`]) and describes how they sound, never what they said
+//! ([`Task::LearnStyle`]). The description is theirs to read and to change, is kept under the
+//! account's address ([`kept_under`]), and goes with what the assistant writes for them from that
+//! account from then on.
 //!
 //! [`Task::LearnStyle`]: crate::Task::LearnStyle
+
+use ore_core::{AccountId, MailStore, MailboxRole, MessageId, Scope};
 
 use crate::prompt::{GROUND_RULES, MOST_READ, Prompt, fenced, fit};
 use crate::text::tidy;
@@ -23,6 +27,26 @@ pub const MOST_GUIDE: usize = 1_200;
 
 /// What stands between two messages written out for a model.
 const BETWEEN: &str = "\n\n---\n\n";
+
+/// The messages a style is learned from for `account`: the newest [`MOST_SAMPLES`] in its Sent
+/// mailbox that went out from one of its own addresses, newest first.
+pub fn sent(store: &MailStore, account: AccountId) -> Vec<MessageId> {
+    let (Some(owner), Some(mailbox)) = (store.account(account), store.mailbox_with_role(account, MailboxRole::Sent))
+    else {
+        return Vec::new();
+    };
+    let sent = store.messages_in(Scope::Mailbox(mailbox.id));
+    let written = sent.iter().filter(|&&id| {
+        store.message(id).is_some_and(|message| owner.can_send_from(&message.from.email)) && !store.is_draft(id)
+    });
+    written.copied().take(MOST_SAMPLES).collect()
+}
+
+/// The address the style of mail written from `from` is kept under: that of the account that
+/// sends from it, whose aliases write as it does, or `from` itself where no account does.
+pub fn kept_under<'a>(store: &'a MailStore, from: &'a str) -> &'a str {
+    store.accounts().iter().find(|account| account.can_send_from(from)).map_or(from, |account| &account.email)
+}
 
 /// `texts`, what messages the person sent say in their own words, written out for a model to
 /// learn their style from: the first [`MOST_SAMPLES`] that say anything, each cut short. With it,

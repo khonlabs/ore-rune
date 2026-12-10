@@ -1,6 +1,7 @@
 //! The writing assistant, in a bar above a composer's actions: it writes the message as the person
 //! tells it, a reply answering what it quotes when they tell it nothing, or writes what they wrote
-//! over: improved, proofread, shorter, more formal, friendlier, or in another language.
+//! over: improved, proofread, shorter, more formal, friendlier, as they themselves write once
+//! Ore learned how, or in another language.
 //!
 //! It works on what is selected in the message, or else on the person's own text, above their
 //! signature and what the message quotes. The message takes no typing while it works, and its
@@ -9,7 +10,7 @@
 
 use std::ops::Range;
 
-use ore_ai::{AskId, Context, Failure, Language, Offer, Rewrite, Task, tidy};
+use ore_ai::{AskId, Context, Failure, Language, Offer, Rewrite, Task, style, tidy};
 use ore_ui::{icons, space};
 use rune::{El, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{
@@ -253,8 +254,14 @@ fn context<H: ComposerHost>(host: &H, writing: &Writing, notes: &str) -> Context
         draft: notes.to_owned(),
         quoted: draft.quoted().to_owned(),
         signs: draft.signs(),
-        style: host.assistant().style(&draft.from).to_owned(),
+        style: style_of(host, writing).to_owned(),
     }
+}
+
+/// How the person writes from the account `writing`'s message goes from, as their style guide
+/// says; empty while they keep none for it.
+fn style_of<'a, H: ComposerHost>(host: &'a H, writing: &'a Writing) -> &'a str {
+    host.assistant().style(style::kept_under(host.store(), &writing.draft.from))
 }
 
 /// The button among the composer's actions that opens its assistant; none while the person chose
@@ -279,11 +286,17 @@ pub(crate) fn button<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writin
 }
 
 /// The assistant's bar, above the composer's actions, while it is open.
-pub(crate) fn bar<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+pub(crate) fn bar<H: ComposerHost>(
+    host: &H,
+    id: ComposerId,
+    writing: &Writing,
+    k: &Kit,
+    layer: &mut Vec<El>,
+) -> Option<El> {
     let assist = &writing.assist;
     let content = match &assist.phase {
         Phase::Closed => return None,
-        Phase::Open => asking::<H>(id, writing, k, layer),
+        Phase::Open => asking(host, id, writing, k, layer),
         Phase::Working(job) => working::<H>(id, job.kind, k),
         Phase::Failed(problem) => failed::<H>(id, problem, k),
     };
@@ -299,7 +312,7 @@ pub(crate) fn bar<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit, l
 }
 
 /// What to write, and what to write over.
-fn asking<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
+fn asking<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
     let replying = !writing.draft.quoted().is_empty();
     let placeholder = if replying { "Say what to reply, or leave empty to answer" } else { "Say what to write" };
     let field = TextInput::new(&writing.assist.instructions)
@@ -320,7 +333,7 @@ fn asking<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit, layer: &m
     } else {
         write = write.state(State::Disabled);
     }
-    let rewrite = rewrites::<H>(id, writing, k, layer);
+    let rewrite = rewrites(host, id, writing, k, layer);
     row()
         .w_full()
         .gap(space::SM)
@@ -330,10 +343,10 @@ fn asking<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit, layer: &m
         .child(rewrite)
 }
 
-/// The menu of ways to write what the person wrote over: off while there is nothing to. Under
-/// the ways it always offers, the languages to put it into, the one the message most likely wants
-/// ahead of them.
-fn rewrites<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
+/// The menu of ways to write what the person wrote over: off while there is nothing to. With the
+/// ways it always offers, the person's own once Ore keeps a guide to it for the account; under
+/// them, the languages to put it into, the one the message most likely wants ahead of the rest.
+fn rewrites<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
     let open = writing.assist.rewrites;
     let mut trigger = Button::new("Rewrite")
         .variant(ButtonVariant::GhostMuted)
@@ -361,8 +374,10 @@ fn rewrites<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit, layer: 
     let rewrite = |how: Rewrite, key: String| {
         MenuItem::new(how.title()).key(id.key(&key)).on_select(move |host: &mut H| ask(host, id, Kind::Rewrite(how)))
     };
-    let items = Rewrite::ALL.map(|how| rewrite(how, format!("assist-rewrite-{how:?}").to_lowercase()));
-    let mut menu = items.into_iter().fold(menu, Menu::item).separator();
+    let own = (!style_of(host, writing).is_empty()).then_some(Rewrite::MyStyle);
+    let items = Rewrite::ALL.into_iter().chain(own);
+    let items = items.map(|how| rewrite(how, format!("assist-rewrite-{how:?}").to_lowercase()));
+    let mut menu = items.fold(menu, Menu::item).separator();
     if let Some(likely) = likely_language(writing) {
         menu = menu.item(rewrite(Rewrite::Translate(likely), format!("assist-rewrite-translate-{}", likely.code())));
     }

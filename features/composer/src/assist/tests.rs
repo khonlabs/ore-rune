@@ -1,5 +1,5 @@
-use ore_ai::{AskId, Failure, Language, Offer, Rewrite, Task};
-use ore_core::{Answer, Prefill, fixture};
+use ore_ai::{AskId, Change, Failure, Language, Offer, Rewrite, Task};
+use ore_core::{AccountEdit, Answer, Prefill, SenderAlias, fixture};
 use rune::{Key, Runtime};
 
 use super::*;
@@ -208,6 +208,52 @@ fn a_rewrite_puts_the_persons_text_into_a_language_picked_from_those_the_assista
 
     assert!(answer(&mut rt, FIRST, Ok("金曜日までに資料を送っていただけますか？")));
     assert!(only(&rt).draft.text.starts_with("金曜日までに資料を送っていただけますか？"), "{:?}", only(&rt).draft.text);
+}
+
+#[test]
+fn sound_like_me_is_offered_once_the_account_keeps_a_style_and_asks_by_it() {
+    let mut rt = new_work_message();
+    write_own(&mut rt, "hey can u send the deck by fri");
+    click(&mut rt, "composer-1-assist");
+    click(&mut rt, "composer-1-assist-rewrite");
+    assert!(rt.find("composer-1-assist-rewrite-mystyle").is_none(), "no style kept, none to write in");
+
+    let work = rt.state.store.account(fixture::WORK).unwrap().email.clone();
+    rt.state.assistant.apply(Change::Style { address: work, guide: "- Brief, warm, signs off Nok".to_owned() });
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(texts(&rt).contains(&"Sound Like Me".to_owned()), "{:?}", texts(&rt));
+    click(&mut rt, "composer-1-assist-rewrite-mystyle");
+    let [Task::Rewrite { text, how, context }] = rt.state.tasks.as_slice() else { panic!("{:?}", rt.state.tasks) };
+    assert_eq!((text.as_str(), *how), ("hey can u send the deck by fri", Rewrite::MyStyle));
+    assert_eq!(context.style, "- Brief, warm, signs off Nok");
+}
+
+#[test]
+fn a_style_is_the_accounts_whichever_of_its_addresses_the_message_goes_from() {
+    let mut rt = new_work_message();
+    let alias = SenderAlias::new("nok@alias.example");
+    rt.state.store.edit_account(fixture::WORK, AccountEdit::Aliases(vec![alias])).unwrap();
+    let work = rt.state.store.account(fixture::WORK).unwrap().clone();
+    rt.state.assistant.apply(Change::Style { address: work.email.clone(), guide: "- Brief".to_owned() });
+    writing_mut(&mut rt).send_from(&work, "nok@alias.example", 0.0);
+    write_own(&mut rt, "Notes: ship Friday.");
+    assert_eq!(only(&rt).draft.from, "nok@alias.example");
+    click(&mut rt, "composer-1-assist");
+    tell(&mut rt, "Say we ship on Friday");
+    click(&mut rt, "composer-1-assist-write");
+    let [Task::Write { context, .. }] = rt.state.tasks.as_slice() else { panic!("{:?}", rt.state.tasks) };
+    assert_eq!(context.style, "- Brief");
+    assert!(answer(&mut rt, FIRST, Ok("We ship on Friday.")));
+
+    // Another account's mail is written its own way: with no guide, in none.
+    let personal = rt.state.store.account(fixture::PERSONAL).unwrap().clone();
+    let from = personal.email.clone();
+    writing_mut(&mut rt).send_from(&personal, &from, 0.0);
+    rt.invalidate();
+    settle(&mut rt);
+    click(&mut rt, "composer-1-assist-rewrite");
+    assert!(rt.find("composer-1-assist-rewrite-mystyle").is_none());
 }
 
 #[test]

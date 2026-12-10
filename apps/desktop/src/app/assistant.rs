@@ -1,6 +1,7 @@
-//! The assistant: an AI provider the person reaches with their own key. Ore asks it to sum up the
-//! conversation open in the reader and to write in the composer; Settings chooses the provider,
-//! keeps its key and lists its models ([`ore_ai`]).
+//! The assistant: an AI provider the person reaches with their own key. Ore asks it to sum up and
+//! translate the conversation open in the reader, to write in the composer, to answer in the chat
+//! beside the mail and to describe how the person writes; Settings chooses the provider, keeps
+//! its key and lists its models ([`ore_ai`]).
 //!
 //! The window never waits on a provider, nor on the credential store, which can take as long as
 //! the person takes to unlock it: workers of their own keep and forget keys, list models and ask,
@@ -12,7 +13,7 @@
 //! An answer is heard as the model writes it. The chat beside the mail shows it as it comes
 //! ([`Assistant::written`]) and can leave it off ([`Assistant::stop`]): the worker then lets the
 //! connection go, and the provider stops writing. A question the chat asks waits first for the
-//! mail it is about to be read ([`reads`]).
+//! mail it is about to be read, and a style to learn for the mail the person sent ([`reads`]).
 //!
 //! A run that must leave the person's own alone (the demo, the scenes, tests) keeps its keys in
 //! memory and reaches no provider ([`Offline`]).
@@ -24,11 +25,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use ore_ai::{AskId, Call, Change, Endpoint, Failure, Language, Listening, Method, Provider, Ready, Setup, Task};
-use ore_core::Secret;
+use ore_core::{AccountId, MessageId, Secret};
 use ore_feature_assistant::{self as chat, Asked};
 use ore_feature_composer as composer;
 use ore_feature_reader as reader;
-use ore_feature_settings::Page;
+use ore_feature_settings::{self as settings, Page, Unlearned};
 use ore_keychain::Vault;
 use ore_net::{FetchError, Http, Request, Response};
 
@@ -54,6 +55,16 @@ pub(crate) enum Purpose {
     Writing,
     /// An answer in the chat beside the mail.
     Chat,
+    /// How the person writes, described from mail they sent.
+    Style,
+}
+
+impl Purpose {
+    /// Whether the person can leave an answer for it off while it is written: a worker then
+    /// lets the connection go.
+    fn can_stop(self) -> bool {
+        matches!(self, Self::Chat | Self::Style)
+    }
 }
 
 enum Job {
@@ -84,10 +95,11 @@ pub(crate) struct Assistant {
     working: usize,
     /// What came of requests no worker could start, for the next look.
     unstarted: Vec<Done>,
-    /// The chat's questions waiting for their mail to be read.
+    /// The requests waiting for their mail to be read: the chat's questions, and styles to learn.
     reads: Reads,
-    /// The chat's answers being written, by their requests.
-    coming: HashMap<AskId, Arc<Coming>>,
+    /// The answers being written that the person can leave off, by their requests, each with
+    /// what it is for.
+    coming: HashMap<AskId, (Purpose, Arc<Coming>)>,
     wake: Wake,
 }
 
@@ -130,18 +142,30 @@ impl Assistant {
         ask
     }
 
-    /// Stops working on `ask`, a question of the chat's: one waiting for its mail never goes, and
-    /// an answer being written is left off. Nothing more of it is handed to the chat.
+    /// Learns how the person writes from `messages`, mail they sent, once it is read
+    /// ([`App::read_for_assistant`]).
+    pub(crate) fn learn_style(&mut self, messages: Vec<MessageId>) -> AskId {
+        let ask = self.next();
+        self.reads.add_style(ask, messages);
+        // Mail read already, or none at all, is settled with the next look.
+        self.wake.wake();
+        ask
+    }
+
+    /// Stops working on `ask`, a question of the chat's or a style being learned: one waiting
+    /// for its mail never goes, and an answer being written is left off. Nothing more of it is
+    /// handed to what asked.
     pub(crate) fn stop(&mut self, ask: AskId) {
         self.reads.drop(ask);
-        if let Some(coming) = self.coming.remove(&ask) {
+        if let Some((_, coming)) = self.coming.remove(&ask) {
             coming.stop();
         }
     }
 
     /// What the model wrote of each of the chat's answers since the last look.
     pub(crate) fn written(&self) -> Vec<(AskId, String)> {
-        let written = self.coming.iter().map(|(&ask, coming)| (ask, coming.take()));
+        let chats = self.coming.iter().filter(|(_, (purpose, _))| *purpose == Purpose::Chat);
+        let written = chats.map(|(&ask, (_, coming))| (ask, coming.take()));
         written.filter(|(_, more)| !more.is_empty()).collect()
     }
 
@@ -150,8 +174,8 @@ impl Assistant {
         match self.setup.ready() {
             Some(ready) => {
                 let coming = Arc::new(Coming::default());
-                if purpose == Purpose::Chat {
-                    self.coming.insert(ask, coming.clone());
+                if purpose.can_stop() {
+                    self.coming.insert(ask, (purpose, coming.clone()));
                 }
                 self.start(Job::Ask { ask, purpose, ready, task: Box::new(task), coming });
             }
@@ -340,15 +364,22 @@ impl App {
         self.settings.show(Page::Ai);
     }
 
-    /// The bodies wanted for the chat's questions that wait for their mail, beside those the
+    /// Learns how the person writes from account `id`, from the newest mail they sent from it,
+    /// as the request it gives back.
+    pub(crate) fn learn_style(&mut self, id: AccountId) -> AskId {
+        let sent = ore_ai::style::sent(&self.store, id);
+        self.assistant.learn_style(sent)
+    }
+
+    /// The bodies wanted for the assistant's requests that wait for their mail, beside those the
     /// reader shows.
-    pub(crate) fn read_for_chat(&self) -> Vec<ore_core::MessageId> {
+    pub(crate) fn read_for_assistant(&self) -> Vec<MessageId> {
         self.assistant.reads.wanted()
     }
 
-    /// Writes down what the bodies that came for the chat's questions say. True when any had
+    /// Writes down what the bodies that came for the assistant's requests say. True when any had
     /// come, so others are wanted now.
-    pub(crate) fn take_read_for_chat(&mut self) -> bool {
+    pub(crate) fn take_read_for_assistant(&mut self) -> bool {
         self.assistant.reads.take(&self.bodies)
     }
 
@@ -356,13 +387,24 @@ impl App {
     /// kept or forgotten into the setup, then lists the models Settings wants listed. Listed
     /// after, so a key taken in lists the models with it in the same look: one look later, the
     /// window could rest in between, nothing at work, until something else woke it. The chat
-    /// follows what is chosen, its questions go once their mail is read, and its answers show as
-    /// they are written. True when what shows changed.
+    /// follows what is chosen, its questions and the styles to learn go once their mail is read,
+    /// and its answers show as they are written. True when what shows changed.
     pub(crate) fn poll_assistant(&mut self, now: f64) -> bool {
         let mut changed = chat::follow(self);
-        for reads::Ready { ask, task, left_out } in self.assistant.reads.ready(&self.store) {
-            self.assistant.send(ask, Purpose::Chat, task);
-            changed |= chat::sent(self, ask, left_out);
+        for ready in self.assistant.reads.ready(&self.store) {
+            changed |= match ready {
+                reads::Ready::Chat { ask, task, left_out } => {
+                    self.assistant.send(ask, Purpose::Chat, task);
+                    chat::sent(self, ask, left_out)
+                }
+                reads::Ready::Style { ask, samples: Some(samples) } => {
+                    self.assistant.send(ask, Purpose::Style, Task::LearnStyle { samples });
+                    false
+                }
+                reads::Ready::Style { ask, samples: None } => {
+                    settings::style_learned(self, ask, Err(Unlearned::TooFew))
+                }
+            };
         }
         for (ask, more) in self.assistant.written() {
             changed |= chat::wrote(self, ask, &more);
@@ -381,18 +423,22 @@ impl App {
                             self.assistant.coming.remove(&ask);
                             chat::answered(self, ask, answer)
                         }
+                        Purpose::Style => {
+                            self.assistant.coming.remove(&ask);
+                            settings::style_learned(self, ask, answer.map_err(Unlearned::Failed))
+                        }
                     }
                 }
-                Done::Listed { ask, listed } => ore_feature_settings::models_listed(self, ask, listed),
+                Done::Listed { ask, listed } => settings::models_listed(self, ask, listed),
                 Done::Keyed { ask, provider, kept, done } => {
                     if done.is_ok() {
                         self.change_ai(Change::Key(provider, kept));
                     }
-                    ore_feature_settings::key_kept(self, ask, done)
+                    settings::key_kept(self, ask, done)
                 }
             };
         }
-        if let Some(provider) = ore_feature_settings::wants_models(self)
+        if let Some(provider) = settings::wants_models(self)
             && let Ok(endpoint) = self.assistant.setup.reachable(provider)
         {
             let ask = self.assistant.list(provider, endpoint);
