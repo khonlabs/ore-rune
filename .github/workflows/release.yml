@@ -8,6 +8,9 @@
 #   A v* tag            builds and publishes. The tag must be the workspace's version (v0.1.0).
 #   Run workflow        builds; ticking "publish" publishes as a tag does.
 #   A pull request      that changes the release tries it: release-quick, and nothing published.
+#   A push to main      builds as a tag does and publishes nothing, for the crates it compiles: a
+#                       tag's run can read only main's cache, so without these each release would
+#                       compile every crate again.
 # Each run installs what it built on the runner before anything is published. Both builds carry the
 # third-party notices of what is built into Ore (scripts/release/notices.sh); a licence it doesn't
 # accept stops the release.
@@ -25,6 +28,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
     inputs:
       publish:
@@ -69,9 +73,11 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add aarch64-apple-darwin
 
+      # Kept from main and pull requests; a tag's own would only fill the cache, as no other run can read it.
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ env.CARGO_PROFILE }}
+          save-if: ${{ github.ref_type != 'tag' }}
 
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -185,10 +191,12 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add x86_64-pc-windows-msvc
 
+      # Kept from main and pull requests; a tag's own would only fill the cache, as no other run can read it.
       - uses: Swatinem/rust-cache@v2
         with:
           # -lf: none of the caches from before Git kept line endings as they are.
           key: ${{ env.CARGO_PROFILE }}-lf
+          save-if: ${{ github.ref_type != 'tag' }}
 
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
