@@ -88,18 +88,16 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
         who = who
             .child(widgets::unread_dot(scheme.signal).key(format!("reader-message-{}-unread", id.0)).label("Unread"));
     }
-    who = who.child(
-        text(from.display_name().to_owned())
-            .key(format!("reader-message-{}-sender", id.0))
-            .font(k.ty.ui_medium)
-            .color(c.text_base)
-            .truncate()
-            .shrink()
-            .selectable(true),
-    );
+    let name = text(from.display_name().to_owned())
+        .key(format!("reader-message-{}-sender", id.0))
+        .font(k.ty.ui_medium)
+        .color(c.text_base)
+        .truncate()
+        .shrink();
+    who = who.child(widgets::selectable(k, name));
     if let Some(email) = shown_email(from) {
         let email = text(email).font(k.ty.small).color(c.text_muted).truncate().shrink_by(ADDRESS_YIELDS);
-        who = who.child(email.selectable(true));
+        who = who.child(widgets::selectable(k, email));
     }
 
     let mut rest = row().shrink().flex_wrap().gaps(space::XS, space::SM).center_y();
@@ -179,9 +177,12 @@ fn address_row(label: &str, people: &[Address], k: &Kit) -> El {
             None => line.push_str(&person.email),
         }
     }
-    row().w_full().gap(space::SM).child(text(label.to_owned()).font(k.ty.small).color(k.c.text_muted)).child(
-        text(line).spans(quiet).font(k.ty.small).color(k.c.text_base).wrap().selectable(true).grow(1.0).min_w(0.0),
-    )
+    let people = text(line).spans(quiet).font(k.ty.small).color(k.c.text_base).wrap().grow(1.0).min_w(0.0);
+    row()
+        .w_full()
+        .gap(space::SM)
+        .child(text(label.to_owned()).font(k.ty.small).color(k.c.text_muted))
+        .child(widgets::selectable(k, people))
 }
 
 /// What `message` says and the files it came with, under its header, the invitation it carries
@@ -217,12 +218,12 @@ fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
 /// The start of what `message` says, where its body can't be had, as large as the body would be.
 pub(crate) fn preview(message: &Message, scale: TextScale, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    text(message.preview.clone())
+    let preview = text(message.preview.clone())
         .key(format!("reader-preview-{}", message.id.0))
         .font(prose::body(k, scale))
         .color(k.c.text_muted)
-        .wrap()
-        .selectable(true)
+        .wrap();
+    widgets::selectable(k, preview)
 }
 
 /// That `message`'s body is coming, once it takes long enough to notice.
