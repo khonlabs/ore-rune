@@ -299,7 +299,9 @@ jobs:
           fail() { echo "::error::$*"; exit 1; }
           version="$(scripts/release/version.sh)"
           appimage="$RUNNER_TEMP/dist/Ore-$version-linux-x64.AppImage"
-          [[ "$(ls "$RUNNER_TEMP/dist")" == "$(basename "$appimage")" ]] || fail "the Linux build should be its AppImage alone"
+          # The AppImage alone, and on a trial build the mark publish.sh turns it away by.
+          [[ "$(ls "$RUNNER_TEMP/dist" | grep -vx QUICK-linux)" == "$(basename "$appimage")" ]] \
+            || fail "the Linux build should be its AppImage alone"
           [[ -x "$appimage" ]] || fail "the AppImage isn't marked as a program"
           python3 - "$appimage" <<'PY'
           import sys
