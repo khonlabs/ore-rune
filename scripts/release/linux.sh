@@ -103,8 +103,8 @@ APPDIR="$WORK/Ore.AppDir"
 BUNDLE="$ROOT/apps/desktop/bundle"
 ICON="usr/share/icons/hicolor/256x256/apps/$APP_ID.png"
 install -Dm755 "$EXE" "$APPDIR/usr/bin/ore"
-# Its symbols' names stay, for a panic to say where it was.
-strip --strip-debug "$APPDIR/usr/bin/ore"
+# Without its local symbols, as macos.sh's `strip -x` leaves Ore for a Mac.
+strip --discard-all "$APPDIR/usr/bin/ore"
 install -Dm644 "$BUNDLE/$APP_ID.desktop" "$APPDIR/usr/share/applications/$APP_ID.desktop"
 install -Dm644 "$BUNDLE/$APP_ID.png" "$APPDIR/$ICON"
 install -Dm644 "$NOTICES" "$APPDIR/usr/share/doc/ore/ThirdPartyNotices.txt"
@@ -119,7 +119,14 @@ step "Building the AppImage"
 ARCH=x86_64 VERSION="$VERSION" "$APPIMAGETOOL" --no-appstream --runtime-file "$WORK/tools/runtime-x86_64" \
   "$APPDIR" "$APPIMAGE"
 [[ -x "$APPIMAGE" ]] || fail "appimagetool didn't write $(basename "$APPIMAGE")"
-(( $(size_of "$APPIMAGE") <= MAX_SIZE )) || fail "$(basename "$APPIMAGE") is over 25 MiB, too big for Pages"
+size="$(size_of "$APPIMAGE")"
+echo "$(basename "$APPIMAGE"): $(( size / 1024 / 1024 )) MiB"
+# Only a release is published: a trial build, without whole-program optimisation, is larger than the
+# release, and main's own release build (.github/workflows/release.yml) holds the release to it.
+if (( size > MAX_SIZE )); then
+  [[ "$PROFILE" != release ]] || fail "$(basename "$APPIMAGE") is over 25 MiB, too big for Pages"
+  echo "warning: this trial build is over 25 MiB, which Pages wouldn't serve; a release must be under it" >&2
+fi
 
 rm -rf "$WORK"
 step "Done: $OUT"
