@@ -32,6 +32,7 @@ mod signing_in;
 mod sync;
 mod updates;
 mod wake;
+mod welcome;
 mod workers;
 
 use std::path::PathBuf;
@@ -72,7 +73,6 @@ use icon::Icon;
 use invitations::{Invitations, Wanted};
 use keys::{Keys, Said};
 use layout::Frame;
-use mail::MailEffect;
 pub(crate) use mail::{Mail, MailEvent, Unopened};
 #[cfg(target_os = "macos")]
 pub(crate) use mail_app::LaunchServices;
@@ -92,6 +92,7 @@ use updates::Updating;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) use updates::khon_labs;
 use wake::Wake;
+use welcome::Mark;
 
 use crate::shell::{self, MenuBar};
 
@@ -171,6 +172,8 @@ pub struct App {
     pub(crate) nearby: Nearby,
     /// The logos of the companies people write from, for their faces.
     avatars: Avatars,
+    /// Ore's own mark, which heads the welcome.
+    pub(crate) mark: Mark,
     /// The files the person opens and saves, on their way.
     files: Files,
     /// The messages being written, docked in the window's corner.
@@ -327,6 +330,7 @@ impl App {
             invitations: Invitations::new(format::zone(), wake.clone()),
             nearby: Nearby::default(),
             avatars: Avatars::new(logos, wake.clone()),
+            mark: Mark::default(),
             files: Files::new(folders, wake.clone()),
             dock: Dock::default(),
             originals: Originals::default(),
@@ -373,9 +377,11 @@ impl App {
         app
     }
 
-    /// Hands work on other threads the window's waker, once it has one.
+    /// Hands work on other threads the window's waker, once it has one, and has Ore's mark decoded
+    /// for the welcome.
     pub(crate) fn setup(&mut self, waker: Waker) {
         self.wake.set(waker);
+        self.mark.load(self.wake.waker());
     }
 
     /// Takes in what work on other threads finished, keeps the drafts due, starts the mail due on
@@ -433,7 +439,7 @@ impl App {
             Some(due) => tx.wake_at_key(NOTICE_DUE, due),
             None => tx.cancel_wake(NOTICE_DUE),
         }
-        let faces = self.refresh_faces();
+        let faces = self.refresh_faces() | self.mark.settle();
         let ticked = self.poll_calendar(now, tx);
         self.poll_alerts(now, tx);
         // A conversation asked for as Markdown, or summed up, goes once every body it needs has
@@ -586,6 +592,7 @@ impl App {
             && self.nearby.is_settled()
             && self.invitations.is_settled()
             && self.avatars.is_settled()
+            && self.mark.is_settled()
             && message_list::is_settled(self)
             && self.files.transfers().is_idle()
             && self.dock.is_settled()
@@ -683,26 +690,6 @@ impl App {
             };
         }
         changed
-    }
-
-    /// Moves the mail's state on by `event`, and has the disk do what that asks.
-    pub(crate) fn step_mail(&mut self, event: MailEvent) {
-        match mail::step(&mut self.mail, event) {
-            MailEffect::None => {}
-            MailEffect::Open(path) => self.disk.open(Source::File(path)),
-            // Named for the moment the person confirmed.
-            MailEffect::StartOver(path) => self.disk.start_over(path, format::file_stamp(format::now())),
-            MailEffect::Write(messages) => self.write_links(messages),
-            MailEffect::Unwritten => self.links_unwritten(),
-        }
-    }
-
-    /// Shows the mail file that couldn't be opened in the system's file manager.
-    pub(crate) fn show_mail_file(&mut self, tx: &mut Tx) {
-        let (Mail::Unopened(unopened) | Mail::ConfirmingStartOver(unopened)) = &self.mail else { return };
-        if let Err(err) = tx.reveal_path(&unopened.path) {
-            self.tell(format!("Couldn’t show the file: {err}."));
-        }
     }
 
     /// Reads the invitations of the messages the reader shows, once their bodies are read, and

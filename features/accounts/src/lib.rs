@@ -5,7 +5,7 @@
 //! account whose servers turned its password down for a new one; Sign In Required sends the person
 //! back to their service's page. Each signs in before anything is kept, and says what went wrong
 //! when that fails. Before Ore has any account, the window welcomes the person with the way to add
-//! one.
+//! one, Gmail first.
 //!
 //! What the sheet shows is one state machine, [`Sheet`]; signing in goes through
 //! [`AccountsHost`], whose answer comes back through [`page_opened`] and [`signed_in`].
@@ -43,13 +43,17 @@ pub trait AccountsHost: 'static {
     fn stop_signing_in(&mut self);
 }
 
-/// What Add Account offers: every kind of account that signs in with a password, and each service
-/// whose page people can sign in on; where they can't, the other way to add its mail, if it has one.
+/// What Add Account offers, Gmail first: every kind of account that signs in with a password, and
+/// each service whose page people can sign in on; where they can't, the other way to add its mail,
+/// if it has one.
 pub fn offers<H: AccountsHost>(host: &H) -> Vec<Offer> {
-    Offer::ALL
-        .into_iter()
-        .filter_map(|offer| std::iter::once(offer).chain(offer.instead()).find(|&each| can_add(host, each)))
-        .collect()
+    Offer::ALL.into_iter().filter_map(|offer| addable(host, offer)).collect()
+}
+
+/// `offer` as this copy of Ore can add it: itself, or else the other way to add the same mail;
+/// none where it can do neither.
+fn addable<H: AccountsHost>(host: &H, offer: Offer) -> Option<Offer> {
+    std::iter::once(offer).chain(offer.instead()).find(|&each| can_add(host, each))
 }
 
 /// Whether accounts can be added as `offer` says: with a password always, on a service's page
@@ -61,9 +65,12 @@ fn can_add<H: AccountsHost>(host: &H, offer: Offer) -> bool {
     }
 }
 
-/// Opens Add Account on the form for `offer`, unless the sheet is open already.
+/// Opens Add Account on the form for `offer`, unless the sheet is open already: Gmail on Google's
+/// page, say, or with an app password where Ore can't sign in there ([`offers`]).
 pub fn add<H: AccountsHost>(host: &mut H, offer: Offer) {
-    act(host, Event::Add(offer));
+    if let Some(offer) = addable(host, offer) {
+        act(host, Event::Add(offer));
+    }
 }
 
 /// Opens Password Required or Sign In Required for `account`, unless the sheet is open already or
@@ -94,7 +101,7 @@ pub fn refresh<H: AccountsHost>(host: &mut H) {
 }
 
 /// The button at the foot of the sidebar that opens Add Account, on the form for the account most
-/// people add.
+/// people add: Gmail.
 pub fn button<H: AccountsHost>(scheme: &Scheme) -> El {
     IconButton::new(&icons::ADD_ACCOUNT)
         .variant(IconButtonVariant::GhostMuted)

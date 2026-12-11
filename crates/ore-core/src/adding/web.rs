@@ -119,6 +119,9 @@ impl WebSignIn {
 /// What Add Account offers to add: an account that signs in to its servers with a password, or one
 /// that signs in on its service's page. Gmail is offered either way: on Google's page, or with an
 /// app password where Ore can't sign in there or the person would rather not ([`Offer::instead`]).
+///
+/// Gmail comes first, and is the offer Ore starts from ([`Offer::default`]): it is the mail most
+/// people add.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Offer {
     Password(Kind),
@@ -126,10 +129,10 @@ pub enum Offer {
 }
 
 impl Offer {
-    /// Everything offered, in the order the person is offered it.
+    /// Everything offered, in the order the person is offered it: Gmail, then the others.
     pub const ALL: [Self; 4] = [
-        Self::Password(Kind::Icloud),
         Self::Web(Service::Google),
+        Self::Password(Kind::Icloud),
         Self::Web(Service::Microsoft),
         Self::Password(Kind::Imap),
     ];
@@ -155,8 +158,10 @@ impl Offer {
 }
 
 impl Default for Offer {
+    /// Gmail, signed in to on Google's page; where Ore can't sign in there, its app password is
+    /// the way in ([`Offer::instead`]).
     fn default() -> Self {
-        Self::Password(Kind::default())
+        Self::Web(Service::Google)
     }
 }
 

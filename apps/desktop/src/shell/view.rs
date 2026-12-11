@@ -153,8 +153,8 @@ fn assistant_panel(s: &App, scheme: &Scheme, beside: Beside, layer: &mut Vec<El>
 fn mail(s: &App, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     match &s.mail {
-        // Before any account, the window says how to add one.
-        Mail::Open if s.store.accounts().is_empty() => accounts::welcome(s, scheme),
+        // Before any account, the window welcomes the person and says how to add one.
+        Mail::Open if s.welcomes() => accounts::welcome(s, scheme, s.mark.image()),
         // The list takes the whole width until a message is chosen, and keeps its place, so its
         // scroll and its search field's focus, as the reader comes in beside it.
         Mail::Open => {
@@ -176,8 +176,8 @@ fn mail(s: &App, scheme: &Scheme) -> El {
 }
 
 /// The mail's toolbar: the buttons that write a new message and get new mail, the open mailbox's
-/// name, the reader's actions, and last the button that opens the assistant, once the person
-/// chose a provider.
+/// name (none over the welcome, which shows no mailbox), the reader's actions, and last the button
+/// that opens the assistant, once the person chose a provider.
 fn mail_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
     let mut toolbar = Toolbar::new()
         .leading(halves(s, scheme))
@@ -186,6 +186,9 @@ fn mail_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
         .trailing(reader::actions(s, scheme));
     if let Some(button) = assistant::button(s, scheme, keys::ASSISTANT.hint(s.choices.single_keys)) {
         toolbar = toolbar.trailing(button);
+    }
+    if s.welcomes() {
+        return toolbar;
     }
     match toolbar_title(message_list::title(s), scheme) {
         Some(title) => toolbar.center(title),

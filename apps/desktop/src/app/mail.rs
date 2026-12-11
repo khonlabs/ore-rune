@@ -7,6 +7,11 @@ use std::mem;
 use std::path::PathBuf;
 
 use ore_core::Prefill;
+use ore_ui::format;
+use rune::Tx;
+
+use super::App;
+use super::disk::Source;
 
 /// Whether the mail is there to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +100,28 @@ pub(crate) fn step(mail: &mut Mail, event: MailEvent) -> MailEffect {
     };
     *mail = next;
     effect
+}
+
+impl App {
+    /// Moves the mail's state on by `event`, and has the disk do what that asks.
+    pub(crate) fn step_mail(&mut self, event: MailEvent) {
+        match step(&mut self.mail, event) {
+            MailEffect::None => {}
+            MailEffect::Open(path) => self.disk.open(Source::File(path)),
+            // Named for the moment the person confirmed.
+            MailEffect::StartOver(path) => self.disk.start_over(path, format::file_stamp(format::now())),
+            MailEffect::Write(messages) => self.write_links(messages),
+            MailEffect::Unwritten => self.links_unwritten(),
+        }
+    }
+
+    /// Shows the mail file that couldn't be opened in the system's file manager.
+    pub(crate) fn show_mail_file(&mut self, tx: &mut Tx) {
+        let (Mail::Unopened(unopened) | Mail::ConfirmingStartOver(unopened)) = &self.mail else { return };
+        if let Err(err) = tx.reveal_path(&unopened.path) {
+            self.tell(format!("Couldn’t show the file: {err}."));
+        }
+    }
 }
 
 /// What becomes of the messages `before` held for the mail to open, now that it won't.
