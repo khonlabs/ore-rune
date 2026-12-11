@@ -213,6 +213,27 @@ pub static OFFLINE: Icon = Icon {
     body: r#"<path d="M5 11.75H11.25C12.49 11.75 13.5 10.74 13.5 9.5C13.5 8.33 12.6 7.37 11.46 7.26C11.2 5.55 9.72 4.25 7.95 4.25C6.4 4.25 5.09 5.25 4.62 6.63C3.42 6.85 2.5 7.9 2.5 9.15C2.5 10.58 3.62 11.75 5 11.75Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M3 2.5L13 13.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
 };
 
+/// A cloud: mail a service keeps for the person, as iCloud Mail.
+pub static CLOUD: Icon = Icon {
+    name: "ore-cloud",
+    view: 16.0,
+    body: r#"<path d="M4.58 12.27H11.71C13.12 12.27 14.27 11.12 14.27 9.71C14.27 8.38 13.24 7.28 11.94 7.16C11.65 5.21 9.96 3.73 7.94 3.73C6.18 3.73 4.68 4.87 4.15 6.44C2.78 6.69 1.73 7.89 1.73 9.31C1.73 10.94 3.01 12.27 4.58 12.27Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Four tiles in a square: mail that comes with a suite of apps, as Outlook.
+pub static TILES: Icon = Icon {
+    name: "ore-tiles",
+    view: 16.0,
+    body: r#"<rect x="2.5" y="2.5" width="4.75" height="4.75" rx="1" stroke="currentColor" stroke-width="1.2" fill="none"/><rect x="8.75" y="2.5" width="4.75" height="4.75" rx="1" stroke="currentColor" stroke-width="1.2" fill="none"/><rect x="2.5" y="8.75" width="4.75" height="4.75" rx="1" stroke="currentColor" stroke-width="1.2" fill="none"/><rect x="8.75" y="8.75" width="4.75" height="4.75" rx="1" stroke="currentColor" stroke-width="1.2" fill="none"/>"#,
+};
+
+/// Two servers stacked: a mail server the person names, as any provider's IMAP and SMTP.
+pub static SERVER: Icon = Icon {
+    name: "ore-server",
+    view: 16.0,
+    body: r#"<rect x="2.5" y="2.75" width="11" height="4.5" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><rect x="2.5" y="8.75" width="11" height="4.5" rx="1.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M8 5H11M8 11H11" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/><circle cx="5" cy="5" r="0.75" fill="currentColor"/><circle cx="5" cy="11" r="0.75" fill="currentColor"/>"#,
+};
+
 /// A key: signing in, as an account Ore needs the person to sign in to again.
 pub static KEY: Icon = Icon {
     name: "ore-key",

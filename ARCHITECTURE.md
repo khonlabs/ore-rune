@@ -101,6 +101,8 @@ ore-rune/
 │           │               ระบุด้วย `ChangeId`
 │           ├── app/notices Notices: บอกว่าการเปลี่ยนทำอะไร (+ Undo) และอะไรผิดพลาด จับเวลาด้วย rune-kit `ToastStack`
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
+│           ├── app/welcome `App::welcomes` (mail เปิดแล้วแต่ยังไม่มี account) + `Mark`: icon ของ Ore จาก bundle
+│           │               decode บน image thread ของ Rune ตอน setup ให้หน้า welcome
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / ReaderHost / ComposerHost / OutboxHost / SettingsHost /
 │           │               AccountsHost for App (ผู้ช่วย AI ของ reader, composer และ settings ผ่าน `App::assistant`)
 │           ├── shell/      view.rs (SplitView: sidebar + Outbox + Restart to Update + ปุ่ม Add Account และ Settings | list | reader เมื่อมีเมลที่
@@ -157,9 +159,10 @@ ore-rune/
 │   │                       (`details`), สิ่งที่ทำกับ event ได้ (`actions`), คำถามก่อนเปลี่ยน (`asking`), เมนูของ event
 │   │                       (`event_menu`), editor ของ event (`editor`: Custom…, คำแนะนำแขก, Find a Time),
 │   │                       ตารางคีย์ (`keys`) และ Go to Date… (`go_to`) — ดูหัวข้อปฏิทินในหน้าต่าง
-│   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Gmail / Other Mail Server), Password
-│   │                       Required และ Sign In Required (state machine `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน
-│   │                       browser), หน้า welcome ก่อนมี account, ปุ่ม Add Account
+│   ├── accounts/           ore-feature-accounts: sheet Add Account (Gmail / iCloud Mail / Outlook / Other Mail Server;
+│   │                       Gmail มาก่อนและเป็น `Offer::default`), Password Required และ Sign In Required (state machine
+│   │                       `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน browser), หน้า welcome ก่อนมี account (mark ของ Ore,
+│   │                       ปุ่ม Continue with Gmail, รายการ account ชนิดอื่น; scroll ได้ในหน้าต่างเตี้ย), ปุ่ม Add Account
 │   └── settings/           ore-feature-settings: `Choices` (theme, remote content, logo, undo send, คีย์เดี่ยว), `Updates` + panel (state
 │                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account), AI (`ai`: provider,
 │                           key, model, address ของ server ที่พูด API ของ OpenAI) และ Shortcuts; ปุ่มอัปเดตท้าย sidebar

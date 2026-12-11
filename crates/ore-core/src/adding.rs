@@ -27,14 +27,13 @@ use crate::{
 const ICLOUD_DOMAINS: [&str; 3] = ["icloud.com", "me.com", "mac.com"];
 
 /// Which kind of account that signs in to its servers with a password is added.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
-    /// iCloud Mail: its servers are known, and Ore signs in with an app-specific password.
-    #[default]
-    Icloud,
     /// Gmail and Google Workspace, where Ore can't sign in on Google's page or the person would
     /// rather not: its servers are known, and Ore signs in with an app password.
     Gmail,
+    /// iCloud Mail: its servers are known, and Ore signs in with an app-specific password.
+    Icloud,
     /// Any other server that keeps mail on IMAP and sends it through SMTP: the person says where
     /// they are.
     Imap,
@@ -42,12 +41,12 @@ pub enum Kind {
 
 impl Kind {
     /// The kinds, in the order the person is offered them.
-    pub const ALL: [Self; 3] = [Self::Icloud, Self::Gmail, Self::Imap];
+    pub const ALL: [Self; 3] = [Self::Gmail, Self::Icloud, Self::Imap];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Icloud => "iCloud Mail",
             Self::Gmail => "Gmail",
+            Self::Icloud => "iCloud Mail",
             Self::Imap => "Other Mail Server",
         }
     }
