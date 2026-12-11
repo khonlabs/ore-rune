@@ -5,12 +5,16 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use ore_core::document::{Atom, Block, Case, Heading, Href, Text, TextPicture, TextSize, Tracking};
+use ore_core::document::{
+    Atom, Block, Case, Frame, Heading, Href, Length, Px, Text, TextBox, TextPicture, TextSize, Tracking, VerticalAlign,
+};
 use ore_ui::prose::TextScale;
-use ore_ui::{space, widgets};
-use rune::{El, Link, LinkPaint, Span, SpanStyle, TextCase, TextStyle, Tx, rich};
+use ore_ui::{prose, space, widgets};
+use rune::text::measure_styled;
+use rune::{El, InlineAlign, InlineBox, Link, LinkPaint, Span, SpanStyle, TextCase, TextStyle, Tx, el, rich};
 
-use super::pictures::Standing;
+use super::boxes::{margin, taken_across, taken_down};
+use super::pictures::{NARROWEST_LINE, Standing};
 use super::{Page, Setting, align, paint};
 use crate::{ReaderHost, links};
 
@@ -18,14 +22,20 @@ use crate::{ReaderHost, links};
 /// that covers the pane.
 const LARGEST: f32 = 120.0;
 
+/// Shaped spans, tracking styles, case transforms and resolved block font for a [`Text`].
+pub(super) struct PreparedText {
+    pub block: TextStyle,
+    pub spans: Vec<Span>,
+    pub strikes: Vec<(usize, usize, Option<rune::Color>)>,
+    pub cases: Vec<(Range<usize>, TextCase)>,
+    pub letters: Vec<SpanStyle>,
+}
+
 impl<H: ReaderHost> Page<'_, H> {
-    /// `text` in `style` where the page left it unset, with its links and the pictures standing
-    /// among its words, its lines breaking nowhere inside a run its page keeps on one line. A link
-    /// reads as the text around it, underlined unless the page took the line away; pressing it goes
-    /// through [`links::press`].
-    pub(super) fn text(&self, text: &Text, style: TextStyle, setting: Setting) -> El {
+    /// Resolves `text`'s spans, case ranges, letter spacing and line metrics in `style`, shared by
+    /// both rendering ([`Self::text`]) and intrinsic table measurement.
+    pub(super) fn prepare_text(&self, text: &Text, style: TextStyle, ink: rune::Color) -> PreparedText {
         let c = &self.k.c;
-        let ink = setting.ink;
         let reading = ore_ui::prose::body(self.k, self.scale).size;
         let size_of = |size: TextSize| sized(size, reading, self.scale);
         let block = lines(text, style, reading, self.scale);
@@ -99,7 +109,16 @@ impl<H: ReaderHost> Page<'_, H> {
                 .filter(|link| !unlined(&link.range))
                 .map(|link| Span::new(link.range.start, link.range.end).underline(c.border_strong)),
         );
+        PreparedText { block, spans, strikes, cases, letters }
+    }
 
+    /// `text` in `style` where the page left it unset, with its links and the pictures standing
+    /// among its words, its lines breaking nowhere inside a run its page keeps on one line. A link
+    /// reads as the text around it, underlined unless the page took the line away; pressing it goes
+    /// through [`links::press`].
+    pub(super) fn text(&self, text: &Text, style: TextStyle, setting: Setting) -> El {
+        let ink = setting.ink;
+        let PreparedText { block, spans, strikes, cases, letters } = self.prepare_text(text, style, ink);
         let mut element = widgets::selectable(self.k, rich(text.content().to_owned(), spans))
             .font(block)
             .color(ink)
@@ -112,6 +131,11 @@ impl<H: ReaderHost> Page<'_, H> {
         for picture in text.pictures() {
             if let Some((room, standing)) = self.in_line(&picture.image, setting) {
                 element = element.inline(picture.at, room, standing);
+            }
+        }
+        for boxed in text.boxes() {
+            if let Some((room, standing)) = self.in_line_box(&boxed.frame, setting) {
+                element = element.inline(boxed.at, room, standing);
             }
         }
         if text.links().is_empty() {
@@ -133,23 +157,103 @@ impl<H: ReaderHost> Page<'_, H> {
 }
 
 impl<H: ReaderHost> Page<'_, H> {
-    /// `block`, or, where a picture among its words is too wide to stand in their line, the words
-    /// before it, the picture in a row of its own, and the words after it: as a browser sets a
-    /// picture wider than its line on a line of its own, never wider than its room.
+    /// `[width, height]` in points of an inline `frame` (`TextBox`) including its padding, border
+    /// and horizontal margins, or `None` when empty and unpainted.
+    pub(super) fn inline_box_size(&self, frame: &Frame, setting: Setting) -> Option<[f32; 2]> {
+        let look = &frame.look;
+        let inner_setting = setting.within(look);
+        let style = prose::body(self.k, self.scale);
+        let (in_w, in_h) = match frame.blocks.as_slice() {
+            [Block::Paragraph(inner)] => {
+                let PreparedText { block, spans, cases, letters, .. } =
+                    self.prepare_text(inner, style, inner_setting.ink);
+                let mut content = inner.content().to_owned();
+                for (range, case) in &cases {
+                    if let Some(slice) = content.get_mut(range.clone()) {
+                        match case {
+                            TextCase::Uppercase => slice.make_ascii_uppercase(),
+                            TextCase::Lowercase => slice.make_ascii_lowercase(),
+                        }
+                    }
+                }
+                let (w, h) =
+                    measure_styled(&content, &spans, &letters, block, None, rune::text::RichLayoutOptions::default());
+                (w, h.max(block.line_height))
+            }
+            [] if look.paints() || look.height.is_some() => (0.0, 0.0),
+            _ => return None,
+        };
+        let across = taken_across(look);
+        let down = taken_down(look);
+        let mut box_w = in_w + across;
+        if let Some(Length::Px(px)) = look.width {
+            box_w = px.get();
+        }
+        if let Some(Length::Px(most)) = look.max_width {
+            box_w = box_w.min(most.get());
+        }
+        if let Some(least) = look.min_width {
+            box_w = box_w.max(least.get());
+        }
+        let box_h = (in_h + down).max(look.height.map_or(0.0, Px::get));
+        let total_w = box_w + margin(look.margin_left) + margin(look.margin_right);
+        Some([total_w, box_h])
+    }
+
+    /// `frame` as a Rune [`InlineBox`] slot and rendered child element for [`El::inline`].
+    fn in_line_box(&self, frame: &Frame, setting: Setting) -> Option<(InlineBox, El)> {
+        let [total_w, total_h] = self.inline_box_size(frame, setting)?;
+        if total_w > setting.room.unwrap_or(NARROWEST_LINE) {
+            return None;
+        }
+        let ml = margin(frame.look.margin_left);
+        let mr = margin(frame.look.margin_right);
+        let inner = self.framed(frame, setting, false).w_full().h_full();
+        let child = if ml > 0.0 || mr > 0.0 { el().pl(ml).pr(mr).child(inner) } else { inner };
+        let align = match frame.vertical {
+            None => InlineAlign::TextCenter,
+            Some(VerticalAlign::Top) => InlineAlign::TextTop,
+            Some(VerticalAlign::Middle) => InlineAlign::Middle,
+            Some(VerticalAlign::Bottom) => InlineAlign::TextBottom,
+        };
+        Some((InlineBox::new(total_w, total_h).align(align), child))
+    }
+
+    /// `block`, or, where a picture or inline box among its words is too wide to stand in their
+    /// line, the words before it, that wide item in a row of its own, and the words after it: as a
+    /// browser sets an inline item wider than its line on a line of its own, never wider than its
+    /// room.
     pub(super) fn apart<'b>(&self, block: &'b Block, setting: Setting) -> Vec<Cow<'b, Block>> {
         let text = match block {
             Block::Paragraph(text) | Block::Heading(Heading { text, .. }) => text,
             _ => return vec![Cow::Borrowed(block)],
         };
-        let (wide, standing): (Vec<&TextPicture>, Vec<&TextPicture>) =
+        let room = setting.room.unwrap_or(NARROWEST_LINE);
+        let (wide_pics, standing_pics): (Vec<&TextPicture>, Vec<&TextPicture>) =
             text.pictures().iter().partition(|picture| self.standing(&picture.image, setting) == Standing::Apart);
-        if wide.is_empty() {
+        let (wide_boxes, standing_boxes): (Vec<&TextBox>, Vec<&TextBox>) = text
+            .boxes()
+            .iter()
+            .partition(|boxed| self.inline_box_size(&boxed.frame, setting).is_some_and(|[w, _]| w > room));
+        if wide_pics.is_empty() && wide_boxes.is_empty() {
             return vec![Cow::Borrowed(block)];
         }
-        let text = text.clone().with_pictures(standing.into_iter().cloned().collect());
+        let mut wide: Vec<(usize, Atom)> = Vec::with_capacity(wide_pics.len() + wide_boxes.len());
+        for pic in wide_pics {
+            wide.push((pic.at, Atom::Image(pic.image.clone())));
+        }
+        for boxed in wide_boxes {
+            wide.push((boxed.at, Atom::Frame(boxed.frame.clone())));
+        }
+        wide.sort_by_key(|(at, _)| *at);
+
+        let text = text
+            .clone()
+            .with_pictures(standing_pics.into_iter().cloned().collect())
+            .with_boxes(standing_boxes.into_iter().cloned().collect());
         let words = |range: Range<usize>| {
             let words = text.slice(range);
-            let shows = !words.content().trim().is_empty() || !words.pictures().is_empty();
+            let shows = !words.content().trim().is_empty() || !words.pictures().is_empty() || !words.boxes().is_empty();
             let block = match block {
                 Block::Heading(heading) => Block::Heading(Heading { level: heading.level, text: words }),
                 _ => Block::Paragraph(words),
@@ -158,10 +262,10 @@ impl<H: ReaderHost> Page<'_, H> {
         };
         let mut blocks = Vec::with_capacity(2 * wide.len() + 1);
         let mut from = 0;
-        for picture in wide {
-            blocks.extend(words(from..picture.at));
-            blocks.push(Cow::Owned(Block::Inline(vec![Atom::Image(picture.image.clone())])));
-            from = picture.at;
+        for (at, atom) in wide {
+            blocks.extend(words(from..at));
+            blocks.push(Cow::Owned(Block::Inline(vec![atom])));
+            from = at;
         }
         blocks.extend(words(from..text.content().len()));
         blocks

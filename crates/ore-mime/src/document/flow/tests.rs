@@ -6,7 +6,7 @@ use super::*;
 fn words(flow: &mut Flow) -> Option<Text> {
     match flow.take()? {
         Written::Text(text) | Written::Blank(text) => Some(text),
-        Written::Pictures(pictures) => panic!("words, not pictures alone: {pictures:?}"),
+        Written::Atoms(atoms) => panic!("words, not atoms alone: {atoms:?}"),
     }
 }
 
@@ -145,9 +145,9 @@ fn words_after_a_picture_that_starts_a_line_are_on_its_line() {
     assert!(flow.starts_line());
     flow.picture(picture(0));
     assert!(!flow.starts_line(), "a picture is on the line");
-    assert!(flow.has_only_pictures());
+    assert!(flow.has_only_atoms());
     flow.push(" Shield", PLAIN, false);
-    assert!(!flow.has_only_pictures());
+    assert!(!flow.has_only_atoms());
     let Some(Written::Text(text)) = flow.take() else { panic!("words with their picture") };
     assert_eq!(text.content(), " Shield");
     assert_eq!(text.pictures()[0].at, 0);
@@ -159,7 +159,7 @@ fn pictures_with_no_words_beside_them_are_a_line_of_pictures() {
     flow.picture(picture(0));
     flow.push(" \u{a0} ", PLAIN, false);
     flow.picture(picture(1));
-    assert_eq!(flow.take(), Some(Written::Pictures(vec![picture(0), picture(1)])));
+    assert_eq!(flow.take(), Some(Written::Atoms(vec![Atom::Image(picture(0)), Atom::Image(picture(1))])));
     assert_eq!(flow.take(), None, "and they are taken");
 }
 

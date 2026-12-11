@@ -40,28 +40,28 @@ const JOB_ALERT: &str = include_str!("designed/job-alert.html");
 const LEGAL: &str = "Privacy NoticeSupportTerms of Service";
 
 /// The window as Ore opens, and as narrow as Ore lets it be.
-const WIDE: (f32, f32) = crate::SIZE;
-const NARROW: (f32, f32) = (crate::MIN_SIZE.0, crate::SIZE.1);
+pub(super) const WIDE: (f32, f32) = crate::SIZE;
+pub(super) const NARROW: (f32, f32) = (crate::MIN_SIZE.0, crate::SIZE.1);
 
 /// A window with more room than the widest page here asks for.
 const ROOMY: (f32, f32) = (1800.0, crate::SIZE.1);
 
 /// Each way a page is read: in the light and the dark, wide and narrow.
-const WAYS: [(Appearance, (f32, f32)); 4] =
+pub(super) const WAYS: [(Appearance, (f32, f32)); 4] =
     [(Appearance::Light, WIDE), (Appearance::Dark, WIDE), (Appearance::Light, NARROW), (Appearance::Dark, NARROW)];
 
 /// A page open in the reader, as the newest message of the demo.
-struct Read {
-    rt: Runtime<App>,
-    open: MessageId,
-    dark: bool,
-    elements: Vec<ElementInfo>,
+pub(super) struct Read {
+    pub(super) rt: Runtime<App>,
+    pub(super) open: MessageId,
+    pub(super) dark: bool,
+    pub(super) elements: Vec<ElementInfo>,
     /// The body as drawn: its width and height in pixels, and their sRGB bytes.
-    drawn: (usize, usize, Vec<u8>),
+    pub(super) drawn: (usize, usize, Vec<u8>),
 }
 
 /// `page` read as the newest message's body, in a window `size` wide in `appearance`.
-fn read(page: &str, (appearance, size): (Appearance, (f32, f32))) -> Read {
+pub(super) fn read(page: &str, (appearance, size): (Appearance, (f32, f32))) -> Read {
     let (mut rt, woken) = window_sized(App::demo(Arc::new(FakeWeb::default()), None), size);
     rt.update(|app, _| app.make_choice(Choice::Appearance(appearance)));
     let open = rows(&rt.state)[0];
@@ -83,13 +83,13 @@ fn drawn(rt: &mut Runtime<App>, open: MessageId) -> (usize, usize, Vec<u8>) {
 
 impl Read {
     /// Where the page is drawn.
-    fn body(&self) -> &ElementInfo {
+    pub(super) fn body(&self) -> &ElementInfo {
         let key = format!("reader-body-{}", self.open.0);
         self.elements.iter().find(|e| e.key.as_deref() == Some(key.as_str())).expect("the body shows")
     }
 
     /// Everything drawn within the body, but what is on its way out.
-    fn within(&self) -> Vec<&ElementInfo> {
+    pub(super) fn within(&self) -> Vec<&ElementInfo> {
         let body = self.elements.iter().position(|e| std::ptr::eq(e, self.body())).expect("the body");
         let under = |mut at: usize| {
             while let Some(parent) = self.elements[at].parent {
@@ -105,7 +105,7 @@ impl Read {
     }
 
     /// The text that reads `words`, as drawn in the body.
-    fn text(&self, words: &str) -> &ElementInfo {
+    pub(super) fn text(&self, words: &str) -> &ElementInfo {
         let within = self.within();
         within.into_iter().find(|e| e.text.as_deref() == Some(words)).unwrap_or_else(|| panic!("{words:?} shows"))
     }
@@ -117,13 +117,13 @@ impl Read {
     }
 
     /// The boxes filled with `colour` (`#rrggbb`), in reading order.
-    fn filled(&self, colour: &str) -> Vec<&ElementInfo> {
+    pub(super) fn filled(&self, colour: &str) -> Vec<&ElementInfo> {
         let colour = format!("{colour}ff");
         self.within().into_iter().filter(|e| e.text.is_none() && e.fill.hex() == colour).collect()
     }
 
     /// The first box filled with `colour`.
-    fn box_of(&self, colour: &str) -> [f32; 4] {
+    pub(super) fn box_of(&self, colour: &str) -> [f32; 4] {
         self.filled(colour).first().unwrap_or_else(|| panic!("a box is filled {colour}")).rect
     }
 
@@ -156,7 +156,7 @@ impl Read {
 
     /// Whether `words` are drawn in `colour` (`#rrggbb`), to within what smoothing their edges
     /// leaves of it.
-    fn inked(&self, words: &str, colour: &str) -> bool {
+    pub(super) fn inked(&self, words: &str, colour: &str) -> bool {
         apart(channels(&self.ink(words)), channels(colour)) <= 24
     }
 
@@ -229,7 +229,7 @@ impl Read {
 
     /// Nothing drawn past the body's sides, and none of the page's words cut short: the words
     /// standing in for a picture keep to its frame, cut short where they must.
-    fn keeps_to_the_body(&self, way: &str) {
+    pub(super) fn keeps_to_the_body(&self, way: &str) {
         let [x, _, width, _] = self.body().rect;
         for e in self.within() {
             let [left, _, wide, _] = e.rect;
@@ -268,22 +268,22 @@ fn apart(a: [u8; 3], b: [u8; 3]) -> i32 {
 }
 
 #[derive(Clone, Copy)]
-enum Scheme {
+pub(super) enum Scheme {
     Light,
     Dark,
 }
 
 /// How a way reads in a failure.
-fn named((appearance, size): (Appearance, (f32, f32))) -> String {
+pub(super) fn named((appearance, size): (Appearance, (f32, f32))) -> String {
     format!("{appearance:?} at {} wide", size.0)
 }
 
-fn near(a: f32, b: f32) -> bool {
+pub(super) fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 1.5
 }
 
 /// The middle of `rect` across.
-fn middle([x, _, width, _]: [f32; 4]) -> f32 {
+pub(super) fn middle([x, _, width, _]: [f32; 4]) -> f32 {
     x + width / 2.0
 }
 
@@ -293,12 +293,12 @@ fn centre([left, right]: [f32; 2]) -> f32 {
 }
 
 /// The right edge of `rect`.
-fn right([x, _, width, _]: [f32; 4]) -> f32 {
+pub(super) fn right([x, _, width, _]: [f32; 4]) -> f32 {
     x + width
 }
 
 /// Whether `inner` lies within `outer`.
-fn holds(outer: [f32; 4], inner: [f32; 4]) -> bool {
+pub(super) fn holds(outer: [f32; 4], inner: [f32; 4]) -> bool {
     let [x, y, w, h] = outer;
     let [ix, iy, iw, ih] = inner;
     ix >= x - 0.5 && iy >= y - 0.5 && ix + iw <= x + w + 0.5 && iy + ih <= y + h + 0.5

@@ -7,13 +7,17 @@ use super::look::{Length, Look, Px, VerticalAlign};
 /// The most columns or rows a cell spans, as a browser caps `colspan` and `rowspan`.
 pub const MAX_SPAN: u16 = 1000;
 
-/// A table: its own box, the room between its cells, the widths its columns were given and its
-/// rows.
+/// A table: its own box, the room between its cells, whether its cells share frame lines, the
+/// widths `<col>` elements gave its columns, and its rows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Table {
     pub look: Look,
     /// The room between cells and around them, inside the table's frame (`cellspacing`).
     pub spacing: Px,
+    /// Whether touching cells share one frame line (`border-collapse: collapse`).
+    pub collapse: bool,
+    /// Widths declared on the table's `<col>` / `<colgroup>` elements, by column index.
+    pub col_widths: Vec<Option<Length>>,
     pub rows: Vec<Vec<Cell>>,
 }
 
@@ -102,29 +106,33 @@ impl Table {
         self.placed().iter().map(|placed| placed.column + placed.columns).max().unwrap_or(0)
     }
 
-    /// How wide each column is, by place, as the cells over that column alone say: the widest
-    /// one asks for in pixels, else the largest share; where none asks, whether any holds
-    /// something.
+    /// How wide each column is, by place, as `<col>` elements and the cells over that column alone
+    /// say: a percentage share wins where declared, else the widest pixel width asked for; where
+    /// none asks, whether any cell holds something.
     pub fn column_widths(&self) -> Vec<ColumnWidth> {
         let placed = self.placed();
         let columns = placed.iter().map(|placed| placed.column + placed.columns).max().unwrap_or(0);
-        let mut widths = vec![ColumnWidth::Empty; columns];
+        let mut widths: Vec<ColumnWidth> = (0..columns)
+            .map(|col| self.col_widths.get(col).copied().flatten().map_or(ColumnWidth::Empty, ColumnWidth::Set))
+            .collect();
         for placed in placed.iter().filter(|placed| placed.columns == 1) {
             let width = &mut widths[placed.column];
-            *width = match (*width, placed.cell.look.width) {
-                (ColumnWidth::Set(Length::Px(had)), Some(Length::Px(new))) => {
-                    ColumnWidth::Set(Length::Px(had.max(new)))
-                }
-                (ColumnWidth::Set(Length::Percent(had)), Some(Length::Percent(new))) => {
-                    ColumnWidth::Set(Length::Percent(had.max(new)))
-                }
-                (ColumnWidth::Set(Length::Px(had)), _) => ColumnWidth::Set(Length::Px(had)),
-                (_, Some(asked)) => ColumnWidth::Set(asked),
-                (ColumnWidth::Empty, None) if placed.cell.holds() => ColumnWidth::Content,
-                (width, None) => width,
-            };
+            *width = merge_column_width(*width, placed.cell.look.width, placed.cell.holds());
         }
         widths
+    }
+}
+
+fn merge_column_width(current: ColumnWidth, asked: Option<Length>, holds: bool) -> ColumnWidth {
+    match (current, asked) {
+        (ColumnWidth::Set(Length::Px(had)), Some(Length::Px(new))) => ColumnWidth::Set(Length::Px(had.max(new))),
+        (ColumnWidth::Set(Length::Percent(had)), Some(Length::Percent(new))) => {
+            ColumnWidth::Set(Length::Percent(had.max(new)))
+        }
+        (ColumnWidth::Set(Length::Px(had)), _) => ColumnWidth::Set(Length::Px(had)),
+        (_, Some(asked)) => ColumnWidth::Set(asked),
+        (ColumnWidth::Empty, None) if holds => ColumnWidth::Content,
+        (width, None) => width,
     }
 }
 

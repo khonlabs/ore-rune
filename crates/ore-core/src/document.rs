@@ -119,7 +119,18 @@ impl Document {
                 match block {
                     Block::Image(image) => images.push(image),
                     Block::Paragraph(text) | Block::Preformatted(text) | Block::Heading(Heading { text, .. }) => {
-                        images.extend(text.pictures.iter().map(|picture| &picture.image));
+                        let (mut pi, mut bi) = (0, 0);
+                        while pi < text.pictures.len() || bi < text.boxes.len() {
+                            let p_at = text.pictures.get(pi).map_or(usize::MAX, |p| p.at);
+                            let b_at = text.boxes.get(bi).map_or(usize::MAX, |b| b.at);
+                            if p_at <= b_at {
+                                images.push(&text.pictures[pi].image);
+                                pi += 1;
+                            } else {
+                                collect(&text.boxes[bi].frame.blocks, images);
+                                bi += 1;
+                            }
+                        }
                     }
                     // A line's pictures and boxes in the order they stand in it.
                     Block::Inline(atoms) => atoms.iter().for_each(|atom| match atom {
@@ -179,12 +190,10 @@ fn each_inner<'a>(block: &'a Block, f: &mut impl FnMut(&'a [Block])) {
             Atom::Frame(frame) => f(&frame.blocks),
             Atom::Image(_) => {}
         }),
-        Block::Paragraph(_)
-        | Block::Heading(_)
-        | Block::Preformatted(_)
-        | Block::Image(_)
-        | Block::Rule
-        | Block::Space(_) => {}
+        Block::Paragraph(text) | Block::Preformatted(text) | Block::Heading(Heading { text, .. }) => {
+            text.boxes.iter().for_each(|b| f(&b.frame.blocks));
+        }
+        Block::Image(_) | Block::Rule | Block::Space(_) => {}
     }
 }
 
@@ -221,6 +230,7 @@ impl Block {
         let text = |text: &Text| {
             text.styles.iter().any(|styled| styled.style.colours())
                 || text.pictures.iter().any(|picture| picture.image.look.colours())
+                || text.boxes.iter().any(|b| b.frame.look.colours())
         };
         match self {
             Self::Paragraph(content) | Self::Preformatted(content) | Self::Heading(Heading { text: content, .. }) => {
@@ -239,13 +249,14 @@ impl Block {
     }
 }
 
-/// A box the page drew around its blocks: how it looks, and where pressing it goes when the whole
-/// box is a link (a button).
+/// A box the page drew around its blocks: how it looks, where pressing it goes when the whole
+/// box is a link (a button), and where it sits in a line of text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Frame {
     pub look: Look,
     pub blocks: Vec<Block>,
     pub link: Option<Href>,
+    pub vertical: Option<VerticalAlign>,
 }
 
 /// Boxes side by side, as a page lays them out in a flexible row.
@@ -329,6 +340,8 @@ pub struct Text {
     links: Vec<LinkSpan>,
     /// By where they stand, in the order the page set them.
     pictures: Vec<TextPicture>,
+    /// Inline boxes (`display: inline-block`) standing among its words, by where they stand.
+    boxes: Vec<TextBox>,
     /// The runs its lines may not break inside, each kept on one line as its page set it
     /// (`white-space: nowrap`), by where they start. Its lines may still break between two that
     /// meet.
@@ -351,7 +364,7 @@ impl Text {
             }
             apart
         });
-        Self { content, styles, links, pictures: Vec::new(), unbroken: Vec::new() }
+        Self { content, styles, links, pictures: Vec::new(), boxes: Vec::new(), unbroken: Vec::new() }
     }
 
     /// Text in no style and with no links.
@@ -361,6 +374,7 @@ impl Text {
             styles: Vec::new(),
             links: Vec::new(),
             pictures: Vec::new(),
+            boxes: Vec::new(),
             unbroken: Vec::new(),
         }
     }
@@ -374,6 +388,15 @@ impl Text {
         self
     }
 
+    /// This text with `boxes` standing among its words, dropping any that stands past its end
+    /// or inside a character.
+    pub fn with_boxes(mut self, mut boxes: Vec<TextBox>) -> Self {
+        boxes.retain(|b| self.content.is_char_boundary(b.at));
+        boxes.sort_by_key(|b| b.at);
+        self.boxes = boxes;
+        self
+    }
+
     /// This text with its lines kept from breaking inside each of `runs`, dropping any that is
     /// empty, runs past its end or cuts a character.
     pub fn with_unbroken(mut self, mut runs: Vec<Range<usize>>) -> Self {
@@ -383,9 +406,10 @@ impl Text {
         self
     }
 
-    /// The text of byte `range`, whole characters of it: its runs, links, pictures and unbroken
-    /// runs within it, any that crosses either end cut there. A picture at `range.end` stands before the
-    /// character there, so it is the next slice's, unless the text ends there.
+    /// The text of byte `range`, whole characters of it: its runs, links, pictures, boxes and
+    /// unbroken runs within it, any that crosses either end cut there. A picture or box at
+    /// `range.end` stands before the character there, so it is the next slice's, unless the text
+    /// ends there.
     pub fn slice(&self, range: Range<usize>) -> Text {
         let end = range.end.min(self.content.len());
         let start = range.start.min(end);
@@ -398,8 +422,14 @@ impl Text {
             .iter()
             .filter(|picture| (start..end).contains(&picture.at) || last && picture.at == end)
             .map(|picture| TextPicture { at: picture.at - start, image: picture.image.clone() });
+        let boxes = self
+            .boxes
+            .iter()
+            .filter(|b| (start..end).contains(&b.at) || last && b.at == end)
+            .map(|b| TextBox { at: b.at - start, frame: b.frame.clone() });
         Text::new(self.content[start..end].to_owned(), styles.collect(), links.collect())
             .with_pictures(pictures.collect())
+            .with_boxes(boxes.collect())
             .with_unbroken(self.unbroken.iter().map(within).collect())
     }
 
@@ -420,6 +450,11 @@ impl Text {
     /// The pictures standing among its words, by where they stand.
     pub fn pictures(&self) -> &[TextPicture] {
         &self.pictures
+    }
+
+    /// The inline boxes standing among its words, by where they stand.
+    pub fn boxes(&self) -> &[TextBox] {
+        &self.boxes
     }
 
     /// The runs its lines may not break inside, by where they start.
@@ -495,6 +530,14 @@ pub struct LinkSpan {
 pub struct TextPicture {
     pub at: usize,
     pub image: Image,
+}
+
+/// A small box standing among a text's words, as an inline badge or pill (`display: inline-block`):
+/// before byte `at` of the text, or at its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextBox {
+    pub at: usize,
+    pub frame: Frame,
 }
 
 /// A picture the body shows.

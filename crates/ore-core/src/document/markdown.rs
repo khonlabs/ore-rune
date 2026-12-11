@@ -121,19 +121,60 @@ impl Writer {
         lines.join("\n")
     }
 
-    /// `text` with its styles, links and the words of its pictures, as the flavor writes them.
+    /// `text` with its styles, links, pictures and inline boxes, as the flavor writes them.
     fn text(&self, text: &Text) -> String {
         let content = text.content();
         let mut out = String::with_capacity(content.len());
         let pictures = text.pictures();
-        // Writes the pictures standing in `range` of the text, each before the character it
-        // stands at, and the text between them as `write` does.
+        let boxes = text.boxes();
+        let markdown = self.flavor == Flavor::Markdown;
+        let box_words = |frame: &super::Frame| -> String {
+            let inner = self.blocks(&frame.blocks).replace('\n', " ");
+            let inner = inner.trim();
+            if inner.is_empty() {
+                return String::new();
+            }
+            match (markdown, &frame.link) {
+                (true, Some(href)) => format!("[{inner}]({})", href.as_str()),
+                _ => inner.to_owned(),
+            }
+        };
+        // Writes the pictures and inline boxes standing in `range` of the text, each before the
+        // character it stands at, and the text between them as `write` does.
         let mut write_between = |out: &mut String, range: Range<usize>, write: &dyn Fn(&str) -> String| {
             let mut from = range.start;
-            for picture in pictures.iter().filter(|picture| range.contains(&picture.at)) {
-                out.push_str(&write(&content[from..picture.at]));
-                stand(out, &words(&picture.image), content[picture.at..].chars().next());
-                from = picture.at;
+            let mut pi = pictures.partition_point(|p| p.at < range.start);
+            let mut bi = boxes.partition_point(|b| b.at < range.start);
+            loop {
+                let p_at = pictures.get(pi).filter(|p| p.at < range.end).map(|p| p.at);
+                let b_at = boxes.get(bi).filter(|b| b.at < range.end).map(|b| b.at);
+                match (p_at, b_at) {
+                    (None, None) => break,
+                    (Some(at), None) => {
+                        out.push_str(&write(&content[from..at]));
+                        stand(out, &words(&pictures[pi].image), content[at..].chars().next());
+                        from = at;
+                        pi += 1;
+                    }
+                    (None, Some(at)) => {
+                        out.push_str(&write(&content[from..at]));
+                        stand(out, &box_words(&boxes[bi].frame), content[at..].chars().next());
+                        from = at;
+                        bi += 1;
+                    }
+                    (Some(pa), Some(ba)) if pa <= ba => {
+                        out.push_str(&write(&content[from..pa]));
+                        stand(out, &words(&pictures[pi].image), content[pa..].chars().next());
+                        from = pa;
+                        pi += 1;
+                    }
+                    (Some(_), Some(ba)) => {
+                        out.push_str(&write(&content[from..ba]));
+                        stand(out, &box_words(&boxes[bi].frame), content[ba..].chars().next());
+                        from = ba;
+                        bi += 1;
+                    }
+                }
             }
             out.push_str(&write(&content[from..range.end]));
         };
@@ -142,8 +183,26 @@ impl Writer {
         } else {
             self.marked(text, &mut out, &mut write_between);
         }
-        for picture in pictures.iter().filter(|picture| picture.at == content.len()) {
-            stand(&mut out, &words(&picture.image), None);
+        let mut pi = pictures.partition_point(|p| p.at < content.len());
+        let mut bi = boxes.partition_point(|b| b.at < content.len());
+        while pi < pictures.len() || bi < boxes.len() {
+            let p_at = pictures.get(pi).map(|p| p.at);
+            let b_at = boxes.get(bi).map(|b| b.at);
+            match (p_at, b_at) {
+                (Some(pa), Some(ba)) if pa <= ba => {
+                    stand(&mut out, &words(&pictures[pi].image), None);
+                    pi += 1;
+                }
+                (_, Some(_)) => {
+                    stand(&mut out, &box_words(&boxes[bi].frame), None);
+                    bi += 1;
+                }
+                (Some(_), None) => {
+                    stand(&mut out, &words(&pictures[pi].image), None);
+                    pi += 1;
+                }
+                (None, None) => break,
+            }
         }
         out
     }

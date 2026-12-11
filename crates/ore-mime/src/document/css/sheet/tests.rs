@@ -5,8 +5,7 @@ fn element(name: &str, classes: &[&str], id: Option<&str>) -> Element {
         name: name.to_owned(),
         id: id.map(str::to_owned),
         classes: classes.iter().map(|class| (*class).to_owned()).collect(),
-        link: false,
-        root: false,
+        ..Element::default()
     }
 }
 
@@ -158,4 +157,69 @@ fn root_matches_the_pages_root_element() {
     assert_eq!(values(&sheet, "color-scheme", &root, &[]), ["light", "light dark"], ":root is a class's weight");
     assert!(values(&sheet, "color", &element("p", &[], None), &[]).is_empty());
     assert_eq!(values(&sheet, "color-scheme", &element("html", &[], None), &[]), ["light"], "a stray <html>");
+}
+
+#[test]
+fn attribute_structural_sibling_and_negation_selectors_match_as_css_specifies() {
+    let mut sheet = Sheet::default();
+    sheet.add(
+        "tr + tr td { border-top: 1px solid #eee } \
+         .a ~ .b { color: navy } \
+         td[align=\"right\" i] { text-align: right } \
+         div[class*=\"col-\"] { padding: 8px } \
+         li:first-child { font-weight: bold } \
+         li:last-child { margin-bottom: 0 } \
+         tr:nth-child(even) td { background: #fafafa } \
+         li:nth-child(2n+1):not(.skip) { color: green }",
+    );
+    let tr1 = Element { child_index: 1, child_count: 2, type_index: 1, type_count: 2, ..element("tr", &[], None) };
+    let tr2 = Element { child_index: 2, child_count: 2, type_index: 2, type_count: 2, ..element("tr", &[], None) };
+    let td_right = Element { attributes: vec![("align".into(), "RIGHT".into())], ..element("td", &[], None) };
+    let tr_entry = Ancestor { element: &tr2, closed_children: &VecDeque::new() };
+    let mut table_closed = VecDeque::new();
+    table_closed.push_back(Rc::new(tr1.clone()));
+    let table_el = element("table", &[], None);
+    let table_entry = Ancestor { element: &table_el, closed_children: &table_closed };
+    let matched_td = sheet
+        .matching_with_siblings(
+            &td_right,
+            &VecDeque::new(),
+            &[table_entry, tr_entry],
+            ColorScheme::Light,
+            &mut Budget::default(),
+        )
+        .unwrap();
+    let props: Vec<(&str, &str)> =
+        matched_td.iter().flat_map(|d| d.iter()).map(|d| (d.property.as_str(), d.value.as_str())).collect();
+    assert!(props.contains(&("border-top", "1px solid #eee")), "{props:?}");
+    assert!(props.contains(&("text-align", "right")), "{props:?}");
+    assert!(props.contains(&("background", "#fafafa")), "{props:?}");
+
+    let a_el = element("div", &["a"], None);
+    let mid_el = element("span", &[], None);
+    let b_el = element("div", &["b"], None);
+    let mut sibs = VecDeque::new();
+    sibs.push_back(Rc::new(a_el));
+    sibs.push_back(Rc::new(mid_el));
+    assert_eq!(
+        sheet
+            .matching_with_siblings(&b_el, &sibs, &[], ColorScheme::Light, &mut Budget::default())
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .map(|d| d.value.as_str())
+            .collect::<Vec<_>>(),
+        ["navy"]
+    );
+
+    let col =
+        Element { attributes: vec![("class".into(), "box col-6".into())], ..element("div", &["box", "col-6"], None) };
+    assert_eq!(values(&sheet, "padding", &col, &[]), ["8px"]);
+
+    let li1 = Element { child_index: 1, child_count: 2, ..element("li", &[], None) };
+    let li2 = Element { child_index: 2, child_count: 2, ..element("li", &["skip"], None) };
+    assert_eq!(values(&sheet, "font-weight", &li1, &[]), ["bold"]);
+    assert_eq!(values(&sheet, "color", &li1, &[]), ["green"]);
+    assert_eq!(values(&sheet, "margin-bottom", &li2, &[]), ["0"]);
+    assert!(values(&sheet, "color", &li2, &[]).is_empty());
 }
