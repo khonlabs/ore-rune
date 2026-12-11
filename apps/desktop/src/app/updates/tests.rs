@@ -3,11 +3,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use jiff::{SignedDuration, Timestamp};
 use ore_core::document::Href;
 use ore_feature_settings::{Newer, Page};
+use ore_ui::format;
 use rune::Runtime;
 
-use super::{Software, VERSION, next_minor};
+use super::{FIRST_LOOK, FRESH, INTERVAL, Schedule, Software, VERSION, next_minor};
 use crate::App;
 use crate::app::Half;
 use crate::testing::{click, demo, settle, told, window};
@@ -56,11 +58,21 @@ fn count(counter: &AtomicUsize) -> usize {
     counter.load(Ordering::SeqCst)
 }
 
-/// The demo in a window, kept current through `feed`.
+/// The demo in a window, kept current through `feed`, as if Ore had just looked: nothing it does
+/// unasked comes due while a test runs, however slowly.
 fn updating(feed: Arc<Feed>) -> (Runtime<App>, mpsc::Receiver<()>) {
     let mut app = demo();
     app.offer_updates(feed);
-    window(app)
+    let (mut rt, woken) = window(app);
+    looked_ago(&mut rt, SignedDuration::ZERO);
+    (rt, woken)
+}
+
+/// Sets Ore's last look `ago` on the wall clock, whatever the window's clock says: as when the
+/// computer has slept since.
+fn looked_ago(rt: &mut Runtime<App>, ago: SignedDuration) {
+    let at = format::now() - ago;
+    rt.update(move |app, _| app.updating.as_mut().expect("kept current").schedule.restart(at));
 }
 
 /// What the row in Settings › General says.
@@ -73,21 +85,78 @@ fn words(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) -> Option<String> {
     detail.and_then(|e| e.text)
 }
 
+/// A moment on the wall clock, `minutes` after an hour of no consequence.
+fn at(minutes: i64) -> Timestamp {
+    Timestamp::from_second(1_800_000_000).unwrap() + SignedDuration::from_mins(minutes)
+}
+
 #[test]
-fn ore_first_looks_a_while_after_its_window_opens_and_downloads_a_newer_ore_unasked() {
+fn ore_first_looks_a_while_after_its_window_first_polls_then_hourly() {
+    let mut schedule = Schedule::default();
+    assert_eq!(schedule.due(at(0), false), at(0) + FIRST_LOOK, "never in the way of the first frames");
+    assert_eq!(schedule.due(at(0) + SignedDuration::from_secs(4), false), at(0) + FIRST_LOOK, "the wait runs on");
+
+    schedule.restart(at(1));
+    assert_eq!(schedule.due(at(1), false), at(1) + INTERVAL);
+    assert_eq!(INTERVAL, SignedDuration::from_hours(1), "a release reaches a copy left open within the hour");
+}
+
+#[test]
+fn the_row_in_front_of_the_person_looks_again_once_its_answer_is_minutes_old() {
+    let mut schedule = Schedule::default();
+    schedule.restart(at(0));
+    assert_eq!(schedule.due(at(1), true), at(0) + FRESH);
+    assert_eq!(schedule.due(at(1), false), at(0) + INTERVAL, "out of sight, the hour again");
+}
+
+#[test]
+fn a_look_the_person_asks_for_puts_off_the_next_ore_makes_unasked() {
+    let mut schedule = Schedule::default();
+    schedule.restart(at(0));
+    // Check Now, three quarters of an hour on.
+    schedule.restart(at(45));
+    assert_eq!(schedule.due(at(50), false), at(45) + INTERVAL);
+}
+
+#[test]
+fn a_clock_set_back_waits_from_where_it_reads_now() {
+    let mut schedule = Schedule::default();
+    schedule.restart(at(24 * 60));
+    assert_eq!(schedule.due(at(0), false), at(0) + INTERVAL, "not a day and an hour");
+}
+
+#[test]
+fn ore_looks_unasked_once_its_hour_has_passed_on_the_wall_clock_and_downloads_a_newer_ore() {
     let feed = offering(None);
     let (mut rt, woken) = updating(feed.clone());
     settle(&mut rt, &woken);
-    assert_eq!(count(&feed.looks), 0, "never in the way of the first frames");
+    assert_eq!(count(&feed.looks), 0, "an hour to go");
 
-    rt.frame(11.0);
+    // The computer slept the night through: the window's clock stood still meanwhile.
+    looked_ago(&mut rt, SignedDuration::from_hours(9));
     settle(&mut rt, &woken);
     assert_eq!((count(&feed.looks), count(&feed.stages), count(&feed.installs)), (1, 1, 0));
     assert_eq!(words(&mut rt, &woken).as_deref(), Some("Ore 9.0.0 is ready. It goes in when you quit Ore, or now."));
 
-    rt.frame(60.0);
     settle(&mut rt, &woken);
-    assert_eq!(count(&feed.looks), 1, "the next look waits hours");
+    assert_eq!(count(&feed.looks), 1, "the next look waits from this one");
+}
+
+#[test]
+fn opening_settings_on_an_answer_minutes_old_looks_again() {
+    let feed = Arc::new(Feed::default());
+    let (mut rt, woken) = updating(feed.clone());
+    looked_ago(&mut rt, SignedDuration::from_mins(20));
+    settle(&mut rt, &woken);
+    assert_eq!(count(&feed.looks), 0, "out of sight, the hour isn’t up");
+
+    assert_eq!(words(&mut rt, &woken).as_deref(), Some("Ore is up to date."));
+    assert_eq!(count(&feed.looks), 1, "the person sees what the feed says now");
+
+    rt.update(|app, _| app.settings.show(Page::Accounts));
+    rt.update(|app, _| app.settings.show(Page::General));
+    settle(&mut rt, &woken);
+    assert_eq!(count(&feed.looks), 1, "an answer just had stands");
 }
 
 #[test]
