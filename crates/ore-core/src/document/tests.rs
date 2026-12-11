@@ -157,7 +157,7 @@ fn a_page_is_drawn_in_the_scheme_it_says_it_reads_in_else_light_where_it_sets_co
     let words = || vec![Block::Paragraph(Text::plain("Hi"))];
     let filled = || {
         let look = Look { fill: Some(Color::WHITE), ..Look::default() };
-        vec![Block::Frame(Frame { look, blocks: words(), link: None })]
+        vec![Block::Frame(Frame { look, blocks: words(), ..Frame::default() })]
     };
     assert_eq!(Document::new(words(), Vec::new()).color_scheme(), None, "the reader's own");
     assert_eq!(Document::new(filled(), Vec::new()).color_scheme(), Some(ColorScheme::Light), "designed on white");

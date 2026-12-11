@@ -14,6 +14,7 @@
 
 use std::borrow::Cow;
 use std::cell::{Cell, Ref, RefCell};
+use std::collections::HashMap;
 
 use html5ever::driver::Parser;
 use html5ever::interface::{ElementFlags, NodeOrText, QuirksMode, Tracer, TreeSink};
@@ -31,6 +32,17 @@ const MAX_OPEN: usize = 512;
 /// third as many elements meanwhile, an element taking three bytes or more.
 const READ_AT_ONCE: usize = 1024;
 
+/// Structural position of an element among its parent's element children, for CSS `:first-child`,
+/// `:nth-child(…)`, `:last-of-type`, `:empty` and the like.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TagMeta {
+    pub empty: bool,
+    pub child_index: u32,
+    pub child_count: u32,
+    pub type_index: u32,
+    pub type_count: u32,
+}
+
 /// An element's start tag, as the parser made it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Tag {
@@ -39,6 +51,7 @@ pub(crate) struct Tag {
     /// Names in lowercase, values with their character references decoded; the first of a
     /// repeated name wins.
     pub attributes: Vec<(String, String)>,
+    pub meta: TagMeta,
 }
 
 impl Tag {
@@ -172,10 +185,43 @@ impl Tree {
         }
     }
 
-    /// Settles what each element holds. Read backwards, document order comes to an element only
-    /// after everything inside it.
+    /// Settles what each element holds and where it stands among its siblings, in linear time.
+    /// Read backwards, document order comes to an element only after everything inside it.
     fn sort_content(&mut self) {
         let order: Vec<usize> = std::iter::successors(Some(DOCUMENT), |at| self.following(*at)).collect();
+        let mut by_type: HashMap<String, u32> = HashMap::new();
+        let mut element_children: Vec<(usize, u32, u32)> = Vec::new();
+        for &at in &order {
+            by_type.clear();
+            element_children.clear();
+            let mut total_elements = 0u32;
+            let mut has_content = false;
+            for child in self.children(at) {
+                match &self.nodes[child].data {
+                    Data::Element(tag) => {
+                        has_content = true;
+                        total_elements += 1;
+                        let same = by_type.entry(tag.name.clone()).or_insert(0);
+                        *same += 1;
+                        element_children.push((child, total_elements, *same));
+                    }
+                    Data::Text(text) => has_content |= !text.is_empty(),
+                    Data::Other => {}
+                }
+            }
+            if let Data::Element(tag) = &mut self.nodes[at].data {
+                tag.meta.empty = !has_content;
+            }
+            for &(child, child_index, type_index) in &element_children {
+                if let Data::Element(tag) = &mut self.nodes[child].data {
+                    let type_count = by_type.get(&tag.name).copied().unwrap_or(1);
+                    tag.meta.child_index = child_index;
+                    tag.meta.child_count = total_elements;
+                    tag.meta.type_index = type_index;
+                    tag.meta.type_count = type_count;
+                }
+            }
+        }
         for at in order.into_iter().rev() {
             let Data::Element(tag) = &self.nodes[at].data else { continue };
             let words = WORDS.contains(&tag.name.as_str())
@@ -366,7 +412,7 @@ impl TreeSink for Builder {
                 attributes.push((key, attribute.value.to_string()));
             }
         }
-        let tag = Tag { name: name.local.to_string(), attributes };
+        let tag = Tag { name: name.local.to_string(), attributes, meta: TagMeta::default() };
         let element = self.add(Data::Element(tag), name);
         if flags.template {
             let contents = self.add(Data::Other, unnamed());

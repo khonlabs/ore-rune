@@ -5,7 +5,7 @@
 use std::ops::Range;
 
 use ore_core::document::{
-    Href, Image, LineHeight, LinkSpan, Style, Styled, Text, TextPicture, TextSize, web_addresses,
+    Atom, Frame, Href, Image, LineHeight, LinkSpan, Style, Styled, Text, TextBox, TextPicture, TextSize, web_addresses,
 };
 
 /// What sets how tall a line of text is: its size and line height.
@@ -18,13 +18,19 @@ fn metrics(style: Style) -> Metrics {
 /// What a paragraph comes to once written: see [`Flow::take`].
 #[derive(Debug, PartialEq)]
 pub(crate) enum Written {
-    /// Words, and the pictures standing among them.
+    /// Words, and the pictures and inline boxes standing among them.
     Text(Text),
     /// A line that shows nothing but is held open, as a paragraph of a no-break space is: as tall
     /// as its text.
     Blank(Text),
-    /// Pictures on a line of their own, with no words beside them.
-    Pictures(Vec<Image>),
+    /// Pictures and inline boxes on a line of their own, with no words beside them.
+    Atoms(Vec<Atom>),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum AtomKind {
+    Picture(usize),
+    Box(usize),
 }
 
 /// A paragraph in progress.
@@ -35,6 +41,10 @@ pub(crate) struct Flow {
     links: Vec<LinkSpan>,
     /// The pictures set among the words, by where they stand.
     pictures: Vec<TextPicture>,
+    /// Inline boxes (`display: inline-block`) set among the words, by where they stand.
+    boxes: Vec<TextBox>,
+    /// Arrival order of pictures and inline boxes when no words stand beside them.
+    atom_order: Vec<AtomKind>,
     /// Where the run in `style` started.
     run_start: usize,
     style: Style,
@@ -164,7 +174,19 @@ impl Flow {
             self.push_space();
         }
         self.space_before = false;
+        self.atom_order.push(AtomKind::Picture(self.pictures.len()));
         self.pictures.push(TextPicture { at: self.content.len(), image });
+    }
+
+    /// Sets `frame` here, among the words of the line, as an inline badge or pill:
+    /// a space before it shows, and the line goes on after it.
+    pub fn inline_box(&mut self, frame: Frame) {
+        if self.space_before && !self.at_line_start() {
+            self.push_space();
+        }
+        self.space_before = false;
+        self.atom_order.push(AtomKind::Box(self.boxes.len()));
+        self.boxes.push(TextBox { at: self.content.len(), frame });
     }
 
     /// Whether anything shows yet: text other than whitespace and characters that take no room.
@@ -172,9 +194,9 @@ impl Flow {
         self.shows
     }
 
-    /// Whether all that is written is pictures, with no words beside them: a line of pictures.
-    pub fn has_only_pictures(&self) -> bool {
-        !self.shows && !self.pictures.is_empty()
+    /// Whether all that is written is pictures and/or inline boxes, with no words beside them.
+    pub fn has_only_atoms(&self) -> bool {
+        !self.shows && (!self.pictures.is_empty() || !self.boxes.is_empty())
     }
 
     /// Whether nothing is on the line being written yet: no word and no picture.
@@ -220,6 +242,8 @@ impl Flow {
         let styles = std::mem::take(&mut self.styles);
         let links = std::mem::take(&mut self.links);
         let pictures = std::mem::take(&mut self.pictures);
+        let boxes = std::mem::take(&mut self.boxes);
+        let atom_order = std::mem::take(&mut self.atom_order);
         let unbroken = std::mem::take(&mut self.unbroken);
         self.run_start = 0;
         self.space_before = false;
@@ -229,20 +253,31 @@ impl Flow {
         let holds_line = std::mem::take(&mut self.holds_line);
         self.line_metrics = None;
         if !std::mem::take(&mut self.shows) {
-            if !pictures.is_empty() {
-                return Some(Written::Pictures(pictures.into_iter().map(|picture| picture.image).collect()));
+            if !atom_order.is_empty() {
+                let mut pic_opts: Vec<Option<Image>> = pictures.into_iter().map(|p| Some(p.image)).collect();
+                let mut box_opts: Vec<Option<Frame>> = boxes.into_iter().map(|b| Some(b.frame)).collect();
+                let atoms = atom_order
+                    .into_iter()
+                    .filter_map(|kind| match kind {
+                        AtomKind::Picture(i) => pic_opts.get_mut(i).and_then(Option::take).map(Atom::Image),
+                        AtomKind::Box(i) => box_opts.get_mut(i).and_then(Option::take).map(Atom::Frame),
+                    })
+                    .collect();
+                return Some(Written::Atoms(atoms));
             }
             return holds_line.then(|| Written::Blank(blank_line(&content, &styles)));
         }
 
         // Blank lines go from the start, the first line's indent stays; whitespace that shows as
-        // nothing goes from the end, as a line of a no-break space stays. A picture keeps its
-        // place on its line.
+        // nothing goes from the end, as a line of a no-break space stays. A picture or inline box
+        // keeps its place on its line.
         let leading = content.len() - content.trim_start().len();
         let start = content[..leading].rfind('\n').map_or(0, |line_break| line_break + 1);
         let start = pictures.first().map_or(start, |picture| start.min(picture.at));
+        let start = boxes.first().map_or(start, |b| start.min(b.at));
         let end = content.trim_end_matches(is_collapsible).len();
         let end = pictures.last().map_or(end, |picture| end.max(picture.at));
+        let end = boxes.last().map_or(end, |b| end.max(b.at));
         let shift = |range: Range<usize>| range.start.clamp(start, end) - start..range.end.clamp(start, end) - start;
         let trimmed = content[start..end].to_owned();
         let styles = styles.into_iter().map(|styled| Styled { range: shift(styled.range), ..styled }).collect();
@@ -254,16 +289,22 @@ impl Flow {
         links.extend(text_links(&trimmed, &links));
         let pictures =
             pictures.into_iter().map(|picture| TextPicture { at: picture.at.clamp(start, end) - start, ..picture });
+        let boxes = boxes.into_iter().map(|b| TextBox { at: b.at.clamp(start, end) - start, ..b });
         let unbroken = unbroken.into_iter().map(shift).collect();
-        let text = Text::new(trimmed, styles, links).with_pictures(pictures.collect()).with_unbroken(unbroken);
+        let text = Text::new(trimmed, styles, links)
+            .with_pictures(pictures.collect())
+            .with_boxes(boxes.collect())
+            .with_unbroken(unbroken);
         Some(Written::Text(text))
     }
 
     /// Whether nothing is on the line being written yet: it is the first, or follows a line break,
-    /// and no picture stands on it.
+    /// and no picture or inline box stands on it.
     fn at_line_start(&self) -> bool {
         let line_start = self.content.is_empty() || self.content.ends_with('\n');
-        line_start && self.pictures.last().is_none_or(|picture| picture.at < self.content.len())
+        line_start
+            && self.pictures.last().is_none_or(|picture| picture.at < self.content.len())
+            && self.boxes.last().is_none_or(|b| b.at < self.content.len())
     }
 
     /// Ends the run in the current style when `style` differs from it.

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>[khonlabs/ore-rune] CI workflow run</title>
+<style>
+  :root {
+    --canvas: #ffffff;
+    --border: #d0d7de;
+    --ink: #24292f;
+    --muted: #57606a;
+    --cta-bg: #2da44e;
+    --pill-bg: #ddf4ff;
+    --pill-ink: #0969da;
+  }
+  body { margin: 0; padding: 0; background-color: var(--canvas); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  .wrapper { max-width: 544px; margin: 0 auto; padding: 24px 16px; }
+  .card { border: 1px solid var(--border); border-radius: 6px; padding: 24px; background-color: #ffffff; }
+  .cta { display: inline-block; padding: 10px 20px; border-radius: 6px; background-color: var(--cta-bg); color: #ffffff; font-weight: 600; text-decoration: none; }
+  .jobs-table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+  .jobs-table th { padding: 8px 6px; font-size: 13px; color: var(--ink); border-bottom: 1px solid var(--border); }
+  .jobs-table td { padding: 12px 6px; font-size: 13px; vertical-align: top; }
+  .jobs-table tbody tr + tr td { border-top: 1px solid var(--border); }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; background-color: var(--pill-bg); color: var(--pill-ink); font-size: 12px; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="wrapper">
+  <div style="text-align:center; margin-bottom: 16px">
+    <h1 style="margin:0; font-size:20px; font-weight:400">[khonlabs/ore-rune] CI workflow run</h1>
+    <p style="margin:6px 0 0; font-size:13px; color:#57606a">Pull request <span class="badge">#47</span> check summary</p>
+  </div>
+  <div class="card">
+    <div style="text-align:center">
+      <h2 style="margin:0 0 16px; font-size:16px">CI: Some jobs were not successful</h2>
+      <a class="cta" href="https://github.com/khonlabs/ore-rune/actions/runs/100">View workflow run</a>
+    </div>
+    <table class="jobs-table" width="100%" cellspacing="0" cellpadding="0">
+      <thead>
+        <tr>
+          <th align="left">Status</th>
+          <th align="left">Job</th>
+          <th align="right">Annotations</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td width="1" style="white-space:nowrap; color:#1a7f37; font-weight:600">OK</td>
+          <td width="100%">
+            <div style="font-weight:600">CI / check (windows-latest)</div>
+            <div style="color:#57606a">Succeeded in 15 minutes and 19 seconds</div>
+          </td>
+          <td align="right" style="white-space:nowrap"></td>
+        </tr>
+        <tr>
+          <td width="1" style="white-space:nowrap; color:#cf222e; font-weight:600">X</td>
+          <td width="100%">
+            <div style="font-weight:600">CI / check (macos-latest)</div>
+            <div style="color:#57606a">Cancelled</div>
+          </td>
+          <td align="right" style="white-space:nowrap">2</td>
+        </tr>
+        <tr>
+          <td width="1" style="white-space:nowrap; color:#1a7f37; font-weight:600">OK</td>
+          <td width="100%">
+            <div style="font-weight:600">CI / check (ubuntu-latest)</div>
+            <div style="color:#57606a">Succeeded in 2 minutes and 29 seconds</div>
+          </td>
+          <td align="right" style="white-space:nowrap"></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <div style="text-align:center; margin-top:16px; font-size:12px; color:#57606a">
+    You are receiving this because you are subscribed to this thread.
+  </div>
+</div>
+</body>
+</html>

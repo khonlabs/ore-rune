@@ -143,7 +143,7 @@ fn pictures_among_words_are_their_words_where_they_stand() {
 fn a_designed_page_is_its_words_in_reading_order() {
     let frame = |words: &str| Frame { blocks: vec![paragraph(words)], ..Frame::default() };
     let blocks = [
-        Block::Frame(Frame { look: Look::default(), blocks: vec![paragraph("Your month")], link: None }),
+        Block::Frame(Frame { look: Look::default(), blocks: vec![paragraph("Your month")], ..Frame::default() }),
         Block::Space(Space::PARAGRAPH),
         Block::Row(Row { items: vec![frame("Clicks 12"), frame("Views 30")], ..Row::default() }),
         Block::Space(Space::px(super::super::Px::new(24.0))),

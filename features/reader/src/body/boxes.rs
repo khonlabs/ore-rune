@@ -2,7 +2,7 @@
 //! wide they are, where they sit across, and boxes side by side in a row or in a line of text.
 
 use ore_core::document::{
-    Atom, Backdrop, BackdropFit, Border, Cross, Frame, Justify, Length, Look, Margin, Px, Row, Side,
+    Atom, Backdrop, BackdropFit, Border, Cross, Frame, Justify, Length, Look, Margin, Px, Row, Side, VerticalAlign,
 };
 use ore_ui::space;
 use rune::{Color, El, SurfaceFit, col, el, row};
@@ -21,7 +21,7 @@ impl<H: ReaderHost> Page<'_, H> {
 
     /// `frame` drawn: its blocks inside the box it looks like, `stretched` across a column or as
     /// wide as its content.
-    fn framed(&self, frame: &Frame, setting: Setting, stretched: bool) -> El {
+    pub(super) fn framed(&self, frame: &Frame, setting: Setting, stretched: bool) -> El {
         let look = &frame.look;
         let sizing = Sizing::of(look, stretched);
         let element = self.dressed(col(), look, setting);
@@ -103,7 +103,12 @@ impl<H: ReaderHost> Page<'_, H> {
     /// Pictures and small boxes in a line of text, side by side and wrapping as words do, where
     /// the text's alignment puts its lines.
     pub(super) fn inline(&self, atoms: &[Atom], setting: Setting) -> El {
-        let line = row().w_full().flex_wrap().items_end().gap(space::XS);
+        let has_percent = atoms.iter().any(|atom| match atom {
+            Atom::Image(image) => matches!(image.width, Some(Length::Percent(_))),
+            Atom::Frame(frame) => matches!(frame.look.width, Some(Length::Percent(_))),
+        });
+        let gap = if has_percent { 0.0 } else { space::XS };
+        let line = row().w_full().flex_wrap().items_end().gap(gap);
         let line = match setting.alignment.side {
             Side::Left => line.justify_start(),
             Side::Center => line.justify_center(),
@@ -113,12 +118,17 @@ impl<H: ReaderHost> Page<'_, H> {
             Atom::Image(image) => self.picture(image, setting),
             Atom::Frame(frame) => {
                 let look = &frame.look;
-                Some(
-                    self.framed(frame, setting, false)
-                        .ml(margin(look.margin_left))
-                        .mr(margin(look.margin_right))
-                        .shrink(),
-                )
+                let element = self
+                    .framed(frame, setting, false)
+                    .ml(margin(look.margin_left))
+                    .mr(margin(look.margin_right))
+                    .shrink();
+                Some(match frame.vertical {
+                    Some(VerticalAlign::Top) => element.self_start(),
+                    Some(VerticalAlign::Middle) => element.self_center(),
+                    Some(VerticalAlign::Bottom) => element.self_end(),
+                    None => element,
+                })
             }
         }))
     }
@@ -286,8 +296,15 @@ fn frame_lines(look: &Look, ink: Color) -> Option<([f32; 4], Color)> {
     Some((widths, widest.0.color.map_or(ink, paint)))
 }
 
+/// Vertical room taken by `look`'s padding and frame lines (top + bottom).
+pub(super) fn taken_down(look: &Look) -> f32 {
+    let [top, _, bottom, _] = look.padding.to_array().map(Px::get);
+    let line = |border: Border| if border.shows() { border.width.get() } else { 0.0 };
+    top + bottom + line(look.border.top) + line(look.border.bottom)
+}
+
 /// The room a margin in points keeps; an automatic one keeps none of its own.
-fn margin(margin: Margin) -> f32 {
+pub(super) fn margin(margin: Margin) -> f32 {
     match margin {
         Margin::Px(px) => px.get(),
         Margin::None | Margin::Auto => 0.0,

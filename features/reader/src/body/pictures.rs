@@ -87,6 +87,40 @@ impl<H: ReaderHost> Page<'_, H> {
         Some(self.linked(element, image))
     }
 
+    /// `[min_content, max_content]` width in points of `image` when drawn as a block or atom.
+    /// Icons (up to 64 pt) keep their full size as their floor; wider banners may scale down to
+    /// fit narrow columns while still asking for their full width as `max_content`.
+    pub(super) fn picture_widths(&self, image: &Image) -> [f32; 2] {
+        let Some(drawn) = self.drawn(image) else { return [0.0, 0.0] };
+        let [across, _] = if drawn.boxed { inset(&image.look) } else { [0.0; 2] };
+        let [left, right] = beside(&image.look);
+        let margins = left + right;
+        match drawn.face {
+            Face::Words => {
+                let full = self.words_size(&image.alt)[0] + across;
+                let (min_word, _) = rune::text::measure(&image.alt, &[], self.k.ty.small, Some(0.0));
+                let min = (min_word + 2.0 * WORDS_ACROSS + across).min(full);
+                [min + margins, full + margins]
+            }
+            Face::Picture(_) | Face::Coming | Face::Room => match drawn.size {
+                Size { points: Some([w, _]), .. } => {
+                    let full = w + across;
+                    [full.min(64.0) + margins, full + margins]
+                }
+                Size { share: Some(_), .. } | Size { points: None, .. } => {
+                    let w = set_width(image);
+                    if w > 0.0 {
+                        let full = w + across;
+                        [full.min(64.0) + margins, full + margins]
+                    } else {
+                        [across + margins, across + margins]
+                    }
+                }
+            },
+            Face::Empty => [across + margins, across + margins],
+        }
+    }
+
     /// How `image` stands among the words of a line in `setting`.
     pub(super) fn standing(&self, image: &Image, setting: Setting) -> Standing {
         let drawn = self.drawn(image);

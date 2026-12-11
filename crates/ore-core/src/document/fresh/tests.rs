@@ -14,7 +14,7 @@ fn quote(content: &str) -> Block {
 fn boxed(blocks: Vec<Block>) -> Block {
     let line = Border { width: Px::new(1.0), color: None };
     let look = Look { border: Sides { left: line, ..Sides::default() }, ..Look::default() };
-    Block::Frame(Frame { look, blocks, link: None })
+    Block::Frame(Frame { look, blocks, ..Frame::default() })
 }
 
 /// Each of `blocks`' text.

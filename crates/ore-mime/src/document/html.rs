@@ -19,17 +19,20 @@
 mod containers;
 mod pictures;
 mod style;
+mod tables;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 
 use ore_core::document::{
-    Alignment, Atom, Block, ColorScheme, Document, Href, ImageSource, Look, SourceId, Space, Style, TextSize,
+    Alignment, Atom, Block, ColorScheme, Document, Href, ImageSource, Length, Look, SourceId, Space, Style, TextSize,
 };
 
-use super::css::{self, ColorSchemes, Display, Element, Sheet, WhiteSpace};
+use super::css::{self, Ancestor, ColorSchemes, Display, Element, MAX_SIBLINGS, Sheet, Variables, WhiteSpace};
 use super::flow::{Flow, Written};
 use super::tree::{Content, Enter, Reader, Tag, Tree};
 use containers::{Container, Entry, FrameRole};
+use tables::GroupKind;
 
 /// Elements whose content never shows here: the page's head, what would run, text a page keeps for
 /// a form or a browser without scripts, frames, drawings, media, embedded objects and form pickers.
@@ -95,11 +98,12 @@ impl<'h> Head<'h> {
     /// The root's styles are those of a page in `window`, as a browser has `prefers-color-scheme`
     /// be what its reader prefers.
     fn read_in(&self, window: ColorScheme) -> Option<ColorScheme> {
-        let bare = Tag { name: "html".to_owned(), attributes: Vec::new() };
+        let bare = Tag { name: "html".to_owned(), ..Tag::default() };
         let tag = self.root.unwrap_or(&bare);
         let element = Element { root: true, ..element_of(tag) };
         let matched = self.sheet.matching(&element, &[], window, &mut css::Budget::default()).unwrap_or_default();
-        let root = style::styled(tag, &matched).declared.color_scheme.unwrap_or(ColorSchemes::NORMAL);
+        let mut vars = Variables::default();
+        let root = style::styled(tag, &matched, &mut vars).declared.color_scheme.unwrap_or(ColorSchemes::NORMAL);
         let said = if root.is_normal() { self.meta } else { root };
         said.used(window)
     }
@@ -133,6 +137,8 @@ enum Kind {
     List,
     Item,
     Table,
+    RowGroup,
+    ColumnGroup,
     Row,
     Cell,
     Caption,
@@ -146,8 +152,13 @@ struct Open {
     kind: Kind,
     /// Whether it opened a box of its own around what it holds, closed after its kind.
     frame: bool,
+    /// Whether it opened an anonymous table cell around a non-table box directly inside a table or
+    /// table row, closed after its frame.
+    anon_cell: bool,
     /// The style of the text inside it.
     style: Style,
+    /// Inherited CSS custom properties (`--*`).
+    variables: Variables,
     /// What becomes of the spaces in its text, and where its lines may break.
     white_space: WhiteSpace,
     /// Where content sits across it.
@@ -156,6 +167,9 @@ struct Open {
     after: Space,
     /// It as selectors see it.
     element: Element,
+    /// Preceding element children that already closed directly inside this element, kept only when
+    /// the page's sheets use `+` or `~` combinators.
+    closed_children: VecDeque<Rc<Element>>,
 }
 
 /// How the paragraph being written becomes a block.
@@ -211,9 +225,14 @@ impl<'s> Builder<'s> {
     /// elements open; none once matching has spent its budget, from when on the sheets don't apply.
     fn matching(&mut self, element: &Element) -> Vec<&'s [css::Declaration]> {
         let Some(sheet) = self.sheet else { return Vec::new() };
+        let empty = VecDeque::new();
+        let siblings = self.open.last().map_or(&empty, |open| &open.closed_children);
         let nearest = self.open.len().saturating_sub(css::MAX_ANCESTORS);
-        let ancestors: Vec<&Element> = self.open[nearest..].iter().map(|open| &open.element).collect();
-        let matched = sheet.matching(element, &ancestors, self.scheme, &mut self.budget);
+        let ancestors: Vec<Ancestor<'_>> = self.open[nearest..]
+            .iter()
+            .map(|open| Ancestor { element: &open.element, closed_children: &open.closed_children })
+            .collect();
+        let matched = sheet.matching_with_siblings(element, siblings, &ancestors, self.scheme, &mut self.budget);
         drop(ancestors);
         matched.unwrap_or_else(|| {
             self.sheet = None;
@@ -221,16 +240,32 @@ impl<'s> Builder<'s> {
         })
     }
 
+    fn record_closed_sibling(&mut self, element: Element) {
+        if !self.sheet.is_some_and(Sheet::uses_siblings) {
+            return;
+        }
+        if let Some(parent) = self.open.last_mut() {
+            if parent.closed_children.len() >= MAX_SIBLINGS {
+                parent.closed_children.pop_front();
+            }
+            parent.closed_children.push_back(Rc::new(element));
+        }
+    }
+
     /// Opens the element `tag` starts, with the styles the cascade gives it: [`Enter::Past`] an
     /// element that holds nothing shown, hidden or written all at once (a picture, a line break).
     fn open_element(&mut self, tag: &Tag, content: Content) -> Enter {
         let name = tag.name.as_str();
         if UNSHOWN.contains(&name) {
+            self.record_closed_sibling(element_of(tag));
             return Enter::Past;
         }
         let element = Element { root: name == "html" && self.open.is_empty(), ..element_of(tag) };
-        let styled = style::styled(tag, &self.matching(&element));
+        let matched = self.matching(&element);
+        let mut variables = self.open.last().map_or_else(Variables::default, |open| open.variables.clone());
+        let styled = style::styled(tag, &matched, &mut variables);
         if styled.declared.hidden() || tag.attribute("hidden").is_some() {
+            self.record_closed_sibling(element);
             return Enter::Past;
         }
         let parent = self.open.last();
@@ -241,17 +276,20 @@ impl<'s> Builder<'s> {
             "br" => self.line_break(),
             "hr" => self.rule(&styled, text),
             "img" | "image" => self.image(tag, &styled, text),
+            "col" if self.in_table() => self.table_col(tag, &styled, text),
             _ if VOID.contains(&name) => {}
             _ => {
-                self.open_styled(tag, content, element, &styled, text, alignment);
+                self.open_styled(tag, content, element, &styled, text, variables, alignment);
                 return Enter::Into;
             }
         }
+        self.record_closed_sibling(element);
         Enter::Past
     }
 
     /// Opens the element of `tag`, holding `content`, styled as `styled` with text in `text` aligned
     /// to `alignment`: what it is in the document's structure, and what it does to its text.
+    #[allow(clippy::too_many_arguments)]
     fn open_styled(
         &mut self,
         tag: &Tag,
@@ -259,6 +297,7 @@ impl<'s> Builder<'s> {
         element: Element,
         styled: &style::Styled,
         text: Style,
+        variables: Variables,
         alignment: Alignment,
     ) {
         let name = tag.name.as_str();
@@ -270,12 +309,13 @@ impl<'s> Builder<'s> {
         let room = self.containers.len() < super::MAX_NESTING;
         let opens_item = room && self.in_flex_row();
         let mut frame = false;
+        let mut anon_cell = false;
         let mut after = after;
 
         let in_table = self.in_table();
         let kind = if opens_item {
             // Every child of a flexible row is one of its boxes, whatever it is inside.
-            self.open_frame(look, alignment, FrameRole::Item, link.clone());
+            self.open_frame(look, alignment, FrameRole::Item, link.clone(), styled.declared.vertical);
             frame = true;
             after = Space::default();
             if styled.display == Display::Flex {
@@ -286,15 +326,42 @@ impl<'s> Builder<'s> {
             }
         } else {
             match (name, styled.display) {
-                ("tr", _) if in_table => {
-                    self.open_table_row(styled);
+                (_, Display::HeaderGroup | Display::RowGroup | Display::FooterGroup) if in_table => {
+                    let group = GroupKind::of(name, styled.display).unwrap_or(GroupKind::Body);
+                    self.open_table_group(group, &look, alignment, styled);
+                    after = Space::default();
+                    Kind::RowGroup
+                }
+                (_, Display::ColumnGroup) if in_table => {
+                    self.open_colgroup(tag, styled, text);
+                    after = Space::default();
+                    Kind::ColumnGroup
+                }
+                (_, Display::Column) if in_table => {
+                    self.table_col(tag, styled, text);
+                    after = Space::default();
+                    Kind::Inline
+                }
+                (_, Display::TableCaption) if in_table && room => {
+                    self.open_caption();
+                    after = Space::default();
+                    Kind::Caption
+                }
+                (_, Display::Row) if in_table => {
+                    self.open_table_row(&look, alignment, styled);
+                    after = Space::default();
                     Kind::Row
                 }
-                ("td" | "th", _) if in_table => {
+                (_, Display::Cell) if in_table => {
                     self.open_cell(name, tag, look, alignment, styled);
+                    after = Space::default();
                     Kind::Cell
                 }
-                ("table", _) if room => {
+                (_, Display::Table | Display::InlineTable) if room => {
+                    if self.in_table_structure() {
+                        self.ensure_table_cell();
+                        anon_cell = true;
+                    }
                     self.add_space(before);
                     self.open_table(tag, look, alignment, &styled.declared, font);
                     Kind::Table
@@ -304,18 +371,47 @@ impl<'s> Builder<'s> {
                 // sets boxes on lines apart from words, so the box would only take them off the line
                 // they share with the words around it.
                 (_, Display::InlineBlock) if content == Content::Words && !look.shows() => self.inline_kind(name, link),
+                (_, Display::InlineBlock)
+                    if room && content == Content::Words && !matches!(look.width, Some(Length::Percent(_))) =>
+                {
+                    if self.in_table_structure() {
+                        self.ensure_table_cell();
+                        anon_cell = true;
+                    }
+                    self.open_badge(look, alignment, link.clone(), styled.declared.vertical);
+                    frame = true;
+                    after = Space::default();
+                    self.inner_kind(name, tag, styled, link, room)
+                }
                 (_, Display::InlineBlock) if room => {
-                    self.open_frame(look, alignment, FrameRole::Atom, link.clone());
+                    if self.in_table_structure() {
+                        self.ensure_table_cell();
+                        anon_cell = true;
+                    }
+                    self.open_frame(look, alignment, FrameRole::Atom, link.clone(), styled.declared.vertical);
                     frame = true;
                     after = Space::default();
                     self.inner_kind(name, tag, styled, link, room)
                 }
                 (_, Display::Flex) if room => {
+                    if self.in_table_structure() {
+                        self.ensure_table_cell();
+                        anon_cell = true;
+                    }
                     self.add_space(before);
                     self.open_row(look, alignment, &styled.declared, font);
                     Kind::Flex
                 }
+                _ if self.in_table_structure() && !look.shows() && before.is_none() && after.is_none() => {
+                    // Transparent wrapper (e.g. `<form>`) directly inside a table/row: don't break
+                    // the table's structure with a frame.
+                    Kind::Inline
+                }
                 _ => {
+                    if self.in_table_structure() {
+                        self.ensure_table_cell();
+                        anon_cell = true;
+                    }
                     // A quote styled with nothing but its line is a quote, which Ore draws its own way.
                     if name == "blockquote" && style::only_quote_line(&look) {
                         look = Look::default();
@@ -323,7 +419,7 @@ impl<'s> Builder<'s> {
                     let boxed = room && (look.shows() || alignment != self.alignment());
                     if boxed {
                         self.add_space(before);
-                        self.open_frame(look, alignment, FrameRole::Block, link.clone());
+                        self.open_frame(look, alignment, FrameRole::Block, link.clone(), styled.declared.vertical);
                         frame = true;
                     } else if !before.is_none() || !after.is_none() {
                         self.flush();
@@ -348,7 +444,18 @@ impl<'s> Builder<'s> {
         if around.wraps() && !white_space.wraps() {
             self.flow.open_unbroken();
         }
-        self.open.push(Open { kind, frame, style: text, white_space, alignment, after, element });
+        self.open.push(Open {
+            kind,
+            frame,
+            anon_cell,
+            style: text,
+            variables,
+            white_space,
+            alignment,
+            after,
+            element,
+            closed_children: VecDeque::new(),
+        });
     }
 
     /// What an element shown inline does: a link opens one; anything else styles its text.
@@ -442,6 +549,8 @@ impl<'s> Builder<'s> {
             Kind::Inline => {}
             Kind::Line => self.end_line(),
             Kind::Paragraph => self.flush(),
+            Kind::RowGroup => self.close_table_group(),
+            Kind::ColumnGroup => self.close_colgroup(),
             Kind::Row => self.close_table_row(),
             Kind::Heading | Kind::Preformatted => {
                 self.flush();
@@ -459,7 +568,11 @@ impl<'s> Builder<'s> {
         if open.frame {
             self.close_frame();
         }
+        if open.anon_cell {
+            self.close_cell();
+        }
         self.add_space(open.after);
+        self.record_closed_sibling(open.element);
     }
 
     /// What becomes of the spaces in the text written now, and where its lines may break.
@@ -476,8 +589,8 @@ impl<'s> Builder<'s> {
     /// Ends what is written before a box that sits in a line, which can't stand among words: the
     /// paragraph, when anything in it shows, or the pictures before it, which share its row; else
     /// the spaces before it, which share its line.
-    fn before_atom(&mut self) {
-        if self.flow.has_text() || self.flow.has_only_pictures() {
+    pub(super) fn before_atom(&mut self) {
+        if self.flow.has_text() || self.flow.has_only_atoms() {
             self.flush();
         } else {
             self.flow.take();
@@ -490,10 +603,10 @@ impl<'s> Builder<'s> {
         self.image_row = false;
     }
 
-    /// Ends a line of pictures with no words beside them, as a row of its own: words on the next
-    /// line are not on theirs.
+    /// Ends a line of pictures/boxes with no words beside them, as a row of its own: words on the
+    /// next line are not on theirs.
     fn end_pictures_line(&mut self) {
-        if self.flow.has_only_pictures() {
+        if self.flow.has_only_atoms() {
             self.flush();
         }
     }
@@ -509,8 +622,8 @@ impl<'s> Builder<'s> {
         let joins_row = std::mem::take(&mut self.image_row);
         let text = match take(&mut self.flow) {
             None => return,
-            Some(Written::Pictures(pictures)) => {
-                return self.add_atoms(pictures.into_iter().map(Atom::Image).collect(), joins_row);
+            Some(Written::Atoms(atoms)) => {
+                return self.add_atoms(atoms, joins_row);
             }
             Some(Written::Blank(_)) if joins_row => return,
             Some(Written::Text(text) | Written::Blank(text)) => text,
@@ -525,7 +638,7 @@ impl<'s> Builder<'s> {
 
     /// Adds `atoms`, pictures and boxes that sit in a line, to the row of them this line holds when
     /// it `joins_row`, else as a row of their own.
-    fn add_atoms(&mut self, atoms: Vec<Atom>, joins_row: bool) {
+    pub(super) fn add_atoms(&mut self, atoms: Vec<Atom>, joins_row: bool) {
         match self.target().last_mut() {
             Some(Block::Inline(row)) if joins_row => row.extend(atoms),
             _ => self.push_block(Block::Inline(atoms)),
@@ -567,8 +680,14 @@ fn element_of(tag: &Tag) -> Element {
         name: tag.name.clone(),
         id: tag.attribute("id").map(str::to_owned),
         classes: tag.attribute("class").map(|c| c.split_whitespace().map(str::to_owned).collect()).unwrap_or_default(),
+        attributes: tag.attributes.clone(),
         link: tag.name == "a" && tag.attribute("href").is_some(),
         root: false,
+        empty: tag.meta.empty,
+        child_index: tag.meta.child_index,
+        child_count: tag.meta.child_count,
+        type_index: tag.meta.type_index,
+        type_count: tag.meta.type_count,
     }
 }
 

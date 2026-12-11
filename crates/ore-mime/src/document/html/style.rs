@@ -21,7 +21,6 @@ const BLOCKS: &[&str] = &[
     "aside",
     "blockquote",
     "body",
-    "caption",
     "center",
     "dd",
     "details",
@@ -55,9 +54,6 @@ const BLOCKS: &[&str] = &[
     "search",
     "section",
     "summary",
-    "tbody",
-    "tfoot",
-    "thead",
     "ul",
 ];
 
@@ -95,8 +91,8 @@ pub(super) struct Styled {
 
 /// The cascade for the element `tag`: a browser's defaults, the HTML attributes that style, then
 /// the rules of the page's sheets it `matched` and its `style` attribute, important declarations
-/// last.
-pub(super) fn styled(tag: &Tag, matched: &[&[css::Declaration]]) -> Styled {
+/// last, updating and resolving `variables` (`--*` and `var(…)`).
+pub(super) fn styled(tag: &Tag, matched: &[&[css::Declaration]], variables: &mut css::Variables) -> Styled {
     let name = tag.name.as_ref();
     let mut declared = Declared::default();
     let mut legacy_align = None;
@@ -104,9 +100,10 @@ pub(super) fn styled(tag: &Tag, matched: &[&[css::Declaration]]) -> Styled {
     attributes(name, tag, &mut declared, &mut legacy_align);
     let inline: Vec<css::Declaration> =
         tag.attribute("style").map(|s| css::declarations(s).collect()).unwrap_or_default();
+    variables.extend(matched, &inline);
     for important in [false, true] {
-        matched.iter().for_each(|declarations| declared.apply_all(declarations, important));
-        declared.apply_all(&inline, important);
+        matched.iter().for_each(|declarations| declared.apply_all_with(declarations, important, variables));
+        declared.apply_all_with(&inline, important, variables);
     }
     let display = declared.display.unwrap_or_else(|| default_display(name));
     Styled { declared, display, legacy_align }
@@ -116,8 +113,14 @@ pub(super) fn styled(tag: &Tag, matched: &[&[css::Declaration]]) -> Styled {
 fn default_display(name: &str) -> Display {
     match name {
         "table" => Display::Table,
+        "thead" => Display::HeaderGroup,
+        "tbody" => Display::RowGroup,
+        "tfoot" => Display::FooterGroup,
         "tr" => Display::Row,
         "td" | "th" => Display::Cell,
+        "colgroup" => Display::ColumnGroup,
+        "col" => Display::Column,
+        "caption" => Display::TableCaption,
         "li" => Display::ListItem,
         name if BLOCKS.contains(&name) => Display::Block,
         _ => Display::Inline,
@@ -127,6 +130,7 @@ fn default_display(name: &str) -> Display {
 /// A browser's own styles for `name` that the reader can't leave to the document's kinds.
 fn defaults(name: &str, declared: &mut Declared, legacy_align: &mut Option<Side>) {
     match name {
+        "table" => declared.border_box = Some(true),
         // A heading cell's content sits in its middle, boxes too, until the page aligns it.
         "th" => {
             declared.bold = Some(true);
@@ -152,7 +156,7 @@ fn attributes(name: &str, tag: &Tag, declared: &mut Declared, legacy_align: &mut
     {
         declared.backdrop = Some(address.to_owned());
     }
-    if matches!(name, "table" | "td" | "th" | "col" | "hr" | "div" | "pre") {
+    if matches!(name, "table" | "td" | "th" | "col" | "colgroup" | "hr" | "div" | "pre") {
         declared.width = attribute("width").and_then(attribute_length).or(declared.width);
     }
     if matches!(name, "table" | "td" | "th" | "tr") {

@@ -1,13 +1,14 @@
 use ore_core::document::{
-    Atom, Block, Case, Cell, Color, ColorScheme, ColumnWidth, Frame, Href, Image, ImageSource, Length, LineHeight,
-    Look, Margin, Px, Row, SourceId, Style, Styled, Table, Text, TextPicture, TextSize, Tracking, VerticalAlign,
+    Atom, Block, Case, Cell, Color, ColorScheme, Frame, Href, Image, ImageSource, Length, LineHeight, Look, Margin, Px,
+    Row, SourceId, Style, Styled, Table, Text, TextPicture, TextSize, Tracking, VerticalAlign,
 };
 use ore_core::{Document, MessageId};
 use ore_ui::Contrast;
 use ore_ui::prose::{self, TextScale};
 use rune::{ElementInfo, GridTrack, Runtime};
 
-use super::tables::Columns;
+use super::boxes::Sizing;
+use super::tables::{ColSpec, solve_tracks};
 use crate::tests::{Host, runtime, settle};
 
 fn paragraph(content: &str) -> Block {
@@ -16,7 +17,7 @@ fn paragraph(content: &str) -> Block {
 
 /// A box of `look` holding `blocks`.
 fn frame(look: Look, blocks: Vec<Block>) -> Frame {
-    Frame { look, blocks, link: None }
+    Frame { look, blocks, ..Frame::default() }
 }
 
 /// The body of `open`, as drawn.
@@ -307,39 +308,64 @@ fn the_pages_text_sizes_follow_the_size_the_person_reads_at() {
 
 #[test]
 fn columns_take_the_widths_their_page_gave_them() {
-    let px = |px: f32| ColumnWidth::Set(Length::px(px));
-    let percent = |percent: f32| ColumnWidth::Set(Length::percent(percent));
-    let (held, empty) = (ColumnWidth::Content, ColumnWidth::Empty);
-    let tracks = |tracks: &[GridTrack]| Columns::Tracks(tracks.to_vec());
-    let (fixed, share) = (GridTrack::fixed, |share: f32| GridTrack::new(0.0, share));
+    let px = |px: f32| ColSpec { min: 0.0, max: px, px: Some(px), percent: None, holds: true };
+    let percent = |percent: f32| ColSpec { min: 0.0, max: 0.0, px: None, percent: Some(percent / 100.0), holds: true };
+    let held = |min: f32, max: f32| ColSpec { min, max, px: None, percent: None, holds: true };
+    let empty = ColSpec::default();
+    let (fixed, share) = (GridTrack::fixed, GridTrack::new);
+    let fill = Sizing::Fill { most: None };
+
     // Every column sized: they share the table in proportion, a percentage that share of it.
-    assert_eq!(Columns::of(&[px(100.0), px(300.0)], None), tracks(&[share(100.0), share(300.0)]));
-    assert_eq!(Columns::of(&[px(200.0), percent(50.0)], Some(900.0)), tracks(&[share(200.0), share(200.0)]));
-    // The one left unset takes what the others leave of a table whose width the page set.
+    assert_eq!(solve_tracks(&[px(100.0), px(300.0)], fill, None), [share(0.0, 100.0), share(0.0, 300.0)]);
+    assert_eq!(solve_tracks(&[px(200.0), percent(50.0)], fill, Some(900.0)), [share(0.0, 200.0), share(0.0, 200.0)]);
+
+    // An unset column takes what the others leave of a table whose width the page set.
     assert_eq!(
-        Columns::of(&[px(100.0), held, percent(25.0)], Some(400.0)),
-        tracks(&[share(100.0), share(200.0), share(100.0)])
+        solve_tracks(&[px(100.0), held(20.0, 80.0), percent(25.0)], fill, Some(400.0)),
+        [share(0.0, 100.0), share(20.0, 200.0), share(0.0, 100.0)]
     );
+
     // Columns that ask for more than there is: the unset one takes what a sized one does.
     assert_eq!(
-        Columns::of(&[px(300.0), px(300.0), held], Some(400.0)),
-        tracks(&[share(300.0), share(300.0), share(300.0)])
+        solve_tracks(&[px(300.0), px(300.0), held(20.0, 80.0)], fill, Some(400.0)),
+        [share(0.0, 300.0), share(0.0, 300.0), share(20.0, 300.0)]
     );
+
     // Of a width the page's widths don't give in points, a column in points is that many, and
     // the others share the table in percent of it, as the page wrote them.
-    assert_eq!(Columns::of(&[px(8.0), held, px(8.0)], None), tracks(&[fixed(8.0), share(100.0), fixed(8.0)]));
-    assert_eq!(Columns::of(&[percent(25.0), held], None), tracks(&[share(25.0), share(75.0)]));
-    assert_eq!(Columns::of(&[held], None), tracks(&[share(100.0)]));
-    // Columns left empty share what is left between them, and have none of it beside a column
-    // that holds something.
     assert_eq!(
-        Columns::of(&[empty, px(44.0), px(24.0), px(44.0), empty], Some(512.0)),
-        tracks(&[share(200.0), share(44.0), share(24.0), share(44.0), share(200.0)])
+        solve_tracks(&[px(8.0), held(10.0, 40.0), px(8.0)], fill, None),
+        [fixed(8.0), share(10.0, 100.0), fixed(8.0)]
     );
-    assert_eq!(Columns::of(&[empty, held, empty], None), tracks(&[fixed(0.0), share(100.0), fixed(0.0)]));
-    // Several that hold something are as wide as that, as every column is in a table that is.
-    assert_eq!(Columns::of(&[held, px(13.0), held], Some(400.0)), Columns::Content(vec![None, Some(13.0), None]));
-    assert_eq!(Columns::content(&[px(8.0), held, empty]), Columns::Content(vec![Some(8.0), None, None]));
+    assert_eq!(solve_tracks(&[percent(25.0), held(10.0, 40.0)], fill, None), [share(0.0, 25.0), share(10.0, 75.0)]);
+
+    // Empty columns beside a column that holds content get no room of their own; alone they share it.
+    assert_eq!(
+        solve_tracks(&[empty, px(44.0), px(24.0), px(44.0), empty], fill, Some(512.0)),
+        [share(0.0, 200.0), share(0.0, 44.0), share(0.0, 24.0), share(0.0, 44.0), share(0.0, 200.0)]
+    );
+    assert_eq!(
+        solve_tracks(&[empty, held(10.0, 40.0), empty], fill, None),
+        [fixed(0.0), share(10.0, 100.0), fixed(0.0)]
+    );
+
+    // Several unset columns that hold content share the table proportionally by their measured
+    // max-content widths, never shrinking below their min-content floors (nor dropping % cols).
+    assert_eq!(
+        solve_tracks(&[held(30.0, 60.0), px(13.0), held(50.0, 180.0)], fill, Some(400.0)),
+        [share(30.0, 96.75), share(0.0, 13.0), share(50.0, 290.25)]
+    );
+
+    // Greedy percentage column (`<td width="100%">`) beside auto columns: auto columns shrink-wrap
+    // to their content floors while the 100% column takes all remaining room.
+    assert_eq!(
+        solve_tracks(&[held(20.0, 20.0), percent(100.0), held(40.0, 40.0)], fill, None),
+        [fixed(20.0), share(0.0, 100.0), fixed(40.0)]
+    );
+
+    // `<td width="1">Status</td>` cannot shrink below its unbreakable word floor (`min: 48.0`).
+    let tiny_px = ColSpec { min: 48.0, max: 48.0, px: Some(1.0), percent: None, holds: true };
+    assert_eq!(solve_tracks(&[tiny_px, held(30.0, 200.0)], fill, None), [fixed(48.0), share(30.0, 100.0)]);
 }
 
 /// A Thai sentence, written as Thai is, without spaces between its words, and its words.
@@ -570,4 +596,71 @@ fn words_standing_in_for_a_picture_keep_within_its_frame_and_show_whole_when_cut
 /// Whether `inner` starts within `outer`, across and down.
 fn starts_within(outer: [f32; 4], inner: [f32; 4]) -> bool {
     inner[0] >= outer[0] && inner[0] < outer[0] + outer[2] && inner[1] >= outer[1] && inner[1] < outer[1] + outer[3]
+}
+
+#[test]
+fn greedy_percent_and_tiny_pixel_columns_keep_their_words_whole() {
+    let cell = |content: &str, width: Option<Length>| Cell {
+        look: Look { width, ..Look::default() },
+        ..Cell::new(vec![paragraph(content)])
+    };
+    let table = Table {
+        look: Look { width: Some(Length::percent(100.0)), ..Look::default() },
+        rows: vec![vec![
+            cell("Status", Some(Length::px(1.0))),
+            cell("CI / check (windows-latest)", Some(Length::percent(100.0))),
+            cell("2", None),
+        ]],
+        ..Table::default()
+    };
+    let (rt, open) = runtime(Document::new(vec![Block::Table(table)], Vec::new()));
+    let [x, _, width, _] = body(&rt, open).rect;
+    let status = words(&rt, "Status").rect;
+    let job = words(&rt, "CI / check (windows-latest)").rect;
+    let two = words(&rt, "2").rect;
+    let font = prose::body(&rt.state.theme.scheme(false, Contrast::Standard).kit, TextScale::ACTUAL);
+    let (status_w, _) = rune::text::measure("Status", &[], font, None);
+    assert!(status[2] >= status_w - 0.5, "Status not squished to 1px: {status:?} < {status_w}");
+    assert!(near(status[1], job[1]) && near(job[1], two[1]), "all cells on one row");
+    assert!(job[2] > 0.5 * width, "100% column took remaining room: {job:?} in {width} from {x}");
+}
+
+#[test]
+fn inline_badge_stays_on_the_same_line_with_surrounding_words() {
+    let badge = Frame {
+        look: Look {
+            fill: Some(Color::rgb(221, 244, 255)),
+            padding: ore_core::document::Sides::all(Px::new(4.0)),
+            ..Look::default()
+        },
+        blocks: vec![paragraph("#47")],
+        ..Frame::default()
+    };
+    let text = Text::plain("Fix  today").with_boxes(vec![ore_core::document::TextBox { at: 4, frame: badge }]);
+    let (rt, _) = runtime(Document::new(vec![Block::Paragraph(text)], Vec::new()));
+    let line = words(&rt, "Fix  today").rect;
+    let pill = words(&rt, "#47").rect;
+    assert!(
+        pill[1] >= line[1] - 2.0 && pill[1] + pill[3] <= line[1] + line[3] + 2.0,
+        "pill {pill:?} shares line {line:?}"
+    );
+    assert!(pill[0] > line[0], "pill sits after 'Fix ': {pill:?} in {line:?}");
+}
+
+#[test]
+fn percent_inline_blocks_sit_side_by_side_on_one_row() {
+    let half = |label: &str| {
+        Atom::Frame(Frame {
+            look: Look { width: Some(Length::percent(50.0)), ..Look::default() },
+            blocks: vec![paragraph(label)],
+            vertical: Some(VerticalAlign::Top),
+            ..Frame::default()
+        })
+    };
+    let row = Block::Inline(vec![half("Left column"), half("Right column")]);
+    let (rt, open) = runtime(Document::new(vec![row], Vec::new()));
+    let [x, _, width, _] = body(&rt, open).rect;
+    let (left, right) = (words(&rt, "Left column").rect, words(&rt, "Right column").rect);
+    assert!(near(left[1], right[1]), "50%+50% sits on one row: {left:?} vs {right:?}");
+    assert!(near(left[0], x) && near(right[0], x + width / 2.0), "halves across {width}");
 }

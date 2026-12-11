@@ -6,14 +6,18 @@
 
 mod media;
 mod schemes;
+mod selectors;
 mod sheet;
 mod values;
+mod variables;
 
 use ore_core::document::{BackdropFit, Color, Cross, Justify, Side, VerticalAlign};
 
 pub(crate) use schemes::ColorSchemes;
-pub(crate) use sheet::{Budget, Element, MAX_ANCESTORS, Sheet};
+pub(crate) use selectors::Ancestor;
+pub(crate) use sheet::{Budget, Element, MAX_ANCESTORS, MAX_SIBLINGS, Sheet};
 pub(crate) use values::{Dimension, color, dimension, legacy_color, length};
+pub(crate) use variables::Variables;
 
 /// One `property: value` of a declaration block.
 #[derive(Clone, Debug, PartialEq)]
@@ -88,8 +92,15 @@ pub(crate) enum Display {
     InlineBlock,
     Flex,
     Table,
+    InlineTable,
+    HeaderGroup,
+    RowGroup,
+    FooterGroup,
     Row,
     Cell,
+    ColumnGroup,
+    Column,
+    TableCaption,
     ListItem,
 }
 
@@ -242,9 +253,21 @@ impl Declared {
     }
 
     /// Applies those of `declarations` that are `important` or not, in order.
+    #[cfg(test)]
     pub fn apply_all(&mut self, declarations: &[Declaration], important: bool) {
+        self.apply_all_with(declarations, important, &Variables::default());
+    }
+
+    /// Applies those of `declarations` that are `important` or not, substituting any `var(…)`
+    /// custom properties from `vars`.
+    pub fn apply_all_with(&mut self, declarations: &[Declaration], important: bool, vars: &Variables) {
         for declaration in declarations.iter().filter(|declaration| declaration.important == important) {
-            self.apply(&declaration.property, &declaration.value);
+            if declaration.property.starts_with("--") {
+                continue;
+            }
+            if let Some(resolved) = vars.resolve(&declaration.value) {
+                self.apply(&declaration.property, &resolved);
+            }
         }
     }
 
@@ -268,7 +291,7 @@ impl Declared {
             "opacity" => self.transparent = values::number(keyword) == Some(0.0),
             "mso-hide" => self.mso_hidden = keyword == "all",
             "max-height" => self.zero_max_height = dimension(keyword).is_some_and(is_zero_length),
-            "height" => self.height = dimension(keyword),
+            "height" | "block-size" => self.height = dimension(keyword),
             "overflow" | "overflow-y" => self.overflow_hidden = matches!(keyword, "hidden" | "clip"),
             "color" => self.color = color(keyword).or(self.color),
             "background-color" => self.background = color(keyword).or(self.background),
@@ -293,10 +316,10 @@ impl Declared {
             "letter-spacing" => self.letters = letter_value(keyword).or(self.letters),
             "text-transform" => self.case = case_value(keyword).or(self.case),
             "vertical-align" => self.vertical = vertical(keyword).or(self.vertical),
-            "width" => self.width = dimension(keyword),
-            "min-width" => self.min_width = dimension(keyword),
-            "min-height" => self.min_height = dimension(keyword),
-            "max-width" => self.max_width = dimension(keyword).filter(|d| *d != Dimension::Auto),
+            "width" | "inline-size" => self.width = dimension(keyword),
+            "min-width" | "min-inline-size" => self.min_width = dimension(keyword),
+            "min-height" | "min-block-size" => self.min_height = dimension(keyword),
+            "max-width" | "max-inline-size" => self.max_width = dimension(keyword).filter(|d| *d != Dimension::Auto),
             "box-sizing" => self.border_box = Some(keyword == "border-box"),
             "padding" => sides(keyword, &mut self.padding),
             "margin" => sides(keyword, &mut self.margin),
@@ -342,17 +365,27 @@ impl Declared {
         }
     }
 
-    /// `margin-top`, `border-left-color`, `border-top-right-radius` and the like.
+    /// `margin-top`, `padding-inline`, `border-left-color`, `border-top-right-radius` and the like.
     fn apply_side(&mut self, property: &str, keyword: &str) {
         const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
         const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-right", "bottom-left"];
-        let side_of = |rest: &str| SIDES.iter().position(|side| *side == rest);
+        let side_of = |rest: &str| match rest {
+            "block-start" => Some(0),
+            "inline-end" => Some(1),
+            "block-end" => Some(2),
+            "inline-start" => Some(3),
+            rest => SIDES.iter().position(|side| *side == rest),
+        };
         if let Some(rest) = property.strip_prefix("padding-") {
-            if let Some(index) = side_of(rest) {
+            if !apply_axis(rest, keyword, &mut self.padding)
+                && let Some(index) = side_of(rest)
+            {
                 self.padding[index] = dimension(keyword);
             }
         } else if let Some(rest) = property.strip_prefix("margin-") {
-            if let Some(index) = side_of(rest) {
+            if !apply_axis(rest, keyword, &mut self.margin)
+                && let Some(index) = side_of(rest)
+            {
                 self.margin[index] = dimension(keyword);
             }
         } else if let Some(rest) = property.strip_prefix("border-") {
@@ -360,15 +393,20 @@ impl Declared {
                 self.radius[corner] = words(keyword).first().and_then(|word| dimension(word));
                 return;
             }
-            let (side, part) = rest.split_once('-').map_or((rest, ""), |(side, part)| (side, part));
-            let Some(index) = side_of(side) else { return };
-            match part {
-                "" => self.border[index] = border_side(keyword),
-                "width" => self.border[index].width = border_width(keyword),
-                "style" => self.border[index].drawn = Some(drawn(keyword)),
-                "color" => self.border[index].color = color(keyword),
-                _ => {}
+            if apply_border_axis(rest, keyword, &mut self.border) {
+                return;
             }
+            let (side, part) = rest
+                .strip_prefix("block-start")
+                .map(|r| ("block-start", r.strip_prefix('-').unwrap_or(r)))
+                .or_else(|| rest.strip_prefix("block-end").map(|r| ("block-end", r.strip_prefix('-').unwrap_or(r))))
+                .or_else(|| {
+                    rest.strip_prefix("inline-start").map(|r| ("inline-start", r.strip_prefix('-').unwrap_or(r)))
+                })
+                .or_else(|| rest.strip_prefix("inline-end").map(|r| ("inline-end", r.strip_prefix('-').unwrap_or(r))))
+                .unwrap_or_else(|| rest.split_once('-').map_or((rest, ""), |(side, part)| (side, part)));
+            let Some(index) = side_of(side) else { return };
+            apply_border_part(&mut self.border[index], part, keyword);
         }
     }
 
@@ -420,18 +458,75 @@ impl Declared {
     }
 }
 
+fn apply_axis(axis: &str, keyword: &str, into: &mut [Option<Dimension>; 4]) -> bool {
+    let indices = match axis {
+        "inline" => [3, 1],
+        "block" => [0, 2],
+        _ => return false,
+    };
+    match words(keyword).as_slice() {
+        [both] => {
+            let dim = dimension(both);
+            into[indices[0]] = dim;
+            into[indices[1]] = dim;
+        }
+        [start, end] => {
+            into[indices[0]] = dimension(start);
+            into[indices[1]] = dimension(end);
+        }
+        _ => {}
+    }
+    true
+}
+
+fn apply_border_axis(rest: &str, keyword: &str, border: &mut [BorderSide; 4]) -> bool {
+    let (indices, part) = if let Some(after) = rest.strip_prefix("inline") {
+        if after.starts_with("-start") || after.starts_with("-end") {
+            return false;
+        }
+        ([3, 1], after.strip_prefix('-').unwrap_or(after))
+    } else if let Some(after) = rest.strip_prefix("block") {
+        if after.starts_with("-start") || after.starts_with("-end") {
+            return false;
+        }
+        ([0, 2], after.strip_prefix('-').unwrap_or(after))
+    } else {
+        return false;
+    };
+    for idx in indices {
+        apply_border_part(&mut border[idx], part, keyword);
+    }
+    true
+}
+
+fn apply_border_part(target: &mut BorderSide, part: &str, keyword: &str) {
+    match part {
+        "" => *target = border_side(keyword),
+        "width" => target.width = border_width(keyword),
+        "style" => target.drawn = Some(drawn(keyword)),
+        "color" => target.color = color(keyword),
+        _ => {}
+    }
+}
+
 fn display(keyword: &str) -> Option<Display> {
     Some(match keyword {
         "none" => Display::None,
         "inline" => Display::Inline,
-        "inline-block" | "inline-flex" | "inline-table" | "inline-grid" => Display::InlineBlock,
+        "inline-block" | "inline-flex" | "inline-grid" => Display::InlineBlock,
+        "inline-table" => Display::InlineTable,
         "flex" => Display::Flex,
         "table" => Display::Table,
+        "table-header-group" => Display::HeaderGroup,
+        "table-row-group" => Display::RowGroup,
+        "table-footer-group" => Display::FooterGroup,
         "table-row" => Display::Row,
         "table-cell" => Display::Cell,
+        "table-column-group" => Display::ColumnGroup,
+        "table-column" => Display::Column,
+        "table-caption" => Display::TableCaption,
         "list-item" => Display::ListItem,
-        "block" | "grid" | "flow-root" | "table-caption" | "table-row-group" | "table-header-group"
-        | "table-footer-group" => Display::Block,
+        "block" | "grid" | "flow-root" => Display::Block,
         _ => return None,
     })
 }

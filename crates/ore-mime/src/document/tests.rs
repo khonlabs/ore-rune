@@ -234,6 +234,12 @@ fn inline(text: &Text) -> String {
         let marker = if alt.is_empty() { "{img}".to_owned() } else { format!("{{img {alt}}}") };
         marks.push((picture.at, PICTURE, marker));
     }
+    for b in text.boxes() {
+        let mut inner = Vec::new();
+        write_blocks(&Document::default(), &b.frame.blocks, 0, &mut inner);
+        let link = b.frame.link.as_ref().map(|l| format!(" -> {l}")).unwrap_or_default();
+        marks.push((b.at, PICTURE, format!("[box{}({}){link}]", look(&b.frame.look), inner.join("; "))));
+    }
     marks.sort_by_key(|(position, rank, _)| (*position, *rank));
     let mut out = String::new();
     let mut copied = 0;
@@ -750,10 +756,10 @@ fn a_box_in_a_line_that_draws_nothing_round_words_alone_is_those_words() {
         ),
         "p: [Manage alerts](https://a.example) · __[Help__](https://b.example)"
     );
-    // One that draws a box, or holds more than words, is still a box in the line.
+    // An inline badge that holds words alone stands among the words on its line.
     assert_eq!(
         outline("<p><span style=\"display:inline-block; padding:4px\">Go</span> now</p>"),
-        "line: box{pad 4 4 4 4}(p: Go)\np: now"
+        "p: [box{pad 4 4 4 4}(p: Go)] now"
     );
     assert_eq!(
         outline("<p><span style=\"display:inline-block\"><table><tr><td>Go</td></tr></table></span></p>"),
@@ -830,4 +836,93 @@ fn hostile_pages_are_read_in_linear_time() {
         let document = from_html(&page);
         assert!(document.blocks.len() <= page.len());
     }
+}
+
+#[test]
+fn thead_tbody_tfoot_colgroup_tr_styles_and_display_table_build_one_table() {
+    // Regression test for the GitHub Actions CI email bug: `<thead>` with centered `<th>` followed
+    // by `<tbody>` must keep all rows inside the same table (never leaking into the last `<th>`).
+    let ci_html = r#"
+        <table width="100%">
+            <thead>
+                <tr><th align="left">Status</th><th align="left">Job</th><th align="right">Annotations</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>ok</td><td>CI / check (windows-latest)</td><td></td></tr>
+                <tr><td>fail</td><td>CI / check (macos-latest)</td><td>2</td></tr>
+                <tr><td>ok</td><td>CI / check (ubuntu-latest)</td><td></td></tr>
+            </tbody>
+        </table>
+    "#;
+    let doc = from_html(ci_html);
+    let [Block::Table(table)] = doc.blocks.as_slice() else { panic!("expected single table, got {:?}", doc.blocks) };
+    assert_eq!(table.rows.len(), 4, "1 header + 3 body rows:\n{}", outline(ci_html));
+    assert_eq!(table.columns(), 3);
+    assert_eq!(table.rows[0].len(), 3);
+    assert_eq!(table.rows[0][2].blocks.len(), 1, "Annotations cell must only hold Annotations");
+
+    // `<tfoot>` placed before `<tbody>` orders after body rows; `<colgroup><col>` sets column
+    // widths; `<tr style="background:...">` paints its cells; `border-collapse: collapse`
+    // deduplicates adjacent borders.
+    let collapsed = r#"
+        <table style="border-collapse: collapse; border: 1px solid #000">
+            <colgroup><col span="2" width="120"><col width="80"></colgroup>
+            <thead><tr><th>A</th><th>B</th><th>C</th></tr></thead>
+            <tfoot><tr><td colspan="3">Total</td></tr></tfoot>
+            <tbody>
+                <tr style="background:#f6f8fa; border-bottom:1px solid #d0d7de">
+                    <td style="border:1px solid #d0d7de">1</td>
+                    <td style="border:1px solid #d0d7de">2</td>
+                    <td style="border:1px solid #d0d7de">3</td>
+                </tr>
+            </tbody>
+        </table>
+    "#;
+    let doc = from_html(collapsed);
+    let [Block::Table(t)] = doc.blocks.as_slice() else { panic!("one table: {:?}", doc.blocks) };
+    assert!(t.collapse);
+    assert_eq!(t.col_widths, vec![Some(Length::px(120.0)), Some(Length::px(120.0)), Some(Length::px(80.0))]);
+    assert_eq!(t.rows.len(), 3);
+    assert_eq!(t.rows[1][0].look.fill, Some(Color::rgb(0xf6, 0xf8, 0xfa)));
+    assert!(t.rows[1][0].look.border.right.shows());
+    assert!(!t.rows[1][1].look.border.left.shows(), "collapsed shared right/left border deduplicated");
+    assert_eq!(ore_core::document::plain(&t.rows[2][0].blocks), "Total", "tfoot placed at bottom");
+
+    // CSS `display: table` / `table-cell`.
+    let css_table = from_html(
+        r#"<div style="display:table;width:100%"><div style="display:table-row"><div style="display:table-cell">L</div><div style="display:table-cell">R</div></div></div>"#,
+    );
+    let [Block::Table(ct)] = css_table.blocks.as_slice() else { panic!("css table: {:?}", css_table.blocks) };
+    assert_eq!((ct.rows.len(), ct.columns()), (1, 2));
+}
+
+#[test]
+fn css_custom_properties_logical_sides_and_inline_badges_work_as_designed() {
+    let html = r#"
+        <style>
+            :root { --ink: #24292f; --bg: #ffffff; --pad: 16px; }
+            @media (prefers-color-scheme: dark) { :root { --ink: #e6edf3; --bg: #0d1117; } }
+            .card { box-sizing: border-box; background: var(--bg); color: var(--ink); margin-inline: auto; padding-inline: var(--pad); max-inline-size: 540px; }
+        </style>
+        <meta name="color-scheme" content="light dark">
+        <div class="card">
+            <p>Fix <span style="display:inline-block;padding:2px 6px;background:#ddf4ff;border-radius:12px">#47</span> today</p>
+        </div>
+    "#;
+    let doc = from_html(html);
+    let light = doc.in_window(ColorScheme::Light);
+    let [Block::Frame(card)] = light.blocks.as_slice() else { panic!("card: {:?}", light.blocks) };
+    assert_eq!(card.look.fill, Some(Color::WHITE));
+    assert_eq!((card.look.margin_left, card.look.margin_right), (Margin::Auto, Margin::Auto));
+    assert_eq!(card.look.padding.left, Px::new(16.0));
+    assert_eq!(card.look.max_width, Some(Length::px(540.0)));
+    let [Block::Paragraph(p)] = card.blocks.as_slice() else {
+        panic!("one paragraph with inline badge: {:?}", card.blocks)
+    };
+    assert_eq!(p.boxes().len(), 1);
+    assert_eq!(ore_core::document::plain(&card.blocks), "Fix #47 today");
+
+    let dark = doc.in_window(ColorScheme::Dark);
+    let [Block::Frame(dark_card)] = dark.blocks.as_slice() else { panic!("dark card") };
+    assert_eq!(dark_card.look.fill, Some(Color::rgb(0x0d, 0x11, 0x17)));
 }
