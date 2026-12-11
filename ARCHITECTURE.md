@@ -2718,8 +2718,11 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
   - **เมนู Ore (`Action::Updates`, ไม่มีคีย์)** — เฉพาะ copy ที่อัปเดตตัวเอง ต่อจาก About: Restart to Update เมื่อ `Restart`
     (กดไม่ได้ระหว่าง `Installing`) ไม่งั้น Check for Updates… ซึ่งเปิด Settings › General แล้วดูทันที
     (`App::check_for_updates_in_settings`: แถวบอกว่าการดูเป็นอย่างไร)
-- **`Updating` (app/updates)** — worker `ore-updates` ทำงานของ `Software` (`latest` / `stage` / `install` ที่ block); ดูครั้งแรก
-  10 s หลัง poll แรก แล้วทุก 6 ชม. (`UPDATE_DUE`); Restart to Update → install → `tx.relaunch()`, ใส่ไม่ได้ → `Notice::Problem`
+- **`Updating` (app/updates)** — worker `ore-updates` ทำงานของ `Software` (`latest` / `stage` / `install` ที่ block); ดูเอง
+  (`Schedule`, `UPDATE_DUE`) ครั้งแรก 10 s หลัง poll แรก แล้ว 1 ชม. หลังการดูครั้งล่าสุด (Check Now ด้วย) หรือ 5 นาทีระหว่างที่
+  แถวอยู่ตรงหน้า (Settings เปิดที่ General: เปิดมาดูแล้วไม่เจอคำตอบเก่า) — นับตามนาฬิกาจริง (`format::now()`) ไม่ใช่นาฬิกาของ
+  หน้าต่าง (`Instant` ที่หยุดเดินตอนเครื่อง sleep ซึ่งจะเลื่อนการดูออกไปทั้งคืน) จึงดูทันทีใน poll แรกหลังเครื่องตื่นหรือผู้ใช้
+  กลับมา; นาฬิกาที่ถูกตั้งย้อนนับใหม่จากเวลาที่อ่านได้ตอนนี้; Restart to Update → install → `tx.relaunch()`, ใส่ไม่ได้ → `Notice::Problem`
   ("Couldn’t update Ore: …", อยู่จนผู้ใช้ปิด); ตอนปิด (`App::close`) ของที่
   Ready เข้าที่ก่อน Ore จบ หรือที่ Restart to Update กำลังใส่อยู่ใส่ให้เสร็จ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene
   `settings-updates` และ `update-ready` (ปุ่มท้าย sidebar) ใช้ `DemoSoftware`; Linux ยังไม่มีแถว ปุ่ม หรือรายการในเมนู. Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง (ลิงก์ `mailto:` ที่เปิด

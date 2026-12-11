@@ -4,18 +4,20 @@
 //! updater ([`ore_update::Updater`]) on a Mac running Ore's app, a PC running the Ore its installer
 //! put in place or Linux running Ore's AppImage; nowhere else, where the row, the button and the
 //! menu item are left out.
-//! Ore looks [`FIRST_LOOK`] seconds after its window first polls and every [`INTERVAL`] seconds
-//! after, downloads a newer Ore unasked, and puts it in place as it quits, or at once with Restart
-//! to Update, after which it opens ([`Software::reopen`]); one that won't go in then is told over
-//! the window.
+//! Ore looks on its own a while after its window first polls, then hourly, and sooner while the
+//! person has the row in front of them ([`Schedule`]); it downloads a newer Ore unasked, and puts it
+//! in place as it quits, or at once with Restart to Update, after which it opens
+//! ([`Software::reopen`]); one that won't go in then is told over the window.
 
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
+use jiff::{SignedDuration, Timestamp};
 use ore_core::document::Href;
 use ore_feature_settings::{Newer, Page, Updates, UpdatesEffect, UpdatesEvent, UpdatesOffer};
+use ore_ui::format;
 use rune::{Tx, WakeKey};
 
 use super::wake::Wake;
@@ -25,10 +27,14 @@ use super::{App, Notice, Notices};
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How long after the window first polls Ore first looks: never in the way of the first frames.
-const FIRST_LOOK: f64 = 10.0;
+const FIRST_LOOK: SignedDuration = SignedDuration::from_secs(10);
 
-/// How long Ore waits between looks after that.
-const INTERVAL: f64 = 6.0 * 60.0 * 60.0;
+/// How long Ore waits between looks after that: a release reaches a copy left open within the hour.
+const INTERVAL: SignedDuration = SignedDuration::from_hours(1);
+
+/// The oldest look the row in Settings goes on showing: opened on a look older than this, it looks
+/// again, so the person who comes to see whether a newer Ore is out isn't told of an old answer.
+const FRESH: SignedDuration = SignedDuration::from_mins(5);
 
 /// The wake for the next look.
 const UPDATE_DUE: WakeKey = WakeKey::new(9);
@@ -120,6 +126,55 @@ pub(crate) fn khon_labs() -> Option<Arc<dyn Software>> {
     Some(Arc::new(updater))
 }
 
+/// When Ore next looks at the release feed on its own: [`FIRST_LOOK`] after its window first polls,
+/// then [`INTERVAL`] after the last look, or [`FRESH`] after it while the person has the row in
+/// Settings in front of them. Kept by the wall clock, not the window's, which stops while the
+/// computer sleeps: by the window's, a Mac asleep overnight would put each look off by the night;
+/// by the wall clock, a look that came due meanwhile goes out at the first poll once the computer
+/// wakes or the person comes back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Schedule {
+    /// The window hasn't polled yet.
+    #[default]
+    Unstarted,
+    /// Waiting for `wait`, since then.
+    Waiting(Wait, Timestamp),
+}
+
+/// Which wait Ore is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wait {
+    /// For the first look, since the window first polled.
+    First,
+    /// For the next, since Ore last looked or a look last came due.
+    Next,
+}
+
+impl Schedule {
+    /// When the next look is due, at `at`, with the row in front of the person or not (`watched`).
+    /// The first time it is asked, the wait for the first look starts.
+    fn due(&mut self, at: Timestamp, watched: bool) -> Timestamp {
+        let (wait, since) = match *self {
+            Self::Unstarted => (Wait::First, at),
+            // A clock set back waits from where it reads now, not for the time it read before.
+            Self::Waiting(wait, since) => (wait, since.min(at)),
+        };
+        *self = Self::Waiting(wait, since);
+        since
+            + match wait {
+                Wait::First => FIRST_LOOK,
+                Wait::Next if watched => FRESH,
+                Wait::Next => INTERVAL,
+            }
+    }
+
+    /// A look went out at `at`, or came due with one on its way or a newer Ore already downloaded:
+    /// the next waits from then.
+    fn restart(&mut self, at: Timestamp) {
+        *self = Self::Waiting(Wait::Next, at);
+    }
+}
+
 /// Work for the worker.
 enum Job {
     Look,
@@ -163,8 +218,8 @@ pub(crate) struct Updating {
     answers: Receiver<Answer>,
     /// How many jobs the worker has yet to answer.
     working: usize,
-    /// When to look next, by the window's clock; set by the first poll.
-    due: Option<f64>,
+    /// When to look next.
+    schedule: Schedule,
 }
 
 impl Updating {
@@ -190,7 +245,7 @@ impl Updating {
             }
         })
         .ok()?;
-        Some(Self { record: Updates::new(VERSION), software, jobs, answers, working: 0, due: None })
+        Some(Self { record: Updates::new(VERSION), software, jobs, answers, working: 0, schedule: Schedule::default() })
     }
 
     pub(crate) fn record(&self) -> &Updates {
@@ -221,10 +276,22 @@ impl Updating {
         Left::Nothing
     }
 
-    /// Takes in what the worker answered and looks when it is time, by `now`; an update put in
-    /// place on Restart quits Ore and opens it, and one that wouldn't go in is told in `notices`.
-    /// True when where the updates stand changed.
-    fn poll(&mut self, now: f64, tx: &mut Tx, notices: &mut Notices) -> bool {
+    /// Looks for a newer Ore at `at`, for `event`: the person's Check Now, or the time come to look.
+    /// Either way the next look Ore makes on its own waits from `at`. True when where the updates
+    /// stand changed.
+    fn look(&mut self, event: UpdatesEvent, at: Timestamp) -> bool {
+        self.schedule.restart(at);
+        let before = self.record.clone();
+        // A look leaves the window nothing to do: only an install does.
+        self.step(event);
+        self.record != before
+    }
+
+    /// Takes in what the worker answered and looks when it is time, at `at` on the wall clock and
+    /// `now` on the window's, sooner while the person has the row in front of them (`watched`); an
+    /// update put in place on Restart quits Ore and opens it, and one that wouldn't go in is told
+    /// in `notices`. True when where the updates stand changed.
+    fn poll(&mut self, now: f64, at: Timestamp, watched: bool, tx: &mut Tx, notices: &mut Notices) -> bool {
         let mut changed = false;
         while let Ok(answer) = self.answers.try_recv() {
             self.working -= 1;
@@ -239,16 +306,12 @@ impl Updating {
             }
             changed = true;
         }
-        let due = *self.due.get_or_insert(now + FIRST_LOOK);
-        if now >= due {
-            self.due = Some(now + INTERVAL);
-            let before = self.record.clone();
-            self.step(UpdatesEvent::Due);
-            changed |= self.record != before;
+        let mut due = self.schedule.due(at, watched);
+        if at >= due {
+            changed |= self.look(UpdatesEvent::Due, at);
+            due = self.schedule.due(at, watched);
         }
-        if let Some(due) = self.due {
-            tx.wake_at_key(UPDATE_DUE, due);
-        }
+        tx.wake_at_key(UPDATE_DUE, now + at.duration_until(due).as_secs_f64().max(0.0));
         changed
     }
 
@@ -291,7 +354,7 @@ impl App {
     /// Looks for a newer Ore now, as the row's Check Now does.
     pub(crate) fn check_for_updates(&mut self) {
         if let Some(updating) = &mut self.updating {
-            updating.step(UpdatesEvent::Check);
+            updating.look(UpdatesEvent::Check, format::now());
         }
     }
 
@@ -316,10 +379,14 @@ impl App {
         self.updating.as_ref().map(|updating| updating.record.offer())
     }
 
-    /// Takes in what the updates' worker answered and looks when it is time. True when where they
-    /// stand changed: what the row, the sidebar's button and Ore's menu show.
+    /// Takes in what the updates' worker answered and looks when it is time, by `now` on the
+    /// window's clock. True when where they stand changed: what the row, the sidebar's button and
+    /// Ore's menu show.
     pub(crate) fn poll_updates(&mut self, now: f64, tx: &mut Tx) -> bool {
-        self.updating.as_mut().is_some_and(|updating| updating.poll(now, tx, &mut self.notices))
+        // The row shows on General, while Settings is open.
+        let watched = self.settings.page() == Some(Page::General);
+        let Some(updating) = &mut self.updating else { return false };
+        updating.poll(now, format::now(), watched, tx, &mut self.notices)
     }
 
     /// Puts an update downloaded in place as Ore quits.
