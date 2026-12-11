@@ -24,6 +24,7 @@ use ore_feature_calendar::{self as calendar, CalendarChoice, CalendarChoices, Ca
 use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
 use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail};
 use ore_feature_outbox::{Outbox, OutboxHost};
+use ore_feature_overview::{Overview, OverviewHost};
 use ore_feature_reader::{self as reader, Invited, Picture, Reader, ReaderHost, Reading};
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost, Updates};
 use ore_feature_sidebar::{Arrangement, SidebarHost};
@@ -361,6 +362,28 @@ impl MessageListHost for App {
     }
 }
 
+impl OverviewHost for App {
+    fn store(&self) -> &MailStore {
+        &self.store
+    }
+
+    fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    fn overview(&self) -> &Overview {
+        &self.overview
+    }
+
+    fn open(&mut self, message: MessageId) {
+        App::choose(self, Event::Choose(message));
+    }
+
+    fn logo(&self, email: &str) -> Option<&Image> {
+        App::logo(self, email)
+    }
+}
+
 impl ReaderHost for App {
     fn store(&self) -> &MailStore {
         &self.store
@@ -440,6 +463,10 @@ impl ReaderHost for App {
 
     fn edit_draft(&mut self, message: MessageId) {
         composer::open(self, Request::Edit(message));
+    }
+
+    fn is_writing(&self) -> bool {
+        !self.dock.is_empty()
     }
 
     fn download_again(&mut self, message: MessageId) {

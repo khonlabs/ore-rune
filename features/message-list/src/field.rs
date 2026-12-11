@@ -12,14 +12,14 @@ use rune_kit::{Kit, SegmentedControl, TextInput};
 
 use crate::{MessageListHost, Within, end_search, rows, search_within, servers, typed};
 
-/// The field's height: a regular control's, on the 8 pt grid.
-const HEIGHT: f32 = 4.0 * space::GRID;
+/// The field's height: a capsule a finger's width tall, on the 8 pt grid (with its half step).
+const HEIGHT: f32 = 4.5 * space::GRID;
 
 pub(crate) fn view<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let edit = &host.message_list().field;
     let mut input = TextInput::new(edit)
-        .placeholder("Search")
+        .placeholder("Search mail")
         .label("Search mail")
         .leading_icon(&icons::SEARCH)
         .spellcheck(false)
@@ -36,7 +36,8 @@ pub(crate) fn view<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
         .build(k)
         .key("message-search");
 
-    let mut bar = col().key("message-search-bar").w_full().px(space::SM).pb(space::SM).gap(space::SM).child(field);
+    let mut bar =
+        col().key("message-search-bar").w_full().px(space::SM + space::XS).pb(space::SM).gap(space::SM).child(field);
     if let Some(choice) = within_choice(host, k) {
         bar = bar.child(choice);
     }

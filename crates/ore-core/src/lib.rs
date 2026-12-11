@@ -17,6 +17,7 @@ mod draft;
 pub mod file_risk;
 pub mod filename;
 pub mod fixture;
+pub mod glance;
 mod ids;
 mod intent;
 mod mailbox;

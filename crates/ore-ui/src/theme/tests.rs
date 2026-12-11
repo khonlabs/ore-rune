@@ -1,4 +1,5 @@
 use rune::SystemAccent;
+use rune_kit::ControlSize;
 
 use super::*;
 
@@ -33,17 +34,17 @@ fn more_contrast_brings_muted_words_and_edges_closer_to_the_ink() {
 }
 
 #[test]
-fn ores_own_signal_is_vermilion() {
+fn ores_own_signal_is_ember() {
     let theme = Theme::ore();
     assert_eq!(theme.accent(), Accent::Ore);
     for contrast in [Contrast::Standard, Contrast::Increased] {
-        assert_eq!(theme.scheme(false, contrast).signal, srgb(0xD2460F));
-        assert_eq!(theme.scheme(true, contrast).signal, srgb(0xE85A28));
+        assert_eq!(theme.scheme(false, contrast).signal, srgb(0xE8501C));
+        assert_eq!(theme.scheme(true, contrast).signal, srgb(0xFF6B3D));
     }
 }
 
 #[test]
-fn an_accent_the_person_chose_takes_vermilions_place_in_either_appearance() {
+fn an_accent_the_person_chose_takes_embers_place_in_either_appearance() {
     let (light, dark) = (srgb(0x953D96), srgb(0xA550A7));
     let chosen = Accent::Chosen(SystemAccent::new(light, dark));
     let theme = Theme::new(chosen);
@@ -75,14 +76,61 @@ fn messages_are_drawn_on_the_page_their_colours_were_chosen_for_in_either_appear
         let light = theme.scheme(false, contrast);
         let dark = theme.scheme(true, contrast);
         for scheme in [light, dark] {
-            assert_eq!(scheme.pages.light.c.page, srgb(0xFFFFFF), "{contrast:?}");
+            assert_eq!(scheme.pages.light.c.page, srgb(PAGE[0]), "{contrast:?}");
             assert_eq!(scheme.pages.light.c.text_base, light.kit.c.text_base);
             assert_eq!(scheme.pages.light.c.text_muted, light.kit.c.text_muted, "at the same contrast");
             assert_eq!(scheme.pages.light.c.border_base, light.kit.c.border_base);
-            assert_eq!(scheme.pages.dark.c.page, srgb(0x161616), "{contrast:?}");
+            assert_eq!(scheme.pages.dark.c.page, srgb(PAGE[1]), "{contrast:?}");
             assert_eq!(scheme.pages.dark.c.text_base, dark.kit.c.text_base);
             assert_eq!(scheme.pages.dark.c.text_muted, dark.kit.c.text_muted, "at the same contrast");
             assert!(!scheme.pages.light.dark && scheme.pages.dark.dark);
         }
     }
+}
+
+#[test]
+fn the_ring_runs_from_the_signal_toward_rose_as_light_and_as_vivid() {
+    let theme = Theme::ore();
+    for dark in [false, true] {
+        let scheme = theme.scheme(dark, Contrast::Standard);
+        let [top, foot] = scheme.ring.map(|color| color.to_oklab());
+
+        assert_eq!(scheme.ring[0], scheme.signal);
+        assert!((top[0] - foot[0]).abs() < 0.001, "as light");
+        assert!((top[1].hypot(top[2]) - foot[1].hypot(foot[2])).abs() < 0.001, "as vivid");
+        assert!(foot[2] < top[2], "turned from yellow toward blue: rose");
+    }
+}
+
+#[test]
+fn every_control_is_a_capsule_and_a_glyphs_button_a_circle() {
+    let theme = Theme::ore();
+    let metrics = &theme.scheme(true, Contrast::Standard).kit.metrics;
+    let (buttons, icons) = (metrics.button.expect("set"), metrics.icon_button.expect("set"));
+    for size in
+        [ControlSize::Mini, ControlSize::Small, ControlSize::Regular, ControlSize::Large, ControlSize::ExtraLarge]
+    {
+        assert_eq!(buttons.get(size).radius, buttons.get(size).height / 2.0);
+        assert_eq!(icons.get(size).radius, icons.get(size).size / 2.0);
+    }
+    let segmented = metrics.segmented.expect("set");
+    assert_eq!(segmented.radius, segmented.height / 2.0);
+}
+
+#[test]
+fn a_name_takes_the_same_tint_however_it_is_cased_and_names_spread_over_the_tints() {
+    let theme = Theme::ore();
+    let scheme = theme.scheme(true, Contrast::Standard);
+
+    assert_eq!(scheme.tint_of(" Nok@Ore.Example "), scheme.tint_of("nok@ore.example"));
+    let senders =
+        ["nok@ore.example", "ploy@ore.example", "anan@ore.example", "mika@ore.example", "billing@ore.example"];
+    let mut taken: Vec<usize> = senders
+        .iter()
+        .filter_map(|email| scheme.tints.iter().position(|tint| *tint == scheme.tint_of(email)))
+        .collect();
+    assert_eq!(taken.len(), senders.len(), "each takes one of the scheme's own");
+    taken.sort_unstable();
+    taken.dedup();
+    assert!(taken.len() >= 3, "five senders take at least three colours: {taken:?}");
 }

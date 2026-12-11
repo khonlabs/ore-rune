@@ -26,6 +26,7 @@ mod outbox;
 mod outside;
 mod phone;
 mod prefs;
+mod random;
 mod scenes;
 mod serving;
 mod signing_in;
@@ -40,11 +41,12 @@ use std::sync::Arc;
 use ore_calendar::store::CalendarStore;
 use ore_core::search::BodyHits;
 use ore_core::selection::Event;
-use ore_core::{MailIntent, MailStore, Scope, Selection, Stamp, StoreError, Timestamp, fixture};
+use ore_core::{MailIntent, MailStore, Scope, Selection, StoreError, fixture};
 use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
 use ore_feature_outbox::Outbox;
+use ore_feature_overview::Overview;
 use ore_feature_reader::{self as reader, Reader};
 use ore_feature_settings::{Appearance, Choice, Choices, Settings};
 use ore_feature_sidebar::Arrangement;
@@ -83,6 +85,8 @@ use outbox::Mailer;
 pub(crate) use outside::Outside;
 use phone::Phone;
 use prefs::{Preference, Preferences};
+pub(crate) use random::random_number;
+use random::{random_bytes, stamp};
 pub(crate) use scenes::SCENES;
 use signing_in::SignIns;
 use sync::Syncs;
@@ -139,7 +143,7 @@ const DATES_DUE: WakeKey = WakeKey::new(8);
 
 /// The window's state. Features reach it only through their host traits (`hosts.rs`).
 pub struct App {
-    /// Ore's look, its signal in the accent the person chose for their computer or in vermilion.
+    /// Ore's look, its signal in the accent the person chose for their computer or in ember.
     pub(crate) theme: Theme,
     /// Whether the person chose an accent, as the system last said; none where it isn't asked.
     accent: Option<ChosenAccent>,
@@ -162,6 +166,7 @@ pub struct App {
     /// The messages chosen in the list: one, open in the reader, or several.
     pub(crate) selection: Selection,
     pub(crate) message_list: MessageList,
+    pub(crate) overview: Overview,
     pub(crate) reader: Reader,
     /// The bodies the reader shows, read and with their pictures.
     pub(crate) bodies: Bodies,
@@ -355,6 +360,7 @@ impl App {
             scope: Scope::AllInboxes,
             selection: Selection::None,
             message_list: MessageList::default(),
+            overview: Overview::default(),
             reader: Reader::default(),
             history: History::default(),
             notices: Notices::default(),
@@ -767,27 +773,6 @@ impl Default for App {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// A random number, for the ids of events and video calls made here.
-pub(crate) fn random_number() -> u128 {
-    u128::from_le_bytes(random_bytes())
-}
-
-/// 16 random bytes, for the ids a draft or a message sent has everywhere it is copied.
-fn random_bytes() -> [u8; 16] {
-    let mut bytes = [0; 16];
-    // The system's randomness is there wherever Ore runs: the window's own event loop, and the
-    // standard library's hash maps, are built on it the same way.
-    #[expect(clippy::expect_used, reason = "every platform Ore runs on gives random bytes")]
-    getrandom::fill(&mut bytes).expect("the system gives random bytes");
-    bytes
-}
-
-/// What makes mail written at `date` its own wherever it is copied: that date, which its Date
-/// header says, and a random number its Message-ID and MIME boundaries are made of.
-fn stamp(date: Timestamp) -> Stamp {
-    Stamp { date, unique: random_number() }
 }
 
 /// Whether this run asks for the demo: `--demo`, in a debug build.

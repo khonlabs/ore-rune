@@ -1,6 +1,6 @@
 use ore_core::selection::{self, Event};
 use ore_core::{Answer, Document, MessageId, Scope, Selection, fixture};
-use rune::{Key, Mods, PointerPress, Runtime};
+use rune::{ElementInfo, Key, Mods, PointerPress, Runtime};
 
 use crate::open_menu;
 use crate::tests::{Host, command, press, reading, settle, type_key};
@@ -36,6 +36,12 @@ fn choose_two(rt: &mut Runtime<Host>) -> MessageId {
     rows[0]
 }
 
+/// The element keyed `key`, as the window shows it.
+fn shown(rt: &Runtime<Host>, key: &str) -> ElementInfo {
+    let found = rt.elements().into_iter().find(|element| !element.exiting && element.key.as_deref() == Some(key));
+    found.unwrap_or_else(|| panic!("{key} shows"))
+}
+
 fn click(rt: &mut Runtime<Host>, key: &str) {
     assert!(rt.find(key).is_some(), "{key} shows");
     rt.click(key);
@@ -43,7 +49,7 @@ fn click(rt: &mut Runtime<Host>, key: &str) {
 }
 
 #[test]
-fn the_toolbar_answers_the_open_message() {
+fn the_bar_over_the_foot_of_the_conversation_answers_the_open_message() {
     let (mut rt, open, _) = design();
     assert!(rt.find("reader-edit-draft").is_none(), "it isn't a draft");
     click(&mut rt, "reader-reply");
@@ -51,6 +57,52 @@ fn the_toolbar_answers_the_open_message() {
     click(&mut rt, "reader-forward");
     assert_eq!(rt.state.answers, [(open, Answer::Reply), (open, Answer::ReplyAll), (open, Answer::Forward)]);
     assert!(rt.state.store.message(open).is_some(), "answering changes no mail");
+}
+
+#[test]
+fn the_bar_names_who_a_reply_goes_to_and_a_press_on_the_line_starts_one() {
+    let (mut rt, open, _) = design();
+    let sender = rt.state.store.message(open).unwrap().from.display_name().to_owned();
+    let line = shown(&rt, "reader-reply-to");
+    assert_eq!(line.role, "button");
+    assert_eq!(line.label.as_deref(), Some(format!("Reply to {sender}…").as_str()));
+
+    click(&mut rt, "reader-reply-to");
+    assert_eq!(rt.state.answers, [(open, Answer::Reply)]);
+
+    // The way the line starts is the last button, where a hand ends up; the rest come before it.
+    let [reply, all, forward] = ["reader-reply", "reader-reply-all", "reader-forward"].map(|key| shown(&rt, key));
+    assert!(forward.rect[0] < all.rect[0] && all.rect[0] < reply.rect[0]);
+    let bar = shown(&rt, "reader-bar").rect;
+    for inside in [line.rect, reply.rect, all.rect, forward.rect] {
+        assert!(inside[0] >= bar[0] && inside[0] + inside[2] <= bar[0] + bar[2], "{inside:?} on the bar {bar:?}");
+    }
+}
+
+#[test]
+fn the_bar_floats_over_the_foot_of_the_page_which_ends_clear_of_it() {
+    let (mut rt, open, _) = design();
+    let page = shown(&rt, &format!("reader-{}", open.0)).rect;
+    let bar = shown(&rt, "reader-bar").rect;
+    assert!(bar[1] + bar[3] <= page[1] + page[3], "over the page's foot: {bar:?} in {page:?}");
+    assert!((bar[0] + bar[2] / 2.0 - (page[0] + page[2] / 2.0)).abs() < 0.5, "in the middle of it");
+
+    // Scrolled to its end, the last of the conversation stands above the bar.
+    rt.wheel(page[0] + page[2] / 2.0, page[1] + page[3] / 2.0, -100_000.0);
+    settle(&mut rt);
+    let last = shown(&rt, &format!("reader-message-{}", open.0)).rect;
+    assert!(last[1] + last[3] <= bar[1], "{last:?} ends above {bar:?}");
+}
+
+#[test]
+fn the_bar_stands_aside_while_a_message_is_being_written() {
+    let (mut rt, open, _) = design();
+    assert!(rt.find("reader-bar").is_some());
+    rt.update(|host, _| host.writing = true);
+    settle(&mut rt);
+    assert!(rt.find("reader-bar").is_none(), "what is written is docked over the same foot");
+    assert!(rt.find(&format!("reader-message-{}-reply", open.0)).is_some(), "the message keeps its own buttons");
+    assert!(type_key(&mut rt, 'r'), "and the keys still answer");
 }
 
 #[test]
@@ -91,9 +143,11 @@ fn a_draft_is_gone_on_with_rather_than_answered() {
     let (mut rt, draft) = draft();
     assert!(rt.find("reader-reply").is_none());
     assert!(rt.find(&format!("reader-message-{}-reply", draft.0)).is_none());
+    assert_eq!(shown(&rt, "reader-reply-to").label.as_deref(), Some("Go on with this draft…"));
     click(&mut rt, "reader-edit-draft");
     click(&mut rt, &format!("reader-message-{}-edit-draft", draft.0));
-    assert_eq!(rt.state.edited, [draft, draft]);
+    click(&mut rt, "reader-reply-to");
+    assert_eq!(rt.state.edited, [draft, draft, draft]);
 
     assert!(!type_key(&mut rt, 'r'), "a draft isn't answered");
     assert!(rt.state.answers.is_empty());

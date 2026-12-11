@@ -44,7 +44,7 @@ pub(crate) type Scene = (&'static str, fn(&mut App));
 /// `--snap out.png --scene reading` renders the window in that state.
 pub(crate) const SCENES: &[Scene] = &[
     ("reading", scene_open_first),
-    // …in the accent the person chose in System Settings, in place of vermilion.
+    // …in the accent the person chose in System Settings, in place of ember.
     ("reading-accent", |s: &mut App| {
         s.follow_accent(Arc::new(AlwaysChosen));
         scene_open_first(s);

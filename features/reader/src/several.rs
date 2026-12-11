@@ -71,9 +71,7 @@ fn card<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
         .padding(space::SM)
         .gap(space::SM)
         .center_y()
-        .child(
-            widgets::face(scheme, &message.from.initials(), host.logo(&message.from.email)).key("reader-several-face"),
-        )
+        .child(crate::face(host, message, widgets::AVATAR, scheme).key("reader-several-face"))
         .child(lines)
 }
 

@@ -27,7 +27,7 @@ fn the_wash_lies_along_the_top_of_the_surface_as_wide_as_it_and_as_deep_as_the_w
 
     let (rect, _) = rt.presented("wash").expect("the wash is drawn");
     assert_eq!(rect, [0.0, 0.0, WIDTH, DEPTH]);
-    assert_eq!(DEPTH, 160.0, "on the 8 pt grid, as deep as the original's");
+    assert_eq!(DEPTH % space::GRID, 0.0, "on the 8 pt grid");
 }
 
 #[test]

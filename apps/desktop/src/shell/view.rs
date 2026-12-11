@@ -6,35 +6,38 @@ use ore_feature_calendar as calendar;
 use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
 use ore_feature_outbox as outbox;
+use ore_feature_overview as overview;
 use ore_feature_reader as reader;
 use ore_feature_settings as settings;
 use ore_feature_sidebar as sidebar;
-use ore_ui::split::{DetailSplit, LINE};
+use ore_ui::split::DetailSplit;
+use ore_ui::surface::{self, LINE};
 use ore_ui::{Contrast, Scheme, icons, space, wash, widgets};
-use rune::{Cx, El, Icon, Spring, col, el, row, text};
-use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitView, TOOLBAR_HEIGHT, Toolbar};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, SegmentedControl};
+use rune::{Cx, El, Icon, Spring, Transition, col, el, row};
+use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitView, Toolbar};
+use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
 
 use super::room::{self, Beside, Room};
 use super::{keys, notices, unopened};
 use crate::App;
 use crate::app::{Half, Mail};
 
-/// The list and the reader never get narrower than this, in points, while both show: a window
-/// without room for the sidebar beside them folds it away ([`room`]).
+/// The list and the stage beside it never get narrower than this, in points, the stage's the
+/// least the reader reads in and what the well it lies in keeps of the page: a window without
+/// room for the sidebar beside them folds it away ([`room`]).
 pub(super) const LIST_MIN: f32 = 280.0;
-pub(super) const READER_MIN: f32 = 360.0;
-/// The least a title over the toolbar shows in, cut short: where its buttons leave less, it goes.
-const TITLE_LEAST: f32 = 8.0 * space::GRID;
+pub(super) const STAGE_MIN: f32 = 360.0 + surface::WELL_INSET;
 
 /// The half of the window that shows, in rune-kit's window shell, the composers docked over the
-/// foot of the content: sidebar | message list | reader, while a message is chosen, for the mail,
-/// sidebar | page for the calendar. The assistant's panel, while open, stands on the far side of
-/// the mail, the composers docked beside it so both show; in a window too narrow for that it lies
-/// over the reader. The toolbar starts with the switch between the halves, then carries the
-/// half's own: the buttons that write a new message and get new mail, the open mailbox's name,
-/// the reader's actions and the assistant's button; or the buttons that add an event and refresh
-/// the calendars, the calendar's page, and the way to the pages around it.
+/// foot of the content: sidebar | message list | stage for the mail, the stage a well sunk into
+/// the page, lit from its top, that shows the open message or, while none is, the mail at a
+/// glance; sidebar | page for the calendar. The assistant's
+/// panel, while open, stands on the far side of the mail, the composers docked beside it so both
+/// show; in a window too narrow for that it lies over the stage. The toolbar starts with the
+/// switch between the halves, then carries the half's own: the button that gets new mail, the
+/// chosen messages' actions, the assistant's button and, last and in ink, the one that writes a
+/// new message; or the buttons that refresh the calendars and add an event, the calendar's page,
+/// and the way to the pages around it.
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // A click presses a button without taking the keyboard, as AppKit's do: the window's keys
     // (e, j, ⌘Z…) keep working after it, and a button that goes with what it did leaves no
@@ -46,15 +49,11 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Dialogs and other layers over the window.
     let mut layer = Vec::new();
     let (content, toolbar) = match s.half {
-        Half::Mail => (mail(s, scheme), mail_toolbar(s, scheme)),
+        Half::Mail => (mail(s, scheme, cx), mail_toolbar(s, scheme)),
         Half::Calendar => (calendar::view(s, scheme, &mut layer), calendar_toolbar(s, scheme, &mut layer)),
     };
     // The notices lie beside the composers in the corner, and under one filling the window.
     let dock = composer::view(s, scheme, &mut layer);
-    // The wash lies along the top of the surface the toolbar and content share, reaching up from
-    // the content behind the toolbar's band: the content paints below the toolbar's controls,
-    // and the wash below the content.
-    let wash = wash::view(scheme, cx).map(|wash| wash.pin(Some(0.0), Some(-TOOLBAR_HEIGHT), Some(0.0), None));
     let width = cx.window_size().0;
     let beside = Beside::of(s, width);
     let (docked, over) = assistant_panel(s, scheme, beside, &mut layer);
@@ -73,8 +72,6 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .paint_order(-1)
-        .children(wash)
         .child(row().w_full().grow(1.0).min_h(0.0).child(stage).children(docked))
         .children(over)
         .children(dock.full_size);
@@ -148,21 +145,18 @@ fn assistant_panel(s: &App, scheme: &Scheme, beside: Beside, layer: &mut Vec<El>
     }
 }
 
-/// The mail's half: the list, with the reader beside it while a message is chosen, or what stands
-/// in their place.
-fn mail(s: &App, scheme: &Scheme) -> El {
+/// The mail's half: the list and the stage beside it, or what stands in their place.
+fn mail(s: &App, scheme: &Scheme, cx: &Cx<App>) -> El {
     let k = &scheme.kit;
     match &s.mail {
         // Before any account, the window says how to add one.
         Mail::Open if s.store.accounts().is_empty() => accounts::welcome(s, scheme),
-        // The list takes the whole width until a message is chosen, and keeps its place, so its
-        // scroll and its search field's focus, as the reader comes in beside it.
         Mail::Open => {
-            DetailSplit::new("list-reader", s.list_ratio, message_list::view(s, scheme), reader::view(s, scheme))
-                .min_widths(LIST_MIN, READER_MIN)
+            DetailSplit::new("list-reader", s.list_ratio, message_list::view(s, scheme), stage(s, scheme, cx))
+                .min_widths(LIST_MIN, STAGE_MIN)
                 .label("Resize message list")
                 .on_change(|s: &mut App, ratio| s.list_ratio = ratio)
-                .build(k)
+                .build()
         }
         // Mail opens in a moment: the window holds its place rather than say the mailboxes are empty.
         Mail::Opening(_) => el().key("mail-opening").w_full().h_full(),
@@ -175,55 +169,41 @@ fn mail(s: &App, scheme: &Scheme) -> El {
     }
 }
 
-/// The mail's toolbar: the buttons that write a new message and get new mail, the open mailbox's
-/// name, the reader's actions, and last the button that opens the assistant, once the person
-/// chose a provider.
+/// What stands beside the list, on a well sunk into the page with the wash along its top: the
+/// chosen messages in the reader, or, while none is chosen, the open scope at a glance, so the
+/// stage is never an empty one. The page shows round the well at the window's side and its foot.
+fn stage(s: &App, scheme: &Scheme, cx: &Cx<App>) -> El {
+    // A message opens at once, as fast as it was chosen; closed, the overview fades up in its
+    // place, and neither ever lies over the other.
+    let shown = reader::view(s, scheme).unwrap_or_else(|| overview::view(s, scheme).transition(Transition::opacity()));
+    // Under what the stage shows, which paints over it and takes the presses.
+    let wash = wash::view(scheme, cx).map(|wash| wash.pin(Some(0.0), Some(0.0), Some(0.0), None));
+    let stage = el().key("well").w_full().h_full().child_exit(Transition::none()).children(wash).child(shown);
+    let well = surface::well(&scheme.kit, stage);
+    el().w_full().h_full().pr(surface::WELL_INSET).pb(surface::WELL_INSET).child(well)
+}
+
+/// The mail's toolbar: the button that gets new mail, the chosen messages' actions, the button
+/// that opens the assistant, once the person chose a provider, and last the one that writes a new
+/// message, the window's one button in ink.
 fn mail_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
-    let mut toolbar = Toolbar::new()
-        .leading(halves(s, scheme))
-        .leading(new_message(s, scheme))
-        .leading(get_mail(s, scheme))
-        .trailing(reader::actions(s, scheme));
+    let mut toolbar =
+        Toolbar::new().leading(halves(s, scheme)).leading(get_mail(s, scheme)).trailing(reader::actions(s, scheme));
     if let Some(button) = assistant::button(s, scheme, keys::ASSISTANT.hint(s.choices.single_keys)) {
         toolbar = toolbar.trailing(button);
     }
-    match toolbar_title(message_list::title(s), scheme) {
-        Some(title) => toolbar.center(title),
-        None => toolbar,
-    }
+    toolbar.trailing(new_message(s, scheme))
 }
 
-/// `title` centred over the toolbar, as rune-kit's `Toolbar::title` sets it, and cut short where
-/// the toolbar's buttons leave it less room either side of the middle: none at all where that is
-/// under [`TITLE_LEAST`].
-fn toolbar_title(title: &str, scheme: &Scheme) -> Option<El> {
-    let k = &scheme.kit;
-    let title = text(title.to_owned()).key("title").font(k.ty.ui_medium).color(k.c.text_base).truncate();
-    match toolbar_title_room() {
-        Some(room) if room < TITLE_LEAST => None,
-        Some(room) => Some(title.max_w(room)),
-        None => Some(title),
-    }
-}
-
-/// How wide a title centred over the toolbar can be, as it was last laid out, without reaching the
-/// buttons either side: twice the lesser way from its middle to the spacer's ends, which lie a gap
-/// short of them. None before its first layout.
-fn toolbar_title_room() -> Option<f32> {
-    let band = rune::memo::layout_with("toolbar", |rect| rect)?;
-    let [x, _, w, _] = rune::memo::layout_in_with("toolbar", "spacer", |rect| rect)?;
-    let middle = band[0] + band[2] / 2.0;
-    Some((2.0 * (middle - x).min(x + w - middle)).max(0.0))
-}
-
-/// The calendar's toolbar: the buttons that add an event and refresh the calendars, the page it
+/// The calendar's toolbar: the buttons that refresh the calendars, which stands where the mail's
+/// Get Mail does, and add an event, the page it
 /// shows, which opens Go to Date…'s month in `layer`, then the way to the pages around it and the
 /// views. The search field heads the calendar's sidebar.
 fn calendar_toolbar(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> Toolbar {
     Toolbar::new()
         .leading(halves(s, scheme))
-        .leading(calendar::new_event_button(s, scheme, s.choices.single_keys))
         .leading(calendar::refresh_button(s, scheme))
+        .leading(calendar::new_event_button(s, scheme, s.choices.single_keys))
         .leading(calendar::heading(s, scheme, layer))
         .trailing(calendar::navigation(s, scheme, toolbar_spare(), layer))
 }
@@ -281,12 +261,14 @@ fn calendar_footer(s: &App, scheme: &Scheme) -> El {
     col().w_full().gap(space::XS).children(settings::update_button(s, scheme)).child(icons)
 }
 
-/// The button that writes a new message, from the first account: off while there is none to write
-/// from.
+/// The button that writes a new message, from the first account: what the window is for, so its
+/// one button in ink, named in words. Off while there is no account to write from.
 fn new_message(s: &App, scheme: &Scheme) -> El {
-    let mut button = IconButton::new(&icons::COMPOSE)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("New Message")
+    let k = &scheme.kit;
+    let mut button = Button::new("New Message")
+        .variant(ButtonVariant::Contrast)
+        .control_size(ControlSize::Large)
+        .leading_with(|ink| rune::icon(&icons::COMPOSE, space::MD).color(ink))
         .help("New Message")
         .disabled(!s.can_write())
         .on_press(|s: &mut App| {
@@ -295,11 +277,11 @@ fn new_message(s: &App, scheme: &Scheme) -> El {
     if let Some(hint) = keys::NEW_MESSAGE.hint(s.choices.single_keys) {
         button = button.shortcut(hint);
     }
-    button.build(&scheme.kit).key("new-message")
+    button.build(k).key("new-message")
 }
 
-/// The button that asks every account's server what changed, now: Get Mail, beside the one that
-/// writes a new message, as both act on the whole window. Its glyph turns into a loader while a
+/// The button that asks every account's server what changed, now: Get Mail, beside the switch
+/// between the halves, as it acts on the whole window. Its glyph turns into a loader while a
 /// check runs long enough to notice, Ore's own every few minutes too. Off while there is no server
 /// to ask.
 fn get_mail(s: &App, scheme: &Scheme) -> El {

@@ -14,13 +14,16 @@ mod status;
 
 use ore_core::sync::Status;
 use ore_core::{Account, AccountId, MailStore, Mailbox, MailboxRole, Scope};
-use ore_ui::{Scheme, icons};
+use ore_ui::{Scheme, icons, space};
 use rune::{El, Icon, Tx};
 use rune_kit::Kit;
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection};
 
 pub use arrangement::Arrangement;
 use arrangement::View;
+
+/// How tall a row is: a capsule easy to press, on the 8 pt grid.
+const ROW: f32 = 4.0 * space::GRID;
 
 /// What the sidebar needs from the app that embeds it.
 pub trait SidebarHost: 'static {
@@ -124,7 +127,8 @@ pub fn status_key(account: AccountId) -> String {
 }
 
 fn finish<H: SidebarHost>(row: SidebarRow, scope: Scope, count: usize, selected: Scope, k: &Kit) -> El {
-    let mut row = row.selected(selected == scope).on_select(move |host: &mut H, tx| host.select_scope(scope, tx));
+    let mut row =
+        row.height(ROW).selected(selected == scope).on_select(move |host: &mut H, tx| host.select_scope(scope, tx));
     if count > 0 {
         row = row.badge(count.to_string());
     }

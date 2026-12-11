@@ -40,8 +40,10 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
   release and `.github/workflows/licenses.yml` (each change to `Cargo.lock` or a `Cargo.toml`) otherwise.
 - UI sends `MailIntent`s; only `MailStore` changes mail. Behaviour keys off `MailboxRole`, never mailbox names.
 - Behaviour with modes or phases is an explicit state machine: one `enum State` whose variants carry only valid data, and `step(&mut State, Event) -> Effects` returning effects for the caller to run. No clusters of `bool`/`Option`/timestamps encoding a mode.
-- Spacing comes from `ore_ui::space` (8 pt grid, 4 pt half step); colours from the `Scheme` (`kit.c.*`; `signal` only for unread, flags and the
-  calendar's now and today).
+- Spacing comes from `ore_ui::space` (8 pt grid, 4 pt half step); colours from the `Scheme` (`kit.c.*`; `signal` and the `ring` made
+  of it only for unread, flags and the calendar's now and today; `tints` only for faces and kinds of file).
+- Depth is lightness, not shadow: window, page, well, card, each from `ore_ui::surface`; glass only for controls that float. Large
+  type comes from `ore_ui::display`, a person's face from `ore_ui::face`. One solid (`Contrast`) action to a window.
 - No file I/O, network or blocking work on the UI thread. Start slow work in `on_ready`; `poll` returns true only when visible state changed.
   The one read is the preferences, once, before the first frame (`app/prefs.rs`); their writes go to their worker.
 - Mail reaches the disk only through `MailStore::take_changes` → the disk thread (`app/disk.rs`); never write the

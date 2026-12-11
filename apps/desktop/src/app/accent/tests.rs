@@ -1,4 +1,4 @@
-//! The accent the person chose taking vermilion's place, a setting in memory standing in for the
+//! The accent the person chose taking ember's place, a setting in memory standing in for the
 //! system's.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,7 +47,7 @@ fn signals(rt: &Runtime<App>) -> [Color; 2] {
 }
 
 #[test]
-fn an_accent_the_person_chose_takes_vermilions_place() {
+fn an_accent_the_person_chose_takes_embers_place() {
     let setting = Arc::new(Setting::default());
     setting.choose(true);
     let (rt, _) = following(&setting);
@@ -57,10 +57,10 @@ fn an_accent_the_person_chose_takes_vermilions_place() {
 }
 
 #[test]
-fn left_to_each_app_ore_keeps_its_vermilion() {
+fn left_to_each_app_ore_keeps_its_ember() {
     let (rt, _) = following(&Arc::new(Setting::default()));
     assert_eq!(rt.state.theme.accent(), Accent::Ore);
-    assert_eq!(signals(&rt), [srgb(0xD2460F), srgb(0xE85A28)]);
+    assert_eq!(signals(&rt), [srgb(0xE8501C), srgb(0xFF6B3D)]);
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn back_at_the_front_ore_asks_again() {
 }
 
 #[test]
-fn a_run_that_leaves_the_persons_own_alone_keeps_vermilion() {
+fn a_run_that_leaves_the_persons_own_alone_keeps_ember() {
     let (mut rt, woken) = window(demo());
     rt.update(|app, tx| app.focus(true, tx));
     settle(&mut rt, &woken);

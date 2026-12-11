@@ -18,6 +18,7 @@ use std::sync::Arc;
 use ore_core::Timestamp;
 use ore_core::avatar::{self, Answer, Effect, Event, Kept, LEGIBLE_PIXELS, Logos};
 use ore_feature_message_list as message_list;
+use ore_feature_overview as overview;
 use ore_feature_reader as reader;
 use ore_ui::format;
 use rune::{Image, ImageCache, ImageLimits};
@@ -187,11 +188,13 @@ impl App {
         self.avatars.logo(&self.store.logo_domain(email)?)
     }
 
-    /// Has the logos of the faces the list and the reader show come, while the person shows
-    /// logos. True when one the window draws came or changed.
+    /// Has the logos of the faces the list shows come, and of those beside it: the reader's, or
+    /// the overview's while nothing is chosen, while the person shows logos. True when one the
+    /// window draws came or changed.
     pub(super) fn refresh_faces(&mut self) -> bool {
         let domains: Vec<String> = if self.choices.sender_logos {
-            let faces = message_list::faces(self).into_iter().chain(reader::faces(self));
+            let beside = if self.selection.is_empty() { overview::faces(self) } else { reader::faces(self) };
+            let faces = message_list::faces(self).into_iter().chain(beside);
             faces.filter_map(|email| self.store.logo_domain(email)).collect()
         } else {
             Vec::new()

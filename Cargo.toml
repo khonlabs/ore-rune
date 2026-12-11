@@ -21,6 +21,7 @@ members = [
     "features/composer",
     "features/message-list",
     "features/outbox",
+    "features/overview",
     "features/reader",
     "features/settings",
     "features/sidebar",
@@ -54,6 +55,7 @@ ore-feature-calendar = { path = "features/calendar" }
 ore-feature-composer = { path = "features/composer" }
 ore-feature-message-list = { path = "features/message-list" }
 ore-feature-outbox = { path = "features/outbox" }
+ore-feature-overview = { path = "features/overview" }
 ore-feature-reader = { path = "features/reader" }
 ore-feature-settings = { path = "features/settings" }
 ore-feature-sidebar = { path = "features/sidebar" }
@@ -62,9 +64,9 @@ ore-feature-sidebar = { path = "features/sidebar" }
 # `[patch.crates-io]` entry, must use the same URL and the same `rev` (checked by
 # scripts/arch-check.sh). To bump: read `git show <rev>:Cargo.toml` in the Rune repo, align the
 # patch list with its `[patch.crates-io]`, replace the rev everywhere, run `cargo check`.
-rune = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757653658569a3da8654e478b3ee7" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757653658569a3da8654e478b3ee7", default-features = false }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757653658569a3da8654e478b3ee7" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "aba485db140b49fe67a239808e9ab82a74bc4589" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "aba485db140b49fe67a239808e9ab82a74bc4589", default-features = false }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "aba485db140b49fe67a239808e9ab82a74bc4589" }
 
 # Shared external crates.
 base64 = "0.22"
@@ -105,17 +107,14 @@ xattr = "1"
 zeroize = "1"
 
 # Cargo does not inherit `[patch.crates-io]` from a git dependency: these are Rune's vendored
-# fixes to winit, wgpu-hal, naga, parley and AccessKit, at the same rev as `rune` above.
+# fixes to winit, wgpu-hal, naga and parley, at the same rev as `rune` above (it carries its
+# AccessKit fixes as path dependencies of its own).
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757653658569a3da8654e478b3ee7" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757653658569a3da8654e478b3ee7" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757653658569a3da8654e478b3ee7" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757653658569a3da8654e478b3ee7" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757653658569a3da8654e478b3ee7" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757653658569a3da8654e478b3ee7" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757653658569a3da8654e478b3ee7" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757653658569a3da8654e478b3ee7" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "06c9135bbab757653658569a3da8654e478b3ee7" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "aba485db140b49fe67a239808e9ab82a74bc4589" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "aba485db140b49fe67a239808e9ab82a74bc4589" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "aba485db140b49fe67a239808e9ab82a74bc4589" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "aba485db140b49fe67a239808e9ab82a74bc4589" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "aba485db140b49fe67a239808e9ab82a74bc4589" }
 
 # Dependencies build lean in dev, except the crates that shape text and decode images every frame.
 [profile.dev]

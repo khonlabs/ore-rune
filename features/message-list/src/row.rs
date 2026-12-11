@@ -3,7 +3,8 @@ use std::rc::Rc;
 use ore_core::search::word_ranges;
 use ore_core::selection::Event as Choice;
 use ore_core::{Message, MessageId, Timestamp};
-use ore_ui::{Scheme, format, icons, space, widgets};
+use ore_ui::face::Face;
+use ore_ui::{Scheme, format, icons, space, surface, widgets};
 use rune::{El, Mods, PointerPress, Tx, col, el, icon, row, text};
 
 use crate::search::Marks;
@@ -41,7 +42,12 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
         in_menu: host.menu_messages().contains(&id),
         carried: list.carried.contains(&id),
     };
-    let face = widgets::face(scheme, &message.from.initials(), host.logo(&message.from.email));
+    // Ringed while unread: whose mail waits shows down the list before a word of it is read.
+    let face = Face::new(&message.from.initials())
+        .tint(scheme.tint_of(&message.from.email))
+        .logo(host.logo(&message.from.email))
+        .ringed(!message.is_read())
+        .build(scheme);
     let row = carrying::source::<H>(content::<H>(message, found, look, face, scheme, now), id, scheme);
     if store.is_draft(id) { row.on_double_press(move |host: &mut H| host.edit_draft(id)) } else { row }
 }
@@ -76,6 +82,8 @@ fn content<H: MessageListHost>(
         widgets::marked_text(line.to_owned(), &marks)
     };
 
+    // An unread row reads heavier and in full ink; a read one steps back.
+    let (weight, ink) = if m.is_read() { (k.ty.ui, c.text_muted) } else { (k.ty.ui_medium, c.text_base) };
     let mut top = row().w_full().gap(space::XS).center_y().child(
         marked(|marks| &marks.sender, sender)
             .font(if m.is_read() { k.ty.ui } else { k.ty.ui_medium })
@@ -84,7 +92,7 @@ fn content<H: MessageListHost>(
             .grow(1.0),
     );
     if m.has_files() {
-        top = top.child(icon(&icons::PAPERCLIP, 12.0).color(c.text_muted).label("Has attachments"));
+        top = top.child(icon(&icons::PAPERCLIP, 12.0).color(c.icon_muted).label("Has attachments"));
     }
     if m.is_flagged() {
         top = top.child(icon(&icons::FLAG_FILLED, 12.0).color(scheme.signal).label("Flagged"));
@@ -95,29 +103,31 @@ fn content<H: MessageListHost>(
         .grow(1.0)
         .shrink()
         .child(top)
-        .child(marked(|marks| &marks.subject, subject).font(k.ty.ui).color(c.text_base).truncate())
-        .child(marked(|marks| &marks.body, body).font(k.ty.small).color(c.text_muted).truncate());
+        .child(marked(|marks| &marks.subject, subject).font(weight).color(ink).truncate())
+        .child(marked(|marks| &marks.body, body).font(k.ty.small).color(c.text_faint).truncate());
 
-    let marker = if m.is_read() { widgets::dot_space() } else { widgets::unread_dot(scheme.signal).label("Unread") };
     let id = m.id;
+    // The ring says a row is unread to the eye; its name says so to assistive technology.
+    let name = if m.is_read() { format!("{sender}, {subject}") } else { format!("Unread, {sender}, {subject}") };
     let mut r = row()
         .w_full()
         .h(ROW_HEIGHT)
-        .px(space::SM)
-        .py(space::SM)
-        .gap(space::SM)
+        .px(space::SM + space::XS)
+        .gap(space::SM + space::XS)
+        .center_y()
         .radius(k.radius.md)
+        .continuous_corners()
         .role("option")
         .checked(look.chosen)
-        .label(format!("{sender}, {subject}"))
-        .child(col().h(space::MD).center().child(marker))
+        .label(name)
         .child(face.key(format!("message-{}-face", id.0)))
         .child(lines)
         .on_press(move |host: &mut H, tx: &mut Tx| host.choose(choice(id, tx.mods())))
         .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| host.open_menu(id, at));
     r = k.interactive(r);
     if look.chosen {
-        r = r.fill(c.pressed);
+        // Lifted off the page as the card it opens beside the list: the two read as one thing.
+        r = r.fill(c.layer_02).border(1.0, surface::hairline(k));
     }
     if look.in_menu {
         // Just inside the row's edge, where the list's padding can't clip it.

@@ -1,4 +1,4 @@
-//! The room the window leaves the sidebar beside the message list and the reader at their least
+//! The room the window leaves the sidebar beside the message list and the stage at their least
 //! widths, and how the sidebar shows in it.
 //!
 //! Docked, the sidebar is as wide as the person left it, or as the room is where that is less. A
@@ -7,18 +7,18 @@
 //! toggle, from the menu bar or with its keys, and goes when the pointer leaves it. How the person
 //! left it docked stays as it was, for when the window is wide again and for the next launch.
 //!
-//! The assistant's panel, while open, docks on the far side of the reader and takes its width
+//! The assistant's panel, while open, docks on the far side of the stage and takes its width
 //! from that room first. The mail is read while it is asked about, so the sidebar folds away
-//! sooner beside the panel than without it: before the reader narrows below what reads well
-//! ([`READER_BESIDE`]). A window without room for the panel beside the list and the reader at
-//! their least shows it over the reader instead ([`Beside`]).
+//! sooner beside the panel than without it: before the stage narrows below what reads well
+//! ([`STAGE_BESIDE`]). A window without room for the panel beside the list and the stage at
+//! their least shows it over the stage instead ([`Beside`]).
 
 use ore_feature_assistant as assistant;
 use ore_ui::space;
-use ore_ui::split::LINE;
+use ore_ui::surface::{self, LINE};
 use rune_kit::shell::PaneState;
 
-use super::view::{LIST_MIN, READER_MIN};
+use super::view::{LIST_MIN, STAGE_MIN};
 use crate::App;
 use crate::app::{Half, Mail};
 
@@ -26,8 +26,9 @@ use crate::app::{Half, Mail};
 /// it and the reader.
 const PANEL: f32 = assistant::WIDTH + LINE;
 
-/// The width the reader keeps beside the docked panel before the sidebar docks too.
-const READER_BESIDE: f32 = 480.0;
+/// The width the stage keeps beside the docked panel before the sidebar docks too: what the
+/// reader reads well in, and what the well it lies in keeps of the page.
+const STAGE_BESIDE: f32 = 480.0 + surface::WELL_INSET;
 
 /// How the assistant's panel shows in a window of some width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,16 +56,16 @@ impl Beside {
     /// the reader keeps over its least beside it.
     fn takes(self) -> f32 {
         match self {
-            Beside::Docked => PANEL + (READER_BESIDE - READER_MIN),
+            Beside::Docked => PANEL + (STAGE_BESIDE - STAGE_MIN),
             Beside::Hidden | Beside::Over => 0.0,
         }
     }
 }
 
-/// What a window `width` points wide has left once the list, the line between it and the reader,
-/// the reader and the frame's inset on the window's far side have their least.
+/// What a window `width` points wide has left once the list, the stage beside it and the frame's
+/// inset on the window's far side have their least.
 fn content_room(width: f32) -> f32 {
-    width - LIST_MIN - LINE - READER_MIN - space::FRAME_INSET
+    width - LIST_MIN - STAGE_MIN - space::FRAME_INSET
 }
 
 /// How the sidebar shows in a window of some width.

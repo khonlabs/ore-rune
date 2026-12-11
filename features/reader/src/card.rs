@@ -6,7 +6,7 @@ use std::f32::consts::PI;
 
 use ore_core::{Address, Attachment, Message, MessageId};
 use ore_ui::prose::{self, TextScale};
-use ore_ui::{Scheme, format, icons, space, widgets};
+use ore_ui::{Scheme, face, format, icons, space, surface, widgets};
 use rune::{El, Span, Transition, col, el, icon, row, text};
 use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
@@ -17,13 +17,21 @@ use crate::{Fold, ReaderHost, Reading, answer, body, conversation, files, invita
 const LOADER_AFTER: f32 = 0.5;
 
 /// `message` as `fold` has it: its header, and, unless it is closed, what it says and its files.
+///
+/// Each is a card of its own on the page: a conversation reads as the messages it is made of,
+/// one after another, and the open one stands a step lighter than those folded to a line.
 pub(crate) fn view<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
     let card = col()
         .key(format!("reader-message-{}", message.id.0))
         .w_full()
-        .py(space::SM)
+        .padding(space::SM)
         .child(header(host, message, fold, scheme));
-    if fold == Fold::Closed { card } else { card.child(content(host, message, scheme)) }
+    if fold == Fold::Closed {
+        surface::tile(k, card)
+    } else {
+        surface::card(k, card.child(content(host, message, scheme)))
+    }
 }
 
 /// Who sent `message` and when, beside their avatar, then who it went to; closed, the start of
@@ -48,10 +56,7 @@ fn header<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Schem
         .gap(space::MD)
         .padding(space::SM)
         .radius(k.radius.md)
-        .child(
-            widgets::face(scheme, &message.from.initials(), host.logo(&message.from.email))
-                .key(format!("reader-message-{}-face", id.0)),
-        )
+        .child(crate::face(host, message, face::SIZE, scheme).key(format!("reader-message-{}-face", id.0)))
         .child(lines);
     if fold == Fold::Open {
         header

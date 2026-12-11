@@ -16,7 +16,7 @@ use rune::{ElementInfo, Runtime};
 
 use crate::app::App;
 use crate::app::sync::Providers;
-use crate::testing::{demo, rows, settle, window};
+use crate::testing::{demo, rows, settle, window, window_sized};
 
 /// The account the mail comes to.
 const SYNCED: AccountId = AccountId(3);
@@ -44,6 +44,10 @@ fn header(remote: &str) -> Header {
     }
 }
 
+/// A window tall enough for all of the demo's inboxes and a message more: the rows of a list
+/// that scrolls hold still, and what comes lands above the first of them.
+const TALL: (f32, f32) = (crate::SIZE.0, 1000.0);
+
 /// The demo, the account beside it kept in step with a server holding an Inbox, which brings what
 /// changed on it when Get Mail asks: its first pass done, and the list resting.
 fn opened() -> (Runtime<App>, Receiver<()>, DemoServer) {
@@ -51,7 +55,7 @@ fn opened() -> (Runtime<App>, Receiver<()>, DemoServer) {
         DemoServer::new(vec![RemoteMailbox::new(RemoteMailboxId::new("INBOX"), MailboxRole::Inbox, "INBOX")]).silent();
     let mut app = demo().syncing_with(Box::new(Providers::default().serving(SYNCED, &server)));
     app.store.add_account(Account::new(SYNCED, Provider::Demo, "me@demo.example", "Me"), Vec::new()).unwrap();
-    let (mut rt, woken) = window(app);
+    let (mut rt, woken) = window_sized(app, TALL);
     settle(&mut rt, &woken);
     rest(&mut rt);
     (rt, woken, server)

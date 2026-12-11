@@ -56,15 +56,16 @@ fn resize(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, size: (f32, f32)) {
 
 #[test]
 fn the_sidebar_docks_where_the_list_and_the_reader_keep_their_least_widths_beside_it() {
-    // 280 for the list, its line, 360 for the reader, the frame's inset: 649 beside the sidebar.
-    assert_eq!(Room::of(832.0, 184.0, Beside::Hidden), Room::Over);
-    assert_eq!(Room::of(833.0, 184.0, Beside::Hidden), Room::Docked(184.0));
-    assert_eq!(Room::of(1200.0, 184.0, Beside::Hidden), Room::Docked(551.0));
+    // 280 for the list, 368 for the stage (360 for the reader in its well), the frame's inset:
+    // 656 beside the sidebar.
+    assert_eq!(Room::of(839.0, 184.0, Beside::Hidden), Room::Over);
+    assert_eq!(Room::of(840.0, 184.0, Beside::Hidden), Room::Docked(184.0));
+    assert_eq!(Room::of(1200.0, 184.0, Beside::Hidden), Room::Docked(544.0));
 }
 
 #[test]
 fn a_narrow_window_folds_the_sidebar_away_and_keeps_the_list_and_the_reader_at_their_least() {
-    for width in [720.0, 800.0, 832.0] {
+    for width in [720.0, 800.0, 839.0] {
         let (rt, _woken) = reading_in((width, 760.0));
         assert_eq!(rect(&rt, "sidebar-pane")[2], 0.0, "at {width}, the sidebar takes no room");
         assert!(!sidebar_on_screen(&rt), "at {width}");
@@ -82,7 +83,7 @@ fn a_narrow_window_folds_the_sidebar_away_and_keeps_the_list_and_the_reader_at_t
 #[test]
 fn a_window_with_less_room_than_the_sidebars_width_docks_it_narrower() {
     let (rt, _woken) = reading_in((860.0, 760.0));
-    assert_eq!(rect(&rt, "sidebar-pane")[2], 860.0 - 649.0);
+    assert_eq!(rect(&rt, "sidebar-pane")[2], 860.0 - 656.0);
     assert!(rect(&rt, "message-list")[2] >= 280.0);
     assert!(rect(&rt, "reader")[2] >= 360.0);
     assert_eq!(rt.state.sidebar.width(), 240.0, "the width the person left it at is kept");
@@ -151,12 +152,12 @@ fn a_window_widened_again_docks_the_sidebar_as_the_person_left_it() {
 
 #[test]
 fn the_sidebar_docks_beside_the_assistant_once_the_reader_keeps_what_reads_well() {
-    // 361 for the panel and its line, and 120 more for the reader than its least: 1130 beside
+    // 361 for the panel and its line, and 120 more for the stage than its least: 1137 beside
     // the sidebar.
-    assert_eq!(Room::of(1313.0, 184.0, Beside::Docked), Room::Over);
-    assert_eq!(Room::of(1314.0, 184.0, Beside::Docked), Room::Docked(184.0));
+    assert_eq!(Room::of(1320.0, 184.0, Beside::Docked), Room::Over);
+    assert_eq!(Room::of(1321.0, 184.0, Beside::Docked), Room::Docked(184.0));
     // Over the reader, the panel takes no room from anything.
-    assert_eq!(Room::of(833.0, 184.0, Beside::Over), Room::Docked(184.0));
+    assert_eq!(Room::of(840.0, 184.0, Beside::Over), Room::Docked(184.0));
 }
 
 #[test]
@@ -198,12 +199,12 @@ fn a_window_without_room_for_the_assistant_shows_it_over_the_reader() {
     assert_eq!(w, 360.0);
     assert!(x >= reader[0] && x + w <= NARROWEST.0, "over the reader, inside the window: {x}");
 
-    // 1018 points have room for it beside the list and the reader at their least, the frame's
+    // 1025 points have room for it beside the list and the stage at their least, the frame's
     // inset on either side.
-    resize(&mut rt, &woken, (1017.0, 760.0));
-    assert_eq!(Beside::of(&rt.state, 1017.0), Beside::Over);
-    resize(&mut rt, &woken, (1018.0, 760.0));
-    assert_eq!(Beside::of(&rt.state, 1018.0), Beside::Docked);
+    resize(&mut rt, &woken, (1024.0, 760.0));
+    assert_eq!(Beside::of(&rt.state, 1024.0), Beside::Over);
+    resize(&mut rt, &woken, (1025.0, 760.0));
+    assert_eq!(Beside::of(&rt.state, 1025.0), Beside::Docked);
     assert!(rect(&rt, "message-list")[2] >= 280.0);
     assert!(rect(&rt, "reader")[2] >= 360.0);
     assert!(rect(&rt, "reader")[0] + rect(&rt, "reader")[2] <= rect(&rt, "assistant")[0]);
@@ -246,19 +247,4 @@ fn the_assistants_key_opens_and_closes_it_and_is_the_composers_while_a_message_i
     settle(&mut rt, &woken);
     assert!(!rt.state.assistant_panel.is_open(), "the panel stays closed");
     assert!(rt.find("composer-1-assist-bar").is_some(), "the composer's assistant opens");
-}
-
-#[test]
-fn the_toolbars_title_stays_between_its_buttons_or_goes() {
-    for width in [720.0, 860.0, 960.0, 1200.0] {
-        let (rt, _woken) = reading_in((width, 760.0));
-        let Some((title, _)) = rt.presented("toolbar/center/title") else {
-            assert_eq!(width, 860.0, "at {width}, the title has room");
-            continue;
-        };
-        let leading = rect(&rt, "toolbar/leading");
-        let trailing = rect(&rt, "toolbar/trailing");
-        assert!(title[0] >= leading[0] + leading[2], "at {width}, {title:?} reaches {leading:?}");
-        assert!(title[0] + title[2] <= trailing[0], "at {width}, {title:?} reaches {trailing:?}");
-    }
 }

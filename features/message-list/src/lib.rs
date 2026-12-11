@@ -47,8 +47,8 @@ use ore_core::search::BodyHits;
 use ore_core::selection::Event as Choice;
 use ore_core::server_search;
 use ore_core::{MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, Timestamp};
-use ore_ui::{Scheme, format, space, widgets};
-use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, col};
+use ore_ui::{Scheme, display, format, space, widgets};
+use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, col, text};
 
 pub use excerpts::ExcerptRequest;
 use excerpts::Excerpts;
@@ -58,7 +58,7 @@ pub use search::BodySearch;
 use search::{Effect, Event, Search};
 
 /// A row's height: three lines of text and their padding, on the 8 pt grid.
-pub const ROW_HEIGHT: f32 = 9.0 * space::GRID;
+pub const ROW_HEIGHT: f32 = 10.0 * space::GRID;
 
 /// How many rows short of the end more is asked for (older mail, a search's next pages), so that
 /// it comes before the person reaches the end: about two screens of rows.
@@ -211,7 +211,42 @@ pub fn title<H: MessageListHost>(host: &H) -> &str {
 }
 
 pub fn view<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
-    col().key("message-list").w_full().h_full().min_h(0.0).child(field::view(host, scheme)).child(listing(host, scheme))
+    col()
+        .key("message-list")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(heading(host, scheme))
+        .child(field::view(host, scheme))
+        .child(listing(host, scheme))
+}
+
+/// What the list shows, as the title of its pane, over how much of it there is and how much of
+/// that is unread.
+fn heading<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let title = text(title(host).to_owned())
+        .key("message-list-title")
+        .font(display::title(k))
+        .color(k.c.text_base)
+        .truncate()
+        .role("heading");
+    let count = text(count(host)).key("message-list-count").font(k.ty.small).color(k.c.text_muted).truncate();
+    col().key("message-list-heading").w_full().px(space::MD).pb(space::SM + space::XS).child(title).child(count)
+}
+
+/// How many messages the list shows, and how many of the open scope's are unread: "2 unread · 9
+/// messages".
+fn count<H: MessageListHost>(host: &H) -> String {
+    let shown = rows(host).len();
+    if host.message_list().search.shown().is_some() {
+        return format!("{shown} {}", if shown == 1 { "result" } else { "results" });
+    }
+    let messages = format!("{shown} {}", if shown == 1 { "message" } else { "messages" });
+    match host.store().unread_count(host.scope()) {
+        0 => messages,
+        unread => format!("{unread} unread · {messages}"),
+    }
 }
 
 /// The rows, or what an empty list says. A list scrolls on its own: another scope, or starting
