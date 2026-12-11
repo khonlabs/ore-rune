@@ -28,7 +28,7 @@ members = [
 default-members = ["apps/desktop"]
 
 [workspace.package]
-version = "0.1.14"
+version = "0.1.15"
 edition = "2024"
 license = "UNLICENSED"
 publish = false
