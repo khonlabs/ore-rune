@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sets the version Ore is built as, in this checkout only: [workspace.package] in the root Cargo.toml
 # and the workspace's own crates in Cargo.lock, so `cargo build --locked` still holds. The release
-# workflow runs it before each build it publishes, with the version its Plan job chose from the tags;
+# workflow runs it before each build it publishes, with the version its Plan job chose from the tags
+# and the Conventional Commits since the last one;
 # nothing is committed.
 #
 # Usage: scripts/release/set-version.sh <major.minor.patch>

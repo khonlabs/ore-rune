@@ -26,9 +26,10 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - Headless look: `cargo build && target/debug/ore --snap out.png --scene reading --theme dark --settle`
   (`--list-scenes`, `--tree tree.json`). Check UI changes this way before calling them done.
 - `rune dev` — live patching / watch-and-restart (`rune.toml`).
-- Release: `.github/workflows/release.yml`, the repo's only workflow, releases each push to main as the newest
-  `v<version>` tag with the patch raised (or `Cargo.toml`'s version, when newer), set at build time by
-  `scripts/release/set-version.sh`, and makes the tag and the GitHub release: `scripts/release/macos.sh` (Ore.app for Apple
+- Release: `.github/workflows/release.yml`, the repo's only workflow, releases each push to main that brings
+  Conventional Commits since the newest `v<version>` tag (`feat:` minor, `fix:` patch, `type!:` major; anything else
+  releases nothing), set at build time by `scripts/release/set-version.sh`, and makes the tag and the GitHub release.
+  So title pull requests `feat: …` / `fix: …`, in words the person using Ore reads in the notes: `scripts/release/macos.sh` (Ore.app for Apple
   silicon: DMG and updater zip, signed ad hoc for now), `scripts/release/windows.sh` (per-user installer and updater
   zip, unsigned), `scripts/release/linux.sh` (x86_64 AppImage, built on Ubuntu 22.04, which is also the updater's
   download; unsigned) and `scripts/release/publish.sh` (the khonlabs/updates feed, which the workflow pushes). Each

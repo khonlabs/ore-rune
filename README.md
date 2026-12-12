@@ -29,11 +29,12 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 
 ## Release
 
-GitHub Actions releases Ore for Macs, Windows and Linux (`.github/workflows/release.yml`). Each merge to main is a release (one that changes only
-Markdown isn't). Its version is the newest `v<version>` tag with the patch raised, or the root `Cargo.toml`'s version
-when that is newer, which is how to make a minor or major release; the workflow builds as that version
+GitHub Actions releases Ore for Macs, Windows and Linux (`.github/workflows/release.yml`). A merge to main is a release when its pull request
+or commits follow [Conventional Commits](https://www.conventionalcommits.org/): since the newest `v<version>` tag,
+`feat:` raises the minor version, `fix:` the patch, and `type!:` or a `BREAKING CHANGE:` footer the major; anything
+else (`docs:`, `chore:`, a plain title) releases nothing. The workflow builds as that version
 (`scripts/release/set-version.sh`, not committed), tags it and makes its GitHub release. Its notes are
-`ReleaseNotes/<version>.html` if a pull request wrote them, otherwise the titles of what merged since the last tag:
+`ReleaseNotes/<version>.html` if a pull request wrote them, otherwise its `feat:` and `fix:` titles since the last tag:
 
 - `scripts/release/macos.sh` builds Ore.app for Apple silicon Macs (macOS 13 and later): a DMG, and a zip for copies
   of Ore to update from. For now it is signed ad hoc; once the signing secrets are set, it is signed with Khon Labs'
