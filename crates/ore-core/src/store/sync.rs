@@ -88,7 +88,7 @@ impl MailStore {
         };
         let kept = || filed.is_none_or(|m| !m.role.is_discarded());
         match scope {
-            Scope::Flagged => false,
+            Scope::Flagged | Scope::Snoozed => false,
             Scope::AllInboxes | Scope::AllSent => filed.is_none_or(|m| Some(m.role) == scope.unified_role()),
             Scope::AllMail => kept(),
             Scope::Mailbox(id) => match self.mailbox(id) {

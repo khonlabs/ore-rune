@@ -124,13 +124,13 @@ fn one_account() -> MailStore {
 fn the_views_across_accounts_come_in_the_persons_order() {
     let kept = ["all-mail", "flagged"].map(str::to_owned);
     let rt = window(fixture::demo(), Arrangement::restore(&kept, []));
-    assert_eq!(views(&rt), ["scope-all-mail", "scope-flagged", "scope-all-inboxes", "scope-all-sent"]);
+    assert_eq!(views(&rt), ["scope-all-mail", "scope-flagged", "scope-all-inboxes", "scope-snoozed", "scope-all-sent"]);
 }
 
 #[test]
 fn all_sent_shows_only_across_two_accounts_or_more() {
     let rt = window(one_account(), Arrangement::default());
-    assert_eq!(views(&rt), ["scope-all-inboxes", "scope-flagged", "scope-all-mail"]);
+    assert_eq!(views(&rt), ["scope-all-inboxes", "scope-flagged", "scope-snoozed", "scope-all-mail"]);
     let rt = window(fixture::demo(), Arrangement::default());
     assert!(shown(&rt, "scope-all-sent"));
 }
@@ -200,9 +200,9 @@ fn a_view_dragged_to_the_top_goes_there_and_the_order_is_kept() {
     rt.pointer_up(x, top.1 - 4.0);
     settle(&mut rt);
 
-    assert_eq!(rt.state.arrangement.order(), ["all-mail", "all-inboxes", "flagged", "all-sent"]);
+    assert_eq!(rt.state.arrangement.order(), ["all-mail", "all-inboxes", "flagged", "snoozed", "all-sent"]);
     assert_eq!(rt.state.kept, 1);
-    assert_eq!(views(&rt), ["scope-all-mail", "scope-all-inboxes", "scope-flagged", "scope-all-sent"]);
+    assert_eq!(views(&rt), ["scope-all-mail", "scope-all-inboxes", "scope-flagged", "scope-snoozed", "scope-all-sent"]);
     assert_eq!(rt.state.scope, Scope::AllInboxes, "a drag opens nothing");
 }
 
@@ -213,7 +213,7 @@ fn a_press_on_a_view_that_doesnt_move_opens_it() {
     settle(&mut rt);
     assert_eq!(rt.state.scope, Scope::Flagged);
     assert_eq!(rt.state.kept, 0, "nothing moved, nothing to keep");
-    assert_eq!(rt.state.arrangement.order(), ["all-inboxes", "flagged", "all-sent", "all-mail"]);
+    assert_eq!(rt.state.arrangement.order(), ["all-inboxes", "flagged", "snoozed", "all-sent", "all-mail"]);
 }
 
 /// Has the host say `status` of the one account, and draws it.

@@ -211,7 +211,7 @@ ore-rune/
 │   │                       และช่วงของผู้ส่งเดียวกัน, `transcript` เป็น Markdown),
 │   │                       SearchQuery (+ `Matcher` ที่ใช้กับอะไรก็ได้ที่ `Searchable`, excerpt รอบคำที่ค้นเจอ),
 │   │                       compose (Reply/Reply All/Forward → Prefill), Draft,
-│   │                       outbox (`Phase` + `step`), later (`SendLater`: เวลาที่เลือกจากเมนู), OutgoingMessage, remote (ชื่อบน server, scope, cursor,
+│   │                       outbox (`Phase` + `step`), later (`SendLater`, `Snooze`: เวลาที่เลือกจากเมนู), OutgoingMessage, remote (ชื่อบน server, scope, cursor,
 │   │                       ChangeSet ที่ store apply), change (`Change`: สิ่งที่การเปลี่ยนทำกับ flag และที่ file),
 │   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), upload (draft ที่กำลังไป
 │   │                       server หรือที่ server ไม่ยอมเก็บ: `Upload`, `RefusedDraft`, `DraftSave`, `SaveOutcome`), sync (state machine ของ
@@ -1528,6 +1528,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - draft ที่เขียนที่นี่: ตาราง `draft` (V4) ข้างเมลที่มัน file ไว้ใน Drafts (field ตามที่พิมพ์, signature ที่ Ore วาง) — body ของเมล
     คือ text ของมัน ไฟล์คือไฟล์ของเมล; `Changes::draft(id)` มากับเมลนั้น
   - เมลที่ส่งแล้วยังไม่ไป: ตาราง `outbox` (V5) — ดูหัวข้อส่งเมล
+  - เมลที่ snooze ไว้: ตาราง `snooze` (V17: message → until, `ON DELETE CASCADE`); `Changes::snoozed(id)` มากับเมลนั้น
   - สิ่งที่ server มี (V6): `mailbox.remote` (ชื่อของ mailbox บน server), `server_copy` + `server_filed` (ชื่อของเมลบน
     server, flag และที่ file ตามที่ server บอกล่าสุด; `Changes::server_copy(id)` มากับเมลนั้น เหมือน draft), `sync_progress`
     (cursor + `reached_end` ต่อ scope; scope เก็บเป็นข้อความ `account` / `mailbox:<ชื่อ>` — `codec::scope`). ไม่มี UNIQUE บนชื่อ:
@@ -1746,6 +1747,13 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   Send Now) store ลงวันที่ stamp ใหม่เป็นเวลาที่ส่งจริง. notice "Scheduled for …" มี Undo / ⌘Z (`TakeBack` ได้ทั้ง Held และ
   Scheduled — `Phase::can_take_back`); `App::forget_sent` ปล่อย `Change::Send` ของเมลที่เลยจุดเอาคืนแล้วทุกทาง. Outbox แสดง
   "N Scheduled Messages" ท้ายสุด เรียงเวลาใกล้สุดก่อน พร้อม Sends …, Send Now, Edit, Discard…
+- **Snooze (`reader/snoozing`, `Action::Snooze`, `store/snoozing`)** — แบบ Gmail: เมนู Later today (18:00, เมื่ออีก ≥ 1 ชม.) /
+  Tomorrow (08:00) / This weekend (เสาร์ 08:00, ไม่แสดงวันเสาร์-อาทิตย์) / Next week (จันทร์ 08:00) จาก `later::Snooze::offered`
+  แต่ละอันบอกเวลา. เปิดได้จากปุ่มนาฬิกาบน toolbar, คีย์ `b`, submenu ใน context menu และปุ่มนาฬิกาของแถว
+  (`MessageListHost::open_snooze_menu` → `reader::open_snooze_menu`, เมนูเปิดใต้ปุ่ม). Snooze = Archive บน server + เวลาในเครื่อง
+  (`MailStore::snoozes`); triage อื่นล้างเวลานั้น; Undo / ⌘Z คืนทั้งที่และเวลา (`Undo::snoozes`). เมลที่ snooze อยู่ใน
+  `Scope::Snoozed` (sidebar: Snoozed ใต้ Flagged). ถึงเวลา `App::poll_snoozes` (wake `SNOOZE_DUE`) เรียก
+  `MailStore::wake_snoozed`: กลับ Inbox แบบยังไม่อ่าน; ปิด Ore ไว้ก็กลับทันทีที่เปิด. Trash/Junk ไม่มี Snooze
 - **ปุ่มของแถว (`message-list/hover`)** — แบบ Gmail: ชี้ที่แถวแล้ว cluster กระจก (`surface::cluster`) โผล่ที่ปลายบรรทัดล่าง
   (`group_opacity` ใต้ `hover_group_pointer` ของแถว) มี Archive / Move to Trash (ใน Junk: Not Junk; ใน Trash: Move to Inbox,
   Delete Forever…) และ Mark as Read/Unread; ธงบนบรรทัดบนกดสลับได้ (ปักแล้วเห็นเสมอเป็นสี `signal`, ยังไม่ปักโผล่เมื่อชี้).

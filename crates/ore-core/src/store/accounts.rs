@@ -121,6 +121,7 @@ impl MailStore {
             self.outbox.extract_if(.., |_, q| q.draft.account == id).map(|(id, _)| id).collect();
         queued.extend(self.sent_copies.extract_if(.., |_, copy| copy.account() == id).map(|(id, _)| id));
         self.drafts.retain(|_, draft| draft.account != id);
+        self.snoozes.retain(|message, _| !messages.contains(message));
         let (scopes, doomed) = self.servers.forget_account(id, &messages);
         self.index.forget(id, &mailboxes);
         self.threads.forget(id);

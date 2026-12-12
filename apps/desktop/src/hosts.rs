@@ -311,6 +311,10 @@ impl MessageListHost for App {
         reader::open_menu(self, row, at);
     }
 
+    fn open_snooze_menu(&mut self, row: MessageId, at: PointerPress) {
+        reader::open_snooze_menu(self, row, at);
+    }
+
     fn conversations(&self) -> bool {
         self.choices.group_conversations
     }

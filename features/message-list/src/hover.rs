@@ -1,5 +1,5 @@
 //! What a row offers the pointer over it, as Gmail's rows do: buttons to file and mark its message
-//! at the end of its foot ([`RowAct`]), its flag to turn on or off, and its sender's face to check
+//! at the end of its foot ([`RowAct`]), and to snooze it while it is kept, its flag to turn on or off, and its sender's face to check
 //! it by ([`Choice::Check`]), which shows a tick while it is checked. Each acts on that row alone,
 //! whatever else is chosen; the keyboard and the context menu reach the same, so they take no Tab
 //! stops of their own.
@@ -8,7 +8,7 @@ use ore_core::selection::Event as Choice;
 use ore_core::{Discarded, Message, MessageId};
 use ore_ui::face::SIZE as FACE;
 use ore_ui::{Scheme, icons, space, surface};
-use rune::{El, Icon, Tx, el, icon, row};
+use rune::{El, Icon, PointerPress, Tx, el, icon, row};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::MessageListHost;
@@ -57,12 +57,15 @@ pub(crate) fn buttons(discarded: Option<Discarded>, read: bool) -> [Button; 3] {
 }
 
 /// The row's buttons in a glass cluster pinned over the end of its foot, shown while the pointer
-/// is over the row: keyed `message-{id}-actions`, each button `message-{id}-{key}`.
+/// is over the row: keyed `message-{id}-actions`, each button `message-{id}-{key}`, Snooze last
+/// while it is kept.
 pub(crate) fn actions<H: MessageListHost>(host: &H, m: &Message, gist: &Gist, k: &Kit) -> El {
     let id = m.id;
-    let controls = buttons(host.store().discarded(m), !gist.unread)
+    let discarded = host.store().discarded(m);
+    let controls = buttons(discarded, !gist.unread)
         .into_iter()
         .fold(row().gap(space::XS), |controls, button| controls.child(act_button::<H>(id, button, k)));
+    let controls = if discarded.is_none() { controls.child(snooze_button::<H>(id, k)) } else { controls };
     let cluster = surface::cluster(k, controls).key(format!("message-{}-actions", id.0)).group_opacity(0.0, 1.0);
     row().pin(None, None, Some(space::SM), Some(space::SM)).child(cluster)
 }
@@ -76,6 +79,25 @@ fn act_button<H: MessageListHost>(id: MessageId, (key, glyph, label, act): Butto
         .build(k)
         .focusable(false)
         .key(format!("message-{}-{key}", id.0))
+}
+
+/// Snooze…, which opens the times the row can be snoozed until under itself. Keyed
+/// `message-{id}-snooze`.
+fn snooze_button<H: MessageListHost>(id: MessageId, k: &Kit) -> El {
+    IconButton::new(&icons::CLOCK)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Snooze…")
+        .help("Snooze…")
+        .on_press(move |host: &mut H, tx: &mut Tx| {
+            // Pressed by the pointer alone: it takes no Tab stop.
+            if let Some(press) = tx.press_point() {
+                let under = PointerPress { x: press.window_x - press.x, y: press.window_y - press.y + press.h };
+                host.open_snooze_menu(id, under);
+            }
+        })
+        .build(k)
+        .focusable(false)
+        .key(format!("message-{}-snooze", id.0))
 }
 
 /// The row's flag, which turns it on or off: in the signal colour while it, or any message of the

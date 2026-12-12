@@ -1,3 +1,5 @@
+use jiff::Timestamp;
+
 use crate::{MailboxId, MessageId};
 
 /// A change the person asked for, in their terms. The store turns it into mechanics for each
@@ -41,6 +43,11 @@ pub enum Action {
         add: Vec<MailboxId>,
         remove: Vec<MailboxId>,
     },
+    /// Out of the inbox until `until`, as Archive files it, then back in it unread
+    /// ([`crate::MailStore::wake_snoozed`]).
+    Snooze {
+        until: Timestamp,
+    },
     /// Gone for good. Can't be undone.
     DeleteForever,
 }
@@ -49,7 +56,10 @@ impl Action {
     /// Whether the action files messages somewhere else, as triage does: the notice that reports
     /// it offers Undo, and a provider waits out the undo window before the server hears of it.
     pub fn is_triage(&self) -> bool {
-        matches!(self, Self::Archive | Self::Trash | Self::MarkJunk | Self::MoveToInbox | Self::Move { .. })
+        matches!(
+            self,
+            Self::Archive | Self::Trash | Self::MarkJunk | Self::MoveToInbox | Self::Move { .. } | Self::Snooze { .. }
+        )
     }
 
     /// Whether [`crate::MailStore::undo`] can take the action back.

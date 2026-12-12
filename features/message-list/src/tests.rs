@@ -24,6 +24,8 @@ pub(crate) struct Host {
     excerpts: Vec<ExcerptRequest>,
     /// The messages the context menu the list asked for is open on.
     menu: Vec<MessageId>,
+    /// The row whose Snooze menu was asked for, and where.
+    pub(crate) snooze_menu: Option<(MessageId, PointerPress)>,
     /// The drafts the list asked to be gone on with.
     edited: Vec<MessageId>,
     /// Whether the rows are conversations.
@@ -69,6 +71,10 @@ impl MessageListHost for Host {
 
     fn open_menu(&mut self, row: MessageId, _: PointerPress) {
         self.menu = self.selection.menu_targets(row);
+    }
+
+    fn open_snooze_menu(&mut self, row: MessageId, at: PointerPress) {
+        self.snooze_menu = Some((row, at));
     }
 
     fn menu_messages(&self) -> &[MessageId] {
@@ -160,6 +166,7 @@ pub(crate) fn host(scope: Scope) -> Host {
         finds: Vec::new(),
         excerpts: Vec::new(),
         menu: Vec::new(),
+        snooze_menu: None,
         edited: Vec::new(),
         conversations: false,
         acts: Vec::new(),

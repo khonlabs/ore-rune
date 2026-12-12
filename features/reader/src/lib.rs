@@ -1,8 +1,8 @@
 //! The reader: the open message's conversation, oldest first, or, with several messages chosen, how
 //! many there are; nothing, while none is, for the list to take the room. What can be done with the
 //! chosen messages, one or several: file them (Archive, Junk, Trash, Move to…, back to the Inbox),
-//! label them (Label as…, where mail has labels), mark them, or delete them for good once they are
-//! thrown away. Each is a [`MailIntent`] handed to
+//! label them (Label as…, where mail has labels), snooze them until later (Snooze…), mark them, or
+//! delete them for good once they are thrown away. Each is a [`MailIntent`] handed to
 //! [`ReaderHost::apply`]; the reader never changes mail itself. The toolbar's buttons and the keys
 //! run the same [`Command`]s on the chosen messages, and a row's context menu runs them on its
 //! messages ([`open_menu`]); `;` and `:` open up and close the whole conversation ([`on_key`]).
@@ -50,6 +50,7 @@ mod links;
 mod menu;
 mod offers;
 mod several;
+mod snoozing;
 mod summary;
 mod transcript;
 mod translation;
@@ -85,6 +86,7 @@ pub use conversation::expand_all;
 pub use files::ask_before_opening;
 pub use menu::open_menu;
 pub use offers::{Act, act, offers};
+pub use snoozing::open_at as open_snooze_menu;
 pub use summary::{poll as poll_summary, summarize, summarize_message, summarized};
 pub use transcript::{copy_as_markdown, poll as poll_transcript};
 pub use translation::{poll as poll_translations, translate_conversation, translated};
@@ -297,6 +299,10 @@ enum Asking {
     MoveTo(Vec<MessageId>),
     /// Which labels these messages, the chosen ones, wear: the Label as… menu is open.
     LabelAs(Vec<MessageId>),
+    /// Until when to snooze these messages, the chosen ones: the Snooze menu is open.
+    Snooze(Vec<MessageId>),
+    /// Until when to snooze these messages, a row's: its Snooze menu is open, under its button.
+    SnoozeAt(Vec<MessageId>, PointerPress),
     /// Whether to delete these messages for good.
     DeleteForever(Vec<MessageId>),
     /// What to do with messages in the list: their context menu is open.
@@ -512,6 +518,7 @@ pub fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     links::dialog(host, scheme, layer);
     files::overlays(host, scheme, layer);
     menu::overlay(host, scheme, layer);
+    snoozing::overlay(host, scheme, layer);
     triage::overlays(host, scheme, layer);
 }
 

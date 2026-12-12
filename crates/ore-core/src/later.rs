@@ -1,6 +1,7 @@
-//! Times the person picks from a short list rather than types: when a message they schedule goes.
-//! Each is a time of day on a day counted on the calendar where the person is, so "tomorrow
-//! morning" is eight o'clock wherever they are, daylight saving or not.
+//! Times the person picks from a short list rather than types: when a message they schedule goes,
+//! and when mail they snooze comes back. Each is a time of day on a day counted on the calendar
+//! where the person is, so "tomorrow morning" is eight o'clock wherever they are, daylight saving
+//! or not.
 
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
@@ -10,6 +11,8 @@ use jiff::{Timestamp, Zoned};
 const MORNING: i8 = 8;
 /// The hour an afternoon starts at.
 const AFTERNOON: i8 = 13;
+/// The hour an evening starts at.
+const EVENING: i8 = 18;
 
 /// When to send a message later, as the Send button's menu offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -54,6 +57,64 @@ impl SendLater {
             let at = later.at(now, zone);
             if !offered.iter().any(|&(_, taken)| taken == at) {
                 offered.push((later, at));
+            }
+        }
+        offered
+    }
+}
+
+/// When snoozed mail comes back, as the Snooze menu offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Snooze {
+    /// Six o'clock this evening.
+    LaterToday,
+    /// Eight o'clock tomorrow.
+    Tomorrow,
+    /// Eight o'clock on the coming Saturday.
+    ThisWeekend,
+    /// Eight o'clock on the coming Monday.
+    NextWeek,
+}
+
+impl Snooze {
+    pub const ALL: [Self; 4] = [Self::LaterToday, Self::Tomorrow, Self::ThisWeekend, Self::NextWeek];
+
+    /// What the menu calls it.
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::LaterToday => "Later today",
+            Self::Tomorrow => "Tomorrow",
+            Self::ThisWeekend => "This weekend",
+            Self::NextWeek => "Next week",
+        }
+    }
+
+    /// When it is, from `now` where the person is in `zone`.
+    pub fn at(self, now: Timestamp, zone: &TimeZone) -> Timestamp {
+        let today = now.to_zoned(zone.clone()).date();
+        let (day, hour) = match self {
+            Self::LaterToday => (Ok(today), EVENING),
+            Self::Tomorrow => (today.tomorrow(), MORNING),
+            Self::ThisWeekend => (today.nth_weekday(1, Weekday::Saturday), MORNING),
+            Self::NextWeek => (today.nth_weekday(1, Weekday::Monday), MORNING),
+        };
+        day.ok().and_then(|day| at_hour(day, hour, zone)).unwrap_or(now)
+    }
+
+    /// The times to offer from `now`, each with when it is, soonest first: later today while that
+    /// is an hour off or more, this weekend on a weekday, and none twice.
+    pub fn offered(now: Timestamp, zone: &TimeZone) -> Vec<(Self, Timestamp)> {
+        let weekend = matches!(now.to_zoned(zone.clone()).weekday(), Weekday::Saturday | Weekday::Sunday);
+        let mut offered: Vec<(Self, Timestamp)> = Vec::new();
+        for snooze in Self::ALL {
+            let at = snooze.at(now, zone);
+            let shown = match snooze {
+                Self::LaterToday => at.duration_since(now) >= jiff::SignedDuration::from_hours(1),
+                Self::ThisWeekend => !weekend,
+                Self::Tomorrow | Self::NextWeek => true,
+            };
+            if shown && !offered.iter().any(|&(_, taken)| taken == at) {
+                offered.push((snooze, at));
             }
         }
         offered

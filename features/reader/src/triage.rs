@@ -9,7 +9,7 @@ use ore_ui::{Scheme, icons, space, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
-use crate::{Asking, ReaderHost, chosen, labeling, newest_first};
+use crate::{Asking, ReaderHost, chosen, labeling, newest_first, snoozing};
 
 /// What the person can do with the chosen messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +28,8 @@ pub enum Command {
     MoveTo,
     /// The Label as… menu: the labels they can wear.
     LabelAs,
+    /// The Snooze menu: the times they can be set aside until, while they are kept.
+    Snooze,
     /// When they are all in Junk or all in Trash, the question whether to delete them for good.
     DeleteForever,
 }
@@ -45,6 +47,7 @@ impl Command {
             Self::ToggleFlag => "Flag or Unflag",
             Self::MoveTo => "Move to…",
             Self::LabelAs => "Label as…",
+            Self::Snooze => "Snooze…",
             Self::DeleteForever => "Delete Forever…",
         }
     }
@@ -54,13 +57,14 @@ impl Command {
 /// Gmail's single keys, so habits carry over, and Apple Mail's chords, which work whether or not
 /// single keys are on: ⌃⌘A archives and ⌃⌘I moves to the Inbox on a Mac alone ([`on_mac`]), and
 /// Delete moves to Trash, ⌫ or ⌦.
-const KEYS: [(Command, Keys); 9] = [
+const KEYS: [(Command, Keys); 10] = [
     (Command::Archive, Keys::single('e').or(on_mac(&[command('a').with(ChordMod::Ctrl)]))),
     (Command::Junk, Keys::single('!').or(&[command('j').with(ChordMod::Shift)])),
     (Command::Trash, Keys::single('#').or(&[Chord::new(ChordKey::Backspace), Chord::new(ChordKey::Delete)])),
     (Command::MoveToInbox, Keys::single('i').or(on_mac(&[command('i').with(ChordMod::Ctrl)]))),
     (Command::MoveTo, Keys::single('v')),
     (Command::LabelAs, Keys::single('l')),
+    (Command::Snooze, Keys::single('b')),
     (Command::MarkRead(true), Keys::single('I').or(&[command('u').with(ChordMod::Shift)])),
     (Command::MarkRead(false), Keys::single('U').or(&[command('u').with(ChordMod::Alt)])),
     (Command::ToggleFlag, Keys::single('s').or(&[command('l').with(ChordMod::Shift)])),
@@ -102,6 +106,7 @@ pub(crate) fn offer(store: &MailStore, command: Command, messages: &[&Message]) 
         Command::MarkRead(read) => messages.iter().any(|m| m.is_read() != read),
         Command::MoveTo => !store.move_targets(messages).is_empty(),
         Command::LabelAs => !store.labels_for(messages).is_empty(),
+        Command::Snooze => !messages.is_empty() && lie().is_none(),
         Command::DeleteForever => lie().is_some(),
         _ => !messages.is_empty(),
     };
@@ -173,6 +178,8 @@ fn outcome(store: &MailStore, command: Command, messages: &[&Message]) -> Outcom
         Command::MoveTo => return Outcome::Nothing,
         Command::LabelAs if !store.labels_for(messages).is_empty() => return Outcome::Ask(Asking::LabelAs(ids)),
         Command::LabelAs => return Outcome::Nothing,
+        Command::Snooze if discarded.is_none() => return Outcome::Ask(Asking::Snooze(ids)),
+        Command::Snooze => return Outcome::Nothing,
     };
     Outcome::Apply(MailIntent::new(action, ids))
 }
@@ -261,13 +268,16 @@ pub(crate) fn filing_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &K
     }
 }
 
-/// The toolbar's buttons for how `chosen` are marked.
+/// The toolbar's buttons for how `chosen` are marked, and the Snooze menu while they are kept.
 pub(crate) fn marking_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> El {
     let mut marked = row().gap(space::XS).center_y();
     for filing in marking(chosen) {
         marked = marked.child(button::<H>(filing, host.single_keys(), k));
     }
-    marked
+    match snoozing::menu(host, chosen, k) {
+        Some(menu) => marked.child(menu.build_trigger(k)),
+        None => marked,
+    }
 }
 
 /// The button that runs `command`; its tooltip names the key that does too.
@@ -367,8 +377,8 @@ fn move_to<H: ReaderHost>(host: &mut H, messages: &[MessageId], to: MailboxId, t
     host.apply(MailIntent::new(Action::Move { to, from }, messages.iter().copied()), tx);
 }
 
-/// What the reader lays over the window for triage: the Move to… and Label as… menus while they
-/// are open, and the question whether to delete messages for good.
+/// What the reader lays over the window for triage: the Move to…, Label as… and Snooze menus
+/// while they are open, and the question whether to delete messages for good.
 pub(crate) fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     let k = &scheme.kit;
     let chosen = chosen(host);
@@ -376,6 +386,9 @@ pub(crate) fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec
         menu.build_overlay(k, layer);
     }
     if let Some(menu) = labeling::menu(host, &chosen, k) {
+        menu.build_overlay(k, layer);
+    }
+    if let Some(menu) = snoozing::menu(host, &chosen, k) {
         menu.build_overlay(k, layer);
     }
     if let Some(Asking::DeleteForever(messages)) = &host.reader().asking {

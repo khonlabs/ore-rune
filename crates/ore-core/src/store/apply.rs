@@ -17,23 +17,34 @@ struct Change {
     after: Placement,
 }
 
-/// What it takes to put an applied intent back: each message's placement before and after it.
-/// Undoing takes back only the intent's own change, so a flag set since an archive survives
-/// undoing the archive.
+/// A message's snooze before and after an intent: snoozed by it, or its snooze ended by it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Resnooze {
+    message: MessageId,
+    before: Option<Timestamp>,
+    after: Option<Timestamp>,
+}
+
+/// What it takes to put an applied intent back: each message's placement before and after it,
+/// and its snooze. Undoing takes back only the intent's own change, so a flag set since an archive
+/// survives undoing the archive.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Undo {
     changes: Vec<Change>,
+    snoozes: Vec<Resnooze>,
 }
 
 impl Undo {
     /// Whether the intent changed nothing there is to take back.
     pub fn is_empty(&self) -> bool {
-        self.changes.is_empty()
+        self.changes.is_empty() && self.snoozes.is_empty()
     }
 
-    /// The messages the intent changed.
+    /// The messages the intent changed, each once.
     pub fn messages(&self) -> impl Iterator<Item = MessageId> + '_ {
-        self.changes.iter().map(|c| c.message)
+        let snoozed =
+            self.snoozes.iter().map(|s| s.message).filter(|id| !self.changes.iter().any(|c| c.message == *id));
+        self.changes.iter().map(|c| c.message).chain(snoozed)
     }
 }
 
@@ -66,7 +77,29 @@ impl MailStore {
         for change in &changes {
             self.place(change.message, &change.after, now);
         }
-        Ok(Undo { changes })
+        let snoozes = self.resnoozes(&intent.action, &intent.messages);
+        for snooze in &snoozes {
+            self.set_snooze(snooze.message, snooze.after);
+        }
+        Ok(Undo { changes, snoozes })
+    }
+
+    /// What `action` does to the snoozes of `messages`: Snooze snoozes each of them, and any other
+    /// triage ends the snooze of those snoozed.
+    fn resnoozes(&self, action: &Action, messages: &[MessageId]) -> Vec<Resnooze> {
+        let after = match action {
+            Action::Snooze { until } => Some(*until),
+            action if action.is_triage() => None,
+            _ => return Vec::new(),
+        };
+        let mut snoozes: Vec<Resnooze> = Vec::new();
+        for &message in messages {
+            let before = self.snoozed_until(message);
+            if before != after && !snoozes.iter().any(|s| s.message == message) {
+                snoozes.push(Resnooze { message, before, after });
+            }
+        }
+        snoozes
     }
 
     /// Takes back what an applied intent did, wherever it still holds, at `now`: a message moved
@@ -89,6 +122,11 @@ impl MailStore {
                 self.place(change.message, &placement, now);
             }
         }
+        for snooze in &undo.snoozes {
+            if self.message(snooze.message).is_some() && self.snoozed_until(snooze.message) == snooze.after {
+                self.set_snooze(snooze.message, snooze.before);
+            }
+        }
     }
 
     /// Shows message `id` filed and flagged as `placement` says, changed so at `now`.
@@ -108,12 +146,12 @@ impl MailStore {
         match action {
             Action::MarkRead(read) => after.flags = after.flags.with(Flags::SEEN, *read),
             Action::Flag(flagged) => after.flags = after.flags.with(Flags::FLAGGED, *flagged),
-            Action::Archive if labels => {
+            Action::Archive | Action::Snooze { .. } if labels => {
                 if let Some(inbox) = self.mailbox_with_role(account.id, MailboxRole::Inbox) {
                     after.mailboxes.retain(|m| *m != inbox.id);
                 }
             }
-            Action::Archive => after.mailboxes = vec![role(MailboxRole::Archive)?],
+            Action::Archive | Action::Snooze { .. } => after.mailboxes = vec![role(MailboxRole::Archive)?],
             Action::Trash => after.mailboxes = self.discard(message, account, MailboxRole::Trash)?,
             Action::MarkJunk => after.mailboxes = self.discard(message, account, MailboxRole::Junk)?,
             Action::MoveToInbox => {

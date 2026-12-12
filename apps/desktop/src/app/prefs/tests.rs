@@ -13,7 +13,7 @@ fn wake() -> Wake {
 #[test]
 fn with_nothing_kept_the_sidebar_starts_as_standard() {
     let (mut preferences, kept) = Preferences::start(Prefs::memory(), wake());
-    assert_eq!(kept.arrangement.order(), ["all-inboxes", "flagged", "all-sent", "all-mail"]);
+    assert_eq!(kept.arrangement.order(), ["all-inboxes", "flagged", "snoozed", "all-sent", "all-mail"]);
     assert_eq!(kept.arrangement.closed().count(), 0);
     assert_eq!(kept.choices, Choices::DEFAULT);
     assert_eq!(preferences.failure(), None);
@@ -24,7 +24,7 @@ fn what_the_person_changed_is_there_the_next_time_ore_starts() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("prefs.json");
     let (mut preferences, _) = Preferences::start(Prefs::at(&path), wake());
-    let order = vec!["all-mail", "all-inboxes", "flagged", "all-sent"];
+    let order = vec!["all-mail", "all-inboxes", "flagged", "snoozed", "all-sent"];
     preferences.keep(Preference::Sidebar(order.clone(), vec![fixture::WORK]));
     preferences.close();
     assert_eq!(preferences.failure(), None);
@@ -99,7 +99,7 @@ fn the_last_change_made_is_the_one_kept() {
     preferences.close();
 
     let (_, kept) = Preferences::start(Prefs::at(&path), wake());
-    assert_eq!(kept.arrangement.order(), ["all-sent", "all-inboxes", "flagged", "all-mail"]);
+    assert_eq!(kept.arrangement.order(), ["all-sent", "all-inboxes", "flagged", "snoozed", "all-mail"]);
     assert_eq!(kept.arrangement.closed().count(), 0);
 }
 
@@ -122,7 +122,7 @@ fn a_preference_kept_in_a_shape_ore_cant_read_starts_at_its_default() {
     fs::write(&path, written).unwrap();
 
     let (_, kept) = Preferences::start(Prefs::at(&path), wake());
-    assert_eq!(kept.arrangement.order(), ["all-inboxes", "flagged", "all-sent", "all-mail"]);
+    assert_eq!(kept.arrangement.order(), ["all-inboxes", "flagged", "snoozed", "all-sent", "all-mail"]);
     assert_eq!(kept.arrangement.closed().count(), 0);
     assert_eq!(kept.choices, Choices::DEFAULT);
     assert_eq!(kept.text_scale, TextScale::ACTUAL);

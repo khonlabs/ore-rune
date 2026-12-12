@@ -665,6 +665,7 @@ pub(super) fn saved(changes: &Changes) -> Saved {
         doomed: changes.doomed().map(|(account, reference, stage)| (account, reference.clone(), *stage)).collect(),
         uploads: changes.messages().filter_map(|m| Some((m.id, changes.upload(m.id)?.clone()))).collect(),
         secrets_to_forget: changes.secrets_to_forget().collect(),
+        snoozes: changes.messages().filter_map(|m| Some((m.id, changes.snoozed(m.id)?))).collect(),
     }
 }
 
