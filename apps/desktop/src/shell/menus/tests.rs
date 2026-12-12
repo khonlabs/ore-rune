@@ -129,6 +129,8 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
             "Mark as Read",
             "Mark as Unread",
             "Flag",
+            "Mark as Important",
+            "Mark as Not Important",
             "—",
             "Expand All",
             "Collapse All",

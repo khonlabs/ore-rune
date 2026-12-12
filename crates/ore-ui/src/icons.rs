@@ -108,6 +108,13 @@ pub static IMPORTANT: Icon = Icon {
     body: r#"<path d="M2.5 4H10.5L13.5 8L10.5 12H2.5L5 8L2.5 4Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// Important, marked: the label marker filled.
+pub static IMPORTANT_FILLED: Icon = Icon {
+    name: "ore-important-filled",
+    view: 16.0,
+    body: r#"<path d="M2.5 4H10.5L13.5 8L10.5 12H2.5L5 8L2.5 4Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="currentColor"/>"#,
+};
+
 /// An attached file.
 pub static PAPERCLIP: Icon = Icon {
     name: "ore-paperclip",

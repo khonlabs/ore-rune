@@ -79,3 +79,15 @@ fn a_kept_rows_clock_opens_snooze_under_it_and_mail_thrown_away_has_none() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find(&key(ids[0], "snooze")).is_none());
 }
+
+#[test]
+fn gmails_rows_carry_an_importance_marker_that_turns_it_over_and_folders_none() {
+    let mut rt = window(Scope::Mailbox(ore_core::fixture::WORK_IMPORTANT));
+    let important = rows(&rt.state)[0];
+    assert!(rt.find(&key(important, "important")).is_some());
+    press(&mut rt, &key(important, "important"));
+    assert_eq!(rt.state.acts, [(important, RowAct::ToggleImportant)]);
+
+    let rt = window(Scope::Mailbox(ore_core::fixture::PERSONAL_INBOX));
+    assert!(rt.find(&key(rows(&rt.state)[0], "important")).is_none(), "IMAP folders mark no importance");
+}

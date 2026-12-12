@@ -30,7 +30,10 @@ fn the_menu_bar_is_offered_answering_filing_marking_and_the_conversation() {
         titles(&filing),
         ["Archive", "Move to Junk", "Move to Trash", "Move to Inbox", "Move to…", "Label as…", "Snooze…", "Mute"]
     );
-    assert_eq!(titles(&marking), ["Mark as Read", "Mark as Unread", "Flag"]);
+    assert_eq!(
+        titles(&marking),
+        ["Mark as Read", "Mark as Unread", "Flag", "Mark as Important", "Mark as Not Important"]
+    );
     assert_eq!(
         conversation,
         [

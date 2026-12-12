@@ -164,7 +164,11 @@ pub(crate) fn what_changed(store: &MailStore, action: &Action, count: usize) -> 
         Action::MarkJunk => "Junk",
         Action::MoveToInbox => "Inbox",
         Action::Move { to, .. } => store.mailbox(*to)?.title(),
-        Action::MarkRead(_) | Action::Flag(_) | Action::Labels { .. } | Action::DeleteForever => return None,
+        Action::MarkRead(_)
+        | Action::Flag(_)
+        | Action::MarkImportant(_)
+        | Action::Labels { .. }
+        | Action::DeleteForever => return None,
     };
     Some(if count == 1 { format!("Moved to {to}") } else { format!("Moved {count} messages to {to}") })
 }

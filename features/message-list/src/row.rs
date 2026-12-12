@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use ore_core::search::word_ranges;
 use ore_core::selection::Event as Choice;
-use ore_core::{Gathered, Message, MessageId, Scope, Timestamp};
+use ore_core::{Gathered, MailStore, Message, MessageId, Scope, Timestamp};
 use ore_ui::face::Face;
 use ore_ui::{Scheme, format, icons, space, surface, widgets};
 use rune::{El, Mods, PointerPress, Tx, col, el, icon, row, text};
@@ -49,8 +49,8 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
         carried: list.carried.contains(&id),
     };
     let mut gist = match host.conversations() {
-        true => store.gathered(id).map_or_else(|| Gist::of(message), Gist::gathered),
-        false => Gist::of(message),
+        true => store.gathered(id).map_or_else(|| Gist::of(store, message), Gist::gathered),
+        false => Gist::of(store, message),
     };
     // Ringed while unread: whose mail waits shows down the list before a word of it is read.
     let face = Face::new(&message.from.initials())
@@ -72,7 +72,7 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
 }
 
 /// What a row says of the message it stands for, or of the conversation: who wrote, how many
-/// messages there are, and whether any is unread, flagged or carries files.
+/// messages there are, and whether any is unread, flagged, important or carries files.
 pub(crate) struct Gist {
     /// Who wrote: the sender, or each who wrote in the conversation, "me" among them.
     pub(crate) sender: String,
@@ -80,27 +80,30 @@ pub(crate) struct Gist {
     pub(crate) count: usize,
     pub(crate) unread: bool,
     pub(crate) flagged: bool,
+    /// Whether it is marked important; `None` where its account marks no importance.
+    pub(crate) important: Option<bool>,
     pub(crate) files: bool,
     /// The labels it wears besides the one the list shows, as Gmail's chips before the subject.
     pub(crate) labels: Vec<String>,
 }
 
 impl Gist {
-    fn of(m: &Message) -> Self {
+    fn of(store: &MailStore, m: &Message) -> Self {
         let sender = m.from.display_name().to_owned();
         Self {
             sender,
             count: 1,
             unread: !m.is_read(),
             flagged: m.is_flagged(),
+            important: store.importance(m),
             files: m.has_files(),
             labels: Vec::new(),
         }
     }
 
     fn gathered(gathered: Gathered) -> Self {
-        let Gathered { senders, count, unread, flagged, files } = gathered;
-        Self { sender: senders.join(", "), count, unread, flagged, files, labels: Vec::new() }
+        let Gathered { senders, count, unread, flagged, important, files } = gathered;
+        Self { sender: senders.join(", "), count, unread, flagged, important, files, labels: Vec::new() }
     }
 }
 
@@ -141,10 +144,12 @@ fn content<H: MessageListHost>(
 
     // An unread row reads heavier and in full ink; a read one steps back.
     let (weight, ink) = if gist.unread { (k.ty.ui_medium, c.text_base) } else { (k.ty.ui, c.text_muted) };
-    let mut top =
-        row().w_full().gap(space::XS).center_y().child(
-            marked(|marks| &marks.sender, sender).font(weight).color(c.text_base).truncate().shrink().min_w(0.0),
-        );
+    let mut top = row().w_full().gap(space::XS).center_y();
+    if let Some(important) = gist.important {
+        top = top.child(hover::importance::<H>(m.id, important, scheme));
+    }
+    top =
+        top.child(marked(|marks| &marks.sender, sender).font(weight).color(c.text_base).truncate().shrink().min_w(0.0));
     // How many messages a conversation holds, as Gmail counts them after its people.
     if gist.count > 1 {
         top = top.child(

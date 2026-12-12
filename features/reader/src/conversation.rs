@@ -88,7 +88,8 @@ fn page_key(open: MessageId) -> String {
     format!("reader-{}", open.0)
 }
 
-/// The conversation's subject, flagged when the open message is and marked when it is muted; then how many messages it has
+/// The conversation's subject, flagged and marked important when the open message is, and marked
+/// when it is muted; then how many messages it has
 /// when more than one, the button that opens up or closes them all in a thread (`any_closed`
 /// says whether one is closed, none in a chat), Translate where some of it isn't in the person's
 /// language, Summarize, Copy as Markdown, and the switch between the thread and the chat.
@@ -113,6 +114,11 @@ pub(crate) fn header<H: ReaderHost>(
         // Level with the subject's first line.
         let flag = icon(&icons::FLAG_FILLED, 16.0).key("reader-flagged").color(scheme.signal).label("Flagged");
         subject = subject.child(el().h(display::title(k).line_height).center().child(flag));
+    }
+    if host.store().importance(open) == Some(true) {
+        let important =
+            icon(&icons::IMPORTANT_FILLED, 16.0).key("reader-important").color(k.c.icon_muted).label("Important");
+        subject = subject.child(el().h(display::title(k).line_height).center().child(important));
     }
     if host.store().is_muted(open.id) {
         let muted = icon(&icons::MUTE, 16.0).key("reader-muted").color(k.c.icon_muted).label("Muted");

@@ -54,7 +54,15 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
     let mut accounts: Vec<_> = changes.accounts().collect();
     accounts.sort_by_key(|record| record.position);
     Saved {
-        accounts: accounts.into_iter().map(|record| (record.account.clone(), record.mailboxes.clone())).collect(),
+        // The file keeps mailboxes by id; a restored store puts them back in sidebar order.
+        accounts: accounts
+            .into_iter()
+            .map(|record| {
+                let mut mailboxes = record.mailboxes.clone();
+                mailboxes.sort_by_key(|mailbox| mailbox.id);
+                (record.account.clone(), mailboxes)
+            })
+            .collect(),
         messages: changes.messages().map(|m| (m.id, NewMessage::from(m.clone()))).collect(),
         drafts: changes.messages().filter_map(|m| Some((m.id, changes.draft(m.id)?.clone()))).collect(),
         outbox: changes.queued().cloned().collect(),
