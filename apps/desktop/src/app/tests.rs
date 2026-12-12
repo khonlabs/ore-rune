@@ -41,7 +41,7 @@ fn opening_an_unread_message_marks_it_read() {
 fn archiving_the_open_message_opens_the_one_below_it() {
     let (mut app, first) = reading(Scope::AllInboxes);
     let below = rows(&app)[1];
-    app.perform(MailIntent::one(Action::Archive, first));
+    app.perform(MailIntent::new(Action::Archive, message_list::stood_for(&app, [first])));
     assert!(!rows(&app).contains(&first));
     assert_eq!(app.selection, Selection::One(below));
     assert!(app.store.message(below).unwrap().is_read());
@@ -80,7 +80,7 @@ fn undo_brings_the_message_back_and_opens_it() {
 fn undo_takes_back_the_move_not_the_reading_that_followed() {
     let (mut app, first) = reading(Scope::AllInboxes);
     let below = rows(&app)[1];
-    app.perform(MailIntent::one(Action::Archive, first));
+    app.perform(MailIntent::new(Action::Archive, message_list::stood_for(&app, [first])));
     assert_eq!(app.selection.open(), Some(below));
     assert!(app.undo(0.0));
     assert!(rows(&app).contains(&first));
@@ -103,7 +103,7 @@ fn several_chosen_are_not_read_and_leave_together_for_the_row_below_them() {
 
     let last = ids.iter().rposition(|id| unread[..2].contains(id)).unwrap();
     let below = ids.get(last + 1).copied().unwrap_or(ids[last - 1]);
-    app.perform(MailIntent::new(Action::Archive, unread[..2].iter().copied()));
+    app.perform(MailIntent::new(Action::Archive, message_list::stood_for(&app, unread[..2].iter().copied())));
     assert_eq!(app.selection, Selection::One(below), "the row below the last of them opens");
 
     assert!(app.undo(0.0));
@@ -693,4 +693,52 @@ fn a_rows_own_buttons_file_and_mark_it_alone_and_its_face_checks_it() {
     click(&mut rt, &woken, &format!("message-{}-check", next.0));
     assert_eq!(rt.state.selection.messages().collect::<Vec<_>>(), [next]);
     assert_eq!(rt.state.selection.open(), None, "checking a row opens nothing");
+}
+
+#[test]
+fn the_list_is_by_conversation_until_the_person_turns_it_off() {
+    let mut app = demo();
+    app.open_scope(Scope::AllMail);
+    let grouped = rows(&app);
+    let row = *grouped.iter().find(|row| message_list::stood_for(&app, [**row]).len() > 1).expect("a conversation");
+    let members = message_list::stood_for(&app, [row]);
+
+    app.make_choice(ore_feature_settings::Choice::GroupConversations(false));
+    let apart = rows(&app);
+    assert!(members.iter().all(|m| apart.contains(m)), "each message has a row of its own");
+    assert!(apart.len() > grouped.len());
+    assert_eq!(message_list::stood_for(&app, [row]), [row]);
+}
+
+#[test]
+fn opening_a_conversation_reads_every_message_of_it() {
+    let mut app = demo();
+    app.open_scope(Scope::AllMail);
+    let row = *rows(&app)
+        .iter()
+        .find(|row| {
+            let members = message_list::stood_for(&app, [**row]);
+            members.len() > 1 && members.iter().filter(|m| !app.store.message(**m).unwrap().is_read()).count() > 0
+        })
+        .expect("a conversation with unread mail");
+    let members = message_list::stood_for(&app, [row]);
+    // Every message of it unread first.
+    app.store.apply(&MailIntent::new(Action::MarkRead(false), members.iter().copied()), format::now()).unwrap();
+    app.open_message(row);
+    assert!(members.iter().all(|m| app.store.message(*m).unwrap().is_read()));
+}
+
+#[test]
+fn a_message_of_the_conversation_opened_from_elsewhere_stays_open_on_its_row() {
+    let mut app = demo();
+    app.open_scope(Scope::AllMail);
+    let row = *rows(&app).iter().find(|row| message_list::stood_for(&app, [**row]).len() > 1).unwrap();
+    let older = message_list::stood_for(&app, [row])[0];
+    assert_ne!(older, row);
+    app.open_message(older);
+    assert_eq!(app.selection.open(), Some(older));
+    // Something else changes the store: what is open stays, and its row reads as chosen.
+    app.choose(Event::Changed { fallback: None });
+    assert_eq!(app.selection.open(), Some(older));
+    assert!(message_list::chosen_rows(&app).contains(&older));
 }

@@ -730,7 +730,7 @@ impl App {
     /// chosen, and when nothing chosen is left, the row that slides into their place opens, as in
     /// every mail app.
     pub(crate) fn perform(&mut self, intent: MailIntent) {
-        let fallback = self.selection.fallback(&message_list::rows(self));
+        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
         let undo = match self.store.apply(&intent, format::now()) {
             Ok(undo) => undo,
             Err(err) => return self.report(err),

@@ -73,7 +73,8 @@ pub use selection::{Carried, Selection};
 pub use server::{Protocol, Security, Server, Servers};
 pub use server_search::{SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
 pub use store::{
-    AccountRecord, Changes, MailStore, PendingWork, Saved, StoreError, Undo, base_subject, normalize_message_id,
+    AccountRecord, Changes, Gathered, MailStore, PendingWork, Saved, StoreError, Undo, base_subject,
+    normalize_message_id,
 };
 pub use sync::ServerError;
 pub use thread_search::ThreadSearch;

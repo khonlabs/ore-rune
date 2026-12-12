@@ -33,6 +33,7 @@ const APPEARANCE: &str = "appearance";
 const LOAD_REMOTE_CONTENT: &str = "reading.load-remote-content";
 const TEXT_SCALE: &str = "reading.text-scale-percent";
 const SENDER_LOGOS: &str = "reading.sender-logos";
+const GROUP_CONVERSATIONS: &str = "reading.group-conversations";
 /// "thread" or "chat".
 const CONVERSATION_VIEW: &str = "reading.conversation-view";
 const CHAT_NEWEST_FIRST: &str = "reading.chat-newest-first";
@@ -137,6 +138,7 @@ impl Kept {
                 appearance: appearance.unwrap_or(defaults.appearance),
                 remote_content: remote_content.unwrap_or(defaults.remote_content),
                 sender_logos: prefs.get(SENDER_LOGOS).unwrap_or(defaults.sender_logos),
+                group_conversations: prefs.get(GROUP_CONVERSATIONS).unwrap_or(defaults.group_conversations),
                 conversation_view: conversation_view.unwrap_or(defaults.conversation_view),
                 chat_order: chat_order.unwrap_or(defaults.chat_order),
                 undo_send: undo_send.unwrap_or(defaults.undo_send),
@@ -301,6 +303,7 @@ impl Writer {
                 prefs.set(LOAD_REMOTE_CONTENT, &(remote_content == RemoteContent::Load))
             }
             Preference::Choice(Choice::SenderLogos(on)) => prefs.set(SENDER_LOGOS, &on),
+            Preference::Choice(Choice::GroupConversations(on)) => prefs.set(GROUP_CONVERSATIONS, &on),
             Preference::Choice(Choice::ConversationView(view)) => prefs.set(CONVERSATION_VIEW, view.name()),
             Preference::Choice(Choice::ChatOrder(order)) => prefs.set(CHAT_NEWEST_FIRST, &order.is_newest_first()),
             Preference::Choice(Choice::UndoSend(hold)) => prefs.set(UNDO_SEND_SECONDS, &hold.as_secs()),

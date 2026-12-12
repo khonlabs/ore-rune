@@ -39,9 +39,8 @@ impl App {
     /// the window's clock, for the notices of changes to its mail to close.
     pub(crate) fn remove_account(&mut self, id: AccountId, removal: Removal, now: f64) {
         // The row to fall back on is one that stays: of the rows going, only those chosen count.
-        let staying: Vec<_> = message_list::rows(self)
-            .iter()
-            .copied()
+        let staying: Vec<_> = message_list::chosen_rows(self)
+            .into_iter()
             .filter(|&m| self.selection.contains(m) || self.store.message(m).is_some_and(|m| m.account != id))
             .collect();
         let fallback = self.selection.fallback(&staying);

@@ -296,7 +296,7 @@ impl App {
     /// Throws draft `id` away, and `taken_from`, the draft written elsewhere it was taken up
     /// from. What it takes out of the list is no longer chosen, as with any change.
     pub(crate) fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {
-        let fallback = self.selection.fallback(&message_list::rows(self));
+        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
         self.store.discard_draft(id, taken_from, format::now());
         self.choose(Event::Changed { fallback });
     }

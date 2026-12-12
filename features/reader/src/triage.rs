@@ -111,7 +111,7 @@ pub(crate) fn offer(store: &MailStore, command: Command, messages: &[&Message]) 
 /// Runs `command` on the chosen messages. False when none is chosen, or the command has nothing
 /// to do with them: Delete Forever on mail that is kept, Move to… with nowhere to go.
 pub fn run<H: ReaderHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
-    let chosen: Vec<MessageId> = host.selection().messages().collect();
+    let chosen: Vec<MessageId> = chosen(host).iter().map(|m| m.id).collect();
     run_on(host, command, &chosen, tx)
 }
 

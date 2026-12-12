@@ -45,8 +45,11 @@ fn moving_says_where_and_the_next_change_takes_the_notices_place() {
     type_key(&mut rt, 'v');
     click(&mut rt, &woken, &format!("move-to-{}", fixture::TRAVEL_JAPAN.0));
     assert_eq!(the_notice(&rt).1, "Moved to Japan 2027");
+    // The next row stands for a conversation of two.
+    let open = rt.state.selection.open().unwrap();
+    assert_eq!(ore_feature_message_list::stood_for(&rt.state, [open]).len(), 2);
     type_key(&mut rt, '#');
-    assert_eq!(the_notice(&rt).1, "Moved to Trash");
+    assert_eq!(the_notice(&rt).1, "Moved 2 messages to Trash");
 }
 
 #[test]

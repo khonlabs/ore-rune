@@ -12,6 +12,7 @@ use rune::{El, Icon, Tx, el, icon, row};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::MessageListHost;
+use crate::row::Gist;
 
 /// What a row's own buttons do to its message, and to it alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,9 +58,9 @@ pub(crate) fn buttons(discarded: Option<Discarded>, read: bool) -> [Button; 3] {
 
 /// The row's buttons in a glass cluster pinned over the end of its foot, shown while the pointer
 /// is over the row: keyed `message-{id}-actions`, each button `message-{id}-{key}`.
-pub(crate) fn actions<H: MessageListHost>(host: &H, m: &Message, k: &Kit) -> El {
+pub(crate) fn actions<H: MessageListHost>(host: &H, m: &Message, gist: &Gist, k: &Kit) -> El {
     let id = m.id;
-    let controls = buttons(host.store().discarded(m), m.is_read())
+    let controls = buttons(host.store().discarded(m), !gist.unread)
         .into_iter()
         .fold(row().gap(space::XS), |controls, button| controls.child(act_button::<H>(id, button, k)));
     let cluster = surface::cluster(k, controls).key(format!("message-{}-actions", id.0)).group_opacity(0.0, 1.0);
@@ -77,12 +78,12 @@ fn act_button<H: MessageListHost>(id: MessageId, (key, glyph, label, act): Butto
         .key(format!("message-{}-{key}", id.0))
 }
 
-/// The row's flag, which turns it on or off: in the signal colour while flagged, and while not,
+/// The row's flag, which turns it on or off: in the signal colour while it, or any message of the
+/// conversation it stands for, is flagged, and while not,
 /// an outline shown only while the pointer is over the row. Keyed `message-{id}-flag`.
-pub(crate) fn flag<H: MessageListHost>(m: &Message, scheme: &Scheme) -> El {
+pub(crate) fn flag<H: MessageListHost>(id: MessageId, gist: &Gist, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let id = m.id;
-    let button = if m.is_flagged() {
+    let button = if gist.flagged {
         IconButton::from_el(icon(&icons::FLAG_FILLED, FLAG).color(scheme.signal)).label("Unflag")
     } else {
         IconButton::new(&icons::FLAG).variant(IconButtonVariant::GhostMuted).label("Flag")
@@ -93,7 +94,7 @@ pub(crate) fn flag<H: MessageListHost>(m: &Message, scheme: &Scheme) -> El {
         .build(k)
         .focusable(false)
         .key(format!("message-{}-flag", id.0));
-    if m.is_flagged() { flag } else { flag.group_opacity(0.0, 1.0) }
+    if gist.flagged { flag } else { flag.group_opacity(0.0, 1.0) }
 }
 
 /// How large the flag's glyph is: as large as the paperclip beside it.

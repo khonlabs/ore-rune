@@ -22,7 +22,9 @@ use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_assistant::{Asked, AssistantHost, Drafted, Panel};
 use ore_feature_calendar::{self as calendar, CalendarChoice, CalendarChoices, CalendarHalf, CalendarHost, Kind};
 use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
-use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail, RowAct};
+use ore_feature_message_list::{
+    self as message_list, BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail, RowAct,
+};
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_overview::{Overview, OverviewHost};
 use ore_feature_reader::{self as reader, Invited, Picture, Reader, ReaderHost, Reading};
@@ -309,15 +311,26 @@ impl MessageListHost for App {
         reader::open_menu(self, row, at);
     }
 
+    fn conversations(&self) -> bool {
+        self.choices.group_conversations
+    }
+
     fn act(&mut self, row: MessageId, act: RowAct, tx: &mut Tx) {
-        let command = match act {
-            RowAct::Archive => reader::Command::Archive,
-            RowAct::Trash => reader::Command::Trash,
-            RowAct::MoveToInbox => reader::Command::MoveToInbox,
-            RowAct::MarkRead(read) => reader::Command::MarkRead(read),
-            RowAct::ToggleFlag => reader::Command::ToggleFlag,
+        let messages = message_list::stood_for(self, [row]);
+        let (command, messages) = match act {
+            RowAct::Archive => (reader::Command::Archive, messages),
+            RowAct::Trash => (reader::Command::Trash, messages),
+            RowAct::MoveToInbox => (reader::Command::MoveToInbox, messages),
+            RowAct::MarkRead(read) => (reader::Command::MarkRead(read), messages),
+            // A conversation's flag, as Gmail's star: on, it flags the newest message; off, it
+            // takes every flag in it off.
+            RowAct::ToggleFlag => {
+                let flagged: Vec<MessageId> =
+                    messages.into_iter().filter(|id| self.store.message(*id).is_some_and(|m| m.is_flagged())).collect();
+                (reader::Command::ToggleFlag, if flagged.is_empty() { vec![row] } else { flagged })
+            }
         };
-        reader::run_on(self, command, &[row], tx);
+        reader::run_on(self, command, &messages, tx);
     }
 
     fn menu_messages(&self) -> &[MessageId] {
@@ -414,6 +427,10 @@ impl ReaderHost for App {
 
     fn single_keys(&self) -> bool {
         self.choices.single_keys
+    }
+
+    fn conversations(&self) -> bool {
+        self.choices.group_conversations
     }
 
     fn text_scale(&self) -> TextScale {

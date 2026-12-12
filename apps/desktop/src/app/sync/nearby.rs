@@ -54,7 +54,7 @@ impl App {
     /// message open changes; they come back to [`fetch_nearby`](Self::fetch_nearby).
     pub(crate) fn look_nearby(&mut self) {
         let Some(open) = self.nearby.moved(self.selection.open()) else { return };
-        let near: Vec<MessageId> = beside(open, &message_list::rows(self))
+        let near: Vec<MessageId> = beside(open, &message_list::chosen_rows(self))
             .into_iter()
             .filter(|&message| self.store.message(message).is_some_and(fetches_ahead))
             .collect();

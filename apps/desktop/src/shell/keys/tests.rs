@@ -233,12 +233,15 @@ fn shift_arrows_choose_several_and_single_keys_act_on_them_all() {
     press(&mut rt, Key::Down, shift);
     assert_eq!(rt.state.selection.len(), 2);
     assert!(rt.find("reader-several").is_some(), "the reader shows them together");
+    let archived = ore_feature_message_list::stood_for(&rt.state, ids[..2].iter().copied());
+    assert!(archived.len() > 2, "the conversations the rows stand for, each in full");
 
     type_key(&mut rt, 'e');
     settle(&mut rt, &woken);
-    assert!(ids[..2].iter().all(|id| filed_in(&rt, *id, fixture::PERSONAL_ARCHIVE)));
+    assert!(archived.iter().all(|id| filed_in(&rt, *id, fixture::PERSONAL_ARCHIVE)));
     assert_eq!(rt.state.selection.open(), Some(ids[2]), "the row below them opens");
-    assert!(texts(&rt).iter().any(|text| text == "Archived 2 messages"), "{:?}", texts(&rt));
+    let said = format!("Archived {} messages", archived.len());
+    assert!(texts(&rt).contains(&said), "{:?}", texts(&rt));
 
     press(&mut rt, Key::Up, Mods::default());
     assert_eq!(rt.state.selection.open(), rows(&rt.state).first().copied(), "a plain arrow chooses one");

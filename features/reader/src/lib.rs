@@ -96,8 +96,11 @@ pub trait ReaderHost: 'static {
     /// What the list beside the reader shows: a message moved out of the mailbox open there
     /// leaves it, labels and all.
     fn scope(&self) -> Scope;
-    /// The messages chosen in the list: the one open, or several.
+    /// The rows chosen in the list: the one open, or several.
     fn selection(&self) -> &Selection;
+    /// Whether a row of the list is a conversation, so what is done to it is done to every
+    /// message of it where it lies ([`MailStore::conversation_at`]), rather than a message.
+    fn conversations(&self) -> bool;
     /// Whether pictures on the web load before the person asks, as they chose in Settings.
     fn remote_content(&self) -> RemoteContent;
     /// Whether single keys act, as the person chose in Settings: tooltips name them only then.
@@ -529,9 +532,19 @@ pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
         .child(surface::cluster(k, triage::marking_buttons::<H>(host, &chosen, k)))
 }
 
-/// The chosen messages still in the store, newest first, as the list shows them.
+/// The messages the chosen rows stand for ([`stood_for`]) still in the store, newest first, as the
+/// list shows them.
 pub(crate) fn chosen<H: ReaderHost>(host: &H) -> Vec<&Message> {
-    newest_first(host.store(), host.selection().messages())
+    newest_first(host.store(), stood_for(host, host.selection().messages()))
+}
+
+/// The messages list rows `rows` stand for: theirs, or every message of the conversation each
+/// stands for where it lies.
+pub(crate) fn stood_for<H: ReaderHost>(host: &H, rows: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
+    match host.conversations() {
+        true => host.store().conversations_at(rows),
+        false => rows.into_iter().collect(),
+    }
 }
 
 /// Those of `messages` still in `store`, newest first, as the list shows them.

@@ -1725,6 +1725,16 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   (`MessagesMenu::submenu: Option<Submenu>`). แถวใน list แสดง label ที่เมลติด (`MailStore::labels_of`) เป็น chip เงียบ ๆ (ขอบ
   `border_muted`, ไม่มีสี — สีเป็นของคนและชนิดไฟล์) ก่อนหัวเรื่องไม่เกิน `MOST_CHIPS` (2) ยกเว้น label ที่ list แสดงอยู่ และชื่อของแถวบอก
   "labelled …"
+- **List แบบ conversation (`MailStore::conversation_rows`, `conversation_at`, `conversations_at`, `gathered`)** — แบบ Gmail และเปิด
+  เป็นค่าเริ่มต้น (Settings › Reading › Group into conversations, `Choices::group_conversations`, pref
+  `reading.group-conversations`): `message_list::rows` ยุบรายการ (ของ scope หรือผลค้น) เหลือแถวละ conversation โดยใช้ข้อความ
+  ใหม่สุดของมันเป็น id ของแถว. แถวหนึ่ง "ยืน" แทนทุกข้อความของ conversation ที่อยู่ที่เดียวกับมัน (`conversation_at`: เก็บไว้ด้วยกัน
+  หรือถูกทิ้งไปที่เดียวกัน — แถวใน Inbox ไม่ไปแตะที่อยู่ใน Trash และกลับกัน); ทุกอย่างที่ทำกับแถว (triage ของ reader ผ่าน
+  `reader::chosen`, context menu, ปุ่มของแถว, การลาก) ขยายด้วย `stood_for` ของ message-list/reader ก่อน. แถวแสดง `Gist`: คน
+  ที่เขียน (`gathered`: "me" แทนผู้ใช้) จำนวนข้อความ ไม่อ่าน/ธง/ไฟล์ถ้าอันใดอันหนึ่งเป็น; ธงของ conversation ปักที่ข้อความใหม่สุด
+  และเอาออกจากทุกอัน. เปิดแถว = อ่านทุกข้อความของมัน. selection เก็บ message ที่เลือกจริง (เช่นข้อความที่ผู้ช่วยอ้างถึง) และ
+  `message_list::chosen_rows` ให้ `selection::step` เห็นแถวเป็นข้อความที่เลือกของ conversation นั้น — reply ใหม่ที่มาแทนแถว
+  จึงไม่ปิด conversation ที่เปิดอยู่
 - **ปุ่มของแถว (`message-list/hover`)** — แบบ Gmail: ชี้ที่แถวแล้ว cluster กระจก (`surface::cluster`) โผล่ที่ปลายบรรทัดล่าง
   (`group_opacity` ใต้ `hover_group_pointer` ของแถว) มี Archive / Move to Trash (ใน Junk: Not Junk; ใน Trash: Move to Inbox,
   Delete Forever…) และ Mark as Read/Unread; ธงบนบรรทัดบนกดสลับได้ (ปักแล้วเห็นเสมอเป็นสี `signal`, ยังไม่ปักโผล่เมื่อชี้).

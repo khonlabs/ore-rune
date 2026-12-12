@@ -29,6 +29,7 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
             vec![
                 remote_content::<H>(choices.remote_content, k),
                 sender_logos::<H>(choices.sender_logos, k),
+                group_conversations::<H>(choices.group_conversations, k),
                 conversation_view::<H>(choices.conversation_view, k),
                 chat_order::<H>(choices.chat_order, k),
             ],
@@ -121,6 +122,18 @@ fn sender_logos<H: SettingsHost>(on: bool, k: &Kit) -> El {
     let detail = "Mail from a company shows its logo in place of the sender’s initials. Ore asks Google for \
                   it by the company’s web address alone.";
     setting(k, "Show sender logos", detail, control)
+}
+
+fn group_conversations<H: SettingsHost>(on: bool, k: &Kit) -> El {
+    let control = Switch::new(on)
+        .label("Group into conversations")
+        .hide_label()
+        .on_toggle(move |host: &mut H| host.make_choice(Choice::GroupConversations(!on)))
+        .build(k)
+        .key("settings-group-conversations");
+    let detail = "The message list shows a conversation as one row, and archiving, deleting or marking it acts \
+                  on every message of it there. Off, each message has a row of its own.";
+    setting(k, "Group into conversations", detail, control)
 }
 
 fn conversation_view<H: SettingsHost>(chosen: ConversationView, k: &Kit) -> El {

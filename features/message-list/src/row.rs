@@ -2,13 +2,13 @@ use std::rc::Rc;
 
 use ore_core::search::word_ranges;
 use ore_core::selection::Event as Choice;
-use ore_core::{Message, MessageId, Scope, Timestamp};
+use ore_core::{Gathered, Message, MessageId, Scope, Timestamp};
 use ore_ui::face::Face;
 use ore_ui::{Scheme, format, icons, space, surface, widgets};
 use rune::{El, Mods, PointerPress, Tx, col, el, icon, row, text};
 
 use crate::search::Marks;
-use crate::{MessageListHost, ROW_HEIGHT, carrying, hover, rows};
+use crate::{MessageListHost, ROW_HEIGHT, carrying, chosen_in, hover, rows};
 
 /// The row's key in the virtual list: stable for the message wherever it sits.
 pub(crate) fn key(id: MessageId) -> String {
@@ -37,36 +37,71 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
         .shown()
         .map(|found| Found { marks: &found.marks, excerpt: list.excerpts.get(&found.marks.body, message.id) });
     let id = message.id;
-    let chosen = host.selection().contains(id);
+    // The message chosen of it: its own, or one of the conversation it stands for.
+    let chosen_as = chosen_in(host, id);
+    let chosen = chosen_as.is_some_and(|message| host.selection().contains(message));
     let look = Look {
         chosen,
         // Chosen with none open: Gmail's checked rows.
         checked: chosen && host.selection().open().is_none(),
-        cursor: host.selection().cursor() == Some(id),
+        cursor: host.selection().cursor().is_some_and(|cursor| chosen_as == Some(cursor)),
         in_menu: host.menu_messages().contains(&id),
         carried: list.carried.contains(&id),
+    };
+    let mut gist = match host.conversations() {
+        true => store.gathered(id).map_or_else(|| Gist::of(message), Gist::gathered),
+        false => Gist::of(message),
     };
     // Ringed while unread: whose mail waits shows down the list before a word of it is read.
     let face = Face::new(&message.from.initials())
         .tint(scheme.tint_of(&message.from.email))
         .logo(host.logo(&message.from.email))
-        .ringed(!message.is_read())
+        .ringed(gist.unread)
         .build(scheme);
-    // The labels it wears besides the one the list shows, as Gmail's chips before the subject.
-    let labels: Vec<String> = store
+    gist.labels = store
         .labels_of(message)
         .into_iter()
         .filter(|label| host.scope() != Scope::Mailbox(label.id))
         .map(|label| label.title().to_owned())
         .collect();
     let face = hover::face::<H>(id, face, look.checked, &scheme.kit);
-    let content = content::<H>(message, &labels, found, look, face, scheme, now).child(hover::actions(
-        host,
-        message,
-        &scheme.kit,
-    ));
+    let actions = hover::actions(host, message, &gist, &scheme.kit);
+    let content = content::<H>(message, &gist, found, look, face, scheme, now).child(actions);
     let row = carrying::source::<H>(content, id, scheme);
     if store.is_draft(id) { row.on_double_press(move |host: &mut H| host.edit_draft(id)) } else { row }
+}
+
+/// What a row says of the message it stands for, or of the conversation: who wrote, how many
+/// messages there are, and whether any is unread, flagged or carries files.
+pub(crate) struct Gist {
+    /// Who wrote: the sender, or each who wrote in the conversation, "me" among them.
+    pub(crate) sender: String,
+    /// How many messages the row stands for.
+    pub(crate) count: usize,
+    pub(crate) unread: bool,
+    pub(crate) flagged: bool,
+    pub(crate) files: bool,
+    /// The labels it wears besides the one the list shows, as Gmail's chips before the subject.
+    pub(crate) labels: Vec<String>,
+}
+
+impl Gist {
+    fn of(m: &Message) -> Self {
+        let sender = m.from.display_name().to_owned();
+        Self {
+            sender,
+            count: 1,
+            unread: !m.is_read(),
+            flagged: m.is_flagged(),
+            files: m.has_files(),
+            labels: Vec::new(),
+        }
+    }
+
+    fn gathered(gathered: Gathered) -> Self {
+        let Gathered { senders, count, unread, flagged, files } = gathered;
+        Self { sender: senders.join(", "), count, unread, flagged, files, labels: Vec::new() }
+    }
 }
 
 /// How a row stands out from the rest.
@@ -84,10 +119,10 @@ struct Look {
     carried: bool,
 }
 
-/// Row `m` as it looks, beside its sender's `face`.
+/// Row `m` as it looks, saying `gist`, beside its sender's `face`.
 fn content<H: MessageListHost>(
     m: &Message,
-    labels: &[String],
+    gist: &Gist,
     found: Option<Found>,
     look: Look,
     face: El,
@@ -96,7 +131,7 @@ fn content<H: MessageListHost>(
 ) -> El {
     let k = &scheme.kit;
     let c = &k.c;
-    let sender = m.from.display_name();
+    let sender = gist.sender.as_str();
     let subject = m.display_subject();
     let body = found.as_ref().and_then(|found| found.excerpt).unwrap_or(&m.preview);
     let marked = |words: fn(&Marks) -> &[String], line: &str| {
@@ -105,21 +140,26 @@ fn content<H: MessageListHost>(
     };
 
     // An unread row reads heavier and in full ink; a read one steps back.
-    let (weight, ink) = if m.is_read() { (k.ty.ui, c.text_muted) } else { (k.ty.ui_medium, c.text_base) };
-    let mut top = row().w_full().gap(space::XS).center_y().child(
-        marked(|marks| &marks.sender, sender)
-            .font(if m.is_read() { k.ty.ui } else { k.ty.ui_medium })
-            .color(c.text_base)
-            .truncate()
-            .grow(1.0),
-    );
-    if m.has_files() {
+    let (weight, ink) = if gist.unread { (k.ty.ui_medium, c.text_base) } else { (k.ty.ui, c.text_muted) };
+    let mut top =
+        row().w_full().gap(space::XS).center_y().child(
+            marked(|marks| &marks.sender, sender).font(weight).color(c.text_base).truncate().shrink().min_w(0.0),
+        );
+    // How many messages a conversation holds, as Gmail counts them after its people.
+    if gist.count > 1 {
+        top = top.child(
+            text(gist.count.to_string()).key(format!("message-{}-count", m.id.0)).font(k.ty.small).color(c.text_muted),
+        );
+    }
+    top = top.child(el().grow(1.0));
+    if gist.files {
         top = top.child(icon(&icons::PAPERCLIP, 12.0).color(c.icon_muted).label("Has attachments"));
     }
-    top = top.child(hover::flag::<H>(m, scheme));
+    top = top.child(hover::flag::<H>(m.id, gist, scheme));
     top = top.child(text(format::short_date(m.received, now)).font(k.ty.small).color(c.text_muted));
 
-    let subject_line = labels
+    let subject_line = gist
+        .labels
         .iter()
         .take(MOST_CHIPS)
         .fold(row().w_full().gap(space::XS).center_y(), |line, label| line.child(chip(label, scheme)))
@@ -133,9 +173,12 @@ fn content<H: MessageListHost>(
 
     let id = m.id;
     // The ring says a row is unread to the eye; its name says so to assistive technology.
-    let mut name = if m.is_read() { format!("{sender}, {subject}") } else { format!("Unread, {sender}, {subject}") };
-    if !labels.is_empty() {
-        name = format!("{name}, labelled {}", labels.join(", "));
+    let mut name = if gist.unread { format!("Unread, {sender}, {subject}") } else { format!("{sender}, {subject}") };
+    if gist.count > 1 {
+        name = format!("{name}, {} messages", gist.count);
+    }
+    if !gist.labels.is_empty() {
+        name = format!("{name}, labelled {}", gist.labels.join(", "));
     }
     let mut r = row()
         .w_full()

@@ -53,3 +53,16 @@ fn a_press_on_a_face_checks_its_row_and_a_tick_takes_the_faces_place() {
     press(&mut rt, &key(ids[2], "check"));
     assert_eq!(rt.state.selection().messages().collect::<Vec<_>>(), [ids[4]], "a second press unchecks");
 }
+
+#[test]
+fn a_conversations_row_names_who_wrote_and_how_many_messages_it_holds() {
+    let mut rt = window(Scope::AllMail);
+    rt.update(|host, _| host.conversations = true);
+    rt.frame(1.0 / 60.0);
+    let ids = rows(&rt.state);
+    let row = *ids.iter().find(|id| rt.state.store.conversation_at(**id).len() > 1).expect("a conversation");
+    let count = rt.state.store.conversation_at(row).len();
+    let shown = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&key(row, "count"))).and_then(|e| e.text);
+    assert_eq!(shown, Some(count.to_string()));
+    assert!(crate::stood_for(&rt.state, [row]).len() == count, "and stands for them all");
+}

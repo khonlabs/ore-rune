@@ -54,10 +54,10 @@ impl MessagesMenu {
     }
 }
 
-/// Opens the context menu of the list's row `row` where the person pressed it, `at`: on every
-/// chosen message when `row` is one of them, else on `row` alone.
+/// Opens the context menu of the list's row `row` where the person pressed it, `at`: on what every
+/// chosen row stands for when `row` is one of them, else on what `row` alone does.
 pub fn open_menu<H: ReaderHost>(host: &mut H, row: MessageId, at: PointerPress) {
-    let messages = host.selection().menu_targets(row);
+    let messages = crate::stood_for(host, host.selection().menu_targets(row));
     host.reader_mut().asking = Some(Asking::Menu(MessagesMenu { messages, at, submenu: None, on: Opened::Rows }));
 }
 

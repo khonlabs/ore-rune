@@ -13,6 +13,7 @@ use crate::{
 
 mod accounts;
 mod apply;
+mod conversations;
 mod drafts;
 mod index;
 mod journal;
@@ -31,6 +32,7 @@ mod tests;
 
 pub use accounts::PendingWork;
 pub use apply::Undo;
+pub use conversations::Gathered;
 pub use journal::{AccountRecord, Changes};
 pub use threading::{base_subject, normalize_message_id};
 
