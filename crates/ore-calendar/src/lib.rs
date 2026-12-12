@@ -24,6 +24,7 @@ pub mod repeat;
 pub mod request;
 pub mod rule;
 pub mod search;
+pub mod sentence;
 pub mod store;
 pub mod sync;
 pub mod time;

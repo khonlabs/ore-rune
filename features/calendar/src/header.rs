@@ -13,8 +13,8 @@ use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem, SegmentedControl,
 };
 
-use crate::keys::{Command, NEW_EVENT, REFRESH, stepping};
-use crate::{Browsing, CalendarHost, Kind, actions, go_to};
+use crate::keys::{Command, QUICK_EVENT, REFRESH, stepping};
+use crate::{Browsing, CalendarHost, Kind, go_to, quick_event};
 
 /// The key of the button that opens a new event: the editor hands the keyboard back to it as it
 /// closes.
@@ -33,22 +33,25 @@ const ROUNDING: f32 = 0.5;
 /// How large the chevron of the View menu's button is drawn.
 const CHEVRON: f32 = 12.0;
 
-/// The button that opens a new event in the editor, where the mail's toolbar has the one that
-/// writes a new message; its tooltip names its key, the single one while `single_keys` are on. Off
-/// while there is no calendar to add an event to.
-pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, single_keys: bool) -> El {
+/// The + that adds an event in a sentence, as Apple Calendar's does: Quick Event's field hangs
+/// under it, laid in `layer` ([`quick_event`]). It stands where the mail's toolbar has the button
+/// that writes a new message; its tooltip names its key. Off while there is no calendar to add an
+/// event to.
+pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
+    let title = Command::QuickEvent.title();
     let mut button = IconButton::new(&icons::ADD)
         .variant(IconButtonVariant::GhostMuted)
-        .label("New Event")
-        .help("New Event")
+        .label(title)
+        .help(title)
         .disabled(host.calendars().default_calendar().is_none())
         .on_press(|host: &mut H| {
-            actions::new_event(host);
+            quick_event::open(host);
         });
-    if let Some(hint) = NEW_EVENT.hint(single_keys) {
+    // A chord alone: the hint is the same whether single keys are on or not.
+    if let Some(hint) = QUICK_EVENT.hint(false) {
         button = button.shortcut(hint);
     }
-    button.build(&scheme.kit).key(NEW_EVENT_BUTTON)
+    quick_event::popover(host, button.build(&scheme.kit).key(NEW_EVENT_BUTTON), scheme, layer)
 }
 
 /// The button that asks every account's calendar service what changed, now: Refresh Calendars,

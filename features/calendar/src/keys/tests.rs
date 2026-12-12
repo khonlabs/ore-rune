@@ -124,6 +124,7 @@ fn the_menu_offers_what_would_do_something_now() {
         enabled(&rt),
         [
             "New Event",
+            "Quick Event",
             "Day",
             "Month",
             "Year",
@@ -149,6 +150,7 @@ fn the_menu_offers_what_would_do_something_now() {
         enabled(&rt),
         [
             "New Event",
+            "Quick Event",
             "Day",
             "Week",
             "Month",
@@ -181,6 +183,7 @@ fn settings_lists_every_key_under_calendar() {
         does,
         [
             "New Event",
+            "Quick Event",
             "Save Event",
             "Day",
             "Week",
@@ -210,7 +213,7 @@ fn settings_lists_every_key_under_calendar() {
         ]
     );
     assert_eq!(group.shortcuts[0].keys.single, Some('c'));
-    assert_eq!(group.shortcuts[8].keys.single, Some('g'));
+    assert_eq!(group.shortcuts[9].keys.single, Some('g'));
 }
 
 #[test]
