@@ -5,12 +5,13 @@
 # scripts/release/publish.sh adds them all to the release feed in khonlabs/updates, which this pushes,
 # and Cloudflare Pages then serves at https://updates.khonlabs.com/ore/release.json.
 #
-#   A v* tag            builds and publishes. The tag must be the workspace's version (v0.1.0).
-#   Run workflow        builds; ticking "publish" publishes as a tag does.
+#   A push to main      builds, and publishes when the workspace's version has no v<version> tag yet:
+#                       a merge that raises the version (with its ReleaseNotes/<version>.html) is a
+#                       release, and publishing makes the tag and the GitHub release. A push that
+#                       leaves the version as it is only builds, which keeps the cache warm too.
+#   Run workflow        builds; ticking "publish" publishes as a raised version on main does.
 #   A pull request      that changes the release tries it: release-quick, and nothing published.
-#   A push to main      builds as a tag does and publishes nothing, for the crates it compiles: a
-#                       tag's run can read only main's cache, so without these each release would
-#                       compile every crate again.
+# This is the repo's only workflow: tests, clippy and arch-check.sh are run before pushing, not here.
 # Each run installs what it built on the runner before anything is published. Both builds carry the
 # third-party notices of what is built into Ore (scripts/release/notices.sh); a licence it doesn't
 # accept stops the release.
@@ -27,7 +28,6 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -58,6 +58,42 @@ env:
   ORE_MICROSOFT_CLIENT_ID: ${{ secrets.ORE_MICROSOFT_CLIENT_ID || 'b0c806e4-5c3e-4717-abbf-9bc9ed6e35ed' }}
 
 jobs:
+  # Whether this run publishes: on main, when no tag names the workspace's version yet.
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version and tag
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          PUBLISH_INPUT: ${{ inputs.publish }}
+        run: |
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          publish=false
+          if [[ "$EVENT" == workflow_dispatch ]]; then
+            [[ "$PUBLISH_INPUT" != true ]] || publish=true
+          elif [[ "$EVENT" == push ]]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+              echo "v$version is already released: this push only builds"
+            else
+              publish=true
+            fi
+          fi
+          if [[ "$publish" == true ]]; then
+            [[ -f "ReleaseNotes/$version.html" ]] \
+              || { echo "::error::Ore $version would be released, but ReleaseNotes/$version.html isn't there"; exit 1; }
+            echo "::notice::This run publishes Ore $version"
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "publish=$publish" >>"$GITHUB_OUTPUT"
+
   macos:
     name: macOS
     runs-on: macos-15
@@ -73,11 +109,9 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add aarch64-apple-darwin
 
-      # Kept from main and pull requests; a tag's own would only fill the cache, as no other run can read it.
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ env.CARGO_PROFILE }}
-          save-if: ${{ github.ref_type != 'tag' }}
 
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -191,12 +225,10 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add x86_64-pc-windows-msvc
 
-      # Kept from main and pull requests; a tag's own would only fill the cache, as no other run can read it.
       - uses: Swatinem/rust-cache@v2
         with:
           # -lf: none of the caches from before Git kept line endings as they are.
           key: ${{ env.CARGO_PROFILE }}-lf
-          save-if: ${{ github.ref_type != 'tag' }}
 
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -285,11 +317,9 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add x86_64-unknown-linux-gnu
 
-      # Kept from main and pull requests; a tag's own would only fill the cache, as no other run can read it.
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ env.CARGO_PROFILE }}
-          save-if: ${{ github.ref_type != 'tag' }}
 
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -351,8 +381,8 @@ jobs:
 
   publish:
     name: Publish
-    needs: [macos, windows, linux]
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    needs: [plan, macos, windows, linux]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -363,14 +393,9 @@ jobs:
           path: ore-rune
 
       - name: Version
-        working-directory: ore-rune
-        run: |
-          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME isn't the workspace's version, $version"
-            exit 1
-          fi
-          echo "VERSION=$version" >>"$GITHUB_ENV"
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: echo "VERSION=$VERSION" >>"$GITHUB_ENV"
 
       - uses: actions/checkout@v7
         with:

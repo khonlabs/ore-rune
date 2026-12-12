@@ -284,7 +284,7 @@ ore-rune/
     │                       ใน repo updates), `version.sh`, `setup-secrets.sh` (wizard ตั้ง secret ของ workflow),
     │                       `notices.sh` (third-party notices จาก `Cargo.lock` ด้วย cargo-about: `about.toml` = licence ที่รับ
     │                       + clarification ที่ pin ด้วย SHA-256, `notices.hbs` = template; ไม่ผ่านถ้า licence ไม่อยู่ในรายการ
-    │                       หรือ cargo-about เตือน; `.github/workflows/licenses.yml` รันทุกครั้งที่ dependency เปลี่ยน)
+    │                       หรือ cargo-about เตือน; release build ของทุก push เข้า main รันด้วย)
     ├── windows/            `make-icon.py`: `Ore.ico` จาก `AppIcon.icns`
     └── dmg/                พื้นหลังของหน้าต่าง DMG (`make-background.swift` → `background.tiff`)
 ```
@@ -2773,7 +2773,8 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
   Ready เข้าที่ก่อน Ore จบ หรือที่ Restart to Update กำลังใส่อยู่ใส่ให้เสร็จ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene
   `settings-updates` และ `update-ready` (ปุ่มท้าย sidebar) ใช้ `DemoSoftware`; Linux ยังไม่มีแถว ปุ่ม หรือรายการในเมนู. Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง (ลิงก์ `mailto:` ที่เปิด
   process ใหม่ไปถึง Ore ที่เปิดอยู่, demo ใช้ id ของมันเอง) และ `set_app_icon_resource(1)`; release ไม่มี console window
-- **release (`.github/workflows/release.yml`)** — tag `v<version>` (ต้องตรงกับ version ของ workspace) หรือ Run workflow + publish;
+- **release (`.github/workflows/release.yml`)** — workflow เดียวของ repo: ทุก push เข้า main build ทั้งสามแพลตฟอร์ม และ publish เองเมื่อ
+  version ของ workspace ยังไม่มี tag `v<version>` (publish สร้าง tag และ GitHub Release ให้) หรือ Run workflow + publish;
   pull request ที่แก้ release ลองด้วย profile `release-quick` และไม่ publish; ไม่มี secret ของการ sign → Mac sign แบบ ad hoc
   (ตอนนี้ release แบบนี้: macOS ถามก่อนเปิดครั้งแรก และ keychain ถามใหม่หลังอัปเดตเพราะ ad hoc signature เปลี่ยนทุก build)
   - `scripts/release/macos.sh` (runner `macos-15`) — build `aarch64-apple-darwin` (macOS 13+), ประกอบ `Ore.app` จาก
