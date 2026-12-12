@@ -162,8 +162,8 @@ fn assistant_panel(s: &App, scheme: &Scheme, beside: Beside, layer: &mut Vec<El>
 fn mail(s: &App, scheme: &Scheme, cx: &Cx<App>) -> El {
     let k = &scheme.kit;
     match &s.mail {
-        // Before any account, the window says how to add one.
-        Mail::Open if s.store.accounts().is_empty() => accounts::welcome(s, scheme),
+        // Before any account, the window welcomes the person and says how to add one.
+        Mail::Open if s.welcomes() => accounts::welcome(s, scheme, s.mark.image()),
         Mail::Open => {
             let page = match reader::view(s, scheme) {
                 // Nothing is read: the page is the board, every message a card, under the scope
@@ -237,9 +237,13 @@ fn stage(scheme: &Scheme, shown: El) -> El {
 /// The mail's toolbar: the way back to the board while a message is read, the search field and
 /// the button that gets new mail; then the chosen messages' actions, the button that opens the
 /// assistant, once the person chose a provider, and last the one that writes a new message, the
-/// window's one button in ink.
+/// window's one button in ink. None of them over the welcome: there is no mail yet to look
+/// through, get or answer, and the welcome's own button is the window's one.
 fn mail_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
     let mut toolbar = Toolbar::new();
+    if s.welcomes() {
+        return toolbar;
+    }
     if let Some(back) = back(s, scheme) {
         toolbar = toolbar.leading(back);
     }

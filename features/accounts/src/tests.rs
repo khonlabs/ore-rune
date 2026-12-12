@@ -50,7 +50,7 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(false, Contrast::Standard);
     let mut layer = Vec::new();
     overlay(host, scheme, &mut layer);
-    rune_kit::root(welcome(host, scheme), layer)
+    rune_kit::root(welcome(host, scheme, None), layer)
 }
 
 fn window(store: MailStore) -> Runtime<Host> {
@@ -137,8 +137,9 @@ fn tried(rt: &Runtime<Host>) -> (&Trial, &Secret, Option<AccountId>) {
 #[test]
 fn the_welcome_offers_each_kind_of_account_and_opens_its_form() {
     let mut rt = window(MailStore::new());
-    assert!(shows(&rt, "Welcome to Ore") && shows(&rt, "Add an account to get started."));
+    assert!(shows(&rt, "Welcome to Ore") && shows(&rt, "Add an account to begin."));
     assert!(shows(&rt, "iCloud Mail") && shows(&rt, "Gmail") && shows(&rt, "Other Mail Server"));
+    assert!(shown(&rt, "welcome-mark") && shown(&rt, "welcome-foot"));
     assert!(!shown(&rt, "account-sheet"));
 
     click(&mut rt, "welcome-add-imap");
@@ -154,6 +155,53 @@ fn the_welcome_offers_each_kind_of_account_and_opens_its_form() {
 
     click(&mut rt, "account-sheet-cancel");
     assert!(!rt.state.sheet.is_open() && !shown(&rt, "account-sheet"));
+}
+
+/// Whether the element keyed `key` lies within the one keyed `within`.
+fn inside(rt: &Runtime<Host>, key: &str, within: &str) -> bool {
+    let elements = rt.elements();
+    let path = |key: &str| elements.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| &e.path);
+    let (Some(path), Some(within)) = (path(key), path(within)) else { return false };
+    path != within && path.starts_with(within.as_str())
+}
+
+/// The accessible label of the element keyed `key`.
+fn label(rt: &Runtime<Host>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).and_then(|e| e.label)
+}
+
+#[test]
+fn the_welcome_puts_gmail_first_and_lists_every_other_kind_of_account_below_it() {
+    let mut rt = window(MailStore::new());
+    assert!(shows(&rt, "Continue with Gmail") && shows(&rt, "on Google’s own page"));
+    assert!(!inside(&rt, "welcome-add-gmail", "welcome-others"), "Gmail stands apart, as the one emphasised");
+    for row in ["welcome-add-icloud", "welcome-add-outlook", "welcome-add-imap"] {
+        assert!(inside(&rt, row, "welcome-others"), "{row} is a row in the list");
+    }
+    assert_eq!(label(&rt, "welcome-add-outlook").as_deref(), Some("Outlook, Outlook.com and Microsoft 365"));
+
+    click(&mut rt, "welcome-add-gmail");
+    assert_eq!(*form(&rt).purpose(), Purpose::Add(Offer::Web(Service::Google)));
+    let segments: Vec<String> =
+        rt.elements().into_iter().filter(|e| !e.exiting && e.role == "radio").filter_map(|e| e.label).collect();
+    assert_eq!(segments.first().map(String::as_str), Some("Gmail"), "first in Add Account too");
+}
+
+#[test]
+fn where_ore_cant_sign_in_on_googles_page_gmail_comes_first_with_an_app_password() {
+    let mut rt = window(MailStore::new());
+    rt.update(|host, _| host.on_web.clear());
+    settle(&mut rt);
+    assert!(shows(&rt, "Continue with Gmail") && shows(&rt, "app password from your Google Account"));
+    assert!(!shown(&rt, "welcome-add-outlook"));
+
+    rt.update(|host, _| add(host, Offer::default()));
+    settle(&mut rt);
+    assert_eq!(*form(&rt).purpose(), Purpose::Add(Offer::Password(Kind::Gmail)), "never a page Ore can't open");
+    click(&mut rt, "account-sheet-cancel");
+    rt.update(|host, _| add(host, Offer::Web(Service::Microsoft)));
+    settle(&mut rt);
+    assert!(!rt.state.sheet.is_open(), "Outlook has no other way in");
 }
 
 #[test]

@@ -10,7 +10,7 @@ use rune::{Key, Mods, Pick, Runtime};
 
 use crate::App;
 use crate::app::Half;
-use crate::testing::{click, demo, go_to, press, reading, rows, settle, window};
+use crate::testing::{click, demo, go_to, press, reading, rows, scene, settle, window};
 
 fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
     rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0
@@ -329,6 +329,18 @@ fn get_mail_is_off_while_no_account_has_a_server_ore_reaches() {
     settle(&mut rt, &woken);
     assert!(!rt.state.can_get_mail(), "the fixture's accounts are kept here alone");
     assert!(!on(&rt, "get-mail"));
+}
+
+#[test]
+fn the_welcome_has_the_page_to_itself_under_a_toolbar_without_the_mails_commands() {
+    let (mut rt, woken) = window(scene("welcome"));
+    settle(&mut rt, &woken);
+    rest(&mut rt);
+    assert!(holds(rect(&rt, "main-pane"), rect(&rt, "welcome")));
+    for gone in ["back", "message-search", "get-mail", "new-message"] {
+        assert!(rt.presented(gone).is_none(), "{gone} has no mail to act on");
+    }
+    assert!(rt.presented("dock").is_some(), "the way about stays");
 }
 
 #[test]

@@ -61,9 +61,11 @@ fn a_sign_in_that_renews_offers_the_accounts_address_and_takes_no_other() {
 }
 
 #[test]
-fn gmail_and_outlook_are_offered_between_icloud_and_other_servers() {
-    assert_eq!(Offer::ALL.map(Offer::name), ["iCloud Mail", "Gmail", "Outlook", "Other Mail Server"]);
-    assert_eq!(Offer::default(), Offer::Password(Kind::Icloud));
+fn gmail_is_offered_first_and_is_where_adding_an_account_starts() {
+    assert_eq!(Offer::ALL.map(Offer::name), ["Gmail", "iCloud Mail", "Outlook", "Other Mail Server"]);
+    assert_eq!(Offer::default(), Offer::Web(Service::Google));
+    assert_eq!(Offer::default().instead(), Some(Offer::Password(Kind::Gmail)), "or with an app password");
+    assert_eq!(Kind::ALL.map(Kind::name), ["Gmail", "iCloud Mail", "Other Mail Server"]);
 }
 
 #[test]

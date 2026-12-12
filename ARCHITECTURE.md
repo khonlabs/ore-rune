@@ -101,6 +101,8 @@ ore-rune/
 │           │               ระบุด้วย `ChangeId`
 │           ├── app/notices Notices: บอกว่าการเปลี่ยนทำอะไร (+ Undo) และอะไรผิดพลาด จับเวลาด้วย rune-kit `ToastStack`
 │           ├── app/wake    Wake: ปลุกหน้าต่างจาก thread อื่น
+│           ├── app/welcome `App::welcomes` (mail เปิดแล้วแต่ยังไม่มี account) + `Mark`: icon ของ Ore จาก bundle
+│           │               decode บน image thread ของ Rune ตอน setup ให้หน้า welcome
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / OverviewHost / ReaderHost / ComposerHost / OutboxHost /
 │           │               SettingsHost / AccountsHost for App (ผู้ช่วย AI ของ reader, composer และ settings ผ่าน `App::assistant`)
 │           ├── shell/      view.rs (หน้าต่าง = **rail** ที่ขอบนำ + หน้า (page) ใน `SplitView` ของ rune-kit ทั้งคู่บนพื้นหน้าต่าง
@@ -180,9 +182,10 @@ ore-rune/
 │   │                       (`details`), สิ่งที่ทำกับ event ได้ (`actions`), คำถามก่อนเปลี่ยน (`asking`), เมนูของ event
 │   │                       (`event_menu`), editor ของ event (`editor`: Custom…, คำแนะนำแขก, Find a Time),
 │   │                       ตารางคีย์ (`keys`) และ Go to Date… (`go_to`) — ดูหัวข้อปฏิทินในหน้าต่าง
-│   ├── accounts/           ore-feature-accounts: sheet Add Account (iCloud Mail / Gmail / Other Mail Server), Password
-│   │                       Required และ Sign In Required (state machine `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน
-│   │                       browser), หน้า welcome ก่อนมี account, ปุ่ม Add Account
+│   ├── accounts/           ore-feature-accounts: sheet Add Account (Gmail / iCloud Mail / Outlook / Other Mail Server;
+│   │                       Gmail มาก่อนและเป็น `Offer::default`), Password Required และ Sign In Required (state machine
+│   │                       `Sheet`: ปิด, กรอก, รอ sign in, รอผู้ใช้ใน browser), หน้า welcome ก่อนมี account (mark ของ Ore,
+│   │                       ปุ่ม Continue with Gmail, รายการ account ชนิดอื่น; scroll ได้ในหน้าต่างเตี้ย), ปุ่ม Add Account
 │   └── settings/           ore-feature-settings: `Choices` (theme, remote content, logo, undo send, คีย์เดี่ยว), `Updates` + panel (state
 │                           machine `Settings`): หน้า General, Accounts (รายการ + หน้าของแต่ละ account), AI (`ai`: provider,
 │                           key, model, address ของ server ที่พูด API ของ OpenAI) และ Shortcuts; ปุ่มอัปเดตท้าย sidebar
@@ -2801,8 +2804,11 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
   - **เมนู Ore (`Action::Updates`, ไม่มีคีย์)** — เฉพาะ copy ที่อัปเดตตัวเอง ต่อจาก About: Restart to Update เมื่อ `Restart`
     (กดไม่ได้ระหว่าง `Installing`) ไม่งั้น Check for Updates… ซึ่งเปิด Settings › General แล้วดูทันที
     (`App::check_for_updates_in_settings`: แถวบอกว่าการดูเป็นอย่างไร)
-- **`Updating` (app/updates)** — worker `ore-updates` ทำงานของ `Software` (`latest` / `stage` / `install` ที่ block); ดูครั้งแรก
-  10 s หลัง poll แรก แล้วทุก 6 ชม. (`UPDATE_DUE`); Restart to Update → install → `tx.relaunch()`, ใส่ไม่ได้ → `Notice::Problem`
+- **`Updating` (app/updates)** — worker `ore-updates` ทำงานของ `Software` (`latest` / `stage` / `install` ที่ block); ดูเอง
+  (`Schedule`, `UPDATE_DUE`) ครั้งแรก 10 s หลัง poll แรก แล้ว 1 ชม. หลังการดูครั้งล่าสุด (Check Now ด้วย) หรือ 5 นาทีระหว่างที่
+  แถวอยู่ตรงหน้า (Settings เปิดที่ General: เปิดมาดูแล้วไม่เจอคำตอบเก่า) — นับตามนาฬิกาจริง (`format::now()`) ไม่ใช่นาฬิกาของ
+  หน้าต่าง (`Instant` ที่หยุดเดินตอนเครื่อง sleep ซึ่งจะเลื่อนการดูออกไปทั้งคืน) จึงดูทันทีใน poll แรกหลังเครื่องตื่นหรือผู้ใช้
+  กลับมา; นาฬิกาที่ถูกตั้งย้อนนับใหม่จากเวลาที่อ่านได้ตอนนี้; Restart to Update → install → `tx.relaunch()`, ใส่ไม่ได้ → `Notice::Problem`
   ("Couldn’t update Ore: …", อยู่จนผู้ใช้ปิด); ตอนปิด (`App::close`) ของที่
   Ready เข้าที่ก่อน Ore จบ หรือที่ Restart to Update กำลังใส่อยู่ใส่ให้เสร็จ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene
   `settings-updates` และ `update-ready` (ปุ่มท้าย sidebar) ใช้ `DemoSoftware`; Linux ยังไม่มีแถว ปุ่ม หรือรายการในเมนู. Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง (ลิงก์ `mailto:` ที่เปิด

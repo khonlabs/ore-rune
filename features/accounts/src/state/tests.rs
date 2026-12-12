@@ -262,7 +262,7 @@ fn adding_gmail_sends_the_person_to_googles_page_and_waits_for_them() {
     assert_eq!(*form(&sheet).phase(), Phase::InBrowser(Browser::Opening));
     assert_eq!((form(&sheet).page(), form(&sheet).can_submit()), (None, false));
 
-    step(&mut sheet, Event::Pick(Offer::default()));
+    step(&mut sheet, Event::Pick(Offer::Password(Kind::Icloud)));
     assert_eq!(form(&sheet).service(), Some(Service::Google), "the person signs in to Gmail meanwhile");
     assert_eq!(step(&mut sheet, opened("https://accounts.example/a")), Effect::None);
     assert_eq!(*form(&sheet).phase(), Phase::InBrowser(Browser::Opened("https://accounts.example/a".to_owned())));
