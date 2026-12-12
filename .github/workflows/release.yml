@@ -5,11 +5,14 @@
 # scripts/release/publish.sh adds them all to the release feed in khonlabs/updates, which this pushes,
 # and the self-hosted site (Dokploy) then serves at https://updates.khonlabs.com/ore/release.json.
 #
-#   A push to main      builds, and publishes when the workspace's version has no v<version> tag yet:
-#                       a merge that raises the version (with its ReleaseNotes/<version>.html) is a
-#                       release, and publishing makes the tag and the GitHub release. A push that
-#                       leaves the version as it is only builds, which keeps the cache warm too.
-#   Run workflow        builds; ticking "publish" publishes as a raised version on main does.
+#   A push to main      is a release (one that changes only Markdown isn't). Its version comes from
+#                       the tags: the newest v<version> with its patch raised, so after v0.1.16 comes
+#                       0.1.17, or the root Cargo.toml's version when that is newer, which is how a
+#                       minor or major release is made. The builds are made as that version
+#                       (scripts/release/set-version.sh, never committed), and publishing makes the
+#                       tag and the GitHub release. The notes are ReleaseNotes/<version>.html when a
+#                       pull request wrote them, otherwise the titles of what merged since the last tag.
+#   Run workflow        builds; ticking "publish" publishes as a push to main does.
 #   A pull request      that changes the release tries it: release-quick, and nothing published.
 # This is the repo's only workflow: tests, clippy and arch-check.sh are run before pushing, not here.
 # Each run installs what it built on the runner before anything is published. Both builds carry the
@@ -29,6 +32,7 @@ name: Release
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
     inputs:
       publish:
@@ -58,7 +62,8 @@ env:
   ORE_MICROSOFT_CLIENT_ID: ${{ secrets.ORE_MICROSOFT_CLIENT_ID || 'b0c806e4-5c3e-4717-abbf-9bc9ed6e35ed' }}
 
 jobs:
-  # Whether this run publishes: on main, when no tag names the workspace's version yet.
+  # Whether this run publishes, and as which version: the newest tag's patch raised, or Cargo.toml's
+  # when that is newer.
   plan:
     name: Plan
     runs-on: ubuntu-latest
@@ -66,36 +71,44 @@ jobs:
     outputs:
       publish: ${{ steps.plan.outputs.publish }}
       version: ${{ steps.plan.outputs.version }}
+      previous: ${{ steps.plan.outputs.previous }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Version and tag
+      - name: Version
         id: plan
         env:
           EVENT: ${{ github.event_name }}
           PUBLISH_INPUT: ${{ inputs.publish }}
         run: |
-          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          floor="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          previous="$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/v##' \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+          if [[ -z "$previous" ]]; then
+            version="$floor"
+          else
+            IFS=. read -r major minor patch <<<"$previous"
+            version="$major.$minor.$((patch + 1))"
+            # Cargo.toml raised past the tags: a minor or major release.
+            [[ "$(printf '%s\n' "$floor" "$version" | sort -V | tail -1)" == "$version" ]] || version="$floor"
+          fi
           publish=false
-          if [[ "$EVENT" == workflow_dispatch ]]; then
-            [[ "$PUBLISH_INPUT" != true ]] || publish=true
-          elif [[ "$EVENT" == push ]]; then
-            if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-              echo "v$version is already released: this push only builds"
-            else
-              publish=true
-            fi
-          fi
+          case "$EVENT" in
+            push) publish=true ;;
+            workflow_dispatch) [[ "$PUBLISH_INPUT" != true ]] || publish=true ;;
+          esac
           if [[ "$publish" == true ]]; then
-            [[ -f "ReleaseNotes/$version.html" ]] \
-              || { echo "::error::Ore $version would be released, but ReleaseNotes/$version.html isn't there"; exit 1; }
-            echo "::notice::This run publishes Ore $version"
+            echo "::notice::This run publishes Ore $version (the last release was ${previous:-none})"
           fi
-          echo "version=$version" >>"$GITHUB_OUTPUT"
-          echo "publish=$publish" >>"$GITHUB_OUTPUT"
+          {
+            echo "version=$version"
+            echo "previous=$previous"
+            echo "publish=$publish"
+          } >>"$GITHUB_OUTPUT"
 
   macos:
     name: macOS
+    needs: plan
     runs-on: macos-15
     timeout-minutes: 120
     env:
@@ -112,6 +125,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ env.CARGO_PROFILE }}
+
+      # After the cache, whose key is taken from Cargo.toml and Cargo.lock as they are in Git.
+      - name: Version
+        if: needs.plan.outputs.publish == 'true'
+        run: scripts/release/set-version.sh "${{ needs.plan.outputs.version }}"
 
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -204,6 +222,7 @@ jobs:
 
   windows:
     name: Windows
+    needs: plan
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -229,6 +248,11 @@ jobs:
         with:
           # -lf: none of the caches from before Git kept line endings as they are.
           key: ${{ env.CARGO_PROFILE }}-lf
+
+      # After the cache, whose key is taken from Cargo.toml and Cargo.lock as they are in Git.
+      - name: Version
+        if: needs.plan.outputs.publish == 'true'
+        run: scripts/release/set-version.sh "${{ needs.plan.outputs.version }}"
 
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -299,6 +323,7 @@ jobs:
 
   linux:
     name: Linux
+    needs: plan
     # The oldest Ubuntu GitHub runs: Ore then asks for no newer glibc than 22.04's, 2.35.
     runs-on: ubuntu-22.04
     timeout-minutes: 45
@@ -320,6 +345,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ env.CARGO_PROFILE }}
+
+      # After the cache, whose key is taken from Cargo.toml and Cargo.lock as they are in Git.
+      - name: Version
+        if: needs.plan.outputs.publish == 'true'
+        run: scripts/release/set-version.sh "${{ needs.plan.outputs.version }}"
 
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -391,11 +421,45 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: ore-rune
+          # The history since the last tag, for the notes.
+          fetch-depth: 0
 
       - name: Version
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: echo "VERSION=$VERSION" >>"$GITHUB_ENV"
+
+      # ReleaseNotes/<version>.html as a pull request wrote it, or else the titles of the pull requests
+      # (and commits) that reached main since the last tag.
+      - name: Notes
+        working-directory: ore-rune
+        env:
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+        run: |
+          notes="ReleaseNotes/$VERSION.html"
+          if [[ -f "$notes" ]]; then
+            echo "Notes from $notes"
+            exit 0
+          fi
+          range="HEAD"
+          [[ -z "$PREVIOUS" ]] || range="v$PREVIOUS..HEAD"
+          git log --first-parent --format='%H' "$range" | while read -r sha; do
+            subject="$(git log -1 --format=%s "$sha")"
+            if [[ "$subject" == "Merge pull request "* ]]; then
+              # A merge commit's body is the pull request's title.
+              git log -1 --format=%b "$sha" | sed -n '/./{p;q}'
+            else
+              echo "$subject"
+            fi
+          done | python3 -c '
+          import html, sys
+          lines = [l.strip() for l in sys.stdin if l.strip()]
+          print("<ul>")
+          for l in lines or ["Fixes and improvements."]:
+              print(f"  <li>{html.escape(l)}</li>")
+          print("</ul>")
+          ' >"$notes"
+          cat "$notes"
 
       - uses: actions/checkout@v7
         with:
