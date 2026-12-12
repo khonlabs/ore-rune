@@ -208,3 +208,58 @@ fn the_lane_shows_to_draw_in_with_no_events_of_whole_days_on_the_page() {
     settle(&mut rt);
     assert!(shown(&rt, "all-day"), "one empty lane");
 }
+
+/// Carries the pointer from `from` to `to`, and lets go there.
+fn drag_to(rt: &mut rune::Runtime<crate::tests::Host>, from: (f32, f32), to: (f32, f32)) {
+    let by = [to.0 - from.0, to.1 - from.1];
+    carry(rt, from, by);
+    let_go(rt, from, by);
+}
+
+#[test]
+fn an_event_carried_from_the_hours_into_the_lane_becomes_one_of_that_whole_day() {
+    let mut rt = window(host(Kind::Week));
+    let standup = event(OWN, "Standup");
+    let tuesday = date(2026, 12, 8);
+    let [x, y, w, _] = element(&rt, &when::event_key_on(&standup, tuesday)).rect;
+    let from = (x + w / 2.0, y + 3.0);
+    let [lane_x, lane_y, lane_w, lane_h] = element(&rt, "all-day").rect;
+    let wednesday = (lane_x + 2.5 * lane_w / 7.0, lane_y + lane_h - 2.0);
+    carry(&mut rt, from, [wednesday.0 - from.0, wednesday.1 - from.1]);
+    assert!(shown(&rt, "lifted-all-day"), "its ghost across Wednesday");
+    let_go(&mut rt, from, [wednesday.0 - from.0, wednesday.1 - from.1]);
+    assert_eq!(time_of(&rt, &standup), EventTime::day(date(2026, 12, 9)));
+}
+
+#[test]
+fn an_event_of_whole_days_carried_into_the_hours_takes_an_hour_there() {
+    let mut rt = window(host(Kind::Week));
+    let offsite = event(TEAM, "Offsite");
+    let [x, y, _, h] = element(&rt, &when::event_key(&offsite)).rect;
+    let from = (x + 12.0, y + h / 2.0);
+    let tuesday = date(2026, 12, 8);
+    let [column_x, column_y, column_w, _] = element(&rt, &format!("hours-{tuesday}")).rect;
+    let hour = rt.state.choices.hour_height.points();
+    let two_pm = (column_x + column_w / 2.0, column_y + 14.0 * hour + 2.0);
+    let by = [two_pm.0 - from.0, two_pm.1 - from.1];
+    carry(&mut rt, from, by);
+    assert!(shown(&rt, &format!("lifted-{tuesday}")), "its ghost in Tuesday's hours");
+    let_go(&mut rt, from, by);
+    let two_to_three =
+        EventTime::timed("2026-12-08T14:00:00Z".parse().unwrap(), "2026-12-08T15:00:00Z".parse().unwrap(), Some("UTC"));
+    assert_eq!(time_of(&rt, &offsite), two_to_three);
+}
+
+#[test]
+fn in_a_day_alone_a_bar_moves_into_its_hours() {
+    let mut day = host(Kind::Day);
+    day.half.browsing_mut().go_to(date(2026, 12, 11));
+    let mut rt = window(day);
+    let offsite = event(TEAM, "Offsite");
+    let [x, y, _, h] = element(&rt, &when::event_key(&offsite)).rect;
+    let friday = date(2026, 12, 11);
+    let [column_x, column_y, _, _] = element(&rt, &format!("hours-{friday}")).rect;
+    let hour = rt.state.choices.hour_height.points();
+    drag_to(&mut rt, (x + 12.0, y + h / 2.0), (column_x + 20.0, column_y + 10.0 * hour + 2.0));
+    assert!(!time_of(&rt, &offsite).is_all_day());
+}

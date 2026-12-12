@@ -7,6 +7,7 @@
 mod hours;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -15,7 +16,7 @@ use ore_calendar::layout::{SpanPlaced, days_of, place_spans, span_items};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::{start_of, zone_named};
 use ore_ui::{Scheme, icons, space};
-use rune::{El, Icon, col, el, icon, row, text};
+use rune::{El, Icon, Tx, col, el, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant};
 
 use crate::chips::{self, BAR, Continues, GAP, LANE, across};
@@ -159,10 +160,13 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
     let page = half.browsing().page();
     let placed = place_spans(span_items(&drawn.spanning, page.days(), zone));
     let draws = store.default_calendar().is_some();
-    let lanes = placed.iter().map(|bar| bar.lane + 1).max().or(draws.then_some(1))?;
-    // Bars cross the days of a week; a day's page has none to cross to.
+    let Some(lanes) = placed.iter().map(|bar| bar.lane + 1).max().or(draws.then_some(1)) else {
+        half.seen.all_day.set(None);
+        return None;
+    };
+    // Bars cross the days of a week; a day's page has none to cross to, but its hours.
     let across_days = if page.days().len() > 1 { day_width(half) } else { 0.0 };
-    let drag = (across_days > 0.0).then_some(Scale { day: across_days, week: 0.0, hour: 0.0 });
+    let drag = Scale { day: across_days, week: 0.0, hour: 0.0 };
     let folds = lanes > FOLDED_LANES && !half.all_lanes;
     // One lane gives way to the counts while the rest are folded.
     let open_lanes = if folds { FOLDED_LANES - 1 } else { lanes };
@@ -171,7 +175,13 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         drawn.spanning.iter().map(|occurrence| (occurrence.id(), occurrence)).collect();
     let days = page.days().len();
     let top = |lane: usize| lane as f32 * LANE + GAP;
-    let mut area = el().key("all-day").grow(1.0).min_w(0.0).h(shown_lanes as f32 * LANE + GAP);
+    let seen = Rc::clone(&half.seen);
+    let mut area = el()
+        .key("all-day")
+        .grow(1.0)
+        .min_w(0.0)
+        .h(shown_lanes as f32 * LANE + GAP)
+        .on_layout_any(move |rect, _: &mut Tx| seen.all_day.set(Some(rect)));
     if draws {
         let (days, width) = (page.days().to_vec(), day_width(half));
         let spot = move |drag: &rune::Drag| {
@@ -189,7 +199,7 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         let picked = half.browsing().picked() == Some(&bar.id);
         let look = Look::new(occurrence, store, zone, half.now(), picked, scheme);
         let mut chip = chips::bar::<H>(occurrence, &look, continues, store, zone, scheme);
-        if let Some(drag) = drag.filter(|_| actions::may_move(occurrence, store)) {
+        if actions::may_move(occurrence, store) {
             chip = dragging::movable::<H>(chip, drag, bar.id.clone(), actions::may_copy(occurrence, store));
         }
         if half.dragging.holds(&bar.id) {

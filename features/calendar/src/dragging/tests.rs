@@ -24,7 +24,7 @@ fn week(store: &CalendarStore) -> Drawn {
 }
 
 fn travel(days: f32, weeks: f32, minutes: f32) -> Event {
-    Event::Travel(Travel { days, weeks, minutes })
+    Event::Travel(Travel { days, weeks, minutes, crossing: None })
 }
 
 fn id() -> EventId {
@@ -50,17 +50,17 @@ fn a_press_is_a_press_until_carried_past_half_a_quarter_hour_or_half_a_day() {
 
     step(&mut dragging, Event::press(Grip::Event(id())));
     assert_eq!(step(&mut dragging, travel(0.0, 0.0, 8.0)), Some(Effect::Lifted));
-    assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 0, minutes: 15 });
+    assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 0, minutes: 15, crossing: None });
     assert_eq!(step(&mut dragging, travel(0.0, 0.0, 37.0)), None, "lifted once");
     assert_eq!(
         dragging,
-        Dragging::Moving { id: id(), copy: false, days: 0, minutes: 30 },
+        Dragging::Moving { id: id(), copy: false, days: 0, minutes: 30, crossing: None },
         "to the nearest quarter hour"
     );
     step(&mut dragging, travel(1.4, 0.0, -50.0));
-    assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 1, minutes: -45 });
+    assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 1, minutes: -45, crossing: None });
     let dropped = step(&mut dragging, RELEASE);
-    assert_eq!(dropped, Some(Effect::Drop(Drop::Move { id: id(), days: 1, minutes: -45 })));
+    assert_eq!(dropped, Some(Effect::Drop(Drop::Move { id: id(), days: 1, minutes: -45, crossing: None })));
     assert_eq!(dragging, Dragging::Still);
 }
 
@@ -70,7 +70,11 @@ fn an_event_carried_back_to_where_it_was_or_put_back_changes_nothing() {
     step(&mut dragging, Event::press(Grip::Event(id())));
     step(&mut dragging, travel(1.0, 0.0, 30.0));
     step(&mut dragging, travel(0.2, 0.0, -3.0));
-    assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 0, minutes: 0 }, "still lifted");
+    assert_eq!(
+        dragging,
+        Dragging::Moving { id: id(), copy: false, days: 0, minutes: 0, crossing: None },
+        "still lifted"
+    );
     assert_eq!(step(&mut dragging, RELEASE), None);
 
     step(&mut dragging, Event::press(Grip::Event(id())));
@@ -85,7 +89,7 @@ fn an_event_carried_back_to_where_it_was_or_put_back_changes_nothing() {
 fn down_a_month_a_row_is_a_week() {
     let mut dragging = pressed(Grip::Event(id()));
     step(&mut dragging, travel(-1.6, 1.2, 0.0));
-    assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 5, minutes: 0 });
+    assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 5, minutes: 0, crossing: None });
 }
 
 #[test]
@@ -156,10 +160,10 @@ fn an_events_start_follows_the_pointer_down_its_day_and_a_copy_moves_as_the_even
 
     let mut dragging = pressed(Grip::Copy(id()));
     assert_eq!(step(&mut dragging, travel(1.0, 0.0, 15.0)), Some(Effect::Lifted));
-    assert_eq!(dragging, Dragging::Moving { id: id(), copy: true, days: 1, minutes: 15 });
+    assert_eq!(dragging, Dragging::Moving { id: id(), copy: true, days: 1, minutes: 15, crossing: None });
     assert!(!dragging.holds(&id()), "the event stays where it is");
     let dropped = step(&mut dragging, RELEASE);
-    assert_eq!(dropped, Some(Effect::Drop(Drop::Copy { id: id(), days: 1, minutes: 15 })));
+    assert_eq!(dropped, Some(Effect::Drop(Drop::Copy { id: id(), days: 1, minutes: 15, crossing: None })));
 }
 
 #[test]
@@ -168,13 +172,13 @@ fn the_ghost_is_where_letting_go_would_land_the_event_and_the_original_is_held()
     let drawn = week(&store);
     let utc = TimeZone::UTC;
     let ghost_of = |dragging: &Dragging| dragging.ghost(&drawn, &store, &utc);
-    let moving = Dragging::Moving { id: id(), copy: false, days: 1, minutes: 30 };
+    let moving = Dragging::Moving { id: id(), copy: false, days: 1, minutes: 30, crossing: None };
     assert!(moving.holds(&id()));
     let moved = ghost_of(&moving).unwrap();
     assert_eq!(moved.id(), id(), "the event itself");
     assert_eq!(moved.time, EventTime::timed(at("2026-12-09T09:30:00Z"), at("2026-12-09T09:45:00Z"), Some("UTC")));
 
-    let back = Dragging::Moving { id: id(), copy: false, days: 0, minutes: 0 };
+    let back = Dragging::Moving { id: id(), copy: false, days: 0, minutes: 0, crossing: None };
     assert_eq!(ghost_of(&back).map(|ghost| ghost.time), Some(standup(&store).time), "where it is");
 
     let longer = Dragging::Resizing { id: id(), edge: Edge::End, minutes: 45 };
@@ -183,7 +187,7 @@ fn the_ghost_is_where_letting_go_would_land_the_event_and_the_original_is_held()
     let earlier = Dragging::Resizing { id: id(), edge: Edge::Start, minutes: -30 };
     let from_half_past = EventTime::timed(at("2026-12-08T08:30:00Z"), at("2026-12-08T09:15:00Z"), Some("UTC"));
     assert_eq!(ghost_of(&earlier).map(|ghost| ghost.time), Some(from_half_past));
-    let copy = Dragging::Moving { id: id(), copy: true, days: 1, minutes: 0 };
+    let copy = Dragging::Moving { id: id(), copy: true, days: 1, minutes: 0, crossing: None };
     let copied = ghost_of(&copy).unwrap();
     assert_eq!(copied.time, EventTime::timed(at("2026-12-09T09:00:00Z"), at("2026-12-09T09:15:00Z"), Some("UTC")));
 
@@ -199,7 +203,35 @@ fn the_ghost_is_where_letting_go_would_land_the_event_and_the_original_is_held()
     assert!(!drawing.holds(&id()));
 
     let gone_id = EventId { calendar: crate::tests::OWN, event: "gone".to_owned(), instance: None };
-    let gone = Dragging::Moving { id: gone_id, copy: false, days: 1, minutes: 0 };
+    let gone = Dragging::Moving { id: gone_id, copy: false, days: 1, minutes: 0, crossing: None };
     assert_eq!(ghost_of(&gone), None, "an event no longer on the page");
     assert_eq!(ghost_of(&pressed(Grip::Event(id()))), None);
+}
+
+#[test]
+fn the_pointer_crosses_lanes_only_from_one_into_the_other() {
+    let days: Vec<_> = (7..=13).map(|day| jiff::civil::date(2026, 12, day)).collect();
+    // The lane 40 high under the day names; the hours scrolled up 200 behind it, 24 × 48 tall.
+    let lanes = Lanes { all_day: [60.0, 40.0, 700.0, 40.0], hours: [60.0, -120.0, 700.0, 1152.0] };
+    let (lane, hours, header) = ([110.0, 60.0], [110.0, 300.0], [110.0, 20.0]);
+    assert_eq!(lanes.crossing(hours, [260.0, 60.0], &days), Some(Crossing::Days(days[2])));
+    let two_thirty = -120.0 + 14.5 * 48.0;
+    assert_eq!(
+        lanes.crossing(lane, [460.0, two_thirty], &days),
+        Some(Crossing::Hours { day: days[4], minute: 14 * 60 + 30 })
+    );
+    assert_eq!(lanes.crossing(hours, [110.0, 400.0], &days), None, "within the hours");
+    assert_eq!(lanes.crossing(lane, [300.0, 50.0], &days), None, "within the lane");
+    assert_eq!(lanes.crossing(lane, header, &days), None, "the hours under the day names are hidden");
+}
+
+#[test]
+fn a_press_carried_into_the_other_lane_alone_lifts_the_event() {
+    let mut dragging = Dragging::Still;
+    step(&mut dragging, Event::press(Grip::Event(id())));
+    let crossing = Some(Crossing::Days(jiff::civil::date(2026, 12, 9)));
+    let lifted = step(&mut dragging, Event::Travel(Travel { crossing, ..Travel::default() }));
+    assert_eq!(lifted, Some(Effect::Lifted));
+    let dropped = step(&mut dragging, Event::Release { clicks: 1 });
+    assert_eq!(dropped, Some(Effect::Drop(Drop::Move { id: id(), days: 0, minutes: 0, crossing })));
 }

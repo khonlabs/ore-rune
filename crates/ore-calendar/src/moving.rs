@@ -1,8 +1,9 @@
 //! The times the person gives events by hand, dragging them on the calendar or nudging them from
-//! the keyboard: moved whole, made longer or shorter from either edge, or drawn new across a day's
-//! hours or across whole days. Every move is read on the clocks of the zone the calendar shows, so an event dropped on
-//! the 10:00 line starts at 10:00 there, a daylight-saving change or not; and every one lands on a
-//! quarter hour of the grid it was made on.
+//! the keyboard: moved whole, made longer or shorter from either edge, drawn new across a day's
+//! hours or across whole days, or carried between the hours and the whole days. Every move is read
+//! on the clocks of the zone the calendar shows, so an event dropped on the 10:00 line starts at
+//! 10:00 there, a daylight-saving change or not; and every one lands on a quarter hour of the grid
+//! it was made on.
 
 use std::cmp::Ordering;
 
@@ -82,6 +83,28 @@ pub fn drawn(day: Date, from: i32, to: i32, zone: &TimeZone) -> EventTime {
     let shortest = start.saturating_add(SignedDuration::from_mins(QUARTER_HOUR.into())).unwrap_or(start);
     EventTime::timed(start, at(past).max(shortest), zone.iana_name())
 }
+
+/// `time` dropped among the hours of `day`, from the quarter hour minute `minute` of its clock in
+/// `zone` falls in, as an all-day event dragged into the hours becomes one with a time: as long as
+/// it was when it had a time, an hour ([`DROPPED_INTO_HOURS`]) when it had whole days.
+pub fn into_hours(time: &EventTime, day: Date, minute: i32, zone: &TimeZone) -> EventTime {
+    let start = quarter_start(day, minute, zone);
+    let length = match time {
+        EventTime::AllDay { .. } => SignedDuration::from_mins(DROPPED_INTO_HOURS.into()),
+        EventTime::Timed { start, end, .. } => end.duration_since(*start),
+    };
+    let end = start.saturating_add(length).unwrap_or(start);
+    match time {
+        EventTime::Timed { zone: start_zone, end_zone, .. } => {
+            EventTime::Timed { start, end, zone: start_zone.clone(), end_zone: end_zone.clone() }
+        }
+        EventTime::AllDay { .. } => EventTime::timed(start, end, zone.iana_name()),
+    }
+}
+
+/// How long an event of whole days becomes dropped into the hours, in minutes: an hour, as Google
+/// Calendar and Apple Calendar make it.
+pub const DROPPED_INTO_HOURS: i32 = 60;
 
 /// The start of the quarter hour of `day` that minute `minute` of its clock in `zone` falls in:
 /// where a new event placed there starts.

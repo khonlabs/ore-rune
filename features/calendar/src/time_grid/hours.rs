@@ -158,10 +158,12 @@ fn days<H: CalendarHost>(host: &H, drawn: &Drawn, hour: f32, scheme: &Scheme) ->
         ghost: half.ghost(drawn, host.calendars()),
         scheme,
     };
-    let mut columns = row()
-        .key("day-columns")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .on_layout_any(move |[_, _, width, _], _: &mut Tx| seen.days_width.set(Some(width)));
+    let mut columns = row().key("day-columns").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_layout_any(
+        move |rect @ [_, _, width, _], _: &mut Tx| {
+            seen.days_width.set(Some(width));
+            seen.hours.set(Some(rect));
+        },
+    );
     for (place, day) in page.days().iter().enumerate() {
         let last = place + 1 == page.days().len();
         columns = columns.child(day_column(host, *day, &drawn.timed[place], last, &grid));
