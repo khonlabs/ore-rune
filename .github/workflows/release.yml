@@ -5,11 +5,14 @@
 # scripts/release/publish.sh adds them all to the release feed in khonlabs/updates, which this pushes,
 # and the self-hosted site (Dokploy) then serves at https://updates.khonlabs.com/ore/release.json.
 #
-#   A push to main      builds, and publishes when the workspace's version has no v<version> tag yet:
-#                       a merge that raises the version (with its ReleaseNotes/<version>.html) is a
-#                       release, and publishing makes the tag and the GitHub release. A push that
-#                       leaves the version as it is only builds, which keeps the cache warm too.
-#   Run workflow        builds; ticking "publish" publishes as a raised version on main does.
+#   A push to main      is a release when it brings Conventional Commits, as khonlabs' other repos do:
+#                       since the newest v<version> tag, a commit or pull request titled feat: raises
+#                       the minor version, fix: the patch, and type!: or a BREAKING CHANGE: footer the
+#                       major; with none of them, nothing is released. The builds are made as that
+#                       version (scripts/release/set-version.sh, never committed), and publishing makes
+#                       the tag and the GitHub release. The notes are ReleaseNotes/<version>.html when
+#                       a pull request wrote them, otherwise its features and fixes since the last tag.
+#   Run workflow        builds; ticking "publish" publishes as a push to main would.
 #   A pull request      that changes the release tries it: release-quick, and nothing published.
 # This is the repo's only workflow: tests, clippy and arch-check.sh are run before pushing, not here.
 # Each run installs what it built on the runner before anything is published. Both builds carry the
@@ -58,7 +61,7 @@ env:
   ORE_MICROSOFT_CLIENT_ID: ${{ secrets.ORE_MICROSOFT_CLIENT_ID || 'b0c806e4-5c3e-4717-abbf-9bc9ed6e35ed' }}
 
 jobs:
-  # Whether this run publishes: on main, when no tag names the workspace's version yet.
+  # Whether this run publishes, and as which version, from the Conventional Commits since the last tag.
   plan:
     name: Plan
     runs-on: ubuntu-latest
@@ -66,36 +69,77 @@ jobs:
     outputs:
       publish: ${{ steps.plan.outputs.publish }}
       version: ${{ steps.plan.outputs.version }}
+      previous: ${{ steps.plan.outputs.previous }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The tags and the history since the last one.
+          fetch-depth: 0
 
-      - name: Version and tag
+      - name: Version
         id: plan
         env:
           EVENT: ${{ github.event_name }}
           PUBLISH_INPUT: ${{ inputs.publish }}
         run: |
-          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          # The newest v<major>.<minor>.<patch> tag in this commit's history.
+          previous="$(git for-each-ref --merged="$GITHUB_SHA" --sort=-version:refname --count=1 \
+            --format='%(refname:strip=2)' 'refs/tags/v[0-9]*.[0-9]*.[0-9]*')"
+          previous="${previous#v}"
+          if [[ -n "$previous" ]]; then
+            range="v$previous..$GITHUB_SHA"
+            IFS=. read -r major minor patch <<<"$previous"
+          else
+            range="$GITHUB_SHA"
+            major=0 minor=0 patch=0
+          fi
+          # Every commit's subject and body: a merge commit's body is its pull request's title.
+          subjects="$(git log "$range" --format='%s%n%b' | sed -n '/./p')"
+          bodies="$(git log "$range" --format='%B')"
+
+          # Conventional Commits: type!: or BREAKING CHANGE → major, feat → minor, fix → patch.
+          bump=""
+          if grep -Eq '^[[:space:]]*BREAKING([ -])CHANGE:' <<<"$bodies" \
+            || grep -Eiq '^[[:alnum:]_-]+(\([^)]*\))?!:' <<<"$subjects"; then
+            bump=major
+          elif grep -Eiq '^feat(\([^)]*\))?:' <<<"$subjects"; then
+            bump=minor
+          elif grep -Eiq '^fix(\([^)]*\))?:' <<<"$subjects"; then
+            bump=patch
+          fi
+          case "$bump" in
+            major) major=$((major + 1)) minor=0 patch=0 ;;
+            minor) minor=$((minor + 1)) patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+          version="$major.$minor.$patch"
+
           publish=false
-          if [[ "$EVENT" == workflow_dispatch ]]; then
-            [[ "$PUBLISH_INPUT" != true ]] || publish=true
-          elif [[ "$EVENT" == push ]]; then
-            if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-              echo "v$version is already released: this push only builds"
-            else
-              publish=true
-            fi
-          fi
-          if [[ "$publish" == true ]]; then
-            [[ -f "ReleaseNotes/$version.html" ]] \
-              || { echo "::error::Ore $version would be released, but ReleaseNotes/$version.html isn't there"; exit 1; }
-            echo "::notice::This run publishes Ore $version"
-          fi
-          echo "version=$version" >>"$GITHUB_OUTPUT"
-          echo "publish=$publish" >>"$GITHUB_OUTPUT"
+          case "$EVENT" in
+            push)
+              if [[ -n "$bump" ]]; then
+                publish=true
+              else
+                echo "::notice::No feat:, fix: or breaking change since v${previous:-0.0.0}: nothing to release"
+              fi
+              ;;
+            workflow_dispatch)
+              if [[ "$PUBLISH_INPUT" == true ]]; then
+                [[ -n "$bump" ]] || { echo "::error::No feat:, fix: or breaking change since v$previous to release"; exit 1; }
+                publish=true
+              fi
+              ;;
+          esac
+          [[ "$publish" != true ]] || echo "::notice::This run publishes Ore $version ($bump, after v${previous:-none})"
+          {
+            echo "version=$version"
+            echo "previous=$previous"
+            echo "publish=$publish"
+          } >>"$GITHUB_OUTPUT"
 
   macos:
     name: macOS
+    needs: plan
     runs-on: macos-15
     timeout-minutes: 120
     env:
@@ -112,6 +156,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ env.CARGO_PROFILE }}
+
+      # After the cache, whose key is taken from Cargo.toml and Cargo.lock as they are in Git.
+      - name: Version
+        if: needs.plan.outputs.publish == 'true'
+        run: scripts/release/set-version.sh "${{ needs.plan.outputs.version }}"
 
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -204,6 +253,7 @@ jobs:
 
   windows:
     name: Windows
+    needs: plan
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -229,6 +279,11 @@ jobs:
         with:
           # -lf: none of the caches from before Git kept line endings as they are.
           key: ${{ env.CARGO_PROFILE }}-lf
+
+      # After the cache, whose key is taken from Cargo.toml and Cargo.lock as they are in Git.
+      - name: Version
+        if: needs.plan.outputs.publish == 'true'
+        run: scripts/release/set-version.sh "${{ needs.plan.outputs.version }}"
 
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -299,6 +354,7 @@ jobs:
 
   linux:
     name: Linux
+    needs: plan
     # The oldest Ubuntu GitHub runs: Ore then asks for no newer glibc than 22.04's, 2.35.
     runs-on: ubuntu-22.04
     timeout-minutes: 45
@@ -320,6 +376,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ env.CARGO_PROFILE }}
+
+      # After the cache, whose key is taken from Cargo.toml and Cargo.lock as they are in Git.
+      - name: Version
+        if: needs.plan.outputs.publish == 'true'
+        run: scripts/release/set-version.sh "${{ needs.plan.outputs.version }}"
 
       - name: cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -391,11 +452,54 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: ore-rune
+          # The history since the last tag, for the notes.
+          fetch-depth: 0
 
       - name: Version
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: echo "VERSION=$VERSION" >>"$GITHUB_ENV"
+
+      # ReleaseNotes/<version>.html as a pull request wrote it, or else the feat: and fix: titles of
+      # the pull requests (and commits) that reached main since the last tag.
+      - name: Notes
+        working-directory: ore-rune
+        env:
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+        run: |
+          notes="ReleaseNotes/$VERSION.html"
+          if [[ -f "$notes" ]]; then
+            echo "Notes from $notes"
+            exit 0
+          fi
+          range="HEAD"
+          [[ -z "$PREVIOUS" ]] || range="v$PREVIOUS..HEAD"
+          git log --first-parent --format='%H' "$range" | while read -r sha; do
+            subject="$(git log -1 --format=%s "$sha")"
+            if [[ "$subject" == "Merge pull request "* ]]; then
+              # A merge commit's body is the pull request's title.
+              git log -1 --format=%b "$sha" | sed -n '/./{p;q}'
+            else
+              echo "$subject"
+            fi
+          done | python3 -c '
+          import html, re, sys
+          kinds = {"feat": "New", "fix": "Fixed"}
+          groups = {"New": [], "Fixed": []}
+          for line in sys.stdin:
+              m = re.match(r"\s*(\w+)(\([^)]*\))?!?:\s*(.+)", line)
+              if m and m.group(1).lower() in kinds:
+                  text = m.group(3).strip()
+                  groups[kinds[m.group(1).lower()]].append(text[:1].upper() + text[1:])
+          for title, items in groups.items():
+              if items:
+                  print(f"<h3>{title}</h3>")
+                  print("<ul>")
+                  for item in items:
+                      print(f"  <li>{html.escape(item)}</li>")
+                  print("</ul>")
+          ' >"$notes"
+          cat "$notes"
 
       - uses: actions/checkout@v7
         with:
