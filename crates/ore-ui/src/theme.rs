@@ -73,9 +73,6 @@ pub struct Scheme {
     pub pages: Pages,
     /// Unread marks and flags, nothing else.
     pub signal: Color,
-    /// The ring round the face of someone whose mail waits, from its top to its foot: the signal,
-    /// turning toward rose.
-    pub ring: [Color; 2],
     /// What the faces of people without a logo are drawn in, one each for as many people as it
     /// has before two share one: the one place the window takes colour from who wrote rather
     /// than from its own tokens.
@@ -83,9 +80,6 @@ pub struct Scheme {
     /// What a logo stands on: white in either appearance, as logos are made for. Many are dark on
     /// nothing, and would vanish on a dark page.
     pub logo_ground: Color,
-    /// The wash along the top of the window's surface ([`crate::wash`]), its left end then its
-    /// right: peach to lavender, or ember to plum on a dark page, translucent over it.
-    pub wash: [Color; 2],
     /// The contrast it is made for. With [`Contrast::Increased`] muted words and icons come closer
     /// to the page's ink and edges are stronger ([`Kit::increased_contrast`]); a view that fades
     /// or outlines things by its own rules keeps them at full strength and outlined.
@@ -94,17 +88,8 @@ pub struct Scheme {
 
 impl Scheme {
     /// The scheme drawn with `kit`, its signal in `signal`, its messages on `pages`.
-    fn new(kit: Kit, signal: Color, wash: [Color; 2], pages: Pages) -> Self {
-        Self {
-            kit,
-            pages,
-            signal,
-            ring: [signal, turned(signal, RING_TURN)],
-            tints: Tint::all(),
-            logo_ground: srgb(0xFFFFFF),
-            wash,
-            contrast: Contrast::Standard,
-        }
+    fn new(kit: Kit, signal: Color, pages: Pages) -> Self {
+        Self { kit, pages, signal, tints: Tint::all(), logo_ground: srgb(0xFFFFFF), contrast: Contrast::Standard }
     }
 
     /// The tint that stands for `name`, a sender's address or a kind of file: the same one however
@@ -151,13 +136,12 @@ impl Pages {
 /// How many colours faces take between them.
 const TINTS: usize = 8;
 
-/// The colours of one person's face: a disc shaded from `from` at its top to `to`, their initials
-/// on it in `ink`. Vivid enough to tell one sender from the next at a glance down the list, in
-/// either appearance.
+/// The colours of one person's face: a disc of `fill`, one flat colour, their initials on it in
+/// `ink`. Vivid enough to tell one sender from the next at a glance down the list, in either
+/// appearance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tint {
-    pub from: Color,
-    pub to: Color,
+    pub fill: Color,
     pub ink: Color,
 }
 
@@ -165,27 +149,10 @@ impl Tint {
     /// The hues the faces take, in degrees round OKLCH's wheel: coral, amber, green, teal, sky,
     /// indigo, violet, rose.
     const HUES: [f32; TINTS] = [30.0, 70.0, 150.0, 190.0, 235.0, 275.0, 310.0, 355.0];
-    /// How far round the wheel a disc's shade turns from its top to its foot.
-    const TURN: f32 = 24.0;
 
     fn all() -> [Tint; TINTS] {
-        Self::HUES.map(|hue| Tint {
-            from: oklch(0.76, 0.13, hue),
-            to: oklch(0.58, 0.16, hue + Self::TURN),
-            ink: srgb(0xFFFFFF),
-        })
+        Self::HUES.map(|hue| Tint { fill: oklch(0.62, 0.15, hue), ink: srgb(0xFFFFFF) })
     }
-}
-
-/// How far round OKLCH's wheel the ring's foot is turned from the signal, in degrees: from ember
-/// to rose.
-const RING_TURN: f32 = -40.0;
-
-/// `color` turned `degrees` round OKLCH's wheel, as light and as vivid as it was.
-fn turned(color: Color, degrees: f32) -> Color {
-    let [l, a, b, alpha] = color.to_oklab();
-    let (sin, cos) = degrees.to_radians().sin_cos();
-    Color::from_oklab([l, a * cos - b * sin, a * sin + b * cos, alpha])
 }
 
 /// An opaque colour from OKLCH: lightness, chroma, and hue in degrees.
@@ -285,8 +252,8 @@ impl Theme {
         let light_kit = kit(WINDOW[0], PAGE[0], INK[0], light);
         let dark_kit = kit(WINDOW[1], PAGE[1], INK[1], dark);
         let pages = Pages { light: Arc::new(light_kit.clone()), dark: Arc::new(dark_kit.clone()) };
-        let light = Scheme::new(light_kit, light, [tint(0xFFB38A, 0.55), tint(0xCDBBFF, 0.55)], pages.clone());
-        let dark = Scheme::new(dark_kit, dark, [tint(0x7A3A22, 0.55), tint(0x41357A, 0.55)], pages);
+        let light = Scheme::new(light_kit, light, pages.clone());
+        let dark = Scheme::new(dark_kit, dark, pages);
         Self { accent, light: Contrasts::new(light), dark: Contrasts::new(dark) }
     }
 
@@ -315,11 +282,6 @@ impl Default for Theme {
 pub fn srgb(rgb: u32) -> Color {
     let channel = |shift: u32| rune::color::srgb_decode(((rgb >> shift) & 0xFF) as f32 / 255.0);
     Color { r: channel(16), g: channel(8), b: channel(0), a: 1.0 }
-}
-
-/// A see-through colour: its `0xRRGGBB` sRGB value at `alpha`.
-fn tint(rgb: u32, alpha: f32) -> Color {
-    Color { a: alpha, ..srgb(rgb) }
 }
 
 #[cfg(test)]

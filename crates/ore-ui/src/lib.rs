@@ -15,7 +15,6 @@ pub mod space;
 pub mod split;
 pub mod surface;
 mod theme;
-pub mod wash;
 pub mod widgets;
 
 pub use theme::{Accent, Contrast, Pages, Scheme, Theme, Tint, srgb};

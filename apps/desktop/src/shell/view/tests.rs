@@ -146,14 +146,11 @@ fn a_press_on_who_waits_opens_their_message_on_the_stage_who_it_is_with_and_the_
     assert!(rt.state.store.message(waits).is_some_and(|message| message.is_read()), "and read by being opened");
     assert!(rt.presented("overview").is_none(), "the board has made way");
 
-    // The stage: a well sunk into the page, the wash along its top, the reader on it.
+    // The stage: a well sunk into the page, the reader on it.
     let page = rect(&rt, "main-pane");
     let (well, aside) = (rect(&rt, "well"), rect(&rt, "aside"));
     assert_eq!(well[0], page[0] + WELL_INSET, "the page shows beside the well");
     assert_eq!(well[1] + well[3], page[1] + page[3] - WELL_INSET, "and under it");
-    let [x, y, w, h] = rect(&rt, "wash");
-    assert_eq!([x, y, w], [well[0], well[1], well[2]]);
-    assert_eq!(h, ore_ui::wash::DEPTH);
     assert_eq!(rect(&rt, "reader"), well, "the reader fills it");
 
     // Beside it, past the stage: who the message is with, over the list as a queue.

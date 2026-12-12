@@ -2,8 +2,6 @@
 //! is about and how it starts, and at its foot what it came with and how long its conversation
 //! is. An unread one stands in its sender's own colour.
 
-use std::f32::consts::PI;
-
 use ore_core::{Message, Platform, Timestamp};
 use ore_ui::{Scheme, display, format, icons, space, surface, widgets};
 use rune::{El, col, icon, row, text};
@@ -21,8 +19,8 @@ pub(crate) const GAP: f32 = space::MD;
 const MOST: usize = 4;
 /// How many cards stand side by side before the board was ever laid out.
 const FIRST: usize = 3;
-/// How strong an unread card's tint is at its head, and at its foot.
-const TINTED: [f32; 2] = [0.30, 0.05];
+/// How strong its sender's own colour is over an unread card's.
+const TINTED: f32 = 0.14;
 
 /// How many cards stand side by side on a board `width` points wide, as it was last laid out,
 /// and how wide each is: as many as fit at their narrowest, up to [`MOST`], sharing the width.
@@ -88,13 +86,8 @@ pub(crate) fn content(
     if !unread {
         return card;
     }
-    // Their colour, strongest behind their face and all but gone at the foot, where the words are.
-    let tint = scheme.tint_of(&m.from.email);
-    let [head_tint, foot_tint] = TINTED;
-    card.linear_gradient(
-        PI,
-        [(0.0, k.on(k.alpha(tint.from, head_tint), c.layer_01)), (1.0, k.on(k.alpha(tint.to, foot_tint), c.layer_01))],
-    )
+    // Their colour, one even shade of it over the card's own.
+    card.fill(k.on(k.alpha(scheme.tint_of(&m.from.email).fill, TINTED), c.layer_01))
 }
 
 #[cfg(test)]

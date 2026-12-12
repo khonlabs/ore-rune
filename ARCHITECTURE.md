@@ -106,7 +106,7 @@ ore-rune/
 │           ├── shell/      view.rs (หน้าต่าง = **rail** ที่ขอบนำ + หน้า (page) ใน `SplitView` ของ rune-kit ทั้งคู่บนพื้นหน้าต่าง
 │           │               `surface::window`. ครึ่งเมลมีสองหน้า: **board** ตอนยังไม่อ่านเมล (`overview` นำหน้า แล้วเมลทุกฉบับ
 │           │               เป็นการ์ด เลื่อนเป็นหน้าเดียว) และ **เวที** ตอนอ่าน (`DetailSplit` key `stage-aside`: well ที่จมลงในหน้า
-│           │               (`surface::well`) มี wash ตามขอบบน แสดง reader อยู่ทางนำ, ข้างท้ายเป็น `aside` = การ์ด profile
+│           │               (`surface::well`) แสดง reader อยู่ทางนำ, ข้างท้ายเป็น `aside` = การ์ด profile
 │           │               ของคู่สนทนา (`reader::profile`) เหนือ list แบบคิว) — หน้าที่ออกหายทันที หน้าที่เข้าจางขึ้น; dock ของ
 │           │               composer; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings; toolbar ของเมล: ปุ่มกลับ
 │           │               (key `back`, เฉพาะตอนมีเมลเปิดหรือเลือกหลายฉบับ = Escape), ช่องค้นหา (`message-search`), Get Mail
@@ -277,7 +277,7 @@ ore-rune/
 │   │                       `graph` (client ของ Ore ที่ Microsoft: endpoint + scope,
 │   │                       `who` = ใครที่ sign in ตาม Microsoft Graph; `GraphAccount` → `GraphSession` +
 │   │                       `GraphTransport` + `GraphWatch` ผ่าน Microsoft Graph)
-│   ├── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal ember, `ring`, `tints`), 8pt grid, prose,
+│   ├── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal ember, `tints`), 8pt grid, prose,
 │   │                       display (ตัวอักษรขนาดใหญ่: hero, banner, title, figure, heading, eyebrow), icons, format, widgets
 │   │                       (รวม `place` / `counted` / `marked`: ปุ่มกลมของ dock, ตัวนับและจุดที่มุมของ control),
 │   │                       surface (สิ่งที่ของวางอยู่: `window`, `well`, `card`, `tile`, `glass`, `cluster`, `dock`), face
@@ -285,7 +285,7 @@ ore-rune/
 │   │                       keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
 │   │                       `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ),
 │   │                       split (`DetailSplit`: pane กับ detail ข้าง ๆ แบ่งความกว้างที่ ratio, ลากขอบได้; `alone`: pane
-│   │                       เดียวเต็มความกว้าง ที่เดิมใน tree), wash (สีอ่อนตามขอบบนของเวที)
+│   │                       เดียวเต็มความกว้าง ที่เดิมใน tree)
 │   └── ore-update/         ทำให้ Ore เป็นตัวล่าสุด: feed ของ Khon Labs (`Feed`, `Offer`, `Download`: size + SHA-256),
 │                           `Version`, `staging` (app หรือ exe เดียวใน zip ที่แตก, สลับด้วย rename สองครั้งที่ย้อนได้,
 │                           `sweep` ของที่เหลือ, `put_beside` ของที่ไปกับ program), `Updater` (`latest` / `stage` /
@@ -1674,8 +1674,8 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   `virtual_selected_row` ตาม `Selection::focus` (ข้อความที่เปิดหรือปลายช่วงที่ ⇧ วาดล่าสุด) จึงเลื่อนมาให้เห็นเสมอ; ⌘A ของหน้าต่าง
   เลือกทุกฉบับ เว้นแต่ช่องพิมพ์หรือข้อความที่ลากเลือกใช้มันอยู่
 - **การ์ด (`message-list/card`)** — สูง 200 pt, กว้างอย่างน้อย 272: board แบ่งเป็น 1–4 คอลัมน์ตามที่ที่มี (`columns`); face + ชื่อ +
-  เวลา, หัวเรื่อง, preview, ท้ายการ์ดบอกไฟล์แนบและความยาว conversation; ฉบับ unread อยู่บนสี `tint_of` ของผู้ส่งเอง (gradient
-  เข้มสุดหลัง face จางหมดที่ท้ายการ์ด) หัวเรื่องหนา, ฉบับที่ flag มีธงสี signal, ฉบับที่เลือกมีขอบ `border_focus`
+  เวลา, หัวเรื่อง, preview, ท้ายการ์ดบอกไฟล์แนบและความยาว conversation; ฉบับ unread อยู่บนสี `tint_of` ของผู้ส่งเอง (สีเรียบ
+  ระดับเดียว 14 % ทับ `layer_01`) หัวเรื่องหนา, ฉบับที่ flag มีธงสี signal, ฉบับที่เลือกมีขอบ `border_focus`
 - **หลายข้อความ (`reader/several`)** — reader แสดงกองการ์ด (ใหม่สุดบน อีกไม่เกินสองแผ่นข้างใต้), "N messages selected"
   และปุ่มหลักสองแถว (ทางเข้าหรือกลับ + Trash หรือลบถาวร / Read + Flag) ที่ reader แคบสุดก็พอดี; toolbar มีครบรวม Move to…
 - **context menu (`reader/menu`)** — คลิกขวา, ⌃-คลิก หรือปุ่ม Menu บนแถว → `MessageListHost::open_menu` → `reader::open_menu`:
@@ -1700,8 +1700,8 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 - **หน้า (`overview::view`)** — เต็มความกว้างของ board: วันที่ (eyebrow) + "Good morning, {ชื่อแรกของ account แรก}" ขนาด
   `display::banner`; **Waiting on you** (`overview-people`: แถบ face `LARGE` มีวงแหวน `overview-person-{id}` เหนือชื่อที่เรียกกัน
   ฉบับ unread ใหม่สุดก่อน ไม่เกิน 8 คน — อยู่ข้างคำทักทายเมื่อกว้างพอ ไม่งั้นลงบรรทัดใต้); **hero** (`overview-hero`: การ์ดบรรทัดเดียว
-  — ตัวเลข unread ขนาด hero ไล่สี `ring` + "from N people" หรือ "All caught up", กราฟแท่ง 7 วัน `overview-week` (role `img`
-  อ่านออกเป็นประโยคเดียว; วันนี้เป็นสี `ring`, วันที่ไม่มีเมลเป็นจุด), แล้วตัวนับ Today · Flagged · With files · Messages ที่ลงไปอยู่
+  — ตัวเลข unread ขนาด hero สี `signal` + "from N people" หรือ "All caught up", กราฟแท่ง 7 วัน `overview-week` (role `img`
+  อ่านออกเป็นประโยคเดียว; วันนี้เป็นสี `signal`, วันที่ไม่มีเมลเป็นจุด), แล้วตัวนับ Today · Flagged · With files · Messages ที่ลงไปอยู่
   ใต้ตัวเลขเมื่อหน้าแคบ)
 - **กด** — face ไหนก็ `OverviewHost::open(id)` = `App::choose(Event::Choose(id))` เหมือนกดการ์ดของฉบับนั้น (mark read, เวทีขึ้นแทน
   board); `overview::faces(host)` บอก address ของ face ที่แสดง ให้ `app/avatars` เตรียม logo
@@ -3134,22 +3134,22 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   อยู่) → หน้า (page) ที่ยกขึ้น → เวที (well) ที่จมกลับลงไปเท่าหน้าต่าง → การ์ดที่สว่างขึ้นอีกขั้น; ทางไปของหน้าต่างคือปุ่มกลมบน dock
   ไม่ใช่ list ให้อ่าน, เนื้อหาคือการ์ดบน board หรือเมลเดียวบนเวที; สีมาจาก "คน" (face) และ signal เท่านั้น ที่เหลือเงียบ; control เป็น capsule,
   ปุ่มไอคอนเป็นวงกลม, มุมทุกผิวเป็น continuous corner และซ้อนกันแบบ concentric (รัศมีลูก = รัศมีแม่ − ระยะห่าง); กระจก (glass)
-  ใช้กับ control ที่ลอยเท่านั้น สิ่งที่อ่านไม่เคยวางบนกระจก; action หลักของหน้าต่างมีหนึ่งเดียวและเป็นหมึกทึบ (`Contrast`)
+  ใช้กับ control ที่ลอยเท่านั้น สิ่งที่อ่านไม่เคยวางบนกระจก; **ไม่มี gradient**: ทุกผิวเป็นสีเรียบสีเดียว (face, การ์ด, ตัวเลข,
+  แท่งกราฟ, ขอบกระจก) ความลึกมาจากขั้นของความสว่างเท่านั้น; action หลักของหน้าต่างมีหนึ่งเดียวและเป็นหมึกทึบ (`Contrast`)
 - **สี (ink + signal)** — `Theme::new(accent)` สร้าง `Kit` จาก `PaletteSeed` ของทุก scheme ครั้งเดียว (light: หน้าต่าง #EEEEF1,
   page #FFFFFF, ink #0E0E11 · dark: หน้าต่าง #050506, page #0E0E11, ink #F5F5F7); `Theme::ore()` = `Theme::new(Accent::Ore)`
   - **`Pages`** — `Scheme::pages` คือ Kit สว่างและ Kit มืดที่เมลวาดบนตามสีที่หน้าออกแบบไว้ ไม่ว่า appearance ไหน (ทั้งสองแบบมีใน
     ทุก `Scheme` และตาม contrast ของมัน)
-  - **`ring`** — `Scheme::ring`: gradient สองสีจาก signal (ember → กุหลาบ, หมุน hue `RING_TURN` ใน OKLCH) — วงแหวนรอบ face ที่มี
-    ของรอ, ตัวเลข unread ของ overview และแท่ง "วันนี้"; ตาม accent ที่ผู้ใช้เลือกเหมือน signal
-  - **`tints`** — `Scheme::tints`: 8 สี OKLCH (`Tint { from, to, ink }`: gradient ของวงกลม + สีตัวอักษรบนมัน) สำหรับ face, การ์ดของเมล unread
-    และ profile ของคนคนนั้น (สีเดียวกับ face ของเขา จางเป็น gradient บน `layer_01`) และชนิดไฟล์ เท่านั้น; `Scheme::tint_of(name)` เลือกจากชื่อ (FNV-1a ของชื่อที่ trim และเป็น ASCII ตัวเล็ก) คนเดิมหรือนามสกุลไฟล์เดิมจึงได้สีเดิม
+  - **`tints`** — `Scheme::tints`: 8 สี OKLCH (`Tint { fill, ink }`: สีเรียบของวงกลม + สีตัวอักษรบนมัน) สำหรับ face, การ์ดของเมล
+    unread และ profile ของคนคนนั้น (สีเดียวกับ face ของเขา ระดับเดียวจาง ๆ ทับ `layer_01`) และชนิดไฟล์ เท่านั้น;
+    `Scheme::tint_of(name)` เลือกจากชื่อ (FNV-1a ของชื่อที่ trim และเป็น ASCII ตัวเล็ก) คนเดิมหรือนามสกุลไฟล์เดิมจึงได้สีเดิม
     ทุกที่ทุกครั้ง — `ore-ui` ไม่รู้ว่าชื่อนั้นคือ email
   - **รูปทรง** — `RADIUS` xs 6 · sm 10 · md 14 · lg 22 · xl 30; `capsules(kit)` ทำให้ control ของ rune-kit ปลายมน; popup เป็นกระจกฝ้า
-  - **signal** (และ `ring` ที่มาจากมัน) ใช้เฉพาะ unread, flag และ "ตอนนี้" ของปฏิทิน (เส้นเวลาปัจจุบัน, วงกลมของวันนี้ในหัววัน mini month และ Year,
+  - **signal** ใช้เฉพาะ unread (วงแหวนรอบ face ที่มีของรอ, ตัวเลขของ overview, แท่ง "วันนี้"), flag และ "ตอนนี้" ของปฏิทิน (เส้นเวลาปัจจุบัน, วงกลมของวันนี้ในหัววัน mini month และ Year,
     ชื่อเดือนนี้ใน Year) — accent ของ kit มาจาก signal จึงไม่ใช้ `bg_accent`/`text_accent` แทนสีอื่นในปฏิทิน; ตัวอักษรบน signal
     เป็นสีขาว (`alternateSelectedControlTextColor` ของต้นฉบับ) จึงอ่านได้บน accent ทุกสี
   - **`Accent`** — `Ore`: ember (#E8501C / #FF6B3D) ของ Ore เอง | `Chosen(SystemAccent)`: accent ที่ผู้ใช้เลือกใน
-    System Settings › Appearance แทน ember ทั้งสอง appearance เหมือนที่ AppKit ทำกับต้นฉบับ (wash, หมึก และหน้าคงเดิม).
+    System Settings › Appearance แทน ember ทั้งสอง appearance เหมือนที่ AppKit ทำกับต้นฉบับ (หมึก และหน้าคงเดิม).
     `app/accent`: Rune ให้สีปัจจุบันของ accent (`rune::system_accent()`, อัปเดตและวาดหน้าต่างใหม่เองเมื่อผู้ใช้เปลี่ยน) แต่แยก
     Multicolor ออกจากสีน้ำเงินที่เลือกไม่ได้ (ทั้งคู่รายงานน้ำเงินของ macOS) Ore จึงถาม defaults ว่ามี `AppleAccentColor` ไหม
     (`AccentSetting::chosen`; ไม่มี = Multicolor ซึ่งให้แต่ละแอปใช้สีของตัวเอง) บน worker "ore-accent" — ตอน `App` เริ่มก่อน
@@ -3164,11 +3164,11 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 - **surface** — `ore_ui::surface`: `window(k, content)` พื้นของหน้าต่างเอง (`bg_deep`) ใต้สิ่งที่อยู่นอกหน้า เช่น rail — สีเดียวกับ
   pane ของ rune-kit ทั้งสอง appearance, `well(k, content)` เวทีที่จมลงในหน้า (พื้น `bg_deep`, รัศมี = `radius.lg − WELL_INSET` ตามมุมของหน้า),
   `card` (ผิวของตัวเองบนหน้า: `layer_01` + เส้นบาง `hairline`), `tile` (การ์ดไม่มีขอบ หนึ่งในหลายอันที่เหมือนกัน),
-  `glass(k, content, height)` (capsule กระจก: blur ฉากหลัง + ขอบรับแสง + เงานุ่ม — แถบที่ลอย), `cluster` (กลุ่มปุ่มบนกระจกชิ้นเดียว
+  `glass(k, content, height)` (capsule กระจก: blur ฉากหลัง + ขอบเส้นเดียวสม่ำเสมอ + เงานุ่ม — แถบที่ลอย), `cluster` (กลุ่มปุ่มบนกระจกชิ้นเดียว
   สูง `CLUSTER` 32), `dock(k, places)` (คอลัมน์ปุ่มกลมบนกระจกชิ้นสูงชิ้นเดียว กว้าง `DOCK` 48 ลอยข้างหน้า: ทางไปของหน้าต่าง),
   `LINE` (เส้น 1 pt); test ใน `surface/tests.rs`
 - **face** — `ore_ui::face`: `Face::new(initials).tint(..).logo(..).size(..).ringed(..).build(scheme)` — วงกลมขนาด `SMALL` 24 /
-  `SIZE` 40 / `LARGE` 56: logo บน `logo_ground` หรือ initials บน gradient ของ `Tint`; `ringed` วาดวงแหวน `ring` รอบนอกโดยไม่กินที่
+  `SIZE` 40 / `LARGE` 56: logo บน `logo_ground` หรือ initials บนสีเรียบของ `Tint`; `ringed` วาดวงแหวนสี `signal` รอบนอกโดยไม่กินที่
   (face ที่มีวงแหวนอยู่ตำแหน่งเดียวกับที่ไม่มี); `stack(faces, size, ground)` ซ้อน face เป็นกลุ่ม คั่นด้วยขอบสีพื้น; ซ่อนจาก assistive
   technology (ชื่ออยู่ข้าง ๆ); test ใน `face/tests.rs`
 - **prose** — `ore_ui::prose` สำหรับเนื้อหาที่อ่านยาว (เนื้อหาเมล): ระยะระหว่าง block/รายการ, หัวข้อ 3 ระดับ, pre;
@@ -3193,11 +3193,6 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   scheme แบบ `Increased` ใช้ `Kit::increased_contrast` (คำและไอคอนที่จางเข้าใกล้หมึก, เส้นขอบเข้มขึ้น; หมึก หน้า และ signal
   คงเดิม) และบอก `contrast` ไว้ให้ view ที่จางหรือตีเส้นตามกฎของตัวเอง: event ในปฏิทินไม่จาง (จบแล้ว, ปฏิเสธ) และมีเส้นรอบทุกอัน
   (`Look::opacity`, `Look::paint`)
-- **wash** — `ore_ui::wash::view(scheme, cx)`: แสงสีอ่อนตามขอบบนของเวที — อุ่น (ember) ทางซ้าย เย็น (ม่วง) ทางขวา (`Scheme::wash`)
-  จางลงจนหมดที่ `DEPTH` (240 pt, `clip_fade_linear`) ให้หัวของสิ่งที่อยู่บนเวทีมีบรรยากาศ ส่วนที่อ่านข้างล่างอยู่บนพื้นเรียบ; Reduce
-  Transparency หรือ Increase Contrast → `None` (สีเรืองหลังตัวอักษรมีแต่ลดความชัด). ไม่รับ input สิ่งที่อยู่ใต้มันยังกดได้.
-  `shell/view.rs` ปักมันไว้ที่ขอบบนใน well ของเวที (`stage`) ใต้ reader; board, คิว, toolbar, sidebar, ครึ่งปฏิทิน และ panel
-  ที่ลอย (Settings, sheet) ไม่มี wash. test ใน `wash/tests.rs` และ `shell/view/tests.rs`
 - **popover** — `Scheme::new` เปิด `kit.popover_escape`: Escape ปิด popover (เช่น Outbox) แบบเดียวกับ menu และ dialog
 - **format** — `ore_ui::format`: วันที่ในรายการ/header, `time_of_day` ("14:05"), ขนาดไฟล์; อ่านนาฬิกาด้วย `now()` และ zone ด้วย `zone()`
   (ระบบตอบครั้งหนึ่งแล้วจำไว้หลายนาที; `reread_zone()` ให้ครั้งถัดไปถามใหม่ — `App::focus` เมื่อหน้าต่างกลับมา และการสลับมา

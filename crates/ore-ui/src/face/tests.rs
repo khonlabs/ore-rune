@@ -71,8 +71,8 @@ fn the_tints_are_told_apart_and_carry_white_initials() {
 
     for (i, tint) in scheme.tints.iter().enumerate() {
         assert!(scheme.tints[i + 1..].iter().all(|other| other != tint), "tint {i} is its own");
-        // White on the darker end of the disc reads as large text does (3:1).
-        let (ink, ground) = (tint.ink.luminance(), tint.to.luminance());
+        // White on the disc reads as large text does (3:1).
+        let (ink, ground) = (tint.ink.luminance(), tint.fill.luminance());
         assert!((ink + 0.05) / (ground + 0.05) >= 3.0, "tint {i}");
     }
 }

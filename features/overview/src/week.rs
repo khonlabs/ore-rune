@@ -2,8 +2,6 @@
 //! own colours. A day nothing came on keeps its place as a dot, so the week reads as seven days
 //! whatever came.
 
-use std::f32::consts::PI;
-
 use ore_core::Timestamp;
 use ore_core::glance::{DAYS, Days, Glance};
 use ore_ui::{Scheme, display, format, space};
@@ -39,10 +37,7 @@ fn day(count: usize, fullest: usize, began: Timestamp, is_today: bool, scheme: &
     let height = BAR + (TALLEST - BAR) * share;
     let bar = el().w(BAR).h(height).radius(BAR / 2.0);
     let bar = match (is_today, count) {
-        (true, _) => {
-            let [top, foot] = scheme.ring;
-            bar.linear_gradient(PI, [(0.0, top), (1.0, foot)])
-        }
+        (true, _) => bar.fill(scheme.signal),
         (false, 0) => bar.fill(quiet(scheme, 0.10)),
         (false, _) => bar.fill(quiet(scheme, 0.26)),
     };

@@ -2,18 +2,12 @@
 //! how many people, beside the week's mail as a chart, then the counts of what the scope holds.
 //! One line of it across a wide page; the counts step under the figure where the page is narrow.
 
-use std::f32::consts::PI;
-
 use ore_core::glance::{Days, Glance};
 use ore_ui::{Scheme, display, icons, space, surface};
-use rune::{El, Gradient, Icon, col, el, icon, row, text};
+use rune::{El, Icon, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use crate::{OverviewHost, week};
-
-/// How far the glow behind the figure reaches, and how strong it is where it starts.
-const GLOW: f32 = 56.0 * space::GRID;
-const GLOW_STRENGTH: f32 = 0.26;
 
 /// The mark that says nothing waits, and the disc it stands on.
 const MARK: f32 = 3.0 * space::GRID;
@@ -54,9 +48,6 @@ pub(crate) fn view<H: OverviewHost>(host: &H, glance: &Glance, days: Days, schem
         .child(count(k, "overview-files", &icons::PAPERCLIP, glance.with_files, "With files"))
         .child(rule())
         .child(count(k, "overview-total", &icons::MAIL, glance.total, "Messages"));
-    // The signal glows out of the corner the figure stands in, while anything waits.
-    let [warm, cool] = scheme.ring;
-    let glow = if glance.is_caught_up() { k.c.text_faint } else { warm };
     let card = row()
         .key("overview-hero")
         .w_full()
@@ -66,22 +57,13 @@ pub(crate) fn view<H: OverviewHost>(host: &H, glance: &Glance, days: Days, schem
         .items_end()
         .child(leading)
         .child(counts);
-    surface::card(k, card).radius(k.radius.lg).radial_gradient(
-        [0.0, 0.0],
-        GLOW,
-        [(0.0, k.alpha(glow, GLOW_STRENGTH)), (0.55, k.alpha(cool, GLOW_STRENGTH / 3.0)), (1.0, k.alpha(cool, 0.0))],
-    )
+    surface::card(k, card).radius(k.radius.lg)
 }
 
-/// The figure, in the signal's own colours, beside what it counts and who it is from.
+/// The figure, in the signal, beside what it counts and who it is from.
 fn waiting(glance: &Glance, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let [top, foot] = scheme.ring;
-    let figure = text(glance.unread.to_string())
-        .key("overview-unread")
-        .font(display::hero(k))
-        .color(top)
-        .text_gradient(Gradient::linear(PI, [(0.0, top), (1.0, foot)]));
+    let figure = text(glance.unread.to_string()).key("overview-unread").font(display::hero(k)).color(scheme.signal);
     let from = match glance.writers.len() {
         1 => "from 1 person".to_owned(),
         people => format!("from {people} people"),

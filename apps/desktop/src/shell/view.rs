@@ -13,7 +13,7 @@ use ore_feature_settings as settings;
 use ore_feature_sidebar as sidebar;
 use ore_ui::split::DetailSplit;
 use ore_ui::surface::{self, LINE};
-use ore_ui::{Contrast, Scheme, icons, space, wash, widgets};
+use ore_ui::{Contrast, Scheme, icons, space, widgets};
 use rune::{Cx, El, Spring, Transition, col, el, row};
 use rune_kit::shell::{PaneMotion, SidebarPeek, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
@@ -36,7 +36,7 @@ const TITLE_BAR: f32 = 6.0 * space::GRID;
 /// The window: the rail down its leading edge, then the half that shows as a page in rune-kit's
 /// window shell, the composers docked over the foot of its content. The mail's page is the board,
 /// every message a card under the mail at a glance; while a message is read it is the stage, a
-/// well sunk into the page and lit from its top, with who the message is with and the list as a
+/// well sunk into the page, with who the message is with and the list as a
 /// queue beside it. The calendar's is its sidebar beside its page. The assistant's panel, while
 /// open, stands on the far side of the mail, the composers docked beside it so both show; in a
 /// window too narrow for that it lies over the mail. The toolbar carries the half's own: the way
@@ -194,7 +194,7 @@ fn mail(s: &App, scheme: &Scheme, cx: &Cx<App>) -> El {
 /// the window has the room ([`room::has_aside`]): the stage alone where it hasn't, the same
 /// element either way, so the message stays where it was read to as the window is resized.
 fn reading(s: &App, scheme: &Scheme, shown: El, cx: &Cx<App>) -> El {
-    let stage = stage(scheme, shown, cx);
+    let stage = stage(scheme, shown);
     if !room::has_aside(cx.window_size().0) {
         return DetailSplit::alone("stage-aside", stage.pr(surface::WELL_INSET));
     }
@@ -226,12 +226,10 @@ fn aside(s: &App, scheme: &Scheme, cx: &Cx<App>) -> El {
         .child(el().w_full().grow(1.0).min_h(0.0).child(queue))
 }
 
-/// What a message is read on: a well sunk into the page, the wash along its top, `shown` on it.
-/// The page shows round the well at the window's side and its foot.
-fn stage(scheme: &Scheme, shown: El, cx: &Cx<App>) -> El {
-    // Under what the stage shows, which paints over it and takes the presses.
-    let wash = wash::view(scheme, cx).map(|wash| wash.pin(Some(0.0), Some(0.0), Some(0.0), None));
-    let stage = el().key("well").w_full().h_full().child_exit(Transition::none()).children(wash).child(shown);
+/// What a message is read on: a well sunk into the page, `shown` on it. The page shows round the
+/// well at the window's side and its foot.
+fn stage(scheme: &Scheme, shown: El) -> El {
+    let stage = el().key("well").w_full().h_full().child_exit(Transition::none()).child(shown);
     let well = surface::well(&scheme.kit, stage);
     el().w_full().h_full().pl(surface::WELL_INSET).pb(surface::WELL_INSET).child(well)
 }

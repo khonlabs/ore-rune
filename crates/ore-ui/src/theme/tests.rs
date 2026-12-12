@@ -63,9 +63,9 @@ fn an_accent_the_person_chose_takes_embers_place_in_either_appearance() {
         ore.scheme(false, Contrast::Standard).kit.c.bg_base
     );
     assert_eq!(
-        theme.scheme(true, Contrast::Standard).wash,
-        ore.scheme(true, Contrast::Standard).wash,
-        "the page and wash stay"
+        theme.scheme(true, Contrast::Standard).kit.c.bg_deep,
+        ore.scheme(true, Contrast::Standard).kit.c.bg_deep,
+        "the page and the window stay"
     );
 }
 
@@ -85,20 +85,6 @@ fn messages_are_drawn_on_the_page_their_colours_were_chosen_for_in_either_appear
             assert_eq!(scheme.pages.dark.c.text_muted, dark.kit.c.text_muted, "at the same contrast");
             assert!(!scheme.pages.light.dark && scheme.pages.dark.dark);
         }
-    }
-}
-
-#[test]
-fn the_ring_runs_from_the_signal_toward_rose_as_light_and_as_vivid() {
-    let theme = Theme::ore();
-    for dark in [false, true] {
-        let scheme = theme.scheme(dark, Contrast::Standard);
-        let [top, foot] = scheme.ring.map(|color| color.to_oklab());
-
-        assert_eq!(scheme.ring[0], scheme.signal);
-        assert!((top[0] - foot[0]).abs() < 0.001, "as light");
-        assert!((top[1].hypot(top[2]) - foot[1].hypot(foot[2])).abs() < 0.001, "as vivid");
-        assert!(foot[2] < top[2], "turned from yellow toward blue: rose");
     }
 }
 

@@ -16,6 +16,8 @@ use crate::space;
 /// leaves out under Reduce Transparency.
 const GLASS_BLUR: f32 = 20.0;
 const GLASS_FILL: f32 = 0.78;
+/// How much of the ink the edge of a piece of glass takes: one even line round it.
+const GLASS_EDGE: f32 = 0.10;
 
 /// How wide a line between two things is.
 pub const LINE: f32 = 1.0;
@@ -49,7 +51,7 @@ pub fn tile(k: &Kit, content: El) -> El {
 }
 
 /// `content` as glass, its ends round as a capsule `height` points tall: a bar of controls that
-/// floats over the page, catching light along its top edge and lifted off the page by a soft
+/// floats over the page, edged by one even line and lifted off the page by a soft
 /// shadow.
 pub fn glass(k: &Kit, content: El, height: f32) -> El {
     let c = &k.c;
@@ -58,7 +60,7 @@ pub fn glass(k: &Kit, content: El, height: f32) -> El {
         .radius(height / 2.0)
         .fill(k.alpha(c.layer_02, GLASS_FILL))
         .backdrop_blur(GLASS_BLUR)
-        .border_gradient(1.0, k.alpha(c.text_base, 0.16), k.alpha(c.text_base, 0.04))
+        .border(LINE, k.alpha(c.text_base, GLASS_EDGE))
         .box_shadow(Shadow { y: space::SM, blur: space::LG, color: shade(0.28), ..Shadow::default() })
 }
 
@@ -75,7 +77,7 @@ pub fn cluster(k: &Kit, controls: El) -> El {
         .center_y()
         .radius(CLUSTER / 2.0)
         .fill(k.alpha(c.layer_02, GLASS_FILL))
-        .border_gradient(1.0, k.alpha(c.text_base, 0.12), k.alpha(c.text_base, 0.03))
+        .border(LINE, k.alpha(c.text_base, GLASS_EDGE))
 }
 
 /// How wide a [`dock`] is: a large control and the glass round it.
@@ -92,7 +94,7 @@ pub fn dock(k: &Kit, places: El) -> El {
         .items_center()
         .radius(DOCK / 2.0)
         .fill(k.alpha(c.layer_02, GLASS_FILL))
-        .border_gradient(1.0, k.alpha(c.text_base, 0.14), k.alpha(c.text_base, 0.03))
+        .border(LINE, k.alpha(c.text_base, GLASS_EDGE))
         .box_shadow(Shadow { y: space::SM, blur: space::LG, color: shade(0.24), ..Shadow::default() })
 }
 

@@ -6,8 +6,6 @@
 //! A face stands beside the person's name, which says who they are to assistive technology, so
 //! the disc says nothing itself.
 
-use std::f32::consts::PI;
-
 use rune::{Color, El, Image, SurfaceFit, TextStyle, el, row, text};
 
 use crate::{Scheme, Tint, space};
@@ -79,7 +77,7 @@ impl<'a> Face<'a> {
         self
     }
 
-    /// Rings it, where `ringed`, in the scheme's ring: something of theirs waits for the person.
+    /// Rings it, where `ringed`, in the scheme's signal: something of theirs waits for the person.
     pub fn ringed(mut self, ringed: bool) -> Self {
         self.ringed = ringed;
         self
@@ -96,11 +94,7 @@ impl<'a> Face<'a> {
                 .border(1.0, k.c.border_muted)
                 .padding(size * LOGO_INSET)
                 .child(el().w_full().h_full().pixels_fit(logo.pixels(), SurfaceFit::Fit)),
-            (None, Some(tint)) => disc
-                .fill(tint.to)
-                .linear_gradient(PI, [(0.0, tint.from), (1.0, tint.to)])
-                .center()
-                .child(self.letters(tint.ink)),
+            (None, Some(tint)) => disc.fill(tint.fill).center().child(self.letters(tint.ink)),
             (None, None) => disc.fill(k.c.layer_02).center().child(self.letters(k.c.text_muted)),
         };
         if !self.ringed {
@@ -108,12 +102,11 @@ impl<'a> Face<'a> {
         }
         // Round the disc, off its edge: it takes no room, so a ringed face stands where a plain
         // one does.
-        let [top, foot] = scheme.ring;
         let reach = -(RING + GAP);
         let ring = el()
             .pin(Some(reach), Some(reach), Some(reach), Some(reach))
             .radius(size / 2.0 - reach)
-            .border_gradient(RING, top, foot)
+            .border(RING, scheme.signal)
             .a11y_hidden();
         disc.child(ring)
     }

@@ -4,8 +4,6 @@
 //!
 //! A message the person wrote themself shows whoever it went to first: the other end of it.
 
-use std::f32::consts::PI;
-
 use ore_core::glance::Correspondence;
 use ore_core::{Address, MailStore, Message, Selection};
 use ore_ui::face::{self, Face};
@@ -15,8 +13,8 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use crate::ReaderHost;
 
-/// How strong their own colour is behind their face, at the card's head, and at its foot.
-const TINTED: [f32; 2] = [0.34, 0.04];
+/// How strong their own colour is over the card's.
+const TINTED: f32 = 0.14;
 
 /// Who the open message is with, on a card of their own: none while no one message is open.
 pub fn profile<H: ReaderHost>(host: &H, scheme: &Scheme) -> Option<El> {
@@ -66,12 +64,9 @@ pub fn profile<H: ReaderHost>(host: &H, scheme: &Scheme) -> Option<El> {
         .child(head)
         .child(counts)
         .child(all_mail::<H>(who, k));
-    // Their colour, strongest behind their face and all but gone where the figures are.
-    let tint = scheme.tint_of(&who.email);
-    let [head_tint, foot_tint] = TINTED;
-    let lit =
-        [(0.0, k.on(k.alpha(tint.from, head_tint), c.layer_01)), (1.0, k.on(k.alpha(tint.to, foot_tint), c.layer_01))];
-    Some(surface::card(k, card).radius(k.radius.lg).linear_gradient(PI, lit))
+    // Their colour, one even shade of it over the card's own.
+    let tinted = k.on(k.alpha(scheme.tint_of(&who.email).fill, TINTED), c.layer_01);
+    Some(surface::card(k, card).radius(k.radius.lg).fill(tinted))
 }
 
 /// The other end of `message`: whoever wrote it, or, where the person did, whoever it went to
