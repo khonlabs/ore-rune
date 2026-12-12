@@ -26,6 +26,8 @@ pub(crate) struct Host {
     menu: Vec<MessageId>,
     /// The drafts the list asked to be gone on with.
     edited: Vec<MessageId>,
+    /// What a row's own buttons asked done, to which row, each time.
+    pub(crate) acts: Vec<(MessageId, RowAct)>,
     /// How the open scope's older mail stands on its servers.
     older: OlderMail,
     /// Each time the list asked for older mail, whether it asked again after a failure.
@@ -69,6 +71,10 @@ impl MessageListHost for Host {
 
     fn menu_messages(&self) -> &[MessageId] {
         &self.menu
+    }
+
+    fn act(&mut self, row: MessageId, act: RowAct, _: &mut rune::Tx) {
+        self.acts.push((row, act));
     }
 
     fn edit_draft(&mut self, message: MessageId) {
@@ -149,6 +155,7 @@ pub(crate) fn host(scope: Scope) -> Host {
         excerpts: Vec::new(),
         menu: Vec::new(),
         edited: Vec::new(),
+        acts: Vec::new(),
         older: OlderMail::None,
         loads: Vec::new(),
         can_search: false,
@@ -818,4 +825,21 @@ fn another_mailbox_crossfades_the_list() {
     rt.frame(1.0);
     assert!(drawn(&rt, &from).is_none());
     assert_eq!(drawn(&rt, &to).map(|list| list.opacity), Some(1.0));
+}
+
+#[test]
+fn a_row_names_the_labels_it_wears_but_the_one_the_list_shows() {
+    let named = |rt: &Runtime<Host>, id: MessageId| {
+        let key = format!("message-{}", id.0);
+        let row = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key.as_str()));
+        row.and_then(|row| row.label).unwrap_or_default()
+    };
+    let rt = window(Scope::Mailbox(fixture::WORK_INBOX));
+    let design = rt.state.store.messages_in(Scope::Mailbox(fixture::DESIGN))[0];
+    assert!(named(&rt, design).ends_with(", labelled Design"), "{}", named(&rt, design));
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|text| text == "Design"), "the chip shows");
+
+    let rt = window(Scope::Mailbox(fixture::DESIGN));
+    assert!(!named(&rt, design).contains("labelled"), "the list shows Design: no chip says so again");
 }

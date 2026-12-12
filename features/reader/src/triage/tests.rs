@@ -224,3 +224,35 @@ fn moving_out_of_the_open_label_takes_that_label_off() {
     settle(&mut rt);
     assert_eq!(mailboxes(&rt, design), [fixture::RELEASE], "out of the Inbox and Design both");
 }
+
+#[test]
+fn label_as_puts_a_label_on_and_takes_it_off_leaving_the_rest() {
+    let store = fixture::demo();
+    let design = store.messages_in(Scope::Mailbox(fixture::DESIGN))[0];
+    let mut rt = reading(store, Scope::Mailbox(fixture::WORK_INBOX), design, Document::default());
+    assert_eq!(keys(Command::LabelAs).single, Some('l'));
+    rt.click("reader-label");
+    settle(&mut rt);
+    let item = |label: MailboxId| format!("label-as-{}", label.0);
+    assert!(rt.find(&item(fixture::DESIGN)).is_some());
+    assert!(rt.find(&item(fixture::WORK_INBOX)).is_none(), "Gmail's own places aren't the person's labels");
+
+    rt.click(&item(fixture::RELEASE));
+    settle(&mut rt);
+    let wears = |rt: &Runtime<Host>| mailboxes(rt, design);
+    assert!(wears(&rt).contains(&fixture::RELEASE) && wears(&rt).contains(&fixture::DESIGN), "{:?}", wears(&rt));
+    assert!(wears(&rt).contains(&fixture::WORK_INBOX), "labelling moves nothing");
+    assert!(!rt.state.reader.is_asking(), "the menu closed");
+
+    assert!(run_now(&mut rt, Command::LabelAs));
+    rt.click(&item(fixture::DESIGN));
+    settle(&mut rt);
+    assert!(!wears(&rt).contains(&fixture::DESIGN), "a label every one wears comes off");
+}
+
+#[test]
+fn mail_in_folders_has_no_label_as() {
+    let (mut rt, _) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    assert!(rt.find("reader-label").is_none());
+    assert!(!run_now(&mut rt, Command::LabelAs));
+}

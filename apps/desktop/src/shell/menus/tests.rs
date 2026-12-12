@@ -122,6 +122,7 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
             "Move to Trash",
             "Move to Inbox",
             "Move to…",
+            "Label as…",
             "—",
             "Mark as Read",
             "Mark as Unread",

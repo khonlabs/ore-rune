@@ -32,11 +32,16 @@ fn halves() -> Mods {
     }
 }
 
-/// Asserts that among `keys`, every key a half reads, a single key or a chord does one thing.
+/// Asserts that among `keys`, every key a half reads, a single key (after its lead, if any) or a
+/// chord does one thing, and a key that leads others does nothing on its own.
 fn one_thing_each(keys: &[Keys], half: &str) {
-    let singles: Vec<char> = keys.iter().filter_map(|keys| keys.single).collect();
+    let singles: Vec<(Option<char>, char)> =
+        keys.iter().filter_map(|keys| keys.single.map(|single| (keys.lead, single))).collect();
     let distinct = singles.iter().collect::<HashSet<_>>().len();
     assert_eq!(distinct, singles.len(), "in {half} a single key does one thing: {singles:?}");
+    for lead in keys.iter().filter_map(|keys| keys.lead) {
+        assert!(!singles.contains(&(None, lead)), "in {half} {lead} leads others, so it does nothing alone");
+    }
     let chords: Vec<Chord> = keys.iter().flat_map(|keys| keys.chords.iter().copied()).collect();
     for (i, chord) in chords.iter().enumerate() {
         let again = chords[i + 1..].iter().any(|other| chord.same_keys(other, KeyPlatform::current()));
@@ -366,10 +371,10 @@ fn command_plus_and_minus_set_what_messages_say_larger_and_smaller_and_command_z
 fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
     let groups = shortcuts();
     let titles: Vec<&str> = groups.iter().map(|group| group.title).collect();
-    let mail = ["Mail", "Message List", "Messages", "Answering", "Conversation", "View", "Writing"];
+    let mail = ["Mail", "Message List", "Go To", "Messages", "Answering", "Conversation", "View", "Writing"];
     assert_eq!(
         titles,
-        ["Mail", "Message List", "Messages", "Answering", "Conversation", "Calendar", "View", "Writing"]
+        ["Mail", "Message List", "Go To", "Messages", "Answering", "Conversation", "Calendar", "View", "Writing"]
     );
     let listed: Vec<Shortcut> = groups.iter().flat_map(|group| group.shortcuts.iter().copied()).collect();
     let keys_of = |titles: &[&str]| -> Vec<Keys> {
@@ -524,4 +529,104 @@ fn each_line_of_the_shortcuts_page_has_a_key_of_its_own() {
     let mut seen = std::collections::HashSet::new();
     let twice: Vec<&String> = lines.iter().filter(|key| !seen.insert(*key)).collect();
     assert!(twice.is_empty(), "lines keyed alike: {twice:?}");
+}
+
+#[test]
+fn x_checks_rows_as_j_moves_on_and_e_archives_the_checked_ones() {
+    let (mut rt, _woken, open) = reading_inbox();
+    let listed = rows(&rt.state);
+    type_key(&mut rt, 'x');
+    assert_eq!(rt.state.selection.open(), None, "a checked row is not open");
+    type_key(&mut rt, 'j');
+    type_key(&mut rt, 'j');
+    assert_eq!(rt.state.selection.cursor(), Some(listed[2]), "the keyboard moved on");
+    type_key(&mut rt, 'x');
+    let mut checked: Vec<MessageId> = rt.state.selection.messages().collect();
+    checked.sort_unstable();
+    let mut wanted = vec![open, listed[2]];
+    wanted.sort_unstable();
+    assert_eq!(checked, wanted, "the row passed over stays unchecked");
+
+    type_key(&mut rt, 'e');
+    assert!(filed_in(&rt, open, fixture::PERSONAL_ARCHIVE));
+    assert!(filed_in(&rt, listed[2], fixture::PERSONAL_ARCHIVE));
+    assert!(filed_in(&rt, listed[1], fixture::PERSONAL_INBOX), "unchecked, kept");
+}
+
+#[test]
+fn j_opens_the_next_row_while_one_is_open_and_o_u_open_and_close() {
+    let (mut rt, _woken, open) = reading_inbox();
+    let listed = rows(&rt.state);
+    type_key(&mut rt, 'j');
+    assert_eq!(rt.state.selection.open(), Some(listed[1]));
+    type_key(&mut rt, 'u');
+    assert_eq!(rt.state.selection.open(), None, "u goes back to the list");
+    type_key(&mut rt, 'o');
+    assert_eq!(rt.state.selection.open(), Some(listed[1]), "o opens the row the list kept its place on");
+    type_key(&mut rt, 'k');
+    assert_eq!(rt.state.selection.open(), Some(open));
+}
+
+#[test]
+fn g_then_a_letter_goes_to_a_mailbox_and_waits_for_no_longer_than_a_moment() {
+    let (mut rt, _woken, _) = reading_inbox();
+    type_key(&mut rt, 'g');
+    type_key(&mut rt, 's');
+    assert_eq!(rt.state.scope, Scope::Flagged);
+    type_key(&mut rt, 'g');
+    type_key(&mut rt, 'd');
+    assert_eq!(rt.state.scope, Scope::Mailbox(fixture::PERSONAL_DRAFTS), "the first account's Drafts");
+    type_key(&mut rt, 'g');
+    type_key(&mut rt, 'i');
+    assert_eq!(rt.state.scope, Scope::AllInboxes);
+
+    // A g left waiting too long leads nothing: the i after it moves to the Inbox as i alone would.
+    rt.state.open_scope(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    type_key(&mut rt, 'g');
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+    }
+    type_key(&mut rt, 't');
+    assert_eq!(rt.state.scope, Scope::Mailbox(fixture::PERSONAL_INBOX), "t alone does nothing here");
+}
+
+#[test]
+fn star_then_a_letter_checks_a_kind_of_row() {
+    let (mut rt, _woken, open) = reading_inbox();
+    type_key(&mut rt, 'U');
+    let kind = |rt: &Runtime<App>, read: bool| -> Vec<MessageId> {
+        let mut ids: Vec<MessageId> = rows(&rt.state)
+            .into_iter()
+            .filter(|id| rt.state.store.message(*id).is_some_and(|m| m.is_read() == read))
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let checked = |rt: &Runtime<App>| -> Vec<MessageId> {
+        let mut ids: Vec<MessageId> = rt.state.selection.messages().collect();
+        ids.sort_unstable();
+        ids
+    };
+    let unread = kind(&rt, false);
+    assert!(unread.contains(&open));
+    type_key(&mut rt, '*');
+    type_key(&mut rt, 'u');
+    assert_eq!(checked(&rt), unread);
+    assert_eq!(kind(&rt, false), unread, "checking reads nothing");
+    type_key(&mut rt, '*');
+    type_key(&mut rt, 'a');
+    assert_eq!(checked(&rt).len(), rows(&rt.state).len());
+    type_key(&mut rt, '*');
+    type_key(&mut rt, 'n');
+    assert!(rt.state.selection.is_empty());
+}
+
+#[test]
+fn z_takes_back_and_question_mark_lists_the_keys() {
+    let (mut rt, _woken, open) = reading_inbox();
+    type_key(&mut rt, 'e');
+    type_key(&mut rt, 'z');
+    assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
+    type_key(&mut rt, '?');
+    assert_eq!(rt.state.settings.page(), Some(Page::Shortcuts));
 }

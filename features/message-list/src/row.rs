@@ -2,13 +2,13 @@ use std::rc::Rc;
 
 use ore_core::search::word_ranges;
 use ore_core::selection::Event as Choice;
-use ore_core::{Message, MessageId, Timestamp};
+use ore_core::{Message, MessageId, Scope, Timestamp};
 use ore_ui::face::Face;
 use ore_ui::{Scheme, format, icons, space, surface, widgets};
 use rune::{El, Mods, PointerPress, Tx, col, el, icon, row, text};
 
 use crate::search::Marks;
-use crate::{MessageListHost, ROW_HEIGHT, carrying, rows};
+use crate::{MessageListHost, ROW_HEIGHT, carrying, hover, rows};
 
 /// The row's key in the virtual list: stable for the message wherever it sits.
 pub(crate) fn key(id: MessageId) -> String {
@@ -25,7 +25,7 @@ struct Found<'a> {
 /// Row `i`. A virtual row is built lazily, so it looks its message up again rather than trusting
 /// what the list saw when it was laid out. A draft's row goes on with it on a double-click, as a
 /// file opens from a list of files, and any row is carried out of the list by a press that
-/// travels ([`carrying`]).
+/// travels ([`carrying`]). The pointer over a row shows what it offers ([`hover`]).
 pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>, now: Timestamp) -> El {
     let store = host.store();
     let Some(message) = rows(host).get(i).and_then(|id| store.message(*id)) else {
@@ -37,8 +37,12 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
         .shown()
         .map(|found| Found { marks: &found.marks, excerpt: list.excerpts.get(&found.marks.body, message.id) });
     let id = message.id;
+    let chosen = host.selection().contains(id);
     let look = Look {
-        chosen: host.selection().contains(id),
+        chosen,
+        // Chosen with none open: Gmail's checked rows.
+        checked: chosen && host.selection().open().is_none(),
+        cursor: host.selection().cursor() == Some(id),
         in_menu: host.menu_messages().contains(&id),
         carried: list.carried.contains(&id),
     };
@@ -48,7 +52,20 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
         .logo(host.logo(&message.from.email))
         .ringed(!message.is_read())
         .build(scheme);
-    let row = carrying::source::<H>(content::<H>(message, found, look, face, scheme, now), id, scheme);
+    // The labels it wears besides the one the list shows, as Gmail's chips before the subject.
+    let labels: Vec<String> = store
+        .labels_of(message)
+        .into_iter()
+        .filter(|label| host.scope() != Scope::Mailbox(label.id))
+        .map(|label| label.title().to_owned())
+        .collect();
+    let face = hover::face::<H>(id, face, look.checked, &scheme.kit);
+    let content = content::<H>(message, &labels, found, look, face, scheme, now).child(hover::actions(
+        host,
+        message,
+        &scheme.kit,
+    ));
+    let row = carrying::source::<H>(content, id, scheme);
     if store.is_draft(id) { row.on_double_press(move |host: &mut H| host.edit_draft(id)) } else { row }
 }
 
@@ -57,6 +74,10 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
 struct Look {
     /// It is chosen: filled.
     chosen: bool,
+    /// It is chosen with none open: a tick in place of its face.
+    checked: bool,
+    /// The keyboard is on it among several chosen rows (Gmail's x, j and k): edged.
+    cursor: bool,
     /// A context menu acts on it: outlined.
     in_menu: bool,
     /// The pointer carries it out of the list: faint where it stays.
@@ -66,6 +87,7 @@ struct Look {
 /// Row `m` as it looks, beside its sender's `face`.
 fn content<H: MessageListHost>(
     m: &Message,
+    labels: &[String],
     found: Option<Found>,
     look: Look,
     face: El,
@@ -94,21 +116,27 @@ fn content<H: MessageListHost>(
     if m.has_files() {
         top = top.child(icon(&icons::PAPERCLIP, 12.0).color(c.icon_muted).label("Has attachments"));
     }
-    if m.is_flagged() {
-        top = top.child(icon(&icons::FLAG_FILLED, 12.0).color(scheme.signal).label("Flagged"));
-    }
+    top = top.child(hover::flag::<H>(m, scheme));
     top = top.child(text(format::short_date(m.received, now)).font(k.ty.small).color(c.text_muted));
 
+    let subject_line = labels
+        .iter()
+        .take(MOST_CHIPS)
+        .fold(row().w_full().gap(space::XS).center_y(), |line, label| line.child(chip(label, scheme)))
+        .child(marked(|marks| &marks.subject, subject).font(weight).color(ink).truncate().grow(1.0).min_w(0.0));
     let lines = col()
         .grow(1.0)
         .shrink()
         .child(top)
-        .child(marked(|marks| &marks.subject, subject).font(weight).color(ink).truncate())
+        .child(subject_line)
         .child(marked(|marks| &marks.body, body).font(k.ty.small).color(c.text_faint).truncate());
 
     let id = m.id;
     // The ring says a row is unread to the eye; its name says so to assistive technology.
-    let name = if m.is_read() { format!("{sender}, {subject}") } else { format!("Unread, {sender}, {subject}") };
+    let mut name = if m.is_read() { format!("{sender}, {subject}") } else { format!("Unread, {sender}, {subject}") };
+    if !labels.is_empty() {
+        name = format!("{name}, labelled {}", labels.join(", "));
+    }
     let mut r = row()
         .w_full()
         .h(ROW_HEIGHT)
@@ -120,11 +148,11 @@ fn content<H: MessageListHost>(
         .role("option")
         .checked(look.chosen)
         .label(name)
-        .child(face.key(format!("message-{}-face", id.0)))
+        .child(face)
         .child(lines)
         .on_press(move |host: &mut H, tx: &mut Tx| host.choose(choice(id, tx.mods())))
         .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| host.open_menu(id, at));
-    r = k.interactive(r);
+    r = k.interactive(r).hover_group_pointer();
     if look.chosen {
         // Lifted off the page as the card it opens beside the list: the two read as one thing.
         r = r.fill(c.layer_02).border(1.0, surface::hairline(k));
@@ -132,6 +160,8 @@ fn content<H: MessageListHost>(
     if look.in_menu {
         // Just inside the row's edge, where the list's padding can't clip it.
         r = r.outline(MENU_OUTLINE, -MENU_OUTLINE, c.border_focus);
+    } else if look.cursor {
+        r = r.outline(CURSOR_OUTLINE, -CURSOR_OUTLINE, c.border_focus);
     }
     if look.carried {
         r = r.opacity(carrying::HELD);
@@ -139,8 +169,31 @@ fn content<H: MessageListHost>(
     r
 }
 
+/// How many label chips a row shows before its subject: more would leave the subject no room.
+const MOST_CHIPS: usize = 2;
+
+/// A label the message wears, as a quiet chip: its name, edged, in the muted ink.
+fn chip(label: &str, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    text(label.to_owned())
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .truncate()
+        .max_w(CHIP_WIDEST)
+        .px(space::XS)
+        .radius(k.radius.sm)
+        .border(1.0, k.c.border_muted)
+        .shrink()
+}
+
+/// How wide a chip grows before its name is cut short.
+const CHIP_WIDEST: f32 = 96.0;
+
 /// How thick the outline of a row a context menu acts on is.
 const MENU_OUTLINE: f32 = 2.0;
+/// How thick the edge of the row the keyboard is on among several is: finer than a menu's, as
+/// it only says where the keyboard is.
+const CURSOR_OUTLINE: f32 = 1.0;
 
 /// What a press on row `message` chooses, by the keys held with it: ⇧ runs to it, ⌘ (Ctrl off
 /// a Mac) adds it or takes it out, and a plain press chooses it on its own.

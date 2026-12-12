@@ -665,3 +665,32 @@ fn starting_over_sets_the_file_aside_only_once_the_person_confirms() {
     assert!(backup.file_name().unwrap().to_string_lossy().starts_with("Mail "), "{backup:?}");
     assert_eq!(std::fs::read(backup.join("Mail.sqlite")).unwrap(), b"Not a database: someone's notes.");
 }
+
+#[test]
+fn a_rows_own_buttons_file_and_mark_it_alone_and_its_face_checks_it() {
+    let (app, open) = reading(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    let listed = rows(&rt.state);
+    let other = *listed.iter().find(|id| **id != open).unwrap();
+    let key = |part: &str| format!("message-{}-{part}", other.0);
+    let message = |rt: &Runtime<App>| rt.state.store.message(other).unwrap().clone();
+
+    let flagged = message(&rt).is_flagged();
+    click(&mut rt, &woken, &key("flag"));
+    assert_eq!(message(&rt).is_flagged(), !flagged);
+    let read = message(&rt).is_read();
+    click(&mut rt, &woken, &key("read"));
+    assert_eq!(message(&rt).is_read(), !read);
+    assert_eq!(rt.state.selection.open(), Some(open), "the open message stays open");
+
+    click(&mut rt, &woken, &key("archive"));
+    assert!(message(&rt).is_filed_in(fixture::PERSONAL_ARCHIVE));
+    assert!(!rows(&rt.state).contains(&other), "it leaves the Inbox");
+    assert_eq!(rt.state.selection.open(), Some(open));
+
+    let next = *rows(&rt.state).iter().find(|id| **id != open).unwrap();
+    click(&mut rt, &woken, &format!("message-{}-check", next.0));
+    assert_eq!(rt.state.selection.messages().collect::<Vec<_>>(), [next]);
+    assert_eq!(rt.state.selection.open(), None, "checking a row opens nothing");
+}

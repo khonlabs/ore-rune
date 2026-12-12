@@ -35,11 +35,17 @@ fn single_keys_switch<H: SettingsHost>(on: bool, k: &Kit) -> El {
     setting(k, "Single-key shortcuts", detail, control)
 }
 
-/// What `shortcut` does, beside its single key, dimmed while single keys are off, and its chord;
-/// keyed by its group's title as well, as two groups may each name a key alike (Actual Size).
+/// What `shortcut` does, beside its single key (after its lead, when it has one: G then I), dimmed
+/// while single keys are off, and its chord; keyed by its group's title as well, as two groups may
+/// each name a key alike (Actual Size).
 fn line(group: &str, shortcut: &Shortcut, single_keys: bool, k: &Kit) -> El {
     let key = format!("settings-shortcut-{group}-{}", shortcut.does);
     let mut keys = row().gap(space::SM).center_y();
+    if let Some(lead) = shortcut.keys.lead {
+        keys = keys
+            .child(single_caps(lead, single_keys, k).key(format!("{key}-lead")))
+            .child(text("then").font(k.ty.caption()).color(k.c.text_faint));
+    }
     if let Some(single) = shortcut.keys.single {
         keys = keys.child(single_caps(single, single_keys, k).key(format!("{key}-single")));
     }

@@ -182,7 +182,8 @@ fn after_a_change_what_left_the_list_is_no_longer_chosen() {
 fn other_rows_keep_several_to_the_listed_and_the_open_message_open() {
     let found: Vec<MessageId> = [2, 6].map(m).to_vec();
     let several = on(after([Event::Choose(m(1)), Event::ExtendTo(m(3))]), Event::Relisted, &found);
-    assert_eq!(several, Selection::One(m(2)));
+    assert_eq!(chosen(&several), [2]);
+    assert_eq!(several.open(), None, "one left stays chosen, not opened (and read) by the list changing");
 
     let mut none_listed = after([Event::Choose(m(3)), Event::Toggle(m(4))]);
     assert_eq!(step(&mut none_listed, Event::Relisted, &found), Effect::Left);
@@ -264,4 +265,75 @@ fn what_is_chosen_answers_for_itself() {
     assert!(closed.is_empty() && !closed.contains(m(1)), "nothing is chosen");
     assert_eq!((closed.open(), closed.focus(), closed.closed()), (None, None, Some(m(1))));
     assert_eq!(Selection::One(m(1)).closed(), None);
+}
+
+#[test]
+fn x_checks_the_open_row_and_j_moves_on_with_it_kept_checked() {
+    let checked = after([Event::Choose(m(2)), Event::Check(m(2))]);
+    assert_eq!(chosen(&checked), [2]);
+    assert_eq!(checked.open(), None, "a checked row is not open");
+    assert_eq!(checked.focus(), Some(m(2)));
+
+    let on_to_four = after([Event::Choose(m(2)), Event::Check(m(2)), Event::Cursor(1), Event::Cursor(1)]);
+    assert_eq!(chosen(&on_to_four), [2], "moving checks nothing");
+    assert_eq!(on_to_four.focus(), Some(m(4)), "the keyboard is on 4");
+
+    let both = on(on_to_four, Event::Check(m(4)), &rows());
+    assert_eq!(chosen(&both), [2, 4]);
+    let back = on(both, Event::Cursor(-2), &rows());
+    assert_eq!(back.focus(), Some(m(2)));
+    let unchecked = on(back, Event::Check(m(2)), &rows());
+    assert_eq!(chosen(&unchecked), [4], "one checked row stays checked, not open");
+    assert_eq!(unchecked.open(), None);
+}
+
+#[test]
+fn unchecking_the_last_leaves_the_place_and_x_needs_a_row() {
+    let none = after([Event::Choose(m(3)), Event::Check(m(3)), Event::Check(m(3))]);
+    assert_eq!(none, Selection::Closed(m(3)));
+    assert_eq!(after([Event::Check(m(9))]), Selection::None, "a row the list doesn't show");
+    let from_closed = after([Event::Choose(m(3)), Event::Close, Event::Check(m(3))]);
+    assert_eq!(chosen(&from_closed), [3]);
+}
+
+#[test]
+fn a_press_on_a_face_checks_that_row_wherever_the_keyboard_was() {
+    let other = after([Event::Choose(m(2)), Event::Check(m(5))]);
+    assert_eq!(chosen(&other), [5], "the open message is let go, the pressed row checked");
+    assert_eq!((other.open(), other.focus()), (None, Some(m(5))));
+    let two = on(other, Event::Check(m(1)), &rows());
+    assert_eq!(chosen(&two), [1, 5]);
+    assert_eq!(two.focus(), Some(m(1)), "the keyboard follows the press");
+    assert_eq!(chosen(&after([Event::Check(m(4))])), [4], "from nothing chosen");
+}
+
+#[test]
+fn cursor_steps_as_arrows_do_unless_several_are_chosen() {
+    assert_eq!(after([Event::Choose(m(2)), Event::Cursor(1)]), Selection::One(m(3)));
+    assert_eq!(after([Event::Cursor(1)]), Selection::One(m(1)));
+    let edge = after([Event::Choose(m(6)), Event::Check(m(6)), Event::Cursor(1)]);
+    assert_eq!(edge.focus(), Some(m(6)), "the keyboard stays on the last row");
+}
+
+#[test]
+fn pick_checks_the_listed_ones_and_none_leaves_the_place() {
+    let picked = after([Event::Choose(m(2)), Event::Pick(vec![m(5), m(1), m(9)])]);
+    assert_eq!(chosen(&picked), [1, 5], "only listed rows");
+    assert_eq!(picked.open(), None);
+    assert_eq!(picked.focus(), Some(m(2)), "the keyboard stays where it was");
+
+    let one = after([Event::Pick(vec![m(4)])]);
+    assert_eq!(chosen(&one), [4]);
+    assert_eq!(one.open(), None, "one picked row is checked, not opened");
+
+    assert_eq!(after([Event::Choose(m(2)), Event::Pick(vec![])]), Selection::Closed(m(2)));
+    assert_eq!(after([Event::Pick(vec![m(9)])]), Selection::None);
+}
+
+#[test]
+fn checking_the_open_message_leaves_it_and_picking_one_does_too() {
+    let mut selection = Selection::One(m(2));
+    assert_eq!(step(&mut selection, Event::Check(m(2)), &rows()), Effect::Left);
+    let mut selection = Selection::None;
+    assert_eq!(step(&mut selection, Event::Pick(vec![m(2)]), &rows()), Effect::Left);
 }

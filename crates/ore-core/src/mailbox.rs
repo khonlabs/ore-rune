@@ -67,6 +67,15 @@ pub enum Discarded {
     Trash,
 }
 
+/// How many of some messages wear a label: what Label as… shows beside it, a check for all and a
+/// dash for some.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Labeled {
+    Every,
+    Some,
+    No,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mailbox {
     pub id: MailboxId,

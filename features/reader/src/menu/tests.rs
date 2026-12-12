@@ -165,3 +165,20 @@ fn escape_closes_the_menu_and_a_message_gone_takes_it_away() {
     apply(&mut rt, Action::DeleteForever, rows[1]);
     assert!(rt.find("reader-menu-menu").is_none(), "nothing left to act on");
 }
+
+#[test]
+fn the_menu_labels_mail_that_has_labels_from_its_own_submenu() {
+    let store = fixture::demo();
+    let design = store.messages_in(Scope::Mailbox(fixture::DESIGN))[0];
+    let mut rt = reading(store, Scope::Mailbox(fixture::WORK_INBOX), design, Document::default());
+    right_click(&mut rt, design);
+    assert!(rt.find("reader-menu-move").is_some());
+    pick(&mut rt, "reader-menu-label");
+    pick(&mut rt, &format!("menu-label-as-{}", fixture::RELEASE.0));
+    assert!(mailboxes(&rt, design).contains(&fixture::RELEASE));
+    assert!(mailboxes(&rt, design).contains(&fixture::WORK_INBOX), "labelling moves nothing");
+
+    let (mut rt, rows) = inbox();
+    right_click(&mut rt, rows[1]);
+    assert!(rt.find("reader-menu-label").is_none(), "mail in folders has no labels");
+}

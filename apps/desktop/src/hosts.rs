@@ -22,7 +22,7 @@ use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_assistant::{Asked, AssistantHost, Drafted, Panel};
 use ore_feature_calendar::{self as calendar, CalendarChoice, CalendarChoices, CalendarHalf, CalendarHost, Kind};
 use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
-use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail};
+use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail, RowAct};
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_overview::{Overview, OverviewHost};
 use ore_feature_reader::{self as reader, Invited, Picture, Reader, ReaderHost, Reading};
@@ -307,6 +307,17 @@ impl MessageListHost for App {
 
     fn open_menu(&mut self, row: MessageId, at: PointerPress) {
         reader::open_menu(self, row, at);
+    }
+
+    fn act(&mut self, row: MessageId, act: RowAct, tx: &mut Tx) {
+        let command = match act {
+            RowAct::Archive => reader::Command::Archive,
+            RowAct::Trash => reader::Command::Trash,
+            RowAct::MoveToInbox => reader::Command::MoveToInbox,
+            RowAct::MarkRead(read) => reader::Command::MarkRead(read),
+            RowAct::ToggleFlag => reader::Command::ToggleFlag,
+        };
+        reader::run_on(self, command, &[row], tx);
     }
 
     fn menu_messages(&self) -> &[MessageId] {
