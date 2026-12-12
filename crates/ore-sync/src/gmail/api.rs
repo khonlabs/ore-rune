@@ -8,10 +8,11 @@
 //! and the account's requests, from whichever of its workers, spend from one allowance of it
 //! ([`Quota`](crate::quota::Quota)).
 //!
-//! Requests for many messages go in batches ([`batch`]), which cost what the requests in them do.
+//! Reads of many messages go in batches ([`batch`]), which cost what the requests in them do.
 //! Gmail runs a batch's requests together: those it couldn't do while running the others (too many
 //! at once, a server busy for a moment) are asked again in a batch of their own once the account
-//! may, and one whose access token ran out meanwhile on its own, with a new one.
+//! may, and one whose access token ran out meanwhile on its own, with a new one. Changes never go
+//! in one: each is one request of its own ([`changing`](super::changing)).
 //!
 //! A request whose answer never came may have been done: asked again, most requests do nothing
 //! more, and their failure is Gmail unavailable for now. A message sent in whole says so instead
@@ -59,14 +60,14 @@ pub(super) mod cost {
     pub const DRAFTS: Units = 5;
     /// `messages.modify`.
     pub const MODIFY: Units = 5;
-    /// `messages.untrash`.
-    pub const UNTRASH: Units = 5;
     /// `drafts.create`.
     pub const NEW_DRAFT: Units = 10;
     /// `drafts.delete`.
     pub const DELETE_DRAFT: Units = 10;
-    /// `messages.trash`.
-    pub const TRASH: Units = 20;
+    /// `messages.get`, `minimal` or `metadata`.
+    pub const MESSAGE_MINIMAL: Units = 20;
+    /// `messages.batchModify`.
+    pub const BATCH_MODIFY: Units = 50;
     /// `messages.get`, `full` or `raw`.
     pub const MESSAGE: Units = 60;
     /// `messages.send`.
@@ -102,6 +103,14 @@ impl Api {
         let request = Request::get(format!("{HOST}{MAILBOX}{path}"));
         let body = self.google.found(self.google.send(request, units)?)?;
         body.as_deref().map(read).transpose()
+    }
+
+    /// Sends `json` to `path`, under the account's mailbox, by a method costing `units`: what Gmail
+    /// answered; none when it has nothing there.
+    pub fn post(&self, path: &str, json: &serde_json::Value, units: Units) -> Result<Option<Vec<u8>>, ServerError> {
+        let request =
+            Request::post(format!("{HOST}{MAILBOX}{path}")).body("application/json", json.to_string().into_bytes());
+        self.google.found(self.google.send(request, units)?)
     }
 
     /// Deletes what `path` names, by a method costing `units`: whether Gmail had it.
@@ -178,7 +187,7 @@ impl Api {
 
     /// The answer to each of `items`, asked in one batch, and when it went.
     fn ask_batch(&self, items: &[&Item]) -> Result<(Vec<Answer>, Sent), ServerError> {
-        let contents: Vec<&[u8]> = items.iter().filter_map(|item| item.json.as_deref()).collect();
+        let contents: Vec<&[u8]> = items.iter().map(|item| item.path.as_bytes()).collect();
         let boundary = batch::boundary(&contents);
         let request = Request::post(format!("{HOST}{BATCH}"))
             .body(&format!("multipart/mixed; boundary={boundary}"), batch::write(items, &boundary));
@@ -193,11 +202,7 @@ impl Api {
 
     /// `item` asked on its own.
     fn single(&self, item: &Item) -> Result<Option<Vec<u8>>, ServerError> {
-        let mut request = Request::new(item.method, format!("{HOST}{}", item.path));
-        if let Some(json) = &item.json {
-            request = request.body("application/json", json.clone());
-        }
-        self.google.found(self.google.send(request, item.units)?)
+        self.google.found(self.google.send(Request::get(format!("{HOST}{}", item.path)), item.units)?)
     }
 }
 
