@@ -2,8 +2,9 @@
 # DMG and the Mac updater's zip (signed and notarized once the signing secrets are set, ad hoc until
 # then); scripts/release/windows.sh builds the installer and the Windows updater's zip;
 # scripts/release/linux.sh builds the AppImage, which is Linux's updater download as well;
-# scripts/release/publish.sh adds them all to the release feed in khonlabs/updates, which this pushes,
-# and the self-hosted site (Dokploy) then serves at https://updates.khonlabs.com/ore/release.json.
+# they go up as the assets of ore-rune's GitHub release v<version>, and scripts/release/publish.sh points
+# the release feed in khonlabs/updates at them, which this pushes, and the self-hosted site (Dokploy)
+# then serves at https://updates.khonlabs.com/ore/release.json. The feed holds only the latest release.
 #
 #   A push to main      is a release when it brings Conventional Commits, as khonlabs' other repos do:
 #                       since the newest v<version> tag, a commit or pull request titled feat: raises
@@ -513,20 +514,7 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Add to the feed
-        env:
-          UPDATES_DIR: ${{ github.workspace }}/updates
-        run: ore-rune/scripts/release/publish.sh "$GITHUB_WORKSPACE/dist"
-
-      - name: Push the feed
-        working-directory: updates
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/ore
-          git commit -m "Ore $VERSION (Rune)"
-          git push
-
+      # First: the feed points at this release's assets, so they must be up before it does.
       - name: GitHub release
         working-directory: ore-rune
         env:
@@ -541,3 +529,17 @@ jobs:
             ../dist/Ore-"$VERSION"-windows-x64-setup.exe \
             ../dist/Ore-"$VERSION"-windows-x64.zip \
             ../dist/Ore-"$VERSION"-linux-x64.AppImage
+
+      - name: Add to the feed
+        env:
+          UPDATES_DIR: ${{ github.workspace }}/updates
+        run: ore-rune/scripts/release/publish.sh "$GITHUB_WORKSPACE/dist"
+
+      - name: Push the feed
+        working-directory: updates
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/ore
+          git commit -m "Ore $VERSION (Rune)"
+          git push

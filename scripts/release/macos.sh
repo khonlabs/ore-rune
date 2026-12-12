@@ -38,7 +38,7 @@ PROFILE="${CARGO_PROFILE:-release}"
 FEED_TARGET="macos-arm64"
 GOOGLE_CLIENT_JSON="${GOOGLE_CLIENT_JSON:-$HOME/.config/ore/google-client.json}"
 UNSIGNED="${UNSIGNED:-0}"
-# The release goes into the khonlabs/updates repo, and GitHub turns away a file over 100 MiB.
+# Each file is a download from a GitHub release; keep it well inside what a person waits for.
 MAX_SIZE=$((100 * 1024 * 1024))
 # The requirement every copy of Ore checks a download against before it goes in (crates/ore-update/src/mac.rs):
 # Khon Labs' Developer ID, for Ore's identifier.
@@ -178,7 +178,7 @@ fi
 
 step "Zipping for the updater"
 ditto -c -k --keepParent "$APP" "$ZIP"
-(( $(size_of "$ZIP") <= MAX_SIZE )) || fail "$(basename "$ZIP") is over 100 MiB, too big for GitHub to take into khonlabs/updates"
+(( $(size_of "$ZIP") <= MAX_SIZE )) || fail "$(basename "$ZIP") is over 100 MiB"
 
 step "Building DMG"
 STAGING="$WORK/dmg"
@@ -211,7 +211,7 @@ done
 if [[ "$UNSIGNED" != 1 ]]; then
   codesign --sign "$IDENTITY" --timestamp "$DMG"
 fi
-(( $(size_of "$DMG") <= MAX_SIZE )) || fail "$(basename "$DMG") is over 100 MiB, too big for GitHub to take into khonlabs/updates"
+(( $(size_of "$DMG") <= MAX_SIZE )) || fail "$(basename "$DMG") is over 100 MiB"
 
 if [[ "$UNSIGNED" != 1 ]]; then
   step "Notarizing DMG"

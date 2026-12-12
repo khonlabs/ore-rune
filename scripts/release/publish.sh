@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Adds a release that macos.sh, windows.sh and linux.sh built into one folder to Ore's release feed in
-# the khonlabs/updates checkout: each file into public/ore/releases/, a page with the release notes and
-# a link to each download, and public/ore/release.json last, naming the updater's download for each
-# kind of computer (crates/ore-update): a zip for Macs and PCs, the AppImage itself for Linux. Commits and pushes nothing: CI's publish job does that, or you do.
+# Points Ore's release feed in the khonlabs/updates checkout at a release that macos.sh, windows.sh and
+# linux.sh built into one folder: a page with the release notes and a link to each download in
+# public/ore/releases/, and public/ore/release.json last, naming the updater's download for each kind of
+# computer (crates/ore-update): a zip for Macs and PCs, the AppImage itself for Linux. The files themselves
+# are the assets of ore-rune's GitHub release v<version>, which must be up before the feed names them;
+# the feed holds only the latest release, so the page of the one before is taken out. Commits and pushes
+# nothing: CI's publish job does that, or you do.
 #
 # Usage: scripts/release/publish.sh <folder>      (default target/dist/<version>)
 # UPDATES_DIR: the khonlabs/updates checkout, by default beside the ore folder this repo is in.
@@ -27,6 +30,8 @@ fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 VERSION="${VERSION:-$("$ROOT/scripts/release/version.sh")}"
 DIST="${1:-$ROOT/target/dist/$VERSION}"
+# Where the release's files are downloaded from: its GitHub release's assets.
+DOWNLOAD_URL="${DOWNLOAD_URL:-https://github.com/khonlabs/ore-rune/releases/download/v$VERSION}"
 NOTES="$ROOT/ReleaseNotes/$VERSION.html"
 [[ -d "$DIST" ]] || fail "no release built at $DIST"
 [[ -d "$FEED_DIR" ]] || fail "feed folder $FEED_DIR not found (set UPDATES_DIR to the khonlabs/updates checkout)"
@@ -46,10 +51,7 @@ PAGE="$APP_NAME-$VERSION.html"
 for name in "$DMG" "$MAC_ZIP" "$SETUP" "$WIN_ZIP" "$APPIMAGE"; do
   [[ -f "$DIST/$name" ]] || fail "$name isn't in $DIST; build the Mac's, Windows' and Linux's files first"
 done
-# Released files are cached forever, so none may be reused.
-for name in "$DMG" "$MAC_ZIP" "$SETUP" "$WIN_ZIP" "$APPIMAGE" "$PAGE"; do
-  [[ ! -e "$RELEASES_DIR/$name" ]] || fail "$name is already in the feed; raise the version"
-done
+[[ ! -e "$RELEASES_DIR/$PAGE" ]] || fail "$PAGE is already in the feed; raise the version"
 
 # The feed only moves forward.
 python3 - "$VERSION" "$FEED_DIR/release.json" <<'PY'
@@ -63,14 +65,14 @@ if os.path.exists(feed):
 PY
 
 mkdir -p "$RELEASES_DIR"
-cp "$DIST/$DMG" "$DIST/$MAC_ZIP" "$DIST/$SETUP" "$DIST/$WIN_ZIP" "$DIST/$APPIMAGE" "$RELEASES_DIR/"
 
 # The page, then the feed last and whole: a copy of Ore that reads the feed finds every file it names in
 # place.
-python3 - "$VERSION" "$FEED_DIR" "$RELEASES_DIR" "$FEED_URL" "$NOTES" "$DMG" "$SETUP" "$MAC_ZIP" "$WIN_ZIP" "$APPIMAGE" "$PAGE" <<'PY'
+python3 - "$VERSION" "$FEED_DIR" "$RELEASES_DIR" "$FEED_URL" "$DOWNLOAD_URL" "$DIST" "$NOTES" "$DMG" "$SETUP" "$MAC_ZIP" "$WIN_ZIP" "$APPIMAGE" "$PAGE" <<'PY'
 import hashlib, html, json, os, sys
 
-version, feed_dir, releases, feed_url, notes, dmg, setup, mac_zip, win_zip, appimage, page = sys.argv[1:]
+version, feed_dir, releases, feed_url, download_url, dist, notes, dmg, setup, mac_zip, win_zip, appimage, page = sys.argv[1:]
+link = lambda name: html.escape(f"{download_url}/{name}")
 feed = os.path.join(feed_dir, "release.json")
 
 name = f"Ore {html.escape(version)}"
@@ -84,17 +86,17 @@ with open(os.path.join(releases, page), "w", encoding="utf-8") as out:
 <body>
 <h1>{name}</h1>
 <ul class="downloads">
-  <li><a href="{html.escape(dmg)}">Download for Mac</a>: Apple silicon, macOS 13 or later</li>
-  <li><a href="{html.escape(setup)}">Download for Windows</a>: 64-bit, Windows 10 or later</li>
-  <li><a href="{html.escape(appimage)}">Download for Linux</a>: an AppImage for 64-bit PCs (x86_64), on Ubuntu 22.04, Debian 12, Fedora 36 or later; mark it as a program to open it</li>
+  <li><a href="{link(dmg)}">Download for Mac</a>: Apple silicon, macOS 13 or later</li>
+  <li><a href="{link(setup)}">Download for Windows</a>: 64-bit, Windows 10 or later</li>
+  <li><a href="{link(appimage)}">Download for Linux</a>: an AppImage for 64-bit PCs (x86_64), on Ubuntu 22.04, Debian 12, Fedora 36 or later; mark it as a program to open it</li>
 </ul>
 """)
     out.write(open(notes, encoding="utf-8").read())
     out.write("\n</body>\n</html>\n")
 
 def download(name):
-    data = open(os.path.join(releases, name), "rb").read()
-    return {"url": f"{feed_url}/releases/{name}", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    data = open(os.path.join(dist, name), "rb").read()
+    return {"url": f"{download_url}/{name}", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 release = {
     "version": version,
@@ -109,6 +111,8 @@ with open(fresh, "w") as out:
 os.replace(fresh, feed)
 PY
 
-echo "Added Ore $VERSION to $FEED_DIR:"
-ls -l "$RELEASES_DIR/$DMG" "$RELEASES_DIR/$MAC_ZIP" "$RELEASES_DIR/$SETUP" "$RELEASES_DIR/$WIN_ZIP" "$RELEASES_DIR/$APPIMAGE" \
-  "$RELEASES_DIR/$PAGE" "$FEED_DIR/release.json"
+# Only the latest release stays: its page. Downloads live on GitHub.
+find "$RELEASES_DIR" -maxdepth 1 -type f ! -name "$PAGE" -delete
+
+echo "Pointed $FEED_DIR at Ore $VERSION, downloaded from $DOWNLOAD_URL:"
+ls -l "$RELEASES_DIR" "$FEED_DIR/release.json"

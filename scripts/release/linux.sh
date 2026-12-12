@@ -31,7 +31,7 @@ TARGET="x86_64-unknown-linux-gnu"
 PROFILE="${CARGO_PROFILE:-release}"
 # The updater's name for the computers this build is for (ore_update::target).
 FEED_TARGET="linux-x64"
-# The release goes into the khonlabs/updates repo, and GitHub turns away a file over 100 MiB.
+# Each file is a download from a GitHub release; keep it well inside what a person waits for.
 MAX_SIZE=$((100 * 1024 * 1024))
 # appimagetool, and the runtime it puts at the head of the AppImage, each at one release.
 APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
@@ -129,8 +129,8 @@ echo "$(basename "$APPIMAGE"): $(awk -v s="$size" 'BEGIN { printf "%.1f MiB", s 
 # Only a release is published: a trial build, without whole-program optimisation, is larger than the
 # release, and main's own release build (.github/workflows/release.yml) holds the release to it.
 if (( size > MAX_SIZE )); then
-  [[ "$PROFILE" != release ]] || fail "$(basename "$APPIMAGE") is over 100 MiB, too big for GitHub to take into khonlabs/updates"
-  echo "warning: this trial build is over 100 MiB, which GitHub wouldn't take into khonlabs/updates; a release must be under it" >&2
+  [[ "$PROFILE" != release ]] || fail "$(basename "$APPIMAGE") is over 100 MiB"
+  echo "warning: this trial build is over 100 MiB; a release must be under it" >&2
 fi
 
 rm -rf "$WORK"

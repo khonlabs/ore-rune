@@ -27,7 +27,7 @@ PROFILE="${CARGO_PROFILE:-release}"
 # The updater's name for the computers this build is for (ore_update::target).
 FEED_TARGET="windows-x64"
 ARCH="x64"
-# The release goes into the khonlabs/updates repo, and GitHub turns away a file over 100 MiB.
+# Each file is a download from a GitHub release; keep it well inside what a person waits for.
 MAX_SIZE=$((100 * 1024 * 1024))
 
 step() { printf '\n==> %s\n' "$*"; }
@@ -81,7 +81,7 @@ step "Zipping for the updater"
 # ore.exe and its notices, at the top of the zip: what the updater takes (staging::the_exe, windows::BESIDE).
 (cd "$(dirname "$EXE")" && 7z a -tzip -mx=9 "$(cygpath -w "$ZIP")" ore.exe >/dev/null)
 (cd "$WORK" && 7z a -tzip -mx=9 "$(cygpath -w "$ZIP")" ThirdPartyNotices.txt >/dev/null)
-(( $(size_of "$ZIP") <= MAX_SIZE )) || fail "$(basename "$ZIP") is over 100 MiB, too big for GitHub to take into khonlabs/updates"
+(( $(size_of "$ZIP") <= MAX_SIZE )) || fail "$(basename "$ZIP") is over 100 MiB"
 
 step "Building the installer"
 # Git Bash would take ISCC's /D and /O switches for paths and rewrite them.
@@ -93,7 +93,7 @@ MSYS_NO_PATHCONV=1 "$ISCC" /Qp \
   "/O$(cygpath -w "$OUT")" \
   "$(cygpath -w "$ROOT/apps/desktop/bundle/ore.iss")"
 [[ -f "$SETUP" ]] || fail "Inno Setup didn't write $(basename "$SETUP")"
-(( $(size_of "$SETUP") <= MAX_SIZE )) || fail "$(basename "$SETUP") is over 100 MiB, too big for GitHub to take into khonlabs/updates"
+(( $(size_of "$SETUP") <= MAX_SIZE )) || fail "$(basename "$SETUP") is over 100 MiB"
 
 rm -rf "$WORK"
 step "Done: $OUT"
