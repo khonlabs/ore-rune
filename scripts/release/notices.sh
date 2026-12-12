@@ -3,7 +3,7 @@
 # it, with the address of its source, under the text of its licence (cargo-about, with
 # scripts/release/about.toml and scripts/release/notices.hbs). macos.sh puts them in Ore.app,
 # windows.sh beside ore.exe and in the updater's zip, linux.sh in the AppImage;
-# .github/workflows/licenses.yml runs it for each target on each change to the dependencies.
+# .github/workflows/release.yml runs them on each push to main and each release.
 #
 # It fails on a crate under a licence about.toml doesn't accept, or whose licence can't be read, and
 # on anything cargo-about warns of, such as a licence file that no longer matches its checksum there.

@@ -26,7 +26,8 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - Headless look: `cargo build && target/debug/ore --snap out.png --scene reading --theme dark --settle`
   (`--list-scenes`, `--tree tree.json`). Check UI changes this way before calling them done.
 - `rune dev` — live patching / watch-and-restart (`rune.toml`).
-- Release: a `v<version>` tag runs `.github/workflows/release.yml`: `scripts/release/macos.sh` (Ore.app for Apple
+- Release: `.github/workflows/release.yml`, the repo's only workflow, builds each push to main and publishes it when
+  the workspace's version has no `v<version>` tag yet (it then makes the tag and the GitHub release): `scripts/release/macos.sh` (Ore.app for Apple
   silicon: DMG and updater zip, signed ad hoc for now), `scripts/release/windows.sh` (per-user installer and updater
   zip, unsigned), `scripts/release/linux.sh` (x86_64 AppImage, built on Ubuntu 22.04, which is also the updater's
   download; unsigned) and `scripts/release/publish.sh` (the khonlabs/updates feed, which the workflow pushes). Each
@@ -37,7 +38,7 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 
 - Rune is pinned to one `dev` rev in the root `Cargo.toml`; every `anomalyco/rune` line and patch shares it. Members use `*.workspace = true`.
 - A dependency's licence must be one `scripts/release/about.toml` accepts, and read as it says: `notices.sh` fails the
-  release and `.github/workflows/licenses.yml` (each change to `Cargo.lock` or a `Cargo.toml`) otherwise.
+  release, and main's own release build, otherwise.
 - UI sends `MailIntent`s; only `MailStore` changes mail. Behaviour keys off `MailboxRole`, never mailbox names.
 - Behaviour with modes or phases is an explicit state machine: one `enum State` whose variants carry only valid data, and `step(&mut State, Event) -> Effects` returning effects for the caller to run. No clusters of `bool`/`Option`/timestamps encoding a mode.
 - Spacing comes from `ore_ui::space` (8 pt grid, 4 pt half step); colours from the `Scheme` (`kit.c.*`; `signal` only for
