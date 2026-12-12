@@ -267,6 +267,7 @@ impl MailStore {
         let waiting = self.waiting_change(id);
         self.keep_copy(account, id, copy);
         self.show_over(id, waiting);
+        self.end_snooze_if_back(id);
     }
 
     /// Keeps `copy` as message `id`'s, for whatever saves the store to write.

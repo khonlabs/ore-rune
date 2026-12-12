@@ -2,11 +2,12 @@
 //! unread, as Gmail brings it back. Snoozing is an [`Action::Snooze`] like any triage, so the
 //! server hears of it as an archive and ⌘Z takes it back; the time to come back is kept here, on
 //! this computer, and comes when Ore is open then, or as soon as it opens after. Any other triage
-//! of a snoozed message ends its snooze: the person put it somewhere themselves.
+//! of a snoozed message ends its snooze: the person put it somewhere themselves. So does its
+//! server saying it is back in the inbox, put there elsewhere.
 
 use jiff::Timestamp;
 
-use crate::{Action, MailIntent, MailStore, MessageId, StoreError};
+use crate::{Action, MailIntent, MailStore, MailboxRole, MessageId, StoreError};
 
 impl MailStore {
     /// When message `id` comes back to its inbox, while it is snoozed.
@@ -56,6 +57,18 @@ impl MailStore {
         if before != until {
             self.journal.messages.insert(id);
             self.revision += 1;
+        }
+    }
+
+    /// Ends message `id`'s snooze once it is back in its inbox: put there elsewhere, on another
+    /// device or the server's own page, the person has it back already.
+    pub(super) fn end_snooze_if_back(&mut self, id: MessageId) {
+        let back = self.snoozes.contains_key(&id)
+            && self.message(id).is_some_and(|message| {
+                message.mailboxes.iter().any(|m| self.mailbox(*m).is_some_and(|m| m.role == MailboxRole::Inbox))
+            });
+        if back {
+            self.set_snooze(id, None);
         }
     }
 

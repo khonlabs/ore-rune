@@ -122,3 +122,32 @@ fn the_persons_own_sent_mail_and_drafts_stay_where_they_are_neither_archived_nor
     assert_eq!(mailboxes(inbox), [PERSONAL_ARCHIVE]);
     assert_eq!(store.snoozed_until(inbox), Some(at(3_600)), "what is in the Inbox is snoozed");
 }
+
+#[test]
+fn a_snooze_holds_while_its_server_keeps_it_archived_and_ends_once_it_is_put_back_in_the_inbox_elsewhere() {
+    use crate::store::sync::tests::{self as server, HOME, inbox, listed, mailbox, name, named, reference};
+    use crate::{ChangeSet, Outcome};
+
+    let mut store = listed();
+    let first = server::header("1", &["INBOX"], 10);
+    store.apply_changes(HOME, server::upserts(inbox(), vec![first])).unwrap();
+    let one = named(&store, HOME, "1");
+    let until = server::at(3_600);
+    let snooze = MailIntent::one(Action::Snooze { until }, one);
+    store.apply(&snooze, server::at(0)).unwrap();
+    let calls = store.claim(HOME, server::at(5));
+    let renamed = vec![(reference("1"), reference("Archive/7"))];
+    store.answer(&calls[0], Outcome::Done { renamed }, server::at(6));
+
+    let placed = |remote: &str| ChangeSet {
+        placements: vec![(reference("Archive/7"), vec![name(remote)])],
+        ..ChangeSet::new(inbox())
+    };
+    store.apply_changes(HOME, placed("Archive")).unwrap();
+    assert_eq!(store.snoozed_until(one), Some(until), "archived on its server, as it was");
+
+    store.apply_changes(HOME, placed("INBOX")).unwrap();
+    assert_eq!(store.message(one).unwrap().mailboxes, [mailbox(&store, HOME, "INBOX")]);
+    assert_eq!(store.snoozed_until(one), None, "back in the inbox already");
+    assert!(store.wake_snoozed(until).is_empty(), "so it never comes back again, unread");
+}
