@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::document::{Document, Href, ImageSource, SourceId};
-use ore_core::{Body, InlineImage, MessageId};
+use ore_core::{Body, InlineImage, MessageId, Unsubscribe};
 use ore_feature_reader::{self as reader, Picture, Reading};
 use ore_mime::document::of_body;
 use ore_net::{Fetch, FetchError};
@@ -67,6 +67,8 @@ struct Kept {
     stage: Stage,
     /// The pictures the message carries for its page to show, once its body came.
     images: Vec<InlineImage>,
+    /// How to leave the list the message came from, once its body came and names one.
+    unsubscribe: Option<Unsubscribe>,
     /// Each picture asked for so far.
     pictures: HashMap<SourceId, Slot>,
 }
@@ -143,6 +145,11 @@ impl Bodies {
         }
     }
 
+    /// How to leave the list `message` came from, once its body came and names one.
+    pub(crate) fn unsubscribe(&self, message: MessageId) -> Option<&Unsubscribe> {
+        self.kept.get(&message)?.unsubscribe.as_ref()
+    }
+
     /// How far picture `source` of `message` has come.
     pub(crate) fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_> {
         match self.kept.get(&message).and_then(|kept| kept.pictures.get(&source)) {
@@ -194,7 +201,12 @@ impl Bodies {
     fn ask(&mut self, disk: &mut Disk, message: MessageId) {
         if let Entry::Vacant(unasked) = self.kept.entry(message) {
             disk.body(message);
-            unasked.insert(Kept { stage: Stage::Fetching, images: Vec::new(), pictures: HashMap::new() });
+            unasked.insert(Kept {
+                stage: Stage::Fetching,
+                images: Vec::new(),
+                unsubscribe: None,
+                pictures: HashMap::new(),
+            });
         }
     }
 
@@ -251,16 +263,17 @@ impl Bodies {
     /// Takes `body`, `message`'s body come at last (`None` when it has none to be had): read here
     /// when short, else on a worker. True when that changed what the reader draws.
     fn settle(&mut self, message: MessageId, body: Option<Body>) -> bool {
-        let (stage, images) = match body {
+        let (stage, images, unsubscribe) = match body {
             Some(mut body) => {
                 let images = std::mem::take(&mut body.images);
-                (self.read(message, body), images)
+                let unsubscribe = body.unsubscribe.take();
+                (self.read(message, body), images, unsubscribe)
             }
-            None => (Stage::Unavailable, Vec::new()),
+            None => (Stage::Unavailable, Vec::new(), None),
         };
         let shows = !matches!(stage, Stage::Parsing);
         if let Some(kept) = self.kept.get_mut(&message) {
-            *kept = Kept { stage, images, pictures: HashMap::new() };
+            *kept = Kept { stage, images, unsubscribe, pictures: HashMap::new() };
         }
         shows
     }
@@ -318,7 +331,7 @@ impl Bodies {
     /// when `allows_web`, and notes those that finished decoding. True when one changed how it
     /// is drawn.
     fn load_pictures(&mut self, message: MessageId, allows_web: bool) -> bool {
-        let Some(Kept { stage: Stage::Read(document), images, pictures }) = self.kept.get_mut(&message) else {
+        let Some(Kept { stage: Stage::Read(document), images, pictures, .. }) = self.kept.get_mut(&message) else {
             return false;
         };
         let mut changed = false;

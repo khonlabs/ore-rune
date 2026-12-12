@@ -338,7 +338,7 @@ pub(crate) struct Offline;
 
 impl Http for Offline {
     fn send(&self, _: &Request) -> Result<Response, FetchError> {
-        Err(FetchError::Unreachable("the demo reaches no AI provider".to_owned()))
+        Err(FetchError::Unreachable("the demo reaches no web service".to_owned()))
     }
 }
 

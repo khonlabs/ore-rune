@@ -73,7 +73,7 @@ fn a_reply_to_mail_written_in_html_alone_keeps_the_levels_of_what_it_quoted() {
     let (app, open) = reading(Scope::Mailbox(fixture::WORK_INBOX));
     let (mut rt, woken) = window(app);
     let html = "<p>Noon works.</p><blockquote>Lunch on Friday?<blockquote>Shall we meet?</blockquote></blockquote>";
-    let body = Body { text: None, html: Some(html.to_owned()), plain: plain_text(html), images: Vec::new() };
+    let body = Body { html: Some(html.to_owned()), plain: plain_text(html), ..Body::default() };
     rt.update(|app, _| app.store.set_body(open, body).unwrap());
     settle(&mut rt, &woken);
 

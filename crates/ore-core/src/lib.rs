@@ -40,6 +40,7 @@ pub mod server_search;
 mod store;
 pub mod sync;
 pub mod thread_search;
+mod unsubscribe;
 mod upload;
 
 pub use account::{Account, AccountEdit, Directory, Organization, Provider, Revocation, SenderAlias};
@@ -79,4 +80,5 @@ pub use store::{
 };
 pub use sync::ServerError;
 pub use thread_search::ThreadSearch;
+pub use unsubscribe::Unsubscribe;
 pub use upload::{DraftSave, RefusedDraft, SaveOutcome, Upload};

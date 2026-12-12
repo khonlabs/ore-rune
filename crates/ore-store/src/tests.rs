@@ -6,7 +6,7 @@ use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, ChangeSet, Changes, Draft,
     DraftId, Flags, Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
     OutgoingAttachment, Prefill, Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Saved,
-    Security, Server, Servers, Stamp, SyncCursor, SyncScope, fixture,
+    Security, Server, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
 };
 use rusqlite::Connection;
 
@@ -35,6 +35,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE scrub_due; DROP TABLE secret_to_forget;",
     "DROP TABLE chat_account; DROP TABLE chat;",
     "DROP TABLE snooze;",
+    "ALTER TABLE body DROP COLUMN unsubscribe; ALTER TABLE body DROP COLUMN unsubscribe_by;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -175,6 +176,7 @@ fn a_body_reads_back_with_its_pictures() {
             },
             InlineImage { content_id: "empty".to_owned(), mime_type: "image/gif".to_owned(), data: Arc::from([]) },
         ],
+        unsubscribe: Some(Unsubscribe::OneClick("https://list.example/u/1".to_owned())),
     };
     store.set_body(m, body.clone()).unwrap();
     let mut db = Database::in_memory().unwrap();
@@ -182,6 +184,13 @@ fn a_body_reads_back_with_its_pictures() {
 
     assert_eq!(db.body(m).unwrap(), Some(body));
     assert_eq!(db.body(MessageId(m.0 + 1)).unwrap(), None, "none was saved");
+
+    for way in [None, Some(Unsubscribe::Mail("mailto:leave@list.example".to_owned()))] {
+        let body = Body { unsubscribe: way, ..Body::text("Again") };
+        store.set_body(m, body.clone()).unwrap();
+        db.save(&store.take_changes()).unwrap();
+        assert_eq!(db.body(m).unwrap(), Some(body));
+    }
 }
 
 #[test]

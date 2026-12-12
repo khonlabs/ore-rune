@@ -285,11 +285,12 @@ fn progress(tx: &Transaction<'_>, account: AccountId, read: &SyncScope, progress
 
 fn body(tx: &Transaction<'_>, message: MessageId, body: &Body) -> Result<(), Error> {
     let id = key(message.0)?;
+    let (by, link) = body.unsubscribe.as_ref().map(crate::codec::unsubscribe).unzip();
     tx.prepare_cached(
-        "INSERT INTO body (message, text, html, plain) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (message) DO UPDATE SET text = ?2, html = ?3, plain = ?4",
+        "INSERT INTO body (message, text, html, plain, unsubscribe_by, unsubscribe) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (message) DO UPDATE SET text = ?2, html = ?3, plain = ?4, unsubscribe_by = ?5, unsubscribe = ?6",
     )?
-    .execute(params![id, body.text, body.html, body.plain])?;
+    .execute(params![id, body.text, body.html, body.plain, by, link])?;
     search::index(tx, id, &body.plain)?;
 
     tx.prepare_cached("DELETE FROM inline_image WHERE message = ?1")?.execute([id])?;

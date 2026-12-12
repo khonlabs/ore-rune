@@ -55,6 +55,7 @@ mod summary;
 mod transcript;
 mod translation;
 mod triage;
+mod unsubscribing;
 mod words;
 
 use std::cmp::Reverse;
@@ -67,7 +68,7 @@ use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::Standing;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
-use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
+use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection, Unsubscribe};
 use ore_ui::face::Face;
 use ore_ui::keys::{Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
@@ -128,6 +129,10 @@ pub trait ReaderHost: 'static {
     fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_>;
     /// Opens `href`, a link the person chose to follow.
     fn open_link(&mut self, href: &Href, tx: &mut Tx);
+    /// How to leave the list `message` came from, once its body came and names one.
+    fn unsubscribe(&self, message: MessageId) -> Option<&Unsubscribe>;
+    /// Leaves the list `message` came from, the way it names: the person said to.
+    fn unsubscribe_from(&mut self, message: MessageId, tx: &mut Tx);
     /// Opens `message`'s file `part` in the app the system opens its kind with: the person chose
     /// to, and was asked first where it could harm them.
     fn open_file(&mut self, message: MessageId, part: &str, tx: &mut Tx);
@@ -310,6 +315,8 @@ enum Asking {
     DeleteForever(Vec<MessageId>),
     /// What to do with messages in the list: their context menu is open.
     Menu(MessagesMenu),
+    /// Whether to leave the list this message came from.
+    Unsubscribe(MessageId),
 }
 
 impl Reader {
@@ -523,6 +530,7 @@ pub fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     menu::overlay(host, scheme, layer);
     snoozing::overlay(host, scheme, layer);
     triage::overlays(host, scheme, layer);
+    unsubscribing::dialog(host, scheme, layer);
 }
 
 /// The toolbar's buttons for the chosen messages, nothing while none is: where they can go, then

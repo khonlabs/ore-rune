@@ -28,6 +28,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V15)?),
     |c| Ok(c.execute_batch(V16)?),
     |c| Ok(c.execute_batch(V17)?),
+    |c| Ok(c.execute_batch(V18)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -485,6 +486,13 @@ CREATE TABLE snooze (
     message INTEGER PRIMARY KEY REFERENCES message (id) ON DELETE CASCADE,
     until INTEGER NOT NULL
 ) STRICT;
+";
+
+/// How to leave the list a message came from (ore_core's Unsubscribe), read with its body: the
+/// kind of way (`one-click`, `mail`, `page`) and its address, both or neither.
+const V18: &str = "
+ALTER TABLE body ADD COLUMN unsubscribe_by TEXT;
+ALTER TABLE body ADD COLUMN unsubscribe TEXT;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

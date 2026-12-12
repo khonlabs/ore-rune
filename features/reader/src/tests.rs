@@ -4,7 +4,7 @@ use std::sync::Arc;
 use ore_core::document::{
     Atom, Block, Image as Placed, ImageSource, Length, LinkSpan, List, ListKind, Px, RemoteContent, Space, Text,
 };
-use ore_core::{Gathering, MailStore, Scope, Selection, fixture};
+use ore_core::{Gathering, MailStore, Scope, Selection, Unsubscribe, fixture};
 use ore_ui::{Contrast, Theme, prose};
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 
@@ -66,6 +66,10 @@ pub(crate) struct Host {
     /// The messages added to what the assistant's chat reads, each time they were.
     pub(crate) added_to_assistant: Vec<Vec<MessageId>>,
     pub(crate) files_added_to_assistant: Vec<(MessageId, String)>,
+    /// How to leave the list each message came from, as its body names it.
+    pub(crate) unsubscribes: HashMap<MessageId, Unsubscribe>,
+    /// The messages whose lists the person said to leave, in turn.
+    pub(crate) unsubscribed: Vec<MessageId>,
     /// What was sent to be translated, each with the language it goes into; the request of the
     /// one at `n` is `AskId(1001 + n)`.
     pub(crate) translating: Vec<(String, ore_ai::Language)>,
@@ -151,6 +155,14 @@ impl ReaderHost for Host {
 
     fn open_link(&mut self, href: &Href, _: &mut Tx) {
         self.opened.push(href.clone());
+    }
+
+    fn unsubscribe(&self, message: MessageId) -> Option<&Unsubscribe> {
+        self.unsubscribes.get(&message)
+    }
+
+    fn unsubscribe_from(&mut self, message: MessageId, _: &mut Tx) {
+        self.unsubscribed.push(message);
     }
 
     fn open_file(&mut self, message: MessageId, part: &str, _: &mut Tx) {
@@ -320,6 +332,8 @@ pub(crate) fn reading_sized(
         added_to_assistant: Vec::new(),
         files_added_to_assistant: Vec::new(),
         translating: Vec::new(),
+        unsubscribes: HashMap::new(),
+        unsubscribed: Vec::new(),
     };
     let mut rt = Runtime::new(host, view_with_overlays, size, Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

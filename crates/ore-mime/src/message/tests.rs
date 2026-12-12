@@ -194,3 +194,16 @@ fn the_body_keeps_the_pictures_its_page_shows() {
     assert_eq!(images, [("logo@x", "image/png", &b"\x89PNG"[..])]);
     assert!(body.image("logo@x").is_some());
 }
+
+/// A list's message says how to leave the list, its field folded over lines as a list writes it.
+#[test]
+fn a_lists_message_says_how_to_leave_it() {
+    let source = "List-Unsubscribe: <mailto:leave@list.example?subject=unsubscribe>,\r\n \
+                  <https://list.example/u/42>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\
+                  Content-Type: text/plain\r\n\r\nNews.";
+    let content = ParsedMessage::parse(source.as_bytes()).content();
+    let one_click = ore_core::Unsubscribe::OneClick("https://list.example/u/42".to_owned());
+    assert_eq!(content.body.unsubscribe, Some(one_click));
+    let plain = ParsedMessage::parse(b"Content-Type: text/plain\r\n\r\nHi.").content();
+    assert_eq!(plain.body.unsubscribe, None, "mail from a person names no list");
+}
