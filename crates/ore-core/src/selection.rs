@@ -5,9 +5,9 @@
 //! keeps its place: ↓ and ↑ go on from where the person was ([`Selection::Closed`]). When rows
 //! leave the list, what is chosen follows it ([`Event::Changed`], [`Event::Relisted`]).
 //!
-//! Gmail's keys check rows without opening them: x checks the row the keyboard is on, j and k move
-//! it among checked rows that stay checked ([`Event::Check`], [`Event::Cursor`]), and * with a
-//! letter picks a kind of row ([`Event::Pick`]).
+//! Gmail checks rows without opening them: x checks the row the keyboard is on, as a press on a
+//! row's face does, j and k move it among checked rows that stay checked ([`Event::Check`],
+//! [`Event::Cursor`]), and * with a letter picks a kind of row ([`Event::Pick`]).
 //!
 //! [`step`] reads each [`Event`] against the rows the list shows, in their order, and says what
 //! the reader does about the outcome ([`Effect`]).
@@ -67,10 +67,11 @@ pub enum Event {
     Step(isize),
     /// The run's end `by` rows on, as [`Event::ExtendTo`] that row: ⇧↓ and ⇧↑.
     ExtendBy(isize),
-    /// The row the keyboard is on checked, or unchecked if it was, the rest kept and nothing
-    /// opened: Gmail's x. The open message is the first checked; unchecking the last leaves the
-    /// place as Escape does ([`Selection::Closed`]). Nothing with no row to be on.
-    Check,
+    /// The row checked, or unchecked if it was, the rest kept, nothing opened and the keyboard on
+    /// it: Gmail's x on the row the keyboard is on, or a press on a row's face. Checking from one
+    /// open or closed message checks the row alone; unchecking the last leaves the place as Escape
+    /// does ([`Selection::Closed`]). Nothing for a row the list doesn't show.
+    Check(MessageId),
     /// While several are chosen, the keyboard `by` rows down (up, when negative), what is chosen
     /// kept: Gmail's j and k, to check rows as it goes. Otherwise [`Event::Step`].
     Cursor(isize),
@@ -234,7 +235,8 @@ fn next(selection: &Selection, event: Event, rows: &[MessageId]) -> Selection {
             };
             extended(selection, rows[on(focus, by, rows.len())], rows)
         }
-        Event::Check => checking(selection),
+        Event::Check(row) if rows.contains(&row) => checking(selection, row),
+        Event::Check(_) => selection.clone(),
         Event::Cursor(by) => match selection {
             Selection::Several(several) => {
                 let Some(at) = position(rows, several.focus) else { return selection.clone() };
@@ -303,19 +305,14 @@ fn toggled(selection: &Selection, message: MessageId) -> Selection {
     }
 }
 
-/// The row the keyboard is on checked, or unchecked if it was: see [`Event::Check`].
-fn checking(selection: &Selection) -> Selection {
-    match selection {
-        Selection::None => Selection::None,
-        Selection::Closed(row) | Selection::One(row) => checked(BTreeSet::from([*row]), *row, *row),
-        Selection::Several(several) => {
-            let mut messages = several.messages.clone();
-            if !messages.remove(&several.focus) {
-                messages.insert(several.focus);
-            }
-            checked(messages, several.anchor, several.focus)
-        }
+/// `row` checked, or unchecked if it was: see [`Event::Check`].
+fn checking(selection: &Selection, row: MessageId) -> Selection {
+    let Selection::Several(several) = selection else { return checked(BTreeSet::from([row]), row, row) };
+    let mut messages = several.messages.clone();
+    if !messages.remove(&row) {
+        messages.insert(row);
     }
+    checked(messages, several.anchor, row)
 }
 
 /// What checked `messages` come to, the keyboard on `focus`: several, even one, with none open;

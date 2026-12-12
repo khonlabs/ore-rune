@@ -8,7 +8,9 @@
 //! [`MessageListHost::choose`] as a [`selection::Event`], and the list keeps several chosen rows to
 //! the ones it shows. A secondary press on a row (right-click, ⌃-click, the Menu key)
 //! asks the host for its context menu ([`MessageListHost::open_menu`]), and the rows the menu acts
-//! on show outlined while it is open. A press on a row that travels carries it out of the list,
+//! on show outlined while it is open. The pointer over a row shows Gmail's buttons for it alone:
+//! archive or trash it, mark it read or not, flag it ([`MessageListHost::act`], [`RowAct`]), and a
+//! press on its face checks it. A press on a row that travels carries it out of the list,
 //! with every chosen row when it is one of them, for what in the window takes mail let go on it
 //! ([`carrying`]).
 //!
@@ -32,6 +34,7 @@ mod carrying;
 mod checking;
 mod excerpts;
 mod field;
+mod hover;
 mod motion;
 mod older;
 mod row;
@@ -50,11 +53,12 @@ use ore_core::selection::Event as Choice;
 use ore_core::server_search;
 use ore_core::{MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, Timestamp};
 use ore_ui::{Scheme, display, format, space, widgets};
-use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, col, text};
+use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, Tx, col, text};
 
 pub use checking::{Pick, check, move_on, open, pick};
 pub use excerpts::ExcerptRequest;
 use excerpts::Excerpts;
+pub use hover::RowAct;
 pub use motion::{Shown, shown};
 pub use older::OlderMail;
 pub use search::BodySearch;
@@ -79,6 +83,8 @@ pub trait MessageListHost: 'static {
     fn open_menu(&mut self, row: MessageId, at: PointerPress);
     /// The messages a context menu is open on: their rows show outlined.
     fn menu_messages(&self) -> &[MessageId];
+    /// Does `act` to the message of `row` alone, from a button of its own ([`RowAct`]).
+    fn act(&mut self, row: MessageId, act: RowAct, tx: &mut Tx);
     /// Goes on with `message`, a draft: what a double-click on its row does.
     fn edit_draft(&mut self, message: MessageId);
     fn message_list(&self) -> &MessageList;

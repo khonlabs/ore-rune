@@ -8,7 +8,7 @@ use ore_ui::{Scheme, format, icons, space, surface, widgets};
 use rune::{El, Mods, PointerPress, Tx, col, el, icon, row, text};
 
 use crate::search::Marks;
-use crate::{MessageListHost, ROW_HEIGHT, carrying, rows};
+use crate::{MessageListHost, ROW_HEIGHT, carrying, hover, rows};
 
 /// The row's key in the virtual list: stable for the message wherever it sits.
 pub(crate) fn key(id: MessageId) -> String {
@@ -25,7 +25,7 @@ struct Found<'a> {
 /// Row `i`. A virtual row is built lazily, so it looks its message up again rather than trusting
 /// what the list saw when it was laid out. A draft's row goes on with it on a double-click, as a
 /// file opens from a list of files, and any row is carried out of the list by a press that
-/// travels ([`carrying`]).
+/// travels ([`carrying`]). The pointer over a row shows what it offers ([`hover`]).
 pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>, now: Timestamp) -> El {
     let store = host.store();
     let Some(message) = rows(host).get(i).and_then(|id| store.message(*id)) else {
@@ -37,8 +37,11 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
         .shown()
         .map(|found| Found { marks: &found.marks, excerpt: list.excerpts.get(&found.marks.body, message.id) });
     let id = message.id;
+    let chosen = host.selection().contains(id);
     let look = Look {
-        chosen: host.selection().contains(id),
+        chosen,
+        // Chosen with none open: Gmail's checked rows.
+        checked: chosen && host.selection().open().is_none(),
         cursor: host.selection().cursor() == Some(id),
         in_menu: host.menu_messages().contains(&id),
         carried: list.carried.contains(&id),
@@ -56,7 +59,13 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
         .filter(|label| host.scope() != Scope::Mailbox(label.id))
         .map(|label| label.title().to_owned())
         .collect();
-    let row = carrying::source::<H>(content::<H>(message, &labels, found, look, face, scheme, now), id, scheme);
+    let face = hover::face::<H>(id, face, look.checked, &scheme.kit);
+    let content = content::<H>(message, &labels, found, look, face, scheme, now).child(hover::actions(
+        host,
+        message,
+        &scheme.kit,
+    ));
+    let row = carrying::source::<H>(content, id, scheme);
     if store.is_draft(id) { row.on_double_press(move |host: &mut H| host.edit_draft(id)) } else { row }
 }
 
@@ -65,6 +74,8 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
 struct Look {
     /// It is chosen: filled.
     chosen: bool,
+    /// It is chosen with none open: a tick in place of its face.
+    checked: bool,
     /// The keyboard is on it among several chosen rows (Gmail's x, j and k): edged.
     cursor: bool,
     /// A context menu acts on it: outlined.
@@ -105,9 +116,7 @@ fn content<H: MessageListHost>(
     if m.has_files() {
         top = top.child(icon(&icons::PAPERCLIP, 12.0).color(c.icon_muted).label("Has attachments"));
     }
-    if m.is_flagged() {
-        top = top.child(icon(&icons::FLAG_FILLED, 12.0).color(scheme.signal).label("Flagged"));
-    }
+    top = top.child(hover::flag::<H>(m, scheme));
     top = top.child(text(format::short_date(m.received, now)).font(k.ty.small).color(c.text_muted));
 
     let subject_line = labels
@@ -139,11 +148,11 @@ fn content<H: MessageListHost>(
         .role("option")
         .checked(look.chosen)
         .label(name)
-        .child(face.key(format!("message-{}-face", id.0)))
+        .child(face)
         .child(lines)
         .on_press(move |host: &mut H, tx: &mut Tx| host.choose(choice(id, tx.mods())))
         .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| host.open_menu(id, at));
-    r = k.interactive(r);
+    r = k.interactive(r).hover_group_pointer();
     if look.chosen {
         // Lifted off the page as the card it opens beside the list: the two read as one thing.
         r = r.fill(c.layer_02).border(1.0, surface::hairline(k));

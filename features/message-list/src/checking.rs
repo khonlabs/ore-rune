@@ -39,9 +39,11 @@ impl Pick {
 }
 
 /// Checks the row the keyboard is on, or unchecks it: x. See [`Choice::Check`]. Returns whether
-/// what is chosen changed.
+/// what is chosen changed; false with the keyboard on no row.
 pub fn check<H: MessageListHost>(host: &mut H) -> bool {
-    choose(host, Choice::Check)
+    let selection = host.selection();
+    let Some(row) = selection.focus().or(selection.closed()) else { return false };
+    choose(host, Choice::Check(row))
 }
 
 /// Moves the keyboard `by` rows down (up, when negative), the checked rows kept checked, or opens

@@ -115,9 +115,10 @@ pub fn run<H: ReaderHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
     run_on(host, command, &chosen, tx)
 }
 
-/// Runs `command` on `messages`, chosen or not: what a context menu opened on them does. False
+/// Runs `command` on `messages`, chosen or not: what a context menu opened on them does, and a
+/// row's own buttons in the list. False
 /// when none is in the store, or the command has nothing to do with them.
-pub(crate) fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[MessageId], tx: &mut Tx) -> bool {
+pub fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[MessageId], tx: &mut Tx) -> bool {
     let store = host.store();
     match outcome(store, command, &newest_first(store, messages.iter().copied())) {
         Outcome::Apply(intent) => {

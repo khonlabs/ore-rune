@@ -1723,6 +1723,13 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   (`MessagesMenu::submenu: Option<Submenu>`). แถวใน list แสดง label ที่เมลติด (`MailStore::labels_of`) เป็น chip เงียบ ๆ (ขอบ
   `border_muted`, ไม่มีสี — สีเป็นของคนและชนิดไฟล์) ก่อนหัวเรื่องไม่เกิน `MOST_CHIPS` (2) ยกเว้น label ที่ list แสดงอยู่ และชื่อของแถวบอก
   "labelled …"
+- **ปุ่มของแถว (`message-list/hover`)** — แบบ Gmail: ชี้ที่แถวแล้ว cluster กระจก (`surface::cluster`) โผล่ที่ปลายบรรทัดล่าง
+  (`group_opacity` ใต้ `hover_group_pointer` ของแถว) มี Archive / Move to Trash (ใน Junk: Not Junk; ใน Trash: Move to Inbox,
+  Delete Forever…) และ Mark as Read/Unread; ธงบนบรรทัดบนกดสลับได้ (ปักแล้วเห็นเสมอเป็นสี `signal`, ยังไม่ปักโผล่เมื่อชี้).
+  ทุกปุ่มทำกับแถวนั้นแถวเดียว ไม่แตะสิ่งที่เลือก: `MessageListHost::act(row, RowAct)` → app แปลงเป็น `reader::Command` แล้ว
+  `reader::run_on` (feature ไม่พึ่งกัน). กด face = checkbox (`selection::Event::Check(row)`, x ส่งแถวที่คีย์บอร์ดอยู่):
+  ชี้แล้วเห็นเครื่องหมายถูกทับ face, แถวที่เช็กอยู่ (เลือกโดยไม่มีอันไหนเปิด) แสดงวงกลม `bg_accent` กับเครื่องหมายถูกแทน face.
+  ปุ่มเหล่านี้ไม่เป็น Tab stop เพราะคีย์และ context menu ทำได้เหมือนกัน
 - **Delete Forever** — เฉพาะเมลใน Trash/Junk; Dialog ที่ Cancel เป็นปุ่ม default (Return = เก็บไว้) บอกหัวเรื่องเมื่อมีข้อความเดียว
   และจำนวนเมื่อหลายข้อความ
 - **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫/⌦ = Trash; `;` `:` เปิด/ยุบทั้ง conversation) และ chord แบบ Apple Mail

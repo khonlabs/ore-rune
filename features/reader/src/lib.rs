@@ -88,7 +88,7 @@ pub use offers::{Act, act, offers};
 pub use summary::{poll as poll_summary, summarize, summarize_message, summarized};
 pub use transcript::{copy_as_markdown, poll as poll_transcript};
 pub use translation::{poll as poll_translations, translate_conversation, translated};
-pub use triage::{Command, ask, run};
+pub use triage::{Command, ask, run, run_on};
 
 /// What the reader needs from the app that embeds it.
 pub trait ReaderHost: 'static {

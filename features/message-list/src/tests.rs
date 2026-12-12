@@ -26,6 +26,8 @@ pub(crate) struct Host {
     menu: Vec<MessageId>,
     /// The drafts the list asked to be gone on with.
     edited: Vec<MessageId>,
+    /// What a row's own buttons asked done, to which row, each time.
+    pub(crate) acts: Vec<(MessageId, RowAct)>,
     /// How the open scope's older mail stands on its servers.
     older: OlderMail,
     /// Each time the list asked for older mail, whether it asked again after a failure.
@@ -69,6 +71,10 @@ impl MessageListHost for Host {
 
     fn menu_messages(&self) -> &[MessageId] {
         &self.menu
+    }
+
+    fn act(&mut self, row: MessageId, act: RowAct, _: &mut rune::Tx) {
+        self.acts.push((row, act));
     }
 
     fn edit_draft(&mut self, message: MessageId) {
@@ -149,6 +155,7 @@ pub(crate) fn host(scope: Scope) -> Host {
         excerpts: Vec::new(),
         menu: Vec::new(),
         edited: Vec::new(),
+        acts: Vec::new(),
         older: OlderMail::None,
         loads: Vec::new(),
         can_search: false,
