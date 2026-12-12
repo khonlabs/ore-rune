@@ -3,7 +3,7 @@
 # then); scripts/release/windows.sh builds the installer and the Windows updater's zip;
 # scripts/release/linux.sh builds the AppImage, which is Linux's updater download as well;
 # scripts/release/publish.sh adds them all to the release feed in khonlabs/updates, which this pushes,
-# and Cloudflare Pages then serves at https://updates.khonlabs.com/ore/release.json.
+# and the self-hosted site (Dokploy) then serves at https://updates.khonlabs.com/ore/release.json.
 #
 #   A push to main      builds, and publishes when the workspace's version has no v<version> tag yet:
 #                       a merge that raises the version (with its ReleaseNotes/<version>.html) is a

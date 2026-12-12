@@ -2724,7 +2724,7 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
 
 ## อัปเดต Ore (`ore-update`, `settings/updates`, `app/updates`)
 
-- **feed** — `https://updates.khonlabs.com/ore/release.json` (repo `khonlabs/updates`, Cloudflare Pages): version ล่าสุด,
+- **feed** — `https://updates.khonlabs.com/ore/release.json` (repo `khonlabs/updates`, self-hosted บน Dokploy): version ล่าสุด,
   `page` (หน้า notes ที่มีลิงก์ DMG และ installer), `notes`, และ zip ต่อชนิดเครื่อง (`downloads["macos-arm64"]`,
   `downloads["windows-x64"]`: url, size, sha256);
   `Feed::parse` รับเฉพาะ `https://` และ digest ที่เป็น SHA-256 ตัวเล็ก; `Feed::offer(this, target)` ไม่มีอะไรเมื่อไม่ใหม่กว่า
@@ -2791,7 +2791,7 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
     `updates/public/ore/releases/` พร้อมหน้า notes ที่มีลิงก์ดาวน์โหลด แล้วเขียน `release.json` เป็นอย่างสุดท้าย — ไม่วางข้าง
     `appcast.xml` ของ Ore (Swift) เพราะ `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; workflow
     commit + push repo updates (deploy key) และสร้าง GitHub release
-  - ไฟล์เกิน 25 MiB (ขีดของ Pages) ไม่ปล่อย
+  - ไฟล์เกิน 100 MiB (ขีดของ GitHub สำหรับ repo updates) ไม่ปล่อย
 
 ## ผู้ช่วย AI (`ore-ai`, `reader/summary`, `reader/translation`, `composer/assist`, `features/assistant`, `settings/ai`, `settings/ai/style`, `app/assistant`)
 

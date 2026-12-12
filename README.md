@@ -43,7 +43,7 @@ GitHub Actions releases Ore for Macs, Windows and Linux (`.github/workflows/rele
   than 2.35: an AppImage, one file a person marks as a program and opens, which copies of Ore also update from, in
   place, wherever the person keeps it. It isn't signed.
 - `scripts/release/publish.sh` adds them all, a page with the notes and the downloads, and a new `release.json` to the
-  khonlabs/updates checkout's `public/ore/`; the workflow pushes it, and Cloudflare Pages serves it.
+  khonlabs/updates checkout's `public/ore/`; the workflow pushes it, and the self-hosted site (Dokploy) serves it.
 
 Each build carries the third-party notices of what is built into it: `scripts/release/notices.sh` writes them from
 `Cargo.lock` with [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --version
