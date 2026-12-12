@@ -19,7 +19,7 @@ use rune::{El, PointerPress, Tx, el};
 use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
 
 use crate::triage::{self, Command, Filing};
-use crate::{Asking, ReaderHost, answer, body, labeling, newest_first, summary, translation};
+use crate::{Asking, ReaderHost, answer, body, labeling, newest_first, snoozing, summary, translation};
 
 /// The menu, open where the person pressed, on the messages it acts on.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +37,7 @@ pub(crate) struct MessagesMenu {
 enum Submenu {
     MoveTo,
     LabelAs,
+    Snooze,
 }
 
 /// What a menu was opened on.
@@ -107,6 +108,11 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
         let entries = labeling::items::<H>(&labels, &ids, "menu-label-as", k).into_iter().map(MenuEntry::item);
         let label_as = MenuItem::new("Label as").key("reader-menu-label").icon(&icons::LABEL);
         menu = menu.item(submenu::<H>(label_as, Submenu::LabelAs, entries.collect(), open.submenu));
+    }
+    if triage::discarded(store, messages).is_none() {
+        let entries = snoozing::items::<H>(&ids, "menu-snooze").into_iter().map(MenuEntry::item);
+        let snooze = MenuItem::new("Snooze").key("reader-menu-snooze").icon(&icons::CLOCK);
+        menu = menu.item(submenu::<H>(snooze, Submenu::Snooze, entries.collect(), open.submenu));
     }
     menu = menu.separator();
     for filing in triage::marking(messages) {

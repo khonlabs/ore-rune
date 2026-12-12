@@ -44,3 +44,32 @@ fn the_morning_the_clocks_change_is_still_eight_oclock() {
     let at = SendLater::TomorrowMorning.at(now, &zone).to_zoned(zone);
     assert_eq!((at.date(), at.hour(), at.minute()), (date(2026, 3, 8), 8, 0));
 }
+
+fn snoozes(now: Timestamp) -> Vec<(Snooze, Timestamp)> {
+    Snooze::offered(now, &bangkok())
+}
+
+#[test]
+fn snoozing_offers_later_today_tomorrow_this_weekend_and_next_week() {
+    // Wednesday 16 December 2026, ten in the morning.
+    let offered = snoozes(local(date(2026, 12, 16), 10, 0));
+    let expected = [
+        (Snooze::LaterToday, local(date(2026, 12, 16), 18, 0)),
+        (Snooze::Tomorrow, local(date(2026, 12, 17), 8, 0)),
+        (Snooze::ThisWeekend, local(date(2026, 12, 19), 8, 0)),
+        (Snooze::NextWeek, local(date(2026, 12, 21), 8, 0)),
+    ];
+    assert_eq!(offered, expected);
+}
+
+#[test]
+fn snoozing_leaves_out_what_is_too_close_or_already_here() {
+    let evening: Vec<Snooze> = snoozes(local(date(2026, 12, 16), 17, 30)).into_iter().map(|(s, _)| s).collect();
+    assert_eq!(evening, [Snooze::Tomorrow, Snooze::ThisWeekend, Snooze::NextWeek], "later today is too close");
+
+    let friday: Vec<Snooze> = snoozes(local(date(2026, 12, 18), 19, 0)).into_iter().map(|(s, _)| s).collect();
+    assert_eq!(friday, [Snooze::Tomorrow, Snooze::NextWeek], "this weekend is tomorrow");
+
+    let saturday: Vec<Snooze> = snoozes(local(date(2026, 12, 19), 9, 0)).into_iter().map(|(s, _)| s).collect();
+    assert_eq!(saturday, [Snooze::LaterToday, Snooze::Tomorrow, Snooze::NextWeek], "the weekend is here");
+}

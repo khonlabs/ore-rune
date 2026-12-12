@@ -141,12 +141,20 @@ impl Notices {
 }
 
 /// What `action` did to `count` messages, as its notice says it: "Archived", "Moved 3 messages
-/// to Trash". `None` for what shows where it happened (read, flagged, labelled) and for what
-/// can't be taken back.
+/// to Trash", "Snoozed until Mon 14 Dec, 08:00". `None` for what shows where it happened (read,
+/// flagged, labelled) and for what can't be taken back.
 pub(crate) fn what_changed(store: &MailStore, action: &Action, count: usize) -> Option<String> {
     let to = match action {
         Action::Archive if count == 1 => return Some("Archived".to_owned()),
         Action::Archive => return Some(format!("Archived {count} messages")),
+        Action::Snooze { until } => {
+            let until = ore_ui::format::coming(*until, ore_ui::format::now());
+            return Some(if count == 1 {
+                format!("Snoozed until {until}")
+            } else {
+                format!("Snoozed {count} messages until {until}")
+            });
+        }
         Action::Trash => "Trash",
         Action::MarkJunk => "Junk",
         Action::MoveToInbox => "Inbox",

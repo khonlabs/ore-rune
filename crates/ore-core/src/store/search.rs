@@ -82,6 +82,8 @@ impl MailStore {
             Scope::AllSent => with_role(MailboxRole::Sent).map(|area| (area, query.clone())),
             Scope::AllMail => Some((SearchArea::AllMail, query.clone())),
             Scope::Flagged => Some((SearchArea::AllMail, flagged())),
+            // Snoozing is known here alone.
+            Scope::Snoozed => None,
         }
     }
 

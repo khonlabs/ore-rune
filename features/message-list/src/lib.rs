@@ -81,6 +81,8 @@ pub trait MessageListHost: 'static {
     fn choose(&mut self, event: Choice);
     /// Opens the context menu of `row` where the person pressed it, `at`.
     fn open_menu(&mut self, row: MessageId, at: PointerPress);
+    /// Opens the times `row` can be snoozed until, in a menu at `at`: under its Snooze button.
+    fn open_snooze_menu(&mut self, row: MessageId, at: PointerPress);
     /// The messages a context menu is open on: their rows show outlined.
     fn menu_messages(&self) -> &[MessageId];
     /// Whether a row is a conversation, standing for every message of it where the row lies
@@ -565,6 +567,7 @@ fn ask_excerpts<H: MessageListHost>(host: &mut H) {
 fn empty_detail(store: &MailStore, scope: Scope) -> &'static str {
     let role = match scope {
         Scope::Flagged => return "Flag a message to keep it here.",
+        Scope::Snoozed => return "Snooze a message to set it aside until later.",
         Scope::AllInboxes => MailboxRole::Inbox,
         Scope::AllSent => MailboxRole::Sent,
         Scope::AllMail => MailboxRole::AllMail,
@@ -601,6 +604,7 @@ fn scope_key(scope: Scope) -> Cow<'static, str> {
         Scope::AllSent => Cow::Borrowed("all-sent"),
         Scope::AllMail => Cow::Borrowed("all-mail"),
         Scope::Flagged => Cow::Borrowed("flagged"),
+        Scope::Snoozed => Cow::Borrowed("snoozed"),
         Scope::Mailbox(id) => Cow::Owned(format!("mailbox-{}", id.0)),
     }
 }

@@ -19,19 +19,21 @@ const ROW_GAP: f32 = 2.0;
 pub(crate) enum View {
     AllInboxes,
     Flagged,
+    Snoozed,
     AllSent,
     AllMail,
 }
 
 impl View {
     /// The standard order, the one mail clients share: inboxes first, flagged mail right after,
-    /// then sent mail, with All Mail last.
-    const STANDARD: [View; 4] = [View::AllInboxes, View::Flagged, View::AllSent, View::AllMail];
+    /// then snoozed mail, as Gmail lists it, then sent mail, with All Mail last.
+    const STANDARD: [View; 5] = [View::AllInboxes, View::Flagged, View::Snoozed, View::AllSent, View::AllMail];
 
     pub(crate) fn scope(self) -> Scope {
         match self {
             Self::AllInboxes => Scope::AllInboxes,
             Self::Flagged => Scope::Flagged,
+            Self::Snoozed => Scope::Snoozed,
             Self::AllSent => Scope::AllSent,
             Self::AllMail => Scope::AllMail,
         }
@@ -41,6 +43,7 @@ impl View {
         match self {
             Self::AllInboxes => &icons::INBOX,
             Self::Flagged => &icons::FLAG,
+            Self::Snoozed => &icons::CLOCK,
             Self::AllSent => &icons::SENT,
             Self::AllMail => &icons::ALL_MAIL,
         }
@@ -51,6 +54,7 @@ impl View {
         match self {
             Self::AllInboxes => "all-inboxes",
             Self::Flagged => "flagged",
+            Self::Snoozed => "snoozed",
             Self::AllSent => "all-sent",
             Self::AllMail => "all-mail",
         }
@@ -61,7 +65,7 @@ impl View {
 pub struct Arrangement {
     /// Every view in the person's order, those hidden for now among them (All Sent, with one
     /// account), so an order outlives accounts coming and going.
-    order: [View; 4],
+    order: [View; 5],
     /// The accounts whose mailboxes are out of sight.
     closed: BTreeSet<AccountId>,
     /// A view being dragged.

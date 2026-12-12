@@ -27,6 +27,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V14)?),
     |c| Ok(c.execute_batch(V15)?),
     |c| Ok(c.execute_batch(V16)?),
+    |c| Ok(c.execute_batch(V17)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -475,6 +476,15 @@ CREATE TABLE chat_account (
     PRIMARY KEY (chat, account)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX chat_account_by_account ON chat_account (account);
+";
+
+/// Snoozed mail (ore_core's store::snoozing): known on this computer alone.
+const V17: &str = "
+-- When each snoozed message comes back to its inbox.
+CREATE TABLE snooze (
+    message INTEGER PRIMARY KEY REFERENCES message (id) ON DELETE CASCADE,
+    until INTEGER NOT NULL
+) STRICT;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

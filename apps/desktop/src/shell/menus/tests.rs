@@ -123,6 +123,7 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
             "Move to Inbox",
             "Move to…",
             "Label as…",
+            "Snooze…",
             "—",
             "Mark as Read",
             "Mark as Unread",

@@ -11,6 +11,8 @@ pub enum Scope {
     AllSent,
     /// Every message outside Trash and Junk, across accounts.
     AllMail,
+    /// Every snoozed message, across accounts.
+    Snoozed,
     /// One mailbox of one account.
     Mailbox(MailboxId),
 }
@@ -23,6 +25,7 @@ impl Scope {
             Self::Flagged => Some("Flagged"),
             Self::AllSent => Some("All Sent"),
             Self::AllMail => Some("All Mail"),
+            Self::Snoozed => Some("Snoozed"),
             Self::Mailbox(_) => None,
         }
     }
@@ -32,7 +35,7 @@ impl Scope {
         match self {
             Self::AllInboxes => Some(MailboxRole::Inbox),
             Self::AllSent => Some(MailboxRole::Sent),
-            Self::Flagged | Self::AllMail | Self::Mailbox(_) => None,
+            Self::Flagged | Self::AllMail | Self::Snoozed | Self::Mailbox(_) => None,
         }
     }
 }

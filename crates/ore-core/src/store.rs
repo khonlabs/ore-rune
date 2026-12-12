@@ -23,6 +23,7 @@ mod people;
 mod requests;
 mod search;
 mod servers;
+mod snoozing;
 mod sync;
 mod threading;
 mod uploads;
@@ -152,6 +153,8 @@ pub struct MailStore {
     servers: Servers,
     /// The accounts not here whose secret the system's credential store may still keep.
     secrets_to_forget: BTreeSet<AccountId>,
+    /// When each snoozed message comes back to its inbox.
+    snoozes: BTreeMap<MessageId, Timestamp>,
     index: Index,
     threads: Threads,
     journal: Journal,
@@ -191,6 +194,8 @@ pub struct Saved {
     pub uploads: Vec<(MessageId, Upload)>,
     /// The accounts not here whose secret the system's credential store was yet to forget.
     pub secrets_to_forget: Vec<AccountId>,
+    /// When each snoozed message was to come back to its inbox.
+    pub snoozes: Vec<(MessageId, Timestamp)>,
 }
 
 impl MailStore {
@@ -249,6 +254,9 @@ impl MailStore {
         for id in saved.secrets_to_forget {
             store.list_secret_to_forget(id);
         }
+        for (id, until) in saved.snoozes {
+            store.restore_snooze(id, until)?;
+        }
         store.journal = Journal::default();
         Ok(store)
     }
@@ -285,6 +293,7 @@ impl MailStore {
                 request: self.servers.requests.get(&id).cloned(),
                 waiting: self.servers.waiting.get(&id).copied(),
                 upload: self.servers.uploads.get(&id).cloned(),
+                snoozed: self.snoozes.get(&id).copied(),
             });
             changes.record_message(id, record);
         }
@@ -485,6 +494,7 @@ impl MailStore {
             Scope::AllSent => Cow::Owned(self.with_role(MailboxRole::Sent)),
             Scope::AllMail => Cow::Owned(self.index.kept(&self.messages, &self.account_ids())),
             Scope::Flagged => Cow::Owned(self.flagged(&self.account_ids())),
+            Scope::Snoozed => Cow::Owned(self.snoozed()),
         }
     }
 
@@ -509,7 +519,7 @@ impl MailStore {
                 let role = scope.unified_role();
                 self.mailboxes.iter().filter(|m| Some(m.role) == role).map(|m| self.index.unread(m.id)).sum()
             }
-            Scope::AllMail | Scope::Flagged => self.count_unread(&self.messages_in(scope)),
+            Scope::AllMail | Scope::Flagged | Scope::Snoozed => self.count_unread(&self.messages_in(scope)),
         }
     }
 
@@ -685,6 +695,7 @@ impl MailStore {
         let Some(message) = self.messages.remove(&id) else { return };
         self.threads.leave(id, message.thread);
         self.drafts.remove(&id);
+        self.snoozes.remove(&id);
         self.servers.forget(message.account, id);
         self.journal.messages.insert(id);
         self.journal.bodies.remove(&id);

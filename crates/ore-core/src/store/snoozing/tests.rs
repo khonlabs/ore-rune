@@ -1,0 +1,105 @@
+use super::*;
+use crate::fixture::{self, PERSONAL_ARCHIVE, PERSONAL_INBOX, WORK_INBOX};
+use crate::store::tests::saved;
+use crate::{Scope, Undo};
+
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_second(fixture::DAY0.as_second() + seconds).unwrap()
+}
+
+fn store() -> MailStore {
+    let mut store = fixture::demo();
+    store.take_changes();
+    store
+}
+
+/// The newest message in `inbox`, read.
+fn newest(store: &mut MailStore, inbox: crate::MailboxId) -> MessageId {
+    let id = store.messages_in(Scope::Mailbox(inbox))[0];
+    store.apply(&MailIntent::one(Action::MarkRead(true), id), at(0)).unwrap();
+    id
+}
+
+fn snooze(store: &mut MailStore, id: MessageId, until: Timestamp) -> Undo {
+    store.apply(&MailIntent::one(Action::Snooze { until }, id), at(1)).unwrap()
+}
+
+fn in_scope(store: &MailStore, scope: Scope) -> Vec<MessageId> {
+    store.messages_in(scope).into_owned()
+}
+
+#[test]
+fn snoozing_archives_a_message_until_its_time_and_lists_it_as_snoozed() {
+    let mut store = store();
+    let id = newest(&mut store, PERSONAL_INBOX);
+    snooze(&mut store, id, at(3600));
+    assert!(!in_scope(&store, Scope::Mailbox(PERSONAL_INBOX)).contains(&id), "out of the inbox");
+    assert!(in_scope(&store, Scope::Mailbox(PERSONAL_ARCHIVE)).contains(&id), "archived, as the server hears it");
+    assert_eq!(in_scope(&store, Scope::Snoozed), [id]);
+    assert_eq!((store.snoozed_until(id), store.snooze_due()), (Some(at(3600)), Some(at(3600))));
+    assert_eq!(store.title(Scope::Snoozed), "Snoozed");
+}
+
+#[test]
+fn a_snoozed_message_comes_back_to_its_inbox_unread_at_its_time() {
+    let mut store = store();
+    let id = newest(&mut store, WORK_INBOX);
+    snooze(&mut store, id, at(3600));
+    assert!(store.wake_snoozed(at(3599)).is_empty(), "not yet");
+    assert_eq!(store.wake_snoozed(at(3600)), [id]);
+    assert!(in_scope(&store, Scope::Mailbox(WORK_INBOX)).contains(&id), "back in the inbox");
+    assert!(!store.message(id).unwrap().is_read(), "unread, to be seen");
+    assert!(in_scope(&store, Scope::Snoozed).is_empty() && store.snooze_due().is_none());
+}
+
+#[test]
+fn undo_takes_back_the_snooze_and_the_archive() {
+    let mut store = store();
+    let id = newest(&mut store, PERSONAL_INBOX);
+    let undo = snooze(&mut store, id, at(3600));
+    assert_eq!(undo.messages().collect::<Vec<_>>(), [id], "each message once");
+    store.undo(&undo, at(2));
+    assert!(in_scope(&store, Scope::Mailbox(PERSONAL_INBOX)).contains(&id));
+    assert_eq!(store.snoozed_until(id), None);
+
+    // Snoozing what is archived already changes its snooze alone, which Undo takes back too.
+    store.apply(&MailIntent::one(Action::Archive, id), at(3)).unwrap();
+    let undo = snooze(&mut store, id, at(3600));
+    assert!(!undo.is_empty());
+    store.undo(&undo, at(4));
+    assert_eq!(store.snoozed_until(id), None);
+    assert!(in_scope(&store, Scope::Mailbox(PERSONAL_ARCHIVE)).contains(&id), "still archived");
+}
+
+#[test]
+fn putting_a_snoozed_message_somewhere_ends_its_snooze() {
+    let mut store = store();
+    let id = newest(&mut store, PERSONAL_INBOX);
+    snooze(&mut store, id, at(3600));
+    let undo = store.apply(&MailIntent::one(Action::Trash, id), at(2)).unwrap();
+    assert_eq!(store.snoozed_until(id), None, "the person threw it away");
+    assert!(store.wake_snoozed(at(9999)).is_empty(), "nothing comes back");
+    store.undo(&undo, at(3));
+    assert_eq!(store.snoozed_until(id), Some(at(3600)), "out of Trash, snoozed again");
+
+    store.apply(&MailIntent::one(Action::Flag(true), id), at(4)).unwrap();
+    assert_eq!(store.snoozed_until(id), Some(at(3600)), "a flag files it nowhere");
+}
+
+#[test]
+fn snoozes_are_saved_and_go_with_their_message() {
+    let mut store = store();
+    let id = newest(&mut store, PERSONAL_INBOX);
+    store.take_changes();
+    snooze(&mut store, id, at(3600));
+    let changes = store.take_changes();
+    assert_eq!(changes.snoozed(id), Some(at(3600)));
+
+    let mut whole = fixture::demo();
+    snooze(&mut whole, id, at(3600));
+    let mut restored = MailStore::restore(saved(&whole.take_changes())).unwrap();
+    assert_eq!(restored.snoozed_until(id), Some(at(3600)));
+
+    restored.apply(&MailIntent::one(Action::DeleteForever, id), at(5)).unwrap();
+    assert_eq!(restored.snooze_due(), None, "gone with it");
+}

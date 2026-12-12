@@ -60,6 +60,7 @@ pub fn row_key(scope: Scope) -> String {
     match scope {
         Scope::AllInboxes => "scope-all-inboxes".to_owned(),
         Scope::Flagged => "scope-flagged".to_owned(),
+        Scope::Snoozed => "scope-snoozed".to_owned(),
         Scope::AllSent => "scope-all-sent".to_owned(),
         Scope::AllMail => "scope-all-mail".to_owned(),
         Scope::Mailbox(id) => format!("mailbox-{}", id.0),
@@ -68,7 +69,7 @@ pub fn row_key(scope: Scope) -> String {
 
 /// The views across accounts, in the person's order, each dragged to a new place by its row. All
 /// Inboxes counts its unread mail, and Flagged its flagged mail, which waits on the person; in
-/// All Sent and All Mail a count would be noise.
+/// Snoozed, All Sent and All Mail a count would be noise.
 fn views<H: SidebarHost>(host: &H, selected: Scope, k: &Kit) -> SidebarSection {
     let (store, arrangement) = (host.store(), host.arrangement());
     let shown = arrangement.shown(store);
@@ -77,7 +78,7 @@ fn views<H: SidebarHost>(host: &H, selected: Scope, k: &Kit) -> SidebarSection {
         let count = match view {
             View::AllInboxes => store.unread_count(scope),
             View::Flagged => arrangement.flagged(store),
-            View::AllSent | View::AllMail => 0,
+            View::Snoozed | View::AllSent | View::AllMail => 0,
         };
         let moved = shown.clone();
         let row = SidebarRow::new(store.title(scope)).icon(view.icon()).reorder(

@@ -34,6 +34,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE refused_draft;",
     "DROP TABLE scrub_due; DROP TABLE secret_to_forget;",
     "DROP TABLE chat_account; DROP TABLE chat;",
+    "DROP TABLE snooze;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -66,6 +67,7 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
         doomed: changes.doomed().map(|(account, reference, stage)| (account, reference.clone(), *stage)).collect(),
         uploads: changes.messages().filter_map(|m| Some((m.id, changes.upload(m.id)?.clone()))).collect(),
         secrets_to_forget: changes.secrets_to_forget().collect(),
+        snoozes: changes.messages().filter_map(|m| Some((m.id, changes.snoozed(m.id)?))).collect(),
     }
 }
 
@@ -131,7 +133,7 @@ fn apply(store: &mut MailStore, action: Action, message: MessageId) {
     store.apply(&MailIntent::new(action, [message]), fixture::DAY0).unwrap();
 }
 
-fn rows(db: &Database, table: &str, message: MessageId) -> i64 {
+pub(crate) fn rows(db: &Database, table: &str, message: MessageId) -> i64 {
     db.connection
         .query_row(&format!("SELECT count(*) FROM {table} WHERE message = ?1"), [message.0 as i64], |row| row.get(0))
         .unwrap()

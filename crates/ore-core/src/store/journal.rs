@@ -63,6 +63,8 @@ pub(super) struct MessageRecord {
     pub waiting: Option<Timestamp>,
     /// Where uploading the draft it is filed as stands, while its server lacks the latest save.
     pub upload: Option<Upload>,
+    /// When it comes back to its inbox, while it is snoozed.
+    pub snoozed: Option<Timestamp>,
 }
 
 /// A message of the outbox as it now stands: on its way, or gone with its copy for Sent yet to be
@@ -150,6 +152,11 @@ impl Changes {
     /// server lacks the draft's latest save.
     pub fn upload(&self, message: MessageId) -> Option<&Upload> {
         self.record(message)?.upload.as_ref()
+    }
+
+    /// When `message` comes back to its inbox, when it is among them and snoozed.
+    pub fn snoozed(&self, message: MessageId) -> Option<Timestamp> {
+        self.record(message)?.snoozed
     }
 
     /// Messages gone for good, with their bodies.

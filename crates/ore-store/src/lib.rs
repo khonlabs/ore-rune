@@ -37,6 +37,7 @@ mod schema;
 mod scrub;
 mod search;
 mod secrets;
+mod snoozes;
 
 use std::fmt;
 use std::io::Write;

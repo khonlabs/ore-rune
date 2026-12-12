@@ -66,3 +66,16 @@ fn a_conversations_row_names_who_wrote_and_how_many_messages_it_holds() {
     assert_eq!(shown, Some(count.to_string()));
     assert!(crate::stood_for(&rt.state, [row]).len() == count, "and stands for them all");
 }
+
+#[test]
+fn a_kept_rows_clock_opens_snooze_under_it_and_mail_thrown_away_has_none() {
+    let mut rt = window(Scope::AllInboxes);
+    let ids = rows(&rt.state);
+    press(&mut rt, &key(ids[1], "snooze"));
+    assert_eq!(rt.state.snooze_menu.map(|(row, _)| row), Some(ids[1]));
+
+    let mut rt = window(Scope::Mailbox(ore_core::fixture::PERSONAL_TRASH));
+    let ids = rows(&rt.state);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find(&key(ids[0], "snooze")).is_none());
+}

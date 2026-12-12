@@ -30,6 +30,7 @@ mod random;
 mod scenes;
 mod serving;
 mod signing_in;
+mod snoozes;
 mod sync;
 mod updates;
 mod wake;
@@ -414,7 +415,7 @@ impl App {
             Some(due) => tx.wake_at_key(DRAFT_DUE, due),
             None => tx.cancel_wake(DRAFT_DUE),
         }
-        let mailed = self.poll_outbox(now, tx);
+        let mailed = self.poll_outbox(now, tx) | self.poll_snoozes(now, tx);
         // Before syncing moves on, so an account just added starts at once, and what a click on a
         // notification asks of a server is asked in this pass.
         let signed = self.take_signed_in(tx);
