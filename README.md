@@ -29,8 +29,9 @@ target/debug/ore --snap reading.png --scene reading --theme dark --settle
 
 ## Release
 
-GitHub Actions releases Ore for Macs, Windows and Linux (`.github/workflows/release.yml`). Raise the version in the root
-`Cargo.toml`, write `ReleaseNotes/<version>.html`, and push a tag `v<version>`:
+GitHub Actions releases Ore for Macs, Windows and Linux (`.github/workflows/release.yml`). To release, raise the version in the root
+`Cargo.toml` and write `ReleaseNotes/<version>.html` in the pull request; merging it to main publishes the release, tags it
+`v<version>` and makes its GitHub release. A push to main that leaves the version as it is only builds:
 
 - `scripts/release/macos.sh` builds Ore.app for Apple silicon Macs (macOS 13 and later): a DMG, and a zip for copies
   of Ore to update from. For now it is signed ad hoc; once the signing secrets are set, it is signed with Khon Labs'
@@ -42,14 +43,14 @@ GitHub Actions releases Ore for Macs, Windows and Linux (`.github/workflows/rele
   than 2.35: an AppImage, one file a person marks as a program and opens, which copies of Ore also update from, in
   place, wherever the person keeps it. It isn't signed.
 - `scripts/release/publish.sh` adds them all, a page with the notes and the downloads, and a new `release.json` to the
-  khonlabs/updates checkout's `public/ore/`; the workflow pushes it, and Cloudflare Pages serves it.
+  khonlabs/updates checkout's `public/ore/`; the workflow pushes it, and the self-hosted site (Dokploy) serves it.
 
 Each build carries the third-party notices of what is built into it: `scripts/release/notices.sh` writes them from
 `Cargo.lock` with [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --version
 0.9.3 --locked --features cli`), into `Ore.app/Contents/Resources/ThirdPartyNotices.txt` on a Mac, beside `ore.exe`
 on Windows and into the AppImage's `usr/share/doc/ore/` on Linux, where each update brings them again. `scripts/release/about.toml` lists the licences Ore may ship and
 where to read those crates don't carry; a crate under any other, or a licence file that changed since it was read,
-stops the release, and `.github/workflows/licenses.yml` checks the same on each change to the dependencies.
+stops the release, and main's own build of it on each push.
 
 A pull request that changes the release tries it without publishing. `scripts/release/setup-secrets.sh` walks you
 through the secrets the workflow needs (certificate, notary key, OAuth clients, a deploy key for khonlabs/updates);

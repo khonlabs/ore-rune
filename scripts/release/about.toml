@@ -2,8 +2,8 @@
 # finds the licence texts crates don't carry themselves.
 #
 # The licences Ore may ship, first preferred where a crate offers a choice. A crate under any other
-# fails the release and the licence check (.github/workflows/licenses.yml): add one here only once
-# it is known to suit an app Khon Labs ships closed. MPL-2.0 does, file by file: the notices name
+# fails the release, including main's own build of it (.github/workflows/release.yml): add one here
+# only once it is known to suit an app Khon Labs ships closed. MPL-2.0 does, file by file: the notices name
 # where each component's source is.
 accepted = [
     "Apache-2.0",
