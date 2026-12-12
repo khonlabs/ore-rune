@@ -338,11 +338,21 @@ struct Seen {
     top_hour: Cell<Option<f32>>,
     /// The width of the grid's days together, in points; none before the grid is first laid out.
     days_width: Cell<Option<f32>>,
+    /// Where the day and the week's all-day lane and hours were last laid out, in window points.
+    all_day: Cell<Option<[f32; 4]>>,
+    hours: Cell<Option<[f32; 4]>>,
     /// How large a week of the month is, in points; none before the month is first laid out.
     week_size: Cell<Option<[f32; 2]>>,
     /// How large the year's months are together, in points; none before the year is first laid
     /// out.
     year_size: Cell<Option<[f32; 2]>>,
+}
+
+impl Seen {
+    /// Where the day and the week's two lanes were last laid out: none while either isn't.
+    fn lanes(&self) -> Option<dragging::Lanes> {
+        Some(dragging::Lanes { all_day: self.all_day.get()?, hours: self.hours.get()? })
+    }
 }
 
 /// `at`, its seconds dropped.
@@ -410,7 +420,7 @@ pub fn type_guests<H: CalendarHost>(host: &mut H, typed: &str) {
 /// is picked.
 pub fn carry_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> bool {
     let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
-    let travel = dragging::Travel { days: days as f32, weeks: 0.0, minutes: minutes as f32 };
+    let travel = dragging::Travel { days: days as f32, minutes: minutes as f32, ..Default::default() };
     hold(host, dragging::Grip::Event(id), travel);
     true
 }
@@ -420,7 +430,7 @@ pub fn carry_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> b
 /// would add it. False when nothing is picked.
 pub fn carry_copy_of_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> bool {
     let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
-    let travel = dragging::Travel { days: days as f32, weeks: 0.0, minutes: minutes as f32 };
+    let travel = dragging::Travel { days: days as f32, minutes: minutes as f32, ..Default::default() };
     hold(host, dragging::Grip::Copy(id), travel);
     true
 }

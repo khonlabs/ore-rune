@@ -2,7 +2,7 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use super::{drawn, drawn_days, lengthened, moved, quarter_start, started};
+use super::{drawn, drawn_days, into_hours, lengthened, moved, quarter_start, started};
 use crate::time::EventTime;
 
 fn zone(name: &str) -> TimeZone {
@@ -172,4 +172,22 @@ fn days_drawn_hold_both_ends_in_either_order() {
     assert_eq!(drawn_days(monday, wednesday), drawn);
     assert_eq!(drawn_days(wednesday, monday), drawn);
     assert_eq!(drawn_days(monday, monday), EventTime::day(monday));
+}
+
+#[test]
+fn an_event_dropped_into_the_hours_keeps_its_length_or_takes_an_hour() {
+    let bangkok = zone("Asia/Bangkok");
+    let tuesday = date(2026, 12, 8);
+    // 09:00 to 10:30 in Bangkok, on Monday.
+    let review = timed("2026-12-07T02:00:00Z", "2026-12-07T03:30:00Z");
+    assert_eq!(
+        into_hours(&review, tuesday, 14 * 60 + 20, &bangkok),
+        timed("2026-12-08T07:15:00Z", "2026-12-08T08:45:00Z"),
+        "from the quarter hour dropped on, its zones kept"
+    );
+    let holiday = EventTime::day(date(2026, 12, 7));
+    assert_eq!(
+        into_hours(&holiday, tuesday, 9 * 60, &bangkok),
+        EventTime::timed(at("2026-12-08T02:00:00Z"), at("2026-12-08T03:00:00Z"), Some("Asia/Bangkok")),
+    );
 }
