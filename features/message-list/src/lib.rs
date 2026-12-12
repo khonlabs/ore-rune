@@ -51,7 +51,7 @@ use std::rc::Rc;
 use ore_core::search::BodyHits;
 use ore_core::selection::Event as Choice;
 use ore_core::server_search;
-use ore_core::{MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, Timestamp};
+use ore_core::{Gathering, MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, Timestamp};
 use ore_ui::{Scheme, display, format, space, widgets};
 use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, Tx, col, text};
 
@@ -85,8 +85,8 @@ pub trait MessageListHost: 'static {
     fn open_snooze_menu(&mut self, row: MessageId, at: PointerPress);
     /// The messages a context menu is open on: their rows show outlined.
     fn menu_messages(&self) -> &[MessageId];
-    /// Whether a row is a conversation, standing for every message of it where the row lies
-    /// ([`MailStore::conversation_at`]), rather than a message.
+    /// Whether a row is a conversation, standing for every message of it the list shows
+    /// ([`stood_for`]), rather than a message.
     fn conversations(&self) -> bool;
     /// Does `act` to `row` alone, from a button of its own ([`RowAct`]): to the message, or the
     /// conversation the row stands for.
@@ -126,7 +126,7 @@ pub trait MessageListHost: 'static {
 #[derive(Default)]
 pub struct MessageList {
     /// The rows shown, kept until what they come from changes.
-    rows: Selector<Vec<MessageId>>,
+    rows: Selector<Gathering>,
     /// What the search field holds.
     field: TextEdit,
     search: Search,
@@ -198,12 +198,12 @@ type ServersFound = (u64, usize, Option<Timestamp>);
 
 /// The rows shown: the open scope's messages, or a search's results, newest first; one a
 /// conversation, by its newest message, while the host lists by conversation
-/// ([`MessageListHost::conversations`]). Put together once per change to the store or to what they
-/// come from, however many rows and handlers ask.
-pub fn rows<H: MessageListHost>(host: &H) -> Rc<Vec<MessageId>> {
+/// ([`MessageListHost::conversations`]), each standing for the messages of it shown. Put together
+/// once per change to the store or to what they come from, however many rows and handlers ask.
+pub fn rows<H: MessageListHost>(host: &H) -> Rc<Gathering> {
     let (store, list, scope) = (host.store(), host.message_list(), host.scope());
     let grouped = host.conversations();
-    let rows = |messages: Vec<MessageId>| if grouped { store.conversation_rows(&messages) } else { messages };
+    let rows = |listed: Vec<MessageId>| if grouped { store.gather(&listed) } else { Gathering::by_message(listed) };
     match list.search.shown() {
         None => list.rows.get_or_compute(((Listing::Scope(scope), grouped), store.revision()), || {
             rows(store.messages_in(scope).into_owned())
@@ -246,13 +246,11 @@ pub(crate) fn chosen_in<H: MessageListHost>(host: &H, row: MessageId) -> Option<
     chosen().find(|message| store.message(*message).is_some_and(|m| m.thread == thread))
 }
 
-/// The messages `rows` stand for: each row's message, or every message of the conversation it
-/// stands for where it lies, while the host lists by conversation.
-pub fn stood_for<H: MessageListHost>(host: &H, rows: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
-    match host.conversations() {
-        true => host.store().conversations_at(rows),
-        false => rows.into_iter().collect(),
-    }
+/// The messages `chosen` stand for ([`Gathering::stood_for`]): each its own message, or, while the
+/// host lists by conversation, every message the list shows of the conversation it is of. So
+/// archiving a conversation in the Inbox leaves the person's replies in Sent where they are.
+pub fn stood_for<H: MessageListHost>(host: &H, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
+    rows(host).stood_for(host.store(), chosen)
 }
 
 /// What the toolbar calls what the list shows.

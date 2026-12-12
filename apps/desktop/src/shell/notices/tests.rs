@@ -45,11 +45,16 @@ fn moving_says_where_and_the_next_change_takes_the_notices_place() {
     type_key(&mut rt, 'v');
     click(&mut rt, &woken, &format!("move-to-{}", fixture::TRAVEL_JAPAN.0));
     assert_eq!(the_notice(&rt).1, "Moved to Japan 2027");
-    // The next row stands for a conversation of two.
+    // The next row is a conversation whose answer waits in Drafts: what is in the Inbox of it goes.
     let open = rt.state.selection.open().unwrap();
-    assert_eq!(ore_feature_message_list::stood_for(&rt.state, [open]).len(), 2);
+    let conversation = rt.state.store.conversation_at(open);
+    assert_eq!(conversation.len(), 2);
+    assert_eq!(ore_feature_message_list::stood_for(&rt.state, [open]), [open]);
     type_key(&mut rt, '#');
-    assert_eq!(the_notice(&rt).1, "Moved 2 messages to Trash");
+    assert_eq!(the_notice(&rt).1, "Moved to Trash");
+    let draft = *conversation.iter().find(|id| **id != open).unwrap();
+    let drafts = rt.state.store.messages_in(Scope::Mailbox(fixture::PERSONAL_DRAFTS));
+    assert!(drafts.contains(&draft), "the draft stays to be gone on with");
 }
 
 #[test]

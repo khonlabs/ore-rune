@@ -1,14 +1,14 @@
 use std::rc::Rc;
 
-use ore_core::{MailboxId, MessageId, Scope, SearchQuery};
+use ore_core::{Gathering, MailboxId, MessageId, Scope, SearchQuery};
 
 use super::Shown;
 use crate::List;
 
 const INBOX: Scope = Scope::Mailbox(MailboxId(1));
 
-fn rows(ids: &[u64]) -> Rc<Vec<MessageId>> {
-    Rc::new(ids.iter().copied().map(MessageId).collect())
+fn rows(ids: &[u64]) -> Rc<Gathering> {
+    Rc::new(Gathering::by_message(ids.iter().copied().map(MessageId).collect()))
 }
 
 fn listing(scope: Scope, ids: &[u64]) -> Shown {

@@ -103,3 +103,22 @@ fn snoozes_are_saved_and_go_with_their_message() {
     restored.apply(&MailIntent::one(Action::DeleteForever, id), at(5)).unwrap();
     assert_eq!(restored.snooze_due(), None, "gone with it");
 }
+
+#[test]
+fn the_persons_own_sent_mail_and_drafts_stay_where_they_are_neither_archived_nor_snoozed() {
+    let mut store = store();
+    let first = |store: &MailStore, mailbox| store.messages_in(Scope::Mailbox(mailbox))[0];
+    let sent = first(&store, fixture::PERSONAL_SENT);
+    let draft = first(&store, fixture::PERSONAL_DRAFTS);
+    let inbox = first(&store, PERSONAL_INBOX);
+    let snooze = Action::Snooze { until: at(3_600) };
+    store.apply(&MailIntent::new(snooze, [sent, draft, inbox]), at(0)).unwrap();
+    store.apply(&MailIntent::new(Action::Archive, [sent, draft]), at(0)).unwrap();
+
+    let mailboxes = |id| store.message(id).unwrap().mailboxes.clone();
+    assert_eq!(mailboxes(sent), [fixture::PERSONAL_SENT]);
+    assert_eq!(mailboxes(draft), [fixture::PERSONAL_DRAFTS]);
+    assert_eq!((store.snoozed_until(sent), store.snoozed_until(draft)), (None, None));
+    assert_eq!(mailboxes(inbox), [PERSONAL_ARCHIVE]);
+    assert_eq!(store.snoozed_until(inbox), Some(at(3_600)), "what is in the Inbox is snoozed");
+}

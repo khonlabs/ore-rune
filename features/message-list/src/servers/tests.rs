@@ -94,13 +94,13 @@ fn the_servers_hits_join_the_results_held_back_past_how_far_their_pages_reached(
     let newer_at = host.store.message(newer).unwrap().received;
     hear(&mut host, Event::Found { account: fixture::PERSONAL, hits: vec![newer, older] });
     hear(&mut host, Event::Ended { account: fixture::PERSONAL, next: more(), frontier: Some(newer_at) });
-    assert_eq!(*rows(&host), [newer], "older mail waits on the next page, which may have more");
+    assert_eq!(rows(&host).rows(), [newer], "older mail waits on the next page, which may have more");
     hear(&mut host, Event::Ended { account: fixture::WORK, next: None, frontier: None });
-    assert_eq!(*rows(&host), [newer]);
+    assert_eq!(rows(&host).rows(), [newer]);
 
     hear(&mut host, Event::More { again: false });
     hear(&mut host, Event::Ended { account: fixture::PERSONAL, next: None, frontier: None });
-    assert_eq!(*rows(&host), [newer, older], "every page given: nothing held back");
+    assert_eq!(rows(&host).rows(), [newer, older], "every page given: nothing held back");
 }
 
 #[test]

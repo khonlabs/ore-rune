@@ -4,7 +4,7 @@ use std::sync::Arc;
 use ore_core::document::{
     Atom, Block, Image as Placed, ImageSource, Length, LinkSpan, List, ListKind, Px, RemoteContent, Space, Text,
 };
-use ore_core::{MailStore, Scope, Selection, fixture};
+use ore_core::{Gathering, MailStore, Scope, Selection, fixture};
 use ore_ui::{Contrast, Theme, prose};
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 
@@ -94,6 +94,12 @@ impl ReaderHost for Host {
 
     fn conversations(&self) -> bool {
         self.conversations
+    }
+
+    fn stood_for(&self, chosen: &[MessageId]) -> Vec<MessageId> {
+        let listed = self.store.messages_in(self.scope).into_owned();
+        let gathering = if self.conversations { self.store.gather(&listed) } else { Gathering::by_message(listed) };
+        gathering.stood_for(&self.store, chosen.iter().copied())
     }
 
     fn text_scale(&self) -> TextScale {

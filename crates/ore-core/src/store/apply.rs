@@ -94,6 +94,9 @@ impl MailStore {
         };
         let mut snoozes: Vec<Resnooze> = Vec::new();
         for &message in messages {
+            if after.is_some() && self.message(message).is_some_and(|m| self.is_own_outside_inbox(m)) {
+                continue;
+            }
             let before = self.snoozed_until(message);
             if before != after && !snoozes.iter().any(|s| s.message == message) {
                 snoozes.push(Resnooze { message, before, after });
@@ -146,6 +149,8 @@ impl MailStore {
         match action {
             Action::MarkRead(read) => after.flags = after.flags.with(Flags::SEEN, *read),
             Action::Flag(flagged) => after.flags = after.flags.with(Flags::FLAGGED, *flagged),
+            // The person's own mail out of the Inbox, sent or being written, has no inbox to leave.
+            Action::Archive | Action::Snooze { .. } if self.is_own_outside_inbox(message) => {}
             Action::Archive | Action::Snooze { .. } if labels => {
                 if let Some(inbox) = self.mailbox_with_role(account.id, MailboxRole::Inbox) {
                     after.mailboxes.retain(|m| *m != inbox.id);
@@ -224,6 +229,14 @@ impl MailStore {
             return Err(StoreError::Derived(mailbox));
         }
         Ok(target)
+    }
+
+    /// Whether `message` is the person's own, in Sent or Drafts, and not in the Inbox too: Archive
+    /// and Snooze leave it where it is, as Gmail's do, so taking a conversation out of the Inbox
+    /// never moves the person's replies or drafts of it.
+    fn is_own_outside_inbox(&self, message: &Message) -> bool {
+        let in_any = |roles: &[MailboxRole]| message.mailboxes.iter().any(|m| self.is_role(*m, roles));
+        in_any(&[MailboxRole::Sent, MailboxRole::Drafts]) && !in_any(&[MailboxRole::Inbox])
     }
 
     fn is_role(&self, mailbox: MailboxId, roles: &[MailboxRole]) -> bool {
