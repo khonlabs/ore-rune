@@ -19,8 +19,6 @@ const MARK: f32 = 12.0 * space::GRID;
 const GLYPH: f32 = 6.0 * space::GRID;
 /// How round the mark's corners are, for its side: as round as a glyph tile's.
 const MARK_ROUNDING: f32 = 2.0 / 9.0;
-/// How far the mark's glow falls below it, and how soft it is.
-const GLOW: (f32, f32) = (space::SM, 8.0 * space::GRID);
 /// The welcome's own words: a title over the window, larger than any other.
 const TITLE: (f32, f32) = (28.0, 34.0);
 /// A title's weight: heavier than any heading in the window.
@@ -55,9 +53,9 @@ pub fn view<H: AccountsHost>(host: &H, scheme: &Scheme, mark: Option<&Image>) ->
     col().key("welcome").w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).child(page)
 }
 
-/// Ore's mark: its app icon, or a glyph on a quiet tile until the icon decodes, lit from below in
-/// the warm end of the window's wash. Where the system asks for more contrast, an edge holds it
-/// instead. The words under it say what it is, so it says nothing itself.
+/// Ore's mark: its app icon, or a glyph on a quiet tile until the icon decodes. Where the system
+/// asks for more contrast, an edge holds it. The words under it say what it is, so it says
+/// nothing itself.
 fn mark_of(scheme: &Scheme, mark: Option<&Image>) -> El {
     let k = &scheme.kit;
     let shown = match mark {
@@ -65,7 +63,7 @@ fn mark_of(scheme: &Scheme, mark: Option<&Image>) -> El {
         None => widgets::glyph_tile(k, &icons::INBOX, MARK, GLYPH),
     };
     let shown = match scheme.contrast {
-        Contrast::Standard => k.elevate(shown.shadow(GLOW.0, GLOW.1, scheme.wash[0]), &k.elevation.raised),
+        Contrast::Standard => shown,
         Contrast::Increased => shown.border(LINE, k.c.border_strong),
     };
     shown.key("welcome-mark").a11y_hidden()

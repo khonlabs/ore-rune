@@ -1,5 +1,5 @@
 //! Whether the person chose an accent for their computer, which then takes the place of Ore's
-//! vermilion, as it did in the original: AppKit gives an app's own accent way to one picked in
+//! ember, as it did in the original: AppKit gives an app's own accent way to one picked in
 //! System Settings › Appearance, and keeps it under Multicolor.
 //!
 //! Rune keeps the accent's colours current (`rune::system_accent`, drawing the window again when
@@ -7,7 +7,7 @@
 //! it does when they pick blue. The system is asked that on a worker, since its answer may take a
 //! moment: as Ore starts, so the answer is in before the window first shows, and each time Ore
 //! comes back to the front, since the choice is made in another app. The system's side is
-//! [`AccentSetting`]: the defaults on a Mac ([`system`]). Nowhere else is asked, and vermilion
+//! [`AccentSetting`]: the defaults on a Mac ([`system`]). Nowhere else is asked, and ember
 //! stays: Windows always has an accent, never one left to each app, and Rune reports none on
 //! Linux. Neither is a run that leaves the person's own alone (the demo, the scenes, tests).
 

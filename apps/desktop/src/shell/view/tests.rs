@@ -2,44 +2,65 @@ use ore_core::selection::Event;
 use ore_core::sync::Status;
 use ore_core::{Account, Scope, Timestamp, fixture};
 use ore_feature_calendar::Kind;
+use ore_feature_overview as overview;
 use rune::{Key, Mods, Pick, Runtime};
 
 use crate::App;
-use crate::app::Half;
-use crate::testing::{click, demo, press, reading, rows, settle, tap_tab, window};
+use crate::testing::{click, demo, press, reading, rows, scene, settle, tap_tab, window};
 
 fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
     rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0
 }
 
 #[test]
-fn the_wash_lies_along_the_top_of_the_surface_from_behind_the_toolbar() {
+fn the_stage_is_a_well_in_the_page() {
     let (mut rt, woken) = window(demo());
     settle(&mut rt, &woken);
 
-    let [x, y, w, h] = rect(&rt, "wash");
-    let [toolbar_x, toolbar_y, toolbar_w, _] = rect(&rt, "toolbar");
-    assert_eq!([x, y, w], [toolbar_x, toolbar_y, toolbar_w]);
-    assert_eq!(h, ore_ui::wash::DEPTH);
-
-    // The toolbar's controls draw over it.
-    let [x, y, w, h] = rect(&rt, "halves");
-    let drawn = rt.element_at(x + w / 2.0, y + h / 2.0).expect("something is drawn there");
-    assert!(drawn.path().contains("halves"), "{drawn:?}");
+    let page = rect(&rt, "main-pane");
+    let well = rect(&rt, "well");
+    let inset = ore_ui::surface::WELL_INSET;
+    assert_eq!(well[0] + well[2], page[0] + page[2] - inset, "the page shows beside it");
+    assert_eq!(well[1] + well[3], page[1] + page[3] - inset, "and under it");
 }
 
 #[test]
-fn what_lies_over_the_wash_still_takes_presses() {
+fn the_welcome_keeps_only_the_switch_between_the_halves_on_the_toolbar() {
+    let (mut rt, woken) = window(scene("welcome"));
+    settle(&mut rt, &woken);
+    assert!(rt.state.welcomes());
+
+    assert!(rt.presented("halves").is_some(), "the calendar is still a press away");
+    for key in ["get-mail", "new-message", "well"] {
+        assert!(rt.presented(key).is_none(), "no {key} before there is mail");
+    }
+}
+
+#[test]
+fn while_nothing_is_chosen_the_overview_stands_on_the_stage_and_a_press_on_it_opens_its_message() {
     let (mut rt, woken) = window(demo());
     settle(&mut rt, &woken);
+    assert!(rt.state.selection.is_empty());
+    assert!(rt.presented("reader").is_none(), "no reader while nothing is chosen");
+    let well = rect(&rt, "well");
+    let overview = rect(&rt, "overview");
+    assert_eq!(overview, well, "the overview fills the stage");
 
-    let [x, y, w, h] = rect(&rt, "message-search");
-    let field =
-        rt.element_at_with(x + w / 2.0, y + h / 2.0, Pick::new().interactive(true)).expect("the field is there");
-    assert!(field.path().contains("message-search"), "{field:?}");
+    // What the stage shows takes presses.
+    let waits = overview::glance(&rt.state).writers[0].newest;
+    let card = format!("overview-person-{}", waits.0);
+    let [x, y, w, h] = rect(&rt, &card);
+    let pressed =
+        rt.element_at_with(x + w / 2.0, y + h / 2.0, Pick::new().interactive(true)).expect("the card is there");
+    assert!(pressed.path().contains(&card), "{pressed:?}");
 
-    tap_tab(&mut rt, "Calendar");
-    assert_eq!(rt.state.half, Half::Calendar);
+    click(&mut rt, &woken, &card);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.selection.open(), Some(waits), "open, as a press on its row opens it");
+    assert!(rt.state.store.message(waits).is_some_and(|message| message.is_read()), "and read by being opened");
+    assert_eq!(rect(&rt, "reader"), well, "the reader where the overview stood");
+    assert!(rt.presented("overview").is_none());
 }
 
 #[test]
@@ -106,17 +127,18 @@ fn the_calendar_header_folds_its_views_into_a_menu_before_it_cuts_the_title_shor
 }
 
 #[test]
-fn with_nothing_chosen_the_list_takes_the_whole_width_and_a_row_chosen_stays_where_it_was() {
+fn the_list_keeps_its_width_and_its_place_as_the_stage_turns_from_the_overview_to_the_reader_and_back() {
     let mut app = demo();
     app.open_scope(Scope::AllMail);
     let (mut rt, woken) = window(app);
     settle(&mut rt, &woken);
     assert!(rt.state.selection.is_empty());
-    assert!(rt.presented("reader").is_none(), "no reader while nothing is chosen");
-    assert_eq!(rect(&rt, "message-list")[2], rect(&rt, "list-reader")[2], "the list as wide as the mail's half");
+    assert!(rt.presented("overview").is_some() && rt.presented("reader").is_none());
+    let list = rect(&rt, "message-list");
+    assert!(list[2] < rect(&rt, "list-reader")[2] / 2.0, "the list at its share beside the stage: {list:?}");
 
     // Scrolled down, as the person reads further down the list.
-    let [x, y, w, h] = rect(&rt, "message-list");
+    let [x, y, w, h] = list;
     rt.wheel(x + w / 2.0, y + h / 2.0, -h / 2.0);
     rt.settle_all();
     rt.frame(1.0);
@@ -130,9 +152,8 @@ fn with_nothing_chosen_the_list_takes_the_whole_width_and_a_row_chosen_stays_whe
     click(&mut rt, &woken, &row);
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    assert!(rt.presented("reader").is_some(), "the reader beside the list");
-    let list = rect(&rt, "message-list")[2];
-    assert!(list < rect(&rt, "list-reader")[2] / 2.0, "the list at its share beside the reader: {list}");
+    assert!(rt.presented("reader").is_some() && rt.presented("overview").is_none(), "the reader on the stage");
+    assert_eq!(rect(&rt, "message-list"), list, "the list as it was");
     assert_eq!(rect(&rt, &row)[1], before[1], "the row chosen where it was, under the pointer");
 
     // ⌘-click on it takes it out of what is chosen, leaving nothing.
@@ -141,35 +162,34 @@ fn with_nothing_chosen_the_list_takes_the_whole_width_and_a_row_chosen_stays_whe
     rt.settle_all();
     rt.frame(1.0 / 60.0);
     assert!(rt.state.selection.is_empty());
-    assert!(rt.presented("reader").is_none());
-    assert_eq!(rect(&rt, "message-list")[2], rect(&rt, "list-reader")[2], "the whole width again");
+    assert!(rt.presented("overview").is_some() && rt.presented("reader").is_none(), "the overview again");
+    assert_eq!(rect(&rt, "message-list"), list);
     assert_eq!(rect(&rt, &row)[1], before[1], "the list where it was");
 }
 
 #[test]
-fn escape_slides_the_open_message_out_whole_and_leaves_the_list_where_it_was() {
+fn escape_closes_the_open_message_at_once_and_the_overview_fades_up_in_its_place() {
     let (app, open) = reading(Scope::Mailbox(fixture::PERSONAL_INBOX));
     let (mut rt, woken) = window(app);
     settle(&mut rt, &woken);
     rt.settle_all();
     rt.frame(1.0 / 60.0);
     let reader = rect(&rt, "reader");
+    let list = rect(&rt, "message-list");
     let row = format!("message-{}", open.0);
     let before = rect(&rt, &row);
 
     press(&mut rt, Key::Escape, Mods::default());
-    for _ in 0..4 {
-        rt.frame(1.0 / 60.0);
-    }
-    let (leaving, opacity) = rt.presented("reader").expect("still drawn, on its way out");
-    assert!(leaving[0] > reader[0] + 1.0, "carried out on the edge: {leaving:?} {reader:?}");
-    assert_eq!(leaving[2], reader[2], "as wide as it was");
-    assert_eq!(opacity, 1.0, "whole, never fading over the list");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.presented("reader").is_none(), "gone at once, never lying over what comes");
+    let (coming, opacity) = rt.presented("overview").expect("the overview in its place");
+    assert_eq!(coming, reader, "where the reader stood");
+    assert!(opacity < 1.0, "fading up: {opacity}");
 
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    assert!(rt.presented("reader").is_none(), "gone once the edge has carried it out");
-    assert_eq!(rect(&rt, "message-list")[2], rect(&rt, "list-reader")[2], "the list as wide as the mail's half");
+    assert_eq!(rt.presented("overview").map(|(_, opacity)| opacity), Some(1.0));
+    assert_eq!(rect(&rt, "message-list"), list, "the list as it was");
     assert_eq!(rect(&rt, &row)[1], before[1], "the row it was where it was");
 }
 

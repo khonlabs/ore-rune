@@ -22,7 +22,7 @@ use std::rc::Rc;
 use ore_core::chat::{Row, rows as chat_rows};
 use ore_core::{Message, MessageId};
 use ore_ui::{Scheme, format, space};
-use rune::{El, GrowthSpec, ScrollSpec, Selector, col, el, row, text};
+use rune::{El, GrowthSpec, Selector, col, el, row, text};
 
 use crate::{ReaderHost, bubble, conversation, summary};
 
@@ -161,16 +161,11 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> 
         .virtual_selected_row(Some(selected.as_str()))
         .reveal_selected(true)
         .on_visible_rows(move |host: &mut H, visible| seen(host, open_id, visible));
-    col().key(format!("reader-chat-{}", open.id.0)).w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).child(
-        col()
-            .w_full()
-            .px(space::MD)
-            .py(space::LG)
-            .gap(space::SM)
-            .child(conversation::header(host, open, count, None, scheme))
-            .children(summary::card(host, scheme))
-            .child(list),
-    )
+    let header = conversation::header(host, open, count, None, scheme);
+    // Level with the header: the first face stands under where the subject starts.
+    let bubbles =
+        col().w_full().px(conversation::HEADER_INSET).gap(space::SM).children(summary::card(host, scheme)).child(list);
+    conversation::page(format!("reader-chat-{}", open.id.0), header, bubbles)
 }
 
 fn day_key(day: jiff::civil::Date) -> String {

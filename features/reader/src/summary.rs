@@ -315,8 +315,7 @@ pub(crate) fn menu_item<H: ReaderHost>(host: &H, message: MessageId, dismiss: fn
 /// The conversation's summary, above it: on its way, what the model made of it, or why there is
 /// none; nothing while none is asked of the whole.
 pub(crate) fn card<H: ReaderHost>(host: &H, scheme: &Scheme) -> Option<El> {
-    let card = card_of(host, Summed::Conversation, &scheme.kit)?;
-    Some(col().w_full().px(space::SM).child(card))
+    card_of(host, Summed::Conversation, &scheme.kit)
 }
 
 /// `message`'s own summary, above what it says; nothing while none is asked of it.
@@ -380,7 +379,8 @@ fn card_of<H: ReaderHost>(host: &H, of: Summed, k: &Kit) -> Option<El> {
         .w_full()
         .gap(space::SM)
         .padding(space::MD)
-        .radius(k.radius.lg)
+        .radius(k.radius.md)
+        .continuous_corners()
         .fill(k.c.bg_base)
         .border(1.0, k.c.border_muted)
         .role("region")

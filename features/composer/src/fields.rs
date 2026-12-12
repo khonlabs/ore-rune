@@ -100,6 +100,16 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
         })
         .build(k)
         .key(id.key(key(field)))
+        .child(drop_zone::<H>(id, field))
+}
+
+/// What takes text let go anywhere on header `field`, over all of it: the field's editor would
+/// take it by its own rule, dropping the breaks between lines and running the words either side
+/// together, where a header field has a rule of its own for them ([`dropped`]). It takes drops
+/// alone, so the pointer and the keyboard still reach the editor under it.
+fn drop_zone<H: ComposerHost>(id: ComposerId, field: Field) -> El {
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .a11y_hidden()
         .on_drop_text(move |host: &mut H, text: &str, tx: &mut Tx| drop_text(host, id, field, text, tx))
 }
 

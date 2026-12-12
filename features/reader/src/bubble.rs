@@ -67,7 +67,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, bubble: Bubble, open: MessageId, sch
         line.child(gutter).child(balloon)
     } else {
         let face = if bubble.leads {
-            widgets::face(scheme, &message.from.initials(), host.logo(&message.from.email))
+            crate::face(host, message, widgets::AVATAR, scheme)
         } else {
             el().size(widgets::AVATAR, widgets::AVATAR)
         };

@@ -98,6 +98,32 @@ fn semicolon_opens_up_the_whole_conversation_and_colon_closes_it() {
 }
 
 #[test]
+fn the_header_shows_the_face_of_each_person_in_the_conversation_once_before_its_count() {
+    let (rt, open, _) = design();
+    let store = &rt.state.store;
+    let mut wrote: Vec<&str> = Vec::new();
+    for message in store.conversation(open).iter().filter_map(|&id| store.message(id)) {
+        if !wrote.iter().any(|email| same_email(email, &message.from.email)) {
+            wrote.push(&message.from.email);
+        }
+    }
+    assert_eq!(wrote.len(), 2, "Ploy wrote twice, and Nok once");
+
+    let element = |key: &str| rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key));
+    let people = element("reader-people").expect("the people of the conversation");
+    let faces: Vec<_> =
+        rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", people.path))).collect();
+    let discs =
+        faces.iter().filter(|face| face.rect[2] == face::SMALL && face.rect[3] == face::SMALL && face.radius > 0.0);
+    assert_eq!(discs.count(), wrote.len(), "a face each, however often they wrote");
+
+    let count = element("reader-count").expect("how many messages");
+    assert!(people.rect[0] + people.rect[2] <= count.rect[0], "before the count: {:?} {:?}", people.rect, count.rect);
+    let subject = element("reader-subject").expect("the subject");
+    assert!(people.rect[1] >= subject.rect[1] + subject.rect[3], "under the subject");
+}
+
+#[test]
 fn a_message_alone_has_no_count_and_nothing_to_open_up() {
     let store = fixture::demo();
     let alone = store

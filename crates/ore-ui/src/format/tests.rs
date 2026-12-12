@@ -100,3 +100,42 @@ fn a_time_of_day_reads_in_the_zone_on_a_24_hour_clock() {
     assert_eq!(time_of_day_in(at("2026-12-05T07:05:00Z"), &bangkok), "14:05");
     assert_eq!(time_of_day_in(at("2026-12-05T17:15:00Z"), &bangkok), "00:15");
 }
+
+#[test]
+fn the_last_days_begin_at_midnight_where_the_person_is_oldest_first_and_today_last() {
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    let days: [Timestamp; 3] = last_days_in(at("2026-12-05T05:00:00Z"), &bangkok);
+    assert_eq!(days, [at("2026-12-02T17:00:00Z"), at("2026-12-03T17:00:00Z"), at("2026-12-04T17:00:00Z")]);
+    // The moment a day begins is that day's.
+    let from_midnight: [Timestamp; 1] = last_days_in(at("2026-12-04T17:00:00Z"), &bangkok);
+    assert_eq!(from_midnight, [at("2026-12-04T17:00:00Z")]);
+}
+
+#[test]
+fn days_are_counted_back_on_the_calendar_across_a_change_of_the_clocks() {
+    // The clocks went back in New York on 1 November 2026: that day was 25 hours long.
+    let new_york = TimeZone::get("America/New_York").unwrap();
+    let days: [Timestamp; 3] = last_days_in(at("2026-11-02T15:00:00Z"), &new_york);
+    assert_eq!(days, [at("2026-10-31T04:00:00Z"), at("2026-11-01T04:00:00Z"), at("2026-11-02T05:00:00Z")]);
+}
+
+#[test]
+fn a_day_is_named_in_full_and_by_its_weekday() {
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    assert_eq!(full_day_in(at("2026-12-05T05:00:00Z"), &bangkok), "Saturday 5 December");
+    assert_eq!(weekday_in(at("2026-12-05T05:00:00Z"), &bangkok), "Saturday");
+    assert_eq!(weekday_in(at("2026-12-05T17:00:00Z"), &bangkok), "Sunday", "midnight there");
+}
+
+#[test]
+fn people_are_greeted_by_the_part_of_the_day_it_is_where_they_are() {
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    let part = |utc: &str| part_of_day_in(at(utc), &bangkok);
+
+    assert_eq!(part("2026-12-04T22:00:00Z"), PartOfDay::Morning, "05:00 in Bangkok");
+    assert_eq!(part("2026-12-05T04:59:00Z"), PartOfDay::Morning);
+    assert_eq!(part("2026-12-05T05:00:00Z"), PartOfDay::Afternoon, "noon");
+    assert_eq!(part("2026-12-05T11:00:00Z"), PartOfDay::Evening, "18:00");
+    assert_eq!(part("2026-12-05T20:00:00Z"), PartOfDay::Evening, "03:00, still last night's");
+    assert_eq!(PartOfDay::Evening.greeting(), "Good evening");
+}

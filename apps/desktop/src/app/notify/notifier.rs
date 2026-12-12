@@ -74,7 +74,7 @@ pub(crate) fn register(id: &str, name: &str) {
 pub(crate) enum Asked {
     Read,
     Ask,
-    Post(Notification),
+    Post(Box<Notification>),
     Remove(Vec<String>),
     BringToFront,
 }
@@ -184,7 +184,7 @@ impl Notifier for MemoryNotifier {
     }
 
     fn post(&self, notification: &Notification) {
-        self.note(&mut self.lock(), Asked::Post(notification.clone()));
+        self.note(&mut self.lock(), Asked::Post(Box::new(notification.clone())));
     }
 
     fn remove(&self, names: &[String]) {

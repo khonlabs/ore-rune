@@ -2,15 +2,13 @@
 
 use std::ops::Range;
 
-use rune::{
-    Align, AnimExt, Color, El, Icon, Image, Shadow, Span, SurfaceFit, Transition, Tx, col, el, icon, rich, row, text,
-};
+use rune::{Align, AnimExt, Color, El, Icon, Shadow, Span, Transition, Tx, col, el, icon, rich, row, text};
 use rune_kit::{
     Button, ButtonMetrics, ButtonVariant, ControlSize, Dialog, DialogMetrics, IconButton, IconButtonMetrics,
     IconButtonVariant, Kit, Loader, SegmentedMetrics,
 };
 
-use crate::{Scheme, icons, space};
+use crate::{icons, space};
 
 /// The widest an empty state's words run before they wrap: a comfortable line to read.
 const EMPTY_STATE_MEASURE: f32 = 52.0 * space::GRID;
@@ -68,8 +66,10 @@ pub fn dot_space() -> El {
 /// How wide and tall an [`avatar`] is: the two lines of a name and what follows it.
 pub const AVATAR: f32 = 4.0 * space::GRID;
 
-/// A person shown by their `initials` on a quiet disc. It stands beside their name, which says
-/// who they are to assistive technology, so the disc says nothing itself.
+/// A person shown by their `initials` on a quiet disc, where who they are is not mail's to
+/// colour: one of the person's own accounts, a guest. It stands beside their name, which says who
+/// they are to assistive technology, so the disc says nothing itself. Who wrote a message shows
+/// as a [`crate::face::Face`].
 pub fn avatar(k: &Kit, initials: &str) -> El {
     el().size(AVATAR, AVATAR)
         .radius(AVATAR / 2.0)
@@ -94,25 +94,22 @@ pub fn glyph_tile(k: &Kit, glyph: &'static Icon, side: f32, mark: f32) -> El {
         .child(icon(glyph, mark).color(k.c.icon_accent))
 }
 
-/// How much of a logo's disc is left around it, each side: a logo's own edge is often its art.
-const LOGO_INSET: f32 = AVATAR * 0.18;
+/// How tall a [`chip`] is: a line of small words and its padding, on the 8 pt grid.
+pub const CHIP: f32 = 3.0 * space::GRID;
 
-/// A person's face: the `logo` of the company they write from, once decoded, on its own white
-/// disc ringed so it holds its edge on a white page; else their [`avatar`] of `initials`. It
-/// stands beside their name, so the disc says nothing itself either.
-pub fn face(scheme: &Scheme, initials: &str, logo: Option<&Image>) -> El {
-    let k = &scheme.kit;
-    match logo.filter(|logo| logo.is_ready() && logo.error().is_none()) {
-        Some(logo) => el()
-            .size(AVATAR, AVATAR)
-            .radius(AVATAR / 2.0)
-            .fill(scheme.logo_ground)
-            .border(1.0, k.c.border_muted)
-            .padding(LOGO_INSET)
-            .a11y_hidden()
-            .child(el().w_full().h_full().pixels_fit(logo.pixels(), SurfaceFit::Fit)),
-        None => avatar(k, initials),
-    }
+/// A few words on a quiet capsule, `glyph` before them where one helps: something true of what it
+/// stands on, as how many messages a conversation has, or that it came with files. It says, and
+/// takes no press.
+pub fn chip(k: &Kit, glyph: Option<&'static Icon>, says: impl Into<String>) -> El {
+    row()
+        .h(CHIP)
+        .px(space::SM)
+        .gap(space::XS)
+        .center_y()
+        .radius(CHIP / 2.0)
+        .fill(k.c.layer_02)
+        .children(glyph.map(|glyph| icon(glyph, CHIP / 2.0).color(k.c.icon_muted)))
+        .child(text(says.into()).font(k.ty.small_medium).color(k.c.text_muted))
 }
 
 /// Three dots on a quiet pill where something was left out, keyed `key`: pressed, it shows what
@@ -122,7 +119,7 @@ pub fn face(scheme: &Scheme, initials: &str, logo: Option<&Image>) -> El {
 /// {name}" or "Hide {name}", to assistive technology and in its tooltip.
 pub fn ellipsis_toggle<S: 'static>(
     k: &Kit,
-    key: impl Into<String>,
+    key: impl rune::IntoMemoKey,
     name: &str,
     shown: bool,
     on_press: impl Fn(&mut S) + 'static,

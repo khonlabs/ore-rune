@@ -41,7 +41,8 @@ pub(crate) use notifier::{MemoryNotifier, Notifier, SystemNotifier, register};
 enum Job {
     Read,
     Ask,
-    Post(Notification),
+    /// Boxed: a notification is many times the size of the rest.
+    Post(Box<Notification>),
     Remove(Vec<String>),
 }
 
@@ -178,7 +179,7 @@ impl Notifications {
 
     fn post(&mut self, telling: Telling) {
         for notification in telling.notifications {
-            self.send(Job::Post(notification));
+            self.send(Job::Post(Box::new(notification)));
         }
         if let Some(mail) = &telling.mail {
             self.posted.post(mail);

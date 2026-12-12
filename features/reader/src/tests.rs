@@ -39,6 +39,8 @@ pub(crate) struct Host {
     pub(crate) answers: Vec<(MessageId, Answer)>,
     /// The drafts asked to be gone on with.
     pub(crate) edited: Vec<MessageId>,
+    /// Whether a message is being written over the foot of the reader.
+    pub(crate) writing: bool,
     /// The bodies their servers couldn't give, each with why.
     pub(crate) failed: HashMap<MessageId, String>,
     /// The bodies the person asked for again.
@@ -157,6 +159,10 @@ impl ReaderHost for Host {
 
     fn edit_draft(&mut self, message: MessageId) {
         self.edited.push(message);
+    }
+
+    fn is_writing(&self) -> bool {
+        self.writing
     }
 
     fn download_again(&mut self, message: MessageId) {
@@ -286,6 +292,7 @@ pub(crate) fn reading_sized(
         saved_files: Vec::new(),
         saving: HashSet::new(),
         answers: Vec::new(),
+        writing: false,
         edited: Vec::new(),
         failed: HashMap::new(),
         asked_again: Vec::new(),

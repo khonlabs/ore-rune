@@ -65,9 +65,10 @@ use ore_calendar::invitation::Standing;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
 use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
+use ore_ui::face::Face;
 use ore_ui::keys::{Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
-use ore_ui::{Scheme, motion, space, widgets};
+use ore_ui::{Scheme, motion, space, surface, widgets};
 use rune::{Edge, El, Image, PointerPress, Tx, col, row};
 
 use chat::Chat;
@@ -129,6 +130,9 @@ pub trait ReaderHost: 'static {
     fn compose_answer(&mut self, message: MessageId, answer: Answer);
     /// Opens a composer going on with `message`, a draft.
     fn edit_draft(&mut self, message: MessageId);
+    /// Whether a message is being written where the window docks what is written, over the foot
+    /// of the reader: the bar that offers to start one stands aside for it.
+    fn is_writing(&self) -> bool;
     /// Tries again for `message`'s body, which its server couldn't give.
     fn download_again(&mut self, message: MessageId);
     /// The logo of the company `email` writes from, where one is to be had and the person shows
@@ -447,22 +451,33 @@ pub fn faces<H: ReaderHost>(host: &H) -> Vec<&str> {
     messages.into_iter().map(|message| message.from.email.as_str()).collect()
 }
 
+/// The face of `message`'s sender, `size` points across: the logo of the company they write
+/// from where the host has one, else their initials in their own colour.
+pub(crate) fn face<H: ReaderHost>(host: &H, message: &Message, size: f32, scheme: &Scheme) -> El {
+    let from = &message.from;
+    Face::new(&from.initials()).tint(scheme.tint_of(&from.email)).logo(host.logo(&from.email)).size(size).build(scheme)
+}
+
 /// What the reader shows: the open message's conversation, coming in as it arrived
-/// ([`Arrival`]), or how many messages are chosen. What it showed before goes at once. Nothing
-/// while no message is chosen: the host gives the list the room.
+/// ([`Arrival`]), under the bar that answers it, or how many messages are chosen. What it showed
+/// before goes at once. Nothing while no message is chosen: the host shows what it will in the
+/// reader's place.
 pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> Option<El> {
+    let frame = motion::stepping(col().key("reader").w_full().h_full());
     let shown = match host.selection() {
         Selection::None | Selection::Closed(_) => return None,
         Selection::One(open) => match host.store().message(*open) {
             Some(message) => {
-                conversation::view(host, message, scheme).transition(motion::step_in(host.reader().arrival.edge()))
+                let page =
+                    conversation::view(host, message, scheme).transition(motion::step_in(host.reader().arrival.edge()));
+                return Some(frame.child(page).children(answer::bar(host, message, scheme)));
             }
             // Gone from the store while it was open: deleted from another device, say.
             None => widgets::empty_state(&scheme.kit, "Message unavailable", "It has been deleted."),
         },
         Selection::Several(_) => several::view(host, scheme),
     };
-    Some(motion::stepping(col().key("reader").w_full().h_full()).child(shown))
+    Some(frame.child(shown))
 }
 
 /// Does what `press` does in the reader, while nothing takes typing: `;` opens up every message
@@ -493,20 +508,21 @@ pub fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     triage::overlays(host, scheme, layer);
 }
 
-/// The toolbar's buttons for the chosen messages, nothing while none is: where they can go, how
-/// to write from the one open (answer it, or go on with a draft), then how they are marked.
+/// The toolbar's buttons for the chosen messages, nothing while none is: where they can go, then
+/// how they are marked, each kind on a piece of glass of its own. Writing from the open one is
+/// the bar's, over the foot of its conversation ([`answer::bar`]).
 pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let chosen = chosen(host);
     if chosen.is_empty() {
         return row();
     }
-    let mut actions =
-        row().key("reader-actions").gap(space::MD).center_y().child(triage::filing_buttons::<H>(host, &chosen, k));
-    if let [open] = chosen.as_slice() {
-        actions = actions.child(answer::toolbar::<H>(host, open.id, k));
-    }
-    actions.child(triage::marking_buttons::<H>(host, &chosen, k))
+    row()
+        .key("reader-actions")
+        .gap(space::SM)
+        .center_y()
+        .child(surface::cluster(k, triage::filing_buttons::<H>(host, &chosen, k)))
+        .child(surface::cluster(k, triage::marking_buttons::<H>(host, &chosen, k)))
 }
 
 /// The chosen messages still in the store, newest first, as the list shows them.

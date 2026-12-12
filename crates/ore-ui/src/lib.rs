@@ -3,6 +3,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod display;
+pub mod face;
 pub mod format;
 pub mod icons;
 pub mod keys;
@@ -11,8 +13,8 @@ pub mod prose;
 pub mod settings;
 pub mod space;
 pub mod split;
+pub mod surface;
 mod theme;
-pub mod wash;
 pub mod widgets;
 
-pub use theme::{Accent, Contrast, Pages, Scheme, Theme, srgb};
+pub use theme::{Accent, Contrast, Pages, Scheme, Theme, Tint, srgb};

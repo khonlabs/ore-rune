@@ -103,7 +103,7 @@ fn named(app: &App, remote: &str) -> Option<MessageId> {
 
 /// The notifications posted among `asked`.
 fn posted(asked: &[Asked]) -> Vec<&Notification> {
-    asked.iter().filter_map(|asked| if let Asked::Post(posted) = asked { Some(posted) } else { None }).collect()
+    asked.iter().filter_map(|asked| if let Asked::Post(posted) = asked { Some(&**posted) } else { None }).collect()
 }
 
 fn any_post(asked: &[Asked]) -> bool {
@@ -305,7 +305,11 @@ fn notifications_turned_back_on_while_ore_is_elsewhere_show_what_comes_next() {
     let alert = Notification::new("alert.standup", "Standup").body("Starts in 5 minutes");
     rt.update(|app, _| app.notifications.alert(alert.clone()));
     hear(&mut rt, &woken, NotificationAccess::Allowed);
-    assert_eq!(notifier.take_asked_once(any_post), [Asked::Read, Asked::Post(alert)], "the no read again first");
+    assert_eq!(
+        notifier.take_asked_once(any_post),
+        [Asked::Read, Asked::Post(Box::new(alert))],
+        "the no read again first"
+    );
 
     notifier.set_permission(Permission::Denied);
     rt.update(|app, tx| app.focus(true, tx));
@@ -317,7 +321,7 @@ fn notifications_turned_back_on_while_ore_is_elsewhere_show_what_comes_next() {
     let m2 = named(&rt.state, "m2").unwrap();
     hear(&mut rt, &woken, NotificationAccess::Allowed);
     let asked = notifier.take_asked_once(any_post);
-    assert_eq!(asked, [Asked::Read, Asked::Post(telling_of(m2, "m2"))], "Ore never came back to the front");
+    assert_eq!(asked, [Asked::Read, Asked::Post(Box::new(telling_of(m2, "m2")))], "Ore never came back to the front");
 
     rt.update(|app, _| app.perform(MailIntent::one(Action::MarkRead(true), m2)));
     settle(&mut rt, &woken);

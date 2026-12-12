@@ -11,9 +11,9 @@
 //! in the person's language ([`crate::translation`]).
 
 use ore_core::chat::ConversationView;
-use ore_core::{Message, MessageId};
+use ore_core::{Message, MessageId, same_email};
 use ore_ui::keys::{Keys, Shortcut, on_mac};
-use ore_ui::{Scheme, icons, space, widgets};
+use ore_ui::{Scheme, display, face, icons, space, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, SegmentedControl};
 
@@ -58,32 +58,30 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> 
         .map(|message| (message, host.reader().fold(message, open.id)))
         .collect();
 
-    let mut list = col().key("reader-conversation").w_full();
-    for (i, &(message, fold)) in messages.iter().enumerate() {
-        if i > 0 {
-            list = list.child(el().h(1.0).mx(space::SM).fill(scheme.kit.c.border_muted));
-        }
+    let mut list = col().key("reader-conversation").w_full().gap(space::SM);
+    for &(message, fold) in &messages {
         list = list.child(card::view(host, message, fold, scheme));
     }
-    // The page's edge is the list's (`space::SM`) and what is on it is set in as far again, so
-    // the fill of a header the pointer is over reaches past its words, as a list row's does.
-    col().key(page_key(open.id)).w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).child(
-        col()
-            .w_full()
-            .px(space::MD)
-            .py(space::LG)
-            .gap(space::SM)
-            .child(header(
-                host,
-                open,
-                messages.len(),
-                Some(messages.iter().any(|&(_, fold)| fold == Fold::Closed)),
-                scheme,
-            ))
-            .children(summary::card(host, scheme))
-            .child(list),
-    )
+    let header =
+        header(host, open, messages.len(), Some(messages.iter().any(|&(_, fold)| fold == Fold::Closed)), scheme);
+    let cards = col().w_full().px(space::SM).gap(space::SM).children(summary::card(host, scheme)).child(list);
+    page(page_key(open.id), header, cards)
 }
+
+/// A conversation's page, keyed `key` and scrolling as one: its `header`, then `said`, what its
+/// messages say, which keeps its own distance from the stage's sides.
+///
+/// The page ends a bar's height past the last of it, so the bar that answers the conversation,
+/// which floats over its foot, never covers the end of it.
+pub(crate) fn page(key: String, header: El, said: El) -> El {
+    let page = col().w_full().pt(space::LG).pb(crate::answer::BAR_ROOM).gap(space::MD).child(header).child(said);
+    col().key(key).w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).child(page)
+}
+
+/// How far the header stands in from the stage's sides: as far as what a message's card holds,
+/// so the subject starts above the faces of those who wrote under it. A chat's bubbles keep the
+/// same distance.
+pub(crate) const HEADER_INSET: f32 = space::LG;
 
 /// The key of the page showing the conversation of `open`.
 fn page_key(open: MessageId) -> String {
@@ -104,21 +102,23 @@ pub(crate) fn header<H: ReaderHost>(
     let k = &scheme.kit;
     let subject = text(open.display_subject().to_owned())
         .key("reader-subject")
-        .font(k.ty.body_medium)
+        .font(display::title(k))
         .color(k.c.text_base)
         .wrap()
         .grow(1.0)
-        .min_w(0.0);
+        .min_w(0.0)
+        .role("heading");
     let mut subject = row().w_full().gap(space::SM).child(widgets::selectable(k, subject));
     if open.is_flagged() {
-        subject =
-            subject.child(icon(&icons::FLAG_FILLED, 16.0).key("reader-flagged").color(scheme.signal).label("Flagged"));
+        // Level with the subject's first line.
+        let flag = icon(&icons::FLAG_FILLED, 16.0).key("reader-flagged").color(scheme.signal).label("Flagged");
+        subject = subject.child(el().h(display::title(k).line_height).center().child(flag));
     }
     let mut tools = row().w_full().gap(space::SM).center_y();
     if count > 1 {
         // The count gives way first where the reader is too narrow for all of its tools.
         let count = text(format!("{count} messages")).key("reader-count").font(k.ty.small).color(k.c.text_muted);
-        tools = tools.child(count.truncate().shrink());
+        tools = tools.child(people(host, open, scheme)).child(count.truncate().shrink());
     }
     tools = tools.child(el().grow(1.0));
     if count > 1
@@ -131,7 +131,26 @@ pub(crate) fn header<H: ReaderHost>(
         .children(summary::button(host, k))
         .child(copy_button::<H>(transcript::gathering(host, open.id), k))
         .child(view_switch::<H>(host, k));
-    col().key("reader-header").w_full().px(space::SM).gap(space::XS).child(subject).child(tools)
+    col().key("reader-header").w_full().px(HEADER_INSET).gap(space::SM).child(subject).child(tools)
+}
+
+/// How many of a conversation's people its header shows the faces of.
+const PEOPLE: usize = 4;
+
+/// The faces of the people who wrote in the conversation of `open`, each once, in the order they
+/// first wrote, as one group: who the conversation is between, before any of it is read. Their
+/// names are on their messages below.
+fn people<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> El {
+    let store = host.store();
+    let mut wrote: Vec<&Message> = Vec::new();
+    for message in store.conversation(open.id).iter().filter_map(|&id| store.message(id)) {
+        if !wrote.iter().any(|other| same_email(&other.from.email, &message.from.email)) {
+            wrote.push(message);
+        }
+    }
+    let faces = wrote.into_iter().take(PEOPLE).map(|message| crate::face(host, message, face::SMALL, scheme));
+    // Set apart in the colour of the stage the reader stands on.
+    face::stack(faces, face::SMALL, scheme.kit.c.bg_deep).key("reader-people")
 }
 
 /// The button that copies the conversation as Markdown; a loader in its place while the bodies it

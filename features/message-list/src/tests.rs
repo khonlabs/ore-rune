@@ -532,6 +532,63 @@ fn a_right_click_asks_for_the_rows_menu_and_chooses_nothing() {
     assert_eq!(menu, chosen, "a chosen row: every chosen one");
 }
 
+// The heading.
+
+/// What the element keyed `key` says.
+fn said(rt: &Runtime<Host>, key: &str) -> String {
+    let element = rt.elements().into_iter().find(|element| !element.exiting && element.key.as_deref() == Some(key));
+    element.and_then(|element| element.text).unwrap_or_else(|| panic!("{key} says something"))
+}
+
+#[test]
+fn the_heading_names_the_list_and_counts_its_mail_and_how_much_of_it_is_unread() {
+    let mut rt = window(Scope::AllInboxes);
+    let (shown, unread) = (rows(&rt.state).len(), rt.state.store.unread_count(Scope::AllInboxes));
+    assert!(unread > 0, "the demo's inboxes hold unread mail");
+    assert_eq!(said(&rt, "message-list-title"), title(&rt.state));
+    assert_eq!(said(&rt, "message-list-count"), format!("{unread} unread · {shown} messages"));
+
+    // With all of it read, the count is of the mail alone.
+    rt.update(|s, _| {
+        let all = rows(s);
+        s.store.apply(&MailIntent::new(Action::MarkRead(true), all.iter().copied()), Timestamp::UNIX_EPOCH).unwrap();
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(said(&rt, "message-list-count"), format!("{shown} messages"));
+}
+
+#[test]
+fn the_heading_of_a_search_counts_what_it_found() {
+    let mut rt = window(Scope::AllInboxes);
+    rt.update(|s, _| search_for(s, "lunch"));
+    rt.update(|s, _| s.answer_finds());
+    rt.frame(1.0 / 60.0);
+    let found = rows(&rt.state).len();
+    assert_eq!(said(&rt, "message-list-title"), "Search");
+    assert_eq!(
+        said(&rt, "message-list-count"),
+        if found == 1 { "1 result".to_owned() } else { format!("{found} results") }
+    );
+}
+
+#[test]
+fn an_unread_row_says_so_by_name_and_a_read_one_does_not() {
+    let rt = window(Scope::AllInboxes);
+    let store = &rt.state.store;
+    let named = |id: MessageId| {
+        let key = format!("message-{}", id.0);
+        let row = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key.as_str()));
+        row.and_then(|row| row.label).unwrap_or_else(|| panic!("{key} is named"))
+    };
+    let on_screen: Vec<MessageId> = rows(&rt.state).iter().copied().take(4).collect();
+    assert!(on_screen.iter().any(|&id| store.message(id).is_some_and(|message| !message.is_read())));
+    for id in on_screen {
+        let message = store.message(id).unwrap();
+        assert_eq!(named(id).starts_with("Unread, "), !message.is_read(), "{:?}", named(id));
+        assert!(named(id).contains(message.from.display_name()));
+    }
+}
+
 // Faces.
 
 /// What the face of `message`'s row is drawn on.
@@ -550,7 +607,7 @@ fn a_row_shows_its_senders_logo_where_the_host_has_one_and_initials_elsewhere() 
     assert!(!on_screen.is_empty() && on_screen.len() < ids.len(), "the rows on screen alone: {on_screen:?}");
     assert_eq!(on_screen[0], sender(ids[0]));
     let other = ids.iter().copied().find(|&id| sender(id) != sender(ids[0])).unwrap();
-    let initials = face_fill(&rt, ids[0]);
+    let [initials, others] = [ids[0], other].map(|id| face_fill(&rt, id));
 
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64"/></svg>"#;
     let logo = ImageCache::new(std::sync::Arc::new(|| {})).load(&svg[..]);
@@ -561,8 +618,10 @@ fn a_row_shows_its_senders_logo_where_the_host_has_one_and_initials_elsewhere() 
     });
     // Long enough for the disc's fill to turn.
     rt.frame(1.0);
-    assert_eq!(face_fill(&rt, ids[0]), rt.state.theme.scheme(false, Contrast::Standard).logo_ground);
-    assert_eq!(face_fill(&rt, other), initials, "another sender's row keeps their initials");
+    let ground = rt.state.theme.scheme(false, Contrast::Standard).logo_ground;
+    assert_ne!(initials, ground, "their initials stood on a colour of their own");
+    assert_eq!(face_fill(&rt, ids[0]), ground);
+    assert_eq!(face_fill(&rt, other), others, "another sender's row keeps their initials");
 }
 
 // Older mail on the servers.
@@ -635,6 +694,9 @@ fn older_mail_that_failed_says_why_and_is_asked_for_again_only_when_the_person_s
     assert!(rt.state.loads.is_empty(), "not of its own accord");
     assert!(texts(&rt).iter().any(|t| t == "Couldn’t load older messages. The server can’t be reached."));
 
+    // At the end of the list, under more rows than the window shows at once.
+    rt.wheel(210.0, 400.0, -1000.0);
+    rt.frame(1.0);
     rt.click("message-older-again");
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.loads, [true], "Try Again");

@@ -1,14 +1,15 @@
 //! Writing from a message: answering it (to its sender, to everyone it went to, or on to someone
-//! else) or, when it is a draft, going on with it. The toolbar offers it for the open message,
+//! else) or, when it is a draft, going on with it. The bar over the foot of the open message's
+//! conversation offers it ([`bar`]),
 //! each message of the conversation shown in full offers it for itself, the row menu for the one
 //! message it is opened on, and r, a and f, or Apple Mail's ⌘R, ⇧⌘R and ⇧⌘F, answer the open
 //! message ([`answer`]). The reader writes nothing itself: it asks the app to open a composer
 //! ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
 
-use ore_core::{Answer, MessageId};
+use ore_core::{Answer, Message, MessageId};
 use ore_ui::keys::{Keys, Press, Shortcut};
-use ore_ui::{icons, space};
-use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, row};
+use ore_ui::{Scheme, face, icons, space, surface};
+use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
 use crate::ReaderHost;
@@ -97,21 +98,75 @@ fn write<H: ReaderHost>(host: &mut H, message: MessageId, write: Write) {
     }
 }
 
-/// The toolbar's buttons for writing from `message`, the open one, with the keys that do the same.
-pub(crate) fn toolbar<H: ReaderHost>(host: &H, message: MessageId, k: &Kit) -> El {
+/// How tall the bar that answers the open message is: a capsule a finger's width tall and the
+/// glass round it.
+const BAR: f32 = 6.0 * space::GRID;
+/// How far the bar floats off the foot and the sides of the page.
+const BAR_INSET: f32 = space::MD;
+/// The widest the bar gets: a line to press, not a field to fill.
+const BAR_WIDEST: f32 = 60.0 * space::GRID;
+/// The face on the bar, and how far its last button stands off the bar's end: as far as off its
+/// top and foot, so the two round off as one.
+const BAR_FACE: f32 = face::SMALL + space::SM;
+const BAR_EDGE: f32 = space::XS + space::XS / 2.0;
+/// What a page leaves under its last card for the bar that floats over its foot.
+pub(crate) const BAR_ROOM: f32 = BAR + 2.0 * BAR_INSET;
+
+/// The bar that answers `message`, the open one, floating over the foot of its conversation: its
+/// sender's face and "Reply to …", the whole of it one press that opens a reply where a message
+/// is written, then the other ways to answer with the keys that do the same, the last of them
+/// the one in ink. A draft's goes on with it. None for mail that can't be written from: Ore has
+/// the message no more. None while a message is being written either
+/// ([`ReaderHost::is_writing`]): what is written is docked over the same foot, and each message
+/// still carries its own buttons ([`card`]).
+///
+/// Its buttons are keyed `reader-{key}`, the line `reader-reply-to`.
+pub(crate) fn bar<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> Option<El> {
+    if host.is_writing() {
+        return None;
+    }
+    let k = &scheme.kit;
+    let id = message.id;
+    let ways = writing(host, id);
+    let &(_, _, _, first) = ways.first()?;
+    let says = match first {
+        Write::Answer(_) => format!("Reply to {}…", message.from.display_name()),
+        Write::EditDraft => "Go on with this draft…".to_owned(),
+    };
+    let line = row()
+        .key("reader-reply-to")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .gap(space::SM)
+        .center_y()
+        .role("button")
+        .label(says.clone())
+        .child(crate::face(host, message, BAR_FACE, scheme))
+        .child(text(says).font(k.ty.ui).color(k.c.text_muted).truncate().grow(1.0).min_w(0.0))
+        .on_press(move |host: &mut H| write(host, id, first));
+
     let mut buttons = row().gap(space::XS).center_y();
-    for &(key, glyph, label, writes) in writing(host, message) {
+    // The first way is the bar's own: its button stands last, in ink, where a hand ends up.
+    for (at, &(key, glyph, label, writes)) in ways.iter().enumerate().rev() {
+        let variant = if at == 0 { IconButtonVariant::Contrast } else { IconButtonVariant::GhostMuted };
         let mut button = IconButton::new(glyph)
-            .variant(IconButtonVariant::GhostMuted)
+            .variant(variant)
+            .control_size(ControlSize::ExtraLarge)
             .label(label)
             .help(label)
-            .on_press(move |host: &mut H| write(host, message, writes));
+            .on_press(move |host: &mut H| write(host, id, writes));
         if let Some(hint) = key_hint(writes, host.single_keys()) {
             button = button.shortcut(hint);
         }
         buttons = buttons.child(button.build(k).key(format!("reader-{key}")));
     }
-    buttons
+    let inside = row().w_full().max_w(BAR_WIDEST).pl(space::SM).pr(BAR_EDGE).gap(space::SM).center_y();
+    let glass = surface::glass(k, inside, BAR).key("reader-bar").child(line).child(buttons);
+    // Centred over the foot of the page; what it doesn't cover still scrolls and takes presses.
+    let beside = || el().grow(1.0).a11y_hidden();
+    let foot = row().key("reader-bar-row").pin(Some(BAR_INSET), None, Some(BAR_INSET), Some(BAR_INSET));
+    Some(foot.child(beside()).child(glass).child(beside()))
 }
 
 /// The smaller buttons a message of the conversation shown in full carries for writing from it,

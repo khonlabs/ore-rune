@@ -43,6 +43,54 @@ pub fn day_end(at: Timestamp) -> Timestamp {
     day_end_in(at, &zone())
 }
 
+/// When each of the last `N` days began in the person's time zone, the oldest first and the day
+/// `now` falls on last: what mail is counted by the day against.
+pub fn last_days<const N: usize>(now: Timestamp) -> [Timestamp; N] {
+    last_days_in(now, &zone())
+}
+
+/// The first letter of the weekday `at` falls on, as a chart with a bar a day names its bars: `S`.
+pub fn weekday_initial(at: Timestamp) -> String {
+    weekday_in(at, &zone()).chars().take(1).collect()
+}
+
+/// The weekday `at` falls on, in full: `Saturday`.
+pub fn weekday(at: Timestamp) -> String {
+    weekday_in(at, &zone())
+}
+
+/// The day `at` falls on, in full, as a page about it is headed: `Saturday 5 December`.
+pub fn full_day(at: Timestamp) -> String {
+    full_day_in(at, &zone())
+}
+
+/// The part of the day `at` falls in where the person is, for greeting them by.
+pub fn part_of_day(at: Timestamp) -> PartOfDay {
+    part_of_day_in(at, &zone())
+}
+
+/// A part of the day, as people greet each other by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartOfDay {
+    /// From five in the morning.
+    Morning,
+    /// From noon.
+    Afternoon,
+    /// From six in the evening, through the night.
+    Evening,
+}
+
+impl PartOfDay {
+    /// What one says to someone met in it.
+    pub const fn greeting(self) -> &'static str {
+        match self {
+            Self::Morning => "Good morning",
+            Self::Afternoon => "Good afternoon",
+            Self::Evening => "Good evening",
+        }
+    }
+}
+
 /// A received time in full, as the reader's header shows it: `Sat 5 Dec 2026, 09:41`.
 pub fn long_date(at: Timestamp) -> String {
     long_date_in(at, &zone())
@@ -117,6 +165,35 @@ fn day_end_in(at: Timestamp, tz: &TimeZone) -> Timestamp {
     let tomorrow = at.to_zoned(tz.clone()).date().tomorrow().and_then(|day| day.to_zoned(tz.clone()));
     // Only the last day jiff knows has no tomorrow; it never ends.
     tomorrow.map_or(Timestamp::MAX, |start| start.timestamp())
+}
+
+fn last_days_in<const N: usize>(now: Timestamp, tz: &TimeZone) -> [Timestamp; N] {
+    let today = now.to_zoned(tz.clone()).date();
+    let mut days = [Timestamp::MIN; N];
+    // Counted back on the calendar, not in spans of 24 hours: a day the clocks change is one day.
+    let mut day = Some(today);
+    for began in days.iter_mut().rev() {
+        // Only a day jiff can't place in the zone has no start; nothing came before it.
+        *began = day.and_then(|day| day.to_zoned(tz.clone()).ok()).map_or(Timestamp::MIN, |start| start.timestamp());
+        day = day.and_then(|day| day.yesterday().ok());
+    }
+    days
+}
+
+fn weekday_in(at: Timestamp, tz: &TimeZone) -> String {
+    at.to_zoned(tz.clone()).strftime("%A").to_string()
+}
+
+fn full_day_in(at: Timestamp, tz: &TimeZone) -> String {
+    at.to_zoned(tz.clone()).strftime("%A %-d %B").to_string()
+}
+
+fn part_of_day_in(at: Timestamp, tz: &TimeZone) -> PartOfDay {
+    match at.to_zoned(tz.clone()).hour() {
+        5..12 => PartOfDay::Morning,
+        12..18 => PartOfDay::Afternoon,
+        _ => PartOfDay::Evening,
+    }
 }
 
 fn long_date_in(at: Timestamp, tz: &TimeZone) -> String {
