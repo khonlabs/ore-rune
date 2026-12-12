@@ -1,16 +1,22 @@
-//! The editor beside the page, where the person adds an event or changes one: what it is, when,
-//! on which calendar, where, who comes, how it reminds them, and how it shows to others. Every
-//! rule about what a change does lives in the domain's [`Draft`]; the editor shows the draft and
-//! hands it the person's changes.
+//! The editor, where the person adds an event or changes one: what it is, when, on which calendar,
+//! where, who comes, how it reminds them, and how it shows to others. Every rule about what a
+//! change does lives in the domain's [`Draft`]; the editor shows the draft and hands it the
+//! person's changes.
+//!
+//! It takes one of two forms ([`Form`]). Beside the page, it holds every field. A new event placed
+//! or drawn on the page opens in the quick editor first ([`quick`]), hanging from it: its title,
+//! saved at once, or More Options to carry on beside the page.
 //!
 //! Whether it is open is a state machine ([`Editing`], [`step`]): opening another event, or
-//! closing it, with changes made asks first whether to let them go. Saving asks what the change
-//! reaches and who hears of it ([`asking`]); the editor closes once the change is made, and stays
-//! open should the person let it go.
+//! closing it, with changes made beside the page asks first whether to let them go; the quick
+//! editor lets its title go as it closes, as a press elsewhere closes it. Saving asks what the
+//! change reaches and who hears of it ([`asking`]); the editor closes once the change is made, and
+//! stays open should the person let it go.
 
 pub(crate) mod custom_repeat;
 pub(crate) mod find_time;
 mod guests;
+mod quick;
 mod reminders;
 mod sections;
 mod suggestions;
@@ -70,16 +76,19 @@ pub(crate) enum Event {
     Keep,
     /// Saved its event, or deleted it: it closes, asking nothing.
     Done,
+    /// Asked for every field of the event in the quick editor: More Options.
+    Expand,
 }
 
 /// Moves `editing` on by `event`. The event already open opens again as it is, changes and all.
 pub(crate) fn step(editing: &mut Editing, event: Event) {
     *editing = match (std::mem::take(editing), event) {
         (Editing::Open(editor), Event::Open(next)) if editor.edits_the_same(&next) => Editing::Open(editor),
-        (Editing::Open(editor), Event::Open(next)) if editor.has_changes() => {
+        (Editing::Open(editor), Event::Expand) => Editing::Open(Box::new(Editor { form: Form::Beside, ..*editor })),
+        (Editing::Open(editor), Event::Open(next)) if editor.asks_to_discard() => {
             Editing::Discarding { editor, then: Then::Open(next) }
         }
-        (Editing::Open(editor), Event::Close) if editor.has_changes() => {
+        (Editing::Open(editor), Event::Close) if editor.asks_to_discard() => {
             Editing::Discarding { editor, then: Then::Close }
         }
         (Editing::Closed | Editing::Open(_), Event::Open(next)) => Editing::Open(next),
@@ -91,13 +100,23 @@ pub(crate) fn step(editing: &mut Editing, event: Event) {
         (Editing::Discarding { then: Then::Open(next), .. }, Event::Discard) => Editing::Open(next),
         (Editing::Discarding { editor, .. }, Event::Keep) => Editing::Open(editor),
         // An answer to a question not asked, as a press that came late: nothing changes.
-        (unchanged, Event::Close | Event::Discard | Event::Keep) => unchanged,
+        (unchanged, Event::Close | Event::Discard | Event::Keep | Event::Expand) => unchanged,
     };
+}
+
+/// Where the editor shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    /// Beside the page, with every field.
+    Beside,
+    /// Hanging from a new event on the page, with its title alone.
+    Quick,
 }
 
 /// An event in the editor: the draft, and the fields the person edits it in.
 #[derive(Debug)]
 pub(crate) struct Editor {
+    form: Form,
     draft: Draft,
     fields: Fields,
     /// What was wrong with the guests typed, until they are typed again.
@@ -121,11 +140,11 @@ enum Over {
 }
 
 impl Editor {
-    /// `draft` in the editor, its times shown on the clocks of `zone`.
-    pub(crate) fn new(draft: Draft, zone: &TimeZone) -> Self {
+    /// `draft` in the editor in `form`, its times shown on the clocks of `zone`.
+    pub(crate) fn new(draft: Draft, form: Form, zone: &TimeZone) -> Self {
         let mut fields = Fields::default();
         fields.show(&draft, zone);
-        Self { draft, fields, guest_error: None, over: Over::Nothing, suggesting: Suggesting::Hidden }
+        Self { form, draft, fields, guest_error: None, over: Over::Nothing, suggesting: Suggesting::Hidden }
     }
 
     pub(crate) fn draft(&self) -> &Draft {
@@ -136,6 +155,13 @@ impl Editor {
     /// added.
     pub(crate) fn has_changes(&self) -> bool {
         self.draft.has_changes() || !self.fields.guests.text.trim().is_empty()
+    }
+
+    /// Whether closing it, or opening another event in it, asks first whether to let its changes
+    /// go: beside the page, where the person may have filled in much; never in the quick editor,
+    /// which a press elsewhere closes, as it holds no more than a title.
+    fn asks_to_discard(&self) -> bool {
+        self.form == Form::Beside && self.has_changes()
     }
 
     /// Whether Add or Save would save anything: a new event, a change to it, or guests typed and
@@ -204,6 +230,29 @@ impl Panel {
 
     pub(crate) fn is_open(&self) -> bool {
         !matches!(self.editing, Editing::Closed)
+    }
+
+    /// Whether it is open beside the page.
+    pub(crate) fn is_beside(&self) -> bool {
+        self.editor().is_some_and(|editor| editor.form == Form::Beside)
+    }
+
+    /// Whether it is open in its quick form, hanging from a new event on the page.
+    pub(crate) fn is_quick(&self) -> bool {
+        self.editor().is_some_and(|editor| editor.form == Form::Quick)
+    }
+
+    /// The new event the quick editor is open on, as it is so far, to draw on the page where it
+    /// will be; None while the quick editor is closed.
+    pub(crate) fn quick_event(&self) -> Option<&ore_calendar::event::Event> {
+        self.editor().filter(|editor| editor.form == Form::Quick).map(|editor| editor.draft.event())
+    }
+
+    /// Closes the quick editor, its title let go, as the page it hangs on moves away.
+    pub(crate) fn close_quick(&mut self) {
+        if self.is_quick() {
+            step(&mut self.editing, Event::Close);
+        }
     }
 
     /// Whether it asks something over the window: whether to let changes go, one of its menus, how
@@ -425,13 +474,28 @@ impl Menu {
     }
 }
 
-/// Opens the editor on `draft`: at once, or once the person lets go of the changes made to the
-/// event open in it. The details close for it.
+/// Opens the editor beside the page on `draft`: at once, or once the person lets go of the changes
+/// made to the event open in it. The details close for it.
 pub(crate) fn open<H: CalendarHost>(host: &mut H, draft: Draft) {
+    open_as(host, draft, Form::Beside);
+}
+
+/// Opens the quick editor on `draft`, a new event placed or drawn on the page, as [`open`] opens
+/// the editor beside it.
+pub(crate) fn open_quick<H: CalendarHost>(host: &mut H, draft: Draft) {
+    open_as(host, draft, Form::Quick);
+}
+
+fn open_as<H: CalendarHost>(host: &mut H, draft: Draft, form: Form) {
     let half = host.calendar_half_mut();
-    let editor = Editor::new(draft, half.zone());
+    let editor = Editor::new(draft, form, half.zone());
     half.browsing_mut().close_details();
     step(&mut half.editor.editing, Event::Open(Box::new(editor)));
+}
+
+/// Carries the event in the quick editor on beside the page, with every field: More Options.
+pub(crate) fn expand<H: CalendarHost>(host: &mut H) {
+    step(&mut host.calendar_half_mut().editor.editing, Event::Expand);
 }
 
 /// Closes the editor, once the person lets go of the changes made in it.
@@ -497,10 +561,14 @@ fn close_menu<H: CalendarHost>(host: &mut H) {
 }
 
 /// The editor beside the page, its menus, sheet and question laid over the window in `layer`; None
-/// while it is closed.
+/// while it is closed, or open in its quick form, which hangs from its event in `layer` instead.
 pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
     let k = &scheme.kit;
     let editor = host.calendar_half().editor.editor()?;
+    if editor.form == Form::Quick {
+        quick::popover(host, editor, scheme, layer);
+        return None;
+    }
     let sections = sections::Sections { host, editor, scheme };
     let body = col()
         .key(format!("{KEY}-body"))

@@ -1,6 +1,6 @@
 //! The times the person gives events by hand, dragging them on the calendar or nudging them from
-//! the keyboard: moved whole, made longer or shorter from their end, or drawn new across a day's
-//! hours. Every move is read on the clocks of the zone the calendar shows, so an event dropped on
+//! the keyboard: moved whole, made longer or shorter from either edge, or drawn new across a day's
+//! hours or across whole days. Every move is read on the clocks of the zone the calendar shows, so an event dropped on
 //! the 10:00 line starts at 10:00 there, a daylight-saving change or not; and every one lands on a
 //! quarter hour of the grid it was made on.
 
@@ -47,6 +47,23 @@ pub fn lengthened(time: &EventTime, minutes: i32, zone: &TimeZone) -> EventTime 
     let latest = start_of(add_days(last, 1), zone).max(shortest);
     let to = on_the_clock(*end, 0, minutes, zone).clamp(shortest, latest);
     EventTime::Timed { start: *start, end: to, zone: start_zone.clone(), end_zone: end_zone.clone() }
+}
+
+/// `time` made `minutes` later (earlier, when negative) from its start, on the clocks of `zone`,
+/// its end staying put: never shorter than a quarter hour, nor before the start of the day it
+/// starts on, where the edge that was dragged stops. Whole days keep their length.
+pub fn started(time: &EventTime, minutes: i32, zone: &TimeZone) -> EventTime {
+    let EventTime::Timed { start, end, zone: start_zone, end_zone } = time else { return time.clone() };
+    let (first, _) = days_of(time, zone);
+    let latest = end.saturating_sub(SignedDuration::from_mins(QUARTER_HOUR.into())).unwrap_or(*end);
+    let earliest = start_of(first, zone).min(latest);
+    let from = on_the_clock(*start, 0, minutes, zone).clamp(earliest, latest);
+    EventTime::Timed { start: from, end: *end, zone: start_zone.clone(), end_zone: end_zone.clone() }
+}
+
+/// The whole days drawn from `from` to `to`, in either order: both days and every one between.
+pub fn drawn_days(from: Date, to: Date) -> EventTime {
+    EventTime::AllDay { start: from.min(to), end: add_days(from.max(to), 1) }
 }
 
 /// The time drawn across `day`'s hours from minute `from` to minute `to` of its clock in `zone`,

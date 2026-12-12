@@ -2,7 +2,7 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use super::{drawn, lengthened, moved, quarter_start};
+use super::{drawn, drawn_days, lengthened, moved, quarter_start, started};
 use crate::time::EventTime;
 
 fn zone(name: &str) -> TimeZone {
@@ -142,4 +142,34 @@ fn a_place_on_the_hours_starts_at_the_quarter_hour_it_falls_in() {
     assert_eq!(quarter_start(day, 9 * 60 + 15, &bangkok), at("2026-12-07T02:15:00Z"));
     assert_eq!(quarter_start(day, -5, &bangkok), at("2026-12-06T17:00:00Z"), "before the day: its first");
     assert_eq!(quarter_start(day, 24 * 60, &bangkok), at("2026-12-07T16:45:00Z"), "past the day: its last");
+}
+
+#[test]
+fn an_event_started_later_or_earlier_keeps_its_end_a_quarter_hour_at_least_and_within_its_first_day() {
+    let bangkok = zone("Asia/Bangkok");
+    // 09:00 to 10:00 in Bangkok.
+    let review = timed("2026-12-07T02:00:00Z", "2026-12-07T03:00:00Z");
+    assert_eq!(started(&review, 30, &bangkok), timed("2026-12-07T02:30:00Z", "2026-12-07T03:00:00Z"));
+    assert_eq!(started(&review, -45, &bangkok), timed("2026-12-07T01:15:00Z", "2026-12-07T03:00:00Z"));
+    assert_eq!(
+        started(&review, 90, &bangkok),
+        timed("2026-12-07T02:45:00Z", "2026-12-07T03:00:00Z"),
+        "a quarter hour before its end, at the latest"
+    );
+    assert_eq!(
+        started(&review, -12 * 60, &bangkok),
+        timed("2026-12-06T17:00:00Z", "2026-12-07T03:00:00Z"),
+        "midnight of its first day, at the earliest"
+    );
+    let holiday = EventTime::day(date(2026, 12, 7));
+    assert_eq!(started(&holiday, 60, &bangkok), holiday, "whole days keep their length");
+}
+
+#[test]
+fn days_drawn_hold_both_ends_in_either_order() {
+    let (monday, wednesday) = (date(2026, 12, 7), date(2026, 12, 9));
+    let drawn = EventTime::AllDay { start: monday, end: date(2026, 12, 10) };
+    assert_eq!(drawn_days(monday, wednesday), drawn);
+    assert_eq!(drawn_days(wednesday, monday), drawn);
+    assert_eq!(drawn_days(monday, monday), EventTime::day(monday));
 }

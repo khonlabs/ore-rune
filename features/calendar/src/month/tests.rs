@@ -158,3 +158,41 @@ fn days_dragged_back_across_the_month_keep_their_length() {
     let_go(&mut rt, at_offsite, by);
     assert_eq!(time_of(&rt, &offsite), EventTime::AllDay { start: date(2026, 12, 8), end: date(2026, 12, 10) });
 }
+
+/// Low in the empty room of `day`'s cell, in the window.
+fn room_of(rt: &Runtime<Host>, day: jiff::civil::Date) -> (f32, f32) {
+    let [x, y, w, h] = element(rt, &format!("cell-{day}")).rect;
+    (x + w / 2.0, y + h - 4.0)
+}
+
+/// The new event open in the quick editor, and when it is.
+fn quick(rt: &Runtime<Host>) -> Option<EventTime> {
+    rt.state.half.editor.is_quick().then(|| rt.state.half.editor.editor().unwrap().draft().event().time.clone())
+}
+
+#[test]
+fn a_press_on_a_days_empty_room_places_a_new_event_of_that_whole_day() {
+    let mut rt = window(host(Kind::Month));
+    let tuesday = date(2026, 12, 15);
+    let (x, y) = room_of(&rt, tuesday);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    crate::tests::settle(&mut rt);
+    assert_eq!(quick(&rt), Some(EventTime::day(tuesday)));
+    assert!(shown(&rt, "calendar-quick"), "hanging from it");
+    assert!(shown(&rt, &format!("lifted-{}", date(2026, 12, 14))), "drawn on its week");
+}
+
+#[test]
+fn a_drag_across_the_days_draws_a_new_event_over_every_day_it_crosses() {
+    let mut rt = window(host(Kind::Month));
+    let (tuesday, thursday) = (date(2026, 12, 15), date(2026, 12, 24));
+    let from = room_of(&rt, tuesday);
+    let to = room_of(&rt, thursday);
+    let by = [to.0 - from.0, to.1 - from.1];
+    carry(&mut rt, from, by);
+    assert!(shown(&rt, &format!("lifted-{}", date(2026, 12, 21))), "on the next week too, so far");
+    let_go(&mut rt, from, by);
+    assert_eq!(quick(&rt), Some(EventTime::AllDay { start: tuesday, end: date(2026, 12, 25) }));
+}

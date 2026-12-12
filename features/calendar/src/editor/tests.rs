@@ -430,7 +430,7 @@ fn editor(remote: &str, new: bool) -> Box<Editor> {
         let occurrence = store.occurrences(window, &TimeZone::UTC).into_iter().find(|each| each.event.remote == remote);
         Draft::of(&occurrence.unwrap())
     };
-    Box::new(Editor::new(draft, &TimeZone::UTC))
+    Box::new(Editor::new(draft, Form::Beside, &TimeZone::UTC))
 }
 
 fn changed(mut editor: Box<Editor>) -> Box<Editor> {

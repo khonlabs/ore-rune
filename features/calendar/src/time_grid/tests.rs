@@ -172,3 +172,39 @@ fn a_bar_of_the_all_day_lane_moves_across_the_week_and_not_across_a_day_alone() 
     let_go(&mut rt, at_offsite, [w, 0.0]);
     assert_eq!(time_of(&rt, &offsite), EventTime::AllDay { start: date(2026, 12, 10), end: date(2026, 12, 12) });
 }
+
+#[test]
+fn a_drag_across_the_lanes_empty_days_draws_a_new_event_of_whole_days_and_a_press_places_one() {
+    let mut rt = window(host(Kind::Week));
+    let [x, y, w, h] = element(&rt, "all-day").rect;
+    let day = w / 7.0;
+    // Low in the lane, under the Offsite bar of Thursday and Friday.
+    let tuesday = (x + 1.5 * day, y + h - 2.0);
+    let by = [2.0 * day, 0.0];
+    carry(&mut rt, tuesday, by);
+    assert!(shown(&rt, "lifted-all-day"), "the days drawn so far");
+    let_go(&mut rt, tuesday, by);
+    let editor = &rt.state.half.editor;
+    assert!(editor.is_quick(), "named where it was drawn");
+    let drawn = EventTime::AllDay { start: date(2026, 12, 8), end: date(2026, 12, 11) };
+    assert_eq!(editor.editor().unwrap().draft().event().time, drawn);
+
+    let mut rt = window(host(Kind::Week));
+    rt.pointer_move(tuesday.0, tuesday.1);
+    rt.pointer_down(tuesday.0, tuesday.1);
+    rt.pointer_up(tuesday.0, tuesday.1);
+    settle(&mut rt);
+    let editor = &rt.state.half.editor;
+    assert_eq!(
+        editor.editor().map(|editor| editor.draft().event().time.clone()),
+        Some(EventTime::day(date(2026, 12, 8)))
+    );
+}
+
+#[test]
+fn the_lane_shows_to_draw_in_with_no_events_of_whole_days_on_the_page() {
+    let mut rt = window(host(Kind::Week));
+    rt.update(|host, _| host.half.browsing_mut().step(2));
+    settle(&mut rt);
+    assert!(shown(&rt, "all-day"), "one empty lane");
+}

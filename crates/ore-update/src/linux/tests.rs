@@ -70,7 +70,8 @@ fn only_an_appimage_goes_in() {
     let staging = folder("check");
     let running = Path::new("/home/kim/Ore.AppImage");
     let program = staging.join("Ore.AppImage");
-    for not in [b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00".to_vec(), b"PK\x03\x04 a zip".to_vec(), b"\x7fELF".to_vec()] {
+    for not in [b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00".to_vec(), b"PK\x03\x04 a zip".to_vec(), b"\x7fELF".to_vec()]
+    {
         fs::write(&program, not).unwrap();
         assert!(check(&program, running, &source(), "0.2.0").is_err());
     }

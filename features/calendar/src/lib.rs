@@ -36,6 +36,7 @@ mod year;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use std::collections::BTreeSet;
 
@@ -47,6 +48,7 @@ use ore_calendar::calendar::{Calendar, CalendarId};
 use ore_calendar::event::EventId;
 use ore_calendar::intent::CalendarIntent;
 use ore_calendar::layout::days_of;
+use ore_calendar::occurrence::Occurrence;
 use ore_calendar::store::CalendarStore;
 use ore_calendar::sync::Searched;
 use ore_calendar::time::Window;
@@ -273,7 +275,7 @@ impl CalendarHalf {
             || self.editor.is_asking()
     }
 
-    /// Whether the editor is open beside the page.
+    /// Whether the editor is open, beside the page or in its quick form.
     pub fn is_editing(&self) -> bool {
         self.editor.is_open()
     }
@@ -297,6 +299,15 @@ impl CalendarHalf {
         self.link_check = None;
         self.asking = asking::Asking::Nothing;
         self.editor.dismiss();
+    }
+
+    /// What the page draws where it would be, lifted: what a drag carries, where letting go would
+    /// land it; else the new event the quick editor is open on.
+    fn ghost(&self, drawn: &Drawn, store: &CalendarStore) -> Option<Occurrence> {
+        self.dragging.ghost(drawn, store, &self.zone).or_else(|| {
+            let event = self.editor.quick_event()?;
+            Some(Occurrence::new(Arc::new(event.clone()), event.time.clone(), None))
+        })
     }
 
     /// The page's events sorted out, as the store holds them now.
@@ -392,11 +403,31 @@ pub fn carry_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> b
     true
 }
 
+/// Carries a copy of the picked event `days` days and `minutes` minutes on, as dragging it with ⌥
+/// held would, and holds it there: the event stays where it was, the copy's ghost where letting go
+/// would add it. False when nothing is picked.
+pub fn carry_copy_of_picked<H: CalendarHost>(host: &mut H, days: i32, minutes: i32) -> bool {
+    let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
+    let travel = dragging::Travel { days: days as f32, weeks: 0.0, minutes: minutes as f32 };
+    hold(host, dragging::Grip::Copy(id), travel);
+    true
+}
+
 /// Carries the picked event's end `minutes` on, as dragging its bottom edge would, and holds it
 /// there. False when nothing is picked.
 pub fn stretch_picked<H: CalendarHost>(host: &mut H, minutes: i32) -> bool {
     let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
-    hold(host, dragging::Grip::End(id), dragging::Travel { minutes: minutes as f32, ..Default::default() });
+    let travel = dragging::Travel { minutes: minutes as f32, ..Default::default() };
+    hold(host, dragging::Grip::Edge(id, dragging::Edge::End), travel);
+    true
+}
+
+/// Carries the picked event's start `minutes` on, as dragging its top edge would, and holds it
+/// there. False when nothing is picked.
+pub fn start_picked<H: CalendarHost>(host: &mut H, minutes: i32) -> bool {
+    let Some(id) = host.calendar_half().browsing().picked().cloned() else { return false };
+    let travel = dragging::Travel { minutes: minutes as f32, ..Default::default() };
+    hold(host, dragging::Grip::Edge(id, dragging::Edge::Start), travel);
     true
 }
 
@@ -404,12 +435,27 @@ pub fn stretch_picked<H: CalendarHost>(host: &mut H, minutes: i32) -> bool {
 /// holds it there.
 pub fn draw_across<H: CalendarHost>(host: &mut H, day: Date, from: i32, to: i32) {
     let travel = dragging::Travel { minutes: (to - from) as f32, ..Default::default() };
-    hold(host, dragging::Grip::Hours { day, minute: from }, travel);
+    hold(host, dragging::Grip::Empty(dragging::Spot::Hour { day, minute: from }), travel);
+}
+
+/// Draws a new event of whole days from `from` to `to`, as a drag across the days of the month or
+/// the all-day lane would, and holds it there.
+pub fn draw_days<H: CalendarHost>(host: &mut H, from: Date, to: Date) {
+    let days = from.until(to).map_or(0, |span| span.get_days());
+    let travel = dragging::Travel { days: days as f32, ..Default::default() };
+    hold(host, dragging::Grip::Empty(dragging::Spot::Day(from)), travel);
+}
+
+/// Places a new event in the quick editor at minute `minute` of `day`'s hours, as a press on that
+/// empty hour does. False when no calendar takes new events.
+pub fn place_at<H: CalendarHost>(host: &mut H, day: Date, minute: i32) -> bool {
+    let start = ore_calendar::moving::quarter_start(day, minute, host.calendar_half().zone());
+    actions::quick_event_from(host, start)
 }
 
 /// Presses `grip` and carries it `travel`, not letting go.
 fn hold<H: CalendarHost>(host: &mut H, grip: dragging::Grip, travel: dragging::Travel) {
-    dragging::act(host, dragging::Event::Press(grip));
+    dragging::act(host, dragging::Event::press(grip));
     dragging::act(host, dragging::Event::Travel(travel));
 }
 
@@ -518,7 +564,7 @@ pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> 
             Kind::Schedule => schedule::view(host, &drawn, scheme),
         };
         // The editor takes the place of the day listed beside the month or the year.
-        let aside = if half.editor.is_open() { None } else { aside::view(host, &drawn, scheme) };
+        let aside = if half.editor.is_beside() { None } else { aside::view(host, &drawn, scheme) };
         details::popover(host, &drawn, scheme, layer);
         (page, aside)
     };
