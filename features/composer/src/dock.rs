@@ -4,6 +4,7 @@
 
 use ore_core::{Answer, MessageId};
 use rune::TextEdit;
+use rune_kit::DateTimeFieldState;
 
 use crate::asking::Asking;
 use crate::writing::{Field, Writing};
@@ -97,6 +98,8 @@ pub struct Dock {
     /// Typing that reaches a field of a composer that has just closed lands here, and goes no
     /// further.
     nowhere: TextEdit,
+    /// As does a time picked for one that has closed, or stopped asking for it.
+    nowhen: DateTimeFieldState,
 }
 
 impl Dock {
@@ -285,6 +288,18 @@ impl Dock {
     /// left edits nothing that stays.
     pub(crate) fn instructions_mut(&mut self, id: ComposerId) -> &mut TextEdit {
         self.editing(id, |writing| &mut writing.assist.instructions)
+    }
+
+    /// The time composer `id` asks for, to send it then, for its field to edit; one asked for by no
+    /// composer edits nothing that stays.
+    pub(crate) fn when_mut(&mut self, id: ComposerId) -> &mut DateTimeFieldState {
+        match self.composers.iter_mut().find(|composer| composer.id == id).and_then(|c| c.asking.as_mut()) {
+            Some(Asking::PickTime(when)) => when,
+            _ => {
+                self.nowhen = DateTimeFieldState::default();
+                &mut self.nowhen
+            }
+        }
     }
 
     fn editing(&mut self, id: ComposerId, pick: impl FnOnce(&mut Writing) -> &mut TextEdit) -> &mut TextEdit {

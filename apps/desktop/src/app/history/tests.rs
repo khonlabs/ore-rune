@@ -53,17 +53,6 @@ fn an_id_names_one_change_even_after_the_history_is_emptied() {
 }
 
 #[test]
-fn a_message_on_its_way_leaves_the_history() {
-    let mut history = History::default();
-    let sent = history.record(Change::Send(OutboxId(1)));
-    let archived = history.record(Change::Mail(Undo::default()));
-    assert_eq!(history.sent(OutboxId(2)), None, "never sent");
-    assert_eq!(history.sent(OutboxId(1)), Some(sent));
-    assert_eq!(history.take(sent), None, "past taking back");
-    assert_eq!(history.latest(), Some(archived));
-}
-
-#[test]
 fn changes_with_nothing_left_to_take_back_are_let_go() {
     let mut history = History::default();
     let kept = history.record(Change::Send(OutboxId(1)));

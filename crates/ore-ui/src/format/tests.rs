@@ -139,3 +139,11 @@ fn people_are_greeted_by_the_part_of_the_day_it_is_where_they_are() {
     assert_eq!(part("2026-12-05T20:00:00Z"), PartOfDay::Evening, "03:00, still last night's");
     assert_eq!(PartOfDay::Evening.greeting(), "Good evening");
 }
+
+#[test]
+fn a_moment_to_come_shows_its_day_and_time_and_its_year_once_it_is_another() {
+    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
+    let now = at("2026-12-12T05:00:00Z");
+    assert_eq!(coming_in(at("2026-12-13T01:00:00Z"), now, &bangkok), "Sun 13 Dec, 08:00");
+    assert_eq!(coming_in(at("2027-01-01T01:00:00Z"), now, &bangkok), "Fri 1 Jan 2027, 08:00");
+}

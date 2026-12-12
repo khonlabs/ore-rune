@@ -71,13 +71,6 @@ impl History {
         self.changes.remove(at).map(|(_, change)| change)
     }
 
-    /// Lets go of the sending of message `message`, which is on its way, past taking back. Gives
-    /// the change it was, for its notice to close.
-    pub(crate) fn sent(&mut self, message: OutboxId) -> Option<ChangeId> {
-        let at = self.changes.iter().position(|(_, change)| *change == Change::Send(message))?;
-        self.changes.remove(at).map(|(id, _)| id)
-    }
-
     /// Lets go of every change `gone` says has nothing left to take back. Gives them, for their
     /// notices to close.
     pub(crate) fn forget(&mut self, gone: impl Fn(&Change) -> bool) -> Vec<ChangeId> {

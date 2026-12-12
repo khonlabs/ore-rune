@@ -7,8 +7,9 @@
 //! written elsewhere starts once the host has read the message it starts from ([`read`]). The
 //! draft is kept in Drafts as the person writes, a moment after they pause ([`poll`]), and when
 //! they close the composer; an empty one isn't kept. Discarding it deletes it; sending it hands it
-//! to the host, which keeps it in its outbox until it has gone. The composer never changes mail
-//! itself: the host does each of these ([`ComposerHost`]).
+//! to the host, which keeps it in its outbox until it has gone. The Send button's menu sends it
+//! later instead, at a time it offers or one the person picks ([`ComposerHost::schedule`]). The
+//! composer never changes mail itself: the host does each of these ([`ComposerHost`]).
 //!
 //! Once the person has set up an assistant, a composer writes with it: the message as they tell
 //! it, or what they wrote over ([`ComposerHost::assist`], [`assisted`]).
@@ -33,12 +34,13 @@ mod following;
 mod keys;
 mod leaving;
 mod panel;
+mod scheduling;
 mod start;
 mod suggestions;
 mod writing;
 
 use ore_ai::{AskId, Setup, Task};
-use ore_core::{AccountId, Address, Draft, DraftId, MailStore, MessageId, OutgoingAttachment};
+use ore_core::{AccountId, Address, Draft, DraftId, MailStore, MessageId, OutgoingAttachment, Timestamp};
 use ore_ui::Scheme;
 use ore_ui::keys::ShortcutGroup;
 use rune::El;
@@ -75,6 +77,8 @@ pub trait ComposerHost: 'static {
     /// Sends `draft`, kept in Drafts just before: its composer has closed, and keeping it until it
     /// has gone is the host's.
     fn send(&mut self, draft: Draft);
+    /// Sends `draft` at `at`, as [`ComposerHost::send`] sends it now: the host keeps it until then.
+    fn schedule(&mut self, draft: Draft, at: Timestamp);
     /// The assistant as the person set it up: what the composer offers of it, and how the person
     /// writes.
     fn assistant(&self) -> &Setup;

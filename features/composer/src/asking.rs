@@ -1,20 +1,25 @@
 //! What a composer asks of the person, one thing at a time, over the window while it is expanded:
-//! where the message goes from (the From menu, built with its field), whether to throw the draft
+//! where the message goes from (the From menu, built with its field), when to send it later (the
+//! Schedule Send menu, built with its button, and the time picked), whether to throw the draft
 //! away or close a message kept nowhere, and what they have to know. A minimized composer's
 //! question waits until it is expanded.
 
 use ore_ui::{Scheme, space, widgets};
 use rune::{El, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog};
+use rune_kit::{Button, ButtonVariant, DateTimeFieldState, Dialog};
 
 use crate::dock::ComposerId;
 use crate::writing::Field;
-use crate::{ComposerHost, discard};
+use crate::{ComposerHost, discard, scheduling};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) enum Asking {
     /// Where it goes from: the From menu is open.
     From,
+    /// When to send it later: the Schedule Send menu is open.
+    Schedule,
+    /// When to send it, any time to come: as far as the field holding it reads.
+    PickTime(DateTimeFieldState),
     /// Whether to throw the draft away.
     Discard,
     /// Whether to close a message kept nowhere: its account is gone, with no other left.
@@ -37,7 +42,8 @@ pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut V
         Some(Asking::Discard) => confirm::<H>(id, &DISCARD, scheme, layer),
         Some(Asking::Close) => confirm::<H>(id, &CLOSE, scheme, layer),
         Some(Asking::Alert { title, message, .. }) => alert::<H>(id, title, message, scheme, layer),
-        Some(Asking::From) | None => {}
+        Some(Asking::PickTime(when)) => scheduling::dialog::<H>(id, when, &scheme.kit, layer),
+        Some(Asking::From | Asking::Schedule) | None => {}
     }
 }
 

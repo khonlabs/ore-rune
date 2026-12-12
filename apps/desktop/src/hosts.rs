@@ -16,7 +16,7 @@ use ore_core::server_search;
 use ore_core::sync::Status;
 use ore_core::{
     Account, AccountEdit, AccountId, Address, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId,
-    Prefill, Scope, SearchQuery, Selection, ServerError,
+    Prefill, Scope, SearchQuery, Selection, ServerError, Timestamp,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_assistant::{Asked, AssistantHost, Drafted, Panel};
@@ -637,6 +637,10 @@ impl ComposerHost for App {
 
     fn send(&mut self, draft: Draft) {
         App::send(self, draft);
+    }
+
+    fn schedule(&mut self, draft: Draft, at: Timestamp) {
+        App::schedule(self, draft, at);
     }
 
     fn assistant(&self) -> &ore_ai::Setup {

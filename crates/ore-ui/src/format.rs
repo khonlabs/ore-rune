@@ -96,6 +96,12 @@ pub fn long_date(at: Timestamp) -> String {
     long_date_in(at, &zone())
 }
 
+/// A moment still to come, as when a scheduled message goes, in the person's time zone: `Sun 13
+/// Dec, 08:00`, the year too when it isn't `now`'s: `Fri 1 Jan 2027, 08:00`.
+pub fn coming(at: Timestamp, now: Timestamp) -> String {
+    coming_in(at, now, &zone())
+}
+
 /// A time of day, in the person's time zone: `14:05`. For a moment within the day, as when a
 /// message is tried again.
 pub fn time_of_day(at: Timestamp) -> String {
@@ -199,6 +205,15 @@ fn part_of_day_in(at: Timestamp, tz: &TimeZone) -> PartOfDay {
 fn long_date_in(at: Timestamp, tz: &TimeZone) -> String {
     let at: Zoned = at.to_zoned(tz.clone());
     at.strftime("%a %-d %b %Y, %H:%M").to_string()
+}
+
+fn coming_in(at: Timestamp, now: Timestamp, tz: &TimeZone) -> String {
+    let at: Zoned = at.to_zoned(tz.clone());
+    if at.year() == now.to_zoned(tz.clone()).year() {
+        at.strftime("%a %-d %b, %H:%M").to_string()
+    } else {
+        at.strftime("%a %-d %b %Y, %H:%M").to_string()
+    }
 }
 
 fn time_of_day_in(at: Timestamp, tz: &TimeZone) -> String {

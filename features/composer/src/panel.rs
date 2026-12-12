@@ -9,7 +9,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 use crate::dock::{Composer, ComposerId, Dock};
 use crate::leaving::{ask_to_discard, close, send};
 use crate::writing::Writing;
-use crate::{ComposerHost, Layers, assist, fields, files, keys};
+use crate::{ComposerHost, Layers, assist, fields, files, keys, scheduling};
 
 /// An expanded composer's size in the corner, in points.
 const EXPANDED: (f32, f32) = (70.0 * space::GRID, 70.0 * space::GRID);
@@ -210,7 +210,7 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
                 )
                 .children(files::chips::<H>(id, writing, scheme))
                 .children(assist::bar(host, id, writing, k, layer))
-                .child(actions::<H>(host, id, writing, k)),
+                .child(actions::<H>(host, id, writing, k, layer)),
             // Until what it starts from is read, a reply or a draft written elsewhere takes no
             // typing, which that would write over.
             None => panel.child(
@@ -290,8 +290,8 @@ fn bar_button(button: IconButton, label: &str, help: &str) -> IconButton {
     button.variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label(label).help(help)
 }
 
-/// Send, Attach, Write with AI and, apart from them, Discard.
-fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit) -> El {
+/// Send and Schedule Send, Attach, Write with AI and, apart from them, Discard.
+fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
     let can_send = writing.can_send();
     let mut send_button = Button::new("Send")
         .variant(ButtonVariant::Submit)
@@ -319,6 +319,7 @@ fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit
         .gap(space::SM)
         .center_y()
         .child(send_button.build(k).key(id.key("send")))
+        .child(scheduling::button(host, id, writing, k, layer))
         .child(attach.build(k).key(id.key("attach")))
         .children(assist::button(host, id, writing, k))
         .child(el().grow(1.0))

@@ -69,10 +69,26 @@ fn each_phase_reads_back_as_it_stands() {
     let lost = Phase::Unsent { tries: 2, error: "The connection dropped.".to_owned(), maybe_sent: true };
     assert_eq!(saved_phase(&mut store, &mut db), lost);
 
-    store.send_now(id);
+    store.send_now(id, at(23));
     store.not_delivered(id, Failure::Refused("Mailbox full.".to_owned()), at(23));
     let refused = Phase::Unsent { tries: 3, error: "Mailbox full.".to_owned(), maybe_sent: false };
     assert_eq!(saved_phase(&mut store, &mut db), refused);
+}
+
+#[test]
+fn a_message_scheduled_reads_back_with_its_time_and_is_dated_again_when_it_goes() {
+    let (mut store, mut draft) = drafting(&[]);
+    draft.to = "Ploy <ploy@x.com>".to_owned();
+    store.save_draft(draft.clone(), None, fixture::stamp(at(0))).unwrap();
+    let id = store.schedule(draft, STAMP, at(3600)).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    assert_eq!(saved_phase(&mut store, &mut db), Phase::Scheduled { at: at(3600) });
+
+    store.send_due(at(4000));
+    db.save(&store.take_changes()).unwrap();
+    let loaded = db.load().unwrap();
+    assert_eq!(loaded.outbox[0].stamp, Stamp { date: at(4000), ..STAMP }, "the date it went with");
+    assert_eq!(loaded.outbox, [store.queued(id).unwrap().clone()]);
 }
 
 #[test]
