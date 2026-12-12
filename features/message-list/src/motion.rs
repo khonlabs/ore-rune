@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use ore_core::{MessageId, SearchQuery};
+use ore_core::{Gathering, SearchQuery};
 
 use crate::{List, MessageListHost, rows};
 
@@ -16,7 +16,7 @@ use crate::{List, MessageListHost, rows};
 pub struct Shown {
     list: List,
     query: Option<Rc<SearchQuery>>,
-    rows: Rc<Vec<MessageId>>,
+    rows: Rc<Gathering>,
 }
 
 /// How the list went from one [`Shown`] to the next.
@@ -38,7 +38,7 @@ impl Change {
             Self::Replace
         } else if before.query != after.query {
             Self::Refine
-        } else if before.rows != after.rows {
+        } else if before.rows.rows() != after.rows.rows() {
             Self::Rearrange
         } else {
             Self::Refresh

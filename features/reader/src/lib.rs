@@ -100,9 +100,12 @@ pub trait ReaderHost: 'static {
     fn scope(&self) -> Scope;
     /// The rows chosen in the list: the one open, or several.
     fn selection(&self) -> &Selection;
-    /// Whether a row of the list is a conversation, so what is done to it is done to every
-    /// message of it where it lies ([`MailStore::conversation_at`]), rather than a message.
+    /// Whether a row of the list is a conversation rather than a message.
     fn conversations(&self) -> bool;
+    /// The messages what is chosen in the list, `chosen`, stands for, each once: each message
+    /// alone, or, while the list is by conversation, every message the list shows of the
+    /// conversation each is of. What is done to them is done to all of these.
+    fn stood_for(&self, chosen: &[MessageId]) -> Vec<MessageId>;
     /// Whether pictures on the web load before the person asks, as they chose in Settings.
     fn remote_content(&self) -> RemoteContent;
     /// Whether single keys act, as the person chose in Settings: tooltips name them only then.
@@ -545,13 +548,9 @@ pub(crate) fn chosen<H: ReaderHost>(host: &H) -> Vec<&Message> {
     newest_first(host.store(), stood_for(host, host.selection().messages()))
 }
 
-/// The messages list rows `rows` stand for: theirs, or every message of the conversation each
-/// stands for where it lies.
-pub(crate) fn stood_for<H: ReaderHost>(host: &H, rows: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
-    match host.conversations() {
-        true => host.store().conversations_at(rows),
-        false => rows.into_iter().collect(),
-    }
+/// The messages what is chosen, `chosen`, stands for ([`ReaderHost::stood_for`]).
+pub(crate) fn stood_for<H: ReaderHost>(host: &H, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
+    host.stood_for(&chosen.into_iter().collect::<Vec<_>>())
 }
 
 /// Those of `messages` still in `store`, newest first, as the list shows them.

@@ -437,6 +437,10 @@ impl ReaderHost for App {
         self.choices.group_conversations
     }
 
+    fn stood_for(&self, chosen: &[MessageId]) -> Vec<MessageId> {
+        message_list::stood_for(self, chosen.iter().copied())
+    }
+
     fn text_scale(&self) -> TextScale {
         self.text_scale
     }

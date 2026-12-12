@@ -218,13 +218,13 @@ impl Host {
 fn rows_follow_the_scope_and_the_store() {
     let mut host = host(Scope::AllInboxes);
     let inboxes = rows(&host);
-    assert_eq!(*inboxes, host.store.messages_in(Scope::AllInboxes).into_owned());
+    assert_eq!(inboxes.rows(), host.store.messages_in(Scope::AllInboxes).into_owned());
     assert!(Rc::ptr_eq(&inboxes, &rows(&host)), "unchanged, the rows are reused");
 
     host.store.apply(&MailIntent::one(Action::Archive, inboxes[0]), fixture::DAY0).unwrap();
     assert_eq!(rows(&host).len(), inboxes.len() - 1);
     host.scope = Scope::Flagged;
-    assert_eq!(*rows(&host), host.store.messages_in(Scope::Flagged).into_owned());
+    assert_eq!(rows(&host).rows(), host.store.messages_in(Scope::Flagged).into_owned());
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn a_search_shows_what_the_store_finds_once_bodies_are_found() {
     host.answer_finds();
     let results = host.expected("providers", Scope::AllMail);
     assert!(results.len() >= 2, "found in bodies alone: {results:?}");
-    assert_eq!(*rows(&host), results);
+    assert_eq!(rows(&host).rows(), results);
     assert_eq!(title(&host), "Search");
     assert!(is_settled(&host));
 }
@@ -281,12 +281,12 @@ fn a_search_looks_in_all_mail_or_only_the_open_scope() {
     search_for(&mut host, "lunch");
     host.answer_finds();
     let all_mail = host.expected("lunch", Scope::AllMail);
-    assert_eq!(*rows(&host), all_mail);
+    assert_eq!(rows(&host).rows(), all_mail);
 
     search_within(&mut host, Within::Scope);
     let inboxes = host.expected("lunch", Scope::AllInboxes);
     assert!(!inboxes.is_empty() && inboxes.len() < all_mail.len(), "{inboxes:?} of {all_mail:?}");
-    assert_eq!(*rows(&host), inboxes);
+    assert_eq!(rows(&host).rows(), inboxes);
     assert!(host.finds.is_empty(), "the bodies found stand wherever it looks");
 }
 
@@ -297,7 +297,7 @@ fn ending_the_search_shows_the_scope_again_and_looks_in_all_mail_next_time() {
     host.answer_finds();
     search_within(&mut host, Within::Scope);
     end_search(&mut host);
-    assert_eq!(*rows(&host), host.store.messages_in(Scope::AllInboxes).into_owned());
+    assert_eq!(rows(&host).rows(), host.store.messages_in(Scope::AllInboxes).into_owned());
     assert_eq!(host.list.field.text, "");
     assert_eq!(host.list.within, Within::AllMail);
     assert_eq!(title(&host), "All Inboxes");
@@ -344,7 +344,7 @@ fn rows_on_screen_show_where_their_bodies_have_the_words() {
     host.list.visible = 0..rows(&host).len();
     ask_excerpts(&mut host);
     let asked: Vec<MessageId> = host.excerpts.iter().flat_map(|r| r.messages().to_vec()).collect();
-    assert_eq!(asked, *rows(&host));
+    assert_eq!(asked, rows(&host).rows());
     assert!(!is_settled(&host));
 
     host.answer_excerpts();

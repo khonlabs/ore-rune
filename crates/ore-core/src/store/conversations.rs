@@ -1,9 +1,67 @@
-//! The message list by conversation, as Gmail lists mail: one row a conversation, standing for
-//! every message of it that lies where the row does, and acting on them all.
+//! The message list by conversation, as Gmail lists mail: one row a conversation, by its newest
+//! message the list shows. What is done to the row is done to every message of its conversation
+//! the list shows ([`Gathering`]), so archiving a conversation in the Inbox takes what is in the
+//! Inbox out of it and leaves the person's own replies in Sent where they are. What the row says
+//! of it, and what opening it reads, is the whole conversation where it lies
+//! ([`MailStore::conversation_at`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
 
 use crate::{Account, MailStore, MessageId, ThreadId};
+
+/// What a list shows, as rows: one a message, or one a conversation, each row standing for the
+/// messages of its conversation the list shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Gathering {
+    /// The rows, in the list's order.
+    rows: Vec<MessageId>,
+    /// The messages each row stands for, oldest first, by the row's place in `rows`. Empty while
+    /// each row is a message.
+    members: Vec<Vec<MessageId>>,
+    /// The row each listed message lies under, by its place in `rows`.
+    under: HashMap<MessageId, usize>,
+    /// The row each conversation listed lies under, by its place in `rows`.
+    threads: HashMap<ThreadId, usize>,
+}
+
+impl Gathering {
+    /// `listed`, a row a message.
+    pub fn by_message(listed: Vec<MessageId>) -> Self {
+        Self { rows: listed, ..Self::default() }
+    }
+
+    /// The rows, in the list's order.
+    pub fn rows(&self) -> &[MessageId] {
+        &self.rows
+    }
+
+    /// The messages `chosen`, of `store`, stand for, each once, in turn: a message of a
+    /// conversation listed (one of its rows, or one opened from it, as one cited) stands for every
+    /// message the list shows of it, oldest first; any other, for itself.
+    pub fn stood_for(&self, store: &MailStore, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
+        let row = |id: MessageId| {
+            self.under.get(&id).or_else(|| store.message(id).and_then(|message| self.threads.get(&message.thread)))
+        };
+        let mut seen = HashSet::new();
+        chosen
+            .into_iter()
+            .flat_map(|id| match row(id) {
+                Some(&row) => self.members[row].clone(),
+                None => vec![id],
+            })
+            .filter(|id| seen.insert(*id))
+            .collect()
+    }
+}
+
+impl Deref for Gathering {
+    type Target = [MessageId];
+
+    fn deref(&self) -> &[MessageId] {
+        &self.rows
+    }
+}
 
 /// What a conversation's row shows of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,19 +83,32 @@ pub struct Gathered {
 pub(crate) const ME: &str = "me";
 
 impl MailStore {
-    /// `listed`, newest first, as one row a conversation: the newest of each, in place.
-    pub fn conversation_rows(&self, listed: &[MessageId]) -> Vec<MessageId> {
-        let mut seen: HashSet<ThreadId> = HashSet::new();
-        listed
-            .iter()
-            .copied()
-            .filter(|id| self.message(*id).is_none_or(|message| seen.insert(message.thread)))
-            .collect()
+    /// `listed`, newest first, as one row a conversation: the newest of each, in place, standing
+    /// for every message of it `listed` holds.
+    pub fn gather(&self, listed: &[MessageId]) -> Gathering {
+        let mut gathering = Gathering::default();
+        for &id in listed {
+            let next = gathering.rows.len();
+            let row = match self.message(id) {
+                Some(message) => *gathering.threads.entry(message.thread).or_insert(next),
+                None => next,
+            };
+            if row == next {
+                gathering.rows.push(id);
+                gathering.members.push(Vec::new());
+            }
+            gathering.members[row].push(id);
+            gathering.under.insert(id, row);
+        }
+        for members in &mut gathering.members {
+            members.reverse();
+        }
+        gathering
     }
 
-    /// The messages a conversation's row `row` stands for, oldest first: those of its conversation
-    /// that lie as it does, kept, or thrown away to the same place. Kept mail's row never reaches
-    /// what lies in Trash, and Trash's row never what is kept.
+    /// The conversation row `row` shows, oldest first: the messages of it that lie as it does,
+    /// kept, or thrown away to the same place. Kept mail's row never reaches what lies in Trash,
+    /// and Trash's row never what is kept.
     pub fn conversation_at(&self, row: MessageId) -> Vec<MessageId> {
         let Some(m) = self.message(row) else { return Vec::new() };
         let lies = self.discarded(m);
@@ -49,13 +120,6 @@ impl MailStore {
             .collect();
         ids.sort_by_key(|id| self.message(*id).map(|m| (m.received, m.id)));
         ids
-    }
-
-    /// Every message the conversation rows `rows` stand for ([`MailStore::conversation_at`]), each
-    /// once, newest conversation's first.
-    pub fn conversations_at(&self, rows: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
-        let mut seen = HashSet::new();
-        rows.into_iter().flat_map(|row| self.conversation_at(row)).filter(|id| seen.insert(*id)).collect()
     }
 
     /// What row `row` shows of the conversation it stands for. `None` once it is gone.

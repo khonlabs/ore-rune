@@ -78,13 +78,15 @@ impl App {
         }
     }
 
-    /// Reads what opening `row` shows: its message, or every unread message of the conversation
-    /// it stands for.
+    /// Reads what opening `row` shows: its message, or, while the list is by conversation, every
+    /// unread message of the conversation where it lies, as the reader shows it whole.
     fn mark_read(&mut self, row: MessageId) {
-        let unread: Vec<MessageId> = message_list::stood_for(self, [row])
-            .into_iter()
-            .filter(|id| self.store.message(*id).is_some_and(|m| !m.is_read()))
-            .collect();
+        let shown = match self.choices.group_conversations {
+            true => self.store.conversation_at(row),
+            false => vec![row],
+        };
+        let unread: Vec<MessageId> =
+            shown.into_iter().filter(|id| self.store.message(*id).is_some_and(|m| !m.is_read())).collect();
         if !unread.is_empty()
             && let Err(err) = self.store.apply(&MailIntent::new(Action::MarkRead(true), unread), format::now())
         {

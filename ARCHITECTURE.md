@@ -1729,14 +1729,17 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   (`MessagesMenu::submenu: Option<Submenu>`). แถวใน list แสดง label ที่เมลติด (`MailStore::labels_of`) เป็น chip เงียบ ๆ (ขอบ
   `border_muted`, ไม่มีสี — สีเป็นของคนและชนิดไฟล์) ก่อนหัวเรื่องไม่เกิน `MOST_CHIPS` (2) ยกเว้น label ที่ list แสดงอยู่ และชื่อของแถวบอก
   "labelled …"
-- **List แบบ conversation (`MailStore::conversation_rows`, `conversation_at`, `conversations_at`, `gathered`)** — แบบ Gmail และเปิด
+- **List แบบ conversation (`MailStore::gather` → `Gathering`, `conversation_at`, `gathered`)** — แบบ Gmail และเปิด
   เป็นค่าเริ่มต้น (Settings › Reading › Group into conversations, `Choices::group_conversations`, pref
-  `reading.group-conversations`): `message_list::rows` ยุบรายการ (ของ scope หรือผลค้น) เหลือแถวละ conversation โดยใช้ข้อความ
-  ใหม่สุดของมันเป็น id ของแถว. แถวหนึ่ง "ยืน" แทนทุกข้อความของ conversation ที่อยู่ที่เดียวกับมัน (`conversation_at`: เก็บไว้ด้วยกัน
-  หรือถูกทิ้งไปที่เดียวกัน — แถวใน Inbox ไม่ไปแตะที่อยู่ใน Trash และกลับกัน); ทุกอย่างที่ทำกับแถว (triage ของ reader ผ่าน
-  `reader::chosen`, context menu, ปุ่มของแถว, การลาก) ขยายด้วย `stood_for` ของ message-list/reader ก่อน. แถวแสดง `Gist`: คน
-  ที่เขียน (`gathered`: "me" แทนผู้ใช้) จำนวนข้อความ ไม่อ่าน/ธง/ไฟล์ถ้าอันใดอันหนึ่งเป็น; ธงของ conversation ปักที่ข้อความใหม่สุด
-  และเอาออกจากทุกอัน. เปิดแถว = อ่านทุกข้อความของมัน. selection เก็บ message ที่เลือกจริง (เช่นข้อความที่ผู้ช่วยอ้างถึง) และ
+  `reading.group-conversations`): `message_list::rows` (cache เป็น `Gathering`) ยุบรายการ (ของ scope หรือผลค้น) เหลือแถวละ
+  conversation โดยใช้ข้อความใหม่สุดของมันเป็น id ของแถว. แถวหนึ่ง "ยืน" แทนข้อความของ conversation **ที่ list แสดง**
+  (`Gathering::stood_for`; ข้อความของ conversation ที่ไม่อยู่ใน list แต่เปิดจากแถวนั้น เช่นที่อ้างถึง ก็ยืนแทนแถวเดียวกัน) —
+  Archive / Snooze / Trash แถวใน Inbox จึงไม่ย้าย reply ของผู้ใช้ใน Sent หรือ draft ใน Drafts. ทุกอย่างที่ทำกับแถว
+  (triage ของ reader ผ่าน `ReaderHost::stood_for`, context menu, ปุ่มของแถว, การลาก) ขยายด้วย `message_list::stood_for` ก่อน.
+  สิ่งที่แถวบอกและสิ่งที่ reader อ่านคือทั้ง conversation ที่อยู่ที่เดียวกับมัน (`conversation_at`: เก็บไว้ด้วยกัน
+  หรือถูกทิ้งไปที่เดียวกัน — แถวใน Inbox ไม่ไปแตะที่อยู่ใน Trash และกลับกัน): `Gist` บอกคนที่เขียน (`gathered`: "me" แทนผู้ใช้)
+  จำนวนข้อความ ไม่อ่าน/ธง/ไฟล์ถ้าอันใดอันหนึ่งเป็น; ธงของ conversation ปักที่ข้อความใหม่สุดและเอาออกจากทุกอัน. เปิดแถว = อ่านทุก
+  ข้อความของ `conversation_at`. selection เก็บ message ที่เลือกจริง (เช่นข้อความที่ผู้ช่วยอ้างถึง) และ
   `message_list::chosen_rows` ให้ `selection::step` เห็นแถวเป็นข้อความที่เลือกของ conversation นั้น — reply ใหม่ที่มาแทนแถว
   จึงไม่ปิด conversation ที่เปิดอยู่
 - **Schedule send (`composer/scheduling`, `Phase::Scheduled`, `MailStore::schedule`)** — แบบ Gmail ในเครื่อง: ปุ่มนาฬิกาข้าง Send
