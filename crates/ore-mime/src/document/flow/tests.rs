@@ -68,8 +68,20 @@ fn trims_blank_lines_but_not_an_indent() {
     let mut flow = Flow::default();
     flow.line_break();
     flow.push("\u{a0}\u{a0}Indented  \n", Style::default(), true);
-    flow.line_break();
     assert_eq!(words(&mut flow).map(|t| t.content().to_owned()).as_deref(), Some("\u{a0}\u{a0}Indented"));
+}
+
+#[test]
+fn the_last_line_break_ends_the_last_line_and_each_after_it_holds_a_blank_one() {
+    let mut flow = Flow::default();
+    flow.push("Dear Ploy,", Style::default(), false);
+    flow.line_break();
+    assert_eq!(words(&mut flow).map(|t| t.content().to_owned()).as_deref(), Some("Dear Ploy,"));
+    flow.push("Dear Ploy,", Style::default(), false);
+    flow.end_line();
+    flow.line_break();
+    flow.line_break();
+    assert_eq!(words(&mut flow).map(|t| t.content().to_owned()).as_deref(), Some("Dear Ploy,\n\u{a0}\n\u{a0}"));
 }
 
 #[test]

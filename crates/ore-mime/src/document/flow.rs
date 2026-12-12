@@ -271,7 +271,8 @@ impl Flow {
         }
 
         // Blank lines go from the start, the first line's indent stays; whitespace that shows as
-        // nothing goes from the end, as a line of a no-break space stays. A picture or inline box
+        // nothing goes from the end, but for the blank lines held there, as a line of a no-break
+        // space stays. A picture or inline box
         // keeps its place on its line.
         let leading = content.len() - content.trim_start().len();
         let start = content[..leading].rfind('\n').map_or(0, |line_break| line_break + 1);
@@ -281,7 +282,11 @@ impl Flow {
         let end = pictures.last().map_or(end, |picture| end.max(picture.at));
         let end = boxes.last().map_or(end, |b| end.max(b.at));
         let shift = |range: Range<usize>| range.start.clamp(start, end) - start..range.end.clamp(start, end) - start;
-        let trimmed = content[start..end].to_owned();
+        let mut trimmed = content[start..end].to_owned();
+        // The last line break ends the last line; each one after it holds a blank line, as
+        // `<div><br></div>` after a line does in a browser.
+        let blank_lines = content[end..].matches('\n').count().saturating_sub(1);
+        trimmed.push_str(&"\n\u{a0}".repeat(blank_lines));
         let styles = styles.into_iter().map(|styled| Styled { range: shift(styled.range), ..styled }).collect();
         let mut links: Vec<LinkSpan> = links
             .into_iter()

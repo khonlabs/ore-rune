@@ -937,3 +937,24 @@ fn css_custom_properties_logical_sides_and_inline_badges_work_as_designed() {
     let [Block::Frame(dark_card)] = dark.blocks.as_slice() else { panic!("dark card") };
     assert_eq!(dark_card.look.fill, Some(Color::rgb(0x0d, 0x11, 0x17)));
 }
+
+#[test]
+fn gmails_own_blank_lines_each_stay_one_empty_line() {
+    // Gmail writes a message as a greeting, a `<div><br></div>`, then a paragraph a line, the empty
+    // ones holding a line break, some in a span. The `<div><br></div>` is a blank line after the
+    // greeting's, in its paragraph.
+    let gmail = concat!(
+        r#"<div dir="ltr">Dear Ploy,<div><br></div><div>"#,
+        r#"<p dir="auto" style="margin:0px">First.</p><p dir="auto" style="margin:0px"><br></p>"#,
+        r#"<p style="margin:0px">Second.</p><p style="margin:0px"><br></p>"#,
+        r#"<p style="margin:0px">Third.</p>"#,
+        r#"<p style="margin:0px"><span style="background-color:transparent"><br></span></p>"#,
+        r#"<p style="margin:0px"><span style="background-color:transparent">Fourth.</span></p>"#,
+        r#"<p style="margin:0px"><br></p><p style="margin:0px">Thanks,</p><p style="margin:0px">Me</p>"#,
+        "</div></div>\r\n",
+    );
+    assert_eq!(
+        outline(gmail),
+        "p: Dear Ploy,⏎\u{a0}\np: First.\np: \u{a0}\np: Second.\np: \u{a0}\np: Third.\np: \u{a0}\np: Fourth.\np: \u{a0}\np: Thanks,\np: Me"
+    );
+}
