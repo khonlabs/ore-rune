@@ -273,6 +273,17 @@ fn paragraphs_stand_apart_and_divs_sit_on_lines() {
 }
 
 #[test]
+fn an_empty_line_written_as_a_paragraph_holding_a_line_break_stays_an_empty_line() {
+    // Mail written a paragraph a line, none of them with room between: the empty ones are lines.
+    let lines = r#"<p style="margin:0">Dear Ploy,</p><p style="margin:0"><br></p><p style="margin:0">Thank you.</p>"#;
+    assert_eq!(outline(lines), "p: Dear Ploy,\np: \u{a0}\np: Thank you.");
+    let spaced = "<p>a</p><p><span><br></span></p><p>b</p>";
+    assert_eq!(outline(spaced), "p: a\n¶\np: \u{a0}\n¶\np: b");
+    // An empty paragraph holds no line, as on the web.
+    assert_eq!(outline("<p>a</p><p></p><p>b</p>"), "p: a\n¶\np: b");
+}
+
+#[test]
 fn whitespace_reads_as_one_space() {
     assert_eq!(outline("  Hello \n\t  world  "), "p: Hello world");
     assert_eq!(outline("<p>\n  Hello\n</p>"), "p: Hello");

@@ -73,11 +73,13 @@ fn trims_blank_lines_but_not_an_indent() {
 }
 
 #[test]
-fn collapsed_whitespace_is_no_paragraph() {
+fn collapsed_whitespace_is_no_paragraph_but_a_line_break_holds_a_blank_line() {
     let mut flow = Flow::default();
     flow.push(" \n\t ", PLAIN, false);
-    flow.line_break();
     assert_eq!(flow.take(), None);
+    flow.push(" \n\t ", PLAIN, false);
+    flow.line_break();
+    assert!(matches!(flow.take(), Some(Written::Blank(_))), "as a browser holds `<p> <br></p>` open");
 }
 
 #[test]
