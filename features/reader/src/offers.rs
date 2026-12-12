@@ -41,7 +41,13 @@ const FILING: [Command; 8] = [
 ];
 
 /// Marking the chosen messages, as the menu bar lists it.
-const MARKING: [Command; 3] = [Command::MarkRead(true), Command::MarkRead(false), Command::ToggleFlag];
+const MARKING: [Command; 5] = [
+    Command::MarkRead(true),
+    Command::MarkRead(false),
+    Command::ToggleFlag,
+    Command::MarkImportant(true),
+    Command::MarkImportant(false),
+];
 
 /// The act `press` asks for, if any.
 pub(crate) fn act_for(press: Press<'_>, tx: &Tx) -> Option<Act> {

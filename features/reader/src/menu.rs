@@ -121,6 +121,9 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
     for filing in triage::marking(messages) {
         menu = menu.item(item::<H>(filing, &ids, single_keys));
     }
+    if let Some(importance) = triage::importance(store, messages) {
+        menu = menu.item(item::<H>(importance, &ids, single_keys));
+    }
     if host.assistant().offer() != Offer::Off {
         menu = menu.separator().item(add_to_assistant::<H>(&ids));
     }

@@ -24,6 +24,8 @@ pub enum Command {
     MarkRead(bool),
     /// Flagged while any isn't, unflagged once all are.
     ToggleFlag,
+    /// Gmail's importance marker on or off, where their accounts mark importance.
+    MarkImportant(bool),
     /// The Move to… menu: the mailboxes they can be moved to.
     MoveTo,
     /// The Label as… menu: the labels they can wear.
@@ -47,6 +49,8 @@ impl Command {
             Self::MarkRead(true) => "Mark as Read",
             Self::MarkRead(false) => "Mark as Unread",
             Self::ToggleFlag => "Flag or Unflag",
+            Self::MarkImportant(true) => "Mark as Important",
+            Self::MarkImportant(false) => "Mark as Not Important",
             Self::MoveTo => "Move to…",
             Self::LabelAs => "Label as…",
             Self::Snooze => "Snooze…",
@@ -60,7 +64,7 @@ impl Command {
 /// Gmail's single keys, so habits carry over, and Apple Mail's chords, which work whether or not
 /// single keys are on: ⌃⌘A archives and ⌃⌘I moves to the Inbox on a Mac alone ([`on_mac`]), and
 /// Delete moves to Trash, ⌫ or ⌦.
-const KEYS: [(Command, Keys); 11] = [
+const KEYS: [(Command, Keys); 13] = [
     (Command::Archive, Keys::single('e').or(on_mac(&[command('a').with(ChordMod::Ctrl)]))),
     (Command::Junk, Keys::single('!').or(&[command('j').with(ChordMod::Shift)])),
     (Command::Trash, Keys::single('#').or(&[Chord::new(ChordKey::Backspace), Chord::new(ChordKey::Delete)])),
@@ -72,6 +76,8 @@ const KEYS: [(Command, Keys); 11] = [
     (Command::MarkRead(true), Keys::single('I').or(&[command('u').with(ChordMod::Shift)])),
     (Command::MarkRead(false), Keys::single('U').or(&[command('u').with(ChordMod::Alt)])),
     (Command::ToggleFlag, Keys::single('s').or(&[command('l').with(ChordMod::Shift)])),
+    (Command::MarkImportant(true), Keys::single('+')),
+    (Command::MarkImportant(false), Keys::single('-')),
 ];
 
 /// `key` with ⌘ on a Mac, Ctrl elsewhere.
@@ -114,6 +120,9 @@ pub(crate) fn offer(store: &MailStore, command: Command, messages: &[&Message]) 
         Command::LabelAs => !store.labels_for(messages).is_empty(),
         Command::Snooze => !messages.is_empty() && lie().is_none(),
         Command::Mute => muting(store, messages).is_some(),
+        Command::MarkImportant(important) => {
+            marks_importance(store, messages) && messages.iter().any(|m| store.importance(m) != Some(important))
+        }
         Command::DeleteForever => lie().is_some(),
         _ => !messages.is_empty(),
     };
@@ -181,6 +190,8 @@ fn outcome(store: &MailStore, command: Command, messages: &[&Message]) -> Outcom
         Command::MoveToInbox => Action::MoveToInbox,
         Command::MarkRead(read) => Action::MarkRead(read),
         Command::ToggleFlag => Action::Flag(!all_flagged(messages)),
+        Command::MarkImportant(important) if marks_importance(store, messages) => Action::MarkImportant(important),
+        Command::MarkImportant(_) => return Outcome::Nothing,
         Command::MoveTo if !store.move_targets(messages).is_empty() => return Outcome::Ask(Asking::MoveTo(ids)),
         Command::MoveTo => return Outcome::Nothing,
         Command::LabelAs if !store.labels_for(messages).is_empty() => return Outcome::Ask(Asking::LabelAs(ids)),
@@ -205,6 +216,23 @@ pub(crate) fn discarded(store: &MailStore, messages: &[&Message]) -> Option<Disc
 
 fn all_flagged(messages: &[&Message]) -> bool {
     messages.iter().all(|m| m.is_flagged())
+}
+
+/// Whether every account of `messages` marks importance.
+fn marks_importance(store: &MailStore, messages: &[&Message]) -> bool {
+    !messages.is_empty() && messages.iter().all(|m| store.importance(m).is_some())
+}
+
+/// The button that marks `messages` important while any isn't, or not important once all are.
+/// `None` where an account of theirs marks no importance.
+pub(crate) fn importance(store: &MailStore, messages: &[&Message]) -> Option<Filing> {
+    if !marks_importance(store, messages) {
+        None
+    } else if messages.iter().all(|m| store.importance(m) == Some(true)) {
+        Some(("important", &icons::IMPORTANT, "Mark as Not Important", Command::MarkImportant(false)))
+    } else {
+        Some(("important", &icons::IMPORTANT, "Mark as Important", Command::MarkImportant(true)))
+    }
 }
 
 /// Whether the conversations of `messages` are all muted.

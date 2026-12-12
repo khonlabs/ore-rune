@@ -41,6 +41,7 @@ pub const WORK_SPAM: MailboxId = MailboxId(25);
 pub const WORK_TRASH: MailboxId = MailboxId(26);
 pub const DESIGN: MailboxId = MailboxId(27);
 pub const RELEASE: MailboxId = MailboxId(28);
+pub const WORK_IMPORTANT: MailboxId = MailboxId(29);
 
 /// 2026-12-05 00:00 UTC.
 pub const DAY0: Timestamp = Timestamp::constant(1_796_428_800, 0);
@@ -116,6 +117,7 @@ fn work() -> (Account, Vec<Mailbox>) {
     let mailboxes = vec![
         mailbox(WORK_INBOX, MailboxRole::Inbox, "INBOX"),
         mailbox(WORK_STARRED, MailboxRole::Flagged, "[Gmail]/Starred"),
+        mailbox(WORK_IMPORTANT, MailboxRole::Important, "[Gmail]/Important"),
         mailbox(WORK_DRAFTS, MailboxRole::Drafts, "[Gmail]/Drafts"),
         mailbox(WORK_SENT, MailboxRole::Sent, "[Gmail]/Sent Mail"),
         mailbox(WORK_ALL_MAIL, MailboxRole::AllMail, "[Gmail]/All Mail"),
@@ -274,7 +276,7 @@ const UNREAD: Flags = Flags::empty();
 const SEEDS: &[Seed] = &[
     // Work: a conversation in Design, answered once and waiting on a second answer.
     Seed {
-        mailboxes: &[WORK_INBOX, DESIGN],
+        mailboxes: &[WORK_INBOX, DESIGN, WORK_IMPORTANT],
         from: PLOY,
         to: &[ME_WORK],
         subject: "ร่างดีไซน์หน้า Reader รอบสอง",

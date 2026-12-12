@@ -333,6 +333,13 @@ impl MessageListHost for App {
                     messages.into_iter().filter(|id| self.store.message(*id).is_some_and(|m| m.is_flagged())).collect();
                 (reader::Command::ToggleFlag, if flagged.is_empty() { vec![row] } else { flagged })
             }
+            // A conversation is important while any message of it is, as Gmail marks it whole.
+            RowAct::ToggleImportant => {
+                let store = &self.store;
+                let important =
+                    messages.iter().any(|id| store.message(*id).and_then(|m| store.importance(m)) == Some(true));
+                (reader::Command::MarkImportant(!important), messages)
+            }
         };
         reader::run_on(self, command, &messages, tx);
     }

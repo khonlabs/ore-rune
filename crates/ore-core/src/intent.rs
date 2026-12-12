@@ -25,6 +25,8 @@ impl MailIntent {
 pub enum Action {
     MarkRead(bool),
     Flag(bool),
+    /// Gmail's importance marker on or off: its account's Important label.
+    MarkImportant(bool),
     /// Out of the inbox, kept: the Archive folder, or All Mail where mail has labels.
     Archive,
     Trash,

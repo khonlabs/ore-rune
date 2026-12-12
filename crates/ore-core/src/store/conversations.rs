@@ -75,6 +75,8 @@ pub struct Gathered {
     pub unread: bool,
     /// Whether any of them is flagged.
     pub flagged: bool,
+    /// Whether any of them is marked important; `None` where its account marks no importance.
+    pub important: Option<bool>,
     /// Whether any of them carries files.
     pub files: bool,
 }
@@ -144,6 +146,9 @@ impl MailStore {
             count: messages.len(),
             unread: messages.iter().any(|m| !m.is_read()),
             flagged: messages.iter().any(|m| m.is_flagged()),
+            important: messages.first().and_then(|first| {
+                self.importance(first).map(|_| messages.iter().any(|m| self.importance(m) == Some(true)))
+            }),
             files: messages.iter().any(|m| m.has_files()),
         })
     }

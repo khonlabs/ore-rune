@@ -279,3 +279,19 @@ fn mail_thrown_away_is_not_muted() {
     assert!(run_now(&mut rt, Command::Trash));
     assert!(!run_now(&mut rt, Command::Mute));
 }
+
+#[test]
+fn plus_and_minus_mark_mail_important_or_not_as_gmail_has_them_where_its_account_marks_it() {
+    let (mut rt, open) = open_first(Scope::Mailbox(fixture::WORK_IMPORTANT));
+    rt.update(|host, _| host.single_keys = true);
+    settle(&mut rt);
+    assert!(rt.find("reader-important").is_some(), "the subject says it is important");
+    assert!(type_key(&mut rt, '-'));
+    assert!(!mailboxes(&rt, open).contains(&fixture::WORK_IMPORTANT));
+    assert!(rt.find("reader-important").is_none());
+    assert!(type_key(&mut rt, '+'));
+    assert!(mailboxes(&rt, open).contains(&fixture::WORK_IMPORTANT));
+
+    let (mut rt, _) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    assert!(!run_now(&mut rt, Command::MarkImportant(true)), "IMAP folders mark no importance");
+}

@@ -197,6 +197,13 @@ impl MailStore {
         match action {
             Action::MarkRead(read) => after.flags = after.flags.with(Flags::SEEN, *read),
             Action::Flag(flagged) => after.flags = after.flags.with(Flags::FLAGGED, *flagged),
+            Action::MarkImportant(important) => {
+                let label = role(MailboxRole::Important)?;
+                after.mailboxes.retain(|m| *m != label);
+                if *important {
+                    after.mailboxes.push(label);
+                }
+            }
             // The person's own mail out of the Inbox, sent or being written, has no inbox to leave.
             Action::Mute(false) => {}
             Action::Archive | Action::Snooze { .. } | Action::Mute(true) if self.is_own_outside_inbox(message) => {}

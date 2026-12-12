@@ -25,6 +25,8 @@ pub enum RowAct {
     MarkRead(bool),
     /// Flagged if it isn't, unflagged if it is.
     ToggleFlag,
+    /// Marked important if it isn't, not important if it is.
+    ToggleImportant,
 }
 
 /// A button of the cluster: its key, icon, label and act.
@@ -117,6 +119,24 @@ pub(crate) fn flag<H: MessageListHost>(id: MessageId, gist: &Gist, scheme: &Sche
         .focusable(false)
         .key(format!("message-{}-flag", id.0));
     if gist.flagged { flag } else { flag.group_opacity(0.0, 1.0) }
+}
+
+/// Gmail's importance marker before the sender, where the account marks importance: filled while
+/// the row is important, else showing while the pointer is on the row. A press turns it over.
+pub(crate) fn importance<H: MessageListHost>(id: MessageId, important: bool, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let button = if important {
+        IconButton::from_el(icon(&icons::IMPORTANT_FILLED, FLAG).color(k.c.icon_base)).label("Mark as Not Important")
+    } else {
+        IconButton::new(&icons::IMPORTANT).variant(IconButtonVariant::GhostMuted).label("Mark as Important")
+    };
+    let marker = button
+        .control_size(ControlSize::Mini)
+        .on_press(move |host: &mut H, tx: &mut Tx| host.act(id, RowAct::ToggleImportant, tx))
+        .build(k)
+        .focusable(false)
+        .key(format!("message-{}-important", id.0));
+    if important { marker } else { marker.group_opacity(0.0, 1.0) }
 }
 
 /// How large the flag's glyph is: as large as the paperclip beside it.
