@@ -19,13 +19,16 @@ pub struct CalendarChoices {
     pub second_zone: Option<String>,
     /// Invitations the person said no to stay on the calendar, struck through.
     pub declined: bool,
+    /// Events that have ended show faded, as Google Calendar's "Reduce the brightness of past
+    /// events" has them.
+    pub dim_past: bool,
     pub hour_height: HourHeight,
 }
 
 impl CalendarChoices {
     /// The defaults: weeks as the person's region starts them, with weekends and without numbers;
-    /// a working day of 08:00 to 18:00; no second zone; declined invitations shown; an hour at
-    /// its actual size.
+    /// a working day of 08:00 to 18:00; no second zone; declined invitations shown; past events
+    /// faded; an hour at its actual size.
     pub const DEFAULT: Self = Self {
         week_start: WeekStart::System,
         weekends: true,
@@ -33,6 +36,7 @@ impl CalendarChoices {
         working_hours: WorkingHours::DEFAULT,
         second_zone: None,
         declined: true,
+        dim_past: true,
         hour_height: HourHeight::ACTUAL_SIZE,
     };
 
@@ -44,6 +48,7 @@ impl CalendarChoices {
             CalendarChoice::WorkingHours(hours) => self.working_hours = hours,
             CalendarChoice::SecondZone(zone) => self.second_zone = zone,
             CalendarChoice::Declined(on) => self.declined = on,
+            CalendarChoice::DimPast(on) => self.dim_past = on,
             CalendarChoice::HourHeight(height) => self.hour_height = height,
         }
     }
@@ -64,6 +69,7 @@ pub enum CalendarChoice {
     WorkingHours(WorkingHours),
     SecondZone(Option<String>),
     Declined(bool),
+    DimPast(bool),
     HourHeight(HourHeight),
 }
 

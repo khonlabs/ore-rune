@@ -19,7 +19,7 @@ use rune_kit::{Placement, popover};
 use crate::CalendarHost;
 use crate::actions::Actions;
 use crate::drawn::Drawn;
-use crate::look::Look;
+use crate::look::{Look, faded_before};
 use crate::when;
 
 use sections::Details;
@@ -49,7 +49,7 @@ pub(crate) fn popover<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme,
     let k = &scheme.kit;
     let store = host.calendars();
     let calendar = store.calendar(occurrence.event.calendar);
-    let look = Look::new(occurrence, store, half.zone(), half.now(), true, scheme);
+    let look = Look::new(occurrence, store, half.zone(), faded_before(host), true, scheme);
     let actions = Actions::new(occurrence, store);
     let details = Details { host, occurrence, calendar, look, actions, zone: half.zone(), scheme };
     let anchor = place.key.clone();
