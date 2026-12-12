@@ -1,11 +1,13 @@
 use jiff::civil::date;
+use jiff::tz::TimeZone;
 use ore_calendar::calendar::CalendarId;
+use ore_calendar::time::Window;
 use ore_calendar::time::{EventTime, zone_named};
-use rune::{Key, KeyEvent, Mods, Runtime};
+use rune::{Key, KeyEvent, Mods, PhysicalInput, Runtime};
 
 use super::*;
+use crate::Kind;
 use crate::tests::{Host, OWN, at, carry, click, element, host, let_go, settle, shown, time_of, window};
-use crate::{Kind, editor};
 
 /// How far down the hours are scrolled, in hours: how far up their days moved with them.
 fn top_hour(rt: &Runtime<Host>) -> f32 {
@@ -146,7 +148,7 @@ fn an_events_bottom_edge_makes_it_longer_and_its_details_close_for_the_drag() {
 }
 
 #[test]
-fn a_drag_across_empty_hours_draws_a_new_event_and_a_double_click_places_one() {
+fn a_drag_across_empty_hours_draws_a_new_event_and_a_press_places_one_in_the_quick_editor() {
     let mut rt = window(host(Kind::Week));
     let thursday = date(2026, 12, 10);
     let one = hours_at(&rt, thursday, 13 * 60 + 5);
@@ -155,21 +157,86 @@ fn a_drag_across_empty_hours_draws_a_new_event_and_a_double_click_places_one() {
     assert!(shown(&rt, &format!("lifted-{thursday}")), "the event drawn so far");
     let_go(&mut rt, one, by);
     assert_eq!(editing(&rt), utc("2026-12-10T13:00:00Z", "2026-12-10T14:30:00Z"), "every quarter hour touched");
-    editor::close(&mut rt.state);
-    settle(&mut rt);
+    assert!(rt.state.half.editor.is_quick(), "named where it was drawn");
 
     let (x, y) = hours_at(&rt, thursday, 16 * 60 + 20);
     rt.pointer_move(x, y);
-    for _ in 0..2 {
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-    }
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(!rt.state.half.editor.is_open(), "a press elsewhere only lets the one drawn go");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
     settle(&mut rt);
     assert_eq!(
         editing(&rt),
         utc("2026-12-10T16:15:00Z", "2026-12-10T17:15:00Z"),
-        "from the quarter hour clicked, as long as events usually are"
+        "from the quarter hour pressed, as long as events usually are"
     );
+    assert!(rt.state.half.editor.is_quick());
+}
+
+#[test]
+fn a_press_on_empty_hours_with_an_events_details_open_only_closes_them() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    click(&mut rt, &when::event_key_on(&standup, date(2026, 12, 8)));
+    assert_eq!(rt.state.half.browsing().details(), Some(&standup));
+    let (x, y) = hours_at(&rt, date(2026, 12, 10), 15 * 60);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.state.half.browsing().details(), None);
+    assert_eq!(rt.state.half.browsing().picked(), None, "let go of");
+    assert!(!rt.state.half.editor.is_open(), "no new event for it");
+}
+
+#[test]
+fn an_events_top_edge_makes_it_start_earlier_and_keeps_its_end() {
+    let mut rt = window(host(Kind::Week));
+    let late = id(OWN, "Late call");
+    let key = format!("{}-start", when::event_key_on(&late, date(2026, 12, 11)));
+    let [x, y, w, h] = element(&rt, &key).rect;
+    let edge = (x + w / 2.0, y + h / 2.0);
+    let by = [0.0, -rt.state.choices.hour_height.points()];
+    carry(&mut rt, edge, by);
+    let_go(&mut rt, edge, by);
+    assert_eq!(time_of(&rt, &late), utc("2026-12-11T22:00:00Z", "2026-12-12T01:00:00Z"));
+    assert!(
+        !shown(&rt, &format!("{}-start", when::event_key_on(&id(OWN, "Standup"), date(2026, 12, 8)))),
+        "a quarter hour's block keeps its top to move it by"
+    );
+    assert!(
+        !shown(&rt, &format!("{}-start", when::event_key_on(&late, date(2026, 12, 12)))),
+        "nor does it start on the day after"
+    );
+}
+
+#[test]
+fn an_event_dragged_with_option_held_adds_a_copy_there_and_stays() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    let (tuesday, thursday) = (date(2026, 12, 8), date(2026, 12, 10));
+    let at_standup = grab(&rt, &standup, tuesday);
+    let day = element(&rt, &format!("hours-{tuesday}")).rect[2];
+    let by = [2.0 * day, 0.0];
+    rt.physical_input(PhysicalInput::Modifiers(Mods::ALT));
+    carry(&mut rt, at_standup, by);
+    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+    assert!(shown(&rt, &format!("lifted-{thursday}")), "the copy's ghost");
+    let_go(&mut rt, at_standup, by);
+    assert_eq!(time_of(&rt, &standup), utc("2026-12-08T09:00:00Z", "2026-12-08T09:15:00Z"), "the event stays");
+    let window = Window::days(thursday, thursday, &TimeZone::UTC);
+    let copies: Vec<_> = rt
+        .state
+        .store
+        .occurrences(window, &TimeZone::UTC)
+        .into_iter()
+        .filter(|occurrence| occurrence.event.title == "Standup")
+        .collect();
+    assert_eq!(copies.len(), 1, "a copy on Thursday");
+    assert_eq!(copies[0].time, utc("2026-12-10T09:00:00Z", "2026-12-10T09:15:00Z"));
 }
 
 #[test]

@@ -255,10 +255,11 @@ fn view_menu<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
 }
 
 /// Moves the page as `go` says, ending a search: the page it moves to is what the person
-/// asked to see.
+/// asked to see. The quick editor closes, as the new event it hangs from may move out of sight.
 pub(crate) fn move_page<H: CalendarHost, R>(host: &mut H, go: impl FnOnce(&mut Browsing) -> R) -> R {
     let half = host.calendar_half_mut();
     half.search.end();
+    half.editor.close_quick();
     go(half.browsing_mut())
 }
 

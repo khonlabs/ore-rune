@@ -108,6 +108,11 @@ pub(crate) fn may_move(occurrence: &Occurrence, store: &CalendarStore) -> bool {
     calendar.is_some_and(|calendar| moves(&Permissions::of(&occurrence.event, calendar)))
 }
 
+/// Whether a copy of `occurrence` can be made, as ⌥-dragging it makes one.
+pub(crate) fn may_copy(occurrence: &Occurrence, store: &CalendarStore) -> bool {
+    Actions::new(occurrence, store).is_some_and(|actions| actions.may_duplicate)
+}
+
 /// An event moves while the person may change what it is.
 fn moves(may: &Permissions) -> bool {
     may.edit_details
@@ -129,18 +134,19 @@ pub(crate) fn new_event<H: CalendarHost>(host: &mut H) -> bool {
     open(host, draft)
 }
 
-/// Opens a new event at `time` in the editor, on the calendar new events go on. False when there
-/// is no calendar to put one on.
-pub(crate) fn new_event_at<H: CalendarHost>(host: &mut H, time: EventTime) -> bool {
+/// Opens a new event at `time` in the quick editor, on the calendar new events go on, as drawing
+/// one does. False when there is no calendar to put one on.
+pub(crate) fn quick_event_at<H: CalendarHost>(host: &mut H, time: EventTime) -> bool {
     let draft = Draft::new_at(host.calendars(), time, &mut || host.random());
-    open(host, draft)
+    open_quick(host, draft)
 }
 
-/// Opens a new event from `start` in the editor, as long as its account's events usually are, on
-/// the calendar new events go on. False when there is no calendar to put one on.
-pub(crate) fn new_event_from<H: CalendarHost>(host: &mut H, start: Timestamp) -> bool {
+/// Opens a new event from `start` in the quick editor, as long as its account's events usually
+/// are, on the calendar new events go on, as a press on an empty hour does. False when there is no
+/// calendar to put one on.
+pub(crate) fn quick_event_from<H: CalendarHost>(host: &mut H, start: Timestamp) -> bool {
     let draft = Draft::new_from(host.calendars(), start, host.calendar_half().zone(), &mut || host.random());
-    open(host, draft)
+    open_quick(host, draft)
 }
 
 /// Opens event `id` in the editor. False when the person may change nothing about it, or the
@@ -163,10 +169,29 @@ pub(crate) fn duplicate<H: CalendarHost>(host: &mut H, id: &EventId) -> bool {
     open(host, draft)
 }
 
+/// Adds a copy of event `id` at `time`, as ⌥-dragging it does, once the person has said whether
+/// its guests hear of it. False when no copy can be made.
+pub(crate) fn copy_to<H: CalendarHost>(host: &mut H, id: &EventId, time: EventTime) -> bool {
+    let store = host.calendars();
+    let may = Actions::of(store, id).is_some_and(|actions| actions.may_duplicate);
+    let Some(occurrence) = store.occurrence(id).filter(|_| may) else { return false };
+    let moved = Occurrence { time, ..occurrence };
+    let Some(draft) = Draft::duplicate(&moved, store, &mut || host.random()) else { return false };
+    asking::act(host, asking::Event::saving(draft));
+    true
+}
+
 /// Opens `draft` in the editor, when there is one.
 fn open<H: CalendarHost>(host: &mut H, draft: Option<Draft>) -> bool {
     let Some(draft) = draft else { return false };
     editor::open(host, draft);
+    true
+}
+
+/// Opens `draft` in the quick editor, when there is one.
+fn open_quick<H: CalendarHost>(host: &mut H, draft: Option<Draft>) -> bool {
+    let Some(draft) = draft else { return false };
+    editor::open_quick(host, draft);
     true
 }
 

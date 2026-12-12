@@ -424,6 +424,12 @@ pub(crate) const SCENES: &[Scene] = &[
         s.calendar.half.browsing_mut().pick(None);
         ore_feature_calendar::draw_across(s, day, 13 * 60, 14 * 60 + 30);
     }),
+    // A press on the week's Thursday at 13:00: the new event in the quick editor, hanging from it.
+    ("calendar-quick-new", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        let day = s.calendar.half.browsing().page().first().saturating_add(jiff::Span::new().days(3));
+        ore_feature_calendar::place_at(s, day, 13 * 60);
+    }),
     // Dragging in the month: the design review carried a week and a day on.
     ("calendar-drag-month", |s: &mut App| {
         scene_details_in(s, CalendarView::Month, "review");

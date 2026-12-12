@@ -112,7 +112,7 @@ impl<H: CalendarHost> Sections<'_, H> {
     }
 
     /// The title, as large as the details show it.
-    fn title(&self) -> El {
+    pub(super) fn title(&self) -> El {
         let k = self.kit();
         TextInput::new(&self.editor.fields.title)
             .plain()

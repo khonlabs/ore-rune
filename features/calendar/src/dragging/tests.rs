@@ -31,25 +31,34 @@ fn id() -> EventId {
     standup(&store()).id()
 }
 
+/// Pressed, closing nothing.
+fn pressed(grip: Grip) -> Dragging {
+    Dragging::Pressed { grip, closed: false }
+}
+
 /// Let go after a single press.
 const RELEASE: Event = Event::Release { clicks: 1 };
 
 #[test]
 fn a_press_is_a_press_until_carried_past_half_a_quarter_hour_or_half_a_day() {
     let mut dragging = Dragging::Still;
-    assert_eq!(step(&mut dragging, Event::Press(Grip::Event(id()))), None);
+    assert_eq!(step(&mut dragging, Event::press(Grip::Event(id()))), None);
     assert_eq!(step(&mut dragging, travel(0.5, 0.0, 7.5)), None, "half of each is still a press");
-    assert_eq!(dragging, Dragging::Pressed(Grip::Event(id())));
+    assert_eq!(dragging, pressed(Grip::Event(id())));
     assert_eq!(step(&mut dragging, RELEASE), None, "a press changes nothing: it picks the event");
     assert_eq!(dragging, Dragging::Still);
 
-    step(&mut dragging, Event::Press(Grip::Event(id())));
+    step(&mut dragging, Event::press(Grip::Event(id())));
     assert_eq!(step(&mut dragging, travel(0.0, 0.0, 8.0)), Some(Effect::Lifted));
-    assert_eq!(dragging, Dragging::Moving { id: id(), days: 0, minutes: 15 });
+    assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 0, minutes: 15 });
     assert_eq!(step(&mut dragging, travel(0.0, 0.0, 37.0)), None, "lifted once");
-    assert_eq!(dragging, Dragging::Moving { id: id(), days: 0, minutes: 30 }, "to the nearest quarter hour");
+    assert_eq!(
+        dragging,
+        Dragging::Moving { id: id(), copy: false, days: 0, minutes: 30 },
+        "to the nearest quarter hour"
+    );
     step(&mut dragging, travel(1.4, 0.0, -50.0));
-    assert_eq!(dragging, Dragging::Moving { id: id(), days: 1, minutes: -45 });
+    assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 1, minutes: -45 });
     let dropped = step(&mut dragging, RELEASE);
     assert_eq!(dropped, Some(Effect::Drop(Drop::Move { id: id(), days: 1, minutes: -45 })));
     assert_eq!(dragging, Dragging::Still);
@@ -58,13 +67,13 @@ fn a_press_is_a_press_until_carried_past_half_a_quarter_hour_or_half_a_day() {
 #[test]
 fn an_event_carried_back_to_where_it_was_or_put_back_changes_nothing() {
     let mut dragging = Dragging::Still;
-    step(&mut dragging, Event::Press(Grip::Event(id())));
+    step(&mut dragging, Event::press(Grip::Event(id())));
     step(&mut dragging, travel(1.0, 0.0, 30.0));
     step(&mut dragging, travel(0.2, 0.0, -3.0));
-    assert_eq!(dragging, Dragging::Moving { id: id(), days: 0, minutes: 0 }, "still lifted");
+    assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 0, minutes: 0 }, "still lifted");
     assert_eq!(step(&mut dragging, RELEASE), None);
 
-    step(&mut dragging, Event::Press(Grip::Event(id())));
+    step(&mut dragging, Event::press(Grip::Event(id())));
     step(&mut dragging, travel(2.0, 0.0, 0.0));
     assert_eq!(step(&mut dragging, Event::Cancel), None, "Escape puts it back");
     assert_eq!(dragging, Dragging::Still);
@@ -74,21 +83,24 @@ fn an_event_carried_back_to_where_it_was_or_put_back_changes_nothing() {
 
 #[test]
 fn down_a_month_a_row_is_a_week() {
-    let mut dragging = Dragging::Pressed(Grip::Event(id()));
+    let mut dragging = pressed(Grip::Event(id()));
     step(&mut dragging, travel(-1.6, 1.2, 0.0));
-    assert_eq!(dragging, Dragging::Moving { id: id(), days: 5, minutes: 0 });
+    assert_eq!(dragging, Dragging::Moving { id: id(), copy: false, days: 5, minutes: 0 });
 }
 
 #[test]
 fn an_end_and_a_new_event_follow_the_pointer_down_their_day_only() {
-    let mut dragging = Dragging::Pressed(Grip::End(id()));
+    let mut dragging = pressed(Grip::Edge(id(), Edge::End));
     assert_eq!(step(&mut dragging, travel(3.0, 0.0, 0.0)), None, "across days moves no end");
     assert_eq!(step(&mut dragging, travel(3.0, 0.0, 44.0)), Some(Effect::Lifted));
-    assert_eq!(dragging, Dragging::Lengthening { id: id(), minutes: 45 });
-    assert_eq!(step(&mut dragging, RELEASE), Some(Effect::Drop(Drop::Lengthen { id: id(), minutes: 45 })));
+    assert_eq!(dragging, Dragging::Resizing { id: id(), edge: Edge::End, minutes: 45 });
+    assert_eq!(
+        step(&mut dragging, RELEASE),
+        Some(Effect::Drop(Drop::Resize { id: id(), edge: Edge::End, minutes: 45 }))
+    );
 
     let tuesday = date(2026, 12, 8);
-    let mut dragging = Dragging::Pressed(Grip::Hours { day: tuesday, minute: 547 });
+    let mut dragging = pressed(Grip::Empty(Spot::Hour { day: tuesday, minute: 547 }));
     assert_eq!(step(&mut dragging, travel(2.0, 0.0, 3.0)), None);
     assert_eq!(step(&mut dragging, travel(2.0, 0.0, 80.0)), Some(Effect::Lifted));
     assert_eq!(dragging, Dragging::Drawing { day: tuesday, from: 547, to: 627 }, "the pointer itself");
@@ -101,17 +113,53 @@ fn an_end_and_a_new_event_follow_the_pointer_down_their_day_only() {
 }
 
 #[test]
-fn a_double_click_on_empty_hours_places_a_new_event_there() {
+fn a_press_on_an_empty_spot_places_a_new_event_there_unless_it_closed_what_was_open() {
     let tuesday = date(2026, 12, 8);
-    let mut dragging = Dragging::Pressed(Grip::Hours { day: tuesday, minute: 547 });
-    let placed = step(&mut dragging, Event::Release { clicks: 2 });
-    assert_eq!(placed, Some(Effect::Place { day: tuesday, minute: 547 }));
+    let hour = Spot::Hour { day: tuesday, minute: 547 };
+    let mut dragging = pressed(Grip::Empty(hour));
+    assert_eq!(step(&mut dragging, RELEASE), Some(Effect::Place(hour)));
     assert_eq!(dragging, Dragging::Still);
 
-    let mut dragging = Dragging::Pressed(Grip::Event(id()));
+    let closing = Event::Press { grip: Grip::Empty(Spot::Day(tuesday)), closed: true };
+    step(&mut dragging, closing.clone());
+    assert_eq!(step(&mut dragging, RELEASE), None, "it only closed what was open over the page");
+    step(&mut dragging, closing);
+    let second = step(&mut dragging, Event::Release { clicks: 2 });
+    assert_eq!(second, Some(Effect::Place(Spot::Day(tuesday))), "the second click of a double click places");
+
+    let mut dragging = pressed(Grip::Event(id()));
     assert_eq!(step(&mut dragging, Event::Release { clicks: 2 }), None, "an event's double click is its own");
-    let mut dragging = Dragging::Pressed(Grip::Hours { day: tuesday, minute: 547 });
-    assert_eq!(step(&mut dragging, Event::Release { clicks: 3 }), None, "a third click places nothing more");
+}
+
+#[test]
+fn new_whole_days_follow_the_pointer_across_the_days_and_down_the_month() {
+    let tuesday = date(2026, 12, 8);
+    let mut dragging = pressed(Grip::Empty(Spot::Day(tuesday)));
+    assert_eq!(step(&mut dragging, travel(0.4, 0.0, 90.0)), None, "down the hours is no day");
+    assert_eq!(step(&mut dragging, travel(1.6, 0.0, 0.0)), Some(Effect::Lifted));
+    assert_eq!(dragging, Dragging::DrawingDays { from: tuesday, days: 2 });
+    step(&mut dragging, travel(-1.0, 1.0, 0.0));
+    assert_eq!(dragging, Dragging::DrawingDays { from: tuesday, days: 6 }, "a week down, a day back");
+    step(&mut dragging, travel(-3.0, 0.0, 0.0));
+    let drawn = step(&mut dragging, RELEASE);
+    assert_eq!(drawn, Some(Effect::Drop(Drop::DrawDays { from: tuesday, to: date(2026, 12, 5) })), "drawn back");
+}
+
+#[test]
+fn an_events_start_follows_the_pointer_down_its_day_and_a_copy_moves_as_the_event_would() {
+    let mut dragging = pressed(Grip::Edge(id(), Edge::Start));
+    assert_eq!(step(&mut dragging, travel(2.0, 0.0, 0.0)), None, "across days moves no start");
+    assert_eq!(step(&mut dragging, travel(0.0, 0.0, -31.0)), Some(Effect::Lifted));
+    assert_eq!(dragging, Dragging::Resizing { id: id(), edge: Edge::Start, minutes: -30 });
+    let dropped = step(&mut dragging, RELEASE);
+    assert_eq!(dropped, Some(Effect::Drop(Drop::Resize { id: id(), edge: Edge::Start, minutes: -30 })));
+
+    let mut dragging = pressed(Grip::Copy(id()));
+    assert_eq!(step(&mut dragging, travel(1.0, 0.0, 15.0)), Some(Effect::Lifted));
+    assert_eq!(dragging, Dragging::Moving { id: id(), copy: true, days: 1, minutes: 15 });
+    assert!(!dragging.holds(&id()), "the event stays where it is");
+    let dropped = step(&mut dragging, RELEASE);
+    assert_eq!(dropped, Some(Effect::Drop(Drop::Copy { id: id(), days: 1, minutes: 15 })));
 }
 
 #[test]
@@ -120,18 +168,28 @@ fn the_ghost_is_where_letting_go_would_land_the_event_and_the_original_is_held()
     let drawn = week(&store);
     let utc = TimeZone::UTC;
     let ghost_of = |dragging: &Dragging| dragging.ghost(&drawn, &store, &utc);
-    let moving = Dragging::Moving { id: id(), days: 1, minutes: 30 };
+    let moving = Dragging::Moving { id: id(), copy: false, days: 1, minutes: 30 };
     assert!(moving.holds(&id()));
     let moved = ghost_of(&moving).unwrap();
     assert_eq!(moved.id(), id(), "the event itself");
     assert_eq!(moved.time, EventTime::timed(at("2026-12-09T09:30:00Z"), at("2026-12-09T09:45:00Z"), Some("UTC")));
 
-    let back = Dragging::Moving { id: id(), days: 0, minutes: 0 };
+    let back = Dragging::Moving { id: id(), copy: false, days: 0, minutes: 0 };
     assert_eq!(ghost_of(&back).map(|ghost| ghost.time), Some(standup(&store).time), "where it is");
 
-    let longer = Dragging::Lengthening { id: id(), minutes: 45 };
+    let longer = Dragging::Resizing { id: id(), edge: Edge::End, minutes: 45 };
     let till_ten = EventTime::timed(at("2026-12-08T09:00:00Z"), at("2026-12-08T10:00:00Z"), Some("UTC"));
     assert_eq!(ghost_of(&longer).map(|ghost| ghost.time), Some(till_ten));
+    let earlier = Dragging::Resizing { id: id(), edge: Edge::Start, minutes: -30 };
+    let from_half_past = EventTime::timed(at("2026-12-08T08:30:00Z"), at("2026-12-08T09:15:00Z"), Some("UTC"));
+    assert_eq!(ghost_of(&earlier).map(|ghost| ghost.time), Some(from_half_past));
+    let copy = Dragging::Moving { id: id(), copy: true, days: 1, minutes: 0 };
+    let copied = ghost_of(&copy).unwrap();
+    assert_eq!(copied.time, EventTime::timed(at("2026-12-09T09:00:00Z"), at("2026-12-09T09:15:00Z"), Some("UTC")));
+
+    let days = Dragging::DrawingDays { from: date(2026, 12, 9), days: -1 };
+    let over = EventTime::AllDay { start: date(2026, 12, 8), end: date(2026, 12, 10) };
+    assert_eq!(ghost_of(&days).map(|ghost| ghost.time), Some(over), "both days, drawn back");
 
     let drawing = Dragging::Drawing { day: date(2026, 12, 8), from: 547, to: 627 };
     let new = ghost_of(&drawing).unwrap();
@@ -141,7 +199,7 @@ fn the_ghost_is_where_letting_go_would_land_the_event_and_the_original_is_held()
     assert!(!drawing.holds(&id()));
 
     let gone_id = EventId { calendar: crate::tests::OWN, event: "gone".to_owned(), instance: None };
-    let gone = Dragging::Moving { id: gone_id, days: 1, minutes: 0 };
+    let gone = Dragging::Moving { id: gone_id, copy: false, days: 1, minutes: 0 };
     assert_eq!(ghost_of(&gone), None, "an event no longer on the page");
-    assert_eq!(ghost_of(&Dragging::Pressed(Grip::Event(id()))), None);
+    assert_eq!(ghost_of(&pressed(Grip::Event(id()))), None);
 }
