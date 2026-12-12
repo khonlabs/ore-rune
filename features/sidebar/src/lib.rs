@@ -10,7 +10,6 @@
 #![forbid(unsafe_code)]
 
 mod arrangement;
-mod places;
 mod status;
 
 use ore_core::sync::Status;
@@ -22,7 +21,6 @@ use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection};
 
 pub use arrangement::Arrangement;
 use arrangement::View;
-pub use places::{has_place, place_key, places};
 
 /// How tall a row is: a capsule easy to press, on the 8 pt grid.
 const ROW: f32 = 4.0 * space::GRID;
@@ -121,13 +119,6 @@ fn account_section<H: SidebarHost>(host: &H, account: &Account, selected: Scope,
         section = section.action(mark);
     }
     section
-}
-
-/// Whether an account's mark in the sidebar asks something of the person: the host says so where
-/// the sidebar is out of sight.
-pub fn waits<H: SidebarHost>(host: &H) -> bool {
-    let asks = |account: &Account| host.sync_status(account.id).is_some_and(|status| status::asks(&status));
-    host.store().accounts().iter().any(asks)
 }
 
 /// Builds the key the mark beside `account`'s name takes.

@@ -22,9 +22,7 @@ use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_assistant::{Asked, AssistantHost, Drafted, Panel};
 use ore_feature_calendar::{self as calendar, CalendarChoice, CalendarChoices, CalendarHalf, CalendarHost, Kind};
 use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
-use ore_feature_message_list::{
-    self as message_list, BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail,
-};
+use ore_feature_message_list::{BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail};
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_overview::{Overview, OverviewHost};
 use ore_feature_reader::{self as reader, Invited, Picture, Reader, ReaderHost, Reading};
@@ -35,7 +33,7 @@ use ore_ui::prose::TextScale;
 use rune::{El, Image, PointerPress, Tx};
 use rune_kit::Kit;
 
-use crate::app::{Half, Purpose};
+use crate::app::Purpose;
 use crate::{App, app, shell};
 
 impl AccountsHost for App {
@@ -160,15 +158,7 @@ impl SidebarHost for App {
     }
 
     fn select_scope(&mut self, scope: Scope, _: &mut Tx) {
-        // Going to the place the window is at is going back to its board. From the calendar it
-        // is going back to the mail, as it was left where the scope is the one it showed.
-        if self.half == Half::Mail && self.scope == scope {
-            message_list::close(self);
-        }
-        self.show_half(Half::Mail);
         self.open_scope(scope);
-        // The sidebar was called up to choose where to go: once that is chosen, it goes.
-        self.floating_sidebar.end_peek();
     }
 
     fn arrangement(&self) -> &Arrangement {
@@ -527,10 +517,6 @@ impl ReaderHost for App {
 
     fn set_up_assistant(&mut self) {
         App::set_up_assistant(self);
-    }
-
-    fn show_mail_from(&mut self, email: &str) {
-        message_list::search_for(self, &format!("from:{email}"));
     }
 }
 

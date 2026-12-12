@@ -41,21 +41,6 @@ fn each_surface_is_a_step_lighter_than_the_page_in_the_dark_and_a_step_darker_in
 }
 
 #[test]
-fn the_window_is_as_deep_as_a_well_in_the_light_and_in_the_dark() {
-    fn stood(theme: &Theme, cx: &mut Cx<Theme>) -> El {
-        let k = &theme.scheme(cx.system_dark(), Contrast::of(cx)).kit;
-        window(k, col().key("window").size(100.0, 100.0)).child(well(k, el().key("well").size(40.0, 40.0)))
-    }
-    for system_dark in [true, false] {
-        let mut rt = Runtime::new(Theme::ore(), stood, (200.0, 200.0), Env { system_dark, scale: 1.0 });
-        rt.frame(0.0);
-        let fill = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap().fill;
-        let deep = Theme::ore().scheme(system_dark, Contrast::Standard).kit.c.bg_deep;
-        assert_eq!((fill("window"), fill("well")), (deep, deep), "dark: {system_dark}");
-    }
-}
-
-#[test]
 fn a_wells_corners_follow_the_pages_a_step_inside_them() {
     let theme = Theme::ore();
     let k = &theme.scheme(true, Contrast::Standard).kit;
@@ -63,22 +48,4 @@ fn a_wells_corners_follow_the_pages_a_step_inside_them() {
     // Concentric: the page's radius less how far in the well lies is the next radius down.
     assert_eq!(k.radius.lg - WELL_INSET, k.radius.md);
     assert_eq!(WELL_INSET % space::GRID, 0.0);
-}
-
-#[test]
-fn a_dock_is_a_capsule_as_wide_as_its_places_need_and_as_tall_as_they_stand() {
-    fn docked(theme: &Theme, cx: &mut Cx<Theme>) -> El {
-        let k = &theme.scheme(cx.system_dark(), Contrast::of(cx)).kit;
-        let place = |key: &'static str| el().key(key).size(36.0, 36.0);
-        col().padding(space::MD).child(dock(k, col().child(place("first")).child(place("second"))).key("dock"))
-    }
-    let mut rt = Runtime::new(Theme::ore(), docked, (200.0, 300.0), Env::default());
-    rt.frame(0.0);
-
-    let (rect, _) = rt.presented("dock").expect("the dock is drawn");
-    assert_eq!(rect[2], DOCK);
-    assert_eq!(rect[3], 2.0 * 36.0 + space::XS + 2.0 * space::XS, "its places, the gap between them, its ends");
-    let (first, _) = rt.presented("first").expect("its first place");
-    assert!((first[0] + first[2] / 2.0 - (rect[0] + rect[2] / 2.0)).abs() < 0.5, "in its middle");
-    assert_eq!(DOCK % space::GRID, 0.0);
 }

@@ -161,17 +161,6 @@ pub(crate) fn host(scope: Scope) -> Host {
 }
 
 impl Host {
-    /// Opens `scope`, nothing of it chosen.
-    pub(crate) fn open_scope(&mut self, scope: Scope) {
-        self.scope = scope;
-        self.selection = Selection::None;
-    }
-
-    /// The servers hold older mail of the open scope in `stands`.
-    pub(crate) fn set_older(&mut self, stands: OlderMail) {
-        self.older = stands;
-    }
-
     /// Answers every find asked, as the disk would.
     pub(crate) fn answer_finds(&mut self) {
         for asked in std::mem::take(&mut self.finds) {
@@ -350,55 +339,13 @@ fn rows_on_screen_show_where_their_bodies_have_the_words() {
 
 // The field, in a window.
 
-/// The search field, which the host puts among the window's commands, over the list as the queue
-/// beside the stage.
 fn view_in_window(host: &Host, cx: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(cx.system_dark(), Contrast::Standard);
-    let list = rune::el().w_full().grow(1.0).min_h(0.0).child(view(host, scheme, Layout::Queue));
-    col().w_full().h_full().child(search_field(host, scheme)).child(list)
+    view(host, host.theme.scheme(cx.system_dark(), Contrast::Standard))
 }
 
 pub(crate) fn window(scope: Scope) -> Runtime<Host> {
     let mut rt = Runtime::new(host(scope), view_in_window, (420.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
-    rt
-}
-
-/// The key of what heads the board in [`board`], and how tall it is.
-pub(crate) const LEAD: &str = "lead";
-pub(crate) const LEAD_HEIGHT: f32 = 120.0;
-
-/// The list as the board, under something that heads the page.
-fn view_as_board(host: &Host, cx: &mut Cx<Host>) -> El {
-    let scheme = host.theme.scheme(cx.system_dark(), Contrast::Standard);
-    let lead = rune::el().key(LEAD).w_full().h(LEAD_HEIGHT);
-    view(host, scheme, Layout::Board { lead: Some(lead) })
-}
-
-/// The board in a window `size` points across and down, laid out twice: its cards share the
-/// width it was last laid out at.
-pub(crate) fn board(scope: Scope, size: (f32, f32)) -> Runtime<Host> {
-    let mut rt = Runtime::new(host(scope), view_as_board, size, Env { system_dark: false, scale: 1.0 });
-    rt.frame(0.0);
-    rt.frame(1.0 / 60.0);
-    rt
-}
-
-/// The list as the host lays it out: the board while nothing is read, and while a message is,
-/// the queue in its place.
-fn view_as_page(host: &Host, cx: &mut Cx<Host>) -> El {
-    if host.selection.open().is_none() {
-        return view_as_board(host, cx);
-    }
-    let scheme = host.theme.scheme(cx.system_dark(), Contrast::Standard);
-    view(host, scheme, Layout::Queue)
-}
-
-/// [`board`], which makes way for the queue while a message is read.
-pub(crate) fn page(scope: Scope, size: (f32, f32)) -> Runtime<Host> {
-    let mut rt = Runtime::new(host(scope), view_as_page, size, Env { system_dark: false, scale: 1.0 });
-    rt.frame(0.0);
-    rt.frame(1.0 / 60.0);
     rt
 }
 

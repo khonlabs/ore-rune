@@ -88,14 +88,6 @@ fn the_reader_shows_the_whole_date() {
 }
 
 #[test]
-fn a_month_is_named_with_its_year_where_the_person_is() {
-    let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
-    assert_eq!(month_in(at("2026-03-09T02:00:00Z"), &bangkok), "March 2026");
-    // Already January there, while it is still December in Greenwich.
-    assert_eq!(month_in(at("2026-12-31T18:00:00Z"), &bangkok), "January 2027");
-}
-
-#[test]
 fn a_file_stamp_sorts_in_time_order_and_suits_any_file_system() {
     let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
     assert_eq!(file_stamp_in(at("2026-12-05T12:30:07Z"), &bangkok), "2026-12-05 19.30.07");

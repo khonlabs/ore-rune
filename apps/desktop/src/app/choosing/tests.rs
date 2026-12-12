@@ -6,8 +6,8 @@ use std::sync::mpsc::Receiver;
 use ore_core::{MessageId, Scope, fixture};
 use rune::{ElementInfo, Key, Mods, Runtime};
 
-use crate::app::{App, Half};
-use crate::testing::{command, go_to, press, reading, rows, settle, type_key, window};
+use crate::app::App;
+use crate::testing::{command, press, press_tab, reading, rows, settle, tap_tab, type_key, window};
 
 /// The Inbox in a window, its newest message open, and everything resting.
 fn reading_inbox() -> (Runtime<App>, Receiver<()>, MessageId) {
@@ -96,9 +96,7 @@ fn back_from_the_calendar_the_message_shows_where_it_rests() {
     press(&mut rt, Key::Down, Mods::default());
     rest(&mut rt);
 
-    go_to(&mut rt, &woken, Half::Calendar);
-    // Back by the dock: the first frame of the mail, before anything could come to rest.
-    rt.click("place-mailboxes");
-    rt.frame(1.0 / 60.0);
+    press_tab(&mut rt, &woken, "Calendar");
+    tap_tab(&mut rt, "Mail");
     assert_eq!(below(&rt, second), 0.0, "it doesn't come in from below again");
 }

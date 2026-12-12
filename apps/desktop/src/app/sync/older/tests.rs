@@ -112,8 +112,7 @@ fn older_mail_comes_a_batch_at_a_time_as_the_end_of_the_list_comes_near_down_to_
     assert_eq!(rows(&rt.state).len(), HELD, "down to the first");
     let oldest = rt.state.store.message(*rows(&rt.state).last().unwrap()).unwrap();
     assert_eq!(oldest.subject, "Note 0");
-    // The footer goes with the last of it: it fades where it stood, under the board's columns.
-    assert!(!rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("message-older")));
+    assert!(!rt.elements().iter().any(|element| element.key.as_deref() == Some("message-older")));
 }
 
 #[test]

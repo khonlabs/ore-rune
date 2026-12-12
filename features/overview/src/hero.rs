@@ -1,6 +1,6 @@
-//! The hero: the one number the page is about, how much of the scope waits to be read and from
-//! how many people, beside the week's mail as a chart, then the counts of what the scope holds.
-//! One line of it across a wide page; the counts step under the figure where the page is narrow.
+//! The hero: how much mail waits, as the one figure the page is about, beside the week's mail a
+//! bar a day, over the rest of what the scope holds, counted. With nothing unread it says so, and
+//! the figure gives way to a mark.
 
 use ore_core::glance::{Days, Glance};
 use ore_ui::{Scheme, display, icons, space, surface};
@@ -9,15 +9,12 @@ use rune_kit::Kit;
 
 use crate::{OverviewHost, week};
 
-/// The mark that says nothing waits, and the disc it stands on.
+/// How large the mark that stands for "nothing waits" is, and the disc it stands on.
 const MARK: f32 = 3.0 * space::GRID;
 const MARK_DISC: f32 = 8.0 * space::GRID;
 
-/// How tall the rule between two counts is.
+/// How tall the lines between the counts stand.
 const RULE: f32 = 4.0 * space::GRID;
-/// The narrowest the figure's side and the counts' get before one steps under the other.
-const FIGURE_LEAST: f32 = 44.0 * space::GRID;
-const COUNTS_LEAST: f32 = 40.0 * space::GRID;
 
 pub(crate) fn view<H: OverviewHost>(host: &H, glance: &Glance, days: Days, scheme: &Scheme) -> El {
     let k = &scheme.kit;
@@ -25,21 +22,12 @@ pub(crate) fn view<H: OverviewHost>(host: &H, glance: &Glance, days: Days, schem
     let place =
         text(title.to_uppercase()).key("overview-where").font(display::eyebrow(k)).color(k.c.text_muted).truncate();
     let figure = if glance.is_caught_up() { caught_up(k) } else { waiting(glance, scheme) };
-    let says = col().grow(1.0).min_w(0.0).gap(space::SM).child(place).child(figure);
-    let leading = row()
-        .grow(1.0)
-        .flex_basis(FIGURE_LEAST)
-        .min_w(0.0)
-        .gap(space::LG)
-        .items_end()
-        .child(says)
-        .child(week::view(glance, days, scheme));
+    let says = col().grow(1.0).min_w(0.0).gap(space::MD).child(place).child(figure);
+    let top = row().w_full().gap(space::LG).items_end().child(says).child(week::view(glance, days, scheme));
     let rule = || el().w(1.0).h(RULE).fill(surface::hairline(k)).a11y_hidden();
     let counts = row()
         .key("overview-counts")
-        .grow(1.0)
-        .flex_basis(COUNTS_LEAST)
-        .min_w(0.0)
+        .w_full()
         .center_y()
         .child(count(k, "overview-today", &icons::CLOCK, glance.today(), "Today"))
         .child(rule())
@@ -48,15 +36,9 @@ pub(crate) fn view<H: OverviewHost>(host: &H, glance: &Glance, days: Days, schem
         .child(count(k, "overview-files", &icons::PAPERCLIP, glance.with_files, "With files"))
         .child(rule())
         .child(count(k, "overview-total", &icons::MAIL, glance.total, "Messages"));
-    let card = row()
-        .key("overview-hero")
-        .w_full()
-        .padding(space::LG)
-        .gap(space::LG)
-        .flex_wrap()
-        .items_end()
-        .child(leading)
-        .child(counts);
+    let line = el().w_full().h(1.0).fill(surface::hairline(k)).a11y_hidden();
+    let card =
+        col().key("overview-hero").w_full().padding(space::LG).gap(space::LG).child(top).child(line).child(counts);
     surface::card(k, card).radius(k.radius.lg)
 }
 

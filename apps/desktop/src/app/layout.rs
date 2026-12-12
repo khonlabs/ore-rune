@@ -15,8 +15,8 @@ use super::prefs::Preference;
 const SIDEBAR_WIDTH: f32 = 240.0;
 const SIDEBAR_MIN: f32 = 184.0;
 const SIDEBAR_MAX: f32 = 360.0;
-/// The share of the page the list takes beside a message being read, as Ore first opens.
-const LIST_RATIO: f32 = 0.32;
+/// The message list's share of the space beside the sidebar as Ore first opens.
+const LIST_RATIO: f32 = 0.4;
 
 /// How the window was laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,7 +26,7 @@ pub(crate) struct Layout {
     pub(crate) frame: Option<Frame>,
     pub(crate) sidebar_width: f32,
     pub(crate) sidebar_shown: bool,
-    /// The list's share of the page beside a message being read; the stage takes the rest.
+    /// The message list's share of the space beside the sidebar; the reader took the rest.
     pub(crate) list_ratio: f32,
 }
 

@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn larger_type_is_heavier_and_set_tighter() {
     let k = Kit::neutral(true);
-    let ranked = [eyebrow(&k), heading(&k), figure(&k), title(&k), banner(&k), hero(&k)];
+    let ranked = [eyebrow(&k), heading(&k), figure(&k), title(&k), hero(&k)];
 
     assert!(ranked.is_sorted_by(|a, b| a.size < b.size));
     assert!(ranked.is_sorted_by(|a, b| a.tracking >= b.tracking), "the larger, the tighter");

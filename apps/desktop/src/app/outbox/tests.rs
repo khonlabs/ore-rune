@@ -17,9 +17,7 @@ use rune::{Key, Mods, Runtime};
 
 use crate::app::sync::{Providers, Revoker, Servers, demo};
 use crate::app::{App, stamp};
-use crate::testing::{
-    self, click, click_in_sidebar, command, marked, press, reading, settle, shift_command, shows, told, window,
-};
+use crate::testing::{self, click, command, press, reading, settle, shift_command, shows, told, window};
 
 /// A server that takes every message, or gives the answers it was told to give, one per message.
 /// It sends the mail of every account, and syncs none.
@@ -255,7 +253,7 @@ fn a_try_that_fails_for_now_waits_quietly_until_tried_again() {
     assert!(told(&rt).is_empty(), "nothing for the person to do");
     assert!(shows(&rt, "1 Message Waiting to Send"), "the Outbox shows it waiting");
 
-    click_in_sidebar(&mut rt, &woken, "outbox-button");
+    click(&mut rt, &woken, "outbox-button");
     click(&mut rt, &woken, &format!("outbox-{}-send", id.0));
     assert_eq!(rt.state.store.outbox().count(), 0, "it went");
     assert_eq!(server.taken().len(), 1);
@@ -272,14 +270,12 @@ fn a_message_refused_waits_in_the_outbox_to_be_changed() {
     assert!(matches!(phase, Phase::Unsent { maybe_sent: false, .. }), "{phase:?}");
     assert!(shows(&rt, &format!("Couldn’t send “{SUBJECT}”. It waits in the Outbox.")));
     assert!(shows(&rt, "1 Unsent Message"));
-    assert!(marked(&rt), "the dock says something waits among the mailboxes");
 
-    click_in_sidebar(&mut rt, &woken, "outbox-button");
+    click(&mut rt, &woken, "outbox-button");
     assert!(shows(&rt, "Recipient unknown."));
     click(&mut rt, &woken, &format!("outbox-{}-edit", id.0));
     assert_eq!(rt.state.store.outbox().count(), 0);
     assert!(rt.find("outbox-button").is_none(), "nothing waits");
-    assert!(!marked(&rt));
     assert!(writing(&rt, SUBJECT), "open to change");
     assert!(
         in_mailbox(&rt.state, fixture::WORK_DRAFTS).iter().any(|m| rt
@@ -301,7 +297,7 @@ fn a_message_that_may_have_arrived_says_so_and_can_be_thrown_away() {
     assert!(matches!(phase, Phase::Unsent { maybe_sent: true, .. }), "{phase:?}");
     assert!(shows(&rt, &format!("“{SUBJECT}” may not have been sent. It waits in the Outbox.")));
 
-    click_in_sidebar(&mut rt, &woken, "outbox-button");
+    click(&mut rt, &woken, "outbox-button");
     click(&mut rt, &woken, &format!("outbox-{}-discard", id.0));
     click(&mut rt, &woken, "outbox-question-confirm");
     assert_eq!(rt.state.store.outbox().count(), 0);
@@ -470,7 +466,7 @@ fn while_the_outbox_is_open_the_windows_keys_wait_and_escape_closes_it() {
     server.refuse_next(SendError::TurnedBack(ServerError::Refused("Recipient unknown.".to_owned())));
     let (mut rt, woken, open) = sending(&server, Duration::ZERO);
     reply_and_send(&mut rt, &woken);
-    click_in_sidebar(&mut rt, &woken, "outbox-button");
+    click(&mut rt, &woken, "outbox-button");
     assert!(rt.state.outbox.is_open());
 
     press(&mut rt, Key::Text("e".to_owned()), Mods::default());
@@ -667,13 +663,13 @@ fn a_draft_its_server_refused_waits_in_the_outbox_to_be_opened_or_discarded() {
     let (mut rt, woken) = window(app);
     assert!(shows(&rt, "1 Draft Not Saved"));
 
-    click_in_sidebar(&mut rt, &woken, "outbox-button");
+    click(&mut rt, &woken, "outbox-button");
     assert!(shows(&rt, "552 The message is too large to keep."));
     click(&mut rt, &woken, &format!("outbox-draft-{}-open", budget.0));
     assert!(writing(&rt, "Budget"), "open to be changed");
     assert!(rt.find("outbox-button").is_some(), "it waits until it is saved again");
 
-    click_in_sidebar(&mut rt, &woken, "outbox-button");
+    click(&mut rt, &woken, "outbox-button");
     click(&mut rt, &woken, &format!("outbox-draft-{}-discard", budget.0));
     assert!(shows(&rt, "It isn’t on the server, and it can’t be recovered."));
     click(&mut rt, &woken, "outbox-question-confirm");

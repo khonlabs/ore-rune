@@ -60,9 +60,8 @@ each script also runs on a computer of your own.
 | Path | Crate | What |
 | --- | --- | --- |
 | `apps/desktop` | `ore-desktop` | Composition root: app state, host impls, window shell |
-| `features/sidebar` | `ore-feature-sidebar` | Mailboxes and unread counts, and the dock's places |
-| `features/message-list` | `ore-feature-message-list` | The mail as a board of cards or a queue of rows, choosing them, search |
-| `features/overview` | `ore-feature-overview` | The open mail at a glance, heading the board |
+| `features/sidebar` | `ore-feature-sidebar` | Mailboxes and unread counts |
+| `features/message-list` | `ore-feature-message-list` | Virtualised message rows, choosing them, search |
 | `features/reader` | `ore-feature-reader` | Conversation, body, files, filing and marking, one message or several |
 | `features/composer` | `ore-feature-composer` | Messages being written: the dock, their fields and files, drafts kept as you write |
 | `features/outbox` | `ore-feature-outbox` | Mail not yet gone: the Outbox under the sidebar, and what to do with each message |
@@ -93,20 +92,10 @@ removes its password too.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
 
-## Getting about
-
-The dock at the window's edge goes about it: a round button for each view across your accounts (All Inboxes, Flagged,
-All Sent, All Mail), then Mailboxes, then the calendar. Until you open a message the page is a board: the day and
-who waits on you, how much is unread, then every message as a card. Press a card, or a face, and the message takes the
-page, with who it is from and the rest of the list beside it; the arrow at the top, or Escape, goes back to the
-board where you left it. A narrow window reads the message alone.
-
 ## Sidebar
 
-Mailboxes on the dock calls the sidebar up over the page, with every account's own mailboxes; it goes once you have
-chosen one. The dock marks Mailboxes while something there waits for you: an account to sign in to, mail in the
-Outbox, a newer Ore. The views across your accounts sit at the sidebar's top; drag them into the order you like, and
-the dock follows. All Sent shows once you have two accounts. All Inboxes counts what is unread, and Flagged what is flagged. Press
+The views across your accounts (All Inboxes, Flagged, All Sent, All Mail) sit at the top; drag them into the order you
+like. All Sent shows once you have two accounts. All Inboxes counts what is unread, and Flagged what is flagged. Press
 an account's name to close its mailboxes, and again to open them. Ore remembers both from one launch to the next.
 
 ## Reading
@@ -125,7 +114,7 @@ system's mark for files from elsewhere (Gatekeeper's quarantine on macOS, the Ma
 
 ## Search
 
-The field at the top of the window searches all your mail, or only the mailbox that is open, as you type. It takes Gmail's
+The field above the list searches all your mail, or only the mailbox open beside it, as you type. It takes Gmail's
 operators: `"exact phrase"`, `-left out`, `a OR b`, `from:` `to:` `cc:` `subject:` `filename:`, `has:attachment`,
 `is:unread|read|flagged|unflagged`, `in:inbox|sent|trash|…|anywhere`, `after:`/`before:` (`2026/01/31`, or a Buddhist
 Era year such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`). Words are found in bodies too,
@@ -209,7 +198,7 @@ neither tells a desktop app. A Gmail account added with an app password keeps in
 each message once, filed under its labels, archived by taking the Inbox off, and told at once of what changes in All
 Mail. Its calendars aren't reached that way, and the addresses it sends as are written in Ore, as for other servers. `--demo` opens a demo server in memory instead, beside the demo's other two accounts.
 
-Add Account, under the dock or in Settings › Accounts, adds iCloud (with an app-specific password), Gmail,
+Add Account, at the foot of the sidebar or in Settings › Accounts, adds iCloud (with an app-specific password), Gmail,
 Outlook or any other mail server. Ore signs in before it keeps anything: a password goes in your system's credential
 store once the server takes it. Gmail and Outlook ask nothing here: you sign in on Google's or Microsoft's page in
 your browser, and Ore keeps the token it is given in the same store. A copy of Ore offers that only when it is built or
@@ -250,7 +239,7 @@ for good or its account is removed.
 
 ## Settings
 
-The gear under the dock, or ⌘,, opens Settings. General sets the theme (the system's, light or dark),
+The gear at the foot of the sidebar, or ⌘,, opens Settings. General sets the theme (the system's, light or dark),
 whether pictures on the web load without asking (never in Junk: they tell senders when and where you opened their
 message), how long a message you send can be taken back and, on a Mac or Windows, whether Ore's icon in the Dock or
 on the taskbar counts the mail unread in your inboxes, as All Inboxes does. Shortcuts turns the single keys off or on

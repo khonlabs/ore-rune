@@ -547,7 +547,7 @@ fn a_file_added_from_its_menu_in_the_reader_goes_to_the_provider_with_what_is_as
         .into_iter()
         .find(|file| file.name == "sync-notes.pdf")
         .expect("the inboxes hold the notes from the sync");
-    crate::testing::click_message(&mut rt, &woken, file.message);
+    click(&mut rt, &woken, &format!("message-{}", file.message.0));
 
     crate::testing::right_click(&mut rt, &woken, &format!("reader-file-{}-{}", file.message.0, file.part));
     click(&mut rt, &woken, "reader-file-menu-assistant");

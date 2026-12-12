@@ -4,9 +4,6 @@
 //!
 //! Nothing is drawn between them: each is told from the other by what it lies on, and the grip
 //! that moves the edge lies unseen over it.
-//!
-//! Where there is no room for the two, the pane stands [alone](DetailSplit::alone), the element
-//! it is beside its detail: what it holds keeps its place as the room comes and goes.
 
 use std::rc::Rc;
 
@@ -48,13 +45,6 @@ impl DetailSplit {
             label: "Resize panes".to_owned(),
             bind: None,
         }
-    }
-
-    /// `pane` with the whole width of the split `key` names, where there is no room for a detail
-    /// beside it: the element it is in the split, so what it holds stays as it was.
-    pub fn alone(key: impl Into<String>, pane: El) -> El {
-        let key = key.into();
-        row().key(key.as_str()).w_full().h_full().min_w(0.0).min_h(0.0).child(slot("split-pane", 1.0, pane))
     }
 
     /// The narrowest the pane and the detail get, in points. Where the window is too narrow for

@@ -17,9 +17,6 @@
 //! ([`copy_as_markdown`]), and either is summed up by the assistant, once the person has set one
 //! up, in a card above it ([`summarize`]).
 //!
-//! Beside the conversation the host may show who the open message is with ([`profile`]): their
-//! face, their address, and what the person keeps of their mail, counted.
-//!
 //! Each message's header leads with its sender's face: the logo of the company they write from
 //! where the host has one ([`ReaderHost::logo`], for the faces shown: [`faces`]), else their
 //! initials.
@@ -50,7 +47,6 @@ mod invitation;
 mod links;
 mod menu;
 mod offers;
-mod profile;
 mod several;
 mod summary;
 mod transcript;
@@ -68,13 +64,12 @@ use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::Standing;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
-use ore_core::glance::Correspondence;
 use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection};
 use ore_ui::face::Face;
 use ore_ui::keys::{Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
 use ore_ui::{Scheme, motion, space, surface, widgets};
-use rune::{Edge, El, Image, PointerPress, Selector, Tx, col, row};
+use rune::{Edge, El, Image, PointerPress, Tx, col, row};
 
 use chat::Chat;
 use files::{FileCheck, FileMenu};
@@ -88,7 +83,6 @@ pub use conversation::expand_all;
 pub use files::ask_before_opening;
 pub use menu::open_menu;
 pub use offers::{Act, act, offers};
-pub use profile::profile;
 pub use summary::{poll as poll_summary, summarize, summarize_message, summarized};
 pub use transcript::{copy_as_markdown, poll as poll_transcript};
 pub use translation::{poll as poll_translations, translate_conversation, translated};
@@ -172,9 +166,6 @@ pub trait ReaderHost: 'static {
     fn add_file_to_assistant(&mut self, message: MessageId, part: &str);
     /// Opens Settings on AI, for the person to finish setting the assistant up.
     fn set_up_assistant(&mut self);
-    /// Lists every message from `email`, wherever it is filed: the person asked from the
-    /// sender's profile.
-    fn show_mail_from(&mut self, email: &str);
 }
 
 /// An invitation a message carries, as the card above what the message says shows it.
@@ -250,9 +241,6 @@ pub struct Reader {
     summary: Summary,
     /// The messages read in the person's language: kept from one conversation to the next.
     translations: Translations,
-    /// What the store keeps from whoever the open message is with, kept until the store or who
-    /// that is changes.
-    correspondence: Selector<Correspondence>,
 }
 
 /// Where a message the reader opens comes in from: the side of the one it showed before that the

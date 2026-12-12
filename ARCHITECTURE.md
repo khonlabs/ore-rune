@@ -105,51 +105,35 @@ ore-rune/
 │           │               decode บน image thread ของ Rune ตอน setup ให้หน้า welcome
 │           ├── hosts.rs    impl SidebarHost / MessageListHost / OverviewHost / ReaderHost / ComposerHost / OutboxHost /
 │           │               SettingsHost / AccountsHost for App (ผู้ช่วย AI ของ reader, composer และ settings ผ่าน `App::assistant`)
-│           ├── shell/      view.rs (หน้าต่าง = **rail** ที่ขอบนำ + หน้า (page) ใน `SplitView` ของ rune-kit ทั้งคู่บนพื้นหน้าต่าง
-│           │               `surface::window`. ครึ่งเมลมีสองหน้า: **board** ตอนยังไม่อ่านเมล (`overview` นำหน้า แล้วเมลทุกฉบับ
-│           │               เป็นการ์ด เลื่อนเป็นหน้าเดียว) และ **เวที** ตอนอ่าน (`DetailSplit` key `stage-aside`: well ที่จมลงในหน้า
-│           │               (`surface::well`) แสดง reader อยู่ทางนำ, ข้างท้ายเป็น `aside` = การ์ด profile
-│           │               ของคู่สนทนา (`reader::profile`) เหนือ list แบบคิว) — หน้าที่ออกหายทันที หน้าที่เข้าจางขึ้น; dock ของ
-│           │               composer; หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings; toolbar ของเมล: ปุ่มกลับ
-│           │               (key `back`, เฉพาะตอนมีเมลเปิดหรือเลือกหลายฉบับ = Escape), ช่องค้นหา (`message-search`), Get Mail
-│           │               (key `get-mail`) นำหน้า, ท้ายเป็น cluster ของ reader (file · mark), ปุ่มผู้ช่วย และ New Message
-│           │               (key `new-message`, capsule `Contrast` — action หลักหนึ่งเดียวของหน้าต่าง) — ครึ่งปฏิทิน: Refresh
-│           │               Calendars และ New Event ตรงที่เดียวกัน)
-│           │               · rail.rs (rail กว้าง 72 pt ที่ลากหน้าต่างได้: **dock** กระจกลอย (`surface::dock`, key `dock`) ของ
-│           │               "ที่" (`widgets::place`): view ข้าม account จาก `sidebar::places`, Mailboxes (`place-mailboxes`: เรียก
-│           │               sidebar ของเมลขึ้นทับหน้า; มีจุดและชื่อ "Mailboxes, something waits" เมื่อ account รอผู้ใช้, Outbox
-│           │               มีเมลค้าง หรือมี Ore ตัวใหม่รอ) และ Calendar (`place-calendar`); ที่ที่หน้าต่างแสดงอยู่เป็นหมึก; ท้าย
-│           │               rail เป็นปุ่ม Add Account และ Settings)
+│           ├── shell/      view.rs (SplitView: sidebar บนพื้นหน้าต่าง + Outbox + Restart to Update + ปุ่ม Add Account และ Settings |
+│           │               หน้า (page) ที่ถือ toolbar, list และ **เวที** ข้าง list (`DetailSplit`): well ที่จมลงในหน้า
+│           │               (`surface::well`) แสดง reader เมื่อมีเมลที่เลือก ไม่งั้น overview; dock ของ composer;
+│           │               หน้า welcome เมื่อยังไม่มี account; sheet ของ account ทับ Settings; ปุ่มซ่อน/แสดง sidebar อยู่ถัดไฟจราจร
+│           │               ที่เดิมทั้งตอน sidebar เปิดและปิด; toolbar: switch Mail | Calendar แล้ว Get Mail (key `get-mail`) นำหน้า,
+│           │               ท้ายเป็น cluster ของ reader (file · mark), ปุ่มผู้ช่วย และ New Message (key `new-message`, capsule
+│           │               `Contrast` — action หลักหนึ่งเดียวของหน้าต่าง) — ครึ่งปฏิทิน: Refresh Calendars และ New Event ตรงที่เดียวกัน)
 │           │               · keys.rs (ตารางคีย์ของหน้าต่าง `WINDOW`/`VIEW`/`LIST` แล้วส่งต่อ reader; รวมทุกตารางให้ Settings)
 │           │               · keys/latin.rs (คีย์บน layout ที่ไม่ใช่ละติน) · menus.rs (menu bar ของ Mac จากตารางคีย์เดียวกัน)
 │           │               · notices.rs (แถบ notice ใต้ content)
-│           │               · room.rs (หน้าต่างแบ่งความกว้างถัดจาก rail อย่างไร: คิวอยู่ข้างเวทีเมื่อหน้าต่างกว้างตั้งแต่
-│           │               `ASIDE_FROM` 800 (rail 72 + เวที 432 + คิว 280 + inset 2×8) แคบกว่านั้นเวทีได้ทั้งหน้า
-│           │               (`has_aside`); sidebar ของเมลไม่ dock เลย (`Room::Over`): ลอยทับหน้าเมื่อเรียก (`floating_sidebar`)
-│           │               และไปเองเมื่อเลือกที่ในมัน; sidebar ของปฏิทิน dock ข้างหน้าของมัน (เหลือให้หน้า ≥ 648) แคบกว่านั้น
-│           │               พับแล้วลอยแบบเดียวกัน คงความกว้างที่คนจัดไว้ใช้ตอนหน้าต่างกว้างอีกและเปิดครั้งหน้า;
-│           │               `Beside`: แผงผู้ช่วย dock ถัดจากเมลเมื่อหน้าต่างกว้างตั้งแต่ 1161 (`ASIDE_FROM` + แผง 361)
-│           │               ไม่งั้นลอยทับเมล)
+│           │               · room.rs (ที่ที่หน้าต่างเหลือให้ sidebar ข้าง list 280 กับ reader 360: dock แคบลงได้ถึงความกว้าง
+│           │               ต่ำสุดของมัน น้อยกว่านั้นพับเก็บ แล้วลอยทับ content เมื่อเรียก (`floating_sidebar`) เพราะปุ่มของ rune-kit
+│           │               เปิดแบบ dock เสมอ; sidebar ที่ dock ไว้คงตามที่คนจัด ไว้ใช้ตอนหน้าต่างกว้างอีกและเปิดครั้งหน้า;
+│           │               `Beside`: แผงผู้ช่วย dock ข้าง reader (sidebar พับก่อน reader จะแคบกว่า 480) หรือลอยทับ reader
+│           │               เมื่อหน้าต่างแคบกว่า 1018)
 │           │               · unopened.rs (หน้าเปิดเมลไม่ได้)
 │           └── testing.rs  (test เท่านั้น) Ore ในหน้าต่าง headless: window, settle, click, press, reading …
 ├── features/               Tier 2: feature crate ละหนึ่งความสามารถ ห้าม depend กันเอง
 │   ├── sidebar/            ore-feature-sidebar: unified scopes (ลากเรียงได้) + mailbox ต่อ account (ปิด/เปิดได้) + badge,
-│   │                       เครื่องหมายสถานะ sync ข้างชื่อ account, `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา;
-│   │                       `places` (view ข้าม account เป็นปุ่มกลมบน dock ของหน้าต่าง ตามลำดับเดียวกับ sidebar พร้อมตัวนับ),
-│   │                       `waits` (มี account ที่รอผู้ใช้ไหม — ให้ dock ทำเครื่องหมายที่ Mailboxes)
-│   ├── message-list/       ore-feature-message-list: list เดียวสอง `Layout` — `Board { lead }` (หน้าเลื่อนเดียว: สิ่งที่ host
-│   │                       นำหน้า, หัว list ขนาด display + "2 unread · 9 messages", แล้ว virtual grid ของการ์ด `card`) และ
-│   │                       `Queue` (หัวบรรทัดเดียว + virtual rows ข้างเวที); cache ต่อ scope หรือการค้นหา + revision, เลือก
-│   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A, Escape), คลิกขวาขอ context menu, ช่องค้นหาที่ host วางเอง
-│   │                       (`search_field`, state machine `Search`), board จำที่ที่เลื่อนไว้ตอนถูกเอาออกไปอ่านเมล (`board`),
+│   │                       เครื่องหมายสถานะ sync ข้างชื่อ account, `Arrangement` (สิ่งที่ผู้ใช้จัด) + footer ที่ app ให้มา
+│   ├── message-list/       ore-feature-message-list: หัว list (ชื่อ scope ขนาด display + "2 unread · 9 messages"), virtual rows (cache ต่อ scope หรือการค้นหา + revision), เลือกแถว
+│   │                       (คลิก/⌘/⇧, ↑/↓, ⇧↑/⇧↓, ⌘A, Escape), คลิกขวาขอ context menu, ช่องค้นหา (state machine `Search`),
 │   │                       excerpt และ face ของแถวบนจอ, แถวท้ายของเมลเก่า (`OlderMail`: ขอเองเมื่อใกล้ท้าย, Try Again),
 │   │                       ค้นบน server (`servers`: ถามเมื่อหยุดพิมพ์, หน้าถัดไปเมื่อใกล้ท้าย, แถวท้ายบอกสถานะ),
 │   │                       ลากแถวออกจาก list (`carrying`: payload `ore_core::Carried` ให้สิ่งที่รับเมลในหน้าต่าง),
 │   │                       list ขยับอย่างไรจากที่แสดงไปที่แสดงต่อ (`motion`: `Shown`)
-│   ├── overview/           ore-feature-overview: เมลของ scope ที่เปิดในพริบตาเดียว นำหน้า board ตอนยังไม่อ่านเมล — วันที่ +
-│   │                       คำทักทายขนาด banner, แถบ face ของคนที่เมลรออยู่ (Waiting on you), hero บรรทัดเดียว (จำนวน unread
-│   │                       ตัวเลขเดียว + กราฟแท่ง 7 วัน + ตัวนับ); กด face เปิดฉบับใหม่สุดของคนนั้น (`OverviewHost::open`);
-│   │                       นับจาก `ore_core::glance`
+│   ├── overview/           ore-feature-overview: เมลของ scope ที่เปิดในพริบตาเดียว บนเวทีตอนยังไม่เลือกเมล — ทักทาย, hero
+│   │                       (จำนวน unread ตัวเลขเดียว + กราฟแท่ง 7 วัน + ตัวนับ), การ์ดของคนที่เมลรออยู่, Flagged, Recent files;
+│   │                       กดอะไรก็เปิดข้อความของมัน (`OverviewHost::open`); นับจาก `ore_core::glance`
 │   ├── reader/             ore-feature-reader: conversation (เปิดขยาย/ยุบทีละข้อความหรือทั้งหมด), เนื้อหาเมล (Document → El; ประวัติที่
 │   │                       quote และ signature ตัดไว้หลังจุดสามจุดแบบ Gmail), ขออนุญาตโหลดรูปจากเว็บ,
 │   │                       ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
@@ -158,9 +142,7 @@ ore-rune/
 │   │                       virtual list, `Unfold`), Copy as Markdown (state machine `Transcript`), สรุป conversation ด้วย AI
 │   │                       (`summary`: state machine `Summary`, การ์ดเหนือ conversation), แปลข้อความแทนที่ในที่เดิม
 │   │                       (`translation`: state machine `Translation` ต่อข้อความ, ทั้ง conversation, Show Original;
-│   │                       `words`: วาด `ore_ai::Text` ให้การ์ดสรุปและคำแปล),
-│   │                       profile ของคู่สนทนาข้างเวที (`profile`: face, ชื่อ, address, เขียนมาตั้งแต่เมื่อไร, ตัวนับจาก
-│   │                       `Correspondence`, ปุ่ม All Mail from … → `ReaderHost::show_mail_from`)
+│   │                       `words`: วาด `ore_ai::Text` ให้การ์ดสรุปและคำแปล)
 │   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง), field, ไฟล์ที่แนบ,
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง, ผู้ช่วยเขียน (`assist`: state machine `Assist`,
 │   │                       Write / Rewrite › (รวม Translate To ›), ⌘J)
@@ -171,7 +153,7 @@ ore-rune/
 │   │                       `[n]`, การ์ด Draft ที่ส่งต่อให้ composer (Reply / Reply All / New Message / Insert), ปุ่ม ✦ บน
 │   │                       toolbar และ ⌘J, ประวัติแชต (`history`: เมนูของแชตที่เก็บไว้, `Panel::take_changes` /
 │   │                       `restore` ให้ app เก็บลง disk), รับเมลที่ลากมาวางบนแผง (`taking`)
-│   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ท้าย sidebar + popover ของเมลที่ยังไม่ไปและ draft ที่ server
+│   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไปและ draft ที่ server
 │   │                       ไม่ยอมเก็บ (state machine `Outbox`), Send Again / Try Now / Edit / Open / Discard…
 │   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
 │   │                       วันของหน้า, ก้าว, ช่วงที่อ่าน = หน้า ±1, ชื่อหัว), `Browsing` (view, วันที่ไป, event ที่เลือก, วันที่
@@ -219,8 +201,7 @@ ore-rune/
 │   │                       Document (เนื้อหาเมลที่แสดงได้อย่างปลอดภัย; `fresh`: สิ่งที่ผู้ส่งเขียนเองไม่รวมประวัติที่ quote
 │   │                       และ signature; `markdown`/`plain`: blocks → Markdown หรือ plain text),
 │   │                       glance (`Glance::of(store, scope, days)`: scope หนึ่งในพริบตาเดียว — จำนวน, unread ต่อผู้ส่ง
-│   │                       (`Writer`), เมลต่อวันของ 7 วัน, ที่ flag ไว้, ที่มีไฟล์ — ให้ overview วาด; `Correspondence::with(store, email)`:
-│   │                       เมลทั้งหมดจากคนหนึ่ง — จำนวน, unread, ที่มีไฟล์, ฉบับแรกเมื่อไร — ให้ profile ของ reader),
+│   │                       (`Writer`), เมลต่อวันของ 7 วัน, ที่ flag ไว้, ที่มีไฟล์ — ให้ overview วาด),
 │   │                       chat (conversation เป็นแชท: `ConversationView`, `ChatOrder`, `Side`, `rows` แบ่งวันตาม zone
 │   │                       และช่วงของผู้ส่งเดียวกัน, `transcript` เป็น Markdown),
 │   │                       SearchQuery (+ `Matcher` ที่ใช้กับอะไรก็ได้ที่ `Searchable`, excerpt รอบคำที่ค้นเจอ),
@@ -281,14 +262,12 @@ ore-rune/
 │   │                       `who` = ใครที่ sign in ตาม Microsoft Graph; `GraphAccount` → `GraphSession` +
 │   │                       `GraphTransport` + `GraphWatch` ผ่าน Microsoft Graph)
 │   ├── ore-ui/             design system บน rune-kit: Theme/Scheme (ink + signal ember, `tints`), 8pt grid, prose,
-│   │                       display (ตัวอักษรขนาดใหญ่: hero, banner, title, figure, heading, eyebrow), icons, format, widgets
-│   │                       (รวม `place` / `counted` / `marked`: ปุ่มกลมของ dock, ตัวนับและจุดที่มุมของ control),
-│   │                       surface (สิ่งที่ของวางอยู่: `window`, `well`, `card`, `tile`, `glass`, `cluster`, `dock`), face
-│   │                       (`Face`: logo หรือ initials บนสีของคนนั้น, วงแหวนเมื่อมีของรอ, `stack`),
+│   │                       display (ตัวอักษรขนาดใหญ่: hero, title, figure, heading, eyebrow), icons, format, widgets,
+│   │                       surface (สิ่งที่ของวางอยู่: `well`, `card`, `tile`, `glass`, `cluster`), face (`Face`: logo หรือ
+│   │                       initials บนสีของคนนั้น, วงแหวนเมื่อมีของรอ, `stack`),
 │   │                       keys (`Keys`: คีย์เดี่ยว + chord ของ action หนึ่ง, `Offer`: รายการใน menu bar, `on_mac`,
 │   │                       `mac_or`), motion (`step_in`, `stepping`: เนื้อหาที่ก้าวไปหาตัวข้าง ๆ),
-│   │                       split (`DetailSplit`: pane กับ detail ข้าง ๆ แบ่งความกว้างที่ ratio, ลากขอบได้; `alone`: pane
-│   │                       เดียวเต็มความกว้าง ที่เดิมใน tree)
+│   │                       split (`DetailSplit`: pane กับ detail ข้าง ๆ เสมอ แบ่งความกว้างที่ ratio, ลากขอบได้)
 │   └── ore-update/         ทำให้ Ore เป็นตัวล่าสุด: feed ของ Khon Labs (`Feed`, `Offer`, `Download`: size + SHA-256),
 │                           `Version`, `staging` (app หรือ exe เดียวใน zip ที่แตก, สลับด้วย rename สองครั้งที่ย้อนได้,
 │                           `sweep` ของที่เหลือ, `put_beside` ของที่ไปกับ program), `Updater` (`latest` / `stage` /
@@ -1620,8 +1599,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
 
 ## ค้นหา (`message-list`)
 
-ช่องค้นหา (`message_list::search_field`, key `message-search`) อยู่บน toolbar ของหน้าต่าง ที่ shell วาง — กว้าง 352 pt หดได้ถึง 96
-ในหน้าต่างแคบ — จึงอยู่ที่เดิมทั้งบน board และตอนอ่านเมล (⌘F เข้า, Return ไปที่ผลลัพธ์โดยเปิดอันแรกถ้ายังไม่ได้เปิดอันไหน แล้ว ↑/↓ เลื่อนต่อ,
+ช่องค้นหาอยู่บนสุดของ list (⌘F เข้า, Return ไปที่ผลลัพธ์โดยเปิดอันแรกถ้ายังไม่ได้เปิดอันไหน แล้ว ↑/↓ เลื่อนต่อ,
 Escape ล้างช่อง ถ้าว่างแล้วก็ออกจากช่อง) รับ operator แบบ Gmail (`SearchQuery::parse`) และค้นขณะพิมพ์
 
 - **state machine** — `search::Search`: `Off` | `Finding { query, asked, shown }` | `Found(Found)`;
@@ -1635,7 +1613,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   `Job::Find { nth }` ถูกข้ามถ้ามี find ใหม่กว่าถูกขอแล้วก่อนถึงคิว (`AtomicU64` ร่วมกับ thread) — พิมพ์เร็วไม่ทำให้คิวยาว
 - **แถว** — `rows` เป็น `Selector` ที่ key ด้วย `Listing` (`Scope` | `Search { query, found_at, area, servers }`) + `revision()`
   (`servers` = เลขการค้นบน server, จำนวน hit, frontier); ผลค้นหา = `MailStore::search(query, area, now, tz, hits, servers)`
-  เรียงใหม่สุดก่อน (รวม hit ของ server: ดู ค้นบน server); หัว list เป็น "Search" และนับ "N results" (บน board ผลค้นหาเป็นการ์ดใต้ส่วนนำเดิม, ตอนอ่านเมลเป็นคิวข้างเวที)
+  เรียงใหม่สุดก่อน (รวม hit ของ server: ดู ค้นบน server); หัว list เป็น "Search" และนับ "N results"
 - **ค้นที่ไหน** — All Mail เป็นค่าเริ่ม; เปิด scope อื่นอยู่ก็เลือก "Search in" (SegmentedControl) เป็น scope นั้นได้; `in:` ใน
   คำค้นชนะเสมอ; เลือก scope ใน sidebar คือไปที่ scope นั้น จึงจบการค้นหา; ไม่เจอ → "No Results" (ค้นแค่ scope ก็บอกให้ลอง All Mail;
   ระหว่างที่ server ยังค้นอยู่เป็น "Searching…" แทน)
@@ -1663,22 +1641,13 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   อะไร (`Left`) จึงไม่ mark read
 - **fallback** — `Selection::fallback(rows)`: แถวแรกที่ไม่ได้เลือกใต้แถวที่เลือกตัวล่างสุด ไม่มีก็แถวใกล้สุดด้านบน;
   `perform` หาไว้ก่อน apply แล้วส่ง `Changed { fallback }` — archive หลายข้อความแล้วแถวใต้มันเปิดต่อ
-- **ไม่มีอะไรเลือก** — `reader::view` คืน `None` (ไม่มีหน้า "No message selected") และ shell แสดง **board** ทั้งหน้าแทน:
-  `message_list::view(.., Layout::Board { lead: overview })`. เลือกเมล (กดการ์ด, face ใน overview, ↑/↓, Return จากช่องค้นหา) →
-  หน้าเปลี่ยนเป็น **เวที** + `aside` (profile ของคู่สนทนา + list เดิมแบบ `Layout::Queue`); เลิกเลือก (ปุ่ม `back` บน toolbar,
-  Escape, ⌘-คลิกข้อความที่เปิด, เปิด scope อื่น, ข้อความสุดท้ายออกจาก list) → board กลับมา **ที่ที่เลื่อนไว้** (`message-list/board`:
-  `Place` จำ offset ของ scroller ต่อ list ด้วย `on_scroll_offset` แล้ว `on_mount` เลื่อนกลับทันทีด้วย `scroll_to_instant`; list
-  อื่นเริ่มที่บนสุด). หน้าที่ออกหายทันที หน้าที่เข้าจางขึ้น (`Transition::opacity` ใต้ `child_exit(Transition::none())` ของ
-  `mail`) จึงไม่มีสองหน้าทับกัน. หน้าต่างแคบกว่า `ASIDE_FROM` (800) ไม่มีที่ให้ `aside`: เวทีได้ทั้งหน้า
-  (`DetailSplit::alone` — element เดิม reader จึงคงที่ที่อ่านถึงเมื่อย่อขยายหน้าต่าง) และทางกลับคือปุ่ม `back`; หน้าต่างเตี้ยกว่า
-  640 ซ่อน profile ให้คิวได้ที่ (`room::has_profile`). scene: `browsing` (All Inboxes ตอนเปิด Ore), `reading`; test ใน `shell/view/tests.rs`,
-  `shell/room/tests.rs` และ `message-list/src/board/tests.rs`
-- **list** — listbox `multiselectable` แต่ละเมลเป็น option ที่ `checked` (การ์ดบน board, แถวในคิว — key `message-{id}` เดียวกัน);
-  `virtual_selected_row` ตาม `Selection::focus` (ข้อความที่เปิดหรือปลายช่วงที่ ⇧ วาดล่าสุด) จึงเลื่อนมาให้เห็นเสมอ; ⌘A ของหน้าต่าง
-  เลือกทุกฉบับ เว้นแต่ช่องพิมพ์หรือข้อความที่ลากเลือกใช้มันอยู่
-- **การ์ด (`message-list/card`)** — สูง 200 pt, กว้างอย่างน้อย 272: board แบ่งเป็น 1–4 คอลัมน์ตามที่ที่มี (`columns`); face + ชื่อ +
-  เวลา, หัวเรื่อง, preview, ท้ายการ์ดบอกไฟล์แนบและความยาว conversation; ฉบับ unread อยู่บนสี `tint_of` ของผู้ส่งเอง (สีเรียบ
-  ระดับเดียว 14 % ทับ `layer_01`) หัวเรื่องหนา, ฉบับที่ flag มีธงสี signal, ฉบับที่เลือกมีขอบ `border_focus`
+- **ไม่มีอะไรเลือก** — `reader::view` คืน `None` (ไม่มีหน้า "No message selected") และ shell แสดง **overview** บนเวทีแทน
+  (ดู Overview): เวทีอยู่ข้าง list ที่ `list_ratio` เสมอ (`ore_ui::split::DetailSplit`) list จึงไม่ขยับเมื่อเลือกหรือเลิกเลือก
+  (Escape, ⌘-คลิกข้อความที่เปิด, เปิด scope อื่น, ข้อความสุดท้ายออกจาก list) และคง scroll กับ focus ของช่องค้นหา; reader ขึ้น
+  ทันที ส่วน overview จางกลับเข้ามา (`Transition::opacity`). scene: `browsing` (All Inboxes ตอนเปิด Ore), test ใน
+  `shell/view/tests.rs`
+- **list** — listbox `multiselectable` แถวเป็น option ที่ `checked`; `virtual_selected_row` ตาม `Selection::focus` (ข้อความที่เปิด
+  หรือปลายช่วงที่ ⇧ วาดล่าสุด) จึงเลื่อนมาให้เห็นเสมอ; ⌘A ของหน้าต่างเลือกทุกแถว เว้นแต่ช่องพิมพ์หรือข้อความที่ลากเลือกใช้มันอยู่
 - **หลายข้อความ (`reader/several`)** — reader แสดงกองการ์ด (ใหม่สุดบน อีกไม่เกินสองแผ่นข้างใต้), "N messages selected"
   และปุ่มหลักสองแถว (ทางเข้าหรือกลับ + Trash หรือลบถาวร / Read + Flag) ที่ reader แคบสุดก็พอดี; toolbar มีครบรวม Move to…
 - **context menu (`reader/menu`)** — คลิกขวา, ⌃-คลิก หรือปุ่ม Menu บนแถว → `MessageListHost::open_menu` → `reader::open_menu`:
@@ -1689,27 +1658,28 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 
 ## Overview (`ore_core::glance`, `features/overview`)
 
-ส่วนนำของ board ตอนยังไม่อ่านเมล: สรุป scope ที่เปิดอยู่และชี้เข้าไปใน list — ไม่ซ่อนและไม่เรียงเมลใหม่ board ข้างใต้ยังแสดง
-ทุกข้อความ และเลื่อนไปพร้อมกันเป็นหน้าเดียว
+เวทีข้าง list ตอนยังไม่เลือกเมล: แทนหน้าว่าง มันสรุป scope ที่เปิดอยู่และชี้เข้าไปใน list — ไม่ซ่อนและไม่เรียงเมลใหม่ list ข้าง ๆ
+ยังแสดงทุกข้อความ
 
 - **`Glance` (ore-core, ล้วน)** — `Glance::of(store, scope, days)` นับจากสิ่งที่ `messages_in(scope)` แสดง: `total`, `unread`,
   `flagged`, `with_files`, `by_day` (เมลต่อวันของ `DAYS` = 7 วัน: `days` คือเที่ยงคืนที่เริ่มแต่ละวัน ผู้เรียกให้มาเพราะ core ไม่อ่าน
   นาฬิกาหรือ zone), `writers` (`Writer { newest, unread }`: ผู้ส่งของเมล unread คนละหนึ่ง รู้จักด้วยฉบับใหม่สุด เทียบ address ด้วย
-  `same_email`); `today()`, `this_week()`, `is_caught_up()`; test ใน `glance/tests.rs`
-- **`Correspondence` (ore-core, ล้วน)** — `Correspondence::with(store, email)`: เมลทั้งหมดที่เก็บไว้จากคนหนึ่ง (All Mail — ไม่นับ
-  Trash/Junk): `messages`, `unread`, `with_files`, `since` (ฉบับแรก) — profile ข้างเวที (`reader/profile`) วาดจากมัน
+  `same_email`), `waiting` / `kept` / `carrying` (id ของ unread / flagged / มีไฟล์ ใหม่สุดก่อนตาม list); `today()`, `this_week()`,
+  `is_caught_up()`; test ใน `glance/tests.rs`
 - **`Overview` (state ของ feature)** — `Selector<Glance>` ที่ key ด้วย `(scope, revision(), days)`: นับครั้งเดียวต่อการเปลี่ยนของ
   store, scope หรือวัน ไม่ว่าหน้าจะถามกี่ส่วน (`overview::glance(host)`)
-- **หน้า (`overview::view`)** — เต็มความกว้างของ board: วันที่ (eyebrow) + "Good morning, {ชื่อแรกของ account แรก}" ขนาด
-  `display::banner`; **Waiting on you** (`overview-people`: แถบ face `LARGE` มีวงแหวน `overview-person-{id}` เหนือชื่อที่เรียกกัน
-  ฉบับ unread ใหม่สุดก่อน ไม่เกิน 8 คน — อยู่ข้างคำทักทายเมื่อกว้างพอ ไม่งั้นลงบรรทัดใต้); **hero** (`overview-hero`: การ์ดบรรทัดเดียว
-  — ตัวเลข unread ขนาด hero สี `signal` + "from N people" หรือ "All caught up", กราฟแท่ง 7 วัน `overview-week` (role `img`
-  อ่านออกเป็นประโยคเดียว; วันนี้เป็นสี `signal`, วันที่ไม่มีเมลเป็นจุด), แล้วตัวนับ Today · Flagged · With files · Messages ที่ลงไปอยู่
-  ใต้ตัวเลขเมื่อหน้าแคบ)
-- **กด** — face ไหนก็ `OverviewHost::open(id)` = `App::choose(Event::Choose(id))` เหมือนกดการ์ดของฉบับนั้น (mark read, เวทีขึ้นแทน
-  board); `overview::faces(host)` บอก address ของ face ที่แสดง ให้ `app/avatars` เตรียม logo
+- **หน้า (`overview::view`)** — คอลัมน์กว้างไม่เกิน `MEASURE` (832 pt) กลางเวที เลื่อนได้: วันที่ (eyebrow) + "Good morning, {ชื่อแรก
+  ของ account แรก}"; **hero** (`overview-hero`: ตัวเลข unread ขนาด hero สี `signal` + "from N people" หรือ "All caught up",
+  กราฟแท่ง 7 วัน `overview-week` (role `img` อ่านออกเป็นประโยคเดียว; วันนี้เป็นสี `signal`, วันที่ไม่มีเมลเป็นจุด), แล้วตัวนับ Today ·
+  Flagged · With files · Messages); **Waiting on you** (`overview-people`: การ์ดต่อคน `overview-person-{id}` บนสี `tint_of` ของคนนั้น (สีเรียบระดับเดียว 14 % ทับ `layer_01`),
+  face `LARGE` มีวงแหวน, จำนวนเมื่อมากกว่าหนึ่ง, เรื่องของฉบับใหม่สุด — แถบเลื่อนแนวนอน ไม่เกิน 12 คน); **Flagged**
+  (`overview-kept-{id}`) ข้าง **Recent files** (`overview-file-{id}`: tile นามสกุลไฟล์บนสี `tint_of(extension)`) อย่างละไม่เกิน 4 —
+  สอง list ข้างกันเมื่อกว้างพอ (`LIST_LEAST` 288 ต่ออัน) ไม่งั้นซ้อนกัน; ส่วนไหนไม่มีของก็ไม่แสดง
+- **กด** — การ์ดหรือแถวไหนก็ `OverviewHost::open(id)` = `App::choose(Event::Choose(id))` เหมือนกดแถวใน list (mark read, reader
+  ขึ้นแทน overview); `overview::faces(host)` บอก address ของ face ที่แสดง ให้ `app/avatars` เตรียม logo (ตอนไม่มีเมลเปิดแทนของ
+  reader)
 - test ใน `features/overview/src/tests.rs` (headless: ตัวเลขตรงกับ sidebar, caught up, ตัวนับ, กราฟที่อ่านออก, กดแล้วเปิด, layout
-  ที่ 360–1400 pt) และ `shell/view/tests.rs` (board ใต้ overview, กด face แล้วเวทีขึ้น, กลับมาที่เดิม)
+  ที่ 360–1400 pt) และ `shell/view/tests.rs` (overview บนเวที, list ไม่ขยับเมื่อสลับกับ reader)
 
 ## จัดการเมล (`reader/triage`)
 
@@ -1754,15 +1724,6 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   - badge: All Inboxes นับที่ยังไม่อ่าน, Flagged นับที่ flag ไว้ (สิ่งที่รอผู้ใช้; คำนวณครั้งเดียวต่อ `revision` ด้วย
     `rune::Selector`), All Sent / All Mail ไม่นับ; mailbox นับ unread เฉพาะที่เมลมาถึง (Inbox, Important, Custom)
   - จัดใหม่ทุกครั้ง → `SidebarHost::keep_arrangement` → app เก็บ
-- **ที่บน dock (`sidebar/places`)** — `places(host, scheme, shown)`: view ข้าม account ที่แสดง ตามลำดับของ `Arrangement` เป็น
-  `widgets::place` ทีละปุ่ม (key `place-{view}` เช่น `place-all-inboxes`) — ตัวที่หน้าต่างแสดงอยู่เป็นหมึก, All Inboxes และ Flagged
-  มีตัวนับที่มุม (`widgets::counted`, ชื่อปุ่มบอกจำนวนด้วย: assistive technology อ่านอย่างเดียว); กด = `SidebarHost::select_scope`
-  เหมือนกดแถวใน sidebar. `has_place(scope)` / `place_key(scope)` ให้ shell รู้ว่า scope ไหนมีที่บน dock
-- **sidebar ลอย** — ครึ่งเมลไม่มี sidebar ที่ dock: mailbox ของแต่ละ account อยู่ใน sidebar ที่เรียกขึ้นทับหน้าจาก Mailboxes บน
-  dock, ขอบหน้า, menu bar หรือคีย์ของมัน และ `App::select_scope` ปิดมันเอง (`floating_sidebar.end_peek()`) เมื่อเลือกที่แล้ว —
-  เลือก scope ที่แสดงอยู่แล้วคือปิดข้อความที่เปิดกลับไป board. สิ่งที่ sidebar เคยบอกตลอดเวลา dock บอกแทน:
-  `sidebar::waits(host)` (มี account ที่ `status::asks`: รอ sign in หรือ sync ล้ม) รวมกับ Outbox ที่มีเมลค้างและ Ore ตัวใหม่ที่รอ
-  → Mailboxes มีจุด (`widgets::marked`) และชื่อ "Mailboxes, something waits". scene `mailboxes`, `reading-mailboxes`
 - **preferences (`app/prefs.rs`)** — `prefs.json` ใน config folder ของ Ore ผ่าน `rune::prefs::Prefs`:
   - อ่านครั้งเดียวตอนสร้าง `App` ก่อน frame แรก เพราะ frame แรกแสดงมัน (ไฟล์ไม่กี่บรรทัด) — ครั้งเดียวที่ UI thread อ่านไฟล์
   - `Preferences::keep(Preference)` ส่งให้ worker (`rune::task::serve("ore-prefs")`) เขียนตามลำดับที่เปลี่ยน; เขียนไม่ได้ →
@@ -1774,8 +1735,8 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   - ขนาดตัวอักษรของเนื้อหาเมล (`Preference::TextScale`, `App::scale_text`) ไม่ใช่ `Choice` ของ Settings แต่มาจาก View
     menu และคีย์ ⌘+ ⌘- ⌘0; เก็บเป็น percent, ค่าที่อยู่ระหว่างขั้นหรือนอกช่วงลงที่ขั้นใกล้สุด (`TextScale::nearest`)
   - demo, snapshot และ test ใช้ `Prefs::memory()` จึงไม่แตะ preferences ของผู้ใช้; test ที่ต้องการไฟล์ใช้ `Prefs::at`
-- **หน้าต่างจัดไว้อย่างไร (`app/layout.rs`)** — `Layout`: กรอบบน desktop (`Frame`), ความกว้างของ sidebar (ของปฏิทิน) และว่าแสดงอยู่ไหม,
-  ส่วนของคิวข้างเวที (`list_ratio`, เริ่มที่ 0.32; `DetailSplit` ได้ `1 − list_ratio` เพราะเวทีอยู่ทางนำ); key `window.frame`, `sidebar.width`, `sidebar.shown`,
+- **หน้าต่างจัดไว้อย่างไร (`app/layout.rs`)** — `Layout`: กรอบบน desktop (`Frame`), ความกว้างของ sidebar และว่าแสดงอยู่ไหม,
+  ส่วนของ list ข้าง reader (`list_ratio` ของ `DetailSplit`); key `window.frame`, `sidebar.width`, `sidebar.shown`,
   `mail.list-ratio`
   - เก็บตอนปิด (`App::close` → `keep_layout`) ไม่ใช่ทุกครั้งที่เปลี่ยน เพราะการลากเปลี่ยนมันหลายครั้งต่อวินาที; กรอบล่าสุดมาจาก
     `on_placement` (`App::placed`) ซึ่งไม่ทำให้หน้าต่างวาดใหม่
@@ -1936,8 +1897,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     undo ได้แล้ว และถ้ารอเปิดครั้งหน้ามันอาจออกช้าไปหลายวัน. ปิดรอผลของทุก job ที่ยังไม่กลับ (`Mailer::finish`, `Workers::wait`)
     ไม่เกิน `CLOSE_WAIT` (10 s) แล้วเก็บผล (`take_in` ตัวเดียวกับ `poll_outbox` แต่ไม่ `Refresh`: เปิดครั้งหน้า sync เอง) — ฉบับที่
     server รับแล้วจึงอยู่ใน Sent ไม่ใช่ "may not have been sent"; ที่ยังไม่กลับเมื่อหมดเวลาค้าง `Sending` → `reopened` รอผู้ใช้
-- **Outbox (`features/outbox`)** — ปุ่มที่ footer ของ sidebar เฉพาะเมื่อมีสิ่งที่รอ (`waiting` → `Entry`; sidebar ของเมลลอย dock
-  จึงทำเครื่องหมายที่ Mailboxes ระหว่างนั้น — ดู Sidebar): ฉบับที่ลองแล้วไม่ไป
+- **Outbox (`features/outbox`)** — ปุ่มที่ footer ของ sidebar เฉพาะเมื่อมีสิ่งที่รอ (`waiting` → `Entry`): ฉบับที่ลองแล้วไม่ไป
   (`Phase::has_failed`) และ draft ที่ server ไม่ยอมเก็บ (`refused_drafts`), เรียงตามความเร่ง (`Kind`): ฉบับที่ไม่ได้ส่ง → draft
   ที่ไม่ได้ save (ใหม่สุดก่อน) → ฉบับที่ Ore ยังลองอยู่. ไอคอนเตือนเมื่อสิ่งแรกรอผู้ใช้ ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด,
   accessible name คือทั้งหมด ("1 Unsent Message, 1 Draft Not Saved, 2 Messages Waiting to Send") → popover ของ rune-kit
@@ -1988,7 +1948,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   (`Appearance::is_dark(cx.system_dark())`) เพราะบาง platform บังคับ scheme แล้ว `system_dark` ไม่ตาม
 - **panel** — `Settings { state: Closed { last } | Open { page } }`: เปิดคืนที่หน้าเดิม, `show` ได้เฉพาะตอนเปิด; rune-kit `Dialog`
   640×560 มี tab (`SegmentedControl::as_tabs`, `scrolls(false)`: สี่หน้าพอดี panel เสมอ จึงไม่เลื่อนข้าง และขอบของร่องไม่ถูก
-  clip) เหนือหน้าที่ scroll ได้ แต่ละหน้า key ของตัวเองจึงเปิดที่บนสุด; เปิดด้วยปุ่ม gear ที่ท้าย rail หรือ ⌘,
+  clip) เหนือหน้าที่ scroll ได้ แต่ละหน้า key ของตัวเองจึงเปิดที่บนสุด; เปิดด้วยปุ่ม gear ที่ footer ของ sidebar หรือ ⌘,
   (`settings::OPEN`); ระหว่างเปิด คีย์ของหน้าต่างไม่ทำงาน
 - **คีย์: ตารางเดียวต่อเจ้าของ** — แต่ละ feature มีตาราง `[(Action, Keys)]` ของตัวเอง (`triage::KEYS`, `answer::KEYS`,
   `conversation::EXPAND_ALL`/`COLLAPSE_ALL`, `composer` `keys::KEYS`, หน้าต่าง `WINDOW`/`VIEW`/`LIST`) ที่ใช้ทั้ง
@@ -2130,7 +2090,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   แก้ช่องใดก็ล้างสิ่งที่บอกไว้; account ที่ถูกลบระหว่าง sheet ถามรหัส → sheet ปิด (`refresh`). label อยู่คอลัมน์ข้างช่อง
   (`LABEL_WIDTH` พอสำหรับ "App-Specific Password"), รหัสใน secure field กลายเป็น `Secret` เมื่อส่ง
 - **ทางเข้า** — หน้า welcome (`accounts::welcome`) แทนทั้งหน้าต่างเมื่อเมลเปิดแล้วไม่มี account: ปุ่มต่อ `Offer`;
-  ปุ่ม Add Account (ไอคอน `ADD_ACCOUNT`) ที่ท้าย rail เหนือ Settings; Settings › Accounts มีการ์ด Add Account ใต้
+  ปุ่ม Add Account (ไอคอน `ADD_ACCOUNT`) ที่ footer ของ sidebar ข้าง Settings; Settings › Accounts มีการ์ด Add Account ใต้
   รายการ (`SettingsHost::add_account`); Password Required: กุญแจข้างชื่อ account ใน sidebar กดได้เมื่อ account รอ sign in
   และมี server (`SidebarHost::update_password`), หน้า account ใน Settings มีแถว Password สำหรับ account ที่มี server
   (`SettingsHost::update_password`) — เปลี่ยนรหัสก่อน server ปฏิเสธได้; account ที่ sign in บนหน้าของ service ได้ Sign In
@@ -2796,8 +2756,8 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
 - **สิ่งที่ผู้ใช้ทำได้ตอนนี้ (`Updates::offer` → `UpdatesOffer`)** — `Check` (Idle), `Wait` (Checking / Downloading),
   `Restart(version)` (Ready), `Installing(version)` (Installing / Installed), `Download(&Newer)` (Held): ที่เดียวที่แถว, ปุ่มท้าย
   sidebar และเมนู Ore อ่าน จึงไม่มีใครเดา phase เอง
-  - **ปุ่มท้าย sidebar (`settings::update_button`)** — ทั้ง sidebar ของเมลและของปฏิทิน ใต้ Outbox (`shell/view.rs` ประกอบแบบ
-    Outbox; ขณะ sidebar ของเมลไม่แสดง dock ทำเครื่องหมายที่ Mailboxes แทน); แสดงเฉพาะเมื่อมีตัวใหม่รอผู้ใช้: Restart to Update (glyph `icons::UPDATE` สี
+  - **ปุ่มท้าย sidebar (`settings::update_button`)** — ทั้ง sidebar ของเมลและของปฏิทิน ใต้ Outbox เหนือไอคอน Add Account และเฟือง
+    (`shell/view.rs` ประกอบแบบ Outbox); แสดงเฉพาะเมื่อมีตัวใหม่รอผู้ใช้: Restart to Update (glyph `icons::UPDATE` สี
     `icon_accent`), Installing Update… (Loader, กดไม่ได้) ระหว่างใส่จนกว่า Ore จะไป, Download Update (Held) เปิดหน้าดาวน์โหลด;
     ระหว่างดูหรือดาวน์โหลดไม่มีอะไร (ทำเงียบ ๆ แถวใน Settings บอกผล); tooltip คือประโยคเดียวกับแถว; GhostMuted แบบ Outbox (`signal`
     สงวนไว้ให้ unread, flag, วันนี้)
@@ -2917,7 +2877,7 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   (`Styles::editing`) เก็บทุกครั้งที่พิมพ์, **Remove** ลบ, Learn Again เขียนทับ. ใช้ที่: Write ของ composer และ draft ของแชต
   (`Context::style` / `Question::style` → "write as this guide describes", model อ่านไม่เกิน `MOST_STYLE` = 2,000 ตัวอักษร) และ
   Rewrite › Sound Like Me
-- **แชตข้างเมล (`features/assistant`)** — แผง `assistant` กว้าง 360 ถัดจากเมล (ข้าง `aside` ของเวที; ลอยทับเมลเมื่อหน้าต่างแคบกว่า 1161), เปิด/ปิดด้วยปุ่ม ✦ ท้าย toolbar
+- **แชตข้างเมล (`features/assistant`)** — แผง `assistant` กว้าง 360 ข้าง reader, เปิด/ปิดด้วยปุ่ม ✦ ท้าย toolbar
   (`assistant-button`), ⌘J หรือ View › Show/Hide Assistant; ยังไม่ Ready → พาไป Settings › AI, ไม่มี provider → ไม่มีปุ่ม.
   แชตเป็นของสิ่งที่มันถามถึง (`Chat::about`): เมลที่เปิดอยู่ = ทั้ง conversation (`Source::Conversation`), เลือกหลายฉบับ = ฉบับ
   เหล่านั้น (`Source::Messages`); เลือกเมลอื่น `follow` สลับไปแชตของเมลนั้น (ใหม่ถ้ายังไม่มี) กลับมาได้แชตที่ใช้ล่าสุดของ
@@ -3136,9 +3096,8 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
 ## Design system (`ore-ui`)
 
 - **8pt grid** — ระยะทุกค่ามาจาก `ore_ui::space` (`XS`=4 half-step, `SM`=8, `MD`=16, `LG`=24, `XL`=32); test ตรวจว่าทุก token อยู่บน grid
-- **ภาษาออกแบบ** — มืดเป็นหลัก ลึกเป็นชั้นด้วยความสว่างและเส้นบาง (เงามีแต่ใต้กระจกที่ลอย): หน้าต่างเกือบดำ (ที่ rail และ dock กระจกของมัน
-  อยู่) → หน้า (page) ที่ยกขึ้น → เวที (well) ที่จมกลับลงไปเท่าหน้าต่าง → การ์ดที่สว่างขึ้นอีกขั้น; ทางไปของหน้าต่างคือปุ่มกลมบน dock
-  ไม่ใช่ list ให้อ่าน, เนื้อหาคือการ์ดบน board หรือเมลเดียวบนเวที; สีมาจาก "คน" (face) และ signal เท่านั้น ที่เหลือเงียบ; control เป็น capsule,
+- **ภาษาออกแบบ** — มืดเป็นหลัก ลึกเป็นชั้นด้วยความสว่างและเส้นบาง (เงามีแต่ใต้กระจกที่ลอย): หน้าต่างเกือบดำ → หน้า (page) ที่ยกขึ้น → เวที (well)
+  ที่จมกลับลงไปเท่าหน้าต่าง → การ์ดที่สว่างขึ้นอีกขั้น; สีมาจาก "คน" (face) และ signal เท่านั้น ที่เหลือเงียบ; control เป็น capsule,
   ปุ่มไอคอนเป็นวงกลม, มุมทุกผิวเป็น continuous corner และซ้อนกันแบบ concentric (รัศมีลูก = รัศมีแม่ − ระยะห่าง); กระจก (glass)
   ใช้กับ control ที่ลอยเท่านั้น สิ่งที่อ่านไม่เคยวางบนกระจก; **ไม่มี gradient**: ทุกผิวเป็นสีเรียบสีเดียว (face, การ์ด, ตัวเลข,
   แท่งกราฟ, ขอบกระจก) ความลึกมาจากขั้นของความสว่างเท่านั้น; action หลักของหน้าต่างมีหนึ่งเดียวและเป็นหมึกทึบ (`Contrast`)
@@ -3146,8 +3105,8 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   page #FFFFFF, ink #0E0E11 · dark: หน้าต่าง #050506, page #0E0E11, ink #F5F5F7); `Theme::ore()` = `Theme::new(Accent::Ore)`
   - **`Pages`** — `Scheme::pages` คือ Kit สว่างและ Kit มืดที่เมลวาดบนตามสีที่หน้าออกแบบไว้ ไม่ว่า appearance ไหน (ทั้งสองแบบมีใน
     ทุก `Scheme` และตาม contrast ของมัน)
-  - **`tints`** — `Scheme::tints`: 8 สี OKLCH (`Tint { fill, ink }`: สีเรียบของวงกลม + สีตัวอักษรบนมัน) สำหรับ face, การ์ดของเมล
-    unread และ profile ของคนคนนั้น (สีเดียวกับ face ของเขา ระดับเดียวจาง ๆ ทับ `layer_01`) และชนิดไฟล์ เท่านั้น;
+  - **`tints`** — `Scheme::tints`: 8 สี OKLCH (`Tint { fill, ink }`: สีเรียบของวงกลม + สีตัวอักษรบนมัน) สำหรับ face, การ์ดของคนคนนั้น
+    ใน overview (สีเดียวกับ face ของเขา ระดับเดียวจาง ๆ ทับ `layer_01`) และชนิดไฟล์ เท่านั้น;
     `Scheme::tint_of(name)` เลือกจากชื่อ (FNV-1a ของชื่อที่ trim และเป็น ASCII ตัวเล็ก) คนเดิมหรือนามสกุลไฟล์เดิมจึงได้สีเดิม
     ทุกที่ทุกครั้ง — `ore-ui` ไม่รู้ว่าชื่อนั้นคือ email
   - **รูปทรง** — `RADIUS` xs 6 · sm 10 · md 14 · lg 22 · xl 30; `capsules(kit)` ทำให้ control ของ rune-kit ปลายมน; popup เป็นกระจกฝ้า
@@ -3165,14 +3124,12 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
     (demo, scene, test) ก็คง ember. scene `reading-accent` / `calendar-week-accent` ใช้ `AlwaysChosen` (ไม่มีหน้าต่างจริง
     จึงเป็นน้ำเงินของ macOS); test ใน `theme/tests.rs` และ `app/accent/tests.rs`
 - **ตัวอักษร** — ใช้ `k.ty.*` ของ rune-kit (`ui`, `ui_medium`, `small`, `body`, `body_medium`); ขนาดใหญ่มาจาก `ore_ui::display`:
-  `hero` 72 (ตัวเลขเดียวที่หน้าพูดถึง), `banner` 40 (สิ่งที่หน้าเปิดด้วย: คำทักทาย), `title` 26 (ชื่อ list, หัวเรื่องเมล), `figure` 22 (ตัวนับ), `heading` 15 (หัวของส่วน),
+  `hero` 72 (ตัวเลขเดียวที่หน้าพูดถึง), `title` 26 (ชื่อ list, หัวเรื่องเมล, คำทักทาย), `figure` 22 (ตัวนับ), `heading` 15 (หัวของส่วน),
   `eyebrow` 11 ตัวพิมพ์ใหญ่ห่างตัว (ป้ายเหนือหัวข้อ) — ยิ่งใหญ่ยิ่งหนาและบีบช่องไฟ, โตตามขนาดที่ผู้ใช้อ่าน; test ใน `display/tests.rs`
-- **surface** — `ore_ui::surface`: `window(k, content)` พื้นของหน้าต่างเอง (`bg_deep`) ใต้สิ่งที่อยู่นอกหน้า เช่น rail — สีเดียวกับ
-  pane ของ rune-kit ทั้งสอง appearance, `well(k, content)` เวทีที่จมลงในหน้า (พื้น `bg_deep`, รัศมี = `radius.lg − WELL_INSET` ตามมุมของหน้า),
+- **surface** — `ore_ui::surface`: `well(k, content)` เวทีที่จมลงในหน้า (พื้น `bg_deep`, รัศมี = `radius.lg − WELL_INSET` ตามมุมของหน้า),
   `card` (ผิวของตัวเองบนหน้า: `layer_01` + เส้นบาง `hairline`), `tile` (การ์ดไม่มีขอบ หนึ่งในหลายอันที่เหมือนกัน),
   `glass(k, content, height)` (capsule กระจก: blur ฉากหลัง + ขอบเส้นเดียวสม่ำเสมอ + เงานุ่ม — แถบที่ลอย), `cluster` (กลุ่มปุ่มบนกระจกชิ้นเดียว
-  สูง `CLUSTER` 32), `dock(k, places)` (คอลัมน์ปุ่มกลมบนกระจกชิ้นสูงชิ้นเดียว กว้าง `DOCK` 48 ลอยข้างหน้า: ทางไปของหน้าต่าง),
-  `LINE` (เส้น 1 pt); test ใน `surface/tests.rs`
+  สูง `CLUSTER` 32), `LINE` (เส้น 1 pt); test ใน `surface/tests.rs`
 - **face** — `ore_ui::face`: `Face::new(initials).tint(..).logo(..).size(..).ringed(..).build(scheme)` — วงกลมขนาด `SMALL` 24 /
   `SIZE` 40 / `LARGE` 56: logo บน `logo_ground` หรือ initials บนสีเรียบของ `Tint`; `ringed` วาดวงแหวนสี `signal` รอบนอกโดยไม่กินที่
   (face ที่มีวงแหวนอยู่ตำแหน่งเดียวกับที่ไม่มี); `stack(faces, size, ground)` ซ้อน face เป็นกลุ่ม คั่นด้วยขอบสีพื้น; ซ่อนจาก assistive
@@ -3186,13 +3143,12 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   ทับ) พร้อมจางเข้า, `step_in(None)` แสดงที่ของมันทันที; `stepping(frame)` ให้สิ่งที่ออกหายทันทีและสิ่งที่เข้าขยับในกรอบ
   (`clip_soft(0.0)`); Reduce Motion ให้ Rune เล่นแค่การจาง. ใช้กับ reader (เมลถัดไปใน list); test ใน `motion/tests.rs`
   ยึด offset, การหายทันที และการจางอย่างเดียวภายใต้ Reduce Motion
-- **split** — `ore_ui::split::DetailSplit::new(key, ratio, pane, detail)`: `pane` กับ `detail` ข้าง ๆ แบ่งความกว้างที่ `ratio`
+- **split** — `ore_ui::split::DetailSplit::new(key, ratio, pane, detail)`: `pane` กับ `detail` ข้าง ๆ เสมอ แบ่งความกว้างที่ `ratio`
   (ส่วนของ pane) ไม่มีเส้นคั่น — ขอบของ detail (เวที) เองคือเส้นแบ่ง; ทั้งสองอยู่ที่เดิมใน tree (Rune จำ scroll และ focus ตาม
   ตำแหน่ง) แต่ละช่องตัดสิ่งที่อยู่ในมันที่ขอบ (`clip_soft(0.0)`).
   divider (`{key}-divider`, role `separator`) เป็นที่จับล่องหนกว้าง 8 pt คร่อมรอยต่อ: ลากได้ (`tx.instant()`, Escape คืนที่เดิม),
   assistive technology step ได้ทีละ 2 %, Tab ข้าม (แบบ divider ของ AppKit); `min_widths` คือความแคบสุดของแต่ละฝั่ง — ที่กว้าง
-  ไม่พอทั้งคู่ แบ่งตามสัดส่วนของมัน; `on_change` ส่ง ratio ใหม่ให้ host เก็บ. `DetailSplit::alone(key, pane)` คือ pane เดียวเต็มความกว้างในที่เดิมของ tree —
-  host ที่ไม่มีที่ให้ detail ใช้มัน แล้ว scroll และ focus ของ pane อยู่รอดเมื่อ detail กลับมา. ไม่รู้เรื่องเมล; test ใน `split/tests.rs` ยึดการแบ่ง
+  ไม่พอทั้งคู่ แบ่งตามสัดส่วนของมัน; `on_change` ส่ง ratio ใหม่ให้ host เก็บ. ไม่รู้เรื่องเมล; test ใน `split/tests.rs` ยึดการแบ่ง
   ความกว้าง, scroll ที่คงอยู่, การตัดที่ขอบ และการลาก
 - **contrast** — `Theme` สร้างทุก `Scheme` ครั้งเดียวตอน launch: สอง appearance × สอง `Contrast` (`Standard`, `Increased`);
   shell เลือกด้วย `Contrast::of(cx)` (Increase Contrast ของ Mac, contrast theme ของ Windows, portal `contrast` ของ Linux) —
@@ -3208,7 +3164,7 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
     (นาฬิกาตั้งผิด) แสดงวันที่
   - `last_days::<N>(now)` คือเที่ยงคืนที่เริ่ม N วันล่าสุดใน zone (นับถอยบนปฏิทิน จึงถูกแม้วันที่เปลี่ยนเวลาออมแสง) — สัปดาห์ของ
     overview; `weekday` / `weekday_initial` / `full_day` ("Saturday 5 December") และ `part_of_day(now).greeting()`
-    ("Good morning" / "Good afternoon" / "Good evening"); `month(at)` ("March 2026": ตั้งแต่เมื่อไร ใน profile)
+    ("Good morning" / "Good afternoon" / "Good evening")
   - `day_end` คือเที่ยงคืนถัดไปใน zone: list จำไว้ (`dates_until`) — `refresh` คืน true เมื่อวันที่นับจากเปลี่ยน (เที่ยงคืน, ตั้ง
     นาฬิกา, ย้าย zone) และ `dates_due` บอก app ให้ปลุกหน้าต่างตอนนั้น (`DATES_DUE`) แถวจึงไม่ค้าง "09:41" ของเมื่อวาน
 - **widgets** — `ore_ui::widgets`: `selectable` (ข้อความที่ลากเลือกและ copy ได้ แถบคลุมเป็น `Kit::selection` ของ Kit ที่วาดมัน —
@@ -3216,9 +3172,7 @@ transaction เดียว) → view; `SYNC_DUE` ปลุกเมื่อ pa
   empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ),
   `glyph_tile` (glyph สี accent บน tile `layer_02` มุมโค้ง 2/9 ของด้าน: mark ของ welcome และ guide ของ sheet account — ซ่อนจาก
   assistive technology เพราะคำอยู่ข้าง ๆ),
-  `chip` (ป้ายเล็กปลายมนสูง `CHIP` 24: glyph + คำ ตัดด้วย … เมื่อยาวเกินที่), `place(glyph, title, shown)` (ปุ่มกลมของ dock: หมึกทึบ
-  เมื่อหน้าต่างแสดงที่ของมัน), `counted(k, signal, control, count)` (ตัวนับสี signal ที่มุมของ control — ให้ตาเท่านั้น ชื่อของ control
-  บอกจำนวนเอง), `marked(k, control, marked)` (จุดสีหมึกที่มุม: มีของรอที่ไม่ได้นับ), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
+  `chip` (ป้ายเล็กปลายมนสูง `CHIP` 24: glyph + คำ), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
   ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer; `dialog_inset` คือระยะนั้น) และ `ellipsis_toggle`
   (จุดสามจุด `icons::ELLIPSIS` บน pill เงียบ ๆ แบบ "Show trimmed content" ของ Gmail: rune-kit `Button` GhostMuted ขนาด Mini บนพื้น
   `layer_02` รัศมีเดียวกับปุ่ม — hover/press ของปุ่มทาทับพื้นนั้น, `expanded` ค้างพื้นตอนกดตอนแสดงอยู่; ชื่อ "Show {name}"/"Hide {name}")

@@ -1,5 +1,5 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use ore_core::MailStore;
 
@@ -12,14 +12,13 @@ fn the_mark_is_drawn_once_the_icon_the_bundle_carries_has_decoded() {
     let mut mark = Mark::default();
     assert!(mark.image().is_none() && mark.is_settled() && !mark.settle(), "nothing asked for yet");
 
-    let woken = Arc::new(AtomicUsize::new(0));
-    let wakes = woken.clone();
-    mark.load(Arc::new(move || {
-        wakes.fetch_add(1, Ordering::SeqCst);
-    }));
+    let (wake, woken) = mpsc::channel();
+    // Once the test is over, nobody listens.
+    mark.load(Arc::new(move || wake.send(()).unwrap_or(())));
     let Mark::Decoding(image) = &mark else { panic!("decoding, not {mark:?}") };
     assert_eq!(image.wait(), Ok([256, 256]), "the bundle's icon, 256 pixels a side");
-    assert!(woken.load(Ordering::SeqCst) > 0, "the window is woken to draw it");
+    // The image threads wake the window after the mark is ready, so the wake is waited for.
+    woken.recv_timeout(Duration::from_secs(10)).expect("the window is woken to draw it");
 
     assert!(mark.settle(), "decoded just now");
     assert!(mark.image().is_some() && mark.is_settled());

@@ -20,7 +20,7 @@ use super::SignIn;
 use crate::app::fake_web::FakeWeb;
 use crate::app::sync::{self, Revoker, Servers as AccountServers};
 use crate::app::{App, Mail, Outside, Source};
-use crate::testing::{call_sidebar, command, marked, press, settle, shows, type_text, window};
+use crate::testing::{command, press, settle, shows, type_text, window};
 
 const ICLOUD_PASSWORD: &str = "abcd-efgh-ijkl-mnop";
 
@@ -404,9 +404,6 @@ fn in_step(app: &App) -> bool {
 fn a_password_given_again_from_the_sidebar_is_kept_and_the_account_syncs_with_it() {
     let keychain = Arc::new(Watched::default());
     let (mut rt, woken) = signed_out(Takes, keychain.clone());
-    // The dock marks the mailboxes while the account asks; its key is in the sidebar, called up.
-    assert!(marked(&rt));
-    call_sidebar(&mut rt, &woken);
     click(&mut rt, &status_key(fixture::PERSONAL));
     let form = rt.state.account_sheet.form().expect("Password Required");
     assert!(matches!(form.purpose(), Purpose::Renew { account, .. } if *account == fixture::PERSONAL));

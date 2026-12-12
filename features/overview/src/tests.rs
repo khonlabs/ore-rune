@@ -1,6 +1,6 @@
 use ore_core::{Action, MailIntent, Timestamp, fixture};
 use ore_ui::{Contrast, Theme};
-use rune::{Cx, ElementInfo, Env, Runtime, el};
+use rune::{Cx, ElementInfo, Env, Runtime};
 
 use super::*;
 
@@ -35,13 +35,12 @@ impl OverviewHost for Host {
     }
 }
 
-/// The overview at the head of a page, as the board it leads holds it.
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(true, Contrast::Standard);
     rune_kit::root(el().w_full().h_full().child(super::view(host, scheme)), Vec::new())
 }
 
-/// The overview of `store`'s `scope`, on a page `width` points wide.
+/// The page on `store`'s `scope`, in a pane `width` points wide.
 fn pane(store: MailStore, scope: Scope, width: f32) -> Runtime<Host> {
     let host = Host { theme: Theme::ore(), store, scope, overview: Overview::default(), opened: Vec::new() };
     let mut rt = Runtime::new(host, view, (width, 1600.0), Env { system_dark: true, scale: 1.0 });
@@ -50,7 +49,7 @@ fn pane(store: MailStore, scope: Scope, width: f32) -> Runtime<Host> {
     rt
 }
 
-/// The overview of the demo's inboxes, on a page with room for the people beside the greeting.
+/// The page on the demo's inboxes, in a pane with room for its two lists side by side.
 fn demo() -> Runtime<Host> {
     pane(fixture::demo(), Scope::AllInboxes, 960.0)
 }
@@ -122,6 +121,7 @@ fn the_figure_is_the_unread_mail_the_sidebar_counts_from_the_people_who_wrote_it
     };
     assert_eq!(said(&rt, "overview-from"), people);
     assert!(find(&rt, "overview-caught-up").is_none());
+    assert_eq!(said(&rt, "overview-people-count"), glance.writers.len().to_string());
 }
 
 #[test]
@@ -187,38 +187,51 @@ fn a_press_on_a_person_opens_the_newest_of_theirs() {
 }
 
 #[test]
-fn everyone_who_waits_has_a_face_of_their_own_under_the_strips_name_newest_first() {
+fn everyone_who_waits_has_a_card_of_their_own_as_large_as_the_next() {
     let rt = demo();
     let glance = glance(&rt.state);
-    let people: Vec<ElementInfo> =
+    let cards: Vec<ElementInfo> =
         glance.writers.iter().map(|writer| element(&rt, &format!("overview-person-{}", writer.newest.0))).collect();
 
-    assert!(people.len() > 1, "the demo has more than one person waiting");
-    let [_, top, wide, tall] = people[0].rect;
-    for pair in people.windows(2) {
+    assert!(cards.len() > 1, "the demo has more than one person waiting");
+    let [_, top, wide, tall] = cards[0].rect;
+    for pair in cards.windows(2) {
         let [before, after] = [pair[0].rect, pair[1].rect];
         assert_eq!([after[1], after[2], after[3]], [top, wide, tall], "alike, on one line");
         assert!(after[0] >= before[0] + before[2], "one after another, newest first");
     }
-    let strip = element(&rt, "overview-people-strip").rect;
-    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("WAITING ON YOU") && e.rect[1] < strip[1]));
 }
 
 #[test]
-fn someone_with_several_unread_messages_says_how_many_and_which_is_newest() {
-    let mut store = fixture::demo();
-    let all = store.messages_in(Scope::AllInboxes).into_owned();
-    store.apply(&MailIntent::new(Action::MarkRead(false), all), Timestamp::UNIX_EPOCH).unwrap();
-    let rt = pane(store, Scope::AllInboxes, 960.0);
+fn a_press_on_what_was_flagged_opens_it() {
+    let mut rt = demo();
     let glance = glance(&rt.state);
-    let twice = glance.writers.iter().find(|writer| writer.unread > 1).expect("the demo has someone who wrote twice");
+    let kept = *glance.kept.first().expect("the demo has flagged mail");
+    let key = format!("overview-kept-{}", kept.0);
 
-    let named = label(&rt, &format!("overview-person-{}", twice.newest.0));
-    assert!(named.contains(&format!("{} unread messages, newest", twice.unread)), "{named:?}");
+    assert_eq!(said(&rt, "overview-kept-count"), glance.flagged.to_string());
+    assert!(label(&rt, &key).ends_with(", flagged"));
+    press(&mut rt, &key);
+    assert_eq!(rt.state.opened, [kept]);
 }
 
 #[test]
-fn it_sums_up_the_scope_the_board_shows_and_no_other() {
+fn a_press_on_a_file_opens_the_message_it_came_with() {
+    let mut rt = demo();
+    let glance = glance(&rt.state);
+    let carrying = *glance.carrying.first().expect("the demo has mail with files");
+    let key = format!("overview-file-{}", carrying.0);
+
+    assert_eq!(said(&rt, "overview-recent-files-count"), glance.with_files.to_string());
+    let message = rt.state.store.message(carrying).expect("the message");
+    let file = message.files().next().expect("its first file").file_name(ore_core::Platform::current());
+    assert_eq!(label(&rt, &key), format!("{file}, from {}", message.from.display_name()));
+    press(&mut rt, &key);
+    assert_eq!(rt.state.opened, [carrying]);
+}
+
+#[test]
+fn it_sums_up_the_scope_the_list_shows_and_no_other() {
     let scope = Scope::Mailbox(fixture::PERSONAL_INBOX);
     let rt = pane(fixture::demo(), scope, 960.0);
     let store = &rt.state.store;
@@ -227,7 +240,8 @@ fn it_sums_up_the_scope_the_board_shows_and_no_other() {
     assert_eq!(label(&rt, "overview-total"), format!("{} Messages", store.messages_in(scope).len()));
     let listed = store.messages_in(scope);
     let glance = glance(&rt.state);
-    assert!(glance.writers.iter().all(|writer| listed.contains(&writer.newest)), "who waits, waits on the board");
+    let shown = glance.waiting.iter().chain(&glance.kept).chain(&glance.carrying);
+    assert!(shown.into_iter().all(|id| listed.contains(id)), "all of it is in the list beside it");
 }
 
 #[test]
@@ -236,7 +250,7 @@ fn the_scope_is_counted_once_until_its_mail_changes() {
     let before = glance(&rt.state);
     assert!(Rc::ptr_eq(&before, &glance(&rt.state)), "kept while nothing changes");
 
-    let unread = before.writers.first().expect("unread mail").newest;
+    let unread = *before.waiting.first().expect("unread mail");
     rt.update(|host, _| {
         host.store.apply(&MailIntent::new(Action::MarkRead(true), [unread]), Timestamp::UNIX_EPOCH).unwrap();
     });
@@ -248,52 +262,48 @@ fn the_scope_is_counted_once_until_its_mail_changes() {
 }
 
 #[test]
-fn the_faces_it_shows_are_those_of_who_waits() {
+fn the_faces_it_shows_are_those_of_who_waits_and_of_what_was_flagged() {
     let rt = demo();
     let host = &rt.state;
     let glance = glance(host);
-    let from = |writer: &ore_core::glance::Writer| host.store.message(writer.newest).map(|m| m.from.email.as_str());
-    let expected: Vec<&str> = glance.writers.iter().filter_map(from).collect();
+    let from = |id: &MessageId| host.store.message(*id).map(|message| message.from.email.as_str());
+    let expected: Vec<&str> =
+        glance.writers.iter().map(|writer| &writer.newest).chain(&glance.kept).filter_map(from).collect();
 
     assert!(!expected.is_empty());
     assert_eq!(faces(host), expected);
 }
 
 #[test]
-fn the_people_stand_across_from_the_greeting_where_there_is_room_and_under_it_where_not() {
+fn the_two_lists_stand_side_by_side_where_there_is_room_and_one_over_the_other_where_not() {
     let roomy = demo();
-    let [greeting, people] = ["overview-greeting", "overview-people"].map(|key| element(&roomy, key).rect);
-    assert!(people[0] >= greeting[0] + GREETING_LEAST, "across from it");
-    assert!(people[1] < greeting[1] + greeting[3] && greeting[1] < people[1] + people[3], "on one line");
-    assert!((people[0] + people[2] - 960.0).abs() < 0.5, "at the page's far edge");
+    let [kept, files] = ["overview-kept", "overview-recent-files"].map(|key| element(&roomy, key).rect);
+    assert_eq!(kept[1], files[1], "side by side");
+    assert!((kept[2] - files[2]).abs() < 0.5, "each as wide as the other");
+    assert!(files[0] >= kept[0] + kept[2] + space::LG - 0.5, "a gap between them");
 
     let narrow = pane(fixture::demo(), Scope::AllInboxes, 440.0);
-    let [greeting, people] = ["overview-greeting", "overview-people"].map(|key| element(&narrow, key).rect);
-    assert!(people[1] >= greeting[1] + greeting[3], "under it");
+    let hero = element(&narrow, "overview-hero").rect;
+    let [kept, files] = ["overview-kept", "overview-recent-files"].map(|key| element(&narrow, key).rect);
+    assert!(files[1] >= kept[1] + kept[3], "one over the other");
+    assert_eq!([kept[0], kept[2]], [hero[0], hero[2]], "each as wide as the hero");
+    assert_eq!([files[0], files[2]], [hero[0], hero[2]]);
 }
 
 #[test]
-fn the_counts_stand_beside_the_figure_on_a_wide_page_and_under_it_on_a_narrow_one() {
-    let roomy = demo();
-    let [week, counts] = ["overview-week", "overview-counts"].map(|key| element(&roomy, key).rect);
-    assert!(counts[0] >= week[0] + week[2], "beside the week");
-    assert!(counts[1] < week[1] + week[3], "on its line");
+fn the_page_keeps_to_its_measure_in_the_middle_of_a_wide_pane_and_within_a_narrow_one() {
+    let wide = pane(fixture::demo(), Scope::AllInboxes, 1400.0);
+    let [x, _, across, _] = element(&wide, "overview-hero").rect;
+    assert!((across - (MEASURE - 2.0 * space::LG)).abs() < 0.5, "no wider than it reads well: {across}");
+    assert!((x + across / 2.0 - 700.0).abs() < 0.5, "in the middle of the pane");
 
-    let narrow = pane(fixture::demo(), Scope::AllInboxes, 440.0);
-    let [week, counts] = ["overview-week", "overview-counts"].map(|key| element(&narrow, key).rect);
-    assert!(counts[1] >= week[1] + week[3], "under it");
-}
-
-#[test]
-fn everything_keeps_within_the_page_and_the_hero_holds_what_is_its_own() {
-    for width in [360.0, 440.0, 960.0, 1400.0] {
+    for width in [360.0, 440.0, 960.0] {
         let rt = pane(fixture::demo(), Scope::AllInboxes, width);
-        for key in ["overview-greeting", "overview-hero", "overview-people"] {
+        for key in ["overview-greeting", "overview-hero", "overview-people", "overview-kept", "overview-recent-files"] {
             let [x, _, across, _] = element(&rt, key).rect;
-            assert!(x >= -0.5 && x + across <= width + 0.5, "{key} at {width}: {x}+{across}");
+            assert!(x >= space::LG - 0.5 && x + across <= width - space::LG + 0.5, "{key} at {width}: {x}+{across}");
         }
         let hero = element(&rt, "overview-hero").rect;
-        assert!((hero[2] - width).abs() < 0.5, "the hero runs the page's width at {width}");
         let inside = ["overview-where", "overview-week", "overview-counts"].map(|key| element(&rt, key).rect);
         for [x, y, across, tall] in inside {
             assert!(x >= hero[0] && x + across <= hero[0] + hero[2] + 0.5, "inside the hero at {width}");

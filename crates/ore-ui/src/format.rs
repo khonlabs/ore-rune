@@ -96,12 +96,6 @@ pub fn long_date(at: Timestamp) -> String {
     long_date_in(at, &zone())
 }
 
-/// The month a moment fell in, in the person's time zone: `March 2026`. For since when
-/// something goes on.
-pub fn month(at: Timestamp) -> String {
-    month_in(at, &zone())
-}
-
 /// A time of day, in the person's time zone: `14:05`. For a moment within the day, as when a
 /// message is tried again.
 pub fn time_of_day(at: Timestamp) -> String {
@@ -205,10 +199,6 @@ fn part_of_day_in(at: Timestamp, tz: &TimeZone) -> PartOfDay {
 fn long_date_in(at: Timestamp, tz: &TimeZone) -> String {
     let at: Zoned = at.to_zoned(tz.clone());
     at.strftime("%a %-d %b %Y, %H:%M").to_string()
-}
-
-fn month_in(at: Timestamp, tz: &TimeZone) -> String {
-    at.to_zoned(tz.clone()).strftime("%B %Y").to_string()
 }
 
 fn time_of_day_in(at: Timestamp, tz: &TimeZone) -> String {

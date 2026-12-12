@@ -19,13 +19,13 @@ use crate::app::fake_web::FakeWeb;
 use crate::app::sync::demo;
 use crate::app::{Mail, Outside};
 use crate::testing::{
-    click, command, go_to, press, reading, right_click, settle, shift_command, shows, texts, told, type_key, type_text,
-    typing, window,
+    click, command, press, press_tab, reading, right_click, settle, shift_command, shows, texts, told, type_key,
+    type_text, typing, window,
 };
 
-/// Goes to `half` by the dock.
+/// Presses the switch's segment for `half`.
 fn switch_to(rt: &mut Runtime<App>, woken: &Receiver<()>, half: Half) {
-    go_to(rt, woken, half);
+    press_tab(rt, woken, half.title());
 }
 
 fn shown(rt: &Runtime<App>, key: &str) -> bool {

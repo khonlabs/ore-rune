@@ -17,8 +17,7 @@ use super::*;
 use crate::app::fake_web::FakeWeb;
 use crate::shell;
 use crate::testing::{
-    call_sidebar, click, click_in_sidebar, command, demo, demo_window, press, reading, right_click, rows, settle,
-    shows, texts, told, typing, window,
+    click, command, demo, demo_window, press, reading, right_click, rows, settle, shows, texts, told, typing, window,
 };
 
 fn role(rt: &Runtime<App>, key: &str) -> Option<&'static str> {
@@ -160,7 +159,7 @@ fn clicking_a_row_opens_its_conversation_in_the_reader() {
 #[test]
 fn choosing_a_mailbox_in_the_sidebar_lists_its_messages() {
     let (mut rt, woken) = demo_window(Arc::default());
-    click_in_sidebar(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_SENT.0));
+    click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_SENT.0));
     assert_eq!(rt.state.scope, Scope::Mailbox(fixture::PERSONAL_SENT));
     let sent = rows(&rt.state);
     assert_eq!(sent.len(), 1);
@@ -170,7 +169,7 @@ fn choosing_a_mailbox_in_the_sidebar_lists_its_messages() {
 #[test]
 fn mail_in_trash_offers_to_come_back() {
     let (mut rt, woken) = demo_window(Arc::default());
-    click_in_sidebar(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_TRASH.0));
+    click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_TRASH.0));
     let trashed = rows(&rt.state)[0];
     click(&mut rt, &woken, &format!("message-{}", trashed.0));
     assert!(rt.find("reader-archive").is_none());
@@ -199,7 +198,7 @@ fn a_link_in_a_message_opens_in_the_browser() {
     click(&mut rt, &woken, &format!("message-{}", newest.0));
     let link = "https://design.ore.example/reader/round-2";
     // At the end of the message, below the fold: scrolled to first, as the person would, once the
-    // reader has come in on the stage.
+    // reader has come in beside the list.
     rt.settle_all();
     rt.frame(1.0 / 60.0);
     let ([x, y, w, h], _) = rt.presented(&format!("reader-{}", newest.0)).unwrap();
@@ -296,7 +295,7 @@ fn choosing_a_mailbox_in_the_sidebar_ends_the_search() {
     let (mut rt, woken) = demo_window(Arc::default());
     search(&mut rt, &woken, "providers");
     assert!(texts(&rt).iter().any(|t| t == "providers"), "the field holds the words");
-    click_in_sidebar(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_SENT.0));
+    click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_SENT.0));
     let sent = Scope::Mailbox(fixture::PERSONAL_SENT);
     assert_eq!(message_list::title(&rt.state), rt.state.store.title(sent));
     assert_eq!(rows(&rt.state), *rt.state.store.messages_in(sent));
@@ -359,7 +358,7 @@ fn while_the_mail_opens_nothing_says_the_mailboxes_are_empty() {
     );
     rt.frame(0.0);
     assert!(rt.find("mail-opening").is_some());
-    assert!(rt.find("message-list").is_none());
+    assert!(rt.find("list-reader").is_none());
     assert!(!rt.state.is_settled());
 }
 
@@ -453,8 +452,7 @@ fn how_the_sidebar_was_arranged_is_there_when_ore_opens_again() {
     let inbox = ore_feature_sidebar::row_key(Scope::Mailbox(INBOX));
     assert!(rt.find(&inbox).is_some());
 
-    // The account's header, in the sidebar called up, closes it.
-    call_sidebar(&mut rt, &woken);
+    // The account's header closes it.
     let header = rt
         .elements()
         .into_iter()

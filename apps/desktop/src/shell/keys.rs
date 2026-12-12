@@ -67,8 +67,6 @@ pub(crate) const GET_MAIL: Keys = Keys::chords(&[command(ChordKey::Char('n')).wi
 /// ⌘J: shows and hides the assistant beside the mail. A composer the keyboard is in takes the key
 /// first, to write with AI there.
 pub(crate) const ASSISTANT: Keys = Keys::chords(&[command(ChordKey::Char('j'))]);
-/// Escape: closes the open message, or lets go of the chosen ones, back to the board.
-pub(crate) const CLOSE_MESSAGE: Keys = Keys::chords(&[Chord::new(ChordKey::Escape)]);
 /// No keys.
 const NONE: Keys = Keys::chords(&[]);
 /// ⌘Z: takes back the last change.
@@ -105,7 +103,7 @@ const LIST: [(Action, Keys); 6] = [
     (Action::ChooseNext, Keys::chords(&[Chord::new(ChordKey::Down).with(ChordMod::Shift)])),
     (Action::ChoosePrevious, Keys::chords(&[Chord::new(ChordKey::Up).with(ChordMod::Shift)])),
     (Action::ChooseAll, Keys::chords(&[command(ChordKey::Char('a'))])),
-    (Action::CloseMessage, CLOSE_MESSAGE),
+    (Action::CloseMessage, Keys::chords(&[Chord::new(ChordKey::Escape)])),
 ];
 
 impl Action {
