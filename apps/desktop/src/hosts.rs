@@ -633,6 +633,10 @@ impl ComposerHost for App {
     fn set_up_assistant(&mut self) {
         App::set_up_assistant(self);
     }
+
+    fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
+        App::people_matching(self, typed, limit)
+    }
 }
 
 impl OutboxHost for App {

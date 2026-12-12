@@ -12,6 +12,7 @@ use rune::machine::{Attempt, Seq};
 use crate::assist::Assist;
 use crate::autosave::{Effect, Event, Saving};
 use crate::files::Unattached;
+use crate::suggestions::Suggesting;
 
 /// One of a composer's fields the person types in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -70,6 +71,8 @@ pub(crate) struct Writing {
     pub(crate) coming: Vec<Coming>,
     attempts: Seq,
     pub(crate) assist: Assist,
+    /// The people the address field being typed in suggests.
+    pub(crate) suggesting: Suggesting,
 }
 
 impl Writing {
@@ -93,6 +96,7 @@ impl Writing {
             coming: Vec::new(),
             attempts: Seq::default(),
             assist: Assist::default(),
+            suggesting: Suggesting::default(),
         }
     }
 

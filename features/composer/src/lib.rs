@@ -13,6 +13,9 @@
 //! Once the person has set up an assistant, a composer writes with it: the message as they tell
 //! it, or what they wrote over ([`ComposerHost::assist`], [`assisted`]).
 //!
+//! To, Cc and Bcc suggest people as a name or an address is typed in them, whom the person
+//! exchanges mail with ([`ComposerHost::people_matching`]).
+//!
 //! Its keys work while the keyboard is in it, before its fields see them: ⌘Return or ⇧⌘D sends,
 //! ⇧⌘A attaches files, ⇧⌘⌫ discards, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go
 //! to To, Cc, Bcc and Subject. The menu bar offers the same commands on the expanded composer ([`offers`],
@@ -31,10 +34,11 @@ mod keys;
 mod leaving;
 mod panel;
 mod start;
+mod suggestions;
 mod writing;
 
 use ore_ai::{AskId, Setup, Task};
-use ore_core::{AccountId, Draft, DraftId, MailStore, MessageId, OutgoingAttachment};
+use ore_core::{AccountId, Address, Draft, DraftId, MailStore, MessageId, OutgoingAttachment};
 use ore_ui::Scheme;
 use ore_ui::keys::ShortcutGroup;
 use rune::El;
@@ -79,6 +83,9 @@ pub trait ComposerHost: 'static {
     fn assist(&mut self, task: Task) -> AskId;
     /// Opens Settings on AI, for the person to finish setting the assistant up.
     fn set_up_assistant(&mut self);
+    /// Up to `limit` people `typed` could mean, for an address field to suggest: whom the person
+    /// exchanges mail with, never the person themselves.
+    fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address>;
 }
 
 /// Opens a composer for `request`, or brings forward the one already open for it. False when

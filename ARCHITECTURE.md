@@ -145,7 +145,9 @@ ore-rune/
 │   │                       `words`: วาด `ore_ai::Text` ให้การ์ดสรุปและคำแปล)
 │   ├── composer/           ore-feature-composer: dock ของ composer (ขยายทีละอัน, ย่อ, เต็มหน้าต่าง), field, ไฟล์ที่แนบ,
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง, ผู้ช่วยเขียน (`assist`: state machine `Assist`,
-│   │                       Write / Rewrite › (รวม Translate To ›), ⌘J)
+│   │                       Write / Rewrite › (รวม Translate To ›), ⌘J), คำแนะนำผู้รับใน To/Cc/Bcc แบบ Gmail
+│   │                       (`suggestions`: `Writing::suggesting`, `ComposerHost::people_matching`, PopupList ใต้ field;
+│   │                       ↑/↓ เลื่อน, Return/Tab ใส่ `ชื่อ <address>, `, Escape ปิด; ไม่แนะนำคนที่อยู่ใน To/Cc/Bcc แล้ว)
 │   ├── assistant/          ore-feature-assistant: แชตข้างเมล (`Panel`: แชตต่อ conversation หรือชุดเมลที่เลือก, state machine
 │   │                       `chat::Phase`), ชิปของเมลที่ model อ่าน, เมลอื่นที่เพิ่มเข้ามา (`adding`: `@` mention ใน field,
 │   │                       state machine `Adding`; ชิปแนะนำ; Add to Assistant จากเมนูของแถว), ไฟล์แนบที่เพิ่มให้ model
@@ -2327,15 +2329,16 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   event ในวันนั้น ถึง 0 หรือ 24 เมื่อข้ามเที่ยงคืน), `move_to(slot, zone)` (มีเวลา = คง zone เดิม, all-day = มีเวลาใน zone ของ
   ผู้ใช้; ผ่าน `set_time` ตัวเดียวกับ editor), `is_at(slot)`
 - **คนที่แขกอาจเป็น** (`ore_core::people`, `MailStore::meet_correspondents`, `CalendarStore::meet_guests`,
-  `draft::{typing_guest, choosing_guest}`) — `People` จำคนตาม address (ไม่สนตัวพิมพ์, เขียนตามที่พบครั้งแรก): พบบน event
+  `ore_core::{typing_entry, choosing_entry, is_complete_address}`) — `People` จำคนตาม address (ไม่สนตัวพิมพ์, เขียนตามที่พบครั้งแรก): พบบน event
   กี่ครั้ง ในเมลกี่ครั้ง และชื่อที่ถูกเรียก (`Met::{OnEvent, InMail}`; ชื่อหลายบรรทัดหรือเว้นวรรคหลายตัวเป็นชื่อเดียว, ชื่อที่เป็น
   address ไม่นับเป็นชื่อ, address ที่ส่งถึงไม่ได้ไม่นับ). `matching(typed, limit)`: ทุกคำที่พิมพ์ต้องเป็นต้นคำของชื่อหรือ
   address (`Needle` แบบ `Reach::Prefix` ของการค้น — ไม่สนเครื่องหมายเสียงและตัวพิมพ์, ภาษาไทยได้, domain เป็นคำหนึ่ง; ไม่มีคำ
   = ไม่มีใคร) เรียงคนที่พบบน event ก่อน แล้วที่พบในเมลบ่อยกว่า แล้วตาม address; ชื่อที่ให้คือชื่อที่ถูกเรียกบ่อยสุด (เท่ากัน =
   ชื่อที่ยาวกว่า แล้วตามตัวอักษร — ไม่ขึ้นกับลำดับที่พบ เพราะทั้งสอง store อ่านแบบไม่มีลำดับ). `meet_correspondents(people, newest)` = From/To/Cc ของเมล `newest` ฉบับล่าสุด (`select_nth_unstable` ไม่เรียง
   ทั้งหมด) ไม่นับเมลใน Junk และไม่เคยนับ Bcc; `meet_guests` = ผู้จัด (ยกเว้นผู้ใช้) และแขก (ยกเว้นผู้ใช้และห้อง) ของ event ที่
-  ไม่ถูกยกเลิก. ข้อความในช่องแขก: `typing_guest` = ส่วนที่กำลังพิมพ์ (หลัง `,` `;` `>` หรือ address ที่ครบแล้ว, อย่างน้อย 2 ตัว;
-  ไม่มีก็ `None`), `choosing_guest(typed, person)` แทนส่วนนั้นด้วย `ชื่อ <address>` (ชื่อที่ต้อง quote ถูก quote — อ่านกลับด้วย
+  ไม่ถูกยกเลิก. ข้อความในช่อง address (แขกของ event และ To/Cc/Bcc ของ composer ใช้ตัวเดียวกัน, `address/typing.rs`):
+  `typing_entry` = ส่วนที่กำลังพิมพ์ (หลัง `,` `;` `>` หรือ address ที่ครบแล้ว, อย่างน้อย 2 ตัว;
+  ไม่มีก็ `None`), `choosing_entry(typed, person)` แทนส่วนนั้นด้วย `ชื่อ <address>` (ชื่อที่ต้อง quote ถูก quote — อ่านกลับด้วย
   `read_guests` ได้คนเดิม). app (`App::people_matching`) สร้าง `People` จากปฏิทินและเมล 2,000 ฉบับล่าสุดทุกครั้งที่ถาม แล้ว
   `forget` ทุก address ของผู้ใช้ (`senders()` ของทุก account ตอนนั้น) — งานในหน่วยความจำที่มีขอบเขต ทำทุกตัวอักษรได้
   ไม่ต้องหน่วง
@@ -2686,7 +2689,7 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     8 คน ไม่นับคนที่อยู่ในรายชื่อแล้ว (`Draft::lists`) เป็น `PopupList` ใต้ช่อง กว้างเท่าช่อง (ขึ้นเหนือเมื่อข้างล่างไม่พอ;
     `non_blocking_dismiss`: กดที่อื่นได้เลยโดยรายการปิดเอง). state `Suggesting::{Hidden, Shown { people, active }}` แยกจาก `Over`
     เพราะไม่ได้บังหน้าต่าง: menu bar และ `is_asking` ไม่เปลี่ยน. คีย์ของช่อง (`on_key`): ↓/↑ เลื่อนแถวที่เลือก (วน, แถวแรก
-    เลือกไว้), Return เชิญคนนั้นทันทีด้วยชื่อ (`choosing_guest` แล้ว `add_typed`: ที่พิมพ์ไว้ก่อนหน้าเข้าด้วย ช่องว่าง), Escape
+    เลือกไว้), Return เชิญคนนั้นทันทีด้วยชื่อ (`choosing_entry` แล้ว `add_typed`: ที่พิมพ์ไว้ก่อนหน้าเข้าด้วย ช่องว่าง), Escape
     ปิดรายการโดยกินคีย์ (editor ยังอยู่จนกด Escape อีกครั้ง), Tab ปิดแล้วปล่อยให้ focus ไปต่อ; ระหว่าง IME composing หรือกด
     ⌘/⌃/⌥ ไม่ยุ่ง. ช่องบอก assistive technology ด้วย `auto_complete(List)` + `active_descendant` ของแถวที่เลือก; แถวหาคนด้วย
     address ที่จับไว้ตอนวาด ไม่ใช่ลำดับ. ปิดเมื่อเลือก, ไปเมล (`dismiss`) หรือข้อความไม่มีส่วนที่กำลังพิมพ์

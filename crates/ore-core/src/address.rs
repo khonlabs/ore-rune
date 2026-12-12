@@ -3,9 +3,11 @@ use std::fmt;
 
 mod idna;
 mod list;
+mod typing;
 
 pub use idna::ascii_domain;
 pub use list::{Typed, parse_typed, unescape_quoted_pairs};
+pub use typing::{choosing_entry, is_complete_address, typing_entry};
 
 /// A person or mailbox as a header names them: `Ploy Srisuk <ploy@example.com>`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]

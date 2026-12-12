@@ -98,6 +98,12 @@ impl ComposerHost for Host {
     fn set_up_assistant(&mut self) {
         self.set_up += 1;
     }
+
+    fn people_matching(&self, typed: &str, limit: usize) -> Vec<ore_core::Address> {
+        let mut people = ore_core::people::People::default();
+        self.store.meet_correspondents(&mut people, usize::MAX);
+        people.matching(typed, limit)
+    }
 }
 
 /// The message filed under `message_id`.

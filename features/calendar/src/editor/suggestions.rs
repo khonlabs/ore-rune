@@ -4,8 +4,7 @@
 //! Return invites the one highlighted, Escape sends it away. Choosing someone invites them at
 //! once, under their name, with any guests typed before them.
 
-use ore_calendar::draft::{choosing_guest, typing_guest};
-use ore_core::Address;
+use ore_core::{Address, choosing_entry, typing_entry};
 use ore_ui::space;
 use rune::{El, Key, KeyEvent, Tx};
 use rune_kit::{Kit, Placement, PopupItem, PopupList};
@@ -80,7 +79,7 @@ impl Suggesting {
 /// once nothing is being typed.
 pub(super) fn suggest<H: CalendarHost>(host: &mut H) {
     edit(host, |editor, host| {
-        editor.suggesting = match typing_guest(&editor.fields.guests.text) {
+        editor.suggesting = match typing_entry(&editor.fields.guests.text) {
             Some(typing) => {
                 // Asked for more than shown, as some may be on the event already.
                 let found = host.people_matching(typing, SUGGESTED + editor.draft.event().attendees.len());
@@ -123,7 +122,7 @@ pub(super) fn key<H: CalendarHost>(host: &mut H, ev: &KeyEvent, _: &mut Tx) -> b
 fn choose<H: CalendarHost>(host: &mut H, email: &str) {
     edit(host, |editor, host| {
         let Some(person) = editor.suggesting.person(email) else { return };
-        let typed = choosing_guest(&editor.fields.guests.text, person);
+        let typed = choosing_entry(&editor.fields.guests.text, person);
         super::show(&mut editor.fields.guests, &typed);
         editor.suggesting = Suggesting::Hidden;
         add_typed(editor, host);

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use ore_core::{Address, Typed, is_envelope_path, parse_typed, same_email};
+use ore_core::{Address, Typed, is_complete_address, parse_typed, same_email};
 
 use super::{Draft, add_organizer};
 use crate::event::{Attendee, Conference, new_event_id};
@@ -44,54 +44,9 @@ pub fn read_guests(typed: &str) -> Result<Vec<Address>, GuestError> {
     Ok(guests)
 }
 
-/// The fewest letters of a guest typed before people are suggested for them.
-const SUGGESTED_FROM: usize = 2;
-
-/// The guest still being typed at the end of `typed`, to suggest people for: what follows the last
-/// comma, semicolon, `>` or address typed in full, once it is two letters or more.
-pub fn typing_guest(typed: &str) -> Option<&str> {
-    let typing = typed[typing_from(typed)..].trim();
-    (typing.chars().count() >= SUGGESTED_FROM).then_some(typing)
-}
-
-/// `typed` with the guest still being typed ([`typing_guest`]) replaced by `person`, as a name and
-/// an address read back as one guest (`Ploy Srisuk <ploy@example.com>`), after the guests typed
-/// before it.
-pub fn choosing_guest(typed: &str, person: &Address) -> String {
-    let before = typed[..typing_from(typed)].trim_end();
-    match before {
-        "" => person.to_string(),
-        _ if before.ends_with([',', ';']) => format!("{before} {person}"),
-        _ => format!("{before}, {person}"),
-    }
-}
-
-/// Where the guest still being typed starts in `typed`: past the last comma, semicolon or `>`, and
-/// past any address typed in full after it.
-fn typing_from(typed: &str) -> usize {
-    let from = typed.rfind([',', ';', '>']).map_or(0, |at| at + 1);
-    let mut start = from;
-    let mut at = from;
-    for word in typed[from..].split_inclusive(char::is_whitespace) {
-        at += word.len();
-        if checked(Address::email(word.trim())).is_ok() {
-            start = at;
-        }
-    }
-    start
-}
-
-/// `address`, when it is one a calendar can invite: a local part, one `@` and a domain with a dot
-/// inside it, and nothing that would break the line it is written on.
+/// `address`, when it is one a calendar can invite: an address in full ([`is_complete_address`]).
 fn checked(address: Address) -> Result<Address, GuestError> {
-    let readable = address.email.split_once('@').is_some_and(|(local, domain)| {
-        !local.is_empty()
-            && !domain.contains('@')
-            && domain.contains('.')
-            && !domain.starts_with('.')
-            && !domain.ends_with('.')
-    });
-    match readable && is_envelope_path(&address.email) {
+    match is_complete_address(&address.email) {
         true => Ok(address),
         false => Err(GuestError::NotAnAddress(address.email)),
     }

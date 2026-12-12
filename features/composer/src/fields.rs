@@ -1,15 +1,16 @@
 //! A composer's fields: From while there is a choice, To with the Bcc button, Cc, Bcc while it
-//! shows, and Subject, each a quiet label beside its field over a hairline; then the message.
+//! shows, and Subject, each a quiet label beside its field over a hairline; then the message. The
+//! address fields suggest people as they are typed in ([`suggestions`]).
 
 use ore_core::{Account, AccountId, ends_line, joined_lines, pasted_entries, with_entries};
 use ore_ui::{Scheme, space};
-use rune::{ClipboardContent, El, Tx, col, el, row, text};
+use rune::{AutoComplete, ClipboardContent, El, KeyEvent, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextArea, TextInput};
 
-use crate::ComposerHost;
 use crate::asking::{Asking, ask, stop_asking};
 use crate::dock::ComposerId;
 use crate::writing::{Field, Writing};
+use crate::{ComposerHost, suggestions};
 
 /// The labels' column, wide enough for "Subject".
 const LABEL_WIDTH: f32 = 7.0 * space::GRID;
@@ -42,6 +43,7 @@ pub(crate) fn header<H: ComposerHost>(
     if writing.shows_bcc() {
         rows = rows.child(labelled(k, "Bcc", field::<H>(id, writing, Field::Bcc, k)));
     }
+    suggestions::view::<H>(id, writing, k, layer);
     rows.child(labelled(k, "Subject", field::<H>(id, writing, Field::Subject, k)))
 }
 
@@ -91,9 +93,22 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
         Field::Subject => input.text_style(k.ty.ui_medium),
         Field::Body => input,
     };
+    if suggestions::takes_people(field) {
+        input = input
+            .auto_complete(AutoComplete::List)
+            .active_descendant(suggestions::active_row(id, writing, field))
+            .on_key(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| {
+                suggestions::on_key(host, id, field, ev, tx.clock())
+            });
+    }
     input
         .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, field))
-        .on_change(move |host: &mut H, tx: &mut Tx| typed(host, id, field, tx.clock()))
+        .on_change(move |host: &mut H, tx: &mut Tx| {
+            typed(host, id, field, tx.clock());
+            if suggestions::takes_people(field) {
+                suggestions::suggest(host, id, field);
+            }
+        })
         .on_focus_change(move |host: &mut H, focused, _: &mut Tx| entered(host, id, field, focused))
         .on_input_paste(move |host: &mut H, content: &ClipboardContent, _: &mut Tx| {
             pasted(host, id, field, content.text())
