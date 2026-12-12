@@ -2809,8 +2809,10 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
   Ready เข้าที่ก่อน Ore จบ หรือที่ Restart to Update กำลังใส่อยู่ใส่ให้เสร็จ (รอไม่เกิน 20 s) ครั้งหน้าจึงเปิดตัวใหม่; headless ไม่แตะ feed: scene
   `settings-updates` และ `update-ready` (ปุ่มท้าย sidebar) ใช้ `DemoSoftware`; Linux ยังไม่มีแถว ปุ่ม หรือรายการในเมนู. Windows: `run()` เรียก `rune::single_instance` ก่อนเปิดหน้าต่าง (ลิงก์ `mailto:` ที่เปิด
   process ใหม่ไปถึง Ore ที่เปิดอยู่, demo ใช้ id ของมันเอง) และ `set_app_icon_resource(1)`; release ไม่มี console window
-- **release (`.github/workflows/release.yml`)** — workflow เดียวของ repo: ทุก push เข้า main build ทั้งสามแพลตฟอร์ม และ publish เองเมื่อ
-  version ของ workspace ยังไม่มี tag `v<version>` (publish สร้าง tag และ GitHub Release ให้) หรือ Run workflow + publish;
+- **release (`.github/workflows/release.yml`)** — workflow เดียวของ repo: push เข้า main เป็น release ตาม Conventional Commits ตั้งแต่ tag `v<version>`
+  ล่าสุด: `feat:` ขึ้น minor, `fix:` ขึ้น patch, `type!:` หรือ `BREAKING CHANGE:` ขึ้น major, อย่างอื่นไม่ release; ตั้ง version ตอน build ด้วย
+  `scripts/release/set-version.sh` (ไม่ commit); notes = `ReleaseNotes/<version>.html` ถ้ามี ไม่งั้นชื่อ `feat:`/`fix:` ตั้งแต่ tag ก่อน;
+  publish สร้าง tag และ GitHub Release ให้; หรือ Run workflow + publish;
   pull request ที่แก้ release ลองด้วย profile `release-quick` และไม่ publish; ไม่มี secret ของการ sign → Mac sign แบบ ad hoc
   (ตอนนี้ release แบบนี้: macOS ถามก่อนเปิดครั้งแรก และ keychain ถามใหม่หลังอัปเดตเพราะ ad hoc signature เปลี่ยนทุก build)
   - `scripts/release/macos.sh` (runner `macos-15`) — build `aarch64-apple-darwin` (macOS 13+), ประกอบ `Ore.app` จาก

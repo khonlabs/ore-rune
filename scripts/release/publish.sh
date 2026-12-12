@@ -7,8 +7,9 @@
 # Usage: scripts/release/publish.sh <folder>      (default target/dist/<version>)
 # UPDATES_DIR: the khonlabs/updates checkout, by default beside the ore folder this repo is in.
 #
-# Before each release, raise version in the root Cargo.toml's [workspace.package] and write
-# ReleaseNotes/<version>.html: an HTML fragment (no <html>/<body>), published as the page.
+# The notes are ReleaseNotes/<version>.html: an HTML fragment (no <html>/<body>), published as the page.
+# The release workflow picks the version and writes the notes when no pull request did
+# (.github/workflows/release.yml); by hand, set VERSION or raise Cargo.toml's and write them first.
 #
 # The files go in public/ore/releases/, not beside the Swift app's Sparkle feed in public/ore/: Sparkle's
 # generate_appcast adds every archive in that folder to its appcast, and would offer this build to the
