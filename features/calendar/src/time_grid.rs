@@ -25,7 +25,7 @@ use crate::details::Hang;
 use crate::dragging::{self, Grip, Scale, Spot};
 use crate::drawn::Drawn;
 use crate::header::show;
-use crate::look::Look;
+use crate::look::{Look, faded_before};
 use crate::{CalendarHalf, CalendarHost, Kind, actions, when};
 
 /// The ruler of hours beside the days, and the all-day lane's name.
@@ -197,7 +197,7 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         let Some(occurrence) = by_id.get(&bar.id) else { continue };
         let continues = continues(occurrence, page.days(), [bar.first, bar.last], zone);
         let picked = half.browsing().picked() == Some(&bar.id);
-        let look = Look::new(occurrence, store, zone, half.now(), picked, scheme);
+        let look = Look::new(occurrence, store, zone, faded_before(host), picked, scheme);
         let mut chip = chips::bar::<H>(occurrence, &look, continues, store, zone, scheme);
         if actions::may_move(occurrence, store) {
             chip = dragging::movable::<H>(chip, drag, bar.id.clone(), actions::may_copy(occurrence, store));
@@ -216,7 +216,7 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         && let Some(span) = span_items(std::slice::from_ref(ghost), page.days(), zone).first()
     {
         let continues = continues(ghost, page.days(), [span.first, span.last], zone);
-        let look = Look::new(ghost, store, zone, half.now(), true, scheme);
+        let look = Look::new(ghost, store, zone, faded_before(host), true, scheme);
         let chip = chips::lifted(chips::bar_shape(ghost, &look, continues, zone, scheme), &scheme.kit);
         let columns = [span.first, span.last + 1 - span.first, days];
         let key = "lifted-all-day";

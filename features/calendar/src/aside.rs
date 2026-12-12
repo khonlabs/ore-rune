@@ -9,7 +9,7 @@ use rune_kit::{IconButton, IconButtonVariant};
 use crate::details::Hang;
 use crate::drawn::Drawn;
 use crate::header::{reveal, show};
-use crate::look::Look;
+use crate::look::{Look, faded_before};
 use crate::{Aside, CalendarHost, Kind, listing, when};
 
 /// How wide the list is.
@@ -51,7 +51,8 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
     }
     for occurrence in events {
         let id = occurrence.id();
-        let look = Look::new(occurrence, host.calendars(), zone, half.now(), browsing.picked() == Some(&id), scheme);
+        let look =
+            Look::new(occurrence, host.calendars(), zone, faded_before(host), browsing.picked() == Some(&id), scheme);
         let key = format!("aside-{}", when::event_key(&id));
         half.drew(&id, &key, Hang::Beside);
         let listed = listing::event(occurrence, &look, day, zone, scheme)

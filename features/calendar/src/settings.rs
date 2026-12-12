@@ -1,5 +1,5 @@
 //! Settings › Calendar: how the calendar lays out its weeks and days, a second time zone beside
-//! its hours, and whether invitations the person declined stay on it. Settings shows it as one of
+//! its hours, whether invitations the person declined stay on it, and whether past events fade. Settings shows it as one of
 //! its pages; each choice takes effect as it is made ([`CalendarHost::make_calendar_choice`]).
 
 use std::sync::LazyLock;
@@ -84,12 +84,18 @@ pub fn settings_page<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) ->
         choices.declined,
         CalendarChoice::Declined,
     );
+    let dim_past = switch::<H>(
+        k,
+        ("Dim past events", "Events that have ended show faded."),
+        choices.dim_past,
+        CalendarChoice::DimPast,
+    );
     col()
         .w_full()
         .gap(space::LG)
         .child(section(k, "Layout", layout))
         .child(section(k, "Time Zones", vec![second_zone(host, k, layer)]))
-        .child(section(k, "Events", vec![declined]))
+        .child(section(k, "Events", vec![declined, dim_past]))
 }
 
 fn week_start<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {

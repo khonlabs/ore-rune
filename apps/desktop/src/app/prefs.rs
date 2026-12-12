@@ -52,6 +52,7 @@ const DAY_END_HOUR: &str = "calendar.day-end-hour";
 /// An IANA zone's name; empty for none.
 const SECOND_ZONE: &str = "calendar.second-zone";
 const SHOW_DECLINED: &str = "calendar.show-declined";
+const DIM_PAST: &str = "calendar.dim-past";
 const HOUR_HEIGHT: &str = "calendar.hour-height";
 /// Where the window was on the desktop, as `layout::Frame` writes it.
 const WINDOW_FRAME: &str = "window.frame";
@@ -199,6 +200,7 @@ fn calendar_choices(prefs: &Prefs) -> CalendarChoices {
         ),
         second_zone: prefs.get::<String>(SECOND_ZONE).filter(|zone| !zone.is_empty()).or(defaults.second_zone),
         declined: prefs.get(SHOW_DECLINED).unwrap_or(defaults.declined),
+        dim_past: prefs.get(DIM_PAST).unwrap_or(defaults.dim_past),
         hour_height: prefs.get(HOUR_HEIGHT).map(HourHeight::nearest).unwrap_or(defaults.hour_height),
     }
 }
@@ -324,6 +326,7 @@ impl Writer {
                 prefs.set(SECOND_ZONE, zone.as_deref().unwrap_or_default())
             }
             Preference::Calendar(CalendarChoice::Declined(on)) => prefs.set(SHOW_DECLINED, &on),
+            Preference::Calendar(CalendarChoice::DimPast(on)) => prefs.set(DIM_PAST, &on),
             Preference::Calendar(CalendarChoice::HourHeight(height)) => prefs.set(HOUR_HEIGHT, &height.whole()),
             Preference::Layout(layout) => layout
                 .frame

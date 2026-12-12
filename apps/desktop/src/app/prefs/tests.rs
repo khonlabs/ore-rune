@@ -162,6 +162,7 @@ fn the_calendar_opens_where_it_was_left_laid_out_as_chosen() {
         working_hours: WorkingHours::new(7, 16),
         second_zone: Some("Asia/Tokyo".to_owned()),
         declined: false,
+        dim_past: false,
         hour_height: HourHeight::nearest(80),
     };
     preferences.keep(Preference::Half(Half::Calendar));
@@ -173,6 +174,7 @@ fn the_calendar_opens_where_it_was_left_laid_out_as_chosen() {
         CalendarChoice::WorkingHours(chosen.working_hours),
         CalendarChoice::SecondZone(chosen.second_zone.clone()),
         CalendarChoice::Declined(chosen.declined),
+        CalendarChoice::DimPast(chosen.dim_past),
         CalendarChoice::HourHeight(chosen.hour_height),
     ] {
         preferences.keep(Preference::Calendar(choice));

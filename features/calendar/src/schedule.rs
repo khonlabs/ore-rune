@@ -13,7 +13,7 @@ use crate::day::day_number;
 use crate::details::Hang;
 use crate::drawn::Drawn;
 use crate::header::show;
-use crate::look::Look;
+use crate::look::{Look, faded_before};
 use crate::{CalendarHost, Kind, listing, when};
 
 /// How wide an event's row grows: room for its time, title, place and answer together, which a
@@ -73,7 +73,8 @@ fn day_events<H: CalendarHost>(host: &H, day: Date, events: &[&Occurrence], sche
     let mut section = col().key(key).w_full().child(heading);
     for occurrence in events {
         let id = occurrence.id();
-        let look = Look::new(occurrence, host.calendars(), zone, half.now(), browsing.picked() == Some(&id), scheme);
+        let look =
+            Look::new(occurrence, host.calendars(), zone, faded_before(host), browsing.picked() == Some(&id), scheme);
         let key = format!("schedule-{}", when::event_key_on(&id, day));
         half.drew(&id, &key, Hang::Under);
         let listed = listing::event(occurrence, &look, day, zone, scheme)

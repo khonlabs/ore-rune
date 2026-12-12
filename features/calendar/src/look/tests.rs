@@ -21,7 +21,14 @@ fn look(store: &CalendarStore, title: &str, picked: bool) -> Look {
 
 /// The event titled `title` as it looks on a dark window drawn at `contrast`.
 fn look_at(store: &CalendarStore, title: &str, picked: bool, contrast: Contrast) -> Look {
-    Look::new(&occurrence(store, title), store, &TimeZone::UTC, now(), picked, Theme::ore().scheme(true, contrast))
+    Look::new(
+        &occurrence(store, title),
+        store,
+        &TimeZone::UTC,
+        Some(now()),
+        picked,
+        Theme::ore().scheme(true, contrast),
+    )
 }
 
 /// `store` with `event` on the calendar it names.
@@ -85,6 +92,17 @@ fn past_and_declined_events_step_back_unless_picked() {
     let late = look(&store, "Late call", false);
     assert!(!late.past);
     assert_eq!(late.opacity(), 1.0);
+
+    let bright = Look::new(
+        &occurrence(&store, "Standup"),
+        &store,
+        &TimeZone::UTC,
+        None,
+        false,
+        Theme::ore().scheme(true, Contrast::Standard),
+    );
+    assert!(!bright.past, "past events kept bright, as the person chose");
+    assert_eq!(bright.opacity(), 1.0);
 
     let declined = look(&store, "Design review", false);
     assert_eq!(declined.answer, Answer::Declined);

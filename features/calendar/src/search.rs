@@ -21,7 +21,7 @@ use rune::{El, Key, KeyEvent, ScrollSpec, Selector, Shadow, TextEdit, Tx, col, r
 use rune_kit::TextInput;
 
 use crate::header::reveal;
-use crate::look::Look;
+use crate::look::{Look, faded_before};
 use crate::schedule::MEASURE;
 use crate::{CalendarHost, listing, when};
 
@@ -183,7 +183,7 @@ fn section<H: CalendarHost>(
             list = list.child(day_line(day, half.browsing().today(), scheme));
         }
         let id = occurrence.id();
-        let look = Look::new(occurrence, host.calendars(), zone, half.now(), false, scheme);
+        let look = Look::new(occurrence, host.calendars(), zone, faded_before(host), false, scheme);
         let listed = listing::event(occurrence, &look, day, zone, scheme)
             .key(format!("calendar-found-{}", when::event_key(&id)))
             .on_press(move |host: &mut H| reveal(host, id.clone(), day));
