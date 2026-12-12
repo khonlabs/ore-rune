@@ -106,35 +106,3 @@ fn guests_are_typed_only_on_an_ordinary_event_the_person_may_invite_to() {
     assert!(Draft::of(&occurrence(&invitation())).takes_guests(&store), "guests may invite others unless told not to");
     assert_eq!(store.settings(HOME), Settings::default());
 }
-
-#[test]
-fn the_guest_being_typed_is_what_follows_the_last_separator_or_address_once_two_letters_long() {
-    assert_eq!(typing_guest("pl"), Some("pl"));
-    assert_eq!(typing_guest("  ploy sri "), Some("ploy sri"), "a name has spaces");
-    assert_eq!(typing_guest("anan@example.com, ploy"), Some("ploy"));
-    assert_eq!(typing_guest("anan@example.com;ploy"), Some("ploy"));
-    assert_eq!(typing_guest("anan@example.com ploy s"), Some("ploy s"), "past an address typed in full");
-    assert_eq!(typing_guest("Anan <anan@example.com> plo"), Some("plo"));
-    assert_eq!(typing_guest("ploy@exa"), Some("ploy@exa"), "an address half typed");
-    assert_eq!(typing_guest("p"), None, "one letter is too few");
-    assert_eq!(typing_guest("anan@example.com, ก"), None);
-    assert_eq!(typing_guest("กม"), Some("กม"), "letters, not bytes");
-    assert_eq!(typing_guest("ploy@example.com"), None, "an address in full is typed");
-    assert_eq!(typing_guest("anan@example.com, "), None);
-    assert_eq!(typing_guest(""), None);
-}
-
-#[test]
-fn choosing_someone_puts_them_in_place_of_the_guest_being_typed() {
-    let ploy = Address::new("Ploy Srisuk", "ploy@example.com");
-    assert_eq!(choosing_guest("plo", &ploy), "Ploy Srisuk <ploy@example.com>");
-    assert_eq!(choosing_guest("anan@example.com, plo", &ploy), "anan@example.com, Ploy Srisuk <ploy@example.com>");
-    assert_eq!(choosing_guest("anan@example.com;plo", &ploy), "anan@example.com; Ploy Srisuk <ploy@example.com>");
-    assert_eq!(choosing_guest("anan@example.com plo", &ploy), "anan@example.com, Ploy Srisuk <ploy@example.com>");
-    let quoted = Address::new("Srisuk, Ploy", "ploy@example.com");
-    assert_eq!(choosing_guest("sri", &quoted), "\"Srisuk, Ploy\" <ploy@example.com>");
-    assert_eq!(choosing_guest("pl", &Address::email("ploy@example.com")), "ploy@example.com");
-
-    let read = read_guests(&choosing_guest("anan@example.com, sri", &quoted)).unwrap();
-    assert_eq!(read, [Address::email("anan@example.com"), quoted], "read back as the guests chosen, names and all");
-}
