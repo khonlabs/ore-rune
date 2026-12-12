@@ -101,10 +101,7 @@ impl Draft {
         zone: &TimeZone,
         random: &mut impl FnMut() -> u128,
     ) -> Option<Self> {
-        let calendar = store.default_calendar()?;
-        let minutes = store.settings(calendar.account).default_event_minutes;
-        let end = start.saturating_add(SignedDuration::from_mins(minutes.into())).unwrap_or(start);
-        Some(Self::new(new_event(calendar, EventTime::timed(start, end, zone.iana_name()), random)))
+        Self::new_at(store, usual_time(store, start, zone)?, random)
     }
 
     /// A draft of `occurrence`: its event at its own time.
@@ -352,6 +349,15 @@ fn add_organizer(attendees: &mut Vec<Attendee>, calendar: &Calendar) {
     }
     attendees
         .insert(0, Attendee { response: Response::Accepted, is_self: true, organizer: true, ..Attendee::new(email) });
+}
+
+/// From `start`, written in `zone`, as long as events of the account new ones go on usually are;
+/// None without a calendar to put one on.
+pub fn usual_time(store: &CalendarStore, start: Timestamp, zone: &TimeZone) -> Option<EventTime> {
+    let calendar = store.default_calendar()?;
+    let minutes = store.settings(calendar.account).default_event_minutes;
+    let end = start.saturating_add(SignedDuration::from_mins(minutes.into())).unwrap_or(start);
+    Some(EventTime::timed(start, end, zone.iana_name()))
 }
 
 #[cfg(test)]

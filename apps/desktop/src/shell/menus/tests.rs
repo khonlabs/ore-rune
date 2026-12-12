@@ -214,9 +214,11 @@ fn while_the_calendar_shows_the_bar_offers_its_views_pages_events_and_hours() {
     let calendar = [None, Some("File"), Some("Edit"), Some("View"), Some("Calendar"), Some("Event"), Some("Message")];
     assert_eq!(names, calendar);
     let laid_out: Vec<Vec<String>> = menus.iter().map(lines).collect();
-    assert_eq!(laid_out[1], ["New Event", "New Message", "—", "Save Event", "—", "Attach Files…", "Discard Draft"]);
+    let file = ["New Event", "Quick Event", "New Message", "—", "Save Event", "—", "Attach Files…", "Discard Draft"];
+    assert_eq!(laid_out[1], file);
     let key = |title: &str| items(&menus).into_iter().find(|offer| offer.title == title).unwrap().keys.menu_key();
     assert_eq!(key("New Event"), "mod+n".parse().ok());
+    assert_eq!(key("Quick Event"), "mod+alt+n".parse().ok());
     assert_eq!(key("New Message"), None, "its keys are New Event's while the calendar shows");
     assert_eq!(
         laid_out[3],

@@ -197,14 +197,14 @@ fn mail_toolbar(s: &App, scheme: &Scheme) -> Toolbar {
 }
 
 /// The calendar's toolbar: the buttons that refresh the calendars, which stands where the mail's
-/// Get Mail does, and add an event, the page it
+/// Get Mail does, and add an event in a sentence, its field hanging in `layer`, the page it
 /// shows, which opens Go to Date…'s month in `layer`, then the way to the pages around it and the
 /// views. The search field heads the calendar's sidebar.
 fn calendar_toolbar(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> Toolbar {
     Toolbar::new()
         .leading(halves(s, scheme))
         .leading(calendar::refresh_button(s, scheme))
-        .leading(calendar::new_event_button(s, scheme, s.choices.single_keys))
+        .leading(calendar::new_event_button(s, scheme, layer))
         .leading(calendar::heading(s, scheme, layer))
         .trailing(calendar::navigation(s, scheme, toolbar_spare(), layer))
 }

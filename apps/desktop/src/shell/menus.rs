@@ -86,7 +86,7 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
     let mut file = match s.half {
         Half::Mail => vec![window(Action::NewMessage)],
         Half::Calendar => {
-            let mut file = calendar(|command| command == Calendar::NewEvent);
+            let mut file = calendar(|command| matches!(command, Calendar::NewEvent | Calendar::QuickEvent));
             file.extend([window(Action::NewMessage), Entry::Separator]);
             file.extend(calendar(|command| command == Calendar::Save));
             file

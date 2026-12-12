@@ -430,6 +430,16 @@ pub(crate) const SCENES: &[Scene] = &[
         let day = s.calendar.half.browsing().page().first().saturating_add(jiff::Span::new().days(3));
         ore_feature_calendar::place_at(s, day, 13 * 60);
     }),
+    // Quick Event under the toolbar's +: a sentence, and the title and time it makes.
+    ("calendar-quick-event", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        ore_feature_calendar::type_quick_event(s, "Lunch with Mai tomorrow at noon");
+    }),
+    // Quick Event in Thai.
+    ("calendar-quick-event-thai", |s: &mut App| {
+        scene_calendar(s, CalendarView::Week);
+        ore_feature_calendar::type_quick_event(s, "ประชุมทีม วันจันทร์หน้า บ่าย 2 ถึง 4 โมงเย็น");
+    }),
     // Dragging in the month: the design review carried a week and a day on.
     ("calendar-drag-month", |s: &mut App| {
         scene_details_in(s, CalendarView::Month, "review");

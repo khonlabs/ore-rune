@@ -294,10 +294,11 @@ fn today(rt: &Runtime<App>) -> Vec<String> {
 }
 
 #[test]
-fn the_toolbars_new_event_is_added_with_command_s_and_taken_back_like_any_change() {
+fn a_new_event_is_added_with_command_s_and_taken_back_like_any_change() {
     let (mut rt, woken, _) = with_calendars();
     switch_to(&mut rt, &woken, Half::Calendar);
-    click(&mut rt, &woken, "calendar-new-event");
+    press(&mut rt, Key::Command('n'), command());
+    settle(&mut rt, &woken);
     assert!(shown(&rt, "calendar-editor"));
     click(&mut rt, &woken, "calendar-editor-title");
     type_text(&mut rt, "Lunch with Mika");
@@ -309,6 +310,24 @@ fn the_toolbars_new_event_is_added_with_command_s_and_taken_back_like_any_change
     assert_eq!(said(&rt), ["Event added"]);
 
     assert!(!typing(&mut rt), "the keyboard is the calendar's again, not a field's beside the editor");
+    press(&mut rt, Key::Command('z'), command());
+    settle(&mut rt, &woken);
+    assert!(!today(&rt).contains(&"Lunch with Mika".to_owned()), "⌘Z takes it back");
+}
+
+#[test]
+fn the_toolbars_plus_adds_an_event_in_a_sentence_taken_back_like_any_change() {
+    let (mut rt, woken, _) = with_calendars();
+    switch_to(&mut rt, &woken, Half::Calendar);
+    click(&mut rt, &woken, "calendar-new-event");
+    click(&mut rt, &woken, "calendar-quick-event-field");
+    type_text(&mut rt, "Lunch with Mika today");
+    press(&mut rt, Key::Enter, Mods::default());
+    settle(&mut rt, &woken);
+    assert!(!shown(&rt, "calendar-quick-event-field"), "added: the field closes");
+    assert!(today(&rt).contains(&"Lunch with Mika".to_owned()), "{:?}", today(&rt));
+    assert_eq!(said(&rt), ["Event added"]);
+
     press(&mut rt, Key::Command('z'), command());
     settle(&mut rt, &woken);
     assert!(!today(&rt).contains(&"Lunch with Mika".to_owned()), "⌘Z takes it back");

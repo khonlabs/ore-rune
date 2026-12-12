@@ -24,6 +24,7 @@ mod listing;
 mod look;
 mod month;
 mod page;
+mod quick_event;
 mod schedule;
 mod search;
 mod settings;
@@ -151,6 +152,8 @@ pub struct CalendarHalf {
     search: search::Search,
     /// Go to Date…'s month, under the page's title.
     go_to: go_to::GoToDate,
+    /// Quick Event's field, under the toolbar's +.
+    quick_event: quick_event::QuickEvent,
     /// Whether the View menu is open, the views folded into it while the header is narrow.
     view_menu: bool,
     /// Where the page drew each event when it was last drawn ([`CalendarHalf::drew`]): the
@@ -188,6 +191,7 @@ impl CalendarHalf {
             settings: settings::SettingsMenus::default(),
             search: search::Search::default(),
             go_to: go_to::GoToDate::default(),
+            quick_event: quick_event::QuickEvent::default(),
             view_menu: false,
             shown: RefCell::default(),
             notes: Selector::new(),
@@ -260,7 +264,7 @@ impl CalendarHalf {
     }
 
     /// Whether the calendar asks something over the window: a calendar's or an event's context
-    /// menu, a calendar's settings, Add Calendar, Go to Date…'s month, the View menu, whether to
+    /// menu, a calendar's settings, Add Calendar, Go to Date…'s month, Quick Event, the View menu, whether to
     /// open a link from an event's details, what a change to an event reaches, or whether to let
     /// go of the changes made in the editor. Nothing behind it moves by key or from the menu bar.
     pub fn is_asking(&self) -> bool {
@@ -269,6 +273,7 @@ impl CalendarHalf {
             || self.add_calendar.is_open()
             || self.event_menu.is_some()
             || self.go_to.is_open()
+            || self.quick_event.is_open()
             || self.view_menu
             || self.link_check.is_some()
             || self.asking != asking::Asking::Nothing
@@ -294,6 +299,7 @@ impl CalendarHalf {
         self.add_calendar.close();
         self.event_menu = None;
         self.go_to.close();
+        self.quick_event.close();
         self.view_menu = false;
         self.browsing.close_details();
         self.link_check = None;
@@ -376,6 +382,12 @@ pub fn ask_to_delete<H: CalendarHost>(host: &mut H) -> bool {
 /// takes new events.
 pub fn new_event<H: CalendarHost>(host: &mut H) -> bool {
     actions::new_event(host)
+}
+
+/// Opens Quick Event's field holding `words`, as if the person had typed them there. False when
+/// there is no calendar to add an event to.
+pub fn type_quick_event<H: CalendarHost>(host: &mut H, words: &str) -> bool {
+    quick_event::type_in(host, words)
 }
 
 /// Opens the picked event in the editor, as its Edit Event item does. False when nothing is picked,

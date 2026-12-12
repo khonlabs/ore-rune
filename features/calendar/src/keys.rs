@@ -1,6 +1,6 @@
 //! The calendar's keys, and what the menu bar offers of it ([`Command`]): New Event (c, Google
 //! Calendar's, or ⌘N, Apple Calendar's; the mail's New Message keys, which the calendar takes while
-//! it shows) and Save Event (⌘S) in the editor, the views (d, w, m, y and a, Google Calendar's, or
+//! it shows), Quick Event (⌥⌘N) and Save Event (⌘S) in the editor, the views (d, w, m, y and a, Google Calendar's, or
 //! ⌘1 to ⌘5, Apple Calendar's), Today (t, ⌘T), Go to Date… (g, ⇧⌘T), the pages either side (j and
 //! k, or ⌥⌘→ and ⌥⌘← on a Mac and Ctrl+PgDn and Ctrl+PgUp elsewhere, where ⌃⌥ with an arrow changes
 //! workspace, and ← and →), Refresh Calendars (⇧⌘N, the mail's Get All New Mail), how tall an hour
@@ -23,13 +23,15 @@ use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
 use crate::actions::{self, Actions};
 use crate::header::{move_page, show};
-use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, editor, go_to};
+use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, editor, go_to, quick_event};
 
 /// What the calendar does from a key or from the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Opens a new event in the editor.
     NewEvent,
+    /// Opens Quick Event's field, to add an event in a sentence.
+    QuickEvent,
     /// Saves the event in the editor.
     Save,
     /// Shows the view, around the same day.
@@ -111,11 +113,15 @@ impl Nudge {
 /// c or ⌘N: a new event.
 pub const NEW_EVENT: Keys = Keys::single('c').or(&[command('n')]);
 
+/// ⌥⌘N: Quick Event, a new event in a sentence.
+pub(crate) const QUICK_EVENT: Keys = Keys::chords(&[command_option(ChordKey::Char('n'))]);
+
 /// ⌘S: saves the event in the editor, whose Save button names it.
 pub(crate) const SAVE: Keys = Keys::chords(&[command('s')]);
 
 /// The editor, in the order the File menu offers it.
-const EDITING: [(Command, Keys); 2] = [(Command::NewEvent, NEW_EVENT), (Command::Save, SAVE)];
+const EDITING: [(Command, Keys); 3] =
+    [(Command::NewEvent, NEW_EVENT), (Command::QuickEvent, QUICK_EVENT), (Command::Save, SAVE)];
 
 /// The views, in the order the header and the View menu offer them.
 const VIEWS: [(Command, Keys); 5] = [
@@ -203,6 +209,7 @@ impl Command {
     pub(crate) fn title(self) -> &'static str {
         match self {
             Self::NewEvent => "New Event",
+            Self::QuickEvent => "Quick Event",
             Self::Save => "Save Event",
             Self::Show(kind) => kind.title(),
             Self::Today => "Go to Today",
@@ -286,6 +293,7 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
     let offer = |&(command, keys): &(Command, Keys)| {
         let (title, enabled) = match command {
             Command::NewEvent => (command.title(), store.default_calendar().is_some()),
+            Command::QuickEvent => (command.title(), store.default_calendar().is_some() && !half.quick_event.is_open()),
             Command::Save => match editor {
                 Some(editor) if editor.draft().is_new() => ("Add Event", half.editor.can_save()),
                 _ => (command.title(), half.editor.can_save()),
@@ -331,6 +339,7 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
     let editing = host.calendar_half().editor.is_open();
     match command {
         Command::NewEvent => actions::new_event(host),
+        Command::QuickEvent => quick_event::open(host),
         Command::Save => editor::save(host),
         Command::Show(kind) => show(host, kind),
         Command::Today => {
