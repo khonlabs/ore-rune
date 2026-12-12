@@ -819,3 +819,20 @@ fn another_mailbox_crossfades_the_list() {
     assert!(drawn(&rt, &from).is_none());
     assert_eq!(drawn(&rt, &to).map(|list| list.opacity), Some(1.0));
 }
+
+#[test]
+fn a_row_names_the_labels_it_wears_but_the_one_the_list_shows() {
+    let named = |rt: &Runtime<Host>, id: MessageId| {
+        let key = format!("message-{}", id.0);
+        let row = rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key.as_str()));
+        row.and_then(|row| row.label).unwrap_or_default()
+    };
+    let rt = window(Scope::Mailbox(fixture::WORK_INBOX));
+    let design = rt.state.store.messages_in(Scope::Mailbox(fixture::DESIGN))[0];
+    assert!(named(&rt, design).ends_with(", labelled Design"), "{}", named(&rt, design));
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|text| text == "Design"), "the chip shows");
+
+    let rt = window(Scope::Mailbox(fixture::DESIGN));
+    assert!(!named(&rt, design).contains("labelled"), "the list shows Design: no chip says so again");
+}

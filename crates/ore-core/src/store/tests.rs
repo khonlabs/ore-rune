@@ -667,3 +667,22 @@ pub(super) fn saved(changes: &Changes) -> Saved {
         secrets_to_forget: changes.secrets_to_forget().collect(),
     }
 }
+
+#[test]
+fn label_as_lists_the_persons_labels_and_how_many_wear_each() {
+    let mut store = store();
+    let a = add(&mut store, LABELS, &[L_INBOX, DESIGN], 100);
+    let b = add(&mut store, LABELS, &[L_INBOX, DESIGN, TRAVEL], 200);
+    let both = [store.message(a).unwrap(), store.message(b).unwrap()];
+    let listed: Vec<(MailboxId, Labeled)> = store.labels_for(&both).into_iter().map(|(m, l)| (m.id, l)).collect();
+    assert!(listed.iter().all(|(id, _)| store.mailbox(*id).unwrap().role == MailboxRole::Custom), "{listed:?}");
+    assert!(listed.contains(&(DESIGN, Labeled::Every)));
+    assert!(listed.contains(&(TRAVEL, Labeled::Some)));
+    assert_eq!(store.labels_of(store.message(b).unwrap()).iter().map(|m| m.id).collect::<Vec<_>>(), [DESIGN, TRAVEL]);
+
+    let f = add(&mut store, FOLDERS, &[PROJECTS], 300);
+    let folder = store.message(f).unwrap();
+    assert!(store.labels_for(&[folder]).is_empty(), "folders wear no labels");
+    assert!(store.labels_of(folder).is_empty());
+    assert!(store.labels_for(&[folder, store.message(a).unwrap()]).is_empty(), "two accounts");
+}

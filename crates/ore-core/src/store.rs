@@ -6,9 +6,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Attachment, Attachments, Body, Discarded, Draft, Mailbox, MailboxId, MailboxRole, Message,
-    MessageId, NewMessage, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef, Request, Scope, SentCopy,
-    ServerCopy, Stage, SyncScope, ThreadId, Unsendable, Upload,
+    Account, AccountId, Attachment, Attachments, Body, Discarded, Draft, Labeled, Mailbox, MailboxId, MailboxRole,
+    Message, MessageId, NewMessage, Organization, OutboxId, Progress, Queued, RemoteMailboxId, RemoteRef, Request,
+    Scope, SentCopy, ServerCopy, Stage, SyncScope, ThreadId, Unsendable, Upload,
 };
 
 mod accounts;
@@ -552,6 +552,41 @@ impl MailStore {
         } else {
             None
         }
+    }
+
+    /// The labels the person made that `messages` can wear, in sidebar order, each with how many
+    /// of them wear it: Gmail's Label as…. None when they are of more than one account, or of an
+    /// account whose mail lives in folders.
+    pub fn labels_for<'a>(&'a self, messages: &[&Message]) -> Vec<(&'a Mailbox, Labeled)> {
+        let Some(account) = messages.first().map(|m| m.account) else { return Vec::new() };
+        let labels = self.account(account).is_some_and(|a| a.organization == Organization::Labels);
+        if !labels || messages.iter().any(|m| m.account != account) {
+            return Vec::new();
+        }
+        self.mailboxes_of(account)
+            .filter(|mailbox| mailbox.role == MailboxRole::Custom)
+            .map(|mailbox| {
+                let wearing = messages.iter().filter(|m| m.mailboxes.contains(&mailbox.id)).count();
+                let labeled = match wearing {
+                    0 => Labeled::No,
+                    n if n == messages.len() => Labeled::Every,
+                    _ => Labeled::Some,
+                };
+                (mailbox, labeled)
+            })
+            .collect()
+    }
+
+    /// The labels the person made that `message` wears, in sidebar order: none for mail that
+    /// lives in folders, where where it is filed is where the list shows it.
+    pub fn labels_of(&self, message: &Message) -> Vec<&Mailbox> {
+        let labels = self.account(message.account).is_some_and(|a| a.organization == Organization::Labels);
+        if !labels {
+            return Vec::new();
+        }
+        self.mailboxes_of(message.account)
+            .filter(|mailbox| mailbox.role == MailboxRole::Custom && message.mailboxes.contains(&mailbox.id))
+            .collect()
     }
 
     /// The mailboxes `messages` can be moved to together, in sidebar order: their account's that

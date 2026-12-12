@@ -1,7 +1,8 @@
 //! The reader: the open message's conversation, oldest first, or, with several messages chosen, how
 //! many there are; nothing, while none is, for the list to take the room. What can be done with the
 //! chosen messages, one or several: file them (Archive, Junk, Trash, Move to…, back to the Inbox),
-//! mark them, or delete them for good once they are thrown away. Each is a [`MailIntent`] handed to
+//! label them (Label as…, where mail has labels), mark them, or delete them for good once they are
+//! thrown away. Each is a [`MailIntent`] handed to
 //! [`ReaderHost::apply`]; the reader never changes mail itself. The toolbar's buttons and the keys
 //! run the same [`Command`]s on the chosen messages, and a row's context menu runs them on its
 //! messages ([`open_menu`]); `;` and `:` open up and close the whole conversation ([`on_key`]).
@@ -44,6 +45,7 @@ mod chat;
 mod conversation;
 mod files;
 mod invitation;
+mod labeling;
 mod links;
 mod menu;
 mod offers;
@@ -290,6 +292,8 @@ enum Asking {
     FileMenu(FileMenu),
     /// Where to move these messages, the chosen ones: the Move to… menu is open.
     MoveTo(Vec<MessageId>),
+    /// Which labels these messages, the chosen ones, wear: the Label as… menu is open.
+    LabelAs(Vec<MessageId>),
     /// Whether to delete these messages for good.
     DeleteForever(Vec<MessageId>),
     /// What to do with messages in the list: their context menu is open.

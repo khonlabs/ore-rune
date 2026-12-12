@@ -1,6 +1,6 @@
 //! The context menu of messages in the list: a row's, or every chosen row's when the person
-//! presses one of them ([`Selection::menu_targets`]). It files, moves and marks them as the
-//! toolbar does, but acts on the messages it was opened on: opening it on a row that isn't chosen
+//! presses one of them ([`Selection::menu_targets`]). It files, moves, labels and marks them as
+//! the toolbar does, but acts on the messages it was opened on: opening it on a row that isn't chosen
 //! chooses nothing, so the message open in the reader stays open, unread mail stays unread. On
 //! one message it starts with the ways to answer it, or to go on with it when it is a draft.
 //!
@@ -19,17 +19,24 @@ use rune::{El, PointerPress, Tx, el};
 use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
 
 use crate::triage::{self, Command, Filing};
-use crate::{Asking, ReaderHost, answer, body, newest_first, summary, translation};
+use crate::{Asking, ReaderHost, answer, body, labeling, newest_first, summary, translation};
 
 /// The menu, open where the person pressed, on the messages it acts on.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MessagesMenu {
     messages: Vec<MessageId>,
     at: PointerPress,
-    /// Whether its Move to submenu is open.
-    moving: bool,
+    /// Which of its submenus is open, if one is.
+    submenu: Option<Submenu>,
     /// What it was opened on.
     on: Opened,
+}
+
+/// A submenu of the menu's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Submenu {
+    MoveTo,
+    LabelAs,
 }
 
 /// What a menu was opened on.
@@ -51,12 +58,12 @@ impl MessagesMenu {
 /// chosen message when `row` is one of them, else on `row` alone.
 pub fn open_menu<H: ReaderHost>(host: &mut H, row: MessageId, at: PointerPress) {
     let messages = host.selection().menu_targets(row);
-    host.reader_mut().asking = Some(Asking::Menu(MessagesMenu { messages, at, moving: false, on: Opened::Rows }));
+    host.reader_mut().asking = Some(Asking::Menu(MessagesMenu { messages, at, submenu: None, on: Opened::Rows }));
 }
 
 /// Opens the context menu of `message`'s bubble in the chat, where the person pressed it, `at`.
 pub(crate) fn open_on_bubble<H: ReaderHost>(host: &mut H, message: MessageId, at: PointerPress) {
-    let menu = MessagesMenu { messages: vec![message], at, moving: false, on: Opened::Bubble };
+    let menu = MessagesMenu { messages: vec![message], at, submenu: None, on: Opened::Bubble };
     host.reader_mut().asking = Some(Asking::Menu(menu));
 }
 
@@ -92,14 +99,14 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
     let targets = store.move_targets(messages);
     if !targets.is_empty() {
         let entries = triage::move_items::<H>(&targets, &ids, "menu-move-to", k).into_iter().map(MenuEntry::item);
-        let move_to = MenuItem::new("Move to")
-            .key("reader-menu-move")
-            .icon(&icons::FOLDER)
-            .submenu(entries.collect(), open.moving)
-            .on_submenu(set_moving::<H>)
-            // A press opens it too, not only resting the pointer on it or the keys.
-            .on_select(|host: &mut H| set_moving(host, true));
-        menu = menu.item(move_to);
+        let move_to = MenuItem::new("Move to").key("reader-menu-move").icon(&icons::FOLDER);
+        menu = menu.item(submenu::<H>(move_to, Submenu::MoveTo, entries.collect(), open.submenu));
+    }
+    let labels = store.labels_for(messages);
+    if !labels.is_empty() {
+        let entries = labeling::items::<H>(&labels, &ids, "menu-label-as", k).into_iter().map(MenuEntry::item);
+        let label_as = MenuItem::new("Label as").key("reader-menu-label").icon(&icons::LABEL);
+        menu = menu.item(submenu::<H>(label_as, Submenu::LabelAs, entries.collect(), open.submenu));
     }
     menu = menu.separator();
     for filing in triage::marking(messages) {
@@ -165,9 +172,22 @@ fn item<H: ReaderHost>((key, glyph, label, command): Filing, messages: &[Message
     }
 }
 
-fn set_moving<H: ReaderHost>(host: &mut H, moving: bool) {
+/// `item` as the trigger of submenu `which` of `entries`, open while `open` says it is.
+fn submenu<H: ReaderHost>(item: MenuItem, which: Submenu, entries: Vec<MenuEntry>, open: Option<Submenu>) -> MenuItem {
+    item.submenu(entries, open == Some(which))
+        .on_submenu(move |host: &mut H, shown: bool| show_submenu(host, which, shown))
+        // A press opens it too, not only resting the pointer on it or the keys.
+        .on_select(move |host: &mut H| show_submenu(host, which, true))
+}
+
+/// Opens submenu `which` (`shown`), or closes it when it is the one open.
+fn show_submenu<H: ReaderHost>(host: &mut H, which: Submenu, shown: bool) {
     if let Some(Asking::Menu(menu)) = &mut host.reader_mut().asking {
-        menu.moving = moving;
+        if shown {
+            menu.submenu = Some(which);
+        } else if menu.submenu == Some(which) {
+            menu.submenu = None;
+        }
     }
 }
 

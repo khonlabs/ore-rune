@@ -45,6 +45,13 @@ pub static FOLDER: Icon = Icon {
     body: r#"<path d="M2.5 4.5V12.5H13.5V6H8L6.5 4.5H2.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// A tag, for the labels the person puts on mail.
+pub static LABEL: Icon = Icon {
+    name: "ore-label",
+    view: 16.0,
+    body: r#"<path d="M2.5 3.5V8L8 13.5L13.5 8L8 2.5H3.5C2.95 2.5 2.5 2.95 2.5 3.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><circle cx="5.5" cy="5.5" r="1" fill="currentColor"/>"#,
+};
+
 pub static FLAG: Icon = Icon {
     name: "ore-flag",
     view: 16.0,

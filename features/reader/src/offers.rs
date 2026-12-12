@@ -29,7 +29,8 @@ pub enum Act {
 }
 
 /// Filing the chosen messages, as the menu bar lists it.
-const FILING: [Command; 5] = [Command::Archive, Command::Junk, Command::Trash, Command::MoveToInbox, Command::MoveTo];
+const FILING: [Command; 6] =
+    [Command::Archive, Command::Junk, Command::Trash, Command::MoveToInbox, Command::MoveTo, Command::LabelAs];
 
 /// Marking the chosen messages, as the menu bar lists it.
 const MARKING: [Command; 3] = [Command::MarkRead(true), Command::MarkRead(false), Command::ToggleFlag];

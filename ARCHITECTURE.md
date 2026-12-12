@@ -1716,6 +1716,13 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   Important, Drafts, Sent) ใน account เดียวกับทุกข้อความ และไม่ใช่ที่ที่ทุกข้อความอยู่แล้ว (`MailStore::move_targets`; ข้าม account
   ก็ย้ายไม่ได้) เรียงและเยื้องแบบ sidebar; store ก็ปฏิเสธ `Move` ไปที่อื่น (`StoreError::NotMovedInto`); บัญชี label: ย้ายออกจาก
   label ที่เปิดอยู่ด้วย (`Move { from }`)
+- **Label as… (`reader/labeling`)** — แบบ Gmail (l, ปุ่ม tag บน toolbar ถัดจาก Move to…, submenu "Label as" ใน context menu, เมนู
+  Message): `MailStore::labels_for(messages)` = label ที่ผู้ใช้สร้าง (`MailboxRole::Custom`) ของ account เดียวที่ใช้ label พร้อม
+  `Labeled { Every, Some, No }` — Every มีเครื่องหมายถูก, Some บอก "On some"; เลือกแล้ว `labeling::toggled` เป็น `Action::Labels` เดียว
+  (ทุกอันมีแล้ว → เอาออก ไม่งั้นติดให้ทุกอัน) ไม่ย้ายเมล undo ได้; account แบบ folder ไม่มีเมนูนี้. context menu เปิด submenu ทีละอัน
+  (`MessagesMenu::submenu: Option<Submenu>`). แถวใน list แสดง label ที่เมลติด (`MailStore::labels_of`) เป็น chip เงียบ ๆ (ขอบ
+  `border_muted`, ไม่มีสี — สีเป็นของคนและชนิดไฟล์) ก่อนหัวเรื่องไม่เกิน `MOST_CHIPS` (2) ยกเว้น label ที่ list แสดงอยู่ และชื่อของแถวบอก
+  "labelled …"
 - **Delete Forever** — เฉพาะเมลใน Trash/Junk; Dialog ที่ Cancel เป็นปุ่ม default (Return = เก็บไว้) บอกหัวเรื่องเมื่อมีข้อความเดียว
   และจำนวนเมื่อหลายข้อความ
 - **คีย์เดี่ยว** แบบ Gmail (e ! # i ⇧I ⇧U s v, ⌫/⌦ = Trash; `;` `:` เปิด/ยุบทั้ง conversation) และ chord แบบ Apple Mail

@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use ore_core::search::word_ranges;
 use ore_core::selection::Event as Choice;
-use ore_core::{Message, MessageId, Timestamp};
+use ore_core::{Message, MessageId, Scope, Timestamp};
 use ore_ui::face::Face;
 use ore_ui::{Scheme, format, icons, space, surface, widgets};
 use rune::{El, Mods, PointerPress, Tx, col, el, icon, row, text};
@@ -49,7 +49,14 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
         .logo(host.logo(&message.from.email))
         .ringed(!message.is_read())
         .build(scheme);
-    let row = carrying::source::<H>(content::<H>(message, found, look, face, scheme, now), id, scheme);
+    // The labels it wears besides the one the list shows, as Gmail's chips before the subject.
+    let labels: Vec<String> = store
+        .labels_of(message)
+        .into_iter()
+        .filter(|label| host.scope() != Scope::Mailbox(label.id))
+        .map(|label| label.title().to_owned())
+        .collect();
+    let row = carrying::source::<H>(content::<H>(message, &labels, found, look, face, scheme, now), id, scheme);
     if store.is_draft(id) { row.on_double_press(move |host: &mut H| host.edit_draft(id)) } else { row }
 }
 
@@ -69,6 +76,7 @@ struct Look {
 /// Row `m` as it looks, beside its sender's `face`.
 fn content<H: MessageListHost>(
     m: &Message,
+    labels: &[String],
     found: Option<Found>,
     look: Look,
     face: El,
@@ -102,16 +110,24 @@ fn content<H: MessageListHost>(
     }
     top = top.child(text(format::short_date(m.received, now)).font(k.ty.small).color(c.text_muted));
 
+    let subject_line = labels
+        .iter()
+        .take(MOST_CHIPS)
+        .fold(row().w_full().gap(space::XS).center_y(), |line, label| line.child(chip(label, scheme)))
+        .child(marked(|marks| &marks.subject, subject).font(weight).color(ink).truncate().grow(1.0).min_w(0.0));
     let lines = col()
         .grow(1.0)
         .shrink()
         .child(top)
-        .child(marked(|marks| &marks.subject, subject).font(weight).color(ink).truncate())
+        .child(subject_line)
         .child(marked(|marks| &marks.body, body).font(k.ty.small).color(c.text_faint).truncate());
 
     let id = m.id;
     // The ring says a row is unread to the eye; its name says so to assistive technology.
-    let name = if m.is_read() { format!("{sender}, {subject}") } else { format!("Unread, {sender}, {subject}") };
+    let mut name = if m.is_read() { format!("{sender}, {subject}") } else { format!("Unread, {sender}, {subject}") };
+    if !labels.is_empty() {
+        name = format!("{name}, labelled {}", labels.join(", "));
+    }
     let mut r = row()
         .w_full()
         .h(ROW_HEIGHT)
@@ -143,6 +159,26 @@ fn content<H: MessageListHost>(
     }
     r
 }
+
+/// How many label chips a row shows before its subject: more would leave the subject no room.
+const MOST_CHIPS: usize = 2;
+
+/// A label the message wears, as a quiet chip: its name, edged, in the muted ink.
+fn chip(label: &str, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    text(label.to_owned())
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .truncate()
+        .max_w(CHIP_WIDEST)
+        .px(space::XS)
+        .radius(k.radius.sm)
+        .border(1.0, k.c.border_muted)
+        .shrink()
+}
+
+/// How wide a chip grows before its name is cut short.
+const CHIP_WIDEST: f32 = 96.0;
 
 /// How thick the outline of a row a context menu acts on is.
 const MENU_OUTLINE: f32 = 2.0;
