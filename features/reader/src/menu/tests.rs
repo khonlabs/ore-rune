@@ -182,3 +182,18 @@ fn the_menu_labels_mail_that_has_labels_from_its_own_submenu() {
     right_click(&mut rt, rows[1]);
     assert!(rt.find("reader-menu-label").is_none(), "mail in folders has no labels");
 }
+
+#[test]
+fn the_menu_mutes_a_conversation_and_offers_to_unmute_it_after() {
+    let (mut rt, rows) = inbox();
+    right_click(&mut rt, rows[1]);
+    assert!(texts(&rt).iter().any(|t| t == "Mute"));
+    pick(&mut rt, "reader-menu-mute");
+    assert!(rt.state.store.is_muted(rows[1]));
+    assert!(!mailboxes(&rt, rows[1]).contains(&fixture::PERSONAL_INBOX), "archived");
+
+    right_click(&mut rt, rows[1]);
+    assert!(texts(&rt).iter().any(|t| t == "Unmute"));
+    pick(&mut rt, "reader-menu-mute");
+    assert!(!rt.state.store.is_muted(rows[1]));
+}

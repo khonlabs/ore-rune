@@ -48,6 +48,9 @@ pub enum Action {
     Snooze {
         until: Timestamp,
     },
+    /// Muted, its conversation out of the inbox as Archive files it and kept out of it as more
+    /// comes; or no longer muted, left where it is ([`crate::MailStore::keep_muted_out`]).
+    Mute(bool),
     /// Gone for good. Can't be undone.
     DeleteForever,
 }
@@ -58,7 +61,13 @@ impl Action {
     pub fn is_triage(&self) -> bool {
         matches!(
             self,
-            Self::Archive | Self::Trash | Self::MarkJunk | Self::MoveToInbox | Self::Move { .. } | Self::Snooze { .. }
+            Self::Archive
+                | Self::Trash
+                | Self::MarkJunk
+                | Self::MoveToInbox
+                | Self::Move { .. }
+                | Self::Snooze { .. }
+                | Self::Mute(true)
         )
     }
 

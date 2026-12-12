@@ -28,7 +28,7 @@ fn the_menu_bar_is_offered_answering_filing_marking_and_the_conversation() {
     assert_eq!(answering, [("Reply", true), ("Reply All", true), ("Forward", true)]);
     assert_eq!(
         titles(&filing),
-        ["Archive", "Move to Junk", "Move to Trash", "Move to Inbox", "Move to…", "Label as…", "Snooze…"]
+        ["Archive", "Move to Junk", "Move to Trash", "Move to Inbox", "Move to…", "Label as…", "Snooze…", "Mute"]
     );
     assert_eq!(titles(&marking), ["Mark as Read", "Mark as Unread", "Flag"]);
     assert_eq!(

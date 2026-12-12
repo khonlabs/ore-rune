@@ -17,7 +17,7 @@ use ore_core::{
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::codec::{Field, IMAP, SMTP, Tagged, key, list, micros, provider_tag, scope};
-use crate::{Error, chats, outbox, requests, scrub, search, secrets, snoozes};
+use crate::{Error, chats, mutes, outbox, requests, scrub, search, secrets, snoozes};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for record in changes.accounts() {
@@ -47,6 +47,7 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
     outbox::save(tx, changes)?;
     requests::save(tx, changes)?;
     snoozes::save(tx, changes)?;
+    mutes::save(tx, changes)?;
     secrets::save(tx, changes)?;
     for (account, read, progress) in changes.progress() {
         self::progress(tx, account, read, progress)?;

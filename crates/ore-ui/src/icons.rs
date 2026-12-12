@@ -443,6 +443,13 @@ pub static BELL: Icon = Icon {
     body: r#"<path d="M4 11V7.5C4 5.29 5.79 3.5 8 3.5C10.21 3.5 12 5.29 12 7.5V11L13 12H3L4 11Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M6.75 13.75C7 14.2 7.47 14.5 8 14.5C8.53 14.5 9 14.2 9.25 13.75M8 2V3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
 };
 
+/// A bell struck through: a conversation muted, whatever comes to it kept out of the inbox.
+pub static MUTE: Icon = Icon {
+    name: "ore-mute",
+    view: 16.0,
+    body: r#"<path d="M4 11V7.5C4 5.29 5.79 3.5 8 3.5C10.21 3.5 12 5.29 12 7.5V11L13 12H3L4 11Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M6.75 13.75C7 14.2 7.47 14.5 8 14.5C8.53 14.5 9 14.2 9.25 13.75M8 2V3.5M2.5 2.5L13.5 13.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
 /// An arrow out of a box: open what this is about somewhere else, as an event on its calendar's
 /// own pages.
 pub static OPEN_OUTSIDE: Icon = Icon {

@@ -666,6 +666,7 @@ pub(super) fn saved(changes: &Changes) -> Saved {
         uploads: changes.messages().filter_map(|m| Some((m.id, changes.upload(m.id)?.clone()))).collect(),
         secrets_to_forget: changes.secrets_to_forget().collect(),
         snoozes: changes.messages().filter_map(|m| Some((m.id, changes.snoozed(m.id)?))).collect(),
+        mutes: changes.messages().filter(|m| changes.muted(m.id)).map(|m| m.id).collect(),
     }
 }
 

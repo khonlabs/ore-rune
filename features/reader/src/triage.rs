@@ -30,6 +30,8 @@ pub enum Command {
     LabelAs,
     /// The Snooze menu: the times they can be set aside until, while they are kept.
     Snooze,
+    /// Their conversations muted while any isn't, while they are kept; unmuted once all are.
+    Mute,
     /// When they are all in Junk or all in Trash, the question whether to delete them for good.
     DeleteForever,
 }
@@ -48,6 +50,7 @@ impl Command {
             Self::MoveTo => "Move to…",
             Self::LabelAs => "Label as…",
             Self::Snooze => "Snooze…",
+            Self::Mute => "Mute or Unmute",
             Self::DeleteForever => "Delete Forever…",
         }
     }
@@ -57,7 +60,7 @@ impl Command {
 /// Gmail's single keys, so habits carry over, and Apple Mail's chords, which work whether or not
 /// single keys are on: ⌃⌘A archives and ⌃⌘I moves to the Inbox on a Mac alone ([`on_mac`]), and
 /// Delete moves to Trash, ⌫ or ⌦.
-const KEYS: [(Command, Keys); 10] = [
+const KEYS: [(Command, Keys); 11] = [
     (Command::Archive, Keys::single('e').or(on_mac(&[command('a').with(ChordMod::Ctrl)]))),
     (Command::Junk, Keys::single('!').or(&[command('j').with(ChordMod::Shift)])),
     (Command::Trash, Keys::single('#').or(&[Chord::new(ChordKey::Backspace), Chord::new(ChordKey::Delete)])),
@@ -65,6 +68,7 @@ const KEYS: [(Command, Keys); 10] = [
     (Command::MoveTo, Keys::single('v')),
     (Command::LabelAs, Keys::single('l')),
     (Command::Snooze, Keys::single('b')),
+    (Command::Mute, Keys::single('m')),
     (Command::MarkRead(true), Keys::single('I').or(&[command('u').with(ChordMod::Shift)])),
     (Command::MarkRead(false), Keys::single('U').or(&[command('u').with(ChordMod::Alt)])),
     (Command::ToggleFlag, Keys::single('s').or(&[command('l').with(ChordMod::Shift)])),
@@ -100,6 +104,8 @@ pub(crate) fn offer(store: &MailStore, command: Command, messages: &[&Message]) 
         Command::Trash if lie() == Some(Discarded::Trash) => "Delete Forever…",
         Command::ToggleFlag if !messages.is_empty() && all_flagged(messages) => "Unflag",
         Command::ToggleFlag => "Flag",
+        Command::Mute if all_muted(store, messages) => "Unmute",
+        Command::Mute => "Mute",
         command => command.title(),
     };
     let enabled = match command {
@@ -107,6 +113,7 @@ pub(crate) fn offer(store: &MailStore, command: Command, messages: &[&Message]) 
         Command::MoveTo => !store.move_targets(messages).is_empty(),
         Command::LabelAs => !store.labels_for(messages).is_empty(),
         Command::Snooze => !messages.is_empty() && lie().is_none(),
+        Command::Mute => muting(store, messages).is_some(),
         Command::DeleteForever => lie().is_some(),
         _ => !messages.is_empty(),
     };
@@ -180,6 +187,9 @@ fn outcome(store: &MailStore, command: Command, messages: &[&Message]) -> Outcom
         Command::LabelAs => return Outcome::Nothing,
         Command::Snooze if discarded.is_none() => return Outcome::Ask(Asking::Snooze(ids)),
         Command::Snooze => return Outcome::Nothing,
+        Command::Mute if all_muted(store, messages) => Action::Mute(false),
+        Command::Mute if discarded.is_none() => Action::Mute(true),
+        Command::Mute => return Outcome::Nothing,
     };
     Outcome::Apply(MailIntent::new(action, ids))
 }
@@ -195,6 +205,23 @@ pub(crate) fn discarded(store: &MailStore, messages: &[&Message]) -> Option<Disc
 
 fn all_flagged(messages: &[&Message]) -> bool {
     messages.iter().all(|m| m.is_flagged())
+}
+
+/// Whether the conversations of `messages` are all muted.
+fn all_muted(store: &MailStore, messages: &[&Message]) -> bool {
+    !messages.is_empty() && messages.iter().all(|m| store.is_muted(m.id))
+}
+
+/// The button that mutes the conversations of `messages` while they are kept and any isn't
+/// muted, or unmutes them once all are. `None` for mail thrown away that isn't muted.
+pub(crate) fn muting(store: &MailStore, messages: &[&Message]) -> Option<Filing> {
+    if all_muted(store, messages) {
+        Some(("mute", &icons::MUTE, "Unmute", Command::Mute))
+    } else if !messages.is_empty() && discarded(store, messages).is_none() {
+        Some(("mute", &icons::MUTE, "Mute", Command::Mute))
+    } else {
+        None
+    }
 }
 
 fn any_unread(messages: &[&Message]) -> bool {

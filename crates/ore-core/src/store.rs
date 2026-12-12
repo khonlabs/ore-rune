@@ -18,6 +18,7 @@ mod drafts;
 mod index;
 mod journal;
 mod listing;
+mod muting;
 mod outbox;
 mod people;
 mod requests;
@@ -155,6 +156,8 @@ pub struct MailStore {
     secrets_to_forget: BTreeSet<AccountId>,
     /// When each snoozed message comes back to its inbox.
     snoozes: BTreeMap<MessageId, Timestamp>,
+    /// The messages muted with their conversations.
+    mutes: BTreeSet<MessageId>,
     index: Index,
     threads: Threads,
     journal: Journal,
@@ -196,6 +199,8 @@ pub struct Saved {
     pub secrets_to_forget: Vec<AccountId>,
     /// When each snoozed message was to come back to its inbox.
     pub snoozes: Vec<(MessageId, Timestamp)>,
+    /// The messages muted with their conversations.
+    pub mutes: Vec<MessageId>,
 }
 
 impl MailStore {
@@ -257,6 +262,9 @@ impl MailStore {
         for (id, until) in saved.snoozes {
             store.restore_snooze(id, until)?;
         }
+        for id in saved.mutes {
+            store.restore_mute(id)?;
+        }
         store.journal = Journal::default();
         Ok(store)
     }
@@ -294,6 +302,7 @@ impl MailStore {
                 waiting: self.servers.waiting.get(&id).copied(),
                 upload: self.servers.uploads.get(&id).cloned(),
                 snoozed: self.snoozes.get(&id).copied(),
+                muted: self.mutes.contains(&id),
             });
             changes.record_message(id, record);
         }
@@ -696,6 +705,7 @@ impl MailStore {
         self.threads.leave(id, message.thread);
         self.drafts.remove(&id);
         self.snoozes.remove(&id);
+        self.mutes.remove(&id);
         self.servers.forget(message.account, id);
         self.journal.messages.insert(id);
         self.journal.bodies.remove(&id);

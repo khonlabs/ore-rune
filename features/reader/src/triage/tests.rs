@@ -256,3 +256,26 @@ fn mail_in_folders_has_no_label_as() {
     assert!(rt.find("reader-label").is_none());
     assert!(!run_now(&mut rt, Command::LabelAs));
 }
+
+#[test]
+fn m_mutes_the_conversation_as_gmail_has_it_and_again_unmutes_it() {
+    let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    rt.update(|host, _| host.single_keys = true);
+    settle(&mut rt);
+    assert!(rt.find("reader-muted").is_none());
+    assert!(type_key(&mut rt, 'm'));
+    assert!(rt.state.store.is_muted(open));
+    assert!(!mailboxes(&rt, open).contains(&fixture::PERSONAL_INBOX), "out of the inbox");
+    assert!(rt.find("reader-muted").is_some(), "the subject says it is muted");
+
+    assert!(type_key(&mut rt, 'm'));
+    assert!(!rt.state.store.is_muted(open), "unmuted");
+    assert!(!mailboxes(&rt, open).contains(&fixture::PERSONAL_INBOX), "left where it is");
+}
+
+#[test]
+fn mail_thrown_away_is_not_muted() {
+    let (mut rt, _) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    assert!(run_now(&mut rt, Command::Trash));
+    assert!(!run_now(&mut rt, Command::Mute));
+}
