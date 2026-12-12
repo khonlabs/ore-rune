@@ -10,7 +10,8 @@
 //! shows its details, Edit Event (⌘E), Duplicate Event (⌘D), Join Video Call (⇧⌘J), Email
 //! Guests…, Accept, Maybe and Decline, ⌥ with an arrow moves it a quarter hour earlier or later or
 //! to the day before or after, as dragging it would, Delete Event (⌫, ⌦ or ⌘⌫, the mail's Trash and
-//! Apple Calendar's), and Escape lets go of it. While the editor is open, what would change the
+//! Apple Calendar's), Copy, Cut and Paste Event (⌘C, ⌘X, ⌘V, text's while it is typed or
+//! selected), and Escape lets go of it. While the editor is open, what would change the
 //! event picked behind it waits: its details, its answer, its time, deleting it. One table: the
 //! window runs presses through it while the calendar shows, Settings lists it and the menu bar
 //! offers it. A field being typed in keeps the keys held without ⌘, ⌃ or ⌥, and ⌥ with the arrows,
@@ -23,7 +24,7 @@ use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
 use crate::actions::{self, Actions};
 use crate::header::{move_page, show};
-use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, editor, go_to, quick_event};
+use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, clipboard, editor, go_to, quick_event};
 
 /// What the calendar does from a key or from the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +66,12 @@ pub enum Command {
     Decline,
     /// Moves the event picked a step.
     Nudge(Nudge),
+    /// Keeps the event picked to paste.
+    Copy,
+    /// Keeps the event picked to paste, and deletes it.
+    Cut,
+    /// Adds a copy of the event kept.
+    Paste,
     /// Deletes the event picked.
     Delete,
     /// Lets go of the event picked.
@@ -205,6 +212,11 @@ const EVENTS: [(Command, Keys); 14] = [
 ];
 
 impl Command {
+    /// Whether it is Copy, Cut or Paste, whose keys text keeps while it is typed or selected.
+    pub(crate) fn is_clipboard(self) -> bool {
+        matches!(self, Self::Copy | Self::Cut | Self::Paste)
+    }
+
     /// What it does, as Settings, the menu bar and the toolbar name it.
     pub(crate) fn title(self) -> &'static str {
         match self {
@@ -234,15 +246,34 @@ impl Command {
             Self::Nudge(Nudge::Later) => "Move 15 Minutes Later",
             Self::Nudge(Nudge::DayBefore) => "Move to the Day Before",
             Self::Nudge(Nudge::DayAfter) => "Move to the Day After",
+            Self::Copy => "Copy Event",
+            Self::Cut => "Cut Event",
+            Self::Paste => "Paste Event",
             Self::Delete => "Delete Event",
             Self::Deselect => "Deselect Event",
         }
     }
 }
 
+/// Copy, Cut and Paste of events. A field being typed in, or text selected, keeps these keys: the
+/// menu bar offers them without keys, for its own to stay the text's.
+const CLIPBOARD: [(Command, Keys); 3] = [
+    (Command::Copy, Keys::chords(&[command('c')])),
+    (Command::Cut, Keys::chords(&[command('x')])),
+    (Command::Paste, Keys::chords(&[command('v')])),
+];
+
 /// Every key of the calendar's, table by table.
 fn tables() -> impl Iterator<Item = &'static (Command, Keys)> {
-    EDITING.iter().chain(&VIEWS).chain(&PAGES).chain(&SERVICES).chain(&ZOOM).chain(&PICKING).chain(&EVENTS)
+    EDITING
+        .iter()
+        .chain(&VIEWS)
+        .chain(&PAGES)
+        .chain(&SERVICES)
+        .chain(&ZOOM)
+        .chain(&PICKING)
+        .chain(&EVENTS)
+        .chain(&CLIPBOARD)
 }
 
 /// The command `press` asks for, if any. While the calendar shows, a key it has is its alone,
@@ -252,7 +283,9 @@ pub fn command_for(press: Press<'_>, tx: &Tx) -> Option<Command> {
     if tx.text_focused() && is_bare(press.event) {
         return None;
     }
-    tables().find(|(_, keys)| keys.matches(press, tx)).map(|&(command, _)| command)
+    let texts = tx.text_focused() || tx.text_selection().is_some();
+    let command = tables().find(|(_, keys)| keys.matches(press, tx)).map(|&(command, _)| command)?;
+    (!(texts && command.is_clipboard())).then_some(command)
 }
 
 /// Whether `event` is a key held without ⌘, ⌃ or ⌥: Shift alone types a capital.
@@ -322,9 +355,17 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
                 let moves = browsing.picked().and_then(|id| actions::nudged(store, id, days, minutes, half.zone()));
                 (command.title(), free && moves.is_some())
             }
+            Command::Copy => (command.title(), picked.as_ref().is_some_and(|actions| actions.may_duplicate)),
+            Command::Cut => {
+                let may = picked.as_ref().is_some_and(|actions| actions.may_duplicate && actions.may_delete);
+                (command.title(), free && may)
+            }
+            Command::Paste => (command.title(), free && half.clipboard.holds() && store.default_calendar().is_some()),
             Command::Delete => (command.title(), free && picked.as_ref().is_some_and(|actions| actions.may_delete)),
             Command::Deselect => (command.title(), browsing.picked().is_some()),
         };
+        // The menu bar's own Copy, Cut and Paste keep these keys for text.
+        let keys = if command.is_clipboard() { NONE } else { keys };
         Offer { command, title, keys, enabled }
     };
     tables().map(offer).collect()
@@ -369,6 +410,8 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
         | Command::Maybe
         | Command::Decline
         | Command::Nudge(_)
+        | Command::Cut
+        | Command::Paste
         | Command::Delete
             if editing =>
         {
@@ -386,6 +429,9 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
             let (days, minutes) = nudge.by();
             with_picked(host, |host, id| actions::nudge(host, id, days, minutes))
         }
+        Command::Copy => with_picked(host, |host, id| clipboard::copy(host, id)),
+        Command::Cut => with_picked(host, |host, id| clipboard::cut(host, id)),
+        Command::Paste => clipboard::paste(host),
         Command::Delete => with_picked(host, |host, id| actions::delete(host, id)),
         Command::Deselect => {
             let browsing = host.calendar_half_mut().browsing_mut();

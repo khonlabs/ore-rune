@@ -10,6 +10,7 @@ mod asking;
 mod browsing;
 mod chips;
 mod choices;
+mod clipboard;
 mod color_picker;
 mod day;
 mod details;
@@ -170,6 +171,8 @@ pub struct CalendarHalf {
     editor: editor::Panel,
     /// What the person is dragging on the page.
     dragging: dragging::Dragging,
+    /// The event Copy or Cut kept, to paste.
+    clipboard: clipboard::Clipboard,
 }
 
 impl CalendarHalf {
@@ -199,6 +202,7 @@ impl CalendarHalf {
             asking: asking::Asking::Nothing,
             editor: editor::Panel::default(),
             dragging: dragging::Dragging::Still,
+            clipboard: clipboard::Clipboard::default(),
         }
     }
 

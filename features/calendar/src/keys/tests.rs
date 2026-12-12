@@ -209,7 +209,10 @@ fn settings_lists_every_key_under_calendar() {
             "Move to the Day Before",
             "Move to the Day After",
             "Delete Event",
-            "Deselect Event"
+            "Deselect Event",
+            "Copy Event",
+            "Cut Event",
+            "Paste Event"
         ]
     );
     assert_eq!(group.shortcuts[0].keys.single, Some('c'));

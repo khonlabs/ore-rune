@@ -127,6 +127,8 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
                 )
             });
             event.push(Entry::Separator);
+            event.extend(calendar(|command| matches!(command, Calendar::Copy | Calendar::Cut | Calendar::Paste)));
+            event.push(Entry::Separator);
             event.extend(calendar(|command| matches!(command, Calendar::Accept | Calendar::Maybe | Calendar::Decline)));
             event.push(Entry::Separator);
             event.extend(calendar(|command| matches!(command, Calendar::Nudge(_))));

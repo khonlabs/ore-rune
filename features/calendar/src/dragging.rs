@@ -450,7 +450,9 @@ pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
         Event::Press { .. } if host.calendar_half().editor.is_beside() => return,
         Event::Press { grip: Grip::Empty(spot), closed } => {
             let closed = close_over_page(host) || closed;
-            host.calendar_half_mut().browsing_mut().pick(None);
+            let half = host.calendar_half_mut();
+            half.browsing_mut().pick(None);
+            half.clipboard.pressed(spot);
             Event::Press { grip: Grip::Empty(spot), closed }
         }
         Event::Press { grip, closed } => {
