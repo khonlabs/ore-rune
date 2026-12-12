@@ -35,7 +35,7 @@ impl OutboxHost for Host {
     }
 
     fn send_now(&mut self, id: OutboxId) {
-        self.store.send_now(id);
+        self.store.send_now(id, ore_ui::format::now());
     }
 
     fn edit_unsent(&mut self, id: OutboxId) {
@@ -420,4 +420,46 @@ fn discarding_a_draft_refused_says_what_goes_and_lets_it_go() {
     assert_eq!(rt.state.store.draft(budget), None);
     assert_eq!(rt.state.outbox, Outbox::Closed);
     assert!(!shown(&rt, "outbox-button"));
+}
+
+/// Schedules a message about `subject` from the work account, to go `seconds` in.
+fn scheduled(store: &mut MailStore, subject: &str, seconds: u64) -> OutboxId {
+    let account = store.account(fixture::WORK).expect("the work account").clone();
+    let mut draft = Draft::start(DraftId::new(subject), &Prefill::default(), &account);
+    draft.to = "ploy@ore.example".to_owned();
+    draft.subject = subject.to_owned();
+    let stamp = Stamp { date: fixture::DAY0, unique: u128::from(store.outbox().count() as u64) };
+    store.schedule(draft, stamp, fixture::DAY0 + Duration::from_secs(seconds)).unwrap()
+}
+
+#[test]
+fn scheduled_messages_are_listed_last_the_soonest_first() {
+    let mut store = store();
+    let later = scheduled(&mut store, "Later", 7200);
+    let sooner = scheduled(&mut store, "Sooner", 3600);
+    assert_eq!(title(&waiting(&store)), "2 Scheduled Messages");
+    let plan = sent(&mut store, "Plan", "pim@ore.example", refused());
+    let listed: Vec<Listed> = waiting(&store).iter().map(Entry::listed).collect();
+    assert_eq!(listed, [Listed::Message(plan), Listed::Message(sooner), Listed::Message(later)]);
+    assert_eq!(title(&waiting(&store)), "1 Unsent Message, 2 Scheduled Messages");
+    assert!(list::summary(&waiting(&store)).ends_with("or as soon as it opens after."));
+}
+
+#[test]
+fn a_scheduled_message_says_when_it_goes_and_can_go_now_or_be_changed() {
+    let mut store = store();
+    let soon = scheduled(&mut store, "Soon", 3600);
+    let edited = scheduled(&mut store, "Edited", 7200);
+    let mut rt = window(store);
+    assert!(shows(&rt, "2 Scheduled Messages"));
+    click(&mut rt, "outbox-button");
+    let at = fixture::DAY0 + Duration::from_secs(3600);
+    assert!(shows(&rt, &format!("Sends {}.", format::coming(at, format::now()))));
+    assert!(shows(&rt, "Send Now"));
+
+    click(&mut rt, &format!("outbox-{}-send", soon.0));
+    assert_eq!(rt.state.store.queued(soon).unwrap().phase, Phase::Sending { tries: 1 });
+    click(&mut rt, &format!("outbox-{}-edit", edited.0));
+    assert_eq!(rt.state.edited, [edited]);
+    assert!(!shown(&rt, "outbox-button"), "nothing waits for the person, or for a time");
 }

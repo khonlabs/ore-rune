@@ -147,7 +147,9 @@ ore-rune/
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง, ผู้ช่วยเขียน (`assist`: state machine `Assist`,
 │   │                       Write / Rewrite › (รวม Translate To ›), ⌘J), คำแนะนำผู้รับใน To/Cc/Bcc แบบ Gmail
 │   │                       (`suggestions`: `Writing::suggesting`, `ComposerHost::people_matching`, PopupList ใต้ field;
-│   │                       ↑/↓ เลื่อน, Return/Tab ใส่ `ชื่อ <address>, `, Escape ปิด; ไม่แนะนำคนที่อยู่ใน To/Cc/Bcc แล้ว)
+│   │                       ↑/↓ เลื่อน, Return/Tab ใส่ `ชื่อ <address>, `, Escape ปิด; ไม่แนะนำคนที่อยู่ใน To/Cc/Bcc แล้ว),
+│   │                       Schedule Send ข้างปุ่ม Send (`scheduling`: เมนูเวลา + dialog Pick Date & Time…,
+│   │                       `ComposerHost::schedule`)
 │   ├── assistant/          ore-feature-assistant: แชตข้างเมล (`Panel`: แชตต่อ conversation หรือชุดเมลที่เลือก, state machine
 │   │                       `chat::Phase`), ชิปของเมลที่ model อ่าน, เมลอื่นที่เพิ่มเข้ามา (`adding`: `@` mention ใน field,
 │   │                       state machine `Adding`; ชิปแนะนำ; Add to Assistant จากเมนูของแถว), ไฟล์แนบที่เพิ่มให้ model
@@ -155,8 +157,9 @@ ore-rune/
 │   │                       `[n]`, การ์ด Draft ที่ส่งต่อให้ composer (Reply / Reply All / New Message / Insert), ปุ่ม ✦ บน
 │   │                       toolbar และ ⌘J, ประวัติแชต (`history`: เมนูของแชตที่เก็บไว้, `Panel::take_changes` /
 │   │                       `restore` ให้ app เก็บลง disk), รับเมลที่ลากมาวางบนแผง (`taking`)
-│   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไปและ draft ที่ server
-│   │                       ไม่ยอมเก็บ (state machine `Outbox`), Send Again / Try Now / Edit / Open / Discard…
+│   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไป, draft ที่ server
+│   │                       ไม่ยอมเก็บ และเมลที่ตั้งเวลาส่ง (state machine `Outbox`), Send Again / Try Now / Send Now /
+│   │                       Edit / Open / Discard…
 │   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
 │   │                       วันของหน้า, ก้าว, ช่วงที่อ่าน = หน้า ±1, ชื่อหัว), `Browsing` (view, วันที่ไป, event ที่เลือก, วันที่
 │   │                       list ข้าง ๆ), ช่องค้นใน toolbar + ผลแทนหน้า (`Search`), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
@@ -208,7 +211,7 @@ ore-rune/
 │   │                       และช่วงของผู้ส่งเดียวกัน, `transcript` เป็น Markdown),
 │   │                       SearchQuery (+ `Matcher` ที่ใช้กับอะไรก็ได้ที่ `Searchable`, excerpt รอบคำที่ค้นเจอ),
 │   │                       compose (Reply/Reply All/Forward → Prefill), Draft,
-│   │                       outbox (`Phase` + `step`), OutgoingMessage, remote (ชื่อบน server, scope, cursor,
+│   │                       outbox (`Phase` + `step`), later (`SendLater`: เวลาที่เลือกจากเมนู), OutgoingMessage, remote (ชื่อบน server, scope, cursor,
 │   │                       ChangeSet ที่ store apply), change (`Change`: สิ่งที่การเปลี่ยนทำกับ flag และที่ file),
 │   │                       request (สิ่งที่ขอ server: `Stage` + `step`, `Call`, `Outcome`), upload (draft ที่กำลังไป
 │   │                       server หรือที่ server ไม่ยอมเก็บ: `Upload`, `RefusedDraft`, `DraftSave`, `SaveOutcome`), sync (state machine ของ
@@ -1735,6 +1738,14 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   และเอาออกจากทุกอัน. เปิดแถว = อ่านทุกข้อความของมัน. selection เก็บ message ที่เลือกจริง (เช่นข้อความที่ผู้ช่วยอ้างถึง) และ
   `message_list::chosen_rows` ให้ `selection::step` เห็นแถวเป็นข้อความที่เลือกของ conversation นั้น — reply ใหม่ที่มาแทนแถว
   จึงไม่ปิด conversation ที่เปิดอยู่
+- **Schedule send (`composer/scheduling`, `Phase::Scheduled`, `MailStore::schedule`)** — แบบ Gmail ในเครื่อง: ปุ่มนาฬิกาข้าง Send
+  เปิดเมนู Tomorrow morning (08:00) / Tomorrow afternoon (13:00) / Monday morning (08:00, ไม่แสดงถ้าพรุ่งนี้เป็นวันจันทร์) จาก
+  `later::SendLater::offered(now, zone)` แต่ละอันบอกเวลา (`format::coming`) และ Pick Date & Time… (`Asking::PickTime` ถือ
+  `DateTimeFieldState`; `Dock::when_mut` ให้ field แก้) ที่ไม่รับเวลาที่ผ่านไปแล้ว. เมลออกจาก Drafts ไป outbox เป็น `Scheduled { at }`
+  (เก็บลง disk tag "scheduled"), ปิด Ore ไม่ส่ง (`Closing` ไม่แตะ) และเปิด Ore หลังเวลาแล้วส่งทันที; ตอนเริ่มส่ง (`Tick` หรือ
+  Send Now) store ลงวันที่ stamp ใหม่เป็นเวลาที่ส่งจริง. notice "Scheduled for …" มี Undo / ⌘Z (`TakeBack` ได้ทั้ง Held และ
+  Scheduled — `Phase::can_take_back`); `App::forget_sent` ปล่อย `Change::Send` ของเมลที่เลยจุดเอาคืนแล้วทุกทาง. Outbox แสดง
+  "N Scheduled Messages" ท้ายสุด เรียงเวลาใกล้สุดก่อน พร้อม Sends …, Send Now, Edit, Discard…
 - **ปุ่มของแถว (`message-list/hover`)** — แบบ Gmail: ชี้ที่แถวแล้ว cluster กระจก (`surface::cluster`) โผล่ที่ปลายบรรทัดล่าง
   (`group_opacity` ใต้ `hover_group_pointer` ของแถว) มี Archive / Move to Trash (ใน Junk: Not Junk; ใน Trash: Move to Inbox,
   Delete Forever…) และ Mark as Read/Unread; ธงบนบรรทัดบนกดสลับได้ (ปักแล้วเห็นเสมอเป็นสี `signal`, ยังไม่ปักโผล่เมื่อชี้).

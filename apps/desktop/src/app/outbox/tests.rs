@@ -677,3 +677,67 @@ fn a_draft_its_server_refused_waits_in_the_outbox_to_be_opened_or_discarded() {
     assert_eq!(rt.state.store.draft(budget), None);
     assert!(rt.find("outbox-button").is_none());
 }
+
+/// Replies to the open message and schedules the reply for tomorrow morning from Send's menu.
+fn reply_and_schedule(rt: &mut Runtime<App>, woken: &Receiver<()>) {
+    click(rt, woken, "reader-reply");
+    click(rt, woken, "composer-1-schedule");
+    click(rt, woken, "composer-1-schedule-tomorrow-morning");
+}
+
+#[test]
+fn a_message_scheduled_waits_in_the_outbox_until_the_person_sends_it_now() {
+    let server = Server::default();
+    let (mut rt, woken, _) = sending(&server, Duration::from_secs(5));
+    let drafts_before = in_mailbox(&rt.state, fixture::WORK_DRAFTS);
+    reply_and_schedule(&mut rt, &woken);
+
+    let (id, phase) = only_queued(&rt.state);
+    let Phase::Scheduled { at } = phase else { panic!("scheduled: {phase:?}") };
+    let said = format!("Scheduled for {}", format::coming(at, format::now()));
+    assert_eq!(told(&rt).iter().map(|(_, said)| said.clone()).collect::<Vec<_>>(), [said]);
+    assert_eq!(in_mailbox(&rt.state, fixture::WORK_DRAFTS), drafts_before, "kept in Drafts no longer");
+    assert!(shows(&rt, "1 Scheduled Message"));
+
+    click(&mut rt, &woken, "outbox-button");
+    assert!(shows(&rt, &format!("Sends {}.", format::coming(at, format::now()))));
+    click(&mut rt, &woken, &format!("outbox-{}-send", id.0));
+    assert_eq!(rt.state.store.outbox().count(), 0, "it went");
+    assert_eq!(server.taken().len(), 1);
+    assert!(told(&rt).is_empty(), "past taking back, its notice closed");
+    press(&mut rt, Key::Command('z'), command());
+    settle(&mut rt, &woken);
+    assert!(!writing(&rt, SUBJECT), "⌘Z has nothing of it to take back");
+}
+
+#[test]
+fn undo_takes_a_scheduled_message_back_to_drafts_and_opens_it_again() {
+    let server = Server::default();
+    let (mut rt, woken, _) = sending(&server, Duration::from_secs(5));
+    reply_and_schedule(&mut rt, &woken);
+    let (id, _) = told(&rt)[0].clone();
+    click(&mut rt, &woken, &format!("notice-{id}-undo"));
+
+    assert_eq!(rt.state.store.outbox().count(), 0);
+    assert!(rt.find("outbox-button").is_none(), "nothing waits");
+    assert!(writing(&rt, SUBJECT), "open again");
+    assert!(server.taken().is_empty());
+}
+
+#[test]
+fn a_message_scheduled_goes_at_its_time() {
+    let server = Server::default();
+    let (mut rt, woken, _) = sending(&server, Duration::from_secs(5));
+    rt.update(|app, _| {
+        let draft = note(app, "In a moment");
+        app.schedule(draft, format::now() + Duration::from_millis(20));
+    });
+    settle(&mut rt, &woken);
+    assert!(server.taken().is_empty(), "not yet");
+
+    std::thread::sleep(Duration::from_millis(30));
+    rt.frame(1.0);
+    settle(&mut rt, &woken);
+    assert_eq!(server.taken().len(), 1);
+    assert!(told(&rt).is_empty(), "on its way, its notice closed");
+}

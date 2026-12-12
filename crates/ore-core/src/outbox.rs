@@ -1,5 +1,6 @@
 //! Mail on its way out. A message sent is held a moment, for the person to take it back, then goes
-//! to its account's server. A try that fails for a reason that passes (no connection, a server
+//! to its account's server; one scheduled waits for the time the person chose, kept while Ore is
+//! closed and sent once it opens if that time passed meanwhile. A try that fails for a reason that passes (no connection, a server
 //! busy or down) is made again, later each time; a message refused for good, or lost on its way
 //! with no word of whether it arrived, waits for the person to send it again, change it or throw
 //! it away.
@@ -62,6 +63,8 @@ impl SentCopy {
 pub enum Phase {
     /// Held until `until`, for the person to take it back.
     Held { until: Timestamp },
+    /// Waiting for `at`, the time the person chose for it to go.
+    Scheduled { at: Timestamp },
     /// On its way to its account's server: its `tries`th try.
     Sending { tries: u32 },
     /// Waiting to be tried again at `at`, after `tries` tries that failed for a reason that
@@ -78,6 +81,7 @@ impl Phase {
     pub fn due(&self) -> Option<Timestamp> {
         match self {
             Self::Held { until } => Some(*until),
+            Self::Scheduled { at } => Some(*at),
             Self::Retrying { at, .. } => Some(*at),
             Self::Sending { .. } | Self::Unsent { .. } => None,
         }
@@ -86,10 +90,15 @@ impl Phase {
     /// Whether a try failed: it is late, and the person may want to know why.
     pub fn has_failed(&self) -> bool {
         match self {
-            Self::Held { .. } => false,
+            Self::Held { .. } | Self::Scheduled { .. } => false,
             Self::Sending { tries } => *tries > 1,
             Self::Retrying { .. } | Self::Unsent { .. } => true,
         }
+    }
+
+    /// Whether the person can still take it back, as Undo does: held, or scheduled.
+    pub fn can_take_back(&self) -> bool {
+        matches!(self, Self::Held { .. } | Self::Scheduled { .. })
     }
 
     /// The phase a message saved in this one is in when Ore opens again: a try that was on its way
@@ -126,14 +135,15 @@ pub enum Event {
     Sent,
     /// The try failed at this time.
     Failed(Failure, Timestamp),
-    /// The person took it back while it was held: Undo.
+    /// The person took it back while it was held or scheduled: Undo.
     TakeBack,
-    /// The person asked for it to go now: Send Again, Try Now.
+    /// The person asked for it to go now: Send Again, Try Now, or Send Now for one scheduled.
     SendNow,
     /// Ore is closing: no one is left to take back what is held, so it goes now rather than wait
-    /// for Ore to open again.
+    /// for Ore to open again. What is scheduled keeps its time.
     Closing,
-    /// The person took it out of the outbox, to change it or to throw it away.
+    /// The person took it out of the outbox, to change it or to throw it away: one whose tries
+    /// failed, or one scheduled.
     Withdraw,
 }
 
@@ -155,7 +165,10 @@ pub enum Effect {
 /// Moves a message in `phase` on by `event`.
 pub fn step(phase: &mut Phase, event: Event) -> Effect {
     let next = match (&*phase, event) {
-        (Phase::Held { until }, Event::Tick(now)) if *until <= now => Phase::Sending { tries: 1 },
+        (Phase::Held { until: at } | Phase::Scheduled { at }, Event::Tick(now)) if *at <= now => {
+            Phase::Sending { tries: 1 }
+        }
+        (Phase::Scheduled { .. }, Event::SendNow) => Phase::Sending { tries: 1 },
         (Phase::Held { .. }, Event::Closing) => Phase::Sending { tries: 1 },
         (Phase::Retrying { at, tries, .. }, Event::Tick(now)) if *at <= now => Phase::Sending { tries: tries + 1 },
         (Phase::Retrying { tries, .. } | Phase::Unsent { tries, .. }, Event::SendNow) => {
@@ -167,7 +180,8 @@ pub fn step(phase: &mut Phase, event: Event) -> Effect {
             Failure::Uncertain(error) => Phase::Unsent { tries, error, maybe_sent: true },
         },
         (Phase::Sending { .. }, Event::Sent) => return Effect::Delivered,
-        (Phase::Held { .. }, Event::TakeBack) | (Phase::Retrying { .. } | Phase::Unsent { .. }, Event::Withdraw) => {
+        (Phase::Held { .. } | Phase::Scheduled { .. }, Event::TakeBack)
+        | (Phase::Scheduled { .. } | Phase::Retrying { .. } | Phase::Unsent { .. }, Event::Withdraw) => {
             return Effect::Removed;
         }
         _ => return Effect::None,

@@ -1,0 +1,70 @@
+//! Times the person picks from a short list rather than types: when a message they schedule goes.
+//! Each is a time of day on a day counted on the calendar where the person is, so "tomorrow
+//! morning" is eight o'clock wherever they are, daylight saving or not.
+
+use jiff::civil::{Date, Weekday};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, Zoned};
+
+/// The hour a morning starts at.
+const MORNING: i8 = 8;
+/// The hour an afternoon starts at.
+const AFTERNOON: i8 = 13;
+
+/// When to send a message later, as the Send button's menu offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SendLater {
+    /// Eight o'clock tomorrow.
+    TomorrowMorning,
+    /// One o'clock tomorrow.
+    TomorrowAfternoon,
+    /// Eight o'clock on the coming Monday.
+    MondayMorning,
+}
+
+impl SendLater {
+    pub const ALL: [Self; 3] = [Self::TomorrowMorning, Self::TomorrowAfternoon, Self::MondayMorning];
+
+    /// What the menu calls it.
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::TomorrowMorning => "Tomorrow morning",
+            Self::TomorrowAfternoon => "Tomorrow afternoon",
+            Self::MondayMorning => "Monday morning",
+        }
+    }
+
+    /// When it is, from `now` where the person is in `zone`.
+    pub fn at(self, now: Timestamp, zone: &TimeZone) -> Timestamp {
+        let today = now.to_zoned(zone.clone()).date();
+        let (day, hour) = match self {
+            Self::TomorrowMorning => (today.tomorrow(), MORNING),
+            Self::TomorrowAfternoon => (today.tomorrow(), AFTERNOON),
+            Self::MondayMorning => (today.nth_weekday(1, Weekday::Monday), MORNING),
+        };
+        // Only at the far end of the calendar is there no next day.
+        day.ok().and_then(|day| at_hour(day, hour, zone)).unwrap_or(now)
+    }
+
+    /// The times to offer from `now`, each with when it is, soonest first: Monday morning only
+    /// when tomorrow isn't Monday.
+    pub fn offered(now: Timestamp, zone: &TimeZone) -> Vec<(Self, Timestamp)> {
+        let mut offered: Vec<(Self, Timestamp)> = Vec::new();
+        for later in Self::ALL {
+            let at = later.at(now, zone);
+            if !offered.iter().any(|&(_, taken)| taken == at) {
+                offered.push((later, at));
+            }
+        }
+        offered
+    }
+}
+
+/// `hour` o'clock on `day` in `zone`: on a day the clocks skip that hour, the moment after the gap.
+fn at_hour(day: Date, hour: i8, zone: &TimeZone) -> Option<Timestamp> {
+    let local = day.at(hour, 0, 0, 0);
+    local.to_zoned(zone.clone()).ok().map(|zoned: Zoned| zoned.timestamp())
+}
+
+#[cfg(test)]
+mod tests;

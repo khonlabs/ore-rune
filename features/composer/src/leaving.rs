@@ -1,6 +1,7 @@
-//! How a message leaves its composer: closed and kept as a draft, thrown away, or sent.
+//! How a message leaves its composer: closed and kept as a draft, thrown away, sent, or scheduled
+//! to be sent later.
 
-use ore_core::{Draft, Typed, Unsendable, parse_typed};
+use ore_core::{Draft, Timestamp, Typed, Unsendable, parse_typed};
 
 use crate::asking::{Asking, ask};
 use crate::autosave::{Effect, Event};
@@ -43,16 +44,32 @@ pub(crate) fn discard<H: ComposerHost>(host: &mut H, id: ComposerId) {
     }
 }
 
-/// Sends composer `id`'s message, or says why it can't go as it is: no account left to send it
-/// from, no one to send it to, or an entry in To, Cc or Bcc that names no address.
+/// Sends composer `id`'s message, or says why it can't go as it is.
 pub(crate) fn send<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    let Some(writing) = host.dock().writing(id) else { return };
+    if let Some(draft) = ready(host, id) {
+        host.send(draft);
+    }
+}
+
+/// Schedules composer `id`'s message to be sent at `at`, or says why it can't go as it is.
+pub(crate) fn schedule<H: ComposerHost>(host: &mut H, id: ComposerId, at: Timestamp) {
+    if let Some(draft) = ready(host, id) {
+        host.schedule(draft, at);
+    }
+}
+
+/// Composer `id`'s message, out of its composer and kept in Drafts, for it to go: or `None`,
+/// saying why it can't go as it is: no account left to send it from, no one to send it to, or an
+/// entry in To, Cc or Bcc that names no address.
+fn ready<H: ComposerHost>(host: &mut H, id: ComposerId) -> Option<Draft> {
+    let writing = host.dock().writing(id)?;
     if !writing.can_send() {
-        return;
+        return None;
     }
     let Some(account) = host.store().account(writing.draft.account) else {
         let message = "There’s no account to send this message from. Add one in Settings, then send it.";
-        return ask(host, id, Asking::alert("Couldn’t Send", message));
+        ask(host, id, Asking::alert("Couldn’t Send", message));
+        return None;
     };
     let problem = match writing.draft.outgoing(account) {
         Ok(_) => None,
@@ -68,12 +85,12 @@ pub(crate) fn send<H: ComposerHost>(host: &mut H, id: ComposerId) {
         }),
     };
     if let Some(problem) = problem {
-        return ask(host, id, problem);
+        ask(host, id, problem);
+        return None;
     }
-    let Some(writing) = take(host, id) else { return };
-    let Writing { draft, taken_from, .. } = *writing;
+    let Writing { draft, taken_from, .. } = *take(host, id)?;
     host.save_draft(draft.clone(), taken_from);
-    host.send(draft);
+    Some(draft)
 }
 
 /// The first of To, Cc and Bcc holding an entry that names no address a server would take.

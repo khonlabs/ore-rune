@@ -1,5 +1,5 @@
 //! Sending mail. A message sent waits in the store's outbox, held a moment for the person to take
-//! it back ([`App::send`]); once due, it is built and handed to its account's server through the
+//! it back ([`App::send`]), or until the time the person scheduled it for ([`App::schedule`]); once due, it is built and handed to its account's server through the
 //! account's transport on the account's worker, one message at a time, in the order they were sent
 //! ([`Mailer`]). What the server answered moves it on in the outbox: gone and filed in Sent, tried
 //! again later, or waiting for the person, who sends it again, changes it or throws it away from
@@ -185,8 +185,25 @@ impl App {
         self.choose(Event::Changed { fallback });
     }
 
-    /// Takes back message `id`, sent as `change`, while it is held: the notice closes, and the
-    /// message goes back to Drafts and opens again for the person to go on with.
+    /// Schedules `draft`, kept in Drafts just before, to be sent at `at`: it leaves Drafts for the
+    /// outbox, where the Outbox lists it until then, and a notice says when it goes, its Undo or
+    /// ⌘Z putting it back in Drafts. Refused, it stays in Drafts.
+    pub(crate) fn schedule(&mut self, draft: Draft, at: Timestamp) {
+        let now = format::now();
+        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+        match self.store.schedule(draft, stamp(now), at) {
+            Ok(id) => {
+                let change = self.history.record(Change::Send(id));
+                let what = format!("Scheduled for {}", format::coming(at, now));
+                self.notices.say(Notice::Changed { what, change });
+            }
+            Err(err) => self.tell(format!("Couldn’t schedule your message: {err}. It’s still in Drafts.")),
+        }
+        self.choose(Event::Changed { fallback });
+    }
+
+    /// Takes back message `id`, sent as `change`, while it is held or scheduled: the notice closes,
+    /// and the message goes back to Drafts and opens again for the person to go on with.
     pub(crate) fn unsend(&mut self, id: OutboxId, change: ChangeId, now: f64) {
         self.notices.withdraw(change, now);
         match self.store.take_back(id) {
@@ -231,12 +248,9 @@ impl App {
         let due = self.store.send_due(at);
         let started = !due.is_empty();
         for id in due {
-            // On its way, it is past taking back.
-            if let Some(change) = self.history.sent(id) {
-                self.notices.withdraw(change, now);
-            }
             self.hand_over(id, at);
         }
+        self.forget_sent(now);
         for id in self.store.file_due(at) {
             self.file_copy(id, at);
         }
@@ -245,6 +259,19 @@ impl App {
             None => tx.cancel_wake(OUTBOX_DUE),
         }
         came || started
+    }
+
+    /// Lets go of the sending of each message past taking back, its notice closing: on its way, by
+    /// the clock or sent now, or out of the outbox. `now` is the window's clock.
+    fn forget_sent(&mut self, now: f64) {
+        let store = &self.store;
+        let past = self.history.forget(|change| match change {
+            Change::Send(id) => !store.queued(*id).is_some_and(|queued| queued.phase.can_take_back()),
+            Change::Mail(_) | Change::Calendar(_) => false,
+        });
+        for change in past {
+            self.notices.withdraw(change, now);
+        }
     }
 
     /// Keeps what came of `handed` at `at` in the outbox. Gives its account when the account's
@@ -273,22 +300,24 @@ impl App {
         changed.then_some(account)
     }
 
-    /// Sends message `id` again now, its tries having failed: the Outbox's Send Again or Try Now.
+    /// Sends message `id` now: the Outbox's Send Again or Try Now, its tries having failed, or Send
+    /// Now, scheduled for later.
     pub(crate) fn send_now(&mut self, id: OutboxId) {
-        if self.store.send_now(id) {
-            self.hand_over(id, format::now());
+        let now = format::now();
+        if self.store.send_now(id, now) {
+            self.hand_over(id, now);
         }
     }
 
-    /// Takes message `id` out of the Outbox, its tries having failed, back to Drafts, and opens it
-    /// for the person to change.
+    /// Takes message `id` out of the Outbox, scheduled or its tries having failed, back to Drafts,
+    /// and opens it for the person to change.
     pub(crate) fn edit_unsent(&mut self, id: OutboxId) {
         if let Some(draft) = self.store.withdraw(id) {
             self.reopen(draft);
         }
     }
 
-    /// Throws message `id` away, its tries having failed: the Outbox's Discard.
+    /// Throws message `id` away, scheduled or its tries having failed: the Outbox's Discard.
     pub(crate) fn discard_unsent(&mut self, id: OutboxId) {
         self.store.withdraw(id);
     }

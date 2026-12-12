@@ -21,6 +21,8 @@ pub(crate) struct Host {
     /// How many times a draft was kept.
     pub(crate) saves: usize,
     pub(crate) sent: Vec<Draft>,
+    /// Each message scheduled, with when it goes.
+    pub(crate) scheduled: Vec<(Draft, Timestamp)>,
     /// What the composer offers of the assistant.
     pub(crate) assistant: ore_ai::Setup,
     /// What the assistant was asked, in turn.
@@ -40,6 +42,7 @@ impl Host {
             file_reads: Vec::new(),
             saves: 0,
             sent: Vec::new(),
+            scheduled: Vec::new(),
             assistant: ore_ai::Setup::default(),
             tasks: Vec::new(),
             set_up: 0,
@@ -84,6 +87,10 @@ impl ComposerHost for Host {
 
     fn send(&mut self, draft: Draft) {
         self.sent.push(draft);
+    }
+
+    fn schedule(&mut self, draft: Draft, at: Timestamp) {
+        self.scheduled.push((draft, at));
     }
 
     fn assistant(&self) -> &ore_ai::Setup {

@@ -22,12 +22,24 @@ impl MailStore {
     /// goes once the clock asks for it ([`MailStore::send_due`]). Refused, the store unchanged,
     /// when its account is gone or it can't go as it is.
     pub fn queue(&mut self, draft: Draft, stamp: Stamp, hold_until: Timestamp) -> Result<OutboxId, StoreError> {
+        self.enqueue(draft, stamp, Phase::Held { until: hold_until })
+    }
+
+    /// Schedules `draft` to go from its account at `at`, as [`MailStore::queue`] sends it but
+    /// waiting for that time, or for the person to send it sooner ([`MailStore::send_now`]) or take
+    /// it back. It is dated when it goes; `stamp`'s date is when it was scheduled.
+    pub fn schedule(&mut self, draft: Draft, stamp: Stamp, at: Timestamp) -> Result<OutboxId, StoreError> {
+        self.enqueue(draft, stamp, Phase::Scheduled { at })
+    }
+
+    /// Puts `draft` in the outbox in `phase`, out of Drafts.
+    fn enqueue(&mut self, draft: Draft, stamp: Stamp, phase: Phase) -> Result<OutboxId, StoreError> {
         let account = self.account(draft.account).ok_or(StoreError::UnknownAccount(draft.account))?;
         draft.outgoing(account).map_err(StoreError::Unsendable)?;
         self.discard_draft(&draft.id, None, stamp.date);
         self.next_queued += 1;
         let id = OutboxId(self.next_queued);
-        self.outbox.insert(id, Queued { id, draft, stamp, phase: Phase::Held { until: hold_until } });
+        self.outbox.insert(id, Queued { id, draft, stamp, phase });
         self.journal.outbox.insert(id);
         self.revision += 1;
         Ok(id)
@@ -58,7 +70,7 @@ impl MailStore {
             .filter(|queued| queued.phase.due().is_some_and(|due| due <= now))
             .map(|queued| queued.id)
             .collect();
-        due.into_iter().filter(|&id| self.step_outbox(id, Event::Tick(now)).0 == Effect::Send).collect()
+        due.into_iter().filter(|&id| self.start(id, Event::Tick(now), now)).collect()
     }
 
     /// Ore is closing: each message held for the person to take back is past that, and starts on
@@ -135,20 +147,20 @@ impl MailStore {
         self.step_outbox(id, Event::Failed(failure, now)).0 == Effect::Changed
     }
 
-    /// Takes message `id` back while it is held: Undo. Gives its draft, for the person to go on
-    /// with; `None` once it has started on its way.
+    /// Takes message `id` back while it is held or scheduled: Undo. Gives its draft, for the
+    /// person to go on with; `None` once it has started on its way.
     pub fn take_back(&mut self, id: OutboxId) -> Option<Draft> {
         self.step_outbox(id, Event::TakeBack).1.map(|queued| queued.draft)
     }
 
-    /// Starts message `id` on its way, its tries having failed: Send Again, Try Now. False when it
-    /// isn't waiting for that.
-    pub fn send_now(&mut self, id: OutboxId) -> bool {
-        self.step_outbox(id, Event::SendNow).0 == Effect::Send
+    /// Starts message `id` on its way at `now`: Send Again or Try Now, its tries having failed, or
+    /// Send Now, scheduled for later. False when it isn't waiting for that.
+    pub fn send_now(&mut self, id: OutboxId, now: Timestamp) -> bool {
+        self.start(id, Event::SendNow, now)
     }
 
-    /// Takes message `id` out of the outbox, its tries having failed, to change or to throw away.
-    /// Gives its draft; `None` when it is held or on its way.
+    /// Takes message `id` out of the outbox, scheduled or its tries having failed, to change or to
+    /// throw away. Gives its draft; `None` when it is held or on its way.
     pub fn withdraw(&mut self, id: OutboxId) -> Option<Draft> {
         self.step_outbox(id, Event::Withdraw).1.map(|queued| queued.draft)
     }
@@ -186,6 +198,17 @@ impl MailStore {
         let keeps_sent = self.account(account).is_none_or(|account| account.provider.keeps_sent());
         let sent = self.mailbox_with_role(account, MailboxRole::Sent);
         !keeps_sent && sent.is_some_and(|sent| sent.remote.is_some())
+    }
+
+    /// Moves message `id` on by `event` at `now`. True when that starts it on its way: one that
+    /// was scheduled is dated now, as it goes then.
+    fn start(&mut self, id: OutboxId, event: Event, now: Timestamp) -> bool {
+        let scheduled = self.outbox.get(&id).is_some_and(|queued| matches!(queued.phase, Phase::Scheduled { .. }));
+        let started = self.step_outbox(id, event).0 == Effect::Send;
+        if let (true, Some(queued)) = (started && scheduled, self.outbox.get_mut(&id)) {
+            queued.stamp.date = now;
+        }
+        started
     }
 
     /// Moves message `id` on by `event`, keeping what the step leaves. Gives the step's effect, and

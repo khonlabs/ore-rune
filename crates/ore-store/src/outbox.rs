@@ -1,5 +1,6 @@
 //! The outbox on disk: each message sent and not yet gone, as one `outbox` row and its files. What
-//! a message says is written once, with it; after that only where it stands changes. Gone, it
+//! a message says is written once, with it; after that only where it stands changes, and when it
+//! is dated: a scheduled message is dated when it goes. Gone, it
 //! leaves with its files, but for a message whose copy Ore is yet to file in its server's Sent:
 //! the row stays, standing as that copy, until the copy is filed or given up. Taken back or thrown
 //! away, it leaves at once.
@@ -49,7 +50,7 @@ fn message(
         "INSERT INTO outbox (id, account, draft, sender, recipients_to, recipients_cc, recipients_bcc, subject, text,
              in_reply_to, refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
-         ON CONFLICT (id) DO UPDATE SET stage = ?16, due = ?17, tries = ?18, error = ?19, maybe_sent = ?20",
+         ON CONFLICT (id) DO UPDATE SET sent = ?14, stage = ?16, due = ?17, tries = ?18, error = ?19, maybe_sent = ?20",
     )?
     .execute(params![
         id,
@@ -169,6 +170,7 @@ impl Columns<&'static str> {
     fn of(phase: &Phase) -> Self {
         match phase {
             Phase::Held { until } => Columns { tag: "held", due: Some(*until), ..Self::EMPTY },
+            Phase::Scheduled { at } => Columns { tag: "scheduled", due: Some(*at), ..Self::EMPTY },
             Phase::Sending { tries } => Columns { tag: "sending", tries: *tries, ..Self::EMPTY },
             Phase::Retrying { at, tries, error } => {
                 Columns { tag: "retrying", due: Some(*at), tries: *tries, error: Some(error.clone()), ..Self::EMPTY }
@@ -198,6 +200,7 @@ impl Columns<String> {
         let Columns { tag, due, tries, error, maybe_sent } = self;
         Ok(match (tag.as_str(), due, error) {
             ("held", Some(until), None) => Standing::Queued(Phase::Held { until }),
+            ("scheduled", Some(at), None) => Standing::Queued(Phase::Scheduled { at }),
             ("sending", None, None) => Standing::Queued(Phase::Sending { tries }),
             ("retrying", Some(at), Some(error)) => Standing::Queued(Phase::Retrying { at, tries, error }),
             ("unsent", None, Some(error)) => Standing::Queued(Phase::Unsent { tries, error, maybe_sent }),

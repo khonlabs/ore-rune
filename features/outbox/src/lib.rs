@@ -1,9 +1,10 @@
-//! The Outbox: the messages sent whose tries failed, and the drafts their servers refused to keep.
-//! While any waits, a button at the sidebar's foot says how many: warning when one waits for the
-//! person ("1 Unsent Message", "1 Draft Not Saved"), quiet when they only wait for their next try
-//! ("1 Message Waiting to Send"). It opens their list, each saying why it hasn't gone and offering
-//! what can be done with it: send it again or try now, change or open it, throw it away, or look
-//! in Sent for one that may have arrived after all.
+//! The Outbox: the messages sent whose tries failed, the drafts their servers refused to keep, and
+//! the messages scheduled to be sent later. While any waits, a button at the sidebar's foot says
+//! how many: warning when one waits for the person ("1 Unsent Message", "1 Draft Not Saved"), quiet
+//! when they only wait for their next try or their time ("1 Message Waiting to Send", "1 Scheduled
+//! Message"). It opens their list, each saying why it hasn't gone, or when it goes, and offering
+//! what can be done with it: send it again, try now or send it now, change or open it, throw it
+//! away, or look in Sent for one that may have arrived after all.
 //!
 //! What the Outbox shows is one state machine, [`Outbox`]; what its buttons do goes through
 //! [`OutboxHost`]. The app tells it when the outbox or the drafts changed with [`refresh`].
@@ -29,11 +30,12 @@ pub trait OutboxHost: 'static {
     fn store(&self) -> &MailStore;
     fn outbox(&self) -> &Outbox;
     fn outbox_mut(&mut self) -> &mut Outbox;
-    /// Sends message `id` again now: Send Again, Try Now.
+    /// Sends message `id` now: Send Again, Try Now, or Send Now for one scheduled.
     fn send_now(&mut self, id: OutboxId);
-    /// Takes message `id` out of the outbox, back to Drafts, and opens it to be changed.
+    /// Takes message `id`, unsent or scheduled, out of the outbox, back to Drafts, and opens it to
+    /// be changed.
     fn edit_unsent(&mut self, id: OutboxId);
-    /// Throws message `id` away.
+    /// Throws message `id`, unsent or scheduled, away.
     fn discard_unsent(&mut self, id: OutboxId);
     /// Shows `account`'s Sent, where a message that may have arrived would be.
     fn show_sent(&mut self, account: AccountId);
@@ -63,15 +65,18 @@ impl Entry<'_> {
 
     fn kind(&self) -> Kind {
         match self {
-            Self::Message(queued) if is_unsent(queued) => Kind::Unsent,
-            Self::Message(_) => Kind::Trying,
+            Self::Message(queued) => match queued.phase {
+                Phase::Unsent { .. } => Kind::Unsent,
+                Phase::Scheduled { .. } => Kind::Scheduled,
+                Phase::Held { .. } | Phase::Sending { .. } | Phase::Retrying { .. } => Kind::Trying,
+            },
             Self::Draft(_) => Kind::Unsaved,
         }
     }
 }
 
 /// The kinds of what the Outbox lists, most pressing first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     /// A message not sent, nothing trying it again until the person asks.
     Unsent,
@@ -79,6 +84,8 @@ enum Kind {
     Unsaved,
     /// A message Ore tries again on its own.
     Trying,
+    /// A message waiting for the time the person chose for it.
+    Scheduled,
 }
 
 impl Kind {
@@ -88,29 +95,38 @@ impl Kind {
             Self::Unsent => ("1 Unsent Message", "Unsent Messages"),
             Self::Unsaved => ("1 Draft Not Saved", "Drafts Not Saved"),
             Self::Trying => ("1 Message Waiting to Send", "Messages Waiting to Send"),
+            Self::Scheduled => ("1 Scheduled Message", "Scheduled Messages"),
         }
     }
 }
 
 /// What the Outbox lists, most pressing first: the messages waiting for the person, the drafts
-/// their servers refused (newest first), then the messages still being tried; messages in the
-/// order they were sent.
+/// their servers refused (newest first), the messages still being tried, then those scheduled, the
+/// soonest first; the rest of the messages in the order they were sent.
 pub fn waiting(store: &MailStore) -> Vec<Entry<'_>> {
-    let (unsent, trying): (Vec<&Queued>, Vec<&Queued>) =
-        store.outbox().filter(|queued| queued.phase.has_failed()).partition(|queued| is_unsent(queued));
-    let drafts = store.refused_drafts().into_iter().map(Entry::Draft);
-    unsent.into_iter().map(Entry::Message).chain(drafts).chain(trying.into_iter().map(Entry::Message)).collect()
+    let mut entries: Vec<Entry<'_>> = store
+        .outbox()
+        .filter(|queued| queued.phase.has_failed() || matches!(queued.phase, Phase::Scheduled { .. }))
+        .map(Entry::Message)
+        .chain(store.refused_drafts().into_iter().map(Entry::Draft))
+        .collect();
+    // Stable: what shares a kind keeps the order it came in, a scheduled message by its time.
+    entries.sort_by_key(|entry| match entry {
+        Entry::Message(Queued { phase: Phase::Scheduled { at }, .. }) => (entry.kind(), Some(*at)),
+        _ => (entry.kind(), None),
+    });
+    entries
 }
 
 /// What waits, as the button's name: "2 Unsent Messages", "1 Draft Not Saved", "1 Message
-/// Waiting to Send", or those there are, together.
+/// Waiting to Send", "1 Scheduled Message", or those there are, together.
 pub fn title(waiting: &[Entry<'_>]) -> String {
     counts(waiting).join(", ")
 }
 
 /// What waits, most pressing first.
 fn counts(waiting: &[Entry<'_>]) -> Vec<String> {
-    [Kind::Unsent, Kind::Unsaved, Kind::Trying]
+    [Kind::Unsent, Kind::Unsaved, Kind::Trying, Kind::Scheduled]
         .into_iter()
         .map(|kind| (kind, waiting.iter().filter(|entry| entry.kind() == kind).count()))
         .filter(|&(_, count)| count > 0)
@@ -134,7 +150,8 @@ pub fn view<H: OutboxHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Op
     let (glyph, tint, help) = match waiting.first().map(Entry::kind) {
         Some(Kind::Unsent) => (&icons::WARNING, k.c.warning.icon, "Messages that couldn’t be sent"),
         Some(Kind::Unsaved) => (&icons::WARNING, k.c.warning.icon, "Drafts that couldn’t be saved on the server"),
-        Some(Kind::Trying) | None => (&icons::CLOCK, k.c.icon_muted, "Messages waiting to be sent"),
+        Some(Kind::Trying) => (&icons::CLOCK, k.c.icon_muted, "Messages waiting to be sent"),
+        Some(Kind::Scheduled) | None => (&icons::CLOCK, k.c.icon_muted, "Messages scheduled to be sent later"),
     };
     // The sidebar has room for the most pressing count; the button's name, and the list, say all.
     let shown = counts(&waiting).swap_remove(0);
@@ -188,11 +205,6 @@ pub(crate) fn act<H: OutboxHost>(host: &mut H, event: Event<'_>) {
         Effect::Discard(Listed::Draft(message)) => host.discard_unsaved(message),
     }
     refresh(host);
-}
-
-/// Whether `queued` waits for the person, nothing trying it again on its own.
-fn is_unsent(queued: &Queued) -> bool {
-    matches!(queued.phase, Phase::Unsent { .. })
 }
 
 #[cfg(test)]

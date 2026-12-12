@@ -2931,6 +2931,7 @@ dependencies = [
 name = "ore-feature-composer"
 version = "0.1.16"
 dependencies = [
+ "jiff",
  "ore-ai",
  "ore-core",
  "ore-ui",

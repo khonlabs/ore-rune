@@ -111,3 +111,26 @@ fn a_try_cut_short_when_ore_closed_may_have_arrived() {
         assert_eq!(phase.clone().reopened(), phase, "the rest wait as they were");
     }
 }
+
+fn scheduled() -> Phase {
+    Phase::Scheduled { at: at(86_400) }
+}
+
+#[test]
+fn a_scheduled_message_waits_for_its_time_even_through_ore_closing() {
+    assert_eq!(scheduled().due(), Some(at(86_400)));
+    assert!(!scheduled().has_failed(), "on time, not late");
+    assert_eq!(stepped(scheduled(), Event::Tick(at(86_399))).1, Effect::None, "not yet");
+    assert_eq!(stepped(scheduled(), Event::Tick(at(86_400))), (Phase::Sending { tries: 1 }, Effect::Send));
+    assert_eq!(stepped(scheduled(), Event::Closing), (scheduled(), Effect::None), "it keeps its time");
+    assert_eq!(scheduled().reopened(), scheduled(), "and has it again when Ore opens");
+}
+
+#[test]
+fn the_person_sends_a_scheduled_message_now_or_takes_it_back() {
+    assert_eq!(stepped(scheduled(), Event::SendNow), (Phase::Sending { tries: 1 }, Effect::Send), "Send Now");
+    assert_eq!(stepped(scheduled(), Event::TakeBack).1, Effect::Removed, "Undo");
+    assert_eq!(stepped(scheduled(), Event::Withdraw).1, Effect::Removed, "Edit, Discard");
+    assert!(scheduled().can_take_back() && held().can_take_back());
+    assert!(!Phase::Sending { tries: 1 }.can_take_back() && !retrying().can_take_back());
+}

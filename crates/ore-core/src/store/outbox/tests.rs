@@ -188,9 +188,9 @@ fn a_message_refused_waits_to_be_sent_again_or_withdrawn() {
     assert_eq!(store.outbox_due(), None, "never tried again on its own");
     assert!(store.send_due(at(99_999)).is_empty());
 
-    assert!(store.send_now(id));
+    assert!(store.send_now(id, at(40)));
     assert_eq!(phase(&store, id), Phase::Sending { tries: 2 });
-    assert!(!store.send_now(id), "already on its way");
+    assert!(!store.send_now(id, at(40)), "already on its way");
     assert_eq!(store.withdraw(id), None, "on its way");
 
     store.not_delivered(id, Failure::Uncertain("The connection dropped.".to_owned()), at(7));
@@ -213,6 +213,37 @@ fn a_message_is_taken_back_only_while_it_is_held() {
     let (mut store, id, _) = sending();
     assert_eq!(store.take_back(id), None, "on its way");
     assert!(store.queued(id).is_some());
+}
+
+#[test]
+fn a_message_scheduled_waits_for_its_time_and_is_dated_when_it_goes() {
+    let mut store = store();
+    let (draft, _) = reply(&mut store);
+    let filed = store.draft_message(&draft.id).unwrap();
+    let id = store.schedule(draft, stamp(), at(3600)).unwrap();
+    assert!(!in_mailbox(&store, PERSONAL_DRAFTS).contains(&filed), "gone from Drafts");
+    assert_eq!(phase(&store, id), Phase::Scheduled { at: at(3600) });
+    assert_eq!(store.outbox_due(), Some(at(3600)));
+    assert!(store.send_held().is_empty(), "closing Ore leaves it for its time");
+    assert!(store.send_due(at(3599)).is_empty());
+
+    assert_eq!(store.send_due(at(7200)), [id], "Ore opened after its time: it goes at once");
+    assert_eq!(store.queued(id).unwrap().stamp, Stamp { date: at(7200), ..stamp() }, "dated as it goes");
+}
+
+#[test]
+fn a_message_scheduled_is_sent_now_or_taken_back_by_the_person() {
+    let mut store = store();
+    let (draft, _) = reply(&mut store);
+    let id = store.schedule(draft.clone(), stamp(), at(3600)).unwrap();
+    assert!(store.send_now(id, at(60)));
+    assert_eq!(phase(&store, id), Phase::Sending { tries: 1 });
+    assert_eq!(store.queued(id).unwrap().stamp.date, at(60));
+
+    let id = store.schedule(Draft { id: DraftId::new("D-2"), ..draft.clone() }, stamp(), at(3600)).unwrap();
+    assert_eq!(store.withdraw(id).map(|draft| draft.id), Some(DraftId::new("D-2")), "Edit");
+    let id = store.schedule(draft.clone(), stamp(), at(3600)).unwrap();
+    assert_eq!(store.take_back(id), Some(draft), "Undo");
 }
 
 #[test]

@@ -20,6 +20,7 @@ pub mod fixture;
 pub mod glance;
 mod ids;
 mod intent;
+pub mod later;
 mod mailbox;
 mod message;
 pub mod new_mail;

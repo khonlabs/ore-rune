@@ -60,7 +60,7 @@ fn a_reply_quotes_what_was_read_of_its_original() {
     let draft = &writing.unwrap().draft;
     assert_eq!(draft.in_reply_to.as_deref(), Some("lunch@example.org"));
     assert!(draft.text.contains("> Are you free?"));
-    assert_eq!(asking, None);
+    assert!(asking.is_none());
 
     read(&mut host, id, Original { text: Some("Something else".to_owned()), ..Original::default() });
     assert!(!only(&host).1.unwrap().draft.text.contains("Something else"), "it started once");
@@ -159,7 +159,7 @@ fn a_draft_written_elsewhere_is_taken_up_once_read() {
     assert_eq!(writing.taken_from, Some(elsewhere));
     assert_eq!(writing.draft.text, "Friday works! 12:00?");
     assert_eq!(writing.draft.signature, None);
-    assert_eq!(asking, None);
+    assert!(asking.is_none());
     assert!(open(&mut host, Request::Edit(elsewhere)));
     assert_eq!(host.dock.composers().len(), 1);
 }
