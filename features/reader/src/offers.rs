@@ -3,7 +3,7 @@
 //! translate it. A key finds its act in the same tables the menu bar offers ([`offers`]), so the
 //! two never differ.
 
-use ore_core::{Answer, Message};
+use ore_core::Answer;
 use ore_ui::keys::{Keys, Offer, Press};
 use rune::Tx;
 
@@ -65,7 +65,7 @@ pub fn act<H: ReaderHost>(host: &mut H, act: Act, tx: &mut Tx) -> bool {
 /// the open conversation: opening it up or closing it, summing it up and translating it.
 pub fn offers<H: ReaderHost>(host: &H) -> [Vec<Offer<Act>>; 4] {
     let store = host.store();
-    let chosen: Vec<&Message> = host.selection().messages().filter_map(|id| store.message(id)).collect();
+    let chosen = crate::chosen(host);
     let run = |command| {
         let offer = triage::offer(store, command, &chosen);
         Offer { command: Act::Run(offer.command), title: offer.title, keys: offer.keys, enabled: offer.enabled }

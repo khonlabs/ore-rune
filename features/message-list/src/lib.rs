@@ -83,7 +83,11 @@ pub trait MessageListHost: 'static {
     fn open_menu(&mut self, row: MessageId, at: PointerPress);
     /// The messages a context menu is open on: their rows show outlined.
     fn menu_messages(&self) -> &[MessageId];
-    /// Does `act` to the message of `row` alone, from a button of its own ([`RowAct`]).
+    /// Whether a row is a conversation, standing for every message of it where the row lies
+    /// ([`MailStore::conversation_at`]), rather than a message.
+    fn conversations(&self) -> bool;
+    /// Does `act` to `row` alone, from a button of its own ([`RowAct`]): to the message, or the
+    /// conversation the row stands for.
     fn act(&mut self, row: MessageId, act: RowAct, tx: &mut Tx);
     /// Goes on with `message`, a draft: what a double-click on its row does.
     fn edit_draft(&mut self, message: MessageId);
@@ -190,24 +194,62 @@ enum Listing<'a> {
 /// number, how many hits it found, and how far back its pages reached.
 type ServersFound = (u64, usize, Option<Timestamp>);
 
-/// The rows shown: the open scope's messages, or a search's results, newest first. Put together
-/// once per change to the store or to what they come from, however many rows and handlers ask.
+/// The rows shown: the open scope's messages, or a search's results, newest first; one a
+/// conversation, by its newest message, while the host lists by conversation
+/// ([`MessageListHost::conversations`]). Put together once per change to the store or to what they
+/// come from, however many rows and handlers ask.
 pub fn rows<H: MessageListHost>(host: &H) -> Rc<Vec<MessageId>> {
     let (store, list, scope) = (host.store(), host.message_list(), host.scope());
+    let grouped = host.conversations();
+    let rows = |messages: Vec<MessageId>| if grouped { store.conversation_rows(&messages) } else { messages };
     match list.search.shown() {
-        None => list
-            .rows
-            .get_or_compute((Listing::Scope(scope), store.revision()), || store.messages_in(scope).into_owned()),
+        None => list.rows.get_or_compute(((Listing::Scope(scope), grouped), store.revision()), || {
+            rows(store.messages_in(scope).into_owned())
+        }),
         Some(found) => {
             let area = list.area(scope);
             let servers = servers::shown(host);
             let progress = servers.map(|search| (search.number(), search.hits().len(), search.frontier()));
             let listing = Listing::Search { query: &found.query, found_at: found.found_at, area, servers: progress };
-            list.rows.get_or_compute((listing, store.revision()), || {
+            list.rows.get_or_compute(((listing, grouped), store.revision()), || {
                 let hits = servers.map(server_search::Search::server_hits).unwrap_or_default();
-                store.search(&found.query, area, format::now(), &format::zone(), &*found.hits, hits)
+                rows(store.search(&found.query, area, format::now(), &format::zone(), &*found.hits, hits))
             })
         }
+    }
+}
+
+/// The rows as what is chosen reads them ([`MessageListHost::choose`]): each conversation's row
+/// as the message chosen of it, where one is, so a message of it opened (one cited, say) stays
+/// open, and the conversation stays chosen when a reply takes its row over. The rows themselves
+/// while the list is by message.
+pub fn chosen_rows<H: MessageListHost>(host: &H) -> Vec<MessageId> {
+    let rows = rows(host);
+    if !host.conversations() {
+        return rows.to_vec();
+    }
+    rows.iter().map(|row| chosen_in(host, *row).unwrap_or(*row)).collect()
+}
+
+/// The message chosen of what `row` stands for: the row's own, or, while the list is by
+/// conversation, any of its conversation's. A chosen row reads so whichever message of it is.
+pub(crate) fn chosen_in<H: MessageListHost>(host: &H, row: MessageId) -> Option<MessageId> {
+    let selection = host.selection();
+    let chosen = || selection.messages().chain(selection.closed()).chain(selection.focus());
+    if !host.conversations() || selection.contains(row) {
+        return chosen().find(|message| *message == row);
+    }
+    let store = host.store();
+    let thread = store.message(row)?.thread;
+    chosen().find(|message| store.message(*message).is_some_and(|m| m.thread == thread))
+}
+
+/// The messages `rows` stand for: each row's message, or every message of the conversation it
+/// stands for where it lies, while the host lists by conversation.
+pub fn stood_for<H: MessageListHost>(host: &H, rows: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
+    match host.conversations() {
+        true => host.store().conversations_at(rows),
+        false => rows.into_iter().collect(),
     }
 }
 
@@ -244,14 +286,15 @@ fn heading<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     col().key("message-list-heading").w_full().px(space::MD).pb(space::SM + space::XS).child(title).child(count)
 }
 
-/// How many messages the list shows, and how many of the open scope's are unread: "2 unread · 9
-/// messages".
+/// How many messages or conversations the list shows, and how many of the open scope's messages
+/// are unread: "2 unread · 9 conversations".
 fn count<H: MessageListHost>(host: &H) -> String {
     let shown = rows(host).len();
     if host.message_list().search.shown().is_some() {
         return format!("{shown} {}", if shown == 1 { "result" } else { "results" });
     }
-    let messages = format!("{shown} {}", if shown == 1 { "message" } else { "messages" });
+    let (one, many) = if host.conversations() { ("conversation", "conversations") } else { ("message", "messages") };
+    let messages = format!("{shown} {}", if shown == 1 { one } else { many });
     match host.store().unread_count(host.scope()) {
         0 => messages,
         unread => format!("{unread} unread · {messages}"),
@@ -281,7 +324,11 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     }
 
     // The row in view: the open message, or the end of the run ⇧ last drew.
-    let focus = host.selection().focus().filter(|id| ids.contains(id)).map(row::key);
+    let focus = ids
+        .iter()
+        .copied()
+        .find(|row| host.selection().focus().is_some_and(|focus| chosen_in(host, *row) == Some(focus)))
+        .map(row::key);
     let row_scheme = Rc::new(scheme.clone());
     let now = format::now();
     // While the servers hold older mail, or have something to say of a search, a footer row
@@ -355,7 +402,7 @@ fn choose<H: MessageListHost>(host: &mut H, event: Choice) -> bool {
 /// Carries `row` out of the list, with every chosen row when it is one of them, as a press on it
 /// that travels does, and holds it there: the rows show faint in their places.
 pub fn carry<H: MessageListHost>(host: &mut H, row: MessageId) {
-    host.message_list_mut().carried = host.selection().carried(row).0;
+    host.message_list_mut().carried = carrying::carried(host, row).0;
 }
 
 /// Puts typing in the search field, its text selected to type over, as ⌘F does.

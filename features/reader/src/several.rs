@@ -20,9 +20,12 @@ const CARD_HEIGHT: f32 = widgets::AVATAR + 2.0 * space::SM;
 pub(crate) fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let chosen = chosen(host);
-    let count = match chosen.len() {
-        1 => "1 message selected".to_owned(),
-        n => format!("{n} messages selected"),
+    let rows = host.selection().len();
+    let count = match (host.conversations(), rows) {
+        (true, 1) => "1 conversation selected".to_owned(),
+        (true, n) => format!("{n} conversations selected"),
+        (false, 1) => "1 message selected".to_owned(),
+        (false, n) => format!("{n} messages selected"),
     };
     col()
         .key("reader-several")

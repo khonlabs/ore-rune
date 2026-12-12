@@ -63,7 +63,7 @@ impl App {
     /// Moves what is chosen on by `event`, as [`App::choose`] does, but leaves a message the reader
     /// opens as it was: the message it opens, if it opens one.
     pub(super) fn choose_quietly(&mut self, event: Event) -> Option<MessageId> {
-        let rows = message_list::rows(self);
+        let rows = message_list::chosen_rows(self);
         let shown = self.selection.open();
         match selection::step(&mut self.selection, event, &rows) {
             Effect::None => None,
@@ -78,9 +78,15 @@ impl App {
         }
     }
 
-    fn mark_read(&mut self, message: MessageId) {
-        if self.store.message(message).is_some_and(|m| !m.is_read())
-            && let Err(err) = self.store.apply(&MailIntent::one(Action::MarkRead(true), message), format::now())
+    /// Reads what opening `row` shows: its message, or every unread message of the conversation
+    /// it stands for.
+    fn mark_read(&mut self, row: MessageId) {
+        let unread: Vec<MessageId> = message_list::stood_for(self, [row])
+            .into_iter()
+            .filter(|id| self.store.message(*id).is_some_and(|m| !m.is_read()))
+            .collect();
+        if !unread.is_empty()
+            && let Err(err) = self.store.apply(&MailIntent::new(Action::MarkRead(true), unread), format::now())
         {
             self.report(err);
         }

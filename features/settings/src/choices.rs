@@ -34,6 +34,9 @@ pub struct Choices {
     /// Whether Ore alerts before events in the system's notifications, as their reminders ask,
     /// where the system lets it.
     pub event_alerts: bool,
+    /// Whether the message list shows one row a conversation, as Gmail does, rather than one a
+    /// message.
+    pub group_conversations: bool,
     /// Whether single keys (e archives, r replies…) act on mail while nothing takes typing. The
     /// chords with ⌘ always work.
     pub single_keys: bool,
@@ -41,13 +44,14 @@ pub struct Choices {
 
 impl Choices {
     /// The defaults: the system's appearance, pictures on the web on request, senders' logos,
-    /// conversations as threads, the newest message at the top of a chat, five seconds to take a message back, the unread count on the icon, notifications of new
+    /// conversations as threads and the list by conversation, the newest message at the top of a chat, five seconds to take a message back, the unread count on the icon, notifications of new
     /// mail, alerts before events, single keys on.
     pub const DEFAULT: Self = Self {
         appearance: Appearance::System,
         remote_content: RemoteContent::Ask,
         sender_logos: true,
         conversation_view: ConversationView::Thread,
+        group_conversations: true,
         chat_order: ChatOrder::NewestFirst,
         undo_send: UNDO_SEND_CHOICES[1],
         unread_badge: true,
@@ -64,6 +68,7 @@ pub enum Choice {
     RemoteContent(RemoteContent),
     SenderLogos(bool),
     ConversationView(ConversationView),
+    GroupConversations(bool),
     ChatOrder(ChatOrder),
     UndoSend(Duration),
     UnreadBadge(bool),
@@ -79,6 +84,7 @@ impl Choices {
             Choice::RemoteContent(remote_content) => self.remote_content = remote_content,
             Choice::SenderLogos(on) => self.sender_logos = on,
             Choice::ConversationView(view) => self.conversation_view = view,
+            Choice::GroupConversations(on) => self.group_conversations = on,
             Choice::ChatOrder(order) => self.chat_order = order,
             Choice::UndoSend(undo_send) => self.undo_send = undo_send,
             Choice::UnreadBadge(on) => self.unread_badge = on,

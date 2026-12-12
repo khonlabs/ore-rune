@@ -172,7 +172,7 @@ impl App {
     pub(crate) fn send(&mut self, draft: Draft) {
         let now = format::now();
         let stamp = stamp(now);
-        let fallback = self.selection.fallback(&message_list::rows(self));
+        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
         let hold = self.choices.undo_send;
         match self.store.queue(draft, stamp, now + hold) {
             Ok(id) if !hold.is_zero() => {

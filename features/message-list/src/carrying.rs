@@ -12,7 +12,7 @@ use ore_core::{Carried, MailStore, MessageId};
 use ore_ui::{Scheme, icons, space};
 use rune::{DragPayload, El, PayloadDragOutcome, Tx, icon, row, text};
 
-use crate::MessageListHost;
+use crate::{MessageListHost, stood_for};
 
 /// How faint a carried row stays in its place.
 pub(crate) const HELD: f32 = 0.4;
@@ -26,8 +26,8 @@ const WIDEST: f32 = 30.0 * space::GRID;
 /// `row`, of message `id`, as the pointer carries it out of the list.
 pub(crate) fn source<H: MessageListHost>(row: El, id: MessageId, scheme: &Rc<Scheme>) -> El {
     let scheme = Rc::clone(scheme);
-    row.on_drag_payload(move |host: &H| Some(DragPayload::new(host.selection().carried(id))))
-        .drag_preview(move |host: &H| card(&host.selection().carried(id), host.store(), &scheme))
+    row.on_drag_payload(move |host: &H| Some(DragPayload::new(carried(host, id))))
+        .drag_preview(move |host: &H| card(&carried(host, id), host.store(), &scheme))
         .drag_ghost_offset(OFFSET, OFFSET)
         .on_payload_drag_start(|host: &mut H, payload: &DragPayload, _: &mut Tx| {
             let carried = payload.downcast_ref::<Carried>().map(|carried| carried.0.clone());
@@ -36,6 +36,12 @@ pub(crate) fn source<H: MessageListHost>(row: El, id: MessageId, scheme: &Rc<Sch
         .on_payload_drag_end(|host: &mut H, _: PayloadDragOutcome, _: &mut Tx| {
             host.message_list_mut().carried.clear();
         })
+}
+
+/// What a press on `row` that travels carries: the messages the rows it lifts stand for
+/// ([`stood_for`]).
+pub(crate) fn carried<H: MessageListHost>(host: &H, row: MessageId) -> Carried {
+    Carried(stood_for(host, host.selection().carried(row).0))
 }
 
 /// What is carried, as the card under the pointer says it: one message by its subject, several

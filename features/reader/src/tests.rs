@@ -19,6 +19,8 @@ pub(crate) struct Host {
     pub(crate) selection: Selection,
     pub(crate) remote_content: RemoteContent,
     pub(crate) single_keys: bool,
+    /// Whether the list's rows are conversations.
+    pub(crate) conversations: bool,
     pub(crate) text_scale: TextScale,
     pub(crate) conversation_view: ConversationView,
     pub(crate) chat_order: ChatOrder,
@@ -88,6 +90,10 @@ impl ReaderHost for Host {
 
     fn single_keys(&self) -> bool {
         self.single_keys
+    }
+
+    fn conversations(&self) -> bool {
+        self.conversations
     }
 
     fn text_scale(&self) -> TextScale {
@@ -280,6 +286,7 @@ pub(crate) fn reading_sized(
         selection: Selection::One(open),
         remote_content: RemoteContent::Ask,
         single_keys: true,
+        conversations: false,
         text_scale: TextScale::ACTUAL,
         conversation_view: ConversationView::Thread,
         chat_order: ChatOrder::NewestFirst,
