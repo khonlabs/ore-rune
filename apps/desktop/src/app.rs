@@ -32,6 +32,7 @@ mod serving;
 mod signing_in;
 mod snoozes;
 mod sync;
+mod unsubscribing;
 mod updates;
 mod wake;
 mod welcome;
@@ -93,6 +94,7 @@ pub(crate) use scenes::SCENES;
 use signing_in::SignIns;
 use sync::Syncs;
 use sync::nearby::Nearby;
+use unsubscribing::Unsubscribing;
 pub(crate) use updates::DemoSoftware;
 use updates::Updating;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -213,6 +215,7 @@ pub struct App {
     pub(crate) choices: Choices,
     /// The AI provider the person reaches with their own key, as they set it up.
     pub(crate) assistant: Assistant,
+    pub(crate) unsubscribing: Unsubscribing,
     /// The assistant's chat beside the mail.
     pub(crate) assistant_panel: ore_feature_assistant::Panel,
     /// The language the person's system reads in, of those the assistant knows: what mail is
@@ -316,7 +319,7 @@ impl App {
             notifier,
             dialer,
             accent,
-            ai,
+            http,
             ai_keys,
             system_language,
         } = outside;
@@ -354,7 +357,8 @@ impl App {
             account_sheet: Sheet::default(),
             settings: Settings::default(),
             choices: kept.choices,
-            assistant: Assistant::new(kept.ai, ai, ai_keys, wake.clone()),
+            assistant: Assistant::new(kept.ai, http.clone(), ai_keys, wake.clone()),
+            unsubscribing: Unsubscribing::new(http, wake.clone()),
             assistant_panel: ore_feature_assistant::Panel::default(),
             system_language,
             text_scale: kept.text_scale,
@@ -415,7 +419,7 @@ impl App {
             Some(due) => tx.wake_at_key(DRAFT_DUE, due),
             None => tx.cancel_wake(DRAFT_DUE),
         }
-        let mailed = self.poll_outbox(now, tx) | self.poll_snoozes(now, tx);
+        let mailed = self.poll_outbox(now, tx) | self.poll_snoozes(now, tx) | self.poll_unsubscribing();
         // Before syncing moves on, so an account just added starts at once, and what a click on a
         // notification asks of a server is asked in this pass.
         let signed = self.take_signed_in(tx);
@@ -608,6 +612,7 @@ impl App {
             && self.files.transfers().is_idle()
             && self.dock.is_settled()
             && self.mailer.is_idle()
+            && self.unsubscribing.is_idle()
             && self.syncs.is_idle()
             && self.sign_ins.is_idle()
             && self.notifications.is_settled()

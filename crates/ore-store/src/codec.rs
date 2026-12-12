@@ -3,7 +3,9 @@
 //! doesn't know is [`Error::Corrupt`], never a guess.
 
 use jiff::Timestamp;
-use ore_core::{Directory, Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, Servers, SyncScope};
+use ore_core::{
+    Directory, Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, Servers, SyncScope, Unsubscribe,
+};
 
 use crate::Error;
 
@@ -265,3 +267,25 @@ impl Tagged for MailboxRole {
 
 #[cfg(test)]
 mod tests;
+
+/// A body's way to leave its list, as its `unsubscribe_by` and `unsubscribe` columns hold it:
+/// the kind of way, and its address.
+pub(crate) fn unsubscribe(way: &Unsubscribe) -> (&'static str, &str) {
+    let by = match way {
+        Unsubscribe::OneClick(_) => "one-click",
+        Unsubscribe::Mail(_) => "mail",
+        Unsubscribe::Page(_) => "page",
+    };
+    (by, way.link())
+}
+
+/// The way to leave a list that `by` and `link` hold: none where `by` is empty.
+pub(crate) fn unsubscribe_of(by: Option<String>, link: Option<String>) -> Result<Option<Unsubscribe>, Error> {
+    let (Some(by), Some(link)) = (by, link) else { return Ok(None) };
+    match by.as_str() {
+        "one-click" => Ok(Some(Unsubscribe::OneClick(link))),
+        "mail" => Ok(Some(Unsubscribe::Mail(link))),
+        "page" => Ok(Some(Unsubscribe::Page(link))),
+        other => Err(Error::Corrupt(format!("an unknown way to unsubscribe “{other}”"))),
+    }
+}

@@ -16,7 +16,7 @@ use ore_core::server_search;
 use ore_core::sync::Status;
 use ore_core::{
     Account, AccountEdit, AccountId, Address, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId,
-    Prefill, Scope, SearchQuery, Selection, ServerError, Timestamp,
+    Prefill, Scope, SearchQuery, Selection, ServerError, Timestamp, Unsubscribe,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_assistant::{Asked, AssistantHost, Drafted, Panel};
@@ -483,6 +483,14 @@ impl ReaderHost for App {
 
     fn open_file(&mut self, message: MessageId, part: &str, tx: &mut Tx) {
         App::open_file(self, message, part, tx);
+    }
+
+    fn unsubscribe(&self, message: MessageId) -> Option<&Unsubscribe> {
+        self.bodies.unsubscribe(message)
+    }
+
+    fn unsubscribe_from(&mut self, message: MessageId, tx: &mut Tx) {
+        App::unsubscribe_from(self, message, tx);
     }
 
     fn save_file(&mut self, message: MessageId, part: &str, tx: &mut Tx) {

@@ -49,7 +49,7 @@ fn banner(s: &App, id: u64, notice: &Notice, k: &Kit) -> El {
     let said = notice.text();
     // A problem is told at once, over what a screen reader is saying; a change in its turn.
     let role = match notice {
-        Notice::Changed { .. } | Notice::Sending { .. } => "status",
+        Notice::Changed { .. } | Notice::Sending { .. } | Notice::Done(_) => "status",
         Notice::Problem(_) => "alert",
     };
     let mut line = row().w_full().gap(space::SM).center_y();

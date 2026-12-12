@@ -98,6 +98,12 @@ impl<'a> ParsedMessage<'a> {
         listing::header_of(self.summary(), preview, attachments, reference, received)
     }
 
+    /// How to leave the list the message came from, as its header says.
+    fn unsubscribe(&self) -> Option<ore_core::Unsubscribe> {
+        let headers = self.headers();
+        ore_core::Unsubscribe::read(headers.get("List-Unsubscribe")?, headers.get("List-Unsubscribe-Post"))
+    }
+
     /// What the body says in plain words, as search reads it.
     fn plain(&self) -> String {
         text::searchable_text(self.body.text.as_deref(), self.body.html.as_deref()).into_owned()
@@ -125,7 +131,13 @@ impl<'a> ParsedMessage<'a> {
             .map(|part| File { part: part.part_id().to_owned(), data: part.decoded().into() });
         Content {
             preview: text::snippet(&plain, text::PREVIEW_LEN),
-            body: ore_core::Body { text: text.clone(), html: html.clone(), plain, images },
+            body: ore_core::Body {
+                text: text.clone(),
+                html: html.clone(),
+                plain,
+                images,
+                unsubscribe: self.unsubscribe(),
+            },
             attachments: attachments.iter().map(stored_attachment).collect(),
             files: files.collect(),
         }

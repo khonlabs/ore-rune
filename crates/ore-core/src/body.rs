@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use crate::Unsubscribe;
+
 /// A message's content, fetched apart from its header when it is first read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Body {
@@ -11,13 +13,15 @@ pub struct Body {
     pub plain: String,
     /// The pictures `html` shows from the message itself (`cid:`), with their bytes.
     pub images: Vec<InlineImage>,
+    /// How to stop the list it came from, where it names one ([`Unsubscribe::read`]).
+    pub unsubscribe: Option<Unsubscribe>,
 }
 
 impl Body {
     /// A body of plain text alone.
     pub fn text(text: impl Into<String>) -> Self {
         let text = text.into();
-        Self { plain: text.clone(), text: Some(text), html: None, images: Vec::new() }
+        Self { plain: text.clone(), text: Some(text), html: None, images: Vec::new(), unsubscribe: None }
     }
 
     /// What the reader shows of it: the HTML, else the text, else the plain words alone.

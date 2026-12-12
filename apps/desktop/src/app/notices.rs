@@ -23,6 +23,8 @@ pub(crate) enum Notice {
     Changed { what: String, change: ChangeId },
     /// A message the person sent, held for them to take back: that change.
     Sending { change: ChangeId },
+    /// What was done that can't be taken back ("Unsubscribed from Acme"), a sentence.
+    Done(String),
     /// What went wrong, a sentence.
     Problem(String),
 }
@@ -33,7 +35,7 @@ impl Notice {
         match self {
             Self::Changed { what, .. } => what,
             Self::Sending { .. } => "Sending…",
-            Self::Problem(why) => why,
+            Self::Problem(why) | Self::Done(why) => why,
         }
     }
 
@@ -41,14 +43,14 @@ impl Notice {
     pub(crate) fn change(&self) -> Option<ChangeId> {
         match self {
             Self::Changed { change, .. } | Self::Sending { change } => Some(*change),
-            Self::Problem(_) => None,
+            Self::Problem(_) | Self::Done(_) => None,
         }
     }
 
     /// Notices of one kind take each other's place: a change and a problem show at most.
     fn kind(&self) -> &'static str {
         match self {
-            Self::Changed { .. } | Self::Sending { .. } => "change",
+            Self::Changed { .. } | Self::Sending { .. } | Self::Done(_) => "change",
             Self::Problem(_) => "problem",
         }
     }
@@ -56,7 +58,7 @@ impl Notice {
     /// How long it stays up; a message sent stays while it is held, and a problem until closed.
     fn secs(&self) -> Option<f64> {
         match self {
-            Self::Changed { .. } => Some(CHANGE_SECS),
+            Self::Changed { .. } | Self::Done(_) => Some(CHANGE_SECS),
             Self::Sending { .. } | Self::Problem(_) => None,
         }
     }

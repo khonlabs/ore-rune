@@ -43,8 +43,8 @@ pub(crate) struct Outside {
     pub(crate) dialer: Arc<dyn Dialer>,
     /// Where the accent the person chose is asked; none where the system isn't.
     pub(crate) accent: Option<Arc<dyn AccentSetting>>,
-    /// What reaches the AI providers.
-    pub(crate) ai: Arc<dyn Http>,
+    /// What reaches web services: the AI providers, and the lists a person leaves.
+    pub(crate) http: Arc<dyn Http>,
     /// Where the keys to the AI providers are kept.
     pub(crate) ai_keys: Arc<dyn Vault>,
     /// The language the system reads in, of those the assistant knows.
@@ -73,7 +73,7 @@ impl Outside {
             notifier: Arc::new(SystemNotifier),
             dialer: Arc::new(SystemDialer),
             accent: accent::system(),
-            ai: web,
+            http: web,
             ai_keys: Arc::new(SystemKeychain::new(format!("{APP_ID}.ai"))),
             system_language: rune::system_languages().iter().find_map(|locale| Language::of_locale(locale)),
         }
@@ -96,7 +96,7 @@ impl Outside {
             notifier: Arc::new(MemoryNotifier::new()),
             dialer: Arc::new(MemoryDialer::default()),
             accent: None,
-            ai: Arc::new(Offline),
+            http: Arc::new(Offline),
             ai_keys: Arc::new(MemoryKeychain::new()),
             system_language: None,
         }

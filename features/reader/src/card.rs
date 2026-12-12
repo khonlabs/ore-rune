@@ -10,7 +10,9 @@ use ore_ui::{Scheme, face, format, icons, space, surface, widgets};
 use rune::{El, Span, Transition, col, el, icon, row, text};
 use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
-use crate::{Fold, ReaderHost, Reading, answer, body, conversation, files, invitation, summary, translation};
+use crate::{
+    Fold, ReaderHost, Reading, answer, body, conversation, files, invitation, summary, translation, unsubscribing,
+};
 
 /// Seconds a body takes to come before a loader says it is coming: one from the disk never does,
 /// one from its server mostly does.
@@ -105,6 +107,9 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
     if let Some(email) = shown_email(from) {
         let email = text(email).font(k.ty.small).color(c.text_muted).truncate().shrink_by(ADDRESS_YIELDS);
         who = who.child(widgets::selectable(k, email));
+    }
+    if fold != Fold::Closed {
+        who = who.children(unsubscribing::button::<H>(host, id, k));
     }
 
     let mut rest = row().shrink().flex_wrap().gaps(space::XS, space::SM).center_y();

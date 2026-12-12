@@ -327,14 +327,16 @@ pub(crate) fn without_bodies(connection: &Connection, messages: &[MessageId]) ->
 pub(crate) fn body(connection: &Connection, message: MessageId) -> Result<Option<Body>, Error> {
     let message = key(message.0)?;
     let body = connection
-        .prepare_cached("SELECT text, html, plain FROM body WHERE message = ?1")?
+        .prepare_cached("SELECT text, html, plain, unsubscribe_by, unsubscribe FROM body WHERE message = ?1")?
         .query_row([message], |row| {
-            Ok(Body { text: row.get(0)?, html: row.get(1)?, plain: row.get(2)?, images: Vec::new() })
+            let body = Body { text: row.get(0)?, html: row.get(1)?, plain: row.get(2)?, ..Body::default() };
+            Ok((body, row.get::<_, Option<String>>(3)?, row.get::<_, Option<String>>(4)?))
         })
         .optional()?;
-    let Some(mut body) = body else {
+    let Some((mut body, by, link)) = body else {
         return Ok(None);
     };
+    body.unsubscribe = crate::codec::unsubscribe_of(by, link)?;
     body.images = connection
         .prepare_cached("SELECT content_id, mime_type, data FROM inline_image WHERE message = ?1 ORDER BY position")?
         .query_map([message], |row| {
