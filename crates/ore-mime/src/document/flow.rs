@@ -126,6 +126,8 @@ impl Flow {
     pub fn line_break(&mut self) {
         self.content.push('\n');
         self.space_before = false;
+        // A line break holds its line open, as in a browser: `<p><br></p>` is a blank line.
+        self.holds_line = true;
     }
 
     /// The edge of a block that sits on lines of its own (`div`): the text before it ends its line,
