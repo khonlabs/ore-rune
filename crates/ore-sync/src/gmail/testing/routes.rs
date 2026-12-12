@@ -100,9 +100,8 @@ fn mailbox(state: &mut State, method: Method, path: &str, query: &Query, body: &
             state.describe(id, query.get("format").unwrap_or("full")).map_or_else(not_found, ok)
         }
         (Method::Get, ["threads", id]) => thread(state, id, query.get("format").unwrap_or("full")),
+        (Method::Post, ["messages", "batchModify"]) => batch_modify(state, body),
         (Method::Post, ["messages", id, "modify"]) => modify(state, id, body),
-        (Method::Post, ["messages", id, "trash"]) => relabel(state, id, &[TRASH.to_owned()], &[]),
-        (Method::Post, ["messages", id, "untrash"]) => relabel(state, id, &[], &[TRASH.to_owned()]),
         (Method::Get, ["history"]) => history(state, query),
         (Method::Get, ["drafts"]) => drafts(state, query),
         (Method::Delete, ["drafts", id]) => match state.drafts.remove(*id) {
@@ -156,26 +155,52 @@ fn list(state: &State, query: &Query) -> Reply {
 }
 
 fn modify(state: &mut State, id: &str, body: &[u8]) -> Reply {
-    let Ok(asked) = serde_json::from_slice::<Value>(body) else { return refused(400, "Invalid JSON.") };
+    let (_, add, remove) = match relabelling(state, body) {
+        Ok(asked) => asked,
+        Err(refusal) => return refusal,
+    };
+    if !state.messages.contains_key(id) {
+        return not_found();
+    }
+    state.relabel(id, &add, &remove);
+    state.describe(id, "minimal").map_or_else(not_found, ok)
+}
+
+/// Changes the labels of every message the request names, as one request. Gmail doesn't say what
+/// it answers when it no longer has some of them: this one turns the whole request down as
+/// naming what it hasn't, the hardest of what it might answer.
+fn batch_modify(state: &mut State, body: &[u8]) -> Reply {
+    let (asked, add, remove) = match relabelling(state, body) {
+        Ok(asked) => asked,
+        Err(refusal) => return refusal,
+    };
+    let ids: Vec<&str> = asked["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if ids.iter().any(|id| !state.messages.contains_key(*id)) {
+        return not_found();
+    }
+    for id in ids {
+        state.relabel(id, &add, &remove);
+    }
+    Reply { status: 204, json: None }
+}
+
+/// A request to change labels, read: what it asks, and the labels it puts on and takes off. Gmail
+/// turns down one naming a label it doesn't list, or Sent or Drafts, where it alone files
+/// messages.
+fn relabelling(state: &State, body: &[u8]) -> Result<(Value, Vec<String>, Vec<String>), Reply> {
+    let asked = serde_json::from_slice::<Value>(body).map_err(|_| refused(400, "Invalid JSON."))?;
     let labels = |key: &str| -> Vec<String> {
         asked[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
     };
     let (add, remove) = (labels("addLabelIds"), labels("removeLabelIds"));
-    for label in add.iter().chain(&remove) {
-        // Gmail alone files messages in Sent and Drafts.
-        if label == SENT || label == DRAFT || !state.labels.iter().any(|(id, _, _)| id == label) {
-            return refused(400, &format!("Invalid label: {label}"));
-        }
+    if let Some(label) = add
+        .iter()
+        .chain(&remove)
+        .find(|label| *label == SENT || *label == DRAFT || !state.labels.iter().any(|(id, _, _)| id == *label))
+    {
+        return Err(refused(400, &format!("Invalid label: {label}")));
     }
-    relabel(state, id, &add, &remove)
-}
-
-fn relabel(state: &mut State, id: &str, add: &[String], remove: &[String]) -> Reply {
-    if !state.messages.contains_key(id) {
-        return not_found();
-    }
-    state.relabel(id, add, remove);
-    state.describe(id, "minimal").map_or_else(not_found, ok)
+    Ok((asked, add, remove))
 }
 
 fn history(state: &State, query: &Query) -> Reply {
@@ -261,11 +286,14 @@ fn upload(state: &mut State, path: &str, query: &Query, content_type: &str, body
     }
 }
 
-/// A batch: each part a request, answered by a part holding its answer.
+/// A batch: each part a request, answered by a part holding its answer. Each finds the messages
+/// it doesn't change as they were before the batch, the worst of what running them side by side
+/// may do.
 fn batch(state: &mut State, content_type: &str, body: &[u8]) -> Response {
     let entity = [b"Content-Type: ", content_type.as_bytes(), b"\r\n\r\n", body].concat();
     let root = part::parse(&entity);
     let mut answers = Vec::new();
+    state.before_batch = Some(state.messages.iter().map(|(id, kept)| (id.clone(), kept.labels.clone())).collect());
     for asked in &root.children {
         let text = String::from_utf8_lossy(asked.body).into_owned();
         let (head, inner_body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
@@ -287,6 +315,7 @@ fn batch(state: &mut State, content_type: &str, body: &[u8]) -> Response {
             String::from_utf8_lossy(&answer.body)
         ));
     }
+    state.before_batch = None;
     answers.push("--batch_fake--\r\n".to_owned());
     Response {
         status: 200,

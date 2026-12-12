@@ -1,13 +1,17 @@
 //! Changing Gmail: a message's flags and labels, Trash, drafts, and mail sent.
 //!
-//! Each change is said with labels: Unread and Starred are flags, the rest file a message. A call
-//! puts the same labels on each message it names and takes the same ones off, a batch of messages
-//! at a time; Gmail alone files messages in Sent and Drafts, so those are left out. A message is
-//! put in Trash, and taken out, by Gmail's own requests for it. Gmail runs a batch's requests in
-//! any order, so a call goes in steps, one batch after another: out of Trash first, labels next,
-//! into Trash last. Doing any of it twice does no more than once, and a message Gmail no longer
-//! has is passed over. Deleting for good puts a message in Trash, which Gmail empties after 30
-//! days: Ore isn't let delete mail itself (see [`SCOPES`](super::SCOPES)).
+//! Each change is said with labels: Unread and Starred are flags, the rest file a message, Spam and
+//! Trash among them. A call puts the same labels on each message it names and takes the same ones
+//! off, in one request: Gmail's `modify` for one message, its `batchModify` for more, up to
+//! [`MOST_AT_ONCE`]. Never in requests side by side: Gmail files conversations as well as messages,
+//! and takes a label off a conversation only when the last of its messages carrying it loses it.
+//! Requests run side by side each find the others' messages still carrying the label, so a
+//! conversation all of whose messages were archived stays in Gmail's Inbox, which lists
+//! conversations. Gmail alone files messages in Sent and Drafts, so those are left out. Doing any
+//! of it twice does no more than once, and a message Gmail no longer has is passed over: when
+//! Gmail turns a call down, it is asked which of the messages it still has, and the call asked
+//! again of those. Deleting for good puts a message in Trash, out of Spam, and Gmail empties Trash
+//! after 30 days: Ore isn't let delete mail itself (see [`SCOPES`](super::SCOPES)).
 //!
 //! A draft is kept in Gmail's own drafts, and the copy it replaces deleted. A reply, drafted or
 //! sent, joins the conversation of the message it answers, which Gmail finds by its Message-ID.
@@ -19,49 +23,41 @@ use ore_mime::message::HeaderSummary;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::api::{Api, MAILBOX, asked_again, cost, query, read};
-use super::batch::Item;
-use super::labels::{self, Label, TRASH};
+use super::api::{Api, asked_again, cost, query, read};
+use super::labels::{self, Label, SPAM, TRASH};
 use super::messages::{self, Message};
 use crate::SendError;
 
 /// How many drafts one page of them lists: the most Gmail lists at once.
 const DRAFTS_PAGE: &str = "500";
 
+/// The most messages one request changes: the most `batchModify` takes.
+const MOST_AT_ONCE: usize = 1000;
+
 /// Does what `call` asks of each message it names. `labels` are those Gmail lists for the
 /// account: a message moved is taken out of every one of them it isn't moved to.
 pub(super) fn perform(api: &Api, labels: &[Label], call: &Call) -> Result<(), ServerError> {
-    let steps = Steps::of(&call.work, labels);
-    let each = |item: &dyn Fn(&RemoteRef) -> Item| call.references.iter().map(item).collect::<Vec<Item>>();
-    if steps.untrash {
-        api.batch(&each(&|message| Item::post_empty(format!("{MAILBOX}/messages/{message}/untrash"), cost::UNTRASH)))?;
+    let relabel = Relabel::of(&call.work, labels);
+    if relabel.is_empty() {
+        return Ok(());
     }
-    if !steps.add.is_empty() || !steps.remove.is_empty() {
-        let json = json!({ "addLabelIds": steps.add, "removeLabelIds": steps.remove }).to_string().into_bytes();
-        api.batch(&each(&|message| {
-            Item::post(format!("{MAILBOX}/messages/{message}/modify"), json.clone(), cost::MODIFY)
-        }))?;
-    }
-    if steps.trash {
-        api.batch(&each(&|message| Item::post_empty(format!("{MAILBOX}/messages/{message}/trash"), cost::TRASH)))?;
+    for messages in call.references.chunks(MOST_AT_ONCE) {
+        relabel.ask(api, messages)?;
     }
     Ok(())
 }
 
-/// What a call comes to at Gmail, in the order it is done: out of Trash, the labels put on and
-/// taken off, into Trash.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Steps {
-    untrash: bool,
+/// What a call comes to at Gmail: the labels put on each message it names, and those taken off.
+#[derive(Debug, PartialEq, Eq)]
+struct Relabel {
     add: Vec<String>,
     remove: Vec<String>,
-    trash: bool,
 }
 
-impl Steps {
+impl Relabel {
     fn of(work: &Work, labels: &[Label]) -> Self {
         let change = match work {
-            Work::DeleteForever => return Self { trash: true, ..Self::default() },
+            Work::DeleteForever => return Self { add: vec![TRASH.to_owned()], remove: vec![SPAM.to_owned()] },
             Work::Change(change) => change,
         };
         let (flags_on, flags_off) = labels::flag_labels(change.set, change.clear);
@@ -85,17 +81,40 @@ impl Steps {
         }
         add.retain(|label| labels::is_settable(label));
         remove.retain(|label| labels::is_settable(label));
-        let trash = take(&mut add, TRASH);
-        let untrash = take(&mut remove, TRASH);
-        Self { untrash, add, remove, trash }
+        Self { add, remove }
     }
-}
 
-/// Whether `labels` held `label`, taken out of them.
-fn take(labels: &mut Vec<String>, label: &str) -> bool {
-    let held = labels.len();
-    labels.retain(|other| other != label);
-    labels.len() != held
+    fn is_empty(&self) -> bool {
+        self.add.is_empty() && self.remove.is_empty()
+    }
+
+    /// Makes it on those of `messages` Gmail still has, in one request. A message Gmail no longer
+    /// has is passed over; a request for more than one that Gmail turns down is asked again of
+    /// those it still has, until it is done or turned down with each of them there.
+    fn ask(&self, api: &Api, messages: &[RemoteRef]) -> Result<(), ServerError> {
+        let turned_down = match messages {
+            [] => return Ok(()),
+            [message] => {
+                let asked = json!({ "addLabelIds": self.add, "removeLabelIds": self.remove });
+                return api.post(&format!("/messages/{message}/modify"), &asked, cost::MODIFY).map(drop);
+            }
+            _ => {
+                let ids: Vec<&str> = messages.iter().map(RemoteRef::as_str).collect();
+                let asked = json!({ "ids": ids, "addLabelIds": self.add, "removeLabelIds": self.remove });
+                match api.post("/messages/batchModify", &asked, cost::BATCH_MODIFY) {
+                    Ok(Some(_)) => return Ok(()),
+                    Ok(None) => ServerError::Garbled("Gmail couldn’t find messages it has.".to_owned()),
+                    Err(refused @ ServerError::Refused(_)) => refused,
+                    Err(other) => return Err(other),
+                }
+            }
+        };
+        let held = messages::held(api, messages)?;
+        if held.len() == messages.len() {
+            return Err(turned_down);
+        }
+        self.ask(api, &held)
+    }
 }
 
 /// Keeps `source`, the draft `save` uploads, in Gmail's drafts, then deletes the copy it replaces:

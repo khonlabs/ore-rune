@@ -5,7 +5,7 @@ use ore_core::{
     Timestamp,
 };
 use ore_mime::builder::{self, Purpose};
-use ore_net::{FetchError, Method};
+use ore_net::{FetchError, Http, Method, Request};
 
 use super::*;
 use crate::gmail::testing::{self, Gmail, message, note};
@@ -42,41 +42,32 @@ fn listed() -> Vec<Label> {
 #[test]
 fn a_change_says_its_flags_and_filing_in_labels_ore_may_set() {
     let refile = Refile::Labels { add: ids(&["Label_1", "SENT"]), remove: ids(&["INBOX", "ore:all-mail", "DRAFT"]) };
-    let steps = Steps::of(&change(Flags::SEEN, Flags::FLAGGED, Some(refile)), &listed());
-    let expected =
-        Steps { add: strings(&["Label_1"]), remove: strings(&["UNREAD", "STARRED", "INBOX"]), ..Steps::default() };
-    assert_eq!(steps, expected);
-    let unread = Steps::of(&change(Flags::FLAGGED, Flags::SEEN, None), &listed());
-    assert_eq!(unread, Steps { add: strings(&["UNREAD", "STARRED"]), ..Steps::default() });
+    let relabel = Relabel::of(&change(Flags::SEEN, Flags::FLAGGED, Some(refile)), &listed());
+    let expected = Relabel { add: strings(&["Label_1"]), remove: strings(&["UNREAD", "STARRED", "INBOX"]) };
+    assert_eq!(relabel, expected);
+    let unread = Relabel::of(&change(Flags::FLAGGED, Flags::SEEN, None), &listed());
+    assert_eq!(unread, Relabel { add: strings(&["UNREAD", "STARRED"]), remove: vec![] });
     // Answered and draft are no mark Gmail keeps.
-    assert_eq!(Steps::of(&change(Flags::ANSWERED, Flags::DRAFT, None), &listed()), Steps::default());
+    assert!(Relabel::of(&change(Flags::ANSWERED, Flags::DRAFT, None), &listed()).is_empty());
 }
 
 #[test]
-fn mail_goes_into_trash_and_out_of_it_by_gmails_own_requests() {
-    let trashed = Steps::of(
-        &change(Flags::empty(), Flags::empty(), Some(Refile::Labels { add: ids(&["TRASH"]), remove: ids(&["INBOX"]) })),
-        &listed(),
-    );
-    assert_eq!(trashed, Steps { remove: strings(&["INBOX"]), trash: true, ..Steps::default() });
-    let restored = Steps::of(
-        &change(Flags::empty(), Flags::empty(), Some(Refile::Labels { add: ids(&["INBOX"]), remove: ids(&["TRASH"]) })),
-        &listed(),
-    );
-    assert_eq!(restored, Steps { untrash: true, add: strings(&["INBOX"]), ..Steps::default() });
-    assert_eq!(Steps::of(&Work::DeleteForever, &listed()), Steps { trash: true, ..Steps::default() });
+fn trash_and_spam_are_labels_like_any_other() {
+    let labels = |add: &[&str], remove: &[&str]| {
+        let refile = Refile::Labels { add: ids(add), remove: ids(remove) };
+        Relabel::of(&change(Flags::empty(), Flags::empty(), Some(refile)), &listed())
+    };
+    assert_eq!(labels(&["TRASH"], &["INBOX"]), Relabel { add: strings(&["TRASH"]), remove: strings(&["INBOX"]) });
+    assert_eq!(labels(&["INBOX"], &["TRASH"]), Relabel { add: strings(&["INBOX"]), remove: strings(&["TRASH"]) });
+    let deleted = Relabel::of(&Work::DeleteForever, &listed());
+    assert_eq!(deleted, Relabel { add: strings(&["TRASH"]), remove: strings(&["SPAM"]) });
 }
 
 #[test]
 fn a_message_moved_to_a_mailbox_leaves_every_other_place_it_can() {
-    let moved = Steps::of(&change(Flags::empty(), Flags::empty(), Some(Refile::To(ids(&["Label_1"])))), &listed());
-    let expected = Steps {
-        untrash: true,
-        add: strings(&["Label_1"]),
-        // Sent, Drafts and the marks stay as they are.
-        remove: strings(&["INBOX", "IMPORTANT", "SPAM"]),
-        trash: false,
-    };
+    let moved = Relabel::of(&change(Flags::empty(), Flags::empty(), Some(Refile::To(ids(&["Label_1"])))), &listed());
+    // Sent, Drafts and the marks stay as they are.
+    let expected = Relabel { add: strings(&["Label_1"]), remove: strings(&["INBOX", "IMPORTANT", "SPAM", "TRASH"]) };
     assert_eq!(moved, expected);
 }
 
@@ -85,53 +76,159 @@ fn put(gmail: &Gmail, n: i64, labels: &[&str]) -> String {
     gmail.put(&source, labels, Timestamp::from_second(1_796_600_000 + n).unwrap())
 }
 
+/// A conversation in the Inbox: Ploy's note, unread, and two replies to it. Its id, and its
+/// messages'.
+fn conversation(gmail: &Gmail) -> (String, Vec<String>) {
+    let note = put(gmail, 1, &["INBOX", "UNREAD"]);
+    let mut messages = vec![note.clone()];
+    for n in 2..=3 {
+        let reply = format!(
+            "From: Ploy <ploy@example.com>\r\nTo: Me <me@gmail.com>\r\nSubject: Re: Note 1\r\n\
+             Date: Mon, 7 Dec 2026 10:00:00 +0700\r\nMessage-ID: <reply-{n}@example.com>\r\n\
+             In-Reply-To: <note-1@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nAgreed.\r\n"
+        );
+        messages.push(gmail.put(reply.as_bytes(), &["INBOX"], Timestamp::from_second(1_796_600_000 + n).unwrap()));
+    }
+    let thread = gmail.thread_of(&note).unwrap();
+    assert!(messages.iter().all(|message| gmail.thread_of(message).as_ref() == Some(&thread)));
+    (thread, messages)
+}
+
+fn archive() -> Work {
+    change(Flags::empty(), Flags::empty(), Some(Refile::Labels { add: vec![], remove: ids(&["INBOX"]) }))
+}
+
+/// Where each change asked of Gmail went, by its path.
+fn posted(gmail: &Gmail) -> Vec<String> {
+    gmail
+        .asked()
+        .iter()
+        .filter(|request| request.method == Method::Post)
+        .map(|request| request.url.trim_start_matches("https://gmail.googleapis.com").to_owned())
+        .collect()
+}
+
+fn carries(labels: &[String], label: &str) -> bool {
+    labels.iter().any(|carried| carried == label)
+}
+
 #[test]
-fn a_call_changes_each_message_in_steps_and_passes_over_those_gone() {
+fn a_call_changes_every_message_it_names_in_one_request() {
     let gmail = Gmail::new();
     gmail.label("Label_1", "Travel");
     let first = put(&gmail, 1, &["TRASH", "UNREAD"]);
     let second = put(&gmail, 2, &["TRASH"]);
     let mut session = testing::account(&gmail).session();
     let refile = Refile::Labels { add: ids(&["INBOX", "Label_1"]), remove: ids(&["TRASH"]) };
-    let asked = call(change(Flags::SEEN, Flags::empty(), Some(refile)), &[&first, &second, "gone"]);
+    let asked = call(change(Flags::SEEN, Flags::empty(), Some(refile)), &[&first, &second]);
     assert_eq!(session.perform(&asked), Ok(Vec::new()), "Gmail renames nothing");
     for id in [&first, &second] {
         let mut labels = gmail.labels_of(id).unwrap();
         labels.sort();
         assert_eq!(labels, ["INBOX", "Label_1"]);
     }
-    let batches: Vec<String> = gmail
-        .asked()
-        .iter()
-        .filter(|request| request.url.ends_with("/batch/gmail/v1"))
-        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
-        .collect();
-    let [untrash, modify] = batches.as_slice() else { panic!("{batches:?}") };
-    assert_eq!(untrash.matches("/untrash HTTP/1.1\r\nContent-Length: 0\r\n").count(), 3);
-    assert_eq!(modify.matches("/modify HTTP/1.1").count(), 3);
-    assert!(modify.contains(r#"{"addLabelIds":["INBOX","Label_1"],"removeLabelIds":["UNREAD"]}"#), "{modify}");
+    assert_eq!(posted(&gmail), ["/gmail/v1/users/me/messages/batchModify"]);
+    let request = gmail.asked().into_iter().find(|request| request.method == Method::Post).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    let expected =
+        json!({ "ids": [first, second], "addLabelIds": ["INBOX", "Label_1"], "removeLabelIds": ["UNREAD", "TRASH"] });
+    assert_eq!(body, expected);
 }
 
 #[test]
-fn deleting_for_good_puts_mail_in_trash_last() {
+fn one_message_is_changed_by_its_own_request() {
     let gmail = Gmail::new();
-    let id = put(&gmail, 1, &["INBOX"]);
+    let id = put(&gmail, 1, &["INBOX", "UNREAD"]);
+    let mut session = testing::account(&gmail).session();
+    let read = || change(Flags::SEEN, Flags::empty(), None);
+    session.perform(&call(read(), &[&id])).unwrap();
+    assert_eq!(gmail.labels_of(&id).unwrap(), ["INBOX"]);
+    assert_eq!(session.perform(&call(read(), &["gone"])), Ok(Vec::new()), "one Gmail no longer has is passed over");
+    assert_eq!(
+        posted(&gmail),
+        [format!("/gmail/v1/users/me/messages/{id}/modify"), "/gmail/v1/users/me/messages/gone/modify".to_owned()]
+    );
+}
+
+#[test]
+fn messages_gmail_no_longer_has_are_passed_over() {
+    let gmail = Gmail::new();
+    let first = put(&gmail, 1, &["INBOX"]);
+    let second = put(&gmail, 2, &["INBOX"]);
+    let third = put(&gmail, 3, &["INBOX"]);
+    let mut session = testing::account(&gmail).session();
+    assert_eq!(session.perform(&call(archive(), &[&first, "gone", &second])), Ok(Vec::new()));
+    assert!([&first, &second].iter().all(|id| gmail.labels_of(id).unwrap().is_empty()));
+    let batch_modify = "/gmail/v1/users/me/messages/batchModify";
+    // Turned down, Ore asks which of them Gmail has, and asks again of those.
+    assert_eq!(posted(&gmail), [batch_modify, "/batch/gmail/v1", batch_modify]);
+    let last = gmail.asked().into_iter().rfind(|request| request.method == Method::Post).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&last.body).unwrap();
+    assert_eq!(body["ids"], json!([first, second]));
+
+    assert_eq!(session.perform(&call(archive(), &[&third, "gone"])), Ok(Vec::new()));
+    assert_eq!(gmail.labels_of(&third).unwrap(), Vec::<String>::new());
+    assert_eq!(posted(&gmail).last().unwrap(), &format!("/gmail/v1/users/me/messages/{third}/modify"));
+    assert_eq!(session.perform(&call(archive(), &["gone", "lost"])), Ok(Vec::new()), "none left to change");
+}
+
+#[test]
+fn deleting_for_good_puts_mail_in_trash_out_of_spam() {
+    let gmail = Gmail::new();
+    let id = put(&gmail, 1, &["SPAM"]);
     let mut session = testing::account(&gmail).session();
     session.perform(&call(Work::DeleteForever, &[&id])).unwrap();
-    assert_eq!(gmail.labels_of(&id).unwrap(), ["INBOX", "TRASH"]);
-    let refile = Refile::Labels { add: ids(&["TRASH"]), remove: ids(&["INBOX"]) };
-    session.perform(&call(change(Flags::empty(), Flags::empty(), Some(refile)), &[&id])).unwrap();
     assert_eq!(gmail.labels_of(&id).unwrap(), ["TRASH"]);
 }
 
 #[test]
 fn a_call_gmail_refuses_fails_whole() {
     let gmail = Gmail::new();
-    let id = put(&gmail, 1, &["INBOX"]);
+    let first = put(&gmail, 1, &["INBOX"]);
+    let second = put(&gmail, 2, &["INBOX"]);
     let mut session = testing::account(&gmail).session();
-    let refile = Refile::Labels { add: ids(&["Label_9"]), remove: vec![] };
-    let refused = session.perform(&call(change(Flags::empty(), Flags::empty(), Some(refile)), &[&id]));
-    assert_eq!(refused, Err(ServerError::Refused("Invalid label: Label_9".to_owned())));
+    let labelled =
+        || change(Flags::empty(), Flags::empty(), Some(Refile::Labels { add: ids(&["Label_9"]), remove: vec![] }));
+    let refused = Err(ServerError::Refused("Invalid label: Label_9".to_owned()));
+    assert_eq!(session.perform(&call(labelled(), &[&first])), refused);
+    assert_eq!(session.perform(&call(labelled(), &[&first, &second])), refused, "turned down with each message there");
+    assert_eq!(gmail.labels_of(&first).unwrap(), ["INBOX"]);
+}
+
+#[test]
+fn archiving_a_whole_conversation_takes_it_out_of_gmails_inbox() {
+    let gmail = Gmail::new();
+    let (thread, messages) = conversation(&gmail);
+    let mut session = testing::account(&gmail).session();
+    let references: Vec<&str> = messages.iter().map(String::as_str).collect();
+    session.perform(&call(archive(), &references)).unwrap();
+    assert!(messages.iter().all(|message| !carries(&gmail.labels_of(message).unwrap(), "INBOX")));
+    assert_eq!(gmail.thread_labels(&thread), ["UNREAD"], "the conversation is out of the Inbox too");
+}
+
+#[test]
+fn changes_run_side_by_side_would_keep_the_conversation_in_gmails_inbox() {
+    // Why a call is one request: in a batch, Gmail runs each message's request side by side with
+    // the others', each finding the conversation's other messages still in the Inbox.
+    let gmail = Gmail::new();
+    let (thread, messages) = conversation(&gmail);
+    let parts: String = messages
+        .iter()
+        .enumerate()
+        .map(|(n, id)| {
+            format!(
+                "--B\r\nContent-Type: application/http\r\nContent-ID: <{n}>\r\n\r\n\
+                 POST /gmail/v1/users/me/messages/{id}/modify HTTP/1.1\r\nContent-Type: application/json\r\n\r\n\
+                 {{\"removeLabelIds\":[\"INBOX\"]}}\r\n"
+            )
+        })
+        .collect();
+    let batch = Request::post("https://gmail.googleapis.com/batch/gmail/v1")
+        .header("Authorization", "Bearer token-1")
+        .body("multipart/mixed; boundary=B", format!("{parts}--B--\r\n"));
+    assert_eq!(gmail.send(&batch).unwrap().status, 200);
+    assert!(messages.iter().all(|message| !carries(&gmail.labels_of(message).unwrap(), "INBOX")));
+    assert!(carries(&gmail.thread_labels(&thread), "INBOX"), "none of its messages is in the Inbox, yet it is");
 }
 
 /// The draft "Plans" to Ploy, answering `answering` when it names a message, as a save uploads it.

@@ -1,42 +1,34 @@
-//! Many requests to Gmail's API in one: a batch, whose `multipart/mixed` body holds each request
+//! Many reads of Gmail's API in one: a batch, whose `multipart/mixed` body holds each request
 //! written out as HTTP, and is answered by a body of the same kind, each answer matched to its
 //! request by Content-ID (RFC 2046 §5.1). Gmail takes up to 100 at a time, but runs a batch's
 //! requests together, and a few dozen at once trip its limit on what one account may run together:
 //! a batch holds [`MOST`]. The same multipart writing sends a message with what Gmail is to do with
 //! it ([`multipart`]).
+//!
+//! A batch only reads. Gmail runs its requests side by side, each finding the account as it was
+//! before the others: changes run so undo each other, as a conversation kept in the Inbox by
+//! requests that each took one of its messages out shows ([`changing`](super::changing)).
 
 use memchr::memmem;
 use ore_core::ServerError;
 use ore_mime::part;
-use ore_net::Method;
 
 use crate::quota::Units;
 
 /// The most requests one batch holds.
 pub(super) const MOST: usize = 20;
 
-/// One request of a batch: what it asks of `path`, under the API's host and with its query,
-/// sending `json` when it has one, and what its method costs of the account's quota.
+/// One request of a batch: a read of `path`, under the API's host and with its query, and what its
+/// method costs of the account's quota.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Item {
-    pub method: Method,
     pub path: String,
-    pub json: Option<Vec<u8>>,
     pub units: Units,
 }
 
 impl Item {
     pub fn get(path: String, units: Units) -> Self {
-        Self { method: Method::Get, path, json: None, units }
-    }
-
-    pub fn post(path: String, json: Vec<u8>, units: Units) -> Self {
-        Self { method: Method::Post, path, json: Some(json), units }
-    }
-
-    /// A request to do what `path` names, sending nothing with it.
-    pub fn post_empty(path: String, units: Units) -> Self {
-        Self { method: Method::Post, path, json: None, units }
+        Self { path, units }
     }
 }
 
@@ -115,25 +107,7 @@ pub(super) fn boundary(contents: &[&[u8]]) -> String {
 
 /// `item` written out as the HTTP request it is.
 fn request(item: &Item) -> Vec<u8> {
-    let method = match item.method {
-        Method::Get => "GET",
-        Method::Post => "POST",
-        Method::Put => "PUT",
-        Method::Patch => "PATCH",
-        Method::Delete => "DELETE",
-    };
-    let mut request = format!("{method} {} HTTP/1.1\r\n", item.path).into_bytes();
-    match (&item.json, item.method) {
-        (Some(json), _) => {
-            let fields = format!("Content-Type: application/json\r\nContent-Length: {}\r\n\r\n", json.len());
-            request.extend_from_slice(fields.as_bytes());
-            request.extend_from_slice(json);
-        }
-        (None, Method::Get | Method::Delete) => request.extend_from_slice(b"\r\n"),
-        // A request that could send something says it sends nothing.
-        (None, Method::Post | Method::Put | Method::Patch) => request.extend_from_slice(b"Content-Length: 0\r\n\r\n"),
-    }
-    request
+    format!("GET {} HTTP/1.1\r\n\r\n", item.path).into_bytes()
 }
 
 /// The HTTP answer `bytes` hold: its status line, header fields, an empty line and its body.

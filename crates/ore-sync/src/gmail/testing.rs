@@ -1,14 +1,21 @@
 //! (Tests only.) Gmail in memory, behind [`Http`]: what Gmail sessions and transports are tried
 //! against, with Google's token server beside it. It keeps labels, messages (each its source, the
-//! labels it carries, its conversation and when it came), the history of what changed, drafts and
-//! the addresses the account sends as, and answers the API's requests, and batches of them, as
-//! Gmail does, as far as Ore asks ([`routes`]). What tests do to it stands for mail arriving and
-//! other devices.
+//! labels it carries, its conversation and when it came), the labels each conversation carries,
+//! the history of what changed, drafts and the addresses the account sends as, and answers the
+//! API's requests, and batches of them, as Gmail does, as far as Ore asks ([`routes`]). What tests
+//! do to it stands for mail arriving and other devices.
+//!
+//! Gmail files conversations as well as messages, and its Inbox and other views list
+//! conversations by their own labels: a label put on a message goes on its conversation, and comes
+//! off the conversation only when the last of its messages carrying it loses it. Gmail runs a
+//! batch's requests side by side, so each finds the other messages as they were before the batch:
+//! changes asked in one, each taking a label off a message of the same conversation, leave the
+//! label on the conversation though none of its messages carries it.
 
 mod finding;
 mod routes;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine;
@@ -51,6 +58,10 @@ struct State {
     /// Each label's id, name and kind (`system`, `user`).
     labels: Vec<(String, String, &'static str)>,
     messages: BTreeMap<String, Kept>,
+    /// The labels each conversation carries, by its id.
+    threads: BTreeMap<String, BTreeSet<String>>,
+    /// While a batch runs, each message's labels as they were before it.
+    before_batch: Option<BTreeMap<String, Vec<String>>>,
     /// Each draft's id, with its message's.
     drafts: BTreeMap<String, String>,
     /// The addresses the account sends as, as Gmail lists them.
@@ -127,6 +138,8 @@ impl Gmail {
         let state = State {
             labels,
             messages: BTreeMap::new(),
+            threads: BTreeMap::new(),
+            before_batch: None,
             drafts: BTreeMap::new(),
             send_as: json!([{ "sendAsEmail": "me@gmail.com", "displayName": "", "isPrimary": true }]),
             history: Vec::new(),
@@ -188,6 +201,12 @@ impl Gmail {
 
     pub fn thread_of(&self, id: &str) -> Option<String> {
         self.lock().messages.get(id).map(|kept| kept.thread.clone())
+    }
+
+    /// The labels conversation `thread` carries: where Gmail's Inbox and its other views of
+    /// conversations list it.
+    pub fn thread_labels(&self, thread: &str) -> Vec<String> {
+        self.lock().threads.get(thread).map(|labels| labels.iter().cloned().collect()).unwrap_or_default()
     }
 
     /// Every message's id, by when it came.
@@ -258,18 +277,23 @@ impl State {
 
     fn add(&mut self, source: Vec<u8>, labels: Vec<String>, received: Timestamp, thread: String) -> String {
         let id = self.name("m");
+        self.threads.entry(thread.clone()).or_default().extend(labels.iter().cloned());
         self.messages.insert(id.clone(), Kept { thread, labels, source, received, changed: 0 });
         self.record(&id, Kind::Added);
         id
     }
 
-    /// Puts `add` on message `id` and takes `remove` off, recording what changed.
+    /// Puts `add` on message `id` and its conversation and takes `remove` off, recording what
+    /// changed.
     fn relabel(&mut self, id: &str, add: &[String], remove: &[String]) {
         let Some(kept) = self.messages.get_mut(id) else { return };
         let added: Vec<String> = add.iter().filter(|label| !kept.labels.contains(label)).cloned().collect();
         let removed: Vec<String> = remove.iter().filter(|label| kept.labels.contains(label)).cloned().collect();
         kept.labels.extend(added.iter().cloned());
         kept.labels.retain(|label| !removed.contains(label));
+        let thread = kept.thread.clone();
+        self.threads.entry(thread.clone()).or_default().extend(added.iter().cloned());
+        self.unthread(id, &thread, &removed);
         if !added.is_empty() {
             self.record(id, Kind::LabelsAdded(added));
         }
@@ -279,10 +303,32 @@ impl State {
     }
 
     fn delete(&mut self, id: &str) {
-        if self.messages.contains_key(id) {
-            self.record(id, Kind::Deleted);
-            self.messages.remove(id);
-            self.drafts.retain(|_, message| message != id);
+        let Some(kept) = self.messages.get(id) else { return };
+        let (thread, labels) = (kept.thread.clone(), kept.labels.clone());
+        self.record(id, Kind::Deleted);
+        self.messages.remove(id);
+        self.drafts.retain(|_, message| message != id);
+        self.unthread(id, &thread, &labels);
+        if !self.messages.values().any(|kept| kept.thread == thread) {
+            self.threads.remove(&thread);
+        }
+    }
+
+    /// Takes `labels`, just taken off message `id`, off its conversation `thread` too, but those
+    /// another of the conversation's messages carries, as the request finds them: before the batch
+    /// it runs in, when it runs in one.
+    fn unthread(&mut self, id: &str, thread: &str, labels: &[String]) {
+        let before_batch = self.before_batch.as_ref();
+        let others: Vec<&Vec<String>> = self
+            .messages
+            .iter()
+            .filter(|(other, kept)| *other != id && kept.thread == thread)
+            .map(|(other, kept)| before_batch.and_then(|before| before.get(other)).unwrap_or(&kept.labels))
+            .collect();
+        let lost: Vec<String> =
+            labels.iter().filter(|label| !others.iter().any(|carried| carried.contains(label))).cloned().collect();
+        if let Some(carried) = self.threads.get_mut(thread) {
+            carried.retain(|label| !lost.contains(label));
         }
     }
 

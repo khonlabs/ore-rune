@@ -867,12 +867,14 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   ครั้งเดียว; 404 = ไม่มี (ให้ผู้เรียกตีความ), 401 และ 403
   `insufficientPermissions` / `ACCESS_TOKEN_SCOPE_INSUFFICIENT` (ใน `errors` หรือ `details`) → `SignInRefused`, 429/403
   จำกัดอัตรา → `RateLimited`, 5xx → `Unavailable`, ที่เหลือ → `Refused` ด้วยข้อความของ Google — ทุกข้อความเป็นคำของ API
-  ที่ขอ (`Service`: ชื่อ, สิ่งที่เข้าถึง, สิ่งที่ผู้ใช้อนุญาต, `Budget`); request หลายฉบับเป็น `multipart/mixed` batch ทีละ 20
+  ที่ขอ (`Service`: ชื่อ, สิ่งที่เข้าถึง, สิ่งที่ผู้ใช้อนุญาต, `Budget`); การอ่านหลายฉบับเป็น `multipart/mixed` batch ทีละ 20
   จับคู่คำตอบด้วย Content-ID, ฉบับที่ได้ 401 ขอเดี่ยวอีกครั้ง (แลก token), ถูกจำกัดอัตรา / 5xx ขออีกครั้งเป็น batch ของมันเอง
-  หลัง account รอ (รวมไม่เกิน `TRIES` รอบ; `gmail::api`, `gmail::batch`)
+  หลัง account รอ (รวมไม่เกิน `TRIES` รอบ; `gmail::api`, `gmail::batch`). batch มีแต่ GET (`batch::Item` เป็นการอ่านเท่านั้น):
+  Gmail ทำ request ใน batch พร้อมกัน แต่ละฉบับเห็น account อย่างที่เป็นก่อนฉบับอื่น การเปลี่ยนที่ทำพร้อมกันจึงทับกันเอง
+  (ดู `changing`)
   - quota (`quota`) — Google ให้แต่ละ account ใช้ได้กี่ unit ต่อนาที นับในนาทีที่เพิ่งผ่านไป (sliding window): Gmail 6,000
-    unit (`messages.get` แบบ `full`/`raw` = 60, `metadata` = 20, `messages.list` = 5, `history.list` = 2, batch = ผลรวมของ
-    request ข้างใน; ตาราง `gmail::api::cost`), Google Calendar 600 request; Ore ใช้ 9/10 (`Budget::under`). ทุก request ของ
+    unit (`messages.get` แบบ `full`/`raw` = 60, `minimal`/`metadata` = 20, `messages.list` = 5, `history.list` = 2,
+    `messages.modify` = 5, `messages.batchModify` = 50, batch = ผลรวมของ request ข้างใน; ตาราง `gmail::api::cost`), Google Calendar 600 request; Ore ใช้ 9/10 (`Budget::under`). ทุก request ของ
     account จากทุก worker หักจาก `Quota` เดียว (`Arc` ใน `Google` ที่ clone ไปทุก session/transport/watch): ไม่มีที่ว่าง → รอบน
     worker ที่ขอ (`Timer::wait`, app ให้ `WorkerClock`: `format::now` + `thread::sleep`) จนส่วนเก่าพ้นนาที. ถูกปฏิเสธเพราะขอเร็วเกิน
     (429, 403 `rateLimitExceeded`/`userRateLimitExceeded`…) ทั้งที่คุมแล้ว (copy อื่นของ Ore ใช้ quota เดียวกัน) → ทุก request ของ
@@ -890,10 +892,16 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     history ที่ Gmail ไม่เก็บแล้ว (404) หรือ cursor ที่ session นี้ไม่ได้เขียน → reset แล้วอ่านใหม่; `older` = list `before:` วินาที
     ของฉบับเก่าสุด (+1, ข้ามที่มีแล้ว) ทีละ 50; header จาก `format=full` ที่ขอเฉพาะ field ที่ list ใช้ (`messages`: payload ไม่มี
     body → `listing::listed` แบบเดียวกับเมลที่อ่านทั้งฉบับ); `source` = `format=raw`
-  - เปลี่ยน (`changing`) — flag + label เป็น `modify` ทีละ batch, Sent/Drafts/All Mail ไม่ส่ง (Gmail file เอง), `Refile::To`
-    เอาออกจากทุก label ที่ file เมลนอกจากที่ย้ายไป; Trash ด้วย `trash`/`untrash` ของ Gmail; batch ไม่รักษาลำดับจึงทำเป็นขั้น
-    (untrash → modify → trash), ซ้ำได้ไม่เกินครั้งเดียว, เมลที่หายข้ามไป, Gmail ไม่เปลี่ยนชื่อเมล; `DeleteForever` → Trash (scope
-    `gmail.modify` ลบถาวรไม่ได้); draft = upload `/drafts` แล้วลบ draft ที่มันแทน (หา id ของ draft จาก `drafts.list`);
+  - เปลี่ยน (`changing`) — `Call` หนึ่งเป็น `Relabel { add, remove }` (flag เป็น Unread/Starred, ที่เหลือ file เมล รวม Spam
+    และ Trash ที่เป็น label ธรรมดา), Sent/Drafts/All Mail ไม่ส่ง (Gmail file เอง), `Refile::To` เอาออกจากทุก label ที่ file เมล
+    นอกจากที่ย้ายไป, `DeleteForever` → เข้า Trash ออกจาก Spam (scope `gmail.modify` ลบถาวรไม่ได้, Gmail ลบเองหลัง 30 วัน);
+    ส่งเป็น request เดียวต่อ call: เมลเดียว `messages/{id}/modify`, หลายฉบับ `messages/batchModify` (ไม่เกิน 1,000 ฉบับต่อครั้ง)
+    — ห้ามแยกเป็น request ต่อฉบับใน batch: Gmail ติด label ที่ conversation ด้วย และเอาออกจาก conversation เมื่อเมลฉบับสุดท้าย
+    ที่มีมันเสียมันไป, request ที่ทำพร้อมกันแต่ละฉบับเห็นฉบับอื่นยังมี label อยู่ conversation จึงค้างใน Inbox ของ Gmail (ที่แสดง
+    เป็น conversation) ทั้งที่ไม่มีเมลไหนอยู่ใน Inbox แล้ว; ทำซ้ำไม่เกินครั้งเดียว, Gmail ไม่เปลี่ยนชื่อเมล; เมลที่หาย: `modify`
+    ได้ 404 → ข้าม, `batchModify` ถูกปฏิเสธ (404 / `Refused`) → ถามว่ายังมีฉบับไหน (`messages::held`, GET `minimal` ใน batch)
+    แล้วขอใหม่กับฉบับที่ยังมี (ชุดเล็กลงทุกรอบ), ทุกฉบับยังอยู่ → คำปฏิเสธนั้น; draft = upload `/drafts` แล้วลบ draft ที่มันแทน
+    (หา id ของ draft จาก `drafts.list`);
     reply (draft และที่ส่ง) ได้ `threadId` ของเมลที่ตอบ (`rfc822msgid:` ของ In-Reply-To หรือ References ท้ายสุด)
   - send-as (`senders`) — `GET /settings/sendAs` (ได้ด้วย `gmail.modify`): ไม่มี entry หลัก → `Garbled`; alias = ที่ไม่ใช่ address
     หลักและ Gmail verify แล้ว (`verificationStatus` ไม่ใช่ `pending`), ชื่อจาก `displayName` (trim), `replyToAddress`,
@@ -912,8 +920,10 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     → ข่าวของ `SyncScope::Account` ครั้งเดียว (`Heard`: `AtomicU64` ที่ session กับ watch ของ account เดียวกันใช้ร่วม,
     session ขยับเมื่อ `sync` ได้ cursor ใหม่); รอด้วย `recv_timeout` บน channel ที่ hang-up ของ `Stop` ส่งเข้า จึงหยุดทันที;
     ถามไม่ได้ → `Failed` (เริ่มใหม่หลัง full pass ถัดไปเหมือน IMAP)
-  - `testing::Gmail` (test เท่านั้น) — Gmail ใน memory หลัง `Http`: label, เมล (source, label, thread, เวลา), history, draft,
-    batch, คำค้น (`finding`), send-as (`send_as`), token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `relabel`, `delete`,
+  - `testing::Gmail` (test เท่านั้น) — Gmail ใน memory หลัง `Http`: label, เมล (source, label, thread, เวลา), label ของแต่ละ
+    conversation (`thread_labels`: ติดเมื่อเมลใดได้ label, ออกเมื่อเมลฉบับสุดท้ายที่มีเสียมันไป), history, draft, `modify`,
+    `batchModify` (ฉบับใดไม่มี → 404 ทั้ง request), batch (แต่ละ request เห็นเมลอื่นอย่างก่อน batch: แบบที่แย่สุดของการทำ
+    พร้อมกัน), คำค้น (`finding`), send-as (`send_as`), token server; เปลี่ยนแบบอุปกรณ์อื่น (`put`, `relabel`, `delete`,
     `forget_history`), `fail_with`, `cut_off`, `cut_off_uploads` (ตัดเฉพาะ upload); `note(from)` = เมลที่ส่งได้จาก address นั้น
 - **`graph::GraphSession`** — account บน Outlook.com / Microsoft 365 ผ่าน Microsoft Graph (`GraphAccount::new(http, tokens)` →
   `session()` + `transport()` + `watch()` ที่ใช้ access token ชุดเดียวกัน): ทุก request มี bearer token และขอ id ที่ไม่เปลี่ยนเมื่อ

@@ -78,6 +78,20 @@ pub(super) fn fetch(api: &Api, ids: &[String]) -> Result<(Vec<Message>, Vec<Stri
     Ok((found, missing))
 }
 
+/// Which of `messages` Gmail still has, in the order named: each asked for by its id alone, many at
+/// a time in batches.
+pub(super) fn held(api: &Api, messages: &[RemoteRef]) -> Result<Vec<RemoteRef>, ServerError> {
+    let items: Vec<Item> = messages
+        .iter()
+        .map(|message| {
+            let path = format!("{MAILBOX}/messages/{message}{}", query(&[("format", "minimal"), ("fields", "id")]));
+            Item::get(path, cost::MESSAGE_MINIMAL)
+        })
+        .collect();
+    let answers = api.batch(&items)?;
+    Ok(messages.iter().zip(answers).filter_map(|(message, answer)| answer.map(|_| message.clone())).collect())
+}
+
 /// One part of a message's MIME tree, without its body.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -4,7 +4,7 @@ use super::*;
 fn a_batch_writes_each_request_as_http_named_by_its_place() {
     let items = [
         Item::get("/gmail/v1/users/me/messages/a?format=full".to_owned(), 60),
-        Item::post("/gmail/v1/users/me/messages/b/modify".to_owned(), br#"{"addLabelIds":["STARRED"]}"#.to_vec(), 5),
+        Item::get("/gmail/v1/users/me/messages/b?format=minimal&fields=id".to_owned(), 20),
     ];
     let written = String::from_utf8(write(&[&items[0], &items[1]], "B")).unwrap();
     assert_eq!(
@@ -20,11 +20,9 @@ fn a_batch_writes_each_request_as_http_named_by_its_place() {
          Content-Type: application/http\r\n\
          Content-ID: <1>\r\n\
          \r\n\
-         POST /gmail/v1/users/me/messages/b/modify HTTP/1.1\r\n\
-         Content-Type: application/json\r\n\
-         Content-Length: 27\r\n\
+         GET /gmail/v1/users/me/messages/b?format=minimal&fields=id HTTP/1.1\r\n\
          \r\n\
-         {\"addLabelIds\":[\"STARRED\"]}\r\n\
+         \r\n\
          --B--\r\n"
     );
 }
