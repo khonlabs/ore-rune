@@ -98,7 +98,7 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
             "Show Mail",
             "Show Calendar",
             "—",
-            "Hide Sidebar",
+            "Show Sidebar",
             "Show Assistant",
             "—",
             "Bigger Text",
@@ -194,7 +194,7 @@ fn the_text_grows_and_shrinks_to_the_last_step_and_back_to_as_written() {
 #[test]
 fn while_something_asks_or_settings_is_open_only_the_sidebar_is_on() {
     let (mut rt, woken, _) = reading_inbox();
-    let only_the_sidebar = |rt: &Runtime<App>| on_now(rt) == ["Hide Sidebar"];
+    let only_the_sidebar = |rt: &Runtime<App>| on_now(rt) == ["Show Sidebar"];
     rt.update(|app, _| app.settings.open());
     settle(&mut rt, &woken);
     assert!(only_the_sidebar(&rt), "Settings is open");
@@ -307,8 +307,9 @@ fn an_item_reads_as_what_it_would_do() {
     assert!(rt.state.store.message(open).unwrap().is_flagged());
     assert!(on(&rt, "Unflag"));
 
+    assert!(on(&rt, "Show Sidebar"), "out of sight beside the mail, the sidebar is shown by it");
     assert!(pick(&mut rt, &woken, Does::Window(Action::Sidebar)));
-    assert!(on(&rt, "Show Sidebar"), "hidden, the sidebar is shown by it");
+    assert!(on(&rt, "Hide Sidebar"), "called up, it is hidden by it");
 }
 
 #[test]

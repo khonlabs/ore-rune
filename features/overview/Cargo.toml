@@ -1,6 +1,6 @@
 [package]
 name = "ore-feature-overview"
-description = "Ore's mail at a glance, beside the list while no message is open"
+description = "Ore's mail at a glance, heading the board while no message is open"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -93,7 +93,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("assistant-history", assistant::history),
     // …and a message carried out of the list, held over the panel that takes it.
     ("assistant-taking", assistant::taking),
-    // All Inboxes as Ore opens on it: nothing chosen, the list across the whole width.
+    // All Inboxes as Ore opens on it: nothing read, the board under the scope at a glance.
     ("browsing", |_: &mut App| {}),
     // A newsletter designed as a page: cards, figures side by side, a table, a button; in its own
     // dark theme when Ore is dark.
@@ -117,22 +117,20 @@ pub(crate) const SCENES: &[Scene] = &[
         s.store.replace(MailStore::new());
         s.mail = Mail::ConfirmingStartOver(scene_unopened());
     }),
-    // The sidebar as the person arranged it: Flagged first, the work account closed.
+    // The dock and the sidebar as the person arranged them: Flagged first, the work account
+    // closed, the sidebar called up over the board.
     ("arranged", |s: &mut App| {
         let order = ["flagged", "all-inboxes"].map(str::to_owned);
         s.arrangement = Arrangement::restore(&order, [fixture::WORK]);
         s.open_scope(Scope::Flagged);
+        s.floating_sidebar.peek();
     }),
-    // Reading with the sidebar hidden: its toggle where it was, the toolbar's controls past it.
-    ("sidebar-hidden", |s: &mut App| {
+    // The board with the sidebar called up over it from the dock's Mailboxes: every account's
+    // own mailboxes.
+    ("mailboxes", |s: &mut App| s.floating_sidebar.peek()),
+    // …and over a message being read.
+    ("reading-mailboxes", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
-        s.sidebar.toggle();
-    }),
-    // Reading in Ore's narrowest window, the sidebar folded away and called up over the list:
-    // snapshot it 720 points wide (`--size 720x760`). Wider, the sidebar docks.
-    ("sidebar-floating", |s: &mut App| {
-        scene_reading(s, fixture::WORK_INBOX);
-        s.window_width = crate::MIN_SIZE.0;
         s.floating_sidebar.peek();
     }),
     // Settings, open on General.

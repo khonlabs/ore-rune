@@ -1,43 +1,74 @@
-//! The room the window leaves the sidebar beside the message list and the stage at their least
-//! widths, and how the sidebar shows in it.
+//! How the window's room is shared out past the rail: whether the queue stands beside the stage
+//! and the profile over the queue, how the sidebar shows, and the room left for the assistant's
+//! panel.
 //!
-//! Docked, the sidebar is as wide as the person left it, or as the room is where that is less. A
-//! window with less room than the sidebar's least folds it away, as a Mac's do: then it shows over
-//! the content, called up by the pointer at the window's edge or on its toggle, by a click on the
-//! toggle, from the menu bar or with its keys, and goes when the pointer leaves it. How the person
-//! left it docked stays as it was, for when the window is wide again and for the next launch.
+//! A message is read on the stage with who it is with and the list, as a queue, beside it. A
+//! window without room for both at their least keeps the stage and folds the queue away
+//! ([`has_aside`]): the way back to the board stays in the toolbar. One too short for who the
+//! message is with over the queue keeps the queue ([`has_profile`]).
 //!
-//! The assistant's panel, while open, docks on the far side of the stage and takes its width
-//! from that room first. The mail is read while it is asked about, so the sidebar folds away
-//! sooner beside the panel than without it: before the stage narrows below what reads well
-//! ([`STAGE_BESIDE`]). A window without room for the panel beside the list and the stage at
-//! their least shows it over the stage instead ([`Beside`]).
+//! The mail's sidebar is never docked. The dock on the rail goes about the mail, and the sidebar,
+//! where every account's own mailboxes are, lies over the page while it is called up: from the
+//! dock's Mailboxes place, by the pointer at the page's edge, from the menu bar or with its keys.
+//! It goes when the pointer leaves it.
+//!
+//! The calendar's sidebar docks beside its page, as wide as the person left it, or as the room is
+//! where that is less. A window with less room than the sidebar's least folds it away, as a Mac's
+//! do: then it too shows over the page while called up. How the person left it docked stays as it
+//! was, for when the window is wide again and for the next launch.
+//!
+//! The assistant's panel, while open, docks on the far side of the mail. A window without room
+//! for it beside the stage and the queue at their least shows it over them instead ([`Beside`]).
 
 use ore_feature_assistant as assistant;
 use ore_ui::space;
-use ore_ui::surface::{self, LINE};
+use ore_ui::surface::LINE;
 use rune_kit::shell::PaneState;
 
+use super::rail;
 use super::view::{LIST_MIN, STAGE_MIN};
 use crate::App;
 use crate::app::{Half, Mail};
 
 /// What the assistant's panel takes of the window's width, docked: itself, and the line between
-/// it and the reader.
+/// it and the mail.
 const PANEL: f32 = assistant::WIDTH + LINE;
 
-/// The width the stage keeps beside the docked panel before the sidebar docks too: what the
-/// reader reads well in, and what the well it lies in keeps of the page.
-const STAGE_BESIDE: f32 = 480.0 + surface::WELL_INSET;
+/// The least the mail's page keeps of the window's width beside the assistant's docked panel:
+/// the stage and the queue beside it at theirs.
+const PAGE_MIN: f32 = STAGE_MIN + LIST_MIN;
+
+/// The least the calendar's page keeps beside its docked sidebar: a week's seven days, the hours
+/// beside them.
+const CALENDAR_MIN: f32 = 81.0 * space::GRID;
+
+/// The narrowest window with the queue beside the stage: the rail, the page holding both at
+/// their least, and the frame's inset on either side of it. A message is read at its narrowest
+/// here; a narrower window gives the stage the whole page.
+pub(crate) const ASIDE_FROM: f32 = rail::WIDTH + PAGE_MIN + 2.0 * space::FRAME_INSET;
+
+/// Whether a window `width` points wide has room for the queue beside the stage.
+pub(crate) fn has_aside(width: f32) -> bool {
+    width >= ASIDE_FROM
+}
+
+/// The window is too short below this, in points, for who the message is with over the queue:
+/// the queue keeps the room.
+const PROFILE_FROM: f32 = 80.0 * space::GRID;
+
+/// Whether a window `height` points tall has room for the profile over the queue.
+pub(crate) fn has_profile(height: f32) -> bool {
+    height >= PROFILE_FROM
+}
 
 /// How the assistant's panel shows in a window of some width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Beside {
     /// Not at all: closed, or the window shows no mail to ask about.
     Hidden,
-    /// Docked on the far side of the reader.
+    /// Docked on the far side of the mail.
     Docked,
-    /// Over the reader: the window has no room for it beside the list and the reader.
+    /// Over the mail: the window has no room for it beside the stage and the list.
     Over,
 }
 
@@ -47,47 +78,37 @@ impl Beside {
         if s.half != Half::Mail || s.mail != Mail::Open || !s.assistant_panel.is_open() {
             return Beside::Hidden;
         }
-        // So narrow a window has folded the sidebar away, and the frame's inset is on its near
-        // side too.
-        if content_room(width) - space::FRAME_INSET >= PANEL { Beside::Docked } else { Beside::Over }
+        // What the window has past the narrowest the stage and the queue stand side by side in.
+        if width - ASIDE_FROM >= PANEL { Beside::Docked } else { Beside::Over }
     }
-
-    /// How much of the window's width it takes from the sidebar's room: docked, its own and what
-    /// the reader keeps over its least beside it.
-    fn takes(self) -> f32 {
-        match self {
-            Beside::Docked => PANEL + (STAGE_BESIDE - STAGE_MIN),
-            Beside::Hidden | Beside::Over => 0.0,
-        }
-    }
-}
-
-/// What a window `width` points wide has left once the list, the stage beside it and the frame's
-/// inset on the window's far side have their least.
-fn content_room(width: f32) -> f32 {
-    width - LIST_MIN - STAGE_MIN - space::FRAME_INSET
 }
 
 /// How the sidebar shows in a window of some width.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Room {
-    /// Docked beside the content, at most this many points wide.
+    /// Docked beside the page, at most this many points wide.
     Docked(f32),
-    /// Folded away, and over the content while called up.
+    /// Folded away, and over the page while called up.
     Over,
 }
 
 impl Room {
-    /// The sidebar's in a window `width` points wide, for a sidebar `least` points wide at least,
-    /// the assistant's panel showing as `beside` says.
-    pub(crate) fn of(width: f32, least: f32, beside: Beside) -> Room {
-        let room = content_room(width) - beside.takes();
-        if room >= least { Room::Docked(room) } else { Room::Over }
+    /// The sidebar's while the window shows `half`, `width` points wide, for a sidebar `least`
+    /// points wide at least: the calendar's docks where the page keeps its least beside it, the
+    /// mail's never does.
+    pub(crate) fn of(half: Half, width: f32, least: f32) -> Room {
+        // What the window has left once the rail, the calendar's page at its least and the
+        // frame's inset on the window's far side have theirs.
+        let room = width - rail::WIDTH - CALENDAR_MIN - space::FRAME_INSET;
+        match half {
+            Half::Calendar if room >= least => Room::Docked(room),
+            Half::Calendar | Half::Mail => Room::Over,
+        }
     }
 
     /// The sidebar's in the window as it was last laid out.
     fn now(s: &App) -> Room {
-        Room::of(s.window_width, s.sidebar.min_width(), Beside::of(s, s.window_width))
+        Room::of(s.half, s.window_width, s.sidebar.min_width())
     }
 }
 
@@ -107,8 +128,8 @@ pub(crate) fn floating(s: &App) -> PaneState {
     shown
 }
 
-/// `pane` over the content where it was opened: rune-kit's toggle docks the pane it opens, which in
-/// a window without room for it would put the list and the reader back under their least widths.
+/// `pane` over the page where it was opened: rune-kit's toggle docks the pane it opens, which
+/// would take from the page the room the sidebar is folded away to leave it.
 fn floated(mut pane: PaneState) -> PaneState {
     if pane.is_open() {
         pane.set_open(false);

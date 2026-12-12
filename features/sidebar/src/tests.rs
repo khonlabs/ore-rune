@@ -5,10 +5,10 @@ use rune::{Cx, ElementInfo, Env, Runtime, row};
 
 use super::*;
 
-struct Host {
-    theme: Theme,
-    store: MailStore,
-    scope: Scope,
+pub(crate) struct Host {
+    pub(crate) theme: Theme,
+    pub(crate) store: MailStore,
+    pub(crate) scope: Scope,
     arrangement: Arrangement,
     /// How many times the arrangement was handed over to keep.
     kept: usize,
@@ -57,8 +57,9 @@ fn view(host: &Host, _: &mut Cx<Host>) -> El {
     rune_kit::root(row().w(240.0).h_full().child(super::view(host, scheme, None)), Vec::new())
 }
 
-fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host> {
-    let host = Host {
+/// A host on `store`, All Inboxes open, its views arranged as `arrangement` says.
+pub(crate) fn host(store: MailStore, arrangement: Arrangement) -> Host {
+    Host {
         theme: Theme::ore(),
         store,
         scope: Scope::AllInboxes,
@@ -66,13 +67,16 @@ fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host> {
         kept: 0,
         statuses: Vec::new(),
         passwords: Vec::new(),
-    };
-    let mut rt = Runtime::new(host, view, (240.0, 900.0), Env { system_dark: false, scale: 1.0 });
+    }
+}
+
+fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host> {
+    let mut rt = Runtime::new(host(store, arrangement), view, (240.0, 900.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
     rt
 }
 
-fn settle(rt: &mut Runtime<Host>) {
+pub(crate) fn settle(rt: &mut Runtime<Host>) {
     rt.frame(1.0 / 60.0);
     rt.frame(1.0);
 }
@@ -244,6 +248,29 @@ fn an_accounts_name_is_marked_only_while_its_syncing_is_worth_a_look() {
     assert_eq!(mark(&rt).and_then(|mark| mark.help).as_deref(), Some("The server has no mailbox “Trips”."));
     say(&mut rt, Status::SignedOut);
     assert_eq!(mark(&rt).and_then(|mark| mark.help).as_deref(), Some("Ore isn’t signed in to this account."));
+}
+
+#[test]
+fn the_sidebar_waits_for_the_person_only_while_an_account_asks_something_of_them() {
+    let mut rt = window(one_account(), Arrangement::default());
+    assert!(!waits(&rt.state), "kept here alone");
+    let until = Timestamp::from_second(1_796_428_920).unwrap();
+    for quiet in [
+        Status::Updated(None),
+        Status::Checking,
+        Status::Paused { why: ServerError::Unavailable("No connection.".to_owned()), until },
+    ] {
+        say(&mut rt, quiet.clone());
+        assert!(!waits(&rt.state), "{quiet:?} asks nothing");
+    }
+    for asking in [
+        Status::SignedOut,
+        Status::Paused { why: ServerError::SignInRefused("Wrong password.".to_owned()), until },
+        Status::Failed(ServerError::Refused("The server has no mailbox “Trips”.".to_owned())),
+    ] {
+        say(&mut rt, asking.clone());
+        assert!(waits(&rt.state), "{asking:?} asks for the person");
+    }
 }
 
 /// Presses the mark beside the one account's name.

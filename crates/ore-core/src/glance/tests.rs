@@ -34,27 +34,25 @@ fn it_counts_what_the_scope_lists_and_the_sidebar_counts() {
 
         assert_eq!(glance.total, listed.len(), "{scope:?}");
         assert_eq!(glance.unread, store.unread_count(scope), "{scope:?}");
-        assert_eq!(glance.waiting.len(), glance.unread, "{scope:?}");
-        assert_eq!(glance.kept.len(), glance.flagged, "{scope:?}");
-        assert_eq!(glance.carrying.len(), glance.with_files, "{scope:?}");
-        assert!(glance.carrying.iter().all(|&id| store.message(id).is_some_and(|message| message.has_files())));
+        let count = |is: fn(&crate::Message) -> bool| {
+            listed.iter().filter_map(|&id| store.message(id)).filter(|message| is(message)).count()
+        };
+        assert_eq!(glance.flagged, count(crate::Message::is_flagged), "{scope:?}");
+        assert_eq!(glance.with_files, count(crate::Message::has_files), "{scope:?}");
         assert_eq!(glance.this_week(), 0, "nothing came on days that never begin");
     }
 }
 
 #[test]
-fn what_waits_and_what_was_kept_stand_newest_first_as_the_list_does() {
+fn the_writers_stand_newest_first_as_the_list_does() {
     let store = fixture::demo();
     let glance = Glance::of(&store, Scope::AllInboxes, NEVER);
     let listed = store.messages_in(Scope::AllInboxes);
-    let in_list_order = |picked: &[MessageId]| {
-        let places: Vec<usize> = picked.iter().filter_map(|id| listed.iter().position(|row| row == id)).collect();
-        places.len() == picked.len() && places.is_sorted()
-    };
+    let places: Vec<usize> =
+        glance.writers.iter().filter_map(|writer| listed.iter().position(|&row| row == writer.newest)).collect();
 
-    assert!(in_list_order(&glance.waiting));
-    assert!(in_list_order(&glance.kept));
-    assert!(glance.kept.iter().all(|&id| store.message(id).is_some_and(|message| message.is_flagged())));
+    assert_eq!(places.len(), glance.writers.len(), "each is known by a message the scope lists");
+    assert!(places.is_sorted());
 }
 
 #[test]
@@ -98,7 +96,7 @@ fn with_everything_read_the_person_is_caught_up() {
     let (_, glance) = glance_with(&[]);
 
     assert!(glance.is_caught_up());
-    assert!(glance.writers.is_empty() && glance.waiting.is_empty());
+    assert!(glance.writers.is_empty());
     assert!(glance.total > 0, "read mail is still counted");
 }
 
@@ -125,4 +123,43 @@ fn each_message_counts_on_the_day_it_came_and_none_before_the_first() {
     assert_eq!(glance.this_week(), on_or_after(second), "what came before the first day counts on none");
     assert_eq!(glance.by_day[DAYS - 2], on_or_after(second) - on_or_after(last), "on the last day begun by then");
     assert!(glance.by_day[..DAYS - 2].iter().all(|&count| count == 0));
+}
+
+#[test]
+fn a_correspondence_counts_what_one_person_wrote_wherever_it_is_filed() {
+    let store = fixture::demo();
+    let kept = store.messages_in(Scope::AllMail);
+    let theirs = |email: &str| -> Vec<&crate::Message> {
+        kept.iter().filter_map(|&id| store.message(id)).filter(|message| message.from.is(email)).collect()
+    };
+    let email = &store.message(store.messages_in(Scope::AllInboxes)[0]).expect("the demo has mail").from.email;
+
+    let held = Correspondence::with(&store, email);
+
+    let wrote = theirs(email);
+    assert!(held.messages >= 1);
+    assert_eq!(held.messages, wrote.len());
+    assert_eq!(held.unread, wrote.iter().filter(|message| !message.is_read()).count());
+    assert_eq!(held.with_files, wrote.iter().filter(|message| message.has_files()).count());
+    assert_eq!(held.since, wrote.iter().map(|message| message.received).min());
+    assert_eq!(Correspondence::with(&store, &email.to_uppercase()), held, "an address reads the same in any case");
+}
+
+#[test]
+fn someone_who_never_wrote_has_no_correspondence() {
+    let store = fixture::demo();
+
+    assert_eq!(Correspondence::with(&store, "nobody@nowhere.example"), Correspondence::default());
+}
+
+#[test]
+fn mail_thrown_away_is_no_part_of_a_correspondence() {
+    let mut store = fixture::demo();
+    let newest = store.messages_in(Scope::AllInboxes)[0];
+    let email = store.message(newest).expect("the demo has mail").from.email.clone();
+    let before = Correspondence::with(&store, &email);
+
+    store.apply(&MailIntent::new(Action::Trash, [newest]), Timestamp::UNIX_EPOCH).unwrap();
+
+    assert_eq!(Correspondence::with(&store, &email).messages, before.messages - 1);
 }

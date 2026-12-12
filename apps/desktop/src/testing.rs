@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use ore_core::{MessageId, Scope};
 use ore_feature_message_list as message_list;
+use ore_feature_sidebar as sidebar;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
-use crate::app::App;
 use crate::app::fake_web::FakeWeb;
+use crate::app::{App, Half};
 
 /// Ore on the demo, its pictures on the web coming from nowhere.
 pub(crate) fn demo() -> App {
@@ -58,6 +59,48 @@ pub(crate) fn settle(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) {
     }
 }
 
+/// Goes to `half` of the window by the dock, as the person does: the calendar's place, or, for
+/// the mail, the place of the scope it was left on (Mailboxes, where that is an account's own
+/// mailbox), and lets what that asked for come in and the half's sidebar come to rest.
+pub(crate) fn go_to(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, half: Half) {
+    // What moves in, as a half of the window does, rests before the press.
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    let place = match half {
+        Half::Calendar => "place-calendar".to_owned(),
+        Half::Mail if sidebar::has_place(rt.state.scope) => sidebar::place_key(rt.state.scope),
+        Half::Mail => "place-mailboxes".to_owned(),
+    };
+    click(rt, woken, &place);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+}
+
+/// Calls the mail's sidebar up over the page from the dock, where it isn't, and lets it come to
+/// rest: what it holds can be pressed then.
+pub(crate) fn call_sidebar(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) {
+    if !rt.state.floating_sidebar.is_peeking() {
+        click(rt, woken, "place-mailboxes");
+    }
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+}
+
+/// Whether the dock marks its Mailboxes place: something in the sidebar waits for the person.
+pub(crate) fn marked(rt: &Runtime<App>) -> bool {
+    let place = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("place-mailboxes"));
+    place.expect("the dock's Mailboxes").label.as_deref() == Some(crate::shell::MAILBOXES_WAITING)
+}
+
+/// Clicks `key` in the mail's sidebar, called up for it, and lets what that asked for come in.
+pub(crate) fn click_in_sidebar(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str) {
+    call_sidebar(rt, woken);
+    click(rt, woken, key);
+    // The sidebar goes once a place in it is chosen.
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+}
+
 /// Presses the tab labelled `label`, a segment of a switch or of a panel's tabs, and lets what
 /// that asked for come in.
 pub(crate) fn press_tab(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, label: &str) {
@@ -83,6 +126,30 @@ pub(crate) fn tap_tab(rt: &mut Runtime<App>, label: &str) {
 pub(crate) fn click(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, key: &str) {
     rt.click(key);
     settle(rt, woken);
+}
+
+/// Clicks the message `id` in the list, a card of the board or a row of the queue, scrolled to
+/// first where it lies past the fold, as the person would, and lets what that asked for come in.
+pub(crate) fn click_message(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, id: MessageId) {
+    let key = format!("message-{}", id.0);
+    let scrolls = |key: &str| key.starts_with("message-scroll-") || key.starts_with("message-board-");
+    for _ in 0..40 {
+        let live = |found: &dyn Fn(&str) -> bool| {
+            rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref().is_some_and(found)).map(|e| e.rect)
+        };
+        let [x, top, wide, tall] = live(&scrolls).expect("the list scrolls");
+        // A message far down the list isn't laid out yet: a page further, then.
+        let ahead = match live(&|found| found == key) {
+            Some([_, y, _, h]) if y >= top && y + h <= top + tall => break,
+            Some([_, y, ..]) if y < top => top - y,
+            Some([_, y, _, h]) => top + tall - (y + h),
+            None => -tall,
+        };
+        rt.wheel(x + wide / 2.0, top + tall / 2.0, ahead);
+        rt.frame(1.0);
+        settle(rt, woken);
+    }
+    click(rt, woken, &key);
 }
 
 /// Right-clicks the middle of `key`, as a secondary press, and lets what that asked for come in.

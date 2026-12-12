@@ -24,9 +24,9 @@ use rune::{Key, Mods, Runtime};
 
 use super::{CalendarSyncs, Found, not_kept, told};
 use crate::app::sync::{Revoker, Servers, demo};
-use crate::app::{App, sync};
+use crate::app::{App, Half, sync};
 use crate::testing::{
-    click, command, press, press_tab, settle, shift_command, shows, told as notices, type_text, window,
+    click, command, go_to, press, press_tab, settle, shift_command, shows, told as notices, type_text, window,
 };
 
 /// The demo account, whose calendars the tests keep up to date.
@@ -217,7 +217,7 @@ fn sharing() -> DemoCalendar {
 
 /// Opens Add Calendar from the calendar's sidebar, and asks for `id` in it.
 fn add(rt: &mut Runtime<App>, woken: &Receiver<()>, id: &str) {
-    press_tab(rt, woken, "Calendar");
+    go_to(rt, woken, Half::Calendar);
     click(rt, woken, "add-calendar-button");
     click(rt, woken, "add-calendar-id");
     type_text(rt, id);
@@ -269,7 +269,7 @@ fn going_back_past_the_year_kept_in_step_reads_the_events_there() {
     let kickoff = event_id(&rt, TEAM, "kickoff");
     assert!(rt.state.calendars.event(&kickoff).is_none(), "two years ago, before the year kept in step");
 
-    press_tab(&mut rt, &woken, "Calendar");
+    go_to(&mut rt, &woken, Half::Calendar);
     press_tab(&mut rt, &woken, "Year");
     assert!(rt.state.calendars.event(&kickoff).is_none(), "this year's page reads back only to last year");
     click(&mut rt, &woken, "calendar-previous");
@@ -462,7 +462,7 @@ fn removing_the_account_puts_its_sheet_away() {
     let service = sharing();
     let (mut rt, woken) = calendars_of(&service);
     settle(&mut rt, &woken);
-    press_tab(&mut rt, &woken, "Calendar");
+    go_to(&mut rt, &woken, Half::Calendar);
     click(&mut rt, &woken, "add-calendar-button");
     assert!(rt.state.calendar.half.is_asking());
     rt.update(|app, _| app.remove_account(SYNCED, Removal::Here, 0.0));
@@ -496,7 +496,7 @@ fn planning() -> DemoCalendar {
 
 /// Edits the review in the calendar, and opens Find a Time over it.
 fn find_a_time(rt: &mut Runtime<App>, woken: &Receiver<()>) {
-    press_tab(rt, woken, "Calendar");
+    go_to(rt, woken, Half::Calendar);
     let review = event_id(rt, MINE, "review");
     rt.update(|app, _| app.calendar.half.browsing_mut().pick(Some(review)));
     press(rt, Key::Command('e'), command());

@@ -10,7 +10,7 @@ use rune::Runtime;
 use super::{Software, VERSION, next_minor};
 use crate::App;
 use crate::app::Half;
-use crate::testing::{click, demo, settle, told, window};
+use crate::testing::{click_in_sidebar, demo, marked, settle, told, window};
 
 /// A release feed offering `newer`, counting what is asked of it.
 #[derive(Default)]
@@ -177,15 +177,17 @@ fn a_newer_ore_downloaded_offers_restart_to_update_at_the_foot_of_either_sidebar
     let (mut rt, woken) = updating(feed.clone());
     settle(&mut rt, &woken);
     assert_eq!(sidebar_button(&rt), None, "nothing known yet");
+    assert!(!marked(&rt));
 
     rt.update(|app, _| app.check_for_updates());
     settle(&mut rt, &woken);
+    assert!(marked(&rt), "the dock says something waits among the mailboxes");
     assert_eq!(sidebar_button(&rt).as_deref(), Some("Restart to Update"));
     rt.update(|app, _| app.show_half(Half::Calendar));
     settle(&mut rt, &woken);
     assert_eq!(sidebar_button(&rt).as_deref(), Some("Restart to Update"), "the calendar's sidebar too");
 
-    click(&mut rt, &woken, "update-button");
+    click_in_sidebar(&mut rt, &woken, "update-button");
     assert_eq!(count(&feed.installs), 1);
     assert_eq!(sidebar_button(&rt).as_deref(), Some("Installing Update…"), "until Ore has gone");
 }
@@ -208,7 +210,7 @@ fn a_restart_whose_update_wont_go_in_is_told_over_the_window() {
     rt.update(|app, _| app.check_for_updates());
     settle(&mut rt, &woken);
 
-    click(&mut rt, &woken, "update-button");
+    click_in_sidebar(&mut rt, &woken, "update-button");
     assert_eq!(count(&feed.installed), 1);
     let problems: Vec<String> = told(&rt).into_iter().map(|(_, words)| words).collect();
     assert_eq!(problems, ["Couldn’t update Ore: the disk is full."]);

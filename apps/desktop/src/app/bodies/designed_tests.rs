@@ -39,9 +39,10 @@ const JOB_ALERT: &str = include_str!("designed/job-alert.html");
 /// standing among their words.
 const LEGAL: &str = "Privacy NoticeSupportTerms of Service";
 
-/// The window as Ore opens, and as narrow as Ore lets it be.
+/// The window as Ore opens, and the one a message is read narrowest in: the narrowest with the
+/// queue beside the stage, which a narrower window gives the whole page.
 pub(super) const WIDE: (f32, f32) = crate::SIZE;
-pub(super) const NARROW: (f32, f32) = (crate::MIN_SIZE.0, crate::SIZE.1);
+pub(super) const NARROW: (f32, f32) = (crate::shell::ASIDE_FROM, crate::SIZE.1);
 
 /// A window with more room than the widest page here asks for.
 const ROOMY: (f32, f32) = (1800.0, crate::SIZE.1);

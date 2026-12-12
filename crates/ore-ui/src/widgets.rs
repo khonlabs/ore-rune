@@ -109,7 +109,7 @@ pub fn chip(k: &Kit, glyph: Option<&'static Icon>, says: impl Into<String>) -> E
         .radius(CHIP / 2.0)
         .fill(k.c.layer_02)
         .children(glyph.map(|glyph| icon(glyph, CHIP / 2.0).color(k.c.icon_muted)))
-        .child(text(says.into()).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(says.into()).font(k.ty.small_medium).color(k.c.text_muted).truncate())
 }
 
 /// Three dots on a quiet pill where something was left out, keyed `key`: pressed, it shows what
@@ -166,6 +166,60 @@ pub fn working_button(k: &Kit, glyph: &'static Icon, working: bool) -> IconButto
         slot = slot.child_exit_motion(fade.springs.exit.delay(CHECK_SHOWS_AFTER));
     }
     IconButton::from_el(slot).variant(IconButtonVariant::GhostMuted)
+}
+
+/// A place on a dock ([`crate::surface::dock`]): a round button under `glyph`, in ink while the
+/// window shows what it goes to. The caller says what a press does.
+pub fn place(glyph: &'static Icon, title: &str, shown: bool) -> IconButton {
+    IconButton::new(glyph)
+        .variant(if shown { IconButtonVariant::Contrast } else { IconButtonVariant::GhostMuted })
+        .control_size(ControlSize::ExtraLarge)
+        .label(title)
+        .help(title)
+        .pressed(shown)
+}
+
+/// How tall the count at a control's corner is ([`counted`]).
+const COUNT: f32 = 2.0 * space::GRID;
+
+/// `control` with how many wait behind it counted at its corner, on `signal`; on its own with
+/// none. The count at the corner is for the eye alone: the caller says it in the control's name,
+/// so assistive technology reads one thing, never a number apart.
+pub fn counted(k: &Kit, signal: Color, control: El, count: usize) -> El {
+    let holder = el().child(control);
+    if count == 0 {
+        return holder;
+    }
+    let says = if count > 99 { "99+".to_owned() } else { count.to_string() };
+    let bubble = row()
+        .h(COUNT)
+        .min_w(COUNT)
+        .px(space::XS)
+        .center()
+        .radius(COUNT / 2.0)
+        .fill(signal)
+        .border(1.5, k.c.bg_deep)
+        .child(text(says).font(k.ty.text_xsmall_medium).color(Color::WHITE))
+        .pin(None, Some(-space::XS / 2.0), Some(-space::XS / 2.0), None)
+        .a11y_hidden();
+    holder.child(bubble)
+}
+
+/// `control` with a dot at its corner while `marked`: something waits behind it that it doesn't
+/// count. In ink, as it is no one's unread mail.
+pub fn marked(k: &Kit, control: El, marked: bool) -> El {
+    let holder = el().child(control);
+    if !marked {
+        return holder;
+    }
+    let dot = el()
+        .size(space::SM + space::XS / 2.0, space::SM + space::XS / 2.0)
+        .radius(space::SM)
+        .fill(k.c.text_base)
+        .border(1.5, k.c.bg_deep)
+        .pin(None, Some(0.0), Some(0.0), None)
+        .a11y_hidden();
+    holder.child(dot)
 }
 
 /// `controls` side by side on the quiet track a rune-kit `SegmentedControl` stands on, at its

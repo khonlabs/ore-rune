@@ -1,5 +1,6 @@
-//! The search field at the top of the list and, while a search is on and the open scope isn't
-//! All Mail, the choice of where it looks.
+//! The search field, which the host puts where the window's commands are, and, while a search
+//! is on and the open scope isn't All Mail, the choice of where it looks, beside the list's
+//! heading.
 //!
 //! Escape empties the field, and leaves it once it is empty; Return asks the servers at once, and
 //! goes to the results, opening the first unless one is chosen, so ↑ and ↓ move through them.
@@ -7,7 +8,7 @@
 use ore_core::Scope;
 use ore_core::selection::Event;
 use ore_ui::{Scheme, icons, space};
-use rune::{El, Key, KeyEvent, Tx, col, row};
+use rune::{El, Key, KeyEvent, Tx};
 use rune_kit::{Kit, SegmentedControl, TextInput};
 
 use crate::{MessageListHost, Within, end_search, rows, search_within, servers, typed};
@@ -28,24 +29,17 @@ pub(crate) fn view<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     if !edit.text.is_empty() {
         input = input.clear_button().clear_button_label("Clear Search").on_action(|host: &mut H, _| end_search(host));
     }
-    let field = input
+    input
         .on_edit(|host: &mut H| &mut host.message_list_mut().field)
         .on_change(|host: &mut H, tx: &mut Tx| typed(host, tx.clock()))
         .on_key(key::<H>)
         .on_submit(submit::<H>)
         .build(k)
-        .key("message-search");
-
-    let mut bar =
-        col().key("message-search-bar").w_full().px(space::SM + space::XS).pb(space::SM).gap(space::SM).child(field);
-    if let Some(choice) = within_choice(host, k) {
-        bar = bar.child(choice);
-    }
-    bar
+        .key("message-search")
 }
 
 /// All Mail, or only the open scope: while a search is on, outside All Mail itself.
-fn within_choice<H: MessageListHost>(host: &H, k: &Kit) -> Option<El> {
+pub(crate) fn within_choice<H: MessageListHost>(host: &H, k: &Kit) -> Option<El> {
     let list = host.message_list();
     let scope = host.scope();
     if list.search.query().is_none() || scope == Scope::AllMail {
@@ -64,7 +58,7 @@ fn within_choice<H: MessageListHost>(host: &H, k: &Kit) -> Option<El> {
         })
         .build(k)
         .key("message-search-within");
-    Some(row().w_full().child(choice))
+    Some(choice)
 }
 
 /// Escape empties the field, or, empty, leaves it.

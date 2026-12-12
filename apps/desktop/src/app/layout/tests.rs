@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
-use ore_core::{Account, AccountId, Provider};
+use std::sync::mpsc;
+
+use ore_core::{Account, AccountId, Address, Mailbox, MailboxId, MailboxRole, NewMessage, Provider};
 use rune::prefs::Prefs;
 use rune::{Runtime, WindowPlacement};
 
 use super::*;
 use crate::app::Outside;
 use crate::app::fake_web::FakeWeb;
-use crate::testing::{settle, window};
+use crate::testing::{click, rows, settle, window};
 
 /// A screen 1440 by 900 pixels at twice the points, its top 50 under the menu bar, and the frame
 /// a window there was left at.
@@ -114,17 +116,25 @@ fn the_window_opens_laid_out_as_it_was_left() {
     let (mut rt, woken) = window(open());
     settle(&mut rt, &woken);
     assert_eq!(rt.state.opening_placement(), None, "a first launch opens where the system puts it");
-    // With an account, the list shows beside the reader.
+    // With a message open, the list stands as a queue beside the stage.
     rt.update(|app, _| {
-        let account = Account::new(AccountId(1), Provider::Demo, "me@home.example", "Me");
-        app.store.add_account(account, Vec::new()).unwrap();
+        let (home, inbox) = (AccountId(1), MailboxId(1));
+        let account = Account::new(home, Provider::Demo, "me@home.example", "Me");
+        app.store.add_account(account, vec![Mailbox::new(inbox, home, MailboxRole::Inbox, "INBOX")]).unwrap();
+        let lunch = NewMessage {
+            account: home,
+            mailboxes: vec![inbox],
+            from: Address::new("Ploy", "ploy@example.com"),
+            subject: "Lunch".to_owned(),
+            ..NewMessage::default()
+        };
+        app.store.ingest(lunch).unwrap();
     });
-    settle(&mut rt, &woken);
     let left = placement((100, 80), (1200, 700));
-    let before = list_width(&rt);
+    let before = queue_width(&mut rt, &woken);
     rt.update(|app, tx| {
         app.placed(left, tx);
-        app.list_ratio = 0.3;
+        app.list_ratio = 0.28;
         app.sidebar.set_width(300.0);
     });
     rt.update(|app, tx| app.close(tx));
@@ -132,13 +142,17 @@ fn the_window_opens_laid_out_as_it_was_left() {
     let (mut next, woken) = window(open());
     settle(&mut next, &woken);
     assert_eq!(next.state.opening_placement(), Some(left));
-    assert_eq!(next.state.list_ratio, 0.3);
+    assert_eq!(next.state.list_ratio, 0.28);
     assert_eq!(next.state.sidebar.width(), 300.0);
-    assert!(list_width(&next) < before, "the list takes its narrower share");
+    assert!(queue_width(&mut next, &woken) < before, "the queue takes its narrower share");
 }
 
-/// How wide the message list is laid out.
-fn list_width(rt: &Runtime<App>) -> f32 {
-    let list = rt.elements().into_iter().find(|element| element.key.as_deref() == Some("message-list"));
-    list.expect("the message list").rect[2]
+/// How wide the list is laid out as the queue beside its first message, opened for it.
+fn queue_width(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) -> f32 {
+    settle(rt, woken);
+    let first = rows(&rt.state)[0];
+    click(rt, woken, &format!("message-{}", first.0));
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    rt.presented("message-list").expect("the queue beside the stage").0[2]
 }

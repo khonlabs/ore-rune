@@ -12,23 +12,29 @@ const ROW: f32 = 40.0;
 /// A list beside the detail of what is chosen in it, and past them something else in the window.
 struct Browser {
     ratio: f32,
+    /// Whether the list stands without its detail.
+    alone: bool,
 }
 
 fn view(s: &Browser, _: &mut Cx<Browser>) -> El {
     let rows = (0..40).map(|i| el().key(format!("row-{i}")).w_full().h(ROW).child(text(format!("Row {i}"))));
     let list = col().key("list").scroll(ScrollSpec::default()).children(rows);
-    let split = DetailSplit::new("browser", s.ratio, list, el().key("detail"))
-        .min_widths(200.0, 300.0)
-        .label("Resize list")
-        .on_change(|s: &mut Browser, ratio| s.ratio = ratio)
-        .build();
+    let split = if s.alone {
+        DetailSplit::alone("browser", list)
+    } else {
+        DetailSplit::new("browser", s.ratio, list, el().key("detail"))
+            .min_widths(200.0, 300.0)
+            .label("Resize list")
+            .on_change(|s: &mut Browser, ratio| s.ratio = ratio)
+            .build()
+    };
     // Before the split in the tree, so that anything of the split drawn past its edge would lie over it.
     let beside = el().key("beside").w(BESIDE).pin(None, Some(0.0), Some(0.0), Some(0.0));
     el().w_full().h_full().child(beside).child(el().w(WIDTH).h_full().child(split))
 }
 
 fn window() -> Runtime<Browser> {
-    let mut rt = Runtime::new(Browser { ratio: 0.4 }, view, (WIDTH + BESIDE, HEIGHT), Env::default());
+    let mut rt = Runtime::new(Browser { ratio: 0.4, alone: false }, view, (WIDTH + BESIDE, HEIGHT), Env::default());
     rt.frame(0.0);
     // The split reads its width as it was last laid out.
     rt.frame(1.0 / 60.0);
@@ -125,6 +131,24 @@ fn assistive_technology_reads_the_divider_and_steps_it() {
 
     let tree = rt.accessibility_json().to_string();
     assert!(tree.contains("Resize list"), "{tree}");
+}
+
+#[test]
+fn the_pane_alone_has_the_whole_width_and_stays_where_it_was_scrolled_to() {
+    let mut rt = window();
+    rt.wheel(WIDTH * 0.2, HEIGHT / 2.0, 3.0 * ROW);
+    rest(&mut rt);
+    let scrolled = rect(&rt, "row-5")[1];
+
+    rt.update(|s, _| s.alone = true);
+    rest(&mut rt);
+    assert!(near(rect(&rt, "list")[2], WIDTH), "{:?}", rect(&rt, "list"));
+    assert!(rt.presented("detail").is_none() && rt.presented("browser-divider").is_none());
+    assert!(near(rect(&rt, "row-5")[1], scrolled), "the list as it was scrolled");
+
+    rt.update(|s, _| s.alone = false);
+    rest(&mut rt);
+    assert!(near(rect(&rt, "list")[2], WIDTH * 0.4) && near(rect(&rt, "row-5")[1], scrolled));
 }
 
 #[test]

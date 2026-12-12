@@ -10,7 +10,9 @@ use rune_kit::shell;
 
 use super::{ASSISTANT, Action, calendar, shortcuts, tables};
 use crate::app::{App, Half};
-use crate::testing::{click, command, press, reading, rows, settle, shift_command, texts, type_key, typing, window};
+use crate::testing::{
+    click, click_in_sidebar, command, press, reading, rows, settle, shift_command, texts, type_key, typing, window,
+};
 
 /// Ore with the first message of the personal Inbox open.
 fn reading_inbox() -> (Runtime<App>, mpsc::Receiver<()>, MessageId) {
@@ -133,7 +135,7 @@ fn backspace_moves_to_trash_and_there_asks_before_deleting_for_good() {
     let (mut rt, woken, open) = reading_inbox();
     press(&mut rt, Key::Backspace, Mods::default());
     assert!(filed_in(&rt, open, fixture::PERSONAL_TRASH));
-    click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_TRASH.0));
+    click_in_sidebar(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_TRASH.0));
     click(&mut rt, &woken, &format!("message-{}", open.0));
 
     press(&mut rt, Key::Backspace, Mods::default());
@@ -288,7 +290,7 @@ fn escape_during_a_drag_of_the_divider_puts_it_back_and_the_message_stays_open()
     rt.settle_all();
     rt.frame(1.0 / 60.0);
     let ratio = rt.state.list_ratio;
-    let [x, y, w, h] = rt.presented("list-reader-divider").expect("the divider beside the open message").0;
+    let [x, y, w, h] = rt.presented("stage-aside-divider").expect("the divider beside the open message").0;
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);

@@ -67,6 +67,8 @@ pub(crate) struct Host {
     /// What was sent to be translated, each with the language it goes into; the request of the
     /// one at `n` is `AskId(1001 + n)`.
     pub(crate) translating: Vec<(String, ore_ai::Language)>,
+    /// The people whose mail the person asked to see all of, by address.
+    pub(crate) shown_from: Vec<String>,
 }
 
 impl ReaderHost for Host {
@@ -216,6 +218,10 @@ impl ReaderHost for Host {
     fn set_up_assistant(&mut self) {
         self.set_up += 1;
     }
+
+    fn show_mail_from(&mut self, email: &str) {
+        self.shown_from.push(email.to_owned());
+    }
 }
 
 /// The reader under its toolbar, and what it lays over them.
@@ -272,7 +278,15 @@ pub(crate) fn reading_sized(
     document: Document,
     size: (f32, f32),
 ) -> Runtime<Host> {
-    let host = Host {
+    let host = host_reading(store, scope, open, document);
+    let mut rt = Runtime::new(host, view_with_overlays, size, Env { system_dark: false, scale: 1.0 });
+    rt.frame(0.0);
+    rt
+}
+
+/// A host with `open` open in the reader beside `scope`, its body `document`.
+pub(crate) fn host_reading(store: MailStore, scope: Scope, open: MessageId, document: Document) -> Host {
+    Host {
         theme: Theme::ore(),
         dark: false,
         store,
@@ -307,10 +321,8 @@ pub(crate) fn reading_sized(
         added_to_assistant: Vec::new(),
         files_added_to_assistant: Vec::new(),
         translating: Vec::new(),
-    };
-    let mut rt = Runtime::new(host, view_with_overlays, size, Env { system_dark: false, scale: 1.0 });
-    rt.frame(0.0);
-    rt
+        shown_from: Vec::new(),
+    }
 }
 
 pub(crate) fn texts(rt: &Runtime<Host>) -> Vec<String> {

@@ -8,7 +8,26 @@ use ore_ui::{Scheme, format, icons, space, surface, widgets};
 use rune::{El, Mods, PointerPress, Tx, col, el, icon, row, text};
 
 use crate::search::Marks;
-use crate::{MessageListHost, ROW_HEIGHT, carrying, rows};
+use crate::{MessageListHost, ROW_HEIGHT, card, carrying, rows};
+
+/// How a message shows in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    /// A row of the queue beside the stage: three lines, one message under another.
+    Row,
+    /// A card on the board, side by side with the next.
+    Card,
+}
+
+impl Shape {
+    /// How tall each is.
+    pub(crate) fn height(self) -> f32 {
+        match self {
+            Self::Row => ROW_HEIGHT,
+            Self::Card => card::HEIGHT,
+        }
+    }
+}
 
 /// The row's key in the virtual list: stable for the message wherever it sits.
 pub(crate) fn key(id: MessageId) -> String {
@@ -17,19 +36,26 @@ pub(crate) fn key(id: MessageId) -> String {
 
 /// What a search result marks: the words of each part in bold, and the excerpt of the body
 /// where it has them, once cut, in place of the preview.
-struct Found<'a> {
+pub(crate) struct Found<'a> {
     marks: &'a Marks,
-    excerpt: Option<&'a str>,
+    pub(crate) excerpt: Option<&'a str>,
 }
 
-/// Row `i`. A virtual row is built lazily, so it looks its message up again rather than trusting
-/// what the list saw when it was laid out. A draft's row goes on with it on a double-click, as a
-/// file opens from a list of files, and any row is carried out of the list by a press that
-/// travels ([`carrying`]).
-pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>, now: Timestamp) -> El {
+/// `line` with the words a search looks for in that part of a message in bold: plain while no
+/// search is shown.
+pub(crate) fn marked(found: Option<&Found>, words: fn(&Marks) -> &[String], line: &str) -> El {
+    let marks = found.map(|found| word_ranges(words(found.marks), line)).unwrap_or_default();
+    widgets::marked_text(line.to_owned(), &marks)
+}
+
+/// Message `i` as `shape` shows it. It is built lazily, so it looks its message up again rather
+/// than trusting what the list saw when it was laid out. A draft's goes on with it on a
+/// double-click, as a file opens from a list of files, and any is carried out of the list by a
+/// press that travels ([`carrying`]).
+pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, shape: Shape, scheme: &Rc<Scheme>, now: Timestamp) -> El {
     let store = host.store();
     let Some(message) = rows(host).get(i).and_then(|id| store.message(*id)) else {
-        return el().h(ROW_HEIGHT);
+        return el().h(shape.height());
     };
     let list = host.message_list();
     let found = list
@@ -47,8 +73,13 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
         .tint(scheme.tint_of(&message.from.email))
         .logo(host.logo(&message.from.email))
         .ringed(!message.is_read())
-        .build(scheme);
-    let row = carrying::source::<H>(content::<H>(message, found, look, face, scheme, now), id, scheme);
+        .build(scheme)
+        .key(format!("message-{}-face", id.0));
+    let shown = match shape {
+        Shape::Row => content(message, found.as_ref(), face, scheme, now),
+        Shape::Card => card::content(message, found.as_ref(), face, store.conversation(id).len(), scheme, now),
+    };
+    let row = carrying::source::<H>(entry::<H>(shown, message, look, shape, scheme), id, scheme);
     if store.is_draft(id) { row.on_double_press(move |host: &mut H| host.edit_draft(id)) } else { row }
 }
 
@@ -64,28 +95,16 @@ struct Look {
 }
 
 /// Row `m` as it looks, beside its sender's `face`.
-fn content<H: MessageListHost>(
-    m: &Message,
-    found: Option<Found>,
-    look: Look,
-    face: El,
-    scheme: &Scheme,
-    now: Timestamp,
-) -> El {
+fn content(m: &Message, found: Option<&Found>, face: El, scheme: &Scheme, now: Timestamp) -> El {
     let k = &scheme.kit;
     let c = &k.c;
-    let sender = m.from.display_name();
-    let subject = m.display_subject();
-    let body = found.as_ref().and_then(|found| found.excerpt).unwrap_or(&m.preview);
-    let marked = |words: fn(&Marks) -> &[String], line: &str| {
-        let marks = found.as_ref().map(|found| word_ranges(words(found.marks), line)).unwrap_or_default();
-        widgets::marked_text(line.to_owned(), &marks)
-    };
+    let body = found.and_then(|found| found.excerpt).unwrap_or(&m.preview);
+    let marked = |words, line: &str| marked(found, words, line);
 
     // An unread row reads heavier and in full ink; a read one steps back.
     let (weight, ink) = if m.is_read() { (k.ty.ui, c.text_muted) } else { (k.ty.ui_medium, c.text_base) };
     let mut top = row().w_full().gap(space::XS).center_y().child(
-        marked(|marks| &marks.sender, sender)
+        marked(|marks| &marks.sender, m.from.display_name())
             .font(if m.is_read() { k.ty.ui } else { k.ty.ui_medium })
             .color(c.text_base)
             .truncate()
@@ -103,13 +122,9 @@ fn content<H: MessageListHost>(
         .grow(1.0)
         .shrink()
         .child(top)
-        .child(marked(|marks| &marks.subject, subject).font(weight).color(ink).truncate())
+        .child(marked(|marks| &marks.subject, m.display_subject()).font(weight).color(ink).truncate())
         .child(marked(|marks| &marks.body, body).font(k.ty.small).color(c.text_faint).truncate());
-
-    let id = m.id;
-    // The ring says a row is unread to the eye; its name says so to assistive technology.
-    let name = if m.is_read() { format!("{sender}, {subject}") } else { format!("Unread, {sender}, {subject}") };
-    let mut r = row()
+    row()
         .w_full()
         .h(ROW_HEIGHT)
         .px(space::SM + space::XS)
@@ -117,20 +132,36 @@ fn content<H: MessageListHost>(
         .center_y()
         .radius(k.radius.md)
         .continuous_corners()
+        .child(face)
+        .child(lines)
+}
+
+/// `shown`, message `m` as a row or a card, as an entry of the list: named, chosen by a press as
+/// the keys held with it say, asked for its menu by a secondary one, and standing out as `look`
+/// says.
+fn entry<H: MessageListHost>(shown: El, m: &Message, look: Look, shape: Shape, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let c = &k.c;
+    let id = m.id;
+    let (sender, subject) = (m.from.display_name(), m.display_subject());
+    // The ring says a message is unread to the eye; its name says so to assistive technology.
+    let name = if m.is_read() { format!("{sender}, {subject}") } else { format!("Unread, {sender}, {subject}") };
+    let mut r = shown
         .role("option")
         .checked(look.chosen)
         .label(name)
-        .child(face.key(format!("message-{}-face", id.0)))
-        .child(lines)
         .on_press(move |host: &mut H, tx: &mut Tx| host.choose(choice(id, tx.mods())))
         .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| host.open_menu(id, at));
     r = k.interactive(r);
     if look.chosen {
-        // Lifted off the page as the card it opens beside the list: the two read as one thing.
-        r = r.fill(c.layer_02).border(1.0, surface::hairline(k));
+        // Lifted off the page as the stage it is read on beside the queue: the two read as one thing.
+        r = match shape {
+            Shape::Row => r.fill(c.layer_02).border(1.0, surface::hairline(k)),
+            Shape::Card => r.border(1.0, c.border_focus),
+        };
     }
     if look.in_menu {
-        // Just inside the row's edge, where the list's padding can't clip it.
+        // Just inside the entry's edge, where the list's padding can't clip it.
         r = r.outline(MENU_OUTLINE, -MENU_OUTLINE, c.border_focus);
     }
     if look.carried {

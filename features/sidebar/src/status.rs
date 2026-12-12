@@ -51,6 +51,12 @@ pub(crate) fn mark<H: SidebarHost>(account: &Account, status: &Status, key: Stri
     Some(button.key(key))
 }
 
+/// Whether the account's mark asks something of the person: to sign in again, or to look at why
+/// it can't be kept in step. One being checked, or out of reach for now, asks nothing.
+pub(crate) fn asks(status: &Status) -> bool {
+    waits_for_sign_in(status) || matches!(status, Status::Failed(_))
+}
+
 /// Whether the account waits for the person to sign in again before Ore asks its servers anything
 /// more.
 fn waits_for_sign_in(status: &Status) -> bool {
