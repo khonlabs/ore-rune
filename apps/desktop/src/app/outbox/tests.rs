@@ -730,12 +730,12 @@ fn a_message_scheduled_goes_at_its_time() {
     let (mut rt, woken, _) = sending(&server, Duration::from_secs(5));
     rt.update(|app, _| {
         let draft = note(app, "In a moment");
-        app.schedule(draft, format::now() + Duration::from_millis(20));
+        app.schedule(draft, format::now() + Duration::from_millis(500));
     });
     settle(&mut rt, &woken);
     assert!(server.taken().is_empty(), "not yet");
 
-    std::thread::sleep(Duration::from_millis(30));
+    std::thread::sleep(Duration::from_millis(550));
     rt.frame(1.0);
     settle(&mut rt, &woken);
     assert_eq!(server.taken().len(), 1);

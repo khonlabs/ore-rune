@@ -25,26 +25,39 @@ struct Resnooze {
     after: Option<Timestamp>,
 }
 
+/// A message muted by an intent (`muted`), or its muting ended by it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Remute {
+    message: MessageId,
+    muted: bool,
+}
+
 /// What it takes to put an applied intent back: each message's placement before and after it,
-/// and its snooze. Undoing takes back only the intent's own change, so a flag set since an archive
+/// its snooze and its muting. Undoing takes back only the intent's own change, so a flag set since an archive
 /// survives undoing the archive.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Undo {
     changes: Vec<Change>,
     snoozes: Vec<Resnooze>,
+    mutes: Vec<Remute>,
 }
 
 impl Undo {
     /// Whether the intent changed nothing there is to take back.
     pub fn is_empty(&self) -> bool {
-        self.changes.is_empty() && self.snoozes.is_empty()
+        self.changes.is_empty() && self.snoozes.is_empty() && self.mutes.is_empty()
     }
 
     /// The messages the intent changed, each once.
     pub fn messages(&self) -> impl Iterator<Item = MessageId> + '_ {
-        let snoozed =
-            self.snoozes.iter().map(|s| s.message).filter(|id| !self.changes.iter().any(|c| c.message == *id));
-        self.changes.iter().map(|c| c.message).chain(snoozed)
+        let mut messages: Vec<MessageId> = Vec::new();
+        let changed = self.changes.iter().map(|c| c.message);
+        for id in changed.chain(self.snoozes.iter().map(|s| s.message)).chain(self.mutes.iter().map(|m| m.message)) {
+            if !messages.contains(&id) {
+                messages.push(id);
+            }
+        }
+        messages.into_iter()
     }
 }
 
@@ -81,7 +94,11 @@ impl MailStore {
         for snooze in &snoozes {
             self.set_snooze(snooze.message, snooze.after);
         }
-        Ok(Undo { changes, snoozes })
+        let mutes = self.remutes(&intent.action, &intent.messages);
+        for mute in &mutes {
+            self.set_muted(mute.message, mute.muted);
+        }
+        Ok(Undo { changes, snoozes, mutes })
     }
 
     /// What `action` does to the snoozes of `messages`: Snooze snoozes each of them, and any other
@@ -103,6 +120,32 @@ impl MailStore {
             }
         }
         snoozes
+    }
+
+    /// What `action` does to the muting of `messages`: Mute mutes each of them; unmuting ends the
+    /// muting of every message of their conversations, which are muted while any message is.
+    fn remutes(&self, action: &Action, messages: &[MessageId]) -> Vec<Remute> {
+        let mut mutes: Vec<Remute> = Vec::new();
+        match action {
+            Action::Mute(true) => {
+                for &message in messages {
+                    if !self.mutes.contains(&message) && !mutes.iter().any(|m| m.message == message) {
+                        mutes.push(Remute { message, muted: true });
+                    }
+                }
+            }
+            Action::Mute(false) => {
+                for message in messages.iter().filter_map(|id| self.message(*id)) {
+                    for &member in self.threads.members(message.thread).iter().chain([&message.id]) {
+                        if self.mutes.contains(&member) && !mutes.iter().any(|m| m.message == member) {
+                            mutes.push(Remute { message: member, muted: false });
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        mutes
     }
 
     /// Takes back what an applied intent did, wherever it still holds, at `now`: a message moved
@@ -130,6 +173,11 @@ impl MailStore {
                 self.set_snooze(snooze.message, snooze.before);
             }
         }
+        for mute in &undo.mutes {
+            if self.message(mute.message).is_some() && self.mutes.contains(&mute.message) == mute.muted {
+                self.set_muted(mute.message, !mute.muted);
+            }
+        }
     }
 
     /// Shows message `id` filed and flagged as `placement` says, changed so at `now`.
@@ -150,13 +198,16 @@ impl MailStore {
             Action::MarkRead(read) => after.flags = after.flags.with(Flags::SEEN, *read),
             Action::Flag(flagged) => after.flags = after.flags.with(Flags::FLAGGED, *flagged),
             // The person's own mail out of the Inbox, sent or being written, has no inbox to leave.
-            Action::Archive | Action::Snooze { .. } if self.is_own_outside_inbox(message) => {}
-            Action::Archive | Action::Snooze { .. } if labels => {
+            Action::Mute(false) => {}
+            Action::Archive | Action::Snooze { .. } | Action::Mute(true) if self.is_own_outside_inbox(message) => {}
+            Action::Archive | Action::Snooze { .. } | Action::Mute(true) if labels => {
                 if let Some(inbox) = self.mailbox_with_role(account.id, MailboxRole::Inbox) {
                     after.mailboxes.retain(|m| *m != inbox.id);
                 }
             }
-            Action::Archive | Action::Snooze { .. } => after.mailboxes = vec![role(MailboxRole::Archive)?],
+            Action::Archive | Action::Snooze { .. } | Action::Mute(true) => {
+                after.mailboxes = vec![role(MailboxRole::Archive)?];
+            }
             Action::Trash => after.mailboxes = self.discard(message, account, MailboxRole::Trash)?,
             Action::MarkJunk => after.mailboxes = self.discard(message, account, MailboxRole::Junk)?,
             Action::MoveToInbox => {
@@ -231,8 +282,8 @@ impl MailStore {
         Ok(target)
     }
 
-    /// Whether `message` is the person's own, in Sent or Drafts, and not in the Inbox too: Archive
-    /// and Snooze leave it where it is, as Gmail's do, so taking a conversation out of the Inbox
+    /// Whether `message` is the person's own, in Sent or Drafts, and not in the Inbox too: Archive,
+    /// Snooze and Mute leave it where it is, as Gmail's do, so taking a conversation out of the Inbox
     /// never moves the person's replies or drafts of it.
     fn is_own_outside_inbox(&self, message: &Message) -> bool {
         let in_any = |roles: &[MailboxRole]| message.mailboxes.iter().any(|m| self.is_role(*m, roles));

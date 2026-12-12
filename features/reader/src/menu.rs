@@ -114,6 +114,9 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
         let snooze = MenuItem::new("Snooze").key("reader-menu-snooze").icon(&icons::CLOCK);
         menu = menu.item(submenu::<H>(snooze, Submenu::Snooze, entries.collect(), open.submenu));
     }
+    if let Some(mute) = triage::muting(store, messages) {
+        menu = menu.item(item::<H>(mute, &ids, single_keys));
+    }
     menu = menu.separator();
     for filing in triage::marking(messages) {
         menu = menu.item(item::<H>(filing, &ids, single_keys));

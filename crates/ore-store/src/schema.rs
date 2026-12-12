@@ -29,6 +29,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V16)?),
     |c| Ok(c.execute_batch(V17)?),
     |c| Ok(c.execute_batch(V18)?),
+    |c| Ok(c.execute_batch(V19)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -493,6 +494,14 @@ CREATE TABLE snooze (
 const V18: &str = "
 ALTER TABLE body ADD COLUMN unsubscribe_by TEXT;
 ALTER TABLE body ADD COLUMN unsubscribe TEXT;
+";
+
+/// Muted conversations (ore_core's store::muting): known on this computer alone.
+const V19: &str = "
+-- Each message muted with its conversation.
+CREATE TABLE mute (
+    message INTEGER PRIMARY KEY REFERENCES message (id) ON DELETE CASCADE
+) STRICT;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

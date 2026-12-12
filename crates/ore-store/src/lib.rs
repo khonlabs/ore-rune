@@ -30,6 +30,7 @@ mod codec;
 mod json;
 mod load;
 mod logos;
+mod mutes;
 mod outbox;
 mod requests;
 mod save;

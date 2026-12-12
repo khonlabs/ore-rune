@@ -65,6 +65,8 @@ pub(super) struct MessageRecord {
     pub upload: Option<Upload>,
     /// When it comes back to its inbox, while it is snoozed.
     pub snoozed: Option<Timestamp>,
+    /// Whether it is muted with its conversation.
+    pub muted: bool,
 }
 
 /// A message of the outbox as it now stands: on its way, or gone with its copy for Sent yet to be
@@ -157,6 +159,11 @@ impl Changes {
     /// When `message` comes back to its inbox, when it is among them and snoozed.
     pub fn snoozed(&self, message: MessageId) -> Option<Timestamp> {
         self.record(message)?.snoozed
+    }
+
+    /// Whether `message` is among them and muted with its conversation.
+    pub fn muted(&self, message: MessageId) -> bool {
+        self.record(message).is_some_and(|record| record.muted)
     }
 
     /// Messages gone for good, with their bodies.

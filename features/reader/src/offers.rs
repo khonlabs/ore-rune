@@ -29,7 +29,7 @@ pub enum Act {
 }
 
 /// Filing the chosen messages, as the menu bar lists it.
-const FILING: [Command; 7] = [
+const FILING: [Command; 8] = [
     Command::Archive,
     Command::Junk,
     Command::Trash,
@@ -37,6 +37,7 @@ const FILING: [Command; 7] = [
     Command::MoveTo,
     Command::LabelAs,
     Command::Snooze,
+    Command::Mute,
 ];
 
 /// Marking the chosen messages, as the menu bar lists it.

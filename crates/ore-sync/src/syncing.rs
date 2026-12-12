@@ -185,6 +185,7 @@ impl Syncing {
                 let reading = changes.reading;
                 match store.apply_changes(self.account, changes) {
                     Ok(applied) => {
+                        let applied = store.keep_muted_out(applied, now);
                         if reading != Reading::Back {
                             turn.inserted = applied.inserted;
                         }

@@ -143,7 +143,7 @@ impl Notices {
 }
 
 /// What `action` did to `count` messages, as its notice says it: "Archived", "Moved 3 messages
-/// to Trash", "Snoozed until Mon 14 Dec, 08:00". `None` for what shows where it happened (read,
+/// to Trash", "Snoozed until Mon 14 Dec, 08:00", "Muted". `None` for what shows where it happened (read,
 /// flagged, labelled) and for what can't be taken back.
 pub(crate) fn what_changed(store: &MailStore, action: &Action, count: usize) -> Option<String> {
     let to = match action {
@@ -157,6 +157,9 @@ pub(crate) fn what_changed(store: &MailStore, action: &Action, count: usize) -> 
                 format!("Snoozed {count} messages until {until}")
             });
         }
+        // A conversation is muted whole, however many of its messages there are.
+        Action::Mute(true) => return Some("Muted".to_owned()),
+        Action::Mute(false) => return Some("Unmuted".to_owned()),
         Action::Trash => "Trash",
         Action::MarkJunk => "Junk",
         Action::MoveToInbox => "Inbox",
