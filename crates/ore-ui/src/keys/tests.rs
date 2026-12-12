@@ -1,6 +1,6 @@
 use rune::{Chord, ChordKey, ChordMod, KeyPlatform};
 
-use super::{Keys, mac_or, on_mac, single_chord};
+use super::{Keys, LEAD_WAIT, Lead, Led, mac_or, on_mac, single_chord};
 
 const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
 const TRASH: [Chord; 2] = [Chord::new(ChordKey::Backspace), Chord::new(ChordKey::Delete)];
@@ -79,4 +79,38 @@ fn chords_that_differ_by_platform_are_the_mac_ones_on_a_mac_alone() {
     } else {
         assert_eq!(next, [ELSEWHERE]);
     }
+}
+
+#[test]
+fn a_lead_waits_for_the_next_key_and_leads_it_then_lets_go() {
+    let leads = |key| key == 'g';
+    let mut lead = Lead::Idle;
+    assert_eq!(lead.step(Some('g'), 10.0, leads), Led::Waits);
+    assert_eq!(lead.waiting(10.5), Some('g'));
+    assert_eq!(lead.step(Some('i'), 10.5, leads), Led::Key { lead: Some('g') });
+    assert_eq!(lead, Lead::Idle);
+    assert_eq!(lead.step(Some('i'), 11.0, leads), Led::Key { lead: None }, "i alone is i");
+}
+
+#[test]
+fn a_lead_that_waited_too_long_or_met_another_key_leads_nothing() {
+    let leads = |key| key == 'g';
+    let mut lead = Lead::Idle;
+    let _ = lead.step(Some('g'), 0.0, leads);
+    assert_eq!(lead.waiting(LEAD_WAIT + 0.1), None);
+    assert_eq!(lead.step(Some('i'), LEAD_WAIT + 0.1, leads), Led::Key { lead: None });
+
+    let _ = lead.step(Some('g'), 5.0, leads);
+    assert_eq!(lead.step(None, 5.1, leads), Led::Key { lead: Some('g') }, "an arrow ends the wait");
+    assert_eq!(lead, Lead::Idle);
+    let _ = lead.step(Some('g'), 6.0, leads);
+    assert_eq!(lead.step(Some('g'), 6.1, leads), Led::Key { lead: Some('g') }, "g then g leads g");
+}
+
+#[test]
+fn a_key_after_a_lead_reads_as_both() {
+    let mac = KeyPlatform::current() == KeyPlatform::Mac;
+    assert_eq!(Keys::then('g', 'i').hint(true).as_deref(), Some("G I"));
+    assert_eq!(Keys::then('*', 'U').hint(true).as_deref(), Some(if mac { "* ⇧U" } else { "* Shift+U" }));
+    assert_eq!(Keys::then('g', 'i').hint(false), None);
 }

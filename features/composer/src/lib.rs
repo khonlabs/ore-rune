@@ -13,9 +13,9 @@
 //! Once the person has set up an assistant, a composer writes with it: the message as they tell
 //! it, or what they wrote over ([`ComposerHost::assist`], [`assisted`]).
 //!
-//! Its keys work while the keyboard is in it, before its fields see them: ⇧⌘D sends, ⇧⌘A attaches
-//! files, ⇧⌘⌫ discards, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc
-//! and Subject. The menu bar offers the same commands on the expanded composer ([`offers`],
+//! Its keys work while the keyboard is in it, before its fields see them: ⌘Return or ⇧⌘D sends,
+//! ⇧⌘A attaches files, ⇧⌘⌫ discards, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go
+//! to To, Cc, Bcc and Subject. The menu bar offers the same commands on the expanded composer ([`offers`],
 //! [`run`]).
 
 #![forbid(unsafe_code)]

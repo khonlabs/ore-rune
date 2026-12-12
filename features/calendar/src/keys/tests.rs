@@ -23,7 +23,7 @@ fn type_key(rt: &mut Runtime<Host>, key: char) -> bool {
 fn hand_over(rt: &mut Runtime<Host>, event: &KeyEvent, single: Option<char>) -> bool {
     let mut done = false;
     rt.update(|host, tx| {
-        done = command_for(Press { event, single }, tx).is_some_and(|command| run(host, command, tx));
+        done = command_for(Press::new(event, single), tx).is_some_and(|command| run(host, command, tx));
     });
     settle(rt);
     done
@@ -111,7 +111,7 @@ fn zooming_makes_the_hours_taller_or_shorter_while_the_day_or_the_week_shows() {
     assert_eq!(height(&rt), 48);
     let event = KeyEvent { key: Key::Command('+'), mods: command() };
     let mut claimed = false;
-    rt.update(|_, tx| claimed = command_for(Press { event: &event, single: None }, tx).is_some());
+    rt.update(|_, tx| claimed = command_for(Press::new(&event, None), tx).is_some());
     assert!(claimed, "the key is the calendar's still, for the mail's text not to grow behind it");
 }
 

@@ -1642,6 +1642,11 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   (⇧↑/⇧↓ ขยับปลายช่วง) · `All` (⌘A) · `These` (undo เลือกสิ่งที่เอาคืนมา) · `Changed { fallback }` (หลังการเปลี่ยน: ทิ้งที่ออกจาก
   list ไม่เหลือก็ไป fallback) · `Relisted` (list แสดงชุดใหม่ เช่นค้นหา: หลายแถวเหลือเฉพาะที่แสดง แต่ข้อความที่เปิดคงเปิด) ·
   `Close` (Escape: ปิดข้อความที่เปิด หรือปล่อยหลายแถวโดยจำปลายช่วงที่ ⇧ วาดล่าสุด) · `Clear` (เปิด scope อื่น)
+- **คีย์ของ Gmail ที่ check แถวโดยไม่เปิด** — `Check` (x: แถวที่ keyboard อยู่เข้าหรือออก, ข้อความที่เปิดเป็นอันแรก; เอาอันสุดท้ายออก →
+  `Closed` ที่แถวนั้น) · `Cursor(±1)` (j/k: ขณะ `Several` ขยับ `focus` โดยคงที่ check ไว้ ไม่งั้นเป็น `Step`) · `Pick(ids)` (* ตามด้วย
+  a/n/r/u/s/t: check เฉพาะ id ที่ list แสดง ไม่มีเลย → `Closed`); สามอย่างนี้เป็น `Several` ได้แม้มีอันเดียว และ `listed` (Relisted,
+  Changed) ก็คง `Several` ที่เหลืออันเดียวไว้ ไม่เปิด (และ mark read) เพราะ list เปลี่ยน; `Selection::cursor` = แถวที่ keyboard อยู่ขณะ
+  `Several` ซึ่ง list ขีดขอบ 1 pt (`row.rs`, `CURSOR_OUTLINE`); `message_list::{check, move_on, open, pick}` (`checking.rs`)
 - **ที่ที่ปิดไว้** — `Closed(id)` เป็นสถานะของตัวเอง ไม่ใช่ `None` + `Option`: ไม่มีอะไรเลือก (`is_empty`, `open`, `contains`
   ตอบแบบ `None`, reader ไม่แสดง) แต่ ↑/↓ ไปต่อจากที่นั้นเหมือนข้อความยังเปิด (⇧↑/⇧↓ เริ่มช่วงใหม่ที่แถวถัดไป), ⌘-คลิกข้อความที่เปิด
   ก็ปิดแบบเดียวกัน; `Changed` คงที่ไว้ถ้าแถวยังอยู่ ไม่งั้นย้ายไป fallback (ยังปิดอยู่ ไม่เปิดให้เอง), `Clear` ลืมมัน
@@ -1973,6 +1978,13 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     Calendar กับของ View) — key ซ้ำ rune ไม่เตือนเพราะไม่ใช่พี่น้องกัน และ test ที่หาด้วย key จะเจอแค่อันแรก
   - คีย์ ⇧⌘B ของ sidebar rune-kit อ่านเอง (`shell::is_sidebar_toggle`) ก่อนอย่างอื่น ตารางมีไว้ให้ Settings แสดง; test ตรวจว่าคีย์ที่แสดง
     คือคีย์ที่ rune-kit อ่าน และไม่มีคีย์ไหนทำสองอย่าง
+- **คีย์สองตัวแบบ Gmail (`ore_ui::keys::Lead`)** — `Keys::then(lead, key)` (g then i, * then u): state machine
+  `Lead { Idle | Waiting { key, since } }`, `step(typed, now, leads) -> Led { Waits | Key { lead } }`; lead รอคีย์ถัดไปไม่เกิน
+  `LEAD_WAIT` (1.5 s) แล้วปล่อยเสมอ ไม่ว่าคีย์นั้นจะเป็นอะไร; `Press::led` คือ lead ที่รอคีย์นี้อยู่ และ `Keys::matches` ต้องการ lead
+  ตรงกัน (i หลัง g ไม่ใช่ Move to Inbox); อ่านเฉพาะครึ่งเมล (ปฏิทินมี g ของตัวเอง); Settings แสดง "G then I"; test ตรวจว่า lead
+  ไม่เป็นคีย์เดี่ยวของอะไรในครึ่งเดียวกัน. ตาราง `GO` (g i/s/t/d/a → All Inboxes, Flagged, All Sent, Drafts ของ account ที่แสดงหรือ
+  account แรก, All Mail) และ `PICK` (* a/n/r/u/s/t); j/k (Older/Newer, `message_list::move_on`) แยกจาก ↓/↑ (Next/Previous ที่เลือก
+  ทีละแถวแบบ list ของระบบ); x, o/Return, u/Escape, z/⌘Z, ? (Settings › Shortcuts); composer ส่งด้วย ⌘Return (Gmail) หรือ ⇧⌘D
 - **ลำดับใน `shell::on_key`** — sidebar → (มีอะไรถามหรือ Settings เปิดอยู่ `keys::asking`: จบ — รวมเมนูของปฏิทินและ
   Go to Date… ที่เปิดอยู่ `CalendarHalf::is_asking`) → ขณะครึ่งปฏิทินแสดง ตารางของปฏิทิน (`calendar::keys::command_for`) ก่อน
   และคีย์ที่ปฏิทินมีเป็นของมันเท่านั้น แม้จะไม่ได้ทำอะไร (⌘+ ที่สุดแล้วไม่ไปขยายตัวอักษรของเมลที่ซ่อนอยู่) → ตารางของหน้าต่าง

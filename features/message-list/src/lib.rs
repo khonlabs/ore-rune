@@ -3,9 +3,10 @@
 //! sender's face: the logo of the company they write from where the host has one
 //! ([`MessageListHost::logo`], for those on screen: [`faces`]), else their initials. Rows are chosen
 //! as in the system's lists: a click chooses one, ⌘-click adds or takes out one, ⇧-click runs from
-//! the last chosen; [`step`], [`extend`] and [`choose_all`] do the same from the keyboard. Each
-//! goes to [`MessageListHost::choose`] as a [`selection::Event`], and the list keeps several chosen
-//! rows to the ones it shows. A secondary press on a row (right-click, ⌃-click, the Menu key)
+//! the last chosen; [`step`], [`extend`] and [`choose_all`] do the same from the keyboard, and
+//! Gmail's keys check rows without opening them ([`check`], [`move_on`], [`pick`]). Each goes to
+//! [`MessageListHost::choose`] as a [`selection::Event`], and the list keeps several chosen rows to
+//! the ones it shows. A secondary press on a row (right-click, ⌃-click, the Menu key)
 //! asks the host for its context menu ([`MessageListHost::open_menu`]), and the rows the menu acts
 //! on show outlined while it is open. A press on a row that travels carries it out of the list,
 //! with every chosen row when it is one of them, for what in the window takes mail let go on it
@@ -28,6 +29,7 @@
 #![forbid(unsafe_code)]
 
 mod carrying;
+mod checking;
 mod excerpts;
 mod field;
 mod motion;
@@ -50,6 +52,7 @@ use ore_core::{MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection,
 use ore_ui::{Scheme, display, format, space, widgets};
 use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, col, text};
 
+pub use checking::{Pick, check, move_on, open, pick};
 pub use excerpts::ExcerptRequest;
 use excerpts::Excerpts;
 pub use motion::{Shown, shown};

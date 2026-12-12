@@ -351,7 +351,7 @@ pub(crate) fn type_key(rt: &mut Runtime<Host>, key: char) -> bool {
 
 fn hand_over(rt: &mut Runtime<Host>, event: &KeyEvent, single: Option<char>) -> bool {
     let mut done = false;
-    rt.update(|host, tx| done = on_key(host, Press { event, single }, tx));
+    rt.update(|host, tx| done = on_key(host, Press::new(event, single), tx));
     settle(rt);
     done
 }

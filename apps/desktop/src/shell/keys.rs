@@ -1,16 +1,21 @@
 //! Keys that work anywhere in the window, after the focused control has passed on them. While the
 //! calendar shows, its own come first ([`calendar::keys`]: c or ⌘N for a new event, d, w, m, y and
 //! a or ⌘1 to ⌘5 for its views, t for today, j and k for the pages either side, ⌘+ and ⌘- for its
-//! hours), and a key it has is its alone. Then the window's own ([`WINDOW`], [`VIEW`], [`LIST`]): c or ⌘N writes a new
-//! message, ⇧⌘N gets new mail, / or ⌘F searches the half that shows, ⌘Z takes back the last change,
-//! ⌘, opens Settings, ⌃⌘1 and ⌃⌘2 (Alt+1 and Alt+2 off a Mac) show the mail and the calendar, ⌘+
-//! (or ⌘=) and ⌘- set what messages say larger and smaller and ⌘0 back as written, j and k (or ↓
-//! and ↑) move through the list, ⇧↓ and ⇧↑ choose the rows they pass over, ⌘A every row, and
-//! Escape closes the open message, or lets go of the chosen ones, for the list alone. Then,
-//! while the mail shows, the reader's, on the chosen messages: e archives, ⌫ moves to Trash, r or
-//! ⌘R replies, ; opens up the whole conversation (see [`reader::on_key`]). ⇧⌘B shows and hides the
-//! sidebar whatever else is going on. ⌘J shows and hides the assistant beside the mail; pressed in
-//! a composer it is the composer's, which writes with AI there.
+//! hours), and a key it has is its alone. Then the window's own ([`WINDOW`], [`VIEW`], [`LIST`],
+//! [`GO`], [`PICK`]): c or ⌘N writes a new message, ⇧⌘N gets new mail, / or ⌘F searches the half
+//! that shows, z or ⌘Z takes back the last change, ⌘, opens Settings and ? its list of keys, ⌃⌘1
+//! and ⌃⌘2 (Alt+1 and Alt+2 off a Mac) show the mail and the calendar, ⌘+ (or ⌘=) and ⌘- set what
+//! messages say larger and smaller and ⌘0 back as written. For the list alone: ↓ and ↑ open the
+//! next row and the one before, ⇧↓ and ⇧↑ choose the rows they pass over, ⌘A every row; Gmail's x
+//! checks the row the keyboard is on, j and k move it (opening the row there until several are
+//! checked), o or Return opens it, u or Escape closes the open message or lets go of the chosen
+//! ones, g then i, s, t, d or a goes to the Inboxes, Flagged, Sent, Drafts or All Mail, and * then
+//! a, n, r, u, s or t checks every row, none, the read, unread, flagged or unflagged ones. g and *
+//! wait for the key after them ([`Lead`]). Then, while the mail shows, the reader's, on the chosen
+//! messages: e archives, ⌫ moves to Trash, r or ⌘R replies, ; opens up the whole conversation (see
+//! [`reader::on_key`]). ⇧⌘B shows and hides the sidebar whatever else is going on. ⌘J shows and
+//! hides the assistant beside the mail; pressed in a composer it is the composer's, which writes
+//! with AI there.
 //!
 //! Single keys act only while the person keeps them on and nothing takes typing; Settings lists
 //! every key from the same tables ([`shortcuts`]), and the menu bar offers what they do
@@ -18,13 +23,14 @@
 
 mod latin;
 
+use ore_core::{MailboxRole, Scope};
 use ore_feature_assistant as assistant;
 use ore_feature_calendar as calendar;
 use ore_feature_composer as composer;
-use ore_feature_message_list as message_list;
+use ore_feature_message_list::{self as message_list, Pick};
 use ore_feature_reader as reader;
-use ore_feature_settings::{self as settings, UpdatesOffer};
-use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup, mac_or};
+use ore_feature_settings::{self as settings, Page, UpdatesOffer};
+use ore_ui::keys::{Keys, Lead, Led, Offer, Press, Shortcut, ShortcutGroup, mac_or};
 use ore_ui::prose::TextScale;
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, Tx};
 use rune_kit::shell;
@@ -54,10 +60,35 @@ pub(crate) enum Action {
     ActualSize,
     Next,
     Previous,
+    /// Gmail's j: the keyboard on to the next row, the checked ones kept.
+    Older,
+    /// Gmail's k: the keyboard back to the row before.
+    Newer,
     ChooseNext,
     ChoosePrevious,
     ChooseAll,
+    /// Gmail's x: the row the keyboard is on checked, or unchecked.
+    Check,
+    /// Gmail's o, or Return: the row the keyboard is on opened.
+    OpenMessage,
     CloseMessage,
+    /// Gmail's * then a letter: rows of a kind checked.
+    Pick(Pick),
+    /// Gmail's g then a letter: a mailbox shown.
+    GoTo(Place),
+    /// Gmail's ?: Settings' list of every key.
+    Shortcuts,
+}
+
+/// Where g then a letter goes, as Gmail's: the scopes across accounts, and the Drafts of the account
+/// the window shows (or the first).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    Inbox,
+    Flagged,
+    Sent,
+    Drafts,
+    AllMail,
 }
 
 /// c or ⌘N: a new message. The chord works from wherever the keyboard is, a composer included.
@@ -69,8 +100,8 @@ pub(crate) const GET_MAIL: Keys = Keys::chords(&[command(ChordKey::Char('n')).wi
 pub(crate) const ASSISTANT: Keys = Keys::chords(&[command(ChordKey::Char('j'))]);
 /// No keys.
 const NONE: Keys = Keys::chords(&[]);
-/// ⌘Z: takes back the last change.
-pub(crate) const UNDO: Keys = Keys::chords(&[command(ChordKey::Char('z'))]);
+/// z or ⌘Z: takes back the last change.
+pub(crate) const UNDO: Keys = Keys::single('z').or(&[command(ChordKey::Char('z'))]);
 
 /// The window's keys for the mail, in the order Settings lists them.
 const WINDOW: [(Action, Keys); 5] = [
@@ -96,15 +127,42 @@ const VIEW: [(Action, Keys); 7] = [
     (Action::ActualSize, Keys::chords(&[command(ChordKey::Char('0'))])),
 ];
 
-/// The window's keys for the list, in the order Settings lists them.
-const LIST: [(Action, Keys); 6] = [
-    (Action::Next, Keys::single('j').or(&[Chord::new(ChordKey::Down)])),
-    (Action::Previous, Keys::single('k').or(&[Chord::new(ChordKey::Up)])),
+/// The window's keys for the list, in the order Settings lists them: the system's arrows, which
+/// choose as they go, and Gmail's keys, which move among checked rows and check them.
+const LIST: [(Action, Keys); 10] = [
+    (Action::Next, Keys::chords(&[Chord::new(ChordKey::Down)])),
+    (Action::Previous, Keys::chords(&[Chord::new(ChordKey::Up)])),
+    (Action::Older, Keys::single('j')),
+    (Action::Newer, Keys::single('k')),
     (Action::ChooseNext, Keys::chords(&[Chord::new(ChordKey::Down).with(ChordMod::Shift)])),
     (Action::ChoosePrevious, Keys::chords(&[Chord::new(ChordKey::Up).with(ChordMod::Shift)])),
     (Action::ChooseAll, Keys::chords(&[command(ChordKey::Char('a'))])),
-    (Action::CloseMessage, Keys::chords(&[Chord::new(ChordKey::Escape)])),
+    (Action::Check, Keys::single('x')),
+    (Action::OpenMessage, Keys::single('o').or(&[Chord::new(ChordKey::Enter)])),
+    (Action::CloseMessage, Keys::single('u').or(&[Chord::new(ChordKey::Escape)])),
 ];
+
+/// Gmail's g then a letter, in the order Settings lists them.
+const GO: [(Action, Keys); 5] = [
+    (Action::GoTo(Place::Inbox), Keys::then('g', 'i')),
+    (Action::GoTo(Place::Flagged), Keys::then('g', 's')),
+    (Action::GoTo(Place::Sent), Keys::then('g', 't')),
+    (Action::GoTo(Place::Drafts), Keys::then('g', 'd')),
+    (Action::GoTo(Place::AllMail), Keys::then('g', 'a')),
+];
+
+/// Gmail's * then a letter, in the order Settings lists them.
+const PICK: [(Action, Keys); 6] = [
+    (Action::Pick(Pick::All), Keys::then('*', 'a')),
+    (Action::Pick(Pick::None), Keys::then('*', 'n')),
+    (Action::Pick(Pick::Read), Keys::then('*', 'r')),
+    (Action::Pick(Pick::Unread), Keys::then('*', 'u')),
+    (Action::Pick(Pick::Flagged), Keys::then('*', 's')),
+    (Action::Pick(Pick::Unflagged), Keys::then('*', 't')),
+];
+
+/// ?: every key, in Settings.
+const SHORTCUTS: [(Action, Keys); 1] = [(Action::Shortcuts, Keys::single('?'))];
 
 impl Action {
     /// What it does, as Settings, the menu bar and the toolbar name it.
@@ -125,10 +183,26 @@ impl Action {
             Self::ActualSize => "Actual Size",
             Self::Next => "Next Message",
             Self::Previous => "Previous Message",
+            Self::Older => "Older Message",
+            Self::Newer => "Newer Message",
             Self::ChooseNext => "Choose Next Too",
             Self::ChoosePrevious => "Choose Previous Too",
             Self::ChooseAll => "Choose All",
+            Self::Check => "Check Message",
+            Self::OpenMessage => "Open Message",
             Self::CloseMessage => "Close Message",
+            Self::Pick(Pick::All) => "Check All",
+            Self::Pick(Pick::None) => "Check None",
+            Self::Pick(Pick::Read) => "Check Read",
+            Self::Pick(Pick::Unread) => "Check Unread",
+            Self::Pick(Pick::Flagged) => "Check Flagged",
+            Self::Pick(Pick::Unflagged) => "Check Unflagged",
+            Self::GoTo(Place::Inbox) => "Go to Inboxes",
+            Self::GoTo(Place::Flagged) => "Go to Flagged",
+            Self::GoTo(Place::Sent) => "Go to Sent",
+            Self::GoTo(Place::Drafts) => "Go to Drafts",
+            Self::GoTo(Place::AllMail) => "Go to All Mail",
+            Self::Shortcuts => "Keyboard Shortcuts",
         }
     }
 
@@ -164,10 +238,16 @@ impl Action {
             | Self::ActualSize
             | Self::Next
             | Self::Previous
+            | Self::Older
+            | Self::Newer
             | Self::ChooseNext
             | Self::ChoosePrevious
             | Self::ChooseAll
-            | Self::CloseMessage => half == Half::Mail,
+            | Self::Check
+            | Self::OpenMessage
+            | Self::CloseMessage
+            | Self::Pick(_)
+            | Self::GoTo(_) => half == Half::Mail,
             Self::NewMessage
             | Self::Search
             | Self::Undo
@@ -175,14 +255,20 @@ impl Action {
             | Self::Updates
             | Self::ShowMail
             | Self::ShowCalendar
-            | Self::Sidebar => true,
+            | Self::Sidebar
+            | Self::Shortcuts => true,
         }
     }
 }
 
 /// The window's own keys, table by table, in the order they are read.
 fn tables() -> impl Iterator<Item = &'static (Action, Keys)> {
-    WINDOW.iter().chain(&VIEW).chain(&LIST)
+    WINDOW.iter().chain(&VIEW).chain(&LIST).chain(&GO).chain(&PICK).chain(&SHORTCUTS)
+}
+
+/// Whether `key` leads others while the mail shows: g and *, as in Gmail.
+fn leads(key: char) -> bool {
+    tables().any(|(action, keys)| action.works_in(Half::Mail) && keys.lead == Some(key))
 }
 
 pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -193,7 +279,18 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let typing = tx.text_focused();
-    let press = Press { event: ev, single: single_key(s, ev, tx) };
+    let single = single_key(s, ev, tx);
+    // Gmail's g and * wait for the key after them, while the mail shows; the calendar has g for
+    // its own.
+    let led = match s.half {
+        Half::Mail => s.lead.step(single, tx.clock(), leads),
+        Half::Calendar => {
+            s.lead = Lead::Idle;
+            Led::Key { lead: None }
+        }
+    };
+    let Led::Key { lead } = led else { return true };
+    let press = Press { event: ev, single, led: lead };
     // The assistant's key is the composer's while a message is being written, wherever the
     // keyboard is: it helps with the writing then.
     if writes_with_ai(s) && ASSISTANT.matches(press, tx) {
@@ -286,8 +383,9 @@ pub(crate) fn shortcuts() -> Vec<ShortcutGroup> {
         table.iter().map(|&(action, keys)| Shortcut { does: action.title(), keys }).collect()
     };
     let mut groups = vec![
-        ShortcutGroup { title: "Mail", shortcuts: listed(&WINDOW) },
-        ShortcutGroup { title: "Message List", shortcuts: listed(&LIST) },
+        ShortcutGroup { title: "Mail", shortcuts: [listed(&WINDOW), listed(&SHORTCUTS)].concat() },
+        ShortcutGroup { title: "Message List", shortcuts: [listed(&LIST), listed(&PICK)].concat() },
+        ShortcutGroup { title: "Go To", shortcuts: listed(&GO) },
     ];
     groups.extend(reader::shortcuts());
     groups.push(calendar::keys::shortcuts());
@@ -341,6 +439,17 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         Action::ActualSize => s.scale_text(TextScale::ACTUAL),
         Action::Next => message_list::step(s, 1),
         Action::Previous => message_list::step(s, -1),
+        Action::Older => message_list::move_on(s, 1),
+        Action::Newer => message_list::move_on(s, -1),
+        Action::Check => message_list::check(s),
+        Action::OpenMessage => message_list::open(s),
+        Action::Pick(pick) => s.mail == Mail::Open && message_list::pick(s, pick),
+        Action::GoTo(place) => go_to(s, place),
+        Action::Shortcuts => {
+            s.settings.open();
+            s.settings.show(Page::Shortcuts);
+            true
+        }
         Action::ChooseNext => message_list::extend(s, 1),
         Action::ChoosePrevious => message_list::extend(s, -1),
         // Selected text in the reader keeps ⌘A, to select all of that text.
@@ -351,6 +460,25 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         Action::CloseMessage => message_list::close(s),
         Action::Search | Action::ChooseAll => false,
     }
+}
+
+/// Shows `place`'s mail, as the sidebar does when it is chosen there. False when there is no
+/// such place: Drafts, with no account that keeps them.
+fn go_to(s: &mut App, place: Place) -> bool {
+    let scope = match place {
+        Place::Inbox => Scope::AllInboxes,
+        Place::Flagged => Scope::Flagged,
+        Place::Sent => Scope::AllSent,
+        Place::AllMail => Scope::AllMail,
+        Place::Drafts => {
+            let account = s.shown_account().or_else(|| s.store.accounts().first().map(|account| account.id));
+            let drafts = account.and_then(|account| s.store.mailbox_with_role(account, MailboxRole::Drafts));
+            let Some(drafts) = drafts else { return false };
+            Scope::Mailbox(drafts.id)
+        }
+    };
+    s.open_scope(scope);
+    true
 }
 
 /// Shows `half`. False when it shows already.

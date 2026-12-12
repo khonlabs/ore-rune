@@ -396,7 +396,7 @@ fn settings_lists_the_composers_keys_in_the_order_it_reads_them() {
         "Go to Subject",
     ];
     assert_eq!(does, listed);
-    assert_eq!(writing.shortcuts[0].keys.chords, [keys::SEND]);
+    assert_eq!(writing.shortcuts[0].keys.chords[0], keys::SEND, "Gmail's ⌘Return first");
     assert!(writing.shortcuts.iter().all(|shortcut| shortcut.keys.single.is_none()), "keys go into the fields");
 }
 

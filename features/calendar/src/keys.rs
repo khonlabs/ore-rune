@@ -257,7 +257,7 @@ fn is_bare(event: &KeyEvent) -> bool {
 /// then, as the calendar's own has them.
 pub fn takes(keys: &Keys) -> bool {
     tables().any(|(_, ours)| {
-        ours.single.is_some_and(|single| keys.single == Some(single))
+        ours.single.is_some_and(|single| keys.single == Some(single) && keys.lead == ours.lead)
             || ours.chords.iter().any(|chord| keys.chords.contains(chord))
     })
 }

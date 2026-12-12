@@ -39,6 +39,7 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
     let id = message.id;
     let look = Look {
         chosen: host.selection().contains(id),
+        cursor: host.selection().cursor() == Some(id),
         in_menu: host.menu_messages().contains(&id),
         carried: list.carried.contains(&id),
     };
@@ -57,6 +58,8 @@ pub(crate) fn build<H: MessageListHost>(host: &H, i: usize, scheme: &Rc<Scheme>,
 struct Look {
     /// It is chosen: filled.
     chosen: bool,
+    /// The keyboard is on it among several chosen rows (Gmail's x, j and k): edged.
+    cursor: bool,
     /// A context menu acts on it: outlined.
     in_menu: bool,
     /// The pointer carries it out of the list: faint where it stays.
@@ -132,6 +135,8 @@ fn content<H: MessageListHost>(
     if look.in_menu {
         // Just inside the row's edge, where the list's padding can't clip it.
         r = r.outline(MENU_OUTLINE, -MENU_OUTLINE, c.border_focus);
+    } else if look.cursor {
+        r = r.outline(CURSOR_OUTLINE, -CURSOR_OUTLINE, c.border_focus);
     }
     if look.carried {
         r = r.opacity(carrying::HELD);
@@ -141,6 +146,9 @@ fn content<H: MessageListHost>(
 
 /// How thick the outline of a row a context menu acts on is.
 const MENU_OUTLINE: f32 = 2.0;
+/// How thick the edge of the row the keyboard is on among several is: finer than a menu's, as
+/// it only says where the keyboard is.
+const CURSOR_OUTLINE: f32 = 1.0;
 
 /// What a press on row `message` chooses, by the keys held with it: ⇧ runs to it, ⌘ (Ctrl off
 /// a Mac) adds it or takes it out, and a plain press chooses it on its own.

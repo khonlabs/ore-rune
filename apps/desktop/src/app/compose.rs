@@ -134,7 +134,7 @@ impl App {
     }
 
     /// The account of the mailbox the window shows; `None` while it shows several accounts' mail.
-    fn shown_account(&self) -> Option<AccountId> {
+    pub(crate) fn shown_account(&self) -> Option<AccountId> {
         let Scope::Mailbox(mailbox) = self.scope else { return None };
         self.store.mailbox(mailbox).map(|mailbox| mailbox.account)
     }

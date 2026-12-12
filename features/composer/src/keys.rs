@@ -1,7 +1,7 @@
 //! The expanded composer's keys, while the keyboard is anywhere in it, before its fields see them:
-//! ⇧⌘D sends, ⇧⌘A attaches files, ⇧⌘⌫ discards the draft, ⌘J opens or closes the writing
-//! assistant, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and Subject. Its fields keep every other key, ⌘⌫
-//! deleting to the start of the line among them. The menu bar offers the same [`Command`]s, on the
+//! ⌘Return (as in Gmail) or ⇧⌘D (as in Apple Mail) sends, ⇧⌘A attaches files, ⇧⌘⌫ discards the
+//! draft, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and
+//! Subject. Its fields keep every other key, ⌘⌫ deleting to the start of the line among them. The menu bar offers the same [`Command`]s, on the
 //! expanded composer wherever the keyboard is ([`offers`], [`run`]).
 
 use ore_ui::keys::{Keys, Offer, Press, Shortcut};
@@ -13,14 +13,17 @@ use crate::leaving::{ask_to_discard, send};
 use crate::writing::Field;
 use crate::{ComposerHost, files};
 
-pub(crate) const SEND: Chord = command_shift(ChordKey::Char('d'));
+/// Send, as Gmail has it: ⌘Return (Ctrl+Enter off a Mac).
+pub(crate) const SEND: Chord = Chord::new(ChordKey::Enter).with(ChordMod::Primary);
+/// Send, as Apple Mail has it.
+const SEND_AS_MAIL: Chord = command_shift(ChordKey::Char('d'));
 pub(crate) const ATTACH: Chord = command_shift(ChordKey::Char('a'));
 pub(crate) const DISCARD: Chord = command_shift(ChordKey::Backspace);
 pub(crate) const ASSIST: Chord = Chord::new(ChordKey::Char('j')).with(ChordMod::Primary);
 
 /// What the composer's keys do, and the keys, in the order Settings lists them.
 const KEYS: [(Command, Keys); 8] = [
-    (Command::Send, Keys::chords(&[SEND])),
+    (Command::Send, Keys::chords(&[SEND, SEND_AS_MAIL])),
     (Command::Attach, Keys::chords(&[ATTACH])),
     (Command::Discard, Keys::chords(&[DISCARD])),
     (Command::Assist, Keys::chords(&[ASSIST])),
@@ -99,7 +102,7 @@ pub fn run<H: ComposerHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
 /// Runs what `ev` asks of composer `id`. True when the key is one of its own, even held down: it
 /// acts once, and the field the keyboard is in never sees the key.
 pub(crate) fn on_key<H: ComposerHost>(host: &mut H, id: ComposerId, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let press = Press { event: ev, single: None };
+    let press = Press::new(ev, None);
     let Some(&(command, _)) = KEYS.iter().find(|(_, keys)| keys.matches(press, tx)) else { return false };
     if !tx.key_repeat() {
         run_on(host, id, command, tx);

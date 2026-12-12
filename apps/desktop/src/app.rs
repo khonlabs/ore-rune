@@ -52,6 +52,7 @@ use ore_feature_reader::{self as reader, Reader};
 use ore_feature_settings::{Appearance, Choice, Choices, Settings};
 use ore_feature_sidebar::Arrangement;
 use ore_net::{Fetch, Web};
+use ore_ui::keys::Lead;
 use ore_ui::prose::TextScale;
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
@@ -166,6 +167,8 @@ pub struct App {
     pub(crate) scope: Scope,
     /// The messages chosen in the list: one, open in the reader, or several.
     pub(crate) selection: Selection,
+    /// The first key of a two-key shortcut (g, *) while it waits for the second.
+    pub(crate) lead: Lead,
     pub(crate) message_list: MessageList,
     pub(crate) overview: Overview,
     pub(crate) reader: Reader,
@@ -363,6 +366,7 @@ impl App {
             wake,
             scope: Scope::AllInboxes,
             selection: Selection::None,
+            lead: Lead::Idle,
             message_list: MessageList::default(),
             overview: Overview::default(),
             reader: Reader::default(),

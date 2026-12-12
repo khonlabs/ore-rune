@@ -5,6 +5,10 @@
 //! keeps its place: ↓ and ↑ go on from where the person was ([`Selection::Closed`]). When rows
 //! leave the list, what is chosen follows it ([`Event::Changed`], [`Event::Relisted`]).
 //!
+//! Gmail's keys check rows without opening them: x checks the row the keyboard is on, j and k move
+//! it among checked rows that stay checked ([`Event::Check`], [`Event::Cursor`]), and * with a
+//! letter picks a kind of row ([`Event::Pick`]).
+//!
 //! [`step`] reads each [`Event`] against the rows the list shows, in their order, and says what
 //! the reader does about the outcome ([`Effect`]).
 
@@ -22,19 +26,22 @@ pub enum Selection {
     Closed(MessageId),
     /// One message, open in the reader.
     One(MessageId),
-    /// Two or more, to act on together.
+    /// Several to act on together, none open: two or more chosen by pointer or ⇧, or one or more
+    /// checked by Gmail's keys.
     Several(Several),
 }
 
-/// Two or more chosen messages, and the run ⇧ draws among them.
+/// Chosen messages that none is open of, and the run ⇧ draws among them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Several {
-    /// Two or more.
+    /// Two or more, when chosen by pointer or ⇧ (one left by ⌘ is open on its own); one or more,
+    /// when checked ([`Event::Check`], [`Event::Pick`]) or when the list changed under them.
     messages: BTreeSet<MessageId>,
     /// Where a run starts: the row last chosen on its own or with ⌘, whether it is still chosen
     /// or ⌘ took it out.
     anchor: MessageId,
-    /// Where the run ends: the row ⇧ last reached, or the anchor until it reaches one.
+    /// The row the keyboard is on: where the run ⇧ last drew ends, or where j and k moved to
+    /// ([`Event::Cursor`]), checked or not.
     focus: MessageId,
 }
 
@@ -60,6 +67,16 @@ pub enum Event {
     Step(isize),
     /// The run's end `by` rows on, as [`Event::ExtendTo`] that row: ⇧↓ and ⇧↑.
     ExtendBy(isize),
+    /// The row the keyboard is on checked, or unchecked if it was, the rest kept and nothing
+    /// opened: Gmail's x. The open message is the first checked; unchecking the last leaves the
+    /// place as Escape does ([`Selection::Closed`]). Nothing with no row to be on.
+    Check,
+    /// While several are chosen, the keyboard `by` rows down (up, when negative), what is chosen
+    /// kept: Gmail's j and k, to check rows as it goes. Otherwise [`Event::Step`].
+    Cursor(isize),
+    /// Exactly these messages checked, the listed ones among them, nothing opened: Gmail's * with a
+    /// letter. None listed leaves the place as Escape does.
+    Pick(Vec<MessageId>),
     /// Every row: ⌘A.
     All,
     /// These messages, the listed ones among them: what a change taken back brings back. Nothing
@@ -68,8 +85,9 @@ pub enum Event {
     /// A change of the person's is done: what it took out of the list is no longer chosen, the
     /// open message included, and when nothing chosen is left, `fallback` is, if it is listed.
     Changed { fallback: Option<MessageId> },
-    /// The list shows other rows, as a search does: several keep only the rows still listed,
-    /// while one open message stays open, since the reader shows it whatever the list shows.
+    /// The list shows other rows, as a search does: several keep only the rows still listed (even
+    /// one, which doesn't open), while one open message stays open, since the reader shows it
+    /// whatever the list shows.
     Relisted,
     /// Nothing, the place kept ([`Selection::Closed`]): the open message, or the end of the run
     /// ⇧ last drew, is where ↓ and ↑ go on from. Escape.
@@ -136,6 +154,16 @@ impl Selection {
             Self::None | Self::Closed(_) => None,
             Self::One(message) => Some(*message),
             Self::Several(several) => Some(several.focus),
+        }
+    }
+
+    /// The row the keyboard is on among several, which the list marks as such: what x checks, and
+    /// j and k move ([`Event::Check`], [`Event::Cursor`]). `None` unless several are chosen: one
+    /// open message is where the keyboard is plainly.
+    pub fn cursor(&self) -> Option<MessageId> {
+        match self {
+            Self::Several(several) => Some(several.focus),
+            Self::None | Self::Closed(_) | Self::One(_) => None,
         }
     }
 
@@ -206,6 +234,24 @@ fn next(selection: &Selection, event: Event, rows: &[MessageId]) -> Selection {
             };
             extended(selection, rows[on(focus, by, rows.len())], rows)
         }
+        Event::Check => checking(selection),
+        Event::Cursor(by) => match selection {
+            Selection::Several(several) => {
+                let Some(at) = position(rows, several.focus) else { return selection.clone() };
+                Selection::Several(Several { focus: rows[on(at, by, rows.len())], ..several.clone() })
+            }
+            Selection::None | Selection::Closed(_) | Selection::One(_) => next(selection, Event::Step(by), rows),
+        },
+        Event::Pick(messages) => {
+            let wanted: HashSet<MessageId> = messages.into_iter().collect();
+            let picked: BTreeSet<MessageId> = rows.iter().copied().filter(|m| wanted.contains(m)).collect();
+            let place = selection.focus().or(selection.closed());
+            match (place, picked.first()) {
+                (_, None) => place.map_or(Selection::None, Selection::Closed),
+                (Some(focus), Some(_)) => checked(picked, focus, focus),
+                (None, Some(&first)) => checked(picked, first, first),
+            }
+        }
         Event::All => match (rows.first(), rows.last()) {
             (Some(&first), Some(&last)) => settle(rows.iter().copied().collect(), first, last),
             _ => selection.clone(),
@@ -257,6 +303,27 @@ fn toggled(selection: &Selection, message: MessageId) -> Selection {
     }
 }
 
+/// The row the keyboard is on checked, or unchecked if it was: see [`Event::Check`].
+fn checking(selection: &Selection) -> Selection {
+    match selection {
+        Selection::None => Selection::None,
+        Selection::Closed(row) | Selection::One(row) => checked(BTreeSet::from([*row]), *row, *row),
+        Selection::Several(several) => {
+            let mut messages = several.messages.clone();
+            if !messages.remove(&several.focus) {
+                messages.insert(several.focus);
+            }
+            checked(messages, several.anchor, several.focus)
+        }
+    }
+}
+
+/// What checked `messages` come to, the keyboard on `focus`: several, even one, with none open;
+/// none checked leaves the place at `focus`.
+fn checked(messages: BTreeSet<MessageId>, anchor: MessageId, focus: MessageId) -> Selection {
+    if messages.is_empty() { Selection::Closed(focus) } else { Selection::Several(Several { messages, anchor, focus }) }
+}
+
 /// The run from the anchor to `to` in place of the one drawn from it before.
 fn extended(selection: &Selection, to: MessageId, rows: &[MessageId]) -> Selection {
     let (mut messages, anchor, focus) = match selection {
@@ -285,15 +352,15 @@ fn stepped(selection: &Selection, by: isize, rows: &[MessageId]) -> Option<Messa
     Some(rows[i])
 }
 
-/// What is chosen, of what `rows` lists; `None` when nothing is.
+/// What is chosen, of what `rows` lists; `None` when nothing is. Several stay several, even one
+/// of them, so that nothing opens (and is read) by the list changing under it.
 fn listed(selection: &Selection, rows: &[MessageId]) -> Option<Selection> {
     let kept: BTreeSet<MessageId> = rows.iter().copied().filter(|m| selection.contains(*m)).collect();
     let first = *kept.first()?;
-    let (anchor, focus) = match selection {
-        Selection::Several(several) => (several.anchor, several.focus),
-        Selection::None | Selection::Closed(_) | Selection::One(_) => (first, first),
-    };
-    Some(settle(kept, anchor, focus))
+    Some(match selection {
+        Selection::Several(several) => checked(kept, several.anchor, several.focus),
+        Selection::None | Selection::Closed(_) | Selection::One(_) => settle(kept, first, first),
+    })
 }
 
 /// What `messages` come to: none, one, or several with a run from `anchor` to `focus`.
