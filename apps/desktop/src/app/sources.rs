@@ -1,0 +1,234 @@
+//! Messages as files, as Gmail gives them: Download Message saves a message's source, as its server
+//! keeps it, where the person chooses (`<subject>.eml`), and Forward as Attachment starts a new
+//! message carrying each chosen message so. Either downloads the sources from their servers first
+//! ([`App::download_source`]): [`Sources`] waits for them, and says what to do once every one has
+//! come, or why one couldn't.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ore_core::compose::forward_subject;
+use ore_core::{MessageId, OutgoingAttachment, Platform, Prefill, filename};
+use ore_feature_composer as composer;
+use rune::{FileDialogOptions, Tx};
+
+use super::App;
+use super::files::Event as FileEvent;
+use super::sync::{Asked, Sourced};
+
+/// The sources asked for, each request waiting for its messages'.
+#[derive(Debug, Default)]
+pub(crate) struct Sources {
+    waiting: Vec<Waiting>,
+}
+
+/// A message's source, or why it couldn't be had.
+type Source = Result<Arc<[u8]>, String>;
+
+/// A request for sources: what it is for, and each message's source as it comes.
+#[derive(Debug)]
+struct Waiting {
+    wanted: Wanted,
+    /// Each message asked for, with its source once it has come; or why it couldn't be had.
+    messages: Vec<(MessageId, Option<Source>)>,
+}
+
+/// What sources are wanted for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Wanted {
+    /// To save the one message's at `to`, named `name`.
+    Save { to: PathBuf, name: String },
+    /// To forward them all, each a file named as `names` says, in the order asked.
+    Forward { names: Vec<String> },
+}
+
+/// What happens to the sources.
+#[derive(Debug)]
+pub(crate) enum Event {
+    /// The person asked for `messages`' sources, for `wanted`.
+    Asked { messages: Vec<MessageId>, wanted: Wanted },
+    /// A message's source came, or couldn't be had.
+    Sourced(Sourced),
+}
+
+/// What the caller does.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Effect {
+    /// Save `data` at `to`, named `name`.
+    Save { name: String, data: Arc<[u8]>, to: PathBuf },
+    /// Start a message forwarding `messages` as `files`, the first one's account writing it.
+    Forward { messages: Vec<MessageId>, files: Vec<OutgoingAttachment> },
+    /// Tell the person, in a sentence.
+    Tell(String),
+}
+
+impl Sources {
+    pub(crate) fn step(&mut self, event: Event) -> Vec<Effect> {
+        match event {
+            Event::Asked { messages, wanted } => {
+                let messages = messages.into_iter().map(|message| (message, None)).collect();
+                self.waiting.push(Waiting { wanted, messages });
+                Vec::new()
+            }
+            Event::Sourced(Sourced { message, source }) => {
+                for waiting in &mut self.waiting {
+                    for (id, got) in &mut waiting.messages {
+                        if *id == message && got.is_none() {
+                            *got = Some(source.clone());
+                        }
+                    }
+                }
+                let (done, waiting) = std::mem::take(&mut self.waiting)
+                    .into_iter()
+                    .partition(|waiting| waiting.messages.iter().all(|(_, got)| got.is_some()));
+                self.waiting = waiting;
+                done.into_iter().flat_map(Waiting::finish).collect()
+            }
+        }
+    }
+
+    /// Whether `message`'s source is waited for: it comes once, for every request waiting.
+    fn waits_for(&self, message: MessageId) -> bool {
+        self.waiting.iter().any(|waiting| waiting.messages.iter().any(|(id, got)| *id == message && got.is_none()))
+    }
+
+    /// Whether nothing waits for a source.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.waiting.is_empty()
+    }
+}
+
+impl Waiting {
+    /// What to do now that every source asked for has come, or couldn't be had.
+    fn finish(self) -> Vec<Effect> {
+        let got = self.messages.into_iter().map(|(message, got)| (message, got.unwrap_or_else(|| Err(String::new()))));
+        match self.wanted {
+            Wanted::Save { to, name } => match got.into_iter().next() {
+                Some((_, Ok(data))) => vec![Effect::Save { name, data, to }],
+                Some((_, Err(why))) => vec![Effect::Tell(couldnt("download", &name, &why))],
+                None => Vec::new(),
+            },
+            Wanted::Forward { names } => {
+                let mut effects = Vec::new();
+                let (mut messages, mut files) = (Vec::new(), Vec::new());
+                for ((message, got), name) in got.zip(names) {
+                    match got {
+                        Ok(data) => {
+                            messages.push(message);
+                            files.push(OutgoingAttachment { name, mime_type: "message/rfc822".to_owned(), data });
+                        }
+                        Err(why) => effects.push(Effect::Tell(couldnt("forward", &name, &why))),
+                    }
+                }
+                if !files.is_empty() {
+                    effects.insert(0, Effect::Forward { messages, files });
+                }
+                effects
+            }
+        }
+    }
+}
+
+/// What went wrong `doing` something to `name`, in a sentence.
+fn couldnt(doing: &str, name: &str, why: &str) -> String {
+    format!("Couldn’t {doing} “{name}”: {}.", why.trim_end().trim_end_matches('.'))
+}
+
+/// The file `subject`'s message is saved or forwarded as, taken by none of `taken`: `<subject>.eml`,
+/// or `<subject> (2).eml` after another of that name.
+pub(crate) fn file_name(subject: &str, taken: &[String]) -> String {
+    let subject = subject.trim();
+    let subject = if subject.is_empty() { "Message" } else { subject };
+    let platform = Platform::current();
+    let mut name = filename::on_disk(&format!("{subject}.eml"), platform);
+    let mut nth = 1;
+    while taken.contains(&name) {
+        nth += 1;
+        name = filename::on_disk(&format!("{subject} ({nth}).eml"), platform);
+    }
+    name
+}
+
+/// Messages as files, from the window.
+impl App {
+    /// Asks where to save `message`, as the person's downloads and its subject suggest, then saves
+    /// its source there once its server has given it.
+    pub(crate) fn download_message(&mut self, message: MessageId, tx: &mut Tx) {
+        let Some(found) = self.store.message(message) else { return };
+        let name = file_name(found.display_subject(), &[]);
+        let options = FileDialogOptions {
+            title: "Download Message".to_owned(),
+            directory: self.files.transfers().downloads(),
+            file_name: Some(name.clone()),
+            ..FileDialogOptions::default()
+        };
+        tx.save_file(options, move |app: &mut App, chosen, tx| match chosen {
+            Ok(Some(to)) => app.ask_sources(vec![message], Wanted::Save { to, name }, tx),
+            Ok(None) => {}
+            Err(err) => app.tell(couldnt("download", &name, &err.to_string())),
+        });
+    }
+
+    /// Starts a new message carrying `messages` as files, once their servers have given them.
+    pub(crate) fn forward_as_attachment(&mut self, messages: Vec<MessageId>, tx: &mut Tx) {
+        let mut names = Vec::new();
+        let messages: Vec<MessageId> =
+            messages.into_iter().filter(|&message| self.store.message(message).is_some()).collect();
+        for &message in &messages {
+            let subject = self.store.message(message).map(|found| found.display_subject()).unwrap_or_default();
+            names.push(file_name(subject, &names));
+        }
+        if !messages.is_empty() {
+            self.ask_sources(messages, Wanted::Forward { names }, tx);
+        }
+    }
+
+    /// Asks the servers of `messages` for their sources, for `wanted`; those no server gives are
+    /// said at once.
+    fn ask_sources(&mut self, messages: Vec<MessageId>, wanted: Wanted, tx: &mut Tx) {
+        let asking: Vec<MessageId> =
+            messages.iter().copied().filter(|&message| !self.sources.waits_for(message)).collect();
+        let effects = self.sources.step(Event::Asked { messages, wanted });
+        self.run_sources(effects, tx);
+        for message in asking {
+            let source = match self.download_source(message) {
+                Asked::Downloading => continue,
+                Asked::Failed(why) => Err(why),
+                Asked::Nowhere => Err("it isn’t on a server Ore reaches".to_owned()),
+            };
+            self.sourced(Sourced { message, source }, tx);
+        }
+    }
+
+    /// Takes in a source its server gave, or couldn't. True when what the window shows changed:
+    /// a composer opened, or the person is told why it couldn't.
+    pub(super) fn sourced(&mut self, sourced: Sourced, tx: &mut Tx) -> bool {
+        let effects = self.sources.step(Event::Sourced(sourced));
+        let changed = !effects.is_empty();
+        self.run_sources(effects, tx);
+        changed
+    }
+
+    /// Does what the sources ask.
+    fn run_sources(&mut self, effects: Vec<Effect>, tx: &mut Tx) {
+        for effect in effects {
+            match effect {
+                Effect::Save { name, data, to } => self.step_files(FileEvent::Put { name, data, to }, tx),
+                Effect::Forward { messages, files } => {
+                    let account = messages.first().and_then(|&message| self.store.message(message)).map(|m| m.account);
+                    // One message forwards under its subject, as a forward does; several under none.
+                    let subject = match messages.as_slice() {
+                        [only] => self.store.message(*only).map(|m| forward_subject(&m.subject)),
+                        _ => None,
+                    };
+                    let prefill = Prefill { account, subject: subject.unwrap_or_default(), ..Prefill::default() };
+                    composer::open_with_files(self, &prefill, files);
+                }
+                Effect::Tell(problem) => self.tell(problem),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -31,6 +31,7 @@ mod scenes;
 mod serving;
 mod signing_in;
 mod snoozes;
+mod sources;
 mod sync;
 mod unsubscribing;
 mod updates;
@@ -92,6 +93,7 @@ pub(crate) use random::random_number;
 use random::{random_bytes, stamp};
 pub(crate) use scenes::SCENES;
 use signing_in::SignIns;
+use sources::Sources;
 use sync::Syncs;
 use sync::nearby::Nearby;
 use unsubscribing::Unsubscribing;
@@ -187,6 +189,8 @@ pub struct App {
     pub(crate) mark: Mark,
     /// The files the person opens and saves, on their way.
     files: Files,
+    /// The messages saved or forwarded as files, waiting for their sources.
+    sources: Sources,
     /// The messages being written, docked in the window's corner.
     pub(crate) dock: Dock,
     /// What each composer waiting for the message it starts from waits on.
@@ -344,6 +348,7 @@ impl App {
             avatars: Avatars::new(logos, wake.clone()),
             mark: Mark::default(),
             files: Files::new(folders, wake.clone()),
+            sources: Sources::default(),
             dock: Dock::default(),
             originals: Originals::default(),
             attaching: Attaching::new(wake.clone()),
@@ -610,6 +615,7 @@ impl App {
             && self.mark.is_settled()
             && message_list::is_settled(self)
             && self.files.transfers().is_idle()
+            && self.sources.is_idle()
             && self.dock.is_settled()
             && self.mailer.is_idle()
             && self.unsubscribing.is_idle()

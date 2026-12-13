@@ -11,7 +11,7 @@ use rune::{El, Span, Transition, col, el, icon, row, text};
 use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
 use crate::{
-    Fold, ReaderHost, Reading, answer, body, conversation, files, invitation, summary, translation, unsubscribing,
+    Fold, ReaderHost, Reading, answer, body, conversation, files, invitation, menu, summary, translation, unsubscribing,
 };
 
 /// Seconds a body takes to come before a loader says it is coming: one from the disk never does,
@@ -121,7 +121,8 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
         rest = rest
             .children(summary::message_button::<H>(host, id, from.display_name(), k))
             .children(translation::button::<H>(host, id, from.display_name(), k))
-            .child(answer::card::<H>(host, id, from.display_name(), k));
+            .child(answer::card::<H>(host, id, from.display_name(), k))
+            .child(menu::more_button::<H>(host, id, k));
     }
     if fold != Fold::Open {
         rest = rest.child(chevron::<H>(id, fold, &format!("Message from {}, {date}", from.display_name()), k));

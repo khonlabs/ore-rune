@@ -76,6 +76,10 @@ pub(crate) struct Host {
     pub(crate) translating: Vec<(String, ore_ai::Language)>,
     /// The conversations printed, in turn.
     pub(crate) printed: Vec<Vec<MessageId>>,
+    /// The messages the person asked to download.
+    pub(crate) downloaded: Vec<MessageId>,
+    /// The messages forwarded as files, each time.
+    pub(crate) forwarded_attached: Vec<Vec<MessageId>>,
 }
 
 impl ReaderHost for Host {
@@ -188,6 +192,14 @@ impl ReaderHost for Host {
 
     fn print(&mut self, messages: Vec<MessageId>, _: &mut Tx) {
         self.printed.push(messages);
+    }
+
+    fn download_message(&mut self, message: MessageId, _: &mut Tx) {
+        self.downloaded.push(message);
+    }
+
+    fn forward_as_attachment(&mut self, messages: Vec<MessageId>, _: &mut Tx) {
+        self.forwarded_attached.push(messages);
     }
 
     fn compose_answer(&mut self, message: MessageId, answer: Answer) {
@@ -346,6 +358,8 @@ pub(crate) fn reading_sized(
         files_added_to_assistant: Vec::new(),
         translating: Vec::new(),
         printed: Vec::new(),
+        downloaded: Vec::new(),
+        forwarded_attached: Vec::new(),
         unsubscribes: HashMap::new(),
         unsubscribed: Vec::new(),
     };

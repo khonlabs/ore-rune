@@ -197,3 +197,41 @@ fn the_menu_mutes_a_conversation_and_offers_to_unmute_it_after() {
     pick(&mut rt, "reader-menu-mute");
     assert!(!rt.state.store.is_muted(rows[1]));
 }
+
+#[test]
+fn the_menu_forwards_its_messages_as_files() {
+    let (mut rt, rows) = inbox();
+    rt.update(|host, _| {
+        let effect = selection::step(&mut host.selection, Event::ExtendTo(rows[1]), &rows);
+        assert_eq!(effect, selection::Effect::Left);
+        host.reader.leave();
+    });
+    right_click(&mut rt, rows[1]);
+    pick(&mut rt, "reader-menu-forward-attached");
+    assert_eq!(rt.state.forwarded_attached.len(), 1);
+    let mut forwarded = rt.state.forwarded_attached[0].clone();
+    forwarded.sort_unstable();
+    let mut chosen = crate::stood_for(&rt.state, rows[..2].to_vec());
+    chosen.sort_unstable();
+    assert_eq!(forwarded, chosen, "every chosen message");
+    assert!(rt.find("reader-menu").is_none(), "and the menu closes");
+}
+
+#[test]
+fn a_messages_more_button_opens_its_menu_to_answer_print_and_download_it() {
+    let (mut rt, rows) = inbox();
+    let more = format!("reader-message-{}-more", rows[0].0);
+    assert!(rt.find("reader-menu-download").is_none());
+    pick(&mut rt, &more);
+    for key in ["reader-menu-reply", "reader-menu-forward-attached", "reader-menu-print", "reader-menu-download"] {
+        assert!(rt.find(key).is_some(), "{key} is in it");
+    }
+    assert!(rt.find("reader-menu-copy").is_none(), "Copy is a bubble's: a thread's text is selectable");
+    pick(&mut rt, "reader-menu-download");
+    assert_eq!(rt.state.downloaded, [rows[0]]);
+
+    pick(&mut rt, &more);
+    pick(&mut rt, "reader-menu-print");
+    assert_eq!(rt.state.printed, [vec![rows[0]]], "that message alone");
+    assert!(rt.find("reader-menu-print").is_none());
+}

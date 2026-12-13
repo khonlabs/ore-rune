@@ -613,6 +613,14 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   ไฟล์ → "No text"; body ยังมา/อ่านไม่ได้/ล้ม ใช้ loader/preview/callout เดียวกับ thread. secondary press เปิดเมนูเดียวกับแถว
   ของ list บนข้อความนั้น (`MessagesMenu { on: Opened::Bubble }`: Reply/Reply All/Forward, Archive/Junk/Trash/Move to,
   Read/Flag) ปิดท้ายด้วย Copy (`plain(fresh)`); "Star" ของ spec คือ Flag
+- **ปุ่ม More (⋮) ของแต่ละข้อความ** (`menu::more_button`, key `reader-message-{id}-more`) แบบ Gmail — เมนูเดียวกับแถว
+  (`MessagesMenu { on: Opened::More, at: None }`, anchor ใต้ปุ่ม) ปิดท้ายด้วย Summarize/Translate, Print (ฉบับเดียว) และ
+  Download Message. ทุกเมนูของข้อความมี Forward as Attachment (หลายฉบับได้)
+- **ข้อความเป็นไฟล์** (`app/sources.rs`, state machine `Sources`) — Download Message: Save dialog (`<หัวเรื่อง>.eml`, เริ่มที่
+  Downloads) → ขอ source จาก server → `files::Event::Put` เขียนทั้งก้อนบน thread ของมันเอง; Forward as Attachment: ขอ
+  source ทุกฉบับ → `composer::open_with_files` เปิดข้อความใหม่ (ฉบับเดียวใช้ `Fwd: หัวเรื่อง`, account ของฉบับแรก) ที่แนบ
+  แต่ละฉบับเป็น `message/rfc822` ชื่อไม่ซ้ำกัน (`file_name`); source เดียวกันที่หลายคำขอรอ มาครั้งเดียวให้ทุกคำขอ; ฉบับที่
+  ไม่มีบน server หรือ server ให้ไม่ได้ บอกผู้ใช้ทีละฉบับ ที่เหลือยังส่งต่อได้
 - **Copy as Markdown / Print All** (`transcript.rs`) — state machine `Transcript { Idle, Gathering { open, wanted } }`
   (`Wanted::{Copy, Print}`) + `step(Event) -> Effect`:
   กดแล้ว `reader::shown` คืนทั้ง conversation ให้ app อ่านทุก body; `reader::poll_transcript` (ใน `App::poll` หลัง
@@ -1077,6 +1085,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   ของมันเอง (session ที่สองจาก `Servers`, เริ่มเมื่อเมลแรกถูกขอ) เมลที่เปิดจึงไม่ต้องรอหลัง sync ยาว ๆ; ทีละฉบับ, ที่ reader
   แสดงหรือ composer ตอบก่อน (`Wanted::Now`, ขอล่าสุดก่อน) แล้วที่ดึงล่วงหน้า (`Wanted::Ahead`, ตามลำดับ); worker อ่านด้วย
   ore-mime (`ParsedMessage::content`) นอก UI thread
+  - source ของเมลตามที่ server เก็บ (`Downloads::want_source`, คิว `sources` มาก่อน body ทุกฉบับเพราะผู้ใช้รออยู่) คืนเป็น
+    `Sourced` (bytes หรือเหตุผล) ไม่เก็บลง store — สำหรับ Download Message และ Forward as Attachment (`app/sources.rs`)
   - ทุกฉบับที่ขอได้ `Downloaded` กลับเสมอ (body หรือเหตุผล): เก็บไม่ได้, หายจาก server หรือจากที่นี่ระหว่างรอคิว (`GONE`),
     worker หยุด (`DOWNLOADS_STOPPED`) — reader และ composer ที่รอจึงไม่ค้าง
   - เก็บ: `set_body` + `set_file` เฉพาะไฟล์ที่ header ของ server บอก — header ของ server คือความจริงของแถวและไฟล์

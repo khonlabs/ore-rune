@@ -26,7 +26,9 @@ mod quarantine;
 mod write;
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::{Address, Message, MessageId, Platform, filename};
@@ -88,11 +90,29 @@ impl Folders {
 pub(crate) struct TransferId(u64);
 
 struct Transfer {
-    /// What it writes: a message's file, or a printout, which is never saved.
-    file: Option<FileRef>,
+    /// What it writes.
+    of: Of,
     /// The file's name on disk, which messages about it give.
     name: String,
     step: Step,
+}
+
+/// What a transfer writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Of {
+    /// A message's file.
+    File(FileRef),
+    /// The page that prints a conversation.
+    Printout,
+    /// A message's source, as an `.eml` file.
+    Message,
+}
+
+impl Of {
+    /// Whether it is `file`.
+    fn is(&self, file: &FileRef) -> bool {
+        matches!(self, Self::File(of) if of == file)
+    }
 }
 
 /// How far a transfer has come.
@@ -128,6 +148,9 @@ pub(crate) enum Event {
     Open { file: FileRef, name: String },
     /// The person asked to print `printout`, of `messages`, oldest first.
     Print { printout: Box<Printout>, messages: Vec<MessageId> },
+    /// The person chose `to` to save `data`, a message's source named `name`, to: it is here
+    /// already, so it goes straight there.
+    Put { name: String, data: Arc<[u8]>, to: PathBuf },
     /// The person chose `to` to save `file`, named `name` on disk, to.
     Save { file: FileRef, name: String, to: PathBuf },
     /// The disk wrote a transfer's file out; false when the file isn't on this computer.
@@ -159,6 +182,12 @@ pub(crate) enum Effect {
         path: PathBuf,
         name: String,
     },
+    /// Write `data` to `to`, answering for `id` as a move does.
+    Put {
+        id: TransferId,
+        data: Arc<[u8]>,
+        to: PathBuf,
+    },
     /// Move the file written at `from` to `to`, answering for `id`.
     Move {
         id: TransferId,
@@ -187,6 +216,11 @@ impl Transfers {
             Event::Open { file, name } => self.open(file, name),
             Event::Print { printout, messages } => self.print(printout, messages),
             Event::Save { file, name, to } => self.save(file, name, to),
+            Event::Put { name, data, to } => {
+                let id = self.next_id();
+                self.live.insert(id, Transfer { of: Of::Message, name, step: Step::Moving });
+                Effect::Put { id, data, to }
+            }
             Event::Written(id, written) => self.written(id, written),
             Event::Moved(id, moved) => match (self.live.remove(&id), moved) {
                 (Some(transfer), Err(why)) => Effect::Tell(couldnt(transfer.step.doing(), &transfer.name, &why)),
@@ -197,10 +231,7 @@ impl Transfers {
 
     /// Whether `message`'s file `part` is being saved, which its Save button shows.
     pub(crate) fn is_saving(&self, message: MessageId, part: &str) -> bool {
-        self.live.values().any(|transfer| {
-            transfer.file.as_ref().is_some_and(|file| file.message == message && file.part == part)
-                && transfer.step.saves()
-        })
+        self.live.values().any(|transfer| transfer.of.is(&FileRef::new(message, part)) && transfer.step.saves())
     }
 
     /// How many files are being saved: when it changes, a Save button does.
@@ -220,9 +251,7 @@ impl Transfers {
 
     /// Opening `file`: a file that is opening already opens once.
     fn open(&mut self, file: FileRef, name: String) -> Effect {
-        let opening = |transfer: &Transfer| {
-            transfer.file.as_ref() == Some(&file) && matches!(transfer.step, Step::Opening { .. })
-        };
+        let opening = |transfer: &Transfer| transfer.of.is(&file) && matches!(transfer.step, Step::Opening { .. });
         if self.live.values().any(opening) {
             return Effect::None;
         }
@@ -245,7 +274,7 @@ impl Transfers {
         };
         let id = self.next_id();
         let copy = opened.join(format!("print-{}", id.0)).join(&name);
-        self.live.insert(id, Transfer { file: None, name, step: Step::Opening { copy: copy.clone() } });
+        self.live.insert(id, Transfer { of: Of::Printout, name, step: Step::Opening { copy: copy.clone() } });
         Effect::Print { id, printout, messages, to: copy }
     }
 
@@ -269,22 +298,22 @@ impl Transfers {
 
     /// Starts transfer `id` of `file` at `step`, the disk writing it out to `to`.
     fn start(&mut self, id: TransferId, file: FileRef, name: String, step: Step, to: PathBuf) -> Effect {
-        self.live.insert(id, Transfer { file: Some(file.clone()), name, step });
+        self.live.insert(id, Transfer { of: Of::File(file.clone()), name, step });
         Effect::Write { id, file, to }
     }
 
     fn written(&mut self, id: TransferId, written: Result<bool, String>) -> Effect {
-        let Some(Transfer { file, name, step }) = self.live.remove(&id) else { return Effect::None };
-        let doing = if file.is_some() { step.doing() } else { "print" };
+        let Some(Transfer { of, name, step }) = self.live.remove(&id) else { return Effect::None };
+        let doing = if of == Of::Printout { "print" } else { step.doing() };
         match (step, written) {
             (Step::Opening { copy }, Ok(true)) => Effect::Open { path: copy, name },
             (Step::Writing { written, to }, Ok(true)) => {
-                self.live.insert(id, Transfer { file, name, step: Step::Moving });
+                self.live.insert(id, Transfer { of, name, step: Step::Moving });
                 Effect::Move { id, from: written, to }
             }
             // The disk doesn't write a file twice.
             (Step::Moving, _) => {
-                self.live.insert(id, Transfer { file, name, step: Step::Moving });
+                self.live.insert(id, Transfer { of, name, step: Step::Moving });
                 Effect::None
             }
             (_, Ok(false)) => Effect::Tell(couldnt(doing, &name, "it isn’t on this computer")),
@@ -336,6 +365,23 @@ impl Files {
         if let Err(err) = started {
             let why = format!("Ore couldn’t start the thread that saves it: {err}");
             // The receiving end is this one's own, so it is there to take it.
+            self.moves.send(Event::Moved(id, Err(why))).ok();
+        }
+    }
+
+    /// Writes `data` to `to` on a thread of its own, whole or not at all; it answers as
+    /// [`Event::Moved`] for `id`, among [`Self::moved`].
+    pub(crate) fn start_put(&self, id: TransferId, data: Arc<[u8]>, to: PathBuf) {
+        let (moves, wake) = (self.moves.clone(), self.wake.clone());
+        let started = rune::task::spawn("ore-save-message", move || {
+            let put = write::write_whole(&to, |out| out.write_all(&data).map(|()| true));
+            let put = put.map(|_| ()).map_err(|err| err.to_string());
+            if moves.send(Event::Moved(id, put)).is_ok() {
+                wake.wake();
+            }
+        });
+        if let Err(err) = started {
+            let why = format!("Ore couldn’t start the thread that saves it: {err}");
             self.moves.send(Event::Moved(id, Err(why))).ok();
         }
     }
@@ -462,6 +508,7 @@ impl App {
                 }
             }
             Effect::Move { id, from, to } => self.files.start_move(id, from, to),
+            Effect::Put { id, data, to } => self.files.start_put(id, data, to),
             Effect::Tell(problem) => self.tell(problem),
         }
     }

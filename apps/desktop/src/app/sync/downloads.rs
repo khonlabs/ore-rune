@@ -4,9 +4,14 @@
 //! long sync. The worker downloads one message at a time, those wanted now before those fetched
 //! ahead, and reads each into what the store keeps of it, off the window's thread. Each message
 //! asked for comes back downloaded, or with why it couldn't be, so nothing waits for it forever.
+//!
+//! A message's source, as its server keeps it, downloads the same way, before any body: for the
+//! person to save it, or forward it as a file ([`Sourced`]). It is handed back as it came, never
+//! kept.
 
 use std::collections::VecDeque;
 use std::io;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use ore_core::{Attachments, Body, MailStore, MailboxRole, Message, MessageId, RemoteRef, ServerError, StoreError};
@@ -39,24 +44,51 @@ pub(crate) enum Wanted {
 pub(super) struct Downloads {
     jobs: Sender<Download>,
     done: Receiver<Read>,
-    /// The message the worker is downloading.
-    busy: Option<MessageId>,
+    /// The message the worker is downloading, and whether whole or its source.
+    busy: Option<(MessageId, Kind)>,
+    /// The sources waiting, which the person waits for: before any body.
+    sources: VecDeque<MessageId>,
     /// Waiting for the reader, the latest asked first.
     now: VecDeque<MessageId>,
     /// Then those fetched ahead, in the order they were given.
     ahead: VecDeque<MessageId>,
 }
 
-/// A message for the worker to download: Ore's id for it, and its server's name for it.
+/// What of a message the worker downloads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// The message whole, read into what the store keeps.
+    Whole,
+    /// Its source, as its server keeps it, handed back as it came.
+    Source,
+}
+
+/// A message for the worker to download: Ore's id for it, its server's name for it, and what of it.
 struct Download {
     message: MessageId,
     reference: RemoteRef,
+    kind: Kind,
 }
 
-/// What came of downloading a message: what it says, read, or why its server didn't give it.
-struct Read {
-    message: MessageId,
-    content: Result<Content, ServerError>,
+/// What came of downloading a message: what it says, read, or its source; or why its server
+/// didn't give it.
+enum Read {
+    Whole { message: MessageId, content: Result<Content, ServerError> },
+    Source { message: MessageId, source: Result<Vec<u8>, ServerError> },
+}
+
+/// A message's source downloaded: its bytes, or why they couldn't be had.
+#[derive(Debug)]
+pub(crate) struct Sourced {
+    pub message: MessageId,
+    pub source: Result<Arc<[u8]>, String>,
+}
+
+/// What a look at the downloads found finished.
+#[derive(Debug, Default)]
+pub(super) struct Finished {
+    pub downloaded: Vec<Downloaded>,
+    pub sourced: Vec<Sourced>,
 }
 
 /// A message downloaded, as the reader takes it: its body, or why it couldn't be had.
@@ -72,18 +104,26 @@ impl Downloads {
     pub(super) fn start(session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
         #[expect(clippy::redundant_closure, reason = "a boxed session's lifetime doesn't coerce in a bound")]
         let (jobs, done) = serve("ore-download", session, wake, |session, wanted| download(session, wanted))?;
-        Ok(Self { jobs, done, busy: None, now: VecDeque::new(), ahead: VecDeque::new() })
+        let (now, ahead, sources) = (VecDeque::new(), VecDeque::new(), VecDeque::new());
+        Ok(Self { jobs, done, busy: None, sources, now, ahead })
     }
 
     /// Whether nothing is downloading or waiting to.
     pub(super) fn is_idle(&self) -> bool {
-        self.busy.is_none() && self.now.is_empty() && self.ahead.is_empty()
+        self.busy.is_none() && self.sources.is_empty() && self.now.is_empty() && self.ahead.is_empty()
+    }
+
+    /// Downloads `message`'s source, before any body. It starts at the next [`poll`](Self::poll).
+    pub(super) fn want_source(&mut self, message: MessageId) {
+        if self.busy != Some((message, Kind::Source)) && !self.sources.contains(&message) {
+            self.sources.push_back(message);
+        }
     }
 
     /// Downloads `message` as `wanted`: for the reader before any fetched ahead, and before those
     /// it asked for earlier. It starts at the next [`poll`](Self::poll).
     pub(super) fn want(&mut self, message: MessageId, wanted: Wanted) {
-        if self.busy == Some(message) {
+        if self.busy == Some((message, Kind::Whole)) {
             return;
         }
         match wanted {
@@ -99,41 +139,62 @@ impl Downloads {
         }
     }
 
-    /// Takes in what the worker downloaded, keeping each in `store`, and hands it the next message.
-    /// For each message downloaded: its body, or why it couldn't be had. Once the worker has
-    /// stopped, [`left`](Self::left) says what it leaves undone.
-    pub(super) fn poll(&mut self, store: &mut MailStore) -> Result<Vec<Downloaded>, Stopped> {
-        let mut downloaded = Vec::new();
+    /// Takes in what the worker downloaded into `finished`, keeping each body in `store`, and hands
+    /// it the next message. For each message downloaded: its body or its source, or why it couldn't
+    /// be had. Once the worker has stopped, [`left`](Self::left) says what it leaves undone.
+    pub(super) fn poll(&mut self, store: &mut MailStore, finished: &mut Finished) -> Result<(), Stopped> {
         loop {
             match self.done.try_recv() {
-                Ok(done) => {
+                Ok(Read::Whole { message, content }) => {
                     self.busy = None;
-                    downloaded.push(keep(store, done));
+                    finished.downloaded.push(keep(store, message, content));
+                }
+                Ok(Read::Source { message, source }) => {
+                    self.busy = None;
+                    let source = source.map(Arc::from).map_err(|why| why.to_string());
+                    finished.sourced.push(Sourced { message, source });
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return Err(Stopped),
             }
         }
-        self.hand_over(store, &mut downloaded)?;
-        Ok(downloaded)
+        self.hand_over(store, finished)
     }
 
-    /// The messages the reader or a composer is left waiting for once the worker has stopped.
-    pub(super) fn left(self) -> impl Iterator<Item = MessageId> {
-        self.busy.into_iter().chain(self.now)
+    /// What the reader, a composer or the person is left waiting for once the worker has stopped,
+    /// each said in `finished` with `why`.
+    pub(super) fn left(self, why: &str, finished: &mut Finished) {
+        let mut sources: Vec<MessageId> = self.sources.into();
+        let mut bodies: Vec<MessageId> = self.now.into();
+        match self.busy {
+            Some((message, Kind::Source)) => sources.push(message),
+            Some((message, Kind::Whole)) => bodies.push(message),
+            None => {}
+        }
+        finished.sourced.extend(sources.into_iter().map(|message| Sourced { message, source: Err(why.to_owned()) }));
+        finished.downloaded.extend(bodies.into_iter().map(|message| Downloaded { message, body: Err(why.to_owned()) }));
     }
 
     /// Hands the worker the next message waiting, when it is free: one its server still has. Those
-    /// gone from it since, or from here, go to `downloaded`, with nothing to download.
-    fn hand_over(&mut self, store: &MailStore, downloaded: &mut Vec<Downloaded>) -> Result<(), Stopped> {
+    /// gone from it since, or from here, go to `finished`, with nothing to download.
+    fn hand_over(&mut self, store: &MailStore, finished: &mut Finished) -> Result<(), Stopped> {
         while self.busy.is_none() {
-            let Some(message) = self.now.pop_front().or_else(|| self.ahead.pop_front()) else { break };
+            let (message, kind) = match self.sources.pop_front() {
+                Some(message) => (message, Kind::Source),
+                None => match self.now.pop_front().or_else(|| self.ahead.pop_front()) {
+                    Some(message) => (message, Kind::Whole),
+                    None => break,
+                },
+            };
             let Some(copy) = store.server_copy(message) else {
-                downloaded.push(Downloaded { message, body: Err(GONE.to_owned()) });
+                match kind {
+                    Kind::Whole => finished.downloaded.push(Downloaded { message, body: Err(GONE.to_owned()) }),
+                    Kind::Source => finished.sourced.push(Sourced { message, source: Err(GONE.to_owned()) }),
+                }
                 continue;
             };
-            self.busy = Some(message);
-            if self.jobs.send(Download { message, reference: copy.reference.clone() }).is_err() {
+            self.busy = Some((message, kind));
+            if self.jobs.send(Download { message, reference: copy.reference.clone(), kind }).is_err() {
                 return Err(Stopped);
             }
         }
@@ -167,15 +228,20 @@ pub(super) fn fetches_ahead(message: &Message) -> bool {
     }
 }
 
-/// Downloads a message whole through `session`, and reads it.
+/// Downloads a message through `session`: whole, read; or its source.
 fn download(session: &mut dyn Session, job: Download) -> Read {
-    let content = session.source(&job.reference).map(|source| ParsedMessage::parse(&source).content());
-    Read { message: job.message, content }
+    let source = session.source(&job.reference);
+    match job.kind {
+        Kind::Whole => {
+            Read::Whole { message: job.message, content: source.map(|source| ParsedMessage::parse(&source).content()) }
+        }
+        Kind::Source => Read::Source { message: job.message, source },
+    }
 }
 
-/// Keeps what `read` says in `store`: the body for whoever waits for it, or why there is none.
-fn keep(store: &mut MailStore, read: Read) -> Downloaded {
-    let Read { message, content } = read;
+/// Keeps what `message`'s `content` says in `store`: the body for whoever waits for it, or why
+/// there is none.
+fn keep(store: &mut MailStore, message: MessageId, content: Result<Content, ServerError>) -> Downloaded {
     let body = match content {
         // Kept only while the message is still here: gone meanwhile, most likely, when it isn't.
         Ok(content) => take_whole(store, message, content).map_err(|err| format!("Ore couldn’t keep it: {err}.")),

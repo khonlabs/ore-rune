@@ -5,7 +5,8 @@
 //! server Ore can't reach yet is kept here alone.
 //!
 //! Each account's messages download from its server beside its syncing ([`downloads`]): the
-//! bodies the reader shows that aren't here, and those of new mail, fetched ahead. Its server is
+//! bodies the reader shows that aren't here, and those of new mail, fetched ahead, and the sources
+//! the person saves or forwards as files. Its server is
 //! watched beside it too ([`watching`]), so that what changes there is read as it changes.
 //!
 //! Older mail than the store holds is read back from the servers that hold it as the person asks
@@ -43,7 +44,8 @@ use super::serving::serve;
 use super::wake::Wake;
 use crate::App;
 use calendars::CalendarSyncs;
-use downloads::{Downloaded, Downloads, Wanted, worth_fetching};
+pub(crate) use downloads::Sourced;
+use downloads::{Downloaded, Downloads, Finished, Wanted, worth_fetching};
 use searching::Searching;
 use threads::Threads;
 use watching::Watcher;
@@ -98,6 +100,8 @@ struct Polled {
     problems: Vec<String>,
     /// The messages downloaded, each with its body or why it couldn't be had.
     downloaded: Vec<Downloaded>,
+    /// The sources downloaded, each with its bytes or why they couldn't be had.
+    sourced: Vec<Sourced>,
     /// The mail that arrived in each account whose pass has ended, to tell of.
     arrived: Vec<(AccountId, Vec<MessageId>)>,
 }
@@ -214,53 +218,76 @@ impl Syncs {
         for message in ahead {
             self.download(store, message, Wanted::Ahead);
         }
-        polled.downloaded = self.take_downloads(store);
+        let finished = self.take_downloads(store);
+        (polled.downloaded, polled.sourced) = (finished.downloaded, finished.sourced);
         polled.changed |= self.take_search_answers(store);
         polled
     }
 
     /// Asks `message`'s server for its body, as `wanted`.
     fn download(&mut self, store: &MailStore, message: MessageId, wanted: Wanted) -> Asked {
+        match self.downloads_of(store, message) {
+            Ok(downloads) => {
+                downloads.want(message, wanted);
+                Asked::Downloading
+            }
+            Err(asked) => asked,
+        }
+    }
+
+    /// Asks `message`'s server for its source, for the person to save or forward.
+    fn source(&mut self, store: &MailStore, message: MessageId) -> Asked {
+        match self.downloads_of(store, message) {
+            Ok(downloads) => {
+                downloads.want_source(message);
+                Asked::Downloading
+            }
+            Err(asked) => asked,
+        }
+    }
+
+    /// The downloads of `message`'s account, started if they weren't; why nothing can be
+    /// downloaded from its server when it can't.
+    fn downloads_of(&mut self, store: &MailStore, message: MessageId) -> Result<&mut Downloads, Asked> {
         let synced = store.message(message).filter(|_| store.server_copy(message).is_some());
-        let Some(account) = synced.map(|message| message.account) else { return Asked::Nowhere };
+        let Some(account) = synced.map(|message| message.account) else { return Err(Asked::Nowhere) };
         let Some(line) = self.lines.get(&account) else {
-            return if self.stopped.contains(&account) { Asked::Failed(STOPPED.to_owned()) } else { Asked::Nowhere };
+            let stopped = self.stopped.contains(&account);
+            return Err(if stopped { Asked::Failed(STOPPED.to_owned()) } else { Asked::Nowhere });
         };
         if let Some(why) = line.syncing.state().waits_for_sign_in() {
-            return Asked::Failed(why.to_string());
+            return Err(Asked::Failed(why.to_string()));
         }
-        let downloads = match self.downloads.entry(account) {
-            Entry::Occupied(started) => started.into_mut(),
+        match self.downloads.entry(account) {
+            Entry::Occupied(started) => Ok(started.into_mut()),
             Entry::Vacant(unstarted) => {
                 let Some(session) = store.account(account).and_then(|account| self.servers.session(account)) else {
-                    return Asked::Nowhere;
+                    return Err(Asked::Nowhere);
                 };
                 match Downloads::start(session, &self.wake) {
-                    Ok(downloads) => unstarted.insert(downloads),
-                    Err(err) => return Asked::Failed(format!("Ore couldn’t start downloading it: {err}.")),
+                    Ok(downloads) => Ok(unstarted.insert(downloads)),
+                    Err(err) => Err(Asked::Failed(format!("Ore couldn’t start downloading it: {err}."))),
                 }
             }
-        };
-        downloads.want(message, wanted);
-        Asked::Downloading
+        }
     }
 
     /// Takes in what each account's downloads finished, keeping it in `store`, and starts the next.
-    /// For each message downloaded or left undone: its body, or why it couldn't be had.
-    fn take_downloads(&mut self, store: &mut MailStore) -> Vec<Downloaded> {
-        let mut downloaded = Vec::new();
+    /// For each message downloaded or left undone: its body or its source, or why it couldn't be had.
+    fn take_downloads(&mut self, store: &mut MailStore) -> Finished {
+        let mut finished = Finished::default();
         let mut stopped = Vec::new();
         for (&account, downloads) in &mut self.downloads {
-            match downloads.poll(store) {
-                Ok(done) => downloaded.extend(done),
-                Err(Stopped) => stopped.push(account),
+            if downloads.poll(store, &mut finished).is_err() {
+                stopped.push(account);
             }
         }
         for account in stopped {
-            let left = self.downloads.remove(&account).into_iter().flat_map(Downloads::left);
-            downloaded.extend(left.map(|message| Downloaded { message, body: Err(DOWNLOADS_STOPPED.to_owned()) }));
+            if let Some(downloads) = self.downloads.remove(&account) {
+                downloads.left(DOWNLOADS_STOPPED, &mut finished);
+            }
         }
-        downloaded
+        finished
     }
 
     /// Keeps each account in `store` up to date that isn't already, from `now`, when Ore reaches its
@@ -543,6 +570,9 @@ impl App {
             changed |= self.original_downloaded(message, body.is_ok());
             changed |= self.bodies.downloaded(message, body);
         }
+        for sourced in polled.sourced {
+            changed |= self.sourced(sourced, tx);
+        }
         self.tell_new_mail(polled.arrived, at);
         changed
     }
@@ -555,6 +585,11 @@ impl App {
             Asked::Failed(why) => self.bodies.downloaded(message, Err(why)),
             Asked::Nowhere => self.bodies.arrived(message, None),
         }
+    }
+
+    /// Asks `message`'s server for its source, for the person to save or forward.
+    pub(crate) fn download_source(&mut self, message: MessageId) -> Asked {
+        self.syncs.source(&self.store, message)
     }
 
     /// Asks `message`'s server for it whole, for a composer that answers it or takes it up: whether
