@@ -8,6 +8,7 @@ mod actions;
 mod aside;
 mod asking;
 mod browsing;
+mod busyness;
 mod chips;
 mod choices;
 mod clipboard;
@@ -40,7 +41,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use std::collections::BTreeSet;
 
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -132,8 +132,9 @@ pub struct CalendarHalf {
     now: Timestamp,
     /// The page's events sorted out for drawing, kept until the calendars or the page change.
     drawn: Selector<Drawn>,
-    /// The days of the sidebar's month with events, kept until the calendars or the month change.
-    busy: Selector<BTreeSet<Date>>,
+    /// The events on each day of the sidebar's month and of the year, kept until the calendars or
+    /// the days change.
+    busy: busyness::Busyness,
     /// What the window last showed of the pages.
     seen: Rc<Seen>,
     /// Whether the all-day lane of the day and week grids shows every lane, rather than folding
@@ -184,7 +185,7 @@ impl CalendarHalf {
             zone,
             now: to_the_minute(now),
             drawn: Selector::new(),
-            busy: Selector::new(),
+            busy: busyness::Busyness::default(),
             seen: Rc::default(),
             all_lanes: false,
             calendar_menu: None,

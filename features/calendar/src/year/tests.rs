@@ -1,4 +1,5 @@
-use jiff::civil::date;
+use jiff::civil::{Date, date};
+use jiff::tz::TimeZone;
 use ore_ui::{Contrast, Theme};
 use rune::Runtime;
 
@@ -114,4 +115,23 @@ fn a_days_number_keeps_its_size_while_it_fits_and_shrinks_no_further_than_reads(
     assert!(tight.circle() < DAY_NUMBER);
     let nothing = YearLayout::new([0.0, 0.0]);
     assert_eq!((nothing.number(ui).size, nothing.circle()), (SMALLEST_NUMBER, 0.0), "nothing to lay out yet");
+}
+
+#[test]
+fn each_day_is_shaded_by_how_busy_it_is_and_a_free_day_is_not() {
+    let rt = window(host(Kind::Year));
+    let accent = rt.state.theme.scheme(false, Contrast::Standard).kit.c.bg_accent;
+    let busy = crate::busyness::count(&rt.state.store, date(2026, 12, 1), date(2026, 12, 31), &TimeZone::UTC, true);
+    let circle = |day: Date| {
+        let elements = rt.elements();
+        let key = format!("year-{day}");
+        let cell = elements.iter().position(|element| element.key.as_deref() == Some(key.as_str())).expect("shown");
+        elements.iter().find(|element| element.parent == Some(cell)).expect("its circle").fill
+    };
+    for day in [date(2026, 12, 10), date(2026, 12, 11)] {
+        let heat = Heat::of(busy[&day]).expect("a day with events");
+        assert_eq!(circle(day), accent.alpha(heat.alpha()), "{day}");
+    }
+    assert!(!busy.contains_key(&date(2026, 12, 14)));
+    assert_eq!(circle(date(2026, 12, 14)).a, 0.0, "a free day stays plain");
 }

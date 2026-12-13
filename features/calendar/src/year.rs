@@ -1,6 +1,7 @@
 //! The year view: its twelve months filling the page, each as a wall calendar sets it out, six
 //! weeks under its name with nothing on the days but their numbers: working days in ink, weekends
-//! quieter, the days of the months either side faint, and today in the signal colour. A press on
+//! quieter, the days of the months either side faint, and today in the signal colour. Each day is
+//! shaded by how busy it is, as Apple Calendar's year view does ([`Heat`]). A press on
 //! a day lists its events beside the year, a double press shows the day, and a month's name shows
 //! the month.
 
@@ -9,6 +10,7 @@ use ore_calendar::grid::{is_weekend, six_weeks};
 use ore_ui::{Scheme, space};
 use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 
+use crate::busyness::{Counts, Heat};
 use crate::day::{DAY_NUMBER, OTHER_MONTH};
 use crate::header::show;
 use crate::page::month_and_year;
@@ -47,6 +49,8 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let layout = YearLayout::new(half.seen.year_size.get().unwrap_or(USUAL_PAGE));
     let year = half.browsing().anchor().year();
     let seen = half.seen.clone();
+    let anchor = half.browsing().anchor();
+    let busy = half.busy.year(host.calendars(), anchor, &half.zone, host.calendar_choices().declined);
     // The months fill the page while they fit, and scroll once the page is too short for them.
     let mut months = col()
         .key("year")
@@ -58,7 +62,7 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
         let mut months_row = row().key(format!("year-row-{first}")).w_full().grow(1.0);
         for month in first..first + layout.columns as i8 {
             let Ok(month) = Date::new(year, month, 1) else { continue };
-            months_row = months_row.child(month_view(host, month, layout, scheme));
+            months_row = months_row.child(month_view(host, month, &busy, layout, scheme));
         }
         months = months.child(months_row);
     }
@@ -113,9 +117,10 @@ impl YearLayout {
     }
 }
 
-/// One month: its name over six weeks, under the initials of their weekdays. This month's name is
-/// in the signal colour, the calendar's "now".
-fn month_view<H: CalendarHost>(host: &H, month: Date, layout: YearLayout, scheme: &Scheme) -> El {
+/// One month: its name over six weeks, under the initials of their weekdays, each of its days
+/// shaded by the events `busy` counts on it. This month's name is in the signal colour, the
+/// calendar's "now".
+fn month_view<H: CalendarHost>(host: &H, month: Date, busy: &Counts, layout: YearLayout, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let browsing = host.calendar_half().browsing();
     let today = browsing.today();
@@ -161,7 +166,7 @@ fn month_view<H: CalendarHost>(host: &H, month: Date, layout: YearLayout, scheme
             } else {
                 Stands::Plain
             };
-            day_view::<H>(day, stands, layout, scheme)
+            day_view::<H>(day, stands, busy.get(&day).copied().unwrap_or(0), layout, scheme)
         });
         days = days.child(row().w_full().grow(1.0).min_h(SMALLEST_WEEK).children(week_days));
     }
@@ -184,7 +189,7 @@ fn month_view<H: CalendarHost>(host: &H, month: Date, layout: YearLayout, scheme
 enum Stands {
     /// A day of the month before or after, faint: it only fills out the weeks.
     Outside,
-    /// One of the month's own days, nothing more.
+    /// One of the month's own days, shaded by how busy it is.
     Plain,
     /// The day listed beside the year, on the ground the kit marks a chosen row with.
     Listed,
@@ -192,9 +197,10 @@ enum Stands {
     Today,
 }
 
-/// A day of a month's weeks: a button with its number when it is one of the month's own days, a
-/// faint number alone when it belongs to the month before or after.
-fn day_view<H: CalendarHost>(day: Date, stands: Stands, layout: YearLayout, scheme: &Scheme) -> El {
+/// A day of a month's weeks: a button with its number when it is one of the month's own days, on a
+/// shade as strong as its `events` make it, a faint number alone when it belongs to the month
+/// before or after.
+fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: YearLayout, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let number = text(day.day().to_string());
     let cell = el().grow(1.0).min_w(0.0).h_full().center();
@@ -211,7 +217,16 @@ fn day_view<H: CalendarHost>(day: Date, stands: Stands, layout: YearLayout, sche
     let circle = match stands {
         Stands::Today => circle.fill(scheme.signal),
         Stands::Listed => circle.fill(k.c.pressed),
-        _ => circle.group_fill(k.c.hover),
+        Stands::Plain => match Heat::of(events) {
+            Some(heat) => circle.fill(k.c.bg_accent.alpha(heat.alpha())).group_fill(k.c.hover),
+            None => circle.group_fill(k.c.hover),
+        },
+        Stands::Outside => circle,
+    };
+    let cell = match events {
+        0 => cell,
+        1 => cell.a11y_value("1 event"),
+        events => cell.a11y_value(format!("{events} events")),
     };
     cell.key(format!("year-{day}"))
         .hover_group()

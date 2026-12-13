@@ -30,8 +30,12 @@ fn title(rt: &Runtime<Host>) -> String {
     element(rt, "mini-month-title").text.unwrap_or_default()
 }
 
+fn busy_days(host: &Host, declined: bool) -> std::rc::Rc<crate::busyness::Counts> {
+    host.half.busy.month(&host.store, host.half.browsing().month(), &host.half.zone, declined)
+}
+
 fn busy(host: &Host, declined: bool) -> Vec<i8> {
-    host.half.busy_days(&host.store, declined).iter().map(|day| day.day()).collect()
+    busy_days(host, declined).keys().map(|day| day.day()).collect()
 }
 
 #[test]
@@ -82,16 +86,17 @@ fn an_event_longer_than_the_month_marks_only_the_months_days() {
     let mut host = host(Kind::Week);
     let term = all_day(TEAM, "Term", date(2026, 11, 20), date(2027, 1, 10));
     host.store.apply_events(EventPage { calendar: TEAM, events: vec![term], removed: Vec::new(), listing: None });
-    let days = host.half.busy_days(&host.store, true);
+    let days = busy_days(&host, true);
     assert_eq!(days.len(), 31);
-    assert_eq!((days.first().copied(), days.last().copied()), (Some(date(2026, 12, 1)), Some(date(2026, 12, 31))));
+    let (first, last) = (days.keys().next().copied(), days.keys().next_back().copied());
+    assert_eq!((first, last), (Some(date(2026, 12, 1)), Some(date(2026, 12, 31))));
 }
 
 #[test]
 fn the_busy_days_follow_the_store_the_month_and_the_zone() {
     let mut host = host(Kind::Week);
-    let before = host.half.busy_days(&host.store, true);
-    assert!(std::rc::Rc::ptr_eq(&before, &host.half.busy_days(&host.store, true)), "kept while nothing changed");
+    let before = busy_days(&host, true);
+    assert!(std::rc::Rc::ptr_eq(&before, &busy_days(&host, true)), "kept while nothing changed");
 
     host.half.browsing_mut().browse_month(1);
     assert_eq!(busy(&host, true), [1], "New Year’s Day");
