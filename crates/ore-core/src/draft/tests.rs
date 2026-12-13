@@ -307,3 +307,22 @@ fn once_the_signature_is_changed_ore_cant_tell_the_own_text() {
     assert_eq!(draft.own_range(), None);
     assert!(draft.quoted().starts_with("On Fri 4 Dec 2026"), "what it quotes is apart from the text");
 }
+
+#[test]
+fn moving_to_another_account_keeps_the_persons_formatting_and_drops_the_old_signatures() {
+    use crate::formatting::{Line, Mark, Marked};
+    let mut draft = Draft::start(id(), &Prefill::default(), &home());
+    type_text(&mut draft, "Hi\nmilk");
+    let signed = draft.text.rfind("Anan").unwrap();
+    draft.formatting = Formatting {
+        marks: vec![Marked { range: 0..2, mark: Mark::Bold }, Marked { range: signed..signed + 4, mark: Mark::Italic }],
+        lines: vec![Line::Paragraph, Line::Bullet(0)],
+    };
+    assert_eq!(draft.plain(), "Hi\n* milk\n\n-- \nAnan\nBangkok", "the list reads as one in plain text");
+    draft.send_from(&work(), "anan@work.example");
+    assert_eq!(draft.text, "Hi\nmilk\n\n-- \nAnan Thongdee\nKhon Labs");
+    assert_eq!(draft.formatting.marks, vec![Marked { range: 0..2, mark: Mark::Bold }]);
+    assert_eq!((draft.formatting.line(0), draft.formatting.line(1)), (Line::Paragraph, Line::Bullet(0)));
+    assert_eq!(draft.formatting.line(4), Line::Paragraph);
+    assert_eq!(draft.filed(&work()).formatting, draft.formatting, "it goes out as formatted");
+}

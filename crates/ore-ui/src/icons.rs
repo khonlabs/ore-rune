@@ -492,3 +492,87 @@ pub static UPDATE: Icon = Icon {
     view: 16.0,
     body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M8 10.75V5.25M5.75 7.5L8 5.25L10.25 7.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// A capital and a small letter: the formatting a message's text can take.
+pub static FORMATTING: Icon = Icon {
+    name: "ore-formatting",
+    view: 16.0,
+    body: r#"<path d="M2 12.5L5.5 3.5L9 12.5M3.2 9.5H7.8M14 8V12.5M14 10.25C14 9.01 13.22 8 12.1 8C10.98 8 10.2 9.01 10.2 10.25C10.2 11.49 10.98 12.5 12.1 12.5C13.22 12.5 14 11.49 14 10.25Z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A heavy B: bold text.
+pub static BOLD: Icon = Icon {
+    name: "ore-bold",
+    view: 16.0,
+    body: r#"<path d="M4.75 3H8.6C10 3 11 3.95 11 5.25C11 6.55 10 7.5 8.6 7.5H4.75V3ZM4.75 7.5H9.25C10.7 7.5 11.75 8.5 11.75 9.75C11.75 11 10.7 12 9.25 12H4.75V7.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A slanted I: italic text.
+pub static ITALIC: Icon = Icon {
+    name: "ore-italic",
+    view: 16.0,
+    body: r#"<path d="M7 3H12M4 13H9M9.5 3L6.5 13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// A U over a line: underlined text.
+pub static UNDERLINE: Icon = Icon {
+    name: "ore-underline",
+    view: 16.0,
+    body: r#"<path d="M4.75 2.75V7.25C4.75 9.04 6.2 10.5 8 10.5C9.8 10.5 11.25 9.04 11.25 7.25V2.75M3.5 13.25H12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// An S struck through: struck-through text.
+pub static STRIKETHROUGH: Icon = Icon {
+    name: "ore-strikethrough",
+    view: 16.0,
+    body: r#"<path d="M11 4.5C10.55 3.5 9.45 2.75 8 2.75C6.3 2.75 5.1 3.7 5.1 5C5.1 6 5.75 6.65 6.9 7.1M2.75 8.5H13.25M10.6 10.25C10.8 10.55 10.9 10.9 10.9 11.25C10.9 12.45 9.65 13.25 8 13.25C6.55 13.25 5.4 12.6 4.9 11.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// An A over a bar: the colour of text.
+pub static TEXT_COLOR: Icon = Icon {
+    name: "ore-text-color",
+    view: 16.0,
+    body: r#"<path d="M4.75 10L8 2.75L11.25 10M6 7.5H10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect x="3" y="12" width="10" height="2" rx="0.5" fill="currentColor"/>"#,
+};
+
+/// Lines behind bullets: a bulleted list.
+pub static BULLETED_LIST: Icon = Icon {
+    name: "ore-bulleted-list",
+    view: 16.0,
+    body: r#"<circle cx="3.5" cy="4.5" r="1" fill="currentColor"/><circle cx="3.5" cy="8" r="1" fill="currentColor"/><circle cx="3.5" cy="11.5" r="1" fill="currentColor"/><path d="M6.5 4.5H13M6.5 8H13M6.5 11.5H13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// Lines behind numbers: a numbered list.
+pub static NUMBERED_LIST: Icon = Icon {
+    name: "ore-numbered-list",
+    view: 16.0,
+    body: r#"<path d="M2.75 3.25L3.75 2.75V6M2.75 9.25C2.95 8.9 3.3 8.7 3.7 8.7C4.2 8.7 4.6 9.05 4.6 9.5C4.6 10.25 2.75 11 2.75 11.75V12.25H4.75M7 4.5H13M7 8H13M7 11.5H13" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Lines with an arrow pointing in: a list item nested one level less.
+pub static INDENT_LESS: Icon = Icon {
+    name: "ore-indent-less",
+    view: 16.0,
+    body: r#"<path d="M7.5 6H13M7.5 9.5H13M3 3H13M3 13H13M5 5.75L3 7.75L5 9.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Lines with an arrow pointing out: a list item nested one level more.
+pub static INDENT_MORE: Icon = Icon {
+    name: "ore-indent-more",
+    view: 16.0,
+    body: r#"<path d="M7.5 6H13M7.5 9.5H13M3 3H13M3 13H13M3 5.75L5 7.75L3 9.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Two quotation marks: words quoted.
+pub static QUOTE: Icon = Icon {
+    name: "ore-quote",
+    view: 16.0,
+    body: r#"<path d="M3 8.5C3 6.1 4 4.6 6.25 4M3 8.5H6V11.75H3V8.5ZM9 8.5C9 6.1 10 4.6 12.25 4M9 8.5H12V11.75H9V8.5Z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A T struck through: formatting taken off text.
+pub static REMOVE_FORMATTING: Icon = Icon {
+    name: "ore-remove-formatting",
+    view: 16.0,
+    body: r#"<path d="M3.5 3H11.5M7.5 3L5.75 11M2.75 2.75L13.25 13.25M8.75 12.75H12.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};

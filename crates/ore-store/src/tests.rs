@@ -2,11 +2,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jiff::Timestamp;
+use ore_core::formatting::{Line, Mark, Marked};
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, ChangeSet, Changes, Draft,
-    DraftId, Enclosed, Enclosure, Flags, Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole,
-    MessageId, NewMessage, OutgoingAttachment, Prefill, Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, Saved, Security, Server, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
+    DraftId, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId,
+    MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill, Progress, Provider, Reading, RemoteMailbox,
+    RemoteMailboxId, RemoteRef, Saved, Security, Server, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
 };
 use rusqlite::Connection;
 
@@ -39,6 +40,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE mute;",
     "DROP TABLE outbox_image; DROP TABLE draft_image; ALTER TABLE outbox DROP COLUMN enclosure; \
      ALTER TABLE draft DROP COLUMN enclosure;",
+    "ALTER TABLE outbox DROP COLUMN formatting; ALTER TABLE draft DROP COLUMN formatting;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -561,6 +563,13 @@ pub(crate) fn drafting(files: &[(&str, &[u8])]) -> (MailStore, Draft) {
     draft.references = vec!["a@x".to_owned(), "b@x".to_owned()];
     draft.in_reply_to = Some("b@x".to_owned());
     draft.text.insert_str(0, "Noon works.");
+    draft.formatting = Formatting {
+        marks: vec![
+            Marked { range: 0..4, mark: Mark::Bold },
+            Marked { range: 5..10, mark: Mark::Link("https://x.com/a,b".to_owned()) },
+        ],
+        lines: vec![Line::Bullet(1)],
+    };
     let file = |(name, data): &(&str, &[u8])| OutgoingAttachment {
         name: (*name).to_owned(),
         mime_type: "text/plain".to_owned(),

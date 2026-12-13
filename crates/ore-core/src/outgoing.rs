@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use crate::{AccountId, Address, InlineImage, MessageId};
+use crate::{AccountId, Address, Formatting, InlineImage, MessageId};
 
 /// What a composer opens with: what a `mailto:` link asks for, or a reply's or a forward's
 /// recipients, subject and quote ([`compose`](crate::compose)).
@@ -114,7 +114,10 @@ pub struct OutgoingMessage {
     pub subject: String,
     /// The person's own text, their signature in it, lines broken by LF.
     pub text: String,
-    /// The same as HTML, when the person used formatting.
+    /// How the person formatted `text` ([`Formatting`]): with any, it goes as HTML drawn from both.
+    pub formatting: Formatting,
+    /// `text` as HTML, where it was written as HTML rather than formatted here: it goes so, in
+    /// place of what `formatting` would draw.
     pub html: Option<String>,
     /// The message it answers as it was written, below `text`: with it the message goes as HTML
     /// too.
@@ -127,12 +130,14 @@ pub struct OutgoingMessage {
 }
 
 impl OutgoingMessage {
-    /// What it says as plain text: the person's text, then what it encloses a blank line below.
+    /// What it says as plain text: the person's text, its lists and quotes marked as plain text
+    /// marks them ([`Formatting::plain`]), then what it encloses a blank line below.
     pub fn plain(&self) -> String {
+        let own = self.formatting.plain(&self.text);
         match &self.enclosure {
-            Some(enclosure) if self.text.trim().is_empty() => enclosure.text(),
-            Some(enclosure) => format!("{}\n\n{}", self.text.trim_end(), enclosure.text()),
-            None => self.text.clone(),
+            Some(enclosure) if own.trim().is_empty() => enclosure.text(),
+            Some(enclosure) => format!("{}\n\n{}", own.trim_end(), enclosure.text()),
+            None => own,
         }
     }
 

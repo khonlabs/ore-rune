@@ -18,6 +18,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::codec::{Field, IMAP, SMTP, Tagged, key, list, micros, provider_tag, scope};
 use crate::enclosures::{self, Pictures};
+use crate::formattings;
 use crate::{Error, chats, mutes, outbox, requests, scrub, search, secrets, snoozes};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
@@ -226,11 +227,11 @@ fn draft(tx: &Transaction<'_>, message: MessageId, draft: Option<&Draft>) -> Res
     };
     tx.prepare_cached(
         "INSERT INTO draft (message, id, sender, recipients_to, recipients_cc, recipients_bcc, subject, text,
-             in_reply_to, refs, signature, signature_after, enclosure)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             in_reply_to, refs, signature, signature_after, enclosure, formatting)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
          ON CONFLICT (message) DO UPDATE SET id = ?2, sender = ?3, recipients_to = ?4, recipients_cc = ?5,
              recipients_bcc = ?6, subject = ?7, text = ?8, in_reply_to = ?9, refs = ?10, signature = ?11,
-             signature_after = ?12, enclosure = ?13",
+             signature_after = ?12, enclosure = ?13, formatting = ?14",
     )?
     .execute(params![
         id,
@@ -246,6 +247,7 @@ fn draft(tx: &Transaction<'_>, message: MessageId, draft: Option<&Draft>) -> Res
         draft.signature.as_ref().map(|signature| signature.block.as_str()),
         draft.signature.as_ref().map(|signature| key(signature.after as u64)).transpose()?,
         enclosures::column(draft.enclosure.as_ref()),
+        formattings::column(&draft.formatting),
     ])?;
     enclosures::save_pictures(tx, Pictures::Draft, id, draft.enclosure.as_ref())
 }

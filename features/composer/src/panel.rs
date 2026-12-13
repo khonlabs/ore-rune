@@ -9,7 +9,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 use crate::dock::{Composer, ComposerId, Dock};
 use crate::leaving::{ask_to_discard, close, send};
 use crate::writing::Writing;
-use crate::{ComposerHost, Layers, assist, enclosed, fields, files, keys, scheduling};
+use crate::{ComposerHost, Layers, assist, enclosed, fields, files, formatting, keys, scheduling};
 
 /// An expanded composer's size in the corner, in points.
 const EXPANDED: (f32, f32) = (70.0 * space::GRID, 70.0 * space::GRID);
@@ -210,6 +210,7 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
                         .children(enclosed::view(host, id, writing, scheme)),
                 )
                 .children(files::chips::<H>(id, writing, scheme))
+                .children(formatting::bar(host, id, writing, k, layer))
                 .children(assist::bar(host, id, writing, k, layer))
                 .child(actions::<H>(host, id, writing, k, layer)),
             // Until what it starts from is read, a reply or a draft written elsewhere takes no
@@ -307,6 +308,15 @@ fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit
         .label("Attach Files…")
         .shortcut(keys::ATTACH.to_string())
         .on_press(move |_: &mut H, tx: &mut Tx| files::choose::<H>(id, tx));
+    let formatting_options = IconButton::new(&icons::FORMATTING)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Formatting Options")
+        .pressed(writing.shows_formatting)
+        .on_press(move |host: &mut H| {
+            if let Some(writing) = host.dock_mut().writing_mut(id) {
+                writing.shows_formatting = !writing.shows_formatting;
+            }
+        });
     let discard = IconButton::new(&icons::TRASH)
         .variant(IconButtonVariant::GhostMuted)
         .label("Discard Draft")
@@ -322,6 +332,7 @@ fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit
         .child(send_button.build(k).key(id.key("send")))
         .child(scheduling::button(host, id, writing, k, layer))
         .child(attach.build(k).key(id.key("attach")))
+        .child(formatting_options.build(k).key(id.key("formatting")))
         .children(assist::button(host, id, writing, k))
         .child(el().grow(1.0))
         .child(discard.build(k).key(id.key("discard")))

@@ -8,7 +8,7 @@ use crate::content_id;
 use crate::linkify::{escape_into, to_html};
 
 /// How a reply's quote is set apart, as Gmail sets it: a grey line down its left.
-const QUOTE_STYLE: &str = "margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex";
+pub(crate) const QUOTE_STYLE: &str = "margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex";
 
 /// The HTML of a message saying `own`, the person's text as HTML ([`lines`] of what they typed, or
 /// what they formatted), above `enclosure`. An original of plain text alone goes as its [`lines`].
