@@ -120,3 +120,19 @@ fn conversations_a_message_joins_together_count_as_one() {
     assert_eq!(store.unread_conversations(inbox_scope), 1, "one conversation now");
     assert_eq!(store.unread_count(inbox_scope), 3);
 }
+
+#[test]
+fn marking_a_conversation_read_marks_it_whole_where_its_row_lies_and_a_message_alone_by_message() {
+    let store = fixture::demo();
+    let listed = store.messages_in(Scope::Mailbox(fixture::DESIGN)).into_owned();
+    let gathering = store.gather(&listed);
+    let row = *gathering
+        .rows()
+        .iter()
+        .find(|row| store.conversation_at(**row).iter().any(|id| !listed.contains(id)))
+        .expect("a conversation in Design with mail outside it");
+    let whole = store.conversation_at(row);
+    assert_eq!(gathering.read_together(&store, [row]), whole, "its row reads for all of it");
+    assert!(gathering.stood_for(&store, [row]).len() < whole.len(), "filing stays with what the list shows");
+    assert_eq!(Gathering::by_message(listed).read_together(&store, [row]), [row]);
+}

@@ -329,7 +329,8 @@ impl MessageListHost for App {
             RowAct::Archive => (reader::Command::Archive, messages),
             RowAct::Trash => (reader::Command::Trash, messages),
             RowAct::MoveToInbox => (reader::Command::MoveToInbox, messages),
-            RowAct::MarkRead(read) => (reader::Command::MarkRead(read), messages),
+            // Read or unread, the row reads so for its whole conversation where it lies.
+            RowAct::MarkRead(read) => (reader::Command::MarkRead(read), message_list::read_together(self, [row])),
             // A conversation's flag, as Gmail's star: on, it flags the newest message; off, it
             // takes every flag in it off.
             RowAct::ToggleFlag => {
@@ -450,6 +451,10 @@ impl ReaderHost for App {
 
     fn stood_for(&self, chosen: &[MessageId]) -> Vec<MessageId> {
         message_list::stood_for(self, chosen.iter().copied())
+    }
+
+    fn read_together(&self, chosen: &[MessageId]) -> Vec<MessageId> {
+        message_list::read_together(self, chosen.iter().copied())
     }
 
     fn text_scale(&self) -> TextScale {

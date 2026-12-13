@@ -140,6 +140,14 @@ pub fn run<H: ReaderHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
 /// row's own buttons in the list. False
 /// when none is in the store, or the command has nothing to do with them.
 pub fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[MessageId], tx: &mut Tx) -> bool {
+    let read_together;
+    let messages = match command {
+        Command::MarkRead(_) => {
+            read_together = host.read_together(messages);
+            &read_together
+        }
+        _ => messages,
+    };
     let store = host.store();
     match outcome(store, command, &newest_first(store, messages.iter().copied())) {
         Outcome::Apply(intent) => {
@@ -292,9 +300,11 @@ static IN_TRASH: [Filing; 2] = [
 ];
 
 /// How the chosen messages are marked, as the buttons that change it: read while any is unread,
-/// unread once all are read; flagged while any isn't, unflagged once all are.
-pub(crate) fn marking(messages: &[&Message]) -> [Filing; 2] {
-    let read = if any_unread(messages) {
+/// unread once all are read, of what marking them reads `read_together` (their whole
+/// conversations, while the list is by conversation); flagged while any of `messages` isn't,
+/// unflagged once all are.
+pub(crate) fn marking(messages: &[&Message], read_together: &[&Message]) -> [Filing; 2] {
+    let read = if any_unread(read_together) {
         ("read", &icons::UNREAD, "Mark as Read", Command::MarkRead(true))
     } else {
         ("read", &icons::UNREAD, "Mark as Unread", Command::MarkRead(false))
@@ -326,7 +336,7 @@ pub(crate) fn filing_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &K
 /// The toolbar's buttons for how `chosen` are marked, and the Snooze menu while they are kept.
 pub(crate) fn marking_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> El {
     let mut marked = row().gap(space::XS).center_y();
-    for filing in marking(chosen) {
+    for filing in marking(chosen, &crate::read_together(host, chosen)) {
         marked = marked.child(button::<H>(filing, host.single_keys(), k));
     }
     match snoozing::menu(host, chosen, k) {

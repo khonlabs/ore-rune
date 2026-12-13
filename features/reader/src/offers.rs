@@ -80,8 +80,10 @@ pub fn act<H: ReaderHost>(host: &mut H, act: Act, tx: &mut Tx) -> bool {
 pub fn offers<H: ReaderHost>(host: &H) -> [Vec<Offer<Act>>; 4] {
     let store = host.store();
     let chosen = crate::chosen(host);
+    let read_together = crate::read_together(host, &chosen);
     let run = |command| {
-        let offer = triage::offer(store, command, &chosen);
+        let messages = if matches!(command, Command::MarkRead(_)) { &read_together } else { &chosen };
+        let offer = triage::offer(store, command, messages);
         Offer { command: Act::Run(offer.command), title: offer.title, keys: offer.keys, enabled: offer.enabled }
     };
     let answerable = answer::answerable(host).is_some();

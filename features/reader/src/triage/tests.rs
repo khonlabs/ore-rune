@@ -295,3 +295,30 @@ fn plus_and_minus_mark_mail_important_or_not_as_gmail_has_them_where_its_account
     let (mut rt, _) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
     assert!(!run_now(&mut rt, Command::MarkImportant(true)), "IMAP folders mark no importance");
 }
+
+#[test]
+fn by_conversation_mark_as_read_reads_the_whole_conversation_its_row_reads_for() {
+    let store = fixture::demo();
+    let design = Scope::Mailbox(fixture::DESIGN);
+    let listed = store.messages_in(design).into_owned();
+    let row = *store
+        .gather(&listed)
+        .rows()
+        .iter()
+        .find(|row| store.conversation_at(**row).iter().any(|id| !listed.contains(id)))
+        .expect("a conversation in Design with mail outside it");
+    let outside = *store.conversation_at(row).iter().find(|id| !listed.contains(id)).unwrap();
+    let mut rt = reading(store, design, row, Document::default());
+    rt.update(|host, _| {
+        host.conversations = true;
+        let unread = MailIntent::one(Action::MarkRead(false), outside);
+        host.store.apply(&unread, fixture::DAY0).unwrap();
+    });
+    settle(&mut rt);
+    let offered =
+        |rt: &Runtime<Host>| crate::offers(&rt.state)[2].iter().map(|o| (o.title, o.enabled)).collect::<Vec<_>>();
+    assert!(offered(&rt).contains(&("Mark as Read", true)), "its row reads unread, for the mail outside Design");
+
+    assert!(run_now(&mut rt, Command::MarkRead(true)));
+    assert!(rt.state.store.message(outside).unwrap().is_read(), "the whole conversation is read");
+}

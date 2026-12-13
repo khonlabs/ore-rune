@@ -107,6 +107,9 @@ pub trait ReaderHost: 'static {
     /// alone, or, while the list is by conversation, every message the list shows of the
     /// conversation each is of. What is done to them is done to all of these.
     fn stood_for(&self, chosen: &[MessageId]) -> Vec<MessageId>;
+    /// The messages marking `chosen` read or unread marks, each once: each message alone, or,
+    /// while the list is by conversation, the whole conversation each lies in, as its row reads.
+    fn read_together(&self, chosen: &[MessageId]) -> Vec<MessageId>;
     /// Whether pictures on the web load before the person asks, as they chose in Settings.
     fn remote_content(&self) -> RemoteContent;
     /// Whether single keys act, as the person chose in Settings: tooltips name them only then.
@@ -559,6 +562,12 @@ pub(crate) fn chosen<H: ReaderHost>(host: &H) -> Vec<&Message> {
 /// The messages what is chosen, `chosen`, stands for ([`ReaderHost::stood_for`]).
 pub(crate) fn stood_for<H: ReaderHost>(host: &H, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
     host.stood_for(&chosen.into_iter().collect::<Vec<_>>())
+}
+
+/// What marking `messages` read or unread marks ([`ReaderHost::read_together`]), newest first.
+pub(crate) fn read_together<'a, H: ReaderHost>(host: &'a H, messages: &[&Message]) -> Vec<&'a Message> {
+    let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
+    newest_first(host.store(), host.read_together(&ids))
 }
 
 /// Those of `messages` still in `store`, newest first, as the list shows them.

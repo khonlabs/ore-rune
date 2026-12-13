@@ -36,6 +36,25 @@ impl Gathering {
         &self.rows
     }
 
+    /// The messages marking `chosen` read or unread marks, each once: while the list is by
+    /// conversation, the whole conversation each lies in where its row does
+    /// ([`MailStore::conversation_at`]), as its row reads unread while any of that is; else each
+    /// message alone.
+    pub fn read_together(&self, store: &MailStore, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
+        let mut seen = HashSet::new();
+        chosen
+            .into_iter()
+            .flat_map(|id| {
+                if self.members.is_empty() {
+                    return vec![id];
+                }
+                let row = self.under.get(&id).or_else(|| store.message(id).and_then(|m| self.threads.get(&m.thread)));
+                store.conversation_at(row.map_or(id, |&row| self.rows[row]))
+            })
+            .filter(|id| seen.insert(*id))
+            .collect()
+    }
+
     /// Whether the list shows `message`: as a row, or under one, as a conversation's.
     pub fn shows(&self, message: MessageId) -> bool {
         self.under.contains_key(&message) || self.rows.contains(&message)

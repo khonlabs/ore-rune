@@ -118,7 +118,7 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
         menu = menu.item(item::<H>(mute, &ids, single_keys));
     }
     menu = menu.separator();
-    for filing in triage::marking(messages) {
+    for filing in triage::marking(messages, &crate::read_together(host, messages)) {
         menu = menu.item(item::<H>(filing, &ids, single_keys));
     }
     if let Some(importance) = triage::importance(store, messages) {
