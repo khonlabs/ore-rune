@@ -7,6 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::address::written;
 use crate::compose::normalized;
+use crate::formatting::Formatting;
 use crate::{
     Account, AccountId, Address, DraftId, Enclosure, Message, OutgoingAttachment, OutgoingMessage, Prefill, Typed,
     is_envelope_path, parse_typed, single_line,
@@ -32,6 +33,8 @@ pub struct Draft {
     /// are broken by LF. A draft taken up from elsewhere, or kept by an earlier Ore, holds what it
     /// quotes here too, after the signature.
     pub text: String,
+    /// How the person formatted `text`, beside it: what the message's HTML draws of it.
+    pub formatting: Formatting,
     pub files: Vec<OutgoingAttachment>,
     /// The message it answers, without angle brackets.
     pub in_reply_to: Option<String>,
@@ -84,6 +87,7 @@ impl Draft {
             bcc: written(&prefill.bcc),
             subject: single_line(&prefill.subject).trim().to_owned(),
             text: format!("{}{block}", normalized(&prefill.body)),
+            formatting: Formatting::default(),
             files: Vec::new(),
             in_reply_to: prefill.in_reply_to.clone(),
             references: prefill.references.clone(),
@@ -112,6 +116,7 @@ impl Draft {
             bcc: written(&message.bcc),
             subject: single_line(&message.subject).trim().to_owned(),
             text: normalized(text),
+            formatting: Formatting::default(),
             files,
             in_reply_to: message.in_reply_to.clone(),
             references: message.references.clone(),
@@ -149,8 +154,9 @@ impl Draft {
     /// What it says as plain text: the person's text, then what it encloses a blank line below,
     /// as the copy filed in Drafts reads.
     pub fn plain(&self) -> String {
-        OutgoingMessage { text: self.text.clone(), enclosure: self.enclosure.clone(), ..OutgoingMessage::default() }
-            .plain()
+        let text = self.text.clone();
+        let (formatting, enclosure) = (self.formatting.clone(), self.enclosure.clone());
+        OutgoingMessage { text, formatting, enclosure, ..OutgoingMessage::default() }.plain()
     }
 
     /// Whether Ore placed a signature to follow the person's text.
@@ -178,6 +184,7 @@ impl Draft {
                 self.placed_signature().map(|(at, s)| (at, s.clone()))
             {
                 let block = signature_block(&account.signature, after > 0 || self.enclosure.is_some());
+                self.formatting.replace(&self.text, at..at + placed.len(), &block);
                 self.text.replace_range(at..at + placed.len(), &block);
                 self.signature = Some(Signature { block, after });
             }
@@ -238,6 +245,7 @@ impl Draft {
             bcc: Self::addresses(&self.bcc),
             subject: self.subject.clone(),
             text: self.text.clone(),
+            formatting: self.formatting.clone(),
             html: None,
             enclosure: self.enclosure.clone(),
             in_reply_to: self.in_reply_to.clone(),

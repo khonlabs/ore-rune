@@ -149,7 +149,7 @@ ore-rune/
 │   │                       (`suggestions`: `Writing::suggesting`, `ComposerHost::people_matching`, PopupList ใต้ field;
 │   │                       ↑/↓ เลื่อน, Return/Tab ใส่ `ชื่อ <address>, `, Escape ปิด; ไม่แนะนำคนที่อยู่ใน To/Cc/Bcc แล้ว),
 │   │                       Schedule Send ข้างปุ่ม Send (`scheduling`: เมนูเวลา + dialog Pick Date & Time…,
-│   │                       `ComposerHost::schedule`)
+│   │                       `ComposerHost::schedule`), แถบรูปแบบข้อความแบบ Gmail (`formatting`, `link`)
 │   ├── assistant/          ore-feature-assistant: แชตข้างเมล (`Panel`: แชตต่อ conversation หรือชุดเมลที่เลือก, state machine
 │   │                       `chat::Phase`), ชิปของเมลที่ model อ่าน, เมลอื่นที่เพิ่มเข้ามา (`adding`: `@` mention ใน field,
 │   │                       state machine `Adding`; ชิปแนะนำ; Add to Assistant จากเมนูของแถว), ไฟล์แนบที่เพิ่มให้ model
@@ -229,7 +229,7 @@ ore-rune/
 │   │                       Service) ผ่าน keyring-core: `Keychain` (read/write/delete ของ `Secret`), `Vault` (secret ตามชื่อ
 │   │                       ที่ไม่ใช่ของ account: API key ต่อ provider ของ AI)
 │   ├── ore-mime/           รูปแบบเมล RFC 5322/MIME (ฟังก์ชันล้วนบน bytes): parser, body layout, HTML/text → Document,
-│   │                       HTML → text, builder, mailto:, listing (header ของ list จาก header block + `Outline` +
+│   │                       HTML → text, builder (`formatted`: ข้อความที่มีรูปแบบ → HTML), mailto:, listing (header ของ list จาก header block + `Outline` +
 │   │                       ต้นของ text part ที่ server ให้ ก่อนอ่านทั้งฉบับ) — ใช้โดย app, persistence และ providers ไม่ใช่ feature
 │   ├── ore-net/            request ไปเว็บ: HTTPS เท่านั้น (ยกเว้น API บนเครื่องนี้: `http:` ไป loopback, ไม่ผ่าน proxy
 │   │                       ไม่ redirect), จำกัดเวลาและขนาด, บอก server ให้น้อยที่สุด (ureq + rustls);
@@ -1531,6 +1531,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - draft ที่เขียนที่นี่: ตาราง `draft` (V4) ข้างเมลที่มัน file ไว้ใน Drafts (field ตามที่พิมพ์, signature ที่ Ore วาง) — body ของเมล
     คือ text ของมัน ไฟล์คือไฟล์ของเมล; `Changes::draft(id)` มากับเมลนั้น
   - เมลที่ส่งแล้วยังไม่ไป: ตาราง `outbox` (V5) — ดูหัวข้อส่งเมล
+  - รูปแบบข้อความของ draft และ Outbox: column `formatting` (V21, `formattings.rs`: บรรทัดเป็น token `p b0 n1 q` แล้ว mark
+    ทีละตัว) — ไม่มีรูปแบบคือ NULL
   - เมลที่ snooze ไว้: ตาราง `snooze` (V17: message → until, `ON DELETE CASCADE`); `Changes::snoozed(id)` มากับเมลนั้น
   - วิธีเลิกรับ list ของเมล: `body.unsubscribe_by` + `body.unsubscribe` (V18: `one-click` / `mail` / `page` + link; `codec::unsubscribe`)
   - เมลที่ mute ไว้กับ conversation: ตาราง `mute` (V19: message, `ON DELETE CASCADE`); `Changes::muted(id)` มากับเมลนั้น
@@ -1869,6 +1871,18 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - ส่ง: `OutgoingMessage::plain()` = ข้อความของผู้ใช้ + `Enclosure::text()`; HTML = ข้อความของผู้ใช้ (`html` หรือ
     `enclosing::lines`) ตามด้วย `div.gmail_quote` (head แล้ว HTML เดิม, ใน `blockquote.gmail_quote` เมื่อเป็น Quote) และรูปที่
     HTML อ้างจริงเป็น multipart/related — ผู้รับเห็นเมลต้นทางตามที่มันถูกเขียน ไม่ใช่แค่ text
+- **รูปแบบข้อความ (`ore_core::formatting`, `composer/formatting.rs`, `composer/link.rs`, `ore_mime::formatted`)** — แบบ Gmail:
+  แถบ Formatting Options ใต้ข้อความ (`composer-{n}-format-bar`, ปุ่ม Aa `composer-{n}-formatting` ซ่อน/แสดง) มี Bold, Italic,
+  Underline, Strikethrough, สีตัวอักษร (เมนูสีของ Gmail), Numbered / Bulleted List, Indent Less / More, Quote, Remove
+  Formatting และ Insert Link (dialog ที่เติม `https://` หรือ `mailto:` เอง). กล่องพิมพ์เป็น rich `TextEdit` ของ Rune ที่รับแค่
+  mark และ block เหล่านี้ (ไม่มีขนาดตัวอักษร: Rune ไม่มี mark ของขนาด)
+  - `Draft::formatting` = `Formatting { marks, lines }` — mark (`Bold` … `Link(href)`, `Color(hex)`) เป็นช่วง byte ของ `text`,
+    line ทีละบรรทัด (`Paragraph` | `Bullet(level)` | `Numbered(level)` | `Quote`); `Formatting::replace` ขยับมันตามที่ text
+    เปลี่ยน (signature ที่ตาม From ไป) จึงไม่ลอยไปทับคำอื่น. drafts และ Outbox เก็บมัน (column `formatting`, V21,
+    `ore-store/src/formattings.rs`)
+  - ส่ง: ข้อความที่มีรูปแบบไปเป็น HTML ของ `formatted::html` — `<div>` ต่อบรรทัด (บรรทัดว่าง `<div><br></div>`), `<ul>`/`<ol>`
+    ซ้อนตามระดับ, `<blockquote>` แบบ Gmail, `<a>` `<font color>` `<b>` `<i>` `<u>` `<s>`, URL ที่ไม่ได้ทำเป็นลิงก์กลายเป็นลิงก์;
+    plain text (`Formatting::plain`) เขียนรายการเป็น `* ` / `1. ` และ quote เป็น `> ` — ข้อความไม่มีรูปแบบยังไปแบบเดิม
 - **`Draft`** — field address เก็บ string ตามที่พิมพ์ address ที่ยังพิมพ์ไม่จบก็อยู่ครบ อ่านเป็น `Address` ตอนส่งเท่านั้น:
   `Draft::outgoing` → `OutgoingMessage` หรือ `Unsendable` (ไม่มีผู้รับ | entry ที่ไม่ใช่ address ทีละอัน)
   - entry ที่มี address มากกว่าหนึ่ง (`Jane <jane@x.com> bob@y.com`, `<a@x.com> <b@x.com>`, `<` ที่ไม่ปิด) อ่านไม่ออก
@@ -1925,7 +1939,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
       → account แรกที่มี Drafts (account ที่เพิ่งเพิ่มมีเมื่อ server list mailbox แล้ว) และคำถามก่อนปิดหายไป; เรียกซ้ำโดยไม่มีอะไร
       หายไม่เปลี่ยนอะไร
   - คีย์ของ composer มาก่อน field (`keys.rs`): ⇧⌘D ส่ง, ⇧⌘A แนบไฟล์, ⇧⌘⌫ ทิ้ง, ⌥⌘1–4 ไป To/Cc/Bcc/Subject; ⌘N ของหน้าต่าง
-    ทำงานจากใน composer ด้วย
+    ทำงานจากใน composer ด้วย. คีย์รูปแบบของ Gmail ทำงานเมื่ออยู่ในข้อความ: ⌘B/⌘I/⌘U, ⇧⌘X ขีดฆ่า, ⇧⌘7 / ⇧⌘8 รายการเลข /
+    จุด, ⇧⌘9 quote, ⌘[ / ⌘] indent, ⌘\\ ล้างรูปแบบ, ⌘K ลิงก์
   - field ที่ได้ keyboard (⌥⌘1–4, alert, Tab) เลื่อนกลับมาให้เห็นแม้ข้อความยาวเลื่อนมันออกไป; คำที่ยาวกว่าบรรทัดใน body
     (เช่นลิงก์) ตัดขึ้นบรรทัดใหม่ (`wrap_anywhere`) ไม่ล้นขอบ composer
   - วางข้อความหลายบรรทัดลง field บรรทัดเดียว (`on_input_paste` ของ To/Cc/Bcc/Subject): field ของ Rune ตัด line break ทิ้ง

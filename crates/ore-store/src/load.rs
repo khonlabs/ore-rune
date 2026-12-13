@@ -16,6 +16,7 @@ use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
 use crate::codec::{Field, IMAP, SMTP, flags, id, items, key, provider, scope_of, tagged, timestamp};
 use crate::enclosures::{self, Pictures};
+use crate::formattings;
 use crate::{Error, mutes, outbox, requests, secrets, snoozes};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
@@ -254,7 +255,7 @@ fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
     let mut drafts = Vec::new();
     let mut statement = connection.prepare(
         "SELECT d.message, m.account, d.id, d.sender, d.recipients_to, d.recipients_cc, d.recipients_bcc, d.subject,
-             d.text, d.in_reply_to, d.refs, d.signature, d.signature_after, d.enclosure
+             d.text, d.in_reply_to, d.refs, d.signature, d.signature_after, d.enclosure, d.formatting
          FROM draft d JOIN message m ON m.id = d.message ORDER BY d.message",
     )?;
     let mut rows = statement.query([])?;
@@ -268,6 +269,7 @@ fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
             bcc: row.get(6)?,
             subject: row.get(7)?,
             text: row.get(8)?,
+            formatting: formattings::read(row.get(14)?)?,
             files: Vec::new(),
             in_reply_to: row.get(9)?,
             references: items(&row.get::<_, String>(10)?)?,

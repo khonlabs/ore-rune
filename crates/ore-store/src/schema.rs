@@ -31,6 +31,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V18)?),
     |c| Ok(c.execute_batch(V19)?),
     |c| Ok(c.execute_batch(V20)?),
+    |c| Ok(c.execute_batch(V21)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -531,6 +532,14 @@ CREATE TABLE outbox_image (
     data BLOB NOT NULL,
     PRIMARY KEY (message, position)
 ) STRICT;
+";
+
+/// How the person formatted a draft's text (ore_core's Formatting), kept with the draft and with
+/// the message in the outbox: what each line is and each mark, as a list (formattings::column),
+/// NULL for text formatted in no way.
+const V21: &str = "
+ALTER TABLE draft ADD COLUMN formatting TEXT;
+ALTER TABLE outbox ADD COLUMN formatting TEXT;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

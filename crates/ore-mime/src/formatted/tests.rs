@@ -1,0 +1,75 @@
+use ore_core::formatting::Marked;
+
+use super::*;
+
+fn marked(range: Range<usize>, mark: Mark) -> Marked {
+    Marked { range, mark }
+}
+
+#[test]
+fn lines_go_as_gmail_writes_them_a_div_apiece() {
+    let formatting = Formatting { marks: vec![marked(0..2, Mark::Bold)], lines: Vec::new() };
+    assert_eq!(
+        html("Hi Nok,\n\nSee you.\n\n", &formatting),
+        "<div><b>Hi</b> Nok,</div><div><br></div><div>See you.</div>"
+    );
+}
+
+#[test]
+fn marks_nest_a_link_outermost_and_close_where_they_end() {
+    let text = "Read the plan today";
+    let formatting = Formatting {
+        marks: vec![
+            marked(5..13, Mark::Link("https://ore.example/plan?a=1&b=2".to_owned())),
+            marked(9..19, Mark::Color("#d93025".to_owned())),
+            marked(9..13, Mark::Italic),
+            marked(0..4, Mark::Underline),
+            marked(14..19, Mark::Strike),
+        ],
+        lines: Vec::new(),
+    };
+    assert_eq!(
+        html(text, &formatting),
+        "<div><u>Read</u> <a href=\"https://ore.example/plan?a=1&amp;b=2\">the </a>\
+         <a href=\"https://ore.example/plan?a=1&amp;b=2\"><font color=\"#d93025\"><i>plan</i></font></a>\
+         <font color=\"#d93025\"> </font><font color=\"#d93025\"><s>today</s></font></div>"
+    );
+}
+
+#[test]
+fn lists_nest_and_quotes_are_set_apart() {
+    let text = "Agenda\nDesign\nColours\nType\nShip\nAs Ploy said\nship it\nThanks";
+    let lines = vec![
+        Line::Paragraph,
+        Line::Numbered(0),
+        Line::Bullet(1),
+        Line::Bullet(1),
+        Line::Numbered(0),
+        Line::Quote,
+        Line::Quote,
+    ];
+    let formatting = Formatting { marks: Vec::new(), lines };
+    assert_eq!(
+        html(text, &formatting),
+        format!(
+            "<div>Agenda</div><ol><li>Design</li><ul><li>Colours</li><li>Type</li></ul><li>Ship</li></ol>\
+             <blockquote style=\"{QUOTE_STYLE}\"><div>As Ploy said</div><div>ship it</div></blockquote>\
+             <div>Thanks</div>"
+        )
+    );
+}
+
+#[test]
+fn a_list_of_another_kind_at_the_same_level_starts_its_own() {
+    let formatting = Formatting { marks: Vec::new(), lines: vec![Line::Bullet(0), Line::Numbered(0)] };
+    assert_eq!(html("Tea\nCoffee", &formatting), "<ul><li>Tea</li></ul><ol><li>Coffee</li></ol>");
+}
+
+#[test]
+fn web_addresses_typed_outside_a_link_are_links_and_text_is_escaped() {
+    let formatting = Formatting { marks: vec![marked(0..1, Mark::Bold)], lines: Vec::new() };
+    assert_eq!(
+        html("a <b> https://ore.example", &formatting),
+        "<div><b>a</b> &lt;b&gt; <a href=\"https://ore.example\">https://ore.example</a></div>"
+    );
+}

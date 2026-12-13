@@ -313,6 +313,18 @@ impl Dock {
         }
     }
 
+    /// The address composer `id` asks a link to go to, for its field to edit; one asked for by no
+    /// composer edits nothing that stays.
+    pub(crate) fn address_mut(&mut self, id: ComposerId) -> &mut TextEdit {
+        match self.composers.iter_mut().find(|composer| composer.id == id).and_then(|c| c.asking.as_mut()) {
+            Some(Asking::Link(address)) => address,
+            _ => {
+                self.nowhere = TextEdit::default();
+                &mut self.nowhere
+            }
+        }
+    }
+
     fn editing(&mut self, id: ComposerId, pick: impl FnOnce(&mut Writing) -> &mut TextEdit) -> &mut TextEdit {
         match self.composers.iter_mut().find(|composer| composer.id == id).and_then(Composer::writing_mut) {
             Some(writing) => pick(writing),

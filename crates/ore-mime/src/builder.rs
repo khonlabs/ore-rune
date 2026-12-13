@@ -13,6 +13,7 @@ use crate::content_id;
 use crate::date;
 use crate::enclosing;
 use crate::encoded_word;
+use crate::formatted;
 use crate::headers::{Headers, Params};
 use crate::message::HeaderSummary;
 use crate::part::{self, Role};
@@ -235,14 +236,21 @@ impl Boundaries {
 
 fn body_entity(message: &OutgoingMessage, boundaries: &mut Boundaries) -> Entity {
     let text = text_entity("plain", &message.plain());
-    let main = match (&message.html, &message.enclosure) {
-        (_, Some(enclosure)) => {
-            let own = message.html.clone().unwrap_or_else(|| enclosing::lines(&message.text));
+    // What the person wrote as HTML: as written, else as they formatted it, else plain alone.
+    let formatted = || {
+        let formatting = &message.formatting;
+        (!formatting.is_plain())
+            .then(|| format!("<div dir=\"auto\">{}</div>", formatted::html(&message.text, formatting)))
+    };
+    let own = message.html.clone().or_else(formatted);
+    let main = match (own, &message.enclosure) {
+        (own, Some(enclosure)) => {
+            let own = own.unwrap_or_else(|| enclosing::lines(&message.text));
             let html = text_entity("html", &enclosing::html(&own, enclosure));
             let html = with_pictures(html, enclosure, boundaries);
             multipart("alternative", vec![text, html], boundaries)
         }
-        (Some(html), None) => multipart("alternative", vec![text, text_entity("html", html)], boundaries),
+        (Some(html), None) => multipart("alternative", vec![text, text_entity("html", &html)], boundaries),
         (None, None) => text,
     };
     if message.attachments.is_empty() {

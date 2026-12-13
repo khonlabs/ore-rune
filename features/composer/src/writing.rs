@@ -12,6 +12,7 @@ use rune::machine::{Attempt, Seq};
 use crate::assist::Assist;
 use crate::autosave::{Effect, Event, Saving};
 use crate::files::Unattached;
+use crate::formatting;
 use crate::suggestions::Suggesting;
 
 /// One of a composer's fields the person types in.
@@ -76,13 +77,15 @@ pub(crate) struct Writing {
     /// What the draft encloses shows under its text: a forward's at once, a reply's quote once the
     /// person asks.
     pub(crate) shows_enclosure: bool,
+    /// The formatting bar shows under the message, as it does in Gmail until the person hides it.
+    pub(crate) shows_formatting: bool,
 }
 
 impl Writing {
     /// Writing `draft`, its fields as it holds them. The keyboard, once given to it, goes to To
     /// while that is empty, and else to the end of the person's own text.
     pub(crate) fn new(draft: Draft, taken_from: Option<MessageId>) -> Self {
-        let mut body = TextEdit::new(draft.text.clone());
+        let mut body = formatting::edit(&draft.text, &draft.formatting);
         body.set_caret(draft.own_text_end());
         let resume = if draft.to.trim().is_empty() { Field::To } else { Field::Body };
         let shows_enclosure = draft.enclosure.as_ref().is_some_and(|enclosure| enclosure.kind == Enclosed::Forward);
@@ -102,6 +105,7 @@ impl Writing {
             assist: Assist::default(),
             suggesting: Suggesting::default(),
             shows_enclosure,
+            shows_formatting: true,
         }
     }
 
@@ -166,7 +170,8 @@ impl Writing {
         }
     }
 
-    /// Takes what the person typed in `field` into the draft at `now`.
+    /// Takes what the person typed in `field` into the draft at `now`, and how they formatted the
+    /// message.
     pub(crate) fn typed(&mut self, field: Field, now: f64) {
         let typed = self.edit(field).text.clone();
         let into = match field {
@@ -176,8 +181,14 @@ impl Writing {
             Field::Subject => &mut self.draft.subject,
             Field::Body => &mut self.draft.text,
         };
-        if *into != typed {
-            *into = typed;
+        let mut changed = *into != typed;
+        *into = typed;
+        if field == Field::Body {
+            let formatted = formatting::of(&self.body);
+            changed |= formatted != self.draft.formatting;
+            self.draft.formatting = formatted;
+        }
+        if changed {
             self.edited(now);
         }
     }
@@ -227,7 +238,7 @@ impl Writing {
         if self.body.text != self.draft.text {
             let (caret, _) = self.body.range();
             let focused = self.body.focused;
-            self.body.replace_text(self.draft.text.clone());
+            self.body = formatting::edit(&self.draft.text, &self.draft.formatting);
             self.body.focused = focused;
             self.body.set_caret(if caret <= own_end { caret } else { self.draft.own_text_end() });
         }

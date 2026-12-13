@@ -1,17 +1,21 @@
 //! The expanded composer's keys, while the keyboard is anywhere in it, before its fields see them:
 //! ⌘Return (as in Gmail) or ⇧⌘D (as in Apple Mail) sends, ⇧⌘A attaches files, ⇧⌘⌫ discards the
 //! draft, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and
-//! Subject. Its fields keep every other key, ⌘⌫ deleting to the start of the line among them. The menu bar offers the same [`Command`]s, on the
-//! expanded composer wherever the keyboard is ([`offers`], [`run`]).
+//! Subject. In the message, Gmail's formatting keys format it ([`Format`]): ⌘B, ⌘I and ⌘U,
+//! ⇧⌘X strikethrough, ⇧⌘7 and ⇧⌘8 numbered and bulleted lists, ⌘[ and ⌘] indent less and more,
+//! ⇧⌘9 quote, ⌘\ remove formatting, and ⌘K a link; elsewhere they are the field's. Its fields keep
+//! every other key, ⌘⌫ deleting to the start of the line among them. The menu bar offers the same
+//! [`Command`]s, on the expanded composer wherever the keyboard is ([`offers`], [`run`]).
 
 use ore_ui::keys::{Keys, Offer, Press, Shortcut};
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
-use crate::assist;
 use crate::dock::ComposerId;
+use crate::formatting::{self, Format};
 use crate::leaving::{ask_to_discard, send};
 use crate::writing::Field;
 use crate::{ComposerHost, files};
+use crate::{assist, link};
 
 /// Send, as Gmail has it: ⌘Return (Ctrl+Enter off a Mac).
 pub(crate) const SEND: Chord = Chord::new(ChordKey::Enter).with(ChordMod::Primary);
@@ -22,7 +26,7 @@ pub(crate) const DISCARD: Chord = command_shift(ChordKey::Backspace);
 pub(crate) const ASSIST: Chord = Chord::new(ChordKey::Char('j')).with(ChordMod::Primary);
 
 /// What the composer's keys do, and the keys, in the order Settings lists them.
-const KEYS: [(Command, Keys); 8] = [
+const KEYS: [(Command, Keys); 19] = [
     (Command::Send, Keys::chords(&[SEND, SEND_AS_MAIL])),
     (Command::Attach, Keys::chords(&[ATTACH])),
     (Command::Discard, Keys::chords(&[DISCARD])),
@@ -31,6 +35,17 @@ const KEYS: [(Command, Keys); 8] = [
     (Command::GoTo(Field::Cc), Keys::chords(&[command_option('2')])),
     (Command::GoTo(Field::Bcc), Keys::chords(&[command_option('3')])),
     (Command::GoTo(Field::Subject), Keys::chords(&[command_option('4')])),
+    (Command::Format(Format::Bold), Keys::chords(&[command('b')])),
+    (Command::Format(Format::Italic), Keys::chords(&[command('i')])),
+    (Command::Format(Format::Underline), Keys::chords(&[command('u')])),
+    (Command::Format(Format::Strike), Keys::chords(&[command_shift(ChordKey::Char('x'))])),
+    (Command::Format(Format::Numbered), Keys::chords(&[command_shift(ChordKey::Char('7'))])),
+    (Command::Format(Format::Bulleted), Keys::chords(&[command_shift(ChordKey::Char('8'))])),
+    (Command::Format(Format::IndentLess), Keys::chords(&[command('[')])),
+    (Command::Format(Format::IndentMore), Keys::chords(&[command(']')])),
+    (Command::Format(Format::Quote), Keys::chords(&[command_shift(ChordKey::Char('9'))])),
+    (Command::Format(Format::Clear), Keys::chords(&[command('\\')])),
+    (Command::Link, Keys::chords(&[command('k')])),
 ];
 
 /// What the person does with the composer they are writing in, from a key or the menu bar.
@@ -46,6 +61,10 @@ pub enum Command {
     Assist,
     /// Gives the keyboard to a field, showing Bcc first if need be.
     GoTo(Field),
+    /// Formats the message where the keyboard is in it, or what is typed next.
+    Format(Format),
+    /// Asks where a link in the message goes.
+    Link,
 }
 
 impl Command {
@@ -61,6 +80,8 @@ impl Command {
             Self::GoTo(Field::Bcc) => "Go to Bcc",
             Self::GoTo(Field::Subject) => "Go to Subject",
             Self::GoTo(Field::Body) => "Go to Message",
+            Self::Format(format) => format.title(),
+            Self::Link => "Insert Link…",
         }
     }
 }
@@ -104,6 +125,10 @@ pub fn run<H: ComposerHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
 pub(crate) fn on_key<H: ComposerHost>(host: &mut H, id: ComposerId, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let press = Press::new(ev, None);
     let Some(&(command, _)) = KEYS.iter().find(|(_, keys)| keys.matches(press, tx)) else { return false };
+    let in_message = host.dock().writing(id).is_some_and(|writing| writing.edit(Field::Body).focused);
+    if matches!(command, Command::Format(_) | Command::Link) && !in_message {
+        return false;
+    }
     if !tx.key_repeat() {
         run_on(host, id, command, tx);
     }
@@ -121,7 +146,14 @@ fn run_on<H: ComposerHost>(host: &mut H, id: ComposerId, command: Command, tx: &
                 writing.focus(field);
             }
         }
+        Command::Format(format) => formatting::apply(host, id, format, tx.clock()),
+        Command::Link => link::ask_for(host, id),
     }
+}
+
+/// ⌘ and `key` on a Mac, Ctrl and `key` elsewhere.
+const fn command(key: char) -> Chord {
+    Chord::new(ChordKey::Char(key)).with(ChordMod::Primary)
 }
 
 /// ⇧⌘ and `key` on a Mac, Ctrl+Shift and `key` elsewhere.

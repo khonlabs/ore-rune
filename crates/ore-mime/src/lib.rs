@@ -15,6 +15,7 @@ pub mod document;
 pub mod enclosing;
 pub mod encoded_word;
 mod entities;
+pub mod formatted;
 pub mod headers;
 pub mod layout;
 pub mod linkify;

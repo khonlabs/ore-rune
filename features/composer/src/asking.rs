@@ -1,16 +1,17 @@
 //! What a composer asks of the person, one thing at a time, over the window while it is expanded:
 //! where the message goes from (the From menu, built with its field), when to send it later (the
-//! Schedule Send menu, built with its button, and the time picked), whether to throw the draft
+//! Schedule Send menu, built with its button, and the time picked), what colour to give text (the
+//! Text Colour menu, built with its button), where a link goes, whether to throw the draft
 //! away or close a message kept nowhere, and what they have to know. A minimized composer's
 //! question waits until it is expanded.
 
 use ore_ui::{Scheme, space, widgets};
-use rune::{El, row, text};
+use rune::{El, TextEdit, row, text};
 use rune_kit::{Button, ButtonVariant, DateTimeFieldState, Dialog};
 
 use crate::dock::ComposerId;
 use crate::writing::Field;
-use crate::{ComposerHost, discard, scheduling};
+use crate::{ComposerHost, discard, link, scheduling};
 
 #[derive(Clone, Debug)]
 pub(crate) enum Asking {
@@ -18,6 +19,10 @@ pub(crate) enum Asking {
     From,
     /// When to send it later: the Schedule Send menu is open.
     Schedule,
+    /// What colour to give text: the Text Colour menu is open.
+    Colour,
+    /// Where a link goes, typed here.
+    Link(Box<TextEdit>),
     /// When to send it, any time to come: as far as the field holding it reads.
     PickTime(DateTimeFieldState),
     /// Whether to throw the draft away.
@@ -43,7 +48,12 @@ pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut V
         Some(Asking::Close) => confirm::<H>(id, &CLOSE, scheme, layer),
         Some(Asking::Alert { title, message, .. }) => alert::<H>(id, title, message, scheme, layer),
         Some(Asking::PickTime(when)) => scheduling::dialog::<H>(id, when, &scheme.kit, layer),
-        Some(Asking::From | Asking::Schedule) | None => {}
+        Some(Asking::Link(address)) => {
+            if let Some(writing) = host.dock().writing(id) {
+                link::dialog::<H>(id, address, writing.edit(Field::Body), &scheme.kit, layer);
+            }
+        }
+        Some(Asking::From | Asking::Schedule | Asking::Colour) | None => {}
     }
 }
 

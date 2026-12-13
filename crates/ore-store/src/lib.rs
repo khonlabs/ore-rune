@@ -28,6 +28,7 @@ mod calendar;
 mod chats;
 mod codec;
 mod enclosures;
+mod formattings;
 mod json;
 mod load;
 mod logos;

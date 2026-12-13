@@ -389,3 +389,27 @@ fn a_forward_goes_with_the_original_as_it_was_written_and_the_pictures_it_shows(
     assert_eq!(files.iter().filter_map(|file| file.sent_filename()).collect::<Vec<_>>(), ["terms.pdf"]);
     assert!(text(&built).contains("multipart/related"));
 }
+
+#[test]
+fn text_the_person_formatted_goes_as_html_with_its_plain_text_marking_lists() {
+    use ore_core::formatting::{Line, Mark, Marked};
+    let message = OutgoingMessage {
+        text: "Before Friday:\nthe colours\nthe type".to_owned(),
+        formatting: ore_core::Formatting {
+            marks: vec![Marked { range: 0..6, mark: Mark::Bold }],
+            lines: vec![Line::Paragraph, Line::Bullet(0), Line::Bullet(0)],
+        },
+        ..outgoing("jane@x.com")
+    };
+    let built = sent(&message);
+    let parsed = ParsedMessage::parse(&built.bytes);
+    let body = parsed.body();
+    assert_eq!(body.text.as_deref(), Some("Before Friday:\r\n* the colours\r\n* the type"));
+    assert_eq!(
+        body.html.as_deref(),
+        Some("<div dir=\"auto\"><div><b>Before</b> Friday:</div><ul><li>the colours</li><li>the type</li></ul></div>")
+    );
+
+    let plain = OutgoingMessage { text: "Before Friday".to_owned(), ..outgoing("jane@x.com") };
+    assert_eq!(ParsedMessage::parse(&sent(&plain).bytes).body().html, None, "text formatted in no way goes plain");
+}

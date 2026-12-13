@@ -15,6 +15,7 @@ use rusqlite::{Connection, Row, Transaction, params};
 use crate::Error;
 use crate::codec::{id, items, key, list, micros, timestamp, unique, unique_hex};
 use crate::enclosures::{self, Pictures};
+use crate::formattings;
 use crate::load::{place, places, signature};
 
 pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
@@ -50,8 +51,8 @@ fn message(
     tx.prepare_cached(
         "INSERT INTO outbox (id, account, draft, sender, recipients_to, recipients_cc, recipients_bcc, subject, text,
              in_reply_to, refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent,
-             enclosure)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+             enclosure, formatting)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
          ON CONFLICT (id) DO UPDATE SET sent = ?14, stage = ?16, due = ?17, tries = ?18, error = ?19, maybe_sent = ?20",
     )?
     .execute(params![
@@ -76,6 +77,7 @@ fn message(
         columns.error,
         columns.maybe_sent,
         enclosures::column(draft.enclosure.as_ref()),
+        formattings::column(&draft.formatting),
     ])?;
     enclosures::save_pictures(tx, Pictures::Outbox, id, draft.enclosure.as_ref())?;
     let mut file = tx.prepare_cached(
@@ -94,7 +96,8 @@ pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
     let mut rows = Vec::new();
     let mut statement = connection.prepare(
         "SELECT id, account, draft, sender, recipients_to, recipients_cc, recipients_bcc, subject, text, in_reply_to,
-             refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent, enclosure
+             refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent, enclosure,
+             formatting
          FROM outbox ORDER BY id",
     )?;
     let mut query = statement.query([])?;
@@ -140,6 +143,7 @@ fn read(row: &Row<'_>) -> Result<(OutboxId, Draft, Stamp, Standing), Error> {
         bcc: row.get(6)?,
         subject: row.get(7)?,
         text: row.get(8)?,
+        formatting: formattings::read(row.get(21)?)?,
         files: Vec::new(),
         in_reply_to: row.get(9)?,
         references: items(&row.get::<_, String>(10)?)?,
