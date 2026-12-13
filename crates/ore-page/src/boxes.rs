@@ -9,9 +9,9 @@ use rune::{Color, El, SurfaceFit, col, el, row};
 
 use super::pictures::Shown;
 use super::{Page, Setting, corners, paint, placed};
-use crate::ReaderHost;
+use crate::Source;
 
-impl<H: ReaderHost> Page<'_, H> {
+impl<H: 'static, S: Source<H>> Page<'_, H, S> {
     /// A box the page drew round blocks, placed across the column by its margins; pressing it
     /// goes where its link does when the whole box is one.
     pub(super) fn frame(&self, frame: &Frame, setting: Setting) -> El {

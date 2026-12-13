@@ -2,7 +2,9 @@
 //! it for an answer to a message or a draft written elsewhere. What it starts with that falls
 //! short of what was asked for (a quote of the preview alone, a file left behind), it says.
 
-use ore_core::{AccountId, Answer, Draft, DraftId, InlineImage, MailStore, MessageId, OutgoingAttachment, Prefill, compose};
+use ore_core::{
+    AccountId, Answer, Draft, DraftId, InlineImage, MailStore, MessageId, OutgoingAttachment, Prefill, compose,
+};
 use ore_ui::format;
 
 use crate::ComposerHost;

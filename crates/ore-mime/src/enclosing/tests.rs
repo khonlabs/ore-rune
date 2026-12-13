@@ -12,7 +12,10 @@ fn enclosure(kind: Enclosed, html: Option<&str>) -> Enclosure {
 
 #[test]
 fn a_forward_sets_the_original_under_its_block_as_gmail_does() {
-    let html = html(&lines("Have a look\nhttps://x.example"), &enclosure(Enclosed::Forward, Some("<table><tr><td>Coupons</td></tr></table>")));
+    let html = html(
+        &lines("Have a look\nhttps://x.example"),
+        &enclosure(Enclosed::Forward, Some("<table><tr><td>Coupons</td></tr></table>")),
+    );
     assert_eq!(
         html,
         "<div dir=\"auto\">Have a look<br><a href=\"https://x.example\">https://x.example</a></div><br>\

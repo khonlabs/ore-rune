@@ -75,6 +75,8 @@ use ore_ui::prose::TextScale;
 use ore_ui::{Scheme, motion, space, surface, widgets};
 use rune::{Edge, El, Image, PointerPress, Tx, col, row};
 
+pub use ore_page::Picture;
+
 use chat::Chat;
 use files::{FileCheck, FileMenu};
 use menu::MessagesMenu;
@@ -221,17 +223,6 @@ impl<'a> Reading<'a> {
             Self::Pending | Self::Unavailable | Self::Failed(_) => None,
         }
     }
-}
-
-/// How far one of a message's pictures has come.
-#[derive(Clone, Copy, Debug)]
-pub enum Picture<'a> {
-    /// Its bytes are on their way, or wait for the person to load pictures from the web.
-    Pending,
-    /// Its bytes are here: decoded, or decoding.
-    Loaded(&'a Image),
-    /// It can't be shown: the message lacks it, or it couldn't be fetched.
-    Unavailable,
 }
 
 /// The reader's own state.

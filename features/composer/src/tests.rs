@@ -29,6 +29,8 @@ pub(crate) struct Host {
     pub(crate) tasks: Vec<ore_ai::Task>,
     /// How many times the person was sent to finish setting the assistant up.
     pub(crate) set_up: usize,
+    /// The page each composer encloses, once read.
+    pub(crate) pages: std::collections::HashMap<ComposerId, Document>,
 }
 
 impl Host {
@@ -46,6 +48,7 @@ impl Host {
             assistant: ore_ai::Setup::default(),
             tasks: Vec::new(),
             set_up: 0,
+            pages: std::collections::HashMap::new(),
         }
     }
 }
@@ -110,6 +113,14 @@ impl ComposerHost for Host {
         let mut people = ore_core::people::People::default();
         self.store.meet_correspondents(&mut people, usize::MAX);
         people.matching(typed, limit)
+    }
+
+    fn enclosed_page(&self, composer: ComposerId) -> Option<&Document> {
+        self.pages.get(&composer)
+    }
+
+    fn enclosed_picture(&self, _composer: ComposerId, _source: ore_core::document::SourceId) -> Picture<'_> {
+        Picture::Pending
     }
 }
 
@@ -520,6 +531,49 @@ fn a_replys_quote_waits_behind_three_dots_and_can_be_taken_off() {
 }
 
 #[test]
+fn a_forward_written_in_html_shows_as_it_was_written_once_its_page_is_read() {
+    use ore_core::document::{Block, Text};
+    let mut rt = window();
+    let lunch = message(&rt.state.store, "lunch@example.org");
+    rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Forward))));
+    settle(&mut rt);
+    let composer = rt.state.reads[0].0;
+    let html = Some("<p>Lunch is <b>on us</b> on Friday.</p>".to_owned());
+    let original = Original { text: Some("Lunch is on us on Friday.".to_owned()), html, ..Original::default() };
+    rt.update(|host, _| read(host, composer, original));
+    settle(&mut rt);
+    let said = |rt: &Runtime<Host>| texts(rt).iter().any(|text| text.contains("Lunch is"));
+    assert!(texts(&rt).iter().any(|text| text.contains("Forwarded message")), "its block shows at once");
+    assert!(!said(&rt), "its words wait for its page rather than show as text, then change");
+    let wanted: Vec<ComposerId> = rt.state.dock.enclosures().map(|(id, _)| id).collect();
+    assert_eq!(wanted, [composer], "the host is asked to read it");
+
+    let page = Document::new(vec![Block::Paragraph(Text::plain("Lunch is on us on Friday."))], Vec::new());
+    rt.update(|host, _| {
+        host.pages.insert(composer, page);
+    });
+    settle(&mut rt);
+    assert!(rt.find("composer-1-enclosed-body").is_some(), "drawn as the reader draws a body");
+    assert!(said(&rt));
+}
+
+#[test]
+fn a_replys_quote_is_read_as_a_page_only_while_it_shows() {
+    let mut rt = window();
+    let lunch = message(&rt.state.store, "lunch@example.org");
+    rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
+    settle(&mut rt);
+    let composer = rt.state.reads[0].0;
+    let html = Some("<p>Are you free for lunch on Friday?</p>".to_owned());
+    let original = Original { text: Some("Are you free for lunch on Friday?".to_owned()), html, ..Original::default() };
+    rt.update(|host, _| read(host, composer, original));
+    settle(&mut rt);
+    assert_eq!(rt.state.dock.enclosures().count(), 0, "behind its dots, nothing to read");
+    click(&mut rt, "composer-1-quoted");
+    assert_eq!(rt.state.dock.enclosures().count(), 1);
+}
+
+#[test]
 fn an_account_removed_closes_the_replies_to_its_mail_and_moves_what_is_written_from_it() {
     let mut rt = window();
     let lunch = message(&rt.state.store, "lunch@example.org");
@@ -747,7 +801,11 @@ fn a_draft_written_elsewhere_is_saved_in_its_place() {
         read(
             host,
             composer,
-            Original { text: Some("Friday works! 12:00?".to_owned()), html: Some("<p>Hi</p>".to_owned()), ..Original::default() },
+            Original {
+                text: Some("Friday works! 12:00?".to_owned()),
+                html: Some("<p>Hi</p>".to_owned()),
+                ..Original::default()
+            },
         )
     });
     settle(&mut rt);

@@ -13,8 +13,8 @@ use ore_core::{
 use rusqlite::{Connection, Row, Transaction, params};
 
 use crate::Error;
-use crate::enclosures::{self, Pictures};
 use crate::codec::{id, items, key, list, micros, timestamp, unique, unique_hex};
+use crate::enclosures::{self, Pictures};
 use crate::load::{place, places, signature};
 
 pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {

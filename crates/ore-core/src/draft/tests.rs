@@ -76,7 +76,11 @@ fn an_answer_puts_the_signature_above_the_quote_without_its_separator() {
 
     let plain = Draft::start(id(), &reply(), &unsigned());
     assert_eq!(plain.text, "");
-    assert_eq!(plain.plain(), "On Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?", "nothing written, the quote alone");
+    assert_eq!(
+        plain.plain(),
+        "On Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?",
+        "nothing written, the quote alone"
+    );
     assert_eq!(plain.from, "anan@plain.example", "an account that can't send from it sends from its own");
 }
 

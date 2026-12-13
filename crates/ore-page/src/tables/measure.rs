@@ -15,12 +15,12 @@ use super::super::pictures::Standing;
 use super::super::text::PreparedText;
 use super::super::{Page, Setting};
 use super::{ColSpec, solve_specs};
-use crate::ReaderHost;
+use crate::Source;
 
 /// Bound on nested-table measurement recursion so crafted deep tables finish immediately.
 const MAX_DEPTH: usize = 24;
 
-impl<H: ReaderHost> Page<'_, H> {
+impl<H: 'static, S: Source<H>> Page<'_, H, S> {
     /// Measures `[min_content, max_content]` outer width of `cell` in points.
     pub(super) fn cell_widths_at(&self, cell: &Cell, setting: Setting, depth: usize) -> [f32; 2] {
         let inset = taken_across(&cell.look);

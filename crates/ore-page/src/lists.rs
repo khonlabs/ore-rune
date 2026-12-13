@@ -7,9 +7,9 @@ use ore_ui::space;
 use rune::{Align, El, col, el, row, text};
 
 use super::{Page, Setting};
-use crate::ReaderHost;
+use crate::Source;
 
-impl<H: ReaderHost> Page<'_, H> {
+impl<H: 'static, S: Source<H>> Page<'_, H, S> {
     /// What someone else wrote, muted, beside a line.
     pub(super) fn quote(&self, inner: &[Block], setting: Setting) -> El {
         let c = &self.k.c;

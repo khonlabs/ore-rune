@@ -12,6 +12,10 @@
 //! The assistant's chat reads bodies the same way, for the mail a question is about: those are
 //! read for their words alone, no picture asked for, and let go once it has them.
 //!
+//! What a composer's draft encloses, written in HTML, is read the same way into the page the
+//! composer shows ([`enclosed`]), with the pictures it carries, and those on the web where the
+//! person loads them unasked; it is let go once no composer shows it.
+//!
 //! A message's body never changes once it is in the store (mail is sent once), so each one is
 //! read only once while it is kept.
 
@@ -22,6 +26,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::document::{Document, Href, ImageSource, SourceId};
 use ore_core::{Body, InlineImage, MessageId, Unsubscribe};
+use ore_feature_composer::ComposerId;
 use ore_feature_reader::{self as reader, Picture, Reading};
 use ore_mime::document::of_body;
 use ore_net::{Fetch, FetchError};
@@ -31,6 +36,9 @@ use super::App;
 use super::disk::Disk;
 use super::wake::Wake;
 use super::workers::Workers;
+use enclosed::Enclosed;
+
+mod enclosed;
 
 /// The longest body read on the frame its message opens, in bytes.
 const READ_AT_ONCE: usize = 64 * 1024;
@@ -47,6 +55,8 @@ const PICTURE_LIMITS: ImageLimits = ImageLimits::new().with_max_side(4096).with_
 
 pub(crate) struct Bodies {
     kept: HashMap<MessageId, Kept>,
+    /// The page each composer that shows one encloses.
+    enclosed: HashMap<ComposerId, Enclosed>,
     /// The messages shown last, the latest first.
     recent: VecDeque<MessageId>,
     loader: Loader,
@@ -56,9 +66,16 @@ pub(crate) struct Bodies {
     wake: Wake,
 }
 
+/// Whose page a body is: a message's, or what a composer's draft encloses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Of {
+    Message(MessageId),
+    Enclosure(ComposerId),
+}
+
 /// A body read on a worker.
 struct ReadBody {
-    message: MessageId,
+    of: Of,
     document: Document,
 }
 
@@ -94,16 +111,16 @@ struct Loader {
     fetcher: Workers<WebPicture, Fetched>,
 }
 
-/// A picture on the web to fetch: picture `source` of `message`, at `href`.
+/// A picture on the web to fetch: picture `source` of page `of`, at `href`.
 struct WebPicture {
-    message: MessageId,
+    of: Of,
     source: SourceId,
     href: Href,
 }
 
 /// A picture fetched, or why it wasn't.
 struct Fetched {
-    message: MessageId,
+    of: Of,
     source: SourceId,
     bytes: Result<Vec<u8>, FetchError>,
 }
@@ -127,6 +144,7 @@ impl Bodies {
         let (read_out, read_in) = mpsc::channel();
         Self {
             kept: HashMap::new(),
+            enclosed: HashMap::new(),
             recent: VecDeque::new(),
             loader: Loader { images: ImageCache::new(wake.waker()), fetcher: fetcher(web, wake.clone()) },
             read_out,
@@ -152,11 +170,7 @@ impl Bodies {
 
     /// How far picture `source` of `message` has come.
     pub(crate) fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_> {
-        match self.kept.get(&message).and_then(|kept| kept.pictures.get(&source)) {
-            Some(Slot::Fetching) | None => Picture::Pending,
-            Some(Slot::Decoding(image) | Slot::Decoded(image)) => Picture::Loaded(image),
-            Some(Slot::Missing) => Picture::Unavailable,
-        }
+        Slot::shown(self.kept.get(&message).and_then(|kept| kept.pictures.get(&source)))
     }
 
     /// Whether `message`'s body is kept: shown, or shown lately.
@@ -166,10 +180,12 @@ impl Bodies {
 
     /// Whether everything asked for has come: every body read, every picture fetched and decoded.
     pub(crate) fn is_settled(&self) -> bool {
+        let settled = |pictures: &HashMap<SourceId, Slot>| {
+            pictures.values().all(|slot| matches!(slot, Slot::Decoded(_) | Slot::Missing))
+        };
         self.kept.values().all(|kept| {
-            matches!(kept.stage, Stage::Read(_) | Stage::Unavailable | Stage::Failed(_))
-                && kept.pictures.values().all(|slot| matches!(slot, Slot::Decoded(_) | Slot::Missing))
-        })
+            matches!(kept.stage, Stage::Read(_) | Stage::Unavailable | Stage::Failed(_)) && settled(&kept.pictures)
+        }) && self.enclosed.values().all(|enclosed| enclosed.is_settled(settled))
     }
 
     /// Brings the bodies of the `shown` messages up to date, and those of the messages `read`
@@ -252,7 +268,7 @@ impl Bodies {
     /// afresh: the person asked to try again after its server couldn't give it.
     pub(crate) fn forget(&mut self, message: MessageId) {
         self.kept.remove(&message);
-        self.loader.fetcher.drop_waiting(|job| job.message == message);
+        self.loader.fetcher.drop_waiting(|job| job.of == Of::Message(message));
     }
 
     /// Whether `message`'s body is kept, at a stage `at` accepts.
@@ -282,16 +298,24 @@ impl Bodies {
     /// changed what the reader draws.
     fn take_finished(&mut self) -> bool {
         let mut changed = false;
-        while let Ok(ReadBody { message, document }) = self.read_in.try_recv() {
-            if let Some(kept) = self.kept.get_mut(&message)
-                && matches!(kept.stage, Stage::Parsing)
-            {
-                kept.stage = Stage::Read(document);
-                changed = true;
-            }
+        while let Ok(ReadBody { of, document }) = self.read_in.try_recv() {
+            changed |= match of {
+                Of::Message(message) => match self.kept.get_mut(&message) {
+                    Some(kept) if matches!(kept.stage, Stage::Parsing) => {
+                        kept.stage = Stage::Read(document);
+                        true
+                    }
+                    _ => false,
+                },
+                Of::Enclosure(composer) => self.enclosed.get_mut(&composer).is_some_and(|e| e.read(document)),
+            };
         }
         for fetched in self.loader.fetcher.finished() {
-            let slot = self.kept.get_mut(&fetched.message).and_then(|kept| kept.pictures.get_mut(&fetched.source));
+            let pictures = match fetched.of {
+                Of::Message(message) => self.kept.get_mut(&message).map(|kept| &mut kept.pictures),
+                Of::Enclosure(composer) => self.enclosed.get_mut(&composer).map(Enclosed::pictures_mut),
+            };
+            let slot = pictures.and_then(|pictures| pictures.get_mut(&fetched.source));
             let Some(slot @ Slot::Fetching) = slot else { continue };
             // Bytes go on to decode, which looks the same as fetching; a failure shows the words.
             *slot = match fetched.bytes {
@@ -308,19 +332,25 @@ impl Bodies {
     /// Turns `body` into its document: here when it is short, else on a worker.
     fn read(&self, message: MessageId, body: Body) -> Stage {
         let body = Arc::new(body);
-        if body.content().len() > READ_AT_ONCE && self.read_on_worker(message, body.clone()) {
+        if body.content().len() > READ_AT_ONCE && self.read_on_worker(Of::Message(message), body.clone(), of_body) {
             return Stage::Parsing;
         }
         // Short, or with no thread to read it on: read here rather than not at all.
         Stage::Read(of_body(&body))
     }
 
-    /// Reads `body` on a worker, sending its document back; false when no worker could start.
-    fn read_on_worker(&self, message: MessageId, body: Arc<Body>) -> bool {
+    /// Reads `source` into page `of`'s document with `reading` on a worker, sending it back;
+    /// false when no worker could start.
+    fn read_on_worker<T: Send + Sync + ?Sized + 'static>(
+        &self,
+        of: Of,
+        source: Arc<T>,
+        reading: fn(&T) -> Document,
+    ) -> bool {
         let (done, wake) = (self.read_out.clone(), self.wake.clone());
         let work = move || {
             // Sending fails only once the app has gone, and with it anyone to wake.
-            if done.send(ReadBody { message, document: of_body(&body) }).is_ok() {
+            if done.send(ReadBody { of, document: reading(&source) }).is_ok() {
                 wake.wake();
             }
         };
@@ -339,7 +369,9 @@ impl Bodies {
             let slot = match pictures.entry(id) {
                 Entry::Occupied(asked) => asked.into_mut(),
                 Entry::Vacant(unasked) => {
-                    let Some(slot) = self.loader.ask(images, message, id, source, allows_web) else { continue };
+                    let Some(slot) = self.loader.ask(images, Of::Message(message), id, source, allows_web) else {
+                        continue;
+                    };
                     changed |= matches!(slot, Slot::Missing);
                     unasked.insert(slot)
                 }
@@ -368,7 +400,7 @@ impl Bodies {
             let failed = matches!(kept.stage, Stage::Failed(_));
             let keep = wanted(*message) || (recent.contains(message) && !failed);
             if !keep {
-                fetcher.drop_waiting(|job| job.message == *message);
+                fetcher.drop_waiting(|job| job.of == Of::Message(*message));
             }
             keep
         });
@@ -377,7 +409,9 @@ impl Bodies {
 
 impl App {
     /// Reads the bodies the reader shows and loads their pictures, and reads those the
-    /// assistant's requests wait for, a few at a time until none that came is left unread.
+    /// assistant's requests wait for, a few at a time until none that came is left unread; then
+    /// the pages the composers enclose, their pictures on the web loaded where the person loads
+    /// them unasked.
     pub(crate) fn refresh_bodies(&mut self) -> bool {
         let shown = reader::shown(self);
         let from_web: HashSet<MessageId> =
@@ -387,9 +421,11 @@ impl App {
             let read = self.read_for_assistant();
             changed |= self.bodies.refresh(&mut self.disk, &shown, &read, |message| from_web.contains(&message));
             if !self.take_read_for_assistant() {
-                return changed;
+                break;
             }
         }
+        let from_web = self.choices.remote_content.loads_unasked(false);
+        changed | self.bodies.refresh_enclosed(self.dock.enclosures(), from_web)
     }
 }
 
@@ -397,18 +433,18 @@ impl App {
 fn fetcher(web: Arc<dyn Fetch>, wake: Wake) -> Workers<WebPicture, Fetched> {
     Workers::new("ore-fetch-picture", FETCHED_AT_ONCE, wake, move |job: WebPicture| Fetched {
         bytes: web.picture(job.href.as_str()),
-        message: job.message,
+        of: job.of,
         source: job.source,
     })
 }
 
 impl Loader {
-    /// The slot of picture `id` of `message`, from `source`; `None` while a picture on the web
-    /// waits for the person to allow it. `images` are those the message carries.
+    /// The slot of picture `id` of page `of`, from `source`; `None` while a picture on the web
+    /// waits for the person to allow it. `images` are those the page carries.
     fn ask(
         &self,
         images: &[InlineImage],
-        message: MessageId,
+        of: Of,
         id: SourceId,
         source: &ImageSource,
         allows_web: bool,
@@ -420,7 +456,7 @@ impl Loader {
             },
             ImageSource::Embedded { data, .. } => self.decode(data.clone()),
             ImageSource::Remote(href) if allows_web => {
-                if self.fetcher.ask(WebPicture { message, source: id, href: href.clone() }).is_ok() {
+                if self.fetcher.ask(WebPicture { of, source: id, href: href.clone() }).is_ok() {
                     Slot::Fetching
                 } else {
                     Slot::Missing
@@ -438,6 +474,15 @@ impl Loader {
 }
 
 impl Slot {
+    /// How far the picture in `slot` has come, as a page draws it: one not asked for is on its way.
+    fn shown(slot: Option<&Self>) -> Picture<'_> {
+        match slot {
+            Some(Self::Fetching) | None => Picture::Pending,
+            Some(Self::Decoding(image) | Self::Decoded(image)) => Picture::Loaded(image),
+            Some(Self::Missing) => Picture::Unavailable,
+        }
+    }
+
     /// Done decoding, it is drawn, or its words are. True when that happened just now.
     fn settle(&mut self) -> bool {
         let Self::Decoding(image) = self else { return false };

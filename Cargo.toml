@@ -11,6 +11,7 @@ members = [
     "crates/ore-mime",
     "crates/ore-net",
     "crates/ore-oauth",
+    "crates/ore-page",
     "crates/ore-store",
     "crates/ore-sync",
     "crates/ore-ui",
@@ -45,6 +46,7 @@ ore-smtp = { path = "crates/ore-smtp" }
 ore-mime = { path = "crates/ore-mime" }
 ore-net = { path = "crates/ore-net" }
 ore-oauth = { path = "crates/ore-oauth" }
+ore-page = { path = "crates/ore-page" }
 ore-store = { path = "crates/ore-store" }
 ore-sync = { path = "crates/ore-sync" }
 ore-ui = { path = "crates/ore-ui" }

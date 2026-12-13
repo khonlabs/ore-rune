@@ -1,70 +1,44 @@
-//! A message's [`Document`] as the reader shows it: one selection from top to bottom, as a web
-//! page's text is, that copies as plain text with its paragraphs apart.
-//!
-//! What the page designed is drawn as designed: its boxes in their colours, frames, room, widths
-//! and alignment, side by side where it put them side by side, its tables on their grid, and its
-//! text in the colours and sizes it chose. What it leaves unset is Ore's reading look: Ore's type
-//! at the size the person reads at ([`TextScale`]), the ink of the page it is on, a paragraph's
-//! room between blocks, and lists and quotes as Ore sets them.
-//!
-//! A page is drawn as the window reads it ([`shown`]): one that reads in both colour schemes, in
-//! the window's, with its own styles for it. Its colours were chosen for its colour scheme, so it
-//! is drawn on that scheme's page in either appearance ([`Scheme::pages`]): a page that sets
-//! colours without saying was made for a white one. A page that sets no colour takes the window's.
+//! A message's body as the reader shows it: its [`Document`] drawn as [`ore_page`] draws a page,
+//! one selection from top to bottom, in type at the size the person reads at.
 //!
 //! What a reply quotes of the conversation and the signature its sender closes with are trimmed,
-//! as Gmail trims them ([`ore_core::document::fresh`]): three dots on a quiet pill stand where they
-//! were, and show them there, and hide them again ([`trimmed`]).
+//! as Gmail trims them: three dots on a quiet pill stand where they were, and show them there,
+//! and hide them again, as the reader remembers for the open conversation. A link opens at once
+//! when nothing about it could mislead, else once the person has seen where it goes
+//! ([`links::press`]). Pictures on the web wait for the person, as the message allows.
 //!
 //! The body is keyed `reader-body-<message>`; each picture `reader-picture-<message>-<n>`, the
-//! n-th in reading order, as [`Document::images`] lists them.
+//! n-th in reading order, as [`Document::images`] lists them; the pill `reader-trimmed-<message>`
+//! and what it shows `reader-trimmed-<message>-content`.
 
-mod boxes;
-mod lists;
-mod pictures;
-mod tables;
-mod text;
-mod trimmed;
-
-use std::borrow::Cow;
-use std::cell::Cell;
-
-use ore_core::MessageId;
-use ore_core::document::{self, Alignment, Block, ColorScheme, Document, Fresh, Length, Look, Side, Space, fresh};
-use ore_ui::prose::{self, TextScale};
-use ore_ui::{Scheme, space};
-use rune::{Align, Color, El, TextStyle, col, el, hairline, row};
+use ore_core::document::{ColorScheme, Fresh, Href, SourceId};
+use ore_core::{Document, MessageId, document::Block};
+use ore_page::{Picture, Source};
+use ore_ui::Scheme;
+use rune::{El, Tx};
 use rune_kit::Kit;
 
-use crate::ReaderHost;
-use boxes::Sizing;
+use crate::{ReaderHost, links};
 
 /// `message`'s `document` as the window drawn with `scheme` reads it, keyed `reader-body-<id>`:
 /// whole, but for what it trims, which shows under its toggle while the person asks.
 pub(crate) fn view<H: ReaderHost>(host: &H, message: MessageId, document: &Document, scheme: &Scheme) -> El {
-    let shown = shown(document, &scheme.kit);
-    let said = fresh(shown);
-    if said.is_trimmed() {
-        view_fresh(host, message, shown, &said, scheme)
-    } else {
-        view_blocks(host, message, shown, &shown.blocks, scheme)
-    }
+    ore_page::view(host, Body(message), document, scheme, host.text_scale())
 }
 
 /// `document` as the window drawn with `k` reads it: in the window's colour scheme, where the page
 /// reads in both.
 pub(crate) fn shown<'d>(document: &'d Document, k: &Kit) -> &'d Document {
-    document.in_window(window(k))
+    ore_page::shown(document, k)
 }
 
 /// The colour scheme of the window drawn with `k`.
 pub(crate) fn window(k: &Kit) -> ColorScheme {
-    if k.dark { ColorScheme::Dark } else { ColorScheme::Light }
+    ore_page::window(k)
 }
 
 /// `blocks` of `document`, `message`'s page as [`shown`] reads it, as [`view`] shows the whole of
-/// it: what a chat's bubble shows of it while brief. Room at either end of them is left out: they
-/// start and end at the body's edges.
+/// it: what a chat's bubble shows of it while brief.
 pub(crate) fn view_blocks<'b, H: ReaderHost>(
     host: &H,
     message: MessageId,
@@ -72,8 +46,7 @@ pub(crate) fn view_blocks<'b, H: ReaderHost>(
     blocks: impl IntoIterator<Item = &'b Block>,
     scheme: &Scheme,
 ) -> El {
-    let page = Page::of(host, message, document, scheme);
-    page.body(page.part(blocks).unwrap_or_else(col))
+    ore_page::view_blocks(host, Body(message), document, blocks, scheme, host.text_scale())
 }
 
 /// `said`, what `message`'s page `document` says itself as [`shown`] reads it, and where it trims
@@ -85,232 +58,41 @@ pub(crate) fn view_fresh<H: ReaderHost>(
     said: &Fresh<'_>,
     scheme: &Scheme,
 ) -> El {
-    let page = Page::of(host, message, document, scheme);
-    page.body(page.fresh(said))
+    ore_page::view_fresh(host, Body(message), document, said, scheme, host.text_scale())
 }
 
-/// What a block takes from the boxes it sits in.
+/// A message's body, as a page the reader draws.
 #[derive(Clone, Copy, Debug)]
-struct Setting {
-    /// The ink of text the page gives no colour: the theme's, or muted in a quote.
-    ink: Color,
-    /// Where lines of text sit across, and with [`Alignment::boxes`] the boxes among them.
-    alignment: Alignment,
-    /// How wide the page made the column the blocks are in, in its points, as the widths it set
-    /// around them say: what a share of the column is a share of, as on the web. `None` where no
-    /// width says, the column being as wide as the reader's.
-    room: Option<f32>,
-}
+struct Body(MessageId);
 
-impl Setting {
-    /// The setting of a document's own blocks, drawn with `k`.
-    fn of(k: &Kit) -> Self {
-        Self { ink: k.c.text_base, alignment: Alignment::default(), room: None }
+impl<H: ReaderHost> Source<H> for Body {
+    fn key(self, part: &str) -> String {
+        format!("reader-{part}-{}", self.0.0)
     }
 
-    /// The setting inside a box that looks like `look`: its own alignment, once it sets one.
-    fn within(self, look: &Look) -> Self {
-        Self { alignment: look.alignment.unwrap_or(self.alignment), ..self }
+    fn picture(self, host: &H, source: SourceId) -> Picture<'_> {
+        host.picture(self.0, source)
     }
 
-    /// The setting of the blocks in a box of `look` that `sizing` sizes: in the room it leaves
-    /// inside, where its width is known.
-    fn inside(self, look: &Look, sizing: Sizing) -> Self {
-        Self { room: sizing.width(self.room).map(|width| boxes::room_inside(look, width)), ..self }
+    fn loads_remote_images(self, host: &H) -> bool {
+        crate::loads_remote_images(host, self.0)
     }
 
-    /// The setting of blocks set `by` points in from the column's edge, as a list's items and a
-    /// quote are.
-    fn indented(self, by: f32) -> Self {
-        Self { room: self.room.map(|room| (room - by).max(0.0)), ..self }
-    }
-}
-
-/// One message's document being drawn; its links and pictures call back into `H`.
-struct Page<'a, H> {
-    host: &'a H,
-    message: MessageId,
-    /// The page as the window reads it.
-    document: &'a Document,
-    /// The colour scheme of the window it is drawn in, which read it so.
-    window: ColorScheme,
-    loads_remote_images: bool,
-    /// How many pictures came before, in reading order: a picture's place keys it, as one
-    /// source can show more than once.
-    pictures: Cell<usize>,
-    scale: TextScale,
-    k: &'a Kit,
-}
-
-impl<'a, H: ReaderHost> Page<'a, H> {
-    /// `message`'s page `document`, as the window drawn with `scheme` reads it: on the page of
-    /// the colour scheme it was designed for, else in the window's.
-    fn of(host: &'a H, message: MessageId, document: &'a Document, scheme: &'a Scheme) -> Self {
-        let k = match document.color_scheme() {
-            Some(ColorScheme::Light) => &*scheme.pages.light,
-            Some(ColorScheme::Dark) => &*scheme.pages.dark,
-            None => &scheme.kit,
-        };
-        Self {
-            host,
-            message,
-            document,
-            window: window(&scheme.kit),
-            loads_remote_images: crate::loads_remote_images(host, message),
-            pictures: Cell::new(0),
-            scale: host.text_scale(),
-            k,
-        }
+    fn follows_links(self) -> bool {
+        true
     }
 
-    /// `content`, what the page shows, as the reader shows a body: keyed, as far from its edge
-    /// as a browser keeps a page's body when the page is designed, and one selection.
-    fn body(&self, content: El) -> El {
-        let body = content.key(format!("reader-body-{}", self.message.0)).w_full();
-        let body = if self.document.color_scheme().is_some() {
-            body.padding(space::SM).radius(self.k.radius.md).fill(self.k.c.page)
-        } else {
-            body
-        };
-        body.selection_group(true)
+    fn follow(self, host: &mut H, window: ColorScheme, href: &Href, tx: &mut Tx) {
+        links::press(host, self.0, window, href, tx);
     }
 
-    /// `blocks` one under another without the room at either end of them: they start and end at
-    /// the edges of what holds them. `None` when that leaves nothing.
-    fn part<'b>(&self, blocks: impl IntoIterator<Item = &'b Block>) -> Option<El> {
-        let mut blocks: Vec<&Block> = blocks.into_iter().collect();
-        let room = |block: &&Block| matches!(block, Block::Space(_));
-        while blocks.last().is_some_and(room) {
-            blocks.pop();
-        }
-        let first = blocks.iter().position(|block| !room(block))?;
-        Some(self.blocks(blocks.drain(first..), Setting::of(self.k)).w_full())
-    }
-}
-
-impl<H: ReaderHost> Page<'_, H> {
-    /// `blocks` one under another, as far apart as the room between them says.
-    fn blocks<'b>(&self, blocks: impl IntoIterator<Item = &'b Block>, setting: Setting) -> El {
-        self.stacked(col(), blocks, setting)
+    fn shows_trimmed(self, host: &H) -> bool {
+        host.reader().shows_trimmed(self.0)
     }
 
-    /// `element`, a column, with `blocks` one under another in it, a picture too wide for the line
-    /// it stands in on a line of its own. Text that touches the text beside it copies as its next
-    /// line, as a page's lines do; room between copies as a paragraph's blank line.
-    fn stacked<'b>(&self, element: El, blocks: impl IntoIterator<Item = &'b Block>, setting: Setting) -> El {
-        let blocks: Vec<Cow<'b, Block>> = blocks.into_iter().flat_map(|block| self.apart(block, setting)).collect();
-        let breaks = |beside: Option<&Cow<'b, Block>>| match beside.map(AsRef::as_ref) {
-            Some(Block::Paragraph(_) | Block::Heading(_)) => 1,
-            _ => 2,
-        };
-        element.children(blocks.iter().enumerate().filter_map(|(n, block)| {
-            let element = self.block(block, setting)?;
-            Some(match block.as_ref() {
-                Block::Paragraph(_) | Block::Heading(_) => {
-                    let before = n.checked_sub(1).and_then(|before| blocks.get(before));
-                    element.copy_breaks(breaks(before), breaks(blocks.get(n + 1)))
-                }
-                _ => element,
-            })
-        }))
+    fn turn_trimmed(self, host: &mut H) {
+        host.reader_mut().turn_trimmed(self.0);
     }
-
-    /// `block`, or `None` when it shows nothing: a picture that can't be shown and has no words.
-    fn block(&self, block: &Block, setting: Setting) -> Option<El> {
-        let (k, scale) = (self.k, self.scale);
-        Some(match block {
-            Block::Paragraph(text) => self.text(text, prose::body(k, scale), setting),
-            // A heading's size and leading, its words' weight: bold where the page left it so.
-            Block::Heading(heading) => {
-                let style =
-                    TextStyle { weight: prose::body(k, scale).weight, ..prose::heading(k, heading.level, scale) };
-                self.text(&heading.text, style, setting)
-            }
-            // Set as written: a line too long for the pane scrolls rather than breaks.
-            Block::Preformatted(text) => {
-                row().w_full().scroll_x().child(self.text(text, prose::preformatted(k, scale), setting).nowrap())
-            }
-            Block::Quote(inner) => self.quote(inner, setting),
-            Block::List(list) => self.list(list, setting),
-            Block::Table(table) => self.table(table, setting),
-            Block::Inline(atoms) => self.inline(atoms, setting),
-            Block::Image(image) => placed(self.picture(image, setting)?, &image.look, setting, true),
-            Block::Rule => hairline(k.c.border_base).w_full(),
-            Block::Frame(frame) => self.frame(frame, setting),
-            Block::Row(boxes) => self.row(boxes, setting),
-            Block::Space(space) => el().h(room(*space)),
-        })
-    }
-}
-
-/// How tall the room `space` keeps is: what the page set, and a paragraph's room at least where
-/// it fell back on the reader's.
-fn room(space: Space) -> f32 {
-    let paragraph = if space.paragraph { prose::BLOCK_GAP } else { 0.0 };
-    space.px.get().max(paragraph)
-}
-
-/// `element` placed across the column it is in by `look`: as its margins place it when it is
-/// `narrow`, narrower than the column can be (`auto` on both sides centres it, on the left alone
-/// puts it at the right), else where the boxes around it are aligned; a box as wide as the
-/// column fills it, its margins aside.
-fn placed(element: El, look: &Look, setting: Setting, narrow: bool) -> El {
-    use document::Margin::{Auto, Px};
-    let mut element = element;
-    if let Px(left) = look.margin_left {
-        element = element.ml(left.get());
-    }
-    if let Px(right) = look.margin_right {
-        element = element.mr(right.get());
-    }
-    if !narrow {
-        return element;
-    }
-    match (look.margin_left, look.margin_right) {
-        (Auto, Auto) => element.self_center(),
-        (Auto, _) => element.self_end(),
-        (_, Auto) => element.self_start(),
-        _ if setting.alignment.boxes => match setting.alignment.side {
-            Side::Left => element.self_start(),
-            Side::Center => element.self_center(),
-            Side::Right => element.self_end(),
-        },
-        _ => element,
-    }
-}
-
-/// Where lines sit across their box, as Rune aligns text.
-fn align(side: Side) -> Align {
-    match side {
-        Side::Left => Align::Start,
-        Side::Center => Align::Center,
-        Side::Right => Align::End,
-    }
-}
-
-/// A page's colour as Rune paints it: its sRGB channels in linear light.
-fn paint(color: document::Color) -> Color {
-    let channel = |value: u8| rune::color::srgb_decode(f32::from(value) / 255.0);
-    Color { r: channel(color.r), g: channel(color.g), b: channel(color.b), a: f32::from(color.a) / 255.0 }
-}
-
-/// How round a box's corners are drawn, top left first: as the page set them, a share of its
-/// shorter `side` for a percentage. With that side unknown, half or more draws the box's ends
-/// fully round and less draws square, there being nothing to take the share of.
-fn corners(look: &Look, side: Option<f32>) -> [f32; 4] {
-    /// Rounder than any box is tall: Rune draws the most a corner can be, a semicircle.
-    const ROUND: f32 = 100_000.0;
-    look.radius.map(|corner| match corner {
-        Length::Px(px) => px.get(),
-        Length::Percent(_) => {
-            let share = corner.fraction().unwrap_or(0.0);
-            match side {
-                Some(side) => share * side,
-                None if share >= 0.5 => ROUND,
-                None => 0.0,
-            }
-        }
-    })
 }
 
 #[cfg(test)]

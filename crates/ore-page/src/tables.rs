@@ -12,7 +12,7 @@ use rune::{El, GridTrack, col};
 use super::boxes::{Sizing, room_inside, taken_across};
 use super::pictures::NARROWEST_LINE;
 use super::{Page, Setting, placed};
-use crate::ReaderHost;
+use crate::Source;
 
 /// Intrinsic and declared sizing of one table column (CSS 2.1 §17.5.2.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -30,7 +30,7 @@ pub(super) struct ColSpec {
     pub holds: bool,
 }
 
-impl<H: ReaderHost> Page<'_, H> {
+impl<H: 'static, S: Source<H>> Page<'_, H, S> {
     /// `table` laid out on its grid and placed across its parent column as its margins or
     /// surrounding alignment ask.
     pub(super) fn table(&self, table: &Table, setting: Setting) -> El {
@@ -83,8 +83,8 @@ impl<H: ReaderHost> Page<'_, H> {
 }
 
 /// Computes per-column [`ColSpec`]s for `table` following W3C CSS 2.1 §17.5.2.2 Steps 1–3.
-pub(super) fn solve_specs<H: ReaderHost>(
-    page: &Page<'_, H>,
+pub(super) fn solve_specs<H: 'static, S: Source<H>>(
+    page: &Page<'_, H, S>,
     table: &Table,
     setting: Setting,
     depth: usize,
@@ -381,3 +381,6 @@ fn spanned(placed: &Placed<'_>, rooms: &[Option<f32>], spacing: f32) -> Option<f
     let across: f32 = columns.iter().copied().sum::<Option<f32>>()?;
     Some(across + spacing * placed.columns.saturating_sub(1) as f32)
 }
+
+#[cfg(test)]
+mod tests;

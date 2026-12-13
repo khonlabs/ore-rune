@@ -207,7 +207,7 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
                         .scroll(ScrollSpec::default())
                         .child(fields::header(host, id, writing, scheme, layer))
                         .child(fields::body::<H>(id, writing, scheme))
-                        .children(enclosed::view::<H>(id, writing, scheme)),
+                        .children(enclosed::view(host, id, writing, scheme)),
                 )
                 .children(files::chips::<H>(id, writing, scheme))
                 .children(assist::bar(host, id, writing, k, layer))

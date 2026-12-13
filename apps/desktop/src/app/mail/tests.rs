@@ -84,7 +84,10 @@ fn a_message_asked_for_with_no_mail_to_write_from_is_dropped_and_the_person_told
     for mail in
         [Mail::Failed("No folder.".to_owned()), Mail::Unopened(unopened()), Mail::ConfirmingStartOver(unopened())]
     {
-        assert_eq!(after(mail.clone(), MailEvent::Write(Box::new(to("ploy@ore.example")))), (mail, MailEffect::Unwritten));
+        assert_eq!(
+            after(mail.clone(), MailEvent::Write(Box::new(to("ploy@ore.example")))),
+            (mail, MailEffect::Unwritten)
+        );
     }
     // The mail couldn't be opened after all: what waited for it goes with it.
     let waiting = Mail::Opening(vec![to("ploy@ore.example")]);

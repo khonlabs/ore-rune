@@ -11,6 +11,7 @@ jiff.workspace = true
 ore-ai.workspace = true
 ore-calendar.workspace = true
 ore-core.workspace = true
+ore-page.workspace = true
 ore-ui.workspace = true
 rune.workspace = true
 rune-kit.workspace = true

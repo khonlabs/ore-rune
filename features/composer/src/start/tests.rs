@@ -170,7 +170,11 @@ fn what_a_draft_written_elsewhere_loses_is_said() {
     let elsewhere = message(&host.store, "lunch-re@example.com");
     open(&mut host, Request::Edit(elsewhere));
     let id = only(&host).0;
-    read(&mut host, id, Original { text: Some("Hi".to_owned()), html: Some("<p>Hi</p>".to_owned()), ..Original::default() });
+    read(
+        &mut host,
+        id,
+        Original { text: Some("Hi".to_owned()), html: Some("<p>Hi</p>".to_owned()), ..Original::default() },
+    );
     assert_eq!(alert_title(only(&host).2), Some("Formatting Not Kept"));
 
     let mut host = Host::new();
