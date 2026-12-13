@@ -106,6 +106,12 @@ impl ReaderHost for Host {
         gathering.stood_for(&self.store, chosen.iter().copied())
     }
 
+    fn read_together(&self, chosen: &[MessageId]) -> Vec<MessageId> {
+        let listed = self.store.messages_in(self.scope).into_owned();
+        let gathering = if self.conversations { self.store.gather(&listed) } else { Gathering::by_message(listed) };
+        gathering.read_together(&self.store, chosen.iter().copied())
+    }
+
     fn text_scale(&self) -> TextScale {
         self.text_scale
     }

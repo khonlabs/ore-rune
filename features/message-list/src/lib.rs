@@ -253,6 +253,13 @@ pub fn stood_for<H: MessageListHost>(host: &H, chosen: impl IntoIterator<Item = 
     rows(host).stood_for(host.store(), chosen)
 }
 
+/// The messages marking `chosen` read or unread marks ([`Gathering::read_together`]): while the
+/// host lists by conversation, the whole conversation each lies in, as its row reads unread while
+/// any of it is.
+pub fn read_together<H: MessageListHost>(host: &H, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
+    rows(host).read_together(host.store(), chosen)
+}
+
 /// What the toolbar calls what the list shows.
 pub fn title<H: MessageListHost>(host: &H) -> &str {
     match host.message_list().search.shown() {
