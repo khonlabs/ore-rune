@@ -64,11 +64,9 @@ fn apply(query: &mut SearchQuery, token: &Token) -> Option<Term> {
             "" => {}
             _ => return Some(word(&token.text)),
         },
-        "in" if value.is_empty() => {}
-        "in" => match location(value) {
-            Some(location) => query.location = Some(location),
-            None => return Some(word(&token.text)),
-        },
+        "in" | "label" if value.is_empty() => {}
+        // Gmail reads the two alike: a place of its own (`label:inbox`), else a label's name (`in:receipts`).
+        "in" | "label" => query.location = Some(location(value).unwrap_or_else(|| Location::Label(value.to_owned()))),
         "after" | "since" => query.after = Some(day(value)?),
         "before" => query.before = Some(day(value)?),
         "newer_than" | "newer" => query.after = Some(span(value)?),
@@ -84,6 +82,7 @@ fn field(key: &str) -> Option<Field> {
         "from" => Some(Field::From),
         "to" => Some(Field::To),
         "cc" => Some(Field::Cc),
+        "bcc" => Some(Field::Bcc),
         "subject" => Some(Field::Subject),
         "filename" => Some(Field::Filename),
         _ => None,

@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use crate::search::BodyIndex;
+use crate::search::{self, BodyIndex};
 use crate::server_search::{PAGE, SearchArea, SearchHits, ServerHits, ServerSearch};
 use crate::thread_search::ThreadSearch;
 use crate::{
@@ -34,10 +34,11 @@ impl MailStore {
         servers: ServerHits<'_>,
     ) -> Vec<MessageId> {
         let matcher = query.matcher(now, tz);
-        let area = match query.location {
+        let area = match &query.location {
             None => self.messages_in(scope),
-            Some(Location::Role(role)) => Cow::Owned(self.with_role(role)),
+            Some(Location::Role(role)) => Cow::Owned(self.with_role(*role)),
             Some(Location::Anywhere) => Cow::Owned(self.everything()),
+            Some(Location::Label(label)) => Cow::Owned(self.with_label(label)),
         };
         let hits: HashSet<MessageId> = servers.hits.iter().copied().collect();
         let shown = |id: &MessageId| {
@@ -47,6 +48,21 @@ impl MailStore {
             })
         };
         area.iter().copied().filter(shown).collect()
+    }
+
+    /// Every message in a label or folder `label` names ([`search::names`]), newest first.
+    fn with_label(&self, label: &str) -> Vec<MessageId> {
+        let lists: Vec<Cow<'_, [MessageId]>> = self
+            .mailboxes
+            .iter()
+            .filter(|m| search::names(label, m))
+            .map(|m| self.messages_in(Scope::Mailbox(m.id)))
+            .collect();
+        let lists: Vec<&[MessageId]> = lists.iter().map(AsRef::as_ref).collect();
+        let mut all = self.index.merge(&self.messages, &lists);
+        // A message wearing two labels of that name is listed by each; equal ids sort side by side.
+        all.dedup();
+        all
     }
 
     /// Where on `account`'s server a search for `query` from `scope` looks, as the store's own
@@ -64,9 +80,17 @@ impl MailStore {
             (!ids.is_empty()).then_some(SearchArea::Mailboxes(ids))
         };
         let flagged = || SearchQuery { flagged: query.flagged.or(Some(true)), ..query.clone() };
-        match query.location {
-            Some(Location::Role(role)) => return with_role(role).map(|area| (area, query.clone())),
+        match &query.location {
+            Some(Location::Role(role)) => return with_role(*role).map(|area| (area, query.clone())),
             Some(Location::Anywhere) => return Some((SearchArea::Anywhere, query.clone())),
+            Some(Location::Label(label)) => {
+                let ids: Vec<_> = self
+                    .mailboxes_of(account)
+                    .filter(|m| search::names(label, m))
+                    .filter_map(|m| m.remote.clone())
+                    .collect();
+                return (!ids.is_empty()).then(|| (SearchArea::Mailboxes(ids), query.clone()));
+            }
             None => {}
         }
         match scope {

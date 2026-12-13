@@ -1162,7 +1162,9 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
     ใหม่กว่านั้นที่ยังไม่มีหน้าไหนไปถึง แสดงไปก่อนหน้าถัดไปก็จะแทรกกลางแถวที่เห็นแล้ว; part ที่กำลังอ่านถือ frontier ของหน้าก่อน
     จนหน้านี้มา (ปล่อยระหว่างนั้นแถวเก่าจะโผล่แล้วหายอีก); part ที่ล้มหรือหมดแล้วไม่กั้น
 - **store** — `search_area(account, query, scope)` = ที่ที่ server ของ account ค้นแบบเดียวกับที่ store ค้นเอง (`in:` ก่อน แล้ว
-  scope; Flagged = All Mail + `is:flagged`; None เมื่อ account ไม่มีที่ให้ค้น เช่น `in:sent` ที่ไม่มี Sent บน server);
+  scope; Flagged = All Mail + `is:flagged`; `label:`/`in:` ที่ไม่ใช่ role = mailbox Custom ของ account ที่ `search::names` ตรง
+(ชื่อหรือ path, ไม่สนตัวพิมพ์, เว้นวรรค `/` `_` พิมพ์เป็น `-` แบบ Gmail); None เมื่อ account ไม่มีที่ให้ค้น เช่น `in:sent`
+ที่ไม่มี Sent บน server หรือ label ที่ไม่มี);
   `server_search(…)` ประกอบ `ServerSearch`; `take_hits(account, hits)` เก็บ header (change set ที่ชื่อ mailbox ไม่รู้จักถูกปฏิเสธ
   แบบ sync) คืน id ตามลำดับที่ server ให้; `search_frontier` = เวลาของ hit ใหม่สุดใน frontier ของหน้า;
   `search(…, ServerHits { hits, frontier })` รวม hit ของ server ที่ยังอยู่ในที่ที่ค้นและผ่านสิ่งที่ store ตัดสินเองได้

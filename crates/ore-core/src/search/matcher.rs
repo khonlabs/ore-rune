@@ -149,10 +149,11 @@ enum Held {
     /// To, Cc and Bcc.
     Recipients,
     Copied,
+    Blind,
     Files,
 }
 
-const HELD: usize = 5;
+const HELD: usize = 6;
 
 impl Part {
     fn of(field: Field) -> &'static [Part] {
@@ -162,6 +163,7 @@ impl Part {
             Field::From => &[Part::Held(Sender)],
             Field::To => &[Part::Held(Recipients)],
             Field::Cc => &[Part::Held(Copied)],
+            Field::Bcc => &[Part::Held(Blind)],
             Field::Subject => &[Part::Held(Subject)],
             Field::Filename => &[Part::Held(Files)],
         }
@@ -196,6 +198,7 @@ impl<'a> Document<'a> {
             Held::Sender => people(std::slice::from_ref(&m.from)),
             Held::Recipients => people(&[m.to.as_slice(), &m.cc, &m.bcc].concat()),
             Held::Copied => people(&m.cc),
+            Held::Blind => people(&m.bcc),
             Held::Files => Cow::Owned(m.files().map(|f| f.name.as_str()).collect::<Vec<_>>().join("\n")),
         }
     }

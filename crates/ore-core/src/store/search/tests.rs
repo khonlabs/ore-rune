@@ -267,3 +267,20 @@ fn what_a_server_has_of_a_conversation_joins_it_here() {
     let unlisted = vec![upserts(SyncScope::Mailbox(name("Elsewhere")), vec![header("4", &["Elsewhere"], 40)])];
     assert!(store.take_thread(HOME, unlisted).is_err(), "a mailbox the server hasn't listed is refused");
 }
+
+#[test]
+fn a_label_is_searched_where_it_is_kept() {
+    let mut store = filed();
+    store.apply_changes(HOME, upserts(inbox(), vec![header("pr-1", &["INBOX", "Projects"], 50)])).unwrap();
+    let pr_1 = named(&store, HOME, "pr-1");
+    let servers = ServerHits::default();
+
+    assert_eq!(search(&store, "label:projects", Scope::AllInboxes, servers), vec![pr_1]);
+    assert_eq!(search(&store, "in:PROJECTS", Scope::AllInboxes, servers), vec![pr_1], "in: reads it as a label");
+    assert!(search(&store, "label:receipts", Scope::AllMail, servers).is_empty(), "no label of that name");
+    assert_eq!(search(&store, "label:inbox", Scope::AllMail, servers).len(), 3, "Inbox is a place of Gmail's own");
+
+    let area = |input: &str| store.search_area(HOME, &query(input), Scope::AllInboxes).map(|(area, _)| area);
+    assert_eq!(area("invoice label:projects"), Some(SearchArea::Mailboxes(vec![name("Projects")])));
+    assert_eq!(area("invoice label:receipts"), None, "nowhere on the server to look");
+}

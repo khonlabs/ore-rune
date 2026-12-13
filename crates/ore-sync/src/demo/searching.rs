@@ -111,6 +111,7 @@ fn holds<'k>(kept: &Kept, term: &Term, body: &dyn Fn() -> &'k str) -> bool {
         Field::From => people(std::slice::from_ref(&header.from)),
         Field::To => people(&header.to),
         Field::Cc => people(&header.cc),
+        Field::Bcc => people(&header.bcc),
         Field::Subject => header.subject.clone(),
         Field::Filename => header.attachments.listed().iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join("\n"),
     };

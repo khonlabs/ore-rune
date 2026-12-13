@@ -231,6 +231,7 @@ fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<
                 Field::From => SearchKey::From(value),
                 Field::To => SearchKey::To(value),
                 Field::Cc => SearchKey::Cc(value),
+                Field::Bcc => SearchKey::Bcc(value),
                 Field::Subject => SearchKey::Subject(value),
                 Field::Filename => return Err(no_files()),
             };
