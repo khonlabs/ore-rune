@@ -23,7 +23,7 @@
 - [x] Threads (conversation) จาก provider hint + Message-ID/References ภายใต้ subject เดียวกัน; junk เข้า conversation ด้วย references ไม่ได้; reply ที่มาก่อน parent รวมครึ่งสองฝั่งเมื่อ parent มาถึง
 - [x] Scope ของรายการ: All Inboxes, Flagged, All Sent, All Mail, mailbox เดียว — index แบบ incremental (ใหม่สุดก่อน + unread count) ไม่ scan ทั้ง mailbox
 - [x] Batch intents: read, flag, archive, trash, junk, move to inbox, move, labels, delete forever — ตรวจทุกข้อความก่อนเปลี่ยน (ล้มหนึ่ง = ไม่เปลี่ยนเลย) และคืน `Undo` ที่ย้อนเฉพาะสิ่งที่ intent นั้นทำ
-- [x] Search query: คำ, "วลี", -ไม่เอา, OR, from: to: cc: subject: filename: has:attachment is:unread/read/flagged/starred in: after:/before: (รวมปี พ.ศ.) newer_than:/older_than:
+- [x] Search query: คำ, "วลี", -ไม่เอา, OR, from: to: cc: bcc: subject: filename: has:attachment is:unread/read/flagged/starred in: label: after:/before: (รวมปี พ.ศ.) newer_than:/older_than:
 - [x] Search ในหน่วยความจำ (`Matcher`, `MailStore::search`): ไม่สนตัวพิมพ์/วรรณยุกต์ละติน, prefix จากต้นคำ, ไทยหาได้กลางคำ, `word_ranges` สำหรับ highlight
 
 ## M2 — MIME (`crates/ore-mime`) ✅

@@ -246,6 +246,7 @@ fn kql_term(term: &Term) -> String {
         Field::From => "from:",
         Field::To => "to:",
         Field::Cc => "cc:",
+        Field::Bcc => "bcc:",
         Field::Subject => "subject:",
         Field::Filename => "attachment:",
     };

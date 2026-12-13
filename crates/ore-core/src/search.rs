@@ -2,9 +2,9 @@
 //! the parsed query for itself: the store in memory, the local full-text index, a server.
 //!
 //! Supports free text, `"exact phrases"`, `-excluded` terms, `OR` between terms, `from:` `to:`
-//! `cc:` `subject:` `filename:`, `has:attachment`, `is:unread|read|flagged|starred|unflagged`,
-//! `in:<role>|anywhere`, `after:`/`before:` (`2026/01/31`, `2026-01-31`, or a Buddhist Era year
-//! such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`).
+//! `cc:` `bcc:` `subject:` `filename:`, `has:attachment`, `is:unread|read|flagged|starred|unflagged`,
+//! `in:<role>|anywhere|<label>`, `label:<role>|<label>`, `after:`/`before:` (`2026/01/31`, `2026-01-31`, or a
+//! Buddhist Era year such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`).
 
 mod bodies;
 mod excerpt;
@@ -27,7 +27,7 @@ pub use matcher::{Matcher, Searchable};
 pub(crate) use text::words;
 pub use text::{Folded, Needle, Reach, fold, word_ranges};
 
-use crate::MailboxRole;
+use crate::{Mailbox, MailboxRole};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SearchQuery {
@@ -72,17 +72,38 @@ pub enum Field {
     From,
     To,
     Cc,
+    /// Known for mail sent from here only, as Gmail's `bcc:` is.
+    Bcc,
     Subject,
     Filename,
 }
 
-/// Where `in:` looks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Where `in:` or `label:` looks.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Location {
     /// Every account's mailbox with this role.
     Role(MailboxRole),
     /// Everywhere, Trash and Junk included.
     Anywhere,
+    /// Every account's label or folder of this name, as Gmail's `label:` reads it ([`names`]).
+    Label(String),
+}
+
+/// Whether `mailbox` is a label or folder of the person's that `label`, as typed after `label:`,
+/// names: its name or its whole path, letters in any case, and a space, a slash or an underscore
+/// typed as a hyphen, as Gmail writes them (`label:my-projects` for "My Projects").
+pub fn names(label: &str, mailbox: &Mailbox) -> bool {
+    let folded = |text: &str| -> String {
+        text.trim()
+            .chars()
+            .map(|c| if matches!(c, ' ' | '/' | '_') { '-' } else { c })
+            .collect::<String>()
+            .to_lowercase()
+    };
+    let wanted = folded(label);
+    mailbox.role == MailboxRole::Custom
+        && !wanted.is_empty()
+        && (folded(&mailbox.name) == wanted || (!mailbox.path.is_empty() && folded(&mailbox.path.join("/")) == wanted))
 }
 
 /// A date bound as typed: a calendar day, or a span back from whenever the search runs, so the

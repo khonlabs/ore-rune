@@ -83,6 +83,33 @@ fn filters_set_flags_and_place() {
 }
 
 #[test]
+fn labels_are_places_too() {
+    let label = |name: &str| Some(Location::Label(name.to_owned()));
+    assert_eq!(SearchQuery::parse("label:clients").location, label("clients"));
+    assert_eq!(SearchQuery::parse(r#"label:"My Projects""#).location, label("My Projects"));
+    // Gmail reads a place `in:` doesn't know as a label's name.
+    assert_eq!(SearchQuery::parse("in:receipts").location, label("receipts"));
+    assert_eq!(SearchQuery::parse("label:inbox").location, Some(Location::Role(MailboxRole::Inbox)));
+    assert!(SearchQuery::parse("label:").is_empty());
+}
+
+#[test]
+fn a_label_is_named_as_gmail_writes_it() {
+    let mut mailbox = Mailbox::new(crate::MailboxId(7), AccountId(1), MailboxRole::Custom, "My Projects");
+    for typed in ["my-projects", "My Projects", "MY_PROJECTS", " my-projects "] {
+        assert!(names(typed, &mailbox), "{typed:?}");
+    }
+    assert!(!names("projects", &mailbox));
+    assert!(!names("", &mailbox));
+    mailbox.path = vec!["Work".to_owned(), "My Projects".to_owned()];
+    assert!(names("work/my-projects", &mailbox));
+    assert!(names("work-my-projects", &mailbox));
+    assert!(names("my-projects", &mailbox));
+    mailbox.role = MailboxRole::Inbox;
+    assert!(!names("my-projects", &mailbox), "a role's mailbox is found by in:, not label:");
+}
+
+#[test]
 fn dates_keep_what_was_typed() {
     let query = SearchQuery::parse("after:2024/01/31 before:2024-3-1");
     assert_eq!(query.after, Some(DateBound::Day(date(2024, 1, 31))));
@@ -124,7 +151,7 @@ fn operators_still_being_typed_set_nothing() {
 
 #[test]
 fn unknown_operators_are_text() {
-    for input in ["re:budget", "10:30", "in:somewhere", "is:fun"] {
+    for input in ["re:budget", "10:30", "is:fun"] {
         assert_eq!(clauses(input), [[term(input)]]);
     }
 }
@@ -207,7 +234,8 @@ fn finds(input: &str, message: &Message, body: Option<&str>) -> bool {
 
 #[test]
 fn terms_match_their_fields() {
-    let m = message();
+    let mut m = message();
+    m.bcc = vec![Address::new("Tao", "tao@ore.example")];
     for input in [
         "budget",
         "BUDG",
@@ -215,6 +243,7 @@ fn terms_match_their_fields() {
         "from:ore.example",
         "to:mika",
         "cc:mika",
+        "bcc:tao",
         "subject:q4",
         "filename:q4.xls",
         "plann",
@@ -223,7 +252,17 @@ fn terms_match_their_fields() {
     ] {
         assert!(finds(input, &m, None), "{input:?} should find it");
     }
-    for input in ["udget", "from:nok", "cc:nok", "subject:planning", "filename:pdf", r#""budget q4""#, "meeting2"] {
+    for input in [
+        "udget",
+        "from:nok",
+        "cc:nok",
+        "bcc:nok",
+        "bcc:mika",
+        "subject:planning",
+        "filename:pdf",
+        r#""budget q4""#,
+        "meeting2",
+    ] {
         assert!(!finds(input, &m, None), "{input:?} should not find it");
     }
 }

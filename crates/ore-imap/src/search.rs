@@ -23,6 +23,8 @@ pub enum SearchKey {
     /// Text in To.
     To(String),
     Cc(String),
+    /// Text in Bcc: kept only on mail sent from the account.
+    Bcc(String),
     Subject(String),
     /// Text in the header field named first: a field Ore names itself, never one typed.
     Header(&'static str, String),
@@ -57,6 +59,7 @@ impl SearchKey {
             | Self::From(text)
             | Self::To(text)
             | Self::Cc(text)
+            | Self::Bcc(text)
             | Self::Subject(text)
             | Self::Header(_, text)
             | Self::GmailRaw(text) => !text.is_ascii(),
@@ -83,6 +86,7 @@ impl SearchKey {
             Self::From(text) => command.arg("FROM").string(text.as_bytes()),
             Self::To(text) => command.arg("TO").string(text.as_bytes()),
             Self::Cc(text) => command.arg("CC").string(text.as_bytes()),
+            Self::Bcc(text) => command.arg("BCC").string(text.as_bytes()),
             Self::Subject(text) => command.arg("SUBJECT").string(text.as_bytes()),
             Self::Header(field, text) => command.arg("HEADER").arg(field).string(text.as_bytes()),
             Self::Since(day) => command.arg("SINCE").arg(&imap_date(*day)),

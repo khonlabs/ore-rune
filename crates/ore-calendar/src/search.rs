@@ -217,6 +217,8 @@ impl Part {
             Field::Subject => &[Title],
             Field::From => &[Organizer],
             Field::To | Field::Cc => &[Guests],
+            // An invitation names no one blind.
+            Field::Bcc => &[],
             Field::Filename => &[Files],
         }
     }
