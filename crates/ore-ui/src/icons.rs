@@ -564,6 +564,13 @@ pub static INDENT_MORE: Icon = Icon {
 };
 
 /// Two quotation marks: words quoted.
+/// Insert Photo: a picture set among a message's words.
+pub static INSERT_PHOTO: Icon = Icon {
+    name: "ore-insert-photo",
+    view: 16.0,
+    body: r#"<rect x="2.5" y="3" width="11" height="10" rx="1.5" stroke="currentColor" stroke-width="1.2" fill="none"/><circle cx="6" cy="6.5" r="1.1" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M3 11.5L6.25 8.75L8.25 10.5L10.5 8.25L13 10.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 pub static QUOTE: Icon = Icon {
     name: "ore-quote",
     view: 16.0,

@@ -2,13 +2,14 @@
 //! writes it: a `<div>` a line, `<div><br></div>` for a blank one; lists as `<ul>` and `<ol>`,
 //! a nested list inside the one it nests in; a quote's lines in a `<blockquote>` set apart by a
 //! grey line, as Gmail sets one; and each run of text in the marks over it, a link outermost,
-//! then its colour, then bold, italic, underline and strikethrough. Web addresses typed outside
+//! then its colour, then bold, italic, underline and strikethrough; a picture as an `<img>` of
+//! its Content-ID, in place of the words that name it. Web addresses typed outside
 //! a link are links, as in text sent plain ([`linkify`](crate::linkify)).
 
 use std::ops::Range;
 
 use ore_core::Formatting;
-use ore_core::formatting::{Line, Mark};
+use ore_core::formatting::{Line, Mark, Marked};
 
 use crate::enclosing::QUOTE_STYLE;
 use crate::linkify::{escape_into, to_html};
@@ -93,7 +94,16 @@ fn inline(text: &str, range: Range<usize>, formatting: &Formatting, html: &mut S
     for run in cuts.windows(2) {
         let run = run[0]..run[1];
         let Some(words) = text.get(run.clone()) else { continue };
-        let marks: Vec<&Mark> = formatting.marks_over(run).map(|marked| &marked.mark).collect();
+        let over: Vec<&Marked> = formatting.marks_over(run.clone()).collect();
+        if let Some(picture) = over.iter().find(|marked| matches!(marked.mark, Mark::Picture(_))) {
+            if run.start == picture.range.start
+                && let (Mark::Picture(id), Some(named)) = (&picture.mark, text.get(picture.range.clone()))
+            {
+                picture_into(id, named, html);
+            }
+            continue;
+        }
+        let marks: Vec<&Mark> = over.iter().map(|marked| &marked.mark).collect();
         let link = marks.iter().find_map(|mark| match mark {
             Mark::Link(href) => Some(href.as_str()),
             _ => None,
@@ -134,6 +144,16 @@ fn inline(text: &str, range: Range<usize>, formatting: &Formatting, html: &mut S
             html.push_str(close);
         }
     }
+}
+
+/// The picture `id` as an `<img>` naming its file, from `named`, the `[image: name]` it is set over.
+fn picture_into(id: &str, named: &str, html: &mut String) {
+    let name = named.strip_prefix("[image: ").and_then(|rest| rest.strip_suffix(']')).unwrap_or_default();
+    html.push_str("<img src=\"cid:");
+    escape_into(id, html);
+    html.push_str("\" alt=\"");
+    escape_into(name, html);
+    html.push_str("\" style=\"max-width:100%\">");
 }
 
 #[cfg(test)]

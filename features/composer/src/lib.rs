@@ -37,6 +37,7 @@ mod keys;
 mod leaving;
 mod link;
 mod panel;
+mod pictures;
 mod scheduling;
 mod start;
 mod suggestions;
@@ -103,6 +104,9 @@ pub trait ComposerHost: 'static {
     /// How far picture `source` of composer `composer`'s enclosed page has come: one on the web
     /// the host won't fetch for it is [`Picture::Unavailable`].
     fn enclosed_picture(&self, composer: ComposerId, source: SourceId) -> Picture<'_>;
+    /// How far the picture `content_id` the person set in composer `composer`'s message has come
+    /// ([`Dock::pictures`]): decoded, it shows among the words; until then, its name does.
+    fn picture(&self, composer: ComposerId, content_id: &str) -> Picture<'_>;
 }
 
 /// Opens a composer for `request`, or brings forward the one already open for it. False when

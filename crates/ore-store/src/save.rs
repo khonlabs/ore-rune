@@ -19,6 +19,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use crate::codec::{Field, IMAP, SMTP, Tagged, key, list, micros, provider_tag, scope};
 use crate::enclosures::{self, Pictures};
 use crate::formattings;
+use crate::pictures::{self, Holder};
 use crate::{Error, chats, mutes, outbox, requests, scrub, search, secrets, snoozes};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
@@ -249,7 +250,8 @@ fn draft(tx: &Transaction<'_>, message: MessageId, draft: Option<&Draft>) -> Res
         enclosures::column(draft.enclosure.as_ref()),
         formattings::column(&draft.formatting),
     ])?;
-    enclosures::save_pictures(tx, Pictures::Draft, id, draft.enclosure.as_ref())
+    enclosures::save_pictures(tx, Pictures::Draft, id, draft.enclosure.as_ref())?;
+    pictures::save(tx, Holder::Draft, id, draft)
 }
 
 /// `message`'s copy on its server as it now stands, or none when it is known here alone.

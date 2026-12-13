@@ -8,7 +8,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 
 use crate::dock::{Composer, ComposerId, Dock};
 use crate::leaving::{ask_to_discard, close, send};
-use crate::writing::Writing;
+use crate::writing::{Place, Writing};
 use crate::{ComposerHost, Layers, assist, enclosed, fields, files, formatting, keys, scheduling};
 
 /// An expanded composer's size in the corner, in points.
@@ -206,7 +206,7 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
                         .min_h(0.0)
                         .scroll(ScrollSpec::default())
                         .child(fields::header(host, id, writing, scheme, layer))
-                        .child(fields::body::<H>(id, writing, scheme))
+                        .child(fields::body::<H>(host, id, writing, scheme))
                         .children(enclosed::view(host, id, writing, scheme)),
                 )
                 .children(files::chips::<H>(id, writing, scheme))
@@ -232,7 +232,7 @@ fn takes_files<H: ComposerHost>(panel: El, id: ComposerId, dropping: bool, k: &K
     let panel = panel
         .on_drop_files(move |host: &mut H, paths: &[std::path::PathBuf], _: &mut Tx| {
             host.dock_mut().expand(id);
-            files::expect(host, id, paths.to_vec());
+            files::expect(host, id, paths.to_vec(), Place::Files);
         })
         .on_drop_hover(move |host: &mut H, over: bool, _: &mut Tx| {
             if let Some(composer) = host.dock_mut().composer_mut(id) {
@@ -292,7 +292,8 @@ fn bar_button(button: IconButton, label: &str, help: &str) -> IconButton {
     button.variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label(label).help(help)
 }
 
-/// Send and Schedule Send, Attach, Write with AI and, apart from them, Discard.
+/// Send and Schedule Send, Attach, Insert Photo, Formatting Options, Write with AI and, apart from
+/// them, Discard.
 fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
     let can_send = writing.can_send();
     let mut send_button = Button::new("Send")
@@ -308,6 +309,10 @@ fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit
         .label("Attach Files…")
         .shortcut(keys::ATTACH.to_string())
         .on_press(move |_: &mut H, tx: &mut Tx| files::choose::<H>(id, tx));
+    let insert_photo = IconButton::new(&icons::INSERT_PHOTO)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Insert Photo…")
+        .on_press(move |_: &mut H, tx: &mut Tx| files::choose_pictures::<H>(id, tx));
     let formatting_options = IconButton::new(&icons::FORMATTING)
         .variant(IconButtonVariant::GhostMuted)
         .label("Formatting Options")
@@ -332,6 +337,7 @@ fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit
         .child(send_button.build(k).key(id.key("send")))
         .child(scheduling::button(host, id, writing, k, layer))
         .child(attach.build(k).key(id.key("attach")))
+        .child(insert_photo.build(k).key(id.key("insert-photo")))
         .child(formatting_options.build(k).key(id.key("formatting")))
         .children(assist::button(host, id, writing, k))
         .child(el().grow(1.0))

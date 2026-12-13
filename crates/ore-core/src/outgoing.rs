@@ -116,6 +116,8 @@ pub struct OutgoingMessage {
     pub text: String,
     /// How the person formatted `text` ([`Formatting`]): with any, it goes as HTML drawn from both.
     pub formatting: Formatting,
+    /// The pictures `formatting` sets in `text`, by Content-ID: they go with its HTML.
+    pub pictures: Vec<InlineImage>,
     /// `text` as HTML, where it was written as HTML rather than formatted here: it goes so, in
     /// place of what `formatting` would draw.
     pub html: Option<String>,

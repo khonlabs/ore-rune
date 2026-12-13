@@ -9,13 +9,15 @@ use crate::address::written;
 use crate::compose::normalized;
 use crate::formatting::Formatting;
 use crate::{
-    Account, AccountId, Address, DraftId, Enclosure, Message, OutgoingAttachment, OutgoingMessage, Prefill, Typed,
-    is_envelope_path, parse_typed, single_line,
+    Account, AccountId, Address, DraftId, Enclosure, InlineImage, Message, OutgoingAttachment, OutgoingMessage,
+    Prefill, Typed, is_envelope_path, parse_typed, single_line,
 };
 
 mod doubt;
+mod pictures;
 
 pub use doubt::Doubt;
+pub use pictures::picture_label;
 
 /// Most characters of a draft's text a list row shows under its subject.
 const PREVIEW_LEN: usize = 200;
@@ -39,6 +41,9 @@ pub struct Draft {
     pub text: String,
     /// How the person formatted `text`, beside it: what the message's HTML draws of it.
     pub formatting: Formatting,
+    /// The pictures set in `text` ([`Mark::Picture`](crate::formatting::Mark::Picture)), by
+    /// Content-ID; one no longer set there goes nowhere.
+    pub pictures: Vec<InlineImage>,
     pub files: Vec<OutgoingAttachment>,
     /// The message it answers, without angle brackets.
     pub in_reply_to: Option<String>,
@@ -92,6 +97,7 @@ impl Draft {
             subject: single_line(&prefill.subject).trim().to_owned(),
             text: format!("{}{block}", normalized(&prefill.body)),
             formatting: Formatting::default(),
+            pictures: Vec::new(),
             files: Vec::new(),
             in_reply_to: prefill.in_reply_to.clone(),
             references: prefill.references.clone(),
@@ -121,6 +127,7 @@ impl Draft {
             subject: single_line(&message.subject).trim().to_owned(),
             text: normalized(text),
             formatting: Formatting::default(),
+            pictures: Vec::new(),
             files,
             in_reply_to: message.in_reply_to.clone(),
             references: message.references.clone(),
@@ -250,6 +257,7 @@ impl Draft {
             subject: self.subject.clone(),
             text: self.text.clone(),
             formatting: self.formatting.clone(),
+            pictures: self.pictures.clone(),
             html: None,
             enclosure: self.enclosure.clone(),
             in_reply_to: self.in_reply_to.clone(),

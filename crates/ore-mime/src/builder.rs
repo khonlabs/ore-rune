@@ -4,9 +4,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use ore_core::{
-    Address, Enclosure, Envelope, InlineImage, OutgoingAttachment, OutgoingMessage, Stamp, addr_spec, single_line,
-};
+use ore_core::{Address, Envelope, InlineImage, OutgoingAttachment, OutgoingMessage, Stamp, addr_spec, single_line};
 
 use crate::address;
 use crate::content_id;
@@ -246,11 +244,15 @@ fn body_entity(message: &OutgoingMessage, boundaries: &mut Boundaries) -> Entity
     let main = match (own, &message.enclosure) {
         (own, Some(enclosure)) => {
             let own = own.unwrap_or_else(|| enclosing::lines(&message.text));
-            let html = text_entity("html", &enclosing::html(&own, enclosure));
-            let html = with_pictures(html, enclosure, boundaries);
+            let html = enclosing::html(&own, enclosure);
+            let pictures = message.pictures.iter().chain(&enclosure.images);
+            let html = with_pictures(&html, pictures, boundaries);
             multipart("alternative", vec![text, html], boundaries)
         }
-        (Some(html), None) => multipart("alternative", vec![text, text_entity("html", &html)], boundaries),
+        (Some(html), None) => {
+            let html = with_pictures(&html, message.pictures.iter(), boundaries);
+            multipart("alternative", vec![text, html], boundaries)
+        }
         (None, None) => text,
     };
     if message.attachments.is_empty() {
@@ -261,17 +263,20 @@ fn body_entity(message: &OutgoingMessage, boundaries: &mut Boundaries) -> Entity
     multipart("mixed", parts, boundaries)
 }
 
-/// `html` with the pictures of `enclosure` it shows, as one `multipart/related`; `html` alone when it
-/// shows none. A picture goes under the Content-ID its `cid:` address names, as
-/// [`enclosing::enclosable`] writes those.
-fn with_pictures(html: Entity, enclosure: &Enclosure, boundaries: &mut Boundaries) -> Entity {
-    let shown = enclosure.html.as_deref().map(content_id::referenced).unwrap_or_default();
-    let pictures: Vec<Entity> = enclosure
-        .images
-        .iter()
+/// `html` with those of `pictures` it shows, the person's own and those of the message it encloses,
+/// as one `multipart/related`; `html` alone when it shows none. A picture goes under the
+/// Content-ID its `cid:` address names, as [`enclosing::enclosable`] and the composer write those.
+fn with_pictures<'a>(
+    html: &str,
+    pictures: impl Iterator<Item = &'a InlineImage>,
+    boundaries: &mut Boundaries,
+) -> Entity {
+    let shown = content_id::referenced(html);
+    let pictures: Vec<Entity> = pictures
         .filter(|image| enclosing::is_plain_id(&image.content_id) && shown.contains(&image.content_id))
         .map(picture_entity)
         .collect();
+    let html = text_entity("html", html);
     if pictures.is_empty() {
         return html;
     }

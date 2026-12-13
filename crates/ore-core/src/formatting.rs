@@ -1,6 +1,7 @@
 //! How the person formatted what they wrote, as Gmail's formatting bar formats it: marks over
 //! ranges of the text (bold, italic, underline, strikethrough, a link, a colour) and what each line
-//! is (a paragraph, an item of a bulleted or numbered list, a line of a quote). It lives beside the
+//! is (a paragraph, an item of a bulleted or numbered list, a line of a quote), and the pictures
+//! set among the words. It lives beside the
 //! text and never inside it, so everything that reads the text reads it as it was: the HTML a
 //! message goes with is drawn from both ([`ore_mime`'s `formatted`]), and its plain text marks
 //! lists and quotes as plain text does ([`Formatting::plain`]).
@@ -34,6 +35,10 @@ pub enum Mark {
     Link(String),
     /// Text in this colour, `#rrggbb`.
     Color(String),
+    /// A picture shown in place of the text it marks, by its Content-ID among the draft's
+    /// pictures ([`crate::Draft::pictures`]). The text it marks reads `[image: name]`, as Gmail
+    /// writes a picture in plain text.
+    Picture(String),
 }
 
 /// What a line is.

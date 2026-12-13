@@ -135,7 +135,7 @@ fn sending_waits_for_someone_to_send_to_and_for_files_on_their_way() {
     type_in(&mut writing, Field::Cc, "ploy@ore.example", 1.0);
     assert!(writing.can_send(), "anyone in To, Cc or Bcc");
 
-    let attempt = writing.expect(vec!["plan.pdf".to_owned(), "film.mov".to_owned()]);
+    let attempt = writing.expect(vec!["plan.pdf".to_owned(), "film.mov".to_owned()], Place::Files);
     assert!(!writing.can_send());
     let unreadable = || Err(Unattached::Unreadable("plan.pdf".to_owned()));
     assert_eq!(writing.came(attempt, 0, unreadable(), 2.0), [], "said once the last has come");

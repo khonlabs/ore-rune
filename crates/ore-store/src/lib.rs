@@ -34,6 +34,7 @@ mod load;
 mod logos;
 mod mutes;
 mod outbox;
+mod pictures;
 mod requests;
 mod save;
 mod schema;

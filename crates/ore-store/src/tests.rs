@@ -41,6 +41,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE outbox_image; DROP TABLE draft_image; ALTER TABLE outbox DROP COLUMN enclosure; \
      ALTER TABLE draft DROP COLUMN enclosure;",
     "ALTER TABLE outbox DROP COLUMN formatting; ALTER TABLE draft DROP COLUMN formatting;",
+    "DROP TABLE outbox_picture; DROP TABLE draft_picture;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -570,6 +571,11 @@ pub(crate) fn drafting(files: &[(&str, &[u8])]) -> (MailStore, Draft) {
         ],
         lines: vec![Line::Bullet(1)],
     };
+    draft.pictures = vec![InlineImage {
+        content_id: "ore_1_d1".to_owned(),
+        mime_type: "image/png".to_owned(),
+        data: Arc::from(&b"cat"[..]),
+    }];
     let file = |(name, data): &(&str, &[u8])| OutgoingAttachment {
         name: (*name).to_owned(),
         mime_type: "text/plain".to_owned(),
@@ -623,6 +629,26 @@ fn a_draft_saved_again_keeps_only_the_files_it_still_has() {
 }
 
 #[test]
+fn a_draft_saved_again_keeps_the_pictures_set_in_it_and_no_others() {
+    let (mut store, mut draft) = drafting(&[]);
+    let id = store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(rows(&db, "draft_picture", id), 1);
+
+    let dog = InlineImage {
+        content_id: "ore_2_d1".to_owned(),
+        mime_type: "image/jpeg".to_owned(),
+        data: Arc::from(&b"dog"[..]),
+    };
+    draft.pictures = vec![dog];
+    store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(rows(&db, "draft_picture", id), 1, "the one taken out is gone");
+    assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
+}
+
+#[test]
 fn a_discarded_draft_leaves_nothing_behind() {
     let (mut store, draft) = drafting(&[("plan.txt", b"plan")]);
     let id = store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
@@ -630,7 +656,7 @@ fn a_discarded_draft_leaves_nothing_behind() {
     db.save(&store.take_changes()).unwrap();
     store.discard_draft(&draft.id, None, fixture::DAY0);
     db.save(&store.take_changes()).unwrap();
-    for table in ["draft", "file", "body"] {
+    for table in ["draft", "file", "body", "draft_picture"] {
         assert_eq!(rows(&db, table, id), 0, "{table}");
     }
     assert!(db.load().unwrap().messages.is_empty());
