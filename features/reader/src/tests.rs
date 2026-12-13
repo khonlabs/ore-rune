@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use ore_core::document::{
     Atom, Block, Image as Placed, ImageSource, Length, LinkSpan, List, ListKind, Px, RemoteContent, Space, Text,
@@ -350,12 +351,16 @@ pub(crate) fn texts(rt: &Runtime<Host>) -> Vec<String> {
     rt.elements().into_iter().filter(|element| !element.exiting).filter_map(|element| element.text).collect()
 }
 
-/// A logo, decoded.
+/// A logo, ready to draw: the image threads wake the window once it is, a moment after
+/// [`Image::wait`] sees it decoded.
 pub(crate) fn logo() -> Image {
     let svg =
         br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="32"/></svg>"#;
-    let logo = ImageCache::new(Arc::new(|| {})).load(&svg[..]);
-    logo.wait().expect("the logo decodes");
+    let (wake, woken) = mpsc::channel();
+    // Once the test is over, nobody listens.
+    let logo = ImageCache::new(Arc::new(move || wake.send(()).unwrap_or(()))).load(&svg[..]);
+    woken.recv_timeout(Duration::from_secs(10)).expect("the logo decodes");
+    assert!(logo.is_ready() && logo.error().is_none(), "the logo is ready to draw");
     logo
 }
 

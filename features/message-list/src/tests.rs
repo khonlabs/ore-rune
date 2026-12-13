@@ -644,8 +644,12 @@ fn a_row_shows_its_senders_logo_where_the_host_has_one_and_initials_elsewhere() 
     let [initials, others] = [ids[0], other].map(|id| face_fill(&rt, id));
 
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64"/></svg>"#;
-    let logo = ImageCache::new(std::sync::Arc::new(|| {})).load(&svg[..]);
-    logo.wait().unwrap();
+    // Drawn once ready, which the image threads say by waking the window, a moment after
+    // `Image::wait` sees it decoded.
+    let (wake, woken) = std::sync::mpsc::channel();
+    let logo = ImageCache::new(std::sync::Arc::new(move || wake.send(()).unwrap_or(()))).load(&svg[..]);
+    woken.recv_timeout(std::time::Duration::from_secs(10)).expect("the logo decodes");
+    assert!(logo.is_ready() && logo.error().is_none(), "the logo is ready to draw");
     let first = sender(ids[0]);
     rt.update(|s, _| {
         s.logos.insert(first, logo);
