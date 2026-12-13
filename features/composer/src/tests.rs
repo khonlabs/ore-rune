@@ -421,7 +421,7 @@ fn text_dropped_on_a_field_goes_in_where_it_was_let_go() {
     settle(&mut rt);
     assert_eq!(only(&rt).draft.to, "ploy@x.com, anan@y.com, nok@z.com", "entries join after those there");
     command(&mut rt, Key::Command('z'), false, false);
-    assert_eq!(only(&rt).edit(Field::To).text, "ploy@x.com", "a drop undoes as one");
+    assert_eq!(only(&rt).edit(Field::To).text.trim_end(), "ploy@x.com", "a drop undoes as one");
 
     rt.drop_text("Line two\n", Some(start_of(&rt, "composer-1-body/input")));
     settle(&mut rt);

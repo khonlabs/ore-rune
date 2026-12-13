@@ -2,7 +2,7 @@
 //! shows, and Subject, each a quiet label beside its field over a hairline; then the message. The
 //! address fields suggest people as they are typed in ([`suggestions`]).
 
-use ore_core::{Account, AccountId, ends_line, joined_lines, pasted_entries, with_entries};
+use ore_core::{Account, AccountId, ends_line, joined_lines, pasted_entries};
 use ore_ui::{Scheme, space};
 use rune::{AutoComplete, ClipboardContent, El, KeyEvent, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextArea, TextInput};
@@ -10,7 +10,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, St
 use crate::asking::{Asking, ask, stop_asking};
 use crate::dock::ComposerId;
 use crate::writing::{Field, Place, Writing};
-use crate::{ComposerHost, files, formatting, pictures, suggestions};
+use crate::{ComposerHost, files, formatting, pictures, recipients, suggestions};
 
 /// The labels' column, wide enough for "Subject".
 const LABEL_WIDTH: f32 = 7.0 * space::GRID;
@@ -66,7 +66,9 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
         .reveal_caret_on_focus(true)
         .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, Field::Body))
         .on_change(move |host: &mut H, tx: &mut Tx| typed(host, id, Field::Body, tx.clock()))
-        .on_focus_change(move |host: &mut H, focused, _: &mut Tx| entered(host, id, Field::Body, focused))
+        .on_focus_change(move |host: &mut H, focused, tx: &mut Tx| {
+            entered(host, id, Field::Body, focused, tx.clock());
+        })
         .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
             pictures::pasted(host, id, content, tx.clock())
         })
@@ -106,6 +108,8 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
     };
     if suggestions::takes_people(field) {
         input = input
+            // A person's chip copies as their address, not the name it shows.
+            .pill_copy_text(|entry| Some(entry.to_owned()))
             .auto_complete(AutoComplete::List)
             .active_descendant(suggestions::active_row(id, writing, field))
             .on_key(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| {
@@ -120,9 +124,9 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
                 suggestions::suggest(host, id, field);
             }
         })
-        .on_focus_change(move |host: &mut H, focused, _: &mut Tx| entered(host, id, field, focused))
-        .on_input_paste(move |host: &mut H, content: &ClipboardContent, _: &mut Tx| {
-            pasted(host, id, field, content.text())
+        .on_focus_change(move |host: &mut H, focused, tx: &mut Tx| entered(host, id, field, focused, tx.clock()))
+        .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
+            pasted(host, id, field, content.text(), tx.clock())
         })
         .build(k)
         .key(id.key(key(field)))
@@ -164,9 +168,10 @@ fn dropped<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, text: &s
     let end = edit.text.len();
     let added = match field {
         Field::To | Field::Cc | Field::Bcc => {
-            let entries = with_entries(&edit.text, text);
-            edit.set_selection(0, end);
-            entries
+            recipients::add(edit, text);
+            writing.focus(field);
+            writing.typed(field, now);
+            return;
         }
         Field::Subject => {
             edit.set_caret(at.unwrap_or(end));
@@ -193,15 +198,20 @@ fn editor_key(id: ComposerId, field: Field) -> String {
 /// space, in an address field it starts the next entry, where the field alone would drop the
 /// breaks and run the words either side together. `false`, for the field's own paste, when there
 /// is no break.
-fn pasted<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, text: &str) -> bool {
+fn pasted<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, text: &str, now: f64) -> bool {
     if !text.contains(ends_line) {
         return false;
     }
-    let one_line = match field {
-        Field::To | Field::Cc | Field::Bcc => pasted_entries(text),
-        Field::Subject | Field::Body => joined_lines(text),
-    };
-    host.dock_mut().edit_mut(id, field).paste(&one_line);
+    let Some(writing) = host.dock_mut().writing_mut(id) else { return true };
+    match field {
+        Field::To | Field::Cc | Field::Bcc => {
+            recipients::add(writing.edit_mut(field), &pasted_entries(text));
+            writing.typed(field, now);
+        }
+        Field::Subject | Field::Body => {
+            writing.edit_mut(field).paste(&joined_lines(text));
+        }
+    }
     true
 }
 
@@ -286,9 +296,12 @@ fn toggle_bcc<H: ComposerHost>(host: &mut H, id: ComposerId) {
 
 /// The keyboard came to composer `id`'s `field`: it goes back there when the composer is expanded
 /// again.
-fn entered<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, focused: bool) {
-    if let Some(writing) = host.dock_mut().writing_mut(id).filter(|_| focused) {
+fn entered<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, focused: bool, now: f64) {
+    let Some(writing) = host.dock_mut().writing_mut(id) else { return };
+    if focused {
         writing.entered(field);
+    } else {
+        writing.left(field, now);
     }
 }
 

@@ -147,7 +147,8 @@ ore-rune/
 │   │                       autosave (state machine `Saving`), ปิด/ทิ้ง/ส่ง, ผู้ช่วยเขียน (`assist`: state machine `Assist`,
 │   │                       Write / Rewrite › (รวม Translate To ›), ⌘J), คำแนะนำผู้รับใน To/Cc/Bcc แบบ Gmail
 │   │                       (`suggestions`: `Writing::suggesting`, `ComposerHost::people_matching`, PopupList ใต้ field;
-│   │                       ↑/↓ เลื่อน, Return/Tab ใส่ `ชื่อ <address>, `, Escape ปิด; ไม่แนะนำคนที่อยู่ใน To/Cc/Bcc แล้ว),
+│   │                       ↑/↓ เลื่อน, Return/Tab ใส่คนนั้นเป็นชิป, Escape ปิด; ไม่แนะนำคนที่อยู่ใน To/Cc/Bcc แล้ว),
+│   │                       ผู้รับเป็นชิปแบบ Gmail (`recipients`: pill ของ Rune ต่อคน),
 │   │                       Schedule Send ข้างปุ่ม Send (`scheduling`: เมนูเวลา + dialog Pick Date & Time…,
 │   │                       `ComposerHost::schedule`), แถบรูปแบบข้อความแบบ Gmail (`formatting`, `link`)
 │   ├── assistant/          ore-feature-assistant: แชตข้างเมล (`Panel`: แชตต่อ conversation หรือชุดเมลที่เลือก, state machine
@@ -1970,6 +1971,13 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     `<field>/value/input` หรือ `<body>/input`) แล้วใส่ตรงนั้น — Subject บรรทัดเดียว (`joined_lines`), body ตามที่เป็น;
     field address ต่อท้าย entry ที่มีอยู่ (`with_entries`) เพราะวางกลาง entry อื่นจะทำให้ทั้งคู่เสีย; field นั้นได้ keyboard,
     undo ได้ทีละครั้ง; ลากไฟล์ (พร้อมข้อความ) ยังไปที่การแนบไฟล์ของ composer
+  - ผู้รับเป็นชิปแบบ Gmail (`recipients.rs`): แต่ละคนใน To/Cc/Bcc เป็น `Mark::Pill` ของ Rune ที่ id คือ entry ตามที่ส่ง
+    (`Ploy Srisuk <ploy@example.com>`) และแสดงชื่อ (ไม่มีชื่อก็ address) — caret ข้ามทั้งชิป, Backspace ลบทั้งคน, copy ได้
+    address (`pill_copy_text`). draft ยังเก็บ field เป็นข้อความ (`recipients::field`: id ของชิปกับคำที่พิมพ์ คั่นด้วย comma).
+    entry กลายเป็นชิปเมื่อจบแล้ว (`ore_core::finished_entries`: หลัง `,` `;` `>` หรือ address ครบแล้วตามด้วยช่องว่าง — ที่ยัง
+    พิมพ์อยู่อย่าง `ploy@x.co` ไม่นับ), เมื่อเลือกจากคำแนะนำ, เมื่อวาง/ลากมา, และทุก entry ที่เป็น address เมื่อออกจาก field;
+    ที่ไม่ใช่ address คงเป็นคำให้ผู้ใช้แก้. การเปลี่ยนเป็นชิปทำในตัว editor เดิม (`replace_text_recorded` แล้ว `set_marks`)
+    จึงเป็น undo หนึ่งครั้งและประวัติก่อนหน้ายังอยู่
 - **autosave (`autosave.rs`)** — state machine `Saving`: เก็บ `PAUSE` (0.5 s) หลังหยุดพิมพ์ และทุก `LONGEST` (5 s) ระหว่างพิมพ์ต่อ
   งานเขียนยาว ๆ จึงไม่เสี่ยงทั้งก้อน; ปิด composer เก็บที่ยังไม่เก็บทันที และ draft ที่ไม่เหลืออะไรถูกทิ้ง ไม่ค้างใน Drafts
 - **ไฟล์ที่แนบ** — จาก file dialog ของระบบ (⇧⌘A, ปุ่ม) หรือลากมาวาง → `ComposerHost::read_files` → app อ่านทีละไฟล์บน worker
@@ -2449,7 +2457,8 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   ทั้งหมด) ไม่นับเมลใน Junk และไม่เคยนับ Bcc; `meet_guests` = ผู้จัด (ยกเว้นผู้ใช้) และแขก (ยกเว้นผู้ใช้และห้อง) ของ event ที่
   ไม่ถูกยกเลิก. ข้อความในช่อง address (แขกของ event และ To/Cc/Bcc ของ composer ใช้ตัวเดียวกัน, `address/typing.rs`):
   `typing_entry` = ส่วนที่กำลังพิมพ์ (หลัง `,` `;` `>` หรือ address ที่ครบแล้ว, อย่างน้อย 2 ตัว;
-  ไม่มีก็ `None`), `choosing_entry(typed, person)` แทนส่วนนั้นด้วย `ชื่อ <address>` (ชื่อที่ต้อง quote ถูก quote — อ่านกลับด้วย
+  ไม่มีก็ `None`), `finished_entries` = แบ่งส่วนที่จบแล้ว (เป็นชิปของ composer ได้) กับส่วนที่กำลังพิมพ์,
+  `choosing_entry(typed, person)` แทนส่วนนั้นด้วย `ชื่อ <address>` (ชื่อที่ต้อง quote ถูก quote — อ่านกลับด้วย
   `read_guests` ได้คนเดิม). app (`App::people_matching`) สร้าง `People` จากปฏิทินและเมล 2,000 ฉบับล่าสุดทุกครั้งที่ถาม แล้ว
   `forget` ทุก address ของผู้ใช้ (`senders()` ของทุก account ตอนนั้น) — งานในหน่วยความจำที่มีขอบเขต ทำทุกตัวอักษรได้
   ไม่ต้องหน่วง

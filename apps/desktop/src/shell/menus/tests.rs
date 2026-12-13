@@ -396,7 +396,8 @@ fn open_event_shows_the_picked_events_details_and_email_guests_writes_to_them_fr
     assert!(rt.find("calendar-details").is_none(), "the details make way for the message");
     assert!(rt.find("composer-1-page").is_some());
     let to = words_in(&rt, "composer-1-to");
-    for guest in ["ploy@ore.example", "mika@ore.example", "anan@example.org"] {
+    // Each guest a chip, shown by name.
+    for guest in ["Ploy Srisuk", "Mika Lindqvist", "Anan Thongdee"] {
         assert!(to.contains(guest), "{guest} in {to:?}");
     }
     assert!(!to.contains("demo.example"), "not the account itself: {to:?}");
