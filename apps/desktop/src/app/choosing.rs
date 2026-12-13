@@ -37,11 +37,12 @@ impl App {
         self.open_message(message);
     }
 
-    /// The scope to open `message` in: the one the list shows when it is among its rows, else every
+    /// The scope to open `message` in: the one the list shows when it shows it, as a row or a
+    /// message of a conversation's, else every
     /// Inbox while it waits in one, else a mailbox it is filed in. None once it is gone.
     pub(crate) fn scope_showing(&self, message: MessageId) -> Option<Scope> {
         let filed = &self.store.message(message)?.mailboxes;
-        if message_list::rows(self).contains(&message) {
+        if message_list::rows(self).shows(message) {
             return Some(self.scope);
         }
         let role = |mailbox: &MailboxId| self.store.mailbox(*mailbox).map(|mailbox| mailbox.role);

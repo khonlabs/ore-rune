@@ -142,19 +142,46 @@ impl Notices {
     }
 }
 
-/// What `action` did to `count` messages, as its notice says it: "Archived", "Moved 3 messages
-/// to Trash", "Snoozed until Mon 14 Dec, 08:00", "Muted". `None` for what shows where it happened (read,
-/// flagged, labelled) and for what can't be taken back.
-pub(crate) fn what_changed(store: &MailStore, action: &Action, count: usize) -> Option<String> {
+/// What a notice counts: messages, or conversations while the list is by conversation, as Gmail
+/// says "Archived 2 conversations".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Counted {
+    Messages(usize),
+    Conversations(usize),
+}
+
+impl Counted {
+    fn is_one(self) -> bool {
+        matches!(self, Self::Messages(1) | Self::Conversations(1))
+    }
+}
+
+impl std::fmt::Display for Counted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::Messages(1) => write!(f, "1 message"),
+            Self::Messages(n) => write!(f, "{n} messages"),
+            Self::Conversations(1) => write!(f, "1 conversation"),
+            Self::Conversations(n) => write!(f, "{n} conversations"),
+        }
+    }
+}
+
+/// What `action` did to the `counted` messages or conversations, as its notice says it:
+/// "Archived", "Moved 3 messages to Trash", "Archived 2 conversations", "Snoozed until Mon 14 Dec,
+/// 08:00", "Muted". `None` for what shows where it happened (read, flagged, labelled) and for what
+/// can't be taken back.
+pub(crate) fn what_changed(store: &MailStore, action: &Action, counted: Counted) -> Option<String> {
+    let one = counted.is_one();
     let to = match action {
-        Action::Archive if count == 1 => return Some("Archived".to_owned()),
-        Action::Archive => return Some(format!("Archived {count} messages")),
+        Action::Archive if one => return Some("Archived".to_owned()),
+        Action::Archive => return Some(format!("Archived {counted}")),
         Action::Snooze { until } => {
             let until = ore_ui::format::coming(*until, ore_ui::format::now());
-            return Some(if count == 1 {
+            return Some(if one {
                 format!("Snoozed until {until}")
             } else {
-                format!("Snoozed {count} messages until {until}")
+                format!("Snoozed {counted} until {until}")
             });
         }
         // A conversation is muted whole, however many of its messages there are.
@@ -170,7 +197,7 @@ pub(crate) fn what_changed(store: &MailStore, action: &Action, count: usize) -> 
         | Action::Labels { .. }
         | Action::DeleteForever => return None,
     };
-    Some(if count == 1 { format!("Moved to {to}") } else { format!("Moved {count} messages to {to}") })
+    Some(if one { format!("Moved to {to}") } else { format!("Moved {counted} to {to}") })
 }
 
 #[cfg(test)]

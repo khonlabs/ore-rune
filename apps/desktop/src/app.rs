@@ -44,7 +44,7 @@ use std::sync::Arc;
 use ore_calendar::store::CalendarStore;
 use ore_core::search::BodyHits;
 use ore_core::selection::Event;
-use ore_core::{MailIntent, MailStore, Scope, Selection, StoreError, fixture};
+use ore_core::{MailIntent, MailStore, Scope, Selection, StoreError, Undo, fixture};
 use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, BodySearch, ExcerptRequest, MessageList};
@@ -742,13 +742,24 @@ impl App {
             Err(err) => return self.report(err),
         };
         if !undo.is_empty() {
-            let what = notices::what_changed(&self.store, &intent.action, undo.messages().count());
+            let what = notices::what_changed(&self.store, &intent.action, self.counted(&undo));
             let change = self.history.record(Change::Mail(undo));
             if let Some(what) = what {
                 self.notices.say(Notice::Changed { what, change });
             }
         }
         self.choose(Event::Changed { fallback });
+    }
+
+    /// What `undo`'s change counts in its notice: its messages, or their conversations while the
+    /// list is by conversation.
+    fn counted(&self, undo: &Undo) -> notices::Counted {
+        if !self.choices.group_conversations {
+            return notices::Counted::Messages(undo.messages().count());
+        }
+        let threads: std::collections::HashSet<_> =
+            undo.messages().filter_map(|id| self.store.message(id)).map(|m| m.thread).collect();
+        notices::Counted::Conversations(threads.len())
     }
 
     /// Closes notice `id`: its close button. `now` is the clock.

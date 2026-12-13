@@ -100,3 +100,23 @@ fn back_from_the_calendar_the_message_shows_where_it_rests() {
     tap_tab(&mut rt, "Mail");
     assert_eq!(below(&rt, second), 0.0, "it doesn't come in from below again");
 }
+
+#[test]
+fn going_to_an_older_message_of_a_conversation_the_list_shows_keeps_the_list() {
+    let (app, _) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    assert!(rt.state.choices.group_conversations, "the list is by conversation");
+    let shown = ore_feature_message_list::rows(&rt.state);
+    let older = shown
+        .iter()
+        .flat_map(|row| ore_feature_message_list::stood_for(&rt.state, [*row]))
+        .find(|id| !shown.contains(id))
+        .expect("a conversation of the Inbox holds more than its row");
+    // From no conversation open: one open beside it would keep the list anyway.
+    rt.update(|app, _| app.choose(ore_core::selection::Event::Clear));
+    rt.update(|app, _| app.go_to(older));
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.scope, Scope::Mailbox(fixture::WORK_INBOX), "the list stays where it was");
+    assert_eq!(rt.state.selection.open(), Some(older));
+}
