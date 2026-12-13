@@ -206,7 +206,8 @@ fn a_forward_carries_the_message_under_who_it_was_from_and_to() {
     };
     let mut store = store();
     let id = store.ingest(new).unwrap();
-    let forward = answer(&store, store.message(id).unwrap(), "Friday works.\r\n\r\n", None, Answer::Forward, &TimeZone::UTC);
+    let forward =
+        answer(&store, store.message(id).unwrap(), "Friday works.\r\n\r\n", None, Answer::Forward, &TimeZone::UTC);
     let forward = forward.unwrap();
     assert_eq!(
         quoted(&forward),

@@ -10,6 +10,8 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - `crates/ore-core`: headless mail domain. No Rune, no UI, no I/O.
 - `crates/ore-ai`: the assistant's domain on the person's own key (OpenAI, Gemini, Claude, OpenAI-compatible servers):
   setup, prompts, each provider's requests and answers. No I/O; features may use it, the app sends its requests.
+- `crates/ore-page`: a mail `Document` drawn as Ore draws it (boxes, tables, text, pictures, trimming); the reader's
+  bodies and the composer's enclosed original share it through its `Source<H>` trait.
 - `crates/ore-ui`: design system on rune-kit (theme, 8 pt grid, icons, formatting, widgets). Knows nothing about mail.
 - `crates/ore-imap`, `crates/ore-smtp`, `crates/ore-keychain`, `crates/ore-mime`, `crates/ore-net`, `crates/ore-store`,
   `crates/ore-sync`, `crates/ore-update`: talking to IMAP and SMTP servers, account passwords in the system's credential

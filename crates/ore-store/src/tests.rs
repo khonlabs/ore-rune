@@ -4,9 +4,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, ChangeSet, Changes, Draft,
-    DraftId, Enclosed, Enclosure, Flags, Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
-    OutgoingAttachment, Prefill, Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Saved,
-    Security, Server, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
+    DraftId, Enclosed, Enclosure, Flags, Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole,
+    MessageId, NewMessage, OutgoingAttachment, Prefill, Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId,
+    RemoteRef, Saved, Security, Server, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
 };
 use rusqlite::Connection;
 
@@ -545,7 +545,8 @@ pub(crate) fn drafting(files: &[(&str, &[u8])]) -> (MailStore, Draft) {
     let mut account = account(HOME);
     account.signature = "Me".to_owned();
     store.add_account(account.clone(), vec![Mailbox::new(DRAFTS, HOME, MailboxRole::Drafts, "Drafts")]).unwrap();
-    let pin = InlineImage { content_id: "pin@x".to_owned(), mime_type: "image/png".to_owned(), data: Arc::from(&b"png"[..]) };
+    let pin =
+        InlineImage { content_id: "pin@x".to_owned(), mime_type: "image/png".to_owned(), data: Arc::from(&b"png"[..]) };
     let enclosure = Enclosure {
         kind: Enclosed::Quote,
         head: "On Fri, Ploy wrote:".to_owned(),

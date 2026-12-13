@@ -1,9 +1,10 @@
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use ore_core::document::Href;
 use ore_core::{
-    Account, AccountId, Address, Answer, Attachments, Body, Flags, Header, MailboxRole, MessageId, OutgoingAttachment,
-    Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerError, Timestamp, fixture,
+    Account, AccountId, Address, Answer, Attachments, Body, Flags, Header, InlineImage, MailboxRole, MessageId,
+    OutgoingAttachment, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerError, Timestamp, fixture,
 };
 use ore_feature_composer::{self as composer, Request};
 use ore_mime::text::plain_text;
@@ -81,9 +82,10 @@ fn a_reply_to_mail_written_in_html_alone_keeps_the_levels_of_what_it_quoted() {
 
     click(&mut rt, &woken, "reader-reply");
     click(&mut rt, &woken, "composer-1-quoted");
-    assert!(shows(&rt, "Noon works."), "{:?}", texts(&rt));
-    assert!(shows(&rt, "> Lunch on Friday?"));
-    assert!(shows(&rt, ">> Shall we meet?"), "each level it quoted stays a level deeper");
+    assert!(shows(&rt, "Noon works."), "shown as it was written: {:?}", texts(&rt));
+    let writing = rt.state.dock.enclosures().map(|(_, enclosure)| enclosure.text()).next().expect("it quotes");
+    assert!(writing.contains("\n>> Lunch on Friday?\n"), "its text, as the message's text part goes: {writing}");
+    assert!(writing.contains("\n>>> Shall we meet?"), "each level it quoted stays a level deeper");
 }
 
 #[test]
@@ -112,6 +114,33 @@ fn a_forward_carries_the_files_of_the_message_it_forwards() {
     click(&mut rt, &woken, "reader-forward");
     assert!(shows(&rt, "Fwd: Re: ร่างดีไซน์หน้า Reader รอบสอง"));
     assert!(shows(&rt, "reader-states.png"), "its file is attached: {:?}", texts(&rt));
+}
+
+#[test]
+fn a_forward_shows_the_message_it_forwards_as_it_was_written_with_its_pictures() {
+    let (app, open) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    let (mut rt, woken) = window(app);
+    let html = r#"<p>The <b>new</b> reader, as drawn:</p><p><img src="cid:Sketch@ore" alt="Sketch"></p>"#;
+    let sketch = InlineImage {
+        content_id: "sketch@ore".to_owned(),
+        mime_type: "image/svg+xml".to_owned(),
+        data: Arc::from(&br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#[..]),
+    };
+    let body = Body { html: Some(html.to_owned()), plain: plain_text(html), images: vec![sketch], ..Body::default() };
+    rt.update(|app, _| app.store.set_body(open, body).unwrap());
+    settle(&mut rt, &woken);
+
+    click(&mut rt, &woken, "reader-forward");
+    assert!(rt.find("composer-1-enclosed-body").is_some(), "drawn as the reader draws it: {:?}", texts(&rt));
+    assert!(shows(&rt, "The new reader, as drawn:"));
+    assert!(rt.find("composer-1-enclosed-picture-0").is_some(), "with the picture it shows");
+    let composer = rt.state.dock.enclosures().map(|(id, _)| id).next().expect("a forward encloses");
+    let drawn = rt.state.bodies.enclosed_picture(composer, ore_core::document::SourceId(0));
+    assert!(matches!(drawn, ore_feature_reader::Picture::Loaded(image) if image.is_ready()));
+
+    rt.update(|app, _| app.dock = ore_feature_composer::Dock::default());
+    settle(&mut rt, &woken);
+    assert!(rt.state.bodies.enclosed_page(composer).is_none(), "let go once no composer shows it");
 }
 
 #[test]

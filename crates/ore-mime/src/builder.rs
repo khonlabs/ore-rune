@@ -10,8 +10,8 @@ use ore_core::{
 
 use crate::address;
 use crate::content_id;
-use crate::enclosing;
 use crate::date;
+use crate::enclosing;
 use crate::encoded_word;
 use crate::headers::{Headers, Params};
 use crate::message::HeaderSummary;

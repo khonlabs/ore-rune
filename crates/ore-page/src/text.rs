@@ -16,7 +16,7 @@ use rune::{El, InlineAlign, InlineBox, Link, LinkPaint, Span, SpanStyle, TextCas
 use super::boxes::{margin, taken_across, taken_down};
 use super::pictures::{NARROWEST_LINE, Standing};
 use super::{Page, Setting, align, paint};
-use crate::{ReaderHost, links};
+use crate::Source;
 
 /// The largest text is set, however large a page asks for it: a headline's size, not a glyph
 /// that covers the pane.
@@ -31,7 +31,7 @@ pub(super) struct PreparedText {
     pub letters: Vec<SpanStyle>,
 }
 
-impl<H: ReaderHost> Page<'_, H> {
+impl<H: 'static, S: Source<H>> Page<'_, H, S> {
     /// Resolves `text`'s spans, case ranges, letter spacing and line metrics in `style`, shared by
     /// both rendering ([`Self::text`]) and intrinsic table measurement.
     pub(super) fn prepare_text(&self, text: &Text, style: TextStyle, ink: rune::Color) -> PreparedText {
@@ -115,7 +115,7 @@ impl<H: ReaderHost> Page<'_, H> {
     /// `text` in `style` where the page left it unset, with its links and the pictures standing
     /// among its words, its lines breaking nowhere inside a run its page keeps on one line. A link
     /// reads as the text around it, underlined unless the page took the line away; pressing it goes
-    /// through [`links::press`].
+    /// through [`Source::follow`] where the page [follows links](Source::follows_links).
     pub(super) fn text(&self, text: &Text, style: TextStyle, setting: Setting) -> El {
         let ink = setting.ink;
         let PreparedText { block, spans, strikes, cases, letters } = self.prepare_text(text, style, ink);
@@ -138,7 +138,7 @@ impl<H: ReaderHost> Page<'_, H> {
                 element = element.inline(boxed.at, room, standing);
             }
         }
-        if text.links().is_empty() {
+        if text.links().is_empty() || !self.source.follows_links() {
             return element;
         }
         for link in text.links() {
@@ -146,17 +146,17 @@ impl<H: ReaderHost> Page<'_, H> {
             element = element
                 .link(Link::new(link.range.clone(), href).href(href).help(href).hover(LinkPaint::new().underline(ink)));
         }
-        let (message, window) = (self.message, self.window);
+        let (source, window) = (self.source, self.window);
         // Each link's id is its address, which reads back as the same link.
         element.on_link(move |host: &mut H, id: &str, tx: &mut Tx| {
             if let Some(href) = Href::parse(id) {
-                links::press(host, message, window, &href, tx);
+                source.follow(host, window, &href, tx);
             }
         })
     }
 }
 
-impl<H: ReaderHost> Page<'_, H> {
+impl<H: 'static, S: Source<H>> Page<'_, H, S> {
     /// `[width, height]` in points of an inline `frame` (`TextBox`) including its padding, border
     /// and horizontal margins, or `None` when empty and unpainted.
     pub(super) fn inline_box_size(&self, frame: &Frame, setting: Setting) -> Option<[f32; 2]> {

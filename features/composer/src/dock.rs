@@ -2,7 +2,7 @@
 //! dock them: one expanded at a time, the rest minimized to their title bars beside it, oldest
 //! first. The expanded one can fill the window instead.
 
-use ore_core::{Answer, MessageId};
+use ore_core::{Answer, Enclosure, MessageId};
 use rune::TextEdit;
 use rune_kit::DateTimeFieldState;
 
@@ -135,6 +135,17 @@ impl Dock {
     /// message from outside ([`insert`](crate::insert)).
     pub fn takes_text(&self) -> bool {
         self.expanded().is_some_and(|id| self.writing(id).is_some())
+    }
+
+    /// The messages the open composers' drafts enclose and show, for the host to read as pages
+    /// ([`ComposerHost::enclosed_page`](crate::ComposerHost::enclosed_page)): a forward's, and a
+    /// reply's while the person shows its quote. Only those written in HTML are read so.
+    pub fn enclosures(&self) -> impl Iterator<Item = (ComposerId, &Enclosure)> {
+        self.composers.iter().filter_map(|composer| {
+            let writing = composer.writing()?;
+            let enclosure = writing.draft.enclosure.as_ref()?;
+            (writing.shows_enclosure && enclosure.html.is_some()).then_some((composer.id, enclosure))
+        })
     }
 
     pub(crate) fn composers(&self) -> &[Composer] {

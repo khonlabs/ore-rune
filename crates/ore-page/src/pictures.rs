@@ -7,7 +7,7 @@ use ore_ui::space;
 use rune::{Align, Cursor, El, InlineAlign, InlineBox, Tx, col, el, row, text};
 
 use super::{Page, Setting, corners};
-use crate::{Picture, ReaderHost, links};
+use crate::{Picture, Source};
 
 /// The narrowest line a body's words are set in, in points, where the page says nothing of how
 /// wide it is: a chat bubble's, beside its gutter in the reader at its narrowest. A picture no
@@ -63,13 +63,13 @@ pub(super) enum Standing {
     Nothing,
 }
 
-impl<H: ReaderHost> Page<'_, H> {
+impl<H: 'static, S: Source<H>> Page<'_, H, S> {
     /// How far the picture from `source` has come.
     pub(super) fn shown(&self, source: SourceId) -> Shown<'_> {
         match self.document.source(source) {
             None => Shown::Absent,
             Some(ImageSource::Remote(_)) if !self.loads_remote_images => Shown::Absent,
-            Some(_) => match self.host.picture(self.message, source) {
+            Some(_) => match self.source.picture(self.host, source) {
                 Picture::Loaded(picture) if picture.error().is_some() => Shown::Absent,
                 Picture::Loaded(picture) if picture.is_ready() => Shown::Ready(picture),
                 Picture::Loaded(_) | Picture::Pending => Shown::Waiting,
@@ -198,7 +198,7 @@ impl<H: ReaderHost> Page<'_, H> {
     /// order; its words on `lines`.
     fn face(&self, image: &Image, drawn: &Drawn<'_>, setting: Setting, lines: Lines) -> El {
         let place = self.pictures.replace(self.pictures.get() + 1);
-        let key = format!("reader-picture-{}-{place}", self.message.0);
+        let key = format!("{}-{place}", self.source.key("picture"));
         let look = &image.look;
         let [across, down] = inset(look);
         let outer = drawn.size.points.map(|[width, height]| (width + across).min(height + down));
@@ -270,16 +270,19 @@ impl<H: ReaderHost> Page<'_, H> {
     }
 
     /// `element`, named `name`, as a link: pressing it goes where `href` does, through
-    /// [`links::press`], as a link in the text does.
+    /// [`Source::follow`], as a link in the text does. Where the page follows no links, as it is.
     pub(super) fn pressable(&self, element: El, name: String, href: &Href) -> El {
-        let (message, window) = (self.message, self.window);
+        if !self.source.follows_links() {
+            return element;
+        }
+        let (source, window) = (self.source, self.window);
         let target = href.clone();
         element
             .role("link")
             .label(name)
             .help(href.as_str())
             .cursor(Cursor::Pointer)
-            .on_press(move |host: &mut H, tx: &mut Tx| links::press(host, message, window, &target, tx))
+            .on_press(move |host: &mut H, tx: &mut Tx| source.follow(host, window, &target, tx))
     }
 }
 

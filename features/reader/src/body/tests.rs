@@ -5,10 +5,8 @@ use ore_core::document::{
 use ore_core::{Document, MessageId};
 use ore_ui::Contrast;
 use ore_ui::prose::{self, TextScale};
-use rune::{ElementInfo, GridTrack, Runtime};
+use rune::{ElementInfo, Runtime};
 
-use super::boxes::Sizing;
-use super::tables::{ColSpec, solve_tracks};
 use crate::tests::{Host, runtime, settle};
 
 fn paragraph(content: &str) -> Block {
@@ -306,68 +304,6 @@ fn the_pages_text_sizes_follow_the_size_the_person_reads_at() {
     assert_eq!(set(&rt), Some((48.0, 60.0)));
 }
 
-#[test]
-fn columns_take_the_widths_their_page_gave_them() {
-    let px = |px: f32| ColSpec { min: 0.0, max: px, px: Some(px), percent: None, holds: true };
-    let percent = |percent: f32| ColSpec { min: 0.0, max: 0.0, px: None, percent: Some(percent / 100.0), holds: true };
-    let held = |min: f32, max: f32| ColSpec { min, max, px: None, percent: None, holds: true };
-    let empty = ColSpec::default();
-    let (fixed, share) = (GridTrack::fixed, GridTrack::new);
-    let fill = Sizing::Fill { most: None };
-
-    // Every column sized: they share the table in proportion, a percentage that share of it.
-    assert_eq!(solve_tracks(&[px(100.0), px(300.0)], fill, None), [share(0.0, 100.0), share(0.0, 300.0)]);
-    assert_eq!(solve_tracks(&[px(200.0), percent(50.0)], fill, Some(900.0)), [share(0.0, 200.0), share(0.0, 200.0)]);
-
-    // An unset column takes what the others leave of a table whose width the page set.
-    assert_eq!(
-        solve_tracks(&[px(100.0), held(20.0, 80.0), percent(25.0)], fill, Some(400.0)),
-        [share(0.0, 100.0), share(20.0, 200.0), share(0.0, 100.0)]
-    );
-
-    // Columns that ask for more than there is: the unset one takes what a sized one does.
-    assert_eq!(
-        solve_tracks(&[px(300.0), px(300.0), held(20.0, 80.0)], fill, Some(400.0)),
-        [share(0.0, 300.0), share(0.0, 300.0), share(20.0, 300.0)]
-    );
-
-    // Of a width the page's widths don't give in points, a column in points is that many, and
-    // the others share the table in percent of it, as the page wrote them.
-    assert_eq!(
-        solve_tracks(&[px(8.0), held(10.0, 40.0), px(8.0)], fill, None),
-        [fixed(8.0), share(10.0, 100.0), fixed(8.0)]
-    );
-    assert_eq!(solve_tracks(&[percent(25.0), held(10.0, 40.0)], fill, None), [share(0.0, 25.0), share(10.0, 75.0)]);
-
-    // Empty columns beside a column that holds content get no room of their own; alone they share it.
-    assert_eq!(
-        solve_tracks(&[empty, px(44.0), px(24.0), px(44.0), empty], fill, Some(512.0)),
-        [share(0.0, 200.0), share(0.0, 44.0), share(0.0, 24.0), share(0.0, 44.0), share(0.0, 200.0)]
-    );
-    assert_eq!(
-        solve_tracks(&[empty, held(10.0, 40.0), empty], fill, None),
-        [fixed(0.0), share(10.0, 100.0), fixed(0.0)]
-    );
-
-    // Several unset columns that hold content share the table proportionally by their measured
-    // max-content widths, never shrinking below their min-content floors (nor dropping % cols).
-    assert_eq!(
-        solve_tracks(&[held(30.0, 60.0), px(13.0), held(50.0, 180.0)], fill, Some(400.0)),
-        [share(30.0, 96.75), share(0.0, 13.0), share(50.0, 290.25)]
-    );
-
-    // Greedy percentage column (`<td width="100%">`) beside auto columns: auto columns shrink-wrap
-    // to their content floors while the 100% column takes all remaining room.
-    assert_eq!(
-        solve_tracks(&[held(20.0, 20.0), percent(100.0), held(40.0, 40.0)], fill, None),
-        [fixed(20.0), share(0.0, 100.0), fixed(40.0)]
-    );
-
-    // `<td width="1">Status</td>` cannot shrink below its unbreakable word floor (`min: 48.0`).
-    let tiny_px = ColSpec { min: 48.0, max: 48.0, px: Some(1.0), percent: None, holds: true };
-    assert_eq!(solve_tracks(&[tiny_px, held(30.0, 200.0)], fill, None), [fixed(48.0), share(30.0, 100.0)]);
-}
-
 /// A Thai sentence, written as Thai is, without spaces between its words, and its words.
 /// หลีกเลี่ยง is two dictionary words, as a browser's ICU breaks it too.
 const THAI: [&str; 16] = [
@@ -663,4 +599,120 @@ fn percent_inline_blocks_sit_side_by_side_on_one_row() {
     let (left, right) = (words(&rt, "Left column").rect, words(&rt, "Right column").rect);
     assert!(near(left[1], right[1]), "50%+50% sits on one row: {left:?} vs {right:?}");
     assert!(near(left[0], x) && near(right[0], x + width / 2.0), "halves across {width}");
+}
+
+/// What a body trims, and the pill that shows it.
+mod trimmed {
+    use ore_core::chat::ConversationView;
+    use ore_core::document::{Block, Space, Text};
+    use ore_core::{Document, MessageId};
+    use rune::Runtime;
+
+    use crate::tests::{Host, runtime, settle, texts};
+
+    const INTRODUCTION: &str = "On Fri, 4 Dec 2026 at 16:49, Pimpaka Paengthit <pimpaka@ore.example> wrote:";
+
+    fn paragraph(content: &str) -> Block {
+        Block::Paragraph(Text::plain(content))
+    }
+
+    /// An answer: what its sender wrote, then the message it answers quoted under the usual line,
+    /// then `sign_off` under that, where there is one.
+    fn answer(sign_off: Option<&str>) -> Document {
+        let mut blocks = vec![
+            paragraph("Thank you so much for the offer!"),
+            Block::Space(Space::PARAGRAPH),
+            paragraph(INTRODUCTION),
+            Block::Quote(vec![paragraph("Congratulations on the internship.")]),
+        ];
+        if let Some(sign_off) = sign_off {
+            blocks.extend([Block::Space(Space::PARAGRAPH), paragraph(sign_off)]);
+        }
+        Document::new(blocks, Vec::new())
+    }
+
+    fn pill(message: MessageId) -> String {
+        format!("reader-trimmed-{}", message.0)
+    }
+
+    fn content(message: MessageId) -> String {
+        format!("{}-content", pill(message))
+    }
+
+    fn shows(rt: &Runtime<Host>, words: &str) -> bool {
+        texts(rt).iter().any(|text| text == words)
+    }
+
+    /// Where the element keyed `key`, or the text reading `words`, is drawn.
+    fn top(rt: &Runtime<Host>, found: impl Fn(&rune::ElementInfo) -> bool) -> f32 {
+        rt.elements().into_iter().find(|e| !e.exiting && found(e)).expect("it is drawn").rect[1]
+    }
+
+    fn press(rt: &mut Runtime<Host>, key: &str) {
+        assert!(rt.find(key).is_some(), "{key} is shown");
+        rt.click(key);
+        settle(rt);
+    }
+
+    fn expanded(rt: &Runtime<Host>, key: &str) -> Option<bool> {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key))?.expanded
+    }
+
+    #[test]
+    fn a_reply_trims_what_it_quotes_behind_three_dots_that_show_it_in_place_and_hide_it_again() {
+        let (mut rt, open) = runtime(answer(None));
+        assert!(shows(&rt, "Thank you so much for the offer!"));
+        assert!(!shows(&rt, INTRODUCTION), "the line over the quote is trimmed");
+        assert!(!shows(&rt, "Congratulations on the internship."), "and the quote");
+        assert_eq!(expanded(&rt, &pill(open)), Some(false));
+        assert!(rt.find(&content(open)).is_none());
+
+        press(&mut rt, &pill(open));
+        assert_eq!(expanded(&rt, &pill(open)), Some(true));
+        assert!(rt.find(&content(open)).is_some());
+        assert!(shows(&rt, INTRODUCTION) && shows(&rt, "Congratulations on the internship."));
+        let said = top(&rt, |e| e.text.as_deref() == Some("Thank you so much for the offer!"));
+        let dots = top(&rt, |e| e.key.as_deref() == Some(pill(open).as_str()));
+        let trimmed = top(&rt, |e| e.text.as_deref() == Some(INTRODUCTION));
+        assert!(said < dots && dots < trimmed, "what it trims shows under the dots, where it was");
+
+        press(&mut rt, &pill(open));
+        assert_eq!(expanded(&rt, &pill(open)), Some(false));
+        assert!(!shows(&rt, "Congratulations on the internship."), "trimmed again");
+    }
+
+    #[test]
+    fn a_sign_off_under_the_quote_stays_where_its_sender_wrote_it() {
+        let (mut rt, open) = runtime(answer(Some("Thanathip")));
+        let dots = |rt: &Runtime<Host>| top(rt, |e| e.key.as_deref() == Some(pill(open).as_str()));
+        let sign_off = |rt: &Runtime<Host>| top(rt, |e| e.text.as_deref() == Some("Thanathip"));
+        assert!(dots(&rt) < sign_off(&rt), "under the dots");
+
+        let before = dots(&rt);
+        press(&mut rt, &pill(open));
+        assert_eq!(dots(&rt), before, "nothing above the dots moves");
+        let quote = top(&rt, |e| e.text.as_deref() == Some("Congratulations on the internship."));
+        assert!(quote < sign_off(&rt), "the quote comes between them");
+    }
+
+    #[test]
+    fn a_message_that_trims_nothing_has_no_dots() {
+        let (rt, open) = runtime(Document::new(vec![paragraph("Lunch at noon?")], Vec::new()));
+        assert!(rt.find(&pill(open)).is_none());
+        assert!(shows(&rt, "Lunch at noon?"));
+    }
+
+    #[test]
+    fn what_the_person_showed_shows_in_either_view_until_the_reader_leaves_the_conversation() {
+        let (mut rt, open) = runtime(answer(None));
+        press(&mut rt, &pill(open));
+        rt.update(|host, _| host.conversation_view = ConversationView::Chat);
+        settle(&mut rt);
+        assert_eq!(expanded(&rt, &pill(open)), Some(true), "the bubble shows it too");
+        assert!(shows(&rt, "Congratulations on the internship."));
+
+        rt.update(|host, _| host.reader.leave());
+        settle(&mut rt);
+        assert!(!rt.state.reader.shows_trimmed(open));
+    }
 }

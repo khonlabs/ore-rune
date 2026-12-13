@@ -237,6 +237,9 @@ ore-rune/
 │   │                       `listen` ส่งคำตอบให้ผู้ฟังทีละส่วนตามที่มา และเลิกเมื่อผู้ฟังบอกพอ);
 │   │                       `stream`: connection ไป mail server (TCP, TLS ตั้งแต่ byte แรกหรือหลัง STARTTLS, `HangUp`
 │   │                       จาก thread อื่น)
+│   ├── ore-page/           หน้าเมล (`Document`) ที่วาดแบบ Ore วาด: กล่อง ตาราง ข้อความ รูป และสิ่งที่ตัดไว้หลัง "…";
+│   │                       `Source<H>` บอกว่าเป็นหน้าของอะไร (key, รูป, ลิงก์, ที่ตัด) — reader วาด body ของเมล, composer
+│   │                       วาดเมลที่คำตอบแนบไว้ ด้วยตัววาดเดียวกัน
 │   ├── ore-oauth/          sign in ด้วย OAuth 2.0 สำหรับ native app: หน้า sign in ใน browser (`Authorization`, `Pkce`),
 │   │                       browser กลับมาที่เครื่องนี้ (`Loopback`), แลก token (`exchange` / `refresh` / `revoke`),
 │   │                       การ sign in หนึ่งครั้งตั้งแต่ต้นจนได้ refresh token (`SignIn` → `Granted` → `SignedIn`),
@@ -448,10 +451,10 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
     ไปต่อในย่อหน้าถัดไป
   - linear ในขนาด input, nest ไม่เกิน `MAX_NESTING` 32, รูปไม่เกิน `MAX_IMAGES` 256 source; web address ที่เขียนเป็นข้อความ
     กลายเป็นลิงก์
-- **reader (`features/reader`)** — `body.rs` วาด `Document` เป็น selection เดียวทั้งหน้า (copy เป็น plain text
+- **หน้าเมล (`crates/ore-page`, ใช้โดย `reader/body.rs` และ `composer/enclosed.rs`)** — `lib.rs` วาด `Document` เป็น selection เดียวทั้งหน้า (copy เป็น plain text
   ย่อหน้าห่างกัน, list copy พร้อม marker; ข้อความทุกชิ้นเลือกได้ผ่าน `ore_ui::widgets::selectable` ด้วย Kit ของหน้าที่มันวาดอยู่ —
-  แถบคลุมจึงเห็นบนหน้าขาวของเมลดีไซน์แม้หน้าต่างมืด): `body/boxes.rs` (กล่องและแถว), `body/tables.rs` (grid; `Columns`
-  บอกว่า column ได้ความกว้างจากไหน), `body/text.rs`, `body/lists.rs`, `body/pictures.rs`. สิ่งที่หน้ากำหนดวาดตามนั้น (สี ขนาดตัวอักษร ความหนา ระยะ ความกว้าง —
+  แถบคลุมจึงเห็นบนหน้าขาวของเมลดีไซน์แม้หน้าต่างมืด): `boxes.rs` (กล่องและแถว), `tables.rs` (grid; `Columns`
+  บอกว่า column ได้ความกว้างจากไหน), `text.rs`, `lists.rs`, `pictures.rs`. สิ่งที่หน้ากำหนดวาดตามนั้น (สี ขนาดตัวอักษร ความหนา ระยะ ความกว้าง —
   heading ได้ขนาดและระยะบรรทัดของ heading แต่ความหนาตามคำของมัน: heading และ `th` หนาตามค่า default ของ browser ใน cascade
   ซึ่งหน้าเปลี่ยนได้)
   — ขนาดตัวอักษรของหน้าโตตาม `TextScale` ด้วย; สิ่งที่หน้าไม่กำหนดเป็นรูปของ Ore. หน้าวาดตามที่หน้าต่างอ่าน (`body::shown` =
@@ -468,13 +471,13 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
   คำที่กว้างกว่าบรรทัดหรือบรรทัดที่เกินความสูงที่หน้าให้รูปลงท้ายด้วย "…" และ hover เห็นคำทั้งหมด (`help_when_truncated`); ช่องใน
   กรอบครึ่ง step ให้คำได้ที่มากที่สุดในช่องขนาด icon) เว้นแต่เลือกใน Settings ให้โหลดเอง — `RemoteContent::loads_unasked(in_junk)`:
   เมลใน Junk (`MailStore::is_junk`) ไม่โหลดเองเด็ดขาด; `reader::loads_remote_images` เป็นที่เดียวที่ตัดสิน ทั้ง reader และ app ใช้
-  - ความกว้าง (`body/boxes.rs::Sizing`: `Fill` | `Share` | `Content`): กล่องไม่กว้างเกินที่ที่มันอยู่ — ความกว้างเป็น point ของหน้าเป็นความกว้างสูงสุด ไม่ใช่ความกว้างตายตัว;
+  - ความกว้าง (`boxes.rs::Sizing`: `Fill` | `Share` | `Content`): กล่องไม่กว้างเกินที่ที่มันอยู่ — ความกว้างเป็น point ของหน้าเป็นความกว้างสูงสุด ไม่ใช่ความกว้างตายตัว;
     `min-width` ของกล่องที่เต็มคอลัมน์แค่ยกความกว้างสูงสุดเมื่อกว้างกว่า (min ชนะ max แบบ CSS) จึงไม่ดันกล่องเลยขอบตอนหน้าต่างแคบ
     (การ์ด `min-width:320px` ของ Google ในเนื้อเมลกว้าง 217 pt); กล่องที่กว้างตามเนื้อหาหรือเป็นสัดส่วนยังใช้ `min-width` เป็นพื้น
     เพราะ Rune ตั้งพื้นที่ "ไม่เกินที่" ไม่ได้
   - ที่ที่หน้าออกแบบ (`Setting::room`): ความกว้างเป็น point ที่หน้าตั้งรอบ block (กล่อง `max-width:600px`, ตาราง `width=600`)
     ไหลลงลูก หักด้วย padding และเส้นขอบ (`boxes::room_inside`) และระยะที่ quote กับ list เยื้อง — `None` ที่ไม่มีอะไรบอก
-  - ตาราง (`body/tables.rs`): ความกว้างที่หน้าตั้งวาดตามนั้น ความกว้างที่หน้าไม่ตั้งเป็นของเนื้อหา แบบ browser — reader ไม่เดาและ
+  - ตาราง (`tables.rs`): ความกว้างที่หน้าตั้งวาดตามนั้น ความกว้างที่หน้าไม่ตั้งเป็นของเนื้อหา แบบ browser — reader ไม่เดาและ
     ไม่วัดเนื้อหาเอง ปล่อยให้ layout engine ซึ่งเป็นคนวางเนื้อหาทำ (เดิมเดาจาก column ที่ตั้ง: ตารางไม่มี width ที่มี gutter 8 pt
     สองข้างกลายเป็นสามส่วนเท่ากัน การ์ดจึงเหลือหนึ่งในสามของ reader และข้อความในนั้นล้นออก)
     - ตัวตาราง ใช้ `Sizing` เดียวกับกล่อง: `width` เป็น point → เต็มที่จนถึงเท่านั้น, เป็น % → ส่วนนั้น, ไม่ตั้ง → กว้างตามเนื้อหา
@@ -492,7 +495,7 @@ HTML ในเมลมาจากใครก็ได้ จึง **อ่�
       track เท่ากัน รวม track ของ column ที่เป็น point หรือว่าง — browser แบ่งส่วนเกินให้ column ที่ไม่ตั้งตามเนื้อหาของมัน; และ
       column ที่เป็น % ในโหมดนี้กว้างตามเนื้อหา. column ที่แคบกว่าเนื้อหา (หน้าตั้งไว้แคบเอง) ทำให้ข้อความวาดเลยกล่อง — กดลิงก์
       ตรงส่วนที่เลยไม่ถึง ลากเลือกก็เลยไปถึง cell ข้าง ๆ
-  - รูปในบรรทัด (`body/pictures.rs::Standing`: `In([w, h])` | `Apart` | `Nothing`): รูปที่ยืนในบรรทัดวาดเป็น `El::inline` —
+  - รูปในบรรทัด (`pictures.rs::Standing`: `In([w, h])` | `Apart` | `Nothing`): รูปที่ยืนในบรรทัดวาดเป็น `El::inline` —
     `InlineBox` ขนาดตายตัวรวม margin ซ้ายขวาและกรอบที่หน้าวาด, `InlineAlign` ตาม `Image::vertical`, กดเป็นลิงก์ได้, select และ copy
     ข้ามมัน; ยังไม่มา ช่องของมันถูกเก็บไว้ถ้ารู้ขนาด, มาไม่ได้ก็เป็นคำของมันบนบรรทัดเดียว, ไม่มีอะไรแสดง (รูปจากเว็บที่ยังไม่โหลด
     ไม่มี alt ไม่รู้สูง) ก็ยังเก็บที่ที่หน้าตั้งไว้ขวางมัน (margin ซ้ายขวาและความกว้าง) ให้คำสองข้างห่างกันแบบ browser — จุดคั่นลิงก์
@@ -568,7 +571,7 @@ reader แสดงทั้ง conversation ของเมลที่เป�
   mount ใหม่เพราะหน้าต่างกลับมาที่เมล (Rune เล่น entrance ของลูกที่ mount พร้อมพ่อด้วย) ไม่ขึ้นมาจากข้างล่างซ้ำ
 - **เนื้อหาที่ตัด (trimmed content)** — แบบ Gmail: body ของแต่ละข้อความ (`body::view`) แสดงสิ่งที่ผู้ส่งเขียนเอง (`fresh`, ดู Chat)
   แล้ว `widgets::ellipsis_toggle` (key `reader-trimmed-{id}`) อยู่ตรงที่ตัดประวัติที่ quote และ signature ออก; กดแล้วสิ่งที่ตัดขึ้นใต้ pill
-  (`reader-trimmed-{id}-content`, `body/trimmed.rs`) ตามลำดับในเอกสาร กดอีกครั้งซ่อน. คำลงท้ายใต้ quote อยู่ใต้ทั้งสองตามที่ผู้ส่งเขียน
+  (`reader-trimmed-{id}-content`, `ore-page/src/trimmed.rs`) ตามลำดับในเอกสาร กดอีกครั้งซ่อน. คำลงท้ายใต้ quote อยู่ใต้ทั้งสองตามที่ผู้ส่งเขียน
   ของเหนือ pill จึงไม่ขยับ; เมลที่ไม่มีอะไรตัดแสดงทั้งฉบับไม่มี pill. `Reader::untrimmed` จำต่อข้อความ ใช้ร่วม Thread กับ Chat
   ลืมเมื่อออกจาก conversation (`Reader::open`); Expand All ไม่แตะ. scene `reading-trimmed` / `reading-chat-trimmed`
 - **เมลหาย** — เมลที่เปิดหายจาก store ระหว่างเปิด (เช่นถูกลบจากเครื่องอื่น) แสดง "Message unavailable" และ toolbar ว่าง
@@ -1859,7 +1862,10 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     Gmail — `head` คือบรรทัด "On …, … wrote:" หรือ block "Forwarded message", `said` คือ text ที่ quote ได้, `html` คือ HTML
     เดิมที่ปลอดภัยจะห่อ (`ore_mime::enclosing::enclosable`: body กับ `<style>` ของ head, ไม่มี `<script>`, `cid:` เป็น id
     ปกติ) และ `images` คือรูป inline ของมัน. composer แสดง Forward ใต้ข้อความทันที, Quote หลัง "…" (`composer-{n}-quoted`)
-    พร้อม "Remove Quoted Text"; `Enclosure::text()` คือรูป text ของมัน (`> ` ทีละบรรทัดสำหรับ Quote)
+    พร้อม "Remove Quoted Text"; `Enclosure::text()` คือรูป text ของมัน (`> ` ทีละบรรทัดสำหรับ Quote). เมลที่เขียนเป็น HTML
+    แสดงตามที่มันถูกเขียน: `Dock::enclosures()` คือที่ composer แสดงอยู่, app อ่านมันเป็น `Document` แบบ body ของ reader
+    (`app/bodies/enclosed.rs`: สั้นอ่านบน frame, ยาวบน worker; รูปที่มันพกมา และรูปบนเว็บเมื่อผู้ใช้ตั้งให้โหลดเอง) แล้ว
+    composer วาดด้วย `ore_page` (`composer-{n}-enclosed-body`, ลิงก์เป็นแค่คำ); ระหว่างอ่านแสดงแค่ head ไม่แสดง text แล้วเปลี่ยน
   - ส่ง: `OutgoingMessage::plain()` = ข้อความของผู้ใช้ + `Enclosure::text()`; HTML = ข้อความของผู้ใช้ (`html` หรือ
     `enclosing::lines`) ตามด้วย `div.gmail_quote` (head แล้ว HTML เดิม, ใน `blockquote.gmail_quote` เมื่อเป็น Quote) และรูปที่
     HTML อ้างจริงเป็น multipart/related — ผู้รับเห็นเมลต้นทางตามที่มันถูกเขียน ไม่ใช่แค่ text

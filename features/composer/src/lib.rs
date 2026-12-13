@@ -41,7 +41,9 @@ mod suggestions;
 mod writing;
 
 use ore_ai::{AskId, Setup, Task};
-use ore_core::{AccountId, Address, Draft, DraftId, MailStore, MessageId, OutgoingAttachment, Timestamp};
+use ore_core::document::SourceId;
+use ore_core::{AccountId, Address, Document, Draft, DraftId, MailStore, MessageId, OutgoingAttachment, Timestamp};
+use ore_page::Picture;
 use ore_ui::Scheme;
 use ore_ui::keys::ShortcutGroup;
 use rune::El;
@@ -91,6 +93,13 @@ pub trait ComposerHost: 'static {
     /// Up to `limit` people `typed` could mean, for an address field to suggest: whom the person
     /// exchanges mail with, never the person themselves.
     fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address>;
+    /// The message composer `composer`'s draft encloses, read as a page from the HTML it was
+    /// written in, for the composer to show as it was written: `None` while it is being read,
+    /// and where it has no HTML, which shows as its text.
+    fn enclosed_page(&self, composer: ComposerId) -> Option<&Document>;
+    /// How far picture `source` of composer `composer`'s enclosed page has come: one on the web
+    /// the host won't fetch for it is [`Picture::Unavailable`].
+    fn enclosed_picture(&self, composer: ComposerId, source: SourceId) -> Picture<'_>;
 }
 
 /// Opens a composer for `request`, or brings forward the one already open for it. False when

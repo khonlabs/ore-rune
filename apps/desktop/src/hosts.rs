@@ -15,8 +15,8 @@ use ore_core::selection::Event;
 use ore_core::server_search;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountEdit, AccountId, Address, Answer, Draft, DraftId, MailIntent, MailStore, MessageId, OutboxId,
-    Prefill, Scope, SearchQuery, Selection, ServerError, Timestamp, Unsubscribe,
+    Account, AccountEdit, AccountId, Address, Answer, Document, Draft, DraftId, MailIntent, MailStore, MessageId,
+    OutboxId, Prefill, Scope, SearchQuery, Selection, ServerError, Timestamp, Unsubscribe,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_assistant::{Asked, AssistantHost, Drafted, Panel};
@@ -689,6 +689,14 @@ impl ComposerHost for App {
 
     fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
         App::people_matching(self, typed, limit)
+    }
+
+    fn enclosed_page(&self, composer: ComposerId) -> Option<&Document> {
+        self.bodies.enclosed_page(composer)
+    }
+
+    fn enclosed_picture(&self, composer: ComposerId, source: SourceId) -> Picture<'_> {
+        self.bodies.enclosed_picture(composer, source)
     }
 }
 
