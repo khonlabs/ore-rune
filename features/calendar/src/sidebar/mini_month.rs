@@ -2,22 +2,15 @@
 //! under each day with events, and a press on a day to go to it. Its own arrows browse months
 //! without moving the page; moving the page brings the month along.
 
-use std::collections::BTreeSet;
-use std::rc::Rc;
-
 use jiff::civil::Date;
 use ore_calendar::grid::month_weeks;
-use ore_calendar::layout::days_of;
-use ore_calendar::store::CalendarStore;
-use ore_calendar::time::Window;
 use ore_ui::{Scheme, icons, space};
 use rune::{El, Icon, TextStyle, col, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
-use crate::drawn::is_event;
 use crate::header::move_page;
 use crate::page::month_and_year;
-use crate::{CalendarHalf, CalendarHost, when};
+use crate::{CalendarHost, when};
 
 /// The side of a day's circle.
 const DAY: f32 = 24.0;
@@ -30,7 +23,7 @@ pub(super) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let half = host.calendar_half();
     let browsing = half.browsing();
     let month = browsing.month();
-    let busy = half.busy_days(host.calendars(), host.calendar_choices().declined);
+    let busy = half.busy.month(host.calendars(), month, &half.zone, host.calendar_choices().declined);
     // The day and the week are banded on the month; the month, the year and the schedule are
     // pages of their own.
     let banded = |day: Date| browsing.kind().has_hours() && browsing.page().contains(day);
@@ -57,7 +50,7 @@ pub(super) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     for week in &weeks {
         let days = week.iter().map(|&day| {
             if day.month() == month.month() {
-                day_cell::<H>(day, day == browsing.today(), banded(day), busy.contains(&day), scheme)
+                day_cell::<H>(day, day == browsing.today(), banded(day), busy.contains_key(&day), scheme)
             } else {
                 el().grow(1.0).h(DAY)
             }
@@ -107,31 +100,6 @@ fn day_cell<H: CalendarHost>(day: Date, today: bool, banded: bool, busy: bool, s
         cell = cell.a11y_value("Has events");
     }
     cell
-}
-
-impl CalendarHalf {
-    /// The days of the sidebar's month with events on them, as the store holds them now.
-    fn busy_days(&self, store: &CalendarStore, declined: bool) -> Rc<BTreeSet<Date>> {
-        let month = self.browsing.month();
-        let last = month.last_of_month();
-        let key = (store.revision(), month, self.zone.iana_name(), declined);
-        self.busy.get_or_compute(key, || {
-            let occurrences = store.occurrences(Window::days(month, last, &self.zone), &self.zone);
-            let mut busy = BTreeSet::new();
-            for occurrence in occurrences.iter().filter(|occurrence| is_event(occurrence, declined)) {
-                let (first, end) = days_of(&occurrence.time, &self.zone);
-                // The month's days alone: an event lasting a whole term would otherwise list every
-                // day of it.
-                let mut day = first.max(month);
-                while day <= end.min(last) {
-                    busy.insert(day);
-                    let Some(next) = day.tomorrow().ok() else { break };
-                    day = next;
-                }
-            }
-            busy
-        })
-    }
 }
 
 #[cfg(test)]
