@@ -8,7 +8,8 @@ use crate::{MailStore, MailboxId, MailboxRole, Message};
 
 impl MailStore {
     /// Meets everyone on the `newest` messages: who sent each, and whom it went to and was copied
-    /// to. Mail filed in Junk is no one's to suggest, and a Bcc line is its sender's secret.
+    /// to, those on the person's own mail as whom they wrote to. Mail filed in Junk is no one's to
+    /// suggest, and a Bcc line is its sender's secret.
     pub fn meet_correspondents(&self, people: &mut People, newest: usize) {
         let junk: HashSet<MailboxId> =
             self.mailboxes.iter().filter(|mailbox| mailbox.role == MailboxRole::Junk).map(|m| m.id).collect();
@@ -22,8 +23,15 @@ impl MailStore {
             messages.truncate(newest);
         }
         for message in messages {
-            for address in std::iter::once(&message.from).chain(&message.to).chain(&message.cc) {
-                people.meet(&address.name, &address.email, Met::InMail);
+            let theirs = std::iter::once(&message.from).chain(&message.to).chain(&message.cc);
+            if self.accounts().iter().any(|account| account.can_send_from(&message.from.email)) {
+                for address in theirs.skip(1) {
+                    people.meet(&address.name, &address.email, Met::WrittenTo);
+                }
+            } else {
+                for address in theirs {
+                    people.meet(&address.name, &address.email, Met::InMail);
+                }
             }
         }
     }

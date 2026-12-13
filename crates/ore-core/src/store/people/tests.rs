@@ -51,7 +51,7 @@ fn the_people_on_mail_are_met_from_its_from_to_and_cc_lines_never_bcc() {
     sent.bcc = vec![Address::new("Ann Secret", "ann@ore.example")];
     store.ingest(sent).unwrap();
     assert_eq!(met(&store, 10, "ploy"), [Address::new("Ploy", "ploy@ore.example")]);
-    assert_eq!(met(&store, 10, "me"), [Address::new("Me", "me@ore.example")]);
+    assert!(met(&store, 10, "me").is_empty(), "the person is no one they write to");
     assert_eq!(met(&store, 10, "an"), [Address::new("Anan", "anan@ore.example")], "Bcc stays secret");
 }
 
@@ -67,4 +67,17 @@ fn only_the_newest_mail_outside_junk_is_read() {
     assert_eq!(met(&store, 10, "ma"), [older.clone(), newer.clone()]);
     assert_eq!(met(&store, 1, "ma"), [newer]);
     assert!(met(&store, 0, "ma").is_empty());
+}
+
+#[test]
+fn whom_the_person_wrote_to_comes_before_whoever_only_writes_to_them() {
+    let mut store = store();
+    let me = Address::new("Me", "me@ore.example");
+    let news = Address::new("Pantry News", "pantry-news@shop.example");
+    for day in 0..5 {
+        store.ingest(message(news.clone(), std::slice::from_ref(&me), INBOX, day)).unwrap();
+    }
+    let pan = Address::new("Pan", "pan@ore.example");
+    store.ingest(message(me.clone(), std::slice::from_ref(&pan), SENT, 10)).unwrap();
+    assert_eq!(met(&store, 10, "pan"), [pan, news], "written to once, before five newsletters");
 }

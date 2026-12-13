@@ -107,3 +107,14 @@ fn a_name_written_across_lines_or_spaced_out_is_one_name() {
     ]);
     assert_eq!(people.matching("srisuk", 8), [Address::new("Ploy Srisuk", "ploy@example.com")]);
 }
+
+#[test]
+fn whom_the_person_wrote_to_comes_after_events_and_before_other_mail() {
+    let people = people(&[
+        ("Mika", "mika@example.com", Met::InMail),
+        ("Mika", "mika@example.com", Met::InMail),
+        ("Milo", "milo@example.com", Met::WrittenTo),
+        ("Mia", "mia@example.com", Met::OnEvent),
+    ]);
+    assert_eq!(emails(&people.matching("mi", 8)), ["mia@example.com", "milo@example.com", "mika@example.com"]);
+}
