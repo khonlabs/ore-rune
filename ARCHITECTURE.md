@@ -161,11 +161,11 @@ ore-rune/
 │   ├── outbox/             ore-feature-outbox: ปุ่ม Outbox ใต้ sidebar + popover ของเมลที่ยังไม่ไป, draft ที่ server
 │   │                       ไม่ยอมเก็บ และเมลที่ตั้งเวลาส่ง (state machine `Outbox`), Send Again / Try Now / Send Now /
 │   │                       Edit / Open / Discard…
-│   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule:
+│   ├── calendar/           ore-feature-calendar: ปฏิทินอีกครึ่งของหน้าต่าง — `Page` (หน้า Day/Week/Month/Year/Schedule/Days:
 │   │                       วันของหน้า, ก้าว, ช่วงที่อ่าน = หน้า ±1, ชื่อหัว), `Browsing` (view, วันที่ไป, event ที่เลือก, วันที่
 │   │                       list ข้าง ๆ), ช่องค้นใน toolbar + ผลแทนหน้า (`Search`), `CalendarChoices` (วันแรกของสัปดาห์ตาม region ของภาษาระบบหรือที่เลือก,
-│   │                       วันหยุดสุดสัปดาห์, เลขสัปดาห์, ชั่วโมงทำงาน, zone ที่สอง, คำเชิญที่ปฏิเสธ, ความสูงของชั่วโมง),
-│   │                       view ทั้งห้า + list ข้างหน้า + sidebar (ช่องค้น, mini month, รายชื่อปฏิทิน, sheet Calendar Settings, sheet Add Calendar),
+│   │                       วันหยุดสุดสัปดาห์, จำนวนวันของมุมมองกำหนดเอง, เลขสัปดาห์, ชั่วโมงทำงาน, zone ที่สอง, คำเชิญที่ปฏิเสธ, ความสูงของชั่วโมง),
+│   │                       view ทั้งหก + list ข้างหน้า + sidebar (ช่องค้น, mini month, รายชื่อปฏิทิน, sheet Calendar Settings, sheet Add Calendar),
 │   │                       รายละเอียดของ event
 │   │                       (`details`), สิ่งที่ทำกับ event ได้ (`actions`), คำถามก่อนเปลี่ยน (`asking`), เมนูของ event
 │   │                       (`event_menu`), editor ของ event (`editor`: Custom…, คำแนะนำแขก, Find a Time),
@@ -2646,7 +2646,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 ## ปฏิทินในหน้าต่าง (`ore-feature-calendar`)
 
 - **หน้าและการเดิน** — `Page` คือวันที่ view หนึ่งวาด (Day, Week ตาม `Weeks`, Month = สัปดาห์เต็มของเดือน, Year, Schedule = 28 วัน
-  จากวันที่ไป ก้าวทีละ 28 วันจึงต่อกันพอดีไม่ว่าเดือนยาวเท่าไร); `Browsing` ถือ view, วันที่ไป, `Picked` (`Nothing` /
+  จากวันที่ไป ก้าวทีละ 28 วันจึงต่อกันพอดีไม่ว่าเดือนยาวเท่าไร, Days = มุมมองกำหนดเองแบบ Google Calendar: 2–7 วันจากวันที่ไปตาม
+  `CustomDays` ใน `Weeks` (ค่าเริ่ม 4, เลือกใน Settings › Calendar › Custom view, เก็บเป็น `calendar.custom-days`) ก้าวทีละจำนวนนั้น
+  ไม่ตัดเสาร์–อาทิตย์; header และเมนูเรียกตามจำนวน "4 Days" ผ่าน `Kind::label`, ที่ที่ไม่นับวันเรียก "Custom Days"); `Browsing` ถือ view, วันที่ไป, `Picked` (`Nothing` /
   `Event(id)` เลือกไว้ / `Details(id)` เลือกไว้และรายละเอียดเปิด — enum เดียวแทน id + bool) และ `Aside` (วันที่ list ข้างหน้า)
   — เปลี่ยนหน้าแล้ว aside ปิด; `pick(Some/None)`, `open(id)`, `close_details()` (event ยังเลือกอยู่), `reveal(id, day)`
   (ไปวันนั้นแล้วเปิดรายละเอียด), `go_to(day)` (event ที่เลือกอยู่ต่อเมื่อหน้าใหม่วางวันชุดเดิมเท่านั้น: วันของเดือนถัดไปบนหน้า
@@ -2655,7 +2657,7 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
   event มีเวลาของแต่ละวัน (`timed`: ข้ามเที่ยงคืนอยู่ทั้งสองวัน) และที่ทำงานของแต่ละวัน (`places`: Day/Week เขียนใต้วันที่
   ไม่วาดเป็น event); `of_day` คือ event ของวันหนึ่งตามลำดับที่ list: ทั้งวันก่อน แล้วตามเวลาเริ่ม ยาวก่อนสั้น;
   `step_from` เดินลำดับเดียวกันวันต่อวันให้คีย์บอร์ด (แต่ละ event ครั้งเดียว, กรองด้วยสิ่งที่หน้าวาดจริง)
-- **Day/Week** (`time_grid`) — คอลัมน์ต่อวัน, แถบทั้งวันด้านบน, ไม้บรรทัด 24 ชั่วโมงที่เลื่อนได้ (เปิดที่ที่ผู้ใช้เลื่อนทิ้งไว้, ไม่งั้น
+- **Day/Week/Days** (`time_grid`, view ที่ `Kind::has_hours`) — คอลัมน์ต่อวัน, แถบทั้งวันด้านบน, ไม้บรรทัด 24 ชั่วโมงที่เลื่อนได้ (เปิดที่ที่ผู้ใช้เลื่อนทิ้งไว้, ไม่งั้น
   ก่อนตอนนี้หนึ่งชั่วโมงในวันนี้ หรือต้นชั่วโมงทำงาน; เมื่อเปิดมาพร้อมรายละเอียดของ event ที่มันวาดในชั่วโมง — การแจ้งเตือนหรือผลค้น
   — จัด block นั้นไว้กลาง (`scroll_center_in_instant`) แทน) วาง event ซ้อนกันตาม layout ของ `ore-calendar` และเส้นเวลาตอนนี้
 - **Month** (`month`) — สัปดาห์เต็มของเดือนแบ่งความสูงเท่ากัน ความสูงของสัปดาห์แรก (`Seen::week_height`) บอกว่ามีที่กี่แถว
@@ -2705,9 +2707,9 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
     "Searched {accounts} for older events.". ไม่แสดงเมื่อไม่มีคำที่ถามได้หรือไม่มี account ที่มีปฏิทิน; สถานะอ่านจาก
     `services_searched(words)` ทุก frame (คำใหม่ = ยังไม่ถาม). scene `calendar-search-older` (kickoff ของ demo)
 - **คีย์และเมนู** (`keys`) — ตารางเดียว `[(Command, Keys)]` ที่หน้าต่างอ่านขณะครึ่งปฏิทินแสดง Settings แสดง และ menu bar
-  เสนอ: view (d w m y a ของ Google Calendar หรือ ⌘1–⌘5 ของ Apple Calendar), Today (t, ⌘T), Go to Date… (g, ⇧⌘T), หน้าก่อน/
+  เสนอ: view (d w m y a x ของ Google Calendar หรือ ⌘1–⌘6 ตามแบบ Apple Calendar), Today (t, ⌘T), Go to Date… (g, ⇧⌘T), หน้าก่อน/
   ถัดไป (k / j, ⌥⌘← / ⌥⌘→ บน Mac, Ctrl+PgUp / Ctrl+PgDn ที่อื่น, ← / →), Refresh Calendars (⇧⌘N), ความสูงของชั่วโมง (⌘+
-  หรือ ⌘=, ⌘-, ⌘0; ทำเฉพาะ Day/Week), New Event (c, ⌘N; เปิดเมื่อมีปฏิทินให้ใส่), Save Event (⌘S; ชื่อ "Add Event" สำหรับ
+  หรือ ⌘=, ⌘-, ⌘0; ทำเฉพาะ view ที่มีชั่วโมง), New Event (c, ⌘N; เปิดเมื่อมีปฏิทินให้ใส่), Save Event (⌘S; ชื่อ "Add Event" สำหรับ
   event ใหม่, เปิดเมื่อ `Panel::can_save`), Next / Previous Event (↓ หรือ Tab / ↑ หรือ ⇧Tab; ไม่อยู่ในเมนู — เลือก event ถัดไป/
   ก่อนหน้าในบรรดาที่หน้าวาดไว้ (`Shown`) ตามลำดับ `Drawn::step_from`: วันต่อวัน ทั้งวันก่อน แล้วตามเวลาเริ่มและชื่อ แต่ละ event
   ครั้งเดียวในวันแรกที่มันอยู่, ยังไม่เลือก → ตัวแรก/ตัวสุดท้าย; `scroll_into_view` ที่ที่มันถูกวาดก่อน และรายละเอียดที่เปิดอยู่ตามไป
