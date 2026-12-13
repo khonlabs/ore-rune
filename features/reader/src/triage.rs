@@ -156,26 +156,35 @@ pub fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[Message
 }
 
 /// The messages `command` on `messages` goes on, as Gmail's go on a conversation whole: a mark
-/// (read, important) on the whole conversation each lies in, where its row does
-/// ([`ReaderHost::marked_together`]); taking it out of the Inbox (archive, snooze, mute) on
-/// `messages` and on whatever of that conversation is in an Inbox, so a conversation chosen in
-/// Sent or under a label leaves the Inbox too; anything else on `messages` alone.
+/// (read, important) and Trash on the whole conversation each lies in, where its row does
+/// ([`ReaderHost::marked_together`]), so a conversation thrown away takes the person's replies
+/// with it and leaves no row in Sent, though not a draft of an answer still being written; taking
+/// it out of the Inbox (archive, snooze, mute) on `messages` and on whatever of that conversation
+/// is in an Inbox, so a conversation chosen in Sent or under a label leaves the Inbox too; anything
+/// else on `messages` alone.
 fn reach<H: ReaderHost>(host: &H, command: Command, messages: &[MessageId]) -> Vec<MessageId> {
+    let store = host.store();
     match command {
         Command::MarkRead(_) | Command::MarkImportant(_) => host.marked_together(messages),
+        Command::Trash => together(host, messages, |message| !store.lies_in(message, MailboxRole::Drafts)),
         Command::Archive | Command::Snooze | Command::Mute => {
-            let store = host.store();
-            let in_inbox = |id: &MessageId| store.message(*id).is_some_and(|m| store.in_inbox(m));
-            let mut reach = messages.to_vec();
-            for id in host.marked_together(messages).into_iter().filter(in_inbox) {
-                if !reach.contains(&id) {
-                    reach.push(id);
-                }
-            }
-            reach
+            together(host, messages, |message| store.lies_in(message, MailboxRole::Inbox))
         }
         _ => messages.to_vec(),
     }
+}
+
+/// `messages`, and those of the whole conversation each lies in, where its row does, that `with`
+/// takes, each once.
+fn together<H: ReaderHost>(host: &H, messages: &[MessageId], with: impl Fn(&Message) -> bool) -> Vec<MessageId> {
+    let store = host.store();
+    let mut reach = messages.to_vec();
+    for id in host.marked_together(messages) {
+        if !reach.contains(&id) && store.message(id).is_some_and(&with) {
+            reach.push(id);
+        }
+    }
+    reach
 }
 
 /// Opens what `command` asks the person before it acts on the chosen messages (the Move to…
