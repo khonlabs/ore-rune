@@ -361,6 +361,11 @@ pub(crate) const SCENES: &[Scene] = &[
         browsing.list_day(browsing.today());
     }),
     ("calendar-year", |s: &mut App| scene_calendar(s, CalendarView::Year)),
+    // …each day shaded by how busy it is, as chosen in Settings › Calendar.
+    ("calendar-year-busy", |s: &mut App| {
+        s.make_calendar_choice(ore_feature_calendar::CalendarChoice::BusyYear(true));
+        scene_calendar(s, CalendarView::Year);
+    }),
     ("calendar-year-day", |s: &mut App| {
         scene_calendar(s, CalendarView::Year);
         let browsing = s.calendar.half.browsing_mut();

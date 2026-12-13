@@ -47,6 +47,7 @@ const CALENDAR_VIEW: &str = "calendar.view";
 const WEEK_START: &str = "calendar.week-start";
 const WEEKENDS: &str = "calendar.weekends";
 const CUSTOM_DAYS: &str = "calendar.custom-days";
+const BUSY_YEAR: &str = "calendar.busy-year";
 const WEEK_NUMBERS: &str = "calendar.week-numbers";
 const DAY_START_HOUR: &str = "calendar.day-start-hour";
 const DAY_END_HOUR: &str = "calendar.day-end-hour";
@@ -199,6 +200,7 @@ fn calendar_choices(prefs: &Prefs) -> CalendarChoices {
             .and_then(|name| CustomDays::named(&name))
             .unwrap_or(defaults.custom_days),
         week_numbers: prefs.get(WEEK_NUMBERS).unwrap_or(defaults.week_numbers),
+        busy_year: prefs.get(BUSY_YEAR).unwrap_or(defaults.busy_year),
         working_hours: WorkingHours::new(
             prefs.get(DAY_START_HOUR).unwrap_or(hours.start()),
             prefs.get(DAY_END_HOUR).unwrap_or(hours.end()),
@@ -324,6 +326,7 @@ impl Writer {
             Preference::Calendar(CalendarChoice::WeekStart(start)) => prefs.set(WEEK_START, start.name()),
             Preference::Calendar(CalendarChoice::Weekends(on)) => prefs.set(WEEKENDS, &on),
             Preference::Calendar(CalendarChoice::CustomDays(days)) => prefs.set(CUSTOM_DAYS, days.name()),
+            Preference::Calendar(CalendarChoice::BusyYear(on)) => prefs.set(BUSY_YEAR, &on),
             Preference::Calendar(CalendarChoice::WeekNumbers(on)) => prefs.set(WEEK_NUMBERS, &on),
             Preference::Calendar(CalendarChoice::WorkingHours(hours)) => {
                 prefs.set(DAY_START_HOUR, &hours.start()).and_then(|()| prefs.set(DAY_END_HOUR, &hours.end()))

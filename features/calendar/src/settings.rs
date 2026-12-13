@@ -80,6 +80,12 @@ pub fn settings_page<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) ->
             choices.week_numbers,
             CalendarChoice::WeekNumbers,
         ),
+        switch::<H>(
+            k,
+            ("Shade busy days", "Each day of the year view shaded by how many events it has."),
+            choices.busy_year,
+            CalendarChoice::BusyYear,
+        ),
         working_hours(host, k, layer),
     ];
     let declined = switch::<H>(

@@ -166,7 +166,11 @@ fn the_menu_offers_what_would_do_something_now() {
     );
 
     type_key(&mut rt, 'x');
-    assert_eq!(rt.state.calendar_half().browsing().kind(), Kind::Days, "x shows the custom view, as in Google Calendar");
+    assert_eq!(
+        rt.state.calendar_half().browsing().kind(),
+        Kind::Days,
+        "x shows the custom view, as in Google Calendar"
+    );
     let titles = enabled(&rt);
     assert!(titles.contains(&"Next 4 Days") && titles.contains(&"Zoom In"), "it steps by its days, and has hours");
 }

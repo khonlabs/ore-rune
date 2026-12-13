@@ -1,9 +1,12 @@
 //! The year view: its twelve months filling the page, each as a wall calendar sets it out, six
 //! weeks under its name with nothing on the days but their numbers: working days in ink, weekends
 //! quieter, the days of the months either side faint, and today in the signal colour. Each day is
-//! shaded by how busy it is, as Apple Calendar's year view does ([`Heat`]). A press on
+//! shaded by how busy it is, as Apple Calendar's year view can be, while the person chose so
+//! ([`Heat`]). A press on
 //! a day lists its events beside the year, a double press shows the day, and a month's name shows
 //! the month.
+
+use std::rc::Rc;
 
 use jiff::civil::Date;
 use ore_calendar::grid::{is_weekend, six_weeks};
@@ -50,7 +53,11 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let year = half.browsing().anchor().year();
     let seen = half.seen.clone();
     let anchor = half.browsing().anchor();
-    let busy = half.busy.year(host.calendars(), anchor, &half.zone, host.calendar_choices().declined);
+    let choices = host.calendar_choices();
+    let busy = match choices.busy_year {
+        true => half.busy.year(host.calendars(), anchor, &half.zone, choices.declined),
+        false => Rc::default(),
+    };
     // The months fill the page while they fit, and scroll once the page is too short for them.
     let mut months = col()
         .key("year")

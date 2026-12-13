@@ -16,6 +16,9 @@ pub struct CalendarChoices {
     pub custom_days: CustomDays,
     /// Each week's number beside it in the month view.
     pub week_numbers: bool,
+    /// Each day of the year view shaded by how busy it is, as Apple Calendar can; plain, as a wall
+    /// calendar is, until the person turns it on.
+    pub busy_year: bool,
     pub working_hours: WorkingHours,
     /// The IANA name of a zone whose hours run beside the person's own in the day and week views.
     pub second_zone: Option<String>,
@@ -29,13 +32,14 @@ pub struct CalendarChoices {
 
 impl CalendarChoices {
     /// The defaults: weeks as the person's region starts them, with weekends and without numbers;
-    /// a custom view of four days; a working day of 08:00 to 18:00; no second zone; declined invitations shown; past events
+    /// a custom view of four days; a plain year; a working day of 08:00 to 18:00; no second zone; declined invitations shown; past events
     /// faded; an hour at its actual size.
     pub const DEFAULT: Self = Self {
         week_start: WeekStart::System,
         weekends: true,
         custom_days: CustomDays::Four,
         week_numbers: false,
+        busy_year: false,
         working_hours: WorkingHours::DEFAULT,
         second_zone: None,
         declined: true,
@@ -49,6 +53,7 @@ impl CalendarChoices {
             CalendarChoice::Weekends(on) => self.weekends = on,
             CalendarChoice::CustomDays(days) => self.custom_days = days,
             CalendarChoice::WeekNumbers(on) => self.week_numbers = on,
+            CalendarChoice::BusyYear(on) => self.busy_year = on,
             CalendarChoice::WorkingHours(hours) => self.working_hours = hours,
             CalendarChoice::SecondZone(zone) => self.second_zone = zone,
             CalendarChoice::Declined(on) => self.declined = on,
@@ -71,6 +76,7 @@ pub enum CalendarChoice {
     Weekends(bool),
     CustomDays(CustomDays),
     WeekNumbers(bool),
+    BusyYear(bool),
     WorkingHours(WorkingHours),
     SecondZone(Option<String>),
     Declined(bool),
