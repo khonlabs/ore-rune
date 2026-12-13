@@ -40,7 +40,8 @@ fn the_menu_bar_is_offered_answering_filing_marking_and_the_conversation() {
             ("Expand All", true),
             ("Collapse All", false),
             ("Summarize Conversation", false),
-            ("Translate Conversation", false)
+            ("Translate Conversation", false),
+            ("Print All…", true)
         ],
         "the earlier two are read: closed; no provider is chosen to sum it up or translate it",
     );

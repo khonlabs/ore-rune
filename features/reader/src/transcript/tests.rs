@@ -15,10 +15,10 @@ const B: MessageId = MessageId(2);
 fn a_transcript_waits_for_its_bodies_then_copies_once() {
     let mut state = Transcript::Idle;
     assert_eq!(step(&mut state, Event::Looked { open: Some(A), settled: true }), Effect::None, "nothing asked");
-    assert_eq!(step(&mut state, Event::Asked(A)), Effect::None);
-    assert_eq!(state, Transcript::Gathering(A));
+    assert_eq!(step(&mut state, Event::Asked(A, Wanted::Copy)), Effect::None);
+    assert_eq!(state, Transcript::Gathering { open: A, wanted: Wanted::Copy });
     assert_eq!(step(&mut state, Event::Looked { open: Some(A), settled: false }), Effect::None);
-    assert_eq!(state, Transcript::Gathering(A), "still on their way");
+    assert_eq!(state, Transcript::Gathering { open: A, wanted: Wanted::Copy }, "still on their way");
     assert_eq!(step(&mut state, Event::Looked { open: Some(A), settled: true }), Effect::Copy(A));
     assert_eq!(state, Transcript::Idle);
     assert_eq!(step(&mut state, Event::Looked { open: Some(A), settled: true }), Effect::None, "once");
@@ -27,13 +27,13 @@ fn a_transcript_waits_for_its_bodies_then_copies_once() {
 #[test]
 fn a_transcript_is_dropped_when_another_message_opens() {
     for open in [Some(B), None] {
-        let mut state = Transcript::Gathering(A);
+        let mut state = Transcript::Gathering { open: A, wanted: Wanted::Copy };
         assert_eq!(step(&mut state, Event::Looked { open, settled: true }), Effect::None);
         assert_eq!(state, Transcript::Idle);
     }
-    let mut state = Transcript::Gathering(A);
-    step(&mut state, Event::Asked(B));
-    assert_eq!(state, Transcript::Gathering(B), "asked again, for the one open now");
+    let mut state = Transcript::Gathering { open: A, wanted: Wanted::Copy };
+    step(&mut state, Event::Asked(B, Wanted::Copy));
+    assert_eq!(state, Transcript::Gathering { open: B, wanted: Wanted::Copy }, "asked again, for the one open now");
 }
 
 /// The demo's conversation about the Reader's design, its newest message open, copying to a
@@ -124,4 +124,39 @@ fn a_transcript_still_gathering_is_dropped_when_another_message_opens() {
     assert!(!poll_now(&mut rt));
     assert!(clipboard.text().is_none());
     assert!(!gathering(&rt.state, open));
+}
+
+#[test]
+fn print_all_gathers_every_body_then_prints_the_conversation_once() {
+    let (mut rt, open, conversation, clipboard) = design();
+    rt.click("reader-print");
+    settle(&mut rt);
+    assert!(rt.state.printed.is_empty(), "two bodies are on their way");
+    assert!(rt.find("reader-print").is_some(), "its loader in its place");
+    assert_eq!(shown(&rt.state), conversation, "so the app reads them all");
+
+    rt.update(|host, _| {
+        host.bodies.insert(conversation[0], Some(said("Here is the first draft.")));
+        host.bodies.insert(conversation[1], None);
+    });
+    assert!(poll_now(&mut rt));
+    assert_eq!(rt.state.printed, std::slice::from_ref(&conversation), "oldest first");
+    assert!(clipboard.text().is_none(), "printed, not copied");
+    assert!(!poll_now(&mut rt), "once");
+    assert_eq!(shown(&rt.state), [open]);
+}
+
+#[test]
+fn command_p_prints_the_open_conversation_at_once_when_every_body_is_here() {
+    let (mut rt, _, conversation, _) = design();
+    rt.update(|host, _| {
+        for &id in &conversation {
+            host.bodies.entry(id).or_insert_with(|| Some(said("Said.")));
+        }
+    });
+    settle(&mut rt);
+    let mut acted = false;
+    rt.update(|host, tx| acted = crate::act(host, crate::Act::Print, tx));
+    assert!(acted);
+    assert_eq!(rt.state.printed, [conversation]);
 }

@@ -563,7 +563,6 @@ pub static INDENT_MORE: Icon = Icon {
     body: r#"<path d="M7.5 6H13M7.5 9.5H13M3 3H13M3 13H13M3 5.75L5 7.75L3 9.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
-/// Two quotation marks: words quoted.
 /// Insert Photo: a picture set among a message's words.
 pub static INSERT_PHOTO: Icon = Icon {
     name: "ore-insert-photo",
@@ -571,6 +570,7 @@ pub static INSERT_PHOTO: Icon = Icon {
     body: r#"<rect x="2.5" y="3" width="11" height="10" rx="1.5" stroke="currentColor" stroke-width="1.2" fill="none"/><circle cx="6" cy="6.5" r="1.1" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M3 11.5L6.25 8.75L8.25 10.5L10.5 8.25L13 10.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// Two quotation marks: words quoted.
 pub static QUOTE: Icon = Icon {
     name: "ore-quote",
     view: 16.0,
@@ -582,4 +582,11 @@ pub static REMOVE_FORMATTING: Icon = Icon {
     name: "ore-remove-formatting",
     view: 16.0,
     body: r#"<path d="M3.5 3H11.5M7.5 3L5.75 11M2.75 2.75L13.25 13.25M8.75 12.75H12.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// A printer, a sheet coming out of it: the conversation on paper.
+pub static PRINT: Icon = Icon {
+    name: "ore-print",
+    view: 16.0,
+    body: r#"<path d="M4.5 6V2.5H11.5V6M4.5 11H3.25C2.84 11 2.5 10.66 2.5 10.25V6.75C2.5 6.34 2.84 6 3.25 6H12.75C13.16 6 13.5 6.34 13.5 6.75V10.25C13.5 10.66 13.16 11 12.75 11H11.5M4.5 9H11.5V13.5H4.5V9Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
 };

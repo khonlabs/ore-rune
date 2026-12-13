@@ -517,6 +517,10 @@ impl ReaderHost for App {
         App::is_saving(self, message, part)
     }
 
+    fn print(&mut self, messages: Vec<MessageId>, tx: &mut Tx) {
+        App::print(self, messages, tx);
+    }
+
     fn compose_answer(&mut self, message: MessageId, answer: Answer) {
         composer::open(self, Request::Answer(message, answer));
     }

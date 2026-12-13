@@ -15,8 +15,12 @@
 //! Every file written carries the system's mark for files that came from elsewhere
 //! ([`quarantine`]), so the system checks what opening it does.
 //!
+//! Printing a conversation is an open too: the disk writes the page that prints it
+//! ([`ore_mime::printout`]) into a folder of its own among the opened files, and the system opens
+//! it in the person's browser, which prints it.
+//!
 //! Each open and save is a transfer, moved on by [`Transfers::step`]; [`Files`] runs the moves, and
-//! the window starts them with `App::open_file` and `App::save_file`.
+//! the window starts them with `App::open_file`, `App::save_file` and `App::print`.
 
 mod quarantine;
 mod write;
@@ -25,7 +29,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use ore_core::{MessageId, Platform, filename};
+use ore_core::{Address, Message, MessageId, Platform, filename};
+use ore_feature_reader as reader;
+use ore_mime::printout::{Printed, Printout};
+use ore_ui::format;
 use rune::dirs::AppDirs;
 use rune::{FileDialogOptions, OpenPathError, Tx};
 
@@ -81,7 +88,8 @@ impl Folders {
 pub(crate) struct TransferId(u64);
 
 struct Transfer {
-    file: FileRef,
+    /// What it writes: a message's file, or a printout, which is never saved.
+    file: Option<FileRef>,
     /// The file's name on disk, which messages about it give.
     name: String,
     step: Step,
@@ -118,6 +126,8 @@ impl Step {
 pub(crate) enum Event {
     /// The person asked to open `file`, named `name` on disk.
     Open { file: FileRef, name: String },
+    /// The person asked to print `printout`, of `messages`, oldest first.
+    Print { printout: Box<Printout>, messages: Vec<MessageId> },
     /// The person chose `to` to save `file`, named `name` on disk, to.
     Save { file: FileRef, name: String, to: PathBuf },
     /// The disk wrote a transfer's file out; false when the file isn't on this computer.
@@ -134,6 +144,14 @@ pub(crate) enum Effect {
     Write {
         id: TransferId,
         file: FileRef,
+        to: PathBuf,
+    },
+    /// Have the disk write the page that prints `printout`, of `messages`, out to `to`, answering
+    /// for `id`.
+    Print {
+        id: TransferId,
+        printout: Box<Printout>,
+        messages: Vec<MessageId>,
         to: PathBuf,
     },
     /// Have the system open the copy at `path` of the file named `name`.
@@ -167,6 +185,7 @@ impl Transfers {
     pub(crate) fn step(&mut self, event: Event) -> Effect {
         match event {
             Event::Open { file, name } => self.open(file, name),
+            Event::Print { printout, messages } => self.print(printout, messages),
             Event::Save { file, name, to } => self.save(file, name, to),
             Event::Written(id, written) => self.written(id, written),
             Event::Moved(id, moved) => match (self.live.remove(&id), moved) {
@@ -178,9 +197,10 @@ impl Transfers {
 
     /// Whether `message`'s file `part` is being saved, which its Save button shows.
     pub(crate) fn is_saving(&self, message: MessageId, part: &str) -> bool {
-        self.live
-            .values()
-            .any(|transfer| transfer.file.message == message && transfer.file.part == part && transfer.step.saves())
+        self.live.values().any(|transfer| {
+            transfer.file.as_ref().is_some_and(|file| file.message == message && file.part == part)
+                && transfer.step.saves()
+        })
     }
 
     /// How many files are being saved: when it changes, a Save button does.
@@ -200,7 +220,9 @@ impl Transfers {
 
     /// Opening `file`: a file that is opening already opens once.
     fn open(&mut self, file: FileRef, name: String) -> Effect {
-        let opening = |transfer: &Transfer| transfer.file == file && matches!(transfer.step, Step::Opening { .. });
+        let opening = |transfer: &Transfer| {
+            transfer.file.as_ref() == Some(&file) && matches!(transfer.step, Step::Opening { .. })
+        };
         if self.live.values().any(opening) {
             return Effect::None;
         }
@@ -210,6 +232,21 @@ impl Transfers {
         let copy = folders.opened.join(folder).join(&name);
         let id = self.next_id();
         self.start(id, file, name, Step::Opening { copy: copy.clone() }, copy)
+    }
+
+    /// Printing `printout`: its page, named for its subject, written into a folder of its own,
+    /// then opened.
+    fn print(&mut self, printout: Box<Printout>, messages: Vec<MessageId>) -> Effect {
+        let subject = printout.subject.trim();
+        let subject = if subject.is_empty() { "Conversation" } else { subject };
+        let name = filename::on_disk(&format!("{subject}.html"), Platform::current());
+        let Some(opened) = self.folders.as_ref().map(|folders| folders.opened.clone()) else {
+            return Effect::Tell(couldnt("print", &name, NO_FOLDER));
+        };
+        let id = self.next_id();
+        let copy = opened.join(format!("print-{}", id.0)).join(&name);
+        self.live.insert(id, Transfer { file: None, name, step: Step::Opening { copy: copy.clone() } });
+        Effect::Print { id, printout, messages, to: copy }
     }
 
     /// Saving `file` to `to`. The dialog asked about replacing what is there; a file being saved
@@ -232,13 +269,13 @@ impl Transfers {
 
     /// Starts transfer `id` of `file` at `step`, the disk writing it out to `to`.
     fn start(&mut self, id: TransferId, file: FileRef, name: String, step: Step, to: PathBuf) -> Effect {
-        self.live.insert(id, Transfer { file: file.clone(), name, step });
+        self.live.insert(id, Transfer { file: Some(file.clone()), name, step });
         Effect::Write { id, file, to }
     }
 
     fn written(&mut self, id: TransferId, written: Result<bool, String>) -> Effect {
         let Some(Transfer { file, name, step }) = self.live.remove(&id) else { return Effect::None };
-        let doing = step.doing();
+        let doing = if file.is_some() { step.doing() } else { "print" };
         match (step, written) {
             (Step::Opening { copy }, Ok(true)) => Effect::Open { path: copy, name },
             (Step::Writing { written, to }, Ok(true)) => {
@@ -348,6 +385,37 @@ impl App {
         });
     }
 
+    /// Prints `messages`, a conversation oldest first: the page that prints it opens in the
+    /// person's browser, which prints it. Pictures on the web print where the person loads them
+    /// for every message.
+    pub(crate) fn print(&mut self, messages: Vec<MessageId>, tx: &mut Tx) {
+        let store = &self.store;
+        let found: Vec<&Message> = messages.iter().filter_map(|&id| store.message(id)).collect();
+        let Some(last) = found.last() else { return };
+        let people = |addresses: &[Address]| addresses.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+        let printed = found
+            .iter()
+            .map(|message| Printed {
+                from: message.from.to_string(),
+                date: format::long_date(message.received),
+                to: people(&message.to),
+                cc: people(&message.cc),
+                preview: message.preview.clone(),
+                remote_images: reader::loads_remote_images(self, message.id),
+            })
+            .collect();
+        let account = store
+            .account(last.account)
+            .map(|account| Address { name: account.display_name.clone(), email: account.email.clone() }.to_string());
+        let printout = Printout {
+            subject: last.display_subject().to_owned(),
+            account: account.unwrap_or_default(),
+            messages: printed,
+        };
+        let messages = found.iter().map(|message| message.id).collect();
+        self.step_files(Event::Print { printout: Box::new(printout), messages }, tx);
+    }
+
     /// Whether file `part` of `message` is being saved.
     pub(crate) fn is_saving(&self, message: MessageId, part: &str) -> bool {
         self.files.transfers().is_saving(message, part)
@@ -372,6 +440,14 @@ impl App {
                 // Saved first, so the disk, doing its jobs in order, finds a file that just came.
                 self.save_changes();
                 if !self.disk.write_file(id, file, to) {
+                    let why = "Ore’s thread that keeps your mail stopped".to_owned();
+                    self.step_files(Event::Written(id, Err(why)), tx);
+                }
+            }
+            Effect::Print { id, printout, messages, to } => {
+                // Saved first, so the disk finds every body that just came.
+                self.save_changes();
+                if !self.disk.print(id, printout, messages, to) {
                     let why = "Ore’s thread that keeps your mail stopped".to_owned();
                     self.step_files(Event::Written(id, Err(why)), tx);
                 }

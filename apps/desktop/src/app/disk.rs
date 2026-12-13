@@ -55,11 +55,13 @@ use ore_core::{Body, Changes, MailStore, MessageId, OutgoingAttachment};
 use ore_feature_composer::{ComposerId, Original};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
 use ore_mime::enclosing::enclosable;
+use ore_mime::printout::{self, Printout};
 use ore_mime::text::quotable_text;
 use ore_store::Database;
 
 use super::files::{self, FileRef, TransferId};
 use super::mail::Unopened;
+use super::random::random_number;
 use super::wake::Wake;
 
 /// The longest closing waits for the last changes to be written.
@@ -166,6 +168,13 @@ enum Job {
     WriteFile {
         id: TransferId,
         file: FileRef,
+        to: PathBuf,
+    },
+    /// Write the page that prints `printout`, of `messages`, out to `to`, for transfer `id`.
+    Print {
+        id: TransferId,
+        printout: Box<Printout>,
+        messages: Vec<MessageId>,
         to: PathBuf,
     },
     /// Read `files` whole, for the assistant's request `ask`.
@@ -283,6 +292,18 @@ impl Disk {
     /// thread stopped.
     pub(crate) fn write_file(&mut self, id: TransferId, file: FileRef, to: PathBuf) -> bool {
         self.send(Job::WriteFile { id, file, to })
+    }
+
+    /// Writes the page that prints `printout`, of `messages`, out to `to`, with their bodies as
+    /// they are here; answers as [`Done::Written`] for `id`. False when the disk can't take it.
+    pub(crate) fn print(
+        &mut self,
+        id: TransferId,
+        printout: Box<Printout>,
+        messages: Vec<MessageId>,
+        to: PathBuf,
+    ) -> bool {
+        self.send(Job::Print { id, printout, messages, to })
     }
 
     /// Reads `files` whole, from what was saved before, for the assistant's request `ask`; they
@@ -412,6 +433,14 @@ impl Keeper {
             Job::WriteFile { id, file, to } => {
                 let written = self.write_file(&file, &to).map_err(|err| err.to_string());
                 self.answer(Done::Written(id, written));
+            }
+            Job::Print { id, printout, messages, to } => {
+                let bodies: Vec<Option<Body>> =
+                    messages.iter().map(|&message| self.body(message).ok().flatten()).collect();
+                let nonce = format!("{:032x}", random_number());
+                let page = printout::page(&printout, &bodies, &nonce);
+                let written = files::write_whole(&to, |out| out.write_all(page.as_bytes()).map(|()| true));
+                self.answer(Done::Written(id, written.map_err(|err| err.to_string())));
             }
             Job::Files { ask, files } => {
                 let read = files.iter().map(|file| self.file(file.message, &file.part).ok().flatten()).collect();
