@@ -1883,6 +1883,10 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - ส่ง: ข้อความที่มีรูปแบบไปเป็น HTML ของ `formatted::html` — `<div>` ต่อบรรทัด (บรรทัดว่าง `<div><br></div>`), `<ul>`/`<ol>`
     ซ้อนตามระดับ, `<blockquote>` แบบ Gmail, `<a>` `<font color>` `<b>` `<i>` `<u>` `<s>`, URL ที่ไม่ได้ทำเป็นลิงก์กลายเป็นลิงก์;
     plain text (`Formatting::plain`) เขียนรายการเป็น `* ` / `1. ` และ quote เป็น `> ` — ข้อความไม่มีรูปแบบยังไปแบบเดิม
+- **ถามก่อนส่ง (`Draft::doubt`, `leaving::go`, `Asking::SendAnyway`)** — แบบ Gmail: ส่งได้แล้วแต่อาจไม่ใช่ที่ตั้งใจ → ถามก่อน
+  (Send Anyway / Schedule Anyway หรือ Cancel กลับไปแก้): `Doubt::Empty` ไม่มี subject และไม่มีข้อความของผู้ใช้ (signature ไม่นับ,
+  ข้อความที่ forward หรือ quote นับ), `Doubt::NoFiles` ข้อความของผู้ใช้พูดถึงไฟล์แนบ (attached / attachment / enclosed, "แนบ"
+  ที่ไม่ใช่ แนบแน่น/แนบเนียน/แนบชิด; บรรทัด `>` ไม่นับ) แต่ไม่มีไฟล์. ถามหลังผ่านเรื่องผู้รับแล้ว ตอบแล้วไม่ถามซ้ำ (`Asked::Anyway`)
 - **`Draft`** — field address เก็บ string ตามที่พิมพ์ address ที่ยังพิมพ์ไม่จบก็อยู่ครบ อ่านเป็น `Address` ตอนส่งเท่านั้น:
   `Draft::outgoing` → `OutgoingMessage` หรือ `Unsendable` (ไม่มีผู้รับ | entry ที่ไม่ใช่ address ทีละอัน)
   - entry ที่มี address มากกว่าหนึ่ง (`Jane <jane@x.com> bob@y.com`, `<a@x.com> <b@x.com>`, `<` ที่ไม่ปิด) อ่านไม่ออก

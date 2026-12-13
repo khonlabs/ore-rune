@@ -2,14 +2,18 @@
 //! where the message goes from (the From menu, built with its field), when to send it later (the
 //! Schedule Send menu, built with its button, and the time picked), what colour to give text (the
 //! Text Colour menu, built with its button), where a link goes, whether to throw the draft
-//! away or close a message kept nowhere, and what they have to know. A minimized composer's
+//! away or close a message kept nowhere, whether to send one that might not be what they meant, and
+//! what they have to know. A minimized composer's
 //! question waits until it is expanded.
 
 use ore_ui::{Scheme, space, widgets};
 use rune::{El, TextEdit, row, text};
 use rune_kit::{Button, ButtonVariant, DateTimeFieldState, Dialog};
 
+use ore_core::Doubt;
+
 use crate::dock::ComposerId;
+use crate::leaving::{Asked, Going, go};
 use crate::writing::Field;
 use crate::{ComposerHost, discard, link, scheduling};
 
@@ -25,6 +29,9 @@ pub(crate) enum Asking {
     Link(Box<TextEdit>),
     /// When to send it, any time to come: as far as the field holding it reads.
     PickTime(DateTimeFieldState),
+    /// Whether to send a message that might not be what the person meant to send, as `going`
+    /// says.
+    SendAnyway { doubt: Doubt, going: Going },
     /// Whether to throw the draft away.
     Discard,
     /// Whether to close a message kept nowhere: its account is gone, with no other left.
@@ -47,6 +54,7 @@ pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut V
         Some(Asking::Discard) => confirm::<H>(id, &DISCARD, scheme, layer),
         Some(Asking::Close) => confirm::<H>(id, &CLOSE, scheme, layer),
         Some(Asking::Alert { title, message, .. }) => alert::<H>(id, title, message, scheme, layer),
+        Some(Asking::SendAnyway { doubt, going }) => send_anyway::<H>(id, doubt, *going, scheme, layer),
         Some(Asking::PickTime(when)) => scheduling::dialog::<H>(id, when, &scheme.kit, layer),
         Some(Asking::Link(address)) => {
             if let Some(writing) = host.dock().writing(id) {
@@ -104,6 +112,53 @@ fn confirm<H: ComposerHost>(id: ComposerId, asked: &Confirm, scheme: &Scheme, la
         );
     let said = text(asked.said).font(k.ty.ui).color(k.c.text_base).wrap();
     Dialog::new(id.key(asked.key), asked.title)
+        .child(widgets::dialog_body(k, said))
+        .footer(footer)
+        .fit()
+        .open(true)
+        .on_close(move |host: &mut H| stop_asking(host, id))
+        .build(k, layer);
+}
+
+/// Whether to send a message that might not be what the person meant, as Gmail asks: going ahead
+/// sends it as `going` says, Cancel goes back to it.
+fn send_anyway<H: ComposerHost>(id: ComposerId, doubt: &Doubt, going: Going, scheme: &Scheme, layer: &mut Vec<El>) {
+    let k = &scheme.kit;
+    let (title, message) = match doubt {
+        Doubt::Empty => {
+            ("Send without a subject or text?", "This message has no subject and nothing written in it.".to_owned())
+        }
+        Doubt::NoFiles { said } => (
+            "Did you mean to attach files?",
+            format!("You wrote “{said}” in your message, but there are no files attached."),
+        ),
+    };
+    let act = match going {
+        Going::Now => "Send Anyway",
+        Going::At(_) => "Schedule Anyway",
+    };
+    let footer = row()
+        .gap(space::SM)
+        .child(
+            Button::new(act)
+                .variant(ButtonVariant::Submit)
+                .on_press(move |host: &mut H| {
+                    stop_asking(host, id);
+                    go(host, id, going, Asked::Anyway);
+                })
+                .build(k)
+                .key(id.key("send-anyway-confirm"))
+                .default_button()
+                .autofocus(),
+        )
+        .child(
+            Button::new("Cancel")
+                .on_press(move |host: &mut H| stop_asking(host, id))
+                .build(k)
+                .key(id.key("send-anyway-cancel")),
+        );
+    let said = text(message).font(k.ty.ui).color(k.c.text_base).wrap();
+    Dialog::new(id.key("send-anyway"), title)
         .child(widgets::dialog_body(k, said))
         .footer(footer)
         .fit()

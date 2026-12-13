@@ -44,24 +44,51 @@ pub(crate) fn discard<H: ComposerHost>(host: &mut H, id: ComposerId) {
     }
 }
 
+/// When a message is to go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Going {
+    /// Now: Send.
+    Now,
+    /// At a time to come: Schedule Send.
+    At(Timestamp),
+}
+
+/// Whether to ask about a message that could go but might not be what the person meant to send
+/// ([`ore_core::Doubt`]), or send it as they already said to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// Not yet: ask first.
+    Not,
+    /// They said to send it anyway.
+    Anyway,
+}
+
 /// Sends composer `id`'s message, or says why it can't go as it is.
 pub(crate) fn send<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    if let Some(draft) = ready(host, id) {
-        host.send(draft);
-    }
+    go(host, id, Going::Now, Asked::Not);
 }
 
 /// Schedules composer `id`'s message to be sent at `at`, or says why it can't go as it is.
 pub(crate) fn schedule<H: ComposerHost>(host: &mut H, id: ComposerId, at: Timestamp) {
-    if let Some(draft) = ready(host, id) {
-        host.schedule(draft, at);
+    go(host, id, Going::At(at), Asked::Not);
+}
+
+/// Sends composer `id`'s message as `going` says, once it can go and, unless `asked` already,
+/// the person meant to send it as it is.
+pub(crate) fn go<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Asked) {
+    let Some(draft) = ready(host, id, going, asked) else { return };
+    match going {
+        Going::Now => host.send(draft),
+        Going::At(at) => host.schedule(draft, at),
     }
 }
 
-/// Composer `id`'s message, out of its composer and kept in Drafts, for it to go: or `None`,
-/// saying why it can't go as it is: no account left to send it from, no one to send it to, or an
-/// entry in To, Cc or Bcc that names no address.
-fn ready<H: ComposerHost>(host: &mut H, id: ComposerId) -> Option<Draft> {
+/// Composer `id`'s message, out of its composer and kept in Drafts, for it to go as `going`
+/// says: or `None`, saying why it can't go as it is (no account left to send it from, no one to
+/// send it to, or an entry in To, Cc or Bcc that names no address), or, unless `asked` already,
+/// asking whether to send it as it is, as Gmail asks: with nothing in it, or a file spoken of
+/// but none attached.
+fn ready<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Asked) -> Option<Draft> {
     let writing = host.dock().writing(id)?;
     if !writing.can_send() {
         return None;
@@ -84,7 +111,11 @@ fn ready<H: ComposerHost>(host: &mut H, id: ComposerId) -> Option<Draft> {
             then: first_unreadable(&writing.draft),
         }),
     };
-    if let Some(problem) = problem {
+    let doubt = match asked {
+        Asked::Not => writing.draft.doubt(),
+        Asked::Anyway => None,
+    };
+    if let Some(problem) = problem.or_else(|| doubt.map(|doubt| Asking::SendAnyway { doubt, going })) {
         ask(host, id, problem);
         return None;
     }

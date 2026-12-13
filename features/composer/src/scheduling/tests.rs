@@ -3,12 +3,16 @@ use ore_ui::format;
 use rune_kit::{DateTimeValue, DateValue, TimeValue};
 
 use super::{moment, value};
-use crate::tests::{Host, click, texts, type_text, writing_new};
+use rune::Key;
+
+use crate::tests::{Host, click, command, texts, type_text, writing_new};
 
 /// A new message to Ploy, ready to go.
 fn addressed() -> rune::Runtime<Host> {
     let mut rt = writing_new();
     type_text(&mut rt, "ploy@ore.example");
+    command(&mut rt, Key::Command('4'), false, true);
+    type_text(&mut rt, "Lunch");
     rt
 }
 
@@ -81,4 +85,16 @@ fn the_field_reads_a_moment_where_the_person_is() {
     let at = moment(picked, &zone).unwrap();
     assert_eq!(at, "2026-12-14T01:30:00Z".parse().unwrap());
     assert_eq!(value(at, &zone), Some(picked));
+}
+
+#[test]
+fn a_message_with_nothing_in_it_is_scheduled_once_the_person_says_so() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    click(&mut rt, "composer-1-schedule");
+    click(&mut rt, "composer-1-schedule-tomorrow-morning");
+    assert!(rt.state.scheduled.is_empty(), "asked first");
+    assert!(texts(&rt).iter().any(|said| said == "Schedule Anyway"));
+    click(&mut rt, "composer-1-send-anyway-confirm");
+    assert_eq!(rt.state.scheduled.iter().map(|(_, at)| *at).collect::<Vec<_>>(), [tomorrow_morning()]);
 }

@@ -332,10 +332,39 @@ fn send_waits_for_a_recipient_and_says_what_is_wrong_with_one() {
 
     type_text(&mut rt, " <ploy@ore.example>");
     command(&mut rt, Key::Command('d'), true, false);
+    assert!(rt.state.sent.is_empty(), "nothing in it: asked first, as Gmail asks");
+    assert!(texts(&rt).iter().any(|text| text == "This message has no subject and nothing written in it."));
+    click(&mut rt, "composer-1-send-anyway-confirm");
     assert!(rt.state.dock.is_empty());
     let [sent] = rt.state.sent.as_slice() else { panic!("one message sent") };
     assert_eq!(sent.to, "Ploy <ploy@ore.example>");
     assert!(rt.state.store.draft_message(&sent.id).is_some(), "kept in Drafts until it goes");
+}
+
+#[test]
+fn a_file_spoken_of_but_not_attached_is_asked_about_before_it_goes() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    command(&mut rt, Key::Command('4'), false, true);
+    type_text(&mut rt, "Plan");
+    rt.update(|host, _| {
+        let id = host.dock.composers()[0].id;
+        host.dock.writing_mut(id).unwrap().focus(Field::Body);
+    });
+    settle(&mut rt);
+    type_text(&mut rt, "The plan is attached.");
+    click(&mut rt, "composer-1-send");
+    assert!(rt.state.sent.is_empty());
+    assert!(texts(&rt).iter().any(|text| text == "Did you mean to attach files?"));
+    assert!(texts(&rt).iter().any(|text| text.contains("You wrote “attached” in your message")));
+    click(&mut rt, "composer-1-send-anyway-cancel");
+    assert!(rt.state.sent.is_empty() && !rt.state.dock.is_empty(), "back to attach it");
+    assert!(rt.find("composer-1-send-anyway-confirm").is_none());
+
+    click(&mut rt, "composer-1-send");
+    click(&mut rt, "composer-1-send-anyway-confirm");
+    let [sent] = rt.state.sent.as_slice() else { panic!("sent once the person says so") };
+    assert!(sent.text.starts_with("The plan is attached."));
 }
 
 #[test]
