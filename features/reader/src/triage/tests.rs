@@ -345,3 +345,24 @@ fn by_conversation_importance_is_the_whole_conversations_as_its_row_shows_it() {
     assert!(run_now(&mut rt, Command::MarkImportant(false)));
     assert!(!mailboxes(&rt, important).contains(&fixture::WORK_IMPORTANT), "the whole conversation is not important");
 }
+
+#[test]
+fn by_conversation_archiving_from_sent_takes_the_conversation_out_of_the_inbox() {
+    let store = fixture::demo();
+    let sent = Scope::Mailbox(fixture::WORK_SENT);
+    let received = store.messages_in(Scope::Mailbox(fixture::WORK_IMPORTANT))[0];
+    let thread = store.message(received).unwrap().thread;
+    let reply = *store
+        .messages_in(sent)
+        .iter()
+        .find(|id| store.message(**id).unwrap().thread == thread)
+        .expect("the person answered the conversation");
+    let mut rt = reading(store, sent, reply, Document::default());
+    rt.update(|host, _| host.conversations = true);
+    settle(&mut rt);
+    assert!(mailboxes(&rt, received).contains(&fixture::WORK_INBOX));
+
+    assert!(run_now(&mut rt, Command::Archive));
+    assert!(!mailboxes(&rt, received).contains(&fixture::WORK_INBOX), "the conversation left the Inbox");
+    assert!(mailboxes(&rt, reply).contains(&fixture::WORK_SENT), "the reply stays in Sent");
+}

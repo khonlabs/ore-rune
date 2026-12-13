@@ -293,8 +293,13 @@ impl MailStore {
     /// Snooze and Mute leave it where it is, as Gmail's do, so taking a conversation out of the Inbox
     /// never moves the person's replies or drafts of it.
     fn is_own_outside_inbox(&self, message: &Message) -> bool {
-        let in_any = |roles: &[MailboxRole]| message.mailboxes.iter().any(|m| self.is_role(*m, roles));
-        in_any(&[MailboxRole::Sent, MailboxRole::Drafts]) && !in_any(&[MailboxRole::Inbox])
+        message.mailboxes.iter().any(|m| self.is_role(*m, &[MailboxRole::Sent, MailboxRole::Drafts]))
+            && !self.in_inbox(message)
+    }
+
+    /// Whether `message` is filed in an Inbox, whatever else it lies in.
+    pub fn in_inbox(&self, message: &Message) -> bool {
+        message.mailboxes.iter().any(|m| self.is_role(*m, &[MailboxRole::Inbox]))
     }
 
     fn is_role(&self, mailbox: MailboxId, roles: &[MailboxRole]) -> bool {
