@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use std::sync::Arc;
 
 use crate::{
-    Account, AccountId, Address, Attachment, Body, Flags, InlineImage, MailStore, Mailbox, MailboxId, MailboxRole,
-    NewMessage, Organization, Provider, Security, Server, Servers, Stamp, filename,
+    Account, AccountId, Address, Attachment, Body, Enclosed, Enclosure, Flags, InlineImage, MailStore, Mailbox,
+    MailboxId, MailboxRole, NewMessage, Organization, Provider, Security, Server, Servers, Stamp, filename,
 };
 
 /// Servers for an IMAP account in tests and scenes, which no test connects to.
@@ -53,6 +53,22 @@ const DAY: i64 = 24 * HOUR;
 /// each moment's is its own.
 pub fn stamp(date: Timestamp) -> Stamp {
     Stamp { date, unique: u128::from(date.as_second().unsigned_abs()) }
+}
+
+/// A reply's quote of `said`, plain text alone, under `attribution`.
+pub fn quote(attribution: &str, said: &str) -> Enclosure {
+    Enclosure {
+        kind: Enclosed::Quote,
+        head: attribution.to_owned(),
+        said: said.to_owned(),
+        html: None,
+        images: Vec::new(),
+    }
+}
+
+/// A forward of `said`, plain text alone, under `block`.
+pub fn forward(block: &str, said: &str) -> Enclosure {
+    Enclosure { kind: Enclosed::Forward, ..quote(block, said) }
 }
 
 /// The demo store. Its data is consistent by construction (the tests build it), so building it

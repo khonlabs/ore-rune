@@ -2,7 +2,7 @@
 //! it for an answer to a message or a draft written elsewhere. What it starts with that falls
 //! short of what was asked for (a quote of the preview alone, a file left behind), it says.
 
-use ore_core::{AccountId, Answer, Draft, DraftId, MailStore, MessageId, OutgoingAttachment, Prefill, compose};
+use ore_core::{AccountId, Answer, Draft, DraftId, InlineImage, MailStore, MessageId, OutgoingAttachment, Prefill, compose};
 use ore_ui::format;
 
 use crate::ComposerHost;
@@ -30,8 +30,11 @@ pub struct Original {
     /// What the message says, plain, quoted lines marked; `None` when its body isn't on this
     /// device or can't be read.
     pub text: Option<String>,
-    /// Whether it was written with formatting the text leaves out.
-    pub formatted: bool,
+    /// Its HTML as it goes inside another message, when it has some: it was written with
+    /// formatting the text leaves out.
+    pub html: Option<String>,
+    /// The pictures its HTML shows from the message itself.
+    pub images: Vec<InlineImage>,
     /// Its files, when they were asked for.
     pub files: Vec<OutgoingAttachment>,
     /// The names of its files that couldn't be read.
@@ -153,9 +156,14 @@ fn answered(
 ) -> Option<(Writing, Option<Asking>)> {
     let found = store.message(message);
     let text = original.text.as_deref().or(found.map(|found| found.preview.as_str())).unwrap_or_default();
-    let Some(mut prefill) = found.and_then(|found| compose::answer(store, found, text, answer, &format::zone())) else {
+    let html = original.html.as_deref();
+    let answering = found.and_then(|found| compose::answer(store, found, text, html, answer, &format::zone()));
+    let Some(mut prefill) = answering else {
         return blank(store, None, id, original_unavailable());
     };
+    if let Some(enclosure) = &mut prefill.enclosure {
+        enclosure.images = original.images;
+    }
     prefill.body = saying;
     let account = store.account(prefill.account?)?;
     let mut draft = Draft::start(id, &prefill, account);
@@ -184,7 +192,7 @@ fn taken_up(
     };
     let draft = Draft::take_up(id, found, account, text, original.files);
     let alert = if original.missing.is_empty() {
-        original.formatted.then(formatting_not_kept)
+        original.html.is_some().then(formatting_not_kept)
     } else {
         Some(draft_incomplete(&original.missing))
     };

@@ -48,7 +48,7 @@ fn received() -> NewMessage {
 
 fn answered(store: &mut MailStore, new: NewMessage, text: &str, how: Answer) -> Prefill {
     let id = store.ingest(new).unwrap();
-    answer(store, store.message(id).unwrap(), text, how, &TimeZone::UTC).unwrap()
+    answer(store, store.message(id).unwrap(), text, None, how, &TimeZone::UTC).unwrap()
 }
 
 fn emails(addresses: &[Address]) -> Vec<&str> {
@@ -61,7 +61,7 @@ fn a_reply_goes_back_to_the_sender_quoting_them() {
     assert_eq!(reply.to, [ploy()]);
     assert!(reply.cc.is_empty());
     assert_eq!(reply.subject, "Re: Lunch on Friday");
-    assert_eq!(reply.quoted, "On Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> See you there.\n>\n> Ploy");
+    assert_eq!(quoted(&reply), "On Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> See you there.\n>\n> Ploy");
     assert_eq!(reply.account, Some(ME));
     assert_eq!(reply.from.as_deref(), Some("me@home.example"));
     assert_eq!(reply.in_reply_to.as_deref(), Some("m3@example.com"));
@@ -189,10 +189,10 @@ fn quotes_nest_and_leave_no_line_ending_in_a_space() {
 fn an_attribution_names_the_sender_by_name_else_address() {
     let unnamed = NewMessage { from: Address::email("ploy@example.com"), ..received() };
     let reply = answered(&mut store(), unnamed, "Hi", Answer::Reply);
-    assert!(reply.quoted.starts_with("On Fri 4 Dec 2026 at 17:00, ploy@example.com wrote:\n"), "{}", reply.quoted);
+    assert!(quoted(&reply).starts_with("On Fri 4 Dec 2026 at 17:00, ploy@example.com wrote:\n"), "{}", quoted(&reply));
     let nobody = NewMessage { from: Address::default(), ..received() };
     let reply = answered(&mut store(), nobody, "Hi", Answer::Reply);
-    assert!(reply.quoted.contains(", (No Sender) wrote:"), "{}", reply.quoted);
+    assert!(quoted(&reply).contains(", (No Sender) wrote:"), "{}", quoted(&reply));
     assert!(reply.to.is_empty(), "no one to reply to");
 }
 
@@ -206,10 +206,10 @@ fn a_forward_carries_the_message_under_who_it_was_from_and_to() {
     };
     let mut store = store();
     let id = store.ingest(new).unwrap();
-    let forward = answer(&store, store.message(id).unwrap(), "Friday works.\r\n\r\n", Answer::Forward, &TimeZone::UTC);
+    let forward = answer(&store, store.message(id).unwrap(), "Friday works.\r\n\r\n", None, Answer::Forward, &TimeZone::UTC);
     let forward = forward.unwrap();
     assert_eq!(
-        forward.quoted,
+        quoted(&forward),
         "---------- Forwarded message ----------\n\
          From: Ploy Srisuk <ploy@example.com>\n\
          Date: Fri 4 Dec 2026 at 17:00\n\
@@ -229,7 +229,7 @@ fn a_forward_carries_the_message_under_who_it_was_from_and_to() {
 #[test]
 fn a_forward_without_text_or_copies_is_its_header_block() {
     let forward = answered(&mut store(), received(), "  \n", Answer::Forward);
-    assert!(forward.quoted.ends_with("\nTo: Me <me@home.example>"), "{}", forward.quoted);
+    assert!(quoted(&forward).ends_with("\nTo: Me <me@home.example>"), "{}", quoted(&forward));
 }
 
 #[test]
@@ -237,6 +237,11 @@ fn dates_read_in_the_persons_zone() {
     let mut store = store();
     let id = store.ingest(received()).unwrap();
     let bangkok = TimeZone::get("Asia/Bangkok").unwrap();
-    let reply = answer(&store, store.message(id).unwrap(), "", Answer::Reply, &bangkok).unwrap();
-    assert_eq!(reply.quoted, "On Sat 5 Dec 2026 at 00:00, Ploy Srisuk wrote:");
+    let reply = answer(&store, store.message(id).unwrap(), "", None, Answer::Reply, &bangkok).unwrap();
+    assert_eq!(quoted(&reply), "On Sat 5 Dec 2026 at 00:00, Ploy Srisuk wrote:");
+}
+
+/// What `prefill` encloses, as plain text.
+fn quoted(prefill: &Prefill) -> String {
+    prefill.enclosure.as_ref().map(Enclosure::text).unwrap_or_default()
 }

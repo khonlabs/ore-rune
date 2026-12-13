@@ -93,7 +93,7 @@ fn a_reply_draft_joins_the_conversation_it_answers() {
     let mut store = store();
     let original = store.messages_in(Scope::Mailbox(PERSONAL_INBOX))[0];
     let message = store.message(original).unwrap();
-    let prefill = crate::compose::answer(&store, message, "", Answer::Reply, &jiff::tz::TimeZone::UTC).unwrap();
+    let prefill = crate::compose::answer(&store, message, "", None, Answer::Reply, &jiff::tz::TimeZone::UTC).unwrap();
     let reply = Draft::start(DraftId::new("D-1"), &prefill, store.account(PERSONAL).unwrap());
     let id = store.save_draft(reply, None, fixture::stamp(at(60))).unwrap();
     assert!(store.conversation(original).contains(&id));

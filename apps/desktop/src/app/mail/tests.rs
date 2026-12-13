@@ -63,9 +63,9 @@ fn a_choice_with_no_file_to_make_it_about_changes_nothing() {
 
 #[test]
 fn a_message_asked_for_while_the_mail_opens_is_written_once_it_has() {
-    let (waiting, effect) = after(opening(), MailEvent::Write(to("ploy@ore.example")));
+    let (waiting, effect) = after(opening(), MailEvent::Write(Box::new(to("ploy@ore.example"))));
     assert_eq!((&waiting, effect), (&Mail::Opening(vec![to("ploy@ore.example")]), MailEffect::None));
-    let (waiting, _) = after(waiting, MailEvent::Write(to("pim@ore.example")));
+    let (waiting, _) = after(waiting, MailEvent::Write(Box::new(to("pim@ore.example"))));
 
     let both = vec![to("ploy@ore.example"), to("pim@ore.example")];
     assert_eq!(after(waiting, MailEvent::Loaded), (Mail::Open, MailEffect::Write(both)), "in the order asked");
@@ -74,7 +74,7 @@ fn a_message_asked_for_while_the_mail_opens_is_written_once_it_has() {
 #[test]
 fn a_message_asked_for_with_the_mail_open_is_written_at_once() {
     assert_eq!(
-        after(Mail::Open, MailEvent::Write(to("ploy@ore.example"))),
+        after(Mail::Open, MailEvent::Write(Box::new(to("ploy@ore.example")))),
         (Mail::Open, MailEffect::Write(vec![to("ploy@ore.example")]))
     );
 }
@@ -84,7 +84,7 @@ fn a_message_asked_for_with_no_mail_to_write_from_is_dropped_and_the_person_told
     for mail in
         [Mail::Failed("No folder.".to_owned()), Mail::Unopened(unopened()), Mail::ConfirmingStartOver(unopened())]
     {
-        assert_eq!(after(mail.clone(), MailEvent::Write(to("ploy@ore.example"))), (mail, MailEffect::Unwritten));
+        assert_eq!(after(mail.clone(), MailEvent::Write(Box::new(to("ploy@ore.example")))), (mail, MailEffect::Unwritten));
     }
     // The mail couldn't be opened after all: what waited for it goes with it.
     let waiting = Mail::Opening(vec![to("ploy@ore.example")]);

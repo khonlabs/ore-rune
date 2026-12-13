@@ -31,7 +31,7 @@ fn reply() -> Prefill {
     Prefill {
         to: vec![Address::new("Ploy Srisuk", "ploy@example.com")],
         subject: "Re: Lunch".to_owned(),
-        quoted: "On Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?".to_owned(),
+        enclosure: Some(crate::fixture::quote("On Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:", "Friday?")),
         from: Some("me@alias.example".to_owned()),
         in_reply_to: Some("m3@example.com".to_owned()),
         references: vec!["m1@example.com".to_owned(), "m3@example.com".to_owned()],
@@ -66,7 +66,8 @@ fn a_new_message_ends_with_the_signature_and_starts_the_caret_above_it() {
 #[test]
 fn an_answer_puts_the_signature_above_the_quote_without_its_separator() {
     let draft = Draft::start(id(), &reply(), &home());
-    assert_eq!(draft.text, "\n\nAnan\nBangkok\n\nOn Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?");
+    assert_eq!(draft.text, "\n\nAnan\nBangkok", "what it quotes is enclosed apart");
+    assert_eq!(draft.plain(), "\n\nAnan\nBangkok\n\nOn Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?");
     assert_eq!(draft.own_text_end(), 0, "the caret starts at the top");
     assert_eq!(draft.to, "Ploy Srisuk <ploy@example.com>");
     assert_eq!(draft.from, "me@alias.example", "from the address it came to");
@@ -74,7 +75,8 @@ fn an_answer_puts_the_signature_above_the_quote_without_its_separator() {
     assert_eq!(draft.references, ["m1@example.com", "m3@example.com"]);
 
     let plain = Draft::start(id(), &reply(), &unsigned());
-    assert_eq!(plain.text, "\n\nOn Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?");
+    assert_eq!(plain.text, "");
+    assert_eq!(plain.plain(), "On Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?", "nothing written, the quote alone");
     assert_eq!(plain.from, "anan@plain.example", "an account that can't send from it sends from its own");
 }
 
@@ -117,7 +119,8 @@ fn a_signature_alone_is_nothing_to_keep() {
         fill(&mut draft);
         assert!(draft.has_content(), "{draft:?}");
     }
-    let forward = Prefill { quoted: "---------- Forwarded message ----------".to_owned(), ..Prefill::default() };
+    let block = "---------- Forwarded message ----------";
+    let forward = Prefill { enclosure: Some(crate::fixture::forward(block, "")), ..Prefill::default() };
     assert!(Draft::start(id(), &forward, &home()).has_content(), "a forwarded message is");
 }
 
@@ -137,10 +140,7 @@ fn moving_to_another_account_brings_its_signature_along() {
     let mut answer = Draft::start(id(), &reply(), &home());
     type_text(&mut answer, "Friday works.");
     answer.send_from(&work(), "anan@work.example");
-    assert_eq!(
-        answer.text,
-        "Friday works.\n\nAnan Thongdee\nKhon Labs\n\nOn Fri 4 Dec 2026 at 17:00, Ploy Srisuk wrote:\n> Friday?"
-    );
+    assert_eq!(answer.text, "Friday works.\n\nAnan Thongdee\nKhon Labs", "above the quote, without its separator");
     assert_eq!(answer.own_text_end(), "Friday works.".len());
 }
 
@@ -301,5 +301,5 @@ fn once_the_signature_is_changed_ore_cant_tell_the_own_text() {
     let mut draft = Draft::start(id(), &reply(), &home());
     draft.text = draft.text.replace("Bangkok", "Chiang Mai");
     assert_eq!(draft.own_range(), None);
-    assert_eq!(draft.quoted(), "");
+    assert!(draft.quoted().starts_with("On Fri 4 Dec 2026"), "what it quotes is apart from the text");
 }

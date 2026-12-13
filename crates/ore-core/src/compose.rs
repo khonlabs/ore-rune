@@ -4,7 +4,9 @@
 use jiff::tz::TimeZone;
 
 use crate::address::written;
-use crate::{Account, Address, Discarded, MailStore, Message, Prefill, Timestamp, display_subject};
+use crate::{
+    Account, Address, Discarded, Enclosed, Enclosure, MailStore, Message, Prefill, Timestamp, display_subject,
+};
 
 /// How the person writes back to a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -17,8 +19,10 @@ pub enum Answer {
     Forward,
 }
 
-/// What answering `original` starts with, carrying `text`: what it says, its text part or its
-/// HTML's words with their quotes marked. Dates read in `zone`. `None` once its account is gone.
+/// What answering `original` starts with, enclosing it as it was written ([`Enclosure`]): `said`,
+/// what it says as plain text (its text part, or its HTML's words with their quotes marked), and
+/// `html`, its HTML as it goes inside another message, when it has one. Dates read in `zone`.
+/// `None` once its account is gone.
 ///
 /// A reply goes where the original asks replies to go, its Reply-To, else to its sender. A reply to
 /// the person's own message (from Sent) goes to whoever that went to instead, or back to them for a
@@ -26,17 +30,35 @@ pub enum Answer {
 /// and never anyone twice. A reply goes from the address the original came to, when the account
 /// sends from it, and quotes the original under who wrote it and when.
 ///
-/// A forward goes from the account's own address, to no one yet, carrying the original's text
-/// under a block naming who it was from and to, and its files.
-pub fn answer(store: &MailStore, original: &Message, text: &str, answer: Answer, zone: &TimeZone) -> Option<Prefill> {
+/// A forward goes from the account's own address, to no one yet, carrying the original under a
+/// block naming who it was from and to, and its files.
+pub fn answer(
+    store: &MailStore,
+    original: &Message,
+    said: &str,
+    html: Option<&str>,
+    answer: Answer,
+    zone: &TimeZone,
+) -> Option<Prefill> {
     let account = store.account(original.account)?;
-    Some(match answer {
-        Answer::Reply | Answer::ReplyAll => reply(store, account, original, text, answer == Answer::ReplyAll, zone),
-        Answer::Forward => forward(account, original, text, zone),
-    })
+    let (mut prefill, kind, head) = match answer {
+        Answer::Reply | Answer::ReplyAll => {
+            let attribution = format!("On {}, {} wrote:", written_date(original.received, zone), sender(original));
+            (reply(store, account, original, answer == Answer::ReplyAll), Enclosed::Quote, attribution)
+        }
+        Answer::Forward => (forward(account, original), Enclosed::Forward, forwarded_block(original, zone)),
+    };
+    prefill.enclosure = Some(Enclosure {
+        kind,
+        head,
+        said: normalized(said).trim_end().to_owned(),
+        html: html.map(str::to_owned),
+        images: Vec::new(),
+    });
+    Some(prefill)
 }
 
-fn reply(store: &MailStore, account: &Account, original: &Message, text: &str, all: bool, zone: &TimeZone) -> Prefill {
+fn reply(store: &MailStore, account: &Account, original: &Message, all: bool) -> Prefill {
     let own = is_own(original, account);
     let to = if own {
         let others = distinct(&original.to, |a| account.owns(&a.email), &[]);
@@ -50,12 +72,10 @@ fn reply(store: &MailStore, account: &Account, original: &Message, text: &str, a
     let cc = if all { distinct(&recipients, |a| account.owns(&a.email), &to) } else { Vec::new() };
     let from = if own { original.from.email.clone() } else { account.reply_sender(&recipients).email };
     let spam = store.discarded(original) == Some(Discarded::Junk);
-    let attribution = format!("On {}, {} wrote:", written_date(original.received, zone), sender(original));
     Prefill {
         to,
         cc,
         subject: reply_subject(&original.subject),
-        quoted: quote(text, &attribution),
         account: Some(account.id),
         from: Some(from),
         in_reply_to: original.message_id.clone(),
@@ -64,7 +84,8 @@ fn reply(store: &MailStore, account: &Account, original: &Message, text: &str, a
     }
 }
 
-fn forward(account: &Account, original: &Message, text: &str, zone: &TimeZone) -> Prefill {
+/// The block a forward puts its message under: whom it was from and to, when, and its subject.
+fn forwarded_block(original: &Message, zone: &TimeZone) -> String {
     let mut block = vec![
         "---------- Forwarded message ----------".to_owned(),
         format!("From: {}", original.from),
@@ -75,15 +96,12 @@ fn forward(account: &Account, original: &Message, text: &str, zone: &TimeZone) -
     if !original.cc.is_empty() {
         block.push(format!("Cc: {}", written(&original.cc)));
     }
-    let mut quoted = block.join("\n");
-    let text = normalized(text);
-    if !text.trim().is_empty() {
-        quoted.push_str("\n\n");
-        quoted.push_str(text.trim_end());
-    }
+    block.join("\n")
+}
+
+fn forward(account: &Account, original: &Message) -> Prefill {
     Prefill {
         subject: forward_subject(&original.subject),
-        quoted,
         account: Some(account.id),
         from: Some(account.email.clone()),
         forwards: Some(original.id),
@@ -166,7 +184,7 @@ fn written_date(at: Timestamp, zone: &TimeZone) -> String {
 /// `text` quoted under `attribution`, its blank lines at either end left out. Each line goes behind
 /// "> ", a line already quoted behind ">" (so "> a" becomes ">> a", as quote levels nest), and a
 /// blank one behind ">" alone, so no line ends in a space.
-fn quote(text: &str, attribution: &str) -> String {
+pub(crate) fn quote(text: &str, attribution: &str) -> String {
     let text = normalized(text);
     let mut quoted = attribution.to_owned();
     if text.trim().is_empty() {

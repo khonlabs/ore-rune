@@ -54,6 +54,7 @@ use ore_core::search::{BodyHits, excerpt};
 use ore_core::{Body, Changes, MailStore, MessageId, OutgoingAttachment};
 use ore_feature_composer::{ComposerId, Original};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
+use ore_mime::enclosing::enclosable;
 use ore_mime::text::quotable_text;
 use ore_store::Database;
 
@@ -542,11 +543,12 @@ impl Keeper {
     /// A body or a file that isn't here, or can't be read, is left out.
     fn original(&self, message: MessageId, files: Vec<FileWanted>) -> Original {
         let body = self.body(message).ok().flatten();
-        let mut original = Original {
-            formatted: body.as_ref().is_some_and(|body| body.html.is_some()),
-            text: body.map(|body| quotable_text(body.text.as_deref(), body.html.as_deref()).into_owned()),
-            ..Original::default()
-        };
+        let mut original = Original::default();
+        if let Some(body) = body {
+            original.text = Some(quotable_text(body.text.as_deref(), body.html.as_deref()).into_owned());
+            original.html = body.html.as_deref().map(enclosable);
+            original.images = body.images;
+        }
         for file in files {
             match self.file(message, &file.part) {
                 Ok(Some(data)) => {

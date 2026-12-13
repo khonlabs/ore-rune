@@ -27,6 +27,7 @@ mod aside;
 mod calendar;
 mod chats;
 mod codec;
+mod enclosures;
 mod json;
 mod load;
 mod logos;

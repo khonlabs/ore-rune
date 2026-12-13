@@ -15,6 +15,7 @@ use ore_core::{
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
 use crate::codec::{Field, IMAP, SMTP, flags, id, items, key, provider, scope_of, tagged, timestamp};
+use crate::enclosures::{self, Pictures};
 use crate::{Error, mutes, outbox, requests, secrets, snoozes};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
@@ -253,7 +254,7 @@ fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
     let mut drafts = Vec::new();
     let mut statement = connection.prepare(
         "SELECT d.message, m.account, d.id, d.sender, d.recipients_to, d.recipients_cc, d.recipients_bcc, d.subject,
-             d.text, d.in_reply_to, d.refs, d.signature, d.signature_after
+             d.text, d.in_reply_to, d.refs, d.signature, d.signature_after, d.enclosure
          FROM draft d JOIN message m ON m.id = d.message ORDER BY d.message",
     )?;
     let mut rows = statement.query([])?;
@@ -271,10 +272,17 @@ fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
             in_reply_to: row.get(9)?,
             references: items(&row.get::<_, String>(10)?)?,
             signature: signature(row.get(11)?, row.get(12)?)?,
+            enclosure: enclosures::read(row.get(13)?)?,
         };
         drafts.push((MessageId(id(row.get(0)?)?), draft));
     }
     let places = places(drafts.iter().map(|(id, _)| *id));
+    for (holder, image) in enclosures::load_pictures(connection, Pictures::Draft)? {
+        let place = place(&places, MessageId(id(holder)?), "a picture of a draft")?;
+        if let Some(enclosure) = &mut drafts[place].1.enclosure {
+            enclosure.images.push(image);
+        }
+    }
 
     let mut statement = connection.prepare(
         "SELECT a.message, a.part, a.name, a.mime_type, f.data

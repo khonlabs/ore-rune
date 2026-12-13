@@ -65,6 +65,8 @@ fn a_reply_quotes_the_open_message_once_the_disk_has_read_it() {
     click(&mut rt, &woken, "reader-reply-all");
     assert!(rt.find("composer-1-page").is_some(), "settled, it has started");
     assert!(shows(&rt, "Re: ร่างดีไซน์หน้า Reader รอบสอง"));
+    assert!(!shows(&rt, "Ploy Srisuk wrote:"), "its quote waits behind three dots, as Gmail's does");
+    click(&mut rt, &woken, "composer-1-quoted");
     assert!(shows(&rt, "Ploy Srisuk wrote:"), "it quotes the message: {:?}", texts(&rt));
 }
 
@@ -78,9 +80,10 @@ fn a_reply_to_mail_written_in_html_alone_keeps_the_levels_of_what_it_quoted() {
     settle(&mut rt, &woken);
 
     click(&mut rt, &woken, "reader-reply");
-    assert!(shows(&rt, "> Noon works."), "{:?}", texts(&rt));
-    assert!(shows(&rt, ">> Lunch on Friday?"));
-    assert!(shows(&rt, ">>> Shall we meet?"), "each level it quoted stays a level deeper");
+    click(&mut rt, &woken, "composer-1-quoted");
+    assert!(shows(&rt, "Noon works."), "{:?}", texts(&rt));
+    assert!(shows(&rt, "> Lunch on Friday?"));
+    assert!(shows(&rt, ">> Shall we meet?"), "each level it quoted stays a level deeper");
 }
 
 #[test]
@@ -319,6 +322,7 @@ fn a_reply_to_mail_whose_body_is_on_its_server_waits_for_it_and_quotes_it_whole(
 
     answer_plans(&mut rt, &woken, Answer::Reply);
     assert!(shows(&rt, "Re: Plans"));
+    click(&mut rt, &woken, "composer-1-quoted");
     assert!(shows(&rt, "the budget on the last"), "all of it is quoted: {:?}", texts(&rt));
     assert!(!shows(&rt, "Reply Incomplete"));
     assert_eq!(server.calls(), before + 1, "downloaded once");
@@ -345,6 +349,8 @@ fn an_answer_to_mail_its_server_cant_give_starts_from_its_preview_and_says_so() 
     answer_plans(&mut rt, &woken, Answer::Reply);
     assert!(shows(&rt, "Re: Plans"), "it started all the same");
     assert!(shows(&rt, "Reply Incomplete"));
+    click(&mut rt, &woken, "composer-1-alert-ok");
+    click(&mut rt, &woken, "composer-1-quoted");
     assert!(shows(&rt, "The full plan is three pages") && !shows(&rt, "the budget on the last"), "its preview");
     assert!(rt.state.is_settled(), "nothing left on its way");
 }
@@ -364,6 +370,7 @@ fn a_message_opened_and_answered_at_once_downloads_once_for_both() {
     });
     settle(&mut rt, &woken);
     assert!(shows(&rt, "Re: Plans"));
+    click(&mut rt, &woken, "composer-1-quoted");
     assert!(texts(&rt).iter().filter(|text| text.contains("the budget on the last")).count() >= 2, "shown and quoted");
     assert_eq!(server.calls(), before + 1, "downloaded once");
 }

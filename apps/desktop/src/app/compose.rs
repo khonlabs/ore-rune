@@ -143,7 +143,7 @@ impl App {
     /// once the mail is open, if it isn't yet. False when `link` isn't a `mailto:` link.
     pub(crate) fn write_to(&mut self, link: &str) -> bool {
         let Some(prefill) = mailto::parse(link) else { return false };
-        self.step_mail(MailEvent::Write(prefill));
+        self.step_mail(MailEvent::Write(Box::new(prefill)));
         true
     }
 

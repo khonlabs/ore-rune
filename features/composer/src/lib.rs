@@ -28,6 +28,7 @@ mod asking;
 mod assist;
 mod autosave;
 mod dock;
+mod enclosed;
 mod fields;
 mod files;
 mod following;

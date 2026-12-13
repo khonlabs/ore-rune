@@ -4,9 +4,13 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use ore_core::{Address, Envelope, OutgoingAttachment, OutgoingMessage, Stamp, addr_spec, single_line};
+use ore_core::{
+    Address, Enclosure, Envelope, InlineImage, OutgoingAttachment, OutgoingMessage, Stamp, addr_spec, single_line,
+};
 
 use crate::address;
+use crate::content_id;
+use crate::enclosing;
 use crate::date;
 use crate::encoded_word;
 use crate::headers::{Headers, Params};
@@ -230,10 +234,16 @@ impl Boundaries {
 }
 
 fn body_entity(message: &OutgoingMessage, boundaries: &mut Boundaries) -> Entity {
-    let text = text_entity("plain", &message.text);
-    let main = match &message.html {
-        Some(html) => multipart("alternative", vec![text, text_entity("html", html)], boundaries),
-        None => text,
+    let text = text_entity("plain", &message.plain());
+    let main = match (&message.html, &message.enclosure) {
+        (_, Some(enclosure)) => {
+            let own = message.html.clone().unwrap_or_else(|| enclosing::lines(&message.text));
+            let html = text_entity("html", &enclosing::html(&own, enclosure));
+            let html = with_pictures(html, enclosure, boundaries);
+            multipart("alternative", vec![text, html], boundaries)
+        }
+        (Some(html), None) => multipart("alternative", vec![text, text_entity("html", html)], boundaries),
+        (None, None) => text,
     };
     if message.attachments.is_empty() {
         return main;
@@ -241,6 +251,37 @@ fn body_entity(message: &OutgoingMessage, boundaries: &mut Boundaries) -> Entity
     let mut parts = vec![main];
     parts.extend(message.attachments.iter().map(attachment_entity));
     multipart("mixed", parts, boundaries)
+}
+
+/// `html` with the pictures of `enclosure` it shows, as one `multipart/related`; `html` alone when it
+/// shows none. A picture goes under the Content-ID its `cid:` address names, as
+/// [`enclosing::enclosable`] writes those.
+fn with_pictures(html: Entity, enclosure: &Enclosure, boundaries: &mut Boundaries) -> Entity {
+    let shown = enclosure.html.as_deref().map(content_id::referenced).unwrap_or_default();
+    let pictures: Vec<Entity> = enclosure
+        .images
+        .iter()
+        .filter(|image| enclosing::is_plain_id(&image.content_id) && shown.contains(&image.content_id))
+        .map(picture_entity)
+        .collect();
+    if pictures.is_empty() {
+        return html;
+    }
+    let mut parts = vec![html];
+    parts.extend(pictures);
+    multipart("related", parts, boundaries)
+}
+
+fn picture_entity(image: &InlineImage) -> Entity {
+    Entity {
+        headers: vec![
+            format!("Content-Type: {}", safety::mime_type(&image.mime_type)),
+            "Content-Disposition: inline".to_owned(),
+            format!("Content-ID: <{}>", image.content_id),
+            "Content-Transfer-Encoding: base64".to_owned(),
+        ],
+        content: vec![transfer::encode_base64_lines(&image.data)],
+    }
 }
 
 fn text_entity(subtype: &str, text: &str) -> Entity {

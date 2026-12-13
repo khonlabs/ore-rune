@@ -252,7 +252,7 @@ fn context<H: ComposerHost>(host: &H, writing: &Writing, notes: &str) -> Context
         to: draft.to.clone(),
         subject: draft.subject.clone(),
         draft: notes.to_owned(),
-        quoted: draft.quoted().to_owned(),
+        quoted: draft.quoted().into_owned(),
         signs: draft.signs(),
         style: style_of(host, writing).to_owned(),
     }
@@ -410,7 +410,7 @@ fn rewrites<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Ki
 /// The language `writing`'s message most likely wants to be in: that of the mail it answers,
 /// while what the person wrote isn't plainly in it already.
 fn likely_language(writing: &Writing) -> Option<Language> {
-    let theirs = Language::of(writing.draft.quoted())?;
+    let theirs = Language::of(&writing.draft.quoted())?;
     let own = target(writing, Kind::Rewrite(Rewrite::Improve)).map(|own| &writing.edit(Field::Body).text[own])?;
     (Language::of(own) != Some(theirs)).then_some(theirs)
 }
