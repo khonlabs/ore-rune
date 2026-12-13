@@ -16,11 +16,17 @@ struct Host {
     statuses: Vec<(AccountId, Status)>,
     /// The accounts whose password the person asked to give again, in turn.
     passwords: Vec<AccountId>,
+    /// Whether the list counts conversations.
+    conversations: bool,
 }
 
 impl SidebarHost for Host {
     fn store(&self) -> &MailStore {
         &self.store
+    }
+
+    fn conversations(&self) -> bool {
+        self.conversations
     }
 
     fn selected_scope(&self) -> Scope {
@@ -66,6 +72,7 @@ fn window(store: MailStore, arrangement: Arrangement) -> Runtime<Host> {
         kept: 0,
         statuses: Vec::new(),
         passwords: Vec::new(),
+        conversations: false,
     };
     let mut rt = Runtime::new(host, view, (240.0, 900.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);
@@ -299,4 +306,22 @@ fn a_check_shows_its_loader_only_once_it_runs_long_enough_to_notice() {
     let shown = mark(&rt).expect("shown");
     assert!(shown.opacity * shown.layer_opacity > 0.0, "a check this long shows");
     assert_eq!(shown.help.as_deref(), Some("Checking for mail…"));
+}
+
+#[test]
+fn by_conversation_the_unread_count_is_of_conversations_as_gmails() {
+    let mut store = fixture::demo();
+    let inbox = Scope::Mailbox(fixture::WORK_INBOX);
+    let listed = store.messages_in(inbox).into_owned();
+    store.apply(&MailIntent::new(Action::MarkRead(false), listed.iter().copied()), fixture::DAY0).unwrap();
+    let mut rt = window(store.clone(), Arrangement::default());
+    let said = |rt: &Runtime<Host>| {
+        element(rt, |e| e.key.as_deref() == Some(&row_key(inbox))).and_then(|e| e.description).unwrap_or_default()
+    };
+    assert_eq!(said(&rt), store.unread_count(inbox).to_string(), "messages, while the list is by message");
+    rt.update(|host, _| host.conversations = true);
+    settle(&mut rt);
+    let conversations = store.unread_conversations(inbox);
+    assert!(conversations < store.unread_count(inbox));
+    assert_eq!(said(&rt), conversations.to_string());
 }

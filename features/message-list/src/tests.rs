@@ -579,6 +579,19 @@ fn the_heading_names_the_list_and_counts_its_mail_and_how_much_of_it_is_unread()
 }
 
 #[test]
+fn by_conversation_the_heading_counts_conversations_and_those_unread() {
+    let mut rt = window(Scope::Mailbox(ore_core::fixture::WORK_INBOX));
+    rt.update(|s, _| {
+        s.conversations = true;
+        let listed = s.store.messages_in(Scope::Mailbox(ore_core::fixture::WORK_INBOX)).into_owned();
+        s.store.apply(&MailIntent::new(Action::MarkRead(false), listed), Timestamp::UNIX_EPOCH).unwrap();
+    });
+    rt.frame(1.0 / 60.0);
+    let shown = rows(&rt.state).len();
+    assert_eq!(said(&rt, "message-list-count"), format!("{shown} unread · {shown} conversations"));
+}
+
+#[test]
 fn the_heading_of_a_search_counts_what_it_found() {
     let mut rt = window(Scope::AllInboxes);
     rt.update(|s, _| search_for(s, "lunch"));

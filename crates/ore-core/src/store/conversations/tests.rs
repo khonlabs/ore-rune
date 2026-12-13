@@ -78,3 +78,45 @@ fn a_row_acts_on_what_the_list_shows_of_its_conversation_and_leaves_the_persons_
     let by_message = Gathering::by_message(store.messages_in(Scope::Mailbox(fixture::WORK_INBOX)).into_owned());
     assert_eq!(by_message.stood_for(&store, [row, row]), [row], "a message alone, once");
 }
+
+#[test]
+fn unread_mail_counts_once_a_conversation_as_gmail_counts_it_by_conversation() {
+    let mut store = fixture::demo();
+    let inbox = Scope::Mailbox(fixture::WORK_INBOX);
+    let listed = store.messages_in(inbox).into_owned();
+    store.apply(&MailIntent::new(Action::MarkRead(false), listed.iter().copied()), fixture::DAY0).unwrap();
+    let rows = store.gather(&listed).rows().len();
+    assert!(rows < listed.len(), "a conversation holds more than one of them");
+    assert_eq!(store.unread_count(inbox), listed.len());
+    assert_eq!(store.unread_conversations(inbox), rows);
+    let everywhere = store.messages_in(Scope::AllInboxes).into_owned();
+    let gathering = store.gather(&everywhere);
+    let unread_rows = gathering
+        .rows()
+        .iter()
+        .filter(|row| gathering.stood_for(&store, [**row]).iter().any(|id| !store.message(*id).unwrap().is_read()))
+        .count();
+    assert_eq!(store.unread_conversations(Scope::AllInboxes), unread_rows, "each inbox's apart");
+
+    store.apply(&MailIntent::new(Action::MarkRead(true), listed.iter().copied()), fixture::DAY0).unwrap();
+    assert_eq!((store.unread_count(inbox), store.unread_conversations(inbox)), (0, 0));
+}
+
+#[test]
+fn conversations_a_message_joins_together_count_as_one() {
+    use crate::store::sync::tests::{HOME, header, inbox, mailbox, store, upserts};
+    let mut store = store();
+    let about = |remote: &str, references: &[&str]| {
+        let mut header = header(remote, &["INBOX"], 10);
+        header.subject = "Plans".to_owned();
+        header.references = references.iter().map(|r| format!("<{r}@example.com>")).collect();
+        header
+    };
+    store.apply_changes(HOME, upserts(inbox(), vec![about("a", &[]), about("b", &[])])).unwrap();
+    let inbox_scope = Scope::Mailbox(mailbox(&store, HOME, "INBOX"));
+    assert_eq!(store.unread_conversations(inbox_scope), 2, "two conversations apart");
+
+    store.apply_changes(HOME, upserts(inbox(), vec![about("c", &["a", "b"])])).unwrap();
+    assert_eq!(store.unread_conversations(inbox_scope), 1, "one conversation now");
+    assert_eq!(store.unread_count(inbox_scope), 3);
+}

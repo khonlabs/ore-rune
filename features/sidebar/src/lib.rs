@@ -38,6 +38,15 @@ pub trait SidebarHost: 'static {
     fn sync_status(&self, account: AccountId) -> Option<Status>;
     /// Asks for `account`'s password again: its servers turned down the one Ore keeps.
     fn update_password(&mut self, account: AccountId);
+    /// Whether the list counts conversations rather than messages, as it shows them: an unread
+    /// count is then of the conversations with unread mail, as Gmail's.
+    fn conversations(&self) -> bool;
+}
+
+/// How much unread mail `scope` shows, as the list counts it: conversations or messages.
+fn unread<H: SidebarHost>(host: &H, scope: Scope) -> usize {
+    let store = host.store();
+    if host.conversations() { store.unread_conversations(scope) } else { store.unread_count(scope) }
 }
 
 /// The sidebar, `footer` at its foot under the mailboxes: what the app keeps there, as the Outbox.
@@ -76,7 +85,7 @@ fn views<H: SidebarHost>(host: &H, selected: Scope, k: &Kit) -> SidebarSection {
     let rows = shown.iter().enumerate().map(|(at, &view)| {
         let scope = view.scope();
         let count = match view {
-            View::AllInboxes => store.unread_count(scope),
+            View::AllInboxes => unread(host, scope),
             View::Flagged => arrangement.flagged(store),
             View::Snoozed | View::AllSent | View::AllMail => 0,
         };
@@ -105,7 +114,7 @@ fn account_section<H: SidebarHost>(host: &H, account: &Account, selected: Scope,
         let row = SidebarRow::new(mailbox.title())
             .icon(mailbox_icon(mailbox.role))
             .depth(u8::try_from(mailbox.depth()).unwrap_or(u8::MAX));
-        let unread = if counts_unread(mailbox) { store.unread_count(scope) } else { 0 };
+        let unread = if counts_unread(mailbox) { unread(host, scope) } else { 0 };
         finish::<H>(row, scope, unread, selected, k)
     });
     let mut section = SidebarSection::new(account.title())
