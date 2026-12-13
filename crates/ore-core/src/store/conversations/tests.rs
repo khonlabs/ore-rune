@@ -132,7 +132,7 @@ fn marking_a_conversation_read_marks_it_whole_where_its_row_lies_and_a_message_a
         .find(|row| store.conversation_at(**row).iter().any(|id| !listed.contains(id)))
         .expect("a conversation in Design with mail outside it");
     let whole = store.conversation_at(row);
-    assert_eq!(gathering.read_together(&store, [row]), whole, "its row reads for all of it");
+    assert_eq!(gathering.marked_together(&store, [row]), whole, "its row reads for all of it");
     assert!(gathering.stood_for(&store, [row]).len() < whole.len(), "filing stays with what the list shows");
-    assert_eq!(Gathering::by_message(listed).read_together(&store, [row]), [row]);
+    assert_eq!(Gathering::by_message(listed).marked_together(&store, [row]), [row]);
 }

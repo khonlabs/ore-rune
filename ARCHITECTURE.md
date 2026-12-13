@@ -1748,7 +1748,8 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   ถูกนับใหม่ตอน insert; `SidebarHost::conversations`), notice นับ conversation ("Archived 2 conversations", `notices::Counted`),
   และ `Gathering::shows` ให้ `App::scope_showing` เห็นข้อความเก่าของ conversation ใน list (เปิดจาก notification ไม่เปลี่ยน scope).
   ไอคอนของแอปและ Overview ยังนับเป็นข้อความ. Mark as Read / Unread ของแถว (toolbar, เมนู, ปุ่มของแถว, คีย์) ทำกับทั้ง conversation
-  ที่อยู่ที่เดียวกับแถว (`Gathering::read_together`, `ReaderHost::read_together`) เพราะแถวอ่านว่าไม่อ่านจากทั้งหมดนั้น —
+  ที่อยู่ที่เดียวกับแถว (`Gathering::marked_together`, `ReaderHost::marked_together`) เพราะแถวอ่านว่าไม่อ่านจากทั้งหมดนั้น; Important
+  ก็เช่นกัน (ตัวบอกของแถว ของหัวเรื่องใน reader และปุ่ม: important ถ้ามีฉบับไหน important, Not Important เอาออกจากทุกฉบับ) —
   ใน label ที่ reply ไม่ได้ติด label เดียวกัน ปุ่มจึงไม่เงียบ
 - **Schedule send (`composer/scheduling`, `Phase::Scheduled`, `MailStore::schedule`)** — แบบ Gmail ในเครื่อง: ปุ่มนาฬิกาข้าง Send
   เปิดเมนู Tomorrow morning (08:00) / Tomorrow afternoon (13:00) / Monday morning (08:00, ไม่แสดงถ้าพรุ่งนี้เป็นวันจันทร์) จาก

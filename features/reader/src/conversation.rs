@@ -115,7 +115,13 @@ pub(crate) fn header<H: ReaderHost>(
         let flag = icon(&icons::FLAG_FILLED, 16.0).key("reader-flagged").color(scheme.signal).label("Flagged");
         subject = subject.child(el().h(display::title(k).line_height).center().child(flag));
     }
-    if host.store().importance(open) == Some(true) {
+    // Important while any of the conversation is, as its row in the list shows it.
+    let store = host.store();
+    if host
+        .marked_together(&[open.id])
+        .iter()
+        .any(|id| store.message(*id).and_then(|m| store.importance(m)) == Some(true))
+    {
         let important =
             icon(&icons::IMPORTANT_FILLED, 16.0).key("reader-important").color(k.c.icon_muted).label("Important");
         subject = subject.child(el().h(display::title(k).line_height).center().child(important));

@@ -118,10 +118,10 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
         menu = menu.item(item::<H>(mute, &ids, single_keys));
     }
     menu = menu.separator();
-    for filing in triage::marking(messages, &crate::read_together(host, messages)) {
+    for filing in triage::marking(messages, &crate::marked_together(host, messages)) {
         menu = menu.item(item::<H>(filing, &ids, single_keys));
     }
-    if let Some(importance) = triage::importance(store, messages) {
+    if let Some(importance) = triage::importance(store, &crate::marked_together(host, messages)) {
         menu = menu.item(item::<H>(importance, &ids, single_keys));
     }
     if host.assistant().offer() != Offer::Off {
