@@ -53,8 +53,9 @@ pub(crate) enum MailEvent {
     KeepFile,
     /// Set the file aside and start over on a new one.
     StartOver,
-    /// A `mailto:` link asked for this message to be written.
-    Write(Prefill),
+    /// A `mailto:` link asked for this message to be written. Boxed, as it is far larger than the
+    /// others.
+    Write(Box<Prefill>),
 }
 
 /// What the app does next.
@@ -81,10 +82,10 @@ pub(crate) fn step(mail: &mut Mail, event: MailEvent) -> MailEffect {
         (Mail::Opening(waiting), MailEvent::Loaded) if !waiting.is_empty() => (Mail::Open, MailEffect::Write(waiting)),
         (_, MailEvent::Loaded) => (Mail::Open, MailEffect::None),
         (Mail::Opening(mut waiting), MailEvent::Write(prefill)) => {
-            waiting.push(prefill);
+            waiting.push(*prefill);
             (Mail::Opening(waiting), MailEffect::None)
         }
-        (Mail::Open, MailEvent::Write(prefill)) => (Mail::Open, MailEffect::Write(vec![prefill])),
+        (Mail::Open, MailEvent::Write(prefill)) => (Mail::Open, MailEffect::Write(vec![*prefill])),
         (unopened, MailEvent::Write(_)) => (unopened, MailEffect::Unwritten),
         (before, MailEvent::Failed(why)) => (Mail::Failed(why), dropped(&before)),
         (before, MailEvent::Unopened(unopened)) => (Mail::Unopened(unopened), dropped(&before)),

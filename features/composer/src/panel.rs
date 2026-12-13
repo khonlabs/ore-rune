@@ -9,7 +9,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 use crate::dock::{Composer, ComposerId, Dock};
 use crate::leaving::{ask_to_discard, close, send};
 use crate::writing::Writing;
-use crate::{ComposerHost, Layers, assist, fields, files, keys, scheduling};
+use crate::{ComposerHost, Layers, assist, enclosed, fields, files, keys, scheduling};
 
 /// An expanded composer's size in the corner, in points.
 const EXPANDED: (f32, f32) = (70.0 * space::GRID, 70.0 * space::GRID);
@@ -206,7 +206,8 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
                         .min_h(0.0)
                         .scroll(ScrollSpec::default())
                         .child(fields::header(host, id, writing, scheme, layer))
-                        .child(fields::body::<H>(id, writing, scheme)),
+                        .child(fields::body::<H>(id, writing, scheme))
+                        .children(enclosed::view::<H>(id, writing, scheme)),
                 )
                 .children(files::chips::<H>(id, writing, scheme))
                 .children(assist::bar(host, id, writing, k, layer))

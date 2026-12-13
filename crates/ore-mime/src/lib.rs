@@ -12,6 +12,7 @@ pub mod charset;
 pub mod content_id;
 pub mod date;
 pub mod document;
+pub mod enclosing;
 pub mod encoded_word;
 mod entities;
 pub mod headers;

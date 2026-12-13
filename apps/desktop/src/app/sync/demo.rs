@@ -68,6 +68,7 @@ pub(crate) fn server(owner: &Account) -> DemoServer {
             subject: sample.subject.to_owned(),
             text: sample.text.to_owned(),
             html: sample.html.map(str::to_owned),
+            enclosure: None,
             in_reply_to,
             references: references.clone(),
             attachments: sample.files.iter().map(SampleFile::attachment).collect(),

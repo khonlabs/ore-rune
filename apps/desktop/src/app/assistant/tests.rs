@@ -8,7 +8,7 @@ use ore_keychain::MemoryKeychain;
 use rune::{Key, KeyEvent, Mods};
 
 use super::*;
-use crate::testing::{click, reading, settle, shows, window};
+use crate::testing::{click, reading, settle, shows, texts, window};
 
 /// A provider answering every request as `answer` does, keeping each it was sent.
 struct Scripted {
@@ -345,8 +345,10 @@ fn a_draft_from_the_chat_opens_a_reply_saying_it_and_goes_into_the_message_being
         .into_iter()
         .filter(|element| element.role == "textbox")
         .filter_map(|element| element.text)
-        .find(|text| text.contains("wrote:"))
-        .expect("the reply quotes the message it answers");
+        .find(|text| text.starts_with("Hi Nok,"))
+        .expect("the reply's text");
+    click(&mut rt, &woken, "composer-1-quoted");
+    assert!(texts(&rt).iter().any(|text| text.contains("wrote:")), "the reply quotes the message it answers");
     assert!(body.starts_with("Hi Nok,\n\nFriday works for me."), "the reply starts out saying the draft: {body}");
     assert!(rt.state.store.message(open).is_some());
 

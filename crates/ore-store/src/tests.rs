@@ -4,7 +4,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, ChangeSet, Changes, Draft,
-    DraftId, Flags, Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
+    DraftId, Enclosed, Enclosure, Flags, Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage,
     OutgoingAttachment, Prefill, Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Saved,
     Security, Server, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
 };
@@ -37,6 +37,8 @@ const UNDO: &[&str] = &[
     "DROP TABLE snooze;",
     "ALTER TABLE body DROP COLUMN unsubscribe; ALTER TABLE body DROP COLUMN unsubscribe_by;",
     "DROP TABLE mute;",
+    "DROP TABLE outbox_image; DROP TABLE draft_image; ALTER TABLE outbox DROP COLUMN enclosure; \
+     ALTER TABLE draft DROP COLUMN enclosure;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -543,7 +545,15 @@ pub(crate) fn drafting(files: &[(&str, &[u8])]) -> (MailStore, Draft) {
     let mut account = account(HOME);
     account.signature = "Me".to_owned();
     store.add_account(account.clone(), vec![Mailbox::new(DRAFTS, HOME, MailboxRole::Drafts, "Drafts")]).unwrap();
-    let prefill = Prefill { quoted: "On Fri, Ploy wrote:\n> Lunch?".to_owned(), ..Prefill::default() };
+    let pin = InlineImage { content_id: "pin@x".to_owned(), mime_type: "image/png".to_owned(), data: Arc::from(&b"png"[..]) };
+    let enclosure = Enclosure {
+        kind: Enclosed::Quote,
+        head: "On Fri, Ploy wrote:".to_owned(),
+        said: "Lunch?".to_owned(),
+        html: Some("<p>Lunch? <img src=\"cid:pin@x\"></p>".to_owned()),
+        images: vec![pin],
+    };
+    let prefill = Prefill { enclosure: Some(enclosure), ..Prefill::default() };
     let mut draft = Draft::start(DraftId::new("D-1"), &prefill, &account);
     draft.to = "Ploy <ploy@x.com>, bob".to_owned();
     draft.subject = "Re: Lunch".to_owned();
@@ -571,7 +581,7 @@ fn a_draft_reads_back_as_it_was_written_files_and_all() {
     let loaded = db.load().unwrap();
     assert_eq!(loaded, saved(&changes));
     assert_eq!(loaded.drafts, [(id, draft)]);
-    assert_eq!(db.body(id).unwrap().map(|b| b.plain), Some(store.draft(id).unwrap().text.clone()));
+    assert_eq!(db.body(id).unwrap().map(|b| b.plain), Some(store.draft(id).unwrap().plain()));
     let restored = MailStore::restore(loaded).unwrap();
     assert_eq!(restored.draft_message(&DraftId::new("D-1")), Some(id));
 }

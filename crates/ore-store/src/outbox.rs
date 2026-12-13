@@ -13,6 +13,7 @@ use ore_core::{
 use rusqlite::{Connection, Row, Transaction, params};
 
 use crate::Error;
+use crate::enclosures::{self, Pictures};
 use crate::codec::{id, items, key, list, micros, timestamp, unique, unique_hex};
 use crate::load::{place, places, signature};
 
@@ -48,8 +49,9 @@ fn message(
     let id = key(id.0)?;
     tx.prepare_cached(
         "INSERT INTO outbox (id, account, draft, sender, recipients_to, recipients_cc, recipients_bcc, subject, text,
-             in_reply_to, refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+             in_reply_to, refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent,
+             enclosure)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
          ON CONFLICT (id) DO UPDATE SET sent = ?14, stage = ?16, due = ?17, tries = ?18, error = ?19, maybe_sent = ?20",
     )?
     .execute(params![
@@ -73,7 +75,9 @@ fn message(
         columns.tries,
         columns.error,
         columns.maybe_sent,
+        enclosures::column(draft.enclosure.as_ref()),
     ])?;
+    enclosures::save_pictures(tx, Pictures::Outbox, id, draft.enclosure.as_ref())?;
     let mut file = tx.prepare_cached(
         "INSERT INTO outbox_file (message, position, name, mime_type, data) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (message, position) DO NOTHING",
@@ -90,7 +94,7 @@ pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
     let mut rows = Vec::new();
     let mut statement = connection.prepare(
         "SELECT id, account, draft, sender, recipients_to, recipients_cc, recipients_bcc, subject, text, in_reply_to,
-             refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent
+             refs, signature, signature_after, sent, stamp, stage, due, tries, error, maybe_sent, enclosure
          FROM outbox ORDER BY id",
     )?;
     let mut query = statement.query([])?;
@@ -107,6 +111,12 @@ pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
         let data: Vec<u8> = row.get(3)?;
         let file = OutgoingAttachment { name: row.get(1)?, mime_type: row.get(2)?, data: Arc::from(data) };
         rows[place].1.files.push(file);
+    }
+    for (holder, image) in enclosures::load_pictures(connection, Pictures::Outbox)? {
+        let place = place(&places, OutboxId(id(holder)?), "a picture in the outbox")?;
+        if let Some(enclosure) = &mut rows[place].1.enclosure {
+            enclosure.images.push(image);
+        }
     }
 
     let mut loaded = Loaded { outbox: Vec::new(), sent_copies: Vec::new() };
@@ -134,6 +144,7 @@ fn read(row: &Row<'_>) -> Result<(OutboxId, Draft, Stamp, Standing), Error> {
         in_reply_to: row.get(9)?,
         references: items(&row.get::<_, String>(10)?)?,
         signature: signature(row.get(11)?, row.get(12)?)?,
+        enclosure: enclosures::read(row.get(20)?)?,
     };
     let stamp = Stamp { date: timestamp(row.get(13)?)?, unique: unique(&row.get::<_, String>(14)?)? };
     let tries = u32::try_from(row.get::<_, i64>(17)?).map_err(|_| Error::Corrupt("a count of tries".to_owned()))?;

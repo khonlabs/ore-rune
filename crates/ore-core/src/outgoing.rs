@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use crate::{AccountId, Address, MessageId};
+use crate::{AccountId, Address, InlineImage, MessageId};
 
 /// What a composer opens with: what a `mailto:` link asks for, or a reply's or a forward's
 /// recipients, subject and quote ([`compose`](crate::compose)).
@@ -17,9 +17,6 @@ pub struct Prefill {
     pub subject: String,
     /// What the person's own text starts as: a `mailto:` link's body.
     pub body: String,
-    /// What follows the person's text and their signature: a reply's quote, or the message a
-    /// forward carries. Empty for a new message.
-    pub quoted: String,
     /// The account to send from; `None`, or an account since removed, leaves the composer's choice.
     pub account: Option<AccountId>,
     /// The address to send from, when it matters: a reply goes from the address it came to.
@@ -30,6 +27,51 @@ pub struct Prefill {
     pub references: Vec<String>,
     /// The message whose files go along with it: a forward's.
     pub forwards: Option<MessageId>,
+    /// The message it answers as it was written: a reply's quote, or the message a forward
+    /// carries. `None` for a new message.
+    pub enclosure: Option<Enclosure>,
+}
+
+/// The message an answer encloses as it was written, below the person's text and apart from it,
+/// as Gmail sets it: the one a forward carries, or the one a reply quotes. It goes as plain text
+/// under what introduces it ([`Enclosure::text`]), and as the original's own HTML, with the
+/// pictures it shows, in the HTML the answer goes with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Enclosure {
+    pub kind: Enclosed,
+    /// What introduces it, a line apiece: a forward's block naming whom it was from and to, or a
+    /// reply's attribution.
+    pub head: String,
+    /// What the original says as plain text, its own quotes marked, lines broken by LF.
+    pub said: String,
+    /// The original's HTML as it goes inside another message: its body, with its styles and
+    /// without its scripts. `None` for an original of plain text alone.
+    pub html: Option<String>,
+    /// The pictures `html` shows from the message itself (`cid:`).
+    pub images: Vec<InlineImage>,
+}
+
+impl Enclosure {
+    /// It as plain text: a forward's block, a blank line, then the original; or a reply's
+    /// attribution over the original, each line of it quoted behind "> ".
+    pub fn text(&self) -> String {
+        match self.kind {
+            Enclosed::Forward => match self.said.trim_end() {
+                "" => self.head.clone(),
+                said => format!("{}\n\n{said}", self.head),
+            },
+            Enclosed::Quote => crate::compose::quote(&self.said, &self.head),
+        }
+    }
+}
+
+/// How a message is enclosed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Enclosed {
+    /// Forwarded whole, under its forwarded block.
+    Forward,
+    /// Quoted in a reply, under its attribution.
+    Quote,
 }
 
 /// A draft's identity across its saves, its devices and its server copies. Written into the copy
@@ -70,10 +112,13 @@ pub struct OutgoingMessage {
     /// Where replies go when that isn't `from`: an alias's Reply-To.
     pub reply_to: Vec<Address>,
     pub subject: String,
-    /// The plain text, lines broken by LF.
+    /// The person's own text, their signature in it, lines broken by LF.
     pub text: String,
     /// The same as HTML, when the person used formatting.
     pub html: Option<String>,
+    /// The message it answers as it was written, below `text`: with it the message goes as HTML
+    /// too.
+    pub enclosure: Option<Enclosure>,
     /// The message it answers, without angle brackets.
     pub in_reply_to: Option<String>,
     /// The conversation it continues, oldest first, without angle brackets.
@@ -82,6 +127,15 @@ pub struct OutgoingMessage {
 }
 
 impl OutgoingMessage {
+    /// What it says as plain text: the person's text, then what it encloses a blank line below.
+    pub fn plain(&self) -> String {
+        match &self.enclosure {
+            Some(enclosure) if self.text.trim().is_empty() => enclosure.text(),
+            Some(enclosure) => format!("{}\n\n{}", self.text.trim_end(), enclosure.text()),
+            None => self.text.clone(),
+        }
+    }
+
     /// Everyone it goes to: To, then Cc, then Bcc.
     pub fn recipients(&self) -> impl Iterator<Item = &Address> {
         self.to.iter().chain(&self.cc).chain(&self.bcc)

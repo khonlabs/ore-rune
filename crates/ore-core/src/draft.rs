@@ -1,12 +1,14 @@
 //! A message being written: what the person typed, as they typed it, until it is sent or thrown
 //! away.
 
+use std::borrow::Cow;
+
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::address::written;
 use crate::compose::normalized;
 use crate::{
-    Account, AccountId, Address, DraftId, Message, OutgoingAttachment, OutgoingMessage, Prefill, Typed,
+    Account, AccountId, Address, DraftId, Enclosure, Message, OutgoingAttachment, OutgoingMessage, Prefill, Typed,
     is_envelope_path, parse_typed, single_line,
 };
 
@@ -26,8 +28,9 @@ pub struct Draft {
     pub cc: String,
     pub bcc: String,
     pub subject: String,
-    /// What it says, as the person sees and edits it: their own text, then their signature, then
-    /// the quote a reply carries or the message a forward does. Lines are broken by LF.
+    /// What the person writes, as they see and edit it: their own text, then their signature. Lines
+    /// are broken by LF. A draft taken up from elsewhere, or kept by an earlier Ore, holds what it
+    /// quotes here too, after the signature.
     pub text: String,
     pub files: Vec<OutgoingAttachment>,
     /// The message it answers, without angle brackets.
@@ -37,6 +40,9 @@ pub struct Draft {
     /// Where Ore put the account's signature, so it follows a change of account while the person
     /// leaves it as it was; `None` in a draft Ore didn't start, taken up from elsewhere.
     pub signature: Option<Signature>,
+    /// The message it answers as it was written, below the person's text and apart from it: a
+    /// reply's quote, or the message a forward carries.
+    pub enclosure: Option<Enclosure>,
 }
 
 /// Why a draft can't be sent as it is.
@@ -55,7 +61,8 @@ pub struct Signature {
     /// The signature as placed, with the lines that set it apart from the person's text; empty
     /// while the account has none.
     pub block: String,
-    /// How many bytes of the text follow it: the quote or the forwarded message, if any.
+    /// How many bytes of the text follow it: none in a draft Ore starts, as what it answers is
+    /// enclosed apart; the quote a draft kept by an earlier Ore holds in its text.
     pub after: usize,
 }
 
@@ -66,9 +73,7 @@ impl Draft {
     /// above the quote or the forwarded message, without the "-- " that would make what follows
     /// read as part of it.
     pub fn start(id: DraftId, prefill: &Prefill, account: &Account) -> Self {
-        let quoted = normalized(&prefill.quoted);
-        let below = if quoted.is_empty() { String::new() } else { format!("\n\n{quoted}") };
-        let block = signature_block(&account.signature, !below.is_empty());
+        let block = signature_block(&account.signature, prefill.enclosure.is_some());
         let from = prefill.from.as_deref().map(str::trim).filter(|email| account.can_send_from(email));
         Self {
             id,
@@ -78,11 +83,12 @@ impl Draft {
             cc: written(&prefill.cc),
             bcc: written(&prefill.bcc),
             subject: single_line(&prefill.subject).trim().to_owned(),
-            text: format!("{}{block}{below}", normalized(&prefill.body)),
+            text: format!("{}{block}", normalized(&prefill.body)),
             files: Vec::new(),
             in_reply_to: prefill.in_reply_to.clone(),
             references: prefill.references.clone(),
-            signature: Some(Signature { block, after: below.len() }),
+            signature: Some(Signature { block, after: 0 }),
+            enclosure: prefill.enclosure.clone(),
         }
     }
 
@@ -110,6 +116,7 @@ impl Draft {
             in_reply_to: message.in_reply_to.clone(),
             references: message.references.clone(),
             signature: None,
+            enclosure: None,
         }
     }
 
@@ -126,14 +133,24 @@ impl Draft {
         self.signature_at().map(|at| 0..at)
     }
 
-    /// What follows the person's text and the signature Ore placed: the conversation a reply
-    /// quotes, or the message a forward carries. Empty in a new message, and where Ore can't tell
-    /// it from the person's text ([`Draft::own_range`]).
-    pub fn quoted(&self) -> &str {
-        match self.placed_signature() {
-            Some((at, signature)) => self.text[at + signature.block.len()..].trim_start(),
-            None => "",
+    /// What it answers, as plain text: the conversation a reply quotes, or the message a forward
+    /// carries. In a draft kept by an earlier Ore, what follows the signature Ore placed. Empty
+    /// in a new message, and where Ore can't tell it from the person's text ([`Draft::own_range`]).
+    pub fn quoted(&self) -> Cow<'_, str> {
+        if let Some(enclosure) = &self.enclosure {
+            return Cow::Owned(enclosure.text());
         }
+        match self.placed_signature() {
+            Some((at, signature)) => Cow::Borrowed(self.text[at + signature.block.len()..].trim_start()),
+            None => Cow::Borrowed(""),
+        }
+    }
+
+    /// What it says as plain text: the person's text, then what it encloses a blank line below,
+    /// as the copy filed in Drafts reads.
+    pub fn plain(&self) -> String {
+        OutgoingMessage { text: self.text.clone(), enclosure: self.enclosure.clone(), ..OutgoingMessage::default() }
+            .plain()
     }
 
     /// Whether Ore placed a signature to follow the person's text.
@@ -149,7 +166,7 @@ impl Draft {
             Some((at, signature)) => [&self.text[..at], &self.text[at + signature.block.len()..]].concat(),
             None => self.text.clone(),
         };
-        typed || !self.files.is_empty() || !text.trim().is_empty()
+        typed || !self.files.is_empty() || self.enclosure.is_some() || !text.trim().is_empty()
     }
 
     /// Sends it from `email` of `account`, or from the account's own address when the account
@@ -160,7 +177,7 @@ impl Draft {
             if let Some((at, Signature { block: placed, after })) =
                 self.placed_signature().map(|(at, s)| (at, s.clone()))
             {
-                let block = signature_block(&account.signature, after > 0);
+                let block = signature_block(&account.signature, after > 0 || self.enclosure.is_some());
                 self.text.replace_range(at..at + placed.len(), &block);
                 self.signature = Some(Signature { block, after });
             }
@@ -222,6 +239,7 @@ impl Draft {
             subject: self.subject.clone(),
             text: self.text.clone(),
             html: None,
+            enclosure: self.enclosure.clone(),
             in_reply_to: self.in_reply_to.clone(),
             references: self.references.clone(),
             attachments: self.files.clone(),

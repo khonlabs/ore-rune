@@ -30,7 +30,7 @@ fn the_keyboard_goes_to_to_while_it_is_empty_and_else_to_the_end_of_the_persons_
     let prefill = Prefill {
         to: Draft::addresses("ploy@ore.example"),
         body: "Thanks!".to_owned(),
-        quoted: "> Shipped.".to_owned(),
+        enclosure: Some(fixture::quote("On Fri, Ploy wrote:", "Shipped.")),
         ..Prefill::default()
     };
     let mut reply =

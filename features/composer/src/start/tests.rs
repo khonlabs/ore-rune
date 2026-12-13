@@ -59,11 +59,11 @@ fn a_reply_quotes_what_was_read_of_its_original() {
     let (_, writing, asking) = only(&host);
     let draft = &writing.unwrap().draft;
     assert_eq!(draft.in_reply_to.as_deref(), Some("lunch@example.org"));
-    assert!(draft.text.contains("> Are you free?"));
+    assert!(draft.quoted().contains("> Are you free?"));
     assert!(asking.is_none());
 
     read(&mut host, id, Original { text: Some("Something else".to_owned()), ..Original::default() });
-    assert!(!only(&host).1.unwrap().draft.text.contains("Something else"), "it started once");
+    assert!(!only(&host).1.unwrap().draft.quoted().contains("Something else"), "it started once");
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn a_reply_whose_original_cant_be_read_quotes_its_preview_and_says_so() {
     let (_, writing, asking) = only(&host);
     let preview = host.store.message(lunch).unwrap().preview.clone();
     let first_words = preview.split_whitespace().next().unwrap();
-    assert!(writing.unwrap().draft.text.contains(&format!("> {first_words}")));
+    assert!(writing.unwrap().draft.quoted().contains(&format!("> {first_words}")));
     assert_eq!(alert_title(asking), Some("Reply Incomplete"));
 }
 
@@ -170,7 +170,7 @@ fn what_a_draft_written_elsewhere_loses_is_said() {
     let elsewhere = message(&host.store, "lunch-re@example.com");
     open(&mut host, Request::Edit(elsewhere));
     let id = only(&host).0;
-    read(&mut host, id, Original { text: Some("Hi".to_owned()), formatted: true, ..Original::default() });
+    read(&mut host, id, Original { text: Some("Hi".to_owned()), html: Some("<p>Hi</p>".to_owned()), ..Original::default() });
     assert_eq!(alert_title(only(&host).2), Some("Formatting Not Kept"));
 
     let mut host = Host::new();
@@ -215,4 +215,33 @@ fn names_are_listed_as_a_sentence_lists_them() {
     assert_eq!(names(&["a"]), "“a”");
     assert_eq!(names(&["a", "b"]), "“a” and “b”");
     assert_eq!(names(&["a", "b", "c"]), "“a”, “b” and “c”");
+}
+
+#[test]
+fn a_forward_encloses_the_original_as_it_was_written_with_its_pictures() {
+    let mut host = Host::new();
+    let lunch = message(&host.store, "lunch@example.org");
+    open(&mut host, Request::Answer(lunch, Answer::Forward));
+    let id = only(&host).0;
+    let logo = ore_core::InlineImage {
+        content_id: "logo@x".to_owned(),
+        mime_type: "image/png".to_owned(),
+        data: Arc::from(&b"png"[..]),
+    };
+    let original = Original {
+        text: Some("Hey!".to_owned()),
+        html: Some("<p>Hey! <img src=\"cid:logo@x\"></p>".to_owned()),
+        images: vec![logo.clone()],
+        ..Original::default()
+    };
+    read(&mut host, id, original);
+    let writing = only(&host).1.unwrap();
+    let enclosure = writing.draft.enclosure.as_ref().unwrap();
+    assert_eq!(enclosure.kind, ore_core::Enclosed::Forward);
+    assert!(enclosure.head.starts_with("---------- Forwarded message ----------"));
+    assert_eq!(enclosure.said, "Hey!");
+    assert_eq!(enclosure.html.as_deref(), Some("<p>Hey! <img src=\"cid:logo@x\"></p>"));
+    assert_eq!(enclosure.images, [logo]);
+    assert!(!writing.draft.text.contains("Forwarded message"), "apart from what the person writes");
+    assert!(writing.shows_enclosure, "a forward shows what it carries at once");
 }

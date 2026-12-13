@@ -344,3 +344,38 @@ fn a_message_without_files_has_nothing_to_detach() {
     assert_eq!(detach_files(&sent(&outgoing("you@example.com")).bytes), None);
     assert_eq!(detach_files(&sent(&html).bytes), None);
 }
+
+#[test]
+fn a_forward_goes_with_the_original_as_it_was_written_and_the_pictures_it_shows() {
+    let logo = InlineImage { content_id: "logo@shop.example".to_owned(), mime_type: "image/png".to_owned(), data: vec![9; 40].into() };
+    let unshown = InlineImage { content_id: "spare@shop.example".to_owned(), ..logo.clone() };
+    let message = OutgoingMessage {
+        text: "Have a look".to_owned(),
+        enclosure: Some(Enclosure {
+            kind: ore_core::Enclosed::Forward,
+            head: "---------- Forwarded message ----------\nFrom: Shop <news@shop.example>".to_owned(),
+            said: "Coupons inside".to_owned(),
+            html: Some("<table><tr><td><img src=\"cid:logo@shop.example\">Coupons inside</td></tr></table>".to_owned()),
+            images: vec![logo.clone(), unshown],
+        }),
+        attachments: vec![file("terms.pdf", "application/pdf", b"%PDF")],
+        ..outgoing("jane@x.com")
+    };
+    let built = sent(&message);
+    assert_lines_within_998(&built.bytes);
+    let parsed = ParsedMessage::parse(&built.bytes);
+    let body = parsed.body();
+    assert_eq!(
+        body.text.as_deref(),
+        Some("Have a look\r\n\r\n---------- Forwarded message ----------\r\nFrom: Shop <news@shop.example>\r\n\r\nCoupons inside"),
+    );
+    let html = body.html.as_deref().unwrap_or_default();
+    assert!(html.starts_with("<div dir=\"auto\">Have a look</div>"), "{html}");
+    assert!(html.contains("<img src=\"cid:logo@shop.example\">Coupons inside</td>"), "the original as written");
+    let pictures = parsed.inline_images();
+    assert_eq!(pictures.keys().copied().collect::<Vec<_>>(), ["logo@shop.example"], "the picture it shows, and no other");
+    assert_eq!(pictures["logo@shop.example"].decoded(), vec![9; 40]);
+    let files = parsed.attachments();
+    assert_eq!(files.iter().filter_map(|file| file.sent_filename()).collect::<Vec<_>>(), ["terms.pdf"]);
+    assert!(text(&built).contains("multipart/related"));
+}

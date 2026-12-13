@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use ore_core::{Account, Draft, MessageId, OutgoingAttachment};
+use ore_core::{Account, Draft, Enclosed, MessageId, OutgoingAttachment};
 use rune::TextEdit;
 use rune::machine::{Attempt, Seq};
 
@@ -73,6 +73,9 @@ pub(crate) struct Writing {
     pub(crate) assist: Assist,
     /// The people the address field being typed in suggests.
     pub(crate) suggesting: Suggesting,
+    /// What the draft encloses shows under its text: a forward's at once, a reply's quote once the
+    /// person asks.
+    pub(crate) shows_enclosure: bool,
 }
 
 impl Writing {
@@ -82,6 +85,7 @@ impl Writing {
         let mut body = TextEdit::new(draft.text.clone());
         body.set_caret(draft.own_text_end());
         let resume = if draft.to.trim().is_empty() { Field::To } else { Field::Body };
+        let shows_enclosure = draft.enclosure.as_ref().is_some_and(|enclosure| enclosure.kind == Enclosed::Forward);
         Self {
             to: TextEdit::new(draft.to.clone()),
             cc: TextEdit::new(draft.cc.clone()),
@@ -97,6 +101,7 @@ impl Writing {
             attempts: Seq::default(),
             assist: Assist::default(),
             suggesting: Suggesting::default(),
+            shows_enclosure,
         }
     }
 
@@ -233,6 +238,13 @@ impl Writing {
     pub(crate) fn attach(&mut self, files: Vec<OutgoingAttachment>, now: f64) {
         if !files.is_empty() {
             self.draft.files.extend(files);
+            self.edited(now);
+        }
+    }
+
+    /// Takes what the draft encloses off it at `now`: a reply that quotes nothing.
+    pub(crate) fn unenclose(&mut self, now: f64) {
+        if self.draft.enclosure.take().is_some() {
             self.edited(now);
         }
     }

@@ -490,11 +490,33 @@ fn a_reply_waits_for_what_it_quotes() {
     let writing = only(&rt);
     assert_eq!(writing.draft.subject, "Re: Lunch on Friday?");
     assert_eq!(writing.draft.to, "Anan Thongdee <anan@example.org>");
-    assert!(writing.draft.text.contains("> Are you free for lunch on Friday?"));
+    assert!(writing.draft.quoted().contains("> Are you free for lunch on Friday?"));
     assert_eq!(focused(writing), Some(Field::Body));
 
     rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
     assert_eq!(rt.state.dock.composers().len(), 1, "one reply to a message at a time");
+}
+
+#[test]
+fn a_replys_quote_waits_behind_three_dots_and_can_be_taken_off() {
+    let mut rt = window();
+    let lunch = message(&rt.state.store, "lunch@example.org");
+    rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
+    settle(&mut rt);
+    let composer = rt.state.reads[0].0;
+    rt.update(|host, _| read_original(host, composer, "Are you free for lunch on Friday?".to_owned()));
+    settle(&mut rt);
+    let quoted = |rt: &Runtime<Host>| texts(rt).iter().any(|text| text.contains("Are you free for lunch"));
+    assert!(rt.find("composer-1-quoted").is_some() && !quoted(&rt), "as Gmail trims it");
+
+    click(&mut rt, "composer-1-quoted");
+    assert!(rt.find("composer-1-enclosed").is_some() && quoted(&rt));
+    assert!(texts(&rt).iter().any(|text| text.ends_with("wrote:")), "under its attribution");
+
+    click(&mut rt, "composer-1-unquote");
+    assert!(only(&rt).draft.enclosure.is_none(), "a reply that quotes nothing");
+    assert!(rt.find("composer-1-quoted").is_none() && !quoted(&rt));
+    assert!(only(&rt).saving.due().is_some(), "and kept so");
 }
 
 #[test]
@@ -725,7 +747,7 @@ fn a_draft_written_elsewhere_is_saved_in_its_place() {
         read(
             host,
             composer,
-            Original { text: Some("Friday works! 12:00?".to_owned()), formatted: true, ..Original::default() },
+            Original { text: Some("Friday works! 12:00?".to_owned()), html: Some("<p>Hi</p>".to_owned()), ..Original::default() },
         )
     });
     settle(&mut rt);

@@ -30,6 +30,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V17)?),
     |c| Ok(c.execute_batch(V18)?),
     |c| Ok(c.execute_batch(V19)?),
+    |c| Ok(c.execute_batch(V20)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -501,6 +502,34 @@ const V19: &str = "
 -- Each message muted with its conversation.
 CREATE TABLE mute (
     message INTEGER PRIMARY KEY REFERENCES message (id) ON DELETE CASCADE
+) STRICT;
+";
+
+/// The message an answer encloses as it was written (ore_core's Enclosure), kept with the draft
+/// answering it and with the message in the outbox: its kind, what introduces it, what it says and
+/// its HTML as a list (codec::list, enclosures::column), NULL for none; and the pictures its HTML
+/// shows, written once with the row holding them.
+const V20: &str = "
+ALTER TABLE draft ADD COLUMN enclosure TEXT;
+ALTER TABLE outbox ADD COLUMN enclosure TEXT;
+
+CREATE TABLE draft_image (
+    message INTEGER NOT NULL REFERENCES draft (message) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    -- Bare and in lowercase, as its HTML's cid: addresses name it.
+    content_id TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (message, position)
+) STRICT;
+
+CREATE TABLE outbox_image (
+    message INTEGER NOT NULL REFERENCES outbox (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    content_id TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (message, position)
 ) STRICT;
 ";
 

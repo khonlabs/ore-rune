@@ -13,7 +13,8 @@ const OTHER: MessageId = MessageId(8);
 fn whole() -> Original {
     Original {
         text: Some("The full plan is three pages long.".to_owned()),
-        formatted: false,
+        html: None,
+        images: Vec::new(),
         files: vec![OutgoingAttachment {
             name: "plan.pdf".to_owned(),
             mime_type: "application/pdf".to_owned(),
@@ -75,7 +76,7 @@ fn a_message_its_server_doesnt_give_starts_its_composer_from_what_the_disk_had()
     let composer = 1;
     let mut originals = Originals::default();
     opened(&mut originals, composer, PLANS);
-    let preview = Original { formatted: true, ..bodiless() };
+    let preview = Original { html: Some("<p>Hi</p>".to_owned()), ..bodiless() };
     originals.step(Event::Read(composer, preview.clone()));
     assert_eq!(originals.step(Event::Downloaded { message: PLANS, came: false }), [Effect::Start(composer, preview)]);
     assert!(originals.step(Event::Read(composer, whole())).is_empty(), "it waits no longer");
