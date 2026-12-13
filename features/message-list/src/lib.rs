@@ -286,8 +286,8 @@ fn heading<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     col().key("message-list-heading").w_full().px(space::MD).pb(space::SM + space::XS).child(title).child(count)
 }
 
-/// How many messages or conversations the list shows, and how many of the open scope's messages
-/// are unread: "2 unread · 9 conversations".
+/// How many messages or conversations the list shows, and how many of the open scope's are unread,
+/// counted the same way: "2 unread · 9 conversations".
 fn count<H: MessageListHost>(host: &H) -> String {
     let shown = rows(host).len();
     if host.message_list().search.shown().is_some() {
@@ -295,7 +295,10 @@ fn count<H: MessageListHost>(host: &H) -> String {
     }
     let (one, many) = if host.conversations() { ("conversation", "conversations") } else { ("message", "messages") };
     let messages = format!("{shown} {}", if shown == 1 { one } else { many });
-    match host.store().unread_count(host.scope()) {
+    let store = host.store();
+    let unread =
+        if host.conversations() { store.unread_conversations(host.scope()) } else { store.unread_count(host.scope()) };
+    match unread {
         0 => messages,
         unread => format!("{unread} unread · {messages}"),
     }

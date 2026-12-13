@@ -1,12 +1,12 @@
-//! Where each message is filed, newest first, and each mailbox's unread count, kept up to date on
-//! every change so a list or a badge never scans a mailbox.
+//! Where each message is filed, newest first, and each mailbox's unread count, of messages and of
+//! conversations, kept up to date on every change so a list or a badge never scans a mailbox.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::HashMap;
 
 use jiff::Timestamp;
 
-use crate::{AccountId, MailboxId, Message, MessageId};
+use crate::{AccountId, MailboxId, Message, MessageId, ThreadId};
 
 type Messages = HashMap<MessageId, Message>;
 
@@ -16,6 +16,9 @@ pub(super) struct Index {
     /// under the labels it still carries.
     filed: HashMap<MailboxId, Vec<MessageId>>,
     unread: HashMap<MailboxId, usize>,
+    /// The conversations with unread mail in each mailbox, each with how many unread messages of
+    /// it are there.
+    unread_threads: HashMap<MailboxId, HashMap<ThreadId, usize>>,
     /// Each account's messages outside Trash and Junk, newest first: its All Mail.
     kept: HashMap<AccountId, Vec<MessageId>>,
 }
@@ -27,6 +30,11 @@ impl Index {
 
     pub fn unread(&self, mailbox: MailboxId) -> usize {
         self.unread.get(&mailbox).copied().unwrap_or(0)
+    }
+
+    /// How many conversations have unread mail in `mailbox`.
+    pub fn unread_conversations(&self, mailbox: MailboxId) -> usize {
+        self.unread_threads.get(&mailbox).map_or(0, HashMap::len)
     }
 
     /// `accounts`' messages outside Trash and Junk, newest first.
@@ -53,6 +61,7 @@ impl Index {
             insert_sorted(self.filed.entry(mailbox).or_default(), message.id, key, messages);
             if !message.is_read() {
                 *self.unread.entry(mailbox).or_default() += 1;
+                *self.unread_threads.entry(mailbox).or_default().entry(message.thread).or_default() += 1;
             }
         }
         if kept {
@@ -68,10 +77,18 @@ impl Index {
             if let Some(ids) = self.filed.get_mut(&mailbox) {
                 remove_sorted(ids, message.id, key, messages);
             }
-            if !message.is_read()
-                && let Some(count) = self.unread.get_mut(&mailbox)
-            {
-                *count = count.saturating_sub(1);
+            if !message.is_read() {
+                if let Some(count) = self.unread.get_mut(&mailbox) {
+                    *count = count.saturating_sub(1);
+                }
+                if let Some(threads) = self.unread_threads.get_mut(&mailbox)
+                    && let Some(count) = threads.get_mut(&message.thread)
+                {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        threads.remove(&message.thread);
+                    }
+                }
             }
         }
         if kept && let Some(ids) = self.kept.get_mut(&message.account) {
@@ -91,6 +108,7 @@ impl Index {
     pub fn forget_mailbox(&mut self, mailbox: MailboxId) {
         self.filed.remove(&mailbox);
         self.unread.remove(&mailbox);
+        self.unread_threads.remove(&mailbox);
     }
 }
 

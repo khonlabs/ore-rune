@@ -1743,7 +1743,11 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   จำนวนข้อความ ไม่อ่าน/ธง/ไฟล์ถ้าอันใดอันหนึ่งเป็น; ธงของ conversation ปักที่ข้อความใหม่สุดและเอาออกจากทุกอัน. เปิดแถว = อ่านทุก
   ข้อความของ `conversation_at`. selection เก็บ message ที่เลือกจริง (เช่นข้อความที่ผู้ช่วยอ้างถึง) และ
   `message_list::chosen_rows` ให้ `selection::step` เห็นแถวเป็นข้อความที่เลือกของ conversation นั้น — reply ใหม่ที่มาแทนแถว
-  จึงไม่ปิด conversation ที่เปิดอยู่
+  จึงไม่ปิด conversation ที่เปิดอยู่. ตัวเลขไม่อ่านของหัว list และ sidebar นับ conversation แบบ Gmail
+  (`MailStore::unread_conversations`: `Index` เก็บ conversation ที่มีเมลไม่อ่านต่อ mailbox; conversation ที่ถูกเมลใหม่เชื่อมรวมกัน
+  ถูกนับใหม่ตอน insert; `SidebarHost::conversations`), notice นับ conversation ("Archived 2 conversations", `notices::Counted`),
+  และ `Gathering::shows` ให้ `App::scope_showing` เห็นข้อความเก่าของ conversation ใน list (เปิดจาก notification ไม่เปลี่ยน scope).
+  ไอคอนของแอปและ Overview ยังนับเป็นข้อความ
 - **Schedule send (`composer/scheduling`, `Phase::Scheduled`, `MailStore::schedule`)** — แบบ Gmail ในเครื่อง: ปุ่มนาฬิกาข้าง Send
   เปิดเมนู Tomorrow morning (08:00) / Tomorrow afternoon (13:00) / Monday morning (08:00, ไม่แสดงถ้าพรุ่งนี้เป็นวันจันทร์) จาก
   `later::SendLater::offered(now, zone)` แต่ละอันบอกเวลา (`format::coming`) และ Pick Date & Time… (`Asking::PickTime` ถือ

@@ -182,6 +182,10 @@ impl SidebarHost for App {
     fn update_password(&mut self, account: AccountId) {
         accounts::renew(self, account);
     }
+
+    fn conversations(&self) -> bool {
+        self.choices.group_conversations
+    }
 }
 
 impl SettingsHost for App {

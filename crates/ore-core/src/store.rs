@@ -374,9 +374,17 @@ impl MailStore {
         self.next_message = self.next_message.max(id.0);
         let trusted = !mailboxes.iter().any(|m| self.role(*m) == Some(MailboxRole::Junk));
         let joined = self.threads.join(id, &new, trusted);
+        // Mail of the conversations this one joined together is of its conversation now, and
+        // counted so where it is unread.
+        let discarded = self.discarded_mailboxes(new.account);
         for moved in joined.moved {
+            let Some(old) = self.messages.get(&moved).cloned() else { continue };
+            self.index.remove(&old, &discarded, &self.messages);
             if let Some(m) = self.messages.get_mut(&moved) {
                 m.thread = joined.thread;
+            }
+            if let Some(m) = self.messages.get(&moved) {
+                self.index.insert(m, &discarded, &self.messages);
             }
         }
         let message = Message {
@@ -533,6 +541,27 @@ impl MailStore {
         }
     }
 
+    /// How many conversations have unread mail that `scope` shows, as Gmail counts them while it
+    /// lists mail by conversation.
+    pub fn unread_conversations(&self, scope: Scope) -> usize {
+        match scope {
+            Scope::Mailbox(id) => match self.role(id) {
+                Some(role) if role.is_derived() => self.count_unread_conversations(&self.messages_in(scope)),
+                Some(_) => self.index.unread_conversations(id),
+                None => 0,
+            },
+            // A conversation is of one account, so each inbox's are apart from the others'.
+            Scope::AllInboxes | Scope::AllSent => {
+                let role = scope.unified_role();
+                let mailboxes = self.mailboxes.iter().filter(|m| Some(m.role) == role);
+                mailboxes.map(|m| self.index.unread_conversations(m.id)).sum()
+            }
+            Scope::AllMail | Scope::Flagged | Scope::Snoozed => {
+                self.count_unread_conversations(&self.messages_in(scope))
+            }
+        }
+    }
+
     /// The conversation `message` belongs to, oldest first. Mail in Trash or Junk stays out of it
     /// unless it is `message` itself.
     pub fn conversation(&self, message: MessageId) -> Vec<MessageId> {
@@ -662,6 +691,11 @@ impl MailStore {
 
     fn count_unread(&self, ids: &[MessageId]) -> usize {
         ids.iter().filter(|id| self.messages.get(id).is_some_and(|m| !m.is_read())).count()
+    }
+
+    fn count_unread_conversations(&self, ids: &[MessageId]) -> usize {
+        let unread = ids.iter().filter_map(|id| self.messages.get(id)).filter(|m| !m.is_read());
+        unread.map(|m| m.thread).collect::<std::collections::HashSet<_>>().len()
     }
 
     /// Stores `message`, replacing the one with its id, and files it.
