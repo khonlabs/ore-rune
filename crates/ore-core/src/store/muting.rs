@@ -7,7 +7,7 @@
 
 use jiff::Timestamp;
 
-use crate::{Action, Applied, MailIntent, MailStore, MailboxRole, Message, MessageId, StoreError};
+use crate::{Action, Applied, MailIntent, MailStore, Message, MessageId, StoreError};
 
 impl MailStore {
     /// Whether the conversation of message `id` is muted.
@@ -52,10 +52,6 @@ impl MailStore {
         self.message(id).ok_or(StoreError::UnknownMessage(id))?;
         self.mutes.insert(id);
         Ok(())
-    }
-
-    fn in_inbox(&self, message: &Message) -> bool {
-        message.mailboxes.iter().any(|m| self.mailbox(*m).is_some_and(|m| m.role == MailboxRole::Inbox))
     }
 
     /// Whether `message` is written to the person and no one else.

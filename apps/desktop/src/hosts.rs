@@ -329,8 +329,7 @@ impl MessageListHost for App {
             RowAct::Archive => (reader::Command::Archive, messages),
             RowAct::Trash => (reader::Command::Trash, messages),
             RowAct::MoveToInbox => (reader::Command::MoveToInbox, messages),
-            // Read or unread, the row reads so for its whole conversation where it lies.
-            RowAct::MarkRead(read) => (reader::Command::MarkRead(read), message_list::marked_together(self, [row])),
+            RowAct::MarkRead(read) => (reader::Command::MarkRead(read), messages),
             // A conversation's flag, as Gmail's star: on, it flags the newest message; off, it
             // takes every flag in it off.
             RowAct::ToggleFlag => {

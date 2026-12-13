@@ -140,16 +140,9 @@ pub fn run<H: ReaderHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
 /// row's own buttons in the list. False
 /// when none is in the store, or the command has nothing to do with them.
 pub fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[MessageId], tx: &mut Tx) -> bool {
-    let marked_together;
-    let messages = match command {
-        Command::MarkRead(_) | Command::MarkImportant(_) => {
-            marked_together = host.marked_together(messages);
-            &marked_together
-        }
-        _ => messages,
-    };
+    let messages = reach(host, command, messages);
     let store = host.store();
-    match outcome(store, command, &newest_first(store, messages.iter().copied())) {
+    match outcome(store, command, &newest_first(store, messages)) {
         Outcome::Apply(intent) => {
             host.apply(intent, tx);
             true
@@ -159,6 +152,29 @@ pub fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[Message
             true
         }
         Outcome::Nothing => false,
+    }
+}
+
+/// The messages `command` on `messages` goes on, as Gmail's go on a conversation whole: a mark
+/// (read, important) on the whole conversation each lies in, where its row does
+/// ([`ReaderHost::marked_together`]); taking it out of the Inbox (archive, snooze, mute) on
+/// `messages` and on whatever of that conversation is in an Inbox, so a conversation chosen in
+/// Sent or under a label leaves the Inbox too; anything else on `messages` alone.
+fn reach<H: ReaderHost>(host: &H, command: Command, messages: &[MessageId]) -> Vec<MessageId> {
+    match command {
+        Command::MarkRead(_) | Command::MarkImportant(_) => host.marked_together(messages),
+        Command::Archive | Command::Snooze | Command::Mute => {
+            let store = host.store();
+            let in_inbox = |id: &MessageId| store.message(*id).is_some_and(|m| store.in_inbox(m));
+            let mut reach = messages.to_vec();
+            for id in host.marked_together(messages).into_iter().filter(in_inbox) {
+                if !reach.contains(&id) {
+                    reach.push(id);
+                }
+            }
+            reach
+        }
+        _ => messages.to_vec(),
     }
 }
 
