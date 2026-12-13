@@ -8,10 +8,14 @@ use crate::search::{Folded, Needle, Reach, words};
 use crate::{Address, is_envelope_path, single_line};
 
 /// Where someone was met. Someone met on an event, as its guest or organizer, comes before anyone
-/// met only in mail: whom a person meets with is likelier whom they mean to invite again.
+/// met only in mail: whom a person meets with is likelier whom they mean to invite again. In mail,
+/// whom the person wrote to comes before whoever only wrote to them, as Gmail suggests: a
+/// newsletter that writes daily is not whom they mean.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Met {
     OnEvent,
+    /// On mail the person sent, as whom it went or was copied to.
+    WrittenTo,
     InMail,
 }
 
@@ -28,6 +32,7 @@ struct Known {
     /// Their address, as it was first written.
     email: String,
     on_events: u32,
+    written_to: u32,
     in_mail: u32,
     /// Each name they were given and how often.
     names: Vec<(String, u32)>,
@@ -67,11 +72,13 @@ impl People {
         let known = self.known.entry(email.to_lowercase()).or_insert_with(|| Known {
             email: email.to_owned(),
             on_events: 0,
+            written_to: 0,
             in_mail: 0,
             names: Vec::new(),
         });
         match met {
             Met::OnEvent => known.on_events += 1,
+            Met::WrittenTo => known.written_to += 1,
             Met::InMail => known.in_mail += 1,
         }
         // On one line, its spaces one apart, so a name written two ways is one name.
@@ -95,7 +102,8 @@ impl People {
     /// Whom `typed` could mean, `limit` at most: those with every word typed in a name they were
     /// given or their address, from where a word starts (any case, Latin accents ignored, Thai
     /// anywhere in a word, as search matches), each under the name they were most often given.
-    /// Those met on more events come first, then those met in more mail; then by address. Typing
+    /// Those met on more events come first, then those the person wrote to more often, then those
+    /// met in more mail; then by address. Typing
     /// with no word in it means no one.
     pub fn matching(&self, typed: &str, limit: usize) -> Vec<Address> {
         let needles: Vec<Needle> = words(typed).filter_map(|word| Needle::new(word, Reach::Prefix)).collect();
@@ -111,7 +119,8 @@ impl People {
             })
             .collect();
         found.sort_by(|(a_key, a), (b_key, b)| {
-            (b.on_events, b.in_mail).cmp(&(a.on_events, a.in_mail)).then_with(|| a_key.cmp(b_key))
+            let rank = |known: &Known| (known.on_events, known.written_to, known.in_mail);
+            rank(b).cmp(&rank(a)).then_with(|| a_key.cmp(b_key))
         });
         found.into_iter().take(limit).map(|(_, known)| Address::new(known.name(), known.email.clone())).collect()
     }
