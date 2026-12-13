@@ -138,7 +138,8 @@ fn heading_width(k: &Kit, browsing: &Browsing) -> f32 {
 pub fn navigation<H: CalendarHost>(host: &H, scheme: &Scheme, spare: f32, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     let browsing = host.calendar_half().browsing();
-    let titles = Kind::ALL.map(Kind::title);
+    let days = browsing.weeks().days;
+    let titles = Kind::ALL.map(|kind| kind.label(days));
     let tabs = widgets::segments_width(k, &titles);
     // The menu stays while it is open, however the window grows: never gone from under the
     // person, and always there to close.
@@ -192,7 +193,7 @@ fn moving<H: CalendarHost>(browsing: &Browsing, k: &Kit) -> El {
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Large)
             .label(label)
-            .help(stepping(browsing.kind(), step))
+            .help(stepping(browsing.page(), step))
             .on_press(move |host: &mut H| move_page(host, |browsing| browsing.step(step)))
             .build(k)
     };
@@ -234,7 +235,8 @@ fn view_tabs<H: CalendarHost>(browsing: &Browsing, titles: &[&str], width: f32, 
 fn view_menu<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
     let half = host.calendar_half();
     let shown = half.browsing().kind();
-    let button = Button::new(shown.title())
+    let days = half.browsing().weeks().days;
+    let button = Button::new(shown.label(days))
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Large)
         .trailing(icon(&icons::DROP_DOWN, CHEVRON).color(k.c.icon_muted))
@@ -248,7 +250,7 @@ fn view_menu<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
         .open(half.view_menu)
         .on_close(|host: &mut H| host.calendar_half_mut().view_menu = false);
     let menu = Kind::ALL.into_iter().fold(menu, |menu, kind| {
-        let item = MenuItem::new(kind.title()).key(format!("calendar-view-{}", kind.name())).checked(kind == shown);
+        let item = MenuItem::new(kind.label(days)).key(format!("calendar-view-{}", kind.name())).checked(kind == shown);
         menu.item(item.on_select(move |host: &mut H| {
             host.calendar_half_mut().view_menu = false;
             show(host, kind);

@@ -158,6 +158,7 @@ fn the_calendar_opens_where_it_was_left_laid_out_as_chosen() {
     let chosen = CalendarChoices {
         week_start: WeekStart::Saturday,
         weekends: false,
+        custom_days: CustomDays::Six,
         week_numbers: true,
         working_hours: WorkingHours::new(7, 16),
         second_zone: Some("Asia/Tokyo".to_owned()),
@@ -170,6 +171,7 @@ fn the_calendar_opens_where_it_was_left_laid_out_as_chosen() {
     for choice in [
         CalendarChoice::WeekStart(chosen.week_start),
         CalendarChoice::Weekends(chosen.weekends),
+        CalendarChoice::CustomDays(chosen.custom_days),
         CalendarChoice::WeekNumbers(chosen.week_numbers),
         CalendarChoice::WorkingHours(chosen.working_hours),
         CalendarChoice::SecondZone(chosen.second_zone.clone()),

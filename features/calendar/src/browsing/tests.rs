@@ -3,9 +3,10 @@ use ore_calendar::calendar::CalendarId;
 use ore_calendar::event::EventId;
 
 use super::*;
+use crate::CustomDays;
 
-const SUNDAY_WEEKS: Weeks = Weeks { first: Weekday::Sunday, weekends: true };
-const WORK_WEEKS: Weeks = Weeks { first: Weekday::Sunday, weekends: false };
+const SUNDAY_WEEKS: Weeks = Weeks { first: Weekday::Sunday, weekends: true, days: CustomDays::Four };
+const WORK_WEEKS: Weeks = Weeks { first: Weekday::Sunday, weekends: false, days: CustomDays::Four };
 
 /// Wednesday 9 December 2026.
 fn today() -> Date {
@@ -113,6 +114,10 @@ fn revealing_an_event_shows_its_day_in_a_view_that_draws_it() {
     let mut schedule = browsing(Kind::Schedule);
     schedule.reveal(standup(), date(2027, 2, 3));
     assert_eq!((schedule.kind(), schedule.anchor()), (Kind::Schedule, date(2027, 2, 3)));
+
+    let mut days = browsing(Kind::Days);
+    days.reveal(standup(), saturday);
+    assert_eq!((days.kind(), days.anchor()), (Kind::Days, saturday), "the custom view draws every day");
 }
 
 #[test]

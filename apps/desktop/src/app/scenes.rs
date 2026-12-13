@@ -34,7 +34,7 @@ mod assistant;
 mod calendar;
 
 use calendar::{
-    scene_add_calendar, scene_calendar, scene_calendar_settings, scene_details, scene_details_in,
+    scene_add_calendar, scene_calendar, scene_calendar_settings, scene_delete_series, scene_details, scene_details_in,
     scene_follow_calendars, scene_read_calendars,
 };
 
@@ -367,6 +367,8 @@ pub(crate) const SCENES: &[Scene] = &[
         browsing.list_day(browsing.today());
     }),
     ("calendar-schedule", |s: &mut App| scene_calendar(s, CalendarView::Schedule)),
+    // The custom view, its four days from today.
+    ("calendar-days", |s: &mut App| scene_calendar(s, CalendarView::Days)),
     // Go to Date…'s month, hanging under the week's title.
     ("calendar-go-to-date", |s: &mut App| {
         scene_calendar(s, CalendarView::Week);
@@ -447,15 +449,7 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     // Deleting this week's 1:1, one of a series the demo account called with a guest: which of its
     // events goes is asked first.
-    ("calendar-delete-series", |s: &mut App| {
-        scene_calendar(s, CalendarView::Week);
-        let zone = format::zone();
-        let week = s.calendar.half.browsing().page().window(&zone);
-        let one_on_one = s.calendars.occurrences(week, &zone).into_iter().find(|o| o.event.title == "1:1 with Ploy");
-        let Some(one_on_one) = one_on_one else { return };
-        s.calendar.half.browsing_mut().pick(Some(one_on_one.id()));
-        ore_feature_calendar::ask_to_delete(s);
-    }),
+    ("calendar-delete-series", scene_delete_series),
     // The settings of the holidays the demo account follows, over the week: its name, its colour
     // among its service's, its notifications and taking it off the list; then that asked first.
     ("calendar-settings", |s: &mut App| scene_calendar_settings(s, false)),

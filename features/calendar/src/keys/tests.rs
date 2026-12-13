@@ -129,6 +129,7 @@ fn the_menu_offers_what_would_do_something_now() {
             "Month",
             "Year",
             "Schedule",
+            "4 Days",
             "Go to Date…",
             "Previous Week",
             "Next Week",
@@ -155,6 +156,7 @@ fn the_menu_offers_what_would_do_something_now() {
             "Week",
             "Month",
             "Year",
+            "4 Days",
             "Go to Today",
             "Go to Date…",
             "Previous Four Weeks",
@@ -162,6 +164,11 @@ fn the_menu_offers_what_would_do_something_now() {
         ],
         "the schedule has no hours, and no service is there to ask"
     );
+
+    type_key(&mut rt, 'x');
+    assert_eq!(rt.state.calendar_half().browsing().kind(), Kind::Days, "x shows the custom view, as in Google Calendar");
+    let titles = enabled(&rt);
+    assert!(titles.contains(&"Next 4 Days") && titles.contains(&"Zoom In"), "it steps by its days, and has hours");
 }
 
 #[test]
@@ -190,6 +197,7 @@ fn settings_lists_every_key_under_calendar() {
             "Month",
             "Year",
             "Schedule",
+            "Custom Days",
             "Go to Today",
             "Go to Date…",
             "Previous",
@@ -216,7 +224,8 @@ fn settings_lists_every_key_under_calendar() {
         ]
     );
     assert_eq!(group.shortcuts[0].keys.single, Some('c'));
-    assert_eq!(group.shortcuts[9].keys.single, Some('g'));
+    assert_eq!(group.shortcuts[8].keys.single, Some('x'));
+    assert_eq!(group.shortcuts[10].keys.single, Some('g'));
 }
 
 #[test]
