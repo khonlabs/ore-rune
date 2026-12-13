@@ -95,7 +95,7 @@ fn actions<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> El {
         .gap(space::SM)
         .center()
         .child(line(&mut ends.into_iter()))
-        .child(line(&mut triage::marking(chosen, &crate::read_together(host, chosen)).into_iter()))
+        .child(line(&mut triage::marking(chosen, &crate::marked_together(host, chosen)).into_iter()))
 }
 
 fn button<H: ReaderHost>(k: &Kit, key: &str, glyph: &'static rune::Icon, label: &str, command: Command) -> El {

@@ -330,7 +330,7 @@ impl MessageListHost for App {
             RowAct::Trash => (reader::Command::Trash, messages),
             RowAct::MoveToInbox => (reader::Command::MoveToInbox, messages),
             // Read or unread, the row reads so for its whole conversation where it lies.
-            RowAct::MarkRead(read) => (reader::Command::MarkRead(read), message_list::read_together(self, [row])),
+            RowAct::MarkRead(read) => (reader::Command::MarkRead(read), message_list::marked_together(self, [row])),
             // A conversation's flag, as Gmail's star: on, it flags the newest message; off, it
             // takes every flag in it off.
             RowAct::ToggleFlag => {
@@ -340,10 +340,11 @@ impl MessageListHost for App {
             }
             // A conversation is important while any message of it is, as Gmail marks it whole.
             RowAct::ToggleImportant => {
+                let whole = message_list::marked_together(self, [row]);
                 let store = &self.store;
                 let important =
-                    messages.iter().any(|id| store.message(*id).and_then(|m| store.importance(m)) == Some(true));
-                (reader::Command::MarkImportant(!important), messages)
+                    whole.iter().any(|id| store.message(*id).and_then(|m| store.importance(m)) == Some(true));
+                (reader::Command::MarkImportant(!important), whole)
             }
         };
         reader::run_on(self, command, &messages, tx);
@@ -453,8 +454,8 @@ impl ReaderHost for App {
         message_list::stood_for(self, chosen.iter().copied())
     }
 
-    fn read_together(&self, chosen: &[MessageId]) -> Vec<MessageId> {
-        message_list::read_together(self, chosen.iter().copied())
+    fn marked_together(&self, chosen: &[MessageId]) -> Vec<MessageId> {
+        message_list::marked_together(self, chosen.iter().copied())
     }
 
     fn text_scale(&self) -> TextScale {

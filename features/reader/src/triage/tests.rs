@@ -322,3 +322,26 @@ fn by_conversation_mark_as_read_reads_the_whole_conversation_its_row_reads_for()
     assert!(run_now(&mut rt, Command::MarkRead(true)));
     assert!(rt.state.store.message(outside).unwrap().is_read(), "the whole conversation is read");
 }
+
+#[test]
+fn by_conversation_importance_is_the_whole_conversations_as_its_row_shows_it() {
+    let store = fixture::demo();
+    let sent = Scope::Mailbox(fixture::WORK_SENT);
+    let important = store.messages_in(Scope::Mailbox(fixture::WORK_IMPORTANT))[0];
+    let thread = store.message(important).unwrap().thread;
+    let reply = *store
+        .messages_in(sent)
+        .iter()
+        .find(|id| store.message(**id).unwrap().thread == thread)
+        .expect("the person answered the important conversation");
+    let mut rt = reading(store, sent, reply, Document::default());
+    rt.update(|host, _| host.conversations = true);
+    settle(&mut rt);
+    let offered =
+        |rt: &Runtime<Host>| crate::offers(&rt.state)[2].iter().map(|o| (o.title, o.enabled)).collect::<Vec<_>>();
+    assert!(offered(&rt).contains(&("Mark as Not Important", true)), "important for the mail in the Inbox");
+    assert!(rt.find("reader-important").is_some(), "the subject says so too");
+
+    assert!(run_now(&mut rt, Command::MarkImportant(false)));
+    assert!(!mailboxes(&rt, important).contains(&fixture::WORK_IMPORTANT), "the whole conversation is not important");
+}

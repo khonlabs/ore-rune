@@ -140,11 +140,11 @@ pub fn run<H: ReaderHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
 /// row's own buttons in the list. False
 /// when none is in the store, or the command has nothing to do with them.
 pub fn run_on<H: ReaderHost>(host: &mut H, command: Command, messages: &[MessageId], tx: &mut Tx) -> bool {
-    let read_together;
+    let marked_together;
     let messages = match command {
-        Command::MarkRead(_) => {
-            read_together = host.read_together(messages);
-            &read_together
+        Command::MarkRead(_) | Command::MarkImportant(_) => {
+            marked_together = host.marked_together(messages);
+            &marked_together
         }
         _ => messages,
     };
@@ -231,12 +231,13 @@ fn marks_importance(store: &MailStore, messages: &[&Message]) -> bool {
     !messages.is_empty() && messages.iter().all(|m| store.importance(m).is_some())
 }
 
-/// The button that marks `messages` important while any isn't, or not important once all are.
-/// `None` where an account of theirs marks no importance.
+/// The button that marks `messages` important while none is, or not important while any is, as a
+/// conversation is important while any of it is. `None` where an account of theirs marks no
+/// importance.
 pub(crate) fn importance(store: &MailStore, messages: &[&Message]) -> Option<Filing> {
     if !marks_importance(store, messages) {
         None
-    } else if messages.iter().all(|m| store.importance(m) == Some(true)) {
+    } else if messages.iter().any(|m| store.importance(m) == Some(true)) {
         Some(("important", &icons::IMPORTANT, "Mark as Not Important", Command::MarkImportant(false)))
     } else {
         Some(("important", &icons::IMPORTANT, "Mark as Important", Command::MarkImportant(true)))
@@ -300,11 +301,11 @@ static IN_TRASH: [Filing; 2] = [
 ];
 
 /// How the chosen messages are marked, as the buttons that change it: read while any is unread,
-/// unread once all are read, of what marking them reads `read_together` (their whole
+/// unread once all are read, of what marking them reads `marked_together` (their whole
 /// conversations, while the list is by conversation); flagged while any of `messages` isn't,
 /// unflagged once all are.
-pub(crate) fn marking(messages: &[&Message], read_together: &[&Message]) -> [Filing; 2] {
-    let read = if any_unread(read_together) {
+pub(crate) fn marking(messages: &[&Message], marked_together: &[&Message]) -> [Filing; 2] {
+    let read = if any_unread(marked_together) {
         ("read", &icons::UNREAD, "Mark as Read", Command::MarkRead(true))
     } else {
         ("read", &icons::UNREAD, "Mark as Unread", Command::MarkRead(false))
@@ -336,7 +337,7 @@ pub(crate) fn filing_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &K
 /// The toolbar's buttons for how `chosen` are marked, and the Snooze menu while they are kept.
 pub(crate) fn marking_buttons<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> El {
     let mut marked = row().gap(space::XS).center_y();
-    for filing in marking(chosen, &crate::read_together(host, chosen)) {
+    for filing in marking(chosen, &crate::marked_together(host, chosen)) {
         marked = marked.child(button::<H>(filing, host.single_keys(), k));
     }
     match snoozing::menu(host, chosen, k) {

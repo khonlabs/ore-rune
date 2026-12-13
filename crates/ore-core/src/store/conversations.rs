@@ -36,11 +36,11 @@ impl Gathering {
         &self.rows
     }
 
-    /// The messages marking `chosen` read or unread marks, each once: while the list is by
-    /// conversation, the whole conversation each lies in where its row does
-    /// ([`MailStore::conversation_at`]), as its row reads unread while any of that is; else each
-    /// message alone.
-    pub fn read_together(&self, store: &MailStore, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
+    /// The messages a mark on `chosen` (read or unread, important or not) goes on, each once: while
+    /// the list is by conversation, the whole conversation each lies in where its row does
+    /// ([`MailStore::conversation_at`]), as its row reads unread or important while any of that
+    /// is; else each message alone.
+    pub fn marked_together(&self, store: &MailStore, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
         let mut seen = HashSet::new();
         chosen
             .into_iter()
