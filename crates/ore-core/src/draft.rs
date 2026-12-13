@@ -13,6 +13,10 @@ use crate::{
     is_envelope_path, parse_typed, single_line,
 };
 
+mod doubt;
+
+pub use doubt::Doubt;
+
 /// Most characters of a draft's text a list row shows under its subject.
 const PREVIEW_LEN: usize = 200;
 
