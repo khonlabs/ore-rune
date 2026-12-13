@@ -6,10 +6,11 @@ use ore_core::{Account, AccountId};
 use ore_ui::{icons, space, widgets};
 use rune::{Cursor, El, TextEdit, col, icon, row, text};
 use rune_kit::sortable::{SortableItem, SortableKeyboardMode, SortableList, SortableMove, SortableState};
-use rune_kit::{Button, Kit};
+use rune_kit::{Button, Kit, SelectState};
 
 use crate::SettingsHost;
 use crate::account::{self, Editor, Field};
+use crate::filters::{self, Draft};
 use ore_ui::settings::{card, setting};
 
 /// How big a row's handle and chevron are.
@@ -23,6 +24,8 @@ pub(crate) struct Accounts {
     sorting: SortableState,
     /// Where an edit lands that comes for a field whose account isn't open: never shown.
     nowhere: TextEdit,
+    /// Whether the menu of labels of the filter being written is open.
+    labels: SelectState,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -57,6 +60,45 @@ impl Accounts {
         self.view = View::List;
     }
 
+    /// Starts writing `draft`, a filter for the account open, over its page.
+    pub(crate) fn write_filter(&mut self, draft: Draft) {
+        if let View::Account(editor) = &mut self.view {
+            editor.filter = Some(Box::new(draft));
+            self.labels = SelectState::default();
+        }
+    }
+
+    /// Stops writing a filter, keeping nothing of it.
+    pub(crate) fn stop_filter(&mut self) {
+        if let View::Account(editor) = &mut self.view {
+            editor.filter = None;
+        }
+    }
+
+    /// The filter being written for the account open.
+    pub(crate) fn filter_mut(&mut self) -> Option<&mut Draft> {
+        self.opened_mut()?.filter.as_deref_mut()
+    }
+
+    /// Field `field` of the filter being written, for its edits to land in.
+    pub(crate) fn filter_field_mut(&mut self, field: filters::Field) -> &mut TextEdit {
+        match &mut self.view {
+            View::Account(editor) => match editor.filter.as_deref_mut() {
+                Some(draft) => draft.field_mut(field),
+                None => &mut self.nowhere,
+            },
+            View::List => &mut self.nowhere,
+        }
+    }
+
+    pub(crate) fn labels(&self) -> &SelectState {
+        &self.labels
+    }
+
+    pub(crate) fn labels_mut(&mut self) -> &mut SelectState {
+        &mut self.labels
+    }
+
     /// The open account's `field`, for its edits to land in.
     pub(crate) fn field_mut(&mut self, field: Field) -> &mut TextEdit {
         match &mut self.view {
@@ -70,7 +112,7 @@ impl Accounts {
 pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     let opened = host.settings().accounts().opened();
     match opened.and_then(|editor| Some((editor, host.store().account(editor.id())?))) {
-        Some((editor, account)) => account::view::<H>(account, editor, k),
+        Some((editor, account)) => account::view::<H>(host.store(), account, editor, k),
         None => list::<H>(host, k),
     }
 }
@@ -80,6 +122,9 @@ pub(crate) fn overlay<H: SettingsHost>(host: &H, k: &Kit, layer: &mut Vec<El>) {
     let Some(editor) = host.settings().accounts().opened() else { return };
     if let Some(account) = host.store().account(editor.id()) {
         account::overlay::<H>(account, editor, k, layer);
+        if let Some(draft) = editor.filter() {
+            filters::overlay::<H>(host, account, draft, k, layer);
+        }
     }
 }
 

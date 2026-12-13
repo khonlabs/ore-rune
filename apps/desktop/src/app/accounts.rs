@@ -7,8 +7,9 @@
 //! leave the file in one save, which scrubs the file of them ([`super::disk`]); a password that
 //! couldn't be forgotten stays listed, and is forgotten when Ore next opens.
 
+use ore_core::filter::Criteria;
 use ore_core::selection::Event;
-use ore_core::{Account, AccountEdit, AccountId, Scope, StoreError};
+use ore_core::{Account, AccountEdit, AccountId, Filter, MessageId, Scope, StoreError};
 use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
 use ore_feature_settings::Removal;
@@ -17,6 +18,7 @@ use ore_ui::format;
 use super::App;
 use super::history::Change;
 use super::keys::unrevoked;
+use super::notices::Notice;
 
 impl App {
     pub(crate) fn edit_account(&mut self, id: AccountId, edit: AccountEdit) {
@@ -25,6 +27,44 @@ impl App {
         }
         // An alias taken away may be what a composer writes from.
         composer::follow_accounts(self);
+    }
+
+    /// Blocks `email` for account `id`, or unblocks it, and says so.
+    pub(crate) fn block_sender(&mut self, id: AccountId, email: &str, blocked: bool) {
+        let Some(account) = self.store.account(id) else { return };
+        let list = account.blocking(email, blocked);
+        self.edit_account(id, AccountEdit::Blocked(list));
+        let said = if blocked {
+            format!("Blocked {email}. New mail from them goes to Junk.")
+        } else {
+            format!("Unblocked {email}.")
+        };
+        self.notices.say(Notice::Done(said));
+    }
+
+    /// Runs `filter` on the mail account `id` already holds, and says how much it found.
+    pub(crate) fn filter_existing(&mut self, id: AccountId, filter: &Filter) {
+        let fallback = self.selection.fallback(&message_list::chosen_rows(self));
+        let found = match self.store.filter_existing(id, filter, format::now()) {
+            Ok(found) => found,
+            Err(err) => return self.report(err),
+        };
+        let said = match found {
+            0 => "No mail here matches the filter.".to_owned(),
+            1 => "Filter applied to 1 message.".to_owned(),
+            n => format!("Filter applied to {n} messages."),
+        };
+        self.notices.say(Notice::Done(said));
+        self.choose(Event::Changed { fallback });
+    }
+
+    /// Opens Settings on a new filter for mail from `message`'s sender, over its account's page.
+    pub(crate) fn filter_like(&mut self, message: MessageId) {
+        let Some(message) = self.store.message(message) else { return };
+        let criteria = Criteria::from(message.from.email.trim());
+        let Some(account) = self.store.account(message.account).cloned() else { return };
+        self.settings.open();
+        self.settings.new_filter(&account, &criteria);
     }
 
     pub(crate) fn move_account(&mut self, id: AccountId, position: usize) {

@@ -114,7 +114,7 @@ fn sender<H: ReaderHost>(host: &H, message: &Message, outgoing: bool, unfold: Op
 fn content<H: ReaderHost>(host: &H, message: &Message, unfold: Option<Unfold>, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let id = message.id;
-    let mut content = col().w_full().gap(space::SM);
+    let mut content = col().w_full().gap(space::SM).children(crate::blocking::banner(host, message, scheme));
     if let Some(invited) = host.invitation(id) {
         content = content.child(invitation::card::<H>(id, invited, scheme));
     }

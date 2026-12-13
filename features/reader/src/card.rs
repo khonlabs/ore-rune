@@ -11,7 +11,8 @@ use rune::{El, Span, Transition, col, el, icon, row, text};
 use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
 use crate::{
-    Fold, ReaderHost, Reading, answer, body, conversation, files, invitation, menu, summary, translation, unsubscribing,
+    Fold, ReaderHost, Reading, answer, blocking, body, conversation, files, invitation, menu, summary, translation,
+    unsubscribing,
 };
 
 /// Seconds a body takes to come before a loader says it is coming: one from the disk never does,
@@ -206,6 +207,7 @@ fn address_row(label: &str, people: &[Address], k: &Kit) -> El {
 fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
     let id = message.id;
     let mut content = col().w_full().px(space::SM).pt(space::SM).pb(space::SM).gap(space::MD);
+    content = content.children(blocking::banner(host, message, scheme));
     if let Some(invited) = host.invitation(id) {
         content = content.child(invitation::card::<H>(id, invited, scheme));
     }

@@ -1,6 +1,6 @@
 use crate::address::{is_envelope_path, same_email};
 use crate::server::Servers;
-use crate::{AccountId, Address};
+use crate::{AccountId, Address, Filter};
 
 /// Where an account's mail lives, and what it takes to reach it. The UI shows the provider's name
 /// and mark; behaviour keys off [`Organization`] and mailbox roles, never off which provider it is.
@@ -154,6 +154,10 @@ pub struct Account {
     pub aliases: Vec<SenderAlias>,
     /// Plain text the composer puts under new messages from this account; empty for none.
     pub signature: String,
+    /// The person's filters for mail coming to it, in the order they made them.
+    pub filters: Vec<Filter>,
+    /// The addresses whose mail to it goes to Junk as it comes, as the person wrote them.
+    pub blocked: Vec<String>,
 }
 
 impl Account {
@@ -167,6 +171,8 @@ impl Account {
             nickname: String::new(),
             aliases: Vec::new(),
             signature: String::new(),
+            filters: Vec::new(),
+            blocked: Vec::new(),
         }
     }
 
@@ -184,6 +190,21 @@ impl Account {
     pub fn title(&self) -> &str {
         let nickname = self.nickname.trim();
         if nickname.is_empty() { &self.email } else { nickname }
+    }
+
+    /// Whether mail from `email` to the account goes to Junk as it comes.
+    pub fn blocks(&self, email: &str) -> bool {
+        self.blocked.iter().any(|blocked| same_email(blocked, email))
+    }
+
+    /// The blocked addresses with `email` among them (`blocked`), or not: Block and Unblock. Each
+    /// address counts once, whatever its case.
+    pub fn blocking(&self, email: &str, blocked: bool) -> Vec<String> {
+        let mut list: Vec<String> = self.blocked.iter().filter(|b| !same_email(b, email)).cloned().collect();
+        if blocked {
+            list.push(email.trim().to_owned());
+        }
+        list
     }
 
     /// Whether `email` is the person themself: the account's address or an alias that counts as
@@ -239,6 +260,8 @@ impl Account {
             AccountEdit::DisplayName(name) => set(&mut self.display_name, name),
             AccountEdit::Aliases(aliases) => set(&mut self.aliases, aliases),
             AccountEdit::Signature(signature) => set(&mut self.signature, signature),
+            AccountEdit::Filters(filters) => set(&mut self.filters, filters),
+            AccountEdit::Blocked(blocked) => set(&mut self.blocked, blocked),
         }
     }
 
@@ -290,8 +313,9 @@ impl Account {
     }
 }
 
-/// A change the person makes to an account: what it is called and how its mail goes out. The rest
-/// (its address, its provider, how it files mail) is its server's.
+/// A change the person makes to an account: what it is called, how its mail goes out and what
+/// happens to mail coming in. The rest (its address, its provider, how it files mail) is its
+/// server's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountEdit {
     /// What Ore calls it; empty for its address.
@@ -302,6 +326,10 @@ pub enum AccountEdit {
     Aliases(Vec<SenderAlias>),
     /// Plain text put under the messages written from it; empty for none.
     Signature(String),
+    /// Its filters, in place of those it had.
+    Filters(Vec<Filter>),
+    /// The addresses it blocks, in place of those it blocked ([`Account::blocking`]).
+    Blocked(Vec<String>),
 }
 
 /// Whether `entry` is an address a server could take mail for: one `@`, and a dotted domain.

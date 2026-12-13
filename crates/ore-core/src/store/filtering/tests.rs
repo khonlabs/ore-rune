@@ -1,0 +1,140 @@
+use super::*;
+use crate::filter::{Actions, Criteria};
+use crate::store::sync::tests::{HOME, WORK, at, header, inbox, mailbox, named, store, upserts};
+use crate::{AccountEdit, Address, Flags, Header, Scope};
+
+/// `headers` come from `account`'s server, as mail that arrived, through its filters.
+fn arrive(store: &mut MailStore, account: crate::AccountId, headers: Vec<Header>) -> Applied {
+    let applied = store.apply_changes(account, upserts(inbox(), headers)).unwrap();
+    let applied = Applied { arrived: applied.inserted.clone(), ..applied };
+    store.apply_filters(applied, at(100))
+}
+
+fn from(remote: &str, name: &str, email: &str) -> Header {
+    Header { from: Address::new(name, email), ..header(remote, &["INBOX"], 10) }
+}
+
+fn filed_in(store: &MailStore, account: crate::AccountId, id: MessageId) -> Vec<String> {
+    let message = store.message(id).unwrap();
+    let mut names: Vec<String> = message
+        .mailboxes
+        .iter()
+        .map(|m| store.mailbox(*m).unwrap().remote.clone().unwrap().as_str().to_owned())
+        .collect();
+    names.sort();
+    assert_eq!(message.account, account);
+    names
+}
+
+fn edit(store: &mut MailStore, account: crate::AccountId, edit: AccountEdit) {
+    store.edit_account(account, edit).unwrap();
+}
+
+#[test]
+fn mail_from_a_blocked_address_goes_to_junk_unannounced() {
+    let mut store = store();
+    let blocked = store.account(HOME).unwrap().blocking("Spam@Example.com", true);
+    edit(&mut store, HOME, AccountEdit::Blocked(blocked));
+
+    let applied =
+        arrive(&mut store, HOME, vec![from("1", "Spammer", "spam@example.com"), from("2", "Ploy", "ploy@example.com")]);
+    let (one, two) = (named(&store, HOME, "1"), named(&store, HOME, "2"));
+    assert_eq!(filed_in(&store, HOME, one), ["Junk"], "whatever its case");
+    assert_eq!(filed_in(&store, HOME, two), ["INBOX"]);
+    assert_eq!(applied.arrived, [two], "only mail not blocked is new");
+    assert!(store.take_changes().messages().any(|m| m.id == one), "the server hears of it");
+
+    let unblocked = store.account(HOME).unwrap().blocking("spam@example.com", false);
+    assert!(unblocked.is_empty());
+    edit(&mut store, HOME, AccountEdit::Blocked(unblocked));
+    arrive(&mut store, HOME, vec![from("3", "Spammer", "spam@example.com")]);
+    assert_eq!(filed_in(&store, HOME, named(&store, HOME, "3")), ["INBOX"], "unblocked, it comes in");
+}
+
+#[test]
+fn a_filters_actions_meet_the_mail_it_finds_as_it_arrives() {
+    let mut store = store();
+    let design = mailbox(&store, WORK, "Label_1");
+    let filters = vec![
+        Filter {
+            criteria: Criteria::from("news@example.com"),
+            actions: Actions { skip_inbox: true, mark_read: true, label: Some(design), ..Actions::default() },
+        },
+        Filter {
+            criteria: Criteria { subject: "invoice".to_owned(), ..Criteria::default() },
+            actions: Actions { star: true, ..Actions::default() },
+        },
+    ];
+    edit(&mut store, WORK, AccountEdit::Filters(filters));
+
+    let mut invoice = from("2", "Ploy", "ploy@example.com");
+    invoice.subject = "Invoice for December".to_owned();
+    let applied = arrive(&mut store, WORK, vec![from("1", "News", "news@example.com"), invoice]);
+    let (news, bill) = (named(&store, WORK, "1"), named(&store, WORK, "2"));
+    assert_eq!(filed_in(&store, WORK, news), ["Label_1"], "labelled, out of the inbox");
+    assert!(store.message(news).unwrap().is_read());
+    assert_eq!(filed_in(&store, WORK, bill), ["INBOX"]);
+    assert!(store.message(bill).unwrap().flags.contains(Flags::FLAGGED));
+    assert_eq!(applied.arrived, [bill], "mail taken out of the inbox is no news");
+}
+
+#[test]
+fn a_filter_moves_mail_into_a_folder_and_one_deleting_wins_over_the_rest() {
+    let mut store = store();
+    let projects = mailbox(&store, HOME, "Projects");
+    let filters = vec![
+        Filter {
+            criteria: Criteria { words: "plans".to_owned(), ..Criteria::default() },
+            actions: Actions { label: Some(projects), ..Actions::default() },
+        },
+        Filter {
+            criteria: Criteria { from: "ploy".to_owned(), without: "plans".to_owned(), ..Criteria::default() },
+            actions: Actions { delete: true, skip_inbox: true, ..Actions::default() },
+        },
+    ];
+    edit(&mut store, HOME, AccountEdit::Filters(filters));
+
+    let mut plans = header("1", &["INBOX"], 10);
+    plans.preview = "Our plans for Friday".to_owned();
+    arrive(&mut store, HOME, vec![plans, header("2", &["INBOX"], 11)]);
+    assert_eq!(filed_in(&store, HOME, named(&store, HOME, "1")), ["Projects"], "found by its preview");
+    assert_eq!(filed_in(&store, HOME, named(&store, HOME, "2")), ["Trash"]);
+}
+
+#[test]
+fn only_mail_that_arrives_in_the_inbox_is_filtered() {
+    let mut store = store();
+    let blocked = store.account(HOME).unwrap().blocking("ploy@example.com", true);
+    edit(&mut store, HOME, AccountEdit::Blocked(blocked));
+
+    // An account's first read brings mail that was there before: inserted, not arrived.
+    let first = store.apply_changes(HOME, upserts(inbox(), vec![header("old", &["INBOX"], 1)])).unwrap();
+    store.apply_filters(first, at(100));
+    assert_eq!(filed_in(&store, HOME, named(&store, HOME, "old")), ["INBOX"]);
+
+    arrive(&mut store, HOME, vec![header("archived", &["Archive"], 2)]);
+    assert_eq!(filed_in(&store, HOME, named(&store, HOME, "archived")), ["Archive"]);
+}
+
+#[test]
+fn a_filter_can_meet_the_mail_already_there() {
+    let mut store = store();
+    store
+        .apply_changes(HOME, upserts(inbox(), vec![header("1", &["INBOX"], 1), header("2", &["Archive"], 2)]))
+        .unwrap();
+    let mut other = from("3", "Mika", "mika@example.com");
+    other.received = at(3);
+    store.apply_changes(HOME, upserts(inbox(), vec![other])).unwrap();
+    let filter = Filter {
+        criteria: Criteria::from("ploy@example.com"),
+        actions: Actions { skip_inbox: true, star: true, ..Actions::default() },
+    };
+
+    assert_eq!(store.filter_existing(HOME, &filter, at(100)), Ok(2));
+    let (one, two, three) = (named(&store, HOME, "1"), named(&store, HOME, "2"), named(&store, HOME, "3"));
+    assert_eq!(filed_in(&store, HOME, one), ["Archive"]);
+    assert!([one, two].iter().all(|id| store.message(*id).unwrap().flags.contains(Flags::FLAGGED)));
+    assert_eq!(filed_in(&store, HOME, three), ["INBOX"]);
+    assert!(store.messages_in(Scope::AllMail).contains(&three));
+    assert_eq!(store.filter_existing(WORK, &filter, at(100)), Ok(0), "another account's mail is its own");
+}

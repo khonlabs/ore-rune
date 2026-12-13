@@ -18,9 +18,9 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::codec::{Field, IMAP, SMTP, Tagged, key, list, micros, provider_tag, scope};
 use crate::enclosures::{self, Pictures};
-use crate::formattings;
 use crate::pictures::{self, Holder};
 use crate::{Error, chats, mutes, outbox, requests, scrub, search, secrets, snoozes};
+use crate::{filters, formattings};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for record in changes.accounts() {
@@ -73,10 +73,11 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
     let account = &record.account;
     let id = key(account.id.0)?;
     tx.prepare_cached(
-        "INSERT INTO account (id, position, provider, organization, email, display_name, nickname, signature)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO account (id, position, provider, organization, email, display_name, nickname, signature,
+             filters, blocked)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT (id) DO UPDATE SET position = ?2, provider = ?3, organization = ?4, email = ?5,
-             display_name = ?6, nickname = ?7, signature = ?8",
+             display_name = ?6, nickname = ?7, signature = ?8, filters = ?9, blocked = ?10",
     )?
     .execute(params![
         id,
@@ -87,6 +88,8 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
         account.display_name,
         account.nickname,
         account.signature,
+        filters::column(&account.filters),
+        list(&account.blocked),
     ])?;
 
     tx.prepare_cached("DELETE FROM alias WHERE account = ?1")?.execute([id])?;

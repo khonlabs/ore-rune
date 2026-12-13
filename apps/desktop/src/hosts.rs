@@ -15,8 +15,8 @@ use ore_core::selection::Event;
 use ore_core::server_search;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountEdit, AccountId, Address, Answer, Document, Draft, DraftId, MailIntent, MailStore, MessageId,
-    OutboxId, Prefill, Scope, SearchQuery, Selection, ServerError, Timestamp, Unsubscribe,
+    Account, AccountEdit, AccountId, Address, Answer, Document, Draft, DraftId, Filter, MailIntent, MailStore,
+    MessageId, OutboxId, Prefill, Scope, SearchQuery, Selection, ServerError, Timestamp, Unsubscribe,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_assistant::{Asked, AssistantHost, Drafted, Panel};
@@ -215,6 +215,10 @@ impl SettingsHost for App {
 
     fn edit_account(&mut self, id: AccountId, edit: AccountEdit) {
         App::edit_account(self, id, edit);
+    }
+
+    fn filter_existing(&mut self, id: AccountId, filter: &Filter) {
+        App::filter_existing(self, id, filter);
     }
 
     fn move_account(&mut self, id: AccountId, position: usize) {
@@ -527,6 +531,14 @@ impl ReaderHost for App {
 
     fn forward_as_attachment(&mut self, messages: Vec<MessageId>, tx: &mut Tx) {
         App::forward_as_attachment(self, messages, tx);
+    }
+
+    fn block_sender(&mut self, account: AccountId, email: &str, blocked: bool) {
+        App::block_sender(self, account, email, blocked);
+    }
+
+    fn filter_like(&mut self, message: MessageId) {
+        App::filter_like(self, message);
     }
 
     fn compose_answer(&mut self, message: MessageId, answer: Answer) {

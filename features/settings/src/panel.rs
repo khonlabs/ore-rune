@@ -130,6 +130,16 @@ impl Settings {
         }
     }
 
+    /// Opens `account`'s page with a new filter of `criteria` being written over it, while the
+    /// panel is open: as "Filter Messages Like This" starts one.
+    pub fn new_filter(&mut self, account: &Account, criteria: &ore_core::filter::Criteria) {
+        if self.is_open() {
+            self.open_account(account);
+            let draft = crate::filters::Draft::new(criteria, ore_core::filter::Actions::default(), None);
+            self.accounts.write_filter(draft);
+        }
+    }
+
     /// The account whose page is open.
     pub fn opened_account(&self) -> Option<AccountId> {
         self.accounts.opened().map(|editor| editor.id())

@@ -590,3 +590,17 @@ pub static PRINT: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M4.5 6V2.5H11.5V6M4.5 11H3.25C2.84 11 2.5 10.66 2.5 10.25V6.75C2.5 6.34 2.84 6 3.25 6H12.75C13.16 6 13.5 6.34 13.5 6.75V10.25C13.5 10.66 13.16 11 12.75 11H11.5M4.5 9H11.5V13.5H4.5V9Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// A funnel: mail sorted by a filter as it comes.
+pub static FILTER: Icon = Icon {
+    name: "ore-filter",
+    view: 16.0,
+    body: r#"<path d="M2.5 3H13.5L9.25 8.25V12.5L6.75 13.5V8.25L2.5 3Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A circle struck through: a sender blocked.
+pub static BLOCK: Icon = Icon {
+    name: "ore-block",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M4.1 11.9L11.9 4.1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};

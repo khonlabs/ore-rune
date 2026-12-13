@@ -80,6 +80,8 @@ pub(crate) struct Host {
     pub(crate) downloaded: Vec<MessageId>,
     /// The messages forwarded as files, each time.
     pub(crate) forwarded_attached: Vec<Vec<MessageId>>,
+    /// The messages the person asked to make a filter like.
+    pub(crate) filters_like: Vec<MessageId>,
 }
 
 impl ReaderHost for Host {
@@ -200,6 +202,15 @@ impl ReaderHost for Host {
 
     fn forward_as_attachment(&mut self, messages: Vec<MessageId>, _: &mut Tx) {
         self.forwarded_attached.push(messages);
+    }
+
+    fn block_sender(&mut self, account: ore_core::AccountId, email: &str, blocked: bool) {
+        let list = self.store.account(account).unwrap().blocking(email, blocked);
+        self.store.edit_account(account, ore_core::AccountEdit::Blocked(list)).unwrap();
+    }
+
+    fn filter_like(&mut self, message: MessageId) {
+        self.filters_like.push(message);
     }
 
     fn compose_answer(&mut self, message: MessageId, answer: Answer) {
@@ -360,6 +371,7 @@ pub(crate) fn reading_sized(
         printed: Vec::new(),
         downloaded: Vec::new(),
         forwarded_attached: Vec::new(),
+        filters_like: Vec::new(),
         unsubscribes: HashMap::new(),
         unsubscribed: Vec::new(),
     };
