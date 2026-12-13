@@ -71,6 +71,12 @@ fn apply(query: &mut SearchQuery, token: &Token) -> Option<Term> {
         "before" => query.before = Some(day(value)?),
         "newer_than" | "newer" => query.after = Some(span(value)?),
         "older_than" | "older" => query.before = Some(span(value)?),
+        // Left out, more than n bytes is at most n: fewer than n + 1.
+        "larger" | "size" if positive => query.larger = Some(bytes(value)?),
+        "larger" | "size" => query.smaller = Some(bytes(value)?.saturating_add(1)),
+        "smaller" if positive => query.smaller = Some(bytes(value)?),
+        // At least n bytes; at least none is no bound at all.
+        "smaller" => query.larger = bytes(value)?.checked_sub(1),
         // Not an operator search knows (`re:`, a time like 10:30): the words themselves.
         _ => return Some(word(&token.text)),
     }
@@ -113,6 +119,19 @@ fn day(value: &str) -> Option<DateBound> {
     }
     let year = if year >= FIRST_BUDDHIST_ERA_YEAR { year - BUDDHIST_ERA_OFFSET } else { year };
     Date::new(year, month, day).ok().map(DateBound::Day)
+}
+
+/// `5M`, `200K`, `1G` (`5MB` too) or bytes: a K is 1,024 bytes, and an M 1,024 K.
+fn bytes(value: &str) -> Option<u64> {
+    let lower = value.to_ascii_lowercase();
+    let number = lower.strip_suffix('b').filter(|n| n.ends_with(['k', 'm', 'g'])).unwrap_or(&lower);
+    let (digits, scale) = match number.chars().last()? {
+        'k' => (&number[..number.len() - 1], 1 << 10),
+        'm' => (&number[..number.len() - 1], 1 << 20),
+        'g' => (&number[..number.len() - 1], 1 << 30),
+        _ => (number, 1),
+    };
+    digits.parse::<u64>().ok()?.checked_mul(scale)
 }
 
 /// `3d`, `2m`, `1y`.

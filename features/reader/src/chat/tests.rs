@@ -91,6 +91,7 @@ fn add_many(store: &mut MailStore, start: i64, count: i64) -> Vec<MessageId> {
                 received: fixture::DAY0 + SignedDuration::from_mins(start + n),
                 message_id: Some(format!("many-{n}@ore.example")),
                 thread_hint: Some("gm-reader".to_owned()),
+                size: None,
                 ..NewMessage::default()
             };
             store.ingest(message).unwrap()
@@ -285,6 +286,7 @@ fn a_message_of_files_alone_shows_them_and_one_saying_nothing_says_so() {
             received: fixture::DAY0 + SignedDuration::from_hours(30),
             message_id: Some("files@ore.example".to_owned()),
             thread_hint: Some("gm-reader".to_owned()),
+            size: None,
             attachments: vec![file].into(),
             ..NewMessage::default()
         };

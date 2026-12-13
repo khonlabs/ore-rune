@@ -30,6 +30,7 @@ fn add(store: &mut MailStore, from: (&str, &str), minutes: i64) -> MessageId {
         received: at(minutes),
         message_id: Some(format!("extra-{minutes}@ore.example")),
         thread_hint: Some("gm-reader".to_owned()),
+        size: None,
         ..NewMessage::default()
     };
     store.ingest(message).unwrap()

@@ -143,10 +143,10 @@ fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
         tx.prepare_cached("SELECT preview FROM message WHERE id = ?1")?.query_row([id], |row| row.get(0)).optional()?;
     tx.prepare_cached(
         "INSERT INTO message (id, account, subject, preview, received, flags, message_id, in_reply_to, refs,
-             thread_hint, unlisted_files)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             thread_hint, unlisted_files, size)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT (id) DO UPDATE SET account = ?2, subject = ?3, preview = ?4, received = ?5, flags = ?6,
-             message_id = ?7, in_reply_to = ?8, refs = ?9, thread_hint = ?10, unlisted_files = ?11",
+             message_id = ?7, in_reply_to = ?8, refs = ?9, thread_hint = ?10, unlisted_files = ?11, size = ?12",
     )?
     .execute(params![
         id,
@@ -160,6 +160,8 @@ fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
         list(&message.references),
         message.thread_hint,
         unlisted_files(&message.attachments),
+        // No message is as large as SQLite's largest integer; one said to be is a size not known.
+        message.size.and_then(|size| i64::try_from(size).ok()),
     ])?;
     // Search reads a new preview, until there is a body to read instead.
     if preview.as_ref() != Some(&message.preview) {

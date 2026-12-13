@@ -1163,7 +1163,9 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
     จนหน้านี้มา (ปล่อยระหว่างนั้นแถวเก่าจะโผล่แล้วหายอีก); part ที่ล้มหรือหมดแล้วไม่กั้น
 - **store** — `search_area(account, query, scope)` = ที่ที่ server ของ account ค้นแบบเดียวกับที่ store ค้นเอง (`in:` ก่อน แล้ว
   scope; Flagged = All Mail + `is:flagged`; `label:`/`in:` ที่ไม่ใช่ role = mailbox Custom ของ account ที่ `search::names` ตรง
-(ชื่อหรือ path, ไม่สนตัวพิมพ์, เว้นวรรค `/` `_` พิมพ์เป็น `-` แบบ Gmail); None เมื่อ account ไม่มีที่ให้ค้น เช่น `in:sent`
+(ชื่อหรือ path, ไม่สนตัวพิมพ์, เว้นวรรค `/` `_` พิมพ์เป็น `-` แบบ Gmail); `larger:`/`smaller:` ส่งเป็น bytes
+(IMAP `LARGER`/`SMALLER`, Gmail `larger:`/`smaller:`, Outlook KQL `size:a..b`); store ตัดสินเองเมื่อรู้ขนาด — hit ของ server
+ที่ยังไม่รู้ขนาดผ่าน (`Matcher::admits`), เมลในเครื่องที่ไม่รู้ขนาดไม่ผ่าน (`matches`); None เมื่อ account ไม่มีที่ให้ค้น เช่น `in:sent`
 ที่ไม่มี Sent บน server หรือ label ที่ไม่มี);
   `server_search(…)` ประกอบ `ServerSearch`; `take_hits(account, hits)` เก็บ header (change set ที่ชื่อ mailbox ไม่รู้จักถูกปฏิเสธ
   แบบ sync) คืน id ตามลำดับที่ server ให้; `search_frontier` = เวลาของ hit ใหม่สุดใน frontier ของหน้า;
@@ -1556,6 +1558,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - รูปที่ผู้ใช้วางในข้อความของ draft และ Outbox: ตาราง `draft_picture` / `outbox_picture` (V22, `pictures.rs`)
   - รูปแบบข้อความของ draft และ Outbox: column `formatting` (V21, `formattings.rs`: บรรทัดเป็น token `p b0 n1 q` แล้ว mark
     ทีละตัว) — ไม่มีรูปแบบคือ NULL
+  - ขนาดของเมลบน server: column `message.size` (V23, bytes; NULL = server ไม่บอก หรือเมลที่เก็บก่อน V23 จนกว่า server
+    จะ list มันอีกครั้ง) — IMAP `RFC822.SIZE`, Gmail `sizeEstimate`, demo ความยาว source; Outlook ไม่บอก
   - เมลที่ snooze ไว้: ตาราง `snooze` (V17: message → until, `ON DELETE CASCADE`); `Changes::snoozed(id)` มากับเมลนั้น
   - วิธีเลิกรับ list ของเมล: `body.unsubscribe_by` + `body.unsubscribe` (V18: `one-click` / `mail` / `page` + link; `codec::unsubscribe`)
   - เมลที่ mute ไว้กับ conversation: ตาราง `mute` (V19: message, `ON DELETE CASCADE`); `Changes::muted(id)` มากับเมลนั้น

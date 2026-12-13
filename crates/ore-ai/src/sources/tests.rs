@@ -23,6 +23,7 @@ fn crowded(count: usize) -> MailStore {
             in_reply_to: None,
             references: Vec::new(),
             thread_hint: None,
+            size: None,
             attachments: Default::default(),
         };
         store.ingest(message).unwrap();

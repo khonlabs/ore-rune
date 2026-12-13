@@ -251,6 +251,7 @@ impl MailStore {
             in_reply_to: outgoing.in_reply_to,
             references: outgoing.references,
             thread_hint: None,
+            size: None,
             attachments: draft.files.iter().enumerate().map(|(index, file)| attachment(index, file)).collect(),
         };
         let id = MessageId(self.next_message + 1);

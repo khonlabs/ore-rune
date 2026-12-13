@@ -296,7 +296,8 @@ pub(super) fn list_with<D: Dial, T>(
         return Ok(Vec::new());
     }
     let set = UidSet::of(uids.iter().copied());
-    let items = format!("(UID FLAGS INTERNALDATE BODYSTRUCTURE{extra} BODY.PEEK[HEADER.FIELDS ({HEADER_FIELDS})])");
+    let items =
+        format!("(UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE{extra} BODY.PEEK[HEADER.FIELDS ({HEADER_FIELDS})])");
     let fetched = link.run(|client| client.uid_fetch(&set, &items, None))?;
     let found: Vec<Found<'_>> = fetched.iter().filter_map(Found::of).collect();
     let mut previews = previews(link, &found)?;
@@ -305,7 +306,7 @@ pub(super) fn list_with<D: Dial, T>(
         let reference = Name::new(mailbox, validity, found.uid).reference();
         let listed = listing::listed(found.header, &found.outline, preview, reference, found.received);
         let flags = outline::flags(found.fetch.flags().unwrap_or_default());
-        (Header { mailboxes: Vec::new(), flags, ..listed }, read(found.fetch))
+        (Header { mailboxes: Vec::new(), flags, size: found.fetch.size(), ..listed }, read(found.fetch))
     });
     Ok(headers.collect())
 }

@@ -214,6 +214,7 @@ fn message() -> Message {
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
+        size: None,
         attachments: vec![Attachment {
             name: "Budget-Q4.xlsx".to_owned(),
             mime_type: "application/vnd.ms-excel".to_owned(),
@@ -345,4 +346,40 @@ fn text_already_decomposed_folds_as_if_each_character_were_decomposed() {
     }
     let thai: String = ('\u{0E00}'..='\u{0E7F}').collect();
     assert_eq!(fold_char_by_char(&thai), thai, "Thai folds to itself");
+}
+
+#[test]
+fn sizes_read_as_gmail_writes_them() {
+    let sizes = |input: &str| {
+        let query = SearchQuery::parse(input);
+        (query.larger, query.smaller)
+    };
+    assert_eq!(sizes("larger:5M"), (Some(5 << 20), None));
+    assert_eq!(sizes("size:2000"), (Some(2000), None));
+    assert_eq!(sizes("smaller:200k"), (None, Some(200 << 10)));
+    assert_eq!(sizes("larger:1gb smaller:2G"), (Some(1 << 30), Some(2 << 30)));
+    // Left out: no more than 1 KB is fewer than 1,025 bytes; at least 10 is more than 9.
+    assert_eq!(sizes("-larger:1K"), (None, Some(1025)));
+    assert_eq!(sizes("-smaller:10"), (Some(9), None));
+    assert_eq!(sizes("-smaller:0"), (None, None));
+    for input in ["larger:", "larger:5X", "smaller:M", "larger:99999999999999999999"] {
+        assert_eq!(sizes(input), (None, None), "{input:?}");
+    }
+    assert!(SearchQuery::parse("larger:5M").is_specific_enough_for_server());
+}
+
+#[test]
+fn a_size_asked_finds_mail_whose_size_is_known() {
+    let now = Timestamp::from_second(1_796_428_800 + 3_600).unwrap();
+    let matcher = |input: &str| SearchQuery::parse(input).matcher(now, &TimeZone::UTC);
+    let mut m = message();
+    let bodies = BodyTexts::default();
+    assert!(!matcher("larger:1K").matches(&m, &bodies), "a size not known is no size asked for");
+    assert!(matcher("larger:1K").admits(&m), "but a server that found it weighed it");
+    m.size = Some(4_096);
+    for (input, found) in [("larger:1K", true), ("larger:4K", false), ("smaller:5K", true), ("smaller:4K", false)] {
+        assert_eq!(matcher(input).matches(&m, &bodies), found, "{input:?}");
+        assert_eq!(matcher(input).admits(&m), found, "{input:?}");
+    }
+    assert!(matcher("budget").matches(&m, &bodies));
 }

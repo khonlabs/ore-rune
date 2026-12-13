@@ -187,6 +187,8 @@ pub struct Message {
     /// The provider's own conversation id, when it has one (Gmail's `threadId`): kept so the
     /// conversation is found again whenever the store is rebuilt.
     pub thread_hint: Option<String>,
+    /// How many bytes the whole message takes on its server, when the server says (`larger:`).
+    pub size: Option<u64>,
     pub attachments: Attachments,
 }
 
@@ -245,6 +247,8 @@ pub struct NewMessage {
     pub references: Vec<String>,
     /// The provider's own conversation id, when it has one (Gmail's `threadId`).
     pub thread_hint: Option<String>,
+    /// How many bytes the whole message takes on its server, when the server says.
+    pub size: Option<u64>,
     pub attachments: Attachments,
 }
 
@@ -268,6 +272,7 @@ impl From<Message> for NewMessage {
             in_reply_to: message.in_reply_to,
             references: message.references,
             thread_hint: message.thread_hint,
+            size: message.size,
             attachments: message.attachments,
         }
     }

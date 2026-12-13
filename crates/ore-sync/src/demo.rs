@@ -226,7 +226,11 @@ impl DemoServer {
 }
 
 impl Server {
-    fn put(&mut self, header: Header, source: Arc<[u8]>) {
+    fn put(&mut self, mut header: Header, source: Arc<[u8]>) {
+        // A server weighs what it keeps, as IMAP's RFC822.SIZE does.
+        if header.size.is_none() && !source.is_empty() {
+            header.size = u64::try_from(source.len()).ok();
+        }
         let reference = header.reference.clone();
         if let Some(kept) = self.messages.remove(&reference) {
             self.changed.remove(&kept.version);

@@ -212,6 +212,12 @@ fn wanted(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Result<Option<W
     held.extend(after.and_then(|after| day(after, -DAY)).map(|day| format!("received>={day}")));
     held.extend(before.and_then(|before| day(before, DAY)).map(|day| format!("received<{day}")));
     held.extend(query.attachment.map(|attachment| format!("hasAttachments:{attachment}")));
+    if query.larger.is_some() || query.smaller.is_some() {
+        // KQL weighs by a range of whole bytes, both ends in it; Outlook keeps no message of 4 GB.
+        let least = query.larger.map_or(0, |larger| larger.saturating_add(1));
+        let most = query.smaller.map_or(u64::from(u32::MAX), |smaller| smaller.saturating_sub(1));
+        held.push(format!("size:{least}..{most}"));
+    }
     let pairs = if !held.is_empty() {
         let mut kql = held.join(" AND ");
         left_out.iter().for_each(|term| kql = format!("({kql}) NOT {term}"));

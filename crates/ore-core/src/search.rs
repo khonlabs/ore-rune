@@ -2,7 +2,7 @@
 //! the parsed query for itself: the store in memory, the local full-text index, a server.
 //!
 //! Supports free text, `"exact phrases"`, `-excluded` terms, `OR` between terms, `from:` `to:`
-//! `cc:` `bcc:` `subject:` `filename:`, `has:attachment`, `is:unread|read|flagged|starred|unflagged`,
+//! `cc:` `bcc:` `subject:` `filename:`, `has:attachment`, `larger:`/`smaller:`/`size:` (`5M`, `200K`, bytes), `is:unread|read|flagged|starred|unflagged`,
 //! `in:<role>|anywhere|<label>`, `label:<role>|<label>`, `after:`/`before:` (`2026/01/31`, `2026-01-31`, or a
 //! Buddhist Era year such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`).
 
@@ -46,6 +46,10 @@ pub struct SearchQuery {
     pub flagged: Option<bool>,
     /// `has:attachment` (true) or `-has:attachment` (false).
     pub attachment: Option<bool>,
+    /// `larger:` (or `size:`): mail of more bytes than this.
+    pub larger: Option<u64>,
+    /// `smaller:`: mail of fewer bytes than this.
+    pub smaller: Option<u64>,
 }
 
 /// One word, address or phrase the person is looking for, or leaving out.
@@ -156,6 +160,8 @@ impl SearchQuery {
             || self.unread.is_some()
             || self.flagged.is_some()
             || self.attachment.is_some()
+            || self.larger.is_some()
+            || self.smaller.is_some()
     }
 
     /// Every term, group by group.

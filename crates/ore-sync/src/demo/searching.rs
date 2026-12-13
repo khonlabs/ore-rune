@@ -88,6 +88,8 @@ fn finds(query: &SearchQuery, search: &ServerSearch, kept: &Kept) -> bool {
         || query.attachment.is_some_and(|attachment| attachment != files)
         || at(query.after).is_some_and(|after| header.received < after)
         || at(query.before).is_some_and(|before| header.received >= before)
+        || query.larger.is_some_and(|larger| header.size.is_none_or(|size| size <= larger))
+        || query.smaller.is_some_and(|smaller| header.size.is_none_or(|size| size >= smaller))
     {
         return false;
     }

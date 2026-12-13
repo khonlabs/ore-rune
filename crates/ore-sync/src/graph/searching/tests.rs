@@ -113,6 +113,10 @@ fn a_query_is_said_in_kql_its_days_widened_to_take_in_every_time_zone() {
     assert_eq!(wanted.after, Some("2026-11-30T17:00:00Z".parse().unwrap()), "checked on each hit to the second");
     assert_eq!((wanted.unread, wanted.flagged, wanted.attachment), (Some(true), Some(false), Some(true)));
     assert_eq!(pairs("before:2026-12-01", &TimeZone::UTC), vec![("$search", r#""received<2026-12-02""#.to_owned())]);
+    let size = |input: &str| pairs(input, &TimeZone::UTC);
+    assert_eq!(size("larger:1K smaller:2K"), vec![("$search", r#""size:1025..2047""#.to_owned())]);
+    assert_eq!(size("larger:1K"), vec![("$search", r#""size:1025..4294967295""#.to_owned())]);
+    assert_eq!(size("smaller:10"), vec![("$search", r#""size:0..9""#.to_owned())]);
 }
 
 #[test]

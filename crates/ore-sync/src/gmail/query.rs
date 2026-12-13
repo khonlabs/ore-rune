@@ -24,6 +24,9 @@ pub(crate) fn words(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Strin
     words.extend(mark(query.unread, "is:unread", "is:read"));
     words.extend(mark(query.flagged, "is:starred", "-is:starred"));
     words.extend(mark(query.attachment, "has:attachment", "-has:attachment"));
+    // In bytes, so Gmail weighs a K as Ore does.
+    words.extend(query.larger.map(|size| format!("larger:{size}")));
+    words.extend(query.smaller.map(|size| format!("smaller:{size}")));
     words.join(" ")
 }
 

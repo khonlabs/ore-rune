@@ -171,8 +171,11 @@ impl MailStore {
         match known.and_then(|id| self.messages.get(&id)) {
             Some(message) if says_the_same(message, &new) => {
                 let id = message.id;
-                if message.preview != new.preview {
-                    let message = Message { preview: new.preview, ..message.clone() };
+                // A server says a message's size again each time it lists it; one Ore kept before
+                // it kept sizes learns it so.
+                let size = new.size.or(message.size);
+                if message.preview != new.preview || message.size != size {
+                    let message = Message { preview: new.preview, size, ..message.clone() };
                     self.put(message);
                 }
                 self.show_server_state(account, id, copy);
@@ -415,12 +418,13 @@ fn arriving(account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Ne
         in_reply_to: header.in_reply_to,
         references: header.references,
         thread_hint: header.thread_hint,
+        size: header.size,
         attachments: header.attachments,
     }
 }
 
-/// Whether `message` is the message `new` describes: all it says is the same. Its filing, flags
-/// and preview may differ, as they change on a server while the message stays itself, and a server
+/// Whether `message` is the message `new` describes: all it says is the same. Its filing, flags,
+/// preview and size (said by one server, not another) may differ, as they change on a server while the message stays itself, and a server
 /// that lists no files leaves those listed here as they are.
 fn says_the_same(message: &Message, new: &NewMessage) -> bool {
     message.from == new.from

@@ -39,3 +39,9 @@ fn a_value_gmail_would_read_otherwise_is_quoted() {
     assert_eq!(quoted("say \"hi\"", true), "\"say  hi\"");
     assert_eq!(quoted("-minus", false), "\"-minus\"");
 }
+
+#[test]
+fn sizes_go_in_bytes() {
+    let query = SearchQuery::parse("larger:5M smaller:6M");
+    assert_eq!(words(&query, at(0), &TimeZone::UTC), "larger:5242880 smaller:6291456");
+}

@@ -92,6 +92,7 @@ pub(in crate::store) fn header(remote: &str, mailboxes: &[&str], seconds: i64) -
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
+        size: None,
         attachments: Attachments::default(),
         draft_id: None,
     }
@@ -156,6 +157,23 @@ fn a_message_already_here_keeps_its_place_while_its_flags_filing_and_preview_cha
     assert_eq!(message.preview, "A better start");
     let copy = store.server_copy(id).unwrap();
     assert_eq!((copy.mailboxes.as_slice(), copy.flags), (&[archive][..], Flags::SEEN | Flags::FLAGGED));
+}
+
+#[test]
+fn a_message_kept_before_sizes_were_learns_its_size_when_listed_again() {
+    let mut store = store();
+    store.apply_changes(HOME, upserts(inbox(), vec![header("1", &["INBOX"], 10)])).unwrap();
+    let id = named(&store, HOME, "1");
+    assert_eq!(store.message(id).unwrap().size, None);
+
+    let weighed = Header { size: Some(2_048), ..header("1", &["INBOX"], 10) };
+    store.apply_changes(HOME, upserts(inbox(), vec![weighed])).unwrap();
+    assert_eq!((named(&store, HOME, "1"), store.message(id).unwrap().size), (id, Some(2_048)));
+    assert!(store.take_changes().messages().any(|m| m.id == id && m.size == Some(2_048)), "and kept on disk");
+
+    // A server that doesn't say leaves what another said.
+    store.apply_changes(HOME, upserts(inbox(), vec![header("1", &["INBOX"], 10)])).unwrap();
+    assert_eq!(store.message(id).unwrap().size, Some(2_048));
 }
 
 #[test]

@@ -22,6 +22,10 @@ pub struct Matcher {
     unread: Option<bool>,
     flagged: Option<bool>,
     attachment: Option<bool>,
+    /// More bytes than this.
+    larger: Option<u64>,
+    /// Fewer bytes than this.
+    smaller: Option<u64>,
 }
 
 /// A term as the words that must all be found in its field.
@@ -41,13 +45,22 @@ impl Matcher {
             unread: query.unread,
             flagged: query.flagged,
             attachment: query.attachment,
+            larger: query.larger,
+            smaller: query.smaller,
         }
     }
 
     /// Whether `message` is mail the query looks for, asking `bodies` for the words of its body.
     /// Where it is filed is the caller's to decide.
     pub fn matches(&self, message: &Message, bodies: &dyn BodyIndex) -> bool {
-        self.admits(message) && self.finds(&Document::new(message, bodies))
+        self.admits(message)
+            && (message.size.is_some() || !self.weighs())
+            && self.finds(&Document::new(message, bodies))
+    }
+
+    /// Whether the query asks how large mail is (`larger:`, `smaller:`).
+    fn weighs(&self) -> bool {
+        self.larger.is_some() || self.smaller.is_some()
     }
 
     /// Whether the query's words are in `document`, whatever it is: every group has a term whose
@@ -65,14 +78,18 @@ impl Matcher {
     }
 
     /// Whether `message` meets all the query asks but its words: whether it is unread or flagged,
-    /// has files, and came within its dates. What a server found by its words, the store can still
+    /// has files, came within its dates, and is of the size asked for where its size is known (a
+    /// server that found it weighed it). What a server found by its words, the store can still
     /// judge this much of.
     pub fn admits(&self, message: &Message) -> bool {
+        let size = |within: &dyn Fn(u64) -> bool| message.size.is_none_or(within);
         self.unread.is_none_or(|unread| unread != message.is_read())
             && self.flagged.is_none_or(|flagged| flagged == message.is_flagged())
             && self.attachment.is_none_or(|attachment| attachment == message.has_files())
             && self.after.is_none_or(|after| message.received >= after)
             && self.before.is_none_or(|before| message.received < before)
+            && size(&|size| self.larger.is_none_or(|larger| size > larger))
+            && size(&|size| self.smaller.is_none_or(|smaller| size < smaller))
     }
 }
 

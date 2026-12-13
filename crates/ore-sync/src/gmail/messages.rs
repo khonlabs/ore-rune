@@ -36,6 +36,9 @@ pub(super) struct Message {
     /// When Gmail took it in, in milliseconds since 1970, written as a number in a string.
     #[serde(default)]
     pub internal_date: Option<String>,
+    /// How many bytes Gmail reckons the whole message takes.
+    #[serde(default)]
+    pub size_estimate: Option<u64>,
     #[serde(default)]
     pub payload: Option<Payload>,
 }
@@ -134,7 +137,7 @@ pub(super) fn header_fields() -> String {
     for _ in 0..DEPTH {
         part = format!("mimeType,filename,headers,body/size,parts({part})");
     }
-    format!("id,threadId,labelIds,historyId,snippet,internalDate,payload({part})")
+    format!("id,threadId,labelIds,historyId,snippet,internalDate,sizeEstimate,payload({part})")
 }
 
 /// The header Ore lists `message` by, filed under the labels that are `places`.
@@ -158,6 +161,7 @@ pub(super) fn header(message: &Message, places: &Places) -> Result<Header, Serve
     header.mailboxes = places.filed(&message.label_ids);
     header.flags = labels::flags(&message.label_ids);
     header.thread_hint = message.thread_id.clone();
+    header.size = message.size_estimate;
     Ok(header)
 }
 

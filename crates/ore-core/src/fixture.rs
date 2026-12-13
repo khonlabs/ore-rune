@@ -237,6 +237,7 @@ impl Seed {
             in_reply_to: self.in_reply_to.map(str::to_owned),
             references: self.in_reply_to.map(|r| vec![r.to_owned()]).unwrap_or_default(),
             thread_hint: self.thread.map(str::to_owned),
+            size: None,
             attachments: self.attachments().into(),
             ..NewMessage::default()
         }

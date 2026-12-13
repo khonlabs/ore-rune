@@ -102,13 +102,14 @@ fn a_message_lists_the_same_as_it_does_read_whole() {
     assert_eq!(listed.attachments, whole.attachments);
     assert_eq!((listed.from, listed.subject), (whole.from, whole.subject));
     assert_eq!(listed.flags, Flags::SEEN);
+    assert_eq!(listed.size, Some(source.len() as u64), "as Gmail reckons it");
 }
 
 #[test]
 fn a_list_asks_for_everything_but_the_bodies() {
     let fields = header_fields();
     assert!(fields.starts_with(
-        "id,threadId,labelIds,historyId,snippet,internalDate,payload(mimeType,filename,headers,body/size,parts("
+        "id,threadId,labelIds,historyId,snippet,internalDate,sizeEstimate,payload(mimeType,filename,headers,body/size,parts("
     ));
     assert_eq!(fields.matches("parts(").count(), DEPTH);
     assert!(!fields.contains("data"));
