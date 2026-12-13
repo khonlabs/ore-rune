@@ -89,7 +89,7 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
     assert_eq!(names, [None, Some("File"), Some("Edit"), Some("View"), Some("Mailbox"), Some("Message")]);
     let laid_out: Vec<Vec<String>> = menus.iter().map(lines).collect();
     assert_eq!(laid_out[0], ["—", "Settings…"], "after About Ore");
-    assert_eq!(laid_out[1], ["New Message", "—", "Attach Files…", "Discard Draft"]);
+    assert_eq!(laid_out[1], ["New Message", "—", "Attach Files…", "Discard Draft", "—", "Print All…"]);
     assert_eq!(laid_out[2], ["—", "Search", "Go to Field › To, Cc, Bcc, Subject"]);
     assert_eq!(menus[2].after, Some("selectAll:"), "after the system's Select All");
     assert_eq!(

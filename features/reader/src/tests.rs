@@ -74,6 +74,8 @@ pub(crate) struct Host {
     /// What was sent to be translated, each with the language it goes into; the request of the
     /// one at `n` is `AskId(1001 + n)`.
     pub(crate) translating: Vec<(String, ore_ai::Language)>,
+    /// The conversations printed, in turn.
+    pub(crate) printed: Vec<Vec<MessageId>>,
 }
 
 impl ReaderHost for Host {
@@ -182,6 +184,10 @@ impl ReaderHost for Host {
 
     fn is_saving(&self, message: MessageId, part: &str) -> bool {
         self.saving.contains(&(message, part.to_owned()))
+    }
+
+    fn print(&mut self, messages: Vec<MessageId>, _: &mut Tx) {
+        self.printed.push(messages);
     }
 
     fn compose_answer(&mut self, message: MessageId, answer: Answer) {
@@ -339,6 +345,7 @@ pub(crate) fn reading_sized(
         added_to_assistant: Vec::new(),
         files_added_to_assistant: Vec::new(),
         translating: Vec::new(),
+        printed: Vec::new(),
         unsubscribes: HashMap::new(),
         unsubscribed: Vec::new(),
     };

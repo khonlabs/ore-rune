@@ -23,6 +23,7 @@ pub mod listing;
 pub mod mailto;
 pub mod message;
 pub mod part;
+pub mod printout;
 mod safety;
 pub mod text;
 pub mod transfer;

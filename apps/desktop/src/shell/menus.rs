@@ -2,7 +2,7 @@
 //! means one thing in each (⌘N, ⌘+, ⇧⌘N) has one item to run. Ore's own menu: Check for Updates…,
 //! or Restart to Update once a newer Ore is downloaded, where the copy keeps itself current, then
 //! Settings…; File: New Message, or New Event, New Message and Save Event while the calendar shows,
-//! then Attach Files… and Discard Draft; Edit: Search and Go to Field after the system's own items;
+//! then Attach Files… and Discard Draft, and Print All… while the mail shows; Edit: Search and Go to Field after the system's own items;
 //! View: the halves, the calendar's views while it shows, the sidebar, the assistant beside the
 //! mail, then the size of what messages say or how tall the calendar's hours are. While the mail shows, Mailbox: Get All New
 //! Mail; Message: Send and Write with AI…, answering the open message, filing and marking the
@@ -100,8 +100,15 @@ pub(crate) fn bar(s: &App) -> Vec<Menu> {
     let (sizes, browsing) = match s.half {
         Half::Mail => {
             for section in reader::offers(s) {
+                // Print lives in File, as in every Mac app.
+                let (print, section): (Vec<_>, Vec<_>) =
+                    section.into_iter().partition(|offer| offer.command == reader::Act::Print);
                 message.push(Entry::Separator);
                 message.extend(section.into_iter().map(|offer| entry(offer, Does::Reader, free)));
+                if !print.is_empty() {
+                    file.push(Entry::Separator);
+                    file.extend(print.into_iter().map(|offer| entry(offer, Does::Reader, free)));
+                }
             }
             let sizes = vec![window(Action::BiggerText), window(Action::SmallerText), window(Action::ActualSize)];
             (sizes, vec![Menu { name: Some("Mailbox"), after: None, entries: vec![window(Action::GetMail)] }])

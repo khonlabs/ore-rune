@@ -15,7 +15,7 @@
 //! sent, theirs on one side and everyone else's on the other. They switch between the two over
 //! the conversation, and the choice holds for every conversation after
 //! ([`ReaderHost::choose_conversation_view`]). Either copies as a Markdown transcript
-//! ([`copy_as_markdown`]), and either is summed up by the assistant, once the person has set one
+//! ([`copy_as_markdown`]), either prints whole ([`print_all`]), and either is summed up by the assistant, once the person has set one
 //! up, in a card above it ([`summarize`]).
 //!
 //! Each message's header leads with its sender's face: the logo of the company they write from
@@ -91,7 +91,7 @@ pub use menu::open_menu;
 pub use offers::{Act, act, offers};
 pub use snoozing::open_at as open_snooze_menu;
 pub use summary::{poll as poll_summary, summarize, summarize_message, summarized};
-pub use transcript::{copy_as_markdown, poll as poll_transcript};
+pub use transcript::{copy_as_markdown, poll as poll_transcript, print_all};
 pub use translation::{poll as poll_translations, translate_conversation, translated};
 pub use triage::{Command, ask, run, run_on};
 
@@ -146,6 +146,8 @@ pub trait ReaderHost: 'static {
     fn save_file(&mut self, message: MessageId, part: &str, tx: &mut Tx);
     /// Whether `message`'s file `part` is being saved.
     fn is_saving(&self, message: MessageId, part: &str) -> bool;
+    /// Prints `messages`, a conversation oldest first, whose bodies are here or not to be had.
+    fn print(&mut self, messages: Vec<MessageId>, tx: &mut Tx);
     /// Opens a composer answering `message` as `answer` says: to its sender, to everyone it went
     /// to, or on to someone else.
     fn compose_answer(&mut self, message: MessageId, answer: Answer);
@@ -431,8 +433,8 @@ pub fn loads_remote_images<H: ReaderHost>(host: &H, message: MessageId) -> bool 
 
 /// The messages the reader shows in full, whose bodies the app reads into documents: the open
 /// conversation's messages that are opened up, oldest first; as a chat, the bubbles on screen and
-/// near it; the whole conversation while it is being copied as Markdown or summed up; and those
-/// of it being summed up alone or translated.
+/// near it; the whole conversation while it is being copied as Markdown, printed or summed up;
+/// and those of it being summed up alone or translated.
 pub fn shown<H: ReaderHost>(host: &H) -> Vec<MessageId> {
     let Some(open) = host.selection().open() else { return Vec::new() };
     let store = host.store();

@@ -139,7 +139,7 @@ ore-rune/
 │   │                       ถามก่อนเปิดลิงก์ที่หลอกตา, ไฟล์แนบ (เปิด, บันทึก, ถามก่อนเปิดไฟล์เสี่ยง), triage (`Command`: Archive/Junk/Trash/Move to…/Delete Forever,
 │   │                       Read, Flag — cluster บน toolbar, คีย์เดี่ยว, context menu ของแถว), หลายข้อความ (กองการ์ด + ปุ่มหลัก),
 │   │                       เขียนตอบ (Reply / Reply All / Forward, Edit Draft), อ่านแบบ Thread หรือ Chat (bubble ต่อข้อความ,
-│   │                       virtual list, `Unfold`), Copy as Markdown (state machine `Transcript`), สรุป conversation ด้วย AI
+│   │                       virtual list, `Unfold`), Copy as Markdown และ Print All (state machine `Transcript`), สรุป conversation ด้วย AI
 │   │                       (`summary`: state machine `Summary`, การ์ดเหนือ conversation), แปลข้อความแทนที่ในที่เดิม
 │   │                       (`translation`: state machine `Translation` ต่อข้อความ, ทั้ง conversation, Show Original;
 │   │                       `words`: วาด `ore_ai::Text` ให้การ์ดสรุปและคำแปล)
@@ -613,12 +613,20 @@ conversation ต่อจากนั้นและหลังเปิด Ore
   ไฟล์ → "No text"; body ยังมา/อ่านไม่ได้/ล้ม ใช้ loader/preview/callout เดียวกับ thread. secondary press เปิดเมนูเดียวกับแถว
   ของ list บนข้อความนั้น (`MessagesMenu { on: Opened::Bubble }`: Reply/Reply All/Forward, Archive/Junk/Trash/Move to,
   Read/Flag) ปิดท้ายด้วย Copy (`plain(fresh)`); "Star" ของ spec คือ Flag
-- **Copy as Markdown** (`transcript.rs`) — state machine `Transcript { Idle, Gathering(open) }` + `step(Event) -> Effect`:
+- **Copy as Markdown / Print All** (`transcript.rs`) — state machine `Transcript { Idle, Gathering { open, wanted } }`
+  (`Wanted::{Copy, Print}`) + `step(Event) -> Effect`:
   กดแล้ว `reader::shown` คืนทั้ง conversation ให้ app อ่านทุก body; `reader::poll_transcript` (ใน `App::poll` หลัง
   `refresh_bodies`) copy เมื่อไม่มี body ไหน `Pending` (อ่านไม่ได้ → ใช้ preview), ทิ้งเมื่อเมลที่เปิดเปลี่ยน; ปุ่มเป็น loader
   ระหว่างรอ. `transcript()` (core): `# หัวเรื่องของฉบับแรก`, แต่ละฉบับเก่าสุดก่อน `**ชื่อ** · วันเวลา`, `markdown(fresh)`,
   `*Attached: …*`, คั่นด้วย `---`; `markdown` เขียน inline style/link ให้ถูก (marker ไม่ครอบช่องว่าง, fence ยาวกว่า backtick
   ใน code, `<href>`), ตาราง pipe, รูปเป็น `[Image: alt]` ไม่ใส่ URL
+  - Print All แบบ Gmail (ปุ่มเครื่องพิมพ์ `reader-print` บนหัว conversation, ⌘P, File › Print All…): เมื่อ body ครบ
+    `ReaderHost::print(conversation)` → `App::print` ทำ `ore_mime::printout::Printout` (หัวเรื่อง, account, ต่อฉบับ: ผู้ส่ง,
+    วันเวลา, To/Cc, preview, โหลดรูปจากเว็บไหม) → transfer แบบเปิด: disk อ่าน body จริงของทุกฉบับ, `printout::page`
+    เขียนหน้า HTML ลง `Opened/print-<id>/<หัวเรื่อง>.html` แล้วให้ระบบเปิดใน browser ซึ่งสั่งพิมพ์เอง. หน้านี้คือเมลจากใครก็ได้
+    ที่เปิดนอก Ore จึงป้องกันตัวเองด้วย CSP: script เดียวที่ run คือที่สั่งพิมพ์ (nonce สุ่มต่อครั้ง), ไม่โหลดอะไรจากเว็บ
+    ยกเว้นรูปเมื่อผู้ใช้โหลดรูปของทุกฉบับ, ไม่มี form/`<base>`; `<script>` และ `<meta>` ของเมลถูกตัด, รูปในเมล (`cid:`) ใส่เป็น
+    `data:` เฉพาะชนิดรูป; body ที่ไม่มีใช้ preview
 - **แปลภาษา** — ผ่านผู้ช่วย AI บน key ของผู้ใช้ (ดู "ผู้ช่วย AI › แปล"); ไม่มีการแปลอัตโนมัติ: ทุกครั้งคือผู้ใช้กดเอง
 
 ## Avatars (`ore_core::avatar`, `store/logos.rs`, `app/avatars`)
@@ -675,7 +683,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   ใน disk เครื่องเองเสร็จในไม่กี่ ms จึงไม่แสดง); ไฟล์ที่ `file_risk::assess` บอกว่าเสี่ยง (run code, ไม่ใช่ชนิดที่ผู้ส่งบอก,
   เปิดเป็นหน้าเว็บ) ขึ้น dialog บอกเหตุผล — Cancel เป็น default เปิดได้ต้องกด Open Anyway เท่านั้น
   (`reader::ask_before_opening` เปิดคำถามโดยไม่เปิดไฟล์ สำหรับ scene `open-file`)
-- **`Transfers`** (`app/files.rs`) — state machine ต่อการเปิด/บันทึกหนึ่งครั้ง (`TransferId`):
+- **`Transfers`** (`app/files.rs`) — state machine ต่อการเปิด/บันทึก/พิมพ์หนึ่งครั้ง (`TransferId`; การพิมพ์คือการเปิดหน้า
+  ของ printout ที่ disk เขียน, `Effect::Print`):
   `step(&mut Transfers, Event) -> Effect`
   - เปิด: `Opening { copy }` → disk เขียน `<cache>/Files/Opened/<message>-<part>/<ชื่อ>` → `Effect::Open` →
     `tx.open_path`; เปิดซ้ำระหว่างกำลังเปิดไม่ทำอะไร, เปิดอีกครั้งเขียนทับ copy เดิม (ไฟล์หนึ่งมี copy เดียว)

@@ -7,7 +7,8 @@
 //! page is keyed by the open message, so another is a page of its own.
 //!
 //! Over either view, the header switches between the thread and the chat ([`crate::chat`]),
-//! copies the conversation as Markdown ([`crate::transcript`]), and translates what of it isn't
+//! copies the conversation as Markdown or prints it all, as Gmail's Print All does
+//! ([`crate::transcript`]), and translates what of it isn't
 //! in the person's language ([`crate::translation`]).
 
 use ore_core::chat::ConversationView;
@@ -17,12 +18,16 @@ use ore_ui::{Scheme, display, face, icons, space, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, SegmentedControl};
 
+use crate::transcript::Wanted;
 use crate::{Fold, ReaderHost, card, chat, summary, transcript, translation};
 
 /// The keys that open up every message of the conversation, and close them: Gmail's single keys,
 /// and on a Mac Apple Mail's ⌥⌘→ and ⌥⌘← ([`on_mac`]).
 pub(crate) const EXPAND_ALL: Keys = Keys::single(';').or(on_mac(&[command_option(ChordKey::Right)]));
 pub(crate) const COLLAPSE_ALL: Keys = Keys::single(':').or(on_mac(&[command_option(ChordKey::Left)]));
+
+/// The keys that print the whole conversation: ⌘P, as every app's Print.
+pub(crate) const PRINT: Keys = Keys::chords(&[Chord::new(ChordKey::Char('p')).with(ChordMod::Primary)]);
 
 /// ⌥⌘ and `key` on a Mac, Ctrl+Alt and `key` elsewhere.
 const fn command_option(key: ChordKey) -> Chord {
@@ -35,14 +40,17 @@ pub(crate) const fn fold_all(opened: bool) -> (&'static str, Keys) {
     if opened { ("Expand All", EXPAND_ALL) } else { ("Collapse All", COLLAPSE_ALL) }
 }
 
-/// Opening up and closing the conversation, and their keys, as Settings lists them.
+/// Opening up and closing the conversation, and printing it, and their keys, as Settings lists
+/// them.
 pub(crate) fn shortcuts() -> Vec<Shortcut> {
-    [true, false]
+    let mut shortcuts: Vec<Shortcut> = [true, false]
         .map(|opened| {
             let (does, keys) = fold_all(opened);
             Shortcut { does, keys }
         })
-        .to_vec()
+        .to_vec();
+    shortcuts.push(Shortcut { does: "Print All", keys: PRINT });
+    shortcuts
 }
 
 /// The conversation of `open`, the message open in the reader, as a thread or as a chat.
@@ -92,7 +100,7 @@ fn page_key(open: MessageId) -> String {
 /// when it is muted; then how many messages it has
 /// when more than one, the button that opens up or closes them all in a thread (`any_closed`
 /// says whether one is closed, none in a chat), Translate where some of it isn't in the person's
-/// language, Summarize, Copy as Markdown, and the switch between the thread and the chat.
+/// language, Summarize, Copy as Markdown, Print All, and the switch between the thread and the chat.
 pub(crate) fn header<H: ReaderHost>(
     host: &H,
     open: &Message,
@@ -145,7 +153,8 @@ pub(crate) fn header<H: ReaderHost>(
     tools = tools
         .children(translation::conversation_button(host, open.id, k))
         .children(summary::button(host, k))
-        .child(copy_button::<H>(transcript::gathering(host, open.id), k))
+        .child(copy_button::<H>(transcript::gathering_for(host, open.id, Wanted::Copy), k))
+        .child(print_button::<H>(transcript::gathering_for(host, open.id, Wanted::Print), k))
         .child(view_switch::<H>(host, k));
     col().key("reader-header").w_full().px(HEADER_INSET).gap(space::SM).child(subject).child(tools)
 }
@@ -187,6 +196,26 @@ fn copy_button<H: ReaderHost>(gathering: bool, k: &Kit) -> El {
         })
         .build(k)
         .key("reader-copy-markdown")
+}
+
+/// The button that prints the whole conversation; a loader in its place while the bodies it
+/// needs are on their way.
+fn print_button<H: ReaderHost>(gathering: bool, k: &Kit) -> El {
+    let button = if gathering {
+        IconButton::from_el(Loader::new().size(space::MD).color(k.c.icon_muted).build(k))
+    } else {
+        IconButton::new(&icons::PRINT)
+    };
+    button
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label("Print All")
+        .help("Print the whole conversation")
+        .on_press(|host: &mut H, tx: &mut Tx| {
+            transcript::print_all(host, tx);
+        })
+        .build(k)
+        .key("reader-print")
 }
 
 /// The switch between reading the conversation as a thread and as a chat.

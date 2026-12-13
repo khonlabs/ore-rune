@@ -305,3 +305,23 @@ fn with_nowhere_to_write_opening_a_file_says_so() {
     assert_eq!(said, "Couldn’t open “sync-notes.pdf”: Ore found no folder of yours to write it to.");
     assert!(opened(&mut rt).is_empty());
 }
+
+#[test]
+fn print_all_opens_a_page_of_the_whole_conversation_that_prints_itself() {
+    let root = TempDir::new().unwrap();
+    let (mut rt, woken, message, _) = reading_file(root.path(), Scope::Mailbox(fixture::RELEASE), "sync-notes.pdf");
+    click(&mut rt, &woken, "reader-print");
+    settle(&mut rt, &woken);
+    let [page] = &opened(&mut rt)[..] else { panic!("one page opens") };
+    let subject = rt.state.store.message(message).unwrap().display_subject().to_owned();
+    assert!(page.ends_with(format!("{subject}.html")), "named for its subject: {}", page.display());
+    assert!(page.parent().unwrap().parent().unwrap().ends_with("Opened"), "among the opened files");
+    let html = fs::read_to_string(page).unwrap();
+    assert!(html.contains("Content-Security-Policy"), "it guards itself");
+    assert!(html.contains("print()"), "and asks to print");
+    for id in rt.state.store.conversation(message) {
+        let from = rt.state.store.message(id).unwrap().from.email.clone();
+        assert!(html.contains(&from), "every message of it: {from}");
+    }
+    assert!(told(&rt).is_empty());
+}
