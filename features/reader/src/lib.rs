@@ -38,6 +38,7 @@
 #![forbid(unsafe_code)]
 
 mod answer;
+mod blocking;
 mod body;
 mod bubble;
 mod card;
@@ -68,7 +69,7 @@ use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::Standing;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
-use ore_core::{Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection, Unsubscribe};
+use ore_core::{AccountId, Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection, Unsubscribe};
 use ore_ui::face::Face;
 use ore_ui::keys::{Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
@@ -153,6 +154,11 @@ pub trait ReaderHost: 'static {
     fn download_message(&mut self, message: MessageId, tx: &mut Tx);
     /// Starts a message carrying `messages` as files, their sources as their servers keep them.
     fn forward_as_attachment(&mut self, messages: Vec<MessageId>, tx: &mut Tx);
+    /// Blocks `email` for `account`, so mail from it to the account goes to Junk as it comes, or
+    /// unblocks it; and tells the person so.
+    fn block_sender(&mut self, account: AccountId, email: &str, blocked: bool);
+    /// Opens the way to make a filter for mail like `message`: from its sender, to start with.
+    fn filter_like(&mut self, message: MessageId);
     /// Opens a composer answering `message` as `answer` says: to its sender, to everyone it went
     /// to, or on to someone else.
     fn compose_answer(&mut self, message: MessageId, answer: Answer);

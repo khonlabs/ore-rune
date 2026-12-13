@@ -34,6 +34,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V21)?),
     |c| Ok(c.execute_batch(V22)?),
     |c| Ok(c.execute_batch(V23)?),
+    |c| Ok(c.execute_batch(V24)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -572,6 +573,13 @@ CREATE TABLE outbox_picture (
 /// `smaller:`), NULL where the server doesn't say or the message came before Ore kept it.
 const V23: &str = "
 ALTER TABLE message ADD COLUMN size INTEGER;
+";
+
+/// Each account's filters and blocked addresses (ore_core's Account::filters and Account::blocked,
+/// filters.rs): a JSON list, and a list.
+const V24: &str = "
+ALTER TABLE account ADD COLUMN filters TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE account ADD COLUMN blocked TEXT NOT NULL DEFAULT '';
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

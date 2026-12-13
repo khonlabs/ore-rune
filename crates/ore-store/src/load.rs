@@ -16,9 +16,9 @@ use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 
 use crate::codec::{Field, IMAP, SMTP, flags, id, items, key, provider, scope_of, tagged, timestamp};
 use crate::enclosures::{self, Pictures};
-use crate::formattings;
 use crate::pictures::{self, Holder};
 use crate::{Error, mutes, outbox, requests, secrets, snoozes};
+use crate::{filters, formattings};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
     let outbox::Loaded { outbox, sent_copies } = outbox::load(connection)?;
@@ -45,8 +45,8 @@ fn accounts(connection: &Connection) -> Result<Vec<(Account, Vec<Mailbox>)>, Err
     let mut servers = account_servers(connection)?;
     let mut accounts = Vec::new();
     let mut statement = connection.prepare(
-        "SELECT id, provider, organization, email, display_name, nickname, signature FROM account
-         ORDER BY position, id",
+        "SELECT id, provider, organization, email, display_name, nickname, signature, filters, blocked
+         FROM account ORDER BY position, id",
     )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
@@ -60,6 +60,8 @@ fn accounts(connection: &Connection) -> Result<Vec<(Account, Vec<Mailbox>)>, Err
             nickname: row.get(5)?,
             aliases: Vec::new(),
             signature: row.get(6)?,
+            filters: filters::read(&row.get::<_, String>(7)?)?,
+            blocked: items(&row.get::<_, String>(8)?)?,
         };
         accounts.push((account, Vec::new()));
     }

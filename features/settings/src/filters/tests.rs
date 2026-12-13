@@ -1,0 +1,147 @@
+use ore_core::filter::{Actions, Criteria, Filter};
+use ore_core::fixture::{PERSONAL, RECEIPTS, WORK};
+use ore_core::{AccountEdit, AccountId};
+use rune::{Key, KeyEvent, Mods, Runtime};
+
+use crate::SettingsHost;
+use crate::tests::{Host, opened, pick, press, settle, shown};
+
+/// Settings open on `id`'s page.
+fn account(id: AccountId) -> Runtime<Host> {
+    let mut rt = opened();
+    pick(&mut rt, "Accounts");
+    rt.click(&format!("settings-account-{}", id.0));
+    settle(&mut rt);
+    rt
+}
+
+fn type_in(rt: &mut Runtime<Host>, key: &str, text: &str) {
+    rt.click(key);
+    settle(rt);
+    rt.key(KeyEvent { key: Key::Text(text.to_owned()), mods: Mods::default() });
+    settle(rt);
+}
+
+fn filters(rt: &Runtime<Host>, id: AccountId) -> Vec<Filter> {
+    rt.state.store.account(id).unwrap().filters.clone()
+}
+
+fn news() -> Filter {
+    Filter {
+        criteria: Criteria::from("news@ore.example"),
+        actions: Actions { skip_inbox: true, label: Some(RECEIPTS), ..Actions::default() },
+    }
+}
+
+#[test]
+fn a_filter_is_made_from_what_it_finds_and_what_it_does() {
+    let mut rt = account(PERSONAL);
+    press(&mut rt, "settings-filter-create");
+    assert!(shown(&rt, "settings-filter-dialog"));
+    assert!(rt.state.settings.accounts().opened().and_then(|e| e.filter()).is_some());
+    assert!(element_disabled(&rt, "settings-filter-keep"), "it asks for nothing yet");
+
+    type_in(&mut rt, "settings-filter-from", "news@ore.example");
+    assert!(element_disabled(&rt, "settings-filter-keep"), "and does nothing yet");
+    rt.click("settings-filter-skip-inbox");
+    rt.click("settings-filter-read");
+    settle(&mut rt);
+    rt.click("settings-filter-keep");
+    settle(&mut rt);
+
+    let made = Filter {
+        criteria: Criteria::from("news@ore.example"),
+        actions: Actions { skip_inbox: true, mark_read: true, ..Actions::default() },
+    };
+    assert_eq!(filters(&rt, PERSONAL), [made]);
+    assert!(!shown(&rt, "settings-filter-dialog"), "the dialog closes");
+    assert!(rt.state.filtered.is_empty(), "the mail already here is left as it is");
+    assert!(shown(&rt, "settings-filter-0"), "listed on the page");
+}
+
+#[test]
+fn a_filter_can_meet_the_mail_already_here_as_it_is_kept() {
+    let mut rt = account(PERSONAL);
+    press(&mut rt, "settings-filter-create");
+    type_in(&mut rt, "settings-filter-subject", "invoice");
+    rt.click("settings-filter-star");
+    rt.click("settings-filter-existing");
+    settle(&mut rt);
+    rt.click("settings-filter-keep");
+    settle(&mut rt);
+    let kept = filters(&rt, PERSONAL);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(rt.state.filtered, [(PERSONAL, kept[0].clone())]);
+}
+
+#[test]
+fn a_filter_is_edited_in_its_place_and_deleted() {
+    let mut rt = account(PERSONAL);
+    let other = Filter { criteria: Criteria::from("ploy@ore.example"), ..news() };
+    let both = vec![news(), other.clone()];
+    rt.update(move |host, _| host.edit_account(PERSONAL, AccountEdit::Filters(both.clone())));
+    settle(&mut rt);
+    assert!(shown(&rt, "settings-filter-0") && shown(&rt, "settings-filter-1"));
+
+    press(&mut rt, "settings-filter-0-edit");
+    let draft = rt.state.settings.accounts().opened().and_then(|e| e.filter()).cloned();
+    assert!(draft.is_some());
+    rt.click("settings-filter-star");
+    settle(&mut rt);
+    rt.click("settings-filter-keep");
+    settle(&mut rt);
+    let starred = Filter { actions: Actions { star: true, ..news().actions }, ..news() };
+    assert_eq!(filters(&rt, PERSONAL), [starred, other.clone()], "in its place");
+
+    press(&mut rt, "settings-filter-0-delete");
+    assert_eq!(filters(&rt, PERSONAL), [other]);
+}
+
+#[test]
+fn cancel_keeps_nothing() {
+    let mut rt = account(PERSONAL);
+    press(&mut rt, "settings-filter-create");
+    type_in(&mut rt, "settings-filter-from", "news@ore.example");
+    rt.click("settings-filter-delete");
+    rt.click("settings-filter-cancel");
+    settle(&mut rt);
+    assert!(!shown(&rt, "settings-filter-dialog"));
+    assert!(filters(&rt, PERSONAL).is_empty());
+}
+
+#[test]
+fn a_blocked_address_is_listed_to_unblock() {
+    let mut rt = account(WORK);
+    assert!(!shown(&rt, "settings-blocked-0"));
+    rt.update(|host, _| host.edit_account(WORK, AccountEdit::Blocked(vec!["spam@ore.example".to_owned()])));
+    settle(&mut rt);
+    press(&mut rt, "settings-blocked-0-unblock");
+    assert!(rt.state.store.account(WORK).unwrap().blocked.is_empty());
+    assert!(!shown(&rt, "settings-blocked-0"));
+}
+
+#[test]
+fn a_filter_like_a_message_opens_written_over_its_accounts_page() {
+    let mut rt = opened();
+    rt.update(|host, _| {
+        let account = host.store.account(WORK).unwrap().clone();
+        host.settings.new_filter(&account, &Criteria::from("ploy@ore.example"));
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.settings.opened_account(), Some(WORK));
+    assert!(shown(&rt, "settings-filter-dialog"));
+    rt.click("settings-filter-skip-inbox");
+    settle(&mut rt);
+    rt.click("settings-filter-keep");
+    settle(&mut rt);
+    let made = Filter {
+        criteria: Criteria::from("ploy@ore.example"),
+        actions: Actions { skip_inbox: true, ..Actions::default() },
+    };
+    assert_eq!(filters(&rt, WORK), [made]);
+}
+
+/// Whether the control keyed `key` can't be pressed.
+fn element_disabled(rt: &Runtime<Host>, key: &str) -> bool {
+    crate::tests::element(rt, |e| e.key.as_deref() == Some(key)).is_some_and(|e| e.disabled)
+}

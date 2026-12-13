@@ -15,6 +15,7 @@ mod accounts;
 mod apply;
 mod conversations;
 mod drafts;
+mod filtering;
 mod importance;
 mod index;
 mod journal;

@@ -112,6 +112,15 @@ it went to; the others show in full while unread and as a line once read. Press 
 close it, or Expand All and Collapse All for every one at once. Each message you open starts at the top of its
 conversation.
 
+## Filters and blocking
+
+A message's More menu (⋮) blocks its sender, as Gmail's does: their mail to that account goes to Junk as it comes, and
+their messages say so, with Unblock and Move to Junk. Filter Messages Like This opens a filter for mail from them in
+Settings, on the account's page: choose which mail (from, to, subject, words it has or hasn't, a file) and what
+happens to it as it arrives (skip the Inbox, mark it read, star it, label it or move it to a folder, delete it), and,
+if you like, have it sort the mail already here too. The account's page lists its filters, to edit or delete, and
+the addresses it blocks, to unblock. Filters meet mail as it arrives, not what Ore first downloads.
+
 ## Files
 
 Pressing a message's file opens it; its button, or its context menu, saves it where you choose. A file that can run

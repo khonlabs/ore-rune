@@ -219,3 +219,47 @@ fn a_new_name_and_a_new_place_show_in_the_sidebar() {
     assert!(top(&rt, "account-2") < top(&rt, "account-1"));
     assert!(shows(&rt, "Home"), "the sidebar shows the account's new name");
 }
+
+#[test]
+fn blocking_a_sender_says_so_and_unblocking_takes_it_back() {
+    let (mut app, open) = reading(Scope::AllInboxes);
+    let message = app.store.message(open).unwrap().clone();
+    let email = message.from.email.clone();
+    app.block_sender(message.account, &email, true);
+    assert!(app.store.account(message.account).unwrap().blocks(&email));
+    let said = said(&mut app);
+    assert_eq!(said, [format!("Blocked {email}. New mail from them goes to Junk.")]);
+
+    app.block_sender(message.account, &email, false);
+    assert!(app.store.account(message.account).unwrap().blocked.is_empty());
+}
+
+#[test]
+fn a_filter_like_a_message_opens_settings_on_its_account() {
+    let (mut app, open) = reading(Scope::AllInboxes);
+    let account = app.store.message(open).unwrap().account;
+    app.filter_like(open);
+    assert!(app.settings.is_open());
+    assert_eq!(app.settings.opened_account(), Some(account));
+}
+
+#[test]
+fn a_filter_run_on_the_mail_here_says_what_it_found() {
+    let (mut app, open) = reading(Scope::AllInboxes);
+    let message = app.store.message(open).unwrap().clone();
+    let filter = ore_core::Filter {
+        criteria: ore_core::filter::Criteria::from(&message.from.email),
+        actions: ore_core::filter::Actions { star: true, ..Default::default() },
+    };
+    app.filter_existing(message.account, &filter);
+    assert!(app.store.message(open).unwrap().is_flagged());
+    let said = said(&mut app);
+    assert_eq!(said.len(), 1);
+    assert!(said[0].starts_with("Filter applied to"), "{said:?}");
+}
+
+/// What the notices say, once they show.
+fn said(app: &mut App) -> Vec<String> {
+    app.notices.poll(0.0, true);
+    app.notices.showing().map(|(_, notice)| notice.text().to_owned()).collect()
+}

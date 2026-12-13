@@ -8,7 +8,7 @@
 //! shown in full in a thread, under its More button (⋮), as in Gmail ([`more_button`]). Either ends
 //! with Summarize Message and Translate, while the person has an assistant; Copy, on a bubble:
 //! what the message says itself, as plain text; then Print and Download Message, its source as
-//! an `.eml` file. While the person has an assistant, Add to Assistant has its chat beside the
+//! an `.eml` file; then Filter Messages Like This and Block its sender ([`blocking`]). While the person has an assistant, Add to Assistant has its chat beside the
 //! mail read the messages too. Forward as Attachment starts a message carrying the messages as
 //! files.
 //!
@@ -22,7 +22,7 @@ use rune::{El, PointerPress, Tx, el};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem};
 
 use crate::triage::{self, Command, Filing};
-use crate::{Asking, ReaderHost, answer, body, labeling, newest_first, snoozing, summary, translation};
+use crate::{Asking, ReaderHost, answer, blocking, body, labeling, newest_first, snoozing, summary, translation};
 
 /// The menu, open where the person pressed, on the messages it acts on.
 #[derive(Clone, Debug, PartialEq)]
@@ -176,6 +176,12 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
             menu = menu.item(copy::<H>(*only, body::window(k)));
         }
         menu = menu.separator().item(print::<H>(*only)).item(download::<H>(*only));
+        if let Some(message) = messages.first() {
+            let items = blocking::menu_items::<H>(host, message);
+            if !items.is_empty() {
+                menu = items.into_iter().fold(menu.separator(), Menu::item);
+            }
+        }
     }
     menu
 }

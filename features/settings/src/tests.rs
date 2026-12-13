@@ -46,6 +46,8 @@ pub(crate) struct Host {
     /// The accounts whose style was asked for, in turn, and the requests stopped.
     pub(crate) styles_asked: Vec<AccountId>,
     pub(crate) stopped: Vec<ore_ai::AskId>,
+    /// The filters run on the mail already here, in turn.
+    pub(crate) filtered: Vec<(AccountId, ore_core::Filter)>,
 }
 
 impl SettingsHost for Host {
@@ -86,6 +88,10 @@ impl SettingsHost for Host {
 
     fn move_account(&mut self, id: AccountId, position: usize) {
         self.store.move_account(id, position).unwrap();
+    }
+
+    fn filter_existing(&mut self, id: AccountId, filter: &ore_core::Filter) {
+        self.filtered.push((id, filter.clone()));
     }
 
     fn remove_account(&mut self, id: AccountId, removal: Removal, _: &mut Tx) {
@@ -217,6 +223,7 @@ pub(crate) fn window() -> Runtime<Host> {
         asked: 0,
         styles_asked: Vec::new(),
         stopped: Vec::new(),
+        filtered: Vec::new(),
     };
     let mut rt = Runtime::new(host, view, (900.0, 700.0), Env { system_dark: false, scale: 1.0 });
     rt.frame(0.0);

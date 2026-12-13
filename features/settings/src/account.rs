@@ -8,11 +8,12 @@
 //! from shows them as the server lists them, for the person to change there.
 
 use ore_core::document::Href;
-use ore_core::{Account, AccountEdit, AccountId, PendingWork, Revocation, SenderAlias};
+use ore_core::{Account, AccountEdit, AccountId, MailStore, PendingWork, Revocation, SenderAlias};
 use ore_ui::{icons, space, widgets};
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
 
+use crate::filters::{self, Draft};
 use crate::{Removal, SettingsHost};
 use ore_ui::settings::{section, setting, setting_with_detail};
 
@@ -65,6 +66,8 @@ pub(crate) struct Editor {
     invalid: Vec<String>,
     /// Asking whether to remove the account, which would lose this.
     removing: Option<PendingWork>,
+    /// The filter being written for it, over its page.
+    pub(crate) filter: Option<Box<Draft>>,
 }
 
 impl Editor {
@@ -77,11 +80,17 @@ impl Editor {
             signature: TextEdit::new(account.signature.clone()),
             invalid: Vec::new(),
             removing: None,
+            filter: None,
         }
     }
 
     pub(crate) fn id(&self) -> AccountId {
         self.id
+    }
+
+    /// The filter being written for the account.
+    pub(crate) fn filter(&self) -> Option<&Draft> {
+        self.filter.as_deref()
     }
 
     fn field(&self, field: Field) -> &TextEdit {
@@ -103,7 +112,7 @@ impl Editor {
     }
 }
 
-pub(crate) fn view<H: SettingsHost>(account: &Account, editor: &Editor, k: &Kit) -> El {
+pub(crate) fn view<H: SettingsHost>(store: &MailStore, account: &Account, editor: &Editor, k: &Kit) -> El {
     let nickname = input::<H>(editor, Field::Nickname, &account.email, k);
     let sender = input::<H>(editor, Field::Sender, "Your name", k);
     col()
@@ -120,6 +129,7 @@ pub(crate) fn view<H: SettingsHost>(account: &Account, editor: &Editor, k: &Kit)
         ))
         .child(section(k, "Send As", vec![send_as::<H>(account, editor, k)]))
         .child(section(k, "Signature", vec![signature::<H>(editor, k)]))
+        .children(filters::sections::<H>(store, account, k))
         .child(section(k, "Account", account_rows::<H>(account, k)))
 }
 

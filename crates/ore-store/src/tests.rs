@@ -43,6 +43,7 @@ const UNDO: &[&str] = &[
     "ALTER TABLE outbox DROP COLUMN formatting; ALTER TABLE draft DROP COLUMN formatting;",
     "DROP TABLE outbox_picture; DROP TABLE draft_picture;",
     "ALTER TABLE message DROP COLUMN size;",
+    "ALTER TABLE account DROP COLUMN filters; ALTER TABLE account DROP COLUMN blocked;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -857,4 +858,27 @@ fn mail_from_before_sizes_were_kept_has_none_until_its_server_says() {
     let loaded = Database::open(&path).unwrap().load().unwrap();
     assert!(!loaded.messages.is_empty());
     assert!(loaded.messages.iter().all(|(_, message)| message.size.is_none()));
+}
+
+#[test]
+fn an_accounts_filters_and_blocked_addresses_read_back_as_they_were_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = store();
+    let filter = ore_core::Filter {
+        criteria: ore_core::filter::Criteria::from("news@example.com"),
+        actions: ore_core::filter::Actions { skip_inbox: true, label: Some(PROJECTS), ..Default::default() },
+    };
+    store.edit_account(HOME, AccountEdit::Filters(vec![filter])).unwrap();
+    store.edit_account(HOME, AccountEdit::Blocked(vec!["spam@example.com".to_owned()])).unwrap();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+
+    let restored = MailStore::restore(Database::open(&path).unwrap().load().unwrap()).unwrap();
+    assert_eq!(restored.accounts(), store.accounts());
+    assert!(restored.account(HOME).unwrap().blocks("SPAM@example.com"));
+
+    as_left_by(&path, 23);
+    let loaded = Database::open(&path).unwrap().load().unwrap();
+    let (account, _) = &loaded.accounts[0];
+    assert!(account.filters.is_empty() && account.blocked.is_empty(), "a file from before filters has none");
 }

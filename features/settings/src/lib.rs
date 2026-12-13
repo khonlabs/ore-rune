@@ -19,6 +19,7 @@ mod account;
 mod accounts;
 mod ai;
 mod choices;
+mod filters;
 mod general;
 mod mail_app;
 mod notifications;
@@ -60,6 +61,9 @@ pub trait SettingsHost: 'static {
     fn store(&self) -> &MailStore;
     /// Takes `edit` for account `id`, and keeps it.
     fn edit_account(&mut self, id: AccountId, edit: AccountEdit);
+    /// Runs `filter` on the mail account `id` already holds, as the person asked as they kept it,
+    /// and tells them what it found.
+    fn filter_existing(&mut self, id: AccountId, filter: &ore_core::Filter);
     /// Puts account `id` at `position` among the accounts, from the top of the sidebar.
     fn move_account(&mut self, id: AccountId, position: usize);
     /// Removes account `id`, and all Ore holds of it on this computer; ends Ore's access to it at
