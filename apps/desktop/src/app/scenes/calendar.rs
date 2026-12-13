@@ -74,6 +74,17 @@ pub(super) fn scene_calendar(s: &mut App, view: CalendarView) {
     s.calendar.half.browsing_mut().show(view);
 }
 
+/// Deleting this week's 1:1 with Ploy, one of a series: which of its events goes is asked first.
+pub(super) fn scene_delete_series(s: &mut App) {
+    scene_calendar(s, CalendarView::Week);
+    let zone = format::zone();
+    let week = s.calendar.half.browsing().page().window(&zone);
+    let one_on_one = s.calendars.occurrences(week, &zone).into_iter().find(|o| o.event.title == "1:1 with Ploy");
+    let Some(one_on_one) = one_on_one else { return };
+    s.calendar.half.browsing_mut().pick(Some(one_on_one.id()));
+    ore_feature_calendar::ask_to_delete(s);
+}
+
 /// The demo account's calendars, read from its calendar service.
 pub(super) fn scene_read_calendars(s: &mut App) {
     let now = format::now();

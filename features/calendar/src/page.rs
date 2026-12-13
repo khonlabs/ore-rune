@@ -1,5 +1,5 @@
-//! The pages the calendar shows: a day, a week, a month's whole weeks, a year, or the schedule's
-//! run of days. Date arithmetic on the Gregorian grid alone (`ore_calendar::grid`), so the views,
+//! The pages the calendar shows: a day, a week, a month's whole weeks, a year, the schedule's
+//! run of days, or the custom view's two to seven days. Date arithmetic on the Gregorian grid alone (`ore_calendar::grid`), so the views,
 //! the header and the mini month agree on what is on screen.
 
 use jiff::civil::{Date, Weekday};
@@ -7,6 +7,8 @@ use jiff::tz::TimeZone;
 use ore_calendar::describe::month_name;
 use ore_calendar::grid;
 use ore_calendar::time::{Window, add_days};
+
+use crate::CustomDays;
 
 /// How many days the schedule lists at a time: four weeks, so a step on or back lands right
 /// beside the page it leaves, whatever the months' lengths.
@@ -22,13 +24,15 @@ pub enum Kind {
     Month,
     Year,
     Schedule,
+    /// The custom view: the days the person chose in Settings, from the day they went to.
+    Days,
 }
 
 impl Kind {
     /// Every view, in the header's order.
-    pub const ALL: [Self; 5] = [Self::Day, Self::Week, Self::Month, Self::Year, Self::Schedule];
+    pub const ALL: [Self; 6] = [Self::Day, Self::Week, Self::Month, Self::Year, Self::Schedule, Self::Days];
 
-    /// What the header and the View menu call it.
+    /// What it is called where its days aren't counted, as in Settings' list of keys.
     pub fn title(self) -> &'static str {
         match self {
             Self::Day => "Day",
@@ -36,6 +40,15 @@ impl Kind {
             Self::Month => "Month",
             Self::Year => "Year",
             Self::Schedule => "Schedule",
+            Self::Days => "Custom Days",
+        }
+    }
+
+    /// What the header and the View menu call it, the custom view by its `days`: "4 Days".
+    pub fn label(self, days: CustomDays) -> &'static str {
+        match self {
+            Self::Days => days.title(),
+            kind => kind.title(),
         }
     }
 
@@ -48,6 +61,7 @@ impl Kind {
             Self::Month => "month",
             Self::Year => "year",
             Self::Schedule => "schedule",
+            Self::Days => "days",
         }
     }
 
@@ -56,19 +70,21 @@ impl Kind {
         Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
 
-    /// Whether its pages lay out each event at its time: the day and the week, which the hours
-    /// of the working day and the height of an hour shape.
+    /// Whether its pages lay out each event at its time: the day, the week and the custom view,
+    /// which the hours of the working day and the height of an hour shape.
     pub fn has_hours(self) -> bool {
-        matches!(self, Self::Day | Self::Week)
+        matches!(self, Self::Day | Self::Week | Self::Days)
     }
 }
 
-/// How weeks are made: the day they start on, and whether they keep Saturday and Sunday.
+/// How pages are made: the day weeks start on, whether they keep Saturday and Sunday, and how
+/// many days the custom view lays out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Weeks {
     pub first: Weekday,
     /// Only the week view leaves weekends out: a month and a year keep whole weeks.
     pub weekends: bool,
+    pub days: CustomDays,
 }
 
 /// The days one page of a view lays out, made around the day the person went to.
@@ -91,6 +107,7 @@ impl Page {
             Kind::Month => grid::month_weeks(anchor, weeks.first).into_iter().flatten().collect(),
             Kind::Year => run(anchor.first_of_year(), anchor.last_of_year()),
             Kind::Schedule => run(anchor, add_days(anchor, SCHEDULE_DAYS - 1)),
+            Kind::Days => run(anchor, add_days(anchor, weeks.days.count() - 1)),
         };
         Self { kind, anchor, weeks, days }
     }
@@ -127,7 +144,7 @@ impl Page {
 
     /// The page `steps` on (back, when negative), made the same way.
     pub fn stepped(&self, steps: i32) -> Self {
-        Self::new(self.kind, stepped(self.anchor, steps, self.kind), self.weeks)
+        Self::new(self.kind, stepped(self.anchor, steps, self.kind, self.weeks.days), self.weeks)
     }
 
     /// From the first day's midnight to the midnight after the last, in `zone`.
@@ -141,13 +158,14 @@ impl Page {
         Window::days(self.stepped(-1).first(), self.stepped(1).last(), zone)
     }
 
-    /// What the header calls the page: "9 December 2026" for a day; for a week or a schedule,
+    /// What the header calls the page: "9 December 2026" for a day; for a week, a schedule or the
+    /// custom view's days,
     /// "December 2026" within a month, "Nov – Dec 2026" across two and "Dec 2026 – Jan 2027"
     /// across years; the month for a month; "2026" for a year.
     pub fn title(&self) -> String {
         match self.kind {
             Kind::Day => ore_calendar::describe::long_date(self.anchor),
-            Kind::Week | Kind::Schedule => {
+            Kind::Week | Kind::Schedule | Kind::Days => {
                 let (first, last) = (self.first(), self.last());
                 if (first.year(), first.month()) == (last.year(), last.month()) {
                     month_and_year(first)
@@ -163,7 +181,8 @@ impl Page {
     }
 
     /// What the header says under the title: the weekday of a day, and that it is `today`; the
-    /// number of a week; the day a schedule starts on. A month and a year need nothing more.
+    /// number of a week; the day a schedule starts on. A month, a year and the custom view's days
+    /// need nothing more.
     pub fn subtitle(&self, today: Date) -> Option<String> {
         match self.kind {
             Kind::Day => {
@@ -172,20 +191,22 @@ impl Page {
             }
             Kind::Week => grid::week_number(&self.days).map(|number| format!("Week {number}")),
             Kind::Schedule => Some(format!("From {}", self.anchor.strftime("%a %-d %b"))),
-            Kind::Month | Kind::Year => None,
+            Kind::Month | Kind::Year | Kind::Days => None,
         }
     }
 }
 
 /// The day `steps` pages on from `day` in `kind`: a day, a week, a month or a year at a time, the
-/// schedule by its own length. A month on from the 31st is the last day of a shorter month.
-pub fn stepped(day: Date, steps: i32, kind: Kind) -> Date {
+/// schedule by its own length and the custom view by its `days`. A month on from the 31st is the
+/// last day of a shorter month.
+pub fn stepped(day: Date, steps: i32, kind: Kind, days: CustomDays) -> Date {
     match kind {
         Kind::Day => add_days(day, steps),
         Kind::Week => add_days(day, steps.saturating_mul(7)),
         Kind::Month => months_on(day, steps),
         Kind::Year => months_on(day, steps.saturating_mul(12)),
         Kind::Schedule => add_days(day, steps.saturating_mul(SCHEDULE_DAYS)),
+        Kind::Days => add_days(day, steps.saturating_mul(days.count())),
     }
 }
 

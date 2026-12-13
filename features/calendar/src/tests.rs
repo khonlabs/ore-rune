@@ -28,7 +28,7 @@ pub(crate) const HOLIDAYS: CalendarId = CalendarId(3);
 pub(crate) const ARCHIVE: CalendarId = CalendarId(4);
 
 /// Weeks from Monday, weekends shown.
-pub(crate) const MONDAY_WEEKS: Weeks = Weeks { first: Weekday::Monday, weekends: true };
+pub(crate) const MONDAY_WEEKS: Weeks = Weeks { first: Weekday::Monday, weekends: true, days: CustomDays::Four };
 
 /// The sidebar's width, as the window gives it.
 const SIDEBAR: f32 = 260.0;
@@ -95,7 +95,7 @@ impl CalendarHost for Host {
     /// As the app does, with no languages for the system's weeks to follow: they start on Monday.
     fn make_calendar_choice(&mut self, choice: CalendarChoice) {
         self.choices.apply(choice);
-        let weeks = Weeks { first: self.choices.week_start.weekday(&[]), weekends: self.choices.weekends };
+        let weeks = Weeks { first: self.choices.week_start.weekday(&[]), weekends: self.choices.weekends, days: self.choices.custom_days };
         self.half.browsing_mut().set_weeks(weeks);
     }
 

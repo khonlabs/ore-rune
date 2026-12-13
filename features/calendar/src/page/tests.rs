@@ -4,9 +4,9 @@ use ore_calendar::time::start_of;
 
 use super::*;
 
-const SUNDAY_WEEKS: Weeks = Weeks { first: Weekday::Sunday, weekends: true };
-const MONDAY_WEEKS: Weeks = Weeks { first: Weekday::Monday, weekends: true };
-const WORK_WEEKS: Weeks = Weeks { first: Weekday::Sunday, weekends: false };
+const SUNDAY_WEEKS: Weeks = Weeks { first: Weekday::Sunday, weekends: true, days: CustomDays::Four };
+const MONDAY_WEEKS: Weeks = Weeks { first: Weekday::Monday, weekends: true, days: CustomDays::Four };
+const WORK_WEEKS: Weeks = Weeks { first: Weekday::Sunday, weekends: false, days: CustomDays::Four };
 
 /// Wednesday 9 December 2026.
 fn wednesday() -> Date {
@@ -63,12 +63,35 @@ fn the_schedule_lists_four_weeks_from_the_day_and_steps_right_beside_them() {
 }
 
 #[test]
+fn the_custom_view_lays_out_the_days_chosen_from_the_day_and_steps_by_them() {
+    let six = Weeks { days: CustomDays::Six, ..WORK_WEEKS };
+    let page = Page::new(Kind::Days, date(2026, 12, 30), six);
+    assert_eq!((page.first(), page.last()), (date(2026, 12, 30), date(2027, 1, 4)));
+    assert_eq!(page.days().len(), 6, "weekends stay: only the week view leaves them out");
+    assert_eq!(page.title(), "Dec 2026 – Jan 2027");
+    assert_eq!(page.subtitle(date(2026, 12, 30)), None);
+    let (back, on) = (page.stepped(-1), page.stepped(1));
+    assert_eq!(add_days(back.last(), 1), page.first());
+    assert_eq!(add_days(page.last(), 1), on.first());
+    assert_eq!(stepped(wednesday(), 2, Kind::Days, CustomDays::Three), date(2026, 12, 15));
+
+    assert!(Kind::Days.has_hours());
+    assert_eq!(Kind::Days.label(CustomDays::Two), "2 Days");
+    assert_eq!(Kind::Week.label(CustomDays::Two), "Week");
+    for days in CustomDays::ALL {
+        assert_eq!(CustomDays::named(days.name()), Some(days));
+        assert_eq!(Page::new(Kind::Days, wednesday(), Weeks { days, ..SUNDAY_WEEKS }).days().len() as i32, days.count());
+    }
+    assert_eq!(CustomDays::default(), CustomDays::Four);
+}
+
+#[test]
 fn steps_move_by_the_views_own_length_and_keep_within_shorter_months() {
-    assert_eq!(stepped(wednesday(), -1, Kind::Day), date(2026, 12, 8));
-    assert_eq!(stepped(wednesday(), 2, Kind::Week), date(2026, 12, 23));
-    assert_eq!(stepped(date(2027, 1, 31), 1, Kind::Month), date(2027, 2, 28));
-    assert_eq!(stepped(date(2028, 2, 29), 1, Kind::Year), date(2029, 2, 28));
-    assert_eq!(stepped(wednesday(), 1, Kind::Schedule), date(2027, 1, 6));
+    assert_eq!(stepped(wednesday(), -1, Kind::Day, CustomDays::Four), date(2026, 12, 8));
+    assert_eq!(stepped(wednesday(), 2, Kind::Week, CustomDays::Four), date(2026, 12, 23));
+    assert_eq!(stepped(date(2027, 1, 31), 1, Kind::Month, CustomDays::Four), date(2027, 2, 28));
+    assert_eq!(stepped(date(2028, 2, 29), 1, Kind::Year, CustomDays::Four), date(2029, 2, 28));
+    assert_eq!(stepped(wednesday(), 1, Kind::Schedule, CustomDays::Four), date(2027, 1, 6));
 
     let week = Page::new(Kind::Week, wednesday(), WORK_WEEKS);
     let next = week.stepped(1);

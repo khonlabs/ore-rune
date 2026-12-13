@@ -30,7 +30,7 @@ use ore_calendar::time::{EventTime, add_days};
 use rune::{Cursor, Drag, El, Phase, Tx};
 
 use crate::drawn::Drawn;
-use crate::{CalendarHost, Kind, actions, editor};
+use crate::{CalendarHost, actions, editor};
 
 /// How faint an event being dragged stays where it was, under the pointer's ghost of it.
 const HELD: f32 = 0.35;
@@ -432,7 +432,7 @@ fn follow<H: CalendarHost>(host: &mut H, drag: &Drag, scale: Scale, grip: impl F
 fn crossing<H: CalendarHost>(host: &H, drag: &Drag) -> Option<Crossing> {
     let half = host.calendar_half();
     let browsing = half.browsing();
-    if !matches!(browsing.kind(), Kind::Day | Kind::Week) {
+    if !browsing.kind().has_hours() {
         return None;
     }
     let lanes = half.seen.lanes()?;
