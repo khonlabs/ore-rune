@@ -465,6 +465,7 @@ fn the_providers_conversation_id_wins() {
     let mut store = store();
     let hinted = |seconds, subject: &str, id: &str, hint: &str| NewMessage {
         thread_hint: Some(hint.to_owned()),
+        size: None,
         ..reply(LABELS, &[L_INBOX], seconds, subject, id, "")
     };
     let a = store.ingest(hinted(100, "Plans", "<a@x>", "t1")).unwrap();

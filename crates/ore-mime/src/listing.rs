@@ -60,6 +60,7 @@ pub(crate) fn header_of(
         in_reply_to: summary.in_reply_to,
         references: summary.references,
         thread_hint: None,
+        size: None,
         attachments: attachments.into(),
         draft_id: summary.draft_id.map(DraftId::new),
     }

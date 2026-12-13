@@ -72,6 +72,7 @@ fn header(remote: &str, mailboxes: &[&str], from: Address, ago: SignedDuration) 
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
+        size: None,
         attachments: Attachments::default(),
         draft_id: None,
     }

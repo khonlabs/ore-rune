@@ -189,6 +189,7 @@ pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
         in_reply_to: first_id(message.property(property::IN_REPLY_TO)),
         references: message.property(property::REFERENCES).map(message_ids).map(trim_references).unwrap_or_default(),
         thread_hint: message.conversation_id.clone(),
+        size: None,
         attachments: Attachments::Unlisted { files: message.has_attachments == Some(true) },
         draft_id: message.property(property::DRAFT_ID).map(str::trim).filter(|id| !id.is_empty()).map(DraftId::new),
     })

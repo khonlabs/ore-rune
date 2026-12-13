@@ -33,6 +33,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V20)?),
     |c| Ok(c.execute_batch(V21)?),
     |c| Ok(c.execute_batch(V22)?),
+    |c| Ok(c.execute_batch(V23)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -565,6 +566,12 @@ CREATE TABLE outbox_picture (
     data BLOB NOT NULL,
     PRIMARY KEY (message, content_id)
 ) STRICT;
+";
+
+/// How many bytes each message takes on its server (ore_core's Message::size, for `larger:` and
+/// `smaller:`), NULL where the server doesn't say or the message came before Ore kept it.
+const V23: &str = "
+ALTER TABLE message ADD COLUMN size INTEGER;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

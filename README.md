@@ -124,7 +124,7 @@ system's mark for files from elsewhere (Gatekeeper's quarantine on macOS, the Ma
 The field above the list searches all your mail, or only the mailbox open beside it, as you type. It takes Gmail's
 operators: `"exact phrase"`, `-left out`, `a OR b`, `from:` `to:` `cc:` `bcc:` `subject:` `filename:`, `has:attachment`,
 `is:unread|read|flagged|unflagged`, `in:inbox|sent|trash|…|anywhere`, `label:` (a label or folder of yours, as Gmail
-writes it: `label:my-projects`, or `in:` with its name), `after:`/`before:` (`2026/01/31`, or a Buddhist
+writes it: `label:my-projects`, or `in:` with its name), `larger:`/`smaller:` (`5M`, `200K`, or bytes), `after:`/`before:` (`2026/01/31`, or a Buddhist
 Era year such as `2569/01/31`) and `newer_than:`/`older_than:` (`3d`, `2m`, `1y`). Words are found in bodies too,
 Thai included, and each result shows where its body has them.
 

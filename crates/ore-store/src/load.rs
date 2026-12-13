@@ -132,7 +132,7 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
     let mut messages = Vec::new();
     let mut statement = connection.prepare(
         "SELECT id, account, subject, preview, received, flags, message_id, in_reply_to, refs, thread_hint,
-             unlisted_files
+             unlisted_files, size
          FROM message ORDER BY id",
     )?;
     let mut rows = statement.query([])?;
@@ -147,6 +147,7 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
             in_reply_to: row.get(7)?,
             references: items(&row.get::<_, String>(8)?)?,
             thread_hint: row.get(9)?,
+            size: row.get::<_, Option<i64>>(11)?.and_then(|size| u64::try_from(size).ok()),
             attachments: match row.get(10)? {
                 Some(files) => Attachments::Unlisted { files },
                 None => Attachments::Listed(Vec::new()),

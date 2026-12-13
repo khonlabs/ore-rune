@@ -246,6 +246,8 @@ fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<
     keys.extend(query.before.and_then(day).map(SearchKey::Before));
     keys.extend(query.unread.map(|unread| if unread { SearchKey::Unseen } else { SearchKey::Seen }));
     keys.extend(query.flagged.map(|flagged| if flagged { SearchKey::Flagged } else { SearchKey::Unflagged }));
+    keys.extend(query.larger.map(SearchKey::Larger));
+    keys.extend(query.smaller.map(SearchKey::Smaller));
     Ok(keys)
 }
 

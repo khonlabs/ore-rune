@@ -20,6 +20,7 @@ fn header(name: &str, answers: Option<&str>, references: &[&str]) -> Header {
         in_reply_to: answers.map(str::to_owned),
         references: references.iter().map(|id| (*id).to_owned()).collect(),
         thread_hint: None,
+        size: None,
         attachments: Attachments::default(),
         draft_id: None,
     }

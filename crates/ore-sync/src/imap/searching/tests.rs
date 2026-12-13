@@ -156,8 +156,12 @@ fn what_the_person_typed_reaches_the_server_as_its_keys() {
     let asked =
         asking(&mut session, "from:ploy invoice OR receipt -lunch is:unread is:flagged", inbox.clone(), &[], None, 25);
     search(&mut session, &asked);
-    let asked = asking(&mut session, "after:2026/09/01 before:2026/10/01 ใบแจ้งหนี้", inbox, &[], None, 25);
+    let asked = asking(&mut session, "after:2026/09/01 before:2026/10/01 ใบแจ้งหนี้", inbox.clone(), &[], None, 25);
     let (parts, _) = search(&mut session, &asked);
+    let asked = asking(&mut session, "bcc:tao larger:1K", inbox.clone(), &[], None, 25);
+    search(&mut session, &asked);
+    let asked = asking(&mut session, "smaller:1M", inbox, &[], None, 25);
+    let (small, _) = search(&mut session, &asked);
 
     let searches: Vec<String> = server.take_commands().into_iter().filter(|c| c.starts_with("UID SEARCH")).collect();
     assert_eq!(
@@ -166,6 +170,9 @@ fn what_the_person_typed_reaches_the_server_as_its_keys() {
     );
     assert_eq!(searches[1], "UID SEARCH CHARSET UTF-8 TEXT \"ใบแจ้งหนี้\" SINCE 1-Sep-2026 BEFORE 1-Oct-2026");
     assert_eq!(listed(&parts[0]), ["ใบแจ้งหนี้"], "found as written");
+    assert_eq!(searches[2], "UID SEARCH BCC \"tao\" LARGER 1024");
+    assert_eq!(searches[3], "UID SEARCH SMALLER 1048576");
+    assert_eq!(listed(&small[0]), ["ใบแจ้งหนี้"], "weighed by the server");
 }
 
 #[test]

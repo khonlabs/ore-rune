@@ -223,6 +223,7 @@ fn a_list_shows_files_and_previews_without_the_whole_message_read() {
 
     let plan = &held.messages[&named("INBOX", 101, 1)];
     assert_eq!(plan.preview, "Lunch at the café on Friday?");
+    assert_eq!(plan.size, Some(with_file().len() as u64), "weighed as the server keeps it");
     let files: Vec<(&str, &str, &str, u64)> = plan
         .attachments
         .listed()

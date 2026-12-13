@@ -357,6 +357,7 @@ impl State {
                 let listed = ParsedMessage::parse(&kept.source).listed(RemoteRef::new(id), kept.received);
                 message["snippet"] = json!(escaped(&listed.preview));
                 message["internalDate"] = json!(kept.received.as_millisecond().to_string());
+                message["sizeEstimate"] = json!(kept.source.len());
                 message["payload"] = payload(&part::parse(&kept.source));
             }
         }

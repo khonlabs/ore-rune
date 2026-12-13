@@ -56,6 +56,7 @@ impl MailStore {
             in_reply_to: draft.in_reply_to.clone(),
             references: draft.references.clone(),
             thread_hint: None,
+            size: None,
             attachments: draft.files.iter().enumerate().map(|(index, file)| attachment(index, file)).collect(),
         };
         let (account_id, on_server) = (account.id, drafts.remote.is_some());

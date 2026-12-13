@@ -46,6 +46,7 @@ pub(crate) fn header(remote: &str, mailbox: &str, seconds: i64) -> Header {
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
+        size: None,
         attachments: Attachments::default(),
         draft_id: None,
     }

@@ -36,6 +36,10 @@ pub enum SearchKey {
     Unseen,
     Flagged,
     Unflagged,
+    /// More bytes than this (RFC822.SIZE).
+    Larger(u64),
+    /// Fewer bytes than this.
+    Smaller(u64),
     Not(Box<SearchKey>),
     Or(Box<SearchKey>, Box<SearchKey>),
     /// What Gmail's own search box finds for this query (X-GM-RAW).
@@ -72,6 +76,8 @@ impl SearchKey {
             | Self::Unseen
             | Self::Flagged
             | Self::Unflagged
+            | Self::Larger(_)
+            | Self::Smaller(_)
             | Self::GmailThread(_)
             | Self::GmailMessage(_) => false,
             Self::GmailLabel(label) => !label.is_ascii(),
@@ -95,6 +101,8 @@ impl SearchKey {
             Self::Unseen => command.arg("UNSEEN"),
             Self::Flagged => command.arg("FLAGGED"),
             Self::Unflagged => command.arg("UNFLAGGED"),
+            Self::Larger(size) => command.arg("LARGER").arg(&size.to_string()),
+            Self::Smaller(size) => command.arg("SMALLER").arg(&size.to_string()),
             Self::Not(key) => key.write(command.arg("NOT")),
             Self::Or(one, other) => other.write(one.write(command.arg("OR"))),
             Self::GmailRaw(query) => command.arg("X-GM-RAW").string(query.as_bytes()),

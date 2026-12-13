@@ -184,6 +184,7 @@ fn header(remote: &str, subject: &str, minutes: i64, filed: &str) -> Header {
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
+        size: None,
         attachments: Attachments::default(),
         draft_id: None,
     }

@@ -405,6 +405,7 @@ impl MailStore {
             in_reply_to: new.in_reply_to,
             references: new.references,
             thread_hint: new.thread_hint,
+            size: new.size,
             attachments: new.attachments,
         };
         self.put(message);

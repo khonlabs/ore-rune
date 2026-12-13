@@ -42,6 +42,7 @@ const UNDO: &[&str] = &[
      ALTER TABLE draft DROP COLUMN enclosure;",
     "ALTER TABLE outbox DROP COLUMN formatting; ALTER TABLE draft DROP COLUMN formatting;",
     "DROP TABLE outbox_picture; DROP TABLE draft_picture;",
+    "ALTER TABLE message DROP COLUMN size;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -710,6 +711,7 @@ pub(crate) fn header(name: &str, mailbox: &str) -> Header {
         in_reply_to: None,
         references: Vec::new(),
         thread_hint: None,
+        size: Some(4_286),
         attachments: Attachments::default(),
         draft_id: None,
     }
@@ -843,4 +845,16 @@ fn a_server_record_no_ore_writes_is_refused() {
         };
         assert!(refused, "{corruption}");
     }
+}
+
+#[test]
+fn mail_from_before_sizes_were_kept_has_none_until_its_server_says() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    Database::open(&path).unwrap().save(&synced().take_changes()).unwrap();
+    as_left_by(&path, 22);
+
+    let loaded = Database::open(&path).unwrap().load().unwrap();
+    assert!(!loaded.messages.is_empty());
+    assert!(loaded.messages.iter().all(|(_, message)| message.size.is_none()));
 }

@@ -218,6 +218,9 @@ enum Key {
     /// Gmail's id for the message (X-GM-MSGID), or for its conversation (X-GM-THRID).
     GmailId(u64),
     GmailThread(u64),
+    /// More bytes than this, or fewer (RFC822.SIZE).
+    Larger(usize),
+    Smaller(usize),
 }
 
 impl Key {
@@ -241,6 +244,8 @@ impl Key {
             Self::GmailLabel(label) => message.labels.iter().any(|on| on.eq_ignore_ascii_case(label)),
             Self::GmailId(id) => message.gmail_id == *id,
             Self::GmailThread(thread) => message.thread == *thread,
+            Self::Larger(size) => message.source.len() > *size,
+            Self::Smaller(size) => message.source.len() < *size,
         }
     }
 }
@@ -261,6 +266,9 @@ fn search_key<'t>(tokens: &mut std::iter::Peekable<impl Iterator<Item = &'t Toke
         "FROM" => holds(&["From"], text()?),
         "TO" => holds(&["To"], text()?),
         "CC" => holds(&["Cc"], text()?),
+        "BCC" => holds(&["Bcc"], text()?),
+        "LARGER" => Key::Larger(text()?.parse().map_err(|_| "BAD A size".to_owned())?),
+        "SMALLER" => Key::Smaller(text()?.parse().map_err(|_| "BAD A size".to_owned())?),
         "SUBJECT" => holds(&["Subject"], text()?),
         "SINCE" => Key::Since(imap_day(&text()?)?),
         "BEFORE" => Key::Before(imap_day(&text()?)?),
