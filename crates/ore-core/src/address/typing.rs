@@ -13,6 +13,23 @@ pub fn typing_entry(typed: &str) -> Option<&str> {
     (typing.chars().count() >= SUGGESTED_FROM).then_some(typing)
 }
 
+/// Address field `typed` cut where the entries the person has finished end and the one still being
+/// typed begins ([`typing_entry`]): those before a comma, a semicolon or a `>`, or typed in full
+/// with a space after, as Gmail turns them into chips; and what follows.
+pub fn finished_entries(typed: &str) -> (&str, &str) {
+    let from = typed.rfind([',', ';', '>']).map_or(0, |at| at + 1);
+    let mut finished = from;
+    let mut at = from;
+    for word in typed[from..].split_inclusive(char::is_whitespace) {
+        at += word.len();
+        // An address may yet grow while the caret is still on it: "a@x.co" becomes "a@x.com".
+        if word.ends_with(char::is_whitespace) && is_complete_address(word.trim()) {
+            finished = at;
+        }
+    }
+    typed.split_at(finished)
+}
+
 /// Address field `typed` with the entry still being typed ([`typing_entry`]) replaced by `person`,
 /// as a name and an address read back as one entry (`Ploy Srisuk <ploy@example.com>`), after the
 /// entries typed before it.

@@ -12,8 +12,8 @@ use rune::machine::{Attempt, Seq};
 use crate::assist::Assist;
 use crate::autosave::{Effect, Event, Saving};
 use crate::files::Unattached;
-use crate::formatting;
 use crate::suggestions::Suggesting;
+use crate::{formatting, recipients};
 
 /// One of a composer's fields the person types in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -110,9 +110,9 @@ impl Writing {
         let resume = if draft.to.trim().is_empty() { Field::To } else { Field::Body };
         let shows_enclosure = draft.enclosure.as_ref().is_some_and(|enclosure| enclosure.kind == Enclosed::Forward);
         Self {
-            to: TextEdit::new(draft.to.clone()),
-            cc: TextEdit::new(draft.cc.clone()),
-            bcc: TextEdit::new(draft.bcc.clone()),
+            to: recipients::edit(&draft.to),
+            cc: recipients::edit(&draft.cc),
+            bcc: recipients::edit(&draft.bcc),
             subject: TextEdit::new(draft.subject.clone()),
             body,
             draft,
@@ -170,6 +170,14 @@ impl Writing {
         self.resume = field;
     }
 
+    /// The keyboard left `field` at `now`: each entry there that names an address is a chip now, as
+    /// in Gmail.
+    pub(crate) fn left(&mut self, field: Field, now: f64) {
+        if matches!(field, Field::To | Field::Cc | Field::Bcc) && recipients::chip(self.edit_mut(field), true) {
+            self.typed(field, now);
+        }
+    }
+
     /// Hides the Bcc row, unless it holds anyone. Keyboard that was in it goes to To.
     pub(crate) fn hide_bcc(&mut self) {
         if self.has_bcc() {
@@ -193,7 +201,13 @@ impl Writing {
     /// Takes what the person typed in `field` into the draft at `now`, and how they formatted the
     /// message.
     pub(crate) fn typed(&mut self, field: Field, now: f64) {
-        let typed = self.edit(field).text.clone();
+        let typed = match field {
+            Field::To | Field::Cc | Field::Bcc => {
+                recipients::chip(self.edit_mut(field), false);
+                recipients::field(self.edit(field))
+            }
+            Field::Subject | Field::Body => self.edit(field).text.clone(),
+        };
         let into = match field {
             Field::To => &mut self.draft.to,
             Field::Cc => &mut self.draft.cc,

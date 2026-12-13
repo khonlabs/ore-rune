@@ -46,3 +46,12 @@ fn an_address_in_full_has_a_dotted_domain_and_nothing_that_breaks_a_line() {
     assert!(!is_complete_address("ploy@example.com."));
     assert!(!is_complete_address("ploy sri@example.com"));
 }
+
+#[test]
+fn entries_are_finished_at_a_separator_or_once_typed_in_full_with_a_space_after() {
+    assert_eq!(finished_entries("ploy@x.com, bob"), ("ploy@x.com,", " bob"));
+    assert_eq!(finished_entries("Ploy <ploy@x.com>"), ("Ploy <ploy@x.com>", ""));
+    assert_eq!(finished_entries("ploy@x.com "), ("ploy@x.com ", ""));
+    assert_eq!(finished_entries("ploy@x.com"), ("", "ploy@x.com"), "still being typed");
+    assert_eq!(finished_entries("Ploy Sri"), ("", "Ploy Sri"));
+}

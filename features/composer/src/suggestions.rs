@@ -4,15 +4,15 @@
 //! the arrows move its highlight, Return or Tab puts the one highlighted in place of what was
 //! typed, Escape sends it away.
 
-use ore_core::{Address, Draft, Typed, choosing_entry, parse_typed, same_email, typing_entry};
+use ore_core::{Address, Draft, Typed, parse_typed, same_email, typing_entry};
 use ore_ui::space;
 use rune::{El, Key, KeyEvent, Tx};
 use rune_kit::{Kit, Placement, PopupItem, PopupList};
 
-use crate::ComposerHost;
 use crate::dock::ComposerId;
 use crate::fields::key;
 use crate::writing::{Field, Writing};
+use crate::{ComposerHost, recipients};
 
 /// The most people suggested at once.
 const SUGGESTED: usize = 8;
@@ -80,7 +80,7 @@ pub(crate) fn takes_people(field: Field) -> bool {
 /// once nothing is being typed there.
 pub(crate) fn suggest<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field) {
     let Some(writing) = host.dock().writing(id) else { return };
-    let suggesting = match typing_entry(&writing.edit(field).text) {
+    let suggesting = match typing_entry(recipients::typing(writing.edit(field))) {
         // Asked for more than shown, as some may be on the message already.
         Some(typing) => {
             let found = host.people_matching(typing, SUGGESTED + recipients(&writing.draft).len());
@@ -123,11 +123,7 @@ fn choose<H: ComposerHost>(host: &mut H, id: ComposerId, email: &str, now: f64) 
     let Some(writing) = host.dock_mut().writing_mut(id) else { return };
     let Suggesting::Shown { field, people, .. } = std::mem::take(&mut writing.suggesting) else { return };
     let Some(person) = people.iter().find(|person| person.email == email) else { return };
-    let chosen = format!("{}, ", choosing_entry(&writing.edit(field).text, person));
-    let edit = writing.edit_mut(field);
-    let end = edit.text.len();
-    edit.set_selection(0, end);
-    edit.insert(&chosen);
+    recipients::choose(writing.edit_mut(field), &person.to_string());
     writing.typed(field, now);
 }
 

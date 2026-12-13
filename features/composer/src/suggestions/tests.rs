@@ -30,7 +30,7 @@ fn typing_part_of_a_name_suggests_whom_the_person_writes_with_and_return_puts_th
     assert!(rt.find(&ploy).is_some(), "the list hangs under To");
 
     press(&mut rt, Key::Enter);
-    assert_eq!(only(&rt).draft.to, "Ploy Srisuk <ploy@ore.example>, ");
+    assert_eq!(only(&rt).draft.to, "Ploy Srisuk <ploy@ore.example>");
     assert!(shown(&rt).is_empty());
 
     type_text(&mut rt, "pl");
@@ -49,7 +49,7 @@ fn escape_sends_the_list_away_and_a_press_on_someone_puts_them_in() {
     type_text(&mut rt, " ");
     let ploy = format!("{}-option-ploy@ore.example", list_key(id(&rt)));
     click(&mut rt, &ploy);
-    assert_eq!(only(&rt).draft.to, "Ploy Srisuk <ploy@ore.example>, ");
+    assert_eq!(only(&rt).draft.to, "Ploy Srisuk <ploy@ore.example>");
 }
 
 #[test]

@@ -38,6 +38,7 @@ mod leaving;
 mod link;
 mod panel;
 mod pictures;
+mod recipients;
 mod scheduling;
 mod start;
 mod suggestions;
