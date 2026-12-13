@@ -51,6 +51,26 @@ pub(crate) struct Coming {
     /// Those that came but couldn't be attached: said together once the last has come, rather than
     /// one alert after another.
     unattached: Vec<Unattached>,
+    /// Where they go.
+    pub(crate) into: Place,
+}
+
+/// Where files on their way into a composer go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// Attached to the message.
+    Files,
+    /// Set among its words where the caret is, as Gmail's Insert Photo sets them: those that are
+    /// pictures mail shows; anything else is attached.
+    Text,
+}
+
+/// The kinds of picture every mail program shows among a message's words.
+const PICTURES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// Whether a file of `mime_type` can be set among a message's words.
+pub(crate) fn is_picture(mime_type: &str) -> bool {
+    PICTURES.iter().any(|kind| mime_type.eq_ignore_ascii_case(kind))
 }
 
 #[derive(Debug)]
@@ -268,12 +288,25 @@ impl Writing {
         }
     }
 
-    /// Files named `names` are on their way in: the attempt that brings them.
-    pub(crate) fn expect(&mut self, names: Vec<String>) -> Attempt {
+    /// Files named `names` are on their way in, `into` the message as that says: the attempt that
+    /// brings them.
+    pub(crate) fn expect(&mut self, names: Vec<String>, into: Place) -> Attempt {
         let attempt = self.attempts.next();
         let files = names.into_iter().enumerate().collect();
-        self.coming.push(Coming { attempt, files, unattached: Vec::new() });
+        self.coming.push(Coming { attempt, files, unattached: Vec::new(), into });
         attempt
+    }
+
+    /// Sets `picture`, a file read, among the message's words at `now`: where the caret is, in
+    /// place of what is selected, as one step ⌘Z takes back. It goes as a picture of its own,
+    /// named in plain text as Gmail names one (`[image: name]`).
+    pub(crate) fn set_picture(&mut self, picture: OutgoingAttachment, now: f64) {
+        let content_id = self.draft.new_picture_id();
+        let label = ore_core::picture_label(&picture.name);
+        self.body.insert_pill(formatting::picture_pill(&content_id), &label);
+        let OutgoingAttachment { mime_type, data, .. } = picture;
+        self.draft.pictures.push(ore_core::InlineImage { content_id, mime_type, data });
+        self.typed(Field::Body, now);
     }
 
     /// File `index` of those `attempt` brings came at `now`: attached when it was read, kept to be
@@ -289,6 +322,9 @@ impl Writing {
         let Some(at) = self.awaited(attempt, index) else { return Vec::new() };
         self.coming[at].files.retain(|(file, _)| *file != index);
         match read {
+            Ok(file) if self.coming[at].into == Place::Text && is_picture(&file.mime_type) => {
+                self.set_picture(file, now);
+            }
             Ok(file) => self.attach(vec![file], now),
             Err(unattached) => self.coming[at].unattached.push(unattached),
         }

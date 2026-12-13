@@ -698,6 +698,10 @@ impl ComposerHost for App {
     fn enclosed_picture(&self, composer: ComposerId, source: SourceId) -> Picture<'_> {
         self.bodies.enclosed_picture(composer, source)
     }
+
+    fn picture(&self, composer: ComposerId, content_id: &str) -> Picture<'_> {
+        self.bodies.drafted_picture(composer, content_id)
+    }
 }
 
 impl OutboxHost for App {

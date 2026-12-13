@@ -24,6 +24,7 @@ pub(crate) fn column(formatting: &Formatting) -> Option<String> {
             Mark::Strike => ("strike", None),
             Mark::Link(href) => ("link", Some(href.clone())),
             Mark::Color(color) => ("color", Some(color.clone())),
+            Mark::Picture(id) => ("picture", Some(id.clone())),
         };
         let mut mark = vec![marked.range.start.to_string(), marked.range.end.to_string(), kind.to_owned()];
         mark.extend(value);
@@ -76,6 +77,7 @@ fn mark_of(column: &str) -> Result<Marked, Error> {
         (Some("strike"), None) => Mark::Strike,
         (Some("link"), Some(href)) => Mark::Link(href),
         (Some("color"), Some(color)) => Mark::Color(color),
+        (Some("picture"), Some(id)) => Mark::Picture(id),
         _ => return Err(corrupt("a mark of nothing known")),
     };
     if start >= end || fields.len() > 4 {

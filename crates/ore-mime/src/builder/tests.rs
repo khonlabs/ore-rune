@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use jiff::Timestamp;
-use ore_core::DraftId;
+use ore_core::{DraftId, Enclosure};
 
 use super::*;
 use crate::message::ParsedMessage;
@@ -412,4 +414,32 @@ fn text_the_person_formatted_goes_as_html_with_its_plain_text_marking_lists() {
 
     let plain = OutgoingMessage { text: "Before Friday".to_owned(), ..outgoing("jane@x.com") };
     assert_eq!(ParsedMessage::parse(&sent(&plain).bytes).body().html, None, "text formatted in no way goes plain");
+}
+
+#[test]
+fn pictures_the_person_set_go_with_its_html_and_those_taken_out_dont() {
+    use ore_core::formatting::{Mark, Marked};
+    let picture = |id: &str| InlineImage {
+        content_id: id.to_owned(),
+        mime_type: "image/png".to_owned(),
+        data: Arc::from(&b"\x89PNG"[..]),
+    };
+    let message = OutgoingMessage {
+        text: "Look: [image: cat.png]".to_owned(),
+        formatting: ore_core::Formatting {
+            marks: vec![Marked { range: 6..22, mark: Mark::Picture("ore_1_d1".to_owned()) }],
+            lines: Vec::new(),
+        },
+        pictures: vec![picture("ore_1_d1"), picture("ore_2_d1")],
+        ..outgoing("jane@x.com")
+    };
+    let built = sent(&message);
+    let parsed = ParsedMessage::parse(&built.bytes);
+    assert_eq!(parsed.body().text.as_deref(), Some("Look: [image: cat.png]"), "named in plain text, as Gmail does");
+    assert!(
+        parsed.body().html.as_deref().is_some_and(|html| html.contains("<img src=\"cid:ore_1_d1\" alt=\"cat.png\""))
+    );
+    let sent: Vec<String> = parsed.inline_images().into_keys().map(str::to_owned).collect();
+    assert_eq!(sent, ["ore_1_d1"], "one deleted from the text stays behind");
+    assert!(text(&built).contains("multipart/related"));
 }

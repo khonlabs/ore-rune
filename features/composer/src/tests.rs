@@ -122,6 +122,10 @@ impl ComposerHost for Host {
     fn enclosed_picture(&self, _composer: ComposerId, _source: ore_core::document::SourceId) -> Picture<'_> {
         Picture::Pending
     }
+
+    fn picture(&self, _composer: ComposerId, _content_id: &str) -> Picture<'_> {
+        Picture::Pending
+    }
 }
 
 /// The message filed under `message_id`.

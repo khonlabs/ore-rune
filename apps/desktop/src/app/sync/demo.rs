@@ -68,6 +68,7 @@ pub(crate) fn server(owner: &Account) -> DemoServer {
             subject: sample.subject.to_owned(),
             text: sample.text.to_owned(),
             formatting: ore_core::Formatting::default(),
+            pictures: Vec::new(),
             html: sample.html.map(str::to_owned),
             enclosure: None,
             in_reply_to,

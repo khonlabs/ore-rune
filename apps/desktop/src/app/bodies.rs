@@ -16,6 +16,9 @@
 //! composer shows ([`enclosed`]), with the pictures it carries, and those on the web where the
 //! person loads them unasked; it is let go once no composer shows it.
 //!
+//! The pictures the person sets among the words of what a composer writes decode the same way
+//! ([`drafted`]), and are let go once no composer holds them.
+//!
 //! A message's body never changes once it is in the store (mail is sent once), so each one is
 //! read only once while it is kept.
 
@@ -38,6 +41,7 @@ use super::wake::Wake;
 use super::workers::Workers;
 use enclosed::Enclosed;
 
+mod drafted;
 mod enclosed;
 
 /// The longest body read on the frame its message opens, in bytes.
@@ -57,6 +61,8 @@ pub(crate) struct Bodies {
     kept: HashMap<MessageId, Kept>,
     /// The page each composer that shows one encloses.
     enclosed: HashMap<ComposerId, Enclosed>,
+    /// The pictures set in what each composer writes, by Content-ID: few, so in a list.
+    drafted: Vec<((ComposerId, String), Slot)>,
     /// The messages shown last, the latest first.
     recent: VecDeque<MessageId>,
     loader: Loader,
@@ -145,6 +151,7 @@ impl Bodies {
         Self {
             kept: HashMap::new(),
             enclosed: HashMap::new(),
+            drafted: Vec::new(),
             recent: VecDeque::new(),
             loader: Loader { images: ImageCache::new(wake.waker()), fetcher: fetcher(web, wake.clone()) },
             read_out,
@@ -186,6 +193,7 @@ impl Bodies {
         self.kept.values().all(|kept| {
             matches!(kept.stage, Stage::Read(_) | Stage::Unavailable | Stage::Failed(_)) && settled(&kept.pictures)
         }) && self.enclosed.values().all(|enclosed| enclosed.is_settled(settled))
+            && self.drafted.iter().all(|(_, slot)| matches!(slot, Slot::Decoded(_) | Slot::Missing))
     }
 
     /// Brings the bodies of the `shown` messages up to date, and those of the messages `read`
@@ -411,7 +419,7 @@ impl App {
     /// Reads the bodies the reader shows and loads their pictures, and reads those the
     /// assistant's requests wait for, a few at a time until none that came is left unread; then
     /// the pages the composers enclose, their pictures on the web loaded where the person loads
-    /// them unasked.
+    /// them unasked; and the pictures set in what the composers write.
     pub(crate) fn refresh_bodies(&mut self) -> bool {
         let shown = reader::shown(self);
         let from_web: HashSet<MessageId> =
@@ -425,7 +433,9 @@ impl App {
             }
         }
         let from_web = self.choices.remote_content.loads_unasked(false);
-        changed | self.bodies.refresh_enclosed(self.dock.enclosures(), from_web)
+        changed
+            | self.bodies.refresh_enclosed(self.dock.enclosures(), from_web)
+            | self.bodies.refresh_drafted(self.dock.pictures())
     }
 }
 

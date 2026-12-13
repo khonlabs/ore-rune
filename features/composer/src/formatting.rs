@@ -208,8 +208,22 @@ pub(crate) fn of(body: &TextEdit) -> Formatting {
     formatting
 }
 
+/// What a picture's pill is called in the editor: [`PICTURE`] and its Content-ID.
+pub(crate) fn picture_pill(content_id: &str) -> String {
+    format!("{PICTURE}{content_id}")
+}
+
+/// The Content-ID of the picture pill `pill` is, if it is one.
+pub(crate) fn pictured(pill: &str) -> Option<&str> {
+    pill.strip_prefix(PICTURE)
+}
+
+/// What a pill standing for a picture is called before its Content-ID.
+const PICTURE: &str = "picture:";
+
 fn rune_mark(mark: &Mark) -> rune::Mark {
     match mark {
+        Mark::Picture(content_id) => rune::Mark::Pill(picture_pill(content_id)),
         Mark::Bold => rune::Mark::Bold,
         Mark::Italic => rune::Mark::Italic,
         Mark::Underline => rune::Mark::Underline,
@@ -227,6 +241,7 @@ fn mark(mark: &rune::Mark) -> Option<Mark> {
         rune::Mark::Strike => Mark::Strike,
         rune::Mark::Link(href) => Mark::Link(href.clone()),
         rune::Mark::Color(color) => Mark::Color(color.clone()),
+        rune::Mark::Pill(pill) => Mark::Picture(pictured(pill)?.to_owned()),
         _ => return None,
     })
 }

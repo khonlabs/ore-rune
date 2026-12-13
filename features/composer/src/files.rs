@@ -1,5 +1,6 @@
 //! A composer's files: picked in the system's file dialog or dropped on the composer, read by the
-//! host off the UI thread one after the other, and attached each as it comes. Each shows as a
+//! host off the UI thread one after the other, and attached each as it comes; or, picked with
+//! Insert Photo or dropped on the message, set among its words where they are pictures. Each shows as a
 //! chip, with its name in its place while it is on its way; sending waits for those, unless the
 //! person stops them.
 
@@ -16,7 +17,7 @@ use crate::ComposerHost;
 use crate::asking::{Asking, ask};
 use crate::dock::ComposerId;
 use crate::start::listed;
-use crate::writing::Writing;
+use crate::writing::{Place, Writing};
 
 /// Files on their way into a composer: what the host hands back with what it read of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,20 +43,36 @@ pub(crate) fn choose<H: ComposerHost>(id: ComposerId, tx: &mut Tx) {
     let options = FileDialogOptions { title: "Attach Files".to_owned(), ..FileDialogOptions::default() };
     tx.open_files(options, move |host: &mut H, chosen, _: &mut Tx| {
         if let Ok(Some(paths)) = chosen {
-            expect(host, id, paths);
+            expect(host, id, paths, Place::Files);
         }
     });
 }
 
-/// Files at `paths` were chosen or dropped for composer `id`: the host reads them, and their names
-/// stand in for them meanwhile.
-pub(crate) fn expect<H: ComposerHost>(host: &mut H, id: ComposerId, paths: Vec<PathBuf>) {
+/// Asks the person for pictures to set among composer `id`'s words where the caret is, in the
+/// system's file dialog, as Gmail's Insert Photo does.
+pub(crate) fn choose_pictures<H: ComposerHost>(id: ComposerId, tx: &mut Tx) {
+    let kinds = ["png", "jpg", "jpeg", "gif", "webp"].map(str::to_owned).to_vec();
+    let options = FileDialogOptions {
+        title: "Insert Photo".to_owned(),
+        filters: vec![("Pictures".to_owned(), kinds)],
+        ..FileDialogOptions::default()
+    };
+    tx.open_files(options, move |host: &mut H, chosen, _: &mut Tx| {
+        if let Ok(Some(paths)) = chosen {
+            expect(host, id, paths, Place::Text);
+        }
+    });
+}
+
+/// Files at `paths` were chosen or dropped for composer `id`, to go where `into` says: the host
+/// reads them, and their names stand in for them meanwhile.
+pub(crate) fn expect<H: ComposerHost>(host: &mut H, id: ComposerId, paths: Vec<PathBuf>, into: Place) {
     if paths.is_empty() {
         return;
     }
     let names = paths.iter().map(|path| name(path)).collect();
     let Some(writing) = host.dock_mut().writing_mut(id) else { return };
-    let attempt = writing.expect(names);
+    let attempt = writing.expect(names, into);
     host.read_files(FileBatch { composer: id, attempt }, paths);
 }
 

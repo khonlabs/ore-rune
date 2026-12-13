@@ -17,6 +17,7 @@ use crate::codec::{id, items, key, list, micros, timestamp, unique, unique_hex};
 use crate::enclosures::{self, Pictures};
 use crate::formattings;
 use crate::load::{place, places, signature};
+use crate::pictures::{self, Holder};
 
 pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for queued in changes.queued() {
@@ -80,6 +81,7 @@ fn message(
         formattings::column(&draft.formatting),
     ])?;
     enclosures::save_pictures(tx, Pictures::Outbox, id, draft.enclosure.as_ref())?;
+    pictures::save(tx, Holder::Outbox, id, draft)?;
     let mut file = tx.prepare_cached(
         "INSERT INTO outbox_file (message, position, name, mime_type, data) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (message, position) DO NOTHING",
@@ -121,6 +123,10 @@ pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
             enclosure.images.push(image);
         }
     }
+    for (holder, picture) in pictures::load(connection, Holder::Outbox)? {
+        let place = place(&places, OutboxId(id(holder)?), "a picture set in a message in the outbox")?;
+        rows[place].1.pictures.push(picture);
+    }
 
     let mut loaded = Loaded { outbox: Vec::new(), sent_copies: Vec::new() };
     for (id, draft, stamp, standing) in rows {
@@ -144,6 +150,7 @@ fn read(row: &Row<'_>) -> Result<(OutboxId, Draft, Stamp, Standing), Error> {
         subject: row.get(7)?,
         text: row.get(8)?,
         formatting: formattings::read(row.get(21)?)?,
+        pictures: Vec::new(),
         files: Vec::new(),
         in_reply_to: row.get(9)?,
         references: items(&row.get::<_, String>(10)?)?,

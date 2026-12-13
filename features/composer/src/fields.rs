@@ -9,8 +9,8 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, St
 
 use crate::asking::{Asking, ask, stop_asking};
 use crate::dock::ComposerId;
-use crate::writing::{Field, Writing};
-use crate::{ComposerHost, suggestions};
+use crate::writing::{Field, Place, Writing};
+use crate::{ComposerHost, files, formatting, pictures, suggestions};
 
 /// The labels' column, wide enough for "Subject".
 const LABEL_WIDTH: f32 = 7.0 * space::GRID;
@@ -47,11 +47,15 @@ pub(crate) fn header<H: ComposerHost>(
     rows.child(labelled(k, "Subject", field::<H>(id, writing, Field::Subject, k)))
 }
 
-/// The message itself, plain text, growing with what is written in it. A word longer than a line,
-/// a link pasted in say, breaks to fit rather than running out of sight past the composer's edge.
-pub(crate) fn body<H: ComposerHost>(id: ComposerId, writing: &Writing, scheme: &Scheme) -> El {
+/// The message itself, growing with what is written in it. A word longer than a line, a link
+/// pasted in say, breaks to fit rather than running out of sight past the composer's edge. The
+/// pictures set in it show as they will go, once the host has them ready; until then, by name.
+/// Files dropped on it are set in it where they are pictures, as in Gmail, and attached otherwise.
+pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, scheme: &Scheme) -> El {
+    let shown = pictures::shown(host, id, writing);
     // It takes no typing while the assistant works on it.
     TextArea::new(writing.edit(Field::Body))
+        .pill_inline_image(move |pill| shown.get(formatting::pictured(pill)?).cloned())
         .read_only(writing.assist.is_working())
         .plain()
         .width(None)
@@ -65,6 +69,9 @@ pub(crate) fn body<H: ComposerHost>(id: ComposerId, writing: &Writing, scheme: &
         .build(&scheme.kit)
         .key(id.key(key(Field::Body)))
         .on_drop_text(move |host: &mut H, text: &str, tx: &mut Tx| drop_text(host, id, Field::Body, text, tx))
+        .on_drop_files(move |host: &mut H, paths: &[std::path::PathBuf], _: &mut Tx| {
+            files::expect(host, id, paths.to_vec(), Place::Text);
+        })
         // In line with the header's labels.
         .px(space::MD)
         .py(space::SM)

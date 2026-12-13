@@ -17,6 +17,7 @@ use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 use crate::codec::{Field, IMAP, SMTP, flags, id, items, key, provider, scope_of, tagged, timestamp};
 use crate::enclosures::{self, Pictures};
 use crate::formattings;
+use crate::pictures::{self, Holder};
 use crate::{Error, mutes, outbox, requests, secrets, snoozes};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
@@ -270,6 +271,7 @@ fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
             subject: row.get(7)?,
             text: row.get(8)?,
             formatting: formattings::read(row.get(14)?)?,
+            pictures: Vec::new(),
             files: Vec::new(),
             in_reply_to: row.get(9)?,
             references: items(&row.get::<_, String>(10)?)?,
@@ -284,6 +286,10 @@ fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
         if let Some(enclosure) = &mut drafts[place].1.enclosure {
             enclosure.images.push(image);
         }
+    }
+    for (holder, picture) in pictures::load(connection, Holder::Draft)? {
+        let place = place(&places, MessageId(id(holder)?), "a picture set in a draft")?;
+        drafts[place].1.pictures.push(picture);
     }
 
     let mut statement = connection.prepare(

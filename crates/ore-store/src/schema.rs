@@ -32,6 +32,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V19)?),
     |c| Ok(c.execute_batch(V20)?),
     |c| Ok(c.execute_batch(V21)?),
+    |c| Ok(c.execute_batch(V22)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -540,6 +541,30 @@ CREATE TABLE outbox_image (
 const V21: &str = "
 ALTER TABLE draft ADD COLUMN formatting TEXT;
 ALTER TABLE outbox ADD COLUMN formatting TEXT;
+";
+
+/// The pictures the person set in a draft's text (ore_core's Draft::pictures), by Content-ID, kept
+/// with the draft and with the message in the outbox (pictures.rs). A picture never changes under
+/// its id, so each is written once and taken away once the draft no longer holds it.
+const V22: &str = "
+CREATE TABLE draft_picture (
+    message INTEGER NOT NULL REFERENCES draft (message) ON DELETE CASCADE,
+    -- Bare and in lowercase, as the draft's formatting names it.
+    content_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    mime_type TEXT NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (message, content_id)
+) STRICT;
+
+CREATE TABLE outbox_picture (
+    message INTEGER NOT NULL REFERENCES outbox (id) ON DELETE CASCADE,
+    content_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    mime_type TEXT NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (message, content_id)
+) STRICT;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

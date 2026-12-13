@@ -2,7 +2,7 @@
 //! dock them: one expanded at a time, the rest minimized to their title bars beside it, oldest
 //! first. The expanded one can fill the window instead.
 
-use ore_core::{Answer, Enclosure, MessageId};
+use ore_core::{Answer, Enclosure, InlineImage, MessageId};
 use rune::TextEdit;
 use rune_kit::DateTimeFieldState;
 
@@ -146,6 +146,15 @@ impl Dock {
             let enclosure = writing.draft.enclosure.as_ref()?;
             (writing.shows_enclosure && enclosure.html.is_some()).then_some((composer.id, enclosure))
         })
+    }
+
+    /// The pictures the person set in the open composers' messages, for the host to make ready to
+    /// show ([`ComposerHost::picture`](crate::ComposerHost::picture)).
+    pub fn pictures(&self) -> impl Iterator<Item = (ComposerId, &InlineImage)> {
+        self.composers
+            .iter()
+            .filter_map(|composer| Some((composer.id, composer.writing()?)))
+            .flat_map(|(id, writing)| writing.draft.pictures.iter().map(move |picture| (id, picture)))
     }
 
     pub(crate) fn composers(&self) -> &[Composer] {

@@ -54,7 +54,7 @@ pub use body::{Body, Content, InlineImage};
 pub use change::{Change, Placement, Refile};
 pub use compose::Answer;
 pub use document::Document;
-pub use draft::{Doubt, Draft, Signature, Unsendable};
+pub use draft::{Doubt, Draft, Signature, Unsendable, picture_label};
 pub use formatting::Formatting;
 pub use ids::{AccountId, MailboxId, MessageId, OutboxId, ThreadId};
 pub use intent::{Action, MailIntent};
