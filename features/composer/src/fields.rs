@@ -50,7 +50,8 @@ pub(crate) fn header<H: ComposerHost>(
 /// The message itself, growing with what is written in it. A word longer than a line, a link
 /// pasted in say, breaks to fit rather than running out of sight past the composer's edge. The
 /// pictures set in it show as they will go, once the host has them ready; until then, by name.
-/// Files dropped on it are set in it where they are pictures, as in Gmail, and attached otherwise.
+/// Files dropped or pasted on it are set in it where they are pictures, as in Gmail, and attached
+/// otherwise; so is a picture pasted on its own.
 pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, scheme: &Scheme) -> El {
     let shown = pictures::shown(host, id, writing);
     // It takes no typing while the assistant works on it.
@@ -66,6 +67,9 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
         .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, Field::Body))
         .on_change(move |host: &mut H, tx: &mut Tx| typed(host, id, Field::Body, tx.clock()))
         .on_focus_change(move |host: &mut H, focused, _: &mut Tx| entered(host, id, Field::Body, focused))
+        .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
+            pictures::pasted(host, id, content, tx.clock())
+        })
         .build(&scheme.kit)
         .key(id.key(key(Field::Body)))
         .on_drop_text(move |host: &mut H, text: &str, tx: &mut Tx| drop_text(host, id, Field::Body, text, tx))

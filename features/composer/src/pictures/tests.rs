@@ -62,3 +62,63 @@ mod setting {
         assert_eq!(sent.pictures.len(), 1);
     }
 }
+
+mod pasting {
+    use std::path::PathBuf;
+
+    use rune::{ClipboardContent, ClipboardImage};
+
+    use crate::tests::{only, settle, type_text, writing_new};
+    use crate::writing::Field;
+
+    /// A picture's PNG header, all a clipboard's picture is checked for: 2 by 1 pixels.
+    fn screenshot() -> ClipboardImage {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend(2u32.to_be_bytes());
+        png.extend(1u32.to_be_bytes());
+        ClipboardImage::from_png(png).unwrap()
+    }
+
+    fn writing_in_the_message() -> rune::Runtime<crate::tests::Host> {
+        let mut rt = writing_new();
+        rt.update(|host, _| {
+            let id = host.dock.composers()[0].id;
+            host.dock.writing_mut(id).unwrap().focus(Field::Body);
+        });
+        settle(&mut rt);
+        type_text(&mut rt, "Here: ");
+        rt
+    }
+
+    #[test]
+    fn a_picture_pasted_on_its_own_is_set_where_the_caret_is() {
+        let mut rt = writing_in_the_message();
+        rt.paste_content(ClipboardContent::new("").with_image(screenshot()));
+        settle(&mut rt);
+        let draft = &only(&rt).draft;
+        assert!(draft.text.starts_with("Here: [image: image.png]"), "{:?}", draft.text);
+        assert_eq!(draft.pictures.len(), 1);
+        assert_eq!(draft.pictures[0].mime_type, "image/png");
+    }
+
+    #[test]
+    fn words_pasted_with_a_picture_go_in_as_words() {
+        let mut rt = writing_in_the_message();
+        rt.paste_content(ClipboardContent::new("Q3 | 12").with_image(screenshot()));
+        settle(&mut rt);
+        let draft = &only(&rt).draft;
+        assert!(draft.text.starts_with("Here: Q3 | 12"), "{:?}", draft.text);
+        assert!(draft.pictures.is_empty());
+    }
+
+    #[test]
+    fn files_pasted_are_read_to_be_set_or_attached() {
+        let mut rt = writing_in_the_message();
+        rt.paste_content(ClipboardContent::new("cat.png").with_files([PathBuf::from("/tmp/cat.png")]));
+        settle(&mut rt);
+        let [(_, paths)] = rt.state.file_reads.as_slice() else { panic!("one batch read") };
+        assert_eq!(paths, &[PathBuf::from("/tmp/cat.png")]);
+        assert_eq!(only(&rt).coming[0].into, crate::writing::Place::Text);
+        assert!(!only(&rt).draft.text.contains("cat.png"), "not its name as words");
+    }
+}
