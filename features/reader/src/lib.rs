@@ -148,6 +148,11 @@ pub trait ReaderHost: 'static {
     fn is_saving(&self, message: MessageId, part: &str) -> bool;
     /// Prints `messages`, a conversation oldest first, whose bodies are here or not to be had.
     fn print(&mut self, messages: Vec<MessageId>, tx: &mut Tx);
+    /// Asks the person where to save `message`, and saves its source there, as its server keeps
+    /// it.
+    fn download_message(&mut self, message: MessageId, tx: &mut Tx);
+    /// Starts a message carrying `messages` as files, their sources as their servers keep them.
+    fn forward_as_attachment(&mut self, messages: Vec<MessageId>, tx: &mut Tx);
     /// Opens a composer answering `message` as `answer` says: to its sender, to everyone it went
     /// to, or on to someone else.
     fn compose_answer(&mut self, message: MessageId, answer: Answer);

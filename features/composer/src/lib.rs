@@ -116,6 +116,17 @@ pub fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
     start::open(host, request)
 }
 
+/// Opens a composer for a new message as `prefill` fills it in, carrying `files`, as Gmail's
+/// Forward as Attachment does with the messages it forwards. False when there is no account to
+/// write from.
+pub fn open_with_files<H: ComposerHost>(
+    host: &mut H,
+    prefill: &ore_core::Prefill,
+    files: Vec<OutgoingAttachment>,
+) -> bool {
+    start::open_with_files(host, prefill, files)
+}
+
 /// Starts a message from `text`, an email the assistant wrote for the person to read over and
 /// send, at `now`: an answer to a message, as `answering` says, or a new one from the first
 /// account. An answer to that message already being written comes forward and takes the text

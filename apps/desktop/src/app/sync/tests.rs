@@ -748,3 +748,56 @@ fn the_demo_account_brings_its_sample_mail_and_downloads_older_mail_once_opened(
     assert!(beside > 0, "the Archive has older mail beside it");
     assert_eq!(server.calls(), after_the_pass + 1 + beside, "downloaded once opened, the rows beside it ahead");
 }
+
+/// The demo account in a window, its sample mail synced: the window, its wakes, the server, and
+/// the welcome message in its Inbox.
+fn welcomed() -> (Runtime<App>, Receiver<()>, DemoServer, MessageId) {
+    let server = demo::server(&demo::account());
+    let servers = Providers::default().serving(demo::ACCOUNT, &server);
+    let mut app = demo().syncing_with(Box::new(servers));
+    app.add_demo_account();
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    let welcome = titled(&rt.state, "Welcome to your demo account");
+    open_in(&mut rt, &woken, (demo::ACCOUNT, MailboxRole::Inbox), welcome);
+    (rt, woken, server, welcome)
+}
+
+#[test]
+fn download_message_saves_its_source_from_its_server_where_the_person_chooses() {
+    let (mut rt, woken, server, welcome) = welcomed();
+    rt.update(|app, tx| app.download_message(welcome, tx));
+    let (_, options) = rt.file_dialog().expect("the Save dialog");
+    assert_eq!(options.file_name.as_deref(), Some("Welcome to your demo account.eml"));
+    let root = tempfile::TempDir::new().unwrap();
+    let to = root.path().join("welcome.eml");
+    let before = server.calls();
+    rt.resolve_file_dialog(Some(to.clone())).unwrap();
+    settle(&mut rt, &woken);
+    assert_eq!(server.calls(), before + 1, "its source, from its server");
+    let saved = std::fs::read_to_string(&to).unwrap();
+    assert!(saved.contains("Subject: Welcome to your demo account"), "the message as its server keeps it: {saved}");
+    assert!(told(&rt).is_empty(), "{:?}", told(&rt));
+    assert!(rt.state.is_settled());
+}
+
+#[test]
+fn forward_as_attachment_starts_a_message_carrying_the_message_as_a_file_or_says_why_it_cant() {
+    let (mut rt, woken, server, welcome) = welcomed();
+    rt.update(|app, tx| app.forward_as_attachment(vec![welcome], tx));
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-1-page").is_some(), "a composer");
+    assert!(rt.find("composer-1-file-0").is_some(), "the message its file");
+    assert!(shows(&rt, "Welcome to your demo account.eml"));
+    assert!(shows(&rt, "Fwd: Welcome to your demo account"), "under the message's subject");
+
+    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+    rt.update(|app, tx| app.forward_as_attachment(vec![welcome], tx));
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-2-page").is_none(), "nothing to forward");
+    let said: Vec<String> = told(&rt).into_iter().map(|(_, said)| said).collect();
+    assert!(
+        said.iter().any(|said| said == "Couldn’t forward “Welcome to your demo account.eml”: No connection."),
+        "{said:?}"
+    );
+}

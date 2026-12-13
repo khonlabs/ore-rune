@@ -4,10 +4,13 @@
 //! chooses nothing, so the message open in the reader stays open, unread mail stays unread. On
 //! one message it starts with the ways to answer it, or to go on with it when it is a draft.
 //!
-//! A chat's bubble has the same menu for its message ([`open_on_bubble`]), and it ends with
-//! Summarize Message and Translate, while the person has an assistant, and Copy: what the message
-//! says itself, as plain text. While the person has an assistant, Add to
-//! Assistant has its chat beside the mail read the messages too.
+//! A chat's bubble has the same menu for its message ([`open_on_bubble`]), and so has each message
+//! shown in full in a thread, under its More button (⋮), as in Gmail ([`more_button`]). Either ends
+//! with Summarize Message and Translate, while the person has an assistant; Copy, on a bubble:
+//! what the message says itself, as plain text; then Print and Download Message, its source as
+//! an `.eml` file. While the person has an assistant, Add to Assistant has its chat beside the
+//! mail read the messages too. Forward as Attachment starts a message carrying the messages as
+//! files.
 //!
 //! [`Selection::menu_targets`]: ore_core::Selection::menu_targets
 
@@ -16,7 +19,7 @@ use ore_core::document::{ColorScheme, fresh, plain};
 use ore_core::{Message, MessageId};
 use ore_ui::{Scheme, icons};
 use rune::{El, PointerPress, Tx, el};
-use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem};
 
 use crate::triage::{self, Command, Filing};
 use crate::{Asking, ReaderHost, answer, body, labeling, newest_first, snoozing, summary, translation};
@@ -25,7 +28,8 @@ use crate::{Asking, ReaderHost, answer, body, labeling, newest_first, snoozing, 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MessagesMenu {
     messages: Vec<MessageId>,
-    at: PointerPress,
+    /// Where it opened; none under a message's More button.
+    at: Option<PointerPress>,
     /// Which of its submenus is open, if one is.
     submenu: Option<Submenu>,
     /// What it was opened on.
@@ -47,6 +51,8 @@ enum Opened {
     Rows,
     /// A chat's bubble: the menu ends with Copy.
     Bubble,
+    /// A message's More button, in a thread.
+    More,
 }
 
 impl MessagesMenu {
@@ -59,12 +65,13 @@ impl MessagesMenu {
 /// chosen row stands for when `row` is one of them, else on what `row` alone does.
 pub fn open_menu<H: ReaderHost>(host: &mut H, row: MessageId, at: PointerPress) {
     let messages = crate::stood_for(host, host.selection().menu_targets(row));
-    host.reader_mut().asking = Some(Asking::Menu(MessagesMenu { messages, at, submenu: None, on: Opened::Rows }));
+    host.reader_mut().asking =
+        Some(Asking::Menu(MessagesMenu { messages, at: Some(at), submenu: None, on: Opened::Rows }));
 }
 
 /// Opens the context menu of `message`'s bubble in the chat, where the person pressed it, `at`.
 pub(crate) fn open_on_bubble<H: ReaderHost>(host: &mut H, message: MessageId, at: PointerPress) {
-    let menu = MessagesMenu { messages: vec![message], at, submenu: None, on: Opened::Bubble };
+    let menu = MessagesMenu { messages: vec![message], at: Some(at), submenu: None, on: Opened::Bubble };
     host.reader_mut().asking = Some(Asking::Menu(menu));
 }
 
@@ -76,23 +83,53 @@ pub(crate) fn overlay<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<
         return;
     }
     let k = &scheme.kit;
-    menu::<H>(host, open, &messages, k).build_overlay(k, layer);
+    let base = match (open.on, open.at) {
+        (Opened::More, _) => more_menu::<H>(messages[0].id, true, k),
+        (_, at) => rune_kit::context_menu("reader-menu", el(), at),
+    };
+    menu::<H>(host, open, &messages, base, k).build_overlay(k, layer);
 }
 
-/// For one message, how to write from it; then where `messages` go, as the toolbar files them,
-/// and the other mailboxes they can be moved to; then how they are marked.
-fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: &Kit) -> Menu {
+/// Message `message`'s More button (⋮), which opens its menu under it, as Gmail's does.
+pub(crate) fn more_button<H: ReaderHost>(host: &H, message: MessageId, k: &Kit) -> El {
+    let open = matches!(
+        &host.reader().asking,
+        Some(Asking::Menu(menu)) if menu.on == Opened::More && menu.messages == [message]
+    );
+    more_menu::<H>(message, open, k).build_trigger(k)
+}
+
+/// The menu under message `message`'s More button, `open` or not, without its items.
+fn more_menu<H: ReaderHost>(message: MessageId, open: bool, k: &Kit) -> Menu {
+    let trigger = IconButton::new(&icons::ELLIPSIS)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label("More")
+        .help("More")
+        .on_press(move |host: &mut H| {
+            let menu = MessagesMenu { messages: vec![message], at: None, submenu: None, on: Opened::More };
+            host.reader_mut().asking = Some(Asking::Menu(menu));
+        });
+    Menu::new(format!("reader-message-{}-more-menu", message.0))
+        .trigger(trigger.build(k).key(format!("reader-message-{}-more", message.0)))
+        .open(open)
+}
+
+/// For one message, how to write from it, and for any, forwarding them as files; then where
+/// `messages` go, as the toolbar files them, and the other mailboxes they can be moved to; then how
+/// they are marked. `base` is the menu without its items.
+fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], base: Menu, k: &Kit) -> Menu {
     let store = host.store();
     let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
     let label = match ids.len() {
         1 => "Message".to_owned(),
         n => format!("{n} Messages"),
     };
-    let mut menu =
-        rune_kit::context_menu("reader-menu", el(), Some(open.at)).label(label).on_close(triage::dismiss::<H>);
+    let mut menu = base.label(label).on_close(triage::dismiss::<H>);
     if let [only] = ids.as_slice() {
-        menu = answer::menu_items::<H>(host, *only, triage::dismiss::<H>).fold(menu, Menu::item).separator();
+        menu = answer::menu_items::<H>(host, *only, triage::dismiss::<H>).fold(menu, Menu::item);
     }
+    menu = menu.item(forward_as_attachment::<H>(&ids)).separator();
     let single_keys = host.single_keys();
     for &filing in triage::filing(triage::discarded(store, messages)) {
         menu = menu.item(item::<H>(filing, &ids, single_keys));
@@ -127,7 +164,7 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
     if host.assistant().offer() != Offer::Off {
         menu = menu.separator().item(add_to_assistant::<H>(&ids));
     }
-    if let (Opened::Bubble, [only]) = (open.on, ids.as_slice()) {
+    if let (Opened::Bubble | Opened::More, [only]) = (open.on, ids.as_slice()) {
         menu = menu.separator();
         if let Some(summarize) = summary::menu_item::<H>(host, *only, triage::dismiss::<H>) {
             menu = menu.item(summarize);
@@ -135,9 +172,43 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], k: 
         if let Some(translate) = translation::menu_item::<H>(host, *only, triage::dismiss::<H>) {
             menu = menu.item(translate);
         }
-        menu = menu.item(copy::<H>(*only, body::window(k)));
+        if open.on == Opened::Bubble {
+            menu = menu.item(copy::<H>(*only, body::window(k)));
+        }
+        menu = menu.separator().item(print::<H>(*only)).item(download::<H>(*only));
     }
     menu
+}
+
+/// The item that starts a message carrying `messages` as files, as Gmail's Forward as Attachment.
+fn forward_as_attachment<H: ReaderHost>(messages: &[MessageId]) -> MenuItem {
+    let messages = messages.to_vec();
+    MenuItem::new("Forward as Attachment").key("reader-menu-forward-attached").icon(&icons::PAPERCLIP).on_select_tx(
+        move |host: &mut H, tx: &mut Tx| {
+            triage::dismiss(host);
+            host.forward_as_attachment(messages.clone(), tx);
+        },
+    )
+}
+
+/// The item that prints `message` alone.
+fn print<H: ReaderHost>(message: MessageId) -> MenuItem {
+    MenuItem::new("Print").key("reader-menu-print").icon(&icons::PRINT).on_select_tx(
+        move |host: &mut H, tx: &mut Tx| {
+            triage::dismiss(host);
+            host.print(vec![message], tx);
+        },
+    )
+}
+
+/// The item that saves `message`'s source, as its server keeps it, where the person chooses.
+fn download<H: ReaderHost>(message: MessageId) -> MenuItem {
+    MenuItem::new("Download Message").key("reader-menu-download").icon(&icons::SAVE).on_select_tx(
+        move |host: &mut H, tx: &mut Tx| {
+            triage::dismiss(host);
+            host.download_message(message, tx);
+        },
+    )
 }
 
 /// The item that has the assistant's chat read `messages` too: one brings its conversation.

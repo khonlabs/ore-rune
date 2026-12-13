@@ -98,6 +98,24 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
     true
 }
 
+/// Opens a composer for a new message as `prefill` fills it in, carrying `files`: messages
+/// forwarded as attachments, say. False when there is no account to write from.
+pub(crate) fn open_with_files<H: ComposerHost>(
+    host: &mut H,
+    prefill: &Prefill,
+    files: Vec<OutgoingAttachment>,
+) -> bool {
+    let id = host.new_draft_id();
+    let store = host.store();
+    let Some(account) = prefill.account.and_then(|a| store.account(a)).or_else(|| store.accounts().first()) else {
+        return false;
+    };
+    let mut draft = Draft::start(id, prefill, account);
+    draft.files = files;
+    add_writing(host, Opened::New, Writing::new(draft, None), None);
+    true
+}
+
 /// Starts composer `id`, waiting for what it starts from, with `original`, the host's reading of
 /// it. Nothing happens once it has started or closed.
 pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Original) {

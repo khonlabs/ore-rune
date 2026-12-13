@@ -1,0 +1,67 @@
+use super::*;
+
+const A: MessageId = MessageId(1);
+const B: MessageId = MessageId(2);
+
+fn source(text: &str) -> Result<Arc<[u8]>, String> {
+    Ok(Arc::from(text.as_bytes()))
+}
+
+fn forwarding(sources: &mut Sources) {
+    let names = vec!["Plans.eml".to_owned(), "Plans (2).eml".to_owned()];
+    let effects = sources.step(Event::Asked { messages: vec![A, B], wanted: Wanted::Forward { names } });
+    assert!(effects.is_empty());
+}
+
+#[test]
+fn a_forward_waits_for_every_source_then_carries_each_as_a_message_file() {
+    let mut sources = Sources::default();
+    forwarding(&mut sources);
+    assert!(sources.step(Event::Sourced(Sourced { message: B, source: source("b") })).is_empty(), "A is on its way");
+    assert!(sources.waits_for(A) && !sources.waits_for(B));
+    let effects = sources.step(Event::Sourced(Sourced { message: A, source: source("a") }));
+    let [Effect::Forward { messages, files }] = &effects[..] else { panic!("{effects:?}") };
+    assert_eq!(messages, &[A, B], "in the order asked");
+    let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(names, ["Plans.eml", "Plans (2).eml"]);
+    assert!(files.iter().all(|file| file.mime_type == "message/rfc822"));
+    assert_eq!(&*files[0].data, b"a");
+    assert!(sources.is_idle());
+}
+
+#[test]
+fn a_source_not_to_be_had_is_said_and_the_rest_still_go() {
+    let mut sources = Sources::default();
+    forwarding(&mut sources);
+    sources.step(Event::Sourced(Sourced { message: A, source: Err("No connection.".to_owned()) }));
+    let effects = sources.step(Event::Sourced(Sourced { message: B, source: source("b") }));
+    assert_eq!(effects.len(), 2, "{effects:?}");
+    assert!(matches!(&effects[0], Effect::Forward { messages, .. } if messages == &[B]));
+    assert_eq!(effects[1], Effect::Tell("Couldn’t forward “Plans.eml”: No connection.".to_owned()));
+
+    forwarding(&mut sources);
+    sources.step(Event::Sourced(Sourced { message: A, source: Err("Gone".to_owned()) }));
+    let effects = sources.step(Event::Sourced(Sourced { message: B, source: Err("Gone".to_owned()) }));
+    assert!(effects.iter().all(|effect| matches!(effect, Effect::Tell(_))), "nothing to forward: {effects:?}");
+}
+
+#[test]
+fn one_source_serves_every_request_waiting_for_it() {
+    let mut sources = Sources::default();
+    let to = PathBuf::from("/tmp/plans.eml");
+    let save = Wanted::Save { to: to.clone(), name: "Plans.eml".to_owned() };
+    sources.step(Event::Asked { messages: vec![A], wanted: save });
+    sources.step(Event::Asked { messages: vec![A], wanted: Wanted::Forward { names: vec!["Plans.eml".to_owned()] } });
+    let effects = sources.step(Event::Sourced(Sourced { message: A, source: source("a") }));
+    assert_eq!(effects.len(), 2);
+    assert_eq!(effects[0], Effect::Save { name: "Plans.eml".to_owned(), data: Arc::from(&b"a"[..]), to });
+    assert!(matches!(effects[1], Effect::Forward { .. }));
+}
+
+#[test]
+fn a_message_file_is_named_for_its_subject_and_apart_from_the_others() {
+    assert_eq!(file_name("Plans", &[]), "Plans.eml");
+    assert_eq!(file_name("  ", &[]), "Message.eml");
+    assert_eq!(file_name("Plans", &["Plans.eml".to_owned()]), "Plans (2).eml");
+    assert!(!file_name("Q3/Q4: plans", &[]).contains('/'), "a name the disk takes");
+}
