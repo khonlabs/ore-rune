@@ -36,6 +36,11 @@ impl Gathering {
         &self.rows
     }
 
+    /// Whether the list shows `message`: as a row, or under one, as a conversation's.
+    pub fn shows(&self, message: MessageId) -> bool {
+        self.under.contains_key(&message) || self.rows.contains(&message)
+    }
+
     /// The messages `chosen`, of `store`, stand for, each once, in turn: a message of a
     /// conversation listed (one of its rows, or one opened from it, as one cited) stands for every
     /// message the list shows of it, oldest first; any other, for itself.

@@ -240,7 +240,8 @@ fn shift_arrows_choose_several_and_single_keys_act_on_them_all() {
     settle(&mut rt, &woken);
     assert!(archived.iter().all(|id| filed_in(&rt, *id, fixture::PERSONAL_ARCHIVE)));
     assert_eq!(rt.state.selection.open(), Some(ids[2]), "the row below them opens");
-    let said = format!("Archived {} messages", archived.len());
+    // The notice counts the two conversations, however many messages they held.
+    let said = "Archived 2 conversations".to_owned();
     assert!(texts(&rt).contains(&said), "{:?}", texts(&rt));
 
     press(&mut rt, Key::Up, Mods::default());

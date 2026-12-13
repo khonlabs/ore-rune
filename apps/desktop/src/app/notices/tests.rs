@@ -89,7 +89,7 @@ fn a_change_taken_back_takes_its_notice_with_it() {
 #[test]
 fn a_notice_says_where_the_mail_went() {
     let store = fixture::demo();
-    let said = |action: Action, count| what_changed(&store, &action, count);
+    let said = |action: Action, count| what_changed(&store, &action, Counted::Messages(count));
     assert_eq!(said(Action::Archive, 1).as_deref(), Some("Archived"));
     assert_eq!(said(Action::Archive, 3).as_deref(), Some("Archived 3 messages"));
     assert_eq!(said(Action::Trash, 1).as_deref(), Some("Moved to Trash"));
@@ -100,4 +100,10 @@ fn a_notice_says_where_the_mail_went() {
     assert_eq!(said(Action::Move { to: MailboxId(404), from: None }, 1), None);
     assert_eq!(said(Action::Flag(true), 1), None, "a flag shows where it was set");
     assert_eq!(said(Action::DeleteForever, 1), None, "nothing to take back");
+
+    // By conversation, the notice counts conversations, however many messages each holds.
+    let conversations = |action: Action, count| what_changed(&store, &action, Counted::Conversations(count));
+    assert_eq!(conversations(Action::Archive, 1).as_deref(), Some("Archived"));
+    assert_eq!(conversations(Action::Archive, 2).as_deref(), Some("Archived 2 conversations"));
+    assert_eq!(conversations(Action::Trash, 3).as_deref(), Some("Moved 3 conversations to Trash"));
 }

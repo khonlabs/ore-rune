@@ -12,13 +12,18 @@ fn open_first(scope: Scope) -> (Runtime<Host>, ore_core::MessageId) {
 }
 
 #[test]
-fn the_toolbars_snooze_offers_tomorrow_and_next_week_and_picking_one_sets_the_message_aside() {
+fn the_toolbars_snooze_offers_the_times_of_the_day_and_picking_one_sets_the_message_aside() {
     let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
     rt.click("reader-snooze");
     settle(&mut rt);
     assert!(rt.state.reader.is_asking());
-    assert!(rt.find("reader-snooze-tomorrow").is_some());
-    assert!(rt.find("reader-snooze-next-week").is_some());
+    // Each time offered today, which depends on the day: on a Sunday, next week is tomorrow.
+    let offered = ore_core::later::Snooze::offered(ore_ui::format::now(), &ore_ui::format::zone());
+    assert!(offered.iter().any(|(snooze, _)| *snooze == ore_core::later::Snooze::Tomorrow));
+    for (snooze, _) in offered {
+        let key = format!("reader-snooze-{}", super::key(snooze));
+        assert!(rt.find(&key).is_some(), "{key} is offered");
+    }
 
     rt.click("reader-snooze-tomorrow");
     settle(&mut rt);
