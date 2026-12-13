@@ -7,7 +7,7 @@
 
 use jiff::Timestamp;
 
-use crate::{Action, Applied, MailIntent, MailStore, Message, MessageId, StoreError};
+use crate::{Action, Applied, MailIntent, MailStore, MailboxRole, Message, MessageId, StoreError};
 
 impl MailStore {
     /// Whether the conversation of message `id` is muted.
@@ -23,7 +23,7 @@ impl MailStore {
         let mut quieted = Vec::new();
         for &id in &applied.inserted {
             let Some(message) = self.message(id) else { continue };
-            if self.mutes.contains(&id) || !self.is_muted(id) || !self.in_inbox(message) || self.to_them_alone(message)
+            if self.mutes.contains(&id) || !self.is_muted(id) || !self.lies_in(message, MailboxRole::Inbox) || self.to_them_alone(message)
             {
                 continue;
             }

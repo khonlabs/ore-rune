@@ -1752,7 +1752,8 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   ก็เช่นกัน (ตัวบอกของแถว ของหัวเรื่องใน reader และปุ่ม: important ถ้ามีฉบับไหน important, Not Important เอาออกจากทุกฉบับ) —
   ใน label ที่ reply ไม่ได้ติด label เดียวกัน ปุ่มจึงไม่เงียบ. Archive, Snooze และ Mute ของแถวพาทั้ง conversation ออกจาก Inbox แบบ Gmail
   (`triage::reach`: ข้อความของแถว และฉบับของ conversation นั้นที่ยังอยู่ใน Inbox, `MailStore::in_inbox`) — archive จาก Sent หรือ label
-  จึงไม่เงียบ, reply ของผู้ใช้ยังอยู่ใน Sent
+  จึงไม่เงียบ, reply ของผู้ใช้ยังอยู่ใน Sent. Trash ทิ้งทั้ง conversation ที่อยู่ที่เดียวกับแถวแบบ Gmail รวม reply ใน Sent (ไม่เหลือแถวใน Sent)
+  ยกเว้น draft ที่ยังเขียนอยู่
 - **Schedule send (`composer/scheduling`, `Phase::Scheduled`, `MailStore::schedule`)** — แบบ Gmail ในเครื่อง: ปุ่มนาฬิกาข้าง Send
   เปิดเมนู Tomorrow morning (08:00) / Tomorrow afternoon (13:00) / Monday morning (08:00, ไม่แสดงถ้าพรุ่งนี้เป็นวันจันทร์) จาก
   `later::SendLater::offered(now, zone)` แต่ละอันบอกเวลา (`format::coming`) และ Pick Date & Time… (`Asking::PickTime` ถือ

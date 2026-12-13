@@ -294,12 +294,12 @@ impl MailStore {
     /// never moves the person's replies or drafts of it.
     fn is_own_outside_inbox(&self, message: &Message) -> bool {
         message.mailboxes.iter().any(|m| self.is_role(*m, &[MailboxRole::Sent, MailboxRole::Drafts]))
-            && !self.in_inbox(message)
+            && !self.lies_in(message, MailboxRole::Inbox)
     }
 
-    /// Whether `message` is filed in an Inbox, whatever else it lies in.
-    pub fn in_inbox(&self, message: &Message) -> bool {
-        message.mailboxes.iter().any(|m| self.is_role(*m, &[MailboxRole::Inbox]))
+    /// Whether `message` is filed in a mailbox of `role`, whatever else it lies in.
+    pub fn lies_in(&self, message: &Message, role: MailboxRole) -> bool {
+        message.mailboxes.iter().any(|m| self.is_role(*m, &[role]))
     }
 
     fn is_role(&self, mailbox: MailboxId, roles: &[MailboxRole]) -> bool {

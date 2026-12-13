@@ -1,7 +1,8 @@
 //! The message list by conversation, as Gmail lists mail: one row a conversation, by its newest
 //! message the list shows. What is done to the row is done to every message of its conversation
 //! the list shows ([`Gathering`]), so archiving a conversation in the Inbox takes what is in the
-//! Inbox out of it and leaves the person's own replies in Sent where they are. What the row says
+//! Inbox out of it and leaves the person's own replies in Sent where they are; the reader takes a
+//! mark, Trash and leaving the Inbox to the rest of the conversation too. What the row says
 //! of it, and what opening it reads, is the whole conversation where it lies
 //! ([`MailStore::conversation_at`]).
 

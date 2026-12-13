@@ -366,3 +366,25 @@ fn by_conversation_archiving_from_sent_takes_the_conversation_out_of_the_inbox()
     assert!(!mailboxes(&rt, received).contains(&fixture::WORK_INBOX), "the conversation left the Inbox");
     assert!(mailboxes(&rt, reply).contains(&fixture::WORK_SENT), "the reply stays in Sent");
 }
+
+#[test]
+fn by_conversation_trash_throws_away_the_persons_replies_too() {
+    let store = fixture::demo();
+    let inbox = Scope::Mailbox(fixture::WORK_INBOX);
+    let received = store.messages_in(Scope::Mailbox(fixture::WORK_IMPORTANT))[0];
+    let thread = store.message(received).unwrap().thread;
+    let reply = *store
+        .messages_in(Scope::Mailbox(fixture::WORK_SENT))
+        .iter()
+        .find(|id| store.message(**id).unwrap().thread == thread)
+        .expect("the person answered the conversation");
+    let mut rt = reading(store, inbox, received, Document::default());
+    rt.update(|host, _| host.conversations = true);
+    settle(&mut rt);
+
+    assert!(run_now(&mut rt, Command::Trash));
+    for message in [received, reply] {
+        let store = &rt.state.store;
+        assert_eq!(store.discarded(store.message(message).unwrap()), Some(Discarded::Trash));
+    }
+}
