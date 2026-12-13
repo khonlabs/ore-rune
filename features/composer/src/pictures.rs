@@ -2,14 +2,19 @@
 //! the person will see it sent, but no wider or taller than a composer shows at once.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use ore_core::OutgoingAttachment;
 use ore_page::Picture;
 use ore_ui::space;
-use rune::InlineImage;
+use rune::{ClipboardContent, InlineImage};
 
-use crate::ComposerHost;
 use crate::dock::ComposerId;
-use crate::writing::Writing;
+use crate::writing::{Place, Writing};
+use crate::{ComposerHost, files};
+
+/// What a picture pasted on its own is called, as Gmail calls one.
+const PASTED: &str = "image.png";
 
 /// The widest and tallest a picture shows in a composer, in points; a larger one is shown smaller,
 /// as it was drawn, and goes at its own size.
@@ -29,6 +34,23 @@ pub(crate) fn shown<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing
             Some((picture.content_id.clone(), shown))
         })
         .collect()
+}
+
+/// Takes what the person pasted into composer `id`'s message at `now`, where it is more than
+/// words, as Gmail does: a picture alone (a screenshot, say) is set where the caret is, and files
+/// copied are set there when pictures and attached when not. False for anything else, which the
+/// message takes as words, a picture that comes with words (a copied table, say) included.
+pub(crate) fn pasted<H: ComposerHost>(host: &mut H, id: ComposerId, content: &ClipboardContent, now: f64) -> bool {
+    if !content.files().is_empty() {
+        files::expect(host, id, content.files().to_vec(), Place::Text);
+        return true;
+    }
+    let Some(image) = content.image().filter(|_| content.text().trim().is_empty()) else { return false };
+    let Some(writing) = host.dock_mut().writing_mut(id) else { return false };
+    let picture =
+        OutgoingAttachment { name: PASTED.to_owned(), mime_type: "image/png".to_owned(), data: Arc::from(image.png()) };
+    writing.set_picture(picture, now);
+    true
 }
 
 /// A picture `size` pixels wide and tall, in points, within [`LARGEST`] each way: `None` for one
