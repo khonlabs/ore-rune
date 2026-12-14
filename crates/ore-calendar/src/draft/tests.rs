@@ -197,6 +197,23 @@ fn an_occurrence_is_edited_at_its_own_time_and_saved_as_its_changes() {
 }
 
 #[test]
+fn guests_are_let_change_the_event_and_with_it_invite_and_see_the_others() {
+    let review = occurrence(&review());
+    let mut draft = Draft::of(&review);
+    let usual = GuestPermissions::default();
+    assert_eq!(draft.event().guest_permissions, usual);
+
+    let hidden = GuestPermissions { can_see_other_guests: false, ..usual };
+    draft.set_guest_permissions(hidden);
+    let changes = EventChanges { guest_permissions: Some(hidden), ..EventChanges::default() };
+    assert_eq!(draft.clone().save(), Save::Update { occurrence: review.id(), changes: Box::new(changes) });
+
+    draft.set_guest_permissions(GuestPermissions { can_modify: true, can_invite_others: false, ..hidden });
+    let all = GuestPermissions { can_modify: true, can_invite_others: true, can_see_other_guests: true };
+    assert_eq!(draft.event().guest_permissions, all, "who may change it may invite and see the others");
+}
+
+#[test]
 fn notes_left_alone_keep_their_markup() {
     let mut draft = Draft::of(&occurrence(&review()));
     assert_eq!(draft.notes(), "Agenda first");

@@ -10,8 +10,8 @@ use jiff::{SignedDuration, Timestamp};
 use crate::calendar::{Calendar, CalendarId};
 use crate::change::EventChanges;
 use crate::event::{
-    Attendee, Availability, Conference, ConferenceStatus, Event, EventId, Kind, Reminders, Response, Visibility,
-    new_event_id,
+    Attendee, Availability, Conference, ConferenceStatus, Event, EventId, GuestPermissions, Kind, Reminders, Response,
+    Visibility, new_event_id,
 };
 use crate::intent::{copy_of, new_event, owner};
 use crate::notes;
@@ -187,6 +187,17 @@ impl Draft {
 
     pub fn set_visibility(&mut self, visibility: Visibility) {
         self.event.visibility = visibility;
+    }
+
+    /// Lets the guests do what `permissions` say. Guests who may change the event may also invite
+    /// others and see who else comes, as Google Calendar has it: they could add them anyway.
+    pub fn set_guest_permissions(&mut self, permissions: GuestPermissions) {
+        let modify = permissions.can_modify;
+        self.event.guest_permissions = GuestPermissions {
+            can_modify: modify,
+            can_invite_others: permissions.can_invite_others || modify,
+            can_see_other_guests: permissions.can_see_other_guests || modify,
+        };
     }
 
     /// The calendar the event is on as edited.
