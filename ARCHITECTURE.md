@@ -2695,6 +2695,11 @@ disk, network หรือนาฬิกา (เวลา "ตอนนี้" 
 - **นับ event ต่อวัน** (`busyness`) — `count` นับ event ที่ปฏิทินวาดบนแต่ละวันของช่วง (หลายวันนับทุกวันของมัน เฉพาะวันในช่วง;
   คำเชิญที่ปฏิเสธนับเมื่อแสดงอยู่เท่านั้น); `Busyness` เก็บผลของเดือนใน mini month (จุดใต้วัน) กับของปีแยกกันใน `Selector`
   จนปฏิทิน zone ช่วงวัน หรือตัวเลือกคำเชิญที่ปฏิเสธเปลี่ยน
+- **Search Options** (`search::options`) — ปุ่มกรวยข้างช่องค้นเปิดฟอร์มแบบ search options ของ Google Calendar: Has the
+  words, Who (ผู้จัดหรือแขก → `from:x OR to:x`), Doesn't have (`-คำ`), Date จาก–ถึง (`after:` วันแรก, `before:` วันหลังวันสุดท้าย).
+  เปิดมาอ่านจากช่องค้น (`ore_calendar::search::Criteria::read`) — สิ่งที่ฟอร์มพูดไม่ได้ (`subject:`, `filename:`, OR อื่น) อยู่ใน
+  Has the words ตามที่พิมพ์ — Search หรือ Return เขียนกลับเป็น operator (`Criteria::typed`) แล้วปิด, Reset ล้าง, Escape ปิดโดยไม่เขียน.
+  `Index::search` ใช้ `after:`/`before:` เป็นช่วงวันของ event (series ตามครั้งแรกในช่วง; วันอย่างเดียวไม่มีคำยังไม่หาอะไร)
 - **ค้น** (`search`) — ช่องค้น ("Search Events") อยู่หัว sidebar ของปฏิทิน เหนือ mini month กว้างเต็ม sidebar แบบเดิม (key
   `calendar-search`) toolbar จึงเหลือที่ให้ชื่อหน้ากับ view ในหน้าต่างแคบ; ค้นขณะพิมพ์; ระหว่างค้นผลแทนหน้า (และ
   aside): หัว "Coming Up" / "Past" ค้างบนสุด, แต่ละช่วงของวันมีบรรทัดวันจาง ๆ (เติมปีเมื่อไม่ใช่ปีนี้), แถวเป็น

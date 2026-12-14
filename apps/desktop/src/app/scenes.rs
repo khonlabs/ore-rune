@@ -35,7 +35,7 @@ mod calendar;
 
 use calendar::{
     scene_add_calendar, scene_calendar, scene_calendar_settings, scene_delete_series, scene_details, scene_details_in,
-    scene_follow_calendars, scene_read_calendars,
+    scene_follow_calendars, scene_read_calendars, scene_search_options,
 };
 
 /// A named state for headless snapshots: its name, and how it changes the launch state.
@@ -468,6 +468,8 @@ pub(crate) const SCENES: &[Scene] = &[
         scene_calendar(s, CalendarView::Week);
         s.calendar.half.search_for("ploy");
     }),
+    // Search Options under the button beside the field, holding the search for Ploy.
+    ("calendar-search-options", scene_search_options),
     ("calendar-search-none", |s: &mut App| {
         scene_calendar(s, CalendarView::Week);
         s.calendar.half.search_for("quokka");

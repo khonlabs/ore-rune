@@ -78,7 +78,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
 
     let side = match s.half {
         Half::Mail => sidebar::view(s, scheme, Some(sidebar_footer(s, scheme, &mut layer))),
-        Half::Calendar => calendar::sidebar::view(s, scheme, calendar_footer(s, scheme)),
+        Half::Calendar => calendar::sidebar::view(s, scheme, calendar_footer(s, scheme), &mut layer),
     };
     let window = SplitView::new(main);
     let window = match Room::of(width, s.sidebar.min_width(), beside) {

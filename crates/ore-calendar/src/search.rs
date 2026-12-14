@@ -1,7 +1,8 @@
 //! Finding events by what they say, typed as the mail's search field types it: words matched from
 //! where they start, `"phrases"`, `-words` left out, `OR`, `subject:` for titles, `from:` for who
-//! organized the event, `to:` and `cc:` for its guests, and `filename:` for its files. What the
-//! mail's syntax says of dates, mailboxes and flags means nothing for events, and is passed over.
+//! organized the event, `to:` and `cc:` for its guests, `filename:` for its files, and `after:` and
+//! `before:` for the days it happens on (a series by its first time within them). What the mail's
+//! syntax says of mailboxes and flags means nothing for events, and is passed over.
 //!
 //! Each event is listed once: a single event or an instance changed on its own by its own time, a
 //! series by its next time, else by its last. An [`Index`] of the events keeps what it folds of
@@ -20,7 +21,7 @@ use std::sync::Arc;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use ore_core::search::{Field, Folded, Needle, SearchQuery, Searchable, Term};
+use ore_core::search::{DateBound, Field, Folded, Needle, SearchQuery, Searchable, Term};
 
 use crate::calendar::CalendarId;
 use crate::event::{Event, Response, Series, Status};
@@ -29,8 +30,11 @@ use crate::notes;
 use crate::occurrence::{self, Occurrence};
 use crate::time::{InstanceStart, Window};
 
+mod criteria;
 #[cfg(test)]
 mod tests;
+
+pub use criteria::Criteria;
 
 /// What a search found, coming and past apart.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -89,18 +93,23 @@ impl Index {
 
     /// The events `query` finds, as of `now`, their days read in `display`, the person's zone;
     /// invitations the person declined only where `declined`, as they show those. Copies of one
-    /// event on several calendars are listed once.
+    /// event on several calendars are listed once. Dates alone find nothing: they narrow words.
     pub fn search(&self, query: &SearchQuery, now: Timestamp, display: &TimeZone, declined: bool) -> Found {
         let matcher = query.matcher(now, display);
         if !matcher.looks_for_words() {
             return Found::default();
         }
+        let bound = |bound: Option<DateBound>| bound.and_then(|bound| bound.resolve(now, display));
+        let within = match (bound(query.after), bound(query.before)) {
+            (None, None) => None,
+            (after, before) => Some(Window::new(after.unwrap_or(Timestamp::MIN), before.unwrap_or(Timestamp::MAX))),
+        };
         let found: Vec<Occurrence> = self
             .events
             .iter()
             .filter(|indexed| declined || indexed.event.my_response() != Some(Response::Declined))
             .filter(|indexed| matcher.finds(*indexed))
-            .filter_map(|indexed| self.listed_by(&indexed.event, now, display))
+            .filter_map(|indexed| self.listed_by(&indexed.event, now, display, within))
             .collect();
         let ahead = Window::new(now, Timestamp::MAX);
         let (mut coming, mut past): (Vec<Listed>, Vec<Listed>) = occurrence::merging_copies(found, &self.order)
@@ -119,13 +128,23 @@ impl Index {
     }
 
     /// The time `event` is listed by: its own, or a series' next within [`REACH`], else its last.
-    fn listed_by(&self, event: &Arc<Event>, now: Timestamp, display: &TimeZone) -> Option<Occurrence> {
-        if !matches!(event.series, Series::Recurring(_)) {
-            return Some(Occurrence::new(Arc::clone(event), event.time.clone(), event.series.instance_start()));
-        }
+    /// Within the days a search names, its first time in them, and nothing when it has none.
+    fn listed_by(
+        &self,
+        event: &Arc<Event>,
+        now: Timestamp,
+        display: &TimeZone,
+        within: Option<Window>,
+    ) -> Option<Occurrence> {
         let zone = |event: &Event| self.zones.get(&event.calendar).cloned();
         let own_rows = self.own_rows.get(&event.calendar).and_then(|series| series.get(event.remote.as_str()));
         let own_row = |start| own_rows.is_some_and(|starts| starts.contains(&start));
+        if let Some(within) = within {
+            return occurrence::first_in(event, within, false, display, zone, own_row);
+        }
+        if !matches!(event.series, Series::Recurring(_)) {
+            return Some(Occurrence::new(Arc::clone(event), event.time.clone(), event.series.instance_start()));
+        }
         let next = Window::new(now, now.saturating_add(REACH).unwrap_or(Timestamp::MAX));
         let last = Window::new(now.saturating_sub(REACH).unwrap_or(Timestamp::MIN), now);
         occurrence::first_in(event, next, false, display, zone, own_row)

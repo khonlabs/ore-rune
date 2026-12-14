@@ -85,6 +85,13 @@ pub(super) fn scene_delete_series(s: &mut App) {
     ore_feature_calendar::ask_to_delete(s);
 }
 
+/// Search Options over the week, holding the search for Ploy in December.
+pub(super) fn scene_search_options(s: &mut App) {
+    scene_calendar(s, CalendarView::Week);
+    s.calendar.half.search_for("ploy after:2026-12-01 before:2027-01-01");
+    s.calendar.half.open_search_options();
+}
+
 /// The demo account's calendars, read from its calendar service.
 pub(super) fn scene_read_calendars(s: &mut App) {
     let now = format::now();

@@ -2,8 +2,8 @@
 //! place of the page. Those coming up come first, the soonest at the top, then those past, the
 //! latest at the top, each under the day it starts. A press shows the event on its day and ends the
 //! search; so does moving the calendar to another page. Escape empties the field, and leaves it
-//! once it is empty. The calendar services can be asked for more, older events among them
-//! ([`services`]).
+//! once it is empty. The button beside it opens Search Options ([`options`]), a form that writes
+//! into it. The calendar services can be asked for more, older events among them ([`services`]).
 
 use std::rc::Rc;
 
@@ -25,7 +25,10 @@ use crate::look::{Look, faded_before};
 use crate::schedule::MEASURE;
 use crate::{CalendarHost, listing, when};
 
+mod options;
 mod services;
+
+pub(crate) use options::{Options, open as open_options};
 
 /// The field's height: a regular control's, as the mail list's search field is.
 const HEIGHT: f32 = 4.0 * space::GRID;
@@ -41,6 +44,8 @@ pub(crate) struct Search {
     found: Selector<Found>,
     /// What the calendar services' searches are asked for, for the field's words.
     service_words: Selector<Vec<String>>,
+    /// The form beside the field that writes into it.
+    options: Options,
 }
 
 impl Search {
@@ -82,8 +87,9 @@ impl Search {
     }
 }
 
-/// The search field, as wide as the sidebar it heads.
-pub(crate) fn field<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
+/// The search field, as wide as the sidebar it heads but for Search Options' button beside it,
+/// whose form hangs in `layer` while it is open.
+pub(crate) fn field<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let edit = &host.calendar_half().search.field;
     let mut input = TextInput::new(edit)
         .placeholder("Search Events")
@@ -98,12 +104,18 @@ pub(crate) fn field<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
             .clear_button_label("Clear Search")
             .on_action(|host: &mut H, _| host.calendar_half_mut().search.end());
     }
-    input
+    let input = input
         .on_edit(|host: &mut H| &mut host.calendar_half_mut().search.field)
         .on_key(key::<H>)
         .on_submit(|_: &mut H, tx: &mut Tx| tx.blur())
         .build(&scheme.kit)
-        .key("calendar-search")
+        .key("calendar-search");
+    row()
+        .w_full()
+        .gap(space::XS)
+        .center_y()
+        .child(col().grow(1.0).min_w(0.0).child(input))
+        .child(options::popover(host, scheme, layer))
 }
 
 /// Escape empties the field, or, empty, leaves it.
