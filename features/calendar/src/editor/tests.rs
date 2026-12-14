@@ -172,6 +172,31 @@ fn a_guest_typed_alone_is_a_change_that_saves() {
 }
 
 #[test]
+fn guest_permissions_are_ticked_in_the_editor_and_modify_holds_the_other_two() {
+    let mut rt = window(host(Kind::Week));
+    let standup = id(OWN, "Standup");
+    act(&mut rt, |host| actions::edit(host, &standup));
+    assert!(shown(&rt, &key("guest-permissions")));
+    let permissions = || ore_calendar::event::GuestPermissions::default();
+    assert_eq!(draft(&rt).unwrap().event().guest_permissions, permissions());
+
+    click(&mut rt, &key("guests-can-see"));
+    assert!(!draft(&rt).unwrap().event().guest_permissions.can_see_other_guests);
+    click(&mut rt, &key("guests-can-modify"));
+    let allowed = draft(&rt).unwrap().event().guest_permissions;
+    assert!(allowed.can_modify && allowed.can_invite_others && allowed.can_see_other_guests);
+    click(&mut rt, &key("guests-can-invite"));
+    assert!(draft(&rt).unwrap().event().guest_permissions.can_invite_others, "held while guests may modify it");
+
+    click(&mut rt, &key("save"));
+    if shown(&rt, "calendar-asking-send") {
+        click(&mut rt, "calendar-asking-send");
+    }
+    assert!(!shown(&rt, KEY));
+    assert!(event(&rt, &standup).guest_permissions.can_modify);
+}
+
+#[test]
 fn an_event_deleted_elsewhere_while_edited_keeps_what_was_written_as_saving_is_refused() {
     let mut rt = window(host(Kind::Week));
     let standup = id(OWN, "Standup");

@@ -2,13 +2,14 @@
 //! the person may, and a field to invite more by address, which suggests people as a name is
 //! typed ([`suggestions`](super::suggestions)). Addresses typed join the event when the person
 //! presses Return in the field, or saves; one that isn't an address says so under the field, and
-//! the event waits. Under them, Find a Time ([`find_time`]) lays their days side by side.
+//! the event waits. Under them, Find a Time ([`find_time`]), which lays their days side by side,
+//! and what the guests may do, where the person may say (Google Calendar's guest permissions).
 
-use ore_calendar::event::Attendee;
+use ore_calendar::event::{Attendee, GuestPermissions};
 use ore_ui::widgets::avatar;
 use ore_ui::{icons, space};
 use rune::{AutoComplete, El, Tx, col, row, text};
-use rune_kit::{Checkbox, IconButton, IconButtonVariant, TextInput};
+use rune_kit::{Checkbox, IconButton, IconButtonVariant, Kit, State, TextInput};
 
 use super::sections::{Sections, section as titled};
 use super::{Editor, Field, KEY, edit, find_time, suggestions};
@@ -61,6 +62,9 @@ pub(super) fn section<H: CalendarHost>(sections: &Sections<H>, layer: &mut Vec<E
     if find_time::account_to_ask(editor, sections.host).is_some() {
         parts.push(find_time::button::<H>(k));
     }
+    if sections.permissions().change_guest_permissions {
+        parts.push(permissions::<H>(k, draft.event().guest_permissions));
+    }
     Some(titled(k, "Guests", "guests", parts))
 }
 
@@ -101,6 +105,41 @@ fn row_of<H: CalendarHost>(sections: &Sections<H>, guest: &Attendee, manages: bo
         line = line.child(checkbox).child(remove);
     }
     line
+}
+
+/// What the guests may do, as `allowed` says: change the event, invite others, see who else comes.
+/// Who may change it may do both others, so those stay ticked, and can't be unticked, while they
+/// may.
+fn permissions<H: CalendarHost>(k: &Kit, allowed: GuestPermissions) -> El {
+    let choice =
+        |label: &str, name: &str, on: bool, held: bool, allow: fn(GuestPermissions, bool) -> GuestPermissions| {
+            let checkbox = Checkbox::new(on).label(label).on_toggle(move |host: &mut H| {
+                super::change(host, move |draft, _| {
+                    let permissions = allow(draft.event().guest_permissions, !on);
+                    draft.set_guest_permissions(permissions);
+                });
+            });
+            let checkbox = if held { checkbox.state(State::Disabled) } else { checkbox };
+            checkbox.build(k).key(format!("{KEY}-guests-can-{name}"))
+        };
+    let held = allowed.can_modify;
+    col()
+        .key(format!("{KEY}-guest-permissions"))
+        .w_full()
+        .gap(space::XS)
+        .child(text("Guests can").font(k.ty.caption()).color(k.c.text_muted))
+        .child(choice("Modify event", "modify", allowed.can_modify, false, |p, on| GuestPermissions {
+            can_modify: on,
+            ..p
+        }))
+        .child(choice("Invite others", "invite", allowed.can_invite_others, held, |p, on| GuestPermissions {
+            can_invite_others: on,
+            ..p
+        }))
+        .child(choice("See guest list", "see", allowed.can_see_other_guests, held, |p, on| GuestPermissions {
+            can_see_other_guests: on,
+            ..p
+        }))
 }
 
 /// Types `typed` in the open editor's guests field, after what it holds, and suggests people for
