@@ -37,11 +37,13 @@ pub struct CalendarMenu {
     at: PointerPress,
 }
 
-/// The sidebar, `footer` at its foot.
-pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, footer: El) -> El {
+/// The sidebar, `footer` at its foot; what hangs from its head, as Search Options does, is laid in
+/// `layer`.
+pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, footer: El, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     let calendars = host.calendars().calendars();
-    let head = col().w_full().gap(space::SM).child(search::field(host, scheme)).child(mini_month::view(host, scheme));
+    let head =
+        col().w_full().gap(space::SM).child(search::field(host, scheme, layer)).child(mini_month::view(host, scheme));
     let mut sidebar = Sidebar::new().label("Calendars").header(head);
     let mut waiting = Vec::new();
     for account in host.accounts() {

@@ -260,6 +260,11 @@ impl CalendarHalf {
         self.search.focus();
     }
 
+    /// Opens Search Options, holding what the search field asks for, as the button beside it does.
+    pub fn open_search_options(&mut self) -> bool {
+        search::open_options(self)
+    }
+
     /// Opens Go to Date…'s month on the day the page is made around, as the title, g and ⇧⌘T do, but
     /// leaves the keyboard where it is: for a look at it with no window to type in. False when it is
     /// open already.

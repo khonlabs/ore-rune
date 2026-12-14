@@ -128,6 +128,22 @@ fn a_search_with_no_word_to_look_for_finds_nothing() {
 }
 
 #[test]
+fn after_and_before_narrow_the_words_to_the_days_between() {
+    let events = [
+        event("a", "Sync early", "2026-12-01T09:00:00Z"),
+        event("b", "Sync mid", "2026-12-10T09:00:00Z"),
+        event("c", "Sync late", "2026-12-20T09:00:00Z"),
+        weekly("w", "Sync weekly", "2026-11-02T09:00:00Z", 20),
+    ];
+    assert_eq!(all(&events, "sync after:2026-12-05 before:2026-12-15"), ["Sync mid", "Sync weekly"]);
+    let found = find(&events, "weekly after:2027-01-01");
+    let first: Vec<_> = found.coming.iter().map(|o| o.instance).collect();
+    assert_eq!(first, [Some(InstanceStart::At(at("2027-01-04T09:00:00Z")))], "a series by its first time in them");
+    assert!(find(&events, "weekly after:2028-01-01").is_empty(), "nor one with none in them");
+    assert_eq!(all(&events, "sync before:2026-12-02"), ["Sync early", "Sync weekly"]);
+}
+
+#[test]
 fn coming_events_come_soonest_first_and_past_ones_by_the_latest_day_first() {
     let events = [
         event("a", "Sync later", "2026-12-20T09:00:00Z"),

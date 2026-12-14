@@ -21,7 +21,7 @@ fn found(id: &EventId) -> String {
 pub(super) fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(host.dark, Contrast::Standard);
     let mut layer = Vec::new();
-    let side = col().w(30.0 * space::GRID).h_full().padding(space::SM).child(field(host, scheme));
+    let side = col().w(30.0 * space::GRID).h_full().padding(space::SM).child(field(host, scheme, &mut layer));
     let navigation = navigation(host, scheme, 0.0, &mut layer);
     let page = crate::view(host, scheme, &mut layer);
     let main = col().grow(1.0).min_w(0.0).h_full().child(navigation).child(page);

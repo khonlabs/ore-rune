@@ -342,7 +342,7 @@ fn view(host: &Host, cx: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(host.dark, Contrast::of(cx));
     let mut layer = Vec::new();
     let footer = sidebar::add_calendar::button(host, scheme);
-    let side = col().w(SIDEBAR).h_full().child(sidebar::view(host, scheme, footer));
+    let side = col().w(SIDEBAR).h_full().child(sidebar::view(host, scheme, footer, &mut layer));
     let page = col().grow(1.0).min_w(0.0).h_full().child(super::view(host, scheme, &mut layer));
     overlays(host, scheme, &mut layer);
     rune_kit::root(row().w_full().h_full().child(side).child(page), layer)
