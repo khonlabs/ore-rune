@@ -80,7 +80,10 @@ fn the_custom_view_lays_out_the_days_chosen_from_the_day_and_steps_by_them() {
     assert_eq!(Kind::Week.label(CustomDays::Two), "Week");
     for days in CustomDays::ALL {
         assert_eq!(CustomDays::named(days.name()), Some(days));
-        assert_eq!(Page::new(Kind::Days, wednesday(), Weeks { days, ..SUNDAY_WEEKS }).days().len() as i32, days.count());
+        assert_eq!(
+            Page::new(Kind::Days, wednesday(), Weeks { days, ..SUNDAY_WEEKS }).days().len() as i32,
+            days.count()
+        );
     }
     assert_eq!(CustomDays::default(), CustomDays::Four);
 }

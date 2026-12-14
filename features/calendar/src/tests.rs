@@ -95,7 +95,11 @@ impl CalendarHost for Host {
     /// As the app does, with no languages for the system's weeks to follow: they start on Monday.
     fn make_calendar_choice(&mut self, choice: CalendarChoice) {
         self.choices.apply(choice);
-        let weeks = Weeks { first: self.choices.week_start.weekday(&[]), weekends: self.choices.weekends, days: self.choices.custom_days };
+        let weeks = Weeks {
+            first: self.choices.week_start.weekday(&[]),
+            weekends: self.choices.weekends,
+            days: self.choices.custom_days,
+        };
         self.half.browsing_mut().set_weeks(weeks);
     }
 

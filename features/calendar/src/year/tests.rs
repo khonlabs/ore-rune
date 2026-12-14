@@ -4,6 +4,7 @@ use ore_ui::{Contrast, Theme};
 use rune::Runtime;
 
 use super::*;
+use crate::CalendarChoice;
 use crate::tests::{Host, click, element, host, settle, shown, shows, texts, window};
 
 /// The numbers drawn inside the element keyed `key`, in the order they read.
@@ -117,21 +118,26 @@ fn a_days_number_keeps_its_size_while_it_fits_and_shrinks_no_further_than_reads(
     assert_eq!((nothing.number(ui).size, nothing.circle()), (SMALLEST_NUMBER, 0.0), "nothing to lay out yet");
 }
 
+/// What day `day`'s circle is filled with.
+fn circle(rt: &Runtime<Host>, day: Date) -> rune::Color {
+    let elements = rt.elements();
+    let key = format!("year-{day}");
+    let cell = elements.iter().position(|element| element.key.as_deref() == Some(key.as_str())).expect("shown");
+    elements.iter().find(|element| element.parent == Some(cell)).expect("its circle").fill
+}
+
 #[test]
-fn each_day_is_shaded_by_how_busy_it_is_and_a_free_day_is_not() {
-    let rt = window(host(Kind::Year));
+fn each_day_is_shaded_by_how_busy_it_is_once_chosen_and_a_free_day_is_not() {
+    let mut rt = window(host(Kind::Year));
     let accent = rt.state.theme.scheme(false, Contrast::Standard).kit.c.bg_accent;
     let busy = crate::busyness::count(&rt.state.store, date(2026, 12, 1), date(2026, 12, 31), &TimeZone::UTC, true);
-    let circle = |day: Date| {
-        let elements = rt.elements();
-        let key = format!("year-{day}");
-        let cell = elements.iter().position(|element| element.key.as_deref() == Some(key.as_str())).expect("shown");
-        elements.iter().find(|element| element.parent == Some(cell)).expect("its circle").fill
-    };
+    assert_eq!(circle(&rt, date(2026, 12, 10)).a, 0.0, "the year is plain until the person chooses otherwise");
+    rt.update(|host, _| host.make_calendar_choice(CalendarChoice::BusyYear(true)));
+    settle(&mut rt);
     for day in [date(2026, 12, 10), date(2026, 12, 11)] {
         let heat = Heat::of(busy[&day]).expect("a day with events");
-        assert_eq!(circle(day), accent.alpha(heat.alpha()), "{day}");
+        assert_eq!(circle(&rt, day), accent.alpha(heat.alpha()), "{day}");
     }
     assert!(!busy.contains_key(&date(2026, 12, 14)));
-    assert_eq!(circle(date(2026, 12, 14)).a, 0.0, "a free day stays plain");
+    assert_eq!(circle(&rt, date(2026, 12, 14)).a, 0.0, "a free day stays plain");
 }
