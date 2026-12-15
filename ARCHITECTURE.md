@@ -3031,7 +3031,7 @@ more" (event ของผู้ใช้เองที่ทับ, สี warn
   publish สร้าง tag และ GitHub Release ให้; หรือ Run workflow + publish;
   pull request ที่แก้ release ลองด้วย profile `release-quick` และไม่ publish; ไม่มี secret ของการ sign → Mac sign แบบ ad hoc
   (ตอนนี้ release แบบนี้: macOS ถามก่อนเปิดครั้งแรก และ keychain ถามใหม่หลังอัปเดตเพราะ ad hoc signature เปลี่ยนทุก build)
-  - `scripts/release/macos.sh` (runner `macos-15`) — build `aarch64-apple-darwin` (macOS 13+), ประกอบ `Ore.app` จาก
+  - `scripts/release/macos.sh` (runner `macos-15-intel`, cross-compile เพราะ runner arm64 ของ GitHub ขาดบ่อย) — build `aarch64-apple-darwin` (macOS 13+), ประกอบ `Ore.app` จาก
     `apps/desktop/bundle/`, sign แบบ ad hoc (`UNSIGNED=1`) หรือด้วย Developer ID ที่หมดอายุช้าสุด (hardened runtime; CI import
     .p12 ลง keychain ชั่วคราว) และ
     เช็กกับ requirement เดียวกับ updater, notarize (API key, Apple ID หรือ keychain profile) + staple app, zip ให้ updater,

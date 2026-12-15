@@ -141,7 +141,9 @@ jobs:
   macos:
     name: macOS
     needs: plan
-    runs-on: macos-15
+    # An Intel Mac, cross-compiling for Apple silicon (macos.sh builds aarch64-apple-darwin either way):
+    # GitHub's arm64 Macs ran short in December 2026 and turned jobs away after 15 minutes in the queue.
+    runs-on: macos-15-intel
     timeout-minutes: 120
     env:
       # Signed and notarized once the signing secrets are set; ad hoc until then.
