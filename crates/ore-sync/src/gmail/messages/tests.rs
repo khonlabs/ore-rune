@@ -1,4 +1,4 @@
-use ore_core::{Address, Flags, RemoteMailboxId};
+use ore_core::{Address, Category, Flags, RemoteMailboxId};
 use ore_mime::message::ParsedMessage;
 
 use super::*;
@@ -74,6 +74,16 @@ fn a_message_is_listed_from_what_gmail_says_of_it() {
     assert_eq!(header.flags, Flags::empty());
     let [file] = header.attachments.listed() else { panic!("{:?}", header.attachments) };
     assert_eq!((file.part.as_str(), file.name.as_str(), file.size, file.inline), ("2", "plan.pdf", 48_213, false));
+}
+
+#[test]
+fn gmails_category_for_a_message_stands_over_ores_guess() {
+    let mut message: Message = read(PLAN.as_bytes()).unwrap();
+    assert_eq!(header(&message, &places()).unwrap().category, Category::Primary, "CATEGORY_PERSONAL");
+    message.label_ids = ["INBOX", "CATEGORY_UPDATES"].map(str::to_owned).to_vec();
+    assert_eq!(header(&message, &places()).unwrap().category, Category::Updates, "though a person wrote it");
+    message.label_ids = vec!["SENT".to_owned()];
+    assert_eq!(header(&message, &places()).unwrap().category, Category::Primary, "none: Ore’s guess");
 }
 
 #[test]

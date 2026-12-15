@@ -42,6 +42,7 @@ fn header(remote: &str) -> Header {
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        category: ore_core::Category::Primary,
     }
 }
 

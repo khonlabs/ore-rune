@@ -353,6 +353,8 @@ impl State {
         property("String 0x1042", summary.in_reply_to.as_ref().map(|id| format!("<{id}>")));
         property("String 0x1039", (!summary.references.is_empty()).then(|| bracketed(&summary.references)));
         property("String {00020386-0000-0000-C000-000000000046} Name X-Ore-Draft-ID", summary.draft_id.clone());
+        let header = ore_mime::headers::Headers::parse(&kept.source[..ore_mime::part::header_boundary(&kept.source).0]);
+        property("String 0x1045", header.get("List-Unsubscribe").map(str::to_owned));
         let preview =
             String::from_utf8_lossy(&kept.source[ore_mime::part::header_boundary(&kept.source).1..]).trim().to_owned();
         Some(json!({

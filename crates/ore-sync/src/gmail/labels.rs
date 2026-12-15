@@ -3,14 +3,15 @@
 //! in their names. Each is a mailbox of the account, by the label's id.
 //!
 //! Other labels are marks, not places. Unread and Starred are a message's flags; Starred is also
-//! the account's Flagged, which follows the flag. Gmail's categories (the Inbox's tabs), chats and
-//! its other marks (superstars) are left out. Gmail has no label for All Mail, every message
+//! the account's Flagged, which follows the flag. Gmail's categories (the Inbox's tabs) are a
+//! message's category as it comes in; chats and its other marks (superstars) are left out. Gmail
+//! has no label for All Mail, every message
 //! outside Spam and Trash: its mailbox is made here, by an id no label has, and never named to
 //! Gmail.
 
 use std::collections::HashSet;
 
-use ore_core::{Flags, MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
+use ore_core::{Category, Flags, MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
 use serde::Deserialize;
 
 use super::api::{Api, cost};
@@ -25,6 +26,15 @@ pub(super) const STARRED: &str = "STARRED";
 
 /// All Mail's id: Ore's own, since Gmail has no label for it.
 pub(super) const ALL_MAIL: &str = "ore:all-mail";
+
+/// Gmail's labels for its categories, the tabs of its Inbox.
+const CATEGORIES: [(&str, Category); 5] = [
+    ("CATEGORY_PERSONAL", Category::Primary),
+    ("CATEGORY_PROMOTIONS", Category::Promotions),
+    ("CATEGORY_SOCIAL", Category::Social),
+    ("CATEGORY_UPDATES", Category::Updates),
+    ("CATEGORY_FORUMS", Category::Forums),
+];
 
 /// Gmail's labels for its places, and what each is for.
 const PLACES: [(&str, MailboxRole); 6] = [
@@ -145,6 +155,11 @@ fn place(label: &str) -> Option<MailboxRole> {
 pub(super) fn flags(labels: &[String]) -> Flags {
     let has = |label: &str| labels.iter().any(|on| on == label);
     Flags::empty().with(Flags::SEEN, !has(UNREAD)).with(Flags::FLAGGED, has(STARRED)).with(Flags::DRAFT, has(DRAFT))
+}
+
+/// The category Gmail sorted a message under `labels` into, if it did.
+pub(super) fn category(labels: &[String]) -> Option<Category> {
+    CATEGORIES.iter().find(|(id, _)| labels.iter().any(|label| label == id)).map(|&(_, category)| category)
 }
 
 /// The labels that set the flags `set` and clear those `clear` mean to Gmail: to put on, and to

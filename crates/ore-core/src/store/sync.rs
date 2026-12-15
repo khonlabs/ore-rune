@@ -174,8 +174,9 @@ impl MailStore {
                 // A server says a message's size again each time it lists it; one Ore kept before
                 // it kept sizes learns it so.
                 let size = new.size.or(message.size);
-                if message.preview != new.preview || message.size != size {
-                    let message = Message { preview: new.preview, size, ..message.clone() };
+                // A server that sorts mail itself may sort a message again.
+                if message.preview != new.preview || message.size != size || message.category != new.category {
+                    let message = Message { preview: new.preview, size, category: new.category, ..message.clone() };
                     self.put(message);
                 }
                 self.show_server_state(account, id, copy);
@@ -420,6 +421,7 @@ fn arriving(account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Ne
         thread_hint: header.thread_hint,
         size: header.size,
         attachments: header.attachments,
+        category: header.category,
     }
 }
 

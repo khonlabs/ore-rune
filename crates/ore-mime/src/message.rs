@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use ore_core::{Address, Header, InlineImage, RemoteRef, single_line};
+use ore_core::{Address, Header, InlineImage, RemoteRef, Traits, single_line};
 
 use crate::address;
 use crate::content_id;
@@ -200,6 +200,22 @@ fn file_name(leaf: &Leaf) -> String {
     name.to_owned()
 }
 
+/// What `headers` say of how their message was sent (RFC 2369's list fields, RFC 3834's
+/// `Auto-Submitted`, and the `Precedence` bulk mailers have long set).
+fn traits(headers: &Headers) -> Traits {
+    // `List-Post: NO` says the list takes no posts: an announcement list, not a discussion.
+    let first_word = |name: &str| {
+        headers.get(name).map(|value| value.split([';', '(']).next().unwrap_or("").trim().to_ascii_lowercase())
+    };
+    let discussion = first_word("List-Post").is_some_and(|post| !post.is_empty() && post != "no");
+    let precedence = first_word("Precedence");
+    let bulk = headers.get("List-Unsubscribe").is_some()
+        || headers.get("List-Id").is_some()
+        || precedence.is_some_and(|precedence| matches!(precedence.as_str(), "bulk" | "list" | "junk"));
+    let automated = first_word("Auto-Submitted").is_some_and(|submitted| !submitted.is_empty() && submitted != "no");
+    Traits { discussion, bulk, automated }
+}
+
 /// Leaves by part id; the first of any repeated id.
 fn leaves_by_id<'p, 'a>(root: &'p Part<'a>) -> HashMap<&'p str, &'p Part<'a>> {
     let mut leaves = HashMap::new();
@@ -227,6 +243,8 @@ pub struct HeaderSummary {
     pub references: Vec<String>,
     /// `X-Ore-Draft-ID`: the draft a saved copy belongs to, across its saves.
     pub draft_id: Option<String>,
+    /// How it was sent: through a list, to many at once, by a program.
+    pub traits: Traits,
     /// `multipart/mixed`, which usually means files.
     pub likely_has_attachments: bool,
 }
@@ -247,6 +265,7 @@ impl HeaderSummary {
             in_reply_to: ids("In-Reply-To").into_iter().next(),
             references: address::trim_references(ids("References")),
             draft_id: headers.get("X-Ore-Draft-ID").map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned),
+            traits: traits(headers),
             likely_has_attachments: headers
                 .get("Content-Type")
                 .is_some_and(|value| Params::parse(value).value == "multipart/mixed"),

@@ -1,4 +1,4 @@
-use ore_core::{Directory, Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, SyncScope};
+use ore_core::{Category, Directory, Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security, SyncScope};
 
 use super::*;
 
@@ -42,6 +42,7 @@ fn every_kind_reads_back_by_its_name() {
         MailboxRole::Trash,
         MailboxRole::Custom,
     ]);
+    round_trip(&Category::ALL);
 }
 
 #[test]

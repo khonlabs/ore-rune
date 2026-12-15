@@ -1,6 +1,6 @@
 use crate::address::{is_envelope_path, same_email};
 use crate::server::Servers;
-use crate::{AccountId, Address, Filter};
+use crate::{AccountId, Address, Category, Filter};
 
 /// Where an account's mail lives, and what it takes to reach it. The UI shows the provider's name
 /// and mark; behaviour keys off [`Organization`] and mailbox roles, never off which provider it is.
@@ -158,6 +158,17 @@ pub struct Account {
     pub filters: Vec<Filter>,
     /// The addresses whose mail to it goes to Junk as it comes, as the person wrote them.
     pub blocked: Vec<String>,
+    /// The senders the person sorted into a tab of the Inbox, in the order they sorted them: all
+    /// their mail to it shows there, whatever it came in as.
+    pub sorted: Vec<SortedSender>,
+}
+
+/// A sender the person sorted into a tab of the Inbox ([`crate::Action::Sort`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SortedSender {
+    /// Their address, as their mail names it.
+    pub email: String,
+    pub category: Category,
 }
 
 impl Account {
@@ -173,6 +184,7 @@ impl Account {
             signature: String::new(),
             filters: Vec::new(),
             blocked: Vec::new(),
+            sorted: Vec::new(),
         }
     }
 
@@ -203,6 +215,22 @@ impl Account {
         let mut list: Vec<String> = self.blocked.iter().filter(|b| !same_email(b, email)).cloned().collect();
         if blocked {
             list.push(email.trim().to_owned());
+        }
+        list
+    }
+
+    /// The tab the person sorted mail from `email` to the account into, when they did.
+    pub fn sorts(&self, email: &str) -> Option<Category> {
+        self.sorted.iter().find(|sorted| same_email(&sorted.email, email)).map(|sorted| sorted.category)
+    }
+
+    /// The senders sorted, with `email` sorted into `category` last, or sorted no more (`None`).
+    /// Each address counts once, whatever its case.
+    pub fn sorting(&self, email: &str, category: Option<Category>) -> Vec<SortedSender> {
+        let mut list: Vec<SortedSender> =
+            self.sorted.iter().filter(|sorted| !same_email(&sorted.email, email)).cloned().collect();
+        if let Some(category) = category {
+            list.push(SortedSender { email: email.trim().to_owned(), category });
         }
         list
     }
@@ -262,6 +290,7 @@ impl Account {
             AccountEdit::Signature(signature) => set(&mut self.signature, signature),
             AccountEdit::Filters(filters) => set(&mut self.filters, filters),
             AccountEdit::Blocked(blocked) => set(&mut self.blocked, blocked),
+            AccountEdit::Sorted(sorted) => set(&mut self.sorted, sorted),
         }
     }
 
@@ -330,6 +359,9 @@ pub enum AccountEdit {
     Filters(Vec<Filter>),
     /// The addresses it blocks, in place of those it blocked ([`Account::blocking`]).
     Blocked(Vec<String>),
+    /// The senders sorted into tabs of its Inbox, in place of those sorted
+    /// ([`Account::sorting`]).
+    Sorted(Vec<SortedSender>),
 }
 
 /// Whether `entry` is an address a server could take mail for: one `@`, and a dotted domain.

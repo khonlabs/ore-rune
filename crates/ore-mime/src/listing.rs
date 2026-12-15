@@ -5,7 +5,7 @@
 //! whole: the same people, subject and files, under the same part ids.
 
 use jiff::Timestamp;
-use ore_core::{DraftId, Flags, Header, RemoteRef};
+use ore_core::{Category, DraftId, Flags, Header, RemoteRef};
 
 use crate::charset;
 use crate::headers::Headers;
@@ -36,7 +36,8 @@ pub fn preview(start: &[u8], encoding: TransferEncoding, charset: Option<&str>, 
     text::snippet(&plain, text::PREVIEW_LEN)
 }
 
-/// The header a list shows, from what the message's header block says and what its body gives.
+/// The header a list shows, from what the message's header block says and what its body gives;
+/// its category Ore's guess from how it was sent, for a server that sorts mail to put right.
 pub(crate) fn header_of(
     summary: HeaderSummary,
     preview: String,
@@ -44,10 +45,12 @@ pub(crate) fn header_of(
     reference: RemoteRef,
     received: Timestamp,
 ) -> Header {
+    let from = summary.from.into_iter().next().unwrap_or_default();
+    let category = Category::guess(&from, &summary.subject, summary.traits);
     Header {
         reference,
         mailboxes: Vec::new(),
-        from: summary.from.into_iter().next().unwrap_or_default(),
+        from,
         to: summary.to,
         cc: summary.cc,
         bcc: summary.bcc,
@@ -63,6 +66,7 @@ pub(crate) fn header_of(
         size: None,
         attachments: attachments.into(),
         draft_id: summary.draft_id.map(DraftId::new),
+        category,
     }
 }
 

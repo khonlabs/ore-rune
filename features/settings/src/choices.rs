@@ -1,6 +1,7 @@
 //! What the person chooses in Settings for the whole app: how it looks, whether pictures on the
 //! web load unasked, whether conversations read as threads or as chats and which end of a chat
-//! is newest, how long a message sent can be taken back, whether Ore's icon counts the
+//! is newest, which tabs the Inbox has, how long a message sent can be taken back, whether Ore's
+//! icon counts the
 //! mail unread, whether Ore tells of new mail and alerts before events in the system's
 //! notifications, and whether single keys act on mail. The host keeps them between launches, in
 //! the plain terms each names itself by, and hands them back as Ore starts; it carries each out
@@ -8,6 +9,7 @@
 
 use std::time::Duration;
 
+use ore_core::Tabs;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
 use rune::ColorScheme;
@@ -37,6 +39,8 @@ pub struct Choices {
     /// Whether the message list shows one row a conversation, as Gmail does, rather than one a
     /// message.
     pub group_conversations: bool,
+    /// Which categories have tabs of their own over an inbox's rows, beside All and Primary.
+    pub inbox_tabs: Tabs,
     /// Whether single keys (e archives, r replies…) act on mail while nothing takes typing. The
     /// chords with ⌘ always work.
     pub single_keys: bool,
@@ -44,14 +48,17 @@ pub struct Choices {
 
 impl Choices {
     /// The defaults: the system's appearance, pictures on the web on request, senders' logos,
-    /// conversations as threads and the list by conversation, the newest message at the top of a chat, five seconds to take a message back, the unread count on the icon, notifications of new
-    /// mail, alerts before events, single keys on.
+    /// conversations as threads and the list by conversation, Gmail's tabs over the Inbox
+    /// (Promotions, Social, Updates), the newest message at the top of a chat, five seconds to
+    /// take a message back, the unread count on the icon, notifications of new mail, alerts
+    /// before events, single keys on.
     pub const DEFAULT: Self = Self {
         appearance: Appearance::System,
         remote_content: RemoteContent::Ask,
         sender_logos: true,
         conversation_view: ConversationView::Thread,
         group_conversations: true,
+        inbox_tabs: Tabs::DEFAULT,
         chat_order: ChatOrder::NewestFirst,
         undo_send: UNDO_SEND_CHOICES[1],
         unread_badge: true,
@@ -69,6 +76,7 @@ pub enum Choice {
     SenderLogos(bool),
     ConversationView(ConversationView),
     GroupConversations(bool),
+    InboxTabs(Tabs),
     ChatOrder(ChatOrder),
     UndoSend(Duration),
     UnreadBadge(bool),
@@ -85,6 +93,7 @@ impl Choices {
             Choice::SenderLogos(on) => self.sender_logos = on,
             Choice::ConversationView(view) => self.conversation_view = view,
             Choice::GroupConversations(on) => self.group_conversations = on,
+            Choice::InboxTabs(tabs) => self.inbox_tabs = tabs,
             Choice::ChatOrder(order) => self.chat_order = order,
             Choice::UndoSend(undo_send) => self.undo_send = undo_send,
             Choice::UnreadBadge(on) => self.unread_badge = on,

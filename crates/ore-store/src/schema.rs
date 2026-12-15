@@ -2,8 +2,10 @@
 //! records how far it has come in SQLite's `user_version`; each step runs in the same transaction
 //! as the record that it ran, so a file is always at one version or the next.
 
-use rusqlite::Connection;
+use ore_core::{Address, Category, Traits};
+use rusqlite::{Connection, params};
 
+use crate::codec::{Field, Tagged};
 use crate::{Error, search};
 
 /// A step that brings a file from one version to the next.
@@ -35,6 +37,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(V22)?),
     |c| Ok(c.execute_batch(V23)?),
     |c| Ok(c.execute_batch(V24)?),
+    v25,
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -582,10 +585,47 @@ ALTER TABLE account ADD COLUMN filters TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE account ADD COLUMN blocked TEXT NOT NULL DEFAULT '';
 ";
 
+/// The tab of the Inbox each message came in for (ore_core's Message::category, by its tag), and the
+/// senders the person sorted into one, with their account (ore_core's Account::sorted, sorted.rs).
+const V25: &str = "
+ALTER TABLE message ADD COLUMN category TEXT NOT NULL DEFAULT 'primary';
+ALTER TABLE account ADD COLUMN sorted TEXT NOT NULL DEFAULT '[]';
+";
+
 /// The indexes search finds bodies' words in, filled from the mail already there.
 fn v2(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(V2)?;
     search::index_all(connection)
+}
+
+/// Each message's category, where mail kept before has one: Ore's guess from what was kept of it,
+/// who sent it about what, and whether its body said how to leave its list.
+fn v25(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(V25)?;
+    let mut statement = connection.prepare(
+        "SELECT message.id, message.subject, address.name, address.email, body.unsubscribe IS NOT NULL
+         FROM message
+         LEFT JOIN address ON address.message = message.id AND address.field = ?1 AND address.position = 0
+         LEFT JOIN body ON body.message = message.id",
+    )?;
+    let mut sorted = Vec::new();
+    let mut rows = statement.query([Field::From.code()])?;
+    while let Some(row) = rows.next()? {
+        let from = Address {
+            name: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            email: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+        };
+        let traits = Traits { bulk: row.get(4)?, ..Traits::default() };
+        let category = Category::guess(&from, &row.get::<_, String>(1)?, traits);
+        if category != Category::Primary {
+            sorted.push((row.get::<_, i64>(0)?, category));
+        }
+    }
+    let mut sort = connection.prepare("UPDATE message SET category = ?2 WHERE id = ?1")?;
+    for (id, category) in sorted {
+        sort.execute(params![id, category.tag()])?;
+    }
+    Ok(())
 }
 
 /// Brings the database up to the last step's version, refusing a file a newer Ore made: this one

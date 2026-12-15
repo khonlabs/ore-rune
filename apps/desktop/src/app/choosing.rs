@@ -27,8 +27,10 @@ impl App {
 
     /// Opens `message` in the reader wherever it is: one of the conversation open is opened up
     /// in it, the list left as it is, and any other where the list shows it
-    /// ([`App::scope_showing`]). Nothing once it is gone.
+    /// ([`App::scope_showing`]), under its tab when the inbox open shows tabs. Nothing once it is
+    /// gone.
     pub(crate) fn go_to(&mut self, message: MessageId) {
+        message_list::reveal(self, message);
         let Some(scope) = self.scope_showing(message) else { return };
         let beside = self.selection.open().is_some_and(|open| self.store.conversation(open).contains(&message));
         if !beside {

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Attachment, Body, Draft, DraftId, Flags, MailStore, MailboxRole, Message, MessageId, NewMessage,
+    Attachment, Body, Category, Draft, DraftId, Flags, MailStore, MailboxRole, Message, MessageId, NewMessage,
     OutgoingAttachment, Stamp, StoreError, filename,
 };
 
@@ -58,6 +58,7 @@ impl MailStore {
             thread_hint: None,
             size: None,
             attachments: draft.files.iter().enumerate().map(|(index, file)| attachment(index, file)).collect(),
+            category: Category::Primary,
         };
         let (account_id, on_server) = (account.id, drafts.remote.is_some());
 

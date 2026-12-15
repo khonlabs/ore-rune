@@ -27,6 +27,7 @@ mod requests;
 mod search;
 mod servers;
 mod snoozing;
+mod sorting;
 mod sync;
 mod threading;
 mod uploads;
@@ -38,6 +39,7 @@ pub use accounts::PendingWork;
 pub use apply::Undo;
 pub use conversations::{Gathered, Gathering};
 pub use journal::{AccountRecord, Changes};
+pub use sorting::TabCounts;
 pub use threading::{base_subject, normalize_message_id};
 
 use index::Index;
@@ -408,6 +410,7 @@ impl MailStore {
             thread_hint: new.thread_hint,
             size: new.size,
             attachments: new.attachments,
+            category: new.category,
         };
         self.put(message);
     }

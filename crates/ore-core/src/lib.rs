@@ -9,6 +9,7 @@ pub mod adding;
 mod address;
 pub mod avatar;
 mod body;
+pub mod category;
 mod change;
 pub mod chat;
 pub mod compose;
@@ -45,13 +46,14 @@ pub mod thread_search;
 mod unsubscribe;
 mod upload;
 
-pub use account::{Account, AccountEdit, Directory, Organization, Provider, Revocation, SenderAlias};
+pub use account::{Account, AccountEdit, Directory, Organization, Provider, Revocation, SenderAlias, SortedSender};
 pub use address::{
     Address, Typed, addr_spec, ascii_domain, breaks_line, choosing_entry, ends_line, finished_entries,
     is_complete_address, is_envelope_path, joined_lines, parse_typed, pasted_entries, phrase, same_email, single_line,
     typing_entry, unescape_quoted_pairs, with_entries,
 };
 pub use body::{Body, Content, InlineImage};
+pub use category::{Category, Tabs, Traits};
 pub use change::{Change, Placement, Refile};
 pub use compose::Answer;
 pub use document::Document;
@@ -79,8 +81,8 @@ pub use selection::{Carried, Selection};
 pub use server::{Protocol, Security, Server, Servers};
 pub use server_search::{SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
 pub use store::{
-    AccountRecord, Changes, Gathered, Gathering, MailStore, PendingWork, Saved, StoreError, Undo, base_subject,
-    normalize_message_id,
+    AccountRecord, Changes, Gathered, Gathering, MailStore, PendingWork, Saved, StoreError, TabCounts, Undo,
+    base_subject, normalize_message_id,
 };
 pub use sync::ServerError;
 pub use thread_search::ThreadSearch;

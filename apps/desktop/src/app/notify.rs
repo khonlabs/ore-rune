@@ -24,6 +24,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use ore_core::new_mail::{self, Announcement, Notice, Posted, Told};
 use ore_core::{AccountId, Action, Answer, MailIntent, MailStore, MailboxRole, MessageId, Platform, Scope, Timestamp};
 use ore_feature_composer::{self as composer, Request};
+use ore_feature_message_list as message_list;
 use ore_feature_settings::NotificationAccess;
 use rune::Tx;
 use rune_notify::{Click, Notification, Permission};
@@ -339,6 +340,7 @@ impl App {
     /// since, Ore comes forward as it is.
     fn show_notified(&mut self, message: MessageId, answer: Option<Answer>) {
         self.show_mail();
+        message_list::reveal(self, message);
         if let Some(scope) = self.scope_showing(message) {
             self.open_scope(scope);
             self.open_message(message);

@@ -1,4 +1,4 @@
-use ore_core::{MailboxId, Undo, fixture};
+use ore_core::{Category, MailboxId, Undo, fixture};
 
 use super::*;
 use crate::app::history::{Change, History};
@@ -100,6 +100,7 @@ fn a_notice_says_where_the_mail_went() {
     assert_eq!(said(Action::Move { to: MailboxId(404), from: None }, 1), None);
     assert_eq!(said(Action::Flag(true), 1), None, "a flag shows where it was set");
     assert_eq!(said(Action::DeleteForever, 1), None, "nothing to take back");
+    assert_eq!(said(Action::Sort(Category::Promotions), 1).as_deref(), Some("Moved to Promotions"));
 
     // By conversation, the notice counts conversations, however many messages each holds.
     let conversations = |action: Action, count| what_changed(&store, &action, Counted::Conversations(count));

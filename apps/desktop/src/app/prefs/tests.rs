@@ -1,7 +1,7 @@
 use std::fs;
 
 use ore_core::chat::{ChatOrder, ConversationView};
-use ore_core::fixture;
+use ore_core::{Category, fixture};
 use ore_feature_settings::UNDO_SEND_CHOICES;
 
 use super::*;
@@ -45,6 +45,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         sender_logos: false,
         conversation_view: ConversationView::Chat,
         group_conversations: false,
+        inbox_tabs: Tabs::NONE.with(Category::Forums, true),
         chat_order: ChatOrder::OldestFirst,
         undo_send: UNDO_SEND_CHOICES[4],
         unread_badge: false,
@@ -58,6 +59,7 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
         Choice::SenderLogos(chosen.sender_logos),
         Choice::ConversationView(chosen.conversation_view),
         Choice::GroupConversations(chosen.group_conversations),
+        Choice::InboxTabs(chosen.inbox_tabs),
         Choice::ChatOrder(chosen.chat_order),
         Choice::UndoSend(chosen.undo_send),
         Choice::UnreadBadge(chosen.unread_badge),
@@ -87,6 +89,9 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     for kept in written {
         assert!(file.contains(kept), "{kept} in {file}");
     }
+    let tabs = &file[file.find(r#""inbox.tabs""#).expect("the tabs kept")..];
+    let list = &tabs[tabs.find('[').unwrap()..=tabs.find(']').unwrap()];
+    assert_eq!(list.split_whitespace().collect::<String>(), r#"["forums"]"#, "the tabs by their names");
 }
 
 #[test]

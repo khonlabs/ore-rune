@@ -12,8 +12,8 @@ use super::drafts::{attachment, part};
 use crate::outbox::{self, Effect, Event, Failure, Phase, Queued, SentCopy};
 use crate::request::{self, Stage};
 use crate::{
-    AccountId, Body, Draft, Flags, MailStore, MailboxRole, MessageId, NewMessage, OutboxId, ServerError, Stamp,
-    StoreError,
+    AccountId, Body, Category, Draft, Flags, MailStore, MailboxRole, MessageId, NewMessage, OutboxId, ServerError,
+    Stamp, StoreError,
 };
 
 impl MailStore {
@@ -253,6 +253,7 @@ impl MailStore {
             thread_hint: None,
             size: None,
             attachments: draft.files.iter().enumerate().map(|(index, file)| attachment(index, file)).collect(),
+            category: Category::Primary,
         };
         let id = MessageId(self.next_message + 1);
         // Its account and its Sent are there, found above: nothing else refuses a message.

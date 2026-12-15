@@ -221,6 +221,7 @@ fn message() -> Message {
             ..Attachment::default()
         }]
         .into(),
+        category: crate::Category::Primary,
     }
 }
 

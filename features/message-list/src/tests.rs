@@ -15,7 +15,7 @@ use super::*;
 pub(crate) struct Host {
     theme: Theme,
     pub(crate) store: MailStore,
-    scope: Scope,
+    pub(crate) scope: Scope,
     selection: Selection,
     pub(crate) list: MessageList,
     bodies: BodyTexts,
@@ -48,6 +48,10 @@ pub(crate) struct Host {
     logos: HashMap<String, Image>,
     /// What was let go on what takes mail beside the list ([`window_beside_taker`]), each time.
     pub(crate) taken: Vec<Vec<MessageId>>,
+    /// The tabs over an inbox's rows: none unless a test keeps some.
+    pub(crate) tabs: Tabs,
+    /// What the list sorted into which tab, each time.
+    pub(crate) sorted: Vec<(Vec<MessageId>, Category)>,
 }
 
 impl MessageListHost for Host {
@@ -145,6 +149,17 @@ impl MessageListHost for Host {
     fn logo(&self, email: &str) -> Option<&Image> {
         self.logos.get(email)
     }
+
+    fn tabs(&self) -> Tabs {
+        self.tabs
+    }
+
+    /// Sorts them in the store too, as the app's would.
+    fn sort(&mut self, messages: &[MessageId], category: Category) {
+        self.sorted.push((messages.to_vec(), category));
+        let intent = MailIntent::new(Action::Sort(category), messages.iter().copied());
+        self.store.apply(&intent, fixture::DAY0).unwrap();
+    }
 }
 
 pub(crate) fn host(scope: Scope) -> Host {
@@ -178,6 +193,8 @@ pub(crate) fn host(scope: Scope) -> Host {
         mores: Vec::new(),
         logos: HashMap::new(),
         taken: Vec::new(),
+        tabs: Tabs::NONE,
+        sorted: Vec::new(),
     }
 }
 

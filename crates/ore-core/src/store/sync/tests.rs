@@ -95,6 +95,7 @@ pub(in crate::store) fn header(remote: &str, mailboxes: &[&str], seconds: i64) -
         size: None,
         attachments: Attachments::default(),
         draft_id: None,
+        category: crate::Category::Primary,
     }
 }
 

@@ -46,6 +46,37 @@ fn a_decoded_line_break_never_reaches_the_subject() {
     assert_eq!(summary.subject, "a  b");
 }
 
+#[test]
+fn how_a_message_was_sent_is_read_from_its_list_and_bulk_fields() {
+    let traits = |fields: &str| HeaderSummary::of_message(format!("From: a@x.com\r\n{fields}\r\n").as_bytes()).traits;
+    assert_eq!(traits(""), Traits::default(), "a person’s mail says none of it");
+    let group = traits("List-Id: <rust.lists.example>\r\nList-Post: <mailto:rust@lists.example>\r\n");
+    assert!(group.discussion && group.bulk && !group.automated);
+    let announcements = traits("List-Id: <news.example>\r\nList-Post: NO (posting not allowed)\r\n");
+    assert!(!announcements.discussion && announcements.bulk, "a list no one writes to");
+    assert!(traits("List-Unsubscribe: <https://x.com/leave>\r\n").bulk);
+    assert!(traits("Precedence: Bulk\r\n").bulk && traits("Precedence: list\r\n").bulk);
+    assert!(!traits("Precedence: first-class\r\n").bulk);
+    assert!(traits("Auto-Submitted: auto-generated\r\n").automated);
+    assert!(!traits("Auto-Submitted: no\r\n").automated, "a person sent it");
+}
+
+#[test]
+fn a_message_comes_in_as_the_category_its_sending_says() {
+    let listed =
+        |source: &str| ParsedMessage::parse(source.as_bytes()).listed(RemoteRef::new("1"), Timestamp::UNIX_EPOCH);
+    let person = listed("From: Ploy <ploy@ore.example>\r\nSubject: Lunch?\r\n\r\nFriday?\r\n");
+    assert_eq!(person.category, ore_core::Category::Primary);
+    let offer = listed(
+        "From: Shop <hello@shop.example>\r\nSubject: 30% off today\r\nList-Unsubscribe: <https://shop.example/x>\r\n\r\nDeals\r\n",
+    );
+    assert_eq!(offer.category, ore_core::Category::Promotions);
+    let forum = listed(
+        "From: Mika <mika@ore.example>\r\nSubject: Re: async traits\r\nList-Post: <mailto:rust@lists.example>\r\n\r\nYes\r\n",
+    );
+    assert_eq!(forum.category, ore_core::Category::Forums);
+}
+
 /// The summary read from the header block alone is the one the whole message gives.
 #[test]
 fn the_header_block_alone_gives_the_same_summary() {

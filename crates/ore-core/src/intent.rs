@@ -1,6 +1,6 @@
 use jiff::Timestamp;
 
-use crate::{MailboxId, MessageId};
+use crate::{Category, MailboxId, MessageId};
 
 /// A change the person asked for, in their terms. The store turns it into mechanics for each
 /// message's account: archiving takes the Inbox label off a Gmail message but moves an IMAP one to
@@ -53,6 +53,9 @@ pub enum Action {
     /// Muted, its conversation out of the inbox as Archive files it and kept out of it as more
     /// comes; or no longer muted, left where it is ([`crate::MailStore::keep_muted_out`]).
     Mute(bool),
+    /// Into a tab of the Inbox, with all the mail of their senders, that comes and that is here,
+    /// left where it is filed ([`crate::Account::sorted`]). Ore's alone: no server hears of it.
+    Sort(Category),
     /// Gone for good. Can't be undone.
     DeleteForever,
 }

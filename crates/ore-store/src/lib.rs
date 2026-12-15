@@ -43,6 +43,7 @@ mod scrub;
 mod search;
 mod secrets;
 mod snoozes;
+mod sorted;
 
 use std::fmt;
 use std::io::Write;

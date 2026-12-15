@@ -15,8 +15,8 @@ use ore_core::selection::Event;
 use ore_core::server_search;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountEdit, AccountId, Address, Answer, Document, Draft, DraftId, Filter, MailIntent, MailStore,
-    MessageId, OutboxId, Prefill, Scope, SearchQuery, Selection, ServerError, Timestamp, Unsubscribe,
+    Account, AccountEdit, AccountId, Action, Address, Answer, Category, Document, Draft, DraftId, Filter, MailIntent,
+    MailStore, MessageId, OutboxId, Prefill, Scope, SearchQuery, Selection, ServerError, Tabs, Timestamp, Unsubscribe,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_assistant::{Asked, AssistantHost, Drafted, Panel};
@@ -404,6 +404,14 @@ impl MessageListHost for App {
     fn logo(&self, email: &str) -> Option<&Image> {
         App::logo(self, email)
     }
+
+    fn tabs(&self) -> Tabs {
+        self.choices.inbox_tabs
+    }
+
+    fn sort(&mut self, messages: &[MessageId], category: Category) {
+        self.perform(MailIntent::new(Action::Sort(category), messages.iter().copied()));
+    }
 }
 
 impl OverviewHost for App {
@@ -451,6 +459,10 @@ impl ReaderHost for App {
 
     fn conversations(&self) -> bool {
         self.choices.group_conversations
+    }
+
+    fn tabs(&self) -> Tabs {
+        self.choices.inbox_tabs
     }
 
     fn stood_for(&self, chosen: &[MessageId]) -> Vec<MessageId> {
