@@ -20,7 +20,7 @@ use crate::codec::{Field, IMAP, SMTP, Tagged, key, list, micros, provider_tag, s
 use crate::enclosures::{self, Pictures};
 use crate::pictures::{self, Holder};
 use crate::{Error, chats, mutes, outbox, requests, scrub, search, secrets, snoozes};
-use crate::{filters, formattings};
+use crate::{filters, formattings, sorted};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for record in changes.accounts() {
@@ -74,10 +74,10 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
     let id = key(account.id.0)?;
     tx.prepare_cached(
         "INSERT INTO account (id, position, provider, organization, email, display_name, nickname, signature,
-             filters, blocked)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             filters, blocked, sorted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (id) DO UPDATE SET position = ?2, provider = ?3, organization = ?4, email = ?5,
-             display_name = ?6, nickname = ?7, signature = ?8, filters = ?9, blocked = ?10",
+             display_name = ?6, nickname = ?7, signature = ?8, filters = ?9, blocked = ?10, sorted = ?11",
     )?
     .execute(params![
         id,
@@ -90,6 +90,7 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
         account.signature,
         filters::column(&account.filters),
         list(&account.blocked),
+        sorted::column(&account.sorted),
     ])?;
 
     tx.prepare_cached("DELETE FROM alias WHERE account = ?1")?.execute([id])?;
@@ -146,10 +147,11 @@ fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
         tx.prepare_cached("SELECT preview FROM message WHERE id = ?1")?.query_row([id], |row| row.get(0)).optional()?;
     tx.prepare_cached(
         "INSERT INTO message (id, account, subject, preview, received, flags, message_id, in_reply_to, refs,
-             thread_hint, unlisted_files, size)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             thread_hint, unlisted_files, size, category)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT (id) DO UPDATE SET account = ?2, subject = ?3, preview = ?4, received = ?5, flags = ?6,
-             message_id = ?7, in_reply_to = ?8, refs = ?9, thread_hint = ?10, unlisted_files = ?11, size = ?12",
+             message_id = ?7, in_reply_to = ?8, refs = ?9, thread_hint = ?10, unlisted_files = ?11, size = ?12,
+             category = ?13",
     )?
     .execute(params![
         id,
@@ -165,6 +167,7 @@ fn message(tx: &Transaction<'_>, message: &Message) -> Result<(), Error> {
         unlisted_files(&message.attachments),
         // No message is as large as SQLite's largest integer; one said to be is a size not known.
         message.size.and_then(|size| i64::try_from(size).ok()),
+        message.category.tag(),
     ])?;
     // Search reads a new preview, until there is a body to read instead.
     if preview.as_ref() != Some(&message.preview) {

@@ -1,7 +1,8 @@
 //! How the list moves from what it showed to what it shows next, whatever changed it. What the
 //! person does moves as they do it; what comes on its own, from the servers or the disk, moves
 //! the same way when the window asks ([`Shown::moves_to`]): rows that leave fade and the rest
-//! glide into place, rows in a new order slide, and another list crossfades in. An edited search
+//! glide into place, rows in a new order slide, and another list (another scope, another tab of
+//! the Inbox) crossfades in. An edited search
 //! swaps its rows at once, and rows that only look different (read, flagged) stay still. Rows that
 //! come land in place: Rune holds still the rows of a list the person reads.
 
@@ -9,7 +10,7 @@ use std::rc::Rc;
 
 use ore_core::{Gathering, SearchQuery};
 
-use crate::{List, MessageListHost, rows};
+use crate::{List, MessageListHost, list, rows};
 
 /// What the list shows: which list, the search it shows, and its rows, newest first.
 #[derive(Clone, Debug)]
@@ -55,10 +56,9 @@ impl Shown {
 
 /// What the list shows now.
 pub fn shown<H: MessageListHost>(host: &H) -> Shown {
-    let list = host.message_list();
     Shown {
-        list: list.list(host.scope()),
-        query: list.search.shown().map(|found| Rc::clone(&found.query)),
+        list: list(host),
+        query: host.message_list().search.shown().map(|found| Rc::clone(&found.query)),
         rows: rows(host),
     }
 }

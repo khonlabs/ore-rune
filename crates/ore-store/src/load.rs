@@ -18,7 +18,7 @@ use crate::codec::{Field, IMAP, SMTP, flags, id, items, key, provider, scope_of,
 use crate::enclosures::{self, Pictures};
 use crate::pictures::{self, Holder};
 use crate::{Error, mutes, outbox, requests, secrets, snoozes};
-use crate::{filters, formattings};
+use crate::{filters, formattings, sorted};
 
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
     let outbox::Loaded { outbox, sent_copies } = outbox::load(connection)?;
@@ -45,7 +45,7 @@ fn accounts(connection: &Connection) -> Result<Vec<(Account, Vec<Mailbox>)>, Err
     let mut servers = account_servers(connection)?;
     let mut accounts = Vec::new();
     let mut statement = connection.prepare(
-        "SELECT id, provider, organization, email, display_name, nickname, signature, filters, blocked
+        "SELECT id, provider, organization, email, display_name, nickname, signature, filters, blocked, sorted
          FROM account ORDER BY position, id",
     )?;
     let mut rows = statement.query([])?;
@@ -62,6 +62,7 @@ fn accounts(connection: &Connection) -> Result<Vec<(Account, Vec<Mailbox>)>, Err
             signature: row.get(6)?,
             filters: filters::read(&row.get::<_, String>(7)?)?,
             blocked: items(&row.get::<_, String>(8)?)?,
+            sorted: sorted::read(&row.get::<_, String>(9)?)?,
         };
         accounts.push((account, Vec::new()));
     }
@@ -134,7 +135,7 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
     let mut messages = Vec::new();
     let mut statement = connection.prepare(
         "SELECT id, account, subject, preview, received, flags, message_id, in_reply_to, refs, thread_hint,
-             unlisted_files, size
+             unlisted_files, size, category
          FROM message ORDER BY id",
     )?;
     let mut rows = statement.query([])?;
@@ -150,6 +151,7 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
             references: items(&row.get::<_, String>(8)?)?,
             thread_hint: row.get(9)?,
             size: row.get::<_, Option<i64>>(11)?.and_then(|size| u64::try_from(size).ok()),
+            category: tagged(&row.get::<_, String>(12)?)?,
             attachments: match row.get(10)? {
                 Some(files) => Attachments::Unlisted { files },
                 None => Attachments::Listed(Vec::new()),

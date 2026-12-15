@@ -14,6 +14,9 @@
 //! with every chosen row when it is one of them, for what in the window takes mail let go on it
 //! ([`carrying`]).
 //!
+//! Over an inbox's rows stand the tabs of the Inbox, as Gmail has them ([`tabs`]): All, Primary and
+//! each category the person keeps a tab for, each saying which of its mail the rows show.
+//!
 //! Above the rows, a search field takes Gmail's operators ([`SearchQuery`]). Words a search looks
 //! for in bodies are found by the host off the UI thread ([`MessageListHost::find_in_bodies`],
 //! answered with [`found`]), and each result on screen shows where in its body it has them
@@ -40,6 +43,7 @@ mod older;
 mod row;
 mod search;
 mod servers;
+mod tabs;
 
 #[cfg(test)]
 mod tests;
@@ -51,7 +55,9 @@ use std::rc::Rc;
 use ore_core::search::BodyHits;
 use ore_core::selection::Event as Choice;
 use ore_core::server_search;
-use ore_core::{Gathering, MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, Timestamp};
+use ore_core::{
+    Category, Gathering, MailStore, MailboxRole, MessageId, Scope, SearchQuery, Selection, TabCounts, Tabs, Timestamp,
+};
 use ore_ui::{Scheme, display, format, space, widgets};
 use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, Tx, col, text};
 
@@ -63,6 +69,7 @@ pub use motion::{Shown, shown};
 pub use older::OlderMail;
 pub use search::BodySearch;
 use search::{Effect, Event, Search};
+pub use tabs::{choose as choose_tab, reveal};
 
 /// A row's height: three lines of text and their padding, on the 8 pt grid.
 pub const ROW_HEIGHT: f32 = 10.0 * space::GRID;
@@ -120,6 +127,12 @@ pub trait MessageListHost: 'static {
     /// The logo of the company `email` writes from, where one is to be had and the person shows
     /// them: its rows show it in place of the sender's initials.
     fn logo(&self, email: &str) -> Option<&Image>;
+    /// Which categories have tabs of their own over an inbox's rows ([`Tabs`]): with none, an
+    /// inbox is one list.
+    fn tabs(&self) -> Tabs;
+    /// Sorts `messages` into `category`'s tab, with all mail from their senders from now on, as
+    /// rows let go on its tab are ([`ore_core::Action::Sort`]).
+    fn sort(&mut self, messages: &[MessageId], category: Category);
 }
 
 /// The list's own state.
@@ -145,14 +158,20 @@ pub struct MessageList {
     dates_until: Option<Timestamp>,
     /// The rows the pointer carries out of the list: none while it carries nothing.
     carried: Vec<MessageId>,
+    /// The tab of the Inbox chosen, for the inboxes' rows: none for All.
+    tab: Option<Category>,
+    /// The tab rows carried out of the list are held over: none while they are over no tab.
+    held_over: Option<Category>,
+    /// How much is unread under each tab, kept until what it counts changes.
+    counts: Selector<TabCounts>,
 }
 
 /// Which list shows. Each scrolls on its own, and another crossfades in: the end seen of one is
 /// not the end of the next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum List {
-    /// The open scope's mail.
-    Scope(Scope),
+    /// The open scope's mail, or the tab of it shown.
+    Scope(Scope, Option<Category>),
     /// A search's results, wherever it looks.
     Search,
 }
@@ -175,28 +194,35 @@ impl MessageList {
             Within::Scope => scope,
         }
     }
+}
 
-    /// Which list shows, with `scope` open.
-    fn list(&self, scope: Scope) -> List {
-        match self.search.shown() {
-            Some(_) => List::Search,
-            None => List::Scope(scope),
-        }
+/// Which list shows.
+fn list<H: MessageListHost>(host: &H) -> List {
+    match host.message_list().search.shown() {
+        Some(_) => List::Search,
+        None => List::Scope(host.scope(), tabs::filter(host).map(|(category, _)| category)),
     }
 }
 
 /// What the rows come from, to know them by.
 #[derive(Hash)]
 enum Listing<'a> {
-    Scope(Scope),
-    Search { query: &'a SearchQuery, found_at: Option<u64>, area: Scope, servers: Option<ServersFound> },
+    /// The open scope's mail, or the tab of it shown.
+    Scope(Scope, Option<(Category, Tabs)>),
+    Search {
+        query: &'a SearchQuery,
+        found_at: Option<u64>,
+        area: Scope,
+        servers: Option<ServersFound>,
+    },
 }
 
 /// How far the servers' search for what the list shows has got, to know its rows by: its
 /// number, how many hits it found, and how far back its pages reached.
 type ServersFound = (u64, usize, Option<Timestamp>);
 
-/// The rows shown: the open scope's messages, or a search's results, newest first; one a
+/// The rows shown: the open scope's messages (those of the tab shown, when one is), or a search's
+/// results, newest first; one a
 /// conversation, by its newest message, while the host lists by conversation
 /// ([`MessageListHost::conversations`]), each standing for the messages of it shown. Put together
 /// once per change to the store or to what they come from, however many rows and handlers ask.
@@ -205,9 +231,16 @@ pub fn rows<H: MessageListHost>(host: &H) -> Rc<Gathering> {
     let grouped = host.conversations();
     let rows = |listed: Vec<MessageId>| if grouped { store.gather(&listed) } else { Gathering::by_message(listed) };
     match list.search.shown() {
-        None => list.rows.get_or_compute(((Listing::Scope(scope), grouped), store.revision()), || {
-            rows(store.messages_in(scope).into_owned())
-        }),
+        None => {
+            let tab = tabs::filter(host);
+            list.rows.get_or_compute(((Listing::Scope(scope, tab), grouped), store.revision()), || {
+                let listed = store.messages_in(scope);
+                rows(match tab {
+                    Some((category, tabs)) => store.in_tab(&listed, category, tabs),
+                    None => listed.into_owned(),
+                })
+            })
+        }
         Some(found) => {
             let area = list.area(scope);
             let servers = servers::shown(host);
@@ -269,14 +302,13 @@ pub fn title<H: MessageListHost>(host: &H) -> &str {
 }
 
 pub fn view<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
-    col()
-        .key("message-list")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .child(heading(host, scheme))
-        .child(field::view(host, scheme))
-        .child(listing(host, scheme))
+    let list = col().key("message-list").w_full().h_full().min_h(0.0);
+    let list = list.child(heading(host, scheme)).child(field::view(host, scheme));
+    let list = match tabs::view(host, scheme) {
+        Some(tabs) => list.child(tabs),
+        None => list,
+    };
+    list.child(listing(host, scheme))
 }
 
 /// What the list shows, as the title of its pane, over how much of it there is and how much of
@@ -293,8 +325,8 @@ fn heading<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     col().key("message-list-heading").w_full().px(space::MD).pb(space::SM + space::XS).child(title).child(count)
 }
 
-/// How many messages or conversations the list shows, and how many of the open scope's are unread,
-/// counted the same way: "2 unread · 9 conversations".
+/// How many messages or conversations the list shows, and how many of the open scope's (of the tab
+/// shown, when one is) are unread, counted the same way: "2 unread · 9 conversations".
 fn count<H: MessageListHost>(host: &H) -> String {
     let shown = rows(host).len();
     if host.message_list().search.shown().is_some() {
@@ -303,8 +335,9 @@ fn count<H: MessageListHost>(host: &H) -> String {
     let (one, many) = if host.conversations() { ("conversation", "conversations") } else { ("message", "messages") };
     let messages = format!("{shown} {}", if shown == 1 { one } else { many });
     let store = host.store();
-    let unread =
-        if host.conversations() { store.unread_conversations(host.scope()) } else { store.unread_count(host.scope()) };
+    let unread = tabs::unread(host).unwrap_or_else(|| {
+        if host.conversations() { store.unread_conversations(host.scope()) } else { store.unread_count(host.scope()) }
+    });
     match unread {
         0 => messages,
         unread => format!("{unread} unread · {messages}"),
@@ -326,9 +359,14 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
         {
             return older;
         }
-        return match list.search.shown() {
-            Some(found) => servers::empty(host, scheme, no_results_detail(host, &found.query)),
-            None => widgets::empty_state(k, &format!("{} is empty", store.title(scope)), empty_detail(store, scope)),
+        return match (list.search.shown(), tabs::filter(host)) {
+            (Some(found), _) => servers::empty(host, scheme, no_results_detail(host, &found.query)),
+            (None, Some((category, _))) => {
+                widgets::empty_state(k, &format!("{} is empty", category.title()), category.detail())
+            }
+            (None, None) => {
+                widgets::empty_state(k, &format!("{} is empty", store.title(scope)), empty_detail(store, scope))
+            }
         }
         .key("message-list-empty");
     }
@@ -375,7 +413,7 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
 
     let scroll_key = match list.search.shown() {
         Some(_) => Cow::Borrowed("message-scroll-search"),
-        None => Cow::Owned(format!("message-scroll-{}", scope_key(scope))),
+        None => Cow::Owned(tabs::scroll_key(scope_key(scope), tabs::filter(host).map(|(category, _)| category))),
     };
     col().key(scroll_key).w_full().grow(1.0).min_h(0.0).px(space::SM).scroll(ScrollSpec::default()).child(rows_el)
 }
@@ -503,7 +541,7 @@ fn typed<H: MessageListHost>(host: &mut H, now: f64) {
 
 /// The rows `visible` are on screen, in what the list shows now.
 fn seen<H: MessageListHost>(host: &mut H, visible: Range<usize>) {
-    let shown = host.message_list().list(host.scope());
+    let shown = list(host);
     let list = host.message_list_mut();
     list.visible = visible;
     list.seen_in = Some(shown);
@@ -513,9 +551,9 @@ fn seen<H: MessageListHost>(host: &mut H, visible: Range<usize>) {
 /// in what it shows now, are near the end of the rows it holds now. Rows that came since count:
 /// what was near the end of a few rows isn't near the end of the many a pass then brought.
 fn near_end<H: MessageListHost>(host: &H) -> bool {
-    let list = host.message_list();
+    let message_list = host.message_list();
     let count = rows(host).len();
-    count == 0 || (list.seen_in == Some(list.list(host.scope())) && list.visible.end + AHEAD >= count)
+    count == 0 || (message_list.seen_in == Some(list(host)) && message_list.visible.end + AHEAD >= count)
 }
 
 /// Moves the search on by `event`, has the host find what that asks, keeps what is chosen to the

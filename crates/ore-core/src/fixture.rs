@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use std::sync::Arc;
 
 use crate::{
-    Account, AccountId, Address, Attachment, Body, Enclosed, Enclosure, Flags, InlineImage, MailStore, Mailbox,
-    MailboxId, MailboxRole, NewMessage, Organization, Provider, Security, Server, Servers, Stamp, filename,
+    Account, AccountId, Address, Attachment, Body, Category, Enclosed, Enclosure, Flags, InlineImage, MailStore,
+    Mailbox, MailboxId, MailboxRole, NewMessage, Organization, Provider, Security, Server, Servers, Stamp, filename,
 };
 
 /// Servers for an IMAP account in tests and scenes, which no test connects to.
@@ -175,6 +175,8 @@ struct Seed {
     pictures: &'static [Picture],
     /// The attached files.
     files: &'static [File],
+    /// The tab its server sorted it into.
+    category: Category,
 }
 
 /// A file attached to a message.
@@ -218,6 +220,7 @@ impl Seed {
         html: None,
         pictures: &[],
         files: &[],
+        category: Category::Primary,
     };
 
     fn message(&self) -> NewMessage {
@@ -239,6 +242,7 @@ impl Seed {
             thread_hint: self.thread.map(str::to_owned),
             size: None,
             attachments: self.attachments().into(),
+            category: self.category,
             ..NewMessage::default()
         }
     }
@@ -345,6 +349,7 @@ const SEEDS: &[Seed] = &[
     Seed {
         mailboxes: &[WORK_INBOX],
         from: ("Build Bot", "builds@ore.example"),
+        category: Category::Updates,
         to: &[ME_WORK],
         subject: "Nightly build passed on all three platforms",
         body: "The nightly build of ore-desktop finished in 6m 12s.\n\nmacOS (arm64): passed\nWindows (x64): passed\nLinux (x64): passed\n\nNo new warnings.",
@@ -370,6 +375,7 @@ const SEEDS: &[Seed] = &[
     Seed {
         mailboxes: &[WORK_INBOX],
         from: ("Calendar", "calendar@ore.example"),
+        category: Category::Updates,
         to: &[ME_WORK],
         subject: "Invitation: Design review, Tue 10:00",
         body: "You have been invited to Design review.\n\nTuesday, 10:00 to 11:00\nRoom 4B and online",
@@ -478,6 +484,7 @@ const SEEDS: &[Seed] = &[
         account: PERSONAL,
         mailboxes: &[PERSONAL_INBOX],
         from: ("Billing", "billing@example.net"),
+        category: Category::Updates,
         to: &[ME_PERSONAL],
         subject: "ใบแจ้งค่าบริการประจำเดือนพฤศจิกายน",
         body: "เรียนลูกค้า\n\nใบแจ้งค่าบริการประจำเดือนพฤศจิกายน 2569 พร้อมแล้ว ยอดชำระ 1,290.00 บาท ครบกำหนดวันที่ 15 ธันวาคม 2569\n\nขอบคุณที่ใช้บริการ",
@@ -495,6 +502,7 @@ const SEEDS: &[Seed] = &[
         account: PERSONAL,
         mailboxes: &[PERSONAL_INBOX],
         from: ("Rust Weekly", "news@rust-weekly.example"),
+        category: Category::Promotions,
         to: &[ME_PERSONAL],
         reply_to: &[("Rust Weekly editors", "editors@rust-weekly.example")],
         subject: "This week in Rust: faster incremental builds",
@@ -509,6 +517,7 @@ const SEEDS: &[Seed] = &[
         account: PERSONAL,
         mailboxes: &[RECEIPTS],
         from: ("Billing", "billing@example.net"),
+        category: Category::Updates,
         to: &[ME_PERSONAL],
         subject: "ใบเสร็จรับเงินเดือนตุลาคม",
         body: "ได้รับชำระค่าบริการเดือนตุลาคม 2569 จำนวน 1,290.00 บาท เรียบร้อยแล้ว",
@@ -525,6 +534,7 @@ const SEEDS: &[Seed] = &[
         account: PERSONAL,
         mailboxes: &[TRAVEL_JAPAN],
         from: ("Sky Air", "booking@skyair.example"),
+        category: Category::Updates,
         to: &[ME_PERSONAL],
         subject: "Your booking to Osaka is confirmed",
         body: "Booking BKK–KIX on 3 April 2027 is confirmed. Seat 24A. Check in opens 24 hours before departure.",
@@ -548,6 +558,7 @@ const SEEDS: &[Seed] = &[
         account: PERSONAL,
         mailboxes: &[PERSONAL_TRASH],
         from: ("Shop", "deals@shop.example"),
+        category: Category::Promotions,
         to: &[ME_PERSONAL],
         subject: "Last chance: 11.11 sale ends tonight",
         body: "Everything 50% off until midnight.",

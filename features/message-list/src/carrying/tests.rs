@@ -6,19 +6,19 @@ use crate::tests::{Host, TAKER, click_row, rect, window_beside_taker};
 use crate::{MessageListHost, row, rows};
 
 /// The middle of the element keyed `key`.
-fn middle(rt: &Runtime<Host>, key: &str) -> (f32, f32) {
+pub(crate) fn middle(rt: &Runtime<Host>, key: &str) -> (f32, f32) {
     let [x, y, width, height] = rect(rt, key);
     (x + width / 2.0, y + height / 2.0)
 }
 
 /// Lets what shows come to rest: a row turns faint, and back, over a moment.
-fn settle(rt: &mut Runtime<Host>) {
+pub(crate) fn settle(rt: &mut Runtime<Host>) {
     rt.frame(1.0 / 60.0);
     rt.frame(1.0);
 }
 
 /// Presses `message`'s row and carries it to the middle of what `over` keys, without letting go.
-fn carry(rt: &mut Runtime<Host>, message: MessageId, over: &str) {
+pub(crate) fn carry(rt: &mut Runtime<Host>, message: MessageId, over: &str) {
     let (x, y) = middle(rt, &row::key(message));
     let to = middle(rt, over);
     rt.pointer_move(x, y);
@@ -30,7 +30,7 @@ fn carry(rt: &mut Runtime<Host>, message: MessageId, over: &str) {
 }
 
 /// Lets go of what the pointer carries, over what `over` keys.
-fn let_go(rt: &mut Runtime<Host>, over: &str) {
+pub(crate) fn let_go(rt: &mut Runtime<Host>, over: &str) {
     let (x, y) = middle(rt, over);
     rt.pointer_up(x, y);
     settle(rt);

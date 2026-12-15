@@ -34,8 +34,11 @@ const UIDS_PER_COMMAND: usize = 1_000;
 /// any transfer encoding; HTML more, for the markup before its first words.
 const PREVIEW_TEXT: usize = 4 * 1024;
 const PREVIEW_HTML: usize = 16 * 1024;
-/// The header fields a message is listed from.
-const HEADER_FIELDS: &str = "FROM TO CC BCC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES X-ORE-DRAFT-ID";
+/// The header fields a message is listed from: who wrote it to whom, about what, in which
+/// conversation, and how it was sent (through a list, to many, by a program), which its category
+/// is guessed from.
+const HEADER_FIELDS: &str = "FROM TO CC BCC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES X-ORE-DRAFT-ID \
+                             LIST-ID LIST-POST LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED";
 
 /// What changed in `mailbox` since `state`, as one change set: see the module's description.
 pub(super) fn sync<D: Dial>(

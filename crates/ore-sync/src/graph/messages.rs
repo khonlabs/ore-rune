@@ -3,7 +3,10 @@
 //! its MAPI properties, read alongside. It never says how the message is made up: whether it carries
 //! files, but not which, nor their parts. Its files are listed once it is read whole.
 
-use ore_core::{Address, Attachments, DraftId, Flags, Header, RemoteMailboxId, RemoteRef, ServerError, single_line};
+use ore_core::{
+    Address, Attachments, Category, DraftId, Flags, Header, RemoteMailboxId, RemoteRef, ServerError, Traits,
+    single_line,
+};
 use ore_mime::address::{message_ids, trim_references};
 use ore_mime::text;
 use serde::{Deserialize, Deserializer};
@@ -23,8 +26,10 @@ mod property {
     pub const REFERENCES: &str = "String 0x1039";
     /// `X-Ore-Draft-ID`, which Exchange keeps among the internet header fields it was sent with.
     pub const DRAFT_ID: &str = "String {00020386-0000-0000-C000-000000000046} Name X-Ore-Draft-ID";
+    /// How to stop a list's mail (PidTagListUnsubscribe): mail sent to many at once.
+    pub const LIST_UNSUBSCRIBE: &str = "String 0x1045";
 
-    pub const ALL: [&str; 3] = [IN_REPLY_TO, REFERENCES, DRAFT_ID];
+    pub const ALL: [&str; 4] = [IN_REPLY_TO, REFERENCES, DRAFT_ID, LIST_UNSUBSCRIBE];
 }
 
 /// A message as Graph describes it: as much as the request asked for of it.
@@ -173,15 +178,21 @@ pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
     let folder = message.folder().ok_or_else(|| garbled("where it keeps"))?;
     let preview = message.body_preview.as_deref().map(|preview| text::snippet(preview, text::PREVIEW_LEN));
     let first_id = |raw: Option<&str>| raw.and_then(|raw| message_ids(raw).into_iter().next());
+    let from = message.from.as_ref().and_then(address).unwrap_or_default();
+    let subject = message.subject.as_deref().map(single_line).unwrap_or_default();
+    // Outlook sorts by Focused and Other, not by Gmail's categories: Ore guesses them, from what
+    // Graph says of how the message was sent.
+    let traits = Traits { bulk: message.property(property::LIST_UNSUBSCRIBE).is_some(), ..Traits::default() };
+    let category = Category::guess(&from, &subject, traits);
     Ok(Header {
         reference: RemoteRef::new(message.id.as_str()),
         mailboxes: vec![folder],
-        from: message.from.as_ref().and_then(address).unwrap_or_default(),
+        from,
         to: addresses(&message.to_recipients),
         cc: addresses(&message.cc_recipients),
         bcc: addresses(&message.bcc_recipients),
         reply_to: addresses(&message.reply_to),
-        subject: message.subject.as_deref().map(single_line).unwrap_or_default(),
+        subject,
         preview: preview.unwrap_or_default(),
         received,
         flags: message.flags(),
@@ -192,6 +203,7 @@ pub(super) fn header(message: &Message) -> Result<Header, ServerError> {
         size: None,
         attachments: Attachments::Unlisted { files: message.has_attachments == Some(true) },
         draft_id: message.property(property::DRAFT_ID).map(str::trim).filter(|id| !id.is_empty()).map(DraftId::new),
+        category,
     })
 }
 

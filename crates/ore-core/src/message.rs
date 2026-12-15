@@ -1,6 +1,6 @@
 use jiff::Timestamp;
 
-use crate::{AccountId, Address, MailboxId, MessageId, Platform, ThreadId};
+use crate::{AccountId, Address, Category, MailboxId, MessageId, Platform, ThreadId};
 
 /// A message's state flags, as IMAP and every other provider keep them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -190,6 +190,10 @@ pub struct Message {
     /// How many bytes the whole message takes on its server, when the server says (`larger:`).
     pub size: Option<u64>,
     pub attachments: Attachments,
+    /// The tab of the Inbox it came in as: its server's word for it, else Ore's guess
+    /// ([`Category::guess`]). What the person sorted its sender into goes before it
+    /// ([`MailStore::category_of`](crate::MailStore::category_of)).
+    pub category: Category,
 }
 
 impl Message {
@@ -250,6 +254,8 @@ pub struct NewMessage {
     /// How many bytes the whole message takes on its server, when the server says.
     pub size: Option<u64>,
     pub attachments: Attachments,
+    /// The tab of the Inbox it comes in as.
+    pub category: Category,
 }
 
 impl From<Message> for NewMessage {
@@ -274,6 +280,7 @@ impl From<Message> for NewMessage {
             thread_hint: message.thread_hint,
             size: message.size,
             attachments: message.attachments,
+            category: message.category,
         }
     }
 }

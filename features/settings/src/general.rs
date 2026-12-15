@@ -1,12 +1,13 @@
-//! General: the choices that hold for the whole app, each taking effect as it is made, under the
+//! General: the choices that hold for the whole app, each taking effect as it is made (the tabs
+//! of the Inbox among them: which categories have one), under the
 //! app that opens email links where the system tells, and over which Ore this is and its updates
 //! where the copy keeps itself current.
 
 use std::time::Duration;
 
-use ore_core::Platform;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
+use ore_core::{Category, Platform, Tabs};
 use ore_ui::space;
 use rune::{El, col};
 use rune_kit::{Kit, SegmentedControl, Switch};
@@ -34,6 +35,7 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
                 chat_order::<H>(choices.chat_order, k),
             ],
         ))
+        .child(section(k, "Inbox Tabs", inbox_tabs::<H>(choices.inbox_tabs, k)))
         .child(section(k, "Notifications", notifications::rows(host, k)));
     if let Some(icon) = AppIcon::on(Platform::current()) {
         page = page.child(section(k, icon.place, vec![unread_badge::<H>(icon, choices.unread_badge, k)]));
@@ -164,6 +166,25 @@ fn chat_order<H: SettingsHost>(chosen: ChatOrder, k: &Kit) -> El {
         .key("settings-chat-newest-first");
     let detail = "The latest message at the top of a chat, as the message list has it. Off, at the bottom.";
     setting(k, "Chat: newest first", detail, control)
+}
+
+/// A switch for each category's tab beside Primary's, which shows while any is on and takes the
+/// mail of those off. With all off, the Inbox is one list.
+fn inbox_tabs<H: SettingsHost>(tabs: Tabs, k: &Kit) -> Vec<El> {
+    let others = Category::ALL.into_iter().filter(|category| *category != Category::Primary);
+    others
+        .map(|category| {
+            let on = tabs.has(category);
+            let control = Switch::new(on)
+                .label(category.title())
+                .hide_label()
+                .on_toggle(move |host: &mut H| host.make_choice(Choice::InboxTabs(tabs.with(category, !on))))
+                .build(k)
+                .key(format!("settings-inbox-tab-{}", category.name()));
+            let detail = format!("{} Off, it goes to Primary.", category.detail());
+            setting(k, category.title(), &detail, control)
+        })
+        .collect()
 }
 
 fn undo_send<H: SettingsHost>(chosen: Duration, k: &Kit) -> El {

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::RemoteContent;
-use ore_core::{AccountEdit, AccountId, MailStore, Platform, fixture};
+use ore_core::{AccountEdit, AccountId, Category, MailStore, Platform, Tabs, fixture};
 use ore_ui::keys::{Keys, Shortcut, ShortcutGroup};
 use ore_ui::{Contrast, Theme};
 use rune::{Cx, El, ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Tx, row, text};
@@ -368,6 +368,20 @@ fn conversations_read_as_threads_or_as_chats_newest_first_or_last() {
             Choice::ConversationView(ConversationView::Thread),
         ]
     );
+}
+
+#[test]
+fn each_category_but_primary_has_a_tab_to_turn_on_or_off() {
+    let mut rt = opened();
+    assert!(rt.find("settings-inbox-tab-primary").is_none(), "Primary shows while any tab is on");
+    press(&mut rt, "settings-inbox-tab-forums");
+    press(&mut rt, "settings-inbox-tab-promotions");
+    let tabs = Tabs::DEFAULT.with(Category::Forums, true).with(Category::Promotions, false);
+    assert_eq!(rt.state.choices.inbox_tabs, tabs);
+    for category in [Category::Social, Category::Updates, Category::Forums] {
+        press(&mut rt, &format!("settings-inbox-tab-{}", category.name()));
+    }
+    assert_eq!(rt.state.choices.inbox_tabs, Tabs::NONE, "all off, the Inbox is one list");
 }
 
 #[test]

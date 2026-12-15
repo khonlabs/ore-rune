@@ -12,6 +12,9 @@
 //! mail read the messages too. Forward as Attachment starts a message carrying the messages as
 //! files.
 //!
+//! Mail in an Inbox moves to another of its tabs from Move to Tab, while the person keeps tabs
+//! ([`sorting`]).
+//!
 //! [`Selection::menu_targets`]: ore_core::Selection::menu_targets
 
 use ore_ai::Offer;
@@ -22,7 +25,9 @@ use rune::{El, PointerPress, Tx, el};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem};
 
 use crate::triage::{self, Command, Filing};
-use crate::{Asking, ReaderHost, answer, blocking, body, labeling, newest_first, snoozing, summary, translation};
+use crate::{
+    Asking, ReaderHost, answer, blocking, body, labeling, newest_first, snoozing, sorting, summary, translation,
+};
 
 /// The menu, open where the person pressed, on the messages it acts on.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +46,7 @@ pub(crate) struct MessagesMenu {
 enum Submenu {
     MoveTo,
     LabelAs,
+    MoveToTab,
     Snooze,
 }
 
@@ -145,6 +151,12 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
         let entries = labeling::items::<H>(&labels, &ids, "menu-label-as", k).into_iter().map(MenuEntry::item);
         let label_as = MenuItem::new("Label as").key("reader-menu-label").icon(&icons::LABEL);
         menu = menu.item(submenu::<H>(label_as, Submenu::LabelAs, entries.collect(), open.submenu));
+    }
+    let tabs = sorting::items::<H>(host, messages, "menu-move-to-tab");
+    if !tabs.is_empty() {
+        let move_to_tab = MenuItem::new("Move to Tab").key("reader-menu-move-to-tab").icon(&icons::INBOX);
+        let entries = tabs.into_iter().map(MenuEntry::item).collect();
+        menu = menu.item(submenu::<H>(move_to_tab, Submenu::MoveToTab, entries, open.submenu));
     }
     if triage::discarded(store, messages).is_none() {
         let entries = snoozing::items::<H>(&ids, "menu-snooze").into_iter().map(MenuEntry::item);

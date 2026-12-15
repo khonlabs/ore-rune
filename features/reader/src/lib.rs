@@ -52,6 +52,7 @@ mod menu;
 mod offers;
 mod several;
 mod snoozing;
+mod sorting;
 mod summary;
 mod transcript;
 mod translation;
@@ -69,7 +70,9 @@ use ore_calendar::event::{EventId, Response};
 use ore_calendar::invitation::Standing;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
-use ore_core::{AccountId, Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection, Unsubscribe};
+use ore_core::{
+    AccountId, Answer, Document, MailIntent, MailStore, Message, MessageId, Scope, Selection, Tabs, Unsubscribe,
+};
 use ore_ui::face::Face;
 use ore_ui::keys::{Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
@@ -106,6 +109,9 @@ pub trait ReaderHost: 'static {
     fn selection(&self) -> &Selection;
     /// Whether a row of the list is a conversation rather than a message.
     fn conversations(&self) -> bool;
+    /// Which categories have tabs of their own over an inbox's rows: mail in an Inbox moves
+    /// among them (Move to Tab).
+    fn tabs(&self) -> Tabs;
     /// The messages what is chosen in the list, `chosen`, stands for, each once: each message
     /// alone, or, while the list is by conversation, every message the list shows of the
     /// conversation each is of. What is done to them is done to all of these.

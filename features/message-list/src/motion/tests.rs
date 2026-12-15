@@ -12,7 +12,7 @@ fn rows(ids: &[u64]) -> Rc<Gathering> {
 }
 
 fn listing(scope: Scope, ids: &[u64]) -> Shown {
-    Shown { list: List::Scope(scope), query: None, rows: rows(ids) }
+    Shown { list: List::Scope(scope, None), query: None, rows: rows(ids) }
 }
 
 fn search(query: &str, ids: &[u64]) -> Shown {

@@ -4,10 +4,11 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use ore_core::formatting::{Line, Mark, Marked};
 use ore_core::{
-    Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, ChangeSet, Changes, Draft,
-    DraftId, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage, MailIntent, MailStore, Mailbox, MailboxId,
-    MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill, Progress, Provider, Reading, RemoteMailbox,
-    RemoteMailboxId, RemoteRef, Saved, Security, Server, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
+    Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, Category, ChangeSet, Changes,
+    Draft, DraftId, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage, MailIntent, MailStore, Mailbox,
+    MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill, Progress, Provider, Reading,
+    RemoteMailbox, RemoteMailboxId, RemoteRef, Saved, Security, Server, Servers, Stamp, SyncCursor, SyncScope,
+    Unsubscribe, fixture,
 };
 use rusqlite::Connection;
 
@@ -44,6 +45,7 @@ const UNDO: &[&str] = &[
     "DROP TABLE outbox_picture; DROP TABLE draft_picture;",
     "ALTER TABLE message DROP COLUMN size;",
     "ALTER TABLE account DROP COLUMN filters; ALTER TABLE account DROP COLUMN blocked;",
+    "ALTER TABLE account DROP COLUMN sorted; ALTER TABLE message DROP COLUMN category;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -715,6 +717,7 @@ pub(crate) fn header(name: &str, mailbox: &str) -> Header {
         size: Some(4_286),
         attachments: Attachments::default(),
         draft_id: None,
+        category: ore_core::Category::Primary,
     }
 }
 
@@ -881,4 +884,46 @@ fn an_accounts_filters_and_blocked_addresses_read_back_as_they_were_kept() {
     let loaded = Database::open(&path).unwrap().load().unwrap();
     let (account, _) = &loaded.accounts[0];
     assert!(account.filters.is_empty() && account.blocked.is_empty(), "a file from before filters has none");
+}
+
+#[test]
+fn the_senders_an_account_sorts_into_tabs_read_back_as_they_were_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = store();
+    let sorted = vec![ore_core::SortedSender { email: "news@example.com".to_owned(), category: Category::Primary }];
+    store.edit_account(HOME, AccountEdit::Sorted(sorted.clone())).unwrap();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+
+    let restored = MailStore::restore(Database::open(&path).unwrap().load().unwrap()).unwrap();
+    assert_eq!(restored.account(HOME).unwrap().sorted, sorted);
+}
+
+#[test]
+fn mail_from_before_tabs_is_sorted_as_ore_guesses_from_what_was_kept_of_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = store();
+    let sent = |from: &str, subject: &str| NewMessage {
+        account: HOME,
+        mailboxes: vec![INBOX],
+        from: Address::new("", from),
+        subject: subject.to_owned(),
+        received: fixture::DAY0,
+        // Sorted when it came, as Gmail sorts it: the file before tabs knew nothing of that.
+        category: Category::Social,
+        ..NewMessage::default()
+    };
+    let person = store.ingest(sent("ploy@example.com", "Lunch?")).unwrap();
+    let deals = store.ingest(sent("news@shop.example", "Holiday sale")).unwrap();
+    let receipt = store.ingest(sent("billing@power.example", "Your receipt for May")).unwrap();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 24);
+
+    let loaded = Database::open(&path).unwrap().load().unwrap();
+    let category = |id: MessageId| loaded.messages.iter().find(|(m, _)| *m == id).unwrap().1.category;
+    assert_eq!(category(person), Category::Primary);
+    assert_eq!(category(deals), Category::Promotions);
+    assert_eq!(category(receipt), Category::Updates);
+    assert!(loaded.accounts[0].0.sorted.is_empty(), "no sender sorted yet");
 }

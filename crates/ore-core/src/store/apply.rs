@@ -5,6 +5,7 @@
 
 use jiff::Timestamp;
 
+use super::sorting::Resort;
 use crate::{
     Account, Action, Flags, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId, Organization,
     Placement, StoreError,
@@ -33,26 +34,28 @@ struct Remute {
 }
 
 /// What it takes to put an applied intent back: each message's placement before and after it,
-/// its snooze and its muting. Undoing takes back only the intent's own change, so a flag set since an archive
-/// survives undoing the archive.
+/// its snooze and its muting, and where the senders it sorted were sorted. Undoing takes back only
+/// the intent's own change, so a flag set since an archive survives undoing the archive.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Undo {
     changes: Vec<Change>,
     snoozes: Vec<Resnooze>,
     mutes: Vec<Remute>,
+    sorts: Vec<Resort>,
 }
 
 impl Undo {
     /// Whether the intent changed nothing there is to take back.
     pub fn is_empty(&self) -> bool {
-        self.changes.is_empty() && self.snoozes.is_empty() && self.mutes.is_empty()
+        self.changes.is_empty() && self.snoozes.is_empty() && self.mutes.is_empty() && self.sorts.is_empty()
     }
 
-    /// The messages the intent changed, each once.
+    /// The messages the intent changed, each once: those it named of the senders it sorted too.
     pub fn messages(&self) -> impl Iterator<Item = MessageId> + '_ {
         let mut messages: Vec<MessageId> = Vec::new();
         let changed = self.changes.iter().map(|c| c.message);
-        for id in changed.chain(self.snoozes.iter().map(|s| s.message)).chain(self.mutes.iter().map(|m| m.message)) {
+        let placed = changed.chain(self.snoozes.iter().map(|s| s.message)).chain(self.mutes.iter().map(|m| m.message));
+        for id in placed.chain(self.sorts.iter().flat_map(|sort| sort.messages.iter().copied())) {
             if !messages.contains(&id) {
                 messages.push(id);
             }
@@ -98,7 +101,11 @@ impl MailStore {
         for mute in &mutes {
             self.set_muted(mute.message, mute.muted);
         }
-        Ok(Undo { changes, snoozes, mutes })
+        let sorts = self.resorts(&intent.action, &intent.messages);
+        for sort in &sorts {
+            self.set_sorted(sort.account, &sort.email, Some(sort.after));
+        }
+        Ok(Undo { changes, snoozes, mutes, sorts })
     }
 
     /// What `action` does to the snoozes of `messages`: Snooze snoozes each of them, and any other
@@ -178,6 +185,12 @@ impl MailStore {
                 self.set_muted(mute.message, !mute.muted);
             }
         }
+        for sort in &undo.sorts {
+            let account = self.account(sort.account);
+            if account.and_then(|account| account.sorts(&sort.email)) == Some(sort.after) {
+                self.set_sorted(sort.account, &sort.email, sort.before);
+            }
+        }
     }
 
     /// Shows message `id` filed and flagged as `placement` says, changed so at `now`.
@@ -205,7 +218,8 @@ impl MailStore {
                 }
             }
             // The person's own mail out of the Inbox, sent or being written, has no inbox to leave.
-            Action::Mute(false) => {}
+            // Sorting leaves mail where it is filed.
+            Action::Mute(false) | Action::Sort(_) => {}
             Action::Archive | Action::Snooze { .. } | Action::Mute(true) if self.is_own_outside_inbox(message) => {}
             Action::Archive | Action::Snooze { .. } | Action::Mute(true) if labels => {
                 if let Some(inbox) = self.mailbox_with_role(account.id, MailboxRole::Inbox) {

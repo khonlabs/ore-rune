@@ -262,12 +262,11 @@ pub static ADD_ACCOUNT: Icon = Icon {
     body: r#"<circle cx="6.5" cy="5.25" r="2.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M2.25 13.25C2.25 10.9 4.15 9.25 6.5 9.25C7.4 9.25 8.25 9.5 8.95 9.95M12 9.5V14M9.75 11.75H14.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// Two people side by side.
+const PEOPLE: &str = r#"<circle cx="6" cy="5.5" r="2.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M2 13C2 10.79 3.79 9.25 6 9.25C8.21 9.25 10 10.79 10 13M10.25 3.4C10.49 3.3 10.74 3.25 11 3.25C12.1 3.25 13 4.15 13 5.25C13 6.35 12.1 7.25 11 7.25M11.75 9.4C13.2 9.75 14.25 11.05 14.25 12.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#;
+
 /// Two people side by side: an event's guests, as Find a Time lays their days out.
-pub static GUESTS: Icon = Icon {
-    name: "ore-guests",
-    view: 16.0,
-    body: r#"<circle cx="6" cy="5.5" r="2.25" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M2 13C2 10.79 3.79 9.25 6 9.25C8.21 9.25 10 10.79 10 13M10.25 3.4C10.49 3.3 10.74 3.25 11 3.25C12.1 3.25 13 4.15 13 5.25C13 6.35 12.1 7.25 11 7.25M11.75 9.4C13.2 9.75 14.25 11.05 14.25 12.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};
+pub static GUESTS: Icon = Icon { name: "ore-guests", view: 16.0, body: PEOPLE };
 
 /// A page of a calendar with a plus beside it: Add Calendar.
 pub static ADD_CALENDAR: Icon = Icon {
@@ -603,4 +602,28 @@ pub static BLOCK: Icon = Icon {
     name: "ore-block",
     view: 16.0,
     body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M4.1 11.9L11.9 4.1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// A price tag on its side: the Inbox's Promotions, deals and offers.
+pub static PROMOTIONS: Icon = Icon {
+    name: "ore-promotions",
+    view: 16.0,
+    body: r#"<path d="M13.5 4.5V11.5C13.5 12.05 13.05 12.5 12.5 12.5H6.25L2.5 8L6.25 3.5H12.5C13.05 3.5 13.5 3.95 13.5 4.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><circle cx="6.75" cy="8" r="1" fill="currentColor"/>"#,
+};
+
+/// Two people side by side: the Inbox's Social, what social networks send.
+pub static SOCIAL: Icon = Icon { name: "ore-social", view: 16.0, body: PEOPLE };
+
+/// An i in a circle: the Inbox's Updates, receipts, bills and notices.
+pub static UPDATES: Icon = Icon {
+    name: "ore-updates",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M8 7.25V11" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/><circle cx="8" cy="5.1" r="0.8" fill="currentColor"/>"#,
+};
+
+/// Two speech bubbles, one behind the other: the Inbox's Forums, groups and mailing lists.
+pub static FORUMS: Icon = Icon {
+    name: "ore-forums",
+    view: 16.0,
+    body: r#"<path d="M3.5 3H9.5C10.05 3 10.5 3.45 10.5 4V7.75C10.5 8.3 10.05 8.75 9.5 8.75H5.75L3.5 10.75V8.75C2.95 8.75 2.5 8.3 2.5 7.75V4C2.5 3.45 2.95 3 3.5 3Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M10.5 5.75H12.5C13.05 5.75 13.5 6.2 13.5 6.75V10.5C13.5 11.05 13.05 11.5 12.5 11.5V13.25L10.5 11.5H7.5C6.95 11.5 6.5 11.05 6.5 10.5V8.75" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };

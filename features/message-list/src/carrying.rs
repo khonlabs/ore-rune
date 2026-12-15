@@ -34,7 +34,9 @@ pub(crate) fn source<H: MessageListHost>(row: El, id: MessageId, scheme: &Rc<Sch
             host.message_list_mut().carried = carried.unwrap_or_default();
         })
         .on_payload_drag_end(|host: &mut H, _: PayloadDragOutcome, _: &mut Tx| {
-            host.message_list_mut().carried.clear();
+            let list = host.message_list_mut();
+            list.carried.clear();
+            list.held_over = None;
         })
 }
 
@@ -67,4 +69,4 @@ fn card(carried: &Carried, store: &MailStore, scheme: &Scheme) -> El {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

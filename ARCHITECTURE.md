@@ -337,7 +337,9 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
   `MAX_DEPTH` 24 ชั้น, `MAX_PARTS` 1,000 node) → `Layout` ตัดสินจาก `Outline` (tree ที่ไม่มี body) ว่าแสดงอะไรและ
   อะไรเป็นไฟล์ → `content()` คืน `ore_core::Body` + preview + `Attachment` ที่ชื่อไฟล์ถูก sanitize แล้ว
   - `Layout` ใช้ร่วมกันทุก provider: IMAP BODYSTRUCTURE และ Gmail payload สร้าง `Outline` เองได้โดยไม่ต้องมี bytes
-  - `HeaderSummary::of_message` อ่านแค่ header block (sync ไม่ต้อง parse ไฟล์แนบ)
+  - `HeaderSummary::of_message` อ่านแค่ header block (sync ไม่ต้อง parse ไฟล์แนบ); `traits` คือส่งมาอย่างไร
+    (`ore_core::Traits`: `List-Post` → discussion, `List-Id` / `List-Unsubscribe` / `Precedence: bulk|list|junk` → bulk,
+    `Auto-Submitted` ที่ไม่ใช่ `no` → automated) ที่ `listed` ใช้เดาหมวดของเมล (ดู แท็บของ Inbox)
   - `listed(reference, received)` → `Header` แบบที่ server list เมลฉบับนั้น (preview และ attachments ตรงกับที่
     `content()` ให้เมื่อดาวน์โหลด); ที่ file, flag และ conversation id เป็นของ server — ผู้เรียกเติมเอง
 - **เขียน:** `builder::build(&OutgoingMessage, Purpose, Stamp)` — `Stamp { date, unique }` มาจากผู้เรียก builder
@@ -909,7 +911,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     ปฏิเสธขออีกครั้งหลังรอ รวมไม่เกิน `TRIES` (6) ครั้ง แล้วจึงเป็น `RateLimited` ให้ account หยุดพัก
   - label (`labels`) — place ของ Gmail (Inbox, Important, Sent, Drafts, Spam, Trash) + label ของผู้ใช้ (ซ้อนด้วย `/`) เป็น mailbox
     ตาม id, Starred เป็น Flagged (ไม่อยู่ใน mailbox ของเมล: เป็น flag), All Mail ได้ id ของ Ore เอง (`ore:all-mail`, Gmail ไม่มี
-    label นี้); Unread/Starred/Drafts → flag; category, chat และ mark อื่นของ Gmail ไม่นับ (`Places` จาก label ที่ list ล่าสุด:
+    label นี้); Unread/Starred/Drafts → flag; category (`CATEGORY_PERSONAL/PROMOTIONS/SOCIAL/UPDATES/FORUMS`) ไม่เป็น mailbox แต่เป็น
+    `Header::category` ของเมลแทนที่ Ore เดา (`labels::category`); chat และ mark อื่นของ Gmail ไม่นับ (`Places` จาก label ที่ list ล่าสุด:
     label ที่ไม่รู้จักนับเป็น place → store ขอ list ใหม่). session อ่าน label ครั้งแรกที่ต้องใช้ แล้วอ่านใหม่ทุก `mailboxes`
   - อ่าน (`reading`) — scope เดียว `SyncScope::Account`, cursor `gmail1:<history>:<ms ของฉบับเก่าสุด|->:<ที่อ่านครั้งแรกเหลือ>`:
     ครั้งแรกจด history id ของ profile ก่อน แล้ว list ใหม่สุดทีละ 50 (`includeSpamTrash`) จนครบ 200 (`Reading::On { more }`);
@@ -962,7 +965,8 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
     junkemail, archive) ที่ขอใน batch เดียวกับ folder ชั้นแรก, ชั้นถัดไปขอจากทุก folder ที่มีลูกทีละชั้น; Outbox และ Sync Issues
     กับที่อยู่ใต้มันไม่นับ; เมลใน folder ที่ไม่ได้ list ไม่ใช่เมลที่ Ore แสดง (`Folders::shows`) จนกว่าจะ list ใหม่ (`mailboxes`)
   - เมล (`messages`) — header จาก field ของ Graph (ผู้ส่ง ผู้รับ subject preview, `isRead`/`flag`/`isDraft` → SEEN/FLAGGED/DRAFT)
-    + Message-ID / In-Reply-To / References จาก MAPI property ที่ขอพร้อมกัน; Graph ไม่บอกโครง MIME บอกแค่ว่ามีไฟล์
+    + Message-ID / In-Reply-To / References จาก MAPI property ที่ขอพร้อมกัน (และ `List-Unsubscribe`, `0x1045`, ที่บอกว่าเป็นเมล
+    bulk ให้เดาหมวด); Graph ไม่บอกโครง MIME บอกแค่ว่ามีไฟล์
     (`Attachments::Unlisted`) ไฟล์ list เมื่ออ่านทั้งฉบับ
   - อ่าน (`reading`) — ทีละ folder (`SyncScope::Mailbox`; `Account` → `Refused`), cursor `graph1:` + JSON (`back` = เวลาของฉบับ
     เก่าสุดที่อ่าน, phase `Listing`/`FirstRound`/`Sweeping`/`Rounds`): ครั้งแรก list ใหม่สุดทีละ 50 จนครบ 200 แล้ว delta รอบแรก
@@ -1473,7 +1477,8 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   mailbox/UIDVALIDITY อื่น → vanished, `UID SEARCH UID <ที่มี>` (ไม่เกิน 1000 UID ต่อ command) อันที่ไม่อยู่ → vanished, flag:
   CONDSTORE อ่านเฉพาะที่เปลี่ยนตั้งแต่ mod-sequence ของ pass ก่อน (`CHANGEDSINCE`; mailbox ไม่เปลี่ยน = ไม่อ่าน), ไม่มี
   CONDSTORE อ่านทั้งหมด
-- **list โดยไม่อ่านทั้งฉบับ** — FETCH `UID FLAGS INTERNALDATE BODYSTRUCTURE` + header field ที่แถวใช้ → `ore_mime::listing::listed`
+- **list โดยไม่อ่านทั้งฉบับ** — FETCH `UID FLAGS INTERNALDATE BODYSTRUCTURE` + header field ที่แถวใช้ (รวม `LIST-ID LIST-POST
+  LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED` ที่บอกหมวดของเมล) → `ore_mime::listing::listed`
   (ไฟล์แนบจาก BODYSTRUCTURE, ขนาด base64 นับแบบที่ decode แล้ว); preview จาก `BODY.PEEK[<part>]<0.4096>` (HTML 16384)
   command เดียวต่อ part ที่อยู่ตำแหน่งเดียวกัน; received = INTERNALDATE (ไม่มี → Date)
 - **ทำ call (`changing`)** — ทีละ mailbox; ชื่อใต้ UIDVALIDITY เก่าหรือใน mailbox ที่หายไปข้าม (sync ครั้งหน้าบอกเอง); STORE
@@ -1561,6 +1566,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - ขนาดของเมลบน server: column `message.size` (V23, bytes; NULL = server ไม่บอก หรือเมลที่เก็บก่อน V23 จนกว่า server
     จะ list มันอีกครั้ง) — IMAP `RFC822.SIZE`, Gmail `sizeEstimate`, demo ความยาว source; Outlook ไม่บอก
   - filter และ address ที่ block ของ account: column `account.filters` (JSON, `filters.rs`) และ `account.blocked` (list) (V24)
+  - หมวดของเมลและผู้ส่งที่จัดเข้าแท็บ: column `message.category` (tag ของ `Category`) และ `account.sorted` (JSON, `sorted.rs`)
+    (V25; เมลที่เก็บก่อน V25 ได้หมวดที่ Ore เดาจากที่เก็บไว้: ผู้ส่ง หัวเรื่อง และวิธีเลิกรับของ body)
   - เมลที่ snooze ไว้: ตาราง `snooze` (V17: message → until, `ON DELETE CASCADE`); `Changes::snoozed(id)` มากับเมลนั้น
   - วิธีเลิกรับ list ของเมล: `body.unsubscribe_by` + `body.unsubscribe` (V18: `one-click` / `mail` / `page` + link; `codec::unsubscribe`)
   - เมลที่ mute ไว้กับ conversation: ตาราง `mute` (V19: message, `ON DELETE CASCADE`); `Changes::muted(id)` มากับเมลนั้น
@@ -1662,7 +1669,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   `replace`) แต่ไม่ขยับกับ read/flag/การ file; `App::poll` เรียก `message_list::refresh` → หาใหม่เฉพาะเมื่อจำเป็น
 - **disk** — `find_in_bodies` / `cut_excerpts` ส่ง `take_changes()` ไป save ก่อนเสมอ (disk ทำตามลำดับ จึงเห็นการเปลี่ยนล่าสุด);
   `Job::Find { nth }` ถูกข้ามถ้ามี find ใหม่กว่าถูกขอแล้วก่อนถึงคิว (`AtomicU64` ร่วมกับ thread) — พิมพ์เร็วไม่ทำให้คิวยาว
-- **แถว** — `rows` เป็น `Selector` ที่ key ด้วย `Listing` (`Scope` | `Search { query, found_at, area, servers }`) + `revision()`
+- **แถว** — `rows` เป็น `Selector` ที่ key ด้วย `Listing` (`Scope(scope, tab)` | `Search { query, found_at, area, servers }`) + `revision()`
   (`servers` = เลขการค้นบน server, จำนวน hit, frontier); ผลค้นหา = `MailStore::search(query, area, now, tz, hits, servers)`
   เรียงใหม่สุดก่อน (รวม hit ของ server: ดู ค้นบน server); หัว list เป็น "Search" และนับ "N results"
 - **ค้นที่ไหน** — All Mail เป็นค่าเริ่ม; เปิด scope อื่นอยู่ก็เลือก "Search in" (SegmentedControl) เป็น scope นั้นได้; `in:` ใน
@@ -1671,6 +1678,37 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 - **excerpt** — แถวที่อยู่บนจอ (`on_visible_rows`) ขอ excerpt รอบคำแรกที่เจอ (`ore_core::search::excerpt`: ย้อนไม่เกิน 24
   grapheme ไปต้นคำ, ยาวไม่เกิน 200, ขึ้นต้น "…" เมื่อเริ่มกลางข้อความ) แทน preview; `Excerpts` จำต่อชุดคำ ขอแต่ละเมลครั้งเดียว
   และทิ้งคำตอบของชุดคำเก่า; คำที่เจอเป็นตัวหนา (`widgets::marked_text`) ทั้งผู้ส่ง หัวเรื่อง และบรรทัด body
+
+## แท็บของ Inbox (`ore_core::category`, `store/sorting.rs`, `message-list/tabs`, `reader/sorting`, `settings/general`)
+
+แบบ Gmail: เหนือ list ของ inbox มีแท็บ All (ซ้ายสุด, ค่าเริ่ม) แล้ว Primary, Promotions, Social, Updates, Forums ตามที่เปิดไว้ —
+แท็บเป็นมุมมองที่กรองเมลชุดเดิม ไม่ใช่ mailbox: เมลไม่ย้ายไปไหน ทุก scope อื่นและการค้นหาเห็นเมลครบเหมือนเดิม
+
+- **หมวดของเมล** — `Message::category` (`Category`: Primary / Promotions / Social / Updates / Forums) ได้ตอนเมลมาถึง จาก
+  `Header::category`: Gmail ใช้ label `CATEGORY_*` ของมัน (ดู Gmail › label) ที่อื่น Ore เดา (`Category::guess(from, subject,
+  traits)`): เมลที่คนเขียนอยู่ Primary เสมอ ไม่ว่าเขียนอะไร; เฉพาะเมลที่เครื่องหรือ list ส่ง (`Traits` จาก header: `List-*`,
+  `Precedence`, `Auto-Submitted`; หรือ local part ของเครื่อง `noreply` `billing` `calendar`…) ไปที่อื่น — domain ของ social
+  network → Social, list ที่สมาชิกเขียนถึงกัน → Forums, ใบเสร็จ/การจอง/รหัสผ่าน → Updates (แม้ร้านส่ง), ข้อเสนอหรือ address
+  การตลาด → Promotions; server บอกหมวดใหม่ (Gmail) → `upsert` เปลี่ยนตาม
+- **ผู้ส่งที่จัดเอง** — `Action::Sort(Category)` (undo ได้, ไม่ขอ server): จัดผู้ส่งของเมลที่เลือกเข้าแท็บนั้นใน
+  `Account::sorted` (`SortedSender { email, category }`, ไม่สนตัวพิมพ์) → เมลของคนนั้นใน account นั้น ทั้งที่มีแล้วและที่จะมา
+  อยู่แท็บนั้น; จัดเข้าหมวดเดิมไม่เปลี่ยนอะไร; notice "Moved to Promotions"
+- **หมวดที่แสดง** — `MailStore::category_of(id)` = ที่ผู้ส่งถูกจัด ไม่งั้นหมวดของเมล; `tab_of(id, tabs)` พับหมวดที่ปิดอยู่เข้า
+  Primary; `in_tab`, `unread_in_tabs(listed, tabs, conversations)` → `TabCounts` (นับ conversation เมื่อรวม conversation)
+- **เปิดแท็บไหน (`Tabs`)** — bitset ของหมวดนอก Primary (`Tabs::DEFAULT` = Promotions + Social + Updates, Forums ปิด);
+  Primary มีเองเมื่อเปิดอย่างน้อยหนึ่ง; ไม่เปิดเลย → ไม่มีแถบ; Settings › General › Inbox Tabs สวิตช์ต่อหมวด
+  (`Choice::InboxTabs`, `inbox.tabs` = list ของ `Category::name`)
+- **แถบ (`message-list/tabs`)** — แสดงเหนือ list เฉพาะ scope ที่เป็น inbox (All Inboxes หรือ mailbox `MailboxRole::Inbox`) และ
+  ไม่ใช่ผลค้นหา; `MessageList::tab: Option<Category>` (None = All) เป็นของทุก inbox, เริ่มที่ All ทุกครั้งที่เปิด Ore;
+  `rune_kit::headless::Tabs` (tablist, ←/→) แต่ละแท็บเป็น capsule ที่มีไอคอนของหมวด, ชื่อเมื่อเลือกหรือลากมาวาง (ไม่งั้นเป็น
+  tooltip) และจำนวนที่ยังไม่อ่าน; แคบเกินก็ scroll แนวนอน; แท็บว่างบอก "Promotions is empty"; เลือกแท็บ → `Choice::Relisted`
+  ของ selection (ข้อความที่เปิดคงเปิด); scroll จำต่อแท็บ
+- **ย้ายเมลข้ามแท็บ** — ลากแถวไปวางบนแท็บหมวด (`takes`) หรือคลิกขวา › Move to Tab ▸ (`reader/sorting`: เฉพาะเมลใน Inbox
+  และเมื่อมีแท็บ; หมวดที่ทุกข้อความอยู่มีเครื่องหมายถูก) → `MessageListHost::sort` / `MailIntent` `Sort`
+- **ไปหาเมล** — `message_list::reveal(host, message)` ก่อนเปิดเมลจาก notification หรือ `go_to`: แท็บที่เลือกไม่มีเมลนั้น →
+  ไปที่แท็บของมัน แถวของมันจึงขึ้นใน list
+- ยังไม่ทำ: ย้ายแท็บไม่เปลี่ยน label `CATEGORY_*` บน Gmail, Gmail เปลี่ยนหมวดของเมลเก่าภายหลังไม่ตามมา, ไม่มีหน้าดูหรือลืม
+  ผู้ส่งที่จัดไว้, ไม่มี `category:` ในคำค้น, badge ของ sidebar / Dock / notification นับทั้ง inbox
 
 ## เลือกเมล (`ore_core::selection`, `message-list`, `reader/several`, `reader/menu`)
 
@@ -1709,7 +1747,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 - **context menu (`reader/menu`)** — คลิกขวา, ⌃-คลิก หรือปุ่ม Menu บนแถว → `MessageListHost::open_menu` → `reader::open_menu`:
   ทำกับทุกข้อความที่เลือกถ้าแถวนั้นถูกเลือกอยู่ ไม่งั้นทำกับแถวนั้นแถวเดียว (`Selection::menu_targets`) โดยไม่เปลี่ยนสิ่งที่เลือก
   — ข้อความที่เปิดยังเปิด เมลที่ยังไม่อ่านก็ยังไม่อ่าน; แถวที่เมนูทำกับมันมีกรอบ (`Reader::menu_messages`); รายการเหมือน toolbar
-  (filing, Move to ▸ เป็น submenu, Read, Flag) พร้อมคีย์ของมัน; เมนูวางที่จุดที่กด ไม่มี trigger ของตัวเอง ปิดแล้ว focus
+  (filing, Move to ▸ เป็น submenu, Read, Flag) พร้อมคีย์ของมัน, Move to Tab ▸ เมื่อทุกข้อความอยู่ใน Inbox (ดู แท็บของ Inbox); เมนูวางที่จุดที่กด ไม่มี trigger ของตัวเอง ปิดแล้ว focus
   กลับไปที่เดิม ไม่ตกไปที่ช่องค้นหา
 
 ## Overview (`ore_core::glance`, `features/overview`)
@@ -1873,7 +1911,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
     บอกครั้งเดียวต่อช่วงที่ล้ม (notice ปัญหา); `close` ตอน quit รอที่ยังไม่ได้เขียนไม่เกิน 2 s แบบเดียวกับเมล
   - ค่าที่อ่านไม่ได้ (ชนิดผิด หรือค่านอกตัวเลือก เช่น undo send ที่ไม่อยู่ใน `UNDO_SEND_CHOICES`) เป็นค่าเริ่มต้นของมัน;
     key คงที่: `sidebar.order`, `sidebar.closed-accounts`, `appearance`, `reading.load-remote-content`,
-    `sending.undo-send-seconds`, `shortcuts.single-keys`, `reading.text-scale-percent` — หนึ่ง key ต่อหนึ่ง `Choice`
+    `sending.undo-send-seconds`, `shortcuts.single-keys`, `reading.text-scale-percent`, `inbox.tabs` — หนึ่ง key ต่อหนึ่ง `Choice`
     เพราะทุก `set` เขียนทั้งไฟล์
   - ขนาดตัวอักษรของเนื้อหาเมล (`Preference::TextScale`, `App::scale_text`) ไม่ใช่ `Choice` ของ Settings แต่มาจาก View
     menu และคีย์ ⌘+ ⌘- ⌘0; เก็บเป็น percent, ค่าที่อยู่ระหว่างขั้นหรือนอกช่วงลงที่ขั้นใกล้สุด (`TextScale::nearest`)
@@ -2113,7 +2151,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 - **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app: `appearance` (System/Light/Dark), `remote_content` (Ask/Load), `sender_logos`
   (ดู Avatars),
   `undo_send` (`Duration` จาก `UNDO_SEND_CHOICES`: 0, 5, 10, 20, 30 s), `single_keys`, `unread_badge`, `notify_new_mail`
-  (ดู เมลใหม่); เปลี่ยนทีละ `Choice`
+  (ดู เมลใหม่), `inbox_tabs` (ดู แท็บของ Inbox); เปลี่ยนทีละ `Choice`
   ผ่าน `SettingsHost::make_choice` → `App::make_choice` เปลี่ยนค่าแล้วส่ง `Preference::Choice` ให้ worker เก็บ;
   มีผลทันทีที่ที่ใช้มัน (reader อ่าน `remote_content`/`single_keys` ผ่าน `ReaderHost`, outbox อ่าน `undo_send` ตอนส่ง)
 - **ไอคอนของ app (`app/icon`)** — Dock บน Mac, taskbar บน Windows นับเมลที่ยังไม่อ่านใน inbox เท่ากับ All Inboxes ขณะ

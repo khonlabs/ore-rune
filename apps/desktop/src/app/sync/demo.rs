@@ -3,7 +3,8 @@
 //! source, so what the list shows of it is what it says once downloaded. Mail the account sends
 //! goes through the same server, which keeps it in Sent and delivers what the account sends itself.
 //! Like a real server's first page, its first read lists only the newest mail; the older mail comes
-//! as the person scrolls to it. The server forgets all that changed on it when Ore quits.
+//! as the person scrolls to it. It sorts mail into the Inbox's tabs as Gmail does, each sample
+//! into the category it names. The server forgets all that changed on it when Ore quits.
 //!
 //! Each demo account's calendars are kept beside its mail, by a calendar service of its own in Ore's
 //! memory ([`calendar`]).
@@ -11,7 +12,7 @@
 use jiff::{SignedDuration, Timestamp};
 use ore_core::fixture::DAY0;
 use ore_core::{
-    Account, AccountId, Address, Flags, Header, MailboxRole, OutgoingAttachment, OutgoingMessage, Provider,
+    Account, AccountId, Address, Category, Flags, Header, MailboxRole, OutgoingAttachment, OutgoingMessage, Provider,
     RemoteMailbox, RemoteMailboxId, RemoteRef, Stamp,
 };
 use ore_mime::builder::{self, Purpose};
@@ -79,7 +80,12 @@ pub(crate) fn server(owner: &Account) -> DemoServer {
         let whole =
             builder::build(&message, Purpose::Transmission, Stamp { date: received, unique: STAMP + u128::from(n) });
         let listed = ParsedMessage::parse(&whole.bytes).listed(RemoteRef::new(format!("demo-{n}")), received);
-        let header = Header { mailboxes: vec![RemoteMailboxId::new(sample.mailbox)], flags: sample.flags, ..listed };
+        let header = Header {
+            mailboxes: vec![RemoteMailboxId::new(sample.mailbox)],
+            flags: sample.flags,
+            category: sample.category,
+            ..listed
+        };
         server.put_whole(header, whole.bytes);
         built.push((sample.key, whole.message_id, references));
     }
@@ -152,6 +158,8 @@ struct Sample {
     /// The key of the sample it answers.
     answers: Option<&'static str>,
     files: &'static [SampleFile],
+    /// The tab of the Inbox the server sorts it into.
+    category: Category,
 }
 
 /// A file attached to a sample.
@@ -176,7 +184,7 @@ const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
 /// What each sample is unless it says otherwise: in the Inbox, to the owner, unread, answering
-/// nothing, with no page or files. Each says who it is from.
+/// nothing, with no page or files, in Primary. Each says who it is from.
 const MAIL: Sample = Sample {
     key: "",
     mailbox: INBOX,
@@ -190,6 +198,7 @@ const MAIL: Sample = Sample {
     flags: Flags::empty(),
     answers: None,
     files: &[],
+    category: Category::Primary,
 };
 
 /// The sample mail, oldest first.
@@ -209,6 +218,7 @@ const SAMPLES: &[Sample] = &[
         key: "ticket",
         mailbox: ARCHIVE,
         from: Who::Them("RustConf Asia", "tickets@conf.example"),
+        category: Category::Updates,
         subject: "Your ticket for RustConf Asia",
         text: "Thanks for registering! Your ticket is attached: show it at the door.\n\n\
                Bangkok, 18–19 March 2027\n\nRustConf Asia",
@@ -248,6 +258,7 @@ const SAMPLES: &[Sample] = &[
         key: "storage",
         mailbox: TRASH,
         from: Who::Them("Demo Cloud", "noreply@cloud.example"),
+        category: Category::Updates,
         subject: "Your weekly storage summary",
         text: "You’re using 2.1 GB of your 15 GB.",
         at: -4 * DAY,
@@ -353,6 +364,7 @@ const SAMPLES: &[Sample] = &[
     Sample {
         key: "parcel",
         from: Who::Them("Lamp & Co.", "orders@lamp.example"),
+        category: Category::Updates,
         subject: "Your parcel is on its way",
         text: "Good news: your order #4821 left our warehouse this morning.\n\n\
                Desk lamp, oak: 1\nLED bulb, warm white: 2\n\n\
@@ -372,6 +384,7 @@ const SAMPLES: &[Sample] = &[
     Sample {
         key: "digest",
         from: Who::Them("Local-first Weekly", "digest@weekly.example"),
+        category: Category::Promotions,
         subject: "Local-first Weekly: sync without a server in the middle",
         text: "This week:\n\n\
                - Why your app should work on a plane\n\
@@ -397,6 +410,7 @@ const SAMPLES: &[Sample] = &[
         key: "prize",
         mailbox: JUNK,
         from: Who::Them("Prize Desk", "winner@prizes.example"),
+        category: Category::Promotions,
         subject: "Claim your prize today!!!",
         text: "Congratulations! You have been selected. Answer with your bank details to claim your prize.",
         at: -6 * HOUR,
@@ -429,6 +443,7 @@ const SAMPLES: &[Sample] = &[
     Sample {
         key: "sign-in",
         from: Who::Them("Demo Security", "security@demo.example"),
+        category: Category::Updates,
         subject: "New sign-in to your account",
         text: "Your demo account was signed in to from Ore on a new device.\n\n\
                If this was you, there’s nothing to do. This server is pretend, so it was.",

@@ -169,7 +169,7 @@ impl std::fmt::Display for Counted {
 
 /// What `action` did to the `counted` messages or conversations, as its notice says it:
 /// "Archived", "Moved 3 messages to Trash", "Archived 2 conversations", "Snoozed until Mon 14 Dec,
-/// 08:00", "Muted". `None` for what shows where it happened (read, flagged, labelled) and for what
+/// 08:00", "Muted", "Moved to Promotions". `None` for what shows where it happened (read, flagged, labelled) and for what
 /// can't be taken back.
 pub(crate) fn what_changed(store: &MailStore, action: &Action, counted: Counted) -> Option<String> {
     let one = counted.is_one();
@@ -191,6 +191,8 @@ pub(crate) fn what_changed(store: &MailStore, action: &Action, counted: Counted)
         Action::MarkJunk => "Junk",
         Action::MoveToInbox => "Inbox",
         Action::Move { to, .. } => store.mailbox(*to)?.title(),
+        // Into a tab of the Inbox, with all mail from the same senders.
+        Action::Sort(category) => category.title(),
         Action::MarkRead(_)
         | Action::Flag(_)
         | Action::MarkImportant(_)

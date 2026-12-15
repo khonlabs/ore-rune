@@ -22,6 +22,8 @@ pub(crate) struct Host {
     pub(crate) single_keys: bool,
     /// Whether the list's rows are conversations.
     pub(crate) conversations: bool,
+    /// The tabs over an inbox's rows.
+    pub(crate) tabs: ore_core::Tabs,
     pub(crate) text_scale: TextScale,
     pub(crate) conversation_view: ConversationView,
     pub(crate) chat_order: ChatOrder,
@@ -107,6 +109,10 @@ impl ReaderHost for Host {
 
     fn conversations(&self) -> bool {
         self.conversations
+    }
+
+    fn tabs(&self) -> ore_core::Tabs {
+        self.tabs
     }
 
     fn stood_for(&self, chosen: &[MessageId]) -> Vec<MessageId> {
@@ -341,6 +347,7 @@ pub(crate) fn reading_sized(
         remote_content: RemoteContent::Ask,
         single_keys: true,
         conversations: false,
+        tabs: ore_core::Tabs::DEFAULT,
         text_scale: TextScale::ACTUAL,
         conversation_view: ConversationView::Thread,
         chat_order: ChatOrder::NewestFirst,
