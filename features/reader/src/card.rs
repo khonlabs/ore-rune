@@ -72,10 +72,6 @@ fn header<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Schem
 /// buttons: in less, those go to a line of their own under the name.
 const NAME_ROOM: f32 = 15.0 * space::GRID;
 
-/// How much more readily the sender's address gives way than their name: the name goes short only
-/// once the address has gone.
-const ADDRESS_YIELDS: f32 = 100.0;
-
 /// The sender's name and address, then when it came, the buttons that answer it (or go on with
 /// it, a draft) while it shows in full, and the chevron. Closed, it also marks a message still
 /// unread, and one that has files.
@@ -105,13 +101,16 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
         .truncate()
         .shrink();
     who = who.child(widgets::selectable(k, name));
+    // What the name leaves, so the name goes short only once there is no room for it alone.
+    let mut after = row().grow(1.0).min_w(0.0).gap(space::SM).center_y();
     if let Some(email) = shown_email(from) {
-        let email = text(email).font(k.ty.small).color(c.text_muted).truncate().shrink_by(ADDRESS_YIELDS);
-        who = who.child(widgets::selectable(k, email));
+        let email = text(email).font(k.ty.small).color(c.text_muted).truncate().shrink().min_w(0.0);
+        after = after.child(widgets::selectable(k, email));
     }
     if fold != Fold::Closed {
-        who = who.children(unsubscribing::button::<H>(host, id, k));
+        after = after.children(unsubscribing::button::<H>(host, id, k));
     }
+    who = who.child(after);
 
     let mut rest = row().shrink().flex_wrap().gaps(space::XS, space::SM).center_y();
     if fold == Fold::Closed && message.has_files() {
@@ -119,11 +118,16 @@ fn sender_line<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &
     }
     rest = rest.child(text(date.clone()).font(k.ty.small).color(c.text_muted));
     if fold != Fold::Closed {
-        rest = rest
-            .children(summary::message_button::<H>(host, id, from.display_name(), k))
-            .children(translation::button::<H>(host, id, from.display_name(), k))
-            .child(answer::card::<H>(host, id, from.display_name(), k))
+        // The bar over the foot of the page answers the open one ([`answer::bar`]), and what the
+        // assistant does to one message alone is in its More menu.
+        let answered_below = fold == Fold::Open && !host.is_answering(id);
+        // One row of their own, so that they wrap together and none is left alone on a line.
+        let acts = row()
+            .gap(space::SM)
+            .center_y()
+            .children((!answered_below).then(|| answer::card::<H>(host, id, from.display_name(), k)))
             .child(menu::more_button::<H>(host, id, k));
+        rest = rest.child(acts);
     }
     if fold != Fold::Open {
         rest = rest.child(chevron::<H>(id, fold, &format!("Message from {}, {date}", from.display_name()), k));

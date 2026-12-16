@@ -6,10 +6,10 @@
 //!
 //! A chat's bubble has the same menu for its message ([`open_on_bubble`]), and so has each message
 //! shown in full in a thread, under its More button (⋮), as in Gmail ([`more_button`]). Either ends
-//! with Summarize Message and Translate, while the person has an assistant; Copy, on a bubble:
-//! what the message says itself, as plain text; then Print and Download Message, its source as
-//! an `.eml` file; then Filter Messages Like This and Block its sender ([`blocking`]). While the person has an assistant, Add to Assistant has its chat beside the
-//! mail read the messages too. Forward as Attachment starts a message carrying the messages as
+//! with Copy, on a bubble: what the message says itself, as plain text; then Print and Download
+//! Message, its source as an `.eml` file; then Filter Messages Like This and Block its sender
+//! ([`blocking`]). While the person has an assistant, Add to Chat has its chat beside the mail read
+//! the messages too, and under it, in the reader, Summarize Message and Translate. Forward as Attachment starts a message carrying the messages as
 //! files.
 //!
 //! Mail in an Inbox moves to another of its tabs from Move to Tab, while the person keeps tabs
@@ -121,7 +121,9 @@ fn more_menu<H: ReaderHost>(message: MessageId, open: bool, k: &Kit) -> Menu {
         .open(open)
 }
 
-/// For one message, how to write from it, and for any, forwarding them as files; then where
+/// For one message, how to write from it, and for any, forwarding them as files; then where else in
+/// the window they are read, a tab of their own or the assistant's chat, and what else the assistant
+/// does for one shown in the reader; then where
 /// `messages` go, as the toolbar files them, and the other mailboxes they can be moved to; then how
 /// they are marked. `base` is the menu without its items.
 fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], base: Menu, k: &Kit) -> Menu {
@@ -136,6 +138,28 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
         menu = answer::menu_items::<H>(host, *only, triage::dismiss::<H>).fold(menu, Menu::item);
     }
     menu = menu.item(forward_as_attachment::<H>(&ids)).separator();
+    let one_conversation = messages.iter().all(|message| message.thread == messages[0].thread);
+    let opens = open.on == Opened::Rows && one_conversation;
+    let asks = host.assistant().offer() != Offer::Off;
+    if opens {
+        menu = menu.item(open_in_tab::<H>(messages[0].id));
+    }
+    if asks {
+        menu = menu.item(add_to_assistant::<H>(&ids));
+    }
+    // Beside the chat, where the menu shows it without a scroll: what else the assistant does.
+    let alone = match (open.on, ids.as_slice()) {
+        (Opened::Bubble | Opened::More, &[only]) => Some(only),
+        _ => None,
+    };
+    if let Some(only) = alone {
+        let summarize = summary::menu_item::<H>(host, only, triage::dismiss::<H>);
+        let translate = translation::menu_item::<H>(host, only, triage::dismiss::<H>);
+        menu = summarize.into_iter().chain(translate).fold(menu, Menu::item);
+    }
+    if opens || asks {
+        menu = menu.separator();
+    }
     let single_keys = host.single_keys();
     for &filing in triage::filing(triage::discarded(store, messages)) {
         menu = menu.item(item::<H>(filing, &ids, single_keys));
@@ -173,21 +197,12 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
     if let Some(importance) = triage::importance(store, &crate::marked_together(host, messages)) {
         menu = menu.item(item::<H>(importance, &ids, single_keys));
     }
-    if host.assistant().offer() != Offer::Off {
-        menu = menu.separator().item(add_to_assistant::<H>(&ids));
-    }
-    if let (Opened::Bubble | Opened::More, [only]) = (open.on, ids.as_slice()) {
+    if let Some(only) = alone {
         menu = menu.separator();
-        if let Some(summarize) = summary::menu_item::<H>(host, *only, triage::dismiss::<H>) {
-            menu = menu.item(summarize);
-        }
-        if let Some(translate) = translation::menu_item::<H>(host, *only, triage::dismiss::<H>) {
-            menu = menu.item(translate);
-        }
         if open.on == Opened::Bubble {
-            menu = menu.item(copy::<H>(*only, body::window(k)));
+            menu = menu.item(copy::<H>(only, body::window(k)));
         }
-        menu = menu.separator().item(print::<H>(*only)).item(download::<H>(*only));
+        menu = menu.item(print::<H>(only)).item(download::<H>(only));
         if let Some(message) = messages.first() {
             let items = blocking::menu_items::<H>(host, message);
             if !items.is_empty() {
@@ -207,6 +222,15 @@ fn forward_as_attachment<H: ReaderHost>(messages: &[MessageId]) -> MenuItem {
             host.forward_as_attachment(messages.clone(), tx);
         },
     )
+}
+
+/// The item that opens the conversation of `message` in a tab of its own, the one that shows left
+/// as it is.
+fn open_in_tab<H: ReaderHost>(message: MessageId) -> MenuItem {
+    MenuItem::new("Open in New Tab").key("reader-menu-open-in-tab").icon(&icons::ADD).on_select(move |host: &mut H| {
+        triage::dismiss(host);
+        host.open_in_tab(message);
+    })
 }
 
 /// The item that prints `message` alone.
@@ -232,12 +256,10 @@ fn download<H: ReaderHost>(message: MessageId) -> MenuItem {
 /// The item that has the assistant's chat read `messages` too: one brings its conversation.
 fn add_to_assistant<H: ReaderHost>(messages: &[MessageId]) -> MenuItem {
     let messages = messages.to_vec();
-    MenuItem::new("Add to Assistant").key("reader-menu-assistant").icon(&icons::SPARKLES).on_select(
-        move |host: &mut H| {
-            triage::dismiss(host);
-            host.add_to_assistant(&messages);
-        },
-    )
+    MenuItem::new("Add to Chat").key("reader-menu-assistant").icon(&icons::CHAT).on_select(move |host: &mut H| {
+        triage::dismiss(host);
+        host.add_to_assistant(&messages);
+    })
 }
 
 /// The item that copies what `message` says itself as plain text, as a `window` of that colour

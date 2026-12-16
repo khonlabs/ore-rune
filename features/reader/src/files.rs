@@ -140,14 +140,12 @@ fn menu<H: ReaderHost>(host: &H, message: MessageId, part: &str, at: Option<Poin
     if !asks {
         return menu;
     }
-    menu.separator().item(
-        MenuItem::new("Add to Assistant").key("reader-file-menu-assistant").icon(&icons::SPARKLES).on_select(
-            move |host: &mut H| {
-                dismiss(host);
-                host.add_file_to_assistant(message, &ask_part);
-            },
-        ),
-    )
+    menu.separator().item(MenuItem::new("Add to Chat").key("reader-file-menu-assistant").icon(&icons::CHAT).on_select(
+        move |host: &mut H| {
+            dismiss(host);
+            host.add_file_to_assistant(message, &ask_part);
+        },
+    ))
 }
 
 /// The person asked to open `message`'s file `part`: it opens, or waits for their word when

@@ -45,7 +45,7 @@ pub(crate) struct Host {
     /// The drafts asked to be gone on with.
     pub(crate) edited: Vec<MessageId>,
     /// Whether a message is being written over the foot of the reader.
-    pub(crate) writing: bool,
+    pub(crate) answering: Option<MessageId>,
     /// The bodies their servers couldn't give, each with why.
     pub(crate) failed: HashMap<MessageId, String>,
     /// The bodies the person asked for again.
@@ -67,6 +67,7 @@ pub(crate) struct Host {
     /// The summaries taken to the assistant's chat to ask about further.
     pub(crate) followed_up: Vec<String>,
     /// The messages added to what the assistant's chat reads, each time they were.
+    pub(crate) opened_in_tabs: Vec<MessageId>,
     pub(crate) added_to_assistant: Vec<Vec<MessageId>>,
     pub(crate) files_added_to_assistant: Vec<(MessageId, String)>,
     /// How to leave the list each message came from, as its body names it.
@@ -227,8 +228,8 @@ impl ReaderHost for Host {
         self.edited.push(message);
     }
 
-    fn is_writing(&self) -> bool {
-        self.writing
+    fn is_answering(&self, message: MessageId) -> bool {
+        self.answering == Some(message)
     }
 
     fn download_again(&mut self, message: MessageId) {
@@ -269,6 +270,10 @@ impl ReaderHost for Host {
     fn translate(&mut self, text: String, to: ore_ai::Language) -> AskId {
         self.translating.push((text, to));
         AskId(1000 + self.translating.len() as u64)
+    }
+
+    fn open_in_tab(&mut self, message: MessageId) {
+        self.opened_in_tabs.push(message);
     }
 
     fn add_to_assistant(&mut self, messages: &[MessageId]) {
@@ -360,7 +365,7 @@ pub(crate) fn reading_sized(
         saved_files: Vec::new(),
         saving: HashSet::new(),
         answers: Vec::new(),
-        writing: false,
+        answering: None,
         edited: Vec::new(),
         failed: HashMap::new(),
         asked_again: Vec::new(),
@@ -372,6 +377,7 @@ pub(crate) fn reading_sized(
         summaries: Vec::new(),
         set_up: 0,
         followed_up: Vec::new(),
+        opened_in_tabs: Vec::new(),
         added_to_assistant: Vec::new(),
         files_added_to_assistant: Vec::new(),
         translating: Vec::new(),

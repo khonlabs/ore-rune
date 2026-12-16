@@ -77,7 +77,7 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> 
 }
 
 /// A conversation's page, keyed `key` and scrolling as one: its `header`, then `said`, what its
-/// messages say, which keeps its own distance from the stage's sides.
+/// messages say, which keeps its own distance from the pane's sides.
 ///
 /// The page ends a bar's height past the last of it, so the bar that answers the conversation,
 /// which floats over its foot, never covers the end of it.
@@ -86,7 +86,7 @@ pub(crate) fn page(key: String, header: El, said: El) -> El {
     col().key(key).w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).child(page)
 }
 
-/// How far the header stands in from the stage's sides: as far as what a message's card holds,
+/// How far the header stands in from the pane's sides: as far as what a message's card holds,
 /// so the subject starts above the faces of those who wrote under it. A chat's bubbles keep the
 /// same distance.
 pub(crate) const HEADER_INSET: f32 = space::LG;
@@ -117,6 +117,13 @@ pub(crate) fn header<H: ReaderHost>(
         .grow(1.0)
         .min_w(0.0)
         .role("heading");
+    let id = open.id;
+    let subject = subject.on_visible(move |host: &mut H, seen, tx: &mut Tx| {
+        if host.reader_mut().see_subject(id, seen) {
+            // The bar over the page fades it in and out, though it is a scroll that brings the change.
+            tx.animated();
+        }
+    });
     let mut subject = row().w_full().gap(space::SM).child(widgets::selectable(k, subject));
     if open.is_flagged() {
         // Level with the subject's first line.
@@ -138,13 +145,12 @@ pub(crate) fn header<H: ReaderHost>(
         let muted = icon(&icons::MUTE, 16.0).key("reader-muted").color(k.c.icon_muted).label("Muted");
         subject = subject.child(el().h(display::title(k).line_height).center().child(muted));
     }
-    let mut tools = row().w_full().gap(space::SM).center_y();
-    if count > 1 {
-        // The count gives way first where the reader is too narrow for all of its tools.
+    let between = (count > 1).then(|| {
         let count = text(format!("{count} messages")).key("reader-count").font(k.ty.small).color(k.c.text_muted);
-        tools = tools.child(people(host, open, scheme)).child(count.truncate().shrink());
-    }
-    tools = tools.child(el().grow(1.0));
+        row().gap(space::SM).center_y().child(people(host, open, scheme)).child(count)
+    });
+    // Under who it is between where the reader is too narrow for both, at its right edge still.
+    let mut tools = row().grow(1.0).gap(space::SM).center_y().justify_end();
     if count > 1
         && let Some(any_closed) = any_closed
     {
@@ -156,7 +162,8 @@ pub(crate) fn header<H: ReaderHost>(
         .child(copy_button::<H>(transcript::gathering_for(host, open.id, Wanted::Copy), k))
         .child(print_button::<H>(transcript::gathering_for(host, open.id, Wanted::Print), k))
         .child(view_switch::<H>(host, k));
-    col().key("reader-header").w_full().px(HEADER_INSET).gap(space::SM).child(subject).child(tools)
+    let line = row().w_full().flex_wrap().gaps(space::SM, space::SM).center_y().children(between).child(tools);
+    col().key("reader-header").w_full().px(HEADER_INSET).gap(space::SM).child(subject).child(line)
 }
 
 /// How many of a conversation's people its header shows the faces of.
@@ -174,8 +181,8 @@ fn people<H: ReaderHost>(host: &H, open: &Message, scheme: &Scheme) -> El {
         }
     }
     let faces = wrote.into_iter().take(PEOPLE).map(|message| crate::face(host, message, face::SMALL, scheme));
-    // Set apart in the colour of the stage the reader stands on.
-    face::stack(faces, face::SMALL, scheme.kit.c.bg_deep).key("reader-people")
+    // Set apart in the colour of the page the reader stands on.
+    face::stack(faces, face::SMALL, scheme.kit.c.bg_base).key("reader-people")
 }
 
 /// The button that copies the conversation as Markdown; a loader in its place while the bodies it

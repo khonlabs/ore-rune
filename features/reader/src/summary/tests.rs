@@ -202,12 +202,18 @@ fn top(rt: &Runtime<Host>, key: &str) -> f32 {
     found.unwrap_or_else(|| panic!("{key} shows")).rect[1]
 }
 
+/// Presses `message`'s item in the menu under its More button that sums it up, or puts that away.
+fn press_in_menu(rt: &mut Runtime<Host>, message: MessageId) {
+    for key in [format!("reader-message-{}-more", message.0), "reader-menu-summarize".to_owned()] {
+        rt.click(&key);
+        settle(rt);
+    }
+}
+
 #[test]
 fn a_message_is_summed_up_alone_above_what_it_says() {
     let (mut rt, open, conversation) = design(Offer::Ready);
-    let button = format!("reader-message-{}-summarize", open.0);
-    rt.click(&button);
-    settle(&mut rt);
+    press_in_menu(&mut rt, open);
     let [asked] = rt.state.summaries.as_slice() else { panic!("asked at once: {:?}", rt.state.summaries) };
     assert!(asked.contains("Round two is up."), "{asked}");
     assert_eq!(asked.matches("** · ").count(), 1, "that message alone: {asked}");
@@ -220,12 +226,10 @@ fn a_message_is_summed_up_alone_above_what_it_says() {
     assert!(texts(&rt).contains(&"Round two is ready.".to_owned()));
     assert!(top(&rt, "reader-summary") > top(&rt, &format!("reader-message-{}-header", open.0)), "in its card");
 
-    // Its button puts the summary away again; the header's sums up the whole in its place.
-    rt.click(&button);
-    settle(&mut rt);
+    // The same puts the summary away again; the header's button sums up the whole in its place.
+    press_in_menu(&mut rt, open);
     assert_eq!(rt.state.reader.summary, Summary::Idle);
-    rt.click(&button);
-    settle(&mut rt);
+    press_in_menu(&mut rt, open);
     rt.click("reader-summarize");
     settle(&mut rt);
     assert_eq!(rt.state.reader.summary, Summary::Gathering { open, of: WHOLE });
@@ -249,7 +253,7 @@ fn a_message_not_yet_read_is_read_for_its_summary() {
 }
 
 #[test]
-fn a_message_that_is_its_whole_conversation_has_the_headers_button_alone() {
+fn a_message_that_is_its_whole_conversation_is_summed_up_by_the_headers_button_alone() {
     let store = fixture::demo();
     let alone = store.messages_in(Scope::Mailbox(fixture::WORK_INBOX));
     let alone = alone.iter().copied().find(|&id| store.conversation(id).len() == 1).expect("a message on its own");
@@ -258,7 +262,9 @@ fn a_message_that_is_its_whole_conversation_has_the_headers_button_alone() {
     rt.invalidate();
     settle(&mut rt);
     assert!(shows(&rt, "reader-summarize"));
-    assert!(!shows(&rt, &format!("reader-message-{}-summarize", alone.0)));
+    rt.click(&format!("reader-message-{}-more", alone.0));
+    settle(&mut rt);
+    assert!(shows(&rt, "reader-menu-print") && !shows(&rt, "reader-menu-summarize"));
 }
 
 #[test]

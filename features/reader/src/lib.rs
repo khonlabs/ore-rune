@@ -170,9 +170,9 @@ pub trait ReaderHost: 'static {
     fn compose_answer(&mut self, message: MessageId, answer: Answer);
     /// Opens a composer going on with `message`, a draft.
     fn edit_draft(&mut self, message: MessageId);
-    /// Whether a message is being written where the window docks what is written, over the foot
-    /// of the reader: the bar that offers to start one stands aside for it.
-    fn is_writing(&self) -> bool;
+    /// Whether the person writes an answer to `message` beside the reader, or goes on with the
+    /// draft it is: the bar that offers to start on one stands aside meanwhile.
+    fn is_answering(&self, message: MessageId) -> bool;
     /// Tries again for `message`'s body, which its server couldn't give.
     fn download_again(&mut self, message: MessageId);
     /// The logo of the company `email` writes from, where one is to be had and the person shows
@@ -198,6 +198,8 @@ pub trait ReaderHost: 'static {
     /// Goes on from `summary`, the open conversation summed up, in the assistant's chat beside the
     /// mail: it is the first thing said there, for the person to ask further.
     fn follow_up(&mut self, summary: String);
+    /// Opens `message` in a tab of its own.
+    fn open_in_tab(&mut self, message: MessageId);
     /// Has the assistant's chat beside the mail read `messages` too, opening it: the person
     /// asked from the messages' menu.
     fn add_to_assistant(&mut self, messages: &[MessageId]);
@@ -270,6 +272,8 @@ pub struct Reader {
     summary: Summary,
     /// The messages read in the person's language: kept from one conversation to the next.
     translations: Translations,
+    /// The message open whose conversation's subject has scrolled out of sight.
+    headless: Option<MessageId>,
 }
 
 /// Where a message the reader opens comes in from: the side of the one it showed before that the
@@ -387,6 +391,8 @@ impl Reader {
         self.transcript = Transcript::Idle;
         self.summary = Summary::Idle;
         self.translations.leave();
+        // Its page starts at the top, under its subject.
+        self.headless = None;
         self.arrival = arrival;
     }
 
@@ -394,6 +400,22 @@ impl Reader {
     /// to the mail, it shows in place rather than coming in again.
     pub fn rest(&mut self) {
         self.arrival = Arrival::InPlace;
+    }
+
+    /// Whether the subject over the conversation of `open` has scrolled out of sight: the bar over
+    /// the reader says it then.
+    pub fn is_past_subject(&self, open: MessageId) -> bool {
+        self.headless == Some(open)
+    }
+
+    /// The subject over the conversation of `open` came into sight, or left it. True when that
+    /// changes who says it.
+    fn see_subject(&mut self, open: MessageId, seen: bool) -> bool {
+        let changed = self.is_past_subject(open) == seen;
+        if changed {
+            self.headless = (!seen).then_some(open);
+        }
+        changed
     }
 
     /// Whether `message` shows what its body trims: the history it quotes and its signature.

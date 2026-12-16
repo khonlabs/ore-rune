@@ -371,3 +371,30 @@ fn leaving_the_conversation_forgets_what_was_unfolded() {
     rt.update(|host, _| host.reader.leave());
     assert_eq!(rt.state.reader.chat.unfold(open), None);
 }
+
+#[test]
+fn a_long_chat_says_its_subject_is_out_of_sight_from_the_start_when_it_opens_partway_down() {
+    for (order, newest) in [
+        (ChatOrder::OldestFirst, true),
+        (ChatOrder::OldestFirst, false),
+        (ChatOrder::NewestFirst, true),
+        (ChatOrder::NewestFirst, false),
+    ] {
+        let mut store = fixture::demo();
+        add_many(&mut store, 24 * 60, 30);
+        let of = store.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[0];
+        let conversation = store.conversation(of);
+        let open = if newest { *conversation.last().unwrap() } else { conversation[0] };
+        let mut rt = reading(store, Scope::Mailbox(fixture::WORK_INBOX), open, Document::default());
+        rt.update(|host, _| {
+            host.conversation_view = ConversationView::Chat;
+            host.chat_order = order;
+        });
+        settle(&mut rt);
+        // The open message is at the far end of the chat from the subject when it is the last.
+        let partway = newest == (order == ChatOrder::OldestFirst);
+        assert_eq!(rt.state.reader.is_past_subject(open), partway, "{order:?}, the newest open: {newest}");
+        rt.update(|host, _| host.reader.leave());
+        assert!(!rt.state.reader.is_past_subject(open), "the next page starts under its subject");
+    }
+}

@@ -6,7 +6,7 @@
 use ore_core::{Action, Discarded, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId};
 use ore_ui::keys::{Keys, Offer, Press, Shortcut, on_mac};
 use ore_ui::{Scheme, icons, space, widgets};
-use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, el, icon, row, text};
+use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, icon, row};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
 use crate::{Asking, ReaderHost, chosen, labeling, newest_first, snoozing};
@@ -499,7 +499,7 @@ fn delete_dialog<H: ReaderHost>(messages: &[&Message], k: &Kit, layer: &mut Vec<
                 .autofocus(),
         );
     Dialog::new("reader-delete", title)
-        .child(widgets::dialog_body(k, el().w_full().child(text(detail).font(k.ty.ui).color(k.c.text_base).wrap())))
+        .child(widgets::dialog_text(k, detail))
         .footer(footer)
         .fit()
         .open(true)

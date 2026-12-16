@@ -5,7 +5,7 @@
 
 use ore_core::{Message, MessageId, Unsubscribe};
 use ore_ui::{Scheme, space, widgets};
-use rune::{El, Tx, el, row, text};
+use rune::{El, Tx, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
 
 use crate::{Asking, ReaderHost};
@@ -47,9 +47,8 @@ pub(crate) fn dialog<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
                 .build(k)
                 .key("reader-unsubscribe-confirm"),
         );
-    let detail = text(what_happens(message, way)).font(k.ty.ui).color(k.c.text_base).wrap();
     Dialog::new("reader-unsubscribe", format!("Unsubscribe from {}?", message.from.display_name()))
-        .child(widgets::dialog_body(k, el().w_full().child(detail)))
+        .child(widgets::dialog_text(k, what_happens(message, way)))
         .footer(footer)
         .fit()
         .open(true)
