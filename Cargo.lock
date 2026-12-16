@@ -2962,6 +2962,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ore-feature-notes"
+version = "0.1.16"
+dependencies = [
+ "ore-core",
+ "ore-ui",
+ "rune",
+ "rune-kit",
+]
+
+[[package]]
 name = "ore-feature-outbox"
 version = "0.1.16"
 dependencies = [
