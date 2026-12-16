@@ -40,6 +40,7 @@ const STEPS: &[Step] = &[
     v25,
     |c| Ok(c.execute_batch(V26)?),
     |c| Ok(c.execute_batch(V27)?),
+    |c| Ok(c.execute_batch(V28)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -605,6 +606,26 @@ CREATE TABLE note (
     text TEXT NOT NULL,
     changed INTEGER NOT NULL
 ) STRICT;
+";
+
+/// The last id a message was given (ore_core's `Saved::last_message`), kept once its message is gone
+/// so that none is given again. The mail there is says how far they had come, and so do the chats,
+/// which may name mail deleted since; one that can't be read says nothing here, and is let go of
+/// where the chats are read.
+const V28: &str = "
+CREATE TABLE last_message (
+    only INTEGER PRIMARY KEY CHECK (only = 1),
+    id INTEGER NOT NULL
+) STRICT;
+INSERT INTO last_message (only, id)
+SELECT 1, max(id) FROM (
+    SELECT id FROM message
+    UNION ALL
+    SELECT named.value FROM chat, json_tree(CASE WHEN json_valid(chat.kept) THEN chat.kept END) AS named
+    WHERE named.type = 'integer'
+        AND (named.key = 'message' OR named.path = '$.numbers' OR named.path LIKE '%.messages')
+)
+HAVING max(id) IS NOT NULL;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

@@ -39,6 +39,12 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
         draft(tx, record.id, changes.draft(record.id))?;
         server_copy(tx, record.id, changes.server_copy(record.id))?;
     }
+    if let Some(last) = changes.last_message() {
+        tx.prepare_cached(
+            "INSERT INTO last_message (only, id) VALUES (1, ?1) ON CONFLICT (only) DO UPDATE SET id = ?1",
+        )?
+        .execute([key(last.0)?])?;
+    }
     for id in changes.removed() {
         let id = key(id.0)?;
         tx.prepare_cached("DELETE FROM message WHERE id = ?1")?.execute([id])?;

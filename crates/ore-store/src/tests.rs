@@ -48,6 +48,7 @@ const UNDO: &[&str] = &[
     "ALTER TABLE account DROP COLUMN sorted; ALTER TABLE message DROP COLUMN category;",
     "ALTER TABLE message DROP COLUMN list_id;",
     "DROP TABLE note;",
+    "DROP TABLE last_message;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -90,6 +91,7 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
         secrets_to_forget: changes.secrets_to_forget().collect(),
         snoozes: changes.messages().filter_map(|m| Some((m.id, changes.snoozed(m.id)?))).collect(),
         mutes: changes.messages().filter(|m| changes.muted(m.id)).map(|m| m.id).collect(),
+        last_message: changes.last_message(),
     }
 }
 
@@ -952,4 +954,17 @@ fn the_mailing_list_a_message_came_through_is_kept_and_unknown_of_mail_from_befo
     assert_eq!(list().as_deref(), Some("Rust Users <rust-users.lists.example>"));
     as_left_by(&path, 25);
     assert_eq!(list(), None);
+}
+
+#[test]
+fn the_last_id_given_outlives_its_message_in_the_file() {
+    let mut store = store();
+    let mut db = Database::in_memory().unwrap();
+    assert_eq!(db.load().unwrap().last_message, None, "none was given yet");
+    add(&mut store, &[INBOX], "Lunch");
+    let gone = add(&mut store, &[TRASH], "Deck");
+    db.save(&store.take_changes()).unwrap();
+    apply(&mut store, Action::DeleteForever, gone);
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.load().unwrap().last_message, Some(gone));
 }

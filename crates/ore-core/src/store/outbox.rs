@@ -256,7 +256,7 @@ impl MailStore {
             list_id: None,
             category: Category::Primary,
         };
-        let id = MessageId(self.next_message + 1);
+        let id = MessageId(self.last_message + 1);
         // Its account and its Sent are there, found above: nothing else refuses a message.
         self.insert(id, new).ok()?;
         for (index, file) in draft.files.iter().enumerate() {

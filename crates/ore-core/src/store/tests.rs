@@ -418,6 +418,21 @@ fn deleting_forever_forgets_the_message() {
     assert_eq!(store.set_body(m, Body::default()), Err(StoreError::UnknownMessage(m)));
 }
 
+#[test]
+fn the_id_of_a_message_gone_for_good_is_never_given_again() {
+    let mut store = store();
+    let kept = add(&mut store, FOLDERS, &[INBOX], 100);
+    let gone = add(&mut store, FOLDERS, &[TRASH], 200);
+    let mut changes = store.take_changes();
+    apply(&mut store, Action::DeleteForever, &[gone]);
+    changes.merge(store.take_changes());
+    assert_eq!(changes.last_message(), Some(gone));
+
+    let mut restored = MailStore::restore(saved(&changes)).unwrap();
+    let next = add(&mut restored, FOLDERS, &[INBOX], 300);
+    assert!(next > gone && gone > kept, "{next:?} after {gone:?}");
+}
+
 // Conversations.
 
 fn reply(
@@ -668,6 +683,7 @@ pub(super) fn saved(changes: &Changes) -> Saved {
         secrets_to_forget: changes.secrets_to_forget().collect(),
         snoozes: changes.messages().filter_map(|m| Some((m.id, changes.snoozed(m.id)?))).collect(),
         mutes: changes.messages().filter(|m| changes.muted(m.id)).map(|m| m.id).collect(),
+        last_message: changes.last_message(),
     }
 }
 

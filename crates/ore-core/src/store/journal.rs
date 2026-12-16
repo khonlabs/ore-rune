@@ -97,6 +97,8 @@ pub struct Changes {
     doomed: BTreeMap<DoomKey, Option<Stage>>,
     /// Whether each account's secret is now listed to forget.
     secrets_to_forget: BTreeMap<AccountId, bool>,
+    /// The last id a message was given, where messages are among them.
+    last_message: Option<MessageId>,
 }
 
 impl Changes {
@@ -164,6 +166,12 @@ impl Changes {
     /// Whether `message` is among them and muted with its conversation.
     pub fn muted(&self, message: MessageId) -> bool {
         self.record(message).is_some_and(|record| record.muted)
+    }
+
+    /// The last id a message was given, where messages are among them: theirs or a later one's,
+    /// gone since or not.
+    pub fn last_message(&self) -> Option<MessageId> {
+        self.last_message
     }
 
     /// Messages gone for good, with their bodies.
@@ -267,6 +275,7 @@ impl Changes {
         self.progress.extend(later.progress);
         self.doomed.extend(later.doomed);
         self.secrets_to_forget.extend(later.secrets_to_forget);
+        self.last_message = self.last_message.max(later.last_message);
     }
 
     fn record(&self, message: MessageId) -> Option<&MessageRecord> {
@@ -279,6 +288,10 @@ impl Changes {
 
     pub(super) fn record_message(&mut self, id: MessageId, record: Option<MessageRecord>) {
         self.messages.insert(id, record);
+    }
+
+    pub(super) fn record_last_message(&mut self, id: MessageId) {
+        self.last_message = Some(id);
     }
 
     pub(super) fn record_outbox(&mut self, id: OutboxId, record: Option<OutboxRecord>) {
