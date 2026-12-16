@@ -244,10 +244,10 @@ pub struct ServerCopy {
 /// What applying a change set did that the app acts on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Applied {
-    /// The messages new to Ore, in the order the server gave them: whose bodies are worth fetching
-    /// ahead.
+    /// The messages that came in whole, in the order the server gave them, new to Ore or in the
+    /// place of one that said something else: whose bodies are worth fetching ahead.
     pub inserted: Vec<MessageId>,
-    /// Those of them that arrived: read past where their scope had been read up to the present
+    /// Those of them new to Ore that arrived: read past where their scope had been read up to the present
     /// ([`Progress::caught_up`]), not by its first read, a reset or a read-back. What may be new
     /// mail ([`new_mail`](crate::new_mail)).
     pub arrived: Vec<MessageId>,

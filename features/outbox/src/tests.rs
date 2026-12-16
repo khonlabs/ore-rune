@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use ore_core::outbox::Failure;
 use ore_core::{
-    Draft, DraftId, MailboxRole, Prefill, RemoteMailbox, RemoteMailboxId, SaveOutcome, Stamp, Upload, fixture,
+    Draft, DraftId, MailboxRole, Prefill, Receipt, RemoteMailbox, RemoteMailboxId, SaveOutcome, Stamp, Upload, fixture,
 };
 use ore_ui::{Contrast, Theme, format};
 use rune::{Cx, Env, Runtime, col};
@@ -335,7 +335,8 @@ fn a_question_about_a_message_that_went_meanwhile_closes() {
     };
     rt.update(|host, _| {
         assert_eq!(host.store.send_due(next), [notes]);
-        host.store.delivered(notes, "<notes@ore.example>", next);
+        let receipt = Receipt { message_id: "notes@ore.example".to_owned(), kept_as: None };
+        host.store.delivered(notes, &receipt, next);
         refresh(host);
     });
     settle(&mut rt);

@@ -4,7 +4,7 @@
 //! ([`Mailer`]). What the server answered moves it on in the outbox: gone and filed in Sent, tried
 //! again later, or waiting for the person, who sends it again, changes it or throws it away from
 //! the Outbox. Once one went, its account's server is asked what changed: the copy it keeps in Sent
-//! takes the place of the one filed here. A server that keeps no copy of what it sends, as SMTP
+//! takes the place of the stand-in filed here. A server that keeps no copy of what it sends, as SMTP
 //! keeps none, has the copy filed in its Sent by the same worker, tried again later while what
 //! stops it passes, and given up, with a word to the person, when the server won't take it.
 
@@ -14,8 +14,8 @@ use std::time::Duration;
 use ore_core::outbox::Failure;
 use ore_core::selection::Event;
 use ore_core::{
-    Account, AccountId, Draft, MailboxRole, OutboxId, OutgoingMessage, Phase, RemoteMailboxId, Scope, ServerError,
-    Stamp, StoreError, Timestamp, display_subject,
+    Account, AccountId, Draft, MailboxRole, OutboxId, OutgoingMessage, Phase, Receipt, RemoteMailboxId, Scope,
+    ServerError, Stamp, StoreError, Timestamp, display_subject,
 };
 use ore_feature_composer::{self as composer, Request};
 use ore_feature_message_list as message_list;
@@ -75,8 +75,8 @@ pub(crate) struct Handed {
 }
 
 enum Came {
-    /// It was sent: the Message-ID it went with, or why it didn't go.
-    Sent(Result<String, SendError>),
+    /// It was sent: what its server said as it took it, or why it didn't go.
+    Sent(Result<Receipt, SendError>),
     /// Its copy was filed in Sent on the server, or why it wasn't.
     Filed(Result<(), ServerError>),
 }
@@ -160,7 +160,10 @@ impl Mailer {
 fn run(mut job: Job) -> Handed {
     let built = builder::build(&job.message, Purpose::Transmission, job.stamp);
     let came = match &job.task {
-        Task::Send => Came::Sent(job.transport.send(&built).map(|()| built.message_id)),
+        Task::Send => {
+            let sent = job.transport.send(&built);
+            Came::Sent(sent.map(|kept_as| Receipt { message_id: built.message_id, kept_as }))
+        }
         Task::File(sent) => Came::Filed(job.transport.file_sent(&built, sent)),
     };
     Handed { id: job.id, account: job.account, came }
@@ -279,8 +282,8 @@ impl App {
     /// sign in again.
     fn take_in(&mut self, Handed { id, account, came }: Handed, at: Timestamp) -> Option<AccountId> {
         let changed = match came {
-            Came::Sent(Ok(message_id)) => {
-                self.store.delivered(id, &message_id, at);
+            Came::Sent(Ok(receipt)) => {
+                self.store.delivered(id, &receipt, at);
                 true
             }
             Came::Sent(Err(error)) => {

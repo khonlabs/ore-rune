@@ -125,8 +125,8 @@ impl<S: Submission, D: Dial> ImapTransport<S, D> {
 }
 
 impl<S: Submission, D: Dial> Transport for ImapTransport<S, D> {
-    fn send(&mut self, message: &Built) -> Result<(), SendError> {
-        smtp::submit(&mut self.submission, message)
+    fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
+        smtp::submit(&mut self.submission, message).map(|()| None)
     }
 
     fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {

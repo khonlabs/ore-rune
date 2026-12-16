@@ -15,7 +15,8 @@
 //!
 //! A draft is kept in Gmail's own drafts, and the copy it replaces deleted. A reply, drafted or
 //! sent, joins the conversation of the message it answers, which Gmail finds by its Message-ID.
-//! Gmail files what it sends in Sent itself, Bcc recipients named.
+//! Gmail files what it sends in Sent itself, Bcc recipients named, under a Message-ID of its own in
+//! place of the one the message came with: its copy is known by the name its answer gives.
 
 use ore_core::{Call, DraftSave, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
 use ore_mime::builder::{Built, adding_bcc};
@@ -168,13 +169,15 @@ fn delete_draft(api: &Api, message: &RemoteRef) -> Result<(), ServerError> {
 }
 
 /// Has Gmail send `message` to its envelope's recipients, those its To and Cc don't name as Bcc,
-/// in the conversation of the message it answers.
-pub(super) fn send(api: &Api, message: &Built) -> Result<(), SendError> {
+/// in the conversation of the message it answers: the name Gmail keeps its copy under.
+pub(super) fn send(api: &Api, message: &Built) -> Result<Option<RemoteRef>, SendError> {
     let source = adding_bcc(&message.bytes, &message.envelope);
     let thread = thread_of(api, &source).map_err(SendError::TurnedBack)?;
     let metadata = thread.map_or_else(|| json!({}), |thread| json!({ "threadId": thread }));
-    api.upload("/messages/send", &metadata, &source, cost::SEND)?;
-    Ok(())
+    let answer = api.upload("/messages/send", &metadata, &source, cost::SEND)?;
+    // It went, whatever the answer reads as: one that can't be read only leaves the copy unnamed.
+    let kept: Option<Message> = read(&answer).ok();
+    Ok(kept.map(|kept| RemoteRef::new(kept.id)))
 }
 
 /// The conversation of the message `source` answers, when Gmail has that message: found by the

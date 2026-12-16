@@ -1,20 +1,15 @@
 //! The outbox: the messages the person sent, each kept with its [`Phase`] until it has gone. Every
 //! change of phase is one step of the outbox's state machine ([`outbox::step`]); the store keeps
-//! what it leaves, and files the copy Sent keeps once a message has gone. Where the account's
+//! what it leaves, and files the copy Sent keeps once a message has gone
+//! ([`standing_in`](super::standing_in)). Where the account's
 //! server keeps no copy of what it sends, the message stays on as a [`SentCopy`] until Ore has
 //! filed the copy there too.
 
-use std::sync::Arc;
-
 use jiff::Timestamp;
 
-use super::drafts::{attachment, part};
-use crate::outbox::{self, Effect, Event, Failure, Phase, Queued, SentCopy};
+use crate::outbox::{self, Effect, Event, Failure, Phase, Queued, Receipt, SentCopy};
 use crate::request::{self, Stage};
-use crate::{
-    AccountId, Body, Category, Draft, Flags, MailStore, MailboxRole, MessageId, NewMessage, OutboxId, ServerError,
-    Stamp, StoreError,
-};
+use crate::{AccountId, Draft, MailStore, MailboxRole, MessageId, OutboxId, ServerError, Stamp, StoreError};
 
 impl MailStore {
     /// Sends `draft` from its account, stamped `stamp`: it leaves Drafts, and waits in the outbox,
@@ -80,14 +75,17 @@ impl MailStore {
         queued.into_iter().filter(|&id| self.step_outbox(id, Event::Closing).0 == Effect::Send).collect()
     }
 
-    /// The server took message `id` at `at`, sent as `message_id`: it leaves the outbox, and the
-    /// copy Sent keeps is filed in its account's Sent, joining its conversation. Where the server
-    /// keeps no copy of what it sends, the copy is to be filed there too, from `at` on
-    /// ([`file_due`](Self::file_due)). Gives the copy filed here; `None` when the account has no
-    /// Sent, or the message wasn't on its way.
-    pub fn delivered(&mut self, id: OutboxId, message_id: &str, at: Timestamp) -> Option<MessageId> {
+    /// The server took message `id` at `at`, as `receipt` says: it leaves the outbox, and the copy
+    /// Sent keeps is filed in its account's Sent, joining its conversation, unless a sync brought
+    /// the server's own before its answer came. Where the server keeps no copy of what it sends,
+    /// the copy is to be filed there too, from `at` on ([`file_due`](Self::file_due)). Gives the
+    /// copy here; `None` when the account has no Sent, or the message wasn't on its way.
+    pub fn delivered(&mut self, id: OutboxId, receipt: &Receipt, at: Timestamp) -> Option<MessageId> {
         let (Effect::Delivered, Some(queued)) = self.step_outbox(id, Event::Sent) else { return None };
-        let filed = self.file_sent(&queued, message_id, at);
+        if let Some(kept) = self.kept_copy(queued.account(), receipt) {
+            return Some(kept);
+        }
+        let filed = self.file_stand_in(&queued, receipt, at);
         if filed.is_some() && self.files_sent(queued.account()) {
             let Queued { id, draft, stamp, .. } = queued;
             self.sent_copies.insert(id, SentCopy { id, draft, stamp, stage: Stage::first(at) });
@@ -225,48 +223,7 @@ impl MailStore {
         self.revision += 1;
         (effect, left)
     }
-
-    /// Files the copy of `queued` Sent keeps, sent at `at` as `message_id`: from, to and about what
-    /// it went, saying what it said and carrying its files. `None` when its account or the
-    /// account's Sent is gone.
-    fn file_sent(&mut self, queued: &Queued, message_id: &str, at: Timestamp) -> Option<MessageId> {
-        let account = self.account(queued.account())?;
-        let sent = self.mailbox_with_role(account.id, MailboxRole::Sent)?;
-        let draft = &queued.draft;
-        // It went as it read when it was queued, which the store checked.
-        let outgoing = draft.outgoing(account).ok()?;
-        let new = NewMessage {
-            account: account.id,
-            mailboxes: vec![sent.id],
-            from: outgoing.from,
-            to: outgoing.to,
-            cc: outgoing.cc,
-            bcc: outgoing.bcc,
-            reply_to: outgoing.reply_to,
-            subject: outgoing.subject,
-            preview: draft.preview(),
-            received: at,
-            flags: Flags::SEEN,
-            message_id: Some(message_id.to_owned()),
-            in_reply_to: outgoing.in_reply_to,
-            references: outgoing.references,
-            thread_hint: None,
-            size: None,
-            attachments: draft.files.iter().enumerate().map(|(index, file)| attachment(index, file)).collect(),
-            list_id: None,
-            category: Category::Primary,
-        };
-        let id = MessageId(self.next_message + 1);
-        // Its account and its Sent are there, found above: nothing else refuses a message.
-        self.insert(id, new).ok()?;
-        for (index, file) in draft.files.iter().enumerate() {
-            self.journal.files.insert((id, part(index)), Arc::clone(&file.data));
-        }
-        self.journal.bodies.insert(id, Body::text(draft.text.clone()));
-        self.text_revision += 1;
-        Some(id)
-    }
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

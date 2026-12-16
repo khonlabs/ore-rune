@@ -306,8 +306,9 @@ fn mail_sent_names_its_bcc_recipients_and_gmail_keeps_it_in_sent() {
     let gmail = Gmail::new();
     let mut transport = testing::account(&gmail).transport();
     let message = note("me@gmail.com");
-    transport.send(&message).unwrap();
+    let kept_as = transport.send(&message).unwrap();
     let [sent] = gmail.ids().try_into().unwrap();
+    assert_eq!(kept_as, Some(RemoteRef::new(sent.as_str())), "by the name Gmail calls its copy");
     assert_eq!(gmail.labels_of(&sent).unwrap(), ["SENT"]);
     let source = String::from_utf8(gmail.source_of(&sent).unwrap()).unwrap();
     assert!(source.starts_with("Bcc: anan@example.org\r\n"), "{source}");
@@ -333,6 +334,14 @@ fn a_message_whose_answer_never_came_may_have_gone() {
     gmail.heal();
     transport.send(&message).unwrap();
     assert_eq!(gmail.ids().len(), 1);
+}
+
+#[test]
+fn a_message_gmail_took_went_though_its_answer_cant_be_read() {
+    let gmail = Gmail::new();
+    let mut transport = testing::account(&gmail).transport();
+    gmail.fail_with(200, "<html>");
+    assert_eq!(transport.send(&note("me@gmail.com")), Ok(None), "only its copy's name is missing");
 }
 
 #[test]
