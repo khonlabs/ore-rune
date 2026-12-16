@@ -56,10 +56,14 @@ fn all_shows_every_row_and_a_tab_those_of_its_category() {
     choose_tab(&mut host, Some(Category::Promotions));
     assert_eq!(subjects(&host), ["This week in Rust: faster incremental builds"]);
     choose_tab(&mut host, Some(Category::Updates));
-    assert_eq!(subjects(&host).len(), 3, "the build, the invitation and the bill");
+    assert_eq!(
+        subjects(&host).len(),
+        2,
+        "the build and the invitation; the bill came to iCloud, which is all Primary’s"
+    );
     choose_tab(&mut host, Some(Category::Primary));
     assert!(subjects(&host).contains(&"Lunch on Friday?".to_owned()));
-    assert_eq!(rows(&host).len(), all.len() - 4);
+    assert_eq!(rows(&host).len(), all.len() - 3);
     choose_tab(&mut host, Some(Category::Social));
     assert!(rows(&host).is_empty());
 
@@ -87,9 +91,9 @@ fn the_heading_counts_the_tab_shown() {
     choose_tab(&mut host, Some(Category::Promotions));
     assert_eq!(count(&host), "1 unread · 1 message");
     choose_tab(&mut host, Some(Category::Primary));
-    assert_eq!(count(&host), "1 unread · 4 messages");
+    assert_eq!(count(&host), "1 unread · 5 messages");
     host.conversations = true;
-    assert_eq!(count(&host), "1 unread · 3 conversations", "Ploy’s two are one");
+    assert_eq!(count(&host), "1 unread · 4 conversations", "Ploy’s two are one");
 }
 
 #[test]

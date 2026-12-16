@@ -172,3 +172,25 @@ fn mail_its_server_sorts_again_moves_but_the_persons_sorting_stays() {
     let kept: Vec<MessageId> = store.take_changes().messages().map(|message| message.id).collect();
     assert_eq!(kept.len(), 2, "what changed is kept on disk, the rest is left");
 }
+
+#[test]
+fn icloud_mail_is_all_primary_but_for_senders_the_person_sorted() {
+    const ICLOUD: crate::AccountId = crate::AccountId(77);
+    let mut store = store();
+    let provider = crate::Provider::Icloud(crate::Servers::icloud("me", "me@icloud.example"));
+    store.add_account(crate::Account::new(ICLOUD, provider, "me@icloud.example", "Me"), Vec::new()).unwrap();
+    store.replace_mailboxes(ICLOUD, crate::store::sync::tests::home_listing()).unwrap();
+    let headers = vec![
+        from("deal", "deals@shop.example", Category::Promotions, 10),
+        from("bill", "billing@power.example", Category::Updates, 20),
+    ];
+    store.apply_changes(ICLOUD, upserts(inbox(), headers)).unwrap();
+    let [deal, bill] = ["deal", "bill"].map(|remote| named(&store, ICLOUD, remote));
+    let of = |store: &MailStore, id| store.category_of(store.message(id).unwrap());
+    assert_eq!((of(&store, deal), of(&store, bill)), (Category::Primary, Category::Primary));
+
+    let undo = sort(&mut store, &[deal], Category::Promotions);
+    assert_eq!((of(&store, deal), of(&store, bill)), (Category::Promotions, Category::Primary));
+    store.undo(&undo, at(200));
+    assert_eq!(of(&store, deal), Category::Primary);
+}

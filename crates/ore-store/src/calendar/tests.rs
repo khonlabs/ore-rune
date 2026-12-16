@@ -274,5 +274,8 @@ fn a_file_from_before_calendars_were_kept_takes_them_once_opened() {
     let changes = synced().take_changes();
     db.save_calendars(&changes).unwrap();
     assert_eq!(load(&db), kept(&[changes]));
-    assert_eq!(db.load().unwrap(), saved(&mail));
+    let mut held = saved(&mail);
+    // A file that old held no senders sorted into the Inbox's tabs.
+    held.accounts.iter_mut().for_each(|(account, _)| account.sorted.clear());
+    assert_eq!(db.load().unwrap(), held);
 }

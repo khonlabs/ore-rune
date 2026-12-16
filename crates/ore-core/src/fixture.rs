@@ -109,6 +109,8 @@ fn personal() -> (Account, Vec<Mailbox>) {
         "Nok Chaiyo",
     );
     account.nickname = "Personal".to_owned();
+    // iCloud mail is all Primary's until the person sorts a sender: they sorted the newsletter.
+    account.sorted = account.sorting("news@rust-weekly.example", Some(Category::Promotions));
     let mailbox = |id, role, name| Mailbox::new(id, PERSONAL, role, name);
     let mailboxes = vec![
         mailbox(PERSONAL_INBOX, MailboxRole::Inbox, "INBOX"),
