@@ -101,6 +101,9 @@ open = { version = "5.3", features = ["shellexecute-on-windows"] }
 # AppKit's Launch Services lookups, safe as bound here, the versions Rune itself uses.
 objc2-app-kit = { version = "0.3", default-features = false }
 objc2-foundation = { version = "0.3", default-features = false }
+objc2 = { version = "0.6", default-features = false }
+# The main queue, for what AppKit is to do once a frame is through.
+dispatch2 = { version = "0.3", default-features = false }
 percent-encoding = "2"
 rusqlite = { version = "0.43", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }

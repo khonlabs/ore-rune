@@ -513,6 +513,9 @@ fn mail_added_from_its_menu_and_by_a_mention_is_read_with_the_open_conversation(
 fn a_row_carried_from_the_list_onto_the_panel_is_read_with_the_open_conversation() {
     let (mut rt, woken) = reading_with(Scripted::answering(citing));
     click(&mut rt, &woken, "assistant-button");
+    // The pane has come in from the window's edge before anything is carried to it.
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
     let open = rt.state.selection.open().unwrap();
     let other = crate::testing::rows(&rt.state)
         .into_iter()
@@ -577,7 +580,8 @@ fn a_message_is_translated_where_it_stands_into_the_language_the_person_reads_in
     let (mut rt, woken) = window(app);
     assert!(on_screen(&rt, "reader-translate"), "written in Thai, read in English: the whole can be translated");
 
-    click(&mut rt, &woken, &format!("reader-message-{}-translate", open.0));
+    click(&mut rt, &woken, &format!("reader-message-{}-more", open.0));
+    click(&mut rt, &woken, "reader-menu-translate");
     assert!(shows(&rt, "Translated to English"));
     assert!(shows(&rt, "They met on Friday."), "in place of its own words");
     let [sent] = provider.sent().try_into().unwrap();
@@ -696,7 +700,7 @@ fn a_chat_is_kept_beside_the_mail_and_is_there_when_ore_next_opens() {
 
     // The next run: the chat is the conversation's, as it was left, and is gone on with.
     let (mut rt, woken) = on_file_with(&path, provider.clone());
-    assert!(!rt.state.assistant_panel.is_open());
+    assert!(!rt.state.shows_pane(ore_feature_workspace::Shows::Chat));
     rt.state.open_scope(Scope::AllInboxes);
     rt.state.open_message(message);
     settle(&mut rt, &woken);

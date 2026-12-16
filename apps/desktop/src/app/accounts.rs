@@ -107,7 +107,7 @@ impl App {
         for change in forgotten {
             self.notices.withdraw(change, now);
         }
-        if self.arrangement.forget(id) {
+        if self.arrangement.forget(&self.store, id) {
             self.keep_arrangement();
         }
         ore_feature_outbox::refresh(self);

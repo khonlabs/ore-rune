@@ -15,13 +15,14 @@ use ore_core::new_mail::Notify;
 use ore_core::{AccountId, Tabs};
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, CustomDays, HourHeight, Kind, WeekStart, WorkingHours};
 use ore_feature_settings::{Appearance, Choice, Choices, UNDO_SEND_CHOICES};
-use ore_feature_sidebar::Arrangement;
+use ore_feature_sidebar::{Arrangement, Mailboxes, Space};
 use ore_ui::prose::TextScale;
 use rune::prefs::{Prefs, PrefsError};
 
-use super::calendar::Half;
 use super::layout::Layout;
+use super::recents::Recents;
 use super::wake::Wake;
+use super::workspace::KeptWorkspace;
 
 /// The longest quitting waits for the preferences still to be written.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
@@ -29,7 +30,13 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 /// Where each preference is kept in the file. Never changed: a file an earlier Ore wrote reads by
 /// them.
 const SIDEBAR_ORDER: &str = "sidebar.order";
+/// The accounts whose mailboxes the person closed in the sidebar, and those they opened.
 const CLOSED_ACCOUNTS: &str = "sidebar.closed-accounts";
+const OPEN_ACCOUNTS: &str = "sidebar.open-accounts";
+/// The account whose mail alone the sidebar lists; nothing while it lists every one's.
+const SIDEBAR_SPACE: &str = "sidebar.space";
+/// The conversations read last, by a message of each.
+const RECENTS: &str = "sidebar.recents";
 const APPEARANCE: &str = "appearance";
 const LOAD_REMOTE_CONTENT: &str = "reading.load-remote-content";
 const TEXT_SCALE: &str = "reading.text-scale-percent";
@@ -46,7 +53,8 @@ const UNREAD_BADGE: &str = "app-icon.unread-count";
 const NOTIFY_NEW_MAIL: &str = "notifications.new-mail";
 const EVENT_ALERTS: &str = "notifications.event-alerts";
 const SINGLE_KEYS: &str = "shortcuts.single-keys";
-const HALF: &str = "window.half";
+/// The window's tabs and their panes, as `workspace::KeptWorkspace` writes them.
+const TABS: &str = "window.tabs";
 const CALENDAR_VIEW: &str = "calendar.view";
 const WEEK_START: &str = "calendar.week-start";
 const WEEKENDS: &str = "calendar.weekends";
@@ -64,8 +72,6 @@ const HOUR_HEIGHT: &str = "calendar.hour-height";
 const WINDOW_FRAME: &str = "window.frame";
 const SIDEBAR_WIDTH: &str = "sidebar.width";
 const SIDEBAR_SHOWN: &str = "sidebar.shown";
-/// The message list's share of the space beside the sidebar, from 0 to 1.
-const LIST_RATIO: &str = "mail.list-ratio";
 /// The AI provider chosen, by its name; empty for none.
 const AI_PROVIDER: &str = "ai.provider";
 /// The address of the OpenAI-compatible server.
@@ -88,35 +94,38 @@ fn ai_key(provider: Provider) -> String {
 /// A preference the person changed.
 pub(crate) enum Preference {
     /// How they arranged the sidebar.
-    Sidebar(Vec<&'static str>, Vec<AccountId>),
+    Sidebar(Vec<&'static str>, Vec<(AccountId, Mailboxes)>, Space),
+    /// The conversations they read last, as the window closed.
+    Recents(Recents),
     /// One of their choices in Settings.
     Choice(Choice),
     /// How large they read what messages say.
     TextScale(TextScale),
-    /// The half of the window that shows.
-    Half(Half),
     /// The calendar's view they chose last.
     CalendarView(Kind),
     /// One of their choices of how the calendar looks.
     Calendar(CalendarChoice),
     /// How the window was laid out as it closed.
     Layout(Layout),
+    /// Its tabs and their panes as it closed.
+    Workspace(KeptWorkspace),
     /// How they set up the assistant.
     Ai(Change),
 }
 
 impl Preference {
     pub(crate) fn sidebar(arrangement: &Arrangement) -> Self {
-        Self::Sidebar(arrangement.order(), arrangement.closed().collect())
+        Self::Sidebar(arrangement.order(), arrangement.turned().collect(), arrangement.space())
     }
 }
 
 /// What the preferences held as Ore started.
 pub(crate) struct Kept {
     pub(crate) arrangement: Arrangement,
+    pub(crate) recents: Recents,
     pub(crate) choices: Choices,
     pub(crate) text_scale: TextScale,
-    pub(crate) half: Half,
+    pub(crate) workspace: KeptWorkspace,
     pub(crate) calendar_view: Kind,
     pub(crate) calendar_choices: CalendarChoices,
     pub(crate) layout: Layout,
@@ -127,7 +136,12 @@ impl Kept {
     /// What `prefs` holds, each preference it lacks or can't read at its default.
     fn read(prefs: &Prefs) -> Self {
         let order: Vec<String> = prefs.get(SIDEBAR_ORDER).unwrap_or_default();
-        let closed: Vec<u64> = prefs.get(CLOSED_ACCOUNTS).unwrap_or_default();
+        let turned = [(CLOSED_ACCOUNTS, Mailboxes::Closed), (OPEN_ACCOUNTS, Mailboxes::Open)];
+        let turned = turned.into_iter().flat_map(|(key, stand)| {
+            let accounts: Vec<u64> = prefs.get(key).unwrap_or_default();
+            accounts.into_iter().map(move |account| (AccountId(account), stand))
+        });
+        let space = prefs.get::<u64>(SIDEBAR_SPACE).map_or(Space::All, |account| Space::Account(AccountId(account)));
         let defaults = Choices::DEFAULT;
         let appearance = prefs.get::<String>(APPEARANCE).and_then(|name| Appearance::named(&name));
         let remote_content = prefs
@@ -140,7 +154,8 @@ impl Kept {
             .map(Duration::from_secs)
             .filter(|hold| UNDO_SEND_CHOICES.contains(hold));
         Self {
-            arrangement: Arrangement::restore(&order, closed.into_iter().map(AccountId)),
+            arrangement: Arrangement::restore(&order, turned, space),
+            recents: Recents::kept(prefs.get(RECENTS).unwrap_or_default()),
             choices: Choices {
                 appearance: appearance.unwrap_or(defaults.appearance),
                 remote_content: remote_content.unwrap_or(defaults.remote_content),
@@ -158,15 +173,10 @@ impl Kept {
                 single_keys: prefs.get(SINGLE_KEYS).unwrap_or(defaults.single_keys),
             },
             text_scale: prefs.get(TEXT_SCALE).map(TextScale::nearest).unwrap_or_default(),
-            half: prefs.get::<String>(HALF).and_then(|name| Half::named(&name)).unwrap_or_default(),
+            workspace: prefs.get(TABS).unwrap_or_default(),
             calendar_view: prefs.get::<String>(CALENDAR_VIEW).and_then(|name| Kind::named(&name)).unwrap_or_default(),
             calendar_choices: calendar_choices(prefs),
-            layout: Layout::kept(
-                prefs.get(WINDOW_FRAME),
-                prefs.get(SIDEBAR_WIDTH),
-                prefs.get(SIDEBAR_SHOWN),
-                prefs.get(LIST_RATIO),
-            ),
+            layout: Layout::kept(prefs.get(WINDOW_FRAME), prefs.get(SIDEBAR_WIDTH), prefs.get(SIDEBAR_SHOWN)),
             ai: ai_setup(prefs),
         }
     }
@@ -318,10 +328,21 @@ impl Writer {
     fn write(&mut self, preference: Preference) -> Result<(), PrefsError> {
         let prefs = &mut self.prefs;
         match preference {
-            Preference::Sidebar(order, closed) => {
-                let closed: Vec<u64> = closed.into_iter().map(|account| account.0).collect();
-                prefs.set(SIDEBAR_ORDER, &order).and_then(|()| prefs.set(CLOSED_ACCOUNTS, &closed))
+            Preference::Sidebar(order, turned, space) => {
+                let stands = |as_: Mailboxes| -> Vec<u64> {
+                    turned.iter().filter(|(_, stand)| *stand == as_).map(|(account, _)| account.0).collect()
+                };
+                let account = match space {
+                    Space::All => None,
+                    Space::Account(account) => Some(account.0),
+                };
+                prefs
+                    .set(SIDEBAR_ORDER, &order)
+                    .and_then(|()| prefs.set(CLOSED_ACCOUNTS, &stands(Mailboxes::Closed)))
+                    .and_then(|()| prefs.set(OPEN_ACCOUNTS, &stands(Mailboxes::Open)))
+                    .and_then(|()| prefs.set(SIDEBAR_SPACE, &account))
             }
+            Preference::Recents(recents) => prefs.set(RECENTS, &recents.to_keep()),
             Preference::Choice(Choice::Appearance(appearance)) => prefs.set(APPEARANCE, appearance.name()),
             Preference::Choice(Choice::RemoteContent(remote_content)) => {
                 prefs.set(LOAD_REMOTE_CONTENT, &(remote_content == RemoteContent::Load))
@@ -337,7 +358,6 @@ impl Writer {
             Preference::Choice(Choice::EventAlerts(on)) => prefs.set(EVENT_ALERTS, &on),
             Preference::Choice(Choice::SingleKeys(on)) => prefs.set(SINGLE_KEYS, &on),
             Preference::TextScale(scale) => prefs.set(TEXT_SCALE, &scale.percent()),
-            Preference::Half(half) => prefs.set(HALF, half.name()),
             Preference::CalendarView(kind) => prefs.set(CALENDAR_VIEW, kind.name()),
             Preference::Calendar(CalendarChoice::WeekStart(start)) => prefs.set(WEEK_START, start.name()),
             Preference::Calendar(CalendarChoice::Weekends(on)) => prefs.set(WEEKENDS, &on),
@@ -357,8 +377,8 @@ impl Writer {
                 .frame
                 .map_or(Ok(()), |frame| prefs.set(WINDOW_FRAME, &frame))
                 .and_then(|()| prefs.set(SIDEBAR_WIDTH, &layout.sidebar_width))
-                .and_then(|()| prefs.set(SIDEBAR_SHOWN, &layout.sidebar_shown))
-                .and_then(|()| prefs.set(LIST_RATIO, &layout.list_ratio)),
+                .and_then(|()| prefs.set(SIDEBAR_SHOWN, &layout.sidebar_shown)),
+            Preference::Workspace(tabs) => prefs.set(TABS, &tabs),
             Preference::Ai(Change::Provider(provider)) => prefs.set(AI_PROVIDER, provider.map_or("", Provider::name)),
             Preference::Ai(Change::Model(provider, model)) => prefs.set(&ai_model(provider), &model),
             Preference::Ai(Change::Key(provider, kept)) => prefs.set(&ai_key(provider), &kept),

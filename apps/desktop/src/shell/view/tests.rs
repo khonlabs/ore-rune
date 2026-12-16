@@ -3,64 +3,87 @@ use ore_core::sync::Status;
 use ore_core::{Account, Scope, Timestamp, fixture};
 use ore_feature_calendar::Kind;
 use ore_feature_overview as overview;
-use rune::{Key, Mods, Pick, Runtime};
+use ore_feature_workspace::{Adds, Shows};
+use ore_ui::panes::GAP;
+use ore_ui::space;
+use rune::{Key, Mods, Runtime};
 
 use crate::App;
-use crate::testing::{click, demo, press, reading, rows, scene, settle, tap_tab, window};
+use crate::app::Half;
+use crate::testing::{click, demo, go_to, press, reading, rows, scene, settle, window};
+
+/// Lets what moves come to rest, and draws it.
+fn rest(rt: &mut Runtime<App>) {
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+}
 
 fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
     rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0
 }
 
 #[test]
-fn the_stage_is_a_well_in_the_page() {
+fn panes_side_by_side_stand_off_the_windows_edges_and_one_alone_lies_on_the_window() {
     let (mut rt, woken) = window(demo());
     settle(&mut rt, &woken);
+    let stage = rect(&rt, "stage");
+    let panes = rt.state.workspace.tab().panes();
+    let [list, page] = panes else { panic!("a list and a page: {panes:?}") };
+    let (list, page) = (list.id.key("pane"), page.id.key("pane"));
+    let (left, right) = (rect(&rt, &list), rect(&rt, &page));
+    assert_eq!(left[0], stage[0], "the sidebar's own edge is beside the first");
+    assert_eq!(left[0] + left[2] + GAP, right[0]);
+    assert_eq!(right[0] + right[2] + space::SM, stage[0] + stage[2], "the window shows past the last");
+    assert_eq!(right[1] + right[3] + space::SM, stage[1] + stage[3], "and under them");
 
-    let page = rect(&rt, "main-pane");
-    let well = rect(&rt, "well");
-    let inset = ore_ui::surface::WELL_INSET;
-    assert_eq!(well[0] + well[2], page[0] + page[2] - inset, "the page shows beside it");
-    assert_eq!(well[1] + well[3], page[1] + page[3] - inset, "and under it");
+    go_to(&mut rt, &woken, Half::Calendar);
+    rest(&mut rt);
+    let calendar = rt.state.workspace.tab().focused().expect("the calendar's").id.key("pane");
+    assert_eq!(rect(&rt, &calendar), rect(&rt, "stage"));
 }
 
 #[test]
-fn the_welcome_keeps_only_the_switch_between_the_halves_on_the_toolbar() {
+fn the_welcome_offers_the_calendar_and_nothing_there_is_no_mail_for() {
     let (mut rt, woken) = window(scene("welcome"));
     settle(&mut rt, &woken);
     assert!(rt.state.welcomes());
 
-    assert!(rt.presented("halves").is_some(), "the calendar is still a press away");
-    for key in ["get-mail", "new-message", "well"] {
+    for key in ["get-mail", "add", "new-tab", "home"] {
         assert!(rt.presented(key).is_none(), "no {key} before there is mail");
     }
+    assert!(rt.presented("space-calendar").is_some(), "the calendar is a press away");
 }
 
 #[test]
-fn while_nothing_is_chosen_the_overview_stands_on_the_stage_and_a_press_on_it_opens_its_message() {
+fn while_nothing_is_chosen_the_page_is_home_and_a_message_opened_takes_its_place() {
     let (mut rt, woken) = window(demo());
     settle(&mut rt, &woken);
     assert!(rt.state.selection.is_empty());
     assert!(rt.presented("reader").is_none(), "no reader while nothing is chosen");
-    let well = rect(&rt, "well");
-    let overview = rect(&rt, "overview");
-    assert_eq!(overview, well, "the overview fills the stage");
+    let home = rect(&rt, "home");
 
-    // What the stage shows takes presses.
+    let first = rows(&rt.state)[0];
+    click(&mut rt, &woken, &format!("message-{}", first.0));
+    rest(&mut rt);
+    assert_eq!(rt.state.selection.open(), Some(first));
+    assert_eq!(rect(&rt, "reader"), home, "the reader where home was");
+    assert!(rt.presented("home").is_none());
+}
+
+#[test]
+fn at_a_glance_opens_beside_the_mail_and_a_press_on_it_opens_its_message() {
+    let (mut rt, woken) = window(demo());
+    settle(&mut rt, &woken);
+    rt.update(|app, _| app.add(Adds::Pane(Shows::Glance)));
+    settle(&mut rt, &woken);
+    rest(&mut rt);
+
     let waits = overview::glance(&rt.state).writers[0].newest;
-    let card = format!("overview-person-{}", waits.0);
-    let [x, y, w, h] = rect(&rt, &card);
-    let pressed =
-        rt.element_at_with(x + w / 2.0, y + h / 2.0, Pick::new().interactive(true)).expect("the card is there");
-    assert!(pressed.path().contains(&card), "{pressed:?}");
-
-    click(&mut rt, &woken, &card);
-    rt.settle_all();
-    rt.frame(1.0 / 60.0);
+    click(&mut rt, &woken, &format!("overview-person-{}", waits.0));
+    rest(&mut rt);
     assert_eq!(rt.state.selection.open(), Some(waits), "open, as a press on its row opens it");
     assert!(rt.state.store.message(waits).is_some_and(|message| message.is_read()), "and read by being opened");
-    assert_eq!(rect(&rt, "reader"), well, "the reader where the overview stood");
-    assert!(rt.presented("overview").is_none());
+    assert!(rt.presented("reader").is_some() && rt.presented("overview").is_some(), "side by side");
 }
 
 #[test]
@@ -94,8 +117,7 @@ fn resize(rt: &mut Runtime<App>, width: f32) {
 fn the_calendar_header_folds_its_views_into_a_menu_before_it_cuts_the_title_short() {
     let (mut rt, woken) = window(demo());
     settle(&mut rt, &woken);
-    tap_tab(&mut rt, "Calendar");
-    settle(&mut rt, &woken);
+    go_to(&mut rt, &woken, Half::Calendar);
     assert!(rt.presented("calendar-views/segment0").is_some(), "the views as tabs, the window as wide as it opens");
     let whole = rect(&rt, "calendar-title")[2];
 
@@ -127,15 +149,15 @@ fn the_calendar_header_folds_its_views_into_a_menu_before_it_cuts_the_title_shor
 }
 
 #[test]
-fn the_list_keeps_its_width_and_its_place_as_the_stage_turns_from_the_overview_to_the_reader_and_back() {
+fn the_list_keeps_its_width_and_its_place_as_the_page_turns_from_home_to_the_reader_and_back() {
     let mut app = demo();
     app.open_scope(Scope::AllMail);
     let (mut rt, woken) = window(app);
     settle(&mut rt, &woken);
     assert!(rt.state.selection.is_empty());
-    assert!(rt.presented("overview").is_some() && rt.presented("reader").is_none());
+    assert!(rt.presented("home").is_some() && rt.presented("reader").is_none());
     let list = rect(&rt, "message-list");
-    assert!(list[2] < rect(&rt, "list-reader")[2] / 2.0, "the list at its share beside the stage: {list:?}");
+    assert!(list[2] < rect(&rt, "home")[2], "the list at its share beside the page: {list:?}");
 
     // Scrolled down, as the person reads further down the list.
     let [x, y, w, h] = list;
@@ -152,7 +174,7 @@ fn the_list_keeps_its_width_and_its_place_as_the_stage_turns_from_the_overview_t
     click(&mut rt, &woken, &row);
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    assert!(rt.presented("reader").is_some() && rt.presented("overview").is_none(), "the reader on the stage");
+    assert!(rt.presented("reader").is_some() && rt.presented("home").is_none(), "the reader in its place");
     assert_eq!(rect(&rt, "message-list"), list, "the list as it was");
     assert_eq!(rect(&rt, &row)[1], before[1], "the row chosen where it was, under the pointer");
 
@@ -162,13 +184,13 @@ fn the_list_keeps_its_width_and_its_place_as_the_stage_turns_from_the_overview_t
     rt.settle_all();
     rt.frame(1.0 / 60.0);
     assert!(rt.state.selection.is_empty());
-    assert!(rt.presented("overview").is_some() && rt.presented("reader").is_none(), "the overview again");
+    assert!(rt.presented("home").is_some() && rt.presented("reader").is_none(), "home again");
     assert_eq!(rect(&rt, "message-list"), list);
     assert_eq!(rect(&rt, &row)[1], before[1], "the list where it was");
 }
 
 #[test]
-fn escape_closes_the_open_message_at_once_and_the_overview_fades_up_in_its_place() {
+fn escape_closes_the_open_message_at_once_and_home_fades_up_in_its_place() {
     let (app, open) = reading(Scope::Mailbox(fixture::PERSONAL_INBOX));
     let (mut rt, woken) = window(app);
     settle(&mut rt, &woken);
@@ -182,13 +204,13 @@ fn escape_closes_the_open_message_at_once_and_the_overview_fades_up_in_its_place
     press(&mut rt, Key::Escape, Mods::default());
     rt.frame(1.0 / 60.0);
     assert!(rt.presented("reader").is_none(), "gone at once, never lying over what comes");
-    let (coming, opacity) = rt.presented("overview").expect("the overview in its place");
+    let (coming, opacity) = rt.presented("home").expect("home in its place");
     assert_eq!(coming, reader, "where the reader stood");
     assert!(opacity < 1.0, "fading up: {opacity}");
 
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.presented("overview").map(|(_, opacity)| opacity), Some(1.0));
+    assert_eq!(rt.presented("home").map(|(_, opacity)| opacity), Some(1.0));
     assert_eq!(rect(&rt, "message-list"), list, "the list as it was");
     assert_eq!(rect(&rt, &row)[1], before[1], "the row it was where it was");
 }
@@ -252,11 +274,35 @@ fn get_mail_and_refresh_calendars_stand_in_one_place_whichever_half_shows() {
     settle(&mut rt, &woken);
     let get_mail = rect(&rt, "get-mail");
 
-    tap_tab(&mut rt, "Calendar");
-    settle(&mut rt, &woken);
+    go_to(&mut rt, &woken, Half::Calendar);
     rt.settle_all();
     rt.frame(1.0 / 60.0);
     assert!(rt.presented("get-mail").is_none(), "the mail's button goes with the mail");
     assert_eq!(rect(&rt, "calendar-refresh"), get_mail, "the calendar's own where it stood");
     assert!(on(&rt, "calendar-refresh"));
+}
+
+#[test]
+fn the_bar_over_the_reader_says_the_subject_once_it_has_scrolled_out_of_sight() {
+    let (app, open) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    let subject = app.store.message(open).unwrap().display_subject().to_owned();
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    let [x, y, w, h] = rect(&rt, "reader");
+    let scroll = |rt: &mut Runtime<App>, by: f32| {
+        rt.wheel(x + w / 2.0, y + h / 2.0, by);
+        // The frame that scrolls it out of sight, then the one whose bar says it.
+        rest(rt);
+        rest(rt);
+    };
+    // The bar is between the panes' top and the page's.
+    let bar = rect(&rt, "stage")[1]..y;
+    let said = |rt: &Runtime<App>| {
+        rt.elements().iter().any(|e| !e.exiting && bar.contains(&e.rect[1]) && e.text.as_deref() == Some(&*subject))
+    };
+    assert!(!said(&rt), "the page says it, larger");
+    scroll(&mut rt, -h);
+    assert!(said(&rt));
+    scroll(&mut rt, 4.0 * h);
+    assert!(!said(&rt), "back in sight");
 }

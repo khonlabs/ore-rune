@@ -12,6 +12,7 @@ use ore_core::{
     Platform, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, Selection, Tabs,
 };
 use ore_feature_settings::{Choice, NotificationAccess};
+use ore_feature_sidebar::row_key;
 use ore_sync::demo::DemoServer;
 use ore_ui::format;
 use rune::Runtime;
@@ -225,6 +226,7 @@ fn a_burst_of_new_mail_is_posted_as_one_summary_of_its_account() {
     click(&mut rt, &woken, &notifier, &format!("summary.{}", SYNCED.0), None);
     let inbox = rt.state.store.mailbox_with_role(SYNCED, MailboxRole::Inbox).unwrap().id;
     assert_eq!(rt.state.scope, Scope::Mailbox(inbox), "its account's Inbox");
+    assert!(rt.find(&row_key(Scope::Mailbox(inbox))).is_some(), "marked in the sidebar, which turned to it");
     assert_eq!(notifier.take_asked_once(|asked| asked.contains(&Asked::BringToFront)), [Asked::BringToFront]);
 }
 
@@ -241,7 +243,7 @@ fn clicking_a_notification_opens_its_message_and_takes_the_notification_back_onc
     });
 
     click(&mut rt, &woken, &notifier, &format!("mail.{}", m2.0), None);
-    assert_eq!(rt.state.half, Half::Mail, "not behind the calendar");
+    assert_eq!(rt.state.half(), Half::Mail, "not behind the calendar");
     assert_eq!(rt.state.scope, Scope::AllInboxes, "where it waits");
     assert_eq!(rt.state.selection, Selection::One(m2));
     assert!(rows(&rt.state).contains(&m2));

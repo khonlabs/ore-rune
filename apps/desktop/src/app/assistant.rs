@@ -28,6 +28,7 @@ use std::sync::Arc;
 use ore_ai::{AskId, Call, Change, Endpoint, Failure, Language, Listening, Method, Provider, Ready, Setup, Task};
 use ore_core::{AccountId, MessageId, Secret};
 use ore_feature_assistant::{self as chat, Asked};
+use ore_feature_autopilot::{self as autopilot, Wanted};
 use ore_feature_composer as composer;
 use ore_feature_reader as reader;
 use ore_feature_settings::{self as settings, Page, Unlearned};
@@ -56,6 +57,8 @@ pub(crate) enum Purpose {
     Writing,
     /// An answer in the chat beside the mail.
     Chat,
+    /// What the autopilot suggests doing with the inbox.
+    Suggestions,
     /// How the person writes, described from mail they sent.
     Style,
 }
@@ -64,7 +67,7 @@ impl Purpose {
     /// Whether the person can leave an answer for it off while it is written: a worker then
     /// lets the connection go.
     fn can_stop(self) -> bool {
-        matches!(self, Self::Chat | Self::Style)
+        matches!(self, Self::Chat | Self::Suggestions | Self::Style)
     }
 }
 
@@ -143,6 +146,15 @@ impl Assistant {
         ask
     }
 
+    /// Asks the model for the suggestions `wanted` once the mail they are for is read
+    /// ([`App::read_for_assistant`]).
+    pub(crate) fn suggest(&mut self, wanted: Wanted) -> AskId {
+        let ask = self.next();
+        self.reads.add_errand(ask, wanted);
+        self.wake.wake();
+        ask
+    }
+
     /// Learns how the person writes from `messages`, mail they sent, once it is read
     /// ([`App::read_for_assistant`]).
     pub(crate) fn learn_style(&mut self, messages: Vec<MessageId>) -> AskId {
@@ -153,7 +165,8 @@ impl Assistant {
         ask
     }
 
-    /// Stops working on `ask`, a question of the chat's or a style being learned: one waiting
+    /// Stops working on `ask`, a question of the chat's, an errand of the autopilot's or a style
+    /// being learned: one waiting
     /// for its mail never goes, and an answer being written is left off. Nothing more of it is
     /// handed to what asked.
     pub(crate) fn stop(&mut self, ask: AskId) {
@@ -400,6 +413,10 @@ impl App {
                     self.assistant.send(ask, Purpose::Chat, task);
                     chat::sent(self, ask, left_out)
                 }
+                reads::Ready::Errand { ask, task } => {
+                    self.assistant.send(ask, Purpose::Suggestions, task);
+                    false
+                }
                 reads::Ready::Style { ask, samples: Some(samples) } => {
                     self.assistant.send(ask, Purpose::Style, Task::LearnStyle { samples });
                     false
@@ -425,6 +442,10 @@ impl App {
                         Purpose::Chat => {
                             self.assistant.coming.remove(&ask);
                             chat::answered(self, ask, answer)
+                        }
+                        Purpose::Suggestions => {
+                            self.assistant.coming.remove(&ask);
+                            autopilot::suggested(self, ask, answer)
                         }
                         Purpose::Style => {
                             self.assistant.coming.remove(&ask);

@@ -211,7 +211,7 @@ fn clicking_an_alert_brings_ore_forward_on_its_event_with_its_details_open() {
     let (mut rt, woken, notifier, standup) = alerting();
     rt.update(|app, _| app.settings.open());
     click(&mut rt, &woken, &notifier, &standup, None);
-    assert_eq!(rt.state.half, Half::Calendar);
+    assert_eq!(rt.state.half(), Half::Calendar);
     assert!(!rt.state.settings.is_open(), "not behind Settings");
     let browsing = rt.state.calendar.half.browsing();
     assert_eq!(browsing.details(), Some(&standup), "picked, its details open");
@@ -238,9 +238,9 @@ fn join_opens_the_events_call_and_snooze_puts_its_alert_off_ore_staying_where_it
     let (mut rt, woken, notifier, standup) = alerting();
     click(&mut rt, &woken, &notifier, &standup, Some("join"));
     assert_eq!(rt.take_url_requests(), ["https://meet.example.com/abc"]);
-    assert_eq!(rt.state.half, Half::Mail, "Ore stays where it is");
+    assert_eq!(rt.state.half(), Half::Mail, "Ore stays where it is");
 
     click(&mut rt, &woken, &notifier, &standup, Some("snooze"));
     assert_eq!(rt.state.alerts.snoozed.iter().map(|snoozed| &snoozed.id).collect::<Vec<_>>(), [&standup]);
-    assert_eq!(rt.state.half, Half::Mail);
+    assert_eq!(rt.state.half(), Half::Mail);
 }

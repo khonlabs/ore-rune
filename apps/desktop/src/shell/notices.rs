@@ -1,9 +1,9 @@
 //! The notices over the foot of the window ([`Notices`](crate::app::Notices)), centred below the
-//! content beside the composers in the corner: what a change did and a message being sent, with
+//! panes: what a change did and a message being sent, with
 //! Undo, and what went wrong, each with a close button. The newest sits lowest. Their time stands
 //! still while the pointer rests on them.
 
-use ore_feature_composer as composer;
+use ore_feature_workspace::{Shows, Stand};
 use ore_ui::{Scheme, space};
 use rune::{Edge, El, Spring, Transition, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
@@ -12,16 +12,14 @@ use super::keys;
 use crate::App;
 use crate::app::Notice;
 
+/// How far over the foot of the window the notices are while the panes have feet of their own.
+const OVER_A_FOOT: f32 = 10.0 * space::GRID;
+
 /// The widest a notice grows before its text wraps, in points.
 const MAX_WIDTH: f32 = 480.0;
 
-/// The narrowest the notices get beside the composers: where the window has less room than this
-/// beside them, the notices lie over them rather than go unread.
-const MIN_WIDTH: f32 = 30.0 * space::GRID;
-
-/// The layer the notices lie in, for the content pane to lay over its foot beside the composers in
-/// the corner; nothing while none shows. Only the notices take the pointer: the rest of the strip
-/// lets it through.
+/// The layer the notices lie in, over the foot of the panes; nothing while none shows. Only the
+/// notices take the pointer: the rest of the strip lets it through.
 pub(crate) fn layer(s: &App, scheme: &Scheme) -> Option<El> {
     let k = &scheme.kit;
     let mut showing = s.notices.showing().peekable();
@@ -32,15 +30,23 @@ pub(crate) fn layer(s: &App, scheme: &Scheme) -> Option<El> {
         .items_center()
         .children(showing.map(|(id, notice)| banner(s, id, notice, k)))
         .on_hover_change(|s: &mut App, over: bool, tx: &mut Tx| s.notices.hover(over, tx.clock()));
-    let beside_composers = composer::footprint(&s.dock);
     Some(
         col()
             .key("notice-layer")
-            .pin(Some(0.0), None, Some(beside_composers), Some(space::LG))
-            .min_w(MIN_WIDTH)
+            .pin(Some(0.0), None, Some(0.0), Some(if has_foot(s) { OVER_A_FOOT } else { space::LG }))
             .items_center()
             .child(stack),
     )
+}
+
+/// Whether a pane that shows has something to press along its foot, which a notice would cover:
+/// the way to answer the message open, to send one, to ask.
+fn has_foot(s: &App) -> bool {
+    s.workspace.tab().panes().iter().filter(|pane| pane.stand == Stand::Open).any(|pane| match pane.shows {
+        Shows::Page => !s.selection.is_empty(),
+        Shows::Chat | Shows::Autopilot | Shows::Draft(_) => true,
+        Shows::List | Shows::Glance | Shows::Calendar | Shows::Note(_) => false,
+    })
 }
 
 /// One notice: an icon for a problem, what it says, Undo for a change, and the close button.

@@ -17,7 +17,8 @@ use super::*;
 use crate::app::fake_web::FakeWeb;
 use crate::shell;
 use crate::testing::{
-    click, command, demo, demo_window, press, reading, right_click, rows, settle, shows, texts, told, typing, window,
+    click, command, demo, demo_window, go_to_mailbox, press, reading, right_click, rows, settle, shows, texts, told,
+    typing, window,
 };
 
 fn role(rt: &Runtime<App>, key: &str) -> Option<&'static str> {
@@ -28,6 +29,16 @@ fn role(rt: &Runtime<App>, key: &str) -> Option<&'static str> {
 fn ore_opens_on_all_inboxes_with_nothing_selected() {
     let app = demo();
     assert_eq!((app.scope, &app.selection), (Scope::AllInboxes, &Selection::None));
+}
+
+#[test]
+fn a_scene_that_asks_for_the_demo_account_opens_on_a_demo_that_has_it() {
+    let mut app = demo();
+    app.add_demo_account();
+    let accounts = app.store.accounts().len();
+    let (_, calendar) = SCENES.iter().find(|(name, _)| *name == "calendar-week").expect("a scene of the calendar");
+    calendar(&mut app);
+    assert_eq!(app.store.accounts().len(), accounts);
 }
 
 #[test]
@@ -159,7 +170,7 @@ fn clicking_a_row_opens_its_conversation_in_the_reader() {
 #[test]
 fn choosing_a_mailbox_in_the_sidebar_lists_its_messages() {
     let (mut rt, woken) = demo_window(Arc::default());
-    click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_SENT.0));
+    go_to_mailbox(&mut rt, &woken, fixture::PERSONAL_SENT);
     assert_eq!(rt.state.scope, Scope::Mailbox(fixture::PERSONAL_SENT));
     let sent = rows(&rt.state);
     assert_eq!(sent.len(), 1);
@@ -169,7 +180,7 @@ fn choosing_a_mailbox_in_the_sidebar_lists_its_messages() {
 #[test]
 fn mail_in_trash_offers_to_come_back() {
     let (mut rt, woken) = demo_window(Arc::default());
-    click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_TRASH.0));
+    go_to_mailbox(&mut rt, &woken, fixture::PERSONAL_TRASH);
     let trashed = rows(&rt.state)[0];
     click(&mut rt, &woken, &format!("message-{}", trashed.0));
     assert!(rt.find("reader-archive").is_none());
@@ -295,7 +306,7 @@ fn choosing_a_mailbox_in_the_sidebar_ends_the_search() {
     let (mut rt, woken) = demo_window(Arc::default());
     search(&mut rt, &woken, "providers");
     assert!(texts(&rt).iter().any(|t| t == "providers"), "the field holds the words");
-    click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_SENT.0));
+    go_to_mailbox(&mut rt, &woken, fixture::PERSONAL_SENT);
     let sent = Scope::Mailbox(fixture::PERSONAL_SENT);
     assert_eq!(message_list::title(&rt.state), rt.state.store.title(sent));
     assert_eq!(rows(&rt.state), *rt.state.store.messages_in(sent));
@@ -467,7 +478,7 @@ fn how_the_sidebar_was_arranged_is_there_when_ore_opens_again() {
 
     let (mut next, woken) = window(open());
     settle(&mut next, &woken);
-    assert!(next.state.arrangement.is_closed(HOME));
+    assert!(next.state.arrangement.is_closed(&next.state.store, HOME));
     assert!(next.find(&inbox).is_none(), "it opens closed");
 }
 

@@ -1,4 +1,4 @@
-//! What the app does for the composers docked in its window. The message an answer, or a draft
+//! What the app does for the composers open in its window. The message an answer, or a draft
 //! written elsewhere, starts from is read on the disk thread ([`App::read_original`]); one not on
 //! this computer is downloaded from its server first, and read once it came ([`Originals`]). The
 //! files the person attaches are read on a worker of their own ([`Attaching`]). Drafts are kept in
@@ -121,11 +121,6 @@ fn name(path: &Path) -> String {
 }
 
 impl App {
-    /// Whether there is an account to write from.
-    pub(crate) fn can_write(&self) -> bool {
-        !self.store.accounts().is_empty()
-    }
-
     /// Opens a composer for a new message, from the account of the mailbox the window shows, or
     /// the first. False when there is none.
     pub(crate) fn new_message(&mut self) -> bool {

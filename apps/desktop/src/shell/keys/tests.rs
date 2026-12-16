@@ -4,13 +4,17 @@ use std::sync::mpsc;
 use ore_core::{MailboxId, MessageId, Scope, fixture};
 use ore_feature_calendar::Kind;
 use ore_feature_settings::{Choice, Page};
+use ore_feature_workspace::Shows;
 use ore_ui::keys::{Keys, Shortcut};
 use rune::{Chord, Key, KeyEvent, KeyPlatform, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
 use rune_kit::shell;
 
-use super::{ASSISTANT, Action, calendar, shortcuts, tables};
+use super::{ASSISTANT, Action, BACK, FORWARD, calendar, composer, shortcuts, tables};
 use crate::app::{App, Half};
-use crate::testing::{click, command, press, reading, rows, settle, shift_command, texts, type_key, typing, window};
+use crate::testing::{
+    begin_message, click, command, go_to_mailbox, halves, press, reading, rows, settle, shift_command, texts, type_key,
+    typing, window,
+};
 
 /// Ore with the first message of the personal Inbox open.
 fn reading_inbox() -> (Runtime<App>, mpsc::Receiver<()>, MessageId) {
@@ -22,14 +26,6 @@ fn reading_inbox() -> (Runtime<App>, mpsc::Receiver<()>, MessageId) {
 
 fn filed_in(rt: &Runtime<App>, message: MessageId, mailbox: MailboxId) -> bool {
     rt.state.store.message(message).is_some_and(|m| m.is_filed_in(mailbox))
-}
-
-/// The modifiers of the halves' keys: ⌃⌘ on a Mac, Alt elsewhere.
-fn halves() -> Mods {
-    match KeyPlatform::current() {
-        KeyPlatform::Mac => Mods { ctrl: true, ..command() },
-        _ => Mods { alt: true, ..Mods::default() },
-    }
 }
 
 /// Asserts that among `keys`, every key a half reads, a single key (after its lead, if any) or a
@@ -138,7 +134,7 @@ fn backspace_moves_to_trash_and_there_asks_before_deleting_for_good() {
     let (mut rt, woken, open) = reading_inbox();
     press(&mut rt, Key::Backspace, Mods::default());
     assert!(filed_in(&rt, open, fixture::PERSONAL_TRASH));
-    click(&mut rt, &woken, &format!("mailbox-{}", fixture::PERSONAL_TRASH.0));
+    go_to_mailbox(&mut rt, &woken, fixture::PERSONAL_TRASH);
     click(&mut rt, &woken, &format!("message-{}", open.0));
 
     press(&mut rt, Key::Backspace, Mods::default());
@@ -296,8 +292,9 @@ fn escape_during_a_drag_of_the_divider_puts_it_back_and_the_message_stays_open()
     let (mut rt, _woken, open) = reading_inbox();
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    let ratio = rt.state.list_ratio;
-    let [x, y, w, h] = rt.presented("list-reader-divider").expect("the divider beside the open message").0;
+    let list_share = |rt: &Runtime<App>| rt.state.workspace.tab().panes()[0].share;
+    let share = list_share(&rt);
+    let [x, y, w, h] = rt.presented("panes-divider-0").expect("the divider beside the open message").0;
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
@@ -306,12 +303,12 @@ fn escape_during_a_drag_of_the_divider_puts_it_back_and_the_message_stays_open()
         rt.pointer_move(x + 30.0 * step as f32, y);
         rt.frame(1.0 / 60.0);
     }
-    assert_ne!(rt.state.list_ratio, ratio, "it follows the pointer");
+    assert_ne!(list_share(&rt), share, "it follows the pointer");
 
     press(&mut rt, Key::Escape, Mods::default());
     rt.pointer_up(x + 120.0, y);
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.list_ratio, ratio, "put back");
+    assert_eq!(list_share(&rt), share, "put back");
     assert_eq!(rt.state.selection.open(), Some(open), "the drag took the Escape");
 }
 
@@ -375,10 +372,22 @@ fn command_plus_and_minus_set_what_messages_say_larger_and_smaller_and_command_z
 fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
     let groups = shortcuts();
     let titles: Vec<&str> = groups.iter().map(|group| group.title).collect();
-    let mail = ["Mail", "Message List", "Go To", "Messages", "Answering", "Conversation", "View", "Writing"];
+    let mail =
+        ["Mail", "Message List", "Go To", "Tabs and Panes", "Messages", "Answering", "Conversation", "View", "Writing"];
     assert_eq!(
         titles,
-        ["Mail", "Message List", "Go To", "Messages", "Answering", "Conversation", "Calendar", "View", "Writing"]
+        [
+            "Mail",
+            "Message List",
+            "Go To",
+            "Tabs and Panes",
+            "Messages",
+            "Answering",
+            "Conversation",
+            "Calendar",
+            "View",
+            "Writing"
+        ]
     );
     let listed: Vec<Shortcut> = groups.iter().flat_map(|group| group.shortcuts.iter().copied()).collect();
     let keys_of = |titles: &[&str]| -> Vec<Keys> {
@@ -388,20 +397,24 @@ fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
 
     // A key means one thing in each half: in the mail every key but the calendar's; in the
     // calendar its own, the window's that work there but those it takes (New Message's are New
-    // Event's) and the composer's. The assistant has one key wherever it helps: Write with AI…'s
-    // while a message is being written, the assistant's beside the mail otherwise.
+    // Event's) and the composer's. A message being written takes three of the window's: the
+    // assistant has one key wherever it helps, and the ways' indent there.
     let key_of = |does: &str| listed.iter().find(|shortcut| shortcut.does == does).unwrap().keys;
-    assert_eq!(key_of("Show or Hide Assistant"), key_of("Write with AI…"));
+    assert_eq!(key_of("Show or Hide Chat"), key_of("Write with AI…"));
     one_thing_each(&keys_of(&mail[..mail.len() - 1]), "the mail");
     let mut written = keys_of(&mail);
-    written.retain(|keys| *keys != ASSISTANT);
+    let taken: Vec<Action> = tables().filter(|(_, keys)| composer::takes(keys)).map(|&(action, _)| action).collect();
+    assert_eq!(taken, [Action::Back, Action::Forward, Action::Assistant]);
+    written.retain(|keys| ![ASSISTANT, BACK, FORWARD].contains(keys));
+    written.extend([ASSISTANT, BACK, FORWARD]);
     one_thing_each(&written, "the mail, while a message is being written");
     let mut calendar = keys_of(&["Calendar", "Writing"]);
     let works_there = || tables().filter(|(action, _)| action.works_in(Half::Calendar));
     let taken: Vec<Action> =
         works_there().filter(|(_, keys)| calendar::keys::takes(keys)).map(|&(action, _)| action).collect();
     assert_eq!(taken, [Action::NewMessage]);
-    calendar.extend(works_there().filter(|(_, keys)| !calendar::keys::takes(keys)).map(|&(_, keys)| keys));
+    let its_own = |keys: &Keys| !calendar::keys::takes(keys) && !composer::takes(keys);
+    calendar.extend(works_there().filter(|(_, keys)| its_own(keys)).map(|&(_, keys)| keys));
     one_thing_each(&calendar, "the calendar");
 
     // The sidebar's key is read by rune-kit: the one listed is one it reads.
@@ -415,10 +428,10 @@ fn the_halves_keys_show_the_calendar_and_the_mail() {
     let (mut rt, woken, open) = reading_inbox();
     press(&mut rt, Key::Text("2".to_owned()), halves());
     settle(&mut rt, &woken);
-    assert_eq!(rt.state.half, Half::Calendar);
+    assert_eq!(rt.state.half(), Half::Calendar);
     press(&mut rt, Key::Text("1".to_owned()), halves());
     settle(&mut rt, &woken);
-    assert_eq!((rt.state.half, rt.state.selection.open()), (Half::Mail, Some(open)), "as it was left");
+    assert_eq!((rt.state.half(), rt.state.selection.open()), (Half::Mail, Some(open)), "as it was left");
 }
 
 #[test]
@@ -447,12 +460,12 @@ fn while_the_calendar_shows_its_keys_come_first_and_the_mails_do_nothing() {
     type_key(&mut rt, 'e');
     press(&mut rt, Key::Down, Mods::default());
     assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
-    assert_eq!(rt.state.selection.open(), Some(open));
+    assert_eq!(rt.state.workspace.tabs()[0].left().selection.open(), Some(open), "open yet, in the mail's tab");
 
     // ⌘F searches what shows.
     press(&mut rt, Key::Command('f'), command());
     assert!(typing(&mut rt));
-    assert_eq!(rt.state.half, Half::Calendar);
+    assert_eq!(rt.state.half(), Half::Calendar);
 
     // The field keeps the keys held without ⌘, ⌃ or ⌥: the arrows move its caret.
     let before = anchor(&rt);
@@ -633,4 +646,29 @@ fn z_takes_back_and_question_mark_lists_the_keys() {
     assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
     type_key(&mut rt, '?');
     assert_eq!(rt.state.settings.page(), Some(Page::Shortcuts));
+}
+
+#[test]
+fn back_and_the_assistants_key_are_the_messages_own_while_it_is_written() {
+    let (mut rt, woken, first) = reading_inbox();
+    press(&mut rt, Key::Down, Mods::default());
+    settle(&mut rt, &woken);
+    let second = rt.state.selection.open().expect("the next one");
+    assert_ne!(first, second);
+    begin_message(&mut rt, &woken);
+    rt.click("composer-1-body");
+    settle(&mut rt, &woken);
+
+    press(&mut rt, Key::Command('['), command());
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.selection.open(), Some(second), "it indents there");
+
+    rt.update(|app, tx| {
+        app.workspace.open(Shows::Page);
+        tx.blur();
+    });
+    settle(&mut rt, &woken);
+    press(&mut rt, Key::Command('['), command());
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.selection.open(), Some(first), "and in the mail goes back");
 }

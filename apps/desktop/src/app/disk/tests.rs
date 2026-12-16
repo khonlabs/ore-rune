@@ -5,7 +5,8 @@ use std::time::Duration;
 use ore_calendar::store::{CalendarList, EventPage};
 use ore_calendar::{Calendar, CalendarId, Event, EventId, EventTime, Palette, Swatch};
 use ore_core::{
-    Account, AccountId, Address, Body, Mailbox, MailboxId, MailboxRole, NewMessage, Provider, Scope, fixture,
+    Account, AccountId, Address, Body, Mailbox, MailboxId, MailboxRole, NewMessage, Note, NoteChange, NoteId, Provider,
+    Scope, fixture,
 };
 
 use super::*;
@@ -447,4 +448,45 @@ fn chats_that_cant_be_read_are_let_go_and_the_mail_opens_as_ever() {
 
     let (_, again) = open(&path);
     assert!(again.chats_unread.is_none() && again.chats.is_empty(), "they were let go");
+}
+
+fn note(id: u64, text: &str) -> Note {
+    Note { text: text.to_owned(), ..Note::new(NoteId(id), fixture::DAY0) }
+}
+
+#[test]
+fn notes_are_kept_beside_the_mail_as_they_last_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut disk, empty) = open(&path);
+    assert!(empty.notes.is_empty());
+    disk.keep_notes(vec![NoteChange::Keep(note(1, "Milk")), NoteChange::Keep(note(2, "Japan"))]);
+    disk.keep_notes(vec![NoteChange::Keep(note(1, "Milk, eggs")), NoteChange::Forget(NoteId(2))]);
+    close(&mut disk);
+
+    let (_, loaded) = open(&path);
+    assert_eq!(loaded.notes, [note(1, "Milk, eggs")]);
+}
+
+#[test]
+fn a_note_a_failing_disk_didnt_take_is_written_with_the_next() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut disk, _) = open(&path);
+    let file = rusqlite::Connection::open(&path).unwrap();
+    file.execute_batch("ALTER TABLE note RENAME TO away").unwrap();
+
+    disk.keep_notes(vec![NoteChange::Keep(note(1, "Milk")), NoteChange::Keep(note(2, "Japan"))]);
+    assert!(matches!(next(&disk), Done::SaveFailed(_)));
+    disk.keep_notes(vec![NoteChange::Keep(note(1, "Milk, eggs"))]);
+    // Whatever is asked next is answered next: the person was told once.
+    assert!(body(&mut disk, MessageId(1)).is_none());
+
+    file.execute_batch("ALTER TABLE away RENAME TO note").unwrap();
+    drop(file);
+    close(&mut disk);
+    let (_, loaded) = open(&path);
+    let mut notes = loaded.notes;
+    notes.sort_by_key(|note| note.id);
+    assert_eq!(notes, [note(1, "Milk, eggs"), note(2, "Japan")]);
 }

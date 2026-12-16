@@ -1,5 +1,6 @@
 //! The mail a request is about, read before the request goes: what a chat's question is asked
-//! about, and the mail the person sent that their style is learned from.
+//! about, what the autopilot goes through, and the mail the person sent that their style is
+//! learned from.
 //!
 //! Either can be about dozens of messages, most of them never shown in the reader. Their bodies
 //! come through the same [`Bodies`] the reader shows from, a few at a time, each kept only until
@@ -21,6 +22,7 @@ use ore_ai::{AskId, FilesRead, ReadFile, Task, style};
 use ore_core::document::{fresh, markdown, plain};
 use ore_core::{Document, MailStore, MessageId};
 use ore_feature_assistant::Asked;
+use ore_feature_autopilot::Wanted;
 use ore_feature_reader::Reading;
 use ore_ui::format;
 
@@ -59,6 +61,8 @@ enum Files {
 enum About {
     /// A question of the chat's, about the mail it reads.
     Chat(Asked),
+    /// An errand of the autopilot's, over the mail it goes through.
+    Errand(Wanted),
     /// How the person writes, learned from these messages they sent.
     Style(Vec<MessageId>),
 }
@@ -69,6 +73,8 @@ pub(crate) enum Ready {
     /// A question of the chat's, to ask the model as `task`, `left_out` of its messages too many
     /// to go.
     Chat { ask: AskId, task: Task, left_out: usize },
+    /// An errand of the autopilot's, to ask the model as `task`.
+    Errand { ask: AskId, task: Task },
     /// A style to learn from `samples`, the person's sent mail written out; none when too few of
     /// the messages say anything.
     Style { ask: AskId, samples: Option<String> },
@@ -81,15 +87,16 @@ impl About {
             Self::Chat(asked) => {
                 Box::new(asked.reading.messages().chain(asked.reading.files.iter().map(|file| file.message)))
             }
+            Self::Errand(wanted) => Box::new(wanted.reading.messages()),
             Self::Style(messages) => Box::new(messages.iter().copied()),
         }
     }
 
     /// What `document` says for it, without the history it quotes: as Markdown, which keeps a
-    /// conversation's shape for a question; as plain text, the person's words alone, for a style.
+    /// conversation's shape for a question or an errand; as plain text, the person's words alone, for a style.
     fn words(&self, document: &Document) -> String {
         match self {
-            Self::Chat(_) => markdown(fresh(document).blocks()),
+            Self::Chat(_) | Self::Errand(_) => markdown(fresh(document).blocks()),
             Self::Style(_) => plain(fresh(document).blocks()),
         }
     }
@@ -100,6 +107,12 @@ impl Reads {
     pub(crate) fn add(&mut self, ask: AskId, asked: Asked) {
         let files = if asked.reading.files.is_empty() { Files::Read(Vec::new()) } else { Files::Waiting };
         self.waiting.push(Read { ask, about: About::Chat(asked), said: HashMap::new(), files });
+    }
+
+    /// Has the autopilot's errand `wanted` wait, as request `ask`, for its mail to be read.
+    pub(crate) fn add_errand(&mut self, ask: AskId, wanted: Wanted) {
+        let files = Files::Read(Vec::new());
+        self.waiting.push(Read { ask, about: About::Errand(wanted), said: HashMap::new(), files });
     }
 
     /// Has a style wait, as request `ask`, for `messages`, mail the person sent, to be read.
@@ -203,16 +216,23 @@ impl Read {
     fn written(self, store: &MailStore) -> Ready {
         let Self { ask, about, said, files } = self;
         let said = |message: MessageId| said.get(&message).map(String::as_str).filter(|said| !said.trim().is_empty());
+        let brief = |reading: &ore_ai::Reading| {
+            ore_ai::brief(store, reading, format::long_date, |message| {
+                said(message.id).map_or_else(|| message.preview.clone(), str::to_owned)
+            })
+        };
         match about {
             About::Chat(Asked { reading, mut question }) => {
-                let brief = ore_ai::brief(store, &reading, format::long_date, |message| {
-                    said(message.id).map_or_else(|| message.preview.clone(), str::to_owned)
-                });
+                let brief = brief(&reading);
                 question.mail = brief.text;
                 if let Files::Read(files) = files {
                     question.files = files;
                 }
                 Ready::Chat { ask, task: Task::Chat(question), left_out: brief.left_out }
+            }
+            About::Errand(Wanted { reading, mut errand }) => {
+                errand.mail = brief(&reading).text;
+                Ready::Errand { ask, task: Task::Suggest(errand) }
             }
             About::Style(messages) => {
                 let texts = messages

@@ -3,6 +3,7 @@ use std::fs;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::{Category, fixture};
 use ore_feature_settings::UNDO_SEND_CHOICES;
+use ore_feature_workspace::{Place, Shows, Workspace};
 
 use super::*;
 
@@ -14,7 +15,7 @@ fn wake() -> Wake {
 fn with_nothing_kept_the_sidebar_starts_as_standard() {
     let (mut preferences, kept) = Preferences::start(Prefs::memory(), wake());
     assert_eq!(kept.arrangement.order(), ["all-inboxes", "flagged", "snoozed", "all-sent", "all-mail"]);
-    assert_eq!(kept.arrangement.closed().count(), 0);
+    assert_eq!(kept.arrangement.turned().count(), 0);
     assert_eq!(kept.choices, Choices::DEFAULT);
     assert_eq!(preferences.failure(), None);
 }
@@ -25,13 +26,15 @@ fn what_the_person_changed_is_there_the_next_time_ore_starts() {
     let path = folder.path().join("prefs.json");
     let (mut preferences, _) = Preferences::start(Prefs::at(&path), wake());
     let order = vec!["all-mail", "all-inboxes", "flagged", "snoozed", "all-sent"];
-    preferences.keep(Preference::Sidebar(order.clone(), vec![fixture::WORK]));
+    let turned = vec![(fixture::PERSONAL, Mailboxes::Open), (fixture::WORK, Mailboxes::Closed)];
+    preferences.keep(Preference::Sidebar(order.clone(), turned.clone(), Space::Account(fixture::WORK)));
     preferences.close();
     assert_eq!(preferences.failure(), None);
 
     let (_, kept) = Preferences::start(Prefs::at(&path), wake());
     assert_eq!(kept.arrangement.order(), order);
-    assert!(kept.arrangement.is_closed(fixture::WORK) && !kept.arrangement.is_closed(fixture::PERSONAL));
+    assert_eq!(kept.arrangement.space(), Space::Account(fixture::WORK));
+    assert_eq!(kept.arrangement.turned().collect::<Vec<_>>(), turned);
 }
 
 #[test]
@@ -117,13 +120,15 @@ fn the_last_change_made_is_the_one_kept() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("prefs.json");
     let (mut preferences, _) = Preferences::start(Prefs::at(&path), wake());
-    preferences.keep(Preference::Sidebar(vec!["flagged"], vec![fixture::WORK]));
-    preferences.keep(Preference::Sidebar(vec!["all-sent"], Vec::new()));
+    let closed = vec![(fixture::WORK, Mailboxes::Closed)];
+    preferences.keep(Preference::Sidebar(vec!["flagged"], closed, Space::Account(fixture::WORK)));
+    preferences.keep(Preference::Sidebar(vec!["all-sent"], Vec::new(), Space::All));
     preferences.close();
 
     let (_, kept) = Preferences::start(Prefs::at(&path), wake());
     assert_eq!(kept.arrangement.order(), ["all-sent", "all-inboxes", "flagged", "snoozed", "all-mail"]);
-    assert_eq!(kept.arrangement.closed().count(), 0);
+    assert_eq!(kept.arrangement.turned().count(), 0);
+    assert_eq!(kept.arrangement.space(), Space::All);
 }
 
 #[test]
@@ -147,7 +152,7 @@ fn a_preference_kept_in_a_shape_ore_cant_read_starts_at_its_default() {
 
     let (_, kept) = Preferences::start(Prefs::at(&path), wake());
     assert_eq!(kept.arrangement.order(), ["all-inboxes", "flagged", "snoozed", "all-sent", "all-mail"]);
-    assert_eq!(kept.arrangement.closed().count(), 0);
+    assert_eq!(kept.arrangement.turned().count(), 0);
     assert_eq!(kept.choices, Choices::DEFAULT);
     assert_eq!(kept.text_scale, TextScale::ACTUAL);
 }
@@ -172,11 +177,11 @@ fn the_text_size_is_there_the_next_time_ore_starts_and_one_between_steps_lands_o
 }
 
 #[test]
-fn the_calendar_opens_where_it_was_left_laid_out_as_chosen() {
+fn the_calendar_opens_laid_out_as_chosen() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("prefs.json");
     let (mut preferences, kept) = Preferences::start(Prefs::at(&path), wake());
-    assert_eq!((kept.half, kept.calendar_view), (Half::Mail, Kind::default()), "nothing kept: the mail, and a week");
+    assert_eq!(kept.calendar_view, Kind::default(), "nothing kept: a week");
     assert_eq!(kept.calendar_choices, CalendarChoices::DEFAULT);
 
     let chosen = CalendarChoices {
@@ -191,7 +196,6 @@ fn the_calendar_opens_where_it_was_left_laid_out_as_chosen() {
         dim_past: false,
         hour_height: HourHeight::nearest(80),
     };
-    preferences.keep(Preference::Half(Half::Calendar));
     preferences.keep(Preference::CalendarView(Kind::Day));
     for choice in [
         CalendarChoice::WeekStart(chosen.week_start),
@@ -210,11 +214,10 @@ fn the_calendar_opens_where_it_was_left_laid_out_as_chosen() {
     preferences.close();
 
     let (mut preferences, kept) = Preferences::start(Prefs::at(&path), wake());
-    assert_eq!((kept.half, kept.calendar_view), (Half::Calendar, Kind::Day));
+    assert_eq!(kept.calendar_view, Kind::Day);
     assert_eq!(kept.calendar_choices, chosen);
     let file = fs::read_to_string(&path).unwrap();
     let written = [
-        r#""window.half": "calendar""#,
         r#""calendar.view": "day""#,
         r#""calendar.week-start": "saturday""#,
         r#""calendar.day-start-hour": 7"#,
@@ -237,7 +240,6 @@ fn calendar_choices_kept_in_a_shape_ore_cant_read_start_at_their_default_or_the_
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("prefs.json");
     let written = r#"{
-        "window.half": "both",
         "calendar.view": "decade",
         "calendar.week-start": "friday",
         "calendar.weekends": "yes",
@@ -249,7 +251,7 @@ fn calendar_choices_kept_in_a_shape_ore_cant_read_start_at_their_default_or_the_
     fs::write(&path, written).unwrap();
 
     let (_, kept) = Preferences::start(Prefs::at(&path), wake());
-    assert_eq!((kept.half, kept.calendar_view), (Half::Mail, Kind::default()));
+    assert_eq!(kept.calendar_view, Kind::default());
     let choices = kept.calendar_choices;
     assert_eq!(choices.week_start, WeekStart::System);
     assert!(choices.weekends);
@@ -265,8 +267,8 @@ fn preferences_that_cant_be_written_say_so_once_however_many_changes_fail() {
     let blocked = folder.path().join("blocked");
     fs::write(&blocked, "").unwrap();
     let (mut preferences, _) = Preferences::start(Prefs::at(blocked.join("prefs.json")), wake());
-    preferences.keep(Preference::Sidebar(vec!["flagged"], Vec::new()));
-    preferences.keep(Preference::Sidebar(vec!["all-mail"], Vec::new()));
+    preferences.keep(Preference::Sidebar(vec!["flagged"], Vec::new(), Space::All));
+    preferences.keep(Preference::Sidebar(vec!["all-mail"], Vec::new(), Space::All));
     preferences.close();
 
     let why = preferences.failure().expect("it says why");
@@ -280,7 +282,7 @@ fn closing_twice_waits_once() {
     preferences.close();
     preferences.close();
     // Closed, a change goes nowhere and nothing waits for it.
-    preferences.keep(Preference::Sidebar(vec!["flagged"], Vec::new()));
+    preferences.keep(Preference::Sidebar(vec!["flagged"], Vec::new(), Space::All));
     assert_eq!(preferences.failure(), None);
 }
 
@@ -355,4 +357,32 @@ fn the_persons_language_and_how_they_write_are_there_the_next_time_ore_starts() 
     assert_eq!(kept.ai.language, None, "follows the mail again");
     assert_eq!(kept.ai.style("nok@example.com"), "", "a guide emptied is kept no longer");
     assert_eq!(kept.ai.style("nok@ore.example"), "- Formal, signs as Nok");
+}
+
+#[test]
+fn the_tabs_and_what_was_read_last_are_there_the_next_time_ore_starts() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    let (mut preferences, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.workspace.restored().tabs().len(), 1, "nothing kept: one tab, as Ore first opens");
+
+    let mut workspace = Workspace::default();
+    workspace.open(Shows::Chat);
+    workspace.open_tab(&[Shows::Calendar], Place::default(), Place::default());
+    let tabs = KeptWorkspace::of(&workspace, &Place::default());
+    let recents = Recents::kept(vec![7, 3]);
+    preferences.keep(Preference::Workspace(tabs.clone()));
+    preferences.keep(Preference::Recents(recents.clone()));
+    preferences.close();
+
+    let (_, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.workspace, tabs);
+    assert_eq!(kept.recents, recents);
+    let file = fs::read_to_string(&path).unwrap();
+    assert!(file.contains(r#""shows": "calendar""#), "each pane by its name: {file}");
+
+    fs::write(&path, r#"{ "window.tabs": "both", "sidebar.recents": "none" }"#).unwrap();
+    let (_, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.workspace, KeptWorkspace::default(), "in a shape Ore can't read: as it first opens");
+    assert_eq!(kept.recents, Recents::default());
 }

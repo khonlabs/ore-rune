@@ -1,5 +1,5 @@
 //! Keys that work anywhere in the window, after the focused control has passed on them. While the
-//! calendar shows, its own come first ([`calendar::keys`]: c or ⌘N for a new event, d, w, m, y and
+//! person is in the calendar, its own come first ([`calendar::keys`]: c or ⌘N for a new event, d, w, m, y and
 //! a or ⌘1 to ⌘5 for its views, t for today, j and k for the pages either side, ⌘+ and ⌘- for its
 //! hours), and a key it has is its alone. Then the window's own ([`WINDOW`], [`VIEW`], [`LIST`],
 //! [`GO`], [`PICK`]): c or ⌘N writes a new message, ⇧⌘N gets new mail, / or ⌘F searches the half
@@ -13,7 +13,9 @@
 //! a, n, r, u, s or t checks every row, none, the read, unread, flagged or unflagged ones. g and *
 //! wait for the key after them ([`Lead`]). Then, while the mail shows, the reader's, on the chosen
 //! messages: e archives, ⌫ moves to Trash, r or ⌘R replies, ; opens up the whole conversation (see
-//! [`reader::on_key`]). ⇧⌘B shows and hides the sidebar whatever else is going on. ⌘J shows and
+//! [`reader::on_key`]). ⌘T opens a tab and ⌘W closes the pane the person is in, or the tab, ⌃Tab
+//! and ⌃⇧Tab go from tab to tab, and ⌘[ and ⌘] go back and forward through the mail the tab has
+//! been at. ⇧⌘B shows and hides the sidebar whatever else is going on. ⌘J shows and
 //! hides the assistant beside the mail; pressed in a composer it is the composer's, which writes
 //! with AI there.
 //!
@@ -30,6 +32,7 @@ use ore_feature_composer as composer;
 use ore_feature_message_list::{self as message_list, Pick};
 use ore_feature_reader as reader;
 use ore_feature_settings::{self as settings, Page, UpdatesOffer};
+use ore_feature_workspace::{Shows, Way};
 use ore_ui::keys::{Keys, Lead, Led, Offer, Press, Shortcut, ShortcutGroup, mac_or};
 use ore_ui::prose::TextScale;
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, Tx};
@@ -52,6 +55,14 @@ pub(crate) enum Action {
     Updates,
     ShowMail,
     ShowCalendar,
+    /// Opens another tab, home.
+    NewTab,
+    /// Closes the pane the person is in, or the tab where it has one.
+    Close,
+    NextTab,
+    PreviousTab,
+    Back,
+    Forward,
     Sidebar,
     /// Shows the assistant's panel beside the mail, or hides it.
     Assistant,
@@ -95,9 +106,18 @@ pub(crate) enum Place {
 pub(crate) const NEW_MESSAGE: Keys = Keys::single('c').or(&[command(ChordKey::Char('n'))]);
 /// ⇧⌘N: asks every server what changed, now. The chord works from wherever the keyboard is.
 pub(crate) const GET_MAIL: Keys = Keys::chords(&[command(ChordKey::Char('n')).with(ChordMod::Shift)]);
-/// ⌘J: shows and hides the assistant beside the mail. A composer the keyboard is in takes the key
-/// first, to write with AI there.
+/// ⌘J: shows and hides the assistant beside the mail. A message being written takes the key, to
+/// write with AI there.
 pub(crate) const ASSISTANT: Keys = Keys::chords(&[command(ChordKey::Char('j'))]);
+/// ⌘T: another tab.
+pub(crate) const NEW_TAB: Keys = Keys::chords(&[command(ChordKey::Char('t'))]);
+/// ⌘W: closes the pane the person is in, or the tab.
+pub(crate) const CLOSE: Keys = Keys::chords(&[command(ChordKey::Char('w'))]);
+/// ⌘[ and ⌘]: back and forward. A message being written takes them, to indent.
+pub(crate) const BACK: Keys = Keys::chords(&[command(ChordKey::Char('['))]);
+pub(crate) const FORWARD: Keys = Keys::chords(&[command(ChordKey::Char(']'))]);
+/// / or ⌘F: the search of what the person is in.
+pub(crate) const SEARCH: Keys = Keys::single('/').or(&[command(ChordKey::Char('f'))]);
 /// No keys.
 const NONE: Keys = Keys::chords(&[]);
 /// z or ⌘Z: takes back the last change.
@@ -107,9 +127,19 @@ pub(crate) const UNDO: Keys = Keys::single('z').or(&[command(ChordKey::Char('z')
 const WINDOW: [(Action, Keys); 5] = [
     (Action::NewMessage, NEW_MESSAGE),
     (Action::GetMail, GET_MAIL),
-    (Action::Search, Keys::single('/').or(&[command(ChordKey::Char('f'))])),
+    (Action::Search, SEARCH),
     (Action::Undo, UNDO),
     (Action::Settings, Keys::chords(&[settings::OPEN])),
+];
+
+/// The window's keys for its tabs, in the order Settings lists them: a browser's.
+const TABS: [(Action, Keys); 6] = [
+    (Action::NewTab, NEW_TAB),
+    (Action::Close, CLOSE),
+    (Action::NextTab, Keys::chords(&[Chord::new(ChordKey::Tab).with(ChordMod::Ctrl)])),
+    (Action::PreviousTab, Keys::chords(&[Chord::new(ChordKey::Tab).with(ChordMod::Ctrl).with(ChordMod::Shift)])),
+    (Action::Back, BACK),
+    (Action::Forward, FORWARD),
 ];
 
 /// The window's keys for how it shows, in the order Settings lists them. The halves' are Apple
@@ -176,8 +206,14 @@ impl Action {
             Self::Updates => "Check for Updates",
             Self::ShowMail => "Show Mail",
             Self::ShowCalendar => "Show Calendar",
+            Self::NewTab => "New Tab",
+            Self::Close => "Close Pane or Tab",
+            Self::NextTab => "Next Tab",
+            Self::PreviousTab => "Previous Tab",
+            Self::Back => "Back",
+            Self::Forward => "Forward",
             Self::Sidebar => "Show or Hide Sidebar",
-            Self::Assistant => "Show or Hide Assistant",
+            Self::Assistant => "Show or Hide Chat",
             Self::BiggerText => "Bigger Text",
             Self::SmallerText => "Smaller Text",
             Self::ActualSize => "Actual Size",
@@ -217,6 +253,12 @@ impl Action {
                 | Self::Settings
                 | Self::ShowMail
                 | Self::ShowCalendar
+                | Self::NewTab
+                | Self::Close
+                | Self::NextTab
+                | Self::PreviousTab
+                | Self::Back
+                | Self::Forward
                 | Self::Sidebar
                 | Self::Assistant
                 | Self::BiggerText
@@ -227,12 +269,13 @@ impl Action {
 }
 
 impl Action {
-    /// Whether it does anything while `half` shows: getting mail, the assistant beside the mail,
-    /// the size of the mail's text and the list's keys are the mail's.
+    /// Whether it does anything while the person is in `half`: getting mail, the way back through
+    /// it, the size of its text and the list's keys are the mail's.
     fn works_in(self, half: Half) -> bool {
         match self {
             Self::GetMail
-            | Self::Assistant
+            | Self::Back
+            | Self::Forward
             | Self::BiggerText
             | Self::SmallerText
             | Self::ActualSize
@@ -255,7 +298,12 @@ impl Action {
             | Self::Updates
             | Self::ShowMail
             | Self::ShowCalendar
+            | Self::NewTab
+            | Self::Close
+            | Self::NextTab
+            | Self::PreviousTab
             | Self::Sidebar
+            | Self::Assistant
             | Self::Shortcuts => true,
         }
     }
@@ -263,7 +311,7 @@ impl Action {
 
 /// The window's own keys, table by table, in the order they are read.
 fn tables() -> impl Iterator<Item = &'static (Action, Keys)> {
-    WINDOW.iter().chain(&VIEW).chain(&LIST).chain(&GO).chain(&PICK).chain(&SHORTCUTS)
+    WINDOW.iter().chain(&TABS).chain(&VIEW).chain(&LIST).chain(&GO).chain(&PICK).chain(&SHORTCUTS)
 }
 
 /// Whether `key` leads others while the mail shows: g and *, as in Gmail.
@@ -282,7 +330,7 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let single = single_key(s, ev, tx);
     // Gmail's g and * wait for the key after them, while the mail shows; the calendar has g for
     // its own.
-    let led = match s.half {
+    let led = match s.half() {
         Half::Mail => s.lead.step(single, tx.clock(), leads),
         Half::Calendar => {
             s.lead = Lead::Idle;
@@ -291,22 +339,25 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     };
     let Led::Key { lead } = led else { return true };
     let press = Press { event: ev, single, led: lead };
-    // The assistant's key is the composer's while a message is being written, wherever the
-    // keyboard is: it helps with the writing then.
-    if writes_with_ai(s) && ASSISTANT.matches(press, tx) {
+    // The assistant's key is the composer's while the person is in a message being written,
+    // whether or not the keyboard is: it helps with the writing then.
+    let writes = writes(s);
+    if writes && ASSISTANT.matches(press, tx) {
         return tx.key_repeat() || composer::assist(s);
     }
     // While typing only chords match, and none of the calendar's means anything to a field.
-    if s.half == Half::Calendar
+    if s.half() == Half::Calendar
         && let Some(command) = calendar::keys::command_for(press, tx)
     {
         return calendar::keys::run(s, command, tx);
     }
-    match tables().find(|(action, keys)| action.works_in(s.half) && keys.matches(press, tx)) {
+    let its_own = |keys: &Keys| !(writes && composer::takes(keys));
+    match tables().find(|(action, keys)| action.works_in(s.half()) && its_own(keys) && keys.matches(press, tx)) {
         Some(&(action, _)) if !typing || action.while_typing() => run(s, action, tx),
         // Keys belong to whatever is being typed into, and chords besides these to the menus.
         _ if typing => false,
-        _ => s.half == Half::Mail && reader::on_key(s, press, tx),
+        // What files and answers a message does so only while the person sees it.
+        _ => s.half() == Half::Mail && s.shows_mail() && reader::on_key(s, press, tx),
     }
 }
 
@@ -329,11 +380,11 @@ pub(super) fn asking(s: &App) -> bool {
 /// anything asks over the window is the menu bar's to weigh ([`asking`]).
 pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
     let keys = tables().find(|(each, _)| *each == action).map_or(NONE, |&(_, keys)| keys);
-    // While the calendar shows, a key it has is its alone: New Message's are New Event's.
-    let keys = if s.half == Half::Calendar && calendar::keys::takes(&keys) { NONE } else { keys };
-    // While a message is being written the assistant's key reads beside Write with AI…, the
-    // composer's ([`composing`]).
-    let keys = if action == Action::Assistant && writes_with_ai(s) { NONE } else { keys };
+    // While the calendar shows, a key it has is its alone: New Message's are New Event's. So is one
+    // of a message being written: the assistant's reads beside Write with AI… then
+    // ([`composing`]), and the ways' indent.
+    let taken = (s.half() == Half::Calendar && calendar::keys::takes(&keys)) || (writes(s) && composer::takes(&keys));
+    let keys = if taken { NONE } else { keys };
     let (title, enabled) = match action {
         Action::Settings => ("Settings…", true),
         Action::Updates => match s.updates_offer() {
@@ -344,14 +395,23 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
         Action::Sidebar if room::shows(s) => ("Hide Sidebar", true),
         Action::Sidebar => ("Show Sidebar", true),
         Action::Assistant => {
-            let title = if s.assistant_panel.is_open() { "Hide Assistant" } else { "Show Assistant" };
-            (title, s.half == Half::Mail && s.mail == Mail::Open && assistant::offered(s))
+            let title = if s.shows_pane(Shows::Chat) { "Hide Assistant" } else { "Show Assistant" };
+            (title, s.mail == Mail::Open)
         }
+        Action::Close if !s.has_panes() => ("Close Window", true),
+        Action::Close => {
+            let alone = s.workspace.tab().panes().len() == 1;
+            (if alone { "Close Tab" } else { "Close Pane" }, true)
+        }
+        Action::NewTab => (action.title(), s.has_panes()),
+        Action::NextTab | Action::PreviousTab => (action.title(), s.has_panes() && s.workspace.tabs().len() > 1),
+        Action::Back => (action.title(), s.workspace.can_go(Way::Back)),
+        Action::Forward => (action.title(), s.workspace.can_go(Way::Forward)),
         Action::NewMessage => (action.title(), !s.store.accounts().is_empty()),
         Action::GetMail => (action.title(), s.can_get_mail()),
-        Action::ShowMail => (action.title(), s.half != Half::Mail),
-        Action::ShowCalendar => (action.title(), s.half != Half::Calendar),
-        Action::Search if s.half == Half::Calendar => (action.title(), true),
+        Action::ShowMail => (action.title(), s.half() != Half::Mail),
+        Action::ShowCalendar => (action.title(), s.half() != Half::Calendar),
+        Action::Search if s.half() == Half::Calendar => (action.title(), true),
         Action::Search | Action::ChooseAll => (action.title(), s.mail == Mail::Open),
         Action::CloseMessage => (action.title(), !s.selection.is_empty()),
         Action::BiggerText => (action.title(), s.text_scale.bigger().is_some()),
@@ -362,21 +422,22 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
     Offer { command: action, title, keys, enabled }
 }
 
-/// Whether the assistant's key is the composer's now, its Write with AI…: while a message is being
-/// written. It shows and hides the assistant beside the mail otherwise.
-fn writes_with_ai(s: &App) -> bool {
-    s.dock.takes_text()
+/// Whether the person is in a message being written: its pane is the one they used last. The keys
+/// its composer has are its alone then, the assistant's among them, its Write with AI….
+fn writes(s: &App) -> bool {
+    let used = s.workspace.tab().focused();
+    used.is_some_and(|pane| matches!(pane.shows, Shows::Draft(_))) && s.dock.takes_text()
 }
 
 /// The composer's `offer` as the menu bar shows it: Write with AI… has the assistant's key only
-/// while a message is being written, the assistant beside the mail having it otherwise
+/// while the person is in a message being written, the assistant beside the mail having it otherwise
 /// ([`offer`]), so the key is one item's.
 pub(super) fn composing(s: &App, offer: Offer<composer::Command>) -> Offer<composer::Command> {
-    let elsewhere = offer.command == composer::Command::Assist && !writes_with_ai(s);
+    let elsewhere = offer.command == composer::Command::Assist && !writes(s);
     Offer { keys: if elsewhere { NONE } else { offer.keys }, ..offer }
 }
 
-/// Every key, as Settings lists them: the window's for the mail and the list, the reader's, the
+/// Every key, as Settings lists them: the window's for the mail, the list and its tabs, the reader's, the
 /// calendar's, the window's for how it shows, then the composer's.
 pub(crate) fn shortcuts() -> Vec<ShortcutGroup> {
     let listed = |table: &[(Action, Keys)]| -> Vec<Shortcut> {
@@ -386,6 +447,7 @@ pub(crate) fn shortcuts() -> Vec<ShortcutGroup> {
         ShortcutGroup { title: "Mail", shortcuts: [listed(&WINDOW), listed(&SHORTCUTS)].concat() },
         ShortcutGroup { title: "Message List", shortcuts: [listed(&LIST), listed(&PICK)].concat() },
         ShortcutGroup { title: "Go To", shortcuts: listed(&GO) },
+        ShortcutGroup { title: "Tabs and Panes", shortcuts: listed(&TABS) },
     ];
     groups.extend(reader::shortcuts());
     groups.push(calendar::keys::shortcuts());
@@ -401,12 +463,13 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         Action::GetMail => s.get_mail(),
         // From the search field too: it selects what was typed, to type over. The calendar's
         // heads its sidebar, which shows to hold it.
-        Action::Search if s.half == Half::Calendar => {
+        Action::Search if s.half() == Half::Calendar => {
             room::show(s);
             s.calendar.half.focus_search();
             true
         }
         Action::Search if s.mail == Mail::Open => {
+            s.workspace.open(Shows::List);
             message_list::focus_search(s);
             true
         }
@@ -415,7 +478,22 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
             room::toggle(s);
             true
         }
-        Action::Assistant => s.mail == Mail::Open && assistant::toggle(s),
+        Action::Assistant if s.mail == Mail::Open => {
+            assistant::toggle(s);
+            true
+        }
+        Action::NewTab if s.has_panes() => {
+            s.new_tab();
+            true
+        }
+        Action::Close => {
+            s.close_current(tx);
+            true
+        }
+        Action::NextTab if s.has_panes() => s.step_tab(1),
+        Action::PreviousTab if s.has_panes() => s.step_tab(-1),
+        Action::Back => s.go(Way::Back),
+        Action::Forward => s.go(Way::Forward),
         Action::Settings => {
             s.settings.open();
             true
@@ -457,8 +535,20 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
             message_list::choose_all(s);
             true
         }
-        Action::CloseMessage => message_list::close(s),
-        Action::Search | Action::ChooseAll => false,
+        // Back to the list, where the window has no room for both.
+        Action::CloseMessage => {
+            let closed = message_list::close(s);
+            if closed && s.workspace.tab().has_open(Shows::List) {
+                s.workspace.open(Shows::List);
+            }
+            closed
+        }
+        Action::Assistant
+        | Action::Search
+        | Action::ChooseAll
+        | Action::NewTab
+        | Action::NextTab
+        | Action::PreviousTab => false,
     }
 }
 
@@ -477,13 +567,13 @@ fn go_to(s: &mut App, place: Place) -> bool {
             Scope::Mailbox(drafts.id)
         }
     };
-    s.open_scope(scope);
+    s.show_scope(scope);
     true
 }
 
 /// Shows `half`. False when it shows already.
 fn show(s: &mut App, half: Half) -> bool {
-    let other = s.half != half;
+    let other = s.half() != half;
     s.show_half(half);
     other
 }

@@ -67,6 +67,8 @@ fn a_notice_closes_on_its_own_but_not_while_the_pointer_rests_on_it() {
     // A window at rest draws nothing: it wakes when the notice is due.
     assert_eq!(rt.wake_deadline(), rt.state.notices.next_due());
     assert!(rt.wake_deadline().is_some());
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
     let (rect, _) = rt.presented(&format!("notice-{id}")).unwrap();
     rt.pointer_move(rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
     rt.frame(1.0 / 60.0);

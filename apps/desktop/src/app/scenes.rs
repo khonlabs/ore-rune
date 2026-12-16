@@ -18,7 +18,7 @@ use ore_feature_message_list as message_list;
 use ore_feature_outbox::{Outbox, Question};
 use ore_feature_reader as reader;
 use ore_feature_settings::{self as settings, Page};
-use ore_feature_sidebar::Arrangement;
+use ore_feature_sidebar::{Arrangement, Mailboxes, Space};
 use ore_sync::Syncing;
 use ore_ui::format;
 use ore_ui::prose::TextScale;
@@ -33,6 +33,7 @@ use super::{App, DemoLinks, DemoSoftware, MAIL_FILE, Mail, Unopened, stamp};
 mod adding;
 mod assistant;
 mod calendar;
+mod workspace;
 
 use calendar::{
     scene_add_calendar, scene_calendar, scene_calendar_settings, scene_delete_series, scene_details, scene_details_in,
@@ -94,6 +95,21 @@ pub(crate) const SCENES: &[Scene] = &[
     ("assistant-history", assistant::history),
     // …and a message carried out of the list, held over the panel that takes it.
     ("assistant-taking", assistant::taking),
+    // A new tab: home, the keyboard in its field; then something typed in it, and the conversation
+    // open in the other tab added to the question. Without an assistant, it searches.
+    ("home", workspace::home),
+    ("home-recents", workspace::recents),
+    ("home-typed", workspace::typed),
+    ("home-attached", workspace::attached),
+    ("home-without-assistant", workspace::without_assistant),
+    // A note beside the conversation it is about, and one just begun.
+    ("note", workspace::note),
+    ("note-blank", workspace::blank_note),
+    // The autopilot beside the list, then what it suggests for the inbox.
+    ("autopilot", workspace::autopilot),
+    ("autopilot-suggested", workspace::suggested),
+    // The list, a conversation, the chat about it and a note, side by side.
+    ("side-by-side", workspace::side_by_side),
     // A message carried out of the list, held over the folder it is filed in when let go: the card
     // under the pointer is the pointer's own, so a snapshot has none.
     ("filing", |s: &mut App| {
@@ -126,10 +142,10 @@ pub(crate) const SCENES: &[Scene] = &[
         s.store.replace(MailStore::new());
         s.mail = Mail::ConfirmingStartOver(scene_unopened());
     }),
-    // The sidebar as the person arranged it: Flagged first, the work account closed.
+    // The sidebar as the person arranged it: Flagged first, the personal account opened.
     ("arranged", |s: &mut App| {
         let order = ["flagged", "all-inboxes"].map(str::to_owned);
-        s.arrangement = Arrangement::restore(&order, [fixture::WORK]);
+        s.arrangement = Arrangement::restore(&order, [(fixture::PERSONAL, Mailboxes::Open)], Space::All);
         s.open_scope(Scope::Flagged);
     }),
     // Reading with the sidebar hidden: its toggle where it was, the toolbar's controls past it.
@@ -340,7 +356,7 @@ pub(crate) const SCENES: &[Scene] = &[
     // the demo account's server refused to keep, and a message waiting for its next try.
     ("outbox", |s: &mut App| {
         scene_demo_account(s, None, Here::Newest);
-        s.arrangement = Arrangement::restore(&[], []);
+        s.arrangement = Arrangement::default();
         scene_reading(s, fixture::WORK_INBOX);
         scene_outbox(s);
         scene_unsaved(s);
@@ -657,11 +673,10 @@ enum Here {
 
 /// The demo account as an earlier run left it, its mailboxes and as much of its mail as `here`
 /// listed and nothing downloaded, kept in step with its server from now on; a server that answers
-/// each call with `failure` from now on, when there is one. The fixture's accounts are closed in
-/// the sidebar, for the demo account's to show.
+/// each call with `failure` from now on, when there is one. It is the one open in the sidebar.
 fn scene_demo_account(s: &mut App, failure: Option<ServerError>, here: Here) {
     s.add_demo_account();
-    s.arrangement = Arrangement::restore(&[], [fixture::PERSONAL, fixture::WORK]);
+    s.arrangement = Arrangement::restore(&[], [(demo::ACCOUNT, Mailboxes::Open)], Space::All);
     let server = demo::server(&demo::account());
     let now = format::now();
     let mut syncing = Syncing::new(demo::ACCOUNT, now);

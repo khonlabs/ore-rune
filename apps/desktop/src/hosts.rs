@@ -1,7 +1,13 @@
 //! Each feature's host trait, implemented over [`App`]. This is the only place a feature's needs
 //! meet the app's state.
 
-use std::path::PathBuf;
+mod assistant;
+mod autopilot;
+mod composer;
+mod home;
+mod notes;
+mod sidebar;
+mod workspace;
 
 use ore_ai::AskId;
 use ore_calendar::busy::BusyQuery;
@@ -15,14 +21,12 @@ use ore_core::selection::Event;
 use ore_core::server_search;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountEdit, AccountId, Action, Address, Answer, Carried, Category, Document, Draft, DraftId, Filter,
-    MailIntent, MailStore, MailboxId, MessageId, OutboxId, Prefill, Scope, SearchQuery, Selection, ServerError, Tabs,
-    Timestamp, Unsubscribe,
+    Account, AccountEdit, AccountId, Action, Address, Answer, Category, Filter, MailIntent, MailStore, MessageId,
+    OutboxId, Prefill, Scope, SearchQuery, Selection, ServerError, Tabs, Unsubscribe,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
-use ore_feature_assistant::{Asked, AssistantHost, Drafted, Panel};
 use ore_feature_calendar::{self as calendar, CalendarChoice, CalendarChoices, CalendarHalf, CalendarHost, Kind};
-use ore_feature_composer::{self as composer, ComposerHost, ComposerId, Dock, FileBatch, Request};
+use ore_feature_composer::{self as composing, Request};
 use ore_feature_message_list::{
     self as message_list, BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail, RowAct,
 };
@@ -30,7 +34,7 @@ use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_overview::{Overview, OverviewHost};
 use ore_feature_reader::{self as reader, Invited, Picture, Reader, ReaderHost, Reading};
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost, Updates};
-use ore_feature_sidebar::{Arrangement, SidebarHost};
+use ore_feature_workspace::Shows;
 use ore_ui::keys::ShortcutGroup;
 use ore_ui::prose::TextScale;
 use rune::{El, Image, PointerPress, Tx};
@@ -148,54 +152,6 @@ impl CalendarHost for App {
 
     fn find_busy(&mut self, account: AccountId, query: BusyQuery) {
         App::find_busy(self, account, query);
-    }
-}
-
-impl SidebarHost for App {
-    fn store(&self) -> &MailStore {
-        &self.store
-    }
-
-    fn selected_scope(&self) -> Scope {
-        self.scope
-    }
-
-    fn select_scope(&mut self, scope: Scope, _: &mut Tx) {
-        self.open_scope(scope);
-    }
-
-    fn arrangement(&self) -> &Arrangement {
-        &self.arrangement
-    }
-
-    fn arrangement_mut(&mut self) -> &mut Arrangement {
-        &mut self.arrangement
-    }
-
-    fn keep_arrangement(&mut self) {
-        App::keep_arrangement(self);
-    }
-
-    fn sync_status(&self, account: AccountId) -> Option<Status> {
-        self.account_status(account)
-    }
-
-    fn update_password(&mut self, account: AccountId) {
-        accounts::renew(self, account);
-    }
-
-    fn conversations(&self) -> bool {
-        self.choices.group_conversations
-    }
-
-    fn takes(&self, carried: &Carried, mailbox: MailboxId) -> bool {
-        self.filing(carried, mailbox).is_some()
-    }
-
-    fn file(&mut self, carried: &Carried, mailbox: MailboxId) {
-        if let Some(intent) = self.filing(carried, mailbox) {
-            self.perform(intent);
-        }
     }
 }
 
@@ -369,7 +325,7 @@ impl MessageListHost for App {
     }
 
     fn edit_draft(&mut self, message: MessageId) {
-        composer::open(self, Request::Edit(message));
+        composing::open(self, Request::Edit(message));
     }
 
     fn message_list(&self) -> &MessageList {
@@ -565,15 +521,15 @@ impl ReaderHost for App {
     }
 
     fn compose_answer(&mut self, message: MessageId, answer: Answer) {
-        composer::open(self, Request::Answer(message, answer));
+        composing::open(self, Request::Answer(message, answer));
     }
 
     fn edit_draft(&mut self, message: MessageId) {
-        composer::open(self, Request::Edit(message));
+        composing::open(self, Request::Edit(message));
     }
 
-    fn is_writing(&self) -> bool {
-        !self.dock.is_empty()
+    fn is_answering(&self, message: MessageId) -> bool {
+        self.dock.answering(message).any(|composer| self.shows_pane(Shows::Draft(composer.number())))
     }
 
     fn download_again(&mut self, message: MessageId) {
@@ -618,136 +574,16 @@ impl ReaderHost for App {
         ore_feature_assistant::add_file(self, message, part);
     }
 
+    fn open_in_tab(&mut self, message: MessageId) {
+        App::open_in_tab(self, message);
+    }
+
     fn add_to_assistant(&mut self, messages: &[MessageId]) {
         ore_feature_assistant::add(self, messages);
     }
 
     fn set_up_assistant(&mut self) {
         App::set_up_assistant(self);
-    }
-}
-
-impl AssistantHost for App {
-    fn store(&self) -> &MailStore {
-        &self.store
-    }
-
-    fn selection(&self) -> &Selection {
-        &self.selection
-    }
-
-    fn panel(&self) -> &Panel {
-        &self.assistant_panel
-    }
-
-    fn panel_mut(&mut self) -> &mut Panel {
-        &mut self.assistant_panel
-    }
-
-    fn assistant(&self) -> &ore_ai::Setup {
-        self.assistant.setup()
-    }
-
-    fn set_up_assistant(&mut self) {
-        App::set_up_assistant(self);
-    }
-
-    fn reads_in(&self) -> ore_ai::Language {
-        App::reads_in(self)
-    }
-
-    fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
-        App::people_matching(self, typed, limit)
-    }
-
-    fn ask(&mut self, asked: Asked) -> AskId {
-        self.assistant.ask_about(asked)
-    }
-
-    fn stop(&mut self, ask: AskId) {
-        self.assistant.stop(ask);
-    }
-
-    fn show(&mut self, message: MessageId) {
-        self.go_to(message);
-    }
-
-    fn can_insert(&self) -> bool {
-        self.dock.takes_text()
-    }
-
-    fn write(&mut self, how: Drafted, text: String, now: f64) {
-        self.write_drafted(how, text, now);
-    }
-}
-
-impl ComposerHost for App {
-    fn store(&self) -> &MailStore {
-        &self.store
-    }
-
-    fn dock(&self) -> &Dock {
-        &self.dock
-    }
-
-    fn dock_mut(&mut self) -> &mut Dock {
-        &mut self.dock
-    }
-
-    fn new_draft_id(&mut self) -> DraftId {
-        App::new_draft_id(self)
-    }
-
-    fn read_message(&mut self, composer: ComposerId, message: MessageId, files: bool) {
-        self.read_original(composer, message, files);
-    }
-
-    fn read_files(&mut self, batch: FileBatch, paths: Vec<PathBuf>) {
-        App::read_files(self, batch, paths);
-    }
-
-    fn save_draft(&mut self, draft: Draft, taken_from: Option<MessageId>) {
-        App::save_draft(self, draft, taken_from);
-    }
-
-    fn discard_draft(&mut self, id: &DraftId, taken_from: Option<MessageId>) {
-        App::discard_draft(self, id, taken_from);
-    }
-
-    fn send(&mut self, draft: Draft) {
-        App::send(self, draft);
-    }
-
-    fn schedule(&mut self, draft: Draft, at: Timestamp) {
-        App::schedule(self, draft, at);
-    }
-
-    fn assistant(&self) -> &ore_ai::Setup {
-        self.assistant.setup()
-    }
-
-    fn assist(&mut self, task: ore_ai::Task) -> AskId {
-        self.assistant.ask(Purpose::Writing, task)
-    }
-
-    fn set_up_assistant(&mut self) {
-        App::set_up_assistant(self);
-    }
-
-    fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
-        App::people_matching(self, typed, limit)
-    }
-
-    fn enclosed_page(&self, composer: ComposerId) -> Option<&Document> {
-        self.bodies.enclosed_page(composer)
-    }
-
-    fn enclosed_picture(&self, composer: ComposerId, source: SourceId) -> Picture<'_> {
-        self.bodies.enclosed_picture(composer, source)
-    }
-
-    fn picture(&self, composer: ComposerId, content_id: &str) -> Picture<'_> {
-        self.bodies.drafted_picture(composer, content_id)
     }
 }
 
@@ -781,12 +617,12 @@ impl OutboxHost for App {
     }
 
     fn open_unsaved(&mut self, message: MessageId) {
-        composer::open(self, Request::Edit(message));
+        composing::open(self, Request::Edit(message));
     }
 
     fn discard_unsaved(&mut self, message: MessageId) {
         if let Some(id) = self.store.draft(message).map(|draft| draft.id.clone()) {
-            composer::discard_draft(self, &id);
+            composing::discard_draft(self, &id);
         }
     }
 }
