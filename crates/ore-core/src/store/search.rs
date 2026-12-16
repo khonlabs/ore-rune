@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use crate::search::{self, BodyIndex};
+use crate::search::{self, BodyHits, BodyIndex};
 use crate::server_search::{PAGE, SearchArea, SearchHits, ServerHits, ServerSearch};
 use crate::thread_search::ThreadSearch;
 use crate::{
@@ -34,13 +34,7 @@ impl MailStore {
         servers: ServerHits<'_>,
     ) -> Vec<MessageId> {
         let matcher = query.matcher(now, tz);
-        let area = match &query.location {
-            None => self.messages_in(scope),
-            Some(Location::Role(role)) => Cow::Owned(self.with_role(*role)),
-            Some(Location::Snoozed) => self.messages_in(Scope::Snoozed),
-            Some(Location::Anywhere) => Cow::Owned(self.everything()),
-            Some(Location::Label(label)) => Cow::Owned(self.with_label(label)),
-        };
+        let area = self.area(query, scope);
         let hits: HashSet<MessageId> = servers.hits.iter().copied().collect();
         let shown = |id: &MessageId| {
             self.message(*id).is_some_and(|m| {
@@ -50,6 +44,36 @@ impl MailStore {
             })
         };
         area.iter().copied().filter(shown).collect()
+    }
+
+    /// The conversations `query` finds in mail kept, newest first and no more than `most`, each by the
+    /// newest of its messages found: drafts aside, by what Ore holds of them short of their bodies.
+    /// It looks no further back than it has to, for an answer as the person types.
+    pub fn search_conversations(
+        &self,
+        query: &SearchQuery,
+        now: Timestamp,
+        tz: &TimeZone,
+        most: usize,
+    ) -> Vec<MessageId> {
+        let (matcher, bodies) = (query.matcher(now, tz), BodyHits::default());
+        let area = self.area(query, Scope::AllMail);
+        let found = area.iter().filter_map(|&id| self.message(id)).filter(|message| {
+            !self.is_draft(message.id) && self.stands(query, message) && matcher.matches(message, &bodies)
+        });
+        let mut threads = HashSet::new();
+        found.filter(|message| threads.insert(message.thread)).take(most).map(|message| message.id).collect()
+    }
+
+    /// Where `query` looks from `scope`: wherever its `in:` says, else in the scope; newest first.
+    fn area(&self, query: &SearchQuery, scope: Scope) -> Cow<'_, [MessageId]> {
+        match &query.location {
+            None => self.messages_in(scope),
+            Some(Location::Role(role)) => Cow::Owned(self.with_role(*role)),
+            Some(Location::Snoozed) => self.messages_in(Scope::Snoozed),
+            Some(Location::Anywhere) => Cow::Owned(self.everything()),
+            Some(Location::Label(label)) => Cow::Owned(self.with_label(label)),
+        }
     }
 
     /// Whether `message` is sorted, marked and muted as `query` asks (`category:`, `is:important`,

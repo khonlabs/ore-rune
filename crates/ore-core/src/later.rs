@@ -5,7 +5,7 @@
 
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned};
+use jiff::{SignedDuration, Timestamp, Zoned};
 
 /// The hour a morning starts at.
 const MORNING: i8 = 8;
@@ -13,6 +13,8 @@ const MORNING: i8 = 8;
 const AFTERNOON: i8 = 13;
 /// The hour an evening starts at.
 const EVENING: i8 = 18;
+/// The soonest snoozed mail comes back: sooner, it was hardly away.
+const SOONEST: SignedDuration = SignedDuration::from_hours(1);
 
 /// When to send a message later, as the Send button's menu offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -89,31 +91,28 @@ impl Snooze {
         }
     }
 
-    /// When it is, from `now` where the person is in `zone`.
-    pub fn at(self, now: Timestamp, zone: &TimeZone) -> Timestamp {
-        let today = now.to_zoned(zone.clone()).date();
+    /// When it is, from `now` where the person is in `zone`. None where it is no time to put mail
+    /// off to any more: later today once that is less than an hour off, this weekend once it is
+    /// here.
+    pub fn at(self, now: Timestamp, zone: &TimeZone) -> Option<Timestamp> {
+        let here = now.to_zoned(zone.clone());
+        let (today, weekend) = (here.date(), matches!(here.weekday(), Weekday::Saturday | Weekday::Sunday));
         let (day, hour) = match self {
             Self::LaterToday => (Ok(today), EVENING),
             Self::Tomorrow => (today.tomorrow(), MORNING),
+            Self::ThisWeekend if weekend => return None,
             Self::ThisWeekend => (today.nth_weekday(1, Weekday::Saturday), MORNING),
             Self::NextWeek => (today.nth_weekday(1, Weekday::Monday), MORNING),
         };
-        day.ok().and_then(|day| at_hour(day, hour, zone)).unwrap_or(now)
+        let at = at_hour(day.ok()?, hour, zone)?;
+        (at.duration_since(now) >= SOONEST).then_some(at)
     }
 
-    /// The times to offer from `now`, each with when it is, soonest first: later today while that
-    /// is an hour off or more, this weekend on a weekday, and none twice.
+    /// The times to offer from `now`, each with when it is, soonest first, none twice.
     pub fn offered(now: Timestamp, zone: &TimeZone) -> Vec<(Self, Timestamp)> {
-        let weekend = matches!(now.to_zoned(zone.clone()).weekday(), Weekday::Saturday | Weekday::Sunday);
         let mut offered: Vec<(Self, Timestamp)> = Vec::new();
-        for snooze in Self::ALL {
-            let at = snooze.at(now, zone);
-            let shown = match snooze {
-                Self::LaterToday => at.duration_since(now) >= jiff::SignedDuration::from_hours(1),
-                Self::ThisWeekend => !weekend,
-                Self::Tomorrow | Self::NextWeek => true,
-            };
-            if shown && !offered.iter().any(|&(_, taken)| taken == at) {
+        for (snooze, at) in Self::ALL.into_iter().filter_map(|snooze| Some((snooze, snooze.at(now, zone)?))) {
+            if !offered.iter().any(|&(_, taken)| taken == at) {
                 offered.push((snooze, at));
             }
         }
