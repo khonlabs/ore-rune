@@ -91,6 +91,16 @@ pub struct Brief {
 }
 
 impl Source {
+    /// The newest conversations `scope` shows, each by its newest message there, as many as a
+    /// source gives; none where it shows none.
+    pub fn newest(store: &MailStore, scope: Scope) -> Option<Self> {
+        let rows = store.gather(&store.messages_in(scope));
+        let mut messages: Vec<MessageId> = rows.iter().copied().take(MOST_OF_A_SOURCE).collect();
+        // Oldest first, as a source gives them.
+        messages.reverse();
+        (!messages.is_empty()).then(|| Self::Messages { title: format!("Newest in {}", store.title(scope)), messages })
+    }
+
     /// What the source is, as its chip says.
     pub fn title(&self, store: &MailStore) -> String {
         match self {
