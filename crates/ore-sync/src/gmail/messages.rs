@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 use super::api::{Api, MAILBOX, cost, query, read};
 use super::batch::Item;
+use super::categories;
 use super::labels::{self, Places};
 
 /// How deep a message's MIME tree is read for its list: deeper than mail nests its text and files.
@@ -160,10 +161,8 @@ pub(super) fn header(message: &Message, places: &Places) -> Result<Header, Serve
         listing::listed(fields.as_bytes(), &node(&payload, ""), preview, RemoteRef::new(message.id.as_str()), received);
     header.mailboxes = places.filed(&message.label_ids);
     header.flags = labels::flags(&message.label_ids);
-    // Gmail sorts mail itself: its word for the category stands over Ore's guess.
-    if let Some(category) = labels::category(&message.label_ids) {
-        header.category = category;
-    }
+    // Gmail sorts mail itself: its word stands in place of Ore's guess.
+    header.category = categories::of(&message.label_ids);
     header.thread_hint = message.thread_id.clone();
     header.size = message.size_estimate;
     Ok(header)

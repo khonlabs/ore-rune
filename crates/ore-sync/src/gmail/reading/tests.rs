@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ore_core::{Flags, RemoteMailboxId, Timestamp};
+use ore_core::{Category, Flags, RemoteMailboxId, Timestamp};
 
 use super::*;
 use crate::gmail::testing::{self, Gmail, message};
@@ -76,12 +76,15 @@ fn references(changes: &ChangeSet) -> Vec<&str> {
 
 #[test]
 fn a_cursor_reads_what_it_writes_and_nothing_else() {
-    let cursor = Cursor { history: 412, back: Some(1_796_600_000_123), first_left: 50 };
-    assert_eq!(cursor.write().as_str(), "gmail1:412:1796600000123:50");
+    let cursor = Cursor { history: 412, back: Some(1_796_600_000_123), first_left: 50, sorted: true };
+    assert_eq!(cursor.write().as_str(), "gmail2:412:1796600000123:50");
     assert_eq!(Cursor::of(&cursor.write()), Some(cursor));
     let unread = Cursor { back: None, ..cursor };
     assert_eq!(Cursor::of(&unread.write()), Some(unread));
-    for foreign in ["imap1:3:4", "gmail1:x:-:0", "gmail1:1:-:0:extra", "gmail1:1:-"] {
+    let unsorted = Cursor { sorted: false, ..cursor };
+    assert_eq!(unsorted.write().as_str(), "gmail1:412:1796600000123:50", "as Ore wrote it before it read categories");
+    assert_eq!(Cursor::of(&unsorted.write()), Some(unsorted));
+    for foreign in ["imap1:3:4", "gmail2:x:-:0", "gmail2:1:-:0:extra", "gmail2:1:-"] {
         assert_eq!(Cursor::of(&SyncCursor::new(foreign)), None, "{foreign}");
     }
 }
@@ -99,7 +102,7 @@ fn a_first_read_lists_the_newest_mail_a_batch_at_a_time() {
     let header = &read[0].upserts[0];
     assert_eq!(header.mailboxes, [RemoteMailboxId::new("INBOX")]);
     assert_eq!(header.flags, Flags::empty());
-    assert_eq!(held.cursor(), Cursor { history: 220, back: Some(at(0).as_millisecond()), first_left: 0 });
+    assert_eq!(held.cursor(), Cursor { history: 220, back: Some(at(0).as_millisecond()), first_left: 0, sorted: true });
 }
 
 #[test]
@@ -166,7 +169,8 @@ fn the_history_brings_mail_that_came_labels_changed_and_messages_deleted() {
     assert_eq!(references(changes), [new.as_str()]);
     let first = RemoteRef::new(ids[0].as_str());
     assert_eq!(changes.flags, [(first.clone(), Flags::SEEN.union(Flags::FLAGGED))]);
-    assert_eq!(changes.placements, [(first, vec![])]);
+    assert_eq!(changes.placements, [(first.clone(), vec![])]);
+    assert_eq!(changes.categories, [(first, Category::Primary)]);
     assert_eq!(changes.vanished, [RemoteRef::new(ids[1].as_str())]);
     assert!(!changes.reset && !changes.more());
     assert_eq!(held.cursor().history, gmail_history(&gmail));
@@ -281,4 +285,45 @@ fn headers_are_read_in_batches() {
     // 45 headers, at most 20 a batch.
     assert_eq!(urls[2..].iter().filter(|url| url.ends_with("/batch/gmail/v1")).count(), 3);
     assert_eq!(urls.len(), 5);
+}
+
+#[test]
+fn mail_gmail_sorts_again_is_sorted_again_here() {
+    let (gmail, ids) = filled(2);
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+
+    gmail.relabel(&ids[0], &["CATEGORY_UPDATES"], &[]);
+    gmail.relabel(&ids[0], &["CATEGORY_PERSONAL"], &["CATEGORY_UPDATES"]);
+    gmail.relabel(&ids[1], &["CATEGORY_PROMOTIONS"], &["CATEGORY_PERSONAL"]);
+    let read = held.sync(&api);
+    let [changes] = read.as_slice() else { panic!("{}", read.len()) };
+    let [first, second] = [&ids[0], &ids[1]].map(|id| RemoteRef::new(id.as_str()));
+    assert_eq!(changes.categories, [(first, Category::Primary), (second, Category::Promotions)]);
+}
+
+#[test]
+fn mail_read_before_ore_read_categories_is_sorted_once_along_with_what_is_new() {
+    let (gmail, ids) = filled(3);
+    let api = api(&gmail);
+    gmail.relabel(&ids[0], &["CATEGORY_UPDATES"], &[]);
+    let mut held = Held::default();
+    held.sync(&api);
+    held.state.progress.cursor = Some(Cursor { sorted: false, ..held.cursor() }.write());
+
+    // Older mail read back in between leaves it for the next sync.
+    let back = older(&api, &Places::default(), &held.state).unwrap();
+    held.take(&back);
+    assert!(!held.cursor().sorted);
+
+    let new = gmail.put(&message("mika@example.com", "Lunch", "lunch@example.com"), &["INBOX"], at(600));
+    let read = held.sync(&api);
+    let [changes] = read.as_slice() else { panic!("{}", read.len()) };
+    assert!(!changes.reset, "what Ore holds stays");
+    assert_eq!(references(changes), [new.as_str()], "mail that came arrives as ever");
+    let of = |id: &String| changes.categories.iter().find(|(message, _)| message.as_str() == id).unwrap().1;
+    assert_eq!((of(&ids[0]), of(&ids[1]), of(&ids[2])), (Category::Updates, Category::Primary, Category::Primary));
+    assert!(held.cursor().sorted);
+    assert!(held.sync(&api).iter().all(|changes| changes.categories.is_empty()), "asked for once");
 }

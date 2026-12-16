@@ -6,7 +6,7 @@
 //! first read takes that number before it lists anything, so whatever changes while it lists is
 //! read after; it then lists the newest messages, a batch at a time, up to [`FIRST_READ`]. Each
 //! read after takes the history since, a page at a time: messages that came are listed, labels
-//! changed are filed again, messages deleted vanish. A history Gmail no longer keeps (it keeps
+//! changed are filed and sorted again, messages deleted vanish. A history Gmail no longer keeps (it keeps
 //! about a week of it) resets the scope, read anew.
 //!
 //! Older mail is read back a batch at a time by listing what came before the oldest message read
@@ -21,6 +21,7 @@ use ore_core::{ChangeSet, Header, Reading, RemoteRef, ServerError, SyncCursor, S
 use serde::Deserialize;
 
 use super::api::{Api, cost, query};
+use super::categories;
 use super::labels::{self, Places, SPAM, TRASH};
 use super::messages::{self, Message};
 
@@ -34,7 +35,9 @@ const LISTING: usize = 100;
 /// How many history records one read takes at most: the most Gmail gives at once.
 const HISTORY_PAGE: usize = 500;
 /// What a cursor this session writes starts with.
-const VERSION: &str = "gmail1";
+const VERSION: &str = "gmail2";
+/// What one starts with from before Ore read Gmail's categories.
+const UNSORTED: &str = "gmail1";
 
 /// How far Ore has read the account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,39 +49,54 @@ pub(super) struct Cursor {
     pub back: Option<i64>,
     /// How many more messages the first read lists before the history is read.
     pub first_left: usize,
+    /// Whether the mail read so far is in the categories Gmail has it in. Not under a cursor from
+    /// before Ore read them: the next sync asks for them.
+    pub sorted: bool,
 }
 
 impl Cursor {
     /// The cursor `cursor` writes, when this session wrote it.
     pub fn of(cursor: &SyncCursor) -> Option<Self> {
         let mut fields = cursor.as_str().split(':');
-        if fields.next() != Some(VERSION) {
-            return None;
-        }
+        let sorted = match fields.next()? {
+            VERSION => true,
+            UNSORTED => false,
+            _ => return None,
+        };
         let history = fields.next()?.parse().ok()?;
         let back = match fields.next()? {
             "-" => None,
             millis => Some(millis.parse().ok()?),
         };
         let first_left = fields.next()?.parse().ok()?;
-        fields.next().is_none().then_some(Self { history, back, first_left })
+        fields.next().is_none().then_some(Self { history, back, first_left, sorted })
     }
 
     pub fn write(&self) -> SyncCursor {
         let back = self.back.map_or_else(|| "-".to_owned(), |millis| millis.to_string());
-        SyncCursor::new(format!("{VERSION}:{}:{back}:{}", self.history, self.first_left))
+        let version = if self.sorted { VERSION } else { UNSORTED };
+        SyncCursor::new(format!("{version}:{}:{back}:{}", self.history, self.first_left))
     }
 }
 
 /// What changed in the account since `state`, as one change set: see the module's description.
 pub(super) fn sync(api: &Api, places: &Places, state: &SyncState) -> Result<ChangeSet, ServerError> {
-    let changes = ChangeSet::new(SyncScope::Account);
-    match state.progress.cursor.as_ref().map(Cursor::of) {
-        None => first_read(api, places, &state.known, changes),
+    let mut changes = ChangeSet::new(SyncScope::Account);
+    let cursor = match state.progress.cursor.as_ref().map(Cursor::of) {
+        None => return first_read(api, places, &state.known, changes),
         // Read before in words this session doesn't write: the account is read anew.
-        Some(None) => reset(api, places, changes),
-        Some(Some(cursor)) if cursor.first_left > 0 => read_on_first(api, places, &state.known, cursor, changes),
-        Some(Some(cursor)) => history(api, places, state, cursor, changes),
+        Some(None) => return reset(api, places, changes),
+        Some(Some(cursor)) => cursor,
+    };
+    if !cursor.sorted {
+        // Asked for before the history is, which says what Gmail sorts again from here on.
+        changes.categories = categories::sorted(api, &state.known)?;
+    }
+    let cursor = Cursor { sorted: true, ..cursor };
+    if cursor.first_left > 0 {
+        read_on_first(api, places, &state.known, cursor, changes)
+    } else {
+        history(api, places, state, cursor, changes)
     }
 }
 
@@ -146,7 +164,7 @@ fn first_read(
     known: &HashSet<RemoteRef>,
     changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
-    let cursor = Cursor { history: history_now(api)?, back: None, first_left: FIRST_READ };
+    let cursor = Cursor { history: history_now(api)?, back: None, first_left: FIRST_READ, sorted: true };
     read_on_first(api, places, known, cursor, changes)
 }
 
@@ -267,8 +285,10 @@ fn history(
     changes.vanished =
         fold.deleted.iter().chain(&missing).filter(|id| known(id)).map(|id| RemoteRef::new(id.as_str())).collect();
     for (id, labels) in fold.labels {
-        changes.flags.push((RemoteRef::new(id.as_str()), labels::flags(&labels)));
-        changes.placements.push((RemoteRef::new(id.as_str()), places.filed(&labels)));
+        let message = RemoteRef::new(id);
+        changes.flags.push((message.clone(), labels::flags(&labels)));
+        changes.placements.push((message.clone(), places.filed(&labels)));
+        changes.categories.push((message, categories::of(&labels)));
     }
     changes.reading = Reading::On { more };
     changes.cursor = Some(Cursor { history: read_to, ..cursor }.write());

@@ -22,9 +22,9 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 
 use crate::{
-    AccountId, Applied, ChangeSet, DraftId, Header, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId,
-    NewMessage, Progress, Reading, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor, SyncScope,
-    SyncState,
+    AccountId, Applied, Category, ChangeSet, DraftId, Header, MailStore, Mailbox, MailboxId, MailboxRole, Message,
+    MessageId, NewMessage, Progress, Reading, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor,
+    SyncScope, SyncState,
 };
 
 use super::{filing, message_id};
@@ -144,6 +144,9 @@ impl MailStore {
         }
         for (reference, flags) in changes.flags {
             self.restate(account, &reference, |copy| copy.flags = flags);
+        }
+        for (reference, category) in changes.categories {
+            self.recategorize(account, &reference, category);
         }
         for reference in &changes.vanished {
             if let Some(id) = self.servers.named(account, reference) {
@@ -268,6 +271,17 @@ impl MailStore {
         change(&mut copy);
         copy.mailboxes = filing(copy.mailboxes);
         self.show_server_state(account, id, copy);
+    }
+
+    /// Has the message its server calls `reference` in `category`, as the server now sorts it. A
+    /// message that isn't here comes with its own.
+    fn recategorize(&mut self, account: AccountId, reference: &RemoteRef, category: Category) {
+        let Some(message) = self.servers.named(account, reference).and_then(|id| self.messages.get(&id)) else {
+            return;
+        };
+        if message.category != category {
+            self.put(Message { category, ..message.clone() });
+        }
     }
 
     /// Takes `copy` as message `id`'s state on its server, and shows the message filed and

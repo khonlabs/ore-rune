@@ -913,15 +913,17 @@ bytes ของไฟล์อยู่ในตาราง `file` ของ ma
   - label (`labels`) — place ของ Gmail (Inbox, Important, Sent, Drafts, Spam, Trash) + label ของผู้ใช้ (ซ้อนด้วย `/`) เป็น mailbox
     ตาม id, Starred เป็น Flagged (ไม่อยู่ใน mailbox ของเมล: เป็น flag), All Mail ได้ id ของ Ore เอง (`ore:all-mail`, Gmail ไม่มี
     label นี้); Unread/Starred/Drafts → flag; category (`CATEGORY_PERSONAL/PROMOTIONS/SOCIAL/UPDATES/FORUMS`) ไม่เป็น mailbox แต่เป็น
-    `Header::category` ของเมลแทนที่ Ore เดา (`labels::category`); chat และ mark อื่นของ Gmail ไม่นับ (`Places` จาก label ที่ list ล่าสุด:
+    `Header::category` ของเมลแทนที่ Ore เดา (`categories::of`; ไม่มี label หมวด = Primary, ไม่เดา); chat และ mark อื่นของ Gmail ไม่นับ (`Places` จาก label ที่ list ล่าสุด:
     label ที่ไม่รู้จักนับเป็น place → store ขอ list ใหม่). session อ่าน label ครั้งแรกที่ต้องใช้ แล้วอ่านใหม่ทุก `mailboxes`
-  - อ่าน (`reading`) — scope เดียว `SyncScope::Account`, cursor `gmail1:<history>:<ms ของฉบับเก่าสุด|->:<ที่อ่านครั้งแรกเหลือ>`:
+  - อ่าน (`reading`) — scope เดียว `SyncScope::Account`, cursor `gmail2:<history>:<ms ของฉบับเก่าสุด|->:<ที่อ่านครั้งแรกเหลือ>`:
     ครั้งแรกจด history id ของ profile ก่อน แล้ว list ใหม่สุดทีละ 50 (`includeSpamTrash`) จนครบ 200 (`Reading::On { more }`);
     ต่อจากนั้นอ่าน history ทีละหน้า (ตัดเมื่อมีเมลต้องดึงครบ 50): `messagesAdded` → ดึง, `messagesDeleted` → `vanished`, label
-    เปลี่ยนของเมลที่มี → placement + flag จาก label ตอนนี้, ของเมลที่ไม่มี → ดึงเมื่อถูก file ใหม่หรือออกจาก Spam/Trash;
+    เปลี่ยนของเมลที่มี → placement + flag + หมวด (`ChangeSet::categories`) จาก label ตอนนี้, ของเมลที่ไม่มี → ดึงเมื่อถูก file ใหม่หรือออกจาก Spam/Trash;
     history ที่ Gmail ไม่เก็บแล้ว (404) หรือ cursor ที่ session นี้ไม่ได้เขียน → reset แล้วอ่านใหม่; `older` = list `before:` วินาที
     ของฉบับเก่าสุด (+1, ข้ามที่มีแล้ว) ทีละ 50; header จาก `format=full` ที่ขอเฉพาะ field ที่ list ใช้ (`messages`: payload ไม่มี
-    body → `listing::listed` แบบเดียวกับเมลที่อ่านทั้งฉบับ); `source` = `format=raw`
+    body → `listing::listed` แบบเดียวกับเมลที่อ่านทั้งฉบับ); `source` = `format=raw`; cursor `gmail1:` (จากก่อน Ore อ่านหมวดของ
+    Gmail) → sync ครั้งถัดไปถามหมวดของเมลที่มีทั้งหมดครั้งเดียว (`categories::sorted`: list ทีละหมวดด้วย `labelIds`, ที่ไม่อยู่ใน
+    หมวดไหน = Primary) ไปพร้อม history แล้วเขียน `gmail2:`
   - เปลี่ยน (`changing`) — `Call` หนึ่งเป็น `Relabel { add, remove }` (flag เป็น Unread/Starred, ที่เหลือ file เมล รวม Spam
     และ Trash ที่เป็น label ธรรมดา), Sent/Drafts/All Mail ไม่ส่ง (Gmail file เอง), `Refile::To` เอาออกจากทุก label ที่ file เมล
     นอกจากที่ย้ายไป, `DeleteForever` → เข้า Trash ออกจาก Spam (scope `gmail.modify` ลบถาวรไม่ได้, Gmail ลบเองหลัง 30 วัน);
@@ -1702,7 +1704,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 แท็บเป็นมุมมองที่กรองเมลชุดเดิม ไม่ใช่ mailbox: เมลไม่ย้ายไปไหน ทุก scope อื่นและการค้นหาเห็นเมลครบเหมือนเดิม
 
 - **หมวดของเมล** — `Message::category` (`Category`: Primary / Promotions / Social / Updates / Forums) ได้ตอนเมลมาถึง จาก
-  `Header::category`: Gmail ใช้ label `CATEGORY_*` ของมัน (ดู Gmail › label) ที่อื่น Ore เดา (`Category::guess(from, subject,
+  `Header::category`: Gmail ใช้ label `CATEGORY_*` ของมันอย่างเดียว ตามเมื่อมันเปลี่ยนด้วย (ดู Gmail › label) ที่อื่น Ore เดา (`Category::guess(from, subject,
   traits)`): เมลที่คนเขียนอยู่ Primary เสมอ ไม่ว่าเขียนอะไร; เฉพาะเมลที่เครื่องหรือ list ส่ง (`Traits` จาก header: `List-*`,
   `Precedence`, `Auto-Submitted`; หรือ local part ของเครื่อง `noreply` `billing` `calendar`…) ไปที่อื่น — domain ของ social
   network → Social, list ที่สมาชิกเขียนถึงกัน → Forums, ใบเสร็จ/การจอง/รหัสผ่าน → Updates (แม้ร้านส่ง), ข้อเสนอหรือ address
@@ -1724,7 +1726,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
   และเมื่อมีแท็บ; หมวดที่ทุกข้อความอยู่มีเครื่องหมายถูก) → `MessageListHost::sort` / `MailIntent` `Sort`
 - **ไปหาเมล** — `message_list::reveal(host, message)` ก่อนเปิดเมลจาก notification หรือ `go_to`: แท็บที่เลือกไม่มีเมลนั้น →
   ไปที่แท็บของมัน แถวของมันจึงขึ้นใน list
-- ยังไม่ทำ: ย้ายแท็บไม่เปลี่ยน label `CATEGORY_*` บน Gmail, Gmail เปลี่ยนหมวดของเมลเก่าภายหลังไม่ตามมา, ไม่มีหน้าดูหรือลืม
+- ยังไม่ทำ: ย้ายแท็บไม่เปลี่ยน label `CATEGORY_*` บน Gmail, ไม่มีหน้าดูหรือลืม
   ผู้ส่งที่จัดไว้, badge ของ sidebar / Dock นับทั้ง inbox
 
 ## เลือกเมล (`ore_core::selection`, `message-list`, `reader/several`, `reader/menu`)

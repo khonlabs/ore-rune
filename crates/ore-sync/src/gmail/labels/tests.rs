@@ -76,14 +76,6 @@ fn a_label_unknown_when_the_labels_were_read_is_taken_for_a_place() {
 }
 
 #[test]
-fn gmails_category_labels_are_a_messages_category() {
-    assert_eq!(category(&ids(&["INBOX", "CATEGORY_SOCIAL", "UNREAD"])), Some(Category::Social));
-    assert_eq!(category(&ids(&["CATEGORY_PERSONAL"])), Some(Category::Primary));
-    assert_eq!(category(&ids(&["CATEGORY_FORUMS"])), Some(Category::Forums));
-    assert_eq!(category(&ids(&["INBOX", "Label_1"])), None);
-}
-
-#[test]
 fn unread_starred_and_drafts_are_flags() {
     assert_eq!(flags(&ids(&["INBOX"])), Flags::SEEN);
     assert_eq!(flags(&ids(&["INBOX", "UNREAD", "STARRED"])), Flags::FLAGGED);

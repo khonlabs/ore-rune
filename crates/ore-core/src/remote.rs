@@ -177,6 +177,8 @@ pub struct ChangeSet {
     pub flags: Vec<(RemoteRef, Flags)>,
     /// Messages filed elsewhere on the server, each with every mailbox it is in now.
     pub placements: Vec<(RemoteRef, Vec<RemoteMailboxId>)>,
+    /// Messages a server that sorts mail itself has in another category now, or may have.
+    pub categories: Vec<(RemoteRef, Category)>,
     /// Messages the server no longer has.
     pub vanished: Vec<RemoteRef>,
     /// Where the next sync of the scope starts; `None` keeps the cursor there is.
@@ -208,6 +210,7 @@ impl ChangeSet {
             upserts: Vec::new(),
             flags: Vec::new(),
             placements: Vec::new(),
+            categories: Vec::new(),
             vanished: Vec::new(),
             cursor: None,
             reached_end: false,
