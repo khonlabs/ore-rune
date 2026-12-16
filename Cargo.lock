@@ -2916,6 +2916,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ore-feature-autopilot"
+version = "0.1.16"
+dependencies = [
+ "ore-ai",
+ "ore-core",
+ "ore-ui",
+ "rune",
+ "rune-kit",
+]
+
+[[package]]
 name = "ore-feature-calendar"
 version = "0.1.16"
 dependencies = [
