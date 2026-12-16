@@ -9,7 +9,8 @@
 //! the store's search to ask, and [`Database::search_text`] reads back the text it found them in.
 //! Beside the mail it keeps what was learned of the logos of the domains people write from
 //! ([`Database::logo`]), the person's chats with the assistant ([`Database::chats`], forgotten
-//! with an account whose mail they read), and each account's calendars:
+//! with an account whose mail they read), their notes ([`Database::notes`]), and each account's
+//! calendars:
 //! [`Database::save_calendars`] writes a [`CalendarStore`](ore_calendar::CalendarStore)'s changes
 //! and [`Database::load_calendars`] reads back what it is loaded from.
 //!
@@ -34,6 +35,7 @@ mod json;
 mod load;
 mod logos;
 mod mutes;
+mod notes;
 mod outbox;
 mod pictures;
 mod requests;
@@ -54,7 +56,7 @@ use ore_ai::{ChatChange, KeptChat};
 use ore_calendar::store::{CalendarChanges, SavedCalendars};
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, Needle};
-use ore_core::{Body, Changes, MessageId, Saved};
+use ore_core::{Body, Changes, MessageId, Note, NoteChange, Saved};
 use rusqlite::Connection;
 
 /// How long a write waits on another program holding the file (a backup, say) before it fails.
@@ -194,6 +196,20 @@ impl Database {
     /// Forgets every chat with the assistant, as when what was kept of them can't be read.
     pub fn clear_chats(&mut self) -> Result<(), Error> {
         chats::clear(&self.connection)
+    }
+
+    /// Every note the person keeps, in the order of their numbers.
+    pub fn notes(&self) -> Result<Vec<Note>, Error> {
+        notes::load(&self.connection)
+    }
+
+    /// Writes what became of the notes, all or none of it: each kept in place of what was under its
+    /// number, or forgotten.
+    pub fn save_notes(&mut self, changes: &[NoteChange]) -> Result<(), Error> {
+        let tx = self.connection.transaction()?;
+        notes::save(&tx, changes)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Writes a calendar store's `changes`, all or none of them.

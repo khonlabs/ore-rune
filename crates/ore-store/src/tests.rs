@@ -47,6 +47,7 @@ const UNDO: &[&str] = &[
     "ALTER TABLE account DROP COLUMN filters; ALTER TABLE account DROP COLUMN blocked;",
     "ALTER TABLE account DROP COLUMN sorted; ALTER TABLE message DROP COLUMN category;",
     "ALTER TABLE message DROP COLUMN list_id;",
+    "DROP TABLE note;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
