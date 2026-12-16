@@ -67,10 +67,17 @@ each script also runs on a computer of your own.
 | Path | Crate | What |
 | --- | --- | --- |
 | `apps/desktop` | `ore-desktop` | Composition root: app state, host impls, window shell |
-| `features/sidebar` | `ore-feature-sidebar` | Mailboxes and unread counts |
+| `features/workspace` | `ore-feature-workspace` | The window's tabs, and the panes side by side in each |
+| `features/home` | `ore-feature-home` | What a tab opens on: one field that asks and searches, and what there is to begin |
+| `features/sidebar` | `ore-feature-sidebar` | Accounts, mailboxes and unread counts, and what you read last |
 | `features/message-list` | `ore-feature-message-list` | Virtualised message rows, choosing them, search |
 | `features/reader` | `ore-feature-reader` | Conversation, body, files, filing and marking, one message or several |
-| `features/composer` | `ore-feature-composer` | Messages being written: the dock, their fields and files, drafts kept as you write |
+| `features/composer` | `ore-feature-composer` | Messages being written: their fields and files, drafts kept as you write |
+| `features/assistant` | `ore-feature-assistant` | The chat beside the mail |
+| `features/autopilot` | `ore-feature-autopilot` | The assistant's suggestions for the inbox, done once you approve them |
+| `features/notes` | `ore-feature-notes` | Notes kept beside the mail |
+| `features/calendar` | `ore-feature-calendar` | The calendars of your accounts |
+| `features/overview` | `ore-feature-overview` | A mailbox at a glance |
 | `features/outbox` | `ore-feature-outbox` | Mail not yet gone: the Outbox under the sidebar, and what to do with each message |
 | `features/settings` | `ore-feature-settings` | Settings: the choices for the whole app, and every key |
 | `crates/ore-core` | `ore-core` | Headless domain: mailboxes, messages, intents, store |
@@ -99,15 +106,37 @@ removes its password too.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md).
 
+## Window
+
+Ore's window has tabs across its top, as a browser does, and each tab has panes side by side: the message list, the
+message you read, a chat with the assistant, a note, a message you write, the calendar. **+ Add** puts another beside
+what is there. Drag the gap between two panes to share their width, a pane's grip to carry it past another, and use
+its bar to put it away or close it; one put away waits as a pill in the top bar. In a narrow window the sidebar folds
+away first, then the panes you used longest ago wait there too. ⌘T opens a tab, ⌘W closes the pane you are in or the
+tab, ⌃Tab goes to the next, and ⌘[ and ⌘] go back and forward through the mail a tab has been at. Ore opens next time
+with the tabs you left.
+
+A new tab is home: one field that asks the assistant and searches your mail alike, and under it the ways to begin a
+chat, a message, a note, an event or the autopilot. Add conversations or files to what you ask, and home offers to
+summarize, answer or follow up on them instead. Without an assistant set up, the field searches. The microphone starts
+your Mac's own dictation, which types what you say in the field; on Windows it says how to start voice typing. Ore never
+listens itself.
+
+The window lets a little of your desktop through, blurred. It is solid where your system is set to reduce transparency
+or increase contrast.
+
 ## Sidebar
 
-The views across your accounts (All Inboxes, Flagged, All Sent, All Mail) sit at the top; drag them into the order you
-like. All Sent shows once you have two accounts. All Inboxes counts what is unread, and Flagged what is flagged. Press
-an account's name to close its mailboxes, and again to open them. Ore remembers both from one launch to the next.
+The tiles at the top show every account's mail together, one account's alone, or the calendar. Under them are the
+views across your accounts (All Inboxes, Flagged, All Sent, All Mail); drag them into the order you like. Recents
+holds the last conversations you read, and says how much of one is unread once more has come. All Sent shows once you
+have two accounts. All Inboxes counts what is unread, and Flagged what is flagged. With several accounts, each one's
+mailboxes start closed under its name, which counts what is unread in its Inbox: press the name to open them, and again
+to close them, or press the account's tile to see them alone. Ore remembers both from one launch to the next.
 
 Drag mail from the list onto one of its account's mailboxes to file it there: a folder or label, the Inbox, Archive, Junk
-or Trash. Drag one of several chosen messages and they all go. A mailbox lights up while it would take what you hold;
-⌘Z takes it back.
+or Trash. Drag one of several chosen messages and they all go. A closed account opens while you hold mail it can take,
+and a mailbox lights up while it would take it; ⌘Z takes it back.
 
 ## Reading
 
@@ -115,6 +144,11 @@ The reader shows the open message's whole conversation, oldest first. The open m
 it went to; the others show in full while unread and as a line once read. Press a message's header to open it up or
 close it, or Expand All and Collapse All for every one at once. Each message you open starts at the top of its
 conversation.
+
+## Notes
+
+A note is a page to jot on beside the mail, kept on this computer alone and named by its first line. Its bar goes to
+your other notes, copies it, puts it in a message or deletes it. One you leave empty goes by itself.
 
 ## Filters and blocking
 
@@ -146,16 +180,15 @@ Thai included, and each result shows where its body has them.
 
 Choose messages as in the system's lists: ⌘-click adds a message or takes it out, ⇧-click runs from the last one
 chosen, ⇧↓ and ⇧↑ grow or shrink the run, ⌘A chooses every message listed. The reader then shows them as a stack,
-with the commands run most on them; the toolbar and the single keys act on all of them at once, and one Undo takes it
+with the commands run most on them; the bar over them and the single keys act on all of them at once, and one Undo takes it
 all back. Right-click a message (or ⌃-click it) for a menu of the same commands: on every chosen message when it is
 one of them, else on that message alone, leaving what is chosen as it was.
 
 ## Writing
 
-New Message (⌘N) opens a composer in the window's bottom-trailing corner. Reply, Reply All and Forward open one answering
-a message: on the toolbar, on each message of the conversation shown in full, in a row's menu, or with ⌘R, ⇧⌘R and ⇧⌘F
-(r, a and f as single keys). One composer is expanded at a time, in the corner or filling the window; the rest wait
-minimized to their title bars beside it. A reply goes where the message asks replies to go, from the address it came
+New Message (⌘N) opens a composer in a pane beside what you read. Reply, Reply All and Forward open one answering a
+message: on the bar under the conversation, on each message of it shown in full, in a row's menu, or with ⌘R, ⇧⌘R and
+⇧⌘F (r, a and f as single keys). Write as many at once as you like, each in its own pane. A reply goes where the message asks replies to go, from the address it came
 to, quoting it; replying to all copies everyone else it went to, never you and never anyone twice; a forward carries the
 message and its files. The account's signature sits under your text, and follows a change of From until you change it.
 
@@ -236,13 +269,13 @@ Settings › AI, with the model and the language you read in. The key is kept in
 mail goes to that provider only when you ask for something. Until you choose a provider, none of the assistant's
 buttons show.
 
-In the reader, Summarize sums up the open conversation in a card above it, or one message above what it says, and
-Translate puts mail into your language where it stands, with Show Original to take it back. In a composer, Write
+In the reader, Summarize sums up the open conversation in a card above it, and Translate puts mail into your language
+where it stands, with Show Original to take it back; a message's own menu does either for that message alone. In a composer, Write
 with AI… (⌘J) writes from a line saying what you want, and Rewrite improves what you wrote, fixes its spelling and
 grammar, makes it shorter, more formal or friendlier, translates it, or makes it sound like you: Settings › AI ›
 Writing Style learns how you write from the mail an account sent, as a guide you can read and change.
 
-The ✦ on the toolbar (or ⌘J) opens a chat beside the mail. It reads the whole of the open conversation, or the
+Ask in Chat, the bubble over the mail (or ⌘J), opens a chat beside it. It reads the whole of the open conversation, or the
 messages you chose; the chips above its field say everything it will read, and how much of it. Ask anything, or
 start from Summarize, What do I need to do?, Draft a reply or Translate. An answer points at the mail it rests on
 with numbers that open that message, and a draft comes as a card that Reply, Reply All, New Message or Insert hands
@@ -250,10 +283,14 @@ to a composer: nothing is sent from the chat.
 
 Give a chat more to read in any of these ways: press a suggestion beside the chips (the mail you have with someone
 in the conversation, or a file that came with it); type `@` for a person, a conversation, everything a search
-finds, or a file by name; choose Add to Assistant in a message's menu or a file's; or drag messages from the list
+finds, or a file by name; choose Add to Chat in a message's menu or a file's; or drag messages from the list
 onto the chat. Each addition is a chip that takes it out again. Files are read only when you add them: PDFs,
 pictures (PNG, JPEG, GIF, WebP) and text files, up to 12 MB a question. Whether a PDF or a picture can be read is
 your provider's and model's to say, and the chat tells you when it can't.
+
+Autopilot goes through the newest mail in your inbox and suggests what to do with each conversation: answer it, flag
+it, put it off, mark it read or archive it, and why. Untick what you don't want and approve the rest; nothing happens
+before you do, and one ⌘Z takes all of it back. It never deletes or sends mail.
 
 Chats are kept on this computer from one launch to the next (the hundred used last), each with the mail it is
 about: the clock at the head of the chat lists them, and deletes one or all. A chat goes when its mail is deleted
@@ -308,8 +345,11 @@ the server. Its composers close, and what showed its mail moves on.
 | /, ⌘F | Search |
 | Return, in the search field | Go to the results, opening the first |
 | Escape, in the search field | Empty the field, then leave it |
+| ⌘T, ⌘W | New tab; close the pane you are in, or the tab |
+| ⌃Tab, ⌃⇧Tab | Next / previous tab |
+| ⌘[, ⌘] | Back / forward through the mail a tab has been at; in a message you write, less / more indent |
 | ⇧⌘B | Show / hide the sidebar |
-| ⌘J | Show / hide the assistant beside the mail; in a composer, Write with AI… |
+| ⌘J | Show / hide the chat beside the mail; in a composer, Write with AI… |
 | ⌘+ or ⌘=, ⌘-, ⌘0 | Bigger / smaller message text, back to its actual size |
 | ⌘, | Settings |
 | Escape, in a menu, dialog or the Outbox | Close it |
@@ -324,8 +364,8 @@ desktop's own keys for changing workspace.
 Only the text grows: pictures and the room between paragraphs keep their size, so a newsletter laid out in columns still
 fits. Ore keeps the size for the next time it opens.
 
-On a Mac the menu bar has every command too, each with its key: Settings… in the Ore menu; New Message, Attach
-Files… and Discard Draft under File; Search and Go to Field under Edit; Show or Hide Sidebar, Show or Hide
-Assistant, Bigger Text, Smaller Text and Actual Size under View; and under Message, Send, the answers, filing, marking and opening up the
+On a Mac the menu bar has every command too, each with its key: Settings… in the Ore menu; New Message, New Tab,
+Attach Files…, Discard Draft and Close Pane under File; Search and Go to Field under Edit; Show or Hide Sidebar, Show or Hide
+Chat, Back, Forward, the tabs either side, Bigger Text, Smaller Text and Actual Size under View; and under Message, Send, the answers, filing, marking and opening up the
 conversation, each named for what it would do (Unflag when every chosen message is flagged, Not Junk in Junk). An
 item is dimmed while it would do nothing; while a menu, dialog or Settings is open, all but the sidebar's are.

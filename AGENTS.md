@@ -7,6 +7,8 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 
 - `apps/desktop` (`ore-desktop`): composition root. `App` state, host-trait impls (`hosts.rs`), window shell (`shell/`).
 - `features/<id>` (`ore-feature-<id>`): one capability each; a `<Name>Host` trait plus `view`. No feature depends on another.
+  `features/workspace` is the window's tabs and the panes side by side in each: it knows what a pane shows (`Shows`),
+  never how. Home, the list, the reader, the chat, notes, drafts, the autopilot and the calendar each fill a pane.
 - `crates/ore-core`: headless mail domain. No Rune, no UI, no I/O.
 - `crates/ore-ai`: the assistant's domain on the person's own key (OpenAI, Gemini, Claude, OpenAI-compatible servers):
   setup, prompts, each provider's requests and answers. No I/O; features may use it, the app sends its requests.
@@ -47,16 +49,25 @@ Ore, a local-first desktop mail client, in Rust on [Rune](https://github.com/ano
 - Behaviour with modes or phases is an explicit state machine: one `enum State` whose variants carry only valid data, and `step(&mut State, Event) -> Effects` returning effects for the caller to run. No clusters of `bool`/`Option`/timestamps encoding a mode.
 - Spacing comes from `ore_ui::space` (8 pt grid, 4 pt half step); colours from the `Scheme` (`kit.c.*`; `signal` only for
   unread, flags and the calendar's now and today; `tints` only for a person, in their face and their own card, and for kinds of file).
-- Depth is lightness, not shadow: window, page, well, card, each from `ore_ui::surface`; glass only for controls that float.
+  A control that is on is ink (`bg_accent`, with `knob_on` on it), or the accent the person chose for their system.
+- Depth is lightness, not shadow: window, pane, card, raised field, each from `ore_ui::surface`; glass only for controls that
+  float. The window lets a little of the desktop through, blurred, and only as `ore_ui::window` says (`Ground`): what is
+  read keeps its contrast whatever lies behind, and the window is solid where the person asked for less transparency.
+  A snapshot draws nothing behind the window, so an opaque patch on it goes unseen there: fill nothing with `bg_deep`.
   Every fill, edge and figure is one flat colour: no gradients, glows or washes. Large
-  type comes from `ore_ui::display`, a person's face from `ore_ui::face`. One solid (`Contrast`) action to a window.
+  type comes from `ore_ui::display`, a person's face from `ore_ui::face`. One solid (`Submit`) action to a pane or a dialog,
+  besides the top bar's Add.
 - No file I/O, network or blocking work on the UI thread. Start slow work in `on_ready`; `poll` returns true only when visible state changed.
   The one read is the preferences, once, before the first frame (`app/prefs.rs`); their writes go to their worker.
-- Mail reaches the disk only through `MailStore::take_changes` → the disk thread (`app/disk.rs`); never write the
-  database from anywhere else.
+- Mail reaches the disk only through `MailStore::take_changes` → the disk thread (`app/disk.rs`), the person's notes
+  through `notes::take_due` → the same thread; never write the database from anywhere else.
+- The assistant only suggests: what the autopilot proposes is done once the person approves it, as one change ⌘Z takes
+  back, and it never deletes or sends mail.
 - Read the clock through `rune::time` (`ore_ui::format::now()`), never `SystemTime::now` / `Instant::now` (clippy denies them).
 - Text the person can select is made so by `ore_ui::widgets::selectable`, which shows the selection in its kit's colour, never
   `El::selectable` (clippy denies it: Rune's own highlight is white, unseen on a light page).
+- What the person does moves as one glide: `shell/motion_tests.rs` plays it through Rune's motion gate. Fix what it finds;
+  allow it only with the reason it is right.
 - Virtual-row handlers find their item by id, never by row index.
 - Tests live in a sibling `tests.rs`. Core logic gets unit tests; UI gets headless `rune::Runtime` tests driven by element keys.
 - Keep `.rs` files under 800 lines; split by capability, not by size alone.
