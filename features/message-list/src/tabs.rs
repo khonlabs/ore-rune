@@ -214,14 +214,16 @@ pub fn choose<H: MessageListHost>(host: &mut H, tab: Option<Category>) {
 }
 
 /// Shows the tab `message` is under, when the open scope lists it but the tab shown doesn't: for
-/// a message opened from elsewhere (a notification, a link to it), so its row shows.
+/// a message opened from elsewhere (a notification, a link to it), so its row shows. One listed
+/// only by its conversation is under every tab that has some of it.
 pub fn reveal<H: MessageListHost>(host: &mut H, message: MessageId) {
     let Some((shown_tab, tabs)) = filter(host) else { return };
     let store = host.store();
-    let Some(found) = store.message(message) else { return };
-    let tab = store.tab_of(found, tabs);
-    if tab != shown_tab && store.messages_in(host.scope()).contains(&message) {
-        choose(host, Some(tab));
+    let listed = crate::listed_for(host, message);
+    let mut under = listed.iter().filter_map(|&listed| store.message(listed)).map(|listed| store.tab_of(listed, tabs));
+    let Some(newest) = under.next() else { return };
+    if newest != shown_tab && !under.any(|tab| tab == shown_tab) {
+        choose(host, Some(newest));
     }
 }
 

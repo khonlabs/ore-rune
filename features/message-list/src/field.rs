@@ -37,7 +37,7 @@ pub(crate) fn view<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
         .key("message-search");
 
     let mut bar =
-        col().key("message-search-bar").w_full().px(space::SM + space::XS).pb(space::SM).gap(space::SM).child(field);
+        col().key("message-search-bar").w_full().px(space::SM + space::XS).py(space::SM).gap(space::SM).child(field);
     if let Some(choice) = within_choice(host, k) {
         bar = bar.child(choice);
     }

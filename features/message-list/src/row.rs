@@ -145,9 +145,6 @@ fn content<H: MessageListHost>(
     // An unread row reads heavier and in full ink; a read one steps back.
     let (weight, ink) = if gist.unread { (k.ty.ui_medium, c.text_base) } else { (k.ty.ui, c.text_muted) };
     let mut top = row().w_full().gap(space::XS).center_y();
-    if let Some(important) = gist.important {
-        top = top.child(hover::importance::<H>(m.id, important, scheme));
-    }
     top =
         top.child(marked(|marks| &marks.sender, sender).font(weight).color(c.text_base).truncate().shrink().min_w(0.0));
     // How many messages a conversation holds, as Gmail counts them after its people.
@@ -159,6 +156,9 @@ fn content<H: MessageListHost>(
     top = top.child(el().grow(1.0));
     if gist.files {
         top = top.child(icon(&icons::PAPERCLIP, 12.0).color(c.icon_muted).label("Has attachments"));
+    }
+    if let Some(important) = gist.important {
+        top = top.child(hover::importance::<H>(m.id, important, scheme));
     }
     top = top.child(hover::flag::<H>(m.id, gist, scheme));
     top = top.child(text(format::short_date(m.received, now)).font(k.ty.small).color(c.text_muted));
@@ -200,7 +200,8 @@ fn content<H: MessageListHost>(
         .child(lines)
         .on_press(move |host: &mut H, tx: &mut Tx| host.choose(choice(id, tx.mods())))
         .on_secondary_press(move |host: &mut H, at: PointerPress, _: &mut Tx| host.open_menu(id, at));
-    r = k.interactive(r).hover_group_pointer();
+    // What it holds follows its edges as a pane beside it comes, goes or changes width.
+    r = k.interactive(r).hover_group_pointer().animate_layout();
     if look.chosen {
         // Lifted off the page as the card it opens beside the list: the two read as one thing.
         r = r.fill(c.layer_02).border(1.0, surface::hairline(k));

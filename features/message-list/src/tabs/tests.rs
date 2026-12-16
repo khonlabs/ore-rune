@@ -1,4 +1,6 @@
-use ore_core::{Category, Scope, Tabs, fixture};
+use std::time::Duration;
+
+use ore_core::{Category, NewMessage, Scope, Tabs, fixture};
 use rune::{Mods, Runtime};
 
 use crate::carrying::tests::{carry, let_go};
@@ -179,4 +181,40 @@ fn a_message_opened_from_elsewhere_shows_its_tab() {
     choose_tab(&mut host, None);
     reveal(&mut host, lunch.unwrap());
     assert_eq!(host.list.tab, None, "All shows it already");
+}
+
+#[test]
+fn a_message_opened_from_elsewhere_leaves_a_tab_that_shows_its_conversation() {
+    let mut host = tabbed(Scope::AllInboxes);
+    host.conversations = true;
+    // One conversation, its first message out of the inbox and the answers under two tabs.
+    let mut said = |mailbox, category, seconds| {
+        let message = NewMessage {
+            account: fixture::WORK,
+            mailboxes: vec![mailbox],
+            received: fixture::DAY0 + Duration::from_secs(seconds),
+            thread_hint: Some("split".to_owned()),
+            category,
+            ..NewMessage::default()
+        };
+        host.store.ingest(message).unwrap()
+    };
+    let elsewhere = said(fixture::WORK_SENT, Category::Primary, 0);
+    let earlier = said(fixture::WORK_INBOX, Category::Primary, 1);
+    let newest = said(fixture::WORK_INBOX, Category::Promotions, 2);
+
+    for (shown, stays) in [(Category::Primary, earlier), (Category::Promotions, newest)] {
+        choose_tab(&mut host, Some(shown));
+        reveal(&mut host, elsewhere);
+        assert_eq!(host.list.tab, Some(shown), "its conversation's row is there");
+        assert!(rows(&host).shows(stays));
+    }
+
+    choose_tab(&mut host, Some(Category::Social));
+    reveal(&mut host, elsewhere);
+    assert_eq!(host.list.tab, Some(Category::Promotions), "under the newest of it, where none shows");
+
+    // Listed itself, it is gone to under its own tab, where what is done to its row is done to it.
+    reveal(&mut host, earlier);
+    assert_eq!(host.list.tab, Some(Category::Primary));
 }
